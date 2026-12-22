@@ -247,7 +247,7 @@ fn assoc_size_reexport_requirements_are_checked_in_package_analysis() {
     fs::create_dir_all(&app).unwrap();
     let entry = app.join("main.fab");
     let config = Config::default().with_library_home(dir.join("libhome"));
-    for (field, expected) in [("const size N = 4", false), ("const int N = 4", true)] {
+    for (field, expected) in [("const size N = 4", false), ("const signed N = 4", true)] {
         fs::write(&entry, format!("+++\nlocale = \"en\"\n+++\nimport from \"lib10:shape\" let {{ Shape, Empty }}\nclass EmptyImpl implements Empty {{ }}\nclass Boxed implements Shape {{ {field} }}\nmain {{ print 42 }}\n")).unwrap();
         let result = analyze_package(&config, &entry, &crate::test_support::test_analysis_seams());
         match (result, expected) {

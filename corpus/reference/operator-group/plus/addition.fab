@@ -55,7 +55,7 @@ so \texttt{[1] + [2]} is \texttt{[3]}, not an append.
 import from "norma:console"
 
 main {
-    let int total ← 2 + 3
+    let signed total ← 2 + 3
     let string greeting ← "Salve, " + "Mundus"
     console.out ⇇ "§\n"(total)
     console.out ⇇ "§\n"(greeting)

@@ -175,11 +175,11 @@ fn parses_batch_as_distinct_english_and_latin_fac_modifiers() {
 #[test]
 fn batch_is_an_ordinary_identifier_outside_the_fac_modifier_slot() {
     let english = parse(radix_lexer::lex_with_locale_pack(
-        "sit numerus batch ← 1",
+        "sit signatus batch ← 1",
         &EnFacOmniaPack,
     ));
     assert!(english.success(), "{:?}", english.errors);
-    assert!(parse_ok_la("sit numerus gregatim ← 1").program.is_some());
+    assert!(parse_ok_la("sit signatus gregatim ← 1").program.is_some());
 }
 
 #[test]
@@ -208,7 +208,7 @@ fn english_batch_modifier_pairs_and_repetitions_are_parse020() {
 #[test]
 fn closure_fac_body_accepts_batch_modifier() {
     let result = parse_ok_la(
-        "sit _ result ← texts.mappata(functio (textus s) → numerus { fac gregatim { tacet } })",
+        "sit _ result ← texts.mappata(functio (textus s) → signatus { fac gregatim { tacet } })",
     );
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -242,7 +242,7 @@ fn parses_fac_machina_with_cape_inside_guarded_iteration() {
 
 #[test]
 fn machina_stays_an_ordinary_identifier_outside_the_fac_slot() {
-    let result = parse_ok_la("sit numerus machina ← 1");
+    let result = parse_ok_la("sit signatus machina ← 1");
     assert!(result.program.is_some());
 }
 
@@ -313,7 +313,7 @@ fn every_combined_or_repeated_fac_modifier_is_refused() {
 
 #[test]
 fn idonea_is_an_identifier_outside_the_modifier_slot() {
-    let result = parse_ok_la("sit numerus idonea ← 1");
+    let result = parse_ok_la("sit signatus idonea ← 1");
     assert!(result.program.is_some());
 }
 

@@ -3,6 +3,6 @@ locale = "en"
 
 +++ faber
 @ public
-fn apply((int) capture → int f, int x) → int {
+fn apply((signed) capture → signed f, signed x) → signed {
     return f(x)
 }

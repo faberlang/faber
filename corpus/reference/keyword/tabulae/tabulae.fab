@@ -39,7 +39,7 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    mut ledger<string, int> l ← empty
+    mut ledger<string, signed> l ← empty
     l["z"] ← 1
     l["a"] ← 2
     l["z"] ← 3
@@ -57,11 +57,11 @@ main {
         console.out ⇇ "§\n"(k)
     }
 
-    mut ledger<string, int> same ← empty
+    mut ledger<string, signed> same ← empty
     same["a"] ← 2
     same["z"] ← 9
     console.out ⇇ "§\n"(l ≡ same)
-    mut ledger<string, int> swapped ← empty
+    mut ledger<string, signed> swapped ← empty
     swapped["z"] ← 9
     swapped["a"] ← 2
     console.out ⇇ "§\n"(l ≡ swapped)

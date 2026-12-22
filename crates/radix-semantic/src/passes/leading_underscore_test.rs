@@ -41,7 +41,7 @@ fn assert_single(source: &str, name: &str, kind: &str) {
 #[test]
 fn function_name_warns() {
     assert_single(
-        "functio _auxilium() → numerus { redde 1 }\nincipit { nota _auxilium() }",
+        "functio _auxilium() → signatus { redde 1 }\nincipit { nota _auxilium() }",
         "_auxilium",
         "function",
     );
@@ -50,7 +50,7 @@ fn function_name_warns() {
 #[test]
 fn method_name_warns() {
     assert_single(
-        "genus Punctum {\n    varia numerus x\n    functio _norma() → numerus { redde ego.x }\n}",
+        "genus Punctum {\n    varia signatus x\n    functio _norma() → signatus { redde ego.x }\n}",
         "_norma",
         "function",
     );
@@ -59,7 +59,7 @@ fn method_name_warns() {
 #[test]
 fn type_name_warns() {
     assert_single(
-        "genus _Punctum {\n    varia numerus x\n}",
+        "genus _Punctum {\n    varia signatus x\n}",
         "_Punctum",
         "type",
     );
@@ -72,13 +72,13 @@ fn type_alias_name_warns() {
 
 #[test]
 fn field_name_warns() {
-    assert_single("genus Punctum {\n    varia numerus _x\n}", "_x", "field");
+    assert_single("genus Punctum {\n    varia signatus _x\n}", "_x", "field");
 }
 
 #[test]
 fn local_warns_once_at_declaration() {
     assert_single(
-        "incipit {\n    sit numerus _n ← 1\n    nota _n\n    nota _n\n}",
+        "incipit {\n    sit signatus _n ← 1\n    nota _n\n    nota _n\n}",
         "_n",
         "local",
     );
@@ -87,7 +87,7 @@ fn local_warns_once_at_declaration() {
 #[test]
 fn parameter_warns() {
     assert_single(
-        "functio duplex(numerus _n) → numerus { redde _n * 2 }\nincipit { nota duplex(2) }",
+        "functio duplex(signatus _n) → signatus { redde _n * 2 }\nincipit { nota duplex(2) }",
         "_n",
         "parameter",
     );
@@ -122,14 +122,14 @@ fn size_binding_warns() {
 
 #[test]
 fn static_warns() {
-    assert_single("fixum numerus _LIMES = 4096", "_LIMES", "constant");
+    assert_single("fixum signatus _LIMES = 4096", "_LIMES", "constant");
 }
 
 #[test]
 fn top_level_const_warns_as_constant_and_local_const_as_local() {
-    assert_single("fixum numerus _LIMES = 4096", "_LIMES", "constant");
+    assert_single("fixum signatus _LIMES = 4096", "_LIMES", "constant");
     assert_single(
-        "incipit {\n    fixum numerus _n = 4\n    nota _n\n}",
+        "incipit {\n    fixum signatus _n = 4\n    nota _n\n}",
         "_n",
         "local",
     );
@@ -137,7 +137,7 @@ fn top_level_const_warns_as_constant_and_local_const_as_local() {
 
 #[test]
 fn bare_hole_never_warns() {
-    let source = "incipit {\n    sit lista<numerus> triplex ← [1, 2, 3]\n    \
+    let source = "incipit {\n    sit lista<signatus> triplex ← [1, 2, 3]\n    \
         sit [?, medius, ?] ← triplex\n    sit _ x ← medius\n    nota x\n}";
     let result = analyze_source_la(source);
     assert!(result.is_ok(), "{:?}", result.diagnostics);
@@ -146,8 +146,8 @@ fn bare_hole_never_warns() {
 
 #[test]
 fn plain_names_never_warn() {
-    let source = "functio duplex(numerus n) → numerus { redde n * 2 }\n\
-        incipit { sit numerus n_x ← duplex(2)\n nota n_x }";
+    let source = "functio duplex(signatus n) → signatus { redde n * 2 }\n\
+        incipit { sit signatus n_x ← duplex(2)\n nota n_x }";
     let result = analyze_source_la(source);
     assert!(result.is_ok(), "{:?}", result.diagnostics);
     assert!(underscore_findings(source).is_empty());

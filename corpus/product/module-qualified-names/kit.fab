@@ -7,12 +7,12 @@ locale = "en"
 module kit
 
 @ public
-fn void() → int {
+fn void() → signed {
     return 1
 }
 
 @ public
-fn result(int n) → int ⇥ string {
+fn result(signed n) → signed ⇥ string {
     if n ≺ 0 {
         throw "negative §"(n)
     }
@@ -27,5 +27,5 @@ class Box<T> {
 
 @ public
 class Token {
-    let int id
+    let signed id
 }

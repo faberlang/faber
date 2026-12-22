@@ -8,13 +8,13 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    fixum numerus k = 300
-    fixum numerus a = 10000000000000
+    fixum signatus k = 300
+    fixum signatus a = 10000000000000
     sit modulus<u8> wrapped ← k
     sit saturatus<u8> clamped ← k + 1
     sit modulus<u8> big_wrapped ← a * a * a
     sit saturatus<u8> big_clamped ← a * a * a
-    sit numerus dynamic ← 300
+    sit signatus dynamic ← 300
     sit modulus<u8> runtime ← dynamic
     console.out ⇇ "§\n"(wrapped)
     console.out ⇇ "§\n"(clamped)

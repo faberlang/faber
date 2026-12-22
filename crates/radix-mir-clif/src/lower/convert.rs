@@ -326,7 +326,10 @@ pub(crate) fn numeric_conversion(
             if width.is_wide_int()
     );
     let target_is_u64 = super::is_trapping_u64(resolve(table, target));
-    let target_is_bare_int = matches!(resolve(table, target), Type::Primitive(Primitive::Int));
+    let target_is_bare_int = matches!(
+        resolve(table, target),
+        Type::Primitive(Primitive::Int | Primitive::Signed)
+    );
     let target = num_of(table, target)?;
     let source = match resolve(table, source) {
         Type::WitnessRangedInt { width, .. } => {
@@ -993,8 +996,12 @@ pub(crate) fn numeric_tensor_retag(table: &TypeTable, source: TypeId, target: Ty
     else {
         return false;
     };
-    let unbounded =
-        |element: &Type| matches!(element, Type::Primitive(Primitive::Int | Primitive::Float));
+    let unbounded = |element: &Type| {
+        matches!(
+            element,
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
+        )
+    };
     let integer = |element: &Type| {
         super::trapping_int_width(element).is_some_and(|w| w.integer_range().is_some())
     };
@@ -5884,7 +5891,7 @@ fn value_member_tests(table: &TypeTable, target: TypeId) -> Option<(Vec<MemberTe
     let inf = matches!(ty, Type::SizedNumeric(Primitive::Int, NumericWidth::Inf));
     let integer = matches!(
         ty,
-        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
+        Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _)
     );
     let mut tests = member_tests(table, target)?;
     if matches!(ty, Type::SizedNumeric(Primitive::Int, NumericWidth::U64)) {

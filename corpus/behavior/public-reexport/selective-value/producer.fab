@@ -8,7 +8,7 @@ check_only = true
 +++ faber
 @ public
 class Box {
-    let int value
+    let signed value
 }
 
 @ public
@@ -16,6 +16,6 @@ fn make() → Box {
     return Box { value = 7 }
 }
 
-fn hidden() → int {
+fn hidden() → signed {
     return 1
 }

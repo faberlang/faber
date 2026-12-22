@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
+    varia lista<signatus> xs ← [1, 2, 3]
 
     itera ex xs sit x {
         xs[0] ← x

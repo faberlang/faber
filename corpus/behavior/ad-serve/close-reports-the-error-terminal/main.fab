@@ -15,17 +15,17 @@ importa ex "norma:console"
 # conversation, the handler's error after a failed one, and a second close of
 # a failed conversation is an error again.
 @ ad 'numeri:bis'
-functio bis(numerus n) → numerus {
+functio bis(signatus n) → signatus {
     redde n * 2
 }
 
 @ ad 'numeri:defice'
-functio defice(numerus n) → numerus ⇥ textus {
+functio defice(signatus n) → signatus ⇥ textus {
     iace "defecit " + (n ↦ textus)
 }
 
 @ ad 'numeri:cuncti'
-functio cuncti() fiunt → numerus {
+functio cuncti() fiunt → signatus {
     itera ∞ sit i donec falsum {
         console.out ⇇ "§\n"("produce §"(i))
         cede i

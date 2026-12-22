@@ -48,7 +48,7 @@ import from "norma:console"
 #   "positive"
 #   "not empty"
 
-fn clamp(int x, int min, int max) → int {
+fn clamp(signed x, signed min, signed max) → signed {
     # Guard: abort if min > max — invariant violation
     if min ≻ max {
         panic "range inverted"
@@ -62,7 +62,7 @@ fn clamp(int x, int min, int max) → int {
     return x
 }
 
-fn accessus(list<int> res, int index) → int {
+fn accessus(list<signed> res, signed index) → signed {
     # Unconditional mori — unchanged form
     if index ≺ 0 or index ≽ res.length() {
         panic "index out of bounds"
@@ -73,15 +73,15 @@ fn accessus(list<int> res, int index) → int {
 
 main {
     # Happy path — guards not triggered
-    let int n ← clamp(5, 0, 10)
+    let signed n ← clamp(5, 0, 10)
     console.out ⇇ "§\n"("within range")
 
     # Happy path — empty list guard not triggered
-    let list<int> xs ← [1, 2, 3]
-    let int y ← accessus(xs, 1)
+    let list<signed> xs ← [1, 2, 3]
+    let signed y ← accessus(xs, 1)
     console.out ⇇ "§\n"("positive")
-    let list<int> ys ← [42]
-    let int z ← accessus(ys, 0)
+    let list<signed> ys ← [42]
+    let signed z ← accessus(ys, 0)
     console.out ⇇ "§\n"("not empty")
 }
 

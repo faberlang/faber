@@ -8,8 +8,8 @@ use crate::diagnostics::DiagnosticId;
 use crate::driver::{Config, ModuleCompileRequest, Session};
 use crate::test_support::diagnostic_arg_eq;
 
-const PRELUDE: &str = "sit lista<numerus> a ← [7, 8, 9]
-sit lista<numerus> b ← [2, 3, 4]
+const PRELUDE: &str = "sit lista<signatus> a ← [7, 8, 9]
+sit lista<signatus> b ← [2, 3, 4]
 sit lista<u8> bytes ← [1, 2, 3]
 ";
 
@@ -40,13 +40,13 @@ fn rejected_with(target: Target, body: &str) -> bool {
 }
 
 const RUNNER_ONLY: &[&str] = &[
-    "sit lista<numerus> r ← a % 2",
-    "sit lista<numerus> r ← 9 % a",
+    "sit lista<signatus> r ← a % 2",
+    "sit lista<signatus> r ← 9 % a",
     "sit lista<fractus> r ← a ÷ 2",
     "sit lista<fractus> r ← a ÷ b",
-    "sit lista<numerus> r ← a ⊙ b",
-    "sit lista<numerus> r ← a ⊘ b",
-    "sit lista<numerus> r ← -a",
+    "sit lista<signatus> r ← a ⊙ b",
+    "sit lista<signatus> r ← a ⊘ b",
+    "sit lista<signatus> r ← -a",
     "sit lista<u16> r ← bytes + 300",
     "sit lista<bivalens> r ← a ≺ b",
     "sit lista<bivalens> r ← a ≽ 8",
@@ -54,10 +54,10 @@ const RUNNER_ONLY: &[&str] = &[
 ];
 
 const KEPT: &[&str] = &[
-    "sit lista<numerus> r ← a + b",
-    "sit lista<numerus> r ← a - b",
-    "sit lista<numerus> r ← a * 2",
-    "sit lista<numerus> r ← 2 - a",
+    "sit lista<signatus> r ← a + b",
+    "sit lista<signatus> r ← a - b",
+    "sit lista<signatus> r ← a * 2",
+    "sit lista<signatus> r ← 2 - a",
     "sit lista<u8> r ← bytes + 1",
 ];
 

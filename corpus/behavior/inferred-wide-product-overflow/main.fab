@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn product_div(int a, int b, int c, int divisor) → int {
+fn product_div(signed a, signed b, signed c, signed divisor) → signed {
     return (a * b * c) / divisor
 }
 

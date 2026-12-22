@@ -5,10 +5,10 @@ diagnostics = ["E1809"]
 
 +++ faber
 class Box {
-    let int x
+    let signed x
 }
 
-fn mk_box(int v) static → Box {
+fn mk_box(signed v) static → Box {
     return Box { x ← v }
 }
 
@@ -24,7 +24,7 @@ fn mk_pages(list<words[32], [32]> ws) static → pages[1] {
     return ws ↦ pages[1]
 }
 
-fn fmt_str(int v) static → string {
+fn fmt_str(signed v) static → string {
     return "v=§"(v)
 }
 

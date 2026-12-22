@@ -10,7 +10,7 @@ stderr_contains = "tensor set invalid index"
 incipit {
     sit tf32[] seed ← vacua
     varia tf32[2] input ← tf32[2] {}
-    varia numerus index ← 1
+    varia signatus index ← 1
     index ← index + 1
     input.ponde([index], 9.0)
 }

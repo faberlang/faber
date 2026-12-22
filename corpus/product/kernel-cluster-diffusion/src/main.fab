@@ -46,7 +46,7 @@ kernel total<size N>(tensor<i32, [N]> source, mut tensor<i32, [1]> result) → v
     }
 }
 
-fn solve<size N>(mut tensor<i32, [N]> a, mut tensor<i32, [N]> b, mut tensor<i32, [1]> result, mut list<i32> output, int steps) → void {
+fn solve<size N>(mut tensor<i32, [N]> a, mut tensor<i32, [N]> b, mut tensor<i32, [1]> result, mut list<i32> output, signed steps) → void {
     # Every solve starts from the pinned initial field. The output list is
     # reused by the caller and contains T sums followed by all N final cells.
     initialize(mut a)
@@ -78,9 +78,9 @@ fn solve<size N>(mut tensor<i32, [N]> a, mut tensor<i32, [N]> b, mut tensor<i32,
 
 main {
     let list<string> argv ← process.argv()
-    let int n ← argv.get(0) coalesce "1031" ↦ int ⊥ 1031
-    let int steps ← argv.get(1) coalesce "24" ↦ int ⊥ 24
-    let int duration_ms ← argv.get(2) coalesce "0" ↦ int ⊥ 0
+    let signed n ← argv.get(0) coalesce "1031" ↦ signed ⊥ 1031
+    let signed steps ← argv.get(1) coalesce "24" ↦ signed ⊥ 24
+    let signed duration_ms ← argv.get(2) coalesce "0" ↦ signed ⊥ 0
 
     if n ≺ 2 or steps ≺ 1 or duration_ms ≺ 0 {
         panic "diffusion needs at least two cells, one timestep, and a non-negative duration"
@@ -106,40 +106,40 @@ main {
         }
     }
     else {
-        let int session_started_ns ← time.monotonic()
+        let signed session_started_ns ← time.monotonic()
         let size N ← n
         mut tensor<i32, [size N]> a ← ti32[size N] {}
         mut tensor<i32, [size N]> b ← ti32[size N] {}
         mut tensor<i32, [1]> result ← ti32[1] {}
         mut list<i32> output ← []
-        let int warmup_started_ns ← time.monotonic()
+        let signed warmup_started_ns ← time.monotonic()
         solve(mut a, mut b, mut result, mut output, steps)
-        mut int warmup_token ← 0
+        mut signed warmup_token ← 0
 
         for from output let value {
             warmup_token ← warmup_token + value
         }
 
-        let int warmup_solve_ns ← time.monotonic() - warmup_started_ns
-        let int window_started_ns ← time.monotonic()
-        let int window_ns ← duration_ms * 1000000
-        let int deadline_ns ← window_started_ns + window_ns
+        let signed warmup_solve_ns ← time.monotonic() - warmup_started_ns
+        let signed window_started_ns ← time.monotonic()
+        let signed window_ns ← duration_ms * 1000000
+        let signed deadline_ns ← window_started_ns + window_ns
 
-        mut int completed_solves ← 0
-        mut int attempted_solves ← 0
-        mut int first_completion_ns ← -1
-        mut int unfinished_at_deadline ← 0
-        mut int unfinished_latency_ns ← -1
-        mut int unfinished_token ← -1
-        mut int drain_ns ← 0
-        mut int latency_probe_ns ← -1
-        mut int latency_probe_token ← -1
-        mut list<int> latency_ns ← []
-        mut list<int> completion_tokens ← []
+        mut signed completed_solves ← 0
+        mut signed attempted_solves ← 0
+        mut signed first_completion_ns ← -1
+        mut signed unfinished_at_deadline ← 0
+        mut signed unfinished_latency_ns ← -1
+        mut signed unfinished_token ← -1
+        mut signed drain_ns ← 0
+        mut signed latency_probe_ns ← -1
+        mut signed latency_probe_token ← -1
+        mut list<signed> latency_ns ← []
+        mut list<signed> completion_tokens ← []
         mut bool keep_running ← true
 
         for ∞ while keep_running {
-            let int solve_started_ns ← time.monotonic()
+            let signed solve_started_ns ← time.monotonic()
 
             if solve_started_ns ≺ deadline_ns {
                 attempted_solves ← attempted_solves + 1
@@ -149,13 +149,13 @@ main {
                 }
 
                 solve(mut a, mut b, mut result, mut output, steps)
-                mut int result_token ← 0
+                mut signed result_token ← 0
 
                 for from output let value {
                     result_token ← result_token + value
                 }
 
-                let int solve_completed_ns ← time.monotonic()
+                let signed solve_completed_ns ← time.monotonic()
 
                 if solve_completed_ns ≺ deadline_ns {
                     completed_solves ← completed_solves + 1
@@ -180,14 +180,14 @@ main {
         }
 
         if completed_solves ≡ 0 {
-            let int probe_started_ns ← time.monotonic()
+            let signed probe_started_ns ← time.monotonic()
 
             for ∞ while output.length() ≻ 0 {
                 output.remove_last()
             }
 
             solve(mut a, mut b, mut result, mut output, steps)
-            mut int probe_token ← 0
+            mut signed probe_token ← 0
 
             for from output let value {
                 probe_token ← probe_token + value
@@ -197,7 +197,7 @@ main {
             latency_probe_token ← probe_token
         }
 
-        let int session_finished_ns ← time.monotonic()
+        let signed session_finished_ns ← time.monotonic()
         console.out ⇇ "§\n"("KCBENCH_RAW_V1")
         console.out ⇇ "§\n"("window_ns")
         console.out ⇇ "§\n"(window_ns)

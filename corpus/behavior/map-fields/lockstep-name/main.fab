@@ -7,12 +7,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn names(record<a: int, b: bool> a, record<b: string, a: bool> b) → record<a: string, b: string> {
+fn names(record<a: signed, b: bool> a, record<b: string, a: bool> b) → record<a: string, b: string> {
     return map from a and b at [name] let x and y → string { return name }
 }
 
 main {
-    let record<a: int, b: bool> a ← record<a: int, b: bool> { a = 1, b = true }
+    let record<a: signed, b: bool> a ← record<a: signed, b: bool> { a = 1, b = true }
     let record<b: string, a: bool> b ← record<b: string, a: bool> { b = "b", a = false }
     console.out ⇇ "§\n"(names(a, b))
 }

@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 discretio Eventum {
-    Ictus { numerus vis },
+    Ictus { signatus vis },
     Sonitus
 }
 

@@ -9,6 +9,6 @@ genus Pair<T, U = textus> {
     varia U second
 }
 
-functio use(Pair value) → numerus {
+functio use(Pair value) → signatus {
     redde 1
 }

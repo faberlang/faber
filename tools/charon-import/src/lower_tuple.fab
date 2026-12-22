@@ -54,14 +54,14 @@ class FieldType {
     let string name
     let string kind
     let bool is_copy
-    let int ∪ none adt_id
+    let signed ∪ none adt_id
     let FieldType ∪ none first
     let FieldType ∪ none second
 }
 
 @ public
 class AdmittedTypeEntry {
-    let int def_id
+    let signed def_id
     let string faber_name
     let bool is_copy
 }
@@ -81,13 +81,13 @@ class FieldTypeResult {
 
 @ public
 class LoweredTupleLocal {
-    let int local_id
+    let signed local_id
     let string faber_name
     let string role
     let FieldType ty
     let bool is_assigned
     let bool is_read
-    let int assign_count
+    let signed assign_count
 }
 
 @ public
@@ -95,17 +95,17 @@ class LoweredOperand {
     let string kind
     let FieldType ty
     let string ∪ none literal
-    let int ∪ none source_local_id
+    let signed ∪ none source_local_id
     let string ∪ none source_name
-    let int ∪ none field_index
+    let signed ∪ none field_index
 }
 
 @ public
 class LoweredTupleStmt {
     let string kind
-    let int ∪ none target_local_id
+    let signed ∪ none target_local_id
     let string ∪ none target_name
-    let int ∪ none target_field_index
+    let signed ∪ none target_field_index
     let FieldType ∪ none target_ty
     let LoweredOperand ∪ none op0
     let LoweredOperand ∪ none op1
@@ -134,17 +134,17 @@ class TupleLowerResult {
     let naming.BodyNameTable ∪ none body_names
     let diagnostic.Diagnostic ∪ none error
     let string ∪ none error_place
-    let int ∪ none error_field_index
+    let signed ∪ none error_field_index
 }
 
 class TupleDiag {
     let diagnostic.Diagnostic diag
     let string ∪ none place
-    let int ∪ none field_index
+    let signed ∪ none field_index
 }
 
 class TupleLocalState {
-    let int local_id
+    let signed local_id
     let string faber_name
     let string role
     let FieldType ty
@@ -153,27 +153,27 @@ class TupleLocalState {
     mut string f1_avail
     mut bool is_assigned
     mut bool is_read
-    mut int assign_count
+    mut signed assign_count
 }
 
 class TupleLowerCtx {
     let string typed_id
-    let int arg_count
+    let signed arg_count
     let FieldType return_ty
     let TypeEnv env
     let naming.BodyNameTable body_names
     let map<string, string> files
     let diagnostic.SourceLocation ∪ none fn_source
     mut map<string, TupleLocalState> states
-    mut list<int> local_order
+    mut list<signed> local_order
     mut list<LoweredTupleStmt> stmts
     mut bool returned
 }
 
 class PlaceRef {
-    let int local_id
+    let signed local_id
     let bool is_field
-    let int ∪ none field_index
+    let signed ∪ none field_index
     let FieldType ∪ none annotated_ty
 }
 
@@ -208,8 +208,8 @@ class RenderState {
     mut map<string, bool> used_names
     mut map<string, string> name_remap
     mut map<string, bool> declared_locals
-    mut map<string, int> assign_counts
-    mut int temp_counter
+    mut map<string, signed> assign_counts
+    mut signed temp_counter
 }
 
 fn unwrap_untagged(value node) → value {
@@ -238,16 +238,16 @@ fn make_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ 
     return TupleDiag { diag ← diag, place ← null, field_index ← null }
 }
 
-fn make_field_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string place_str, int field_idx, string message) → TupleDiag {
+fn make_field_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string place_str, signed field_idx, string message) → TupleDiag {
     let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic(STAGE_LOWER, reason, item, source, message)
     return TupleDiag { diag ← diag, place ← place_str, field_index ← field_idx }
 }
 
-fn format_field_place(int lid, int field_idx) → string {
+fn format_field_place(signed lid, signed field_idx) → string {
     return "_§.§"(lid, field_idx)
 }
 
-fn format_local_place(int lid) → string {
+fn format_local_place(signed lid) → string {
     return "_§"(lid)
 }
 
@@ -278,14 +278,14 @@ fn build_type_decls_map(value llbc_root) → map<string, value> {
     if decls_val ⊭ list<value> then return out
 
     let list<value> decls ↤ decls_val ⊥ []
-    mut int pos ← 0
+    mut signed pos ← 0
 
     for from decls let slot {
         let value ok_val ← value.get(slot, "Ok")
 
         if ok_val ⊨ map<string, value> {
             let value did_val ← value.get(ok_val, "def_id")
-            let int did ← when did_val ⊨ int then did_val ↦ int ⊥ pos else pos
+            let signed did ← when did_val ⊨ signed then did_val ↦ signed ⊥ pos else pos
             out["§"(did)] ← ok_val
         }
 
@@ -321,7 +321,7 @@ fn ascii_lower(string s) → string {
     mut list<b8> out ← []
 
     for from src let raw_byte {
-        let int b ← (raw_byte ↦ u8) ↦ int
+        let signed b ← (raw_byte ↦ u8) ↦ signed
 
         if b ≽ 65 and b ≼ 90 {
             out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
@@ -453,9 +453,9 @@ fn check_adt_layout_ok(value adt_val, value decl_opt, string ∪ none item, diag
 fn lookup_type_decl(TypeEnv env, value adt_val) → value {
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊭ int then return null
+    if id_val ⊭ signed then return null
 
-    let string key ← "§"(id_val ↦ int ⊥ -1)
+    let string key ← "§"(id_val ↦ signed ⊥ -1)
 
     if ¬ env.type_decls_by_id.has(key) then return null
 
@@ -599,7 +599,7 @@ fn decode_tuple_adt(value adt_val, TypeEnv env, string ∪ none item, diagnostic
     }
 
     let value id_val ← value.get(adt_val, "id")
-    let int ∪ none adt_id ← when id_val ⊨ int then id_val ↦ int ⊥ -1 else null
+    let signed ∪ none adt_id ← when id_val ⊨ signed then id_val ↦ signed ⊥ -1 else null
     let bool is_copy ← first.is_copy and second.is_copy
     return field_type_ok(FieldType { name ← format_tuple_type_name(first, second), kind ← KIND_TUPLE2, is_copy ← is_copy, adt_id ← adt_id, first ← first, second ← second })
 }
@@ -620,11 +620,11 @@ fn is_usize_scalar_type(value raw) → bool {
 fn decode_named_adt_type(value adt_val, TypeEnv env, string ∪ none item, diagnostic.SourceLocation ∪ none source) → FieldTypeResult {
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊭ int {
+    if id_val ⊭ signed {
         return field_type_err("unsupported_type", item, source, "ADT type is missing integer def_id")
     }
 
-    let int did ← id_val ↦ int ⊥ -1
+    let signed did ← id_val ↦ signed ⊥ -1
     let string key ← "§"(did)
 
     if env.admitted_adts.has(key) {
@@ -752,12 +752,12 @@ fn build_file_name_map(value translated) → map<string, string> {
     if files_val ⊭ list<value> then return files
 
     let list<value> items ↤ files_val ⊥ []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let item {
         if item ⊨ map<string, value> {
             let value id_val ← value.get(item, "id")
-            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let signed fid ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
             let string fname ← extract_file_name(item)
 
             if fname.length() ≻ 0 {
@@ -791,12 +791,12 @@ fn find_fun_decl_obj(value llbc_root, index.DeclEntry entry) → value ∪ none 
 
     let value def_id_val ← value.get(ok_val, "def_id")
 
-    if def_id_val ⊨ int and def_id_val ↦ int ⊥ -1 ≢ entry.id then return null
+    if def_id_val ⊨ signed and def_id_val ↦ signed ⊥ -1 ≢ entry.id then return null
 
     return ok_val
 }
 
-fn lookup_local_state(TupleLowerCtx ctx, int lid) → TupleLocalState ∪ none {
+fn lookup_local_state(TupleLowerCtx ctx, signed lid) → TupleLocalState ∪ none {
     let string key ← "§"(lid)
 
     if ¬ ctx.states.has(key) then return null
@@ -804,7 +804,7 @@ fn lookup_local_state(TupleLowerCtx ctx, int lid) → TupleLocalState ∪ none {
     return ctx.states[key]
 }
 
-fn set_local_state(mut TupleLowerCtx ctx, int lid, string life, string f0_avail, string f1_avail, bool assigned, bool read, int assign_count) → void {
+fn set_local_state(mut TupleLowerCtx ctx, signed lid, string life, string f0_avail, string f1_avail, bool assigned, bool read, signed assign_count) → void {
     let string key ← "§"(lid)
 
     if ¬ ctx.states.has(key) then return
@@ -823,7 +823,7 @@ fn is_tuple_field_kind(value kind_elem) → bool {
     return false
 }
 
-fn decode_projection_elem_field(value proj_elem, int base_lid, string item, diagnostic.SourceLocation ∪ none source) → int ∪ TupleDiag {
+fn decode_projection_elem_field(value proj_elem, signed base_lid, string item, diagnostic.SourceLocation ∪ none source) → signed ∪ TupleDiag {
     if proj_elem ⊭ map<string, value> {
         return make_diag("unsupported_projection", item, source, "only Field projections on 2-tuples are supported")
     }
@@ -845,11 +845,11 @@ fn decode_projection_elem_field(value proj_elem, int base_lid, string item, diag
         return make_diag("unsupported_tuple_layout", item, source, "only Tuple field projections are supported")
     }
 
-    if fparts[1] ⊭ int {
+    if fparts[1] ⊭ signed {
         return make_diag("out_of_range_projection", item, source, "tuple field projection index must be an integer")
     }
 
-    let int field_idx ← fparts[1] ↦ int ⊥ -1
+    let signed field_idx ← fparts[1] ↦ signed ⊥ -1
 
     if field_idx ≺ 0 or field_idx ≽ 2 {
         let string place_str ← format_field_place(base_lid, field_idx)
@@ -889,14 +889,14 @@ fn decode_place(value place_val, TypeEnv env, string item, diagnostic.SourceLoca
 
     let value local_val ← value.get(kind_val, "Local")
 
-    if local_val ⊨ int {
+    if local_val ⊨ signed {
         let AnnotatedTyResult aty ← decode_place_annotated_ty(raw, env, item, source)
 
         if aty.error ≢ null {
             return TuplePlaceDecodeResult { place ← null, error ← aty.error }
         }
 
-        return TuplePlaceDecodeResult { place ← PlaceRef { local_id ← local_val ↦ int ⊥ -1, is_field ← false, field_index ← null, annotated_ty ← aty.ty }, error ← null }
+        return TuplePlaceDecodeResult { place ← PlaceRef { local_id ← local_val ↦ signed ⊥ -1, is_field ← false, field_index ← null, annotated_ty ← aty.ty }, error ← null }
     }
 
     let value proj_val ← value.get(kind_val, "Projection")
@@ -911,19 +911,19 @@ fn decode_place(value place_val, TypeEnv env, string item, diagnostic.SourceLoca
         let value base_raw ← unwrap_untagged(pparts[0])
         let value base_local_val ← value.get(value.get(base_raw, "kind"), "Local")
 
-        if base_local_val ⊭ int {
+        if base_local_val ⊭ signed {
             return TuplePlaceDecodeResult { place ← null, error ← make_diag("unsupported_projection", item, source, "only single-level projections from direct local tuple slots are supported") }
         }
 
-        let int base_lid ← base_local_val ↦ int ⊥ -1
-        let int ∪ TupleDiag field_res ← decode_projection_elem_field(pparts[1], base_lid, item, source)
+        let signed base_lid ← base_local_val ↦ signed ⊥ -1
+        let signed ∪ TupleDiag field_res ← decode_projection_elem_field(pparts[1], base_lid, item, source)
 
         if field_res ⊨ TupleDiag {
             let TupleDiag derr ↤ field_res ⊥ make_diag("unsupported_projection", item, source, "invalid projection element")
             return TuplePlaceDecodeResult { place ← null, error ← derr }
         }
 
-        let int field_idx ← field_res ↦ int ⊥ -1
+        let signed field_idx ← field_res ↦ signed ⊥ -1
         let AnnotatedTyResult aty ← decode_place_annotated_ty(raw, env, item, source)
 
         if aty.error ≢ null {
@@ -937,7 +937,7 @@ fn decode_place(value place_val, TypeEnv env, string item, diagnostic.SourceLoca
     return TuplePlaceDecodeResult { place ← null, error ← make_diag("unsupported_place", item, source, "unsupported place kind `§`"(pkey ⁇ "unknown")) }
 }
 
-fn tuple_field_type(FieldType tup, int field_idx) → FieldType ∪ none {
+fn tuple_field_type(FieldType tup, signed field_idx) → FieldType ∪ none {
     if field_idx ≡ 0 then return tup.first
 
     if field_idx ≡ 1 then return tup.second
@@ -945,13 +945,13 @@ fn tuple_field_type(FieldType tup, int field_idx) → FieldType ∪ none {
     return null
 }
 
-fn field_avail_of(TupleLocalState st, int field_idx) → string {
+fn field_avail_of(TupleLocalState st, signed field_idx) → string {
     if field_idx ≡ 0 then return st.f0_avail
 
     return st.f1_avail
 }
 
-fn first_moved_field_index(TupleLocalState st) → int {
+fn first_moved_field_index(TupleLocalState st) → signed {
     if st.f0_avail ≡ AVAIL_MOVED then return 0
 
     if st.f1_avail ≡ AVAIL_MOVED then return 1
@@ -964,13 +964,13 @@ fn verify_read_field_place(mut TupleLowerCtx ctx, TupleLocalState st, PlaceRef p
         return TupleOperandDecodeResult { operand ← null, error ← make_diag("unsupported_projection", ctx.typed_id, source, "field projection requires a 2-tuple local (slot `§` has type `§`)"(st.local_id, st.ty.name)) }
     }
 
-    let int ∪ none field_idx_opt ← pref.field_index
+    let signed ∪ none field_idx_opt ← pref.field_index
 
     if field_idx_opt ≡ null {
         return TupleOperandDecodeResult { operand ← null, error ← make_diag("out_of_range_projection", ctx.typed_id, source, "missing tuple field projection index") }
     }
 
-    let int field_idx ← field_idx_opt
+    let signed field_idx ← field_idx_opt
     let string place_str ← format_field_place(st.local_id, field_idx)
     let FieldType ∪ none fty ← tuple_field_type(st.ty, field_idx)
 
@@ -1025,7 +1025,7 @@ fn verify_read_whole_place(mut TupleLowerCtx ctx, TupleLocalState st, PlaceRef p
     }
 
     if st.life ≡ "partial" or (st.life ≡ AVAIL_MOVED and st.ty.kind ≡ KIND_TUPLE2) {
-        let int moved_idx ← first_moved_field_index(st)
+        let signed moved_idx ← first_moved_field_index(st)
         let string place_str ← format_field_place(st.local_id, moved_idx)
         return TupleOperandDecodeResult { operand ← null, error ← make_field_diag("consumed_field_reuse", ctx.typed_id, source, place_str, moved_idx, "reuse of tuple with consumed non-Copy field (place: §, field_index: §)"(place_str, moved_idx)) }
     }
@@ -1271,12 +1271,12 @@ fn refuse_borrow_rvalue(TupleLowerCtx ctx, value ref_val, diagnostic.SourceLocat
                 let value blid_val ← value.get(value.get(base_raw, "kind"), "Local")
                 let value field_arr ← value.get(pparts[1], "Field")
 
-                if blid_val ⊨ int and field_arr ⊨ list<value> {
+                if blid_val ⊨ signed and field_arr ⊨ list<value> {
                     let list<value> fparts ↤ field_arr ⊥ []
 
-                    if fparts.length() ≡ 2 and fparts[1] ⊨ int {
-                        let int blid ← blid_val ↦ int ⊥ -1
-                        let int fidx ← fparts[1] ↦ int ⊥ -1
+                    if fparts.length() ≡ 2 and fparts[1] ⊨ signed {
+                        let signed blid ← blid_val ↦ signed ⊥ -1
+                        let signed fidx ← fparts[1] ↦ signed ⊥ -1
                         let string place_str ← format_field_place(blid, fidx)
                         return make_field_diag("escaping_field_borrow", ctx.typed_id, source, place_str, fidx, "escaping borrow of tuple field is refused (place: §, field_index: §)"(place_str, fidx))
                     }
@@ -1286,8 +1286,8 @@ fn refuse_borrow_rvalue(TupleLowerCtx ctx, value ref_val, diagnostic.SourceLocat
 
         let value local_val ← value.get(value.get(praw, "kind"), "Local")
 
-        if local_val ⊨ int {
-            let int lid ← local_val ↦ int ⊥ -1
+        if local_val ⊨ signed {
+            let signed lid ← local_val ↦ signed ⊥ -1
             let TupleLocalState ∪ none st ← lookup_local_state(ctx, lid)
 
             if st ≢ null and st.ty.kind ≡ KIND_TUPLE2 {
@@ -1305,13 +1305,13 @@ fn lower_assign_field_target(mut TupleLowerCtx ctx, TupleLocalState lhs_st, Plac
         return make_diag("unsupported_projection", ctx.typed_id, source, "field assignment requires a 2-tuple destination local")
     }
 
-    let int ∪ none fidx_opt ← pref.field_index
+    let signed ∪ none fidx_opt ← pref.field_index
 
     if fidx_opt ≡ null {
         return make_diag("out_of_range_projection", ctx.typed_id, source, "missing destination tuple field index")
     }
 
-    let int fidx ← fidx_opt
+    let signed fidx ← fidx_opt
     let string place_str ← format_field_place(lhs_st.local_id, fidx)
     let FieldType ∪ none fty ← tuple_field_type(lhs_st.ty, fidx)
 
@@ -1327,7 +1327,7 @@ fn lower_assign_field_target(mut TupleLowerCtx ctx, TupleLocalState lhs_st, Plac
         return make_field_diag("dead_local_write", ctx.typed_id, source, place_str, fidx, "write to dead tuple field (place: §, field_index: §)"(place_str, fidx))
     }
 
-    let int sibling_idx ← when fidx ≡ 0 then 1 else 0
+    let signed sibling_idx ← when fidx ≡ 0 then 1 else 0
 
     if field_avail_of(lhs_st, sibling_idx) ≢ AVAIL_INIT {
         return make_field_diag("unsupported_partial_init", ctx.typed_id, source, place_str, fidx, "tuple field write requires initialized sibling field (place: §, field_index: §)"(place_str, fidx))
@@ -1465,11 +1465,11 @@ fn lower_assign_stmt(mut TupleLowerCtx ctx, value assign_val, diagnostic.SourceL
 }
 
 fn lower_storage_marker(mut TupleLowerCtx ctx, value local_id_val, string next_life, diagnostic.SourceLocation ∪ none source) → TupleDiag ∪ none {
-    if local_id_val ⊭ int {
+    if local_id_val ⊭ signed {
         return make_diag("bad_local_slot", ctx.typed_id, source, "storage marker local id must be an integer")
     }
 
-    let int lid ← local_id_val ↦ int ⊥ -1
+    let signed lid ← local_id_val ↦ signed ⊥ -1
     let TupleLocalState ∪ none st ← lookup_local_state(ctx, lid)
 
     if st ≡ null {
@@ -1495,7 +1495,7 @@ fn lower_return_stmt(mut TupleLowerCtx ctx, diagnostic.SourceLocation ∪ none s
     }
 
     if ret_st.life ≡ "partial" or (ret_st.life ≡ AVAIL_MOVED and ret_st.ty.kind ≡ KIND_TUPLE2) {
-        let int moved_idx ← first_moved_field_index(ret_st)
+        let signed moved_idx ← first_moved_field_index(ret_st)
         let string place_str ← format_field_place(0, moved_idx)
         return make_field_diag("consumed_field_reuse", ctx.typed_id, source, place_str, moved_idx, "return of tuple with consumed non-Copy field (place: §, field_index: §)"(place_str, moved_idx))
     }
@@ -1595,7 +1595,7 @@ fn lower_statement(mut TupleLowerCtx ctx, value stmt_val) → TupleDiag ∪ none
     return make_diag("unsupported_statement", ctx.typed_id, loc, "unsupported statement kind `§`"(k ⁇ "unknown"))
 }
 
-fn pad_sort_id(int n) → string {
+fn pad_sort_id(signed n) → string {
     let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
     mut string zeros ← ""
 
@@ -1606,7 +1606,7 @@ fn pad_sort_id(int n) → string {
     return "§§"(zeros, digits)
 }
 
-fn local_role_for(int lid, int arg_count) → string {
+fn local_role_for(signed lid, signed arg_count) → string {
     if lid ≡ 0 then return naming.ROLE_RETURN
 
     if lid ≽ 1 and lid ≼ arg_count then return naming.ROLE_PARAM
@@ -1640,13 +1640,13 @@ fn decode_sig_inputs(value sig_val, TypeEnv env, string typed_id, diagnostic.Sou
     return out
 }
 
-fn validate_and_register_local(value item, int pos, int arg_count, TypeEnv env, list<FieldType> sig_inputs, FieldType sig_output, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, TupleLocalState> states, mut list<int> ids) → TupleDiag ∪ none {
+fn validate_and_register_local(value item, signed pos, signed arg_count, TypeEnv env, list<FieldType> sig_inputs, FieldType sig_output, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, TupleLocalState> states, mut list<signed> ids) → TupleDiag ∪ none {
     if item ⊭ map<string, value> {
         return make_diag("bad_local_slot", typed_id, fn_source, "local entry at position § is not an object"(pos))
     }
 
     let value idx_val ← value.get(item, "index")
-    let int lid ← when idx_val ⊨ int then idx_val ↦ int ⊥ pos else pos
+    let signed lid ← when idx_val ⊨ signed then idx_val ↦ signed ⊥ pos else pos
 
     if lid ≺ 0 or states.has("§"(lid)) {
         return make_diag("bad_local_slot", typed_id, fn_source, "invalid or duplicate local slot id `§`"(lid))
@@ -1727,7 +1727,7 @@ fn init_lower_context(value ok_val, string typed_id, naming.ItemNameTable item_n
         return TupleBodyInitResult { ctx ← null, error ← make_diag("missing_locals", typed_id, fn_source, "function body is missing `locals` table") }
     }
 
-    let int arg_count ← value.get(locals_val, "arg_count") ↦ int ⊥ -1
+    let signed arg_count ← value.get(locals_val, "arg_count") ↦ signed ⊥ -1
 
     if arg_count ≢ sig_inputs.length() {
         return TupleBodyInitResult { ctx ← null, error ← make_diag("bad_local_slot", typed_id, fn_source, "locals arg_count (§) does not match signature inputs (§)"(arg_count, sig_inputs.length())) }
@@ -1742,8 +1742,8 @@ fn init_lower_context(value ok_val, string typed_id, naming.ItemNameTable item_n
     let list<value> raw_locals ↤ list_val ⊥ []
     let naming.BodyNameTable body_names ← naming.allocate_body_names(typed_id, locals_val, item_names, "en")
     mut map<string, TupleLocalState> states ← empty
-    mut list<int> raw_ids ← []
-    mut int pos ← 0
+    mut list<signed> raw_ids ← []
+    mut signed pos ← 0
 
     for from raw_locals let item {
         let TupleDiag ∪ none err ← validate_and_register_local(item, pos, arg_count, env, sig_inputs, sig_output, body_names, typed_id, fn_source, mut states, mut raw_ids)
@@ -1757,7 +1757,7 @@ fn init_lower_context(value ok_val, string typed_id, naming.ItemNameTable item_n
         return TupleBodyInitResult { ctx ← null, error ← make_diag("bad_local_slot", typed_id, fn_source, "locals table is missing return slot 0") }
     }
 
-    mut int p ← 1
+    mut signed p ← 1
 
     for ∞ while p ≼ arg_count {
         if ¬ states.has("§"(p)) {
@@ -1767,7 +1767,7 @@ fn init_lower_context(value ok_val, string typed_id, naming.ItemNameTable item_n
         p ↑
     }
 
-    let list<int> sorted_ids ← sort via asc from raw_ids let id {
+    let list<signed> sorted_ids ← sort via asc from raw_ids let id {
         return pad_sort_id(id)
     }
     return TupleBodyInitResult { ctx ← TupleLowerCtx { typed_id ← typed_id, arg_count ← arg_count, return_ty ← sig_output, env ← env, body_names ← body_names, files ← files, fn_source ← fn_source, states ← states, local_order ← sorted_ids, stmts ← [], returned ← false }, error ← null }
@@ -1808,7 +1808,7 @@ fn fresh_temp(mut RenderState rs, string prefix) → string {
 
 fn pick_mut_shadow_name(string base_name, mut map<string, bool> used) → string {
     mut string cand ← "mut_" + base_name
-    mut int attempt ← 1
+    mut signed attempt ← 1
 
     for ∞ while used.has(cand) {
         cand ← "mut_§_§"(base_name, attempt)
@@ -1825,7 +1825,7 @@ fn remap_name(string raw_name, map<string, string> name_remap) → string {
     return raw_name
 }
 
-fn emit_destructure(string dst, string src_name, int field_idx) → string {
+fn emit_destructure(string dst, string src_name, signed field_idx) → string {
     if field_idx ≡ 0 {
         return "    let [§, ?] ← §"(dst, src_name)
     }
@@ -1845,7 +1845,7 @@ fn emit_local_store(mut RenderState rs, LoweredTupleStmt st, string expr, mut li
     }
 
     rs.declared_locals[lid_key] ← true
-    let int count ← when rs.assign_counts.has(lid_key) then rs.assign_counts[lid_key] else 1
+    let signed count ← when rs.assign_counts.has(lid_key) then rs.assign_counts[lid_key] else 1
     let string kw ← when count ≻ 1 then "mut" else "let"
     lines.append("    § § § ← §"(kw, ty_name, dst, expr))
 }
@@ -1890,7 +1890,7 @@ fn render_stmt(mut RenderState rs, LoweredTupleStmt st, mut list<string> lines) 
     if st.kind ≡ "assign_field" and st.op0 ≢ null {
         let string fval ← emit_operand_into_temp(mut rs, st.op0, "eval", mut lines)
         let string dst ← remap_name(st.target_name ⁇ "ret_0", rs.name_remap)
-        let int fidx ← st.target_field_index ⁇ 0
+        let signed fidx ← st.target_field_index ⁇ 0
         let string keep ← fresh_temp(mut rs, "keep")
 
         if fidx ≡ 0 {
@@ -1930,7 +1930,7 @@ fn render_stmt(mut RenderState rs, LoweredTupleStmt st, mut list<string> lines) 
 fn render_lowered_tuple_function(LoweredTupleFn func) → string {
     mut list<string> param_parts ← []
     mut map<string, bool> used_names ← empty
-    mut map<string, int> assign_counts ← empty
+    mut map<string, signed> assign_counts ← empty
     mut map<string, bool> param_ids ← empty
 
     for from func.params let p {

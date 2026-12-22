@@ -14,7 +14,7 @@ fn bump<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> t, i32 step) → void
     }
 }
 
-fn host_helper(int x) → int {
+fn host_helper(signed x) → signed {
     return x + 1
 }
 
@@ -22,7 +22,7 @@ main {
     let size N ← 4
     mut tensor<f32, [size N]> t ← tf32[size N] {}
     let tensor<f32, [size N]> z ← tf32[size N] {}
-    let int steps ← 5
+    let signed steps ← 5
 
     do device {
         for exclusive steps let k {

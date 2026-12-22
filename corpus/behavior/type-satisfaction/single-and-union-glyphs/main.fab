@@ -7,11 +7,11 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-type Scalar = int ∪ string
+type Scalar = signed ∪ string
 
-fn describe_inline(int ∪ string ∪ bool x) → string {
-    if x ⊨ int ∪ string {
-        if x ⊨ int {
+fn describe_inline(signed ∪ string ∪ bool x) → string {
+    if x ⊨ signed ∪ string {
+        if x ⊨ signed {
             return "int:§"(x + 1)
         }
 
@@ -25,7 +25,7 @@ fn describe_inline(int ∪ string ∪ bool x) → string {
     return "bool:false"
 }
 
-fn describe_negated(int ∪ string ∪ bool x) → string {
+fn describe_negated(signed ∪ string ∪ bool x) → string {
     if x ⊭ Scalar {
         if x {
             return "neg-bool:true"
@@ -34,14 +34,14 @@ fn describe_negated(int ∪ string ∪ bool x) → string {
         return "neg-bool:false"
     }
 
-    if x ⊨ int {
+    if x ⊨ signed {
         return "neg-int:§"(x)
     }
 
     return "neg-str:§"(x)
 }
 
-fn describe_opt(int ∪ none x) → string {
+fn describe_opt(signed ∪ none x) → string {
     if x ⊭ none {
         return "some:§"(x + 10)
     }

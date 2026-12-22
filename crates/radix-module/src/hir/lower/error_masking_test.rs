@@ -56,7 +56,7 @@ const REPRO_A_LIB: &str = r"
 @ public
 union Kind {
     Alpha,
-    Gamma { int n }
+    Gamma { signed n }
 }
 @ public
 fn faci_ok() → Kind {
@@ -101,7 +101,7 @@ const REPRO_B_LIB: &str = r"
 @ public
 union Kind {
     Alpha,
-    Gamma { int n }
+    Gamma { signed n }
 }
 @ public
 enum Mark {

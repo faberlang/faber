@@ -161,7 +161,7 @@ fn universal_nan_claims_only_literal_slots_across_locales() {
     }
 
     let declaration =
-        crate::test_support::parse_program_la("functio nan(numerus x) → numerus { redde x }");
+        crate::test_support::parse_program_la("functio nan(signatus x) → signatus { redde x }");
     assert!(
         declaration.success(),
         "parse errors: {:?}",

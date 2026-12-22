@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E0289"]
 
 +++ faber
-functio f() fiunt fiet → numerus {
+functio f() fiunt fiet → signatus {
     cede 1
 }

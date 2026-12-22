@@ -8,13 +8,13 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio idx() → numerus {
+functio idx() → signatus {
     console.out ⇇ "§\n"("idx")
     redde 0
 }
 
 incipit {
-    varia lista<numerus> xs ← [0, 0]
+    varia lista<signatus> xs ← [0, 0]
     xs[idx()] ↤ "7"
     console.out ⇇ "§\n"(xs[0])
 }

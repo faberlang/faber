@@ -13,8 +13,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int b ← 2
-    let int e ← -1
+    let signed b ← 2
+    let signed e ← -1
     console.out ⇇ "§\n"("before")
     console.out ⇇ "§\n"(b.power(e))
     console.out ⇇ "§\n"("after")

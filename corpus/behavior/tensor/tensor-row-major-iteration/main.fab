@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    varia tensor<numerus, [2, 3]> grid ← vacua
+    varia tensor<signatus, [2, 3]> grid ← vacua
     grid[[0, 0]] ← 1
     grid[[0, 1]] ← 2
     grid[[0, 2]] ← 3
@@ -16,7 +16,7 @@ incipit {
     grid[[1, 1]] ← 5
     grid[[1, 2]] ← 6
     grid.ponde([1, 2], 9)
-    sit lista<numerus> coordinates ← [1, 1]
+    sit lista<signatus> coordinates ← [1, 1]
     grid.ponde(coordinates, 5)
     console.out ⇇ "§\n"(grid[[1, 2]])
     console.out ⇇ "§\n"(grid.accipe([1, 2]))
@@ -26,7 +26,7 @@ incipit {
         console.out ⇇ "§ § §\n"(row, column, value)
     }
 
-    varia tensor<numerus, [2]> line ← vacua
+    varia tensor<signatus, [2]> line ← vacua
     line[0] ← 7
     line[1] ← 8
 

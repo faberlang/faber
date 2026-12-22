@@ -19,7 +19,7 @@ import from "norma:console"
 main {
     # `return null` sets state to `none` and continues to later elements:
     # x=1 -> 11; x=0 -> null; x=5 -> (acc is null) -> 500
-    let int ∪ none resumed ← reduce from [1, 0, 5] carry 10 as acc let x {
+    let signed ∪ none resumed ← reduce from [1, 0, 5] carry 10 as acc let x {
         if x ≡ 0 {
             return null
         }
@@ -33,7 +33,7 @@ main {
     console.out ⇇ "§\n"(resumed)
 
     # `return null` on the last element yields `none`
-    let int ∪ none ends_null ← reduce from [1, 0] carry 10 as acc let x {
+    let signed ∪ none ends_null ← reduce from [1, 0] carry 10 as acc let x {
         if x ≡ 0 {
             return null
         }
@@ -43,7 +43,7 @@ main {
     console.out ⇇ "§\n"(ends_null)
 
     # `stop` after `return null` preserves `none` as the last accepted state
-    let int ∪ none stop_after_null ← reduce from [1, 0, -1, 9] carry 10 as acc let x {
+    let signed ∪ none stop_after_null ← reduce from [1, 0, -1, 9] carry 10 as acc let x {
         if x ≺ 0 {
             stop
         }

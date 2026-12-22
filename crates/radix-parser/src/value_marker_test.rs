@@ -100,14 +100,14 @@ fn declared_mode(source: &str) -> (Option<TypeMode>, bool) {
 
 #[test]
 fn value_marker_copy_lands_on_the_declared_type() {
-    let (mode, init_is_ident) = declared_mode("incipit {\n    sit lista<numerus> b ← copy a\n}");
+    let (mode, init_is_ident) = declared_mode("incipit {\n    sit lista<signatus> b ← copy a\n}");
     assert_eq!(mode, Some(TypeMode::Copy));
     assert!(init_is_ident, "the marker is not part of the initializer");
 }
 
 #[test]
 fn value_marker_own_lands_on_the_declared_type() {
-    let (mode, init_is_ident) = declared_mode("incipit {\n    sit lista<numerus> b ← own a\n}");
+    let (mode, init_is_ident) = declared_mode("incipit {\n    sit lista<signatus> b ← own a\n}");
     assert_eq!(mode, Some(TypeMode::Own));
     assert!(init_is_ident);
 }
@@ -139,13 +139,13 @@ fn value_marker_words_stay_identifiers_without_an_operand() {
 
 #[test]
 fn binding_marker_copy_is_retired_in_the_latin_surface() {
-    let result = parse_program_la("incipit {\n    sit copy lista<numerus> b ← a\n}");
+    let result = parse_program_la("incipit {\n    sit copy lista<signatus> b ← a\n}");
     assert_binding_marker_retired(&result, "sit", "copy", "b");
 }
 
 #[test]
 fn binding_marker_own_is_retired_in_the_latin_surface() {
-    let result = parse_program_la("incipit {\n    varia own lista<numerus> b ← a\n}");
+    let result = parse_program_la("incipit {\n    varia own lista<signatus> b ← a\n}");
     assert_binding_marker_retired(&result, "varia", "own", "b");
 }
 
@@ -171,7 +171,7 @@ fn binding_marker_is_retired_in_the_la_surface_spellings() {
 
 #[test]
 fn binding_marker_retirement_leaves_parameter_markers_alone() {
-    let _ = parse_ok_la("functio f(copy lista<numerus> xs, own lista<numerus> ys) → vacuum {}");
+    let _ = parse_ok_la("functio f(copy lista<signatus> xs, own lista<signatus> ys) → vacuum {}");
 }
 
 #[test]

@@ -60,9 +60,9 @@ main {
 #[test]
 fn float_classification_methods_reject_integer_and_string_receivers() {
     for source in [
-        "fn bad(int x) → bool { return x.finite() }",
-        "fn bad(int x) → bool { return x.infinite() }",
-        "fn bad(int x) → bool { return x.nan() }",
+        "fn bad(signed x) → bool { return x.finite() }",
+        "fn bad(signed x) → bool { return x.infinite() }",
+        "fn bad(signed x) → bool { return x.nan() }",
         "fn bad(string x) → bool { return x.finite() }",
     ] {
         let result = analyze_source_en(source);

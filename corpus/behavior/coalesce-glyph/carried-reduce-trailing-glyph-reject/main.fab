@@ -4,7 +4,7 @@ diagnostics = ["E0221"]
 
 +++ faber
 main {
-    let list<int> xs ← [1, 2]
-    let int total ← reduce from xs carry 0 as t let x { return t + x } ⁇ -1
-    let int ? ← total
+    let list<signed> xs ← [1, 2]
+    let signed total ← reduce from xs carry 0 as t let x { return t + x } ⁇ -1
+    let signed ? ← total
 }

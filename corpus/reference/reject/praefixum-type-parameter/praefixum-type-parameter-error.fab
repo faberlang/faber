@@ -44,8 +44,8 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   praefixum-type-parameter-error.expected — the stable diagnostic identity.
 
-fn longitudo<T>(T x) → int {
-    const int n = comptime {
+fn longitudo<T>(T x) → signed {
+    const signed n = comptime {
         mut list<T> xs ← empty
         return xs.length()
     }

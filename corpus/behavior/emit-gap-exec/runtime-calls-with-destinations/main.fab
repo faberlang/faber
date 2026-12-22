@@ -11,7 +11,7 @@ import from "norma:console"
 # A template format, an assertion and a collection length each run as a call
 # whose result lands in its destination.
 main {
-    let list<int> xs ← [4, 5, 6]
+    let list<signed> xs ← [4, 5, 6]
     let string line ← "n=§"(xs.length())
     assert xs.length() ≡ 3
     console.out ⇇ "§\n"(line)

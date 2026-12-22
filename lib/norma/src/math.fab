@@ -116,25 +116,25 @@ fn at_least(float a, float b) → bool {
 
 # Why: Perfectum twin of `∧` — bitwise AND on integer numerus operands.
 @ public
-fn bit_and(int a, int b) → int {
+fn bit_and(signed a, signed b) → signed {
     return a ∧ b
 }
 
 # Why: Perfectum twin of `∨` — bitwise OR on integer numerus operands.
 @ public
-fn bit_or(int a, int b) → int {
+fn bit_or(signed a, signed b) → signed {
     return a ∨ b
 }
 
 # Why: Perfectum twin of `⊻` — bitwise XOR on integer numerus operands.
 @ public
-fn bit_xor(int a, int b) → int {
+fn bit_xor(signed a, signed b) → signed {
     return a ⊻ b
 }
 
 # Why: Perfectum twin of `∼` — bitwise complement of integer numerus a.
 @ public
-fn bit_not(int a) → int {
+fn bit_not(signed a) → signed {
     return ∼ a
 }
 
@@ -144,13 +144,13 @@ fn bit_not(int a) → int {
 
 # Why: Perfectum twin of `⇐` — left-shift a by b bit positions.
 @ public
-fn shift_left(int a, int b) → int {
+fn shift_left(signed a, signed b) → signed {
     return a ⇐ b
 }
 
 # Why: Perfectum twin of `⇒` — right-shift a by b bit positions.
 @ public
-fn shift_right(int a, int b) → int {
+fn shift_right(signed a, signed b) → signed {
     return a ⇒ b
 }
 
@@ -236,7 +236,7 @@ fn exp_impl(float x) → float {
 
     if x ≺ -745.1332191019412 then return 0.0
 
-    let int k ← ⌊x * 1.4426950408889634⌉
+    let signed k ← ⌊x * 1.4426950408889634⌉
     let float kf ↤ k
     let float r ← x - kf * LN2_HI() - kf * LN2_LO()
     return scale2(exp_series(r), k)
@@ -261,7 +261,7 @@ fn ln_impl(float x) → float {
     if x ≡ ∞ then return ∞
 
     mut float m ← x
-    mut int e ← 0
+    mut signed e ← 0
 
     if biased_exponent(m) ≡ 0 {
         m ← m * 18014398509481984.0
@@ -304,7 +304,7 @@ fn sqrt(float x) → float {
     if x ≡ ∞ then return x
 
     mut float m ← x
-    mut int e ← 0
+    mut signed e ← 0
 
     if biased_exponent(m) ≡ 0 {
         m ← m * 18014398509481984.0
@@ -356,11 +356,11 @@ fn bits(float x) → u64 {
 
 # Why: Biased exponent field (0 = zero/subnormal, 2047 = ∞/NaN).
 @ private
-fn biased_exponent(float x) → int {
+fn biased_exponent(float x) → signed {
     let u64 field ← (bits(x) ⇒ 52) ∧ 2047 ∷ u64
 
     # The 11-bit mask keeps field below 2048, so the default never applies.
-    return field ↦ int ⊥ 0
+    return field ↦ signed ⊥ 0
 }
 
 # Why: NaN test on the bit fields — independent of each lane's NaN comparison.
@@ -387,7 +387,7 @@ fn unit_mantissa(float x) → float {
 
 # Why: Exact 2^k for normal exponents k in [-1022, 1023].
 @ private
-fn pow2(int k) → float {
+fn pow2(signed k) → float {
     # k ≽ -1022 keeps k + 1023 non-negative, so the default never applies.
     let u64 field ↤ k + 1023 ⊥ 0
 
@@ -400,9 +400,9 @@ fn pow2(int k) → float {
 
 # Why: v · 2^k for k in [-2044, 2046] in at most three exact power-of-two steps.
 @ private
-fn scale2(float v, int k) → float {
+fn scale2(float v, signed k) → float {
     mut float out ← v
-    mut int rest ← k
+    mut signed rest ← k
 
     if rest ≻ 1023 {
         out ← out * pow2(1023)
@@ -424,14 +424,14 @@ fn scale2(float v, int k) → float {
 # Why: Quadrant (mod 4) and remainder in [-π/4, π/4] of a reduced angle.
 @ private
 class AngleReduction {
-    mut int quadrant
+    mut signed quadrant
     mut float angle
 }
 
 # Why: 2/π as 24-bit big-endian chunks: 2/π = Σ c[i]·2^(−24(i+1)); 1296 bits
 # cover the largest f64 exponent.
 @ private
-fn two_over_pi() → list<int> {
+fn two_over_pi() → list<signed> {
     return [10680707, 7228996, 1387004, 2578385, 16069853, 12639074, 9804092, 4427841, 16666979, 11263675, 12935607, 2387514, 4345298, 14681673, 3074569, 13734428, 16653803, 1880361, 10960616, 8533493, 3062596, 8710556, 7349940, 6258241, 3772886, 3769171, 3798172, 8675211, 12450088, 3874808, 9961438, 366607, 15675153, 9132554, 7151469, 3571407, 2607881, 12013382, 4155038, 6285869, 7677882, 13102053, 15825725, 473591, 9065106, 15363067, 6271263, 9264392, 5636912, 4652155, 7056368, 13614112, 10155062, 1944035]
 }
 
@@ -440,43 +440,43 @@ fn two_over_pi() → list<int> {
 # 168 fraction bits), so no precision is lost for any f64 magnitude.
 @ private
 fn reduce_half_pi(float a) → AngleReduction {
-    let int mask ← 16777215
+    let signed mask ← 16777215
     let u64 fraction ← bits(a) ∧ 4503599627370495 ∷ u64
 
     # fraction is masked to 52 bits, so the default never applies.
-    let int mantissa ← (fraction ↦ int ⊥ 0) + 4503599627370496
-    let int e ← biased_exponent(a) - 1075
-    let int q ← (e + 2400) / 24 - 100
-    let int s ← e - 24 * q
+    let signed mantissa ← (fraction ↦ signed ⊥ 0) + 4503599627370496
+    let signed e ← biased_exponent(a) - 1075
+    let signed q ← (e + 2400) / 24 - 100
+    let signed s ← e - 24 * q
 
     # a = (mantissa · 2^s) · 2^(24q); split mantissa · 2^s into 24-bit limbs.
     # The top limb is nonzero only when s > 19 (shift counts stay below 64).
-    mut int top ← 0
+    mut signed top ← 0
 
     if s ≻ 19 then top ← mantissa ⇒ (72 - s)
 
-    let list<int> limbs ← [(mantissa ∧ ((1 ⇐ (24 - s)) - 1)) ⇐ s, (mantissa ⇒ (24 - s)) ∧ mask, (mantissa ⇒ (48 - s)) ∧ mask, top]
-    let list<int> table ← two_over_pi()
+    let list<signed> limbs ← [(mantissa ∧ ((1 ⇐ (24 - s)) - 1)) ⇐ s, (mantissa ⇒ (24 - s)) ∧ mask, (mantissa ⇒ (48 - s)) ∧ mask, top]
+    let list<signed> table ← two_over_pi()
 
     # acc[l] holds the coefficient of 2^(−24l); l = 0 is the integer part.
-    mut list<int> acc ← [0, 0, 0, 0, 0, 0, 0, 0]
+    mut list<signed> acc ← [0, 0, 0, 0, 0, 0, 0, 0]
 
     for exclusive 4 let j {
         for exclusive 8 let l {
-            let int i ← l - 1 + q + j
+            let signed i ← l - 1 + q + j
 
             if i ≽ 0 and i ≺ table.length() then acc[l] ← acc[l] + limbs[j] * table[i]
         }
     }
 
     for reverse 1 … 7 let l {
-        let int previous ← l - 1
+        let signed previous ← l - 1
         acc[previous] ← acc[previous] + (acc[l] ⇒ 24)
         acc[l] ← acc[l] ∧ mask
     }
 
     # Round to the nearest quadrant; take the fraction as ±(distance) in [0, ½].
-    mut int quadrant ← acc[0] ∧ 7
+    mut signed quadrant ← acc[0] ∧ 7
     let bool upper ← acc[1] ≽ 8388608
 
     if upper then quadrant ↑
@@ -484,7 +484,7 @@ fn reduce_half_pi(float a) → AngleReduction {
     mut float f ← 0.0
 
     for reverse 1 … 7 let l {
-        mut int limb ← acc[l]
+        mut signed limb ← acc[l]
 
         if upper then limb ← mask - limb
 

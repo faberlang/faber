@@ -7,7 +7,7 @@ diagnostics = ["E0877"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> unbounded ← [1, 2]
-    sit lista<numerus, [8]> bounded ← unbounded
+    sit lista<signatus> unbounded ← [1, 2]
+    sit lista<signatus, [8]> bounded ← unbounded
     console.out ⇇ "§\n"( bounded)
 }

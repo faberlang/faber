@@ -8,5 +8,5 @@ check_only = true
 +++ faber
 incipit {
     sit tensor<fractus, []> b ← vacua
-    sit _ a ← b ↠ numerus via trunc
+    sit _ a ← b ↠ signatus via trunc
 }

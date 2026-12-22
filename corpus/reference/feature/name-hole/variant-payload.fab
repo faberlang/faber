@@ -20,11 +20,11 @@ import from "norma:console"
 
 union Shape {
     Circle {
-        int r
+        signed r
     },
     Rect {
-        int w
-        int h
+        signed w
+        signed h
     }
 }
 

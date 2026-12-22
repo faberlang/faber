@@ -33,11 +33,11 @@ fn mutable_shape_list_initializer_witness_is_not_used_after_mutation() {
     config.locale_pack = Some(pack);
     let result = crate::test_support::analyze_source_with_config(
         r#"main {
-    mut list<int> dimensions ← [2, 2]
+    mut list<signed> dimensions ← [2, 2]
     dimensions[0] ← 3
     let list<f32> data ← [1.0, 2.0, 3.0, 4.0]
     let tensor<f32, size dimensions> direct ← data ↦ tensor<f32, size dimensions>
-    let list<int> alias ← dimensions
+    let list<signed> alias ← dimensions
     let tensor<f32, size alias> copied ← data ↦ tensor<f32, size alias>
     let tensor<f32, [2, 2]> base ← data ↦ tensor<f32, [2, 2]>
     let tensor<f32, size dimensions> reshaped ← base.reshape(dimensions)
@@ -67,7 +67,7 @@ fn immutable_shape_list_still_infers_shape_after_a_function_call() {
         r#"fn do_nothing() { }
 
 main {
-    let list<int> dimensions ← [2, 2]
+    let list<signed> dimensions ← [2, 2]
     do_nothing()
     let list<f32> data ← [1.0, 2.0, 3.0, 4.0]
     let tensor<f32, [2, 2]> base ← data ↦ tensor<f32, [2, 2]>
@@ -135,8 +135,8 @@ fn generic_tensor_call_keeps_immutable_scalar_shape_witness_and_carrier_guards()
 
 main {
     let list<f32> data ← [1.0, 2.0, 3.0, 4.0]
-    let int n ← data.length() / 2
-    let int m ← data.length() / 2
+    let signed n ← data.length() / 2
+    let signed m ← data.length() / 2
     let tensor<f32, [size n, size n]> source ← data ↦ tensor<f32, [size n, size n]>
     let tensor<f32, [size m, size n]> other ← data ↦ tensor<f32, [size m, size n]>
     let tensor<f32, [size n, size n]> result ← keep_first(source, other)
@@ -233,13 +233,13 @@ fn tensor_constructor_shape_affine_scalar_expression_matches_annotation() {
             .expect("English locale pack"),
     );
     let result = crate::test_support::analyze_source_with_config(
-        r#"fn runtime_size(int value) → int {
+        r#"fn runtime_size(signed value) → signed {
     return value
 }
 
 main {
     let list<f32> flat ← [1.0, 2.0, 3.0]
-    let int n ← runtime_size(4)
+    let signed n ← runtime_size(4)
     let tensor<f32, [size (n - 1)]> dynamic ← flat ↦ tensor<f32, [size (n - 1)]>
 }
 "#,
@@ -252,13 +252,13 @@ main {
 fn computed_index_arithmetic_keeps_the_i64_slot_type() {
     crate::test_support::assert_accepts_la(
         r"incipit {
-    varia tensor<numerus, [3]> rows ← vacua
-    varia tensor<numerus, [3, 4]> grid ← vacua
+    varia tensor<signatus, [3]> rows ← vacua
+    varia tensor<signatus, [3, 4]> grid ← vacua
     itera ex rows apud [i] filum lane sit value {
         itera ab 0 ‥ 3 sit j {
             grid[[i, j + 1]] ← value + 1
             grid.ponde([i, j + 1], value + 1)
-            sit numerus next ← grid.accipe([i, j + 1])
+            sit signatus next ← grid.accipe([i, j + 1])
             grid[[i, j]] ← next
         }
     }
@@ -270,23 +270,23 @@ fn computed_index_arithmetic_keeps_the_i64_slot_type() {
 fn computed_scalar_tensor_index_read_and_write() {
     crate::test_support::assert_accepts_la(
         r"incipit {
-    varia tensor<numerus, [4]> values ← vacua
-    sit numerus i ← 2
+    varia tensor<signatus, [4]> values ← vacua
+    sit signatus i ← 2
     values[i - 1] ← 7
-    sit numerus result ← values[i - 1]
+    sit signatus result ← values[i - 1]
 }",
     );
     rejects_with_id(
         r"incipit {
-    sit tensor<numerus, [2, 2]> values ← vacua
-    sit numerus i ← 1
+    sit tensor<signatus, [2, 2]> values ← vacua
+    sit signatus i ← 1
     nota values[i - 1]
 }",
         radix_diagnostics::DiagnosticId::TensorScalarIndexRank,
     );
     rejects_with_id(
         r"incipit {
-    sit tensor<numerus, [4]> values ← vacua
+    sit tensor<signatus, [4]> values ← vacua
     nota values[1.0 + 2.0]
 }",
         radix_diagnostics::DiagnosticId::TensorBracketIndexIntegerOrList,

@@ -644,7 +644,7 @@ fn format_arity_literal_calls() {
 
 #[test]
 fn format_arity_shadowed_and_dynamic_calls() {
-    let source = r#"fn format(string template, int value) → string { return template }
+    let source = r#"fn format(string template, signed value) → string { return template }
 main { let string result ← format("§ §", 1) }"#;
     let unit = format_arity_analyze(source);
     assert!(unit.is_ok(), "{source}: {:?}", unit.diagnostics);

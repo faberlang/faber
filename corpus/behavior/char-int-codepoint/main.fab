@@ -9,9 +9,9 @@ import from "norma:console"
 
 main {
     let ascii[1] c ← '7'
-    console.out ⇇ "§\n"( c ↦ int)
-    console.out ⇇ "§\n"( '0' ↦ int)
-    console.out ⇇ "§\n"( 'x' ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"( c ↦ signed)
+    console.out ⇇ "§\n"( '0' ↦ signed)
+    console.out ⇇ "§\n"( 'x' ↦ signed ⊥ (-1))
     let ascii[1] letter ← 'A'
     console.out ⇇ "§\n"( letter ↦ u32 via code)
     let string[1] unicode ← "é" ↦ string[1] ⊥ "?"

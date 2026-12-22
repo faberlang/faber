@@ -13,17 +13,17 @@ interface Measured {
 }
 
 class Box<size D> implements Measured {
-    let int id
+    let signed id
     const size N = D
 
-    fn read(tensor<f32, [D]> shape) → int { return Box.N }
+    fn read(tensor<f32, [D]> shape) → signed { return Box.N }
 }
 
-fn forward<size D>(Box<size D> box, tensor<f32, [D]> shape) → int {
+fn forward<size D>(Box<size D> box, tensor<f32, [D]> shape) → signed {
     return box.read(shape)
 }
 
-fn serve(int n) → int {
+fn serve(signed n) → signed {
     let size D ← n
     let tensor<f32, [size D]> shape ← tf32[size D] {}
     let Box<size D> box ← Box<size D> { id ← 0 }

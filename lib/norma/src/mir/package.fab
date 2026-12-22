@@ -86,19 +86,19 @@ fn provider_document(pkg.Package package, string provider, list<string> module) 
 }
 
 @ public
-fn resolve_call_target(pkg.Package package, string owner, int caller_definition) → pkg.MirTarget ⇥ pkg.PackageError {
+fn resolve_call_target(pkg.Package package, string owner, signed caller_definition) → pkg.MirTarget ⇥ pkg.PackageError {
     let pkg.MirHandle handle ← pkg.mir_handle(package, owner, caller_definition)
     return pkg.resolve_link(package, owner, handle)
 }
 
 @ public
-fn resolve_nominal_target(pkg.Package package, string owner, int local_definition) → pkg.NominalTarget ⇥ pkg.PackageError {
+fn resolve_nominal_target(pkg.Package package, string owner, signed local_definition) → pkg.NominalTarget ⇥ pkg.PackageError {
     let pkg.MirHandle handle ← pkg.mir_handle(package, owner, local_definition)
     return pkg.resolve_nominal(package, owner, handle)
 }
 
 @ public
-fn select_unit(pkg.Package package, string owner, map<string, list<b8>> supplied, string tier, int max_doc_bytes, int max_sections) → ComposedUnit ⇥ string {
+fn select_unit(pkg.Package package, string owner, map<string, list<b8>> supplied, string tier, signed max_doc_bytes, signed max_sections) → ComposedUnit ⇥ string {
     let pkg.DocumentHandle handle
     let list<b8> raw
 
@@ -115,7 +115,7 @@ fn select_unit(pkg.Package package, string owner, map<string, list<b8>> supplied
 }
 
 @ public
-fn decode_document(pkg.Package package, string owner, map<string, list<b8>> supplied, int max_doc_bytes, int max_sections, types.MirLimits limits) → arena.MirDocument ⇥ string {
+fn decode_document(pkg.Package package, string owner, map<string, list<b8>> supplied, signed max_doc_bytes, signed max_sections, types.MirLimits limits) → arena.MirDocument ⇥ string {
     let pkg.DocumentHandle handle
     let list<b8> raw
 
@@ -146,7 +146,7 @@ fn decode_document(pkg.Package package, string owner, map<string, list<b8>> supp
 }
 
 @ public
-fn resolve_call(pkg.Package package, string owner, int caller_definition, map<string, list<b8>> supplied, int max_doc_bytes, int max_sections, types.MirLimits limits) → ResolvedMirCall ⇥ string {
+fn resolve_call(pkg.Package package, string owner, signed caller_definition, map<string, list<b8>> supplied, signed max_doc_bytes, signed max_sections, types.MirLimits limits) → ResolvedMirCall ⇥ string {
     let pkg.MirTarget target
 
     do {
@@ -162,7 +162,7 @@ fn resolve_call(pkg.Package package, string owner, int caller_definition, map<st
 }
 
 @ public
-fn compose_entry(pkg.Package package, map<string, list<b8>> supplied, int max_doc_bytes, int max_sections, types.MirLimits limits) → EntryComposition ⇥ string {
+fn compose_entry(pkg.Package package, map<string, list<b8>> supplied, signed max_doc_bytes, signed max_sections, types.MirLimits limits) → EntryComposition ⇥ string {
     let value entry_val
 
     do {

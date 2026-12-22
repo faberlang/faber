@@ -49,7 +49,7 @@ import from "norma:console"
 #   Desugars through the `capta` trap machinery; Go and TypeScript fail
 #   closed until they emit `capta`.
 
-fn half(int n) → int ⇥ string {
+fn half(signed n) → signed ⇥ string {
     if n % 2 ≢ 0 {
         throw "odd"
     }
@@ -57,23 +57,23 @@ fn half(int n) → int ⇥ string {
     return n / 2
 }
 
-fn fallback() → int {
+fn fallback() → signed {
     console.out ⇇ "§\n"("fallback")
     return -1
 }
 
 # Propagation: a bare failable call inside a `⇥` function sends the failure
 # on to this function's caller.
-fn quarter(int n) → int ⇥ string {
+fn quarter(signed n) → signed ⇥ string {
     return half(half(n))
 }
 
 # `⊥` also handles a propagated failure at the outer call site.
-fn safeQuarter(int n) → int {
+fn safeQuarter(signed n) → signed {
     return quarter(n) ⊥ (-1)
 }
 
-fn fatal(int n) → int ⇥ string {
+fn fatal(signed n) → signed ⇥ string {
     if n ≡ 0 {
         panic "fatal"
     }
@@ -83,13 +83,13 @@ fn fatal(int n) → int ⇥ string {
 
 main {
     # The call's value on success, the default on failure.
-    let int a ← half(8) ⊥ 0
-    let int b ← half(7) ⊥ (-1)
+    let signed a ← half(8) ⊥ 0
+    let signed b ← half(7) ⊥ (-1)
     console.out ⇇ "§ §\n"(a, b)
 
     # The default runs only when the call fails: `fallback` prints once.
-    let int c ← half(4) ⊥ fallback()
-    let int d ← half(5) ⊥ fallback()
+    let signed c ← half(4) ⊥ fallback()
+    let signed d ← half(5) ⊥ fallback()
     console.out ⇇ "§ §\n"(c, d)
     console.out ⇇ "§ §\n"(safeQuarter(8), safeQuarter(6))
 

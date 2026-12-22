@@ -44,6 +44,6 @@ import from "norma:console"
 #   inf-literal-range-error.expected — the stable diagnostic identity.
 
 main {
-    let int too_big ← 18446744073709551616
+    let signed too_big ← 18446744073709551616
     console.out ⇇ "§\n"( too_big)
 }

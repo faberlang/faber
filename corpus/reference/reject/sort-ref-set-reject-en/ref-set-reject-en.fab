@@ -19,7 +19,7 @@ import from "norma:console"
 
 # This exemplum intentionally fails to compile: `ref` is admitted on a map only.
 main {
-    mut set<int> s ← empty
+    mut set<signed> s ← empty
     s.add(1)
     console.out ⇇ "§\n"(sort via asc ref s)
 }

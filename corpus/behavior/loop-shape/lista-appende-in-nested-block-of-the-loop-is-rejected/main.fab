@@ -5,7 +5,7 @@ diagnostics = ["E1192"]
 
 +++ faber
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
+    varia lista<signatus> xs ← [1, 2, 3]
 
     itera ex xs sit x {
         si x ≻ 1 {

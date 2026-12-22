@@ -17,7 +17,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus ∪ nihil resumptum ← reducta ex [1, 0, 5] fer 10 ut acc sit x {
+    sit signatus ∪ nihil resumptum ← reducta ex [1, 0, 5] fer 10 ut acc sit x {
         si x ≡ 0 {
             redde nulla
         }
@@ -30,7 +30,7 @@ incipit {
     }
     console.out ⇇ "§\n"(resumptum)
 
-    sit numerus ∪ nihil finis_nulla ← reducta ex [1, 0] fer 10 ut acc sit x {
+    sit signatus ∪ nihil finis_nulla ← reducta ex [1, 0] fer 10 ut acc sit x {
         si x ≡ 0 {
             redde nulla
         }
@@ -39,7 +39,7 @@ incipit {
     }
     console.out ⇇ "§\n"(finis_nulla)
 
-    sit numerus ∪ nihil siste_post_nulla ← reducta ex [1, 0, -1, 9] fer 10 ut acc sit x {
+    sit signatus ∪ nihil siste_post_nulla ← reducta ex [1, 0, -1, 9] fer 10 ut acc sit x {
         si x ≺ 0 {
             siste
         }

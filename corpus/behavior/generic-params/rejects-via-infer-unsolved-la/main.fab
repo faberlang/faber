@@ -3,5 +3,5 @@ locale = "la"
 diagnostics = ["E0706"]
 
 +++ faber
-genus Capsa<via V> { varia numerus valor }
+genus Capsa<via V> { varia signatus valor }
 incipit { varia Capsa<via _> capsa ← vacua }

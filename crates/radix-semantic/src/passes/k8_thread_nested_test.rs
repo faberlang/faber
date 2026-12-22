@@ -35,9 +35,9 @@ fn rejected(source: &str, reason: &str) {
 fn nest(inner: &str) -> String {
     format!(
         r"incipit {{
-    varia tensor<numerus, [2]> rows ← vacua
-    varia tensor<numerus, [3]> cols ← vacua
-    varia tensor<numerus, [2, 3]> grid ← vacua
+    varia tensor<signatus, [2]> rows ← vacua
+    varia tensor<signatus, [3]> cols ← vacua
+    varia tensor<signatus, [2, 3]> grid ← vacua
     itera ex rows apud [i] filum lane sit row {{
         itera ex cols apud [j] filum lane sit col {{
             {inner}
@@ -55,10 +55,10 @@ fn legal_nested_thread_accepted() {
     // loop, and read what it wrote there.
     accepted(
         r"incipit {
-    varia tensor<numerus, [2]> rows ← vacua
-    varia tensor<numerus, [3]> cols ← vacua
-    varia tensor<numerus, [2]> sums ← vacua
-    varia tensor<numerus, [2, 3]> grid ← vacua
+    varia tensor<signatus, [2]> rows ← vacua
+    varia tensor<signatus, [3]> cols ← vacua
+    varia tensor<signatus, [2]> sums ← vacua
+    varia tensor<signatus, [2, 3]> grid ← vacua
     itera ex rows apud [i] filum lane sit row {
         sums[i] ← row
         itera ex cols apud [j] filum lane sit col {
@@ -86,9 +86,9 @@ fn nested_neighbor_write_rejected() {
     // A write at only the outer coordinate repeats across inner iterations.
     rejected(
         r"incipit {
-    varia tensor<numerus, [2]> rows ← vacua
-    varia tensor<numerus, [3]> cols ← vacua
-    varia tensor<numerus, [2]> sums ← vacua
+    varia tensor<signatus, [2]> rows ← vacua
+    varia tensor<signatus, [3]> cols ← vacua
+    varia tensor<signatus, [2]> sums ← vacua
     itera ex rows apud [i] filum lane sit row {
         itera ex cols apud [j] filum lane sit col {
             sums[i] ← col
@@ -109,10 +109,10 @@ fn inner_loop_local_mutation_only_where_independent() {
     // A sequential inner loop may accumulate into its outer iteration's local.
     accepted(
         r"incipit {
-    varia tensor<numerus, [2]> rows ← vacua
-    varia tensor<numerus, [3]> cols ← vacua
+    varia tensor<signatus, [2]> rows ← vacua
+    varia tensor<signatus, [3]> cols ← vacua
     itera ex rows apud [i] filum lane sit row {
-        varia numerus total ← row
+        varia signatus total ← row
         itera ex cols apud [j] sit col {
             total ← total + col
         }
@@ -122,15 +122,15 @@ fn inner_loop_local_mutation_only_where_independent() {
     );
     // An inner thread iteration owns only the locals its own body declares.
     accepted(&nest(
-        "varia numerus local ← col\n local ← local + row\n grid[[i, j]] ← local",
+        "varia signatus local ← col\n local ← local + row\n grid[[i, j]] ← local",
     ));
     // Updating the outer iteration's local from an inner thread is loop-carried.
     rejected(
         r"incipit {
-    varia tensor<numerus, [2]> rows ← vacua
-    varia tensor<numerus, [3]> cols ← vacua
+    varia tensor<signatus, [2]> rows ← vacua
+    varia tensor<signatus, [3]> cols ← vacua
     itera ex rows apud [i] filum lane sit row {
-        varia numerus total ← row
+        varia signatus total ← row
         itera ex cols apud [j] filum lane sit col {
             total ← total + col
         }
@@ -147,8 +147,8 @@ fn k3_reduction_exempt_from_loop_carried_mutation() {
     // into the iteration's own coordinate leaves it.
     accepted(
         r"incipit {
-    varia tensor<numerus, [2]> rows ← vacua
-    varia tensor<numerus, [3]> cols ← vacua
+    varia tensor<signatus, [2]> rows ← vacua
+    varia tensor<signatus, [3]> cols ← vacua
     itera ex rows apud [i] filum lane sit row {
         rows[i] ← reducta via summa ex cols apud [j] sit s { redde s + row }
     }
@@ -158,7 +158,7 @@ fn k3_reduction_exempt_from_loop_carried_mutation() {
     // storage the iteration writes is still a neighbor read.
     rejected(
         r"incipit {
-    varia tensor<numerus, [3]> cols ← vacua
+    varia tensor<signatus, [3]> cols ← vacua
     itera ex cols apud [i] filum lane sit col {
         cols[i] ← reducta via summa ex cols apud [j]
     }
@@ -168,9 +168,9 @@ fn k3_reduction_exempt_from_loop_carried_mutation() {
     // The exemption is not a license to carry the result in an outer local.
     rejected(
         r"incipit {
-    varia tensor<numerus, [2]> rows ← vacua
-    varia tensor<numerus, [3]> cols ← vacua
-    varia numerus total ← 0
+    varia tensor<signatus, [2]> rows ← vacua
+    varia tensor<signatus, [3]> cols ← vacua
+    varia signatus total ← 0
     itera ex rows apud [i] filum lane sit row {
         total ← reducta via summa ex cols apud [j]
     }
@@ -184,8 +184,8 @@ fn k3_reduction_exempt_from_loop_carried_mutation() {
 fn row_body(inner: &str) -> String {
     format!(
         r"incipit {{
-    varia tensor<numerus, [3]> rows ← vacua
-    varia tensor<numerus, [3, 4]> scratch ← vacua
+    varia tensor<signatus, [3]> rows ← vacua
+    varia tensor<signatus, [3, 4]> scratch ← vacua
     itera ex rows apud [i] filum lane sit row {{
         {inner}
     }}
@@ -199,8 +199,8 @@ fn row_body(inner: &str) -> String {
 fn flattened_body(inner: &str) -> String {
     format!(
         r"incipit {{
-    varia tensor<numerus, [3]> rows ← vacua
-    varia tensor<numerus, [15]> scratch ← vacua
+    varia tensor<signatus, [3]> rows ← vacua
+    varia tensor<signatus, [15]> scratch ← vacua
     itera ex rows apud [i] filum lane sit row {{
         {inner}
     }}
@@ -219,7 +219,7 @@ fn serial_same_row_shift_accepted() {
     // Reading an own-row cell the lane never wrote is the same single-lane
     // dependence.
     accepted(&row_body(
-        "scratch[[i, 0]] ← row\n        sit numerus twin ← scratch[[i, 2]]\n        rows[i] ← twin",
+        "scratch[[i, 0]] ← row\n        sit signatus twin ← scratch[[i, 2]]\n        rows[i] ← twin",
     ));
 }
 
@@ -243,8 +243,8 @@ fn flattened_shift_out_of_run_rejected() {
     // declines the read.
     rejected(
         &r#"incipit {
-    varia tensor<numerus, [3]> rows ← vacua
-    varia tensor<numerus, [9]> scratch ← vacua
+    varia tensor<signatus, [3]> rows ← vacua
+    varia tensor<signatus, [9]> scratch ← vacua
     itera ex rows apud [i] filum lane sit row {
         itera ab 0 ‥ 3 sit j {
             scratch[[i * 3 + j]] ← row
@@ -285,8 +285,8 @@ fn conflicting_row_certificates_keep_same_row_reads_refused() {
     // Two writes to one root proving different row certificates lose the
     // common certificate, and a same-row read stays refused.
     let source = r"incipit {
-    varia tensor<numerus, [3]> rows ← vacua
-    varia tensor<numerus, [9]> scratch ← vacua
+    varia tensor<signatus, [3]> rows ← vacua
+    varia tensor<signatus, [9]> scratch ← vacua
     itera ex rows apud [i] filum lane sit row {
         scratch[[i]] ← row
         itera ab 0 ‥ 3 sit j {

@@ -694,7 +694,7 @@ fn standalone_air_dependency_invalidation_and_body_only_hit() {
 
     fs::write(
         &provider,
-        "@ public\nfn double(int x) → int {\n    return x + x\n}\n",
+        "@ public\nfn double(signed x) → signed {\n    return x + x\n}\n",
     )
     .expect("write provider");
     let consumer_src = concat!(
@@ -734,7 +734,7 @@ fn standalone_air_dependency_invalidation_and_body_only_hit() {
     // Body-only provider edit preserves exported interface digest -> cache hit.
     fs::write(
         &provider,
-        "# body-only edit\n@ public\nfn double(int x) → int {\n    let int y ← x * 2\n    return y\n}\n",
+        "# body-only edit\n@ public\nfn double(signed x) → signed {\n    let signed y ← x * 2\n    return y\n}\n",
     )
     .expect("rewrite provider body");
     let v2 = run_faber(
@@ -758,7 +758,7 @@ fn standalone_air_dependency_invalidation_and_body_only_hit() {
     // Public interface mutation changes dependency digest -> cache miss & republish.
     fs::write(
         &provider,
-        "@ public\nfn double(int x) → int {\n    return x + x\n}\n\n@ public\nfn extra() → int {\n    return 1\n}\n",
+        "@ public\nfn double(signed x) → signed {\n    return x + x\n}\n\n@ public\nfn extra() → signed {\n    return 1\n}\n",
     )
     .expect("rewrite provider interface");
     let v3 = run_faber(

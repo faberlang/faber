@@ -64,7 +64,7 @@ fn test_seams() -> AnalysisSeams {
 fn package_test_analysis_deadline_fails_closed() {
     let dir = temp_root("analysis-deadline");
     let entry = dir.join("main.fab");
-    fs::write(&entry, "functio value() → numerus { redde 1 }\n").expect("write source");
+    fs::write(&entry, "functio value() → signatus { redde 1 }\n").expect("write source");
     let spec = discover_package(&entry).expect("discover package");
     let resolver = LibraryResolver::with_optional_home(None);
     let expired = Instant::now() - Duration::from_secs(1);
@@ -297,7 +297,7 @@ main {
         dir.join("lib.fab"),
         r"
 @ public
-fn broken() → int {
+fn broken() → signed {
   return nonexistent_value
 }
 ",
@@ -392,7 +392,7 @@ targets = ["fhir"]
         dir.join("src/alpha.fab"),
         r"
 @ public
-fn alpha() → int {
+fn alpha() → signed {
   return 1
 }
 ",
@@ -402,7 +402,7 @@ fn alpha() → int {
         dir.join("src/beta.fab"),
         r"
 @ public
-fn beta() → int {
+fn beta() → signed {
   return 2
 }
 ",
@@ -448,7 +448,7 @@ targets = ["fhir"]
         dir.join("src/lib.fab"),
         r"
 @ public
-fn n() → int {
+fn n() → signed {
   return 1
 }
 ",
@@ -642,7 +642,7 @@ main {
         dir.join("k.fab"),
         r"
 @ public
-fn fetch_cluster_scalar() → int {
+fn fetch_cluster_scalar() → signed {
   return 1
 }
 
@@ -658,7 +658,7 @@ fn helper<size H, size W>(tensor<f32, [H, W]> src) → tensor<f32, [H, W]> {
         dir.join("independent.fab"),
         r"
 @ public
-fn independent_probe() → int {
+fn independent_probe() → signed {
   return missing_independent_symbol
 }
 ",
@@ -784,12 +784,12 @@ fn cross_module_pure_export_preserves_purity_and_rejects_impure() {
         &module,
         r#"
 @ public
-fn add_one(int x) pure → int {
+fn add_one(signed x) pure → signed {
     return x + 1
 }
 
 @ public
-fn log_and_add(int x) → int {
+fn log_and_add(signed x) → signed {
     print x
     return x + 1
 }
@@ -803,7 +803,7 @@ fn log_and_add(int x) → int {
         r#"
 import from "./helper" helper
 
-fn caller(int x) pure → int {
+fn caller(signed x) pure → signed {
     return helper.add_one(x)
 }
 
@@ -831,7 +831,7 @@ main {
         r#"
 import from "./helper" helper
 
-fn caller(int x) pure → int {
+fn caller(signed x) pure → signed {
     return helper.log_and_add(x)
 }
 
@@ -872,21 +872,21 @@ locale = "en"
 @ public
 class Vault {
     @ private
-    mut int secret
-    mut int open
+    mut signed secret
+    mut signed open
 
     @ private
     fn bump() → void {
         self.secret ← self.secret + 1
     }
 
-    fn value() → int {
+    fn value() → signed {
         return self.secret
     }
 }
 
 @ public
-fn make(int n) → Vault {
+fn make(signed n) → Vault {
     return Vault { secret = n, open = 0 }
 }
 
@@ -993,7 +993,7 @@ fn package_analysis_explicit_target_bindings_do_not_inherit_inactive_stage_roles
     fs::write(
         &app,
         "+++\nlocale = \"en\"\n+++\n\nimport from \"triga:shader\"\n\n\
-         @ Vertex\nfn unlit_vertex(int x) → int {\n    return x\n}\n",
+         @ Vertex\nfn unlit_vertex(signed x) → signed {\n    return x\n}\n",
     )
     .expect("write app");
 
@@ -1064,7 +1064,7 @@ locale = "en"
 +++ faber
 @ public
 class Box {
-    let int v
+    let signed v
 }
 
 @ public
@@ -1120,7 +1120,7 @@ locale = "en"
 
 +++ faber
 @ public
-fn clamp(int x) → int {
+fn clamp(signed x) → signed {
     return x
 }
 
@@ -1147,13 +1147,13 @@ locale = "en"
 
 +++ faber
 @ public
-fn double(int x) → int {
+fn double(signed x) → signed {
     return x * 2
 }
 
 @ public
 class Box {
-    let int v
+    let signed v
 }
 "#,
     )
@@ -1194,7 +1194,7 @@ locale = "en"
 
 +++ faber
 @ public
-fn clamp(int x) → int {
+fn clamp(signed x) → signed {
     return x
 }
 
@@ -1247,11 +1247,11 @@ locale = "en"
 
 +++ faber
 @ public
-fn value() → int {
+fn value() → signed {
     return secret()
 }
 
-fn secret() → int {
+fn secret() → signed {
     return 7
 }
 
@@ -1489,7 +1489,7 @@ fn check_package_surfaces_base64_section_warnings_once_per_file() {
     fs::write(
         &helper_path,
         format!(
-            "+++ faber\n@ public\nfn compute_value() → int {{\n    return 42\n}}\n\n+++ faber test\ntest \"compute_value returns 42\" {{\n    assert compute_value() ≡ 42\n}}\n\n+++ base64 stdout sha256:{}\n{}\n",
+            "+++ faber\n@ public\nfn compute_value() → signed {{\n    return 42\n}}\n\n+++ faber test\ntest \"compute_value returns 42\" {{\n    assert compute_value() ≡ 42\n}}\n\n+++ base64 stdout sha256:{}\n{}\n",
             handroll::sha256_hex(&big_bytes),
             handroll::base64::encode_wrapped(&big_bytes),
         ),
@@ -1561,11 +1561,11 @@ fn scoped_deprecation_policy_on_analysis_error() {
         let source = format!(
             r#"
 @ faber deprecated "use v2"
-fn old_fn() → int {{ return 1 }}
+fn old_fn() → signed {{ return 1 }}
 
 @ faber {level}(deprecated)
-fn caller() → int {{
-    let int x ← old_fn()
+fn caller() → signed {{
+    let signed x ← old_fn()
     return "not an int"
 }}
 "#
@@ -1630,12 +1630,12 @@ fn package_scoped_deprecation() {
                 r#"
 @ public
 @ faber deprecated "use v2"
-fn old_fn() → int {{ return 1 }}
+fn old_fn() → signed {{ return 1 }}
 @ public
 @ faber {scope}(deprecated)
-fn scoped() → int {{ return old_fn() }}
+fn scoped() → signed {{ return old_fn() }}
 @ public
-fn sibling() → int {{ return old_fn() }}
+fn sibling() → signed {{ return old_fn() }}
 "#
             ),
         )
@@ -1664,12 +1664,12 @@ fn sibling() → int {{ return old_fn() }}
         r#"
 @ public
 @ faber deprecated "use v2"
-fn old_fn() → int { return 1 }
+fn old_fn() → signed { return 1 }
 @ public
 @ faber deny(deprecated)
-fn caller() → int {
+fn caller() → signed {
     @ faber allow(deprecated)
-    let int x ← old_fn()
+    let signed x ← old_fn()
     return x
 }
 "#,
@@ -1688,10 +1688,10 @@ fn caller() → int {
         r#"
 @ public
 @ faber deprecated "use v2"
-fn old_fn() → int { return 1 }
+fn old_fn() → signed { return 1 }
 @ public
 @ faber allow(deprecated)
-fn quiet() → int { return old_fn() }
+fn quiet() → signed { return old_fn() }
 "#,
     )
     .expect("write helper");
@@ -1701,9 +1701,9 @@ fn quiet() → int { return old_fn() }
 import from "./helper" helper
 @ public
 @ faber deprecated "use v2"
-fn old_fn() → int { return 1 }
+fn old_fn() → signed { return 1 }
 @ public
-fn caller() → int { return old_fn() }
+fn caller() → signed { return old_fn() }
 main { print helper.quiet() }
 "#,
     )
@@ -1761,7 +1761,7 @@ fn external_emitter_preflight_scans_real_package_for_every_registry_plugin() {
             );
         }
     }
-    fs::write(&entry, "functio value(numerus x) → numerus { redde x }\n").unwrap();
+    fs::write(&entry, "functio value(signatus x) → signatus { redde x }\n").unwrap();
     let bounded = analyze_package(&config, &entry, &test_seams()).expect("analyze bounded source");
     assert!(preflight_external_emitter(&bounded, "rust", "faber-emit-rust").is_ok());
     for name in ["llvm", "llvm-text", "llvm-host", "llvm-ir"] {
@@ -1812,7 +1812,7 @@ fn rust_external_preflight_refuses_reference_field_maps_and_family_patterns() {
     }
     let dir = temp_root("rust-capabilities");
     let entry = dir.join("main.fab");
-    fs::write(&entry, "main { let int x ← 1\n print x\n }\n").unwrap();
+    fs::write(&entry, "main { let signed x ← 1\n print x\n }\n").unwrap();
     let package = analyze_package(&config, &entry, &seams).unwrap();
     assert!(preflight_external_emitter(&package, "rust", "faber-emit-rust").is_ok());
     fs::remove_dir_all(dir).unwrap();

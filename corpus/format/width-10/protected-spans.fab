@@ -9,7 +9,7 @@ fn convert(string long_value_name) → u32 ⇥ string {
 }
 
 fn names() → bool {
-    let map<string, int> table ← {}
+    let map<string, signed> table ← {}
     let regex pattern ← regex /ab+c/
     let regex other ← regex /x*y/
     return pattern.matches("abc") or other.matches("xy") or table.has("k")

@@ -10,7 +10,7 @@ importa ex "norma:console"
 incipit {
     varia inf total ← 7
     sit inf alias ← total
-    varia numerus i ← 0
+    varia signatus i ← 0
 
     varia bivalens first ← verum
 

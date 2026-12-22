@@ -1017,9 +1017,9 @@ fn render_finding(finding: &SemanticError, locale: &str) -> String {
 #[test]
 fn complexity_source_locale_diagnostics_are_localized() {
     let source = r#"
-functio quote(numerus x) → numerus {
-    si x ≻ 0 et x ≺ 10 { sit _ a ← x ↦ numerus ⊥ 0 }
-    si x ≻ 1 { sit _ b ← x ↦ numerus ⊥ 0 }
+functio quote(signatus x) → signatus {
+    si x ≻ 0 et x ≺ 10 { sit _ a ← x ↦ signatus ⊥ 0 }
+    si x ≻ 1 { sit _ b ← x ↦ signatus ⊥ 0 }
     redde x
 }
 incipit { }
@@ -1070,8 +1070,8 @@ fn zero_cost_inline_fallbacks() {
     assert_eq!(
         scored_source(
             r#"
-functio recover(numerus x) → numerus {
-    redde x ↦ numerus ⊥ 0
+functio recover(signatus x) → signatus {
+    redde x ↦ signatus ⊥ 0
 }
 incipit { }
 "#
@@ -1081,8 +1081,8 @@ incipit { }
     assert_eq!(
         scored_source(
             r#"
-functio recover(numerus x) → numerus {
-    sit numerus y ↤ x ⊥ 0
+functio recover(signatus x) → signatus {
+    sit signatus y ↤ x ⊥ 0
     redde y
 }
 incipit { }
@@ -1093,7 +1093,7 @@ incipit { }
     assert_eq!(
         scored_source(
             r#"
-functio recover(numerus ∪ nihil x) → numerus {
+functio recover(signatus ∪ nihil x) → signatus {
     redde x ⁇ 0
 }
 incipit { }
@@ -1106,11 +1106,11 @@ incipit { }
 #[test]
 fn call_default_is_zero_and_not_a_handler() {
     let source = r#"
-functio boom() → numerus ⇥ textus {
+functio boom() → signatus ⇥ textus {
     iace "no"
 }
 
-functio recover() → numerus {
+functio recover() → signatus {
     redde boom() ⊥ 0
 }
 incipit { }
@@ -1145,7 +1145,7 @@ fn depth_zero_early_exit_guard_is_free_and_nested_guard_costs_depth() {
     assert_eq!(
         scored_source(
             r#"
-functio flat(numerus x) → numerus {
+functio flat(signatus x) → signatus {
     si x ≡ 1 { redde 1 }
     si x ≡ 2 { redde 2 }
     redde x
@@ -1158,7 +1158,7 @@ incipit { }
     assert_eq!(
         scored_source(
             r#"
-functio nested(lista<numerus> xs) → numerus {
+functio nested(lista<signatus> xs) → signatus {
     itera ex xs sit x {
         si x ≡ 0 { perge }
     }
@@ -1182,7 +1182,7 @@ discretio Condicio {
     Iners
 }
 
-functio pick(Condicio x) → numerus {
+functio pick(Condicio x) → signatus {
     discerne x {
         casu Agens {
             si verum {
@@ -1204,8 +1204,8 @@ incipit { }
     assert_eq!(
         scored_source(
             r#"
-functio branchless() → numerus {
-    sit (numerus) → numerus f ← functio (numerus x) → numerus ∴ x
+functio branchless() → signatus {
+    sit (signatus) → signatus f ← functio (signatus x) → signatus ∴ x
     redde f(1)
 }
 incipit { }
@@ -1217,8 +1217,8 @@ incipit { }
     assert_eq!(
         scored_source(
             r#"
-functio branching() → numerus {
-    sit (numerus) → numerus f ← functio (numerus x) → numerus {
+functio branching() → signatus {
+    sit (signatus) → signatus f ← functio (signatus x) → signatus {
         si x ≻ 0 {
             redde 1
         }
@@ -1239,7 +1239,7 @@ fn nested_catch_uses_one_plus_double_depth() {
     assert_eq!(
         scored_source(
             r#"
-functio top() → numerus {
+functio top() → signatus {
     fac {
         redde 1
     }
@@ -1255,7 +1255,7 @@ incipit { }
     assert_eq!(
         scored_source(
             r#"
-functio nested(lista<numerus> xs) → numerus {
+functio nested(lista<signatus> xs) → signatus {
     itera ex xs sit x {
         fac {
             sit _ n ← x
@@ -1305,7 +1305,7 @@ fn trap_nested_in_loop_uses_double_depth() {
     assert_eq!(
         scored_source(
             r#"
-functio nested(lista<numerus> xs) → numerus {
+functio nested(lista<signatus> xs) → signatus {
     itera ex xs sit x {
         sit _ n ← capta {
             x

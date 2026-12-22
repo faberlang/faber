@@ -38,7 +38,7 @@ main {
     let list<b8> raw ← |61 62|
     let list<b8, [8]> a ← raw ↦ list<b8, [8]>
     let list<b8, [8]> b ← raw ↦ list<b8, [8]>
-    let int n ← a.length()
+    let signed n ← a.length()
     let bool vacant ← a.is_empty()
     console.out ⇇ "§\n"(n)
     console.out ⇇ "§\n"(vacant)

@@ -16,11 +16,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 import from "norma:fault" let fault
 
-fn read_checked(int length) → list<b8> ∪ none ⇥ fault.IoFault {
+fn read_checked(signed length) → list<b8> ∪ none ⇥ fault.IoFault {
     return console.read_bytes(length)
 }
 
-fn assert_invalid(int length) → void {
+fn assert_invalid(signed length) → void {
     do {
         let list<b8> ∪ none result ← read_checked(length)
         assert false panic "invalid byte length succeeded"

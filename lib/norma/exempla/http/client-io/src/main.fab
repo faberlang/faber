@@ -78,7 +78,7 @@ main {
     console.out ⇇ "§\n"("open-status")
     console.out ⇇ "§\n"(stream.status)
     mut string acc ← ""
-    mut int pulls ← 0
+    mut signed pulls ← 0
     mut bool finished ← false
 
     for exclusive 16 until finished {

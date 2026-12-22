@@ -12,7 +12,7 @@ import from "norma:console"
 
 main {
     let string s ← "hé"
-    mut int end ← 1
+    mut signed end ← 1
     console.out ⇇ "§\n"(s[0 … end])
     end ← end + 1
     console.out ⇇ "§\n"(s[0 … end])

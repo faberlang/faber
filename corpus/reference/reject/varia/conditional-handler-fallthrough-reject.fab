@@ -18,8 +18,8 @@ check_only = true
 +++ faber
 import from "norma:console"
 
-fn choose(bool condition) → int {
-    mut int value
+fn choose(bool condition) → signed {
+    mut signed value
 
     if condition {
         value ← 1

@@ -4,7 +4,7 @@ diagnostics = ["E0873"]
 
 +++ faber
 genus Capsa {
-    varia copia<numerus> res
+    varia copia<signatus> res
 }
 
 functio aequa(Capsa a, Capsa b) → bivalens {

@@ -16,8 +16,8 @@ import from "./forma"
 import from "./typo"
 
 # The parameter `forma` shadows the import binding `forma`; both modules export `causa`.
-fn dubbia(list<int> forma) → int {
-    let int n ← forma.quantitas(forma)
+fn dubbia(list<signed> forma) → signed {
+    let signed n ← forma.quantitas(forma)
     return forma.causa(n)
 }
 

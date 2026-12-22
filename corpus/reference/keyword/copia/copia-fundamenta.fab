@@ -57,13 +57,13 @@ the member count, and the inclusion glyphs \texttt{⊂ ⊆ ⊃ ⊇} compare sets
 import from "norma:console"
 
 main {
-    mut set<int> numeri ← empty
+    mut set<signed> numeri ← empty
     numeri.add(1)
     numeri.add(2)
     numeri.add(3)
     let bool habetduo ← numeri.has(2)
     let bool remotus ← numeri.delete(3)
-    let int longitudo ← numeri.length()
+    let signed longitudo ← numeri.length()
     let bool vacuaest ← numeri.is_empty()
     console.out ⇇ "§ § § §\n"(habetduo, remotus, longitudo, vacuaest)
 }

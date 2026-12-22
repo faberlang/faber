@@ -482,9 +482,9 @@ pub(crate) fn run_faber_format_stdout_with_args(args: &[&str]) -> String {
 /// semantic analysis, so locale regression fixtures must name real
 /// identifiers). Latin-identity surface, read under the la reader (the
 /// product-default en pack is pack-authoritative).
-pub(crate) const VALID_BLOCK_SOURCE: &str = "+++ toml\nlocale = \"la\"\n\n+++ faber\nfunctio gradus(numerus x) → numerus {\n    si x ≻ 0 {\n        redde x\n    } sin x ≡ 0 {\n        redde 0\n    } secus {\n        redde 0 - x\n    }\n}\n";
+pub(crate) const VALID_BLOCK_SOURCE: &str = "+++ toml\nlocale = \"la\"\n\n+++ faber\nfunctio gradus(signatus x) → signatus {\n    si x ≻ 0 {\n        redde x\n    } sin x ≡ 0 {\n        redde 0\n    } secus {\n        redde 0 - x\n    }\n}\n";
 
-pub(crate) const EN_TYPES_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn pack(int n, float x, string name, list<b8> buf) → string {\n    let int count ← n\n    let float scale ← x\n    let string label ← name\n    let list<b8> payload ← buf\n    print count\n    print scale\n    print label\n    print payload.length()\n    return label\n}\n";
+pub(crate) const EN_TYPES_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn pack(signed n, float x, string name, list<b8> buf) → string {\n    let signed count ← n\n    let float scale ← x\n    let string label ← name\n    let list<b8> payload ← buf\n    print count\n    print scale\n    print label\n    print payload.length()\n    return label\n}\n";
 
 /// prior work: `faber format --stdout` on an en-frontmatter source must
 /// keep English type spellings (the author engine relatinized them).
@@ -624,11 +624,11 @@ fn format_stdin_en_source_keeps_english_surface() {
         .expect("split")
         .body;
     assert!(
-        body.contains("fn pack(int n, float x, string name, list<b8> buf)"),
+        body.contains("fn pack(signed n, float x, string name, list<b8> buf)"),
         "en stdin format must keep the English surface:\n{stdout}"
     );
     assert!(
-        !body.contains("functio pack(numerus n"),
+        !body.contains("functio pack(signatus n"),
         "en stdin format must not relatinize the source:\n{stdout}"
     );
     assert_canonical_reparses_with(body, "en types stdin", Some(&english_pack())).expect("reparse");
@@ -637,7 +637,7 @@ fn format_stdin_en_source_keeps_english_surface() {
 /// prior work: the named-tuple loss probe, verbatim. Labels are an
 /// identity-erased alias layer, so canonical re-emission used to rewrite
 /// `tuple<gx: int, gw: int>` to `tuple<int, int>` and `pair.gw` to `pair[1]`.
-const NAMED_TUPLE_LABEL_PROBE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let tuple<gx: int, gw: int> pair ← tuple<gx: int, gw: int> [1, 2]\n    print pair.gw\n}\n";
+const NAMED_TUPLE_LABEL_PROBE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let tuple<gx: signed, gw: int> pair ← tuple<gx: signed, gw: int> [1, 2]\n    print pair.gw\n}\n";
 
 /// The live Gradus shape the loss was first found in
 /// (`gradus/src/gradient.fab`): generic shape parameters, tensor element
@@ -661,7 +661,7 @@ fn assert_format_fixed_point(source: &str, what: &str) -> String {
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_stdin_preserves_named_tuple_labels_and_label_access() {
     let formatted = assert_format_fixed_point(NAMED_TUPLE_LABEL_PROBE, "the named-tuple probe");
-    for needle in ["tuple<gx: int, gw: int>", "pair.gw"] {
+    for needle in ["tuple<gx: signed, gw: int>", "pair.gw"] {
         assert!(
             formatted.contains(needle),
             "named-tuple format must retain {needle:?}:\n{formatted}"
@@ -721,19 +721,19 @@ fn format_stdin_preserves_comments_in_expression_owned_blocks() {
         if kind == "comptime" {
             cases.push((
                 format!("{kind} module constant"),
-                format!("{FRONT}fixum numerus x = {}\n", block("")),
+                format!("{FRONT}fixum signatus x = {}\n", block("")),
             ));
             cases.push((
                 format!("{kind} block-level constant"),
                 format!(
-                    "{FRONT}functio f() → numerus {{\n    fixum numerus x = {}\n    redde x\n}}\n",
+                    "{FRONT}functio f() → signatus {{\n    fixum signatus x = {}\n    redde x\n}}\n",
                     block("    ")
                 ),
             ));
             cases.push((
                 format!("{kind} class field default"),
                 format!(
-                    "{FRONT}genus G {{\n    sit numerus x = {}\n}}\n",
+                    "{FRONT}genus G {{\n    sit signatus x = {}\n}}\n",
                     block("    ")
                 ),
             ));
@@ -1174,10 +1174,10 @@ pub(crate) fn assert_invalid_frontmatter_diagnostic(path: &Path, source: &str) {
 
 /// A top-level statement beside an explicit `main`: analysis rejects it
 /// (`SEM008:top_level_statement_beside_entry`) before format can drop it.
-const BESIDE_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int aetas = 25\n\nif aetas ∈ 0‥100 {\n    print \"in range\"\n}\n\nmain {\n    print \"main\"\n}\n";
+const BESIDE_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst signed aetas = 25\n\nif aetas ∈ 0‥100 {\n    print \"in range\"\n}\n\nmain {\n    print \"main\"\n}\n";
 
 /// The hook fixture without the hook: nothing is lost, so format succeeds.
-const CONTROL_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int aetas = 25\n\ndescribe \"plain\" {\n    test \"sample\" {\n        assert true\n    }\n}\n\nmain {\n    print \"main\"\n}\n";
+const CONTROL_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst signed aetas = 25\n\ndescribe \"plain\" {\n    test \"sample\" {\n        assert true\n    }\n}\n\nmain {\n    print \"main\"\n}\n";
 
 /// A hook in a suite with no test case cannot be represented in emitted HIR;
 /// re-emission must refuse instead of silently deleting the only suite member.
@@ -1512,7 +1512,7 @@ fn format_cli_round_trips_rounding_and_transpose_glyphs() {
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
 fn format_cli_keeps_the_in_place_numeric_twin() {
-    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    mut int a ← 1\n    a.add(2)\n    a.negate()\n    print a\n}\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    mut signed a ← 1\n    a.add(2)\n    a.negate()\n    print a\n}\n";
     let fixture = std::env::temp_dir().join("faber-format-numeric-twin-cli.fab");
     fs::write(&fixture, source).expect("write numeric twin fixture");
 
@@ -1706,7 +1706,7 @@ fn format_usage_errors_exit_sixty_four() {
 
 // ── membership-glyph 3a: `∈` / `∉` survive the format round trip ──────────
 
-const MEMBERSHIP_EN_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let list<int> xs ← [1, 2]\n    if 1 ∈ xs {\n        print \"in\"\n    }\n    if 3 ∉ xs {\n        print \"out\"\n    }\n    if 5 ∉ 0 ‥ 10 {\n        print \"outside\"\n    }\n}\n";
+const MEMBERSHIP_EN_SOURCE: &str = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let list<signed> xs ← [1, 2]\n    if 1 ∈ xs {\n        print \"in\"\n    }\n    if 3 ∉ xs {\n        print \"out\"\n    }\n    if 5 ∉ 0 ‥ 10 {\n        print \"outside\"\n    }\n}\n";
 
 #[test]
 #[ignore = "toolchain test: spawns cargo (builds the faber binary) and faber; run with scripta/toolchain-tests"]
@@ -1737,7 +1737,7 @@ fn format_stdin_keeps_membership_glyphs_at_the_source_locale() {
 fn format_stdin_keeps_a_negated_glyph_membership_as_a_negation() {
     // `not (x ∈ xs)` is a unary not over `∈`: the glyph is printed and the
     // negation stays a negation (no `∉` is invented).
-    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let list<int> xs ← [1, 2]\n    if ¬ (3 ∈ xs) {\n        print \"out\"\n    }\n}\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let list<signed> xs ← [1, 2]\n    if ¬ (3 ∈ xs) {\n        print \"out\"\n    }\n}\n";
     let (stdout, stderr, success) = run_faber_format_stdin(source);
     assert!(success, "{stderr}");
     assert!(stdout.contains("if ¬ (3 ∈ xs) {"), "{stdout}");
@@ -2199,7 +2199,7 @@ locale = "en"
     fs::write(
         source_dir.join("calls.fab"),
         format!(
-            "@ public\nfn bump(mut list<int> values) → void {{\n    values.append(7)\n}}\n\n@ public\nfn peek(list<int> values) → int {{\n    return values[0]\n}}\n"
+            "@ public\nfn bump(mut list<signed> values) → void {{\n    values.append(7)\n}}\n\n@ public\nfn peek(list<signed> values) → signed {{\n    return values[0]\n}}\n"
         ),
     )
     .expect("write call module");
@@ -2236,7 +2236,7 @@ fn format_cli_formats_valid_imported_mut_call() {
     let package = write_imported_call_package(
         root.path(),
         "bump(mut values)",
-        "mut list<int> values ← [1]",
+        "mut list<signed> values ← [1]",
     );
     let entry = "src/main.fab";
 
@@ -2268,7 +2268,7 @@ fn format_cli_formats_valid_imported_mut_call() {
         "--stdout must keep the imported mut argument:\n{stdout}"
     );
     assert!(
-        stdout.contains("mut list<int> values"),
+        stdout.contains("mut list<signed> values"),
         "--stdout must keep the mut binding:\n{stdout}"
     );
 
@@ -2314,7 +2314,7 @@ fn format_cli_still_refuses_read_only_imported_argument() {
     let package = write_imported_call_package(
         root.path(),
         "peek(mut values)",
-        "let list<int> values ← [1]",
+        "let list<signed> values ← [1]",
     );
     let entry = "src/main.fab";
     let original = fs::read_to_string(package.join(entry)).expect("read entry");
@@ -2362,11 +2362,11 @@ fn format_reindents_a_program_section_and_keeps_every_other_section() {
     // Shape of a program extracted from an embedded Rust test: indented code after `+++ faber`.
     let header = "+++ toml\norigin = \"extracted\"\nlocale = \"la\"\n\n+++ text stdout\n1  \n\n+++ text stderr\nwarn\n\n";
     let source = format!(
-        "{header}+++ faber\n\n    functio f(numerus x) → numerus {{\n        redde x\n    }}\n\n    incipit {{\n        nota f(1)\n    }}\n"
+        "{header}+++ faber\n\n    functio f(signatus x) → signatus {{\n        redde x\n    }}\n\n    incipit {{\n        nota f(1)\n    }}\n"
     );
     let (stdout, stderr, success) = run_faber_capture_stdout(&["format", "-"], &source);
     assert!(success, "{stderr}");
-    let canonical_header = "+++ toml\norigin = \"extracted\"\nlocale = \"la\"\n\n+++ faber\nfunctio f(numerus x) → numerus {\n    redde x\n}\n\nincipit {\n    nota f(1)\n}\n\n+++ text stdout\n1  \n\n+++ text stderr\nwarn\n";
+    let canonical_header = "+++ toml\norigin = \"extracted\"\nlocale = \"la\"\n\n+++ faber\nfunctio f(signatus x) → signatus {\n    redde x\n}\n\nincipit {\n    nota f(1)\n}\n\n+++ text stdout\n1  \n\n+++ text stderr\nwarn\n";
     assert_eq!(stdout, canonical_header);
     let (again, stderr, success) = run_faber_capture_stdout(&["format", "-"], &stdout);
     assert!(success, "{stderr}");
@@ -2410,12 +2410,12 @@ fn rewrite_tally_header_only_alone_reports_data_error() {
 fn format_cli_preserves_inline_comments_idempotently() {
     let dir = tempfile::tempdir().expect("create inline-comment fixture root");
     let path = dir.path().join("inline-comment.fab");
-    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nclass Box { # class opener\n    let int count # class field\n}\nfn retained() → int { # body opener\n    let int answer ← 1 # let comment\n    return answer # return comment\n} # function end\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nclass Box { # class opener\n    let signed count # class field\n}\nfn retained() → signed { # body opener\n    let signed answer ← 1 # let comment\n    return answer # return comment\n} # function end\n";
     fs::write(&path, source).expect("write inline-comment fixture");
 
     let first = run_faber_format_stdout(&path);
     assert!(
-        first.contains("let int answer ← 1 # let comment"),
+        first.contains("let signed answer ← 1 # let comment"),
         "format must keep the comment on its statement line:\n{first}"
     );
     assert!(first.contains("class Box { # class opener"));
@@ -2426,7 +2426,7 @@ fn format_cli_preserves_inline_comments_idempotently() {
     fs::write(&path, &first).expect("write first formatted document");
     let second = run_faber_format_stdout(&path);
     assert_eq!(first, second, "formatting twice must be idempotent");
-    assert!(second.contains("let int answer ← 1 # let comment"));
+    assert!(second.contains("let signed answer ← 1 # let comment"));
 }
 
 #[test]
@@ -2536,7 +2536,7 @@ fn format_check_resolves_a_package_files_import_templates() {
     .expect("write manifest");
     fs::write(
         package.join("modules").join("dep.fab"),
-        "@ public\nfn value() → int {\n    return 7\n}\n",
+        "@ public\nfn value() → signed {\n    return 7\n}\n",
     )
     .expect("write provider");
     let main = package.join("src").join("main.fab");
@@ -3223,7 +3223,7 @@ fn demo(string name, string role, string extra) → list<string> {
     let string c ← "k" + name + "{v}"
     let string d ← "say \"" + name + "\""
     let string e ← "a" + (name + "b")
-    let int n ← ("[" + name + "]").length()
+    let signed n ← ("[" + name + "]").length()
     let string short ← "prefix_" + name
     let string vars ← name + role + extra
     let string lits ← "a" + "b" + "c"

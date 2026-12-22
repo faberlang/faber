@@ -183,7 +183,7 @@ incipit { tacet }"#,
 
 #[test]
 fn is_local_value_name_is_rejected() {
-    assert_is_value_rhs("functio f(numerus x, numerus aliud) → bivalens { redde x ⊨ aliud }");
+    assert_is_value_rhs("functio f(signatus x, signatus aliud) → bivalens { redde x ⊨ aliud }");
 }
 
 #[test]

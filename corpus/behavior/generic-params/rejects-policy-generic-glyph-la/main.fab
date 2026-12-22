@@ -3,4 +3,4 @@ locale = "la"
 diagnostics = ["E0141"]
 
 +++ faber
-functio usa(Heap<numerus, via ∑> x) → vacuum {}
+functio usa(Heap<signatus, via ∑> x) → vacuum {}

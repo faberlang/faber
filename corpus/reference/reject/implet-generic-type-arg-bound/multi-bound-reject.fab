@@ -36,20 +36,20 @@ import from "norma:console"
 # =============================================================================
 
 interface A {
-    fn a() → int
+    fn a() → signed
 }
 
 interface B {
-    fn b() → int
+    fn b() → signed
 }
 
 class OnlyA implements A {
-    fn a() → int {
+    fn a() → signed {
         return 1
     }
 }
 
-fn both<T implements A ∩ B>(T x) → int {
+fn both<T implements A ∩ B>(T x) → signed {
     return x.a() + x.b()
 }
 

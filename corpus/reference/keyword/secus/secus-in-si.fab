@@ -51,7 +51,7 @@ import from "norma:console"
 
 main {
     # Two-way branch: exactly one arm runs
-    let int puncta ← 85
+    let signed puncta ← 85
 
     if puncta ≽ 90 {
         console.out ⇇ "§\n"("gradus: A")
@@ -62,7 +62,7 @@ main {
     }
 
     # Each branch may contain several statements
-    let int calor ← 22
+    let signed calor ← 22
 
     if calor ≻ 30 {
         console.out ⇇ "§\n"("calidum")
@@ -75,7 +75,7 @@ main {
     }
 
     # sin chains additional tests; first match wins (75 → C)
-    let int gradus ← 75
+    let signed gradus ← 75
 
     if gradus ≽ 90 {
         console.out ⇇ "§\n"("A - optimum")

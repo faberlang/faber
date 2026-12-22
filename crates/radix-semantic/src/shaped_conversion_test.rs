@@ -84,9 +84,9 @@ fn shaped_conversion_invalid_places_do_not_hide_source_or_fallback_errors() {
     for target in ["f()", "(a+b)"] {
         let source = format!(
             r#"
-functio f() → numerus {{ redde 1 }}
-functio needs(numerus x) → numerus {{ redde x }}
-functio probe(numerus a, numerus b) {{
+functio f() → signatus {{ redde 1 }}
+functio needs(signatus x) → signatus {{ redde x }}
+functio probe(signatus a, signatus b) {{
     {target} ↞ needs("src") via trunc ⊥ needs("fallback")
 }}
 "#
@@ -128,7 +128,7 @@ fn shaped_conversion_exit_sweep_covers_both_early_returns() {
             DiagnosticId::DuplicateDefinition,
         ),
         (
-            "sit numerus uninitialized",
+            "sit signatus uninitialized",
             DiagnosticId::TopLevelInitializer,
         ),
     ] {
@@ -193,7 +193,7 @@ fn shaped_conversion_ledger_survives_beyond_syntax_visitor_depth() {
     // The scalar conversion fold builds this left spine without parser recursion.
     // A lowering error prevents the deep, intentionally pruned AST reaching typecheck.
     let source = format!(
-        "sit numerus uninitialized\nsit _ deep ← 1 ↠ f32{}",
+        "sit signatus uninitialized\nsit _ deep ← 1 ↠ f32{}",
         " ↦ f32".repeat(MAX_VISIT_DEPTH + 8)
     );
     std::thread::Builder::new()
@@ -501,7 +501,7 @@ fn shaped_conversion_english_reader_reports_the_same_admission_identity() {
     let mut config = PassConfig::for_target(radix_target::Target::HirRust);
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locale/en/pack.toml");
     config.locale_pack = Some(crate::locale::LocalePack::from_toml_path(path).unwrap());
-    let source = "fn probe(int x) { let _ y ← x ↠ f32 }";
+    let source = "fn probe(signed x) { let _ y ← x ↠ f32 }";
     let result = crate::test_support::analyze_source_with_config(source, config).result;
     assert!(
         result

@@ -16,12 +16,12 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # Helper calls can be measurable, but compiler inlining is backend-dependent.
-fn adjust(int value) → int {
+fn adjust(signed value) → signed {
     return value * 3 + 1
 }
 
-fn sum_with_helper(list<int> values) → int {
-    mut int total ← 0
+fn sum_with_helper(list<signed> values) → signed {
+    mut signed total ← 0
 
     for from values let value {
         total ← total + adjust(value)
@@ -30,8 +30,8 @@ fn sum_with_helper(list<int> values) → int {
     return total
 }
 
-fn sum_inlined(list<int> values) → int {
-    mut int total ← 0
+fn sum_inlined(list<signed> values) → signed {
+    mut signed total ← 0
 
     for from values let value {
         total ← total + (value * 3 + 1)
@@ -41,7 +41,7 @@ fn sum_inlined(list<int> values) → int {
 }
 
 main args args {
-    mut list<int> values ← []
+    mut list<signed> values ← []
 
     for exclusive 100000 let i {
         values.append(i)

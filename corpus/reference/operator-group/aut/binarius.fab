@@ -67,9 +67,9 @@ fn carum() → bool {
 }
 
 main {
-    let int summa ← 10 + 5
+    let signed summa ← 10 + 5
     console.out ⇇ "§\n"(summa)
-    let int differentia ← 10 - 5
+    let signed differentia ← 10 - 5
     console.out ⇇ "§\n"(differentia)
     let _ productum ← 10 * 5
     console.out ⇇ "§\n"(productum)
@@ -78,7 +78,7 @@ main {
     let _ reliquum ← 10 % 3
     console.out ⇇ "§\n"(reliquum)
 
-    mut int index ← 0
+    mut signed index ← 0
     index ← index + 10
     index ↑
     index ↓

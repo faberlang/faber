@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1093"]
 
 +++ faber
-functio near(tabula<textus, numerus> a, tabula<textus, numerus> b) → bivalens {
+functio near(tabula<textus, signatus> a, tabula<textus, signatus> b) → bivalens {
     redde a ≈ b
 }

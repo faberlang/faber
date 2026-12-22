@@ -10,22 +10,22 @@ import from "norma:console"
 # A class named like a Go keyword, with fields named like Go keywords, a
 # generic type parameter and a constant named like a predeclared function.
 class type {
-    mut int range
-    mut int chan
-    mut int type
+    mut signed range
+    mut signed chan
+    mut signed type
 }
 
 class Wrapper<type> {
     let type value
 }
 
-const int len = 12
+const signed len = 12
 
 main {
     let type var ← type { range = 5, chan = 6, type = 7 }
     console.out ⇇ "§\n"(var.range + var.chan + var.type + len)
     console.out ⇇ "§\n"(var)
-    let Wrapper<int> boxed ← Wrapper<int> { value = 30 }
+    let Wrapper<signed> boxed ← Wrapper<signed> { value = 30 }
     console.out ⇇ "§\n"(boxed.value)
 }
 

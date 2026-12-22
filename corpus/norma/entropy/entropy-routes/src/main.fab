@@ -11,11 +11,11 @@ import from "norma:console"
 
 main {
     let void ? ← call 'aleator:semina' (7) ↦ void
-    let int first ← call 'aleator:sortire' ([1, 9]) ↦ int
-    let int second ← call 'aleator:sortire' ([1, 9]) ↦ int
+    let signed first ← call 'aleator:sortire' ([1, 9]) ↦ signed
+    let signed second ← call 'aleator:sortire' ([1, 9]) ↦ signed
     let void ? ← call 'aleator:semina' (7) ↦ void
-    let int replayFirst ← call 'aleator:sortire' ([1, 9]) ↦ int
-    let int replaySecond ← call 'aleator:sortire' ([1, 9]) ↦ int
+    let signed replayFirst ← call 'aleator:sortire' ([1, 9]) ↦ signed
+    let signed replaySecond ← call 'aleator:sortire' ([1, 9]) ↦ signed
     assert first ≡ replayFirst
     assert second ≡ replaySecond
     let void ? ← call 'aleator:fractum' ↦ void

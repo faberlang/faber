@@ -10,7 +10,7 @@ fn portable_hir_dual_requires_producer_policy_for_module_and_prepared_path() {
     let config = Config::default().with_target(Target::HirFhir);
     let consumer = Session::new(config.clone());
     let producer = Session::new(config.clone().with_bodyless_functions());
-    let body = "fn helper() → int\nmain {}\n";
+    let body = "fn helper() → signed\nmain {}\n";
     let unit = analyze_source_forced(&producer, "unit.fab", body, AnalyzeRequest::default())
         .expect("signature-only source is accepted by the producer policy");
     let artifact = crate::hir::serialize::from_analyzed(&unit, "", "unit.fab");

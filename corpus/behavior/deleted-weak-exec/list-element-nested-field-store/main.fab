@@ -19,7 +19,7 @@ class Q {
 
 main {
     mut list<Q> qs ← [Q { pos = V { x = 1.0 } }]
-    mut int i ← 0
+    mut signed i ← 0
     qs[i].pos.x ← 10.0
     console.out ⇇ "§\n"(qs[0].pos.x)
 }

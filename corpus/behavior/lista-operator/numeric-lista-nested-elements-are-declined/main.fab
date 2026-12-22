@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1206"]
 
 +++ faber
-functio nested(lista<lista<numerus>> a, numerus scalar) → lista<lista<numerus>> {
+functio nested(lista<lista<signatus>> a, signatus scalar) → lista<lista<signatus>> {
     redde a + scalar
 }

@@ -11,28 +11,28 @@ importa ex "norma:console"
 # The directory name describes the refused pattern: rounding methods are
 # infallible twins of the glyphs, so a default handler is rejected.
 
-functio prop_pavimentum(fractus x) → numerus ⇥ textus {
+functio prop_pavimentum(fractus x) → signatus ⇥ textus {
     redde x.floor()
 }
 
-functio prop_rotunda(fractus x) → numerus ⇥ textus {
+functio prop_rotunda(fractus x) → signatus ⇥ textus {
     redde x.round()
 }
 
-functio prop_tectum(fractus x) → numerus ⇥ textus {
+functio prop_tectum(fractus x) → signatus ⇥ textus {
     redde x.ceiling()
 }
 
-functio prop_trunca(fractus x) → numerus ⇥ textus {
+functio prop_trunca(fractus x) → signatus ⇥ textus {
     redde x.truncate()
 }
 
 functio check_all(fractus x) → textus {
     fac {
-        sit numerus a ← prop_pavimentum(x)
-        sit numerus b ← prop_rotunda(x)
-        sit numerus c ← prop_tectum(x)
-        sit numerus d ← prop_trunca(x)
+        sit signatus a ← prop_pavimentum(x)
+        sit signatus b ← prop_rotunda(x)
+        sit signatus c ← prop_tectum(x)
+        sit signatus d ← prop_trunca(x)
         redde "ok"
     } cape e {
         redde "caught"
@@ -42,9 +42,9 @@ functio check_all(fractus x) → textus {
 incipit {
     fac {
         console.out ⇇ "§"(2.7.floor())
-        sit numerus a ← (-2.3).ceiling()
+        sit signatus a ← (-2.3).ceiling()
         console.out ⇇ "§"(a)
-        sit numerus b ← (-2.9).truncate()
+        sit signatus b ← (-2.9).truncate()
         console.out ⇇ "§"(b)
         console.out ⇇ "§"(2.5.round())
         console.out ⇇ "§"(3.5.round())

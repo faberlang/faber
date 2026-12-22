@@ -4,5 +4,5 @@ diagnostics = ["E1961"]
 
 +++ faber
 main {
-    let _ f ← lambda int x: x
+    let _ f ← lambda signed x: x
 }

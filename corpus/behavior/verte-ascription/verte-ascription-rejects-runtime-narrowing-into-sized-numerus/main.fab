@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1392"]
 
 +++ faber
-functio probe(numerus n) → u8 {
+functio probe(signatus n) → u8 {
     redde n ∷ u8
 }

@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E0323"]
 
 +++ faber
-sit numerus _ ← 3
+sit signatus _ ← 3

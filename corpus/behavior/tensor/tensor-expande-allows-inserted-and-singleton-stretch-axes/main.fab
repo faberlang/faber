@@ -12,8 +12,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit tensor<numerus, [3]> row ← vacua
-    sit tensor<numerus, [1, 3]> inserted ← row.expande([1, 3])
-    sit tensor<numerus, [4, 3]> broadcast ← inserted.expande([4, 3])
+    sit tensor<signatus, [3]> row ← vacua
+    sit tensor<signatus, [1, 3]> inserted ← row.expande([1, 3])
+    sit tensor<signatus, [4, 3]> broadcast ← inserted.expande([4, 3])
     console.out ⇇ "§\n"(broadcast.longitudo())
 }

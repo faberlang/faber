@@ -21,31 +21,31 @@ locale = "en"
 # =========================================================================
 
 @ private
-fn byte_at(list<b8> data, int i) → int {
-    return (data[i] ↦ u8) ↦ int
+fn byte_at(list<b8> data, signed i) → signed {
+    return (data[i] ↦ u8) ↦ signed
 }
 
 @ private
-fn as_b8(int value) → b8 {
+fn as_b8(signed value) → b8 {
     return (value ↦ u8 ⊥ 0) ↦ b8
 }
 
 @ private
-fn hex_byte_lower(int digit) → b8 {
+fn hex_byte_lower(signed digit) → b8 {
     if digit ≺ 10 then return as_b8(48 + digit)
 
     return as_b8(87 + digit)
 }
 
 @ private
-fn hex_byte_upper(int digit) → b8 {
+fn hex_byte_upper(signed digit) → b8 {
     if digit ≺ 10 then return as_b8(48 + digit)
 
     return as_b8(55 + digit)
 }
 
 @ private
-fn hex_byte_value(int b) → int {
+fn hex_byte_value(signed b) → signed {
     if b ≽ 48 and b ≼ 57 then return b - 48
 
     if b ≽ 97 and b ≼ 102 then return b - 87
@@ -56,7 +56,7 @@ fn hex_byte_value(int b) → int {
 }
 
 @ private
-fn sextet_byte(int bits) → b8 {
+fn sextet_byte(signed bits) → b8 {
     if bits ≺ 26 then return as_b8(65 + bits)
 
     if bits ≺ 52 then return as_b8(71 + bits)
@@ -69,7 +69,7 @@ fn sextet_byte(int bits) → b8 {
 }
 
 @ private
-fn base64_byte_value(int b) → int {
+fn base64_byte_value(signed b) → signed {
     if b ≽ 65 and b ≼ 90 then return b - 65
 
     if b ≽ 97 and b ≼ 122 then return b - 71
@@ -84,7 +84,7 @@ fn base64_byte_value(int b) → int {
 }
 
 @ private
-fn is_b64_space(int b) → bool {
+fn is_b64_space(signed b) → bool {
     return b ≡ 32 or b ≡ 10 or b ≡ 13 or b ≡ 9
 }
 
@@ -92,19 +92,19 @@ fn is_b64_space(int b) → bool {
 @ public
 fn base64(list<b8> data) → string {
     mut list<b8> out ← []
-    mut int i ← 0
-    let int n ← data.length()
-    let int limit ← n - 3
+    mut signed i ← 0
+    let signed n ← data.length()
+    let signed limit ← n - 3
     let b8 pad ← as_b8(61)
 
     for ∞ while i ≼ limit {
-        let int b0 ← byte_at(data, i)
-        let int b1 ← byte_at(data, i + 1)
-        let int b2 ← byte_at(data, i + 2)
-        let int p0 ← (b0 % 4) * 16
-        let int p1 ← b1 / 16
-        let int p2 ← (b1 % 16) * 4
-        let int p3 ← b2 / 64
+        let signed b0 ← byte_at(data, i)
+        let signed b1 ← byte_at(data, i + 1)
+        let signed b2 ← byte_at(data, i + 2)
+        let signed p0 ← (b0 % 4) * 16
+        let signed p1 ← b1 / 16
+        let signed p2 ← (b1 % 16) * 4
+        let signed p3 ← b2 / 64
         out.append(sextet_byte(b0 / 4))
         out.append(sextet_byte(p0 + p1))
         out.append(sextet_byte(p2 + p3))
@@ -112,11 +112,11 @@ fn base64(list<b8> data) → string {
         i ← i + 3
     }
 
-    let int rem ← n - i
+    let signed rem ← n - i
 
     if rem ≡ 1 {
-        let int b0 ← byte_at(data, i)
-        let int triple ← b0 * 65536
+        let signed b0 ← byte_at(data, i)
+        let signed triple ← b0 * 65536
         out.append(sextet_byte((triple / 262144) % 64))
         out.append(sextet_byte((triple / 4096) % 64))
         out.append(pad)
@@ -124,9 +124,9 @@ fn base64(list<b8> data) → string {
     }
 
     if rem ≡ 2 {
-        let int b0 ← byte_at(data, i)
-        let int b1 ← byte_at(data, i + 1)
-        let int triple ← b0 * 65536 + b1 * 256
+        let signed b0 ← byte_at(data, i)
+        let signed b1 ← byte_at(data, i + 1)
+        let signed triple ← b0 * 65536 + b1 * 256
         out.append(sextet_byte((triple / 262144) % 64))
         out.append(sextet_byte((triple / 4096) % 64))
         out.append(sextet_byte((triple / 64) % 64))
@@ -140,12 +140,12 @@ fn base64(list<b8> data) → string {
 @ public
 fn decode_base64(string data) → list<b8> ⇥ string {
     let list<b8> bytes ↤ data
-    let int blen ← bytes.length()
-    mut list<int> sextets ← []
-    mut int i ← 0
+    let signed blen ← bytes.length()
+    mut list<signed> sextets ← []
+    mut signed i ← 0
 
     for ∞ while i ≺ blen {
-        let int b ← byte_at(bytes, i)
+        let signed b ← byte_at(bytes, i)
 
         if is_b64_space(b) {
             i ↑
@@ -154,7 +154,7 @@ fn decode_base64(string data) → list<b8> ⇥ string {
 
         if b ≡ 61 then break
 
-        let int idx ← base64_byte_value(b)
+        let signed idx ← base64_byte_value(b)
 
         if idx ≺ 0 then throw "norma:encoding.decode_base64: invalid character"
 
@@ -162,10 +162,10 @@ fn decode_base64(string data) → list<b8> ⇥ string {
         i ↑
     }
 
-    mut int pads ← 0
+    mut signed pads ← 0
 
     for ∞ while i ≺ blen {
-        let int b ← byte_at(bytes, i)
+        let signed b ← byte_at(bytes, i)
 
         if b ≡ 61 {
             pads ↑
@@ -179,37 +179,37 @@ fn decode_base64(string data) → list<b8> ⇥ string {
 
     if sextets.length() % 4 ≡ 1 then throw "norma:encoding.decode_base64: truncated input"
 
-    let int remainder ← sextets.length() % 4
+    let signed remainder ← sextets.length() % 4
 
     if pads ≻ 0 and (remainder ≡ 0 or pads + remainder ≢ 4) then throw "norma:encoding.decode_base64: invalid padding"
 
     mut list<b8> out ← []
-    let int n ← sextets.length()
+    let signed n ← sextets.length()
 
     for exclusive n step 4 let j {
-        let int s0 ← sextets[j]
-        let int s1 ← sextets[j + 1]
-        let int j2 ← j + 2
-        let int j3 ← j + 3
-        mut int s2 ← 0
-        mut int s3 ← 0
+        let signed s0 ← sextets[j]
+        let signed s1 ← sextets[j + 1]
+        let signed j2 ← j + 2
+        let signed j3 ← j + 3
+        mut signed s2 ← 0
+        mut signed s3 ← 0
 
         if j2 ≺ n then s2 ← sextets[j2]
 
         if j3 ≺ n then s3 ← sextets[j3]
 
-        let int o0 ← s0 * 4
-        let int o1 ← s1 / 16
+        let signed o0 ← s0 * 4
+        let signed o1 ← s1 / 16
         out.append(as_b8(o0 + o1))
 
         if j2 ≺ n {
-            let int m0 ← (s1 % 16) * 16
-            let int m1 ← s2 / 4
+            let signed m0 ← (s1 % 16) * 16
+            let signed m1 ← s2 / 4
             out.append(as_b8(m0 + m1))
         }
 
         if j3 ≺ n {
-            let int l0 ← (s2 % 4) * 64
+            let signed l0 ← (s2 % 4) * 64
             out.append(as_b8(l0 + s3))
         }
     }
@@ -238,7 +238,7 @@ fn hex(list<b8> data) → string {
     mut list<b8> out ← []
 
     for from data let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
         out.append(hex_byte_lower(b / 16))
         out.append(hex_byte_lower(b % 16))
     }
@@ -250,15 +250,15 @@ fn hex(list<b8> data) → string {
 @ public
 fn decode_hex(string data) → list<b8> ⇥ string {
     let list<b8> bytes ↤ data
-    let int blen ← bytes.length()
+    let signed blen ← bytes.length()
 
     if blen % 2 ≢ 0 then throw "norma:encoding.decode_hex: odd digit count"
 
     mut list<b8> out ← []
 
     for exclusive blen step 2 let i {
-        let int hi ← hex_byte_value(byte_at(bytes, i))
-        let int lo ← hex_byte_value(byte_at(bytes, i + 1))
+        let signed hi ← hex_byte_value(byte_at(bytes, i))
+        let signed lo ← hex_byte_value(byte_at(bytes, i + 1))
 
         if hi ≺ 0 or lo ≺ 0 then throw "norma:encoding.decode_hex: invalid hex digit"
 
@@ -283,7 +283,7 @@ fn try_decode_hex(string data) → list<b8> ∪ none {
 # URL ENCODING (percent-encoding)
 # =========================================================================
 @ private
-fn is_unreserved_byte(int b) → bool {
+fn is_unreserved_byte(signed b) → bool {
     if b ≽ 65 and b ≼ 90 then return true
 
     if b ≽ 97 and b ≼ 122 then return true
@@ -301,7 +301,7 @@ fn encode_form(string data, bool plus_space) → string {
     let b8 pct ← as_b8(37)
 
     for from bytes let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if plus_space and b ≡ 32 {
             out.append(plus)
@@ -328,13 +328,13 @@ fn url(string data) → string {
 @ private
 fn decode_percent(string data, bool plus_space) → string ⇥ string {
     let list<b8> bytes ↤ data
-    let int blen ← bytes.length()
+    let signed blen ← bytes.length()
     mut list<b8> out ← []
     let b8 space ← as_b8(32)
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ blen {
-        let int b ← byte_at(bytes, i)
+        let signed b ← byte_at(bytes, i)
 
         if plus_space and b ≡ 43 {
             out.append(space)
@@ -343,8 +343,8 @@ fn decode_percent(string data, bool plus_space) → string ⇥ string {
         elif b ≡ 37 {
             if i + 3 ≻ blen then throw "norma:encoding.decode_url: truncated escape"
 
-            let int hi ← hex_byte_value(byte_at(bytes, i + 1))
-            let int lo ← hex_byte_value(byte_at(bytes, i + 2))
+            let signed hi ← hex_byte_value(byte_at(bytes, i + 1))
+            let signed lo ← hex_byte_value(byte_at(bytes, i + 2))
 
             if hi ≺ 0 or lo ≺ 0 then throw "norma:encoding.decode_url: invalid escape"
 

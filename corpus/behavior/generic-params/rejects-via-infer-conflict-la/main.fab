@@ -4,15 +4,15 @@ diagnostics = ["E1719"]
 
 +++ faber
 genus Capsa<via V> {
-    varia numerus valor
+    varia signatus valor
 }
 
-functio eadem<via V>(Capsa<via V> sinistra, Capsa<via V> dextra) → numerus {
+functio eadem<via V>(Capsa<via V> sinistra, Capsa<via V> dextra) → signatus {
     redde sinistra.valor + dextra.valor
 }
 
 incipit {
     sit Capsa<via full> a ← Capsa<via full> { valor = 1 }
     sit Capsa<via causal> b ← Capsa<via causal> { valor = 2 }
-    sit numerus c ← eadem<via _>(a, b)
+    sit signatus c ← eadem<via _>(a, b)
 }

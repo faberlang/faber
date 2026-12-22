@@ -49,11 +49,11 @@ fn saluta(string nomen, string ∪ none titulus coalesce null) → string {
     return "Salve, § §!"(titulus, nomen)
 }
 
-fn pagina(int pagina coalesce 1, int quantitas coalesce 10) → string {
+fn pagina(signed pagina coalesce 1, signed quantitas coalesce 10) → string {
     return "pagina § cum § rebus"(pagina, quantitas)
 }
 
-fn metire(string fons, int ∪ none altitudo coalesce null) → int {
+fn metire(string fons, signed ∪ none altitudo coalesce null) → signed {
     if altitudo ⊨ none {
         return fons.length()
     }
@@ -61,7 +61,7 @@ fn metire(string fons, int ∪ none altitudo coalesce null) → int {
     return altitudo
 }
 
-fn civis(string nomen, int aetas coalesce 0, bool activus coalesce true) → string {
+fn civis(string nomen, signed aetas coalesce 0, bool activus coalesce true) → string {
     return "civis: §, aetas: §, activus: §"(nomen, aetas, activus)
 }
 

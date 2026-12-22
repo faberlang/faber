@@ -17,8 +17,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int negative ← -2
-    let int zero ← 0
+    let signed negative ← -2
+    let signed zero ← 0
     console.out ⇇ "§\n"( reduce via first exclusive negative let k { return true })
     console.out ⇇ "§\n"( reduce via first inclusive negative let k { return true })
     console.out ⇇ "§\n"( reduce via first exclusive zero let k { return true })

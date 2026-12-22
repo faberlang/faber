@@ -12,13 +12,13 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio add(numerus x, numerus y) → numerus {
+functio add(signatus x, signatus y) → signatus {
     redde x + y
 }
 
 incipit {
-    varia numerus a ← 9223372036854775807
-    varia numerus b ← 9223372036854775807
+    varia signatus a ← 9223372036854775807
+    varia signatus b ← 9223372036854775807
     console.out ⇇ "§\n"("a")
     console.out ⇇ "§\n"(add(a, b))
 }

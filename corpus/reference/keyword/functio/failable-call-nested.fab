@@ -44,7 +44,7 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   failable-call-nested.expected — one line per print.
 
-fn risky(int n) → int ⇥ string {
+fn risky(signed n) → signed ⇥ string {
     if n ≻ 5 {
         throw "too big"
     }
@@ -53,15 +53,15 @@ fn risky(int n) → int ⇥ string {
 }
 
 # An operand inside a `redde`, and an argument of another call.
-fn doubled(int n) → int ⇥ string {
+fn doubled(signed n) → signed ⇥ string {
     return risky(n) * 2
 }
 
 # A print argument, an operand in a local initialiser, and a statement of its
 # own, inside a function that declares the same `⇥` channel.
-fn tally(int n) → string ⇥ string {
+fn tally(signed n) → string ⇥ string {
     console.out ⇇ "§\n"(risky(n))
-    let int total ← risky(n) + risky(n + 1)
+    let signed total ← risky(n) + risky(n + 1)
     risky(n + 2)
     return "total §"(total)
 }

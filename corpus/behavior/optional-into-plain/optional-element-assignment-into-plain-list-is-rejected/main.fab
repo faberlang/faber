@@ -6,8 +6,8 @@ diagnostics = ["E0974"]
 +++ faber
 importa ex "norma:console"
 
-functio f(numerus ∪ nihil x) {
-    varia lista<numerus> xs ← [1]
+functio f(signatus ∪ nihil x) {
+    varia lista<signatus> xs ← [1]
     xs[0] ← x
     console.out ⇇ "§\n"(xs)
 }

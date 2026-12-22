@@ -12,8 +12,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> unbounded ← [1, 2]
-    sit lista<numerus, [8]> bounded ← unbounded ↦ lista<numerus, [8]>
-    sit lista<numerus> prefix ← bounded ↦ lista<numerus>
+    sit lista<signatus> unbounded ← [1, 2]
+    sit lista<signatus, [8]> bounded ← unbounded ↦ lista<signatus, [8]>
+    sit lista<signatus> prefix ← bounded ↦ lista<signatus>
     console.out ⇇ "§\n"(prefix)
 }

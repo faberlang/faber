@@ -13,8 +13,8 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio inspice(numerus x) immutata → numerus {
-    varia numerus y ← x
+functio inspice(signatus x) immutata → signatus {
+    varia signatus y ← x
     y ↑
     redde y
 }

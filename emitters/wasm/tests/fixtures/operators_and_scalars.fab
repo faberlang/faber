@@ -5,7 +5,7 @@ locale = "en"
 import from "norma:console"
 
 class Inner {
-    let int v
+    let signed v
     let string label
 }
 
@@ -16,7 +16,7 @@ class Outer {
 
 union Shape {
     Circle { float r },
-    Square { int s }
+    Square { signed s }
 }
 
 main {
@@ -27,14 +27,14 @@ main {
     console.write_line("struct_eq=§ struct_ne=§ struct_neq=§"(o1 ≡ o2, o1 ≢ o3, o1 ≢ o2))
 
     # Structural equality on lists and maps
-    let list<int> l1 ← [1, 2, 3]
-    let list<int> l2 ← [1, 2, 3]
-    let list<int> l3 ← [1, 2, 4]
+    let list<signed> l1 ← [1, 2, 3]
+    let list<signed> l2 ← [1, 2, 3]
+    let list<signed> l3 ← [1, 2, 4]
     console.write_line("list_eq=§ list_ne=§ list_neq=§"(l1 ≡ l2, l1 ≢ l3, l1 ≢ l2))
 
-    let map<string, int> m1 ← { "a": 1, "b": 2 }
-    let map<string, int> m2 ← { "b": 2, "a": 1 }
-    let map<string, int> m3 ← { "a": 1, "b": 3 }
+    let map<string, signed> m1 ← { "a": 1, "b": 2 }
+    let map<string, signed> m2 ← { "b": 2, "a": 1 }
+    let map<string, signed> m3 ← { "a": 1, "b": 3 }
     console.write_line("map_eq=§ map_ne=§"(m1 ≡ m2, m1 ≢ m3))
 
     # Approximate equality (≈ / ≉) on integers, floats, and mixed numerics
@@ -64,8 +64,8 @@ main {
     console.write_line("ldexp=§ rsqrt=§ cbrt=§"(x.ldexp(2), 4.0.rsqrt(), 27.0.cbrt()))
 
     # Integer, inf, and modular word scalar methods
-    let int n ← -7
-    let int z ← 0
+    let signed n ← -7
+    let signed z ← 0
     console.write_line("int_m=§ § § § § §"(n.abs(), n.sign(), z.sign(), n ⊓ 3, n ⊔ 3, 2.power(10)))
     let u32 w ← 8
     console.write_line("word_m=§ § § § § §"(w.clz(), w.ctz(), w.ones(), w.bswap(), w.rotl(1), w.rotr(1)))
@@ -81,11 +81,11 @@ main {
     console.write_line("fmt_s=§ § §"("hi" ¶ ">5", "hi" ¶ "<5", "abcdef" ¶ ".3"))
 
     # Type-check expressions (⊨ / ⊭) on options, enum variants, and inf
-    let int ∪ none opt_some ← 5
-    let int ∪ none opt_none ← null
-    console.write_line("tc_opt=§ § § §"(opt_some ⊨ int, opt_some ⊨ none, opt_some ⊭ none, opt_none ⊨ none))
+    let signed ∪ none opt_some ← 5
+    let signed ∪ none opt_none ← null
+    console.write_line("tc_opt=§ § § §"(opt_some ⊨ signed, opt_some ⊨ none, opt_some ⊭ none, opt_none ⊨ none))
     let Shape sh ← variant Circle { r ← 2.0 }
     console.write_line("tc_var=§ § §"(sh ⊨ Circle, sh ⊨ Square, sh ⊭ Square))
     let inf small ← 42 ↦ inf
-    console.write_line("tc_inf=§ § § §"(small ⊨ int, small ⊨ inf, small ⊭ int, z ⊨ inf))
+    console.write_line("tc_inf=§ § § §"(small ⊨ signed, small ⊨ inf, small ⊭ signed, z ⊨ inf))
 }

@@ -10,7 +10,7 @@ discretio Cista<T> {
     Plena { T res }
 }
 
-functio legere(Cista<numerus> c) → vacuum {
+functio legere(Cista<signatus> c) → vacuum {
     discerne c {
         casu Plena sit res {
             console.out ⇇ "§\n"(res.longitudo())

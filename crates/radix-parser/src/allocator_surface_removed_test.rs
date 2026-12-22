@@ -27,7 +27,7 @@ fn cura_statement_reports_allocator_surface_removed() {
 #[test]
 fn nested_cura_statement_reports_allocator_surface_removed() {
     assert_parse_error_matches_la(
-        "functio f() → numerus {\n    cura \"page\" fixum _ res { redde 1 } cape err { redde 0 }\n    redde 3\n}",
+        "functio f() → signatus {\n    cura \"page\" fixum _ res { redde 1 } cape err { redde 0 }\n    redde 3\n}",
         ParseExpectation::IdAndArgs(
             radix_diagnostics::DiagnosticId::AllocatorSurfaceRemoved,
             &[("keyword", "cura")],
@@ -50,6 +50,6 @@ fn curata_modifier_reports_allocator_surface_removed() {
 fn cura_and_curata_are_ordinary_identifiers_elsewhere() {
     let bindings = parse_ok_la("sit _ cura ← 5\nsit _ curata ← cura\n");
     assert_eq!(bindings.program.expect("program").statements.len(), 2);
-    let function = parse_ok_la("functio cura(numerus curata) → numerus { redde curata }\n");
+    let function = parse_ok_la("functio cura(signatus curata) → signatus { redde curata }\n");
     assert_eq!(function.program.expect("program").statements.len(), 1);
 }

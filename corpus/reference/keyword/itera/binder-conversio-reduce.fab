@@ -16,8 +16,8 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio total() → numerus {
-    redde reducta via summa ex 253 … 256 sit j ↦ u8 ⊥ 7 si j ≻ 253 ∴ j ↦ numerus
+functio total() → signatus {
+    redde reducta via summa ex 253 … 256 sit j ↦ u8 ⊥ 7 si j ≻ 253 ∴ j ↦ signatus
 }
 
 incipit {

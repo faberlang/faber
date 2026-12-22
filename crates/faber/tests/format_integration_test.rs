@@ -91,11 +91,11 @@ fn format_convert_and_doc_keep_declaration_member_comments() {
             "union Chess {\n",
             "    # Every piece has a rank.\n",
             "    @ shared\n",
-            "    int rank\n",
+            "    signed rank\n",
             "    # Every piece has a side.\n",
             "    string side\n\n",
             "    # A pawn and its steps.\n",
-            "    Pawn { int steps },\n",
+            "    Pawn { signed steps },\n",
             "    # A rook.\n",
             "    Rook\n",
             "}\n\n",
@@ -281,7 +281,7 @@ fn format_cmd_en_source_keeps_english_types() {
     let fixture = temp_root.join("pack.fab");
     fs::write(
         &fixture,
-        "+++\nlocale = \"en\"\n+++\nfn pack(int n, float x, string name, list<b8> buf) → string {\n    return name\n}\n",
+        "+++\nlocale = \"en\"\n+++\nfn pack(signed n, float x, string name, list<b8> buf) → string {\n    return name\n}\n",
     )
     .expect("write en types fixture");
 
@@ -312,7 +312,7 @@ fn format_cmd_la_source_stays_latin() {
     let fixture = temp_root.join("pack.fab");
     fs::write(
         &fixture,
-        "+++\nlocale = \"la\"\n+++\nfunctio pack(numerus n, textus nomen) → textus {\n    redde nomen\n}\n",
+        "+++\nlocale = \"la\"\n+++\nfunctio pack(signatus n, textus nomen) → textus {\n    redde nomen\n}\n",
     )
     .expect("write la fixture");
 
@@ -364,7 +364,7 @@ fn format_cmd_keeps_numeric_twin_spellings() {
         &fixture,
         concat!(
             "+++\nlocale = \"en\"\n+++\n",
-            "fn bump(int i) → int {\n    return i + 1\n}\n\n",
+            "fn bump(signed i) → signed {\n    return i + 1\n}\n\n",
             "main {\n",
             "    let float x ← 2.0\n",
             "    let float chained ← x.added(1.0).multiplied(3.0)\n",
@@ -419,10 +419,10 @@ fn format_cmd_keeps_call_site_access_markers() {
         &fixture,
         concat!(
             "+++\nlocale = \"en\"\n+++\n",
-            "fn bump(mut list<int> a) → void {\n    a.append(1)\n}\n",
-            "fn dup(copy list<int> a) → void {\n    print a.length()\n}\n",
-            "fn look(list<int> a) → void {\n    print a.length()\n}\n\n",
-            "main {\n    mut list<int> xs ← [1]\n",
+            "fn bump(mut list<signed> a) → void {\n    a.append(1)\n}\n",
+            "fn dup(copy list<signed> a) → void {\n    print a.length()\n}\n",
+            "fn look(list<signed> a) → void {\n    print a.length()\n}\n\n",
+            "main {\n    mut list<signed> xs ← [1]\n",
             "    bump(mut xs)\n    dup(copy xs)\n    look(ref xs)\n    look(xs)\n}\n",
         ),
     )

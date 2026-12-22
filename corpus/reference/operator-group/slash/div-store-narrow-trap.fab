@@ -37,7 +37,7 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let int big ← 5000000000
+    let signed big ← 5000000000
     let i32 c ← big / 2
     console.out ⇇ "§\n"(c)
 }

@@ -10,5 +10,5 @@ functio take<magnitudo M, magnitudo N>(tensor<f32, [M, N]> x) → tensor<f32, [M
 
 incipit {
     sit tensor<f32, [2, 2]> a ← vacua
-    sit tensor<f32, [2, 2]> b ← take<textus, numerus>(a)
+    sit tensor<f32, [2, 2]> b ← take<textus, signatus>(a)
 }

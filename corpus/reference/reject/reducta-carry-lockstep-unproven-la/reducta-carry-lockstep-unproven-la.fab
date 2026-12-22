@@ -16,7 +16,7 @@ check_only = true
 
 +++ faber
 
-functio plica(lista<numerus> xs, lista<numerus> ys) → numerus {
+functio plica(lista<signatus> xs, lista<signatus> ys) → signatus {
     redde reducta ex xs cum ys fer 0 ut acc sit x cum y {
         redde acc + x * y
     }

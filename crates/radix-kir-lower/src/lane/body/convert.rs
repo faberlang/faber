@@ -841,7 +841,7 @@ impl Body<'_> {
         };
         let width = match self.types().get(resolve(self.types(), target_ty)) {
             Type::SizedNumeric(Primitive::Int, width) => *width,
-            Type::Primitive(Primitive::Int) => NumericWidth::I64,
+            Type::Primitive(Primitive::Int | Primitive::Signed) => NumericWidth::I64,
             other => return Err(not_yet(format!("a float converted to {other:?}"))),
         };
         let target = carrier(self.types(), target_ty)?;

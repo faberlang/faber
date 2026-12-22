@@ -17,7 +17,7 @@ probandum "abs is exact for sized integers" {
         adfirma m ≡ 128
     }
     proba "|i64::MIN| is 2^63, a valid exact value" {
-        sit numerus m ← -9223372036854775807 - 1
+        sit signatus m ← -9223372036854775807 - 1
         adfirma m.abs() ≡ 9223372036854775808
     }
 }

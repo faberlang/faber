@@ -8,7 +8,7 @@ use radix_syntax::{AnnotationKind, StmtKind};
 
 #[test]
 fn parses_commune_region_before_union_variants() {
-    let source = "discretio ShapeError {\n    @ commune\n    textus message\n\n    NegativeDimension,\n    Incompatible,\n    ElementMismatch { numerus expected numerus actual }\n}\n";
+    let source = "discretio ShapeError {\n    @ commune\n    textus message\n\n    NegativeDimension,\n    Incompatible,\n    ElementMismatch { signatus expected signatus actual }\n}\n";
     let result = parse_program_la(source);
     assert!(
         result.success(),

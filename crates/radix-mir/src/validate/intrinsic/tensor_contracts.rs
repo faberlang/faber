@@ -393,7 +393,7 @@ impl Validator<'_, '_> {
             let scalar_select = op == MirLiftOp::Select
                 && matches!(
                     return_type,
-                    Type::Primitive(Primitive::Float | Primitive::Int)
+                    Type::Primitive(Primitive::Float | Primitive::Int | Primitive::Signed)
                         | Type::SizedNumeric(Primitive::Float | Primitive::Int, _)
                 );
             if !matches!(return_type, Type::Tensor(..)) && !scalar_select {
@@ -589,7 +589,7 @@ impl Validator<'_, '_> {
             &TensorConstValidation {
                 label,
                 name: "axis",
-                message: "an int constant or temp",
+                message: "an signed constant or temp",
             },
             int_constant,
             |this: &mut Self, axis_val: i64| {
@@ -651,7 +651,7 @@ impl Validator<'_, '_> {
             &TensorConstValidation {
                 label: "rope",
                 name: "pos",
-                message: "an int constant or temp",
+                message: "an signed constant or temp",
             },
             int_constant,
             |this: &mut Self, pos_val: i64| {
@@ -684,14 +684,14 @@ impl Validator<'_, '_> {
             MirOperand::Constant(MirConstant::Int(dim_val)) => *dim_val,
             MirOperand::Constant(MirConstant::UInt(dim_val)) => {
                 let Ok(dim_val) = i64::try_from(*dim_val) else {
-                    self.error(span, "tensor rope dim must be an int constant or temp");
+                    self.error(span, "tensor rope dim must be an signed constant or temp");
                     return;
                 };
                 dim_val
             }
             MirOperand::Constant(MirConstant::Float(dim_val)) => {
                 let Some(dim_val) = exact_i64_from_float(*dim_val) else {
-                    self.error(span, "tensor rope dim must be an int constant or temp");
+                    self.error(span, "tensor rope dim must be an signed constant or temp");
                     return;
                 };
                 dim_val
@@ -701,7 +701,7 @@ impl Validator<'_, '_> {
             | MirOperand::Place(_)
             | MirOperand::Constant(MirConstant::ShapeSize { .. }) => return,
             MirOperand::Constant(_) => {
-                self.error(span, "tensor rope dim must be an int constant or temp");
+                self.error(span, "tensor rope dim must be an signed constant or temp");
                 return;
             }
         };

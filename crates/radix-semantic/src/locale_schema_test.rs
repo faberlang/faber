@@ -1355,10 +1355,10 @@ fn closure_block_repair_matches_each_live_parser_path() {
     use radix_parser::parse;
 
     for (locale, bad) in [
-        ("la", "sit _ f ← (numerus x) ∴ { redde x }"),
-        ("la", "sit _ f ← (numerus x) ∴ fac { redde x }"),
-        ("en", "let _ f ← (int x) ∴ { return x }"),
-        ("en", "let _ f ← (int x) ∴ do { return x }"),
+        ("la", "sit _ f ← (signatus x) ∴ { redde x }"),
+        ("la", "sit _ f ← (signatus x) ∴ fac { redde x }"),
+        ("en", "let _ f ← (signed x) ∴ { return x }"),
+        ("en", "let _ f ← (signed x) ∴ do { return x }"),
     ] {
         let pack = LocalePack::from_toml_path(super::workspace_locale_pack_path(locale)).unwrap();
         let result = parse(lex_with_locale_pack(bad, &pack));
@@ -1375,14 +1375,14 @@ fn closure_block_repair_matches_each_live_parser_path() {
     for (locale, bad, good, repair) in [
         (
             "la",
-            "sit _ f ← functio (numerus x) ∴ { redde x }",
-            "sit _ f ← functio (numerus x) { redde x }",
+            "sit _ f ← functio (signatus x) ∴ { redde x }",
+            "sit _ f ← functio (signatus x) { redde x }",
             "{ ... }",
         ),
         (
             "en",
-            "let _ f ← fn (int x) ∴ { return x }",
-            "let _ f ← fn (int x) { return x }",
+            "let _ f ← fn (signed x) ∴ { return x }",
+            "let _ f ← fn (signed x) { return x }",
             "{ ... }",
         ),
     ] {

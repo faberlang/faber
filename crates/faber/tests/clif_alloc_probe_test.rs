@@ -39,12 +39,12 @@ fn pair_scalar_source(n: i64) -> String {
 locale = "en"
 
 +++ faber
-fn sum_pair_scalar(int a, int b) → int {{
+fn sum_pair_scalar(signed a, signed b) → signed {{
     return a + b
 }}
 
-fn probe() → int {{
-    mut int total ← 0
+fn probe() → signed {{
+    mut signed total ← 0
     for exclusive {n} let i {{
         total ← total + sum_pair_scalar(i, i + 1)
     }}
@@ -61,17 +61,17 @@ locale = "en"
 
 +++ faber
 class Pair {{
-    let int a
-    let int b
+    let signed a
+    let signed b
 }}
 
-fn sum_pair_record(int a, int b) → int {{
+fn sum_pair_record(signed a, signed b) → signed {{
     let Pair p ← Pair {{ a ← a, b ← b }}
     return p.a + p.b
 }}
 
-fn probe() → int {{
-    mut int total ← 0
+fn probe() → signed {{
+    mut signed total ← 0
     for exclusive {n} let i {{
         total ← total + sum_pair_record(i, i + 1)
     }}
@@ -88,28 +88,28 @@ locale = "en"
 
 +++ faber
 class Pair {{
-    let int a
-    let int b
+    let signed a
+    let signed b
 }}
 
 class PairSlot {{
     mut Pair current
 }}
 
-fn store_pair_and_sum(int a, int b, mut PairSlot slot) → int {{
+fn store_pair_and_sum(signed a, signed b, mut PairSlot slot) → signed {{
     let Pair p ← Pair {{ a ← a, b ← b }}
     slot.current ← p
     return p.a + p.b
 }}
 
-fn probe() → int {{
+fn probe() → signed {{
     let Pair seed ← Pair {{ a ← -1, b ← -1 }}
     mut PairSlot slot ← PairSlot {{ current ← seed }}
-    mut int total ← 0
+    mut signed total ← 0
     for exclusive {n} let i {{
         total ← total + store_pair_and_sum(i, i + 1, mut slot)
     }}
-    let int expected_last ← ({n} - 1) + {n}
+    let signed expected_last ← ({n} - 1) + {n}
     if slot.current.a + slot.current.b ≢ expected_last {{
         return -1
     }}
@@ -126,24 +126,24 @@ locale = "en"
 
 +++ faber
 class Pair {{
-    let int a
-    let int b
+    let signed a
+    let signed b
 }}
 
-fn make_pair(int a, int b) → Pair {{
+fn make_pair(signed a, signed b) → Pair {{
     let Pair p ← Pair {{ a ← a, b ← b }}
     return p
 }}
 
-fn probe() → int {{
+fn probe() → signed {{
     mut Pair last ← Pair {{ a ← -1, b ← -1 }}
-    mut int total ← 0
+    mut signed total ← 0
     for exclusive {n} let i {{
         let Pair p ← make_pair(i, i + 1)
         total ← total + p.a + p.b
         last ← p
     }}
-    let int expected_last ← ({n} - 1) + {n}
+    let signed expected_last ← ({n} - 1) + {n}
     if last.a + last.b ≢ expected_last {{
         return -1
     }}
@@ -160,28 +160,28 @@ locale = "en"
 
 +++ faber
 class Pair {{
-    let int a
-    let int b
+    let signed a
+    let signed b
 }}
 
-fn make_pair(int a, int b) → Pair {{
+fn make_pair(signed a, signed b) → Pair {{
     let Pair p ← Pair {{ a ← a, b ← b }}
     return p
 }}
 
-fn sum_pair_escape(int a, int b, mut list<Pair> kept) → int {{
+fn sum_pair_escape(signed a, signed b, mut list<Pair> kept) → signed {{
     let Pair p ← make_pair(a, b)
     kept.append(p)
     return p.a + p.b
 }}
 
-fn probe() → int {{
+fn probe() → signed {{
     mut list<Pair> kept ← []
-    mut int total ← 0
+    mut signed total ← 0
     for exclusive {n} let i {{
         total ← total + sum_pair_escape(i, i + 1, mut kept)
     }}
-    mut int observed ← 0
+    mut signed observed ← 0
     for from kept let p {{
         observed ← observed + p.a + p.b
     }}
@@ -200,11 +200,11 @@ fn list_scalar_source(n: i64) -> String {
 locale = "en"
 
 +++ faber
-fn first_plus_last_scalar(int seed) → int {{
-    mut int first ← 0
-    mut int last ← 0
+fn first_plus_last_scalar(signed seed) → signed {{
+    mut signed first ← 0
+    mut signed last ← 0
     for exclusive {LIST_LEN} let j {{
-        let int v ← seed + j
+        let signed v ← seed + j
         if j ≡ 0 {{
             first ← v
         }}
@@ -213,8 +213,8 @@ fn first_plus_last_scalar(int seed) → int {{
     return first + last
 }}
 
-fn probe() → int {{
-    mut int total ← 0
+fn probe() → signed {{
+    mut signed total ← 0
     for exclusive {n} let i {{
         total ← total + first_plus_last_scalar(i)
     }}
@@ -230,16 +230,16 @@ fn list_append_source(n: i64) -> String {
 locale = "en"
 
 +++ faber
-fn first_plus_last_list(int seed) → int {{
-    mut list<int> xs ← []
+fn first_plus_last_list(signed seed) → signed {{
+    mut list<signed> xs ← []
     for exclusive {LIST_LEN} let j {{
         xs.append(seed + j)
     }}
     return xs[0] + xs[1023]
 }}
 
-fn probe() → int {{
-    mut int total ← 0
+fn probe() → signed {{
+    mut signed total ← 0
     for exclusive {n} let i {{
         total ← total + first_plus_last_list(i)
     }}
@@ -255,26 +255,26 @@ fn list_escape_source(n: i64) -> String {
 locale = "en"
 
 +++ faber
-fn build_list_1024(int seed) → list<int> {{
-    mut list<int> xs ← []
+fn build_list_1024(signed seed) → list<signed> {{
+    mut list<signed> xs ← []
     for exclusive {LIST_LEN} let j {{
         xs.append(seed + j)
     }}
     return xs
 }}
 
-fn probe() → int {{
-    mut int total ← 0
-    mut list<int> last_alias ← []
+fn probe() → signed {{
+    mut signed total ← 0
+    mut list<signed> last_alias ← []
     for exclusive {n} let i {{
-        let list<int> xs ← build_list_1024(i)
+        let list<signed> xs ← build_list_1024(i)
         total ← total + xs[0] + xs[1023]
         last_alias ← xs
     }}
     if last_alias.length() ≢ {LIST_LEN} {{
         return -1
     }}
-    let int expected_last ← ({n} - 1) + ({n} - 1 + 1023)
+    let signed expected_last ← ({n} - 1) + ({n} - 1 + 1023)
     if last_alias[0] + last_alias[1023] ≢ expected_last {{
         return -2
     }}
@@ -344,7 +344,7 @@ fn run_probe(label: &'static str, iterations: i64, source: &str) -> ProbeResult 
                 assert_eq!(
                     cell[0],
                     radix_mir_clif::abi::TAG_INT,
-                    "{label} n={iterations} returned non-int tag"
+                    "{label} n={iterations} returned non-signed tag"
                 );
                 value = cell[1];
             });

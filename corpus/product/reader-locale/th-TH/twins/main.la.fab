@@ -9,14 +9,14 @@ functio ต้อนรับ(textus who) → textus {
     redde line
 }
 
-functio สอบผ่าน(numerus mark) → bivalens {
+functio สอบผ่าน(signatus mark) → bivalens {
     si mark ≽ 90 ergo redde verum
     sin mark ≽ 40 ergo redde verum
     secus ergo redde falsum
 }
 
-functio นับคะแนน(de lista<numerus> marks) → numerus {
-    varia numerus total ← 0
+functio นับคะแนน(de lista<signatus> marks) → signatus {
+    varia signatus total ← 0
 
     itera de marks sit mark {
         si mark ≺ 0 {
@@ -35,8 +35,8 @@ functio นับคะแนน(de lista<numerus> marks) → numerus {
     redde total
 }
 
-functio ลดลง(numerus start) → numerus {
-    varia numerus current ← start
+functio ลดลง(signatus start) → signatus {
+    varia signatus current ← start
 
     itera ∞ dum current ≻ 0 {
         current ← current - 1
@@ -47,8 +47,8 @@ functio ลดลง(numerus start) → numerus {
 
 incipit {
     sit textus message ← ต้อนรับ("ทุกคน")
-    sit numerus mark ← 77
-    sit lista<numerus> marks ← [-1, 95, 30, 55, 61]
+    sit signatus mark ← 77
+    sit lista<signatus> marks ← [-1, 95, 30, 55, 61]
     console.out ⇇ "§\n"(message)
     console.out ⇇ "§\n"(สอบผ่าน(mark))
     console.out ⇇ "§\n"(นับคะแนน(marks))

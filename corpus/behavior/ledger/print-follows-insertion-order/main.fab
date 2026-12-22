@@ -11,7 +11,7 @@ import from "norma:console"
 # A ledger prints its entries in insertion order, like a JSON object written
 # in slot order.
 main {
-    mut ledger<string, int> x ← { "b": 2, "a": 1 }
+    mut ledger<string, signed> x ← { "b": 2, "a": 1 }
     console.out ⇇ "§\n"(x)
 }
 

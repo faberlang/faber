@@ -6,18 +6,18 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio peek_lista<T>(lista<T> xs) → numerus {
+functio peek_lista<T>(lista<T> xs) → signatus {
     redde 0
 }
 
-functio peek_queue<T>(queue<T> q) → numerus {
+functio peek_queue<T>(queue<T> q) → signatus {
     redde 0
 }
 
-functio peek_stack<T>(stack<T> s) → numerus {
+functio peek_stack<T>(stack<T> s) → signatus {
     redde 0
 }
 
-functio caller(lista<numerus> l, queue<numerus> q, stack<numerus> s) → numerus {
+functio caller(lista<signatus> l, queue<signatus> q, stack<signatus> s) → signatus {
     redde peek_lista(l) + peek_queue(q) + peek_stack(s)
 }

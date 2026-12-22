@@ -90,13 +90,13 @@ fn widened_closure_qualifiers_reemit_in_both_locales() {
     for (locale, source, capture, pure) in [
         (
             "la",
-            "typus F = (numerus) captura → numerus\ntypus P = (numerus) purus → numerus\nincipit {\n sit F ∪ nihil a ← functio (numerus x) captura → numerus ∴ x + 1\n sit P ∪ textus b ← functio (numerus x) purus → numerus ∴ x + 2\n}",
+            "typus F = (signatus) captura → signatus\ntypus P = (signatus) purus → signatus\nincipit {\n sit F ∪ nihil a ← functio (signatus x) captura → signatus ∴ x + 1\n sit P ∪ textus b ← functio (signatus x) purus → signatus ∴ x + 2\n}",
             "captura",
             "purus",
         ),
         (
             "en",
-            "type F = (int) capture → int\ntype P = (int) pure → int\nmain {\n let F ∪ none a ← fn (int x) capture → int ∴ x + 1\n let P ∪ string b ← fn (int x) pure → int ∴ x + 2\n}",
+            "type F = (signed) capture → signed\ntype P = (signed) pure → signed\nmain {\n let F ∪ none a ← fn (signed x) capture → signed ∴ x + 1\n let P ∪ string b ← fn (signed x) pure → signed ∴ x + 2\n}",
             "capture",
             "pure",
         ),
@@ -367,7 +367,7 @@ fn construction_equals_format_fixtures_canonicalize_and_reparse() {
         (
             include_str!("../../../corpus/format/width-12/lists-and-annotations.fab"),
             &["x = 1", "y = 2", "z = 3"][..],
-            "let int x ←",
+            "let signed x ←",
         ),
         (
             "+++ faber\nmain {\n let cf32 z ← cf32 { re = 1.0, im = 2.0 }\n let cf32 w ← cf32 { re = 3.0 } from z\n}\n",
@@ -434,8 +434,7 @@ fn construction_equals_format_fixtures_canonicalize_and_reparse() {
 
 #[test]
 fn construction_conversion_assign_remains_distinct() {
-    let source =
-        "class Box { mut int a\n mut int b }\nmain { let Box x ← Box { a = 10, b ↤ \"200\" ⊥ 0 } }";
+    let source = "class Box { mut signed a\n mut signed b }\nmain { let Box x ← Box { a = 10, b ↤ \"200\" ⊥ 0 } }";
     let pack = radix_semantic::locale::LocalePack::from_toml_path(
         radix_semantic::locale::workspace_locale_pack_path("en"),
     )
@@ -562,7 +561,7 @@ fn awaited_destructuring_roundtrips_in_both_locales() {
         radix_semantic::locale::workspace_locale_pack_path("en"),
     )
     .unwrap();
-    let source = "functio par() fiet → lista<numerus> { redde [7, 8] }\nincipit fiet { sit [a, b] ← exspecta par()\n sit [?, ?] ← exspecta par()\n nota a + b }";
+    let source = "functio par() fiet → lista<signatus> { redde [7, 8] }\nincipit fiet { sit [a, b] ← exspecta par()\n sit [?, ?] ← exspecta par()\n nota a + b }";
     let emit = |source: &str,
                 from: &radix_semantic::locale::LocalePack,
                 to: &radix_semantic::locale::LocalePack| {
@@ -590,7 +589,7 @@ fn awaited_destructuring_roundtrips_in_both_locales() {
     assert!(english.contains("[?, ?] ← await par()"), "{english}");
     let back = emit(&english, &en, &la);
     assert!(back.contains("[a, b] ← exspecta par()"), "{back}");
-    let object = "genus Punctum { varia numerus x\n varia numerus y }\nfunctio fac() fiet → Punctum { redde Punctum { x = 1, y = 2 } }\nincipit fiet { sit {x, y} ← exspecta fac()\n nota x + y }";
+    let object = "genus Punctum { varia signatus x\n varia signatus y }\nfunctio fac() fiet → Punctum { redde Punctum { x = 1, y = 2 } }\nincipit fiet { sit {x, y} ← exspecta fac()\n nota x + y }";
     let object_en = emit(object, &la, &en);
     assert!(object_en.contains("{x, y} ← await fac()"), "{object_en}");
     let object_la = emit(&object_en, &en, &la);
@@ -626,7 +625,7 @@ fn yield_await_roundtrips_in_both_locales() {
             .unwrap()
             .code
     };
-    let source = "functio valor() fiet → numerus { redde 9 }\nfunctio flumen() flumen → numerus {\n # before first\n cede exspecta valor()\n # before second\n cede exspecta valor() }";
+    let source = "functio valor() fiet → signatus { redde 9 }\nfunctio flumen() flumen → signatus {\n # before first\n cede exspecta valor()\n # before second\n cede exspecta valor() }";
     let latin = emit(source, &la, &la);
     assert!(latin.contains("# before first"), "{latin}");
     assert!(latin.contains("# before second"), "{latin}");
@@ -640,20 +639,20 @@ fn yield_await_roundtrips_in_both_locales() {
     );
     let back = emit(&english, &en, &la);
     assert_eq!(back.matches("cede exspecta valor()").count(), 2, "{back}");
-    let compound = "functio valor() fiet → numerus { redde 9 }\nfunctio flumen(bivalens b) flumen → numerus { cede exspecta (b ✓ valor() ✗ valor()) }\nfunctio aliud(bivalens b) fiet → numerus { redde exspecta (b ✓ valor() ✗ valor()) }";
+    let compound = "functio valor() fiet → signatus { redde 9 }\nfunctio flumen(bivalens b) flumen → signatus { cede exspecta (b ✓ valor() ✗ valor()) }\nfunctio aliud(bivalens b) fiet → signatus { redde exspecta (b ✓ valor() ✗ valor()) }";
     let regrouped = emit(compound, &la, &la);
     assert!(regrouped.contains("cede exspecta ("), "{regrouped}");
     assert!(regrouped.contains("redde exspecta ("), "{regrouped}");
     let _ = emit(&regrouped, &la, &en);
-    let destructure = "functio par() fiet → lista<numerus> { redde [1, 2] }\nfunctio f(bivalens b) fiet → numerus { sit [a, c] ← exspecta (b ✓ par() ✗ par())\n redde a + c }";
+    let destructure = "functio par() fiet → lista<signatus> { redde [1, 2] }\nfunctio f(bivalens b) fiet → signatus { sit [a, c] ← exspecta (b ✓ par() ✗ par())\n redde a + c }";
     let regrouped = emit(destructure, &la, &la);
     assert!(regrouped.contains("← exspecta ("), "{regrouped}");
     let _ = emit(&regrouped, &la, &en);
-    let discard = "functio p() fiet → numerus { redde 1 }\nfunctio f(bivalens b) fiet { exspecta (b ✓ p() ✗ p()) }";
+    let discard = "functio p() fiet → signatus { redde 1 }\nfunctio f(bivalens b) fiet { exspecta (b ✓ p() ✗ p()) }";
     let regrouped = emit(discard, &la, &la);
     assert!(regrouped.contains("exspecta ("), "{regrouped}");
     let _ = emit(&regrouped, &la, &en);
-    let binding = "functio valor() fiet → numerus { redde 9 }\nfunctio f(bivalens b) fiet → numerus { sit _ a ← exspecta (b ✓ valor() ✗ valor())\n sit numerus ? ← exspecta valor()\n sit numerus c ↢ valor()\n redde a + c }";
+    let binding = "functio valor() fiet → signatus { redde 9 }\nfunctio f(bivalens b) fiet → signatus { sit _ a ← exspecta (b ✓ valor() ✗ valor())\n sit signatus ? ← exspecta valor()\n sit signatus c ↢ valor()\n redde a + c }";
     let latin_binding = emit(binding, &la, &la);
     assert!(latin_binding.contains("a ← exspecta ("), "{latin_binding}");
     assert!(
@@ -667,7 +666,7 @@ fn yield_await_roundtrips_in_both_locales() {
     assert!(en_binding.contains("c ↢ valor()"), "{en_binding}");
     let _ = emit(&en_binding, &en, &la);
     // An authored await binding followed by a yield is not this expansion.
-    let separate = "functio valor() fiet → numerus { redde 9 }\nfunctio flumen() flumen → numerus { sit _ x ← exspecta valor()\n cede x }";
+    let separate = "functio valor() fiet → signatus { redde 9 }\nfunctio flumen() flumen → signatus { sit _ x ← exspecta valor()\n cede x }";
     let output = emit(separate, &la, &la);
     assert!(output.contains("cede x"), "{output}");
     assert!(!output.contains("cede exspecta valor()"), "{output}");
@@ -871,12 +870,12 @@ fn closure_then_shape_roundtrips_in_both_locales() {
     for (locale, source, expected) in [
         (
             "en",
-            "fn apply((int) → int f, int x) → int { return f(x) }\nmain {\n print apply(fn (int x) → int then return x, 3)\n let () → int a ← fn () → int then\n # kept comment\n return 3\n let () → int b ← fn () { return 4 }\n let () → int c ← fn () ∴ 5\n let () → void d ← fn () then return\n let () → void e ← fn () then do { return }\n let _ f ← fn () pure → int ⇥ int then return 7\n let () → void g ← fn () then print 8\n let _ h ← fn () ⇥ int then return\n}",
+            "fn apply((signed) → signed f, signed x) → signed { return f(x) }\nmain {\n print apply(fn (signed x) → signed then return x, 3)\n let () → signed a ← fn () → signed then\n # kept comment\n return 3\n let () → signed b ← fn () { return 4 }\n let () → signed c ← fn () ∴ 5\n let () → void d ← fn () then return\n let () → void e ← fn () then do { return }\n let _ f ← fn () pure → signed ⇥ signed then return 7\n let () → void g ← fn () then print 8\n let _ h ← fn () ⇥ signed then return\n}",
             "then return",
         ),
         (
             "la",
-            "functio applica((numerus) → numerus f, numerus x) → numerus { redde f(x) }\nincipit {\n scribe applica(functio (numerus x) → numerus ergo redde x, 3)\n sit () → numerus a ← functio () → numerus ergo\n # kept comment\n redde 3\n sit () → numerus b ← functio () { redde 4 }\n sit () → numerus c ← functio () ∴ 5\n sit () → vacuum d ← functio () ergo redde\n sit () → vacuum e ← functio () ergo fac { redde }\n sit _ f ← functio () purus → numerus ⇥ numerus ergo redde 7\n sit () → vacuum g ← functio () ergo scribe 8\n sit _ h ← functio () ⇥ numerus ergo redde\n}",
+            "functio applica((signatus) → signatus f, signatus x) → signatus { redde f(x) }\nincipit {\n scribe applica(functio (signatus x) → signatus ergo redde x, 3)\n sit () → signatus a ← functio () → signatus ergo\n # kept comment\n redde 3\n sit () → signatus b ← functio () { redde 4 }\n sit () → signatus c ← functio () ∴ 5\n sit () → vacuum d ← functio () ergo redde\n sit () → vacuum e ← functio () ergo fac { redde }\n sit _ f ← functio () purus → signatus ⇥ signatus ergo redde 7\n sit () → vacuum g ← functio () ergo scribe 8\n sit _ h ← functio () ⇥ signatus ergo redde\n}",
             "ergo redde",
         ),
     ] {
@@ -939,9 +938,9 @@ fn closure_then_shape_roundtrips_in_both_locales() {
             );
             assert!(
                 emitted.contains(if locale == "en" {
-                    "⇥ int then return"
+                    "⇥ signed then return"
                 } else {
-                    "⇥ numerus ergo redde"
+                    "⇥ signatus ergo redde"
                 }),
                 "{emitted}"
             );
@@ -955,9 +954,9 @@ fn closure_then_shape_roundtrips_in_both_locales() {
             );
             assert!(
                 emitted.contains(if locale == "en" {
-                    "pure → int ⇥ int then return 7"
+                    "pure → signed ⇥ signed then return 7"
                 } else {
-                    "purus → numerus ⇥ numerus ergo redde 7"
+                    "purus → signatus ⇥ signatus ergo redde 7"
                 }),
                 "{emitted}"
             );
@@ -1007,8 +1006,11 @@ fn heap_directions_survive_authored_type_emission() {
         )
         .unwrap()
         .code;
-    assert!(emitted.contains("heap<int, via desc>"), "{emitted}");
-    assert!(emitted.contains("heap<int, size 8, via desc>"), "{emitted}");
+    assert!(emitted.contains("heap<signed, via desc>"), "{emitted}");
+    assert!(
+        emitted.contains("heap<signed, size 8, via desc>"),
+        "{emitted}"
+    );
     assert!(!emitted.contains("via asc"), "{emitted}");
     let mut reparsed = parse(lex_with_locale_pack(
         &emitted,

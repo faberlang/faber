@@ -122,7 +122,7 @@ main {
     let string row ← "ab"
     print row[0 ‥ row.length()]
     print row[row.length() ‥ row.length()]
-    let list<int> values ← [10, 20, 30]
+    let list<signed> values ← [10, 20, 30]
     print values[0 ‥ values.length() - 1].length()
 }
 "#,

@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn residue(int x, int y, int d) → void {
+fn residue(signed x, signed y, signed d) → void {
     let i64 result ← (x * y) % d
     console.out ⇇ "§\n"(result)
 }

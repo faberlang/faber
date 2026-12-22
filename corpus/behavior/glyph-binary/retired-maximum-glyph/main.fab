@@ -3,6 +3,6 @@ origin = "retired maximum glyph recovery"
 diagnostics = ["E0400"]
 
 +++ faber
-fn retired(int value) → int {
+fn retired(signed value) → signed {
     return value ⤒ 0
 }

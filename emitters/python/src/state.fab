@@ -31,8 +31,8 @@ fn module_key(list<string> segments) → string {
 fn is_signed_int_text(string raw) → bool {
     if raw.length() ≡ 0 then return false
 
-    mut int seen_digit ← 0
-    mut int index ← 0
+    mut signed seen_digit ← 0
+    mut signed index ← 0
 
     for from raw let c {
         if index ≡ 0 and ["+", "-"].contains(c) {
@@ -53,7 +53,7 @@ fn normalize_int_text(string raw) → string {
     if raw.length() ≡ 0 then return "0"
 
     mut string sign ← ""
-    mut int index ← 0
+    mut signed index ← 0
     mut list<string> digits ← []
     mut bool started ← false
 
@@ -84,8 +84,8 @@ fn normalize_int_text(string raw) → string {
     return sign + digits.join("")
 }
 
-fn hex_digit_value(string ch) → int {
-    let int code ← ascii_byte_of(ch)
+fn hex_digit_value(string ch) → signed {
+    let signed code ← ascii_byte_of(ch)
 
     if code ≽ 48 and code ≼ 57 then return code - 48
 
@@ -96,13 +96,13 @@ fn hex_digit_value(string ch) → int {
     return -1
 }
 
-fn hex_fixed(int value, int width) → string {
+fn hex_fixed(signed value, signed width) → string {
     let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
     mut list<string> rev ← []
-    mut int n ← value
+    mut signed n ← value
 
     for range 0 ‥ width let ? {
-        let int d ← n % 16
+        let signed d ← n % 16
         rev.append(digits[d])
         n ← n / 16
     }
@@ -116,7 +116,7 @@ fn hex_fixed(int value, int width) → string {
     return out.join("")
 }
 
-fn ascii_control_escape(int code) → string {
+fn ascii_control_escape(signed code) → string {
     if code ≡ 9 then return "\\t"
 
     if code ≡ 10 then return "\\n"
@@ -126,7 +126,7 @@ fn ascii_control_escape(int code) → string {
     return "\\x" + hex_fixed(code, 2)
 }
 
-fn escape_codepoint(int cp) → string {
+fn escape_codepoint(signed cp) → string {
     if cp ≡ 9 then return "\\t"
 
     if cp ≡ 10 then return "\\n"
@@ -146,20 +146,20 @@ fn escape_codepoint(int cp) → string {
     return "\\U" + hex_fixed(cp, 8)
 }
 
-fn ascii_byte_of(string ch) → int {
+fn ascii_byte_of(string ch) → signed {
     let ref list<b8> raw_bytes ← ch.bytes()
 
     if raw_bytes.length() ≢ 1 then return -1
 
-    return raw_bytes[0] ↦ int
+    return raw_bytes[0] ↦ signed
 }
 
-fn try_decode_unicode_escape(list<string> cs, int brace_index) → list<int> {
+fn try_decode_unicode_escape(list<string> cs, signed brace_index) → list<signed> {
     if brace_index ≽ cs.length() or cs[brace_index] ≢ "{" then return []
 
-    mut int value ← 0
-    mut int digits ← 0
-    mut int pos ← brace_index + 1
+    mut signed value ← 0
+    mut signed digits ← 0
+    mut signed pos ← brace_index + 1
 
     for ∞ {
         if pos ≽ cs.length() then return []
@@ -168,7 +168,7 @@ fn try_decode_unicode_escape(list<string> cs, int brace_index) → list<int> {
 
         if ch ≡ "}" then break
 
-        let int d ← hex_digit_value(ch)
+        let signed d ← hex_digit_value(ch)
 
         if d ≺ 0 or digits ≽ 6 then return []
 
@@ -182,9 +182,9 @@ fn try_decode_unicode_escape(list<string> cs, int brace_index) → list<int> {
     return [value, pos]
 }
 
-fn printable_ascii(int cp) → string {
+fn printable_ascii(signed cp) → string {
     let string table ← « !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~»
-    mut int index ← 0
+    mut signed index ← 0
 
     for from table let c {
         if index + 32 ≡ cp then return c ↦ string
@@ -208,8 +208,8 @@ fn literal(string raw) → string ⇥ string {
     }
 
     mut list<string> out ← []
-    mut int i ← 0
-    let int total ← cs.length()
+    mut signed i ← 0
+    let signed total ← cs.length()
 
     for ∞ {
         if i ≽ total then break
@@ -250,10 +250,10 @@ fn literal(string raw) → string ⇥ string {
                 i ← i + 2
             }
             elif next ≡ "u" {
-                let list<int> decoded ← try_decode_unicode_escape(cs, i + 2)
+                let list<signed> decoded ← try_decode_unicode_escape(cs, i + 2)
 
                 if decoded.length() ≡ 2 {
-                    let int cp ← decoded[0]
+                    let signed cp ← decoded[0]
 
                     if cp ≽ 32 and cp ≺ 127 and cp ≢ 34 and cp ≢ 92 {
                         out.append(printable_ascii(cp))
@@ -270,7 +270,7 @@ fn literal(string raw) → string ⇥ string {
                 }
             }
             else {
-                let int code ← ascii_byte_of(next)
+                let signed code ← ascii_byte_of(next)
 
                 if code ≽ 0 and (code ≺ 32 or code ≡ 127) {
                     out.append("\\\\" + ascii_control_escape(code))
@@ -291,7 +291,7 @@ fn literal(string raw) → string ⇥ string {
             i ← i + 1
         }
         else {
-            let int code ← ascii_byte_of(ch)
+            let signed code ← ascii_byte_of(ch)
 
             if code ≽ 0 and (code ≺ 32 or code ≡ 127) {
                 out.append(ascii_control_escape(code))
@@ -310,7 +310,7 @@ fn literal(string raw) → string ⇥ string {
 @ public
 class Emitter {
     let sexp.Tree tree
-    let list<int> types
+    let list<signed> types
     mut map<string, string> names
     let string prefix
     let map<string, string> exports
@@ -322,25 +322,25 @@ class Emitter {
     mut bool async_context
     mut string return_type
     mut string entry_plan
-    mut int loop_depth
+    mut signed loop_depth
     let string words
-    mut int text_def
-    mut int console_def
+    mut signed text_def
+    mut signed console_def
 
-    fn kids(int id) → list<int> {
+    fn kids(signed id) → list<signed> {
         return hir.kids_or_empty(self.tree, id)
     }
 
-    fn tag(int id) → string {
+    fn tag(signed id) → string {
         return hir.head_sym(self.tree, id)
     }
 
-    fn atom(int id) → string {
+    fn atom(signed id) → string {
         return hir.atom_text(self.tree, id)
     }
 
-    fn name(int id) → string ⇥ string {
-        let int def ← hir.decode_def_id(self.tree, id)
+    fn name(signed id) → string ⇥ string {
+        let signed def ← hir.decode_def_id(self.tree, id)
         let string key ← "§"(def)
 
         if def ≺ 0 or ¬ self.names.has(key) then throw "unresolved definition"
@@ -348,8 +348,8 @@ class Emitter {
         return self.names[key]
     }
 
-    fn bind(int id) → string ⇥ string {
-        let int def ← hir.decode_def_id(self.tree, id)
+    fn bind(signed id) → string ⇥ string {
+        let signed def ← hir.decode_def_id(self.tree, id)
 
         if def ≺ 0 then throw "invalid definition"
 
@@ -362,22 +362,22 @@ class Emitter {
         return name
     }
 
-    fn cell(int id) → string ⇥ string {
+    fn cell(signed id) → string ⇥ string {
         let _ name ← self.bind(id)
         self.cells[name] ← name
         return name
     }
 
-    fn read_path(int id) → string ⇥ string {
+    fn read_path(signed id) → string ⇥ string {
         let _ name ← self.name(id)
         return when self.cells.has(name) then name + "[0]" else name
     }
 
-    fn type_node(int atom_id) → int {
+    fn type_node(signed atom_id) → signed {
         return hir.resolve_alias_node(self.tree, self.types, hir.parse_int_atom(self.tree, atom_id))
     }
 
-    fn float_bits_name(int width_node) → string {
+    fn float_bits_name(signed width_node) → string {
         let _ width ← self.atom(width_node)
 
         if ["f16", "bf16", "f32", "f64"].contains(width) then return width
@@ -405,7 +405,7 @@ class Emitter {
         return ""
     }
 
-    fn type_name(int id) → string {
+    fn type_name(signed id) → string {
         let _ types ← self.types
         let _ ty ← hir.resolve_alias_node(self.tree, types, id)
         let _ ks ← self.kids(ty)
@@ -511,7 +511,7 @@ class Emitter {
         return ""
     }
 
-    fn expr_type(int node) → string {
+    fn expr_type(signed node) → string {
         let _ ks ← self.kids(node)
 
         if ks.length() ≺ 4 then return ""
@@ -519,7 +519,7 @@ class Emitter {
         return self.type_name(hir.parse_int_atom(self.tree, ks[3]))
     }
 
-    fn operand_type(int node) → string {
+    fn operand_type(signed node) → string {
         let _ ks ← self.kids(node)
 
         if ks.length() ≺ 5 then return ""
@@ -533,8 +533,8 @@ class Emitter {
         return self.expr_type(node)
     }
 
-    fn object_kind(int type_atom) → string ⇥ string {
-        mut int ty ← self.type_node(type_atom)
+    fn object_kind(signed type_atom) → string ⇥ string {
+        mut signed ty ← self.type_node(type_atom)
 
         if self.tag(ty) ≡ "record" then return "record"
 
@@ -551,7 +551,7 @@ class Emitter {
         return self.name(fields[1])
     }
 
-    fn store_context(int site_node) → string {
+    fn store_context(signed site_node) → string {
         let _ site ← self.kids(site_node)
 
         if self.tag(site_node) ≢ "store" or site.length() ≺ 2 then return ""
@@ -587,7 +587,7 @@ class Emitter {
         return context
     }
 
-    fn word_width(int width_node) → string ⇥ string {
+    fn word_width(signed width_node) → string ⇥ string {
         let _ width ← self.atom(width_node)
 
         if ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"].contains(width) then return width
@@ -603,7 +603,7 @@ class Emitter {
         throw "unsupported integer width"
     }
 
-    fn resolve_index_expr(int index, int depth, bool require_non_negative, string err_msg) → string ⇥ string {
+    fn resolve_index_expr(signed index, signed depth, bool require_non_negative, string err_msg) → string ⇥ string {
         if depth ≻ 32 then throw err_msg
 
         let _ table ← hir.find_child_by_tag(self.tree, self.tree.root, "type-table")
@@ -676,7 +676,7 @@ class Emitter {
             let _ rtag ← self.tag(parts[1])
 
             if rtag ≡ "scalar-binding" and inner.length() ≡ 2 {
-                let int def ← hir.decode_def_id(self.tree, inner[1])
+                let signed def ← hir.decode_def_id(self.tree, inner[1])
                 let string key ← "§"(def)
 
                 if def ≽ 0 and self.names.has(key) {
@@ -686,8 +686,8 @@ class Emitter {
             }
 
             if rtag ≡ "tensor-binding-axis" and inner.length() ≡ 3 {
-                let int def ← hir.decode_def_id(self.tree, inner[1])
-                let int axis ← hir.parse_int_atom(self.tree, inner[2])
+                let signed def ← hir.decode_def_id(self.tree, inner[1])
+                let signed axis ← hir.parse_int_atom(self.tree, inner[2])
 
                 if def ≽ 0 and axis ≽ 0 {
                     let string axis_key ← "axis:§:§"(def, axis)
@@ -700,15 +700,15 @@ class Emitter {
         throw err_msg
     }
 
-    fn dim_expr(int index, int depth) → string ⇥ string {
+    fn dim_expr(signed index, signed depth) → string ⇥ string {
         return self.resolve_index_expr(index, depth, false, "dynamic dimension")
     }
 
-    fn witness_bound(int index, int depth) → string ⇥ string {
+    fn witness_bound(signed index, signed depth) → string ⇥ string {
         return self.resolve_index_expr(index, depth, false, "unsupported numeric destination")
     }
 
-    fn f64_bits_info(int node) → list<string> ⇥ string {
+    fn f64_bits_info(signed node) → list<string> ⇥ string {
         let _ parts ← self.kids(node)
 
         if self.tag(node) ≢ "f64-bits" or parts.length() ≢ 2 then throw "invalid float bound"
@@ -722,7 +722,7 @@ class Emitter {
         return [raw, "struct.unpack('<d', struct.pack('<Q', §))[0]"(raw)]
     }
 
-    fn word(int type_atom, string expression, string context) → string ⇥ string {
+    fn word(signed type_atom, string expression, string context) → string ⇥ string {
         let _ node ← self.type_node(type_atom)
         let _ fields ← self.kids(node)
         let _ tag ← self.tag(node)
@@ -799,13 +799,13 @@ class Emitter {
         return "_store(§, §, §, §)"(expression, literal(width), literal(tag), literal(context))
     }
 
-    fn tensor_shape(int type_atom) → string ⇥ string {
+    fn tensor_shape(signed type_atom) → string ⇥ string {
         let _ dimensions ← self.dimensions(type_atom)
         return "[§]"(dimensions.join(", "))
     }
 
-    fn tensor_fields(int type_atom) → list<int> ⇥ string {
-        mut int ty ← self.type_node(type_atom)
+    fn tensor_fields(signed type_atom) → list<signed> ⇥ string {
+        mut signed ty ← self.type_node(type_atom)
 
         if self.tag(ty) ≡ "ref" {
             let _ reference ← self.kids(ty)
@@ -822,7 +822,7 @@ class Emitter {
         return fields
     }
 
-    fn element_kind(int atom_id) → string ⇥ string {
+    fn element_kind(signed atom_id) → string ⇥ string {
         let _ node ← self.type_node(atom_id)
         let _ fields ← self.kids(node)
         let _ tag ← self.tag(node)
@@ -939,12 +939,12 @@ class Emitter {
         throw "unsupported tensor element"
     }
 
-    fn tensor_element(int atom_id) → string ⇥ string {
+    fn tensor_element(signed atom_id) → string ⇥ string {
         let _ fields ← self.tensor_fields(atom_id)
         return self.element_kind(fields[1])
     }
 
-    fn dimensions(int type_atom) → list<string> ⇥ string {
+    fn dimensions(signed type_atom) → list<string> ⇥ string {
         let _ fields ← self.tensor_fields(type_atom)
         let _ ? ← self.element_kind(fields[1])
         let _ table ← hir.find_child_by_tag(self.tree, self.tree.root, "type-table")
@@ -971,7 +971,7 @@ class Emitter {
         return values
     }
 
-    fn check_generics(int node) → void ⇥ string {
+    fn check_generics(signed node) → void ⇥ string {
         let _ generics ← self.kids(node)
 
         for range 1 ‥ generics.length() let j {

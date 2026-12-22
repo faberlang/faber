@@ -17,26 +17,26 @@ check_only = true
 
 +++ faber
 class Holder {
-    mut int value
+    mut signed value
 
     fn grow() pure → void { self.value ↑ }
 
-    fn assign() → () capture pure → int {
-        return fn () capture pure → int {
+    fn assign() → () capture pure → signed {
+        return fn () capture pure → signed {
             self.value ← 11
             return self.value
         }
     }
 
-    fn increment() → () capture pure → int {
-        return fn () capture pure → int {
+    fn increment() → () capture pure → signed {
+        return fn () capture pure → signed {
             self.value ↑
             return self.value
         }
     }
 
-    fn call_mutator() → () capture pure → int {
-        return fn () capture pure → int {
+    fn call_mutator() → () capture pure → signed {
+        return fn () capture pure → signed {
             self.grow()
             return self.value
         }

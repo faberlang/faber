@@ -41,7 +41,7 @@ import from "norma:console"
 #
 # EXPECTED stdout: see equality-whole.expected
 
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 
@@ -65,8 +65,8 @@ main {
     console.out ⇇ "§\n"(nans.flatten())
     console.out ⇇ "§\n"(nans ≡ nans)
     console.out ⇇ "§\n"(nans ≢ nans)
-    let int n ← runtime_extent(2)
-    let int m ← runtime_extent(3)
+    let signed n ← runtime_extent(2)
+    let signed m ← runtime_extent(3)
     let list<f32> flat_short ← [1.0, 2.0]
     let list<f32> flat_long ← [1.0, 2.0, 3.0]
     let tensor<f32, [size n]> short ← flat_short ↦ tensor<f32, [size n]>

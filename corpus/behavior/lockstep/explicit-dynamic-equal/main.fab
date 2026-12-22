@@ -6,7 +6,7 @@ target = "clif"
 +++ faber
 import from "norma:console"
 
-fn value(int n) → int { console.out ⇇ "§\n"(n)
+fn value(signed n) → signed { console.out ⇇ "§\n"(n)
     return n }
 main {
     for range value(5) … value(1) step value(2) with value(0) … value(-2) let i with j {

@@ -15,7 +15,7 @@ import from "norma:console"
 # The operator form dies at capacity: the run stops on the failed write
 # and nothing after it runs.
 main {
-    mut list<int, [2]> xs ← [1, 2]
+    mut list<signed, [2]> xs ← [1, 2]
     xs ⇇ 3
     console.out ⇇ "unreachable\n"
 }

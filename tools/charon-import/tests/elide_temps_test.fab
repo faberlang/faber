@@ -40,18 +40,18 @@ import from "norma:process"
 
 import from "norma:value"
 
-const int EXPECTED_ROW_COUNT = 20005
+const signed EXPECTED_ROW_COUNT = 20005
 
 class RunResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
 
 class CompareResult {
     let bool matched
-    let int row_count
-    let int first_diff_line
+    let signed row_count
+    let signed first_diff_line
     let string first_a
     let string first_b
 }
@@ -63,7 +63,7 @@ fn find_binary(string tool) → string ⇥ string {
         throw "could not locate `§` binary"(tool)
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
 
     if status ≢ 0 or out.length() ≡ 0 {
@@ -81,7 +81,7 @@ fn run_cmd(list<string> argv, string cwd, map<string, string> env) → RunResult
         throw "failed to invoke command"
     }
 
-    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return RunResult { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn run_cmd_default(list<string> argv, string cwd) → RunResult ⇥ string {
@@ -92,7 +92,7 @@ fn run_cmd_default(list<string> argv, string cwd) → RunResult ⇥ string {
         throw "failed to invoke command"
     }
 
-    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return RunResult { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn read_text(string path) → string ⇥ string {
@@ -166,7 +166,7 @@ fn expect_true(bool cond, string label) → void ⇥ string {
     }
 }
 
-fn expect_eq_int(int actual, int expected, string label) → void ⇥ string {
+fn expect_eq_int(signed actual, signed expected, string label) → void ⇥ string {
     if actual ≢ expected {
         throw "§: expected §, got §"(label, expected, actual)
     }
@@ -220,7 +220,7 @@ fn split_nonempty_lines(string text) → list<string> {
 fn compare_outputs(string a_stdout, string b_stdout) → CompareResult {
     let list<string> a_lines ← split_nonempty_lines(a_stdout)
     let list<string> b_lines ← split_nonempty_lines(b_stdout)
-    let int limit ← a_lines.length() ⊓ b_lines.length()
+    let signed limit ← a_lines.length() ⊓ b_lines.length()
 
     for exclusive limit let i {
         if a_lines[i] ≢ b_lines[i] {
@@ -350,7 +350,7 @@ fn run_negative_case(string fsh_bin, string driver_path, string tmp_dir, string 
     let value rep ← parse_obj(read_text(rep_path), "negative case " + case_name)
     expect_true(value.get(rep, "ok") ↦ bool ⊥ false, case_name + " ok")
     expect_true(¬ (value.get(rep, "changed") ↦ bool ⊥ true), case_name + " unchanged")
-    expect_eq_int(value.get(rep, "total_elided") ↦ int ⊥ -1, 0, case_name + " total_elided == 0")
+    expect_eq_int(value.get(rep, "total_elided") ↦ signed ⊥ -1, 0, case_name + " total_elided == 0")
     expect_true(value.get(rep, "origins_preserved") ↦ bool ⊥ false, case_name + " origins_preserved")
     expect_true(value.get(rep, "item_mappings_preserved") ↦ bool ⊥ false, case_name + " item_mappings_preserved")
     let string rep_raw ← read_text(rep_path)
@@ -425,9 +425,9 @@ fn run_all(string repo_root) → void ⇥ string {
         let value rep_a ← parse_obj(read_text(out_a_rep), "cal-a-report.json")
         expect_true(value.get(rep_a, "ok") ↦ bool ⊥ false, "calendar elision ok")
         expect_true(value.get(rep_a, "changed") ↦ bool ⊥ false, "calendar elision changed")
-        let int total_before ← value.get(rep_a, "total_before") ↦ int ⊥ -1
-        let int total_after ← value.get(rep_a, "total_after") ↦ int ⊥ -1
-        let int total_elided ← value.get(rep_a, "total_elided") ↦ int ⊥ -1
+        let signed total_before ← value.get(rep_a, "total_before") ↦ signed ⊥ -1
+        let signed total_after ← value.get(rep_a, "total_after") ↦ signed ⊥ -1
+        let signed total_elided ← value.get(rep_a, "total_elided") ↦ signed ⊥ -1
         expect_true(total_elided ≻ 0 and total_after ≺ total_before, "calendar elision strictly reduces temp bindings")
         expect_true(value.get(rep_a, "origins_preserved") ↦ bool ⊥ false, "calendar origins_preserved")
         expect_true(value.get(rep_a, "item_mappings_preserved") ↦ bool ⊥ false, "calendar item_mappings_preserved")
@@ -480,7 +480,7 @@ fn run_all(string repo_root) → void ⇥ string {
         let string re_rew ← read_text(re_out)
         let value re_rep_obj ← parse_obj(read_text(re_rep), "reassign-rep.json")
         expect_true(¬ (value.get(re_rep_obj, "changed") ↦ bool ⊥ true), "reassign source unchanged")
-        expect_eq_int(value.get(re_rep_obj, "total_elided") ↦ int ⊥ -1, 0, "reassign total_elided == 0")
+        expect_eq_int(value.get(re_rep_obj, "total_elided") ↦ signed ⊥ -1, 0, "reassign total_elided == 0")
         expect_true(read_text(re_rep).contains("intervening_write"), "reassign tmp_9 skipped with intervening_write")
         expect_true(re_rew.contains("let i32 saved ← cur"), "saved binding preserved")
         expect_true(re_rew.contains("return saved + cur"), "saved use preserved")

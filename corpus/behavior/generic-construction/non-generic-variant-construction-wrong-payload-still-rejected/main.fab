@@ -5,7 +5,7 @@ diagnostics = ["E0825"]
 
 +++ faber
 discretio Eventum {
-    Ictus { numerus vis },
+    Ictus { signatus vis },
     Sonitus
 }
 

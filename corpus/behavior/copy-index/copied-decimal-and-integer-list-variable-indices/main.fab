@@ -11,15 +11,15 @@ main {
     let list<d64> original ← [1.0, 2.0]
     mut list<d64> copied ← copy original
     copied.append(3.0)
-    let int second ← 1
-    let int third ← 2
+    let signed second ← 1
+    let signed third ← 2
     console.out ⇇ "§\n"(copied[second] ≅ 2.0)
     console.out ⇇ "§\n"(copied[third] ≅ 3.0)
     console.out ⇇ "§\n"(original[second] ≅ 2.0)
     console.out ⇇ "§\n"(copied[second])
     console.out ⇇ "§\n"(copied[third])
-    let list<int> integers ← [7, 8]
-    mut list<int> other ← copy integers
+    let list<signed> integers ← [7, 8]
+    mut list<signed> other ← copy integers
     other.append(9)
     console.out ⇇ "§\n"(other[second])
     console.out ⇇ "§\n"(other[third])

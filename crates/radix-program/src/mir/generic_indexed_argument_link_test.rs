@@ -50,11 +50,11 @@ class Store<size N> {
     mut list<Slot<size N>> slots
 }
 
-fn write_kv<size C, size K>(mut Session<size C, size K> sess, int idx, tensor<f32, [K]> k, i32 pos) → void {
+fn write_kv<size C, size K>(mut Session<size C, size K> sess, signed idx, tensor<f32, [K]> k, i32 pos) → void {
     ds.kv_write_row(k, mut sess.full_kv.keys[idx], pos)
 }
 
-fn write_slot<size N>(tensor<f32, [N]> src, mut Store<size N> store, int idx) → void {
+fn write_slot<size N>(tensor<f32, [N]> src, mut Store<size N> store, signed idx) → void {
     ds.scale_vec(src, mut store.slots[idx].value)
 }
 

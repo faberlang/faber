@@ -23,8 +23,8 @@ fn temp_dir(label: &str) -> (tempfile::TempDir, PathBuf) {
     (dir, path)
 }
 
-const GEO_WITH_REGIO: &str = "regio geometria\n\n@ publica\nfunctio unum() → numerus {\n    redde 1\n}\n";
-const GEO_WITHOUT_REGIO: &str = "@ publica\nfunctio unum() → numerus {\n    redde 1\n}\n";
+const GEO_WITH_REGIO: &str = "regio geometria\n\n@ publica\nfunctio unum() → signatus {\n    redde 1\n}\n";
+const GEO_WITHOUT_REGIO: &str = "@ publica\nfunctio unum() → signatus {\n    redde 1\n}\n";
 
 fn check(dir: &Path, app: &str) -> Vec<Option<DiagnosticId>> {
     let path = dir.join("app.fab");

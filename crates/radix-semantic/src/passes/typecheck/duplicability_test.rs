@@ -62,7 +62,7 @@ fn arg<'a>(args: &'a [(String, String)], name: &str) -> Option<&'a str> {
 fn copy_of_record_holding_stream_names_the_member_path() {
     assert_one_rejection_with(
         "genus Capsa {\n\
-         \x20   varia numerus n = 0\n\
+         \x20   varia signatus n = 0\n\
          \x20   varia sermo s\n\
          }\n\
          incipit {\n\
@@ -96,7 +96,7 @@ fn copy_through_a_nested_field_names_the_whole_path() {
          \x20   varia sermo vinculum\n\
          }\n\
          genus Foris {\n\
-         \x20   varia numerus n = 0\n\
+         \x20   varia signatus n = 0\n\
          \x20   varia Intus intus\n\
          }\n\
          incipit {\n\
@@ -175,13 +175,13 @@ fn copy_parameter_holding_stream_is_refused_at_the_declaration() {
     let source = "genus Capsa {\n\
          \x20   varia sermo s\n\
          }\n\
-         functio accipe(copy Capsa c) → numerus {\n\
+         functio accipe(copy Capsa c) → signatus {\n\
          \x20   redde c.n\n\
          }\n";
     // The body reads `c.n`, which needs the field; declare it too.
     let source = &source.replace(
         "genus Capsa {\n    varia sermo s\n}",
-        "genus Capsa {\n    varia numerus n = 0\n    varia sermo s\n}",
+        "genus Capsa {\n    varia signatus n = 0\n    varia sermo s\n}",
     );
     assert_one_rejection_with(
         &format!(
@@ -197,7 +197,7 @@ fn copy_parameter_holding_stream_is_refused_at_the_declaration() {
 #[test]
 fn generic_copy_parameter_decides_at_the_call_argument() {
     assert_one_rejection_with(
-        "functio gemina<T>(copy T x) → numerus {\n\
+        "functio gemina<T>(copy T x) → signatus {\n\
          \x20   varia T y ← x\n\
          \x20   redde 1\n\
          }\n\
@@ -215,7 +215,7 @@ fn generic_copy_parameter_checks_a_nested_generic_member_at_the_call() {
         "genus Capsa<T> {\n\
          \x20   varia T res\n\
          }\n\
-         functio gemina<T>(copy Capsa<T> x) → numerus {\n\
+         functio gemina<T>(copy Capsa<T> x) → signatus {\n\
          \x20   redde 1\n\
          }\n\
          incipit {\n\
@@ -235,7 +235,7 @@ fn copy_of_a_closable_record_is_refused() {
          \x20   functio close() → bivalens ⇥ textus\n\
          }\n\
          genus Connus implet Closable {\n\
-         \x20   varia numerus pes = 0\n\
+         \x20   varia signatus pes = 0\n\
          \x20   functio close() → bivalens ⇥ textus {\n\
          \x20       redde verum\n\
          \x20   }\n\
@@ -257,7 +257,7 @@ fn copy_of_a_closable_member_names_its_field_path() {
          \x20   functio close() → bivalens ⇥ textus\n\
          }\n\
          genus Connus implet Closable {\n\
-         \x20   varia numerus pes = 0\n\
+         \x20   varia signatus pes = 0\n\
          \x20   functio close() → bivalens ⇥ textus {\n\
          \x20       redde verum\n\
          \x20   }\n\

@@ -37,7 +37,7 @@ fn reemit(source: &str, to: &str) -> String {
         .code
 }
 
-const BODY: &str = "const int LIMIT = 4 * 1024\nconst _ INFERRED = 10\nconst string NAME = \"ab\" + \"cd\"\n\nclass Punctum {\n    let int x\n    const int Z = 3\n}\n\nmain {\n    print LIMIT\n}\n";
+const BODY: &str = "const signed LIMIT = 4 * 1024\nconst _ INFERRED = 10\nconst string NAME = \"ab\" + \"cd\"\n\nclass Punctum {\n    let signed x\n    const signed Z = 3\n}\n\nmain {\n    print LIMIT\n}\n";
 
 fn en_source() -> String {
     format!("+++\nlocale = \"en\"\n+++\n{BODY}")
@@ -46,10 +46,10 @@ fn en_source() -> String {
 #[test]
 fn en_format_spells_module_constants_const_and_keeps_the_field_modifier() {
     let formatted = reemit(&en_source(), "en");
-    assert!(formatted.contains("const int LIMIT = 4 * 1024\n"), "{formatted}");
+    assert!(formatted.contains("const signed LIMIT = 4 * 1024\n"), "{formatted}");
     assert!(formatted.contains("const _ INFERRED = 10\n"), "{formatted}");
     assert!(formatted.contains("const string NAME = \"ab\" + \"cd\"\n"), "{formatted}");
-    assert!(formatted.contains("    const int Z = 3\n"), "{formatted}");
+    assert!(formatted.contains("    const signed Z = 3\n"), "{formatted}");
     assert!(!formatted.contains("\nstatic "), "{formatted}");
 }
 
@@ -62,8 +62,8 @@ fn en_format_is_stable() {
 #[test]
 fn en_to_la_prints_const_and_round_trips() {
     let la = reemit(&en_source(), "la");
-    assert!(la.contains("fixum numerus LIMIT = 4 * 1024\n"), "{la}");
+    assert!(la.contains("fixum signatus LIMIT = 4 * 1024\n"), "{la}");
     assert!(la.contains("fixum _ INFERRED = 10\n"), "{la}");
-    assert!(la.contains("    fixum numerus Z = 3\n"), "{la}");
+    assert!(la.contains("    fixum signatus Z = 3\n"), "{la}");
     assert_eq!(reemit(&la, "en"), reemit(&en_source(), "en"));
 }

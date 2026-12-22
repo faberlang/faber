@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 incipit {
-    varia tabula<textus, numerus> m ← vacua
+    varia tabula<textus, signatus> m ← vacua
 
     itera de m sit k {
         m[k] ← 1

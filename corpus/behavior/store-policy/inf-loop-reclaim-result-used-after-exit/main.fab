@@ -11,7 +11,7 @@ incipit {
     varia inf a ← 1
     varia inf b ← 1
     varia inf next ← 0
-    varia numerus i ← 0
+    varia signatus i ← 0
 
     varia bivalens first ← verum
 

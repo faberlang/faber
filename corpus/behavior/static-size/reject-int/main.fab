@@ -5,6 +5,6 @@ diagnostics = ["E0316"]
 
 +++ faber
 main {
-    const int X = 4
+    const signed X = 4
     const size N = X
 }

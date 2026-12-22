@@ -21,9 +21,9 @@ fn first_pair<T, size N>(list<T, [N]> left, list<T, [N]> right) → T {
 }
 
 main {
-    let list<int, [3]> numbers ← [4, 5, 6]
-    console.out ⇇ "§\n"( first<int, size 3>(numbers))
-    console.out ⇇ "§\n"( first_pair<int, size 3>(numbers, numbers))
+    let list<signed, [3]> numbers ← [4, 5, 6]
+    console.out ⇇ "§\n"( first<signed, size 3>(numbers))
+    console.out ⇇ "§\n"( first_pair<signed, size 3>(numbers, numbers))
 
     let list<b8> raw ← |de ad be|
     let list<b8, [3]> bytes ← raw ↦ list<b8, [3]>

@@ -39,7 +39,7 @@ main {
     print h
     h ← h * h * h
     print h
-    let int n ← 300
+    let signed n ← 300
     let wrapping<u8> w ← n ↦ wrapping<u8>
     print w
     print bump(250)

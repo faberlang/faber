@@ -19,7 +19,7 @@ import from "norma:process"
 
 import from "norma:value"
 
-const int MAX_TRACKED_BYTES = 262144
+const signed MAX_TRACKED_BYTES = 262144
 
 const string NOTICE_ORIGIN = "First-party synthetic fixture in faberlang/faber (fixtures/charon/scalar); Apache-2.0 OR MIT"
 
@@ -70,7 +70,7 @@ fn run_extract(string extractor, string crate_dir, string out_llbc, string out_r
 
     do {
         let value res ← process.capture(argv)
-        let int status ← value.get(res, "status") ↦ int ⊥ -1
+        let signed status ← value.get(res, "status") ↦ signed ⊥ -1
 
         if status ≢ 0 {
             let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""
@@ -132,7 +132,7 @@ fn verify_replay_structure(string llbc_text, string rec_text) → void {
     let string recorded_sha ← value.find(rec_val, "artifacts.replay_llbc_sha256") ↦ string ⊥ ""
     let string actual_sha ← digest_text(llbc_text)
     check(recorded_sha ≡ actual_sha, "replay_llbc_sha256 mismatch: recorded § vs actual §"(recorded_sha, actual_sha))
-    let int recorded_bytes ← value.find(rec_val, "artifacts.replay_llbc_bytes") ↦ int ⊥ -1
+    let signed recorded_bytes ← value.find(rec_val, "artifacts.replay_llbc_bytes") ↦ signed ⊥ -1
     let list<b8> raw_bytes ↤ llbc_text
     check(recorded_bytes ≡ raw_bytes.length(), "replay_llbc_bytes mismatch")
     check(raw_bytes.length() ≺ MAX_TRACKED_BYTES, "replay LLBC exceeds 256 KiB budget")
@@ -143,7 +143,7 @@ fn run_unit_tests(string repo_root) → void {
 
     do {
         let value res ← process.capture(["faber", "test", pkg_dir])
-        let int status ← value.get(res, "status") ↦ int ⊥ -1
+        let signed status ← value.get(res, "status") ↦ signed ⊥ -1
 
         if status ≢ 0 {
             let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""

@@ -40,8 +40,8 @@ check_only = true
 # Route B static split on the carrier len — declaration-only driver; the MIR
 # unit tests pin the N+1-arm switch and the N <= 10 decline.
 
-fn sumBounded(list<int, [8]> xs) → int {
-    mut int total ← 0
+fn sumBounded(list<signed, [8]> xs) → signed {
+    mut signed total ← 0
 
     for from xs let x {
         total ← total + x

@@ -133,7 +133,7 @@ fn axis_minus_with_spaces_stays_subtraction() {
 
 #[test]
 fn axis_marker_parses_before_a_parameter_type() {
-    let result = parse_ok_la("functio f(tensor<f32, [2, 3]> t, axis numerus a) → vacuum {}");
+    let result = parse_ok_la("functio f(tensor<f32, [2, 3]> t, axis signatus a) → vacuum {}");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function");

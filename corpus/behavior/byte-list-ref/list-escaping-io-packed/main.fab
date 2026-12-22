@@ -10,7 +10,7 @@ import from "norma:fs"
 import from "norma:process"
 
 class Packet {
-    let int tag
+    let signed tag
     mut list<b8> payload
 }
 
@@ -25,8 +25,8 @@ fn make_all_bytes() → list<b8> {
     return buf
 }
 
-fn checksum_owned(list<b8> data) → int {
-    mut int sum ← 0
+fn checksum_owned(list<b8> data) → signed {
+    mut signed sum ← 0
 
     for exclusive data.length() let i {
         sum ← sum + (data[i] ↦ u8)

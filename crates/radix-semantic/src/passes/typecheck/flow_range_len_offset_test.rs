@@ -74,9 +74,9 @@ fn final_call_needs_handler(source: &str, needle: &str) {
 #[test]
 fn length_gt_zero_discharges_at_zero_slice_and_last() {
     accepted(
-        "fn first(list<int> xs) → int {\n\
+        "fn first(list<signed> xs) → signed {\n\
          if xs.length() ≻ 0 {\n\
-             let list<int> head ← xs.slice(0, 1)\n\
+             let list<signed> head ← xs.slice(0, 1)\n\
              return xs.at(0) + xs.at(xs.length() - 1) + head.length()\n\
          }\n\
          return 0\n\
@@ -87,9 +87,9 @@ fn length_gt_zero_discharges_at_zero_slice_and_last() {
 #[test]
 fn length_gte_two_discharges_indices_zero_and_one() {
     accepted(
-        "fn pair_sum(list<int> xs) → int {\n\
+        "fn pair_sum(list<signed> xs) → signed {\n\
          if xs.length() ≽ 2 {\n\
-             let list<int> prefix ← xs.slice(0, 2)\n\
+             let list<signed> prefix ← xs.slice(0, 2)\n\
              return xs.at(0) + xs.at(1) + xs.at(xs.length() - 2) + prefix.length()\n\
          }\n\
          return 0\n\
@@ -100,7 +100,7 @@ fn length_gte_two_discharges_indices_zero_and_one() {
 #[test]
 fn symmetric_length_comparisons_discharge_constant_indices() {
     accepted(
-        "fn sym_gt(list<int> xs) → int {\n\
+        "fn sym_gt(list<signed> xs) → signed {\n\
          if 0 ≺ xs.length() {\n\
              return xs.at(0)\n\
          }\n\
@@ -108,7 +108,7 @@ fn symmetric_length_comparisons_discharge_constant_indices() {
          }",
     );
     accepted(
-        "fn sym_gte(list<int> xs) → int {\n\
+        "fn sym_gte(list<signed> xs) → signed {\n\
          if 2 ≼ xs.length() {\n\
              return xs.at(0) + xs.at(1)\n\
          }\n\
@@ -120,7 +120,7 @@ fn symmetric_length_comparisons_discharge_constant_indices() {
 #[test]
 fn length_eq_positive_and_neq_zero_discharge_indices() {
     accepted(
-        "fn exact_two(list<int> xs) → int {\n\
+        "fn exact_two(list<signed> xs) → signed {\n\
          if xs.length() ≡ 2 {\n\
              return xs.at(0) + xs.at(1)\n\
          }\n\
@@ -128,7 +128,7 @@ fn length_eq_positive_and_neq_zero_discharge_indices() {
          }",
     );
     accepted(
-        "fn non_empty(list<int> xs) → int {\n\
+        "fn non_empty(list<signed> xs) → signed {\n\
          if xs.length() ≢ 0 {\n\
              return xs.at(0)\n\
          }\n\
@@ -140,32 +140,32 @@ fn length_eq_positive_and_neq_zero_discharge_indices() {
 #[test]
 fn length_early_return_and_else_branches_narrow_fallthrough() {
     accepted(
-        "fn guard_eq_zero(list<int> xs) → int {\n\
+        "fn guard_eq_zero(list<signed> xs) → signed {\n\
          if xs.length() ≡ 0 { return 0 }\n\
          return xs.at(0)\n\
          }",
     );
     accepted(
-        "fn guard_lt_two(list<int> xs) → int {\n\
+        "fn guard_lt_two(list<signed> xs) → signed {\n\
          if xs.length() ≺ 2 { return 0 }\n\
          return xs.at(0) + xs.at(1)\n\
          }",
     );
     accepted(
-        "fn guard_lte_one(list<int> xs) → int {\n\
+        "fn guard_lte_one(list<signed> xs) → signed {\n\
          if xs.length() ≼ 1 { return 0 }\n\
          return xs.at(1)\n\
          }",
     );
     accepted(
-        "fn guard_else_and_not(list<int> xs) → int {\n\
+        "fn guard_else_and_not(list<signed> xs) → signed {\n\
          if xs.length() ≡ 0 {\n\
              return 0\n\
          } else {\n\
              return xs.at(0)\n\
          }\n\
          }\n\
-         fn guard_negated(list<int> xs) → int {\n\
+         fn guard_negated(list<signed> xs) → signed {\n\
          if ¬(xs.length() ≡ 0) {\n\
              return xs.at(0)\n\
          }\n\
@@ -177,7 +177,7 @@ fn length_early_return_and_else_branches_narrow_fallthrough() {
 #[test]
 fn length_guard_narrows_short_circuit_and_rhs() {
     accepted(
-        "fn is_forty_two(list<int> xs) → bool {\n\
+        "fn is_forty_two(list<signed> xs) → bool {\n\
          if xs.length() ≻ 0 and xs.at(0) ≡ 42 {\n\
              return true\n\
          }\n\
@@ -189,7 +189,7 @@ fn length_guard_narrows_short_circuit_and_rhs() {
 #[test]
 fn length_lower_bounds_join_conservatively_across_branches() {
     accepted(
-        "fn pick_second(list<int> xs, bool flag) → int {\n\
+        "fn pick_second(list<signed> xs, bool flag) → signed {\n\
          if flag {\n\
              if xs.length() ≺ 3 { return 0 }\n\
          } else {\n\
@@ -199,7 +199,7 @@ fn length_lower_bounds_join_conservatively_across_branches() {
          }",
     );
     rejected_e1137(
-        "fn pick_third(list<int> xs, bool flag) → int {\n\
+        "fn pick_third(list<signed> xs, bool flag) → signed {\n\
          if flag {\n\
              if xs.length() ≺ 3 { return 0 }\n\
          } else {\n\
@@ -213,12 +213,12 @@ fn length_lower_bounds_join_conservatively_across_branches() {
 #[test]
 fn immutable_string_length_guard_survives_user_calls() {
     accepted(
-        "fn echo(int n) → int { return n }\n\
+        "fn echo(signed n) → signed { return n }\n\
          fn head_char(string s) → char {\n\
          if s.length() ≻ 0 {\n\
-             let int ? ← echo(1)\n\
+             let signed ? ← echo(1)\n\
              let string prefix ← s.slice(0, 1)\n\
-             let int ? ← prefix.length()\n\
+             let signed ? ← prefix.length()\n\
              return s.at(0)\n\
          }\n\
          return 'x'\n\
@@ -231,9 +231,9 @@ fn immutable_string_length_guard_survives_user_calls() {
 #[test]
 fn offset_plus_c_lt_length_discharges_i_and_i_plus_one() {
     accepted(
-        "fn adj_sum(list<int> xs, int i) → int {\n\
+        "fn adj_sum(list<signed> xs, signed i) → signed {\n\
          if i ≽ 0 and i + 1 ≺ xs.length() {\n\
-             let list<int> win ← xs.slice(i, i + 2)\n\
+             let list<signed> win ← xs.slice(i, i + 2)\n\
              return xs.at(i) + xs.at(i + 1) + win.length()\n\
          }\n\
          return 0\n\
@@ -244,7 +244,7 @@ fn offset_plus_c_lt_length_discharges_i_and_i_plus_one() {
 #[test]
 fn index_lt_length_minus_c_discharges_i_and_i_plus_one() {
     accepted(
-        "fn adj_minus(list<int> xs, int i) → int {\n\
+        "fn adj_minus(list<signed> xs, signed i) → signed {\n\
          if i ≽ 0 and i ≺ xs.length() - 1 {\n\
              return xs.at(i) + xs.at(i + 1)\n\
          }\n\
@@ -252,7 +252,7 @@ fn index_lt_length_minus_c_discharges_i_and_i_plus_one() {
          }",
     );
     accepted(
-        "fn symmetric_offsets(list<int> xs, int i) → int {\n\
+        "fn symmetric_offsets(list<signed> xs, signed i) → signed {\n\
          if i ≽ 0 and xs.length() ≻ i + 1 {\n\
              return xs.at(i + 1)\n\
          }\n\
@@ -267,20 +267,20 @@ fn index_lt_length_minus_c_discharges_i_and_i_plus_one() {
 #[test]
 fn non_strict_offset_guards_discharge_tight_indices() {
     accepted(
-        "fn lte_minus_one(list<int> xs, int i) → int {\n\
+        "fn lte_minus_one(list<signed> xs, signed i) → signed {\n\
          if i ≽ 0 and i ≼ xs.length() - 1 {\n\
              return xs.at(i)\n\
          }\n\
          return 0\n\
          }\n\
-         fn plus_one_lte_len(list<int> xs, int i) → int {\n\
+         fn plus_one_lte_len(list<signed> xs, signed i) → signed {\n\
          if i ≽ 0 and i + 1 ≼ xs.length() {\n\
-             let list<int> win ← xs.slice(i, i + 1)\n\
+             let list<signed> win ← xs.slice(i, i + 1)\n\
              return xs.at(i) + win.length()\n\
          }\n\
          return 0\n\
          }\n\
-         fn lte_minus_two(list<int> xs, int i) → int {\n\
+         fn lte_minus_two(list<signed> xs, signed i) → signed {\n\
          if i ≽ 0 and i ≼ xs.length() - 2 {\n\
              return xs.at(i + 1)\n\
          }\n\
@@ -292,13 +292,13 @@ fn non_strict_offset_guards_discharge_tight_indices() {
 #[test]
 fn lower_bound_offset_guards_discharge_shifted_indices() {
     accepted(
-        "fn prev_elem(list<int> xs, int i) → int {\n\
+        "fn prev_elem(list<signed> xs, signed i) → signed {\n\
          if i - 1 ≽ 0 and i ≺ xs.length() {\n\
              return xs.at(i - 1) + xs.at(i)\n\
          }\n\
          return 0\n\
          }\n\
-         fn minus_one_floor(list<int> xs, int i) → int {\n\
+         fn minus_one_floor(list<signed> xs, signed i) → signed {\n\
          if i ≽ -1 and i + 1 ≺ xs.length() {\n\
              return xs.at(i + 1)\n\
          }\n\
@@ -313,8 +313,8 @@ fn lower_bound_offset_guards_discharge_shifted_indices() {
 #[test]
 fn offset_guards_through_captured_immutable_length_binding() {
     accepted(
-        "fn via_let_len(list<int> xs, int i) → int {\n\
-         let int n ← xs.length()\n\
+        "fn via_let_len(list<signed> xs, signed i) → signed {\n\
+         let signed n ← xs.length()\n\
          if i ≽ 0 and i + 1 ≺ n {\n\
              return xs.at(i + 1)\n\
          }\n\
@@ -329,8 +329,8 @@ fn offset_guards_through_captured_immutable_length_binding() {
 #[test]
 fn while_loop_with_offset_guard_discharges_before_increment() {
     accepted(
-        "fn walk_unsigned(list<int> xs) → int {\n\
-         mut int total ← 0\n\
+        "fn walk_unsigned(list<signed> xs) → signed {\n\
+         mut signed total ← 0\n\
          mut u64 i ← 0\n\
          while i + 1 ≺ xs.length() {\n\
              total ← total + xs.at(i + 1)\n\
@@ -340,9 +340,9 @@ fn while_loop_with_offset_guard_discharges_before_increment() {
          }",
     );
     accepted(
-        "fn walk_signed_guarded(list<int> xs) → int {\n\
-         mut int total ← 0\n\
-         mut int i ← 0\n\
+        "fn walk_signed_guarded(list<signed> xs) → signed {\n\
+         mut signed total ← 0\n\
+         mut signed i ← 0\n\
          while i ≽ 0 and i + 1 ≺ xs.length() {\n\
              total ← total + xs.at(i) + xs.at(i + 1)\n\
              i ← i + 1\n\
@@ -355,19 +355,19 @@ fn while_loop_with_offset_guard_discharges_before_increment() {
 #[test]
 fn assert_length_and_offset_guards_discharge_following_reads() {
     accepted(
-        "fn assert_len(list<int> xs) → int {\n\
+        "fn assert_len(list<signed> xs) → signed {\n\
          assert xs.length() ≻ 0\n\
          return xs.at(0)\n\
          }",
     );
     accepted(
-        "fn assert_offset(list<int> xs, int i) → int {\n\
+        "fn assert_offset(list<signed> xs, signed i) → signed {\n\
          assert i ≽ 0 and i + 1 ≺ xs.length()\n\
          return xs.at(i) + xs.at(i + 1)\n\
          }",
     );
     accepted(
-        "fn assert_minus_offset(list<int> xs, int i) → int {\n\
+        "fn assert_minus_offset(list<signed> xs, signed i) → signed {\n\
          assert i ≽ 0 and i ≺ xs.length() - 1\n\
          return xs.at(i + 1)\n\
          }",
@@ -377,7 +377,7 @@ fn assert_length_and_offset_guards_discharge_following_reads() {
 #[test]
 fn unsigned_index_discharges_offset_guard_without_explicit_nonneg() {
     accepted(
-        "fn walk_u64_if(list<int> xs, u64 i) → int {\n\
+        "fn walk_u64_if(list<signed> xs, u64 i) → signed {\n\
          if i + 1 ≺ xs.length() {\n\
              return xs.at(i) + xs.at(i + 1)\n\
          }\n\
@@ -391,7 +391,7 @@ fn unsigned_index_discharges_offset_guard_without_explicit_nonneg() {
 #[test]
 fn length_gt_zero_does_not_prove_index_one_or_slice_two() {
     rejected_e1137(
-        "fn bad_idx(list<int> xs) → int {\n\
+        "fn bad_idx(list<signed> xs) → signed {\n\
          if xs.length() ≻ 0 {\n\
              return xs.at(1)\n\
          }\n\
@@ -399,7 +399,7 @@ fn length_gt_zero_does_not_prove_index_one_or_slice_two() {
          }",
     );
     rejected_e1137(
-        "fn bad_slice(list<int> xs) → int {\n\
+        "fn bad_slice(list<signed> xs) → signed {\n\
          if xs.length() ≻ 0 {\n\
              return xs.slice(0, 2).length()\n\
          }\n\
@@ -407,7 +407,7 @@ fn length_gt_zero_does_not_prove_index_one_or_slice_two() {
          }",
     );
     rejected_e1137(
-        "fn bad_minus_two(list<int> xs) → int {\n\
+        "fn bad_minus_two(list<signed> xs) → signed {\n\
          if xs.length() ≻ 0 {\n\
              return xs.at(xs.length() - 2)\n\
          }\n\
@@ -419,7 +419,7 @@ fn length_gt_zero_does_not_prove_index_one_or_slice_two() {
 #[test]
 fn length_gte_zero_and_neq_nonzero_do_not_prove_index_zero() {
     rejected_e1137(
-        "fn gte_zero(list<int> xs) → int {\n\
+        "fn gte_zero(list<signed> xs) → signed {\n\
          if xs.length() ≽ 0 {\n\
              return xs.at(0)\n\
          }\n\
@@ -427,7 +427,7 @@ fn length_gte_zero_and_neq_nonzero_do_not_prove_index_zero() {
          }",
     );
     rejected_e1137(
-        "fn gt_neg_one(list<int> xs) → int {\n\
+        "fn gt_neg_one(list<signed> xs) → signed {\n\
          if xs.length() ≻ -1 {\n\
              return xs.at(0)\n\
          }\n\
@@ -435,7 +435,7 @@ fn length_gte_zero_and_neq_nonzero_do_not_prove_index_zero() {
          }",
     );
     rejected_e1137(
-        "fn neq_two(list<int> xs) → int {\n\
+        "fn neq_two(list<signed> xs) → signed {\n\
          if xs.length() ≢ 2 {\n\
              return xs.at(0)\n\
          }\n\
@@ -443,7 +443,7 @@ fn length_gte_zero_and_neq_nonzero_do_not_prove_index_zero() {
          }",
     );
     rejected_e1137(
-        "fn eq_two_else(list<int> xs) → int {\n\
+        "fn eq_two_else(list<signed> xs) → signed {\n\
          if xs.length() ≡ 2 {\n\
              return 0\n\
          } else {\n\
@@ -456,7 +456,7 @@ fn length_gte_zero_and_neq_nonzero_do_not_prove_index_zero() {
 #[test]
 fn offset_guard_without_lower_bound_keeps_e1137() {
     rejected_e1137(
-        "fn missing_nonneg_plus(list<int> xs, int i) → int {\n\
+        "fn missing_nonneg_plus(list<signed> xs, signed i) → signed {\n\
          if i + 1 ≺ xs.length() {\n\
              return xs.at(i + 1)\n\
          }\n\
@@ -464,7 +464,7 @@ fn offset_guard_without_lower_bound_keeps_e1137() {
          }",
     );
     rejected_e1137(
-        "fn missing_nonneg_minus(list<int> xs, int i) → int {\n\
+        "fn missing_nonneg_minus(list<signed> xs, signed i) → signed {\n\
          if i ≺ xs.length() - 1 {\n\
              return xs.at(i + 1)\n\
          }\n\
@@ -472,7 +472,7 @@ fn offset_guard_without_lower_bound_keeps_e1137() {
          }",
     );
     rejected_e1137(
-        "fn floor_neg_one_does_not_prove_bare_i(list<int> xs, int i) → int {\n\
+        "fn floor_neg_one_does_not_prove_bare_i(list<signed> xs, signed i) → signed {\n\
          if i ≽ -1 and i + 1 ≺ xs.length() {\n\
              return xs.at(i)\n\
          }\n\
@@ -484,7 +484,7 @@ fn offset_guard_without_lower_bound_keeps_e1137() {
 #[test]
 fn offset_guard_rejects_past_end_and_nonstrict_end() {
     rejected_e1137(
-        "fn plus_two_unproven(list<int> xs, int i) → int {\n\
+        "fn plus_two_unproven(list<signed> xs, signed i) → signed {\n\
          if i ≽ 0 and i + 1 ≺ xs.length() {\n\
              return xs.at(i + 2)\n\
          }\n\
@@ -492,7 +492,7 @@ fn offset_guard_rejects_past_end_and_nonstrict_end() {
          }",
     );
     rejected_e1137(
-        "fn nonstrict_plus_one(list<int> xs, int i) → int {\n\
+        "fn nonstrict_plus_one(list<signed> xs, signed i) → signed {\n\
          if i ≽ 0 and i + 1 ≼ xs.length() {\n\
              return xs.at(i + 1)\n\
          }\n\
@@ -500,7 +500,7 @@ fn offset_guard_rejects_past_end_and_nonstrict_end() {
          }",
     );
     rejected_e1137(
-        "fn nonstrict_minus_one(list<int> xs, int i) → int {\n\
+        "fn nonstrict_minus_one(list<signed> xs, signed i) → signed {\n\
          if i ≽ 0 and i ≼ xs.length() - 1 {\n\
              return xs.at(i + 1)\n\
          }\n\
@@ -508,7 +508,7 @@ fn offset_guard_rejects_past_end_and_nonstrict_end() {
          }",
     );
     rejected_e1137(
-        "fn minus_one_lt_len_allows_i_eq_len(list<int> xs, int i) → int {\n\
+        "fn minus_one_lt_len_allows_i_eq_len(list<signed> xs, signed i) → signed {\n\
          if i ≽ 0 and i - 1 ≺ xs.length() {\n\
              return xs.at(i)\n\
          }\n\
@@ -522,9 +522,9 @@ fn offset_guard_rejects_past_end_and_nonstrict_end() {
 #[test]
 fn mutation_invalidates_length_lower_bound_proof() {
     final_call_needs_handler(
-        "fn mutate_after_len(mut list<int> xs) → int {\n\
+        "fn mutate_after_len(mut list<signed> xs) → signed {\n\
          if xs.length() ≻ 0 {\n\
-             let int first ← xs.at(0)\n\
+             let signed first ← xs.at(0)\n\
              xs.append(first)\n\
              return xs.at(0)\n\
          }\n\
@@ -533,11 +533,11 @@ fn mutation_invalidates_length_lower_bound_proof() {
         "xs.at(0)",
     );
     final_call_needs_handler(
-        "fn echo(int n) → int { return n }\n\
-         fn call_after_len(list<int> xs) → int {\n\
+        "fn echo(signed n) → signed { return n }\n\
+         fn call_after_len(list<signed> xs) → signed {\n\
          if xs.length() ≻ 0 {\n\
-             let int first ← xs.at(0)\n\
-             let int ? ← echo(first)\n\
+             let signed first ← xs.at(0)\n\
+             let signed ? ← echo(first)\n\
              return xs.at(0)\n\
          }\n\
          return 0\n\
@@ -545,9 +545,9 @@ fn mutation_invalidates_length_lower_bound_proof() {
         "xs.at(0)",
     );
     final_call_needs_handler(
-        "fn mutate_after_assert_len(mut list<int> xs) → int {\n\
+        "fn mutate_after_assert_len(mut list<signed> xs) → signed {\n\
          assert xs.length() ≻ 0\n\
-         let int first ← xs.at(0)\n\
+         let signed first ← xs.at(0)\n\
          xs.append(first)\n\
          return xs.at(0)\n\
          }",
@@ -558,9 +558,9 @@ fn mutation_invalidates_length_lower_bound_proof() {
 #[test]
 fn mutation_invalidates_offset_endpoint_proof() {
     final_call_needs_handler(
-        "fn mutate_after_offset(mut list<int> xs, int i) → int {\n\
+        "fn mutate_after_offset(mut list<signed> xs, signed i) → signed {\n\
          if i ≽ 0 and i + 1 ≺ xs.length() {\n\
-             let int a ← xs.at(i + 1)\n\
+             let signed a ← xs.at(i + 1)\n\
              xs.append(a)\n\
              return xs.at(i + 1)\n\
          }\n\
@@ -569,11 +569,11 @@ fn mutation_invalidates_offset_endpoint_proof() {
         "xs.at(i + 1)",
     );
     final_call_needs_handler(
-        "fn echo(int n) → int { return n }\n\
-         fn call_after_offset(list<int> xs, int i) → int {\n\
+        "fn echo(signed n) → signed { return n }\n\
+         fn call_after_offset(list<signed> xs, signed i) → signed {\n\
          if i ≽ 0 and i + 1 ≺ xs.length() {\n\
-             let int a ← xs.at(i + 1)\n\
-             let int ? ← echo(a)\n\
+             let signed a ← xs.at(i + 1)\n\
+             let signed ? ← echo(a)\n\
              return xs.at(i + 1)\n\
          }\n\
          return 0\n\
@@ -585,9 +585,9 @@ fn mutation_invalidates_offset_endpoint_proof() {
 #[test]
 fn reassigning_index_invalidates_offset_proof() {
     final_call_needs_handler(
-        "fn rebind_i(list<int> xs, mut int i) → int {\n\
+        "fn rebind_i(list<signed> xs, mut signed i) → signed {\n\
          if i ≽ 0 and i + 1 ≺ xs.length() {\n\
-             let int a ← xs.at(i + 1)\n\
+             let signed a ← xs.at(i + 1)\n\
              i ← i + 1\n\
              return a + xs.at(i + 1)\n\
          }\n\
@@ -596,8 +596,8 @@ fn reassigning_index_invalidates_offset_proof() {
         "xs.at(i + 1)",
     );
     final_call_needs_handler(
-        "fn read_after_inc_in_while(list<int> xs) → int {\n\
-         mut int total ← 0\n\
+        "fn read_after_inc_in_while(list<signed> xs) → signed {\n\
+         mut signed total ← 0\n\
          mut u64 i ← 0\n\
          while i + 1 ≺ xs.length() {\n\
              total ← total + xs.at(i + 1)\n\
@@ -614,7 +614,7 @@ fn reassigning_index_invalidates_offset_proof() {
 fn condition_rhs_call_kills_lhs_length_bound_and_inner_assert_does_not_escape() {
     rejected_e1137(
         "fn touch() → bool { return true }\n\
-         fn rhs_kills_len(list<int> xs) → int {\n\
+         fn rhs_kills_len(list<signed> xs) → signed {\n\
          if xs.length() ≻ 0 and touch() {\n\
              return xs.at(0)\n\
          }\n\
@@ -622,7 +622,7 @@ fn condition_rhs_call_kills_lhs_length_bound_and_inner_assert_does_not_escape() 
          }",
     );
     rejected_e1137(
-        "fn scoped_assert(list<int> xs, bool flag) → int {\n\
+        "fn scoped_assert(list<signed> xs, bool flag) → signed {\n\
          if flag {\n\
              assert xs.length() ≻ 0\n\
          }\n\
@@ -636,7 +636,7 @@ fn wrapping_and_saturating_conversions_do_not_discharge_offset_access() {
     // Explicit wrapping in the guard (`(i + 1) ↦ wrapping<u8>`) can reduce
     // 256 to 0, so it must not prove `i + 1 ≺ xs.length()`.
     rejected_e1137(
-        "fn wrap_in_guard(list<int> xs, int i) → int {\n\
+        "fn wrap_in_guard(list<signed> xs, signed i) → signed {\n\
          if i ≽ 0 and ((i + 1) ↦ wrapping<u8>) ≺ xs.length() {\n\
              return xs.at(i + 1)\n\
          }\n\
@@ -647,7 +647,7 @@ fn wrapping_and_saturating_conversions_do_not_discharge_offset_access() {
     // offset proof from `i + 1 ≺ xs.length()`.
     for target in ["wrapping<u8>", "saturating<u8>"] {
         rejected_e1137(&format!(
-            "fn policy_at_access(list<int> xs, int i) → int {{\n\
+            "fn policy_at_access(list<signed> xs, signed i) → signed {{\n\
              if i ≽ 0 and i + 1 ≺ xs.length() {{\n\
                  return xs.at((i + 1) ↦ {target})\n\
              }}\n\

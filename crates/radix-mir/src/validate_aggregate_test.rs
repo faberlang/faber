@@ -930,7 +930,7 @@ fn named_aggregate_accepts_fitting_int_literal() {
     let errors = validate_with(&program, &context);
     assert!(
         errors.is_empty(),
-        "expected fitting numerus literal into u32 named field, got: {errors:?}"
+        "expected fitting signatus literal into u32 named field, got: {errors:?}"
     );
 }
 

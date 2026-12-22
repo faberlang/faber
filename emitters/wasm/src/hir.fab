@@ -6,27 +6,27 @@ locale = "en"
 
 import from "norma:sexp"
 
-const int DEF_BASE_BUILTIN = 0
-const int DEF_BASE_USER = 4096
-const int DEF_BASE_HIR_SYNTH = 1000000
-const int DEF_BASE_CLOSURE = 1073741824
-const int DEF_BASE_PKG_MIR = 2000000000
-const int DEF_BASE_PROVIDER = 2147479552
-const int DEF_BASE_COMPANION = 2147483648
+const signed DEF_BASE_BUILTIN = 0
+const signed DEF_BASE_USER = 4096
+const signed DEF_BASE_HIR_SYNTH = 1000000
+const signed DEF_BASE_CLOSURE = 1073741824
+const signed DEF_BASE_PKG_MIR = 2000000000
+const signed DEF_BASE_PROVIDER = 2147479552
+const signed DEF_BASE_COMPANION = 2147483648
 
 @ public
-fn kid_count(sexp.Tree htree, int node_id) → int {
+fn kid_count(sexp.Tree htree, signed node_id) → signed {
     return sexp.kid_count(htree, node_id)
 }
 
 @ public
-fn kid_at(sexp.Tree htree, int node_id, int idx) → int {
+fn kid_at(sexp.Tree htree, signed node_id, signed idx) → signed {
     return sexp.kid_at(htree, node_id, idx)
 }
 
 @ public
-fn head_sym(sexp.Tree htree, int node_id) → string {
-    let int first ← sexp.kid_at(htree, node_id, 0)
+fn head_sym(sexp.Tree htree, signed node_id) → string {
+    let signed first ← sexp.kid_at(htree, node_id, 0)
 
     if first ≺ 0 then return ""
 
@@ -34,7 +34,7 @@ fn head_sym(sexp.Tree htree, int node_id) → string {
 }
 
 @ public
-fn is_nil(sexp.Tree htree, int node_id) → bool {
+fn is_nil(sexp.Tree htree, signed node_id) → bool {
     if node_id ≺ 0 then return true
 
     if sexp.is_list(htree, node_id) then return false
@@ -44,18 +44,18 @@ fn is_nil(sexp.Tree htree, int node_id) → bool {
 }
 
 @ public
-fn kids_or_empty(sexp.Tree htree, int node_id) → list<int> {
+fn kids_or_empty(sexp.Tree htree, signed node_id) → list<signed> {
     if node_id ≽ 0 and sexp.is_list(htree, node_id) then return sexp.kids_of(htree, node_id)
 
     return []
 }
 
 @ public
-fn find_child_by_tag(sexp.Tree htree, int list_id, string tag) → int {
-    let int n ← sexp.kid_count(htree, list_id)
+fn find_child_by_tag(sexp.Tree htree, signed list_id, string tag) → signed {
+    let signed n ← sexp.kid_count(htree, list_id)
 
     for range 1 ‥ n let i {
-        let int kid ← sexp.kid_at(htree, list_id, i)
+        let signed kid ← sexp.kid_at(htree, list_id, i)
 
         if head_sym(htree, kid) ≡ tag then return kid
     }
@@ -64,30 +64,30 @@ fn find_child_by_tag(sexp.Tree htree, int list_id, string tag) → int {
 }
 
 @ public
-fn parse_int_atom(sexp.Tree htree, int node_id) → int {
+fn parse_int_atom(sexp.Tree htree, signed node_id) → signed {
     if node_id ≺ 0 or sexp.is_list(htree, node_id) then return -1
 
     let string raw ← sexp.text(htree, node_id)
-    return raw ↦ int ⊥ (-1)
+    return raw ↦ signed ⊥ (-1)
 }
 
 @ public
-fn parse_u64_bits_atom(sexp.Tree htree, int node_id) → int {
+fn parse_u64_bits_atom(sexp.Tree htree, signed node_id) → signed {
     if node_id ≺ 0 or sexp.is_list(htree, node_id) then return 0
 
     let string raw ← sexp.text(htree, node_id)
 
     if raw.length() ≽ 19 {
         let u64 word ← raw ↦ u64 ⊥ 0
-        let int low ← (word ∧ 0x7FFFFFFFFFFFFFFF) ↦ int ⊥ 0
+        let signed low ← (word ∧ 0x7FFFFFFFFFFFFFFF) ↦ signed ⊥ 0
         return when (word ⇒ 63) ≡ 0 then low else (low ∨ (-9223372036854775807 - 1))
     }
 
-    return raw ↦ int ⊥ 0
+    return raw ↦ signed ⊥ 0
 }
 
 @ public
-fn parse_bool_atom(sexp.Tree htree, int node_id) → bool {
+fn parse_bool_atom(sexp.Tree htree, signed node_id) → bool {
     if node_id ≺ 0 or sexp.is_list(htree, node_id) then return false
 
     let string raw ← sexp.text(htree, node_id)
@@ -95,13 +95,13 @@ fn parse_bool_atom(sexp.Tree htree, int node_id) → bool {
 }
 
 @ public
-fn atom_text(sexp.Tree htree, int node_id) → string {
+fn atom_text(sexp.Tree htree, signed node_id) → string {
     if node_id ≺ 0 or sexp.is_list(htree, node_id) then return ""
 
     return sexp.text(htree, node_id)
 }
 
-fn decode_escape_byte(int b) → int {
+fn decode_escape_byte(signed b) → signed {
     switch b {
         case 110 { return 10 }
         case 114 { return 13 }
@@ -114,7 +114,7 @@ fn decode_escape_byte(int b) → int {
     }
 }
 
-fn hex_digit_value(int b) → int {
+fn hex_digit_value(signed b) → signed {
     if b ≽ 48 and b ≼ 57 then return b - 48
 
     if b ≽ 65 and b ≼ 70 then return b - 55
@@ -124,7 +124,7 @@ fn hex_digit_value(int b) → int {
     return -1
 }
 
-fn append_utf8_scalar(mut list<b8> out, int cp) → void {
+fn append_utf8_scalar(mut list<b8> out, signed cp) → void {
     if cp ≼ 0x7F {
         let u8 b0 ← cp ↦ u8 ⊥ 0
         out.append(b0 ↦ b8)
@@ -159,24 +159,24 @@ fn append_utf8_scalar(mut list<b8> out, int cp) → void {
     out.append(b3 ↦ b8)
 }
 
-fn try_decode_unicode_escape(ref list<b8> bs, int slash_i, mut list<b8> out) → int {
-    let int n ← bs.length()
+fn try_decode_unicode_escape(ref list<b8> bs, signed slash_i, mut list<b8> out) → signed {
+    let signed n ← bs.length()
 
     if slash_i + 3 ≽ n then return -1
 
-    let int i1 ← slash_i + 1
-    let int i2 ← slash_i + 2
-    let int b1 ← (bs[i1] ↦ u8) ↦ int
-    let int b2 ← (bs[i2] ↦ u8) ↦ int
+    let signed i1 ← slash_i + 1
+    let signed i2 ← slash_i + 2
+    let signed b1 ← (bs[i1] ↦ u8) ↦ signed
+    let signed b2 ← (bs[i2] ↦ u8) ↦ signed
 
     if b1 ≢ 117 or b2 ≢ 123 then return -1
 
-    mut int j ← slash_i + 3
-    mut int cp ← 0
-    mut int digits ← 0
+    mut signed j ← slash_i + 3
+    mut signed cp ← 0
+    mut signed digits ← 0
 
     for ∞ while j ≺ n {
-        let int ch ← (bs[j] ↦ u8) ↦ int
+        let signed ch ← (bs[j] ↦ u8) ↦ signed
 
         if ch ≡ 125 {
             if digits ≡ 0 or cp ≻ 0x10FFFF or (cp ≽ 0xD800 and cp ≼ 0xDFFF) then return -1
@@ -185,7 +185,7 @@ fn try_decode_unicode_escape(ref list<b8> bs, int slash_i, mut list<b8> out) →
             return j + 1
         }
 
-        let int dv ← hex_digit_value(ch)
+        let signed dv ← hex_digit_value(ch)
 
         if dv ≺ 0 or digits ≽ 6 then return -1
 
@@ -198,17 +198,17 @@ fn try_decode_unicode_escape(ref list<b8> bs, int slash_i, mut list<b8> out) →
 }
 
 fn unescape_hir_bytes(ref list<b8> bs, string fallback) → string {
-    let int n ← bs.length()
+    let signed n ← bs.length()
     mut list<b8> out ← []
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ n {
-        let int b ← (bs[i] ↦ u8) ↦ int
+        let signed b ← (bs[i] ↦ u8) ↦ signed
 
         if b ≡ 92 and i + 1 ≺ n {
-            let int next_i ← i + 1
-            let int next_b ← (bs[next_i] ↦ u8) ↦ int
-            let int dec ← decode_escape_byte(next_b)
+            let signed next_i ← i + 1
+            let signed next_b ← (bs[next_i] ↦ u8) ↦ signed
+            let signed dec ← decode_escape_byte(next_b)
 
             if dec ≽ 0 {
                 let u8 ch ← dec ↦ u8 ⊥ 0
@@ -217,7 +217,7 @@ fn unescape_hir_bytes(ref list<b8> bs, string fallback) → string {
                 continue
             }
 
-            let int after_u ← try_decode_unicode_escape(bs, i, mut out)
+            let signed after_u ← try_decode_unicode_escape(bs, i, mut out)
 
             if after_u ≽ 0 {
                 i ← after_u
@@ -240,11 +240,11 @@ fn unescape_hir_string(string raw) → string {
 }
 
 @ public
-fn string_atom_text(sexp.Tree htree, int node_id) → string {
+fn string_atom_text(sexp.Tree htree, signed node_id) → string {
     return unescape_hir_string(atom_text(htree, node_id))
 }
 
-fn def_band_base(string band) → int {
+fn def_band_base(string band) → signed {
     switch band {
         case "builtin" { return DEF_BASE_BUILTIN }
         case "user" { return DEF_BASE_USER }
@@ -258,18 +258,18 @@ fn def_band_base(string band) → int {
 }
 
 @ public
-fn decode_def_id(sexp.Tree htree, int node_id) → int {
+fn decode_def_id(sexp.Tree htree, signed node_id) → signed {
     if sexp.kid_count(htree, node_id) ≺ 3 then return -1
 
-    let int head ← sexp.kid_at(htree, node_id, 0)
+    let signed head ← sexp.kid_at(htree, node_id, 0)
 
     if head ≺ 0 or sexp.is_list(htree, head) or sexp.text(htree, head) ≢ "def" then return -1
 
-    let int base ← def_band_base(sexp.text(htree, sexp.kid_at(htree, node_id, 1)))
+    let signed base ← def_band_base(sexp.text(htree, sexp.kid_at(htree, node_id, 1)))
 
     if base ≺ 0 then return -1
 
-    let int idx ← parse_int_atom(htree, sexp.kid_at(htree, node_id, 2))
+    let signed idx ← parse_int_atom(htree, sexp.kid_at(htree, node_id, 2))
 
     if idx ≺ 0 then return -1
 
@@ -277,23 +277,23 @@ fn decode_def_id(sexp.Tree htree, int node_id) → int {
 }
 
 @ public
-fn is_builtin_def(sexp.Tree htree, int node_id) → bool {
-    let int id ← decode_def_id(htree, node_id)
+fn is_builtin_def(sexp.Tree htree, signed node_id) → bool {
+    let signed id ← decode_def_id(htree, node_id)
     return id ≽ DEF_BASE_BUILTIN and id ≺ DEF_BASE_USER
 }
 
 @ public
-fn extract_type_nodes(sexp.Tree htree, int root) → list<int> {
-    let int tt ← find_child_by_tag(htree, root, "type-table")
+fn extract_type_nodes(sexp.Tree htree, signed root) → list<signed> {
+    let signed tt ← find_child_by_tag(htree, root, "type-table")
 
     if tt ≺ 0 then return []
 
-    let int types_sec ← find_child_by_tag(htree, tt, "types")
+    let signed types_sec ← find_child_by_tag(htree, tt, "types")
 
     if types_sec ≺ 0 then return []
 
-    let int n ← sexp.kid_count(htree, types_sec)
-    mut list<int> out ← []
+    let signed n ← sexp.kid_count(htree, types_sec)
+    mut list<signed> out ← []
 
     for range 1 ‥ n let idx {
         out.append(sexp.kid_at(htree, types_sec, idx))
@@ -303,15 +303,15 @@ fn extract_type_nodes(sexp.Tree htree, int root) → list<int> {
 }
 
 @ public
-fn type_node(list<int> type_nodes, int ty_id) → int {
+fn type_node(list<signed> type_nodes, signed ty_id) → signed {
     if ty_id ≺ 0 or ty_id ≽ type_nodes.length() then return -1
 
     return type_nodes[ty_id]
 }
 
 @ public
-fn resolve_alias_node(sexp.Tree htree, list<int> type_nodes, int ty_id) → int {
-    let int nid ← type_node(type_nodes, ty_id)
+fn resolve_alias_node(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → signed {
+    let signed nid ← type_node(type_nodes, ty_id)
 
     if nid ≺ 0 then return -1
 
@@ -389,16 +389,16 @@ fn normalize_unit_key(string parent_key, string raw_path) → string {
 }
 
 @ public
-fn library_identity_key(sexp.Tree htree, int ident_node) → string {
+fn library_identity_key(sexp.Tree htree, signed ident_node) → string {
     if sexp.kid_count(htree, ident_node) ≺ 3 or head_sym(htree, ident_node) ≢ "identity" then return ""
 
-    let int pkg_node ← sexp.kid_at(htree, ident_node, 1)
+    let signed pkg_node ← sexp.kid_at(htree, ident_node, 1)
 
     if sexp.kid_count(htree, pkg_node) ≺ 2 then return ""
 
     let string pkg ← string_atom_text(htree, sexp.kid_at(htree, pkg_node, 1))
-    let int seg_list ← sexp.kid_at(htree, ident_node, 2)
-    let int seg_count ← sexp.kid_count(htree, seg_list)
+    let signed seg_list ← sexp.kid_at(htree, ident_node, 2)
+    let signed seg_count ← sexp.kid_count(htree, seg_list)
     mut list<string> segs ← []
 
     for range 1 ‥ seg_count let i {
@@ -411,15 +411,15 @@ fn library_identity_key(sexp.Tree htree, int ident_node) → string {
 }
 
 @ public
-fn interface_identity_key(sexp.Tree htree, int ident_node) → string {
+fn interface_identity_key(sexp.Tree htree, signed ident_node) → string {
     if sexp.kid_count(htree, ident_node) ≺ 4 or head_sym(htree, ident_node) ≢ "identity" then return ""
 
     let string provider ← string_atom_text(htree, sexp.kid_at(htree, ident_node, 1))
 
     if provider.length() ≡ 0 or provider ≡ "package" then return ""
 
-    let int m_list ← sexp.kid_at(htree, ident_node, 3)
-    let int m_count ← sexp.kid_count(htree, m_list)
+    let signed m_list ← sexp.kid_at(htree, ident_node, 3)
+    let signed m_count ← sexp.kid_count(htree, m_list)
     mut list<string> segs ← []
 
     for range 1 ‥ m_count let i {

@@ -8,10 +8,10 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-fixum numerus LIMIT = 4
+fixum signatus LIMIT = 4
 
-functio read_limit() → numerus {
-    varia numerus n ← 0
+functio read_limit() → signatus {
+    varia signatus n ← 0
 
     si n ≻ 0 {
         console.out ⇇ "§\n"(LIMIT)

@@ -16,7 +16,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-class Inner { mut int value }
+class Inner { mut signed value }
 class Branch { let Inner item }
 class Outer { let Inner ∪ none item
     let Inner ∪ none other

@@ -32,8 +32,8 @@ fn connect_tls_here(string url, string ca_path) → websocket.Socket ⇥ fault.I
 
 # Bind an ephemeral port, read it, stop the listener, and return the now
 # closed port. A connect to it is refused by the kernel.
-fn stopped_port() → int {
-    mut int port ← 0
+fn stopped_port() → signed {
+    mut signed port ← 0
 
     do {
         let server.Listener listener ← server.bind(0)
@@ -50,7 +50,7 @@ fn stopped_port() → int {
 
 main {
     # (1) A bound-then-stopped ephemeral port refuses the plaintext connect.
-    let int closed_port ← stopped_port()
+    let signed closed_port ← stopped_port()
     mut bool refused ← false
 
     do {
@@ -99,7 +99,7 @@ main {
 
     do {
         let server.Listener live ← server.bind(0)
-        let int live_port ← live.port()
+        let signed live_port ← live.port()
         assert live_port ≻ 0
 
         do {

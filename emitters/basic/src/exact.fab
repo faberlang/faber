@@ -16,9 +16,9 @@ import from "./listing"
 import from "./names"
 
 @ public
-const int DEFAULT_LIMBS = 16
+const signed DEFAULT_LIMBS = 16
 @ public
-const int MAX_EXACT_BITS = 1024
+const signed MAX_EXACT_BITS = 1024
 
 @ public
 fn new_exact_runtime() → ExactRuntime {
@@ -51,9 +51,9 @@ fn new_exact_runtime() → ExactRuntime {
 @ public
 class ExactRuntime {
     mut bool used = false
-    mut int num_limbs = DEFAULT_LIMBS
-    mut int slot_count = 0
-    mut map<string, int> slot_map = {}
+    mut signed num_limbs = DEFAULT_LIMBS
+    mut signed slot_count = 0
+    mut map<string, signed> slot_map = {}
 
     # Allocated BASIC variable names (populated when `ensure_vars` runs).
     mut string arr_sign = ""
@@ -75,8 +75,8 @@ class ExactRuntime {
     mut string var_h = ""
     mut string var_t = ""
 
-    fn note_bits(int bits) → void {
-        mut int need ← (bits + 7) / 8
+    fn note_bits(signed bits) → void {
+        mut signed need ← (bits + 7) / 8
 
         if need ≺ DEFAULT_LIMBS {
             need ← DEFAULT_LIMBS
@@ -113,18 +113,18 @@ class ExactRuntime {
         self.var_t ← namer.reserve_scalar("EX_T", "E")
     }
 
-    fn alloc_slot(names.Namer namer, string key) → int {
+    fn alloc_slot(names.Namer namer, string key) → signed {
         self.ensure_vars(namer)
 
         if key ∈ self.slot_map then return self.slot_map[key]
 
-        let int id ← self.slot_count
+        let signed id ← self.slot_count
         self.slot_count ← self.slot_count + 1
         self.slot_map[key] ← id
         return id
     }
 
-    fn fresh_temp_slot(names.Namer namer, string tag) → int {
+    fn fresh_temp_slot(names.Namer namer, string tag) → signed {
         return self.alloc_slot(namer, "TMP:§:§"(tag, self.slot_count))
     }
 
@@ -132,15 +132,15 @@ class ExactRuntime {
     fn finalize_dims(names.Namer namer) → void {
         if ¬self.used then return
 
-        let int max_slot ← self.slot_count ≻ 4 ✓ self.slot_count - 1 ✗ 3
-        let int last_limb ← self.num_limbs - 1
+        let signed max_slot ← self.slot_count ≻ 4 ✓ self.slot_count - 1 ✗ 3
+        let signed last_limb ← self.num_limbs - 1
         namer.add_dim(self.arr_sign, "§"(max_slot))
         namer.add_dim(self.arr_limb, "§,§"(max_slot, last_limb))
     }
 
     # Emit exact-constant load into `slot` (any signed decimal constant up to
     # 256 bits decomposed into base-256 limbs at emit time — no float limit!).
-    fn emit_load_decimal(listing.Listing lst, int slot, string raw) → void {
+    fn emit_load_decimal(listing.Listing lst, signed slot, string raw) → void {
         let string ea ← self.var_a
         let string es ← self.arr_sign
         let string el ← self.arr_limb
@@ -158,11 +158,11 @@ class ExactRuntime {
             mag ← mag.slice(1, mag.length()) ⊥ ""
         }
 
-        mut list<int> digits ← []
+        mut list<signed> digits ← []
 
         for from mag let ch {
             if ch ≽ "0" and ch ≼ "9" {
-                let int d ↤ (ch ↦ string) ⊥ 0
+                let signed d ↤ (ch ↦ string) ⊥ 0
 
                 if digits.length() ≻ 0 or d ≢ 0 {
                     digits.append(d)
@@ -172,17 +172,17 @@ class ExactRuntime {
 
         if digits.length() ≡ 0 then return
 
-        let int sign ← neg ✓ -1 ✗ 1
+        let signed sign ← neg ✓ -1 ✗ 1
         lst.text("§(§)=§"(es, slot, sign))
-        mut int idx ← 0
+        mut signed idx ← 0
 
         for ∞ while digits.length() ≻ 0 and idx ≺ self.num_limbs {
-            mut list<int> quot ← []
-            mut int rem ← 0
+            mut list<signed> quot ← []
+            mut signed rem ← 0
 
             for from digits let d {
-                let int cur ← rem * 10 + d
-                let int q ← cur / 256
+                let signed cur ← rem * 10 + d
+                let signed q ← cur / 256
                 rem ← cur % 256
 
                 if quot.length() ≻ 0 or q ≢ 0 {
@@ -199,51 +199,51 @@ class ExactRuntime {
         }
     }
 
-    fn emit_from_float(listing.Listing lst, int slot, string float_expr) → void {
+    fn emit_from_float(listing.Listing lst, signed slot, string float_expr) → void {
         lst.text("§=§"(self.var_a, slot))
         lst.text("§=§"(self.var_v, float_expr))
         lst.jump("GOSUB ", listing.helper_label("EX_FROM_F"))
     }
 
-    fn emit_to_float(listing.Listing lst, int slot, string target_var) → void {
+    fn emit_to_float(listing.Listing lst, signed slot, string target_var) → void {
         lst.text("§=§"(self.var_a, slot))
         lst.jump("GOSUB ", listing.helper_label("EX_TO_F"))
         lst.text("§=§"(target_var, self.var_v))
     }
 
-    fn emit_copy(listing.Listing lst, int from_slot, int to_slot) → void {
+    fn emit_copy(listing.Listing lst, signed from_slot, signed to_slot) → void {
         lst.text("§=§"(self.var_a, from_slot))
         lst.text("§=§"(self.var_c, to_slot))
         lst.jump("GOSUB ", listing.helper_label("EX_COPY"))
     }
 
-    fn emit_neg(listing.Listing lst, int from_slot, int to_slot) → void {
+    fn emit_neg(listing.Listing lst, signed from_slot, signed to_slot) → void {
         self.emit_copy(lst, from_slot, to_slot)
         lst.text("§(§)=-§(§)"(self.arr_sign, to_slot, self.arr_sign, to_slot))
     }
 
-    fn emit_add(listing.Listing lst, int lhs_slot, int rhs_slot, int dst_slot) → void {
+    fn emit_add(listing.Listing lst, signed lhs_slot, signed rhs_slot, signed dst_slot) → void {
         lst.text("§=§"(self.var_a, lhs_slot))
         lst.text("§=§"(self.var_b, rhs_slot))
         lst.text("§=§"(self.var_c, dst_slot))
         lst.jump("GOSUB ", listing.helper_label("EX_ADD"))
     }
 
-    fn emit_sub(listing.Listing lst, int lhs_slot, int rhs_slot, int dst_slot) → void {
+    fn emit_sub(listing.Listing lst, signed lhs_slot, signed rhs_slot, signed dst_slot) → void {
         lst.text("§=§"(self.var_a, lhs_slot))
         lst.text("§=§"(self.var_b, rhs_slot))
         lst.text("§=§"(self.var_c, dst_slot))
         lst.jump("GOSUB ", listing.helper_label("EX_SUB"))
     }
 
-    fn emit_mul(listing.Listing lst, int lhs_slot, int rhs_slot, int dst_slot) → void {
+    fn emit_mul(listing.Listing lst, signed lhs_slot, signed rhs_slot, signed dst_slot) → void {
         lst.text("§=§"(self.var_a, lhs_slot))
         lst.text("§=§"(self.var_b, rhs_slot))
         lst.text("§=§"(self.var_c, dst_slot))
         lst.jump("GOSUB ", listing.helper_label("EX_MUL"))
     }
 
-    fn emit_div(listing.Listing lst, int lhs_slot, int rhs_slot, int dst_slot) → void {
+    fn emit_div(listing.Listing lst, signed lhs_slot, signed rhs_slot, signed dst_slot) → void {
         lst.text("§=§"(self.var_a, lhs_slot))
         lst.text("§=§"(self.var_b, rhs_slot))
         lst.text("§=§"(self.var_c, dst_slot))
@@ -251,7 +251,7 @@ class ExactRuntime {
         lst.jump("GOSUB ", listing.helper_label("EX_DIVMOD"))
     }
 
-    fn emit_mod(listing.Listing lst, int lhs_slot, int rhs_slot, int dst_slot) → void {
+    fn emit_mod(listing.Listing lst, signed lhs_slot, signed rhs_slot, signed dst_slot) → void {
         lst.text("§=§"(self.var_a, lhs_slot))
         lst.text("§=§"(self.var_b, rhs_slot))
         lst.text("§=3"(self.var_c))
@@ -259,13 +259,13 @@ class ExactRuntime {
         lst.jump("GOSUB ", listing.helper_label("EX_DIVMOD"))
     }
 
-    fn emit_cmp(listing.Listing lst, int lhs_slot, int rhs_slot) → void {
+    fn emit_cmp(listing.Listing lst, signed lhs_slot, signed rhs_slot) → void {
         lst.text("§=§"(self.var_a, lhs_slot))
         lst.text("§=§"(self.var_b, rhs_slot))
         lst.jump("GOSUB ", listing.helper_label("EX_CMP"))
     }
 
-    fn emit_print(listing.Listing lst, int slot) → void {
+    fn emit_print(listing.Listing lst, signed slot) → void {
         lst.text("§=§"(self.var_a, slot))
         lst.jump("GOSUB ", listing.helper_label("EX_PRINT"))
     }
@@ -291,10 +291,10 @@ class ExactRuntime {
         let string w ← self.var_w
         let string h ← self.var_h
         let string ts ← "§$"(self.var_t)
-        let int s0 ← 0
-        let int s1 ← 1
-        let int s2 ← 2
-        let int last_limb ← self.num_limbs - 1
+        let signed s0 ← 0
+        let signed s1 ← 1
+        let signed s2 ← 2
+        let signed last_limb ← self.num_limbs - 1
 
         # EX_ZERO: zero slot `a`
         lst.label(listing.helper_label("EX_ZERO"))

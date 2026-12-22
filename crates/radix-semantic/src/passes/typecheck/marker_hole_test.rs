@@ -69,9 +69,9 @@ fn resolve_interns_marker_holes() {
 #[test]
 fn the_numeric_marker_holes_are_retired_with_the_wrapper() {
     for source in [
-        "incipit {\n    sit numerus<_> n ← 1\n    nota n\n}",
+        "incipit {\n    sit signatus<_> n ← 1\n    nota n\n}",
         "incipit {\n    sit fractus<_> x ← 1.0\n    nota x\n}",
-        "functio k() → numerus<_> {\n    tacet\n}",
+        "functio k() → signatus<_> {\n    tacet\n}",
     ] {
         test_support::assert_rejects_with_id_la(
             source,

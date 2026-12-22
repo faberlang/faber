@@ -65,7 +65,7 @@ fn saluta() → string {
     return "salve"
 }
 
-fn divide(int a, int b) → int ⇥ string {
+fn divide(signed a, signed b) → signed ⇥ string {
     if b ≡ 0 {
         throw "division by zero"
     }
@@ -73,7 +73,7 @@ fn divide(int a, int b) → int ⇥ string {
     return a / b
 }
 
-fn tutum(int a, int b) → int {
+fn tutum(signed a, signed b) → signed {
     do {
         return divide(a, b)
     }

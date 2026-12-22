@@ -13,7 +13,7 @@ importa ex "norma:console"
 
 incipit {
     sit u8 n ← 30 ↦ u8
-    sit numerus m ← "12" ↦ numerus
+    sit signatus m ← "12" ↦ signatus
     console.out ⇇ "§\n"(n)
     console.out ⇇ "§\n"(m)
 }

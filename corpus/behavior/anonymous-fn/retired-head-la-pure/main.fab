@@ -4,5 +4,5 @@ diagnostics = ["E1961"]
 
 +++ faber
 incipit {
-    sit _ f ← x, y purus → numerus ∴ x
+    sit _ f ← x, y purus → signatus ∴ x
 }

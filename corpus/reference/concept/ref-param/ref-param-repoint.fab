@@ -19,10 +19,10 @@ import from "norma:console"
 # write the callee's own value.
 
 class Cell {
-    mut int value
+    mut signed value
 }
 
-fn larger(Cell a, Cell b) → int {
+fn larger(Cell a, Cell b) → signed {
     if b.value ≻ a.value {
         a ← b
     }

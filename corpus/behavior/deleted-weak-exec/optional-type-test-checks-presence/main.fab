@@ -9,12 +9,12 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # An optional int tests present-then-int; absence is not an int.
-fn probe(int ∪ none x) → bool {
-    return x ⊨ int
+fn probe(signed ∪ none x) → bool {
+    return x ⊨ signed
 }
 
-fn probe_not(int ∪ none x) → bool {
-    return x ⊭ int
+fn probe_not(signed ∪ none x) → bool {
+    return x ⊭ signed
 }
 
 main {

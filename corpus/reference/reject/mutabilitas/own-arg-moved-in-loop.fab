@@ -22,12 +22,12 @@ import from "norma:console"
 # =============================================================================
 # This exemplum intentionally fails to compile.
 
-fn eat(own list<int> xs) → void {
+fn eat(own list<signed> xs) → void {
     console.out ⇇ "§\n"(xs.length())
 }
 
 main {
-    mut list<int> a ← [1, 2, 3]
+    mut list<signed> a ← [1, 2, 3]
     mut bool again ← true
 
     for ∞ while again {

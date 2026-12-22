@@ -36,8 +36,8 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let list<int, [8]> xs ← empty
-    let int n ← xs.length()
+    let list<signed, [8]> xs ← empty
+    let signed n ← xs.length()
     let bool vacant ← xs.is_empty()
     console.out ⇇ "§\n"(n)
     console.out ⇇ "§\n"(vacant)

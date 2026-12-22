@@ -84,7 +84,7 @@ fn package_script(string root, bool split_files) → string ⇥ string {
     mut map<string, string> owners ← {}
     mut map<string, string> exports ← {}
     mut list<string> libraries ← []
-    mut int start ← -1
+    mut signed start ← -1
 
     for range 0 ‥ sources.length() let i {
         if sources[i] ≡ entry then start ← i

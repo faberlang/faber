@@ -4605,7 +4605,7 @@ fn ruled_bits_widening_plans_wide_unsigned_and_wide_bits_to_bare_int() {
     assert!(plan(b64, u129), "b64 → unsigned[129]");
     assert!(plan(b129, u129), "bits[129] → unsigned[129]");
     assert!(plan(b129, u200), "bits[129] → unsigned[200]");
-    assert!(plan(b129, bare_int), "bits[129] → int");
+    assert!(plan(b129, bare_int), "bits[129] → signed");
     // Signed wide targets, unsigned narrowing, signed narrowing and the reverse
     // widening row keep the planner's refusal.
     assert!(!plan(b8, i129), "b8 → signed[129]");
@@ -4814,6 +4814,6 @@ fn wide_bits_to_bare_int_checks_the_whole_magnitude() {
             Some(default.clone()),
         );
         let result = run_bits_widening_image(&program, &types, &interner);
-        assert_eq!(result, expected, "bits[129] {magnitude} ↦ int ⊥ -2");
+        assert_eq!(result, expected, "bits[129] {magnitude} ↦ signed ⊥ -2");
     }
 }

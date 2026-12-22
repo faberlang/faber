@@ -471,7 +471,7 @@ fn cli_type_name(ty: &crate::cli::CliType) -> &'static str {
         crate::cli::CliType::Bytes => "lista<b8>",
         crate::cli::CliType::Unknown => "ignotum",
         crate::cli::CliType::TextList => "lista<textus>",
-        crate::cli::CliType::IntList => "lista<numerus>",
+        crate::cli::CliType::IntList => "lista<signatus>",
     }
 }
 

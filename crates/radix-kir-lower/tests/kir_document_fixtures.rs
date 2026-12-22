@@ -30,13 +30,13 @@ fn console_free_body(case: &str) -> String {
 /// The `main` head of the case as the CLI declares it: the `c4-lane-copy`
 /// command with its two integer operands, bound to `args.rows` and
 /// `args.cols`.
-const CLI_MAIN_HEAD: &str = "@ cli { name = \"c4-lane-copy\" }\n@ operand { type = int, binding = rows }\n@ operand { type = int, binding = cols }\nmain args args {\n    let int rows ← args.rows\n    let int cols ← args.cols\n";
+const CLI_MAIN_HEAD: &str = "@ cli { name = \"c4-lane-copy\" }\n@ operand { type = int, binding = rows }\n@ operand { type = int, binding = cols }\nmain args args {\n    let signed rows ← args.rows\n    let signed cols ← args.cols\n";
 
 /// The same head with the operands at their `case.toml` values: the harness
 /// has no CLI program, so `main` takes no arguments.
 fn plain_main_head() -> String {
     format!(
-        "main {{\n    let int rows ← {}\n    let int cols ← {}\n",
+        "main {{\n    let signed rows ← {}\n    let signed cols ← {}\n",
         SHAPE[0], SHAPE[1]
     )
 }
@@ -152,7 +152,7 @@ kernel fill<size H>(mut tensor<f32, [H]> dst) → void {
     }
 }
 main {
-    let int n ← 4
+    let signed n ← 4
     let size H ← n
     mut tensor<f32, [H]> dst ← tf32[H] {}
     fill(mut dst)
@@ -166,7 +166,7 @@ kernel two_output<size H>(tensor<f32, [H]> src, mut tensor<f32, [H]> a, mut tens
     }
 }
 main {
-    let int n ← 4
+    let signed n ← 4
     let size H ← n
     mut tensor<f32, [H]> src ← tf32[H] {}
     mut tensor<f32, [H]> a ← tf32[H] {}

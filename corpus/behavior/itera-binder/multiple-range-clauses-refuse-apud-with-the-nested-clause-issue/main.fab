@@ -6,7 +6,7 @@ diagnostics = ["E0911"]
 +++ faber
 importa ex "norma:console"
 
-functio coord(numerus m, numerus n) → vacuum {
+functio coord(signatus m, signatus n) → vacuum {
     itera ante m, ante n apud [c] sit i, j {
         console.out ⇇ "§\n"(i)
     }

@@ -17,8 +17,8 @@ check_only = true
 
 +++ faber
 main {
-    mut int count ← 10
-    let () capture pure → int inc ← fn () capture pure → int {
+    mut signed count ← 10
+    let () capture pure → signed inc ← fn () capture pure → signed {
         count ↑
         return count
     }

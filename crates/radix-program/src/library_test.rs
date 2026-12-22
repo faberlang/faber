@@ -676,11 +676,11 @@ fn transitive_mixed_import_bindings_and_namespace_conflicts() {
     fs::create_dir_all(&src).unwrap();
     fs::write(
         src.join("x.fab"),
-        "+++\nlocale = \"en\"\n+++\n@ public\nfn value() → int { return 1 }\n",
+        "+++\nlocale = \"en\"\n+++\n@ public\nfn value() → signed { return 1 }\n",
     )
     .unwrap();
-    fs::write(src.join("a.fab"), "+++\nlocale = \"en\"\n+++\nimport from \"probe:x\" let { value }\nimport from \"probe:b\" let { other }\n@ public\nfn result() → int { return value() + other() }\n").unwrap();
-    fs::write(src.join("b.fab"), "+++\nlocale = \"en\"\n+++\nimport from \"probe:x\" let x\n@ public\nfn other() → int { return x.value() }\n").unwrap();
+    fs::write(src.join("a.fab"), "+++\nlocale = \"en\"\n+++\nimport from \"probe:x\" let { value }\nimport from \"probe:b\" let { other }\n@ public\nfn result() → signed { return value() + other() }\n").unwrap();
+    fs::write(src.join("b.fab"), "+++\nlocale = \"en\"\n+++\nimport from \"probe:x\" let x\n@ public\nfn other() → signed { return x.value() }\n").unwrap();
     let resolver = LibraryResolver::new(&root);
     let make = |name: &str, binding: &str, selective: bool| crate::LibraryImportBinding {
         binding: binding.to_owned(),
@@ -753,7 +753,7 @@ fn resolve_scoped_provider_and_aliases_against_managed_home() {
     .expect("manifest");
     fs::write(
         lib_root.join("src/utils.fab"),
-        "+++\nlocale = \"en\"\n+++\n@ public\nfn answer() → int { return 42 }\n",
+        "+++\nlocale = \"en\"\n+++\n@ public\nfn answer() → signed { return 42 }\n",
     )
     .expect("utils");
     // A legacy flat checkout under managed home must NOT resolve unscoped.
@@ -939,7 +939,7 @@ fn resolve_from_library_supports_relative_siblings_and_rejects_escapes() {
     );
     write_en_fab_file(
         &lib_root.join("src/adapters/chars_cursor_adapter.fab"),
-        "import from \"../adts\" let adts\n@ public\nfn step() → int { return 1 }\n",
+        "import from \"../adts\" let adts\n@ public\nfn step() → signed { return 1 }\n",
     );
     write_en_fab_file(
         &lib_root.join("src/generated.fab"),
@@ -947,7 +947,7 @@ fn resolve_from_library_supports_relative_siblings_and_rejects_escapes() {
     );
     write_en_fab_file(
         &lib_root.join("outside.fab"),
-        "@ public\nfn nope() → int { return 0 }\n",
+        "@ public\nfn nope() → signed { return 0 }\n",
     );
     write_en_fab_file(&lib_root.join("src/helper.proba"), "fn t() → void { }\n");
 
@@ -1037,7 +1037,7 @@ fn resolve_from_library_manifestless_nested_checkout_stays_in_own_src() {
     .expect("write consumer manifest");
     write_en_fab_file(
         &consumer.join("src/sibling.fab"),
-        "@ public\nfn wrong() → int { return 0 }\n",
+        "@ public\nfn wrong() → signed { return 0 }\n",
     );
     write_en_fab_file(
         &lib_src.join("entry.fab"),
@@ -1045,11 +1045,11 @@ fn resolve_from_library_manifestless_nested_checkout_stays_in_own_src() {
     );
     write_en_fab_file(
         &lib_src.join("sibling.fab"),
-        "@ public\nfn right() → int { return 1 }\n",
+        "@ public\nfn right() → signed { return 1 }\n",
     );
     write_en_fab_file(
         &home.join("plain/outside.fab"),
-        "@ public\nfn nope() → int { return 0 }\n",
+        "@ public\nfn nope() → signed { return 0 }\n",
     );
 
     let resolver = LibraryResolver::new(&home);
@@ -1088,12 +1088,12 @@ fn package_consumer_checks_and_lowers_multifile_library_home_package() {
         r#"
 @ public
 class Pair {
-    let int left
-    let int right
+    let signed left
+    let signed right
 }
 
 @ public
-fn make_pair(int a, int b) → Pair {
+fn make_pair(signed a, signed b) → Pair {
     return Pair { left ← a, right ← b }
 }
 "#,
@@ -1102,7 +1102,7 @@ fn make_pair(int a, int b) → Pair {
         &lib_root.join("src/adapters/helper.fab"),
         r#"
 @ public
-fn add_ints(int x, int y) → int {
+fn add_ints(signed x, signed y) → signed {
     return x + y
 }
 "#,
@@ -1114,7 +1114,7 @@ import from "./helper" let helper
 import from "my_lib:adts" let adts
 
 @ public
-fn pair_sum(adts.Pair p) → int {
+fn pair_sum(adts.Pair p) → signed {
     return helper.add_ints(p.left, p.right)
 }
 "#,
@@ -1126,7 +1126,7 @@ import from "./adts" let adts
 import from "./adapters/chars_cursor_adapter" let chars_cursor
 
 @ public
-fn compute(int a, int b) → int {
+fn compute(signed a, signed b) → signed {
     let adts.Pair p ← adts.make_pair(a, b)
     return chars_cursor.pair_sum(p)
 }
@@ -1144,7 +1144,7 @@ fn compute(int a, int b) → int {
 import from "my_lib:generated" let { compute }
 
 main {
-    let int value ← compute(20, 22)
+    let signed value ← compute(20, 22)
     print value
 }
 "#,
@@ -1175,11 +1175,11 @@ fn package_consumer_rejects_library_relative_path_escape() {
 
     write_en_fab_file(
         &lib_root.join("outside.fab"),
-        "@ public\nfn secret() → int { return 7 }\n",
+        "@ public\nfn secret() → signed { return 7 }\n",
     );
     write_en_fab_file(
         &lib_root.join("src/generated.fab"),
-        "import from \"../outside\" let outside\n@ public\nfn run() → int { return outside.secret() }\n",
+        "import from \"../outside\" let outside\n@ public\nfn run() → signed { return outside.secret() }\n",
     );
 
     fs::write(
@@ -1230,7 +1230,7 @@ fn canonical_library_provenance_omits_rust_mappings_and_reexport_syntax() {
 
     write_en_fab_file(
         &lib_root.join("src/child_mod.fab"),
-        "@ public\nfn leaf_fn() → int { return 1 }\n",
+        "@ public\nfn leaf_fn() → signed { return 1 }\n",
     );
     write_en_fab_file(
         &lib_root.join("src/facade.fab"),
@@ -1238,13 +1238,13 @@ fn canonical_library_provenance_omits_rust_mappings_and_reexport_syntax() {
 import from "./child_mod" public let child_mod
 
 @ public
-fn run() → int {
+fn run() → signed {
     return child_mod.leaf_fn()
 }
 
 @ public
 class Boxed {
-    let int value
+    let signed value
 }
 "#,
     );

@@ -6,8 +6,8 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(bivalens c) → numerus {
-    varia lista<numerus> ys ← ubi c ergo [1] secus [2]
+functio f(bivalens c) → signatus {
+    varia lista<signatus> ys ← ubi c ergo [1] secus [2]
     redde ys.longitudo()
 }
 

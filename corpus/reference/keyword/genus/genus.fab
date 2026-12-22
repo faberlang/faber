@@ -56,13 +56,13 @@ the type.
 import from "norma:console"
 
 class Punctum {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
 class Persona {
     mut string nomen
-    mut int aetas = 0
+    mut signed aetas = 0
     mut bool activus = true
 }
 

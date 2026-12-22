@@ -313,10 +313,10 @@ fn window_kernel_composed_range_scalar_refuses_before_alias_lowering() {
 fn host_windows_lower_as_views() {
     let source = r"+++ faber
 fn take(tf32[2] row, mut tf32[2] out) → void { out ⇇ row }
-fn generic<size N>(tf32[4, 2] src, int i) → void {
+fn generic<size N>(tf32[4, 2] src, signed i) → void {
     let tf32[N, 2] part ← src.slice<size N>(i)
 }
-fn read(tf32[4, 2] src, mut tf32[4, 2] dst, int i) → void {
+fn read(tf32[4, 2] src, mut tf32[4, 2] dst, signed i) → void {
     take(src[i], mut dst[3])
     let tf32[1, 2] part ← src.slice<size 1>(i)
 }

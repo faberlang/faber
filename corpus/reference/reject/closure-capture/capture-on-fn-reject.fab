@@ -15,7 +15,7 @@ diagnostic = "E1795"
 check_only = true
 
 +++ faber
-fn add(int x) capture → int {
+fn add(signed x) capture → signed {
     return x + 1
 }
 

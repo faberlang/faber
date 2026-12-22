@@ -27,11 +27,11 @@ check_only = true
 
 
 
-fn takes(vf32[4] v) → int {
+fn takes(vf32[4] v) → signed {
     return 0
 }
 
-fn vectorSugarSmoke() → int {
+fn vectorSugarSmoke() → signed {
     return 0
 }
 

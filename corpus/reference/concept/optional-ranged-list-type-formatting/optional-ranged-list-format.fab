@@ -33,12 +33,12 @@ import from "norma:console"
 # See also: lista
 # =============================================================================
 
-fn show(list<int, [0 … 3]> ∪ none xs) → void {
+fn show(list<signed, [0 … 3]> ∪ none xs) → void {
     console.out ⇇ "§\n"(xs)
 }
 
 main {
-    let list<int, [0 … 3]> pair ← [1, 2, 3]
+    let list<signed, [0 … 3]> pair ← [1, 2, 3]
     show(pair)
     show(null)
 }

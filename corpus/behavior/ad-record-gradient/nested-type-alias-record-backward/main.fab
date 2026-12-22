@@ -11,11 +11,11 @@ import from "norma:console"
 
 type Vec2 = tf32[2]
 type Weights = record<w: tf32[2]>
-type Model = record<enc: Weights, step: int>
+type Model = record<enc: Weights, step: signed>
 
 type Leaf = record<w: Vec2, unused: tf32[2]>
 type Block = record<leaf: Leaf>
-type DeepModel = record<enc: Block, inline: record<v: tf32[2]>, step: int>
+type DeepModel = record<enc: Block, inline: record<v: tf32[2]>, step: signed>
 
 @ faber { lane = "air" }
 @ faber backward "loss_bwd"
@@ -29,7 +29,7 @@ fn deep_loss(DeepModel m) → f32 {
     return (m.enc.leaf.w * 2.0).sum() + (m.inline.v * 3.0).sum()
 }
 
-fn outside(f32 got, f64 want) → int {
+fn outside(f32 got, f64 want) → signed {
     let _ bits ← (got ↦ b32) ↦ u32
     let _ exponent ← bits ⇒ 23 ∧ 255 ∷ u32
 
@@ -50,7 +50,7 @@ main {
     let DeepModel deep ← { enc = { leaf = { w = w, unused = unused } }, inline = { v = v }, step = 11 }
     let _ deep_grads ← deep_loss_bwd(deep, null, 1.5)
     let _ deep_grad ← deep_grads[0]
-    mut int bad ← 0
+    mut signed bad ← 0
     bad ← bad + outside(grad.enc.w[[0]], 2.5)
     bad ← bad + outside(grad.enc.w[[1]], 2.5)
     bad ← bad + outside(deep_grad.enc.leaf.w[[0]], 3.0)

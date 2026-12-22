@@ -63,7 +63,7 @@ fn scan_head_conversion_reemits_tail_and_skips_only_its_local() {
 
 #[test]
 fn conversion_tail_preserves_hint_and_recovery() {
-    let source = "functio f(numerus n) → ascii[1] { redde n ↦ ascii[1] via code ⊥ '?' }";
+    let source = "functio f(signatus n) → ascii[1] { redde n ↦ ascii[1] via code ⊥ '?' }";
     let mut parsed = parse(lex(source));
     assert!(parsed.success(), "{:?}", parsed.errors);
     let program = parsed.program.take().expect("program");

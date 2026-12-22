@@ -37,7 +37,7 @@ const string STRSIM_TARBALL_SHA256 = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a
 
 const string STRSIM_NOTICE_ORIGIN = "crates.io strsim 0.11.1 (MIT); https://github.com/rapidfuzz/strsim-rs"
 
-const int MAX_TRACKED_BYTES = 262144
+const signed MAX_TRACKED_BYTES = 262144
 
 class Options {
     mut string crate_dir = ""
@@ -54,11 +54,11 @@ class RedactionRule {
 }
 
 class Counters {
-    mut int stripped_contents = 0
-    mut int stripped_source_texts = 0
-    mut int stripped_comments = 0
-    mut int stripped_doc_attrs = 0
-    mut int redacted_strings = 0
+    mut signed stripped_contents = 0
+    mut signed stripped_source_texts = 0
+    mut signed stripped_comments = 0
+    mut signed stripped_doc_attrs = 0
+    mut signed redacted_strings = 0
 }
 
 class NormalizeResult {
@@ -67,22 +67,22 @@ class NormalizeResult {
     let bool runtime_ub_checks
     let bool runtime_contract_checks
     let string detected_target
-    let int detected_pointer_width
+    let signed detected_pointer_width
     let string crate_name
-    let int fun_decl_count
-    let int type_decl_count
+    let signed fun_decl_count
+    let signed type_decl_count
 }
 
 class ExtractOutcome {
     let string replay_sha256
-    let int replay_bytes
+    let signed replay_bytes
     let string replay_json
     let string record_json
-    let int fun_decl_count
-    let int type_decl_count
+    let signed fun_decl_count
+    let signed type_decl_count
 }
 
-fn die(string message, int code) → never {
+fn die(string message, signed code) → never {
     do {
         console.warn_line("hamming-regenerate: §"(message))
     }
@@ -97,7 +97,7 @@ fn usage() → never {
     die("usage: regenerate.fab [--crate-dir <dir>] [--out-dir <dir>] [--out-unspecialized-llbc <path>] [--target <triple>] [--overflow-checks <on|off>] [--no-write-specialized-llbc]", 64)
 }
 
-fn need_value(list<string> args, int i, string flag) → string {
+fn need_value(list<string> args, signed i, string flag) → string {
     if i + 1 ≽ args.length() then die("missing value for §"(flag), 64)
 
     return args[i + 1]
@@ -105,7 +105,7 @@ fn need_value(list<string> args, int i, string flag) → string {
 
 fn parse_args(list<string> args) → Options {
     mut Options opts ← Options {}
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ args.length() {
         let string arg ← args[i]
@@ -175,7 +175,7 @@ fn has_any_prefix(string value_str, list<string> prefixes) → bool {
     return false
 }
 
-fn infer_pointer_width(string target) → int {
+fn infer_pointer_width(string target) → signed {
     let list<string> p64 ← ["aarch64", "x86_64", "riscv64", "powerpc64", "s390x", "mips64", "sparc64", "wasm64"]
     let list<string> p32 ← ["i686", "i586", "i386", "arm", "thumb", "wasm32", "riscv32", "powerpc", "mips"]
     let list<string> p16 ← ["msp430", "avr"]
@@ -392,15 +392,15 @@ fn read_string_field(value obj, string key, string fallback) → string {
     return fallback
 }
 
-fn read_int_field(value obj, string key, int fallback) → int {
+fn read_int_field(value obj, string key, signed fallback) → signed {
     let value v ← value.get(obj, key)
 
-    if v ⊨ int then return v ↦ int ⊥ fallback
+    if v ⊨ signed then return v ↦ signed ⊥ fallback
 
     return fallback
 }
 
-fn list_length(value obj, string key) → int {
+fn list_length(value obj, string key) → signed {
     let value v ← value.get(obj, key)
 
     if v ⊨ list<value> {
@@ -422,8 +422,8 @@ fn normalize_llbc(string raw_json, list<RedactionRule> rules) → NormalizeResul
     if translated ⊭ map<string, value> then throw "LLBC missing translated object"
 
     let string crate_name ← read_string_field(translated, "crate_name", "")
-    let int fun_count ← list_length(translated, "fun_decls")
-    let int type_count ← list_length(translated, "type_decls")
+    let signed fun_count ← list_length(translated, "fun_decls")
+    let signed type_count ← list_length(translated, "type_decls")
 
     if fun_count ≡ 0 then throw "LLBC contains no fun_decls; refusing empty replay artifact"
 
@@ -433,14 +433,14 @@ fn normalize_llbc(string raw_json, list<RedactionRule> rules) → NormalizeResul
     let bool contract_checks ← read_bool_field(rc, "contract_checks", false)
 
     mut string detected_target ← ""
-    mut int detected_pointer_width ← 0
+    mut signed detected_pointer_width ← 0
     let value target_info ← value.get(translated, "target_information")
 
     if target_info ⊨ list<value> {
         let value first ← value.get_index(target_info, 0)
         detected_target ← read_string_field(first, "key", "")
         let value tval ← value.get(first, "value")
-        let int ptr_bytes ← read_int_field(tval, "target_pointer_size", 0)
+        let signed ptr_bytes ← read_int_field(tval, "target_pointer_size", 0)
 
         if ptr_bytes ≻ 0 then detected_pointer_width ← ptr_bytes * 8
     }
@@ -463,7 +463,7 @@ fn string_list_value(list<string> items) → value {
     return out ↦ value
 }
 
-fn build_record_json(string source_id, string crate_name, string manifest_sha256, string crate_src_sha256, string lock_sha256, string target, int pointer_width, bool overflow_on, NormalizeResult norm, list<string> cli_flags, string rustflags, string charon_version, string rustc_toolchain, string raw_sha256, int raw_bytes_len, string replay_sha256, int replay_bytes_len, string notice_sha256) → string ⇥ string {
+fn build_record_json(string source_id, string crate_name, string manifest_sha256, string crate_src_sha256, string lock_sha256, string target, signed pointer_width, bool overflow_on, NormalizeResult norm, list<string> cli_flags, string rustflags, string charon_version, string rustc_toolchain, string raw_sha256, signed raw_bytes_len, string replay_sha256, signed replay_bytes_len, string notice_sha256) → string ⇥ string {
     mut map<string, value> source ← empty
     source.put("source_id", source_id ↦ value)
     source.put("crate_name", crate_name ↦ value)
@@ -548,7 +548,7 @@ fn build_record_json(string source_id, string crate_name, string manifest_sha256
 fn capture_stdout(list<string> argv) → string {
     do {
         let value res ← process.capture(argv)
-        let int status ← value.get(res, "status") ↦ int ⊥ -1
+        let signed status ← value.get(res, "status") ↦ signed ⊥ -1
         let string stdout ← value.get(res, "stdout") ↦ string ⊥ ""
         let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""
 
@@ -565,7 +565,7 @@ fn run_checked(list<string> argv, string cwd_dir, map<string, string> env_map) �
     do {
         let process.CaptureOptions cap_opts ← process.CaptureOptions { cwd ← cwd_dir, env ← env_map }
         let value res ← process.capture_with(argv, cap_opts)
-        let int status ← value.get(res, "status") ↦ int ⊥ -1
+        let signed status ← value.get(res, "status") ↦ signed ⊥ -1
 
         if status ≢ 0 {
             let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""
@@ -664,7 +664,7 @@ fn extract_variant(string crate_dir, string work_dir, string variant_name, bool 
 
     mut string raw_json ← ""
     mut string raw_sha256 ← ""
-    mut int raw_bytes_len ← 0
+    mut signed raw_bytes_len ← 0
 
     do {
         let list<b8> raw_bytes ← fs.read_bytes(raw_llbc_path)
@@ -682,7 +682,7 @@ fn extract_variant(string crate_dir, string work_dir, string variant_name, bool 
 
     mut NormalizeResult norm
     mut string replay_sha256 ← ""
-    mut int replay_bytes_len ← 0
+    mut signed replay_bytes_len ← 0
 
     do {
         norm ← normalize_llbc(raw_json, rules)
@@ -695,7 +695,7 @@ fn extract_variant(string crate_dir, string work_dir, string variant_name, bool 
     }
 
     let string effective_target ← when target_override.length() ≻ 0 then target_override else norm.detected_target
-    mut int effective_pointer_width ← infer_pointer_width(effective_target)
+    mut signed effective_pointer_width ← infer_pointer_width(effective_target)
 
     if norm.detected_pointer_width ≻ 0 then effective_pointer_width ← norm.detected_pointer_width
 

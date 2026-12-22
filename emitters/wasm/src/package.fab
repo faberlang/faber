@@ -39,7 +39,7 @@ class PackageUnit {
 @ public
 class LoadedPackage {
     let list<PackageUnit> units
-    let int entry_idx
+    let signed entry_idx
 }
 
 fn is_safe_document_name(string doc) → bool {
@@ -51,7 +51,7 @@ fn is_safe_document_name(string doc) → bool {
 }
 
 fn validate_hir_artifact_tree(sexp.Tree htree) → sexp.Tree ⇥ string {
-    let int root_n ← sexp.kid_count(htree, htree.root)
+    let signed root_n ← sexp.kid_count(htree, htree.root)
 
     if root_n ≡ 0 or hir.head_sym(htree, htree.root) ≢ "artifact" {
         throw "expected top-level (artifact ...) form"
@@ -61,13 +61,13 @@ fn validate_hir_artifact_tree(sexp.Tree htree) → sexp.Tree ⇥ string {
         throw "missing HIR artifact header"
     }
 
-    let int header ← sexp.kid_at(htree, htree.root, 1)
+    let signed header ← sexp.kid_at(htree, htree.root, 1)
 
     if hir.head_sym(htree, header) ≢ "header" or sexp.kid_count(htree, header) ≺ 2 {
         throw "missing HIR artifact header"
     }
 
-    let int schema ← hir.parse_int_atom(htree, sexp.kid_at(htree, header, 1))
+    let signed schema ← hir.parse_int_atom(htree, sexp.kid_at(htree, header, 1))
 
     if schema ≢ 169 {
         throw "unsupported HIR schema version: §"(schema)
@@ -94,7 +94,7 @@ fn parse_hir_bfab_document(list<b8> raw) → sexp.Tree ⇥ string {
         throw "invalid BFAB container (§): §"(err.kind, err.message)
     }
 
-    let int sec_idx ← bfab.find_section(container, "hir")
+    let signed sec_idx ← bfab.find_section(container, "hir")
 
     if sec_idx ≺ 0 {
         throw "missing hir section in BFAB container"
@@ -165,7 +165,7 @@ fn is_sha256_hex(string digest) → bool {
     if bs.length() ≢ 64 then return false
 
     for from bs let b {
-        let int v ← (b ↦ u8) ↦ int
+        let signed v ← (b ↦ u8) ↦ signed
         let bool is_digit ← v ≽ 48 and v ≼ 57
         let bool is_lower_hex ← v ≽ 97 and v ≼ 102
 
@@ -251,7 +251,7 @@ fn parse_hir_encoding(value data) → bool ⇥ string {
         throw "missing or invalid hir_bfab_version in package.json"
     }
 
-    let int version ↤ ver_val ⊥ 0
+    let signed version ↤ ver_val ⊥ 0
 
     if version ≢ 1 {
         throw "unsupported BFAB version in package.json: §"(version)
@@ -297,7 +297,7 @@ fn validate_package_header(value data) → string ⇥ string {
 
     if ¬ value.is_int(ver_val) then throw "missing or invalid package.json version"
 
-    let int version ↤ ver_val ⊥ 0
+    let signed version ↤ ver_val ⊥ 0
 
     if version ≢ 1 then throw "unsupported package.json version: §"(version)
 
@@ -326,7 +326,7 @@ fn load_package_dir(string dir) → LoadedPackage ⇥ string {
 
     let list<value> rows ↤ mods_val ⊥ empty
     mut list<PackageUnit> units ← []
-    mut int entry_idx ← -1
+    mut signed entry_idx ← -1
 
     for from rows let row {
         let PackageUnit unit ← load_module_row(dir, row, entry, use_bfab)

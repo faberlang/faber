@@ -19,7 +19,7 @@ check_only = true
 import from "norma:console"
 
 main {
-    let range<int, 2> evens ← 0 … 10 step 2
-    let range<int> all ← 0 … 10
+    let range<signed, 2> evens ← 0 … 10 step 2
+    let range<signed> all ← 0 … 10
     console.out ⇇ "§\n"(evens ⊆ all)
 }

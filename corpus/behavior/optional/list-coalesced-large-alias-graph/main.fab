@@ -7,36 +7,36 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn fallback() → list<int> {
+fn fallback() → list<signed> {
     return [7]
 }
 
 main {
-    mut list<int> xs ← [1]
-    mut list<int> ys ← [2]
-    mut list<int> ∪ none view ← when false then xs else ys
-    mut list<int> item0 ← view coalesce fallback()
-    mut list<int> item1 ← view coalesce fallback()
-    mut list<int> item2 ← view coalesce fallback()
-    mut list<int> item3 ← view coalesce fallback()
-    mut list<int> item4 ← view coalesce fallback()
-    mut list<int> item5 ← view coalesce fallback()
-    mut list<int> item6 ← view coalesce fallback()
-    mut list<int> item7 ← view coalesce fallback()
-    mut list<int> item8 ← view coalesce fallback()
-    mut list<int> item9 ← view coalesce fallback()
+    mut list<signed> xs ← [1]
+    mut list<signed> ys ← [2]
+    mut list<signed> ∪ none view ← when false then xs else ys
+    mut list<signed> item0 ← view coalesce fallback()
+    mut list<signed> item1 ← view coalesce fallback()
+    mut list<signed> item2 ← view coalesce fallback()
+    mut list<signed> item3 ← view coalesce fallback()
+    mut list<signed> item4 ← view coalesce fallback()
+    mut list<signed> item5 ← view coalesce fallback()
+    mut list<signed> item6 ← view coalesce fallback()
+    mut list<signed> item7 ← view coalesce fallback()
+    mut list<signed> item8 ← view coalesce fallback()
+    mut list<signed> item9 ← view coalesce fallback()
     view ← when true then xs else ys
-    mut list<int> item10 ← view coalesce fallback()
-    mut list<int> item11 ← view coalesce fallback()
-    mut list<int> item12 ← view coalesce fallback()
-    mut list<int> item13 ← view coalesce fallback()
-    mut list<int> item14 ← view coalesce fallback()
-    mut list<int> item15 ← view coalesce fallback()
-    mut list<int> item16 ← view coalesce fallback()
-    mut list<int> item17 ← view coalesce fallback()
-    mut list<int> item18 ← view coalesce fallback()
-    mut list<int> item19 ← view coalesce fallback()
-    let list<int> ∪ none peer ← item19
+    mut list<signed> item10 ← view coalesce fallback()
+    mut list<signed> item11 ← view coalesce fallback()
+    mut list<signed> item12 ← view coalesce fallback()
+    mut list<signed> item13 ← view coalesce fallback()
+    mut list<signed> item14 ← view coalesce fallback()
+    mut list<signed> item15 ← view coalesce fallback()
+    mut list<signed> item16 ← view coalesce fallback()
+    mut list<signed> item17 ← view coalesce fallback()
+    mut list<signed> item18 ← view coalesce fallback()
+    mut list<signed> item19 ← view coalesce fallback()
+    let list<signed> ∪ none peer ← item19
     item0.append(3)
     console.out ⇇ "§\n"(xs.length())
     console.out ⇇ "§\n"(ys.length())

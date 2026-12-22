@@ -11,20 +11,20 @@ import from "norma:console"
 # `list<b8> ↦ tensor<f32, [2, size n]> via le` with `n` bound at run time:
 # the byte length is checked against the run-time shape, and a wrong
 # length is a catchable failure.
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 
 main {
     let list<b8> raw ← |00 00 80 3f 00 00 00 40 00 00 40 40 00 00 80 40 00 00 a0 40 00 00 c0 40|
-    let int n ← runtime_extent(3)
+    let signed n ← runtime_extent(3)
     let tensor<f32, [2, size n]> v ← raw ↦ tensor<f32, [2, size n]> via le
     console.out ⇇ "§\n"(v[[0, 0]])
     console.out ⇇ "§\n"(v[[1, 2]])
     console.out ⇇ "§\n"(v.shape()[1])
 
     do {
-        let int m ← runtime_extent(2)
+        let signed m ← runtime_extent(2)
         let tensor<f32, [2, size m]> bad ← raw ↦ tensor<f32, [2, size m]> via le
         console.out ⇇ "§\n"(bad[[0, 0]])
     }

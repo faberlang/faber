@@ -1503,7 +1503,7 @@ fn selective_import_guidance_uses_each_reader_surface() {
 fn en_map_lookup_error_default_and_coalesce_guidance() {
     let pack = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).expect("English pack");
 
-    let index_default = "main {\n    mut map<string, int> m ← empty\n    let int n ← m[\"a\"] ⊥ 0\n}\n";
+    let index_default = "main {\n    mut map<string, int> m ← empty\n    let signed n ← m[\"a\"] ⊥ 0\n}\n";
     let parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(index_default, &pack));
     let error = parsed
         .errors
@@ -1514,7 +1514,7 @@ fn en_map_lookup_error_default_and_coalesce_guidance() {
     let rendered = render_plain_with_pack(&diagnostic, &pack).expect("render E0394");
     assert!(rendered.contains(".get(k) coalesce default"), "{rendered}");
 
-    let get_default = "main {\n    mut map<string, int> m ← empty\n    let int ∪ none n ← m.get(\"a\") ⊥ 0\n}\n";
+    let get_default = "main {\n    mut map<string, int> m ← empty\n    let signed ∪ none n ← m.get(\"a\") ⊥ 0\n}\n";
     let mut parsed_get = radix_parser::parse(radix_lexer::lex_with_locale_pack(get_default, &pack));
     let program_get = parsed_get.program.expect("program");
     let mut config = crate::semantic::PassConfig::for_target(radix_target::Target::HirRust);
@@ -1529,7 +1529,7 @@ fn en_map_lookup_error_default_and_coalesce_guidance() {
     let rendered = render_plain_with_pack(&diagnostic, &pack).expect("render E1115");
     assert!(rendered.contains("coalesce default"), "{rendered}");
 
-    let index_coalesce = "main {\n    mut map<string, int> m ← empty\n    let int n ← m[\"a\"] coalesce 0\n}\n";
+    let index_coalesce = "main {\n    mut map<string, int> m ← empty\n    let signed n ← m[\"a\"] coalesce 0\n}\n";
     let mut parsed_idx = radix_parser::parse(radix_lexer::lex_with_locale_pack(index_coalesce, &pack));
     let program_idx = parsed_idx.program.expect("program");
     let analyzed = crate::semantic::analyze(&program_idx, &config, &mut parsed_idx.interner);
@@ -1561,7 +1561,7 @@ fn wrong_locale_keyword_renders_authored_token_and_expected_spelling() {
     let la = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la")).expect("la pack");
     let fr = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("fr")).expect("fr pack");
 
-    let en_source = "functio f() → int { return 1 }\n";
+    let en_source = "functio f() → signed { return 1 }\n";
     let parsed_en = radix_parser::parse(radix_lexer::lex_with_locale_pack(en_source, &en));
     let error_en = parsed_en
         .errors
@@ -1688,8 +1688,7 @@ fn confusable_identifier_warning_renders_and_remains_independent_of_mixed_script
     let la = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la")).expect("la pack");
 
     // Case 1: two single-script confusable identifiers (`cope` vs Cyrillic `соре`) in one scope.
-    let confusable_src =
-        "+++\nlocale = \"en\"\n+++\nmain {\n    let int cope ← 1\n    let int соре ← 2\n    print cope + соре\n}\n";
+    let confusable_src = "+++\nlocale = \"en\"\n+++\nmain {\n    let signed cope ← 1\n    let signed соре ← 2\n    print cope + соре\n}\n";
     let res = crate::services::check_diagnostics_for_source("confusable_scope.fab", confusable_src, false);
     assert!(res.success, "W0067 must remain advisory: {:?}", res.diagnostics);
     assert!(
@@ -1732,7 +1731,7 @@ fn confusable_identifier_warning_renders_and_remains_independent_of_mixed_script
 
     // Case 2: one mixed-script identifier used twice triggers W0003 only, not W0067.
     let mixed_only_src =
-        "+++\nlocale = \"en\"\n+++\nfn аdd(int n) → int {\n    return n + 1\n}\nmain {\n    print аdd(41)\n}\n";
+        "+++\nlocale = \"en\"\n+++\nfn аdd(signed n) → signed {\n    return n + 1\n}\nmain {\n    print аdd(41)\n}\n";
     let mixed_res = crate::services::check_diagnostics_for_source("mixed_only.fab", mixed_only_src, false);
     assert!(mixed_res.success, "{:?}", mixed_res.diagnostics);
     assert!(
@@ -2048,7 +2047,7 @@ main {
     let ranged_list_source = r#"+++ toml
 locale = "en"
 +++ faber
-fn keep(list<int, size 1…∞> xs) → list<int, size 1…∞> {
+fn keep(list<signed, size 1…∞> xs) → list<signed, size 1…∞> {
     return xs
 }
 main {
@@ -2125,7 +2124,7 @@ fn retired_prefix_predicate_renders_reader_spelling() {
 #[test]
 fn unindented_postfix_warning_identity_and_locale() {
     let la = LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("la")).expect("la pack");
-    let source = "+++\nlocale = \"en\"\n+++\nmain {\n    let int n ← [10, 20]\n    [1]\n}\n";
+    let source = "+++\nlocale = \"en\"\n+++\nmain {\n    let signed n ← [10, 20]\n    [1]\n}\n";
     let result = crate::services::check_diagnostics_for_source("postfix.fab", source, false);
     assert!(result.success, "{:?}", result.diagnostics);
     let warnings: Vec<_> = result
@@ -2146,7 +2145,7 @@ fn unindented_postfix_warning_identity_and_locale() {
     let rendered = render_plain_with_pack(warning, &la).expect("la render");
     assert!(rendered.contains("warning[W0069]") && rendered.contains("`[`"), "{rendered}");
 
-    let call_source = "+++\nlocale = \"en\"\n+++\nfn identity(int n) → int { return n }\nmain {\n    let int n ← identity\n    (1)\n}\n";
+    let call_source = "+++\nlocale = \"en\"\n+++\nfn identity(signed n) → signed { return n }\nmain {\n    let signed n ← identity\n    (1)\n}\n";
     let calls = crate::services::check_diagnostics_for_source("call.fab", call_source, false);
     assert!(calls.success, "{:?}", calls.diagnostics);
     let call_warning = calls
@@ -2173,7 +2172,7 @@ fn unindented_postfix_warning_identity_and_locale() {
         result.diagnostics
     );
 
-    let curried = "+++\nlocale = \"en\"\n+++\nmain {\n    let int n ← missing()\n    (1)\n}\n";
+    let curried = "+++\nlocale = \"en\"\n+++\nmain {\n    let signed n ← missing()\n    (1)\n}\n";
     let result = crate::services::check_diagnostics_for_source("curried.fab", curried, false);
     assert!(
         result
@@ -2182,7 +2181,7 @@ fn unindented_postfix_warning_identity_and_locale() {
             .any(|d| d.diagnostic_id == Some(radix_diagnostics::DiagnosticId::UnindentedPostfixContinuation))
     );
 
-    let safe = "+++\nlocale = \"en\"\n+++\nmain {\n    let int n ← [10, 20]\n        [1]\n    let string s ← \"§\"\n        (n)\n}\n";
+    let safe = "+++\nlocale = \"en\"\n+++\nmain {\n    let signed n ← [10, 20]\n        [1]\n    let string s ← \"§\"\n        (n)\n}\n";
     let result = crate::services::check_diagnostics_for_source("indented.fab", safe, false);
     assert!(result.success, "{:?}", result.diagnostics);
     assert!(

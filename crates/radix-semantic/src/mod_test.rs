@@ -17,7 +17,7 @@ use crate::test_support::args_have_no_legacy_message;
 
 #[test]
 fn hir_lowering_bridge_uses_structured_issue_arg() {
-    let lex = crate::test_support::lex_latin("sit numerus x\n");
+    let lex = crate::test_support::lex_latin("sit signatus x\n");
     let mut parsed = radix_parser::parse(lex);
     assert!(
         parsed.errors.is_empty(),
@@ -117,7 +117,7 @@ fn use_site_only_errors_reach_lowering() {
     // its own `undefined_name` diagnostic — which is absent when the
     // pre-lowering gate stops the pipeline.
     let lex =
-        crate::test_support::lex_latin("functio f() → numerus {\n    redde unknown_thing\n}\n");
+        crate::test_support::lex_latin("functio f() → signatus {\n    redde unknown_thing\n}\n");
     let mut parsed = radix_parser::parse(lex);
     assert!(
         parsed.errors.is_empty(),
@@ -219,7 +219,7 @@ fn lowering_diagnostics(source: &str) -> Vec<(DiagnosticId, usize)> {
 #[test]
 fn top_level_statements_beside_entrypoint_are_rejected_one_per_statement() {
     let diagnostics = lowering_diagnostics(
-        "sit numerus a ← 25\nsi a ≻ 1 {\n    scribe \"x\"\n}\nsi a ≻ 2 {\n    scribe \"y\"\n}\nsi a ≻ 3 {\n    scribe \"z\"\n}\nincipit {\n    scribe \"m\"\n}\n",
+        "sit signatus a ← 25\nsi a ≻ 1 {\n    scribe \"x\"\n}\nsi a ≻ 2 {\n    scribe \"y\"\n}\nsi a ≻ 3 {\n    scribe \"z\"\n}\nincipit {\n    scribe \"m\"\n}\n",
     );
     assert_eq!(
         diagnostics,
@@ -233,7 +233,8 @@ fn top_level_statements_beside_entrypoint_are_rejected_one_per_statement() {
 
 #[test]
 fn top_level_statements_without_entrypoint_keep_the_implicit_entry() {
-    let diagnostics = lowering_diagnostics("sit numerus a ← 25\nsi a ≻ 1 {\n    scribe \"x\"\n}\n");
+    let diagnostics =
+        lowering_diagnostics("sit signatus a ← 25\nsi a ≻ 1 {\n    scribe \"x\"\n}\n");
     assert!(
         diagnostics.is_empty(),
         "unexpected diagnostics: {diagnostics:?}"
@@ -242,7 +243,7 @@ fn top_level_statements_without_entrypoint_keep_the_implicit_entry() {
 
 #[test]
 fn failed_top_level_declaration_beside_entrypoint_has_only_its_own_error() {
-    let diagnostics = lowering_diagnostics("sit numerus x\nincipit {\n    scribe \"m\"\n}\n");
+    let diagnostics = lowering_diagnostics("sit signatus x\nincipit {\n    scribe \"m\"\n}\n");
     assert_eq!(diagnostics, vec![(DiagnosticId::TopLevelInitializer, 1)]);
 }
 
@@ -310,7 +311,7 @@ fn locale_pack_type_spellings_skip_edge_policy_rows() {
 #[test]
 fn carried_reduction_lowers_and_checks_cleanly() {
     let diagnostics = lowering_diagnostics(
-        "incipit { sit numerus r ← reducta ex [1, 2] fer 0 ut total sit item { siste } }",
+        "incipit { sit signatus r ← reducta ex [1, 2] fer 0 ut total sit item { siste } }",
     );
     assert!(
         diagnostics.is_empty(),
@@ -322,7 +323,7 @@ fn carried_reduction_lowers_and_checks_cleanly() {
 fn lockstep_reduction_with_equal_shapes_typechecks() {
     // Equal-shaped tensor sources retain their separate binders.
     let diagnostics = lowering_diagnostics(
-        "functio t(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a cum b sit x cum y { redde x * y } }",
+        "functio t(tensor<signatus, [4]> a, tensor<signatus, [4]> b) → signatus { redde reducta via summa ex a cum b sit x cum y { redde x * y } }",
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
@@ -834,7 +835,7 @@ fn symbolic_operator_ast_slots_lower_only_enclosing_policy_names() {
         ] {
             let body = template.replace("{WORD}", name);
             let source = format!(
-                "functio f<T, via V>(tensor<numerus, [4]> xs) {{ redde {body} }} functio other<via W>() {{ }}"
+                "functio f<T, via V>(tensor<signatus, [4]> xs) {{ redde {body} }} functio other<via W>() {{ }}"
             );
             let mut parsed = radix_parser::parse(crate::test_support::lex_latin(&source));
             assert!(parsed.errors.is_empty(), "{source}: {:?}", parsed.errors);
@@ -891,7 +892,7 @@ fn interface_size_rows_are_preserved_by_lowering() {
     use radix_syntax::{Ident, InterfaceSize, StmtKind};
 
     let parsed = radix_parser::parse(crate::test_support::lex_latin(
-        "implendum Forma { functio lege() → numerus }",
+        "implendum Forma { functio lege() → signatus }",
     ));
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     let mut interner = parsed.interner;

@@ -35,8 +35,8 @@ main {
     mut tensor<f32, [size N]> direct ← tensor<f32, [size N]> {}
     step(banks[0], mut indexed)
     step(src, mut direct)
-    mut int equal ← 0
-    mut int written ← 0
+    mut signed equal ← 0
+    mut signed written ← 0
 
     for exclusive 4 let i {
         if indexed[[i]] ≡ direct[[i]] then equal ← equal + 1

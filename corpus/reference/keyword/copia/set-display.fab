@@ -40,19 +40,19 @@ import from "norma:console"
 #   [3, 5, 7]
 
 main {
-    mut set<int> one ← empty
+    mut set<signed> one ← empty
     one.add(3)
     console.out ⇇ "§\n"(one)
     mut set<string> name ← empty
     name.add("x")
     console.out ⇇ "§\n"(name)
-    let set<int> blank ← empty
+    let set<signed> blank ← empty
     console.out ⇇ "§\n"(blank)
-    mut set<int> several ← empty
+    mut set<signed> several ← empty
     several.add(7)
     several.add(3)
     several.add(5)
-    mut list<int> ordered ← several ↦ list<int>
+    mut list<signed> ordered ← several ↦ list<signed>
     ordered.sort()
     console.out ⇇ "§\n"(ordered)
 }

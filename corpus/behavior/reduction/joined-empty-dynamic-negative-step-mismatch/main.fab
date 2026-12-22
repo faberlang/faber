@@ -7,12 +7,12 @@ exit_nonzero = true
 stderr_contains = "range step must be positive"
 
 +++ faber
-fn stride() → int {
+fn stride() → signed {
     return -1
 }
 
 main {
-    let int result ← reduce via sum exclusive 0 step stride() with inclusive 0 let i with j {
+    let signed result ← reduce via sum exclusive 0 step stride() with inclusive 0 let i with j {
         return 1 / (i - i)
     }
 }

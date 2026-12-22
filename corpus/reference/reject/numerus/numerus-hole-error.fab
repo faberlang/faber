@@ -42,6 +42,6 @@ import from "norma:console"
 # pin the PARSE040 `numeric_wrapper_retired` diagnostic for the hole form (N7d).
 
 main {
-    let int<_> width ← 1 ∷ i32
+    let signed<_> width ← 1 ∷ i32
     console.out ⇇ "§\n"(width)
 }

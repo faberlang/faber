@@ -34,7 +34,7 @@ import from "norma:console"
 # See also: reducta-range-en
 # =============================================================================
 
-fn least(int n) → int ∪ none {
+fn least(signed n) → signed ∪ none {
     return reduce via min from n ‥ 3 let k {
         return 10 - k
     }

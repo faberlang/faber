@@ -8,9 +8,9 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # Bind the actual variant and its site labels at both parse sites.
-fn to_int(string s) → int {
+fn to_int(string s) → signed {
     do {
-        return s ↦ int
+        return s ↦ signed
     }
     catch err {
         match err {
@@ -57,8 +57,8 @@ main {
     console.out ⇇ "§\n"(to_float("2.5"))
     console.out ⇇ "§\n"(to_float("q"))
     console.out ⇇ "§\n"(to_float("r"))
-    console.out ⇇ "§\n"("z" ↦ int ⊥ 7)
-    console.out ⇇ "§\n"("z" ↦ int ⊥ 8)
+    console.out ⇇ "§\n"("z" ↦ signed ⊥ 7)
+    console.out ⇇ "§\n"("z" ↦ signed ⊥ 8)
     console.out ⇇ "§\n"("z" ↦ f64 ⊥ 0.5)
 }
 

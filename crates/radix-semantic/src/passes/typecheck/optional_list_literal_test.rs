@@ -29,9 +29,11 @@ fn optional_list_slot_elements_are_stores_into_the_element_type() {
 #[test]
 fn empty_still_needs_exactly_one_collection_member() {
     // No collection member, or two (the literal's shape is then ambiguous).
-    assert!(rejected("incipit { sit numerus ∪ nihil a ← vacua nota a }"));
     assert!(rejected(
-        "incipit { sit lista<numerus> ∪ tabula<textus, numerus> a ← vacua nota a }"
+        "incipit { sit signatus ∪ nihil a ← vacua nota a }"
+    ));
+    assert!(rejected(
+        "incipit { sit lista<signatus> ∪ tabula<textus, numerus> a ← vacua nota a }"
     ));
 }
 

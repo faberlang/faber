@@ -62,7 +62,7 @@ main {
 Four things in this program carry the whole model:
 
 - `<size N>` is a **size generic**. The kernel is written once for any length and is specialized at each launch. The *same* `N` appears on `x`, `y` and `out`, which states, in the signature, that the three have equal length.
-- `let size N ← 5` is a **size witness**: a run-time value that has been promised to be a size, so it may appear inside a tensor type. A plain `int` never becomes a size by inference.
+- `let size N ← 5` is a **size witness**: a run-time value that has been promised to be a size, so it may appear inside a tensor type. A plain `signed` never becomes a size by inference.
 - `mut out` and the call-site `mut` mark the one tensor the kernel writes. Forgetting the marker at the call is an error (`E1550`), so the writer is visible where the kernel is launched.
 - `tf32[N] {}` allocates a zero-filled `tensor<f32, [N]>`. `tf32` is the short spelling for an `f32` tensor.
 

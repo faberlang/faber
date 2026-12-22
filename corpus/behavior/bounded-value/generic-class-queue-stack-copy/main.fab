@@ -14,10 +14,10 @@ class Buffers<T> {
 
 main {
     do {
-        mut Buffers<int> source ← Buffers { pending = empty, saved = empty }
+        mut Buffers<signed> source ← Buffers { pending = empty, saved = empty }
         source.pending.append(1)
         source.saved.append(2)
-        mut Buffers<int> copied ← copy source
+        mut Buffers<signed> copied ← copy source
         source.pending.append(3)
         copied.pending.append(4)
         source.saved.append(5)

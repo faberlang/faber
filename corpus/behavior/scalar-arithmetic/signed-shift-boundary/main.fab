@@ -8,14 +8,14 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int negative ← -1
-    let int positive ← 1
+    let signed negative ← -1
+    let signed positive ← 1
     console.out ⇇ "§\n"(negative.shifted_left(63) ⊥ 7)
     console.out ⇇ "§\n"(positive.shifted_left(63) ⊥ 7)
     console.out ⇇ "§\n"(negative.shifted_left(62) ⊥ 7)
     console.out ⇇ "§\n"(negative.shifted_left(64) ⊥ 7)
     console.out ⇇ "§\n"(negative ⇐ 63)
-    mut int value ← -1
+    mut signed value ← -1
 
     do { value.shift_left(63) } catch e { console.out ⇇ "§\n"("unexpected") }
 

@@ -15,8 +15,8 @@ functio id<T>(T x) → T {
     redde x
 }
 
-functio g<T>(T x) → numerus {
-    fixum numerus n = praefixum {
+functio g<T>(T x) → signatus {
+    fixum signatus n = praefixum {
         redde id(3)
     }
     redde n

@@ -19,15 +19,15 @@ importa ex "norma:console"
 # inferred-pure-accept — Same-module purity inference across unlabeled chains.
 # =============================================================================
 
-functio folium(numerus x) → numerus {
+functio folium(signatus x) → signatus {
     redde x + 1
 }
 
-functio medium(numerus x) → numerus {
+functio medium(signatus x) → signatus {
     redde folium(x)
 }
 
-functio voca(numerus x) purus generis → numerus {
+functio voca(signatus x) purus generis → signatus {
     redde medium(x)
 }
 

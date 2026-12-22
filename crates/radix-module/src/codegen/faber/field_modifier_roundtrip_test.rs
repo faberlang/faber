@@ -37,23 +37,23 @@ fn reemit(source: &str, to: &str) -> String {
         .code
 }
 
-const BODY: &str = "class Punctum {\n    let int x\n    mut int y\n    const int Z = 3\n}\n\nmain {\n    let Punctum p ← Punctum { x = 1, y = 2 }\n    print p.x\n}\n";
+const BODY: &str = "class Punctum {\n    let signed x\n    mut signed y\n    const signed Z = 3\n}\n\nmain {\n    let Punctum p ← Punctum { x = 1, y = 2 }\n    print p.x\n}\n";
 
 #[test]
 fn en_format_keeps_each_field_modifier() {
     let en = format!("+++\nlocale = \"en\"\n+++\n{BODY}");
     let formatted = reemit(&en, "en");
-    assert!(formatted.contains("    let int x\n"), "{formatted}");
-    assert!(formatted.contains("    mut int y\n"), "{formatted}");
-    assert!(formatted.contains("    const int Z = 3\n"), "{formatted}");
+    assert!(formatted.contains("    let signed x\n"), "{formatted}");
+    assert!(formatted.contains("    mut signed y\n"), "{formatted}");
+    assert!(formatted.contains("    const signed Z = 3\n"), "{formatted}");
 }
 
 #[test]
 fn en_to_la_round_trip_keeps_field_modifiers() {
     let en = format!("+++\nlocale = \"en\"\n+++\n{BODY}");
     let la = reemit(&en, "la");
-    assert!(la.contains("    sit numerus x\n"), "{la}");
-    assert!(la.contains("    varia numerus y\n"), "{la}");
-    assert!(la.contains("    fixum numerus Z = 3\n"), "{la}");
+    assert!(la.contains("    sit signatus x\n"), "{la}");
+    assert!(la.contains("    varia signatus y\n"), "{la}");
+    assert!(la.contains("    fixum signatus Z = 3\n"), "{la}");
     assert_eq!(reemit(&la, "en"), reemit(&en, "en"));
 }

@@ -14,7 +14,7 @@ use crate::test_support::analyze_source_with_config;
 use radix_diagnostics::{Diagnostic, DiagnosticArg, DiagnosticId, Span};
 use radix_target::Target;
 
-const DEFS: &str = "fn eat(own list<int> xs) → void { print xs.length() }\n";
+const DEFS: &str = "fn eat(own list<signed> xs) → void { print xs.length() }\n";
 
 struct Finding {
     id: DiagnosticId,
@@ -96,8 +96,7 @@ fn render(locale: &str, finding: &Finding) -> (String, Option<String>) {
 
 #[test]
 fn own_source_moved_by_a_bind_reports_use_after_move_on_the_later_use() {
-    let body =
-        "    let list<int> a ← own [1, 2, 3]\n    let list<int> b ← own a\n    print a.length()";
+    let body = "    let list<signed> a ← own [1, 2, 3]\n    let list<signed> b ← own a\n    print a.length()";
     let finding = one_error(body, DiagnosticId::SemanticUseAfterMove050, "print ");
     assert!(finding.args.is_empty(), "{:?}", finding.args);
     // `own` source + `own` bind: a real move, so the help names both taking-over forms.
@@ -123,7 +122,7 @@ fn own_source_moved_by_a_bind_reports_use_after_move_on_the_later_use() {
 
 #[test]
 fn unmarked_source_given_as_an_own_argument_reports_use_after_own_on_the_call() {
-    let body = "    mut list<int> a ← [1, 2, 3]\n    eat(own a)\n    print a.length()";
+    let body = "    mut list<signed> a ← [1, 2, 3]\n    eat(own a)\n    print a.length()";
     let finding = one_error(body, DiagnosticId::UseAfterOwn, "eat(own ");
     assert!(
         finding
@@ -156,7 +155,8 @@ fn unmarked_source_given_as_an_own_argument_reports_use_after_own_on_the_call() 
 
 #[test]
 fn unmarked_source_bound_into_own_reports_unmarked_into_own_on_the_bind() {
-    let body = "    let list<int> a ← [1, 2, 3]\n    let list<int> b ← own a\n    print a.length()";
+    let body =
+        "    let list<signed> a ← [1, 2, 3]\n    let list<signed> b ← own a\n    print a.length()";
     let finding = one_error(body, DiagnosticId::UnmarkedIntoOwn, "← own ");
     assert!(
         finding
@@ -190,8 +190,9 @@ fn unmarked_source_bound_into_own_reports_unmarked_into_own_on_the_bind() {
 
 #[test]
 fn a_dead_unmarked_source_is_not_a_move_in_either_shape() {
-    let argument = "    mut list<int> a ← [1, 2, 3]\n    eat(own a)";
+    let argument = "    mut list<signed> a ← [1, 2, 3]\n    eat(own a)";
     assert!(findings(argument).1.is_empty(), "{argument}");
-    let bind = "    let list<int> a ← [1, 2, 3]\n    let list<int> b ← own a\n    print b.length()";
+    let bind =
+        "    let list<signed> a ← [1, 2, 3]\n    let list<signed> b ← own a\n    print b.length()";
     assert!(findings(bind).1.is_empty(), "{bind}");
 }

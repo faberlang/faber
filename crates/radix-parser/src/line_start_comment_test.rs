@@ -7,7 +7,7 @@ use radix_syntax::StmtKind;
 
 #[test]
 fn lexer_marks_a_hash_after_code_as_inline_trivia() {
-    let result = crate::test_support::lex_source_la("sit numerus x ← 1 # note\n");
+    let result = crate::test_support::lex_source_la("sit signatus x ← 1 # note\n");
     assert!(result.success(), "{:?}", result.errors);
     assert!(result.tokens.iter().any(|token| {
         matches!(token.kind, TokenKind::InlineLineComment(_)) && token.kind.is_trivia()
@@ -16,7 +16,7 @@ fn lexer_marks_a_hash_after_code_as_inline_trivia() {
 
 #[test]
 fn statement_trailing_comment_is_retained() {
-    let result = crate::test_support::parse_program_la("sit numerus x ← 1 # note\n");
+    let result = crate::test_support::parse_program_la("sit signatus x ← 1 # note\n");
     assert!(result.success(), "{:?}", result.errors);
     let program = result.program.as_ref().expect("program");
     let comment = program.statements[0]
@@ -28,7 +28,8 @@ fn statement_trailing_comment_is_retained() {
 
 #[test]
 fn inline_comment_in_unfinished_expression_is_lex007() {
-    let result = crate::test_support::parse_program_la("sit numerus x ← 1 + # not complete\n  2\n");
+    let result =
+        crate::test_support::parse_program_la("sit signatus x ← 1 + # not complete\n  2\n");
     assert!(!result.success());
     assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
     let error = &result.errors[0];

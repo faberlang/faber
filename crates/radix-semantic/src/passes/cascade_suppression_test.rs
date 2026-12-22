@@ -35,9 +35,9 @@ fn error_ids(source: &str) -> Vec<Option<DiagnosticId>> {
 #[test]
 fn typed_integer_into_float_store_reports_the_conversion_refusal_once() {
     for source in [
-        "main {\n    let int n ← 1\n    let f64 g ← n\n}\n",
-        "main {\n    let int n ← 1\n    mut f64 g ← 0.0\n    g ← n\n}\n",
-        "fn half() → f64 {\n    let int n ← 1\n    return n\n}\nmain {}\n",
+        "main {\n    let signed n ← 1\n    let f64 g ← n\n}\n",
+        "main {\n    let signed n ← 1\n    mut f64 g ← 0.0\n    g ← n\n}\n",
+        "fn half() → f64 {\n    let signed n ← 1\n    return n\n}\nmain {}\n",
     ] {
         assert_eq!(
             error_ids(source),
@@ -51,8 +51,7 @@ fn typed_integer_into_float_store_reports_the_conversion_refusal_once() {
 /// once; suppressing the cascade never merges them.
 #[test]
 fn independent_integer_into_float_stores_each_report_once() {
-    let source =
-        "main {\n    let int n ← 1\n    let f64 g ← n\n    let int m ← 2\n    let f64 h ← m\n}\n";
+    let source = "main {\n    let signed n ← 1\n    let f64 g ← n\n    let signed m ← 2\n    let f64 h ← m\n}\n";
     assert_eq!(
         error_ids(source),
         vec![
@@ -67,7 +66,7 @@ fn independent_integer_into_float_stores_each_report_once() {
 /// generic argument mismatch.
 #[test]
 fn capturing_closure_argument_reports_the_expected_type_refusal_once() {
-    let source = "fn apply((int) → int f, int x) → int {\n    return f(x)\n}\n\nmain {\n    let int offset ← 10\n    let (int) capture → int add_offset ← fn (int x) capture → int ∴ x + offset\n    apply(add_offset, 5)\n}\n";
+    let source = "fn apply((signed) → signed f, signed x) → signed {\n    return f(x)\n}\n\nmain {\n    let signed offset ← 10\n    let (signed) capture → signed add_offset ← fn (signed x) capture → signed ∴ x + offset\n    apply(add_offset, 5)\n}\n";
     assert_eq!(
         error_ids(source),
         vec![Some(DiagnosticId::ExpressionTypeMismatch)]
@@ -78,7 +77,7 @@ fn capturing_closure_argument_reports_the_expected_type_refusal_once() {
 /// the expected-type refusal once, without a cascading argument mismatch.
 #[test]
 fn plain_callable_to_static_slot_reports_expected_type_refusal_once() {
-    let source = "fn apply((int) static → int f, int x) → int {\n    return f(x)\n}\n\nmain {\n    let (int) → int plain ← fn (int x) → int ∴ x + 1\n    apply(plain, 5)\n}\n";
+    let source = "fn apply((signed) static → signed f, signed x) → signed {\n    return f(x)\n}\n\nmain {\n    let (signed) → signed plain ← fn (signed x) → signed ∴ x + 1\n    apply(plain, 5)\n}\n";
     assert_eq!(
         error_ids(source),
         vec![Some(DiagnosticId::ExpressionTypeMismatch)]
@@ -89,7 +88,7 @@ fn plain_callable_to_static_slot_reports_expected_type_refusal_once() {
 /// compiles with zero diagnostics.
 #[test]
 fn static_callable_to_static_slot_compiles_with_zero_diagnostics() {
-    let source = "fn apply((int) static → int f, int x) → int {\n    return f(x)\n}\n\nmain {\n    let (int) static → int static_fn ← fn (int x) static → int ∴ x + 1\n    apply(static_fn, 5)\n}\n";
+    let source = "fn apply((signed) static → signed f, signed x) → signed {\n    return f(x)\n}\n\nmain {\n    let (signed) static → signed static_fn ← fn (signed x) static → signed ∴ x + 1\n    apply(static_fn, 5)\n}\n";
     let fixture = analyze(source);
     assert!(
         fixture.diagnostics.is_empty(),
@@ -101,7 +100,7 @@ fn static_callable_to_static_slot_compiles_with_zero_diagnostics() {
 /// Two separate capture-passing calls are two violations, each named once.
 #[test]
 fn independent_capturing_closure_arguments_each_report_once() {
-    let source = "fn apply((int) → int f, int x) → int {\n    return f(x)\n}\n\nmain {\n    let int offset ← 10\n    let (int) capture → int add_one ← fn (int x) capture → int ∴ x + offset\n    let (int) capture → int add_two ← fn (int x) capture → int ∴ x + offset\n    apply(add_one, 5)\n    apply(add_two, 6)\n}\n";
+    let source = "fn apply((signed) → signed f, signed x) → signed {\n    return f(x)\n}\n\nmain {\n    let signed offset ← 10\n    let (signed) capture → signed add_one ← fn (signed x) capture → signed ∴ x + offset\n    let (signed) capture → signed add_two ← fn (signed x) capture → signed ∴ x + offset\n    apply(add_one, 5)\n    apply(add_two, 6)\n}\n";
     assert_eq!(
         error_ids(source),
         vec![
@@ -115,7 +114,7 @@ fn independent_capturing_closure_arguments_each_report_once() {
 /// same view is not announced again as a bounded-buffer capture.
 #[test]
 fn captured_ref_view_reports_the_escape_refusal_once() {
-    let source = "main {\n    let list<int, size 4> a ← [1, 2, 3, 4]\n    ref list<int, size 4> b ← a\n    let () capture → int read ← fn () capture → int ∴ b[0]\n}\n";
+    let source = "main {\n    let list<signed, size 4> a ← [1, 2, 3, 4]\n    ref list<signed, size 4> b ← a\n    let () capture → signed read ← fn () capture → signed ∴ b[0]\n}\n";
     assert_eq!(
         error_ids(source),
         vec![Some(DiagnosticId::RefViewEscapeClosure)]
@@ -126,7 +125,7 @@ fn captured_ref_view_reports_the_escape_refusal_once() {
 /// own capture refusal beside the view escape.
 #[test]
 fn captured_ref_view_does_not_hide_a_plain_bounded_buffer_capture() {
-    let source = "main {\n    let list<int, size 4> a ← [1, 2, 3, 4]\n    ref list<int, size 4> b ← a\n    let () capture → int read ← fn () capture → int ∴ b[0]\n    let list<int, size 4> values ← [1, 2, 3, 4]\n    let () capture → int plain ← fn () capture → int ∴ values[0]\n}\n";
+    let source = "main {\n    let list<signed, size 4> a ← [1, 2, 3, 4]\n    ref list<signed, size 4> b ← a\n    let () capture → signed read ← fn () capture → signed ∴ b[0]\n    let list<signed, size 4> values ← [1, 2, 3, 4]\n    let () capture → signed plain ← fn () capture → signed ∴ values[0]\n}\n";
     assert_eq!(
         error_ids(source),
         vec![
@@ -142,7 +141,7 @@ fn distinct_captured_ref_views_each_report_once_in_stable_order() {
         for plain_buffer in [false, true] {
             let extra = if plain_buffer { " + values[0]" } else { "" };
             let source = format!(
-                "main {{\n    let list<int, size 4> a ← [1, 2, 3, 4]\n    let list<int, size 4> c ← [5, 6, 7, 8]\n    ref list<int, size 4> b ← a\n    ref list<int, size 4> d ← c\n    let list<int, size 4> values ← [1, 2, 3, 4]\n    let () capture → int read ← fn () capture → int ∴ {expression}{extra}\n}}\n"
+                "main {{\n    let list<signed, size 4> a ← [1, 2, 3, 4]\n    let list<signed, size 4> c ← [5, 6, 7, 8]\n    ref list<signed, size 4> b ← a\n    ref list<signed, size 4> d ← c\n    let list<signed, size 4> values ← [1, 2, 3, 4]\n    let () capture → signed read ← fn () capture → signed ∴ {expression}{extra}\n}}\n"
             );
             let fixture = analyze(&source);
             let errors: Vec<_> = fixture
@@ -190,7 +189,7 @@ main {{
     let list<f32> data ← [1.0, 2.0, 3.0, 4.0]
     let tensor<f32, [2, 2]> base ← data ↦ tensor<f32, [2, 2]>
     let tensor<f32, [2, 2]> view ← {initializer}
-    let () capture → int read ← fn () capture → int ∴ view.length()
+    let () capture → signed read ← fn () capture → signed ∴ view.length()
 }}
 "
         );
@@ -214,58 +213,58 @@ fn skill_diagnostic_examples_probe() {
     for (name, source, expected) in [
         (
             "module let",
-            "let int N ← 5\nmain {}\n",
+            "let signed N ← 5\nmain {}\n",
             vec![TopLevelBinding],
         ),
         (
             "module arrow const",
-            "const int N ← 5\nmain {}\n",
+            "const signed N ← 5\nmain {}\n",
             vec![RuntimeConstRetired],
         ),
-        ("module const", "const int N = 5\nmain {}\n", vec![]),
+        ("module const", "const signed N = 5\nmain {}\n", vec![]),
         (
             "local const",
-            "main { const int n ← 5 }\n",
+            "main { const signed n ← 5 }\n",
             vec![RuntimeConstRetired],
         ),
         (
             "direct mutation",
-            "main { let list<int> xs ← [1]\n xs.append(3) }\n",
+            "main { let list<signed> xs ← [1]\n xs.append(3) }\n",
             vec![ImperativusOperatorMethodRequiresMutReceiver],
         ),
         (
             "nested mutation",
-            "class P { let list<int> xs }\nmain { let P p ← P { xs ← [] }\n p.xs.append(3) }\n",
+            "class P { let list<signed> xs }\nmain { let P p ← P { xs ← [] }\n p.xs.append(3) }\n",
             vec![MutatingReceiverThroughConst],
         ),
         (
             "list length",
-            "main { let list<int> xs ← [1]\n let _ n ← xs.length }\n",
+            "main { let list<signed> xs ← [1]\n let _ n ← xs.length }\n",
             vec![LengthIsMethod],
         ),
         (
             "set length",
-            "main { let set<int> xs ← empty\n let _ n ← xs.length }\n",
+            "main { let set<signed> xs ← empty\n let _ n ← xs.length }\n",
             vec![TypeHasNoField],
         ),
         (
             "closure arrow",
-            "main { let list<int> xs ← [1]\n let _ ys ← xs.map(fn (int x) -> int ∴ x + 1) }\n",
+            "main { let list<signed> xs ← [1]\n let _ ys ← xs.map(fn (signed x) -> int ∴ x + 1) }\n",
             vec![ClosureBodyStart],
         ),
         (
             "expression arrow",
-            "main { let int x -> 5 }\n",
+            "main { let signed x -> 5 }\n",
             vec![AsciiOperatorRetired],
         ),
         (
             "assignment",
-            "main { let int n ← 1\n mut f64 f ← 0.0\n f ← n }\n",
+            "main { let signed n ← 1\n mut f64 f ← 0.0\n f ← n }\n",
             vec![IntegerToFloatRequiresConversion],
         ),
         (
             "conversion",
-            "main { let int n ← 1\n let f64 f ← n }\n",
+            "main { let signed n ← 1\n let f64 f ← n }\n",
             vec![IntegerToFloatRequiresConversion],
         ),
         (
@@ -275,7 +274,7 @@ fn skill_diagnostic_examples_probe() {
         ),
         (
             "fixed",
-            "class P { mut list<int> xs }\nconst int N = 5\nmain { mut P p ← P { xs ← [] }\n p.xs.append(3)\n let list<int> xs ← [1]\n let _ a ← xs.length()\n let set<int> s ← empty\n let _ b ← s.length()\n let _ ys ← xs.map(fn (int x) → int ∴ x + 1)\n let int n ← 1\n let f64 f ↤ n\n let f64 g ← n ↦ f64 }\n",
+            "class P { mut list<signed> xs }\nconst signed N = 5\nmain { mut P p ← P { xs ← [] }\n p.xs.append(3)\n let list<signed> xs ← [1]\n let _ a ← xs.length()\n let set<signed> s ← empty\n let _ b ← s.length()\n let _ ys ← xs.map(fn (signed x) → signed ∴ x + 1)\n let signed n ← 1\n let f64 f ↤ n\n let f64 g ← n ↦ f64 }\n",
             vec![],
         ),
     ] {

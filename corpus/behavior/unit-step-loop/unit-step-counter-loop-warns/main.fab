@@ -13,9 +13,9 @@ import from "norma:console"
 # A `for ∞` loop that walks a counter by unit steps from a known start to a
 # known end is a bounded range loop in disguise (#214). The compiler warns
 # and suggests the canonical bounded form; the loop still runs unchanged.
-fn sum_from(int i, int end) → int {
-    mut int total ← 0
-    mut int j ← i
+fn sum_from(signed i, signed end) → signed {
+    mut signed total ← 0
+    mut signed j ← i
 
     for ∞ while j ≺ end {
         total ← total + j
@@ -25,9 +25,9 @@ fn sum_from(int i, int end) → int {
     return total
 }
 
-fn count_up(int n) → int {
-    mut int seen ← 0
-    mut int k ← 0
+fn count_up(signed n) → signed {
+    mut signed seen ← 0
+    mut signed k ← 0
 
     for ∞ while k ≺ n {
         seen ← seen + 1
@@ -37,9 +37,9 @@ fn count_up(int n) → int {
     return seen
 }
 
-fn sum_to(int n) → int {
-    mut int total ← 0
-    mut int m ← 1
+fn sum_to(signed n) → signed {
+    mut signed total ← 0
+    mut signed m ← 1
 
     for ∞ until m ≻ n {
         total ← total + m

@@ -33,10 +33,10 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let set<int> res ← [1, 2, 3, 4, 5]
-    let set<int> magni ← res.filter(fn (int x) ∴ x ≻ 2)
+    let set<signed> res ← [1, 2, 3, 4, 5]
+    let set<signed> magni ← res.filter(fn (signed x) ∴ x ≻ 2)
     console.out ⇇ "§\n"(sort via asc from magni)
-    let set<int> paria ← res.map(fn (int x) → int ∴ x % 2)
+    let set<signed> paria ← res.map(fn (signed x) → signed ∴ x % 2)
     console.out ⇇ "§\n"(sort via asc from paria)
     console.out ⇇ "§\n"(magni.length())
 }

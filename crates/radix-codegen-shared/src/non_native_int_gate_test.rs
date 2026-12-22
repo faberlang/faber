@@ -46,7 +46,7 @@ fn admits_non_native_int_on_faber_fhir_rust_and_mir_execution_and_rejects_other_
         Target::MirWasm,
     ] {
         let err = reject_non_native_int_type(&types, target)
-            .expect_err("target must reject non-native int width");
+            .expect_err("target must reject non-native signed width");
         for (name, value) in [
             (
                 "issue",

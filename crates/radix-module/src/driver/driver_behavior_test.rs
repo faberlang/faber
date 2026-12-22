@@ -18,7 +18,7 @@ fn compile_refuses_routes_owned_by_package_or_artifact_workflows() {
         let result = compile(
             &session,
             "route.fab",
-            "functio septem() → numerus { redde 7 }",
+            "functio septem() → signatus { redde 7 }",
             ModuleCompileRequest::default(),
         );
 
@@ -94,7 +94,7 @@ fn wasm_file_compile_refuses_class_collection_keys_by_name() {
 #[test]
 fn compile_analyzed_promotes_denied_warning_before_codegen() {
     let analysis_session = Session::new(Config::default().with_latin_locale());
-    let source = "functio septem() → numerus { redde 7 }";
+    let source = "functio septem() → signatus { redde 7 }";
     let mut analyzed = super::analyze_source(&analysis_session, "denied.fab", source, super::AnalyzeRequest::default())
         .expect("source analysis");
     analyzed
@@ -134,7 +134,7 @@ fn diagnostic_line_adjustment_uses_only_complete_utf8_prefixes() {
 
 #[test]
 fn external_plugin_targets_report_plugin_name_not_full_targets() {
-    let source = "main { let int x ← 1 }\n";
+    let source = "main { let signed x ← 1 }\n";
     for (target, plugin) in [
         (Target::MirWasm, "faber-emit-wasm"),
         (Target::HirRust, "faber-emit-rust"),

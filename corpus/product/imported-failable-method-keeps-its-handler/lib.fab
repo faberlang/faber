@@ -4,9 +4,9 @@ locale = "en"
 +++ faber
 @ public
 class Divisor {
-    mut int x
+    mut signed x
 
-    fn reciprocal() → int ⇥ string {
+    fn reciprocal() → signed ⇥ string {
         if self.x ≡ 0 {
             throw "division by zero"
         }
@@ -16,6 +16,6 @@ class Divisor {
 }
 
 @ public
-fn make(int x) → Divisor {
+fn make(signed x) → Divisor {
     return Divisor { x = x }
 }

@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1392"]
 
 +++ faber
-functio truncate(fractus x) → numerus {
-    redde x ∷ numerus
+functio truncate(fractus x) → signatus {
+    redde x ∷ signatus
 }

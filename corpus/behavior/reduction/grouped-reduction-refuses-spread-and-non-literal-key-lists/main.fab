@@ -5,6 +5,6 @@ diagnostics = ["E1009"]
 
 +++ faber
 
-functio spread(tensor<numerus, [3]> xs, lista<numerus> ks) → tensor<numerus, [2, 4]> {
+functio spread(tensor<signatus, [3]> xs, lista<signatus> ks) → tensor<signatus, [2, 4]> {
     redde reducta via summa ex xs apud [i] pro [sparge ks]
 }

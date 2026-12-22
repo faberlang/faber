@@ -27,29 +27,29 @@ fn has_diagnostic(result: &test_support::AnalyzedFixture, id: DiagnosticId) -> b
 }
 
 const EN_FN: &str = r"
-fn tensor(int x) → int {
+fn tensor(signed x) → signed {
     return x + 1
 }
 
-fn dim(tensor<f32, [2]> t) → int {
+fn dim(tensor<f32, [2]> t) → signed {
     return 2
 }
 
-fn caller() → int {
+fn caller() → signed {
     return tensor(3)
 }
 ";
 
 const LA_FN: &str = r"
-functio tensor(numerus x) → numerus {
+functio tensor(signatus x) → signatus {
     redde x + 1
 }
 
-functio dim(tensor<f32, [2]> t) → numerus {
+functio dim(tensor<f32, [2]> t) → signatus {
     redde 2
 }
 
-functio caller() → numerus {
+functio caller() → signatus {
     redde tensor(3)
 }
 ";
@@ -78,7 +78,7 @@ fn user_type_of_a_pack_type_word_is_still_a_duplicate() {
 fn function_and_user_type_of_one_name_are_still_a_duplicate() {
     let result = analyze_with(
         "en",
-        "type thing = int\nfn thing(int x) → int {\n    return x\n}\n",
+        "type thing = int\nfn thing(signed x) → signed {\n    return x\n}\n",
     );
     assert!(has_diagnostic(&result, DiagnosticId::DuplicateDefinition));
 }

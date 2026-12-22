@@ -48,7 +48,7 @@ functio field_path(Capsa c) purus generis → f32 { redde c.valor }
 fn pure_static_scan_checks_index_path_type() {
     let fixture = analyze_ok_la(
         r"
-functio unsized_index(vf32[4] v, numerus i) purus generis → f32 { redde v[i] }
+functio unsized_index(vf32[4] v, signatus i) purus generis → f32 { redde v[i] }
 functio sized_index(vf32[4] v, i32 i) purus generis → f32 { redde v[i] }
 functio computed_index(vf32[4] v, i32 i) purus generis → f32 { redde v[i + 1] }
 ",

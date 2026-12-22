@@ -34,15 +34,15 @@ main args args {
         process.exit_process(2)
     }
 
-    mut int steps ← params.STEPS
-    mut int grid_n ← 8
+    mut signed steps ← params.STEPS
+    mut signed grid_n ← 8
 
     if args.length() ≻ 0 {
-        steps ← args[0] ↦ int ⊥ (-1)
+        steps ← args[0] ↦ signed ⊥ (-1)
     }
 
     if args.length() ≻ 1 {
-        grid_n ← args[1] ↦ int ⊥ (-1)
+        grid_n ← args[1] ↦ signed ⊥ (-1)
     }
 
     if steps ≺ 1 {
@@ -57,10 +57,10 @@ main args args {
 
     # --- Inputs (host): the synthetic corpus grid ---------------------------
     let params.Meta meta ← grid.meta_sized(grid_n)
-    let int h ← meta.height
-    let int w ← meta.width
-    let int gh ← meta.geo.height
-    let int gw ← meta.geo.width
+    let signed h ← meta.height
+    let signed w ← meta.width
+    let signed gh ← meta.geo.height
+    let signed gw ← meta.geo.width
 
     let size H ← h
     let size W ← w
@@ -74,7 +74,7 @@ main args args {
         for exclusive w let x {
             let float z ← grid.terrain_z_sized(grid_n, x, y)
             elev_list.append(z ↦ f32)
-            mut int kind ← 0
+            mut signed kind ← 0
 
             if z ≺ 0.0 {
                 kind ← 1
@@ -133,11 +133,11 @@ main args args {
     if grid_n ≼ 16 {
         for exclusive flat.length() let k {
             let float depth_m ← flat[k] ↦ float
-            print depth_m ↦ int via floor
+            print depth_m ↦ signed via floor
         }
     }
     else {
-        mut int wet ← 0
+        mut signed wet ← 0
         mut float max_depth ← 0.0
 
         for exclusive flat.length() let k {
@@ -152,10 +152,10 @@ main args args {
             }
         }
 
-        print "a2-flood,summary,wet,§,max-depth-m,§"(wet, max_depth ↦ int via floor)
+        print "a2-flood,summary,wet,§,max-depth-m,§"(wet, max_depth ↦ signed via floor)
     }
 
     let float dt ← clock[params.CLK_DT] ↦ float
     let float dt_centis ← dt * 100.0
-    print "a2-flood,final-dt-centiseconds,§"(dt_centis ↦ int via floor)
+    print "a2-flood,final-dt-centiseconds,§"(dt_centis ↦ signed via floor)
 }

@@ -10,16 +10,16 @@ import from "norma:console"
 
 union Ev {
     Hit {
-        int vis
+        signed vis
     },
     Touch {
-        int vis
+        signed vis
     },
     Sound,
     Quiet
 }
 
-fn describe(Ev e) → int {
+fn describe(Ev e) → signed {
     match e {
         case Hit let vis or Touch let vis {
             return vis

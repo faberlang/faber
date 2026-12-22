@@ -8,7 +8,7 @@ check_only = true
 +++ faber
 functio host_fn() → vacuum {
     fac machina {
-        sit numerus x ← 1
-        sit numerus y ← x + 2
+        sit signatus x ← 1
+        sit signatus y ← x + 2
     }
 }

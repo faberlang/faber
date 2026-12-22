@@ -33,7 +33,7 @@ const HIR_ONLY_SOURCE: &str = concat!(
     "locale = \"en\"\n",
     "\n",
     "+++ faber\n",
-    "fn answer() → int {\n",
+    "fn answer() → signed {\n",
     "    return 1\n",
     "}\n",
     "\n",

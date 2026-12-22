@@ -9,17 +9,17 @@ locale = "en"
 
 @ public
 class Mensura {
-    mut int zeta
-    mut int alpha
+    mut signed zeta
+    mut signed alpha
     mut string nomen
 }
 
 @ public
-fn mk(int z, int a, string n) → Mensura {
+fn mk(signed z, signed a, string n) → Mensura {
     return Mensura { zeta = z, alpha = a, nomen = n }
 }
 
 @ public
-fn ordo(int z, int a, string n) → list<Mensura> {
+fn ordo(signed z, signed a, string n) → list<Mensura> {
     return [Mensura { zeta = z, alpha = a, nomen = n }, Mensura { zeta = z + 1, alpha = a + 1, nomen = n }]
 }

@@ -23,13 +23,13 @@ import from "norma:encoding"
 import from "norma:json" let json_codec
 
 @ public
-const int MAX_ELISION_PASSES = 64
+const signed MAX_ELISION_PASSES = 64
 
 @ public
 class OriginSpan {
     let string file
-    let int line
-    let int column
+    let signed line
+    let signed column
 }
 
 @ public
@@ -40,7 +40,7 @@ class IrParam {
 
 @ public
 class IrStmt {
-    let int stmt_id
+    let signed stmt_id
     let string kind
     let string ∪ none target_ty
     let string ∪ none target_name
@@ -77,7 +77,7 @@ class ItemOriginMap {
 class StmtOriginEntry {
     let string fn_name
     let string typed_id
-    let int stmt_id
+    let signed stmt_id
     let string kind
     let OriginSpan ∪ none origin
 }
@@ -88,8 +88,8 @@ class ElisionEvent {
     let string temp_name
     let string rhs_kind
     let string replacement
-    let int def_stmt_id
-    let int use_stmt_id
+    let signed def_stmt_id
+    let signed use_stmt_id
     let OriginSpan ∪ none from_origin
     let OriginSpan ∪ none into_origin
 }
@@ -105,13 +105,13 @@ class SkipEvent {
 class FnBindingStats {
     let string fn_name
     let string typed_id
-    let int mut_decls_before
-    let int mut_decls_after
-    let int let_bindings_before
-    let int let_bindings_after
-    let int total_before
-    let int total_after
-    let int elided_count
+    let signed mut_decls_before
+    let signed mut_decls_after
+    let signed let_bindings_before
+    let signed let_bindings_after
+    let signed total_before
+    let signed total_after
+    let signed elided_count
 }
 
 @ public
@@ -130,9 +130,9 @@ class ElisionResult {
     let bool changed
     let list<IrFn> funcs
     let list<FnBindingStats> fn_stats
-    let int total_before
-    let int total_after
-    let int total_elided
+    let signed total_before
+    let signed total_after
+    let signed total_elided
     let list<ElisionEvent> events
     let list<SkipEvent> skips
     let list<StmtOriginEntry> origins_after
@@ -151,19 +151,19 @@ class ParseFnOutcome {
 
 class ParseBlockOutcome {
     let list<IrStmt> stmts
-    let int next_idx
-    let int next_stmt_id
+    let signed next_idx
+    let signed next_stmt_id
     let string ∪ none error
 }
 
 class StmtCount {
-    mut int defs
-    mut int reads
+    mut signed defs
+    mut signed reads
 }
 
 class UseSite {
     let bool found
-    let int idx
+    let signed idx
     let bool in_cond
     let bool in_return
     let bool in_rhs
@@ -203,8 +203,8 @@ class SplitDeclOutcome {
 }
 
 class BindingCounts {
-    mut int mut_decls
-    mut int let_bindings
+    mut signed mut_decls
+    mut signed let_bindings
 }
 
 class OriginCheckOutcome {
@@ -213,36 +213,36 @@ class OriginCheckOutcome {
 }
 
 @ public
-fn origin_span(string file, int line, int column) → OriginSpan {
+fn origin_span(string file, signed line, signed column) → OriginSpan {
     return OriginSpan { file ← file, line ← line, column ← column }
 }
 
 @ public
-fn make_decl_stmt(int stmt_id, string ty, string name, OriginSpan ∪ none origin, bool is_compiler_temp coalesce false) → IrStmt {
+fn make_decl_stmt(signed stmt_id, string ty, string name, OriginSpan ∪ none origin, bool is_compiler_temp coalesce false) → IrStmt {
     return IrStmt { stmt_id ← stmt_id, kind ← "decl", target_ty ← ty, target_name ← name, rhs_expr ← null, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin, is_compiler_temp ← is_compiler_temp }
 }
 
 @ public
-fn make_let_stmt(int stmt_id, string ty, string name, string rhs, OriginSpan ∪ none origin, bool is_compiler_temp coalesce false) → IrStmt {
+fn make_let_stmt(signed stmt_id, string ty, string name, string rhs, OriginSpan ∪ none origin, bool is_compiler_temp coalesce false) → IrStmt {
     return IrStmt { stmt_id ← stmt_id, kind ← "let", target_ty ← ty, target_name ← name, rhs_expr ← rhs, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin, is_compiler_temp ← is_compiler_temp }
 }
 
 @ public
-fn make_assign_stmt(int stmt_id, string name, string rhs, OriginSpan ∪ none origin, bool is_compiler_temp coalesce false) → IrStmt {
+fn make_assign_stmt(signed stmt_id, string name, string rhs, OriginSpan ∪ none origin, bool is_compiler_temp coalesce false) → IrStmt {
     return IrStmt { stmt_id ← stmt_id, kind ← "assign", target_ty ← null, target_name ← name, rhs_expr ← rhs, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin, is_compiler_temp ← is_compiler_temp }
 }
 
 @ public
-fn make_if_stmt(int stmt_id, string cond, list<IrStmt> then_stmts, list<IrStmt> else_stmts, OriginSpan ∪ none origin) → IrStmt {
+fn make_if_stmt(signed stmt_id, string cond, list<IrStmt> then_stmts, list<IrStmt> else_stmts, OriginSpan ∪ none origin) → IrStmt {
     return IrStmt { stmt_id ← stmt_id, kind ← "if", target_ty ← null, target_name ← null, rhs_expr ← null, cond_expr ← cond, then_stmts ← then_stmts, else_stmts ← else_stmts, raw_text ← null, origin ← origin, is_compiler_temp ← false }
 }
 
 @ public
-fn make_return_stmt(int stmt_id, string ∪ none expr, OriginSpan ∪ none origin) → IrStmt {
+fn make_return_stmt(signed stmt_id, string ∪ none expr, OriginSpan ∪ none origin) → IrStmt {
     return IrStmt { stmt_id ← stmt_id, kind ← "return", target_ty ← null, target_name ← null, rhs_expr ← expr, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← null, origin ← origin, is_compiler_temp ← false }
 }
 
-fn make_raw_stmt(int stmt_id, string text, OriginSpan ∪ none origin) → IrStmt {
+fn make_raw_stmt(signed stmt_id, string text, OriginSpan ∪ none origin) → IrStmt {
     return IrStmt { stmt_id ← stmt_id, kind ← "raw", target_ty ← null, target_name ← null, rhs_expr ← null, cond_expr ← null, then_stmts ← [], else_stmts ← [], raw_text ← text, origin ← origin, is_compiler_temp ← false }
 }
 
@@ -259,27 +259,27 @@ fn sha256_hex(string text) → string {
     }
 }
 
-fn str_slice(string text, int start, int end_pos) → string {
-    let int s ← when start ≺ 0 then 0 else start
-    let int len ← text.length()
-    let int e ← when end_pos ≻ len then len else end_pos
+fn str_slice(string text, signed start, signed end_pos) → string {
+    let signed s ← when start ≺ 0 then 0 else start
+    let signed len ← text.length()
+    let signed e ← when end_pos ≻ len then len else end_pos
 
     if e ≼ s then return ""
 
     return text.slice(s, e) ⊥ ""
 }
 
-fn str_drop(string text, int n) → string {
+fn str_drop(string text, signed n) → string {
     return str_slice(text, n, text.length())
 }
 
-fn str_take(string text, int n) → string {
+fn str_take(string text, signed n) → string {
     return str_slice(text, 0, n)
 }
 
-fn find_last_space(string text) → int ∪ none {
-    mut int found ← -1
-    mut int idx ← 0
+fn find_last_space(string text) → signed ∪ none {
+    mut signed found ← -1
+    mut signed idx ← 0
 
     for from text let ch {
         if ch ↦ string ≡ " " {
@@ -298,7 +298,7 @@ fn is_ascii_digit_ch(string ch) → bool {
     if ch.length() ≢ 1 then return false
 
     let list<b8> raw ↤ ch
-    let int b ← (raw[0] ↦ u8) ↦ int
+    let signed b ← (raw[0] ↦ u8) ↦ signed
     return b ≽ 48 and b ≼ 57
 }
 
@@ -306,7 +306,7 @@ fn is_ascii_letter_ch(string ch) → bool {
     if ch.length() ≢ 1 then return false
 
     let list<b8> raw ↤ ch
-    let int b ← (raw[0] ↦ u8) ↦ int
+    let signed b ← (raw[0] ↦ u8) ↦ signed
     return (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122)
 }
 
@@ -331,7 +331,7 @@ fn is_all_digits(string text) → bool {
 fn is_simple_ident(string text) → bool {
     if text.length() ≡ 0 then return false
 
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from text let ch {
         let string s ← ch ↦ string
@@ -359,8 +359,8 @@ fn chars_of(string text) → list<string> {
     return out
 }
 
-fn skip_double_quote(list<string> chars, int start) → int {
-    mut int i ← start + 1
+fn skip_double_quote(list<string> chars, signed start) → signed {
+    mut signed i ← start + 1
 
     for ∞ while i ≺ chars.length() {
         let string ch ← chars[i]
@@ -379,9 +379,9 @@ fn skip_double_quote(list<string> chars, int start) → int {
     return i
 }
 
-fn skip_guillemet(list<string> chars, int start) → int {
-    mut int depth ← 1
-    mut int i ← start + 1
+fn skip_guillemet(list<string> chars, signed start) → signed {
+    mut signed depth ← 1
+    mut signed i ← start + 1
 
     for ∞ while i ≺ chars.length() and depth ≻ 0 {
         if chars[i] ≡ "«" {
@@ -397,8 +397,8 @@ fn skip_guillemet(list<string> chars, int start) → int {
     return i
 }
 
-fn skip_line_comment(list<string> chars, int start) → int {
-    mut int i ← start
+fn skip_line_comment(list<string> chars, signed start) → signed {
+    mut signed i ← start
 
     for ∞ while i ≺ chars.length() and chars[i] ≢ "\n" {
         i ↑
@@ -407,7 +407,7 @@ fn skip_line_comment(list<string> chars, int start) → int {
     return i
 }
 
-fn skip_non_code_span(list<string> chars, int start) → int {
+fn skip_non_code_span(list<string> chars, signed start) → signed {
     if start ≽ chars.length() then return start
 
     let string ch ← chars[start]
@@ -421,8 +421,8 @@ fn skip_non_code_span(list<string> chars, int start) → int {
     return start
 }
 
-fn is_member_access_ident(list<string> chars, int start) → bool {
-    mut int k ← start - 1
+fn is_member_access_ident(list<string> chars, signed start) → bool {
+    mut signed k ← start - 1
 
     for ∞ while k ≽ 0 and (chars[k] ≡ " " or chars[k] ≡ "\t") {
         k ↓
@@ -440,13 +440,13 @@ fn is_member_access_ident(list<string> chars, int start) → bool {
     return false
 }
 
-fn brace_delta(string line) → int {
+fn brace_delta(string line) → signed {
     let list<string> chars ← chars_of(line)
-    mut int delta ← 0
-    mut int i ← 0
+    mut signed delta ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ chars.length() {
-        let int skipped ← skip_non_code_span(chars, i)
+        let signed skipped ← skip_non_code_span(chars, i)
 
         if skipped ≻ i {
             i ← skipped
@@ -470,16 +470,16 @@ fn brace_delta(string line) → int {
 fn extract_ident_tokens(string expr) → list<string> {
     let list<string> chars ← chars_of(expr)
     mut list<string> out ← []
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ chars.length() {
-        let int skipped ← skip_non_code_span(chars, i)
+        let signed skipped ← skip_non_code_span(chars, i)
 
         if skipped ≻ i {
             i ← skipped
         }
         elif is_ident_start_ch(chars[i]) {
-            let int start ← i
+            let signed start ← i
             mut list<string> parts ← [chars[i]]
             i ↑
 
@@ -500,8 +500,8 @@ fn extract_ident_tokens(string expr) → list<string> {
     return out
 }
 
-fn count_ident_occurrences(string expr, string name) → int {
-    mut int count ← 0
+fn count_ident_occurrences(string expr, string name) → signed {
+    mut signed count ← 0
 
     for from extract_ident_tokens(expr) let tok {
         if tok ≡ name {
@@ -515,10 +515,10 @@ fn count_ident_occurrences(string expr, string name) → int {
 fn replace_ident_tokens(string expr, string target, string replacement) → string {
     let list<string> chars ← chars_of(expr)
     mut list<string> out ← []
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ chars.length() {
-        let int skipped ← skip_non_code_span(chars, i)
+        let signed skipped ← skip_non_code_span(chars, i)
 
         if skipped ≻ i {
             for ∞ while i ≺ skipped {
@@ -527,7 +527,7 @@ fn replace_ident_tokens(string expr, string target, string replacement) → stri
             }
         }
         elif is_ident_start_ch(chars[i]) {
-            let int start ← i
+            let signed start ← i
             mut list<string> parts ← [chars[i]]
             i ↑
 
@@ -556,16 +556,16 @@ fn replace_ident_tokens(string expr, string target, string replacement) → stri
 
 fn ident_preceded_or_followed_by_cast(string expr, string name) → bool {
     let list<string> chars ← chars_of(expr)
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ chars.length() {
-        let int skipped ← skip_non_code_span(chars, i)
+        let signed skipped ← skip_non_code_span(chars, i)
 
         if skipped ≻ i {
             i ← skipped
         }
         elif is_ident_start_ch(chars[i]) {
-            let int start ← i
+            let signed start ← i
             mut list<string> parts ← [chars[i]]
             i ↑
 
@@ -577,7 +577,7 @@ fn ident_preceded_or_followed_by_cast(string expr, string name) → bool {
             let string tok ← parts.join("")
 
             if tok ≡ name and ¬ is_member_access_ident(chars, start) {
-                mut int j ← i
+                mut signed j ← i
 
                 for ∞ while j ≺ chars.length() and chars[j] ≡ " " {
                     j ↑
@@ -587,7 +587,7 @@ fn ident_preceded_or_followed_by_cast(string expr, string name) → bool {
                     return true
                 }
 
-                mut int k ← start - 1
+                mut signed k ← start - 1
 
                 for ∞ while k ≽ 0 and chars[k] ≡ " " {
                     k ↓
@@ -765,7 +765,7 @@ fn collect_def_read_counts(list<IrStmt> stmts, mut map<string, StmtCount> counts
     }
 }
 
-fn stmt_reads_name(IrStmt st, string name) → int {
+fn stmt_reads_name(IrStmt st, string name) → signed {
     if st.kind ≡ "assign" or st.kind ≡ "let" {
         if st.rhs_expr ≢ null then return count_ident_occurrences(st.rhs_expr, name)
 
@@ -773,7 +773,7 @@ fn stmt_reads_name(IrStmt st, string name) → int {
     }
 
     if st.kind ≡ "if" {
-        mut int total ← 0
+        mut signed total ← 0
 
         if st.cond_expr ≢ null {
             total ← total + count_ident_occurrences(st.cond_expr, name)
@@ -797,8 +797,8 @@ fn stmt_reads_name(IrStmt st, string name) → int {
     return 0
 }
 
-fn stmts_read_count(list<IrStmt> stmts, string name) → int {
-    mut int total ← 0
+fn stmts_read_count(list<IrStmt> stmts, string name) → signed {
+    mut signed total ← 0
 
     for from stmts let st {
         total ← total + stmt_reads_name(st, name)
@@ -831,15 +831,15 @@ fn stmt_writes_any(IrStmt st, list<string> vars) → bool {
     return false
 }
 
-fn find_direct_use_site(list<IrStmt> stmts, int def_idx, string name) → UseSite {
-    mut int idx ← def_idx + 1
+fn find_direct_use_site(list<IrStmt> stmts, signed def_idx, string name) → UseSite {
+    mut signed idx ← def_idx + 1
 
     for ∞ while idx ≺ stmts.length() {
         let IrStmt st ← stmts[idx]
 
         if st.kind ≡ "if" {
-            let int cond_reads ← when st.cond_expr ≢ null then count_ident_occurrences(st.cond_expr, name) else 0
-            let int branch_reads ← stmts_read_count(st.then_stmts, name) + stmts_read_count(st.else_stmts, name)
+            let signed cond_reads ← when st.cond_expr ≢ null then count_ident_occurrences(st.cond_expr, name) else 0
+            let signed branch_reads ← stmts_read_count(st.then_stmts, name) + stmts_read_count(st.else_stmts, name)
 
             if cond_reads ≡ 1 and branch_reads ≡ 0 {
                 return UseSite { found ← true, idx ← idx, in_cond ← true, in_return ← false, in_rhs ← false }
@@ -866,8 +866,8 @@ fn find_direct_use_site(list<IrStmt> stmts, int def_idx, string name) → UseSit
     return UseSite { found ← false, idx ← -1, in_cond ← false, in_return ← false, in_rhs ← false }
 }
 
-fn has_intervening_hazard(list<IrStmt> stmts, int def_idx, int use_idx, list<string> rhs_vars) → string ∪ none {
-    mut int m ← def_idx + 1
+fn has_intervening_hazard(list<IrStmt> stmts, signed def_idx, signed use_idx, list<string> rhs_vars) → string ∪ none {
+    mut signed m ← def_idx + 1
 
     for ∞ while m ≺ use_idx {
         let IrStmt mid ← stmts[m]
@@ -976,9 +976,9 @@ fn rewrite_use_stmt(IrStmt st, UseSite site, string target, string replacement, 
     return null
 }
 
-fn clone_stmt_without_idx(list<IrStmt> stmts, int drop_idx, int replace_idx, IrStmt replacement) → list<IrStmt> {
+fn clone_stmt_without_idx(list<IrStmt> stmts, signed drop_idx, signed replace_idx, IrStmt replacement) → list<IrStmt> {
     mut list<IrStmt> out ← []
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ stmts.length() {
         if i ≡ drop_idx {
@@ -999,7 +999,7 @@ fn clone_stmt_without_idx(list<IrStmt> stmts, int drop_idx, int replace_idx, IrS
 
 fn try_elide_in_block(string fn_name, list<IrStmt> stmts, map<string, string> decl_tys, map<string, StmtCount> counts, map<string, bool> non_temp_names, bool collect_skips) → SinglePassOutcome {
     mut list<SkipEvent> skips ← []
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ stmts.length() {
         let IrStmt st ← stmts[i]
@@ -1107,7 +1107,7 @@ fn try_elide_recursive(string fn_name, list<IrStmt> stmts, map<string, string> d
     if top.changed then return top
 
     mut list<SkipEvent> skips ← copy top.skips
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ stmts.length() {
         let IrStmt st ← stmts[i]
@@ -1196,7 +1196,7 @@ fn elide_function_temps(IrFn func) → FnElisionOutcome {
     let map<string, bool> non_temp_names ← collect_non_temp_names(func.params, func.stmts)
     mut list<IrStmt> cur_stmts ← copy func.stmts
     mut list<ElisionEvent> events ← []
-    mut int iter_idx ← 0
+    mut signed iter_idx ← 0
 
     for ∞ while iter_idx ≺ MAX_ELISION_PASSES {
         mut map<string, string> decl_tys ← empty
@@ -1226,8 +1226,8 @@ fn elide_function_temps(IrFn func) → FnElisionOutcome {
     let SinglePassOutcome skip_scan ← try_elide_recursive(func.faber_name, cur_stmts, final_decl_tys, final_counts, non_temp_names, true)
     let IrFn out_fn ← IrFn { typed_id ← func.typed_id, origin_path ← func.origin_path, faber_name ← func.faber_name, is_public ← func.is_public, params ← func.params, return_ty ← func.return_ty, fn_origin ← func.fn_origin, stmts ← cur_stmts }
     let BindingCounts after_cnt ← count_fn_bindings(out_fn)
-    let int total_before ← before_cnt.mut_decls + before_cnt.let_bindings
-    let int total_after ← after_cnt.mut_decls + after_cnt.let_bindings
+    let signed total_before ← before_cnt.mut_decls + before_cnt.let_bindings
+    let signed total_after ← after_cnt.mut_decls + after_cnt.let_bindings
     let FnBindingStats stats ← FnBindingStats { fn_name ← func.faber_name, typed_id ← func.typed_id, mut_decls_before ← before_cnt.mut_decls, mut_decls_after ← after_cnt.mut_decls, let_bindings_before ← before_cnt.let_bindings, let_bindings_after ← after_cnt.let_bindings, total_before ← total_before, total_after ← total_after, elided_count ← total_before - total_after }
     return FnElisionOutcome { func ← out_fn, stats ← stats, events ← events, skips ← skip_scan.skips }
 }
@@ -1269,7 +1269,7 @@ fn verify_origins_after(list<IrFn> before_fns, list<IrFn> after_fns) → OriginC
 
     mut list<StmtOriginEntry> entries ← []
     mut bool all_ok ← true
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for ∞ while idx ≺ before_fns.length() {
         let IrFn bf ← before_fns[idx]
@@ -1300,7 +1300,7 @@ fn verify_origins_after(list<IrFn> before_fns, list<IrFn> after_fns) → OriginC
 fn verify_item_mappings(list<IrFn> before_fns, list<IrFn> after_fns) → bool {
     if before_fns.length() ≢ after_fns.length() then return false
 
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for ∞ while idx ≺ before_fns.length() {
         let IrFn bf ← before_fns[idx]
@@ -1316,7 +1316,7 @@ fn verify_item_mappings(list<IrFn> before_fns, list<IrFn> after_fns) → bool {
 
         if bf.params.length() ≢ af.params.length() then return false
 
-        mut int p ← 0
+        mut signed p ← 0
 
         for ∞ while p ≺ bf.params.length() {
             if bf.params[p].name ≢ af.params[p].name or bf.params[p].ty ≢ af.params[p].ty {
@@ -1334,13 +1334,13 @@ fn verify_item_mappings(list<IrFn> before_fns, list<IrFn> after_fns) → bool {
 
 fn split_header_and_body(string source) → HeaderSplit {
     let string marker ← "+++ faber\n"
-    let int ∪ none pos ← source.find(marker)
+    let signed ∪ none pos ← source.find(marker)
 
     if pos ≡ null {
         return HeaderSplit { header ← «+++ toml↵locale = "en"↵↵+++ faber↵», body ← source }
     }
 
-    let int split_at ← pos + marker.length()
+    let signed split_at ← pos + marker.length()
     let string hdr ← str_take(source, split_at)
     let string body ← str_drop(source, split_at)
     return HeaderSplit { header ← hdr, body ← body }
@@ -1354,9 +1354,9 @@ fn parse_fn_signature(string line) → ParseSigOutcome {
     }
 
     let string after_fn ← str_drop(trimmed, 3).trim()
-    let int ∪ none open_paren ← after_fn.find("(")
-    let int ∪ none close_paren ← after_fn.find(")")
-    let int ∪ none arrow_pos ← after_fn.find("→")
+    let signed ∪ none open_paren ← after_fn.find("(")
+    let signed ∪ none close_paren ← after_fn.find(")")
+    let signed ∪ none arrow_pos ← after_fn.find("→")
 
     if open_paren ≡ null or close_paren ≡ null or arrow_pos ≡ null or close_paren ≺ open_paren or arrow_pos ≺ close_paren {
         return ParseSigOutcome { name ← "", params ← [], return_ty ← "", ok ← false }
@@ -1386,7 +1386,7 @@ fn parse_fn_signature(string line) → ParseSigOutcome {
 
 fn split_type_and_name(string decl_text) → SplitDeclOutcome {
     let string trimmed ← decl_text.trim()
-    let int ∪ none last_space ← find_last_space(trimmed)
+    let signed ∪ none last_space ← find_last_space(trimmed)
 
     if last_space ≡ null {
         return SplitDeclOutcome { ty ← "", name ← "", ok ← false }
@@ -1402,7 +1402,7 @@ fn split_type_and_name(string decl_text) → SplitDeclOutcome {
     return SplitDeclOutcome { ty ← ty, name ← name, ok ← true }
 }
 
-fn parse_single_stmt(string trimmed, int stmt_id, OriginSpan ∪ none origin) → IrStmt {
+fn parse_single_stmt(string trimmed, signed stmt_id, OriginSpan ∪ none origin) → IrStmt {
     if trimmed ≡ "return" {
         return make_return_stmt(stmt_id, null, origin)
     }
@@ -1422,7 +1422,7 @@ fn parse_single_stmt(string trimmed, int stmt_id, OriginSpan ∪ none origin) �
     }
 
     if trimmed.starts_with("let ") {
-        let int ∪ none arrow ← trimmed.find("←")
+        let signed ∪ none arrow ← trimmed.find("←")
 
         if arrow ≢ null {
             let string lhs ← str_slice(trimmed, 4, arrow).trim()
@@ -1435,7 +1435,7 @@ fn parse_single_stmt(string trimmed, int stmt_id, OriginSpan ∪ none origin) �
         }
     }
 
-    let int ∪ none assign_arrow ← trimmed.find("←")
+    let signed ∪ none assign_arrow ← trimmed.find("←")
 
     if assign_arrow ≢ null {
         let string target ← str_take(trimmed, assign_arrow).trim()
@@ -1449,11 +1449,11 @@ fn parse_single_stmt(string trimmed, int stmt_id, OriginSpan ∪ none origin) �
     return make_raw_stmt(stmt_id, trimmed, origin)
 }
 
-fn parse_block_stmts(list<string> lines, int start_idx, int next_stmt_id, string source_file, int line_offset) → ParseBlockOutcome {
+fn parse_block_stmts(list<string> lines, signed start_idx, signed next_stmt_id, string source_file, signed line_offset) → ParseBlockOutcome {
     mut list<IrStmt> out ← []
-    mut int i ← start_idx
-    mut int sid ← next_stmt_id
-    mut int raw_depth ← 0
+    mut signed i ← start_idx
+    mut signed sid ← next_stmt_id
+    mut signed raw_depth ← 0
 
     for ∞ while i ≺ lines.length() {
         let string trimmed ← lines[i].trim()
@@ -1462,7 +1462,7 @@ fn parse_block_stmts(list<string> lines, int start_idx, int next_stmt_id, string
             i ↑
         }
         elif raw_depth ≻ 0 {
-            let int delta ← brace_delta(trimmed)
+            let signed delta ← brace_delta(trimmed)
             out.append(make_raw_stmt(sid, trimmed, origin_span(source_file, line_offset + i + 1, 1)))
             sid ↑
             i ↑
@@ -1477,7 +1477,7 @@ fn parse_block_stmts(list<string> lines, int start_idx, int next_stmt_id, string
             return ParseBlockOutcome { stmts ← out, next_idx ← i + 1, next_stmt_id ← sid, error ← null }
         }
         elif trimmed.starts_with("if ") and trimmed.ends_with("{") and brace_delta(trimmed) ≡ 1 {
-            let int line_no ← line_offset + i + 1
+            let signed line_no ← line_offset + i + 1
             let string cond ← str_slice(trimmed, 3, trimmed.length() - 1).trim()
             let ParseBlockOutcome then_res ← parse_block_stmts(lines, i + 1, sid + 1, source_file, line_offset)
 
@@ -1486,8 +1486,8 @@ fn parse_block_stmts(list<string> lines, int start_idx, int next_stmt_id, string
             }
 
             mut list<IrStmt> else_stmts ← []
-            mut int after_idx ← then_res.next_idx
-            mut int after_sid ← then_res.next_stmt_id
+            mut signed after_idx ← then_res.next_idx
+            mut signed after_sid ← then_res.next_stmt_id
 
             for ∞ while after_idx ≺ lines.length() and lines[after_idx].trim().length() ≡ 0 {
                 after_idx ↑
@@ -1510,7 +1510,7 @@ fn parse_block_stmts(list<string> lines, int start_idx, int next_stmt_id, string
             sid ← after_sid
         }
         else {
-            let int delta ← brace_delta(trimmed)
+            let signed delta ← brace_delta(trimmed)
 
             if delta ≻ 0 {
                 out.append(make_raw_stmt(sid, trimmed, origin_span(source_file, line_offset + i + 1, 1)))
@@ -1534,11 +1534,11 @@ fn parse_block_stmts(list<string> lines, int start_idx, int next_stmt_id, string
 @ public
 fn parse_generated_faber(string source, string source_file, map<string, ItemOriginMap> item_origins) → ParseFnOutcome {
     let HeaderSplit split ← split_header_and_body(source)
-    let int header_lines ← split.header.split("\n").length() - 1
+    let signed header_lines ← split.header.split("\n").length() - 1
     let list<string> lines ← split.body.split("\n")
     mut list<IrFn> funcs ← []
-    mut int i ← 0
-    mut int sid ← 1
+    mut signed i ← 0
+    mut signed sid ← 1
     mut bool next_public ← false
 
     for ∞ while i ≺ lines.length() {
@@ -1593,7 +1593,7 @@ fn parse_generated_faber(string source, string source_file, map<string, ItemOrig
 
 fn render_stmt_list(list<IrStmt> stmts, string indent) → list<string> {
     mut list<string> lines ← []
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ stmts.length() {
         let IrStmt st ← stmts[i]
@@ -1690,27 +1690,27 @@ fn render_ir_program(string header, list<IrFn> funcs) → string {
 fn compute_line_diff(string before_text, string after_text) → list<SourceDiffLine> {
     let list<string> a ← before_text.split("\n")
     let list<string> b ← after_text.split("\n")
-    let int n ← a.length()
-    let int m ← b.length()
-    let int cols ← m + 1
-    mut list<int> dp ← []
+    let signed n ← a.length()
+    let signed m ← b.length()
+    let signed cols ← m + 1
+    mut list<signed> dp ← []
 
     for exclusive (n + 1) * cols {
         dp.append(0)
     }
 
-    mut int i ← n - 1
+    mut signed i ← n - 1
 
     for ∞ while i ≽ 0 {
-        mut int j ← m - 1
+        mut signed j ← m - 1
 
         for ∞ while j ≽ 0 {
             if a[i] ≡ b[j] {
                 dp[i * cols + j] ← dp[(i + 1) * cols + j + 1] + 1
             }
             else {
-                let int down ← dp[(i + 1) * cols + j]
-                let int right ← dp[i * cols + j + 1]
+                let signed down ← dp[(i + 1) * cols + j]
+                let signed right ← dp[i * cols + j + 1]
                 dp[i * cols + j] ← when down ≽ right then down else right
             }
 
@@ -1721,8 +1721,8 @@ fn compute_line_diff(string before_text, string after_text) → list<SourceDiffL
     }
 
     mut list<SourceDiffLine> out ← []
-    mut int ai ← 0
-    mut int bj ← 0
+    mut signed ai ← 0
+    mut signed bj ← 0
 
     for ∞ while ai ≺ n and bj ≺ m {
         if a[ai] ≡ b[bj] {
@@ -1753,7 +1753,7 @@ fn compute_line_diff(string before_text, string after_text) → list<SourceDiffL
     return out
 }
 
-fn format_comparison_text(string before_sha, string after_sha, list<FnBindingStats> fn_stats, int total_before, int total_after, int total_elided, bool origins_ok, bool items_ok, list<SourceDiffLine> diff_lines) → string {
+fn format_comparison_text(string before_sha, string after_sha, list<FnBindingStats> fn_stats, signed total_before, signed total_after, signed total_elided, bool origins_ok, bool items_ok, list<SourceDiffLine> diff_lines) → string {
     mut list<string> lines ← []
     lines.append("before_sha256: §"(before_sha))
     lines.append("after_sha256: §"(after_sha))
@@ -1783,9 +1783,9 @@ fn elide_ir_program(string header, list<IrFn> funcs) → ElisionResult {
     mut list<FnBindingStats> fn_stats ← []
     mut list<ElisionEvent> events ← []
     mut list<SkipEvent> skips ← []
-    mut int total_before ← 0
-    mut int total_after ← 0
-    mut int total_elided ← 0
+    mut signed total_before ← 0
+    mut signed total_after ← 0
+    mut signed total_elided ← 0
 
     for from funcs let f {
         let FnElisionOutcome res ← elide_function_temps(f)

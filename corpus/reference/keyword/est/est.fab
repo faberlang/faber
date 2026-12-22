@@ -82,7 +82,7 @@ fn explora_bivalens(bool x) → string {
 }
 
 main {
-    let int ∪ none forsitan ← null
+    let signed ∪ none forsitan ← null
     let _ nihil_est ← forsitan ⊨ none
     console.out ⇇ "§\n"(nihil_est)
 
@@ -111,12 +111,12 @@ main {
     let value active ← true ↦ value
     let value proportio ← 1.5 ↦ value
     assert name ⊨ string
-    assert quantitas ⊨ int
+    assert quantitas ⊨ signed
     assert notae ⊨ list<value>
     assert active ⊨ bool
     assert proportio ⊨ float
     assert quantitas ⊭ string
-    assert name ⊭ int
+    assert name ⊭ signed
 }
 
 +++ text stdout

@@ -3,19 +3,19 @@ locale = "en"
 
 +++ faber
 interface A {
-    fn a() → int
+    fn a() → signed
 }
 
 interface B {
-    fn b() → int
+    fn b() → signed
 }
 
-fn inspect(map<string, A ∩ B> m) → int {
+fn inspect(map<string, A ∩ B> m) → signed {
     print m["key"]
     return 1
 }
 
-fn forward(map<string, A ∩ B> m) → int {
+fn forward(map<string, A ∩ B> m) → signed {
     return inspect(m)
 }
 

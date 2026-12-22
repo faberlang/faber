@@ -253,13 +253,13 @@ fn a_conversation_call_in_a_kernel_is_rejected() {
     expect_kernel_error(
         r"
 @ ad '@demo/numeri:bis'
-functio bis(numerus n) → numerus {
+functio bis(signatus n) → signatus {
     redde n * 2
 }
 
 @ nucleum
 @ publica
-functio talk(numerus n) → vacuum {
+functio talk(signatus n) → vacuum {
     sit sermo s ← ad '@demo/numeri:bis' (n)
 }
 ",
@@ -312,7 +312,7 @@ fn unbounded_collections_and_text_are_rejected_as_parameters() {
         ("lista<f32>", "lista"),
         ("textus", "textus"),
         ("tabula<textus, f32>", "tabula"),
-        ("copia<numerus>", "copia"),
+        ("copia<signatus>", "copia"),
     ] {
         let source =
             format!("@ nucleum\n@ publica\nfunctio k({ty} v) → vacuum {{\n    tacet\n}}\n");
@@ -866,7 +866,7 @@ fn a_local_do_catch_is_still_a_recovery_next_to_a_call_default() {
         r"
 @ nucleum
 @ publica
-functio k(tensor<f32, [8]> x, numerus n) → f32 {
+functio k(tensor<f32, [8]> x, signatus n) → f32 {
     sit f32 d ← x.accipe([n]) ⊥ 0.0
     fac {
         redde d
@@ -1201,7 +1201,7 @@ fn written_int_in_kernel_is_refused() {
             r"
 @ nucleum
 @ publica
-functio k(numerus x) → vacuum {
+functio k(signatus x) → vacuum {
     tacet
 }
 ",
@@ -1211,7 +1211,7 @@ functio k(numerus x) → vacuum {
             r"
 @ nucleum
 @ publica
-functio k() → numerus {
+functio k() → signatus {
     redde 1
 }
 ",
@@ -1222,7 +1222,7 @@ functio k() → numerus {
 @ nucleum
 @ publica
 functio k() → vacuum {
-    sit numerus x ← 1
+    sit signatus x ← 1
 }
 ",
         ),
@@ -1232,7 +1232,7 @@ functio k() → vacuum {
 @ nucleum
 @ publica
 functio k(i32 x) → bivalens {
-    redde (x ↦ numerus) ≻ 0
+    redde (x ↦ signatus) ≻ 0
 }
 ",
         ),
@@ -1278,7 +1278,7 @@ fn genuinely_unsized_int_kernel_still_reports_sem008_at_mir_clif() {
     let source = r"
 @ nucleum
 @ publica
-functio k(numerus x) → vacuum {
+functio k(signatus x) → vacuum {
     tacet
 }
 ";
@@ -1318,7 +1318,7 @@ kernel rope<size T, size N, size R, size P>(i32 pos, tensor<f32, [T, N]> x, tens
     return x.rope<size D>(pos, table)
 }
 
-fn runtime(int value) → int {
+fn runtime(signed value) → signed {
     return value
 }
 

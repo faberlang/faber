@@ -16,6 +16,6 @@ check_only = true
 
 +++ faber
 @ future
-fn responds() async → int {
+fn responds() async → signed {
     return 42
 }

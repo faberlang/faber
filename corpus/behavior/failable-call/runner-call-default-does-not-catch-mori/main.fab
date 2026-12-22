@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio fragilis(numerus n) → numerus ⇥ textus {
+functio fragilis(signatus n) → signatus ⇥ textus {
     si n ≡ 0 {
         mori "fatalis"
     }
@@ -21,7 +21,7 @@ functio fragilis(numerus n) → numerus ⇥ textus {
 }
 
 incipit {
-    sit numerus a ← fragilis(0) ⊥ 1
+    sit signatus a ← fragilis(0) ⊥ 1
     console.out ⇇ "§\n"(a)
 }
 

@@ -120,7 +120,7 @@ fn explicit_type_arg_beats_declared_default() {
 }
 
 incipit {
-    sit _ n ← pick<numerus>(1)
+    sit _ n ← pick<signatus>(1)
 }",
     );
     accepts(&fixture);
@@ -166,7 +166,7 @@ incipit {
 #[test]
 fn size_param_absent_from_all_shapes_still_defaults() {
     let fixture = compile(
-        r"functio sized<magnitudo D = 4>(numerus x) → numerus {
+        r"functio sized<magnitudo D = 4>(signatus x) → signatus {
     redde x
 }
 
@@ -188,7 +188,7 @@ fn partial_type_prefix_defaults_trailing_suffix() {
 }
 
 incipit {
-    sit _ n ← duo<numerus>(1)
+    sit _ n ← duo<signatus>(1)
 }",
     );
     accepts(&fixture);
@@ -203,7 +203,7 @@ incipit {
 #[test]
 fn partial_size_prefix_defaults_trailing_suffix() {
     let fixture = compile(
-        r"functio tag<magnitudo M, magnitudo N = 2>(numerus x) → numerus {
+        r"functio tag<magnitudo M, magnitudo N = 2>(signatus x) → signatus {
     redde x
 }
 
@@ -223,7 +223,7 @@ incipit {
 #[test]
 fn mixed_sort_vector_records_defaults_for_both_kinds() {
     let fixture = compile(
-        r"functio trio<T = textus, magnitudo D = 8>(numerus x) → numerus {
+        r"functio trio<T = textus, magnitudo D = 8>(signatus x) → signatus {
     redde x
 }
 
@@ -243,7 +243,7 @@ incipit {
 #[test]
 fn unresolved_size_param_without_default_still_rejected() {
     let fixture = compile(
-        r"functio need<magnitudo D>(numerus x) → numerus {
+        r"functio need<magnitudo D>(signatus x) → signatus {
     redde x
 }
 
@@ -311,12 +311,12 @@ incipit {
 #[test]
 fn bare_natural_beside_defaulted_size_requires_the_size_marker() {
     let fixture = compile(
-        r"functio duo<T, magnitudo D = 4>(numerus x) → numerus {
+        r"functio duo<T, magnitudo D = 4>(signatus x) → signatus {
     redde x
 }
 
 incipit {
-    sit _ n ← duo<numerus, 7>(1)
+    sit _ n ← duo<signatus, 7>(1)
 }",
     );
     rejects_with_id(&fixture, DiagnosticId::SizeMarkerRequired);
@@ -325,12 +325,12 @@ incipit {
 #[test]
 fn marked_size_after_type_binds_the_defaulted_size_param() {
     let fixture = compile(
-        r"functio duo<T, magnitudo D = 4>(numerus x) → numerus {
+        r"functio duo<T, magnitudo D = 4>(signatus x) → signatus {
     redde x
 }
 
 incipit {
-    sit _ n ← duo<numerus, magnitudo 7>(1)
+    sit _ n ← duo<signatus, magnitudo 7>(1)
 }",
     );
     accepts(&fixture);
@@ -349,7 +349,7 @@ fn too_many_explicit_type_args_rejected() {
 }
 
 incipit {
-    sit _ x ← one<numerus, textus>(1)
+    sit _ x ← one<signatus, textus>(1)
 }",
     );
     rejects_with_id(&fixture, DiagnosticId::WrongNumberOfTypeArguments);
@@ -363,7 +363,7 @@ fn prefix_shorter_than_required_params_rejected() {
 }
 
 incipit {
-    sit _ n ← duo<numerus>(1, 2)
+    sit _ n ← duo<signatus>(1, 2)
 }",
     );
     rejects_with_id(&fixture, DiagnosticId::WrongNumberOfTypeArguments);
@@ -377,7 +377,7 @@ fn explicit_witness_conflicting_with_argument_still_errors() {
 }
 
 incipit {
-    sit _ x ← id<numerus>("salve")
+    sit _ x ← id<signatus>("salve")
 }"#,
     );
     rejects_with_id(&fixture, DiagnosticId::SemanticArgumentTypeMismatch);

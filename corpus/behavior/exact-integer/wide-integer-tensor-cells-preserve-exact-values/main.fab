@@ -12,12 +12,12 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> plana ← [9007199254740993, 7]
-    sit tensor<numerus, [2]> grid ← plana ↦ tensor<numerus, [2]>
+    sit lista<signatus> plana ← [9007199254740993, 7]
+    sit tensor<signatus, [2]> grid ← plana ↦ tensor<signatus, [2]>
     console.out ⇇ "§\n"(grid[0])
     console.out ⇇ "§\n"(grid.summa())
     console.out ⇇ "§\n"(reducta via summa ex grid apud [i])
-    sit tensor<numerus, [2]> shifted ← grid + 1
+    sit tensor<signatus, [2]> shifted ← grid + 1
     console.out ⇇ "§\n"(shifted.flatten())
     console.out ⇇ "§\n"(grid.abs().flatten())
     console.out ⇇ "§\n"(grid.maximus(grid).flatten())

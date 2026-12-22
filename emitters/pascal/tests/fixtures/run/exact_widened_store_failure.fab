@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-fn overflow(int x) → int {
+fn overflow(signed x) → signed {
     return (x + 1) - 0
 }
 

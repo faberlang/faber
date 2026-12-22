@@ -117,13 +117,13 @@ fn method_answers(program: &AnalyzedProgram, dir: &Path) -> Vec<ImportedCallee> 
         .collect()
 }
 
-const SIBLING_GENUS: &str = "@ public\nclass Box {\n    mut int n\n\n    fn get() → int {\n        return self.n\n    }\n}\n";
+const SIBLING_GENUS: &str = "@ public\nclass Box {\n    mut signed n\n\n    fn get() → signed {\n        return self.n\n    }\n}\n";
 
-const MAIN_CALLS_METHOD: &str = "import from \"./consts\" consts\n\nfn probe() → int {\n    let consts.Box b ← consts.Box { n = 7 }\n    return b.get()\n}\n\nmain {\n    print 0\n}\n";
+const MAIN_CALLS_METHOD: &str = "import from \"./consts\" consts\n\nfn probe() → signed {\n    let consts.Box b ← consts.Box { n = 7 }\n    return b.get()\n}\n\nmain {\n    print 0\n}\n";
 
 const MAIN_CALLS_SEVEN: &str = "import from \"./consts\" consts\n\nfn probe() {\n    consts.seven()\n}\n\nmain {\n    print 0\n}\n";
 
-const MAIN_CALLS_TIME_SECOND: &str = "import from \"norma:time\" clock\n\nfn probe() → int {\n    return clock.SECOND()\n}\n\nmain {\n    print 0\n}\n";
+const MAIN_CALLS_TIME_SECOND: &str = "import from \"norma:time\" clock\n\nfn probe() → signed {\n    return clock.SECOND()\n}\n\nmain {\n    print 0\n}\n";
 
 #[test]
 fn pure_callee_is_pure() {
@@ -132,7 +132,7 @@ fn pure_callee_is_pure() {
     write(
         dir,
         "consts.fab",
-        "@ public\nfn seven() → int { return 7 }\n",
+        "@ public\nfn seven() → signed { return 7 }\n",
     );
     write(dir, "main.fab", MAIN_CALLS_SEVEN);
     let program = analyze(dir);
@@ -186,11 +186,11 @@ fn callee_reaching_a_third_module_gives_a_chain_across_two_hops() {
 fn sibling_constant_value_is_pure() {
     let dir = test_temp_dir("imports-const");
     let dir = dir.as_ref();
-    write(dir, "consts.fab", "@ public\nconst int BASE = 5\n");
+    write(dir, "consts.fab", "@ public\nconst signed BASE = 5\n");
     write(
         dir,
         "main.fab",
-        "import from \"./consts\" consts\n\nfn probe() → int {\n    return consts.BASE\n}\n\nmain {\n    print 0\n}\n",
+        "import from \"./consts\" consts\n\nfn probe() → signed {\n    return consts.BASE\n}\n\nmain {\n    print 0\n}\n",
     );
     let program = analyze(dir);
     assert_eq!(answers(&program, dir), vec![ImportedCallee::Pure]);
@@ -203,7 +203,7 @@ fn prefix_imports_library_without_bodies_is_unavailable() {
     write(
         dir,
         "main.fab",
-        "import from \"norma:time\" clock\n\nfn probe() → int {\n    return clock.SECOND()\n}\n\nmain {\n    print 0\n}\n",
+        "import from \"norma:time\" clock\n\nfn probe() → signed {\n    return clock.SECOND()\n}\n\nmain {\n    print 0\n}\n",
     );
     let program = analyze(dir);
     assert_eq!(answers(&program, dir), vec![ImportedCallee::Unavailable]);
@@ -299,7 +299,7 @@ fn prefix_imports_method_printing_body_names_the_method_hop() {
     write(
         dir,
         "consts.fab",
-        "@ public\nfn loud() {\n    print 1\n}\n\n@ public\nclass Box {\n    mut int n\n\n    fn get() → int {\n        loud()\n        return self.n\n    }\n}\n",
+        "@ public\nfn loud() {\n    print 1\n}\n\n@ public\nclass Box {\n    mut signed n\n\n    fn get() → signed {\n        loud()\n        return self.n\n    }\n}\n",
     );
     write(dir, "main.fab", MAIN_CALLS_METHOD);
     let program = analyze(dir);
@@ -332,7 +332,7 @@ fn prefix_imports_method_homonym_type_resolves_to_qualified_home() {
     write(
         dir,
         "main.fab",
-        "import from \"./consts\" consts\nimport from \"./other\" other\n\nfn probe() → int {\n    let consts.Box b ← consts.Box { n = 7 }\n    return b.get()\n}\n\nmain {\n    print 0\n}\n",
+        "import from \"./consts\" consts\nimport from \"./other\" other\n\nfn probe() → signed {\n    let consts.Box b ← consts.Box { n = 7 }\n    return b.get()\n}\n\nmain {\n    print 0\n}\n",
     );
     let program = analyze(dir);
     assert_eq!(method_answers(&program, dir), vec![ImportedCallee::Pure]);
@@ -348,9 +348,9 @@ fn prefix_imports_method_homonym_type_effect_stays_with_its_own_module() {
     let loud_dir = test_temp_dir("imports-method-homonym-loud");
     let loud_dir = loud_dir.as_ref();
     let consts = SIBLING_GENUS;
-    let other = "@ public\nfn loud() {\n    print 1\n}\n\n@ public\nclass Box {\n    mut int n\n\n    fn get() → int {\n        loud()\n        return self.n\n    }\n}\n";
-    let main_consts = "import from \"./consts\" consts\nimport from \"./other\" other\n\nfn probe() → int {\n    let consts.Box b ← consts.Box { n = 7 }\n    return b.get()\n}\n\nmain {\n    print 0\n}\n";
-    let main_other = "import from \"./consts\" consts\nimport from \"./other\" other\n\nfn probe() → int {\n    let other.Box b ← other.Box { n = 7 }\n    return b.get()\n}\n\nmain {\n    print 0\n}\n";
+    let other = "@ public\nfn loud() {\n    print 1\n}\n\n@ public\nclass Box {\n    mut signed n\n\n    fn get() → signed {\n        loud()\n        return self.n\n    }\n}\n";
+    let main_consts = "import from \"./consts\" consts\nimport from \"./other\" other\n\nfn probe() → signed {\n    let consts.Box b ← consts.Box { n = 7 }\n    return b.get()\n}\n\nmain {\n    print 0\n}\n";
+    let main_other = "import from \"./consts\" consts\nimport from \"./other\" other\n\nfn probe() → signed {\n    let other.Box b ← other.Box { n = 7 }\n    return b.get()\n}\n\nmain {\n    print 0\n}\n";
     for (dir, main) in [(pure_dir, main_consts), (loud_dir, main_other)] {
         write(dir, "consts.fab", consts);
         write(dir, "other.fab", other);
@@ -397,7 +397,7 @@ fn unknown_member_and_method_references_are_unavailable() {
     write(
         dir,
         "consts.fab",
-        "@ public\nfn seven() → int { return 7 }\n",
+        "@ public\nfn seven() → signed { return 7 }\n",
     );
     write(dir, "main.fab", MAIN_CALLS_SEVEN);
     let program = analyze(dir);
@@ -451,12 +451,12 @@ fn call_cycle_terminates() {
     write(
         forward,
         "consts.fab",
-        "import from \"./other\" other\n\n@ public\nfn seven() → int {\n    return other.eight()\n}\n",
+        "import from \"./other\" other\n\n@ public\nfn seven() → signed {\n    return other.eight()\n}\n",
     );
     write(
         forward,
         "other.fab",
-        "@ public\nfn eight() → int { return 8 }\n",
+        "@ public\nfn eight() → signed { return 8 }\n",
     );
     write(forward, "main.fab", MAIN_CALLS_SEVEN);
     let backward = test_temp_dir("imports-cycle-backward");
@@ -464,17 +464,17 @@ fn call_cycle_terminates() {
     write(
         backward,
         "consts.fab",
-        "@ public\nfn seven() → int { return 7 }\n",
+        "@ public\nfn seven() → signed { return 7 }\n",
     );
     write(
         backward,
         "other.fab",
-        "import from \"./consts\" consts\n\n@ public\nfn eight() → int {\n    return consts.seven()\n}\n",
+        "import from \"./consts\" consts\n\n@ public\nfn eight() → signed {\n    return consts.seven()\n}\n",
     );
     write(
         backward,
         "main.fab",
-        "import from \"./other\" other\n\nfn probe() → int {\n    return other.eight()\n}\n\nmain {\n    print 0\n}\n",
+        "import from \"./other\" other\n\nfn probe() → signed {\n    return other.eight()\n}\n\nmain {\n    print 0\n}\n",
     );
 
     let program = analyze(forward);

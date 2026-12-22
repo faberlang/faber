@@ -2,13 +2,13 @@
 locale = "en"
 
 +++ faber
-fn bound() → int {
+fn bound() → signed {
     print "bound"
     return 3
 }
 
-fn tri(int n) → int {
-    mut int total ← 0
+fn tri(signed n) → signed {
+    mut signed total ← 0
 
     for range 1 … n let i {
         total ← total + i
@@ -42,7 +42,7 @@ main {
         print i
     }
 
-    mut int n ← 3
+    mut signed n ← 3
 
     for exclusive n let i {
         n ← n + 1
@@ -66,7 +66,7 @@ main {
         print j
     }
 
-    mut int pairs ← 0
+    mut signed pairs ← 0
 
     for exclusive 3 let i {
         for range i … 0 let j {

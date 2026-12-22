@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(textus pat) → numerus {
+functio f(textus pat) → signatus {
     fac {
         sit _ a ← pat ↦ regex
         sit _ b ← "\\d+" ↦ regex

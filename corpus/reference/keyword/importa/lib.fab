@@ -43,15 +43,15 @@ fn greet(string n) → string {
 }
 
 @ public
-const int K = 7
+const signed K = 7
 
-fn hidden() → int {
+fn hidden() → signed {
     return 1
 }
 
 @ public
 class Pt {
-    mut int x
+    mut signed x
 }
 
 main {

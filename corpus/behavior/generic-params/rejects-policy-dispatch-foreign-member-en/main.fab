@@ -5,7 +5,7 @@ diagnostics = ["E1228"]
 +++ faber
 import from "norma:console"
 
-fn bad_arm<via P ∈ [low, high]>(int x) → int {
+fn bad_arm<via P ∈ [low, high]>(signed x) → signed {
     match P {
         case low {
             return x + 1

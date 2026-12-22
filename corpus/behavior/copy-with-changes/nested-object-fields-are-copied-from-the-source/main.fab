@@ -9,24 +9,24 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Punctum {
-    let int x
-    mut int y
-    let list<int> gradus
+    let signed x
+    mut signed y
+    let list<signed> gradus
 }
 
 class Mutabile {
-    mut int n
-    mut list<int> gradus
+    mut signed n
+    mut list<signed> gradus
 }
 
 class Intus {
-    mut int n
+    mut signed n
 }
 
 class Cista {
-    mut int k
+    mut signed k
     mut Intus intus
-    mut list<int> gradus
+    mut list<signed> gradus
 }
 
 main {

@@ -7,6 +7,6 @@ diagnostics = ["E0719"]
 import from "norma:console"
 
 main {
- let int n ← 3
- let list<int, [1 ‥ n]> a ← [1]
+ let signed n ← 3
+ let list<signed, [1 ‥ n]> a ← [1]
  console.out ⇇ "§\n"( a) }

@@ -22,7 +22,7 @@ fn split_ir_document_extracts_stamped_section_and_stops_at_next_section() {
 locale = \"en\"
 
 +++ faber
-fn f() → int { return 1 }
+fn f() → signed { return 1 }
 
 +++ sexp hir sha256:deadbeef
 (hir

@@ -218,8 +218,8 @@ fn integer_destination_round_stays_outside_the_air_lane() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
-functio whole(f32 x) → numerus {
-    sit numerus n ← x.round()
+functio whole(f32 x) → signatus {
+    sit signatus n ← x.round()
     redde n
 }
 "#,
@@ -296,7 +296,7 @@ fn detach_on_a_non_float_scalar_receiver_stays_refused() {
     let errors = analyze(
         r#"
 @ radix lane "air"
-functio count(numerus n) → numerus {
+functio count(signatus n) → signatus {
     redde n.detach()
 }
 "#,
@@ -329,8 +329,8 @@ fn rejects_mutation_and_deferred_init() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
-functio loss(numerus x) → numerus {
-    varia numerus total ← x
+functio loss(signatus x) → signatus {
+    varia signatus total ← x
     total ← 1
     redde total
 }
@@ -363,7 +363,7 @@ fn rejects_panic_and_throw() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
-functio fail(bivalens bad) → numerus ⇥ textus {
+functio fail(bivalens bad) → signatus ⇥ textus {
     si bad {
         iace "bad"
     } secus {
@@ -604,12 +604,12 @@ functio filter_tensor(tf32[2, 2] x) → tf32[2, 2] {
 fn rejects_opaque_non_air_calls() {
     let errors = air_errors(
         r#"
-functio helper(numerus x) → numerus {
+functio helper(signatus x) → signatus {
     redde x
 }
 
 @ radix lane "air"
-functio loss(numerus x) → numerus {
+functio loss(signatus x) → signatus {
     redde helper(x)
 }
 "#,
@@ -681,8 +681,8 @@ fn rejects_conversio_assign_mutation_in_air_lane() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
-functio loss(numerus x) → numerus ⇥ textus {
-    varia numerus total ← x
+functio loss(signatus x) → signatus ⇥ textus {
+    varia signatus total ← x
     total ↤ "5"
     redde total
 }
@@ -822,7 +822,7 @@ fn arm_failable_call_lowers_to_then_catch_carrier() {
     // not a wrapping `Handled`.
     let facts = ar2_facts(
         r"
-functio f(bivalens bad) → numerus {
+functio f(bivalens bad) → signatus {
     si bad {
         redde 1
     } cape err {
@@ -844,7 +844,7 @@ fn ar2_fac_elige_cape_lower_to_handled_whole_construct() {
     // complete containing construct as one `Handled` node.
     let facts = ar2_facts(
         r#"
-functio g(bivalens bad) → numerus {
+functio g(bivalens bad) → signatus {
     fac {
         si bad { iace "x" }
         redde 1
@@ -877,8 +877,8 @@ fn ar2_guarded_and_range_itera_cape_wrap_the_whole_loop_once() {
     // `itera` expression; the loop itself carries no handler field.
     let facts = ar2_facts(
         r"
-functio h(numerus n) → numerus {
-    sit numerus total ← 0
+functio h(signatus n) → signatus {
+    sit signatus total ← 0
     itera ∞ dum n ≻ 0 {
         total ← 1
     } cape err { redde 0 }
@@ -912,11 +912,11 @@ fn air_lane_declines_recovery_arm_type_mismatch() {
     let handled = air_errors(
         r#"
 @ radix lane "air"
-functio d(bivalens bad) → numerus {
+functio d(bivalens bad) → signatus {
     fac {
         si bad { iace "x" }
         redde 1
-    } cape err { sit numerus z ← 0 }
+    } cape err { sit signatus z ← 0 }
     redde 2
 }
 "#,
@@ -928,10 +928,10 @@ functio d(bivalens bad) → numerus {
     let then_catch = air_errors(
         r#"
 @ radix lane "air"
-functio e(bivalens bad) → numerus {
+functio e(bivalens bad) → signatus {
     si bad {
         redde 1
-    } cape err { sit numerus z ← 0 } secus {
+    } cape err { sit signatus z ← 0 } secus {
         redde 2
     }
 }
@@ -947,7 +947,7 @@ fn air_lane_declines_in_catch_rethrow() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
-functio f(bivalens bad) → numerus ⇥ textus {
+functio f(bivalens bad) → signatus ⇥ textus {
     fac {
         si bad { iace "x" }
         redde 1
@@ -970,8 +970,8 @@ fn air_lane_declines_whole_loop_cape_under_loop_spectrum_causes() {
     let guarded = air_errors(
         r#"
 @ radix lane "air"
-functio d(numerus n) → numerus {
-    varia numerus total ← 0
+functio d(signatus n) → signatus {
+    varia signatus total ← 0
     itera ∞ dum n ≻ 0 {
         total ← 1
     } cape err { redde 0 }
@@ -984,8 +984,8 @@ functio d(numerus n) → numerus {
     let itera = air_errors(
         r#"
 @ radix lane "air"
-functio e(numerus n) → numerus {
-    varia numerus total ← 0
+functio e(signatus n) → signatus {
+    varia signatus total ← 0
     itera ab 0‥4 sit i {
         total ← i
     } cape err { redde 0 }
@@ -1001,7 +1001,7 @@ fn air_lane_iace_runtime_conversion_and_optional_chain_causes_unchanged() {
     let iace = air_errors(
         r#"
 @ radix lane "air"
-functio f(numerus x) → numerus ⇥ textus {
+functio f(signatus x) → signatus ⇥ textus {
     si x ≺ 0 { iace "neg" }
     redde x
 }
@@ -1012,8 +1012,8 @@ functio f(numerus x) → numerus ⇥ textus {
     let conversio = air_errors(
         r#"
 @ radix lane "air"
-functio g() → numerus {
-    sit numerus v ← 1 ↦ numerus
+functio g() → signatus {
+    sit signatus v ← 1 ↦ signatus
     redde v
 }
 "#,
@@ -1023,8 +1023,8 @@ functio g() → numerus {
     let optional = air_errors(
         r#"
 @ radix lane "air"
-functio h() → numerus ∪ nihil {
-    sit lista<numerus> xs ← [1, 2, 3]
+functio h() → signatus ∪ nihil {
+    sit lista<signatus> xs ← [1, 2, 3]
     redde xs?[0]
 }
 "#,
@@ -1076,7 +1076,7 @@ fn air_lane_method_call_allowlist_keep_out_unchanged() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
-functio loss(tf32[2, 2] x) → numerus {
+functio loss(tf32[2, 2] x) → signatus {
     redde x.longitudo()
 }
 "#,
@@ -1110,10 +1110,10 @@ fn air_lane_bare_conversio_declines_inside_admitted_handler_region() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
-functio in_region(textus s, bivalens bad) → numerus {
+functio in_region(textus s, bivalens bad) → signatus {
     fac {
         si bad { iace "x" }
-        sit numerus v ← s ↦ numerus
+        sit signatus v ← s ↦ signatus
         redde v
     } cape err { redde 1 }
 }
@@ -1138,8 +1138,8 @@ fn nested_range_clause_reaches_air_purity_checks() {
     let diagnostics = analyze(
         r#"
 @ radix lane "air"
-functio grid(numerus m, numerus n) → numerus {
-    varia numerus total ← 0
+functio grid(signatus m, signatus n) → signatus {
+    varia signatus total ← 0
     itera ab 0‥m, ab 0‥n sit i, j {
         total ← i
     }
@@ -1205,7 +1205,7 @@ fn air_rejects_unproven_integer_store_with_its_own_issue() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
-functio sum(numerus a, numerus b) → numerus {
+functio sum(signatus a, signatus b) → signatus {
     redde a + b
 }
 "#,
@@ -1249,7 +1249,7 @@ fn air_admits_apud_coordinate_arithmetic_proven_by_tensor_dims() {
 functio pick(tensor<f32, [4, 4]> x) → tensor<f32, [4, 4]> ⇥ textus {
     varia tensor<f32, [4, 4]> acc ← copy x
     itera ex x apud [i, j] sit cell {
-        sit numerus idx ← i * 2 + j
+        sit signatus idx ← i * 2 + j
         si idx ≻ 20 { iace "upper" }
         acc ← acc + x
     }
@@ -1274,8 +1274,8 @@ fn air_rejects_index_arithmetic_over_unbounded_operands() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
-functio pick(numerus a, numerus b) → numerus {
-    sit numerus idx ← a * 2 + b
+functio pick(signatus a, signatus b) → signatus {
+    sit signatus idx ← a * 2 + b
     redde idx
 }
 "#,
@@ -1290,9 +1290,9 @@ fn air_rejects_apud_arithmetic_over_symbolic_tensor_dims() {
     let errors = air_errors(
         r#"
 @ radix lane "air"
-functio pick(numerus n, numerus m) → numerus {
+functio pick(signatus n, signatus m) → signatus {
     itera ab 0‥n sit i {
-        sit numerus k ← i * 2 + m
+        sit signatus k ← i * 2 + m
     }
     redde 0
 }
@@ -1315,8 +1315,8 @@ fn air_rejects_arithmetic_over_declared_numerus_binding_even_if_initializer_is_b
 functio pick(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> {
     varia tensor<f32, [2, 2]> acc ← copy x
     itera ab 0‥16 sit i {
-        sit numerus k ← i * 2 + 1
-        sit numerus m ← k * k
+        sit signatus k ← i * 2 + 1
+        sit signatus m ← k * k
         acc ← acc + x
     }
     redde acc

@@ -6,4 +6,4 @@ diagnostics = ["E1877"]
 check_only = true
 
 +++ faber
-type Unordered = heap<list<int>>
+type Unordered = heap<list<signed>>

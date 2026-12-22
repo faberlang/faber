@@ -14,7 +14,7 @@ fn interface_assoc_size_rows_lower_into_hir() {
             .expect("load English locale pack"),
     );
     let result = analyze_source_with_config(
-        "interface Forma {\n    const size N\n    fn lege() → int\n}\n\nfn main() {\n    print 0\n}\n",
+        "interface Forma {\n    const size N\n    fn lege() → signed\n}\n\nfn main() {\n    print 0\n}\n",
         config,
     );
     assert!(
@@ -51,7 +51,7 @@ fn let_size_witness_is_an_annotation_literal_and_generic_call_extent() {
             .expect("load English locale pack"),
     );
     let result = analyze_source_with_config(
-        "fn keep_first<size M, size N>(tensor<f32, [M, N]> left, tensor<f32, [M, N]> right) → tensor<f32, [M, N]> {\n    return left\n}\n\nfn main() {\n    let int rows ← 2\n    let size R ← rows\n    let tf32[R, 2] tensor ← tf32[R, 2] {}\n    let tf32[R, 2] inferred ← keep_first(tensor, tensor)\n    print inferred.shape().get(0)\n}\n",
+        "fn keep_first<size M, size N>(tensor<f32, [M, N]> left, tensor<f32, [M, N]> right) → tensor<f32, [M, N]> {\n    return left\n}\n\nfn main() {\n    let signed rows ← 2\n    let size R ← rows\n    let tf32[R, 2] tensor ← tf32[R, 2] {}\n    let tf32[R, 2] inferred ← keep_first(tensor, tensor)\n    print inferred.shape().get(0)\n}\n",
         config,
     );
     assert!(
@@ -86,7 +86,7 @@ fn mutable_int_is_not_a_dimension_witness() {
             .expect("load English locale pack"),
     );
     let mutable = analyze_source_with_config(
-        "fn main() {\n    mut int R ← 2\n    let tf32[R] value ← tf32[R] {}\n}\n",
+        "fn main() {\n    mut signed R ← 2\n    let tf32[R] value ← tf32[R] {}\n}\n",
         config,
     );
     assert!(
@@ -98,7 +98,7 @@ fn mutable_int_is_not_a_dimension_witness() {
                     .iter()
                     .any(|arg| arg.name == "name" && arg.value == "R")
         }),
-        "mutable int remains inadmissible as a dimension: {:?}",
+        "mutable signed remains inadmissible as a dimension: {:?}",
         mutable.diagnostics
     );
 }
@@ -368,7 +368,7 @@ fn assoc_size_supply_rejects_arbitrary_expressions() {
         ],
     );
     crate::test_support::assert_rejects_with_id_la(
-        "genus P { fixum numerus M = 3 fixum magnitudo N = M }",
+        "genus P { fixum signatus M = 3 fixum magnitudo N = M }",
         radix_diagnostics::DiagnosticId::AssocSizeSupplyInvalid,
     );
     crate::test_support::assert_rejects_with_id_la(
@@ -416,7 +416,7 @@ fn assoc_size_still_collides_with_non_size_owner_param() {
 #[test]
 fn assoc_size_forwarding_does_not_enable_ordinary_const_initializers() {
     let result =
-        crate::test_support::analyze_source_la("genus P<magnitudo M> { fixum numerus N = M }");
+        crate::test_support::analyze_source_la("genus P<magnitudo M> { fixum signatus N = M }");
     assert!(
         !result.is_ok(),
         "ordinary const must not acquire the supply-only size frame: {:?}",
@@ -437,15 +437,15 @@ fn static_size_constant_initializers() {
         "const size N = M\nconst size P = N + 1\nconst size M = 4\nfn main() { print P\n }",
         "fn main() { const size N = 4\n const size M = N\n print M\n }",
         "fn main() { const unsigned U = 4\n const size N = U\n print N\n }",
-        "fn main() { const int X = 4\n const size N = X ↦ unsigned\n print N\n }",
+        "fn main() { const signed X = 4\n const size N = X ↦ unsigned\n print N\n }",
         "const unsigned U = 4\nconst size N = U\nfn main() { print N\n }",
         "fn identity(tensor<f32, [N]> x) → tensor<f32, [N]> { return x }\nconst unsigned U = 4\nconst size N = U\nfn main() {}",
         "fn main() { const u32 U = 4\n const size N = U\n print N\n }",
         "fn main() { const u64 U = 4\n const size N = U\n print N\n }",
         "fn main() { const unsigned[32] U = 4\n const size N = U\n print N\n }",
-        "fn main() { const int X = 4\n const size N = X ↦ size\n print N\n }",
+        "fn main() { const signed X = 4\n const size N = X ↦ size\n print N\n }",
         "fn main() { const size N = u32(4)\n print N\n }",
-        "const int X = 4\nconst size N = X ↦ unsigned\nconst size M = N\nfn main() {}",
+        "const signed X = 4\nconst size N = X ↦ unsigned\nconst size M = N\nfn main() {}",
         "fn main() { const size N = 2 + 2\n const size M = N + 1\n print M\n }",
     ] {
         let result = analyze(source);
@@ -473,10 +473,10 @@ fn static_size_constant_initializers() {
         .collect();
     assert_eq!(values, vec![4, 4]);
     for source in [
-        "fn main() { const int X = 4\n const size N = X\n }",
+        "fn main() { const signed X = 4\n const size N = X\n }",
         "fn main() { const signed X = 4\n const size N = X\n }",
         "fn main() { const size N = -1\n }",
-        "fn main() { const unsigned U = 4\n const size N = U ↦ int\n }",
+        "fn main() { const unsigned U = 4\n const size N = U ↦ signed\n }",
         "fn main() { let unsigned U ← 4\n const size N = U\n }",
     ] {
         let result = analyze(source);

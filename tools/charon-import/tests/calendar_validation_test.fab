@@ -40,20 +40,20 @@ import from "norma:process"
 
 import from "norma:value"
 
-const int EXPECTED_ROW_COUNT = 20005
+const signed EXPECTED_ROW_COUNT = 20005
 
 const string EXPECTED_ORDER = "fun:2,fun:3,fun:1,fun:0"
 
 class RunResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
 
 class CompareResult {
     let bool matched
-    let int row_count
-    let int first_diff_line
+    let signed row_count
+    let signed first_diff_line
     let string first_rust
     let string first_faber
 }
@@ -65,7 +65,7 @@ fn find_binary(string tool) → string ⇥ string {
         throw "could not locate `§` binary"(tool)
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
 
     if status ≢ 0 or out.length() ≡ 0 {
@@ -83,7 +83,7 @@ fn run_cmd(list<string> argv, string cwd, map<string, string> env) → RunResult
         throw "failed to invoke command"
     }
 
-    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return RunResult { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn run_cmd_default(list<string> argv, string cwd) → RunResult ⇥ string {
@@ -94,7 +94,7 @@ fn run_cmd_default(list<string> argv, string cwd) → RunResult ⇥ string {
         throw "failed to invoke command"
     }
 
-    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return RunResult { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn read_text(string path) → string ⇥ string {
@@ -179,7 +179,7 @@ fn expect_true(bool cond, string label) → void ⇥ string {
     }
 }
 
-fn expect_eq_int(int actual, int expected, string label) → void ⇥ string {
+fn expect_eq_int(signed actual, signed expected, string label) → void ⇥ string {
     if actual ≢ expected {
         throw "§: expected §, got §"(label, expected, actual)
     }
@@ -283,7 +283,7 @@ fn split_nonempty_lines(string text) → list<string> {
 fn compare_outputs(string rust_stdout, string faber_stdout) → CompareResult {
     let list<string> r_lines ← split_nonempty_lines(rust_stdout)
     let list<string> f_lines ← split_nonempty_lines(faber_stdout)
-    let int limit ← r_lines.length() ⊓ f_lines.length()
+    let signed limit ← r_lines.length() ⊓ f_lines.length()
 
     for exclusive limit let i {
         if r_lines[i] ≢ f_lines[i] {
@@ -300,7 +300,7 @@ fn compare_outputs(string rust_stdout, string faber_stdout) → CompareResult {
     return CompareResult { matched ← true, row_count ← r_lines.length(), first_diff_line ← 0, first_rust ← "", first_faber ← "" }
 }
 
-fn independent_gregorian_leap(int year) → bool {
+fn independent_gregorian_leap(signed year) → bool {
     if year % 400 ≡ 0 then return true
 
     if year % 100 ≡ 0 then return false
@@ -308,7 +308,7 @@ fn independent_gregorian_leap(int year) → bool {
     return year % 4 ≡ 0
 }
 
-fn verify_independent_boundaries(string faber_stdout) → int ⇥ string {
+fn verify_independent_boundaries(string faber_stdout) → signed ⇥ string {
     mut map<string, string> row_by_year ← empty
 
     for from split_nonempty_lines(faber_stdout) let line {
@@ -321,13 +321,13 @@ fn verify_independent_boundaries(string faber_stdout) → int ⇥ string {
         row_by_year[cols[0]] ← line
     }
 
-    let list<int> boundaries ← [-2147483648, -2000000000, -2000, -1900, -400, -100, 0, 100, 400, 1600, 1700, 1800, 1900, 2000, 2100, 2400, 2000000000, 2147483647]
+    let list<signed> boundaries ← [-2147483648, -2000000000, -2000, -1900, -400, -100, 0, 100, 400, 1600, 1700, 1800, 1900, 2000, 2100, 2400, 2000000000, 2147483647]
 
     for from boundaries let y {
         let string key ← "§"(y)
         expect_true(row_by_year.has(key), "boundary year present: " + key)
         let bool leap ← independent_gregorian_leap(y)
-        let int days ← when leap then 366 else 365
+        let signed days ← when leap then 366 else 365
         let string expected_row ← "§\t§\t§"(y, leap, days)
         expect_eq_str(row_by_year[key], expected_row, "independent Gregorian oracle for year " + key)
     }
@@ -345,8 +345,8 @@ fn verify_report_and_notice(string pkg_dir, string notice_path) → void ⇥ str
     let value deps ← value.get(rep, "dependencies")
     expect_true(value.get(deps, "complete") ↦ bool ⊥ false, "report dependencies.complete")
     let value counts ← value.get(deps, "counts")
-    expect_eq_int(value.get(counts, "body") ↦ int ⊥ -1, 4, "report dependencies.counts.body")
-    expect_eq_int(value.get(counts, "blocker") ↦ int ⊥ -1, 0, "report dependencies.counts.blocker")
+    expect_eq_int(value.get(counts, "body") ↦ signed ⊥ -1, 4, "report dependencies.counts.body")
+    expect_eq_int(value.get(counts, "blocker") ↦ signed ⊥ -1, 0, "report dependencies.counts.blocker")
     let list<value> unresolved ← require_list(rep, "unresolved_items", "import-report.json")
     expect_eq_int(unresolved.length(), 0, "report unresolved_items count")
     let value src ← value.get(rep, "source")
@@ -456,7 +456,7 @@ fn verify_dead_local_write_control(string fsh_bin, string importer_entry, string
     for from fds let entry {
         let value ok_val ← value.get(entry, "Ok")
 
-        if ok_val ⊨ map<string, value> and value.get(ok_val, "def_id") ↦ int ⊥ -1 ≡ 0 {
+        if ok_val ⊨ map<string, value> and value.get(ok_val, "def_id") ↦ signed ⊥ -1 ≡ 0 {
             let map<string, value> ok_map ↤ ok_val ⊥ empty
             let value body_val ← value.get(ok_val, "body")
             let map<string, value> body_map ↤ body_val ⊥ empty
@@ -623,7 +623,7 @@ fn run_all(string repo_root) → void ⇥ string {
         }
 
         expect_eq_int(cmp.row_count, EXPECTED_ROW_COUNT, "full 20,005-row count matched")
-        let int boundary_count ← verify_independent_boundaries(faber_run.stdout)
+        let signed boundary_count ← verify_independent_boundaries(faber_run.stdout)
         verify_charon_diff_protocol(fsh_bin, repo_root, tmp_dir)
         let CompareResult mut_cmp ← verify_mutated_constant_control(faber_bin, pkg_dir, rust_run.stdout, tmp_dir, restricted_env)
         verify_unexpanded_control(fsh_bin, importer_entry, unexp_llbc, unexp_prov, tmp_dir)

@@ -7,7 +7,7 @@ diagnostics = ["E0900"]
 importa ex "norma:console"
 
 incipit {
-  sit tensor<numerus, [3]> grid ← vacua
-  sit numerus mean ← grid.mean()
+  sit tensor<signatus, [3]> grid ← vacua
+  sit signatus mean ← grid.mean()
   console.out ⇇ "§\n"( mean)
 }

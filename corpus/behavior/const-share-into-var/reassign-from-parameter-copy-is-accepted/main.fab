@@ -6,8 +6,8 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(lista<numerus> xs) → numerus {
-    varia lista<numerus> ys ← []
+functio f(lista<signatus> xs) → signatus {
+    varia lista<signatus> ys ← []
     ys ← exemplum xs
     ys.appende(1)
     redde ys.longitudo()

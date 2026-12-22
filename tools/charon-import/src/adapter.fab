@@ -47,7 +47,7 @@ const string REASON_UNSUPPORTED_WIDTH = "unsupported_pointer_width"
 class AdapterSignature {
     let list<string> inputs
     let string output
-    let int ∪ none pointer_width_bits
+    let signed ∪ none pointer_width_bits
 }
 
 @ public
@@ -74,7 +74,7 @@ class AdapterPlan {
     let bool prefer_included_bodies
     let list<string> included_body_ids
     let string charon_version
-    let int pointer_width_bits
+    let signed pointer_width_bits
 }
 
 @ public
@@ -103,7 +103,7 @@ class ResolutionAcc {
     mut list<diagnostic.Diagnostic> blockers = []
 }
 
-fn is_ident_byte(int b) → bool {
+fn is_ident_byte(signed b) → bool {
     let bool is_upper ← b ≽ 65 and b ≼ 90
     let bool is_lower ← b ≽ 97 and b ≼ 122
     let bool is_digit ← b ≽ 48 and b ≼ 57
@@ -119,7 +119,7 @@ fn flush_type_token(string token, string usize_ty, string isize_ty) → string {
 }
 
 @ public
-fn normalize_type_name(string ty_name, int pointer_width_bits) → string {
+fn normalize_type_name(string ty_name, signed pointer_width_bits) → string {
     if pointer_width_bits ≢ 32 and pointer_width_bits ≢ 64 {
         panic "charon-import: unsupported target pointer width §-bit (expected 32 or 64)"(pointer_width_bits)
     }
@@ -131,7 +131,7 @@ fn normalize_type_name(string ty_name, int pointer_width_bits) → string {
     mut list<b8> tok ← []
 
     for from src let raw_byte {
-        let int b ← (raw_byte ↦ u8) ↦ int
+        let signed b ← (raw_byte ↦ u8) ↦ signed
 
         if is_ident_byte(b) {
             tok.append(raw_byte)
@@ -154,7 +154,7 @@ fn normalize_type_name(string ty_name, int pointer_width_bits) → string {
     return out
 }
 
-fn normalize_inputs(list<string> inputs, int pointer_width_bits) → list<string> {
+fn normalize_inputs(list<string> inputs, signed pointer_width_bits) → list<string> {
     mut list<string> out ← []
 
     for from inputs let ty {
@@ -181,7 +181,7 @@ fn sha256_hex(string text) → string {
 }
 
 @ public
-fn compute_signature_digest(string rust_path, AdapterSignature sig, int pointer_width_bits) → string {
+fn compute_signature_digest(string rust_path, AdapterSignature sig, signed pointer_width_bits) → string {
     let list<string> norm_in ← normalize_inputs(sig.inputs, pointer_width_bits)
     let string norm_out ← normalize_type_name(sig.output, pointer_width_bits)
     mut map<string, value> obj ← empty
@@ -243,8 +243,8 @@ fn find_exact_path_matches(AdapterRegistry registry, string rust_path) → list<
     return matches
 }
 
-fn entry_matches_signature(AdapterEntry entry, AdapterSignature target_norm, int pointer_width_bits) → bool {
-    let int ∪ none req_width ← entry.signature.pointer_width_bits
+fn entry_matches_signature(AdapterEntry entry, AdapterSignature target_norm, signed pointer_width_bits) → bool {
+    let signed ∪ none req_width ← entry.signature.pointer_width_bits
 
     if req_width ≢ null and req_width ≢ pointer_width_bits then return false
 
@@ -253,7 +253,7 @@ fn entry_matches_signature(AdapterEntry entry, AdapterSignature target_norm, int
     return lists_equal_str(entry_in, target_norm.inputs) and entry_out ≡ target_norm.output
 }
 
-fn filter_signature_matches(list<AdapterEntry> path_matches, AdapterSignature target_norm, int pointer_width_bits) → list<AdapterEntry> {
+fn filter_signature_matches(list<AdapterEntry> path_matches, AdapterSignature target_norm, signed pointer_width_bits) → list<AdapterEntry> {
     mut list<AdapterEntry> out ← []
 
     for from path_matches let entry {
@@ -276,7 +276,7 @@ fn format_candidate_labels(list<AdapterEntry> entries) → string {
     return ordered.join(", ")
 }
 
-fn format_width_suffix(int ∪ none width_bits) → string {
+fn format_width_suffix(signed ∪ none width_bits) → string {
     if width_bits ≢ null {
         return " [§-bit]"(width_bits)
     }
@@ -296,7 +296,7 @@ fn format_candidate_signatures(list<AdapterEntry> entries) → string {
     return ordered.join("; ")
 }
 
-fn extract_node_signature(reach.ReachNode node, index.DeclIndex decl_index, int pointer_width_bits) → AdapterSignature ∪ none {
+fn extract_node_signature(reach.ReachNode node, index.DeclIndex decl_index, signed pointer_width_bits) → AdapterSignature ∪ none {
     let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, node.typed_id)
 
     if entry ≡ null then return null
@@ -566,7 +566,7 @@ fn parse_doc(string raw) → value {
     }
 }
 
-fn make_entry(string adapter_id, string version, string rust_path, list<string> inputs, string output, int ∪ none width_bits, string ∪ none exp_charon, string ∪ none exp_digest) → AdapterEntry {
+fn make_entry(string adapter_id, string version, string rust_path, list<string> inputs, string output, signed ∪ none width_bits, string ∪ none exp_charon, string ∪ none exp_digest) → AdapterEntry {
     let AdapterSignature sig ← AdapterSignature { inputs ← inputs, output ← output, pointer_width_bits ← width_bits }
     return AdapterEntry { adapter_id ← adapter_id, version ← version, rust_path ← rust_path, signature ← sig, preconditions ← ["pure scalar operation"], faber_module ← "./scalar_adapters", faber_symbol ← "wrapping_mul_u64", adapter_file ← "scalar_adapters.fab", expected_charon_version ← exp_charon, expected_signature_digest ← exp_digest }
 }

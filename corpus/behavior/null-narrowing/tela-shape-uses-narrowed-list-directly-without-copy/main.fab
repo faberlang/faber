@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(lista<textus> ∪ nihil nodes) → numerus {
+functio f(lista<textus> ∪ nihil nodes) → signatus {
     si nodes ⊭ nihil ergo redde nodes.longitudo() + nodes[0].longitudo()
 
     redde 0

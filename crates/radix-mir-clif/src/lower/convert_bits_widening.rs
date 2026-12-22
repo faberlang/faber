@@ -16,7 +16,7 @@ impl FunctionLower<'_, '_> {
     ) -> Lowered<(Value, Option<(Value, Failure)>)> {
         let bare = matches!(
             resolve(self.state.input.types, conversion.target_ty.semantic_id()),
-            Type::Primitive(Primitive::Int)
+            Type::Primitive(Primitive::Int | Primitive::Signed)
         );
         let pattern = self.mask_pattern(value, width);
         if bare {

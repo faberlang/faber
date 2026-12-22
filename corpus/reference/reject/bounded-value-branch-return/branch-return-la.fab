@@ -18,11 +18,11 @@ check_only = true
 +++ faber
 importa ex "norma:console"
 
-functio take(bivalens b, lista<numerus, [4]> a) → lista<numerus, [4]> {
+functio take(bivalens b, lista<signatus, [4]> a) → lista<signatus, [4]> {
     redde ubi b ergo [1] secus a
 }
 
 incipit {
-    sit lista<numerus, [4]> a ← [1]
+    sit lista<signatus, [4]> a ← [1]
     console.out ⇇ "§\n"(take(verum, a)[0])
 }

@@ -9,7 +9,7 @@ importa ex "norma:console"
 
 incipit {
     sit valor raw ← [9007199254740993, 7, -9007199254740993]
-    sit lista<numerus> values ← raw ↦ lista<numerus>
+    sit lista<signatus> values ← raw ↦ lista<signatus>
     console.out ⇇ "§\n"(values[0])
     console.out ⇇ "§\n"(values[1])
     console.out ⇇ "§\n"(values[2])

@@ -7,7 +7,7 @@ check_only = true
 +++ faber
 @ faber contract "ordering"
 implendum Orderable<T> {
-    functio compare(T other) → numerus
+    functio compare(T other) → signatus
 }
 
 @ faber contract "closing"

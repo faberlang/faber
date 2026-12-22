@@ -15,7 +15,7 @@ no_expected = "prints-nothing"
 check_only = true
 
 +++ faber
-fn value() → int {
-    let int answer ← 1 # preserved trailing comment
+fn value() → signed {
+    let signed answer ← 1 # preserved trailing comment
     return answer
 }

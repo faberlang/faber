@@ -49,14 +49,14 @@ class LocalInfo {
 class FoldArrayInfo {
     let string values
     let string indices
-    let int lanes
+    let signed lanes
 }
 
 @ public {}
 class ExtentLoad {
     let string reg
     let string symbol
-    let int offset
+    let signed offset
 }
 
 @ public {}
@@ -64,8 +64,8 @@ class SwarFact {
     # One of "Alias", "EvenBytes", "ShrWord", "MaskedShl", "OddBytes",
     #        "BytePairSum", "ByteSumMul64", "ByteSumMul32", "ByteSum"
     let string kind
-    let int root
-    let int shift
+    let signed root
+    let signed shift
 }
 
 @ public {}
@@ -90,11 +90,11 @@ class PtxModule {
     mut bool uses_fmod
     mut bool uses_fmod_f32
 
-    fn add_shared(string symbol, int align, int bytes) → void {
+    fn add_shared(string symbol, signed align, signed bytes) → void {
         self.globals.append(".shared .align § .b8 §[§];"(align, symbol, bytes))
     }
 
-    fn add_const_array(string symbol, int align, string ty_name, int len, list<string> items) → void {
+    fn add_const_array(string symbol, signed align, string ty_name, signed len, list<string> items) → void {
         self.globals.append(".const .align § .§ §[§] = { § };"(align, ty_name, symbol, len, items.join(", ")))
     }
 }
@@ -108,18 +108,18 @@ fn new_module() → PtxModule {
 class KernelSnapshot {
     let list<string> body_lines
     let list<string> prologue_lines
-    let list<int> counts
-    let int labels
-    let map<int, LocalInfo> locals
+    let list<signed> counts
+    let signed labels
+    let map<signed, LocalInfo> locals
     let map<string, string> specials
     let map<string, list<string>> decimals
     let map<string, string> load_bases
     let map<string, string> slab_bases
-    let map<int, string> index_offsets
-    let map<int, SwarFact> swar_facts
+    let map<signed, string> index_offsets
+    let map<signed, SwarFact> swar_facts
     let map<string, cuda_types.RegValue> lanes
     let map<string, bool> used_extents
-    let map<int, list<cuda_types.RegValue>> wide_vars
+    let map<signed, list<cuda_types.RegValue>> wide_vars
     let FaultTarget fault_target
 }
 
@@ -129,16 +129,16 @@ class KernelPrinter {
     let list<program.Scratch> scratch_decls
     let string tier
     let string determinism
-    let int subgroup
+    let signed subgroup
     let program.Work kernel
     let program.Launch launch
     let body.Body decoded
     mut cuda_facts.Facts facts
     let string entry
     mut PtxModule module
-    mut list<int> counts
-    mut int labels
-    mut int broadcasts
+    mut list<signed> counts
+    mut signed labels
+    mut signed broadcasts
     mut list<string> prologue_lines
     mut list<string> body_lines
     mut list<string> params
@@ -159,25 +159,25 @@ class KernelPrinter {
     mut map<string, SharedInfo> shared
     mut map<string, PrivateInfo> privates
     mut list<string> local_decls
-    mut map<int, LocalInfo> locals
-    mut map<int, bool> reduced_bindings
-    mut map<int, list<cuda_types.RegValue>> wide_vars
+    mut map<signed, LocalInfo> locals
+    mut map<signed, bool> reduced_bindings
+    mut map<signed, list<cuda_types.RegValue>> wide_vars
     mut map<string, bool> var_regs
     mut map<string, list<string>> decimals
     mut map<string, string> specials
     mut map<string, string> load_bases
-    mut map<int, string> index_offsets
-    mut map<int, SwarFact> swar_facts
+    mut map<signed, string> index_offsets
+    mut map<signed, SwarFact> swar_facts
     mut map<string, cuda_types.RegValue> lanes
     mut map<string, FoldArrayInfo> fold_arrays
-    mut map<int, FragmentState> frags
+    mut map<signed, FragmentState> frags
     mut list<string> loop_exits
     mut string fault_reg
     mut FaultTarget fault_target
     mut map<string, bool> symbols
 
-    fn reg(int cls) → string {
-        let int next ← self.counts[cls] + 1
+    fn reg(signed cls) → string {
+        let signed next ← self.counts[cls] + 1
         self.counts[cls] ← next
         return "§§"(cuda_types.class_prefix(cls), next)
     }
@@ -257,7 +257,7 @@ class KernelPrinter {
         return glb
     }
 
-    fn extent_reg(string buffer, int axis) → string ∪ none {
+    fn extent_reg(string buffer, signed axis) → string ∪ none {
         let string key ← "§.§"(buffer, axis)
 
         if ¬ self.extents.has(key) {
@@ -283,7 +283,7 @@ class KernelPrinter {
         let list<string> words ← when maybe_words ≡ null then empty_words else maybe_words
         let string origin ← words[0]
         let BufInfo buf ← self.buffers.get(param) ⁇ BufInfo { base ← "", elem ← "f32" }
-        let int sz ← cuda_types.ty_bytes(buf.elem)
+        let signed sz ← cuda_types.ty_bytes(buf.elem)
         let string eff ← self.reg(cuda_types.REG_DOUBLE)
 
         if sz ≡ 1 {
@@ -349,8 +349,8 @@ class KernelPrinter {
         return lane
     }
 
-    fn bind_slot(record.Binding b) → int {
-        let int slot ← self.bindings.length()
+    fn bind_slot(record.Binding b) → signed {
+        let signed slot ← self.bindings.length()
         self.bindings.append(b)
         return slot
     }
@@ -368,13 +368,13 @@ class KernelPrinter {
             pl.append(x)
         }
 
-        mut list<int> cnt ← empty
+        mut list<signed> cnt ← empty
 
         for from self.counts let x {
             cnt.append(x)
         }
 
-        mut map<int, LocalInfo> loc ← empty
+        mut map<signed, LocalInfo> loc ← empty
 
         for from self.locals.keys() let k {
             loc.put(k, self.locals.get(k) ⁇ LocalInfo { kind ← "Value", value ← cuda_types.val("", ""), wide_ty ← "" })
@@ -408,13 +408,13 @@ class KernelPrinter {
             sb.put(k, self.slab_bases.get(k) ⁇ "")
         }
 
-        mut map<int, string> io ← empty
+        mut map<signed, string> io ← empty
 
         for from self.index_offsets.keys() let k {
             io.put(k, self.index_offsets.get(k) ⁇ "")
         }
 
-        mut map<int, SwarFact> sw ← empty
+        mut map<signed, SwarFact> sw ← empty
 
         for from self.swar_facts.keys() let k {
             sw.put(k, self.swar_facts.get(k) ⁇ SwarFact { kind ← "", root ← -1, shift ← 0 })
@@ -432,7 +432,7 @@ class KernelPrinter {
             ue.put(k, self.used_extents.get(k) ⁇ false)
         }
 
-        mut map<int, list<cuda_types.RegValue>> wv ← empty
+        mut map<signed, list<cuda_types.RegValue>> wv ← empty
 
         for from self.wide_vars.keys() let k {
             let list<cuda_types.RegValue> ∪ none maybe_w ← self.wide_vars.get(k)
@@ -464,7 +464,7 @@ class KernelPrinter {
     }
 
     fn finish_entry() → string ⇥ protocol.EmitError {
-        let list<int> wg ← literal_workgroup(self.launch)
+        let list<signed> wg ← literal_workgroup(self.launch)
         mut list<string> parts ← [".visible .entry §(\n"(self.entry)]
         mut list<string> p_lines ← empty
 
@@ -476,7 +476,7 @@ class KernelPrinter {
         parts.append("\n)\n.maxntid §, §, §\n{\n"(wg[0], wg[1], wg[2]))
 
         for range 0 ‥ 6 let cls {
-            let int cnt ← self.counts[cls]
+            let signed cnt ← self.counts[cls]
 
             if cnt ≻ 0 {
                 parts.append("    .reg § §<§>;\n"(cuda_types.class_declared(cls), cuda_types.class_prefix(cls), cnt + 1))
@@ -506,12 +506,12 @@ class KernelPrinter {
     }
 }
 
-fn is_pow2(int n) → bool {
+fn is_pow2(signed n) → bool {
     if n ≼ 0 {
         return false
     }
 
-    mut int v ← n
+    mut signed v ← n
 
     for ∞ while v ≻ 1 {
         if v % 2 ≢ 0 {
@@ -525,9 +525,9 @@ fn is_pow2(int n) → bool {
 }
 
 @ public {}
-fn log2_int(int n) → int {
-    mut int v ← n
-    mut int k ← 0
+fn log2_int(signed n) → signed {
+    mut signed v ← n
+    mut signed k ← 0
 
     for ∞ while v ≻ 1 {
         v ← v / 2
@@ -538,8 +538,8 @@ fn log2_int(int n) → int {
 }
 
 @ public {}
-fn literal_workgroup(program.Launch launch) → list<int> ⇥ protocol.EmitError {
-    mut list<int> out ← empty
+fn literal_workgroup(program.Launch launch) → list<signed> ⇥ protocol.EmitError {
+    mut list<signed> out ← empty
 
     for from launch.workgroup let sz {
         if sz.kind ≢ "Literal" {
@@ -556,7 +556,7 @@ fn literal_workgroup(program.Launch launch) → list<int> ⇥ protocol.EmitError
     return out
 }
 
-fn scalar_size_bytes(string sc) → int {
+fn scalar_size_bytes(string sc) → signed {
     switch sc {
         case "F64" {
             return 8
@@ -594,8 +594,8 @@ fn scalar_size_bytes(string sc) → int {
     }
 }
 
-fn align_up(int off, int align) → int {
-    let int rem ← off % align
+fn align_up(signed off, signed align) → signed {
+    let signed rem ← off % align
     return when rem ≡ 0 then off else off + (align - rem)
 }
 
@@ -610,7 +610,7 @@ fn layout_constants_block(sexp.Tree tree, program.Work kernel) → record.Consta
     }
 
     mut list<record.ConstantEntry> entries ← empty
-    mut int size ← 0
+    mut signed size ← 0
 
     for from kernel.params let p {
         if p.kind ≢ "Constants" {
@@ -654,7 +654,7 @@ fn layout_constants_block(sexp.Tree tree, program.Work kernel) → record.Consta
                         let program.TypeInfo ti ← program.decode_type(tree, p.type_node)
 
                         if ti.kind ≡ "Scalar" {
-                            let int sz ← scalar_size_bytes(ti.scalar)
+                            let signed sz ← scalar_size_bytes(ti.scalar)
                             size ← align_up(size, sz)
                             entries.append(record.ConstantEntry { offset ← size, value ← record.constant_scalar(p.name, ti.scalar) })
                             size ← size + sz
@@ -728,7 +728,7 @@ fn ptx_const_item(program.Constant item, string elem) → string ⇥ protocol.Em
 }
 
 @ public {}
-fn new_kernel_printer(sexp.Tree tree, list<program.Scratch> scratch_decls, string tier, string determinism, int subgroup, program.Work kernel, program.Launch launch, body.Body decoded, string entry, string lane_window, PtxModule module) → KernelPrinter ⇥ protocol.EmitError {
+fn new_kernel_printer(sexp.Tree tree, list<program.Scratch> scratch_decls, string tier, string determinism, signed subgroup, program.Work kernel, program.Launch launch, body.Body decoded, string entry, string lane_window, PtxModule module) → KernelPrinter ⇥ protocol.EmitError {
     let cuda_facts.Facts facts ← cuda_facts.new_facts(tree, kernel, launch, decoded, true)
     mut KernelPrinter kp ← KernelPrinter { tree ← tree, scratch_decls ← scratch_decls, tier ← tier, determinism ← determinism, subgroup ← subgroup, kernel ← kernel, launch ← launch, decoded ← decoded, facts ← facts, entry ← entry, module ← module, counts ← [0, 0, 0, 0, 0, 0], labels ← 0, broadcasts ← 0, prologue_lines ← empty, body_lines ← empty, params ← empty, bindings ← empty, buffers ← empty, packed ← empty, scratch ← empty, extents ← empty, extent_loads ← empty, used_extents ← empty, scalars ← empty, fields ← empty, vector_fields ← empty, ranges ← empty, slab_origins ← empty, slab_bases ← empty, lane_window ← lane_window, shared ← empty, privates ← empty, local_decls ← empty, locals ← empty, reduced_bindings ← cuda_facts.reduced_bindings(decoded), wide_vars ← empty, var_regs ← empty, decimals ← empty, specials ← empty, load_bases ← empty, index_offsets ← empty, swar_facts ← empty, lanes ← empty, fold_arrays ← empty, frags ← empty, loop_exits ← empty, fault_reg ← "", fault_target ← FaultTarget { active ← false, label ← "", code_reg ← "", detail_reg ← "" }, symbols ← empty }
     setup_parameters(mut kp)
@@ -746,7 +746,7 @@ fn setup_parameters(mut KernelPrinter kp) → void ⇥ protocol.EmitError {
                 continue
             }
 
-            let int slot ← kp.bind_slot(record.binding_constants(kp.bindings.length(), block))
+            let signed slot ← kp.bind_slot(record.binding_constants(kp.bindings.length(), block))
             let string sym ← "§_p§_constants"(kp.entry, slot)
             kp.params.append(".param .align 8 .b8 §[§]"(sym, block.size))
 
@@ -797,7 +797,7 @@ fn setup_parameters(mut KernelPrinter kp) → void ⇥ protocol.EmitError {
             continue
         }
 
-        let int slot ← kp.bindings.length()
+        let signed slot ← kp.bindings.length()
         let string sym ← "§_p§"(kp.entry, slot)
 
         if p.kind ≡ "Buffer" {
@@ -848,7 +848,7 @@ fn setup_parameters(mut KernelPrinter kp) → void ⇥ protocol.EmitError {
                 throw protocol.internal("invalid record scalar type")
             }
 
-            let int al ← when ti.align ≻ 1 then ti.align else 1
+            let signed al ← when ti.align ≻ 1 then ti.align else 1
             kp.params.append(".param .align § .b8 §[§]"(al, sym, ti.size))
 
             for from ti.fields let f {
@@ -876,8 +876,8 @@ fn setup_parameters(mut KernelPrinter kp) → void ⇥ protocol.EmitError {
                         throw protocol.not_yet("bool vector record fields")
                     }
 
-                    let int lanes ← cuda_types.width_lanes(fti.width)
-                    let int eb ← cuda_types.ty_bytes(cell)
+                    let signed lanes ← cuda_types.width_lanes(fti.width)
+                    let signed eb ← cuda_types.ty_bytes(cell)
                     mut list<cuda_types.RegValue> regs ← empty
 
                     for range 0 ‥ lanes let ln {
@@ -909,7 +909,7 @@ fn setup_parameters(mut KernelPrinter kp) → void ⇥ protocol.EmitError {
 
     for from sc_names let name {
         mut bool found ← false
-        mut int sc_type_node ← -1
+        mut signed sc_type_node ← -1
 
         for from kp.scratch_decls let decl {
             if decl.name ≡ name {
@@ -935,7 +935,7 @@ fn setup_parameters(mut KernelPrinter kp) → void ⇥ protocol.EmitError {
 
         let string elem ← cuda_types.ty_of_kind(ti.kind, ti.scalar)
         cuda_facts.set_scratch_elem(mut kp.facts, name, ti.scalar)
-        let int slot ← kp.bind_slot(record.binding_scratch(kp.bindings.length(), name))
+        let signed slot ← kp.bind_slot(record.binding_scratch(kp.bindings.length(), name))
         let string sym ← "§_p§"(kp.entry, slot)
         kp.params.append(".param .u64 §"(sym))
         kp.scratch.put(name, BufInfo { base ← kp.global_pointer(sym), elem ← elem })
@@ -943,7 +943,7 @@ fn setup_parameters(mut KernelPrinter kp) → void ⇥ protocol.EmitError {
 
     # Fault record bound last if the stage can fault.
     if cuda_facts.faults_with_scratch(kp.facts, kp.decoded) {
-        let int slot ← kp.bind_slot(record.binding_fault_record(kp.bindings.length()))
+        let signed slot ← kp.bind_slot(record.binding_fault_record(kp.bindings.length()))
         let string sym ← "§_p§"(kp.entry, slot)
         kp.params.append(".param .u64 §"(sym))
         kp.fault_reg ← kp.global_pointer(sym)
@@ -986,8 +986,8 @@ fn setup_parameters(mut KernelPrinter kp) → void ⇥ protocol.EmitError {
         }
 
         let string sym ← cuda_types.unique_symbol("§_sh_§"(kp.entry, cuda_types.identifier(arr.name)), mut kp.symbols)
-        let int eb ← cuda_types.ty_bytes(elem)
-        let int al ← when eb ≻ 16 then eb else 16
+        let signed eb ← cuda_types.ty_bytes(elem)
+        let signed al ← when eb ≻ 16 then eb else 16
         kp.module.add_shared(sym, al, eb * len_se.literal)
         kp.shared.put(arr.name, SharedInfo { base ← kp.shared_base(sym), elem ← elem })
     }
@@ -1040,14 +1040,14 @@ fn setup_parameters(mut KernelPrinter kp) → void ⇥ protocol.EmitError {
             }
 
             let string ptx_ty ← when elem ≡ "bool" then "u8" else cuda_types.ty_suffix(elem)
-            let int al ← when elem ≡ "bool" then 1 else cuda_types.ty_bytes(elem)
+            let signed al ← when elem ≡ "bool" then 1 else cuda_types.ty_bytes(elem)
             let string sym ← cuda_types.unique_symbol("§_c_§"(kp.entry, cuda_types.identifier(arr.name)), mut kp.symbols)
             kp.module.add_const_array(sym, al, ptx_ty, len_se.literal, items)
             kp.privates.put(arr.name, PrivateInfo { base ← kp.symbol_base(sym), elem ← elem, space ← "const" })
         }
         else {
-            let int al ← cuda_types.ty_bytes(elem)
-            let int total ← al * len_se.literal
+            let signed al ← cuda_types.ty_bytes(elem)
+            let signed total ← al * len_se.literal
             let string sym ← cuda_types.unique_symbol("§_pr_§"(kp.entry, cuda_types.identifier(arr.name)), mut kp.symbols)
             kp.local_decls.append(".local .align § .b8 §[§];"(al, sym, total))
             kp.privates.put(arr.name, PrivateInfo { base ← kp.symbol_base(sym), elem ← elem, space ← "local" })

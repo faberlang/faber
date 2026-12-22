@@ -12,7 +12,7 @@ fn twice(u8 a) → u8 {
     return a
 }
 
-fn widen(i32 a) → int {
+fn widen(i32 a) → signed {
     return a
 }
 
@@ -23,7 +23,7 @@ main {
     console.print("§"(twice(b)))
     let i32 c ← 7
     console.print("§"(widen(c) + 1))
-    let int d ← c
+    let signed d ← c
     console.print("§"(d))
     let f64 e ← c ↦ f64
     console.print("§"(e))

@@ -20,19 +20,19 @@ import from "./types"
 import from "./wide"
 
 @ public
-const int SLOT_CELL = 1
+const signed SLOT_CELL = 1
 
 @ public
-const int SLOT_OPTION = 2
+const signed SLOT_OPTION = 2
 
 @ public
-const int SLOT_RECORD = 3
+const signed SLOT_RECORD = 3
 
 @ public
-const int MAX_TEXT = 120
+const signed MAX_TEXT = 120
 
 @ public
-const int MAX_DISPLAY = 160
+const signed MAX_DISPLAY = 160
 
 @ public
 const string WRAPPING_INTERMEDIATE = "wrapping value used before its store (faber run reduces it per operation, the language ruling reduces once at the store; pending upstream fix)"
@@ -57,9 +57,9 @@ const string DEC_HIGH = "92233720368.54775807"
 
 @ public
 class Slot {
-    let int kind
+    let signed kind
     let types.Cell cell
-    let int record_def
+    let signed record_def
 }
 
 @ public
@@ -73,8 +73,8 @@ class FnInfo {
 
 @ public
 class FnBody {
-    let int def_id
-    let int node_id
+    let signed def_id
+    let signed node_id
 }
 
 @ public
@@ -95,7 +95,7 @@ class OptionVar {
 @ public
 class ConstEntry {
     let types.Cell cell
-    let int expr_node
+    let signed expr_node
 }
 
 @ public
@@ -108,7 +108,7 @@ class EnumInfo {
 class RecordFieldDef {
     let string name
     let types.Cell cell
-    let int default_expr
+    let signed default_expr
 }
 
 @ public
@@ -119,7 +119,7 @@ class RecordFieldWord {
 
 @ public
 class RecordInstance {
-    let int def_id
+    let signed def_id
     let string group
     let map<string, RecordFieldWord> fields
 }
@@ -161,13 +161,13 @@ class LockstepAxis {
     let bool has_guard
     let string guard_end
     let types.Cell cell
-    let int def_id
+    let signed def_id
     let string name
 }
 
 @ public
 class LockstepAdvance {
-    let int depth
+    let signed depth
     let list<string> stmts
 }
 
@@ -194,14 +194,14 @@ class NameCell {
 @ public
 class ModuleCtx {
     let sexp.Tree tree
-    let list<int> type_nodes
+    let list<signed> type_nodes
     let hir.DisplayTokens display
     let bool has_authored_wide
     mut map<string, FnInfo> funcs
     mut list<FnBody> bodies
     mut map<string, ConstEntry> consts
     mut map<string, EnumInfo> enum_decls
-    mut map<string, int> enum_variants
+    mut map<string, signed> enum_variants
     mut map<string, list<RecordFieldDef>> records
     mut map<string, bool> used_funcs
     mut string err_issue
@@ -232,13 +232,13 @@ class ModuleCtx {
         self.set_err(c.err_issue, c.err_shape, "unsupported on target cobol: §"(c.err_shape))
     }
 
-    fn register_item(int item_node) → void {
-        let list<int> ks ← hir.kids_or_empty(self.tree, item_node)
+    fn register_item(signed item_node) → void {
+        let list<signed> ks ← hir.kids_or_empty(self.tree, item_node)
 
         if ks.length() ≺ 5 or hir.head_sym(self.tree, item_node) ≢ "item" then return
 
-        let int def_id ← hir.decode_def_id(self.tree, ks[2])
-        let int payload ← ks[4]
+        let signed def_id ← hir.decode_def_id(self.tree, ks[2])
+        let signed payload ← ks[4]
         let string tag ← hir.head_sym(self.tree, payload)
 
         if tag ≡ "function" {
@@ -270,18 +270,18 @@ class ModuleCtx {
         }
     }
 
-    fn register_type_alias(int node) → void {
-        let list<int> ks ← hir.kids_or_empty(self.tree, node)
+    fn register_type_alias(signed node) → void {
+        let list<signed> ks ← hir.kids_or_empty(self.tree, node)
 
         if ks.length() ≽ 3 and hir.kids_or_empty(self.tree, ks[2]).length() ≻ 1 {
             self.fail_not_yet("generic type alias")
         }
     }
 
-    fn validate_const_cell(types.Cell cell, int val_expr) → bool {
+    fn validate_const_cell(types.Cell cell, signed val_expr) → bool {
         if cell.kind ≡ types.CELL_TEXT {
-            let int vk ← hir.expr_kind(self.tree, val_expr)
-            let list<int> vks ← hir.kids_or_empty(self.tree, vk)
+            let signed vk ← hir.expr_kind(self.tree, val_expr)
+            let list<signed> vks ← hir.kids_or_empty(self.tree, vk)
 
             if hir.head_sym(self.tree, vk) ≢ "literal" or vks.length() ≺ 2 or hir.head_sym(self.tree, vks[1]) ≢ "string" {
                 self.fail_not_yet("text constant other than a literal")
@@ -299,8 +299,8 @@ class ModuleCtx {
         return true
     }
 
-    fn register_constant(int def_id, int node) → void {
-        let list<int> ks ← hir.kids_or_empty(self.tree, node)
+    fn register_constant(signed def_id, signed node) → void {
+        let list<signed> ks ← hir.kids_or_empty(self.tree, node)
 
         if ks.length() ≺ 7 {
             self.fail_unsupported("malformed constant")
@@ -312,8 +312,8 @@ class ModuleCtx {
             return
         }
 
-        let int val_expr ← ks[3]
-        let int ty_id ← when ¬hir.is_nil(self.tree, ks[2]) then hir.parse_int_atom(self.tree, ks[2]) else hir.expr_ty(self.tree, val_expr)
+        let signed val_expr ← ks[3]
+        let signed ty_id ← when ¬hir.is_nil(self.tree, ks[2]) then hir.parse_int_atom(self.tree, ks[2]) else hir.expr_ty(self.tree, val_expr)
 
         if ty_id ≺ 0 {
             self.fail_unsupported("untyped constant")
@@ -332,8 +332,8 @@ class ModuleCtx {
         self.consts["§"(def_id)] ← ConstEntry { cell ← cell, expr_node ← val_expr }
     }
 
-    fn register_enum(int def_id, int node) → void {
-        let list<int> ks ← hir.kids_or_empty(self.tree, node)
+    fn register_enum(signed def_id, signed node) → void {
+        let list<signed> ks ← hir.kids_or_empty(self.tree, node)
 
         if ks.length() ≺ 5 {
             self.fail_unsupported("malformed enum")
@@ -347,7 +347,7 @@ class ModuleCtx {
 
         let string ename ← hir.unquote_string(self.tree, ks[1])
         mut list<string> vnames ← []
-        mut int idx ← 0
+        mut signed idx ← 0
         mut bool first ← true
 
         for from hir.kids_or_empty(self.tree, ks[4]) let vnode {
@@ -356,7 +356,7 @@ class ModuleCtx {
                 continue
             }
 
-            let list<int> vks ← hir.kids_or_empty(self.tree, vnode)
+            let list<signed> vks ← hir.kids_or_empty(self.tree, vnode)
 
             if vks.length() ≺ 4 then continue
 
@@ -365,7 +365,7 @@ class ModuleCtx {
                 return
             }
 
-            let int vdef ← hir.decode_def_id(self.tree, vks[1])
+            let signed vdef ← hir.decode_def_id(self.tree, vks[1])
             self.enum_variants["§"(vdef)] ← idx
             vnames.append(hir.unquote_string(self.tree, vks[2]))
             idx ← idx + 1
@@ -374,8 +374,8 @@ class ModuleCtx {
         self.enum_decls["§"(def_id)] ← EnumInfo { name ← ename, variants ← vnames }
     }
 
-    fn build_struct_field(int fnode) → RecordFieldDef ∪ none {
-        let list<int> fks ← hir.kids_or_empty(self.tree, fnode)
+    fn build_struct_field(signed fnode) → RecordFieldDef ∪ none {
+        let list<signed> fks ← hir.kids_or_empty(self.tree, fnode)
 
         if fks.length() ≺ 8 then return null
 
@@ -396,12 +396,12 @@ class ModuleCtx {
             return null
         }
 
-        let int def_expr ← when hir.is_nil(self.tree, fks[7]) then (-1) else fks[7]
+        let signed def_expr ← when hir.is_nil(self.tree, fks[7]) then (-1) else fks[7]
         return RecordFieldDef { name ← hir.unquote_string(self.tree, fks[2]), cell ← cell, default_expr ← def_expr }
     }
 
-    fn register_struct(int def_id, int node) → void {
-        let list<int> ks ← hir.kids_or_empty(self.tree, node)
+    fn register_struct(signed def_id, signed node) → void {
+        let list<signed> ks ← hir.kids_or_empty(self.tree, node)
 
         if ks.length() ≺ 6 {
             self.fail_unsupported("malformed struct")
@@ -435,7 +435,7 @@ class ModuleCtx {
         self.records["§"(def_id)] ← out_fields
     }
 
-    fn validate_function_flags(list<int> ks) → bool {
+    fn validate_function_flags(list<signed> ks) → bool {
         if hir.kids_or_empty(self.tree, ks[2]).length() ≻ 1 {
             self.fail_not_yet("generic function")
             return false
@@ -451,7 +451,7 @@ class ModuleCtx {
             return false
         }
 
-        let list<int> flags ← hir.kids_or_empty(self.tree, ks[9])
+        let list<signed> flags ← hir.kids_or_empty(self.tree, ks[9])
 
         if flags.length() ≽ 9 {
             if hir.parse_bool_atom(self.tree, flags[1]) or hir.parse_bool_atom(self.tree, flags[2]) {
@@ -473,7 +473,7 @@ class ModuleCtx {
         return true
     }
 
-    fn build_scalar_param_slot(int pty) → Slot ∪ none {
+    fn build_scalar_param_slot(signed pty) → Slot ∪ none {
         let types.Cell ∪ none opt_cell ← types.optional_integer_cell(self.tree, self.type_nodes, pty, self.has_authored_wide)
 
         if opt_cell ⊭ none {
@@ -502,8 +502,8 @@ class ModuleCtx {
         return null
     }
 
-    fn build_param_slot(int pnode) → Slot ∪ none {
-        let list<int> pks ← hir.kids_or_empty(self.tree, pnode)
+    fn build_param_slot(signed pnode) → Slot ∪ none {
+        let list<signed> pks ← hir.kids_or_empty(self.tree, pnode)
 
         if pks.length() ≺ 8 then return null
 
@@ -517,7 +517,7 @@ class ModuleCtx {
             return null
         }
 
-        let int pty ← hir.parse_int_atom(self.tree, pks[3])
+        let signed pty ← hir.parse_int_atom(self.tree, pks[3])
         let types.RecordSlot rs ← types.record_slot(self.tree, self.type_nodes, pty)
 
         if rs.present {
@@ -530,13 +530,13 @@ class ModuleCtx {
         return self.build_scalar_param_slot(pty)
     }
 
-    fn build_fn_return(int rnode, string fname, list<Slot> params) → FnInfo ∪ none {
+    fn build_fn_return(signed rnode, string fname, list<Slot> params) → FnInfo ∪ none {
         mut types.Cell ret ← types.cell_simple(types.CELL_VOID)
         mut bool ret_has_opt ← false
         mut types.Cell ret_opt ← types.cell_simple(types.CELL_VOID)
 
         if ¬hir.is_nil(self.tree, rnode) {
-            let int rty ← hir.parse_int_atom(self.tree, rnode)
+            let signed rty ← hir.parse_int_atom(self.tree, rnode)
 
             if types.record_slot(self.tree, self.type_nodes, rty).present {
                 self.fail_not_yet(SHARED_RESULT)
@@ -575,12 +575,12 @@ class ModuleCtx {
         return FnInfo { name ← fname, params ← params, ret ← ret, ret_has_option ← ret_has_opt, ret_option ← ret_opt }
     }
 
-    fn register_function(int def_id, int node) → void {
-        let list<int> ks ← hir.kids_or_empty(self.tree, node)
+    fn register_function(signed def_id, signed node) → void {
+        let list<signed> ks ← hir.kids_or_empty(self.tree, node)
 
         if ks.length() ≺ 10 then return
 
-        let list<int> flags ← hir.kids_or_empty(self.tree, ks[9])
+        let list<signed> flags ← hir.kids_or_empty(self.tree, ks[9])
 
         if flags.length() ≽ 9 and hir.parse_bool_atom(self.tree, flags[8]) then return
 
@@ -624,7 +624,7 @@ class ModuleCtx {
     }
 }
 
-fn field_is_static(sexp.Tree tree, int anns_node) → bool {
+fn field_is_static(sexp.Tree tree, signed anns_node) → bool {
     mut bool first ← true
 
     for from hir.kids_or_empty(tree, anns_node) let anode {
@@ -633,7 +633,7 @@ fn field_is_static(sexp.Tree tree, int anns_node) → bool {
             continue
         }
 
-        let list<int> aks ← hir.kids_or_empty(tree, anode)
+        let list<signed> aks ← hir.kids_or_empty(tree, anode)
 
         if aks.length() ≽ 2 {
             let string fam ← hir.unquote_string(tree, aks[1])
@@ -646,8 +646,8 @@ fn field_is_static(sexp.Tree tree, int anns_node) → bool {
 }
 
 @ public
-fn new_module_ctx(sexp.Tree tree, int artifact_id) → ModuleCtx {
-    let list<int> tnodes ← hir.extract_type_nodes(tree, artifact_id)
+fn new_module_ctx(sexp.Tree tree, signed artifact_id) → ModuleCtx {
+    let list<signed> tnodes ← hir.extract_type_nodes(tree, artifact_id)
     let hir.DisplayTokens disp ← hir.extract_display_tokens(tree, artifact_id)
     let bool has_aw ← hir.type_table_provenance_node(tree, artifact_id, "authored-wide-int") ≽ 0
     return ModuleCtx {
@@ -682,11 +682,11 @@ fn ring_symbol(string op) → string {
 @ public
 fn negate(string test) → string {
     let list<b8> bytes ← text.encode(test)
-    let int n ← bytes.length()
-    mut int depth ← 0
+    let signed n ← bytes.length()
+    mut signed depth ← 0
 
     for exclusive n let idx {
-        let int b ← (bytes[idx] ↦ u8) ↦ int
+        let signed b ← (bytes[idx] ↦ u8) ↦ signed
 
         if b ≡ 40 {
             depth ← depth + 1
@@ -761,7 +761,7 @@ fn is_decimal_literal_text(string s) → bool {
     let list<b8> bytes ← text.encode(s)
 
     for from bytes let b {
-        let int c ← (b ↦ u8) ↦ int
+        let signed c ← (b ↦ u8) ↦ signed
 
         if ¬((c ≽ 48 and c ≼ 57) or c ≡ 46) then return false
     }
@@ -770,14 +770,14 @@ fn is_decimal_literal_text(string s) → bool {
 }
 
 @ public
-fn shows_exactly(sexp.Tree tree, int expr_node) → bool {
-    let int e ← hir.strip(tree, expr_node)
-    let int k ← hir.expr_kind(tree, e)
+fn shows_exactly(sexp.Tree tree, signed expr_node) → bool {
+    let signed e ← hir.strip(tree, expr_node)
+    let signed k ← hir.expr_kind(tree, e)
 
     if k ≺ 0 then return true
 
     let string tag ← hir.head_sym(tree, k)
-    let list<int> ks ← sexp.kids_of(tree, k)
+    let list<signed> ks ← sexp.kids_of(tree, k)
 
     if tag ≡ "binary" and ks.length() ≽ 4 {
         if (sexp.text(tree, ks[1])) ≡ "mul" then return false
@@ -791,7 +791,7 @@ fn shows_exactly(sexp.Tree tree, int expr_node) → bool {
 }
 
 @ public
-fn repeat_indent(int n) → string {
+fn repeat_indent(signed n) → string {
     mut list<string> parts ← []
 
     for exclusive n let ? {
@@ -804,7 +804,7 @@ fn repeat_indent(int n) → string {
 @ public
 class UnitState {
     mut list<string> lines
-    mut int indent
+    mut signed indent
     mut list<string> decls
     mut map<string, bool> declared
     mut map<string, bool> used
@@ -813,21 +813,21 @@ class UnitState {
     mut map<string, string> texts
     mut map<string, RecordInstance> records
     mut list<string> callees
-    mut int temp_n
-    mut int edit_n
-    mut int text_n
-    mut int flags_n
-    mut map<string, int> args_n
-    mut int loops
+    mut signed temp_n
+    mut signed edit_n
+    mut signed text_n
+    mut signed flags_n
+    mut map<string, signed> args_n
+    mut signed loops
     mut list<LockstepAdvance> lockstep_advances
-    mut int ranges_n
+    mut signed ranges_n
     let types.Cell ret
     let bool ret_has_option
     let types.Cell ret_option
     let bool in_main
     mut bool traps
     mut bool exact
-    mut int exact_slots
+    mut signed exact_slots
     mut string err_issue
     mut string err_shape
     mut string err_msg
@@ -907,7 +907,7 @@ class UnitState {
         return name
     }
 
-    fn sized_text_temp(int width) → string {
+    fn sized_text_temp(signed width) → string {
         self.text_n ← self.text_n + 1
         let string name ← "B-§-§"(self.text_n, width)
         self.declare(name, "PIC X(§)"(width))
@@ -923,19 +923,19 @@ class UnitState {
         }
 
         let string tag ← cell.tag()
-        let int next_n ← (self.args_n.get(tag) coalesce 0) + 1
+        let signed next_n ← (self.args_n.get(tag) coalesce 0) + 1
         self.args_n[tag] ← next_n
         let string name ← "A-§-§"(tag, next_n)
         self.declare(name, usage)
         return name
     }
 
-    fn trap_call(int code) → string {
+    fn trap_call(signed code) → string {
         self.traps ← true
         return «CALL "FABER-TRAP" USING BY CONTENT §»(code)
     }
 
-    fn guarded(string head, string end_kw, int code) → void {
+    fn guarded(string head, string end_kw, signed code) → void {
         self.emit(head)
         self.indent ← self.indent + 1
         let string trap_stmt ← self.trap_call(code)
@@ -978,7 +978,7 @@ class UnitState {
         return "§"(bound)
     }
 
-    fn reduce(string value, int width) → string {
+    fn reduce(string value, signed width) → string {
         let i128 lo ← types.range_low(width)
         let i128 hi ← types.range_high(width)
         let i128 modulus ← hi - lo + (1 ↦ i128)
@@ -1062,14 +1062,14 @@ class UnitState {
         return name
     }
 
-    fn exact_call(int op, string l, string r, string out, string scalar) → void {
+    fn exact_call(signed op, string l, string r, string out, string scalar) → void {
         self.exact ← true
         self.traps ← true
         self.emit(«CALL "FABER-WIDE" USING BY CONTENT §»(op))
         self.emit("    BY REFERENCE § § § §"(l, r, out, scalar))
     }
 
-    fn exact_op(int op, string l, string r) → string {
+    fn exact_op(signed op, string l, string r) → string {
         let string out ← self.exact_temp()
         let string scratch ← self.temp()
         self.exact_call(op, l, r, out, scratch)
@@ -1147,7 +1147,7 @@ class UnitState {
 
     fn guard_range_lengths(list<RangeLenSpec> specs) → void {
         mut list<string> lengths ← []
-        mut int idx ← 0
+        mut signed idx ← 0
 
         for from specs let spec {
             let string prefix ← "LEN-§-§"(self.ranges_n, idx)
@@ -1194,9 +1194,9 @@ class UnitState {
         }
     }
 
-    fn split_lines_from(int mark) → list<string> {
+    fn split_lines_from(signed mark) → list<string> {
         mut list<string> pre ← []
-        let int total ← self.lines.length()
+        let signed total ← self.lines.length()
 
         if mark ≺ total {
             for range mark ‥ total let i {
@@ -1225,7 +1225,7 @@ class UnitState {
 
     fn finish_with(string exit_stmt) → void {
         let string closing ← "§§"(repeat_indent(self.indent), exit_stmt)
-        let int n ← self.lines.length()
+        let signed n ← self.lines.length()
 
         if n ≻ 0 and self.lines[n - 1] ≡ closing {
             self.lines[n - 1] ← "§."(closing)
@@ -1247,7 +1247,7 @@ class UnitState {
         if filtered.length() ≡ 0 then return ""
 
         mut list<string> out ← ["ENVIRONMENT DIVISION.", "CONFIGURATION SECTION.", "REPOSITORY."]
-        let int last_i ← filtered.length() - 1
+        let signed last_i ← filtered.length() - 1
 
         for exclusive filtered.length() let idx {
             if idx ≡ last_i {

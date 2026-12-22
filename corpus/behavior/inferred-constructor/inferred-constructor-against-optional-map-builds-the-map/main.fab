@@ -11,17 +11,17 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio f() → tabula<textus, numerus> ∪ nihil {
+functio f() → tabula<textus, signatus> ∪ nihil {
     redde _ { "a": 1 }
 }
 
-functio g(tabula<textus, numerus> ∪ nihil m) → numerus {
+functio g(tabula<textus, signatus> ∪ nihil m) → signatus {
     redde 0
 }
 
 incipit {
-    sit tabula<textus, numerus> ∪ nihil m ← _ { "a": 1 }
-    sit tabula<textus, numerus> ∪ nihil e ← _ {}
+    sit tabula<textus, signatus> ∪ nihil m ← _ { "a": 1 }
+    sit tabula<textus, signatus> ∪ nihil e ← _ {}
     console.out ⇇ "§\n"(g(_ { "a": 2 }))
     console.out ⇇ "§\n"(g(f()))
 }

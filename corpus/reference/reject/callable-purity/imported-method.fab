@@ -17,5 +17,5 @@ check_only = true
 
 +++ faber
 import from "./util" let util
-fn invoke(util.Widget w) pure → int { return w.impure_method(1) }
+fn invoke(util.Widget w) pure → signed { return w.impure_method(1) }
 main {}

@@ -21,10 +21,10 @@ check_only = true
 # This exemplum intentionally fails to compile.
 
 class Person {
-    mut list<int> friends
+    mut list<signed> friends
 }
 
 main {
     let Person p ← Person { friends = [1, 2] }
-    let list<int> b ← own p.friends
+    let list<signed> b ← own p.friends
 }

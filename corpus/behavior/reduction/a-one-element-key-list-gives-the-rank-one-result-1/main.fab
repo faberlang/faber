@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio listed(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus, [2]> {
+functio listed(tensor<signatus, [3]> xs, tensor<signatus, [3]> keys) → tensor<signatus, [2]> {
     redde reducta via summa ex xs apud [i] pro [keys[i]]
 }

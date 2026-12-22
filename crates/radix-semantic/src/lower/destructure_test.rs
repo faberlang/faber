@@ -8,7 +8,7 @@ use radix_hir::{
     HirStatementKind, HirUnOp, visit::HirVisitor,
 };
 
-const PAR: &str = "functio par() → lista<numerus> {\n    redde [7, 8, 9]\n}\n";
+const PAR: &str = "functio par() → lista<signatus> {\n    redde [7, 8, 9]\n}\n";
 
 fn entry_locals(unit: &test_support::AnalyzedFixture) -> Vec<&HirLocal> {
     let hir = unit.hir.as_ref().expect("hir");
@@ -71,7 +71,7 @@ fn array_destructuring_calls_initializer_once() {
 #[test]
 fn object_destructuring_calls_initializer_once() {
     let unit = test_support::analyze_ok_la(
-        "genus Punctum {\n    varia numerus x\n    varia numerus y\n}\nfunctio fac() → Punctum {\n    redde Punctum { x = 1, y = 2 }\n}\nincipit {\n    sit {x, y} ← fac()\n    nota x + y\n}\n",
+        "genus Punctum {\n    varia signatus x\n    varia signatus y\n}\nfunctio fac() → Punctum {\n    redde Punctum { x = 1, y = 2 }\n}\nincipit {\n    sit {x, y} ← fac()\n    nota x + y\n}\n",
     );
     assert_eq!(entry_call_count(&unit), 1);
 }
@@ -132,7 +132,7 @@ fn function_scope_rest_carries_its_own_discharge() {
     // handler-free call; the generated rest read discharges its own alternate
     // exit, so a plain function destructures without authored recovery.
     let unit = test_support::analyze_ok_la(
-        "functio finis(lista<numerus> xs) → lista<numerus> {\n    sit [?, ceteri cauda] ← xs\n    redde cauda\n}\n",
+        "functio finis(lista<signatus> xs) → lista<signatus> {\n    sit [?, ceteri cauda] ← xs\n    redde cauda\n}\n",
     );
     let body = unit
         .hir
@@ -185,7 +185,7 @@ fn place_subject_is_not_hoisted_and_call_subject_is() {
 #[test]
 fn from_extraction_binds_each_field_and_the_rest_as_a_record() {
     let unit = test_support::analyze_ok_la(
-        "genus Punctum {\n    varia numerus x\n    varia numerus y\n}\nincipit {\n    sit Punctum p ← Punctum { x = 1, y = 2 }\n    ex p sit x, ceteri r\n}\n",
+        "genus Punctum {\n    varia signatus x\n    varia signatus y\n}\nincipit {\n    sit Punctum p ← Punctum { x = 1, y = 2 }\n    ex p sit x, ceteri r\n}\n",
     );
     let locals = entry_locals(&unit);
     let x = local(&unit, &locals, "x");
@@ -218,7 +218,7 @@ fn from_extraction_binds_each_field_and_the_rest_as_a_record() {
 #[test]
 fn object_pattern_binds_class_rest_as_a_record() {
     let unit = test_support::analyze_ok_la(
-        "genus Punctum {\n    varia numerus x\n    varia numerus y\n}\nincipit {\n    sit Punctum p ← Punctum { x = 1, y = 2 }\n    sit {x, ceteri r} ← p\n    nota x + r.y\n}\n",
+        "genus Punctum {\n    varia signatus x\n    varia signatus y\n}\nincipit {\n    sit Punctum p ← Punctum { x = 1, y = 2 }\n    sit {x, ceteri r} ← p\n    nota x + r.y\n}\n",
     );
     let locals = entry_locals(&unit);
     let r = local(&unit, &locals, "r");
@@ -246,7 +246,7 @@ fn object_pattern_binds_class_rest_as_a_record() {
 #[test]
 fn unannotated_subject_rest_binds_the_whole_subject() {
     let unit = test_support::analyze_ok_la(
-        "genus Punctum {\n    varia numerus x\n    varia numerus y\n}\nincipit {\n    sit _ p ← Punctum { x = 1, y = 2 }\n    ex p sit x, ceteri r\n}\n",
+        "genus Punctum {\n    varia signatus x\n    varia signatus y\n}\nincipit {\n    sit _ p ← Punctum { x = 1, y = 2 }\n    ex p sit x, ceteri r\n}\n",
     );
     let locals = entry_locals(&unit);
     let r = local(&unit, &locals, "r");
@@ -265,7 +265,7 @@ fn unannotated_subject_rest_binds_the_whole_subject() {
 #[test]
 fn applied_generic_class_rest_uses_substituted_field_types() {
     let unit = test_support::analyze_ok_la(
-        "genus Capsa<T> {\n    varia numerus x\n    varia T value\n}\ntypus AliaCapsa<T> = Capsa<T>\nincipit {\n    sit AliaCapsa<textus> c ← Capsa<textus> { x = 1, value = \"hello\" }\n    ex c sit x, ceteri r\n    nota r.value\n}\n",
+        "genus Capsa<T> {\n    varia signatus x\n    varia T value\n}\ntypus AliaCapsa<T> = Capsa<T>\nincipit {\n    sit AliaCapsa<textus> c ← Capsa<textus> { x = 1, value = \"hello\" }\n    ex c sit x, ceteri r\n    nota r.value\n}\n",
     );
     let locals = entry_locals(&unit);
     let r = local(&unit, &locals, "r");
@@ -295,7 +295,7 @@ fn applied_generic_class_rest_uses_substituted_field_types() {
 #[test]
 fn from_extraction_calls_its_source_once() {
     let unit = test_support::analyze_ok_la(
-        "genus Punctum {\n    varia numerus x\n    varia numerus y\n}\nfunctio fac() → Punctum {\n    redde Punctum { x = 1, y = 2 }\n}\nincipit {\n    ex fac() sit x, y\n    nota x + y\n}\n",
+        "genus Punctum {\n    varia signatus x\n    varia signatus y\n}\nfunctio fac() → Punctum {\n    redde Punctum { x = 1, y = 2 }\n}\nincipit {\n    ex fac() sit x, y\n    nota x + y\n}\n",
     );
     assert_eq!(entry_call_count(&unit), 1);
 }
@@ -303,7 +303,7 @@ fn from_extraction_calls_its_source_once() {
 #[test]
 fn from_extraction_with_rest_calls_its_source_once() {
     let unit = test_support::analyze_ok_la(
-        "genus Punctum {\n    varia numerus x\n    varia numerus y\n}\nfunctio fac() → Punctum {\n    redde Punctum { x = 1, y = 2 }\n}\nincipit {\n    ex fac() sit x, ceteri r\n    nota x\n    nota r\n}\n",
+        "genus Punctum {\n    varia signatus x\n    varia signatus y\n}\nfunctio fac() → Punctum {\n    redde Punctum { x = 1, y = 2 }\n}\nincipit {\n    ex fac() sit x, ceteri r\n    nota x\n    nota r\n}\n",
     );
     assert_eq!(entry_call_count(&unit), 1);
     let locals = entry_locals(&unit);
@@ -329,7 +329,7 @@ fn from_extraction_with_rest_calls_its_source_once() {
 #[test]
 fn guard_desugars_requirit_and_reice_to_opposite_if_conditions() {
     let unit = test_support::analyze_ok_la(
-        "functio guardia() → numerus ⇥ textus {\n    requirit verum iace \"opus\"\n    reice falsum iace \"vitium\"\n    redde 1\n}\n",
+        "functio guardia() → signatus ⇥ textus {\n    requirit verum iace \"opus\"\n    reice falsum iace \"vitium\"\n    redde 1\n}\n",
     );
     let hir = unit.hir.as_ref().expect("hir");
     let function = hir
@@ -382,7 +382,7 @@ fn guard_desugars_requirit_and_reice_to_opposite_if_conditions() {
 #[test]
 fn awaited_destructuring_hoists_once_even_for_holes() {
     let unit = test_support::analyze_ok_la(
-        "functio par() fiet → lista<numerus> { redde [7, 8] }
+        "functio par() fiet → lista<signatus> { redde [7, 8] }
 incipit fiet { sit [a, b] ← exspecta par()
  sit [?, ?] ← exspecta par()
  nota a + b }",
@@ -395,8 +395,8 @@ incipit fiet { sit [a, b] ← exspecta par()
 #[test]
 fn awaited_object_destructuring_hoists_once() {
     let unit = test_support::analyze_ok_la(
-        "genus Punctum { varia numerus x
- varia numerus y }
+        "genus Punctum { varia signatus x
+ varia signatus y }
 functio fac() fiet → Punctum { redde Punctum { x = 1, y = 2 } }
 incipit fiet { sit {x, y} ← exspecta fac()
  nota x + y }",
@@ -419,11 +419,11 @@ fn awaited_holes_keep_await_checks() {
             radix_diagnostics::DiagnosticId::AwaitBindRequiresPromise,
         ),
         (
-            "functio par() fiet → lista<numerus> { redde [1, 2] }\nincipit { sit [?, ?] ← exspecta par() }",
+            "functio par() fiet → lista<signatus> { redde [1, 2] }\nincipit { sit [?, ?] ← exspecta par() }",
             radix_diagnostics::DiagnosticId::AwaitBindRequiresAsyncContext,
         ),
         (
-            "functio par() fiet → lista<numerus> ⇥ textus { iace \"bad\" }\nfunctio caller() fiet → vacuum { sit [?, ?] ← exspecta par() }",
+            "functio par() fiet → lista<signatus> ⇥ textus { iace \"bad\" }\nfunctio caller() fiet → vacuum { sit [?, ?] ← exspecta par() }",
             radix_diagnostics::DiagnosticId::AwaitFailableRequiresAlternateExit,
         ),
     ] {
@@ -438,7 +438,7 @@ fn awaited_holes_keep_await_checks() {
 #[test]
 fn genus_rest_keeps_declaration_order_not_interning_order() {
     let unit = test_support::analyze_ok_la(
-        "genus Aliud { varia numerus ultimum\n varia numerus medium }\ngenus Plenum { varia numerus primum\n varia numerus medium\n varia numerus ultimum\n varia numerus remotum }\nincipit { sit Plenum p ← Plenum { primum = 1, medium = 2, ultimum = 3, remotum = 4 }\n sit {medium, ceteri r} ← p\n nota r }\n",
+        "genus Aliud { varia signatus ultimum\n varia signatus medium }\ngenus Plenum { varia signatus primum\n varia signatus medium\n varia signatus ultimum\n varia signatus remotum }\nincipit { sit Plenum p ← Plenum { primum = 1, medium = 2, ultimum = 3, remotum = 4 }\n sit {medium, ceteri r} ← p\n nota r }\n",
     );
     let locals = entry_locals(&unit);
     let rest = local(&unit, &locals, "r");
@@ -466,7 +466,7 @@ fn genus_rest_keeps_declaration_order_not_interning_order() {
 #[test]
 fn returned_aliased_genus_rest_keeps_declaration_order() {
     let unit = test_support::analyze_ok_la(
-        "genus Aliud { varia numerus ultimum\n varia numerus medium }\ngenus Plenum { varia numerus primum\n varia numerus medium\n varia numerus ultimum }\ntypus Alia = Plenum\nfunctio fac() → Alia { redde Plenum { primum = 1, medium = 2, ultimum = 3 } }\nincipit { ex fac() sit medium, ceteri r\n nota r }\n",
+        "genus Aliud { varia signatus ultimum\n varia signatus medium }\ngenus Plenum { varia signatus primum\n varia signatus medium\n varia signatus ultimum }\ntypus Alia = Plenum\nfunctio fac() → Alia { redde Plenum { primum = 1, medium = 2, ultimum = 3 } }\nincipit { ex fac() sit medium, ceteri r\n nota r }\n",
     );
     assert_eq!(entry_call_count(&unit), 1);
     let locals = entry_locals(&unit);

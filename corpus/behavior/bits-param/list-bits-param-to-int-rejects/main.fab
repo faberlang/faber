@@ -4,6 +4,6 @@ locale = "en"
 diagnostics = ["E1430"]
 
 +++ faber
-fn f<bits B>(list<B> xs) → int {
-    return xs ↦ int
+fn f<bits B>(list<B> xs) → signed {
+    return xs ↦ signed
 }

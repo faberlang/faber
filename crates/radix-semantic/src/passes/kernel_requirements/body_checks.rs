@@ -802,7 +802,7 @@ fn direct_width_requirement(ty: &Type, span: Span) -> Option<KernelWidthRequirem
         // Untyped source numeric cells still name their default carrier.
         // Float-only literal expressions are exempted by `evaluate`, not here;
         // recorded `f64` is a portable-target capability refusal.
-        Type::Primitive(Primitive::Int) => Some(KernelWidthRequirement {
+        Type::Primitive(Primitive::Int | Primitive::Signed) => Some(KernelWidthRequirement {
             span,
             primitive: Primitive::Int,
             width: NumericWidth::I64,

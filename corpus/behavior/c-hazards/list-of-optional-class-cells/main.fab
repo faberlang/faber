@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Cell {
-    let int value
+    let signed value
 }
 
 main {

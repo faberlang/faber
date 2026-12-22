@@ -19,7 +19,7 @@ use radix_target::Target;
 #[test]
 fn constant_is_recorded_in_the_presentation_sidecar() {
     let fixture = analyze_source_with_config_la(
-        "functio f() → numerus {\n    fixum numerus n = 4\n    sit numerus m ← 5\n    redde n + m\n}\n",
+        "functio f() → signatus {\n    fixum signatus n = 4\n    sit signatus m ← 5\n    redde n + m\n}\n",
         PassConfig::for_target(Target::HirRust),
     );
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
@@ -59,12 +59,12 @@ fn en_config() -> PassConfig {
 #[test]
 fn english_spelling_is_a_constant_too() {
     let ok = analyze_source_with_config(
-        "fn f() → int {\n    const int n = 4 * 8\n    return n\n}\n",
+        "fn f() → signed {\n    const signed n = 4 * 8\n    return n\n}\n",
         en_config(),
     );
     assert!(ok.is_ok(), "diagnostics: {:?}", ok.diagnostics);
     let bad = analyze_source_with_config(
-        "fn f(int p) → int {\n    const int n = p + 1\n    return n\n}\n",
+        "fn f(signed p) → signed {\n    const signed n = p + 1\n    return n\n}\n",
         en_config(),
     );
     assert!(

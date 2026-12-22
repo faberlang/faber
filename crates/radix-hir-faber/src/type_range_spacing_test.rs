@@ -323,19 +323,19 @@ fn canonical_list_length_range_prints_space_padded() {
     let codegen = fx.codegen();
     assert_eq!(
         codegen.type_to_faber(fx.ranged_list, &FxHashMap::default(), &EnSurface),
-        "list<int, [1 … 8]>"
+        "list<signed, [1 … 8]>"
     );
     assert_eq!(
         codegen.type_to_faber(fx.ranged_list, &FxHashMap::default(), &LaSurface),
-        "lista<numerus, [1 … 8]>"
+        "lista<signatus, [1 … 8]>"
     );
     assert_eq!(
         codegen.type_to_faber(fx.open_list, &FxHashMap::default(), &EnSurface),
-        "list<int, [1 … ∞]>"
+        "list<signed, [1 … ∞]>"
     );
     assert_eq!(
         codegen.type_to_faber(fx.open_list, &FxHashMap::default(), &LaSurface),
-        "lista<numerus, [1 … ∞]>"
+        "lista<signatus, [1 … ∞]>"
     );
 }
 
@@ -390,7 +390,7 @@ fn ranged_int_width_round_trips_across_surfaces() {
                 &EnSurface
             )
             .expect("renders"),
-        "trapping<int, 0 ‥ 10>"
+        "trapping<signed, 0 ‥ 10>"
     );
     assert_eq!(
         codegen
@@ -401,7 +401,7 @@ fn ranged_int_width_round_trips_across_surfaces() {
                 &LaSurface
             )
             .expect("renders"),
-        "exactus<numerus, 0 ‥ 10>"
+        "exactus<signatus, 0 ‥ 10>"
     );
     assert_eq!(
         codegen
@@ -412,6 +412,6 @@ fn ranged_int_width_round_trips_across_surfaces() {
                 &EnSurface
             )
             .expect("renders"),
-        "trapping<int, 0 ‥ W>"
+        "trapping<signed, 0 ‥ W>"
     );
 }

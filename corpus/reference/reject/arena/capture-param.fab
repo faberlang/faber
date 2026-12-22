@@ -15,7 +15,7 @@ diagnostics = ["E1973"]
 check_only = true
 
 +++ faber
-fn with_capture((int) capture → int f) arena → int {
+fn with_capture((signed) capture → signed f) arena → signed {
     return f(1)
 }
 

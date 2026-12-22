@@ -19,5 +19,5 @@ check_only = true
 import python "math" let m
 
 main {
-    let list<int> xs ← m.arange(5)
+    let list<signed> xs ← m.arange(5)
 }

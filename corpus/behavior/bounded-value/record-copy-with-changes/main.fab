@@ -9,13 +9,13 @@ import from "norma:console"
 
 # Exercise the converted records; the lowering test also checks the record-copy boundary.
 class Container {
-    mut int n
-    mut list<list<int, [2]>, [2]> values
+    mut signed n
+    mut list<list<signed, [2]>, [2]> values
 }
 
 main {
-    let record<n: int, values: list<list<int, [2]>, [2]>> source_record ← { n = 1, values = [[1, 2], [3, 4]] }
-    let record<n: int, values: list<list<int, [2]>, [2]>> copied_record ← record<n: int, values: list<list<int, [2]>, [2]>> { n = 2 } from source_record
+    let record<n: signed, values: list<list<signed, [2]>, [2]>> source_record ← { n = 1, values = [[1, 2], [3, 4]] }
+    let record<n: signed, values: list<list<signed, [2]>, [2]>> copied_record ← record<n: signed, values: list<list<signed, [2]>, [2]>> { n = 2 } from source_record
     mut Container source ← source_record ↦ Container
     mut Container copied ← copied_record ↦ Container
     copied.values[0][0] ← 9

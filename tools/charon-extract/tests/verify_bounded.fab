@@ -26,7 +26,7 @@ import from "norma:time"
 import from "norma:value"
 
 class RunResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
@@ -38,7 +38,7 @@ fn find_fsh_binary() → string ⇥ string {
         throw "could not locate `fsh` binary"
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
 
     if status ≢ 0 or out.length() ≡ 0 {
@@ -84,7 +84,7 @@ fn split_whitespace_fields(string line) → list<string> {
     return fields
 }
 
-fn is_pid_alive(int pid) → bool {
+fn is_pid_alive(signed pid) → bool {
     let value res ← process.capture([ps_binary(), "-o", "pid=,stat=", "-p", "§"(pid)]) ⊥ null
 
     if res ⊨ none then return false
@@ -131,7 +131,7 @@ fn parse_object(string raw, string label) → value ⇥ string {
     return tree
 }
 
-fn expect_eq_int(int actual, int expected, string label) → void ⇥ string {
+fn expect_eq_int(signed actual, signed expected, string label) → void ⇥ string {
     if actual ≢ expected {
         throw "§: expected §, got §"(label, expected, actual)
     }
@@ -168,14 +168,14 @@ fn run_wrapper(string fsh_bin, string entry_path, list<string> cli_args) → Run
         throw "failed to run charon-extract entry point"
     }
 
-    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return RunResult { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn fake_producer_source() → string {
     return «import os↵import subprocess↵import sys↵import time↵↵mode = sys.argv[1]↵out_path = sys.argv[2]↵pid_file = sys.argv[3]↵extra = sys.argv[4] if len(sys.argv) > 4 else ""↵↵grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])↵with open(pid_file, "w") as pf:↵    pf.write(f"{os.getpid()} {grandchild.pid}\n")↵    pf.flush()↵↵if mode == "success":↵    with open(out_path, "w") as f:↵        f.write('{"status":"valid","items":[1,2,3]}\n')↵        f.flush()↵    grandchild.terminate()↵    grandchild.wait(timeout=5)↵    sys.exit(0)↵elif mode == "symlink_out":↵    with open(extra, "w") as f:↵        f.write('{"status":"spoofed"}\n')↵        f.flush()↵    os.symlink(extra, out_path)↵    grandchild.terminate()↵    grandchild.wait(timeout=5)↵    sys.exit(0)↵elif mode == "dir_out":↵    os.mkdir(out_path)↵    grandchild.terminate()↵    grandchild.wait(timeout=5)↵    sys.exit(0)↵elif mode == "timeout":↵    with open(out_path, "w") as f:↵        f.write("partial-timeout-payload\n")↵        f.flush()↵    time.sleep(30)↵elif mode == "output_overrun":↵    chunk = "X" * 2048↵    with open(out_path, "w") as f:↵        for _ in range(16):↵            f.write(chunk)↵            f.flush()↵            time.sleep(0.02)↵    time.sleep(30)↵elif mode == "memory_overrun":↵    with open(out_path, "w") as f:↵        f.write("partial-memory-payload\n")↵        f.flush()↵    buf = bytearray(128 * 1024 * 1024)↵    for offset in range(0, len(buf), 4096):↵        buf[offset] = 1↵    time.sleep(30)↵elif mode == "cancel":↵    with open(out_path, "w") as f:↵        f.write("partial-cancel-payload\n")↵        f.flush()↵    time.sleep(0.15)↵    with open(extra, "w") as cf:↵        cf.write("cancel\n")↵        cf.flush()↵    time.sleep(30)↵else:↵    sys.stderr.write(f"unknown mode: {mode}\n")↵    grandchild.terminate()↵    grandchild.wait(timeout=5)↵    sys.exit(2)↵»
 }
 
-fn read_recorded_pids(string pid_file, string label) → list<int> ⇥ string {
+fn read_recorded_pids(string pid_file, string label) → list<signed> ⇥ string {
     if ¬ fs.exists(pid_file) {
         throw "§: missing pid file §"(label, pid_file)
     }
@@ -188,8 +188,8 @@ fn read_recorded_pids(string pid_file, string label) → list<int> ⇥ string {
     }
 
     do {
-        let int child_pid ↤ parts[0]
-        let int grandchild_pid ↤ parts[1]
+        let signed child_pid ↤ parts[0]
+        let signed grandchild_pid ↤ parts[1]
         return [child_pid, grandchild_pid]
     }
     catch err {
@@ -198,13 +198,13 @@ fn read_recorded_pids(string pid_file, string label) → list<int> ⇥ string {
     }
 }
 
-fn wait_until_dead(int pid, int max_ms) → bool {
-    let int start_ns ← time.monotonic()
+fn wait_until_dead(signed pid, signed max_ms) → bool {
+    let signed start_ns ← time.monotonic()
 
     for ∞ {
         if ¬ is_pid_alive(pid) then return true
 
-        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        let signed elapsed_ms ← (time.monotonic() - start_ns) / 1000000
 
         if elapsed_ms ≽ max_ms then return false
 
@@ -213,7 +213,7 @@ fn wait_until_dead(int pid, int max_ms) → bool {
 }
 
 fn assert_group_dead(string pid_file, string label) → void ⇥ string {
-    let list<int> pids ← read_recorded_pids(pid_file, label)
+    let list<signed> pids ← read_recorded_pids(pid_file, label)
     expect_true(wait_until_dead(pids[0], 1000), label + " child dead")
     expect_true(wait_until_dead(pids[1], 1000), label + " grandchild dead")
 }
@@ -243,7 +243,7 @@ fn assert_unusable_quarantine(value report_obj, string expected_reason, string l
     expect_false(value.get(marker_obj, "retry_performed") ↦ bool ⊥ true, label + " marker retry_performed=false")
 }
 
-fn assert_bystander_alive(int bystander_pid, string label) → void ⇥ string {
+fn assert_bystander_alive(signed bystander_pid, string label) → void ⇥ string {
     expect_true(is_pid_alive(bystander_pid), label + " unrelated bystander still alive")
 }
 
@@ -255,17 +255,17 @@ class TestEnv {
     let string producer
     let string out_path
     let string sentinel
-    let int bystander_pid
+    let signed bystander_pid
 }
 
-fn verify_breach_common(value rep, int expected_status, int actual_status, string expected_reason, TestEnv env, string pids_file, string label) → void ⇥ string {
+fn verify_breach_common(value rep, signed expected_status, signed actual_status, string expected_reason, TestEnv env, string pids_file, string label) → void ⇥ string {
     expect_eq_int(actual_status, expected_status, label + " status")
     expect_eq_str(value.require_string(rep, "stop_reason"), expected_reason, label + " stop_reason")
     expect_false(value.get(rep, "usable") ↦ bool ⊥ true, label + " usable")
     expect_false(value.get(rep, "retry_performed") ↦ bool ⊥ true, label + " retry_performed")
     assert_monitoring_metadata(rep, label)
     let value obs ← value.get(rep, "observed")
-    expect_eq_int(value.get(obs, "remaining_group_processes") ↦ int ⊥ -1, 0, label + " remaining_group_processes")
+    expect_eq_int(value.get(obs, "remaining_group_processes") ↦ signed ⊥ -1, 0, label + " remaining_group_processes")
     expect_eq_str(read_text(env.out_path), env.sentinel, label + " prior valid output intact")
     assert_unusable_quarantine(rep, expected_reason, label)
     assert_group_dead(pids_file, label)
@@ -305,7 +305,7 @@ fn verify_output_overrun(TestEnv env) → void ⇥ string {
     let value rep ← parse_object(res.stdout, "scenario 3 report")
     verify_breach_common(rep, 125, res.status, "output_size_limit", env, pids, "scenario 3")
     let value obs ← value.get(rep, "observed")
-    expect_true(value.get(obs, "output_bytes") ↦ int ⊥ 0 ≻ 4096, "scenario 3 observed output > budget")
+    expect_true(value.get(obs, "output_bytes") ↦ signed ⊥ 0 ≻ 4096, "scenario 3 observed output > budget")
 }
 
 fn verify_memory_overrun(TestEnv env) → void ⇥ string {
@@ -315,7 +315,7 @@ fn verify_memory_overrun(TestEnv env) → void ⇥ string {
     let value rep ← parse_object(res.stdout, "scenario 4 report")
     verify_breach_common(rep, 137, res.status, "memory_limit", env, pids, "scenario 4")
     let value obs ← value.get(rep, "observed")
-    expect_true(value.get(obs, "peak_rss_bytes") ↦ int ⊥ 0 ≻ 50331648, "scenario 4 observed rss > budget")
+    expect_true(value.get(obs, "peak_rss_bytes") ↦ signed ⊥ 0 ≻ 50331648, "scenario 4 observed rss > budget")
 }
 
 fn verify_cancel_and_bystander(TestEnv env) → void ⇥ string {
@@ -346,7 +346,7 @@ fn verify_directory_rejected(TestEnv env) → void ⇥ string {
     expect_true((value.get(rep, "message") ↦ string ⊥ "").contains("directory"), "scenario 7 error mentions directory")
 }
 
-fn run_scenarios(string fsh_bin, string entry_path, string py_bin, string tmp_dir, int bystander_pid) → void ⇥ string {
+fn run_scenarios(string fsh_bin, string entry_path, string py_bin, string tmp_dir, signed bystander_pid) → void ⇥ string {
     let string producer ← fs.join([tmp_dir, "fake_producer.py"])
     let string out_path ← fs.join([tmp_dir, "output.llbc.json"])
     let string sentinel ← "PRIOR_VALID_V1\n"
@@ -382,7 +382,7 @@ fn cleanup_bystander(process.Subprocess ∪ none bystander) → void {
             let _ ? ← err
         }
 
-        let int ? ← process.wait(bystander) ⊥ -1
+        let signed ? ← process.wait(bystander) ⊥ -1
     }
 }
 
@@ -392,7 +392,7 @@ main {
     let string selected_entry ← when args.length() ≻ 0 then fs.resolve(args[0]) else default_entry
     let string tmp_dir ← fs.join([fs.temp_dir(), "charon-extract-verify-§"(process.pid())])
     mut process.Subprocess ∪ none bystander ← null
-    mut int exit_code ← 0
+    mut signed exit_code ← 0
 
     do {
         let string fsh_bin ← find_fsh_binary()

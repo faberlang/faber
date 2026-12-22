@@ -116,9 +116,12 @@ fn recovery_continues_past_the_retired_word() {
 
 #[test]
 fn the_words_stay_ordinary_identifiers() {
-    let _ = parse_ok_la("sit numerus inter ← 3\nsit numerus intra ← inter + 1");
+    let _ = parse_ok_la("sit signatus inter ← 3\nsit signatus intra ← inter + 1");
     let _ = parse_ok_la("sit _ v ← blk.get(inter)\nsit _ w ← f(intra, inter)");
-    let result = parse_with("en", "let int between ← 3\nlet int within ← between + 1");
+    let result = parse_with(
+        "en",
+        "let signed between ← 3\nlet signed within ← between + 1",
+    );
     assert!(
         result
             .errors

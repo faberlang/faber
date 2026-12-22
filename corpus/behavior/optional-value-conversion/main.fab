@@ -10,7 +10,7 @@ import from "norma:console"
 main {
     let map<string, value> root ← {"text": "λ", "number": 42, "flag": false, "items": [{"key": "yes"}]}
     let string text ← root.get("text") ↦ string
-    let int number ← root.get("number") ↦ int
+    let signed number ← root.get("number") ↦ signed
     let inf big ← root.get("number") ↦ inf
     let bool flag ← root.get("flag") ↦ bool
     let list<value> items ↤ root.get("items")
@@ -23,7 +23,7 @@ main {
     assert explicit_items.length() ≡ 1
     assert explicit_result ≡ "λ"
     let string fallback ← root.get("missing") ↦ string ⊥ "absent"
-    let int bad_kind ← root.get("text") ↦ int ⊥ 99
+    let signed bad_kind ← root.get("text") ↦ signed ⊥ 99
     console.out ⇇ "§ § § § § § §\n"(text, number, big, flag, nested, fallback, bad_kind)
 }
 

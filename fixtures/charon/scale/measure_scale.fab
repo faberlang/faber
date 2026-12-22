@@ -23,23 +23,23 @@ import from "norma:value"
 
 const string SCHEMA_VERSION = "1"
 
-const int DEFAULT_TIMEOUT_MS = 120000
+const signed DEFAULT_TIMEOUT_MS = 120000
 
-const int DEFAULT_MAX_RSS_MIB = 4096
+const signed DEFAULT_MAX_RSS_MIB = 4096
 
-const int DEFAULT_MAX_OUTPUT_BYTES = 536870912
+const signed DEFAULT_MAX_OUTPUT_BYTES = 536870912
 
-const int DEFAULT_INSPECT_MAX_BYTES = 67108864
+const signed DEFAULT_INSPECT_MAX_BYTES = 67108864
 
-const int DEFAULT_INSPECT_MAX_DEPTH = 256
+const signed DEFAULT_INSPECT_MAX_DEPTH = 256
 
-const int DEFAULT_INSPECT_TIMEOUT_MS = 60000
+const signed DEFAULT_INSPECT_TIMEOUT_MS = 60000
 
-const int DEFAULT_INSPECT_MAX_RSS_MIB = 4096
+const signed DEFAULT_INSPECT_MAX_RSS_MIB = 4096
 
-const int FORCED_STOP_MAX_OUTPUT_BYTES = 16777216
+const signed FORCED_STOP_MAX_OUTPUT_BYTES = 16777216
 
-const int DEFAULT_POLL_MS = 50
+const signed DEFAULT_POLL_MS = 50
 
 const string MODE_DEFAULT = "default_structured"
 
@@ -52,14 +52,14 @@ class RunnerOptions {
     mut string work_dir = ""
     mut bool keep_work_dir = false
     mut bool control_only = false
-    mut int timeout_ms = DEFAULT_TIMEOUT_MS
-    mut int max_rss_mib = DEFAULT_MAX_RSS_MIB
-    mut int max_output_bytes = DEFAULT_MAX_OUTPUT_BYTES
-    mut int inspect_max_bytes = DEFAULT_INSPECT_MAX_BYTES
-    mut int inspect_max_depth = DEFAULT_INSPECT_MAX_DEPTH
-    mut int inspect_timeout_ms = DEFAULT_INSPECT_TIMEOUT_MS
-    mut int inspect_max_rss_mib = DEFAULT_INSPECT_MAX_RSS_MIB
-    mut int poll_interval_ms = DEFAULT_POLL_MS
+    mut signed timeout_ms = DEFAULT_TIMEOUT_MS
+    mut signed max_rss_mib = DEFAULT_MAX_RSS_MIB
+    mut signed max_output_bytes = DEFAULT_MAX_OUTPUT_BYTES
+    mut signed inspect_max_bytes = DEFAULT_INSPECT_MAX_BYTES
+    mut signed inspect_max_depth = DEFAULT_INSPECT_MAX_DEPTH
+    mut signed inspect_timeout_ms = DEFAULT_INSPECT_TIMEOUT_MS
+    mut signed inspect_max_rss_mib = DEFAULT_INSPECT_MAX_RSS_MIB
+    mut signed poll_interval_ms = DEFAULT_POLL_MS
 }
 
 class ModeSpec {
@@ -80,16 +80,16 @@ class SuiteSpec {
     let list<string> roots
     let string target_dir
     let string cache_state
-    let int max_output_bytes
+    let signed max_output_bytes
 }
 
 class ProbeResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
 
-fn die(string message, int code) → never {
+fn die(string message, signed code) → never {
     do {
         console.warn_line("measure_scale: §"(message))
     }
@@ -116,7 +116,7 @@ fn find_binary(string name) → string {
         die("required tool not found on PATH: §"(name), 69)
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
 
     if status ≢ 0 or out.length() ≡ 0 {
@@ -139,7 +139,7 @@ fn run_capture(list<string> argv) → ProbeResult {
         return ProbeResult { status ← -1, stdout ← "", stderr ← "spawn failed" }
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← value.get(res, "stdout") ↦ string ⊥ ""
     let string err ← value.get(res, "stderr") ↦ string ⊥ ""
     return ProbeResult { status ← status, stdout ← out, stderr ← err }
@@ -153,15 +153,15 @@ fn run_capture_with_env(list<string> argv, map<string, string> env_map, string c
         return ProbeResult { status ← -1, stdout ← "", stderr ← "spawn failed" }
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← value.get(res, "stdout") ↦ string ⊥ ""
     let string err ← value.get(res, "stderr") ↦ string ⊥ ""
     return ProbeResult { status ← status, stdout ← out, stderr ← err }
 }
 
-fn parse_pos_int(string raw, string flag) → int {
+fn parse_pos_int(string raw, string flag) → signed {
     do {
-        let int n ↤ raw
+        let signed n ↤ raw
 
         if n ≼ 0 {
             die("§ must be a positive integer (got §)"(flag, raw), 64)
@@ -175,7 +175,7 @@ fn parse_pos_int(string raw, string flag) → int {
     }
 }
 
-fn need_value(list<string> args, int i, string flag) → string {
+fn need_value(list<string> args, signed i, string flag) → string {
     if i + 1 ≽ args.length() {
         die("missing value for §"(flag), 64)
     }
@@ -183,7 +183,7 @@ fn need_value(list<string> args, int i, string flag) → string {
     return args[i + 1]
 }
 
-fn apply_flag(mut RunnerOptions opts, string arg, list<string> args, int i) → int {
+fn apply_flag(mut RunnerOptions opts, string arg, list<string> args, signed i) → signed {
     if arg ≡ "--out-report" {
         opts.out_report ← need_value(args, i, arg)
         return i + 2
@@ -216,7 +216,7 @@ fn apply_flag(mut RunnerOptions opts, string arg, list<string> args, int i) → 
     return -1
 }
 
-fn apply_inspect_flag(mut RunnerOptions opts, string arg, list<string> args, int i) → int {
+fn apply_inspect_flag(mut RunnerOptions opts, string arg, list<string> args, signed i) → signed {
     if arg ≡ "--inspect-max-bytes" {
         opts.inspect_max_bytes ← parse_pos_int(need_value(args, i, arg), arg)
         return i + 2
@@ -239,7 +239,7 @@ fn apply_inspect_flag(mut RunnerOptions opts, string arg, list<string> args, int
 
 fn parse_args(list<string> args) → RunnerOptions {
     mut RunnerOptions opts ← RunnerOptions {}
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ args.length() {
         let string arg ← args[i]
@@ -255,14 +255,14 @@ fn parse_args(list<string> args) → RunnerOptions {
             process.exit_process(0)
         }
 
-        let int next1 ← apply_flag(mut opts, arg, args, i)
+        let signed next1 ← apply_flag(mut opts, arg, args, i)
 
         if next1 ≽ 0 {
             i ← next1
             continue
         }
 
-        let int next2 ← apply_inspect_flag(mut opts, arg, args, i)
+        let signed next2 ← apply_inspect_flag(mut opts, arg, args, i)
 
         if next2 ≽ 0 {
             i ← next2
@@ -323,13 +323,13 @@ fn get_str(value ∪ none obj, string key) → string ∪ none {
     }
 }
 
-fn get_int(value ∪ none obj, string key) → int ∪ none {
+fn get_int(value ∪ none obj, string key) → signed ∪ none {
     let value ∪ none v ← get_val(obj, key)
 
     if v ≡ null then return null
 
     do {
-        let int n ↤ v
+        let signed n ↤ v
         return n
     }
     catch err {
@@ -359,7 +359,7 @@ fn opt_str_val(string ∪ none v) → value {
     return v ↦ value
 }
 
-fn opt_int_val(int ∪ none v) → value {
+fn opt_int_val(signed ∪ none v) → value {
     if v ≡ null then return null
 
     return v ↦ value
@@ -513,7 +513,7 @@ fn measure_structure_json(string python_bin, string llbc_path) → value {
     return parsed
 }
 
-fn build_extract_entry(value ∪ none report_doc, int wrapper_exit, list<string> charon_flags, string cache_state, int max_output_bytes, int max_rss_bytes, int timeout_ms, int poll_ms) → value {
+fn build_extract_entry(value ∪ none report_doc, signed wrapper_exit, list<string> charon_flags, string cache_state, signed max_output_bytes, signed max_rss_bytes, signed timeout_ms, signed poll_ms) → value {
     let value ∪ none obs ← get_val(report_doc, "observed")
     let value ∪ none arts ← get_val(report_doc, "artifacts")
     let string ∪ none marker_path ← get_str(arts, "marker_path")
@@ -543,11 +543,11 @@ fn build_extract_entry(value ∪ none report_doc, int wrapper_exit, list<string>
     return out ↦ value
 }
 
-fn run_bounded_extraction(string fsh_bin, string repo_root, SuiteSpec suite, ModeSpec mode, string llbc_path, string report_path, RunnerOptions opts, int max_output_bytes) → value {
+fn run_bounded_extraction(string fsh_bin, string repo_root, SuiteSpec suite, ModeSpec mode, string llbc_path, string report_path, RunnerOptions opts, signed max_output_bytes) → value {
     remove_file_quiet(llbc_path)
     remove_file_quiet(report_path)
     let list<string> charon_flags ← base_charon_flags(mode, suite.roots)
-    let int max_rss_bytes ← opts.max_rss_mib * 1048576
+    let signed max_rss_bytes ← opts.max_rss_mib * 1048576
     mut list<string> argv ← [fsh_bin, fs.join([repo_root, "tools/charon-extract/src/main.fab"]), "run", "--out", llbc_path, "--report", report_path, "--timeout-ms", "§"(opts.timeout_ms), "--max-rss-mib", "§"(opts.max_rss_mib), "--max-output-bytes", "§"(max_output_bytes), "--poll-interval-ms", "§"(opts.poll_interval_ms), "--", "charon"]
 
     for from charon_flags let fl {
@@ -605,12 +605,12 @@ fn redact_message(string ∪ none msg, string work_dir, string repo_root) → st
     return cleaned
 }
 
-fn build_inspection_entry(int input_bytes, int elapsed_ms, int res_status, value ∪ none report_doc, value ∪ none ok_doc, value ∪ none err_doc, RunnerOptions opts, string work_dir, string repo_root) → value {
+fn build_inspection_entry(signed input_bytes, signed elapsed_ms, signed res_status, value ∪ none report_doc, value ∪ none ok_doc, value ∪ none err_doc, RunnerOptions opts, string work_dir, string repo_root) → value {
     let value ∪ none obs ← get_val(report_doc, "observed")
     let string ∪ none mon_stop ← get_str(report_doc, "stop_reason")
-    let int ∪ none child_exit ← get_int(obs, "exit_code")
-    let int ∪ none mon_wall ← get_int(obs, "wall_time_ms")
-    let int ∪ none mon_rss ← get_int(obs, "peak_rss_bytes")
+    let signed ∪ none child_exit ← get_int(obs, "exit_code")
+    let signed ∪ none mon_wall ← get_int(obs, "wall_time_ms")
+    let signed ∪ none mon_rss ← get_int(obs, "peak_rss_bytes")
     let value ∪ none inv ← get_val(ok_doc, "inventory")
     let value ∪ none inv_counts ← get_val(inv, "counts")
     mut string status ← "error"
@@ -680,7 +680,7 @@ fn run_bounded_inspection(string fsh_bin, string repo_root, string llbc_path, li
     remove_file_quiet(stderr_path)
     remove_file_quiet(report_path)
     remove_tree_quiet(fresh_dest)
-    let int input_bytes ← fs.byte_length(llbc_path) ⊥ 0
+    let signed input_bytes ← fs.byte_length(llbc_path) ⊥ 0
     let string sh_wrapper ← «out="$1"; err="$2"; shift 2; exec "$@" > "$out" 2> "$err"»
     mut list<string> argv ← [fsh_bin, fs.join([repo_root, "tools/charon-extract/src/main.fab"]), "run", "--out", stdout_path, "--report", report_path, "--timeout-ms", "§"(opts.inspect_timeout_ms), "--max-rss-mib", "§"(opts.inspect_max_rss_mib), "--max-output-bytes", "§"(opts.max_output_bytes), "--poll-interval-ms", "§"(opts.poll_interval_ms), "--", "/bin/sh", "-c", sh_wrapper, "charon_inspect_wrap", "{out}", stderr_path, fsh_bin, fs.join([repo_root, "tools/charon-import/src/main.fab"]), "inspect", "--input", llbc_path]
 
@@ -695,17 +695,17 @@ fn run_bounded_inspection(string fsh_bin, string repo_root, string llbc_path, li
     argv.append("§"(opts.inspect_max_bytes))
     argv.append("--max-depth")
     argv.append("§"(opts.inspect_max_depth))
-    let int t0 ← time.monotonic()
+    let signed t0 ← time.monotonic()
     let ProbeResult res ← run_capture(argv)
-    let int t1 ← time.monotonic()
-    let int elapsed_ms ← (t1 - t0) / 1000000
+    let signed t1 ← time.monotonic()
+    let signed elapsed_ms ← (t1 - t0) / 1000000
     let value ∪ none report_doc ← parse_json_value(read_text(report_path))
     let value ∪ none ok_doc ← parse_json_value(read_text(stdout_path))
     let value ∪ none err_doc ← parse_json_value(read_text(stderr_path))
     return build_inspection_entry(input_bytes, elapsed_ms, res.status, report_doc, ok_doc, err_doc, opts, work_dir, repo_root)
 }
 
-fn skipped_inspection(int input_bytes, string reason) → value {
+fn skipped_inspection(signed input_bytes, string reason) → value {
     mut map<string, value> out ← empty
     out["invoked"] ← false ↦ value
     out["status"] ← "skipped" ↦ value
@@ -751,7 +751,7 @@ fn run_single_case(string fsh_bin, string python_bin, string repo_root, SuiteSpe
         inspection ← run_bounded_inspection(fsh_bin, repo_root, llbc_path, suite.roots, inspect_dir, work_dir, tag, opts)
     }
     else {
-        let int partial_bytes ← get_int(extraction, "output_bytes") ⁇ 0
+        let signed partial_bytes ← get_int(extraction, "output_bytes") ⁇ 0
         let string stop ← get_str(extraction, "stop_reason") ⁇ "extraction_failed"
         inspection ← skipped_inspection(partial_bytes, stop)
     }

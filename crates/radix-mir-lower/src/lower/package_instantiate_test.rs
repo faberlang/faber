@@ -165,11 +165,11 @@ fn with_checked_unit(source: &str, check: impl FnOnce(LoweredMirUnit<'_>)) {
 fn forwarded_edge_instances_keep_checked_callback_identities() {
     let source = r#"
 class PlainGhost {
-    fn remap(vector<int, size 1> coord) → vector<int, size 1> { return coord }
+    fn remap(vector<signed, size 1> coord) → vector<signed, size 1> { return coord }
 }
 class ZeroGhost {
-    fn remap(vector<int, size 1> coord) → vector<int, size 1> { return coord }
-    fn transform(vector<int, size 1> coord, f32 value) → f32 { return -value }
+    fn remap(vector<signed, size 1> coord) → vector<signed, size 1> { return coord }
+    fn transform(vector<signed, size 1> coord, f32 value) → f32 { return -value }
 }
 fn inner<via P>(tf32[3] base) → tf32[3] {
     return base.shift([1]).edge<via P>().materialize()

@@ -40,7 +40,7 @@ fn row_prob(f64 a, f64 b) → f64 {
     return a.exp() / (a.exp() + b.exp())
 }
 
-fn outside(f32 got, f64 want) → int {
+fn outside(f32 got, f64 want) → signed {
     let _ bits ← (got ↦ b32) ↦ u32
     let _ exponent ← bits ⇒ 23 ∧ 255 ∷ u32
 
@@ -58,7 +58,7 @@ main {
     let tensor<f32, [4, 2]> targets ← target_values ↦ tensor<f32, [4, 2]>
     let _ grads ← entropy_backward(logits, targets, null, 2.5)
     let tensor<f32, [4, 2]> dx ← grads[0]
-    mut int bad ← 0
+    mut signed bad ← 0
 
     let f64 p0 ← row_prob(0.7, 0.0)
     bad ← bad + outside(dx[[0, 0]], 2.5 * p0 / 4.0)

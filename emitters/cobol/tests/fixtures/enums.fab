@@ -19,7 +19,7 @@ union State {
     Busy
 }
 
-fn shade(Color c) → int {
+fn shade(Color c) → signed {
     switch c {
         case Color.rubrum {
             return 1
@@ -44,7 +44,7 @@ fn flip(State s) → State {
     }
 }
 
-fn bucket(int n) → int {
+fn bucket(signed n) → signed {
     switch n {
         case 1 {
             return 100
@@ -74,7 +74,7 @@ main {
     print bucket(1)
     print bucket(-2)
     print bucket(9)
-    mut int hits ← 0
+    mut signed hits ← 0
 
     for exclusive 6 let i {
         switch i % 3 {

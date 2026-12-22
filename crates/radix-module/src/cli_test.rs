@@ -177,7 +177,7 @@ incipit argumenta args {}
 @ imperium "jobs/list"
 @ alias "ls"
 @ descriptio "List jobs"
-@ optio limit longum "limit" typus numerus vel 20
+@ optio limit longum "limit" typus signatus vel 20
 functio list() argumenta args {}
 "#,
     );

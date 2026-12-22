@@ -11,7 +11,7 @@ import from "norma:console"
 import from "norma:deque" let deque
 
 main {
-  mut deque.Deque<int> d ← deque.empty<int>()
+  mut deque.Deque<signed> d ← deque.empty<signed>()
   d.append(1)
   console.out ⇇ "§\n"(d.length())
 }

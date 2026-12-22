@@ -10,7 +10,7 @@ import from "norma:console"
 # Direct processus route conformance for generated and runner targets.
 
 main {
-    let int pid ← call 'processus:identitas' ↦ int
+    let signed pid ← call 'processus:identitas' ↦ signed
     assert pid ≻ 0
     let string cwd ← call 'processus:sedes' ↦ string
     assert cwd.length() ≻ 0

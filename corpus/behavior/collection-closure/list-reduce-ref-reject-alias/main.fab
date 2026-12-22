@@ -4,12 +4,12 @@ diagnostics = ["E1533"]
 
 +++ faber
 class Entry {
-    mut int n
+    mut signed n
 }
 
-fn invalid(mut list<Entry> changed, ref list<Entry> xs) → int {
+fn invalid(mut list<Entry> changed, ref list<Entry> xs) → signed {
     changed.append(Entry {n ← 4})
-    return xs.reduce(fn (int acc, Entry x) ∴ acc + x.n, 0)
+    return xs.reduce(fn (signed acc, Entry x) ∴ acc + x.n, 0)
 }
 
 main {

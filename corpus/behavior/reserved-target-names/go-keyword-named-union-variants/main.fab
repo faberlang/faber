@@ -10,12 +10,12 @@ import from "norma:console"
 # Union variants named like Go keywords, dispatched through match.
 union select {
     func {
-        int go
+        signed go
     },
     defer
 }
 
-fn pick(select interface) → int {
+fn pick(select interface) → signed {
     match interface {
         case func let go {
             return go

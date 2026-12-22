@@ -117,8 +117,8 @@ fn glyph_dot_matvec_width_mismatch_rejects() {
 fn glyph_dot_scalar_operands_do_not_silently_pass() {
     rejects_with_id(
         r"incipit {
-  sit numerus a ← 1
-  sit numerus b ← 2
+  sit signatus a ← 1
+  sit signatus b ← 2
   sit _ c ← a ⋅ b
 }",
         DiagnosticId::GlyphOperandsUnsupported,

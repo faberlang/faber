@@ -268,7 +268,7 @@ pub(super) fn carrier(types: &TypeTable, ty: MirType) -> Result<Carrier, LowerEr
     let id = resolve(types, ty);
     match types.get(id) {
         Type::SizedNumeric(Primitive::Int, NumericWidth::D64) => Ok(Carrier::D64),
-        Type::Primitive(Primitive::Int) => Ok(Carrier::Int),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => Ok(Carrier::Int),
         Type::SizedNumeric(Primitive::Int, width)
         | Type::ModularWord(width)
         | Type::SaturatingWord(width)
@@ -322,7 +322,7 @@ pub(super) fn carrier(types: &TypeTable, ty: MirType) -> Result<Carrier, LowerEr
 /// (an `i64`). A policy word, a decimal and everything else give `None`.
 pub(super) fn plain_int_width(types: &TypeTable, ty: MirType) -> Option<NumericWidth> {
     match types.get(resolve(types, ty)) {
-        Type::Primitive(Primitive::Int) => Some(NumericWidth::I64),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => Some(NumericWidth::I64),
         Type::SizedNumeric(Primitive::Int, width) if width.integer_range().is_some() => {
             Some(*width)
         }
@@ -483,7 +483,9 @@ pub(super) fn cell(types: &TypeTable, ty: MirType) -> Result<Cell, LowerError> {
             carrier: Carrier::D64,
             range: None,
         }),
-        Type::Primitive(Primitive::Int) => int(NumericWidth::I64, StorePolicy::Plain, None),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => {
+            int(NumericWidth::I64, StorePolicy::Plain, None)
+        }
         Type::SizedNumeric(Primitive::Int, width) => {
             if let Some(scalar) = int_scalar(*width) {
                 Ok(Cell {

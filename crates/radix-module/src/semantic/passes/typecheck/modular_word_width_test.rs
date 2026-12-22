@@ -284,7 +284,7 @@ fn signed_modular_word_stores_reduce_constants_and_conversions() {
 incipit {
     sit modulus<i8> wrapped ← 200
     sit modulus<i8> low ← -128
-    sit numerus wide ← 300
+    sit signatus wide ← 300
     sit modulus<i8> converted ← wide ↦ modulus<i8>
     nota wrapped + low + converted
 }

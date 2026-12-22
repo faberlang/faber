@@ -2,22 +2,22 @@
 locale = "la"
 
 +++ faber
-functio fetch(bivalens fail) fiet → numerus ⇥ textus {
+functio fetch(bivalens fail) fiet → signatus ⇥ textus {
     si fail { iace "bad" }
 
     redde 42
 }
 
-functio caller(bivalens fail) fiet → numerus ⇥ textus {
+functio caller(bivalens fail) fiet → signatus ⇥ textus {
     redde exspecta fetch(fail)
 }
 
 incipit fiet {
-    sit numerus value ↢ caller(falsum)
+    sit signatus value ↢ caller(falsum)
     adfirma value ≡ 42
 
     fac {
-        sit numerus unexpected ↢ caller(verum)
+        sit signatus unexpected ↢ caller(verum)
         adfirma falsum
     } cape err {
         adfirma err ≡ "bad"

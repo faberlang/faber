@@ -4,8 +4,8 @@ locale = "la"
 diagnostics = ["E1137"]
 
 +++ faber
-functio f(lista<numerus> xs) → lista<numerus> {
-    varia lista<numerus> t ← []
+functio f(lista<signatus> xs) → lista<signatus> {
+    varia lista<signatus> t ← []
 
     itera ante xs.longitudo() sit i { t ← xs.sectio(i + 1, i) }
 

@@ -8,7 +8,7 @@ use crate::diagnostics::{Diagnostic, DiagnosticId};
 use crate::driver::{AnalyzeRequest, Config, Session, analyze_source};
 
 const TAB: &str =
-    "genus Tab {\n    fixum numerus Z = 3\n    fixum textus NOMEN = \"tabula\"\n    varia numerus w = 1\n}\n";
+    "genus Tab {\n    fixum signatus Z = 3\n    fixum textus NOMEN = \"tabula\"\n    varia signatus w = 1\n}\n";
 
 /// Frontend check diagnostics for `body` below the `Tab` genus and inside an
 /// `incipit` entry, the runner's source route up to (not including) lowering.
@@ -103,7 +103,7 @@ fn static_field_read_through_an_imported_class_inlines_the_interface_initializer
     let unit = crate::driver::analyze_source(
         &session,
         "test.fab",
-        "importa ex \"demo:lib\" demo\nfunctio g() → numerus { redde demo.Tab.Z }\n",
+        "importa ex \"demo:lib\" demo\nfunctio g() → signatus { redde demo.Tab.Z }\n",
         AnalyzeRequest {
             cli_program: None,
             contract: ModuleImportContract {
@@ -146,7 +146,7 @@ fn imported_module_constant_read_and_index_lower_to_the_interface_value() {
     };
     let session = Session::new(Config::default().with_latin_locale().with_dev_locale_root());
     let source = "importa ex \"./constantia\" constantia\n\
-        functio pick(lista<numerus> xs) → numerus { redde xs[constantia.BASE] }\n";
+        functio pick(lista<signatus> xs) → signatus { redde xs[constantia.BASE] }\n";
     let unit = crate::driver::analyze_source(
         &session,
         "imported_constant_index.fab",
@@ -191,7 +191,7 @@ fn imported_list_constant_index_lowers_to_the_interface_list() {
     };
     let session = Session::new(Config::default().with_latin_locale().with_dev_locale_root());
     let source = "importa ex \"./constantia\" constantia\n\
-        functio pick(numerus i) → numerus { redde constantia.TABLE[i] }\n";
+        functio pick(signatus i) → signatus { redde constantia.TABLE[i] }\n";
     let unit = crate::driver::analyze_source(
         &session,
         "imported_list_constant_index.fab",

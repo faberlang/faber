@@ -5,5 +5,5 @@ diagnostics = ["E0547"]
 
 +++ faber
 genus Seed {
-  functio status() → numerus { redde 1 }
-}functio probe() → numerus { sit Seed s ← Seed {} redde s.from_flat(3) }
+  functio status() → signatus { redde 1 }
+}functio probe() → signatus { sit Seed s ← Seed {} redde s.from_flat(3) }

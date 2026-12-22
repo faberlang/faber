@@ -33,7 +33,7 @@ import from "norma:time"
 import from "norma:value"
 
 class TestRunResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
@@ -42,7 +42,7 @@ fn require_true(bool cond, string label) → void {
     if ¬ cond then panic "ASSERTION FAILED: §"(label)
 }
 
-fn require_eq_int(int actual, int expected, string label) → void {
+fn require_eq_int(signed actual, signed expected, string label) → void {
     if actual ≢ expected then panic "ASSERTION FAILED: § (expected §, got §)"(label, expected, actual)
 }
 
@@ -91,7 +91,7 @@ fn cleanup_dir(string path) → void {
 fn run_cmd(list<string> argv, map<string, string> env_overrides) → TestRunResult {
     do {
         let value raw ← process.capture_with(argv, process.CaptureOptions { env ← env_overrides, timeout_ms ← 120000 })
-        let int status ← value.get(raw, "status") ↦ int ⊥ -1
+        let signed status ← value.get(raw, "status") ↦ signed ⊥ -1
         let string out ← value.get(raw, "stdout") ↦ string ⊥ ""
         let string err ← value.get(raw, "stderr") ↦ string ⊥ ""
         return TestRunResult { status ← status, stdout ← out, stderr ← err }
@@ -212,11 +212,11 @@ fn run_all_tests(string repo_root, string tmp_dir) → void {
     let value pass_val ← parse_json_value(pass_report)
     require_true(value.get(pass_val, "all_passed") ↦ bool ⊥ false, "pass_report.all_passed is true")
     let value pass_stages ← value.get(value.get(pass_val, "stages"), "stages")
-    require_eq_int(value.get(value.get(pass_stages, "build"), "passed") ↦ int ⊥ -1, 1, "build stage passed=1")
-    require_eq_int(value.get(value.get(pass_stages, "emit_parity"), "passed") ↦ int ⊥ -1, 4, "emit_parity stage passed=4")
-    require_eq_int(value.get(value.get(pass_stages, "emit_parity"), "failed") ↦ int ⊥ -1, 0, "emit_parity stage failed=0")
-    require_eq_int(value.get(value.get(pass_stages, "execution"), "passed") ↦ int ⊥ -1, 0, "execution passed not inflated")
-    require_eq_int(value.get(value.get(pass_stages, "execution"), "skipped") ↦ int ⊥ -1, 1, "execution skipped=1")
+    require_eq_int(value.get(value.get(pass_stages, "build"), "passed") ↦ signed ⊥ -1, 1, "build stage passed=1")
+    require_eq_int(value.get(value.get(pass_stages, "emit_parity"), "passed") ↦ signed ⊥ -1, 4, "emit_parity stage passed=4")
+    require_eq_int(value.get(value.get(pass_stages, "emit_parity"), "failed") ↦ signed ⊥ -1, 0, "emit_parity stage failed=0")
+    require_eq_int(value.get(value.get(pass_stages, "execution"), "passed") ↦ signed ⊥ -1, 0, "execution passed not inflated")
+    require_eq_int(value.get(value.get(pass_stages, "execution"), "skipped") ↦ signed ⊥ -1, 1, "execution skipped=1")
     let string built_cand_bin ← find_built_metal_binary(metal_work)
     let void ? ← console.write_line("ok 1/5 real emitters/metal build + parity PASS (build=1, emit_parity=4, exec_skipped=1)") ⊥ pass
 
@@ -238,7 +238,7 @@ fn run_all_tests(string repo_root, string tmp_dir) → void {
     require_true(¬ (value.get(text_mut_val, "all_passed") ↦ bool ⊥ true), "text_mut_report.all_passed is false")
     let value text_check ← find_check(text_mut_val, "emit:addita.kir")
     require_eq_str(value.get(text_check, "outcome") ↦ string ⊥ "", "failed", "text mutation outcome=failed")
-    require_eq_int(value.get(text_check, "diff_line") ↦ int ⊥ -1, 5, "text mutation exact 1-based line 5")
+    require_eq_int(value.get(text_check, "diff_line") ↦ signed ⊥ -1, 5, "text mutation exact 1-based line 5")
     let string text_summary ← value.get(text_check, "summary") ↦ string ⊥ ""
     require_true(text_summary.contains("line 5"), "text mutation summary mentions line 5")
     require_true(text_summary.contains("MUTATED"), "text mutation summary mentions MUTATED")
@@ -257,7 +257,7 @@ fn run_all_tests(string repo_root, string tmp_dir) → void {
     require_true(¬ (value.get(bin_mut_val, "all_passed") ↦ bool ⊥ true), "bin_mut_report.all_passed is false")
     let value bin_check ← find_check(bin_mut_val, "emit:dummy.lir")
     require_eq_str(value.get(bin_check, "outcome") ↦ string ⊥ "", "failed", "binary mutation outcome=failed")
-    require_eq_int(value.get(bin_check, "diff_offset") ↦ int ⊥ -1, 6, "binary mutation exact 0-based byte offset 6")
+    require_eq_int(value.get(bin_check, "diff_offset") ↦ signed ⊥ -1, 6, "binary mutation exact 0-based byte offset 6")
     let string bin_summary ← value.get(bin_check, "summary") ↦ string ⊥ ""
     require_true(bin_summary.contains("byte offset 6"), "binary mutation summary mentions byte offset 6")
     require_true(bin_summary.contains("0xff"), "binary mutation summary mentions expected 0xff")

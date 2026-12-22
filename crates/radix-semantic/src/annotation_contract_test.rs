@@ -456,7 +456,7 @@ fn local_analyze_helper_collects_contract() {
     let source = r"
 @ annotatio
 genus Meta {
-    varia numerus n
+    varia signatus n
 }
 ";
     let lex_result = crate::test_support::lex_latin(source);

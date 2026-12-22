@@ -92,7 +92,7 @@ fn reference_reject_case_emits_its_declared_code() {
 fn english_saturating_around_a_list_in_a_parameter_names_the_list_issue() {
     assert_policy_word_around_a_list(
         "en",
-        "fn take(saturating<list<int>, 1 … 3> xs) → int {\n    return 0\n}\nmain { print 1 }\n",
+        "fn take(saturating<list<signed>, 1 … 3> xs) → signed {\n    return 0\n}\nmain { print 1 }\n",
         DiagnosticId::SaturatingWordWidthShape,
     );
 }
@@ -101,7 +101,7 @@ fn english_saturating_around_a_list_in_a_parameter_names_the_list_issue() {
 fn english_saturating_around_a_list_names_the_list_issue() {
     assert_policy_word_around_a_list(
         "en",
-        "main {\n    let saturating<list<int>, 1 … 3> xs ← [1]\n    print xs\n}\n",
+        "main {\n    let saturating<list<signed>, 1 … 3> xs ← [1]\n    print xs\n}\n",
         DiagnosticId::SaturatingWordWidthShape,
     );
 }
@@ -110,7 +110,7 @@ fn english_saturating_around_a_list_names_the_list_issue() {
 fn english_trapping_around_a_list_names_the_list_issue() {
     assert_policy_word_around_a_list(
         "en",
-        "main {\n    let trapping<list<int>, 1 … 3> xs ← [1]\n    print xs\n}\n",
+        "main {\n    let trapping<list<signed>, 1 … 3> xs ← [1]\n    print xs\n}\n",
         DiagnosticId::TrappingWordWidthShape,
     );
 }
@@ -119,7 +119,7 @@ fn english_trapping_around_a_list_names_the_list_issue() {
 fn english_wrapping_around_a_list_names_the_list_issue() {
     assert_policy_word_around_a_list(
         "en",
-        "main {\n    let wrapping<list<int>, 1 … 3> xs ← [1]\n    print xs\n}\n",
+        "main {\n    let wrapping<list<signed>, 1 … 3> xs ← [1]\n    print xs\n}\n",
         DiagnosticId::ModularWordWidthShape,
     );
 }
@@ -128,7 +128,7 @@ fn english_wrapping_around_a_list_names_the_list_issue() {
 fn latin_saturatus_around_a_list_names_the_list_issue() {
     assert_policy_word_around_a_list(
         "la",
-        "incipit {\n    sit saturatus<lista<numerus>, 1 … 3> xs ← [1]\n    nota xs\n}\n",
+        "incipit {\n    sit saturatus<lista<signatus>, 1 … 3> xs ← [1]\n    nota xs\n}\n",
         DiagnosticId::SaturatingWordWidthShape,
     );
 }

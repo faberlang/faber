@@ -12,8 +12,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus ∪ nihil> xs ← [1, nulla, 3]
-    varia numerus ∪ nihil a ← xs.accipe(0)
+    sit lista<signatus ∪ nihil> xs ← [1, nulla, 3]
+    varia signatus ∪ nihil a ← xs.accipe(0)
     a ← xs.accipe(1)
     console.out ⇇ "§\n"(a)
 }

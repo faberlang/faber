@@ -11,9 +11,9 @@ import from "norma:console"
 # A whole record prints its fields in the order they were written, whatever
 # the declaration order.
 main {
-    let record<loss: f32, steps: int> r ← record<loss: f32, steps: int> { loss ← 3.0, steps ← 4 }
+    let record<loss: f32, steps: signed> r ← record<loss: f32, steps: signed> { loss ← 3.0, steps ← 4 }
     console.out ⇇ "§\n"(r)
-    let record<loss: f32, steps: int> s ← record<loss: f32, steps: int> { steps ← 4, loss ← 3.0 }
+    let record<loss: f32, steps: signed> s ← record<loss: f32, steps: signed> { steps ← 4, loss ← 3.0 }
     console.out ⇇ "§\n"(s)
 }
 

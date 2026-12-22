@@ -46,7 +46,7 @@ fn package_with_provider_module(root: &Path, home: &str, module: &str, function:
             .join("mylib/src")
             .join(format!("{module}.fab")),
         &format!(
-            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn {function}() → int {{\n    return 1\n}}\n"
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn {function}() → signed {{\n    return 1\n}}\n"
         ),
     );
     write(
@@ -71,7 +71,7 @@ fn check_package_resolves_plain_provider_imports_through_the_library_home_flag()
     );
     write(
         &home.join("gradus/src/gradient.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn marker() → int {\n    return 1\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn marker() → signed {\n    return 1\n}\n",
     );
     // Consumer tool package: no `[paths] library_home`, so resolution relies
     // entirely on the CLI flag.
@@ -114,12 +114,12 @@ fn check_consumer_nested_in_provider_resolves_library_through_flag() {
     );
     write(
         &provider.join("src/math.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn math_marker() → int {\n    return 1\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn math_marker() → signed {\n    return 1\n}\n",
     );
     // The library module self-imports a sibling through the provider specifier.
     write(
         &provider.join("src/gradient.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"gradus:math\" math\n\n@ public\nfn gradient_marker() → int {\n    return math.math_marker()\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"gradus:math\" math\n\n@ public\nfn gradient_marker() → signed {\n    return math.math_marker()\n}\n",
     );
     let consumer = provider.join("exempla/gradient-seam");
     write(
@@ -181,11 +181,11 @@ fn check_clif_declaring_consumer_resolves_library_through_flag() {
     );
     write(
         &provider.join("src/math.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn math_marker() → int {\n    return 1\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn math_marker() → signed {\n    return 1\n}\n",
     );
     write(
         &provider.join("src/gradient.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"gradus:math\" let math\n\n@ public\nfn gradient_marker() → int {\n    return math.math_marker()\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"gradus:math\" let math\n\n@ public\nfn gradient_marker() → signed {\n    return math.math_marker()\n}\n",
     );
     let consumer = provider.join("exempla/gradient-seam");
     write(
@@ -232,13 +232,13 @@ fn check_library_root_resolves_provider_self_imports_through_the_flag() {
     );
     write(
         &provider.join("src/math.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn math_marker() → int {\n    return 1\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn math_marker() → signed {\n    return 1\n}\n",
     );
     // The library module self-imports a sibling through the provider specifier,
     // so checking the provider root must resolve its own imports.
     write(
         &provider.join("src/gradient.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"gradus:math\" math\n\n@ public\nfn gradient_marker() → int {\n    return math.math_marker()\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"gradus:math\" math\n\n@ public\nfn gradient_marker() → signed {\n    return math.math_marker()\n}\n",
     );
     let output = faber()
         .args(["check", "--no-diagnostics"])
@@ -271,11 +271,11 @@ fn run_default_engine_resolves_plain_provider_imports_through_the_flag() {
     );
     write(
         &provider.join("src/math.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn math_marker() → int {\n    return 1\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn math_marker() → signed {\n    return 1\n}\n",
     );
     write(
         &provider.join("src/gradient.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"gradus:math\" math\n\n@ public\nfn gradient_marker() → int {\n    return math.math_marker()\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"gradus:math\" math\n\n@ public\nfn gradient_marker() → signed {\n    return math.math_marker()\n}\n",
     );
     let consumer = provider.join("exempla/gradient-seam");
     write(
@@ -358,7 +358,7 @@ fn configured_library_home_layers_embedded_norma_and_keeps_local_precedence() {
     );
     write(
         &with_local_norma.join("vendor/norma/src/fs.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn marker() → int {\n    return 1\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn marker() → signed {\n    return 1\n}\n",
     );
     write(
         &with_local_norma.join("src/main.fab"),
@@ -607,11 +607,11 @@ fn format_library_resolves_own_provider_sibling_and_test_section_imports() {
             "+++ toml\nlocale = \"en\"\n\n",
             "+++ faber\n",
             "@ public\n",
-            "fn offset() → int {\n",
+            "fn offset() → signed {\n",
             "    return 2\n",
             "}\n\n",
             "@ internal\n",
-            "fn scale() → int {\n",
+            "fn scale() → signed {\n",
             "    return 3\n",
             "}\n",
         ),
@@ -626,7 +626,7 @@ fn format_library_resolves_own_provider_sibling_and_test_section_imports() {
             "+++ faber\n",
             "import from \"triga:base\" let base\n\n",
             "@ public\n",
-            "fn compute(int x) → int { return x * base.scale() + base.offset() }\n\n",
+            "fn compute(signed x) → signed { return x * base.scale() + base.offset() }\n\n",
             "+++ faber test\n",
             "import from \"triga:derived\" let derived\n\n",
             "test \"compute scales and offsets\" {\n",
@@ -679,8 +679,9 @@ fn format_library_resolves_own_provider_sibling_and_test_section_imports() {
     );
     let formatted_derived = fs::read_to_string(&derived_path).expect("read formatted derived.fab");
     assert!(
-        formatted_derived
-            .contains("fn compute(int x) → int {\n    return x * base.scale() + base.offset()\n}"),
+        formatted_derived.contains(
+            "fn compute(signed x) → signed {\n    return x * base.scale() + base.offset()\n}"
+        ),
         "program body should be canonically formatted:\n{formatted_derived}"
     );
     assert!(
@@ -718,11 +719,11 @@ fn format_resolves_external_library_through_flag_and_overrides_manifest() {
     );
     write(
         &provider.join("src/base.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → int {\n    return 7\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn value() → signed {\n    return 7\n}\n",
     );
     write(
         &provider.join("src/derived.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"triga:base\" let base\n\n@ public\nfn doubled() → int {\n    return base.value() * 2\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"triga:base\" let base\n\n@ public\nfn doubled() → signed {\n    return base.value() * 2\n}\n",
     );
 
     // Exemplum nested under the provider with its own package manifest and a
@@ -741,7 +742,7 @@ fn format_resolves_external_library_through_flag_and_overrides_manifest() {
             "+++ faber\n",
             "import from \"triga:derived\" let derived\n",
             "import from \"norma:console\" let console\n\n",
-            "fn answer() → int { return derived.doubled() }\n\n",
+            "fn answer() → signed { return derived.doubled() }\n\n",
             "main { console.print(\"ok\") }\n",
         ),
     );
@@ -775,7 +776,7 @@ fn format_resolves_external_library_through_flag_and_overrides_manifest() {
     );
     let formatted = String::from_utf8_lossy(&stdout_out.stdout);
     assert!(
-        formatted.contains("fn answer() → int {\n    return derived.doubled()\n}")
+        formatted.contains("fn answer() → signed {\n    return derived.doubled()\n}")
             && formatted.contains("main {\n    console.print(\"ok\")\n}"),
         "expected formatted body on stdout:\n{formatted}"
     );
@@ -795,7 +796,7 @@ fn format_resolves_external_library_through_flag_and_overrides_manifest() {
     );
     let written = fs::read_to_string(&entry).expect("read formatted entry");
     assert!(
-        written.contains("fn answer() → int {\n    return derived.doubled()\n}")
+        written.contains("fn answer() → signed {\n    return derived.doubled()\n}")
             && written.contains("main {\n    console.print(\"ok\")\n}"),
         "expected formatted body on disk:\n{written}"
     );

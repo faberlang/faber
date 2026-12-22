@@ -3,10 +3,10 @@ locale = "la"
 diagnostics = ["E1575"]
 
 +++ faber
-functio inner<via W>(numerus x) → numerus {
+functio inner<via W>(signatus x) → signatus {
     redde x
 }
 
-functio outer<via V>(numerus x) → numerus {
+functio outer<via V>(signatus x) → signatus {
     redde inner<V>(x)
 }

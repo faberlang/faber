@@ -11,11 +11,11 @@ import from "norma:console"
 # longer identifiers and a folded text-to-number parse. The program prints
 # them as data and imports nothing for them.
 # comment: fmt.Println(strconv.Itoa(1)) math.Sqrt(2) strings.ToUpper os.Exit sort.Ints
-fn fmtx(int x) → int {
+fn fmtx(signed x) → signed {
     return x + 1
 }
 
-fn mathematics(int strconv_count) → int {
+fn mathematics(signed strconv_count) → signed {
     return strconv_count * 2
 }
 
@@ -29,7 +29,7 @@ main {
     console.out ⇇ "§\n"(b)
     console.out ⇇ "§\n"(c)
     console.out ⇇ "§ §\n"(fmtx(1), mathematics(4))
-    let int parsed ← "42" ↦ int
+    let signed parsed ← "42" ↦ signed
     console.out ⇇ "§\n"(parsed)
     let float half ← "0.5" ↦ float
     console.out ⇇ "§\n"(half)

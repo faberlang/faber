@@ -283,9 +283,9 @@ fn representative_handled_result_and_control_flow_facts_survive_load_sexp() {
 locale = "en"
 
 +++ faber
-fn parse_or_zero(string part) → int {
+fn parse_or_zero(string part) → signed {
     do {
-        let int idx ↤ part
+        let signed idx ↤ part
         return idx + 1
     }
     catch err {
@@ -294,8 +294,8 @@ fn parse_or_zero(string part) → int {
 }
 
 main {
-    let int n ← parse_or_zero("41")
-    let int m ← n + 1
+    let signed n ← parse_or_zero("41")
+    let signed m ← n + 1
 }
 "#,
     );
@@ -325,7 +325,7 @@ main {
             fact.body_return_tys[0].map(|ty| both_arms_return.types.get(ty)),
             Some(Type::Primitive(Primitive::Int))
         ),
-        "body Return must preserve concrete int payload for success arm typing"
+        "body Return must preserve concrete signed payload for success arm typing"
     );
     assert_eq!(fact.catch_return_tys.len(), 1);
     assert!(
@@ -333,7 +333,7 @@ main {
             fact.catch_return_tys[0].map(|ty| both_arms_return.types.get(ty)),
             Some(Type::Primitive(Primitive::Int))
         ),
-        "catch Return must preserve concrete int payload"
+        "catch Return must preserve concrete signed payload"
     );
     assert!(
         fact.catch_binding_ty

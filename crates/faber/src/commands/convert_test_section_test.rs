@@ -52,16 +52,16 @@ fn convert_multi_section_en_to_la_roundtrips_and_passes_faber_test() {
 locale = "en"
 +++ faber
 @ public
-fn add(int a, int b) → int {
+fn add(signed a, signed b) → signed {
     return a + b
 }
 
 @ public
 class Counter {
     @ private
-    mut int value
+    mut signed value
 
-    fn current() → int {
+    fn current() → signed {
         return self.value
     }
 }
@@ -237,7 +237,7 @@ test "section test" {
 
 +++ faber
 @ public
-fn inc(int n) → int {
+fn inc(signed n) → signed {
     return n + 1
 }
 
@@ -291,7 +291,7 @@ fn convert_fails_closed_when_test_section_is_invalid_or_reaches_private_fn() {
     let private_source = r#"+++ toml
 locale = "en"
 +++ faber
-fn add(int a, int b) → int { return a + b }
+fn add(signed a, signed b) → signed { return a + b }
 +++ faber test
 describe "add" {
     test "ok" {
@@ -311,7 +311,7 @@ describe "add" {
 locale = "en"
 +++ faber
 @ public
-fn add(int a, int b) → int { return a + b }
+fn add(signed a, signed b) → signed { return a + b }
 +++ faber test
 test "broken" {
     assert missing_symbol(1, 2) ≡ 3

@@ -18,22 +18,22 @@ import from "norma:console"
 
 import from "norma:tensor"
 
-fn bump(int x) → int {
+fn bump(signed x) → signed {
     return x + 1
 }
 
 main {
-    let tensor<int, [2, 2]> grid ← [[1, 2], [3, 4]] ↦ tensor<int, [2, 2]>
-    let list<int> back ← tensor.flatten(grid)
+    let tensor<signed, [2, 2]> grid ← [[1, 2], [3, 4]] ↦ tensor<signed, [2, 2]>
+    let list<signed> back ← tensor.flatten(grid)
     console.out ⇇ "§\n"( back)
-    let tensor<int, [2, 2]> scaled ← tensor.apply(grid, fn (int x) ∴ x + 1)
-    let list<int> bumped ← tensor.flatten(scaled)
+    let tensor<signed, [2, 2]> scaled ← tensor.apply(grid, fn (signed x) ∴ x + 1)
+    let list<signed> bumped ← tensor.flatten(scaled)
     console.out ⇇ "§\n"( bumped)
     console.out ⇇ "§\n"( tensor.sum(scaled))
-    let tensor<int, [2, 2]> named ← tensor.apply(grid, bump)
+    let tensor<signed, [2, 2]> named ← tensor.apply(grid, bump)
     console.out ⇇ "§\n"( tensor.flatten(named))
     console.out ⇇ "§\n"( tensor.sum(named))
-    let tensor<int, [2, 2]> explicit ← tensor.apply<int, size [2, 2]>(grid, fn (int x) ∴ x + 1)
+    let tensor<signed, [2, 2]> explicit ← tensor.apply<signed, size [2, 2]>(grid, fn (signed x) ∴ x + 1)
     console.out ⇇ "§\n"( tensor.flatten(explicit))
     console.out ⇇ "§\n"( tensor.sum(explicit))
     console.out ⇇ "§\n"( tensor.product([2, 3, 4]))
@@ -41,17 +41,17 @@ main {
     let tensor<f32, [4]> wide ← [0.5, 1.5, 2.0, 4.0] ↦ tensor<f32, [4]>
     console.out ⇇ "§\n"( tensor.sum_f32(wide))
 
-    let list<int> cells ← [5, 6, 7, 8]
-    let tensor<int, [2, 2]> built ← tensor.construct(cells)
+    let list<signed> cells ← [5, 6, 7, 8]
+    let tensor<signed, [2, 2]> built ← tensor.construct(cells)
     console.out ⇇ "§\n"( tensor.flatten(built))
-    let tensor<int, [4]> row ← tensor.construct<int>(cells)
+    let tensor<signed, [4]> row ← tensor.construct<signed>(cells)
     console.out ⇇ "§\n"( tensor.sum(row))
 
-    let tensor<int, [4]> sized ← tensor.construct<int, size [4]>(cells)
+    let tensor<signed, [4]> sized ← tensor.construct<signed, size [4]>(cells)
     console.out ⇇ "§\n"( tensor.sum(sized))
-    let tensor<int, [2, 2]> shaped ← tensor.construct<size [2, 2]>(cells)
+    let tensor<signed, [2, 2]> shaped ← tensor.construct<size [2, 2]>(cells)
     console.out ⇇ "§\n"( tensor.flatten(shaped))
-    console.out ⇇ "§\n"( tensor.sum(tensor.construct<int, size [4]>(cells)))
+    console.out ⇇ "§\n"( tensor.sum(tensor.construct<signed, size [4]>(cells)))
 }
 
 +++ text stdout

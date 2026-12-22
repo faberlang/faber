@@ -55,18 +55,18 @@ kernel sum_i64<size R, size N>(tensor<i64, [N]> src, tensor<f32, [R]> dom, mut t
     }
 }
 
-fn outside(f64 got, f64 want) → int {
+fn outside(f64 got, f64 want) → signed {
     if (got - want).abs() ≼ kernel.ATOL + kernel.RTOL * want.abs() then return 0
 
     return 1
 }
 
-fn pat(int a, int b, int m) → f32 {
+fn pat(signed a, signed b, signed m) → f32 {
     return ((a * 7 + b * 3) % m ↦ f32) * (3.0 / (m ↦ f32)) - 1.5
 }
 
-fn check_size(int n) → int {
-    let int rows ← 4
+fn check_size(signed n) → signed {
+    let signed rows ← 4
     let size R ← rows
     let size N ← n
     mut tensor<f32, [size N]> rms_row ← tf32[size N] {}
@@ -102,11 +102,11 @@ fn check_size(int n) → int {
     softmax_stats(sm_row, shift, mut sm_max, mut sm_sum)
     dot_rows(dot_a, dot_b, bias, mut dot_out)
     sum_i64(int_src, scale, mut i64_out)
-    mut int bad_rms ← 0
-    mut int bad_sm_max ← 0
-    mut int bad_sm_sum ← 0
-    mut int bad_dot ← 0
-    mut int bad_i64 ← 0
+    mut signed bad_rms ← 0
+    mut signed bad_sm_max ← 0
+    mut signed bad_sm_sum ← 0
+    mut signed bad_dot ← 0
+    mut signed bad_i64 ← 0
     mut f64 ref_ss ← 0.0
     mut f64 ref_dot ← 0.0
     mut i64 ref_i64 ← 0
@@ -152,7 +152,7 @@ fn check_size(int n) → int {
 }
 
 main {
-    mut int outside_total ← 0
+    mut signed outside_total ← 0
     outside_total ← outside_total + check_size(1)
     outside_total ← outside_total + check_size(300)
     outside_total ← outside_total + check_size(960)

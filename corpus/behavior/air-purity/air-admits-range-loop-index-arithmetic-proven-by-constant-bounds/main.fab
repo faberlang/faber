@@ -13,7 +13,7 @@ functio pick(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> {
     varia tensor<f32, [2, 2]> acc ← exemplum x
 
     itera ante 16 sit i {
-        sit numerus k ← i * 2 + 1
+        sit signatus k ← i * 2 + 1
         acc ← acc + x
     }
 

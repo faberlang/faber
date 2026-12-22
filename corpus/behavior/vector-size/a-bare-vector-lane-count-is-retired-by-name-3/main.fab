@@ -6,5 +6,5 @@ diagnostics = ["E0783"]
 +++ faber
 import from "norma:console"
 
-fn take<size N>(vector<f32, N + 1> v) → int { return 0 }
+fn take<size N>(vector<f32, N + 1> v) → signed { return 0 }
 main { console.out ⇇ "§\n"( 1) }

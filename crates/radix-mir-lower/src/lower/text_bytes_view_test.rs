@@ -74,7 +74,7 @@ main {
     let ref list<b8> a ← empty.bytes()
     let ref list<b8> b ← text.bytes()
     let ref list<b8> c ← plain.bytes()
-    let int total ← a.length() + b.length() + (b[1] ↦ u8 ↦ int) + (c[1] ↦ u8 ↦ int)
+    let signed total ← a.length() + b.length() + (b[1] ↦ u8 ↦ signed) + (c[1] ↦ u8 ↦ signed)
     if total ≡ 0 { }
 }
 "#,
@@ -88,7 +88,7 @@ main {
     let ascii<size 8> plain ← 'abc'
     let ref list<b8> a ← text.bytes()
     let ref list<b8> b ← plain.bytes()
-    let int total ← a.length() + (a[2] ↦ u8 ↦ int) + (b[1] ↦ u8 ↦ int) + text.length()
+    let signed total ← a.length() + (a[2] ↦ u8 ↦ signed) + (b[1] ↦ u8 ↦ signed) + text.length()
     if total ≡ 0 { }
 }
 "#,
@@ -103,7 +103,7 @@ fn view(ref string text) → ref list<b8> {
 main {
     let string text ← "abc"
     let ref list<b8> bytes ← view(ref text)
-    let int total ← bytes.length() + (bytes[1] ↦ u8 ↦ int) + text.length()
+    let signed total ← bytes.length() + (bytes[1] ↦ u8 ↦ signed) + text.length()
     if total ≡ 0 { }
 }
 "#,
@@ -118,7 +118,7 @@ functio lege(de textus text) → de lista<b8> {
 incipit {
     varia textus text ← "abc"
     de lista<b8> view ← lege(de text)
-    sit numerus total ← view.longitudo() + (view[1] ↦ u8 ↦ numerus)
+    sit signatus total ← view.longitudo() + (view[1] ↦ u8 ↦ signatus)
     si total ≡ 0 { }
 }
 "#,

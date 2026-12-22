@@ -23,24 +23,24 @@ fn normalize_newlines(string text) → string {
 }
 
 @ public
-fn hex_nibble(int v) → string {
+fn hex_nibble(signed v) → string {
     let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
-    let int idx ← v % 16
+    let signed idx ← v % 16
     return digits[idx]
 }
 
 @ public
-fn hex_byte(int b) → string {
-    let int masked ← b % 256
+fn hex_byte(signed b) → string {
+    let signed masked ← b % 256
     return "§{hi}§{lo}"(hi: hex_nibble(masked / 16), lo: hex_nibble(masked % 16))
 }
 
 @ public
-fn hex_int(int v) → string {
+fn hex_int(signed v) → string {
     if v ≡ 0 then return "0"
 
     mut bool neg ← false
-    mut int n ← v
+    mut signed n ← v
 
     if n ≺ 0 {
         neg ← true
@@ -55,7 +55,7 @@ fn hex_int(int v) → string {
     }
 
     mut list<string> ordered ← empty
-    let int count ← digits.length()
+    let signed count ← digits.length()
 
     for exclusive count let i {
         ordered.append(digits[count - 1 - i])
@@ -69,17 +69,17 @@ fn hex_int(int v) → string {
 }
 
 @ public
-fn hex_prefixed(int v) → string {
+fn hex_prefixed(signed v) → string {
     if v ≺ 0 then return "-0x§"(hex_int(0 - v))
 
     return "0x§"(hex_int(v))
 }
 
-fn is_ident_start(int b) → bool {
+fn is_ident_start(signed b) → bool {
     return (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or b ≡ 95
 }
 
-fn is_ident_part(int b) → bool {
+fn is_ident_part(signed b) → bool {
     return is_ident_start(b) or (b ≽ 48 and b ≼ 57)
 }
 
@@ -92,7 +92,7 @@ fn sanitize_ident(string raw) → string {
     mut list<string> parts ← empty
 
     for from bytes at [i] let elem {
-        let int b ↤ elem ↦ u8
+        let signed b ↤ elem ↦ u8
 
         if i ≡ 0 and b ≽ 48 and b ≼ 57 {
             parts.append("_")
@@ -109,7 +109,7 @@ fn sanitize_ident(string raw) → string {
     return parts.join("")
 }
 
-fn escape_control(int b) → string {
+fn escape_control(signed b) → string {
     switch b {
         case 0 then return "\\0"
         case 8 then return "\\b"
@@ -127,10 +127,10 @@ fn escape_control(int b) → string {
 fn escape_string(string raw) → string {
     mut list<string> parts ← empty
     let list<b8> bytes ↤ raw
-    mut int start ← 0
+    mut signed start ← 0
 
     for from bytes at [i] let elem {
-        let int b ↤ elem ↦ u8
+        let signed b ↤ elem ↦ u8
 
         if b ≡ 34 or b ≡ 92 or b ≺ 32 {
             if i ≻ start {
@@ -161,7 +161,7 @@ fn quote_string(string raw) → string {
 class IndentWriter {
     mut list<string> chunks = empty
     mut string indent_unit = "    "
-    mut int depth = 0
+    mut signed depth = 0
     mut bool at_line_start = true
 
     fn indent() → void {
@@ -191,11 +191,11 @@ class IndentWriter {
 
         let string normalized ← normalize_newlines(text)
         let list<b8> bytes ↤ normalized
-        let int n ← bytes.length()
-        mut int start ← 0
+        let signed n ← bytes.length()
+        mut signed start ← 0
 
         for exclusive n let i {
-            if (bytes[i] ↦ u8) ↦ int ≡ 10 {
+            if (bytes[i] ↦ u8) ↦ signed ≡ 10 {
                 if i ≻ start {
                     if self.at_line_start {
                         self.chunks.append(self.pad())

@@ -88,39 +88,39 @@ fn grouped_arg_extrema_return_optional_bucket_coordinates() {
 
     assert_accepts_la(
         r#"
-functio grouped(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus ∪ nihil, [2]> {
+functio grouped(tensor<signatus, [3]> xs, tensor<signatus, [3]> keys) → tensor<signatus ∪ nihil, [2]> {
     redde reducta via argmaxima ex xs apud [i] pro [keys[i]]
 }
-functio filled(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus, [2]> {
+functio filled(tensor<signatus, [3]> xs, tensor<signatus, [3]> keys) → tensor<signatus, [2]> {
     redde reducta via argminima ex xs apud [i] pro [keys[i]] vel singula -1
 }
-functio grouped_rank_three(tensor<numerus, [2, 2, 3]> xs) → tensor<numerus ∪ nihil, [2, 2]> {
+functio grouped_rank_three(tensor<signatus, [2, 2, 3]> xs) → tensor<signatus ∪ nihil, [2, 2]> {
     redde reducta via argmaxima ex xs apud [i, j, k] pro [i, j]
 }
 "#,
     );
     assert_rejects_with_id_la(
         r"@ nucleum
-functio grouped(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus ∪ nihil, [2]> {
+functio grouped(tensor<signatus, [3]> xs, tensor<signatus, [3]> keys) → tensor<signatus ∪ nihil, [2]> {
     redde reducta via argmaxima ex xs apud [i] pro [keys[i]]
 }",
         radix_diagnostics::DiagnosticId::ReductionGroupOpUnsupported,
     );
     assert_rejects_with_id_la(
         r"@ nucleum
-functio grouped_helper(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus ∪ nihil, [2]> {
+functio grouped_helper(tensor<signatus, [3]> xs, tensor<signatus, [3]> keys) → tensor<signatus ∪ nihil, [2]> {
     redde reducta via argmaxima ex xs apud [i] pro [keys[i]]
 }",
         radix_diagnostics::DiagnosticId::ReductionGroupOpUnsupported,
     );
     assert_rejects_with_id_la(
-        r"functio grouped(matrix<numerus, [2, 3]> xs, tensor<numerus, [6]> keys) → tensor<iuncta<numerus, numerus> ∪ nihil, [2]> {
+        r"functio grouped(matrix<signatus, [2, 3]> xs, tensor<signatus, [6]> keys) → tensor<iuncta<signatus, numerus> ∪ nihil, [2]> {
     redde reducta via argmaxima ex xs apud [i, j] pro [keys[i]]
 }",
         radix_diagnostics::DiagnosticId::ReductionGroupOpUnsupported,
     );
     assert_rejects_with_id_la(
-        r"functio grouped(tensor<numerus, [2, 2, 3]> xs) → tensor<numerus ∪ nihil, [2]> {
+        r"functio grouped(tensor<signatus, [2, 2, 3]> xs) → tensor<signatus ∪ nihil, [2]> {
     redde reducta via argmaxima ex xs apud [i, j, k] pro [i]
 }",
         radix_diagnostics::DiagnosticId::ReductionGroupOpUnsupported,
@@ -218,13 +218,13 @@ fn explicit_range_extrema_follow_direction_and_empty_bounds() {
     for op in ["maxima", "minima"] {
         for range in ["3 ‥ 3", "3 ‥ 0", "3 … 0"] {
             assert_rejects_with_id_la(
-                &format!("incipit {{ sit numerus x ← reducta via {op} ex {range} }}"),
+                &format!("incipit {{ sit signatus x ← reducta via {op} ex {range} }}"),
                 radix_diagnostics::DiagnosticId::ReductionNullableResultRequiresCoalesce,
             );
         }
         for range in ["3 … 3", "0 ‥ 3"] {
             assert_accepts_la(&format!(
-                "incipit {{ sit numerus x ← reducta via {op} ex {range} }}"
+                "incipit {{ sit signatus x ← reducta via {op} ex {range} }}"
             ));
         }
     }
@@ -301,7 +301,7 @@ fn range_reduction_first_selects_integer_members_and_requires_boolean_predicates
     use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
 
     let _ = analyze_ok_la(
-        "incipit { sit numerus ∪ nihil a ← reducta via prima ante -2 sit i { redde i ≻ 1 }\n sit numerus ∪ nihil b ← reducta via prima usque 0 sit i { redde i ≻ 1 }\n sit numerus ∪ nihil c ← reducta via prima usque 4 sit i { redde i ≻ 1 }\n sit numerus ∪ nihil d ← reducta via prima ex 3 … 0 sit i { redde i ≻ 1 }\n sit numerus ∪ nihil e ← reducta via prima ex 3 ‥ 0 sit i { redde i ≺ 2 } }",
+        "incipit { sit signatus ∪ nihil a ← reducta via prima ante -2 sit i { redde i ≻ 1 }\n sit signatus ∪ nihil b ← reducta via prima usque 0 sit i { redde i ≻ 1 }\n sit signatus ∪ nihil c ← reducta via prima usque 4 sit i { redde i ≻ 1 }\n sit signatus ∪ nihil d ← reducta via prima ex 3 … 0 sit i { redde i ≻ 1 }\n sit signatus ∪ nihil e ← reducta via prima ex 3 ‥ 0 sit i { redde i ≺ 2 } }",
     );
     assert_rejects_with_id_la(
         "incipit { nota reducta via prima usque 4 sit i { redde i } }",
@@ -312,7 +312,7 @@ fn range_reduction_first_selects_integer_members_and_requires_boolean_predicates
         radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
     );
     assert_rejects_with_id_la(
-        "incipit { sit numerus x ← reducta via prima ante 1 sit i { redde i ≻ 0 } }",
+        "incipit { sit signatus x ← reducta via prima ante 1 sit i { redde i ≻ 0 } }",
         radix_diagnostics::DiagnosticId::ReductionNullableResultRequiresCoalesce,
     );
 }
@@ -374,7 +374,7 @@ fn range_reduction_first_accepts_bodyless_ranges() {
         "ex 0 ‥ 4",
         "ex 3 … 0",
     ] {
-        let program = format!("incipit {{ sit numerus ∪ nihil x ← reducta via prima {source} }}");
+        let program = format!("incipit {{ sit signatus ∪ nihil x ← reducta via prima {source} }}");
         let _ = analyze_ok_la(&program);
     }
 }
@@ -397,7 +397,7 @@ fn range_reduction_bodyless_count_respects_range_origin() {
         );
     }
     for source in ["ante 4", "ante -2", "usque 0", "usque -1", "ante 4 per 2"] {
-        let program = format!("incipit {{ sit numerus x ← reducta via numeratio {source} }}");
+        let program = format!("incipit {{ sit signatus x ← reducta via numeratio {source} }}");
         assert_accepts_la(&program);
     }
 }
@@ -442,11 +442,11 @@ fn filtered_extrema_are_optional_and_non_bool_guards_are_rejected() {
     assert_accepts_la(
         r"
 incipit {
-    sit lista<numerus> xs ← [1, -2, 3]
-    sit tensor<numerus, [3]> t ← xs ↦ tensor<numerus, [3]>
-    sit numerus s ← reducta via summa ex t sit x si x ≻ 0 { redde 2 * x }
-    sit numerus ∪ nihil m1 ← reducta via maxima ex t sit x si x ≻ 0 { redde x }
-    sit numerus ∪ nihil m2 ← reducta via minima ex 1 … 5 sit k si k ≻ 2 { redde k }
+    sit lista<signatus> xs ← [1, -2, 3]
+    sit tensor<signatus, [3]> t ← xs ↦ tensor<signatus, [3]>
+    sit signatus s ← reducta via summa ex t sit x si x ≻ 0 { redde 2 * x }
+    sit signatus ∪ nihil m1 ← reducta via maxima ex t sit x si x ≻ 0 { redde x }
+    sit signatus ∪ nihil m2 ← reducta via minima ex 1 … 5 sit k si k ≻ 2 { redde k }
     nota s
     nota m1 vel 0
     nota m2 vel 0
@@ -457,8 +457,8 @@ incipit {
     assert_rejects_with_id_la(
         r"
 incipit {
-    sit tensor<numerus, [3]> t ← [1, 2, 3] ↦ tensor<numerus, [3]>
-    sit numerus m ← reducta via maxima ex t sit x si x ≻ 0 { redde x }
+    sit tensor<signatus, [3]> t ← [1, 2, 3] ↦ tensor<signatus, [3]>
+    sit signatus m ← reducta via maxima ex t sit x si x ≻ 0 { redde x }
 }
 ",
         radix_diagnostics::DiagnosticId::ReductionNullableResultRequiresCoalesce,
@@ -469,7 +469,7 @@ incipit {
         radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
     );
     assert_rejects_with_id_la(
-        "incipit { sit tensor<numerus, [2]> t ← [1, 2] ↦ tensor<numerus, [2]>\n nota reducta via summa ex t sit x si x { redde x } }",
+        "incipit { sit tensor<signatus, [2]> t ← [1, 2] ↦ tensor<signatus, [2]>\n nota reducta via summa ex t sit x si x { redde x } }",
         radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
     );
 }
@@ -478,25 +478,25 @@ incipit {
 fn lockstep_tensor_shape_and_binding_checks() {
     use crate::test_support::analyze_source_la;
     let ok = analyze_source_la(
-        "functio total(tensor<numerus, [4]> a, tensor<fractus, [4]> b) → fractus { redde reducta via summa ex a cum b sit x cum y { redde y } }",
+        "functio total(tensor<signatus, [4]> a, tensor<fractus, [4]> b) → fractus { redde reducta via summa ex a cum b sit x cum y { redde y } }",
     );
     assert!(ok.success(), "{:?}", ok.diagnostics);
     for (signature, reason) in [
         (
-            "tensor<numerus, [4]> a, tensor<numerus, [5]> b",
+            "tensor<signatus, [4]> a, tensor<signatus, [5]> b",
             "extent_mismatch",
         ),
         (
-            "tensor<numerus, [4]> a, tensor<numerus, [2, 2]> b",
+            "tensor<signatus, [4]> a, tensor<signatus, [2, 2]> b",
             "rank_mismatch",
         ),
         (
-            "numerus n, tensor<numerus, [4]> a, tensor<numerus, [n]> b",
+            "signatus n, tensor<signatus, [4]> a, tensor<signatus, [n]> b",
             "unproven_extent",
         ),
     ] {
         let source = format!(
-            "functio total({signature}) → numerus {{ redde reducta via summa ex a cum b sit x cum y {{ redde x }} }}"
+            "functio total({signature}) → signatus {{ redde reducta via summa ex a cum b sit x cum y {{ redde x }} }}"
         );
         let result = analyze_source_la(&source);
         let error = result
@@ -520,7 +520,7 @@ fn lockstep_tensor_shape_and_binding_checks() {
         );
     }
     let result = analyze_source_la(
-        "functio total(tensor<numerus, [2, 2]> a, tensor<numerus, [2, 2]> b) → numerus { redde reducta via summa ex a cum b apud [i] sit x cum y { redde x } }",
+        "functio total(tensor<signatus, [2, 2]> a, tensor<signatus, [2, 2]> b) → signatus { redde reducta via summa ex a cum b apud [i] sit x cum y { redde x } }",
     );
     assert!(
         result.diagnostics.iter().any(|e| e.diagnostic_id
@@ -535,11 +535,11 @@ fn lockstep_tensor_shape_and_binding_checks() {
 fn lockstep_matrix_and_tensor_shapes() {
     use crate::test_support::analyze_source_la;
     let ok = analyze_source_la(
-        "functio total(matrix<numerus, [2, 3]> a, tensor<numerus, [2, 3]> b) → numerus { redde reducta via summa ex a cum b sit x cum y { redde x + y } }",
+        "functio total(matrix<signatus, [2, 3]> a, tensor<signatus, [2, 3]> b) → signatus { redde reducta via summa ex a cum b sit x cum y { redde x + y } }",
     );
     assert!(ok.success(), "{:?}", ok.diagnostics);
     let result = analyze_source_la(
-        "functio total(matrix<numerus, [2, 3]> a, tensor<numerus, [2, 4]> b) → numerus { redde reducta via summa ex a cum b sit x cum y { redde x + y } }",
+        "functio total(matrix<signatus, [2, 3]> a, tensor<signatus, [2, 4]> b) → signatus { redde reducta via summa ex a cum b sit x cum y { redde x + y } }",
     );
     let error = result
         .diagnostics
@@ -579,7 +579,7 @@ fn lockstep_tensor_walk_coordinates_cover_rank() {
         }
     }
     let result = crate::test_support::analyze_source_la(
-        "functio total(tensor<numerus, [2, 2]> a, tensor<numerus, [2, 2]> b) → numerus { redde reducta via summa ex a cum b sit x cum y { redde x + y } }",
+        "functio total(tensor<signatus, [2, 2]> a, tensor<signatus, [2, 2]> b) → signatus { redde reducta via summa ex a cum b sit x cum y { redde x + y } }",
     );
     assert!(result.success(), "{:?}", result.diagnostics);
     let mut walk = Walk(Vec::new());
@@ -590,14 +590,14 @@ fn lockstep_tensor_walk_coordinates_cover_rank() {
 #[test]
 fn lockstep_parenthesized_ranges_check_before_qualification() {
     let result = crate::test_support::analyze_source_la(
-        "functio total() → numerus { redde reducta via summa ex (0 ‥ 4) cum (0 ‥ 4) sit x cum y { redde x + y } }",
+        "functio total() → signatus { redde reducta via summa ex (0 ‥ 4) cum (0 ‥ 4) sit x cum y { redde x + y } }",
     );
     assert!(result.success(), "{:?}", result.diagnostics);
 }
 
 #[test]
 fn lockstep_tensor_checks_each_extra_source_before_binding() {
-    let source = "functio total(tensor<numerus, [4]> a, tensor<numerus, [5]> b, tensor<numerus, [6]> c) → numerus { redde reducta via summa ex a cum b cum c sit x cum y cum z { redde x + y + z } }";
+    let source = "functio total(tensor<signatus, [4]> a, tensor<signatus, [5]> b, tensor<signatus, [6]> c) → signatus { redde reducta via summa ex a cum b cum c sit x cum y cum z { redde x + y + z } }";
     let result = crate::test_support::analyze_source_la(source);
     let errors: Vec<_> = result
         .diagnostics
@@ -624,7 +624,7 @@ fn lockstep_tensor_checks_each_extra_source_before_binding() {
         ));
     }
     let result = crate::test_support::analyze_source_la(
-        "functio total(tensor<numerus, [4]> a, numerus b) → numerus { redde reducta via summa ex a cum b sit x cum y { redde x } }",
+        "functio total(tensor<signatus, [4]> a, signatus b) → signatus { redde reducta via summa ex a cum b sit x cum y { redde x } }",
     );
     assert!(
         result.diagnostics.iter().any(|e| e.diagnostic_id
@@ -637,7 +637,7 @@ fn lockstep_tensor_checks_each_extra_source_before_binding() {
 
 #[test]
 fn lockstep_tensor_compares_each_source_to_first() {
-    let source = "functio total(tensor<numerus, [4]> a, tensor<numerus, [5]> b, tensor<numerus, [5]> c) → numerus { redde reducta via summa ex a cum b cum c sit x cum y cum z { redde x } }";
+    let source = "functio total(tensor<signatus, [4]> a, tensor<signatus, [5]> b, tensor<signatus, [5]> c) → signatus { redde reducta via summa ex a cum b cum c sit x cum y cum z { redde x } }";
     let result = crate::test_support::analyze_source_la(source);
     let errors: Vec<_> = result
         .diagnostics
@@ -668,7 +668,7 @@ fn lockstep_tensor_compares_each_source_to_first() {
 #[test]
 fn lockstep_tensor_shared_coordinate_is_in_scope() {
     let result = crate::test_support::analyze_source_la(
-        "functio total(tensor<numerus, [4]> a, tensor<numerus, [4]> b) → numerus { redde reducta via summa ex a cum b apud [i] sit x cum y { redde x + y + i } }",
+        "functio total(tensor<signatus, [4]> a, tensor<signatus, [4]> b) → signatus { redde reducta via summa ex a cum b apud [i] sit x cum y { redde x + y + i } }",
     );
     assert!(result.success(), "{:?}", result.diagnostics);
 }
@@ -677,7 +677,7 @@ fn lockstep_tensor_shared_coordinate_is_in_scope() {
 fn carried_lockstep_length_checks() {
     for (source, expected) in [
         (
-            r#"fn fold() → int {
+            r#"fn fold() → signed {
     return reduce from [1, 2] with [10, 20, 30] carry 0 as acc let x with y {
         return acc + x * y
     }
@@ -685,7 +685,7 @@ fn carried_lockstep_length_checks() {
             Some(radix_diagnostics::DiagnosticId::ForLoopLockstepLengthMismatch),
         ),
         (
-            r#"fn fold(int n, int m) → int {
+            r#"fn fold(signed n, signed m) → signed {
     return reduce range 0 ‥ n with 0 ‥ m carry 0 as acc let x with y {
         return acc + x + y
     }
@@ -693,7 +693,7 @@ fn carried_lockstep_length_checks() {
             None,
         ),
         (
-            r#"fn fold(int n, int m) → int {
+            r#"fn fold(signed n, signed m) → signed {
     return reduce exclusive 3, range 0 ‥ n with 0 ‥ m carry 0 as acc let i, x with y {
         return acc + i + x + y
     }
@@ -736,8 +736,7 @@ fn optional_range_extremum_stores_selected_wide_value() {
     config.locale_pack = Some(
         crate::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap(),
     );
-    let source =
-        "fn least(int n) → int ∪ none { return reduce via min from n ‥ 3 let k { return 10 - k } }";
+    let source = "fn least(signed n) → signed ∪ none { return reduce via min from n ‥ 3 let k { return 10 - k } }";
     let result = crate::test_support::analyze_source_with_config(source, config);
     assert!(result.is_ok(), "{:?}", result.diagnostics);
 }
@@ -748,8 +747,7 @@ fn optional_range_extremum_store_accepts_rust_return() {
     config.locale_pack = Some(
         crate::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap(),
     );
-    let source =
-        "fn least(int n) → int ∪ none { return reduce via min from n ‥ 3 let k { return 10 - k } }";
+    let source = "fn least(signed n) → signed ∪ none { return reduce via min from n ‥ 3 let k { return 10 - k } }";
     let result = crate::test_support::analyze_source_with_config(source, config);
     assert!(result.is_ok(), "{:?}", result.diagnostics);
 }
@@ -767,10 +765,10 @@ fn reduction_term_nested_loop_still_forbids_break() {
 fn reduction_loop_writes_distinguish_local_and_captured_roots() {
     use crate::test_support::{assert_accepts_la, assert_rejects_with_id_la};
     assert_accepts_la(
-        "functio f() → numerus { redde reducta via summa usque 1 sit k { itera ∞ dum falsum { varia numerus x ← 0\n x ← 1 }\n redde k } }",
+        "functio f() → signatus { redde reducta via summa usque 1 sit k { itera ∞ dum falsum { varia signatus x ← 0\n x ← 1 }\n redde k } }",
     );
     assert_rejects_with_id_la(
-        "functio f() → numerus { varia numerus x ← 0\n redde reducta via summa usque 1 sit k { itera ∞ dum falsum { x ← 1 }\n redde k } }",
+        "functio f() → signatus { varia signatus x ← 0\n redde reducta via summa usque 1 sit k { itera ∞ dum falsum { x ← 1 }\n redde k } }",
         radix_diagnostics::DiagnosticId::ReductionBodyEffect,
     );
 }
@@ -816,7 +814,7 @@ functio valid(tensor<f32, [2, 3, 4]> t) → tensor<f32, [2, 4]> {
 fn reduction_loop_return_contributes_to_outer_return_count() {
     use crate::test_support::assert_rejects_with_id_la;
     assert_rejects_with_id_la(
-        "functio f() → numerus { redde reducta via summa usque 1 sit k { itera ∞ dum falsum { redde k }\n redde k } }",
+        "functio f() → signatus { redde reducta via summa usque 1 sit k { itera ∞ dum falsum { redde k }\n redde k } }",
         radix_diagnostics::DiagnosticId::ReductionBodyRequiresSingleReturn,
     );
 }
@@ -824,7 +822,7 @@ fn reduction_loop_return_contributes_to_outer_return_count() {
 #[test]
 fn carried_body_plain_lockstep_range_keeps_guarded_admission() {
     let result = crate::test_support::analyze_source_la(
-        r#"functio plica(numerus m, numerus n) → numerus {
+        r#"functio plica(signatus m, signatus n) → signatus {
     redde reducta ante 3 fer 0 ut acc sit i {
         itera ab 0‥m cum 0‥n sit a cum b { }
         redde acc + i

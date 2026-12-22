@@ -1,7 +1,7 @@
 //! Built-in migration catalog, selection modes, options, and result types for `faber migrate`.
 
 use radix_diagnostics::{
-    DiagnosticId, Edition, MIGRATION_DEPRECATED_SPELLINGS, MIGRATION_DIAGNOSTIC_FIXES,
+    DiagnosticId, Edition, MIGRATION_DEPRECATED_SPELLINGS, MIGRATION_DIAGNOSTIC_FIXES, MIGRATION_INT_TO_SIGNED,
     MIGRATION_NORMALIZE_KERNEL_HEADS, MIGRATION_RADIX_TO_FABER, MIGRATION_RETIRED_GLYPHS, MigrationId, TextEdit,
 };
 
@@ -69,6 +69,8 @@ const RETIRED_GLYPH_DIAGNOSTICS: &[DiagnosticId] = &[
     DiagnosticId::OrderingGlyphRetired,
 ];
 
+const INT_TO_SIGNED_DIAGNOSTICS: &[DiagnosticId] = &[DiagnosticId::IntTypeSpellingRetired];
+
 /// Built-in migrations available through `faber migrate`.
 pub const REGISTERED_MIGRATIONS: &[MigrationEntry] = &[
     MigrationEntry {
@@ -109,6 +111,14 @@ pub const REGISTERED_MIGRATIONS: &[MigrationEntry] = &[
         target_edition: Some(Edition::Hyginus),
         summary: "Normalize legacy `@ kernel fn` heads to the `kernel` declaration head",
         diagnostic_ids: &[],
+        custom_pass: None,
+    },
+    MigrationEntry {
+        id: MIGRATION_INT_TO_SIGNED,
+        tier: MigrationTier::TextEdit,
+        target_edition: None,
+        summary: "Rewrite retired `int`/`numerus` integer type spellings to `signed`/`signatus`",
+        diagnostic_ids: INT_TO_SIGNED_DIAGNOSTICS,
         custom_pass: None,
     },
 ];

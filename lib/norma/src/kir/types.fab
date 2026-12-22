@@ -10,28 +10,28 @@ locale = "en"
 # Contains only target-neutral KIR IR facts (no backend lowering tables).
 
 @ public
-const int KIR_SCHEMA_VERSION = 1
+const signed KIR_SCHEMA_VERSION = 1
 
 @ public
-const int DECIMAL128_BYTES = 24
+const signed DECIMAL128_BYTES = 24
 
 @ public
-const int DECIMAL_STORED_SCALE = 8
+const signed DECIMAL_STORED_SCALE = 8
 
 @ public
-const int FAULT_FATAL_BOUNDS = 2147483649
+const signed FAULT_FATAL_BOUNDS = 2147483649
 
 @ public
-const int FAULT_FATAL_ARITHMETIC = 2147483650
+const signed FAULT_FATAL_ARITHMETIC = 2147483650
 
 @ public
-const int FAULT_FATAL_GATHER_BOUNDS = 2147483651
+const signed FAULT_FATAL_GATHER_BOUNDS = 2147483651
 
 @ public
-const int FAULT_FATAL_GATHER_SIGNED_BOUNDS = 2147483652
+const signed FAULT_FATAL_GATHER_SIGNED_BOUNDS = 2147483652
 
 @ public
-const int FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT = 2147483653
+const signed FAULT_FATAL_CROSS_ENTROPY_ZERO_WEIGHT = 2147483653
 
 @ public
 enum ScalarType {
@@ -77,24 +77,24 @@ enum DecimalRounding {
 
 @ public
 class PackedType {
-    let int bits
-    let int block
+    let signed bits
+    let signed block
 }
 
 @ public
 class RecordField {
     let string name
-    let int offset
-    let int size_bytes
-    let int align_bytes
+    let signed offset
+    let signed size_bytes
+    let signed align_bytes
     let bool mentions_f64
 }
 
 @ public
 class RecordLayout {
     let string name
-    let int size
-    let int align
+    let signed size
+    let signed align
     let list<RecordField> fields
 }
 
@@ -204,7 +204,7 @@ fn scalar_wire_name(ScalarType sc) → string {
 }
 
 @ public
-fn scalar_size_bytes(ScalarType sc) → int {
+fn scalar_size_bytes(ScalarType sc) → signed {
     match sc {
         case I8 then return 1
         case U8 then return 1
@@ -276,7 +276,7 @@ fn scalar_is_raw_bits(ScalarType sc) → bool {
 }
 
 @ public
-fn vector_lanes(VectorWidth w) → int {
+fn vector_lanes(VectorWidth w) → signed {
     match w {
         case VectorWidth.W2 then return 2
         case VectorWidth.W4 then return 4
@@ -284,7 +284,7 @@ fn vector_lanes(VectorWidth w) → int {
 }
 
 @ public
-fn access_lanes(AccessWidth w) → int {
+fn access_lanes(AccessWidth w) → signed {
     match w {
         case AccessWidth.W1 then return 1
         case AccessWidth.W2 then return 2
@@ -293,7 +293,7 @@ fn access_lanes(AccessWidth w) → int {
 }
 
 @ public
-fn kir_type_size_bytes(KirType ty) → int {
+fn kir_type_size_bytes(KirType ty) → signed {
     match ty {
         case Scalar let sc then return scalar_size_bytes(sc)
         case Vector let elem, width then return scalar_size_bytes(elem) * vector_lanes(width)
@@ -304,7 +304,7 @@ fn kir_type_size_bytes(KirType ty) → int {
 }
 
 @ public
-fn kir_type_align_bytes(KirType ty) → int {
+fn kir_type_align_bytes(KirType ty) → signed {
     match ty {
         case Scalar let sc then return scalar_size_bytes(sc)
         case Vector let elem, width then return scalar_size_bytes(elem) * vector_lanes(width)
@@ -332,7 +332,7 @@ fn kir_type_mentions_f64(KirType ty) → bool {
 }
 
 @ public
-fn decimal_rounding_code(DecimalRounding mode) → int {
+fn decimal_rounding_code(DecimalRounding mode) → signed {
     match mode {
         case Trunc then return 0
         case Floor then return 1
@@ -342,7 +342,7 @@ fn decimal_rounding_code(DecimalRounding mode) → int {
 }
 
 @ public
-fn fault_code_name(int code) → string {
+fn fault_code_name(signed code) → string {
     switch code {
         case 2147483649 then return "FAULT_FATAL_BOUNDS"
         case 2147483650 then return "FAULT_FATAL_ARITHMETIC"

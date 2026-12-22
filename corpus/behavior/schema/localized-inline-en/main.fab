@@ -2,5 +2,5 @@
 locale = "en"
 
 +++ faber
-schema S { column int id }
-const int LIMES = 4096
+schema S { column signed id }
+const signed LIMES = 4096

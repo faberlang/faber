@@ -10,7 +10,7 @@ import from "norma:console"
 
 # A reduction whose source is an access-marked parameter (`mut`/`own`) reads
 # the tensor carrier under the marker and returns its value.
-fn argmax_mut(mut tensor<f32, [4]> x) → int {
+fn argmax_mut(mut tensor<f32, [4]> x) → signed {
     return reduce via argmax from x at [i]
 }
 
@@ -22,11 +22,11 @@ fn max_mut(mut tensor<f32, [4]> x) → f32 {
     return reduce via max from x at [i]
 }
 
-fn argmax_own(own tensor<f32, [4]> x) → int {
+fn argmax_own(own tensor<f32, [4]> x) → signed {
     return reduce via argmax from x at [i]
 }
 
-fn argmax_plain(tensor<f32, [4]> x) → int {
+fn argmax_plain(tensor<f32, [4]> x) → signed {
     return reduce via argmax from x at [i]
 }
 

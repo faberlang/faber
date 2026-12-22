@@ -4,5 +4,5 @@ diagnostics = ["E0907"]
 
 +++ faber
 main {
-    let int result ← (0 … 10 step 2).clamp(15)
+    let signed result ← (0 … 10 step 2).clamp(15)
 }

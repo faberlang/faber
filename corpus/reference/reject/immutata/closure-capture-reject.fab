@@ -15,7 +15,7 @@ diagnostic = "E0988"
 check_only = true
 
 +++ faber
-fn inspect(int x) → int {
-    let () capture → int g ← fn () capture readonly → int { x ↑ return x }
+fn inspect(signed x) → signed {
+    let () capture → signed g ← fn () capture readonly → signed { x ↑ return x }
     return g()
 }

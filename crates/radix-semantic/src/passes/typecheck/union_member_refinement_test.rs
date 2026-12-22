@@ -50,7 +50,7 @@ fn union_field_type_disagreement_is_not_common() {
     test_support::assert_rejects_with_id_la(
         concat!(
             "genus A {\n    varia textus commune\n}\n\n",
-            "genus B {\n    varia numerus commune\n}\n\n",
+            "genus B {\n    varia signatus commune\n}\n\n",
             "functio f(A ∪ B r) → textus { redde r.commune }",
         ),
         radix_diagnostics::DiagnosticId::UnionMemberDiffers,
@@ -62,9 +62,9 @@ fn union_common_method_has_real_signature() {
     // Same-name methods with agreeing signatures across constituents are
     // callable with a real signature.
     test_support::assert_accepts_la(concat!(
-        "genus A {\n    functio code() → numerus { redde 1 }\n}\n\n",
-        "genus B {\n    functio code() → numerus { redde 2 }\n}\n\n",
-        "functio f(A ∪ B r) → numerus { redde r.code() }",
+        "genus A {\n    functio code() → signatus { redde 1 }\n}\n\n",
+        "genus B {\n    functio code() → signatus { redde 2 }\n}\n\n",
+        "functio f(A ∪ B r) → signatus { redde r.code() }",
     ));
 }
 
@@ -74,9 +74,9 @@ fn union_shadowed_method_is_not_common() {
     // set; the call rejects naming each constituent's signature (design note).
     test_support::assert_rejects_with_id_la(
         concat!(
-            "genus A {\n    functio code(numerus n) → numerus { redde n }\n}\n\n",
-            "genus B {\n    functio code(textus s) → numerus { redde 1 }\n}\n\n",
-            "functio f(A ∪ B r) → numerus { redde r.code(5) }",
+            "genus A {\n    functio code(signatus n) → signatus { redde n }\n}\n\n",
+            "genus B {\n    functio code(textus s) → signatus { redde 1 }\n}\n\n",
+            "functio f(A ∪ B r) → signatus { redde r.code(5) }",
         ),
         radix_diagnostics::DiagnosticId::UnionMemberDiffers,
     );
@@ -284,7 +284,7 @@ fn payload_free_enum_annotation_draws_no_union_warning() {
     // `E ∪ nihil` draws a union guardrail warning.
     let result = test_support::analyze_and_get_diagnostics_la(concat!(
         "ordo Kind { plain, fizz }\n\n",
-        "functio f(Kind k, Kind ∪ nihil m) → numerus {\n",
+        "functio f(Kind k, Kind ∪ nihil m) → signatus {\n",
         "    sit Kind j ← Kind.fizz\n",
         "    redde 1\n",
         "}",
@@ -305,9 +305,9 @@ fn shadowed_method_union_warns_at_annotation() {
     // collision at the `∪` site.
     test_support::assert_warns_with_id_la(
         concat!(
-            "genus A {\n    functio code(numerus n) → numerus { redde n }\n}\n\n",
-            "genus B {\n    functio code(textus s) → numerus { redde 1 }\n}\n\n",
-            "functio f(A ∪ B r) → numerus { redde 1 }",
+            "genus A {\n    functio code(signatus n) → signatus { redde n }\n}\n\n",
+            "genus B {\n    functio code(textus s) → signatus { redde 1 }\n}\n\n",
+            "functio f(A ∪ B r) → signatus { redde 1 }",
         ),
         radix_diagnostics::DiagnosticId::WarnUnionMethodSignatureShadowed026,
     );
@@ -318,7 +318,7 @@ fn primitive_union_annotation_does_not_warn() {
     // Guardrails 3/4 are the ∪-of-nominal family: a primitive union has no
     // nominal members and no declared-member view, so nothing fires.
     let result =
-        test_support::analyze_and_get_diagnostics_la("functio f(numerus ∪ textus u) { nota u }");
+        test_support::analyze_and_get_diagnostics_la("functio f(signatus ∪ textus u) { nota u }");
     assert!(!result.iter().any(|err| !err.is_error()
         && matches!(
             err.diagnostic_id,
@@ -361,12 +361,12 @@ fn enum_variant_refinement_reaches_initializer_funnel() {
 #[test]
 fn union_type_set_satisfaction_narrows_both_branches_without_dead_warning() {
     let source = r#"
-typus Scalar = numerus ∪ textus
+typus Scalar = signatus ∪ textus
 
-functio inline_pos(numerus ∪ textus ∪ bivalens x) → bivalens {
-    si x ⊨ numerus ∪ textus {
+functio inline_pos(signatus ∪ textus ∪ bivalens x) → bivalens {
+    si x ⊨ signatus ∪ textus {
         si x ⊨ numerus {
-            sit numerus n ← x + 1
+            sit signatus n ← x + 1
             redde n ≻ 0
         }
         sit textus s ← x
@@ -375,7 +375,7 @@ functio inline_pos(numerus ∪ textus ∪ bivalens x) → bivalens {
     redde x
 }
 
-functio alias_neg(numerus ∪ textus ∪ bivalens x) → bivalens {
+functio alias_neg(signatus ∪ textus ∪ bivalens x) → bivalens {
     si x ⊭ Scalar {
         redde x
     }
@@ -386,15 +386,15 @@ functio alias_neg(numerus ∪ textus ∪ bivalens x) → bivalens {
     redde s.longitudo() ≻ 0
 }
 
-functio legacy_union(numerus ∪ textus ∪ bivalens x) → bivalens {
-    si x ⊨ numerus ∪ textus {
+functio legacy_union(signatus ∪ textus ∪ bivalens x) → bivalens {
+    si x ⊨ signatus ∪ textus {
         redde falsum
     }
     redde x
 }
 
-functio partial_overlap(numerus ∪ textus ∪ bivalens x) → numerus {
-    si x ⊨ numerus ∪ fractus {
+functio partial_overlap(signatus ∪ textus ∪ bivalens x) → signatus {
+    si x ⊨ signatus ∪ fractus {
         redde x + 1
     }
     si x ⊨ textus {
@@ -407,8 +407,8 @@ functio partial_overlap(numerus ∪ textus ∪ bivalens x) → numerus {
     redde 0
 }
 
-functio nullable_subset(numerus ∪ textus ∪ nihil x) → numerus {
-    si x ⊨ numerus ∪ nihil {
+functio nullable_subset(signatus ∪ textus ∪ nihil x) → signatus {
+    si x ⊨ signatus ∪ nihil {
         redde x vel 0
     }
     redde x.longitudo()
@@ -433,7 +433,7 @@ functio nullable_subset(numerus ∪ textus ∪ nihil x) → numerus {
 fn disjoint_union_type_set_warns_w0041_rendering_union_instead_of_any() {
     let unit = test_support::analyze_source_la(
         r"
-functio probe(numerus ∪ textus x) → bivalens {
+functio probe(signatus ∪ textus x) → bivalens {
     redde x ⊨ fractus ∪ bivalens
 }
 ",
@@ -460,12 +460,12 @@ functio probe(numerus ∪ textus x) → bivalens {
 #[test]
 fn narrowed_union_with_aliases_uses_canonical_union_member_sort_order() {
     let source = r#"
-typus IntAlias = numerus
+typus IntAlias = signatus
 typus TextAlias = textus
 
 functio check(IntAlias ∪ TextAlias ∪ bivalens x) → bivalens {
     si x ⊭ bivalens {
-        sit numerus ∪ textus narrowed ← x
+        sit signatus ∪ textus narrowed ← x
         redde narrowed ⊨ numerus
     }
     redde x

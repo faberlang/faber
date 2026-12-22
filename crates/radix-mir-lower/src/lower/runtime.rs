@@ -1280,7 +1280,7 @@ impl FunctionBuilder<'_> {
         if op == MirCollectionOp::TensorIndexedGather && indexed_gather_axis.is_none() {
             self.errors.push(MirError::validation(
                 expr.span,
-                "gather axis must be a nonnegative int constant",
+                "gather axis must be a nonnegative signed constant",
             ));
             return None;
         }
@@ -2090,7 +2090,7 @@ impl FunctionBuilder<'_> {
             HirExpressionKind::Literal(HirLiteral::Int(v)) => i64::try_from(*v).ok()?,
             _ => {
                 self.errors
-                    .push(MirError::validation(expr.span, "axis must be a nonnegative int constant"));
+                    .push(MirError::validation(expr.span, "axis must be a nonnegative signed constant"));
                 return None;
             }
         };
@@ -2256,7 +2256,7 @@ impl FunctionBuilder<'_> {
         let Some(axis) = axis else {
             self.errors.push(MirError::validation(
                 expr.span,
-                "scatter axis must be a nonnegative int constant",
+                "scatter axis must be a nonnegative signed constant",
             ));
             return None;
         };

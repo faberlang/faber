@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn check_narrow(int ∪ none x) → int {
+fn check_narrow(signed ∪ none x) → signed {
     if ¬(x ≡ null) {
         return x + 1
     }
@@ -15,8 +15,8 @@ fn check_narrow(int ∪ none x) → int {
     return 0
 }
 
-fn sum_until_large(list<int> xs) → int {
-    mut int acc ← 0
+fn sum_until_large(list<signed> xs) → signed {
+    mut signed acc ← 0
 
     for from xs let x until ¬(x ≺ 4) {
         acc ← acc + x

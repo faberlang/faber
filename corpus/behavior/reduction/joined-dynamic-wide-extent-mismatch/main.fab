@@ -7,12 +7,12 @@ exit_nonzero = true
 stderr_contains = "iteration sources must have equal length"
 
 +++ faber
-fn fold(tensor<int, [1]> a, int lo, int hi) → int {
+fn fold(tensor<signed, [1]> a, signed lo, signed hi) → signed {
     return reduce via sum from a with lo … hi let x with i { return 1 / (i - i) }
 }
 main {
-    let tensor<int, [1]> a ← [1] ↦ tensor<int, [1]>
-    let int result ← fold(a, -9223372036854775808, 9223372036854775807)
+    let tensor<signed, [1]> a ← [1] ↦ tensor<signed, [1]>
+    let signed result ← fold(a, -9223372036854775808, 9223372036854775807)
 }
 
 +++ text stdout

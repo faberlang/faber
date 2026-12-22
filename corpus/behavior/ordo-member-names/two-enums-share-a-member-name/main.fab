@@ -24,13 +24,13 @@ enum N {
 }
 
 main {
-    console.out ⇇ "§\n"(E.a ↦ int)
-    console.out ⇇ "§\n"(E.b ↦ int)
-    console.out ⇇ "§\n"(E.c ↦ int)
-    console.out ⇇ "§\n"(E.d ↦ int)
-    console.out ⇇ "§\n"(N.a ↦ int)
-    console.out ⇇ "§\n"(N.b ↦ int)
-    console.out ⇇ "§\n"(N.c ↦ int)
+    console.out ⇇ "§\n"(E.a ↦ signed)
+    console.out ⇇ "§\n"(E.b ↦ signed)
+    console.out ⇇ "§\n"(E.c ↦ signed)
+    console.out ⇇ "§\n"(E.d ↦ signed)
+    console.out ⇇ "§\n"(N.a ↦ signed)
+    console.out ⇇ "§\n"(N.b ↦ signed)
+    console.out ⇇ "§\n"(N.c ↦ signed)
     console.out ⇇ "§\n"(E.a ↦ string)
     console.out ⇇ "§\n"(N.a ↦ string)
 }

@@ -4,32 +4,32 @@ locale = "en"
 +++ faber
 # Pure-Faber zero-dependency 64-bit x86-64 ELF relocatable object (`.o`) writer (`ET_REL`, `EM_X86_64`).
 
-const int ELFCLASS64 = 2
-const int ELFDATA2LSB = 1
-const int EV_CURRENT = 1
-const int ET_REL = 1
-const int EM_X86_64 = 62
+const signed ELFCLASS64 = 2
+const signed ELFDATA2LSB = 1
+const signed EV_CURRENT = 1
+const signed ET_REL = 1
+const signed EM_X86_64 = 62
 
-const int SHT_PROGBITS = 1
-const int SHT_SYMTAB = 2
-const int SHT_STRTAB = 3
-const int SHT_RELA = 4
-const int SHT_NOBITS = 8
+const signed SHT_PROGBITS = 1
+const signed SHT_SYMTAB = 2
+const signed SHT_STRTAB = 3
+const signed SHT_RELA = 4
+const signed SHT_NOBITS = 8
 
-const int SHF_WRITE = 0x1
-const int SHF_ALLOC = 0x2
-const int SHF_EXECINSTR = 0x4
-const int SHF_INFO_LINK = 0x40
+const signed SHF_WRITE = 0x1
+const signed SHF_ALLOC = 0x2
+const signed SHF_EXECINSTR = 0x4
+const signed SHF_INFO_LINK = 0x40
 
-const int STB_LOCAL = 0
-const int STB_GLOBAL = 1
-const int STT_NOTYPE = 0
-const int STT_OBJECT = 1
-const int STT_FUNC = 2
+const signed STB_LOCAL = 0
+const signed STB_GLOBAL = 1
+const signed STT_NOTYPE = 0
+const signed STT_OBJECT = 1
+const signed STT_FUNC = 2
 
-const int R_X86_64_64 = 1
-const int R_X86_64_PC32 = 2
-const int R_X86_64_PLT32 = 4
+const signed R_X86_64_64 = 1
+const signed R_X86_64_PC32 = 2
+const signed R_X86_64_PLT32 = 4
 
 @ public
 enum SectionKind {
@@ -50,41 +50,41 @@ enum X86_64RelocKind {
 class DefinedSym {
     let string name
     let SectionKind section
-    let int offset
-    let int size
+    let signed offset
+    let signed size
     let bool global
 }
 
 @ public
 class TextReloc {
-    let int offset
+    let signed offset
     let string symbol
     let X86_64RelocKind kind
-    let int addend
+    let signed addend
 }
 
 @ public
 class ElfInput {
-    let list<int> text_bytes
-    let list<int> rodata
-    let int rodata_align
-    let list<int> rw_data
-    let int rw_data_align
-    let int bss_size
-    let int bss_align
+    let list<signed> text_bytes
+    let list<signed> rodata
+    let signed rodata_align
+    let list<signed> rw_data
+    let signed rw_data_align
+    let signed bss_size
+    let signed bss_align
     let list<DefinedSym> defined
     let list<TextReloc> text_relocs
     let list<TextReloc> data_relocs
 }
 
 @ public
-fn push_u16_le(mut list<int> out, int v) → void {
+fn push_u16_le(mut list<signed> out, signed v) → void {
     out.append(v ∧ 0xFF)
     out.append((v ⇒ 8) ∧ 0xFF)
 }
 
 @ public
-fn push_u32_le(mut list<int> out, int v) → void {
+fn push_u32_le(mut list<signed> out, signed v) → void {
     out.append(v ∧ 0xFF)
     out.append((v ⇒ 8) ∧ 0xFF)
     out.append((v ⇒ 16) ∧ 0xFF)
@@ -92,18 +92,18 @@ fn push_u32_le(mut list<int> out, int v) → void {
 }
 
 @ public
-fn push_u64_le(mut list<int> out, int v) → void {
+fn push_u64_le(mut list<signed> out, signed v) → void {
     push_u32_le(mut out, v ∧ 0xFFFFFFFF)
     push_u32_le(mut out, (v ⇒ 32) ∧ 0xFFFFFFFF)
 }
 
-fn pad_align(mut list<int> out, int align) → void {
+fn pad_align(mut list<signed> out, signed align) → void {
     if align ≼ 1 then return
 
-    let int rem ← out.length() % align
+    let signed rem ← out.length() % align
 
     if rem ≢ 0 {
-        let int need ← align - rem
+        let signed need ← align - rem
 
         for range 0 ‥ need {
             out.append(0)
@@ -111,9 +111,9 @@ fn pad_align(mut list<int> out, int align) → void {
     }
 }
 
-fn effective_section_align(int align) → int {
-    let int base ← when align ≻ 8 then align else 8
-    mut int p ← 1
+fn effective_section_align(signed align) → signed {
+    let signed base ← when align ≻ 8 then align else 8
+    mut signed p ← 1
 
     for ∞ while p ≺ base {
         p ← p ⇐ 1
@@ -122,21 +122,21 @@ fn effective_section_align(int align) → int {
     return p
 }
 
-fn string_bytes(string s) → list<int> {
+fn string_bytes(string s) → list<signed> {
     let lb8 raw ↤ s
-    mut list<int> out ← []
+    mut list<signed> out ← []
 
     for from raw let b {
         let u8 u ↤ b
-        let int v ↤ u ⊥ 0
+        let signed v ↤ u ⊥ 0
         out.append(v ∧ 0xFF)
     }
 
     return out
 }
 
-fn append_cstr(mut list<int> tab, string s) → int {
-    let int off ← tab.length()
+fn append_cstr(mut list<signed> tab, string s) → signed {
+    let signed off ← tab.length()
 
     for from string_bytes(s) let b {
         tab.append(b)
@@ -146,8 +146,8 @@ fn append_cstr(mut list<int> tab, string s) → int {
     return off
 }
 
-fn find_name_idx(list<string> names, string target) → int {
-    mut int i ← 0
+fn find_name_idx(list<string> names, string target) → signed {
+    mut signed i ← 0
 
     for from names let n {
         if n ≡ target ∴ i
@@ -159,11 +159,11 @@ fn find_name_idx(list<string> names, string target) → int {
 }
 
 fn sort_strings(mut list<string> items) → void {
-    let int n ← items.length()
+    let signed n ← items.length()
 
     for range 1 ‥ n let i {
         let string key ← items[i]
-        mut int j ← i - 1
+        mut signed j ← i - 1
 
         for ∞ while j ≽ 0 and items[j] ≻ key {
             items[j + 1] ← items[j]
@@ -211,7 +211,7 @@ fn has_sym_in_section(list<DefinedSym> syms, SectionKind target) → bool {
     return false
 }
 
-fn reloc_elf_type(X86_64RelocKind kind) → int {
+fn reloc_elf_type(X86_64RelocKind kind) → signed {
     match kind {
         case Abs64 then return R_X86_64_64
         case Pc32 then return R_X86_64_PC32
@@ -219,7 +219,7 @@ fn reloc_elf_type(X86_64RelocKind kind) → int {
     }
 }
 
-fn resolve_sym_shndx(SectionKind section, int text_shndx, int rodata_shndx, int data_shndx, int bss_shndx) → int {
+fn resolve_sym_shndx(SectionKind section, signed text_shndx, signed rodata_shndx, signed data_shndx, signed bss_shndx) → signed {
     match section {
         case Text then return text_shndx
         case Rodata then return rodata_shndx
@@ -228,19 +228,19 @@ fn resolve_sym_shndx(SectionKind section, int text_shndx, int rodata_shndx, int 
     }
 }
 
-fn resolve_sym_stt(SectionKind section) → int {
+fn resolve_sym_stt(SectionKind section) → signed {
     match section {
         case Text then return STT_FUNC
         case _ then return STT_OBJECT
     }
 }
 
-fn encode_rela_entries(list<TextReloc> relocs, list<string> sym_names) → list<int> {
-    mut list<int> out ← []
+fn encode_rela_entries(list<TextReloc> relocs, list<string> sym_names) → list<signed> {
+    mut list<signed> out ← []
 
     for from relocs let r {
-        let int sym_idx ← find_name_idx(sym_names, r.symbol)
-        let int r_info ← (sym_idx ⇐ 32) ∨ reloc_elf_type(r.kind)
+        let signed sym_idx ← find_name_idx(sym_names, r.symbol)
+        let signed r_info ← (sym_idx ⇐ 32) ∨ reloc_elf_type(r.kind)
         push_u64_le(mut out, r.offset)
         push_u64_le(mut out, r_info)
         push_u64_le(mut out, r.addend)
@@ -249,7 +249,7 @@ fn encode_rela_entries(list<TextReloc> relocs, list<string> sym_names) → list<
     return out
 }
 
-fn push_shdr(mut list<int> out, int sh_name, int sh_type, int sh_flags, int sh_offset, int sh_size, int sh_link, int sh_info, int sh_addralign, int sh_entsize) → void {
+fn push_shdr(mut list<signed> out, signed sh_name, signed sh_type, signed sh_flags, signed sh_offset, signed sh_size, signed sh_link, signed sh_info, signed sh_addralign, signed sh_entsize) → void {
     push_u32_le(mut out, sh_name)
     push_u32_le(mut out, sh_type)
     push_u64_le(mut out, sh_flags)
@@ -263,32 +263,32 @@ fn push_shdr(mut list<int> out, int sh_name, int sh_type, int sh_flags, int sh_o
 }
 
 @ public
-fn emit_x86_64_object(ElfInput input) → list<int> {
+fn emit_x86_64_object(ElfInput input) → list<signed> {
     let bool has_rodata ← input.rodata.length() ≻ 0 or has_sym_in_section(input.defined, SectionKind.Rodata)
     let bool has_data_relocs ← input.data_relocs.length() ≻ 0
     let bool has_data ← input.rw_data.length() ≻ 0 or has_data_relocs or has_sym_in_section(input.defined, SectionKind.Data)
     let bool has_bss ← input.bss_size ≻ 0 or has_sym_in_section(input.defined, SectionKind.Bss)
     let bool has_text_relocs ← input.text_relocs.length() ≻ 0
 
-    mut int next_idx ← 1
-    let int text_shndx ← next_idx
+    mut signed next_idx ← 1
+    let signed text_shndx ← next_idx
     next_idx ↑
 
-    mut int rodata_shndx ← 0
+    mut signed rodata_shndx ← 0
 
     if has_rodata {
         rodata_shndx ← next_idx
         next_idx ↑
     }
 
-    mut int data_shndx ← 0
+    mut signed data_shndx ← 0
 
     if has_data {
         data_shndx ← next_idx
         next_idx ↑
     }
 
-    mut int bss_shndx ← 0
+    mut signed bss_shndx ← 0
 
     if has_bss {
         bss_shndx ← next_idx
@@ -302,12 +302,12 @@ fn emit_x86_64_object(ElfInput input) → list<int> {
     # .note.GNU-stack
     next_idx ↑
 
-    let int symtab_shndx ← next_idx
+    let signed symtab_shndx ← next_idx
     next_idx ↑
-    let int strtab_shndx ← next_idx
+    let signed strtab_shndx ← next_idx
     next_idx ↑
-    let int shstrtab_shndx ← next_idx
-    let int shnum ← shstrtab_shndx + 1
+    let signed shstrtab_shndx ← next_idx
+    let signed shnum ← shstrtab_shndx + 1
 
     # Collect defined names sorted deterministically, then undefined external names sorted.
     mut list<string> def_names ← []
@@ -331,13 +331,13 @@ fn emit_x86_64_object(ElfInput input) → list<int> {
     sort_strings(mut undef_names)
 
     # Build .symtab + .strtab (index 0 = STN_UNDEF; all locals before globals).
-    mut list<int> strtab ← [0]
+    mut list<signed> strtab ← [0]
     mut list<string> sym_names ← [""]
-    mut list<int> sym_st_name ← [0]
-    mut list<int> sym_st_info ← [0]
-    mut list<int> sym_st_shndx ← [0]
-    mut list<int> sym_st_value ← [0]
-    mut list<int> sym_st_size ← [0]
+    mut list<signed> sym_st_name ← [0]
+    mut list<signed> sym_st_info ← [0]
+    mut list<signed> sym_st_shndx ← [0]
+    mut list<signed> sym_st_value ← [0]
+    mut list<signed> sym_st_size ← [0]
 
     for from def_names let name {
         for from input.defined let s {
@@ -353,7 +353,7 @@ fn emit_x86_64_object(ElfInput input) → list<int> {
         }
     }
 
-    let int first_global_sym ← sym_names.length()
+    let signed first_global_sym ← sym_names.length()
 
     for from def_names let name {
         for from input.defined let s {
@@ -378,7 +378,7 @@ fn emit_x86_64_object(ElfInput input) → list<int> {
         sym_st_size.append(0)
     }
 
-    mut list<int> symtab_bytes ← []
+    mut list<signed> symtab_bytes ← []
 
     for range 0 ‥ sym_names.length() let i {
         push_u32_le(mut symtab_bytes, sym_st_name[i])
@@ -389,24 +389,24 @@ fn emit_x86_64_object(ElfInput input) → list<int> {
         push_u64_le(mut symtab_bytes, sym_st_size[i])
     }
 
-    let list<int> rela_text_bytes ← encode_rela_entries(input.text_relocs, sym_names)
-    let list<int> rela_data_bytes ← encode_rela_entries(input.data_relocs, sym_names)
+    let list<signed> rela_text_bytes ← encode_rela_entries(input.text_relocs, sym_names)
+    let list<signed> rela_data_bytes ← encode_rela_entries(input.data_relocs, sym_names)
 
     # Build .shstrtab
-    mut list<int> shstrtab ← [0]
-    let int name_text ← append_cstr(mut shstrtab, ".text")
-    let int name_rodata ← when has_rodata then append_cstr(mut shstrtab, ".rodata") else 0
-    let int name_data ← when has_data then append_cstr(mut shstrtab, ".data") else 0
-    let int name_bss ← when has_bss then append_cstr(mut shstrtab, ".bss") else 0
-    let int name_rela_text ← when has_text_relocs then append_cstr(mut shstrtab, ".rela.text") else 0
-    let int name_rela_data ← when has_data_relocs then append_cstr(mut shstrtab, ".rela.data") else 0
-    let int name_note ← append_cstr(mut shstrtab, ".note.GNU-stack")
-    let int name_symtab ← append_cstr(mut shstrtab, ".symtab")
-    let int name_strtab ← append_cstr(mut shstrtab, ".strtab")
-    let int name_shstrtab ← append_cstr(mut shstrtab, ".shstrtab")
+    mut list<signed> shstrtab ← [0]
+    let signed name_text ← append_cstr(mut shstrtab, ".text")
+    let signed name_rodata ← when has_rodata then append_cstr(mut shstrtab, ".rodata") else 0
+    let signed name_data ← when has_data then append_cstr(mut shstrtab, ".data") else 0
+    let signed name_bss ← when has_bss then append_cstr(mut shstrtab, ".bss") else 0
+    let signed name_rela_text ← when has_text_relocs then append_cstr(mut shstrtab, ".rela.text") else 0
+    let signed name_rela_data ← when has_data_relocs then append_cstr(mut shstrtab, ".rela.data") else 0
+    let signed name_note ← append_cstr(mut shstrtab, ".note.GNU-stack")
+    let signed name_symtab ← append_cstr(mut shstrtab, ".symtab")
+    let signed name_strtab ← append_cstr(mut shstrtab, ".strtab")
+    let signed name_shstrtab ← append_cstr(mut shstrtab, ".shstrtab")
 
     # Reserve 64-byte Elf64_Ehdr
-    mut list<int> out ← []
+    mut list<signed> out ← []
 
     for range 0 ‥ 64 {
         out.append(0)
@@ -414,14 +414,14 @@ fn emit_x86_64_object(ElfInput input) → list<int> {
 
     # Write section payloads
     pad_align(mut out, 16)
-    let int off_text ← out.length()
+    let signed off_text ← out.length()
 
     for from input.text_bytes let b {
         out.append(b ∧ 0xFF)
     }
 
-    let int rodata_eff_align ← effective_section_align(input.rodata_align)
-    mut int off_rodata ← 0
+    let signed rodata_eff_align ← effective_section_align(input.rodata_align)
+    mut signed off_rodata ← 0
 
     if has_rodata {
         pad_align(mut out, rodata_eff_align)
@@ -432,8 +432,8 @@ fn emit_x86_64_object(ElfInput input) → list<int> {
         }
     }
 
-    let int data_eff_align ← effective_section_align(input.rw_data_align)
-    mut int off_data ← 0
+    let signed data_eff_align ← effective_section_align(input.rw_data_align)
+    mut signed off_data ← 0
 
     if has_data {
         pad_align(mut out, data_eff_align)
@@ -444,15 +444,15 @@ fn emit_x86_64_object(ElfInput input) → list<int> {
         }
     }
 
-    let int bss_eff_align ← effective_section_align(input.bss_align)
-    mut int off_bss ← 0
+    let signed bss_eff_align ← effective_section_align(input.bss_align)
+    mut signed off_bss ← 0
 
     if has_bss {
         pad_align(mut out, bss_eff_align)
         off_bss ← out.length()
     }
 
-    mut int off_rela_text ← 0
+    mut signed off_rela_text ← 0
 
     if has_text_relocs {
         pad_align(mut out, 8)
@@ -463,7 +463,7 @@ fn emit_x86_64_object(ElfInput input) → list<int> {
         }
     }
 
-    mut int off_rela_data ← 0
+    mut signed off_rela_data ← 0
 
     if has_data_relocs {
         pad_align(mut out, 8)
@@ -474,29 +474,29 @@ fn emit_x86_64_object(ElfInput input) → list<int> {
         }
     }
 
-    let int off_note ← out.length()
+    let signed off_note ← out.length()
 
     pad_align(mut out, 8)
-    let int off_symtab ← out.length()
+    let signed off_symtab ← out.length()
 
     for from symtab_bytes let b {
         out.append(b)
     }
 
-    let int off_strtab ← out.length()
+    let signed off_strtab ← out.length()
 
     for from strtab let b {
         out.append(b)
     }
 
-    let int off_shstrtab ← out.length()
+    let signed off_shstrtab ← out.length()
 
     for from shstrtab let b {
         out.append(b)
     }
 
     pad_align(mut out, 8)
-    let int e_shoff ← out.length()
+    let signed e_shoff ← out.length()
 
     # Section header 0: SHT_NULL
     push_shdr(mut out, 0, 0, 0, 0, 0, 0, 0, 0, 0)
@@ -520,7 +520,7 @@ fn emit_x86_64_object(ElfInput input) → list<int> {
     push_shdr(mut out, name_shstrtab, SHT_STRTAB, 0, off_shstrtab, shstrtab.length(), 0, 0, 1, 0)
 
     # Patch Elf64_Ehdr (bytes 0..64)
-    mut list<int> hdr ← [0x7F, 0x45, 0x4C, 0x46, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    mut list<signed> hdr ← [0x7F, 0x45, 0x4C, 0x46, ELFCLASS64, ELFDATA2LSB, EV_CURRENT, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     push_u16_le(mut hdr, ET_REL)
     push_u16_le(mut hdr, EM_X86_64)
     push_u32_le(mut hdr, EV_CURRENT)

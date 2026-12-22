@@ -7,6 +7,6 @@ check_only = true
 
 +++ faber
 incipit {
-    sit tensor<numerus, []> a ← vacua
+    sit tensor<signatus, []> a ← vacua
     sit _ b ← a ↠ fractus
 }

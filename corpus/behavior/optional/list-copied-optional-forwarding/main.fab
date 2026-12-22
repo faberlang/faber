@@ -7,20 +7,20 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn snapshot(list<int> ∪ none value) → list<int> ∪ none {
-    let list<int> ∪ none result ← copy value
+fn snapshot(list<signed> ∪ none value) → list<signed> ∪ none {
+    let list<signed> ∪ none result ← copy value
     return result
 }
 
-fn forward(list<int> ∪ none value) → list<int> ∪ none {
+fn forward(list<signed> ∪ none value) → list<signed> ∪ none {
     return snapshot(value)
 }
 
 main {
-    mut list<int> xs ← [1]
-    mut list<int> ∪ none value ← xs
-    let list<int> ∪ none independent ← forward(value)
-    let list<int> ∪ none direct ← snapshot(xs)
+    mut list<signed> xs ← [1]
+    mut list<signed> ∪ none value ← xs
+    let list<signed> ∪ none independent ← forward(value)
+    let list<signed> ∪ none direct ← snapshot(xs)
 
     if true {
         value ← snapshot(value)
@@ -31,7 +31,7 @@ main {
     console.out ⇇ "§\n"(independent!length())
     console.out ⇇ "§\n"(direct!length())
     console.out ⇇ "§\n"(xs.length())
-    let list<int> ∪ none absent ← snapshot(null)
+    let list<signed> ∪ none absent ← snapshot(null)
     console.out ⇇ "§\n"(absent ≡ null)
 }
 

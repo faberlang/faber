@@ -74,7 +74,7 @@ fn policy_word_spelled_out_equals_the_default_int_names() {
     // `trapping<i64>` means exactly `i64`, which is what bare `int` names.
     assert_accepts(&english(
         r"
-fn total(trapping<i64> x, trapping<u8> b) → int {
+fn total(trapping<i64> x, trapping<u8> b) → signed {
     let u8 same ← b
     let trapping<i64> y ← x
     return y
@@ -128,19 +128,19 @@ fn keep(trapping<{width}> x, saturating<{width}> y) → saturating<{width}> {{
 #[test]
 fn policy_word_rejects_bad_arity_shape_and_width() {
     assert_id(
-        &latin("functio f(exactus x) → numerus { redde 0 }"),
+        &latin("functio f(exactus x) → signatus { redde 0 }"),
         DiagnosticId::TrappingWordWidthRequired,
     );
     assert_id(
-        &latin("functio f(exactus<u8, u8> x) → numerus { redde 0 }"),
+        &latin("functio f(exactus<u8, u8> x) → signatus { redde 0 }"),
         DiagnosticId::TrappingWordWidthRequired,
     );
     assert_id(
-        &latin("functio f(exactus<lista<u8>> x) → numerus { redde 0 }"),
+        &latin("functio f(exactus<lista<u8>> x) → signatus { redde 0 }"),
         DiagnosticId::TrappingWordWidthShape,
     );
     assert_id(
-        &latin("functio f(exactus<textus> x) → numerus { redde 0 }"),
+        &latin("functio f(exactus<textus> x) → signatus { redde 0 }"),
         DiagnosticId::UnsupportedTrappingWordWidth,
     );
 }
@@ -154,7 +154,7 @@ fn keep(trapping<u8> x) → trapping<u8> {
 }
 ",
     ));
-    assert_accepts(&english("fn keep(trapping<f32> x) → int { return 0 }"));
+    assert_accepts(&english("fn keep(trapping<f32> x) → signed { return 0 }"));
 }
 
 #[test]
@@ -272,7 +272,7 @@ main {
     let f64 w ← t ↦ f64
     let saturating<f64> s ← w ↦ saturating<f64>
     let saturating<f32> s2 ← t ↦ saturating<f32>
-    let int n ← 3
+    let signed n ← 3
     let trapping<f32> t2 ← n ↦ trapping<f32>
     let f64 total ← w + (s ↦ f64) + (s2 ↦ f64) + (t2 ↦ f64)
     print total
@@ -350,11 +350,11 @@ fn policy_float_ascription_takes_a_written_constant_and_nothing_else() {
 #[test]
 fn policy_float_leaves_decimal_and_wrapping_rejections_in_place() {
     assert_id(
-        &english("fn keep(saturating<d64> x) → int { return 0 }"),
+        &english("fn keep(saturating<d64> x) → signed { return 0 }"),
         DiagnosticId::UnsupportedSaturatingWordWidth,
     );
     assert_id(
-        &english("fn keep(wrapping<f32> x) → int { return 0 }"),
+        &english("fn keep(wrapping<f32> x) → signed { return 0 }"),
         DiagnosticId::ModularWordUnsignedWidthRequired,
     );
 }

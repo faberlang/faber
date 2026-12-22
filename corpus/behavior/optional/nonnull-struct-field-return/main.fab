@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Point {
-    let int x
+    let signed x
 }
 
 fn make() → Point ∪ none {

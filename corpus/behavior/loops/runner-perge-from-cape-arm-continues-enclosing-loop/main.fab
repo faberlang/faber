@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio risky(numerus i) → numerus ⇥ textus {
+functio risky(signatus i) → signatus ⇥ textus {
     si i ≡ 1 {
         iace "bad"
     }

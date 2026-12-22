@@ -38,7 +38,7 @@ fn own_fresh_literal_is_legal() {
     let _ = analyze_ok_la(
         r"
 incipit {
-    sit lista<numerus> xs ← own [1, 2, 3]
+    sit lista<signatus> xs ← own [1, 2, 3]
     nota xs.longitudo()
 }
 ",
@@ -50,8 +50,8 @@ fn own_transfer_without_later_use_is_legal() {
     let _ = analyze_ok_la(
         r"
 incipit {
-    sit lista<numerus> a ← own [1, 2, 3]
-    sit lista<numerus> b ← own a
+    sit lista<signatus> a ← own [1, 2, 3]
+    sit lista<signatus> b ← own a
     nota b.longitudo()
 }
 ",
@@ -63,8 +63,8 @@ fn unmarked_dead_into_own_is_legal() {
     let _ = analyze_ok_la(
         r"
 incipit {
-    sit lista<numerus> a ← [1, 2, 3]
-    sit lista<numerus> b ← own a
+    sit lista<signatus> a ← [1, 2, 3]
+    sit lista<signatus> b ← own a
     nota b.longitudo()
 }
 ",
@@ -76,8 +76,8 @@ fn unmarked_live_into_own_rejects_with_copy_suggestion() {
     assert_own_bind_rejects(
         r"
 incipit {
-    sit lista<numerus> a ← [1, 2, 3]
-    sit lista<numerus> b ← own a
+    sit lista<signatus> a ← [1, 2, 3]
+    sit lista<signatus> b ← own a
     nota a.longitudo()
     nota b.longitudo()
 }
@@ -91,8 +91,8 @@ fn ref_into_own_rejects_with_copy_suggestion() {
     assert_own_bind_rejects(
         r"
 incipit {
-    sit de lista<numerus> a ← [1, 2, 3]
-    sit lista<numerus> b ← own a
+    sit de lista<signatus> a ← [1, 2, 3]
+    sit lista<signatus> b ← own a
 }
 ",
         DiagnosticId::RefIntoOwn,
@@ -104,8 +104,8 @@ fn mut_into_own_rejects_with_copy_suggestion() {
     assert_own_bind_rejects(
         r"
 incipit {
-    varia in lista<numerus> a ← [1, 2, 3]
-    sit lista<numerus> b ← own a
+    varia in lista<signatus> a ← [1, 2, 3]
+    sit lista<signatus> b ← own a
 }
 ",
         DiagnosticId::MutIntoOwn,
@@ -116,12 +116,12 @@ incipit {
 fn mut_view_into_own_param_rejects() {
     assert_rejects_with_id_la(
         r"
-functio take(own lista<numerus> xs) → vacuum {
+functio take(own lista<signatus> xs) → vacuum {
     nota xs.longitudo()
 }
 incipit {
-    sit lista<numerus> a ← [1, 2, 3]
-    varia in lista<numerus> b ← a
+    sit lista<signatus> a ← [1, 2, 3]
+    varia in lista<signatus> b ← a
     take(b)
 }
 ",
@@ -134,11 +134,11 @@ fn field_into_own_rejects_with_copy_suggestion() {
     assert_own_bind_rejects(
         r"
 genus Persona {
-    varia lista<numerus> amici
+    varia lista<signatus> amici
 }
 incipit {
     sit Persona p ← Persona { amici = [1, 2] }
-    sit lista<numerus> b ← own p.amici
+    sit lista<signatus> b ← own p.amici
 }
 ",
         DiagnosticId::FieldIntoOwn,
@@ -150,8 +150,8 @@ fn index_into_own_rejects_with_copy_suggestion() {
     assert_own_bind_rejects(
         r"
 incipit {
-    sit lista<lista<numerus>> xs ← [[1], [2]]
-    sit lista<numerus> b ← own xs[0]
+    sit lista<lista<signatus>> xs ← [[1], [2]]
+    sit lista<signatus> b ← own xs[0]
 }
 ",
         DiagnosticId::IndexIntoOwn,
@@ -163,9 +163,9 @@ fn shared_branch_into_own_rejects_with_copy_suggestion() {
     assert_own_bind_rejects(
         r"
 incipit {
-    sit lista<numerus> a ← [1]
-    sit lista<numerus> b ← [2]
-    sit lista<numerus> c ← own verum ✓ a ✗ b
+    sit lista<signatus> a ← [1]
+    sit lista<signatus> b ← [2]
+    sit lista<signatus> c ← own verum ✓ a ✗ b
 }
 ",
         DiagnosticId::SharedIntoOwn,
@@ -177,8 +177,8 @@ fn copy_source_transfers_like_own() {
     let _ = analyze_ok_la(
         r"
 incipit {
-    sit lista<numerus> a ← copy [1, 2, 3]
-    sit lista<numerus> b ← own a
+    sit lista<signatus> a ← copy [1, 2, 3]
+    sit lista<signatus> b ← own a
     nota b.longitudo()
 }
 ",
@@ -190,8 +190,8 @@ fn unmarked_alias_on_bind_stays_legal() {
     let _ = analyze_ok_la(
         r"
 incipit {
-    varia lista<numerus> a ← [1, 2, 3]
-    varia lista<numerus> b ← a
+    varia lista<signatus> a ← [1, 2, 3]
+    varia lista<signatus> b ← a
     b.appende(4)
     nota a.longitudo()
 }

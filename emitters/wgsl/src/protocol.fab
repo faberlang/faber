@@ -13,7 +13,7 @@ const string TARGET = "wgsl"
 const string OUTPUT_EXT = "wgsl"
 
 @ public
-const int HIR_SCHEMA = 169
+const signed HIR_SCHEMA = 169
 
 @ public
 const string HIR_SHAPE_HASH = "8636301201451487047"

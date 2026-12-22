@@ -8,7 +8,7 @@ import from "./hir"
 import from "./state"
 import from "./expr_values"
 
-fn endian_elem_info(state.Emitter em, int type_atom) → list<string> ⇥ string {
+fn endian_elem_info(state.Emitter em, signed type_atom) → list<string> ⇥ string {
     let _ base ← expr_values.byte_width_info(em, type_atom)
 
     if base.length() ≡ 3 then return base
@@ -33,7 +33,7 @@ fn endian_elem_info(state.Emitter em, int type_atom) → list<string> ⇥ string
         let _ c_info ← expr_values.byte_width_info(em, fields[1])
 
         if c_info.length() ≡ 3 and ["f16", "bf16", "f32", "f64"].contains(c_info[0]) {
-            let _ el_w ← c_info[1] ↦ int ⊥ 0
+            let _ el_w ← c_info[1] ↦ signed ⊥ 0
             return ["complex:" + c_info[0], "§"(el_w * 2), "false"]
         }
     }
@@ -41,13 +41,13 @@ fn endian_elem_info(state.Emitter em, int type_atom) → list<string> ⇥ string
     return []
 }
 
-fn is_inf_type(state.Emitter em, int type_atom) → bool {
+fn is_inf_type(state.Emitter em, signed type_atom) → bool {
     let _ node ← em.type_node(type_atom)
     let _ fields ← em.kids(node)
     return em.tag(node) ≡ "sized-numeric" and fields.length() ≡ 3 and em.atom(fields[2]) ≡ "inf"
 }
 
-fn is_byte_list_elem(state.Emitter em, int el_atom) → bool {
+fn is_byte_list_elem(state.Emitter em, signed el_atom) → bool {
     let _ el_ty ← em.type_name(hir.parse_int_atom(em.tree, el_atom))
     return el_ty ≡ "b8" or (el_ty ≡ "int" and expr_values.elem_bit_width(em, el_atom) ≡ 8 and ¬ expr_values.elem_is_signed(em, el_atom))
 }
@@ -86,7 +86,7 @@ fn decode_scalar_expr(list<string> info, string bo, string sp, string bs_expr) �
 
 fn decode_seq_expr(list<string> el_info, string bo, string sp, string src) → string {
     let _ kind ← el_info[0]
-    let _ width_n ← el_info[1] ↦ int ⊥ 0
+    let _ width_n ← el_info[1] ↦ signed ⊥ 0
 
     if kind ≡ "b8" then return "(lambda _bs: [_Byte(int(_b)) for _b in _bs])(§)"(src)
 
@@ -180,7 +180,7 @@ fn encode_scalar_expr(list<string> info, string bo, string sp, string src) → s
 }
 
 @ public
-fn endian_conversion(state.Emitter em, int source, int target, string hint, string src) → string ⇥ string {
+fn endian_conversion(state.Emitter em, signed source, signed target, string hint, string src) → string ⇥ string {
     let _ src_kids ← em.kids(source)
 
     if src_kids.length() ≢ 5 then throw "invalid endian source"
@@ -242,7 +242,7 @@ fn endian_conversion(state.Emitter em, int source, int target, string hint, stri
             if el_info.length() ≢ 3 then throw "unsupported endian target"
 
             let _ shape ← expr_values.tensor_shape_str(em, target)
-            let _ width_n ← el_info[1] ↦ int ⊥ 0
+            let _ width_n ← el_info[1] ↦ signed ⊥ 0
             let _ decoded ← decode_seq_expr(el_info, bo, sp, src)
             return "(lambda _vs, _sh: _vs if len(_vs) == math.prod(_sh) else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§, §)"(decoded, shape)
         }
@@ -256,7 +256,7 @@ fn endian_conversion(state.Emitter em, int source, int target, string hint, stri
 
             if el_info.length() ≢ 3 then throw "unsupported endian target"
 
-            let _ width_n ← el_info[1] ↦ int ⊥ 0
+            let _ width_n ← el_info[1] ↦ signed ⊥ 0
             let _ count ← when dst_ty ≡ "vector" then expr_values.vec_dim(em, target) else expr_values.mat_dims(em, target)[0] * expr_values.mat_dims(em, target)[1]
             let _ need ← count * width_n
             let _ flat ← "(lambda _bs: § if len(_bs) == § else (_ for _ in ()).throw(_Failure('list<b8> endian width mismatch', 65, 'ERR016')))(§)"(decode_seq_expr(el_info, bo, sp, "_bs"), need, src)

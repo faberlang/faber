@@ -41,7 +41,7 @@ fn thread_word_has_keyword_row_after_sfr2() {
 fn thread_word_lexes_as_plain_identifier_in_every_position() {
     for source in [
         "filum",
-        "sit numerus filum ← 1",
+        "sit signatus filum ← 1",
         "filum(1, 2)",
         "a.filum()",
         "filum ∴ filum",

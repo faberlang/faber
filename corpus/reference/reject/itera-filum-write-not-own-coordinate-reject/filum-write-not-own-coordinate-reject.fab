@@ -18,8 +18,8 @@ stderr_contains = "write_not_own_coordinate"
 
 # This intentionally refused thread loop is not independent. Every lane writes the same fixed cell; store at the lane coordinate output[i].
 incipit {
-    varia tensor<numerus, [4]> lanes ← vacua
-    varia tensor<numerus, [4]> output ← vacua
+    varia tensor<signatus, [4]> lanes ← vacua
+    varia tensor<signatus, [4]> output ← vacua
 
     itera ex lanes apud [i] filum lane sit value { output[0] ← value }
 }

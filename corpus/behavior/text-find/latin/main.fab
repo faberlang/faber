@@ -24,8 +24,8 @@ incipit {
     console.out ⇇ "§\n"(textus_inanis.reperi("") vel -1)
     console.out ⇇ "§\n"(textus_inanis.reperi("", 1) vel -1)
     console.out ⇇ "§\n"(textus_inanis.reperi("a") vel -1)
-    sit lista<numerus> xs ← [1, 2]
-    console.out ⇇ "§\n"(xs.reperta(functio (numerus x) ∴ x ≻ 1) vel -1)
+    sit lista<signatus> xs ← [1, 2]
+    console.out ⇇ "§\n"(xs.reperta(functio (signatus x) ∴ x ≻ 1) vel -1)
 }
 
 +++ text stdout

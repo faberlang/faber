@@ -13,6 +13,6 @@ import from "norma:console"
 
 main {
     let list<u8> small ← [1, 2]
-    let list<int> big ← [0, spread small]
+    let list<signed> big ← [0, spread small]
     console.out ⇇ "§\n"(big)
 }

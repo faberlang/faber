@@ -21,14 +21,14 @@ import from "./cuda_arith"
 import from "./cuda_math"
 import from "./cuda_decimal"
 
-const int U32_MASK = 4294967295
-const int SWAR_BYTE_MASK = 16711935
-const int SWAR_BYTE_MUL = 65537
-const int SWAR_BYTE_SUM_MAX = 1020
-const int DP4A_ONES_U8X4 = 16843009
+const signed U32_MASK = 4294967295
+const signed SWAR_BYTE_MASK = 16711935
+const signed SWAR_BYTE_MUL = 65537
+const signed SWAR_BYTE_SUM_MAX = 1020
+const signed DP4A_ONES_U8X4 = 16843009
 
 @ public {}
-fn emit_local(mut cuda_context.KernelPrinter kp, int var_id) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn emit_local(mut cuda_context.KernelPrinter kp, signed var_id) → cuda_types.RegValue ⇥ protocol.EmitError {
     if ¬ kp.locals.has(var_id) {
         throw protocol.internal("variable v§ with no known type"(var_id))
     }
@@ -57,9 +57,9 @@ fn emit_local(mut cuda_context.KernelPrinter kp, int var_id) → cuda_types.RegV
 }
 
 @ public {}
-fn emit_place(mut cuda_context.KernelPrinter kp, int place_id) → cuda_memory.Addr ⇥ protocol.EmitError {
+fn emit_place(mut cuda_context.KernelPrinter kp, signed place_id) → cuda_memory.Addr ⇥ protocol.EmitError {
     let body.Node p ← kp.decoded.nodes[place_id]
-    let int idx_id ← p.children[0]
+    let signed idx_id ← p.children[0]
 
     switch p.kind {
         case "Buffer" {
@@ -68,9 +68,9 @@ fn emit_place(mut cuda_context.KernelPrinter kp, int place_id) → cuda_memory.A
             }
 
             let cuda_context.BufInfo buf ← kp.buffers.get(p.text) ⁇ cuda_context.BufInfo { base ← "", elem ← "f32" }
-            mut int eff_idx ← idx_id
+            mut signed eff_idx ← idx_id
             mut string base_ptr ← buf.base
-            let int stripped ← cuda_memory.strip_slab(kp, p.text, idx_id)
+            let signed stripped ← cuda_memory.strip_slab(kp, p.text, idx_id)
 
             if stripped ≽ 0 {
                 let string ∪ none eff ← kp.slab_base(p.text)
@@ -130,16 +130,16 @@ fn emit_place(mut cuda_context.KernelPrinter kp, int place_id) → cuda_memory.A
 }
 
 @ public {}
-fn emit_load_place(mut cuda_context.KernelPrinter kp, int place_id) → cuda_memory.Addr ⇥ protocol.EmitError {
+fn emit_load_place(mut cuda_context.KernelPrinter kp, signed place_id) → cuda_memory.Addr ⇥ protocol.EmitError {
     let body.Node p ← kp.decoded.nodes[place_id]
 
     if p.kind ≢ "Buffer" {
         return emit_place(mut kp, place_id)
     }
 
-    let int idx_id ← p.children[0]
-    let int stripped ← cuda_memory.strip_slab(kp, p.text, idx_id)
-    mut int eff_idx ← idx_id
+    let signed idx_id ← p.children[0]
+    let signed stripped ← cuda_memory.strip_slab(kp, p.text, idx_id)
+    mut signed eff_idx ← idx_id
     mut bool shifted ← false
 
     if stripped ≽ 0 and kp.slab_origins.has(p.text) {
@@ -157,14 +157,14 @@ fn emit_load_place(mut cuda_context.KernelPrinter kp, int place_id) → cuda_mem
 }
 
 @ public {}
-fn emit_store_place(mut cuda_context.KernelPrinter kp, int place_id) → cuda_memory.Addr ⇥ protocol.EmitError {
+fn emit_store_place(mut cuda_context.KernelPrinter kp, signed place_id) → cuda_memory.Addr ⇥ protocol.EmitError {
     return emit_load_place(mut kp, place_id)
 }
 
 # =============================================================================
 # GLOBAL LANE & IMMEDIATE HELPERS
 # =============================================================================
-fn global_lane_axis(list<body.Node> nodes, int expr_id) → string {
+fn global_lane_axis(list<body.Node> nodes, signed expr_id) → string {
     let body.Node n ← nodes[expr_id]
 
     if n.kind ≢ "Arith" or n.op ≢ "Add" or n.children.length() ≢ 2 {
@@ -177,9 +177,9 @@ fn global_lane_axis(list<body.Node> nodes, int expr_id) → string {
         return ""
     }
 
-    let int g_id ← unwrap_widened_u64(nodes, prod.children[0])
-    let int s_id ← unwrap_widened_u64(nodes, prod.children[1])
-    let int t_id ← unwrap_widened_u64(nodes, n.children[1])
+    let signed g_id ← unwrap_widened_u64(nodes, prod.children[0])
+    let signed s_id ← unwrap_widened_u64(nodes, prod.children[1])
+    let signed t_id ← unwrap_widened_u64(nodes, n.children[1])
 
     if g_id ≺ 0 or s_id ≺ 0 or t_id ≺ 0 {
         return ""
@@ -196,7 +196,7 @@ fn global_lane_axis(list<body.Node> nodes, int expr_id) → string {
     return ""
 }
 
-fn unwrap_widened_u64(list<body.Node> nodes, int id) → int {
+fn unwrap_widened_u64(list<body.Node> nodes, signed id) → signed {
     let body.Node n ← nodes[id]
 
     if n.kind ≡ "Convert" and n.ty ≡ "U64" and n.policy ≡ "Plain" and n.children.length() ≡ 1 {
@@ -207,11 +207,11 @@ fn unwrap_widened_u64(list<body.Node> nodes, int id) → int {
 }
 
 @ public {}
-fn immediate_count(list<body.Node> nodes, int id) → int {
+fn immediate_count(list<body.Node> nodes, signed id) → signed {
     let body.Node n ← nodes[id]
 
     if n.kind ≡ "Const" and n.op ≡ "Int" {
-        let int ∪ none v ← cuda_types.parse_int_exact(n.text) ⊥ null
+        let signed ∪ none v ← cuda_types.parse_int_exact(n.text) ⊥ null
 
         if v ≢ null and v ≽ 0 and v ≼ 63 {
             return v
@@ -228,7 +228,7 @@ fn immediate_count(list<body.Node> nodes, int id) → int {
 }
 
 @ public {}
-fn masked_word_shift_val(list<body.Node> nodes, int id) → int {
+fn masked_word_shift_val(list<body.Node> nodes, signed id) → signed {
     let body.Node n ← nodes[id]
 
     if n.kind ≢ "Arith" or n.op ≢ "BitAnd" or n.children.length() ≢ 2 {
@@ -247,7 +247,7 @@ fn masked_word_shift_val(list<body.Node> nodes, int id) → int {
         return -1
     }
 
-    let int cnt ← immediate_count(nodes, sh.children[1])
+    let signed cnt ← immediate_count(nodes, sh.children[1])
 
     if cnt ≽ 0 and cnt ≺ 32 {
         return sh.children[0]
@@ -257,14 +257,14 @@ fn masked_word_shift_val(list<body.Node> nodes, int id) → int {
 }
 
 @ public {}
-fn masked_word_shift_count(list<body.Node> nodes, int id) → int {
+fn masked_word_shift_count(list<body.Node> nodes, signed id) → signed {
     let body.Node n ← nodes[id]
     let body.Node sh ← nodes[n.children[0]]
     return immediate_count(nodes, sh.children[1])
 }
 
 @ public {}
-fn is_word_bitwise(cuda_context.KernelPrinter kp, int id) → bool {
+fn is_word_bitwise(cuda_context.KernelPrinter kp, signed id) → bool {
     let body.Node n ← kp.decoded.nodes[id]
 
     if n.kind ≡ "Var" {
@@ -281,7 +281,7 @@ fn is_word_bitwise(cuda_context.KernelPrinter kp, int id) → bool {
     }
 
     if n.kind ≡ "Const" and n.op ≡ "Int" and (n.ty ≡ "U64" or n.ty ≡ "I64") {
-        let int ∪ none v ← cuda_types.parse_int_exact(n.text) ⊥ null
+        let signed ∪ none v ← cuda_types.parse_int_exact(n.text) ⊥ null
         return v ≢ null and v ≽ 0 and v ≼ U32_MASK
     }
 
@@ -290,7 +290,7 @@ fn is_word_bitwise(cuda_context.KernelPrinter kp, int id) → bool {
     }
 
     if n.kind ≡ "Arith" and n.op ≡ "Shr" and n.children.length() ≡ 2 {
-        let int cnt ← immediate_count(kp.decoded.nodes, n.children[1])
+        let signed cnt ← immediate_count(kp.decoded.nodes, n.children[1])
         return cnt ≽ 0 and cnt ≺ 32 and is_word_bitwise(kp, n.children[0])
     }
 
@@ -298,7 +298,7 @@ fn is_word_bitwise(cuda_context.KernelPrinter kp, int id) → bool {
 }
 
 @ public {}
-fn word_wide_type(cuda_context.KernelPrinter kp, int id) → string {
+fn word_wide_type(cuda_context.KernelPrinter kp, signed id) → string {
     let body.Node n ← kp.decoded.nodes[id]
 
     if n.kind ≡ "Var" {
@@ -360,7 +360,7 @@ fn word_wide_type(cuda_context.KernelPrinter kp, int id) → string {
     return ""
 }
 
-fn is_u32_value(cuda_context.KernelPrinter kp, int id) → bool {
+fn is_u32_value(cuda_context.KernelPrinter kp, signed id) → bool {
     let body.Node n ← kp.decoded.nodes[id]
 
     if n.kind ≡ "Bitcast" or n.kind ≡ "Convert" {
@@ -453,7 +453,7 @@ fn is_u32_value(cuda_context.KernelPrinter kp, int id) → bool {
 }
 
 @ public {}
-fn emit_word_bitwise(mut cuda_context.KernelPrinter kp, int id) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn emit_word_bitwise(mut cuda_context.KernelPrinter kp, signed id) → cuda_types.RegValue ⇥ protocol.EmitError {
     let body.Node n ← kp.decoded.nodes[id]
 
     if n.kind ≡ "Var" {
@@ -483,7 +483,7 @@ fn emit_word_bitwise(mut cuda_context.KernelPrinter kp, int id) → cuda_types.R
     }
 
     if n.kind ≡ "Arith" and n.op ≡ "Shr" {
-        let int cnt ← immediate_count(kp.decoded.nodes, n.children[1])
+        let signed cnt ← immediate_count(kp.decoded.nodes, n.children[1])
         let cuda_types.RegValue v ← emit_word_bitwise(mut kp, n.children[0])
         let cuda_types.RegValue out ← kp.fresh("u32")
         kp.line("shr.u32 §, §, §;"(out.reg, v.reg, cnt))
@@ -511,7 +511,7 @@ fn emit_word_bitwise(mut cuda_context.KernelPrinter kp, int id) → cuda_types.R
 }
 
 @ public {}
-fn emit_word_arith(mut cuda_context.KernelPrinter kp, int id) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn emit_word_arith(mut cuda_context.KernelPrinter kp, signed id) → cuda_types.RegValue ⇥ protocol.EmitError {
     let body.Node n ← kp.decoded.nodes[id]
     let cuda_types.RegValue a ← emit_word_operand(mut kp, n.children[0])
     let cuda_types.RegValue b ← emit_word_operand(mut kp, n.children[1])
@@ -535,7 +535,7 @@ fn emit_word_arith(mut cuda_context.KernelPrinter kp, int id) → cuda_types.Reg
     return out
 }
 
-fn emit_word_operand(mut cuda_context.KernelPrinter kp, int id) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn emit_word_operand(mut cuda_context.KernelPrinter kp, signed id) → cuda_types.RegValue ⇥ protocol.EmitError {
     if is_word_bitwise(kp, id) {
         return emit_word_bitwise(mut kp, id)
     }
@@ -544,7 +544,7 @@ fn emit_word_operand(mut cuda_context.KernelPrinter kp, int id) → cuda_types.R
     return cuda_cells.reduce_narrow_word(mut kp, v)
 }
 
-fn float_word_arithmetic(cuda_context.KernelPrinter kp, int id) → bool {
+fn float_word_arithmetic(cuda_context.KernelPrinter kp, signed id) → bool {
     let body.Node n ← kp.decoded.nodes[id]
 
     if n.kind ≡ "Arith" and (n.op ≡ "Add" or n.op ≡ "Sub" or n.op ≡ "Mul") and n.children.length() ≡ 2 {
@@ -559,7 +559,7 @@ fn float_word_arithmetic(cuda_context.KernelPrinter kp, int id) → bool {
     return n.kind ≡ "Const" and n.op ≡ "Int" and n.ty ≡ "U64"
 }
 
-fn low_shift_word(mut cuda_context.KernelPrinter kp, int id, bool require_u64) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn low_shift_word(mut cuda_context.KernelPrinter kp, signed id, bool require_u64) → cuda_types.RegValue ⇥ protocol.EmitError {
     if is_word_bitwise(kp, id) {
         if require_u64 and word_wide_type(kp, id) ≢ "u64" {
             throw protocol.not_yet("bitand between a u64 and i64 (a u64 does not fit the i64 the operands widen to)")
@@ -602,7 +602,7 @@ fn low_shift_word(mut cuda_context.KernelPrinter kp, int id, bool require_u64) �
 }
 
 @ public {}
-fn masked_shift_word(mut cuda_context.KernelPrinter kp, int val_id, int count) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn masked_shift_word(mut cuda_context.KernelPrinter kp, signed val_id, signed count) → cuda_types.RegValue ⇥ protocol.EmitError {
     let cuda_types.RegValue inp ← low_shift_word(mut kp, val_id, true)
     let cuda_types.RegValue out ← kp.fresh("u32")
     kp.line("shl.b32 §, §, §;"(out.reg, inp.reg, count))
@@ -610,7 +610,7 @@ fn masked_shift_word(mut cuda_context.KernelPrinter kp, int val_id, int count) �
 }
 
 @ public {}
-fn emit_expr_reduced(mut cuda_context.KernelPrinter kp, int id) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn emit_expr_reduced(mut cuda_context.KernelPrinter kp, signed id) → cuda_types.RegValue ⇥ protocol.EmitError {
     let body.Node n ← kp.decoded.nodes[id]
 
     if n.kind ≡ "Var" and kp.locals.has(n.var) {
@@ -622,7 +622,7 @@ fn emit_expr_reduced(mut cuda_context.KernelPrinter kp, int id) → cuda_types.R
     }
 
     if n.kind ≡ "Arith" and n.op ≡ "Shr" and n.children.length() ≡ 2 {
-        let int cnt ← immediate_count(kp.decoded.nodes, n.children[1])
+        let signed cnt ← immediate_count(kp.decoded.nodes, n.children[1])
 
         if cnt ≽ 0 and cnt ≺ 32 {
             if is_word_bitwise(kp, n.children[0]) {
@@ -668,15 +668,15 @@ fn emit_expr_reduced(mut cuda_context.KernelPrinter kp, int id) → cuda_types.R
         }
     }
 
-    let int mw ← masked_word_shift_val(kp.decoded.nodes, id)
+    let signed mw ← masked_word_shift_val(kp.decoded.nodes, id)
 
     if mw ≽ 0 {
-        let int cnt ← masked_word_shift_count(kp.decoded.nodes, id)
+        let signed cnt ← masked_word_shift_count(kp.decoded.nodes, id)
         return masked_shift_word(mut kp, mw, cnt)
     }
 
     if n.kind ≡ "Arith" and n.op ≡ "WrapShl" and n.children.length() ≡ 2 {
-        let int cnt ← immediate_count(kp.decoded.nodes, n.children[1])
+        let signed cnt ← immediate_count(kp.decoded.nodes, n.children[1])
 
         if cnt ≽ 0 and cnt ≺ 32 {
             let cuda_types.RegValue w ← low_shift_word(mut kp, n.children[0], false)
@@ -714,7 +714,7 @@ fn emit_expr_reduced(mut cuda_context.KernelPrinter kp, int id) → cuda_types.R
 }
 
 @ public {}
-fn emit_expr_stored_narrow(mut cuda_context.KernelPrinter kp, int id, string dest) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn emit_expr_stored_narrow(mut cuda_context.KernelPrinter kp, signed id, string dest) → cuda_types.RegValue ⇥ protocol.EmitError {
     let body.Node n ← kp.decoded.nodes[id]
 
     if n.kind ≡ "Arith" and (n.op ≡ "Add" or n.op ≡ "Sub" or n.op ≡ "Mul" or n.op ≡ "WrapAdd" or n.op ≡ "WrapSub" or n.op ≡ "WrapMul") and n.children.length() ≡ 2 {
@@ -746,7 +746,7 @@ fn emit_expr_stored_narrow(mut cuda_context.KernelPrinter kp, int id, string des
 # WIDE LOADS / STORES & DOT
 # =============================================================================
 @ public {}
-fn emit_wide_lanes(mut cuda_context.KernelPrinter kp, int expr_id) → list<cuda_types.RegValue> ⇥ protocol.EmitError {
+fn emit_wide_lanes(mut cuda_context.KernelPrinter kp, signed expr_id) → list<cuda_types.RegValue> ⇥ protocol.EmitError {
     let body.Node n ← kp.decoded.nodes[expr_id]
 
     if n.kind ≢ "Load" {
@@ -763,7 +763,7 @@ fn emit_wide_lanes(mut cuda_context.KernelPrinter kp, int expr_id) → list<cuda
         throw protocol.not_yet("a wide load of § elements"(addr.elem))
     }
 
-    let int lanes ← cuda_types.width_lanes(n.width)
+    let signed lanes ← cuda_types.width_lanes(n.width)
     let string sp ← addr.space
     let bool half ← cuda_types.is_half(addr.elem)
     let string vty ← when half then "f32" else cuda_types.value_ty(addr.elem)
@@ -778,14 +778,14 @@ fn emit_wide_lanes(mut cuda_context.KernelPrinter kp, int expr_id) → list<cuda
         }
     }
 
-    let int eb ← cuda_types.ty_bytes(addr.elem)
-    let int natural ← lanes * eb
-    let int ab ← when n.align ≡ "Bytes" then n.align_bytes else 0
+    let signed eb ← cuda_types.ty_bytes(addr.elem)
+    let signed natural ← lanes * eb
+    let signed ab ← when n.align ≡ "Bytes" then n.align_bytes else 0
 
     if eb ≡ 8 and lanes ≡ 4 {
         if ab ≽ 16 and ab % 16 ≡ 0 {
             for range 0 ‥ 2 let pair {
-                let int base ← pair * 2
+                let signed base ← pair * 2
                 kp.line("ld.§.v2.§ {§, §}, §;"(sp, cuda_types.ty_suffix(addr.elem), regs[base], regs[base + 1], cuda_memory.operand(addr, base)))
             }
         }
@@ -831,7 +831,7 @@ fn emit_wide_lanes(mut cuda_context.KernelPrinter kp, int expr_id) → list<cuda
 }
 
 @ public {}
-fn emit_wide_lane(cuda_context.KernelPrinter kp, int var_id, int lane) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn emit_wide_lane(cuda_context.KernelPrinter kp, signed var_id, signed lane) → cuda_types.RegValue ⇥ protocol.EmitError {
     if ¬ kp.wide_vars.has(var_id) {
         throw protocol.internal("an extract from a variable that is not a wide load")
     }
@@ -848,7 +848,7 @@ fn emit_wide_lane(cuda_context.KernelPrinter kp, int var_id, int lane) → cuda_
 }
 
 @ public {}
-fn emit_wide_store(mut cuda_context.KernelPrinter kp, cuda_memory.Addr addr, int val_id, string width, string policy, bool ranged, string lo, string hi, string align, int align_bytes) → void ⇥ protocol.EmitError {
+fn emit_wide_store(mut cuda_context.KernelPrinter kp, cuda_memory.Addr addr, signed val_id, string width, string policy, bool ranged, string lo, string hi, string align, signed align_bytes) → void ⇥ protocol.EmitError {
     if policy ≢ "Plain" and policy ≢ "" {
         throw protocol.not_yet("a wide store under the § policy"(cuda_types.scalar_policy_name(policy, ranged, lo, hi)))
     }
@@ -857,7 +857,7 @@ fn emit_wide_store(mut cuda_context.KernelPrinter kp, cuda_memory.Addr addr, int
         throw protocol.not_yet("a wide store of § elements (only f32 and i32)"(addr.elem))
     }
 
-    let int lanes ← cuda_types.width_lanes(width)
+    let signed lanes ← cuda_types.width_lanes(width)
     let body.Node vn ← kp.decoded.nodes[val_id]
     mut list<cuda_types.RegValue> vals ← empty
 
@@ -907,7 +907,7 @@ fn emit_wide_store(mut cuda_context.KernelPrinter kp, cuda_memory.Addr addr, int
     }
 }
 
-fn emit_dot(mut cuda_context.KernelPrinter kp, int a_id, int b_id, string width) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn emit_dot(mut cuda_context.KernelPrinter kp, signed a_id, signed b_id, string width) → cuda_types.RegValue ⇥ protocol.EmitError {
     let list<cuda_types.RegValue> a_lanes ← dot_lanes(mut kp, a_id, width)
     let list<cuda_types.RegValue> b_lanes ← dot_lanes(mut kp, b_id, width)
     mut cuda_types.RegValue sum ← kp.fresh("f32")
@@ -923,7 +923,7 @@ fn emit_dot(mut cuda_context.KernelPrinter kp, int a_id, int b_id, string width)
     return sum
 }
 
-fn dot_lanes(mut cuda_context.KernelPrinter kp, int id, string width) → list<cuda_types.RegValue> ⇥ protocol.EmitError {
+fn dot_lanes(mut cuda_context.KernelPrinter kp, signed id, string width) → list<cuda_types.RegValue> ⇥ protocol.EmitError {
     let body.Node n ← kp.decoded.nodes[id]
 
     if n.kind ≢ "Load" or n.width ≢ width or width ≡ "W1" {
@@ -944,7 +944,7 @@ fn dot_lanes(mut cuda_context.KernelPrinter kp, int id, string width) → list<c
 # =============================================================================
 # PACKED LOADS, INT DOT, FLOAT BITS
 # =============================================================================
-fn emit_packed_load(mut cuda_context.KernelPrinter kp, int place_id, string width, string align, int align_bytes) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn emit_packed_load(mut cuda_context.KernelPrinter kp, signed place_id, string width, string align, signed align_bytes) → cuda_types.RegValue ⇥ protocol.EmitError {
     let body.Node p ← kp.decoded.nodes[place_id]
 
     if p.kind ≢ "Buffer" {
@@ -956,7 +956,7 @@ fn emit_packed_load(mut cuda_context.KernelPrinter kp, int place_id, string widt
     }
 
     let string base ← kp.packed.get(p.text) ⁇ ""
-    let int idx_id ← p.children[0]
+    let signed idx_id ← p.children[0]
     let bool fits ← cuda_facts.fits_u32(kp.facts, idx_id)
     let cuda_types.RegValue idx ← emit_expr(mut kp, idx_id)
     let string addr ← cuda_memory.global_address(mut kp, idx, base, "u8", fits)
@@ -975,7 +975,7 @@ fn emit_packed_load(mut cuda_context.KernelPrinter kp, int place_id, string widt
         return cuda_types.val(w, "u32")
     }
 
-    let int lanes ← cuda_types.width_lanes(width)
+    let signed lanes ← cuda_types.width_lanes(width)
     mut string word ← ""
 
     for range 0 ‥ lanes let byte {
@@ -1025,7 +1025,7 @@ fn emit_int_dot(mut cuda_context.KernelPrinter kp, body.Node n) → cuda_types.R
 }
 
 @ public {}
-fn emit_float_to_half(mut cuda_context.KernelPrinter kp, int val_id) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn emit_float_to_half(mut cuda_context.KernelPrinter kp, signed val_id) → cuda_types.RegValue ⇥ protocol.EmitError {
     let cuda_types.RegValue v ← emit_expr(mut kp, val_id)
 
     if v.ty ≢ "f32" {
@@ -1037,7 +1037,7 @@ fn emit_float_to_half(mut cuda_context.KernelPrinter kp, int val_id) → cuda_ty
     return h
 }
 
-fn emit_float_from_bits(mut cuda_context.KernelPrinter kp, int bits_id, string fmt) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn emit_float_from_bits(mut cuda_context.KernelPrinter kp, signed bits_id, string fmt) → cuda_types.RegValue ⇥ protocol.EmitError {
     if fmt ≡ "Half" {
         let body.Node bn ← kp.decoded.nodes[bits_id]
 
@@ -1081,7 +1081,7 @@ fn emit_float_from_bits(mut cuda_context.KernelPrinter kp, int bits_id, string f
     return out
 }
 
-fn emit_float_to_bits(mut cuda_context.KernelPrinter kp, int val_id, string fmt) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn emit_float_to_bits(mut cuda_context.KernelPrinter kp, signed val_id, string fmt) → cuda_types.RegValue ⇥ protocol.EmitError {
     let cuda_types.RegValue v ← emit_expr(mut kp, val_id)
 
     if v.ty ≢ "f32" {
@@ -1099,7 +1099,7 @@ fn emit_float_to_bits(mut cuda_context.KernelPrinter kp, int val_id, string fmt)
 # =============================================================================
 # CONSTANT WORD / UNSIGNED POWER OF TWO
 # =============================================================================
-fn constant_word_val(list<body.Node> nodes, int id) → int ∪ none {
+fn constant_word_val(list<body.Node> nodes, signed id) → signed ∪ none {
     let body.Node n ← nodes[id]
 
     if n.kind ≡ "Const" and n.op ≡ "Int" {
@@ -1107,14 +1107,14 @@ fn constant_word_val(list<body.Node> nodes, int id) → int ∪ none {
     }
 
     if n.kind ≡ "Convert" and (n.policy ≡ "Plain" or n.policy ≡ "Wrapping") and n.children.length() ≡ 1 {
-        let int ∪ none inner ← constant_word_val(nodes, n.children[0])
+        let signed ∪ none inner ← constant_word_val(nodes, n.children[0])
 
         if inner ≡ null {
             return null
         }
 
         if n.ty ≡ "U32" {
-            let int m ← inner % 4294967296
+            let signed m ← inner % 4294967296
 
             if m ≺ 0 {
                 return m + 4294967296
@@ -1131,7 +1131,7 @@ fn constant_word_val(list<body.Node> nodes, int id) → int ∪ none {
     return null
 }
 
-fn constant_word_ty(list<body.Node> nodes, int id) → string {
+fn constant_word_ty(list<body.Node> nodes, signed id) → string {
     let body.Node n ← nodes[id]
 
     if n.kind ≡ "Const" and n.op ≡ "Int" {
@@ -1145,12 +1145,12 @@ fn constant_word_ty(list<body.Node> nodes, int id) → string {
     return ""
 }
 
-fn is_pow2_pos(int v) → bool {
+fn is_pow2_pos(signed v) → bool {
     if v ≼ 0 {
         return false
     }
 
-    mut int x ← v
+    mut signed x ← v
 
     for ∞ while x ≻ 1 {
         if x % 2 ≢ 0 {
@@ -1163,8 +1163,8 @@ fn is_pow2_pos(int v) → bool {
     return true
 }
 
-fn unsigned_pow2_shift(list<body.Node> nodes, int id) → int {
-    let int ∪ none v ← constant_word_val(nodes, id)
+fn unsigned_pow2_shift(list<body.Node> nodes, signed id) → signed {
+    let signed ∪ none v ← constant_word_val(nodes, id)
     let string ty ← constant_word_ty(nodes, id)
 
     if v ≡ null or (ty ≢ "u32" and ty ≢ "u64") or ¬ is_pow2_pos(v) {
@@ -1174,12 +1174,12 @@ fn unsigned_pow2_shift(list<body.Node> nodes, int id) → int {
     return cuda_context.log2_int(v)
 }
 
-fn pow2_mask_text(int shift) → string {
+fn pow2_mask_text(signed shift) → string {
     if shift ≡ 63 {
         return "9223372036854775807"
     }
 
-    mut int m ← 1
+    mut signed m ← 1
 
     for range 0 ‥ shift {
         m ← m * 2
@@ -1192,8 +1192,8 @@ fn pow2_mask_text(int shift) → string {
 # SWAR / FUNNEL SHIFT
 # =============================================================================
 @ public {}
-fn record_swar_fact(mut cuda_context.KernelPrinter kp, int var_id, int val_id) → void {
-    let int inner_id ← strip_word_converts_id(kp.decoded.nodes, val_id, true)
+fn record_swar_fact(mut cuda_context.KernelPrinter kp, signed var_id, signed val_id) → void {
+    let signed inner_id ← strip_word_converts_id(kp.decoded.nodes, val_id, true)
     let bool narrowed_u32 ← did_narrow_u32(kp.decoded.nodes, val_id, true)
     let body.Node inner ← kp.decoded.nodes[inner_id]
 
@@ -1216,11 +1216,11 @@ fn record_swar_fact(mut cuda_context.KernelPrinter kp, int var_id, int val_id) �
     }
 
     if inner.kind ≡ "Arith" and inner.op ≡ "BitAnd" and inner.children.length() ≡ 2 {
-        let int mw ← masked_word_shift_val(kp.decoded.nodes, inner_id)
+        let signed mw ← masked_word_shift_val(kp.decoded.nodes, inner_id)
 
         if mw ≽ 0 {
-            let int cnt ← masked_word_shift_count(kp.decoded.nodes, inner_id)
-            let int root ← resolve_u32_root(kp, mw)
+            let signed cnt ← masked_word_shift_count(kp.decoded.nodes, inner_id)
+            let signed root ← resolve_u32_root(kp, mw)
 
             if cnt ≽ 1 and cnt ≺ 32 and root ≽ 0 and root ≢ var_id {
                 kp.swar_facts.put(var_id, cuda_context.SwarFact { kind ← "MaskedShl", root ← root, shift ← cnt })
@@ -1228,10 +1228,10 @@ fn record_swar_fact(mut cuda_context.KernelPrinter kp, int var_id, int val_id) �
             }
         }
 
-        let int u32m ← pick_other_const(kp.decoded.nodes, inner.children[0], inner.children[1], U32_MASK)
+        let signed u32m ← pick_other_const(kp.decoded.nodes, inner.children[0], inner.children[1], U32_MASK)
 
         if u32m ≽ 0 {
-            let int src_v ← unwrap_var_id(kp.decoded.nodes, u32m, true)
+            let signed src_v ← unwrap_var_id(kp.decoded.nodes, u32m, true)
 
             if src_v ≽ 0 and kp.swar_facts.has(src_v) {
                 let cuda_context.SwarFact f ← kp.swar_facts.get(src_v) ⁇ cuda_context.SwarFact { kind ← "", root ← -1, shift ← 0 }
@@ -1243,10 +1243,10 @@ fn record_swar_fact(mut cuda_context.KernelPrinter kp, int var_id, int val_id) �
             }
         }
 
-        let int bm ← pick_other_const(kp.decoded.nodes, inner.children[0], inner.children[1], SWAR_BYTE_MASK)
+        let signed bm ← pick_other_const(kp.decoded.nodes, inner.children[0], inner.children[1], SWAR_BYTE_MASK)
 
         if bm ≽ 0 {
-            let int src_v ← unwrap_var_id(kp.decoded.nodes, bm, false)
+            let signed src_v ← unwrap_var_id(kp.decoded.nodes, bm, false)
 
             if src_v ≽ 0 and kp.swar_facts.has(src_v) {
                 let cuda_context.SwarFact f ← kp.swar_facts.get(src_v) ⁇ cuda_context.SwarFact { kind ← "", root ← -1, shift ← 0 }
@@ -1257,18 +1257,18 @@ fn record_swar_fact(mut cuda_context.KernelPrinter kp, int var_id, int val_id) �
                 }
             }
 
-            let int bm_inner_id ← strip_word_converts_id(kp.decoded.nodes, bm, false)
+            let signed bm_inner_id ← strip_word_converts_id(kp.decoded.nodes, bm, false)
             let body.Node bm_inner ← kp.decoded.nodes[bm_inner_id]
 
             if bm_inner.kind ≡ "Arith" and bm_inner.op ≡ "Shr" and immediate_count(kp.decoded.nodes, bm_inner.children[1]) ≡ 8 {
-                let int root ← resolve_u32_root(kp, bm_inner.children[0])
+                let signed root ← resolve_u32_root(kp, bm_inner.children[0])
 
                 if root ≽ 0 and root ≢ var_id {
                     kp.swar_facts.put(var_id, cuda_context.SwarFact { kind ← "OddBytes", root ← root, shift ← 0 })
                 }
             }
             else {
-                let int root ← resolve_u32_root(kp, bm)
+                let signed root ← resolve_u32_root(kp, bm)
 
                 if root ≽ 0 and root ≢ var_id {
                     kp.swar_facts.put(var_id, cuda_context.SwarFact { kind ← "EvenBytes", root ← root, shift ← 0 })
@@ -1280,10 +1280,10 @@ fn record_swar_fact(mut cuda_context.KernelPrinter kp, int var_id, int val_id) �
     }
 
     if inner.kind ≡ "Arith" and inner.op ≡ "Shr" and inner.children.length() ≡ 2 {
-        let int cnt ← immediate_count(kp.decoded.nodes, inner.children[1])
+        let signed cnt ← immediate_count(kp.decoded.nodes, inner.children[1])
 
         if cnt ≡ 16 {
-            let int src_v ← unwrap_var_id(kp.decoded.nodes, inner.children[0], true)
+            let signed src_v ← unwrap_var_id(kp.decoded.nodes, inner.children[0], true)
             let bool n32 ← did_narrow_u32(kp.decoded.nodes, inner.children[0], true)
 
             if src_v ≽ 0 and kp.swar_facts.has(src_v) {
@@ -1297,7 +1297,7 @@ fn record_swar_fact(mut cuda_context.KernelPrinter kp, int var_id, int val_id) �
         }
 
         if cnt ≽ 1 and cnt ≺ 32 {
-            let int root ← resolve_u32_root(kp, inner.children[0])
+            let signed root ← resolve_u32_root(kp, inner.children[0])
 
             if root ≽ 0 and root ≢ var_id {
                 kp.swar_facts.put(var_id, cuda_context.SwarFact { kind ← "ShrWord", root ← root, shift ← cnt })
@@ -1308,8 +1308,8 @@ fn record_swar_fact(mut cuda_context.KernelPrinter kp, int var_id, int val_id) �
     }
 
     if inner.kind ≡ "Arith" and (inner.op ≡ "Add" or inner.op ≡ "WrapAdd") and inner.children.length() ≡ 2 {
-        let int av ← unwrap_var_id(kp.decoded.nodes, inner.children[0], false)
-        let int bv ← unwrap_var_id(kp.decoded.nodes, inner.children[1], false)
+        let signed av ← unwrap_var_id(kp.decoded.nodes, inner.children[0], false)
+        let signed bv ← unwrap_var_id(kp.decoded.nodes, inner.children[1], false)
 
         if av ≽ 0 and bv ≽ 0 and kp.swar_facts.has(av) and kp.swar_facts.has(bv) {
             let cuda_context.SwarFact fa ← kp.swar_facts.get(av) ⁇ cuda_context.SwarFact { kind ← "", root ← -1, shift ← 0 }
@@ -1324,10 +1324,10 @@ fn record_swar_fact(mut cuda_context.KernelPrinter kp, int var_id, int val_id) �
     }
 
     if inner.kind ≡ "Arith" and (inner.op ≡ "Mul" or inner.op ≡ "WrapMul") and inner.children.length() ≡ 2 {
-        let int op_id ← pick_other_const(kp.decoded.nodes, inner.children[0], inner.children[1], SWAR_BYTE_MUL)
+        let signed op_id ← pick_other_const(kp.decoded.nodes, inner.children[0], inner.children[1], SWAR_BYTE_MUL)
 
         if op_id ≽ 0 {
-            let int ov ← unwrap_var_id(kp.decoded.nodes, op_id, false)
+            let signed ov ← unwrap_var_id(kp.decoded.nodes, op_id, false)
 
             if ov ≽ 0 and kp.swar_facts.has(ov) {
                 let cuda_context.SwarFact fo ← kp.swar_facts.get(ov) ⁇ cuda_context.SwarFact { kind ← "", root ← -1, shift ← 0 }
@@ -1340,8 +1340,8 @@ fn record_swar_fact(mut cuda_context.KernelPrinter kp, int var_id, int val_id) �
     }
 }
 
-fn strip_word_converts_id(list<body.Node> nodes, int start_id, bool allow_u32_wrap) → int {
-    mut int cur ← start_id
+fn strip_word_converts_id(list<body.Node> nodes, signed start_id, bool allow_u32_wrap) → signed {
+    mut signed cur ← start_id
 
     for ∞ {
         let body.Node n ← nodes[cur]
@@ -1362,8 +1362,8 @@ fn strip_word_converts_id(list<body.Node> nodes, int start_id, bool allow_u32_wr
     }
 }
 
-fn did_narrow_u32(list<body.Node> nodes, int start_id, bool allow_u32_wrap) → bool {
-    mut int cur ← start_id
+fn did_narrow_u32(list<body.Node> nodes, signed start_id, bool allow_u32_wrap) → bool {
+    mut signed cur ← start_id
     mut bool narrowed ← false
 
     for ∞ {
@@ -1390,13 +1390,13 @@ fn did_narrow_u32(list<body.Node> nodes, int start_id, bool allow_u32_wrap) → 
     }
 }
 
-fn unwrap_var_id(list<body.Node> nodes, int id, bool allow_u32_wrap) → int {
-    let int inner ← strip_word_converts_id(nodes, id, allow_u32_wrap)
+fn unwrap_var_id(list<body.Node> nodes, signed id, bool allow_u32_wrap) → signed {
+    let signed inner ← strip_word_converts_id(nodes, id, allow_u32_wrap)
     let body.Node n ← nodes[inner]
     return when n.kind ≡ "Var" then n.var else -1
 }
 
-fn pick_other_const(list<body.Node> nodes, int a_id, int b_id, int expected) → int {
+fn pick_other_const(list<body.Node> nodes, signed a_id, signed b_id, signed expected) → signed {
     let body.Node b ← nodes[b_id]
 
     if b.kind ≡ "Const" and b.op ≡ "Int" and b.text ≡ "§"(expected) {
@@ -1412,14 +1412,14 @@ fn pick_other_const(list<body.Node> nodes, int a_id, int b_id, int expected) →
     return -1
 }
 
-fn resolve_u32_root(cuda_context.KernelPrinter kp, int id) → int {
-    let int v ← unwrap_var_id(kp.decoded.nodes, id, false)
+fn resolve_u32_root(cuda_context.KernelPrinter kp, signed id) → signed {
+    let signed v ← unwrap_var_id(kp.decoded.nodes, id, false)
 
     if v ≺ 0 {
         return -1
     }
 
-    mut int root ← v
+    mut signed root ← v
 
     if kp.swar_facts.has(v) {
         let cuda_context.SwarFact f ← kp.swar_facts.get(v) ⁇ cuda_context.SwarFact { kind ← "", root ← -1, shift ← 0 }
@@ -1438,7 +1438,7 @@ fn resolve_u32_root(cuda_context.KernelPrinter kp, int id) → int {
     return -1
 }
 
-fn u32_word_reg(mut cuda_context.KernelPrinter kp, int root) → string ∪ none {
+fn u32_word_reg(mut cuda_context.KernelPrinter kp, signed root) → string ∪ none {
     if ¬ kp.locals.has(root) {
         return null
     }
@@ -1465,8 +1465,8 @@ fn u32_word_reg(mut cuda_context.KernelPrinter kp, int root) → string ∪ none
 }
 
 @ public {}
-fn try_swar_byte_sum_dp4a(mut cuda_context.KernelPrinter kp, int input_id) → cuda_types.RegValue ∪ none {
-    let int v ← unwrap_var_id(kp.decoded.nodes, input_id, true)
+fn try_swar_byte_sum_dp4a(mut cuda_context.KernelPrinter kp, signed input_id) → cuda_types.RegValue ∪ none {
+    let signed v ← unwrap_var_id(kp.decoded.nodes, input_id, true)
     let bool n32 ← did_narrow_u32(kp.decoded.nodes, input_id, true)
 
     if v ≺ 0 or ¬ kp.swar_facts.has(v) {
@@ -1491,17 +1491,17 @@ fn try_swar_byte_sum_dp4a(mut cuda_context.KernelPrinter kp, int input_id) → c
 }
 
 @ public {}
-fn try_swar_byte_sum_add_dp4a(mut cuda_context.KernelPrinter kp, int val_id) → cuda_types.RegValue ∪ none {
+fn try_swar_byte_sum_add_dp4a(mut cuda_context.KernelPrinter kp, signed val_id) → cuda_types.RegValue ∪ none {
     let body.Node n ← kp.decoded.nodes[val_id]
 
     if n.kind ≢ "Arith" or (n.op ≢ "Add" and n.op ≢ "WrapAdd") or n.children.length() ≢ 2 {
         return null
     }
 
-    let int av ← unwrap_var_id(kp.decoded.nodes, n.children[0], false)
-    let int bv ← unwrap_var_id(kp.decoded.nodes, n.children[1], false)
-    mut int root ← -1
-    mut int acc_id ← -1
+    let signed av ← unwrap_var_id(kp.decoded.nodes, n.children[0], false)
+    let signed bv ← unwrap_var_id(kp.decoded.nodes, n.children[1], false)
+    mut signed root ← -1
+    mut signed acc_id ← -1
 
     if av ≽ 0 and kp.swar_facts.has(av) and (kp.swar_facts.get(av) ⁇ cuda_context.SwarFact { kind ← "", root ← -1, shift ← 0 }).kind ≡ "ByteSum" {
         root ← (kp.swar_facts.get(av) ⁇ cuda_context.SwarFact { kind ← "", root ← -1, shift ← 0 }).root
@@ -1515,12 +1515,12 @@ fn try_swar_byte_sum_add_dp4a(mut cuda_context.KernelPrinter kp, int val_id) →
         return null
     }
 
-    let int max_acc ← U32_MASK - SWAR_BYTE_SUM_MAX
-    let int acc_inner_id ← strip_word_converts_id(kp.decoded.nodes, acc_id, false)
+    let signed max_acc ← U32_MASK - SWAR_BYTE_SUM_MAX
+    let signed acc_inner_id ← strip_word_converts_id(kp.decoded.nodes, acc_id, false)
     let body.Node acc_inner ← kp.decoded.nodes[acc_inner_id]
 
     if acc_inner.kind ≡ "Const" and acc_inner.op ≡ "Int" {
-        let int ∪ none imm ← cuda_types.parse_int_exact(acc_inner.text) ⊥ null
+        let signed ∪ none imm ← cuda_types.parse_int_exact(acc_inner.text) ⊥ null
 
         if imm ≢ null and imm ≽ 0 and imm ≼ max_acc {
             let string ∪ none wr ← u32_word_reg(mut kp, root)
@@ -1552,19 +1552,19 @@ fn try_swar_byte_sum_add_dp4a(mut cuda_context.KernelPrinter kp, int val_id) →
 }
 
 @ public {}
-fn try_funnel_shift_b32(mut cuda_context.KernelPrinter kp, int val_id) → cuda_types.RegValue ∪ none {
+fn try_funnel_shift_b32(mut cuda_context.KernelPrinter kp, signed val_id) → cuda_types.RegValue ∪ none {
     let body.Node n ← kp.decoded.nodes[val_id]
 
     if n.kind ≢ "Arith" or n.op ≢ "BitOr" or n.children.length() ≢ 2 {
         return null
     }
 
-    mut int hi ← -1
-    mut int shl_k ← 0
-    mut int lo ← -1
-    mut int shr_c ← 0
-    let int a_v ← unwrap_var_id(kp.decoded.nodes, n.children[0], false)
-    let int b_v ← unwrap_var_id(kp.decoded.nodes, n.children[1], false)
+    mut signed hi ← -1
+    mut signed shl_k ← 0
+    mut signed lo ← -1
+    mut signed shr_c ← 0
+    let signed a_v ← unwrap_var_id(kp.decoded.nodes, n.children[0], false)
+    let signed b_v ← unwrap_var_id(kp.decoded.nodes, n.children[1], false)
 
     if a_v ≽ 0 and b_v ≽ 0 and kp.swar_facts.has(a_v) and kp.swar_facts.has(b_v) {
         let cuda_context.SwarFact fa ← kp.swar_facts.get(a_v) ⁇ cuda_context.SwarFact { kind ← "", root ← -1, shift ← 0 }
@@ -1604,7 +1604,7 @@ fn try_funnel_shift_b32(mut cuda_context.KernelPrinter kp, int val_id) → cuda_
 # MAIN EXPRESSION EMITTER
 # =============================================================================
 @ public {}
-fn probe_expr(mut cuda_context.KernelPrinter kp, int expr_id) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn probe_expr(mut cuda_context.KernelPrinter kp, signed expr_id) → cuda_types.RegValue ⇥ protocol.EmitError {
     let cuda_context.KernelSnapshot snap ← kp.snapshot()
 
     do {
@@ -1619,17 +1619,17 @@ fn probe_expr(mut cuda_context.KernelPrinter kp, int expr_id) → cuda_types.Reg
 }
 
 @ public {}
-fn emit_expr(mut cuda_context.KernelPrinter kp, int expr_id) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn emit_expr(mut cuda_context.KernelPrinter kp, signed expr_id) → cuda_types.RegValue ⇥ protocol.EmitError {
     let string lane_axis ← global_lane_axis(kp.decoded.nodes, expr_id)
 
     if lane_axis ≢ "" {
         return kp.global_lane(lane_axis)
     }
 
-    let int mw ← masked_word_shift_val(kp.decoded.nodes, expr_id)
+    let signed mw ← masked_word_shift_val(kp.decoded.nodes, expr_id)
 
     if mw ≽ 0 {
-        let int cnt ← masked_word_shift_count(kp.decoded.nodes, expr_id)
+        let signed cnt ← masked_word_shift_count(kp.decoded.nodes, expr_id)
         let cuda_types.RegValue out ← masked_shift_word(mut kp, mw, cnt)
         return cuda_arith.emit_convert(mut kp, out, "u64", "NearestEven")
     }
@@ -1793,11 +1793,11 @@ fn emit_expr(mut cuda_context.KernelPrinter kp, int expr_id) → cuda_types.RegV
             let string done ← kp.label()
             kp.line("@!§ bra §;"(first, done))
             let cuda_types.RegValue v ← emit_expr(mut kp, n.children[0])
-            let int id ← kp.broadcasts
+            let signed id ← kp.broadcasts
             kp.broadcasts ← id + 1
             let string sym ← "§_wb§"(kp.entry, id)
-            let int bytes ← cuda_types.ty_bytes(v.ty)
-            let int al ← when bytes ≻ 16 then bytes else 16
+            let signed bytes ← cuda_types.ty_bytes(v.ty)
+            let signed al ← when bytes ≻ 16 then bytes else 16
             kp.module.add_shared(sym, al, bytes)
             let string base ← kp.shared_base(sym)
             kp.line("st.shared.§ [§], §;"(cuda_types.ty_suffix(v.ty), base, v.reg))
@@ -1877,11 +1877,11 @@ fn emit_expr(mut cuda_context.KernelPrinter kp, int expr_id) → cuda_types.RegV
 }
 
 fn emit_arith_node(mut cuda_context.KernelPrinter kp, body.Node n) → cuda_types.RegValue ⇥ protocol.EmitError {
-    let int a_id ← n.children[0]
-    let int b_id ← n.children[1]
+    let signed a_id ← n.children[0]
+    let signed b_id ← n.children[1]
 
     if n.op ≡ "Shr" {
-        let int cnt ← immediate_count(kp.decoded.nodes, b_id)
+        let signed cnt ← immediate_count(kp.decoded.nodes, b_id)
 
         if cnt ≽ 0 {
             let body.Node an ← kp.decoded.nodes[a_id]
@@ -1949,7 +1949,7 @@ fn emit_arith_node(mut cuda_context.KernelPrinter kp, body.Node n) → cuda_type
     }
 
     if n.op ≡ "WrapShl" {
-        let int cnt ← immediate_count(kp.decoded.nodes, b_id)
+        let signed cnt ← immediate_count(kp.decoded.nodes, b_id)
 
         if cnt ≽ 0 {
             mut cuda_types.RegValue a ← emit_expr(mut kp, a_id)
@@ -1988,8 +1988,8 @@ fn emit_arith_node(mut cuda_context.KernelPrinter kp, body.Node n) → cuda_type
         }
     }
 
-    mut int lhs_id ← a_id
-    mut int rhs_id ← b_id
+    mut signed lhs_id ← a_id
+    mut signed rhs_id ← b_id
 
     if n.op ≡ "Mul" and constant_word_val(kp.decoded.nodes, a_id) ≢ null and constant_word_val(kp.decoded.nodes, b_id) ≡ null {
         lhs_id ← b_id
@@ -1999,7 +1999,7 @@ fn emit_arith_node(mut cuda_context.KernelPrinter kp, body.Node n) → cuda_type
     let cuda_types.RegValue a_val ← emit_expr(mut kp, lhs_id)
 
     if (n.op ≡ "Div" or n.op ≡ "Rem") and (a_val.ty ≡ "u32" or a_val.ty ≡ "u64") {
-        let int shift ← unsigned_pow2_shift(kp.decoded.nodes, b_id)
+        let signed shift ← unsigned_pow2_shift(kp.decoded.nodes, b_id)
 
         if shift ≽ 0 {
             let string dty ← constant_word_ty(kp.decoded.nodes, b_id)
@@ -2019,7 +2019,7 @@ fn emit_arith_node(mut cuda_context.KernelPrinter kp, body.Node n) → cuda_type
     }
 
     if n.op ≡ "Mul" {
-        let int ∪ none cv ← constant_word_val(kp.decoded.nodes, rhs_id)
+        let signed ∪ none cv ← constant_word_val(kp.decoded.nodes, rhs_id)
         let string fty ← constant_word_ty(kp.decoded.nodes, rhs_id)
 
         if cv ≢ null and is_pow2_pos(cv) and (fty ≢ "i32" or cv ≼ 2147483647) {
@@ -2046,13 +2046,13 @@ fn emit_arith_node(mut cuda_context.KernelPrinter kp, body.Node n) → cuda_type
     if (n.op ≡ "Div" or n.op ≡ "Rem") and a_val.ty ≡ b_val.ty {
         let bool nonneg ← cuda_facts.proven_nonneg(kp.facts, a_id)
         let bool pos ← cuda_facts.proven_positive(kp.facts, b_id)
-        let int ∪ none bc ← cuda_facts.exact_const(kp.facts, b_id)
+        let signed ∪ none bc ← cuda_facts.exact_const(kp.facts, b_id)
         let bool is_p2 ← bc ≢ null and is_pow2_pos(bc)
 
         if pos and ((nonneg and (a_val.ty ≡ "i32" or a_val.ty ≡ "i64")) or (is_p2 and (a_val.ty ≡ "u32" or a_val.ty ≡ "u64"))) {
             let string ty ← a_val.ty
             let cuda_types.RegValue out ← kp.fresh(ty)
-            let int bits_w ← when cuda_types.is_word(ty) then 32 else 64
+            let signed bits_w ← when cuda_types.is_word(ty) then 32 else 64
 
             if is_p2 and bc ≢ null {
                 if n.op ≡ "Div" {
@@ -2131,7 +2131,7 @@ fn emit_select_node(mut cuda_context.KernelPrinter kp, body.Node n) → cuda_typ
 
 fn emit_convert_node(mut cuda_context.KernelPrinter kp, body.Node n) → cuda_types.RegValue ⇥ protocol.EmitError {
     let string target ← cuda_types.ty_of_scalar(n.ty)
-    let int val_id ← n.children[0]
+    let signed val_id ← n.children[0]
     let bool is_plain ← n.policy ≡ "" or n.policy ≡ "Plain"
     let bool is_sat ← n.policy ≡ "Saturating"
     let bool is_wrap ← n.policy ≡ "Wrapping"

@@ -1026,7 +1026,7 @@ fn unexpected_message(args: &[DiagnosticArg]) -> Option<String> {
         }
         "json_faber_keyword_value" => Some("Faber keywords are not valid JSON values".to_owned()),
         "expected_json_value" => Some("expected JSON value".to_owned()),
-        "json_integer_underflow" => Some("JSON integer literal underflows int".to_owned()),
+        "json_integer_underflow" => Some("JSON integer literal underflows signed".to_owned()),
         "expected_json_number_after_minus" => Some("expected number after '-' in JSON".to_owned()),
         "conversio_assign_requires_concrete_type" => Some(
             "conversion-directed assignment '↤' requires a concrete destination type".to_owned(),
@@ -1063,10 +1063,10 @@ fn unexpected_help(args: &[DiagnosticArg]) -> Option<String> {
             Some("use true, false, null, a string, a number, an object, or an array".to_owned())
         }
         "expected_json_value" => Some("provide a JSON value".to_owned()),
-        "json_integer_underflow" => Some("use an int value within range".to_owned()),
+        "json_integer_underflow" => Some("use an signed value within range".to_owned()),
         "expected_json_number_after_minus" => Some("put a number after '-' in JSON".to_owned()),
         "conversio_assign_requires_concrete_type" => {
-            Some("write a concrete type for the binding, e.g. 'let int x ↤ value'".to_owned())
+            Some("write a concrete type for the binding, e.g. 'let signed x ↤ value'".to_owned())
         }
         "conversio_assign_await_unsupported" => {
             Some("keep '←' for ordinary bindings; awaited bindings use 'let' / 'mut' with '↢'".to_owned())
@@ -1408,7 +1408,7 @@ fn invalid_expression_help(args: &[DiagnosticArg]) -> Option<String> {
             Some("write one 'target ⇇ value' per statement; '⇇' has no result to chain".to_owned())
         }
         "itera_source_sort_reduce_unbound" => Some(
-            "bind it to a name first, then loop over the name: `let list<int> ys ← sort via asc from xs`, then `for from ys const x`"
+            "bind it to a name first, then loop over the name: `let list<signed> ys ← sort via asc from xs`, then `for from ys const x`"
                 .to_owned(),
         ),
         "recovery_uses_exit_arrow" => {

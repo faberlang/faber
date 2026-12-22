@@ -40,7 +40,7 @@ fn explicit_loop_literal_nonpositive_steps_reach_the_entry_trap() {
 #[test]
 fn nested_stored_nonpositive_steps_keep_the_diagnostic_under_explicit_loop_heads() {
     use radix_diagnostics::DiagnosticId::RangeStepNotPositive;
-    let prefix = "functio take(intervallum<numerus> r) → numerus { redde 1 }\n";
+    let prefix = "functio take(intervallum<signatus> r) → signatus { redde 1 }\n";
     for head in [
         "itera ab take(0 ‥ 3 per 0) ‥ 5 sit i { nota i }",
         "itera ab 0 ‥ take(0 ‥ 3 per 0) sit i { nota i }",
@@ -55,7 +55,7 @@ fn nested_stored_nonpositive_steps_keep_the_diagnostic_under_explicit_loop_heads
     }
     // A stored interval value keeps the static rejection outside any walk.
     assert_rejects_with_id_la(
-        "incipit { sit intervallum<numerus> x ← 0 ‥ 3 per 0 }",
+        "incipit { sit intervallum<signatus> x ← 0 ‥ 3 per 0 }",
         RangeStepNotPositive,
     );
 }
@@ -122,7 +122,7 @@ fn integer_generic_steps_remain_valid_for_bounded_and_unbounded_loops() {
         "itera ab 0 ‥ ∞",
     ] {
         let source = format!(
-            "functio somma<signatus I>(I stride) → numerus {{\n    varia numerus total ← 0\n    {head} per stride sit i {{ total ← total + i }}\n    redde total\n}}\nincipit {{ nota somma<i32>(2) }}"
+            "functio somma<signatus I>(I stride) → signatus {{\n    varia signatus total ← 0\n    {head} per stride sit i {{ total ← total + i }}\n    redde total\n}}\nincipit {{ nota somma<i32>(2) }}"
         );
         assert_accepts_la(&source);
     }
@@ -137,7 +137,7 @@ fn integer_steps_remain_valid_for_bounded_and_unbounded_loops() {
         "itera ab 0 ‥ ∞",
     ] {
         let source =
-            format!("incipit {{ sit numerus stride ← 2\n {head} per stride sit i {{ }} }}");
+            format!("incipit {{ sit signatus stride ← 2\n {head} per stride sit i {{ }} }}");
         assert_accepts_la(&source);
     }
 }
@@ -178,7 +178,7 @@ fn decimal_step_reject_corpus_reaches_semantic_analysis() {
 #[test]
 fn nested_stored_steps_in_direct_walk_operands_are_rejected() {
     use radix_diagnostics::DiagnosticId::IntervalValueStepUnsupported;
-    let prefix = "functio take(intervallum<numerus> r) → numerus { redde 1 }\n";
+    let prefix = "functio take(intervallum<signatus> r) → signatus { redde 1 }\n";
     for head in [
         "itera ab take(0 ‥ 3 per 0) ‥ 5 sit i { nota i }",
         "itera ab 0 ‥ take(0 ‥ 3 per 0) sit i { nota i }",

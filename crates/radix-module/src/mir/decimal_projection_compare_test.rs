@@ -17,7 +17,7 @@ fn ok(body: &str) -> Vec<String> {
 /// an integer variable, then the four value-equality glyphs.
 fn probes(place: &str) -> String {
     format!(
-        "varia fractus f ← 1.0\nvaria numerus i ← 1\n\
+        "varia fractus f ← 1.0\nvaria signatus i ← 1\n\
          nota {place} ≺ 1.0\nnota {place} ≺ 1\nnota {place} ≻ 0\nnota {place} ≺ f\nnota i ≻ {place}\n\
          nota {place} ≅ 0.5\nnota {place} ≇ 0.5\nnota {place} ≈ 0.5\nnota {place} ≉ 0.5\n\
          nota {place} ≅ i\nnota {place} ≈ f"

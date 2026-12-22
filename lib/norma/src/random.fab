@@ -26,8 +26,8 @@ fn random_float() → float {
 
 # Random integer in [min, max] inclusive (draw by lot)
 @ public
-fn random_int(int min, int max) → int {
-    return call 'aleator:sortire' ([min, max]) ↦ int
+fn random_int(signed min, signed max) → signed {
+    return call 'aleator:sortire' ([min, max]) ↦ signed
 }
 
 # =========================================================================
@@ -36,7 +36,7 @@ fn random_int(int min, int max) → int {
 
 # Random bytes (crypto-secure)
 @ public
-fn random_bytes(int n) → list<b8> {
+fn random_bytes(signed n) → list<b8> {
     return call 'aleator:octetos' (n) ↦ list<b8>
 }
 
@@ -53,6 +53,6 @@ fn uuid() → string {
 # Seed the RNG. Only affects non-crypto functions.
 # Pass 0 or negative to reset to true random.
 @ public
-fn seed(int n) → void {
+fn seed(signed n) → void {
     return call 'aleator:semina' (n) ↦ void
 }

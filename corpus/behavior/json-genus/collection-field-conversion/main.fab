@@ -11,9 +11,9 @@ import from "norma:json"
 
 @ json
 class Item {
-    mut int count
+    mut signed count
     mut f64 ratio
-    mut int optional_count optional
+    mut signed optional_count optional
 }
 
 @ json
@@ -24,13 +24,13 @@ class Container {
 
 @ json
 class Node {
-    mut int count
+    mut signed count
     mut list<Node> children
 }
 
 @ json
 class Grid {
-    mut list<list<int>> rows
+    mut list<list<signed>> rows
 }
 
 fn grid(string label, string wire) → void {

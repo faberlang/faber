@@ -6,15 +6,15 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio ints(lista<numerus> a, lista<numerus> b) → lista<fractus> {
+functio ints(lista<signatus> a, lista<signatus> b) → lista<fractus> {
     redde a ÷ b
 }
 
-functio scalar(lista<numerus> a) → lista<fractus> {
+functio scalar(lista<signatus> a) → lista<fractus> {
     redde a ÷ 2
 }
 
-functio left(lista<numerus> a) → lista<fractus> {
+functio left(lista<signatus> a) → lista<fractus> {
     redde 7 ÷ a
 }
 

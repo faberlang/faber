@@ -12,7 +12,7 @@ import from "norma:console"
 # the source untouched.
 class V3 {
     mut f64 x = 0.0
-    mut list<int> ys = []
+    mut list<signed> ys = []
 }
 
 main {

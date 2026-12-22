@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio narrow(numerus n) → u8 ⇥ textus {
+functio narrow(signatus n) → u8 ⇥ textus {
     redde n ↦ u8
 }

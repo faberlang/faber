@@ -1534,7 +1534,7 @@ fn a_decimal_width_range_stays_unsupported() {
 
 #[test]
 fn bare_integer_type_is_admitted_for_ranged_policies_only() {
-    for marker in ["int", "numerus"] {
+    for marker in ["signed", "signatus"] {
         for policy in [
             crate::IntPolicy::Trapping,
             crate::IntPolicy::Wrapping,
@@ -1579,7 +1579,7 @@ fn bare_integer_type_is_admitted_for_ranged_policies_only() {
             );
         }
 
-        // Unranged policy forms and standalone markers continue to reject `int` / `numerus`.
+        // Unranged policy forms and standalone markers continue to reject `signed` / `signatus`.
         let mut interner = Interner::new();
         let mut types = TypeTable::new();
         let params = [marker_expr(marker, &mut interner)];

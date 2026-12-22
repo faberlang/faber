@@ -177,14 +177,14 @@ fn print_stats(label: &str, iters: i64, s: faber_rt_clif::ArenaAllocStats) {
 fn scalar_scratch_source(iters: i64) -> String {
     format!(
         r#"class Scratch {{
-    let int id
+    let signed id
     let string label
-    let list<int> nums
+    let list<signed> nums
     let map<string, int> counts
 }}
 
-fn work_scalar(int seed) arena → int {{
-    mut list<int> nums ← []
+fn work_scalar(signed seed) arena → signed {{
+    mut list<signed> nums ← []
     mut list<string> tags ← []
     for exclusive 8 let j {{
         nums.append(seed + j)
@@ -197,19 +197,19 @@ fn work_scalar(int seed) arena → int {{
     let string joined ← tags.join(",")
     let bool matched ← pat.find(joined) ⊭ none
     let inf big ← (seed ↦ inf) + (1000000000000000000 ↦ inf)
-    let int bonus ← when matched then 1 else 0
+    let signed bonus ← when matched then 1 else 0
     let Scratch rec ← Scratch {{
         id ← seed,
         label ← joined,
         nums ← nums,
         counts ← counts
     }}
-    let int big_mod ← (big % (97 ↦ inf)) ↦ int ⊥ 0
+    let signed big_mod ← (big % (97 ↦ inf)) ↦ signed ⊥ 0
     return rec.nums[0] + rec.counts["last"] + bonus + big_mod
 }}
 
-fn probe() → int {{
-    mut int total ← 0
+fn probe() → signed {{
+    mut signed total ← 0
     for exclusive {iters} let i {{
         total ← total + work_scalar(i)
     }}
@@ -221,13 +221,13 @@ fn probe() → int {{
 fn promotable_scratch_source(iters: i64) -> String {
     format!(
         r#"class Summary {{
-    let int id
+    let signed id
     let string tag
-    let int score
+    let signed score
 }}
 
-fn work_promote(int seed) arena → Summary {{
-    mut list<int> scratch_nums ← []
+fn work_promote(signed seed) arena → Summary {{
+    mut list<signed> scratch_nums ← []
     mut list<string> scratch_tags ← []
     for exclusive 16 let j {{
         scratch_nums.append(seed + j)
@@ -240,8 +240,8 @@ fn work_promote(int seed) arena → Summary {{
     let string joined ← scratch_tags.join(":")
     let bool hit ← pat.find(joined) ⊭ none
     let inf big ← (seed ↦ inf) * (3 ↦ inf)
-    let int rem ← (big % (11 ↦ inf)) ↦ int ⊥ 0
-    let int bonus ← when hit then 1 else 0
+    let signed rem ← (big % (11 ↦ inf)) ↦ signed ⊥ 0
+    let signed bonus ← when hit then 1 else 0
     return Summary {{
         id ← seed,
         tag ← "s§"(100 + (seed % 900)),
@@ -249,8 +249,8 @@ fn work_promote(int seed) arena → Summary {{
     }}
 }}
 
-fn probe() → int {{
-    mut int total ← 0
+fn probe() → signed {{
+    mut signed total ← 0
     mut Summary last ← Summary {{ id ← -1, tag ← "", score ← 0 }}
     for exclusive {iters} let i {{
         let Summary s ← work_promote(i)
@@ -270,8 +270,8 @@ fn probe() → int {{
 
 fn rodata_passthrough_source(iters: i64) -> String {
     format!(
-        r#"fn pick_rodata(int flag) arena → string {{
-    mut list<int> scratch ← []
+        r#"fn pick_rodata(signed flag) arena → string {{
+    mut list<signed> scratch ← []
     for exclusive 8 let j {{
         scratch.append(flag + j)
     }}
@@ -281,8 +281,8 @@ fn rodata_passthrough_source(iters: i64) -> String {
     return "odd"
 }}
 
-fn probe() → int {{
-    mut int total ← 0
+fn probe() → signed {{
+    mut signed total ← 0
     for exclusive {iters} let i {{
         let string s ← pick_rodata(i)
         total ← total + s.length()
@@ -295,12 +295,12 @@ fn probe() → int {{
 fn parent_owned_passthrough_source(iters: i64) -> String {
     format!(
         r#"class Boxed {{
-    let int id
+    let signed id
     let string text
 }}
 
-fn bounce_parent(Boxed existing, int round) arena → Boxed {{
-    mut list<int> scratch ← []
+fn bounce_parent(Boxed existing, signed round) arena → Boxed {{
+    mut list<signed> scratch ← []
     for exclusive 8 let j {{
         scratch.append(round + j)
     }}
@@ -310,9 +310,9 @@ fn bounce_parent(Boxed existing, int round) arena → Boxed {{
     return existing
 }}
 
-fn probe() → int {{
+fn probe() → signed {{
     let Boxed seed ← Boxed {{ id ← 42, text ← "parent-owned-value-longer-than-short" }}
-    mut int total ← 0
+    mut signed total ← 0
     for exclusive {iters} let i {{
         let Boxed out ← bounce_parent(seed, i)
         total ← total + out.id
@@ -486,39 +486,39 @@ fn clif_scoped_arena_promoted_returns_and_errors_jit_and_aot() {
         let body = r#"import from "norma:console" let console
 
 class Pair {
-    let int a
+    let signed a
     let string label
 }
 
 union ResultShape {
     Ok {
-        int value
+        signed value
         string note
     },
     Empty
 }
 
 class AppError {
-    let int code
+    let signed code
     let string detail
 }
 
-fn make_pair(int x) arena → Pair {
-    mut list<int> tmp ← []
+fn make_pair(signed x) arena → Pair {
+    mut list<signed> tmp ← []
     for exclusive 8 let j {
         tmp.append(x + j)
     }
     return Pair { a ← tmp[0] + tmp[7], label ← "p§"(x) }
 }
 
-fn make_union(bool present, int x) arena → ResultShape {
+fn make_union(bool present, signed x) arena → ResultShape {
     if present {
         return variant Ok { value ← x * 2, note ← "ok-§"(x) }
     }
     return variant Empty
 }
 
-fn make_map(int x) arena → map<string, int> {
+fn make_map(signed x) arena → map<string, int> {
     mut map<string, int> out ← empty
     out["k1"] ← x
     out["k2"] ← x + 10
@@ -534,14 +534,14 @@ fn make_pages() arena → pages[1] ⇥ string {
     return page
 }
 
-fn make_opt(bool some, int x) arena → Pair ∪ none {
+fn make_opt(bool some, signed x) arena → Pair ∪ none {
     if some {
         return Pair { a ← x, label ← "opt-§"(x) }
     }
     return null
 }
 
-fn fail_scalar(bool bad) arena → int ⇥ int {
+fn fail_scalar(bool bad) arena → signed ⇥ int {
     if bad {
         throw 404
     }
@@ -564,7 +564,7 @@ main {
     let Pair ∪ none o1 ← make_opt(true, 9)
     let Pair ∪ none o2 ← make_opt(false, 9)
 
-    mut int u1_val ← 0
+    mut signed u1_val ← 0
     match u1 {
         case Ok let value, ? {
             u1_val ← value
@@ -573,7 +573,7 @@ main {
             u1_val ← -1
         }
     }
-    mut int u2_val ← 0
+    mut signed u2_val ← 0
     match u2 {
         case Ok let value, ? {
             u2_val ← value
@@ -583,9 +583,9 @@ main {
         }
     }
 
-    mut int scalar_err ← 0
+    mut signed scalar_err ← 0
     do {
-        let int ? ← fail_scalar(true)
+        let signed ? ← fail_scalar(true)
     } catch e {
         scalar_err ← e
     }
@@ -597,10 +597,10 @@ main {
         promo_err ← "§:§"(e.code, e.detail)
     }
 
-    let int ok_scalar ← fail_scalar(false) ⊥ -1
+    let signed ok_scalar ← fail_scalar(false) ⊥ -1
     let string ok_promo ← fail_promo(false) ⊥ "err"
     let b32 pg_word ← pg[0][0]
-    let int o1_a ← o1?a ⁇ -1
+    let signed o1_a ← o1?a ⁇ -1
     let bool o2_none ← o2 ⊨ none
 
     console.out ⇇ "§ §\n"(p.a, p.label)
@@ -628,19 +628,19 @@ class BoxText {
     let string value
 }
 
-fn plain_add(int a, int b) → int {
+fn plain_add(signed a, signed b) → signed {
     return a + b
 }
 
-fn inner_arena(int x) arena → BoxText {
-    mut list<int> tmp ← []
+fn inner_arena(signed x) arena → BoxText {
+    mut list<signed> tmp ← []
     for exclusive 8 let j {
         tmp.append(x + j)
     }
     return BoxText { value ← "in-§"(plain_add(tmp[0], tmp[7])) }
 }
 
-fn outer_arena(int x) arena → string {
+fn outer_arena(signed x) arena → string {
     let BoxText inner ← inner_arena(x)
     console.out ⇇ "io:§\n"(inner.value)
     return "out:§"(inner.value)
@@ -656,14 +656,14 @@ fn slice_parent_text(string s) arena → string {
 }
 
 fn make_tensor_in_arena(f32 v) arena → tensor<f32, [4]> {
-    mut list<int> scratch ← []
+    mut list<signed> scratch ← []
     for exclusive 16 let j {
         scratch.append(j)
     }
     return [v, v + 1.0, v + 2.0, v + 3.0] ↦ tensor<f32, [4]>
 }
 
-fn overwrite_child(int seed) arena → int {
+fn overwrite_child(signed seed) arena → signed {
     mut list<string> garbage ← []
     for exclusive 32 let j {
         garbage.append("overwrite-payload-§"(seed + j))
@@ -681,12 +681,12 @@ main {
     }
     let string long_text ← parts.join("")
     let string sliced ← slice_parent_text(long_text)
-    let int ? ← overwrite_child(1)
-    let int ? ← overwrite_child(2)
+    let signed ? ← overwrite_child(1)
+    let signed ? ← overwrite_child(2)
     let string after_slice ← long_text.slice(10, 14) ⊥ ""
 
     let tensor<f32, [4]> t ← make_tensor_in_arena(2.0)
-    let int ? ← overwrite_child(3)
+    let signed ? ← overwrite_child(3)
     let f32 tsum ← t.sum()
 
     console.out ⇇ "§ | §\n"(nested1, nested2)
@@ -706,7 +706,7 @@ genus Nota {
 }
 
 functio proba(bivalens flag) arena → Nota {
-    varia lista<numerus> scratch ← []
+    varia lista<signatus> scratch ← []
     itera ante 4 sit i {
         scratch.appende(i)
     }
@@ -723,7 +723,7 @@ incipit {
         // 3. Recursive arena function hitting CALL_DEPTH_LIMIT traps cleanly (exit 70).
         let recurse_body = r#"import from "norma:console" let console
 
-fn deep(int n) arena → int {
+fn deep(signed n) arena → signed {
     return deep(n + 1) + 1
 }
 

@@ -9,6 +9,6 @@ check_only = true
 importa ex "norma:console"
 
 incipit {
-    sit lista<lista<numerus>> xs ← [[1], [2]]
+    sit lista<lista<signatus>> xs ← [[1], [2]]
     console.out ⇇ "§\n"(xs.biseca([1]))
 }

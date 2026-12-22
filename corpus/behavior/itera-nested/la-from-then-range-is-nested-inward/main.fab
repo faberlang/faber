@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> xs ← [2, 4]
+    sit lista<signatus> xs ← [2, 4]
 
     itera ex xs sit x {
         itera ante 2 sit i {

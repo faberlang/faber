@@ -10,17 +10,17 @@ import from "norma:console"
 # Rebinding checks field slots and absent options; Go emission tests check the
 # deep-copy recipes because optional element writes are not assignment targets.
 class Holder {
-    mut list<int, [4]> ∪ none values
-    mut list<int, [4]> ∪ none missing
-    mut queue<int, [4]> ∪ none pending
-    mut stack<int, [4]> ∪ none saved
-    mut int tag
+    mut list<signed, [4]> ∪ none values
+    mut list<signed, [4]> ∪ none missing
+    mut queue<signed, [4]> ∪ none pending
+    mut stack<signed, [4]> ∪ none saved
+    mut signed tag
 }
 
 main {
-    mut record<values: list<int, [4]> ∪ none, missing: list<int, [4]> ∪ none, pending: queue<int, [4]> ∪ none, saved: stack<int, [4]> ∪ none, tag: int> original ← { values = [1, 2], missing = null, pending = null, saved = null, tag = 1 }
+    mut record<values: list<signed, [4]> ∪ none, missing: list<signed, [4]> ∪ none, pending: queue<signed, [4]> ∪ none, saved: stack<signed, [4]> ∪ none, tag: signed> original ← { values = [1, 2], missing = null, pending = null, saved = null, tag = 1 }
     mut Holder converted ← original ↦ Holder
-    mut record<values: list<int, [4]> ∪ none, missing: list<int, [4]> ∪ none, pending: queue<int, [4]> ∪ none, saved: stack<int, [4]> ∪ none, tag: int> back ← converted ↦ record<values: list<int, [4]> ∪ none, missing: list<int, [4]> ∪ none, pending: queue<int, [4]> ∪ none, saved: stack<int, [4]> ∪ none, tag: int>
+    mut record<values: list<signed, [4]> ∪ none, missing: list<signed, [4]> ∪ none, pending: queue<signed, [4]> ∪ none, saved: stack<signed, [4]> ∪ none, tag: signed> back ← converted ↦ record<values: list<signed, [4]> ∪ none, missing: list<signed, [4]> ∪ none, pending: queue<signed, [4]> ∪ none, saved: stack<signed, [4]> ∪ none, tag: signed>
     converted.values ← [3, 2]
     console.out ⇇ "§\n"(original.values![0])
     console.out ⇇ "§\n"(original.values![1])

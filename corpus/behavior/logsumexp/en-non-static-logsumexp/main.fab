@@ -5,7 +5,7 @@ diagnostics = ["E0839"]
 [case.targets.clif-jit]
 
 +++ faber
-fn reduced(tf32[2, 3, 4] x, int k) → tf32[2, 4] {
+fn reduced(tf32[2, 3, 4] x, signed k) → tf32[2, 4] {
     return x.logsumexp(axis k)
 }
 

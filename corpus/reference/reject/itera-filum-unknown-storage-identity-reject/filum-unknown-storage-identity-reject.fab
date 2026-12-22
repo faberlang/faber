@@ -18,7 +18,7 @@ stderr_contains = "unknown_storage_identity"
 
 # This intentionally refused thread loop is not independent. The owned parameter has no proven backing-storage identity; use a known mutable output parameter.
 @ nucleum
-functio kernel(own tensor<numerus, [4]> out, de tensor<numerus, [4]> src) → vacuum {
+functio kernel(own tensor<signatus, [4]> out, de tensor<signatus, [4]> src) → vacuum {
     itera ex src apud [i] filum lane sit value { out[i] ← value }
 }
 incipit {}

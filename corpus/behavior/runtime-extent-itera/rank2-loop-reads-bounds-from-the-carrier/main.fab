@@ -10,16 +10,16 @@ import from "norma:console"
 
 # A rank-2 tensor whose extent is a run-time int walks the loop with bounds
 # read from the carrier at run time.
-fn rt(int v) → int {
+fn rt(signed v) → signed {
     return v
 }
 
 main {
-    let int n ← rt(3)
+    let signed n ← rt(3)
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[2, size n] a ← flat ↦ tensor<f32, [2, size n]>
     mut f32 acc ← 0.0
-    mut int coords ← 0
+    mut signed coords ← 0
 
     for from a at [i, j] let c {
         acc ← acc + c

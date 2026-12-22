@@ -10,15 +10,15 @@ import from "norma:console"
 
 union Shape {
     Circle {
-        int size
+        signed size
     },
     Square {
-        int size
+        signed size
     },
     Dot
 }
 
-fn measure(Shape s) → int {
+fn measure(Shape s) → signed {
     match s {
         case Circle let c or Square let c {
             return 10

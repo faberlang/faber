@@ -3,14 +3,14 @@ locale = "la"
 
 +++ faber
 genus Punctum {
-    varia numerus x
+    varia signatus x
 
-    functio dupla() → numerus {
+    functio dupla() → signatus {
         redde ego.x * 2
     }
 }
 
-functio structa(numerus x) → Punctum {
+functio structa(signatus x) → Punctum {
     redde Punctum { x ← x }
 }
 

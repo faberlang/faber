@@ -6,4 +6,4 @@ diagnostics = ["E1323"]
 +++ faber
 importa ex "norma:console"
 
-functio f(numerus x) → numerus { redde x } incipit { console.out ⇇ "§\n"( f()) }
+functio f(signatus x) → signatus { redde x } incipit { console.out ⇇ "§\n"( f()) }

@@ -282,7 +282,6 @@ RangeFault = "RangeFault"
 ArithmeticaFault = "ArithmeticFault"
 ascii = "ascii"
 textus = "string"
-numerus = "int"
 modulus = "wrapping_ty"
 saturatus = "saturating"
 exactus = "trapping"
@@ -1120,7 +1119,7 @@ help = "close the type-argument list with `>` before the call's `(`"
 
 [diagnostics.E0117]
 message = "expected a closing brace after the class body"
-help = "close the class after its members, as in `{genus} Name {{ {sit} int value }`"
+help = "close the class after its members, as in `{genus} Name {{ {sit} signed value }`"
 
 [diagnostics.E0118]
 message = "expected `∴` after the closure signature"
@@ -1515,7 +1514,7 @@ help = "after the record type arguments, start its fields with `{{`"
 
 [diagnostics.E0215]
 message = "a `{ratio}` type argument must be labeled"
-help = "write each `{ratio}` type argument as `field: type`, for example `name: int`"
+help = "write each `{ratio}` type argument as `field: type`, for example `name: signed`"
 
 [diagnostics.E0216]
 message = "expected `>` after the {ratio} type arguments"
@@ -1611,11 +1610,11 @@ help = "compare with `≡` for `{verum}` or `{falsum}`; use `⊨ none` to test f
 
 [diagnostics.E0239]
 message = "expected a closing brace after the schema body"
-help = "close the schema after its columns, as in `{schema} Name {{ {columna} int id }`"
+help = "close the schema after its columns, as in `{schema} Name {{ {columna} signed id }`"
 
 [diagnostics.E0240]
 message = "expected an opening brace for the schema body"
-help = "start the schema body with `{{`, as in `{schema} Name {{ {columna} int id }`"
+help = "start the schema body with `{{`, as in `{schema} Name {{ {columna} signed id }`"
 
 [diagnostics.E0241]
 message = "expected `)` after the {scriptum} arguments"
@@ -1703,7 +1702,7 @@ help = "start the union body with `{{`, as in `{discretio} Name {{ First, Second
 
 [diagnostics.E0262]
 message = "expected a closing brace after the union variant fields"
-help = "close a variant payload after its fields, as in `Circle {{ int radius }`"
+help = "close a variant payload after its fields, as in `Circle {{ signed radius }`"
 
 [diagnostics.E0263]
 message = "vector requires a width after element type"
@@ -1727,7 +1726,7 @@ help = "keep `←` for ordinary bindings; awaited bindings use `{sit}` / `{in}` 
 
 [diagnostics.E0268]
 message = "conversion-directed assignment `↤` requires a concrete destination type"
-help = "write a concrete type for the binding, e.g. `let int x ↤ value`"
+help = "write a concrete type for the binding, e.g. `let signed x ↤ value`"
 
 [diagnostics.E0269]
 message = "commas do not separate members of a declaration block"
@@ -1762,7 +1761,7 @@ message = "an integer in a json literal is outside the signed 64-bit range"
 help = "to keep a large integer exact, parse the JSON text with `json.parse` instead"
 
 [diagnostics.E0277]
-message = "JSON integer literal underflows int"
+message = "JSON integer literal underflows signed"
 help = "write the value as a float or a string"
 
 [diagnostics.E0278]
@@ -2259,7 +2258,7 @@ help = "write the spec in quotes, like `x ¶ \".2\"`; a computed spec is not all
 
 [diagnostics.E0403]
 message = "a sort or reduce expression cannot be a loop source"
-help = "bind it to a name first, then loop over the name: `let list<int> ys ← sort via asc from xs`, then `for from ys let x`"
+help = "bind it to a name first, then loop over the name: `let list<signed> ys ← sort via asc from xs`, then `for from ys let x`"
 
 [diagnostics.E0404]
 message = "`{glyph}` is a retired operator; the negation of `≡` is spelled `{replacement}`"
@@ -3041,7 +3040,7 @@ help = "write `size _` for an inferred count or capacity; a bare `_` in a count 
 
 [diagnostics.E0594]
 message = "a capacity is written after `{magnitudo}`"
-help = "write `{queue}<int, {magnitudo} 4>`, `{stack}<int, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` or `{ascii}<{magnitudo} 8>` for a capacity of at most that many; a bare number is not a capacity"
+help = "write `{queue}<signed, {magnitudo} 4>`, `{stack}<signed, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` or `{ascii}<{magnitudo} 8>` for a capacity of at most that many; a bare number is not a capacity"
 
 [diagnostics.E0595]
 message = "comment has no lowered statement or item to attach to"
@@ -3221,7 +3220,7 @@ message = "range takes one bound and an optional compile-time step"
 help = "write `range<T>` or `range<T, 2>` with one bound type and an optional positive integer-literal step"
 
 [diagnostics.E0640]
-message = "range bound type must be int or instant"
+message = "range bound type must be signed or instant"
 help = "use an integer type or `instant` as the range bound"
 
 [diagnostics.E0641]
@@ -3230,7 +3229,7 @@ help = "drop the step for instant bounds; write range<instant>"
 
 [diagnostics.E0642]
 message = "range step must be a positive integer literal"
-help = "use a positive integer literal for the compile-time step, such as `range<int, 2>`"
+help = "use a positive integer literal for the compile-time step, such as `range<signed, 2>`"
 
 [diagnostics.E0643]
 message = "invalid expression produced during lowering"
@@ -3290,7 +3289,7 @@ help = "use labeled actuals only when applying a string or template literal"
 
 [diagnostics.E0657]
 message = "a list count is written after `{magnitudo}`"
-help = "write `{lista}<int, {magnitudo} 4>` for at most 4 elements, or `{lista}<int, {magnitudo} 1 … 8>` for a range; a bare range bounds a value, not a count"
+help = "write `{lista}<signed, {magnitudo} 4>` for at most 4 elements, or `{lista}<signed, {magnitudo} 1 … 8>` for a range; a bare range bounds a value, not a count"
 
 [diagnostics.E0658]
 message = "{lista} requires one type parameter"
@@ -3381,7 +3380,7 @@ message = "a kernel cannot use a `{family}` value ({site}); it needs the host he
 help = "use tensors, vectors, matrices, value types, or a bounded collection with a static capacity"
 
 [diagnostics.E0680]
-message = "a kernel cannot use `{numerus}` ({site}); kernel integers need an explicit width"
+message = "a kernel cannot use `{signatus}` ({site}); kernel integers need an explicit width"
 help = "write i32 or i64"
 
 [diagnostics.E0681]
@@ -3438,7 +3437,7 @@ help = "declare `⇥ {textus}` (one constant message per failure site) and let t
 
 [diagnostics.E0694]
 message = "a kernel cannot use a list with no upper size ({site}); it unrolls every slot up to the maximum"
-help = "give the list a finite constant size, such as {lista}<int, {magnitudo} 1 … 8>"
+help = "give the list a finite constant size, such as {lista}<signed, {magnitudo} 1 … 8>"
 
 [diagnostics.E0695]
 message = "an unbounded `∞` loop is not allowed inside a kernel or device region"
@@ -3538,11 +3537,11 @@ help = "use non-negative values for both ends, since a list length cannot be neg
 
 [diagnostics.E0719]
 message = "a list length range end must be a non-negative integer literal or ∞"
-help = "use integer values or infinity markers (`-∞` only at the low end), such as `{lista}<int, {magnitudo} 1 ‥ ∞>`; names and size expressions are not constant bounds"
+help = "use integer values or infinity markers (`-∞` only at the low end), such as `{lista}<signed, {magnitudo} 1 ‥ ∞>`; names and size expressions are not constant bounds"
 
 [diagnostics.E0720]
 message = "a list length range takes no store policy word"
-help = "write the range on the list, such as {lista}<int, {magnitudo} 1 … 8>; it always traps, and saturating, trapping and wrapping take a number width"
+help = "write the range on the list, such as {lista}<signed, {magnitudo} 1 … 8>; it always traps, and saturating, trapping and wrapping take a number width"
 
 [diagnostics.E0721]
 message = "the list length range holds no length"
@@ -3878,7 +3877,7 @@ help = "use exactly one character for the short flag, without a leading hyphen"
 
 [diagnostics.E0804]
 message = "CLI list types must use a named element type"
-help = "use a named element type, such as `{lista}<{textus}>` or `{lista}<{numerus}>`"
+help = "use a named element type, such as `{lista}<{textus}>` or `{lista}<{signatus}>`"
 
 [diagnostics.E0805]
 message = "{label} operand `{binding}` collides with a global CLI binding"
@@ -3930,11 +3929,11 @@ help = "leave the root `{incipit}` body empty; put command behavior in `@ {imper
 
 [diagnostics.E0817]
 message = "unsupported CLI list element type `{type}`"
-help = "use `{lista}` with `{textus}`, `{numerus}`, or `b8` elements for a CLI list"
+help = "use `{lista}` with `{textus}`, `{signatus}`, or `b8` elements for a CLI list"
 
 [diagnostics.E0818]
 message = "unsupported CLI type `{type}`"
-help = "use `{textus}`, `{numerus}`, `{fractus}`, `{bivalens}`, `{ignotum}`, or a supported `{lista}` type"
+help = "use `{textus}`, `{signatus}`, `{fractus}`, `{bivalens}`, `{ignotum}`, or a supported `{lista}` type"
 
 [diagnostics.E0819]
 message = "unsupported CLI type shape"
@@ -4098,7 +4097,7 @@ help = "copy from a value of the same {genus} type"
 
 [diagnostics.E0859]
 message = "conversion-directed assignment `↤` requires a resolved destination type"
-help = "write a concrete type for the destination, e.g. `let int x ↤ value`"
+help = "write a concrete type for the destination, e.g. `let signed x ↤ value`"
 
 [diagnostics.E0860]
 message = "propagating {conversio} failure channel mismatch"
@@ -4110,7 +4109,7 @@ help = "make the `⊥` fallback a value of the conversion target type"
 
 [diagnostics.E0862]
 message = "{copia} element type is not hashable"
-help = "use hashable elements such as {textus}, {numerus}, or {iuncta} with hashable parts; avoid {fractus}, {json}, regexes, and mutable collections"
+help = "use hashable elements such as {textus}, {signatus}, or {iuncta} with hashable parts; avoid {fractus}, {json}, regexes, and mutable collections"
 
 [diagnostics.E0863]
 message = "'⇇' cannot copy value {value} into target {target}"
@@ -4285,8 +4284,8 @@ message = "integer cannot convert to a float implicitly"
 help = "convert the integer explicitly with `↦`"
 
 [diagnostics.E0906]
-message = "range bound type must be int or instant"
-help = "use {numerus} or {instans} bounds; sized {numerus} and {instans} types also work"
+message = "range bound type must be signed or instant"
+help = "use {signatus} or {instans} bounds; sized {signatus} and {instans} types also work"
 
 [diagnostics.E0907]
 message = "value step is not supported for this range"
@@ -4549,7 +4548,7 @@ message = "numeric operands required"
 help = "use numeric values for both operands of this operator"
 
 [diagnostics.E0972]
-message = "integer literal is outside the {numerus} range"
+message = "integer literal is outside the {signatus} range"
 help = "write a value from -9223372036854775808 to 9223372036854775807, store a larger non-negative value in a `u64` slot, or declare the slot `inf` to hold any integer"
 
 [diagnostics.E0973]
@@ -4952,7 +4951,7 @@ help = "use `{textus}` or `{ascii}` values on both sides of `+`; format other va
 
 [diagnostics.E1072]
 message = "{tabula} key type is not hashable"
-help = "use hashable keys such as {textus}, {numerus}, or {iuncta} with hashable parts; avoid {fractus}, {json}, regexes, and mutable collections"
+help = "use hashable keys such as {textus}, {signatus}, or {iuncta} with hashable parts; avoid {fractus}, {json}, regexes, and mutable collections"
 
 [diagnostics.E1073]
 message = "{exspecta} requires an async context"
@@ -5043,8 +5042,8 @@ message = "argument type mismatch"
 help = "pass a value of the parameter's declared type, or convert it explicitly with `↦` when that conversion is supported"
 
 [diagnostics.E1095]
-message = "array index must be int"
-help = "index {lista} values with int"
+message = "array index must be signed"
+help = "index {lista} values with signed"
 
 [diagnostics.E1096]
 message = "array spread requires {lista} operand"
@@ -5107,8 +5106,8 @@ message = "type argument {rejected} is not a raw-bits width for bits parameter {
 help = "pass a raw-bits width (b8, b16, b32 or b64) for this bits generic parameter"
 
 [diagnostics.E1111]
-message = "bitwise operator methods require int receiver"
-help = "call bitwise methods on int receivers"
+message = "bitwise operator methods require signed receiver"
+help = "call bitwise methods on signed receivers"
 
 [diagnostics.E1112]
 message = "boolean operand required"
@@ -5276,7 +5275,7 @@ help = "contract the inner dimension: vector widths must match and matrix column
 
 [diagnostics.E1156]
 message = "operator {op} requires numeric element types"
-help = "use numeric element types ({numerus}, {fractus}, or sized numeric)"
+help = "use numeric element types ({signatus}, {fractus}, or sized numeric)"
 
 [diagnostics.E1157]
 message = "operator {op} does not apply to these operand types"
@@ -5355,16 +5354,16 @@ message = "interval bound must be a single Unicode scalar"
 help = "pass string or ascii values that contain exactly one Unicode scalar"
 
 [diagnostics.E1177]
-message = "range bound type must be int or instant"
-help = "use int, float, instant, or sized scalar bounds"
+message = "range bound type must be signed or instant"
+help = "use signed, float, instant, or sized scalar bounds"
 
 [diagnostics.E1178]
-message = "range expansion helpers support only bare {numerus} bounds"
-help = "use bare {numerus} {intervallum} bounds for expansion helpers today"
+message = "range expansion helpers support only bare {signatus} bounds"
+help = "use bare {signatus} {intervallum} bounds for expansion helpers today"
 
 [diagnostics.E1179]
-message = "range `{longitudo}` requires `{numerus}` bounds"
-help = "use `{numerus}` bounds for a range passed to `.{longitudo}()`"
+message = "range `{longitudo}` requires `{signatus}` bounds"
+help = "use `{signatus}` bounds for a range passed to `.{longitudo}()`"
 
 [diagnostics.E1180]
 message = "no defined into operation accepts value {value} for target {target}"
@@ -5388,7 +5387,7 @@ help = "use literal range bounds and a static base extent, and index the slice o
 
 [diagnostics.E1185]
 message = "`ldexp` exponent must be a fixed-width integer"
-help = "pass a fixed signed or unsigned integer (e.g. `int`, `i32`, `u8`) or an equal-shape integer container"
+help = "pass a fixed signed or unsigned integer (e.g. `signed`, `i32`, `u8`) or an equal-shape integer container"
 
 [diagnostics.E1186]
 message = "ordering a list of bit values is unsupported; a bits list has whole-value equality only"
@@ -5503,8 +5502,8 @@ message = "object spread requires map operand"
 help = "spread a {tabula} or {tabulae} value inside {tabula} or {tabulae} construction"
 
 [diagnostics.E1214]
-message = "{lista}<b8> index must be int or range"
-help = "index a {lista}<b8> with int or an integer range"
+message = "{lista}<b8> index must be signed or range"
+help = "index a {lista}<b8> with signed or an integer range"
 
 [diagnostics.E1215]
 message = "{lista}<b8> literal contains invalid character `{character}`"
@@ -5575,7 +5574,7 @@ message = "trapping and saturating floats cannot mix with other floats in arithm
 help = "convert the other operand to the same float cell with `↦`; a trapping or saturating float never mixes with a bare float, another cell, or another width implicitly"
 
 [diagnostics.E1232]
-message = "postfix increment/decrement requires int operand"
+message = "postfix increment/decrement requires signed operand"
 help = "apply postfix increment or decrement to an integer value"
 
 [diagnostics.E1233]
@@ -5811,12 +5810,12 @@ message = "tensor receiver method `from_flat` is retired"
 help = "write `flat ↦ tensor<f32, [2, 2]>` to convert flat data to a tensor"
 
 [diagnostics.E1292]
-message = "tensor type argument must be a complete tensor type such as tf32[2, 2] or tensor<int, [4]>"
+message = "tensor type argument must be a complete tensor type such as tf32[2, 2] or tensor<signed, [4]>"
 help = "include both element type and shape in the tensor type argument"
 
 [diagnostics.E1293]
-message = "string index must be int or range"
-help = "index string with int or an integer range"
+message = "string index must be signed or range"
+help = "index string with signed or an integer range"
 
 [diagnostics.E1294]
 message = "{textus} literal exceeds its declared capacity of {capacity}"
@@ -6027,8 +6026,8 @@ message = "a conversion to {bivalens} cannot fail, so it takes no `⊥` default"
 help = "remove the recovery arm; use the truthiness result directly"
 
 [diagnostics.E1351]
-message = "the code hint converts only string[1] or ascii[1] ↦ u32 via code (read a code point) and int ↦ string[1] or ascii[1] via code (build one)"
-help = "use string[1] ↦ u32 via code, ascii[1] ↦ u32 via code, or int ↦ string[1] via code; without code a number converts to its digits"
+message = "the code hint converts only string[1] or ascii[1] ↦ u32 via code (read a code point) and signed ↦ string[1] or ascii[1] via code (build one)"
+help = "use string[1] ↦ u32 via code, ascii[1] ↦ u32 via code, or signed ↦ string[1] via code; without code a number converts to its digits"
 
 [diagnostics.E1352]
 message = "converting between complex values and `list<b8>` requires an explicit byte order"
@@ -6092,7 +6091,7 @@ help = "parse decimal text without a radix hint; for radix formatting, first con
 
 [diagnostics.E1367]
 message = "a float or decimal does not convert to an integer without naming the rounding"
-help = "name a rounding rule, for example `x ↦ {numerus} via floor` or `x ↦ {numerus} via half_even` (also `ceil` and `trunc`)"
+help = "name a rounding rule, for example `x ↦ {signatus} via floor` or `x ↦ {signatus} via half_even` (also `ceil` and `trunc`)"
 
 [diagnostics.E1368]
 message = "`_ {{ … }` builds the expected type, but the expected type is a union of several types"
@@ -6191,11 +6190,11 @@ message = "matrix materialization requires a {lista} source with matching elemen
 help = "materialize a {lista} of matrix cells with `↦ matrix<T, [R, C]>`; a literal source needs a literal shape"
 
 [diagnostics.E1392]
-message = "`∷` states a fact the compiler can prove; this numeric ascription narrows, loses float precision, or crosses int↔float, so it is a conversion"
+message = "`∷` states a fact the compiler can prove; this numeric ascription narrows, loses float precision, or crosses signed↔float, so it is a conversion"
 help = "convert explicitly with `↦`, as in `n ↦ u8`"
 
 [diagnostics.E1393]
-message = "conversion to `{lista}<b8>` from `{numerus}`, `{fractus}`, or `{bivalens}` has no default byte width or endianness"
+message = "conversion to `{lista}<b8>` from `{signatus}`, `{fractus}`, or `{bivalens}` has no default byte width or endianness"
 help = "choose a 16-, 32-, or 64-bit number and convert it to `{lista}<b8, {magnitudo} N>` with `{via} le` or `{via} be`; set N to the exact byte width (2, 4, or 8)"
 
 [diagnostics.E1394]
@@ -6211,7 +6210,7 @@ message = "conversion from `{lista}<b8>` to `{fractus}` has no default width or 
 help = "read an exact-width byte window with an explicit order, e.g. `raw[0 ‥ 4] ↦ f32 via le`"
 
 [diagnostics.E1397]
-message = "conversion from `{lista}<b8>` to `{numerus}` has no default width or endianness"
+message = "conversion from `{lista}<b8>` to `{signatus}` has no default width or endianness"
 help = "select a fixed-width target and an exact byte window, for example `bytes[0 ‥ 4] ↦ u32 {via} le`"
 
 [diagnostics.E1398]
@@ -6223,8 +6222,8 @@ message = "this {ordo} conversion cannot fail, so it takes no `⊥` default"
 help = "remove the `⊥` default; this {ordo} conversion cannot fail"
 
 [diagnostics.E1400]
-message = "this {ordo} has a string-valued member, so it has no int conversion"
-help = "only an {ordo} whose members are numbers converts to and from int; convert to string for the member name"
+message = "this {ordo} has a string-valued member, so it has no signed conversion"
+help = "only an {ordo} whose members are numbers converts to and from signed; convert to string for the member name"
 
 [diagnostics.E1401]
 message = "conversion from {fiet} crosses the async/sync boundary; bind the resolved value with `↢` in an async-capable body"
@@ -6295,7 +6294,7 @@ message = "scalar to tensor conversion has no default broadcast shape"
 help = "construct or fill the tensor explicitly with a complete tensor type"
 
 [diagnostics.E1418]
-message = "{sermo} materialization target is not supported; expected {vacuum}, {valor}, scalar (int, float, bool, string, ascii, {lista}<b8>, instant), or {lista}<T>"
+message = "{sermo} materialization target is not supported; expected {vacuum}, {valor}, scalar (signed, float, bool, string, ascii, {lista}<b8>, instant), or {lista}<T>"
 help = "use a supported channel target, such as `{valor}`, `{lista}<T>`, or a scalar type"
 
 [diagnostics.E1419]
@@ -6360,7 +6359,7 @@ help = "convert `{valor}` to `{textus}` first, such as `{valor} ↦ {textus} ↦
 
 [diagnostics.E1434]
 message = "{valor} extraction to a sized numeric type is not supported"
-help = "extract numeric values as `{numerus}` or `{fractus}` first, then convert to a sized type"
+help = "extract numeric values as `{signatus}` or `{fractus}` first, then convert to a sized type"
 
 [diagnostics.E1435]
 message = "`{valor} ∷ T` is not supported because a dynamic value's shape cannot be asserted at compile time"
@@ -6400,7 +6399,7 @@ help = "apply this contract only to {functio} declarations"
 
 [diagnostics.E1444]
 message = "annotation contract field `{field}` must have a scalar type"
-help = "declare scalar fields only: `{textus} name`, `{numerus} n`, `{fractus} f`, or `{bivalens} flag`"
+help = "declare scalar fields only: `{textus} name`, `{signatus} n`, `{fractus} f`, or `{bivalens} flag`"
 
 [diagnostics.E1445]
 message = "invalid `@ annotation` marker{?detail|: |}"
@@ -6412,7 +6411,7 @@ help = "use a string, number, boolean, or `{nulla}` literal matching the field t
 
 [diagnostics.E1447]
 message = "annotation contracts cannot declare methods{?method|: |}"
-help = "declare scalar fields only: `{textus} name`, `{numerus} n`, `{fractus} f`, or `{bivalens} flag`"
+help = "declare scalar fields only: `{textus} name`, `{signatus} n`, `{fractus} f`, or `{bivalens} flag`"
 
 [diagnostics.E1448]
 message = "`@ annotation` is only valid immediately before a {genus} declaration{?placement|, not on |}"
@@ -6567,8 +6566,8 @@ message = "a second {implendum} claims the ordering contract"
 help = "use only one contract for each compiler role; remove the extra declaration or import"
 
 [diagnostics.E1486]
-message = "the ordering contract must declare exactly `compare(T other) → {numerus}` over one type parameter"
-help = "declare `{implendum} Orderable<T>` with the single method `{functio} compare(T other) → {numerus}`"
+message = "the ordering contract must declare exactly `compare(T other) → {signatus}` over one type parameter"
+help = "declare `{implendum} Orderable<T>` with the single method `{functio} compare(T other) → {signatus}`"
 
 [diagnostics.E1487]
 message = "@ faber contract is only valid on an {implendum}"
@@ -6816,7 +6815,7 @@ help = "write the marker at the call as the signature declares it, for example `
 
 [diagnostics.E1548]
 message = "the `{axis}` marker is written here but the parameter is not declared `{axis}`"
-help = "remove the `{axis}` marker, or declare the parameter `axis int`"
+help = "remove the `{axis}` marker, or declare the parameter `axis signed`"
 
 [diagnostics.E1549]
 message = "this argument is marked `{found}` but its parameter is declared `{expected}`"
@@ -6904,7 +6903,7 @@ help = "bind through `{copy}` to duplicate the source"
 
 [diagnostics.E1570]
 message = "this argument is a `{magnitudo}` argument and must be written with the `{magnitudo}` marker"
-help = "write the marker as the signature declares the parameter, for example `f<int, size 4>(x)`"
+help = "write the marker as the signature declares the parameter, for example `f<signed, size 4>(x)`"
 
 [diagnostics.E1571]
 message = "the `{magnitudo}` marker is written here but the callee declares no `{magnitudo}` parameter"
@@ -6952,7 +6951,7 @@ help = "use a bounded integer type in AIR-lane functions, or move the `inf` valu
 
 [diagnostics.E1582]
 message = "@ faber {{ lane = \"{lane}\" } rejects a list with no upper size: reverse AD unrolls every slot up to the maximum"
-help = "give the list a finite constant size, such as {lista}<int, {magnitudo} 1 … 8>, or move the list out of the lane"
+help = "give the list a finite constant size, such as {lista}<signed, {magnitudo} 1 … 8>, or move the list out of the lane"
 
 [diagnostics.E1583]
 message = "@ faber {{ lane = \"{lane}\" } rejects this function body: assignment is mutation outside the v1 AIR subset"
@@ -8138,7 +8137,7 @@ help = "bind the iteration coordinate with `{apud}` on a `{filum}` loop: `{itera
 
 [diagnostics.W0053]
 message = "an index inside a kernel could not be proven in range; it stays checked (one compare per lane, fatal on a miss)"
-help = "bound the index with a ranged type (such as `saturating<int, 0 ‥ N>`) or a bounds guard, or read with `get`"
+help = "bound the index with a ranged type (such as `saturating<signed, 0 ‥ N>`) or a bounds guard, or read with `get`"
 
 [diagnostics.W0054]
 message = "string literal escapes `\\\"` unnecessarily"
@@ -8508,7 +8507,7 @@ help = "arrows are `←` and `→`, negation is `¬`, optional coalescing is `�
 
 [diagnostics.E1852]
 message = "this declaration is not Faber syntax"
-help = "write the type before the name (`{sit} int x ← 5`) and declare functions with `{functio} add(int a, int b) → int`"
+help = "write the type before the name (`{sit} signed x ← 5`) and declare functions with `{functio} add(signed a, signed b) → signed`"
 
 [diagnostics.E1853]
 message = "field map body must return the field's own type ({field})"
@@ -9016,3 +9015,7 @@ help = "strip signatures explicitly or write an unsigned out-of-place copy befor
 [diagnostics.E1979]
 message = "plugin `{target}` does not support required {tier} feature(s) for {family} {version}: {missing}"
 help = "upgrade the emitter plugin or remove constructs requiring `{missing}`"
+
+[diagnostics.E1980]
+message = "the integer type spelling `{spelling}` is retired"
+help = "use `{signatus}` when the value can be negative, or `{insignatus}` for counts, sizes, and extents that cannot be negative"

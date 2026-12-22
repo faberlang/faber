@@ -14,7 +14,7 @@ importa ex "norma:console"
 
 # A failed await store never enters a `fac … cape` handler: stdout stays
 # exactly empty.
-functio fetch(numerus n) fiet → numerus {
+functio fetch(signatus n) fiet → signatus {
     redde n
 }
 

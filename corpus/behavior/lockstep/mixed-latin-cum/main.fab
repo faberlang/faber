@@ -6,7 +6,7 @@ target = "clif"
 +++ faber
 importa ex "norma:console"
 
-functio finis(numerus n) → numerus { redde n }
+functio finis(signatus n) → signatus { redde n }
 
 incipit {
     itera ex [1, 2, 3] cum ante finis(3) sit x cum i {

@@ -139,10 +139,10 @@ fn exclusive_range_head_tail_lowers_hidden_binder_and_leading_local() {
 #[test]
 fn head_tail_float_to_integer_requires_rounding_like_the_body_form() {
     let head = analyze_source_la(
-        "functio proba(f32 v) → vacuum { itera ex [v, v] sit y ↦ numerus { tacet } }",
+        "functio proba(f32 v) → vacuum { itera ex [v, v] sit y ↦ signatus { tacet } }",
     );
     let body = analyze_source_la(
-        "functio proba(f32 v) → vacuum {\n itera ex [v, v] sit x {\n sit _ y ← x ↦ numerus\n tacet\n }\n}",
+        "functio proba(f32 v) → vacuum {\n itera ex [v, v] sit x {\n sit _ y ← x ↦ signatus\n tacet\n }\n}",
     );
     assert!(!head.success(), "head analysis must reject");
     assert!(!body.success(), "body analysis must reject");
@@ -474,7 +474,7 @@ fn nested_lockstep_conversion_locals() {
 #[test]
 fn series_tail_default_sees_earlier_binder_and_outer_hidden_name() {
     let unit = analyze_ok_la(
-        "incipit { sit _ __itera_element_0 ← 7 itera ex [1, 2] cum [3, 4] sit a ↦ numerus ⊥ __itera_element_0 cum b ↦ numerus ⊥ a { nota a, b } }",
+        "incipit { sit _ __itera_element_0 ← 7 itera ex [1, 2] cum [3, 4] sit a ↦ signatus ⊥ __itera_element_0 cum b ↦ signatus ⊥ a { nota a, b } }",
     );
     let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
     let HirStatementKind::Local(outer) = &entry.statements[0].kind else {
@@ -509,7 +509,7 @@ fn series_tail_default_sees_earlier_binder_and_outer_hidden_name() {
 #[test]
 fn tail_default_cannot_name_its_own_binder() {
     assert_rejects_with_id_la(
-        "incipit {\n    sit _ xs ← [1, 2]\n    itera ex xs sit j ↦ numerus ⊥ j {\n        tacet\n    }\n}",
+        "incipit {\n    sit _ xs ← [1, 2]\n    itera ex xs sit j ↦ signatus ⊥ j {\n        tacet\n    }\n}",
         radix_diagnostics::DiagnosticId::UndefinedName,
     );
 }
@@ -628,7 +628,7 @@ fn nested_lockstep_sources_see_outer_range_binder_before_shadowing() {
 #[test]
 fn series_tail_own_name_resolves_outer_and_avoids_group_collision() {
     let unit = analyze_source_la(
-        "incipit { sit _ b ← 7 itera ex [1, 2] cum [3, 4] sit __itera_element_0 cum b ↦ numerus ⊥ b { nota __itera_element_0, b } }",
+        "incipit { sit _ b ← 7 itera ex [1, 2] cum [3, 4] sit __itera_element_0 cum b ↦ signatus ⊥ b { nota __itera_element_0, b } }",
     );
     let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
     let HirStatementKind::Local(outer) = &entry.statements[0].kind else {
@@ -657,7 +657,7 @@ fn series_tail_own_name_resolves_outer_and_avoids_group_collision() {
 #[test]
 fn ordinary_tail_does_not_capture_outer_synthetic_spelling() {
     let unit = analyze_ok_la(
-        "incipit { sit _ __itera_element_0 ← 7 itera ante 2 sit a ↦ numerus ⊥ __itera_element_0 { nota a } }",
+        "incipit { sit _ __itera_element_0 ← 7 itera ante 2 sit a ↦ signatus ⊥ __itera_element_0 { nota a } }",
     );
     let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
     let HirStatementKind::Local(outer) = &entry.statements[0].kind else {
@@ -685,7 +685,7 @@ fn ordinary_tail_does_not_capture_outer_synthetic_spelling() {
 #[test]
 fn mutable_series_tail_keeps_mutability_and_earlier_plain_binder() {
     let unit = analyze_ok_la(
-        "incipit { itera ex [1, 2] cum [3, 4] varia a cum b ↦ numerus ⊥ a { b ← 4 nota a, b } }",
+        "incipit { itera ex [1, 2] cum [3, 4] varia a cum b ↦ signatus ⊥ a { b ← 4 nota a, b } }",
     );
     let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
     let HirStatementKind::Expr(expr) = &entry.statements[0].kind else {
@@ -711,7 +711,7 @@ fn mutable_series_tail_keeps_mutability_and_earlier_plain_binder() {
 #[test]
 fn mutable_single_tail_preserves_outer_fallback_and_hidden_binder() {
     let unit = analyze_ok_la(
-        "incipit { sit numerus fallback ← 2 itera ante 4 varia j ↦ numerus ⊥ fallback { j ← 3 nota j } }",
+        "incipit { sit signatus fallback ← 2 itera ante 4 varia j ↦ signatus ⊥ fallback { j ← 3 nota j } }",
     );
     let entry = unit.hir.as_ref().unwrap().entry.as_ref().unwrap();
     let HirStatementKind::Local(outer) = &entry.statements[0].kind else {
@@ -803,7 +803,7 @@ fn thread_lane_directive_preserves_outer_binding() {
 #[test]
 fn reducta_lockstep_tails_lower_into_the_prelude_in_binder_order() {
     let unit = analyze_ok_la(
-        "functio summa(tensor<i8, [4]> a, tensor<i8, [4]> b) → numerus {\n    redde reducta via summa ex a cum b sit j ↦ numerus cum k ↦ numerus ⊥ 7 si k ≻ 2 ∴ j + k\n}",
+        "functio summa(tensor<i8, [4]> a, tensor<i8, [4]> b) → signatus {\n    redde reducta via summa ex a cum b sit j ↦ signatus cum k ↦ signatus ⊥ 7 si k ≻ 2 ∴ j + k\n}",
     );
     let hir = unit.hir.as_ref().expect("hir");
     let radix_hir::HirItemKind::Function(function) = &hir.items[0].kind else {
@@ -886,7 +886,7 @@ fn reducta_lockstep_tails_lower_into_the_prelude_in_binder_order() {
 #[test]
 fn reducta_extras_only_prelude_keeps_the_primary_at_the_raw_element() {
     let unit = analyze_ok_la(
-        "functio summa(tensor<i8, [4]> a, tensor<i8, [4]> b) → numerus {\n    redde reducta via summa ex a cum b sit j cum k ↦ numerus ⊥ 7 si k ≻ 2 ∴ (j ↦ numerus) + k\n}",
+        "functio summa(tensor<i8, [4]> a, tensor<i8, [4]> b) → signatus {\n    redde reducta via summa ex a cum b sit j cum k ↦ signatus ⊥ 7 si k ≻ 2 ∴ (j ↦ signatus) + k\n}",
     );
     let hir = unit.hir.as_ref().expect("hir");
     let radix_hir::HirItemKind::Function(function) = &hir.items[0].kind else {

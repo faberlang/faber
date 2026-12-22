@@ -3,4 +3,4 @@ locale = "la"
 diagnostics = ["E0982"]
 
 +++ faber
-functio voca((numerus) → numerus f) → vacuum { fac purus { sit numerus x ← f(1) } }
+functio voca((signatus) → signatus f) → vacuum { fac purus { sit signatus x ← f(1) } }

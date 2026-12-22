@@ -34,8 +34,8 @@ fn refused(fault.IoFault f) → bool {
 
 main async {
     # listen / accept / respond: the raw-frame server path.
-    let int handle ← http.listen([0 ↦ value])
-    let int port ↤ call 'http:port' (handle)
+    let signed handle ← http.listen([0 ↦ value])
+    let signed port ↤ call 'http:port' (handle)
     assert port ≻ 0
     let string base ← "http://127.0.0.1:§"(port)
     let headers.Headers none ← http.empty_headers()
@@ -57,7 +57,7 @@ main async {
     let client.Request second ← client.open_pending("GET", base + "/stream", none, "")
     let value streamed ← http.accept(handle)
     let string stream_id ← value.get(streamed, "id") ↦ string ⊥ ""
-    let int writer ← http.respond_open([stream_id ↦ value, 200 ↦ value, no_headers ↦ value])
+    let signed writer ← http.respond_open([stream_id ↦ value, 200 ↦ value, no_headers ↦ value])
     http.respond_chunk([writer ↦ value, "chunk-one" ↦ value])
     http.respond_finish([writer ↦ value, false ↦ value])
     mut client.Receive got_stream ← client.finish_pending(second)
@@ -76,7 +76,7 @@ main async {
     let string ready ← fs.temp_dir() + "/faber-http-facade-§"(process.pid())
     let string script ← «import socket, sys↵s = socket.socket()↵s.bind(("127.0.0.1", 0))↵s.listen(1)↵s.settimeout(10)↵with open(sys.argv[1] + ".tmp", "w") as f:↵    f.write(str(s.getsockname()[1]))↵import os↵os.replace(sys.argv[1] + ".tmp", sys.argv[1])↵c, _ = s.accept()↵c.recv(4096)↵c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nA\xc3\xa9B")↵c.close()↵s.close()↵»
     let process.Subprocess peer ← process.spawn(["python3", "-c", script, ready])
-    mut int waited ← 0
+    mut signed waited ← 0
 
     for ∞ while waited ≺ 500 and ¬ fs.exists(ready) {
         time.sleep(10)
@@ -152,11 +152,11 @@ main async {
     assert session.agent ≻ 0
 
     # Client I/O verbs against a stopped port.
-    let int gone ↤ call 'http:listen' ([0 ↦ value])
-    let int dead_port ↤ call 'http:port' (gone)
+    let signed gone ↤ call 'http:listen' ([0 ↦ value])
+    let signed dead_port ↤ call 'http:port' (gone)
     let void stopped ↤ call 'http:stop' (gone)
     let string dead ← "http://127.0.0.1:§/"(dead_port)
-    mut int refusals ← 0
+    mut signed refusals ← 0
 
     do { let response.Response r1 ↢ http.get(dead) } catch err { if refused(err) { refusals ← refusals + 1 } }
 

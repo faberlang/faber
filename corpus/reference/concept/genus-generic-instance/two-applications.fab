@@ -24,8 +24,8 @@ class Pair<A, B> {
 }
 
 main {
-    mut Pair<int, string> first ← Pair<int, string> { a = 1, b = "one" }
-    mut Pair<string, int> second ← Pair<string, int> { a = "two", b = 2 }
+    mut Pair<signed, string> first ← Pair<signed, string> { a = 1, b = "one" }
+    mut Pair<string, signed> second ← Pair<string, signed> { a = "two", b = 2 }
     first.a ← 3
     second.b ← 4
     console.out ⇇ "§\n"(first.a)

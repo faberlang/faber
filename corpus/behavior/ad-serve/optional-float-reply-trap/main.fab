@@ -15,7 +15,7 @@ numbers = "@demo/numbers"
 import from "norma:console"
 
 @ answer 'numbers:optional-float'
-fn reply(int value) → float ∪ none {
+fn reply(signed value) → float ∪ none {
     return value ↦ float
 }
 

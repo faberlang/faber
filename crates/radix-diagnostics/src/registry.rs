@@ -2157,6 +2157,7 @@ define_diagnostic_registry! {
     (SectionAfterSignature, "E1977", Error),
     (SignedDocumentImmutable, "E1978", Error),
     (EmitterMissingFeatures, "E1979", Error),
+    (IntTypeSpellingRetired, "E1980", Error),
     (KernelSerializedOnDevice, "I0001", Info),
     (AvoidableSync, "I0002", Info),
     (DeviceEligibility, "I0003", Info),

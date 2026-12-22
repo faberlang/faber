@@ -32,7 +32,7 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    mut int valorem ← 0
+    mut signed valorem ← 0
 
     do {
         if true {

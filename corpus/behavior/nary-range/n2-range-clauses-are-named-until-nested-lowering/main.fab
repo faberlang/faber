@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio grid(numerus m, numerus n) → vacuum {
+functio grid(signatus m, signatus n) → vacuum {
     itera ante m sit i {
         itera ante n sit j {
             console.out ⇇ "§\n"(i)

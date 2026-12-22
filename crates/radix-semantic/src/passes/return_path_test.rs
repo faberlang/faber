@@ -47,7 +47,7 @@ fn assert_accepts(source: &str) {
 fn rejects_missing_return_on_fallthrough() {
     // The canonical DEFER-011 program: passes `check` today, fails rustc.
     assert_rejects(
-        "functio maybeReturn(bivalens b) → numerus {
+        "functio maybeReturn(bivalens b) → signatus {
             si b ergo redde 1
         }",
     );
@@ -58,7 +58,7 @@ fn rejects_value_return_with_no_return() {
     // A trailing expression does not satisfy the normal return channel in a
     // named function; every path must `redde`.
     assert_rejects(
-        "functio noReturn(numerus x) → numerus {
+        "functio noReturn(signatus x) → signatus {
             nota x
         }",
     );
@@ -67,7 +67,7 @@ fn rejects_value_return_with_no_return() {
 #[test]
 fn rejects_when_only_one_branch_returns() {
     assert_rejects(
-        "functio half(numerus x) → numerus {
+        "functio half(signatus x) → signatus {
             si x ≻ 0 {
                 redde x
             } secus {
@@ -96,7 +96,7 @@ fn rejects_loop_with_break_is_not_diverging() {
     // A guarded iteration is not a proof of divergence: it may run zero times, so the
     // function must still return after it.
     assert_rejects(
-        "functio loopy(numerus n) → numerus {
+        "functio loopy(signatus n) → signatus {
             itera ∞ dum n ≻ 0 {
                 n ← n - 1
             }
@@ -107,7 +107,7 @@ fn rejects_loop_with_break_is_not_diverging() {
 #[test]
 fn rejects_inferred_value_closure_fallthrough_in_callable_union() {
     assert_rejects(
-        "typus A = (bivalens) → numerus
+        "typus A = (bivalens) → signatus
          typus B = (bivalens) → textus
          incipit {
              sit A ∪ B f ← functio (bivalens b) {
@@ -120,7 +120,7 @@ fn rejects_inferred_value_closure_fallthrough_in_callable_union() {
 #[test]
 fn accepts_inferred_value_closure_with_all_paths_returning_in_callable_union() {
     assert_accepts(
-        "typus A = (bivalens) → numerus
+        "typus A = (bivalens) → signatus
          typus B = (bivalens) → textus
          incipit {
              sit A ∪ B f ← functio (bivalens b) {
@@ -193,7 +193,7 @@ fn nested_closure_return_does_not_give_outer_closure_a_value_result() {
 fn rejects_inferred_contextual_value_closure_without_return() {
     assert_rejects(
         "incipit {
-             sit () → numerus f ← functio () { nota 1 }
+             sit () → signatus f ← functio () { nota 1 }
          }",
     );
 }
@@ -202,7 +202,7 @@ fn rejects_inferred_contextual_value_closure_without_return() {
 fn rejects_statement_bodied_closure_with_missing_return() {
     assert_rejects(
         "incipit {
-            sit _ maybe ← functio (bivalens b) → numerus {
+            sit _ maybe ← functio (bivalens b) → signatus {
                 si b ergo redde 1
             }
         }",
@@ -215,7 +215,7 @@ fn diagnostic_uses_missing_return_kind() {
     // than introducing a new variant, so tooling that matches on the code
     // keeps working.
     let result = crate::test_support::analyze_source_la(
-        "functio f(bivalens b) → numerus { si b ergo redde 1 }",
+        "functio f(bivalens b) → signatus { si b ergo redde 1 }",
     );
     let diag = result
         .diagnostics
@@ -234,7 +234,7 @@ fn diagnostic_uses_missing_return_kind() {
 #[test]
 fn rejects_nested_if_both_branches_missing_return() {
     assert_rejects(
-        "functio deep(bivalens a, bivalens b) → numerus {
+        "functio deep(bivalens a, bivalens b) → signatus {
             si a {
                 si b {
                     nota 1
@@ -247,7 +247,7 @@ fn rejects_nested_if_both_branches_missing_return() {
 #[test]
 fn rejects_if_else_with_no_return_in_either_branch() {
     assert_rejects(
-        "functio half(bivalens b) → numerus {
+        "functio half(bivalens b) → signatus {
             si b {
                 nota 1
             } secus {
@@ -275,7 +275,7 @@ fn rejects_enum_match_with_missing_variant_not_covered() {
 #[test]
 fn rejects_early_throw_but_later_fallthrough() {
     assert_rejects(
-        "functio example(numerus x) → numerus ⇥ textus {
+        "functio example(signatus x) → signatus ⇥ textus {
             si x ≺ 0 ergo iace \"negative\"
         }",
     );
@@ -287,7 +287,7 @@ fn rejects_while_true_with_break_in_if_catch() {
     // arm. A `rumpe` inside the catch block of a `si` inside an unbounded
     // loop means the loop is not provably diverging.
     assert_rejects(
-        "functio f() → numerus {
+        "functio f() → signatus {
             itera ∞ {
                 si verum {
                     nota 1
@@ -305,9 +305,9 @@ fn rejects_while_true_with_break_in_closure_body() {
     // inside a closure nested in an unbounded loop means the loop is not
     // provably diverging, so the enclosing function must reject.
     assert_rejects(
-        "functio f() → numerus {
+        "functio f() → signatus {
             itera ∞ {
-                sit _ g ← functio (numerus x) → vacuum { fac { rumpe } }
+                sit _ g ← functio (signatus x) → vacuum { fac { rumpe } }
             }
         }",
     );
@@ -320,7 +320,7 @@ fn rejects_record_method_with_value_return_and_no_return() {
     // in MIR with "no-value return in value-returning function".
     assert_rejects(
         "genus Counter {
-            functio get() → numerus {
+            functio get() → signatus {
                 nota \"x\"
             }
         }",
@@ -331,7 +331,7 @@ fn rejects_record_method_with_value_return_and_no_return() {
 fn rejects_record_method_when_only_one_branch_returns() {
     assert_rejects(
         "genus Counter {
-            functio half(numerus x) → numerus {
+            functio half(signatus x) → signatus {
                 si x ≻ 0 {
                     redde x
                 } secus {
@@ -346,7 +346,7 @@ fn rejects_record_method_when_only_one_branch_returns() {
 fn rejects_try_while_conditional_tail_return() {
     // The guard can exit after the first trip before the body returns.
     assert_rejects(
-        "functio f(numerus n) → numerus {
+        "functio f(signatus n) → signatus {
             varia bivalens first ← verum
             itera ∞ dum first aut n ≻ 0 {
                 first ← falsum
@@ -361,7 +361,7 @@ fn rejects_try_while_true_with_break_in_body() {
     // A user-written `rumpe` still escapes the loop, so the function can reach
     // its end without returning.
     assert_rejects(
-        "functio f() → numerus {
+        "functio f() → signatus {
             itera ∞ {
                 rumpe
             }
@@ -372,14 +372,14 @@ fn rejects_try_while_true_with_break_in_body() {
 #[test]
 fn accepts_unbounded_for_loop_without_break() {
     assert_accepts(
-        "functio f() → numerus {
+        "functio f() → signatus {
             itera ∞ sit i {
                 si i ≡ 5 ergo redde i
             }
         }",
     );
     assert_accepts(
-        "functio g() → numerus {
+        "functio g() → signatus {
             itera ab 5 ‥ ∞ sit i {
                 si i ≡ 9 ergo redde i
             }
@@ -390,7 +390,7 @@ fn accepts_unbounded_for_loop_without_break() {
 #[test]
 fn rejects_unbounded_for_loop_with_break() {
     assert_rejects(
-        "functio f() → numerus {
+        "functio f() → signatus {
             itera ∞ sit i {
                 si i ≡ 5 ergo rumpe
                 redde i
@@ -402,7 +402,7 @@ fn rejects_unbounded_for_loop_with_break() {
 #[test]
 fn rejects_unbounded_for_loop_with_until_guard() {
     assert_rejects(
-        "functio f(bivalens stop) → numerus {
+        "functio f(bivalens stop) → signatus {
             itera ∞ donec stop {
                 redde 1
             }
@@ -413,7 +413,7 @@ fn rejects_unbounded_for_loop_with_until_guard() {
 #[test]
 fn rejects_unbounded_for_loop_with_while_guard() {
     assert_rejects(
-        "functio f(bivalens keep_going) → numerus {
+        "functio f(bivalens keep_going) → signatus {
             itera ∞ dum keep_going {
                 redde 1
             }
@@ -443,11 +443,11 @@ fn never_call_satisfies_return_without_dummy_value() {
     assert_accepts(
         "functio stop() → numquam { mori \"hard stop\" }
          functio fail() → numquam ⇥ textus { iace \"soft stop\" }
-         functio a() → numerus { stop() }
-         functio b() → numerus ⇥ textus { fail() }
-         functio c() → numerus { redde stop() }
-         functio d() → numerus { sit _ unused ← stop() }
-         functio e() → numerus { fac { fail() } cape err { redde 7 } }",
+         functio a() → signatus { stop() }
+         functio b() → signatus ⇥ textus { fail() }
+         functio c() → signatus { redde stop() }
+         functio d() → signatus { sit _ unused ← stop() }
+         functio e() → signatus { fac { fail() } cape err { redde 7 } }",
     );
 }
 
@@ -455,11 +455,11 @@ fn never_call_satisfies_return_without_dummy_value() {
 fn recovering_handlers_and_deferred_bottom_locals_do_not_satisfy_return() {
     assert_rejects(
         "functio fail() → numquam ⇥ textus { iace \"stop\" }
-         functio f(bivalens b) → numerus {
+         functio f(bivalens b) → signatus {
              si b { fail() } cape err { nota err } secus { redde 1 }
          }",
     );
-    assert_rejects("functio f() → numerus { sit numquam deferred }");
+    assert_rejects("functio f() → signatus { sit numquam deferred }");
 }
 
 #[test]

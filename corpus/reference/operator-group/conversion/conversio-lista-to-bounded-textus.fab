@@ -35,8 +35,8 @@ import from "norma:console"
 #     bits width.
 
 main {
-    let list<int> base ← [1, 2]
-    let list<int, [8]> raw ← base ↦ list<int, [8]>
+    let list<signed> base ← [1, 2]
+    let list<signed, [8]> raw ← base ↦ list<signed, [8]>
     let string[8] out ← raw ↦ string[8]
     console.out ⇇ "§\n"( out)
 }

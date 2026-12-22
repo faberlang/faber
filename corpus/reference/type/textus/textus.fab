@@ -39,7 +39,7 @@ main {
     let string raw ← "abcdefgh"
     let string[8] a ← raw ↦ string[8]
     let string[8] b ← raw ↦ string[8]
-    let int n ← a.length()
+    let signed n ← a.length()
     let bool vacant ← a.is_empty()
     console.out ⇇ "§\n"(n)
     console.out ⇇ "§\n"(vacant)

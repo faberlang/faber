@@ -19,7 +19,7 @@ import from "norma:console"
 @ cli { name = "greet" }
 @ description "Greet people by name"
 @ option { binding = shout, short = "s", long = "shout", type = bool, description = "Print in capitals" }
-@ option { binding = times, short = "n", long = "times", type = int, description = "How many times" }
+@ option { binding = times, short = "n", long = "times", type = signed, description = "How many times" }
 @ option { binding = greeting, long = "greeting", type = string, description = "Greeting word" }
 @ operand { rest = true, type = list<string>, binding = names, description = "Who to greet" }
 main args argv {

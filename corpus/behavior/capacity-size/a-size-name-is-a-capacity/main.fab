@@ -11,11 +11,11 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn depth<size N>(queue<int, [N]> q, stack<int, [N]> s) → int {
+fn depth<size N>(queue<signed, [N]> q, stack<signed, [N]> s) → signed {
     return 0
 }
 
-fn width<size N>(ascii[N] a, string[N] t) → int {
+fn width<size N>(ascii[N] a, string[N] t) → signed {
     return 0
 }
 

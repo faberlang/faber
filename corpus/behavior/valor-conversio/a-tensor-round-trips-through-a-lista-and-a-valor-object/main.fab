@@ -12,19 +12,19 @@ import from "norma:console"
 # null boxes nihil, which matches none and takes a recovery from int.
 main {
     let value arr ← [1, 2, 3, 4]
-    let list<int> xs ← arr ↦ list<int>
-    let tensor<int, [4]> grid ← xs ↦ tensor<int, [4]>
-    let list<int> flat ← grid ↦ list<int>
+    let list<signed> xs ← arr ↦ list<signed>
+    let tensor<signed, [4]> grid ← xs ↦ tensor<signed, [4]>
+    let list<signed> flat ← grid ↦ list<signed>
     console.out ⇇ "§\n"(flat.length())
     let value roundtrip ← flat ↦ value
     console.out ⇇ "§\n"(roundtrip)
     let value obj ← { "alpha": 10, "beta": 20 } ↦ value
-    let map<string, int> scores ← obj ↦ map<string, int>
+    let map<string, signed> scores ← obj ↦ map<string, signed>
     console.out ⇇ "§\n"(scores.get("alpha") coalesce 0)
     let value nothing ← null ↦ value
     console.out ⇇ "§\n"(nothing)
     console.out ⇇ "§\n"(nothing ⊨ none)
-    let int fallback ← nothing ↦ int ⊥ (-1)
+    let signed fallback ← nothing ↦ signed ⊥ (-1)
     console.out ⇇ "§\n"(fallback)
 }
 

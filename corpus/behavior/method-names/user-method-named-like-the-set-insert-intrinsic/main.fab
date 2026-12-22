@@ -10,13 +10,13 @@ importa ex "norma:console"
 # A genus whose own method shares the name of the collection intrinsic `adde`:
 # the statement-level call is the user's method, not a list append.
 genus Acervus {
-    varia numerus summa
+    varia signatus summa
 
-    functio adde(numerus n) → vacuum {
+    functio adde(signatus n) → vacuum {
         ego.summa ← ego.summa + n
     }
 
-    functio lege() → numerus {
+    functio lege() → signatus {
         redde ego.summa
     }
 }
@@ -26,7 +26,7 @@ incipit {
     a.adde(4)
     a.adde(5)
     console.out ⇇ "§\n"(a.lege())
-    varia copia<numerus> xs ← [1]
+    varia copia<signatus> xs ← [1]
     xs.adde(2)
     console.out ⇇ "§\n"(xs.longitudo())
 }

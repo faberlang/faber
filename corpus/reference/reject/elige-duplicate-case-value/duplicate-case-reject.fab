@@ -25,7 +25,7 @@ import from "norma:console"
 # This switch claims 1 twice, and the check reports SEM042 with the issue
 # duplicate_literal instead of silently keeping the first arm.
 
-fn classify(int d) → string {
+fn classify(signed d) → string {
     switch d {
         case 1 {
             return "one"

@@ -78,7 +78,7 @@ fn assert_effect_reason_la(source: &str, reason: &str) {
 fn carried_reduce_lockstep_sources_lower_through_the_lockstep_node() {
     let fixture = analyze_source_la(
         r"
-functio plica(lista<numerus> xs, lista<numerus> ys) → numerus {
+functio plica(lista<signatus> xs, lista<signatus> ys) → signatus {
     redde reducta ex [1, 2, 3] cum [10, 20, 30] fer 0 ut acc sit x cum y {
         si x ≡ 3 {
             siste
@@ -129,7 +129,7 @@ functio plica(lista<numerus> xs, lista<numerus> ys) → numerus {
 fn carried_reduce_lockstep_mismatch_is_refused_at_check_time() {
     assert_code_id_la(
         r"
-functio plica() → numerus {
+functio plica() → signatus {
     redde reducta ex [1, 2] cum [10, 20, 30] fer 0 ut acc sit x cum y {
         redde acc + x * y
     }
@@ -144,7 +144,7 @@ functio plica() → numerus {
 fn carried_reduce_lockstep_unproven_lengths_are_refused_at_check_time() {
     assert_code_id_la(
         r"
-functio plica(lista<numerus> xs, lista<numerus> ys) → numerus {
+functio plica(lista<signatus> xs, lista<signatus> ys) → signatus {
     redde reducta ex xs cum ys fer 0 ut acc sit x cum y {
         redde acc + x * y
     }
@@ -159,7 +159,7 @@ functio plica(lista<numerus> xs, lista<numerus> ys) → numerus {
 fn carried_reduce_lockstep_tensor_alias_is_refused_as_storage_unproven() {
     assert_code_id_la(
         r"
-functio plica(tensor<numerus, [3]> xs) → numerus {
+functio plica(tensor<signatus, [3]> xs) → signatus {
     redde reducta ex xs cum xs fer 0 ut acc sit x cum y {
         redde acc + x * y
     }
@@ -174,7 +174,7 @@ functio plica(tensor<numerus, [3]> xs) → numerus {
 fn carried_reduce_lockstep_equal_shape_distinct_tensors_are_admitted() {
     assert_ok_la(
         r"
-functio plica(tensor<numerus, [3]> xs, tensor<numerus, [3]> ys) → numerus {
+functio plica(tensor<signatus, [3]> xs, tensor<signatus, [3]> ys) → signatus {
     redde reducta ex xs cum ys fer 0 ut acc sit x cum y {
         redde acc + x * y
     }
@@ -187,7 +187,7 @@ functio plica(tensor<numerus, [3]> xs, tensor<numerus, [3]> ys) → numerus {
 fn carried_reduce_joined_range_head_lowers_through_the_lockstep_node() {
     let fixture = analyze_source_la(
         r"
-functio plica() → numerus {
+functio plica() → signatus {
     redde reducta ante 4 cum usque 3 fer 0 ut acc sit i cum j {
         redde acc + i + j
     }
@@ -238,7 +238,7 @@ functio plica() → numerus {
 fn carried_reduce_joined_range_lengths_are_refused_at_check_time() {
     assert_code_id_la(
         r"
-functio plica() → numerus {
+functio plica() → signatus {
     redde reducta ante 4 cum usque 2 fer 0 ut acc sit i cum j {
         redde acc + i + j
     }
@@ -249,7 +249,7 @@ functio plica() → numerus {
     );
     assert_code_id_la(
         r"
-functio plica(numerus m, numerus n) → numerus {
+functio plica(signatus m, signatus n) → signatus {
     redde reducta ab 0‥m cum 0‥n fer 0 ut acc sit i cum j {
         redde acc + i + j
     }
@@ -264,7 +264,7 @@ functio plica(numerus m, numerus n) → numerus {
 fn carried_reduce_mixed_source_lengths_are_checked() {
     let result = analyze_source_la(
         r"
-functio plica() → numerus {
+functio plica() → signatus {
     redde reducta ex [1, 2] cum ante 0 fer 0 ut acc sit i cum j {
         redde acc + i + j
     }
@@ -279,7 +279,7 @@ functio plica() → numerus {
     );
     let dynamic = analyze_source_la(
         r"
-functio plica(lista<numerus> xs) → numerus {
+functio plica(lista<signatus> xs) → signatus {
     redde reducta ex xs cum ante 3 fer 0 ut acc sit i cum j {
         redde acc + i + j
     }
@@ -298,13 +298,13 @@ functio plica(lista<numerus> xs) → numerus {
 fn carried_reduce_joined_range_head_lowers_in_english_too() {
     assert_ok_en(
         r"
-fn aligned() → int {
+fn aligned() → signed {
     return reduce exclusive 4 with inclusive 3 carry 0 as acc let i with j {
         return acc + i * j
     }
 }
 
-fn nested_then_aligned() → int {
+fn nested_then_aligned() → signed {
     return reduce exclusive 3, exclusive 3 with inclusive 2 carry 0 as acc let i, j with k {
         return acc + i + j + k
     }
@@ -313,7 +313,7 @@ fn nested_then_aligned() → int {
     );
     assert_code_id_en(
         r"
-fn unequal() → int {
+fn unequal() → signed {
     return reduce exclusive 4 with inclusive 2 carry 0 as acc let i with j {
         return acc + i + j
     }
@@ -328,7 +328,7 @@ fn unequal() → int {
 fn carried_reduce_builds_hir_node_with_levels_state_ty_next_and_stop() {
     let fixture = analyze_source_la(
         r"
-functio plica(lista<lista<numerus>> grid) → numerus {
+functio plica(lista<lista<signatus>> grid) → signatus {
     redde reducta ex grid, ex row fer 0 ut totum sit row, cell {
         si cell ≡ 0 ergo siste
         redde totum + cell
@@ -384,8 +384,8 @@ functio plica(lista<lista<numerus>> grid) → numerus {
 fn carried_reduce_admits_destination_nullable_state_and_return_null() {
     assert_ok_en(
         r"
-fn find_or_clear(list<int> xs) → int ∪ none {
-    let int ∪ none result ← reduce from xs carry 0 as acc let x {
+fn find_or_clear(list<signed> xs) → signed ∪ none {
+    let signed ∪ none result ← reduce from xs carry 0 as acc let x {
         if x ≡ 0 {
             return null
         }
@@ -404,7 +404,7 @@ fn find_or_clear(list<int> xs) → int ∪ none {
 fn carried_reduce_infers_state_from_initializer_when_no_destination() {
     assert_ok_en(
         r"
-fn sum_all(list<int> xs) → int {
+fn sum_all(list<signed> xs) → signed {
     let _ result ← reduce from xs carry 0 as total let x {
         return total + x
     }
@@ -418,9 +418,9 @@ fn sum_all(list<int> xs) → int {
 fn carried_reduce_allows_nested_closure_return_inner_for_stop_and_break() {
     assert_ok_en(
         r"
-fn nested(list<int> xs) → int {
+fn nested(list<signed> xs) → signed {
     return reduce from xs carry 0 as acc let x {
-        let (int) → int bump ← fn (int v) → int {
+        let (signed) → signed bump ← fn (signed v) → signed {
             return v + 1
         }
         for from [1, 2, 3] let step {
@@ -442,16 +442,16 @@ fn nested(list<int> xs) → int {
 fn carried_reduce_allows_pure_local_and_recursive_helpers_and_local_mutation() {
     assert_ok_en(
         r"
-fn fact(int n) → int {
+fn fact(signed n) → signed {
     if n ≼ 1 {
         return 1
     }
     return n * fact(n - 1)
 }
 
-fn fold_pure(list<int> xs) → int {
+fn fold_pure(list<signed> xs) → signed {
     return reduce from xs carry 0 as acc let x {
-        mut list<int> local_buf ← [x]
+        mut list<signed> local_buf ← [x]
         local_buf.append(fact(x))
         return acc + local_buf.length()
     }
@@ -464,19 +464,19 @@ fn fold_pure(list<int> xs) → int {
 fn carried_reduce_propagates_faults_and_failable_calls_like_for_body() {
     assert_ok_en(
         r#"
-fn step(int x) → int ⇥ string {
+fn step(signed x) → signed ⇥ string {
     if x ≺ 0 {
         throw "neg"
     }
     return x + 1
 }
 
-fn fold_failable(list<int> xs) → int ⇥ string {
+fn fold_failable(list<signed> xs) → signed ⇥ string {
     return reduce from xs carry 0 as acc let x {
         if x ≡ 99 {
             throw "boom"
         }
-        let int y ← step(x)
+        let signed y ← step(x)
         return acc + y
     }
 }
@@ -484,13 +484,13 @@ fn fold_failable(list<int> xs) → int ⇥ string {
     );
     assert_code_id_en(
         r#"
-fn step(int x) → int ⇥ string {
+fn step(signed x) → signed ⇥ string {
     throw "neg"
 }
 
-fn fold_unhandled(list<int> xs) → int {
+fn fold_unhandled(list<signed> xs) → signed {
     return reduce from xs carry 0 as acc let x {
-        let int y ← step(x)
+        let signed y ← step(x)
         return acc + y
     }
 }
@@ -504,7 +504,7 @@ fn fold_unhandled(list<int> xs) → int {
 fn carried_reduce_refuses_carry_mutation_as_immutable() {
     assert_code_id_en(
         r"
-fn bad(list<int> xs) → int {
+fn bad(list<signed> xs) → signed {
     return reduce from xs carry 0 as acc mut x {
         acc ← x
         return acc
@@ -520,7 +520,7 @@ fn bad(list<int> xs) → int {
 fn carried_reduce_refuses_fallthrough() {
     assert_code_id_en(
         r"
-fn bad(list<int> xs) → int {
+fn bad(list<signed> xs) → signed {
     return reduce from xs carry 0 as acc let x {
         if x ≻ 0 {
             return acc + x
@@ -533,7 +533,7 @@ fn bad(list<int> xs) → int {
     );
     assert_code_id_la(
         r"
-functio mala(lista<numerus> xs) → numerus {
+functio mala(lista<signatus> xs) → signatus {
     redde reducta ex xs fer 0 ut acc sit x {
         si x ≻ 0 {
             redde acc + x
@@ -550,7 +550,7 @@ functio mala(lista<numerus> xs) → numerus {
 fn carried_reduce_refuses_bare_return() {
     assert_code_id_en(
         r"
-fn bad(list<int> xs) → int {
+fn bad(list<signed> xs) → signed {
     return reduce from xs carry 0 as acc let x {
         if x ≡ 0 {
             return
@@ -568,7 +568,7 @@ fn bad(list<int> xs) → int {
 fn carried_reduce_refuses_wrong_next_state_type() {
     assert_code_id_en(
         r#"
-fn bad(list<int> xs) → int {
+fn bad(list<signed> xs) → signed {
     return reduce from xs carry 0 as acc let x {
         return "wrong"
     }
@@ -583,7 +583,7 @@ fn bad(list<int> xs) → int {
 fn carried_reduce_refuses_direct_and_transitive_host_effects_and_outer_writes() {
     assert_effect_reason_la(
         r"
-functio mala(lista<numerus> xs) → numerus {
+functio mala(lista<signatus> xs) → signatus {
     redde reducta ex xs fer 0 ut acc sit x {
         nota x
         redde acc + x
@@ -594,12 +594,12 @@ functio mala(lista<numerus> xs) → numerus {
     );
     assert_effect_reason_la(
         r"
-functio clama(numerus v) → numerus {
+functio clama(signatus v) → signatus {
     nota v
     redde v
 }
 
-functio mala(lista<numerus> xs) → numerus {
+functio mala(lista<signatus> xs) → signatus {
     redde reducta ex xs fer 0 ut acc sit x {
         redde acc + clama(x)
     }
@@ -609,8 +609,8 @@ functio mala(lista<numerus> xs) → numerus {
     );
     assert_effect_reason_la(
         r"
-functio mala(lista<numerus> xs) → numerus {
-    varia numerus extra ← 0
+functio mala(lista<signatus> xs) → signatus {
+    varia signatus extra ← 0
     redde reducta ex xs fer 0 ut acc sit x {
         extra ← x
         redde acc + x
@@ -621,8 +621,8 @@ functio mala(lista<numerus> xs) → numerus {
     );
     assert_effect_reason_la(
         r"
-functio mala(lista<numerus> xs) → numerus {
-    varia lista<numerus> extra ← []
+functio mala(lista<signatus> xs) → signatus {
+    varia lista<signatus> extra ← []
     redde reducta ex xs fer 0 ut acc sit x {
         extra.appende(x)
         redde acc + x
@@ -635,19 +635,19 @@ functio mala(lista<numerus> xs) → numerus {
     // summary on the second call site (where the outer mutable argument is passed).
     assert_effect_reason_la(
         r"
-functio adde(varia lista<numerus> buf, numerus v) → vacuum {
+functio adde(varia lista<signatus> buf, signatus v) → vacuum {
     buf.appende(v)
 }
 
-functio bis(varia lista<numerus> extra, numerus v) → numerus {
-    varia lista<numerus> local ← []
+functio bis(varia lista<signatus> extra, signatus v) → signatus {
+    varia lista<signatus> local ← []
     adde(varia local, v)
     adde(varia extra, v)
     redde v
 }
 
-functio mala(lista<numerus> xs) → numerus {
-    varia lista<numerus> extra ← []
+functio mala(lista<signatus> xs) → signatus {
+    varia lista<signatus> extra ← []
     redde reducta ex xs fer 0 ut acc sit x {
         redde acc + bis(varia extra, x)
     }
@@ -659,7 +659,7 @@ functio mala(lista<numerus> xs) → numerus {
     // summary and still catch an outer write through the swapped parameter.
     assert_effect_reason_la(
         r"
-functio permuta(numerus n, varia lista<numerus> a, varia lista<numerus> b, numerus v) → numerus {
+functio permuta(signatus n, varia lista<signatus> a, varia lista<signatus> b, signatus v) → signatus {
     si n ≼ 0 {
         b.appende(v)
         redde v
@@ -667,10 +667,10 @@ functio permuta(numerus n, varia lista<numerus> a, varia lista<numerus> b, numer
     redde permuta(n - 1, varia b, varia a, v)
 }
 
-functio mala(lista<numerus> xs) → numerus {
-    varia lista<numerus> extra ← []
+functio mala(lista<signatus> xs) → signatus {
+    varia lista<signatus> extra ← []
     redde reducta ex xs fer 0 ut acc sit x {
-        varia lista<numerus> local ← []
+        varia lista<signatus> local ← []
         redde acc + permuta(1, varia extra, varia local, x)
     }
 }
@@ -681,7 +681,7 @@ functio mala(lista<numerus> xs) → numerus {
     // wrapper) must iterate to full convergence rather than stopping at a fixed cap.
     let n = 35usize;
     let params = (0..n)
-        .map(|i| format!("varia lista<numerus> p{i}"))
+        .map(|i| format!("varia lista<signatus> p{i}"))
         .collect::<Vec<_>>()
         .join(", ");
     let rotated = (1..n)
@@ -690,7 +690,7 @@ functio mala(lista<numerus> xs) → numerus {
         .collect::<Vec<_>>()
         .join(", ");
     let locals = (1..n)
-        .map(|i| format!("    varia lista<numerus> l{i} ← []\n"))
+        .map(|i| format!("    varia lista<signatus> l{i} ← []\n"))
         .collect::<String>();
     let call_args = std::iter::once("varia extra".to_owned())
         .chain((1..n).map(|i| format!("varia l{i}")))
@@ -698,7 +698,7 @@ functio mala(lista<numerus> xs) → numerus {
         .join(", ");
     let long_cycle = format!(
         "
-functio rota(numerus n, {params}, numerus v) → numerus {{
+functio rota(signatus n, {params}, signatus v) → signatus {{
     si n ≼ 0 {{
         p{last}.appende(v)
         redde v
@@ -706,12 +706,12 @@ functio rota(numerus n, {params}, numerus v) → numerus {{
     redde rota(n - 1, {rotated}, v)
 }}
 
-functio involucrum(varia lista<numerus> extra, numerus v) → numerus {{
+functio involucrum(varia lista<signatus> extra, signatus v) → signatus {{
 {locals}    redde rota(34, {call_args}, v)
 }}
 
-functio mala(lista<numerus> xs) → numerus {{
-    varia lista<numerus> extra ← []
+functio mala(lista<signatus> xs) → signatus {{
+    varia lista<signatus> extra ← []
     redde reducta ex xs fer 0 ut acc sit x {{
         redde acc + involucrum(varia extra, x)
     }}
@@ -726,9 +726,9 @@ functio mala(lista<numerus> xs) → numerus {{
 fn carried_reduce_refuses_stop_in_closure_in_filum_and_outside_carried() {
     assert_code_id_en(
         r"
-fn bad(list<int> xs) → int {
+fn bad(list<signed> xs) → signed {
     return reduce from xs carry 0 as acc let x {
-        let (int) → int f ← fn (int v) → int {
+        let (signed) → signed f ← fn (signed v) → signed {
             stop
             return v
         }
@@ -741,7 +741,7 @@ fn bad(list<int> xs) → int {
     );
     assert_code_id_en(
         r"
-fn bad(tensor<int, [4]> xs) → int {
+fn bad(tensor<signed, [4]> xs) → signed {
     return reduce from xs carry 0 as acc let x {
         for from xs at [i] thread lane let y {
             stop
@@ -774,8 +774,8 @@ functio mala() → vacuum {
     // An in-scope local named `stop` stays an ordinary identifier outside carried bodies.
     assert_ok_en(
         r"
-fn ok() → int {
-    let int stop ← 7
+fn ok() → signed {
+    let signed stop ← 7
     return stop
 }
 ",
@@ -786,7 +786,7 @@ fn ok() → int {
 fn carried_reduce_refuses_break_and_continue_targeting_reduction() {
     assert_code_id_en(
         r"
-fn bad(list<int> xs) → int {
+fn bad(list<signed> xs) → signed {
     return reduce from xs carry 0 as acc let x {
         if x ≡ 0 {
             break
@@ -801,8 +801,8 @@ fn bad(list<int> xs) → int {
     // Even inside an outer `for` loop, `break` in a carried body still targets the reduction.
     assert_code_id_en(
         r"
-fn bad_nested(list<int> outer, list<int> xs) → int {
-    mut int sum ← 0
+fn bad_nested(list<signed> outer, list<signed> xs) → signed {
+    mut signed sum ← 0
     for from outer let o {
         sum ← sum + reduce from xs carry o as acc let x {
             if x ≡ 0 {
@@ -819,7 +819,7 @@ fn bad_nested(list<int> outer, list<int> xs) → int {
     );
     assert_code_id_en(
         r"
-fn bad_continue(list<int> xs) → int {
+fn bad_continue(list<signed> xs) → signed {
     return reduce from xs carry 0 as acc let x {
         if x ≡ 0 {
             continue
@@ -842,13 +842,13 @@ fn reducta_lockstep_binder_conversio_typechecks_at_its_target() {
     let head = "reducta via summa ante 16 cum ante 16 sit j cum k ↦ f32 ∴ k";
     let source = format!("functio f() → fractus {{ redde {head} }}");
     assert_ok_la(&source);
-    assert_ok_la("functio f() → numerus { redde reducta via summa ante 16 sit j ∴ j }");
+    assert_ok_la("functio f() → signatus { redde reducta via summa ante 16 sit j ∴ j }");
 }
 
 #[test]
 fn reducta_binder_conversio_recovery_scope() {
     let fixture = analyze_source_la(
-        "functio f() → numerus { redde reducta via summa ante 16 sit j ↦ f32 ⊥ j ∴ j }",
+        "functio f() → signatus { redde reducta via summa ante 16 sit j ↦ f32 ⊥ j ∴ j }",
     );
     assert!(
         fixture.diagnostics.iter().any(|d| has_code_and_id(
@@ -861,7 +861,7 @@ fn reducta_binder_conversio_recovery_scope() {
     );
 
     let outer = analyze_source_la(
-        "incipit { sit _ j ← 7 sit _ x ← reducta via summa ante 16 sit j ↦ numerus ⊥ j ∴ j }",
+        "incipit { sit _ j ← 7 sit _ x ← reducta via summa ante 16 sit j ↦ signatus ⊥ j ∴ j }",
     );
     assert!(
         outer.diagnostics.iter().all(|d| !d.is_error()),
@@ -929,7 +929,7 @@ fn reducta_binder_conversio_prelude_shape() {
 fn reducta_binder_conversio_does_not_capture_synthetic_name() {
     fn inspect(name: &str) -> (u32, bool) {
         let source = format!(
-            "incipit {{ sit _ {name} ← 7 sit _ x ← reducta via summa ante 16 sit j ↦ numerus ⊥ {name} ∴ j }}"
+            "incipit {{ sit _ {name} ← 7 sit _ x ← reducta via summa ante 16 sit j ↦ signatus ⊥ {name} ∴ j }}"
         );
         let fixture = analyze_source_la(&source);
         assert!(
@@ -990,8 +990,8 @@ fn carried_reduce_refuses_unbounded_record_field() {
     let fixture = analyze_source_en(
         r"
 main {
-    let record<history: list<int>, count: int> initial ← { history = [1], count = 0 }
-    let record<history: list<int>, count: int> result ← reduce exclusive 3 carry initial as state let i {
+    let record<history: list<signed>, count: int> initial ← { history = [1], count = 0 }
+    let record<history: list<signed>, count: int> result ← reduce exclusive 3 carry initial as state let i {
         return { history = state.history, count = state.count + i }
     }
 }
@@ -1015,8 +1015,8 @@ fn carried_reduce_record_field_bounds() {
     assert_code_id_en(
         r"
 main {
-    let record<history: list<int, size 1 … ∞>> initial ← { history = [1] }
-    let record<history: list<int, size 1 … ∞>> result ← reduce exclusive 3 carry initial as state let i {
+    let record<history: list<signed, size 1 … ∞>> initial ← { history = [1] }
+    let record<history: list<signed, size 1 … ∞>> result ← reduce exclusive 3 carry initial as state let i {
         return state
     }
 }
@@ -1027,8 +1027,8 @@ main {
     assert_ok_en(
         r"
 main {
-    let record<history: list<int, size 1 … 4>> initial ← { history = [1] }
-    let record<history: list<int, size 1 … 4>> result ← reduce exclusive 3 carry initial as state let i {
+    let record<history: list<signed, size 1 … 4>> initial ← { history = [1] }
+    let record<history: list<signed, size 1 … 4>> result ← reduce exclusive 3 carry initial as state let i {
         return state
     }
 }
@@ -1041,8 +1041,8 @@ fn carried_reduce_unbounded_record_field_la() {
     let result = analyze_source_la(
         r"
 incipit {
-    sit ratio<historia: lista<numerus>> initium ← { historia = [1] }
-    sit ratio<historia: lista<numerus>> finis ← reducta ante 3 fer initium ut status sit i {
+    sit ratio<historia: lista<signatus>> initium ← { historia = [1] }
+    sit ratio<historia: lista<signatus>> finis ← reducta ante 3 fer initium ut status sit i {
         redde status
     }
 }
@@ -1065,7 +1065,7 @@ incipit {
 fn carried_reduce_unbounded_aliased_record_fields() {
     let result = analyze_source_en(
         r"
-type History = list<int>
+type History = list<signed>
 type State = record<history: History, count: int>
 main {
     let State initial ← { history = [1], count = 0 }
@@ -1090,7 +1090,7 @@ main {
     );
     assert_ok_en(
         r"
-type History = list<int, size 1 … 4>
+type History = list<signed, size 1 … 4>
 type State = record<history: History, count: int>
 main {
     let State initial ← { history = [1], count = 0 }
@@ -1185,11 +1185,11 @@ fn fold(tf32[2] x) → tf32[2] {
     );
     assert_code_id_en(
         r#"
-fn fake_backward(int x) → int {
+fn fake_backward(signed x) → signed {
     print x
     return x
 }
-fn fold() → int {
+fn fold() → signed {
     return reduce exclusive 2 carry 0 as state let i {
         return fake_backward(state)
     }

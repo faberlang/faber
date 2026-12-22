@@ -14,7 +14,7 @@ import from "norma:json"
 main {
     let value parsed ← json.parse("[42]") ↦ value
     let list<value> items ↤ parsed
-    let int index ← 1
+    let signed index ← 1
     let value missing ← items[index]
     assert missing ≡ null
 }

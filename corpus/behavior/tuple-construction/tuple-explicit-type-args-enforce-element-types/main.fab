@@ -5,5 +5,5 @@ diagnostics = ["E0877"]
 
 +++ faber
 functio bad() → ignotum {
-    redde iuncta<numerus, numerus> [1, "hello"]
+    redde iuncta<signatus, signatus> [1, "hello"]
 }

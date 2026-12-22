@@ -31,7 +31,7 @@ fn stringify(json document) → string {
 # Why: Same sorted-key canonical order and escaping; `indent` spaces per
 # nesting level. A non-positive indent matches `stringify` byte for byte.
 @ public
-fn stringify_pretty(json document, int indent) → string {
+fn stringify_pretty(json document, signed indent) → string {
     return encoder.stringify_pretty(document, indent)
 }
 
@@ -61,7 +61,7 @@ import from "./value" let { get, get_index, is_list, is_map }
 @ json
 class Payload {
     mut string name
-    mut list<int> counts
+    mut list<signed> counts
     mut bool active
 }
 
@@ -103,7 +103,7 @@ fn map_of(value tree) → map<string, value> {
     }
 }
 
-fn byte_text(int code) → string {
+fn byte_text(signed code) → string {
     do {
         return ([code] ↦ list<b8>) ↦ string
     }
@@ -157,8 +157,8 @@ describe "JSON parsing" {
         )
         let value tree ← document ↦ value
         let map<string, value> root ← map_of(tree)
-        assert (root.get("zero") ↦ int) ≡ 0
-        assert (root.get("negative") ↦ int) ≡ -12
+        assert (root.get("zero") ↦ signed) ≡ 0
+        assert (root.get("negative") ↦ signed) ≡ -12
         assert (root.get("fraction") ↦ float) ≈ 1.25
         assert (root.get("exponent") ↦ float) ≈ 2000.0
     }
@@ -169,8 +169,8 @@ describe "JSON parsing" {
         )
         let value tree ← document ↦ value
         let map<string, value> root ← map_of(tree)
-        assert (root.get("max") ↦ int) ≡ 9223372036854775807
-        assert (root.get("min") ↦ int) ≡ -9223372036854775807 - 1
+        assert (root.get("max") ↦ signed) ≡ 9223372036854775807
+        assert (root.get("min") ↦ signed) ≡ -9223372036854775807 - 1
         let inf over ← 9223372036854775807
         assert (root.get("over") ↦ inf) ≡ over + 1
         assert (root.get("under") ↦ inf) ≡ -over - 2

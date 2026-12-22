@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 # Ruling 21 types an integer sum at the 64-bit cap before the final store.
-functio total(tensor<i8, [2]> a) → numerus {
+functio total(tensor<i8, [2]> a) → signatus {
     redde reducta via summa ex a
 }
 

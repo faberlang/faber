@@ -7,6 +7,6 @@ diagnostics = ["E0935"]
 importa ex "norma:console"
 
 incipit {
-  sit tabula<textus, tabula<textus, numerus>> n ← {"a": {"b": 1}}
+  sit tabula<textus, tabula<textus, signatus>> n ← {"a": {"b": 1}}
   console.out ⇇ "§\n"( n)
 }

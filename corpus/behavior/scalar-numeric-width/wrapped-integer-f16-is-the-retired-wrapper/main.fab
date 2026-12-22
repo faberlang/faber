@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E0429"]
 
 +++ faber
-functio bad(numerus<f16> x) → numerus<f16> {
+functio bad(signatus<f16> x) → signatus<f16> {
     redde x
 }

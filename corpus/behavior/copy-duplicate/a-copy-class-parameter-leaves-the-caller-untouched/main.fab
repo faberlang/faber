@@ -11,7 +11,7 @@ import from "norma:console"
 # A `copy` class parameter duplicates the instance at the call: the callee's
 # mutation is invisible to the caller.
 class C {
-    mut int n = 0
+    mut signed n = 0
 
     fn inc() → void {
         self.n ← self.n + 1

@@ -28,8 +28,8 @@ import from "norma:console"
 # =============================================================================
 
 class Punctum {
-    mut int x = 0
-    mut int y = 0
+    mut signed x = 0
+    mut signed y = 0
 }
 
 fn origo() → Punctum {

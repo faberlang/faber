@@ -87,11 +87,11 @@ import from "norma:text" let text
 @ json
 class Person {
     mut string name
-    mut int age
+    mut signed age
 }
 
 fn encode(list<string> row) → string ⇥ string {
-    let int age ← row[1] ↦ int ⊥ (-1)
+    let signed age ← row[1] ↦ signed ⊥ (-1)
     reject age ≺ 0 throw "bad age for §"(row[0])
     let Person person ← Person { name ← row[0], age ← age }
     return json.stringify(person ↦ json)
@@ -175,7 +175,7 @@ main {
     console.print(rejected)
 
     random.seed(7)
-    let int roll ← random.random_int(1, 6)
+    let signed roll ← random.random_int(1, 6)
     console.print("§"(roll ≽ 1 and roll ≼ 6))
 }
 ```
@@ -217,12 +217,12 @@ import from "norma:console" let console
 import from "norma:sorted_map" let sorted_map
 
 main {
-    mut map<string, int> counts ← empty
+    mut map<string, signed> counts ← empty
     counts["pear"] ← 3
     counts["apple"] ← 5
     counts["fig"] ← 1
 
-    let sorted_map.SortedMap<string, int> ordered ← sorted_map.from_map(counts)
+    let sorted_map.SortedMap<string, signed> ordered ← sorted_map.from_map(counts)
     for from ordered.keys() let key {
         console.print("§=§"(key, ordered.get(key) coalesce 0))
     }

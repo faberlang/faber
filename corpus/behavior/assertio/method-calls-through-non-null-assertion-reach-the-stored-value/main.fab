@@ -11,7 +11,7 @@ importa ex "norma:console"
 # `value!method()` operates on the asserted payload: reads (`longitudo`) and
 # in-place writes (`appende`) both reach the stored value, and the index read
 # sees the appended elements.
-functio involve(lista<numerus> v) → lista<numerus> ∪ nihil {
+functio involve(lista<signatus> v) → lista<signatus> ∪ nihil {
     redde v
 }
 
@@ -24,8 +24,8 @@ functio nihil_textus() → textus ∪ nihil {
 }
 
 incipit {
-    sit lista<numerus> base ← [1, 2]
-    varia lista<numerus> ∪ nihil xs ← involve(base)
+    sit lista<signatus> base ← [1, 2]
+    varia lista<signatus> ∪ nihil xs ← involve(base)
     xs!appende(3)
     xs!appende(4)
     console.out ⇇ "§\n"(xs!longitudo())

@@ -6,8 +6,8 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio join(lista<numerus, [4]> part) → lista<numerus> {
-    varia lista<numerus> out ← vacua
+functio join(lista<signatus, [4]> part) → lista<signatus> {
+    varia lista<signatus> out ← vacua
     out.extende(part)
     redde out
 }

@@ -10,22 +10,22 @@ locale = "en"
 import from "./protocol"
 
 @ public {}
-const int REG_PRED = 0
+const signed REG_PRED = 0
 
 @ public {}
-const int REG_HALF = 1
+const signed REG_HALF = 1
 
 @ public {}
-const int REG_WORD = 2
+const signed REG_WORD = 2
 
 @ public {}
-const int REG_FLOAT = 3
+const signed REG_FLOAT = 3
 
 @ public {}
-const int REG_DOUBLE = 4
+const signed REG_DOUBLE = 4
 
 @ public {}
-const int REG_WIDE = 5
+const signed REG_WIDE = 5
 
 @ public {}
 class RegValue {
@@ -36,8 +36,8 @@ class RegValue {
 @ public {}
 class IntBounds {
     let bool is_u64
-    let int low
-    let int high
+    let signed low
+    let signed high
 }
 
 @ public {}
@@ -46,7 +46,7 @@ fn val(string reg, string ty) → RegValue {
 }
 
 @ public {}
-fn class_prefix(int cls) → string {
+fn class_prefix(signed cls) → string {
     switch cls {
         case 0 {
             return "%p"
@@ -70,7 +70,7 @@ fn class_prefix(int cls) → string {
 }
 
 @ public {}
-fn class_declared(int cls) → string {
+fn class_declared(signed cls) → string {
     switch cls {
         case 0 {
             return ".pred"
@@ -190,7 +190,7 @@ fn is_narrow(string ty) → bool {
 }
 
 @ public {}
-fn ty_class(string ty) → int {
+fn ty_class(string ty) → signed {
     switch ty {
         case "f32" {
             return REG_FLOAT
@@ -274,7 +274,7 @@ fn ty_suffix(string ty) → string {
 }
 
 @ public {}
-fn ty_bytes(string ty) → int {
+fn ty_bytes(string ty) → signed {
     switch ty {
         case "f64" {
             return 8
@@ -356,7 +356,7 @@ fn bits_suffix(string ty) → string {
 }
 
 @ public {}
-fn int_low(string ty) → int {
+fn int_low(string ty) → signed {
     switch ty {
         case "i8" {
             return -128
@@ -377,7 +377,7 @@ fn int_low(string ty) → int {
 }
 
 @ public {}
-fn int_high(string ty) → int {
+fn int_high(string ty) → signed {
     switch ty {
         case "i8" {
             return 127
@@ -453,7 +453,7 @@ fn identifier(string name) → string {
     mut list<string> out ← empty
 
     for from bytes at [i] let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if (b ≽ 48 and b ≼ 57) or (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or b ≡ 95 {
             out.append(bytes[i ‥ i + 1] ↦ string ⊥ "_")
@@ -473,7 +473,7 @@ fn unique_symbol(string base, mut map<string, bool> taken) → string {
         return base
     }
 
-    mut int suffix ← 2
+    mut signed suffix ← 2
 
     for ∞ {
         let string candidate ← "§§_§"(base, "", suffix)
@@ -518,7 +518,7 @@ fn scalar_policy_name(string policy, bool ranged, string lo, string hi) → stri
 }
 
 @ public {}
-fn width_lanes(string width) → int {
+fn width_lanes(string width) → signed {
     switch width {
         case "W2" {
             return 2
@@ -533,7 +533,7 @@ fn width_lanes(string width) → int {
 }
 
 @ public {}
-fn parse_int_exact(string text) → int ⇥ string {
+fn parse_int_exact(string text) → signed ⇥ string {
     let string trimmed ← text.trim()
 
     if trimmed ≡ "" {
@@ -541,10 +541,10 @@ fn parse_int_exact(string text) → int ⇥ string {
     }
 
     let list<b8> bytes ↤ trimmed
-    mut int start ← 0
+    mut signed start ← 0
     mut bool neg ← false
 
-    if (bytes[0] ↦ u8) ↦ int ≡ 45 {
+    if (bytes[0] ↦ u8) ↦ signed ≡ 45 {
         neg ← true
         start ← 1
     }
@@ -553,16 +553,16 @@ fn parse_int_exact(string text) → int ⇥ string {
         throw "invalid integer"
     }
 
-    mut int acc ← 0
+    mut signed acc ← 0
 
     for range start ‥ bytes.length() let i {
-        let int b ↤ bytes[i] ↦ u8
+        let signed b ↤ bytes[i] ↦ u8
 
         if b ≺ 48 or b ≻ 57 {
             throw "invalid digit"
         }
 
-        let int d ← b - 48
+        let signed d ← b - 48
 
         if neg {
             if acc ≺ (-9223372036854775807 - 1 + d) / 10 {
@@ -598,7 +598,7 @@ fn fits_u64_bounds(string dec, string ty) → bool {
     return cmp_dec_abs(dec, hi) ≼ 0
 }
 
-fn cmp_dec_abs(string a, string b) → int {
+fn cmp_dec_abs(string a, string b) → signed {
     let string sa ← strip_zeros(a)
     let string sb ← strip_zeros(b)
 
@@ -623,9 +623,9 @@ fn cmp_dec_abs(string a, string b) → int {
 
 fn strip_zeros(string s) → string {
     let list<b8> bytes ↤ s
-    mut int start ← 0
+    mut signed start ← 0
 
-    for ∞ while start + 1 ≺ bytes.length() and (bytes[start] ↦ u8) ↦ int ≡ 48 {
+    for ∞ while start + 1 ≺ bytes.length() and (bytes[start] ↦ u8) ↦ signed ≡ 48 {
         start ← start + 1
     }
 

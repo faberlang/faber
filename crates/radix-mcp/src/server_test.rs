@@ -171,18 +171,18 @@ locale = \"en\"
 
 # Two-dimensional point.
 class Point {
-    let int x
-    let int y
+    let signed x
+    let signed y
 
     # Sum both coordinates.
-    fn sum() → int {
+    fn sum() → signed {
         return self.x + self.y
     }
 }
 
 main {
     let _ p ← Point { x ← 1, y ← 2 }
-    let int ? ← p.sum()
+    let signed ? ← p.sum()
 }
 ";
     fs::write(&sample_path, source).expect("write geometry.fab");
@@ -338,12 +338,12 @@ fn multi_file_workspace_symbols_and_cross_file_navigation_work_over_mcp() {
     let main_path = workspace.join("main.fab");
     fs::write(
         &math_path,
-        "# Double an int.\n@ public\nfn twice(int x) → int {\n    return x * 2\n}\n",
+        "# Double an int.\n@ public\nfn twice(signed x) → signed {\n    return x * 2\n}\n",
     )
     .expect("write math.fab");
     fs::write(
         &main_path,
-        "import from \"./math\" let math\nmain {\n    let int ? ← math.twice(5)\n}\n",
+        "import from \"./math\" let math\nmain {\n    let signed ? ← math.twice(5)\n}\n",
     )
     .expect("write main.fab");
 
@@ -481,10 +481,11 @@ fn corpus_search_dispatches_and_validates_arguments() {
 fn emit_ir_supports_inline_source_confined_file_and_rejects_escape_or_bad_stage() {
     let workspace = fresh_temp_dir("emit_ir");
     let sample_path = workspace.join("sample.fab");
-    fs::write(&sample_path, "+++ faber\nfn ok() → int { return 1 }\n").expect("write sample.fab");
+    fs::write(&sample_path, "+++ faber\nfn ok() → signed { return 1 }\n")
+        .expect("write sample.fab");
     let outside = fresh_temp_dir("emit_ir_outside");
     let outside_path = outside.join("secret.fab");
-    fs::write(&outside_path, "fn nope() → int { return 0 }\n").expect("write secret.fab");
+    fs::write(&outside_path, "fn nope() → signed { return 0 }\n").expect("write secret.fab");
 
     let mut server = Server::new(ServerConfig {
         roots: WorkspaceRoots::new([workspace.clone()]).expect("roots"),
@@ -498,7 +499,7 @@ fn emit_ir_supports_inline_source_confined_file_and_rejects_escape_or_bad_stage(
         &mut server,
         2,
         "faber_emit_ir",
-        &json!({ "source": "fn a() → int { return 1 }\n", "stage": "hir" }),
+        &json!({ "source": "fn a() → signed { return 1 }\n", "stage": "hir" }),
     );
     assert!(!hir.is_error);
     let hir_json = hir.structured_content.expect("hir json");
@@ -532,7 +533,7 @@ fn emit_ir_supports_inline_source_confined_file_and_rejects_escape_or_bad_stage(
         &mut server,
         4,
         "faber_emit_ir",
-        &json!({ "source": "fn a() → int { return 1 }\n", "stage": "bogus" }),
+        &json!({ "source": "fn a() → signed { return 1 }\n", "stage": "bogus" }),
     );
     assert!(bad_stage.is_error);
 

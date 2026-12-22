@@ -17,10 +17,10 @@ stderr_contains = "dynamic_dispatch"
 +++ faber
 
 # This intentionally refused thread loop is not independent. The method target is selected dynamically; dispatch before the lane loop or use a statically known helper.
-implendum Numerabile { functio valor() → numerus }
-genus Uno implet Numerabile { functio valor() → numerus { redde 1 } }
+implendum Numerabile { functio valor() → signatus }
+genus Uno implet Numerabile { functio valor() → signatus { redde 1 } }
 @ nucleum
-functio kernel(varia tensor<numerus, [4]> output, de tensor<numerus, [4]> src, Numerabile n) → vacuum {
+functio kernel(varia tensor<signatus, [4]> output, de tensor<signatus, [4]> src, Numerabile n) → vacuum {
     itera ex src apud [i] filum lane sit value { output[i] ← n.valor() }
 }
 incipit {}

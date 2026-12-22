@@ -12,39 +12,39 @@ import from "norma:console"
 # a method call, a class method call, a field write, a whole reassignment and
 # an element write.
 class Cell {
-    mut int n = 0
+    mut signed n = 0
 
     fn bump() → void {
         self.n ← 3
     }
 }
 
-fn method(own list<int> xs) → int {
+fn method(own list<signed> xs) → signed {
     xs.append(9)
     return xs.length()
 }
 
-fn class_method(own Cell c) → int {
+fn class_method(own Cell c) → signed {
     c.bump()
     return c.n
 }
 
-fn field(own Cell c) → int {
+fn field(own Cell c) → signed {
     c.n ← 5
     return c.n
 }
 
-fn reassign(own list<int> xs) → int {
+fn reassign(own list<signed> xs) → signed {
     xs ← [1, 2]
     return xs.length()
 }
 
-fn element(own list<int> xs) → int {
+fn element(own list<signed> xs) → signed {
     xs[0] ← 7
     return xs[0]
 }
 
-fn reads(own list<int> xs) → int {
+fn reads(own list<signed> xs) → signed {
     return xs.length()
 }
 

@@ -11,16 +11,16 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio runtime_extent(numerus value) → numerus {
+functio runtime_extent(signatus value) → signatus {
     redde value
 }
 
 incipit {
     sit tf32[2, 3] grid ← vacua
-    sit numerus n ← runtime_extent(3)
+    sit signatus n ← runtime_extent(3)
     sit tf32[2, magnitudo n] dynamic ← vacua
-    sit lista<numerus, [2]> exact ← grid.shape()
-    sit lista<numerus, [2]> inferred ← dynamic.shape()
-    sit numerus second ← grid.shape()[1]
+    sit lista<signatus, [2]> exact ← grid.shape()
+    sit lista<signatus, [2]> inferred ← dynamic.shape()
+    sit signatus second ← grid.shape()[1]
     console.out ⇇ "§ § §\n"( exact.longitudo(), inferred.longitudo(), second)
 }

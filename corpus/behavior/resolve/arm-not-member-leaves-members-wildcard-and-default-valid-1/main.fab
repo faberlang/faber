@@ -14,10 +14,10 @@ importa ex "norma:console"
 # Closed-set matching permits wildcards and a default after explicitly named members.
 discretio Forma {
     Circulus {
-        numerus r
+        signatus r
     },
     Quadratum {
-        numerus s
+        signatus s
     },
     Punctum
 }

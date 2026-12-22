@@ -25,11 +25,11 @@ fn show<size H, size W>(tensor<f32, [H, W]> t) → void {
 }
 
 @ cli { name = "c4-size-value" }
-@ operand { type = int, binding = rows }
-@ operand { type = int, binding = cols }
+@ operand { type = signed, binding = rows }
+@ operand { type = signed, binding = cols }
 main args args {
-    let int rows ← args.rows
-    let int cols ← args.cols
+    let signed rows ← args.rows
+    let signed cols ← args.cols
     let size H ← rows
     let size W ← cols
     mut tensor<f32, [size H, size W]> src ← tf32[size H, size W] {}

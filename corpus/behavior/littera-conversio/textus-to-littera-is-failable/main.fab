@@ -6,4 +6,4 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(textus s) → textus[1] ⇥ numerus { redde s ↦ textus[1] }
+functio f(textus s) → textus[1] ⇥ signatus { redde s ↦ textus[1] }

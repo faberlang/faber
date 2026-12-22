@@ -156,9 +156,9 @@ kernel amin_i8_b<size N>(tensor<i8, [N]> src, mut tensor<i32, [1]> out) → void
 }
 
 @ cli { name = "c4-grid-argmax-int" }
-@ operand { type = int, binding = n }
+@ operand { type = signed, binding = n }
 main args args {
-    let int n ← args.n
+    let signed n ← args.n
     let size N ← n
     mut tensor<i32, [size N]> hi32 ← ti32[size N] {}
     mut tensor<i32, [size N]> lo32 ← ti32[size N] {}

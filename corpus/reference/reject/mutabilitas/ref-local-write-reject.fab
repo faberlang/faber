@@ -24,7 +24,7 @@ import from "norma:console"
 # the place's own name (`c.value ← 5`) instead.
 
 class Cell {
-    mut int value
+    mut signed value
 }
 
 main {

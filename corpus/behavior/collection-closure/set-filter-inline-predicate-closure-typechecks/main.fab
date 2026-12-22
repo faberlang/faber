@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio large(copia<numerus> s) → copia<numerus> {
+functio large(copia<signatus> s) → copia<signatus> {
     redde s.filtrata(functio (_ n) ∴ n ≻ 2)
 }

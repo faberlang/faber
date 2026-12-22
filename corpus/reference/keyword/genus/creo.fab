@@ -47,7 +47,7 @@ import from "norma:console"
 #   50, 100 (clamped), then radius 5 with derived diameter 10 and area
 
 class Terminus {
-    mut int valor = 0
+    mut signed valor = 0
 
     fn creo() → void {
         if self.valor ≺ 0 {
@@ -59,14 +59,14 @@ class Terminus {
         }
     }
 
-    fn accipe() → int {
+    fn accipe() → signed {
         return self.valor
     }
 }
 
 class Circulus {
-    mut int radius = 1
-    mut int diameter = 0
+    mut signed radius = 1
+    mut signed diameter = 0
     mut float area = 0.0
 
     fn creo() → void {

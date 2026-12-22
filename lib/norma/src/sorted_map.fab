@@ -55,7 +55,7 @@ class SortedMap<K, V, via Dir ∈ [asc, desc] = asc> {
     # =========================================================================
 
     # Number of entries. Nominal projection, matches tabula.length().
-    fn length() → int {
+    fn length() → signed {
         return self.index.length()
     }
 
@@ -201,7 +201,7 @@ fn equals<K>(K a, K b) → bool {
 # The rebuild mutates the receiver in place: a parameter binding cannot be
 # reassigned (SEM020), so the original is drained and refilled.
 @ private
-fn remove_at<K>(mut list<K> index, int positio) → void {
+fn remove_at<K>(mut list<K> index, signed positio) → void {
     mut list<K> out ← []
 
     for exclusive index.length() let i {

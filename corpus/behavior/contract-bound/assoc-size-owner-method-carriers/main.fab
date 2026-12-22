@@ -11,17 +11,17 @@ import from "norma:console"
 interface Measured { const size N }
 
 class Box<size D> implements Measured {
-    let int id
+    let signed id
     const size N = D
 
-    fn read<size E>(tensor<f32, [E]> shape) → int { return Box.N + E }
+    fn read<size E>(tensor<f32, [E]> shape) → signed { return Box.N + E }
 }
 
-fn forward<size D>(Box<size D> box, tensor<f32, [7]> shape) → int {
+fn forward<size D>(Box<size D> box, tensor<f32, [7]> shape) → signed {
     return box.read<size 7>(shape)
 }
 
-fn serve(int n) → int {
+fn serve(signed n) → signed {
     let size D ← n
     let Box<size D> box ← Box<size D> { id ← 0 }
     let tensor<f32, [7]> shape ← tf32[7] {}

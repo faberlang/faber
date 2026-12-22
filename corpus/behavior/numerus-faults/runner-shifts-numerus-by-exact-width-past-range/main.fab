@@ -8,8 +8,8 @@ stderr_contains = "does not fit in `i64`"
 
 +++ faber
 incipit {
-    sit numerus one ← 1
-    sit numerus shifted ← one ⇐ 64
+    sit signatus one ← 1
+    sit signatus shifted ← one ⇐ 64
 }
 
 +++ text stdout

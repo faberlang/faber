@@ -48,22 +48,22 @@ import from "norma:console"
 
 main {
     # Single-parameter closure: fn (int x) ∴ x * 2
-    let (int) → int duplica ← fn (int x) ∴ x * 2
+    let (signed) → signed duplica ← fn (signed x) ∴ x * 2
     console.out ⇇ "§\n"(duplica(5))
 
     # Multi-parameter typed closure
-    let (int, int) → int adde ← fn (int a, int b) → int ∴ a + b
+    let (signed, signed) → signed adde ← fn (signed a, signed b) → signed ∴ a + b
     console.out ⇇ "§\n"(adde(3, 4))
-    let list<int, [3]> numeri ← [1, 2, 3]
-    let list<int> duplicati ← numeri.map(fn (int n) ∴ n * 2)
-    let list<int> pares ← numeri.filter(fn (int n) ∴ n % 2 ≡ 0)
+    let list<signed, [3]> numeri ← [1, 2, 3]
+    let list<signed> duplicati ← numeri.map(fn (signed n) ∴ n * 2)
+    let list<signed> pares ← numeri.filter(fn (signed n) ∴ n % 2 ≡ 0)
 
     console.out ⇇ "§\n"(duplicati.length())
     console.out ⇇ "§\n"(duplicati[0])
     console.out ⇇ "§\n"(duplicati[2])
     console.out ⇇ "§\n"(pares.length())
     console.out ⇇ "§\n"(pares[0])
-    let (int) → bool plus ← fn (int n) → bool ∴ n ≻ 0
+    let (signed) → bool plus ← fn (signed n) → bool ∴ n ≻ 0
     console.out ⇇ "§\n"(plus(10))
     console.out ⇇ "§\n"(plus(-5))
 }

@@ -397,8 +397,8 @@ fn layernorm_invalid_axis_not_int() {
     assert!(
         errors
             .iter()
-            .any(|e| e.contains("axis must be an int constant")),
-        "expected 'axis must be an int constant' error, got: {errors:?}"
+            .any(|e| e.contains("axis must be an signed constant")),
+        "expected 'axis must be an signed constant' error, got: {errors:?}"
     );
 }
 

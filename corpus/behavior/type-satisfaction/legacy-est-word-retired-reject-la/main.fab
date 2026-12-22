@@ -4,8 +4,8 @@ diagnostics = ["E1886", "E1886", "E1886"]
 
 +++ faber
 incipit {
-    sit numerus ∪ textus x ← 1
-    sit bivalens a ← x est numerus
+    sit signatus ∪ textus x ← 1
+    sit bivalens a ← x est signatus
     sit bivalens b ← x non est textus
     sit bivalens c ← x est non textus
     sit bivalens ? ← a

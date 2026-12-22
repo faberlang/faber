@@ -11,11 +11,11 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-fixum numerus BASIS = 5
+fixum signatus BASIS = 5
 
-functio f() → numerus {
-    fixum numerus s = praefixum {
-        fixum numerus propria = 2
+functio f() → signatus {
+    fixum signatus s = praefixum {
+        fixum signatus propria = 2
         redde propria * BASIS
     }
     redde s

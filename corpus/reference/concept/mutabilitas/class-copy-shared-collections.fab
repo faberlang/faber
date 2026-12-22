@@ -16,17 +16,17 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-class Index { let map<string, int> values }
+class Index { let map<string, signed> values }
 class Inner {
     let Index index
-    mut set<int> keys
+    mut set<signed> keys
 }
 class Outer { let Inner item }
 
 main {
-    mut map<string, int> values ← { "entry": 1 }
-    mut map<string, int> alias ← values
-    mut set<int> keys ← empty
+    mut map<string, signed> values ← { "entry": 1 }
+    mut map<string, signed> alias ← values
+    mut set<signed> keys ← empty
     keys.add(1)
     let Index index ← Index { values = values }
     let Outer original ← Outer { item = Inner { index = index, keys = keys } }

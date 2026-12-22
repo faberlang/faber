@@ -9,18 +9,18 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Box<size D> {
-    let int id
+    let signed id
 }
 
-fn read<size A, size B>(Box<size A> first, Box<size B> second) → int {
+fn read<size A, size B>(Box<size A> first, Box<size B> second) → signed {
     return B
 }
 
-fn forward<size A, size B>(Box<size A> first, Box<size B> second) → int {
+fn forward<size A, size B>(Box<size A> first, Box<size B> second) → signed {
     return read(first, second)
 }
 
-fn serve(int a, int b) → int {
+fn serve(signed a, signed b) → signed {
     let size A ← a
     let size B ← b
     let Box<size A> first ← Box<size A> { id ← 0 }

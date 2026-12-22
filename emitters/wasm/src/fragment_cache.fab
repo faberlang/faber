@@ -31,14 +31,14 @@ import from "./package" let pkg
 
 import from "./units" let ug
 
-const int FRAG_MAGIC_0 = 0x46
-const int FRAG_MAGIC_1 = 0x57
-const int FRAG_MAGIC_2 = 0x4C
-const int FRAG_MAGIC_3 = 0x46
-const int FRAG_FORMAT_VERSION = 1
-const int FRAG_HIR_SCHEMA_VERSION = 169
-const int FRAG_TRAILER_BYTES = 16
-const int FRAG_MAX_LEB_LEN = 10
+const signed FRAG_MAGIC_0 = 0x46
+const signed FRAG_MAGIC_1 = 0x57
+const signed FRAG_MAGIC_2 = 0x4C
+const signed FRAG_MAGIC_3 = 0x46
+const signed FRAG_FORMAT_VERSION = 1
+const signed FRAG_HIR_SCHEMA_VERSION = 169
+const signed FRAG_TRAILER_BYTES = 16
+const signed FRAG_MAX_LEB_LEN = 10
 
 const wrapping<u32> FNV_OFFSET_0 = 2166136261
 const wrapping<u32> FNV_PRIME_0 = 16777619
@@ -55,19 +55,19 @@ const wrapping<u32> MASK_BYTE = 255
 
 @ public
 class StrReloc {
-    let int code_pos
-    let int old_leb_len
+    let signed code_pos
+    let signed old_leb_len
     let string text
 }
 
 @ public
 class CachedFnBody {
-    let int decl_idx
-    let int def_id
+    let signed decl_idx
+    let signed def_id
     let string policy_key
-    let int type_idx
-    let list<int> extra_locals
-    let list<int> code
+    let signed type_idx
+    let list<signed> extra_locals
+    let list<signed> code
     let list<StrReloc> relocs
 }
 
@@ -82,13 +82,13 @@ class ModuleFragment {
 @ public
 class CacheStats {
     mut bool enabled
-    mut int hits
-    mut int misses
-    mut int uncacheable
-    mut int corrupt_fallbacks
-    mut int stored_modules
-    mut int skipped_funcs
-    mut int lowered_funcs
+    mut signed hits
+    mut signed misses
+    mut signed uncacheable
+    mut signed corrupt_fallbacks
+    mut signed stored_modules
+    mut signed skipped_funcs
+    mut signed lowered_funcs
 }
 
 @ public
@@ -96,17 +96,17 @@ class FragmentCache {
     let bool enabled
     let string cache_dir
     let string stage_dir
-    let int max_stage_bytes
-    mut int staged_bytes
+    let signed max_stage_bytes
+    mut signed staged_bytes
     let string stats_file
     mut CacheStats stats
 }
 
 @ public
 class UnitFragSlot {
-    mut list<int> decl_idxs
+    mut list<signed> decl_idxs
     mut bool hit
-    mut int cursor
+    mut signed cursor
     mut ModuleFragment frag
     mut bool cacheable
     mut list<CachedFnBody> built
@@ -136,7 +136,7 @@ class FragHasher {
     mut wrapping<u32> h2
     mut wrapping<u32> h3
 
-    fn mix_byte(int raw) → void {
+    fn mix_byte(signed raw) → void {
         let wrapping<u32> v ← (raw ∧ 0xFF) ↦ wrapping<u32>
         self.h0 ← (self.h0 ⊻ v) * FNV_PRIME_0
         self.h1 ← (self.h1 + v) * FNV_PRIME_1
@@ -147,14 +147,14 @@ class FragHasher {
         self.h3 ← self.h3 ⊻ (self.h3 ⇒ 15)
     }
 
-    fn mix_u32(int val) → void {
+    fn mix_u32(signed val) → void {
         self.mix_byte(val)
         self.mix_byte(val ⇒ 8)
         self.mix_byte(val ⇒ 16)
         self.mix_byte(val ⇒ 24)
     }
 
-    fn mix_i64(int val) → void {
+    fn mix_i64(signed val) → void {
         self.mix_u32(val)
         self.mix_u32(val ⇒ 32)
     }
@@ -164,7 +164,7 @@ class FragHasher {
     }
 
     fn mix_str(string s) → void {
-        let list<int> raw ← binary.string_utf8_bytes(s)
+        let list<signed> raw ← binary.string_utf8_bytes(s)
         self.mix_u32(raw.length())
 
         for from raw let byte {
@@ -172,7 +172,7 @@ class FragHasher {
         }
     }
 
-    fn mix_int_list(list<int> xs) → void {
+    fn mix_int_list(list<signed> xs) → void {
         self.mix_u32(xs.length())
 
         for from xs let x {
@@ -221,7 +221,7 @@ fn new_hasher() → FragHasher {
     }
 }
 
-fn hex_nibble(int n) → string {
+fn hex_nibble(signed n) → string {
     switch n ∧ 0x0F {
         case 0 { return "0" }
         case 1 { return "1" }
@@ -244,11 +244,11 @@ fn hex_nibble(int n) → string {
 
 fn u32_to_hex(wrapping<u32> v) → string {
     mut list<string> parts ← []
-    mut int shift ← 28
+    mut signed shift ← 28
 
     for range 0 ‥ 8 let ? {
         let wrapping<u32> shifted ← (v ⇒ shift) ∧ MASK_NIB
-        let int nib ← (shifted ↦ u32) ↦ int ⊥ 0
+        let signed nib ← (shifted ↦ u32) ↦ signed ⊥ 0
         parts.append(hex_nibble(nib))
         shift ← shift - 4
     }
@@ -256,14 +256,14 @@ fn u32_to_hex(wrapping<u32> v) → string {
     return parts.join("")
 }
 
-fn hash_bytes_trailer(list<int> data, int end_idx) → list<int> {
+fn hash_bytes_trailer(list<signed> data, signed end_idx) → list<signed> {
     mut FragHasher h ← new_hasher()
 
     for range 0 ‥ end_idx let i {
         h.mix_byte(data[i])
     }
 
-    mut list<int> out ← []
+    mut list<signed> out ← []
     append_wrap_u32_le(mut out, h.finish_lane(h.h0))
     append_wrap_u32_le(mut out, h.finish_lane(h.h1))
     append_wrap_u32_le(mut out, h.finish_lane(h.h2))
@@ -271,82 +271,82 @@ fn hash_bytes_trailer(list<int> data, int end_idx) → list<int> {
     return out
 }
 
-fn append_wrap_u32_le(mut list<int> out, wrapping<u32> val) → void {
-    mut int shift ← 0
+fn append_wrap_u32_le(mut list<signed> out, wrapping<u32> val) → void {
+    mut signed shift ← 0
 
     for range 0 ‥ 4 let ? {
         let wrapping<u32> shifted ← (val ⇒ shift) ∧ MASK_BYTE
-        let int byte ← (shifted ↦ u32) ↦ int ⊥ 0
+        let signed byte ← (shifted ↦ u32) ↦ signed ⊥ 0
         out.append(byte)
         shift ← shift + 8
     }
 }
 
-fn append_u32_le(mut list<int> out, int val) → void {
+fn append_u32_le(mut list<signed> out, signed val) → void {
     out.append(val ∧ 0xFF)
     out.append((val ⇒ 8) ∧ 0xFF)
     out.append((val ⇒ 16) ∧ 0xFF)
     out.append((val ⇒ 24) ∧ 0xFF)
 }
 
-fn append_i64_le(mut list<int> out, int val) → void {
+fn append_i64_le(mut list<signed> out, signed val) → void {
     append_u32_le(mut out, val)
     append_u32_le(mut out, val ⇒ 32)
 }
 
-fn append_str(mut list<int> out, string s) → void {
-    let list<int> raw ← binary.string_utf8_bytes(s)
+fn append_str(mut list<signed> out, string s) → void {
+    let list<signed> raw ← binary.string_utf8_bytes(s)
     append_u32_le(mut out, raw.length())
     binary.append_bytes(mut out, raw)
 }
 
 class BufReader {
-    let list<int> data
-    let int limit
-    mut int pos
+    let list<signed> data
+    let signed limit
+    mut signed pos
     mut bool failed
 
     fn fail() → void {
         self.failed ← true
     }
 
-    fn read_u8() → int {
+    fn read_u8() → signed {
         if self.failed or self.pos ≽ self.limit then {
             self.failed ← true
             return 0
         }
 
-        let int v ← self.data[self.pos] ∧ 0xFF
+        let signed v ← self.data[self.pos] ∧ 0xFF
         self.pos ← self.pos + 1
         return v
     }
 
-    fn read_u32_le() → int {
+    fn read_u32_le() → signed {
         if self.failed or self.pos + 4 ≻ self.limit {
             self.failed ← true
             return 0
         }
 
-        let int b0 ← self.read_u8()
-        let int b1 ← self.read_u8()
-        let int b2 ← self.read_u8()
-        let int b3 ← self.read_u8()
+        let signed b0 ← self.read_u8()
+        let signed b1 ← self.read_u8()
+        let signed b2 ← self.read_u8()
+        let signed b3 ← self.read_u8()
         return b0 ∨ (b1 ⇐ 8) ∨ (b2 ⇐ 16) ∨ (b3 ⇐ 24)
     }
 
-    fn read_i64_le() → int {
-        let int lo ← self.read_u32_le()
-        let int hi ← self.read_u32_le()
+    fn read_i64_le() → signed {
+        let signed lo ← self.read_u32_le()
+        let signed hi ← self.read_u32_le()
         return (lo ∧ 0xFFFFFFFF) ∨ (hi ⇐ 32)
     }
 
-    fn read_bytes(int count) → list<int> {
+    fn read_bytes(signed count) → list<signed> {
         if self.failed or count ≺ 0 or self.pos + count ≻ self.limit {
             self.failed ← true
             return []
         }
 
-        mut list<int> out ← []
+        mut list<signed> out ← []
 
         for range 0 ‥ count let i {
             out.append(self.data[self.pos + i] ∧ 0xFF)
@@ -357,7 +357,7 @@ class BufReader {
     }
 
     fn read_str() → string {
-        let int n ← self.read_u32_le()
+        let signed n ← self.read_u32_le()
 
         if self.failed or n ≺ 0 or self.pos + n ≻ self.limit {
             self.failed ← true
@@ -384,35 +384,35 @@ class BufReader {
     }
 
     fn verify_magic_and_versions() → bool {
-        let int m0 ← self.read_u8()
-        let int m1 ← self.read_u8()
-        let int m2 ← self.read_u8()
-        let int m3 ← self.read_u8()
+        let signed m0 ← self.read_u8()
+        let signed m1 ← self.read_u8()
+        let signed m2 ← self.read_u8()
+        let signed m3 ← self.read_u8()
 
         if self.failed or m0 ≢ FRAG_MAGIC_0 or m1 ≢ FRAG_MAGIC_1 or m2 ≢ FRAG_MAGIC_2 or m3 ≢ FRAG_MAGIC_3 {
             return false
         }
 
-        let int fmt_ver ← self.read_u32_le()
-        let int hir_ver ← self.read_u32_le()
+        let signed fmt_ver ← self.read_u32_le()
+        let signed hir_ver ← self.read_u32_le()
         return ¬self.failed and fmt_ver ≡ FRAG_FORMAT_VERSION and hir_ver ≡ FRAG_HIR_SCHEMA_VERSION
     }
 
-    fn read_str_relocs(list<int> code) → list<StrReloc> {
-        let int reloc_count ← self.read_u32_le()
+    fn read_str_relocs(list<signed> code) → list<StrReloc> {
+        let signed reloc_count ← self.read_u32_le()
 
         if self.failed or reloc_count ≺ 0 {
             self.failed ← true
             return []
         }
 
-        let int code_len ← code.length()
+        let signed code_len ← code.length()
         mut list<StrReloc> relocs ← []
-        mut int min_next_pos ← 1
+        mut signed min_next_pos ← 1
 
         for range 0 ‥ reloc_count let ? {
-            let int rpos ← self.read_u32_le()
-            let int rlen ← self.read_u32_le()
+            let signed rpos ← self.read_u32_le()
+            let signed rlen ← self.read_u32_le()
             let string rtext ← self.read_str()
 
             if self.failed or rpos ≺ min_next_pos or rlen ≺ 1 or rlen ≻ FRAG_MAX_LEB_LEN or rpos + rlen ≻ code_len {
@@ -432,11 +432,11 @@ class BufReader {
         return relocs
     }
 
-    fn read_fn_body(int expected_decl_idx, list<es.FnDecl> fn_decls) → CachedFnBody {
-        let int decl_idx ← self.read_u32_le()
-        let int def_id ← self.read_i64_le()
+    fn read_fn_body(signed expected_decl_idx, list<es.FnDecl> fn_decls) → CachedFnBody {
+        let signed decl_idx ← self.read_u32_le()
+        let signed def_id ← self.read_i64_le()
         let string policy_key ← self.read_str()
-        let int type_idx ← self.read_u32_le()
+        let signed type_idx ← self.read_u32_le()
 
         if self.failed or decl_idx ≢ expected_decl_idx {
             self.failed ← true
@@ -450,10 +450,10 @@ class BufReader {
             return CachedFnBody { decl_idx ← -1, def_id ← -1, policy_key ← "", type_idx ← -1, extra_locals ← [], code ← [], relocs ← [] }
         }
 
-        let int locals_len ← self.read_u32_le()
-        let list<int> extra_locals ← self.read_bytes(locals_len)
-        let int code_len ← self.read_u32_le()
-        let list<int> code ← self.read_bytes(code_len)
+        let signed locals_len ← self.read_u32_le()
+        let list<signed> extra_locals ← self.read_bytes(locals_len)
+        let signed code_len ← self.read_u32_le()
+        let list<signed> code ← self.read_bytes(code_len)
         let list<StrReloc> relocs ← self.read_str_relocs(code)
         return CachedFnBody {
             decl_idx ← decl_idx,
@@ -471,7 +471,7 @@ fn empty_fragment() → ModuleFragment {
     return ModuleFragment { module_digest ← "", unit_key ← "", sym_ctx_digest ← "", funcs ← [] }
 }
 
-fn hash_sexp_subtree(mut FragHasher h, sexp.Tree tree, int nid) → void {
+fn hash_sexp_subtree(mut FragHasher h, sexp.Tree tree, signed nid) → void {
     if nid ≺ 0 or nid ≽ tree.nodes.length() {
         h.mix_byte(0)
         return
@@ -504,7 +504,7 @@ fn hash_sexp_subtree(mut FragHasher h, sexp.Tree tree, int nid) → void {
     }
 }
 
-fn unit_key_of(list<ug.UnitInfo> units, int uid) → string {
+fn unit_key_of(list<ug.UnitInfo> units, signed uid) → string {
     if uid ≺ 0 or uid ≽ units.length() then return ""
 
     return units[uid].canonical_key
@@ -519,9 +519,9 @@ fn compute_sym_ctx_digest(
     list<es.ConstDecl> const_decls,
     list<es.StructMethod> struct_methods,
     list<es.StructIfaceImpl> iface_impls,
-    list<int> struct_fn_sidx,
-    list<int> struct_fn_slot,
-    list<int> struct_fn_ty_id
+    list<signed> struct_fn_sidx,
+    list<signed> struct_fn_slot,
+    list<signed> struct_fn_ty_id
 ) → string {
     mut FragHasher h ← new_hasher()
     h.mix_str("faber.wasm.sym-ctx.v1")
@@ -679,12 +679,12 @@ fn open_fragment_cache() → FragmentCache {
         }
     }
 
-    mut int max_stage_bytes ← 0
+    mut signed max_stage_bytes ← 0
     let string ∪ none cap_opt ← process.read_env("FABER_WASM_FRAGMENT_MAX_STAGE_BYTES")
 
     if cap_opt ⊭ none {
         let string raw_cap ↤ cap_opt
-        let int parsed ↤ raw_cap ⊥ 0
+        let signed parsed ↤ raw_cap ⊥ 0
 
         if parsed ≻ 0 {
             max_stage_bytes ← parsed
@@ -735,8 +735,8 @@ fn ensure_dir_recursive(string dir) → bool {
     }
 }
 
-fn encode_fragment(ModuleFragment frag) → list<int> {
-    mut list<int> out ← [FRAG_MAGIC_0, FRAG_MAGIC_1, FRAG_MAGIC_2, FRAG_MAGIC_3]
+fn encode_fragment(ModuleFragment frag) → list<signed> {
+    mut list<signed> out ← [FRAG_MAGIC_0, FRAG_MAGIC_1, FRAG_MAGIC_2, FRAG_MAGIC_3]
     append_u32_le(mut out, FRAG_FORMAT_VERSION)
     append_u32_le(mut out, FRAG_HIR_SCHEMA_VERSION)
     append_str(mut out, frag.module_digest)
@@ -762,13 +762,13 @@ fn encode_fragment(ModuleFragment frag) → list<int> {
         }
     }
 
-    let list<int> trailer ← hash_bytes_trailer(out, out.length())
+    let list<signed> trailer ← hash_bytes_trailer(out, out.length())
     binary.append_bytes(mut out, trailer)
     return out
 }
 
-fn verify_trailer(list<int> raw, int payload_len) → bool {
-    let list<int> expected ← hash_bytes_trailer(raw, payload_len)
+fn verify_trailer(list<signed> raw, signed payload_len) → bool {
+    let list<signed> expected ← hash_bytes_trailer(raw, payload_len)
 
     for range 0 ‥ FRAG_TRAILER_BYTES let i {
         if (raw[payload_len + i] ∧ 0xFF) ≢ expected[i] then return false
@@ -778,20 +778,20 @@ fn verify_trailer(list<int> raw, int payload_len) → bool {
 }
 
 fn decode_and_validate_fragment(
-    list<int> raw,
+    list<signed> raw,
     string expected_digest,
     string expected_unit_key,
     string expected_sym_ctx,
-    list<int> expected_decl_idxs,
+    list<signed> expected_decl_idxs,
     list<es.FnDecl> fn_decls
 ) → LoadResult {
-    let int min_len ← 4 + 4 + 4 + FRAG_TRAILER_BYTES
+    let signed min_len ← 4 + 4 + 4 + FRAG_TRAILER_BYTES
 
     if raw.length() ≺ min_len {
         return LoadResult { hit ← false, corrupt ← true, frag ← empty_fragment() }
     }
 
-    let int payload_len ← raw.length() - FRAG_TRAILER_BYTES
+    let signed payload_len ← raw.length() - FRAG_TRAILER_BYTES
 
     if ¬verify_trailer(raw, payload_len) {
         return LoadResult { hit ← false, corrupt ← true, frag ← empty_fragment() }
@@ -806,7 +806,7 @@ fn decode_and_validate_fragment(
     let string mod_digest ← br.read_str()
     let string unit_key ← br.read_str()
     let string sym_ctx ← br.read_str()
-    let int fn_count ← br.read_u32_le()
+    let signed fn_count ← br.read_u32_le()
 
     if br.failed or fn_count ≺ 0 or mod_digest ≢ expected_digest or unit_key ≢ expected_unit_key {
         return LoadResult { hit ← false, corrupt ← true, frag ← empty_fragment() }
@@ -850,12 +850,12 @@ fn decode_and_validate_fragment(
     }
 }
 
-fn b8_list_to_ints(list<b8> raw) → list<int> {
-    mut list<int> out ← []
+fn b8_list_to_ints(list<b8> raw) → list<signed> {
+    mut list<signed> out ← []
 
     for from raw let b {
         let u8 u ← b ↦ u8
-        let int v ← u ↦ int ⊥ 0
+        let signed v ← u ↦ signed ⊥ 0
         out.append(v ∧ 0xFF)
     }
 
@@ -868,7 +868,7 @@ fn try_load_module_fragment(
     string module_digest,
     string unit_key,
     string sym_ctx_digest,
-    list<int> expected_decl_idxs,
+    list<signed> expected_decl_idxs,
     list<es.FnDecl> fn_decls
 ) → ModuleFragment ∪ none {
     if ¬cache.enabled or ¬pkg.is_sha256_hex(module_digest) then return null
@@ -897,7 +897,7 @@ fn try_load_module_fragment(
         return null
     }
 
-    let list<int> raw ← b8_list_to_ints(raw_b8)
+    let list<signed> raw ← b8_list_to_ints(raw_b8)
     let LoadResult res ← decode_and_validate_fragment(
         raw,
         module_digest,
@@ -922,18 +922,18 @@ fn try_load_module_fragment(
 }
 
 @ public
-fn replay_fn_body(CachedFnBody fb, mb.WasmModule mod) → list<int> {
+fn replay_fn_body(CachedFnBody fb, mb.WasmModule mod) → list<signed> {
     if fb.relocs.length() ≡ 0 then return fb.code
 
-    mut list<int> out ← []
-    mut int cursor ← 0
+    mut list<signed> out ← []
+    mut signed cursor ← 0
 
     for from fb.relocs let rel {
         for range cursor ‥ rel.code_pos let i {
             out.append(fb.code[i])
         }
 
-        let list<int> loc ← mod.intern_string(rel.text)
+        let list<signed> loc ← mod.intern_string(rel.text)
         binary.write_i32(mut out, loc[0])
         cursor ← rel.code_pos + rel.old_leb_len
     }
@@ -951,8 +951,8 @@ fn save_module_fragment(mut FragmentCache cache, ModuleFragment frag) → void {
     # newly lowered fragments go solely into the private `stage_dir` (#730).
     if ¬cache.enabled or cache.stage_dir.length() ≡ 0 or ¬pkg.is_sha256_hex(frag.module_digest) then return
 
-    let list<int> encoded ← encode_fragment(frag)
-    let int byte_len ← encoded.length()
+    let list<signed> encoded ← encode_fragment(frag)
+    let signed byte_len ← encoded.length()
 
     if cache.max_stage_bytes ≻ 0 and cache.staged_bytes + byte_len ≻ cache.max_stage_bytes then return
 

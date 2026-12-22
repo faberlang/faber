@@ -53,33 +53,33 @@ import from "norma:console"
 # WHY: pins the running answer of every spread form in one page, so a
 # regression in the expander shows up as one wrong row, not as a compile error.
 
-fn varsum(list<int> xs) → int {
+fn varsum(list<signed> xs) → signed {
     return xs.sum()
 }
 
-fn sum3(int a, int b, int c) → int {
+fn sum3(signed a, signed b, signed c) → signed {
     return a + b + c
 }
 
 main {
     # (a) twice, empty, inline literal, mixed with positionals
-    let list<int> a ← [1, 2]
-    let list<int> e ← empty
+    let list<signed> a ← [1, 2]
+    let list<signed> e ← empty
     console.out ⇇ "§\n"([spread a, spread a])
     console.out ⇇ "§\n"([0, spread e, 9])
     console.out ⇇ "§\n"([spread [7, 8], spread a])
     console.out ⇇ "§\n"(varsum([spread a, 3]))
 
     # (b) self-alias: the source is read before the store lands
-    mut list<int> b ← [1, 2]
+    mut list<signed> b ← [1, 2]
     b ← [spread b, spread b]
     console.out ⇇ "§\n"(b)
-    let list<int> c ← [spread b]
+    let list<signed> c ← [spread b]
     b.append(9)
     console.out ⇇ "§\n"(c.length())
 
     # (c) the whole argument list expands into positional parameters
-    let list<int> d ← [1, 2, 3]
+    let list<signed> d ← [1, 2, 3]
     console.out ⇇ "§\n"(sum3(spread d))
 }
 

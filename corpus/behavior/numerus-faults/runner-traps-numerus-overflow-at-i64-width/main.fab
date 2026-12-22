@@ -13,8 +13,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus max ← 9223372036854775807
-    sit numerus over ← max + 1
+    sit signatus max ← 9223372036854775807
+    sit signatus over ← max + 1
     console.out ⇇ "§\n"(over)
 }
 

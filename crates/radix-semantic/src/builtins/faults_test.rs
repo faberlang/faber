@@ -183,8 +183,8 @@ fn naming_one_family_injects_only_that_family() {
 #[test]
 fn conversion_without_family_spelling_injects_conversion_fault() {
     let unit = analyze_source_la(concat!(
-        "functio g(textus s) → numerus {\n",
-        "    fac { redde s ↦ numerus } cape err { redde 0 }\n",
+        "functio g(textus s) → signatus {\n",
+        "    fac { redde s ↦ signatus } cape err { redde 0 }\n",
         "}\n",
     ));
     assert!(unit.is_ok(), "expected no errors: {:?}", unit.diagnostics);
@@ -228,7 +228,7 @@ fn unused_families_inject_no_declaration() {
 fn family_named_method_injects_only_that_family_and_stays_green() {
     let mut unit = analyze_source_la(concat!(
         "genus Foedus {\n",
-        "    functio IndexFault() → numerus {\n",
+        "    functio IndexFault() → signatus {\n",
         "        redde 1\n",
         "    }\n",
         "}\n",
@@ -409,9 +409,9 @@ fn register_for_analysis_skips_fault_families_when_unreferenced() {
 fn conversion_assign_forms_seed_conversion_fault() {
     let cases = [
         concat!(
-            "functio lege(valor raw) → numerus {\n",
+            "functio lege(valor raw) → signatus {\n",
             "    fac {\n",
-            "        sit numerus n ↤ raw\n",
+            "        sit signatus n ↤ raw\n",
             "        redde n\n",
             "    }\n",
             "    cape err {\n",
@@ -421,7 +421,7 @@ fn conversion_assign_forms_seed_conversion_fault() {
         ),
         concat!(
             "genus Row {\n",
-            "    sit numerus n\n",
+            "    sit signatus n\n",
             "}\n",
             "functio lege(valor raw) → Row {\n",
             "    fac {\n",
@@ -433,9 +433,9 @@ fn conversion_assign_forms_seed_conversion_fault() {
             "}\n",
         ),
         concat!(
-            "functio lege(lista<valor> xs) → numerus {\n",
+            "functio lege(lista<valor> xs) → signatus {\n",
             "    fac {\n",
-            "        itera ex xs sit n ↦ numerus {\n",
+            "        itera ex xs sit n ↦ signatus {\n",
             "            redde n\n",
             "        }\n",
             "        redde 0\n",

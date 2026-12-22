@@ -18,9 +18,9 @@ stderr_contains = "recursive_call"
 
 # This intentionally refused thread loop is not independent. Recursive helper expansion has no finite proof; rewrite it as a bounded, nonrecursive helper.
 @ nucleum
-functio spin(numerus x) → numerus { redde spin(x) }
+functio spin(signatus x) → signatus { redde spin(x) }
 @ nucleum
-functio kernel(varia tensor<numerus, [4]> output, de tensor<numerus, [4]> src) → vacuum {
+functio kernel(varia tensor<signatus, [4]> output, de tensor<signatus, [4]> src) → vacuum {
     itera ex src apud [i] filum lane sit value { output[i] ← spin(value) }
 }
 incipit {}

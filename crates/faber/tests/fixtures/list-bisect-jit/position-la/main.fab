@@ -8,15 +8,15 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> xs ← [10, 20, 20, 30]
+    sit lista<signatus> xs ← [10, 20, 20, 30]
     console.out ⇇ "§\n"(xs.biseca(20))
     console.out ⇇ "§\n"(xs.biseca<via superior>(20))
     console.out ⇇ "§\n"(xs.biseca(5))
     console.out ⇇ "§\n"(xs.biseca(35))
-    console.out ⇇ "§\n"(xs.positio(functio (numerus v) ∴ v ≻ 10))
-    console.out ⇇ "§\n"(xs.positio(functio (numerus v) ∴ v ≻ 99))
-    console.out ⇇ "§\n"(xs.positio(functio (numerus v) ∴ v ≡ 20))
-    sit lista<numerus> vacua ← []
+    console.out ⇇ "§\n"(xs.positio(functio (signatus v) ∴ v ≻ 10))
+    console.out ⇇ "§\n"(xs.positio(functio (signatus v) ∴ v ≻ 99))
+    console.out ⇇ "§\n"(xs.positio(functio (signatus v) ∴ v ≡ 20))
+    sit lista<signatus> vacua ← []
     console.out ⇇ "§\n"(vacua.biseca(20))
     console.out ⇇ "§\n"(vacua.biseca<via superior>(20))
 }

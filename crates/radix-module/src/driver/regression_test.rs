@@ -32,7 +32,7 @@ locale = "en"
 
 +++ faber
 main {
-    let (int) → int ⇥ string guard ← fn (int x) → int ⇥ string {
+    let (signed) → signed ⇥ string guard ← fn (signed x) → signed ⇥ string {
         if x ≻ 3 {
             throw "too big"
         }
@@ -250,16 +250,16 @@ fn tuple_return_and_literal_roundtrip_losslessly_through_faber_codegen() {
     // Before fix: the canonical emitter collapsed `iuncta<...>` return types
     // to `ignotum` and rendered tuple literals as `(a, b)` parens, which the
     // parser rejects (PARSE001). The typed construction form must survive.
-    let source = r#"functio pair() → iuncta<numerus, textus> {
-  redde iuncta<numerus, textus> [1, "salve"]
+    let source = r#"functio pair() → iuncta<signatus, textus> {
+  redde iuncta<signatus, textus> [1, "salve"]
 }"#;
     let output = super::faber_roundtrip(source);
     assert!(
-        output.contains("→ iuncta<numerus, textus>"),
+        output.contains("→ iuncta<signatus, textus>"),
         "tuple return type must be preserved, got:\n{output}"
     );
     assert!(
-        output.contains("redde iuncta<numerus, textus> [1, \"salve\"]"),
+        output.contains("redde iuncta<signatus, textus> [1, \"salve\"]"),
         "typed tuple literal must be preserved, got:\n{output}"
     );
     assert!(
@@ -315,7 +315,7 @@ fn guarded_itera_roundtrips_through_faber_codegen() {
 #[cfg(feature = "hir-faber")]
 fn match_alias_and_multi_subject_roundtrip_through_faber_codegen() {
     let source = r#"discretio Res {
-  Click { numerus x numerus y },
+  Click { signatus x signatus y },
   Quit
 }
 
@@ -390,22 +390,22 @@ fn rejects_old_rename_aliases_as_postfix_operators() {
 #[cfg(feature = "hir-faber")]
 fn faber_output_prefers_anonymous_fn_closure_syntax() {
     let source = r"incipit {
-  sit _ double ← functio (numerus x) ∴ x * 2
+  sit _ double ← functio (signatus x) ∴ x * 2
 }";
     let result = super::faber_emit("test.fab", source);
 
     let Some(output) = result.output else {
         panic!("expected Faber output");
     };
-    assert!(output.code.contains("functio (numerus x) ∴ x * 2"));
-    assert!(!output.code.contains("clausura numerus x"));
+    assert!(output.code.contains("functio (signatus x) ∴ x * 2"));
+    assert!(!output.code.contains("clausura signatus x"));
 }
 
 #[test]
 fn compact_do_closure_infers_local_return_type() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
-  sit _ predicate ← functio (numerus n) {
+  sit _ predicate ← functio (signatus n) {
     redde n ≻ 1
   }
 }";
@@ -418,7 +418,7 @@ fn compact_do_closure_infers_local_return_type() {
 fn contextual_compact_do_closure_infers_local_return_type() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
-  sit (numerus) → bivalens predicate ← functio (numerus n) {
+  sit (signatus) → bivalens predicate ← functio (signatus n) {
     redde n ≻ 1
   }
 }";
@@ -436,7 +436,7 @@ fn contextual_compact_do_closure_infers_local_return_type() {
 fn compact_do_closure_rejects_throw_without_local_error_channel() {
     let session = test_session_la(Target::HirTypeScript);
     let source = r#"functio outer() ⇥ textus {
-  sit _ failer ← functio (numerus n) {
+  sit _ failer ← functio (signatus n) {
     iace "bad"
   }
 }"#;
@@ -461,7 +461,7 @@ fn compact_do_closure_rejects_throw_without_local_error_channel() {
 fn compact_do_closure_accepts_local_catch_without_error_channel() {
     let session = Session::new(Config::default().with_latin_locale().with_dev_locale_root());
     let source = r#"incipit {
-  sit _ handled ← functio (numerus n) {
+  sit _ handled ← functio (signatus n) {
     fac { iace "bad" } cape err { nota err }
   }
 }"#;
@@ -494,7 +494,7 @@ incipit {
 fn legacy_block_closure_infers_local_return_type() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
-  sit _ predicate ← functio (numerus n) {
+  sit _ predicate ← functio (signatus n) {
     redde n ≻ 1
   }
 }";
@@ -612,13 +612,13 @@ fn from_destructured_object_fields_can_be_used_in_arithmetic() {
     let source = r"incipit {
   sit _ point ← Point { x = 4, y = 6 }
   ex point sit x, y
-  sit numerus sum ← x + y
+  sit signatus sum ← x + y
   nota sum
 }
 
 genus Point {
-  varia numerus x = 0
-  varia numerus y = 0
+  varia signatus x = 0
+  varia signatus y = 0
 }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
@@ -653,7 +653,7 @@ fn array_destructured_vars_can_be_used_in_arithmetic() {
 #[test]
 fn method_return_values_can_participate_in_numeric_comparisons() {
     let session = test_session_la(Target::HirRust);
-    let source = r#"functio accessArray(lista<numerus> items, numerus index) → numerus {
+    let source = r#"functio accessArray(lista<signatus> items, signatus index) → signatus {
   si index ≺ 0 aut index ≽ items.longitudo() {
     mori "Index out of bounds"
   }
@@ -733,7 +733,7 @@ incipit {
     );
 
     let bad_default = r#"genus User {
-  varia numerus score = "bad"
+  varia signatus score = "bad"
 }
 
 incipit {
@@ -822,11 +822,11 @@ fn optional_params_no_longer_require_all_arguments() {
   redde titulus
 }
 
-functio paginate(numerus pagina vel 1, numerus per_pagina vel 10) → numerus {
+functio paginate(signatus pagina vel 1, signatus per_pagina vel 10) → signatus {
   redde pagina + per_pagina
 }
 
-functio analyze(textus source, numerus ∪ nihil depth vel nulla) → numerus {
+functio analyze(textus source, signatus ∪ nihil depth vel nulla) → signatus {
   si depth ⊨ nihil {
     redde source.longitudo()
   }
@@ -923,7 +923,7 @@ fn array_method_closure_argument_no_longer_reports_argument_type_mismatch() {
     let session = test_session_la(Target::HirRust);
     let source = r"incipit {
   sit _ numbers ← [1, 2, 3]
-  nota numbers.map(functio (numerus x) ∴ x * 2)
+  nota numbers.map(functio (signatus x) ∴ x * 2)
 }";
     let result = compile(&session, "test.fab", source, ModuleCompileRequest::default());
 
@@ -940,8 +940,8 @@ fn array_method_closure_argument_no_longer_reports_argument_type_mismatch() {
 fn self_field_assignment_no_longer_reports_assignment_type_mismatch() {
     let session = test_session_la(Target::HirRust);
     let source = r"genus Circulus {
-  varia numerus diameter = 1
-  functio crescere(numerus factor) → vacuum {
+  varia signatus diameter = 1
+  functio crescere(signatus factor) → vacuum {
     ego.diameter ← ego.diameter * factor
   }
 }
@@ -1073,12 +1073,12 @@ fn recovered_parse_co_reports_parse_and_semantic_errors() {
     // resolve error.
     let session = test_session_la(Target::HirRust);
     let source = r"
-functio broken() → numerus {
-    redde ∷ numerus
+functio broken() → signatus {
+    redde ∷ signatus
     redde ∷ numerus
 }
 
-functio uses_undefined() → numerus {
+functio uses_undefined() → signatus {
     redde definitely_not_defined
 }
 ";
@@ -1144,8 +1144,8 @@ locale = "en"
 class LmCursor {
     let string corpus
     let string split
-    let int document
-    let int window
+    let signed document
+    let signed window
 }
 
 fn versioned_wire(string version, list<string> fields) → string {
@@ -1158,7 +1158,7 @@ fn versioned_wire(string version, list<string> fields) → string {
     return wire
 }
 
-fn parse_versioned_wire(string wire, string version, int field_count) → list<string> ∪ none {
+fn parse_versioned_wire(string wire, string version, signed field_count) → list<string> ∪ none {
     let list<string> parts ← wire.split("#")
 
     if parts.length() ≢ field_count or parts.get(0) coalesce "" ≢ version then return null
@@ -1166,10 +1166,10 @@ fn parse_versioned_wire(string wire, string version, int field_count) → list<s
     return parts
 }
 
-fn parse_integer(string text) → int ∪ none {
+fn parse_integer(string text) → signed ∪ none {
     if text.length() ≡ 0 then return null
 
-    mut int value ← 0
+    mut signed value ← 0
 
     do {
         value ↤ text
@@ -1201,8 +1201,8 @@ fn lm_cursor_parse(string wire) → LmCursor ∪ none {
 
     if parsed_document ⊨ none or parsed_window ⊨ none then return null
 
-    let int document ← parsed_document coalesce 0
-    let int window ← parsed_window coalesce 0
+    let signed document ← parsed_document coalesce 0
+    let signed window ← parsed_window coalesce 0
     return LmCursor { corpus = corpus, split = split, document = document, window = window }
 }
 
@@ -1324,7 +1324,7 @@ fn ascii_comparison_in_reduce_body_records_the_retirement_identity() {
 locale = "en"
 
 +++ faber
-fn negative() → int {
+fn negative() → signed {
     return -3
 }
 

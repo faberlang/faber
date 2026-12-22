@@ -11,6 +11,6 @@ union NnError {
 }
 
 @ public
-fn linear_carrier(int x) → int ⇥ NnError {
+fn linear_carrier(signed x) → signed ⇥ NnError {
     return 42
 }

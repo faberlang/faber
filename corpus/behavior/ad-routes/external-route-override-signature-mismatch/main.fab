@@ -8,7 +8,7 @@ host = "@demo/host"
 +++ faber
 answer 'host:greet' (string name) external → string
 
-answer 'host:greet' (int count) → string {
+answer 'host:greet' (signed count) → string {
     return "wrong"
 }
 

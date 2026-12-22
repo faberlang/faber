@@ -14,7 +14,7 @@ describe "listener_port_and_close" {
         do {
             let listener.Listener server ← net.listen(0)
             assert server.id ≻ 0
-            let int port ← server.port()
+            let signed port ← server.port()
             assert port ≻ 0
             server.close()
         }
@@ -28,7 +28,7 @@ describe "listener_accept_returns_socket" {
     test "accept yields a live peer socket connected to the bound port" {
         do {
             let listener.Listener server ← net.listen(0)
-            let int port ← server.port()
+            let signed port ← server.port()
             assert port ≻ 0
             let connection.Socket client ← net.connect("127.0.0.1", port, false)
             let connection.Socket peer ← server.accept()

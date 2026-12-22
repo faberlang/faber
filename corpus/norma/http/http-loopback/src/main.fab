@@ -22,8 +22,8 @@ import from "norma:http/headers"
 import from "norma:http/server"
 
 main {
-    let int handle ↤ call 'http:listen' ([0 ↦ value])
-    let int port ↤ call 'http:port' (handle)
+    let signed handle ↤ call 'http:listen' ([0 ↦ value])
+    let signed port ↤ call 'http:port' (handle)
     assert port ≻ 0
     let string base ← "http://127.0.0.1:§"(port)
     mut headers.Headers request_headers ← headers.empty()

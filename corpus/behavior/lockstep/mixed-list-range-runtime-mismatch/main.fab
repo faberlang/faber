@@ -10,7 +10,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn walk(list<int> xs, int n) → void {
+fn walk(list<signed> xs, signed n) → void {
     for from xs with 0 ‥ n let x with i {
         console.out ⇇ "§\n"("body")
     }

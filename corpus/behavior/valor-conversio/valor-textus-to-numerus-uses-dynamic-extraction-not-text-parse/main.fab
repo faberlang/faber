@@ -10,11 +10,11 @@ importa ex "norma:console"
 
 incipit {
     sit textus staticText ← "5"
-    sit numerus parsed ← staticText ↦ numerus
+    sit signatus parsed ← staticText ↦ signatus
     console.out ⇇ "§\n"(parsed)
 
     sit valor dynamicText ← "5"
-    sit numerus recovered ← dynamicText ↦ numerus ⊥ 0
+    sit signatus recovered ← dynamicText ↦ signatus ⊥ 0
     console.out ⇇ "§\n"(recovered)
 }
 

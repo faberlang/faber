@@ -153,7 +153,9 @@ impl ContractFieldType {
     pub fn from_builtin_head(head: BuiltinTypeHead) -> Option<Self> {
         match head {
             BuiltinTypeHead::Primitive(Primitive::String) => Some(Self::Text),
-            BuiltinTypeHead::Primitive(Primitive::Int) => Some(Self::Int),
+            BuiltinTypeHead::Primitive(Primitive::Int)
+            | BuiltinTypeHead::Signed
+            | BuiltinTypeHead::Unsigned => Some(Self::Int),
             BuiltinTypeHead::Primitive(Primitive::Float) => Some(Self::Float),
             BuiltinTypeHead::Primitive(Primitive::Bool) => Some(Self::Bool),
             _ => None,

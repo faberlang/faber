@@ -16,24 +16,24 @@ import from "./cli"
 
 import from "./report"
 
-const int TERM_GRACE_MS = 500
+const signed TERM_GRACE_MS = 500
 
-const int KILL_WAIT_MS = 500
+const signed KILL_WAIT_MS = 500
 
-const int TERMINATE_POLL_MS = 25
+const signed TERMINATE_POLL_MS = 25
 
 @ public
 class GroupSample {
     let bool ok
     let bool leader_alive
-    let int live_count
-    let int total_rss_bytes
+    let signed live_count
+    let signed total_rss_bytes
     let string ∪ none error_message
 }
 
 @ public
 class TerminateOutcome {
-    let int remaining
+    let signed remaining
     let bool cleaned
     let bool escalated_kill
     let string ∪ none error_message
@@ -43,7 +43,7 @@ class TerminateOutcome {
 class StagedFileCheck {
     let bool exists
     let bool valid_regular
-    let int byte_length
+    let signed byte_length
     let string ∪ none error_message
 }
 
@@ -84,9 +84,9 @@ fn split_whitespace_fields(string line) → list<string> {
     return fields
 }
 
-fn parse_int_or_neg1(string s) → int {
+fn parse_int_or_neg1(string s) → signed {
     do {
-        let int n ↤ s
+        let signed n ↤ s
         return n
     }
     catch err {
@@ -95,19 +95,19 @@ fn parse_int_or_neg1(string s) → int {
     }
 }
 
-fn parse_ps_rows(string out, int pgid, int leader_pid) → GroupSample {
+fn parse_ps_rows(string out, signed pgid, signed leader_pid) → GroupSample {
     mut bool leader_alive ← false
-    mut int live_count ← 0
-    mut int total_rss_bytes ← 0
+    mut signed live_count ← 0
+    mut signed total_rss_bytes ← 0
 
     for from out.split("\n") let line {
         let list<string> fields ← split_whitespace_fields(line)
 
         if fields.length() ≽ 4 {
-            let int row_pid ← parse_int_or_neg1(fields[0])
-            let int row_pgid ← parse_int_or_neg1(fields[1])
+            let signed row_pid ← parse_int_or_neg1(fields[0])
+            let signed row_pgid ← parse_int_or_neg1(fields[1])
             let string row_stat ← fields[2]
-            let int row_rss_kib ← parse_int_or_neg1(fields[3])
+            let signed row_rss_kib ← parse_int_or_neg1(fields[3])
 
             if row_pgid ≡ pgid and ¬ row_stat.starts_with("Z") {
                 live_count ↑
@@ -131,7 +131,7 @@ fn failed_group_sample(string message) → GroupSample {
 }
 
 @ public
-fn parse_group_sample_result(int pgid, int leader_pid, value res) → GroupSample {
+fn parse_group_sample_result(signed pgid, signed leader_pid, value res) → GroupSample {
     if res ⊨ none {
         return failed_group_sample("failed to execute ps while inspecting process group §"(pgid))
     }
@@ -140,7 +140,7 @@ fn parse_group_sample_result(int pgid, int leader_pid, value res) → GroupSampl
         return failed_group_sample("ps capture returned non-map result while inspecting process group §"(pgid))
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
 
     if status ≢ 0 {
         let string err_out ← (value.get(res, "stderr") ↦ string ⊥ "").trim()
@@ -164,7 +164,7 @@ fn parse_group_sample_result(int pgid, int leader_pid, value res) → GroupSampl
 }
 
 @ public
-fn sample_group_with(int pgid, int leader_pid, string ps_bin) → GroupSample {
+fn sample_group_with(signed pgid, signed leader_pid, string ps_bin) → GroupSample {
     if pgid ≼ 1 {
         return GroupSample { ok ← false, leader_alive ← false, live_count ← 0, total_rss_bytes ← 0, error_message ← "invalid process group id: §"(pgid) }
     }
@@ -173,11 +173,11 @@ fn sample_group_with(int pgid, int leader_pid, string ps_bin) → GroupSample {
     return parse_group_sample_result(pgid, leader_pid, res)
 }
 
-fn sample_group(int pgid, int leader_pid) → GroupSample {
+fn sample_group(signed pgid, signed leader_pid) → GroupSample {
     return sample_group_with(pgid, leader_pid, ps_binary())
 }
 
-fn signal_group_with(int pgid, string sig_name, string kill_bin) → void {
+fn signal_group_with(signed pgid, string sig_name, string kill_bin) → void {
     # Safety guard: never signal PID/PGID 0, -1, or init (1).
     if pgid ≼ 1 {
         return
@@ -186,12 +186,12 @@ fn signal_group_with(int pgid, string sig_name, string kill_bin) → void {
     let value ? ← process.capture([kill_bin, "-" + sig_name, "--", "-§"(pgid)]) ⊥ null
 }
 
-fn wait_for_group_exit_with(int pgid, int leader_pid, int max_wait_ms, string ps_bin) → GroupSample {
-    let int start_ns ← time.monotonic()
+fn wait_for_group_exit_with(signed pgid, signed leader_pid, signed max_wait_ms, string ps_bin) → GroupSample {
+    let signed start_ns ← time.monotonic()
     mut GroupSample latest ← sample_group_with(pgid, leader_pid, ps_bin)
 
     for ∞ while latest.ok and latest.live_count ≻ 0 {
-        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        let signed elapsed_ms ← (time.monotonic() - start_ns) / 1000000
 
         if elapsed_ms ≽ max_wait_ms {
             break
@@ -205,7 +205,7 @@ fn wait_for_group_exit_with(int pgid, int leader_pid, int max_wait_ms, string ps
 }
 
 @ public
-fn terminate_group_with(int pgid, int leader_pid, string ps_bin, string kill_bin) → TerminateOutcome {
+fn terminate_group_with(signed pgid, signed leader_pid, string ps_bin, string kill_bin) → TerminateOutcome {
     if pgid ≼ 1 {
         return TerminateOutcome { remaining ← -1, cleaned ← false, escalated_kill ← false, error_message ← "refusing to signal invalid process group id: §"(pgid) }
     }
@@ -228,7 +228,7 @@ fn terminate_group_with(int pgid, int leader_pid, string ps_bin, string kill_bin
     return TerminateOutcome { remaining ← sample.live_count, cleaned ← sample.live_count ≡ 0, escalated_kill ← escalated, error_message ← null }
 }
 
-fn terminate_group(int pgid, int leader_pid) → TerminateOutcome {
+fn terminate_group(signed pgid, signed leader_pid) → TerminateOutcome {
     return terminate_group_with(pgid, leader_pid, ps_binary(), kill_binary())
 }
 
@@ -251,7 +251,7 @@ fn inspect_staged_file(string path) → StagedFileCheck {
     }
 
     do {
-        let int sz ← fs.byte_length(path)
+        let signed sz ← fs.byte_length(path)
         return StagedFileCheck { exists ← true, valid_regular ← true, byte_length ← sz, error_message ← null }
     }
     catch err {
@@ -260,7 +260,7 @@ fn inspect_staged_file(string path) → StagedFileCheck {
 }
 
 @ public
-fn staged_file_size(string path) → int {
+fn staged_file_size(string path) → signed {
     let StagedFileCheck check ← inspect_staged_file(path)
 
     if ¬ check.exists {
@@ -296,7 +296,7 @@ fn substitute_out_placeholder(list<string> cmd, string staging_path) → list<st
     return resolved
 }
 
-fn max_int(int a, int b) → int {
+fn max_int(signed a, signed b) → signed {
     if a ≽ b then return a
 
     return b
@@ -353,9 +353,9 @@ class LimitBreach {
 }
 
 class PollOutcome {
-    let int peak_rss_bytes
-    let int peak_output_bytes
-    let int samples
+    let signed peak_rss_bytes
+    let signed peak_output_bytes
+    let signed samples
     let LimitBreach ∪ none breach
 }
 
@@ -365,26 +365,26 @@ class OutcomeDecision {
     let string message
 }
 
-fn check_limits(cli.CliOptions opts, int elapsed_ms, int rss_bytes, int out_bytes) → LimitBreach ∪ none {
+fn check_limits(cli.CliOptions opts, signed elapsed_ms, signed rss_bytes, signed out_bytes) → LimitBreach ∪ none {
     let string ∪ none cancel_file ← opts.cancel_file
 
     if cancel_file ≢ null and fs.exists(cancel_file) {
         return LimitBreach { reason ← "cancelled", message ← "cooperative cancellation trigger detected: §"(cancel_file) }
     }
 
-    let int ∪ none max_wall_ms ← opts.max_wall_ms
+    let signed ∪ none max_wall_ms ← opts.max_wall_ms
 
     if max_wall_ms ≢ null and elapsed_ms ≽ max_wall_ms {
         return LimitBreach { reason ← "timeout", message ← "wall-time budget exceeded (§ ms >= § ms)"(elapsed_ms, max_wall_ms) }
     }
 
-    let int ∪ none max_rss_bytes ← opts.max_rss_bytes
+    let signed ∪ none max_rss_bytes ← opts.max_rss_bytes
 
     if max_rss_bytes ≢ null and rss_bytes ≻ max_rss_bytes {
         return LimitBreach { reason ← "memory_limit", message ← "sampled process-group RSS exceeded budget (§ bytes > § bytes)"(rss_bytes, max_rss_bytes) }
     }
 
-    let int ∪ none max_output_bytes ← opts.max_output_bytes
+    let signed ∪ none max_output_bytes ← opts.max_output_bytes
 
     if max_output_bytes ≢ null and out_bytes ≻ max_output_bytes {
         return LimitBreach { reason ← "output_size_limit", message ← "staged output size exceeded budget (§ bytes > § bytes)"(out_bytes, max_output_bytes) }
@@ -393,7 +393,7 @@ fn check_limits(cli.CliOptions opts, int elapsed_ms, int rss_bytes, int out_byte
     return null
 }
 
-fn check_sample_and_stage(int pgid, string staging_path, GroupSample sample, StagedFileCheck stage_check) → LimitBreach ∪ none {
+fn check_sample_and_stage(signed pgid, string staging_path, GroupSample sample, StagedFileCheck stage_check) → LimitBreach ∪ none {
     if ¬ sample.ok {
         return LimitBreach { reason ← "process_error", message ← sample.error_message ⁇ "failed to inspect process group §"(pgid) }
     }
@@ -405,13 +405,13 @@ fn check_sample_and_stage(int pgid, string staging_path, GroupSample sample, Sta
     return null
 }
 
-fn poll_until_exit(cli.CliOptions opts, int pgid, int leader_pid, string staging_path, int start_ns) → PollOutcome {
-    mut int peak_rss_bytes ← 0
-    mut int peak_output_bytes ← 0
-    mut int samples ← 0
+fn poll_until_exit(cli.CliOptions opts, signed pgid, signed leader_pid, string staging_path, signed start_ns) → PollOutcome {
+    mut signed peak_rss_bytes ← 0
+    mut signed peak_output_bytes ← 0
+    mut signed samples ← 0
 
     for ∞ {
-        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        let signed elapsed_ms ← (time.monotonic() - start_ns) / 1000000
         let GroupSample sample ← sample_group(pgid, leader_pid)
         let StagedFileCheck stage_check ← inspect_staged_file(staging_path)
 
@@ -445,19 +445,19 @@ fn poll_until_exit(cli.CliOptions opts, int pgid, int leader_pid, string staging
 }
 
 class ReapOutcome {
-    let int exit_code
-    let int remaining
+    let signed exit_code
+    let signed remaining
     let string ∪ none error_message
 }
 
-fn reap_and_clean_group(process.Subprocess child, int pgid, bool breached) → ReapOutcome {
+fn reap_and_clean_group(process.Subprocess child, signed pgid, bool breached) → ReapOutcome {
     if breached {
         let TerminateOutcome term ← terminate_group(pgid, child.pid)
-        let int exit_code ← process.wait(child) ⊥ -1
+        let signed exit_code ← process.wait(child) ⊥ -1
         return ReapOutcome { exit_code ← exit_code, remaining ← term.remaining, error_message ← term.error_message }
     }
 
-    let int exit_code ← process.wait(child) ⊥ -1
+    let signed exit_code ← process.wait(child) ⊥ -1
     let GroupSample leftover ← sample_group(pgid, child.pid)
 
     if ¬ leftover.ok or leftover.live_count ≻ 0 {
@@ -469,7 +469,7 @@ fn reap_and_clean_group(process.Subprocess child, int pgid, bool breached) → R
 }
 
 @ public
-fn promote_or_fail(string staging_path, string out_path, int exit_code, int final_out_bytes, int ∪ none max_output_bytes) → OutcomeDecision {
+fn promote_or_fail(string staging_path, string out_path, signed exit_code, signed final_out_bytes, signed ∪ none max_output_bytes) → OutcomeDecision {
     if exit_code ≢ 0 {
         return OutcomeDecision { stop_reason ← "process_error", message ← "command exited with non-zero status §"(exit_code) }
     }
@@ -485,7 +485,7 @@ fn promote_or_fail(string staging_path, string out_path, int exit_code, int fina
         return OutcomeDecision { stop_reason ← "process_error", message ← msg }
     }
 
-    let int checked_bytes ← when final_out_bytes ≽ 0 then max_int(final_out_bytes, check.byte_length) else check.byte_length
+    let signed checked_bytes ← when final_out_bytes ≽ 0 then max_int(final_out_bytes, check.byte_length) else check.byte_length
 
     if max_output_bytes ≢ null and checked_bytes ≻ max_output_bytes {
         return OutcomeDecision { stop_reason ← "output_size_limit", message ← "final staged output size exceeded budget (§ bytes > § bytes)"(checked_bytes, max_output_bytes) }
@@ -500,7 +500,7 @@ fn promote_or_fail(string staging_path, string out_path, int exit_code, int fina
     }
 }
 
-fn resolve_run_decision(cli.CliOptions opts, string staging_path, LimitBreach ∪ none hit, ReapOutcome reaped, int final_out_bytes) → OutcomeDecision {
+fn resolve_run_decision(cli.CliOptions opts, string staging_path, LimitBreach ∪ none hit, ReapOutcome reaped, signed final_out_bytes) → OutcomeDecision {
     let string ∪ none reap_err ← reaped.error_message
     let bool cleanup_unverified ← reap_err ≢ null or reaped.remaining ≺ 0
     let string err_detail ← reap_err ⁇ "failed to verify process group cleanup"
@@ -524,7 +524,7 @@ fn run_bounded(cli.CliOptions opts) → report.RunReport {
     remove_if_exists(staging_path)
     let list<string> resolved_cmd ← substitute_out_placeholder(opts.command, staging_path)
     let process.SpawnOptions spawn_opts ← process.SpawnOptions { cwd ← opts.cwd ⁇ "", new_process_group ← true }
-    let int start_ns ← time.monotonic()
+    let signed start_ns ← time.monotonic()
     mut process.Subprocess ∪ none spawned ← null
     mut string spawn_err_msg ← ""
 
@@ -540,19 +540,19 @@ fn run_bounded(cli.CliOptions opts) → report.RunReport {
     }
 
     let process.Subprocess child ← spawned
-    let int pgid ← child.pid
+    let signed pgid ← child.pid
 
     if pgid ≼ 1 {
-        let int ? ← process.wait(child) ⊥ -1
+        let signed ? ← process.wait(child) ⊥ -1
         return spawn_error_report(opts, staging_path, had_prior_out, "refusing to monitor invalid child process group id: §"(pgid))
     }
 
     let PollOutcome poll ← poll_until_exit(opts, pgid, child.pid, staging_path, start_ns)
     let LimitBreach ∪ none hit ← poll.breach
     let ReapOutcome reaped ← reap_and_clean_group(child, pgid, hit ≢ null)
-    let int final_wall_ms ← (time.monotonic() - start_ns) / 1000000
-    let int final_out_bytes ← staged_file_size(staging_path)
-    let int peak_output_bytes ← when final_out_bytes ≽ 0 then max_int(poll.peak_output_bytes, final_out_bytes) else poll.peak_output_bytes
+    let signed final_wall_ms ← (time.monotonic() - start_ns) / 1000000
+    let signed final_out_bytes ← staged_file_size(staging_path)
+    let signed peak_output_bytes ← when final_out_bytes ≽ 0 then max_int(poll.peak_output_bytes, final_out_bytes) else poll.peak_output_bytes
     let OutcomeDecision decision ← resolve_run_decision(opts, staging_path, hit, reaped, final_out_bytes)
     let bool usable ← decision.stop_reason ≡ "completed"
     let report.Observed obs ← report.Observed { wall_time_ms ← final_wall_ms, peak_rss_bytes ← poll.peak_rss_bytes, output_bytes ← peak_output_bytes, samples ← poll.samples, exit_code ← reaped.exit_code, child_pgid ← pgid, group_cleaned ← reaped.remaining ≡ 0, remaining_group_processes ← reaped.remaining }
@@ -703,19 +703,19 @@ describe "charon-extract monitor helpers" {
             panic "failed to set up staging fixture: §"(err)
         }
 
-        let int sym_size ← staged_file_size(sym_file)
+        let signed sym_size ← staged_file_size(sym_file)
         let OutcomeDecision sym_dec ← promote_or_fail(sym_file, out_path, 0, 10, 1024)
         let string out_after_sym ← fs.read_file<string>(out_path) ⊥ ""
 
-        let int dangle_size ← staged_file_size(dangling_sym)
+        let signed dangle_size ← staged_file_size(dangling_sym)
         let OutcomeDecision dangle_dec ← promote_or_fail(dangling_sym, out_path, 0, 0, 1024)
         let string out_after_dangle ← fs.read_file<string>(out_path) ⊥ ""
 
-        let int dir_size ← staged_file_size(stage_dir)
+        let signed dir_size ← staged_file_size(stage_dir)
         let OutcomeDecision dir_dec ← promote_or_fail(stage_dir, out_path, 0, 0, 1024)
         let string out_after_dir ← fs.read_file<string>(out_path) ⊥ ""
 
-        let int ok_size ← staged_file_size(stage_ok)
+        let signed ok_size ← staged_file_size(stage_ok)
         let OutcomeDecision ok_dec ← promote_or_fail(stage_ok, out_path, 0, 6, 1024)
         let string out_after_ok ← fs.read_file<string>(out_path) ⊥ ""
         fs.remove_tree(tmp_dir) ⊥ pass

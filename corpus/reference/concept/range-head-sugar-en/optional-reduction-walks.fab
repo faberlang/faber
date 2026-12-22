@@ -49,7 +49,7 @@ main {
     console.out ⇇ "§\n"(reduce via first reverse -1 … 3 let k {
         return k ≺ 2
     })
-    let int negative ← -4
+    let signed negative ← -4
     console.out ⇇ "§\n"(reduce via max exclusive negative let k {
         return k + 1
     })

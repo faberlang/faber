@@ -100,15 +100,15 @@ fn three_shape_contextual_return_and_clause_ownership() {
 fn three_shape_expressions_and_declarations() {
     for source in [
         "functio f(bivalens redde, bivalens x) → bivalens { si x ∴ redde et x secus ∴ falsum }",
-        "functio f(numerus x) → numerus ∴ x * 2",
-        "functio f(numerus x) ergo nota x",
+        "functio f(signatus x) → signatus ∴ x * 2",
+        "functio f(signatus x) ergo nota x",
         "functio f() { itera ∞ dum verum ∴ obj.value }",
         "functio f() { si verum ∴ secus {} }",
         "functio f() { si verum ∴ f() sin falsum ∴ 2 secus ∴ 0 }",
         "functio f() { elige x { casu 1 ∴ 2 ceterum ∴ 0 } }",
         "functio f() { custodi { si verum ∴ 1 } }",
         "functio f() { itera ex xs sit x ∴ x }",
-        "functio f() { sit _ g ← functio (numerus x) ∴ x + 1 }",
+        "functio f() { sit _ g ← functio (signatus x) ∴ x + 1 }",
         "functio f() { discerne x { casu Ok sit v ∴ v ceterum ∴ 0 } }",
         "functio f() { si verum ∴ x cape e { nota e } secus ∴ 0 }",
     ] {
@@ -188,10 +188,10 @@ fn three_shape_loop_sort_ownership_and_bodyless() {
 #[test]
 fn three_shape_kernel_method_and_binary() {
     for source in [
-        "nucleum f(numerus x) laxus → numerus ∴ x",
+        "nucleum f(signatus x) laxus → signatus ∴ x",
         "nucleum f(f32 x) errata e laxus → f32 ⇥ textus ∴ x",
-        "@ nondum \"later\"\nfunctio f() → numerus ∴ 1",
-        "genus C { functio f(numerus x) → numerus ∴ x }",
+        "@ nondum \"later\"\nfunctio f() → signatus ∴ 1",
+        "genus C { functio f(signatus x) → signatus ∴ x }",
         "functio f(bivalens redde, bivalens x) → bivalens { si x ∴ redde et x secus ∴ falsum }",
     ] {
         let parsed = parse_program_la(source);
@@ -239,15 +239,15 @@ fn three_shape_english_clauses_and_void_return() {
         "fn f() { if true ∴ return(false) elif false ∴ 1 else ∴ 0 }",
         "fn f() { switch x { case 1 ∴ 2 default ∴ 0 } }",
         "fn f() { guard { if true ∴ 1 } }",
-        "fn f(int x) pure → int ⇥ string ∴ x",
+        "fn f(signed x) pure → signed ⇥ string ∴ x",
         "kernel f(f32 x) errors e relaxed → f32 ⇥ string ∴ x",
         "fn f() { for ∞ while true ∴ g() }",
         "fn f() { for from xs let x ∴ x }",
         "fn f() { match x { case Ok let v ∴ v default ∴ 0 } }",
         "fn f() then return",
-        "kernel f(int x) relaxed → int ∴ x",
-        "class C { fn f(int x) → int ∴ x }",
-        "fn f() { let _ x ← fn (int v) ∴ v + 1 }",
+        "kernel f(signed x) relaxed → signed ∴ x",
+        "class C { fn f(signed x) → signed ∴ x }",
+        "fn f() { let _ x ← fn (signed v) ∴ v + 1 }",
     ] {
         let parsed = parse(lex_with_locale_pack(source, &English));
         assert!(parsed.success(), "{source}: {:?}", parsed.errors);

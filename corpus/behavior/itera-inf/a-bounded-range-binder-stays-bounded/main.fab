@@ -11,10 +11,10 @@ import from "norma:console"
 # Bounded bounds keep their shape: the binder is a plain bounded integer
 # and stores into an `int` slot without a narrowing conversion.
 main {
-    let int n ← 3
+    let signed n ← 3
 
     for exclusive n let i {
-        let int x ← i
+        let signed x ← i
         console.out ⇇ "§\n"(x)
     }
 }

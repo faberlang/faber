@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E0143"]
 
 +++ faber
-functio t(tensor<numerus, [4]> xs) → tensor<numerus, [4]> { scan via summa total arbitrary ex xs apud [i] filum lane sit value { redde value } }
+functio t(tensor<signatus, [4]> xs) → tensor<signatus, [4]> { scan via summa total arbitrary ex xs apud [i] filum lane sit value { redde value } }

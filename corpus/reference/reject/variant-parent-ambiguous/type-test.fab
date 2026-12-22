@@ -16,8 +16,8 @@ check_only = true
 
 +++ faber
 discretio V<T> { a }
-genus P { sit numerus x }
-functio f(V<numerus> ∪ V<textus> ∪ P u) {
+genus P { sit signatus x }
+functio f(V<signatus> ∪ V<textus> ∪ P u) {
     discerne u {
         casu a { tacet }
         casu P sit p { tacet }

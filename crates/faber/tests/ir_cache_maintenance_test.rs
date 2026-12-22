@@ -61,12 +61,12 @@ fn write_testable_package(root: &Path) {
     .unwrap();
     fs::write(
         src.join("helper.fab"),
-        "+++\nlocale = \"en\"\n+++\n@ public\nfn answer() → int {\n  return 42\n}\n",
+        "+++\nlocale = \"en\"\n+++\n@ public\nfn answer() → signed {\n  return 42\n}\n",
     )
     .unwrap();
     fs::write(
         src.join("main.fab"),
-        "+++\nlocale = \"en\"\n+++\nimport from \"./helper\" let helper\nimport from \"norma:console\" let console\nmain {\n  let int val ← helper.answer()\n  if val ≡ 42 {\n    console.print(\"ok\")\n  }\n}\n",
+        "+++\nlocale = \"en\"\n+++\nimport from \"./helper\" let helper\nimport from \"norma:console\" let console\nmain {\n  let signed val ← helper.answer()\n  if val ≡ 42 {\n    console.print(\"ok\")\n  }\n}\n",
     )
     .unwrap();
     fs::write(

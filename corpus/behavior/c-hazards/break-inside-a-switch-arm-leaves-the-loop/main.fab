@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut int n ← 0
+    mut signed n ← 0
 
     for ∞ while n ≺ 5 {
         n ← n + 1

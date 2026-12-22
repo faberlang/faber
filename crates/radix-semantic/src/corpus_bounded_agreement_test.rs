@@ -270,13 +270,13 @@ fn bounded_sweep_selects_bracket_capacities_and_transitional_neighbors() {
         "string[4]",
         "textus[4]",
         "ascii[4]",
-        "list<int, [4]>",
-        "queue<int,[4]>",
-        "stack<int, size 4>",
+        "list<signed, [4]>",
+        "queue<signed,[4]>",
+        "stack<signed, size 4>",
     ] {
         assert!(mentions_bounded_buffer(source), "missed {source}");
     }
-    assert!(!mentions_bounded_buffer("let int x ← 1"));
+    assert!(!mentions_bounded_buffer("let signed x ← 1"));
 }
 
 /// Compare bounded diagnostic identities in selected standalone corpus and

@@ -10,10 +10,10 @@ use radix_diagnostics::DiagnosticId;
 #[test]
 fn rejection_names_pattern_and_scrutinee_types() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
-        r"functio probe(lista<numerus> values) → vacuum {
+        r"functio probe(lista<signatus> values) → vacuum {
     discerne values {
-        casu lista<numerus, magnitudo 4> { tacet }
-        casu lista<numerus> { tacet }
+        casu lista<signatus, magnitudo 4> { tacet }
+        casu lista<signatus> { tacet }
     }
 }",
     );
@@ -52,7 +52,7 @@ fn multi_subject_match_over_a_numeric_subject_is_rejected_by_name() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
         r"discretio Forma { Circulus, Quadratum }
 
-functio probe(Forma a, numerus n) → vacuum {
+functio probe(Forma a, signatus n) → vacuum {
     discerne a cum n {
         casu _ cum _ { tacet }
     }
@@ -71,7 +71,7 @@ functio probe(Forma a, numerus n) → vacuum {
 #[test]
 fn single_subject_numeric_match_with_a_catchall_is_not_a_subject_refusal() {
     let diagnostics = test_support::analyze_and_get_diagnostics_la(
-        r"functio probe(numerus n) → vacuum {
+        r"functio probe(signatus n) → vacuum {
     discerne n {
         casu _ { tacet }
     }
@@ -143,7 +143,7 @@ fn mixed_type_test_pattern_is_named() {
 
 #[test]
 fn ambiguous_variant_parent_in_type_test_is_named() {
-    let source = "discretio V<T> { a } genus P { sit numerus x } functio f(V<numerus> ∪ V<textus> ∪ P u) { discerne u { casu a { tacet } casu P sit p { tacet } ceterum { tacet } } }";
+    let source = "discretio V<T> { a } genus P { sit signatus x } functio f(V<signatus> ∪ V<textus> ∪ P u) { discerne u { casu a { tacet } casu P sit p { tacet } ceterum { tacet } } }";
     let diagnostics = test_support::analyze_and_get_diagnostics_la(source);
     let error = diagnostics
         .iter()

@@ -184,7 +184,7 @@ fn portable_hir_loader_rejects_untyped_root_and_provider_expressions() {
 #[test]
 fn portable_hir_loader_accepts_analyzed_field_default() {
     let session = Session::new(Config::default().with_latin_locale());
-    let source = "genus G {\n    varia numerus a = 1\n}\nincipit { nota \"ok\" }\n";
+    let source = "genus G {\n    varia signatus a = 1\n}\nincipit { nota \"ok\" }\n";
     let unit = super::analyze_source(&session, "default.fab", source, AnalyzeRequest::default())
         .expect("field default analyzes");
     let artifact = crate::hir::serialize::from_analyzed(&unit, "test", "default.fab");
@@ -218,7 +218,7 @@ fn portable_hir_forced_source_keeps_locale_edition_and_import_contract() {
         file_interfaces: BTreeMap::from([("consts".to_owned(), interface)]),
         ..Default::default()
     };
-    let source = "+++ toml\nlocale = \"la\"\nedition = \"hyginus\"\n\n+++ faber\nimport from \"./consts\" consts\n\n@ public\n@ radix contract \"ordering\"\ninterface LegacyOrderable<T> {\n  fn compare(T other) → int\n}\n\nmain { print consts.BASE }\n\n+++ sexp hir\n(not-an-artifact)\n";
+    let source = "+++ toml\nlocale = \"la\"\nedition = \"hyginus\"\n\n+++ faber\nimport from \"./consts\" consts\n\n@ public\n@ radix contract \"ordering\"\ninterface LegacyOrderable<T> {\n  fn compare(T other) → signed\n}\n\nmain { print consts.BASE }\n\n+++ sexp hir\n(not-an-artifact)\n";
     let en = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
         .expect("English locale");
     let config = Config::default()
@@ -378,8 +378,12 @@ fn portable_hir_dual_with_direct_imports_reuses_cache_on_provider_body_edit_and_
     let dir = tempfile::tempdir().unwrap();
     let provider_path = dir.path().join("provider.fab");
     let main_path = dir.path().join("main.fab");
-    std::fs::write(&provider_path, "@ public\nfn double(int x) → int {\n    return x + x\n}\n").unwrap();
-    let authored = "import from \"./provider\" let provider\nfn compute() → int { return provider.double(21) }\nmain { compute() }\n";
+    std::fs::write(
+        &provider_path,
+        "@ public\nfn double(signed x) → signed {\n    return x + x\n}\n",
+    )
+    .unwrap();
+    let authored = "import from \"./provider\" let provider\nfn compute() → signed { return provider.double(21) }\nmain { compute() }\n";
     std::fs::write(&main_path, authored).unwrap();
 
     let neutral = Session::new(Config::default().with_target(Target::HirFhir));
@@ -420,7 +424,7 @@ fn portable_hir_dual_with_direct_imports_reuses_cache_on_provider_body_edit_and_
     // returned provider carriage reflects the updated provider body.
     std::fs::write(
         &provider_path,
-        "# body-only refactor with extra lines\n\n@ public\nfn double(int x) → int {\n    let int y ← x * 2\n    return y\n}\n",
+        "# body-only refactor with extra lines\n\n@ public\nfn double(signed x) → signed {\n    let signed y ← x * 2\n    return y\n}\n",
     )
     .unwrap();
     let session_hit2 = Session::new(Config::default().with_target(Target::HirFhir));
@@ -445,7 +449,7 @@ fn portable_hir_dual_with_direct_imports_reuses_cache_on_provider_body_edit_and_
 
     // 3. Provider exported-interface change invalidates the cache and falls
     // back to parsing main.fab (which fails on the malformed body).
-    std::fs::write(&provider_path, "@ public\nfn double(int x) → float {\n    return 42.0\n}\n").unwrap();
+    std::fs::write(&provider_path, "@ public\nfn double(signed x) → float {\n    return 42.0\n}\n").unwrap();
     let session_miss = Session::new(Config::default().with_target(Target::HirFhir));
     assert!(
         crate::program::analyze_prepared_program_path(&session_miss, &main_path, &dual).is_err(),
@@ -455,7 +459,7 @@ fn portable_hir_dual_with_direct_imports_reuses_cache_on_provider_body_edit_and_
     // 4. Adding a new public export also changes the exported interface digest.
     std::fs::write(
         &provider_path,
-        "@ public\nfn double(int x) → int {\n    return x + x\n}\n@ public\nfn extra() → int { return 1 }\n",
+        "@ public\nfn double(signed x) → signed {\n    return x + x\n}\n@ public\nfn extra() → signed { return 1 }\n",
     )
     .unwrap();
     let session_miss2 = Session::new(Config::default().with_target(Target::HirFhir));
@@ -739,8 +743,8 @@ fn portable_hir_prepared_forced_source_preserves_discovery_context() {
     let in_memory = crate::program::analyze_prepared_program_name_forced_source(&session, "<stdin>", &dual).unwrap();
     assert_eq!(in_memory.hir, direct.hir);
 
-    std::fs::write(dir.path().join("provider.fab"), "@ public\nfn value() → int { return 7 }\n").unwrap();
-    let source = "+++ toml\nlocale = \"la\"\nedition = \"hyginus\"\n\n+++ faber\nimport from \"./provider\" provider\n@ public\n@ radix contract \"ordering\"\ninterface LegacyOrderable<T> { fn compare(T other) → int }\nmain { print provider.value() }\n\n+++ sexp hir\n(invalid)\n";
+    std::fs::write(dir.path().join("provider.fab"), "@ public\nfn value() → signed { return 7 }\n").unwrap();
+    let source = "+++ toml\nlocale = \"la\"\nedition = \"hyginus\"\n\n+++ faber\nimport from \"./provider\" provider\n@ public\n@ radix contract \"ordering\"\ninterface LegacyOrderable<T> { fn compare(T other) → signed }\nmain { print provider.value() }\n\n+++ sexp hir\n(invalid)\n";
     let english = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap();
     let config = Config::default()
         .with_target(Target::HirFhir)
@@ -806,7 +810,7 @@ fn portable_hir_dual_target_specific_semantic_refusal_is_preserved() {
     use crate::codegen::Target;
     let neutral = Session::new(Config::default().with_target(Target::HirFhir));
     let rust = Session::new(Config::default().with_target(Target::HirRust));
-    let source = "@ unstable rs\nfn later() → int { return 2 }\nmain { later() }\n";
+    let source = "@ unstable rs\nfn later() → signed { return 2 }\nmain { later() }\n";
     let unit = analyze_source_forced(&neutral, "unit.fab", source, AnalyzeRequest::default()).unwrap();
     let payload = radix_hir_fhir::encode_sexp(&crate::hir::serialize::from_analyzed(&unit, "", "unit.fab")).unwrap();
     let stamp = super::portable_hir_freshness_stamp(source, &[]);
@@ -962,7 +966,7 @@ fn portable_hir_source_less_path_keeps_generated_faber() {
 #[test]
 fn portable_resource_identity_is_readmitted_for_the_consumer_target() {
     use crate::codegen::Target;
-    let source = "functio identity(sermo s) → numerus ⇥ textus { redde s.resource_id(\"Connection\") }\n";
+    let source = "functio identity(sermo s) → signatus ⇥ textus { redde s.resource_id(\"Connection\") }\n";
     let producer = Session::new(
         Config::default()
             .with_latin_locale()
@@ -1005,7 +1009,7 @@ fn portable_carried_resource_identity_is_readmitted_for_the_consumer_target() {
             .with_latin_locale()
             .with_target(Target::HirFhir),
     );
-    let source = "functio identity(sermo s) → numerus ⇥ textus { redde s.resource_id(\"Connection\") }\n";
+    let source = "functio identity(sermo s) → signatus ⇥ textus { redde s.resource_id(\"Connection\") }\n";
     for nested in [false, true] {
         let mut root = analyze_source_forced(&producer, "root.fab", "", AnalyzeRequest::default()).unwrap();
         let provider = crate::program::provider_unit_for_target(&producer, Path::new("provider.fab"), source);
@@ -1073,7 +1077,7 @@ fn portable_real_import_resource_identity_refused_before_mir() {
     let dir = tempfile::tempdir().unwrap();
     let provider_path = dir.path().join("provider.fab");
     let root_path = dir.path().join("main.fab");
-    let provider = "@ publica\nfunctio identity(sermo s) → numerus ⇥ textus { redde s.resource_id(\"Connection\") }\n@ publica\nfunctio value() → numerus { redde 1 }\n";
+    let provider = "@ publica\nfunctio identity(sermo s) → signatus ⇥ textus { redde s.resource_id(\"Connection\") }\n@ publica\nfunctio value() → signatus { redde 1 }\n";
     std::fs::write(&provider_path, provider).unwrap();
     let producer = Session::new(
         Config::default()

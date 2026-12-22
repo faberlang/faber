@@ -38,7 +38,7 @@ import from "norma:console"
 
 class Persona {
     mut string nomen
-    mut int aetas
+    mut signed aetas
 }
 
 main {

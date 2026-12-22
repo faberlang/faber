@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio store(numerus i) → vacuum ⇥ textus {
+functio store(signatus i) → vacuum ⇥ textus {
     varia tf32[2] t ← tf32[2] {}
     t[i] ← 1.0
 }

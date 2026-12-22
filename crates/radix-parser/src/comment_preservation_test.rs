@@ -370,7 +370,7 @@ fn genus_block_end_comment_attaches_to_class_end_trivia() {
 
 #[test]
 fn comment_after_field_with_initializer_attaches_to_next_member() {
-    let source = "genus Thing {\n  varia numerus count = 42\n  # doc\n  varia bivalens flag\n}\n";
+    let source = "genus Thing {\n  varia signatus count = 42\n  # doc\n  varia bivalens flag\n}\n";
     let result = parse_source(source);
     assert!(result.success(), "{:?}", result.errors);
 
@@ -394,7 +394,7 @@ fn reader_state_shaped_genus_fixture_parses_green() {
 genus ReaderState {
     varia tabula<textus, textus> reader_keyword_latin_keys
     varia tabula<textus, textus> reader_type_latin_keys
-    varia numerus current_line
+    varia signatus current_line
     # True once any non-trivia token has been emitted on the current line.
     varia bivalens line_has_code
 }

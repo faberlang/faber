@@ -12,18 +12,18 @@ importa ex "norma:console"
 # is checked once at the declaration and follows every instantiation.
 implendum Mensuratum {
     fixum magnitudo N
-    functio lege() → numerus
+    functio lege() → signatus
 }
 
 genus Arca<magnitudo D> implet Mensuratum {
-    varia numerus pondus
+    varia signatus pondus
 
     fixum magnitudo N = D
 
-    functio lege() → numerus { redde ego.pondus }
+    functio lege() → signatus { redde ego.pondus }
 }
 
-functio lege_arcae(Arca<magnitudo 4> arca) → numerus {
+functio lege_arcae(Arca<magnitudo 4> arca) → signatus {
     redde arca.lege()
 }
 

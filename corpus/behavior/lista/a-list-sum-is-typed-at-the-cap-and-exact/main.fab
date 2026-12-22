@@ -12,7 +12,7 @@ probandum "the .summa() method is typed like the construct (ss4, rulings 17, 21)
         adfirma a.summa() ≡ 100
     }
     proba "partial sums at the cap are exact" {
-        sit lista<numerus> a ← [9223372036854775807, 1, -1]
+        sit lista<signatus> a ← [9223372036854775807, 1, -1]
         adfirma a.summa() ≡ 9223372036854775807
     }
     proba "u8 terms sum wide" {

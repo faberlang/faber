@@ -6,7 +6,7 @@ diagnostics = ["E0512"]
 +++ faber
 discretio Eventum { Ictus, Sonitus }
 
-functio describe(Eventum e) → numerus {
+functio describe(Eventum e) → signatus {
     discerne e {
         casu missing.Eventum.Ictus { redde 1 }
         casu Eventum.Sonitus { redde 2 }

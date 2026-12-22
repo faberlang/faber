@@ -30,7 +30,7 @@ fn add<size N>(tensor<f32, [N]> a, tensor<f32, [N]> b, mut tensor<f32, [N]> o) �
 }
 
 main {
-    let int n ← 21
+    let signed n ← 21
     let size N ← n
     mut tensor<f32, [N]> a ← tf32[N] {}
     mut tensor<f32, [N]> b ← tf32[N] {}
@@ -81,7 +81,7 @@ main {
     add(small_a, small_b, mut small_o)
     print small_o[[20]]
 
-    let int n ← 257
+    let signed n ← 257
     let size N ← n
     mut tensor<f32, [N]> a ← tf32[N] {}
     mut tensor<f32, [N]> b ← tf32[N] {}

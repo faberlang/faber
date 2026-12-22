@@ -171,7 +171,7 @@ genus Rec<T> {
     varia Rec<T> ∪ nihil next
 }
 
-functio pede(Rec<numerus> r) → vacuum { }
+functio pede(Rec<signatus> r) → vacuum { }
 
 @ nucleum
 functio k(f32 x) → f32 { redde x }

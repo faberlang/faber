@@ -12,5 +12,5 @@ implendum Vacuum { }
 @ publica
 implendum Mensuratum {
     fixum magnitudo N
-    functio lege() → numerus
+    functio lege() → signatus
 }

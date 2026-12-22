@@ -21,14 +21,14 @@ import from "norma:console"
 # =============================================================================
 
 class Box {
-    let int a
+    let signed a
     let u8 b
     let u16 c
-    let int d
+    let signed d
 }
 
 union Res {
-    Ok { int v }
+    Ok { signed v }
 }
 
 main {
@@ -37,7 +37,7 @@ main {
     let Box fallback ← Box { a ← 1, b ↤ "bad" ⊥ 7, c ← 2, d ← 3 }
     let Box inferred ← _ { a ← 5, b ↤ "9" ⊥ 0, c ← 6, d ← 7 }
     let Box legacy ← Box { a = 11, b = 12, c = 13, d = 14 }
-    let record<x: int, y: u8> rec ← { x ← 20, y ↤ "42" ⊥ 0 }
+    let record<x: signed, y: u8> rec ← { x ← 20, y ↤ "42" ⊥ 0 }
     let Res ok ← variant Ok { v ↤ "99" ⊥ 0 }
 
     console.out ⇇ "§\n"(b.a)

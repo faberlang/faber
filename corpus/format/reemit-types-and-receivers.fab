@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-fn deep(list<list<list<u32>>> cube, tuple<list<u32>, lu32> pair) → int {
+fn deep(list<list<list<u32>>> cube, tuple<list<u32>, lu32> pair) → signed {
     let wrapping<u32> m ← 7
     let wrapping<u32> n ← m
     let list<list<list<u32>>> copy ← cube
@@ -11,9 +11,9 @@ fn deep(list<list<list<u32>>> cube, tuple<list<u32>, lu32> pair) → int {
     return pair[0].length()
 }
 
-fn pick(bool c) → int {
-    let int x ← c ✓ 1 ✗ 2
-    let int y ← c ✓ 3 ✗ 4
+fn pick(bool c) → signed {
+    let signed x ← c ✓ 1 ✗ 2
+    let signed y ← c ✓ 3 ✗ 4
     return x + y
 }
 

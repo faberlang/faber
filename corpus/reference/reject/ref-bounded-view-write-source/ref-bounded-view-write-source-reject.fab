@@ -27,9 +27,9 @@ importa ex "norma:console"
 # (ref-bounded-view).
 
 incipit {
-    varia lista<numerus, [4]> a ← [1, 2, 3, 4]
+    varia lista<signatus, [4]> a ← [1, 2, 3, 4]
 
-    de lista<numerus, [4]> b ← a
+    de lista<signatus, [4]> b ← a
     a[0] ← 9
     console.out ⇇ "§\n"(b[0])
 }

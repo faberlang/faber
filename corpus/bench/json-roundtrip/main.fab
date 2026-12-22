@@ -20,7 +20,7 @@ fn parse_valid(string wire) → json {
 main {
     let string wire ← «{"service":"lambda","counts":[1,2,3],"ratio":0.125,"live":true,"owner":{"name":"ada","city":"roma"},"note":null}»
     let string expected ← «{"counts":[1,2,3],"live":true,"note":null,"owner":{"city":"roma","name":"ada"},"ratio":0.125,"service":"lambda"}»
-    mut int checksum ← 0
+    mut signed checksum ← 0
 
     for exclusive 1000 let i {
         let json document ← parse_valid(wire)

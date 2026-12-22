@@ -19,7 +19,7 @@ check_only = true
 import from "norma:console"
 
 main {
-    let int outer ← 10
-    let (int) → int f ← fn (int x) → int ∴ x + outer
+    let signed outer ← 10
+    let (signed) → signed f ← fn (signed x) → signed ∴ x + outer
     console.out ⇇ "§\n"(f(5))
 }

@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio truthy(textus s) → bivalens ⇥ numerus {
+functio truthy(textus s) → bivalens ⇥ signatus {
     redde s ↦ bivalens
 }

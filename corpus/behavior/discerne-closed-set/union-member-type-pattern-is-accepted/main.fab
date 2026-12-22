@@ -6,12 +6,12 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio probe(lista<numerus, [4]> ∪ lista<numerus, [8]> values) → vacuum {
+functio probe(lista<signatus, [4]> ∪ lista<signatus, [8]> values) → vacuum {
     discerne values {
-        casu lista<numerus, [4]> {
+        casu lista<signatus, [4]> {
             tacet
         }
-        casu lista<numerus, [8]> {
+        casu lista<signatus, [8]> {
             tacet
         }
     }

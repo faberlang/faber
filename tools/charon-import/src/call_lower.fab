@@ -72,7 +72,7 @@ class FmtEvalState {
     let string mode
     let string val_expr
     let string val_type
-    let list<int> template_bytes
+    let list<signed> template_bytes
     let list<string> arg_exprs
     let list<string> arg_modes
     let list<string> arg_types
@@ -104,12 +104,12 @@ class CallRequest {
     let bool strict_mode
     let string fn_rust_path
     let string indent
-    let int dest_local_id
+    let signed dest_local_id
     let string ∪ none dest_expr
     let type_lower.FaberType ∪ none dest_ty
     let list<string> arg_exprs
     let list<type_lower.FaberType> arg_tys
-    let list<int> arg_local_ids
+    let list<signed> arg_local_ids
     let string type_qual_prefix
     let boundary.BoundarySet ∪ none boundaries = null
     let string bound_module = ""
@@ -528,7 +528,7 @@ fn dispatch_boundary_call(CallRequest req) → CallOutcome {
     }
 
     mut list<string> fargs ← []
-    mut int ai ← 0
+    mut signed ai ← 0
 
     for from req.arg_exprs let ae {
         if ai ≺ req.arg_is_mut.length() and req.arg_is_mut[ai] {
@@ -556,7 +556,7 @@ fn dispatch_boundary_call(CallRequest req) → CallOutcome {
     return ok_lines_outcome(["§§"(req.indent, call_expr)], helpers, false)
 }
 
-fn bits_type_for_width(int bw) → string {
+fn bits_type_for_width(signed bw) → string {
     if bw ≡ 8 then return "b8"
 
     if bw ≡ 16 then return "b16"
@@ -581,7 +581,7 @@ fn assign_or_ignore(CallRequest req, string rhs_expr, list<string> helpers, bool
 fn lower_int_op(CallRequest req, string op) → CallOutcome {
     let list<string> args ← req.arg_exprs
     let string dty ← when req.dest_ty ≢ null then req.dest_ty.faber_type else "u32"
-    let int bw ← when req.dest_ty ≢ null and req.dest_ty.bit_width ≻ 0 then req.dest_ty.bit_width else 32
+    let signed bw ← when req.dest_ty ≢ null and req.dest_ty.bit_width ≻ 0 then req.dest_ty.bit_width else 32
     let string bty ← bits_type_for_width(bw)
     let string sp ← req.indent
 
@@ -601,7 +601,7 @@ fn lower_int_op(CallRequest req, string op) → CallOutcome {
             sym ← "*"
         }
 
-        let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+        let signed sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
 
         if req.dest_ty ≢ null and req.dest_ty.tuple_elems.length() ≽ 2 {
             let bool is_u ← req.arg_tys.length() ≽ 1 and req.arg_tys[0].is_unsigned
@@ -770,7 +770,7 @@ fn lower_int_op(CallRequest req, string op) → CallOutcome {
                 return assign_or_ignore(req, "((§) * (§)) ↦ trapping<§> ⊥ null"(args[0], args[1], ety), [], false)
             }
 
-            let int ebw ← when req.dest_ty ≢ null and req.dest_ty.elem_type ≢ null and req.dest_ty.elem_type.bit_width ≻ 0 then req.dest_ty.elem_type.bit_width else 32
+            let signed ebw ← when req.dest_ty ≢ null and req.dest_ty.elem_type ≢ null and req.dest_ty.elem_type.bit_width ≻ 0 then req.dest_ty.elem_type.bit_width else 32
             let string ebty ← bits_type_for_width(ebw)
 
             if op ≡ "checked_shl" {
@@ -812,8 +812,8 @@ fn lower_float_op(CallRequest req, string op) → CallOutcome {
             return assign_or_ignore(req, when is_f32 then "ci_f32_to_be_bytes(§)"(args[0]) else "ci_f64_to_be_bytes(§)"(args[0]), ["float_bytes"], false)
         }
 
-        let int bw ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].bit_width ≻ 0 then req.arg_tys[0].bit_width else 64
-        let int nbytes ← when bw / 8 ≻ 0 then bw / 8 else 1
+        let signed bw ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].bit_width ≻ 0 then req.arg_tys[0].bit_width else 64
+        let signed nbytes ← when bw / 8 ≻ 0 then bw / 8 else 1
         return assign_or_ignore(req, "ci_int_to_be_bytes((§) ↦ wrapping<u64>, §)"(args[0], nbytes), ["int_bytes"], false)
     }
 
@@ -825,8 +825,8 @@ fn lower_float_op(CallRequest req, string op) → CallOutcome {
             return assign_or_ignore(req, when is_f32 then "ci_f32_to_le_bytes(§)"(args[0]) else "ci_f64_to_le_bytes(§)"(args[0]), ["float_bytes"], false)
         }
 
-        let int bw ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].bit_width ≻ 0 then req.arg_tys[0].bit_width else 64
-        let int nbytes ← when bw / 8 ≻ 0 then bw / 8 else 1
+        let signed bw ← when req.arg_tys.length() ≽ 1 and req.arg_tys[0].bit_width ≻ 0 then req.arg_tys[0].bit_width else 64
+        let signed nbytes ← when bw / 8 ≻ 0 then bw / 8 else 1
         return assign_or_ignore(req, "ci_int_to_le_bytes((§) ↦ wrapping<u64>, §)"(args[0], nbytes), ["int_bytes"], false)
     }
 
@@ -891,7 +891,7 @@ fn lower_mem_op(CallRequest req, string op) → CallOutcome {
     }
 
     if op ≡ "swap" and args.length() ≽ 2 {
-        let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+        let signed sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
         let string tmp ← "swp§"(sid)
         return ok_lines_outcome(["§let _ § ← §"(sp, tmp, args[0]), "§§ ← §"(sp, args[0], args[1]), "§§ ← §"(sp, args[1], tmp)], [], false)
     }
@@ -1010,7 +1010,7 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
     if op ≡ "remove" and args.length() ≽ 2 {
         let string xs ← args[0]
         let string idx_e ← args[1]
-        let int rid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+        let signed rid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
         let string iv ← "__rm_i_§"(rid)
         let string vv ← "__rm_v_§"(rid)
         let string jv ← "__rm_j_§"(rid)
@@ -1043,7 +1043,7 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
     }
 
     if op ≡ "remove" and args.length() ≽ 2 {
-        let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+        let signed sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
         let string idx_v ← "__rm_i_§"(sid)
         let string j_v ← "__rm_j_§"(sid)
         let string val_v ← "__rm_v_§"(sid)
@@ -1081,7 +1081,7 @@ fn lower_vec_slice_op(CallRequest req, string op) → CallOutcome {
     }
 
     if op ≡ "copy_from_slice" and args.length() ≽ 2 {
-        let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+        let signed sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
         let string idx ← "cfs_i§"(sid)
         return ok_lines_outcome(["§for exclusive §.length() let § {"(sp, args[1], idx), "§    §[§] ← §[§]"(sp, args[0], idx, args[1], idx), "§}"(sp)], [], false)
     }
@@ -1124,7 +1124,7 @@ fn lower_map_op(CallRequest req, string op, bool is_btree) → CallOutcome {
 
         if dst_e ≡ null then return ok_lines_outcome([], [], false)
 
-        let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+        let signed sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
         let string sv ← "bm_from_§"(sid)
         let string ev ← "bm_el_§"(sid)
         let string sty ← when req.dest_ty ≢ null and req.dest_ty.faber_type.length() ≻ 0 then req.dest_ty.faber_type else "_"
@@ -1143,7 +1143,7 @@ fn lower_map_op(CallRequest req, string op, bool is_btree) → CallOutcome {
         return assign_or_ignore(req, "§.has(§)"(args[0], args[1]), [], false)
     }
 
-    let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+    let signed sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
 
     if op ≡ "insert" and args.length() ≽ 3 {
         if req.dest_expr ≢ null {
@@ -1235,7 +1235,7 @@ fn lower_set_op(CallRequest req, string op, bool is_btree) → CallOutcome {
 
         if dst_e ≡ null then return ok_lines_outcome([], [], false)
 
-        let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+        let signed sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
         let string sv ← "bs_from_§"(sid)
         let string ev ← "bs_el_§"(sid)
         let string sty ← when req.dest_ty ≢ null and req.dest_ty.faber_type.length() ≻ 0 then req.dest_ty.faber_type else "_"
@@ -1246,7 +1246,7 @@ fn lower_set_op(CallRequest req, string op, bool is_btree) → CallOutcome {
         return assign_or_ignore(req, "§.has(§)"(args[0], args[1]), [], false)
     }
 
-    let int sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
+    let signed sid ← when req.dest_local_id ≽ 0 then req.dest_local_id else 0
 
     if op ≡ "insert" and args.length() ≽ 2 {
         if req.dest_expr ≢ null {
@@ -1292,7 +1292,7 @@ fn lower_set_op(CallRequest req, string op, bool is_btree) → CallOutcome {
 
             if ety.tuple_elems.length() ≽ 2 {
                 mut list<string> kparts ← []
-                mut int ki ← 0
+                mut signed ki ← 0
 
                 for from ety.tuple_elems {
                     kparts.append("__sk.f§"(ki))
@@ -1566,7 +1566,7 @@ fn lower_external_call(CallRequest req) → CallOutcome {
 }
 
 @ public
-fn render_fmt_expression(list<int> template_bytes, list<string> arg_exprs, list<string> arg_modes, list<string> arg_types, string item_name) → CallOutcome {
+fn render_fmt_expression(list<signed> template_bytes, list<string> arg_exprs, list<string> arg_modes, list<string> arg_types, string item_name) → CallOutcome {
     let lower_fmt.FmtTemplateResult decoded ← lower_fmt.decode_fmt_template(template_bytes, arg_modes, arg_types, item_name, null)
 
     if ¬ decoded.ok {

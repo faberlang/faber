@@ -155,13 +155,13 @@ total 42
 
 +++ faber
 main {
-    mut int total ← 0
+    mut signed total ← 0
     for ∞ while true {
         let string ∪ none next ← line
         if next ≡ null {
             break
         }
-        total ← total + ((next coalesce "") ↦ int)
+        total ← total + ((next coalesce "") ↦ signed)
     }
     print "total §"(total)
 }
@@ -231,8 +231,8 @@ mutability/access/constant forms do not turn `?` into a name: `mut ?`, `ref ?`,
 and `const ?` are refused by name. Any written loop or carried-reduction binder
 opens with `let` or `mut` (`sit` or `varia`); the entire binder series may be
 omitted when no values are bound. The old `let _` loop binder, the lone
-`let int _ ← e` binding and the `_` array-pattern element are retired: omit a
-discarded loop binder (or write `let ?`), write `let int ? ← e`, and write
+`let signed _ ← e` binding and the `_` array-pattern element are retired: omit a
+discarded loop binder (or write `let ?`), write `let signed ? ← e`, and write
 `[?, medius, ?]` for discarded array elements.
 
 ### Values and acquisitions
@@ -310,7 +310,7 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
 - `sit _ name ← value` is the inferred write-once local; `sit T name ← value` is the typed one
 - `sit _ name` (no initializer) is the inferred deferred
   immutable. Assign exactly once before any read.
-- Typed `sit`/`varia` initializers accept `↤` (`sit numerus x ↤ "42"`):
+- Typed `sit`/`varia` initializers accept `↤` (`sit signatus x ↤ "42"`):
   the written type is the conversion destination, then the binding is
   initialized. `varia _`, `sit _`, and untyped destructuring reject `↤` (no
   concrete destination type).
@@ -319,7 +319,7 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   compile-time fact, so `e` is evaluated while compiling (literals, arithmetic
   and the other operators on scalars, module constants, earlier constants) and
   must fit `T` whatever `T`'s overflow policy: `fixum u8 d = 300` is a compile
-  error even for `saturating<u8>`. `fixum _ x = 10` infers `int`. The result is
+  error even for `saturating<u8>`. `fixum _ x = 10` infers `signed`. The result is
   an ordinary immutable local of type `T`. For a size, `fixum magnitudo N = 64`
   is its compile-time form; `sit magnitudo N ← e` (en `let size N ← e`) is a
   write-once run-time size witness that may appear in type dimensions. It must
@@ -328,7 +328,7 @@ explicit-value acquisition rule does not change `paginae`, loop or match binders
   spelling is `PARSE010 runtime_const_retired`. `varia` never takes `=`
   (`varia_compile_time_initializer`), and a value that is not known at compile
   time is stored with `←` (`constant_initializer_not_constant`, E1632).
-- Deferred init: `sit numerus x` or `sit x` declares an uninitialized immutable
+- Deferred init: `sit signatus x` or `sit x` declares an uninitialized immutable
   slot that must be assigned exactly once before any read; a second assignment is
   rejected. The definite-assignment pass (semantic Phase 3a) enforces this.
 
@@ -364,7 +364,7 @@ are always legal.
 ### Module-level constants
 
 A module declares values only as compile-time constants: `fixum T X = e` at the
-top of a file (en `const T X = e`), for example `fixum numerus LIMES = 4096`.
+top of a file (en `const T X = e`), for example `fixum signatus LIMES = 4096`.
 It is the same declaration as the block-level constant above,
 with `=` stating a compile-time fact, and it is the only top-level value
 declaration. Module-level mutable state does not exist: a top-level
@@ -372,7 +372,7 @@ declaration. Module-level mutable state does not exist: a top-level
 compile error, E1642 `top_level_binding` — a runtime value belongs in a
 function. `varia T X = e` stays `varia_compile_time_initializer`, and a
 top-level declaration with no initializer is E0763 `top_level_initializer`.
-`fixum _ X = 10` infers `int` as it does for a local.
+`fixum _ X = 10` infers `signed` as it does for a local.
 
 **Retired spelling.** The module-level static `generis T X = e` (en
 `static T X = e`) no longer exists. A statement-initial `generis` followed by an
@@ -393,7 +393,7 @@ remains an ordinary identifier elsewhere.
 
 Constants are **immutable and initialized with `=` only**, never `←`.
 The initializer must be evaluable at compile time: literals;
-arithmetic, comparison, bit, and logical operators on `numerus`, `fractus`,
+arithmetic, comparison, bit, and logical operators on `signatus`, `fractus`,
 and `bivalens` scalars, plus `textus` concatenation; references to other
 constants (evaluated in dependency order, so a constant may be used before its
 declaration — a cycle is `constant_cycle`, E0580); and
@@ -427,7 +427,7 @@ anywhere else (`x ← insere "p"`, a call argument, a `redde` value) it is `E163
 
 ### Functions
 
-- Generic lists put type parameters before sizes; a type parameter after a size is `type_param_after_magnitudo`. Float constraints use `fractus F` (en `float F`), admitting concrete `float[E, M]` and `float[S, E, M]` and named widths; bare `float` is refused. The [types] word marks a constraint only before an identifier: `<float>` alone names a type parameter. Decimal constraints use `decimalis D` (en `decimal D`, witnesses `d64` and any concrete `decimal[W, S]` / `decimal[S]`; bare `decimal` and non-decimal types are refused with `decimal_param_type_arg_not_decimal`). Integer constraints use `signatus I` (en `signed I`, witnesses concrete `signatus[W]` for `W ∈ 2..=65535`, including `i8`..`i512`) and `insignatus U` (en `unsigned U`, witnesses concrete `insignatus[W]` for `W ∈ 1..=65535`, including `u8`..`u512`); bare `signatus`, `insignatus`, and `int`, plus policy and ranged integers, are refused (`signed_param_type_arg_not_signed`, `unsigned_param_type_arg_not_unsigned`). Raw-bits constraints use `bits B` (la `bits` too, witnesses `bits[1]`..`bits[64]` including `b8`..`b64`; others are `bits_param_type_arg_not_bits`). Like `fractus`, they are markers only before an identifier. Numeric parameters allow type defaults (`= f32`, `= d64`, `= i32`), not `implet` bounds. Defaults must trail (`generic_default_not_trailing`).
+- Generic lists put type parameters before sizes; a type parameter after a size is `type_param_after_magnitudo`. Float constraints use `fractus F` (en `float F`), admitting concrete `float[E, M]` and `float[S, E, M]` and named widths; bare `float` is refused. The [types] word marks a constraint only before an identifier: `<float>` alone names a type parameter. Decimal constraints use `decimalis D` (en `decimal D`, witnesses `d64` and any concrete `decimal[W, S]` / `decimal[S]`; bare `decimal` and non-decimal types are refused with `decimal_param_type_arg_not_decimal`). Integer constraints use `signatus I` (en `signed I`, witnesses concrete `signatus[W]` for `W ∈ 2..=65535`, including `i8`..`i512`) and `insignatus U` (en `unsigned U`, witnesses concrete `insignatus[W]` for `W ∈ 1..=65535`, including `u8`..`u512`); bare `signatus` / `signed`, `insignatus` / `unsigned`, plus policy and ranged integers, are refused (`signed_param_type_arg_not_signed`, `unsigned_param_type_arg_not_unsigned`). Raw-bits constraints use `bits B` (la `bits` too, witnesses `bits[1]`..`bits[64]` including `b8`..`b64`; others are `bits_param_type_arg_not_bits`). Like `fractus`, they are markers only before an identifier. Numeric parameters allow type defaults (`= f32`, `= d64`, `= i32`), not `implet` bounds. Defaults must trail (`generic_default_not_trailing`).
 - The `exitus` function modifier takes an identifier or a non-negative integer literal; the entry-point `exitus` (below) takes an expression.
 
 ### Statement and callable bodies
@@ -451,7 +451,7 @@ Anonymous closures use `functio (...)` (en `fn (...)`) followed by a lexical blo
 - Recoverable alternate-exit syntax: `⇥` declares the error-channel type. It can appear after `→ T` or alone on an effect-only failable function or closure. A closure body that uses an escaping `iace` must declare its own `⇥ E`; it cannot inherit the enclosing function's error channel. A local `fac { ... } cape err { ... }` may catch `iace` without an enclosing `⇥`. A failable function call (`→ T ⇥ E`) inside a `⇥`-declaring function propagates to the function's alternate exit without a `fac`/`cape` wrapper, mirroring how bare `↦` conversio and `iace` throws already behave; the call lowers to Rust `?`. A closure must still declare its own `⇥` to propagate a failable call — the enclosing function's error channel does not cross the closure boundary.
 - In a signature, `⇥` only ever names an error type (`→ T ⇥ E`). It never carries a value. The `⇥` type is the payload; the value that travels is the compiler-owned carrier `erratum<T>` (en `error<T>`), a builtin generic genus with one field `payload: T`, like `fiet<T>` and `fiunt<T>`. `⇥ T` means the channel carries `erratum<T>`, and `⇥ erratum<T>` is written only for a nested carrier (mechanical expansion, no special diagnostic). `cape` (en `catch`) binds the payload `T`, never the carrier, and a form that binds the carrier is not built. The catch-all channel is `ignotum` (en `unknown`), which accepts every error with no `@ conversio` row and needs the ordinary narrowing to read back, while `quilibet` (en `any`) is the reduction keyword and stays a non-canonical alias of the same primitive, never the catch-all spelling. An `@ conversio` row is written on the payload types and is one direct (source, destination) pair.
 - Parameter access markers live in the type position: `de`/`ref` (read), `in`/`mut` (mutate), `own` (consume), and `copy` (duplicate then own). The retired parameter-prefix slot is not part of the grammar; `ex`/`from` remains the import/iteration/extraction token identity.
-- Call-site access markers: an argument passed to a parameter declared `mut` / `own` / `copy` carries the same marker at the call (en `mut` `own` `copy`; la `in` `own` `copy`), as in `bump(mut a)`, `eat(own a)`, `dup(copy a)`; the read marker `ref` (la `de`) is optional and may be written explicitly. This applies to every call of a function with a source signature, top-level or in a class/genus, and to a method's arguments (`obj.run(mut src)`); the receiver carries no marker. Calls through function values and closures are checked against the modes in the function type. Built-in, intrinsic, and provider methods are exempt. The one exception is the `axis` marker: the built-in reductions and row operations (`t.sum(axis n)`, `t.mean(axis n)`, `t.logsumexp(axis n)`, `rms_norm(axis n, ...)`, `layer_norm(axis n, ...)`, `softmax(axis n)`, last axis only) require it, and a bare integer in that position is `E1547 axis_marker_required`, an `axis` before any other argument is `axis_marker_unexpected`. `axis` is a second kind of marker beside those four: they say how a value is passed, this one says what a number means, and the kind is kept to two words: `axis` for a call's arguments and `size` (la `magnitudo`) for the explicit arguments of a call's generic list (`mk<int, size 4>(xs)`), which says an argument is a size and not a type. `size` follows the same echo rule as `axis`: a callee that declares a `size` parameter is called with the `size` marker, a bare natural, shape or size name in that list is `E1570 size_marker_required`, and `size` on a callee that declares no `size` parameter is `size_marker_unexpected`. A parameter declares it before its type (`axis int a`), the call echoes it (`t.mean(axis 1)`), and inside the callee the parameter is an ordinary `int`; `axis n` names the axis that is reduced over. The explicit form `reduce via sum from t at [i, j] per i` names the axis that is kept. A missing marker is `E1550 call_marker_missing`, a different marker is `call_marker_mismatch`, and a marker on a read-only parameter (other than `ref`) is `call_marker_on_read_only`. A temporary passed to a `mut` parameter is `E1504 mut_argument_not_writable`; a fresh value is accepted for `own` and `copy` with the matching marker. Call-site `copy` is a plain echo of the parameter marker. Parameters take no `var`/`const`; the marker says what the callee may do. An unmarked or `ref` parameter is read-only, a `mut` parameter writes the caller's value (a `mut` tensor parameter may also be rebound whole by `←` on the host; inside a kernel use `⇇`), and an `own` or `copy` parameter is always writable by the callee (method call, field store, reassignment, element store; an `own` tensor parameter may be rebound whole). Only a whole local binding may be passed as `own`: a field or element, an unmarked parameter, a module constant, or an `itera` binder is `E1564 own_argument_not_local_binding` / `own_argument_unmarked_parameter` / `own_argument_module_constant` / `own_argument_loop_binder` (`copy b.xs` is fine and does not kill `b`). After `eat(own a)` the name `a` is dead: a later use is `E1529 use_after_own`, blamed on the call argument (an unmarked source gets a copy suggestion); `moved_in_loop` and `moved_name_captured_by_closure` cover loops and closures; an exclusive (`own`/`copy`) source keeps `use_after_move` at the later read; a fresh value (`eat(own make())`) is always fine.
+- Call-site access markers: an argument passed to a parameter declared `mut` / `own` / `copy` carries the same marker at the call (en `mut` `own` `copy`; la `in` `own` `copy`), as in `bump(mut a)`, `eat(own a)`, `dup(copy a)`; the read marker `ref` (la `de`) is optional and may be written explicitly. This applies to every call of a function with a source signature, top-level or in a class/genus, and to a method's arguments (`obj.run(mut src)`); the receiver carries no marker. Calls through function values and closures are checked against the modes in the function type. Built-in, intrinsic, and provider methods are exempt. The one exception is the `axis` marker: the built-in reductions and row operations (`t.sum(axis n)`, `t.mean(axis n)`, `t.logsumexp(axis n)`, `rms_norm(axis n, ...)`, `layer_norm(axis n, ...)`, `softmax(axis n)`, last axis only) require it, and a bare integer in that position is `E1547 axis_marker_required`, an `axis` before any other argument is `axis_marker_unexpected`. `axis` is a second kind of marker beside those four: they say how a value is passed, this one says what a number means, and the kind is kept to two words: `axis` for a call's arguments and `size` (la `magnitudo`) for the explicit arguments of a call's generic list (`mk<signed, size 4>(xs)`), which says an argument is a size and not a type. `size` follows the same echo rule as `axis`: a callee that declares a `size` parameter is called with the `size` marker, a bare natural, shape or size name in that list is `E1570 size_marker_required`, and `size` on a callee that declares no `size` parameter is `size_marker_unexpected`. A parameter declares it before its type (`axis signed a`), the call echoes it (`t.mean(axis 1)`), and inside the callee the parameter is an ordinary `signed`; `axis n` names the axis that is reduced over. The explicit form `reduce via sum from t at [i, j] per i` names the axis that is kept. A missing marker is `E1550 call_marker_missing`, a different marker is `call_marker_mismatch`, and a marker on a read-only parameter (other than `ref`) is `call_marker_on_read_only`. A temporary passed to a `mut` parameter is `E1504 mut_argument_not_writable`; a fresh value is accepted for `own` and `copy` with the matching marker. Call-site `copy` is a plain echo of the parameter marker. Parameters take no `var`/`const`; the marker says what the callee may do. An unmarked or `ref` parameter is read-only, a `mut` parameter writes the caller's value (a `mut` tensor parameter may also be rebound whole by `←` on the host; inside a kernel use `⇇`), and an `own` or `copy` parameter is always writable by the callee (method call, field store, reassignment, element store; an `own` tensor parameter may be rebound whole). Only a whole local binding may be passed as `own`: a field or element, an unmarked parameter, a module constant, or an `itera` binder is `E1564 own_argument_not_local_binding` / `own_argument_unmarked_parameter` / `own_argument_module_constant` / `own_argument_loop_binder` (`copy b.xs` is fine and does not kill `b`). After `eat(own a)` the name `a` is dead: a later use is `E1529 use_after_own`, blamed on the call argument (an unmarked source gets a copy suggestion); `moved_in_loop` and `moved_name_captured_by_closure` cover loops and closures; an exclusive (`own`/`copy`) source keeps `use_after_move` at the later read; a fresh value (`eat(own make())`) is always fine.
 - Post-name marker on fields: `sponte` (optional slot; retired on params)
 - `ceteri` marks rest parameter
 - Ordinary `functio` declarations and genus methods require bodies. Signature-only methods belong in `implendum`. The one exception is a top-level `functio` or a genus method marked `@ nondum`, which may omit its block (see `nondum_functio_decl`, `nondum_method_decl`).
@@ -593,7 +593,7 @@ and resolve through local declarations or imported file-interface exports.
 Resolved applications lower to `HirAnnotation` with `contract_id: Some(DefId)`
 and constant field values. A contract defaults to `target = fn` and may opt in
 to `target = field`; attaching a `target = fn` contract to a class field is
-refused. Payload scalars are `textus`, `numerus`, `fractus`, and `bivalens`
+refused. Payload scalars are `textus`, `signatus`, `fractus`, and `bivalens`
 (optional via `sponte` or `T ∪ nihil`). Web, HTTP, controller, and framework
 route families are not compiler-owned; they are built as libraries, from
 annotation contracts or on top of `@ responsum`. The one exception is
@@ -609,7 +609,7 @@ metadata only. Compiler-owned annotations that change compilation include
 
 **JSON genera:** `@ json` on a `genus` is a compiler-owned data-model contract,
 not a generic annotation schema. Fields must be JSON-safe (`textus`, `ascii`,
-`numerus`, `fractus`, `bivalens`, `instans`, `nihil`, `lista<T>`,
+`signatus`, `fractus`, `bivalens`, `instans`, `nihil`, `lista<T>`,
 `tabula<textus, T>`, nullable `T ∪ nihil`, or another `@ json genus`). Field
 metadata `@ json { nomen = "wire_name" }` changes the emitted object key used by
 `value ↦ valor`, `value ↦ json`, and `json ↦ Genus`; JSON text remains a Norma
@@ -695,7 +695,7 @@ is a top-level function that takes the contract type. Contract inheritance (a
 contract that requires another), associated types, and retroactive
 conformance are deferred.
 
-**The one ordering contract, `Orderable<T>`.** Norma declares it (`norma:order`) as an ordinary `implendum` with one method, `compare(T other) → numerus`: negative, zero, or positive when `self` sorts before, with, or after `other`. A `genus` opts in by naming itself (`implet Orderable<Persona>`); satisfaction stays nominal. The compiler recognizes the contract by a mark on its declaration, never by its name: `@ radix contract "ordering"` (C2). That mark is what lets the contract drive language-level behaviour a plain `implendum` cannot: **`≺ ≻ ≼ ≽` on a conforming type call its one `compare`**, so the glyphs and `compare` can never disagree; **`numerus`, `fractus`, `textus`, and `instans` conform without any code** (integers by value, floats by IEEE 754 totalOrder so NaN sorts above every number — the bare comparison glyphs on `fractus` stay IEEE, where NaN compares `falsum`; text by Unicode code point; instants by time); and **tuples order lexicographically** when every element conforms. There is no contract tower and no default method: a bound generic uses the contract the same way, `functio maior<T implet Orderable<T>>(T a, T b) → T`. `@ radix` stays reserved for compiler-owned metadata; an application must not write it, and today `"ordering"` is the only recognized role.
+**The one ordering contract, `Orderable<T>`.** Norma declares it (`norma:order`) as an ordinary `implendum` with one method, `compare(T other) → signatus`: negative, zero, or positive when `self` sorts before, with, or after `other`. A `genus` opts in by naming itself (`implet Orderable<Persona>`); satisfaction stays nominal. The compiler recognizes the contract by a mark on its declaration, never by its name: `@ radix contract "ordering"` (C2). That mark is what lets the contract drive language-level behaviour a plain `implendum` cannot: **`≺ ≻ ≼ ≽` on a conforming type call its one `compare`**, so the glyphs and `compare` can never disagree; **`signatus`, `fractus`, `textus`, and `instans` conform without any code** (integers by value, floats by IEEE 754 totalOrder so NaN sorts above every number — the bare comparison glyphs on `fractus` stay IEEE, where NaN compares `falsum`; text by Unicode code point; instants by time); and **tuples order lexicographically** when every element conforms. There is no contract tower and no default method: a bound generic uses the contract the same way, `functio maior<T implet Orderable<T>>(T a, T b) → T`. `@ radix` stays reserved for compiler-owned metadata; an application must not write it, and today `"ordering"` is the only recognized role.
 
 ### Type Aliases
 
@@ -715,8 +715,8 @@ An `ordo` converts without user code. A member's discriminant is the
 authored number, or the previous member's number plus one; the first member
 defaults to `0`. A string-valued member has no discriminant.
 
-- `Ordo ↦ numerus` — the member's discriminant; infallible.
-- `numerus ↦ Ordo` — the first member whose discriminant equals the value;
+- `Ordo ↦ signatus` — the member's discriminant; infallible.
+- `signatus ↦ Ordo` — the first member whose discriminant equals the value;
   failable when none matches (`⊥` default, or `textus` propagation).
 - `Ordo ↦ textus` — the member's name; infallible.
 
@@ -754,7 +754,7 @@ when every constituent has it but the declared types disagree, it is
 relational heading naming only the columns read (extra source columns stay
 invisible). Each `columna` takes a type (`T ∪ nihil` for nullable), a name, and
 optional `: sourceName` alias. No commas are used; a single inline column on the
-header line (`schema S { columna numerus id }`) is permitted, while
+header line (`schema S { columna signatus id }`) is permitted, while
 `columna columna …` or a second `columna` on the same line after `columna T name`
 is rejected at parse time with `E1671` (`PARSE010:schema_nested_column`). Methods
 (`schema_method`) and `implet` (`schema_inheritance`) are also parse errors.
@@ -839,7 +839,7 @@ into `faber.<module>.<verb>` calls. It is not a wildcard re-export and does not 
 
 
 - Declaration parameters (`genericParams`) and applied arguments (`typeArguments`) are distinct grammar categories. Applied arguments admit nested types and static `figura` values. `typeArguments` still admits `NATURAL`.
-- A call-site argument list (`callTypeArgs`) carries each explicit size argument behind the `size` marker (la `magnitudo`), the way the call echoes `axis` and `mut`/`own`/`copy`: `take<size 2, size 2>(a)`, `construct<int, size [4]>(xs)`, `f<size n>(x)`. The grammar still parses the bare forms (a natural, a bracketed shape, a dimension term such as `n + 1`) so the checker can name the missing marker: a bare natural, shape, dimension term or caller `size` name in a call list is `E1570 size_marker_required`, and a `size` argument on a callee that declares no `size` parameter is `E1571 size_marker_unexpected` (one past the declared `size` parameters is an arity miss, `wrong_number_of_type_arguments`). The list binds by marker: a `size` argument binds the next `size` parameter of the callee and an unmarked argument the next type parameter, the two cursors advancing independently, so `mk<int, size 4>(xs)` binds `fn mk<T, size N>` and a list of only `size` arguments (`construct<size [4]>(xs)`) leaves every type to inference. The operand decides the binding time: `size 4` and `size [2, 3]` are compile-time witnesses and a shape travels as one argument (`tensor.construct<int, size [4]>(xs)`, checked against its store as a scalar size is: `tensor<int, [5]>` is `E0899 incompatible_tensor_index`); `size n` of an in-scope integer stays the run-time extent described above, checked at its store; `size D` of a caller `size` parameter forwards it. A shape inside a call list holds natural literals only: a `_` hole, a name, a run-time lift or a nested term in it is `size_shape_dimension_unsupported`, and `size [..]` outside a call's list is `size_shape_outside_call_args`. An unmarked name or `_` stays a type there; the callee decides which type parameter it binds.
+- A call-site argument list (`callTypeArgs`) carries each explicit size argument behind the `size` marker (la `magnitudo`), the way the call echoes `axis` and `mut`/`own`/`copy`: `take<size 2, size 2>(a)`, `construct<signed, size [4]>(xs)`, `f<size n>(x)`. The grammar still parses the bare forms (a natural, a bracketed shape, a dimension term such as `n + 1`) so the checker can name the missing marker: a bare natural, shape, dimension term or caller `size` name in a call list is `E1570 size_marker_required`, and a `size` argument on a callee that declares no `size` parameter is `E1571 size_marker_unexpected` (one past the declared `size` parameters is an arity miss, `wrong_number_of_type_arguments`). The list binds by marker: a `size` argument binds the next `size` parameter of the callee and an unmarked argument the next type parameter, the two cursors advancing independently, so `mk<signed, size 4>(xs)` binds `fn mk<T, size N>` and a list of only `size` arguments (`construct<size [4]>(xs)`) leaves every type to inference. The operand decides the binding time: `size 4` and `size [2, 3]` are compile-time witnesses and a shape travels as one argument (`tensor.construct<signed, size [4]>(xs)`, checked against its store as a scalar size is: `tensor<signed, [5]>` is `E0899 incompatible_tensor_index`); `size n` of an in-scope integer stays the run-time extent described above, checked at its store; `size D` of a caller `size` parameter forwards it. A shape inside a call list holds natural literals only: a `_` hole, a name, a run-time lift or a nested term in it is `size_shape_dimension_unsupported`, and `size [..]` outside a call's list is `size_shape_outside_call_args`. An unmarked name or `_` stays a type there; the callee decides which type parameter it binds.
 - **Associated-size projections.** An interface declares a bodyless `const size D` (la `fixum magnitudo D`); a class explicitly implements the interface and supplies a natural literal or forwards its own size parameter. A callable type parameter must carry that declared interface bound: matching shape alone is not evidence. In an intersection, a declaration in any bound is sufficient, including repeated bounds or the same row in multiple bounds. Checked nominal metadata supplies the witness; a forwarded witness retains its identity symbolically, without a shape solver, zero synthesis, or fallback. For example, separately in English:
 
   ```faber
@@ -848,7 +848,7 @@ into `faber.<module>.<verb>` calls. It is not a wildcard re-export and does not 
   class Box<size N> implements Measured { const size D = N }
   class Slot<size N> {}
   fn consume<size N>() {}
-  fn use<M implements Measured>(Slot<size M.D> slot, tensor<f32, [M.D]> dims) → int {
+  fn use<M implements Measured>(Slot<size M.D> slot, tensor<f32, [M.D]> dims) → signed {
       consume<size M.D>()
       return size M.D
   }
@@ -862,7 +862,7 @@ into `faber.<module>.<verb>` calls. It is not a wildcard re-export and does not 
   genus Arca<magnitudo N> implet Mensuratum { fixum magnitudo D = N }
   genus Locus<magnitudo N> {}
   functio consume<magnitudo N>() {}
-  functio utere<M implet Mensuratum>(Locus<magnitudo M.D> locus, tensor<f32, [M.D]> dims) → numerus {
+  functio utere<M implet Mensuratum>(Locus<magnitudo M.D> locus, tensor<f32, [M.D]> dims) → signatus {
       consume<magnitudo M.D>()
       redde magnitudo M.D
   }
@@ -872,7 +872,7 @@ into `faber.<module>.<verb>` calls. It is not a wildcard re-export and does not 
 - **Generic policy arguments (`via V`).** A declaration may abstract a policy parameter (`policy_param ::= 'via' IDENTIFIER`) with an optional scoped domain and an optional bare-member default (`via P ∈ MyEnum = summa`, `via P ∈ [a, b] = a`, mirroring `magnitudo N = 4`). A written `∈` domain resolves during lowering to its member set: a named `ordo` supplies its variants and a written `[a, b]` list supplies its members. Lowering rejects a duplicate list member (`policy_domain_duplicate_member`), an unknown or non-enum named domain (`unknown_type`) and a default outside the resolved domain (`policy_arg_outside_domain`); bounded function calls check concrete arguments for membership (`policy_arg_outside_domain`) and require forwarded policy domains to be subsets (`policy_domain_not_subset`); an unbounded forwarded policy cannot satisfy a bounded parameter. Inside a generic body, a bounded policy parameter supports compile-time dispatch by its bare parameter name (mirroring `magnitudo P`): statement dispatch `discerne P { casu a { ... } casu b { ... } ceterum { ... } }` (reusing `discerne_stmt` with bare member names, `casu a aut b`, `casu _`, or `ceterum`; qualified paths, literals, and bindings are `policy_dispatch_pattern_invalid`) and compile-time boolean predicates `P ≡ a` / `P ≢ a` (valid in `si`, value conditionals, and boolean expressions). Member names in dispatch arms and predicates are always bare identifiers checked at definition time against `P`'s domain (`policy_arg_outside_domain`; unbounded `via P` is `policy_dispatch_requires_domain`); `discerne P` is checked for exhaustiveness over all domain members at definition time (`missing_cases` unless every member is covered or `casu _` / `ceterum` is present; `discerne omnia P` forbids catchalls); and specialization folds `discerne P`, `P ≡ a` / `P ≢ a`, and dead branches in concrete clones before host and device codegen. Policy parameters remain non-runtime and keep their value-position refusal (`name_not_value`) outside these dispatch forms. Unbounded callee parameters retain the locale policy vocabulary check. The tensor `rope` and `softmax` policy rows also require forwarded domains to be subsets of their respective admitted words; unbounded forwarding is rejected. A call supplies the policy inside its angle list as `via <word>` (`policy_arg ::= 'via' (IDENTIFIER | '_')`): `call<via sum>(...)`, `call<size K, via asc>(...)`, `call<via V>(...)` forwarding a caller's policy parameter. The hole spelling `via _` is the policy inference hole, carried through generic arguments as an inference variable solved from initializer/expected or call-argument witnesses: an unsolved hole is refused (`E0706 policy_hole_unsolved`; never falling back to a default), conflicting witnesses are refused (`E1719 policy_hole_conflict`), a hole in a parameter or return signature is refused (`policy_hole_in_signature`; declare `via P` explicitly), and a bare `_` in a policy slot is `policy_hole_requires_via` directing the author to `via _`, mirroring `size _`. A policy modifier is only ever an angle-list argument; the trailing form `call(...) via sum` is `call_trailing_via_policy`, so trailing `via` keeps its meanings on `↦` / `↤` / `↠` / `↞` conversions, `conversio_tail`, and the `reduce via` / `scan via` / `sort via` heads. Policy words are bare words: `<via ∑>` does not parse as a policy. Tensor method rows fix their own words and order: `x.rope<size D, via interleaved | half>` defaults to `interleaved`, admits `half`, and reports `rope_generic_order` when `<via …>` precedes `<size …>`; `x.softmax<via full | causal>()` and `x.attention<via full | causal>(k, v, scale)` default to `full`. Attention reserves `full` until implemented and requires an explicit `f32` scale. For cached attention, append runtime `i32` arguments `valid_len, query_pos`; K/V shapes set cache capacity. `.rope_half` and `.softmax_causal` are retired (`rope_half_retired`, `softmax_causal_retired`).
 - **Indexed operations.** `src.gather(ids)` gathers rows with rank-one `tensor<u32, [n]>` IDs, producing `[n, ..]`. Static-axis forms `src.gather(axis k, ids)` and `dst.scatter(axis k, ids, src)` take a compile-time axis and rank-one `tensor<i32, [n]>` or `tensor<u32, [n]>` IDs. Gather replaces `dims[k]` with `n`; scatter returns the destination shape. Scatter defaults to overwrite (no `via replace` / `via set`); policies are `dst.scatter<via sum | product | max | min>(axis k, ids, src)`. AIR admits literal axes; bare or misplaced `axis` is rejected. The interpreter and clif-jit gather in ID order and scatter in lane order: overwrite keeps the last duplicate, reductions fold from the destination. MIR traps on out-of-bounds gather and scatter indices (`tensor gather id N is out of range for table rows V`). StableHLO/XLA clamps out-of-bounds gathers and drops out-of-bounds scatter updates; portable programs must use in-range indices. The KIR device path lowers static-axis gather/scatter and legacy axis-zero `TensorScatterAdd`; indexed scatter scans IDs in logical order per output lane. Its separate bounds stage checks IDs even for empty results.
 - Bounded `lista`, `queue`, `stack`, `textus` and `ascii` use bracketed capacities, not width markers; bare `queue<T, N>`, `stack<T, N>`, `textus<N>` and `ascii<N>` are `E0594 capacity_needs_size`, and bare list counts are `E0657 list_count_needs_size`. The capacity hole is `[_]`; bare `_` is `E0593 capacity_hole_requires_size`, while `_` in a type slot remains a type hole. Width markers such as `i32` and `f32` stay the separate `widthTypeSugar` production below.
-- **Convert hints are not type arguments.** A hint (`hex` / `bin` / `oct` / `be` / `le` / `code`) is a `via` clause on the `↦` conversion, never a further argument of the target type (see Runtime conversion). The retired spellings are parse errors with a pointer at the clause: a hint as a further type argument of a scalar head (`ascii<N, hex>`; the wrapped numeric heads `numerus<W, hex>` and `fractus<f64, be>` are rejected whole as `numeric_wrapper_retired`, see Sized primitives) is `conversio_hint_type_argument`, and a bracketed hint tail after the target (`lista<b8, 16><le>`, `vector<u32, [4]><be>`) is `conversio_hint_tail_argument`. Only scalar heads are checked, so a user type named like a hint stays a legal argument of a collection target (`↦ lista<code>`).
+- **Convert hints are not type arguments.** A hint (`hex` / `bin` / `oct` / `be` / `le` / `code`) is a `via` clause on the `↦` conversion, never a further argument of the target type (see Runtime conversion). The retired spellings are parse errors with a pointer at the clause: a hint as a further type argument of a scalar head (`ascii<N, hex>`; the wrapped numeric heads `signatus<W, hex>` and `fractus<f64, be>` are rejected whole as `numeric_wrapper_retired`, see Sized primitives) is `conversio_hint_type_argument`, and a bracketed hint tail after the target (`lista<b8, 16><le>`, `vector<u32, [4]><be>`) is `conversio_hint_tail_argument`. Only scalar heads are checked, so a user type named like a hint stays a legal argument of a collection target (`↦ lista<code>`).
 - Type arguments admit the hole forms: `lista<∪>` infers a heterogeneous element union and `tabula<K, ∪>` a heterogeneous value union; `lista<_>` keeps the monomorphic single-inhabitant hole.
 - Explicit generic call-site lists use the same `typeArguments` production: `id<_>(x)` is a type hole (equivalent to omitted `id(x)` for a one-param callee), and mixed lists such as `both<_, textus>(a, b)` are legal. Arity stays exact (`both<_>` is still one argument). `∪` in that list is rejected (`explicit_union_type_arg_unsupported`): a callee type param is a monomorphic witness slot.
 - `labeledTypeArgument` is the optional label prefix on `iuncta` type arguments only (`iuncta<gx: f32, T>`; mixed labeled/unlabeled legal). A label in a non-`iuncta` list (`f<gx: T>(x)`, `lista<gx: T>`) is a parse error. Absence is the only unlabeled form; there is no `_: T` spelling. Keyword spellings are legal labels under the contextual law (`iuncta<fixum: A>`).
@@ -907,7 +907,7 @@ Function types enable higher-order function signatures:
 ```fab
 functio filtrata((T) → bivalens pred) → lista<T>
 functio compose((A) → B f, (B) → C g) → (A) → C
-functio apply((numerus) → numerus ⇥ textus op, numerus n) → numerus ⇥ textus
+functio apply((signatus) → signatus ⇥ textus op, signatus n) → signatus ⇥ textus
 ```
 
 ### Primitive Types
@@ -919,11 +919,11 @@ functio apply((numerus) → numerus ⇥ textus op, numerus n) → numerus ⇥ te
 | `ascii`    | ASCII-only string |
 | `ascii[N]` | shipped; bounded ASCII string; `N` is a compile-time capacity. `ascii[_]` is the capacity inference hole. Single-scalar elements of `ascii` (`a[i]`, `a.apud(i)`, `a.accipe(i)`, `a.cursor()`) and single-byte ASCII literals (`'x'`) have exact type `ascii[1]`. Transitional `ascii<magnitudo N>` / `ascii<magnitudo _>` remains accepted and re-emits as `ascii[N]` / `ascii[_]`. |
 | `forma`    | captured template + params |
-| `numerus`  | integer (default `i64`) |
+| `signatus`  | integer (default `i64`) |
 | `modulus<W>` | en `wrapping<W>`; modular word, signed or unsigned (N7e); a store reduces modulo 2^W |
 | `saturatus<W>` | en `saturating<W>`; saturating integer; a store clamps at both ends of W |
 | `exactus<W>` | en `trapping<W>`; the trapping policy spelled out: the same type as the bare marker `W`, and a store traps when the value does not fit |
-| `inf` | the unbounded integer: a width marker in the `numerus` family with no upper or lower bound, spelled `inf` in every locale (no keyword). `inf`, `exactus<inf>`, `modulus<inf>` and `saturatus<inf>` (en `trapping<inf>`, `wrapping<inf>`, `saturating<inf>`) all name this one type; the wrapped `inf` is retired. **Shipped:** the type, big literals, the join, store and conversion rules, exact run-time arithmetic, and the host-only rejections, on the MIR runner, Rust, TypeScript, Go and Python, in part on the Racket (`sexp`) target, and on Haskell as native `Integer`. Swift carries it through `FaberRuntime.Magnus` and fails closed with a named diagnostic on the forms it does not lower; LLVM and Wasm have no unbounded carrier and fail closed with a named diagnostic. Metal, WGSL and AIR never carry it; see The unbounded integer `inf`. |
+| `inf` | the unbounded integer: a width marker in the `signatus` family with no upper or lower bound, spelled `inf` in every locale (no keyword). `inf`, `exactus<inf>`, `modulus<inf>` and `saturatus<inf>` (en `trapping<inf>`, `wrapping<inf>`, `saturating<inf>`) all name this one type; the wrapped `inf` is retired. **Shipped:** the type, big literals, the join, store and conversion rules, exact run-time arithmetic, and the host-only rejections, on the MIR runner, Rust, TypeScript, Go and Python, in part on the Racket (`sexp`) target, and on Haskell as native `Integer`. Swift carries it through `FaberRuntime.Magnus` and fails closed with a named diagnostic on the forms it does not lower; LLVM and Wasm have no unbounded carrier and fail closed with a named diagnostic. Metal, WGSL and AIR never carry it; see The unbounded integer `inf`. |
 | `fractus`  | float (default `f64`) |
 | `bivalens` | boolean |
 | `nihil`    | null |
@@ -942,7 +942,7 @@ thing everywhere; gpu-reset rule 11). Binding-time support depends on the type a
 
 **A byte string is `lista<b8>`**: the list of raw
 bytes; it is not a list of numbers, so `lista<b8>` converts to `lista<u8>`
-only with an explicit `↦` and never widens to `lista<int>` or `lista<b16>`.
+only with an explicit `↦` and never widens to `lista<signed>` or `lista<b16>`.
 `ascii[1]` is an ordinary ASCII string of
 length one (the type of `'x'`), not a separate character type; it widens
 implicitly `ascii[1] → ascii` and `ascii[1] → textus`, while `textus[1]`
@@ -956,10 +956,10 @@ A sized numeric type uses `signed[W]` or `unsigned[W]` (la `signatus[W]` or `ins
 | `saturatus<W>` | the same eight integer widths, the float widths `f16`, `bf16`, `f32` and `f64`, and `inf` (the same type as `inf`) | `saturatus<d64>` → a decimal takes only the trapping policy |
 | `exactus<W>` | the eight integer widths, `d64`, the float widths `f16`, `bf16`, `f32` and `f64`, and `inf` | none: every width marker is valid; a float cell checks only where a non-finite value is stored or converted into it |
 
-Bare `numerus` / `fractus` remain shorthand for `i64` / `f64`.
+Bare `signatus` / `fractus` remain shorthand for `i64` / `f64`.
 
 Numeric width types expose compile-time members using
-`Type.MEMBER`. For signed integer widths and `numerus` (en `int`), `MIN` is
+`Type.MEMBER`. For signed integer widths and `signatus` (en `signed`), `MIN` is
 `-2^(N-1)` and `MAX` is `2^(N-1)-1`. For unsigned integer widths, `MIN` is
 zero and `MAX` is `2^N-1`. For `f16`, `bf16`, `f32`, `f64` and `fractus`
 (en `float`), `MAX` is the largest finite value, `MIN` the most negative finite
@@ -972,13 +972,13 @@ expressions, host code and kernel bodies. Target support may still refuse a
 particular representation.
 
 The bare marker (`i32`, `f32`, `d64`, `inf`) is the canonical spelling of a sized
-numeric type. The wrapped spelling `numerus<W>` / `fractus<W>` (en `int<W>` /
+numeric type. The wrapped spelling `signatus<W>` / `fractus<W>` (en `signed<W>` /
 `float<W>`, and the same words of every locale pack) is **rejected** at parse
 time with `numeric_wrapper_retired` (PARSE040), which names the form written and
-the bare replacement. This covers family-correct forms (`numerus<i32>`),
-wrong-family forms (`numerus<f32>`, `fractus<i32>`), `numerus<d64>` and
-`numerus<inf>`, the removed `numerus<d32>`, extra arguments, and the marker holes
-`numerus<_>` / `fractus<_>` (write bare `numerus` / `fractus`, or a bare marker).
+the bare replacement. This covers family-correct forms (`signatus<i32>`),
+wrong-family forms (`signatus<f32>`, `fractus<i32>`), `signatus<d64>` and
+`signatus<inf>`, the removed `signatus<d32>`, extra arguments, and the marker holes
+`signatus<_>` / `fractus<_>` (write bare `signatus` / `fractus`, or a bare marker).
 `inf` is the one marker with no range: it is integer-only (not a float width),
 and an unbounded integer has no word to wrap or clamp at, so `modulus<inf>` and
 `saturatus<inf>` are accepted and change nothing.
@@ -1022,7 +1022,7 @@ no per-value scale.
 `modulus<_>`, `saturatus<_>`, and `instans<_>` are marker holes:
 the family stays identity and only the width/precision is inferred from a
 same-family witness (exact marker, no lattice widening). Unsolved `_` is an
-error, never the bare default. The wrapped holes `numerus<_>` and `fractus<_>`
+error, never the bare default. The wrapped holes `signatus<_>` and `fractus<_>`
 are retired with the wrapped numeric spelling (`numeric_wrapper_retired`). A
 convert hint is never a type argument, so there is no hint hole; hints are
 `via` clauses.
@@ -1124,10 +1124,10 @@ parser continues to accept the earlier tight spelling.
   ends are always written (`0 …` alone is `PARSE040 range_bound_required`).
   `‥` is half-open (`0 ‥ 8` holds `0` through `7`) and `…` is inclusive (`0 … 7`).
   `∞` and `-∞` mean no bound on that side (`saturating<i32, -∞ ‥ 8>`); `∞` stays
-  illegal as an integer value. `int` (la `numerus`) is admitted as a range width
-  for ranged policy types only (`trapping<int, 0 ‥ E>`, `wrapping<int, 0 ‥ E>`,
-  `saturating<int, 0 ‥ E>`), and host `apud` coordinate binders over tensor and
-  matrix axes with definite extents are typed as `trapping<int, 0 ‥ E>`. Unsigned
+  illegal as an integer value. `signed` (la `signatus`) is admitted as a range width
+  for ranged policy types only (`trapping<signed, 0 ‥ E>`, `wrapping<signed, 0 ‥ E>`,
+  `saturating<signed, 0 ‥ E>`), and host `apud` coordinate binders over tensor and
+  matrix axes with definite extents are typed as `trapping<signed, 0 ‥ E>`. Unsigned
   widths need a low end of at least 0;
   signed widths take negative ends (`-2 ‥ 3`). A literal range the width cannot
   hold, an empty literal range, or a decimal/`inf` width is refused: `E0727`
@@ -1165,8 +1165,8 @@ parser continues to accept the earlier tight spelling.
   later parts of the series.
 
 **List size ranges.** A bracketed length range is the second argument of `lista`:
-`lista<numerus, [4 ‥ 8]>` (en `list<int, [4 ‥ 8]>`) holds four to seven
-elements and `lista<numerus, [1 … ∞]>` is never empty (transitional `lista<T, magnitudo lo ‥ hi>` remains accepted and re-emits in `[...]`). The brackets mark a
+`lista<signatus, [4 ‥ 8]>` (en `list<signed, [4 ‥ 8]>`) holds four to seven
+elements and `lista<signatus, [1 … ∞]>` is never empty (transitional `lista<T, magnitudo lo ‥ hi>` remains accepted and re-emits in `[...]`). The brackets mark a
 count bound: a bare range bounds a value (`exactus<u8, 0 … 255>`), and
 `lista<T, 4>` or `lista<T, 4 ‥ 8>` is retired by name
 (`E0657 list_count_needs_size`). A list range is
@@ -1182,7 +1182,7 @@ non-negative (`ranged_list_bound_negative`) and the range holds a length
 `E0985 ranged_list_target_unsupported`.
 **Shipped (N7c/N7d):** the
 retirement of the long forms: the canonical emitter writes the bare marker and
-the parser rejects `numerus<W>`/`fractus<W>` (en `int<W>`/`float<W>`) with
+the parser rejects `signatus<W>`/`fractus<W>` (en `signed<W>`/`float<W>`) with
 `numeric_wrapper_retired`; the policy words keep their `<W>`.
 
 **Implicit and explicit failure differ.** A failed implicit store is a trap of
@@ -1213,7 +1213,7 @@ see The unbounded integer `inf`.
 an exact number with no type. Beside a typed operand its value joins that
 operand's range; in an annotated slot it takes the slot's type and must fit at
 compile time (`fixum u8 d ← 10 - 100` is a compile error); otherwise it
-defaults to `int`. A constant of any length is an
+defaults to `signed`. A constant of any length is an
 exact number: an integer literal has no upper bound (see The unbounded integer
 `inf`), and where it may land is decided by the slot. Beside a float operand it is checked once: an integer
 constant must be exactly representable (`x + 1` with `x: f64` is legal, 2⁵³ + 1
@@ -1251,11 +1251,11 @@ never below `f32`:
 | Widest integer operand | `÷` result |
 | ---------------------- | ---------- |
 | `i8`, `u8`, `i16`, `u16` | `f32` |
-| `i32`, `u32`, `i64`, `u64`, default `int` | `f64` |
+| `i32`, `u32`, `i64`, `u64`, default `signed` | `f64` |
 
 Mixed widths use the wider operand (`i8 ÷ i32` is `f64`). Operand types are the
 range-rule types (`(a + b) ÷ c` with `u8` operands keys on `u16`); an untyped
-constant joins by value (`u8 ÷ 2` is `f32`) or defaults to `int` alone (`7 ÷ 2`
+constant joins by value (`u8 ÷ 2` is `f32`) or defaults to `signed` alone (`7 ÷ 2`
 is `f64`, 3.5). `f16` is never chosen implicitly. `÷` has `/`'s precedence and
 associativity and the same glyph in every locale. It is not exact: `1 ÷ 3`
 rounds, and `i64`/`u64` values above 2⁵³ round even in `f64`. An integer zero
@@ -1331,7 +1331,7 @@ value, ∞ and NaN are not (`inf` has no upper bound; ∞ is not one of its
 values). It is never a default and is never inferred from bounded operands; an
 author writes `inf` in a slot or converts with `↦ inf`. Its rules in full:
 
-- **Spelling.** `inf` is a width marker in the `numerus` family, written the
+- **Spelling.** `inf` is a width marker in the `signatus` family, written the
   same in every locale: it is not a keyword and has no glossary word, and, like
   `u8`, it is reserved in type position only. `inf`, `trapping<inf>`,
   `wrapping<inf>` and `saturating<inf>` (la `exactus<inf>`, `modulus<inf>`,
@@ -1344,7 +1344,7 @@ author writes `inf` in a slot or converts with `↦ inf`. Its rules in full:
   `0x`, `0o` and `0b` forms. A literal, or an expression made only of literals,
   is an exact untyped constant whatever its size, folded exactly. It lands
   where its exact value fits: in an `inf` slot, or beside an `inf` operand,
-  always; in a bounded slot, beside a bounded operand, or as the default `int`,
+  always; in a bounded slot, beside a bounded operand, or as the default `signed`,
   only if it fits that range, else `numerus_literal_out_of_range` (so
   `fixum _ x ← 18446744073709551616` is a compile error and
   `fixum inf x ← 18446744073709551616` is legal). A `casu` constant pattern on
@@ -1408,7 +1408,7 @@ author writes `inf` in a slot or converts with `↦ inf`. Its rules in full:
   join of the bounds (an `inf` bound gives an `inf` binder).
 - **Display.** `print`, a `§` hole in a template and a composite print show the
   decimal digits with a leading `-` for a negative, with no grouping or suffix;
-  the `¶` integer specs apply as for `int`.
+  the `¶` integer specs apply as for `signed`.
 
 **What is shipped.** `inf` is shipped; every rule above is checked at compile
 time and computed exactly at run time. The front end accepts the type in all
@@ -1430,7 +1430,7 @@ semantics are carried per target, on an unbounded integer of the target's own:
   conversion, text, byte, `valor`, display, list-index and `itera` range rows;
   other forms produce a named `inf_target_unsupported` diagnostic.
   TypeScript uses `number` through ±(2⁵³−1), then promotes
-  `int`, `i64`/`u64`, and 64-bit modular or saturating integer cells to exact
+  `signed`, `i64`/`u64`, and 64-bit modular or saturating integer cells to exact
   `bigint` values; narrower integer widths remain `number`. Values are
   normalized to `number` at number-only JavaScript APIs, and integer/float
   comparisons retain exact ordering. Each remaining gap is a named compile-time
@@ -1470,7 +1470,7 @@ matrix and the numeric model; this file states only the language.
 
 For square 2×2, 3×3 and 4×4 matrices of `f32` or `f64`, `m.det()` (la `m.determinans()`) returns the determinant as a non-optional element scalar. It uses the full matrix with no epsilon or clamping; singular matrices produce zero. Other element types or shapes are rejected with `E1954`.
 
-`size` is an exact natural value type (including zero); `int` may be negative. Lift an `int` at its checked store: `let size N ← n` (la `sit magnitudo N ← n`) captures a write-once run-time size witness for tensor extents and literals. It requires an initializer; `mut size`, `ref size`, and deferred `let size N` are not witnesses. A static size is `const size N = 64` (la `fixum magnitudo N = 64`), with a natural literal. The retired `const size N ← n` reports `PARSE010 runtime_const_retired`, with `let size` as replacement. The store checks `n ≥ 0` once; failure is a recoverable error. Signatures cannot bind `int` parameters remotely, and a bare value name is never a lift. A size value widens to read-only `int` (`print N`, `N + 1`).
+`size` is an exact natural value type (including zero); `signed` may be negative. Lift an `signed` at its checked store: `let size N ← n` (la `sit magnitudo N ← n`) captures a write-once run-time size witness for tensor extents and literals. It requires an initializer; `mut size`, `ref size`, and deferred `let size N` are not witnesses. A static size is `const size N = 64` (la `fixum magnitudo N = 64`), with a natural literal. The retired `const size N ← n` reports `PARSE010 runtime_const_retired`, with `let size` as replacement. The store checks `n ≥ 0` once; failure is a recoverable error. Signatures cannot bind `signed` parameters remotely, and a bare value name is never a lift. A size value widens to read-only `signed` (`print N`, `N + 1`).
 
 A `figura` is `_`, a natural number, a size identifier, or a bracketed list of nested figura values; empty `[]` is rank-0. Dimension arithmetic admits addition or subtraction of natural constants and division by positive natural constants: `[N-1]`, `[D/2]`, and `[(D-2)/3]`. Division binds more tightly than addition or subtraction. Size division is exact, so a negative extent, zero divisor, or nonintegral result is invalid; it does not use ordinary integer floor division. Bare `tensor<T>` is incomplete — use `tensor<T, []>` for rank-0 or `tensor<T, _>` to infer shape.
 
@@ -1487,10 +1487,10 @@ Shape lists can contain `_`, as in `row.expanded([_, 64])`. These holes are vali
 `atomic<T>` requires `T` to be `i32` or `u32` in v1. Atomic cells are not interchangeable with their element type; use `load`, `store`, `exchange`, and `compare_exchange` receiver methods.
 Construct multi-dimensional tensors via `structa` / `↦`, or build the typed zero with `Type {}` (below).
 
-**The typed zero `Type {}`.** The zero of a type is written as the type followed by empty braces; it is the `typed_constructor` rule (`Genus { field ← value }`) applied to every type: `{}` means build a value and override nothing, so every part takes its default. It is legal for `tensor<T, Figura>`, `vector<T, [N]>`, `matrix<T, [R, C]>` and their prefixed sugar (`tf32[2, 3] {}`, `vf32[4] {}`, `mf32[2, 2] {}`), including a tensor whose element is a vector (`tensor<vector<f32, [4]>, [H, W]> {}`) and extents that are size parameters; a vector width and a matrix extent must be literals (`constructor_register_extent_requires_literal`). It is a value expression, so it can be a receiver (`tf32[4] {}.reple(1.5)`). Where the type is already declared, `vacua` is sugar for it: `T x ← vacua` and `T x ← T {}` are the same value for a tensor, vector, or matrix `T`. The bare type as a value (`← tf32[2, 3]`) is retired and refused with `PARSE030 constructor_requires_empty_braces`; `Type []` is refused by the same diagnostic; `lista<…> {}` is refused by name (`constructor_type_not_claimed`); a call-form constructor is refused (`constructor_store_position_only`). The stated bracket constructor `lista<T>[1, 2]` builds a list whose element type is `T` and may leave a type-argument slot as a hole its elements solve (`lista<_>[1, 2]` infers the element, `iuncta<_, string>[1, "x"]` the first tuple slot); a slot the elements cannot solve is a named error (`cannot_infer_empty_list_element_type` for `lista<_>[]`, `expression_type_mismatch` for `iuncta<_, string>[1, 2]`). Like every constructor it is a store-position form, so `f(lista<int>[1, 2])` is `constructor_store_position_only` and the value must be bound to a name first, while `lista<…> {}` stays refused by name. A bracket literal is the same constructor with the type left out: the bare `[1, 2]` is a hole with a default, so in a typed cell it takes the cell's bracket type — `const lista<int> xs ← [1, 2]`, `const copia<int> s ← [1, 2]` (en `set<int>`) and `const iuncta<int, int> t ← [1, 2]` build the list, the set and the tuple the cell declares; a set collapses its duplicates, and `_ [1, 2]` is the hole with no default that must be solved from context (`const copia<int> s ← _ [1, 2]`). There is no fill form: data enters a typed value by conversion (`↦`), never by the constructor. **The inferred constructor `_ { … }`.** With the hole type `_` before the braces the constructor builds the expected type, so the type is not written; it takes fields (`_ { name ← value }`), entries (`_ { "key": value }`, the `json_literal` members) or the empty `{}`, and without an expected type it is `E1371 inferred_constructor_no_expected_type`. The braces alone carry the same meaning: `{ field ← value }` leaves the type slot out, which implies the hole, and the cell supplies the type; the bare form claims as a constructor when its head member is a field initializer (`←`, `↤`, or the temporarily accepted legacy `=`), while `{"key": value}` stays a JSON literal. An empty `{}` or `[]` has no contents to borrow a default from and needs a typed cell (`const copia<int> s ← []`, `const lista<int> xs ← []`, `const json j ← {}`); with no typed cell it is `E1371 inferred_constructor_no_expected_type`, and `vacua` (en `empty`) is the contents-free spelling of the same empty value wherever the type is declared. A stated type before a keyed literal builds that type (`json { … }`, `map<K, V> { … }`), a bare keyed literal needs a typed cell. `*` is the field-list hole, legal only as the sole argument of `record<...>` (la `ratio<...>`): `record<*>` is the whole field list, solved from the shape, `record<g: f32, *>` is `ratio_field_list_hole_not_sole`, and `record<_>` stays `ratio_type_arg_label_required`; a bare `{ field ← value }` with no typed cell is `record<*>` (a record), while `_ { … }` has no default.
-`Type(...)` is not a construction form: `vector<f32, [4]>(...)`, `matrix<f32, [2, 2]>(...)`, `tensor<f32, [2, 2]>(...)`, and scalar forms such as `numerus("42")` are rejected. Use `value ↦ Type`, named library constructors, or `Genus { field ← value }` records.
+**The typed zero `Type {}`.** The zero of a type is written as the type followed by empty braces; it is the `typed_constructor` rule (`Genus { field ← value }`) applied to every type: `{}` means build a value and override nothing, so every part takes its default. It is legal for `tensor<T, Figura>`, `vector<T, [N]>`, `matrix<T, [R, C]>` and their prefixed sugar (`tf32[2, 3] {}`, `vf32[4] {}`, `mf32[2, 2] {}`), including a tensor whose element is a vector (`tensor<vector<f32, [4]>, [H, W]> {}`) and extents that are size parameters; a vector width and a matrix extent must be literals (`constructor_register_extent_requires_literal`). It is a value expression, so it can be a receiver (`tf32[4] {}.reple(1.5)`). Where the type is already declared, `vacua` is sugar for it: `T x ← vacua` and `T x ← T {}` are the same value for a tensor, vector, or matrix `T`. The bare type as a value (`← tf32[2, 3]`) is retired and refused with `PARSE030 constructor_requires_empty_braces`; `Type []` is refused by the same diagnostic; `lista<…> {}` is refused by name (`constructor_type_not_claimed`); a call-form constructor is refused (`constructor_store_position_only`). The stated bracket constructor `lista<T>[1, 2]` builds a list whose element type is `T` and may leave a type-argument slot as a hole its elements solve (`lista<_>[1, 2]` infers the element, `iuncta<_, string>[1, "x"]` the first tuple slot); a slot the elements cannot solve is a named error (`cannot_infer_empty_list_element_type` for `lista<_>[]`, `expression_type_mismatch` for `iuncta<_, string>[1, 2]`). Like every constructor it is a store-position form, so `f(lista<signed>[1, 2])` is `constructor_store_position_only` and the value must be bound to a name first, while `lista<…> {}` stays refused by name. A bracket literal is the same constructor with the type left out: the bare `[1, 2]` is a hole with a default, so in a typed cell it takes the cell's bracket type — `const lista<signed> xs ← [1, 2]`, `const copia<signed> s ← [1, 2]` (en `set<signed>`) and `const iuncta<signed, signed> t ← [1, 2]` build the list, the set and the tuple the cell declares; a set collapses its duplicates, and `_ [1, 2]` is the hole with no default that must be solved from context (`const copia<signed> s ← _ [1, 2]`). There is no fill form: data enters a typed value by conversion (`↦`), never by the constructor. **The inferred constructor `_ { … }`.** With the hole type `_` before the braces the constructor builds the expected type, so the type is not written; it takes fields (`_ { name ← value }`), entries (`_ { "key": value }`, the `json_literal` members) or the empty `{}`, and without an expected type it is `E1371 inferred_constructor_no_expected_type`. The braces alone carry the same meaning: `{ field ← value }` leaves the type slot out, which implies the hole, and the cell supplies the type; the bare form claims as a constructor when its head member is a field initializer (`←`, `↤`, or the temporarily accepted legacy `=`), while `{"key": value}` stays a JSON literal. An empty `{}` or `[]` has no contents to borrow a default from and needs a typed cell (`const copia<signed> s ← []`, `const lista<signed> xs ← []`, `const json j ← {}`); with no typed cell it is `E1371 inferred_constructor_no_expected_type`, and `vacua` (en `empty`) is the contents-free spelling of the same empty value wherever the type is declared. A stated type before a keyed literal builds that type (`json { … }`, `map<K, V> { … }`), a bare keyed literal needs a typed cell. `*` is the field-list hole, legal only as the sole argument of `record<...>` (la `ratio<...>`): `record<*>` is the whole field list, solved from the shape, `record<g: f32, *>` is `ratio_field_list_hole_not_sole`, and `record<_>` stays `ratio_type_arg_label_required`; a bare `{ field ← value }` with no typed cell is `record<*>` (a record), while `_ { … }` has no default.
+`Type(...)` is not a construction form: `vector<f32, [4]>(...)`, `matrix<f32, [2, 2]>(...)`, `tensor<f32, [2, 2]>(...)`, and scalar forms such as `signatus("42")` are rejected. Use `value ↦ Type`, named library constructors, or `Genus { field ← value }` records.
 
-Tensor index/shape intrinsic slots (`accipe`, `ponde`, `reshape`, `crea`, `structa`) accept integer lists that fit the canonical `lista<numerus>` / `&[i64]` runtime boundary at call sites (e.g. `lista<u32>` for GPU thread ids; not `lista<u64>`). This is a structural exception scoped to those slots — it does not widen the signed↔unsigned numeric lattice (see Index vector parameter policy in `tensor-intrinsics.md`).
+Tensor index/shape intrinsic slots (`accipe`, `ponde`, `reshape`, `crea`, `structa`) accept integer lists that fit the canonical `lista<signatus>` / `&[i64]` runtime boundary at call sites (e.g. `lista<u32>` for GPU thread ids; not `lista<u64>`). This is a structural exception scoped to those slots — it does not widen the signed↔unsigned numeric lattice (see Index vector parameter policy in `tensor-intrinsics.md`).
 
 A tensor's `formata<tf32[1, D]>()` (en `view`) takes a tensor type, also writable as `formata<tensor<f32, [1, D]>>()`, and preserves its element type and count. For symbolic axes, the host checker currently accepts identical nonzero normalized products of literals and size parameters with an `i64`-representable literal coefficient, such as `[D]` and `[1, D]`; it folds literals, drops factors of one, and compares parameter factors regardless of order. A dominating product-equality fact over immutable size parameters also proves a split count: `adfirma H * DH ≡ QD` (en `assert`) lets a `tf32[H, DH]` receiver reshape to `tf32[QD]`, and a `si` guard proves the same way — `si H * DH ≡ QD` on its taken edge, `si H * DH ≢ QD` on the untaken (`secus`) edge. The fact equates exactly the two written size-parameter products: a literal factor, a computed operand, or an equality naming other parameters proves nothing, and the fact ends with its assertion frame or branch, so outside that block the count is unproven. An unproven symbolic count is `E1274 tensor_formata_unproven_symbolic_reshape`. The receiver form `formata<_>()` takes its target tensor type from the expected type; without an expected tensor type it reports `E1273 tensor_formata_hole_requires_expected_type`. The Rust emitter still refuses symbolic targets.
 
@@ -1501,7 +1501,7 @@ Value unions use inline `T ∪ U` (nullable: `T ∪ nihil`). The standalone `∪
 
 The bare width marker (`u32`, `f32`, `d64`, `inf`) is the canonical spelling of a
 sized numeric type, and `lista<u32>` is the canonical collection form. The wrapped
-`numerus<W>` / `fractus<W>` form is rejected (`numeric_wrapper_retired`). Type
+`signatus<W>` / `fractus<W>` form is rejected (`numeric_wrapper_retired`). Type
 sugar (`lu32`, `tf32`, …) is an ergonomic alternate spelling for collection
 types. It is **type-position only** and **semantically identical** to the long
 form — the compiler treats both the same. This is the single canonical
@@ -1521,7 +1521,7 @@ alone also accepts the raw-bits widths `b8`, `b16`, `b32`, and `b64`:
 
 | Sugar | Long form | Bracket rule |
 | ----- | --------- | ------------ |
-| `i8` … `u64`, `f16`/`f32`/`f64`, `d64`, `inf` | none: the bare marker is the type (the wrapped `numerus<W>` / `fractus<W>` long form is rejected, `numeric_wrapper_retired`) | none (bare marker) |
+| `i8` … `u64`, `f16`/`f32`/`f64`, `d64`, `inf` | none: the bare marker is the type (the wrapped `signatus<W>` / `fractus<W>` long form is rejected, `numeric_wrapper_retired`) | none (bare marker) |
 | `cf32`, `cf64` | `complexus<f32>`, `complexus<f64>` (en `complex<f32>`, `complex<f64>`) | none |
 | `lf32`, `lu32`, `li64`, … | `lista<f32>`, `lista<u32>`, `lista<i64>`, … | none |
 | `lb8`, `lb16`, `lb32`, `lb64` | `lista<b8>`, `lista<b16>`, `lista<b32>`, `lista<b64>` | none |
@@ -1538,7 +1538,7 @@ Sugar applies in type syntax only — value names (`tf32`, `lf32`, `lb8`, …) a
 
 Parameterized integers (`signatus[W]` / `insignatus[W]`, en `signed[W]` / `unsigned[W]`) take static size widths `2..=65535` (signed) or `1..=65535` (unsigned), including size expressions/generics; symbolic widening is allowed within the same family (`target ≥ source`) or unsigned→signed (`target > source`). `i8`/`u8`…`i512`/`u512` alias power-of-two widths. Bare `signed`/`unsigned` default to `i64`/`u64` on host, and bare or symbolic widths are refused in kernels (bare also for `<signed I>`/`<unsigned U>`).
 
-Concrete single-word integers (`signed[2..=64]`, `unsigned[1..=64]`, `i8`–`i64`, `u8`–`u64`) and raw bits (`bits[1..=64]`, `b8`–`b64`, `words[N]`/`verba[N]` ≤ 64 bits) expose seven pure `W`-bit pattern methods: `.clz()`, `.ctz()`, `.ones()` (returning `unsigned[W]` or `bits[W]`; zero gives `W`/`W`/`0`), `.rotl(k)`, `.rotr(k)` (integer `k`, mod `W`, `E1951` on static negative, runtime fault on dynamic negative), `.bswap()` (`W % 8 == 0`, `E1949`), and `.reverse()` (la `inverte`, pure unlike mutating list `.reverse()`). Bare `int`/`signed`/`unsigned`/`inf` fail `E1947`; `W > 64` or symbolic widths fail `E1948`.
+Concrete single-word integers (`signed[2..=64]`, `unsigned[1..=64]`, `i8`–`i64`, `u8`–`u64`) and raw bits (`bits[1..=64]`, `b8`–`b64`, `words[N]`/`verba[N]` ≤ 64 bits) expose seven pure `W`-bit pattern methods: `.clz()`, `.ctz()`, `.ones()` (returning `unsigned[W]` or `bits[W]`; zero gives `W`/`W`/`0`), `.rotl(k)`, `.rotr(k)` (integer `k`, mod `W`, `E1951` on static negative, runtime fault on dynamic negative), `.bswap()` (`W % 8 == 0`, `E1949`), and `.reverse()` (la `inverte`, pure unlike mutating list `.reverse()`). Bare `signed`/`signed`/`unsigned`/`inf` fail `E1947`; `W > 64` or symbolic widths fail `E1948`.
 
 Parameterized decimals (`decimalis[W, S]` / `decimalis[S]`, en `decimal[W, S]` / `decimal[S]` ≡ `decimal[64, S]`) require `W ∈ 2..=64`, `S ≥ 0`, `10^S ≤ 2^(W - 1) - 1`; `d64` aliases `decimal[64, 8]`. Bare `decimal` defaults to `d64` on host; bare and symbolic decimals are refused in kernels (bare also for `<decimal D>`).
 
@@ -1592,7 +1592,7 @@ the identity for `sum`, `product`, `count`, `all`, and `any`, and `none` for
 
 A range value carries its step in its type: `range<T>` has step 1, and
 `range<T, S>` carries the compile-time constant `S > 0`, as in
-`let range<int, 2> evens ← 0 … 10 step 2`. A step in a value position must be a
+`let range<signed, 2> evens ← 0 … 10 step 2`. A step in a value position must be a
 positive integer literal; a run-time step remains inline in `for range` and
 bracket windows and is rejected elsewhere (`intervallum_value_step_unsupported`).
 A stepped range takes integer bounds only; an `instans` bound takes no step
@@ -1622,7 +1622,7 @@ explicitly with the sort expression (`ordinata via ascendens ex xs`; en `sort vi
 not depend on order.
 
 **Set display.** `print`, a `§` hole in a template and a composite print show a
-`copia` in the list shape: `[3, 7]` for a `copia<numerus>` and `["x"]` for a
+`copia` in the list shape: `[3, 7]` for a `copia<signatus>` and `["x"]` for a
 `copia<textus>`. Each element renders exactly as it renders inside a `lista`,
 through the display tokens of the code locale (`true`/`false`/`none`/`tuple`
 in `en`, `verum`/`falsum`/`nihil`/`iuncta` in `la`); an empty set prints `[]`.
@@ -1677,7 +1677,7 @@ subjects and an arm's patterns are separated by `cum`
 (`casu verum cum falsum`) — and its coverage is checked over the product,
 but its lowering is **admitted, not shipped**: the Rust
 emitter lowers it, while the MIR runner, TypeScript, Go and Haskell reject it (for example `unsupported MIR lowering: multi-subject discerne before
-switch MIR lowering`). Open types (`numerus`, `textus`, …)
+switch MIR lowering`). Open types (`signatus`, `textus`, …)
 are complete only with a catch-all arm. When coverage cannot be computed for a
 pattern kind, the compiler warns that it was not checked; it is never silent.
 `elige` keeps its switch meaning: over an open domain, a missing `ceterum` is
@@ -1703,12 +1703,12 @@ A negative number pattern is written with a leading minus (`casu -1`,
 `-` before anything else is not pattern syntax.
 
 `discerne` matches a closed set and nothing else: the variants of an `ordo` or
-`discretio`, or the members of a union (`casu numerus sit n` over
-`numerus ∪ textus`). It is not a generic "match this thing" keyword. A type
+`discretio`, or the members of a union (`casu signatus sit n` over
+`signatus ∪ textus`). It is not a generic "match this thing" keyword. A type
 pattern that is not a member of the scrutinee's closed set is rejected
 (`E0870 discerne_pattern_not_in_closed_set`). That covers numeric-width
-patterns (`casu u32` over a `numerus`) and length-shaped patterns (`casu
-lista<numerus, [4]>` over a `lista<numerus>`; bounded `textus` and `ascii`; tensor figures). Ask an integer's width or range with a `⊨` type test,
+patterns (`casu u32` over a `signatus`) and length-shaped patterns (`casu
+lista<signatus, [4]>` over a `lista<signatus>`; bounded `textus` and `ascii`; tensor figures). Ask an integer's width or range with a `⊨` type test,
 and ask a length with `.longitudo()` in a `si`.
 
 There are no range patterns (`casu 1 ‥ 5`). Test the range with `si` inside the
@@ -1987,14 +1987,14 @@ with `"iso"` uses ISO 8601's extended form (`+10000-01-01`).
 The `∷` glyph (U+2237, "proportion") explicitly ascribes a target type to an expression. Use it when the source expression already exists and the compiler needs a static target shape:
 
 - Primitive/alias → cast (no runtime effect): `data ∷ textus` → TypeScript: `(data as string)`
-- Built-in collection → target-shaped collection value: `[1, 2, 3] ∷ lista<numerus>`
+- Built-in collection → target-shaped collection value: `[1, 2, 3] ∷ lista<signatus>`
 - Variant expression → enum/interface target ascription: `finge Click { x ← 10 } ∷ Event`
 
 Prefer typed construction for ordinary `genus` values and `vacua` for ordinary empty collection values:
 
 ```fab
 sit _ point ← Point { x ← 10 }
-sit lista<numerus> xs ← vacua
+sit lista<signatus> xs ← vacua
 ```
 
 Only the `∷` glyph is accepted as the postfix static type-ascription operator. The Latin forms `qua`, `innatum`, and `novum` were aliases and have been removed (see verte-alias-clean-break).
@@ -2012,11 +2012,11 @@ capacity conversions use scalar arrows.
 
 The `↦` glyph (U+21A6, "rightwards arrow from bar") is the runtime value conversion operator. Unlike `∷` (compile-time cast), this performs actual parsing/conversion that can fail:
 
-- `"22" ↦ numerus` → Rust: `"22".parse::<i64>().unwrap()`
-- `"bad" ↦ numerus ⊥ 0` → Rust: `"bad".parse::<i64>().unwrap_or(0)`
+- `"22" ↦ signatus` → Rust: `"22".parse::<i64>().unwrap()`
+- `"bad" ↦ signatus ⊥ 0` → Rust: `"bad".parse::<i64>().unwrap_or(0)`
 - `42 ↦ textus` → Rust: `42.to_string()`
 - `n ↦ ascii[N] via hex|bin|oct` — shipped; fixed-width lowercase digits, zero-padded to `N`, with overflow and negative sources rejected.
-- `n ↦ ascii[_] via hex|bin|oct` — shipped for const-foldable numerus sources; the hole is solved to the source digit count. Runtime sources leave the hole unsolved and require explicit `N`.
+- `n ↦ ascii[_] via hex|bin|oct` — shipped for const-foldable signatus sources; the hole is solved to the source digit count. Runtime sources leave the hole unsolved and require explicit `N`.
 
 **The `via` clause.** A convert hint is a clause on the conversion, not a type argument: `"ff" ↦ i32 via hex`, `65 ↦ textus[1] via code`, `lista<b8>[0 ‥ 2] ↦ u16 via le ↦ b16 ↦ f16 ↦ f32`. The grammar is `conversio_expr := '↦' type_annotation via_clause? inline_default?` and `via_clause := 'via' IDENTIFIER`.
 
@@ -2037,10 +2037,10 @@ The hint selects the conversion row. `hex` / `bin` / `oct` / `be` / `le` / `code
 - Complex tensor byte codecs: `lista<b8> ↔ tensor<complex<T>, S> via le|be` (la `complexus<T>`) encode `[re, im]` in row-major order, with byte order applied per component. A byte-aligned component and an explicit endian hint are required (`E1353 complex_endian_width_unsupported` / `complex_endian_hint_required`); decode requires exactly `product(S) · 2 · sizeof(T)` bytes, with a recoverable run-time length failure. MIR runner and CLIF implement this; other targets decline.
 - `lista<bN> ↦ lista<E>` / `lista<E> ↦ lista<bN>` — bulk conversion between a raw-bits list and a numeric list (a `via le` / `via be` clause exactly when the bit width changes, and never when it stays the same). A multi-byte same-width conversion (`lista<b16> ↦ lista<u16>`, `lista<b32> ↦ lista<u32>`, the signed twins, and back) takes no clause, and a clause written on one is `E1348` (`bits_via_clause_not_allowed`): no bytes are regrouped, so a byte order would mislead. On 8-bit elements (`lista<b8>` against `lista<b8>`, `lista<u8>` or `lista<i8>`) a lone `via le` or `via be` is an optional no-op, since one byte read in either order is the same byte; scalar `bN ↔ E` conversions refuse the clause at every width. A width change (`lista<b8> ↦ lista<u16>`, `lista<u16> ↦ lista<b8>`, `lista<b8> ↦ lista<b16>`, `lista<b8> ↦ lista<f32>`) requires the clause (`E1349` (`bits_via_clause_required`)): each source element is written as width/8 bytes in the byte order of the clause and the byte stream is regrouped at the target width, so `lista<b8> ↦ lista<u16> via le` of `[1, 2, 3, 4]` is `[513, 1027]` and `via be` is `[258, 772]`. A byte total that is not a whole number of target elements is a recoverable run-time error (message "bits list length mismatch"). Shipped on the checker and the MIR runner; every emitter refuses the width-changing form by name. The `lista<b8> ↦ tensor<E, [shape]>` row above follows the same rule (an optional no-op clause on an 8-bit element).
 - `via Bits` — **retired**. A bit pattern is a `bN` value (`b8`, `b16`, `b32`, `b64`), and the one rule is: from a number, `↦` converts the value; from bits, `↦` to a same-width type reads those bits as that type. A float to its pattern is `x ↦ b32` (b16 for f16 and bf16, b64 for f64); a pattern to a float is `p ↦ f32`; a number that holds a pattern says so in one step, `u16 ↦ b16 ↦ f16`. `n ↦ f32` on a `u32` stays the value conversion. Every `via Bits` spelling is `E1359` (`conversio_via_bits_retired`), whose help names the `↦ bN` replacement.
-- `W ↦ lista<b8, [N]> via be` / `… ↦ lista<b8, [N]> via le` — admitted by the checker and lowered by MIR/CLIF, for a sized numeric source `W` (`i16` / `u16` / `f16` / `bf16` at 2 bytes, `i32` / `u32` / `f32` at 4 bytes, or `i64` / `u64` / `f64` at 8 bytes) and a target `lista<b8, [N]>` whose `N` equals the source element's byte width. The `via le` / `via be` hint is required: no hint, or any other hint, is `E1393` (`numeric_to_octeti_unspecified`), and a wrong `N` is `E1394` (`octeti_endian_width_mismatch`). The row is infallible and bit-exact (including NaN payloads and `-0.0`). Unsized `int`, 8-bit sources (write `x ↦ b8` without a clause), and unsized `lista<b8>` targets keep `numeric_to_octeti_unspecified`. For half floats the MIR interpreter declines writes (internal error). Go declines scalar encoding (`go_scalar_octeti_conversio_unsupported`); external Rust emitter support is unconfirmed. Check other targets. Register targets take the clause: `v ↦ lista<b8, [16]> via le`, `corpus[0 ‥ 16] ↦ vector<u32, [4]> via be`.
+- `W ↦ lista<b8, [N]> via be` / `… ↦ lista<b8, [N]> via le` — admitted by the checker and lowered by MIR/CLIF, for a sized numeric source `W` (`i16` / `u16` / `f16` / `bf16` at 2 bytes, `i32` / `u32` / `f32` at 4 bytes, or `i64` / `u64` / `f64` at 8 bytes) and a target `lista<b8, [N]>` whose `N` equals the source element's byte width. The `via le` / `via be` hint is required: no hint, or any other hint, is `E1393` (`numeric_to_octeti_unspecified`), and a wrong `N` is `E1394` (`octeti_endian_width_mismatch`). The row is infallible and bit-exact (including NaN payloads and `-0.0`). Unsized `signed`, 8-bit sources (write `x ↦ b8` without a clause), and unsized `lista<b8>` targets keep `numeric_to_octeti_unspecified`. For half floats the MIR interpreter declines writes (internal error). Go declines scalar encoding (`go_scalar_octeti_conversio_unsupported`); external Rust emitter support is unconfirmed. Check other targets. Register targets take the clause: `v ↦ lista<b8, [16]> via le`, `corpus[0 ‥ 16] ↦ vector<u32, [4]> via be`.
 - `'A' ↦ u32 via code` / `"A" ↦ u32 via code` — shipped; the code point as a `u32` (`u32` holds every Unicode scalar); the source must be `textus[1]` or `ascii[1]`. `65 ↦ textus[1] via code` / `65 ↦ ascii[1] via code` — shipped; builds the single-scalar string for that code point, failing above U+10FFFF and on a surrogate (and above 127 for `ascii[1]`). `code` is a `via` hint like `hex`/`le`; any other hint on these targets, or a source/target type outside `{textus[1], ascii[1]}`/`u32`, is `E1351` (`code_hint_pair_mismatch`).
 - `n ↦ textus` / `n ↦ ascii` / `n ↦ textus[1]` / `n ↦ ascii[1]` — a number's digits: `7 ↦ textus` = `"7"`, `7 ↦ ascii` = `"7"`, `7 ↦ ascii[1]` = `'7'`; `textus[1]` / `ascii[1]` fails outside 0–9 (`42 ↦ ascii[1]` fails, two letters).
-- `textus[1] ↦ numerus` / `ascii[1] ↦ numerus` — parses the digit, failing otherwise (as `"22" ↦ numerus` parses).
+- `textus[1] ↦ signatus` / `ascii[1] ↦ signatus` — parses the digit, failing otherwise (as `"22" ↦ signatus` parses).
 - `textus[1] ↦ textus` / `ascii[1] ↦ ascii` / `ascii[1] ↦ textus` — lossless widening; never fails.
 - `textus ↦ textus[1]` / `ascii ↦ ascii[1]` — exact length; fails unless the text is exactly one scalar.
 - `lista<b8> ↦ textus` — UTF-8 decode; can fail. `lista<b8> ↦ ascii` — checks every byte is below 128, same bytes; can fail. `lista<b8>[i ‥ i+1] ↦ ascii` — one byte through a window (mirrors `lista<b8>[lo ‥ hi] ↦ W via be`).
@@ -2055,8 +2055,8 @@ for wrapping arithmetic.
 **Value clamping (`⊔` / `⊓`, `range.clamp(x)`).** `↦` converts to a target type only. Inline numeric and shaped clamping uses chained lattice extrema `x ⊔ lo ⊓ hi`, and stored-range clamping uses `range.clamp(x)` (`(lo ‥ hi).clamp(x)` for a half-open bound, `(lo … hi).clamp(x)` for a closed bound, and `wide.clamp(target)` for range-to-range clamping). Range-to-collection materialization (`lo ‥ hi ↦ lista<T>`, `lo ‥ hi ↦ tensor<T, [N]>`) stays a conversion on `↦`.
 
 **Default channel (`⊥`):** `⊥` (U+22A5 UP TACK) supplies a value when a
-conversion or a failable call fails: `fixum numerus n ← "abc" ↦ numerus ⊥ 0`,
-or `fixum numerus n ← risum() ⊥ 0` when `risum` is failable. On a
+conversion or a failable call fails: `fixum signatus n ← "abc" ↦ signatus ⊥ 0`,
+or `fixum signatus n ← risum() ⊥ 0` when `risum` is failable. On a
 conversion it is written immediately after the conversio target (`↦ T ⊥
 default`) or after the value of a `↤` assignment; on a call it is written
 immediately after the complete call chain (`f(x).m() ⊥ default`).
@@ -2067,7 +2067,7 @@ immediately after the complete call chain (`f(x).m() ⊥ default`).
 - The default must type-check as the success type `T`.
 - One expression either propagates (`⇥ E`) or defaults (`⊥ v`), never both;
   `⊥ v ⇥ …` is rejected.
-- `⊥` binds looser than `↦ T`: `x ↦ numerus ⊥ 0` is `(x ↦ numerus) ⊥ 0`. The
+- `⊥` binds looser than `↦ T`: `x ↦ signatus ⊥ 0` is `(x ↦ signatus) ⊥ 0`. The
   unparenthesized default is a unary-precedence expression; parenthesize
   arithmetic, coalescing, ternary, or assignment defaults.
 - `⊥` is legal on a conversion (`↦ T`, `↤`) or on a call whose last
@@ -2350,7 +2350,7 @@ following `(` keeps an ordinary `NaN(...)` call and a locally bound name keeps
 its binding. Their width follows a surrounding `f16`, `bf16`, `f32`, or `f64`
 context when present; bare `fractus` remains unsized, and neither form has a
 width suffix. A leading `-` is supplied by `unary_expr`, so `-∞` is unary
-negation of `∞`, not a separate token. A `numerus` context, `inf` included,
+negation of `∞`, not a separate token. A `signatus` context, `inf` included,
 rejects both forms (fail-closed); neither maps to an integer.
 
 **Capture boundary (`capta`):** `capta { … }` (en `trap`) is an expression
@@ -2367,7 +2367,7 @@ directly followed by `{`, so `capta(…)` calls and bare identifier uses keep
 their ordinary meaning. No `cape` clause or early-success form attaches to it — those belong to `fac`.
 
 `vacua` is a contextual empty-collection marker (identifier form, not a reserved keyword).
-Use it with an explicit declared type: `fixum lista<numerus> xs ← vacua`, `fixum tensor<f32, []> t ← vacua`, or `fixum tf32[2, 3] z ← vacua` (the typed zero `tf32[2, 3] {}`).
+Use it with an explicit declared type: `fixum lista<signatus> xs ← vacua`, `fixum tensor<f32, []> t ← vacua`, or `fixum tf32[2, 3] z ← vacua` (the typed zero `tf32[2, 3] {}`).
 
 
 `STRING` includes short strings delimited by `"` and block strings delimited by
@@ -2392,29 +2392,29 @@ call arguments. Copy-with-changes uses `Genus { … } ex source`, and labelled r
 
 `thread ordered` (la `filum ordered`) fixes reduction or scan order at any kernel tier, without binding a name, disabling term contraction, or imposing run-wide determinism. Plain loops lack a combine and cannot use it; `ordered` is otherwise an ordinary identifier.
 
-`reducta via <op> ex source [apud [coords]] [pro key | pro [key, …]] ([filum lane] (fixum | varia) x { redde term })?` is the general reduction form. The source is one operand, a parenthesized expression, or a range with operand bounds. A following operator applies to the result: `reducta via summa ex xs + 1` is `(reducta via summa ex xs) + 1`; a compound source needs parentheses, as in `reducta via summa ex (a ⊙ b)`. A reduction ends after its body, or its source and clauses if bodyless; then source elements are terms. Reductions have no `coalesce` (`vel`) fallback clause. Grouped `maxima` / `minima` (by coordinates or data) has optional cells `tensor<T ∪ nihil, [B]>`: empty buckets are nihil; `vel singula v` fills them in the same pass (ruling 2026-11-16). A destination that cannot hold nihil without that fill is `reducta_group_cells_may_be_empty`. A grouped `argmaxima` / `argminima` over one source axis returns one index per bucket, `tensor<numerus ∪ nihil, [B]>`; ties keep the lowest source index, and empty buckets are nihil unless `vel singula v` fills them in the same pass. Multi-axis grouped arg-extrema remain refused by name. Over a source not proven non-empty an extremum is optional; a following `vel v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `reducta via maxima ex xs vel 0.0`. `via` is mandatory and selects exactly one of `summa`, `factum`, `maxima`, `minima`, `argmaxima`, `argminima`, `omnia`, `quilibet`, `numeratio`, or `prima`. Operators use their locale pack method spelling, or keyword spelling if no method row exists. The word is claimed only after `via`; elsewhere it remains an identifier. List folds such as `xs.reducta(f)` (en `xs.reduce(f)`) are unchanged.
+`reducta via <op> ex source [apud [coords]] [pro key | pro [key, …]] ([filum lane] (fixum | varia) x { redde term })?` is the general reduction form. The source is one operand, a parenthesized expression, or a range with operand bounds. A following operator applies to the result: `reducta via summa ex xs + 1` is `(reducta via summa ex xs) + 1`; a compound source needs parentheses, as in `reducta via summa ex (a ⊙ b)`. A reduction ends after its body, or its source and clauses if bodyless; then source elements are terms. Reductions have no `coalesce` (`vel`) fallback clause. Grouped `maxima` / `minima` (by coordinates or data) has optional cells `tensor<T ∪ nihil, [B]>`: empty buckets are nihil; `vel singula v` fills them in the same pass (ruling 2026-11-16). A destination that cannot hold nihil without that fill is `reducta_group_cells_may_be_empty`. A grouped `argmaxima` / `argminima` over one source axis returns one index per bucket, `tensor<signatus ∪ nihil, [B]>`; ties keep the lowest source index, and empty buckets are nihil unless `vel singula v` fills them in the same pass. Multi-axis grouped arg-extrema remain refused by name. Over a source not proven non-empty an extremum is optional; a following `vel v` is the ordinary operator on that result, and `v` is used only for an empty source (ruling 2026-11-12): `reducta via maxima ex xs vel 0.0`. `via` is mandatory and selects exactly one of `summa`, `factum`, `maxima`, `minima`, `argmaxima`, `argminima`, `omnia`, `quilibet`, `numeratio`, or `prima`. Operators use their locale pack method spelling, or keyword spelling if no method row exists. The word is claimed only after `via`; elsewhere it remains an identifier. List folds such as `xs.reducta(f)` (en `xs.reduce(f)`) are unchanged.
 
 A head may join several sources in lockstep with `with` (la `cum`): `reduce via sum from a with b let x with y { return x * y }` walks both sources together and binds one name per source. `with` directly after a source joins another source; other operators apply to the reduction's result. The old `and` (la `et`) join is retired and reported as `E0194:lockstep_and_retired`. Parenthesize a reduction result before boolean conjunction: `(reduce via all from flags) and ready`. A lockstep head requires a body and exactly one binder per source (`reducta_lockstep_requires_body`, `reducta_lockstep_binder_arity`); the binder count is checked against the source count, so one source with several binders is refused the same way. Written ranges parse in a lockstep reduction head; lockstep with `per` is refused (`reducta_lockstep_group_refused`) and rank-2 lockstep tensor paths admit `thread lane`. A comma clause in a reduce head is refused (`reducta_comma_clause`). Tensor/matrix lockstep heads desugar on compiling routes. Remaining heads are refused by name (`E0734 reducta_lockstep_unsupported`), except on Haskell when all sources are ranges, with a binding and body and no coordinates, grouping or `thread`, on C when a range leads or joins the head, with at most the shared walk coordinate and no grouping, `thread` or custom identity, over one of `sum`, `product`, `count`, `all`, `any`, `max`, `min` or `first` (the emitter further rejects Magnus (`inf`) range carriers and requires integer elements for list or tensor companions; qualification alone does not guarantee emission), and on COBOL when all sources are plain integer ranges, with a binding, one binder per source, a single-term body, no coordinates, grouping, `thread`, filter or mutable binder, and a supported operator and result cells: `sum`, `product`, `count`, `all`, `any`, `max`, `min` or `first` over integer cells (`bivalens` for `all`/`any`; optional trapping integer cells for `max`/`min`/`first`, which take no `coalesce` (`vel`) identity).
 
 Carried-state reduction is a separate form: `reduce from xs at [i] carry initial as total let item { … }` (la `reducta ex xs apud [i] fer initial ut total sit item { … }`). It folds each iterated value into the preceding accumulator, starting with `initial`; clause modes, lockstep `with` (`cum`), nested comma clauses, range modes, and coordinate names follow the `for` head, and binders must mirror the source grouping. Written binders open with `let` or `mut` (`sit` or `varia`); omitting the binder series entirely discards all source values, and `?` discards a single slot. `per` and `thread` are refused (`reducta_carry_group_refused`, `reducta_carry_filum_refused`); an unparenthesized trailing `coalesce` is also refused, while a parenthesized carried reduction may be coalesced. `stop` (la `siste`) is a statement only at a statement boundary inside the carried body, including an `ergo` body; elsewhere both words remain ordinary names. A carried record field whose type is an unbounded list or a list range without an upper bound is refused with `E1835` (`reducta_carry_unbounded_trace`); use a finite maximum for a trace field.
 
-Sources are shaped tensors, matrices, or written ranges; lists keep their methods. `apud [coords]` optionally binds one integer per axis. A binder followed by a block or `∴` claims a body, not a following declaration such as `fixum numerus x ← 1`. Bodies must be pure and yield one `redde` term per element. Written-range `numeratio` requires a body unless the range has an implied zero start (`reducta_range_source_requires_body`). `filum lane` requires a body and kernel context; only sum is implemented, other operators fail closed by name. Without `filum`, iteration is sequential: row-major for shaped sources, iteration order for ranges. Width policies apply at stores or conversions, not inside a reduction expression.
+Sources are shaped tensors, matrices, or written ranges; lists keep their methods. `apud [coords]` optionally binds one integer per axis. A binder followed by a block or `∴` claims a body, not a following declaration such as `fixum signatus x ← 1`. Bodies must be pure and yield one `redde` term per element. Written-range `numeratio` requires a body unless the range has an implied zero start (`reducta_range_source_requires_body`). `filum lane` requires a body and kernel context; only sum is implemented, other operators fail closed by name. Without `filum`, iteration is sequential: row-major for shaped sources, iteration order for ranges. Width policies apply at stores or conversions, not inside a reduction expression.
 
 | Operators | Term | Result | Empty source |
 | --- | --- | --- | --- |
 | `summa` | numeric scalar | integer terms use the signed or unsigned 64-bit cap by the range rule outside device functions; otherwise the term type | identity `0` |
 | `factum` | numeric scalar | term type | identity `1` |
 | `maxima`, `minima` | numeric scalar | `T` when statically non-empty; otherwise `T ∪ nihil` | `nihil` |
-| `argmaxima`, `argminima` | numeric scalar | rank-one coordinate `numerus`; higher-rank `iuncta<numerus, …>` with one coordinate per axis; `∪ nihil` unless statically non-empty | `nihil` |
+| `argmaxima`, `argminima` | numeric scalar | rank-one coordinate `signatus`; higher-rank `iuncta<signatus, …>` with one coordinate per axis; `∪ nihil` unless statically non-empty | `nihil` |
 | `omnia`, `quilibet` | `bivalens` | `bivalens` | `verum`, `falsum` |
-| `numeratio` | `bivalens` | `numerus`, the number of true terms | `0` |
+| `numeratio` | `bivalens` | `signatus`, the number of true terms | `0` |
 | `prima` | `bivalens` predicate, required body | the first element whose predicate holds: `T ∪ nihil`, always optional | `nihil` |
 
 `prima` (en `first`) takes a required body that is the predicate over the element and yields the first element in row-major order for which it holds, or `nihil` for an empty source or no match. Evaluation is total: the predicate runs on every element, including those after the first match, and a predicate error is never turned into `nihil`. It takes no `pro` group (`reducta_group_op_unsupported`) and no fallback clause, and a written range is also admitted, with its binder as the selected member; first-match over lists is not a reduction source. A written-range `prima` requires a body (`reducta_range_source_requires_body`). `prima` is the one reduction operator whose result is always optional, even over a statically non-empty source. On `@ radix lane "air"` it is admitted over a statically bounded source only (`reducta_first_unbounded_source`), forward-only: it never becomes an AIR tensor op, so reverse AD stays closed.
 
 **List predicate methods.** `xs.all(pred)`, `xs.any(pred)` and `xs.find(pred)` (la `omnia`, `quilibet`, `reperta`) are list methods that take a closure, not reduction operators. They evaluate the predicate left to right in list order, once per element, and stop at the first decisive element: the first false for `all`, the first true for `any`, the first true for `find`. No element after the decisive one is visited, so a predicate side effect or error after it never runs; this is the opposite of the tensor `reduce via first`, which runs the predicate on every element. `all` is `true` and `any` is `false` for an empty list. `find` returns `T ∪ none` (la `T ∪ nihil`): the first element for which the predicate holds, or `none` when no element matches or the list is empty. The result stays optional even for a bounded list whose minimum size is at least one, because a match is not guaranteed. `xs.first()` (la `primus`) is unchanged, and `find` on a regex (la `inventa`) is a different method found by the receiver type.
 
-**List search and insertion index.** `xs.bisect(value)` (la `biseca`) returns the insertion index that keeps a sorted list ordered: the first position whose element is not less than `value` (lower bound). `xs.bisect<via upper>(value)` (la `biseca<via superior>`) returns the first position whose element is greater than `value` (upper bound). Both return a non-negative `int`, including `0` for a value below every element and the list length for a value above every element, and both leave the receiver unchanged. The direction word is `inferior` by default and `superior` for the upper bound; the receiver and the value are each evaluated once, and the element type must be orderable (the same contract as sorting, `E1064` otherwise). `xs.position(pred)` (la `positio`) is the index twin of `find`: it evaluates the predicate left to right once per element, stops at the first true, and returns that index as `int ∪ none` (la `numerus ∪ nihil`), or `none` on no match or an empty list. Both methods run on the MIR runner and the Rust emitter.
+**List search and insertion index.** `xs.bisect(value)` (la `biseca`) returns the insertion index that keeps a sorted list ordered: the first position whose element is not less than `value` (lower bound). `xs.bisect<via upper>(value)` (la `biseca<via superior>`) returns the first position whose element is greater than `value` (upper bound). Both return a non-negative `signed`, including `0` for a value below every element and the list length for a value above every element, and both leave the receiver unchanged. The direction word is `inferior` by default and `superior` for the upper bound; the receiver and the value are each evaluated once, and the element type must be orderable (the same contract as sorting, `E1064` otherwise). `xs.position(pred)` (la `positio`) is the index twin of `find`: it evaluates the predicate left to right once per element, stops at the first true, and returns that index as `signed ∪ none` (la `signatus ∪ nihil`), or `none` on no match or an empty list. Both methods run on the MIR runner and the Rust emitter.
 
 **Checked list mutation.** `xs.insert(i, value)` (la `insere`) inserts into a mutable list at `0 ≤ i ≤ length`; `xs.swap(i, j)` (la `commuta`) exchanges two elements at `0 ≤ i, j < length`. A bad method index reports through the error channel and leaves the list unchanged. Receiver access is evaluated first, then arguments once from left to right; insertion evaluates its value even if its index is invalid. Bounded and maximum-capacity carriers remain refused. Rust and host MIR support unbounded list places rooted in a local with list/map-index or field projections and asserted local receivers. Other receiver shapes, some inserted-value conversions, and bounded carriers remain not yet supported.
 
@@ -2612,7 +2612,7 @@ ordinary postfix `conversio` materializes the resulting conversation handle.
   what the caller sends (the opener; `nihil` when the call sends none) and
   `R` is each item frame back. `sermo` (en `channel`) takes zero or exactly
   two type arguments — bare `sermo` means `sermo<valor, valor>`, the same
-  rule as bare `numerus` meaning `i64` (any other argument count is
+  rule as bare `signatus` meaning `i64` (any other argument count is
   `sermo_arity`). For a route served by a Faber `@ responsum` handler visible to the
   caller's module (its own handlers plus its imports), the compiler fills
   `O`/`R` from that handler's own signature — its one parameter (or `nihil`)
@@ -2664,7 +2664,7 @@ Web, HTTP, and framework routing stay libraries (see Annotations).
 The former `ab` collection pipeline DSL is retired. Collection filtering,
 slicing, and aggregation are expressed through ordinary
 `textus`/`lista`/`tabula`/`copia` methods and closures instead of a
-grammar-level query expression. `textus`, `numerus`, `fractus`, `lista<T>`,
+grammar-level query expression. `textus`, `signatus`, `fractus`, `lista<T>`,
 `tabula<K,V>`, and `copia<T>` are compiler-owned core types; their method
 surfaces are not Norma declarations.
 
@@ -2800,7 +2800,7 @@ outside the checker is foreign code, written outside Faber.
 
 ## Critical Syntax Rules
 
-1. **Type-first parameters**: `functio f(numerus x)` NOT `functio f(x: numerus)`
+1. **Type-first parameters**: `functio f(signatus x)` NOT `functio f(x: signatus)`
 2. **Type-first declarations**: `fixum textus name` NOT `fixum name: textus`
 3. **Iteration loops**: `itera ex/de collection fixum/varia item { }` or `itera ab range fixum/varia item { }` (verb-first, source, then binding)
 4. **Parentheses around conditions are valid but not idiomatic**: prefer `si x ≻ 0 { }` or `si flag ≡ verum { }` over `si (x ≻ 0) { }`

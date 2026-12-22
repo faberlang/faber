@@ -570,9 +570,9 @@ fn mm<size M, size K, size N>(tensor<f32, [M, K]> a, tensor<f32, [K, N]> b) → 
     return a ⋅ b
 }
 @ cli "t"
-@ operand int m
-@ operand int k
-@ operand int n
+@ operand signed m
+@ operand signed k
+@ operand signed n
 main args args {
     let size M ← args.m
     let size K ← args.k

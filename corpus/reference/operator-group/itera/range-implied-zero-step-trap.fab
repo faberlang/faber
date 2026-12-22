@@ -48,7 +48,7 @@ import from "norma:console"
 #   body statement.
 
 main {
-    mut int s ← -2
+    mut signed s ← -2
     console.out ⇇ "§\n"("start")
 
     for exclusive 0 step s let i {

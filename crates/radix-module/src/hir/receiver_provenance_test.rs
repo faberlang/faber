@@ -13,9 +13,9 @@ fn receiver_and_parameter_provenance_survives_artifact_roundtrip() {
         "receiver.fab",
         r#"
 genus Holder {
-    varia lista<numerus, magnitudo 4> values
-    functio view() → de lista<numerus, magnitudo 4> { redde ego.values }
-    functio choose(de lista<numerus, magnitudo 4> other, bivalens flag) → de lista<numerus, magnitudo 4> {
+    varia lista<signatus, magnitudo 4> values
+    functio view() → de lista<signatus, magnitudo 4> { redde ego.values }
+    functio choose(de lista<signatus, magnitudo 4> other, bivalens flag) → de lista<signatus, magnitudo 4> {
         si flag { redde ego.values }
         redde other
     }

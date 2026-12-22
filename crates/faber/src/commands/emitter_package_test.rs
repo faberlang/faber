@@ -520,7 +520,7 @@ fn entryless_library_requires_opt_in_and_uses_library_artifact_extension() {
     let package = dir.path().join("library");
     std::fs::create_dir_all(package.join("src")).unwrap();
     std::fs::write(package.join("faber.toml"), "[package]\nname = \"sample\"\n[library]\nprovider = \"sample\"\n[paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n").unwrap();
-    std::fs::write(package.join("src/kit.fab"), "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule kit\n@ public\nfn value() → int { return 1 }\n").unwrap();
+    std::fs::write(package.join("src/kit.fab"), "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule kit\n@ public\nfn value() → signed { return 1 }\n").unwrap();
     let tiers = schema_fixture(r#"{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#);
     let capture = dir.path().join("capture");
     let output_dir = dir.path().join("out");
@@ -610,7 +610,7 @@ fn diamond_body_helper(stem: &str, seed: usize, body_lines: usize) -> (String, u
     if body_lines == 0 {
         return (String::new(), 0);
     }
-    let mut text = format!("\nfn {stem}_work(int x) → int {{\n    mut int acc ← x\n");
+    let mut text = format!("\nfn {stem}_work(signed x) → signed {{\n    mut signed acc ← x\n");
     for step in 0..body_lines {
         let delta = ((seed + step) % 7) + 1;
         text.push_str(&format!("    acc ← acc + ({delta} - {delta})\n"));
@@ -700,7 +700,8 @@ fn generate_shared_import_diamond(params: DiamondFixtureParams) -> DiamondFixtur
     );
     write_counted(
         extlib_dir.join("src/badge.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn tag() → int {\n    return 7001\n}\n".to_owned(),
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn tag() → signed {\n    return 7001\n}\n"
+            .to_owned(),
         &mut source_lines,
     );
 
@@ -719,7 +720,7 @@ fn generate_shared_import_diamond(params: DiamondFixtureParams) -> DiamondFixtur
     write_counted(
         consumer_dir.join("src/core/leaf.fab"),
         format!(
-            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule leaf\n{leaf_extra}\n@ public\nfn leaf_base(int x) → int {{\n    return {leaf_call} + 11\n}}\n\n@ public\nfn leaf_sel() → int {{\n    return 13\n}}\n"
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule leaf\n{leaf_extra}\n@ public\nfn leaf_base(signed x) → signed {{\n    return {leaf_call} + 11\n}}\n\n@ public\nfn leaf_sel() → signed {{\n    return 13\n}}\n"
         ),
         &mut source_lines,
     );
@@ -734,7 +735,7 @@ fn generate_shared_import_diamond(params: DiamondFixtureParams) -> DiamondFixtur
     write_counted(
         consumer_dir.join("src/core/util.fab"),
         format!(
-            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule util\n\nimport from \"./leaf\" let core_leaf\n{core_util_extra}\n@ public\nfn code() → int {{\n    return {core_util_call}201 + core_leaf.leaf_base(0)\n}}\n"
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule util\n\nimport from \"./leaf\" let core_leaf\n{core_util_extra}\n@ public\nfn code() → signed {{\n    return {core_util_call}201 + core_leaf.leaf_base(0)\n}}\n"
         ),
         &mut source_lines,
     );
@@ -749,7 +750,7 @@ fn generate_shared_import_diamond(params: DiamondFixtureParams) -> DiamondFixtur
     write_counted(
         consumer_dir.join("src/alt/util.fab"),
         format!(
-            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule util\n\nimport from \"§core/leaf\" let alt_leaf\nimport from \"extlib:badge\" let ext_badge\n{alt_util_extra}\n@ public\nfn code() → int {{\n    return {alt_util_call}307 + alt_leaf.leaf_base(0) + ext_badge.tag()\n}}\n"
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule util\n\nimport from \"§core/leaf\" let alt_leaf\nimport from \"extlib:badge\" let ext_badge\n{alt_util_extra}\n@ public\nfn code() → signed {{\n    return {alt_util_call}307 + alt_leaf.leaf_base(0) + ext_badge.tag()\n}}\n"
         ),
         &mut source_lines,
     );
@@ -784,7 +785,7 @@ fn generate_shared_import_diamond(params: DiamondFixtureParams) -> DiamondFixtur
         write_counted(
             branch_dir.join("helper.fab"),
             format!(
-                "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule helper\n\nimport from \"§core/leaf\" let helper_leaf\n{helper_extra}\n@ public\nfn helper_val() → int {{\n    return {helper_call}{helper_val} + helper_leaf.leaf_base(0)\n}}\n"
+                "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule helper\n\nimport from \"§core/leaf\" let helper_leaf\n{helper_extra}\n@ public\nfn helper_val() → signed {{\n    return {helper_call}{helper_val} + helper_leaf.leaf_base(0)\n}}\n"
             ),
             &mut source_lines,
         );
@@ -823,7 +824,7 @@ fn generate_shared_import_diamond(params: DiamondFixtureParams) -> DiamondFixtur
         write_counted(
             branch_dir.join("node.fab"),
             format!(
-                "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule node\n\n{}\n{node_extra}\n@ public\nfn branch_tag() → int {{\n    return {tag}\n}}\n\n@ public\nfn eval() → int {{\n    return {}\n}}\n",
+                "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule node\n\n{}\n{node_extra}\n@ public\nfn branch_tag() → signed {{\n    return {tag}\n}}\n\n@ public\nfn eval() → signed {{\n    return {}\n}}\n",
                 node_imports.join("\n"),
                 node_terms.join(" + ")
             ),
@@ -838,7 +839,7 @@ fn generate_shared_import_diamond(params: DiamondFixtureParams) -> DiamondFixtur
     write_counted(
         consumer_dir.join("src/main.fab"),
         format!(
-            "+++ toml\nlocale = \"en\"\n\n+++ faber\n{}\n\nmain {{\n    let int total ← {}\n    console.out ⇇ \"§\\n\"(total)\n}}\n",
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n{}\n\nmain {{\n    let signed total ← {}\n    console.out ⇇ \"§\\n\"(total)\n}}\n",
             main_imports.join("\n"),
             main_terms.join(" + ")
         ),
@@ -1956,22 +1957,22 @@ fn snapshot_omits_top_level_local_without_locking_and_preserves_nested_collision
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("inner.fab"),
-        "@ public\nfn value(int x) → int { return x + 1 }\n",
+        "@ public\nfn value(signed x) → signed { return x + 1 }\n",
     )
     .unwrap();
     std::fs::write(
         dir.path().join("helper.fab"),
-        "import from \"./inner\" inner\n@ public\nfn local_fn(int x) → int { return inner.value(x) }\n",
+        "import from \"./inner\" inner\n@ public\nfn local_fn(signed x) → signed { return inner.value(x) }\n",
     )
     .unwrap();
     std::fs::write(
         dir.path().join("ext_helper.fab"),
-        "@ public\nfn ext_fn(int x) → int { return x + 10 }\n",
+        "@ public\nfn ext_fn(signed x) → signed { return x + 10 }\n",
     )
     .unwrap();
     std::fs::write(
         dir.path().join("ext.fab"),
-        "import from \"./ext_helper\" ext_helper\n@ public\nfn run(int x) → int { return ext_helper.ext_fn(x) }\n",
+        "import from \"./ext_helper\" ext_helper\n@ public\nfn run(signed x) → signed { return ext_helper.ext_fn(x) }\n",
     )
     .unwrap();
     let main_src = concat!(
@@ -2208,7 +2209,7 @@ fn empty_omission_set_and_default_standalone_and_cache_paths_stay_identical() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("dep.fab"),
-        "@ public\nfn value() → int { return 7 }\n",
+        "@ public\nfn value() → signed { return 7 }\n",
     )
     .unwrap();
     let source = "import from \"./dep\" dep\nmain { print dep.value() }\n";
@@ -2482,7 +2483,7 @@ fn reduced_capability_preserves_schema_mismatch_refusal_rational_and_standalone_
     .unwrap();
     std::fs::write(
         rat_dir.path().join("local.fab"),
-        "+++\nlocale = \"en\"\n+++\n\nfn private_tenth() → rational {\n    return 0.1\n}\n\n@ public\nfn value() → int {\n    return 1\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nfn private_tenth() → rational {\n    return 0.1\n}\n\n@ public\nfn value() → signed {\n    return 1\n}\n",
     )
     .unwrap();
     std::fs::write(
@@ -2530,7 +2531,7 @@ fn reduced_capability_preserves_schema_mismatch_refusal_rational_and_standalone_
     let single_dir = tempfile::tempdir().unwrap();
     std::fs::write(
         single_dir.path().join("dep.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn value() → int { return 7 }\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn value() → signed { return 7 }\n",
     )
     .unwrap();
     let single_main = single_dir.path().join("main.fab");

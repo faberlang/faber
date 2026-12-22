@@ -3,15 +3,15 @@ locale = "la"
 
 +++ faber
 # file header comment
-functio computa(numerus x) → numerus {
+functio computa(signatus x) → signatus {
     # inner comment before statement
-    varia numerus y ← x + 1
+    varia signatus y ← x + 1
 
     # comment between statements
     redde y * 2
 }
 
-functio vacuus() → numerus {
+functio vacuus() → signatus {
     # only a comment
     redde 0
 }

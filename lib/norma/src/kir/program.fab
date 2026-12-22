@@ -18,11 +18,11 @@ import from "norma:kir/wire_util" let wu
 @ public
 class SizeExpr {
     let string kind
-    let int literal
+    let signed literal
     let string buffer
-    let int axis
-    let int left
-    let int right
+    let signed axis
+    let signed left
+    let signed right
 }
 
 @ public
@@ -31,16 +31,16 @@ class Launch {
     let list<SizeExpr> workgroup
 }
 
-fn size_binary(sexp.Tree tree, string kind, int p) → SizeExpr ⇥ wire.WireError {
+fn size_binary(sexp.Tree tree, string kind, signed p) → SizeExpr ⇥ wire.WireError {
     wire.expect_tag(tree, p, "array")
     wire.expect_arity(tree, p, 3)
     return SizeExpr { kind ← kind, literal ← 0, buffer ← "", axis ← 0, left ← wire.child(tree, p, 1), right ← wire.child(tree, p, 2) }
 }
 
 # Parse one node; the iterative traversal below checks all descendants.
-fn size_node(sexp.Tree tree, int id) → SizeExpr ⇥ wire.WireError {
+fn size_node(sexp.Tree tree, signed id) → SizeExpr ⇥ wire.WireError {
     let string kind ← wu.tag(tree, id)
-    let int p ← wu.payload(tree, id)
+    let signed p ← wu.payload(tree, id)
 
     switch kind {
         case "Literal" then return SizeExpr { kind ← kind, literal ← wu.number(tree, p, 4294967295), buffer ← "", axis ← 0, left ← -1, right ← -1 }
@@ -64,14 +64,14 @@ fn size_node(sexp.Tree tree, int id) → SizeExpr ⇥ wire.WireError {
 
 # Caller-constructed arenas can contain cycles or aliases. Reject them rather
 # than recursively expanding a graph with unbounded time or stack use.
-fn size(sexp.Tree tree, int id) → SizeExpr ⇥ wire.WireError {
+fn size(sexp.Tree tree, signed id) → SizeExpr ⇥ wire.WireError {
     let SizeExpr root ← size_node(tree, id)
-    mut list<int> pending ← [id]
-    mut map<int, bool> seen ← empty
-    mut int index ← 0
+    mut list<signed> pending ← [id]
+    mut map<signed, bool> seen ← empty
+    mut signed index ← 0
 
     for ∞ while index ≺ pending.length() {
-        let int current ← pending[index]
+        let signed current ← pending[index]
         reject seen.has(current) throw variant Invalid { reason ← "repeated size node", node ← current }
         seen.put(current, true)
         let SizeExpr item ← size_node(tree, current)
@@ -87,7 +87,7 @@ fn size(sexp.Tree tree, int id) → SizeExpr ⇥ wire.WireError {
     return root
 }
 
-fn vector(sexp.Tree tree, int id) → list<SizeExpr> ⇥ wire.WireError {
+fn vector(sexp.Tree tree, signed id) → list<SizeExpr> ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
     wire.expect_arity(tree, id, 4)
     mut list<SizeExpr> result ← empty
@@ -100,7 +100,7 @@ fn vector(sexp.Tree tree, int id) → list<SizeExpr> ⇥ wire.WireError {
 }
 
 @ public
-fn decode_size(sexp.Tree tree, int id) → SizeExpr ⇥ target.TargetError {
+fn decode_size(sexp.Tree tree, signed id) → SizeExpr ⇥ target.TargetError {
     do {
         return size(tree, id)
     }
@@ -110,7 +110,7 @@ fn decode_size(sexp.Tree tree, int id) → SizeExpr ⇥ target.TargetError {
 }
 
 @ public
-fn decode_launch(sexp.Tree tree, int id) → Launch ⇥ target.TargetError {
+fn decode_launch(sexp.Tree tree, signed id) → Launch ⇥ target.TargetError {
     do {
         wu.fields(tree, id, ["grid", "workgroup"])
         let list<SizeExpr> grid ← vector(tree, wu.field(tree, id, "grid", 2))
@@ -125,38 +125,38 @@ fn decode_launch(sexp.Tree tree, int id) → Launch ⇥ target.TargetError {
 @ public
 class ExtentBinding {
     let string logical_buffer
-    let int logical_axis
+    let signed logical_axis
     let string physical_buffer
-    let int physical_axis
+    let signed physical_axis
 }
 
-fn pair_buffer(sexp.Tree tree, int id) → string ⇥ wire.WireError {
+fn pair_buffer(sexp.Tree tree, signed id) → string ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
     wire.expect_arity(tree, id, 3)
     return wu.text(tree, wire.child(tree, id, 1))
 }
 
-fn pair_axis(sexp.Tree tree, int id) → int ⇥ wire.WireError {
+fn pair_axis(sexp.Tree tree, signed id) → signed ⇥ wire.WireError {
     return wu.number(tree, wire.child(tree, id, 2), 255)
 }
 
-fn extents(sexp.Tree tree, int id) → list<ExtentBinding> ⇥ wire.WireError {
+fn extents(sexp.Tree tree, signed id) → list<ExtentBinding> ⇥ wire.WireError {
     wu.fields(tree, id, ["entries"])
-    let int entries ← wu.field(tree, id, "entries", 1)
+    let signed entries ← wu.field(tree, id, "entries", 1)
     wire.expect_tag(tree, entries, "array")
-    let int count ← wire.arity(tree, entries)
+    let signed count ← wire.arity(tree, entries)
     mut list<ExtentBinding> result ← empty
     mut map<string, bool> seen ← empty
 
     for range 1 ‥ count let i {
-        let int entry ← wire.child(tree, entries, i)
+        let signed entry ← wire.child(tree, entries, i)
         wu.fields(tree, entry, ["logical", "physical"])
-        let int logical ← wu.field(tree, entry, "logical", 2)
-        let int physical ← wu.field(tree, entry, "physical", 2)
+        let signed logical ← wu.field(tree, entry, "logical", 2)
+        let signed physical ← wu.field(tree, entry, "physical", 2)
         let string logical_buffer ← pair_buffer(tree, logical)
-        let int logical_axis ← pair_axis(tree, logical)
+        let signed logical_axis ← pair_axis(tree, logical)
         let string physical_buffer ← pair_buffer(tree, physical)
-        let int physical_axis ← pair_axis(tree, physical)
+        let signed physical_axis ← pair_axis(tree, physical)
         let string axis_digits ← wire.unsigned_bits(tree, wire.child(tree, wire.child(tree, logical, 2), 1))
         let string key ← "§{buf}:§{axis}"(buf: logical_buffer, axis: axis_digits)
         reject seen.has(key) throw variant Invalid { reason ← "duplicate logical extent", node ← entry }
@@ -168,7 +168,7 @@ fn extents(sexp.Tree tree, int id) → list<ExtentBinding> ⇥ wire.WireError {
 }
 
 @ public
-fn decode_extents(sexp.Tree tree, int id) → list<ExtentBinding> ⇥ target.TargetError {
+fn decode_extents(sexp.Tree tree, signed id) → list<ExtentBinding> ⇥ target.TargetError {
     do {
         return extents(tree, id)
     }
@@ -190,20 +190,20 @@ class Param {
     let string kind
     let string name
     let string buffer
-    let int axis
+    let signed axis
     let string access
     let string align
-    let int align_bytes
-    let int type_node
-    let int slots_node
+    let signed align_bytes
+    let signed type_node
+    let signed slots_node
     let list<ConstantSlot> slots
 }
 
 @ public
 class TypeField {
     let string name
-    let int offset
-    let int type_node
+    let signed offset
+    let signed type_node
 }
 
 @ public
@@ -212,22 +212,22 @@ class TypeInfo {
     let string scalar
     let string width
     let string name
-    let int size
-    let int align
+    let signed size
+    let signed align
     let list<TypeField> fields
 }
 
-fn type_record(sexp.Tree tree, int p) → TypeInfo ⇥ wire.WireError {
+fn type_record(sexp.Tree tree, signed p) → TypeInfo ⇥ wire.WireError {
     wu.fields(tree, p, ["name", "size", "align", "fields"])
     let string name ← wu.text(tree, wu.field(tree, p, "name", 4))
-    let int size ← wu.number(tree, wu.field(tree, p, "size", 4), 4294967295)
-    let int align ← wu.number(tree, wu.field(tree, p, "align", 4), 4294967295)
-    let int list_node ← wu.field(tree, p, "fields", 4)
+    let signed size ← wu.number(tree, wu.field(tree, p, "size", 4), 4294967295)
+    let signed align ← wu.number(tree, wu.field(tree, p, "align", 4), 4294967295)
+    let signed list_node ← wu.field(tree, p, "fields", 4)
     wire.expect_tag(tree, list_node, "array")
     mut list<TypeField> members ← empty
 
     for range 1 ‥ wire.arity(tree, list_node) let i {
-        let int f ← wire.child(tree, list_node, i)
+        let signed f ← wire.child(tree, list_node, i)
         wu.fields(tree, f, ["name", "offset", "ty"])
         members.append(TypeField { name ← wu.text(tree, wu.field(tree, f, "name", 3)), offset ← wu.number(tree, wu.field(tree, f, "offset", 3), 4294967295), type_node ← wu.field(tree, f, "ty", 3) })
     }
@@ -235,7 +235,7 @@ fn type_record(sexp.Tree tree, int p) → TypeInfo ⇥ wire.WireError {
     return TypeInfo { kind ← "Record", scalar ← "", width ← "", name ← name, size ← size, align ← align, fields ← members }
 }
 
-fn type_one(sexp.Tree tree, int id) → TypeInfo ⇥ wire.WireError {
+fn type_one(sexp.Tree tree, signed id) → TypeInfo ⇥ wire.WireError {
     if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" {
         let string kind ← wu.text(tree, id)
         require kind ≡ "Decimal128" throw variant Invalid { reason ← "unknown type", node ← id }
@@ -243,7 +243,7 @@ fn type_one(sexp.Tree tree, int id) → TypeInfo ⇥ wire.WireError {
     }
 
     let string kind ← wu.tag(tree, id)
-    let int p ← wu.payload(tree, id)
+    let signed p ← wu.payload(tree, id)
 
     switch kind {
         case "Scalar" then return TypeInfo { kind ← kind, scalar ← wu.scalar(tree, p), width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
@@ -258,14 +258,14 @@ fn type_one(sexp.Tree tree, int id) → TypeInfo ⇥ wire.WireError {
     }
 }
 
-fn type_info(sexp.Tree tree, int id) → TypeInfo ⇥ wire.WireError {
+fn type_info(sexp.Tree tree, signed id) → TypeInfo ⇥ wire.WireError {
     let TypeInfo root ← type_one(tree, id)
-    mut list<int> pending ← [id]
-    mut map<int, bool> seen ← empty
-    mut int index ← 0
+    mut list<signed> pending ← [id]
+    mut map<signed, bool> seen ← empty
+    mut signed index ← 0
 
     for ∞ while index ≺ pending.length() {
-        let int node ← pending[index]
+        let signed node ← pending[index]
         reject seen.has(node) throw variant Invalid { reason ← "repeated type node", node ← node }
         seen.put(node, true)
         let TypeInfo info ← type_one(tree, node)
@@ -281,7 +281,7 @@ fn type_info(sexp.Tree tree, int id) → TypeInfo ⇥ wire.WireError {
 }
 
 @ public
-fn decode_type(sexp.Tree tree, int id) → TypeInfo ⇥ target.TargetError {
+fn decode_type(sexp.Tree tree, signed id) → TypeInfo ⇥ target.TargetError {
     do {
         return type_info(tree, id)
     }
@@ -293,14 +293,14 @@ fn decode_type(sexp.Tree tree, int id) → TypeInfo ⇥ target.TargetError {
 @ public
 class ElementType {
     let string kind
-    let int type_node
-    let int bits
-    let int block
+    let signed type_node
+    let signed bits
+    let signed block
 }
 
-fn element(sexp.Tree tree, int id) → ElementType ⇥ wire.WireError {
+fn element(sexp.Tree tree, signed id) → ElementType ⇥ wire.WireError {
     let string kind ← wu.tag(tree, id)
-    let int p ← wu.payload(tree, id)
+    let signed p ← wu.payload(tree, id)
 
     switch kind {
         case "Value" {
@@ -316,7 +316,7 @@ fn element(sexp.Tree tree, int id) → ElementType ⇥ wire.WireError {
 }
 
 @ public
-fn decode_element(sexp.Tree tree, int id) → ElementType ⇥ target.TargetError {
+fn decode_element(sexp.Tree tree, signed id) → ElementType ⇥ target.TargetError {
     do {
         return element(tree, id)
     }
@@ -325,29 +325,29 @@ fn decode_element(sexp.Tree tree, int id) → ElementType ⇥ target.TargetError
     }
 }
 
-fn param_buffer(sexp.Tree tree, int p) → Param ⇥ wire.WireError {
+fn param_buffer(sexp.Tree tree, signed p) → Param ⇥ wire.WireError {
     wu.fields(tree, p, ["name", "elem", "access", "align"])
     let string name ← wu.text(tree, wu.field(tree, p, "name", 4))
     let string access ← wu.choice(tree, wu.field(tree, p, "access", 4), ["Read", "Write", "ReadWrite"])
-    let int type_node ← wu.field(tree, p, "elem", 4)
+    let signed type_node ← wu.field(tree, p, "elem", 4)
     element(tree, type_node)
-    let int align_bytes ← wu.alignment(tree, wu.field(tree, p, "align", 4))
+    let signed align_bytes ← wu.alignment(tree, wu.field(tree, p, "align", 4))
     let string align ← when align_bytes ≽ 0 then "Bytes" else "Element"
-    let int stored_bytes ← when align_bytes ≽ 0 then align_bytes else 0
+    let signed stored_bytes ← when align_bytes ≽ 0 then align_bytes else 0
     return Param { kind ← "Buffer", name ← name, buffer ← "", axis ← 0, access ← access, align ← align, align_bytes ← stored_bytes, type_node ← type_node, slots_node ← -1, slots ← empty }
 }
 
-fn param_constants(sexp.Tree tree, int p) → Param ⇥ wire.WireError {
+fn param_constants(sexp.Tree tree, signed p) → Param ⇥ wire.WireError {
     wu.fields(tree, p, ["name", "slots"])
     let string name ← wu.text(tree, wu.field(tree, p, "name", 2))
-    let int slots_node ← wu.field(tree, p, "slots", 2)
+    let signed slots_node ← wu.field(tree, p, "slots", 2)
     wire.expect_tag(tree, slots_node, "array")
     mut list<ConstantSlot> slots ← empty
 
     for range 1 ‥ wire.arity(tree, slots_node) let i {
-        let int slot ← wire.child(tree, slots_node, i)
+        let signed slot ← wire.child(tree, slots_node, i)
         let string slot_kind ← wu.tag(tree, slot)
-        let int sp ← wu.payload(tree, slot)
+        let signed sp ← wu.payload(tree, slot)
         mut string slot_name ← ""
 
         switch slot_kind {
@@ -365,9 +365,9 @@ fn param_constants(sexp.Tree tree, int p) → Param ⇥ wire.WireError {
     return Param { kind ← "Constants", name ← name, buffer ← "", axis ← 0, access ← "", align ← "", align_bytes ← 0, type_node ← -1, slots_node ← slots_node, slots ← slots }
 }
 
-fn param(sexp.Tree tree, int id) → Param ⇥ wire.WireError {
+fn param(sexp.Tree tree, signed id) → Param ⇥ wire.WireError {
     let string kind ← wu.tag(tree, id)
-    let int p ← wu.payload(tree, id)
+    let signed p ← wu.payload(tree, id)
 
     switch kind {
         case "Buffer" then return param_buffer(tree, p)
@@ -377,7 +377,7 @@ fn param(sexp.Tree tree, int id) → Param ⇥ wire.WireError {
         }
         case "Scalar" {
             wu.fields(tree, p, ["name", "ty"])
-            let int type_node ← wu.field(tree, p, "ty", 2)
+            let signed type_node ← wu.field(tree, p, "ty", 2)
             type_info(tree, type_node)
             return Param { kind ← kind, name ← wu.text(tree, wu.field(tree, p, "name", 2)), buffer ← "", axis ← 0, access ← "", align ← "", align_bytes ← 0, type_node ← type_node, slots_node ← -1, slots ← empty }
         }
@@ -394,9 +394,9 @@ fn param(sexp.Tree tree, int id) → Param ⇥ wire.WireError {
     }
 }
 
-fn params(sexp.Tree tree, int id) → list<Param> ⇥ wire.WireError {
+fn params(sexp.Tree tree, signed id) → list<Param> ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
-    let int count ← wire.arity(tree, id)
+    let signed count ← wire.arity(tree, id)
     mut list<Param> result ← empty
 
     for range 1 ‥ count let i {
@@ -407,7 +407,7 @@ fn params(sexp.Tree tree, int id) → list<Param> ⇥ wire.WireError {
 }
 
 @ public
-fn decode_params(sexp.Tree tree, int id) → list<Param> ⇥ target.TargetError {
+fn decode_params(sexp.Tree tree, signed id) → list<Param> ⇥ target.TargetError {
     do {
         return params(tree, id)
     }
@@ -422,26 +422,26 @@ class RoutineOp {
     let string left
     let string right
     let string out
-    let int m
-    let int k
-    let int n
+    let signed m
+    let signed k
+    let signed n
 }
 
 fn empty_routine_op() → RoutineOp {
     return RoutineOp { kind ← "", left ← "", right ← "", out ← "", m ← -1, k ← -1, n ← -1 }
 }
 
-fn decode_routine_op(sexp.Tree tree, int id) → RoutineOp ⇥ wire.WireError {
+fn decode_routine_op(sexp.Tree tree, signed id) → RoutineOp ⇥ wire.WireError {
     let string kind ← wu.tag(tree, id)
-    let int p ← wu.payload(tree, id)
+    let signed p ← wu.payload(tree, id)
     require kind ≡ "Gemm" throw variant Invalid { reason ← "unknown routine op", node ← id }
     wu.fields(tree, p, ["left", "right", "out", "m", "k", "n"])
     let string left ← wu.text(tree, wu.field(tree, p, "left", 6))
     let string right ← wu.text(tree, wu.field(tree, p, "right", 6))
     let string out ← wu.text(tree, wu.field(tree, p, "out", 6))
-    let int m ← wu.field(tree, p, "m", 6)
-    let int k ← wu.field(tree, p, "k", 6)
-    let int n ← wu.field(tree, p, "n", 6)
+    let signed m ← wu.field(tree, p, "m", 6)
+    let signed k ← wu.field(tree, p, "k", 6)
+    let signed n ← wu.field(tree, p, "n", 6)
     metadata_size(tree, m)
     metadata_size(tree, k)
     metadata_size(tree, n)
@@ -455,22 +455,22 @@ class Work {
     let string domain
     let list<Param> params
     let list<Param> signature
-    let list<int> assumptions
+    let list<signed> assumptions
     let list<ArrayMetadata> private_arrays
     let list<ArrayMetadata> shared_arrays
-    let int body
+    let signed body
     let RoutineOp routine_op
 }
 
-fn work_kernel(sexp.Tree tree, int p) → Work ⇥ wire.WireError {
+fn work_kernel(sexp.Tree tree, signed p) → Work ⇥ wire.WireError {
     wu.fields(tree, p, ["name", "domain", "params", "signature", "assumptions", "private", "shared", "body"])
     let string name ← wu.text(tree, wu.field(tree, p, "name", 8))
     let string domain ← wu.choice(tree, wu.field(tree, p, "domain", 8), ["Cooperative", "CooperativeOuter", "Lane"])
     let list<Param> parameters ← params(tree, wu.field(tree, p, "params", 8))
     let list<Param> signature ← params(tree, wu.field(tree, p, "signature", 8))
-    let int assumption_nodes ← wu.field(tree, p, "assumptions", 8)
+    let signed assumption_nodes ← wu.field(tree, p, "assumptions", 8)
     wire.expect_tag(tree, assumption_nodes, "array")
-    mut list<int> assumptions ← empty
+    mut list<signed> assumptions ← empty
 
     for range 1 ‥ wire.arity(tree, assumption_nodes) let i {
         assumptions.append(wire.child(tree, assumption_nodes, i))
@@ -478,12 +478,12 @@ fn work_kernel(sexp.Tree tree, int p) → Work ⇥ wire.WireError {
 
     let list<ArrayMetadata> private_arrays ← arrays(tree, wu.field(tree, p, "private", 8), false)
     let list<ArrayMetadata> shared_arrays ← arrays(tree, wu.field(tree, p, "shared", 8), true)
-    let int body_id ← wu.field(tree, p, "body", 8)
+    let signed body_id ← wu.field(tree, p, "body", 8)
     wire.expect_tag(tree, body_id, "array")
     return Work { kind ← "Kernel", name ← name, domain ← domain, params ← parameters, signature ← signature, assumptions ← assumptions, private_arrays ← private_arrays, shared_arrays ← shared_arrays, body ← body_id, routine_op ← empty_routine_op() }
 }
 
-fn work_routine(sexp.Tree tree, int p) → Work ⇥ wire.WireError {
+fn work_routine(sexp.Tree tree, signed p) → Work ⇥ wire.WireError {
     wu.fields(tree, p, ["name", "params", "op"])
     let string name ← wu.text(tree, wu.field(tree, p, "name", 3))
     let list<Param> parameters ← params(tree, wu.field(tree, p, "params", 3))
@@ -491,9 +491,9 @@ fn work_routine(sexp.Tree tree, int p) → Work ⇥ wire.WireError {
     return Work { kind ← "Routine", name ← name, domain ← "", params ← parameters, signature ← empty, assumptions ← empty, private_arrays ← empty, shared_arrays ← empty, body ← -1, routine_op ← op }
 }
 
-fn work(sexp.Tree tree, int id) → Work ⇥ wire.WireError {
+fn work(sexp.Tree tree, signed id) → Work ⇥ wire.WireError {
     let string kind ← wu.tag(tree, id)
-    let int p ← wu.payload(tree, id)
+    let signed p ← wu.payload(tree, id)
 
     switch kind {
         case "Kernel" then return work_kernel(tree, p)
@@ -525,9 +525,9 @@ class Program {
     let list<Stage> stages
 }
 
-fn string_list(sexp.Tree tree, int id) → list<string> ⇥ wire.WireError {
+fn string_list(sexp.Tree tree, signed id) → list<string> ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
-    let int count ← wire.arity(tree, id)
+    let signed count ← wire.arity(tree, id)
     mut list<string> result ← empty
 
     for range 1 ‥ count let i {
@@ -537,8 +537,8 @@ fn string_list(sexp.Tree tree, int id) → list<string> ⇥ wire.WireError {
     return result
 }
 
-fn stage(sexp.Tree tree, int id) → Stage ⇥ wire.WireError {
-    let int count ← wire.arity(tree, id)
+fn stage(sexp.Tree tree, signed id) → Stage ⇥ wire.WireError {
+    let signed count ← wire.arity(tree, id)
 
     if count ≡ 4 {
         wu.fields(tree, id, ["launch", "span", "work"])
@@ -550,7 +550,7 @@ fn stage(sexp.Tree tree, int id) → Stage ⇥ wire.WireError {
         throw variant Invalid { reason ← "wrong stage fields", node ← id }
     }
 
-    let int launch_node ← wu.field(tree, id, "launch", count - 1)
+    let signed launch_node ← wu.field(tree, id, "launch", count - 1)
     wu.fields(tree, launch_node, ["grid", "workgroup"])
     let list<SizeExpr> grid ← vector(tree, wu.field(tree, launch_node, "grid", 2))
     let list<SizeExpr> workgroup ← vector(tree, wu.field(tree, launch_node, "workgroup", 2))
@@ -564,7 +564,7 @@ fn stage(sexp.Tree tree, int id) → Stage ⇥ wire.WireError {
     return Stage { launch ← launch, span ← span_item, work ← work_item, wide_buffers ← wide_buffers }
 }
 
-fn program_node(sexp.Tree tree, int id, string target_id) → Program ⇥ wire.WireError {
+fn program_node(sexp.Tree tree, signed id, string target_id) → Program ⇥ wire.WireError {
     wu.fields(tree, id, ["name", "target", "tier", "determinism", "extent_map", "scratch", "selection", "stages"])
     let string name ← wu.text(tree, wu.field(tree, id, "name", 8))
     let string target ← wu.text(tree, wu.field(tree, id, "target", 8))
@@ -573,7 +573,7 @@ fn program_node(sexp.Tree tree, int id, string target_id) → Program ⇥ wire.W
     let string determinism ← wu.choice(tree, wu.field(tree, id, "determinism", 8), ["Bounded", "Deterministic"])
     let list<ExtentBinding> bindings ← extents(tree, wu.field(tree, id, "extent_map", 8))
     let list<Scratch> scratch ← scratch_entries(tree, wu.field(tree, id, "scratch", 8))
-    let int selection_node ← wu.field(tree, id, "selection", 8)
+    let signed selection_node ← wu.field(tree, id, "selection", 8)
     let string selection_tag ← wire.symbol(tree, wire.child(tree, selection_node, 0))
     mut _ selection ← Predicate { kind ← "None", op ← "", lhs ← -1, rhs ← -1, children ← empty }
 
@@ -584,9 +584,9 @@ fn program_node(sexp.Tree tree, int id, string target_id) → Program ⇥ wire.W
         selection ← predicate(tree, selection_node)
     }
 
-    let int stages_node ← wu.field(tree, id, "stages", 8)
+    let signed stages_node ← wu.field(tree, id, "stages", 8)
     wire.expect_tag(tree, stages_node, "array")
-    let int count ← wire.arity(tree, stages_node)
+    let signed count ← wire.arity(tree, stages_node)
     require count ≻ 1 throw variant Invalid { reason ← "empty stages", node ← stages_node }
     mut list<Stage> stages ← empty
 
@@ -598,7 +598,7 @@ fn program_node(sexp.Tree tree, int id, string target_id) → Program ⇥ wire.W
 }
 
 @ public
-fn decode_program(sexp.Tree tree, int id, string target_id) → Program ⇥ target.TargetError {
+fn decode_program(sexp.Tree tree, signed id, string target_id) → Program ⇥ target.TargetError {
     do {
         return program_node(tree, id, target_id)
     }
@@ -619,20 +619,20 @@ class MetadataSize {
     let string kind
     let string literal
     let string buffer
-    let int axis
-    let int left
-    let int right
+    let signed axis
+    let signed left
+    let signed right
 }
 
-fn metadata_size_binary(sexp.Tree tree, string kind, int p) → MetadataSize ⇥ wire.WireError {
+fn metadata_size_binary(sexp.Tree tree, string kind, signed p) → MetadataSize ⇥ wire.WireError {
     wire.expect_tag(tree, p, "array")
     wire.expect_arity(tree, p, 3)
     return MetadataSize { kind ← kind, literal ← "", buffer ← "", axis ← 0, left ← wire.child(tree, p, 1), right ← wire.child(tree, p, 2) }
 }
 
-fn metadata_size_node(sexp.Tree tree, int id) → MetadataSize ⇥ wire.WireError {
+fn metadata_size_node(sexp.Tree tree, signed id) → MetadataSize ⇥ wire.WireError {
     let string kind ← wu.tag(tree, id)
-    let int p ← wu.payload(tree, id)
+    let signed p ← wu.payload(tree, id)
 
     switch kind {
         case "Literal" {
@@ -658,14 +658,14 @@ fn metadata_size_node(sexp.Tree tree, int id) → MetadataSize ⇥ wire.WireErro
     }
 }
 
-fn metadata_size(sexp.Tree tree, int id) → MetadataSize ⇥ wire.WireError {
+fn metadata_size(sexp.Tree tree, signed id) → MetadataSize ⇥ wire.WireError {
     let MetadataSize root ← metadata_size_node(tree, id)
-    mut list<int> pending ← [id]
-    mut map<int, bool> seen ← empty
-    mut int index ← 0
+    mut list<signed> pending ← [id]
+    mut map<signed, bool> seen ← empty
+    mut signed index ← 0
 
     for ∞ while index ≺ pending.length() {
-        let int current ← pending[index]
+        let signed current ← pending[index]
         reject seen.has(current) throw variant Invalid { reason ← "repeated size node", node ← current }
         seen.put(current, true)
         let MetadataSize item ← metadata_size_node(tree, current)
@@ -682,7 +682,7 @@ fn metadata_size(sexp.Tree tree, int id) → MetadataSize ⇥ wire.WireError {
 }
 
 @ public
-fn decode_metadata_size(sexp.Tree tree, int id) → MetadataSize ⇥ target.TargetError {
+fn decode_metadata_size(sexp.Tree tree, signed id) → MetadataSize ⇥ target.TargetError {
     do {
         return metadata_size(tree, id)
     }
@@ -694,26 +694,26 @@ fn decode_metadata_size(sexp.Tree tree, int id) → MetadataSize ⇥ target.Targ
 @ public
 class Scratch {
     let string name
-    let int type_node
-    let int length_node
+    let signed type_node
+    let signed length_node
     let string init
 }
 
 @ public
 class ArrayMetadata {
     let string name
-    let int type_node
-    let int length_node
+    let signed type_node
+    let signed length_node
 
     # Empty means the optional number was null, not zero.
     let string max_len
     let string stride
-    let int init_node
+    let signed init_node
     let bool has_init
     let list<Constant> init
 }
 
-fn optional_unsigned(sexp.Tree tree, int id, int max_digits) → string ⇥ wire.WireError {
+fn optional_unsigned(sexp.Tree tree, signed id, signed max_digits) → string ⇥ wire.WireError {
     if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "null" {
         wire.expect_arity(tree, id, 1)
         return ""
@@ -728,18 +728,18 @@ fn optional_unsigned(sexp.Tree tree, int id, int max_digits) → string ⇥ wire
     return digits
 }
 
-fn scratch_entries(sexp.Tree tree, int id) → list<Scratch> ⇥ wire.WireError {
+fn scratch_entries(sexp.Tree tree, signed id) → list<Scratch> ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
-    let int count ← wire.arity(tree, id)
+    let signed count ← wire.arity(tree, id)
     mut list<Scratch> result ← empty
 
     for range 1 ‥ count let i {
-        let int item ← wire.child(tree, id, i)
+        let signed item ← wire.child(tree, id, i)
         wu.fields(tree, item, ["name", "elem", "len", "init"])
         let string name ← wu.text(tree, wu.field(tree, item, "name", 4))
-        let int ty ← wu.field(tree, item, "elem", 4)
+        let signed ty ← wu.field(tree, item, "elem", 4)
         type_info(tree, ty)
-        let int length ← wu.field(tree, item, "len", 4)
+        let signed length ← wu.field(tree, item, "len", 4)
         metadata_size(tree, length)
         let string init ← wu.choice(tree, wu.field(tree, item, "init", 4), ["Zero", "Undefined"])
         result.append(Scratch { name ← name, type_node ← ty, length_node ← length, init ← init })
@@ -748,13 +748,13 @@ fn scratch_entries(sexp.Tree tree, int id) → list<Scratch> ⇥ wire.WireError 
     return result
 }
 
-fn arrays(sexp.Tree tree, int id, bool shared) → list<ArrayMetadata> ⇥ wire.WireError {
+fn arrays(sexp.Tree tree, signed id, bool shared) → list<ArrayMetadata> ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
-    let int count ← wire.arity(tree, id)
+    let signed count ← wire.arity(tree, id)
     mut list<ArrayMetadata> result ← empty
 
     for range 1 ‥ count let i {
-        let int item ← wire.child(tree, id, i)
+        let signed item ← wire.child(tree, id, i)
 
         if shared {
             wu.fields(tree, item, ["name", "elem", "len", "stride", "max_len"])
@@ -764,13 +764,13 @@ fn arrays(sexp.Tree tree, int id, bool shared) → list<ArrayMetadata> ⇥ wire.
         }
 
         let string name ← wu.text(tree, wu.field(tree, item, "name", 5))
-        let int ty ← wu.field(tree, item, "elem", 5)
+        let signed ty ← wu.field(tree, item, "elem", 5)
         type_info(tree, ty)
-        let int length ← wu.field(tree, item, "len", 5)
+        let signed length ← wu.field(tree, item, "len", 5)
         metadata_size(tree, length)
         let string max_len ← optional_unsigned(tree, wu.field(tree, item, "max_len", 5), 64)
         mut string stride ← ""
-        mut int init ← -1
+        mut signed init ← -1
         mut bool has_init ← false
         mut list<Constant> constants ← empty
 
@@ -806,14 +806,14 @@ fn arrays(sexp.Tree tree, int id, bool shared) → list<ArrayMetadata> ⇥ wire.
 class Predicate {
     let string kind
     let string op
-    let int lhs
-    let int rhs
-    let list<int> children
+    let signed lhs
+    let signed rhs
+    let list<signed> children
 }
 
-fn predicate_list(sexp.Tree tree, string kind, int p) → Predicate ⇥ wire.WireError {
+fn predicate_list(sexp.Tree tree, string kind, signed p) → Predicate ⇥ wire.WireError {
     wire.expect_tag(tree, p, "array")
-    mut list<int> children ← empty
+    mut list<signed> children ← empty
 
     for range 1 ‥ wire.arity(tree, p) let i {
         children.append(wire.child(tree, p, i))
@@ -822,17 +822,17 @@ fn predicate_list(sexp.Tree tree, string kind, int p) → Predicate ⇥ wire.Wir
     return Predicate { kind ← kind, op ← "", lhs ← -1, rhs ← -1, children ← children }
 }
 
-fn predicate_one(sexp.Tree tree, int id) → Predicate ⇥ wire.WireError {
+fn predicate_one(sexp.Tree tree, signed id) → Predicate ⇥ wire.WireError {
     if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" then return Predicate { kind ← wu.choice(tree, id, ["Always"]), op ← "", lhs ← -1, rhs ← -1, children ← empty }
 
     let string kind ← wu.tag(tree, id)
-    let int p ← wu.payload(tree, id)
+    let signed p ← wu.payload(tree, id)
 
     switch kind {
         case "Compare" {
             wu.fields(tree, p, ["lhs", "op", "rhs"])
-            let int lhs ← wu.field(tree, p, "lhs", 3)
-            let int rhs ← wu.field(tree, p, "rhs", 3)
+            let signed lhs ← wu.field(tree, p, "lhs", 3)
+            let signed rhs ← wu.field(tree, p, "rhs", 3)
             metadata_size(tree, lhs)
             metadata_size(tree, rhs)
             let string op ← wu.choice(tree, wu.field(tree, p, "op", 3), ["Eq", "Ne", "Lt", "Le", "Gt", "Ge"])
@@ -845,14 +845,14 @@ fn predicate_one(sexp.Tree tree, int id) → Predicate ⇥ wire.WireError {
     }
 }
 
-fn predicate(sexp.Tree tree, int id) → Predicate ⇥ wire.WireError {
+fn predicate(sexp.Tree tree, signed id) → Predicate ⇥ wire.WireError {
     let Predicate root ← predicate_one(tree, id)
-    mut list<int> pending ← [id]
-    mut map<int, bool> seen ← empty
-    mut int index ← 0
+    mut list<signed> pending ← [id]
+    mut map<signed, bool> seen ← empty
+    mut signed index ← 0
 
     for ∞ while index ≺ pending.length() {
-        let int current ← pending[index]
+        let signed current ← pending[index]
         reject seen.has(current) throw variant Invalid { reason ← "repeated predicate node", node ← current }
         seen.put(current, true)
         let Predicate item ← predicate_one(tree, current)
@@ -868,7 +868,7 @@ fn predicate(sexp.Tree tree, int id) → Predicate ⇥ wire.WireError {
 }
 
 @ public
-fn decode_predicate(sexp.Tree tree, int id) → Predicate ⇥ target.TargetError {
+fn decode_predicate(sexp.Tree tree, signed id) → Predicate ⇥ target.TargetError {
     do {
         return predicate(tree, id)
     }
@@ -880,9 +880,9 @@ fn decode_predicate(sexp.Tree tree, int id) → Predicate ⇥ target.TargetError
 @ public
 class WriteTile {
     let bool present
-    let int rows
-    let int columns
-    let int stride_bytes
+    let signed rows
+    let signed columns
+    let signed stride_bytes
 }
 
 @ public
@@ -890,8 +890,8 @@ class Span {
     let string kind
     let string range_name
     let string reason
-    let int lanes
-    let int workgroups_per_unit
+    let signed lanes
+    let signed workgroups_per_unit
     let WriteTile tile
     let list<OwnedWrite> owned
     let list<ReadWindow> reads
@@ -901,7 +901,7 @@ fn empty_tile() → WriteTile {
     return WriteTile { present ← false, rows ← 0, columns ← 0, stride_bytes ← -1 }
 }
 
-fn span_split_lanes(sexp.Tree tree, int p, int count) → Span ⇥ wire.WireError {
+fn span_split_lanes(sexp.Tree tree, signed p, signed count) → Span ⇥ wire.WireError {
     if count ≡ 3 {
         wu.fields(tree, p, ["range", "lanes", "owned"])
     }
@@ -910,7 +910,7 @@ fn span_split_lanes(sexp.Tree tree, int p, int count) → Span ⇥ wire.WireErro
     }
 
     let string range_name ← wu.text(tree, wu.field(tree, p, "range", count))
-    let int lanes ← wu.field(tree, p, "lanes", count)
+    let signed lanes ← wu.field(tree, p, "lanes", count)
     metadata_size(tree, lanes)
     let list<OwnedWrite> owned ← owned_writes(tree, wu.field(tree, p, "owned", count))
     mut list<ReadWindow> reads ← empty
@@ -920,7 +920,7 @@ fn span_split_lanes(sexp.Tree tree, int p, int count) → Span ⇥ wire.WireErro
     return Span { kind ← "SplitLanes", range_name ← range_name, reason ← "", lanes ← lanes, workgroups_per_unit ← 0, tile ← empty_tile(), owned ← owned, reads ← reads }
 }
 
-fn span_split_workgroups(sexp.Tree tree, int p, int count) → Span ⇥ wire.WireError {
+fn span_split_workgroups(sexp.Tree tree, signed p, signed count) → Span ⇥ wire.WireError {
     if count ≡ 3 {
         wu.fields(tree, p, ["range", "workgroups_per_unit", "owned"])
     }
@@ -929,7 +929,7 @@ fn span_split_workgroups(sexp.Tree tree, int p, int count) → Span ⇥ wire.Wir
     }
 
     let string range_name ← wu.text(tree, wu.field(tree, p, "range", count))
-    let int units ← wu.number(tree, wu.field(tree, p, "workgroups_per_unit", count), 4294967295)
+    let signed units ← wu.number(tree, wu.field(tree, p, "workgroups_per_unit", count), 4294967295)
     let list<OwnedWrite> owned ← owned_writes(tree, wu.field(tree, p, "owned", count))
     mut list<ReadWindow> reads ← empty
 
@@ -938,7 +938,7 @@ fn span_split_workgroups(sexp.Tree tree, int p, int count) → Span ⇥ wire.Wir
     return Span { kind ← "SplitWorkgroups", range_name ← range_name, reason ← "", lanes ← -1, workgroups_per_unit ← units, tile ← empty_tile(), owned ← owned, reads ← reads }
 }
 
-fn span_split_workgroups_tiled(sexp.Tree tree, int p, int count) → Span ⇥ wire.WireError {
+fn span_split_workgroups_tiled(sexp.Tree tree, signed p, signed count) → Span ⇥ wire.WireError {
     if count ≡ 4 {
         wu.fields(tree, p, ["range", "workgroups_per_unit", "tile", "owned"])
     }
@@ -946,15 +946,15 @@ fn span_split_workgroups_tiled(sexp.Tree tree, int p, int count) → Span ⇥ wi
         wu.fields(tree, p, ["range", "workgroups_per_unit", "tile", "owned", "reads"])
     }
 
-    let int tile_node ← wu.field(tree, p, "tile", count)
+    let signed tile_node ← wu.field(tree, p, "tile", count)
     wu.fields(tree, tile_node, ["rows", "columns", "stride_bytes"])
-    let int rows ← wu.number(tree, wu.field(tree, tile_node, "rows", 3), 4294967295)
-    let int columns ← wu.number(tree, wu.field(tree, tile_node, "columns", 3), 4294967295)
-    let int stride ← wu.field(tree, tile_node, "stride_bytes", 3)
+    let signed rows ← wu.number(tree, wu.field(tree, tile_node, "rows", 3), 4294967295)
+    let signed columns ← wu.number(tree, wu.field(tree, tile_node, "columns", 3), 4294967295)
+    let signed stride ← wu.field(tree, tile_node, "stride_bytes", 3)
     metadata_size(tree, stride)
     let _ tile ← WriteTile { present ← true, rows ← rows, columns ← columns, stride_bytes ← stride }
     let string range_name ← wu.text(tree, wu.field(tree, p, "range", count))
-    let int units ← wu.number(tree, wu.field(tree, p, "workgroups_per_unit", count), 4294967295)
+    let signed units ← wu.number(tree, wu.field(tree, p, "workgroups_per_unit", count), 4294967295)
     let list<OwnedWrite> owned ← owned_writes(tree, wu.field(tree, p, "owned", count))
     mut list<ReadWindow> reads ← empty
 
@@ -963,12 +963,12 @@ fn span_split_workgroups_tiled(sexp.Tree tree, int p, int count) → Span ⇥ wi
     return Span { kind ← "SplitWorkgroupsTiled", range_name ← range_name, reason ← "", lanes ← -1, workgroups_per_unit ← units, tile ← tile, owned ← owned, reads ← reads }
 }
 
-fn span(sexp.Tree tree, int id) → Span ⇥ wire.WireError {
+fn span(sexp.Tree tree, signed id) → Span ⇥ wire.WireError {
     if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" then return Span { kind ← wu.choice(tree, id, ["Replicate"]), range_name ← "", reason ← "", lanes ← -1, workgroups_per_unit ← 0, tile ← empty_tile(), owned ← empty, reads ← empty }
 
     let string kind ← wu.tag(tree, id)
-    let int p ← wu.payload(tree, id)
-    let int count ← wire.arity(tree, p) - 1
+    let signed p ← wu.payload(tree, id)
+    let signed count ← wire.arity(tree, p) - 1
 
     switch kind {
         case "First" {
@@ -992,17 +992,17 @@ class WriteTarget {
 @ public
 class OwnedWrite {
     let WriteTarget target
-    let int bytes_per_unit
-    let int total_bytes
+    let signed bytes_per_unit
+    let signed total_bytes
     let string order
 }
 
 @ public
 class RelativeRead {
     let bool present
-    let int bytes_per_unit
-    let int before_bytes
-    let int after_bytes
+    let signed bytes_per_unit
+    let signed before_bytes
+    let signed after_bytes
     let string align_rows
 }
 
@@ -1010,23 +1010,23 @@ class RelativeRead {
 class ReadWindow {
     let WriteTarget target
     let RelativeRead relative
-    let list<int> absolute
+    let list<signed> absolute
 }
 
-fn write_target(sexp.Tree tree, int id) → WriteTarget ⇥ wire.WireError {
+fn write_target(sexp.Tree tree, signed id) → WriteTarget ⇥ wire.WireError {
     let string kind ← wu.tag(tree, id)
     require kind ≡ "Buffer" or kind ≡ "Scratch" throw variant Invalid { reason ← "unknown write target", node ← id }
     return WriteTarget { kind ← kind, name ← wu.text(tree, wu.payload(tree, id)) }
 }
 
-fn owned_writes(sexp.Tree tree, int id) → list<OwnedWrite> ⇥ wire.WireError {
+fn owned_writes(sexp.Tree tree, signed id) → list<OwnedWrite> ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
-    let int count ← wire.arity(tree, id)
+    let signed count ← wire.arity(tree, id)
     mut list<OwnedWrite> result ← empty
 
     for range 1 ‥ count let i {
-        let int item ← wire.child(tree, id, i)
-        let int count_fields ← wire.arity(tree, item) - 1
+        let signed item ← wire.child(tree, id, i)
+        let signed count_fields ← wire.arity(tree, item) - 1
 
         if count_fields ≡ 3 {
             wu.fields(tree, item, ["target", "bytes_per_unit", "total_bytes"])
@@ -1036,8 +1036,8 @@ fn owned_writes(sexp.Tree tree, int id) → list<OwnedWrite> ⇥ wire.WireError 
         }
 
         let WriteTarget target ← write_target(tree, wu.field(tree, item, "target", count_fields))
-        let int unit ← wu.field(tree, item, "bytes_per_unit", count_fields)
-        let int total ← wu.field(tree, item, "total_bytes", count_fields)
+        let signed unit ← wu.field(tree, item, "bytes_per_unit", count_fields)
+        let signed total ← wu.field(tree, item, "total_bytes", count_fields)
         metadata_size(tree, unit)
         metadata_size(tree, total)
         let string order ← when count_fields ≡ 4 then wu.choice(tree, wu.field(tree, item, "order", 4), ["Ascending", "Mirrored"]) else "Ascending"
@@ -1047,13 +1047,13 @@ fn owned_writes(sexp.Tree tree, int id) → list<OwnedWrite> ⇥ wire.WireError 
     return result
 }
 
-fn decode_relative_read(sexp.Tree tree, int relative_node) → RelativeRead ⇥ wire.WireError {
+fn decode_relative_read(sexp.Tree tree, signed relative_node) → RelativeRead ⇥ wire.WireError {
     if wire.symbol(tree, wire.child(tree, relative_node, 0)) ≡ "null" {
         wire.expect_arity(tree, relative_node, 1)
         return RelativeRead { present ← false, bytes_per_unit ← -1, before_bytes ← -1, after_bytes ← -1, align_rows ← "" }
     }
 
-    let int n ← wire.arity(tree, relative_node) - 1
+    let signed n ← wire.arity(tree, relative_node) - 1
 
     if n ≡ 3 {
         wu.fields(tree, relative_node, ["bytes_per_unit", "before_bytes", "after_bytes"])
@@ -1062,16 +1062,16 @@ fn decode_relative_read(sexp.Tree tree, int relative_node) → RelativeRead ⇥ 
         wu.fields(tree, relative_node, ["bytes_per_unit", "before_bytes", "after_bytes", "align_rows"])
     }
 
-    let int per_unit ← wu.field(tree, relative_node, "bytes_per_unit", n)
-    let int before ← wu.field(tree, relative_node, "before_bytes", n)
-    let int after ← wu.field(tree, relative_node, "after_bytes", n)
+    let signed per_unit ← wu.field(tree, relative_node, "bytes_per_unit", n)
+    let signed before ← wu.field(tree, relative_node, "before_bytes", n)
+    let signed after ← wu.field(tree, relative_node, "after_bytes", n)
     metadata_size(tree, per_unit)
     metadata_size(tree, before)
     metadata_size(tree, after)
     mut string alignment ← "1"
 
     if n ≡ 4 {
-        let int alignment_node ← wu.field(tree, relative_node, "align_rows", 4)
+        let signed alignment_node ← wu.field(tree, relative_node, "align_rows", 4)
         wire.expect_tag(tree, alignment_node, "number")
         wire.expect_arity(tree, alignment_node, 2)
         alignment ← wire.unsigned_bits(tree, wire.child(tree, alignment_node, 1))
@@ -1080,7 +1080,7 @@ fn decode_relative_read(sexp.Tree tree, int relative_node) → RelativeRead ⇥ 
     return RelativeRead { present ← true, bytes_per_unit ← per_unit, before_bytes ← before, after_bytes ← after, align_rows ← alignment }
 }
 
-fn decode_absolute_read(sexp.Tree tree, int absolute_node) → list<int> ⇥ wire.WireError {
+fn decode_absolute_read(sexp.Tree tree, signed absolute_node) → list<signed> ⇥ wire.WireError {
     if wire.symbol(tree, wire.child(tree, absolute_node, 0)) ≡ "null" {
         wire.expect_arity(tree, absolute_node, 1)
         return empty
@@ -1088,24 +1088,24 @@ fn decode_absolute_read(sexp.Tree tree, int absolute_node) → list<int> ⇥ wir
 
     wire.expect_tag(tree, absolute_node, "array")
     wire.expect_arity(tree, absolute_node, 3)
-    let int offset ← wire.child(tree, absolute_node, 1)
-    let int length ← wire.child(tree, absolute_node, 2)
+    let signed offset ← wire.child(tree, absolute_node, 1)
+    let signed length ← wire.child(tree, absolute_node, 2)
     metadata_size(tree, offset)
     metadata_size(tree, length)
     return [offset, length]
 }
 
-fn read_windows(sexp.Tree tree, int id) → list<ReadWindow> ⇥ wire.WireError {
+fn read_windows(sexp.Tree tree, signed id) → list<ReadWindow> ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
-    let int count ← wire.arity(tree, id)
+    let signed count ← wire.arity(tree, id)
     mut list<ReadWindow> result ← empty
 
     for range 1 ‥ count let i {
-        let int item ← wire.child(tree, id, i)
+        let signed item ← wire.child(tree, id, i)
         wu.fields(tree, item, ["target", "relative", "absolute"])
         let WriteTarget target ← write_target(tree, wu.field(tree, item, "target", 3))
         let RelativeRead relative ← decode_relative_read(tree, wu.field(tree, item, "relative", 3))
-        let list<int> absolute ← decode_absolute_read(tree, wu.field(tree, item, "absolute", 3))
+        let list<signed> absolute ← decode_absolute_read(tree, wu.field(tree, item, "absolute", 3))
         result.append(ReadWindow { target ← target, relative ← relative, absolute ← absolute })
     }
 
@@ -1121,9 +1121,9 @@ class Constant {
     let string value
 }
 
-fn constant(sexp.Tree tree, int id) → Constant ⇥ wire.WireError {
+fn constant(sexp.Tree tree, signed id) → Constant ⇥ wire.WireError {
     let string kind ← wu.tag(tree, id)
-    let int p ← wu.payload(tree, id)
+    let signed p ← wu.payload(tree, id)
 
     switch kind {
         case "Bool" {
@@ -1139,7 +1139,7 @@ fn constant(sexp.Tree tree, int id) → Constant ⇥ wire.WireError {
         case "Float" {
             wu.fields(tree, p, ["ty", "value"])
             let string sc ← wu.scalar(tree, wu.field(tree, p, "ty", 2))
-            let int value_node ← wu.field(tree, p, "value", 2)
+            let signed value_node ← wu.field(tree, p, "value", 2)
             wire.expect_tag(tree, value_node, "number")
             wire.expect_arity(tree, value_node, 2)
             return Constant { kind ← kind, scalar ← sc, value ← wire.unsigned_bits(tree, wire.child(tree, value_node, 1)) }

@@ -47,8 +47,8 @@ fn tally(source: &str) -> (usize, usize) {
 
 fn list_fn(params: &str, body: &str) -> String {
     format!(
-        "functio g(numerus a) → numerus {{ redde a }}\n\
-         functio f({params}) → numerus {{\n    varia numerus n ← 0\n{body}\n    redde n\n}}"
+        "functio g(signatus a) → signatus {{ redde a }}\n\
+         functio f({params}) → signatus {{\n    varia signatus n ← 0\n{body}\n    redde n\n}}"
     )
 }
 
@@ -57,7 +57,7 @@ fn list_fn(params: &str, body: &str) -> String {
 #[test]
 fn a_loop_bounded_list_read_is_proven() {
     let source = list_fn(
-        "lista<numerus> s",
+        "lista<signatus> s",
         "    itera ab 0‥s.longitudo() sit i { n ← s[i] }",
     );
     assert_eq!(proofs(&source), vec![true]);
@@ -191,15 +191,15 @@ functio k(tensor<f32, [8]> src, i32 j) → vacuum {
 
 #[test]
 fn an_unbounded_list_read_keeps_its_check() {
-    let source = list_fn("lista<numerus> s, numerus x", "    n ← s[x]");
+    let source = list_fn("lista<signatus> s, signatus x", "    n ← s[x]");
     assert_eq!(proofs(&source), vec![false]);
 }
 
 #[test]
 fn an_upper_bound_chain_through_immutable_bindings_proves_a_list_read() {
     let source = list_fn(
-        "lista<numerus> s, numerus limit, numerus x",
-        "    sit numerus c ← x ⊔ 0\n    si c ≺ limit {\n        si limit ≺ s.longitudo() { n ← s[c] }\n    }",
+        "lista<signatus> s, signatus limit, signatus x",
+        "    sit signatus c ← x ⊔ 0\n    si c ≺ limit {\n        si limit ≺ s.longitudo() { n ← s[c] }\n    }",
     );
     assert_eq!(proofs(&source), vec![true]);
 }
@@ -207,8 +207,8 @@ fn an_upper_bound_chain_through_immutable_bindings_proves_a_list_read() {
 #[test]
 fn a_non_strict_upper_bound_chain_keeps_the_list_check() {
     let source = list_fn(
-        "lista<numerus> s, numerus limit, numerus x",
-        "    sit numerus c ← x ⊔ 0\n    si c ≼ limit {\n        si limit ≼ s.longitudo() { n ← s[c] }\n    }",
+        "lista<signatus> s, signatus limit, signatus x",
+        "    sit signatus c ← x ⊔ 0\n    si c ≼ limit {\n        si limit ≼ s.longitudo() { n ← s[c] }\n    }",
     );
     assert_eq!(proofs(&source), vec![false]);
 }
@@ -216,8 +216,8 @@ fn a_non_strict_upper_bound_chain_keeps_the_list_check() {
 #[test]
 fn mutating_the_list_breaks_an_upper_bound_chain() {
     let source = list_fn(
-        "varia lista<numerus> s, numerus limit, numerus x",
-        "    sit numerus c ← x ⊔ 0\n    si c ≺ limit et limit ≺ s.longitudo() {\n        s.appende(1)\n        n ← s[c]\n    }",
+        "varia lista<signatus> s, signatus limit, signatus x",
+        "    sit signatus c ← x ⊔ 0\n    si c ≺ limit et limit ≺ s.longitudo() {\n        s.appende(1)\n        n ← s[c]\n    }",
     );
     assert_eq!(proofs(&source), vec![false]);
 }
@@ -225,11 +225,11 @@ fn mutating_the_list_breaks_an_upper_bound_chain() {
 #[test]
 fn a_flat_stencil_without_a_length_relation_keeps_every_check() {
     let source = r"
-functio sweep(numerus n, lista<f64> src, varia lista<f64> dst) → vacuum {
+functio sweep(signatus n, lista<f64> src, varia lista<f64> dst) → vacuum {
     itera ab 1‥n - 1 sit r {
-        sit numerus row ← r * n
+        sit signatus row ← r * n
         itera ab 1‥n - 1 sit c {
-            sit numerus at ← row + c
+            sit signatus at ← row + c
             sit f64 u ← src[at]
             sit f64 lap ← src[at - n] + src[at + n] + src[at - 1] + src[at + 1] - 4.0 * u
             dst[at] ← u
@@ -244,7 +244,7 @@ functio sweep(numerus n, lista<f64> src, varia lista<f64> dst) → vacuum {
 fn a_guard_without_a_lower_bound_is_not_a_proof() {
     // `x ≺ len` bounds the top only: a negative `x` would still fault.
     let source = list_fn(
-        "lista<numerus> s, numerus x",
+        "lista<signatus> s, signatus x",
         "    si x ≺ s.longitudo() { n ← s[x] }",
     );
     assert_eq!(proofs(&source), vec![false]);
@@ -253,8 +253,8 @@ fn a_guard_without_a_lower_bound_is_not_a_proof() {
 #[test]
 fn a_clamped_and_guarded_index_is_proven_until_a_call() {
     let source = list_fn(
-        "varia lista<numerus> s, numerus x",
-        "    sit numerus c ← x ⊔ 0\n    si c ≺ s.longitudo() {\n        n ← s[c]\n        n ← g(1)\n        n ← s[c]\n    }",
+        "varia lista<signatus> s, signatus x",
+        "    sit signatus c ← x ⊔ 0\n    si c ≺ s.longitudo() {\n        n ← s[c]\n        n ← g(1)\n        n ← s[c]\n    }",
     );
     assert_eq!(
         proofs(&source),
@@ -266,8 +266,8 @@ fn a_clamped_and_guarded_index_is_proven_until_a_call() {
 #[test]
 fn a_pure_length_read_does_not_drop_the_proof() {
     let source = list_fn(
-        "varia lista<numerus> s, numerus x",
-        "    sit numerus c ← x ⊔ 0\n    si c ≺ s.longitudo() {\n        n ← s.longitudo()\n        n ← s[c]\n    }",
+        "varia lista<signatus> s, signatus x",
+        "    sit signatus c ← x ⊔ 0\n    si c ≺ s.longitudo() {\n        n ← s.longitudo()\n        n ← s[c]\n    }",
     );
     assert_eq!(proofs(&source), vec![true]);
 }
@@ -276,7 +276,7 @@ fn a_pure_length_read_does_not_drop_the_proof() {
 fn a_loop_body_that_can_write_the_list_proves_nothing() {
     // The next iteration runs after the append, and the bound was taken at entry.
     let source = list_fn(
-        "varia lista<numerus> s",
+        "varia lista<signatus> s",
         "    itera ab 0‥s.longitudo() sit i {\n        n ← s[i]\n        s.appende(1)\n    }",
     );
     assert_eq!(proofs(&source), vec![false]);
@@ -288,7 +288,7 @@ fn a_store_into_a_mutable_list_keeps_its_check() {
     // every mutable source before the target is typed, the list's live length
     // included, so the target has nothing to be proven by.
     let source = list_fn(
-        "varia lista<numerus> s",
+        "varia lista<signatus> s",
         "    itera ab 0‥s.longitudo() sit i { s[i] ← 1 }",
     );
     assert_eq!(proofs(&source), vec![false]);
@@ -299,8 +299,8 @@ fn a_store_is_proved_after_its_right_hand_side() {
     // The call on the right runs before the store and may change the length:
     // the target is proven against what survives it, so it is not proven.
     let source = list_fn(
-        "varia lista<numerus> s, numerus x",
-        "    sit numerus c ← x ⊔ 0\n    si c ≺ s.longitudo() {\n        s[c] ← g(c)\n    }",
+        "varia lista<signatus> s, signatus x",
+        "    sit signatus c ← x ⊔ 0\n    si c ≺ s.longitudo() {\n        s[c] ← g(c)\n    }",
     );
     assert_eq!(proofs(&source), vec![false]);
 }
@@ -308,8 +308,8 @@ fn a_store_is_proved_after_its_right_hand_side() {
 #[test]
 fn an_index_read_inside_a_store_target_proves_nothing() {
     // The inner `ys[k]` is evaluated at the store, after the right-hand side.
-    let source = "functio g(numerus a) → numerus { redde a }\n\
-         functio f(varia lista<numerus> xs, lista<numerus> ys) → numerus {\n    \
+    let source = "functio g(signatus a) → signatus { redde a }\n\
+         functio f(varia lista<signatus> xs, lista<signatus> ys) → signatus {\n    \
          itera ab 0‥ys.longitudo() sit k {\n        xs[ys[k]] ← g(k)\n    }\n    redde 0\n}";
     let seen = proofs(source);
     assert_eq!(seen.len(), 2);
@@ -322,8 +322,8 @@ fn an_index_read_inside_a_store_target_proves_nothing() {
 #[test]
 fn a_closure_body_does_not_inherit_facts_about_a_mutable_list() {
     let source = list_fn(
-        "varia lista<numerus> s",
-        "    itera ab 0‥s.longitudo() sit i {\n        sit _ f ← functio (numerus x) ∴ s[i] + x\n        n ← f(0)\n    }",
+        "varia lista<signatus> s",
+        "    itera ab 0‥s.longitudo() sit i {\n        sit _ f ← functio (signatus x) ∴ s[i] + x\n        n ← f(0)\n    }",
     );
     assert_eq!(
         proofs(&source),
@@ -343,8 +343,8 @@ fn a_closure_body_does_not_inherit_facts_about_a_mutable_list() {
 #[test]
 fn a_let_alias_of_a_mutable_list_keeps_its_check_across_a_write() {
     let source = list_fn(
-        "varia lista<numerus> ys",
-        "    sit lista<numerus> xs ← ys
+        "varia lista<signatus> ys",
+        "    sit lista<signatus> xs ← ys
     itera ab 0‥xs.longitudo() sit i {
         ys.detrahe()
         n ← xs[i]
@@ -356,8 +356,8 @@ fn a_let_alias_of_a_mutable_list_keeps_its_check_across_a_write() {
 #[test]
 fn a_let_alias_of_a_mutable_list_keeps_its_check_across_a_call() {
     let source = list_fn(
-        "varia lista<numerus> ys",
-        "    sit lista<numerus> xs ← ys
+        "varia lista<signatus> ys",
+        "    sit lista<signatus> xs ← ys
     itera ab 0‥xs.longitudo() sit i {
         n ← g(i)
         n ← xs[i]
@@ -370,7 +370,7 @@ fn a_let_alias_of_a_mutable_list_keeps_its_check_across_a_call() {
 fn a_shared_parameter_keeps_its_check_beside_a_mutable_one() {
     // `f(a, a)` binds both parameters to one list.
     let source = list_fn(
-        "lista<numerus> xs, varia lista<numerus> ys",
+        "lista<signatus> xs, varia lista<signatus> ys",
         "    itera ab 0‥xs.longitudo() sit i {
         ys.detrahe()
         n ← xs[i]
@@ -381,10 +381,10 @@ fn a_shared_parameter_keeps_its_check_beside_a_mutable_one() {
 
 #[test]
 fn a_list_read_from_a_field_keeps_its_check_across_a_write() {
-    let source = "genus Capsa { varia lista<numerus> res }
-         functio f(varia Capsa b) → numerus {
-    varia numerus n ← 0
-             sit lista<numerus> xs ← b.res
+    let source = "genus Capsa { varia lista<signatus> res }
+         functio f(varia Capsa b) → signatus {
+    varia signatus n ← 0
+             sit lista<signatus> xs ← b.res
              itera ab 0‥xs.longitudo() sit i {
         b.res.detrahe()
         n ← xs[i]
@@ -397,10 +397,10 @@ fn a_list_read_from_a_field_keeps_its_check_across_a_write() {
 #[test]
 fn a_list_read_from_another_collection_keeps_its_check_across_a_write() {
     let source = list_fn(
-        "varia lista<numerus> ys",
-        "    varia lista<lista<numerus>> outer ← vacua
+        "varia lista<signatus> ys",
+        "    varia lista<lista<signatus>> outer ← vacua
     outer.appende(ys)
-    sit lista<numerus> xs ← outer[0]
+    sit lista<signatus> xs ← outer[0]
     itera ab 0‥xs.longitudo() sit i {
         ys.detrahe()
         n ← xs[i]
@@ -413,9 +413,9 @@ fn a_list_read_from_another_collection_keeps_its_check_across_a_write() {
 #[test]
 fn a_list_written_by_a_captured_closure_keeps_its_check() {
     let source = list_fn(
-        "varia lista<numerus> ys",
-        "    sit lista<numerus> xs ← ys
-    sit _ shrink ← functio (numerus k) ∴ ys.appende(k)
+        "varia lista<signatus> ys",
+        "    sit lista<signatus> xs ← ys
+    sit _ shrink ← functio (signatus k) ∴ ys.appende(k)
     itera ab 0‥xs.longitudo() sit i {
         shrink(i)
         n ← xs[i]
@@ -594,7 +594,7 @@ functio k(tensor<f32, [12, 3]> src) → vacuum {
 // effect that runs after the fact was read, inside the same condition or in
 // a loop around it, must take the fact with it.
 
-const SHRINKER: &str = "functio contrahe(varia lista<numerus> zs) → bivalens {\n    zs.detrahe()\n    redde verum\n}\n";
+const SHRINKER: &str = "functio contrahe(varia lista<signatus> zs) → bivalens {\n    zs.detrahe()\n    redde verum\n}\n";
 
 fn with_shrinker(source: &str) -> String {
     format!("{SHRINKER}{source}")
@@ -603,7 +603,7 @@ fn with_shrinker(source: &str) -> String {
 #[test]
 fn a_later_conjunct_that_mutates_the_list_kills_the_guard() {
     let source = with_shrinker(
-        "functio f(varia lista<numerus> xs, numerus i) → numerus {
+        "functio f(varia lista<signatus> xs, signatus i) → signatus {
     si i ≽ 0 et i ≺ xs.longitudo() et contrahe(varia xs) {
         redde xs[i]
     }
@@ -616,7 +616,7 @@ fn a_later_conjunct_that_mutates_the_list_kills_the_guard() {
 #[test]
 fn a_mutating_call_in_the_condition_kills_a_guard_before_it() {
     let source = list_fn(
-        "varia lista<numerus> xs, numerus i",
+        "varia lista<signatus> xs, signatus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() et g(1) ≡ 1 {\n        n ← xs[i]\n    }",
     );
     assert_eq!(proofs(&source), vec![false]);
@@ -625,7 +625,7 @@ fn a_mutating_call_in_the_condition_kills_a_guard_before_it() {
 #[test]
 fn a_mutating_intrinsic_in_a_later_conjunct_kills_the_guard() {
     let source = list_fn(
-        "varia lista<numerus> xs, numerus i",
+        "varia lista<signatus> xs, signatus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() et xs.detrahe() ⊭ nihil {\n        n ← xs[i]\n    }",
     );
     assert_eq!(proofs(&source), vec![false]);
@@ -635,7 +635,7 @@ fn a_mutating_intrinsic_in_a_later_conjunct_kills_the_guard() {
 fn a_guard_after_the_last_effect_in_the_condition_still_proves() {
     // The call runs first; the length is read after it, so the fact is fresh.
     let source = with_shrinker(
-        "functio f(varia lista<numerus> xs, numerus i) → numerus {
+        "functio f(varia lista<signatus> xs, signatus i) → signatus {
     si contrahe(varia xs) et i ≽ 0 et i ≺ xs.longitudo() {
         redde xs[i]
     }
@@ -649,7 +649,7 @@ fn a_guard_after_the_last_effect_in_the_condition_still_proves() {
 fn a_disjunct_that_mutates_after_the_guard_kills_it() {
     // `si not (A or B)` carries the else facts of both disjuncts.
     let source = with_shrinker(
-        "functio f(varia lista<numerus> xs, numerus i) → numerus {
+        "functio f(varia lista<signatus> xs, signatus i) → signatus {
     si ¬ (i ≺ 0 aut i ≽ xs.longitudo() aut contrahe(varia xs)) {
         redde xs[i]
     }
@@ -663,7 +663,7 @@ fn a_disjunct_that_mutates_after_the_guard_kills_it() {
 fn pure_conjuncts_after_a_guard_keep_the_proof() {
     // Reading the length again, or comparing integers, is not an effect.
     let source = list_fn(
-        "varia lista<numerus> xs, numerus i, numerus j",
+        "varia lista<signatus> xs, signatus i, signatus j",
         "    si i ≽ 0 et i ≺ xs.longitudo() et j ≽ 0 et xs.longitudo() ≻ 0 {\n        n ← xs[i]\n    }",
     );
     assert_eq!(proofs(&source), vec![true]);
@@ -672,7 +672,7 @@ fn pure_conjuncts_after_a_guard_keep_the_proof() {
 #[test]
 fn a_while_that_empties_the_list_kills_the_proof_made_before_it() {
     let source = list_fn(
-        "varia lista<numerus> xs, numerus i",
+        "varia lista<signatus> xs, signatus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() {
         itera ∞ dum xs.longitudo() ≻ 0 {
             xs.detrahe()
@@ -686,7 +686,7 @@ fn a_while_that_empties_the_list_kills_the_proof_made_before_it() {
 #[test]
 fn a_while_that_calls_out_kills_the_proof_made_before_it() {
     let source = list_fn(
-        "varia lista<numerus> xs, numerus i",
+        "varia lista<signatus> xs, signatus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() {
         itera ∞ dum n ≺ 3 {
             n ← g(n)
@@ -700,7 +700,7 @@ fn a_while_that_calls_out_kills_the_proof_made_before_it() {
 #[test]
 fn a_while_that_only_reads_keeps_the_proof_made_before_it() {
     let source = list_fn(
-        "varia lista<numerus> xs, numerus i",
+        "varia lista<signatus> xs, signatus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() {
         itera ∞ dum n ≺ xs.longitudo() {
             n ← n + 1
@@ -714,7 +714,7 @@ fn a_while_that_only_reads_keeps_the_proof_made_before_it() {
 #[test]
 fn a_range_loop_that_empties_the_list_kills_the_proof_made_before_it() {
     let source = list_fn(
-        "varia lista<numerus> xs, numerus i",
+        "varia lista<signatus> xs, signatus i",
         "    si i ≽ 0 et i ≺ xs.longitudo() {
         itera ab 0‥3 sit k {
             xs.detrahe()
@@ -730,7 +730,7 @@ fn a_fact_proven_inside_a_loop_does_not_outlive_a_break() {
     // The loop is left through `rumpe` before the length guard is reached on
     // the other path, so the guard's fact is not true after the loop.
     let source = list_fn(
-        "lista<numerus> xs, numerus i",
+        "lista<signatus> xs, signatus i",
         "    si i ≽ 0 {
         itera ab 0‥3 sit k {
             si i ≽ xs.longitudo() { rumpe }
@@ -744,8 +744,8 @@ fn a_fact_proven_inside_a_loop_does_not_outlive_a_break() {
 #[test]
 fn a_loop_binding_assigned_in_the_body_loses_its_proof_after_the_loop() {
     let source = list_fn(
-        "lista<numerus> xs, numerus i",
-        "    varia numerus j ← 0
+        "lista<signatus> xs, signatus i",
+        "    varia signatus j ← 0
     si j ≺ xs.longitudo() {
         itera ∞ dum n ≺ 3 {
             j ← j + 5
@@ -885,8 +885,8 @@ functio dot<magnitudo N>(tensor<f32, [N]> a, tensor<f32, [N]> b) → f32 {
 
     // List `apud` binders stay `int` (not `trapping<int, 0 ‥ E>`).
     let list_source = r"
-functio walk_list(lista<numerus> xs) → numerus {
-    varia numerus total ← 0
+functio walk_list(lista<signatus> xs) → signatus {
+    varia signatus total ← 0
     itera ex xs apud [i] sit v {
         total ← total + i + v
     }
@@ -901,7 +901,7 @@ functio walk_list(lista<numerus> xs) → numerus {
                 ty,
                 radix_types::Type::RangedInt { .. } | radix_types::Type::WitnessRangedInt { .. }
             ),
-            "list apud must not intern a ranged int type: {ty:?}"
+            "list apud must not intern a ranged signed type: {ty:?}"
         );
     }
 }
@@ -966,15 +966,15 @@ functio read_ranged(tensor<f32, [8]> table, exactus<i32, 0 ‥ 8> idx, varia ten
 #[test]
 fn pure_user_call_preserves_list_index_proof_in_straight_line_and_loop() {
     let source = r"
-functio adde_unum(numerus x) purus → numerus { redde x + 1 }
-functio f(varia lista<numerus> xs, numerus i) → numerus {
-    varia numerus total ← 0
+functio adde_unum(signatus x) purus → signatus { redde x + 1 }
+functio f(varia lista<signatus> xs, signatus i) → signatus {
+    varia signatus total ← 0
     si i ≽ 0 et i ≺ xs.longitudo() {
-        sit numerus ? ← adde_unum(i)
+        sit signatus ? ← adde_unum(i)
         total ← total + xs[i]
     }
     itera ab 0‥xs.longitudo() sit j {
-        sit numerus ? ← adde_unum(j)
+        sit signatus ? ← adde_unum(j)
         total ← total + xs[j]
     }
     redde total
@@ -986,10 +986,10 @@ functio f(varia lista<numerus> xs, numerus i) → numerus {
 #[test]
 fn impure_and_mut_pure_user_calls_still_drop_list_index_proof() {
     let impure = r"
-functio impura(numerus x) → numerus { redde x + 1 }
-functio f(lista<numerus> xs, numerus i) → numerus {
+functio impura(signatus x) → signatus { redde x + 1 }
+functio f(lista<signatus> xs, signatus i) → signatus {
     si i ≽ 0 et i ≺ xs.longitudo() {
-        sit numerus ? ← impura(i)
+        sit signatus ? ← impura(i)
         redde xs[i]
     }
     redde 0
@@ -998,8 +998,8 @@ functio f(lista<numerus> xs, numerus i) → numerus {
     assert_eq!(proofs(impure), vec![false]);
 
     let pure_mut = r"
-functio cresce(varia lista<numerus> ys) purus → vacuum { ys.appende(1) }
-functio f(varia lista<numerus> xs, numerus i) → numerus {
+functio cresce(varia lista<signatus> ys) purus → vacuum { ys.appende(1) }
+functio f(varia lista<signatus> xs, signatus i) → signatus {
     si i ≽ 0 et i ≺ xs.longitudo() {
         cresce(varia xs)
         redde xs[i]

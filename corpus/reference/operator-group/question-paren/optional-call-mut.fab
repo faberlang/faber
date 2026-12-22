@@ -17,16 +17,16 @@ import from "norma:console"
 
 # A mut argument through an optional call updates its caller.
 
-type Op = (mut list<int>) → int
+type Op = (mut list<signed>) → signed
 
-fn push(mut list<int> xs) → int {
+fn push(mut list<signed> xs) → signed {
     xs.append(9)
     return xs.length()
 }
 
 main {
     let Op ∪ none f ← push
-    mut list<int> xs ← []
+    mut list<signed> xs ← []
     console.out ⇇ "§\n"(f?(mut xs))
     console.out ⇇ "§\n"(xs.length())
 }

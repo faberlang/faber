@@ -8,19 +8,19 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # Tabula parameters marked `copy` and `own` read through brackets like unmarked ones.
-fn lookup(copy map<string, int> m, string key) → int {
+fn lookup(copy map<string, signed> m, string key) → signed {
     return m[key]
 }
 
-fn lookup_own(own map<string, int> m, string key) → int {
+fn lookup_own(own map<string, signed> m, string key) → signed {
     return m[key]
 }
 
 main {
-    mut map<string, int> m ← empty
+    mut map<string, signed> m ← empty
     m.put("a", 1)
     m.put("b", 2)
-    mut map<string, int> spare ← empty
+    mut map<string, signed> spare ← empty
     spare.put("a", 7)
     console.out ⇇ "§ §\n"(lookup(copy m, "b"), lookup_own(own spare, "a"))
 }

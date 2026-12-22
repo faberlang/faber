@@ -48,14 +48,14 @@ fn make<size D, size Q>(tensor<f32, [D]> ln1, tensor<f32, [D, Q]> wq) → Box<D,
 # `↦ list<f32>` is a Convert carrying pre-substitution payload types.
 # Expand the projected row to x's shape before exact-shape addition.
 @ public
-fn axis0_cells<size T, size D, size Q>(tensor<f32, [T, D]> x, Box<D, Q> layer) → int {
+fn axis0_cells<size T, size D, size Q>(tensor<f32, [T, D]> x, Box<D, Q> layer) → signed {
     let tensor<f32, [T, D]> y ← x + layer.ln1.expanded(x.shape())
     let list<f32> data ← y ↦ list<f32>
     return data.length()
 }
 
 @ public
-fn width_of<size A, size B>(tensor<f32, [A, B]> t) → int {
+fn width_of<size A, size B>(tensor<f32, [A, B]> t) → signed {
     let list<f32> data ← t ↦ list<f32>
     return data.length()
 }
@@ -63,7 +63,7 @@ fn width_of<size A, size B>(tensor<f32, [A, B]> t) → int {
 
 const SEAM_MODEL: &str = r#"import from "./util" util
 
-fn flat(int n) → list<f32> {
+fn flat(signed n) → list<f32> {
     mut list<f32> out ← empty
     for range 0‥n let i {
         out.append(1.0)
@@ -72,14 +72,14 @@ fn flat(int n) → list<f32> {
 }
 
 @ public
-fn typed_seam() → int {
+fn typed_seam() → signed {
     do {
         let tensor<f32, [4]> ln1 ← flat(4) ↦ tensor<f32, [4]>
         let tensor<f32, [4, 4]> wq ← flat(16) ↦ tensor<f32, [4, 4]>
         let util.Box<4, 4> made ← util.make<size 4, size 4>(ln1, wq)
         let list<util.Box<4, 4>> layers ← [made]
         let tensor<f32, [2, 4]> x ← flat(8) ↦ tensor<f32, [2, 4]>
-        mut int total ← 0
+        mut signed total ← 0
         for from layers let layer {
             let util.Box<4, 4> typed ← util.Box { ln1 = layer.ln1, wq = layer.wq }
             total ← util.axis0_cells<size 2, size 4, size 4>(x, typed)
@@ -95,7 +95,7 @@ fn typed_seam() → int {
 
 const SEAM_MODEL_WRONG_FIELD: &str = r#"import from "./util" util
 
-fn flat(int n) → list<f32> {
+fn flat(signed n) → list<f32> {
     mut list<f32> out ← empty
     for range 0‥n let i {
         out.append(1.0)
@@ -104,7 +104,7 @@ fn flat(int n) → list<f32> {
 }
 
 @ public
-fn typed_seam_wrong_field() → int {
+fn typed_seam_wrong_field() → signed {
     do {
         let tensor<f32, [8]> too_wide ← flat(8) ↦ tensor<f32, [8]>
         let tensor<f32, [4, 4]> wq ← flat(16) ↦ tensor<f32, [4, 4]>
@@ -120,7 +120,7 @@ fn typed_seam_wrong_field() → int {
 
 const SEAM_MODEL_WRONG_SIZE_ARG: &str = r#"import from "./util" util
 
-fn flat(int n) → list<f32> {
+fn flat(signed n) → list<f32> {
     mut list<f32> out ← empty
     for range 0‥n let i {
         out.append(1.0)
@@ -129,7 +129,7 @@ fn flat(int n) → list<f32> {
 }
 
 @ public
-fn typed_seam_wrong_size_arg() → int {
+fn typed_seam_wrong_size_arg() → signed {
     do {
         let tensor<f32, [4]> ln1 ← flat(4) ↦ tensor<f32, [4]>
         let tensor<f32, [4, 4]> wq ← flat(16) ↦ tensor<f32, [4, 4]>
@@ -145,7 +145,7 @@ fn typed_seam_wrong_size_arg() → int {
 
 const SEAM_MAIN: &str = r#"import from "./model" model
 
-fn run() → int {
+fn run() → signed {
     return model.typed_seam()
 }
 
@@ -156,7 +156,7 @@ main {
 
 const SEAM_MAIN_WRONG_FIELD: &str = r#"import from "./model" model
 
-fn run() → int {
+fn run() → signed {
     return model.typed_seam_wrong_field()
 }
 
@@ -167,7 +167,7 @@ main {
 
 const SEAM_MAIN_WRONG_SIZE_ARG: &str = r#"import from "./model" model
 
-fn run() → int {
+fn run() → signed {
     return model.typed_seam_wrong_size_arg()
 }
 

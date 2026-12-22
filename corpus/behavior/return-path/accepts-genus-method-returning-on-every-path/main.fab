@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 genus Counter {
-    functio abs(numerus x) → numerus {
+    functio abs(signatus x) → signatus {
         si x ≻ 0 ergo redde x
         secus ergo redde 0 - x
     }

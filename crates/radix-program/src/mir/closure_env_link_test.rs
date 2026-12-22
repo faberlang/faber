@@ -166,16 +166,16 @@ const G_PARAM_CAPTURE: &str = r#"+++
 locale = "en"
 +++
 
-fn _cut(list<u8> b, int start, int length) → int {
+fn _cut(list<u8> b, signed start, signed length) → signed {
     return start + length
 }
 
 @ public
-fn inspect_wrap(list<u8> b) → int {
-    return _fold(fn (int start, int length) capture → int ∴ _cut(b, start, length), b.length())
+fn inspect_wrap(list<u8> b) → signed {
+    return _fold(fn (signed start, signed length) capture → signed ∴ _cut(b, start, length), b.length())
 }
 
-fn _fold((int, int) capture → int f, int n) → int {
+fn _fold((signed, signed) capture → signed f, signed n) → signed {
     return f(1, n)
 }
 "#;
@@ -198,7 +198,7 @@ import from "rlib:g" g
 
 test "sibling closure captures param" {
     let list<u8> b ← [1, 2, 3]
-    let int out ← g.inspect_wrap(b)
+    let signed out ← g.inspect_wrap(b)
     print out ≡ 4
     assert out ≡ 4
 }
@@ -223,17 +223,17 @@ fn package_test_sibling_local_capture_closure_links() {
 locale = "en"
 +++
 
-fn _add3(int a, int b, int base) → int {
+fn _add3(signed a, signed b, signed base) → signed {
     return a + b + base
 }
 
 @ public
-fn inspect_local(int n) → int {
-    let int base ← 2
-    return _fold(fn (int a, int b) capture → int ∴ _add3(a, b, base), n)
+fn inspect_local(signed n) → signed {
+    let signed base ← 2
+    return _fold(fn (signed a, signed b) capture → signed ∴ _add3(a, b, base), n)
 }
 
-fn _fold((int, int) capture → int f, int n) → int {
+fn _fold((signed, signed) capture → signed f, signed n) → signed {
     return f(1, n)
 }
 "#,
@@ -245,7 +245,7 @@ locale = "en"
 import from "rlib:g" g
 
 test "sibling closure captures local" {
-    let int out ← g.inspect_local(1)
+    let signed out ← g.inspect_local(1)
     print out ≡ 4
     assert out ≡ 4
 }
@@ -261,18 +261,18 @@ locale = "en"
 +++
 
 @ public
-const int LIMIT = 8
+const signed LIMIT = 8
 
-fn _add(int start, int base) → int {
+fn _add(signed start, signed base) → signed {
     return start + base
 }
 
 @ public
-fn inspect_limit(int start) → int {
-    return _fold(fn (int a, int b) → int ∴ _add(a, LIMIT), start)
+fn inspect_limit(signed start) → signed {
+    return _fold(fn (signed a, signed b) → signed ∴ _add(a, LIMIT), start)
 }
 
-fn _fold((int, int) → int f, int n) → int {
+fn _fold((signed, signed) → signed f, signed n) → signed {
     return f(1, n)
 }
 "#;
@@ -296,7 +296,7 @@ locale = "en"
 import from "rlib:g" g
 
 test "sibling closure captures module const" {
-    let int out ← g.inspect_limit(1)
+    let signed out ← g.inspect_limit(1)
     print out ≡ 9
     assert out ≡ 9
 }
@@ -325,7 +325,7 @@ locale = "en"
 +++
 
 @ public
-const int LIMIT = 8
+const signed LIMIT = 8
 "#,
             ),
             (
@@ -336,16 +336,16 @@ locale = "en"
 
 import from "rlib:keys" keys
 
-fn _add(int start, int base) → int {
+fn _add(signed start, signed base) → signed {
     return start + base
 }
 
 @ public
-fn inspect_cross(int start) → int {
-    return _fold(fn (int a, int b) → int ∴ _add(a, keys.LIMIT), start)
+fn inspect_cross(signed start) → signed {
+    return _fold(fn (signed a, signed b) → signed ∴ _add(a, keys.LIMIT), start)
 }
 
-fn _fold((int, int) → int f, int n) → int {
+fn _fold((signed, signed) → signed f, signed n) → signed {
     return f(1, n)
 }
 "#,
@@ -358,7 +358,7 @@ locale = "en"
 import from "rlib:g" g
 
 test "sibling closure captures cross-unit const" {
-    let int out ← g.inspect_cross(1)
+    let signed out ← g.inspect_cross(1)
     print out ≡ 9
     assert out ≡ 9
 }
@@ -382,17 +382,17 @@ fn package_test_entry_unit_capture_closure_control() {
         r#"+++
 locale = "en"
 +++
-fn _cut(list<u8> b, int start, int length) → int {
+fn _cut(list<u8> b, signed start, signed length) → signed {
     return start + length
 }
 
-fn _fold((int, int) capture → int f, int n) → int {
+fn _fold((signed, signed) capture → signed f, signed n) → signed {
     return f(1, n)
 }
 
 test "entry closure captures param" {
     let list<u8> b ← [1, 2, 3]
-    let int out ← _fold(fn (int start, int length) capture → int ∴ _cut(b, start, length), b.length())
+    let signed out ← _fold(fn (signed start, signed length) capture → signed ∴ _cut(b, start, length), b.length())
     print out ≡ 4
     assert out ≡ 4
 }
@@ -419,11 +419,11 @@ locale = "en"
 +++
 
 @ public
-fn inspect_pure(int n) → int {
-    return _fold(fn (int start, int length) → int ∴ start + length, n)
+fn inspect_pure(signed n) → signed {
+    return _fold(fn (signed start, signed length) → signed ∴ start + length, n)
 }
 
-fn _fold((int, int) → int f, int n) → int {
+fn _fold((signed, signed) → signed f, signed n) → signed {
     return f(1, n)
 }
 "#,
@@ -435,7 +435,7 @@ locale = "en"
 import from "rlib:g" g
 
 test "sibling closure captures nothing" {
-    let int out ← g.inspect_pure(3)
+    let signed out ← g.inspect_pure(3)
     print out ≡ 4
     assert out ≡ 4
 }
@@ -464,7 +464,7 @@ locale = "en"
 import from "clib:ops" ops
 
 test "library closure captures const" {
-    let int out ← ops.inspect_limit(1)
+    let signed out ← ops.inspect_limit(1)
     print out ≡ 9
     assert out ≡ 9
 }

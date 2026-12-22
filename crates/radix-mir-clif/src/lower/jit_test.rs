@@ -5713,7 +5713,7 @@ fn bare_int_open_data_and_json_record_fields_preserve_high_unsigned() {
 
         // Negative signed integer in JSON must fail decoding and select the fallback `0`.
         let mut neg_probe = BareIntJsonProbe {
-            forced_open_entry: Some((i32::try_from(crate::abi::TAG_INT).expect("int tag"), -1)),
+            forced_open_entry: Some((i32::try_from(crate::abi::TAG_INT).expect("signed tag"), -1)),
             ..BareIntJsonProbe::default()
         };
         let mut neg_cell = [0_i64; 2];

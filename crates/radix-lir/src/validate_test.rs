@@ -101,7 +101,7 @@ fn call_indirect_rejects_over_long_results_and_atomic_rejects_malformed_cmpxchg(
         ValidationError::TypeMismatch {
             detail,
             ..
-        } if detail.contains("atomic load must produce one int result")
+        } if detail.contains("atomic load must produce one signed result")
     )));
 
     // CompareExchange missing expected must be rejected.
@@ -153,7 +153,7 @@ fn call_indirect_rejects_over_long_results_and_atomic_rejects_malformed_cmpxchg(
         ValidationError::TypeMismatch {
             detail,
             ..
-        } if detail.contains("val/expected must be the same int type")
+        } if detail.contains("val/expected must be the same signed type")
     )));
 
     // Well-formed cmpxchg is accepted.

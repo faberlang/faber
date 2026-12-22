@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1187"]
 
 +++ faber
-functio mismatched(lista<numerus, [4]> a, lista<numerus, [8]> b) → lista<bivalens, [4]> {
+functio mismatched(lista<signatus, [4]> a, lista<signatus, [8]> b) → lista<bivalens, [4]> {
     redde a ≺ b
 }

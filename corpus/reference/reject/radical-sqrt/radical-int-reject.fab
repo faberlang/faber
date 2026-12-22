@@ -35,6 +35,6 @@ import from "norma:console"
 
 # √ over an int: refused, an int has no .sqrt().
 main {
-    let int n ← 81
+    let signed n ← 81
     console.out ⇇ "§\n"(√ n)
 }

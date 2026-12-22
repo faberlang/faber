@@ -42,7 +42,7 @@ main {
 }
 
 # A rank extension is equally refused: [2, 3] + [3] is not a broadcast.
-fn rank_extension(int n) → int {
+fn rank_extension(signed n) → signed {
     let tensor<f32, [2, 3]> a ← empty
     let tensor<f32, [3]> b ← empty
     let _ c ← a ⊙ b

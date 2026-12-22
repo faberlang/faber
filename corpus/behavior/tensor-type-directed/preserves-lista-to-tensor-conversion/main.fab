@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> xs ← [1, 2, 3, 4]
-    sit tensor<numerus, [4]> grid ← xs ↦ tensor<numerus, [4]>
+    sit lista<signatus> xs ← [1, 2, 3, 4]
+    sit tensor<signatus, [4]> grid ← xs ↦ tensor<signatus, [4]>
     console.out ⇇ "§\n"(grid.longitudo())
 }

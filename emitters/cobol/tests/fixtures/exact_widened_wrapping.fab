@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-fn wrap(int x, int y) {
+fn wrap(signed x, signed y) {
     let _ product ← x * y
     let wrapping<u32> bits ← x ≻ 0 ✓ product ✗ x
     print bits

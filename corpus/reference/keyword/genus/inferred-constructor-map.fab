@@ -29,23 +29,23 @@ import from "norma:console"
 # See also: genus
 # =============================================================================
 
-fn pondus() → map<string, int> {
+fn pondus() → map<string, signed> {
     return _ { "x": 7, "y": 9 }
 }
 
-fn summa(map<string, int> m) → int {
+fn summa(map<string, signed> m) → signed {
     return m["a"] + m["b"]
 }
 
 main {
-    let map<string, int> puncta ← _ { "aelia": 95, "balbus": 87 }
+    let map<string, signed> puncta ← _ { "aelia": 95, "balbus": 87 }
     console.out ⇇ "§\n"(puncta["aelia"])
     console.out ⇇ "§\n"(puncta["balbus"])
-    let map<string, int> p ← pondus()
+    let map<string, signed> p ← pondus()
     console.out ⇇ "§\n"(p["x"])
     console.out ⇇ "§\n"(p["y"])
     console.out ⇇ "§\n"(summa(_ { "a": 3, "b": 4 }))
-    mut map<string, int> vacuum ← _ {}
+    mut map<string, signed> vacuum ← _ {}
     vacuum["k"] ← 5
     console.out ⇇ "§\n"(vacuum["k"])
 }

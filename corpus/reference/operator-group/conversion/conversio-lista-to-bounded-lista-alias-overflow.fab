@@ -27,10 +27,10 @@ import from "norma:console"
 # Common mistakes:
 #   • expecting the longer list to be truncated or stored as is.
 
-type Pair = list<int, [2]>
+type Pair = list<signed, [2]>
 
 main {
-    let list<int> big ← [1, 2, 3]
+    let list<signed> big ← [1, 2, 3]
     let Pair over ← big ↦ Pair ⊥ [7, 8]
     console.out ⇇ "§\n"(over)
     console.out ⇇ "§\n"(over.length())

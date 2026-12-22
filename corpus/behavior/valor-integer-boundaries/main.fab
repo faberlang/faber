@@ -8,11 +8,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 fn inspect(value v) → string {
-    return "§ § §"(v ⊨ int, v ⊨ inf, v ⊨ u64)
+    return "§ § §"(v ⊨ signed, v ⊨ inf, v ⊨ u64)
 }
 
-fn narrow(value v) → int {
-    if v ⊨ int then return v ↦ int ⊥ (-2)
+fn narrow(value v) → signed {
+    if v ⊨ signed then return v ↦ signed ⊥ (-2)
 
     return -1
 }
@@ -23,8 +23,8 @@ fn widen(value v) → inf {
     return 0
 }
 
-fn typed(int ∪ none x) → bool {
-    return x ⊨ int
+fn typed(signed ∪ none x) → bool {
+    return x ⊨ signed
 }
 
 main {

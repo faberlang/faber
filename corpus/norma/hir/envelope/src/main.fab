@@ -43,7 +43,7 @@ fn outcome(string source, envelope.Limits budget) → string {
     }
 }
 
-fn def_outcome(string source, int expected) → bool {
+fn def_outcome(string source, signed expected) → bool {
     mut sexp.Tree tree ← sexp.Tree { nodes = [], kids = [], root = 0 }
 
     do { tree ← wire.parse_hir(source ↦ list<b8>, limits().wire) }
@@ -396,7 +396,7 @@ fn generated_console_test() → void ⇥ envelope.HirError {
     assert block.statements[0].id ≡ 1
     assert block.statements[1].id ≡ 6
     assert expressions.length() ≡ 8
-    let list<int> ids ← [2, 3, 4, 5, 7, 8, 9, 10]
+    let list<signed> ids ← [2, 3, 4, 5, 7, 8, 9, 10]
 
     for range 0 ‥ 8 let i { assert expressions[i].id ≡ ids[i] }
 
@@ -448,7 +448,7 @@ fn generated_provider_test() → void ⇥ envelope.HirError {
     let envelope.Limits budget ← envelope.Limits { wire = wire_budget, sections = 10 }
     let envelope.Envelope artifact ← hir.decode(fixture ↦ list<b8>, envelope.OwnerId { value = 100 }, budget)
     assert (fixture ↦ list<b8>).length() ≡ 32150
-    let int full_nodes ← artifact.tree.nodes.length()
+    let signed full_nodes ← artifact.tree.nodes.length()
     assert full_nodes ≻ 2000
     let module.Module decoded ← hir.decode_module(artifact, 1, 1)
     assert decoded.units.length() ≡ 2
@@ -471,11 +471,11 @@ fn generated_provider_test() → void ⇥ envelope.HirError {
     assert root.imports[0].items[0].definition.raw ≡ provider.functions[0].definition.raw
     assert root.imports[0].items[0].definition.owner.value ≢ provider.functions[0].definition.owner.value
     let body.Block entry ← hir.decode_block(root.tables, root.entry_body)
-    let int outer ← entry.statements[0].expression
-    let int kind ← wire.child(root.tables.artifact.tree, outer, 4) ⊥ -1
-    let int arguments ← wire.child(root.tables.artifact.tree, kind, 4) ⊥ -1
-    let int argument ← wire.child(root.tables.artifact.tree, arguments, 1) ⊥ -1
-    let int call_node ← wire.child(root.tables.artifact.tree, argument, 4) ⊥ -1
+    let signed outer ← entry.statements[0].expression
+    let signed kind ← wire.child(root.tables.artifact.tree, outer, 4) ⊥ -1
+    let signed arguments ← wire.child(root.tables.artifact.tree, kind, 4) ⊥ -1
+    let signed argument ← wire.child(root.tables.artifact.tree, arguments, 1) ⊥ -1
+    let signed call_node ← wire.child(root.tables.artifact.tree, argument, 4) ⊥ -1
     let body.Expression invocation ← hir.decode_expression(root.tables, call_node)
     assert invocation.kind ≡ "call"
     assert invocation.ty.index ≡ 1
@@ -523,11 +523,11 @@ fn generated_provider_test() → void ⇥ envelope.HirError {
     let module.Module spelled_module ← hir.decode_module(spelled_artifact, 1, 1)
     let module.Unit spelled_root ← spelled_module.units[0]
     let body.Block spelled_entry ← hir.decode_block(spelled_root.tables, spelled_root.entry_body)
-    let int spelled_outer ← spelled_entry.statements[0].expression
-    let int spelled_kind ← wire.child(spelled_root.tables.artifact.tree, spelled_outer, 4) ⊥ -1
-    let int spelled_args ← wire.child(spelled_root.tables.artifact.tree, spelled_kind, 4) ⊥ -1
-    let int spelled_arg ← wire.child(spelled_root.tables.artifact.tree, spelled_args, 1) ⊥ -1
-    let int spelled_call_node ← wire.child(spelled_root.tables.artifact.tree, spelled_arg, 4) ⊥ -1
+    let signed spelled_outer ← spelled_entry.statements[0].expression
+    let signed spelled_kind ← wire.child(spelled_root.tables.artifact.tree, spelled_outer, 4) ⊥ -1
+    let signed spelled_args ← wire.child(spelled_root.tables.artifact.tree, spelled_kind, 4) ⊥ -1
+    let signed spelled_arg ← wire.child(spelled_root.tables.artifact.tree, spelled_args, 1) ⊥ -1
+    let signed spelled_call_node ← wire.child(spelled_root.tables.artifact.tree, spelled_arg, 4) ⊥ -1
     let body.Expression spelled_call ← hir.decode_expression(spelled_root.tables, spelled_call_node)
     let body.Expression spelled_number ← hir.decode_expression(spelled_root.tables, spelled_call.children[1])
     assert spelled_number.detail ≡ "int-text"

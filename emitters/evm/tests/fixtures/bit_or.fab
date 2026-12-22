@@ -3,6 +3,6 @@ locale = "en"
 
 +++ faber
 @ public
-fn evm_entry(int a, int b) → int {
+fn evm_entry(signed a, signed b) → signed {
     return a ∨ b
 }

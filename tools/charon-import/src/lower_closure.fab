@@ -68,16 +68,16 @@ const string POLICY_NONCAPTURING_CLOSURE = "noncapturing-closure"
 
 @ public
 class ClosureIdentity {
-    let int type_id
+    let signed type_id
     let string type_typed_id
     let string type_path
-    let int call_fun_id
+    let signed call_fun_id
     let string call_typed_id
     let string call_path
     let string call_kind
     let list<lower_scalar.ScalarType> param_types
     let lower_scalar.ScalarType return_type
-    let int field_count
+    let signed field_count
     let bool is_empty_env
 }
 
@@ -85,8 +85,8 @@ class ClosureIdentity {
 class ClosureVerifyResult {
     let bool ok
     let list<ClosureIdentity> closures
-    let map<int, ClosureIdentity> by_type_id
-    let map<int, ClosureIdentity> by_call_fun_id
+    let map<signed, ClosureIdentity> by_type_id
+    let map<signed, ClosureIdentity> by_call_fun_id
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -115,14 +115,14 @@ class ClosureImportResult {
     let list<ClosureIdentity> closures
     let string report_sha256
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 class TypeDeclCheck {
     let bool ok
-    let int type_id
+    let signed type_id
     let string path
-    let int field_count
+    let signed field_count
     let bool has_mut_ref_capture
     let diagnostic.Diagnostic ∪ none error
 }
@@ -135,7 +135,7 @@ class ScalarListResult {
 
 class ClosureDeclScan {
     let bool ok
-    let map<int, TypeDeclCheck> closures
+    let map<signed, TypeDeclCheck> closures
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -146,12 +146,12 @@ class CallBindResult {
 }
 
 class LocalMeta {
-    let int local_id
+    let signed local_id
     let string faber_name
     let string kind
     let lower_scalar.ScalarType ∪ none scalar_ty
-    let int closure_type_id
-    let int tuple_type_id
+    let signed closure_type_id
+    let signed tuple_type_id
     let bool is_param
     let bool is_elided
 }
@@ -177,19 +177,19 @@ class ExprDecode {
 }
 
 class RenderFnState {
-    let int fun_id
+    let signed fun_id
     let string typed_id
     let string faber_name
     let bool is_public
     let bool is_closure_call
     let ClosureIdentity ∪ none closure_id
-    let list<int> param_local_ids
+    let list<signed> param_local_ids
     let list<string> param_decls
     let lower_scalar.ScalarType return_ty
-    let map<int, LocalMeta> locals
-    mut map<int, TuplePack> tuple_packs = empty
-    mut map<int, OverflowPending> overflow_temps = empty
-    mut map<int, int> closure_ref_targets = empty
+    let map<signed, LocalMeta> locals
+    mut map<signed, TuplePack> tuple_packs = empty
+    mut map<signed, OverflowPending> overflow_temps = empty
+    mut map<signed, signed> closure_ref_targets = empty
     mut list<string> declared_locals = []
     mut list<string> body_lines = []
 }
@@ -200,11 +200,11 @@ class LowerCtx {
     let ClosureVerifyResult verified
     let naming.ItemNameTable item_names
     let map<string, string> files
-    let map<int, string> fun_faber_names
-    let map<int, list<int>> fun_kept_param_pos
-    let map<int, list<lower_scalar.ScalarType>> fun_kept_param_types
-    let map<int, lower_scalar.ScalarType> fun_return_types
-    let map<int, string> intrinsic_names
+    let map<signed, string> fun_faber_names
+    let map<signed, list<signed>> fun_kept_param_pos
+    let map<signed, list<lower_scalar.ScalarType>> fun_kept_param_types
+    let map<signed, lower_scalar.ScalarType> fun_return_types
+    let map<signed, string> intrinsic_names
 }
 
 fn unwrap_untagged(value node) → value {
@@ -233,7 +233,7 @@ fn closure_diag(string reason, string ∪ none item, diagnostic.SourceLocation �
     return diagnostic.make_diagnostic(STAGE_LOWER, reason, item, source, message)
 }
 
-fn pad_num(int n) → string {
+fn pad_num(signed n) → string {
     let string raw ← "§"(n)
 
     if raw.length() ≽ 10 then return raw
@@ -247,8 +247,8 @@ fn pad_num(int n) → string {
     return zeros + raw
 }
 
-fn extract_int(value v) → int ∪ none {
-    if v ⊨ int then return v ↦ int ⊥ 0
+fn extract_int(value v) → signed ∪ none {
+    if v ⊨ signed then return v ↦ signed ⊥ 0
 
     return null
 }
@@ -322,9 +322,9 @@ fn extract_last_ident(value name_val) → string {
     return items[0] ↦ string ⊥ ""
 }
 
-fn lookup_decl_path(index.DeclIndex decl_index, string kind, int id, string fallback) → string {
+fn lookup_decl_path(index.DeclIndex decl_index, string kind, signed id, string fallback) → string {
     let string typed_id ← index.format_typed_id(kind, id)
-    let int ∪ none slot ← decl_index.by_id.get(typed_id)
+    let signed ∪ none slot ← decl_index.by_id.get(typed_id)
 
     if slot ≢ null and slot ≽ 0 and slot ≺ decl_index.entries.length() {
         return decl_index.entries[slot].path
@@ -369,7 +369,7 @@ fn type_contains_mut_ref(value ty_val) → bool {
     return false
 }
 
-fn extract_adt_id(value ty_val) → int ∪ none {
+fn extract_adt_id(value ty_val) → signed ∪ none {
     let value node ← unwrap_untagged(ty_val)
 
     if node ⊭ map<string, value> then return null
@@ -407,7 +407,7 @@ fn extract_ref_target_adt(value ty_val) → list<value> ∪ none {
 
     if items.length() ≺ 3 then return null
 
-    let int ∪ none target_id ← extract_adt_id(items[1])
+    let signed ∪ none target_id ← extract_adt_id(items[1])
 
     if target_id ≡ null then return null
 
@@ -478,7 +478,7 @@ fn decode_scalar_ty(value ty_val) → lower_scalar.ScalarType ∪ none {
     return null
 }
 
-fn find_raw_type_decl(value llbc_tree, int type_id) → value ∪ none {
+fn find_raw_type_decl(value llbc_tree, signed type_id) → value ∪ none {
     let value translated ← value.get(llbc_tree, "translated")
     let value decls_val ← value.get(translated, "type_decls")
 
@@ -491,7 +491,7 @@ fn find_raw_type_decl(value llbc_tree, int type_id) → value ∪ none {
 
         let value ok_val ← value.get(entry, "Ok")
         let value td ← when ok_val ⊨ map<string, value> then ok_val else entry
-        let int ∪ none did ← extract_int(value.get(td, "def_id"))
+        let signed ∪ none did ← extract_int(value.get(td, "def_id"))
 
         if did ≢ null and did ≡ type_id then return td
     }
@@ -499,7 +499,7 @@ fn find_raw_type_decl(value llbc_tree, int type_id) → value ∪ none {
     return null
 }
 
-fn find_raw_fun_decl(value llbc_tree, int fun_id) → value ∪ none {
+fn find_raw_fun_decl(value llbc_tree, signed fun_id) → value ∪ none {
     let value translated ← value.get(llbc_tree, "translated")
     let value decls_val ← value.get(translated, "fun_decls")
 
@@ -512,7 +512,7 @@ fn find_raw_fun_decl(value llbc_tree, int fun_id) → value ∪ none {
 
         let value ok_val ← value.get(entry, "Ok")
         let value fd ← when ok_val ⊨ map<string, value> then ok_val else entry
-        let int ∪ none did ← extract_int(value.get(fd, "def_id"))
+        let signed ∪ none did ← extract_int(value.get(fd, "def_id"))
 
         if did ≢ null and did ≡ fun_id then return fd
     }
@@ -525,7 +525,7 @@ fn decode_tuple_field_scalars(value llbc_tree, value tuple_ty, string item_path)
         return ScalarListResult { ok ← false, types ← [], error ← closure_diag(REASON_UNSUPPORTED_CLOSURE_SIG, item_path, null, "closure argument must be a tuple of admitted scalars") }
     }
 
-    let int ∪ none tid ← extract_adt_id(tuple_ty)
+    let signed ∪ none tid ← extract_adt_id(tuple_ty)
 
     if tid ≡ null {
         return ScalarListResult { ok ← false, types ← [], error ← closure_diag(REASON_UNSUPPORTED_CLOSURE_SIG, item_path, null, "closure tuple argument missing type declaration id") }
@@ -561,7 +561,7 @@ fn decode_tuple_field_scalars(value llbc_tree, value tuple_ty, string item_path)
 }
 
 fn check_one_closure_type_decl(value td, index.DeclIndex decl_index) → TypeDeclCheck {
-    let int ∪ none tid ← extract_int(value.get(td, "def_id"))
+    let signed ∪ none tid ← extract_int(value.get(td, "def_id"))
 
     if tid ≡ null {
         return TypeDeclCheck { ok ← false, type_id ← -1, path ← "", field_count ← 0, has_mut_ref_capture ← false, error ← closure_diag(REASON_INVALID_CLOSURE_DECL, null, null, "closure type declaration missing integer def_id") }
@@ -602,7 +602,7 @@ fn check_one_closure_type_decl(value td, index.DeclIndex decl_index) → TypeDec
 fn scan_closure_type_decls(value llbc_tree, index.DeclIndex decl_index) → ClosureDeclScan {
     let value translated ← value.get(llbc_tree, "translated")
     let value decls_val ← value.get(translated, "type_decls")
-    mut map<int, TypeDeclCheck> closures ← empty
+    mut map<signed, TypeDeclCheck> closures ← empty
 
     if decls_val ⊭ list<value> {
         return ClosureDeclScan { ok ← true, closures ← closures, error ← null }
@@ -633,11 +633,11 @@ fn scan_closure_type_decls(value llbc_tree, index.DeclIndex decl_index) → Clos
     return ClosureDeclScan { ok ← true, closures ← closures, error ← null }
 }
 
-fn check_no_escaping_closure_output(value fd, index.DeclIndex decl_index, map<int, TypeDeclCheck> closures) → diagnostic.Diagnostic ∪ none {
-    let int ∪ none fid ← extract_int(value.get(fd, "def_id"))
+fn check_no_escaping_closure_output(value fd, index.DeclIndex decl_index, map<signed, TypeDeclCheck> closures) → diagnostic.Diagnostic ∪ none {
+    let signed ∪ none fid ← extract_int(value.get(fd, "def_id"))
     let string fpath ← when fid ≢ null then lookup_decl_path(decl_index, index.KIND_FUN, fid, "fun:§"(fid)) else "unknown"
     let value sig ← value.get(fd, "signature")
-    let int ∪ none out_adt ← extract_adt_id(value.get(sig, "output"))
+    let signed ∪ none out_adt ← extract_adt_id(value.get(sig, "output"))
 
     if out_adt ≢ null and closures.has(out_adt) {
         return closure_diag(REASON_ESCAPING_MUTABLE_CAPTURE, fpath, null, "function `§` returns closure `type:§`; escaping closures are rejected"(fpath, out_adt))
@@ -646,7 +646,7 @@ fn check_no_escaping_closure_output(value fd, index.DeclIndex decl_index, map<in
     return null
 }
 
-fn bind_closure_call_method(value llbc_tree, value fd, index.DeclIndex decl_index, map<int, TypeDeclCheck> closures, map<int, ClosureIdentity> by_type_id) → CallBindResult {
+fn bind_closure_call_method(value llbc_tree, value fd, index.DeclIndex decl_index, map<signed, TypeDeclCheck> closures, map<signed, ClosureIdentity> by_type_id) → CallBindResult {
     let value src ← value.get(fd, "src")
 
     if src ⊭ map<string, value> or value.get(src, "TraitImpl") ⊭ map<string, value> {
@@ -660,7 +660,7 @@ fn bind_closure_call_method(value llbc_tree, value fd, index.DeclIndex decl_inde
         return CallBindResult { ok ← true, identity ← null, error ← null }
     }
 
-    let int ∪ none fid ← extract_int(value.get(fd, "def_id"))
+    let signed ∪ none fid ← extract_int(value.get(fd, "def_id"))
 
     if fid ≡ null {
         return CallBindResult { ok ← false, identity ← null, error ← closure_diag(REASON_UNRESOLVED_CLOSURE_TARGET, null, null, "closure trait method missing integer def_id") }
@@ -679,15 +679,15 @@ fn bind_closure_call_method(value llbc_tree, value fd, index.DeclIndex decl_inde
     if inputs.length() ≺ 2 then return CallBindResult { ok ← true, identity ← null, error ← null }
 
     let list<value> ∪ none self_ref ← extract_ref_target_adt(inputs[0])
-    mut int target_tid ← -1
+    mut signed target_tid ← -1
     mut string self_mut ← ""
 
     if self_ref ≢ null {
-        target_tid ← self_ref[0] ↦ int ⊥ -1
+        target_tid ← self_ref[0] ↦ signed ⊥ -1
         self_mut ← self_ref[1] ↦ string ⊥ ""
     }
     else {
-        let int ∪ none by_val_tid ← extract_adt_id(inputs[0])
+        let signed ∪ none by_val_tid ← extract_adt_id(inputs[0])
 
         if by_val_tid ≢ null and closures.has(by_val_tid) {
             target_tid ← by_val_tid
@@ -745,8 +745,8 @@ fn verify_noncapturing_closures(value llbc_tree, index.DeclIndex decl_index) →
     let value translated ← value.get(llbc_tree, "translated")
     let value funs_val ← value.get(translated, "fun_decls")
     mut list<ClosureIdentity> resolved ← []
-    mut map<int, ClosureIdentity> by_type_id ← empty
-    mut map<int, ClosureIdentity> by_call_fun_id ← empty
+    mut map<signed, ClosureIdentity> by_type_id ← empty
+    mut map<signed, ClosureIdentity> by_call_fun_id ← empty
 
     if funs_val ⊨ list<value> {
         let list<value> funs ↤ funs_val ⊥ []
@@ -789,8 +789,8 @@ fn verify_noncapturing_closures(value llbc_tree, index.DeclIndex decl_index) →
     return ClosureVerifyResult { ok ← true, closures ← resolved, by_type_id ← by_type_id, by_call_fun_id ← by_call_fun_id, error ← null }
 }
 
-fn collect_intrinsic_names(value llbc_tree) → map<int, string> {
-    mut map<int, string> out ← empty
+fn collect_intrinsic_names(value llbc_tree) → map<signed, string> {
+    mut map<signed, string> out ← empty
     let value translated ← value.get(llbc_tree, "translated")
     let value funs_val ← value.get(translated, "fun_decls")
 
@@ -805,7 +805,7 @@ fn collect_intrinsic_names(value llbc_tree) → map<int, string> {
 
         if ok_val ⊭ map<string, value> then continue
 
-        let int ∪ none fid ← extract_int(value.get(ok_val, "def_id"))
+        let signed ∪ none fid ← extract_int(value.get(ok_val, "def_id"))
         let value body ← value.get(ok_val, "body")
 
         if fid ≢ null and body ⊨ map<string, value> and value.get(body, "Intrinsic") ⊭ none {
@@ -832,7 +832,7 @@ fn is_structured_fun(value fd) → bool {
     return body ⊨ map<string, value> and value.get(body, "Structured") ⊨ map<string, value>
 }
 
-fn make_param_name(value raw_name, int idx) → string {
+fn make_param_name(value raw_name, signed idx) → string {
     if raw_name ⊨ string {
         let string s ← raw_name ↦ string ⊥ ""
 
@@ -842,18 +842,18 @@ fn make_param_name(value raw_name, int idx) → string {
     return "arg_§"(idx)
 }
 
-fn collect_reachable_structured_funs(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph graph) → list<int> {
+fn collect_reachable_structured_funs(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph graph) → list<signed> {
     mut list<string> keys ← []
-    mut map<string, int> key_to_id ← empty
+    mut map<string, signed> key_to_id ← empty
 
     for from graph.nodes let node {
         if node.kind ≢ index.KIND_FUN then continue
 
-        let int ∪ none slot ← decl_index.by_id.get(node.typed_id)
+        let signed ∪ none slot ← decl_index.by_id.get(node.typed_id)
 
         if slot ≡ null or slot ≺ 0 or slot ≽ decl_index.entries.length() then continue
 
-        let int fid ← decl_index.entries[slot].id
+        let signed fid ← decl_index.entries[slot].id
         let value ∪ none fd ← find_raw_fun_decl(llbc_tree, fid)
 
         if fd ≡ null or ¬ is_structured_fun(fd) then continue
@@ -867,7 +867,7 @@ fn collect_reachable_structured_funs(value llbc_tree, index.DeclIndex decl_index
     }
 
     keys.sort()
-    mut list<int> out ← []
+    mut list<signed> out ← []
 
     for from keys let k {
         out.append(key_to_id[k])
@@ -876,11 +876,11 @@ fn collect_reachable_structured_funs(value llbc_tree, index.DeclIndex decl_index
     return out
 }
 
-fn build_local_map_for_fn(value fd, ClosureVerifyResult verified, bool is_closure_call) → map<int, LocalMeta> {
-    mut map<int, LocalMeta> out ← empty
+fn build_local_map_for_fn(value fd, ClosureVerifyResult verified, bool is_closure_call) → map<signed, LocalMeta> {
+    mut map<signed, LocalMeta> out ← empty
     let value body ← value.get(value.get(fd, "body"), "Structured")
     let value locals_obj ← value.get(body, "locals")
-    let int arg_count ← extract_int(value.get(locals_obj, "arg_count")) ⁇ 0
+    let signed arg_count ← extract_int(value.get(locals_obj, "arg_count")) ⁇ 0
     let value locals_val ← value.get(locals_obj, "locals")
 
     if locals_val ⊭ list<value> then return out
@@ -888,14 +888,14 @@ fn build_local_map_for_fn(value fd, ClosureVerifyResult verified, bool is_closur
     let list<value> locals ↤ locals_val ⊥ []
 
     for from locals let loc {
-        let int lid ← extract_int(value.get(loc, "index")) ⁇ (-1)
+        let signed lid ← extract_int(value.get(loc, "index")) ⁇ (-1)
 
         if lid ≺ 0 then continue
 
         let value lty ← value.get(loc, "ty")
         let bool is_param ← lid ≽ 1 and lid ≼ arg_count
         let lower_scalar.ScalarType ∪ none st ← decode_scalar_ty(lty)
-        let int ∪ none adt_id ← extract_adt_id(lty)
+        let signed ∪ none adt_id ← extract_adt_id(lty)
         let list<value> ∪ none ref_info ← extract_ref_target_adt(lty)
         let string fname ← when is_param then make_param_name(value.get(loc, "name"), lid) else "t_§"(lid)
 
@@ -905,12 +905,12 @@ fn build_local_map_for_fn(value fd, ClosureVerifyResult verified, bool is_closur
         elif adt_id ≢ null and verified.by_type_id.has(adt_id) {
             out[lid] ← LocalMeta { local_id ← lid, faber_name ← fname, kind ← "closure", scalar_ty ← null, closure_type_id ← adt_id, tuple_type_id ← -1, is_param ← is_param, is_elided ← true }
         }
-        elif ref_info ≢ null and verified.by_type_id.has(ref_info[0] ↦ int ⊥ -1) {
-            let int ctid ← ref_info[0] ↦ int ⊥ -1
+        elif ref_info ≢ null and verified.by_type_id.has(ref_info[0] ↦ signed ⊥ -1) {
+            let signed ctid ← ref_info[0] ↦ signed ⊥ -1
             out[lid] ← LocalMeta { local_id ← lid, faber_name ← fname, kind ← "closure_ref", scalar_ty ← null, closure_type_id ← ctid, tuple_type_id ← -1, is_param ← is_param, is_elided ← true }
         }
         elif is_tuple_adt(lty) {
-            let int tid ← adt_id ⁇ (-1)
+            let signed tid ← adt_id ⁇ (-1)
             out[lid] ← LocalMeta { local_id ← lid, faber_name ← fname, kind ← "tuple", scalar_ty ← null, closure_type_id ← -1, tuple_type_id ← tid, is_param ← is_param, is_elided ← (is_closure_call and lid ≡ 2) or true }
         }
         else {
@@ -979,7 +979,7 @@ fn decode_place_projection_expr(RenderFnState st, value proj_val) → ExprDecode
         return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "unsupported nested Projection place") }
     }
 
-    let int ∪ none base_id ← extract_int(value.get(value.get(parts[0], "kind"), "Local"))
+    let signed ∪ none base_id ← extract_int(value.get(value.get(parts[0], "kind"), "Local"))
     let value field_val ← value.get(parts[1], "Field")
 
     if base_id ≡ null or field_val ⊭ list<value> {
@@ -992,7 +992,7 @@ fn decode_place_projection_expr(RenderFnState st, value proj_val) → ExprDecode
         return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "malformed Field projection") }
     }
 
-    let int field_idx ← extract_int(fitems[1]) ⁇ (-1)
+    let signed field_idx ← extract_int(fitems[1]) ⁇ (-1)
 
     if st.is_closure_call and base_id ≡ 1 {
         return ExprDecode { ok ← false, expr ← "", ty ← null, error ← closure_diag(REASON_CAPTURING_CLOSURE, st.typed_id, null, "closure body reads field § of closure receiver; noncapturing closures may not read receiver state"(field_idx)) }
@@ -1021,7 +1021,7 @@ fn decode_place_projection_expr(RenderFnState st, value proj_val) → ExprDecode
 
 fn decode_scalar_place(RenderFnState st, value place_val) → ExprDecode {
     let value kind ← value.get(place_val, "kind")
-    let int ∪ none lid ← extract_int(value.get(kind, "Local"))
+    let signed ∪ none lid ← extract_int(value.get(kind, "Local"))
 
     if lid ≢ null {
         if st.is_closure_call and lid ≡ 1 {
@@ -1077,7 +1077,7 @@ fn ensure_local_declared(mut RenderFnState st, LocalMeta meta) → void {
     st.body_lines.append("    mut § §"(sty.name, meta.faber_name))
 }
 
-fn emit_scalar_store(mut RenderFnState st, int dst_id, string expr) → diagnostic.Diagnostic ∪ none {
+fn emit_scalar_store(mut RenderFnState st, signed dst_id, string expr) → diagnostic.Diagnostic ∪ none {
     let LocalMeta ∪ none dst_opt ← st.locals.get(dst_id)
 
     if dst_opt ≡ null or dst_opt.scalar_ty ≡ null {
@@ -1090,7 +1090,7 @@ fn emit_scalar_store(mut RenderFnState st, int dst_id, string expr) → diagnost
     return null
 }
 
-fn lower_aggregate_assign(mut RenderFnState st, int dst_id, value agg_val) → diagnostic.Diagnostic ∪ none {
+fn lower_aggregate_assign(mut RenderFnState st, signed dst_id, value agg_val) → diagnostic.Diagnostic ∪ none {
     let LocalMeta ∪ none dst_opt ← st.locals.get(dst_id)
 
     if dst_opt ≡ null {
@@ -1149,7 +1149,7 @@ fn lower_assign_statement(mut RenderFnState st, value assign_val) → diagnostic
         return closure_diag(REASON_UNSUPPORTED_STMT, st.typed_id, null, "Assign statement must have [lhs, rhs]")
     }
 
-    let int ∪ none dst_id ← extract_int(value.get(value.get(parts[0], "kind"), "Local"))
+    let signed ∪ none dst_id ← extract_int(value.get(value.get(parts[0], "kind"), "Local"))
 
     if dst_id ≡ null {
         return closure_diag(REASON_UNSUPPORTED_STMT, st.typed_id, null, "unsupported non-local assignment target in `§`"(st.typed_id))
@@ -1164,7 +1164,7 @@ fn lower_assign_statement(mut RenderFnState st, value assign_val) → diagnostic
 
     if ref_val ⊨ map<string, value> {
         let string rkind ← when value.get(ref_val, "kind") ⊨ string then value.get(ref_val, "kind") ↦ string ⊥ "" else ""
-        let int ∪ none src_id ← extract_int(value.get(value.get(value.get(ref_val, "place"), "kind"), "Local"))
+        let signed ∪ none src_id ← extract_int(value.get(value.get(value.get(ref_val, "place"), "kind"), "Local"))
 
         if src_id ≡ null {
             return closure_diag(REASON_UNSUPPORTED_OP, st.typed_id, null, "unsupported Ref source place in `§`"(st.typed_id))
@@ -1245,7 +1245,7 @@ fn lower_call_statement(LowerCtx ctx, mut RenderFnState st, value call_payload) 
         return closure_diag(REASON_INDIRECT_CALL_UNSUPPORTED, st.typed_id, null, "indirect or non-regular call target in `§` is rejected"(st.typed_id))
     }
 
-    let int ∪ none callee_id ← extract_int(value.get(value.get(reg_val, "kind"), "Fun"))
+    let signed ∪ none callee_id ← extract_int(value.get(value.get(reg_val, "kind"), "Fun"))
 
     if callee_id ≡ null {
         return closure_diag(REASON_INDIRECT_CALL_UNSUPPORTED, st.typed_id, null, "regular call missing concrete Fun id in `§`"(st.typed_id))
@@ -1260,7 +1260,7 @@ fn lower_call_statement(LowerCtx ctx, mut RenderFnState st, value call_payload) 
     let value args_val ← value.get(call_obj, "args")
     let list<value> raw_args ↤ args_val ⊥ []
     let value dst_kind ← value.get(value.get(call_payload, "dest"), "kind")
-    let int ∪ none dst_id ← when dst_kind ⊨ map<string, value> then extract_int(value.get(dst_kind, "Local")) else null
+    let signed ∪ none dst_id ← when dst_kind ⊨ map<string, value> then extract_int(value.get(dst_kind, "Local")) else null
 
     if dst_id ≡ null {
         return closure_diag(REASON_UNSUPPORTED_STMT, st.typed_id, null, "call destination must be a local in `§`"(st.typed_id))
@@ -1302,13 +1302,13 @@ fn lower_call_statement(LowerCtx ctx, mut RenderFnState st, value call_payload) 
             return closure_diag(REASON_UNSUPPORTED_CLOSURE_SIG, st.typed_id, null, "closure call expects (&closure, tupled_args)")
         }
 
-        let int ∪ none recv_id ← extract_int(value.get(value.get(value.get(raw_args[0], "Move"), "kind"), "Local"))
+        let signed ∪ none recv_id ← extract_int(value.get(value.get(value.get(raw_args[0], "Move"), "kind"), "Local"))
 
         if recv_id ≡ null or ¬ st.closure_ref_targets.has(recv_id) or st.closure_ref_targets[recv_id] ≢ cid.type_id {
             return closure_diag(REASON_UNRESOLVED_CLOSURE_TARGET, st.typed_id, null, "closure call receiver does not match verified zero-env closure `§`"(cid.type_path))
         }
 
-        let int ∪ none tup_id ← extract_int(value.get(value.get(value.get(raw_args[1], "Move"), "kind"), "Local"))
+        let signed ∪ none tup_id ← extract_int(value.get(value.get(value.get(raw_args[1], "Move"), "kind"), "Local"))
 
         if tup_id ≡ null or ¬ st.tuple_packs.has(tup_id) {
             return closure_diag(REASON_UNSUPPORTED_CLOSURE_SIG, st.typed_id, null, "closure call argument tuple was not statically unpacked")
@@ -1327,7 +1327,7 @@ fn lower_call_statement(LowerCtx ctx, mut RenderFnState st, value call_payload) 
 
     for from raw_args let arg_op {
         let value mv ← value.get(arg_op, "Move")
-        let int ∪ none mv_id ← when mv ⊨ map<string, value> then extract_int(value.get(value.get(mv, "kind"), "Local")) else null
+        let signed ∪ none mv_id ← when mv ⊨ map<string, value> then extract_int(value.get(value.get(mv, "kind"), "Local")) else null
 
         if mv_id ≢ null {
             let LocalMeta ∪ none m ← st.locals.get(mv_id)
@@ -1362,7 +1362,7 @@ fn lower_assert_statement(mut RenderFnState st, value assert_payload) → diagno
         let list<value> parts ↤ proj ⊥ []
 
         if parts.length() ≡ 2 {
-            let int ∪ none tid ← extract_int(value.get(value.get(parts[0], "kind"), "Local"))
+            let signed ∪ none tid ← extract_int(value.get(value.get(parts[0], "kind"), "Local"))
 
             if tid ≢ null and st.overflow_temps.has(tid) {
                 let OverflowPending old ← st.overflow_temps[tid]
@@ -1375,18 +1375,18 @@ fn lower_assert_statement(mut RenderFnState st, value assert_payload) → diagno
     return closure_diag(REASON_UNSUPPORTED_STMT, st.typed_id, null, "Overflow assert does not match a pending checked arithmetic intrinsic")
 }
 
-fn lower_function_body(LowerCtx ctx, int fun_id, value fd, bool is_public) → string ∪ diagnostic.Diagnostic {
+fn lower_function_body(LowerCtx ctx, signed fun_id, value fd, bool is_public) → string ∪ diagnostic.Diagnostic {
     let string typed_id ← index.format_typed_id(index.KIND_FUN, fun_id)
     let bool is_closure_call ← ctx.verified.by_call_fun_id.has(fun_id)
     let ClosureIdentity ∪ none cid ← when is_closure_call then ctx.verified.by_call_fun_id[fun_id] else null
     let string faber_name ← ctx.fun_faber_names[fun_id]
     let lower_scalar.ScalarType ret_ty ← ctx.fun_return_types[fun_id]
-    let map<int, LocalMeta> locals ← build_local_map_for_fn(fd, ctx.verified, is_closure_call)
+    let map<signed, LocalMeta> locals ← build_local_map_for_fn(fd, ctx.verified, is_closure_call)
     mut list<string> param_decls ← []
-    mut list<int> param_ids ← []
+    mut list<signed> param_ids ← []
 
     if is_closure_call and cid ≢ null {
-        mut int pidx ← 0
+        mut signed pidx ← 0
 
         for from cid.param_types let pt {
             param_decls.append("§ carg_§"(pt.name, pidx))
@@ -1395,7 +1395,7 @@ fn lower_function_body(LowerCtx ctx, int fun_id, value fd, bool is_public) → s
     }
     else {
         let value body ← value.get(value.get(fd, "body"), "Structured")
-        let int arg_count ← extract_int(value.get(value.get(body, "locals"), "arg_count")) ⁇ 0
+        let signed arg_count ← extract_int(value.get(value.get(body, "locals"), "arg_count")) ⁇ 0
 
         for inclusive arg_count let i {
             if i ≡ 0 then continue
@@ -1506,7 +1506,7 @@ fn lower_closure_unit(value llbc_tree, index.DeclIndex decl_index, list<string> 
         return build_closure_module_fail(selected_root_ids, item_names, graph, verified.error)
     }
 
-    let list<int> fun_ids ← collect_reachable_structured_funs(llbc_tree, decl_index, graph)
+    let list<signed> fun_ids ← collect_reachable_structured_funs(llbc_tree, decl_index, graph)
 
     if fun_ids.length() ≡ 0 {
         return build_closure_module_fail(selected_root_ids, item_names, graph, closure_diag(REASON_UNRESOLVED_CLOSURE_TARGET, null, null, "no structured functions reachable from selected roots"))
@@ -1518,10 +1518,10 @@ fn lower_closure_unit(value llbc_tree, index.DeclIndex decl_index, list<string> 
         root_set[rid] ← true
     }
 
-    mut map<int, string> fun_faber_names ← empty
-    mut map<int, list<int>> fun_kept_param_pos ← empty
-    mut map<int, list<lower_scalar.ScalarType>> fun_kept_param_types ← empty
-    mut map<int, lower_scalar.ScalarType> fun_return_types ← empty
+    mut map<signed, string> fun_faber_names ← empty
+    mut map<signed, list<signed>> fun_kept_param_pos ← empty
+    mut map<signed, list<lower_scalar.ScalarType>> fun_kept_param_types ← empty
+    mut map<signed, lower_scalar.ScalarType> fun_return_types ← empty
     mut list<string> exported ← []
 
     for from fun_ids let fid {
@@ -1577,7 +1577,7 @@ fn lower_closure_unit(value llbc_tree, index.DeclIndex decl_index, list<string> 
     return ClosureLoweredUnit { ok ← true, roots ← selected_root_ids, closures ← verified.closures, exported_names ← exported, item_names ← item_names, reach_graph ← graph, faber_source ← source, error ← null, diagnostics ← [] }
 }
 
-fn closure_import_fail(string package_name, string dest, diagnostic.Diagnostic diag, int exit_code) → ClosureImportResult {
+fn closure_import_fail(string package_name, string dest, diagnostic.Diagnostic diag, signed exit_code) → ClosureImportResult {
     return ClosureImportResult { ok ← false, package_name ← package_name, dest ← dest, generated_path ← "", report_path ← "", faber_source ← "", exported_names ← [], closures ← [], report_sha256 ← "", error ← diag, exit_code ← exit_code }
 }
 

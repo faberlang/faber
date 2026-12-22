@@ -15,7 +15,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 @ cli { name = "tool" }
-@ operand { type = int, binding = code }
+@ operand { type = signed, binding = code }
 main args args exit args.code {
     console.out ⇇ "§\n"("done")
 }

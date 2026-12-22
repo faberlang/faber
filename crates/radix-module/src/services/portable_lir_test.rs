@@ -127,7 +127,8 @@ fn assert_target_free_lir(stdout: &str) -> Result<(), String> {
 
 #[test]
 fn portable_lir_refuses_unsupported_mir_without_a_document() {
-    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn keep(set<int> items) → set<int> {\n    return items\n}\n";
+    let source =
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn keep(set<signed> items) → set<signed> {\n    return items\n}\n";
     let error = emit_portable_lir_document("main.fab", source, config()).expect_err("set is not lowered to LIR");
     let joined = error.join("\n");
     assert!(joined.contains("unsupported MIR feature") && joined.contains('`'), "{joined}");
@@ -199,7 +200,7 @@ fn portable_lir_fuses_plain_int_fib_without_i128_and_lowers_chained_int_with_i12
         "locale = \"en\"\n",
         "\n",
         "+++ faber\n",
-        "fn fib(int n) → int {\n",
+        "fn fib(signed n) → signed {\n",
         "    if n ≼ 1 {\n",
         "        return n\n",
         "    }\n",
@@ -214,7 +215,7 @@ fn portable_lir_fuses_plain_int_fib_without_i128_and_lowers_chained_int_with_i12
         !fib_features
             .iter()
             .any(|r| r.feature == radix_lir::Feature::I128Arith),
-        "single-step int ops in fib must fuse to 64-bit IntBinOvf without I128: {fib_features:?}"
+        "single-step signed ops in fib must fuse to 64-bit IntBinOvf without I128: {fib_features:?}"
     );
 
     let chain_source = concat!(
@@ -222,7 +223,7 @@ fn portable_lir_fuses_plain_int_fib_without_i128_and_lowers_chained_int_with_i12
         "locale = \"en\"\n",
         "\n",
         "+++ faber\n",
-        "fn mix(int x, u64 y) → int {\n",
+        "fn mix(signed x, u64 y) → signed {\n",
         "    return x + y\n",
         "}\n",
     );
@@ -268,7 +269,7 @@ fn portable_lir_freshness_stamp_covers_schema_target_body_and_digests() {
     );
     assert_ne!(
         base,
-        portable_lir_freshness_stamp("main { let int x ← 1 }\n", &a),
+        portable_lir_freshness_stamp("main { let signed x ← 1 }\n", &a),
         "stamp must change with authored body"
     );
     assert_ne!(
@@ -482,15 +483,18 @@ fn portable_lir_cache_stamp_tracks_imported_interface_digests() {
     let dir = tempfile::tempdir().expect("tempdir");
     let provider_path = dir.path().join("provider.fab");
     let path = dir.path().join("dual.fab");
-    std::fs::write(&provider_path, "@ public\nfn double(int x) → int {\n    return x + x\n}\n")
-        .expect("write provider");
+    std::fs::write(
+        &provider_path,
+        "@ public\nfn double(signed x) → signed {\n    return x + x\n}\n",
+    )
+    .expect("write provider");
     let original = concat!(
         "+++ toml\n",
         "locale = \"en\"\n",
         "\n",
         "+++ faber\n",
         "import from \"./provider\" let provider\n",
-        "fn compute() → int {\n",
+        "fn compute() → signed {\n",
         "    return 42\n",
         "}\n",
     );
@@ -513,7 +517,7 @@ fn portable_lir_cache_stamp_tracks_imported_interface_digests() {
     // and the cached LIR section is left byte-identical without re-lowering.
     std::fs::write(
         &provider_path,
-        "# body-only refactor\n\n@ public\nfn double(int x) → int {\n    let int y ← x * 2\n    return y\n}\n",
+        "# body-only refactor\n\n@ public\nfn double(signed x) → signed {\n    let signed y ← x * 2\n    return y\n}\n",
     )
     .expect("rewrite provider");
     let second = refresh_portable_lir_cache(&config(), &path, &first.text).expect("second cache");
@@ -525,7 +529,7 @@ fn portable_lir_cache_stamp_tracks_imported_interface_digests() {
     // and the stale section is dropped and re-emitted.
     std::fs::write(
         &provider_path,
-        "@ public\nfn double(int x) → int {\n    return x + x\n}\n\n@ public\nfn extra() → int {\n    return 1\n}\n",
+        "@ public\nfn double(signed x) → signed {\n    return x + x\n}\n\n@ public\nfn extra() → signed {\n    return 1\n}\n",
     )
     .expect("rewrite provider");
     let third = refresh_portable_lir_cache(&config(), &path, &second.text).expect("third cache");
@@ -543,7 +547,7 @@ fn portable_lir_cache_refuses_unproven_imports_and_source_less_files() {
         "\n",
         "+++ faber\n",
         "import from \"./unproven\" let gone\n",
-        "fn compute() → int {\n",
+        "fn compute() → signed {\n",
         "    return 1\n",
         "}\n",
     );
@@ -586,7 +590,7 @@ fn portable_lir_emit_skips_relowering_when_section_is_fresh() {
     // matching fresh stamp and a valid target-free LIR payload, `emit_portable_lir_document`
     // returns the cached payload without invoking MIR or LIR lowering.
     let unsupported_body_doc =
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn keep(set<int> items) → set<int> {\n    return items\n}\n";
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn keep(set<signed> items) → set<signed> {\n    return items\n}\n";
     let split = split_frontmatter(unsupported_body_doc).expect("split");
     let stamp = portable_lir_freshness_stamp(split.body, &[]);
     let sentinel_payload = minimal_valid_lir_payload("cached_without_lowering");
@@ -867,26 +871,26 @@ enum Color {
 
 union Expr {
     @ shared
-    int weight
+    signed weight
 
     Num {
-        int value
+        signed value
     },
     Add {
-        int left
-        int right
+        signed left
+        signed right
     }
 }
 
 class Formal {
-    let int code
+    let signed code
 }
 
 class Casual {
-    let int code
+    let signed code
 }
 
-fn color_score(Color c) → int {
+fn color_score(Color c) → signed {
     if c ≡ Color.Green {
         return 20
     }
@@ -903,22 +907,22 @@ fn color_score(Color c) → int {
     }
 }
 
-fn eval_expr(Expr e) → int {
-    let int w ← e.weight
+fn eval_expr(Expr e) → signed {
+    let signed w ← e.weight
     match all e {
         case Num let weight, value {
-            let int s ← w + weight
+            let signed s ← w + weight
             return s + value
         }
         case Add let weight, left, right {
-            let int s1 ← w + weight
-            let int s2 ← left + right
+            let signed s1 ← w + weight
+            let signed s2 ← left + right
             return s1 + s2
         }
     }
 }
 
-fn classify(Formal ∪ Casual u) → int {
+fn classify(Formal ∪ Casual u) → signed {
     match u {
         case Formal let f {
             return f.code * 10
@@ -929,19 +933,19 @@ fn classify(Formal ∪ Casual u) → int {
     }
 }
 
-fn answer() → int {
-    let int c1 ← color_score(Color.Red)
-    let int c2 ← color_score(Color.Green)
-    let int c3 ← color_score(Color.Blue)
+fn answer() → signed {
+    let signed c1 ← color_score(Color.Red)
+    let signed c2 ← color_score(Color.Green)
+    let signed c3 ← color_score(Color.Blue)
     let Expr e1 ← variant Num { weight ← 5, value ← 7 }
     let Expr e2 ← variant Add { weight ← 3, left ← 11, right ← 13 }
     let Formal f ← Formal { code ← 4 }
     let Casual k ← Casual { code ← 6 }
-    let int cs ← c1 + c2
-    let int cs2 ← cs + c3
-    let int es ← eval_expr(e1) + eval_expr(e2)
-    let int us ← classify(f) + classify(k)
-    let int tot ← cs2 + es
+    let signed cs ← c1 + c2
+    let signed cs2 ← cs + c3
+    let signed es ← eval_expr(e1) + eval_expr(e2)
+    let signed us ← classify(f) + classify(k)
+    let signed tot ← cs2 + es
     return tot + us
 }
 "#;

@@ -6,10 +6,10 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio same(lista<numerus, [4]> a, lista<numerus, [4]> b) → lista<numerus, [4]> {
+functio same(lista<signatus, [4]> a, lista<signatus, [4]> b) → lista<signatus, [4]> {
     redde a ⊙ b
 }
 
-functio scalar(lista<numerus, [4]> a) → lista<numerus, [4]> {
+functio scalar(lista<signatus, [4]> a) → lista<signatus, [4]> {
     redde a % 3
 }

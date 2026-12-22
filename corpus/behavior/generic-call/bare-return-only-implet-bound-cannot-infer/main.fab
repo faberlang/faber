@@ -4,11 +4,11 @@ diagnostics = ["E1329"]
 
 +++ faber
 implendum Mensurabile {
-    functio mensura() → numerus
+    functio mensura() → signatus
 }
 
 genus Arca implet Mensurabile {
-    functio mensura() → numerus { redde 42 }
+    functio mensura() → signatus { redde 42 }
 }
 
 functio vacuum_valor<M implet Mensurabile>() → M {

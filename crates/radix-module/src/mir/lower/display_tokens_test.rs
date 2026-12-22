@@ -52,7 +52,7 @@ fn english_print_free_entry_carries_english_id_zero() {
 locale = \"en\"
 +++
 fn show() {
-    let int ∪ none x ← null
+    let signed ∪ none x ← null
     print x
 }
 

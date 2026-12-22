@@ -154,7 +154,7 @@ fn pick(tensor<f32, [8]> x) → f32 {
 
 @ kernel
 @ public
-fn bad(tensor<f32, [8]> x, int j) → f32 {
+fn bad(tensor<f32, [8]> x, signed j) → f32 {
     return x[[j + 0]]
 }
 ",
@@ -944,7 +944,7 @@ fn an_integer_max_reduction_into_i32_is_a_checked_store() {
         r"
 @ kernel
 @ public
-fn widest(tensor<int, [32]> src, mut tensor<i32, [1]> out) → void {
+fn widest(tensor<signed, [32]> src, mut tensor<i32, [1]> out) → void {
     out[0] ← reduce via max from src at [i] thread lane let v { return v }
 }
 main {}
@@ -1087,8 +1087,8 @@ fn over(i32 source, mut tensor<i32, [1]> out) → void {
 
 @ kernel
 @ public
-fn wide(int source, mut tensor<i32, [1]> out) → void {
-    mut int bi ← source
+fn wide(signed source, mut tensor<i32, [1]> out) → void {
+    mut signed bi ← source
     out[0] ← bi
 }
 
@@ -2807,7 +2807,7 @@ fn pick<size N>(tensor<f32, [N, 8]> src, mut tensor<f32, [1]> out) → void {
 fn kernel_range_slice_refuses_an_unproven_access_and_dropped_coordinate() {
     let access = r"
 @ kernel
-fn pick(tensor<f32, [2, 8]> src, int p, mut tensor<f32, [1]> out) → void {
+fn pick(tensor<f32, [2, 8]> src, signed p, mut tensor<f32, [1]> out) → void {
     let _ row ← src[[0, 0 ‥ 8]]
     out[[0]] ← row[[p]]
 }
@@ -2815,7 +2815,7 @@ fn pick(tensor<f32, [2, 8]> src, int p, mut tensor<f32, [1]> out) → void {
     assert!(kernel_slice_issues(access) > 0);
     let dropped = r"
 @ kernel
-fn pick(tensor<f32, [2, 8]> src, int p, mut tensor<f32, [1]> out) → void {
+fn pick(tensor<f32, [2, 8]> src, signed p, mut tensor<f32, [1]> out) → void {
     let _ row ← src[[p, 0 ‥ 8]]
     out[[0]] ← row[[0]]
 }

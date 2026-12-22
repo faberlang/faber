@@ -40,21 +40,21 @@ import from "norma:console"
 # reads its fields back instead of printing the object text.
 
 class Punctum {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
 main {
-    let int n ← 42
+    let signed n ← 42
     let value scalar ← n ↦ value
     console.out ⇇ "§\n"(scalar)
     let list<b8> bytes ← |de ad|
     let value boxedBytes ← bytes ↦ value
     console.out ⇇ "§\n"(boxedBytes)
-    let list<int> numeri ← [1, 2]
+    let list<signed> numeri ← [1, 2]
     let value boxedList ← numeri ↦ value
     console.out ⇇ "§\n"(boxedList)
-    let map<string, int> scores ← { "alpha": 10 }
+    let map<string, signed> scores ← { "alpha": 10 }
     let value boxedMap ← scores ↦ value
     console.out ⇇ "§\n"(boxedMap)
     let Punctum punctum ← Punctum { x = 3, y = 4 }
@@ -62,7 +62,7 @@ main {
     let Punctum unboxed ← boxedGenus ↦ Punctum
     console.out ⇇ "§\n"(unboxed.x)
     console.out ⇇ "§\n"(unboxed.y)
-    let tensor<int, [2]> grid ← [5, 6] ↦ tensor<int, [2]>
+    let tensor<signed, [2]> grid ← [5, 6] ↦ tensor<signed, [2]>
     let value boxedTensor ← grid ↦ value
     console.out ⇇ "§\n"(boxedTensor)
 }

@@ -123,11 +123,11 @@ fn unlit_vertex(vector<f32, size 3> position) → UnlitVertex {
 }
 
 @ Note
-fn dead_noted_helper() → int {
+fn dead_noted_helper() → signed {
     return 1
 }
 
-fn dead_plain_helper() → int {
+fn dead_plain_helper() → signed {
     return 2
 }
 "#,
@@ -187,7 +187,7 @@ locale = "en"
 import from "triga:shader"
 
 @ Vertex
-fn unlit_vertex(int x) → int {
+fn unlit_vertex(signed x) → signed {
     return x
 }
 "#,

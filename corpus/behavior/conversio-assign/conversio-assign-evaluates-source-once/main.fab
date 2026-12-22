@@ -14,7 +14,7 @@ functio src() → textus {
 }
 
 incipit {
-    varia numerus count ← 0
+    varia signatus count ← 0
     count ↤ src()
     console.out ⇇ "§\n"(count)
 }

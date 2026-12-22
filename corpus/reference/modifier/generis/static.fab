@@ -19,22 +19,22 @@ import from "norma:console"
 # static — Allocation-free postfix callable modifier.
 # =============================================================================
 
-fn double_it(int x) pure static → int {
+fn double_it(signed x) pure static → signed {
     return x * 2
 }
 
-type StaticCallback = (int) pure static → int
+type StaticCallback = (signed) pure static → signed
 
 main {
-    let (int) static → int inc ← fn (int n) static → int ∴ n + 1
-    let (int) → int plain ← inc
-    let StaticCallback ∪ none opt ← fn (int n) pure static → int ∴ double_it(n) + 1
+    let (signed) static → signed inc ← fn (signed n) static → signed ∴ n + 1
+    let (signed) → signed plain ← inc
+    let StaticCallback ∪ none opt ← fn (signed n) pure static → signed ∴ double_it(n) + 1
 
     if opt ⊭ none {
         console.out ⇇ "§\n"(opt(4))
     }
 
-    let string ∪ (int) static → int mixed ← fn (int n) static → int ∴ n + 3
+    let string ∪ (signed) static → signed mixed ← fn (signed n) static → signed ∴ n + 3
 
     if mixed ⊨ string {
         console.out ⇇ "§\n"(mixed)

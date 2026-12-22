@@ -125,7 +125,7 @@ impl FunctionBuilder<'_> {
                 self.normalized_type(*src),
                 Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::SignedBits(128))
             )
-            && matches!(self.normalized_type(*dst), Type::Primitive(Primitive::Int))
+            && matches!(self.normalized_type(*dst), Type::Primitive(Primitive::Int | Primitive::Signed))
         {
             let src = *src;
             let dst = *dst;
@@ -1053,11 +1053,11 @@ impl FunctionBuilder<'_> {
         let result_payload = self.types.peel_access_marker(call_ty.semantic_id()).1;
         if !matches!(
             self.normalized_type(source_payload),
-            Type::Primitive(Primitive::Int | Primitive::Float)
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
                 | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
         ) || !matches!(
             self.normalized_type(result_payload),
-            Type::Primitive(Primitive::Int | Primitive::Float)
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
                 | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
         ) {
             return operand;
@@ -1739,7 +1739,7 @@ impl FunctionBuilder<'_> {
             let dense_tensor = match nested.normalized_type(target) {
                 Type::Tensor(element, _) => matches!(
                     nested.normalized_type(*element),
-                    Type::Primitive(Primitive::Int | Primitive::Float)
+                    Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
                         | Type::SizedNumeric(
                             Primitive::Int,
                             radix_types::NumericWidth::I8

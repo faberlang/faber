@@ -59,14 +59,14 @@ main {
     }
 
     # Iterate over lista indices
-    let list<int, [3]> numeri ← [10, 20, 30]
+    let list<signed, [3]> numeri ← [10, 20, 30]
 
     for ref numeri let index {
         console.out ⇇ "§\n"("index: § valor: §"(index, numeri[index]))
     }
 
     # With numerus-valued tabula
-    let map<string, int> forma ← { "alpha": 1, "beta": 2 }
+    let map<string, signed> forma ← { "alpha": 1, "beta": 2 }
 
     for ref forma let k {
         console.out ⇇ "§\n"(k)

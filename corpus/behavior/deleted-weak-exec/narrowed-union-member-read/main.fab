@@ -9,11 +9,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # Inside the `is int` arm the union element reads as an int.
-fn tot(list<string ∪ int> xs) → int {
-    mut int t ← 0
+fn tot(list<string ∪ signed> xs) → signed {
+    mut signed t ← 0
 
     for from xs let x {
-        if x ⊨ int {
+        if x ⊨ signed {
             t ← t + x
         }
         else {

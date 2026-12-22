@@ -7,6 +7,6 @@ functio telephona(textus nomen) → textus {
     redde nomen
 }
 
-functio composita(textus nomen) → numerus {
+functio composita(textus nomen) → signatus {
     redde telephona(nomen).longitudo()
 }

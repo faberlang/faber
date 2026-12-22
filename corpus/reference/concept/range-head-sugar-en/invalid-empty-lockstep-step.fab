@@ -20,12 +20,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn later_bound() → int {
+fn later_bound() → signed {
     console.out ⇇ "§\n"( "unreached later bound")
     return -1
 }
 
-fn later() → int {
+fn later() → signed {
     console.out ⇇ "§\n"( "unreached later step")
     return 1
 }

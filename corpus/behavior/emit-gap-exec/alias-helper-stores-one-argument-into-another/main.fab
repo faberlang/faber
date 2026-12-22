@@ -9,13 +9,13 @@ import from "norma:console"
 
 # `link` stores `a` into `all` inside the callee, so the caller's `a` and the
 # row inside `all` are one list: the append through `a` shows through `all`.
-fn link(mut list<list<int>> all, list<int> a) → void {
+fn link(mut list<list<signed>> all, list<signed> a) → void {
     all.append(a)
 }
 
 main {
-    mut list<list<int>> all ← []
-    mut list<int> a ← [1]
+    mut list<list<signed>> all ← []
+    mut list<signed> a ← [1]
     link(mut all, a)
     a.append(2)
     console.out ⇇ "§\n"( all[0].length())

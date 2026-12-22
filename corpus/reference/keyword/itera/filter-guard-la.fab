@@ -17,8 +17,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> xs ← [-2, 1, 4, 7, 12]
-    varia numerus summa_pos ← 0
+    sit lista<signatus> xs ← [-2, 1, 4, 7, 12]
+    varia signatus summa_pos ← 0
 
     itera ex xs sit x si x ≻ 0 {
         summa_pos ← summa_pos + x
@@ -26,7 +26,7 @@ incipit {
 
     console.out ⇇ "§\n"(summa_pos)
 
-    varia numerus summa_range ← 0
+    varia signatus summa_range ← 0
 
     itera ab 1 … 10 sit k si k % 2 ≡ 0 et k ≺ 8 {
         summa_range ← summa_range + k

@@ -46,7 +46,7 @@ import from "norma:console"
 # =============================================================================
 
 # `_` infers exactly one inhabitant type from the initializer: `n` is `int`.
-fn member_count(list<string ∪ int> xs) → int {
+fn member_count(list<string ∪ signed> xs) → signed {
     let _ n ← xs.length()
 
     if n ≻ 0 then return 1
@@ -56,9 +56,9 @@ fn member_count(list<string ∪ int> xs) → int {
 
 # `∪` accumulates a member per direct flow; `match` type arms name the
 # members, and an `if` inside an arm tests the value.
-fn consume(string ∪ int value) → int {
+fn consume(string ∪ signed value) → signed {
     match value {
-        case int let n {
+        case signed let n {
             if n ≡ 7 then return 1
         }
         case string let s {
@@ -70,7 +70,7 @@ fn consume(string ∪ int value) → int {
 }
 
 # `T ∪ none` is one optional inhabitant, so a `case none` arm is the absent case.
-fn maybe_len(string ∪ none value) → int {
+fn maybe_len(string ∪ none value) → signed {
     match value {
         case none {
             return 0

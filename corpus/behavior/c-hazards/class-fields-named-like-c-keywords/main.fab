@@ -9,10 +9,10 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Pouch {
-    mut int default = 1
-    mut int static = 2
-    mut int register = 3
-    mut int auto = 4
+    mut signed default = 1
+    mut signed static = 2
+    mut signed register = 3
+    mut signed auto = 4
 }
 
 main {

@@ -5,32 +5,32 @@ locale = "en"
 import from "norma:console"
 
 class Inner {
-    mut int score = 7
-    mut list<int> tags = [1, 2]
+    mut signed score = 7
+    mut list<signed> tags = [1, 2]
 }
 
 class Outer {
     let string label = "base"
-    mut int count = 3
+    mut signed count = 3
     mut Inner inner = Inner {}
-    mut list<int> nums = [10, 20]
-    mut list<int, [4]> bounded = [5, 6]
+    mut list<signed> nums = [10, 20]
+    mut list<signed, [4]> bounded = [5, 6]
 }
 
-fn combine3(int a, int b, int c) → int {
+fn combine3(signed a, signed b, signed c) → signed {
     return a * 100 + b * 10 + c
 }
 
-fn with_defaults(int a, int b coalesce 10, string tag coalesce "def") → string {
+fn with_defaults(signed a, signed b coalesce 10, string tag coalesce "def") → string {
     return «§:§:§»(a, b, tag)
 }
 
-fn bump_copy(copy list<int> xs) → int {
+fn bump_copy(copy list<signed> xs) → signed {
     xs.append(42)
     return xs.length()
 }
 
-fn bump_box_copy(copy Inner box) → int {
+fn bump_box_copy(copy Inner box) → signed {
     box.score ← box.score + 10
     return box.score
 }
@@ -44,31 +44,31 @@ main {
     console.out ⇇ "pdef: § | § | §\n"(with_defaults(1), with_defaults(2, 20), with_defaults(3, 30, "hi"))
 
     # 3. Spread calls: whole-argument spread and list-literal spreads
-    let list<int> pair ← [1, 2]
-    let list<int> triple ← [4, 5, 6]
-    let list<int> empty_nums ← empty
+    let list<signed> pair ← [1, 2]
+    let list<signed> triple ← [4, 5, 6]
+    let list<signed> empty_nums ← empty
     console.out ⇇ "spread: § | § | §\n"(combine3(spread triple), [spread pair, spread pair], [0, spread empty_nums, 9])
 
     # 4. Copy parameter isolation
-    let list<int> orig_list ← [1, 2]
+    let list<signed> orig_list ← [1, 2]
     let Inner orig_inner ← Inner { score ← 5, tags ← [9] }
     console.out ⇇ "copyarg: § § § §\n"(bump_copy(copy orig_list), orig_list.length(), bump_box_copy(copy orig_inner), orig_inner.score)
 
     # 5. Range-indexing on lists and strings (unit-step and strided)
-    let list<int> seq ← [10, 20, 30, 40, 50, 60]
-    let list<int> l_unit ← seq[1 ‥ 4]
-    let list<int> l_stride ← seq[0 … 4 step 2]
+    let list<signed> seq ← [10, 20, 30, 40, 50, 60]
+    let list<signed> l_unit ← seq[1 ‥ 4]
+    let list<signed> l_stride ← seq[0 … 4 step 2]
     let string word ← "abcdef"
     let string s_unit ← word[1 ‥ 4]
     let string s_stride ← word[0 … 4 step 2]
     console.out ⇇ "slice: § | § | § | §\n"(l_unit, l_stride, s_unit, s_stride)
 
     # 6. Non-null ![i] index suffix
-    let list<int> ∪ none maybe_nums ← [11, 22, 33]
+    let list<signed> ∪ none maybe_nums ← [11, 22, 33]
     console.out ⇇ "nonnull: §\n"(maybe_nums![1])
 
     # 7. for-range loop over infinity bound
-    mut int inf_acc ← 0
+    mut signed inf_acc ← 0
 
     for range 1 ‥ ∞ let k while k ≼ 5 {
         inf_acc ← inf_acc + k
@@ -88,7 +88,7 @@ main {
     console.out ⇇ "copynested: § § § §\n"(src.inner.score, cp.inner.score, src.inner.tags[0], cp.inner.tags[0])
 
     # 9. Record copy-with-changes
-    let record<a: int, b: string> rec0 ← record<a: int, b: string> { a ← 10, b ← "ok" }
-    let record<a: int, b: string> rec1 ← record<a: int, b: string> { a ← 20 } from rec0
+    let record<a: signed, b: string> rec0 ← record<a: signed, b: string> { a ← 10, b ← "ok" }
+    let record<a: signed, b: string> rec1 ← record<a: signed, b: string> { a ← 20 } from rec0
     console.out ⇇ "reccopy: § § § §\n"(rec0.a, rec0.b, rec1.a, rec1.b)
 }

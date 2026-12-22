@@ -137,7 +137,7 @@ impl FnLowerer<'_> {
                 | NumericWidth::I64
                 | NumericWidth::U64,
             ) => true,
-            Type::Primitive(Primitive::Int) => si.bit_width == 64,
+            Type::Primitive(Primitive::Int | Primitive::Signed) => si.bit_width == 64,
             Type::SizedNumeric(
                 Primitive::Float,
                 NumericWidth::F16

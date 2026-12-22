@@ -28,14 +28,14 @@ const string SUPPORTED_SCHEMA_VERSION = "1"
 const string SUPPORTED_REPRESENTATION = "structured_llbc"
 
 @ public
-const int DEFAULT_MAX_BYTES = 67108864
+const signed DEFAULT_MAX_BYTES = 67108864
 
 @ public
-const int DEFAULT_MAX_DEPTH = 256
+const signed DEFAULT_MAX_DEPTH = 256
 
 @ public
 class JsonScanResult {
-    let int max_depth_seen
+    let signed max_depth_seen
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -45,12 +45,12 @@ class ValidatedInput {
     let string charon_version
     let string ∪ none schema_version
     let string target
-    let int pointer_width
+    let signed pointer_width
     let bool overflow_checks
-    let int fun_decl_count
-    let int type_decl_count
-    let int byte_length
-    let int max_depth_seen
+    let signed fun_decl_count
+    let signed type_decl_count
+    let signed byte_length
+    let signed max_depth_seen
     let string sha256
     let bool digest_verified
 }
@@ -61,7 +61,7 @@ class ValidationResult {
     let value ∪ none llbc_tree
     let value ∪ none record_tree
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 @ public
@@ -70,33 +70,33 @@ class StreamingValidationResult {
     mut decl_table.DeclTable ∪ none table
     let value ∪ none record_tree
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 class ScanState {
     let string path
-    let int max_depth
-    mut int depth = 0
-    mut int max_seen = 0
+    let signed max_depth
+    mut signed depth = 0
+    mut signed max_seen = 0
     mut bool in_string = false
     mut bool escaped = false
-    mut int line = 1
-    mut int col = 1
+    mut signed line = 1
+    mut signed col = 1
     mut diagnostic.Diagnostic ∪ none error = null
 }
 
 class LoadedJson {
     let value ∪ none tree
-    let int byte_length
-    let int max_depth_seen
+    let signed byte_length
+    let signed max_depth_seen
     let string sha256
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 class TargetFacts {
     let string target
-    let int pointer_width
+    let signed pointer_width
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -110,12 +110,12 @@ class RuntimeFacts {
 class LlbcFacts {
     let string charon_version
     let string target
-    let int pointer_width
+    let signed pointer_width
     let bool overflow_checks
     let bool ∪ none ub_checks
     let bool ∪ none contract_checks
-    let int fun_decl_count
-    let int type_decl_count
+    let signed fun_decl_count
+    let signed type_decl_count
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -124,12 +124,12 @@ class RecordCheck {
     let diagnostic.Diagnostic ∪ none error
 }
 
-fn fail_result(string stage, string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message, int exit_code) → ValidationResult {
+fn fail_result(string stage, string reason, string ∪ none item, diagnostic.SourceLocation ∪ none source, string message, signed exit_code) → ValidationResult {
     let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic(stage, reason, item, source, message)
     return ValidationResult { summary ← null, llbc_tree ← null, record_tree ← null, error ← diag, exit_code ← exit_code }
 }
 
-fn load_fail(string stage, string reason, diagnostic.SourceLocation ∪ none source, string message, int exit_code) → LoadedJson {
+fn load_fail(string stage, string reason, diagnostic.SourceLocation ∪ none source, string message, signed exit_code) → LoadedJson {
     let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic(stage, reason, null, source, message)
     return LoadedJson { tree ← null, byte_length ← 0, max_depth_seen ← 0, sha256 ← "", error ← diag, exit_code ← exit_code }
 }
@@ -139,7 +139,7 @@ fn ascii_lower(string s) → string {
     mut list<b8> out ← []
 
     for from src let raw_byte {
-        let int b ← (raw_byte ↦ u8) ↦ int
+        let signed b ← (raw_byte ↦ u8) ↦ signed
 
         if b ≽ 65 and b ≼ 90 {
             out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
@@ -152,7 +152,7 @@ fn ascii_lower(string s) → string {
     return out ↦ string ⊥ s
 }
 
-fn parse_error_position(string message) → int ∪ none {
+fn parse_error_position(string message) → signed ∪ none {
     let list<string> parts ← message.split("at position ")
 
     if parts.length() ≺ 2 then return null
@@ -173,7 +173,7 @@ fn parse_error_position(string message) → int ∪ none {
     if digits.length() ≡ 0 then return null
 
     do {
-        let int pos ↤ digits
+        let signed pos ↤ digits
         return pos
     }
     catch err {
@@ -182,17 +182,17 @@ fn parse_error_position(string message) → int ∪ none {
     }
 }
 
-fn location_from_byte_offset(string path, list<b8> bytes, int ∪ none maybe_offset) → diagnostic.SourceLocation {
+fn location_from_byte_offset(string path, list<b8> bytes, signed ∪ none maybe_offset) → diagnostic.SourceLocation {
     if maybe_offset ≡ null {
         return diagnostic.source_location(path, 1, 1)
     }
 
-    mut int line ← 1
-    mut int col ← 1
-    mut int i ← 0
+    mut signed line ← 1
+    mut signed col ← 1
+    mut signed i ← 0
 
     for ∞ while i ≺ maybe_offset and i ≺ bytes.length() {
-        let int b ← (bytes[i] ↦ u8) ↦ int
+        let signed b ← (bytes[i] ↦ u8) ↦ signed
 
         if b ≡ 10 {
             line ↑
@@ -213,7 +213,7 @@ fn scan_error(mut ScanState s, string reason, string message) → void {
     s.error ← diagnostic.make_diagnostic("intake", reason, null, loc, message)
 }
 
-fn step_string_byte(mut ScanState s, int b) → void {
+fn step_string_byte(mut ScanState s, signed b) → void {
     if s.escaped {
         s.escaped ← false
     }
@@ -225,7 +225,7 @@ fn step_string_byte(mut ScanState s, int b) → void {
     }
 }
 
-fn step_structural_byte(mut ScanState s, int b) → void {
+fn step_structural_byte(mut ScanState s, signed b) → void {
     if b ≡ 34 {
         s.in_string ← true
         return
@@ -239,8 +239,8 @@ fn step_structural_byte(mut ScanState s, int b) → void {
         }
 
         if s.depth ≻ s.max_depth {
-            let int depth ← s.depth
-            let int limit ← s.max_depth
+            let signed depth ← s.depth
+            let signed limit ← s.max_depth
             scan_error(mut s, "nesting_depth_exceeded", "JSON nesting depth § exceeds configured limit §"(depth, limit))
         }
 
@@ -256,7 +256,7 @@ fn step_structural_byte(mut ScanState s, int b) → void {
     }
 }
 
-fn advance_cursor(mut ScanState s, int b) → void {
+fn advance_cursor(mut ScanState s, signed b) → void {
     if b ≡ 10 {
         s.line ↑
         s.col ← 1
@@ -267,11 +267,11 @@ fn advance_cursor(mut ScanState s, int b) → void {
 }
 
 @ public
-fn scan_json_limits(string path, list<b8> raw_bytes, int max_depth) → JsonScanResult {
+fn scan_json_limits(string path, list<b8> raw_bytes, signed max_depth) → JsonScanResult {
     mut ScanState s ← ScanState { path ← path, max_depth ← max_depth }
 
     for from raw_bytes let raw_byte {
-        let int b ← (raw_byte ↦ u8) ↦ int
+        let signed b ← (raw_byte ↦ u8) ↦ signed
 
         if s.in_string {
             step_string_byte(mut s, b)
@@ -291,14 +291,14 @@ fn scan_json_limits(string path, list<b8> raw_bytes, int max_depth) → JsonScan
         scan_error(mut s, "invalid_json", "truncated JSON input: unterminated string")
     }
     elif s.depth ≢ 0 {
-        let int depth ← s.depth
+        let signed depth ← s.depth
         scan_error(mut s, "invalid_json", "truncated JSON input: unclosed container (depth §)"(depth))
     }
 
     return JsonScanResult { max_depth_seen ← s.max_seen, error ← s.error }
 }
 
-fn check_file_accessible(string path, int max_bytes, string label) → LoadedJson ∪ none {
+fn check_file_accessible(string path, signed max_bytes, string label) → LoadedJson ∪ none {
     if ¬ fs.exists(path) {
         return load_fail("intake", "missing_input", null, "§ file does not exist: §"(label, path), diagnostic.EXIT_NO_INPUT)
     }
@@ -312,7 +312,7 @@ fn check_file_accessible(string path, int max_bytes, string label) → LoadedJso
     }
 
     do {
-        let int disk_bytes ← fs.byte_length(path)
+        let signed disk_bytes ← fs.byte_length(path)
 
         if disk_bytes ≻ max_bytes {
             return load_fail("intake", "file_too_large", null, "§ size § bytes exceeds configured limit § bytes: §"(label, disk_bytes, max_bytes, path), diagnostic.EXIT_DATA_ERR)
@@ -326,7 +326,7 @@ fn check_file_accessible(string path, int max_bytes, string label) → LoadedJso
     return null
 }
 
-fn compute_sha256_or_error(list<b8> raw_bytes, int max_bytes, string label, string path) → LoadedJson {
+fn compute_sha256_or_error(list<b8> raw_bytes, signed max_bytes, string label, string path) → LoadedJson {
     if raw_bytes.length() ≻ max_bytes {
         return load_fail("intake", "file_too_large", null, "§ size § bytes exceeds SHA-256 verification limit § bytes: §"(label, raw_bytes.length(), max_bytes, path), diagnostic.EXIT_DATA_ERR)
     }
@@ -340,7 +340,7 @@ fn compute_sha256_or_error(list<b8> raw_bytes, int max_bytes, string label, stri
     }
 }
 
-fn parse_utf8_json(string path, list<b8> raw_bytes, int max_depth_seen, string digest_hex, string label) → LoadedJson {
+fn parse_utf8_json(string path, list<b8> raw_bytes, signed max_depth_seen, string digest_hex, string label) → LoadedJson {
     mut string raw_text ← ""
 
     do {
@@ -362,7 +362,7 @@ fn parse_utf8_json(string path, list<b8> raw_bytes, int max_depth_seen, string d
     }
 }
 
-fn read_bounded_json(string path, int max_bytes, int max_depth, string label, bool compute_digest) → LoadedJson {
+fn read_bounded_json(string path, signed max_bytes, signed max_depth, string label, bool compute_digest) → LoadedJson {
     let LoadedJson ∪ none access_err ← check_file_accessible(path, max_bytes, label)
 
     if access_err ≢ null then return access_err
@@ -611,11 +611,11 @@ fn extract_target_facts(value translated) → TargetFacts {
 
     let value ptr_size_val ← value.get(target_obj_val, "target_pointer_size")
 
-    if ptr_size_val ⊭ int {
+    if ptr_size_val ⊭ signed {
         return target_err("LLBC target information missing integer `target_pointer_size`")
     }
 
-    let int ptr_bytes ← ptr_size_val ↦ int ⊥ 0
+    let signed ptr_bytes ← ptr_size_val ↦ signed ⊥ 0
 
     if ptr_bytes ≺ 1 {
         return target_err("LLBC `target_pointer_size` must be positive, got §"(ptr_bytes))
@@ -813,7 +813,7 @@ fn check_record_options(value record_root) → diagnostic.Diagnostic ∪ none {
     return null
 }
 
-fn check_record_digest(value record_root, int llbc_byte_length, string llbc_sha256) → diagnostic.Diagnostic ∪ none {
+fn check_record_digest(value record_root, signed llbc_byte_length, string llbc_sha256) → diagnostic.Diagnostic ∪ none {
     let value artifacts_val ← value.get(record_root, "artifacts")
 
     if artifacts_val ⊭ map<string, value> {
@@ -835,8 +835,8 @@ fn check_record_digest(value record_root, int llbc_byte_length, string llbc_sha2
 
     let value expected_bytes_val ← value.get(artifacts_val, "replay_llbc_bytes")
 
-    if expected_bytes_val ⊨ int and expected_bytes_val ↦ int ⊥ -1 ≢ llbc_byte_length {
-        return diagnostic.make_diagnostic("validate", "digest_mismatch", null, null, "LLBC byte length mismatch: expected §, got §"(expected_bytes_val ↦ int ⊥ -1, llbc_byte_length))
+    if expected_bytes_val ⊨ signed and expected_bytes_val ↦ signed ⊥ -1 ≢ llbc_byte_length {
+        return diagnostic.make_diagnostic("validate", "digest_mismatch", null, null, "LLBC byte length mismatch: expected §, got §"(expected_bytes_val ↦ signed ⊥ -1, llbc_byte_length))
     }
 
     return null
@@ -863,11 +863,11 @@ fn check_record_target(value record_root, LlbcFacts facts) → diagnostic.Diagno
 
     let value rec_pw_val ← value.get(build_val, "pointer_width")
 
-    if rec_pw_val ⊭ int {
+    if rec_pw_val ⊭ signed {
         return diagnostic.make_diagnostic("validate", "pointer_width_mismatch", null, null, "provenance record missing integer `build.pointer_width`")
     }
 
-    let int rec_pw ← rec_pw_val ↦ int ⊥ 0
+    let signed rec_pw ← rec_pw_val ↦ signed ⊥ 0
 
     if rec_pw ≢ facts.pointer_width {
         return diagnostic.make_diagnostic("validate", "pointer_width_mismatch", null, null, "pointer width mismatch: LLBC reports §-bit, provenance record expects §-bit"(facts.pointer_width, rec_pw))
@@ -983,7 +983,7 @@ fn check_record_roots(value record_root, list<string> requested_roots) → diagn
     return null
 }
 
-fn validate_against_record(value record_root, LlbcFacts facts, int llbc_byte_length, string llbc_sha256, list<string> requested_roots) → RecordCheck {
+fn validate_against_record(value record_root, LlbcFacts facts, signed llbc_byte_length, string llbc_sha256, list<string> requested_roots) → RecordCheck {
     if record_root ⊭ map<string, value> {
         return record_err("invalid_provenance_record", null, "provenance record root must be a JSON object")
     }
@@ -1015,7 +1015,7 @@ fn validate_against_record(value record_root, LlbcFacts facts, int llbc_byte_len
     return ver_check
 }
 
-fn validate_record_against_facts(string record_path, LlbcFacts facts, int llbc_byte_length, string llbc_sha256, list<string> roots, int max_bytes, int max_depth) → LoadedJson {
+fn validate_record_against_facts(string record_path, LlbcFacts facts, signed llbc_byte_length, string llbc_sha256, list<string> roots, signed max_bytes, signed max_depth) → LoadedJson {
     let LoadedJson rec ← read_bounded_json(record_path, max_bytes, max_depth, "provenance record", false)
 
     if rec.error ⊭ none then return rec
@@ -1036,7 +1036,7 @@ fn validate_record_against_facts(string record_path, LlbcFacts facts, int llbc_b
 }
 
 @ public
-fn validate_inputs_streaming(string input_path, string ∪ none record_path, list<string> roots, int max_bytes, int max_depth) → StreamingValidationResult {
+fn validate_inputs_streaming(string input_path, string ∪ none record_path, list<string> roots, signed max_bytes, signed max_depth) → StreamingValidationResult {
     let decl_table.DeclTableLoadResult loaded ← decl_table.load_decl_table(input_path, max_bytes, max_depth)
 
     if ¬ loaded.ok or loaded.table ≡ null {
@@ -1044,8 +1044,8 @@ fn validate_inputs_streaming(string input_path, string ∪ none record_path, lis
     }
 
     let decl_table.DeclTable tbl ← loaded.table
-    let int fun_count ← tbl.fun_slices.length()
-    let int type_count ← tbl.type_slices.length()
+    let signed fun_count ← tbl.fun_slices.length()
+    let signed type_count ← tbl.type_slices.length()
     let LlbcFacts facts ← LlbcFacts { charon_version ← tbl.charon_version, target ← tbl.target, pointer_width ← tbl.pointer_width, overflow_checks ← tbl.overflow_checks, ub_checks ← tbl.ub_checks, contract_checks ← tbl.contract_checks, fun_decl_count ← fun_count, type_decl_count ← type_count, error ← null }
     mut string ∪ none schema_ver ← null
     mut bool digest_verified ← false
@@ -1068,7 +1068,7 @@ fn validate_inputs_streaming(string input_path, string ∪ none record_path, lis
 }
 
 @ public
-fn validate_inputs(string input_path, string ∪ none record_path, list<string> roots, int max_bytes, int max_depth) → ValidationResult {
+fn validate_inputs(string input_path, string ∪ none record_path, list<string> roots, signed max_bytes, signed max_depth) → ValidationResult {
     let LoadedJson llbc ← read_bounded_json(input_path, max_bytes, max_depth, "LLBC input", true)
 
     if llbc.error ⊭ none {

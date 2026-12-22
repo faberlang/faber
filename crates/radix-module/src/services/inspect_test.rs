@@ -24,8 +24,7 @@ fn parse_inspection_honors_frontmatter_locale() {
 
 #[test]
 fn hir_inspection_honors_frontmatter_locale() {
-    let source =
-        "+++\nlocale = \"en\"\n+++\nfn twice(int n) → int {\n    return n * 2\n}\n\nmain {\n    print twice(4)\n}\n";
+    let source = "+++\nlocale = \"en\"\n+++\nfn twice(signed n) → signed {\n    return n * 2\n}\n\nmain {\n    print twice(4)\n}\n";
     let result = hir_inspection_for_source("en.fab", source);
 
     assert!(result.success, "errors: {:?}", result.errors);
@@ -178,7 +177,7 @@ fn parse_inspection_resolves_frontmatter_locale_through_config_loader() {
 
 #[test]
 fn hir_inspection_resolves_frontmatter_locale_through_config_loader() {
-    let source = "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio bis(numerus i) → numerus {\n    redde i * 2\n}\n";
+    let source = "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio bis(signatus i) → signatus {\n    redde i * 2\n}\n";
     let result = super::hir_inspection_for_source_with_config("la.fab", source, &loader_only_config());
     assert!(result.success, "errors: {:?}", result.errors);
     let payload = json(&result.text);

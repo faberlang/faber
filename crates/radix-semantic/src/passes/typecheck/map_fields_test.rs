@@ -49,14 +49,14 @@ fn map_fields_over_genus_bind_each_field_at_its_own_type() {
         r#"
 genus Mixtura {
     sit textus nomen
-    sit numerus quantitas
+    sit signatus quantitas
     sit bivalens activum
-    fixum numerus SPECIES = 3
+    fixum signatus SPECIES = 3
 }
 
 functio copia(Mixtura m) → Mixtura {
     redde mapa ex m sit v {
-        sit numerus w ← 1
+        sit signatus w ← 1
         redde v
     }
 }
@@ -143,14 +143,14 @@ fn map_fields_discerne_prunes_arms_per_field() {
         r#"
 genus Mixtura {
     sit textus nomen
-    sit numerus quantitas
+    sit signatus quantitas
 }
 
 functio copia(Mixtura m) → Mixtura {
     redde mapa ex m sit v {
         discerne v {
             casu textus ut s { redde s }
-            casu numerus ut n { redde n }
+            casu signatus ut n { redde n }
         }
     }
 }
@@ -365,7 +365,7 @@ fn map_fields_private_class_field_is_refused_once() {
         ),
         (
             "mapa ex r et a sit x et valor { redde x }",
-            "ratio<secretum: numerus, apertum: numerus>",
+            "ratio<secretum: signatus, apertum: numerus>",
         ),
         (
             "mapa ex r et a sit x et valor → textus { redde \"a\" }",
@@ -386,7 +386,7 @@ fn map_fields_private_class_field_is_refused_once() {
         let source = format!(
             r#"
 importa ex "./arcae" arcae
-functio mostra(arcae.Arca a, ratio<secretum: numerus, apertum: numerus> r) → {result_type} {{
+functio mostra(arcae.Arca a, ratio<secretum: signatus, apertum: numerus> r) → {result_type} {{
     redde {expression}
 }}
 "#
@@ -463,7 +463,7 @@ fn map_fields_allows_pure_local_allocation() {
         r#"
 functio f(ratio<a: numerus> r) → ratio<a: numerus> {
     redde mapa ex r sit x {
-        sit lista<numerus> values ← [1, 2]
+        sit lista<signatus> values ← [1, 2]
         redde x
     }
 }
@@ -476,7 +476,7 @@ functio f(ratio<a: numerus> r) → ratio<a: numerus> {
 fn map_fields_allows_pure_host_call() {
     let result = test_support::analyze_source_la(
         r#"
-functio idem(numerus x) purus → numerus { redde x }
+functio idem(signatus x) purus → signatus { redde x }
 functio f(ratio<a: numerus> r) → ratio<a: numerus> {
     redde mapa ex r sit x { redde idem(x) }
 }
@@ -489,7 +489,7 @@ functio f(ratio<a: numerus> r) → ratio<a: numerus> {
 fn map_fields_conversion_returns_record_of_requested_type() {
     let result = test_support::analyze_source_la(
         r#"
-genus Mixtura { sit numerus a sit bivalens b }
+genus Mixtura { sit signatus a sit bivalens b }
 functio f(Mixtura r) → ratio<a: textus, b: textus> {
     redde mapa ex r sit x → textus { redde "ok" }
 }
@@ -502,7 +502,7 @@ functio f(Mixtura r) → ratio<a: textus, b: textus> {
 fn map_fields_lockstep_name_and_label_mismatch() {
     let result = test_support::analyze_source_la(
         r#"
-functio f(ratio<a: numerus, b: textus> a, ratio<b: bivalens, a: textus> b) → ratio<a: textus, b: textus> {
+functio f(ratio<a: signatus, b: textus> a, ratio<b: bivalens, a: textus> b) → ratio<a: textus, b: textus> {
     redde mapa ex a et b apud [n] sit x et y → textus { redde n }
 }
 "#,
@@ -551,8 +551,8 @@ fn map_fields_private_fields_visible_in_defining_module() {
         r#"
 genus Arca {
     @ privata
-    sit numerus secretum
-    fixum numerus constante = 3
+    sit signatus secretum
+    fixum signatus constante = 3
 }
 functio f(Arca a) → Arca {
     redde mapa ex a sit x { redde x }

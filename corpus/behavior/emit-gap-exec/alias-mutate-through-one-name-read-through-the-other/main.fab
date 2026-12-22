@@ -11,8 +11,8 @@ import from "norma:console"
 # `a`. A target whose containers are immutable values cannot print this, so it
 # must refuse the program rather than print the wrong length.
 main {
-    mut list<int> a ← [1, 2]
-    mut list<int> b ← a
+    mut list<signed> a ← [1, 2]
+    mut list<signed> b ← a
     b.append(3)
     console.out ⇇ "§\n"( a.length())
     console.out ⇇ "§\n"( b.length())

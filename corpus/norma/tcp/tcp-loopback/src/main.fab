@@ -33,7 +33,7 @@ main {
     assert server.id ≻ 0
 
     # caelum:portus — the assigned port is live.
-    let int port ← server.port()
+    let signed port ← server.port()
     assert port ≻ 0
 
     # caelum:necte — connect completes in the kernel backlog before accept.
@@ -100,7 +100,7 @@ main {
     # caelum:necte on a released port: open a listener, take its port, close
     # it, then connect. The fault crosses as the ConnectionRefused variant.
     let listener.Listener closed_server ← net.listen(0)
-    let int closed_port ← closed_server.port()
+    let signed closed_port ← closed_server.port()
     assert closed_port ≻ 0
     closed_server.close()
     mut bool refused ← false
@@ -126,7 +126,7 @@ main {
     # caelum:ausculta on a live port: a second listen on the port held by A
     # faults AddrInUse; A stays open until the fault is observed.
     let listener.Listener holder ← net.listen(0)
-    let int holder_port ← holder.port()
+    let signed holder_port ← holder.port()
     assert holder_port ≻ 0
     mut bool in_use ← false
 

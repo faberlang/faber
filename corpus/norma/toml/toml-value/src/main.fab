@@ -26,8 +26,8 @@ main {
     console.out ⇇ "§\n"( value.is_bool(value.get(doc, "b")))
     console.out ⇇ "§\n"( value.is_list(value.get(doc, "arr")))
     console.out ⇇ "§\n"( value.is_instant(value.get(doc, "title")))
-    console.out ⇇ "§\n"( value.find(doc, "server.port") ↦ int ⊥ (-1))
-    console.out ⇇ "§\n"( value.get_index(value.get(doc, "arr"), 1) ↦ int ⊥ (-1))
+    console.out ⇇ "§\n"( value.find(doc, "server.port") ↦ signed ⊥ (-1))
+    console.out ⇇ "§\n"( value.get_index(value.get(doc, "arr"), 1) ↦ signed ⊥ (-1))
     console.out ⇇ "§\n"( value.require_string(value.get(doc, "server"), "name"))
     console.out ⇇ "§\n"( toml.try_parse("= bad") ⊨ none)
     console.out ⇇ "§\n"( toml.stringify(doc))
@@ -46,10 +46,10 @@ main {
     assert toml.try_parse("a=0x_1_") ⊨ none
     assert toml.try_parse("a=0x1_") ⊨ none
     assert toml.try_parse("a=0x1__0") ⊨ none
-    assert (value.get(toml.parse("a = 0x1_0"), "a") ↦ int ⊥ (-1)) ≡ 16
+    assert (value.get(toml.parse("a = 0x1_0"), "a") ↦ signed ⊥ (-1)) ≡ 16
     let value two_lines ← toml.parse("a = 1\nb = 2")
-    assert (value.get(two_lines, "a") ↦ int ⊥ (-1)) ≡ 1
-    assert (value.get(two_lines, "b") ↦ int ⊥ (-1)) ≡ 2
+    assert (value.get(two_lines, "a") ↦ signed ⊥ (-1)) ≡ 1
+    assert (value.get(two_lines, "b") ↦ signed ⊥ (-1)) ≡ 2
 
     # N29: control escaping and full Unicode escapes (rejecting surrogates).
     let string bs_wire ← toml.stringify(toml.parse(«a="\b"»))

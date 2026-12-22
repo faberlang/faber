@@ -9,9 +9,9 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> xs ← [1, 2]
-    sit lista<numerus> ys ← [3, 4]
-    sit lista<numerus> zs ← [5, 6]
+    sit lista<signatus> xs ← [1, 2]
+    sit lista<signatus> ys ← [3, 4]
+    sit lista<signatus> zs ← [5, 6]
 
     itera ex xs cum ys apud [i] varia x cum y {
         itera ex zs apud [ii] varia z {

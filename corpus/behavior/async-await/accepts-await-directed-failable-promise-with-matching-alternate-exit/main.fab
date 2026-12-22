@@ -3,11 +3,11 @@ origin = "crates/radix-semantic/src/passes/typecheck_test.rs::accepts_await_dire
 locale = "la"
 
 +++ faber
-functio fetch() fiet → numerus ⇥ textus {
+functio fetch() fiet → signatus ⇥ textus {
     iace "bad"
 }
 
-functio caller() fiet → numerus ⇥ textus {
+functio caller() fiet → signatus ⇥ textus {
     sit _ pending ← fetch()
     sit _ value ↢ pending
     redde value

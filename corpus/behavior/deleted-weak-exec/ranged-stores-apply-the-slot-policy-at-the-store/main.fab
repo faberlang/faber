@@ -15,17 +15,17 @@ import from "norma:console"
 # A ranged cell with an exclusive high end 1 ‥ 7 holds 1 through 6. Math is
 # exact; the slot's policy applies only at the store: wrapping reduces into
 # the range, saturating clamps to its ends, trapping aborts.
-fn wrap(i32 x) → int {
+fn wrap(i32 x) → signed {
     let wrapping<i32, 1 ‥ 7> w ← x ↦ wrapping<i32, 1 ‥ 7>
-    return w ↦ int
+    return w ↦ signed
 }
 
-fn clamp(i32 x) → int {
+fn clamp(i32 x) → signed {
     let saturating<i32, 1 ‥ 7> s ← x ↦ saturating<i32, 1 ‥ 7>
-    return s ↦ int
+    return s ↦ signed
 }
 
-fn take(trapping<i32, 1 ‥ 7> row) → int {
+fn take(trapping<i32, 1 ‥ 7> row) → signed {
     return row
 }
 

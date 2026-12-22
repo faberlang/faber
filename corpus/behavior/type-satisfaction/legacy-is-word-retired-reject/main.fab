@@ -4,8 +4,8 @@ diagnostics = ["E1886", "E1886", "E1886"]
 
 +++ faber
 main {
-    let int ∪ string x ← 1
-    let bool a ← x is int
+    let signed ∪ string x ← 1
+    let bool a ← x is signed
     let bool b ← x not is string
     let bool c ← x is not string
     let bool ? ← a

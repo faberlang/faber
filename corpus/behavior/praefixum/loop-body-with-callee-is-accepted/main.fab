@@ -6,12 +6,12 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio quadratum(numerus n) → numerus {
+functio quadratum(signatus n) → signatus {
     redde n * n
 }
 
-fixum numerus SUMMA = praefixum {
-    varia numerus s ← 0
+fixum signatus SUMMA = praefixum {
+    varia signatus s ← 0
 
     itera ab 1 ‥ 4 sit i {
         s ← s + quadratum(i)

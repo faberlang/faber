@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio lege(numerus i) → vacuum {
+functio lege(signatus i) → vacuum {
     varia tf32[2] t ← tf32[2] {}
 
     fac {

@@ -47,7 +47,7 @@ fn rejects_read_of_uninitialized_local() {
     let result = crate::test_support::analyze_source_la(
         r"
 incipit {
-    sit numerus value
+    sit signatus value
     nota value
 }
 ",
@@ -69,7 +69,7 @@ fn allows_read_after_assignment() {
     let result = crate::test_support::analyze_source_la(
         r"
 incipit {
-    varia numerus value
+    varia signatus value
     value ← 1
     nota value
 }
@@ -82,7 +82,7 @@ incipit {
 fn allows_sponte_parameter_read_without_body_assignment() {
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(numerus ∪ nihil value vel nulla) → numerus ∪ nihil {
+functio pick(signatus ∪ nihil value vel nulla) → signatus ∪ nihil {
     redde value
 }
 ",
@@ -94,8 +94,8 @@ functio pick(numerus ∪ nihil value vel nulla) → numerus ∪ nihil {
 fn rejects_read_before_assignment_in_branch() {
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(bivalens cond) → numerus {
-    sit numerus value
+functio pick(bivalens cond) → signatus {
+    sit signatus value
     si cond {
         nota value
         value ← 1
@@ -120,8 +120,8 @@ fn rejects_read_after_conditional_assignment() {
     // after the join. This is the soundness case 3a previously missed.
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(bivalens cond) → numerus {
-    varia numerus value
+functio pick(bivalens cond) → signatus {
+    varia signatus value
     si cond { value ← 1 }
     redde value
 }
@@ -146,8 +146,8 @@ fn accepts_initialized_on_all_paths() {
     // initialized after the join.
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(bivalens cond) → numerus {
-    varia numerus value
+functio pick(bivalens cond) → signatus {
+    varia signatus value
     si cond { value ← 1 } secus { value ← 2 }
     redde value
 }
@@ -164,8 +164,8 @@ fn rejects_read_after_partial_discerne_assignment() {
     // EDGE: only one discerne arm assigns the binding; the join must degrade.
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(bivalens flag) → numerus {
-    varia numerus value
+functio pick(bivalens flag) → signatus {
+    varia signatus value
     discerne flag {
         casu verum { value ← 10 }
         casu falsum { tacet }
@@ -189,7 +189,7 @@ functio pick(bivalens flag) → numerus {
 
 #[test]
 fn driver_accepts_initialized_local_with_initializer() {
-    let result = crate::test_support::analyze_source_la(r"incipit { sit numerus n ← 1 nota n }");
+    let result = crate::test_support::analyze_source_la(r"incipit { sit signatus n ← 1 nota n }");
     if result.is_err() {
         let errors = result.diagnostics.clone();
         panic!("expected initialized local to pass definite assignment: {errors:?}");
@@ -202,8 +202,8 @@ fn accepts_fixum_late_init_single_assignment() {
     // then read. This is the deferred-init shape, unified with normal `fixum`.
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(bivalens cond) → numerus {
-    sit numerus value
+functio pick(bivalens cond) → signatus {
+    sit signatus value
     si cond { value ← 1 } secus { value ← 2 }
     redde value
 }
@@ -219,8 +219,8 @@ functio pick(bivalens cond) → numerus {
 fn rejects_second_assignment_to_fixum_with_initializer() {
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick() → numerus {
-    sit numerus value ← 1
+functio pick() → signatus {
+    sit signatus value ← 1
     value ← 2
     redde value
 }
@@ -242,8 +242,8 @@ functio pick() → numerus {
 fn rejects_second_assignment_to_fixum_late_init() {
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick() → numerus {
-    sit numerus value
+functio pick() → signatus {
+    sit signatus value
     value ← 1
     value ← 2
     redde value
@@ -266,8 +266,8 @@ functio pick() → numerus {
 fn accepts_varia_reassignment() {
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick() → numerus {
-    varia numerus value ← 1
+functio pick() → signatus {
+    varia signatus value ← 1
     value ← 2
     value ← 3
     redde value
@@ -286,7 +286,7 @@ fn accepts_repoint_of_bare_parameter() {
     // A write through it stays refused (see `rejects_field_write_through_bare_parameter`).
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(numerus value) → numerus {
+functio pick(signatus value) → signatus {
     value ← 2
     redde value
 }
@@ -302,8 +302,8 @@ functio pick(numerus value) → numerus {
 fn rejects_field_write_through_bare_parameter() {
     let result = crate::test_support::analyze_source_la(
         r"
-genus Punctum { varia numerus x }
-functio pick(Punctum p) → numerus {
+genus Punctum { varia signatus x }
+functio pick(Punctum p) → signatus {
     p.x ← 2
     redde p.x
 }
@@ -327,7 +327,7 @@ fn accepts_in_parameter_reassignment() {
     // may be reassigned freely, unlike owned/de/ex parameters.
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(varia numerus value) → numerus {
+functio pick(varia signatus value) → signatus {
     value ← value * 2
     redde value
 }
@@ -345,7 +345,7 @@ fn accepts_sit_deferred_init_single_assignment() {
     // be assigned exactly once later, then read.
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(bivalens cond) → numerus {
+functio pick(bivalens cond) → signatus {
     sit _ value
     si cond { value ← 1 } secus { value ← 2 }
     redde value
@@ -362,7 +362,7 @@ functio pick(bivalens cond) → numerus {
 fn rejects_second_assignment_to_sit_deferred_init() {
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick() → numerus {
+functio pick() → signatus {
     sit _ value
     value ← 1
     value ← 2
@@ -386,8 +386,8 @@ functio pick() → numerus {
 fn rejects_read_before_fixum_late_init_assignment() {
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick() → numerus {
-    sit numerus value
+functio pick() → signatus {
+    sit signatus value
     nota value
     value ← 1
     redde value
@@ -410,7 +410,7 @@ functio pick() → numerus {
 fn rejects_read_before_sit_deferred_init_assignment() {
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick() → numerus {
+functio pick() → signatus {
     sit _ value
     nota value
     value ← 1
@@ -435,8 +435,8 @@ fn rejects_fixum_late_init_after_partial_branch_assignment() {
     // EDGE: fixum deferred init must be assigned on all paths before read.
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(bivalens cond) → numerus {
-    sit numerus value
+functio pick(bivalens cond) → signatus {
+    sit signatus value
     si cond { value ← 1 }
     redde value
 }
@@ -458,7 +458,7 @@ functio pick(bivalens cond) → numerus {
 fn rejects_sit_deferred_init_after_partial_branch_assignment() {
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(bivalens cond) → numerus {
+functio pick(bivalens cond) → signatus {
     sit _ value
     si cond { value ← 1 }
     redde value
@@ -481,7 +481,7 @@ functio pick(bivalens cond) → numerus {
 fn rejects_second_assignment_to_sit_with_initializer() {
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick() → numerus {
+functio pick() → signatus {
     sit _ value ← 1
     value ← 2
     redde value
@@ -506,8 +506,8 @@ fn rejects_postfix_increment_before_fixum_late_init() {
     // that read before their single plain assignment.
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick() → numerus {
-    sit numerus total
+functio pick() → signatus {
+    sit signatus total
     total ↑
     redde total
 }
@@ -529,8 +529,8 @@ functio pick() → numerus {
 fn rejects_second_postfix_increment_to_fixum_late_init() {
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick() → numerus {
-    sit numerus total
+functio pick() → signatus {
+    sit signatus total
     total ← 1
     total ↑
     redde total
@@ -555,8 +555,8 @@ fn accepts_fixum_late_init_assigned_inside_unbounded_iteration() {
     // deferred fixum assigned inside the loop reads as initialized afterward.
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick() → numerus {
-    sit numerus value
+functio pick() → signatus {
+    sit signatus value
     itera ∞ { value ← 1 }
     redde value
 }
@@ -573,7 +573,7 @@ fn driver_accepts_fixum_and_sit_deferred_init_in_incipit() {
     let result = crate::test_support::analyze_source_la(
         r"
 incipit {
-    sit numerus typed
+    sit signatus typed
     sit _ inferred
     typed ← 7
     inferred ← 8
@@ -593,8 +593,8 @@ fn rejects_read_after_nested_branch_partial_init() {
     // EDGE: nested branches where only the inner si assigns the binding.
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(bivalens outer, bivalens inner) → numerus {
-    sit numerus value
+functio pick(bivalens outer, bivalens inner) → signatus {
+    sit signatus value
     si outer {
         si inner { value ← 1 }
     }
@@ -619,8 +619,8 @@ fn accepts_nested_all_paths_init() {
     // EDGE: nested branches with init on all paths.
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(bivalens outer, bivalens inner) → numerus {
-    varia numerus value
+functio pick(bivalens outer, bivalens inner) → signatus {
+    varia signatus value
     si outer {
         si inner { value ← 1 } secus { value ← 2 }
     } secus { value ← 3 }
@@ -642,8 +642,8 @@ fn rejects_fixum_late_init_after_si_sin_partial_assignment() {
     // the join must degrade to MaybeAssigned and reject the read.
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(bivalens c1, bivalens c2) → numerus {
-    sit numerus value
+functio pick(bivalens c1, bivalens c2) → signatus {
+    sit signatus value
     si c1 { value ← 1 } sin c2 { tacet }
     redde value
 }
@@ -667,8 +667,8 @@ fn rejects_fixum_late_init_after_sin_only_assignment() {
     // the outer join must degrade to MaybeAssigned.
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(bivalens c1, bivalens c2) → numerus {
-    sit numerus value
+functio pick(bivalens c1, bivalens c2) → signatus {
+    sit signatus value
     si c1 { tacet } sin c2 { value ← 1 }
     redde value
 }
@@ -692,8 +692,8 @@ fn rejects_fixum_late_init_after_custodi_partial_assignment() {
     // another skipping; the sequential merge must degrade to MaybeAssigned.
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(bivalens c1, bivalens c2) → numerus {
-    sit numerus value
+functio pick(bivalens c1, bivalens c2) → signatus {
+    sit signatus value
     custodi {
         si c1 ergo value ← 1
         si c2 ergo tacet
@@ -720,8 +720,8 @@ fn rejects_varia_after_custodi_one_sided_assign() {
     // clause only; the sequential merge must degrade.
     let result = crate::test_support::analyze_source_la(
         r"
-functio pick(bivalens c1, bivalens c2) → numerus {
-    varia numerus value
+functio pick(bivalens c1, bivalens c2) → signatus {
+    varia signatus value
     custodi {
         si c1 ergo value ← 1
         si c2 ergo tacet
@@ -776,8 +776,8 @@ fn accepts_conversio_assign_single_fixum_late_init() {
     // may receive its single value through `↤` exactly as through `←`.
     let result = crate::test_support::analyze_source_la(
         r#"
-functio pick() → numerus ⇥ textus {
-    sit numerus value
+functio pick() → signatus ⇥ textus {
+    sit signatus value
     value ↤ "7"
     redde value
 }
@@ -795,8 +795,8 @@ fn rejects_conversio_assign_second_assignment_to_fixum() {
     // write-once binding, matching the ordinary-assignment rule.
     let result = crate::test_support::analyze_source_la(
         r#"
-functio pick() → numerus {
-    sit numerus value ← 1
+functio pick() → signatus {
+    sit signatus value ← 1
     value ↤ "2"
     redde value
 }
@@ -825,7 +825,7 @@ functio pick() → numerus {
 fn let_loop_binder_field_store_is_rejected() {
     crate::test_support::assert_rejects_with_id_la(
         r"
-genus P { varia numerus x = 0 }
+genus P { varia signatus x = 0 }
 functio f(lista<P> ps) {
     itera ex ps sit q { q.x ← 7 }
 }
@@ -838,7 +838,7 @@ functio f(lista<P> ps) {
 fn mut_loop_binder_field_store_stays_accepted() {
     crate::test_support::assert_accepts_la(
         r"
-genus P { varia numerus x = 0 }
+genus P { varia signatus x = 0 }
 functio f(lista<P> ps) {
     itera ex ps varia q { q.x ← 7 }
 }
@@ -850,7 +850,7 @@ functio f(lista<P> ps) {
 fn let_loop_binder_rebind_is_rejected() {
     crate::test_support::assert_rejects_with_id_la(
         r"
-functio f(lista<numerus> xs) {
+functio f(lista<signatus> xs) {
     itera ex xs sit x { x ← x + 1 }
 }
 ",
@@ -862,7 +862,7 @@ functio f(lista<numerus> xs) {
 fn let_lockstep_binder_store_is_rejected() {
     crate::test_support::assert_rejects_with_id_la(
         r"
-functio f(lista<numerus> xs, lista<numerus> ys) {
+functio f(lista<signatus> xs, lista<signatus> ys) {
     itera ex xs cum ys sit a cum b { a ← 1 }
 }
 ",
@@ -874,8 +874,8 @@ functio f(lista<numerus> xs, lista<numerus> ys) {
 fn handled_assignment_exit_and_fallthrough() {
     let accepted = crate::test_support::analyze_source_la(
         r#"
-functio pick() → numerus ⇥ textus {
-    sit numerus value
+functio pick() → signatus ⇥ textus {
+    sit signatus value
     fac {
         value ← 1
     } cape err {
@@ -888,8 +888,8 @@ functio pick() → numerus ⇥ textus {
     assert!(accepted.is_ok(), "{:?}", accepted.diagnostics);
     let rejected = crate::test_support::analyze_source_la(
         r#"
-functio pick() → numerus {
-    varia numerus value
+functio pick() → signatus {
+    varia signatus value
     fac {
         value ← 1
     } cape err {
@@ -910,8 +910,8 @@ functio pick() → numerus {
 fn handled_assignment_catch_reads_incoming_state() {
     let result = crate::test_support::analyze_source_la(
         r#"
-functio pick() → numerus {
-    varia numerus value
+functio pick() → signatus {
+    varia signatus value
     fac {
         value ← 1
     } cape err {
@@ -933,8 +933,8 @@ functio pick() → numerus {
 fn handled_assignment_conditional_catch_and_then_catch() {
     let rejected = crate::test_support::analyze_source_la(
         r#"
-functio pick(bivalens cond) → numerus {
-    varia numerus value
+functio pick(bivalens cond) → signatus {
+    varia signatus value
     si cond {
         value ← 1
     } cape err {
@@ -953,8 +953,8 @@ functio pick(bivalens cond) → numerus {
     );
     let accepted = crate::test_support::analyze_source_la(
         r#"
-functio pick(bivalens cond) → numerus {
-    varia numerus value
+functio pick(bivalens cond) → signatus {
+    varia signatus value
     si cond {
         value ← 1
     } cape err {
@@ -973,12 +973,12 @@ functio pick(bivalens cond) → numerus {
 fn handled_assignment_loop_jumps_and_partial_exit() {
     let accepted = crate::test_support::analyze_source_la(
         r#"
-functio pick() → numerus {
+functio pick() → signatus {
     itera ∞ {
-        varia numerus x
+        varia signatus x
         fac { x ← 1 } cape err { perge }
         nota x
-        varia numerus y
+        varia signatus y
         fac { y ← 2 } cape err { rumpe }
         redde y
     }
@@ -989,8 +989,8 @@ functio pick() → numerus {
     assert!(accepted.is_ok(), "{:?}", accepted.diagnostics);
     let rejected = crate::test_support::analyze_source_la(
         r#"
-functio pick(bivalens cond) → numerus {
-    varia numerus value
+functio pick(bivalens cond) → signatus {
+    varia signatus value
     fac { value ← 1 } cape err {
         si cond { redde 0 }
     }
@@ -1009,8 +1009,8 @@ functio pick(bivalens cond) → numerus {
 fn handled_assignment_both_fallthrough_paths_assign_mutable() {
     let result = crate::test_support::analyze_source_la(
         r#"
-functio pick() → numerus {
-    varia numerus value
+functio pick() → signatus {
+    varia signatus value
     fac { value ← 1 } cape err { value ← 2 }
     redde value
 }
@@ -1023,8 +1023,8 @@ functio pick() → numerus {
 fn handled_assignment_exhaustive_handler_exits() {
     let accepted = crate::test_support::analyze_source_la(
         r#"
-functio pick(bivalens cond) → numerus {
-    sit numerus value
+functio pick(bivalens cond) → signatus {
+    sit signatus value
     fac { value ← 1 } cape err {
         discerne cond {
             casu verum { redde 0 }
@@ -1038,8 +1038,8 @@ functio pick(bivalens cond) → numerus {
     assert!(accepted.is_ok(), "{:?}", accepted.diagnostics);
     let rejected = crate::test_support::analyze_source_la(
         r#"
-functio pick(bivalens cond) → numerus {
-    varia numerus value
+functio pick(bivalens cond) → signatus {
+    varia signatus value
     fac { value ← 1 } cape err {
         discerne cond {
             casu verum { redde 0 }
@@ -1061,10 +1061,10 @@ functio pick(bivalens cond) → numerus {
 fn handled_assignment_panic_and_diverging_loop() {
     let result = crate::test_support::analyze_source_la(
         r#"
-functio pick() → numerus {
-    sit numerus x
+functio pick() → signatus {
+    sit signatus x
     fac { x ← 1 } cape err { mori "bad" }
-    sit numerus y
+    sit signatus y
     fac { y ← 2 } cape err { itera ∞ { tacet } }
     redde x + y
 }
@@ -1077,7 +1077,7 @@ functio pick() → numerus {
 fn handled_assignment_return_paths() {
     let result = crate::test_support::analyze_source_la(
         r#"
-functio pick() → numerus ⇥ textus {
+functio pick() → signatus ⇥ textus {
     fac { redde 1 } cape err { iace "bad" }
 }
 "#,
@@ -1089,8 +1089,8 @@ functio pick() → numerus ⇥ textus {
 fn handled_assignment_rejects_possible_immutable_second_write() {
     let result = crate::test_support::analyze_source_la(
         r#"
-functio pick() → numerus {
-    sit numerus value
+functio pick() → signatus {
+    sit signatus value
     fac { value ← 1 } cape err { value ← 2 }
     redde value
 }
@@ -1107,8 +1107,8 @@ functio pick() → numerus {
 fn handled_assignment_loop_with_break_falls_through() {
     let result = crate::test_support::analyze_source_la(
         r#"
-functio pick(bivalens cond) → numerus {
-    varia numerus value
+functio pick(bivalens cond) → signatus {
+    varia signatus value
     fac { value ← 1 } cape err {
         itera ∞ { si cond { rumpe } }
     }
@@ -1127,8 +1127,8 @@ functio pick(bivalens cond) → numerus {
 fn handled_assignment_guarded_unbounded_loop_may_fall_through() {
     let result = crate::test_support::analyze_source_la(
         r#"
-functio pick(bivalens cond) → numerus {
-    varia numerus value
+functio pick(bivalens cond) → signatus {
+    varia signatus value
     fac { value ← 1 } cape err {
         itera ∞ dum cond { tacet }
     }
@@ -1211,8 +1211,8 @@ fn copy_initialized_immutable_binding_rejects_element_store() {
     let result = crate::test_support::analyze_source_with_config(
         r"
 main {
-    let list<int, size 4> a ← [1, 2, 3, 4]
-    let list<int, size 4> b ← copy a
+    let list<signed, size 4> a ← [1, 2, 3, 4]
+    let list<signed, size 4> b ← copy a
     b[0] ← 9
     print b[0]
 }
@@ -1237,8 +1237,8 @@ fn copy_initialized_mutable_binding_accepts_nested_element_store() {
     let result = crate::test_support::analyze_source_with_config(
         r"
 main {
-    mut list<int, size 4> a ← [1, 2, 3, 4]
-    mut list<int, size 4> b ← copy a
+    mut list<signed, size 4> a ← [1, 2, 3, 4]
+    mut list<signed, size 4> b ← copy a
     if true {
         b[0] ← 9
     }
@@ -1261,8 +1261,8 @@ fn copy_initialized_immutable_binding_rejects_whole_rebind() {
     let result = crate::test_support::analyze_source_with_config(
         r"
 main {
-    let list<int, size 4> a ← [1, 2, 3, 4]
-    let list<int, size 4> b ← copy a
+    let list<signed, size 4> a ← [1, 2, 3, 4]
+    let list<signed, size 4> b ← copy a
     b ← [5, 6, 7, 8]
     print b[0]
 }
@@ -1285,8 +1285,8 @@ fn never_call_branch_needs_initialization_only_after_recovery() {
     for (handler, rejected) in [("", false), ("cape err { nota err }", true)] {
         let source = format!(
             "functio fail() → numquam ⇥ textus {{ iace \"stop\" }}
-             functio choose(bivalens cond) → numerus ⇥ textus {{
-                 sit numerus value
+             functio choose(bivalens cond) → signatus ⇥ textus {{
+                 sit signatus value
                  si cond {{ fail() }} {handler} secus {{ value ← 1 }}
                  redde value
              }}",

@@ -266,9 +266,9 @@ impl<'a> ExprFrame<'a> {
                 self.step_validate_int(what, u32_word)?;
             }
             ExprTask::IntDot { a_signed, b_signed } => {
-                let acc = self.pop("an int dot accumulator")?;
-                let b = self.pop("an int dot operand")?;
-                let a = self.pop("an int dot operand")?;
+                let acc = self.pop("an signed dot accumulator")?;
+                let b = self.pop("an signed dot operand")?;
+                let a = self.pop("an signed dot operand")?;
                 self.values
                     .push(eval_int_dot(&a, &b, &acc, a_signed, b_signed)?);
             }
@@ -474,12 +474,12 @@ impl<'a> ExprFrame<'a> {
                 });
                 self.push_child(acc, path, 2);
                 self.tasks.push(ExprTask::ValidateInt {
-                    what: "an int dot operand",
+                    what: "an signed dot operand",
                     u32_word: true,
                 });
                 self.push_child(b, path, 1);
                 self.tasks.push(ExprTask::ValidateInt {
-                    what: "an int dot operand",
+                    what: "an signed dot operand",
                     u32_word: true,
                 });
                 self.push_child(a, path, 0);

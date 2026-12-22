@@ -115,7 +115,7 @@ fn bounded_record_copy_with_changes_behavior_fixture_lowers() {
         "inherited field is not duplicated:\n{dump}"
     );
     assert!(
-        dump.contains("{sym#5: const int 2, sym#8: %4}"),
+        dump.contains("{sym#5: const signed 2, sym#8: %4}"),
         "copied record must use the duplicated field:\n{dump}"
     );
 }

@@ -118,19 +118,19 @@ fn edge<'a>(edges: &'a [ErrorEdge], callee: &str) -> &'a ErrorEdge {
 }
 
 const PRODUCERS: &str = "
-functio cadit_textum() → numerus ⇥ textus {
+functio cadit_textum() → signatus ⇥ textus {
     iace \"x\"
 }
 
-functio cadit_indicem() → numerus ⇥ IndexFault {
+functio cadit_indicem() → signatus ⇥ IndexFault {
     iace finge IndexFault.NegativeIndex
 }
 
-functio cadit_aliud() → numerus ⇥ textus ∪ IndexFault {
+functio cadit_aliud() → signatus ⇥ textus ∪ IndexFault {
     iace \"y\"
 }
 
-functio cadit_numerum() → numerus ⇥ numerus {
+functio cadit_numerum() → signatus ⇥ numerus {
     iace 7
 }
 ";
@@ -158,7 +158,7 @@ fn mixed_family_caught_errors_source_subunion_injects_on_the_error_edge() {
     let source = format!(
         "{PRODUCERS}\n{}\n",
         r#"
-functio f() → numerus {
+functio f() → signatus {
     fac {
         si verum {
             redde cadit_textum()
@@ -218,7 +218,7 @@ fn mixed_family_caught_errors_compatible_union_is_not_adapted() {
     let source = format!(
         "{PRODUCERS}\n{}\n",
         r#"
-functio f() → numerus {
+functio f() → signatus {
     fac {
         si verum {
             redde cadit_textum()
@@ -262,7 +262,7 @@ fn mixed_family_caught_errors_capta_subset_injection() {
     let source = format!(
         "{PRODUCERS}\n{}\n",
         r#"
-functio f() → numerus {
+functio f() → signatus {
     sit _ r ← capta {
         si verum {
             redde cadit_textum()

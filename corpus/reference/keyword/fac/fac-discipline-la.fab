@@ -31,7 +31,7 @@ incipit {
 
     fac immutata { tacet } cape err { tacet }
 
-    sit () → numerus f ← functio () → numerus { fac purus { redde 1 } }
+    sit () → signatus f ← functio () → signatus { fac purus { redde 1 } }
     console.out ⇇ "§\n"(f())
 }
 

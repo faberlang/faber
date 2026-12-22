@@ -186,7 +186,7 @@ fn deprecated_io_rewrite_manifestless_bytes() {
         (collections, collections_stdout, "", ""),
         (leading, leading_stdout, "", ""),
         (
-            "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn first() → int { write \"a\"\n return 1 }\nfn second() → int { write \"b\"\n return 2 }\nmain {\n let _ line ← read line\n print line\n print true, first(), second()\n warn 42, 73\n debug 62, 91\n}\n",
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn first() → signed { write \"a\"\n return 1 }\nfn second() → signed { write \"b\"\n return 2 }\nmain {\n let _ line ← read line\n print line\n print true, first(), second()\n warn 42, 73\n debug 62, 91\n}\n",
             "one\nabtrue 1 2\n",
             "42 73\n62 91\n",
             "one\n",

@@ -18,7 +18,7 @@ incipit {
     sit textus target ← ad 'solum:iunge' ([dir, "artifact.bin"]) ↦ textus
     sit vacuum prior ← ad 'solum:scribe' ([target, "previous"]) ↦ vacuum
     sit vacuum gestum ← ad 'solum:conde' ([target, "custodia integra"]) ↦ vacuum
-    console.out ⇇ "§\n"(ad 'solum:mensura' (target) ↦ numerus)
+    console.out ⇇ "§\n"(ad 'solum:mensura' (target) ↦ signatus)
     console.out ⇇ "§\n"(ad 'solum:lege' (target) ↦ textus)
     console.out ⇇ "§\n"(ad 'solum:enumera' (dir) ↦ lista<textus>)
     sit vacuum cleanup ← ad 'solum:amputa' (dir) ↦ vacuum

@@ -13,5 +13,5 @@ check_only = true
 
 +++ faber
 main {
-    sit int value ← 1
+    sit signed value ← 1
 }

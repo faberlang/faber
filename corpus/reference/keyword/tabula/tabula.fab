@@ -57,7 +57,7 @@ output must be stable.
 import from "norma:console"
 
 main {
-    mut map<string, int> puncta ← empty
+    mut map<string, signed> puncta ← empty
     puncta["alpha"] ← 1
     puncta["beta"] ← 2
     puncta["gamma"] ← 3
@@ -65,7 +65,7 @@ main {
     console.out ⇇ "§\n"(puncta["alpha"])
     console.out ⇇ "§\n"(puncta["beta"])
     console.out ⇇ "§\n"(puncta["gamma"])
-    let int ∪ none absens ← puncta.get("missing")
+    let signed ∪ none absens ← puncta.get("missing")
     console.out ⇇ "§\n"(absens)
 }
 

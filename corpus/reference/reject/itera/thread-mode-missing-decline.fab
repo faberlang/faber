@@ -16,6 +16,6 @@ check_only = true
 
 +++ faber
 
-fn missing_word(list<int> xs) → void {
+fn missing_word(list<signed> xs) → void {
     for from xs thread { }
 }

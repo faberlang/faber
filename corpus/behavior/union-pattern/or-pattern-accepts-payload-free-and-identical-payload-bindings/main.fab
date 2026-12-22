@@ -8,10 +8,10 @@ check_only = true
 +++ faber
 discretio Eventum {
     Ictus {
-        numerus vis
+        signatus vis
     },
     Tactus {
-        numerus vis
+        signatus vis
     },
     Sonitus,
     Quietus

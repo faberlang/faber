@@ -54,16 +54,16 @@ read with a type test, \texttt{x ⊨ none} or \texttt{x ⊭ none}.
 import from "norma:console"
 
 main {
-    let int x ← 5
-    let int neg ← -x
+    let signed x ← 5
+    let signed neg ← -x
     console.out ⇇ "§\n"(neg)
 
     let bool flag ← true
     let bool non_signum ← ¬ flag
     console.out ⇇ "§\n"(non_signum)
 
-    let int a ← 10
-    let int b ← -3
+    let signed a ← 10
+    let signed b ← -3
     console.out ⇇ "§\n"(a ≻ 0)
     console.out ⇇ "§\n"(a ≺ 0)
     console.out ⇇ "§\n"(b ≻ 0)

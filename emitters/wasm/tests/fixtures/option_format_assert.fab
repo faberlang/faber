@@ -8,8 +8,8 @@ main {
     assert true
     assert 1 ≡ 1 panic "eq"
 
-    let int ∪ none missing ← null
-    let int ∪ none present ← 7
+    let signed ∪ none missing ← null
+    let signed ∪ none present ← 7
     console.write_line(«miss=§»(missing coalesce 0))
     console.write_line(«hit=§»(present coalesce 0))
 

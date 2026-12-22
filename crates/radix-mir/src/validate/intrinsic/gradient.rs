@@ -100,6 +100,7 @@ impl Validator<'_, '_> {
             self.type_kind(ty),
             Type::Primitive(
                 Primitive::Int
+                    | Primitive::Signed
                     | Primitive::Float
                     | Primitive::Bool
                     | Primitive::None

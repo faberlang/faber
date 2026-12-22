@@ -18,7 +18,7 @@ check_only = true
 import from "norma:console"
 
 main {
-    let list<int> xs ← [1, 2, 3]
+    let list<signed> xs ← [1, 2, 3]
 
     for from xs let x until x {
         console.out ⇇ "§\n"(x)

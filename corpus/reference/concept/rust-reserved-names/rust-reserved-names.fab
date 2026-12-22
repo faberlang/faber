@@ -40,17 +40,17 @@ import from "norma:console"
 #   rust-reserved-names.expected — the computed values.
 
 class Cista {
-    mut int box
-    mut int final
+    mut signed box
+    mut signed final
 
-    fn move(int yield, int type) → int {
-        let int match ← yield + type
-        let int box ← match + self.box
+    fn move(signed yield, signed type) → signed {
+        let signed match ← yield + type
+        let signed box ← match + self.box
         return box + self.final
     }
 }
 
-fn pack(int box) → int {
+fn pack(signed box) → signed {
     return box + 1
 }
 

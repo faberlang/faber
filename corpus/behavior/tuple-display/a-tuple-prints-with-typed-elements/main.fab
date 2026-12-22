@@ -12,9 +12,9 @@ import from "norma:console"
 # a decimal as its digits, text quoted, a nested tuple the same way.
 main {
     let d64 a ← 1.25
-    let tuple<d64, int> t ← tuple<d64, int> [a, 3]
+    let tuple<d64, signed> t ← tuple<d64, signed> [a, 3]
     console.out ⇇ "§\n"(t)
-    let tuple<int, int> u ← tuple<int, int> [4, 3]
+    let tuple<signed, signed> u ← tuple<signed, signed> [4, 3]
     console.out ⇇ "§\n"(u)
     let tuple<string, tuple<float, bool>> n ← tuple<string, tuple<float, bool>> ["a", tuple<float, bool> [0.5, true]]
     console.out ⇇ "§\n"(n)

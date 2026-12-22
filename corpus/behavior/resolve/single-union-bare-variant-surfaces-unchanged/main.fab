@@ -14,18 +14,18 @@ importa ex "norma:console"
 # Bare variant use in construction, `discerne` arms, and expression position resolves for one union.
 discretio Nodus {
     Groupus {
-        lista<numerus> filii
+        lista<signatus> filii
     },
     Tessera {
-        numerus geometria
+        signatus geometria
     }
 }
 
-functio make(numerus g) → Nodus {
+functio make(signatus g) → Nodus {
     redde finge Tessera { geometria = g } ∷ Nodus
 }
 
-functio read(Nodus n) → numerus {
+functio read(Nodus n) → signatus {
     discerne n {
         casu Tessera sit geometria {
             redde geometria

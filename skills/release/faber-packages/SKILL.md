@@ -49,8 +49,8 @@ it again inside `+++ faber test` to test both success and failable errors:
 
 ```fab file=src/port.fab
 @ public
-fn parse_port(string raw) → int ⇥ string {
-    let int port ← raw ↦ int ⊥ (-1)
+fn parse_port(string raw) → signed ⇥ string {
+    let signed port ← raw ↦ signed ⊥ (-1)
     if port ≼ 0 {
         throw "invalid port"
     }
@@ -69,7 +69,7 @@ import from "./port" let { parse_port }
 main args args {
     let string raw ← args.get(0) coalesce ""
     mut string err_msg ← ""
-    mut int port ← 0
+    mut signed port ← 0
     do {
         port ← parse_port(raw)
     }
@@ -93,7 +93,7 @@ test "parses valid port" {
 test "rejects invalid port" {
     mut bool failed ← false
     do {
-        let int ? ← parse_port("bad")
+        let signed ? ← parse_port("bad")
     }
     catch err {
         failed ← err ≡ "invalid port"

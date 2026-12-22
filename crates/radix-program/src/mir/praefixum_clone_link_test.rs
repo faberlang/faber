@@ -38,7 +38,7 @@ fn cloned_closure_links_and_runs_imported_call() {
     let dir = dir.as_ref();
     fs::write(
         dir.join("consts.fab"),
-        "@ public\nconst int BASE = 5\n\n@ public\nfn seven() → int { return 7 }\n",
+        "@ public\nconst signed BASE = 5\n\n@ public\nfn seven() → signed { return 7 }\n",
     )
     .unwrap();
     fs::write(

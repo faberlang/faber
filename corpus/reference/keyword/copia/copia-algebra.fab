@@ -49,40 +49,40 @@ import from "norma:console"
 # BACKEND: Go e2e whitelist — copia method surface not yet lowered for Go.
 
 main {
-    mut set<int> primi ← empty
+    mut set<signed> primi ← empty
     primi.add(1)
     primi.add(2)
     primi.add(3)
-    mut set<int> pares ← empty
+    mut set<signed> pares ← empty
     pares.add(2)
     pares.add(4)
     pares.add(6)
-    let set<int> omnes ← primi.union(pares)
-    let set<int> communia ← primi.intersection(pares)
-    let set<int> reliqua ← primi.difference(pares)
-    let set<int> disiuncta ← primi.difference_symmetric(pares)
+    let set<signed> omnes ← primi.union(pares)
+    let set<signed> communia ← primi.intersection(pares)
+    let set<signed> reliqua ← primi.difference(pares)
+    let set<signed> disiuncta ← primi.difference_symmetric(pares)
     let bool subseteqest ← communia.subseteq(omnes)
     let bool supseteqest ← omnes.supseteq(communia)
     let bool subsetest ← communia.subset(omnes)
     let bool supsetest ← omnes.supset(communia)
 
     # copia iteration order is unspecified (design note) — sort before printing
-    mut list<int> omnesOrd ← omnes ↦ list<int>
+    mut list<signed> omnesOrd ← omnes ↦ list<signed>
     omnesOrd.sort()
-    mut list<int> communiaOrd ← communia ↦ list<int>
+    mut list<signed> communiaOrd ← communia ↦ list<signed>
     communiaOrd.sort()
-    mut list<int> reliquaOrd ← reliqua ↦ list<int>
+    mut list<signed> reliquaOrd ← reliqua ↦ list<signed>
     reliquaOrd.sort()
-    mut list<int> disiunctaOrd ← disiuncta ↦ list<int>
+    mut list<signed> disiunctaOrd ← disiuncta ↦ list<signed>
     disiunctaOrd.sort()
     console.out ⇇ "§ § § §\n"(omnesOrd, communiaOrd, reliquaOrd, disiunctaOrd)
     console.out ⇇ "§ § § §\n"(subseteqest, supseteqest, subsetest, supsetest)
-    let set<int> empty_set ← empty
+    let set<signed> empty_set ← empty
     console.out ⇇ "§ § § §\n"(empty_set.subseteq(primi), primi.supseteq(empty_set), primi.subseteq(primi), empty_set.supseteq(empty_set))
     console.out ⇇ "§ § § §\n"(empty_set.subset(primi), primi.supset(empty_set), primi.subset(primi), empty_set.supset(empty_set))
     console.out ⇇ "§ § § §\n"(primi.subseteq(empty_set), empty_set.supseteq(primi), primi.subset(empty_set), empty_set.supset(primi))
     # Equal cardinality alone does not imply inclusion; insertion order does not matter.
-    mut set<int> eadem ← empty
+    mut set<signed> eadem ← empty
     eadem.add(3)
     eadem.add(2)
     eadem.add(1)

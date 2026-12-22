@@ -5,7 +5,7 @@ use radix_syntax::{BinOp, ExprKind, ReduceOp, ScanTotal, SortDirection, StmtKind
 
 #[test]
 fn scan_binder_conversion_tail_is_retained_and_type_before_name_is_refused() {
-    let source = "functio t(tensor<numerus, [4]> xs) → tensor<f32, [4]> { redde scan via summa ex xs apud [i] filum lane sit j ↦ f32 { redde j } }";
+    let source = "functio t(tensor<signatus, [4]> xs) → tensor<f32, [4]> { redde scan via summa ex xs apud [i] filum lane sit j ↦ f32 { redde j } }";
     let result = parse_ok_la(source);
     let program = result.program.expect("program");
     let StmtKind::Func(function) = &program.statements[0].kind else {
@@ -27,7 +27,7 @@ fn scan_binder_conversion_tail_is_retained_and_type_before_name_is_refused() {
     ));
 
     let bad = parse_program_la(
-        "functio t(tensor<numerus, [4]> xs) → tensor<numerus, [4]> { redde scan via summa ex xs apud [i] filum lane sit f32 j { redde j } }",
+        "functio t(tensor<signatus, [4]> xs) → tensor<signatus, [4]> { redde scan via summa ex xs apud [i] filum lane sit f32 j { redde j } }",
     );
     let error = bad
         .errors
@@ -58,7 +58,7 @@ fn scan_binder_conversion_tail_is_retained_and_type_before_name_is_refused() {
 
 #[test]
 fn scan_node_keeps_default_inclusive_row_major_order() {
-    let source = "functio t(tensor<numerus, [4]> xs) → tensor<numerus, [4]> { redde scan via summa ex xs apud [i] filum lane sit value { redde value } }";
+    let source = "functio t(tensor<signatus, [4]> xs) → tensor<signatus, [4]> { redde scan via summa ex xs apud [i] filum lane sit value { redde value } }";
     let result = parse_ok_la(source);
     let program = result.program.expect("program");
     let StmtKind::Func(function) = &program.statements[0].kind else {
@@ -81,7 +81,7 @@ fn scan_node_keeps_default_inclusive_row_major_order() {
 
 #[test]
 fn scan_node_keeps_explicit_total_order_and_group_clauses() {
-    let source = "functio t(tensor<numerus, [4]> xs, tensor<numerus, [4]> keys) → tensor<numerus, [4]> { redde scan via summa total exclusive ex xs apud [i] pro keys[i] order descendens filum lane sit value { redde value } }";
+    let source = "functio t(tensor<signatus, [4]> xs, tensor<signatus, [4]> keys) → tensor<signatus, [4]> { redde scan via summa total exclusive ex xs apud [i] pro keys[i] order descendens filum lane sit value { redde value } }";
     let result = parse_ok_la(source);
     let program = result.program.expect("program");
     let StmtKind::Func(function) = &program.statements[0].kind else {
@@ -100,7 +100,7 @@ fn scan_node_keeps_explicit_total_order_and_group_clauses() {
 
 #[test]
 fn trailing_coalesce_wraps_the_whole_scan_expression() {
-    let source = "functio t(tensor<numerus, [4]> xs) → tensor<numerus, [4]> { redde scan via summa ex xs apud [i] filum lane sit value { redde value } vel xs }";
+    let source = "functio t(tensor<signatus, [4]> xs) → tensor<signatus, [4]> { redde scan via summa ex xs apud [i] filum lane sit value { redde value } vel xs }";
     let result = parse_ok_la(source);
     let program = result.program.expect("program");
     let StmtKind::Func(function) = &program.statements[0].kind else {
@@ -124,7 +124,7 @@ fn scan_retains_positional_operators_for_semantic_refusal() {
         ("argminima", ReduceOp::ArgMin),
     ] {
         let source = format!(
-            "functio t(tensor<numerus, [4]> xs) → tensor<numerus, [4]> {{ redde scan via {word} ex xs apud [i] filum lane sit value {{ redde value }} }}"
+            "functio t(tensor<signatus, [4]> xs) → tensor<signatus, [4]> {{ redde scan via {word} ex xs apud [i] filum lane sit value {{ redde value }} }}"
         );
         let result = parse_ok_la(&source);
         let program = result.program.expect("program");
@@ -146,7 +146,7 @@ fn scan_retains_positional_operators_for_semantic_refusal() {
 fn scan_order_rejects_a_declared_policy_parameter_and_glyph() {
     for order in ["V", "unknown", "∑"] {
         let source = format!(
-            "functio t<via V>(tensor<numerus, [4]> xs) → tensor<numerus, [4]> {{ redde scan via summa ex xs apud [i] order {order} filum lane sit value {{ redde value }} }}"
+            "functio t<via V>(tensor<signatus, [4]> xs) → tensor<signatus, [4]> {{ redde scan via summa ex xs apud [i] order {order} filum lane sit value {{ redde value }} }}"
         );
         let result = parse_program_la(&source);
         let error = result
@@ -170,7 +170,7 @@ fn scan_order_rejects_a_declared_policy_parameter_and_glyph() {
 
 #[test]
 fn scan_via_rejects_claimed_non_operator_keyword() {
-    let source = "functio t(tensor<numerus, [4]> xs) → tensor<numerus, [4]> { redde scan via ex ex xs apud [i] filum lane sit value { redde value } }";
+    let source = "functio t(tensor<signatus, [4]> xs) → tensor<signatus, [4]> { redde scan via ex ex xs apud [i] filum lane sit value { redde value } }";
     let result = parse_program_la(source);
     assert!(
         result.errors.iter().any(|error| {
@@ -188,7 +188,7 @@ fn scan_via_rejects_claimed_non_operator_keyword() {
 
 #[test]
 fn scan_via_parses_unclaimed_word_as_param() {
-    let source = "functio t<via V>(tensor<numerus, [4]> xs) → tensor<numerus, [4]> { redde scan via V ex xs apud [i] filum lane sit value { redde value } }";
+    let source = "functio t<via V>(tensor<signatus, [4]> xs) → tensor<signatus, [4]> { redde scan via V ex xs apud [i] filum lane sit value { redde value } }";
     let result = parse_ok_la(source);
     let program = result.program.expect("program");
     let StmtKind::Func(function) = &program.statements[0].kind else {
@@ -208,7 +208,7 @@ fn scan_via_parses_unclaimed_word_as_param() {
 
 #[test]
 fn scan_via_rejects_operator_glyph() {
-    let source = "functio t(tensor<numerus, [4]> xs) → tensor<numerus, [4]> { redde scan via ∑ ex xs apud [i] filum lane sit value { redde value } }";
+    let source = "functio t(tensor<signatus, [4]> xs) → tensor<signatus, [4]> { redde scan via ∑ ex xs apud [i] filum lane sit value { redde value } }";
     let result = parse_program_la(source);
     assert!(
         result

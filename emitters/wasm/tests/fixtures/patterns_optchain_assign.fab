@@ -4,7 +4,7 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-type Op = (int) → int
+type Op = (signed) → signed
 
 enum Color {
     Red,
@@ -13,14 +13,14 @@ enum Color {
 }
 
 union Ev {
-    Hit { int vis },
-    Touch { int vis },
+    Hit { signed vis },
+    Touch { signed vis },
     Sound,
     Quiet
 }
 
 class Leaf {
-    let int value
+    let signed value
 }
 
 class Branch {
@@ -32,15 +32,15 @@ class Tree {
 }
 
 class Box {
-    mut int v
-    mut list<int> xs
+    mut signed v
+    mut list<signed> xs
 
-    fn inc(int d) → int {
+    fn inc(signed d) → signed {
         self.v ← self.v + d
         return self.v
     }
 
-    fn maybe_v(bool ok) → int ∪ none {
+    fn maybe_v(bool ok) → signed ∪ none {
         if ok then return self.v
 
         return null
@@ -48,38 +48,38 @@ class Box {
 }
 
 class Holder {
-    mut (int) → int cb optional
-    mut list<int> xs
+    mut (signed) → signed cb optional
+    mut list<signed> xs
     mut list<float> fs
     mut list<Box> boxes
     mut map<string, float> fm
     mut map<string, string> sm
     mut map<string, Box> bm
-    mut list<int ∪ none> oxs
-    mut map<string, int ∪ none> om
+    mut list<signed ∪ none> oxs
+    mut map<string, signed ∪ none> om
     mut i128 w
     mut list<i128> ws
 }
 
 class FnBox {
-    let (int) → int cb
+    let (signed) → signed cb
 }
 
-fn shout(int x) → int {
+fn shout(signed x) → signed {
     return x + 100
 }
 
-fn probe_idx() → int {
+fn probe_idx() → signed {
     console.out ⇇ "§\n"("idx-eval")
     return 1
 }
 
-fn probe_arg() → int {
+fn probe_arg() → signed {
     console.out ⇇ "§\n"("arg-eval")
     return 5
 }
 
-fn classify_color(Color c) → int {
+fn classify_color(Color c) → signed {
     switch c {
         case Color.Red { return 1 }
         case Color.Green { return 2 }
@@ -87,7 +87,7 @@ fn classify_color(Color c) → int {
     }
 }
 
-fn classify_opt_int(int ∪ none x) → string {
+fn classify_opt_int(signed ∪ none x) → string {
     switch x {
         case 3 { return "three" }
         case -1 { return "neg-one" }
@@ -103,7 +103,7 @@ fn classify_opt_str(string ∪ none s) → string {
     }
 }
 
-fn classify_neg_int(int n) → string {
+fn classify_neg_int(signed n) → string {
     switch n {
         case -255 { return "neg-hex" }
         case -1 { return "neg-one" }
@@ -121,7 +121,7 @@ fn classify_neg_float(float x) → string {
     }
 }
 
-fn classify_wide(i128 w) → int {
+fn classify_wide(i128 w) → signed {
     switch w {
         case -18446744073709551615 { return 1 }
         case -1 { return 2 }
@@ -131,7 +131,7 @@ fn classify_wide(i128 w) → int {
     }
 }
 
-fn classify_ev_alias(Ev e) → int {
+fn classify_ev_alias(Ev e) → signed {
     match e {
         case Hit as whole { return 10 }
         case Touch let v { return v }
@@ -139,7 +139,7 @@ fn classify_ev_alias(Ev e) → int {
     }
 }
 
-fn classify_ev_or_bind(Ev e) → int {
+fn classify_ev_or_bind(Ev e) → signed {
     match e {
         case Hit let v or Touch let v { return v }
         case Sound or Quiet { return 0 }
@@ -153,14 +153,14 @@ fn make_box(bool ok) → Box ∪ none {
 }
 
 fn make_fn_box(bool ok) → FnBox ∪ none {
-    if ok then return FnBox { cb ← fn (int x) ∴ x * 3 }
+    if ok then return FnBox { cb ← fn (signed x) ∴ x * 3 }
 
     return null
 }
 
-fn make_opt_list(bool ok) → list<int> ∪ none {
+fn make_opt_list(bool ok) → list<signed> ∪ none {
     if ok {
-        let list<int> xs ← [10, 20, 30]
+        let list<signed> xs ← [10, 20, 30]
         return xs
     }
 
@@ -176,9 +176,9 @@ fn make_opt_float_list(bool ok) → list<float> ∪ none {
     return null
 }
 
-fn make_opt_map(bool ok) → map<string, int> ∪ none {
+fn make_opt_map(bool ok) → map<string, signed> ∪ none {
     if ok {
-        let map<string, int> m ← {"a": 7}
+        let map<string, signed> m ← {"a": 7}
         return m
     }
 
@@ -201,8 +201,8 @@ main {
     console.out ⇇ "tr:§,§\n"(full.branch?leaf?value, bare.branch?leaf?value)
     console.out ⇇ "tr-opt:§,§\n"(full?branch?leaf?value, bare?branch?leaf?value)
 
-    let list<int> ∪ none ol_yes ← make_opt_list(true)
-    let list<int> ∪ none ol_no ← make_opt_list(false)
+    let list<signed> ∪ none ol_yes ← make_opt_list(true)
+    let list<signed> ∪ none ol_no ← make_opt_list(false)
     console.out ⇇ "oli:§\n"(ol_no?[probe_idx()])
     console.out ⇇ "oli:§\n"(ol_yes?[probe_idx()])
     console.out ⇇ "oloob:§\n"(ol_yes?[99])
@@ -211,8 +211,8 @@ main {
     let list<float> ∪ none of_no ← make_opt_float_list(false)
     console.out ⇇ "olf:§,§\n"(of_yes?[0], of_no?[0])
 
-    let map<string, int> ∪ none om_yes ← make_opt_map(true)
-    let map<string, int> ∪ none om_no ← make_opt_map(false)
+    let map<string, signed> ∪ none om_yes ← make_opt_map(true)
+    let map<string, signed> ∪ none om_no ← make_opt_map(false)
     console.out ⇇ "omi:§,§,§\n"(om_yes?["a"], om_yes?["miss"], om_no?["a"])
 
     let Box ∪ none bx_yes ← make_box(true)
@@ -233,7 +233,7 @@ main {
     console.out ⇇ "opc:§\n"(op_yes?(probe_arg()))
 
     mut Holder h ← Holder {
-        cb ← fn (int x) ∴ x * 2,
+        cb ← fn (signed x) ∴ x * 2,
         xs ← [1, 2],
         fs ← [0.5],
         boxes ← [Box { v ← 4, xs ← [] }],
@@ -260,8 +260,8 @@ main {
     console.out ⇇ "hcb:§\n"(h_empty.cb?(probe_arg()))
     console.out ⇇ "hcb:§\n"(h.cb?(probe_arg()))
 
-    let int idx ← 1
-    let int plain ← 77
+    let signed idx ← 1
+    let signed plain ← 77
     h.xs[idx] ← 99
     h.fs[0] ← 3.25
     h.boxes[0].v ← 88

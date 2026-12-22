@@ -67,7 +67,7 @@ fn seams_of(source: &str) -> (Seams, test_support::AnalyzedFixture) {
 /// typed `vacuum`, not the assignment slot's type.
 #[test]
 fn in_place_numeric_twin_is_typed_vacuum() {
-    let (seams, result) = seams_of("incipit {\n    varia numerus x ← 1\n    x.adde(2)\n}\n");
+    let (seams, result) = seams_of("incipit {\n    varia signatus x ← 1\n    x.adde(2)\n}\n");
     assert_eq!(
         seams.assign_types.len(),
         1,
@@ -86,7 +86,7 @@ fn in_place_numeric_twin_is_typed_vacuum() {
 #[test]
 fn a_preflight_refusal_does_not_reach_the_next_statement() {
     let result = test_support::analyze_source_la(
-        "incipit {\n  sit tf32[2, 3] s ← vacua\n  sit _ r ← s.expande([2, 4, 3], axis 5)\n  sit numerus n ← 9\n}\n",
+        "incipit {\n  sit tf32[2, 3] s ← vacua\n  sit _ r ← s.expande([2, 4, 3], axis 5)\n  sit signatus n ← 9\n}\n",
     );
     assert!(!result.is_ok(), "the out-of-range axis is refused");
     let ids: Vec<radix_diagnostics::DiagnosticId> = result
@@ -123,7 +123,7 @@ fn a_preflight_refusal_does_not_reach_the_next_statement() {
 #[test]
 fn the_store_site_belongs_to_the_stored_node_only() {
     let (seams, result) = seams_of(
-        "incipit {\nsit numerus n ← 200\nvaria u8 x ← 100\nsit u8 y ← 50\nsit u8 z ← x * 3 / 2\nnota z\nnota n\nnota y\n}\n",
+        "incipit {\nsit signatus n ← 200\nvaria u8 x ← 100\nsit u8 y ← 50\nsit u8 z ← x * 3 / 2\nnota z\nnota n\nnota y\n}\n",
     );
     assert_eq!(
         seams.implicit_stores,

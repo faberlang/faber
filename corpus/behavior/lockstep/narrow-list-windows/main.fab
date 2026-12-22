@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn first(list<i16> xs, i16 n) → int {
+fn first(list<i16> xs, i16 n) → signed {
     mut i32 total ← 0
 
     for from xs[0 ‥ n] let x {

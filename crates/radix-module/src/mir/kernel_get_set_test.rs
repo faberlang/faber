@@ -25,8 +25,8 @@ fn k<size H, size W>(tensor<f32, [H, W]> src, mut tensor<f32, [H, W]> dst) → v
 }
 
 @ cli "kernel-get-set"
-@ operand int rows
-@ operand int cols
+@ operand signed rows
+@ operand signed cols
 main args args {
     let size R ← args.rows
     let size C ← args.cols

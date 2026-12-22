@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1137"]
 
 +++ faber
-functio f(tensor<numerus, [2]> xs, numerus end) → tensor<numerus, [2]> {
+functio f(tensor<signatus, [2]> xs, signatus end) → tensor<signatus, [2]> {
     redde xs.sectio(0, end)
 }

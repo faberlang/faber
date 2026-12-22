@@ -124,7 +124,7 @@ const EVM_CONTRACT: &str = r#"
 @ contract { target = "evm" }
 class Arithmetic {
     @ public
-    fn add(int a, int b) → int { return a + b }
+    fn add(signed a, signed b) → signed { return a + b }
 }
 main { print 7 }
 "#;

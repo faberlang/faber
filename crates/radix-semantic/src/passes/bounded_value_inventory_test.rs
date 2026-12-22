@@ -187,14 +187,14 @@ fn sweep_sources(root: &Path) -> Vec<(String, String)> {
 #[test]
 fn bounded_type_inventory_recognizes_bracketed_extents_in_both_locales() {
     for source in [
-        "let list<int, [4]> xs ← [1]",
-        "sit lista<numerus, [4]> xs ← [1]",
-        "let queue<int,  [4]> xs ← []",
-        "sit acervus<numerus, [4]> xs ← []",
+        "let list<signed, [4]> xs ← [1]",
+        "sit lista<signatus, [4]> xs ← [1]",
+        "let queue<signed,  [4]> xs ← []",
+        "sit acervus<signatus, [4]> xs ← []",
     ] {
         assert!(mentions_bounded_type(source), "{source}");
     }
-    assert!(!mentions_bounded_type("let list<int> xs ← []"));
+    assert!(!mentions_bounded_type("let list<signed> xs ← []"));
 }
 
 #[test]
@@ -357,7 +357,7 @@ fn unanalyzed_report_flags_parse_failure_but_not_analyzed_errors() {
     // A semantic error raised after lowering keeps its HIR: the acquisition
     // surface ran, so the section is analyzed and carries no report.
     let captured = analyze(
-        "main {\n    let list<int, size 4> values ← [1]\n    let () → int read ← fn () → int ∴ values[0]\n    print read()\n}\n",
+        "main {\n    let list<signed, size 4> values ← [1]\n    let () → signed read ← fn () → signed ∴ values[0]\n    print read()\n}\n",
     );
     assert!(
         captured

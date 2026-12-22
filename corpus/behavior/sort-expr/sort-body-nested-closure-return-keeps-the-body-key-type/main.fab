@@ -10,7 +10,7 @@ importa ex "norma:console"
 
 incipit {
     sit lista<textus> dump ← ["s"]
-    sit lista<numerus> xs ← [3, 1, 2]
+    sit lista<signatus> xs ← [3, 1, 2]
     console.out ⇇ "§\n"(ordinata via ascendens ex xs sit x {
         redde x
         console.out ⇇ "§\n"(functio () → textus {

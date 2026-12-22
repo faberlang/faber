@@ -21,10 +21,10 @@ fn instant_narrow_reads_infer_text_catch_and_preserve_in_range_default() {
         }
     }
     let source = r#"
-functio read(instans t) → numerus {
+functio read(instans t) → signatus {
     fac {
         sit i8 x ← t ↦ i8
-        redde x ↦ numerus
+        redde x ↦ signatus
     } cape err {
         redde -1
     }

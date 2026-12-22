@@ -16,11 +16,11 @@ import from "./params"
 
 # The grid is a fixed 8 x 8; the extent still flows through Meta as runtime
 # values, exactly as the file-driven program's terrain.json would carry them.
-const int GRID = 8
+const signed GRID = 8
 
 @ public
-fn meta_sized(int grid_n) → params.Meta {
-    mut int geo_step ← 16
+fn meta_sized(signed grid_n) → params.Meta {
+    mut signed geo_step ← 16
 
     if grid_n ≻ geo_step {
         geo_step ← grid_n
@@ -37,7 +37,7 @@ fn meta() → params.Meta {
 # Bed elevation of cell (x, y): west ocean sloping to -200 m, east land
 # rising, and a bump island around (0.3 N, 0.5 N).
 @ public
-fn terrain_z_sized(int grid_n, int x, int y) → float {
+fn terrain_z_sized(signed grid_n, signed x, signed y) → float {
     let float n ← grid_n ↦ float
     let float fx ← x ↦ float
     let float fy ← y ↦ float
@@ -55,7 +55,7 @@ fn terrain_z_sized(int grid_n, int x, int y) → float {
 }
 
 @ public
-fn terrain_z(int x, int y) → float {
+fn terrain_z(signed x, signed y) → float {
     return terrain_z_sized(GRID, x, y)
 }
 

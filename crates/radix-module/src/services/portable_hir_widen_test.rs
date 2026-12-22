@@ -109,7 +109,7 @@ locale = "en"
 +++ faber
 @ cli { name = "tool" }
 @ option { binding = count, long = "count", type = int, coalesce = 2 }
-main args args { let int x ← args.count }
+main args args { let signed x ← args.count }
 "#;
     let config = Config::default().with_dev_locale_root();
     let hir = emit_portable_hir_document(&config, "main.fab", source).unwrap();
@@ -164,7 +164,7 @@ fn post_decode_host_float_widen_leaves_canonical_document_unchanged() {
 
 #[test]
 fn executable_hir_evaluates_comptime_initializers_uniformly_without_widening() {
-    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int ANSWER = comptime { return 2 + 3 }\nfn chain(f32 a, f32 b) → f32 { return (a + b) - a }\nmain { print ANSWER }\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst signed ANSWER = comptime { return 2 + 3 }\nfn chain(f32 a, f32 b) → f32 { return (a + b) - a }\nmain { print ANSWER }\n";
     let config = Config::default().with_dev_locale_root();
     let canonical = emit_executable_hir_document(&config, "exec.fab", source, false).unwrap();
     let split = crate::driver::split_frontmatter(&canonical.text).unwrap();

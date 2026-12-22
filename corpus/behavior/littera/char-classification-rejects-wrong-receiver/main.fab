@@ -6,6 +6,6 @@ diagnostics = ["E0547"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus n ← 1
+    sit signatus n ← 1
     console.out ⇇ "§\n"(n.digit())
 }

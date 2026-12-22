@@ -8,10 +8,10 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut list<int> acc ← [0, 0, 0, 0, 0, 0, 0, 33554432]
+    mut list<signed> acc ← [0, 0, 0, 0, 0, 0, 0, 33554432]
 
     for reverse 1 … 7 let l {
-        let int previous ← l - 1
+        let signed previous ← l - 1
         acc[previous] ← acc[previous] + (acc[l] ⇒ 24)
         acc[l] ← acc[l] ∧ 16777215
     }
@@ -19,26 +19,26 @@ main {
     console.out ⇇ "§ §\n"(acc[6], acc[7])
 
     for range 1 ‥ 1 let l {
-        let int previous ← l - 1
+        let signed previous ← l - 1
         acc[previous] ← 99
     }
 
     console.out ⇇ "§\n"(acc[0])
 
-    mut list<int> chain ← [0, 0, 0, 0, 0, 0, 0, 281474976710656]
+    mut list<signed> chain ← [0, 0, 0, 0, 0, 0, 0, 281474976710656]
 
     for reverse 1 … 7 let l {
-        let int previous ← l - 1
+        let signed previous ← l - 1
         chain[previous] ← chain[previous] + (chain[l] ⇒ 24)
         chain[l] ← chain[l] ∧ 16777215
     }
 
     console.out ⇇ "§ § §\n"(chain[5], chain[6], chain[7])
 
-    mut list<int> negative ← [0, 0, -33554432]
+    mut list<signed> negative ← [0, 0, -33554432]
 
     for reverse 1 … 2 let l {
-        let int previous ← l - 1
+        let signed previous ← l - 1
         negative[previous] ← negative[previous] + (negative[l] ⇒ 24)
         negative[l] ← negative[l] ∧ 16777215
     }

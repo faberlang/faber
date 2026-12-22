@@ -41,8 +41,8 @@ import from "norma:console"
 
 main {
     # Two plain lists.
-    mut list<int> xs ← [1, 2]
-    let list<int> ys ← [3, 4, 5]
+    mut list<signed> xs ← [1, 2]
+    let list<signed> ys ← [3, 4, 5]
     xs.extend(ys)
     console.out ⇇ "§\n"(xs)
 
@@ -51,7 +51,7 @@ main {
     console.out ⇇ "§\n"(xs)
 
     # An empty argument changes nothing.
-    let list<int> none_yet ← empty
+    let list<signed> none_yet ← empty
     xs.extend(none_yet)
     console.out ⇇ "§\n"(xs.length())
 

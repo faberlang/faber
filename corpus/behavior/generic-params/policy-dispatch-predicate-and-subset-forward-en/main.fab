@@ -7,9 +7,9 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn adjust<via Dir ∈ [asc, desc] = asc>(int x) → int {
-    let int sign ← when Dir ≡ asc then 1 else -1
-    mut int bonus ← 0
+fn adjust<via Dir ∈ [asc, desc] = asc>(signed x) → signed {
+    let signed sign ← when Dir ≡ asc then 1 else -1
+    mut signed bonus ← 0
 
     if Dir ≢ asc {
         bonus ← 10
@@ -18,7 +18,7 @@ fn adjust<via Dir ∈ [asc, desc] = asc>(int x) → int {
     return x * sign + bonus
 }
 
-fn forward_asc<via Sub ∈ [asc]>(int x) → int {
+fn forward_asc<via Sub ∈ [asc]>(signed x) → signed {
     return adjust<via Sub>(x)
 }
 

@@ -23,37 +23,37 @@ import from "./intake"
 
 @ public
 class DedupResolveStats {
-    mut int backrefs_seen = 0
-    mut int backrefs_resolved = 0
-    mut int backrefs_unresolved = 0
-    mut int cache_hits = 0
-    mut int slice_reads = 0
-    mut int cycle_guards = 0
+    mut signed backrefs_seen = 0
+    mut signed backrefs_resolved = 0
+    mut signed backrefs_unresolved = 0
+    mut signed cache_hits = 0
+    mut signed slice_reads = 0
+    mut signed cycle_guards = 0
 }
 
 @ public
 class DeclTable {
     let string path
-    let int file_bytes
-    let int max_depth
+    let signed file_bytes
+    let signed max_depth
     let string charon_version
     let string crate_name
     let string preset
     let string target
-    let int pointer_width
+    let signed pointer_width
     let bool overflow_checks
     let bool ∪ none ub_checks
     let bool ∪ none contract_checks
     let string sha256
-    let int max_depth_seen
+    let signed max_depth_seen
     let string encoding_mode
     let bool has_errors
-    let int ok_count
-    let int skipped_count
-    let int error_count
-    let int missing_count
-    let int local_count
-    let int foreign_count
+    let signed ok_count
+    let signed skipped_count
+    let signed error_count
+    let signed missing_count
+    let signed local_count
+    let signed foreign_count
     let string files_json
     let list<intake.DeclSlice> fun_slices
     let list<intake.DeclSlice> type_slices
@@ -62,7 +62,7 @@ class DeclTable {
     let list<intake.DeclSlice> trait_impl_slices
     let list<intake.DeclHeader> headers
     let intake.SliceTable dedup_slices
-    mut map<string, int> slot_by_typed_id = empty
+    mut map<string, signed> slot_by_typed_id = empty
     mut map<string, value> resolved_cache = empty
     mut map<string, bool> in_progress = empty
     mut map<string, string> name_cache = empty
@@ -73,9 +73,9 @@ class DeclTable {
     mut list<b8> ∪ none mem_bytes = null
     mut string ∪ none cached_text = null
     mut bool cached_text_tried = false
-    mut list<int> cached_cont_bytes = []
-    mut int tmp_off = -1
-    mut int tmp_len = 0
+    mut list<signed> cached_cont_bytes = []
+    mut signed tmp_off = -1
+    mut signed tmp_len = 0
 }
 
 @ public
@@ -83,11 +83,11 @@ class DeclTableLoadResult {
     let bool ok
     let DeclTable ∪ none table
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
-fn build_slot_map(list<intake.DeclHeader> headers) → map<string, int> {
-    mut map<string, int> m ← empty
+fn build_slot_map(list<intake.DeclHeader> headers) → map<string, signed> {
+    mut map<string, signed> m ← empty
 
     for from headers let h {
         if ¬ m.has(h.typed_id) {
@@ -99,7 +99,7 @@ fn build_slot_map(list<intake.DeclHeader> headers) → map<string, int> {
 }
 
 @ public
-fn from_intake_result(string path, int max_depth, intake.IntakeResult res, list<b8> ∪ none mem_bytes) → DeclTableLoadResult {
+fn from_intake_result(string path, signed max_depth, intake.IntakeResult res, list<b8> ∪ none mem_bytes) → DeclTableLoadResult {
     if ¬ res.ok or res.summary ≡ null {
         let diagnostic.Diagnostic diag ← when res.error ≢ null then res.error else diagnostic.make_diagnostic("intake", "scan_failed", null, null, "streaming LLBC intake failed")
         return DeclTableLoadResult { ok ← false, table ← null, error ← diag, exit_code ← res.exit_code }
@@ -111,32 +111,32 @@ fn from_intake_result(string path, int max_depth, intake.IntakeResult res, list<
 }
 
 @ public
-fn load_decl_table(string path, int max_bytes, int max_depth) → DeclTableLoadResult {
+fn load_decl_table(string path, signed max_bytes, signed max_depth) → DeclTableLoadResult {
     let intake.IntakeOptions opts ← intake.IntakeOptions { max_bytes ← max_bytes, max_depth ← max_depth, chunk_bytes ← intake.DEFAULT_CHUNK_BYTES, compute_digest ← true, capture_sections ← ["fun", "type", "global", "trait_decl", "trait_impl"], capture_body_ids ← [], max_captured_body_bytes ← 0 }
     let intake.IntakeResult res ← intake.scan_file_streaming(path, opts)
     return from_intake_result(path, max_depth, res, null)
 }
 
 @ public
-fn load_decl_table_from_bytes(string label, list<b8> raw_bytes, int max_bytes, int max_depth) → DeclTableLoadResult {
+fn load_decl_table_from_bytes(string label, list<b8> raw_bytes, signed max_bytes, signed max_depth) → DeclTableLoadResult {
     let intake.IntakeOptions opts ← intake.IntakeOptions { max_bytes ← max_bytes, max_depth ← max_depth, chunk_bytes ← intake.DEFAULT_CHUNK_BYTES, compute_digest ← false, capture_sections ← ["fun", "type", "global", "trait_decl", "trait_impl"], capture_body_ids ← [], max_captured_body_bytes ← 0 }
     let intake.IntakeResult res ← intake.scan_bytes(label, raw_bytes, opts)
     return from_intake_result(label, max_depth, res, raw_bytes)
 }
 
-fn build_cont_bytes(string ∪ none text) → list<int> {
+fn build_cont_bytes(string ∪ none text) → list<signed> {
     if text ≡ null then return []
 
     ref list<b8> bv ← text.bytes()
-    let int blen ← bv.length()
+    let signed blen ← bv.length()
 
     if blen ≡ text.length() then return []
 
-    mut list<int> out ← []
-    mut int i ← 0
+    mut list<signed> out ← []
+    mut signed i ← 0
 
     for ∞ while i ≺ blen {
-        let int b ← (bv[i] ↦ u8) ↦ int
+        let signed b ← (bv[i] ↦ u8) ↦ signed
 
         if b ≽ 128 and b ≺ 192 {
             out.append(i)
@@ -184,9 +184,9 @@ fn locate_decl_ok_slice(mut DeclTable tbl, string typed_id) → bool {
 }
 
 @ public
-fn locate_dedup_slice(mut DeclTable tbl, int ns_id, int did) → bool {
-    let int off ← intake.get_dedup_slice_offset(tbl.dedup_slices, ns_id, did)
-    let int len ← intake.get_dedup_slice_length(tbl.dedup_slices, ns_id, did)
+fn locate_dedup_slice(mut DeclTable tbl, signed ns_id, signed did) → bool {
+    let signed off ← intake.get_dedup_slice_offset(tbl.dedup_slices, ns_id, did)
+    let signed len ← intake.get_dedup_slice_length(tbl.dedup_slices, ns_id, did)
 
     if off ≺ 0 or len ≼ 0 then return false
 
@@ -195,7 +195,7 @@ fn locate_dedup_slice(mut DeclTable tbl, int ns_id, int did) → bool {
     return true
 }
 
-fn read_slice_text(mut DeclTable tbl, int offset, int length) → string ∪ none {
+fn read_slice_text(mut DeclTable tbl, signed offset, signed length) → string ∪ none {
     if offset ≺ 0 or length ≼ 0 then return null
 
     tbl.stats.slice_reads ↑
@@ -205,8 +205,8 @@ fn read_slice_text(mut DeclTable tbl, int offset, int length) → string ∪ non
         if offset + length ≻ mem.length() then return null
 
         mut list<b8> out ← []
-        mut int i ← offset
-        let int end_pos ← offset + length
+        mut signed i ← offset
+        let signed end_pos ← offset + length
 
         for ∞ while i ≺ end_pos {
             out.append(mem[i])
@@ -234,7 +234,7 @@ fn read_slice_text(mut DeclTable tbl, int offset, int length) → string ∪ non
     }
 }
 
-fn parse_slice_value_opts(mut DeclTable tbl, int offset, int length, bool skip_unused) → fast_json.ParseOutcome {
+fn parse_slice_value_opts(mut DeclTable tbl, signed offset, signed length, bool skip_unused) → fast_json.ParseOutcome {
     let string ∪ none text ← read_slice_text(mut tbl, offset, length)
 
     if text ≡ null then return fast_json.ParseOutcome { ok ← false, root ← null, saw_wrapper ← false }
@@ -242,7 +242,7 @@ fn parse_slice_value_opts(mut DeclTable tbl, int offset, int length, bool skip_u
     return fast_json.parse_text(text, skip_unused)
 }
 
-fn parse_slice_value(mut DeclTable tbl, int offset, int length) → value ∪ none {
+fn parse_slice_value(mut DeclTable tbl, signed offset, signed length) → value ∪ none {
     let fast_json.ParseOutcome res ← parse_slice_value_opts(mut tbl, offset, length, false)
 
     if res.ok then return res.root
@@ -265,12 +265,12 @@ fn slice_list_for_kind(DeclTable tbl, string kind) → list<intake.DeclSlice> {
 }
 
 @ public
-fn decl_count(DeclTable tbl, string kind) → int {
+fn decl_count(DeclTable tbl, string kind) → signed {
     return slice_list_for_kind(tbl, kind).length()
 }
 
 @ public
-fn get_decl_slice(DeclTable tbl, string kind, int slot_index) → intake.DeclSlice ∪ none {
+fn get_decl_slice(DeclTable tbl, string kind, signed slot_index) → intake.DeclSlice ∪ none {
     let list<intake.DeclSlice> slices ← slice_list_for_kind(tbl, kind)
 
     if slot_index ≺ 0 or slot_index ≽ slices.length() then return null
@@ -292,9 +292,9 @@ fn read_decl_ok_slice_text(mut DeclTable tbl, string typed_id) → string ∪ no
 }
 
 @ public
-fn read_dedup_slice_text(mut DeclTable tbl, int ns_id, int did) → string ∪ none {
-    let int off ← intake.get_dedup_slice_offset(tbl.dedup_slices, ns_id, did)
-    let int len ← intake.get_dedup_slice_length(tbl.dedup_slices, ns_id, did)
+fn read_dedup_slice_text(mut DeclTable tbl, signed ns_id, signed did) → string ∪ none {
+    let signed off ← intake.get_dedup_slice_offset(tbl.dedup_slices, ns_id, did)
+    let signed len ← intake.get_dedup_slice_length(tbl.dedup_slices, ns_id, did)
 
     if off ≺ 0 or len ≼ 0 then return null
 
@@ -307,7 +307,7 @@ fn wrap_untagged(value inner) → value {
     return obj ↦ value
 }
 
-fn record_unresolved(mut DeclTable tbl, string ns_name, int did) → void {
+fn record_unresolved(mut DeclTable tbl, string ns_name, signed did) → void {
     tbl.stats.backrefs_unresolved ↑
     let string key ← "§:§"(ns_name, did)
 
@@ -316,11 +316,11 @@ fn record_unresolved(mut DeclTable tbl, string ns_name, int did) → void {
     }
 }
 
-fn cache_key(int ns_id, int did) → string {
+fn cache_key(signed ns_id, signed did) → string {
     return "§:§"(ns_id, did)
 }
 
-fn resolve_dedup_by_id_rec(mut DeclTable tbl, int ns_id, int did, bool resolve_spans, int depth) → value ∪ none {
+fn resolve_dedup_by_id_rec(mut DeclTable tbl, signed ns_id, signed did, bool resolve_spans, signed depth) → value ∪ none {
     if depth ≻ dedup.MAX_RESOLVE_DEPTH {
         tbl.stats.cycle_guards ↑
         return null
@@ -338,8 +338,8 @@ fn resolve_dedup_by_id_rec(mut DeclTable tbl, int ns_id, int did, bool resolve_s
         return null
     }
 
-    let int off ← intake.get_dedup_slice_offset(tbl.dedup_slices, ns_id, did)
-    let int len ← intake.get_dedup_slice_length(tbl.dedup_slices, ns_id, did)
+    let signed off ← intake.get_dedup_slice_offset(tbl.dedup_slices, ns_id, did)
+    let signed len ← intake.get_dedup_slice_length(tbl.dedup_slices, ns_id, did)
 
     if off ≺ 0 or len ≼ 0 then return null
 
@@ -354,14 +354,14 @@ fn resolve_dedup_by_id_rec(mut DeclTable tbl, int ns_id, int did, bool resolve_s
     return resolved_inner
 }
 
-fn resolve_list_rec(mut DeclTable tbl, string parent_key, int ns_id, list<value> items, bool resolve_spans, int depth) → value {
+fn resolve_list_rec(mut DeclTable tbl, string parent_key, signed ns_id, list<value> items, bool resolve_spans, signed depth) → value {
     if items.length() ≡ 0 then return items ↦ value
 
     mut list<value> out ← []
-    mut int i ← 0
+    mut signed i ← 0
 
     for from items let item {
-        let int elem_ns ← dedup.child_ns_id_for_array_elem(parent_key, i, ns_id)
+        let signed elem_ns ← dedup.child_ns_id_for_array_elem(parent_key, i, ns_id)
         out.append(resolve_node_rec(mut tbl, parent_key, elem_ns, item, resolve_spans, depth + 1))
         i ↑
     }
@@ -379,8 +379,8 @@ fn is_leaf_scalar_key(string key) → bool {
     return key ≡ "Local" or key ≡ "StorageLive" or key ≡ "StorageDead" or key ≡ "PlaceMention" or key ≡ "Nop" or key ≡ "Fun" or key ≡ "Unsigned" or key ≡ "Signed" or key ≡ "Ident"
 }
 
-fn resolve_map_rec(mut DeclTable tbl, string parent_key, int ns_id, map<string, value> m, bool resolve_spans, int depth) → value {
-    let int mlen ← m.length()
+fn resolve_map_rec(mut DeclTable tbl, string parent_key, signed ns_id, map<string, value> m, bool resolve_spans, signed depth) → value {
+    let signed mlen ← m.length()
 
     if mlen ≡ 0 then return m ↦ value
 
@@ -397,7 +397,7 @@ fn resolve_map_rec(mut DeclTable tbl, string parent_key, int ns_id, map<string, 
             continue
         }
 
-        let int child_ns ← dedup.child_ns_id_for_key(parent_key, key, ns_id)
+        let signed child_ns ← dedup.child_ns_id_for_key(parent_key, key, ns_id)
         out[key] ← resolve_node_rec(mut tbl, key, child_ns, m.get(key), resolve_spans, depth + 1)
     }
 
@@ -410,7 +410,7 @@ fn maybe_wrap_untagged(value inner, bool resolve_spans) → value {
     return inner
 }
 
-fn resolve_wrapper_node(mut DeclTable tbl, string parent_key, int ns_id, value node, bool resolve_spans, int depth) → value {
+fn resolve_wrapper_node(mut DeclTable tbl, string parent_key, signed ns_id, value node, bool resolve_spans, signed depth) → value {
     if dedup.is_untagged_wrapper(node) {
         let value inner ← value.get(node, "Untagged")
         return maybe_wrap_untagged(resolve_node_rec(mut tbl, parent_key, ns_id, inner, resolve_spans, depth + 1), resolve_spans)
@@ -422,9 +422,9 @@ fn resolve_wrapper_node(mut DeclTable tbl, string parent_key, int ns_id, value n
 
         if pair.length() ≢ 2 then return node
 
-        let int did ← pair[0] ↦ int ⊥ -1
+        let signed did ← pair[0] ↦ signed ⊥ -1
         let string eff_ns_name ← dedup.infer_ns_from_value(pair[1], dedup.ns_name_for_id(ns_id))
-        let int eff_ns ← dedup.ns_id_for_name(eff_ns_name)
+        let signed eff_ns ← dedup.ns_id_for_name(eff_ns_name)
         let string ck ← cache_key(eff_ns, did)
 
         if tbl.resolved_cache.has(ck) {
@@ -436,7 +436,7 @@ fn resolve_wrapper_node(mut DeclTable tbl, string parent_key, int ns_id, value n
             return node
         }
 
-        let int cg_before ← tbl.stats.cycle_guards
+        let signed cg_before ← tbl.stats.cycle_guards
         tbl.in_progress[ck] ← true
         let value inner ← resolve_node_rec(mut tbl, parent_key, eff_ns, pair[1], resolve_spans, depth + 1)
         tbl.in_progress[ck] ← false
@@ -451,7 +451,7 @@ fn resolve_wrapper_node(mut DeclTable tbl, string parent_key, int ns_id, value n
     if dedup.is_dedup_backref(node) {
         if ¬ resolve_spans and ns_id ≡ dedup.NS_ID_SPAN then return node
 
-        let int did ← value.get(node, "Deduplicated") ↦ int ⊥ -1
+        let signed did ← value.get(node, "Deduplicated") ↦ signed ⊥ -1
         tbl.stats.backrefs_seen ↑
         let value ∪ none found ← resolve_dedup_by_id_rec(mut tbl, ns_id, did, resolve_spans, depth + 1)
 
@@ -467,7 +467,7 @@ fn resolve_wrapper_node(mut DeclTable tbl, string parent_key, int ns_id, value n
     return node
 }
 
-fn resolve_node_rec(mut DeclTable tbl, string parent_key, int ns_id, value node, bool resolve_spans, int depth) → value {
+fn resolve_node_rec(mut DeclTable tbl, string parent_key, signed ns_id, value node, bool resolve_spans, signed depth) → value {
     if depth ≻ dedup.MAX_RESOLVE_DEPTH then return node
 
     if dedup.is_untagged_wrapper(node) or dedup.is_dedup_value_wrapper(node) or dedup.is_dedup_backref(node) {
@@ -488,7 +488,7 @@ fn resolve_node_rec(mut DeclTable tbl, string parent_key, int ns_id, value node,
 }
 
 @ public
-fn resolve_dedup_ref(mut DeclTable tbl, int ns_id, int def_id, bool resolve_spans) → value ∪ none {
+fn resolve_dedup_ref(mut DeclTable tbl, signed ns_id, signed def_id, bool resolve_spans) → value ∪ none {
     return resolve_dedup_by_id_rec(mut tbl, ns_id, def_id, resolve_spans, 0)
 }
 
@@ -505,7 +505,7 @@ fn resolve_span_node(mut DeclTable tbl, value span_node) → value {
 }
 
 @ public
-fn decode_decl_raw(mut DeclTable tbl, string kind, int slot_index) → value ∪ none {
+fn decode_decl_raw(mut DeclTable tbl, string kind, signed slot_index) → value ∪ none {
     let intake.DeclSlice ∪ none sl ← get_decl_slice(tbl, kind, slot_index)
 
     if sl ≡ null or sl.is_null then return null
@@ -514,7 +514,7 @@ fn decode_decl_raw(mut DeclTable tbl, string kind, int slot_index) → value ∪
 }
 
 @ public
-fn decode_decl_opts(mut DeclTable tbl, string kind, int slot_index, bool resolve_spans) → value ∪ none {
+fn decode_decl_opts(mut DeclTable tbl, string kind, signed slot_index, bool resolve_spans) → value ∪ none {
     let intake.DeclSlice ∪ none sl ← get_decl_slice(tbl, kind, slot_index)
 
     if sl ≡ null or sl.is_null then return null
@@ -529,7 +529,7 @@ fn decode_decl_opts(mut DeclTable tbl, string kind, int slot_index, bool resolve
 }
 
 @ public
-fn decode_decl(mut DeclTable tbl, string kind, int slot_index) → value ∪ none {
+fn decode_decl(mut DeclTable tbl, string kind, signed slot_index) → value ∪ none {
     return decode_decl_opts(mut tbl, kind, slot_index, true)
 }
 
@@ -555,7 +555,7 @@ fn decode_decl_by_typed_id_opts(mut DeclTable tbl, string typed_id, bool resolve
 
     if ¬ tbl.slot_by_typed_id.has(typed_id) then return null
 
-    let int slot ← tbl.slot_by_typed_id[typed_id]
+    let signed slot ← tbl.slot_by_typed_id[typed_id]
     return decode_decl_opts(mut tbl, kind, slot, resolve_spans)
 }
 
@@ -609,12 +609,12 @@ fn get_files_map(mut DeclTable tbl) → map<string, string> {
 
         if tree ⊨ list<value> {
             let list<value> items ↤ tree ⊥ []
-            mut int idx ← 0
+            mut signed idx ← 0
 
             for from items let item {
                 if item ⊨ map<string, value> {
                     let value id_val ← value.get(item, "id")
-                    let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+                    let signed fid ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
                     let string fname ← extract_file_name(item)
 
                     if fname.length() ≻ 0 {
@@ -633,14 +633,14 @@ fn get_files_map(mut DeclTable tbl) → map<string, string> {
     return tbl.files_map
 }
 
-fn count_unresolved_rec(value node, int depth) → int {
+fn count_unresolved_rec(value node, signed depth) → signed {
     if depth ≻ dedup.MAX_RESOLVE_DEPTH then return 0
 
     if dedup.is_dedup_backref(node) then return 1
 
     if node ⊨ list<value> {
         let list<value> items ↤ node ⊥ []
-        mut int total ← 0
+        mut signed total ← 0
 
         for from items let item {
             total ← total + count_unresolved_rec(item, depth + 1)
@@ -651,7 +651,7 @@ fn count_unresolved_rec(value node, int depth) → int {
 
     if node ⊨ map<string, value> {
         let map<string, value> m ↤ node ⊥ empty
-        mut int total ← 0
+        mut signed total ← 0
 
         for from m.keys() let k {
             total ← total + count_unresolved_rec(m.get(k), depth + 1)
@@ -664,12 +664,12 @@ fn count_unresolved_rec(value node, int depth) → int {
 }
 
 @ public
-fn count_unresolved_dedup(value node) → int {
+fn count_unresolved_dedup(value node) → signed {
     return count_unresolved_rec(node, 0)
 }
 
 @ public
-fn resolve_name_by_id(mut DeclTable tbl, int def_id) → string {
+fn resolve_name_by_id(mut DeclTable tbl, signed def_id) → string {
     let string key ← "§"(def_id)
 
     if tbl.name_cache.has(key) then return tbl.name_cache[key]
@@ -703,9 +703,9 @@ fn parse_files_list_value(string files_json) → value {
 }
 
 fn build_subset_section(mut DeclTable tbl, string kind, map<string, bool> want, bool include_all) → value {
-    let int count ← decl_count(tbl, kind)
+    let signed count ← decl_count(tbl, kind)
     mut list<value> out ← []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for ∞ while idx ≺ count {
         let string typed_id ← "§:§"(kind, idx)
@@ -739,7 +739,7 @@ fn build_subset_section(mut DeclTable tbl, string kind, map<string, bool> want, 
     return out ↦ value
 }
 
-fn typed_id_for_slot(DeclTable tbl, string kind, int slot_index) → string ∪ none {
+fn typed_id_for_slot(DeclTable tbl, string kind, signed slot_index) → string ∪ none {
     for from tbl.headers let h {
         if h.kind ≡ kind and h.slot_index ≡ slot_index then return h.typed_id
     }
@@ -756,7 +756,7 @@ fn build_subset_llbc_value(mut DeclTable tbl, list<string> reachable_ids) → va
     }
 
     mut map<string, value> target_val ← empty
-    let int ptr_bytes ← when tbl.pointer_width ≻ 0 then tbl.pointer_width / 8 else 0
+    let signed ptr_bytes ← when tbl.pointer_width ≻ 0 then tbl.pointer_width / 8 else 0
     target_val["target_pointer_size"] ← ptr_bytes ↦ value
     mut map<string, value> target_entry ← empty
     target_entry["key"] ← tbl.target ↦ value
@@ -794,15 +794,15 @@ fn build_subset_llbc_value(mut DeclTable tbl, list<string> reachable_ids) → va
     return root ↦ value
 }
 
-fn scan_json_object_end(string text, int start_pos) → int {
+fn scan_json_object_end(string text, signed start_pos) → signed {
     let list<b8> raw ↤ text
-    mut int depth ← 0
+    mut signed depth ← 0
     mut bool in_str ← false
     mut bool esc ← false
-    mut int i ← start_pos
+    mut signed i ← start_pos
 
     for ∞ while i ≺ raw.length() {
-        let int b ← (raw[i] ↦ u8) ↦ int
+        let signed b ← (raw[i] ↦ u8) ↦ signed
 
         if in_str {
             if esc {
@@ -837,18 +837,18 @@ fn scan_json_object_end(string text, int start_pos) → int {
     return -1
 }
 
-fn extract_item_meta_name_json(mut DeclTable tbl, int slot_index) → string ∪ none {
+fn extract_item_meta_name_json(mut DeclTable tbl, signed slot_index) → string ∪ none {
     let intake.DeclSlice ∪ none sl ← get_decl_slice(tbl, "fun", slot_index)
 
     if sl ≡ null or sl.is_null or sl.offset ≺ 0 or sl.length ≼ 0 then return null
 
-    let int probe_len ← when sl.length ≻ 8192 then 8192 else sl.length
+    let signed probe_len ← when sl.length ≻ 8192 then 8192 else sl.length
     mut string ∪ none text_opt ← read_slice_text(mut tbl, sl.offset, probe_len)
 
     if text_opt ≡ null then return null
 
     mut string tval ← text_opt
-    mut int ∪ none marker ← tval.find(«"name":»)
+    mut signed ∪ none marker ← tval.find(«"name":»)
 
     if marker ≡ null and probe_len ≺ sl.length {
         text_opt ← read_slice_text(mut tbl, sl.offset, sl.length)
@@ -862,10 +862,10 @@ fn extract_item_meta_name_json(mut DeclTable tbl, int slot_index) → string ∪
     if marker ≡ null then return null
 
     let list<b8> raw ↤ tval
-    mut int pos ← marker + 7
+    mut signed pos ← marker + 7
 
     for ∞ while pos ≺ raw.length() {
-        let int b ← (raw[pos] ↦ u8) ↦ int
+        let signed b ← (raw[pos] ↦ u8) ↦ signed
 
         if b ≡ 32 or b ≡ 9 or b ≡ 10 or b ≡ 13 {
             pos ↑
@@ -875,7 +875,7 @@ fn extract_item_meta_name_json(mut DeclTable tbl, int slot_index) → string ∪
         }
     }
 
-    mut int end_pos ← scan_json_object_end(tval, pos)
+    mut signed end_pos ← scan_json_object_end(tval, pos)
 
     if end_pos ≼ pos and probe_len ≺ sl.length {
         text_opt ← read_slice_text(mut tbl, sl.offset, sl.length)
@@ -891,7 +891,7 @@ fn extract_item_meta_name_json(mut DeclTable tbl, int slot_index) → string ∪
         let list<b8> full_raw ↤ tval
 
         for ∞ while pos ≺ full_raw.length() {
-            let int b ← (full_raw[pos] ↦ u8) ↦ int
+            let signed b ← (full_raw[pos] ↦ u8) ↦ signed
 
             if b ≡ 32 or b ≡ 9 or b ≡ 10 or b ≡ 13 {
                 pos ↑
@@ -926,7 +926,7 @@ fn parse_small_json_val(string snippet) → value {
     }
 }
 
-fn unwrap_dedup_node(mut DeclTable tbl, int ns_id, value node, int depth) → value {
+fn unwrap_dedup_node(mut DeclTable tbl, signed ns_id, value node, signed depth) → value {
     if depth ≻ 16 or node ⊭ map<string, value> then return node
 
     let value untag ← value.get(node, "Untagged")
@@ -943,10 +943,10 @@ fn unwrap_dedup_node(mut DeclTable tbl, int ns_id, value node, int depth) → va
 
     let value did_v ← value.get(node, "Deduplicated")
 
-    if did_v ⊨ int {
-        let int did ↤ did_v ⊥ -1
-        let int off ← intake.get_dedup_slice_offset(tbl.dedup_slices, ns_id, did)
-        let int len ← intake.get_dedup_slice_length(tbl.dedup_slices, ns_id, did)
+    if did_v ⊨ signed {
+        let signed did ↤ did_v ⊥ -1
+        let signed off ← intake.get_dedup_slice_offset(tbl.dedup_slices, ns_id, did)
+        let signed len ← intake.get_dedup_slice_length(tbl.dedup_slices, ns_id, did)
         let string ∪ none sub_txt ← read_slice_text(mut tbl, off, len)
 
         if sub_txt ≢ null {
@@ -958,7 +958,7 @@ fn unwrap_dedup_node(mut DeclTable tbl, int ns_id, value node, int depth) → va
 }
 
 @ public
-fn resolve_inherent_impl_type_id(mut DeclTable tbl, int slot_index) → int ∪ none {
+fn resolve_inherent_impl_type_id(mut DeclTable tbl, signed slot_index) → signed ∪ none {
     let string ∪ none name_json ← extract_item_meta_name_json(mut tbl, slot_index)
 
     if name_json ≡ null then return null
@@ -1014,20 +1014,20 @@ fn resolve_inherent_impl_type_id(mut DeclTable tbl, int slot_index) → int ∪ 
 
     let value id_v ← value.get(adt_v, "id")
 
-    if id_v ⊨ int then return id_v ↦ int ⊥ -1
+    if id_v ⊨ signed then return id_v ↦ signed ⊥ -1
 
     return null
 }
 
 @ public
-fn resolve_inherent_impl_alias(mut DeclTable tbl, int slot_index, string path, map<string, string> type_short) → string ∪ none {
+fn resolve_inherent_impl_alias(mut DeclTable tbl, signed slot_index, string path, map<string, string> type_short) → string ∪ none {
     if ¬ path.contains("::<impl>::") then return null
 
     let list<string> segs ← path.split("::")
 
     if segs.length() ≺ 2 or segs[segs.length() - 2] ≢ "<impl>" then return null
 
-    let int ∪ none impl_tid ← resolve_inherent_impl_type_id(mut tbl, slot_index)
+    let signed ∪ none impl_tid ← resolve_inherent_impl_type_id(mut tbl, slot_index)
 
     if impl_tid ≡ null then return null
 
@@ -1036,8 +1036,8 @@ fn resolve_inherent_impl_alias(mut DeclTable tbl, int slot_index, string path, m
     if short_name ≡ null then return null
 
     mut list<string> out ← []
-    let int target_idx ← segs.length() - 2
-    mut int i ← 0
+    let signed target_idx ← segs.length() - 2
+    mut signed i ← 0
 
     for from segs let seg {
         out.append(when i ≡ target_idx then short_name else seg)
@@ -1096,12 +1096,12 @@ describe "DeclTable lazy full-namespace deduplication" {
         if loaded.table ≢ null {
             mut DeclTable tbl ← copy loaded.table
             let map<string, string> tshort ← { "0": "Widget" }
-            let int ∪ none inh_tid ← resolve_inherent_impl_type_id(mut tbl, 0)
+            let signed ∪ none inh_tid ← resolve_inherent_impl_type_id(mut tbl, 0)
             assert (inh_tid ⁇ -1) ≡ 0
             let string ∪ none alias_ok ← resolve_inherent_impl_alias(mut tbl, 0, "demo::<impl>::compute", tshort)
             assert (alias_ok ⁇ "") ≡ "demo::Widget::compute"
             # Non-inherent impl block kind returns null.
-            let int ∪ none trait_tid ← resolve_inherent_impl_type_id(mut tbl, 1)
+            let signed ∪ none trait_tid ← resolve_inherent_impl_type_id(mut tbl, 1)
             assert trait_tid ≡ null
             let string ∪ none alias_trait ← resolve_inherent_impl_alias(mut tbl, 1, "demo::<impl>::other", tshort)
             assert alias_trait ≡ null

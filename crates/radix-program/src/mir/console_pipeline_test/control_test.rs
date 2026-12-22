@@ -29,13 +29,13 @@ fn diverging_unbounded_loop_without_return_lowers() {
 #[test]
 fn unbounded_loop_with_binder_continue_and_guard_lowers() {
     let source = r#"
-functio forever() → numerus {
+functio forever() → signatus {
     itera ∞ sit i {
         nota i
         perge
     }
 }
-functio guarded() → numerus {
+functio guarded() → signatus {
     itera ∞ donec verum { nota "running" }
     redde 3
 }
@@ -308,19 +308,19 @@ fn comma_implied_ranges_capture_calls_once_before_admission() {
             ),
             8 => source.replace(
                 "for exclusive 0, inclusive bound() step stride() let i, j",
-                "let list<int> xs ← []\n    for from xs with 0 ‥ 0, inclusive bound() step stride() let i with k, j",
+                "let list<signed> xs ← []\n    for from xs with 0 ‥ 0, inclusive bound() step stride() let i with k, j",
             ),
             10 => source.replace(
                 "for exclusive 0, inclusive bound() step stride() let i, j",
-                "let list<int> xs ← []\n    for from xs with xs, inclusive bound() step stride() let i with k, j",
+                "let list<signed> xs ← []\n    for from xs with xs, inclusive bound() step stride() let i with k, j",
             ),
             12 => source.replace(
                 "for exclusive 0, inclusive bound() step stride() let i, j if i ≺ 1",
-                "let list<int> xs ← []\n    for from xs with 0 ‥ 0, inclusive bound() step stride() let i with k, j if i ≺ 1",
+                "let list<signed> xs ← []\n    for from xs with 0 ‥ 0, inclusive bound() step stride() let i with k, j if i ≺ 1",
             ),
             16 => source.replace(
                 "for exclusive 0, inclusive bound() step stride() let i, j",
-                "let list<int> xs ← []\n    for from xs, inclusive bound() step stride() let i, j",
+                "let list<signed> xs ← []\n    for from xs, inclusive bound() step stride() let i, j",
             ),
             17 => source.replace(
                 "for from values() with 0 ‥ 2, inclusive bound() step stride() let x with i, j",
@@ -328,7 +328,7 @@ fn comma_implied_ranges_capture_calls_once_before_admission() {
             ).replace(r#"console.out ⇇ "§ § §\n"( x, i, j)"#, r#"console.out ⇇ "§ §\n"( x, j)"#),
             18 => source.replace(
                 "for exclusive 0, inclusive bound() step stride() let i, j",
-                "let list<int> xs ← []\n    for exclusive 0, inclusive bound() step stride() with xs let i, j with k",
+                "let list<signed> xs ← []\n    for exclusive 0, inclusive bound() step stride() with xs let i, j with k",
             ),
             19 => source.replace(
                 "for from values() with 0 ‥ 2, inclusive bound() step stride() let x with i, j",
@@ -344,11 +344,11 @@ fn comma_implied_ranges_capture_calls_once_before_admission() {
             ),
             22 => source.replace(
                 "for exclusive 0, inclusive bound() step stride() let i, j",
-                "let list<int> xs ← []\n    for exclusive 0, from xs with xs, inclusive bound() step stride() let i, x with y, j",
+                "let list<signed> xs ← []\n    for exclusive 0, from xs with xs, inclusive bound() step stride() let i, x with y, j",
             ),
             23 => source.replace(
                 "for exclusive 0, inclusive bound() step stride() let i, j",
-                "let list<int> xs ← []\n    for exclusive 0, from xs with inclusive bound() step stride() let i, x with j",
+                "let list<signed> xs ← []\n    for exclusive 0, from xs with inclusive bound() step stride() let i, x with j",
             ),
             _ => source,
         };
@@ -565,11 +565,11 @@ fn comma_mixed_lockstep_with_coordinates_captures_inner_bound() {
         ),
         ("for exclusive 0, exclusive bound() let i ↦ f32, j", true),
         (
-            "for exclusive 2, exclusive i, exclusive bound() let i ↦ int, j, k",
+            "for exclusive 2, exclusive i, exclusive bound() let i ↦ signed, j, k",
             false,
         ),
         (
-            "let list<int> xs ← []\n    for from xs with 0 ‥ 0, exclusive bound() at [p, q] let i with k, j",
+            "let list<signed> xs ← []\n    for from xs with 0 ‥ 0, exclusive bound() at [p, q] let i with k, j",
             true,
         ),
         (
@@ -577,11 +577,11 @@ fn comma_mixed_lockstep_with_coordinates_captures_inner_bound() {
             true,
         ),
         (
-            "let list<int> xs ← [1, 2]\n    for from xs with 0 ‥ 2, exclusive 2, exclusive bound() at [p, q, r] let i with k, j, l",
+            "let list<signed> xs ← [1, 2]\n    for from xs with 0 ‥ 2, exclusive 2, exclusive bound() at [p, q, r] let i with k, j, l",
             true,
         ),
         (
-            "let list<int> xs ← [1, 2]\n    for from xs with 0 ‥ 2, exclusive p, exclusive bound() at [p, q, r] let i with k, j, l",
+            "let list<signed> xs ← [1, 2]\n    for from xs with 0 ‥ 2, exclusive p, exclusive bound() at [p, q, r] let i with k, j, l",
             false,
         ),
     ] {

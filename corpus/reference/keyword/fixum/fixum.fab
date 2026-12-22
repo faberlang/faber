@@ -54,10 +54,10 @@ from other constants. Run-time values are a different kind of binding:
 +++ faber
 import from "norma:console"
 
-const int FACTOR = 10
+const signed FACTOR = 10
 
 main {
-    let int answer ← FACTOR * 3
+    let signed answer ← FACTOR * 3
     console.out ⇇ "§\n"(answer)
 }
 

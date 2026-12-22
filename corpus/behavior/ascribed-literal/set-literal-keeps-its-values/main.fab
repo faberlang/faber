@@ -9,7 +9,7 @@ import from "norma:console"
 
 # A list literal ascribed to a set type builds the set and drops the duplicate.
 main {
-    let set<int> s ← [3, 4, 3] ∷ set<int>
+    let set<signed> s ← [3, 4, 3] ∷ set<signed>
     console.out ⇇ "§\n"(s.length())
 }
 

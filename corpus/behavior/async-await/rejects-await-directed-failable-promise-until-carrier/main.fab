@@ -3,11 +3,11 @@ origin = "crates/radix-mir-lower/src/lower/return_shape_test.rs::stored_failable
 locale = "la"
 
 +++ faber
-functio fetch() fiet → numerus ⇥ textus {
+functio fetch() fiet → signatus ⇥ textus {
     iace "bad"
 }
 
-functio caller() fiet → numerus ⇥ textus {
+functio caller() fiet → signatus ⇥ textus {
     sit _ pending ← fetch()
     sit _ value ↢ pending
     redde value

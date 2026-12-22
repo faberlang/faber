@@ -11,7 +11,7 @@ discretio Lumen {
     Tenebrae
 }
 
-functio narra(Lumen l) → numerus {
+functio narra(Lumen l) → signatus {
     discerne l {
         casu Lucet {
             redde 1

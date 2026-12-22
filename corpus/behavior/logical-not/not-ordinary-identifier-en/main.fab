@@ -7,17 +7,17 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn not(int x) → int {
+fn not(signed x) → signed {
     return x + 10
 }
 
-fn read_local_not() → int {
-    let int not ← 1
-    let int y ← not + 1
+fn read_local_not() → signed {
+    let signed not ← 1
+    let signed y ← not + 1
     return y + not
 }
 
-fn return_local_not(int not) → int {
+fn return_local_not(signed not) → signed {
     return not
 }
 
@@ -26,9 +26,9 @@ main {
     console.out ⇇ "§\n"(return_local_not(7))
     console.out ⇇ "§\n"(not(1))
 
-    let int ∪ string not ← 42
+    let signed ∪ string not ← 42
     console.out ⇇ "§\n"(not ⊭ string)
-    console.out ⇇ "§\n"(¬ (not ⊭ int))
+    console.out ⇇ "§\n"(¬ (not ⊭ signed))
 }
 
 +++ text stdout

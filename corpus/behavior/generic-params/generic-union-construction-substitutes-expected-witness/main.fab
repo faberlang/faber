@@ -12,6 +12,6 @@ discretio Cista<T> {
     }
 }
 
-functio facere() → Cista<numerus> {
+functio facere() → Cista<signatus> {
     redde finge Plena { res = 1 }
 }

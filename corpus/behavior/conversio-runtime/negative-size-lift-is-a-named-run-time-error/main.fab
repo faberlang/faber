@@ -16,7 +16,7 @@ import from "norma:console"
 # run-time error naming the bad value; nothing is printed.
 main {
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
-    mut int n ← -3
+    mut signed n ← -3
     let tf32[2, size n] a ← flat ↦ tensor<f32, [2, size n]>
     console.out ⇇ "§\n"(a.shape().get(0))
     console.out ⇇ "§\n"(a.shape().get(1))

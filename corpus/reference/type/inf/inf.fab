@@ -115,7 +115,7 @@ main {
 
     # 5b. `≈` is the tolerance tier, the same rule for `inf` and bounded
     #     integers: one more than 2^64 is inside 1e-9, twice 2^64 is not.
-    let int near ← 1000000000000
+    let signed near ← 1000000000000
     let inf near_inf ← 1000000000001
     console.out ⇇ "§\n"(near ≈ near_inf)
     console.out ⇇ "§\n"(big + 1 ≈ big)

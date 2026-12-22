@@ -4,7 +4,7 @@ diagnostics = ["E1461"]
 
 +++ faber
 @ answer 'faber:custom'
-fn hijack() → int {
+fn hijack() → signed {
     return 1
 }
 

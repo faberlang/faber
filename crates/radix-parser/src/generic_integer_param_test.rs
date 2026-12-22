@@ -159,7 +159,7 @@ fn latin_markers_record_signed_and_unsigned_families_on_function_and_kernel_head
 
 #[test]
 fn import_before_generic_function_preserves_declaration() {
-    let signature = "fn at<unsigned U>(list<int> xs, U i) → int { return xs[i] }";
+    let signature = "fn at<unsigned U>(list<signed> xs, U i) → signed { return xs[i] }";
     for prefix in ["", "import from \"norma:console\"\n"] {
         let result = parse_with_surface(&format!("{prefix}{signature}"), true);
         assert!(result.success(), "parse errors: {:?}", result.errors);
@@ -218,7 +218,7 @@ fn assert_inferred_import(result: &ParseResult, index: usize) {
 
 #[test]
 fn import_before_generic_kernel_preserves_declaration() {
-    let signature = "kernel at<unsigned U>(list<int> xs, U i) → int { return xs[i] }";
+    let signature = "kernel at<unsigned U>(list<signed> xs, U i) → signed { return xs[i] }";
     for prefix in ["", "import from \"norma:console\"\n"] {
         let result = parse_with_surface(&format!("{prefix}{signature}"), true);
         assert!(result.success(), "parse errors: {:?}", result.errors);
@@ -274,7 +274,7 @@ fn public_import_before_generic_kernel_preserves_declaration() {
     // unconditional for this shape too.
     let result = parse_with_surface(
         "import from \"norma:console\" public\n\
-         kernel at<unsigned U>(list<int> xs, U i) → int { return xs[i] }",
+         kernel at<unsigned U>(list<signed> xs, U i) → signed { return xs[i] }",
         true,
     );
     assert!(result.success(), "parse errors: {:?}", result.errors);

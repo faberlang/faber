@@ -33,10 +33,10 @@ import from "./units" let ug
 
 @ public
 class CliCmdTarget {
-    let int spec_idx
-    let int target_uid
-    let int fn_decl_idx
-    let int args_ty_id
+    let signed spec_idx
+    let signed target_uid
+    let signed fn_decl_idx
+    let signed args_ty_id
     let bool has_args
 }
 
@@ -46,7 +46,7 @@ fn json_escape(string s) → string {
     mut string out ← "\""
 
     for from raw let b {
-        let int c ← b ↦ int
+        let signed c ← b ↦ signed
 
         if c ≡ 34 {
             out ← out + "\\\""
@@ -71,8 +71,8 @@ fn json_escape(string s) → string {
         }
         elif c ≺ 32 {
             let string hex ← "0123456789abcdef"
-            let int hi ← c / 16
-            let int lo ← c % 16
+            let signed hi ← c / 16
+            let signed lo ← c % 16
             out ← out + "\\u00" + hex[hi ‥ hi + 1] + hex[lo ‥ lo + 1]
         }
         else {
@@ -85,16 +85,16 @@ fn json_escape(string s) → string {
     return out + "\""
 }
 
-fn json_opt_str(sexp.Tree htree, int node) → string {
+fn json_opt_str(sexp.Tree htree, signed node) → string {
     if node ≺ 0 or hir.is_nil(htree, node) then return "null"
 
     return json_escape(hir.string_atom_text(htree, node))
 }
 
-fn json_default(sexp.Tree htree, int node) → string {
+fn json_default(sexp.Tree htree, signed node) → string {
     if node ≺ 0 or hir.is_nil(htree, node) then return "null"
 
-    let list<int> ks ← hir.kids_or_empty(htree, node)
+    let list<signed> ks ← hir.kids_or_empty(htree, node)
 
     if ks.length() ≺ 2 then return "null"
 
@@ -112,14 +112,14 @@ fn json_default(sexp.Tree htree, int node) → string {
     return "null"
 }
 
-fn json_options(sexp.Tree htree, int node) → string {
+fn json_options(sexp.Tree htree, signed node) → string {
     if node ≺ 0 or hir.is_nil(htree, node) then return "[]"
 
-    let list<int> ks ← hir.kids_or_empty(htree, node)
+    let list<signed> ks ← hir.kids_or_empty(htree, node)
     mut list<string> out ← []
 
     for range 1 ‥ ks.length() let i {
-        let list<int> opt ← hir.kids_or_empty(htree, ks[i])
+        let list<signed> opt ← hir.kids_or_empty(htree, ks[i])
 
         if opt.length() ≺ 10 then continue
 
@@ -136,14 +136,14 @@ fn json_options(sexp.Tree htree, int node) → string {
     return «[§]»(out.join(","))
 }
 
-fn json_operands(sexp.Tree htree, int node) → string {
+fn json_operands(sexp.Tree htree, signed node) → string {
     if node ≺ 0 or hir.is_nil(htree, node) then return "[]"
 
-    let list<int> ks ← hir.kids_or_empty(htree, node)
+    let list<signed> ks ← hir.kids_or_empty(htree, node)
     mut list<string> out ← []
 
     for range 1 ‥ ks.length() let i {
-        let list<int> op ← hir.kids_or_empty(htree, ks[i])
+        let list<signed> op ← hir.kids_or_empty(htree, ks[i])
 
         if op.length() ≺ 8 then continue
 
@@ -158,25 +158,25 @@ fn json_operands(sexp.Tree htree, int node) → string {
     return «[§]»(out.join(","))
 }
 
-fn json_commands(sexp.Tree htree, int node) → string {
+fn json_commands(sexp.Tree htree, signed node) → string {
     if node ≺ 0 or hir.is_nil(htree, node) then return "[]"
 
-    let list<int> ks ← hir.kids_or_empty(htree, node)
+    let list<signed> ks ← hir.kids_or_empty(htree, node)
     mut list<string> out ← []
 
     for range 1 ‥ ks.length() let i {
-        let list<int> cmd ← hir.kids_or_empty(htree, ks[i])
+        let list<signed> cmd ← hir.kids_or_empty(htree, ks[i])
 
         if cmd.length() ≺ 10 then continue
 
-        let list<int> pks ← hir.kids_or_empty(htree, cmd[1])
+        let list<signed> pks ← hir.kids_or_empty(htree, cmd[1])
         mut list<string> segs ← []
 
         for range 1 ‥ pks.length() let j {
             segs.append(json_escape(hir.string_atom_text(htree, pks[j])))
         }
 
-        let list<int> aks ← hir.kids_or_empty(htree, cmd[6])
+        let list<signed> aks ← hir.kids_or_empty(htree, cmd[6])
         mut list<string> aliases ← []
 
         for range 1 ‥ aks.length() let j {
@@ -193,8 +193,8 @@ fn json_commands(sexp.Tree htree, int node) → string {
 }
 
 @ public
-fn build_cli_spec_json(sexp.Tree htree, int cli_node) → string {
-    let list<int> ks ← hir.kids_or_empty(htree, cli_node)
+fn build_cli_spec_json(sexp.Tree htree, signed cli_node) → string {
+    let list<signed> ks ← hir.kids_or_empty(htree, cli_node)
 
     if ks.length() ≺ 11 then return "{}"
 
@@ -211,7 +211,7 @@ fn build_cli_spec_json(sexp.Tree htree, int cli_node) → string {
 
 @ public
 fn entry_args_name(sexp.Tree htree, ug.UnitInfo u0) → string {
-    let list<int> mks ← hir.kids_or_empty(htree, u0.mod_node)
+    let list<signed> mks ← hir.kids_or_empty(htree, u0.mod_node)
 
     if mks.length() ≺ 5 or hir.is_nil(htree, mks[4]) then return ""
 
@@ -219,20 +219,20 @@ fn entry_args_name(sexp.Tree htree, ug.UnitInfo u0) → string {
 }
 
 @ public
-fn find_cli_node(sexp.Tree htree, ug.UnitInfo u0) → int {
+fn find_cli_node(sexp.Tree htree, ug.UnitInfo u0) → signed {
     return hir.find_child_by_tag(htree, u0.root_node, "cli")
 }
 
 @ public
-fn entry_has_exit(sexp.Tree htree, int entry_node) → bool {
+fn entry_has_exit(sexp.Tree htree, signed entry_node) → bool {
     if entry_node ≺ 0 or hir.is_nil(htree, entry_node) then return false
 
-    let int bn ← hir.kid_count(htree, entry_node)
+    let signed bn ← hir.kid_count(htree, entry_node)
     return bn ≽ 3 and ¬hir.is_nil(htree, hir.kid_at(htree, entry_node, 2))
 }
 
 @ public
-fn needs_cli_imports(sexp.Tree htree, ug.UnitInfo u0, int entry_node) → bool {
+fn needs_cli_imports(sexp.Tree htree, ug.UnitInfo u0, signed entry_node) → bool {
     if find_cli_node(htree, u0) ≽ 0 then return true
 
     if entry_args_name(htree, u0).length() ≻ 0 then return true
@@ -240,10 +240,10 @@ fn needs_cli_imports(sexp.Tree htree, ug.UnitInfo u0, int entry_node) → bool {
     return entry_has_exit(htree, entry_node)
 }
 
-fn resolve_command_unit(sexp.Tree htree, list<ug.UnitInfo> units, int mod_path_node) → int {
+fn resolve_command_unit(sexp.Tree htree, list<ug.UnitInfo> units, signed mod_path_node) → signed {
     if mod_path_node ≺ 0 or hir.is_nil(htree, mod_path_node) then return 0
 
-    let list<int> pks ← hir.kids_or_empty(htree, mod_path_node)
+    let list<signed> pks ← hir.kids_or_empty(htree, mod_path_node)
 
     if pks.length() ≺ 2 then return -1
 
@@ -271,23 +271,23 @@ fn resolve_command_unit(sexp.Tree htree, list<ug.UnitInfo> units, int mod_path_n
     return -1
 }
 
-fn ensure_cmd_args_param(mut eg.GraphBuilder gb, int target_uid, int fn_def_id, int payload_node) → list<int> {
+fn ensure_cmd_args_param(mut eg.GraphBuilder gb, signed target_uid, signed fn_def_id, signed payload_node) → list<signed> {
     let sexp.Tree ftree ← gb.trees[gb.units[target_uid].tree_idx]
-    let list<int> fks ← hir.kids_or_empty(ftree, payload_node)
+    let list<signed> fks ← hir.kids_or_empty(ftree, payload_node)
 
     if fks.length() ≺ 5 or hir.is_nil(ftree, fks[4]) then return [-1, 0]
 
-    let int args_param ← fks[4]
+    let signed args_param ← fks[4]
 
     if hir.head_sym(ftree, args_param) ≢ "parameter" or hir.kid_count(ftree, args_param) ≺ 4 then return [-1, 0]
 
-    let int args_def_id ← hir.decode_def_id(ftree, hir.kid_at(ftree, args_param, 1))
-    let int args_ty_id ← hir.parse_int_atom(ftree, hir.kid_at(ftree, args_param, 3))
-    let int prev_unit ← gb.cur_unit
+    let signed args_def_id ← hir.decode_def_id(ftree, hir.kid_at(ftree, args_param, 1))
+    let signed args_ty_id ← hir.parse_int_atom(ftree, hir.kid_at(ftree, args_param, 3))
+    let signed prev_unit ← gb.cur_unit
     gb.select_unit(target_uid)
     gb.ensure_type_structs(args_ty_id)
     gb.select_unit(prev_unit)
-    let int fi ← gb.find_fn_key(target_uid, fn_def_id, "")
+    let signed fi ← gb.find_fn_key(target_uid, fn_def_id, "")
 
     if fi ≽ 0 {
         let es.FnDecl fd ← gb.fn_decls[fi]
@@ -301,19 +301,19 @@ fn ensure_cmd_args_param(mut eg.GraphBuilder gb, int target_uid, int fn_def_id, 
         }
 
         if ¬found {
-            mut list<int> pdefs ← copy fd.param_defs
-            mut list<int> ptypes ← copy fd.param_types
-            mut list<int> pty_ids ← copy fd.param_ty_ids
+            mut list<signed> pdefs ← copy fd.param_defs
+            mut list<signed> ptypes ← copy fd.param_types
+            mut list<signed> pty_ids ← copy fd.param_ty_ids
             pdefs.append(args_def_id)
             ptypes.append(binary.VAL_I32)
             pty_ids.append(args_ty_id)
-            mut list<int> results ← []
+            mut list<signed> results ← []
 
             if fd.ret_wasm_type ≢ 0 {
                 results.append(fd.ret_wasm_type)
             }
 
-            let int tidx ← gb.mod.add_type(ptypes, results)
+            let signed tidx ← gb.mod.add_type(ptypes, results)
             gb.fn_decls[fi] ← es.FnDecl {
                 policy_names ← fd.policy_names,
                 policy_values ← fd.policy_values,
@@ -344,31 +344,31 @@ fn collect_cli_commands(mut eg.GraphBuilder gb) → list<CliCmdTarget> {
     mut list<CliCmdTarget> out ← []
     let ug.UnitInfo u0 ← gb.units[0]
     let sexp.Tree htree ← gb.trees[u0.tree_idx]
-    let int cli_node ← find_cli_node(htree, u0)
+    let signed cli_node ← find_cli_node(htree, u0)
 
     if cli_node ≺ 0 then return out
 
-    let list<int> ks ← hir.kids_or_empty(htree, cli_node)
+    let list<signed> ks ← hir.kids_or_empty(htree, cli_node)
 
     if ks.length() ≺ 11 then return out
 
-    let list<int> cks ← hir.kids_or_empty(htree, ks[10])
-    mut int spec_idx ← 0
+    let list<signed> cks ← hir.kids_or_empty(htree, ks[10])
+    mut signed spec_idx ← 0
 
     for range 1 ‥ cks.length() let i {
-        let list<int> cmd ← hir.kids_or_empty(htree, cks[i])
+        let list<signed> cmd ← hir.kids_or_empty(htree, cks[i])
 
         if cmd.length() ≺ 10 then continue
 
-        let int cur_spec_idx ← spec_idx
+        let signed cur_spec_idx ← spec_idx
         spec_idx ← spec_idx + 1
-        let int target_uid ← resolve_command_unit(htree, gb.units, cmd[2])
+        let signed target_uid ← resolve_command_unit(htree, gb.units, cmd[2])
 
         if target_uid ≺ 0 then continue
 
         let string fn_name ← hir.string_atom_text(htree, cmd[4])
-        mut int fn_def_id ← -1
-        mut int payload_node ← -1
+        mut signed fn_def_id ← -1
+        mut signed payload_node ← -1
 
         for from gb.units[target_uid].fn_items let ref {
             if ref.name ≡ fn_name {
@@ -384,8 +384,8 @@ fn collect_cli_commands(mut eg.GraphBuilder gb) → list<CliCmdTarget> {
 
         if gb.has_err() then return out
 
-        let list<int> args_info ← ensure_cmd_args_param(mut gb, target_uid, fn_def_id, payload_node)
-        let int fi ← gb.find_fn_key(target_uid, fn_def_id, "")
+        let list<signed> args_info ← ensure_cmd_args_param(mut gb, target_uid, fn_def_id, payload_node)
+        let signed fi ← gb.find_fn_key(target_uid, fn_def_id, "")
         out.append(CliCmdTarget {
             spec_idx ← cur_spec_idx,
             target_uid ← target_uid,
@@ -405,15 +405,15 @@ fn emit_cli_struct_ctor(
     mut list<ug.UnitInfo> units,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int target_uid,
-    int args_ty_id
+    signed target_uid,
+    signed args_ty_id
 ) → void {
     let ug.UnitInfo u ← units[target_uid]
     let sexp.Tree t ← trees[u.tree_idx]
-    mut list<int> rtypes ← copy u.resolved_types
+    mut list<signed> rtypes ← copy u.resolved_types
     mut list<string> tkinds ← copy u.type_kinds
-    let int sdef ← et.struct_def_of_type(t, u.type_nodes, mut rtypes, args_ty_id)
-    let int sidx ← ea.resolve_struct_idx(mod, units, target_uid, sdef)
+    let signed sdef ← et.struct_def_of_type(t, u.type_nodes, mut rtypes, args_ty_id)
+    let signed sidx ← ea.resolve_struct_idx(mod, units, target_uid, sdef)
 
     if sidx ≺ 0 {
         st.i32_const(0)
@@ -425,12 +425,12 @@ fn emit_cli_struct_ctor(
 
     for range 0 ‥ sm.field_names.length() let i {
         let string fname ← sm.field_names[i]
-        let int fwty ← sm.field_types[i]
-        let int opt_code ← sm.field_opt_codes[i]
+        let signed fwty ← sm.field_types[i]
+        let signed opt_code ← sm.field_opt_codes[i]
 
         if opt_code ≻ 0 {
             let string ek ← ea.option_elem_kind_in(t, u.type_nodes, mut rtypes, mut tkinds, sm.field_ty_ids[i])
-            let int elem_wty ← et.wasm_val_type_of_kind(ek)
+            let signed elem_wty ← et.wasm_val_type_of_kind(ek)
             es.emit_text_const(mut st, mut mod, fname)
             st.call(mod.imp_cli_has)
             st.op(binary.OP_IF)
@@ -472,10 +472,10 @@ fn emit_entry_args_init(
     mut es.FnState st,
     mut mb.WasmModule mod,
     bool has_cli_plan,
-    int ty_id,
-    int lidx,
+    signed ty_id,
+    signed lidx,
     bool is_boxed,
-    int wty
+    signed wty
 ) → void {
     if is_boxed {
         st.i32_const(1)
@@ -512,7 +512,7 @@ fn emit_entry_preamble(
     if ¬has_cli_plan then return
 
     let sexp.Tree htree ← trees[units[0].tree_idx]
-    let int cli_node ← find_cli_node(htree, units[0])
+    let signed cli_node ← find_cli_node(htree, units[0])
     let string spec ← build_cli_spec_json(htree, cli_node)
     es.emit_text_const(mut st, mut mod, spec)
     st.call(mod.imp_cli_parse)
@@ -522,7 +522,7 @@ fn emit_entry_preamble(
         return
     }
 
-    let int cmd_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed cmd_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_set(cmd_loc)
 
     for range 0 ‥ cli_cmds.length() let ci {
@@ -599,28 +599,28 @@ fn emit_struct_remap_copy(
     mut list<ug.UnitInfo> units,
     mut es.FnState st,
     mb.WasmModule mod,
-    int src_sidx,
-    int dst_sidx
+    signed src_sidx,
+    signed dst_sidx
 ) → void {
     let mb.StructMeta src_sm ← mod.structs[src_sidx]
     let mb.StructMeta dst_sm ← mod.structs[dst_sidx]
     let ug.UnitInfo du ← units[dst_sm.unit_id]
     let sexp.Tree dt ← trees[du.tree_idx]
-    mut list<int> drtypes ← copy du.resolved_types
+    mut list<signed> drtypes ← copy du.resolved_types
     mut list<string> dtkinds ← copy du.type_kinds
-    let int src_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed src_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_set(src_loc)
     st.i32_const(dst_sm.genus_id)
 
     for range 0 ‥ dst_sm.field_names.length() let i {
-        let int src_slot ← es.find_string_idx(src_sm.field_names, dst_sm.field_names[i])
-        let int fwty ← dst_sm.field_types[i]
+        let signed src_slot ← es.find_string_idx(src_sm.field_names, dst_sm.field_names[i])
+        let signed fwty ← dst_sm.field_types[i]
 
         if src_slot ≽ 0 {
             mut bool should_copy ← false
 
             if fwty ≡ binary.VAL_I32 {
-                let int fty_id ← dst_sm.field_ty_ids[i]
+                let signed fty_id ← dst_sm.field_ty_ids[i]
                 let string fk ← et.type_kind(dt, du.type_nodes, mut drtypes, mut dtkinds, fty_id)
 
                 if fk ≡ "option" {
@@ -649,10 +649,10 @@ fn emit_struct_remap_copy(
 @ public
 fn needs_array_display_desc(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
-    int ty_id,
-    int aet
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
+    signed ty_id,
+    signed aet
 ) → bool {
     if et.is_bounded_bytes(htree, type_nodes, mut resolved_types, ty_id) then return true
 
@@ -660,17 +660,17 @@ fn needs_array_display_desc(
 
     if et.bits_width(htree, type_nodes, mut resolved_types, aet) ≻ 0 then return true
 
-    let list<int> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, aet)
+    let list<signed> ws ← et.int_target_width_sign(htree, type_nodes, mut resolved_types, aet)
     return ws[0] ≡ 64 and ws[1] ≡ 1
 }
 
 @ public
 fn resolve_conv_src_kind(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut list<string> type_kinds,
-    int src_ty,
+    signed src_ty,
     string sk_raw,
     string tk
 ) → string {
@@ -684,11 +684,11 @@ fn resolve_conv_src_kind(
 fn try_emit_struct_remap_cast(
     list<sexp.Tree> trees,
     mut list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.FnState st,
     mb.WasmModule mod,
-    int src_ty,
-    int target_ty,
+    signed src_ty,
+    signed target_ty,
     string sk_raw,
     string tk
 ) → bool {
@@ -696,9 +696,9 @@ fn try_emit_struct_remap_cast(
 
     let ug.UnitInfo cu ← units[cur_unit]
     let sexp.Tree t ← trees[cu.tree_idx]
-    mut list<int> rtypes ← copy cu.resolved_types
-    let int src_sidx ← ea.resolve_struct_idx(mod, units, cur_unit, et.struct_def_of_type(t, cu.type_nodes, mut rtypes, src_ty))
-    let int dst_sidx ← ea.resolve_struct_idx(mod, units, cur_unit, et.struct_def_of_type(t, cu.type_nodes, mut rtypes, target_ty))
+    mut list<signed> rtypes ← copy cu.resolved_types
+    let signed src_sidx ← ea.resolve_struct_idx(mod, units, cur_unit, et.struct_def_of_type(t, cu.type_nodes, mut rtypes, src_ty))
+    let signed dst_sidx ← ea.resolve_struct_idx(mod, units, cur_unit, et.struct_def_of_type(t, cu.type_nodes, mut rtypes, target_ty))
 
     if src_sidx ≺ 0 or dst_sidx ≺ 0 or src_sidx ≡ dst_sidx then return false
 

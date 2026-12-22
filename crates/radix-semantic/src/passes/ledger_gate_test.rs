@@ -63,8 +63,8 @@ fn ledger_literal_map_to_ledger_stays_a_mismatch() {
 #[test]
 fn ledger_ascription_source_diagnostic_takes_precedence() {
     for source in [
-        "incipit { sit lista<numerus> xs ← [1] sit _ ys ← xs ∷ tabulae<textus, numerus> }",
-        "incipit { sit lista<numerus> xs ← [1] sit tabulae<textus, numerus> ys ← xs ∷ tabulae<textus, numerus> }",
+        "incipit { sit lista<signatus> xs ← [1] sit _ ys ← xs ∷ tabulae<textus, numerus> }",
+        "incipit { sit lista<signatus> xs ← [1] sit tabulae<textus, numerus> ys ← xs ∷ tabulae<textus, numerus> }",
     ] {
         let result = compile(source);
         let errors: Vec<_> = result

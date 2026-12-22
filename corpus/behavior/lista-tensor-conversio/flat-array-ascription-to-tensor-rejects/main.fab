@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1343"]
 
 +++ faber
-incipit { sit tensor<numerus, [3]> t ← [1, 2, 3] ∷ tensor<numerus, [3]> }
+incipit { sit tensor<signatus, [3]> t ← [1, 2, 3] ∷ tensor<signatus, [3]> }

@@ -20,12 +20,12 @@ fn assert_issue(error: &ParseError, id: radix_diagnostics::DiagnosticId) {
 #[test]
 fn generic_type_closers_emit_the_type_contract_issue() {
     for source in [
-        "atomic<numerus",
-        "fiet<numerus ⇥ textus",
-        "fiet<numerus",
-        "tensor<numerus, [2]",
-        "lista<numerus",
-        "numerus<u8",
+        "atomic<signatus",
+        "fiet<signatus ⇥ textus",
+        "fiet<signatus",
+        "tensor<signatus, [2]",
+        "lista<signatus",
+        "signatus<u8",
     ] {
         let mut parser = parser(source);
         let error = parser.parse_type().expect_err(source);
@@ -36,7 +36,7 @@ fn generic_type_closers_emit_the_type_contract_issue() {
 
 #[test]
 fn construction_type_closer_uses_the_same_issue() {
-    let mut parser = parser("numerus");
+    let mut parser = parser("signatus");
     let error = parser.finish_tuple_type_args_list().expect_err("missing >");
     assert_issue(&error, radix_diagnostics::DiagnosticId::TypeArgumentsEnd);
 }
@@ -45,15 +45,15 @@ fn construction_type_closer_uses_the_same_issue() {
 fn function_type_boundaries_emit_distinct_issues() {
     for (source, id) in [
         (
-            "numerus",
+            "signatus",
             radix_diagnostics::DiagnosticId::FunctionTypeStart,
         ),
         (
-            "(numerus",
+            "(signatus",
             radix_diagnostics::DiagnosticId::FunctionTypeParametersEnd,
         ),
         (
-            "() numerus",
+            "() signatus",
             radix_diagnostics::DiagnosticId::FunctionTypeReturnArrow,
         ),
     ] {

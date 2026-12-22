@@ -21,8 +21,8 @@ fn make<size H, size W>() → tf32[H, W] {
 main {
     let tf32[2, 3] a ← make<size 2, size 3>()
     mut f32 sum ← 0.0
-    mut int coords ← 0
-    mut int visits ← 0
+    mut signed coords ← 0
+    mut signed visits ← 0
 
     for from a at [i, j] let c {
         sum ← sum + c

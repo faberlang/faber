@@ -12,17 +12,17 @@ import from "norma:console"
 
 main {
     let void ? ← call 'tempus:dormiet' (0) ↦ void
-    let int before ← call 'tempus:monotonicum' ↦ int
-    let int after ← call 'tempus:monotonicum' ↦ int
+    let signed before ← call 'tempus:monotonicum' ↦ signed
+    let signed after ← call 'tempus:monotonicum' ↦ signed
     assert after ≽ before
     let void ? ← call 'aleator:semina' (7) ↦ void
-    let int first ← call 'aleator:sortire' ([1, 9]) ↦ int
+    let signed first ← call 'aleator:sortire' ([1, 9]) ↦ signed
     let void ? ← call 'aleator:semina' (7) ↦ void
-    let int second ← call 'aleator:sortire' ([1, 9]) ↦ int
+    let signed second ← call 'aleator:sortire' ([1, 9]) ↦ signed
     assert first ≡ second
     let string id ← call 'aleator:uuid' ↦ string
     assert id.length() ≡ 36
-    let int pid ← call 'processus:identitas' ↦ int
+    let signed pid ← call 'processus:identitas' ↦ signed
     assert pid ≻ 0
     let string cwd ← call 'processus:sedes' ↦ string
     assert cwd.length() ≻ 0

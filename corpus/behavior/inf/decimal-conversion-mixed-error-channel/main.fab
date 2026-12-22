@@ -16,7 +16,7 @@ fn convert(inf value, bool other) → d64 {
     catch err {
         match err {
             case string let message { console.out ⇇ "error: §\n"(message) }
-            case int let number { console.out ⇇ "other: §\n"(number) }
+            case signed let number { console.out ⇇ "other: §\n"(number) }
         }
 
         return 0.0

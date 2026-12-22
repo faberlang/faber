@@ -3,4 +3,4 @@ locale = "en"
 
 +++ faber
 @ public
-const int IDX = 2
+const signed IDX = 2

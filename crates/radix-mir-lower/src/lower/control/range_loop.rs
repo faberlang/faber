@@ -1968,7 +1968,7 @@ impl FunctionBuilder<'_> {
             .types
             .get(self.types.peel_access_marker(carrier.semantic_id()).1)
         {
-            Type::Primitive(Primitive::Int) => true,
+            Type::Primitive(Primitive::Int | Primitive::Signed) => true,
             Type::SizedNumeric(Primitive::Int, carrier_width) => {
                 !carrier_width.is_wide_int() && !carrier_width.is_unbounded()
             }
@@ -2321,7 +2321,7 @@ impl FunctionBuilder<'_> {
         let (_, carrier) = self.types.peel_access_marker(ty);
         matches!(
             self.types.get(carrier),
-            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
+            Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _)
         )
     }
 
@@ -2446,7 +2446,9 @@ impl FunctionBuilder<'_> {
                     ))
                 }
             }
-            Type::Primitive(Primitive::Int) => Some((MirConstant::Int(i64::MIN), MirConstant::Int(i64::MAX))),
+            Type::Primitive(Primitive::Int | Primitive::Signed) => {
+                Some((MirConstant::Int(i64::MIN), MirConstant::Int(i64::MAX)))
+            }
             _ => None,
         }
     }

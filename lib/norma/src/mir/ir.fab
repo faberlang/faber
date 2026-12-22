@@ -26,9 +26,9 @@ class MirProgram {
 
 @ public
 class MirFunction {
-    let int id
-    let int ∪ none source
-    let int ∪ none name
+    let signed id
+    let signed ∪ none source
+    let signed ∪ none name
     let list<MirParam> params
     let list<MirLocal> locals
     let list<MirTemp> temps
@@ -44,8 +44,8 @@ class MirFunction {
 
 @ public
 class MirParam {
-    let int local
-    let int ∪ none name
+    let signed local
+    let signed ∪ none name
     let types.MirTypeRef ty
     let MirParamMode mode
     let types.MirSpan span
@@ -53,8 +53,8 @@ class MirParam {
 
 @ public
 class MirLocal {
-    let int id
-    let int ∪ none name
+    let signed id
+    let signed ∪ none name
     let types.MirTypeRef ty
     let bool mutable
     let types.MirSpan span
@@ -62,14 +62,14 @@ class MirLocal {
 
 @ public
 class MirTemp {
-    let int id
+    let signed id
     let types.MirTypeRef ty
     let types.MirSpan span
 }
 
 @ public
 class MirBlock {
-    let int id
+    let signed id
     let list<MirStatement> statements
     let MirTerminator terminator
     let types.MirSpan span
@@ -111,7 +111,7 @@ class MirTerminator {
 @ public
 class MirSwitchCase {
     let MirConstant value
-    let int target
+    let signed target
 }
 
 @ public
@@ -126,29 +126,29 @@ union MirTerminatorKind {
         MirPlace ∪ none destination
         MirCallee callee
         list<MirOperand> args
-        int ok_block
+        signed ok_block
         MirPlace error_place
-        int error_block
+        signed error_block
     },
     Goto {
-        int target
+        signed target
     },
     Branch {
         MirOperand condition
-        int then_block
-        int else_block
+        signed then_block
+        signed else_block
     },
     Switch {
         MirOperand value
         list<MirSwitchCase> cases
-        int default_block
+        signed default_block
     },
     Unreachable
 }
 
 @ public
 class MirValue {
-    let int id
+    let signed id
     let MirValueKind kind
     let types.MirTypeRef ty
     let types.MirSpan span
@@ -160,9 +160,9 @@ union MirValueKind {
         MirOperand operand
     },
     Closure {
-        int function
+        signed function
         MirOperand environment
-        int environment_id
+        signed environment_id
     },
     Unary {
         string op
@@ -179,7 +179,7 @@ union MirValueKind {
     },
     TensorExtent {
         MirOperand tensor
-        int axis
+        signed axis
     }
 }
 
@@ -212,11 +212,11 @@ union MirOptionOp {
 @ public
 union MirOptionChainLink {
     Field {
-        int symbol
+        signed symbol
     },
     VariantField {
-        int variant
-        int field
+        signed variant
+        signed field
     },
     Index {
         MirOperand operand
@@ -233,10 +233,10 @@ union MirOperand {
         MirPlace place
     },
     Temp {
-        int id
+        signed id
     },
     Value {
-        int id
+        signed id
     },
     Constant {
         MirConstant value
@@ -252,25 +252,25 @@ class MirPlace {
 @ public
 union MirPlaceBase {
     Local {
-        int id
+        signed id
     },
     Temp {
-        int id
+        signed id
     }
 }
 
 @ public
 union MirProjection {
     Field {
-        int symbol
+        signed symbol
     },
     VariantField {
-        int variant
-        int field
+        signed variant
+        signed field
     },
     ClosureCapture {
-        int environment
-        int source
+        signed environment
+        signed source
     },
     SharedCell,
     Index {
@@ -280,11 +280,11 @@ union MirProjection {
         MirOperand operand
     },
     VectorLane {
-        int lane
+        signed lane
     },
     MatrixCell {
-        int row
-        int column
+        signed row
+        signed column
     },
     ComplexPart {
         string part
@@ -303,10 +303,10 @@ union MirConstant {
         string bits
     },
     String {
-        int symbol
+        signed symbol
     },
     Ascii {
-        int symbol
+        signed symbol
     },
     Bool {
         bool value
@@ -314,17 +314,17 @@ union MirConstant {
     Nil,
     Unit,
     Bytes {
-        list<int> octets
+        list<signed> octets
     },
     Regex {
-        int pattern
-        int ∪ none flags
+        signed pattern
+        signed ∪ none flags
     },
     Function {
-        int id
+        signed id
     },
     ShapeSize {
-        int shape
+        signed shape
         string ∪ none axis
     },
     Magnus {
@@ -332,8 +332,8 @@ union MirConstant {
     },
     Decimal {
         string carrier
-        int bits
-        int scale
+        signed bits
+        signed scale
     },
     Rational {
         string numerator
@@ -344,16 +344,16 @@ union MirConstant {
 @ public
 union MirCallee {
     Function {
-        int id
+        signed id
     },
     Definition {
-        int source
+        signed source
         list<types.MirTypeRef> type_args
     },
     Closure {
-        int function
+        signed function
         MirOperand environment
-        int environment_id
+        signed environment_id
     },
     Value {
         MirOperand operand
@@ -365,11 +365,11 @@ class MirConversion {
     let string flavor
     let types.MirTypeRef source_ty
     let types.MirTypeRef target_ty
-    let list<int> params
+    let list<signed> params
     let MirOperand ∪ none recovery
-    let int ∪ none recovery_block
+    let signed ∪ none recovery_block
     let list<MirOperand> default_operands
-    let list<int> default_symbols
+    let list<signed> default_symbols
 }
 
 @ public
@@ -378,18 +378,18 @@ class MirRuntimeCall {
     let list<MirOperand> args
     let types.MirTypeRef return_ty
     let MirConversion ∪ none conversion
-    let int ∪ none referenced_function
+    let signed ∪ none referenced_function
     let list<types.MirTypeRef> type_refs
-    let list<int> index_refs
-    let list<int> symbol_refs
+    let list<signed> index_refs
+    let list<signed> symbol_refs
     let list<MirOperand> extra_operands
 }
 
 @ public
 class MirAggregate {
     let string kind_tag
-    let int ∪ none definition
-    let int ∪ none environment
+    let signed ∪ none definition
+    let signed ∪ none environment
     let bool interval_inclusive
     let types.MirTypeRef ty
     let list<MirAggregateEntry> fields
@@ -402,7 +402,7 @@ union MirAggregateEntry {
         bool spread
     },
     Named {
-        int name
+        signed name
         MirOperand value
     },
     Keyed {
@@ -437,7 +437,7 @@ fn terminator_kind_name(MirTerminatorKind kind) → string {
 }
 
 @ public
-fn find_function(MirProgram program, int id) → MirFunction ∪ none {
+fn find_function(MirProgram program, signed id) → MirFunction ∪ none {
     for from program.functions let func {
         if func.id ≡ id then return func
     }
@@ -446,7 +446,7 @@ fn find_function(MirProgram program, int id) → MirFunction ∪ none {
 }
 
 @ public
-fn find_block(MirFunction func, int id) → MirBlock ∪ none {
+fn find_block(MirFunction func, signed id) → MirBlock ∪ none {
     for from func.blocks let blk {
         if blk.id ≡ id then return blk
     }

@@ -17,7 +17,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> small ← [1, -7]
+    let list<signed> small ← [1, -7]
     let list<inf> wide ← small ↦ list<inf>
     console.out ⇇ "§\n"(wide)
     let list<f64> values ← [-2.9, 3.8]

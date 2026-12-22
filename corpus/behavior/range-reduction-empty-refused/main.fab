@@ -9,6 +9,6 @@ check_only = true
 import from "norma:console"
 
 main {
-    let int value ← reduce via max from 2 ‥ 2
+    let signed value ← reduce via max from 2 ‥ 2
     console.out ⇇ "§\n"( value)
 }

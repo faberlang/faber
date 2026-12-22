@@ -14,9 +14,9 @@ kernel indexed_sum<size R, size C>(tensor<f32, [C]> src, tensor<i32, [R]> indice
 }
 
 @ cli { name = "c4-nested-reduce-index-fault" }
-@ operand { type = int, binding = bad }
+@ operand { type = signed, binding = bad }
 main args args {
-    let int bad ← args.bad
+    let signed bad ← args.bad
     mut tensor<f32, [4]> src ← tf32[4] {}
     mut tensor<i32, [3]> indices ← ti32[3] {}
     mut tensor<f32, [4]> table ← tf32[4] {}

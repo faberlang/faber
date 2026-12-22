@@ -22,7 +22,7 @@ import from "norma:console"
 # without a handler, `⊥` default, or `⇥` channel is refused with
 # `failable_call_requires_handler`. This exemplum intentionally fails to check.
 
-fn window(string s, int a, int b) → string {
+fn window(string s, signed a, signed b) → string {
     return s.slice(a, b)
 }
 

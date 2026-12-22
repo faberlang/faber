@@ -3,11 +3,11 @@ locale = "en"
 diagnostics = ["E1230"]
 
 +++ faber
-fn inner<via V ∈ [low, high]>(int x) → int {
+fn inner<via V ∈ [low, high]>(signed x) → signed {
     return x
 }
 
-fn outer<via V ∈ [low, high, middle]>(int x) → int {
+fn outer<via V ∈ [low, high, middle]>(signed x) → signed {
     return inner<via V>(x)
 }
 

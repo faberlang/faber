@@ -41,15 +41,15 @@ import from "norma:console"
 # (re-pointable, writable) with the type slot always written; a loop binder is
 # `let x` with no type slot. `const` is compile-time only.
 
-fn push_bounded(queue<int, [2]> q0) → void ⇥ string {
-    mut queue<int, [2]> q ← copy q0
+fn push_bounded(queue<signed, [2]> q0) → void ⇥ string {
+    mut queue<signed, [2]> q ← copy q0
     q.append(1)
     q.append(2)
     q.append(3)
 }
 
-fn push_bounded_stack(stack<int, [2]> s0) → void ⇥ string {
-    mut stack<int, [2]> s ← copy s0
+fn push_bounded_stack(stack<signed, [2]> s0) → void ⇥ string {
+    mut stack<signed, [2]> s ← copy s0
     s.append(1)
     s.append(2)
     s.append(3)
@@ -59,7 +59,7 @@ main {
     # ---------------------------------------------------------------------
     # C1 — unbounded queue: FIFO drain and insertion-order iteration
     # ---------------------------------------------------------------------
-    mut queue<int> q ← empty
+    mut queue<signed> q ← empty
     q.append(1)
     q.append(2)
     q.append(3)
@@ -95,7 +95,7 @@ main {
     # ---------------------------------------------------------------------
     # C3 — bounded push at capacity rides the `⇥` channel, not a panic
     # ---------------------------------------------------------------------
-    mut queue<int, [2]> bq ← empty
+    mut queue<signed, [2]> bq ← empty
 
     do {
         push_bounded(bq)
@@ -105,7 +105,7 @@ main {
         console.out ⇇ "§\n"("capacity reported")
     }
 
-    mut stack<int, [2]> bs ← empty
+    mut stack<signed, [2]> bs ← empty
 
     do {
         push_bounded_stack(bs)
@@ -117,15 +117,15 @@ main {
     # ---------------------------------------------------------------------
     # C5 — elementwise arithmetic pairs by live length, scalar broadcasts
     # ---------------------------------------------------------------------
-    mut queue<int> a ← empty
+    mut queue<signed> a ← empty
     a.append(1)
     a.append(2)
-    mut queue<int> b ← empty
+    mut queue<signed> b ← empty
     b.append(10)
     b.append(20)
     console.out ⇇ "§\n"(a + b)
     console.out ⇇ "§\n"(2 * a)
-    mut stack<int> st ← empty
+    mut stack<signed> st ← empty
     st.append(5)
     st.append(6)
     console.out ⇇ "§\n"(st - st)
@@ -133,7 +133,7 @@ main {
     # ---------------------------------------------------------------------
     # C5 — a length mismatch aborts the run on a trap, not a diagnostic
     # ---------------------------------------------------------------------
-    mut queue<int> c ← empty
+    mut queue<signed> c ← empty
     c.append(1)
     console.out ⇇ "§\n"("before mismatch")
     console.out ⇇ "§\n"(a + c)

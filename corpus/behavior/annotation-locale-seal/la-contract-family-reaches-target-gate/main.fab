@@ -6,5 +6,5 @@ diagnostics = ["E0489"]
 @ contract { target = "evm" }
 genus Arithmetic {
     @ publica
-    functio add(numerus a, numerus b) → numerus { redde a + b }
+    functio add(signatus a, signatus b) → signatus { redde a + b }
 }

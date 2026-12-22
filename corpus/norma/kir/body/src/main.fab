@@ -18,7 +18,7 @@ fn parse(string source) → sexp.Tree {
     catch err { panic "wire parse failed" }
 }
 
-fn classify_tree(sexp.Tree tree, int nodes, int depth) → string {
+fn classify_tree(sexp.Tree tree, signed nodes, signed depth) → string {
     do {
         kir.decode_body(tree, tree.root, body.Limits { nodes ← nodes, depth ← depth })
         return "ok"
@@ -34,7 +34,7 @@ fn classify_tree(sexp.Tree tree, int nodes, int depth) → string {
     }
 }
 
-fn classify(string source, int nodes, int depth) → string ∴ classify_tree(parse(source), nodes, depth)
+fn classify(string source, signed nodes, signed depth) → string ∴ classify_tree(parse(source), nodes, depth)
 
 fn classify_quoted(string source) → string {
     let _ limits ← sexp.Limits { bytes ← 32768, nodes ← 4096, children ← 4096, atom_bytes ← 4096, depth ← 128 }

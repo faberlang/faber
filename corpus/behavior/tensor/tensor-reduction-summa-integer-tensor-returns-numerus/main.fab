@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit tensor<numerus, [3]> grid ← vacua
-    sit numerus total ← grid.summa()
+    sit tensor<signatus, [3]> grid ← vacua
+    sit signatus total ← grid.summa()
     console.out ⇇ "§\n"(total)
 }

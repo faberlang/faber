@@ -380,7 +380,7 @@ fn greet() args args {
 // evaluated value instead of planning refusing the surface.
 
 const DYNAMIC_EXIT_EXPRESSION_MAIN: &str = r#"
-fn code() → int {
+fn code() → signed {
   return 5
 }
 

@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn bump(mut int value) → int {
+fn bump(mut signed value) → signed {
     value ← value + 1
     return value
 }
@@ -15,7 +15,7 @@ fn bump(mut int value) → int {
 # A negative implied bound runs the walk zero times: ante/exclusive admits
 # nothing below zero and usque/inclusive starts above its bound.
 main {
-    let int under ← -3
+    let signed under ← -3
 
     console.out ⇇ "§\n"("literal exclusive")
 
@@ -41,7 +41,7 @@ main {
         console.out ⇇ "§\n"(i)
     }
 
-    mut int seen ← 0
+    mut signed seen ← 0
 
     for exclusive 2, inclusive under let i, j {
         seen ← seen + 1
@@ -53,8 +53,8 @@ main {
 
     console.out ⇇ "§\n"(seen)
 
-    mut int bound ← -2
-    mut int stride ← 0
+    mut signed bound ← -2
+    mut signed stride ← 0
 
     for exclusive bump(mut bound) step bump(mut stride) let i {
         console.out ⇇ "§\n"(i)

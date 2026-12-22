@@ -6,10 +6,10 @@ diagnostics = ["E1820"]
 check_only = true
 
 +++ faber
-functio fetch() fiet → numerus ⇥ textus { iace "bad" }
-functio consume(fiet<numerus ⇥ textus> p) → bivalens { redde consume(p) }
+functio fetch() fiet → signatus ⇥ textus { iace "bad" }
+functio consume(fiet<signatus ⇥ textus> p) → bivalens { redde consume(p) }
 functio test(bivalens flag) {
-    sit fiet<numerus ⇥ textus> pending ← fetch()
+    sit fiet<signatus ⇥ textus> pending ← fetch()
     sit bivalens result ← flag et consume(pending)
 }
 incipit {}

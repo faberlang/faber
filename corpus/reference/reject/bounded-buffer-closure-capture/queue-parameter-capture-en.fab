@@ -18,7 +18,7 @@ check_only = true
 +++ faber
 import from "norma:console"
 
-fn inspect(queue<int, [4]> values) {
+fn inspect(queue<signed, [4]> values) {
     let () capture → void read ← fn () capture → void { console.out ⇇ "§\n"( values) }
     read()
 }

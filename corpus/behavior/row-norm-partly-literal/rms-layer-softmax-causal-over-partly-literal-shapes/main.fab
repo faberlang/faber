@@ -84,11 +84,11 @@ fn causal_square<size T>(tensor<f32, [4, T, T]> x, mut tensor<f32, [4, T, T]> o)
     o ⇇ x.softmax<via causal>()
 }
 
-fn cell(int i, int j, int k) → f32 {
+fn cell(signed i, signed j, signed k) → f32 {
     return ((i * 5 + j * 7 + k * 3) % 11 ↦ f32) * 0.25 - 1.0
 }
 
-fn want_of(f64 v, f64 gc, f64 mean, f64 rms, f64 inv, f64 top, f64 total, int form) → f64 {
+fn want_of(f64 v, f64 gc, f64 mean, f64 rms, f64 inv, f64 top, f64 total, signed form) → f64 {
     if form ≡ 0 then return v * rms * gc
 
     if form ≡ 1 then return (v - mean) * inv * gc
@@ -96,8 +96,8 @@ fn want_of(f64 v, f64 gc, f64 mean, f64 rms, f64 inv, f64 top, f64 total, int fo
     return (v - top).exp() / total
 }
 
-fn check_rows<size R>(tensor<f32, [R, 64]> x, tensor<f32, [64]> g, tensor<f32, [R, 64]> o, int form) → int {
-    mut int bad ← 0
+fn check_rows<size R>(tensor<f32, [R, 64]> x, tensor<f32, [64]> g, tensor<f32, [R, 64]> o, signed form) → signed {
+    mut signed bad ← 0
 
     for exclusive R let r {
         mut f64 sum ← 0.0
@@ -140,7 +140,7 @@ fn check_rows<size R>(tensor<f32, [R, 64]> x, tensor<f32, [64]> g, tensor<f32, [
 }
 
 # A causal row: column `c` of row `r` is admitted when `c ≼ r`.
-fn causal_bad(f32 raw, f32 got, int c, int r, f64 top, f64 total) → int {
+fn causal_bad(f32 raw, f32 got, signed c, signed r, f64 top, f64 total) → signed {
     mut f64 want ← 0.0
 
     if c ≼ r {
@@ -152,8 +152,8 @@ fn causal_bad(f32 raw, f32 got, int c, int r, f64 top, f64 total) → int {
     return 0
 }
 
-fn check_causal_heads<size T>(tensor<f32, [4, T, 64]> x, tensor<f32, [4, T, 64]> o) → int {
-    mut int bad ← 0
+fn check_causal_heads<size T>(tensor<f32, [4, T, 64]> x, tensor<f32, [4, T, 64]> o) → signed {
+    mut signed bad ← 0
 
     for exclusive 4 let b {
         for exclusive T let r {
@@ -184,8 +184,8 @@ fn check_causal_heads<size T>(tensor<f32, [4, T, 64]> x, tensor<f32, [4, T, 64]>
     return bad
 }
 
-fn check_soft_heads<size T>(tensor<f32, [4, T, 64]> x, tensor<f32, [4, T, 64]> o) → int {
-    mut int bad ← 0
+fn check_soft_heads<size T>(tensor<f32, [4, T, 64]> x, tensor<f32, [4, T, 64]> o) → signed {
+    mut signed bad ← 0
 
     for exclusive 4 let b {
         for exclusive T let r {
@@ -218,8 +218,8 @@ fn check_soft_heads<size T>(tensor<f32, [4, T, 64]> x, tensor<f32, [4, T, 64]> o
     return bad
 }
 
-fn check_causal_rows<size T>(tensor<f32, [T, 64]> x, tensor<f32, [T, 64]> o) → int {
-    mut int bad ← 0
+fn check_causal_rows<size T>(tensor<f32, [T, 64]> x, tensor<f32, [T, 64]> o) → signed {
+    mut signed bad ← 0
 
     for exclusive T let r {
         mut f64 top ← -1.0e30
@@ -248,8 +248,8 @@ fn check_causal_rows<size T>(tensor<f32, [T, 64]> x, tensor<f32, [T, 64]> o) →
     return bad
 }
 
-fn check_causal_square<size T>(tensor<f32, [4, T, T]> x, tensor<f32, [4, T, T]> o) → int {
-    mut int bad ← 0
+fn check_causal_square<size T>(tensor<f32, [4, T, T]> x, tensor<f32, [4, T, T]> o) → signed {
+    mut signed bad ← 0
 
     for exclusive 4 let b {
         for exclusive T let r {
@@ -280,7 +280,7 @@ fn check_causal_square<size T>(tensor<f32, [4, T, T]> x, tensor<f32, [4, T, T]> 
     return bad
 }
 
-fn run_rows(int r) → void {
+fn run_rows(signed r) → void {
     let size SR ← r
     mut tensor<f32, [size SR, 64]> x ← tf32[size SR, 64] {}
 
@@ -309,7 +309,7 @@ fn run_rows(int r) → void {
     console.out ⇇ "§\n"(check_rows(x, g, s, 2))
 }
 
-fn run_heads(int t) → void {
+fn run_heads(signed t) → void {
     let size ST ← t
     mut tensor<f32, [4, size ST, 64]> x ← tf32[4, size ST, 64] {}
 
@@ -331,7 +331,7 @@ fn run_heads(int t) → void {
     console.out ⇇ "§\n"(check_causal_heads(x, d))
 }
 
-fn run_matrix(int t) → void {
+fn run_matrix(signed t) → void {
     let size ST ← t
     mut tensor<f32, [size ST, 64]> x ← tf32[size ST, 64] {}
 
@@ -346,7 +346,7 @@ fn run_matrix(int t) → void {
     console.out ⇇ "§\n"(check_causal_rows(x, c))
 }
 
-fn run_square(int t) → void {
+fn run_square(signed t) → void {
     let size ST ← t
     mut tensor<f32, [4, size ST, size ST]> x ← tf32[4, size ST, size ST] {}
 

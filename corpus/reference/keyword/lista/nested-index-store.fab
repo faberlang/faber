@@ -21,7 +21,7 @@ import from "norma:console"
 # =============================================================================
 
 class Box {
-    mut list<int> xs
+    mut list<signed> xs
 }
 
 main {

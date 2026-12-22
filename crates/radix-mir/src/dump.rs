@@ -500,7 +500,7 @@ fn place_fmt(place: &MirPlace) -> String {
 /// not this renderer, so invalid digits or embedded whitespace are not rejected or escaped.
 fn constant(value: &MirConstant) -> String {
     match value {
-        MirConstant::Int(value) => format!("const int {value}"),
+        MirConstant::Int(value) => format!("const signed {value}"),
         MirConstant::UInt(value) => format!("const uint {value}"),
         MirConstant::Float(value) => format!("const float {value:?}"),
         MirConstant::String(symbol) => format!("const string sym#{}", symbol.0),

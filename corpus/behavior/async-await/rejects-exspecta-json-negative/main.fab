@@ -3,7 +3,7 @@ locale = "la"
 diagnostics = ["E1850"]
 
 +++ faber
-functio futurum() fiet → numerus {
+functio futurum() fiet → signatus {
   redde 1
 }
 

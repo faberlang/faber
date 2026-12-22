@@ -46,9 +46,9 @@ importa ex "norma:console"
 # =============================================================================
 
 incipit {
-    varia lista<numerus, [4]> a ← [1, 2, 3, 4]
+    varia lista<signatus, [4]> a ← [1, 2, 3, 4]
 
-    de lista<numerus, [4]> b ← a
+    de lista<signatus, [4]> b ← a
     console.out ⇇ "§\n"(b[1])
 
     # `b`'s last use was the read above, so `a` unfreezes and may be written.

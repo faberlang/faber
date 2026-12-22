@@ -14,7 +14,7 @@ import from "norma:console"
 # while still evaluating its receiver once.
 
 class Counter {
-    mut int calls = 0
+    mut signed calls = 0
 
     fn next(float[0, 8, 0] v) → float[0, 8, 0] {
         self.calls ← self.calls + 1

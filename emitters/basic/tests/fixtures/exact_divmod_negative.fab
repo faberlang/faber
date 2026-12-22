@@ -8,24 +8,24 @@ import from "norma:console"
 # Exact widened integer floor division (`/`) and divisor-sign remainder (`%`)
 # across all four sign combinations, including dividends past 2^32 - 1.
 
-fn div_plus(int a, int d) → int {
+fn div_plus(signed a, signed d) → signed {
     return (a + 10) / d
 }
 
-fn mod_plus(int a, int d) → int {
+fn mod_plus(signed a, signed d) → signed {
     return (a + 10) % d
 }
 
-fn div_neg(int a, int d) → int {
+fn div_neg(signed a, signed d) → signed {
     return (-a - 10) / d
 }
 
-fn mod_neg(int a, int d) → int {
+fn mod_neg(signed a, signed d) → signed {
     return (-a - 10) % d
 }
 
 main {
-    let int a ← 4294967295
+    let signed a ← 4294967295
     console.print("§"(div_plus(a, 7)))
     console.print("§"(mod_plus(a, 7)))
     console.print("§"(div_plus(a, -7)))

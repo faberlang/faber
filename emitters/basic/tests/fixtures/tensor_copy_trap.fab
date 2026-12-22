@@ -13,7 +13,7 @@ main {
     mut tf32[4] w ← copy a
     a[0] ← 2.0
     console.print("§"(w[0]))
-    mut int k ← 2
+    mut signed k ← 2
     k ← k + 7
     let f32 y ← w[k]
     console.print("§"(y))

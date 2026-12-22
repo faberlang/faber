@@ -8,8 +8,8 @@ target = "rust"
 import from "norma:console"
 
 main {
-    mut heap<int> low ← heap<int> {}
-    mut heap<int, size 3, via desc> high ← empty
+    mut heap<signed> low ← heap<signed> {}
+    mut heap<signed, size 3, via desc> high ← empty
     console.out ⇇ "§\n"(low.isempty())
     console.out ⇇ "§\n"(low.pop() coalesce 0)
     console.out ⇇ "§\n"(high.peek() coalesce 0)

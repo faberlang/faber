@@ -652,7 +652,7 @@ fn check_package_reports_the_locale_an_undeclared_file_reads_as() {
     let entry = dir.join("main.fab");
     fs::write(
         &entry,
-        "incipit {\n    varia numerus i ← 0\n    varia bivalens first ← verum\n    itera ∞ dum first aut i ≺ 10 {\n        first ← falsum\n        fac omnia {\n            i ← i + 1\n            nota \"iteratio §\"(i)\n            si i ≽ 3 {\n                iace \"tertia\"\n            }\n        } cape err {\n            nota \"interceptum\"\n            rumpe\n        }\n    }\n    nota \"finis §\"(i)\n}\n",
+        "incipit {\n    varia signatus i ← 0\n    varia bivalens first ← verum\n    itera ∞ dum first aut i ≺ 10 {\n        first ← falsum\n        fac omnia {\n            i ← i + 1\n            nota \"iteratio §\"(i)\n            si i ≽ 3 {\n                iace \"tertia\"\n            }\n        } cape err {\n            nota \"interceptum\"\n            rumpe\n        }\n    }\n    nota \"finis §\"(i)\n}\n",
     )
     .expect("write entry");
 

@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio negated(lista<numerus> xs) → lista<numerus> {
+functio negated(lista<signatus> xs) → lista<signatus> {
     redde -xs
 }
 

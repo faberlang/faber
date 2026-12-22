@@ -17,8 +17,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus cum ← 1
-    sit numerus siste ← cum
+    sit signatus cum ← 1
+    sit signatus siste ← cum
     console.out ⇇ "§\n"(siste)
 }
 

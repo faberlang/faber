@@ -264,7 +264,6 @@ RangeFault = "RangeFault"
 ArithmeticaFault = "ArithmeticaFault"
 ascii = "ascii"
 textus = "पाठ"
-numerus = "संख्या"
 modulus = "मॉड्यूल_टाइप"
 saturatus = "संतृप्त"
 exactus = "सटीक"
@@ -785,7 +784,7 @@ help = "call के `(` से पहले type-argument सूची को `>
 
 [diagnostics.E0117]
 message = "class body के बाद closing brace अपेक्षित है"
-help = "members के बाद class बंद करें, जैसे `{genus} Name {{ {sit} {numerus} value }`"
+help = "members के बाद class बंद करें, जैसे `{genus} Name {{ {sit} {signatus} value }`"
 
 [diagnostics.E0118]
 message = "closure signature के बाद `∴` अपेक्षित है"
@@ -1177,7 +1176,7 @@ help = "रिकॉर्ड प्रकार तर्कों के ब�
 
 [diagnostics.E0215]
 message = "`{ratio}` प्रकार तर्क पर लेबल होना चाहिए"
-help = "प्रत्येक `{ratio}` प्रकार तर्क को `field: type` के रूप में लिखें, जैसे `name: {numerus}`"
+help = "प्रत्येक `{ratio}` प्रकार तर्क को `field: type` के रूप में लिखें, जैसे `name: {signatus}`"
 
 [diagnostics.E0216]
 message = "`{ratio}` प्रकार तर्कों के बाद `>` अपेक्षित"
@@ -1273,11 +1272,11 @@ help = "`{verum}` या `{falsum}` के लिए `≡` से तुलन�
 
 [diagnostics.E0239]
 message = "स्कीमा बॉडी के बाद समापन ब्रेस अपेक्षित"
-help = "स्तंभों के बाद स्कीमा बंद करें, जैसे `{schema} Name {{ {columna} {numerus} id }`"
+help = "स्तंभों के बाद स्कीमा बंद करें, जैसे `{schema} Name {{ {columna} {signatus} id }`"
 
 [diagnostics.E0240]
 message = "स्कीमा बॉडी के लिए प्रारंभिक ब्रेस अपेक्षित"
-help = "स्कीमा बॉडी को `{{` से शुरू करें, जैसे `{schema} Name {{ {columna} {numerus} id }`"
+help = "स्कीमा बॉडी को `{{` से शुरू करें, जैसे `{schema} Name {{ {columna} {signatus} id }`"
 
 [diagnostics.E0241]
 message = "`{scriptum}` तर्कों के बाद `)` अपेक्षित"
@@ -1389,7 +1388,7 @@ help = "सामान्य बाइंडिंग के लिए `←` �
 
 [diagnostics.E0268]
 message = "रूपांतरण-निर्देशित असाइनमेंट `↤` को ठोस गंतव्य प्रकार चाहिए"
-help = "बाइंडिंग के लिए ठोस प्रकार लिखें, जैसे `{sit} {numerus} x ↤ value`"
+help = "बाइंडिंग के लिए ठोस प्रकार लिखें, जैसे `{sit} {signatus} x ↤ value`"
 
 [diagnostics.E0269]
 message = "अल्पविराम घोषणा ब्लॉक के सदस्यों को अलग नहीं करते"
@@ -1424,7 +1423,7 @@ message = "`{json}` लिटरल में पूर्णांक साइ
 help = "बड़े पूर्णांक को सटीक रखने के लिए JSON टेक्स्ट को `json.parse` से पार्स करें"
 
 [diagnostics.E0277]
-message = "JSON पूर्णांक लिटरल `{numerus}` से अंडरफ़्लो करता है"
+message = "JSON पूर्णांक लिटरल `{signatus}` से अंडरफ़्लो करता है"
 help = "मान को फ़्लोट या स्ट्रिंग के रूप में लिखें"
 
 [diagnostics.E0278]
@@ -1921,7 +1920,7 @@ help = "विनिर्देश को उद्धरण चिह्नो
 
 [diagnostics.E0403]
 message = "सॉर्ट या रिड्यूस अभिव्यक्ति लूप का स्रोत नहीं हो सकती"
-help = "पहले इसे किसी नाम से बाँधें, फिर उस नाम पर लूप चलाएँ: `{sit} {lista}<{numerus}> ys ← {ordinata} {via} {ascendens} {ex} xs`, फिर `{itera} {ex} ys {sit} x`"
+help = "पहले इसे किसी नाम से बाँधें, फिर उस नाम पर लूप चलाएँ: `{sit} {lista}<{signatus}> ys ← {ordinata} {via} {ascendens} {ex} xs`, फिर `{itera} {ex} ys {sit} x`"
 
 [diagnostics.E0404]
 message = "`{glyph}` हटाया गया ऑपरेटर है; `≡` का निषेध `{replacement}` लिखा जाता है"
@@ -2685,7 +2684,7 @@ help = "अनुमानित गिनती या क्षमता क�
 
 [diagnostics.E0594]
 message = "क्षमता `{magnitudo}` के बाद लिखी जाती है"
-help = "इतनी अधिकतम क्षमता के लिए `{queue}<{numerus}, {magnitudo} 4>`, `{stack}<{numerus}, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` या `{ascii}<{magnitudo} 8>` लिखें; केवल संख्या क्षमता नहीं है"
+help = "इतनी अधिकतम क्षमता के लिए `{queue}<{signatus}, {magnitudo} 4>`, `{stack}<{signatus}, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` या `{ascii}<{magnitudo} 8>` लिखें; केवल संख्या क्षमता नहीं है"
 
 [diagnostics.E0595]
 message = "टिप्पणी से जुड़ने के लिए कोई lowered कथन या आइटम नहीं है"
@@ -2865,7 +2864,7 @@ message = "`{intervallum}` एक सीमा और एक वैकल्प�
 help = "एक सीमा प्रकार और वैकल्पिक धनात्मक पूर्णांक-लिटरल चरण के साथ `{intervallum}<T>` या `{intervallum}<T, 2>` लिखें"
 
 [diagnostics.E0640]
-message = "`{intervallum}` सीमा प्रकार `{numerus}` या `{instans}` होना चाहिए"
+message = "`{intervallum}` सीमा प्रकार `{signatus}` या `{instans}` होना चाहिए"
 help = "रेंज सीमा के रूप में पूर्णांक प्रकार या `{instans}` का उपयोग करें"
 
 [diagnostics.E0641]
@@ -2874,7 +2873,7 @@ help = "`{instans}` सीमाओं के लिए चरण हटा द�
 
 [diagnostics.E0642]
 message = "`{intervallum}` का चरण एक धनात्मक पूर्णांक लिटरल होना चाहिए"
-help = "कंपाइल-टाइम चरण के लिए धनात्मक पूर्णांक लिटरल का उपयोग करें, जैसे `{intervallum}<{numerus}, 2>`"
+help = "कंपाइल-टाइम चरण के लिए धनात्मक पूर्णांक लिटरल का उपयोग करें, जैसे `{intervallum}<{signatus}, 2>`"
 
 [diagnostics.E0643]
 message = "लोअरिंग के दौरान अमान्य एक्सप्रेशन उत्पन्न हुआ"
@@ -2934,7 +2933,7 @@ help = "लेबल वाले वास्तविक तर्कों �
 
 [diagnostics.E0657]
 message = "सूची की गिनती `{magnitudo}` के बाद लिखी जाती है"
-help = "अधिकतम 4 तत्वों के लिए `{lista}<{numerus}, {magnitudo} 4>` लिखें, या रेंज के लिए `{lista}<{numerus}, {magnitudo} 1 … 8>`; सादी रेंज मान को सीमित करती है, गिनती को नहीं"
+help = "अधिकतम 4 तत्वों के लिए `{lista}<{signatus}, {magnitudo} 4>` लिखें, या रेंज के लिए `{lista}<{signatus}, {magnitudo} 1 … 8>`; सादी रेंज मान को सीमित करती है, गिनती को नहीं"
 
 [diagnostics.E0658]
 message = "`{lista}` के लिए एक प्रकार पैरामीटर आवश्यक है"
@@ -3025,7 +3024,7 @@ message = "कर्नेल `{family}` मान ({site}) का उपयो�
 help = "टेंसर, वेक्टर, मैट्रिक्स, मान प्रकार, या स्थिर क्षमता वाले सीमित संग्रह का उपयोग करें"
 
 [diagnostics.E0680]
-message = "कर्नेल `{numerus}` ({site}) का उपयोग नहीं कर सकता; कर्नेल पूर्णांकों को स्पष्ट चौड़ाई चाहिए"
+message = "कर्नेल `{signatus}` ({site}) का उपयोग नहीं कर सकता; कर्नेल पूर्णांकों को स्पष्ट चौड़ाई चाहिए"
 help = "`i32` या `i64` लिखें"
 
 [diagnostics.E0681]
@@ -3082,7 +3081,7 @@ help = "`⇥ {textus}` (प्रत्येक विफलता स्थल
 
 [diagnostics.E0694]
 message = "कर्नेल बिना ऊपरी आकार वाली सूची का उपयोग नहीं कर सकता ({site}); यह अधिकतम तक हर स्लॉट को अनरोल करता है"
-help = "सूची को एक सीमित स्थिर आकार दें, जैसे `{lista}<{numerus}, {magnitudo} 1 … 8>`"
+help = "सूची को एक सीमित स्थिर आकार दें, जैसे `{lista}<{signatus}, {magnitudo} 1 … 8>`"
 
 [diagnostics.E0695]
 message = "कर्नेल या डिवाइस क्षेत्र के अंदर असीमित `∞` लूप की अनुमति नहीं है"
@@ -3182,11 +3181,11 @@ help = "दोनों सिरों के लिए अऋणात्म�
 
 [diagnostics.E0719]
 message = "सूची की लंबाई की रेंज का सिरा अऋणात्मक पूर्णांक लिटरल या `∞` होना चाहिए"
-help = "पूर्णांक मान या अनंत चिह्न (`-∞` केवल निचले सिरे पर) उपयोग करें, जैसे `{lista}<{numerus}, {magnitudo} 1 ‥ ∞>`; नाम और आकार एक्सप्रेशन स्थिर सीमाएँ नहीं हैं"
+help = "पूर्णांक मान या अनंत चिह्न (`-∞` केवल निचले सिरे पर) उपयोग करें, जैसे `{lista}<{signatus}, {magnitudo} 1 ‥ ∞>`; नाम और आकार एक्सप्रेशन स्थिर सीमाएँ नहीं हैं"
 
 [diagnostics.E0720]
 message = "सूची की लंबाई की रेंज कोई स्टोर नीति शब्द नहीं लेती"
-help = "रेंज को सूची पर लिखें, जैसे `{lista}<{numerus}, {magnitudo} 1 … 8>`; यह हमेशा ट्रैप करती है, और `{saturatus}`, `{exactus}` तथा `{modulus}` संख्या की चौड़ाई लेते हैं"
+help = "रेंज को सूची पर लिखें, जैसे `{lista}<{signatus}, {magnitudo} 1 … 8>`; यह हमेशा ट्रैप करती है, और `{saturatus}`, `{exactus}` तथा `{modulus}` संख्या की चौड़ाई लेते हैं"
 
 [diagnostics.E0721]
 message = "सूची की लंबाई की रेंज में कोई लंबाई नहीं है"
@@ -3522,7 +3521,7 @@ help = "प्रारंभिक हाइफ़न के बिना short
 
 [diagnostics.E0804]
 message = "CLI list प्रकारों में नामित element प्रकार होना चाहिए"
-help = "`{lista}<{textus}>` या `{lista}<{numerus}>` जैसा कोई नामित element प्रकार उपयोग करें"
+help = "`{lista}<{textus}>` या `{lista}<{signatus}>` जैसा कोई नामित element प्रकार उपयोग करें"
 
 [diagnostics.E0805]
 message = "{label} operand `{binding}` किसी global CLI binding से टकराता है"
@@ -3574,11 +3573,11 @@ help = "root `{incipit}` बॉडी को खाली छोड़ें; co
 
 [diagnostics.E0817]
 message = "असमर्थित CLI list element प्रकार `{type}`"
-help = "CLI list के लिए `{textus}`, `{numerus}`, या `b8` तत्वों वाले `{lista}` का उपयोग करें"
+help = "CLI list के लिए `{textus}`, `{signatus}`, या `b8` तत्वों वाले `{lista}` का उपयोग करें"
 
 [diagnostics.E0818]
 message = "असमर्थित CLI प्रकार `{type}`"
-help = "`{textus}`, `{numerus}`, `{fractus}`, `{bivalens}`, `{ignotum}`, या कोई समर्थित `{lista}` प्रकार उपयोग करें"
+help = "`{textus}`, `{signatus}`, `{fractus}`, `{bivalens}`, `{ignotum}`, या कोई समर्थित `{lista}` प्रकार उपयोग करें"
 
 [diagnostics.E0819]
 message = "असमर्थित CLI प्रकार रूप"
@@ -3742,7 +3741,7 @@ help = "उसी {genus} प्रकार के मान से कॉप�
 
 [diagnostics.E0859]
 message = "रूपांतरण-निर्देशित असाइनमेंट `↤` को हल किया हुआ गंतव्य प्रकार चाहिए"
-help = "गंतव्य के लिए ठोस प्रकार लिखें, जैसे `{sit} {numerus} x ↤ value`"
+help = "गंतव्य के लिए ठोस प्रकार लिखें, जैसे `{sit} {signatus} x ↤ value`"
 
 [diagnostics.E0860]
 message = "आगे बढ़ते {conversio} विफलता चैनल में असंगति"
@@ -3754,7 +3753,7 @@ help = "`⊥` फ़ॉलबैक को रूपांतरण लक्ष
 
 [diagnostics.E0862]
 message = "{copia} तत्व प्रकार hashable नहीं है"
-help = "{textus}, {numerus}, या hashable भागों वाले {iuncta} जैसे hashable तत्व उपयोग करें; {fractus}, {json}, regex और परिवर्तनीय संग्रहों से बचें"
+help = "{textus}, {signatus}, या hashable भागों वाले {iuncta} जैसे hashable तत्व उपयोग करें; {fractus}, {json}, regex और परिवर्तनीय संग्रहों से बचें"
 
 [diagnostics.E0863]
 message = "`⇇` मान {value} को लक्ष्य {target} में कॉपी नहीं कर सकता"
@@ -3929,8 +3928,8 @@ message = "पूर्णांक अंतर्निहित रूप स
 help = "पूर्णांक को `↦` से स्पष्ट रूप से बदलें"
 
 [diagnostics.E0906]
-message = "रेंज सीमा का प्रकार `{numerus}` या `{instans}` होना चाहिए"
-help = "{numerus} या {instans} सीमाएँ उपयोग करें; आकारित {numerus} और {instans} प्रकार भी काम करते हैं"
+message = "रेंज सीमा का प्रकार `{signatus}` या `{instans}` होना चाहिए"
+help = "{signatus} या {instans} सीमाएँ उपयोग करें; आकारित {signatus} और {instans} प्रकार भी काम करते हैं"
 
 [diagnostics.E0907]
 message = "इस रेंज के लिए मान चरण समर्थित नहीं है"
@@ -4193,7 +4192,7 @@ message = "संख्यात्मक ऑपरेंड आवश्यक 
 help = "इस ऑपरेटर के दोनों ऑपरेंड के लिए संख्यात्मक मान उपयोग करें"
 
 [diagnostics.E0972]
-message = "पूर्णांक लिटरल `{numerus}` सीमा से बाहर है"
+message = "पूर्णांक लिटरल `{signatus}` सीमा से बाहर है"
 help = "`-9223372036854775808` से `9223372036854775807` तक का मान लिखें, बड़े ऋणेतर मान को `u64` स्लॉट में रखें, या किसी भी पूर्णांक को रखने के लिए स्लॉट को `inf` घोषित करें"
 
 [diagnostics.E0973]
@@ -4590,7 +4589,7 @@ help = "`+` के दोनों ओर `{textus}` या `{ascii}` मान 
 
 [diagnostics.E1072]
 message = "`{tabula}` key प्रकार hashable नहीं है"
-help = "`{textus}`, `{numerus}` या hashable भागों वाले `{iuncta}` जैसी hashable keys उपयोग करें; `{fractus}`, `{json}`, regex और परिवर्तनीय संग्रहों से बचें"
+help = "`{textus}`, `{signatus}` या hashable भागों वाले `{iuncta}` जैसी hashable keys उपयोग करें; `{fractus}`, `{json}`, regex और परिवर्तनीय संग्रहों से बचें"
 
 [diagnostics.E1073]
 message = "`{exspecta}` के लिए async संदर्भ आवश्यक है"
@@ -4681,8 +4680,8 @@ message = "तर्क प्रकार असंगति"
 help = "पैरामीटर के घोषित प्रकार का मान दें, या रूपांतरण समर्थित होने पर `↦` से स्पष्ट रूप से रूपांतरित करें"
 
 [diagnostics.E1095]
-message = "array सूचकांक `{numerus}` होना चाहिए"
-help = "`{lista}` मानों को `{numerus}` से index करें"
+message = "array सूचकांक `{signatus}` होना चाहिए"
+help = "`{lista}` मानों को `{signatus}` से index करें"
 
 [diagnostics.E1096]
 message = "array spread के लिए `{lista}` ऑपरेंड आवश्यक है"
@@ -4745,8 +4744,8 @@ message = "प्रकार तर्क `{rejected}`, bits पैरामी
 help = "इस bits जेनेरिक पैरामीटर के लिए कच्ची बिट चौड़ाई (`b8`, `b16`, `b32` या `b64`) दें"
 
 [diagnostics.E1111]
-message = "बिटवाइज़ ऑपरेटर विधियों के लिए `{numerus}` रिसीवर आवश्यक है"
-help = "बिटवाइज़ विधियाँ `{numerus}` रिसीवर पर कॉल करें"
+message = "बिटवाइज़ ऑपरेटर विधियों के लिए `{signatus}` रिसीवर आवश्यक है"
+help = "बिटवाइज़ विधियाँ `{signatus}` रिसीवर पर कॉल करें"
 
 [diagnostics.E1112]
 message = "बूलियन ऑपरेंड आवश्यक है"
@@ -4914,7 +4913,7 @@ help = "आंतरिक आयाम संकुचित करें: vect
 
 [diagnostics.E1156]
 message = "ऑपरेटर `{op}` के लिए संख्यात्मक तत्व प्रकार आवश्यक हैं"
-help = "संख्यात्मक तत्व प्रकार (`{numerus}`, `{fractus}`, या आकारित संख्यात्मक) उपयोग करें"
+help = "संख्यात्मक तत्व प्रकार (`{signatus}`, `{fractus}`, या आकारित संख्यात्मक) उपयोग करें"
 
 [diagnostics.E1157]
 message = "ऑपरेटर `{op}` इन ऑपरेंड प्रकारों पर लागू नहीं होता"
@@ -4993,16 +4992,16 @@ message = "अंतराल सीमा एकल Unicode scalar होनी
 help = "ऐसे `{textus}` या `{ascii}` मान दें जिनमें ठीक एक Unicode scalar हो"
 
 [diagnostics.E1177]
-message = "range सीमा का प्रकार `{numerus}` या `{instans}` होना चाहिए"
-help = "सीमाओं के लिए `{numerus}`, `{fractus}`, `{instans}` या आकारित अदिश उपयोग करें"
+message = "range सीमा का प्रकार `{signatus}` या `{instans}` होना चाहिए"
+help = "सीमाओं के लिए `{signatus}`, `{fractus}`, `{instans}` या आकारित अदिश उपयोग करें"
 
 [diagnostics.E1178]
-message = "range विस्तार सहायक केवल साधारण `{numerus}` सीमाओं का समर्थन करते हैं"
-help = "विस्तार सहायकों के लिए अभी साधारण `{numerus}` `{intervallum}` सीमाएँ उपयोग करें"
+message = "range विस्तार सहायक केवल साधारण `{signatus}` सीमाओं का समर्थन करते हैं"
+help = "विस्तार सहायकों के लिए अभी साधारण `{signatus}` `{intervallum}` सीमाएँ उपयोग करें"
 
 [diagnostics.E1179]
-message = "range `{longitudo}` के लिए `{numerus}` सीमाएँ आवश्यक हैं"
-help = "`.{longitudo}()` को दी गई range के लिए `{numerus}` सीमाएँ उपयोग करें"
+message = "range `{longitudo}` के लिए `{signatus}` सीमाएँ आवश्यक हैं"
+help = "`.{longitudo}()` को दी गई range के लिए `{signatus}` सीमाएँ उपयोग करें"
 
 [diagnostics.E1180]
 message = "कोई भी परिभाषित `into` संक्रिया लक्ष्य `{target}` के लिए मान `{value}` स्वीकार नहीं करती"
@@ -5026,7 +5025,7 @@ help = "लिटरल range सीमाएँ और स्थैतिक �
 
 [diagnostics.E1185]
 message = "`ldexp` घातांक निश्चित-चौड़ाई वाला पूर्णांक होना चाहिए"
-help = "निश्चित चिह्नित या अचिह्नित पूर्णांक (जैसे `{numerus}`, `i32`, `u8`) या समान-आकार वाला पूर्णांक कंटेनर दें"
+help = "निश्चित चिह्नित या अचिह्नित पूर्णांक (जैसे `{signatus}`, `i32`, `u8`) या समान-आकार वाला पूर्णांक कंटेनर दें"
 
 [diagnostics.E1186]
 message = "बिट मानों की सूची को क्रमबद्ध करना असमर्थित है; बिट सूची में केवल पूर्ण-मान समानता होती है"
@@ -5141,8 +5140,8 @@ message = "ऑब्जेक्ट स्प्रेड के लिए म�
 help = "`{tabula}` या `{tabulae}` निर्माण के भीतर `{tabula}` या `{tabulae}` मान को स्प्रेड करें"
 
 [diagnostics.E1214]
-message = "`{lista}<b8>` इंडेक्स `{numerus}` या रेंज होना चाहिए"
-help = "`{lista}<b8>` को `{numerus}` या पूर्णांक रेंज से इंडेक्स करें"
+message = "`{lista}<b8>` इंडेक्स `{signatus}` या रेंज होना चाहिए"
+help = "`{lista}<b8>` को `{signatus}` या पूर्णांक रेंज से इंडेक्स करें"
 
 [diagnostics.E1215]
 message = "`{lista}<b8>` लिटरल में अमान्य वर्ण `{character}` है"
@@ -5213,7 +5212,7 @@ message = "ट्रैपिंग और सैचुरेटिंग फ्
 help = "दूसरे ऑपरेंड को `↦` से समान फ्लोट सेल में बदलें; ट्रैपिंग या सैचुरेटिंग फ्लोट परोक्ष रूप से सादे फ्लोट, अन्य सेल या अन्य चौड़ाई के साथ कभी नहीं मिलता"
 
 [diagnostics.E1232]
-message = "पोस्टफ़िक्स वृद्धि/कमी के लिए `{numerus}` ऑपरेंड आवश्यक है"
+message = "पोस्टफ़िक्स वृद्धि/कमी के लिए `{signatus}` ऑपरेंड आवश्यक है"
 help = "पोस्टफ़िक्स वृद्धि या कमी को पूर्णांक मान पर लागू करें"
 
 [diagnostics.E1233]
@@ -5449,12 +5448,12 @@ message = "टेंसर रिसीवर विधि `from_flat` सेव
 help = "फ़्लैट डेटा को टेंसर में बदलने के लिए `flat ↦ {tensor}<f32, [2, 2]>` लिखें"
 
 [diagnostics.E1292]
-message = "टेंसर प्रकार तर्क `tf32[2, 2]` या `{tensor}<{numerus}, [4]>` जैसा पूर्ण टेंसर प्रकार होना चाहिए"
+message = "टेंसर प्रकार तर्क `tf32[2, 2]` या `{tensor}<{signatus}, [4]>` जैसा पूर्ण टेंसर प्रकार होना चाहिए"
 help = "टेंसर प्रकार तर्क में तत्व प्रकार और आकार दोनों शामिल करें"
 
 [diagnostics.E1293]
-message = "स्ट्रिंग इंडेक्स `{numerus}` या रेंज होना चाहिए"
-help = "स्ट्रिंग को `{numerus}` या पूर्णांक रेंज से इंडेक्स करें"
+message = "स्ट्रिंग इंडेक्स `{signatus}` या रेंज होना चाहिए"
+help = "स्ट्रिंग को `{signatus}` या पूर्णांक रेंज से इंडेक्स करें"
 
 [diagnostics.E1294]
 message = "`{textus}` लिटरल अपनी घोषित क्षमता {capacity} से अधिक है"
@@ -5665,8 +5664,8 @@ message = "`{bivalens}` में रूपांतरण विफल नह�
 help = "recovery arm हटाएँ; truthiness परिणाम का सीधे उपयोग करें"
 
 [diagnostics.E1351]
-message = "`{code}` संकेत केवल `textus[1] ↦ u32 {via} {code}` (कोड पॉइंट पढ़ना) और `{numerus} ↦ textus[1] {via} {code}` (बनाना) को रूपांतरित करता है"
-help = "`textus[1] ↦ u32 {via} {code}` या `{numerus} ↦ textus[1] {via} {code}` उपयोग करें; `{code}` के बिना संख्या अपने अंकों में रूपांतरित होती है"
+message = "`{code}` संकेत केवल `textus[1] ↦ u32 {via} {code}` (कोड पॉइंट पढ़ना) और `{signatus} ↦ textus[1] {via} {code}` (बनाना) को रूपांतरित करता है"
+help = "`textus[1] ↦ u32 {via} {code}` या `{signatus} ↦ textus[1] {via} {code}` उपयोग करें; `{code}` के बिना संख्या अपने अंकों में रूपांतरित होती है"
 
 [diagnostics.E1352]
 message = "complex मानों और `{lista}<b8>` के बीच रूपांतरण के लिए स्पष्ट byte order आवश्यक है"
@@ -5730,7 +5729,7 @@ help = "radix संकेत के बिना decimal पाठ पार्
 
 [diagnostics.E1367]
 message = "float या decimal rounding नियम बताए बिना पूर्णांक में रूपांतरित नहीं होता"
-help = "एक rounding नियम बताएँ, उदाहरण के लिए `x ↦ {numerus} {via} {floor}` या `x ↦ {numerus} {via} {half_even}` (साथ ही `{ceil}` और `{trunc}`)"
+help = "एक rounding नियम बताएँ, उदाहरण के लिए `x ↦ {signatus} {via} {floor}` या `x ↦ {signatus} {via} {half_even}` (साथ ही `{ceil}` और `{trunc}`)"
 
 [diagnostics.E1368]
 message = "`_ {{ … }` अपेक्षित प्रकार बनाता है, पर अपेक्षित प्रकार कई प्रकारों का union है"
@@ -5829,11 +5828,11 @@ message = "matrix materialization के लिए मेल खाते तत
 help = "matrix कोशिकाओं के `{lista}` को `↦ {matrix}<T, [R, C]>` से materialize करें; literal स्रोत को literal आकार चाहिए"
 
 [diagnostics.E1392]
-message = "`∷` वह तथ्य बताता है जिसे कंपाइलर सिद्ध कर सकता है; यह संख्यात्मक ascription संकुचित करता है, float परिशुद्धता खोता है, या `{numerus}↔{fractus}` पार करता है, इसलिए यह एक रूपांतरण है"
+message = "`∷` वह तथ्य बताता है जिसे कंपाइलर सिद्ध कर सकता है; यह संख्यात्मक ascription संकुचित करता है, float परिशुद्धता खोता है, या `{signatus}↔{fractus}` पार करता है, इसलिए यह एक रूपांतरण है"
 help = "`↦` से स्पष्ट रूप से रूपांतरित करें, जैसे `n ↦ u8`"
 
 [diagnostics.E1393]
-message = "`{numerus}`, `{fractus}`, या `{bivalens}` से `{lista}<b8>` में रूपांतरण की कोई डिफ़ॉल्ट byte width या endianness नहीं है"
+message = "`{signatus}`, `{fractus}`, या `{bivalens}` से `{lista}<b8>` में रूपांतरण की कोई डिफ़ॉल्ट byte width या endianness नहीं है"
 help = "16-, 32-, या 64-bit संख्या चुनें और `{via} {le}` या `{via} {be}` के साथ `{lista}<b8, {magnitudo} N>` में रूपांतरित करें; `N` को उसकी byte width पर सेट करें"
 
 [diagnostics.E1394]
@@ -5849,7 +5848,7 @@ message = "`{lista}<b8>` से `{fractus}` में रूपांतरण �
 help = "स्पष्ट क्रम के साथ सटीक-width वाली बाइट विंडो पढ़ें, उदा. `raw[0 ‥ 4] ↦ f32 {via} {le}`"
 
 [diagnostics.E1397]
-message = "`{lista}<b8>` से `{numerus}` में रूपांतरण की कोई डिफ़ॉल्ट width या endianness नहीं है"
+message = "`{lista}<b8>` से `{signatus}` में रूपांतरण की कोई डिफ़ॉल्ट width या endianness नहीं है"
 help = "एक fixed-width लक्ष्य और सटीक बाइट विंडो चुनें, उदाहरण के लिए `bytes[0 ‥ 4] ↦ u32 {via} {le}`"
 
 [diagnostics.E1398]
@@ -5861,8 +5860,8 @@ message = "यह `{ordo}` रूपांतरण विफल नहीं �
 help = "`⊥` डिफ़ॉल्ट हटाएँ; यह `{ordo}` रूपांतरण विफल नहीं हो सकता"
 
 [diagnostics.E1400]
-message = "इस `{ordo}` में string-मान वाला सदस्य है, इसलिए इसका `{numerus}` रूपांतरण नहीं है"
-help = "केवल वही `{ordo}` जिसके सदस्य संख्याएँ हों, `{numerus}` में और उससे रूपांतरित होता है; सदस्य नाम के लिए `{textus}` में बदलें"
+message = "इस `{ordo}` में string-मान वाला सदस्य है, इसलिए इसका `{signatus}` रूपांतरण नहीं है"
+help = "केवल वही `{ordo}` जिसके सदस्य संख्याएँ हों, `{signatus}` में और उससे रूपांतरित होता है; सदस्य नाम के लिए `{textus}` में बदलें"
 
 [diagnostics.E1401]
 message = "`{promissum}` से रूपांतरण async/sync सीमा पार करता है; हल किए गए मान को async-सक्षम निकाय में `↢` से बाँधें"
@@ -5933,7 +5932,7 @@ message = "scalar से tensor रूपांतरण का कोई डि
 help = "पूर्ण tensor प्रकार के साथ tensor को स्पष्ट रूप से बनाएँ या भरें"
 
 [diagnostics.E1418]
-message = "`{sermo}` materialization लक्ष्य समर्थित नहीं है; `{vacuum}`, `{valor}`, scalar (`{numerus}`, `{fractus}`, `{bivalens}`, `{textus}`, `{ascii}`, `{lista}<b8>`, `{instans}`), या `{lista}<T>` अपेक्षित था"
+message = "`{sermo}` materialization लक्ष्य समर्थित नहीं है; `{vacuum}`, `{valor}`, scalar (`{signatus}`, `{fractus}`, `{bivalens}`, `{textus}`, `{ascii}`, `{lista}<b8>`, `{instans}`), या `{lista}<T>` अपेक्षित था"
 help = "समर्थित चैनल लक्ष्य उपयोग करें, जैसे `{valor}`, `{lista}<T>`, या कोई scalar प्रकार"
 
 [diagnostics.E1419]
@@ -5998,7 +5997,7 @@ help = "पहले `{valor}` को `{textus}` में बदलें, ज�
 
 [diagnostics.E1434]
 message = "आकार-युक्त संख्यात्मक प्रकार में `{valor}` निष्कर्षण समर्थित नहीं है"
-help = "पहले संख्यात्मक मानों को `{numerus}` या `{fractus}` के रूप में निकालें, फिर आकार-युक्त प्रकार में बदलें"
+help = "पहले संख्यात्मक मानों को `{signatus}` या `{fractus}` के रूप में निकालें, फिर आकार-युक्त प्रकार में बदलें"
 
 [diagnostics.E1435]
 message = "`{valor} ∷ T` समर्थित नहीं है क्योंकि dynamic मान के आकार की compile time पर पुष्टि नहीं की जा सकती"
@@ -6038,7 +6037,7 @@ help = "यह अनुबन्ध केवल `{functio}` घोषणाओ
 
 [diagnostics.E1444]
 message = "एनोटेशन अनुबन्ध फ़ील्ड `{field}` का प्रकार scalar होना चाहिए"
-help = "केवल scalar फ़ील्ड घोषित करें: `{textus} name`, `{numerus} n`, `{fractus} f`, या `{bivalens} flag`"
+help = "केवल scalar फ़ील्ड घोषित करें: `{textus} name`, `{signatus} n`, `{fractus} f`, या `{bivalens} flag`"
 
 [diagnostics.E1445]
 message = "अमान्य `@ {annotatio}` मार्कर{?detail|: |}"
@@ -6050,7 +6049,7 @@ help = "फ़ील्ड प्रकार से मेल खाने व�
 
 [diagnostics.E1447]
 message = "एनोटेशन अनुबन्ध विधियाँ घोषित नहीं कर सकते{?method|: |}"
-help = "केवल scalar फ़ील्ड घोषित करें: `{textus} name`, `{numerus} n`, `{fractus} f`, या `{bivalens} flag`"
+help = "केवल scalar फ़ील्ड घोषित करें: `{textus} name`, `{signatus} n`, `{fractus} f`, या `{bivalens} flag`"
 
 [diagnostics.E1448]
 message = "`@ {annotatio}` केवल `{genus}` घोषणा से ठीक पहले ही मान्य है{?placement|, न कि |}"
@@ -6205,8 +6204,8 @@ message = "दूसरा `{implendum}` ordering अनुबन्ध का �
 help = "प्रत्येक कंपाइलर भूमिका के लिए केवल एक अनुबन्ध उपयोग करें; अतिरिक्त घोषणा या आयात हटाएँ"
 
 [diagnostics.E1486]
-message = "ordering अनुबन्ध को एक प्रकार पैरामीटर पर ठीक `compare(T other) → {numerus}` घोषित करना चाहिए"
-help = "एकल विधि `{functio} compare(T other) → {numerus}` के साथ `{implendum} Orderable<T>` घोषित करें"
+message = "ordering अनुबन्ध को एक प्रकार पैरामीटर पर ठीक `compare(T other) → {signatus}` घोषित करना चाहिए"
+help = "एकल विधि `{functio} compare(T other) → {signatus}` के साथ `{implendum} Orderable<T>` घोषित करें"
 
 [diagnostics.E1487]
 message = "`@ faber contract` केवल `{implendum}` पर ही मान्य है"
@@ -6454,7 +6453,7 @@ help = "call पर marker वैसा ही लिखें जैसा sign
 
 [diagnostics.E1548]
 message = "यहाँ `{axis}` marker लिखा है लेकिन parameter `{axis}` घोषित नहीं है"
-help = "`{axis}` marker हटाएँ, या parameter को `{axis} {numerus}` घोषित करें"
+help = "`{axis}` marker हटाएँ, या parameter को `{axis} {signatus}` घोषित करें"
 
 [diagnostics.E1549]
 message = "यह argument `{found}` चिह्नित है लेकिन इसका parameter `{expected}` घोषित है"
@@ -6542,7 +6541,7 @@ help = "स्रोत की प्रतिलिपि बनाने क�
 
 [diagnostics.E1570]
 message = "यह argument एक `{magnitudo}` argument है और इसे `{magnitudo}` marker के साथ लिखा जाना चाहिए"
-help = "marker वैसा ही लिखें जैसा signature parameter घोषित करता है, उदाहरण के लिए `f<{numerus}, {magnitudo} 4>(x)`"
+help = "marker वैसा ही लिखें जैसा signature parameter घोषित करता है, उदाहरण के लिए `f<{signatus}, {magnitudo} 4>(x)`"
 
 [diagnostics.E1571]
 message = "यहाँ `{magnitudo}` marker लिखा है लेकिन callee कोई `{magnitudo}` parameter घोषित नहीं करता"
@@ -6590,7 +6589,7 @@ help = "AIR-lane functions में सीमित integer प्रकार 
 
 [diagnostics.E1582]
 message = "@ faber {{ lane = \"{lane}\" } बिना ऊपरी आकार वाली सूची अस्वीकार करता है: रिवर्स AD अधिकतम तक हर स्लॉट को खोलता है"
-help = "सूची को सीमित स्थिर आकार दें, जैसे `{lista}<{numerus}, {magnitudo} 1 … 8>`, या सूची को लेन से बाहर ले जाएँ"
+help = "सूची को सीमित स्थिर आकार दें, जैसे `{lista}<{signatus}, {magnitudo} 1 … 8>`, या सूची को लेन से बाहर ले जाएँ"
 
 [diagnostics.E1583]
 message = "@ faber {{ lane = \"{lane}\" } इस function body को अस्वीकार करता है: assignment v1 AIR subset के बाहर mutation है"
@@ -7843,7 +7842,7 @@ help = "`{filum}` लूप पर `{apud}` के साथ पुनराव�
 
 [diagnostics.W0053]
 message = "कर्नेल के भीतर एक सूचकांक सीमा में सिद्ध नहीं हो सका; यह जाँच के अधीन रहता है (प्रति लेन एक तुलना, चूकने पर घातक)"
-help = "सूचकांक को रेंज प्रकार (जैसे `{saturatus}<{numerus}, 0 ‥ N>`) या सीमा रक्षक से बाँधें, या `{accipe}` से पढ़ें"
+help = "सूचकांक को रेंज प्रकार (जैसे `{saturatus}<{signatus}, 0 ‥ N>`) या सीमा रक्षक से बाँधें, या `{accipe}` से पढ़ें"
 
 [diagnostics.W0054]
 message = "स्ट्रिंग शाब्दिक अनावश्यक रूप से `\\\"` को एस्केप करता है"

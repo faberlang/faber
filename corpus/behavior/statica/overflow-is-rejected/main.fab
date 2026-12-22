@@ -4,5 +4,5 @@ locale = "la"
 diagnostics = ["E1069"]
 
 +++ faber
-fixum numerus MAX = 9223372036854775807
-fixum numerus N = MAX + 1
+fixum signatus MAX = 9223372036854775807
+fixum signatus N = MAX + 1

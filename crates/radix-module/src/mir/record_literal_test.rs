@@ -43,7 +43,7 @@ fn map_fields_source_once_and_rebuilt_record_mir() {
         .next()
         .unwrap();
     assert_eq!(transform.matches(" = call def#").count(), 1, "{transform}");
-    assert_eq!(transform.matches("| const int 8").count(), 2, "{transform}");
+    assert_eq!(transform.matches("| const signed 8").count(), 2, "{transform}");
     assert_eq!(transform.matches("construct record").count(), 1, "{transform}");
     assert!(transform.contains("_2, ") && transform.contains(": _4}"), "{transform}");
 }

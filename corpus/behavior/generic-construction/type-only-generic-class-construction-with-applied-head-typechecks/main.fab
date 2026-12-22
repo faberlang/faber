@@ -10,6 +10,6 @@ genus Capsula<T> {
     varia T payload
 }
 
-functio facere() → Capsula<numerus> {
-    redde Capsula<numerus> { payload = 1 }
+functio facere() → Capsula<signatus> {
+    redde Capsula<signatus> { payload = 1 }
 }

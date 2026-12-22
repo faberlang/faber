@@ -11,8 +11,8 @@ importa ex "norma:console"
 # negativa returns the negation and leaves the receiver unchanged, on an
 # integer and on a float.
 incipit {
-    sit numerus x ← 3
-    sit numerus y ← x.negativa()
+    sit signatus x ← 3
+    sit signatus y ← x.negativa()
     console.out ⇇ "§\n"(y)
     console.out ⇇ "§\n"(x)
     sit fractus f ← 1.5

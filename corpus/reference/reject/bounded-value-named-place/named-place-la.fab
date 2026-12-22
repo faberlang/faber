@@ -19,7 +19,7 @@ check_only = true
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus, [4]> a ← [1]
-    sit lista<numerus, [4]> b ← a
+    sit lista<signatus, [4]> a ← [1]
+    sit lista<signatus, [4]> b ← a
     console.out ⇇ "§\n"(b[0])
 }

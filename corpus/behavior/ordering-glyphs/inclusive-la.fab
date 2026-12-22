@@ -11,8 +11,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus a ← 2
-    sit numerus b ← 3
+    sit signatus a ← 2
+    sit signatus b ← 3
 
     si a ≼ b et b ≽ a {
         console.out ⇇ "§\n"("ordo")

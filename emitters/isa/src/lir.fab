@@ -16,8 +16,8 @@ import from "norma:sexp"
 class LirSlot {
     let string id
     let string kind
-    let int size
-    let int align
+    let signed size
+    let signed align
 }
 
 @ public
@@ -37,9 +37,9 @@ class LirInst {
     mut string a
     mut string b
     mut string c
-    mut int imm
-    mut int imm_hi
-    mut int disp
+    mut signed imm
+    mut signed imm_hi
+    mut signed disp
     mut bool volatile
     mut string ty
     mut list<string> call_args
@@ -49,7 +49,7 @@ class LirInst {
 
 @ public
 class LirSwitchCase {
-    let int value
+    let signed value
     mut string target
     mut list<string> args
 }
@@ -70,7 +70,7 @@ class LirBlock {
     mut list<LirSwitchCase> term_cases
     mut list<string> term_vals
     mut string term_trap_kind
-    mut int term_trap_site
+    mut signed term_trap_site
 }
 
 @ public
@@ -99,10 +99,10 @@ fn default_display_tokens() → DisplayTokens ∴ DisplayTokens { true_tok ← "
 class LirData {
     let string id
     let string name
-    let int align
+    let signed align
     let bool readonly
     let string ∪ none section
-    mut list<int> bytes
+    mut list<signed> bytes
 }
 
 @ public
@@ -119,8 +119,8 @@ class LirProgram {
 fn is_reserved_entry_symbol(string name) → bool ∴ name ≡ "main" or name ≡ "__faber_program_entry_v1" or name ≡ "__faber_entry_body" or name ≡ "__faber_clif_v1_set_display_tokens" or name ≡ "__faber_clif_v1_trap"
 
 @ public
-fn find_main_entry_idx(LirProgram prog) → int ⇥ string {
-    mut int found ← -1
+fn find_main_entry_idx(LirProgram prog) → signed ⇥ string {
+    mut signed found ← -1
 
     for range 0 ‥ prog.entry_kinds.length() let idx {
         if prog.entry_kinds[idx] ≡ "main" {
@@ -134,7 +134,7 @@ fn find_main_entry_idx(LirProgram prog) → int ⇥ string {
 }
 
 @ public
-fn find_func_idx_by_id(LirProgram prog, string fid) → int {
+fn find_func_idx_by_id(LirProgram prog, string fid) → signed {
     for range 0 ‥ prog.funcs.length() let idx {
         if prog.funcs[idx].id ≡ fid ∴ idx
     }
@@ -143,13 +143,13 @@ fn find_func_idx_by_id(LirProgram prog, string fid) → int {
 }
 
 @ public
-fn utf8_bytes(string s) → list<int> {
+fn utf8_bytes(string s) → list<signed> {
     let lb8 raw ↤ s
-    mut list<int> out ← []
+    mut list<signed> out ← []
 
     for from raw let b {
         let u8 u ↤ b
-        let int v ↤ u ⊥ 0
+        let signed v ↤ u ⊥ 0
         out.append(v ∧ 0xFF)
     }
 
@@ -157,13 +157,13 @@ fn utf8_bytes(string s) → list<int> {
 }
 
 @ public
-fn pack_u32_le_chunks(list<int> bytes) → list<int> {
-    mut list<int> out ← []
-    mut int i ← 0
-    let int n ← bytes.length()
+fn pack_u32_le_chunks(list<signed> bytes) → list<signed> {
+    mut list<signed> out ← []
+    mut signed i ← 0
+    let signed n ← bytes.length()
 
     for ∞ while i ≺ n {
-        mut int word ← bytes[i] ∧ 0xFF
+        mut signed word ← bytes[i] ∧ 0xFF
 
         if i + 1 ≺ n then word ← word ∨ ((bytes[i + 1] ∧ 0xFF) ⇐ 8)
 
@@ -179,10 +179,10 @@ fn pack_u32_le_chunks(list<int> bytes) → list<int> {
 }
 
 @ public
-fn align_up(int v, int align) → int {
+fn align_up(signed v, signed align) → signed {
     if align ≼ 1 ∴ v
 
-    let int rem ← v % align
+    let signed rem ← v % align
 
     if rem ≡ 0 ∴ v
 
@@ -190,7 +190,7 @@ fn align_up(int v, int align) → int {
 }
 
 @ public
-fn ty_byte_size(string ty) → int ⇥ string {
+fn ty_byte_size(string ty) → signed ⇥ string {
     if ty ≡ "i8" ∴ 1
 
     if ty ≡ "i16" ∴ 2
@@ -215,13 +215,13 @@ fn is_float_cmp_op(string subop) → bool ∴ subop ≡ "feq" or subop ≡ "fne"
 
 @ public
 class FloatIntBounds {
-    let int min_bits
-    let int max_bits
+    let signed min_bits
+    let signed max_bits
     let bool upper_excl
 }
 
 @ public
-const int SIGN_BIT_I64 = -9223372036854775807 - 1
+const signed SIGN_BIT_I64 = -9223372036854775807 - 1
 
 @ public
 fn float_to_int_bounds(string dst_ty, bool signed) → FloatIntBounds ⇥ string {
@@ -267,38 +267,38 @@ fn is_scalar_int_ty(string ty) → bool ∴ is_scalar_ty(ty)
 @ public
 fn is_call_op(string op) → bool ∴ op ≡ "call" or op ≡ "call.import" or op ≡ "call.indirect"
 
-fn parse_hex_u64(string hex) → int ⇥ string {
-    let int n ← hex.length()
+fn parse_hex_u64(string hex) → signed ⇥ string {
+    let signed n ← hex.length()
 
     if n ≡ 0 or n ≻ 16 then throw "invalid hex float bits: " + hex
 
-    mut int acc ← 0
+    mut signed acc ← 0
 
     for range 0 ‥ n let i {
         let string ch ← hex.slice(i, i + 1) ⊥ ""
-        mut int digit ← -1
+        mut signed digit ← -1
 
         if ch ≽ "0" and ch ≼ "9" {
             let lb8 bs ↤ ch
             let u8 u ↤ bs[0]
-            let int v ↤ u ⊥ 0
+            let signed v ↤ u ⊥ 0
             digit ← v - 48
         }
         elif ch ≽ "a" and ch ≼ "f" {
             let lb8 bs ↤ ch
             let u8 u ↤ bs[0]
-            let int v ↤ u ⊥ 0
+            let signed v ↤ u ⊥ 0
             digit ← v - 87
         }
         elif ch ≽ "A" and ch ≼ "F" {
             let lb8 bs ↤ ch
             let u8 u ↤ bs[0]
-            let int v ↤ u ⊥ 0
+            let signed v ↤ u ⊥ 0
             digit ← v - 55
         }
         else then throw "invalid hex float bits: " + hex
 
-        let int nib ← n - 1 - i
+        let signed nib ← n - 1 - i
 
         if nib ≡ 15 and digit ≽ 8 then acc ← acc ∨ ((digit - 8) ⇐ 60) ∨ SIGN_BIT_I64
         else then acc ← acc ∨ (digit ⇐ (nib * 4))
@@ -307,7 +307,7 @@ fn parse_hex_u64(string hex) → int ⇥ string {
     return acc
 }
 
-fn f32_raw_to_bits(string raw) → int ⇥ string {
+fn f32_raw_to_bits(string raw) → signed ⇥ string {
     if raw ≡ "+inf.0" ∴ 0x7F800000
 
     if raw ≡ "-inf.0" ∴ 0xFF800000
@@ -317,9 +317,9 @@ fn f32_raw_to_bits(string raw) → int ⇥ string {
     if raw ≡ "-nan.0" ∴ 0xFFC00000
 
     if raw.starts_with("+nan.0x") {
-        let int f64_bits ← parse_hex_u64(raw.slice(7, raw.length()) ⊥ "")
-        let int sign ← (f64_bits ⇒ 32) ∧ 0x80000000
-        let int payload ← (f64_bits ⇒ 29) ∧ 0x003FFFFF
+        let signed f64_bits ← parse_hex_u64(raw.slice(7, raw.length()) ⊥ "")
+        let signed sign ← (f64_bits ⇒ 32) ∧ 0x80000000
+        let signed payload ← (f64_bits ⇒ 29) ∧ 0x003FFFFF
         return sign ∨ 0x7FC00000 ∨ payload
     }
 
@@ -333,18 +333,18 @@ fn f32_raw_to_bits(string raw) → int ⇥ string {
     }
 
     let list<b8, [4]> bytes ↤ fv via le
-    mut int bits ← 0
+    mut signed bits ← 0
 
     for range 0 ‥ 4 let i {
         let u8 u ↤ bytes[i]
-        let int v ↤ u ⊥ 0
+        let signed v ↤ u ⊥ 0
         bits ← bits ∨ (v ⇐ (i * 8))
     }
 
     return bits
 }
 
-fn f64_raw_to_bits(string raw) → int ⇥ string {
+fn f64_raw_to_bits(string raw) → signed ⇥ string {
     if raw ≡ "+inf.0" ∴ 0x7FF0000000000000
 
     if raw ≡ "-inf.0" ∴ 0x7FF0000000000000 ∨ SIGN_BIT_I64
@@ -365,11 +365,11 @@ fn f64_raw_to_bits(string raw) → int ⇥ string {
     }
 
     let list<b8, [8]> bytes ↤ fv via le
-    mut int bits ← 0
+    mut signed bits ← 0
 
     for range 0 ‥ 8 let i {
         let u8 u ↤ bytes[i]
-        let int v ↤ u ⊥ 0
+        let signed v ↤ u ⊥ 0
 
         if i ≡ 7 and v ≽ 128 then bits ← bits ∨ ((v - 128) ⇐ 56) ∨ SIGN_BIT_I64
         else then bits ← bits ∨ (v ⇐ (i * 8))
@@ -379,22 +379,22 @@ fn f64_raw_to_bits(string raw) → int ⇥ string {
 }
 
 class I128Pair {
-    let int lo
-    let int hi
+    let signed lo
+    let signed hi
 }
 
-fn pack_u32_pair_to_i64(int lo32, int hi32) → int {
+fn pack_u32_pair_to_i64(signed lo32, signed hi32) → signed {
     if hi32 ≽ 0x80000000 ∴ ((hi32 - 0x80000000) ⇐ 32) ∨ SIGN_BIT_I64 ∨ lo32
 
     return (hi32 ⇐ 32) ∨ lo32
 }
 
 fn parse_i128_dec(string raw) → I128Pair ⇥ string {
-    let int n ← raw.length()
+    let signed n ← raw.length()
 
     if n ≡ 0 then throw "invalid i128 constant: " + raw
 
-    mut int start ← 0
+    mut signed start ← 0
     mut bool neg ← false
     let string first ← raw.slice(0, 1) ⊥ ""
 
@@ -406,7 +406,7 @@ fn parse_i128_dec(string raw) → I128Pair ⇥ string {
 
     if start ≽ n then throw "invalid i128 constant: " + raw
 
-    mut list<int> limbs ← [0, 0, 0, 0]
+    mut list<signed> limbs ← [0, 0, 0, 0]
 
     for range start ‥ n let i {
         let string ch ← raw.slice(i, i + 1) ⊥ ""
@@ -415,11 +415,11 @@ fn parse_i128_dec(string raw) → I128Pair ⇥ string {
 
         let lb8 bs ↤ ch
         let u8 u ↤ bs[0]
-        let int v ↤ u ⊥ 0
-        mut int carry ← v - 48
+        let signed v ↤ u ⊥ 0
+        mut signed carry ← v - 48
 
         for range 0 ‥ 4 let k {
-            let int cur ← limbs[k] * 10 + carry
+            let signed cur ← limbs[k] * 10 + carry
             limbs[k] ← cur ∧ 0xFFFFFFFF
             carry ← cur ⇒ 32
         }
@@ -432,10 +432,10 @@ fn parse_i128_dec(string raw) → I128Pair ⇥ string {
     if neg {
         if limbs[3] ≻ 0x80000000 or (limbs[3] ≡ 0x80000000 and nonzero_low) then throw "i128 constant out of range: " + raw
 
-        mut int carry ← 1
+        mut signed carry ← 1
 
         for range 0 ‥ 4 let k {
-            let int inv ← (0xFFFFFFFF - limbs[k]) + carry
+            let signed inv ← (0xFFFFFFFF - limbs[k]) + carry
             limbs[k] ← inv ∧ 0xFFFFFFFF
             carry ← inv ⇒ 32
         }
@@ -446,7 +446,7 @@ fn parse_i128_dec(string raw) → I128Pair ⇥ string {
 }
 
 @ public
-fn trap_code(string name) → int {
+fn trap_code(string name) → signed {
     # Mirrors `radix_abi::TRAP_KIND_*` (0=program-logic, 1=conversion-failed) and
     # preserves distinct LIR trap kinds (3=store-overflow, 4=div-by-zero,
     # 5=index-oob, 6=unhandled-error) decoded by `runtime/clif/src/rt_v1.rs`.
@@ -600,7 +600,7 @@ fn term_targets(LirBlock b) → list<string> {
 @ public
 fn resolve_subst(string v, map<string, string> subst) → string {
     mut string cur ← v
-    mut int hops ← 0
+    mut signed hops ← 0
 
     for ∞ while cur ∈ subst and hops ≺ 64 {
         let string nxt ← subst[cur]
@@ -713,7 +713,7 @@ fn collect_val_types(LirFunc f) → map<string, string> {
 }
 
 @ public
-fn find_block_idx(LirFunc f, string bb_id) → int {
+fn find_block_idx(LirFunc f, string bb_id) → signed {
     for range 0 ‥ f.blocks.length() let i {
         if f.blocks[i].id ≡ bb_id ∴ i
     }
@@ -722,8 +722,8 @@ fn find_block_idx(LirFunc f, string bb_id) → int {
 }
 
 @ public
-fn order_blocks(LirFunc f) → list<int> {
-    mut list<int> ordered ← []
+fn order_blocks(LirFunc f) → list<signed> {
+    mut list<signed> ordered ← []
 
     for range 0 ‥ f.blocks.length() let i {
         if f.blocks[i].id ≡ "bb0" then ordered.append(i)
@@ -790,31 +790,31 @@ fn format_codec_error(types.CodecError err) → string {
     }
 }
 
-fn val_name(int id) → string ∴ "v§"(id)
+fn val_name(signed id) → string ∴ "v§"(id)
 
-fn block_name(int id) → string ∴ "bb§"(id)
+fn block_name(signed id) → string ∴ "bb§"(id)
 
-fn slot_name(int id) → string ∴ "s§"(id)
+fn slot_name(signed id) → string ∴ "s§"(id)
 
-fn imp_name(int id) → string ∴ "imp§"(id)
+fn imp_name(signed id) → string ∴ "imp§"(id)
 
-fn fn_name(int id) → string ∴ "fn§"(id)
+fn fn_name(signed id) → string ∴ "fn§"(id)
 
-fn data_name(int id) → string ∴ "data§"(id)
+fn data_name(signed id) → string ∴ "data§"(id)
 
-fn b8_list_to_ints(list<b8> raw) → list<int> {
-    mut list<int> out ← []
+fn b8_list_to_ints(list<b8> raw) → list<signed> {
+    mut list<signed> out ← []
 
     for from raw let b {
         let u8 u ↤ b
-        let int v ↤ u ⊥ 0
+        let signed v ↤ u ⊥ 0
         out.append(v ∧ 0xFF)
     }
 
     return out
 }
 
-fn map_val_names(list<int> ids) → list<string> {
+fn map_val_names(list<signed> ids) → list<string> {
     mut list<string> out ← []
 
     for from ids let id {
@@ -1074,7 +1074,7 @@ fn convert_block(ir.Block src) → LirBlock ⇥ string {
     mut list<LirSwitchCase> term_cases ← []
     mut list<string> term_vals ← []
     mut string term_trap_kind ← ""
-    mut int term_trap_site ← 0
+    mut signed term_trap_site ← 0
 
     match src.term {
         case Jump let target, args {

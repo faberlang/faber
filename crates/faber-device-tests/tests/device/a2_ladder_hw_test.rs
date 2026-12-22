@@ -203,7 +203,7 @@ fn reduced_grid_package(dir: &Path) -> PathBuf {
         let mut text = std::fs::read_to_string(&path).expect("source");
         if path.file_name().is_some_and(|name| name == "params.fab") {
             for (old, new) in [
-                ("const int STEPS = 109185", "const int STEPS = 20"),
+                ("const signed STEPS = 109185", "const signed STEPS = 20"),
                 (
                     "const float FLIP_DURATION_HOURS = 36.0",
                     "const float FLIP_DURATION_HOURS = 1.5",

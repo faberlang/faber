@@ -145,8 +145,8 @@ fn assert_transport_byte_exact(cached_dir: &Path, clean_dir: &Path, label: &str)
 
 fn diamond_body_helper(stem: &str, seed: i64, body_lines: i64) -> String {
     let mut lines = vec![
-        format!("\nfn {stem}_work(int x) → int {{"),
-        format!("    mut int acc ← x % {MOD}"),
+        format!("\nfn {stem}_work(signed x) → signed {{"),
+        format!("    mut signed acc ← x % {MOD}"),
     ];
     for step in 0..body_lines {
         let delta = ((seed + step) % 7) + 1;
@@ -189,7 +189,7 @@ fn build_m8_fixture(root: &Path) -> (PathBuf, PathBuf) {
     .unwrap();
     fs::write(
         extlib_dir.join("src/badge.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn tag() → int {\n    return 7001\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn tag() → signed {\n    return 7001\n}\n",
     )
     .unwrap();
     fs::write(
@@ -207,8 +207,8 @@ fn build_m8_fixture(root: &Path) -> (PathBuf, PathBuf) {
         consumer_dir.join("src/core/leaf.fab"),
         format!(
             "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule leaf\n{leaf_extra}\n\
-             @ public\nfn leaf_base(int x) → int {{\n    return leaf_work(x) + 11\n}}\n\n\
-             @ public\nfn leaf_sel() → int {{\n    return 13\n}}\n"
+             @ public\nfn leaf_base(signed x) → signed {{\n    return leaf_work(x) + 11\n}}\n\n\
+             @ public\nfn leaf_sel() → signed {{\n    return 13\n}}\n"
         ),
     )
     .unwrap();
@@ -219,7 +219,7 @@ fn build_m8_fixture(root: &Path) -> (PathBuf, PathBuf) {
         format!(
             "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule util\n\n\
              import from \"./leaf\" let core_leaf\n{core_util_extra}\n\
-             @ public\nfn code() → int {{\n    return core_util_work(0) + 201 + core_leaf.leaf_base(0)\n}}\n"
+             @ public\nfn code() → signed {{\n    return core_util_work(0) + 201 + core_leaf.leaf_base(0)\n}}\n"
         ),
     )
     .unwrap();
@@ -231,7 +231,7 @@ fn build_m8_fixture(root: &Path) -> (PathBuf, PathBuf) {
             "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule util\n\n\
              import from \"§core/leaf\" let alt_leaf\n\
              import from \"extlib:badge\" let ext_badge\n{alt_util_extra}\n\
-             @ public\nfn code() → int {{\n    return alt_util_work(0) + 307 + alt_leaf.leaf_base(0) + ext_badge.tag()\n}}\n"
+             @ public\nfn code() → signed {{\n    return alt_util_work(0) + 307 + alt_leaf.leaf_base(0) + ext_badge.tag()\n}}\n"
         ),
     )
     .unwrap();
@@ -262,7 +262,7 @@ fn build_m8_fixture(root: &Path) -> (PathBuf, PathBuf) {
             format!(
                 "+++ toml\nlocale = \"en\"\n\n+++ faber\nmodule helper\n\n\
                  import from \"§core/leaf\" let helper_leaf\n{helper_extra}\n\
-                 @ public\nfn helper_val() → int {{\n    return helper_work(0) + {helper_val_base} + helper_leaf.leaf_base(0)\n}}\n"
+                 @ public\nfn helper_val() → signed {{\n    return helper_work(0) + {helper_val_base} + helper_leaf.leaf_base(0)\n}}\n"
             ),
         )
         .unwrap();
@@ -295,14 +295,14 @@ fn build_m8_fixture(root: &Path) -> (PathBuf, PathBuf) {
         }
         let routes_block = "\n[routes]\ndia = \"@demo/dia\"\n";
         let mut answer_block = format!(
-            "\n@ answer 'dia:branch_{branch}'\nfn ans_branch_{branch}(int x) → int {{\n    return eval() + x\n}}\n"
+            "\n@ answer 'dia:branch_{branch}'\nfn ans_branch_{branch}(signed x) → signed {{\n    return eval() + x\n}}\n"
         );
         if branch == 0 {
             answer_block.push_str(
-                "\n@ answer 'dia:leaf_sel'\nfn ans_leaf_sel(int x) → int {\n    return leaf_sel() + x\n}\n",
+                "\n@ answer 'dia:leaf_sel'\nfn ans_leaf_sel(signed x) → signed {\n    return leaf_sel() + x\n}\n",
             );
         }
-        let mut node_eval_lines = vec!["    mut int total ← 0".to_owned()];
+        let mut node_eval_lines = vec!["    mut signed total ← 0".to_owned()];
         for term in &node_terms {
             node_eval_lines.push(format!("    total ← total + {term}"));
         }
@@ -311,8 +311,8 @@ fn build_m8_fixture(root: &Path) -> (PathBuf, PathBuf) {
             bdir.join("node.fab"),
             format!(
                 "+++ toml\nlocale = \"en\"\n{routes_block}\n+++ faber\nmodule node\n\n{}\n{node_extra}\n\
-                 @ public\nfn branch_tag() → int {{\n    return {tag}\n}}\n\n\
-                 @ public\nfn eval() → int {{\n{}\n}}\n{answer_block}",
+                 @ public\nfn branch_tag() → signed {{\n    return {tag}\n}}\n\n\
+                 @ public\nfn eval() → signed {{\n{}\n}}\n{answer_block}",
                 node_imports.join("\n"),
                 node_eval_lines.join("\n")
             ),
@@ -324,7 +324,7 @@ fn build_m8_fixture(root: &Path) -> (PathBuf, PathBuf) {
         main_terms.push(format!("branch_{branch}.eval()"));
     }
 
-    let mut main_body_lines = vec!["    mut int total ← 0".to_owned()];
+    let mut main_body_lines = vec!["    mut signed total ← 0".to_owned()];
     for term in &main_terms {
         main_body_lines.push(format!("    total ← total + {term}"));
     }
@@ -334,9 +334,9 @@ fn build_m8_fixture(root: &Path) -> (PathBuf, PathBuf) {
         format!(
             "+++ toml\nlocale = \"en\"\n\n[routes]\ndia = \"@demo/dia\"\n\n+++ faber\n{}\n\n\
              main {{\n{}\n}}\n\n\
-             @ answer 'dia:core_util'\nfn ans_core_util(int x) → int {{\n    return core_util.code() + x\n}}\n\n\
-             @ answer 'dia:alt_util'\nfn ans_alt_util(int x) → int {{\n    return alt_util.code() + x\n}}\n\n\
-             @ answer 'dia:branch_mid'\nfn ans_branch_mid(int x) → int {{\n    return branch_1.eval() + x\n}}\n",
+             @ answer 'dia:core_util'\nfn ans_core_util(signed x) → signed {{\n    return core_util.code() + x\n}}\n\n\
+             @ answer 'dia:alt_util'\nfn ans_alt_util(signed x) → signed {{\n    return alt_util.code() + x\n}}\n\n\
+             @ answer 'dia:branch_mid'\nfn ans_branch_mid(signed x) → signed {{\n    return branch_1.eval() + x\n}}\n",
             main_imports.join("\n"),
             main_body_lines.join("\n")
         ),
@@ -593,7 +593,7 @@ fn m8_mixed_builds_cover_repeat_leaf_mid_root_and_simultaneous_edits() {
     let main_orig = fs::read_to_string(&main_path).unwrap();
     fs::write(
         &main_path,
-        main_orig.replace("mut int total ← 0", "mut int total ← 9"),
+        main_orig.replace("mut signed total ← 0", "mut signed total ← 9"),
     )
     .unwrap();
     let root_counts = run_emit(
@@ -645,7 +645,7 @@ fn m8_mixed_builds_cover_repeat_leaf_mid_root_and_simultaneous_edits() {
     fs::write(&leaf_path, &leaf_15).unwrap();
     fs::write(
         &main_path,
-        main_orig.replace("mut int total ← 0", "mut int total ← 12"),
+        main_orig.replace("mut signed total ← 0", "mut signed total ← 12"),
     )
     .unwrap();
     let both_counts = run_emit(
@@ -723,7 +723,7 @@ fn m8_signature_external_unsupported_and_corrupt_blob_fall_back_safely() {
     fs::write(
         &leaf_path,
         orig_leaf.replace(
-            "fn leaf_sel() → int {\n    return 13\n}",
+            "fn leaf_sel() → signed {\n    return 13\n}",
             "fn leaf_sel() → text {\n    return \"oops\"\n}",
         ),
     )

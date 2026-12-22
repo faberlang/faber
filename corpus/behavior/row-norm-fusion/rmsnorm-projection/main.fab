@@ -54,8 +54,8 @@ fn product<size R, size C, size N>(tensor<f32, [R, C]> n, tensor<f32, [C, N]> w,
 # Elements outside abs <= 1e-5 + 1e-4 * abs(want), plus every element that is
 # not finite. The reference normalizes each row in f64 from the tensor's own
 # values and contracts with weight[input, output].
-fn check(tensor<f32, [4, 48]> x, tensor<f32, [48]> g, tensor<f32, [48, 32]> w, tensor<f32, [4, 32]> o) → int {
-    mut int bad ← 0
+fn check(tensor<f32, [4, 48]> x, tensor<f32, [48]> g, tensor<f32, [48, 32]> w, tensor<f32, [4, 32]> o) → signed {
+    mut signed bad ← 0
 
     for exclusive 4 let r {
         let f64 ss ← reduce via sum exclusive 48 let c {

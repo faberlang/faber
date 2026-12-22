@@ -4,18 +4,18 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-union Choice { Ok { int value }, Other }
-type Binary = (int, int) → int
-fn add(int x, int y) → int ∴ x + y
-fn extract(Choice c) → int {
+union Choice { Ok { signed value }, Other }
+type Binary = (signed, signed) → signed
+fn add(signed x, signed y) → signed ∴ x + y
+fn extract(Choice c) → signed {
     match c { case Ok let v ∴ v default ∴ 0 }
 }
-fn choose(bool value) → int {
+fn choose(bool value) → signed {
     if value ∴ 1 else ∴ 2
 }
 main {
-    let Binary f ← fn (int x, int y) ∴ x + y
-    let int n ← (1 + 2)
+    let Binary f ← fn (signed x, signed y) ∴ x + y
+    let signed n ← (1 + 2)
     console.out ⇇ "§ § § § §\n"(n, f(1, 2), add(2, 3), choose(true), extract(variant Ok { value = 7 }))
 }
 

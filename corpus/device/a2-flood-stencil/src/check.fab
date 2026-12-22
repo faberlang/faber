@@ -30,7 +30,7 @@ const float F32_TINY = 1.1754943508222875e-38
 
 # The relative error n dependent steps can accumulate: n * K * u.
 @ public
-fn step_error(int steps) → float {
+fn step_error(signed steps) → float {
     return (steps ↦ float) * STEP_OPS * UNIT_ROUNDOFF
 }
 
@@ -50,7 +50,7 @@ fn largest(list<float> want) → float {
 # the deepest reference cell (the term that cancels in the hydrostatic balance
 # and leaves its rounding behind).
 @ public
-fn depth_budget(int steps, float g, float dt, float dx, list<float> want) → float {
+fn depth_budget(signed steps, float g, float dt, float dx, list<float> want) → float {
     let float h ← largest(want)
     return step_error(steps) * 0.5 * g * h * h * dt ÷ dx
 }
@@ -61,7 +61,7 @@ fn depth_budget(int steps, float g, float dt, float dx, list<float> want) → fl
 # time step and wave speed inherit the depth's relative error, which the flux
 # amplification 1/2 g H dt/dx bounds. The larger of the two.
 @ public
-fn clock_error(int steps, float power, float g, float dt, float dx, list<float> want) → float {
+fn clock_error(signed steps, float power, float g, float dt, float dx, list<float> want) → float {
     let float h ← largest(want)
     return step_error(steps) * (2.0 * power + 1.0).maximum(0.5 * g * h * dt ÷ dx)
 }
@@ -77,13 +77,13 @@ fn loop_dt(float cfl, float dx, float g, float dt_max, list<float> want) → flo
 # Cells of `got` outside `bound` of `want` (a missing or non-finite value is
 # outside); each is reported by index.
 @ public
-fn plane_outside(string name, list<float> got, list<float> want, float bound) → int {
+fn plane_outside(string name, list<float> got, list<float> want, float bound) → signed {
     if got.length() ≢ want.length() {
         console.out ⇇ "§\n"( "§ has § values, not §"(name, got.length(), want.length()))
         return want.length()
     }
 
-    mut int bad ← 0
+    mut signed bad ← 0
 
     for exclusive want.length() let i {
         let float err ← (got[i] - want[i]).abs()
@@ -99,9 +99,9 @@ fn plane_outside(string name, list<float> got, list<float> want, float bound) �
 
 # One group of clock slots: each may differ from the reference by `rel` times
 # the group's scale, plus the f32 flush floor.
-fn group_outside(string name, list<float> got, list<float> want, int first, int count, float scale, float rel) → int {
+fn group_outside(string name, list<float> got, list<float> want, signed first, signed count, float scale, float rel) → signed {
     let float bound ← rel * scale + F32_TINY
-    mut int bad ← 0
+    mut signed bad ← 0
 
     for range first ‥ first + count let i {
         let float err ← (got[i] - want[i]).abs()
@@ -116,7 +116,7 @@ fn group_outside(string name, list<float> got, list<float> want, int first, int 
 }
 
 # Slots of `want` that are zero in the reference, with the group's own scale.
-fn scale_of(list<float> want, int first, int count) → float {
+fn scale_of(list<float> want, signed first, signed count) → float {
     mut float m ← 0.0
 
     for range first ‥ first + count let i {
@@ -133,7 +133,7 @@ fn scale_of(list<float> want, int first, int count) → float {
 # largest component). `rel` is the relative budget of
 # the quantities, n K u times the largest condition number among them.
 @ public
-fn clock_outside(string name, list<float> got, list<float> want, float rel) → int {
+fn clock_outside(string name, list<float> got, list<float> want, float rel) → signed {
     if got.length() ≢ want.length() {
         console.out ⇇ "§\n"( "§ has § values, not §"(name, got.length(), want.length()))
         return want.length()
@@ -142,7 +142,7 @@ fn clock_outside(string name, list<float> got, list<float> want, float rel) → 
     # The time is whole + fraction: compared as one number, to the step's scale.
     let float time_err ← (got[0] + got[1] - want[0] - want[1]).abs()
     let float time_bound ← rel * want[2].abs() + F32_TINY
-    mut int bad ← 0
+    mut signed bad ← 0
 
     if ¬ (time_err ≼ time_bound) {
         console.out ⇇ "§\n"( "§ time got § want § error § budget §"(name, got[0] + got[1], want[0] + want[1], time_err, time_bound))

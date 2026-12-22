@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E0311"]
 
 +++ faber
-schema S { columna numerus id implet T }
+schema S { columna signatus id implet T }

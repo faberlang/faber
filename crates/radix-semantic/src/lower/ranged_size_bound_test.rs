@@ -116,7 +116,7 @@ fn literal_let_size_witness_ends_lower_to_their_snapshot() {
 #[test]
 fn runtime_size_witness_ends_lower_to_a_witness_range() {
     let fixture = analyze_en(
-        "main {\n    let int n ← 8\n    let size N ← n\n    let trapping<i32, 0 ‥ N> x ← 1\n    print x\n}\n",
+        "main {\n    let signed n ← 8\n    let size N ← n\n    let trapping<i32, 0 ‥ N> x ← 1\n    print x\n}\n",
     );
     assert!(
         fixture.is_ok(),
@@ -134,8 +134,8 @@ fn runtime_size_witness_ends_lower_to_a_witness_range() {
 #[test]
 fn value_name_end_is_refused_by_name_with_the_size_witness_fix() {
     for source in [
-        "fn bound(int n) → void {\n    let saturating<u32, 0 ‥ n> x ← 1\n    print x\n}\n\nmain {\n    bound(8)\n}\n",
-        "fn bound(int n) → void {\n    let trapping<i32, 0 ‥ n - 1> x ← 1\n    print x\n}\n\nmain {\n    bound(8)\n}\n",
+        "fn bound(signed n) → void {\n    let saturating<u32, 0 ‥ n> x ← 1\n    print x\n}\n\nmain {\n    bound(8)\n}\n",
+        "fn bound(signed n) → void {\n    let trapping<i32, 0 ‥ n - 1> x ← 1\n    print x\n}\n\nmain {\n    bound(8)\n}\n",
     ] {
         let fixture = analyze_en(source);
         assert!(
@@ -169,7 +169,7 @@ fn other_nonconstant_ends_keep_the_not_constant_issue() {
     // grammar does not admit a call here, so the refusal is a parse/lowering
     // issue rather than the new did-you-mean.
     let call = analyze_en(
-        "fn bound(list<int> xs) → void {\n    let trapping<i32, 0 ‥ xs.len()> x ← 1\n    print x\n}\n\nmain {\n    bound([1])\n}\n",
+        "fn bound(list<signed> xs) → void {\n    let trapping<i32, 0 ‥ xs.len()> x ← 1\n    print x\n}\n\nmain {\n    bound([1])\n}\n",
     );
     assert!(
         call.is_err(),
@@ -244,7 +244,7 @@ fn size_parameter_ends_check_in_every_policy() {
 fn module_static_size_shadowed_by_a_value_or_a_witness() {
     // An ordinary parameter shadows the module static and is a value name.
     let value = analyze_en(
-        "const size ROWS = 8\n\nfn bound(int ROWS) → void {\n    let trapping<i32, 0 ‥ ROWS> x ← 1\n    print x\n}\n\nmain {\n    bound(3)\n}\n",
+        "const size ROWS = 8\n\nfn bound(signed ROWS) → void {\n    let trapping<i32, 0 ‥ ROWS> x ← 1\n    print x\n}\n\nmain {\n    bound(3)\n}\n",
     );
     assert!(
         value.diagnostics.iter().any(|diag| diag.diagnostic_id
@@ -254,7 +254,7 @@ fn module_static_size_shadowed_by_a_value_or_a_witness() {
     );
     // A run-time size witness shadows it as a witness.
     let witness = analyze_en(
-        "const size ROWS = 8\n\nmain {\n    let int n ← 3\n    let size ROWS ← n\n    let trapping<i32, 0 ‥ ROWS> x ← 1\n    print x\n}\n",
+        "const size ROWS = 8\n\nmain {\n    let signed n ← 3\n    let size ROWS ← n\n    let trapping<i32, 0 ‥ ROWS> x ← 1\n    print x\n}\n",
     );
     assert!(
         witness.is_ok(),
@@ -332,7 +332,7 @@ fn alias_size_parameter_resolves_to_its_witness() {
 #[test]
 fn alias_body_value_name_end_stays_refused() {
     let fixture = analyze_en(
-        "fn bound(int n) → void {\n    let Row x ← 3\n    print x\n}\n\ntype Row = trapping<i32, 0 ‥ n>\n\nmain {\n    bound(8)\n}\n",
+        "fn bound(signed n) → void {\n    let Row x ← 3\n    print x\n}\n\ntype Row = trapping<i32, 0 ‥ n>\n\nmain {\n    bound(8)\n}\n",
     );
     assert!(
         fixture.diagnostics.iter().any(|diag| diag.diagnostic_id
@@ -370,7 +370,7 @@ fn a_non_integer_coordinate_slot_stays_refused() {
 #[test]
 fn computed_loop_coordinate_slots_are_integers() {
     let fixture = analyze_en(
-        "main {\n    let int rows ← 3\n    mut tensor<i32, [3, 3]> source ← ti32[3, 3] {}\n    for range 1 ‥ rows - 1 let r {\n        for range 1 ‥ rows - 1 let c {\n            print source[[r - 1, c]]\n        }\n    }\n}\n",
+        "main {\n    let signed rows ← 3\n    mut tensor<i32, [3, 3]> source ← ti32[3, 3] {}\n    for range 1 ‥ rows - 1 let r {\n        for range 1 ‥ rows - 1 let c {\n            print source[[r - 1, c]]\n        }\n    }\n}\n",
     );
     assert!(
         fixture.is_ok(),
@@ -395,7 +395,7 @@ fn explicit_wide_coordinate_is_not_a_computed_range_binder() {
 #[test]
 fn computed_range_product_coordinates_are_integers() {
     let fixture = analyze_en(
-        "main {\n    let int end ← 4\n    mut tensor<i32, [4, 4]> grid ← ti32[4, 4] {}\n    for range 1 ‥ end - 1, range 1 ‥ end - 1 let r, c {\n        grid[[r, c]] ← 1\n    }\n}\n",
+        "main {\n    let signed end ← 4\n    mut tensor<i32, [4, 4]> grid ← ti32[4, 4] {}\n    for range 1 ‥ end - 1, range 1 ‥ end - 1 let r, c {\n        grid[[r, c]] ← 1\n    }\n}\n",
     );
     assert!(
         fixture.is_ok(),

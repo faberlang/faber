@@ -56,28 +56,28 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   praefixum-local.expected — the values computed at build time.
 
-const int LATUS = comptime {
+const signed LATUS = comptime {
     return 4
 }
 
-fn quadratum(int n) → int {
+fn quadratum(signed n) → signed {
     return n * n
 }
 
 class Cista {
-    mut int n
+    mut signed n
 
-    fn ter() → int {
-        const int factor = comptime {
+    fn ter() → signed {
+        const signed factor = comptime {
             return 3
         }
         return self.n * factor
     }
 }
 
-fn grid_cells(int multiplier) → int {
+fn grid_cells(signed multiplier) → signed {
     # Computed once at build time, read at run time.
-    const int cells = comptime {
+    const signed cells = comptime {
         return LATUS * LATUS
     }
     return cells * multiplier
@@ -96,9 +96,9 @@ fn dash_line() → string {
     return dashes
 }
 
-fn squares_upto() → list<int> {
-    const list<int> squares = comptime {
-        mut list<int> acc ← empty
+fn squares_upto() → list<signed> {
+    const list<signed> squares = comptime {
+        mut list<signed> acc ← empty
 
         for range 1 ‥ 6 let i {
             acc.append(quadratum(i))
@@ -110,11 +110,11 @@ fn squares_upto() → list<int> {
 }
 
 main {
-    const int seven = comptime {
+    const signed seven = comptime {
         return quadratum(2) + 3
     }
     const _ total_sq = comptime {
-        mut int total ← 0
+        mut signed total ← 0
 
         for range 1 ‥ 5 let i {
             total ← total + quadratum(i)
@@ -122,8 +122,8 @@ main {
 
         return total
     }
-    const int nested = comptime {
-        const int inner = comptime {
+    const signed nested = comptime {
+        const signed inner = comptime {
             return 2
         }
         return inner + 1

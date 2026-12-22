@@ -6,7 +6,7 @@ locale = "en"
 # same `T` slot; it wraps into `thrown { error }` and never reaches
 # ReturnError.
 
-fn failable() → int ⇥ string {
+fn failable() → signed ⇥ string {
     throw "boom"
 }
 

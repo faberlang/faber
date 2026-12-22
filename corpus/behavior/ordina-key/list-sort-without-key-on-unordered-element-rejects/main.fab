@@ -12,7 +12,7 @@ check_only = true
 # sort_source_unordered.
 genus Persona {
     varia textus nomen
-    varia numerus aetas
+    varia signatus aetas
 }
 
 incipit {

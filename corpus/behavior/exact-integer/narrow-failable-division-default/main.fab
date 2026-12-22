@@ -19,7 +19,7 @@ incipit {
     sit i32 d ← a.divisa(b) ⊥ subsidium()
     sit i32 zero ← 0
     sit i32 fallback ← a.divisa(zero) ⊥ subsidium()
-    sit numerus count ← 2
+    sit signatus count ← 2
     sit i8 small ← 10
     sit i8 shifted ← small.sinistrata(count) ⊥ 0
     varia i8 x ← 10

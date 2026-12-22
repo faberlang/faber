@@ -290,7 +290,7 @@ help = "השתמש בערכי `{textus}` או `{ascii}` בשני צידי `+`; �
 
 [diagnostics.E1072]
 message = "טיפוס מפתח {tabula} אינו בר־גיבוב"
-help = "השתמש במפתחות ברי־גיבוב כגון {textus}, {numerus}, או {iuncta} עם חלקים ברי־גיבוב; הימנע מ־{fractus}, {json}, ביטויים רגולריים ואוספים משתנים"
+help = "השתמש במפתחות ברי־גיבוב כגון {textus}, {signatus}, או {iuncta} עם חלקים ברי־גיבוב; הימנע מ־{fractus}, {json}, ביטויים רגולריים ואוספים משתנים"
 
 [diagnostics.E1073]
 message = "{exspecta} דורש הקשר אסינכרוני"
@@ -614,7 +614,7 @@ help = "כווץ את הממד הפנימי: רוחבי וקטור חייבים 
 
 [diagnostics.E1156]
 message = "האופרטור {op} דורש טיפוסי איבר מספריים"
-help = "השתמש בטיפוסי איבר מספריים ({numerus}, {fractus}, או מספרי בגודל)"
+help = "השתמש בטיפוסי איבר מספריים ({signatus}, {fractus}, או מספרי בגודל)"
 
 [diagnostics.E1157]
 message = "האופרטור {op} אינו חל על טיפוסי אופרנד אלה"
@@ -697,12 +697,12 @@ message = "טיפוס גבול הטווח חייב להיות int או instant"
 help = "השתמש בגבולות int, float, instant או סקלר בגודל"
 
 [diagnostics.E1178]
-message = "עוזרי הרחבת טווח תומכים רק בגבולות {numerus} חשופים"
-help = "השתמש בגבולות {numerus} {intervallum} חשופים לעוזרי הרחבה כיום"
+message = "עוזרי הרחבת טווח תומכים רק בגבולות {signatus} חשופים"
+help = "השתמש בגבולות {signatus} {intervallum} חשופים לעוזרי הרחבה כיום"
 
 [diagnostics.E1179]
-message = "טווח `{longitudo}` דורש גבולות `{numerus}`"
-help = "השתמש בגבולות `{numerus}` לטווח שמועבר ל־`.{longitudo}()`"
+message = "טווח `{longitudo}` דורש גבולות `{signatus}`"
+help = "השתמש בגבולות `{signatus}` לטווח שמועבר ל־`.{longitudo}()`"
 
 [diagnostics.E1180]
 message = "אין פעולת into מוגדרת שמקבלת את הערך {value} עבור היעד {target}"

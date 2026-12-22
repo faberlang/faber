@@ -41,7 +41,7 @@ main {
     let i8 lo ← -128
     let i8 hi ← 127
     let u8 max ← 255
-    let int big ← 9223372036854775807
+    let signed big ← 9223372036854775807
     let i8 m ← -5
     console.out ⇇ "§\n"(lo ¶ "x")
     console.out ⇇ "§\n"(hi ¶ "04x")

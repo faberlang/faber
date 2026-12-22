@@ -4,8 +4,8 @@ locale = "la"
 diagnostics = ["E0825"]
 
 +++ faber
-functio probe(lista<numerus> xs) { }
+functio probe(lista<signatus> xs) { }
 incipit {
-  sit copia<numerus> vacua ← [1, 2] ↦ copia<numerus>
+  sit copia<signatus> vacua ← [1, 2] ↦ copia<signatus>
   probe(vacua)
 }

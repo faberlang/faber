@@ -10,7 +10,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio g() fiunt → numerus ⇥ textus {
+functio g() fiunt → signatus ⇥ textus {
     console.out ⇇ "§\n"("produco 0")
     cede 0
     console.out ⇇ "§\n"("produco 1")

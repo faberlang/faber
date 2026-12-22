@@ -56,9 +56,9 @@ fn int_value(expr: &HirExpression) -> i128 {
         HirExpressionKind::Literal(HirLiteral::Int(v)) => i128::from(*v),
         HirExpressionKind::Unary(HirUnOp::Neg, inner) => match &inner.kind {
             HirExpressionKind::Literal(HirLiteral::Int(v)) => -i128::from(*v),
-            other => panic!("expected negated int literal, got {other:?}"),
+            other => panic!("expected negated signed literal, got {other:?}"),
         },
-        other => panic!("expected folded int literal, got {other:?}"),
+        other => panic!("expected folded signed literal, got {other:?}"),
     }
 }
 
@@ -76,13 +76,13 @@ fn float_value(expr: &HirExpression) -> f64 {
 
 #[test]
 fn arithmetic_initializer_folds_to_literal() {
-    let (konst, _) = static_const("fixum numerus LIMES = 4 * 1024\n", "LIMES");
+    let (konst, _) = static_const("fixum signatus LIMES = 4 * 1024\n", "LIMES");
     assert_eq!(int_value(&konst.value), 4096);
 }
 
 #[test]
 fn folding_keeps_the_authored_initializer_for_reemission() {
-    let (konst, _) = static_const("fixum numerus LIMES = 4 * 1024\n", "LIMES");
+    let (konst, _) = static_const("fixum signatus LIMES = 4 * 1024\n", "LIMES");
     let Some(HirStatic {
         authored: Some(authored),
         ..
@@ -95,7 +95,7 @@ fn folding_keeps_the_authored_initializer_for_reemission() {
 
 #[test]
 fn literal_initializer_is_not_rewritten() {
-    let (konst, _) = static_const("fixum numerus N = 7\n", "N");
+    let (konst, _) = static_const("fixum signatus N = 7\n", "N");
     assert_eq!(int_value(&konst.value), 7);
     assert_eq!(
         konst.statica,
@@ -108,7 +108,7 @@ fn literal_initializer_is_not_rewritten() {
 
 #[test]
 fn negative_results_fold_to_negated_literals() {
-    let (konst, _) = static_const("fixum numerus N = 3 - 10\n", "N");
+    let (konst, _) = static_const("fixum signatus N = 3 - 10\n", "N");
     assert_eq!(int_value(&konst.value), -7);
 }
 
@@ -116,13 +116,13 @@ fn negative_results_fold_to_negated_literals() {
 // takes the divisor's sign.
 #[test]
 fn integer_division_and_remainder_floor() {
-    let (div, _) = static_const("fixum numerus D = 7 / 2\n", "D");
+    let (div, _) = static_const("fixum signatus D = 7 / 2\n", "D");
     assert_eq!(int_value(&div.value), 3);
-    let (neg, _) = static_const("fixum numerus D = (0 - 7) / 2\n", "D");
+    let (neg, _) = static_const("fixum signatus D = (0 - 7) / 2\n", "D");
     assert_eq!(int_value(&neg.value), -4);
-    let (rem, _) = static_const("fixum numerus R = (0 - 7) % 3\n", "R");
+    let (rem, _) = static_const("fixum signatus R = (0 - 7) % 3\n", "R");
     assert_eq!(int_value(&rem.value), 2);
-    let (rem, _) = static_const("fixum numerus R = 7 % (0 - 2)\n", "R");
+    let (rem, _) = static_const("fixum signatus R = 7 % (0 - 2)\n", "R");
     assert_eq!(int_value(&rem.value), -1);
 }
 
@@ -152,9 +152,9 @@ fn wide_intermediates_keep_cancellation_and_store_bounds() {
 fn shifts_fold_as_pure_math() {
     let (shl, _) = static_const("fixum u64 S = 1 ⇐ 63\n", "S");
     assert_eq!(int_value(&shl.value), 1_i128 << 63);
-    let (shr, _) = static_const("fixum numerus S = (0 - 5) ⇒ 1\n", "S");
+    let (shr, _) = static_const("fixum signatus S = (0 - 5) ⇒ 1\n", "S");
     assert_eq!(int_value(&shr.value), -3);
-    let (big, _) = static_const("fixum numerus S = 5 ⇒ 200\n", "S");
+    let (big, _) = static_const("fixum signatus S = 5 ⇒ 200\n", "S");
     assert_eq!(int_value(&big.value), 0);
     // 2^64 is a constant in an `=` position: refused at the store.
     assert_rejects_with_id_la(
@@ -165,14 +165,14 @@ fn shifts_fold_as_pure_math() {
 
 #[test]
 fn a_zero_operand_shifted_by_a_nonnegative_constant_folds_to_zero() {
-    let (zero, _) = static_const("fixum numerus N = 3\nfixum numerus S = 0 ⇐ N\n", "S");
+    let (zero, _) = static_const("fixum signatus N = 3\nfixum signatus S = 0 ⇐ N\n", "S");
     assert_eq!(int_value(&zero.value), 0);
 }
 
 #[test]
 fn references_fold_in_dependency_order() {
     // `B` is declared before the static it depends on.
-    let source = "fixum numerus B = A * 2 + 1\nfixum numerus A = 4\n";
+    let source = "fixum signatus B = A * 2 + 1\nfixum signatus A = 4\n";
     let (konst, _) = static_const(source, "B");
     assert_eq!(int_value(&konst.value), 9);
 }
@@ -260,7 +260,7 @@ fn float_constant_references_stay_ieee_per_operation() {
 #[test]
 fn comparison_folds_to_boolean() {
     let (konst, _) = static_const(
-        "fixum numerus A = 3\nfixum bivalens MAGNUS = A ≻ 2\n",
+        "fixum signatus A = 3\nfixum bivalens MAGNUS = A ≻ 2\n",
         "MAGNUS",
     );
     assert!(matches!(
@@ -284,7 +284,7 @@ fn text_concatenation_folds() {
 #[test]
 fn collection_literal_of_constants_is_accepted() {
     let (konst, _) = static_const(
-        "fixum numerus N = 2\nfixum lista<numerus> XS = [1, N * 3, 4]\n",
+        "fixum signatus N = 2\nfixum lista<signatus> XS = [1, N * 3, 4]\n",
         "XS",
     );
     let HirExpressionKind::Array(elements) = &konst.value.kind else {
@@ -298,7 +298,7 @@ fn collection_literal_of_constants_is_accepted() {
 
 #[test]
 fn top_level_static_does_not_reject() {
-    let fixture = analyze_source_la("fixum numerus N = 4\n");
+    let fixture = analyze_source_la("fixum signatus N = 4\n");
     assert!(
         fixture.diagnostics.is_empty(),
         "diagnostics: {:?}",
@@ -363,7 +363,7 @@ fn analyze_with_consts(
 #[test]
 fn imported_constant_with_folded_value_folds_in_initializer() {
     let fixture = analyze_with_consts(
-        "importa ex \"./consts\" consts\nfixum numerus D = consts.BASE * 2\n",
+        "importa ex \"./consts\" consts\nfixum signatus D = consts.BASE * 2\n",
         Some(crate::file_interface::InterfaceConstValue::Int(5)),
     );
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
@@ -388,7 +388,7 @@ fn imported_constant_with_folded_value_folds_in_initializer() {
 #[test]
 fn imported_constant_folded_in_initializer_uses_the_import() {
     let fixture = analyze_with_consts(
-        "importa ex \"./consts\" consts\nfixum numerus D = consts.BASE * 2\n",
+        "importa ex \"./consts\" consts\nfixum signatus D = consts.BASE * 2\n",
         Some(crate::file_interface::InterfaceConstValue::Int(5)),
     );
     assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
@@ -406,7 +406,7 @@ fn imported_constant_folded_in_initializer_uses_the_import() {
 #[test]
 fn imported_constant_without_folded_value_stays_not_constant() {
     let fixture = analyze_with_consts(
-        "importa ex \"./consts\" consts\nfixum numerus D = consts.BASE * 2\n",
+        "importa ex \"./consts\" consts\nfixum signatus D = consts.BASE * 2\n",
         None,
     );
     assert!(!fixture.is_ok());
@@ -422,7 +422,7 @@ fn imported_constant_without_folded_value_stays_not_constant() {
 #[test]
 fn imported_function_call_stays_not_constant() {
     let fixture = analyze_with_consts(
-        "importa ex \"./consts\" consts\nfixum numerus G = consts.septem()\n",
+        "importa ex \"./consts\" consts\nfixum signatus G = consts.septem()\n",
         Some(crate::file_interface::InterfaceConstValue::Int(5)),
     );
     assert!(!fixture.is_ok());
@@ -438,8 +438,8 @@ fn imported_function_call_stays_not_constant() {
 #[test]
 fn export_value_reads_folded_literals_by_declared_type() {
     use crate::file_interface::InterfaceConstValue;
-    let (konst, interner) = static_const("fixum numerus LIMES = 4 * 1024\n", "LIMES");
-    let fixture = analyze_source_la("fixum numerus LIMES = 4 * 1024\n");
+    let (konst, interner) = static_const("fixum signatus LIMES = 4 * 1024\n", "LIMES");
+    let fixture = analyze_source_la("fixum signatus LIMES = 4 * 1024\n");
     assert_eq!(
         super::statics::export_value(&konst.value, konst.ty, &fixture.types, &interner),
         Some(InterfaceConstValue::Int(4096))
@@ -540,7 +540,7 @@ fn const_saturating_and_wrapping_integer_fold_at_compile_time() {
 
     // Chained constant references fold under the destination store policy and export.
     let chain =
-        "fixum numerus A = 100\nfixum saturatus<u8> S = A + 100\nfixum modulus<u8> W = A + 100\n";
+        "fixum signatus A = 100\nfixum saturatus<u8> S = A + 100\nfixum modulus<u8> W = A + 100\n";
     let (sat_chain, interner) = static_const(chain, "S");
     assert_eq!(int_value(&sat_chain.value), 200);
     let fixture = analyze_source_la(chain);
@@ -606,7 +606,7 @@ fn class_field_defaults_fold_non_literal_constants_and_reject_constant_derived_n
     let source = r"
 fixum f32 X32 = 0.5
 fixum fractus X64 = 0.5
-fixum numerus N = 200
+fixum signatus N = 200
 
 genus C {
     sit saturatus<f32, 0.0 … 1.0> v32 = X32
@@ -685,7 +685,7 @@ genus C {
     );
     // Non-literal out-of-range trapping integer field default fails at compile time with E1069.
     assert_rejects_with_id_la(
-        "fixum numerus X = 300\ngenus Bad { sit u8 v = X }\n",
+        "fixum signatus X = 300\ngenus Bad { sit u8 v = X }\n",
         radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
     // HirFaber still diagnoses constant-derived NaN even while preserving authored HIR.

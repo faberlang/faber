@@ -94,8 +94,8 @@ pub(super) fn function_named<'a>(case: &'a LoweredCase, name: &str) -> &'a MirFu
 fn empty_error_channel_call_uses_infallible_mir_signature() {
     let case = lower_case(
         "+++ faber\ntype Empty = never\n\
-        fn value() → int ⇥ Empty { return 42 }\n\
-        fn caller() → int { return value() }\n",
+        fn value() → signed ⇥ Empty { return 42 }\n\
+        fn caller() → signed { return value() }\n",
     );
     let value = function_named(&case, "value");
     let caller = function_named(&case, "caller");

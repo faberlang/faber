@@ -32,6 +32,6 @@ import from "norma:console"
 # This exemplum intentionally fails to compile.
 
 main {
-    let int x ← 1
+    let signed x ← 1
     console.out ⇇ "§\n"(x(2))
 }

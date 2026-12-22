@@ -7,37 +7,37 @@ use radix_hir::HirItemKind;
 use radix_target::Target;
 
 const SOURCE: &str = r#"
-functio ordered<via Dir>(lista<numerus> xs) → lista<numerus> {
+functio ordered<via Dir>(lista<signatus> xs) → lista<signatus> {
     redde ordinata via Dir ex xs
 }
 
-functio round_up<via R>(fractus x) → numerus {
-    redde x ↦ numerus via R ⊥ 0
+functio round_up<via R>(fractus x) → signatus {
+    redde x ↦ signatus via R ⊥ 0
 }
 
-functio pair<via R, via Dir>(fractus x) → lista<numerus> {
+functio pair<via R, via Dir>(fractus x) → lista<signatus> {
     redde ordered<via Dir>([round_up<via R>(x)])
 }
 
-functio relay<via R, via Dir>(fractus x) → lista<numerus> {
+functio relay<via R, via Dir>(fractus x) → lista<signatus> {
     redde pair<via R, via Dir>(x)
 }
 
-functio edge<via P>(numerus x) → numerus {
+functio edge<via P>(signatus x) → signatus {
     redde x
 }
 
 incipit {
-    sit lista<numerus> c ← ordered<via ascendens>([3, 1])
-    sit lista<numerus> d ← ordered<via descendens>([3, 1])
-    sit numerus e ← round_up<via ceil>(2.5)
-    sit numerus f ← round_up<via trunc>(2.5)
-    sit lista<numerus> g ← pair<via ceil, via descendens>(2.5)
-    sit lista<numerus> h ← pair<via trunc, via ascendens>(2.5)
-    sit lista<numerus> i ← relay<via ceil, via descendens>(2.5)
-    sit numerus j ← edge<via clampa>(1)
-    sit numerus k ← edge<via reflexa>(1)
-    sit numerus l ← edge<via involuta>(1)
+    sit lista<signatus> c ← ordered<via ascendens>([3, 1])
+    sit lista<signatus> d ← ordered<via descendens>([3, 1])
+    sit signatus e ← round_up<via ceil>(2.5)
+    sit signatus f ← round_up<via trunc>(2.5)
+    sit lista<signatus> g ← pair<via ceil, via descendens>(2.5)
+    sit lista<signatus> h ← pair<via trunc, via ascendens>(2.5)
+    sit lista<signatus> i ← relay<via ceil, via descendens>(2.5)
+    sit signatus j ← edge<via clampa>(1)
+    sit signatus k ← edge<via reflexa>(1)
+    sit signatus l ← edge<via involuta>(1)
 }
 "#;
 
@@ -52,7 +52,7 @@ fn english_names() -> Vec<String> {
     let source = SOURCE
         .replace("functio", "fn")
         .replace("redde", "return")
-        .replace("lista<numerus>", "list<int>")
+        .replace("lista<signatus>", "list<signed>")
         .replace("numerus", "int")
         .replace("fractus", "f64")
         .replace("incipit", "main")

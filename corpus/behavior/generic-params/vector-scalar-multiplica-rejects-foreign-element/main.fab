@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E0825"]
 
 +++ faber
-functio scala(vector<f32, [3]> v, numerus n) → vector<f32, [3]> {
+functio scala(vector<f32, [3]> v, signatus n) → vector<f32, [3]> {
     redde v.multiplicata(n)
 }

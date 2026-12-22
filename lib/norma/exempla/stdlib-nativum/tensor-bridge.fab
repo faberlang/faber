@@ -21,13 +21,13 @@ import from "norma:console"
 import from "norma:tensor"
 
 main {
-    let list<int> xs ← [1, 2, 3, 4]
-    let tensor<int, [4]> grid ← tensor.construct<int>(xs)
-    let list<int> flat ← tensor.flatten(grid)
+    let list<signed> xs ← [1, 2, 3, 4]
+    let tensor<signed, [4]> grid ← tensor.construct<signed>(xs)
+    let list<signed> flat ← tensor.flatten(grid)
     console.out ⇇ "§\n"(flat.length())
     let list<f32> data ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tensor<f32, [2, 3]> shaped ← tensor.construct<f32>(data)
     let tensor<f32, [2, 3]> filled ← empty
-    console.out ⇇ "§\n"(tensor.product(shaped.shape() ↦ list<int>))
+    console.out ⇇ "§\n"(tensor.product(shaped.shape() ↦ list<signed>))
     console.out ⇇ "§\n"(filled.length())
 }

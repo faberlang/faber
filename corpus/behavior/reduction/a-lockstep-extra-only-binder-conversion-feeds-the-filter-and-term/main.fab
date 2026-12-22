@@ -10,8 +10,8 @@ import from "norma:console"
 # Extra-only lockstep reduction binder conversion: the primary binder keeps its
 # raw element type while the lockstep binder converts once per element ahead of
 # the filter with a `⊥` fallback.
-fn mix(tensor<i8, [4]> a, tensor<i8, [4]> b) → int {
-    return ∑ from a with b let j with k ↦ u8 ⊥ 7 if k ≻ 2 ∴ (j ↦ int) + k
+fn mix(tensor<i8, [4]> a, tensor<i8, [4]> b) → signed {
+    return ∑ from a with b let j with k ↦ u8 ⊥ 7 if k ≻ 2 ∴ (j ↦ signed) + k
 }
 
 main {

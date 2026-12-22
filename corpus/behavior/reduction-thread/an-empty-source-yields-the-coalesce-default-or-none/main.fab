@@ -54,13 +54,13 @@ fn p_max(tf32[0] a) → f32 {
     } coalesce 7.5
 }
 
-fn p_argmax(tf32[0] a) → int ∪ none {
+fn p_argmax(tf32[0] a) → signed ∪ none {
     return reduce via argmax from a at [i] let s {
         return s
     }
 }
 
-fn p_count(tf32[0] a) → int {
+fn p_count(tf32[0] a) → signed {
     return reduce via count from a at [i] let s {
         return s ≻ 0.0
     }

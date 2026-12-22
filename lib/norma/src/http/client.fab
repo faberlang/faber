@@ -45,7 +45,7 @@ fn fault_from_value(value raw) → fault.IoFault {
 class Url {
     mut string scheme = ""
     mut string host = ""
-    mut int port = 0
+    mut signed port = 0
     mut string path = ""
     mut string query = ""
 }
@@ -54,7 +54,7 @@ class Url {
 # (the provider builds a one-shot agent for that call).
 @ public
 class Client {
-    mut int agent = 0
+    mut signed agent = 0
 
     fn close() → void {
         return call 'http:stop' ([self.agent ↦ value]) ↦ void
@@ -65,8 +65,8 @@ class Client {
 # pull one chunk via http:read; they never drain the remainder.
 @ public
 class Receive {
-    mut int reader = 0
-    mut int status = 0
+    mut signed reader = 0
+    mut signed status = 0
     mut headers.Headers headers = headers.Headers {}
 
     # Incomplete UTF-8 suffix from the preceding read.
@@ -80,7 +80,7 @@ class Receive {
         return receive(mut self)
     }
 
-    fn next_n(int max_bytes) → Chunk ⇥ fault.IoFault {
+    fn next_n(signed max_bytes) → Chunk ⇥ fault.IoFault {
         return receive_n(mut self, max_bytes)
     }
 }
@@ -89,7 +89,7 @@ class Receive {
 # response head after the server answered and consumes the pending handle.
 @ public
 class Request {
-    mut int id = 0
+    mut signed id = 0
 
     fn close() → void {
         return call 'http:stop' ([self.id ↦ value]) ↦ void
@@ -115,13 +115,13 @@ fn empty() → Client {
 @ public
 fn session() → Client {
     let list<value> none ← []
-    let int handle ↤ call 'http:agent' (none)
+    let signed handle ↤ call 'http:agent' (none)
     return Client { agent ← handle }
 }
 
 @ public
-fn session_timeout(int timeout_ms) → Client {
-    let int handle ↤ call 'http:agent' ([timeout_ms ↦ value])
+fn session_timeout(signed timeout_ms) → Client {
+    let signed handle ↤ call 'http:agent' ([timeout_ms ↦ value])
     return Client { agent ← handle }
 }
 
@@ -131,7 +131,7 @@ fn session_timeout(int timeout_ms) → Client {
 @ public
 fn split(string url) → Url {
     let list<b8> bytes ↤ url
-    let int sep ← find_scheme_sep(bytes)
+    let signed sep ← find_scheme_sep(bytes)
 
     if sep ≺ 0 then return Url {}
 
@@ -140,7 +140,7 @@ fn split(string url) → Url {
     if ¬ is_scheme_bytes(scheme ↦ list<b8>) then return Url {}
 
     let list<b8> rest ← bytes[sep + 3 ‥ bytes.length()]
-    let int auth_end ← authority_end(rest)
+    let signed auth_end ← authority_end(rest)
 
     if auth_end ≺ 0 then return Url {}
 
@@ -154,7 +154,7 @@ fn split(string url) → Url {
 
     if ¬ is_host_bytes(host ↦ list<b8>) then return Url {}
 
-    let int ∪ none port ← port_of(hostport, scheme)
+    let signed ∪ none port ← port_of(hostport, scheme)
 
     if port ⊨ none then return Url {}
 
@@ -311,7 +311,7 @@ fn open_on(Client client, string method, string url, headers.Headers headers, st
 fn open_pending(string method, string url, headers.Headers headers, string body) → Request ⇥ fault.IoFault {
     require_url(url)
     let list<value> args ← [method ↦ value, url ↦ value, headers_carrier(headers) ↦ value, body ↦ value]
-    let int id ↤ call 'http:request_send' (args) ↦ int
+    let signed id ↤ call 'http:request_send' (args) ↦ signed
     return Request { id ← id }
 }
 
@@ -330,7 +330,7 @@ fn receive(mut Receive stream) → Chunk ⇥ fault.IoFault {
 }
 
 @ public
-fn receive_n(mut Receive stream, int max_bytes) → Chunk ⇥ fault.IoFault {
+fn receive_n(mut Receive stream, signed max_bytes) → Chunk ⇥ fault.IoFault {
     let list<value> args ↤ [stream.reader ↦ value, max_bytes ↦ value]
     return chunk_of(mut stream, call 'http:read' (args) ↦ value)
 }
@@ -343,7 +343,7 @@ fn require_url(string url) → void ⇥ fault.IoFault {
     return
 }
 
-fn no_body(string route, int agent, string url, headers.Headers headers) → response.Response ⇥ fault.IoFault {
+fn no_body(string route, signed agent, string url, headers.Headers headers) → response.Response ⇥ fault.IoFault {
     require_url(url)
     mut list<value> args ← []
 
@@ -358,7 +358,7 @@ fn no_body(string route, int agent, string url, headers.Headers headers) → res
     return response_of(call 'http:delete' (args) ↦ value)
 }
 
-fn with_body(string route, int agent, string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
+fn with_body(string route, signed agent, string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
     require_url(url)
     mut list<value> args ← []
 
@@ -377,13 +377,13 @@ fn with_body(string route, int agent, string url, headers.Headers headers, strin
     return response_of(call 'http:patch' (args) ↦ value)
 }
 
-fn generic(int agent, string method, string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
+fn generic(signed agent, string method, string url, headers.Headers headers, string body) → response.Response ⇥ fault.IoFault {
     require_url(url)
     let value raw ← dispatch_generic("http:request", agent, method, url, headers, body)
     return response_of(raw)
 }
 
-fn open_stream(int agent, string method, string url, headers.Headers headers, string body) → Receive ⇥ fault.IoFault {
+fn open_stream(signed agent, string method, string url, headers.Headers headers, string body) → Receive ⇥ fault.IoFault {
     require_url(url)
     let value raw ← dispatch_generic("http:request_open", agent, method, url, headers, body)
     return receive_of(raw)
@@ -402,7 +402,7 @@ fn receive_of(value raw) → Receive {
     }
 }
 
-fn dispatch_generic(string route, int agent, string method, string url, headers.Headers headers, string body) → value ⇥ fault.IoFault {
+fn dispatch_generic(string route, signed agent, string method, string url, headers.Headers headers, string body) → value ⇥ fault.IoFault {
     mut list<value> args ← []
 
     if agent ≻ 0 then args.append(agent ↦ value)
@@ -420,7 +420,7 @@ fn dispatch_generic(string route, int agent, string method, string url, headers.
 fn response_of(value raw) → response.Response {
     do {
         let map<string, value> fields ↤ raw
-        return response.of(fields["status"] ↦ int, headers_from_carrier(fields["headers"]), body_text(fields["body"]))
+        return response.of(fields["status"] ↦ signed, headers_from_carrier(fields["headers"]), body_text(fields["body"]))
     }
     catch err {
         panic "norma:http/client: malformed response carrier: §"(err)
@@ -450,13 +450,13 @@ fn chunk_of(mut Receive stream, value raw) → Chunk ⇥ fault.IoFault {
         data.append(byte)
     }
 
-    mut int i ← 0
-    mut int complete ← 0
-    let int n ← data.length()
+    mut signed i ← 0
+    mut signed complete ← 0
+    let signed n ← data.length()
 
     for ∞ until i ≽ n {
-        let int lead ← byte_at(data, i)
-        mut int width ← 0
+        let signed lead ← byte_at(data, i)
+        mut signed width ← 0
 
         if lead ≼ 127 {
             width ← 1
@@ -474,10 +474,10 @@ fn chunk_of(mut Receive stream, value raw) → Chunk ⇥ fault.IoFault {
             throw variant Io { path ← "http:read invalid UTF-8" }
         }
 
-        mut int j ← 1
+        mut signed j ← 1
 
         for ∞ until j ≽ width or i + j ≽ n {
-            let int b ← byte_at(data, i + j)
+            let signed b ← byte_at(data, i + j)
 
             if b ≺ 128 or b ≻ 191 or (j ≡ 1 and lead ≡ 224 and b ≺ 160) or (j ≡ 1 and lead ≡ 237 and b ≻ 159) or (j ≡ 1 and lead ≡ 240 and b ≺ 144) or (j ≡ 1 and lead ≡ 244 and b ≻ 143) then throw variant Io { path ← "http:read invalid UTF-8" }
 
@@ -493,7 +493,7 @@ fn chunk_of(mut Receive stream, value raw) → Chunk ⇥ fault.IoFault {
     if done and complete ≺ n then throw variant Io { path ← "http:read truncated UTF-8" }
 
     mut list<b8> pending ← []
-    mut int tail ← complete
+    mut signed tail ← complete
 
     for ∞ until tail ≽ n {
         pending.append(data[tail])
@@ -572,12 +572,12 @@ fn body_text(value raw) → string {
     }
 }
 
-fn byte_at(list<b8> data, int i) → int {
-    return (data[i] ↦ u8) ↦ int
+fn byte_at(list<b8> data, signed i) → signed {
+    return (data[i] ↦ u8) ↦ signed
 }
 
-fn find_scheme_sep(list<b8> bytes) → int {
-    let int n ← bytes.length()
+fn find_scheme_sep(list<b8> bytes) → signed {
+    let signed n ← bytes.length()
 
     if n ≺ 3 then return -1
 
@@ -589,14 +589,14 @@ fn find_scheme_sep(list<b8> bytes) → int {
 }
 
 fn is_scheme_bytes(list<b8> scheme) → bool {
-    let int n ← scheme.length()
+    let signed n ← scheme.length()
 
     if n ≡ 0 then return false
 
     if ¬ is_alpha_byte(byte_at(scheme, 0)) then return false
 
     for from scheme let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if ¬ is_alpha_byte(b) and ¬ is_digit_byte(b) and b ≢ 43 and b ≢ 45 and b ≢ 46 then return false
     }
@@ -604,15 +604,15 @@ fn is_scheme_bytes(list<b8> scheme) → bool {
     return true
 }
 
-fn authority_end(list<b8> rest) → int {
-    let int n ← rest.length()
+fn authority_end(list<b8> rest) → signed {
+    let signed n ← rest.length()
 
     if n ≡ 0 then return -1
 
     mut bool v6 ← false
 
     for exclusive n let i {
-        let int b ← byte_at(rest, i)
+        let signed b ← byte_at(rest, i)
 
         if b ≡ 91 {
             v6 ← true
@@ -629,12 +629,12 @@ fn authority_end(list<b8> rest) → int {
 }
 
 fn strip_userinfo(list<b8> authority) → list<b8> {
-    let int n ← authority.length()
-    mut int at ← -1
+    let signed n ← authority.length()
+    mut signed at ← -1
     mut bool v6 ← false
 
     for exclusive n let i {
-        let int b ← byte_at(authority, i)
+        let signed b ← byte_at(authority, i)
 
         if b ≡ 91 {
             v6 ← true
@@ -653,7 +653,7 @@ fn strip_userinfo(list<b8> authority) → list<b8> {
 }
 
 fn host_of(list<b8> hostport) → list<b8> {
-    let int n ← hostport.length()
+    let signed n ← hostport.length()
 
     if n ≡ 0 then return []
 
@@ -672,15 +672,15 @@ fn host_of(list<b8> hostport) → list<b8> {
     return hostport
 }
 
-fn port_of(list<b8> hostport, string scheme) → int ∪ none {
-    let int n ← hostport.length()
+fn port_of(list<b8> hostport, string scheme) → signed ∪ none {
+    let signed n ← hostport.length()
 
     if n ≡ 0 then return null
 
-    mut int digits_start ← n
+    mut signed digits_start ← n
 
     if byte_at(hostport, 0) ≡ 91 {
-        mut int i ← 1
+        mut signed i ← 1
         mut bool closed ← false
 
         for ∞ while i ≺ n {
@@ -702,7 +702,7 @@ fn port_of(list<b8> hostport, string scheme) → int ∪ none {
         digits_start ← i + 1
     }
     else {
-        mut int colon ← -1
+        mut signed colon ← -1
 
         for exclusive n let i {
             if byte_at(hostport, i) ≡ 58 {
@@ -724,7 +724,7 @@ fn port_of(list<b8> hostport, string scheme) → int ∪ none {
     let string digits ↤ hostport[digits_start ‥ n] ⊥ ""
 
     do {
-        let int parsed ↤ digits
+        let signed parsed ↤ digits
 
         if parsed ≺ 1 or parsed ≻ 65535 then return null
 
@@ -735,7 +735,7 @@ fn port_of(list<b8> hostport, string scheme) → int ∪ none {
     }
 }
 
-fn default_port(string scheme) → int {
+fn default_port(string scheme) → signed {
     if scheme ≡ "http" then return 80
 
     if scheme ≡ "https" then return 443
@@ -743,8 +743,8 @@ fn default_port(string scheme) → int {
     return 0
 }
 
-fn is_default_port(string scheme, int port) → bool {
-    let int def ← default_port(scheme)
+fn is_default_port(string scheme, signed port) → bool {
+    let signed def ← default_port(scheme)
     return def ≻ 0 and port ≡ def
 }
 
@@ -752,7 +752,7 @@ fn is_host_bytes(list<b8> host) → bool {
     if host.length() ≡ 0 then return false
 
     for from host let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if b ≡ 32 or b ≡ 47 or b ≡ 63 or b ≡ 35 or b ≡ 64 or b ≡ 91 or b ≡ 93 then return false
     }
@@ -764,23 +764,23 @@ fn host_literal(string host) → string {
     let list<b8> bytes ↤ host
 
     for from bytes let raw {
-        if (raw ↦ u8) ↦ int ≡ 58 then return "[§]"(host)
+        if (raw ↦ u8) ↦ signed ≡ 58 then return "[§]"(host)
     }
 
     return host
 }
 
 fn remainder_path(list<b8> remainder) → string {
-    let int n ← remainder.length()
+    let signed n ← remainder.length()
 
     if n ≡ 0 then return "/"
 
-    let int first ← byte_at(remainder, 0)
+    let signed first ← byte_at(remainder, 0)
 
     if first ≡ 63 or first ≡ 35 then return "/"
 
     for exclusive n let i {
-        let int b ← byte_at(remainder, i)
+        let signed b ← byte_at(remainder, i)
 
         if b ≡ 63 or b ≡ 35 {
             if i ≡ 0 then return "/"
@@ -793,16 +793,16 @@ fn remainder_path(list<b8> remainder) → string {
 }
 
 fn remainder_query(list<b8> remainder) → string {
-    let int n ← remainder.length()
+    let signed n ← remainder.length()
 
     for exclusive n let i {
-        let int b ← byte_at(remainder, i)
+        let signed b ← byte_at(remainder, i)
 
         if b ≡ 35 then return ""
 
         if b ≡ 63 {
-            let int start ← i + 1
-            mut int j ← start
+            let signed start ← i + 1
+            mut signed j ← start
 
             for ∞ while j ≺ n {
                 if byte_at(remainder, j) ≡ 35 then return remainder[start ‥ j] ↦ string ⊥ ""
@@ -817,12 +817,12 @@ fn remainder_query(list<b8> remainder) → string {
     return ""
 }
 
-fn ascii_lower_range(list<b8> bytes, int start, int end) → string {
+fn ascii_lower_range(list<b8> bytes, signed start, signed end) → string {
     mut list<b8> out ← []
-    mut int i ← start
+    mut signed i ← start
 
     for ∞ while i ≺ end {
-        let int b ← byte_at(bytes, i)
+        let signed b ← byte_at(bytes, i)
 
         if b ≽ 65 and b ≼ 90 {
             out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
@@ -837,16 +837,16 @@ fn ascii_lower_range(list<b8> bytes, int start, int end) → string {
     return out ↦ string ⊥ ""
 }
 
-fn is_alpha_byte(int b) → bool {
+fn is_alpha_byte(signed b) → bool {
     return (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122)
 }
 
-fn is_digit_byte(int b) → bool {
+fn is_digit_byte(signed b) → bool {
     return b ≽ 48 and b ≼ 57
 }
 
-fn is_digits_range(list<b8> bytes, int start, int end) → bool {
-    mut int i ← start
+fn is_digits_range(list<b8> bytes, signed start, signed end) → bool {
+    mut signed i ← start
 
     for ∞ while i ≺ end {
         if ¬ is_digit_byte(byte_at(bytes, i)) then return false

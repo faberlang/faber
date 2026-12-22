@@ -8,18 +8,18 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 interface Selector {
-    fn choose(ref list<int, [4]> a, ref list<int, [4]> b, bool flag) → ref list<int, [4]>
+    fn choose(ref list<signed, [4]> a, ref list<signed, [4]> b, bool flag) → ref list<signed, [4]>
 }
 class Pick implements Selector {
-    fn choose(ref list<int, [4]> a, ref list<int, [4]> b, bool flag) → ref list<int, [4]> {
+    fn choose(ref list<signed, [4]> a, ref list<signed, [4]> b, bool flag) → ref list<signed, [4]> {
         return when flag then a else b
     }
 }
 main {
     let Selector selector ← Pick {}
-    mut list<int, [4]> a ← [1]
-    mut list<int, [4]> b ← [2]
-    ref list<int, [4]> view ← selector.choose(a, b, false)
+    mut list<signed, [4]> a ← [1]
+    mut list<signed, [4]> b ← [2]
+    ref list<signed, [4]> view ← selector.choose(a, b, false)
     console.out ⇇ "§\n"(view[0])
     a[0] ← 3
     b[0] ← 4

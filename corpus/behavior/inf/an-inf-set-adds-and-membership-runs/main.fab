@@ -13,7 +13,7 @@ importa ex "norma:console"
 
 incipit {
     sit inf big ← 18446744073709551616
-    sit numerus small ← 5
+    sit signatus small ← 5
     varia copia<inf> seen ← vacua
     seen.adde(big)
     seen.adde(small)

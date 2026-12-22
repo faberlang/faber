@@ -185,8 +185,8 @@ fn dimension_1_exact_warning_bearing_repeat_matches_clean_run_and_persists_in_bl
     let dir = tempfile::tempdir().expect("tempdir");
     let entry = dir.path().join("main.fab");
     let source = r#"@ public
-fn demo() → int {
-    let int unused_local ← 42
+fn demo() → signed {
+    let signed unused_local ← 42
     return 7
 }
 main {
@@ -302,7 +302,7 @@ fn dimension_2_line_shifted_spans_preserve_semantic_digest_but_miss_diagnostic_r
     let dir = tempfile::tempdir().expect("tempdir");
     let entry = dir.path().join("main.fab");
     let source_v1 = r#"@ public
-fn compute(int x) → int {
+fn compute(signed x) → signed {
     return x + 1
 }
 main {
@@ -410,15 +410,15 @@ fn dimension_3_deprecation_changes_miss_fail_closed_and_match_clean_run() {
     let dir = tempfile::tempdir().expect("tempdir");
     let entry = dir.path().join("main.fab");
     let source_clean = r#"@ public
-fn api() → int { return 1 }
+fn api() → signed { return 1 }
 @ public
-fn caller() → int { return api() }
+fn caller() → signed { return api() }
 "#;
     let source_deprecated = r#"@ public
 @ faber deprecated "use api_v2"
-fn api() → int { return 1 }
+fn api() → signed { return 1 }
 @ public
-fn caller() → int { return api() }
+fn caller() → signed { return api() }
 "#;
 
     write_file(&entry, source_clean);
@@ -502,12 +502,12 @@ fn dimension_4_suppression_and_lint_level_changes_require_complete_suppressed_fa
     let source = r#"
 @ public
 @ faber deprecated "use v2"
-fn old_fn() → int { return 1 }
+fn old_fn() → signed { return 1 }
 @ public
 @ faber allow(deprecated)
-fn scoped() → int { return old_fn() }
+fn scoped() → signed { return old_fn() }
 @ public
-fn sibling() → int { return old_fn() }
+fn sibling() → signed { return old_fn() }
 "#;
     write_file(&entry, source);
 
@@ -552,9 +552,9 @@ fn sibling() → int { return old_fn() }
     let source_unscoped = r#"
 @ public
 @ faber deprecated "use v2"
-fn old_fn() → int { return 1 }
+fn old_fn() → signed { return 1 }
 @ public
-fn sibling() → int { return old_fn() }
+fn sibling() → signed { return old_fn() }
 "#;
     write_file(&entry, source_unscoped);
     let base_config = Config::default().with_locale_pack(en_pack());
@@ -653,8 +653,8 @@ fn dimension_5_changed_diagnostics_locale_rerenders_structured_facts_under_new_l
     let dir = tempfile::tempdir().expect("tempdir");
     let entry = dir.path().join("main.fab");
     let source = r#"@ public
-fn greet() → int {
-    let int unused_local ← 1
+fn greet() → signed {
+    let signed unused_local ← 1
     return 2
 }
 main {
@@ -743,8 +743,8 @@ fn dimension_6_deny_warnings_promotes_cached_warning_bearing_hit_to_error() {
     // Unreachable statement after `return` emits a non-deprecation Warning (`W0015`/`W0016`)
     // that `--deny-warnings` promotes to Error!
     let source = r#"@ public
-fn demo() → int {
-    let int dead ← 1
+fn demo() → signed {
+    let signed dead ← 1
     return 0
     return dead
 }
@@ -837,13 +837,13 @@ fn dimension_7_failed_provider_misses_fail_closed_without_duplicating_or_losing_
     let entry_path = dir.path().join("main.fab");
 
     let provider_src = r#"@ public
-fn broken() → int {
+fn broken() → signed {
     return "not an int"
 }
 "#;
     let entry_src = r#"import from "./provider" p
 @ public
-fn use_provider() → int {
+fn use_provider() → signed {
     return p.broken()
 }
 "#;

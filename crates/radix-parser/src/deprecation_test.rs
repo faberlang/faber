@@ -44,22 +44,22 @@ fn evaluate_deprecation_spec_tracks_soft_retired_and_purged_horizons() {
 fn retired_glyph_tombstones_recover_and_attach_machine_applicable_fixes() {
     let cases = [
         (
-            "fixum numerus x ← a · b",
+            "fixum signatus x ← a · b",
             DiagnosticId::DotGlyphRetired,
             "⋅",
         ),
         (
-            "fixum numerus x ← a ⤒ b",
+            "fixum signatus x ← a ⤒ b",
             DiagnosticId::ExtremaGlyphRetired,
             "⊔",
         ),
         (
-            "fixum numerus x ← a ⤓ b",
+            "fixum signatus x ← a ⤓ b",
             DiagnosticId::ExtremaGlyphRetired,
             "⊓",
         ),
         (
-            "fixum numerus x ← aᵀ",
+            "fixum signatus x ← aᵀ",
             DiagnosticId::TransposeGlyphRetired,
             "⊺",
         ),
@@ -251,7 +251,7 @@ fn purged_tombstone_is_refused_without_recovery_at_parser_boundary() {
 
     // Before purge (Balbus): retired glyph tombstone recovers into `BinOp::Dot` and emits `DotGlyphRetired`.
     let lexed_balbus = lex_with_options(
-        "fixum numerus x ← a · b",
+        "fixum signatus x ← a · b",
         None,
         LexOptions {
             edition: Edition::Balbus,
@@ -293,7 +293,7 @@ fn purged_tombstone_is_refused_without_recovery_at_parser_boundary() {
     // At purge horizon (Hyginus): tombstone is refused — no DotGlyphRetired diagnostic,
     // no BinOp::Dot recovery, and the unconsumed token produces an ordinary syntax error.
     let lexed_hyginus = lex_with_options(
-        "fixum numerus x ← a · b",
+        "fixum signatus x ← a · b",
         None,
         LexOptions {
             edition: Edition::Hyginus,
@@ -457,7 +457,7 @@ fn hyginus_sunsets_output_statements_read_line_binding_markers_and_kernel_annota
 
     // 3. `binding_marker_moved_to_value` recognizer: fires in Balbus, purged in Hyginus.
     let marker_balbus = parse_in(
-        "incipit {\n    varia copy numerus x ← 1\n}\n",
+        "incipit {\n    varia copy signatus x ← 1\n}\n",
         Edition::Balbus,
     );
     assert!(
@@ -469,7 +469,7 @@ fn hyginus_sunsets_output_statements_read_line_binding_markers_and_kernel_annota
         marker_balbus.errors
     );
     let marker_hyginus = parse_in(
-        "incipit {\n    varia copy numerus x ← 1\n}\n",
+        "incipit {\n    varia copy signatus x ← 1\n}\n",
         Edition::Hyginus,
     );
     assert!(

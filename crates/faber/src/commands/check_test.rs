@@ -233,7 +233,7 @@ fn check_lower_accepts_a_program_that_lowers() {
     let file = root.path().join("lowers.fab");
     std::fs::write(
         &file,
-        "+++\nlocale = \"en\"\n+++\nfn f() → int { for ∞ { return 3 } }\nmain { print f() }\n",
+        "+++\nlocale = \"en\"\n+++\nfn f() → signed { for ∞ { return 3 } }\nmain { print f() }\n",
     )
     .expect("write source");
     let (ok, stderr) = run_check(&["--lower"], &file);
@@ -328,12 +328,12 @@ fn check_lower_lowers_each_module_of_a_package_without_an_entry() {
     .expect("write manifest");
     std::fs::write(
         root.path().join("src/one.fab"),
-        "fn one() → int { return 1 }\n",
+        "fn one() → signed { return 1 }\n",
     )
     .expect("write module");
     std::fs::write(
         root.path().join("src/two.fab"),
-        "fn two() → int { return 2 }\n",
+        "fn two() → signed { return 2 }\n",
     )
     .expect("write module");
     let (ok, stderr) = run_check(&["--lower"], root.path());
@@ -536,7 +536,7 @@ locale = "en"
     .expect("write manifest");
     std::fs::write(
         package.join("src/nn.fab"),
-        "@ public\nfn scale(int x, int y) → int {\n    return x + y\n}\n",
+        "@ public\nfn scale(signed x, signed y) → signed {\n    return x + y\n}\n",
     )
     .expect("write source");
     let binary = super::format_test::faber_binary();

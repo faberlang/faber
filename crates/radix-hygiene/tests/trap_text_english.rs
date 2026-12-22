@@ -646,7 +646,7 @@ fn contract_text_scan_covers_functions_but_not_mapping_inputs() {
         pub const CALLER_LABELS: &[&str] = &["numerus"];
         pub const GOOD: &str = "integer overflow";
         pub fn bad() -> String { format!("itera failed") }
-        // "numerus overflow" is not emitted.
+        // "signatus overflow" is not emitted.
     "#;
     assert_eq!(contract_text_violations(source, &words), ["itera"]);
     let bad_output = "pub fn type_word(label: &str) -> &str { match label { \"numerus\" => \"numerus\", _ => label } }";
@@ -662,13 +662,13 @@ fn allowed_tokens_do_not_hide_other_violations() {
     .map(str::to_owned)
     .collect();
     assert_eq!(
-        literal_violations("ascii numerus list<b8> inf itera decimal d64", &words),
+        literal_violations("ascii signatus list<b8> inf itera decimal d64", &words),
         ["numerus", "itera"]
     );
     assert!(literal_violations("ascii inf decimal d64", &words).is_empty());
     assert_eq!(literal_violations("list<b8>suffix", &words), ["list", "b8"]);
     assert_eq!(
-        literal_violations("numerus numerus", &words),
+        literal_violations("signatus numerus", &words),
         ["numerus", "numerus"]
     );
 }
@@ -697,7 +697,7 @@ fn exception_count_mismatches<'a>(
 #[test]
 fn exceptions_are_exact_and_occurrence_counted() {
     let entry = ("runtime/a", "identifier numerus", "numerus");
-    let other_literal = ("runtime/a", "numerus overflow", "numerus");
+    let other_literal = ("runtime/a", "signatus overflow", "numerus");
     let other_file = ("runtime/b", "identifier numerus", "numerus");
     assert!(exception_count_mismatches([entry, entry], [entry, entry]).is_empty());
     assert_eq!(exception_count_mismatches([entry], [entry, entry]), [entry]);
@@ -717,7 +717,7 @@ fn planted_trap_literal_is_detected() {
     assert!(words.contains("numerus") && words.contains("genus") && words.contains("itera"));
     assert!(!words.contains("sqrt")); // Intrinsics are a separate table.
     let source = r#"// faberFail("genus")
-faberFail("numerus overflow"); /* "itera" */
+faberFail("signatus overflow"); /* "itera" */
 faberFail("numerus_suffix overflow");"#;
     assert_eq!(violations(source, &words), ["numerus"]);
     let raw = r##"let quote = '"'; let lifetime: &'a str = r#"itera overflow"#;"##;
@@ -822,13 +822,13 @@ fn typescript_template_escapes_and_nested_expressions() {
 #[test]
 fn typescript_template_prose_is_not_a_quoted_literal() {
     let source =
-        "throw new Error(`numerus overflow`); const b = `${a ? \"itera\" : `genus ${c}`}`;";
+        "throw new Error(`signatus overflow`); const b = `${a ? \"itera\" : `genus ${c}`}`;";
     assert_eq!(
         template_prose(source)
             .iter()
             .map(|(_, text)| text.as_str())
             .collect::<Vec<_>>(),
-        ["numerus overflow", "genus "]
+        ["signatus overflow", "genus "]
     );
     assert_eq!(
         quoted_literals(source, Language::TypeScript)
@@ -2146,7 +2146,7 @@ fn planted_emitter_trap_literals_are_enforced_and_scoped() {
     );
     assert_eq!(
         hit_words(raw_template_trap_hits(
-            "const HELPER: &str = r#\"raise FaberTrap(\"numerus in lista\", 70)\"#;",
+            "const HELPER: &str = r#\"raise FaberTrap(\"signatus in lista\", 70)\"#;",
             "const HELPER:",
             &power_words,
             &functions,
@@ -2162,7 +2162,7 @@ fn planted_emitter_trap_literals_are_enforced_and_scoped() {
         )
         .is_empty()
     );
-    let template = r#"writer.write("faberFail(\"numerus overflow\", 70)");"#;
+    let template = r#"writer.write("faberFail(\"signatus overflow\", 70)");"#;
     assert_eq!(
         hit_words(trap_literal_hits(
             template,
@@ -2179,7 +2179,7 @@ fn planted_emitter_trap_literals_are_enforced_and_scoped() {
     // The Rust-level emitter helpers whose arguments become trap calls count
     // too, in every spelling the emitters use.
     for source in [
-        r#"crate::trap_form::fail(codegen, "textus to numerus conversion failed")"#,
+        r#"crate::trap_form::fail(codegen, "textus to signatus conversion failed")"#,
         r#"crate::expr::trap_form::raise_conversion("text", "bivalens")"#,
         r#"crate::trap::c_trap_lit("no ordo member has this value", kind)"#,
         r#"writer.write("throw __faberRaise(\"vector conversio width mismatch\",70,false);")"#,
@@ -2399,7 +2399,7 @@ fn planted_inline_cfg_test_modules_are_stripped() {
         let raw = r###\"\" } \"\"###;\n\
         let letter = 'x'; let underscore = '_'; let escaped = '\\'';\n\
         let borrowed: &'a str = \"test\";\n\
-        faberFail(\"numerus overflow\");\n\
+        faberFail(\"signatus overflow\");\n\
         }\n\
         }\n\
         #[cfg(test)]\n\
@@ -2407,7 +2407,7 @@ fn planted_inline_cfg_test_modules_are_stripped() {
         mod tensor_test;\n\
         fn production() { crate::trap::fail(\"numerus\"); }\n";
     let stripped = strip_cfg_test_modules(source);
-    assert!(!stripped.contains("numerus overflow"));
+    assert!(!stripped.contains("signatus overflow"));
     assert_eq!(
         hit_words(gate_hits(&stripped, Language::Rust, &core, &functions)),
         ["numerus", "numerus"]

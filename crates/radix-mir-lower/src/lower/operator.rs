@@ -526,7 +526,7 @@ impl FunctionBuilder<'_> {
         let source_payload = self.types.peel_access_marker(source_ty.semantic_id()).1;
         if !matches!(
             self.normalized_type(source_payload),
-            Type::Primitive(Primitive::Int | Primitive::Float)
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
                 | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
         ) {
             return Some(operand);
@@ -1004,7 +1004,7 @@ impl FunctionBuilder<'_> {
             // `wrapping` and `saturating` words are integers too.
             matches!(
                 this.normalized_type(semantic),
-                Type::Primitive(Primitive::Int)
+                Type::Primitive(Primitive::Int | Primitive::Signed)
                     | Type::SizedNumeric(Primitive::Int, _)
                     | Type::ModularWord(_)
                     | Type::SaturatingWord(_)

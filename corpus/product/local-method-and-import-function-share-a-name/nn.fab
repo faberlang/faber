@@ -3,6 +3,6 @@ locale = "en"
 
 +++ faber
 @ public
-fn gelu() → int {
+fn gelu() → signed {
     return 7
 }

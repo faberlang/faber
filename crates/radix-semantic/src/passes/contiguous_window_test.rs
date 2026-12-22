@@ -32,7 +32,7 @@ fn rejects(target: Target, source: &str, id: DiagnosticId) {
 
 #[test]
 fn window_scalar_read_keeps_symbolic_tail_and_only_changes_tensor_reads() {
-    let symbolic = r"fn run<size R, size C>(tf32[4, R, C] t, int row) → void {
+    let symbolic = r"fn run<size R, size C>(tf32[4, R, C] t, signed row) → void {
     let tf32[R, C] w ← t[row]
     print w[[0, 0]]
 }
@@ -40,8 +40,8 @@ main {}";
     for target in [Target::MirClif, Target::HirRust] {
         accepts(target, symbolic);
         for source in [
-            "fn read(matrix<f32, [4, 2]> t, int i) → f32 { return t[i] }\nmain {}",
-            "fn write(mut tf32[4, 2] t, int i) → void { t[i] ← 1.0 }\nmain {}",
+            "fn read(matrix<f32, [4, 2]> t, signed i) → f32 { return t[i] }\nmain {}",
+            "fn write(mut tf32[4, 2] t, signed i) → void { t[i] ← 1.0 }\nmain {}",
         ] {
             rejects(target, source, DiagnosticId::TensorScalarIndexRank);
         }
@@ -56,7 +56,7 @@ main {}";
 #[test]
 fn window_mut_arguments_match_the_window_not_the_backing_shape() {
     let source = r"fn fill(mut tf32[2, 3] w, tf32[2, 3] k) → void { w ⇇ k }
-fn run(mut tf32[4, 3] t, tf32[2, 3] k, int i) → void {
+fn run(mut tf32[4, 3] t, tf32[2, 3] k, signed i) → void {
     fill(mut t.slice<size 2>(i), k)
 }
 main {}";
@@ -69,7 +69,7 @@ main {}";
     accepts(
         Target::MirClif,
         r"fn fill<size N, size D>(mut tf32[N, D] w, tf32[N, D] k) → void { w ⇇ k }
-fn run<size N, size D>(mut tf32[8, D] t, tf32[N, D] k, int i) → void {
+fn run<size N, size D>(mut tf32[8, D] t, tf32[N, D] k, signed i) → void {
     fill<size N, size D>(mut t.slice<size N>(i), k)
 }
 main {}",
@@ -80,7 +80,7 @@ main {}",
 fn windows_freeze_the_root_until_last_use_and_cannot_escape() {
     for (window, shape, index) in [("t[i]", "2", "0"), ("t.slice<size 2>(i)", "2, 2", "[0, 0]")] {
         let write = format!(
-            "fn run(mut tf32[4, 2] t, tf32[2] k, int i) → void {{\n    let tf32[{shape}] w ← {window}\n    t[0] ⇇ k\n    print w[{index}]\n}}\nmain {{}}"
+            "fn run(mut tf32[4, 2] t, tf32[2] k, signed i) → void {{\n    let tf32[{shape}] w ← {window}\n    t[0] ⇇ k\n    print w[{index}]\n}}\nmain {{}}"
         );
         rejects(Target::MirClif, &write, DiagnosticId::WriteWhileBorrowed);
         accepts(
@@ -91,7 +91,7 @@ fn windows_freeze_the_root_until_last_use_and_cannot_escape() {
             ),
         );
         let take = format!(
-            "fn take(own tf32[4, 2] v) → void {{ print v[[0, 0]] }}\nfn run(own tf32[4, 2] t, int i) → void {{\n    let tf32[{shape}] w ← {window}\n    take(own t)\n    print w[{index}]\n}}\nmain {{}}"
+            "fn take(own tf32[4, 2] v) → void {{ print v[[0, 0]] }}\nfn run(own tf32[4, 2] t, signed i) → void {{\n    let tf32[{shape}] w ← {window}\n    take(own t)\n    print w[{index}]\n}}\nmain {{}}"
         );
         rejects(
             Target::MirClif,
@@ -103,7 +103,7 @@ fn windows_freeze_the_root_until_last_use_and_cannot_escape() {
             format!("let tf32[{shape}] w ← {window}\n    return w"),
         ] {
             let escape = format!(
-                "fn run(tf32[4, 2] t, int i) → tf32[{shape}] {{\n    {body}\n}}\nmain {{}}"
+                "fn run(tf32[4, 2] t, signed i) → tf32[{shape}] {{\n    {body}\n}}\nmain {{}}"
             );
             rejects(Target::MirClif, &escape, DiagnosticId::TensorViewEscape);
         }
@@ -168,7 +168,7 @@ fn open_view_window_takes_its_tensor_type_from_the_copy_into_source() {
     // The source must still be a tensor of the base's own element count.
     rejects(
         Target::MirClif,
-        "fn fill(mut tf32[4] out, int n) → void { out.view<_>() ⇇ n }\nmain {}",
+        "fn fill(mut tf32[4] out, signed n) → void { out.view<_>() ⇇ n }\nmain {}",
         DiagnosticId::TensorFormataHoleRequiresExpectedType,
     );
     rejects(
@@ -244,11 +244,11 @@ main {}";
 
 #[test]
 fn ref_window_lends_the_root_while_later_arguments_evaluate() {
-    let source = r"fn change(mut tf32[4, 2] t) → int {
+    let source = r"fn change(mut tf32[4, 2] t) → signed {
     t[[0, 0]] ← 1.0
     return 0
 }
-fn consume(ref tf32[2, 2] w, int i) → void { print w[[0, i]] }
+fn consume(ref tf32[2, 2] w, signed i) → void { print w[[0, i]] }
 fn run(mut tf32[4, 2] t) → void {
     consume(ref t.slice<size 2>(0), change(mut t))
 }
@@ -258,7 +258,7 @@ main {}";
         Target::MirClif,
         &source.replace(
             "consume(ref t.slice<size 2>(0), change(mut t))",
-            "let int i ← change(mut t)
+            "let signed i ← change(mut t)
     consume(ref t.slice<size 2>(0), i)",
         ),
     );

@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio duplex(numerus n) → numerus {
+functio duplex(signatus n) → signatus {
     redde n * 2
 }
 

@@ -4,6 +4,6 @@ diagnostics = ["E1666"]
 
 +++ faber
 incipit {
-    sit lista<numerus, [4]> a ← [1]
-    sit iuncta<lista<numerus, [4]>, numerus> t ← [a, 1]
+    sit lista<signatus, [4]> a ← [1]
+    sit iuncta<lista<signatus, [4]>, signatus> t ← [a, 1]
 }

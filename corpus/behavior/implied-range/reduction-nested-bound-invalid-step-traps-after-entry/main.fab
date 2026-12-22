@@ -13,17 +13,17 @@ import from "norma:console"
 
 # A compositional bound and an effectful step both run once at entry, in
 # source order, before the step validation traps.
-fn left() → int {
+fn left() → signed {
     console.out ⇇ "§\n"("left")
     return 2
 }
 
-fn right() → int {
+fn right() → signed {
     console.out ⇇ "§\n"("right")
     return 2
 }
 
-fn stride() → int {
+fn stride() → signed {
     console.out ⇇ "§\n"("step")
     return 0
 }

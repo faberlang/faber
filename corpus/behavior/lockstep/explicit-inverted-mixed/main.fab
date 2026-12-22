@@ -6,8 +6,8 @@ target = "clif"
 +++ faber
 import from "norma:console"
 
-fn walk(list<int> values, int start, int end, int step_size) → int {
-    mut int count ← 0
+fn walk(list<signed> values, signed start, signed end, signed step_size) → signed {
+    mut signed count ← 0
 
     for from values with start … end step step_size let value with i {
         count ← count + 1

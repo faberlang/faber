@@ -12,7 +12,7 @@ stderr_contains = "range step must be positive"
 import from "norma:console"
 
 main {
-    mut int s ← 0
+    mut signed s ← 0
     console.out ⇇ "§\n"( reduce via sum exclusive 0 step s let i { return i })
 }
 

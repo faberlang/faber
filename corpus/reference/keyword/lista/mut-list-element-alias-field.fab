@@ -23,9 +23,9 @@ import from "norma:console"
 # list-field append) are visible when the element is read back from the list.
 
 class Comp {
-    mut int cid
-    mut int pw
-    mut list<int> plane
+    mut signed cid
+    mut signed pw
+    mut list<signed> plane
 }
 
 class Frame {

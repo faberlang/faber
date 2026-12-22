@@ -10,25 +10,25 @@ use super::*;
 
 const HELPER: &str = r#"import from "./unit" unit
 
-fn double(int n) → int {
+fn double(signed n) → signed {
     return n * 2
 }
 
 @ public
-fn quad(int n) → int {
+fn quad(signed n) → signed {
     return double(double(n)) + unit.one()
 }
 "#;
 
 const UNIT: &str = r"@ public
-fn one() → int {
+fn one() → signed {
     return 1
 }
 ";
 
 const MAIN: &str = r#"import from "./helper" helper
 
-fn run() → int {
+fn run() → signed {
     return helper.quad(3)
 }
 
@@ -76,13 +76,13 @@ fn sibling_exported_function_links_module_private_helper() {
     .unwrap_or_else(|errors| panic!("private sibling helper must link, got {errors:?}"));
 }
 
-const CONSTS: &str = r"const int N = 3
+const CONSTS: &str = r"const signed N = 3
 
 @ public
-const int M = N * 2
+const signed M = N * 2
 
 @ public
-fn m() → int {
+fn m() → signed {
     return N * 2
 }
 ";

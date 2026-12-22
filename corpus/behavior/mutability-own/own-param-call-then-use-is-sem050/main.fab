@@ -6,11 +6,11 @@ diagnostics = ["E1528"]
 +++ faber
 importa ex "norma:console"
 
-functio take(own lista<numerus> xs) → vacuum {
+functio take(own lista<signatus> xs) → vacuum {
     console.out ⇇ "§\n"( xs.longitudo())
 }
 incipit {
-    sit lista<numerus> a ← own [1, 2, 3]
+    sit lista<signatus> a ← own [1, 2, 3]
     take(a)
     console.out ⇇ "§\n"( a.longitudo())
 }

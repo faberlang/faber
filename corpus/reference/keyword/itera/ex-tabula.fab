@@ -50,11 +50,11 @@ import from "norma:console"
 #   sum (6).
 
 main {
-    let map<string, int> puncta ← { "alpha": 1, "beta": 2, "gamma": 3 }
+    let map<string, signed> puncta ← { "alpha": 1, "beta": 2, "gamma": 3 }
 
     # the ex binder receives each value, never the key — collect then sort,
     # since tabula order is unspecified (design note)
-    mut list<int> valores ← empty
+    mut list<signed> valores ← empty
 
     for from puncta let v {
         valores.append(v)
@@ -67,7 +67,7 @@ main {
     }
 
     # order-independent aggregate — the sum is stable whatever the map order
-    mut int totum ← 0
+    mut signed totum ← 0
 
     for from puncta let v {
         totum ← totum + v

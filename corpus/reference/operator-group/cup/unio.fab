@@ -44,11 +44,11 @@ import from "norma:console"
 #
 # BACKEND: Inline-union `discerne` enum lowering gap on Rust (whitelist: unio/unio.fab).
 
-type Valor = string ∪ int
+type Valor = string ∪ signed
 
 union Forma {
     Numerus {
-        int v
+        signed v
     },
     Textus {
         string v

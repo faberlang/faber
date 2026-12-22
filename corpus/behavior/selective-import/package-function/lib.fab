@@ -7,11 +7,11 @@ check_only = true
 
 +++ faber
 @ public
-fn twice(int n) → int {
+fn twice(signed n) → signed {
     return n * 2
 }
 
 @ public
 class Box {
-    let int value
+    let signed value
 }

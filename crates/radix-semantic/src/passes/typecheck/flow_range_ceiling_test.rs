@@ -41,8 +41,8 @@ fn proofs(source: &str) -> Vec<bool> {
 
 fn guarded(cond: &str, body: &str) -> String {
     format!(
-        "functio f(lista<numerus> a, lista<numerus> b, lista<numerus> c, lista<numerus> d, lista<numerus> e, numerus i) → numerus {{\n    \
-         varia numerus n ← 0\n    \
+        "functio f(lista<signatus> a, lista<signatus> b, lista<signatus> c, lista<signatus> d, lista<signatus> e, signatus i) → signatus {{\n    \
+         varia signatus n ← 0\n    \
          si {cond} {{\n{body}\n    }}\n    \
          redde n\n}}"
     )
@@ -81,8 +81,8 @@ fn a_fifth_incomparable_ceiling_is_dropped_not_invented() {
 #[test]
 fn a_join_does_not_keep_a_branch_ceiling() {
     let source = "\
-functio f(bivalens flag, lista<numerus> xs, lista<numerus> ys, numerus i) → numerus {
-    varia numerus n ← 0
+functio f(bivalens flag, lista<signatus> xs, lista<signatus> ys, signatus i) → signatus {
+    varia signatus n ← 0
     si flag {
         si i ≽ 0 et i ≺ xs.longitudo() et i ≺ ys.longitudo() {
             n ← xs[i] + ys[i]
@@ -99,8 +99,8 @@ functio f(bivalens flag, lista<numerus> xs, lista<numerus> ys, numerus i) → nu
 #[test]
 fn a_length_mutation_does_not_keep_stale_ceilings() {
     let source = "\
-functio f(varia lista<numerus> xs, lista<numerus> ys, numerus i) → numerus {
-    varia numerus n ← 0
+functio f(varia lista<signatus> xs, lista<signatus> ys, signatus i) → signatus {
+    varia signatus n ← 0
     si i ≽ 0 et i ≺ xs.longitudo() et i ≺ ys.longitudo() {
         n ← xs[i] + ys[i]
         xs.appende(1)
@@ -114,7 +114,7 @@ functio f(varia lista<numerus> xs, lista<numerus> ys, numerus i) → numerus {
 #[test]
 fn a_proven_inner_store_read_keeps_its_tag_and_an_unproven_one_does_not() {
     let source = "\
-functio f(varia tensor<vector<f32, [4]>, [2]> src, numerus i, numerus pick) → vacuum {
+functio f(varia tensor<vector<f32, [4]>, [2]> src, signatus i, signatus pick) → vacuum {
     si i ≽ 0 et i ≺ 2 {
         src[i][pick] ← 1.0
     }
@@ -128,7 +128,7 @@ functio f(varia tensor<vector<f32, [4]>, [2]> src, numerus i, numerus pick) → 
 #[test]
 fn store_index_operand_reads_are_recovered_after_the_rhs() {
     let source = "\
-functio f(varia lista<numerus> dst, lista<numerus> ids, numerus i) → vacuum {
+functio f(varia lista<signatus> dst, lista<signatus> ids, signatus i) → vacuum {
     si i ≽ 0 et i ≺ ids.longitudo() {
         dst[ids[i]] ← 1
     }
@@ -140,7 +140,7 @@ functio f(varia lista<numerus> dst, lista<numerus> ids, numerus i) → vacuum {
 #[test]
 fn nested_store_index_operand_reads_are_recovered() {
     let source = "\
-functio f(varia lista<numerus> dst, lista<numerus> ids, lista<numerus> keys, numerus i) → vacuum {
+functio f(varia lista<signatus> dst, lista<signatus> ids, lista<signatus> keys, signatus i) → vacuum {
     si i ≽ 0 et i ≺ keys.longitudo() {
         dst[ids[keys[i]]] ← 1
     }
@@ -151,13 +151,13 @@ functio f(varia lista<numerus> dst, lista<numerus> ids, lista<numerus> keys, num
 #[test]
 fn rhs_mutation_invalidates_store_index_operand_read() {
     let source = "\
-functio contrahe(varia lista<numerus> xs) → numerus {
+functio contrahe(varia lista<signatus> xs) → signatus {
     xs.detrahe()
     redde 1
 }
-functio f(varia lista<numerus> dst, varia lista<numerus> ids, numerus i) → vacuum {
+functio f(varia lista<signatus> dst, varia lista<signatus> ids, signatus i) → vacuum {
     si i ≽ 0 et i ≺ ids.longitudo() {
-        sit numerus value ← ids[i]
+        sit signatus value ← ids[i]
         dst[ids[i]] ← contrahe(varia ids)
     }
 }";
@@ -167,7 +167,7 @@ functio f(varia lista<numerus> dst, varia lista<numerus> ids, numerus i) → vac
 #[test]
 fn store_index_operand_inside_arithmetic_and_post_store_invalidation() {
     let source = "\
-functio f(varia lista<numerus> dst, lista<numerus> ids, numerus i) → numerus {
+functio f(varia lista<signatus> dst, lista<signatus> ids, signatus i) → signatus {
     si i ≽ 0 et i ≺ ids.longitudo() {
         dst[ids[i] + 1] ← 1
         redde ids[i]
@@ -180,11 +180,11 @@ functio f(varia lista<numerus> dst, lista<numerus> ids, numerus i) → numerus {
 #[test]
 fn index_operand_effect_invalidates_an_earlier_read() {
     let source = "\
-functio contrahe(varia lista<numerus> xs) → numerus {
+functio contrahe(varia lista<signatus> xs) → signatus {
     xs.detrahe()
     redde 1
 }
-functio f(varia lista<numerus> dst, varia lista<numerus> ids, numerus i) → vacuum {
+functio f(varia lista<signatus> dst, varia lista<signatus> ids, signatus i) → vacuum {
     si i ≽ 0 et i ≺ ids.longitudo() {
         dst[ids[i] + contrahe(varia ids)] ← 1
     }
@@ -194,8 +194,8 @@ functio f(varia lista<numerus> dst, varia lista<numerus> ids, numerus i) → vac
 
 fn nested_guards(guards: &[&str]) -> String {
     let mut source = String::from(
-        "functio f(lista<numerus> xs, numerus i, numerus a, numerus b, numerus c) → numerus {\n    \
-         varia numerus n ← 0\n",
+        "functio f(lista<signatus> xs, signatus i, signatus a, signatus b, signatus c) → signatus {\n    \
+         varia signatus n ← 0\n",
     );
     for (depth, guard) in guards.iter().enumerate() {
         let indent = "    ".repeat(depth + 1);

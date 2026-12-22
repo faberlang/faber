@@ -212,7 +212,7 @@ extern int32_t __faber_rt_v1_main(
     char **argv,
     int32_t (*incipit)(void *arena));
 
-int main(int argc, char **argv) {
+signed main(signed argc, char **argv) {
     return __faber_rt_v1_main((int32_t)argc, argv, __faber_program_entry_v1);
 }
 "#;
@@ -221,7 +221,7 @@ int main(int argc, char **argv) {
 /// whose program defines no `main` entry point.
 pub const ISA_NO_ENTRY_TRAMPOLINE_C: &str = r#"#include <stdio.h>
 
-int main(void) {
+signed main(void) {
     fputs("error: no entry function in MIR program\n", stderr);
     return 70;
 }

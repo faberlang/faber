@@ -14,23 +14,23 @@ locale = "la"
 # purus — Marks a function, closure, or function type as effect-free.
 # =============================================================================
 
-functio accumula(varia numerus acc, numerus delta) purus → numerus {
-    varia numerus res ← acc + delta
+functio accumula(varia signatus acc, signatus delta) purus → signatus {
+    varia signatus res ← acc + delta
     acc ← res
     redde res
 }
 
-typus PurusCallback = (numerus) purus → numerus
+typus PurusCallback = (signatus) purus → signatus
 
 incipit {
-    varia numerus x ← 10
-    sit (numerus) purus → numerus inc ← functio (numerus n) purus → numerus ∴ n + 1
-    sit (numerus) → numerus nuda ← inc
-    sit PurusCallback ∪ nihil opt ← functio (numerus n) purus → numerus ∴ n + 2
+    varia signatus x ← 10
+    sit (signatus) purus → signatus inc ← functio (signatus n) purus → signatus ∴ n + 1
+    sit (signatus) → signatus nuda ← inc
+    sit PurusCallback ∪ nihil opt ← functio (signatus n) purus → signatus ∴ n + 2
 
     si opt ⊭ nihil ergo scribe opt(5)
 
-    sit textus ∪ (numerus) purus → numerus mixta ← functio (numerus n) purus → numerus ∴ n + 2
+    sit textus ∪ (signatus) purus → signatus mixta ← functio (signatus n) purus → signatus ∴ n + 2
 
     si mixta ⊨ textus ergo scribe mixta
     secus ergo scribe mixta(3)

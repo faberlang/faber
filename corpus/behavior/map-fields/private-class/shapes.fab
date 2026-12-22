@@ -9,8 +9,8 @@ check_only = true
 @ publica
 genus Arca {
     @ privata
-    sit numerus secretum
+    sit signatus secretum
     @ privata
-    sit numerus occultum
-    sit numerus apertum
+    sit signatus occultum
+    sit signatus apertum
 }

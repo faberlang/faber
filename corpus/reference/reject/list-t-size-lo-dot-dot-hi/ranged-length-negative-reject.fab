@@ -33,6 +33,6 @@ import from "norma:console"
 #   • Writing -1 to mean no lower limit; write 0, or the plain list<int>.
 
 main {
-    let list<int, [-1 ‥ 3]> xs ← [1]
+    let list<signed, [-1 ‥ 3]> xs ← [1]
     console.out ⇇ "§\n"(xs)
 }

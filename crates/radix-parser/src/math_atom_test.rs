@@ -88,7 +88,7 @@ fn euler_spellings_parse_as_ordinary_identifier_references() {
 #[test]
 fn euler_spellings_bind_like_the_ordinary_name() {
     for spelling in EULER_SPELLINGS {
-        let source = format!("sit numerus {spelling} ← 1.0\n{spelling}");
+        let source = format!("sit signatus {spelling} ← 1.0\n{spelling}");
         let result = parse_ok_la(&source);
         let statements = &result.program.as_ref().expect("program").statements;
         assert_eq!(statements.len(), 2, "{spelling}: binding then reference");

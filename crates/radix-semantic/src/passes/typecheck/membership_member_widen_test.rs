@@ -64,14 +64,14 @@ fn member_widths(source: &str) -> Vec<Option<NumericWidth>> {
     visitor.widths
 }
 
-const NARROWED_MEMBERS: &str = r#"fn pull() → int {
+const NARROWED_MEMBERS: &str = r#"fn pull() → signed {
     return 987654
 }
 main {
-    let set<int> seen ← [1, 2, 3]
+    let set<signed> seen ← [1, 2, 3]
     print pull() % 400009 ∈ seen
     print pull() % 400009 ∉ seen
-    let map<int, string> codes ← empty
+    let map<signed, string> codes ← empty
     print pull() % 400009 ∈ codes
 }"#;
 
@@ -88,7 +88,7 @@ fn set_and_map_members_carry_the_slot_width() {
 fn equal_width_membership_is_untouched() {
     // `pull() % 400009` is typed u32 and a `set<u32>` stores that width, so
     // the member keeps its own type and the membership still checks clean.
-    let source = r#"fn pull() → int {
+    let source = r#"fn pull() → signed {
     return 987654
 }
 main {
@@ -108,7 +108,7 @@ fn narrowing_member_is_still_diagnosed() {
     // and the ordinary element unification diagnoses the mismatch.
     let source = r#"main {
     let set<i32> seen ← [1, 2, 3]
-    let int x ← 7
+    let signed x ← 7
     print x ∈ seen
 }"#;
     let fixture = analyze_en(source);

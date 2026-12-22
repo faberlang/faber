@@ -206,13 +206,13 @@ fn make_program(funcs: u32, stmts: u32) -> String {
     // One genus per ~8 functions to give collect/resolve non-trivial type work.
     let genera = (funcs / 8).max(1);
     for g in 0..genera {
-        writeln!(&mut s, "genus Box{g} {{\n    varia numerus v = 0\n}}\n")
+        writeln!(&mut s, "genus Box{g} {{\n    varia signatus v = 0\n}}\n")
             .expect("writing generated source to String cannot fail");
     }
 
     // f0 is the leaf; each later fn calls the previous one -> call chain.
     for i in 0..funcs {
-        writeln!(&mut s, "functio f{i}(numerus x) → numerus {{")
+        writeln!(&mut s, "functio f{i}(signatus x) → signatus {{")
             .expect("writing generated source to String cannot fail");
         s.push_str("    varia _ acc ← x\n");
         for _ in 0..stmts {

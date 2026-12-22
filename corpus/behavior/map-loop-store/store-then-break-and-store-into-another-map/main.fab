@@ -10,11 +10,11 @@ import from "norma:console"
 # A guarded map loop checks map size at each step, but a loop that breaks right
 # after an indirect key addition never takes another step. Storing into a second
 # map is never checked.
-fn add_fig(mut map<string, int> target, int value) → void {
+fn add_fig(mut map<string, signed> target, signed value) → void {
     target["fig"] ← value
 }
 
-fn add_then_break(mut map<string, int> m) → int {
+fn add_then_break(mut map<string, signed> m) → signed {
     for from m at [k] let v {
         m[k] ← v
         add_fig(mut m, v + 100)
@@ -24,7 +24,7 @@ fn add_then_break(mut map<string, int> m) → int {
     return m.length()
 }
 
-fn copy_into_other(map<string, int> m, mut map<string, int> other) → int {
+fn copy_into_other(map<string, signed> m, mut map<string, signed> other) → signed {
     for from m let v {
         other["fig"] ← v
     }
@@ -33,12 +33,12 @@ fn copy_into_other(map<string, int> m, mut map<string, int> other) → int {
 }
 
 main {
-    mut map<string, int> m ← empty
+    mut map<string, signed> m ← empty
     m.put("apple", 1)
     m.put("pear", 2)
     console.out ⇇ "§\n"(add_then_break(mut m))
     console.out ⇇ "§ §\n"(m.has("fig"), m.length())
-    mut map<string, int> other ← empty
+    mut map<string, signed> other ← empty
     console.out ⇇ "§\n"(copy_into_other(m, mut other))
     console.out ⇇ "§ §\n"(m.length(), other.length())
 }

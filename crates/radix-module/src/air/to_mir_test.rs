@@ -41,7 +41,7 @@ fn air_to_mir_relowers_pure_scalar_function() {
     let (mir, _) = lower_air_to_mir(
         r#"
 @ radix lane "air"
-functio loss(i32 x, i32 y) → numerus {
+functio loss(i32 x, i32 y) → signatus {
     redde x + y
 }
 "#,
@@ -63,7 +63,7 @@ fn air_to_mir_preserves_parameter_modes() {
     let (mut air, _) = lower_air_program(
         r#"
 @ radix lane "air"
-functio modes(de lista<numerus> shared, varia numerus mutable, numerus moved, numerus owned) → numerus {
+functio modes(de lista<signatus> shared, varia signatus mutable, signatus moved, signatus owned) → signatus {
     redde mutable
 }
 "#,
@@ -94,12 +94,12 @@ fn air_to_mir_relowers_call_to_air_lane_function() {
     let (mir, _) = lower_air_to_mir(
         r#"
 @ radix lane "air"
-functio square(i32 x) → numerus {
+functio square(i32 x) → signatus {
     redde x * x
 }
 
 @ radix lane "air"
-functio loss(i32 x) → numerus {
+functio loss(i32 x) → signatus {
     redde square(x)
 }
 "#,

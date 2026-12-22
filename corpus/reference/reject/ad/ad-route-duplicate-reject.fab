@@ -27,11 +27,11 @@ import from "norma:console"
 # route would answer the same traffic, so the program is refused.
 
 @ answer 'm:x'
-fn a() → int {
+fn a() → signed {
     return 1
 }
 @ answer 'm:x'
-fn b() → int {
+fn b() → signed {
     return 2
 }
 main {

@@ -5,5 +5,5 @@ diagnostics = ["E1417"]
 
 +++ faber
 incipit {
-  sit _ t ← 42 ↦ tensor<numerus, []>
+  sit _ t ← 42 ↦ tensor<signatus, []>
 }

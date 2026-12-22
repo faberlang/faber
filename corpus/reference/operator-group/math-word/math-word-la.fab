@@ -44,7 +44,7 @@ incipit {
     console.out ⇇ "§\n"(ln x ≡ x.ln())
     console.out ⇇ "§\n"(abs(-x) ≡ (-x).abs())
 
-    sit numerus n ← -7
+    sit signatus n ← -7
     console.out ⇇ "§\n"(abs n ≡ n.abs())
     console.out ⇇ "§\n"(abs n)
 

@@ -18,9 +18,9 @@ stderr_contains = "outer_local_mutation"
 
 # This intentionally refused thread loop is not independent. A shared scalar is changed by every lane; use a reduction or accumulate into lane-owned storage.
 incipit {
-    varia numerus totalis ← 0
-    varia tensor<numerus, [4]> lanes ← vacua
-    varia tensor<numerus, [4]> output ← vacua
+    varia signatus totalis ← 0
+    varia tensor<signatus, [4]> lanes ← vacua
+    varia tensor<signatus, [4]> output ← vacua
 
     itera ex lanes apud [i] filum lane sit value {
         totalis ← totalis + 1

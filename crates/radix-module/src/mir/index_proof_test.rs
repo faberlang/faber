@@ -124,8 +124,8 @@ fn tensor_gets(source: &str) -> usize {
 #[test]
 fn a_loop_bounded_list_read_lowers_as_a_proven_projection() {
     let source = r#"
-fn total(list<int> xs) → int {
-    mut int sum ← 0
+fn total(list<signed> xs) → signed {
+    mut signed sum ← 0
     for range 0‥xs.length() let i {
         sum ← sum + xs[i]
     }
@@ -142,7 +142,7 @@ main {
 #[test]
 fn an_unbounded_list_read_lowers_as_a_checked_projection() {
     let source = r#"
-fn pick(list<int> xs, int at) → int {
+fn pick(list<signed> xs, signed at) → signed {
     return xs[at]
 }
 
@@ -156,8 +156,8 @@ main {
 #[test]
 fn only_the_proven_access_of_two_is_proven() {
     let source = r#"
-fn mixed(list<int> xs, int at) → int {
-    mut int sum ← 0
+fn mixed(list<signed> xs, signed at) → signed {
+    mut signed sum ← 0
     for range 0‥xs.length() let i {
         sum ← sum + xs[i]
     }
@@ -327,10 +327,10 @@ main {
 #[test]
 fn a_call_after_the_proof_leaves_the_access_checked() {
     let source = r#"
-fn grow(mut list<int> xs, int at) → int {
-    let int c ← at ⊔ 0
+fn grow(mut list<signed> xs, signed at) → signed {
+    let signed c ← at ⊔ 0
     if c ≺ xs.length() {
-        let int first ← xs[c]
+        let signed first ← xs[c]
         xs.append(first)
         return xs[c]
     }
@@ -338,7 +338,7 @@ fn grow(mut list<int> xs, int at) → int {
 }
 
 main {
-    mut list<int> xs ← [1, 2, 3]
+    mut list<signed> xs ← [1, 2, 3]
     print grow(mut xs, 1)
 }
 "#;
@@ -485,11 +485,11 @@ fn multi_index(tf32[2] rows, tf32[3] cols, mut tf32[2, 3] grid, mut tf32[2, 3] t
     }
 }
 
-fn grouped_keys(tf32[6] vals, tensor<int, [6]> keys, tf32[2, 2, 3] cube) → void {
-    let tensor<int, [3]> a ← reduce via count from vals at [i] per keys[i] let s {
+fn grouped_keys(tf32[6] vals, tensor<signed, [6]> keys, tf32[2, 2, 3] cube) → void {
+    let tensor<signed, [3]> a ← reduce via count from vals at [i] per keys[i] let s {
         return s ≻ 1.0
     }
-    let tensor<int, [2, 2]> b ← reduce via count from cube at [i, j, k] per [i, j] let s {
+    let tensor<signed, [2, 2]> b ← reduce via count from cube at [i, j, k] per [i, j] let s {
         return s ≻ 1.0
     }
     print a
@@ -513,7 +513,7 @@ main {
     multi_index(rows, cols, mut grid, mut threaded)
     let list<f32> flat_vals ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[6] vals ← flat_vals ↦ tf32[6]
-    let tensor<int, [6]> keys ← [0, 1, 2, 0, 1, 2] ↦ tensor<int, [6]>
+    let tensor<signed, [6]> keys ← [0, 1, 2, 0, 1, 2] ↦ tensor<signed, [6]>
     let list<f32> cube_vals ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0]
     let tf32[2, 2, 3] cube ← cube_vals ↦ tf32[2, 2, 3]
     grouped_keys(vals, keys, cube)

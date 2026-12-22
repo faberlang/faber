@@ -58,7 +58,7 @@ fn rust_simple_function_has_no_unsupported_errors() {
 
 #[test]
 fn rust_variable_declaration_has_no_unsupported_errors() {
-    let (program, _) = parse_program("functio f() → vacuum { sit numerus x ← 1 }\n");
+    let (program, _) = parse_program("functio f() → vacuum { sit signatus x ← 1 }\n");
     let errors = collect_rust_unsupported_errors(&program, "test.fab");
     assert!(errors.is_empty(), "variable declaration should have no Rust unsupported errors");
 }
@@ -116,14 +116,14 @@ fn rust_mixed_catch_forms_have_no_unsupported_error() {
 #[test]
 fn rust_async_generator_declarations_pass_target_policy() {
     let (program, _) = parse_program(
-        r"functio stream() flumen → numerus { cede 1 }
+        r"functio stream() flumen → signatus { cede 1 }
 
 genus Source {
-  functio stream() flumen → numerus { cede 1 }
+  functio stream() flumen → signatus { cede 1 }
 }
 
 implendum SourceContract {
-  functio stream() flumen → numerus
+  functio stream() flumen → signatus
 }
 ",
     );
@@ -133,7 +133,7 @@ implendum SourceContract {
 
 #[test]
 fn go_async_streams_are_not_refused_by_syntax_target_policy() {
-    let (program, _) = parse_program("functio stream() flumen → numerus { cede 1 }\n");
+    let (program, _) = parse_program("functio stream() flumen → signatus { cede 1 }\n");
     let mut diagnostics = Vec::new();
     super::super::collect_target_policy_diagnostics(
         super::super::Target::HirGo,

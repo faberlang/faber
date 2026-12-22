@@ -86,7 +86,7 @@ main {
     console.out ⇇ "§\n"(m * 3 - 1)
     let wrapping<u32, 0 ‥ 7> stored ← m * 3 - 1
     console.out ⇇ "§\n"(stored)
-    let int n ← 100
+    let signed n ← 100
     let wrapping<u32, 0 ‥ 5> fromInt ← n ↦ wrapping<u32, 0 ‥ 5>
     console.out ⇇ "§\n"(fromInt)
 }

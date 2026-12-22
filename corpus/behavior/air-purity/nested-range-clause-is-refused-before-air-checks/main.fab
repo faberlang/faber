@@ -6,8 +6,8 @@ diagnostics = ["E1601"]
 
 +++ faber
 @ radix lane "air"
-functio grid(numerus m, numerus n) → numerus {
-    varia numerus total ← 0
+functio grid(signatus m, signatus n) → signatus {
+    varia signatus total ← 0
 
     itera ante m, ante n sit i, j {
         total ← i

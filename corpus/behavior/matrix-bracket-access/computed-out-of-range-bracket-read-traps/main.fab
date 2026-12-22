@@ -16,6 +16,6 @@ importa ex "norma:console"
 # named run-time error.
 incipit {
     varia matrix<f32, [2, 2]> grid ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
-    sit numerus far ← 5
+    sit signatus far ← 5
     console.out ⇇ "§\n"(grid[[far, 0]])
 }

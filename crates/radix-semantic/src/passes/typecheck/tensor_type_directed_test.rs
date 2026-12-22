@@ -67,7 +67,7 @@ fn tensor_concat_rejects_two_explicit_type_arguments() {
     rejects_with_id(
         &(IMPORT.to_owned()
             + r"functio mala(tf32[2] a, tf32[2] b) → tf32[4] {
-  redde tensor.concat<numerus, numerus>(axis 0, [a, b])
+  redde tensor.concat<signatus, numerus>(axis 0, [a, b])
 }
 incipit { }
 "),
@@ -104,7 +104,7 @@ fn rejects_old_tensor_create_element_type_arg_with_runtime_shape() {
     rejects_with_id(
         &(IMPORT.to_owned()
             + r"incipit {
-  sit _ grid ← tensor.creata<numerus>(0, [2, 2])
+  sit _ grid ← tensor.creata<signatus>(0, [2, 2])
 }"),
         DiagnosticId::TensorTypeArgIncomplete,
     );
@@ -234,8 +234,8 @@ functio bad<magnitudo D, magnitudo E>(tf32[0, D] data) → tf32[0, E] {
     );
     rejects_with_id(
         r"
-functio bad<magnitudo D>(tf32[D] data) → tensor<numerus, [1, D]> {
-    redde data.formata<tensor<numerus, [1, D]>>()
+functio bad<magnitudo D>(tf32[D] data) → tensor<signatus, [1, D]> {
+    redde data.formata<tensor<signatus, [1, D]>>()
 }
 ",
         DiagnosticId::TensorFormataElementTypeMismatch,
@@ -274,7 +274,7 @@ functio fill(varia tf32[4] out, tf32[2, 2] src) → vacuum {
 incipit {
     sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
     sit tf32[4] data ← flat ↦ tf32[4]
-    sit numerus wrong ← data.formata<_>()
+    sit signatus wrong ← data.formata<_>()
 }
 ",
         DiagnosticId::TensorFormataHoleRequiresExpectedType,
@@ -570,7 +570,7 @@ functio bad_overflow<magnitudo H, magnitudo QD>(tf32[2, H] data) → tf32[QD] {
     rejects_with_id(
         r"
 functio bad_runtime_binding<magnitudo H, magnitudo QD>(tf32[2, H] data) → tf32[QD] {
-    sit numerus k ← 2
+    sit signatus k ← 2
     adfirma k * H ≡ QD
     redde data.formata<tf32[QD]>()
 }
@@ -609,9 +609,9 @@ fn tensor_concat_canonicalizes_constant_axes_and_preserves_spans() {
 
     let source = concat!(
         "importa ex \"norma:tensor\" sit tensor\n",
-        "fixum numerus AXIS_ONE = 1\n",
+        "fixum signatus AXIS_ONE = 1\n",
         "functio iuncta(tf32[2, 2] a, tf32[2, 2] b) → tf32[2, 4] {\n",
-        "  sit numerus local_zero ← 0\n",
+        "  sit signatus local_zero ← 0\n",
         "  sit tf32[4, 2] c0 ← tensor.concat(axis 0, [a, b])\n",
         "  sit tf32[4, 2] c1 ← tensor.concat(axis local_zero, [a, b])\n",
         "  sit tf32[4, 2] c2 ← tensor.concat(axis 1 - 1, [a, b])\n",
@@ -636,7 +636,7 @@ fn tensor_concat_canonicalizes_constant_axes_and_preserves_spans() {
                 && args[0].marker == Some(radix_hir::HirArgMarker::Axis)
             {
                 let HirExpressionKind::Literal(HirLiteral::Int(axis)) = args[0].expr.kind else {
-                    panic!("checked concat axis was not canonicalized to an int literal");
+                    panic!("checked concat axis was not canonicalized to an signed literal");
                 };
                 let span = args[0].expr.span;
                 self.found
@@ -674,7 +674,7 @@ fn tensor_concat_rejects_nonconstant_and_out_of_range_axes() {
         ("1 + 1", DiagnosticId::TypeMismatch),
     ] {
         let source = format!(
-            "{IMPORT}functio mala(tf32[2, 2] a, tf32[2, 2] b, numerus k) → tf32[4, 2] {{\n  redde tensor.concat(axis {axis_expr}, [a, b])\n}}\nincipit {{ }}\n"
+            "{IMPORT}functio mala(tf32[2, 2] a, tf32[2, 2] b, signatus k) → tf32[4, 2] {{\n  redde tensor.concat(axis {axis_expr}, [a, b])\n}}\nincipit {{ }}\n"
         );
         rejects_with_id(&source, expected);
     }

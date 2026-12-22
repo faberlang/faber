@@ -4,11 +4,11 @@ locale = "la"
 diagnostics = ["E1850"]
 
 +++ faber
-functio fut() fiet → numerus {
+functio fut() fiet → signatus {
   redde 1
 }
 
-functio g(numerus n) → vacuum {
+functio g(signatus n) → vacuum {
 }
 
 functio f() fiet → vacuum {

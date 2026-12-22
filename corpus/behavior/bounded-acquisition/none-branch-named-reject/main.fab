@@ -5,6 +5,6 @@ diagnostics = ["E1666"]
 +++ faber
 main {
     let none missing ← null
-    let list<int, [4]> fallback ← [1]
-    let list<int, [4]> ∪ none named ← when true then missing else fallback
+    let list<signed, [4]> fallback ← [1]
+    let list<signed, [4]> ∪ none named ← when true then missing else fallback
 }

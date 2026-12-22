@@ -11,32 +11,32 @@ import from "norma:console"
 # locals, a closure parameter, a catch binding and a name hole. Every name
 # keeps its authored spelling in the printed record.
 class Cista {
-    mut int box
-    mut int final
+    mut signed box
+    mut signed final
 
-    fn move(int yield, int type) → int {
-        let int match ← yield + type
-        let int box ← match + self.box
+    fn move(signed yield, signed type) → signed {
+        let signed match ← yield + type
+        let signed box ← match + self.box
         return box + self.final
     }
 }
 
 union Shape {
     Struct {
-        int impl
+        signed impl
     },
     Trait
 }
 
-fn pack(int box) → int {
+fn pack(signed box) → signed {
     return box + 1
 }
 
-fn crate(int mod, int pub) → int {
+fn crate(signed mod, signed pub) → signed {
     return mod + pub
 }
 
-fn shape_size(Shape where) → int {
+fn shape_size(Shape where) → signed {
     match where {
         case Struct let impl {
             return impl
@@ -56,17 +56,17 @@ main {
     console.out ⇇ "§\n"(c.move(10, 20))
     console.out ⇇ "§\n"(pack(4))
     console.out ⇇ "§\n"(c)
-    let int super ← crate(1, 2)
-    let int extern ← 10
-    let int loop ← super + extern
+    let signed super ← crate(1, 2)
+    let signed extern ← 10
+    let signed loop ← super + extern
     console.out ⇇ "§\n"(loop)
     console.out ⇇ "§ §\n"(shape_size(variant Struct { impl = 9 }), shape_size(variant Trait))
-    let int fn ← 5
-    let int type ← fn * 2
+    let signed fn ← 5
+    let signed type ← fn * 2
     console.out ⇇ "§\n"(type)
-    mut list<int> a ← [1, 2, 3]
-    let int extra ← 7
-    let (mut list<int>) capture → void add ← fn (mut list<int> yield) capture ∴ yield.append(extra)
+    mut list<signed> a ← [1, 2, 3]
+    let signed extra ← 7
+    let (mut list<signed>) capture → void add ← fn (mut list<signed> yield) capture ∴ yield.append(extra)
     add(mut a)
     console.out ⇇ "§\n"(a)
     let _ closure ← fn (float ?) ∴ 2.0

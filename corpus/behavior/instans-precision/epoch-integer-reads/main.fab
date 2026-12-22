@@ -9,13 +9,13 @@ import from "norma:console"
 
 main {
     let instant<ns> nano ← "1979-05-27T07:32:00.123456789Z" ↦ instant<ns>
-    let int ns ← nano ↦ int
+    let signed ns ← nano ↦ signed
     console.out ⇇ "§\n"(ns)
     let instant<ms> milli ← "1979-05-27T07:32:00.123456789Z" ↦ instant<ms>
-    let int ms ← milli ↦ int
+    let signed ms ← milli ↦ signed
     console.out ⇇ "§\n"(ms)
     let instant whole ← "1969-12-31T23:59:59Z" ↦ instant
-    let int s ← whole ↦ int
+    let signed s ← whole ↦ signed
     console.out ⇇ "§\n"(s)
     let instant<ns> rebuilt ← ns ↦ instant<ns>
     console.out ⇇ "§\n"(rebuilt ≡ nano)

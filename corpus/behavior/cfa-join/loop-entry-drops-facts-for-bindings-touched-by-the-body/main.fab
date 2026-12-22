@@ -6,7 +6,7 @@ diagnostics = ["E0539"]
 +++ faber
 importa ex "norma:console"
 
-functio f(textus ∪ nihil x) → numerus {
+functio f(textus ∪ nihil x) → signatus {
 adfirma x ⊭ nihil
 itera ∞ donec verum {
 console.out ⇇ "§\n"(x.longitudo())

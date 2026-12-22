@@ -10,8 +10,8 @@ import from "norma:crypto"
 @ public
 class Selection {
     let string tier
-    let int start
-    let int end
+    let signed start
+    let signed end
     let string digest
 }
 
@@ -19,15 +19,15 @@ fn valid_tier(string tier) → bool {
     return tier ≡ "hir" or tier ≡ "mir" or tier ≡ "kir" or tier ≡ "air" or tier ≡ "lir"
 }
 
-fn hex(int b) → bool {
+fn hex(signed b) → bool {
     return (b ≽ 48 and b ≼ 57) or (b ≽ 97 and b ≼ 102)
 }
 
-fn blank(list<b8> bytes, int start, int end) → bool {
-    mut int i ← start
+fn blank(list<b8> bytes, signed start, signed end) → bool {
+    mut signed i ← start
 
     for ∞ while i ≺ end {
-        let int b ↤ bytes[i] ↦ u8
+        let signed b ↤ bytes[i] ↦ u8
 
         if b ≡ 32 or b ≡ 9 or b ≡ 10 or b ≡ 13 or b ≡ 11 or b ≡ 12 {
             i ↑
@@ -44,20 +44,20 @@ fn blank(list<b8> bytes, int start, int end) → bool {
     return true
 }
 
-fn validate_utf8_bytes(list<b8> bytes, int n) → void ⇥ string {
-    mut int i ← 0
+fn validate_utf8_bytes(list<b8> bytes, signed n) → void ⇥ string {
+    mut signed i ← 0
 
     for ∞ while i ≺ n {
-        let int first ↤ bytes[i] ↦ u8
+        let signed first ↤ bytes[i] ↦ u8
 
         if first ≺ 128 {
             i ↑
             continue
         }
 
-        mut int width ← 0
-        mut int lower ← 128
-        mut int upper ← 191
+        mut signed width ← 0
+        mut signed lower ← 128
+        mut signed upper ← 191
 
         if first ≽ 194 and first ≼ 223 {
             width ← 2
@@ -83,12 +83,12 @@ fn validate_utf8_bytes(list<b8> bytes, int n) → void ⇥ string {
         if width ≻ n - i then throw "invalid UTF-8"
 
         if width ≻ 1 {
-            let int second ↤ bytes[i + 1] ↦ u8
+            let signed second ↤ bytes[i + 1] ↦ u8
 
             if second ≺ lower or second ≻ upper then throw "invalid UTF-8"
 
             for range 2 ‥ width let j {
-                let int c ↤ bytes[i + j] ↦ u8
+                let signed c ↤ bytes[i + j] ↦ u8
 
                 if c ≺ 128 or c ≻ 191 then throw "invalid UTF-8"
             }
@@ -98,12 +98,12 @@ fn validate_utf8_bytes(list<b8> bytes, int n) → void ⇥ string {
     }
 }
 
-fn line_starts_with_marker(list<b8> bytes, int start, int end) → bool {
+fn line_starts_with_marker(list<b8> bytes, signed start, signed end) → bool {
     if end - start ≺ 3 then return false
 
-    let int b0 ↤ bytes[start] ↦ u8
-    let int b1 ↤ bytes[start + 1] ↦ u8
-    let int b2 ↤ bytes[start + 2] ↦ u8
+    let signed b0 ↤ bytes[start] ↦ u8
+    let signed b1 ↤ bytes[start + 1] ↦ u8
+    let signed b2 ↤ bytes[start + 2] ↦ u8
     return b0 ≡ 43 and b1 ≡ 43 and b2 ≡ 43
 }
 
@@ -115,7 +115,7 @@ fn valid_hash(string word) → bool {
     if bytes.length() ≢ 71 then return false
 
     for from bytes[7 ‥ 71] let b {
-        if ¬ hex((b ↦ u8) ↦ int) then return false
+        if ¬ hex((b ↦ u8) ↦ signed) then return false
     }
 
     return true
@@ -149,7 +149,7 @@ fn check_other_marker(string line) → string ⇥ string {
         if chars.length() ≡ 0 then throw "malformed section marker"
 
         for from chars let raw {
-            let int b ↤ raw ↦ u8
+            let signed b ↤ raw ↦ u8
 
             if ¬ ((b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or (b ≽ 48 and b ≼ 57) or b ≡ 46 or b ≡ 95 or b ≡ 43 or b ≡ 45) then throw "malformed section marker"
         }
@@ -172,12 +172,12 @@ fn check_other_marker(string line) → string ⇥ string {
 }
 
 # Verify compiler-owned base64 stream integrity, independently of IR digests.
-fn check_base64(list<b8> bytes, int start, int end, string hash) → void ⇥ string {
+fn check_base64(list<b8> bytes, signed start, signed end, string hash) → void ⇥ string {
     let string content ↤ bytes[start ‥ end] ⊥ ""
     mut list<b8> compact ← []
 
     for from content ↦ list<b8> let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if b ≢ 32 and b ≢ 10 and b ≢ 13 and b ≢ 9 and b ≢ 11 and b ≢ 12 then compact.append(raw)
     }
@@ -202,12 +202,12 @@ fn digest_of(string marker, string tier) → string ⇥ string {
     if ¬ marker.starts_with(hash_prefix) then throw "malformed IR section marker"
 
     let list<b8> bytes ↤ marker
-    let int start ← hash_prefix.length()
+    let signed start ← hash_prefix.length()
 
     if bytes.length() - start ≢ 64 then throw "malformed IR section marker"
 
     for from bytes[start ‥ bytes.length()] let b {
-        if ¬ hex((b ↦ u8) ↦ int) then throw "malformed IR section marker"
+        if ¬ hex((b ↦ u8) ↦ signed) then throw "malformed IR section marker"
     }
 
     return bytes[start ‥ bytes.length()] ↦ string ⊥ ""
@@ -219,10 +219,10 @@ fn digest_of(string marker, string tier) → string ⇥ string {
 # Empty IR, Faber, Lean and license sections and malformed markers are refused.
 # Non-IR base64 streams are checked like compiler frontmatter; IR hashes are not.
 @ public
-fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Selection ⇥ string {
+fn select(list<b8> bytes, string tier, signed max_bytes, signed max_sections) → Selection ⇥ string {
     if ¬ valid_tier(tier) then throw "unknown tier"
 
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
 
     if max_bytes ≺ 0 or n ≻ max_bytes then throw "input limit exceeded"
 
@@ -230,69 +230,69 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
 
     validate_utf8_bytes(bytes, n)
 
-    mut int pos ← 0
-    mut int count ← 0
+    mut signed pos ← 0
+    mut signed count ← 0
     mut bool selected ← false
     mut bool active ← false
     mut bool ir_active ← false
-    mut int ir_start ← 0
-    mut int section_start ← 0
-    mut int start ← 0
-    mut int end ← n
+    mut signed ir_start ← 0
+    mut signed section_start ← 0
+    mut signed start ← 0
+    mut signed end ← n
     mut string digest ← ""
     mut list<string> seen ← []
     mut list<string> other_seen ← []
     mut list<string> license_seen ← []
     mut string other_kind ← ""
     mut string other_hash ← ""
-    mut int other_start ← 0
+    mut signed other_start ← 0
     mut bool legacy ← false
     mut bool legacy_closed ← false
     mut bool program ← false
-    mut int line_number ← 0
-    mut int first_header ← 1
-    mut int content_start ← 0
+    mut signed line_number ← 0
+    mut signed first_header ← 1
+    mut signed content_start ← 0
 
-    if n ≽ 2 and (bytes[0] ↦ u8) ↦ int ≡ 35 and (bytes[1] ↦ u8) ↦ int ≡ 33 {
+    if n ≽ 2 and (bytes[0] ↦ u8) ↦ signed ≡ 35 and (bytes[1] ↦ u8) ↦ signed ≡ 33 {
         first_header ← 2
 
-        for ∞ while content_start ≺ n and (bytes[content_start] ↦ u8) ↦ int ≢ 10 {
+        for ∞ while content_start ≺ n and (bytes[content_start] ↦ u8) ↦ signed ≢ 10 {
             content_start ↑
         }
 
         if content_start ≺ n then content_start ↑
     }
 
-    if n ≽ 3 and (bytes[0] ↦ u8) ↦ int ≡ 239 and (bytes[1] ↦ u8) ↦ int ≡ 187 and (bytes[2] ↦ u8) ↦ int ≡ 191 then throw "byte order mark"
+    if n ≽ 3 and (bytes[0] ↦ u8) ↦ signed ≡ 239 and (bytes[1] ↦ u8) ↦ signed ≡ 187 and (bytes[2] ↦ u8) ↦ signed ≡ 191 then throw "byte order mark"
 
     mut bool faber ← true
-    mut int literal ← 0
-    mut int depth ← 0
+    mut signed literal ← 0
+    mut signed depth ← 0
     mut bool previous_empty ← true
-    mut int previous_start ← 0
+    mut signed previous_start ← 0
 
     for ∞ while pos ≺ n {
         line_number ↑
-        let int line_start ← pos
+        let signed line_start ← pos
 
-        for ∞ while pos ≺ n and (bytes[pos] ↦ u8) ↦ int ≢ 10 {
+        for ∞ while pos ≺ n and (bytes[pos] ↦ u8) ↦ signed ≢ 10 {
             pos ↑
         }
 
-        mut int line_end ← pos
+        mut signed line_end ← pos
 
         if pos ≺ n then pos ↑
 
-        if line_end ≻ line_start and (bytes[line_end - 1] ↦ u8) ↦ int ≡ 13 then line_end ↓
+        if line_end ≻ line_start and (bytes[line_end - 1] ↦ u8) ↦ signed ≡ 13 then line_end ↓
 
-        if line_end - line_start ≽ 3 and (bytes[line_start] ↦ u8) ↦ int ≡ 43 and line_starts_with_marker(bytes, line_start, line_end) and (¬ faber or literal ≡ 0) {
+        if line_end - line_start ≽ 3 and (bytes[line_start] ↦ u8) ↦ signed ≡ 43 and line_starts_with_marker(bytes, line_start, line_end) and (¬ faber or literal ≡ 0) {
             let string line ↤ bytes[line_start ‥ line_end] ⊥ ""
 
             if count ≽ max_sections then throw "section limit exceeded"
 
             count ↑
 
-            mut int section_end ← line_start
+            mut signed section_end ← line_start
 
             if count ≻ 1 and previous_empty and previous_start ≽ section_start then section_end ← previous_start
 
@@ -413,11 +413,11 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
             }
         }
         elif faber {
-            mut int i ← line_start
-            mut int quote ← 0
+            mut signed i ← line_start
+            mut signed quote ← 0
 
             for ∞ while i ≺ line_end {
-                let int b ↤ bytes[i] ↦ u8
+                let signed b ↤ bytes[i] ↦ u8
 
                 if literal ≡ 1 {
                     if b ≡ 92 {
@@ -429,7 +429,7 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
                 }
                 elif literal ≡ 2 {
                     if b ≡ 194 and i + 1 ≺ line_end {
-                        let int next ↤ bytes[i + 1] ↦ u8
+                        let signed next ↤ bytes[i + 1] ↦ u8
 
                         if next ≡ 171 {
                             depth ↑
@@ -460,7 +460,7 @@ fn select(list<b8> bytes, string tier, int max_bytes, int max_sections) → Sele
                 elif b ≡ 96 {
                     literal ← 1
                 }
-                elif b ≡ 194 and i + 1 ≺ line_end and (bytes[i + 1] ↦ u8) ↦ int ≡ 171 {
+                elif b ≡ 194 and i + 1 ≺ line_end and (bytes[i + 1] ↦ u8) ↦ signed ≡ 171 {
                     literal ← 2
                     depth ← 1
                     i ↑

@@ -7,16 +7,16 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio interior() fiet → numerus {
+functio interior() fiet → signatus {
     redde 9
 }
 
-functio exterior() fiet → numerus {
+functio exterior() fiet → signatus {
     redde exspecta interior()
 }
 
 incipit fiet {
-    sit numerus v ↢ exterior()
+    sit signatus v ↢ exterior()
     console.out ⇇ "§\n"(v)
 }
 

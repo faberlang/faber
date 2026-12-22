@@ -18,7 +18,7 @@ import from "norma:console"
 
 main {
     mut f32 f ← 1.0
-    mut int i ← 1
+    mut signed i ← 1
     console.out ⇇ "§\n"(i ≈ f)
 }
 

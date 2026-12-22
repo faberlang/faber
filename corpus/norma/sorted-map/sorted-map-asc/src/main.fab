@@ -13,7 +13,7 @@ import from "norma:console"
 import from "norma:sorted_map"
 
 main {
-    mut sorted_map.SortedMap<string, int, via asc> asc_map ← sorted_map.empty<string, int, via asc>()
+    mut sorted_map.SortedMap<string, signed, via asc> asc_map ← sorted_map.empty<string, signed, via asc>()
     asc_map.put("b", 2)
     asc_map.put("a", 1)
     asc_map.put("c", 3)
@@ -23,12 +23,12 @@ main {
     asc_map.delete("b")
     console.out ⇇ "§\n"( asc_map.keys())
 
-    mut map<string, int> source ← {}
+    mut map<string, signed> source ← {}
     source.put("pear", 3)
     source.put("apple", 1)
     source.put("fig", 2)
-    let sorted_map.SortedMap<string, int, via asc> from_asc ← sorted_map.from_map<string, int, via asc>(source)
-    let sorted_map.SortedMap<string, int, via desc> from_desc ← sorted_map.from_map<string, int, via desc>(source)
+    let sorted_map.SortedMap<string, signed, via asc> from_asc ← sorted_map.from_map<string, signed, via asc>(source)
+    let sorted_map.SortedMap<string, signed, via desc> from_desc ← sorted_map.from_map<string, signed, via desc>(source)
     console.out ⇇ "§\n"( from_asc.keys())
     console.out ⇇ "§\n"( from_asc.values())
     console.out ⇇ "§\n"( from_desc.keys())

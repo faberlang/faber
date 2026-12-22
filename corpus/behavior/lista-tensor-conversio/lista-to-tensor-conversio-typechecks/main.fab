@@ -7,5 +7,5 @@ check_only = true
 
 +++ faber
 incipit {
-    sit _ t ← [1, 2, 3] ↦ tensor<numerus, [3]>
+    sit _ t ← [1, 2, 3] ↦ tensor<signatus, [3]>
 }

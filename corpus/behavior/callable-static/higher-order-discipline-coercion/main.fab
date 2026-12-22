@@ -9,43 +9,43 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class OpBox {
-    let (int) pure static → int op
+    let (signed) pure static → signed op
 }
 
-fn leaf(int x) → int {
+fn leaf(signed x) → signed {
     return x + 1
 }
 
-fn inc(int x) → int {
+fn inc(signed x) → signed {
     return leaf(x)
 }
 
-fn noisy(int x) → int {
+fn noisy(signed x) → signed {
     console.out ⇇ "§\n"(x)
     return x * 10
 }
 
-fn apply((int) pure static → int f, int x) pure static → int {
+fn apply((signed) pure static → signed f, signed x) pure static → signed {
     return f(x)
 }
 
-fn pick(bool use_fn) → (int) pure static → int {
+fn pick(bool use_fn) → (signed) pure static → signed {
     if use_fn {
         return inc
     }
 
-    return fn (int x) → int ∴ x + 2
+    return fn (signed x) → signed ∴ x + 2
 }
 
 main {
-    let (int) pure static → int from_fn ← inc
-    let (int) pure static → int from_closure ← fn (int x) → int ∴ x + 3
+    let (signed) pure static → signed from_fn ← inc
+    let (signed) pure static → signed from_closure ← fn (signed x) → signed ∴ x + 3
     let OpBox b1 ← OpBox { op ← inc }
-    let OpBox b2 ← OpBox { op ← fn (int x) → int ∴ x + 4 }
-    let (int) pure static → int picked_fn ← pick(true)
-    let (int) pure static → int picked_closure ← pick(false)
+    let OpBox b2 ← OpBox { op ← fn (signed x) → signed ∴ x + 4 }
+    let (signed) pure static → signed picked_fn ← pick(true)
+    let (signed) pure static → signed picked_closure ← pick(false)
     console.out ⇇ "§\n"(apply(inc, 10))
-    console.out ⇇ "§\n"(apply(fn (int x) → int ∴ x + 5, 10))
+    console.out ⇇ "§\n"(apply(fn (signed x) → signed ∴ x + 5, 10))
     console.out ⇇ "§\n"(from_fn(10))
     console.out ⇇ "§\n"(from_closure(10))
     console.out ⇇ "§\n"(b1.op(10))
@@ -55,7 +55,7 @@ main {
 
     # Unannotated mut keeps the plain (int) -> int function type so reassignment
     # to an impure callable stays valid.
-    mut _ plain ← fn (int x) → int ∴ x + 1
+    mut _ plain ← fn (signed x) → signed ∴ x + 1
     console.out ⇇ "§\n"(plain(10))
     plain ← noisy
     console.out ⇇ "§\n"(plain(2))

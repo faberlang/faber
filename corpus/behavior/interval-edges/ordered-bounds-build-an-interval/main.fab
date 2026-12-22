@@ -9,17 +9,17 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # Run-time bounds in order build an interval, inclusive or exclusive.
-fn low() → int {
+fn low() → signed {
     return 1
 }
 
-fn high() → int {
+fn high() → signed {
     return 5
 }
 
 main {
-    let range<int> inclusive ← low() … high()
-    let range<int> exclusive ← low() ‥ high()
+    let range<signed> inclusive ← low() … high()
+    let range<signed> exclusive ← low() ‥ high()
     console.out ⇇ "§\n"(inclusive)
     console.out ⇇ "§\n"(exclusive)
     console.out ⇇ "§\n"(inclusive.length())

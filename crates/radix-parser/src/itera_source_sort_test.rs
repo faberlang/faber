@@ -19,7 +19,7 @@ fn refused(source: &str) -> usize {
 fn bare_reduce_loop_source_is_refused_with_a_named_issue() {
     assert_eq!(
         refused(
-            "functio t(tensor<numerus, [4]> xs) { itera ex reducta via summa ex xs sit x { nota x } }"
+            "functio t(tensor<signatus, [4]> xs) { itera ex reducta via summa ex xs sit x { nota x } }"
         ),
         1
     );
@@ -27,15 +27,14 @@ fn bare_reduce_loop_source_is_refused_with_a_named_issue() {
 
 #[test]
 fn bound_name_loop_source_is_accepted() {
-    let source = "functio t(lista<numerus> xs) { sit lista<numerus> ys ← ordinata via ascendens ex xs\n itera ex ys sit x { nota x } }";
+    let source = "functio t(lista<signatus> xs) { sit lista<signatus> ys ← ordinata via ascendens ex xs\n itera ex ys sit x { nota x } }";
     assert_eq!(refused(source), 0);
     let _ = parse_ok_la(source);
 }
 
 #[test]
 fn parenthesised_sort_loop_source_stays_legal() {
-    let source =
-        "functio t(lista<numerus> xs) { itera ex (ordinata via ascendens ex xs) sit x { nota x } }";
+    let source = "functio t(lista<signatus> xs) { itera ex (ordinata via ascendens ex xs) sit x { nota x } }";
     assert_eq!(refused(source), 0);
     let _ = parse_ok_la(source);
 }

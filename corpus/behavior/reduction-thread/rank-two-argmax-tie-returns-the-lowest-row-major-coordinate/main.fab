@@ -24,13 +24,13 @@ fn t_lo<size H, size W>(tf32[H, W] m) → tuple<i32, i32> ∪ none {
     }
 }
 
-fn p_hi<size H, size W>(tf32[H, W] m) → tuple<int, int> ∪ none {
+fn p_hi<size H, size W>(tf32[H, W] m) → tuple<signed, signed> ∪ none {
     return reduce via argmax from m at [i, j] let s {
         return s
     }
 }
 
-fn p_lo<size H, size W>(tf32[H, W] m) → tuple<int, int> ∪ none {
+fn p_lo<size H, size W>(tf32[H, W] m) → tuple<signed, signed> ∪ none {
     return reduce via argmin from m at [i, j] let s {
         return s
     }
@@ -40,8 +40,8 @@ main {
     let tf32[2, 3] m ← [[1.0, 5.0, 2.0], [5.0, 0.0, 1.0]] ↦ tensor<f32, [2, 3]>
     let tuple<i32, i32> hi ← t_hi(m) coalesce tuple<i32, i32> [9, 9]
     let tuple<i32, i32> lo ← t_lo(m) coalesce tuple<i32, i32> [9, 9]
-    let tuple<int, int> phi ← p_hi(m) coalesce tuple<int, int> [9, 9]
-    let tuple<int, int> plo ← p_lo(m) coalesce tuple<int, int> [9, 9]
+    let tuple<signed, signed> phi ← p_hi(m) coalesce tuple<signed, signed> [9, 9]
+    let tuple<signed, signed> plo ← p_lo(m) coalesce tuple<signed, signed> [9, 9]
     console.out ⇇ "§\n"(hi[0])
     console.out ⇇ "§\n"(hi[1])
     console.out ⇇ "§\n"(lo[0])

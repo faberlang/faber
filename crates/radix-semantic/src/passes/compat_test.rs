@@ -26,7 +26,7 @@ fn simulated_hyginus_rule(ctx: &CompatContext<'_>, out: &mut Vec<SemanticError>)
 #[test]
 fn compat_pass_runs_only_for_edition_next_and_emits_semantics_preserving_fix() {
     let unit = crate::test_support::analyze_source_la(
-        "@ publica\nfunctio legacy_behavior() → numerus { redde 1 }\n",
+        "@ publica\nfunctio legacy_behavior() → signatus { redde 1 }\n",
     );
     let hir = unit.hir.as_ref().expect("lowered HIR");
     let rules = [CompatRule {

@@ -8,7 +8,7 @@ target = "clif"
 import from "norma:console"
 
 main {
-    mut int s ← 1
+    mut signed s ← 1
     console.out ⇇ "§\n"(reduce via sum exclusive 0 step s let i { return i })
     console.out ⇇ "§\n"(reduce via sum inclusive -1 step s let i { return i })
 }

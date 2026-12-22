@@ -57,7 +57,7 @@ the same warning (\texttt{W0023}).
 +++ faber
 import from "norma:console"
 
-type Signum = int
+type Signum = signed
 
 type Cognomen = string
 
@@ -65,9 +65,9 @@ type Viget = bool
 
 type Nomina = list<string>
 
-type Puncta = list<int>
+type Puncta = list<signed>
 
-type Index = map<string, int>
+type Index = map<string, signed>
 
 type NomenOptivum = string ∪ none
 

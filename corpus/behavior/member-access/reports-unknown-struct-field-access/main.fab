@@ -6,4 +6,4 @@ diagnostics = ["E0548"]
 +++ faber
 importa ex "norma:console"
 
-genus S { varia numerus f } incipit { sit S s console.out ⇇ "§\n"(s.g) }
+genus S { varia signatus f } incipit { sit S s console.out ⇇ "§\n"(s.g) }

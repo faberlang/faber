@@ -11,7 +11,7 @@ import from "norma:console"
 main {
     mut list<list<d64>> g ← [[0.5]]
     mut f64 f ← 1.0
-    mut int i ← 1
+    mut signed i ← 1
     console.out ⇇ "§\n"(g[0][0] ≺ 1.0)
     console.out ⇇ "§\n"(g[0][0] ≺ 1)
     console.out ⇇ "§\n"(g[0][0] ≻ 0)

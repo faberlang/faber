@@ -17,7 +17,7 @@ fn en_pack() -> LocalePack {
 #[test]
 fn set_filter_result_is_a_set_not_a_list() {
     let unit = crate::test_support::analyze_ok_la(
-        r"functio large(copia<numerus> s) → copia<numerus> {
+        r"functio large(copia<signatus> s) → copia<signatus> {
     redde s.filtrata(functio (_ n) ∴ n ≻ 2)
 }",
     );
@@ -41,11 +41,11 @@ fn set_filter_result_is_a_set_not_a_list() {
 
 #[test]
 fn english_set_filter_surface_resolves_to_latin_filter_method() {
-    let source = r"fn keep(int n) → bool {
+    let source = r"fn keep(signed n) → bool {
     return n ≻ 2
 }
 
-fn large(set<int> s) → set<int> {
+fn large(set<signed> s) → set<signed> {
     return s.filter(keep)
 }";
     let mut config = crate::PassConfig::for_target(Target::HirRust);
@@ -56,11 +56,11 @@ fn large(set<int> s) → set<int> {
 
 #[test]
 fn en_set_filter_result_is_not_a_list() {
-    let source = r"fn keep(int n) → bool {
+    let source = r"fn keep(signed n) → bool {
     return n ≻ 2
 }
 
-fn bad(set<int> s) → list<int> {
+fn bad(set<signed> s) → list<signed> {
     return s.filter(keep)
 }";
     let mut config = crate::PassConfig::for_target(Target::HirRust);
@@ -83,8 +83,8 @@ fn bad(set<int> s) → list<int> {
 #[test]
 fn set_map_result_is_a_set_of_mapped_type() {
     let unit = crate::test_support::analyze_ok_la(
-        r"functio doubled(copia<numerus> s) → copia<numerus> {
-    redde s.mappata(functio (numerus n) ∴ n * 2)
+        r"functio doubled(copia<signatus> s) → copia<signatus> {
+    redde s.mappata(functio (signatus n) ∴ n * 2)
 }",
     );
     let hir = unit.hir.as_ref().expect("HIR");
@@ -107,19 +107,19 @@ fn set_map_result_is_a_set_of_mapped_type() {
 
 #[test]
 fn mapped_collection_context_checks_inline_and_named_callbacks() {
-    let source = r"functio doubled(lista<numerus> s) → lista<numerus> {
-    redde s.mappata(functio (numerus n) ∴ n * 2)
+    let source = r"functio doubled(lista<signatus> s) → lista<signatus> {
+    redde s.mappata(functio (signatus n) ∴ n * 2)
 }
 
-functio scaled(copia<numerus> s, numerus factor) → copia<numerus> {
-    redde s.mappata(functio (numerus n) captura ∴ n * factor)
+functio scaled(copia<signatus> s, signatus factor) → copia<signatus> {
+    redde s.mappata(functio (signatus n) captura ∴ n * factor)
 }
 
-functio increment(numerus n) → numerus {
+functio increment(signatus n) → signatus {
     redde n + 1
 }
 
-functio incremented(copia<numerus> s) → copia<numerus> {
+functio incremented(copia<signatus> s) → copia<signatus> {
     redde s.mappata(increment)
 }";
     let result = crate::test_support::analyze_source_la(source);
@@ -128,8 +128,8 @@ functio incremented(copia<numerus> s) → copia<numerus> {
 
 #[test]
 fn mapped_collection_context_rejects_incompatible_callback_result() {
-    let source = r"functio bad(copia<numerus> s) → copia<bivalens> {
-    redde s.mappata(functio (numerus n) ∴ n * 2)
+    let source = r"functio bad(copia<signatus> s) → copia<bivalens> {
+    redde s.mappata(functio (signatus n) ∴ n * 2)
 }";
     let result = crate::test_support::analyze_source_la(source);
     assert!(
@@ -145,11 +145,11 @@ fn mapped_collection_context_rejects_incompatible_callback_result() {
 
 #[test]
 fn english_set_map_surface_resolves_to_latin_map_method() {
-    let source = r#"fn label(int n) → string {
+    let source = r#"fn label(signed n) → string {
     return "§"(n)
 }
 
-fn labels(set<int> s) → set<string> {
+fn labels(set<signed> s) → set<string> {
     return s.map(label)
 }"#;
     let mut config = crate::PassConfig::for_target(Target::HirRust);
@@ -160,11 +160,11 @@ fn labels(set<int> s) → set<string> {
 
 #[test]
 fn en_set_map_result_is_not_a_list() {
-    let source = r#"fn label(int n) → string {
+    let source = r#"fn label(signed n) → string {
     return "§"(n)
 }
 
-fn bad(set<int> s) → list<string> {
+fn bad(set<signed> s) → list<string> {
     return s.map(label)
 }"#;
     let mut config = crate::PassConfig::for_target(Target::HirRust);
@@ -176,8 +176,8 @@ fn bad(set<int> s) → list<string> {
 #[test]
 fn reducer_explicit_accumulator_keeps_checked_return_store() {
     for source in [
-        "fn fold(list<int> xs) → int { return xs.reduce(fn (int acc, int x) ∴ acc + x, 0) }",
-        "fn scan(list<int> xs) → list<int> { return xs.cumulate(fn (int acc, int x) ∴ acc + x, 0) }",
+        "fn fold(list<signed> xs) → signed { return xs.reduce(fn (signed acc, signed x) ∴ acc + x, 0) }",
+        "fn scan(list<signed> xs) → list<signed> { return xs.cumulate(fn (signed acc, signed x) ∴ acc + x, 0) }",
     ] {
         let mut config = crate::PassConfig::for_target(Target::MirClif);
         config.locale_pack = Some(en_pack());
@@ -205,11 +205,11 @@ fn reducer_explicit_accumulator_keeps_checked_return_store() {
 fn reducer_rejects_incompatible_seed_and_element() {
     for (source, expected) in [
         (
-            "fn bad(list<int> xs) → int { return xs.reduce(fn (int acc, int x) ∴ acc + x, false) }",
+            "fn bad(list<signed> xs) → signed { return xs.reduce(fn (signed acc, signed x) ∴ acc + x, false) }",
             radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
         ),
         (
-            "fn bad(list<int> xs) → int { return xs.reduce(fn (int acc, bool x) ∴ acc, 0) }",
+            "fn bad(list<signed> xs) → signed { return xs.reduce(fn (signed acc, bool x) ∴ acc, 0) }",
             radix_diagnostics::DiagnosticId::ClosureParameterTypeMismatch,
         ),
     ] {

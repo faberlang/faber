@@ -16,8 +16,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let range<int> ∪ none maybe_range ← null
-    let range<int> recovered ← maybe_range coalesce 0 … 4
+    let range<signed> ∪ none maybe_range ← null
+    let range<signed> recovered ← maybe_range coalesce 0 … 4
     console.out ⇇ "§\n"(recovered.length())
 }
 

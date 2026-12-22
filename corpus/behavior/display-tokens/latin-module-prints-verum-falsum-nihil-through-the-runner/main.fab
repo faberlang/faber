@@ -13,7 +13,7 @@ incipit {
     console.out ⇇ "§\n"(ita)
     sit bivalens non_ita ← falsum
     console.out ⇇ "§\n"(non_ita)
-    sit numerus ∪ nihil absens ← nulla
+    sit signatus ∪ nihil absens ← nulla
     console.out ⇇ "§\n"(absens)
 }
 

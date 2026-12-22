@@ -15,7 +15,7 @@ functio f() → json {
     redde _ { "a": 1, "b": [1, 2] }
 }
 
-functio g(json v) → numerus {
+functio g(json v) → signatus {
     redde 0
 }
 

@@ -35,7 +35,7 @@ functio maxima_vacua() → f32 ∪ nihil {
     }
 }
 
-functio numera_maiora(tensor<f32, [4]> a) → numerus {
+functio numera_maiora(tensor<f32, [4]> a) → signatus {
     redde reducta via numeratio ex a apud [i] sit s {
         redde s ≻ 2.0
     }

@@ -8,10 +8,10 @@ target = "rust"
 import from "norma:console"
 
 main {
-    let list<int> xs ← [30, 10, 20, 10]
-    let list<int> indices ← xs.argsort()
+    let list<signed> xs ← [30, 10, 20, 10]
+    let list<signed> indices ← xs.argsort()
     console.out ⇇ "§\n"(indices)
-    let list<int> descending ← xs.argsort<via desc>()
+    let list<signed> descending ← xs.argsort<via desc>()
     console.out ⇇ "§\n"(descending)
     let [values, positions] ← xs.topk(2)
     console.out ⇇ "§\n"(values)
@@ -19,7 +19,7 @@ main {
     let [small, small_positions] ← xs.topk<via asc>(2)
     console.out ⇇ "§\n"(small)
     console.out ⇇ "§\n"(small_positions)
-    let list<int> empty ← []
+    let list<signed> empty ← []
     let [none_values, none_positions] ← empty.topk(3)
     console.out ⇇ "§\n"(none_values)
     console.out ⇇ "§\n"(none_positions)

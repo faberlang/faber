@@ -5,9 +5,9 @@ locale = "en"
 @ public
 class Attribute {
     mut string name
-    mut int count
+    mut signed count
 
-    fn scalar_count() → int {
+    fn scalar_count() → signed {
         return self.count
     }
 }

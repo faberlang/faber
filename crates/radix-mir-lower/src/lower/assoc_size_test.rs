@@ -184,7 +184,7 @@ fn assoc_size_shadowed_owner_is_not_a_method_binding() {
 interface Measured { const size N }
 class Box<size D> implements Measured {
     const size N = D
-    fn read<size D>(tensor<f32, [D]> shape) → int { return Box.N }
+    fn read<size D>(tensor<f32, [D]> shape) → signed { return Box.N }
 }
 "#;
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).unwrap();
@@ -547,13 +547,13 @@ fn forward<A implements Measured>(tensor<f32, [A.N]> x) {
     leaf<A>(x)
 }
 
-fn first(int n) {
+fn first(signed n) {
     let size D ← n
     let tensor<f32, [size D]> x ← tf32[size D] {}
     forward<Box<size D>>(x)
 }
 
-fn second(int n) {
+fn second(signed n) {
     let size E ← n
     let tensor<f32, [size E]> x ← tf32[size E] {}
     forward<Box<size E>>(x)
@@ -921,14 +921,14 @@ fn assoc_size_projection_explicit_forward() {
 interface Measured { const size N }
 class Fixed implements Measured { const size N = 3 }
 class Box<size D> implements Measured { const size N = D }
-fn consume<size D>(int x) → int { return D }
-fn forward<M implements Measured>(int x) → int { return consume<size M.N>(x) }
-fn call(int x) → int { return forward<Fixed>(x) }
-fn first(int n) → int {
+fn consume<size D>(signed x) → signed { return D }
+fn forward<M implements Measured>(signed x) → signed { return consume<size M.N>(x) }
+fn call(signed x) → signed { return forward<Fixed>(x) }
+fn first(signed n) → signed {
     let size A ← n
     return forward<Box<size A>>(n)
 }
-fn second(int n) → int {
+fn second(signed n) → signed {
     let size B ← n
     return forward<Box<size B>>(n)
 }
@@ -966,10 +966,10 @@ fn assoc_size_projection_value_reads() {
 interface Measured { const size N }
 class Fixed implements Measured { const size N = 3 }
 class Box<size D> implements Measured { const size N = D }
-fn read<M implements Measured>() → int { return size M.N }
-fn fixed() → int { return read<Fixed>() }
-fn first(int n) → int { let size A ← n return read<Box<size A>>() }
-fn second(int n) → int { let size B ← n return read<Box<size B>>() }
+fn read<M implements Measured>() → signed { return size M.N }
+fn fixed() → signed { return read<Fixed>() }
+fn first(signed n) → signed { let size A ← n return read<Box<size A>>() }
+fn second(signed n) → signed { let size B ← n return read<Box<size B>>() }
 "#;
     let (program, instances, _) = lower_source(source, "en");
     assert_eq!(instances.len(), 3);
@@ -1051,9 +1051,9 @@ fn assoc_size_projection_runtime_tensor_forward() {
         .replace("import from \"norma:console\"", "")
         .replace(
             "console.out ⇇ \"§\\n\"(consume<size M.N>(shape))",
-            "let int first ← consume<size M.N>(shape)",
+            "let signed first ← consume<size M.N>(shape)",
         )
-        .replace("console.out ⇇ \"§\\n\"(size M.N)", "let int second ← size M.N");
+        .replace("console.out ⇇ \"§\\n\"(size M.N)", "let signed second ← size M.N");
     super::range_lockstep_pipeline_test::with_lowered_case_mode_and_interner(
         &source,
         "en",

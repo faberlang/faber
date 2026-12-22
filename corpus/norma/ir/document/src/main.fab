@@ -7,13 +7,13 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:ir/document"
 
-fn selected(string text, string tier, int start, int end, string digest) → void ⇥ string {
+fn selected(string text, string tier, signed start, signed end, string digest) → void ⇥ string {
     let list<b8> bytes ← text ↦ list<b8>
     let document.Selection got ← document.select(bytes, tier, bytes.length(), 20)
     assert got.tier ≡ tier and got.start ≡ start and got.end ≡ end and got.digest ≡ digest
 }
 
-fn refused(string text, string tier, int max_bytes, int max_sections) → bool {
+fn refused(string text, string tier, signed max_bytes, signed max_sections) → bool {
     do {
         let document.Selection ? ← document.select(text ↦ list<b8>, tier, max_bytes, max_sections)
         return false

@@ -47,7 +47,7 @@ still reaches \texttt{catch}, and fatal device faults are not made catchable.
 +++ faber
 import from "norma:console"
 
-fn attempt(bool fail) → int {
+fn attempt(bool fail) → signed {
     do batch {
         if fail {
             throw "casu"

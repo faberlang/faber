@@ -15,10 +15,10 @@ import from "faber:emitter/protocol" let proto
 import from "faber:emitter/cli"
 
 @ public {}
-const int PROTOCOL_VERSION = proto.PROTOCOL_MAJOR
+const signed PROTOCOL_VERSION = proto.PROTOCOL_MAJOR
 
 @ public {}
-const int KIR_SCHEMA_VERSION = 1
+const signed KIR_SCHEMA_VERSION = 1
 
 @ public {}
 const string TARGET_NAME = "cuda"
@@ -27,19 +27,19 @@ const string TARGET_NAME = "cuda"
 const string KIR_TARGET_ID = "nvptx-sm80"
 
 @ public {}
-const int EXIT_OK = proto.EXIT_OK
+const signed EXIT_OK = proto.EXIT_OK
 
 @ public {}
-const int EXIT_TARGET_REFUSAL = proto.EXIT_UNSUPPORTED
+const signed EXIT_TARGET_REFUSAL = proto.EXIT_UNSUPPORTED
 
 @ public {}
-const int EXIT_USAGE = proto.EXIT_USAGE
+const signed EXIT_USAGE = proto.EXIT_USAGE
 
 @ public {}
-const int EXIT_DATA_ERROR = proto.EXIT_DATA_ERROR
+const signed EXIT_DATA_ERROR = proto.EXIT_DATA_ERROR
 
 @ public {}
-const int EXIT_IO_ERROR = proto.EXIT_IO_ERROR
+const signed EXIT_IO_ERROR = proto.EXIT_IO_ERROR
 
 @ public {}
 class EmitError {
@@ -48,11 +48,11 @@ class EmitError {
     let string issue
     let string shape
     let string message
-    let int exit_code
+    let signed exit_code
 }
 
 @ public {}
-fn make_error(string kind, string category, string issue, string shape, string message, int exit_code) → EmitError {
+fn make_error(string kind, string category, string issue, string shape, string message, signed exit_code) → EmitError {
     return EmitError { kind ← kind, category ← category, issue ← issue, shape ← shape, message ← message, exit_code ← exit_code }
 }
 
@@ -107,7 +107,7 @@ fn invalid_kir(string message) → EmitError {
 }
 
 @ public {}
-fn routine_stage_error(string prog, int stage_idx, string routine) → EmitError {
+fn routine_stage_error(string prog, signed stage_idx, string routine) → EmitError {
     return make_error("target_refusal", "unsupported", "ptx_routine_stage_unsupported", "routine_stage", "program `§` stage §: routine `§` is not supported by the PTX kernel printer"(prog, stage_idx, routine), EXIT_TARGET_REFUSAL)
 }
 
@@ -130,12 +130,12 @@ fn capabilities_json() → string {
     return «{"protocol_version":1,"target":"cuda","description":"NVIDIA CUDA PTX 7.8 (sm_80) direct KIR printer (no LLVM, no CUDA toolkit)","output_extension":"ptx","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["kir"],"schema_versions":{"kir":1},"kir_target":"nvptx-sm80","kir_target_descriptor":§}»(target_descriptor_json())
 }
 
-fn hex_nibble(int v) → string {
+fn hex_nibble(signed v) → string {
     let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
     return digits[v]
 }
 
-fn escape_byte(int b) → string {
+fn escape_byte(signed b) → string {
     switch b {
         case 34 {
             return «\"»
@@ -168,10 +168,10 @@ fn escape_byte(int b) → string {
 fn json_string(string s) → string {
     mut list<string> parts ← [«"»]
     let list<b8> bytes ↤ s
-    mut int start ← 0
+    mut signed start ← 0
 
     for from bytes at [i] let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if b ≡ 34 or b ≡ 92 or b ≺ 32 {
             if i ≻ start {

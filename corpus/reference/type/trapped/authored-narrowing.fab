@@ -16,7 +16,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int big ← 200
+    let signed big ← 200
     let _ scalar_thrown ← trap {
         big ↦ i8
     }
@@ -30,7 +30,7 @@ main {
         }
     }
 
-    let int small ← 12
+    let signed small ← 12
     let _ scalar_returned ← trap {
         small ↦ i8
     }

@@ -14,7 +14,7 @@ const MUTATING_RECEIVER_ISSUE: &str = "imperativus_operator_method_requires_vari
 
 #[test]
 fn const_list_shared_into_var_is_rejected() {
-    let source = "incipit {\n    sit lista<numerus> xs ← [1]\n    varia lista<numerus> ys ← xs\n    ys.appende(2)\n    nota xs\n}";
+    let source = "incipit {\n    sit lista<signatus> xs ← [1]\n    varia lista<signatus> ys ← xs\n    ys.appende(2)\n    nota xs\n}";
     let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
@@ -27,7 +27,7 @@ fn const_list_shared_into_var_is_rejected() {
 
 #[test]
 fn module_constant_list_shared_into_var_is_rejected() {
-    let source = "fixum lista<numerus> XS = [1, 2]\nincipit {\n    varia lista<numerus> ys ← XS\n    ys.appende(3)\n    nota XS\n}";
+    let source = "fixum lista<signatus> XS = [1, 2]\nincipit {\n    varia lista<signatus> ys ← XS\n    ys.appende(3)\n    nota XS\n}";
     let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
@@ -40,7 +40,7 @@ fn module_constant_list_shared_into_var_is_rejected() {
 
 #[test]
 fn const_record_shared_into_var_is_rejected() {
-    let source = "genus Custos {\n    varia lista<numerus> res\n}\nincipit {\n    sit Custos c ← Custos { res = [1, 2] }\n    varia Custos d ← c\n    nota d\n}";
+    let source = "genus Custos {\n    varia lista<signatus> res\n}\nincipit {\n    sit Custos c ← Custos { res = [1, 2] }\n    varia Custos d ← c\n    nota d\n}";
     let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
@@ -53,7 +53,7 @@ fn const_record_shared_into_var_is_rejected() {
 
 #[test]
 fn const_record_field_shared_into_var_is_rejected() {
-    let source = "genus Custos {\n    varia lista<numerus> res\n}\nincipit {\n    sit Custos c ← Custos { res = [1, 2] }\n    varia lista<numerus> ys ← c.res\n    ys.appende(3)\n    nota c\n}";
+    let source = "genus Custos {\n    varia lista<signatus> res\n}\nincipit {\n    sit Custos c ← Custos { res = [1, 2] }\n    varia lista<signatus> ys ← c.res\n    ys.appende(3)\n    nota c\n}";
     let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
@@ -66,7 +66,7 @@ fn const_record_field_shared_into_var_is_rejected() {
 
 #[test]
 fn module_constant_record_field_shared_into_var_is_rejected() {
-    let source = "genus Custos {\n    varia lista<numerus> res\n}\nfixum Custos C = Custos { res = [1, 2] }\nincipit {\n    varia lista<numerus> ys ← C.res\n    ys.appende(3)\n    nota C\n}";
+    let source = "genus Custos {\n    varia lista<signatus> res\n}\nfixum Custos C = Custos { res = [1, 2] }\nincipit {\n    varia lista<signatus> ys ← C.res\n    ys.appende(3)\n    nota C\n}";
     let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
@@ -79,7 +79,7 @@ fn module_constant_record_field_shared_into_var_is_rejected() {
 
 #[test]
 fn call_result_of_const_list_shared_into_var_is_rejected() {
-    let source = "functio pick(de lista<numerus> xs) → de lista<numerus> {\n    redde xs\n}\nincipit {\n    sit lista<numerus> xs ← [1, 2]\n    varia lista<numerus> ys ← pick(xs)\n    ys.appende(3)\n    nota ys\n}";
+    let source = "functio pick(de lista<signatus> xs) → de lista<signatus> {\n    redde xs\n}\nincipit {\n    sit lista<signatus> xs ← [1, 2]\n    varia lista<signatus> ys ← pick(xs)\n    ys.appende(3)\n    nota ys\n}";
     let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
@@ -92,7 +92,7 @@ fn call_result_of_const_list_shared_into_var_is_rejected() {
 
 #[test]
 fn const_nested_list_element_shared_into_var_is_rejected() {
-    let source = "incipit {\n    sit lista<lista<numerus>> xs ← [[1], [2]]\n    itera ex xs sit r {\n        varia lista<numerus> ys ← r\n        ys.appende(3)\n        nota ys\n    }\n}";
+    let source = "incipit {\n    sit lista<lista<signatus>> xs ← [[1], [2]]\n    itera ex xs sit r {\n        varia lista<signatus> ys ← r\n        ys.appende(3)\n        nota ys\n    }\n}";
     let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
@@ -105,7 +105,7 @@ fn const_nested_list_element_shared_into_var_is_rejected() {
 
 #[test]
 fn window_from_const_source_value_elements_passes() {
-    let source = "incipit {\n    sit lista<numerus> xs ← [1, 2, 3]\n    varia lista<numerus> ys ← xs[0‥2]\n    ys.appende(4)\n    nota ys\n}";
+    let source = "incipit {\n    sit lista<signatus> xs ← [1, 2, 3]\n    varia lista<signatus> ys ← xs[0‥2]\n    ys.appende(4)\n    nota ys\n}";
     let result = test_support::analyze_source_la(source);
     assert!(
         !has_const_shared_into_var(&result),
@@ -124,7 +124,7 @@ fn window_from_const_source_value_elements_passes() {
 
 #[test]
 fn window_from_const_source_reference_elements_keeps_sem065() {
-    let source = "genus Punctum {\n    varia numerus x\n}\nincipit {\n    sit lista<Punctum> xs ← [Punctum { x = 1 }, Punctum { x = 2 }]\n    varia lista<Punctum> ys ← xs[0‥2]\n    nota ys\n}";
+    let source = "genus Punctum {\n    varia signatus x\n}\nincipit {\n    sit lista<Punctum> xs ← [Punctum { x = 1 }, Punctum { x = 2 }]\n    varia lista<Punctum> ys ← xs[0‥2]\n    nota ys\n}";
     let result = test_support::analyze_source_la(source);
     assert!(
         has_const_shared_into_var(&result),
@@ -135,7 +135,7 @@ fn window_from_const_source_reference_elements_keeps_sem065() {
 
 #[test]
 fn window_of_nested_list_elements_keeps_sem065() {
-    let source = "incipit {\n    sit lista<lista<numerus>> xs ← [[1], [2]]\n    varia lista<lista<numerus>> ys ← xs[0‥1]\n    nota ys\n}";
+    let source = "incipit {\n    sit lista<lista<signatus>> xs ← [[1], [2]]\n    varia lista<lista<signatus>> ys ← xs[0‥1]\n    nota ys\n}";
     let result = test_support::analyze_source_la(source);
     assert!(
         has_const_shared_into_var(&result),
@@ -146,31 +146,31 @@ fn window_of_nested_list_elements_keeps_sem065() {
 
 #[test]
 fn reference_param_record_shared_into_var_is_accepted() {
-    let source = "genus Punctum {\n    varia numerus x\n}\nfunctio prend(de Punctum q) → vacuum {\n    varia Punctum b ← q\n    nota b.x\n}\nincipit { }";
+    let source = "genus Punctum {\n    varia signatus x\n}\nfunctio prend(de Punctum q) → vacuum {\n    varia Punctum b ← q\n    nota b.x\n}\nincipit { }";
     test_support::assert_accepts_la(source);
 }
 
 #[test]
 fn reference_param_list_shared_into_var_is_accepted() {
-    let source = "functio prend(de lista<numerus> xs) → numerus {\n    varia lista<numerus> ys ← xs\n    redde ys.longitudo()\n}\nincipit { }";
+    let source = "functio prend(de lista<signatus> xs) → signatus {\n    varia lista<signatus> ys ← xs\n    redde ys.longitudo()\n}\nincipit { }";
     test_support::assert_accepts_la(source);
 }
 
 #[test]
 fn unmarked_param_record_shared_into_var_is_accepted() {
-    let source = "genus Punctum {\n    varia numerus x\n}\nfunctio prend(Punctum q) → vacuum {\n    varia Punctum b ← q\n    nota b.x\n}\nincipit { }";
+    let source = "genus Punctum {\n    varia signatus x\n}\nfunctio prend(Punctum q) → vacuum {\n    varia Punctum b ← q\n    nota b.x\n}\nincipit { }";
     test_support::assert_accepts_la(source);
 }
 
 #[test]
 fn parameter_source_is_accepted() {
-    let source = "functio prend(de lista<numerus> xs) → numerus {\n    varia lista<numerus> ys ← xs\n    redde ys.longitudo()\n}\nincipit { }";
+    let source = "functio prend(de lista<signatus> xs) → signatus {\n    varia lista<signatus> ys ← xs\n    redde ys.longitudo()\n}\nincipit { }";
     test_support::assert_accepts_la(source);
 }
 
 #[test]
 fn immutable_await_binding_is_a_deep_const_source() {
-    let source = "functio fetch() fiet → lista<numerus> {\n    redde [1]\n}\nfunctio caller() fiet → vacuum {\n    sit lista<numerus> xs ↢ fetch()\n    varia lista<numerus> ys ← xs\n}\nincipit { }";
+    let source = "functio fetch() fiet → lista<signatus> {\n    redde [1]\n}\nfunctio caller() fiet → vacuum {\n    sit lista<signatus> xs ↢ fetch()\n    varia lista<signatus> ys ← xs\n}\nincipit { }";
     let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
@@ -183,7 +183,7 @@ fn immutable_await_binding_is_a_deep_const_source() {
 
 #[test]
 fn const_local_source_arg_is_constant() {
-    let source = "incipit {\n    sit lista<numerus> xs ← [1]\n    varia lista<numerus> ys ← xs\n    ys.appende(2)\n    nota xs\n}";
+    let source = "incipit {\n    sit lista<signatus> xs ← [1]\n    varia lista<signatus> ys ← xs\n    ys.appende(2)\n    nota xs\n}";
     let result = test_support::analyze_source_la(source);
     let err = result
         .diagnostics
@@ -206,7 +206,7 @@ fn const_local_source_arg_is_constant() {
 
 #[test]
 fn iteration_binder_source_over_parameter_is_constant() {
-    let source = "functio f(lista<lista<numerus>> xss) → numerus {\n    itera ex xss sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n    redde 0\n}\nincipit { }";
+    let source = "functio f(lista<lista<signatus>> xss) → signatus {\n    itera ex xss sit r {\n        varia lista<signatus> y ← r\n        y.appende(1)\n    }\n    redde 0\n}\nincipit { }";
     let result = test_support::analyze_source_la(source);
     let found = result
         .diagnostics
@@ -230,7 +230,7 @@ fn iteration_binder_source_over_parameter_is_constant() {
 
 #[test]
 fn iteration_binder_source_over_const_local_is_constant() {
-    let source = "incipit {\n    sit lista<lista<numerus>> xs ← [[1], [2]]\n    itera ex xs sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n}";
+    let source = "incipit {\n    sit lista<lista<signatus>> xs ← [[1], [2]]\n    itera ex xs sit r {\n        varia lista<signatus> y ← r\n        y.appende(1)\n    }\n}";
     let result = test_support::analyze_source_la(source);
     let found = result
         .diagnostics
@@ -261,7 +261,7 @@ fn iteration_binder_source_over_const_local_is_constant() {
 /// so no second diagnostic is emitted at `ys ← xs`.
 #[test]
 fn reassign_from_parameter_is_rejected() {
-    let source = "functio f(lista<numerus> xs) → numerus {\n    varia lista<numerus> ys ← []\n    ys ← xs\n    ys.appende(1)\n    redde ys.longitudo()\n}\nincipit { }";
+    let source = "functio f(lista<signatus> xs) → signatus {\n    varia lista<signatus> ys ← []\n    ys ← xs\n    ys.appende(1)\n    redde ys.longitudo()\n}\nincipit { }";
     let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
@@ -299,28 +299,28 @@ fn reassign_from_parameter_is_rejected() {
 #[test]
 fn wrapped_source_into_var_parenthesized_parameter_is_accepted() {
     test_support::assert_accepts_la(
-        "functio f(lista<numerus> xs) → numerus {\n    varia lista<numerus> ys ← (xs)\n    redde ys.longitudo()\n}\nincipit { }",
+        "functio f(lista<signatus> xs) → signatus {\n    varia lista<signatus> ys ← (xs)\n    redde ys.longitudo()\n}\nincipit { }",
     );
 }
 
 #[test]
 fn wrapped_source_into_var_coalesce_parameter_is_accepted() {
     test_support::assert_accepts_la(
-        "functio f(lista<numerus> xs) → numerus {\n    varia lista<numerus> ∪ nihil maybe ← nulla\n    varia lista<numerus> ys ← maybe vel xs\n    redde ys.longitudo()\n}\nincipit { }",
+        "functio f(lista<signatus> xs) → signatus {\n    varia lista<signatus> ∪ nihil maybe ← nulla\n    varia lista<signatus> ys ← maybe vel xs\n    redde ys.longitudo()\n}\nincipit { }",
     );
 }
 
 #[test]
 fn wrapped_source_into_var_ascription_parameter_is_accepted() {
     test_support::assert_accepts_la(
-        "functio f(lista<numerus> xs) → numerus {\n    varia lista<numerus> ys ← xs ∷ lista<numerus>\n    redde ys.longitudo()\n}\nincipit { }",
+        "functio f(lista<signatus> xs) → signatus {\n    varia lista<signatus> ys ← xs ∷ lista<signatus>\n    redde ys.longitudo()\n}\nincipit { }",
     );
 }
 
 #[test]
 fn wrapped_source_into_var_conditional_parameter_is_accepted() {
     test_support::assert_accepts_la(
-        "functio f(lista<numerus> xs) → numerus {\n    sit bivalens c ← verum\n    varia lista<numerus> ys ← c ✓ xs ✗ [2]\n    redde ys.longitudo()\n}\nincipit { }",
+        "functio f(lista<signatus> xs) → signatus {\n    sit bivalens c ← verum\n    varia lista<signatus> ys ← c ✓ xs ✗ [2]\n    redde ys.longitudo()\n}\nincipit { }",
     );
 }
 
@@ -332,14 +332,14 @@ fn wrapped_source_into_var_conditional_parameter_is_accepted() {
 #[test]
 fn shareable_payload_tuple_with_list_into_var_is_accepted() {
     test_support::assert_accepts_la(
-        "functio prend(de iuncta<lista<numerus>, numerus> p) → numerus {\n    varia iuncta<lista<numerus>, numerus> q ← p\n    redde 0\n}\nincipit { }",
+        "functio prend(de iuncta<lista<signatus>, numerus> p) → signatus {\n    varia iuncta<lista<signatus>, numerus> q ← p\n    redde 0\n}\nincipit { }",
     );
 }
 
 #[test]
 fn shareable_payload_union_with_list_into_var_is_accepted() {
     test_support::assert_accepts_la(
-        "functio prend(lista<numerus> ∪ numerus p) → numerus {\n    varia lista<numerus> ∪ numerus q ← p\n    redde 0\n}\nincipit { }",
+        "functio prend(lista<signatus> ∪ signatus p) → signatus {\n    varia lista<signatus> ∪ signatus q ← p\n    redde 0\n}\nincipit { }",
     );
 }
 
@@ -364,14 +364,14 @@ fn assert_method_source_into_var_rejected(source: &str) {
 #[test]
 fn iteration_method_source_binder_values_over_parameter_is_rejected() {
     assert_method_source_into_var_rejected(
-        "functio f(tabula<textus, lista<numerus>> p) → numerus {\n    itera ex p.valores() sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n    redde 0\n}\nincipit { }",
+        "functio f(tabula<textus, lista<signatus>> p) → signatus {\n    itera ex p.valores() sit r {\n        varia lista<signatus> y ← r\n        y.appende(1)\n    }\n    redde 0\n}\nincipit { }",
     );
 }
 
 #[test]
 fn iteration_method_source_binder_values_over_const_local_is_rejected() {
     assert_method_source_into_var_rejected(
-        "incipit {\n    sit tabula<textus, lista<numerus>> p ← vacua\n    itera ex p.valores() sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n}",
+        "incipit {\n    sit tabula<textus, lista<signatus>> p ← vacua\n    itera ex p.valores() sit r {\n        varia lista<signatus> y ← r\n        y.appende(1)\n    }\n}",
     );
 }
 
@@ -398,8 +398,8 @@ fn has_const_shared_into_var(result: &test_support::AnalyzedFixture) -> bool {
 
 #[test]
 fn values_view_detection_is_pack_first() {
-    let en_values = "fn f(map<string, list<int>> p) → int {\n    for from p.values() let r {\n        mut list<int> y ← r\n        y.append(1)\n    }\n    return 0\n}\nmain { }";
-    let en_valores = "fn f(map<string, list<int>> p) → int {\n    for from p.valores() let r {\n        mut list<int> y ← r\n        y.append(1)\n    }\n    return 0\n}\nmain { }";
+    let en_values = "fn f(map<string, list<signed>> p) → signed {\n    for from p.values() let r {\n        mut list<signed> y ← r\n        y.append(1)\n    }\n    return 0\n}\nmain { }";
+    let en_valores = "fn f(map<string, list<signed>> p) → signed {\n    for from p.valores() let r {\n        mut list<signed> y ← r\n        y.append(1)\n    }\n    return 0\n}\nmain { }";
 
     assert!(
         has_const_shared_into_var(&analyze_en(en_values)),
@@ -413,7 +413,7 @@ fn values_view_detection_is_pack_first() {
 
 #[test]
 fn iteration_map_values_alias_still_rejected_with_user_method_present() {
-    let source = "genus Cista {\n    varia lista<numerus> res\n    functio valores() → lista<lista<numerus>> {\n        redde [[1]]\n    }\n}\nfunctio f(tabula<textus, lista<numerus>> m) → numerus {\n    itera ex m.valores() sit r {\n        varia lista<numerus> y ← r\n        y.appende(1)\n    }\n    redde 0\n}\nincipit { }";
+    let source = "genus Cista {\n    varia lista<signatus> res\n    functio valores() → lista<lista<signatus>> {\n        redde [[1]]\n    }\n}\nfunctio f(tabula<textus, lista<signatus>> m) → signatus {\n    itera ex m.valores() sit r {\n        varia lista<signatus> y ← r\n        y.appende(1)\n    }\n    redde 0\n}\nincipit { }";
     let result = test_support::analyze_source_la(source);
     assert!(
         has_const_shared_into_var(&result),
@@ -431,13 +431,13 @@ fn iteration_map_values_alias_still_rejected_with_user_method_present() {
 
 #[test]
 fn reference_result_alias_method_call_receiver_over_parameter_is_accepted() {
-    let source = "genus Custos {\n    varia lista<numerus> res\n    functio sume() → de lista<numerus> {\n        redde ego.res\n    }\n}\nfunctio f(Custos p) → numerus {\n    varia lista<numerus> y ← p.sume()\n    redde y.longitudo()\n}\nincipit { }";
+    let source = "genus Custos {\n    varia lista<signatus> res\n    functio sume() → de lista<signatus> {\n        redde ego.res\n    }\n}\nfunctio f(Custos p) → signatus {\n    varia lista<signatus> y ← p.sume()\n    redde y.longitudo()\n}\nincipit { }";
     test_support::assert_accepts_la(source);
 }
 
 #[test]
 fn reference_result_alias_free_function_two_reference_params_over_parameter_is_rejected() {
-    let source = "functio pick(de lista<numerus> a, de lista<numerus> b) → de lista<numerus> {\n    redde a\n}\nfunctio f(lista<numerus> xs) → numerus {\n    sit lista<numerus> clean ← [1, 2]\n    varia lista<numerus> y ← pick(xs, clean)\n    redde y.longitudo()\n}\nincipit { }";
+    let source = "functio pick(de lista<signatus> a, de lista<signatus> b) → de lista<signatus> {\n    redde a\n}\nfunctio f(lista<signatus> xs) → signatus {\n    sit lista<signatus> clean ← [1, 2]\n    varia lista<signatus> y ← pick(xs, clean)\n    redde y.longitudo()\n}\nincipit { }";
     let result = test_support::analyze_source_la(source);
     assert!(
         result.diagnostics.iter().any(|err| err.is_error()
@@ -451,7 +451,7 @@ fn reference_result_alias_free_function_two_reference_params_over_parameter_is_r
 #[test]
 fn reference_result_alias_method_call_over_fresh_receiver_is_accepted() {
     test_support::assert_accepts_la(
-        "genus Custos {\n    varia lista<numerus> res\n    functio sume() → de lista<numerus> {\n        redde ego.res\n    }\n}\nfunctio f() → numerus {\n    varia Custos p ← Custos { res = [1, 2] }\n    varia lista<numerus> y ← p.sume()\n    redde y.longitudo()\n}\nincipit { }",
+        "genus Custos {\n    varia lista<signatus> res\n    functio sume() → de lista<signatus> {\n        redde ego.res\n    }\n}\nfunctio f() → signatus {\n    varia Custos p ← Custos { res = [1, 2] }\n    varia lista<signatus> y ← p.sume()\n    redde y.longitudo()\n}\nincipit { }",
     );
 }
 
@@ -459,11 +459,11 @@ fn reference_result_alias_method_call_over_fresh_receiver_is_accepted() {
 fn parameter_bind_const_and_mutation_regression() {
     for mode in ["", "de "] {
         let source = format!(
-            "functio f({mode}lista<numerus> xs) → numerus {{\n    varia lista<numerus> ys ← xs\n    redde ys.longitudo()\n}}\nincipit {{ }}"
+            "functio f({mode}lista<signatus> xs) → signatus {{\n    varia lista<signatus> ys ← xs\n    redde ys.longitudo()\n}}\nincipit {{ }}"
         );
         test_support::assert_accepts_la(&source);
         let source = format!(
-            "functio f({mode}lista<numerus> xs) → vacuum {{\n    varia lista<numerus> ys ← xs\n    ys.appende(2)\n}}\nincipit {{ }}"
+            "functio f({mode}lista<signatus> xs) → vacuum {{\n    varia lista<signatus> ys ← xs\n    ys.appende(2)\n}}\nincipit {{ }}"
         );
         let result = test_support::analyze_source_la(&source);
         assert!(
@@ -484,9 +484,9 @@ fn parameter_bind_const_and_mutation_regression() {
         );
     }
     for source in [
-        "incipit { sit lista<numerus> xs ← [1]\n varia lista<numerus> ys ← xs }",
-        "incipit { fixum lista<numerus> xs = [1]\n varia lista<numerus> ys ← xs }",
-        "fixum lista<numerus> XS = [1]\nincipit { varia lista<numerus> ys ← XS }",
+        "incipit { sit lista<signatus> xs ← [1]\n varia lista<signatus> ys ← xs }",
+        "incipit { fixum lista<signatus> xs = [1]\n varia lista<signatus> ys ← xs }",
+        "fixum lista<signatus> XS = [1]\nincipit { varia lista<signatus> ys ← XS }",
     ] {
         let result = test_support::analyze_source_la(source);
         assert!(
@@ -505,7 +505,7 @@ fn parameter_bind_const_and_mutation_regression() {
     );
 
     let result = test_support::analyze_source_la(
-        "functio f(lista<numerus, [4]> xs) → vacuum { varia lista<numerus, [4]> ys ← xs }\nincipit { }",
+        "functio f(lista<signatus, [4]> xs) → vacuum { varia lista<signatus, [4]> ys ← xs }\nincipit { }",
     );
     assert!(
         result

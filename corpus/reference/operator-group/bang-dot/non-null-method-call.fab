@@ -47,7 +47,7 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   The list length after two appends, the string length, and an element read.
 
-fn wrap(list<int> v) → list<int> ∪ none {
+fn wrap(list<signed> v) → list<signed> ∪ none {
     return v
 }
 
@@ -56,8 +56,8 @@ fn greeting() → string ∪ none {
 }
 
 main {
-    let list<int> base ← [1, 2]
-    mut list<int> ∪ none xs ← wrap(base)
+    let list<signed> base ← [1, 2]
+    mut list<signed> ∪ none xs ← wrap(base)
     xs!append(3)
     xs!append(4)
     console.out ⇇ "§\n"(xs!length())

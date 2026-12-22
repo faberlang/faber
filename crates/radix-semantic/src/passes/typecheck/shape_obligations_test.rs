@@ -8,7 +8,7 @@ fn runtime_extent_kernel_call_records_one_relation_and_one_size_binding() {
 fn consume<size N>(tensor<f32, [N]> values) → void {}
 
 main {
-    let int n ← 4
+    let signed n ← 4
     let tensor<f32, [size n]> values ← tf32[size n] {}
     consume(values)
 }
@@ -405,10 +405,10 @@ fn unrelated_runtime_local_initializer_is_rejected_without_false_shape_fact() {
 #[test]
 fn runtime_tensor_constructor_and_annotation_share_the_same_local_extent() {
     let source = r#"
-fn runtime_extent(int value) → int { return value }
+fn runtime_extent(signed value) → signed { return value }
 
 main {
-    let int n ← runtime_extent(2)
+    let signed n ← runtime_extent(2)
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0]
     let tf32[size n, 2] tensor ← flat ↦ tf32[size n, 2]
     let tf32[size n, 2] same_shape ← tensor
@@ -432,11 +432,11 @@ fn unrelated_runtime_local_annotation_is_rejected() {
     // The unifier-level rejection is pinned by
     // `unrelated_runtime_local_initializer_is_rejected_without_false_shape_fact`.
     let source = r#"
-fn runtime_extent(int value) → int { return value }
+fn runtime_extent(signed value) → signed { return value }
 
 main {
-    let int n ← runtime_extent(2)
-    let int m ← runtime_extent(3)
+    let signed n ← runtime_extent(2)
+    let signed m ← runtime_extent(3)
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[m, 2] tensor_m ← flat ↦ tf32[size m, 2]
     let tf32[n, 2] invalid ← tensor_m

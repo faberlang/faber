@@ -126,8 +126,8 @@ fn ordinary_helper_hot_loop_has_no_word_routes() {
 #[test]
 fn ordinary_integer_division_and_remainder_keep_the_plain_route() {
     let source = r"incipit {
-    sit numerus a ← 8
-    sit numerus w ← 2
+    sit signatus a ← 8
+    sit signatus w ← 2
     nota a / w
     nota a % w
 }";

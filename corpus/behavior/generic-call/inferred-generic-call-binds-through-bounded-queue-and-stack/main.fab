@@ -6,14 +6,14 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio peek_bounded_queue<T>(queue<T, [4]> q) → numerus {
+functio peek_bounded_queue<T>(queue<T, [4]> q) → signatus {
     redde 0
 }
 
-functio peek_bounded_stack<T>(stack<T, [4]> s) → numerus {
+functio peek_bounded_stack<T>(stack<T, [4]> s) → signatus {
     redde 0
 }
 
-functio caller(queue<numerus, [4]> bq, stack<numerus, [4]> bs) → numerus {
+functio caller(queue<signatus, [4]> bq, stack<signatus, [4]> bs) → signatus {
     redde peek_bounded_queue(bq) + peek_bounded_stack(bs)
 }

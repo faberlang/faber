@@ -16,7 +16,7 @@ main {
     let list<list<string>> expected ← csv.parse(wire)
     fs.write_file(path, wire)
 
-    mut int size ← 1
+    mut signed size ← 1
 
     for ∞ while size ≺ 13 {
         let fs.Reader source ← fs.reader(path)

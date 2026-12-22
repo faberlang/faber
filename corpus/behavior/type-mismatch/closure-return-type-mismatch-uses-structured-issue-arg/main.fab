@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E0853"]
 
 +++ faber
-incipit { sit () → numerus f ← functio () → numerus ∴ "bad" }
+incipit { sit () → signatus f ← functio () → signatus ∴ "bad" }

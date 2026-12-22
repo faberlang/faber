@@ -10,23 +10,23 @@ import from "norma:console"
 # Go keyword, predeclared-identifier and imported-package spellings used as
 # Faber names: functions, parameters and locals, plus distinct non-ASCII
 # function names.
-fn range() → int {
+fn range() → signed {
     return 7
 }
 
-fn init(int map, string fmt) → string {
+fn init(signed map, string fmt) → string {
     return fmt + "." + (map ↦ string)
 }
 
-fn main_(int len) → int {
+fn main_(signed len) → signed {
     return len * 2
 }
 
-fn strconv(int x) → int {
+fn strconv(signed x) → signed {
     return x + 100
 }
 
-fn append(int x) → int {
+fn append(signed x) → signed {
     return x + 200
 }
 
@@ -43,13 +43,13 @@ fn นับคะแนน() → string {
 }
 
 main {
-    let int string ← 3
-    let int math ← string + 1
-    let int os ← math * 2
-    let int error ← os + range()
-    let int nil ← error + 1
-    let int var ← nil + 1
-    let int go ← var + 1
+    let signed string ← 3
+    let signed math ← string + 1
+    let signed os ← math * 2
+    let signed error ← os + range()
+    let signed nil ← error + 1
+    let signed var ← nil + 1
+    let signed go ← var + 1
     console.out ⇇ "§ § § § § § §\n"(string, math, os, error, nil, var, go)
     console.out ⇇ "§\n"(init(4, "fmt"))
     console.out ⇇ "§\n"(main_(21))

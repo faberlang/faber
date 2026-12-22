@@ -16,15 +16,15 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn tag<via V>(int x) → int {
+fn tag<via V>(signed x) → signed {
     return x
 }
 
-fn forward<via W>(int x) → int {
+fn forward<via W>(signed x) → signed {
     return tag<via W>(x)
 }
 
-fn defaulted<via V ∈ [sum, max] = sum>(int x) → int {
+fn defaulted<via V ∈ [sum, max] = sum>(signed x) → signed {
     return x
 }
 

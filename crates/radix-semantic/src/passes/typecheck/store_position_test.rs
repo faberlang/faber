@@ -68,7 +68,7 @@ fn kinds(source: &str) -> Vec<HirStoreKind> {
 
 /// Wrap statements in an entry block that has a wide `n` and two `u8`s.
 fn entry(body: &str) -> String {
-    format!("incipit {{\nsit numerus n ← 200\nvaria u8 x ← 100\nsit u8 y ← 50\n{body}\n}}\n")
+    format!("incipit {{\nsit signatus n ← 200\nvaria u8 x ← 100\nsit u8 y ← 50\n{body}\n}}\n")
 }
 
 fn assert_rejected(source: &str) {
@@ -480,13 +480,13 @@ fn row_01_decimal_true_division_stores_round_like_division() {
 
     // An integer `÷` is float-typed: no decimal store node.
     let integer =
-        "incipit {\nsit numerus a ← 7\nsit numerus b ← 2\nsit fractus f ← a ÷ b\nnota f\n}\n";
+        "incipit {\nsit signatus a ← 7\nsit signatus b ← 2\nsit fractus f ← a ÷ b\nnota f\n}\n";
     assert!(kinds(integer).is_empty());
 }
 
 #[test]
 fn row_02_narrowing_await_bind_is_marked() {
-    let source = "functio fetch() fiet → numerus {\n    redde 300\n}\n\
+    let source = "functio fetch() fiet → signatus {\n    redde 300\n}\n\
                   functio caller() fiet → vacuum {\n    sit u8 v ↢ fetch()\n    nota v\n}\n";
     let stores = await_stores(source);
     assert_eq!(stores.len(), 1);
@@ -504,7 +504,7 @@ fn row_02_assignable_await_bind_is_not_marked() {
 
 #[test]
 fn row_02_figendum_form_is_marked() {
-    let source = "functio fetch() fiet → numerus {\n    redde 300\n}\n\
+    let source = "functio fetch() fiet → signatus {\n    redde 300\n}\n\
                   functio caller() fiet → vacuum {\n    sit u8 v ↢ fetch()\n    nota v\n}\n";
     let stores = await_stores(source);
     assert_eq!(stores.len(), 1);
@@ -547,7 +547,7 @@ fn row_04_increment_is_its_own_checked_store() {
 #[test]
 fn row_05_call_arguments_are_stores() {
     let source = "functio take(u8 v) → vacuum {\n    nota v\n}\n\
-                  incipit {\nsit numerus n ← 200\ntake(n)\n}\n";
+                  incipit {\nsit signatus n ← 200\ntake(n)\n}\n";
     assert_eq!(kinds(source), vec![HirStoreKind::Argument]);
 }
 
@@ -577,26 +577,26 @@ fn row_06_parameter_default_is_a_store() {
 
 #[test]
 fn row_07_return_is_a_store() {
-    let source = "functio lata(numerus n) → u8 {\n    redde n\n}\n";
+    let source = "functio lata(signatus n) → u8 {\n    redde n\n}\n";
     assert_eq!(kinds(source), vec![HirStoreKind::Return]);
 }
 
 #[test]
 fn row_08_return_is_a_store_on_resolution() {
-    let source = "functio fetch() fiet → numerus {\n    redde 1\n}\n\
+    let source = "functio fetch() fiet → signatus {\n    redde 1\n}\n\
                   functio caller() fiet → u8 {\n    redde exspecta fetch()\n}\n";
     assert_eq!(kinds(source), vec![HirStoreKind::Return]);
 }
 
 #[test]
 fn row_09_closure_with_declared_return_is_a_store() {
-    let source = entry("sit (numerus) → u8 f ← functio (numerus v) → u8 { redde v }\nnota f(n)");
+    let source = entry("sit (signatus) → u8 f ← functio (signatus v) → u8 { redde v }\nnota f(n)");
     assert_eq!(kinds(&source), vec![HirStoreKind::Return]);
 }
 
 #[test]
 fn row_10_yield_is_a_store_against_the_element_type() {
-    let source = "functio gignit(numerus n) fiunt → u8 {\n    cede n\n}\n";
+    let source = "functio gignit(signatus n) fiunt → u8 {\n    cede n\n}\n";
     assert_eq!(kinds(source), vec![HirStoreKind::Yield]);
 }
 
@@ -610,7 +610,7 @@ fn row_10_yield_of_a_mismatched_element_is_rejected() {
 
 #[test]
 fn row_11_throw_is_a_store_against_the_declared_error_type() {
-    let source = "functio iacit(numerus n) → numerus ⇥ u8 {\n    iace n\n}\n";
+    let source = "functio iacit(signatus n) → signatus ⇥ u8 {\n    iace n\n}\n";
     assert_eq!(kinds(source), vec![HirStoreKind::Throw]);
 }
 
@@ -623,14 +623,14 @@ const ARCA: &str = "genus Arca {\n    sit u8 a\n}\n";
 #[test]
 fn row_12_typed_constructor_fields_are_stores() {
     let source =
-        format!("{ARCA}incipit {{\nsit numerus n ← 200\nsit Arca b ← Arca {{ a = n }}\n}}\n");
+        format!("{ARCA}incipit {{\nsit signatus n ← 200\nsit Arca b ← Arca {{ a = n }}\n}}\n");
     assert_eq!(kinds(&source), vec![HirStoreKind::Field]);
 }
 
 #[test]
 fn row_13_variant_fields_are_stores() {
     let source = "discretio Forma {\n    Plena { u8 res }\n}\n\
-                  incipit {\nsit numerus n ← 200\nsit Forma f ← finge Plena { res = n }\n}\n";
+                  incipit {\nsit signatus n ← 200\nsit Forma f ← finge Plena { res = n }\n}\n";
     assert_eq!(kinds(source), vec![HirStoreKind::Field]);
 }
 
@@ -747,7 +747,7 @@ fn row_24_several_numeric_members_take_no_narrowing() {
 #[test]
 fn row_25_type_arguments_stay_invariant() {
     assert_rejected(&entry(
-        "sit lista<numerus> wide ← [n]\nsit lista<u8> narrow ← wide",
+        "sit lista<signatus> wide ← [n]\nsit lista<u8> narrow ← wide",
     ));
 }
 
@@ -889,7 +889,7 @@ fn word_list_sum_clamps_into_the_other_family() {
 fn crossing_policy_families_stores_through_the_destination() {
     // The destination applies its own policy: a plain value clamps into a
     // `saturatus` slot, and a `saturatus` value reduces into a `modulus` slot.
-    let source = "incipit {\nsit numerus n ← 200\nsit saturatus<u8> w ← n\nnota w\n}\n";
+    let source = "incipit {\nsit signatus n ← 200\nsit saturatus<u8> w ← n\nnota w\n}\n";
     let (stores, result) = stores_of(source);
     assert_eq!(stores.len(), 1);
     assert!(matches!(
@@ -924,9 +924,9 @@ fn cap_typed_sum_into_int_is_checked_at_every_store_position() {
     // `i64 + i64` is typed `i64` but its value reaches 2^64 - 2: the store
     // into an `i64` slot is a real check and carries a node at every store
     // position, a plain local (`c`) included.
-    let source = "functio id(numerus v) → numerus { redde v }\n\
-                  functio add(numerus a, numerus b) → numerus { redde a + b }\n\
-                  incipit {\nvaria numerus a ← 1\nsit numerus c ← a + a\nnota id(a + a)\n}\n";
+    let source = "functio id(signatus v) → signatus { redde v }\n\
+                  functio add(signatus a, signatus b) → signatus { redde a + b }\n\
+                  incipit {\nvaria signatus a ← 1\nsit signatus c ← a + a\nnota id(a + a)\n}\n";
     let mut found = kinds(source);
     found.sort_by_key(|kind| format!("{kind:?}"));
     assert_eq!(
@@ -945,7 +945,7 @@ fn reduce_sum_is_range_typed_at_the_integer_cap() {
     // type reaches the signed or unsigned 64-bit cap before the return store.
     for term in ["i64", "i8", "u8"] {
         let source = format!(
-            "functio total(tensor<{term}, [2]> a) → numerus {{\n  redde reducta via summa ex a sit s {{\n    redde s\n  }}\n}}\n"
+            "functio total(tensor<{term}, [2]> a) → signatus {{\n  redde reducta via summa ex a sit s {{\n    redde s\n  }}\n}}\n"
         );
         assert_eq!(kinds(&source), vec![HirStoreKind::Return], "{term}");
     }
@@ -954,8 +954,8 @@ fn reduce_sum_is_range_typed_at_the_integer_cap() {
 #[test]
 fn provably_fitting_int_stores_carry_no_node() {
     // `i32 * i32` fits `i64`; a bare `int` copy and a literal need no check.
-    let source = "incipit {\nvaria i32 p ← 3\nvaria numerus a ← 1\n\
-                  sit numerus q ← p * p\nsit numerus r ← a\nsit numerus s ← 7\n}\n";
+    let source = "incipit {\nvaria i32 p ← 3\nvaria signatus a ← 1\n\
+                  sit signatus q ← p * p\nsit signatus r ← a\nsit signatus s ← 7\n}\n";
     assert!(kinds(source).is_empty());
 }
 
@@ -1059,14 +1059,14 @@ fn a_different_size_witness_store_is_checked() {
 
 #[test]
 fn a_plain_value_into_a_size_witness_store_is_checked() {
-    let source = "fn put<size A>(int n) → trapping<i32, 0 ‥ A> {\n\
+    let source = "fn put<size A>(signed n) → trapping<i32, 0 ‥ A> {\n\
                   return n\n}\n\nmain {\n    print 0\n}\n";
     assert_eq!(kinds_en(source), vec![HirStoreKind::Return]);
 }
 
 #[test]
 fn a_size_witness_into_a_covering_plain_store_is_free() {
-    let source = "fn widen<size A>(trapping<i32, 0 ‥ A> row) → int {\n\
+    let source = "fn widen<size A>(trapping<i32, 0 ‥ A> row) → signed {\n\
                   return row\n}\n\nmain {\n    print 0\n}\n";
     assert!(
         kinds_en(source).is_empty(),
@@ -1076,7 +1076,7 @@ fn a_size_witness_into_a_covering_plain_store_is_free() {
 
 #[test]
 fn a_local_size_witness_shadowing_a_size_parameter_is_a_different_witness() {
-    let source = "fn shadow<size A>(trapping<i32, 0 ‥ A> outer, int n) → void {\n\
+    let source = "fn shadow<size A>(trapping<i32, 0 ‥ A> outer, signed n) → void {\n\
                   let size A ← n\n\
                   let trapping<i32, 0 ‥ A> inner ← 2\n\
                   let trapping<i32, 0 ‥ A> copy ← outer\n\
@@ -1131,22 +1131,22 @@ fn class_field_defaults_and_const_members_apply_destination_store_policy() {
 fn runtime_field_construction_arrows_check_stores_and_conversions() {
     let source = "\
 class Box {
-    let int a
+    let signed a
     let u8 b
     let u16 c
-    let int d
+    let signed d
 }
 
 union Res {
-    Ok { int v }
+    Ok { signed v }
 }
 
 main {
-    let int n ← 7
+    let signed n ← 7
     let list<b8> raw ← |01 02|
     let Box b ← Box { a ← n, b ↤ \"200\" ⊥ 0, c ↤ raw via be, d ↤ 3.9 via floor }
     let Box inferred ← _ { a ← 1, b ↤ \"5\" ⊥ 0, c ← 3, d ← 4 }
-    let record<x: int, y: u8> r ← { x ← 1, y ↤ \"42\" ⊥ 0 }
+    let record<x: signed, y: u8> r ← { x ← 1, y ↤ \"42\" ⊥ 0 }
     let Res ok ← variant Ok { v ↤ \"99\" ⊥ 0 }
     print b.a
     print inferred.b
@@ -1164,7 +1164,7 @@ main {
 
     // Unhandled failable `↤` in a construction field outside `main` requires a handler.
     assert_id(
-        "genus Box {\n    sit numerus v\n}\nfunctio f(textus s) → Box {\n    redde Box { v ↤ s }\n}\n",
+        "genus Box {\n    sit signatus v\n}\nfunctio f(textus s) → Box {\n    redde Box { v ↤ s }\n}\n",
         radix_diagnostics::DiagnosticId::FailableConversionRequiresHandler,
     );
 }
@@ -1173,19 +1173,19 @@ main {
 fn named_fact_store_checks_and_runtime_local_remains_dynamic() {
     use radix_diagnostics::DiagnosticId;
     for value in ["k", "k + 1", "-k", "∼k"] {
-        let source = format!("incipit {{ fixum numerus k = 300\nsit u8 x ← {value}\nnota x\n}}");
+        let source = format!("incipit {{ fixum signatus k = 300\nsit u8 x ← {value}\nnota x\n}}");
         assert_id(&source, DiagnosticId::StoreConstantOutOfRange);
     }
-    let _ = test_support::analyze_ok_la("incipit { sit numerus n ← 300\nsit u8 x ← n\nnota x\n}");
+    let _ = test_support::analyze_ok_la("incipit { sit signatus n ← 300\nsit u8 x ← n\nnota x\n}");
     let _ = test_support::analyze_ok_la(
-        "incipit { fixum numerus k = 300\nfixum numerus a = 10000000000000\nsit modulus<u8> x ← k\nsit saturatus<u8> y ← k + 1\nsit modulus<u8> z ← a * a * a\nsit saturatus<u8> t ← a * a * a\nnota x\nnota y\nnota z\nnota t\n}",
+        "incipit { fixum signatus k = 300\nfixum signatus a = 10000000000000\nsit modulus<u8> x ← k\nsit saturatus<u8> y ← k + 1\nsit modulus<u8> z ← a * a * a\nsit saturatus<u8> t ← a * a * a\nnota x\nnota y\nnota z\nnota t\n}",
     );
 }
 
 #[test]
 fn named_fact_store_folds_intermediate_beyond_i128() {
     assert_id(
-        "incipit { fixum numerus a = 10000000000000\nsit u8 x ← a * a * a\nnota x\n}",
+        "incipit { fixum signatus a = 10000000000000\nsit u8 x ← a * a * a\nnota x\n}",
         radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
 }
@@ -1212,7 +1212,7 @@ fn named_fact_store_does_not_bypass_operand_type_checks() {
 #[test]
 fn named_fact_store_follows_module_and_transitive_local_facts() {
     assert_id(
-        "fixum numerus base = 200\nincipit { fixum numerus k = base + 100\nsit u8 x ← k + base\nnota x\n}",
+        "fixum signatus base = 200\nincipit { fixum signatus k = base + 100\nsit u8 x ← k + base\nnota x\n}",
         radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
 }
@@ -1220,16 +1220,16 @@ fn named_fact_store_follows_module_and_transitive_local_facts() {
 #[test]
 fn named_fact_field_defaults_apply_destination_policy() {
     for policy in ["saturatus", "modulus"] {
-        let folded = format!("fixum numerus k = 300\ngenus G {{\n sit {policy}<u8> b = k\n}}\n");
+        let folded = format!("fixum signatus k = 300\ngenus G {{\n sit {policy}<u8> b = k\n}}\n");
         assert_id(
             &folded,
             radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
         );
-        let good = format!("fixum numerus k = 200\ngenus G {{\n sit {policy}<u8> b = k\n}}\n");
+        let good = format!("fixum signatus k = 200\ngenus G {{\n sit {policy}<u8> b = k\n}}\n");
         assert!(kinds(&good).is_empty(), "fitting {policy} default");
     }
     for trapping in ["u8", "exactus<u8>"] {
-        let bad = format!("fixum numerus k = 300\ngenus G {{\n sit {trapping} b = k\n}}\n");
+        let bad = format!("fixum signatus k = 300\ngenus G {{\n sit {trapping} b = k\n}}\n");
         assert_id(
             &bad,
             radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
@@ -1267,7 +1267,7 @@ fn construction_fields_apply_destination_policy_and_reject_trapping_misfit() {
     let fits = format!("{prefix}incipit {{\nsit Arca b ← Arca {{ a = 250 }}\n}}\n");
     assert!(kinds(&fits).is_empty());
     let runtime = format!(
-        "{prefix}incipit {{\nsit numerus n ← 250 + 10\nsit Arca b ← Arca {{ a = n }}\n}}\n"
+        "{prefix}incipit {{\nsit signatus n ← 250 + 10\nsit Arca b ← Arca {{ a = n }}\n}}\n"
     );
     assert!(kinds(&runtime).contains(&HirStoreKind::Field));
 
@@ -1343,14 +1343,14 @@ fn positional_arguments_remain_policy_stores() {
 
 #[test]
 fn wrapping_construction_field_applies_policy_to_named_constant() {
-    let eq_fold = "fixum numerus N = 300\ngenus Arca {\n sit modulus<u8> a\n}\nincipit {\n sit Arca b ← Arca { a = N }\n}\n";
+    let eq_fold = "fixum signatus N = 300\ngenus Arca {\n sit modulus<u8> a\n}\nincipit {\n sit Arca b ← Arca { a = N }\n}\n";
     assert_id(
         eq_fold,
         radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
-    let arrow = "fixum numerus N = 300\ngenus Arca {\n sit modulus<u8> a\n}\nincipit {\n sit Arca b ← Arca { a ← N }\n}\n";
+    let arrow = "fixum signatus N = 300\ngenus Arca {\n sit modulus<u8> a\n}\nincipit {\n sit Arca b ← Arca { a ← N }\n}\n";
     assert!(kinds(arrow).contains(&HirStoreKind::Field));
-    let trap = "fixum numerus N = 300\ngenus Arca {\n sit u8 a\n}\nincipit {\n sit Arca b ← Arca { a = N }\n}\n";
+    let trap = "fixum signatus N = 300\ngenus Arca {\n sit u8 a\n}\nincipit {\n sit Arca b ← Arca { a = N }\n}\n";
     assert_id(
         trap,
         radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
@@ -1387,8 +1387,8 @@ fn preserves_authored_hir_keeps_named_constants_in_policy_stores() {
     use radix_hir::{HirExpressionKind, HirItemKind, HirStatementKind};
 
     let source = "\
-fixum numerus K = 10
-fixum numerus A = 10000000000003
+fixum signatus K = 10
+fixum signatus A = 10000000000003
 fixum saturatus<u8> S = K
 fixum saturatus<u8> BIG_SAT = K + K
 fixum modulus<u8> BIG_WRAP = K + K

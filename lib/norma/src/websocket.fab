@@ -30,7 +30,7 @@ union Message {
 
 @ public
 class Socket {
-    mut int id = 0
+    mut signed id = 0
 
     fn send(string text) → void ⇥ fault.IoFault {
         return send_text(self, text)
@@ -55,13 +55,13 @@ class Socket {
 
 @ public
 fn connect(string url) → Socket ⇥ fault.IoFault {
-    let int id ↤ call 'websocket:connect' ([url ↦ value])
+    let signed id ↤ call 'websocket:connect' ([url ↦ value])
     return Socket { id ← id }
 }
 
 @ public
 fn connect_tls(string url, string ca_path) → Socket ⇥ fault.IoFault {
-    let int id ↤ call 'websocket:connect' ([url ↦ value, ca_path ↦ value])
+    let signed id ↤ call 'websocket:connect' ([url ↦ value, ca_path ↦ value])
     return Socket { id ← id }
 }
 
@@ -71,7 +71,7 @@ fn connect_tls(string url, string ca_path) → Socket ⇥ fault.IoFault {
 # open/receive pair over http:request_open.
 @ public
 fn connect_open(string url) → Socket ⇥ fault.IoFault {
-    let int id ↤ call 'websocket:connect_open' ([url ↦ value])
+    let signed id ↤ call 'websocket:connect_open' ([url ↦ value])
     return Socket { id ← id }
 }
 
@@ -82,7 +82,7 @@ fn connect_finish(Socket socket) → void ⇥ fault.IoFault {
 
 @ public
 fn accept(string request_id) → Socket ⇥ fault.IoFault {
-    let int id ↤ call 'websocket:accept' ([request_id ↦ value])
+    let signed id ↤ call 'websocket:accept' ([request_id ↦ value])
     return Socket { id ← id }
 }
 

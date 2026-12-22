@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(varia queue<numerus> a, varia queue<numerus> b) → vacuum {
+functio f(varia queue<signatus> a, varia queue<signatus> b) → vacuum {
     itera ex a sit x {
         b.appende(x)
     }

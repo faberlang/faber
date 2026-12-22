@@ -8,8 +8,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut list<list<int, [4]>> source ← [[1, 2]]
-    let list<list<int, [4]>> declared ← [copy spread source]
+    mut list<list<signed, [4]>> source ← [[1, 2]]
+    let list<list<signed, [4]>> declared ← [copy spread source]
     let _ inferred ← [copy spread source]
     let _ inferred_source ← [[3]]
     let _ inferred_both ← [copy spread inferred_source]

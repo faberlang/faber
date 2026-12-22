@@ -9,13 +9,13 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 importa ex "norma:tensor" sit tensor
 
-functio mensura(numerus v) → numerus {
+functio mensura(signatus v) → signatus {
     redde v
 }
 
 # The peers' extents are size parameters bound to run-time values, so the
 # joined extent M + N is a run-time witness rather than a static sum.
-functio iuncta_longitudo<magnitudo M, magnitudo N>(tf32[M] a, tf32[N] b) → numerus {
+functio iuncta_longitudo<magnitudo M, magnitudo N>(tf32[M] a, tf32[N] b) → signatus {
     sit tf32[M + N] iunctum ← tensor.concat(axis 0, [a, b])
     redde iunctum.longitudo()
 }
@@ -27,8 +27,8 @@ functio iunctum_elementum<magnitudo M, magnitudo N>(tf32[M] a, tf32[N] b) → f3
 }
 
 incipit {
-    sit numerus m ← mensura(2)
-    sit numerus n ← mensura(3)
+    sit signatus m ← mensura(2)
+    sit signatus n ← mensura(3)
     sit lista<f32> l_a ← [1.0, 2.0]
     sit lista<f32> l_b ← [3.0, 4.0, 5.0]
     sit tf32[magnitudo m] a ← l_a ↦ tensor<f32, [magnitudo m]>

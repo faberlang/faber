@@ -4,5 +4,5 @@ locale = "la"
 diagnostics = ["E1628"]
 
 +++ faber
-fixum numerus N = 0 - 1
-fixum numerus S = 0 ⇒ N
+fixum signatus N = 0 - 1
+fixum signatus S = 0 ⇒ N

@@ -67,25 +67,25 @@ kernel rope_lane(tensor<f32, [2, 8]> x, mut tensor<f32, [2, 8]> o) → void {
     }
 }
 
-fn outside(f64 got, f64 want) → int {
+fn outside(f64 got, f64 want) → signed {
     if (got - want).abs() ≻ kernel.ATOL + kernel.RTOL * want.abs() then return 1
 
     return 0
 }
 
-fn grid(int i, int j) → f64 {
+fn grid(signed i, signed j) → f64 {
     return ((i * 7 + j * 3) % 11 ↦ f64) * 0.25 - 1.0
 }
 
-fn grid_next(int i, int j) → f64 {
+fn grid_next(signed i, signed j) → f64 {
     return ((i * 7 + j * 3 + 1) % 11 ↦ f64) * 0.25 - 1.0
 }
 
-fn vec_at(int j) → f64 {
+fn vec_at(signed j) → f64 {
     return ((j * 3 + 1) % 11 ↦ f64) * 0.25 - 1.0
 }
 
-fn softmax_at(int i, int j) → f64 {
+fn softmax_at(signed i, signed j) → f64 {
     mut f64 top ← grid(i, 0)
 
     for exclusive 8 let k {
@@ -103,8 +103,8 @@ fn softmax_at(int i, int j) → f64 {
     return (grid(i, j) - top).exp() / total
 }
 
-fn rope_at(int i, int j) → f64 {
-    let int pair ← j / 2
+fn rope_at(signed i, signed j) → f64 {
+    let signed pair ← j / 2
     let f64 ang ← (i ↦ f64) * (0.5 / ((pair + 1) ↦ f64))
     let f64 c ← ang.cos()
     let f64 s ← ang.sin()
@@ -165,10 +165,10 @@ main {
     mut tensor<f32, [2, 8]> rot ← tf32[2, 8] {}
     rope_lane(a, mut rot)
 
-    mut int bad_sum ← 0
-    mut int bad_softmax ← 0
-    mut int bad_swiglu ← 0
-    mut int bad_rope ← 0
+    mut signed bad_sum ← 0
+    mut signed bad_softmax ← 0
+    mut signed bad_swiglu ← 0
+    mut signed bad_rope ← 0
 
     for exclusive 2 let i {
         for exclusive 8 let j {
@@ -181,7 +181,7 @@ main {
         }
     }
 
-    mut int bad_gemv ← 0
+    mut signed bad_gemv ← 0
 
     for exclusive 16 let i {
         mut f64 dot ← 0.0
@@ -193,11 +193,11 @@ main {
         bad_gemv ← bad_gemv + outside(o[i] ↦ f64, dot)
     }
 
-    mut int bad_gather ← 0
+    mut signed bad_gather ← 0
 
     for exclusive 4 let i {
         for exclusive 8 let j {
-            let int src ← (i * 5 + 1) % 6
+            let signed src ← (i * 5 + 1) % 6
             bad_gather ← bad_gather + outside(rows[[i, j]] ↦ f64, ((src * 10 + j) ↦ f64) * 0.5)
         }
     }

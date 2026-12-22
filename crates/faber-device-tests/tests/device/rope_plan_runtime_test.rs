@@ -17,7 +17,7 @@ kernel rope<size T, size N, size R, size P>(i32 pos, tensor<f32, [T, N]> x, tens
     return x.rope<size D>(pos, table)
 }
 
-fn runtime(int value) → int {
+fn runtime(signed value) → signed {
     return value
 }
 

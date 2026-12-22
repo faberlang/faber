@@ -2043,7 +2043,7 @@ fn corpus_manifest_refuses_the_removed_file_path_keys_naming_them() {
 /// section holding `tests`, and a stdout section holding `stdout`.
 fn twice_with_tests(tests: &str, stdout: &str) -> String {
     format!(
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn twice(int x) → int {{\n    return x * 2\n}}\n\nmain {{\n    print twice(4)\n}}\n\n+++ faber test\n{tests}\n+++ text stdout\n{stdout}"
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn twice(signed x) → signed {{\n    return x * 2\n}}\n\nmain {{\n    print twice(4)\n}}\n\n+++ faber test\n{tests}\n+++ text stdout\n{stdout}"
     )
 }
 

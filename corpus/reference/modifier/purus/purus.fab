@@ -51,25 +51,25 @@ function types.
 +++ faber
 import from "norma:console"
 
-fn accumulate(mut int acc, int delta) pure → int {
-    let int res ← acc + delta
+fn accumulate(mut signed acc, signed delta) pure → signed {
+    let signed res ← acc + delta
     acc ← res
     return res
 }
 
-type PureCallback = (int) pure → int
+type PureCallback = (signed) pure → signed
 
 main {
-    mut int x ← 10
-    let (int) pure → int inc ← fn (int n) pure → int ∴ n + 1
-    let (int) → int plain ← inc
-    let PureCallback ∪ none opt ← fn (int n) pure → int ∴ n + 2
+    mut signed x ← 10
+    let (signed) pure → signed inc ← fn (signed n) pure → signed ∴ n + 1
+    let (signed) → signed plain ← inc
+    let PureCallback ∪ none opt ← fn (signed n) pure → signed ∴ n + 2
 
     if opt ⊭ none {
         console.out ⇇ "§\n"(opt(5))
     }
 
-    let string ∪ (int) pure → int mixed ← fn (int n) pure → int ∴ n + 2
+    let string ∪ (signed) pure → signed mixed ← fn (signed n) pure → signed ∴ n + 2
 
     if mixed ⊨ string {
         console.out ⇇ "§\n"(mixed)

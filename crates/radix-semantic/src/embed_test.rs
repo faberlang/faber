@@ -118,7 +118,7 @@ fn bytes_embed_accepts_invalid_utf8() {
 fn other_declared_type_is_rejected() {
     let config = config_with("n.txt", InsereSource::Bytes(b"3".to_vec()));
     rejects_with(
-        "fixum numerus N = insere \"n.txt\"\n",
+        "fixum signatus N = insere \"n.txt\"\n",
         config,
         DiagnosticId::EmbedTypeInvalid,
     );

@@ -23,9 +23,9 @@ fn mix(wrapping<u64> z0) → wrapping<u64> {
     return z ⊻ z ⇒ 31
 }
 
-fn bucket(wrapping<u64> h, int m) → int {
+fn bucket(wrapping<u64> h, signed m) → signed {
     let inf r ← (h ↦ inf) % (m ↦ inf)
-    return r ↦ int ⊥ 0
+    return r ↦ signed ⊥ 0
 }
 
 main {

@@ -45,13 +45,13 @@ import from "norma:console"
 #   membrum.expected — chained access samples.
 
 class Punctum {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
 class Figura {
     mut string nomen
-    mut int valor
+    mut signed valor
 }
 
 class Imum {
@@ -71,7 +71,7 @@ class Datum {
 }
 
 class Adest {
-    mut int valor
+    mut signed valor
 }
 
 class Forsitan {
@@ -87,13 +87,13 @@ main {
 
     # --- Bracket accessus on lista ---
 
-    let list<int, [3]> numeri ← [1, 2, 3]
+    let list<signed, [3]> numeri ← [1, 2, 3]
     console.out ⇇ "§\n"(numeri[0])
     console.out ⇇ "§\n"(numeri[2])
 
     # --- Bracket accessus on tabula ---
 
-    let map<string, int> indicium ← { "nomen": 1, "valor": 42 }
+    let map<string, signed> indicium ← { "nomen": 1, "valor": 42 }
     console.out ⇇ "§\n"(indicium["nomen"])
     console.out ⇇ "§\n"(indicium["valor"])
 

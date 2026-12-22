@@ -6,7 +6,7 @@ diagnostics = ["E1519"]
 +++ faber
 import from "norma:console"
 
-fn f(int x) → int {
+fn f(signed x) → signed {
  switch x {
  case 1 { return 10 }
  case 1 { return 11 }

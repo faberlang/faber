@@ -8,8 +8,8 @@ target = "rust"
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> xs ← [3, 1, 2]
-    sit lista<numerus> ordo ← xs.argsort()
+    sit lista<signatus> xs ← [3, 1, 2]
+    sit lista<signatus> ordo ← xs.argsort()
     console.out ⇇ "§"(ordo)
     sit [valores, positiones] ← xs.topk(2)
     console.out ⇇ "§"(valores)

@@ -318,7 +318,7 @@ fn structural_end_count_parity_across_splicing_paths() {
 
     // Exercise an iteration body and the proba body splicing path.
     let source = r#"
-functio fac_dum(numerus n) → numerus {
+functio fac_dum(signatus n) → signatus {
     varia bivalens first ← verum
     itera ∞ dum first aut n ≻ 0 {
         first ← falsum

@@ -17,8 +17,8 @@ import from "norma:console"
 
 # A union-typed single closure parameter stays a closure when emitted inside a call.
 main {
-    let list<int ∪ none> xs ← [null, 3]
-    console.out ⇇ "§\n"(xs.find(fn (int ∪ none x) → bool ∴ x ≢ null))
+    let list<signed ∪ none> xs ← [null, 3]
+    console.out ⇇ "§\n"(xs.find(fn (signed ∪ none x) → bool ∴ x ≢ null))
 }
 
 +++ text stdout

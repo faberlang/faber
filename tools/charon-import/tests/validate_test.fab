@@ -20,7 +20,7 @@ import from "norma:process"
 import from "norma:value"
 
 class RunResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
@@ -32,7 +32,7 @@ fn find_fsh_binary() → string ⇥ string {
         throw "could not locate `fsh` binary"
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
 
     if status ≢ 0 or out.length() ≡ 0 {
@@ -56,7 +56,7 @@ fn run_entry(string fsh_bin, string entry_path, list<string> cli_args, string cw
         throw "failed to execute charon-import entry point"
     }
 
-    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return RunResult { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn parse_object(string raw, string label) → value ⇥ string {
@@ -70,7 +70,7 @@ fn parse_object(string raw, string label) → value ⇥ string {
     return tree
 }
 
-fn expect_eq_int(int actual, int expected, string label) → void ⇥ string {
+fn expect_eq_int(signed actual, signed expected, string label) → void ⇥ string {
     if actual ≢ expected {
         throw "§: expected §, got §"(label, expected, actual)
     }
@@ -88,7 +88,7 @@ fn expect_absent(string path, string label) → void ⇥ string {
     }
 }
 
-fn assert_diag(RunResult res, int expected_status, string expected_stage, string expected_reason, string ∪ none expected_item, bool expect_source, string dest_path, string label) → void ⇥ string {
+fn assert_diag(RunResult res, signed expected_status, string expected_stage, string expected_reason, string ∪ none expected_item, bool expect_source, string dest_path, string label) → void ⇥ string {
     expect_eq_int(res.status, expected_status, label + " status")
     let value obj ← parse_object(res.stderr, label)
     expect_eq_str(value.require_string(obj, "stage"), expected_stage, label + " stage")
@@ -146,7 +146,7 @@ fn read_text(string path) → string ⇥ string {
     }
 }
 
-fn repeat_text(string piece, int count) → string {
+fn repeat_text(string piece, signed count) → string {
     mut list<string> parts ← []
 
     for exclusive count {
@@ -160,7 +160,7 @@ fn verify_all(string fsh_bin, string entry_path, string llbc_fixture, string rec
     let string fresh_dest ← fs.join([tmp_dir, "fresh-dest"])
     let string llbc_text ← read_text(llbc_fixture)
     let string record_text ← read_text(record_fixture)
-    let int llbc_len ← fs.byte_length(llbc_fixture) ⊥ 0
+    let signed llbc_len ← fs.byte_length(llbc_fixture) ⊥ 0
 
     if llbc_len ≺ 1 {
         throw "failed to determine pinned scalar LLBC byte length"
@@ -173,11 +173,11 @@ fn verify_all(string fsh_bin, string entry_path, string llbc_fixture, string rec
     expect_eq_str(value.require_string(ok_obj, "charon_version"), "0.1.343", "pinned scalar charon_version")
     expect_eq_str(value.require_string(ok_obj, "schema_version"), "1", "pinned scalar schema_version")
     expect_eq_str(value.require_string(ok_obj, "target"), "aarch64-apple-darwin", "pinned scalar target")
-    expect_eq_int(value.get(ok_obj, "pointer_width") ↦ int ⊥ 0, 64, "pinned scalar pointer_width")
-    expect_eq_int(value.get(ok_obj, "byte_length") ↦ int ⊥ 0, llbc_len, "pinned scalar byte_length")
-    expect_eq_int(value.get(ok_obj, "max_depth_seen") ↦ int ⊥ 0, 42, "pinned scalar max_depth_seen")
-    expect_eq_int(value.get(ok_obj, "fun_decl_count") ↦ int ⊥ 0, 7, "pinned scalar fun_decl_count")
-    expect_eq_int(value.get(ok_obj, "type_decl_count") ↦ int ⊥ 0, 3, "pinned scalar type_decl_count")
+    expect_eq_int(value.get(ok_obj, "pointer_width") ↦ signed ⊥ 0, 64, "pinned scalar pointer_width")
+    expect_eq_int(value.get(ok_obj, "byte_length") ↦ signed ⊥ 0, llbc_len, "pinned scalar byte_length")
+    expect_eq_int(value.get(ok_obj, "max_depth_seen") ↦ signed ⊥ 0, 42, "pinned scalar max_depth_seen")
+    expect_eq_int(value.get(ok_obj, "fun_decl_count") ↦ signed ⊥ 0, 7, "pinned scalar fun_decl_count")
+    expect_eq_int(value.get(ok_obj, "type_decl_count") ↦ signed ⊥ 0, 3, "pinned scalar type_decl_count")
 
     if ¬ (value.get(ok_obj, "overflow_checks") ↦ bool ⊥ false) {
         throw "pinned scalar: expected overflow_checks=true"
@@ -237,7 +237,7 @@ fn verify_all(string fsh_bin, string entry_path, string llbc_fixture, string rec
     let RunResult deep_custom_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--max-depth", "10"], tmp_dir, env)
     assert_diag(deep_custom_res, 65, "intake", "nesting_depth_exceeded", null, true, fresh_dest, "deep json custom limit")
 
-    let int too_small_limit ← llbc_len - 1
+    let signed too_small_limit ← llbc_len - 1
     let RunResult size_res ← run_entry(fsh_bin, entry_path, ["inspect", "--input", llbc_fixture, "--root", "charon_scalar_fixture::add_pair", "--dest", fresh_dest, "--max-bytes", "§"(too_small_limit)], tmp_dir, env)
     assert_diag(size_res, 65, "intake", "file_too_large", null, false, fresh_dest, "max-bytes one byte below file length")
 
@@ -289,7 +289,7 @@ main {
     let string record_fixture ← fs.resolve("fixtures/charon/scalar/scalar.provenance.json")
     let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-validate-§"(process.pid())])
     let string restricted_bin ← fs.join([tmp_dir, "bin"])
-    mut int exit_code ← 0
+    mut signed exit_code ← 0
 
     do {
         let string fsh_bin ← find_fsh_binary()

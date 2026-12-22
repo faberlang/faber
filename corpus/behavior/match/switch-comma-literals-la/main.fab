@@ -7,12 +7,12 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio subiectum(numerus n) → numerus {
+functio subiectum(signatus n) → signatus {
     console.out ⇇ "§\n"("subiectum")
     redde n
 }
 
-functio aestima(numerus n) → numerus {
+functio aestima(signatus n) → signatus {
     elige subiectum(n) {
         casu 1, 2, 3 {
             console.out ⇇ "§\n"("casus")

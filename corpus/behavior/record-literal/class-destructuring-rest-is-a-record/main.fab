@@ -11,7 +11,7 @@ import from "norma:console"
 # A class destructuring rest binding contains a record of the fields left over.
 class Person {
     mut string name
-    mut int age
+    mut signed age
     mut string city
 }
 

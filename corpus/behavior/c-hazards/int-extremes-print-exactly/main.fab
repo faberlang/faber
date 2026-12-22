@@ -9,8 +9,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int low ← -9223372036854775807 - 1
-    let int high ← 9223372036854775807
+    let signed low ← -9223372036854775807 - 1
+    let signed high ← 9223372036854775807
     console.out ⇇ "§\n"(low)
     console.out ⇇ "§\n"(high)
     console.out ⇇ "§\n"(low ≺ high)

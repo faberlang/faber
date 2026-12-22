@@ -15,11 +15,11 @@ numeri = "@demo/numeri"
 importa ex "norma:console"
 
 @ ad 'numeri:bis'
-functio bis(numerus n) → numerus {
+functio bis(signatus n) → signatus {
     redde n * 2
 }
 
-functio finis(sermo<numerus, numerus> s) → bivalens ⇥ textus {
+functio finis(sermo<signatus, signatus> s) → bivalens ⇥ textus {
     redde s.close()
 }
 

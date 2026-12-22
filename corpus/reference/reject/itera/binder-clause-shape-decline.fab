@@ -17,7 +17,7 @@ check_only = true
 +++ faber
 import from "norma:console"
 
-fn mismatch(list<int> xs) → void {
+fn mismatch(list<signed> xs) → void {
     for from xs let a, b {
         console.out ⇇ "§\n"(a)
     }

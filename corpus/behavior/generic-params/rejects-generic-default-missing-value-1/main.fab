@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E0331"]
 
 +++ faber
-functio f<T = >(numerus x) → vacuum {}
+functio f<T = >(signatus x) → vacuum {}

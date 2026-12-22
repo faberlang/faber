@@ -391,7 +391,7 @@ fn decode_type(value: &Sexp) -> Result<AirType, TypeCodecError> {
                     hi,
                 })
             }
-            _ => Err(malformed("ranged-int expects WIDTH POLICY lo hi")),
+            _ => Err(malformed("ranged-signed expects WIDTH POLICY lo hi")),
         },
         "policy-float" => match parts.as_slice() {
             [_, width, policy] => {
@@ -537,7 +537,7 @@ fn decode_int_policy(value: &Sexp) -> Result<IntPolicy, TypeCodecError> {
         Sexp::Symbol(word) if word == "trapping" => Ok(IntPolicy::Trapping),
         Sexp::Symbol(word) if word == "wrapping" => Ok(IntPolicy::Wrapping),
         Sexp::Symbol(word) if word == "saturating" => Ok(IntPolicy::Saturating),
-        _ => Err(malformed("unknown int policy")),
+        _ => Err(malformed("unknown signed policy")),
     }
 }
 
@@ -686,7 +686,9 @@ fn project_type(
     match types.get(id) {
         Type::Alias(_, inner) | Type::Ref(_, inner) => project_type(types, *inner, table, interner),
         Type::Primitive(Primitive::Bool) => Ok(AirType::Bool),
-        Type::Primitive(Primitive::Int) => Ok(AirType::Width(NumericWidth::I64)),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => {
+            Ok(AirType::Width(NumericWidth::I64))
+        }
         Type::Primitive(Primitive::Float) => Ok(AirType::Width(NumericWidth::F64)),
         Type::Primitive(Primitive::Unsigned) => Ok(AirType::Width(NumericWidth::U64)),
         Type::Primitive(Primitive::Decimal) => Ok(AirType::Width(NumericWidth::D64)),
@@ -820,7 +822,9 @@ fn project_element(
             Type::SizedNumeric(_, width) if width.shorthand_marker().is_some() => {
                 return Ok(TypeElement::Width(*width));
             }
-            Type::Primitive(Primitive::Int) => return Ok(TypeElement::Width(NumericWidth::I64)),
+            Type::Primitive(Primitive::Int | Primitive::Signed) => {
+                return Ok(TypeElement::Width(NumericWidth::I64));
+            }
             Type::Primitive(Primitive::Float) => return Ok(TypeElement::Width(NumericWidth::F64)),
             Type::Primitive(Primitive::Unsigned) => {
                 return Ok(TypeElement::Width(NumericWidth::U64));
@@ -834,7 +838,9 @@ fn project_element(
     match types.get(element) {
         Type::Primitive(Primitive::Bool) => Ok(TypeElement::Bool),
         Type::SizedNumeric(_, width) => Ok(TypeElement::Width(*width)),
-        Type::Primitive(Primitive::Int) => Ok(TypeElement::Width(NumericWidth::I64)),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => {
+            Ok(TypeElement::Width(NumericWidth::I64))
+        }
         Type::Primitive(Primitive::Float) => Ok(TypeElement::Width(NumericWidth::F64)),
         Type::Primitive(Primitive::Unsigned) => Ok(TypeElement::Width(NumericWidth::U64)),
         Type::Primitive(Primitive::Decimal) => Ok(TypeElement::Width(NumericWidth::D64)),

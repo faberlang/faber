@@ -41,7 +41,7 @@ import from "norma:console"
 # =============================================================================
 
 fn halves(i32 a, i32 b) → void {
-    let int s ← a + b
+    let signed s ← a + b
     let i32 q ← s / 2
     let i32 r ← s % 2
     console.out ⇇ "§\n"(q)

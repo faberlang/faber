@@ -15,15 +15,15 @@ import from "norma:console"
 # imported class is constructed by name.
 import from "./kit"
 
-type Counter = kit.Box<int>
+type Counter = kit.Box<signed>
 
-fn double(int n) → int ⇥ string {
+fn double(signed n) → signed ⇥ string {
     return kit.result(n)
 }
 
 main {
     console.out ⇇ "§\n"(kit.void())
-    let Counter c ← kit.Box<int> { value = 5 }
+    let Counter c ← kit.Box<signed> { value = 5 }
     console.out ⇇ "§\n"(c.value)
 
     let kit.Token t ← kit.Token { id = 3 }

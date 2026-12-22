@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 functio rows(tensor<f32, [2, 3]> g) → tensor<f32, [2]> {
-    sit numerus a ← 1
-    sit numerus k ← a
+    sit signatus a ← 1
+    sit signatus k ← a
     redde g.summa(axis 1)
 }

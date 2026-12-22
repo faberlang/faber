@@ -94,11 +94,11 @@ fn heap_equality_is_rejected_for_whole_heaps_and_heap_fields() {
     // No target carrier compares heaps, so a whole heap is never an equality
     // operand, whether spelled by the type word or through an alias.
     crate::test_support::assert_rejects_with_id_la(
-        "functio eq(heap<numerus> a, heap<numerus> b) → bivalens { redde a ≡ b }",
+        "functio eq(heap<signatus> a, heap<signatus> b) → bivalens { redde a ≡ b }",
         DiagnosticId::HeapEqualityUnsupported,
     );
     let alias = analyze_heap_case(
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\ntype H = heap<int>\n\nfn eq(H a, H b) → bool {\n    return a ≡ b\n}\n\n+++ text stdout\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\ntype H = heap<signed>\n\nfn eq(H a, H b) → bool {\n    return a ≡ b\n}\n\n+++ text stdout\n",
     );
     assert!(
         alias
@@ -110,7 +110,7 @@ fn heap_equality_is_rejected_for_whole_heaps_and_heap_fields() {
     );
     // A heap field makes its nominal owner non-comparable, naming the field.
     let result = crate::test_support::analyze_source_la(
-        "genus Capsa { varia heap<numerus> res }\nfunctio eq(Capsa a, Capsa b) → bivalens { redde a ≡ b }",
+        "genus Capsa { varia heap<signatus> res }\nfunctio eq(Capsa a, Capsa b) → bivalens { redde a ≡ b }",
     );
     assert!(
         result.diagnostics.iter().any(|err| err.diagnostic_id
@@ -124,7 +124,7 @@ fn heap_equality_is_rejected_for_whole_heaps_and_heap_fields() {
     );
     // A bounded or descending heap field is refused the same way.
     crate::test_support::assert_rejects_with_id_la(
-        "genus Capsa { varia heap<numerus, magnitudo 4, via descendens> res }\nfunctio eq(Capsa a, Capsa b) → bivalens { redde a ≡ b }",
+        "genus Capsa { varia heap<signatus, magnitudo 4, via descendens> res }\nfunctio eq(Capsa a, Capsa b) → bivalens { redde a ≡ b }",
         DiagnosticId::EqualityFieldNotComparable,
     );
 }
@@ -132,10 +132,13 @@ fn heap_equality_is_rejected_for_whole_heaps_and_heap_fields() {
 #[test]
 fn optional_heap_equality_is_rejected_but_null_checks_are_valid() {
     for (declaration, carrier) in [
-        ("", "heap<int> ∪ none"),
-        ("type H = heap<int> ∪ none", "H"),
-        ("type Inner = heap<int>\ntype H = Inner ∪ none", "H"),
-        ("type Optional = heap<int> ∪ none\ntype H = Optional", "H"),
+        ("", "heap<signed> ∪ none"),
+        ("type H = heap<signed> ∪ none", "H"),
+        ("type Inner = heap<signed>\ntype H = Inner ∪ none", "H"),
+        (
+            "type Optional = heap<signed> ∪ none\ntype H = Optional",
+            "H",
+        ),
     ] {
         for op in ["≡", "≢"] {
             let source = format!(

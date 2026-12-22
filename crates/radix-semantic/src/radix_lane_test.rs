@@ -73,7 +73,7 @@ fn braced_radix_lane_attaches_to_function_metadata() {
     let (lanes, errors) = analyze(
         r#"
 @ radix { lane = "mir" }
-functio loss() → numerus {
+functio loss() → signatus {
     redde 1
 }
 "#,
@@ -92,7 +92,7 @@ fn radix_lane_air_attaches_to_function_metadata() {
     let (lanes, errors) = analyze(
         r#"
 @ radix lane "air"
-functio loss() → numerus {
+functio loss() → signatus {
     redde 1
 }
 "#,
@@ -111,12 +111,12 @@ fn radix_lane_accepts_mir_and_hir_direct_values() {
     let (lanes, errors) = analyze(
         r#"
 @ radix lane "mir"
-functio lowerable() → numerus {
+functio lowerable() → signatus {
     redde 1
 }
 
 @ radix lane "hir-direct"
-functio direct() → numerus {
+functio direct() → signatus {
     redde 2
 }
 "#,
@@ -139,7 +139,7 @@ fn radix_lane_rejects_unknown_lane() {
     let (_lanes, errors) = analyze(
         r#"
 @ radix lane "gpu"
-functio loss() → numerus {
+functio loss() → signatus {
     redde 1
 }
 "#,
@@ -158,7 +158,7 @@ fn radix_lane_rejects_unknown_identifier_lane_value() {
     let (_lanes, errors) = analyze(
         r"
 @ radix lane gpu
-functio loss() → numerus {
+functio loss() → signatus {
     redde 1
 }
 ",
@@ -177,7 +177,7 @@ fn braced_radix_lane_rejects_non_string_lane_value() {
     let (_lanes, errors) = analyze(
         r"
 @ radix { lane = air }
-functio loss() → numerus {
+functio loss() → signatus {
     redde 1
 }
 ",
@@ -196,7 +196,7 @@ fn radix_annotation_rejects_unknown_token_directive() {
     let (_lanes, errors) = analyze(
         r#"
 @ radix target "air"
-functio loss() → numerus {
+functio loss() → signatus {
     redde 1
 }
 "#,
@@ -235,7 +235,7 @@ fn radix_lane_rejects_unsupported_placement() {
         r#"
 @ radix lane "mir"
 genus Model {
-    varia numerus x
+    varia signatus x
 }
 "#,
     );
@@ -285,7 +285,7 @@ fn radix_backward_without_air_lane_rejects() {
         r#"
 @ radix lane "mir"
 @ radix backward "backward_name"
-functio loss(numerus x) → numerus {
+functio loss(signatus x) → signatus {
     redde x
 }
 "#,
@@ -385,7 +385,7 @@ fn radix_backward_unsupported_placement_rejects() {
         r#"
 @ radix backward "name"
 genus Model {
-    varia numerus x
+    varia signatus x
 }
 "#,
     );
@@ -431,7 +431,7 @@ functio loss(tf32[2] a, tf32[2] b) → tf32[2] {
 }
 
 @ radix lane "mir"
-functio no_backward(numerus x) → numerus {
+functio no_backward(signatus x) → signatus {
     redde x
 }
 "#,

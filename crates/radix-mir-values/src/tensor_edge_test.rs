@@ -196,7 +196,7 @@ fn custom_edge_rejects_invalid_coordinates_and_propagates_errors() {
             &[i128::from(i64::MAX)],
             &[1],
             &[4],
-            |_| panic!("a vector<int> coordinate outside i64 cannot reach Policy"),
+            |_| panic!("a vector<signed> coordinate outside i64 cannot reach Policy"),
             |_| -> Result<i128, &'static str> {
                 panic!("invalid coordinate cannot reach backing read")
             },

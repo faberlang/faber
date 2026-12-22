@@ -16,7 +16,7 @@ union Labelled {
 
     Plain,
     Counted {
-        int count
+        signed count
     }
 }
 

@@ -33,7 +33,7 @@ Compiler diagnostics separate concerns across three complementary surfaces:
 ### 4. Locale-Interpolated `{placeholders}` Over Hardcoded Keywords
 
 - `LocalePack::placeholder_value` automatically resolves `{keyword_key}`, `{type_key}`, and `{intrinsic_canonical}` from the active locale pack (after explicit runtime `DiagnosticArg` overrides).
-- Use `{latin_key}` placeholders (such as `{sit}`, `{in}`, `{de}`, `{via}`, `{own}`, `{copy}`, `{magnitudo}`, `{itera}`, `{filum}`, `{est}`, `{ex}`, `{vel}`, `{apud}`, `{iace}`, `{dum}`, `{mori}`, `{lista}`, `{textus}`, `{numerus}`, `{fractus}`, `{valor}`, `{fiet}`, `{fiunt}`) in code positions rather than hardcoding English or Latin surface words.
+- Use `{latin_key}` placeholders (such as `{sit}`, `{in}`, `{de}`, `{via}`, `{own}`, `{copy}`, `{magnitudo}`, `{itera}`, `{filum}`, `{est}`, `{ex}`, `{vel}`, `{apud}`, `{iace}`, `{dum}`, `{mori}`, `{lista}`, `{textus}`, `{signatus}`, `{fractus}`, `{valor}`, `{fiet}`, `{fiunt}`) in code positions rather than hardcoding English or Latin surface words.
 - **Precedence caveat:** `keywords` take precedence over `types` and `intrinsics` during pack placeholder resolution. For the small set of keys whose keyword and type/intrinsic spellings differ in `en` (`cursor`, `inter`, `modulus`, `nega`, `ordinata`, `prima`, `sin`, `vacua`), do not write `{cursor}` when referring to the `iterator` method. Use `{fiunt}` for the generator type.
 
 ### 5. Accurate, Explicit Technical Prose Without Leaks

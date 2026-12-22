@@ -37,7 +37,7 @@ fn is_constant_index(kind: &HirExpressionKind, index: u64) -> bool {
 #[test]
 fn tuple_label_member_access_typechecks() {
     let source = r"
-functio first(f32 a, numerus b) → f32 {
+functio first(f32 a, signatus b) → f32 {
     sit iuncta<gx: f32, numerus> p ← iuncta<f32, numerus> [a, b]
     redde p.gx
 }
@@ -48,13 +48,13 @@ functio first(f32 a, numerus b) → f32 {
 #[test]
 fn tuple_label_member_lowers_to_the_same_index_as_bracket() {
     let labeled = r"
-functio first(f32 a, numerus b) → f32 {
+functio first(f32 a, signatus b) → f32 {
     sit iuncta<gx: f32, numerus> p ← iuncta<f32, numerus> [a, b]
     redde p.gx
 }
 ";
     let indexed = r"
-functio first(f32 a, numerus b) → f32 {
+functio first(f32 a, signatus b) → f32 {
     sit iuncta<gx: f32, numerus> p ← iuncta<f32, numerus> [a, b]
     redde p[0]
 }
@@ -80,7 +80,7 @@ functio first(f32 a, numerus b) → f32 {
 #[test]
 fn tuple_label_bracket_access_stays_legal() {
     let source = r"
-functio first(f32 a, numerus b) → f32 {
+functio first(f32 a, signatus b) → f32 {
     sit iuncta<gx: f32, numerus> p ← iuncta<f32, numerus> [a, b]
     redde p[0]
 }
@@ -91,7 +91,7 @@ functio first(f32 a, numerus b) → f32 {
 #[test]
 fn tuple_labeled_and_unlabeled_types_unify() {
     let source = r"
-functio same(f32 a, numerus b) → bivalens {
+functio same(f32 a, signatus b) → bivalens {
     sit iuncta<gx: f32, numerus> labeled ← iuncta<f32, numerus> [a, b]
     sit iuncta<f32, numerus> plain ← labeled
     redde labeled ≡ plain
@@ -181,7 +181,7 @@ functio first(iuncta<gx: f32, gw: numerus> pair) → f32 {
 fn tuple_label_destructuring_rest_is_the_unbound_subtuple() {
     let locals = function_locals(
         r"
-functio second(iuncta<gx: f32, gw: numerus> pair) → numerus {
+functio second(iuncta<gx: f32, gw: numerus> pair) → signatus {
     sit {gx, ceteri tail} ← pair
     redde tail[0]
 }

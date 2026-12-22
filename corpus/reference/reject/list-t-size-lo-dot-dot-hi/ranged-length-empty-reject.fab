@@ -33,6 +33,6 @@ import from "norma:console"
 #   • Writing empty to mean a list to fill later; use a range from 0, or list<int>.
 
 main {
-    let list<int, [1 … ∞]> xs ← empty
+    let list<signed, [1 … ∞]> xs ← empty
     console.out ⇇ "§\n"( xs)
 }

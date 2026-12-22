@@ -15,7 +15,7 @@ diagnostics = ["E1969"]
 check_only = true
 
 +++ faber
-fn f() static arena → int {
+fn f() static arena → signed {
     return 1
 }
 

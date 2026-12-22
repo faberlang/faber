@@ -13,16 +13,16 @@ importa ex "norma:console"
 implendum Mensuratum {
     fixum magnitudo N
     fixum magnitudo M
-    functio lege() → numerus
+    functio lege() → signatus
 }
 
 genus Arca implet Mensuratum {
-    varia numerus pondus
+    varia signatus pondus
 
     fixum magnitudo N = 4
     fixum magnitudo M = 2
 
-    functio lege() → numerus { redde ego.pondus }
+    functio lege() → signatus { redde ego.pondus }
 }
 
 functio idem<M implet Mensuratum>(M v) → M {

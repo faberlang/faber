@@ -28,9 +28,9 @@ kernel gather<size N, size M>(tensor<i32, [N]> pick, tensor<vector<f32, [4]>, [M
 }
 
 @ cli { name = "c4-vector-gather-fault" }
-@ operand { type = int, binding = shift }
+@ operand { type = signed, binding = shift }
 main args args {
-    let int shift ← args.shift
+    let signed shift ← args.shift
     mut tensor<i32, [3]> pick ← tensor<i32, [3]> {}
     mut tensor<vector<f32, [4]>, [5]> table ← tensor<vector<f32, [4]>, [5]> {}
     mut tensor<f32, [3]> out ← tf32[3] {}

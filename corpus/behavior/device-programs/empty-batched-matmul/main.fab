@@ -14,7 +14,7 @@ kernel batched<size B, size M, size K, size N>(tensor<f32, [B, M, K]> a, tensor<
     out ⇇ a ⋅ b
 }
 
-fn runtime(int n) → int {
+fn runtime(signed n) → signed {
     return n
 }
 
@@ -34,7 +34,7 @@ main {
     }
 
     batched<size B, size M, size K, size N>(a, b, mut out)
-    mut int errors ← 0
+    mut signed errors ← 0
 
     for exclusive 2 let batch {
         for exclusive 2 let row {

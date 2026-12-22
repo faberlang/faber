@@ -57,7 +57,7 @@ fn canonical_format_1_bytes_are_identical_across_all_target_choices() {
     let _path_guard = EnvGuard::set("PATH", dir.path().as_os_str());
     let _home_guard = EnvGuard::set("HOME", dir.path().as_os_str());
 
-    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int ANSWER = 2 + 3\nfn chain(f32 a, f32 b) → f32 { return (a + b) - a }\nmain {\n    let int out ← ANSWER\n    assert out ≡ 5\n}\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst signed ANSWER = 2 + 3\nfn chain(f32 a, f32 b) → f32 { return (a + b) - a }\nmain {\n    let signed out ← ANSWER\n    assert out ≡ 5\n}\n";
     let base_config = faber_cli::package::product_locale_base();
 
     // Baseline direct `hir` document produced by the compiler target itself.

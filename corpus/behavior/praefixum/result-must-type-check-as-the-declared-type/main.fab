@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1040"]
 
 +++ faber
-fixum numerus N = praefixum {
+fixum signatus N = praefixum {
     redde "non numerus"
 }

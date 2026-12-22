@@ -182,7 +182,7 @@ fn small_i64_edge_range_loop_matches_the_runner() {
     let path = dir.path().join("edge.fab");
     fs::write(
         &path,
-        "main {\n    print \"before\"\n    mut int n ← 0\n    for range 9223372036854775800…9223372036854775807 let i {\n        n ← n + 1\n    }\n    print n\n}\n",
+        "main {\n    print \"before\"\n    mut signed n ← 0\n    for range 9223372036854775800…9223372036854775807 let i {\n        n ← n + 1\n    }\n    print n\n}\n",
     )
     .expect("fixture");
     let jit = run_clif_jit(&path);
@@ -196,7 +196,7 @@ fn small_optional_parameter_omissions_match_the_runner() {
     for (name, source, expected) in [
         (
             "omitted",
-            "fn pag(int p coalesce 1) → int { return p }\nmain {\n    print \"before\"\n    print pag()\n}\n",
+            "fn pag(signed p coalesce 1) → signed { return p }\nmain {\n    print \"before\"\n    print pag()\n}\n",
             "before\n1\n",
         ),
         (
@@ -219,7 +219,7 @@ fn a_small_mut_union_parameter_program_runs_natively() {
     let path = dir.path().join("mut_union.fab");
     fs::write(
         &path,
-        "class Circ { mut int r = 1 }\nclass Sq { mut int s = 10 }\ntype Figura = Circ ∪ Sq\nfn bump(mut Figura u) → void {}\nmain {\n    print \"before\"\n    mut Circ c ← Circ {}\n    bump(mut c)\n}\n",
+        "class Circ { mut signed r = 1 }\nclass Sq { mut signed s = 10 }\ntype Figura = Circ ∪ Sq\nfn bump(mut Figura u) → void {}\nmain {\n    print \"before\"\n    mut Circ c ← Circ {}\n    bump(mut c)\n}\n",
     )
     .expect("fixture");
     let jit = run_clif_jit(&path);
@@ -233,7 +233,7 @@ fn a_local_call_handler_conversation_runs_natively() {
     let path = dir.path().join("handler.fab");
     fs::write(
         &path,
-        "@ answer '@demo/m:fail'\nfn fail(int n) → int ⇥ string {\n    throw \"bad §\"(n)\n}\nmain {\n    print \"before\"\n    do {\n        let int n ← call '@demo/m:fail' (4) ↦ int\n        print n\n    } catch e {\n        print e\n    }\n}\n",
+        "@ answer '@demo/m:fail'\nfn fail(signed n) → signed ⇥ string {\n    throw \"bad §\"(n)\n}\nmain {\n    print \"before\"\n    do {\n        let signed n ← call '@demo/m:fail' (4) ↦ signed\n        print n\n    } catch e {\n        print e\n    }\n}\n",
     )
     .expect("fixture");
     let jit = run_clif_jit(&path);

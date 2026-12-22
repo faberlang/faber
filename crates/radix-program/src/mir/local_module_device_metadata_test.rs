@@ -24,7 +24,7 @@ const LOCAL_MODULE: &str = r#"+++
 locale = "en"
 +++
 @ public
-fn one() → int {
+fn one() → signed {
     return 1
 }
 "#;

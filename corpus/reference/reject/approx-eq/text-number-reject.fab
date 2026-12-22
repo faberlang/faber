@@ -34,6 +34,6 @@ import from "norma:console"
 
 main {
     let string s ← "42"
-    let int n ← 42
+    let signed n ← 42
     console.out ⇇ "§\n"(s ≅ n)
 }

@@ -21,7 +21,7 @@ fn sexp_loaded_unit_preserves_faber_output() {
         "main.fab",
         r#"
 @ publica
-functio computa(numerus x) → numerus {
+functio computa(signatus x) → signatus {
     si x ≻ 10 { redde x * 2 }
     redde x + 1
 }

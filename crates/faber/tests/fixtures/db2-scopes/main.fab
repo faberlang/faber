@@ -27,11 +27,11 @@ fn detached_writer(string path) → db.PreparedWrite ⇥ db.DbFault {
     return connection.prepare("INSERT INTO sample(value) VALUES (?1)")
 }
 
-fn raw_next(int connection) → value ⇥ value {
+fn raw_next(signed connection) → value ⇥ value {
     return call 'db:next' (connection) ↦ value
 }
 
-fn is_closed(int connection) → bool {
+fn is_closed(signed connection) → bool {
     do {
         let value ignored ← raw_next(connection)
         return false
@@ -47,11 +47,11 @@ class ResourceBox {
 }
 
 fn raw_scope(string path) → bool ⇥ value {
-    let int released
+    let signed released
 
     {
         let channel lease ← call 'db:open' (path)
-        let int id ← lease ↦ int
+        let signed id ← lease ↦ signed
         released ← id
         let ResourceBox holder ← ResourceBox { lease = lease }
     }

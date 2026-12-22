@@ -19,7 +19,7 @@ check_only = true
 importa ex "norma:console"
 
 incipit {
-    sit numerus a ← 1
+    sit signatus a ← 1
 
     si a == 1 { console.out ⇇ "§\n"( a) }
 }

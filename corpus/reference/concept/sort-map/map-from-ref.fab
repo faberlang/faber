@@ -15,7 +15,7 @@ importa ex "norma:console"
 
 # `from` sorts a map's values; `ref` sorts a map's keys.
 incipit {
-    varia tabula<textus, numerus> m ← vacua
+    varia tabula<textus, signatus> m ← vacua
     m["gamma"] ← 30
     m["alpha"] ← 20
     m["beta"] ← 10

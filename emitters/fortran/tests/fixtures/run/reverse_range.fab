@@ -3,7 +3,7 @@ locale = "en"
 
 +++ faber
 main {
-    mut int exclusive_seen ← 0
+    mut signed exclusive_seen ← 0
 
     for reverse 0 ‥ 10 step 4 let i {
         exclusive_seen ← exclusive_seen * 100 + i
@@ -11,7 +11,7 @@ main {
 
     print exclusive_seen
 
-    mut int inclusive_seen ← 0
+    mut signed inclusive_seen ← 0
 
     for reverse 0 … 10 step 4 let i {
         inclusive_seen ← inclusive_seen * 100 + i
@@ -19,7 +19,7 @@ main {
 
     print inclusive_seen
 
-    mut int inverted_seen ← 0
+    mut signed inverted_seen ← 0
 
     for reverse 10 … 0 let i {
         inverted_seen ← inverted_seen + 1

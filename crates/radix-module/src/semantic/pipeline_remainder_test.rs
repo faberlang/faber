@@ -62,11 +62,11 @@ fn driver_analyzed_unit_carries_contract_facts() {
         &session,
         "g1.fab",
         r"
-functio n() → numerus {
+functio n() → signatus {
   redde 7
 }
 incipit {
-  sit numerus v ← n()
+  sit signatus v ← n()
 }
 ",
         AnalyzeRequest::default(),
@@ -100,7 +100,7 @@ fn top_level_const_empty_rejects_as_top_level_binding() {
             .with_latin_locale()
             .with_target(Target::HirRust),
     )
-    .compile_str("vacua.fab", "sit lista<numerus> name ← vacua");
+    .compile_str("vacua.fab", "sit lista<signatus> name ← vacua");
     assert!(
         !result.success(),
         "top-level fixum vacua must fail closed, got: {:?}",

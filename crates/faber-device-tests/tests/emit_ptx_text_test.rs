@@ -13,7 +13,7 @@ kernel fill(mut tf32[4] out) {
     }
 }
 @ cli "probe"
-@ operand int n
+@ operand signed n
 main args args {
     mut tf32[4] out ← tf32[4] {}
     fill(mut out)

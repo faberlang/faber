@@ -18,7 +18,7 @@ fn infinite32(f32 x) → bool { return x.infinite() }
 fn nan32(f32 x) → bool { return x.nan() }
 
 class Counter {
-    mut int calls = 0
+    mut signed calls = 0
 
     fn next(f64 v) → f64 {
         self.calls ← self.calls + 1

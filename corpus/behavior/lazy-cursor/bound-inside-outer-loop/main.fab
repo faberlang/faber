@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn marked(int x) generator → int {
+fn marked(signed x) generator → signed {
     console.out ⇇ "start §\n"(x)
     yield x
     console.out ⇇ "finish §\n"(x)

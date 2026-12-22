@@ -17,8 +17,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut int rows ← 6
-    mut int cols ← 9
+    mut signed rows ← 6
+    mut signed cols ← 9
     mut tensor<i32, [6, 9]> source ← ti32[6, 9] {}
     mut tensor<i32, [6, 9]> destination ← ti32[6, 9] {}
 

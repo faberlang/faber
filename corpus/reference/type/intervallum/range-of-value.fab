@@ -42,13 +42,13 @@ import from "norma:console"
 #   range-of-value.expected — one value per print, in walk order.
 
 main {
-    let range<int> r ← 2 ‥ 5
+    let range<signed> r ← 2 ‥ 5
 
     for range r let i {
         console.out ⇇ "§\n"(i)
     }
 
-    let range<int> inclusive ← 2 … 5
+    let range<signed> inclusive ← 2 … 5
 
     for range inclusive let j {
         console.out ⇇ "§\n"(j)

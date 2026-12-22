@@ -11,7 +11,7 @@ import from "norma:console"
 # `copy` marks how a binding is initialized, never the binding afterwards: a
 # later `b ← c` of a class value aliases even though `b` was declared `copy`.
 class Point {
-    mut int x
+    mut signed x
 }
 
 main {

@@ -20,7 +20,7 @@ import from "norma:console"
 # =============================================================================
 
 class Counter {
-    mut int n = 0
+    mut signed n = 0
 
     fn inc() → void {
         self.n ← self.n + 1

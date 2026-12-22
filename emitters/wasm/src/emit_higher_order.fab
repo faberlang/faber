@@ -78,14 +78,14 @@ fn is_bool_reduction_body_op(string op) → bool {
     return op ≡ "count" or op ≡ "all" or op ≡ "any" or op ≡ "first"
 }
 
-fn emit_ho_elem_push(mut es.FnState st, mb.WasmModule mod, int arr_loc, int val_loc, int wty) → void {
+fn emit_ho_elem_push(mut es.FnState st, mb.WasmModule mod, signed arr_loc, signed val_loc, signed wty) → void {
     st.local_get(arr_loc)
     st.local_get(val_loc)
     es.emit_box_push_value(mut st, mod, wty)
     st.op(binary.OP_DROP)
 }
 
-fn emit_ho_loop_head(mut es.FnState st, mb.WasmModule mod, int arr_loc, int len_loc, int idx_loc) → int {
+fn emit_ho_loop_head(mut es.FnState st, mb.WasmModule mod, signed arr_loc, signed len_loc, signed idx_loc) → signed {
     st.local_get(arr_loc)
     st.call(mod.imp_array_length)
     st.local_set(len_loc)
@@ -94,7 +94,7 @@ fn emit_ho_loop_head(mut es.FnState st, mb.WasmModule mod, int arr_loc, int len_
     st.op(binary.OP_BLOCK)
     st.op(binary.BLOCK_VOID)
     st.ctrl_depth ← st.ctrl_depth + 1
-    let int break_d ← st.ctrl_depth
+    let signed break_d ← st.ctrl_depth
     st.op(binary.OP_LOOP)
     st.op(binary.BLOCK_VOID)
     st.ctrl_depth ← st.ctrl_depth + 1
@@ -106,7 +106,7 @@ fn emit_ho_loop_head(mut es.FnState st, mb.WasmModule mod, int arr_loc, int len_
     return break_d
 }
 
-fn emit_ho_loop_tail(mut es.FnState st, int idx_loc) → void {
+fn emit_ho_loop_tail(mut es.FnState st, signed idx_loc) → void {
     st.local_get(idx_loc)
     st.i64_const(1)
     st.op(binary.OP_I64_ADD)
@@ -118,7 +118,7 @@ fn emit_ho_loop_tail(mut es.FnState st, int idx_loc) → void {
     st.op(binary.OP_END)
 }
 
-fn emit_ho_load_elem(mut es.FnState st, mb.WasmModule mod, int arr_loc, int idx_loc, int elem_loc, int elem_wty) → void {
+fn emit_ho_load_elem(mut es.FnState st, mb.WasmModule mod, signed arr_loc, signed idx_loc, signed elem_loc, signed elem_wty) → void {
     st.local_get(arr_loc)
     st.local_get(idx_loc)
     es.emit_box_load_value(mut st, mod, elem_wty)
@@ -127,13 +127,13 @@ fn emit_ho_load_elem(mut es.FnState st, mb.WasmModule mod, int arr_loc, int idx_
 
 fn emit_ho_call_unary(
     list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int tidx,
-    int fn_loc,
-    int elem_loc,
-    int ret_wty,
+    signed tidx,
+    signed fn_loc,
+    signed elem_loc,
+    signed ret_wty,
     bool is_failable
 ) → void {
     st.local_get(fn_loc)
@@ -154,14 +154,14 @@ fn emit_ho_call_unary(
 
 fn emit_ho_call_binary(
     list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int tidx,
-    int fn_loc,
-    int acc_loc,
-    int elem_loc,
-    int ret_wty,
+    signed tidx,
+    signed fn_loc,
+    signed acc_loc,
+    signed elem_loc,
+    signed ret_wty,
     bool is_failable
 ) → void {
     st.local_get(fn_loc)
@@ -184,20 +184,20 @@ fn emit_ho_call_binary(
 @ public
 fn emit_ho_filter_loop(
     list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int tidx,
-    int arr_loc,
-    int fn_loc,
-    int elem_wty,
-    int elem_kcode,
+    signed tidx,
+    signed arr_loc,
+    signed fn_loc,
+    signed elem_wty,
+    signed elem_kcode,
     bool is_failable
 ) → void {
-    let int res_loc ← st.alloc_local(-1, binary.VAL_I32)
-    let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int elem_loc ← st.alloc_local(-1, elem_wty)
+    let signed res_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed elem_loc ← st.alloc_local(-1, elem_wty)
     st.i32_const(elem_kcode)
     st.call(mod.imp_array_new)
     st.local_set(res_loc)
@@ -217,24 +217,24 @@ fn emit_ho_filter_loop(
 @ public
 fn emit_ho_map_loop(
     list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int tidx,
-    int arr_loc,
-    int fn_loc,
-    int elem_wty,
-    int ret_wty,
-    int out_wty,
-    int out_kcode,
-    int wrap_opt_kcode,
+    signed tidx,
+    signed arr_loc,
+    signed fn_loc,
+    signed elem_wty,
+    signed ret_wty,
+    signed out_wty,
+    signed out_kcode,
+    signed wrap_opt_kcode,
     bool is_failable
 ) → void {
-    let int res_loc ← st.alloc_local(-1, binary.VAL_I32)
-    let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int elem_loc ← st.alloc_local(-1, elem_wty)
-    let int out_loc ← st.alloc_local(-1, out_wty)
+    let signed res_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed elem_loc ← st.alloc_local(-1, elem_wty)
+    let signed out_loc ← st.alloc_local(-1, out_wty)
     st.i32_const(out_kcode)
     st.call(mod.imp_array_new)
     st.local_set(res_loc)
@@ -266,23 +266,23 @@ fn emit_ho_map_loop(
 @ public
 fn emit_ho_bool_loop(
     list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int tidx,
-    int arr_loc,
-    int fn_loc,
-    int elem_wty,
+    signed tidx,
+    signed arr_loc,
+    signed fn_loc,
+    signed elem_wty,
     bool is_all,
     bool is_failable
 ) → void {
-    let int res_loc ← st.alloc_local(-1, binary.VAL_I32)
-    let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int elem_loc ← st.alloc_local(-1, elem_wty)
+    let signed res_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed elem_loc ← st.alloc_local(-1, elem_wty)
     st.i32_const(when is_all then 1 else 0)
     st.local_set(res_loc)
-    let int break_d ← emit_ho_loop_head(mut st, mod, arr_loc, len_loc, idx_loc)
+    let signed break_d ← emit_ho_loop_head(mut st, mod, arr_loc, len_loc, idx_loc)
     emit_ho_load_elem(mut st, mod, arr_loc, idx_loc, elem_loc, elem_wty)
     emit_ho_call_unary(units, cur_unit, mut st, mut mod, tidx, fn_loc, elem_loc, binary.VAL_I32, is_failable)
 
@@ -306,24 +306,24 @@ fn emit_ho_bool_loop(
 @ public
 fn emit_ho_find_loop(
     list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int tidx,
-    int arr_loc,
-    int fn_loc,
-    int elem_wty,
-    int elem_kcode,
+    signed tidx,
+    signed arr_loc,
+    signed fn_loc,
+    signed elem_wty,
+    signed elem_kcode,
     bool is_failable
 ) → void {
-    let int res_loc ← st.alloc_local(-1, binary.VAL_I32)
-    let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int elem_loc ← st.alloc_local(-1, elem_wty)
+    let signed res_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed elem_loc ← st.alloc_local(-1, elem_wty)
     st.i32_const(elem_kcode)
     st.call(mod.imp_option_none)
     st.local_set(res_loc)
-    let int break_d ← emit_ho_loop_head(mut st, mod, arr_loc, len_loc, idx_loc)
+    let signed break_d ← emit_ho_loop_head(mut st, mod, arr_loc, len_loc, idx_loc)
     emit_ho_load_elem(mut st, mod, arr_loc, idx_loc, elem_loc, elem_wty)
     emit_ho_call_unary(units, cur_unit, mut st, mut mod, tidx, fn_loc, elem_loc, binary.VAL_I32, is_failable)
     st.op(binary.OP_IF)
@@ -356,24 +356,24 @@ fn emit_ho_find_loop(
 @ public
 fn emit_ho_position_loop(
     list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int tidx,
-    int arr_loc,
-    int fn_loc,
-    int elem_wty,
+    signed tidx,
+    signed arr_loc,
+    signed fn_loc,
+    signed elem_wty,
     bool is_failable
 ) → void {
-    let int res_loc ← st.alloc_local(-1, binary.VAL_I32)
-    let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int elem_loc ← st.alloc_local(-1, elem_wty)
-    let int int_kcode ← es.host_kind_code("int")
+    let signed res_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed elem_loc ← st.alloc_local(-1, elem_wty)
+    let signed int_kcode ← es.host_kind_code("int")
     st.i32_const(int_kcode)
     st.call(mod.imp_option_none)
     st.local_set(res_loc)
-    let int break_d ← emit_ho_loop_head(mut st, mod, arr_loc, len_loc, idx_loc)
+    let signed break_d ← emit_ho_loop_head(mut st, mod, arr_loc, len_loc, idx_loc)
     emit_ho_load_elem(mut st, mod, arr_loc, idx_loc, elem_loc, elem_wty)
     emit_ho_call_unary(units, cur_unit, mut st, mut mod, tidx, fn_loc, elem_loc, binary.VAL_I32, is_failable)
     st.op(binary.OP_IF)
@@ -394,20 +394,20 @@ fn emit_ho_position_loop(
 @ public
 fn emit_ho_reduce_loop(
     list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int tidx,
-    int arr_loc,
-    int fn_loc,
-    int acc_loc,
-    int elem_wty,
-    int acc_wty,
+    signed tidx,
+    signed arr_loc,
+    signed fn_loc,
+    signed acc_loc,
+    signed elem_wty,
+    signed acc_wty,
     bool is_failable
 ) → void {
-    let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int elem_loc ← st.alloc_local(-1, elem_wty)
+    let signed len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed elem_loc ← st.alloc_local(-1, elem_wty)
     emit_ho_loop_head(mut st, mod, arr_loc, len_loc, idx_loc)
     emit_ho_load_elem(mut st, mod, arr_loc, idx_loc, elem_loc, elem_wty)
     emit_ho_call_binary(units, cur_unit, mut st, mut mod, tidx, fn_loc, acc_loc, elem_loc, acc_wty, is_failable)
@@ -419,22 +419,22 @@ fn emit_ho_reduce_loop(
 @ public
 fn emit_ho_cumulate_loop(
     list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int tidx,
-    int arr_loc,
-    int fn_loc,
-    int acc_loc,
-    int elem_wty,
-    int acc_wty,
-    int acc_kcode,
+    signed tidx,
+    signed arr_loc,
+    signed fn_loc,
+    signed acc_loc,
+    signed elem_wty,
+    signed acc_wty,
+    signed acc_kcode,
     bool is_failable
 ) → void {
-    let int res_loc ← st.alloc_local(-1, binary.VAL_I32)
-    let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int elem_loc ← st.alloc_local(-1, elem_wty)
+    let signed res_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed elem_loc ← st.alloc_local(-1, elem_wty)
     st.i32_const(acc_kcode)
     st.call(mod.imp_array_new)
     st.local_set(res_loc)
@@ -452,8 +452,8 @@ fn emit_reduction_init(
     mut es.FnState st,
     mb.WasmModule mod,
     string op,
-    int acc_loc,
-    int has_loc,
+    signed acc_loc,
+    signed has_loc,
     string rkind
 ) → void {
     if is_option_reduction_op(op) {
@@ -488,7 +488,7 @@ fn emit_reduction_init(
         return
     }
 
-    let int id_val ← when op ≡ "product" then 1 else 0
+    let signed id_val ← when op ≡ "product" then 1 else 0
 
     if rkind ≡ "float" {
         if id_val ≡ 0 {
@@ -516,14 +516,14 @@ fn emit_reduction_combine(
     mut es.FnState st,
     mb.WasmModule mod,
     string op,
-    int acc_loc,
-    int has_loc,
-    int term_loc,
-    int idx_loc,
+    signed acc_loc,
+    signed has_loc,
+    signed term_loc,
+    signed idx_loc,
     string rkind,
-    int wide_w,
+    signed wide_w,
     bool has_body,
-    int break_d
+    signed break_d
 ) → void {
     if op ≡ "count" {
         if has_body {
@@ -668,10 +668,10 @@ fn emit_reduction_finish(
     mut es.FnState st,
     mb.WasmModule mod,
     bool wrap_opt,
-    int acc_loc,
-    int has_loc,
+    signed acc_loc,
+    signed has_loc,
     string rkind,
-    int opt_kcode
+    signed opt_kcode
 ) → void {
     if ¬wrap_opt {
         st.local_get(acc_loc)

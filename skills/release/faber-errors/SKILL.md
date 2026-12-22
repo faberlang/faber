@@ -18,9 +18,9 @@ failable call directly in `main` aborts instead; handle it for recovery. This ex
 import from "norma:console" let console
 
 class Acct {
-    mut int bal
+    mut signed bal
 
-    fn withdraw(int n) → int ⇥ string {
+    fn withdraw(signed n) → signed ⇥ string {
         if n ≻ self.bal {
             throw "insufficient"
         }
@@ -35,8 +35,8 @@ main {
     mut string msg ← ""
 
     do {
-        let int first ← a.withdraw(3)
-        let int second ← a.withdraw(30)
+        let signed first ← a.withdraw(3)
+        let signed second ← a.withdraw(30)
         msg ← "§, §"(first, second)
     }
     catch e {

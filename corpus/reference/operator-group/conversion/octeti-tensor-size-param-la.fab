@@ -49,7 +49,7 @@ importa ex "norma:console"
 #   extents when the conversion runs, reading the witnessed magnitudo
 #   parameter from the tensor argument. TypeScript, Go and Swift decline by name.
 
-functio runtime_extent(numerus value) → numerus {
+functio runtime_extent(signatus value) → signatus {
     redde value
 }
 
@@ -58,7 +58,7 @@ functio decode<magnitudo N>(tensor<f32, [N]> proto, lista<b8> raw) → tensor<f3
 }
 
 incipit {
-    sit numerus n ← runtime_extent(3)
+    sit signatus n ← runtime_extent(3)
     sit lista<f32> values ← [1.0, 2.0, 3.0]
     sit tensor<f32, [magnitudo n]> proto ← values ↦ tensor<f32, [magnitudo n]>
     sit lista<b8> raw ← |00 00 80 3f 00 00 00 40 00 00 40 40|
@@ -67,7 +67,7 @@ incipit {
         sit tensor<f32, [magnitudo n]> decoded ← decode(proto, raw)
         console.out ⇇ "§\n"(decoded[[0]])
         console.out ⇇ "§\n"(decoded[[2]])
-        sit lista<numerus, [1]> dims ← proto.shape()
+        sit lista<signatus, [1]> dims ← proto.shape()
         console.out ⇇ "§\n"(dims)
     }
     cape err {

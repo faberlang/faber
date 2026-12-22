@@ -14,8 +14,8 @@ importa ex "norma:console"
 functio grid(tensor<f32, [2, 3]> m) → vacuum {
     itera ex m apud [i, j] sit cell {
         sit f32 x ← cell
-        sit numerus a ← i
-        sit numerus b ← j
+        sit signatus a ← i
+        sit signatus b ← j
         console.out ⇇ "§ § §\n"("§"(x), "§"(a), "§"(b))
     }
 }

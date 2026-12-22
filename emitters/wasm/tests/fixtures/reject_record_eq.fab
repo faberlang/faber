@@ -5,8 +5,8 @@ locale = "en"
 import from "norma:console"
 
 class Point {
-    let int x
-    let int y
+    let signed x
+    let signed y
 }
 
 main {

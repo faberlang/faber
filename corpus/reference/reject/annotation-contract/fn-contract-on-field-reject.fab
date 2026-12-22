@@ -33,7 +33,7 @@ class StageOnly {
 
 class VertexOut {
     @ StageOnly
-    let int clip
+    let signed clip
 }
 
 main {

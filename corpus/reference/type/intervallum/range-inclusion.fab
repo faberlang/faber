@@ -39,21 +39,21 @@ import from "norma:console"
 # See also: ⊆, ∈, intervallum
 # =============================================================================
 
-fn trace_range(string tag, int lo, int hi) → range<int> {
+fn trace_range(string tag, signed lo, signed hi) → range<signed> {
     console.out ⇇ "§\n"(tag)
     return lo ‥ hi
 }
 
 main {
-    let range<int> half_open ← 1 ‥ 5
-    let range<int> closed ← 1 … 4
-    let range<int> outer ← 0 ‥ 10
-    let range<int> overlap ← 3 … 7
-    let range<int> disjoint ← 6 … 8
-    let range<int> single_incl ← 3 … 3
-    let range<int> single_excl ← 3 ‥ 4
-    let range<int> empty_a ← 0 ‥ 0
-    let range<int> empty_b ← 5 ‥ 5
+    let range<signed> half_open ← 1 ‥ 5
+    let range<signed> closed ← 1 … 4
+    let range<signed> outer ← 0 ‥ 10
+    let range<signed> overlap ← 3 … 7
+    let range<signed> disjoint ← 6 … 8
+    let range<signed> single_incl ← 3 … 3
+    let range<signed> single_excl ← 3 ‥ 4
+    let range<signed> empty_a ← 0 ‥ 0
+    let range<signed> empty_b ← 5 ‥ 5
 
     # Proper sub-interval / super-interval (glyphs and methods)
     console.out ⇇ "§ § § §\n"(half_open ⊂ outer, half_open ⊆ outer, outer ⊃ half_open, outer ⊇ half_open)
@@ -75,11 +75,11 @@ main {
     console.out ⇇ "§ § § §\n"(half_open ⊂ overlap, half_open ⊆ overlap, half_open ⊂ disjoint, half_open ⊆ disjoint)
 
     # Extreme i64 boundaries without overflow
-    let int min_i ← -9223372036854775808
-    let int max_i ← 9223372036854775807
-    let range<int> excl_max ← min_i ‥ max_i
-    let range<int> incl_max_m1 ← min_i … max_i - 1
-    let range<int> full_i ← min_i … max_i
+    let signed min_i ← -9223372036854775808
+    let signed max_i ← 9223372036854775807
+    let range<signed> excl_max ← min_i ‥ max_i
+    let range<signed> incl_max_m1 ← min_i … max_i - 1
+    let range<signed> full_i ← min_i … max_i
     console.out ⇇ "§ § §\n"(excl_max ⊆ incl_max_m1, excl_max ⊇ incl_max_m1, excl_max ⊂ incl_max_m1)
     console.out ⇇ "§ § §\n"(excl_max ⊂ full_i, full_i ⊃ excl_max, min_i ‥ min_i ⊆ max_i ‥ max_i)
 

@@ -85,7 +85,7 @@ class LexerImportResult {
     let string limitations_sha256
     let LexerLimitationReport ∪ none limitations
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 fn opt_str_val(string ∪ none s) → value {
@@ -120,7 +120,7 @@ fn sha256_hex_text(string text) → string {
     }
 }
 
-fn lexer_failure(string package_name, string dest, diagnostic.Diagnostic diag, int exit_code) → LexerImportResult {
+fn lexer_failure(string package_name, string dest, diagnostic.Diagnostic diag, signed exit_code) → LexerImportResult {
     return LexerImportResult { ok ← false, package_name ← package_name, dest ← dest, generated_path ← "", report_path ← "", limitations_path ← "", faber_source ← "", exported_names ← [], report_sha256 ← "", limitations_json ← "", limitations_sha256 ← "", limitations ← null, error ← diag, exit_code ← exit_code }
 }
 

@@ -21,10 +21,10 @@ main {
     console.write_line("join=§|§|§"(parts.join(","), parts.join(" :: "), empty_s.join(",")))
 
     # 2. at / added / sink
-    mut list<int> nums ← [10, 20, 20, 30]
+    mut list<signed> nums ← [10, 20, 20, 30]
     console.write_line("at=§,§"(nums.at(1) ⊥ -1, nums.at(9) ⊥ -1))
     console.write_line("at_neg=§"(nums.at(-1) ⊥ -1))
-    let list<int> more ← nums.added(40)
+    let list<signed> more ← nums.added(40)
     console.write_line("added=§,§,§"(more.length(), nums.length(), more[4]))
     nums.sink(50)
     console.write_line("sink=§,§"(nums.length(), nums[4]))
@@ -47,8 +47,8 @@ main {
     mut list<string> strs ← ["b", "a", "b", "c"]
 
     # 4. bisect (default lower + <via upper>)
-    let list<int> sorted_i ← [10, 20, 20, 30]
-    let list<int> empty_i ← []
+    let list<signed> sorted_i ← [10, 20, 20, 30]
+    let list<signed> empty_i ← []
     let list<float> sorted_f ← [1.0, 2.0, 2.0, 3.0]
     let list<string> sorted_s ← ["a", "b", "b", "c"]
     console.write_line("bi_i=§,§,§,§"(sorted_i.bisect(20), sorted_i.bisect<via upper>(20), empty_i.bisect(1), sorted_i.bisect(99)))
@@ -56,8 +56,8 @@ main {
     console.write_line("bi_s=§,§"(sorted_s.bisect("b"), sorted_s.bisect<via upper>("b")))
 
     # 5. remove_first / remove_last
-    let int ∪ none rf ← nums.remove_first()
-    let int ∪ none rl ← nums.remove_last()
+    let signed ∪ none rf ← nums.remove_first()
+    let signed ∪ none rl ← nums.remove_last()
     console.write_line("rem_i=§,§,§"(rf ⁇ -1, rl ⁇ -1, nums.length()))
     console.write_line("rem_f=§,§"(fs.remove_first() ⁇ -1.0, efs.remove_last() ⁇ -1.0))
     console.write_line("rem_s=§,§"(strs.remove_first() ⁇ "?", strs.remove_last() ⁇ "?"))
@@ -65,7 +65,7 @@ main {
     console.write_line("rem_se=§,§"(mut_empty_s.remove_first() ⁇ "?", mut_empty_s.remove_last() ⁇ "?"))
 
     # 6. insert / swap (valid + OOB leaves list unchanged)
-    mut int ins_ok ← 0
+    mut signed ins_ok ← 0
 
     do {
         nums.insert(1, 15)
@@ -75,7 +75,7 @@ main {
         ins_ok ← -1
     }
 
-    mut int ins_oob ← 0
+    mut signed ins_oob ← 0
 
     do {
         nums.insert(99, 15)
@@ -85,7 +85,7 @@ main {
         ins_oob ← -1
     }
 
-    mut int sw_ok ← 0
+    mut signed sw_ok ← 0
 
     do {
         nums.swap(0, 1)
@@ -95,7 +95,7 @@ main {
         sw_ok ← -1
     }
 
-    mut int sw_oob ← 0
+    mut signed sw_oob ← 0
 
     do {
         nums.swap(0, 99)
@@ -107,7 +107,7 @@ main {
 
     console.write_line("mut_i=§,§,§,§,§,§,§"(ins_ok, ins_oob, sw_ok, sw_oob, nums.length(), nums[0], nums[1]))
 
-    mut int fins_oob ← 0
+    mut signed fins_oob ← 0
 
     do {
         fs.insert(-1, 9.0)
@@ -120,9 +120,9 @@ main {
     console.write_line("mut_f=§,§"(fins_oob, fs.length()))
 
     # 7. maximum / minimum
-    let list<int> base_i ← [1, 5, 3]
-    let list<int> mx_i ← base_i.maximum(2)
-    let list<int> mn_i ← base_i.minimum(2)
+    let list<signed> base_i ← [1, 5, 3]
+    let list<signed> mx_i ← base_i.maximum(2)
+    let list<signed> mn_i ← base_i.minimum(2)
     let list<float> base_f ← [1.0, 5.0, nan]
     let list<float> mx_f ← base_f.maximum(2.0)
     let list<float> mn_f ← base_f.minimum(2.0)
@@ -130,29 +130,29 @@ main {
     console.write_line("mm_f=§,§,§,§,§,§"(mx_f[0], mx_f[1], mx_f[2], mn_f[0], mn_f[1], mn_f[2]))
 
     # 8. drop / take / take_last (valid + bounds recovery)
-    let list<int> d1 ← nums.drop(1) ⊥ []
-    let list<int> t1 ← nums.take(2) ⊥ []
-    let list<int> tl1 ← nums.take_last(2) ⊥ []
-    let list<int> d_neg ← [1, 2].drop(-1) ⊥ [-9]
-    let list<int> d_big ← [1, 2].drop(3) ⊥ [-9]
-    let list<int> t_big ← [1, 2].take(3) ⊥ [-9]
-    let list<int> tl_big ← [1, 2].take_last(3) ⊥ [-9]
+    let list<signed> d1 ← nums.drop(1) ⊥ []
+    let list<signed> t1 ← nums.take(2) ⊥ []
+    let list<signed> tl1 ← nums.take_last(2) ⊥ []
+    let list<signed> d_neg ← [1, 2].drop(-1) ⊥ [-9]
+    let list<signed> d_big ← [1, 2].drop(3) ⊥ [-9]
+    let list<signed> t_big ← [1, 2].take(3) ⊥ [-9]
+    let list<signed> tl_big ← [1, 2].take_last(3) ⊥ [-9]
     console.write_line("win=§,§,§,§,§,§,§"(d1.length(), t1.length(), tl1.length(), d_neg[0], d_big[0], t_big[0], tl_big[0]))
 
     # 9. argsort (stable ties, float total order, strings)
-    let list<int> ties ← [10, 20, 20, 10]
-    let list<int> ta ← ties.argsort()
-    let list<int> td ← ties.argsort<via desc>()
+    let list<signed> ties ← [10, 20, 20, 10]
+    let list<signed> ta ← ties.argsort()
+    let list<signed> td ← ties.argsort<via desc>()
     console.write_line("as_i=§,§,§,§|§,§,§,§"(ta[0], ta[1], ta[2], ta[3], td[0], td[1], td[2], td[3]))
 
     let list<float> f_ord ← [0.0, inf, nan, -inf, -0.0]
-    let list<int> fa ← f_ord.argsort()
-    let list<int> fd ← f_ord.argsort<via desc>()
+    let list<signed> fa ← f_ord.argsort()
+    let list<signed> fd ← f_ord.argsort<via desc>()
     console.write_line("as_f=§,§,§,§,§|§,§,§,§,§"(fa[0], fa[1], fa[2], fa[3], fa[4], fd[0], fd[1], fd[2], fd[3], fd[4]))
 
     let list<string> s_ord ← ["b", "a", "b", "c"]
-    let list<int> sa ← s_ord.argsort()
-    let list<int> sd ← s_ord.argsort<via desc>()
+    let list<signed> sa ← s_ord.argsort()
+    let list<signed> sd ← s_ord.argsort<via desc>()
     console.write_line("as_s=§,§,§,§|§,§,§,§"(sa[0], sa[1], sa[2], sa[3], sd[0], sd[1], sd[2], sd[3]))
 
     # 10. list<float>.contains / sum / first / last
@@ -176,7 +176,7 @@ main {
     }
 
     # 12. map has / at / put / get (int + float + string values)
-    mut map<string, int> mi ← {"a": 1}
+    mut map<string, signed> mi ← {"a": 1}
     mi.put("b", 2)
     console.write_line("mi=§,§,§,§,§,§"(mi.has("a"), mi.has("z"), mi.at("b") ⊥ -1, mi.at("z") ⊥ -1, mi.get("a") ⁇ -1, mi.get("z") ⁇ -1))
 

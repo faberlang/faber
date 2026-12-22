@@ -61,14 +61,14 @@ list keeps its length. A minimum of one or more makes the list never empty, so
 import from "norma:console"
 
 main {
-    mut list<int, [1 … ∞]> xs ← [1, 2, 3]
+    mut list<signed, [1 … ∞]> xs ← [1, 2, 3]
     console.out ⇇ "§\n"(xs.first())
     console.out ⇇ "§\n"(xs.last())
     console.out ⇇ "§\n"(xs.length())
     xs.append(4)
     console.out ⇇ "§\n"(xs)
 
-    mut list<int, [2 ‥ 5]> ys ← [10, 20]
+    mut list<signed, [2 ‥ 5]> ys ← [10, 20]
 
     do {
         ys.append(30)
@@ -94,10 +94,10 @@ main {
 
     console.out ⇇ "§\n"(ys)
 
-    let list<int> plain ← [7, 8]
-    let list<int, [0 … ∞]> open ← plain
-    let list<int, [3]> sized ← [1, 2, 3]
-    let list<int, [0 … 3]> same ← copy sized
+    let list<signed> plain ← [7, 8]
+    let list<signed, [0 … ∞]> open ← plain
+    let list<signed, [3]> sized ← [1, 2, 3]
+    let list<signed, [0 … 3]> same ← copy sized
     console.out ⇇ "§\n"(open)
     console.out ⇇ "§\n"(same)
 }

@@ -24,7 +24,7 @@ import from "norma:console"
 # This exemplum intentionally fails to compile: the guard returns on one path
 # and falls off the end of the function on the other.
 
-fn f(int a) → int {
+fn f(signed a) → signed {
     if a ≻ 0 {
         return 1
     }

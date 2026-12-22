@@ -40,7 +40,7 @@ fn imported_json_struct_keeps_conversion_opt_in() {
     for annotated in [true, false] {
         let annotation = if annotated { "@ json {}" } else { "" };
         let producer = analyze(&format!(
-            "@ publica\n{annotation}\ngenus Data {{ varia numerus value }}"
+            "@ publica\n{annotation}\ngenus Data {{ varia signatus value }}"
         ));
         let interface = extract_file_interface_with_identity(
             &producer,
@@ -135,7 +135,7 @@ fn extract_file_interface_round_trips_public_commune_fields() {
             textus message
 
             Incompatible,
-            ElementMismatch { numerus expected numerus actual }
+            ElementMismatch { signatus expected signatus actual }
         }
         ",
     );
@@ -504,7 +504,7 @@ fn imported_nondum_function_is_usable_where_its_gate_does_not_apply() {
 
 const NONDUM_GENUS_PRODUCER: &str = r#"@ publica
 genus Nexus {
-    varia numerus id
+    varia signatus id
 
     @ nondum "pending host dispatch"
     functio claude() → vacuum
@@ -514,7 +514,7 @@ genus Nexus {
         tacet
     }
 
-    functio lege() → numerus {
+    functio lege() → signatus {
         redde ego.id
     }
 }
@@ -599,15 +599,15 @@ fn imported_nondum_method_is_refused_through_the_extracted_interface() {
 
 const SIZED_PRODUCER: &str = r"@ publica
 genus Block {
-    varia numerus scale
-    varia lista<numerus, magnitudo 4> qs
+    varia signatus scale
+    varia lista<signatus, magnitudo 4> qs
 }
 
 @ publica
-typus Quad = lista<numerus, magnitudo 4>
+typus Quad = lista<signatus, magnitudo 4>
 
 @ publica
-typus Window = lista<numerus, magnitudo 2…5>
+typus Window = lista<signatus, magnitudo 2…5>
 ";
 
 fn sized_producer_interface() -> radix_module::file_interface::FileInterface {
@@ -690,9 +690,9 @@ fn imported_sized_aliases_allow_indexed_reads() {
     analyze_sized_consumer(
         r#"importa ex "sized:types" sized
 
-functio quad(sized.Quad q) → numerus { redde q[2] }
-functio fenestra(sized.Window w) → numerus { redde w[0] }
-functio extrema() → numerus {
+functio quad(sized.Quad q) → signatus { redde q[2] }
+functio fenestra(sized.Window w) → signatus { redde w[0] }
+functio extrema() → signatus {
     varia sized.Window lo ← [1, 2]
     varia sized.Window hi ← [1, 2, 3, 4, 5]
     redde lo[0] + hi[4]
@@ -703,7 +703,7 @@ functio extrema() → numerus {
 
     for values in ["[1]", "[1, 2, 3, 4, 5, 6]"] {
         let source = format!(
-            "importa ex \"sized:types\" sized\nfunctio vacua() → numerus {{\n    varia sized.Window w ← {values}\n    redde w[0]\n}}\n"
+            "importa ex \"sized:types\" sized\nfunctio vacua() → signatus {{\n    varia sized.Window w ← {values}\n    redde w[0]\n}}\n"
         );
         let diagnostics = analyze_sized_consumer(&source)
             .expect_err("a list outside the imported range must be rejected");
@@ -720,8 +720,8 @@ fn imported_sized_alias_returns_preserve_named_place_refusal() {
     let diagnostics = analyze_sized_consumer(
         r#"importa ex "sized:types" sized
 
-functio quad(sized.Quad q) → lista<numerus, magnitudo 4> { redde q }
-functio fenestra(sized.Window w) → lista<numerus, magnitudo 2…5> { redde w }
+functio quad(sized.Quad q) → lista<signatus, magnitudo 4> { redde q }
+functio fenestra(sized.Window w) → lista<signatus, magnitudo 2…5> { redde w }
 "#,
     )
     .expect_err("returning imported bounded parameters by name is refused");
@@ -743,11 +743,11 @@ functio fenestra(sized.Window w) → lista<numerus, magnitudo 2…5> { redde w }
     analyze_sized_consumer(
         r#"importa ex "sized:types" sized
 
-functio quad(sized.Quad q) → lista<numerus, magnitudo 4> {
+functio quad(sized.Quad q) → lista<signatus, magnitudo 4> {
     sit sized.Quad owned ← exemplum q
     redde owned
 }
-functio fenestra(sized.Window w) → lista<numerus, magnitudo 2…5> {
+functio fenestra(sized.Window w) → lista<signatus, magnitudo 2…5> {
     sit sized.Window owned ← exemplum w
     redde owned
 }
@@ -761,16 +761,16 @@ fn imported_sized_list_field_and_aliases_keep_their_size_rules() {
     analyze_sized_consumer(
         r#"importa ex "sized:types" sized
 
-functio lege(sized.Block b) → numerus {
+functio lege(sized.Block b) → signatus {
     redde b.qs[2] + b.scale
 }
 
-functio quad(sized.Quad q) → lista<numerus, magnitudo 4> {
+functio quad(sized.Quad q) → lista<signatus, magnitudo 4> {
     sit sized.Quad owned ← exemplum q
     redde owned
 }
 
-functio fenestra(sized.Window w) → lista<numerus, magnitudo 2…5> {
+functio fenestra(sized.Window w) → lista<signatus, magnitudo 2…5> {
     sit sized.Window owned ← exemplum w
     redde owned
 }
@@ -783,8 +783,8 @@ functio fenestra(sized.Window w) → lista<numerus, magnitudo 2…5> {
     let diagnostics = analyze_sized_consumer(
         r#"importa ex "sized:types" sized
 
-functio lege(sized.Block b) → lista<numerus, magnitudo 8> {
-    sit lista<numerus, magnitudo 4> qs ← exemplum b.qs
+functio lege(sized.Block b) → lista<signatus, magnitudo 8> {
+    sit lista<signatus, magnitudo 4> qs ← exemplum b.qs
     redde qs
 }
 "#,
@@ -799,7 +799,7 @@ functio lege(sized.Block b) → lista<numerus, magnitudo 8> {
     let diagnostics = analyze_sized_consumer(
         r#"importa ex "sized:types" sized
 
-functio vacua() → numerus {
+functio vacua() → signatus {
     varia sized.Window w ← [1]
     redde w[0]
 }
@@ -960,14 +960,14 @@ fn imported_receiver_writes_are_preserved_for_pure_closures() {
     let producer = analyze(
         r"@ publica
 genus Capsa {
-    varia numerus valor
+    varia signatus valor
     functio grow() purus → vacuum { ego.valor ↑ }
     functio grow_twice() purus → vacuum { ego.grow() }
     functio grow_alias() purus → vacuum { varia Capsa alias ← ego alias.valor ↑ }
     functio via_alias() purus → vacuum { ego.grow_alias() }
-    functio read() purus → numerus { redde ego.valor }
+    functio read() purus → signatus { redde ego.valor }
     functio noop() purus → vacuum { }
-    functio read_local() purus → numerus { varia numerus n ← ego.valor redde n }
+    functio read_local() purus → signatus { varia signatus n ← ego.valor redde n }
 }",
     );
     let interface =
@@ -1042,7 +1042,7 @@ genus Capsa {
         "consumer.fab",
         r#"importa ex "model:types" model
 incipit {
-    sit () captura purus → numerus f ← functio () captura purus → numerus {
+    sit () captura purus → signatus f ← functio () captura purus → signatus {
         varia model.Capsa box ← model.Capsa { valor = 1 }
         box.grow_alias()
         redde box.valor
@@ -1070,7 +1070,7 @@ incipit {
             r#"importa ex "model:types" model
 incipit {{
     varia model.Capsa box ← model.Capsa {{ valor = 1 }}
-    sit () captura purus → numerus f ← functio () captura purus → numerus {{
+    sit () captura purus → signatus f ← functio () captura purus → signatus {{
         box.{method}()
         redde box.valor
     }}
@@ -1114,7 +1114,7 @@ fn imported_receiver_writes_seed_provider_wrappers_across_three_modules() {
     let producer = analyze(
         r"@ publica
 genus Capsa {
-    varia numerus valor
+    varia signatus valor
     functio grow() purus → vacuum { ego.valor ↑ }
 }",
     );
@@ -1155,8 +1155,8 @@ genus Custos {
     functio poke() purus → vacuum { ego.inner.grow() }
     functio poke_twice() purus → vacuum { ego.poke() }
  }
- functio outer(Custos box) → numerus {
-    sit () captura purus → numerus f ← functio () captura purus → numerus { box.poke_twice() redde 1 }
+ functio outer(Custos box) → signatus {
+    sit () captura purus → signatus f ← functio () captura purus → signatus { box.poke_twice() redde 1 }
     redde f()
  }"#;
     let local_result = analyze_source(
@@ -1215,8 +1215,8 @@ genus Custos {
     for (method, accepted) in [("poke", false), ("poke_twice", false), ("noop", true)] {
         let source = format!(
             r#"importa ex "wrap:types" wrap
-functio outer(wrap.Custos box) → numerus {{
-    sit () captura purus → numerus f ← functio () captura purus → numerus {{
+functio outer(wrap.Custos box) → signatus {{
+    sit () captura purus → signatus f ← functio () captura purus → signatus {{
         box.{method}()
         redde 1
     }}
@@ -1480,7 +1480,7 @@ fn assoc_size_analyzed_supplier_round_trip_with_defaults() {
         InterfaceAssocSizeSupply as Supply, InterfaceAssocSizeSupplyRow as Row,
     };
     let analysis = analyze(
-        "@ publica\ngenus Capsa<magnitudo D> { fixum magnitudo N = D varia numerus x = 7 }\n@ publica\ngenus Lapis { fixum magnitudo N = 4 }",
+        "@ publica\ngenus Capsa<magnitudo D> { fixum magnitudo N = D varia signatus x = 7 }\n@ publica\ngenus Lapis { fixum magnitudo N = 4 }",
     );
     let interface = extract_file_interface_with_identity(
         &analysis,

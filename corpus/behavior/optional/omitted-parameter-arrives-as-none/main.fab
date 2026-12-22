@@ -9,13 +9,13 @@ import from "norma:console"
 
 # A nullable parameter defaulted to null receives none when its argument is omitted and
 # the value otherwise.
-fn take(int ∪ none n coalesce null) → string {
+fn take(signed ∪ none n coalesce null) → string {
     if n ⊨ none then return "all"
 
     return "§"(n + 1)
 }
 
-fn pick(int ∪ none n coalesce null) → int {
+fn pick(signed ∪ none n coalesce null) → signed {
     return n coalesce 10
 }
 

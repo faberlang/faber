@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-class Cell { mut int value }
+class Cell { mut signed value }
 class Box {
     mut Cell child
 

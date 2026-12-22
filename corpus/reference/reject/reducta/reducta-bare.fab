@@ -15,6 +15,6 @@ check_only = true
 
 +++ faber
 
-functio total(tensor<numerus, [4]> values) → numerus {
+functio total(tensor<signatus, [4]> values) → signatus {
     redde reducta ex values
 }

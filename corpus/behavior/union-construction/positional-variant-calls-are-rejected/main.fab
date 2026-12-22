@@ -6,7 +6,7 @@ diagnostics = ["E1881"]
 +++ faber
 discretio Forma {
     Plena {
-        numerus res
+        signatus res
     },
     Vacua
 }

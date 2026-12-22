@@ -3,18 +3,18 @@ locale = "en"
 
 +++ faber
 interface A {
-    fn a() → int
+    fn a() → signed
 }
 
 interface B {
-    fn b() → int
+    fn b() → signed
 }
 
-fn count(map<string, A ∩ B> m) → int {
+fn count(map<string, A ∩ B> m) → signed {
     return m.length()
 }
 
-fn forward(map<string, A ∩ B> m) → int {
+fn forward(map<string, A ∩ B> m) → signed {
     return count(m)
 }
 

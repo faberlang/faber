@@ -1,3 +1,3 @@
-fn probe(int ∪ string u) {
+fn probe(signed ∪ string u) {
     print u.length
 }

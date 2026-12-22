@@ -6,8 +6,8 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(numerus x) → numerus {
-    varia numerus n ← 0
+functio f(signatus x) → signatus {
+    varia signatus n ← 0
 
     itera ante 3 sit i {
         itera ab 1 … 5 sit j {

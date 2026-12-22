@@ -15,7 +15,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn dynamic_shape() → list<int> {
+fn dynamic_shape() → list<signed> {
     return [2, 3]
 }
 
@@ -25,9 +25,9 @@ main {
     let tf32[3] row ← [1.0, 2.0, 3.0] ↦ tensor<f32, [3]>
     let tensor<f32, [2, 3]> missing_witness ← row.expanded([2, 3])
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
-    let list<int> dyn_shape ← dynamic_shape()
+    let list<signed> dyn_shape ← dynamic_shape()
     let tensor<f32, size dyn_shape> unknown_rank ← flat ↦ tensor<f32, size dyn_shape>
-    let list<int> ordinary ← [7, 3]
+    let list<signed> ordinary ← [7, 3]
     console.out ⇇ "§\n"(underdetermined.length())
     console.out ⇇ "§\n"(missing_witness.length())
     console.out ⇇ "§\n"(unknown_rank.length())

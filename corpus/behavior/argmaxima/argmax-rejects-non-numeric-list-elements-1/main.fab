@@ -8,6 +8,6 @@ importa ex "norma:console"
 
 incipit {
     sit lista<textus> xs ← vacua
-    sit numerus ∪ nihil winner ← xs.argmaxima()
+    sit signatus ∪ nihil winner ← xs.argmaxima()
     console.out ⇇ "§\n"( winner)
 }

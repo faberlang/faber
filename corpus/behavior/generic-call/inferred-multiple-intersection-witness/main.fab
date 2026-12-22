@@ -13,15 +13,15 @@ interface Salutans {
     fn saluta() → string
 }
 
-fn peek<T, U>(T ∩ U x) → int {
+fn peek<T, U>(T ∩ U x) → signed {
     return 0
 }
 
-fn caller(Nomen ∩ Salutans ns) → int {
+fn caller(Nomen ∩ Salutans ns) → signed {
     return peek(ns)
 }
 
-fn peek_fixed<T, U>(T ∩ U ∩ Nomen x) → int {
+fn peek_fixed<T, U>(T ∩ U ∩ Nomen x) → signed {
     return 0
 }
 
@@ -29,7 +29,7 @@ interface Tertius {
     fn third() → string
 }
 
-fn caller_fixed(Nomen ∩ Salutans ∩ Tertius ns) → int {
+fn caller_fixed(Nomen ∩ Salutans ∩ Tertius ns) → signed {
     return peek_fixed(ns)
 }
 
@@ -39,7 +39,7 @@ class Civis implements Nomen, Salutans {
     fn saluta() → string { return "hello" }
 }
 
-fn caller_class(Civis c) → int {
+fn caller_class(Civis c) → signed {
     return peek(c)
 }
 
@@ -47,30 +47,30 @@ fn record_value<T>(record<value: T> r) → T {
     return r.value
 }
 
-fn caller_record(record<value: int> r) → int {
+fn caller_record(record<value: signed> r) → signed {
     return record_value(r)
 }
 
-fn peek_nested<T, U>(list<T> ∩ U x) → int {
+fn peek_nested<T, U>(list<T> ∩ U x) → signed {
     return 0
 }
 
-fn caller_nested(list<Nomen> ∩ Salutans ns) → int {
+fn caller_nested(list<Nomen> ∩ Salutans ns) → signed {
     return peek_nested(ns)
 }
 
-fn seeded<T, U>(T first, map<string, T ∩ U> entries) → int {
+fn seeded<T, U>(T first, map<string, T ∩ U> entries) → signed {
     return 0
 }
 
-fn caller_seeded(Salutans first, map<string, Nomen ∩ Salutans> entries) → int {
+fn caller_seeded(Salutans first, map<string, Nomen ∩ Salutans> entries) → signed {
     return seeded(first, entries)
 }
 
-fn inspect_fields<Whole, K, V>(Whole ∩ record<values: map<K, V>> row) → int {
+fn inspect_fields<Whole, K, V>(Whole ∩ record<values: map<K, V>> row) → signed {
     return 0
 }
 
-fn caller_fields(record<values: map<string, int>> row) → int {
+fn caller_fields(record<values: map<string, signed>> row) → signed {
     return inspect_fields(row)
 }

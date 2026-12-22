@@ -23,8 +23,8 @@ import from "norma:console"
 # This exemplum intentionally fails to compile.
 
 main {
-    mut list<int> a ← [1, 2, 3]
-    mut mut list<int> b ← a
+    mut list<signed> a ← [1, 2, 3]
+    mut mut list<signed> b ← a
     a.append(4)
     console.out ⇇ "§\n"(b.length())
 }

@@ -19,23 +19,23 @@ import from "norma:console"
 # inferred-static-accept — Same-module static inference across unlabeled chains.
 # =============================================================================
 
-fn leaf(int x) → int {
+fn leaf(signed x) → signed {
     return x + 1
 }
 
-fn middle(int x) → int {
+fn middle(signed x) → signed {
     return leaf(x) * 2
 }
 
 class Offset {
-    let int bias
+    let signed bias
 
-    fn apply(int x) → int {
+    fn apply(signed x) → signed {
         return leaf(x) + self.bias
     }
 }
 
-fn compute(Offset off, int x) static → int {
+fn compute(Offset off, signed x) static → signed {
     return middle(x) + off.apply(x)
 }
 

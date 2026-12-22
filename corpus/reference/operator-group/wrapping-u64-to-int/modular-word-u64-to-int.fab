@@ -35,23 +35,23 @@ import from "norma:console"
 
 main {
     let wrapping<u64> h ← 16294208416658607535
-    let int r ← h % 200000001 ↦ int
+    let signed r ← h % 200000001 ↦ signed
     console.out ⇇ "§\n"(r)
-    let int low ← (h ∧ 255) ↦ int
+    let signed low ← (h ∧ 255) ↦ signed
     console.out ⇇ "§\n"(low)
-    let int top ← (h ⇒ 60) ↦ int
+    let signed top ← (h ⇒ 60) ↦ signed
     console.out ⇇ "§\n"(top)
-    let int q ← h / 4000000000000 ↦ int
+    let signed q ← h / 4000000000000 ↦ signed
     console.out ⇇ "§\n"(q)
-    let int total ← (h % 1000 + h % 7) ↦ int
+    let signed total ← (h % 1000 + h % 7) ↦ signed
     console.out ⇇ "§\n"(total)
 
     # Checked conversions keep a quotient or remainder wide when it still
     # exceeds the safe-number range, and normalize genuinely narrow results.
     let wrapping<u64> exact_h ← 18014398509481986
-    let int wide_q ← exact_h / 2 ↦ int
+    let signed wide_q ← exact_h / 2 ↦ signed
     console.out ⇇ "§\n"(wide_q)
-    let int wide_r ← exact_h % 18014398509481987 ↦ int
+    let signed wide_r ← exact_h % 18014398509481987 ↦ signed
     console.out ⇇ "§\n"(wide_r)
     let u32 narrow_q ← h / 4000000000000 ↦ u32
     console.out ⇇ "§\n"(narrow_q)

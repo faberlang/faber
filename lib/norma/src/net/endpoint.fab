@@ -11,5 +11,5 @@ locale = "en"
 @ public
 class Endpoint {
     mut string host
-    mut int port
+    mut signed port
 }

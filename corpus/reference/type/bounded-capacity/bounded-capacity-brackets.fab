@@ -20,13 +20,13 @@ main {
     let string[5] name ← "faber" ↦ string[5]
     let ascii[2] tag ← 'ok'
     let _ hex ← 255 ↦ ascii[_] via hex
-    let list<int, [4]> fixed ← [1, 2, 3]
-    let list<int, [1 … 4]> ranged ← [10, 20]
-    let list<int, [1 ‥ 4]> half ← [7]
+    let list<signed, [4]> fixed ← [1, 2, 3]
+    let list<signed, [1 … 4]> ranged ← [10, 20]
+    let list<signed, [1 ‥ 4]> half ← [7]
     let vector<f32, [2]> vec ← [1.0, 2.0] ↦ vector<f32, [2]>
-    mut queue<int, [4]> q ← empty
+    mut queue<signed, [4]> q ← empty
     q.append(9)
-    mut stack<int, [4]> st ← empty
+    mut stack<signed, [4]> st ← empty
     st.append(4)
     console.out ⇇ "§\n"(name)
     console.out ⇇ "§\n"(tag)

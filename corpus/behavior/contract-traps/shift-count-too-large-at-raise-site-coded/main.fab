@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # A shift count above 64 produces a value past the i64 return store.
-fn shift(int a, int count) → int {
+fn shift(signed a, signed count) → signed {
     return a ⇐ count
 }
 

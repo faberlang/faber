@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn fallible() → int ⇥ string {
+fn fallible() → signed ⇥ string {
     throw "call failed"
 }
 
@@ -17,7 +17,7 @@ fn report(string input, bool call) {
             fallible()
         }
 
-        let int result ← input ↦ int
+        let signed result ← input ↦ signed
         console.out ⇇ "§\n"(result)
     } catch err {
         match err {

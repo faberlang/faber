@@ -430,7 +430,7 @@ fn is_nullable_tensor(types: &TypeTable, ty: Option<TypeId>) -> bool {
 fn is_c_integer_word(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(peel_aliases(types, ty)),
-        Type::Primitive(Primitive::Int)
+        Type::Primitive(Primitive::Int | Primitive::Signed)
             | Type::SizedNumeric(
                 Primitive::Int,
                 NumericWidth::I8

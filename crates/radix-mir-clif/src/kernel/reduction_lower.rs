@@ -659,7 +659,7 @@ impl KernelLowerer<'_, '_> {
             let add = if float {
                 grouped.add_f64.ok_or("kernel grouped float add helper")?
             } else {
-                grouped.add_i64.ok_or("kernel grouped int add helper")?
+                grouped.add_i64.ok_or("kernel grouped signed add helper")?
             };
             let call = self.builder.ins().call(add, &[state, bucket, value]);
             let status = self.builder.inst_results(call)[0];

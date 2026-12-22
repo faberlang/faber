@@ -2,9 +2,9 @@
 locale = "en"
 
 +++ faber
-const int LIMIT = 40
+const signed LIMIT = 40
 
-const int OFFSET = -3
+const signed OFFSET = -3
 
 const u8 SMALL = 200
 
@@ -12,11 +12,11 @@ const bool VERBOSE = true
 
 const string GREETING = "hello"
 
-fn scaled(int x) → int {
+fn scaled(signed x) → signed {
     return x * LIMIT + OFFSET
 }
 
-fn headroom() → int {
+fn headroom() → signed {
     return SMALL + 55
 }
 
@@ -32,7 +32,7 @@ main {
         print "verbose"
     }
 
-    mut int total ← 0
+    mut signed total ← 0
 
     for exclusive LIMIT let i {
         total ← total + i

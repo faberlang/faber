@@ -9,9 +9,9 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 genus Tab {
-    fixum numerus Z = 3
+    fixum signatus Z = 3
     fixum textus NOMEN = "tabula"
-    varia numerus w = 1
+    varia signatus w = 1
 }
 
 incipit {

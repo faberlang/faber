@@ -204,11 +204,11 @@ fn shaped_rounding_is_uncommitted_whole_number() {
     accepts(
         "functio unconstrained(tensor<f32, [3]> t, vector<f32, magnitudo 3> v, matrix<f32, [2, 2]> m) → vacuum {\n\
          sit _ yt ← ⌊t⌋\n\
-         sit tensor<numerus, [3]> check_t ← yt\n\
+         sit tensor<signatus, [3]> check_t ← yt\n\
          sit _ yv ← ⌊v⌋\n\
-         sit vector<numerus, magnitudo 3> check_v ← yv\n\
+         sit vector<signatus, magnitudo 3> check_v ← yv\n\
          sit _ ym ← ⌊m⌋\n\
-         sit matrix<numerus, [2, 2]> check_m ← ym\n\
+         sit matrix<signatus, [2, 2]> check_m ← ym\n\
          }",
     );
     // Typed integer destinations & store policies materialize directly.

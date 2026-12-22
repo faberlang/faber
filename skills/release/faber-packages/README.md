@@ -51,12 +51,12 @@ There are two binding forms. A namespace import binds the module to a name (`imp
 
 ```fab file=src/geometry.fab
 @ public
-const int SIDES = 4
+const signed SIDES = 4
 
 @ public
 class Point {
-    let int x
-    let int y
+    let signed x
+    let signed y
 }
 
 @ public
@@ -64,7 +64,7 @@ fn origin() → Point {
     return Point { x ← 0, y ← 0 }
 }
 
-fn scale_factor() → int {
+fn scale_factor() → signed {
     return 2
 }
 

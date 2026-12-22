@@ -6,6 +6,6 @@ check_only = true
 
 +++ faber
 incipit {
-    sit lista<lista<numerus, [4]>> source ← [[1]]
+    sit lista<lista<signatus, [4]>> source ← [[1]]
     sit _ result ← [exemplum sparge source]
 }

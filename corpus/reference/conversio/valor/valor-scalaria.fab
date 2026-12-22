@@ -42,7 +42,7 @@ import from "norma:console"
 
 main {
     let value asInt ← 42
-    let int count ← asInt ↦ int
+    let signed count ← asInt ↦ signed
     assert count ≡ 42
     let value asFloat ← 3.5
     let float ratio ← asFloat ↦ float
@@ -63,7 +63,7 @@ main {
     let ascii token ← asAscii ↦ ascii
     assert token ≡ 'yes'
     let value bad ← "not-a-number"
-    let int recovered ← bad ↦ int ⊥ 0
+    let signed recovered ← bad ↦ signed ⊥ 0
     assert recovered ≡ 0
     console.out ⇇ "§\n"(count)
     console.out ⇇ "§\n"(ratio)

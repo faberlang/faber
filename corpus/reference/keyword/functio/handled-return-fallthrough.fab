@@ -41,7 +41,7 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   handled-return-fallthrough.expected — one line per print.
 
-fn risky(int n) → int ⇥ string {
+fn risky(signed n) → signed ⇥ string {
     if n ≻ 5 {
         throw "too big"
     }
@@ -50,9 +50,9 @@ fn risky(int n) → int ⇥ string {
 }
 
 # An empty handler: failure falls through to the code after the block.
-fn attempt(int n) → string ⇥ string {
+fn attempt(signed n) → string ⇥ string {
     do {
-        let int v ← risky(n)
+        let signed v ← risky(n)
         return "ok §"(v)
     }
     catch err {
@@ -62,9 +62,9 @@ fn attempt(int n) → string ⇥ string {
 }
 
 # A handler with a side effect that still falls through.
-fn recover(int n) → string ⇥ string {
+fn recover(signed n) → string ⇥ string {
     do {
-        let int v ← risky(n)
+        let signed v ← risky(n)
         return "ok §"(v)
     }
     catch err {
@@ -75,9 +75,9 @@ fn recover(int n) → string ⇥ string {
 }
 
 # A handler that leaves: through the function's own ⇥ channel.
-fn escalate(int n) → string ⇥ string {
+fn escalate(signed n) → string ⇥ string {
     do {
-        let int v ← risky(n)
+        let signed v ← risky(n)
         return "ok §"(v)
     }
     catch err {

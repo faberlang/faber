@@ -2031,7 +2031,7 @@ fn validate_integer_id_array(ids_ty: TypeId, types: &TypeTable, op: &str) -> Res
         Ok(())
     } else {
         Err(format!(
-            "{op} IDs must have a literal integer lista<numerus> array type"
+            "{op} IDs must have a literal integer lista<signatus> array type"
         ))
     }
 }

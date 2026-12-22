@@ -7,7 +7,7 @@ diagnostics = ["E0739"]
 import from "norma:console"
 
 main {
-    let int n ← 3
-    ref int m ← n
+    let signed n ← 3
+    ref signed m ← n
     console.out ⇇ "§\n"(m)
 }

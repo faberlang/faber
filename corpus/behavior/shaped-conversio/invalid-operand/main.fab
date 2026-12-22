@@ -3,6 +3,6 @@ locale = "la"
 diagnostics = ["E1855"]
 
 +++ faber
-functio bad(numerus src) {
+functio bad(signatus src) {
     sit _ dest ← src ↠ f32
 }

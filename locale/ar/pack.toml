@@ -264,7 +264,6 @@ RangeFault = "RangeFault"
 ArithmeticaFault = "ArithmeticaFault"
 ascii = "أسكي"
 textus = "نص"
-numerus = "عدد"
 modulus = "نوع_حلقة"
 saturatus = "مشبع"
 exactus = "دقيق"
@@ -785,7 +784,7 @@ help = "أغلق قائمة وسائط النوع بـ `>` قبل `(` الخاص
 
 [diagnostics.E0117]
 message = "مطلوب قوس إغلاق معقوص بعد جسم الصنف"
-help = "أغلق الصنف بعد أعضائه، كما في `{genus} Name {{ {sit} {numerus} value }`"
+help = "أغلق الصنف بعد أعضائه، كما في `{genus} Name {{ {sit} {signatus} value }`"
 
 [diagnostics.E0118]
 message = "مطلوب `∴` بعد توقيع الإغلاق"
@@ -1177,7 +1176,7 @@ help = "بعد معاملات نوع السجل، ابدأ حقوله بـ `{{`"
 
 [diagnostics.E0215]
 message = "يجب أن يكون معامل نوع `{ratio}` مسمّى"
-help = "اكتب كل معامل نوع `{ratio}` بصيغة `field: type`، مثل `name: {numerus}`"
+help = "اكتب كل معامل نوع `{ratio}` بصيغة `field: type`، مثل `name: {signatus}`"
 
 [diagnostics.E0216]
 message = "مطلوب `>` بعد معاملات نوع `{ratio}`"
@@ -1273,11 +1272,11 @@ help = "قارن باستخدام `≡` لـ `{verum}` أو `{falsum}`؛ واس�
 
 [diagnostics.E0239]
 message = "مطلوب قوس إغلاق بعد جسم المخطط"
-help = "أغلق المخطط بعد أعمدته، كما في `{schema} Name {{ {columna} {numerus} id }`"
+help = "أغلق المخطط بعد أعمدته، كما في `{schema} Name {{ {columna} {signatus} id }`"
 
 [diagnostics.E0240]
 message = "مطلوب قوس فتح لجسم المخطط"
-help = "ابدأ جسم المخطط بـ `{{`، كما في `{schema} Name {{ {columna} {numerus} id }`"
+help = "ابدأ جسم المخطط بـ `{{`، كما في `{schema} Name {{ {columna} {signatus} id }`"
 
 [diagnostics.E0241]
 message = "مطلوب `)` بعد وسائط `{scriptum}`"
@@ -1389,7 +1388,7 @@ help = "أبقِ `←` للروابط العادية؛ تستخدم الرواب
 
 [diagnostics.E0268]
 message = "يتطلب الإسناد الموجّه بالتحويل `↤` نوع وجهة محددًا"
-help = "اكتب نوعًا محددًا للرابط، مثل `{sit} {numerus} x ↤ value`"
+help = "اكتب نوعًا محددًا للرابط، مثل `{sit} {signatus} x ↤ value`"
 
 [diagnostics.E0269]
 message = "الفواصل لا تفصل أعضاء كتلة التصريح"
@@ -1424,7 +1423,7 @@ message = "عدد صحيح في حرفية JSON خارج نطاق 64 بت الم
 help = "للحفاظ على دقة عدد صحيح كبير، حلّل نص JSON باستخدام `json.parse` بدلًا من ذلك"
 
 [diagnostics.E0277]
-message = "حرفية العدد الصحيح في JSON تتجاوز الحد الأدنى لـ `{numerus}`"
+message = "حرفية العدد الصحيح في JSON تتجاوز الحد الأدنى لـ `{signatus}`"
 help = "اكتب القيمة كعدد عشري أو كسلسلة نصية"
 
 [diagnostics.E0278]
@@ -1921,7 +1920,7 @@ help = "اكتب المواصفة بين علامتي تنصيص، مثل `x ¶ 
 
 [diagnostics.E0403]
 message = "لا يمكن أن يكون تعبير الفرز أو الاختزال مصدرًا لحلقة"
-help = "اربطه باسم أولًا، ثم كرّر على الاسم: `{sit} {lista}<{numerus}> ys ← {ordinata} {via} {ascendens} {ex} xs`، ثم `{itera} {ex} ys {sit} x`"
+help = "اربطه باسم أولًا، ثم كرّر على الاسم: `{sit} {lista}<{signatus}> ys ← {ordinata} {via} {ascendens} {ex} xs`، ثم `{itera} {ex} ys {sit} x`"
 
 [diagnostics.E0404]
 message = "`{glyph}` عامل ملغى؛ نفي `≡` يُكتب `{replacement}`"
@@ -2685,7 +2684,7 @@ help = "اكتب `{magnitudo} _` للعدد أو السعة المستنتَجة
 
 [diagnostics.E0594]
 message = "تُكتب السعة بعد `{magnitudo}`"
-help = "اكتب `{queue}<{numerus}, {magnitudo} 4>` أو `{stack}<{numerus}, {magnitudo} 4>` أو `{textus}<{magnitudo} 8>` أو `{ascii}<{magnitudo} 8>` لسعة لا تتجاوز هذا الحد؛ الرقم المجرد ليس سعة"
+help = "اكتب `{queue}<{signatus}, {magnitudo} 4>` أو `{stack}<{signatus}, {magnitudo} 4>` أو `{textus}<{magnitudo} 8>` أو `{ascii}<{magnitudo} 8>` لسعة لا تتجاوز هذا الحد؛ الرقم المجرد ليس سعة"
 
 [diagnostics.E0595]
 message = "لا توجد جملة أو عنصر مخفَّض لإرفاق التعليق به"
@@ -2865,7 +2864,7 @@ message = "يأخذ `{intervallum}` حدًا واحدًا وخطوة اختيا�
 help = "اكتب `{intervallum}<T>` أو `{intervallum}<T, 2>` بنوع حدّ واحد وخطوة اختيارية من عدد صحيح حرفي موجب"
 
 [diagnostics.E0640]
-message = "يجب أن يكون نوع حدّ `{intervallum}` هو `{numerus}` أو `{instans}`"
+message = "يجب أن يكون نوع حدّ `{intervallum}` هو `{signatus}` أو `{instans}`"
 help = "استخدم نوعًا صحيحًا أو `{instans}` كحدّ للنطاق"
 
 [diagnostics.E0641]
@@ -2874,7 +2873,7 @@ help = "احذف الخطوة لحدود `{instans}`؛ اكتب `{intervallum}<{
 
 [diagnostics.E0642]
 message = "يجب أن تكون خطوة `{intervallum}` عددًا صحيحًا حرفيًا موجبًا"
-help = "استخدم عددًا صحيحًا حرفيًا موجبًا لخطوة وقت الترجمة، مثل `{intervallum}<{numerus}, 2>`"
+help = "استخدم عددًا صحيحًا حرفيًا موجبًا لخطوة وقت الترجمة، مثل `{intervallum}<{signatus}, 2>`"
 
 [diagnostics.E0643]
 message = "نتج تعبير غير صالح أثناء التخفيض"
@@ -2934,7 +2933,7 @@ help = "استخدم الوسائط الفعلية المُسمّاة عند ت�
 
 [diagnostics.E0657]
 message = "يُكتب عدد عناصر القائمة بعد `{magnitudo}`"
-help = "اكتب `{lista}<{numerus}, {magnitudo} 4>` لأربعة عناصر على الأكثر، أو `{lista}<{numerus}, {magnitudo} 1 … 8>` لنطاق؛ النطاق المجرد يحدّ قيمة لا عددًا"
+help = "اكتب `{lista}<{signatus}, {magnitudo} 4>` لأربعة عناصر على الأكثر، أو `{lista}<{signatus}, {magnitudo} 1 … 8>` لنطاق؛ النطاق المجرد يحدّ قيمة لا عددًا"
 
 [diagnostics.E0658]
 message = "يتطلب `{lista}` معامل نوع واحدًا"
@@ -3025,7 +3024,7 @@ message = "لا يمكن للنواة استخدام قيمة `{family}` ({site}
 help = "استخدم الموترات أو المتجهات أو المصفوفات أو أنواع القيم أو مجموعة محدودة بسعة ثابتة"
 
 [diagnostics.E0680]
-message = "لا يمكن للنواة استخدام `{numerus}` ({site})؛ تتطلب الأعداد الصحيحة في النواة عرضًا صريحًا"
+message = "لا يمكن للنواة استخدام `{signatus}` ({site})؛ تتطلب الأعداد الصحيحة في النواة عرضًا صريحًا"
 help = "اكتب `i32` أو `i64`"
 
 [diagnostics.E0681]
@@ -3082,7 +3081,7 @@ help = "صرّح بـ `⇥ {textus}` (رسالة ثابتة واحدة لكل م
 
 [diagnostics.E0694]
 message = "لا يمكن للنواة استخدام قائمة بلا حدّ أعلى للحجم ({site})؛ فهي تفرد كل خانة حتى الحد الأقصى"
-help = "امنح القائمة حجمًا ثابتًا منتهيًا، مثل `{lista}<{numerus}, {magnitudo} 1 … 8>`"
+help = "امنح القائمة حجمًا ثابتًا منتهيًا، مثل `{lista}<{signatus}, {magnitudo} 1 … 8>`"
 
 [diagnostics.E0695]
 message = "حلقة `∞` غير المحدودة غير مسموح بها داخل نواة أو منطقة جهاز"
@@ -3182,11 +3181,11 @@ help = "استخدم قيمًا غير سالبة للطرفين، إذ لا ي�
 
 [diagnostics.E0719]
 message = "يجب أن يكون طرف نطاق طول القائمة عددًا صحيحًا حرفيًا غير سالب أو `∞`"
-help = "استخدم قيمًا صحيحة أو علامات اللانهاية (`-∞` في الطرف الأدنى فقط)، مثل `{lista}<{numerus}, {magnitudo} 1 ‥ ∞>`؛ الأسماء وتعبيرات الحجم ليست حدودًا ثابتة"
+help = "استخدم قيمًا صحيحة أو علامات اللانهاية (`-∞` في الطرف الأدنى فقط)، مثل `{lista}<{signatus}, {magnitudo} 1 ‥ ∞>`؛ الأسماء وتعبيرات الحجم ليست حدودًا ثابتة"
 
 [diagnostics.E0720]
 message = "نطاق طول القائمة لا يقبل كلمة سياسة تخزين"
-help = "اكتب النطاق على القائمة، مثل `{lista}<{numerus}, {magnitudo} 1 … 8>`؛ فهو يوقع فخًا دائمًا، وتأخذ `{saturatus}` و`{exactus}` و`{modulus}` عرضًا عدديًا"
+help = "اكتب النطاق على القائمة، مثل `{lista}<{signatus}, {magnitudo} 1 … 8>`؛ فهو يوقع فخًا دائمًا، وتأخذ `{saturatus}` و`{exactus}` و`{modulus}` عرضًا عدديًا"
 
 [diagnostics.E0721]
 message = "نطاق طول القائمة لا يحوي أي طول"
@@ -3522,7 +3521,7 @@ help = "استخدم محرفًا واحدًا بالضبط للراية الق�
 
 [diagnostics.E0804]
 message = "يجب أن تستخدم أنواع قوائم CLI نوع عنصر مسمى"
-help = "استخدم نوع عنصر مسمى، مثل `{lista}<{textus}>` أو `{lista}<{numerus}>`"
+help = "استخدم نوع عنصر مسمى، مثل `{lista}<{textus}>` أو `{lista}<{signatus}>`"
 
 [diagnostics.E0805]
 message = "معامل {label} `{binding}` يتعارض مع ربط CLI عام"
@@ -3574,11 +3573,11 @@ help = "اترك متن `{incipit}` الجذري فارغًا، وضع سلوك 
 
 [diagnostics.E0817]
 message = "نوع عنصر قائمة CLI غير مدعوم `{type}`"
-help = "استخدم `{lista}` مع عناصر `{textus}` أو `{numerus}` أو `b8` لقائمة CLI"
+help = "استخدم `{lista}` مع عناصر `{textus}` أو `{signatus}` أو `b8` لقائمة CLI"
 
 [diagnostics.E0818]
 message = "نوع CLI غير مدعوم `{type}`"
-help = "استخدم `{textus}` أو `{numerus}` أو `{fractus}` أو `{bivalens}` أو `{ignotum}` أو نوع `{lista}` مدعومًا"
+help = "استخدم `{textus}` أو `{signatus}` أو `{fractus}` أو `{bivalens}` أو `{ignotum}` أو نوع `{lista}` مدعومًا"
 
 [diagnostics.E0819]
 message = "بنية نوع CLI غير مدعومة"
@@ -3742,7 +3741,7 @@ help = "انسخ من قيمة من نوع `{genus}` نفسه"
 
 [diagnostics.E0859]
 message = "يتطلب الإسناد الموجَّه بالتحويل `↤` نوع وجهة محسومًا"
-help = "اكتب نوعًا ملموسًا للوجهة، مثل `{sit} {numerus} x ↤ value`"
+help = "اكتب نوعًا ملموسًا للوجهة، مثل `{sit} {signatus} x ↤ value`"
 
 [diagnostics.E0860]
 message = "عدم تطابق قناة فشل `{conversio}` المنتشر"
@@ -3754,7 +3753,7 @@ help = "اجعل القيمة البديلة لـ `⊥` قيمةً من نوع �
 
 [diagnostics.E0862]
 message = "نوع عنصر `{copia}` غير قابل للتجزئة"
-help = "استخدم عناصر قابلة للتجزئة مثل `{textus}` أو `{numerus}` أو `{iuncta}` بأجزاء قابلة للتجزئة؛ وتجنّب `{fractus}` و`{json}` والتعابير النمطية والمجموعات القابلة للتعديل"
+help = "استخدم عناصر قابلة للتجزئة مثل `{textus}` أو `{signatus}` أو `{iuncta}` بأجزاء قابلة للتجزئة؛ وتجنّب `{fractus}` و`{json}` والتعابير النمطية والمجموعات القابلة للتعديل"
 
 [diagnostics.E0863]
 message = "لا يمكن لـ `⇇` نسخ القيمة `{value}` إلى الهدف `{target}`"
@@ -3930,7 +3929,7 @@ help = "حوّل العدد الصحيح صراحةً باستخدام `↦`"
 
 [diagnostics.E0906]
 message = "يجب أن يكون نوع حد النطاق عددًا صحيحًا أو لحظة"
-help = "استخدم حدود `{numerus}` أو `{instans}`؛ كما تعمل أنواع `{numerus}` و`{instans}` المحدَّدة الحجم"
+help = "استخدم حدود `{signatus}` أو `{instans}`؛ كما تعمل أنواع `{signatus}` و`{instans}` المحدَّدة الحجم"
 
 [diagnostics.E0907]
 message = "خطوة القيمة غير مدعومة لهذا النطاق"
@@ -4193,7 +4192,7 @@ message = "مطلوب مُعاملان رقميان"
 help = "استخدم قيمتين رقميتين لكلا مُعاملي هذا المُعامل"
 
 [diagnostics.E0972]
-message = "القيمة الحرفية الصحيحة خارج نطاق `{numerus}`"
+message = "القيمة الحرفية الصحيحة خارج نطاق `{signatus}`"
 help = "اكتب قيمةً من `-9223372036854775808` إلى `9223372036854775807`، أو خزّن قيمةً أكبر غير سالبة في خانة `u64`، أو أعلن الخانة `inf` لتحمل أي عدد صحيح"
 
 [diagnostics.E0973]
@@ -4590,7 +4589,7 @@ help = "استخدم قيم `{textus}` أو `{ascii}` على جانبي `+`؛ ن
 
 [diagnostics.E1072]
 message = "نوع مفتاح `{tabula}` غير قابل للتجزئة"
-help = "استخدم مفاتيح قابلة للتجزئة مثل `{textus}` أو `{numerus}` أو `{iuncta}` بأجزاء قابلة للتجزئة؛ تجنب `{fractus}` و`{json}` والتعابير النمطية والمجموعات القابلة للتغيير"
+help = "استخدم مفاتيح قابلة للتجزئة مثل `{textus}` أو `{signatus}` أو `{iuncta}` بأجزاء قابلة للتجزئة؛ تجنب `{fractus}` و`{json}` والتعابير النمطية والمجموعات القابلة للتغيير"
 
 [diagnostics.E1073]
 message = "يتطلب `{exspecta}` سياقًا غير متزامن"
@@ -4681,8 +4680,8 @@ message = "عدم تطابق نوع الوسيط"
 help = "مرر قيمة من النوع المعلن للمعامل، أو حوّلها صراحةً بـ `↦` عندما يكون التحويل مدعومًا"
 
 [diagnostics.E1095]
-message = "يجب أن يكون فهرس المصفوفة `{numerus}`"
-help = "فهرس قيم `{lista}` بـ `{numerus}`"
+message = "يجب أن يكون فهرس المصفوفة `{signatus}`"
+help = "فهرس قيم `{lista}` بـ `{signatus}`"
 
 [diagnostics.E1096]
 message = "يتطلب نشر المصفوفة معامل `{lista}`"
@@ -4745,8 +4744,8 @@ message = "وسيط النوع `{rejected}` ليس عرض بتات خام لمع
 help = "مرر عرض بتات خام (`b8` أو `b16` أو `b32` أو `b64`) لمعامل البتات العام هذا"
 
 [diagnostics.E1111]
-message = "تتطلب طرق عوامل البتات مستقبلًا من نوع `{numerus}`"
-help = "استدعِ طرق البتات على مستقبلات `{numerus}`"
+message = "تتطلب طرق عوامل البتات مستقبلًا من نوع `{signatus}`"
+help = "استدعِ طرق البتات على مستقبلات `{signatus}`"
 
 [diagnostics.E1112]
 message = "يتطلب معاملًا منطقيًا"
@@ -4914,7 +4913,7 @@ help = "طابق البعد الداخلي: يجب أن يتطابق عرضا ا
 
 [diagnostics.E1156]
 message = "يتطلب العامل `{op}` أنواع عناصر عددية"
-help = "استخدم أنواع عناصر عددية (`{numerus}` أو `{fractus}` أو عدديًا محدد الحجم)"
+help = "استخدم أنواع عناصر عددية (`{signatus}` أو `{fractus}` أو عدديًا محدد الحجم)"
 
 [diagnostics.E1157]
 message = "لا ينطبق العامل `{op}` على نوعي المعاملين هذين"
@@ -4993,16 +4992,16 @@ message = "يجب أن يكون حد الفاصل قيمة Unicode قياسية 
 help = "مرر قيم `{textus}` أو `{ascii}` تحتوي قيمة Unicode قياسية واحدة بالضبط"
 
 [diagnostics.E1177]
-message = "يجب أن يكون نوع حد النطاق `{numerus}` أو `{instans}`"
-help = "استخدم حدود `{numerus}` أو `{fractus}` أو `{instans}` أو قياسية محددة الحجم"
+message = "يجب أن يكون نوع حد النطاق `{signatus}` أو `{instans}`"
+help = "استخدم حدود `{signatus}` أو `{fractus}` أو `{instans}` أو قياسية محددة الحجم"
 
 [diagnostics.E1178]
-message = "تدعم دوال توسيع النطاق حدود `{numerus}` المجردة فقط"
-help = "استخدم حدود `{intervallum}` من نوع `{numerus}` المجرد لدوال التوسيع حاليًا"
+message = "تدعم دوال توسيع النطاق حدود `{signatus}` المجردة فقط"
+help = "استخدم حدود `{intervallum}` من نوع `{signatus}` المجرد لدوال التوسيع حاليًا"
 
 [diagnostics.E1179]
-message = "يتطلب `{longitudo}` للنطاق حدود `{numerus}`"
-help = "استخدم حدود `{numerus}` لنطاق مُمرر إلى `.{longitudo}()`"
+message = "يتطلب `{longitudo}` للنطاق حدود `{signatus}`"
+help = "استخدم حدود `{signatus}` لنطاق مُمرر إلى `.{longitudo}()`"
 
 [diagnostics.E1180]
 message = "لا توجد عملية إدخال معرّفة تقبل القيمة `{value}` للهدف `{target}`"
@@ -5026,7 +5025,7 @@ help = "استخدم حدود نطاق حرفية وامتداد أساس سكو
 
 [diagnostics.E1185]
 message = "يجب أن يكون أس `ldexp` عددًا صحيحًا ثابت العرض"
-help = "مرر عددًا صحيحًا ثابتًا موقعًا أو غير موقع (مثل `{numerus}` أو `i32` أو `u8`) أو حاوية أعداد صحيحة متساوية الشكل"
+help = "مرر عددًا صحيحًا ثابتًا موقعًا أو غير موقع (مثل `{signatus}` أو `i32` أو `u8`) أو حاوية أعداد صحيحة متساوية الشكل"
 
 [diagnostics.E1186]
 message = "ترتيب قائمة من قيم البتات غير مدعوم؛ لقائمة البتات مساواة بالقيمة الكاملة فقط"
@@ -5449,7 +5448,7 @@ message = "دالة مستقبل الموتر `from_flat` مُتقاعدة"
 help = "اكتب `flat ↦ {tensor}<f32, [2, 2]>` لتحويل البيانات المسطّحة إلى موتر"
 
 [diagnostics.E1292]
-message = "يجب أن يكون وسيط نوع الموتر نوع موتر مكتملًا مثل `tf32[2, 2]` أو `{tensor}<{numerus}, [4]>`"
+message = "يجب أن يكون وسيط نوع الموتر نوع موتر مكتملًا مثل `tf32[2, 2]` أو `{tensor}<{signatus}, [4]>`"
 help = "ضمّن نوع العنصر والشكل معًا في وسيط نوع الموتر"
 
 [diagnostics.E1293]
@@ -5665,8 +5664,8 @@ message = "التحويل إلى `{bivalens}` لا يمكن أن يفشل، لذ
 help = "أزل ذراع الاسترداد؛ واستخدم نتيجة الصواب مباشرة"
 
 [diagnostics.E1351]
-message = "تلميح `{code}` يحوّل فقط `textus[1] ↦ u32 {via} {code}` (لقراءة نقطة ترميز) و`{numerus} ↦ textus[1] {via} {code}` (لبناء محرف)"
-help = "استخدم `textus[1] ↦ u32 {via} {code}` أو `{numerus} ↦ textus[1] {via} {code}`؛ فبدون `{code}` يتحول الرقم إلى أرقامه"
+message = "تلميح `{code}` يحوّل فقط `textus[1] ↦ u32 {via} {code}` (لقراءة نقطة ترميز) و`{signatus} ↦ textus[1] {via} {code}` (لبناء محرف)"
+help = "استخدم `textus[1] ↦ u32 {via} {code}` أو `{signatus} ↦ textus[1] {via} {code}`؛ فبدون `{code}` يتحول الرقم إلى أرقامه"
 
 [diagnostics.E1352]
 message = "التحويل بين القيم المركبة و`{lista}<b8>` يتطلب ترتيب بايتات صريحًا"
@@ -5730,7 +5729,7 @@ help = "حلّل النص العشري بدون تلميح أساس؛ وللتن
 
 [diagnostics.E1367]
 message = "العدد العائم أو العشري لا يتحول إلى عدد صحيح دون تسمية قاعدة التقريب"
-help = "سمِّ قاعدة تقريب، مثل `x ↦ {numerus} {via} {floor}` أو `x ↦ {numerus} {via} {half_even}` (وكذلك `{ceil}` و`{trunc}`)"
+help = "سمِّ قاعدة تقريب، مثل `x ↦ {signatus} {via} {floor}` أو `x ↦ {signatus} {via} {half_even}` (وكذلك `{ceil}` و`{trunc}`)"
 
 [diagnostics.E1368]
 message = "`_ {{ … }` يبني النوع المتوقع، لكن النوع المتوقع اتحاد من عدة أنواع"
@@ -5829,11 +5828,11 @@ message = "تجسيد المصفوفة يتطلب مصدر `{lista}` بنوع ع
 help = "جسّد `{lista}` من خلايا المصفوفة بـ `↦ {matrix}<T, [R, C]>`؛ والمصدر الحرفي يحتاج إلى شكل حرفي"
 
 [diagnostics.E1392]
-message = "`∷` يثبت حقيقة يستطيع المصرّف برهنتها؛ أما هذا الإسناد العددي فيضيّق النطاق أو يفقد دقة العائم أو يعبر بين `{numerus}` و`{fractus}`، لذا فهو تحويل"
+message = "`∷` يثبت حقيقة يستطيع المصرّف برهنتها؛ أما هذا الإسناد العددي فيضيّق النطاق أو يفقد دقة العائم أو يعبر بين `{signatus}` و`{fractus}`، لذا فهو تحويل"
 help = "حوّل صراحةً بـ `↦`، مثل `n ↦ u8`"
 
 [diagnostics.E1393]
-message = "التحويل إلى `{lista}<b8>` من `{numerus}` أو `{fractus}` أو `{bivalens}` ليس له عرض بايتات أو ترتيب بايتات افتراضي"
+message = "التحويل إلى `{lista}<b8>` من `{signatus}` أو `{fractus}` أو `{bivalens}` ليس له عرض بايتات أو ترتيب بايتات افتراضي"
 help = "اختر رقمًا من 16 أو 32 أو 64 بتًا وحوّله إلى `{lista}<b8, {magnitudo} N>` باستخدام `{via} {le}` أو `{via} {be}`؛ واجعل `N` مساويًا لعرضه بالبايتات"
 
 [diagnostics.E1394]
@@ -5849,7 +5848,7 @@ message = "التحويل من `{lista}<b8>` إلى `{fractus}` ليس له عر
 help = "اقرأ نافذة بايتات بعرض دقيق وبترتيب صريح، مثل `raw[0 ‥ 4] ↦ f32 {via} {le}`"
 
 [diagnostics.E1397]
-message = "التحويل من `{lista}<b8>` إلى `{numerus}` ليس له عرض أو ترتيب بايتات افتراضي"
+message = "التحويل من `{lista}<b8>` إلى `{signatus}` ليس له عرض أو ترتيب بايتات افتراضي"
 help = "اختر هدفًا بعرض ثابت ونافذة بايتات دقيقة، مثل `bytes[0 ‥ 4] ↦ u32 {via} {le}`"
 
 [diagnostics.E1398]
@@ -5861,8 +5860,8 @@ message = "تحويل `{ordo}` هذا لا يمكن أن يفشل، لذا لا 
 help = "أزل القيمة الافتراضية `⊥`؛ فتحويل `{ordo}` هذا لا يمكن أن يفشل"
 
 [diagnostics.E1400]
-message = "هذا `{ordo}` يحتوي عضوًا قيمته نصية، لذا لا يملك تحويلًا إلى `{numerus}`"
-help = "فقط `{ordo}` الذي جميع أعضائه أرقام يتحول من `{numerus}` وإليه؛ حوّل إلى `{textus}` للحصول على اسم العضو"
+message = "هذا `{ordo}` يحتوي عضوًا قيمته نصية، لذا لا يملك تحويلًا إلى `{signatus}`"
+help = "فقط `{ordo}` الذي جميع أعضائه أرقام يتحول من `{signatus}` وإليه؛ حوّل إلى `{textus}` للحصول على اسم العضو"
 
 [diagnostics.E1401]
 message = "التحويل من `{promissum}` يعبر الحد غير المتزامن/المتزامن؛ اربط القيمة المحلولة بـ `↢` في جسم يدعم اللاتزامن"
@@ -5933,7 +5932,7 @@ message = "التحويل من قياسي إلى `{tensor}` ليس له شكل �
 help = "أنشئ `{tensor}` أو املأه صراحةً بنوع `{tensor}` مكتمل"
 
 [diagnostics.E1418]
-message = "هدف تجسيد `{sermo}` غير مدعوم؛ المتوقع `{vacuum}` أو `{valor}` أو قيمة قياسية (`{numerus}` أو `{fractus}` أو `{bivalens}` أو `{textus}` أو `{ascii}` أو `{lista}<b8>` أو `{instans}`) أو `{lista}<T>`"
+message = "هدف تجسيد `{sermo}` غير مدعوم؛ المتوقع `{vacuum}` أو `{valor}` أو قيمة قياسية (`{signatus}` أو `{fractus}` أو `{bivalens}` أو `{textus}` أو `{ascii}` أو `{lista}<b8>` أو `{instans}`) أو `{lista}<T>`"
 help = "استخدم هدف قناة مدعومًا، مثل `{valor}` أو `{lista}<T>` أو نوعًا قياسيًا"
 
 [diagnostics.E1419]
@@ -5998,7 +5997,7 @@ help = "حوّل `{valor}` إلى `{textus}` أولًا، مثل `{valor} ↦ {t
 
 [diagnostics.E1434]
 message = "استخراج `{valor}` إلى نوع رقمي محدد الحجم غير مدعوم"
-help = "استخرج القيم الرقمية كـ `{numerus}` أو `{fractus}` أولًا، ثم حوّل إلى نوع محدد الحجم"
+help = "استخرج القيم الرقمية كـ `{signatus}` أو `{fractus}` أولًا، ثم حوّل إلى نوع محدد الحجم"
 
 [diagnostics.E1435]
 message = "`{valor} ∷ T` غير مدعوم لأنه لا يمكن إثبات شكل القيمة الديناميكية في وقت التصريف"
@@ -6038,7 +6037,7 @@ help = "طبّق هذا العقد على تصريحات `{functio}` فقط"
 
 [diagnostics.E1444]
 message = "حقل عقد التعليق `{field}` يجب أن يكون ذا نوع قياسي"
-help = "صرّح عن حقول قياسية فقط: `{textus} name` أو `{numerus} n` أو `{fractus} f` أو `{bivalens} flag`"
+help = "صرّح عن حقول قياسية فقط: `{textus} name` أو `{signatus} n` أو `{fractus} f` أو `{bivalens} flag`"
 
 [diagnostics.E1445]
 message = "علامة `@ {annotatio}` غير صالحة{?detail|: |}"
@@ -6050,7 +6049,7 @@ help = "استخدم حرفيًا نصيًا أو رقميًا أو منطقيً
 
 [diagnostics.E1447]
 message = "عقود التعليق لا يمكنها التصريح عن توابع{?method|: |}"
-help = "صرّح عن حقول قياسية فقط: `{textus} name` أو `{numerus} n` أو `{fractus} f` أو `{bivalens} flag`"
+help = "صرّح عن حقول قياسية فقط: `{textus} name` أو `{signatus} n` أو `{fractus} f` أو `{bivalens} flag`"
 
 [diagnostics.E1448]
 message = "`@ {annotatio}` صالح فقط مباشرةً قبل تصريح `{genus}`{?placement|، وليس على |}"
@@ -6205,8 +6204,8 @@ message = "`{implendum}` ثانٍ يدّعي عقد الترتيب"
 help = "استخدم عقدًا واحدًا فقط لكل دور مصرّف؛ وأزل التصريح أو الاستيراد الزائد"
 
 [diagnostics.E1486]
-message = "عقد الترتيب يجب أن يصرّح بالضبط عن `compare(T other) → {numerus}` بمعامل نوع واحد"
-help = "صرّح عن `{implendum} Orderable<T>` بالتابع الوحيد `{functio} compare(T other) → {numerus}`"
+message = "عقد الترتيب يجب أن يصرّح بالضبط عن `compare(T other) → {signatus}` بمعامل نوع واحد"
+help = "صرّح عن `{implendum} Orderable<T>` بالتابع الوحيد `{functio} compare(T other) → {signatus}`"
 
 [diagnostics.E1487]
 message = "`@ faber contract` صالح فقط على `{implendum}`"
@@ -6454,7 +6453,7 @@ help = "اكتب العلامة عند الاستدعاء كما يصرّح ال
 
 [diagnostics.E1548]
 message = "علامة `{axis}` مكتوبة هنا لكن المعامل غير مُصرَّح عنه بـ `{axis}`"
-help = "أزل علامة `{axis}`، أو صرّح عن المعامل بـ `{axis} {numerus}`"
+help = "أزل علامة `{axis}`، أو صرّح عن المعامل بـ `{axis} {signatus}`"
 
 [diagnostics.E1549]
 message = "هذا الوسيط موسوم بـ `{found}` لكن معامله مُصرَّح عنه بـ `{expected}`"
@@ -6542,7 +6541,7 @@ help = "اربط عبر `{copy}` لتكرار المصدر"
 
 [diagnostics.E1570]
 message = "هذا الوسيط وسيط `{magnitudo}` ويجب كتابته بعلامة `{magnitudo}`"
-help = "اكتب العلامة كما يصرّح التوقيع عن المعامل، مثلاً `f<{numerus}, {magnitudo} 4>(x)`"
+help = "اكتب العلامة كما يصرّح التوقيع عن المعامل، مثلاً `f<{signatus}, {magnitudo} 4>(x)`"
 
 [diagnostics.E1571]
 message = "علامة `{magnitudo}` مكتوبة هنا لكن الدالة المستدعاة لا تصرّح عن أي معامل `{magnitudo}`"
@@ -6590,7 +6589,7 @@ help = "استخدم نوع عدد صحيح مقيّد في دوال مسار AI
 
 [diagnostics.E1582]
 message = "يرفض `@ faber {{ lane = \"{lane}\" }` قائمة بلا حدّ أعلى للحجم: يفرد الاشتقاق العكسي كل خانة حتى الحد الأقصى"
-help = "امنح القائمة حجماً ثابتاً منتهياً، مثل `{lista}<{numerus}, {magnitudo} 1 … 8>`، أو انقل القائمة خارج المسار"
+help = "امنح القائمة حجماً ثابتاً منتهياً، مثل `{lista}<{signatus}, {magnitudo} 1 … 8>`، أو انقل القائمة خارج المسار"
 
 [diagnostics.E1583]
 message = "يرفض `@ faber {{ lane = \"{lane}\" }` جسم هذه الدالة: الإسناد تغيير للحالة خارج مجموعة v1 AIR الفرعية"
@@ -7843,7 +7842,7 @@ help = "اربط إحداثي التكرار بـ `{apud}` في حلقة `{filum
 
 [diagnostics.W0053]
 message = "تعذر إثبات أن فهرسًا داخل النواة ضمن النطاق؛ يبقى مفحوصًا (مقارنة واحدة لكل مسار، ومميت عند التجاوز)"
-help = "قيّد الفهرس بنوع نطاقي (مثل `{saturatus}<{numerus}, 0 ‥ N>`) أو بحارس حدود، أو اقرأ باستخدام `{accipe}`"
+help = "قيّد الفهرس بنوع نطاقي (مثل `{saturatus}<{signatus}, 0 ‥ N>`) أو بحارس حدود، أو اقرأ باستخدام `{accipe}`"
 
 [diagnostics.W0054]
 message = "تهرّب السلسلة الحرفية `\\\"` دون داعٍ"

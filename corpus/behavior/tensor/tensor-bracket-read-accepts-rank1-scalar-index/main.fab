@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio pick(tf32[16] input, numerus id) → f32 {
+functio pick(tf32[16] input, signatus id) → f32 {
     redde input[id]
 }

@@ -12,9 +12,9 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    varia tabula<iuncta<textus, numerus>, numerus> m ← vacua
+    varia tabula<iuncta<textus, signatus>, signatus> m ← vacua
     sit textus regio ← "east"
     m[[regio, 2024]] ← 5
-    sit numerus v ← m[[regio, 2024]]
+    sit signatus v ← m[[regio, 2024]]
     console.out ⇇ "§\n"(v)
 }

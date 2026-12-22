@@ -32,15 +32,15 @@ kernel mm<size B, size M, size K, size N>(tensor<f32, [B, M, K]> a, tensor<f32, 
 }
 
 @ cli { name = "a1-matmul-runtime-batched" }
-@ operand { type = int, binding = bt }
-@ operand { type = int, binding = m }
-@ operand { type = int, binding = k }
-@ operand { type = int, binding = n }
+@ operand { type = signed, binding = bt }
+@ operand { type = signed, binding = m }
+@ operand { type = signed, binding = k }
+@ operand { type = signed, binding = n }
 main args args {
-    let int bt ← args.bt
-    let int m ← args.m
-    let int k ← args.k
-    let int n ← args.n
+    let signed bt ← args.bt
+    let signed m ← args.m
+    let signed k ← args.k
+    let signed n ← args.n
     let size B ← bt
     let size M ← m
     let size K ← k

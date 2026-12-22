@@ -2285,7 +2285,7 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         }
         matches!(
             self.types.get(id),
-            SemanticType::Primitive(Primitive::Int)
+            SemanticType::Primitive(Primitive::Int | Primitive::Signed)
                 | SemanticType::SizedNumeric(Primitive::Int, NumericWidth::I64)
         )
     }
@@ -2952,14 +2952,14 @@ impl<'a, 'f> KernelLowerer<'a, 'f> {
         let Some(recovery) = conversion.recovery.as_ref() else {
             // No `⊥` default: a value outside the target fails the conversion
             // through its site, which the kernel's text error channel delivers.
-            let exit = self.checked_exit("kernel float-to-int without recovery")?;
+            let exit = self.checked_exit("kernel float-to-signed without recovery")?;
             let failed = self.builder.ins().bxor_imm_u(fits, 1);
             self.branch_if(failed, exit);
             return self.store_slot(destination, converted, Carrier::Int);
         };
         let (fallback, fallback_carrier) = self.eval_operand(recovery)?;
         if fallback_carrier != Carrier::Int {
-            return Err("kernel float-to-int recovery carrier".to_owned());
+            return Err("kernel float-to-signed recovery carrier".to_owned());
         }
         let selected = self.builder.ins().select(fits, converted, fallback);
         self.store_slot(destination, selected, Carrier::Int)

@@ -17,7 +17,7 @@ fn faber_test_parallel_and_serial_jobs_preserve_order_and_verdicts() {
     let src = dir.path().join("parallel_cases.proba");
     fs::write(
         &src,
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn double(int x) → int {\n    return x * 2\n}\n\ntest \"alpha\" {\n    assert double(3) ≡ 6\n}\ntest \"beta\" {\n    assert double(7) ≡ 14\n}\ntest \"gamma\" expect_failure {\n    assert double(2) ≡ 99\n}\ntest \"delta\" {\n    assert double(0) ≡ 0\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn double(signed x) → signed {\n    return x * 2\n}\n\ntest \"alpha\" {\n    assert double(3) ≡ 6\n}\ntest \"beta\" {\n    assert double(7) ≡ 14\n}\ntest \"gamma\" expect_failure {\n    assert double(2) ≡ 99\n}\ntest \"delta\" {\n    assert double(0) ≡ 0\n}\n",
     )
     .expect("write source");
 
@@ -244,7 +244,7 @@ fn faber_test_shared_jit_isolates_refused_case_from_valid_siblings() {
             "}\n",
             "test \"refused_random_on_jit\" {\n",
             "    random.seed(7)\n",
-            "    let int drawn ← random.random_int(1, 9)\n",
+            "    let signed drawn ← random.random_int(1, 9)\n",
             "    assert drawn ≽ 1\n",
             "}\n",
             "test \"valid_two\" {\n",

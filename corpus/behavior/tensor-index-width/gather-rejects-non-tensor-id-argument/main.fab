@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E0825"]
 
 +++ faber
-functio select(tf32[4, 3] table, numerus id) → tf32[4, 3] {
+functio select(tf32[4, 3] table, signatus id) → tf32[4, 3] {
     redde table.gather(id)
 }

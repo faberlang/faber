@@ -13,15 +13,15 @@ importa ex "norma:console"
 # genus's own size parameter).
 implendum Mensuratum {
     fixum magnitudo N
-    functio lege() → numerus
+    functio lege() → signatus
 }
 
 genus Arca implet Mensuratum {
-    varia numerus pondus
+    varia signatus pondus
 
     fixum magnitudo N = 4
 
-    functio lege() → numerus { redde ego.pondus }
+    functio lege() → signatus { redde ego.pondus }
 }
 
 functio idem<M implet Mensuratum>(M v) → M {

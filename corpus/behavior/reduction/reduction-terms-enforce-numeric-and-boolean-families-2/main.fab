@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1032"]
 
 +++ faber
-functio all(tensor<numerus, [4]> xs) → bivalens {
+functio all(tensor<signatus, [4]> xs) → bivalens {
     redde reducta via omnia ex xs
 }

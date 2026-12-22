@@ -9,13 +9,13 @@ import from "norma:console"
 
 # A `get` coalesce evaluates its fallback only when the read is absent:
 # the in-range read prints the element without calling the function.
-fn fallback() → int {
+fn fallback() → signed {
     console.out ⇇ "§\n"("fallback")
     return 7
 }
 
 main {
-    let list<int> xs ← [1]
+    let list<signed> xs ← [1]
     console.out ⇇ "§\n"(xs.get(0) coalesce fallback())
     console.out ⇇ "§\n"(xs.get(9) coalesce fallback())
 }

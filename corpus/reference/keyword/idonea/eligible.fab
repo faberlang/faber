@@ -58,7 +58,7 @@ name.
 import from "norma:console"
 
 main {
-    let int eligible ← 7
+    let signed eligible ← 7
 
     do eligible {
         console.out ⇇ "§\n"(eligible)
@@ -72,13 +72,13 @@ main {
         console.out ⇇ "§\n"("caught")
     }
 
-    let (int) → int f ← fn (int x) → int {
+    let (signed) → signed f ← fn (signed x) → signed {
         do eligible {
             return x + 1
         }
     }
     console.out ⇇ "§\n"(f(4))
-    mut int i ← 0
+    mut signed i ← 0
 
     mut bool first ← true
 

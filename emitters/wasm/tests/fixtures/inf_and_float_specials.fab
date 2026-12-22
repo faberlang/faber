@@ -11,7 +11,7 @@ main {
     let inf b ← 3
     let inf c ← -7
     let inf d ← -3
-    let int plain ← 42
+    let signed plain ← 42
     let inf widened ← plain
     let u64 max_u64 ← 18446744073709551615
     let inf wide_u64 ← max_u64
@@ -38,8 +38,8 @@ main {
     console.write_line(«wide_u64=§»(wide_u64))
     console.write_line(«wide_i128=§»(wide_i128))
 
-    let int back ← a ↦ int ⊥ -1
-    let int ovf ← big_pos ↦ int ⊥ -1
+    let signed back ← a ↦ signed ⊥ -1
+    let signed ovf ← big_pos ↦ signed ⊥ -1
     let i32 c32 ← a ↦ i32 ⊥ -1
     let u8 cu8 ← a ↦ u8 ⊥ 0
     let u8 cu8_neg ← c ↦ u8 ⊥ 99

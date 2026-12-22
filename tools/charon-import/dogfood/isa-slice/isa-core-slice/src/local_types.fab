@@ -15,7 +15,7 @@ const list<u8> Builtin = [99, 121, 99, 108, 101, 32, 109, 117, 115, 116, 32, 99,
 const list<u8> Builtin_2 = [0, 0, 0, 0]
 
 @ public
-const int order_blocks_Builtin = 0
+const signed order_blocks_Builtin = 0
 
 @ public
 const list<u8> Builtin_3 = [1]
@@ -42,19 +42,19 @@ class Tuple1_Tuple2_u32_u32 {
 
 @ public
 class Tuple2_int_types_Ty {
-    mut int f0 = 0
+    mut signed f0 = 0
     mut types.Ty f1
 }
 
 @ public
 class Tuple2_int_u32 {
-    mut int f0 = 0
+    mut signed f0 = 0
     mut u32 f1 = 0
 }
 
 @ public
 class Tuple2_int_SlotLoc {
-    mut int f0 = 0
+    mut signed f0 = 0
     mut SlotLoc f1
 }
 
@@ -65,14 +65,14 @@ class Tuple1_Tuple2_int_u32 {
 
 @ public
 class Tuple2_int_ValLoc {
-    mut int f0 = 0
+    mut signed f0 = 0
     mut ValLoc f1
 }
 
 @ public
 class Tuple2_u64_int {
     mut u64 f0 = 0
-    mut int f1 = 0
+    mut signed f1 = 0
 }
 
 @ public
@@ -89,15 +89,15 @@ class Tuple2_u64_ir_Inst {
 
 @ public
 class Tuple4_int_u64_map_int__u64__map_int__u64_ {
-    mut int f0 = 0
+    mut signed f0 = 0
     mut u64 f1 = 0
-    mut map<int, u64> f2 = empty
-    mut map<int, u64> f3 = empty
+    mut map<signed, u64> f2 = empty
+    mut map<signed, u64> f3 = empty
 }
 
 @ public
 class Tuple2_int_u64 {
-    mut int f0 = 0
+    mut signed f0 = 0
     mut u64 f1 = 0
 }
 
@@ -105,14 +105,14 @@ class Tuple2_int_u64 {
 class Tuple3_u64_u64_int {
     mut u64 f0 = 0
     mut u64 f1 = 0
-    mut int f2 = 0
+    mut signed f2 = 0
 }
 
 @ public
 class Tuple3_u64_u8_int {
     mut u64 f0 = 0
     mut u8 f1 = 0
-    mut int f2 = 0
+    mut signed f2 = 0
 }
 
 @ public
@@ -137,7 +137,7 @@ class Tuple1_u8 {
 
 @ public
 class Tuple1_int {
-    mut int f0 = 0
+    mut signed f0 = 0
 }
 
 @ public
@@ -148,8 +148,8 @@ class Tuple2_Tuple2_u64_int_Tuple2_u64_int {
 
 @ public
 class Tuple2_int_int {
-    mut int f0 = 0
-    mut int f1 = 0
+    mut signed f0 = 0
+    mut signed f1 = 0
 }
 
 @ public
@@ -164,7 +164,7 @@ class Tuple1_u64 {
 
 @ public
 class Tuple1_set_int_ {
-    mut set<int> f0 = empty
+    mut set<signed> f0 = empty
 }
 
 @ public
@@ -189,9 +189,9 @@ class Tuple1_Tuple3_u64_u64_int {
 
 @ public
 class FrameLayout {
-    mut map<int, u32> slot_offsets = empty
-    mut map<int, u32> val_offsets = empty
-    mut map<int, types.Ty> val_types = empty
+    mut map<signed, u32> slot_offsets = empty
+    mut map<signed, u32> val_offsets = empty
+    mut map<signed, types.Ty> val_types = empty
     mut u32 slots_region_bytes = 0
     mut u32 frame_size = 0
 }
@@ -230,7 +230,7 @@ class RegAllocConfig {
     mut list<u8> reg_pool = []
     mut set<u8> callee_saved = empty
     mut u64 min_ssa_regs = 0
-    mut set<int> elided_vals = empty
+    mut set<signed> elided_vals = empty
     mut bool alias_promoted_loads = false
 }
 
@@ -276,13 +276,13 @@ fn mk_SlotLoc_Stack(u32 f0) → SlotLoc {
 
 @ public
 class AllocPlan {
-    mut map<int, SlotLoc> slot_locs = empty
-    mut map<int, ValLoc> val_locs = empty
-    mut map<int, types.Ty> val_types = empty
-    mut map<int, int> promoted_addr_of = empty
-    mut map<int, u8> slot_load_alias = empty
+    mut map<signed, SlotLoc> slot_locs = empty
+    mut map<signed, ValLoc> val_locs = empty
+    mut map<signed, types.Ty> val_types = empty
+    mut map<signed, signed> promoted_addr_of = empty
+    mut map<signed, u8> slot_load_alias = empty
     mut list<u8> used_callee_saved = []
-    mut map<int, u64> val_use_counts = empty
+    mut map<signed, u64> val_use_counts = empty
     mut u32 slots_region_bytes = 0
     mut u32 frame_size = 0
 }

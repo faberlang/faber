@@ -43,8 +43,8 @@ impl ImportedEffects for Stub {
     }
 }
 
-const SOURCE_TAIL: &str = "fixum numerus G = praefixum {\n    redde consts.seven()\n}\n\
-                           fixum numerus H = G + 1\n";
+const SOURCE_TAIL: &str = "fixum signatus G = praefixum {\n    redde consts.seven()\n}\n\
+                           fixum signatus H = G + 1\n";
 
 fn deferred_unit() -> AnalyzedModule {
     let source = format!("{IMPORT}{SOURCE_TAIL}");
@@ -140,7 +140,7 @@ fn analyze_box(source: &str) -> Result<AnalyzedModule, Vec<Diagnostic>> {
 /// does not declare; the genus literal itself is not an import reference.
 fn deferred_method_unit() -> AnalyzedModule {
     let source = format!(
-        "{IMPORT}fixum numerus M = praefixum {{\n    sit consts.Box b ← consts.Box {{ n = 7 }}\n    redde b.get()\n}}\n"
+        "{IMPORT}fixum signatus M = praefixum {{\n    sit consts.Box b ← consts.Box {{ n = 7 }}\n    redde b.get()\n}}\n"
     );
     let unit = analyze_box(&source)
         .unwrap_or_else(|diagnostics| panic!("method-only deferral is not an error: {diagnostics:?}"));
@@ -227,7 +227,7 @@ fn an_effect_is_forbidden_with_the_imported_hop_in_the_chain() {
 #[test]
 fn comptime_method_deferral_builtin_collection_body_is_unchanged() {
     let unit = analyze_with(
-        "fixum numerus K = praefixum {\n    varia lista<numerus> xs ← vacua\n    \
+        "fixum signatus K = praefixum {\n    varia lista<signatus> xs ← vacua\n    \
          xs.appende(10)\n    xs.appende(20)\n    redde xs.longitudo()\n}\n",
         true,
     )

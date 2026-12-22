@@ -34,7 +34,7 @@ import from "norma:console"
 
 main {
     # a stored range carries its step in its type
-    let range<int, 2> evens ← 0 … 10 step 2
+    let range<signed, 2> evens ← 0 … 10 step 2
     console.out ⇇ "§\n"(evens.length())
     console.out ⇇ "§\n"(evens.contains(4))
     console.out ⇇ "§\n"(evens.contains(3))

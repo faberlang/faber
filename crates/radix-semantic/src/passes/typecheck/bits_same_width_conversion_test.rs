@@ -31,7 +31,7 @@ fn width_change_is_a_named_refusal() {
         "functio f(b16 a) → u8 { redde a ↦ u8 }",
         "functio f(u32 a) → b64 { redde a ↦ b64 }",
         "functio f(b8 a) → b16 { redde a ↦ b16 }",
-        "functio f(lista<b8> a) → lista<numerus> { redde a ↦ lista<numerus> }",
+        "functio f(lista<b8> a) → lista<signatus> { redde a ↦ lista<signatus> }",
     ] {
         test_support::assert_rejects_with_id_la(
             source,

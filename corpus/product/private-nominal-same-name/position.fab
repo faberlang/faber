@@ -6,16 +6,16 @@ locale = "en"
 # so it must keep its own identity when the package merges.
 
 class Session {
-    mut int position
-    mut int context
+    mut signed position
+    mut signed context
 }
 
-fn fresh(int context) → Session {
+fn fresh(signed context) → Session {
     return Session { position = 2, context = context }
 }
 
 @ public
-fn room(int context) → int {
+fn room(signed context) → signed {
     let Session s ← fresh(context)
     return s.context - s.position
 }

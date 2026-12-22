@@ -24,8 +24,8 @@ fn soft<size R, size C>(tensor<f32, [R, C]> s, mut tensor<f32, [R, C]> p) → vo
     p ⇇ s.softmax()
 }
 
-fn check<size R, size C>(tensor<f32, [R, C]> s, tensor<f32, [R, C]> p) → int {
-    mut int bad ← 0
+fn check<size R, size C>(tensor<f32, [R, C]> s, tensor<f32, [R, C]> p) → signed {
+    mut signed bad ← 0
 
     for exclusive R let r {
         mut f64 m ← -1.0e30
@@ -64,7 +64,7 @@ main {
     console.out ⇇ "§\n"(check(s1, p1))
 
     for exclusive 2 let k {
-        let int width ← 64 + k * 1984
+        let signed width ← 64 + k * 1984
         let size C ← width
         mut tensor<f32, [3, size C]> s2 ← tf32[3, size C] {}
         mut tensor<f32, [3, size C]> p2 ← tf32[3, size C] {}

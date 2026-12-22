@@ -41,7 +41,7 @@ fn scalar() → void {
     }
 }
 
-fn nullable(list<int> ∪ none maybe) → void {
+fn nullable(list<signed> ∪ none maybe) → void {
     if 1 ∈ maybe {
         console.out ⇇ "§\n"( "nullable")
     }

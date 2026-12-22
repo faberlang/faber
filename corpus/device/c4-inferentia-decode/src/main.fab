@@ -93,7 +93,7 @@ main {
     golden[[7]] ← -146.5
 
     let f32 sum ← reduce via sum from out at [r] let v { return v }
-    let int bad ← reduce via count from out at [r] let got {
+    let signed bad ← reduce via count from out at [r] let got {
         let f32 expected ← (want_y[[r]] coalesce zero) * 0.5 + ((r % 3) ↦ f32) - 1.0
         return got ≢ expected or got ≢ (golden[[r]] coalesce zero)
     }

@@ -14,11 +14,11 @@ import from "norma:console"
 # Closures defined in a sibling module capture a parameter, a local, a module const and another module's const; the entry's own closure is the control.
 import from "./g"
 
-fn _cut(list<u8> b, int start, int length) → int {
+fn _cut(list<u8> b, signed start, signed length) → signed {
     return start + length
 }
 
-fn _fold((int, int) capture → int f, int n) → int {
+fn _fold((signed, signed) capture → signed f, signed n) → signed {
     return f(1, n)
 }
 
@@ -29,7 +29,7 @@ main {
     console.out ⇇ "§\n"(g.inspect_limit(1))
     console.out ⇇ "§\n"(g.inspect_cross(1))
     console.out ⇇ "§\n"(g.inspect_pure(3))
-    console.out ⇇ "§\n"(_fold(fn (int start, int length) capture → int ∴ _cut(b, start, length), b.length()))
+    console.out ⇇ "§\n"(_fold(fn (signed start, signed length) capture → signed ∴ _cut(b, start, length), b.length()))
 }
 
 +++ text stdout

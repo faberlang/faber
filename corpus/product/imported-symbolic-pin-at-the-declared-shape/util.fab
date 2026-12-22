@@ -3,7 +3,7 @@ locale = "en"
 
 +++ faber
 @ public
-fn gather<size V, size D, size T>(tensor<f32, [V, D]> table, list<int> ids) → tensor<f32, [T, D]> ⇥ string {
+fn gather<size V, size D, size T>(tensor<f32, [V, D]> table, list<signed> ids) → tensor<f32, [T, D]> ⇥ string {
     let list<f32> flat ← table ↦ list<f32>
     return flat ↦ tensor<f32, [T, D]>
 }

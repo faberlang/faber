@@ -22,5 +22,5 @@ check_only = true
 # This exercises the tabula_arity diagnostic.
 
 main {
-    let map<int> scores ← empty
+    let map<signed> scores ← empty
 }

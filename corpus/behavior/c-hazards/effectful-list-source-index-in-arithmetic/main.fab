@@ -8,14 +8,14 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn source() → list<int> {
+fn source() → list<signed> {
     console.out ⇇ "§\n"("source")
     return [2, 3]
 }
 
 main {
-    mut int i ← 0
-    let int total ← source()[i] + 1
+    mut signed i ← 0
+    let signed total ← source()[i] + 1
     console.out ⇇ "§\n"(total)
     let list<wrapping<u8>> xs ← [255]
     let wrapping<u8> wrapped ← xs[0] + 2

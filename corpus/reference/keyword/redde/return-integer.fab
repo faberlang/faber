@@ -39,6 +39,6 @@ check_only = true
 # Verifies that the Swift backend emits a function returning an
 # integer literal (SC-001: primitives, functions, return).
 
-fn da_numerum() → int {
+fn da_numerum() → signed {
     return 42
 }

@@ -8,9 +8,9 @@ stderr_contains = "iteration sources must have equal length"
 
 +++ faber
 import from "norma:console"
-fn length() → int { return 2 }
+fn length() → signed { return 2 }
 main {
-    let list<int> values ← [1, 2, 3]
+    let list<signed> values ← [1, 2, 3]
 
     for from values with exclusive length() let x with i {
         console.out ⇇ "body § §\n"(x, i)

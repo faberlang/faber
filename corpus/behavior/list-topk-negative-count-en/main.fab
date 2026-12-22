@@ -12,7 +12,7 @@ stderr_contains = "topk count must be non-negative"
 import from "norma:console"
 
 main {
-    let list<int> xs ← [3, 1, 2]
+    let list<signed> xs ← [3, 1, 2]
     let [values, indices] ← xs.topk(-1)
     console.out ⇇ "§\n"(values)
     console.out ⇇ "§\n"(indices)

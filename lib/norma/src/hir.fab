@@ -10,12 +10,12 @@ import from "norma:hir/module"
 import from "norma:hir/body"
 
 @ public
-fn schema_version() → int {
+fn schema_version() → signed {
     return envelope.schema_version()
 }
 
 @ public
-fn canonical_format_version() → int {
+fn canonical_format_version() → signed {
     return envelope.canonical_format_version()
 }
 
@@ -35,7 +35,7 @@ fn wire_family(envelope.Envelope artifact) → string {
 }
 
 @ public
-fn format_version(envelope.Envelope artifact) → int {
+fn format_version(envelope.Envelope artifact) → signed {
     return envelope.format_version(artifact)
 }
 
@@ -100,22 +100,22 @@ fn resolve_alias(types.Tables tables, envelope.TypeId id) → envelope.TypeId �
 }
 
 @ public
-fn decode_module(envelope.Envelope artifact, int max_depth, int max_providers) → module.Module ⇥ envelope.HirError {
+fn decode_module(envelope.Envelope artifact, signed max_depth, signed max_providers) → module.Module ⇥ envelope.HirError {
     return module.decode(artifact, max_depth, max_providers)
 }
 
 @ public
-fn decode_block(types.Tables tables, int node) → body.Block ⇥ envelope.HirError {
+fn decode_block(types.Tables tables, signed node) → body.Block ⇥ envelope.HirError {
     return body.decode_block(tables, node)
 }
 
 @ public
-fn decode_expression(types.Tables tables, int node) → body.Expression ⇥ envelope.HirError {
+fn decode_expression(types.Tables tables, signed node) → body.Expression ⇥ envelope.HirError {
     return body.decode_expression(tables, node)
 }
 
 @ public
-fn decode_pattern(types.Tables tables, int node) → body.Pattern ⇥ envelope.HirError {
+fn decode_pattern(types.Tables tables, signed node) → body.Pattern ⇥ envelope.HirError {
     return body.decode_pattern(tables, node)
 }
 
@@ -140,16 +140,16 @@ fn lookup_parameter_path(types.Tables tables, module.Function function, body.Exp
 }
 
 @ public
-fn conversion_verdict(module.Unit unit, body.Expression expression) → int ⇥ envelope.HirError {
+fn conversion_verdict(module.Unit unit, body.Expression expression) → signed ⇥ envelope.HirError {
     return body.conversion_verdict(unit, expression)
 }
 
 @ public
-fn walk_expression(types.Tables tables, int root, int max_nodes) → list<body.Expression> ⇥ envelope.HirError {
+fn walk_expression(types.Tables tables, signed root, signed max_nodes) → list<body.Expression> ⇥ envelope.HirError {
     return body.walk_expression(tables, root, max_nodes)
 }
 
 @ public
-fn walk_block(types.Tables tables, body.Block block, int max_nodes) → list<body.Expression> ⇥ envelope.HirError {
+fn walk_block(types.Tables tables, body.Block block, signed max_nodes) → list<body.Expression> ⇥ envelope.HirError {
     return body.walk_block(tables, block, max_nodes)
 }

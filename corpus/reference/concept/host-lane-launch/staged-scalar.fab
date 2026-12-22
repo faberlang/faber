@@ -12,13 +12,13 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> input ← [2, 4, 6]
-    let list<int> other ← [7, 8, 9]
-    mut list<int> output ← [0, 0, 0]
+    let list<signed> input ← [2, 4, 6]
+    let list<signed> other ← [7, 8, 9]
+    mut list<signed> output ← [0, 0, 0]
 
     for from input at [i] thread lane let value {
-        let int first ← other[i]
-        let int second ← first
+        let signed first ← other[i]
+        let signed second ← first
         output[i] ← second
     }
 
@@ -26,10 +26,10 @@ main {
     console.out ⇇ "§\n"(output[1])
     console.out ⇇ "§\n"(output[2])
 
-    mut list<int> broadcast ← [0, 0, 0]
+    mut list<signed> broadcast ← [0, 0, 0]
 
     for from input at [i] thread lane let value {
-        let int first ← other[0]
+        let signed first ← other[0]
         broadcast[i] ← first
     }
 

@@ -9,8 +9,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus x ← 5
-    sit numerus y ← x.complementata()
+    sit signatus x ← 5
+    sit signatus y ← x.complementata()
     console.out ⇇ "§\n"(y)
     console.out ⇇ "§\n"(x)
 }

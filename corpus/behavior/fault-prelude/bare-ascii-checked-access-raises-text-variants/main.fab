@@ -12,11 +12,11 @@ importa ex "norma:console"
 # checked access under the `IndexFault` family raises the exact payload-free
 # Text variants — the same identity bounded `ascii[16]` already raises after
 # its widening to `textus`.
-functio ex_ascii(ascii s, numerus i) → ascii[1] ⇥ IndexFault {
+functio ex_ascii(ascii s, signatus i) → ascii[1] ⇥ IndexFault {
     redde s.apud(i)
 }
 
-functio fenestra_ascii(ascii s, numerus initium, numerus finis) → textus ⇥ IndexFault {
+functio fenestra_ascii(ascii s, signatus initium, signatus finis) → textus ⇥ IndexFault {
     redde s.sectio(initium, finis)
 }
 
@@ -25,7 +25,7 @@ functio fenestra_ascii16() → textus ⇥ IndexFault {
     redde ligatum.sectio(0, 9)
 }
 
-functio indicem(ascii s, numerus i) → textus {
+functio indicem(ascii s, signatus i) → textus {
     fac {
         redde "§"(ex_ascii(s, i))
     } cape culpa {
@@ -43,7 +43,7 @@ functio indicem(ascii s, numerus i) → textus {
     }
 }
 
-functio fenestra(ascii s, numerus initium, numerus finis) → textus {
+functio fenestra(ascii s, signatus initium, signatus finis) → textus {
     fac {
         redde fenestra_ascii(s, initium, finis)
     } cape culpa {

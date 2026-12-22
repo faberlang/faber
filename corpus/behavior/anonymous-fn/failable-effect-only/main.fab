@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio outer() → numerus ⇥ textus {
+functio outer() → signatus ⇥ textus {
     sit _ localis ← functio () ⇥ textus ergo iace "inner"
 
     fac {

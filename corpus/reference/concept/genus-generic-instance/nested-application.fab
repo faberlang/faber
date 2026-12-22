@@ -23,7 +23,7 @@ class Box<T> {
 }
 
 main {
-    let Box<Box<int>> outer ← Box<Box<int>> { value = Box<int> { value = 5 } }
+    let Box<Box<signed>> outer ← Box<Box<signed>> { value = Box<signed> { value = 5 } }
     console.out ⇇ "§\n"(outer.value.value)
     mut Box<Box<string>> words ← Box<Box<string>> { value = Box<string> { value = "in" } }
     words.value ← Box<string> { value = "out" }

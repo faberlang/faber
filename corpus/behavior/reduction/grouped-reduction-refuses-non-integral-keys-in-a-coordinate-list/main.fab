@@ -5,6 +5,6 @@ diagnostics = ["E1008"]
 
 +++ faber
 
-functio non_integer(tensor<numerus, [3]> xs, tensor<numerus, [3]> rows, tensor<fractus, [3]> cols) → tensor<numerus, [2, 4]> {
+functio non_integer(tensor<signatus, [3]> xs, tensor<signatus, [3]> rows, tensor<fractus, [3]> cols) → tensor<signatus, [2, 4]> {
     redde reducta via summa ex xs apud [i] pro [rows[i], cols[i]]
 }

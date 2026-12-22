@@ -255,7 +255,9 @@ impl ConversioTypeFamily {
     pub fn from_type(ty: &crate::semantic::Type) -> Option<Self> {
         use crate::semantic::{Primitive, Type};
         match ty {
-            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => Some(Self::Int),
+            Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _) => {
+                Some(Self::Int)
+            }
             Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => Some(Self::Float),
             Type::Primitive(Primitive::Bool) => Some(Self::Bool),
             Type::Primitive(Primitive::String) => Some(Self::Text),

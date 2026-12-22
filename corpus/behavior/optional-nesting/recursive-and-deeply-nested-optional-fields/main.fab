@@ -13,12 +13,12 @@ import from "norma:console"
 # full chain reaches the leaf (5 + 10); a bare top reports 1 and a chain whose
 # leaf is none reports 5.
 class Node {
-    let int value
+    let signed value
     mut Node ∪ none next
 }
 
 class L5 {
-    mut int ∪ none leaf
+    mut signed ∪ none leaf
 }
 
 class L4 {
@@ -37,7 +37,7 @@ class L1 {
     mut L2 ∪ none inner
 }
 
-fn depth(L1 top) → int {
+fn depth(L1 top) → signed {
     let L2 ∪ none a ← top.inner
 
     if a ≡ null then return 1
@@ -54,7 +54,7 @@ fn depth(L1 top) → int {
 
     if d ≡ null then return 4
 
-    let int ∪ none e ← d!leaf
+    let signed ∪ none e ← d!leaf
 
     if e ≡ null then return 5
 
@@ -65,7 +65,7 @@ main {
     let Node third ← Node { value = 3, next = null }
     let Node second ← Node { value = 2, next = third }
     let Node first ← Node { value = 1, next = second }
-    mut int total ← 0
+    mut signed total ← 0
     ref Node ∪ none cursor ← first
 
     for ∞ until cursor ≡ null {

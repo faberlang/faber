@@ -409,8 +409,9 @@ pub fn constant_status_refusal(
                 .is_some_and(|function| {
                     matches!(
                         types.get(function.return_ty.semantic_id()),
-                        radix_types::Type::Primitive(radix_types::Primitive::Int)
-                            | radix_types::Type::SizedNumeric(radix_types::Primitive::Int, _)
+                        radix_types::Type::Primitive(
+                            radix_types::Primitive::Int | radix_types::Primitive::Signed
+                        ) | radix_types::Type::SizedNumeric(radix_types::Primitive::Int, _)
                     )
                 });
         (!entry_returns_status).then(|| {
@@ -780,7 +781,7 @@ fn genus_field_tag(ty: MirType, table: &radix_types::TypeTable) -> Option<i32> {
         Type::SizedNumeric(Primitive::Float, NumericWidth::F32) => abi::TAG_FLOAT32,
         Type::SizedNumeric(Primitive::Float, NumericWidth::F64)
         | Type::Primitive(Primitive::Float) => abi::TAG_FLOAT,
-        Type::Primitive(Primitive::Int)
+        Type::Primitive(Primitive::Int | Primitive::Signed)
         | Type::SizedNumeric(Primitive::Int, _)
         | Type::ModularWord(_)
         | Type::SaturatingWord(_) => abi::TAG_INT,

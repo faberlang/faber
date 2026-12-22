@@ -5,6 +5,6 @@ diagnostics = ["E1503"]
 
 +++ faber
 
-functio poke(lista<numerus> xs) → vacuum {
+functio poke(lista<signatus> xs) → vacuum {
     xs.appende(4)
 }

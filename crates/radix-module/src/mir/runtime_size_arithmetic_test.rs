@@ -60,7 +60,7 @@ nucleum k<magnitudo NR, magnitudo N>(tensor<f32, [NR]> c, tensor<f32, [N]> r) �
 }
 
 incipit {
-    sit numerus nr ← 5
+    sit signatus nr ← 5
     sit magnitudo NR ← nr
     varia tensor<f32, [magnitudo NR]> c ← tf32[magnitudo NR] {}
     varia tensor<f32, [magnitudo 2]> r ← tf32[magnitudo 2] {}
@@ -130,12 +130,12 @@ fn kernel_size_arithmetic_with_runtime_size_binding_lowers_device_form() {
     // The `2` of `NR - 2` converts at its plain-`numerus` MIR carrier into the i64
     // join, and the `.minimus(NR - 1)` receiver lifts to the call's i64 width
     // beside the i32 size read that feeds the argument.
-    let constant_line = line_with("(const int 2)");
+    let constant_line = line_with("(const signed 2)");
     let (constant_source, constant_target) = conversion_type_ids(constant_line);
     assert_eq!(
         types.get(radix_types::TypeId(constant_source)),
         &radix_types::Type::Primitive(radix_types::Primitive::Int),
-        "constant width-lift must declare the plain numerus carrier:\n{dump}"
+        "constant width-lift must declare the plain signatus carrier:\n{dump}"
     );
     assert_eq!(
         types.get(radix_types::TypeId(constant_target)),
@@ -232,8 +232,8 @@ nucleum interpola<magnitudo NR, magnitudo NZ, magnitudo N>(tensor<f32, [NR, NZ, 
 }
 
 incipit {
-    sit numerus nr ← 5
-    sit numerus nz ← 4
+    sit signatus nr ← 5
+    sit signatus nz ← 4
     sit magnitudo NR ← nr
     sit magnitudo NZ ← nz
     sit magnitudo N ← 2
@@ -293,9 +293,9 @@ nucleum integra_orbitae<magnitudo NR, magnitudo N, magnitudo L>(tensor<f32, [NR,
 }
 
 incipit {
-    sit numerus nr ← 5
-    sit numerus n ← 2
-    sit numerus l ← 3
+    sit signatus nr ← 5
+    sit signatus n ← 2
+    sit signatus l ← 3
     sit magnitudo NR ← nr
     sit magnitudo N ← n
     sit magnitudo L ← l
@@ -336,7 +336,7 @@ fn scalar_extremum_and_rounding_methods_on_matching_widths_lower_directly() {
     // directly without a failable `try_call` wrapper.
     let source = r"
 incipit {
-    sit numerus n ← -7
+    sit signatus n ← -7
     nota n.abs()
     nota n.sign()
     nota n.minimus(3)
@@ -375,12 +375,12 @@ incipit {
         "signum keeps its receiver:\n{dump}"
     );
     assert!(
-        dump.contains("runtime collection minimum(_0, const int 3) -> ty#36"),
-        "numerus clamp keeps its receiver and width:\n{dump}"
+        dump.contains("runtime collection minimum(_0, const signed 3) -> ty#36"),
+        "signatus clamp keeps its receiver and width:\n{dump}"
     );
     assert!(
-        dump.contains("runtime collection maximum(_0, const int 3) -> ty#36"),
-        "numerus maximum keeps its receiver and width:\n{dump}"
+        dump.contains("runtime collection maximum(_0, const signed 3) -> ty#36"),
+        "signatus maximum keeps its receiver and width:\n{dump}"
     );
     assert!(
         dump.contains("runtime collection minimum(_1, const float 2.5) -> ty#2"),

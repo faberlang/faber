@@ -17,10 +17,10 @@ import from "norma:mir/validate" let validator
 import from "norma:mir/package" public let package
 
 @ public
-const int SCHEMA_VERSION = 2
+const signed SCHEMA_VERSION = 2
 
 @ public
-const int ARENA_SCHEMA_VERSION = 4
+const signed ARENA_SCHEMA_VERSION = 4
 
 @ public
 fn default_limits() → types.MirLimits {

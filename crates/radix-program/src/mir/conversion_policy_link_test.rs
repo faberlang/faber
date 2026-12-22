@@ -251,7 +251,7 @@ fn package_imported_rope_and_softmax_policy_forwarding_specializes_both_modes() 
     let util = r#"@ public
 fn apply_rope<size D, via Layout ∈ [interleaved, half]>(
     tensor<f32, [4]> x,
-    int pos,
+    signed pos,
     tensor<f32, [1, 2, 3]> table
 ) → tensor<f32, [4]> {
     return x.rope<size D, via Layout>(pos, table)
@@ -330,7 +330,7 @@ fn imported_map_policy_calls_are_specialized_before_package_mir() {
     let util = format!(
         r#"{util}
 @ public
-fn forward<via Mask ∈ [full, causal]>(list<int> xs) → list<tensor<f32, [2, 2]>> {{
+fn forward<via Mask ∈ [full, causal]>(list<signed> xs) → list<tensor<f32, [2, 2]>> {{
     return apply<via Mask>(xs)
 }}
 "#
@@ -344,7 +344,7 @@ fn forward<via Mask ∈ [full, causal]>(list<int> xs) → list<tensor<f32, [2, 2
             r#"{import}
 
 main {{
-    let list<int> xs ← [0]
+    let list<signed> xs ← [0]
     let _ a ← {calls}<via full>(xs)
     let _ b ← {calls}<via causal>(xs)
 }}
@@ -361,7 +361,7 @@ main {{
                 r#"import from "./util" * as utilModule
 
 @ public
-fn relay<via Mask ∈ [full, causal]>(list<int> xs) → list<tensor<f32, [2, 2]>> {
+fn relay<via Mask ∈ [full, causal]>(list<signed> xs) → list<tensor<f32, [2, 2]>> {
     return utilModule.apply<via Mask>(xs)
 }
 "#,
@@ -454,7 +454,7 @@ fn imported_policy_corpus_cases_run_on_clif() {
     let dir = crate::test_support::test_temp_dir("imported-policy-outside-domain");
     let entry = write_package(
         dir.as_ref(),
-        "@ public\nfn tag<via V ∈ [sum]>(int x) → int { return x }\n",
+        "@ public\nfn tag<via V ∈ [sum]>(signed x) → signed { return x }\n",
         "import from \"./util\" util\nmain { print util.tag<via max>(1) }\n",
         Some("en"),
     );

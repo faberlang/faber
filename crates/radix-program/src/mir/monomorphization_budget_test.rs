@@ -122,7 +122,7 @@ fn monomorphization_budget_local_over_100_distinct_specializations() {
 #[test]
 fn monomorphization_budget_field_walk_over_100_distinct_specializations() {
     let mut main = String::from(
-        "+++\nlocale = \"en\"\n+++\n\nfn count_fields<T>(T res) → int {\n    mut int n ← 0\n    for from res at [k] let v {\n        n ← n + 1\n    }\n    return n\n}\n\nmain {\n    mut int total ← 0\n",
+        "+++\nlocale = \"en\"\n+++\n\nfn count_fields<T>(T res) → signed {\n    mut signed n ← 0\n    for from res at [k] let v {\n        n ← n + 1\n    }\n    return n\n}\n\nmain {\n    mut signed total ← 0\n",
     );
     for i in 0..120 {
         main.push_str(&format!(

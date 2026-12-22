@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1191"]
 
 +++ faber
-functio pairs(lista<numerus> a, lista<numerus> b) → lista<numerus> {
+functio pairs(lista<signatus> a, lista<signatus> b) → lista<signatus> {
     redde a % b
 }

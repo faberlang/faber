@@ -24,7 +24,7 @@ main {
     let u64 u_alias ← u_hi
     let unsigned u_kept ← keep_unsigned(u_alias)
     let unsigned u_max ← 18446744073709551615
-    let int legacy ← s_kept
+    let signed legacy ← s_kept
     let signed from_legacy ← legacy
     console.out ⇇ "§\n"(s_kept)
     console.out ⇇ "§\n"(u_kept)

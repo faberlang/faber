@@ -4,62 +4,62 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-type Count = int
+type Count = signed
 
 schema Record {
-    column int id
+    column signed id
     column string name
 }
 
 interface Adder {
-    fn add(int x) → int
+    fn add(signed x) → signed
 }
 
 class Plus implements Adder {
-    let int base
+    let signed base
 
-    fn add(int x) → int {
+    fn add(signed x) → signed {
         return self.base + x
     }
 }
 
 class Times implements Adder {
-    let int factor
+    let signed factor
 
-    fn add(int x) → int {
+    fn add(signed x) → signed {
         return self.factor * x
     }
 }
 
 class Counter {
-    mut int value
+    mut signed value
 
-    fn bump(int delta) → int {
+    fn bump(signed delta) → signed {
         self.value ← self.value + delta
         return self.value
     }
 }
 
-fn use_iface(Adder a, int x) → int {
+fn use_iface(Adder a, signed x) → signed {
     return a.add(x)
 }
 
-fn pick_default<via P ∈ [sum, product] = sum>(int a, int b) → int {
+fn pick_default<via P ∈ [sum, product] = sum>(signed a, signed b) → signed {
     match P {
         case sum { return a + b }
         case product { return a * b }
     }
 }
 
-fn pick_or<via P ∈ [sum, product, sub]>(int a, int b) → int {
+fn pick_or<via P ∈ [sum, product, sub]>(signed a, signed b) → signed {
     match P {
         case sum or sub { return a + b }
         default { return a * b }
     }
 }
 
-fn combine<via P ∈ [sum, product], via Q ∈ [single, double]>(int a, int b) → int {
-    mut int v ← 0
+fn combine<via P ∈ [sum, product], via Q ∈ [single, double]>(signed a, signed b) → signed {
+    mut signed v ← 0
 
     match P {
         case sum { v ← a + b }
@@ -73,14 +73,14 @@ fn combine<via P ∈ [sum, product], via Q ∈ [single, double]>(int a, int b) �
     return v
 }
 
-fn forward_multi<via A ∈ [sum, product], via B ∈ [single, double]>(int x, int y) → int {
+fn forward_multi<via A ∈ [sum, product], via B ∈ [single, double]>(signed x, signed y) → signed {
     return combine<via A, via B>(x, y)
 }
 
-fn check_policy<via P ∈ [sum, product], via Q ∈ [single, double]>(int a, int b) → int {
+fn check_policy<via P ∈ [sum, product], via Q ∈ [single, double]>(signed a, signed b) → signed {
     let bool is_sum ← P ≡ sum
     let bool not_prod ← P ≢ product
-    let int bonus ← when P ≡ sum then 10 else 20
+    let signed bonus ← when P ≡ sum then 10 else 20
 
     if is_sum and not_prod and Q ≡ double {
         return a + b + bonus + 1

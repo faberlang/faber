@@ -36,11 +36,11 @@ single posture \texttt{stream} instead.
 +++ faber
 import from "norma:console"
 
-fn value() async → int {
+fn value() async → signed {
     return 5
 }
 
-fn values() stream → int {
+fn values() stream → signed {
     yield await value()
 }
 

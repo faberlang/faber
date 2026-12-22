@@ -63,7 +63,7 @@ main {
     gemv_t(w, x, mut y)
 
     let f32 sum ← reduce via sum from y at [r, c] let got { return got }
-    let int bad ← reduce via count from y at [r, c] let got {
+    let signed bad ← reduce via count from y at [r, c] let got {
         return got ≢ want[[r, c]]
     }
 

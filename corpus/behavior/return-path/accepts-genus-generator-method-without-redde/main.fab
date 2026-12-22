@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 genus Streamer {
-    functio rangeSync(numerus n) fiunt → numerus {
+    functio rangeSync(signatus n) fiunt → signatus {
         itera ante n sit i {
             cede i
         }

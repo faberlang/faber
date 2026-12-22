@@ -3,7 +3,7 @@ locale = "en"
 diagnostics = ["E0877"]
 
 +++ faber
-fn wrong(async<generator<int>> value) → generator<async<int>> {
+fn wrong(async<generator<signed>> value) → generator<async<signed>> {
     return value
 }
 

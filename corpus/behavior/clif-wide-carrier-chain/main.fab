@@ -7,79 +7,79 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn chain(int x) → int {
-    let int result ← x * 3 + 1
+fn chain(signed x) → signed {
+    let signed result ← x * 3 + 1
     return result
 }
 
-fn recover(int x) → int {
-    let int result ← (x + 1) - 1
+fn recover(signed x) → signed {
+    let signed result ← (x + 1) - 1
     return result
 }
 
-fn wide(int x) → int {
+fn wide(signed x) → signed {
     let signed[128] value ← 9223372036854775807
-    let int result ← (value + x) - value
+    let signed result ← (value + x) - value
     return result
 }
 
-fn modulo(int x) → int {
-    let int result ← (x * 3 + 1) % 100003
+fn modulo(signed x) → signed {
+    let signed result ← (x * 3 + 1) % 100003
     return result
 }
 
-fn quotient(int x) → int {
-    let int result ← (x * 3 + 1) / 7
+fn quotient(signed x) → signed {
+    let signed result ← (x * 3 + 1) / 7
     return result
 }
 
-fn negative_quotient(int x) → int {
-    let int result ← (x * 3 + 1) / -7
+fn negative_quotient(signed x) → signed {
+    let signed result ← (x * 3 + 1) / -7
     return result
 }
 
-fn negative_modulo(int x) → int {
-    let int result ← (x * 3 + 1) % -7
+fn negative_modulo(signed x) → signed {
+    let signed result ← (x * 3 + 1) % -7
     return result
 }
 
-fn recover_modulo(int x) → int {
-    let int result ← (x + 1) % 7
+fn recover_modulo(signed x) → signed {
+    let signed result ← (x + 1) % 7
     return result
 }
 
-fn dynamic_quotient(int x, int divisor) → int {
-    let int result ← (x * 3 + 1) / divisor
+fn dynamic_quotient(signed x, signed divisor) → signed {
+    let signed result ← (x * 3 + 1) / divisor
     return result
 }
 
-fn dynamic_modulo(int x, int divisor) → int {
-    let int result ← (x * 3 + 1) % divisor
+fn dynamic_modulo(signed x, signed divisor) → signed {
+    let signed result ← (x * 3 + 1) % divisor
     return result
 }
 
-fn minus_one_quotient(int x, int divisor) → int {
-    let int result ← ((x + 0) / divisor) - 1
+fn minus_one_quotient(signed x, signed divisor) → signed {
+    let signed result ← ((x + 0) / divisor) - 1
     return result
 }
 
-fn minus_one_modulo(int x, int divisor) → int {
-    let int result ← (x + 0) % divisor
+fn minus_one_modulo(signed x, signed divisor) → signed {
+    let signed result ← (x + 0) % divisor
     return result
 }
 
-fn constant_minus_one(int x) → int {
-    let int result ← ((x + 0) / -1) - 1
+fn constant_minus_one(signed x) → signed {
+    let signed result ← ((x + 0) / -1) - 1
     return result
 }
 
-fn constant_minus_one_mod(int x) → int {
-    let int result ← (x + 0) % -1
+fn constant_minus_one_mod(signed x) → signed {
+    let signed result ← (x + 0) % -1
     return result
 }
 
-fn walk(int limit) → int {
-    mut int out ← 0
+fn walk(signed limit) → signed {
+    mut signed out ← 0
 
     for exclusive limit - 1 {
         out ← out + 1

@@ -9,13 +9,13 @@ import from "norma:console"
 
 # `first(all)` returns `all[0]` itself, not a copy: appending to the result is
 # seen when `all` is read again.
-fn first(list<list<int>> all) → list<int> {
+fn first(list<list<signed>> all) → list<signed> {
     return all[0]
 }
 
 main {
-    let list<list<int>> all ← [[1]]
-    mut list<int> row ← first(all)
+    let list<list<signed>> all ← [[1]]
+    mut list<signed> row ← first(all)
     row.append(2)
     console.out ⇇ "§\n"( all[0].length())
 }

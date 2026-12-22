@@ -8,7 +8,7 @@ target = "rust"
 import from "norma:console"
 
 main {
-    let list<int> xs ← [30, 10, 20, 10]
+    let list<signed> xs ← [30, 10, 20, 10]
     let [values, positions] ← xs.topk(2)
     console.out ⇇ "§\n"(values)
     console.out ⇇ "§\n"(positions)
@@ -27,7 +27,7 @@ main {
     let [asc_none, asc_none_positions] ← xs.topk<via asc>(0)
     console.out ⇇ "§\n"(asc_none)
     console.out ⇇ "§\n"(asc_none_positions)
-    let list<int> empty ← []
+    let list<signed> empty ← []
     let [empty_values, empty_positions] ← empty.topk(3)
     console.out ⇇ "§\n"(empty_values)
     console.out ⇇ "§\n"(empty_positions)

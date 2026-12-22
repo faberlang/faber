@@ -36,7 +36,7 @@ fn typescript_manifest_check_and_build_use_external_emitter() {
     .unwrap();
     std::fs::write(
         package.join("main.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { let int x ← 1 + 2 }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { let signed x ← 1 + 2 }\n",
     )
     .unwrap();
     let descriptor = schema_fixture(

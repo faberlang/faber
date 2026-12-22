@@ -13,7 +13,7 @@ use super::*;
 const LOADER_UTIL: &str = r#"import from "norma:fault" fault
 
 @ public
-fn make(int n) → list<f32> ⇥ fault.IoFault {
+fn make(signed n) → list<f32> ⇥ fault.IoFault {
     mut list<f32> out ← []
     for range 0‥n let k {
         out.append(1.5)
@@ -41,7 +41,7 @@ main {
 "#;
 
 const PLAIN_UTIL: &str = r"@ public
-fn make(int n) → int {
+fn make(signed n) → signed {
     return n + 1
 }
 ";
@@ -50,7 +50,7 @@ const SIBLING_AND_LIBRARY_GENERIC_MAIN: &str = r#"import from "norma:fs" fs
 import from "./util" util
 
 main {
-    let int n ← util.make(2)
+    let signed n ← util.make(2)
     let string text ← fs.read_file<string>("/definitely/not/here")
     print n
     print text
@@ -118,18 +118,18 @@ fn imported_never_channels_and_failable_generator_keep_distinct_abis() {
     let entry = write_package(
         dir.as_ref(),
         r#"@ public
-fn items() generator → int ⇥ string {
+fn items() generator → signed ⇥ string {
     yield 1
     throw "end"
 }
 
 @ public
-fn pick<E>(list<E> contents) → int ⇥ E { return 7 }
+fn pick<E>(list<E> contents) → signed ⇥ E { return 7 }
 "#,
         r#"import from "./util" util
 
-fn direct(list<never> contents) → int { return util.pick(contents) }
-fn explicit(list<never> contents) → int { return util.pick<never>(contents) }
+fn direct(list<never> contents) → signed { return util.pick(contents) }
+fn explicit(list<never> contents) → signed { return util.pick<never>(contents) }
 
 main {
     do { let _ stream ← util.items() } catch err { print err }

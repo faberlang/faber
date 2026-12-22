@@ -370,7 +370,7 @@ pub(crate) fn decode_literal(
     match head.as_str() {
         "int" => match parts.as_slice() {
             [_, atom] => Ok(AirLiteral::Int(decode_i64(atom)?)),
-            _ => Err(malformed("int expects one integer")),
+            _ => Err(malformed("signed expects one integer")),
         },
         "float" => match parts.as_slice() {
             [_, bits] => Ok(AirLiteral::Float(f64::from_bits(decode_float_bits(bits)?))),
@@ -552,8 +552,8 @@ fn encode_i64(value: i64) -> Sexp {
 
 fn decode_i64(value: &Sexp) -> Result<i64, ExprCodecError> {
     match value {
-        Sexp::Int(n) => i64::try_from(*n).map_err(|_| malformed("int out of i64 range")),
-        Sexp::Uint(n) => i64::try_from(*n).map_err(|_| malformed("int out of i64 range")),
+        Sexp::Int(n) => i64::try_from(*n).map_err(|_| malformed("signed out of i64 range")),
+        Sexp::Uint(n) => i64::try_from(*n).map_err(|_| malformed("signed out of i64 range")),
         _ => Err(malformed("expected integer atom")),
     }
 }

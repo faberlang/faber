@@ -19,7 +19,7 @@ import from "norma:process"
 
 import from "norma:value"
 
-const int MAX_TRACKED_BYTES = 262144
+const signed MAX_TRACKED_BYTES = 262144
 
 const string PATH_DAYS_IN_YEAR = "time_core::util::days_in_year"
 
@@ -35,7 +35,7 @@ const list<string> OPAQUE_IN_UNEXPANDED = ["core::num::<i64>::unsigned_abs", "co
 
 class ItemRecord {
     let string path
-    let int def_id
+    let signed def_id
     let string status
     let string reason
     let bool is_local
@@ -45,7 +45,7 @@ class ItemRecord {
     let string src_kind
     let list<string> inputs
     let string output
-    let list<int> call_ids
+    let list<signed> call_ids
 }
 
 fn fail(string msg) → never {
@@ -72,7 +72,7 @@ fn read_text(string path) → string {
     }
 }
 
-fn read_bytes_len(string path) → int {
+fn read_bytes_len(string path) → signed {
     do {
         let list<b8> raw ← fs.read_bytes(path)
         return raw.length()
@@ -125,8 +125,8 @@ fn get_str(value obj, string key) → string {
     return value.get(obj, key) ↦ string ⊥ ""
 }
 
-fn get_int(value obj, string key) → int {
-    return value.get(obj, key) ↦ int ⊥ -1
+fn get_int(value obj, string key) → signed {
+    return value.get(obj, key) ↦ signed ⊥ -1
 }
 
 fn get_bool(value obj, string key) → bool {
@@ -137,8 +137,8 @@ fn find_str(value obj, string path) → string {
     return value.find(obj, path) ↦ string ⊥ ""
 }
 
-fn find_int(value obj, string path) → int {
-    return value.find(obj, path) ↦ int ⊥ -1
+fn find_int(value obj, string path) → signed {
+    return value.find(obj, path) ↦ signed ⊥ -1
 }
 
 fn scalar_name(string raw) → string {
@@ -207,7 +207,7 @@ fn format_impl_elem(value impl_val) → string {
 
     if has_key(impl_val, "Trait") {
         let value ty ← value.find(impl_val, "Trait.impl_trait.Untagged.skip_binder.generics.types.0")
-        let int trait_id ← find_int(impl_val, "Trait.impl_trait.Untagged.skip_binder.id")
+        let signed trait_id ← find_int(impl_val, "Trait.impl_trait.Untagged.skip_binder.id")
         let string trait_name ← when trait_id ≡ 2 then "core::clone::Clone" else "trait#§"(trait_id)
         return "<§ as §>"(format_scalar_type(ty), trait_name)
     }
@@ -240,7 +240,7 @@ fn resolve_name_path(value name_node) → string {
     }
 
     mut list<string> reversed ← []
-    mut int idx ← parts.length() - 1
+    mut signed idx ← parts.length() - 1
 
     for ∞ while idx ≽ 0 {
         reversed.append(parts[idx])
@@ -250,7 +250,7 @@ fn resolve_name_path(value name_node) → string {
     return reversed.join("::")
 }
 
-fn collect_call_ids_block(value block, mut list<int> out) → void {
+fn collect_call_ids_block(value block, mut list<signed> out) → void {
     let value stmts_val ← value.get(block, "statements")
 
     if stmts_val ⊭ list<value> then return
@@ -263,8 +263,8 @@ fn collect_call_ids_block(value block, mut list<int> out) → void {
         if has_key(kind, "Call") {
             let value fid ← value.find(kind, "Call.call.func.Regular.kind.Fun")
 
-            if fid ⊨ int {
-                let int id ← fid ↦ int ⊥ -1
+            if fid ⊨ signed {
+                let signed id ← fid ↦ signed ⊥ -1
 
                 if ¬ out.contains(id) then out.append(id)
             }
@@ -308,7 +308,7 @@ fn decode_inputs(value ok) → list<string> {
     return inputs
 }
 
-fn validate_structured_body(value body_val, string path) → list<int> ⇥ string {
+fn validate_structured_body(value body_val, string path) → list<signed> ⇥ string {
     let value body_block ← value.find(body_val, "Structured.body")
 
     if body_block ⊭ map<string, value> or ¬ has_key(body_block, "statements") then throw "malformed Structured body for § (missing body.statements)"(path)
@@ -321,13 +321,13 @@ fn validate_structured_body(value body_val, string path) → list<int> ⇥ strin
 
     if stmts.length() ≡ 0 then throw "malformed Structured body for § (empty body.statements)"(path)
 
-    mut list<int> call_ids ← []
+    mut list<signed> call_ids ← []
     collect_call_ids_block(body_block, mut call_ids)
     return call_ids
 }
 
 fn decode_ok_item(value ok) → ItemRecord ⇥ string {
-    let int def_id ← get_int(ok, "def_id")
+    let signed def_id ← get_int(ok, "def_id")
     let value item_meta ← value.get(ok, "item_meta")
     let string path ← resolve_name_path(value.get(item_meta, "name"))
 
@@ -336,7 +336,7 @@ fn decode_ok_item(value ok) → ItemRecord ⇥ string {
     let value body_val ← value.get(ok, "body")
     mut string body_kind ← ""
     mut bool has_body ← false
-    mut list<int> call_ids ← []
+    mut list<signed> call_ids ← []
 
     if body_val ⊨ string {
         body_kind ← body_val ↦ string ⊥ ""
@@ -367,7 +367,7 @@ fn build_live_inventory(value llbc_val) → map<string, ItemRecord> ⇥ string {
         if has_key(entry, "Err") {
             let value err ← value.get(entry, "Err")
             let string path ← resolve_name_path(value.get(err, "name"))
-            let int err_id ← items.length()
+            let signed err_id ← items.length()
             items.put(path, ItemRecord { path ← path, def_id ← err_id, status ← "err", reason ← get_str(err, "reason"), is_local ← false, opacity ← "", body_kind ← "", has_body ← false, src_kind ← "", inputs ← [], output ← "", call_ids ← [] })
             continue
         }
@@ -399,8 +399,8 @@ fn validate_complete_calendar_llbc(value llbc_val) → map<string, ItemRecord> �
     return items
 }
 
-fn id_to_path_map(map<string, ItemRecord> items) → map<int, string> {
-    mut map<int, string> out ← empty
+fn id_to_path_map(map<string, ItemRecord> items) → map<signed, string> {
+    mut map<signed, string> out ← empty
 
     for from items.keys() let path {
         let ItemRecord rec ← items[path]
@@ -413,7 +413,7 @@ fn id_to_path_map(map<string, ItemRecord> items) → map<int, string> {
 fn list_eq(list<string> a, list<string> b) → bool {
     if a.length() ≢ b.length() then return false
 
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ a.length() {
         if a[i] ≢ b[i] then return false
@@ -482,7 +482,7 @@ fn verify_llbc_stripped(value llbc_val, string label) → void {
     }
 }
 
-fn verify_inventory_item(string inv_name, string path, ItemRecord got, value exp_entry, map<int, string> id_map) → void {
+fn verify_inventory_item(string inv_name, string path, ItemRecord got, value exp_entry, map<signed, string> id_map) → void {
     check(got.def_id ≡ get_int(exp_entry, "def_id"), "§ def_id mismatch for §"(inv_name, path))
     check(got.status ≡ get_str(exp_entry, "status"), "§ status mismatch for §"(inv_name, path))
     check(got.has_body ≡ get_bool(exp_entry, "has_body"), "§ has_body mismatch for §"(inv_name, path))
@@ -508,14 +508,14 @@ fn verify_inventory_item(string inv_name, string path, ItemRecord got, value exp
     check(list_eq(got_calls, string_list_from_value(value.get(exp_entry, "calls"))), "§ calls mismatch for §"(inv_name, path))
 }
 
-fn verify_ordered_decls(value llbc_val, value inv_val, map<int, string> id_map, string llbc_name, string inv_name) → void {
+fn verify_ordered_decls(value llbc_val, value inv_val, map<signed, string> id_map, string llbc_name, string inv_name) → void {
     let value ordered_val ← value.find(llbc_val, "translated.ordered_decls")
     check(ordered_val ⊨ list<value>, "§ missing ordered_decls"(llbc_name))
     let list<value> ordered ↤ ordered_val ⊥ []
     mut list<string> live_order ← []
 
     for from ordered let ord_entry {
-        let int oid ← find_int(ord_entry, "Fun.NonRec")
+        let signed oid ← find_int(ord_entry, "Fun.NonRec")
         check(id_map.has(oid), "§ ordered_decls def_id § unresolved"(llbc_name, oid))
         live_order.append(id_map[oid])
     }
@@ -523,7 +523,7 @@ fn verify_ordered_decls(value llbc_val, value inv_val, map<int, string> id_map, 
     check(list_eq(live_order, string_list_from_value(value.get(inv_val, "ordered_decls"))), "§ ordered_decls mismatch"(inv_name))
 }
 
-fn verify_provenance_digests(value prov_val, value inv_val, string actual_sha, int llbc_bytes_len, string notice_sha, string prov_name, string inv_name) → void {
+fn verify_provenance_digests(value prov_val, value inv_val, string actual_sha, signed llbc_bytes_len, string notice_sha, string prov_name, string inv_name) → void {
     check(get_str(prov_val, "schema_version") ≡ "1", "§ schema_version must be 1"(prov_name))
     check(find_str(prov_val, "source.source_id") ≡ "time_core@0.1.9", "§ source_id mismatch"(prov_name))
     check(find_str(prov_val, "upstream_notice.notice_file") ≡ "NOTICE", "§ missing upstream_notice.notice_file"(prov_name))
@@ -550,7 +550,7 @@ fn verify_provenance_and_inventory(string fixture_dir, string fixture_variant, s
     let string prov_name ← "§.provenance.json"(fixture_variant)
     let string inv_name ← "§.inventory.json"(fixture_variant)
     let string llbc_path ← fs.join([fixture_dir, llbc_name])
-    let int llbc_bytes_len ← read_bytes_len(llbc_path)
+    let signed llbc_bytes_len ← read_bytes_len(llbc_path)
     check(llbc_bytes_len ≺ MAX_TRACKED_BYTES, "§ exceeds 256 KiB limit"(llbc_name))
 
     let string llbc_text ← read_text(llbc_path)
@@ -566,7 +566,7 @@ fn verify_provenance_and_inventory(string fixture_dir, string fixture_variant, s
     verify_llbc_stripped(llbc_val, llbc_name)
 
     let map<string, ItemRecord> live ← load_live_inventory(llbc_val, llbc_name, expect_complete)
-    let map<int, string> id_map ← id_to_path_map(live)
+    let map<signed, string> id_map ← id_to_path_map(live)
     let value exp_items_val ← value.get(inv_val, "items")
     check(exp_items_val ⊨ map<string, value>, "§ missing items object"(inv_name))
     let map<string, value> exp_items ↤ exp_items_val ⊥ empty
@@ -615,14 +615,14 @@ fn make_empty_structured_doc(string exp_text) → value {
     return bad_root ↦ value
 }
 
-fn make_opaque_helper_doc(string exp_text, int target_idx) → value {
+fn make_opaque_helper_doc(string exp_text, signed target_idx) → value {
     let value parsed ← parse_doc(exp_text, "expanded copy for opaque mutation")
     let value t_val ← value.get(parsed, "translated")
     let map<string, value> t_m ↤ t_val ⊥ empty
     let value funs_val ← value.get(t_val, "fun_decls")
     let list<value> funs ↤ funs_val ⊥ []
     mut list<value> out_funs ← []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from funs let entry {
         if idx ≡ target_idx {

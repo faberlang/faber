@@ -13,8 +13,8 @@ import from "norma:console"
 # together.
 
 main {
-    let tensor<int, [4]> xs ← [3, 1, 4, 1] ↦ tensor<int, [4]>
-    let tensor<int, [4]> ys ← [5, 9, 2, 6] ↦ tensor<int, [4]>
+    let tensor<signed, [4]> xs ← [3, 1, 4, 1] ↦ tensor<signed, [4]>
+    let tensor<signed, [4]> ys ← [5, 9, 2, 6] ↦ tensor<signed, [4]>
 
     for from xs with ys at [i] let x with y {
         console.out ⇇ "§ § §\n"("§"(i), "§"(x), "§"(y))

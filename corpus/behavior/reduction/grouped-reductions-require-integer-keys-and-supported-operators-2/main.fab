@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1008"]
 
 +++ faber
-functio non_integer_key(tensor<numerus, [3]> xs, tensor<fractus, [3]> keys) → tensor<numerus, [2]> {
+functio non_integer_key(tensor<signatus, [3]> xs, tensor<fractus, [3]> keys) → tensor<signatus, [2]> {
     redde reducta via summa ex xs apud [i] pro [keys[i]]
 }

@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E0325"]
 
 +++ faber
-varia numerus N = 4
+varia signatus N = 4

@@ -201,7 +201,7 @@ fn is_primitive_int_type(mir_ctx: &MirValidationContext<'_>, ty_id: TypeId) -> b
     };
     matches!(
         mir_ctx.types.as_table().get(peeled),
-        Type::Primitive(Primitive::Int)
+        Type::Primitive(Primitive::Int | Primitive::Signed)
     )
 }
 
@@ -611,7 +611,7 @@ impl FnLowerer<'_> {
             return false;
         };
         let width = match self.types.get(peeled) {
-            Type::Primitive(Primitive::Int) => {
+            Type::Primitive(Primitive::Int | Primitive::Signed) => {
                 let temp = match operand {
                     MirOperand::Temp(temp) => Some(*temp),
                     MirOperand::Place(MirPlace {

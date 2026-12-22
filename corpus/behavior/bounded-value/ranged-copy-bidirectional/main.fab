@@ -8,8 +8,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut list<int, [1 ‥ 4]> source ← [1, 2]
-    mut list<int, [1 ‥ 4]> copied ← copy source
+    mut list<signed, [1 ‥ 4]> source ← [1, 2]
+    mut list<signed, [1 ‥ 4]> copied ← copy source
     copied[0] ← 9
     source[1] ← 8
     console.out ⇇ "§\n"(source[0])

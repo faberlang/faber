@@ -2,12 +2,12 @@
 locale = "en"
 
 +++ faber
-fn a() → int {
+fn a() → signed {
     print "a"
     return 7
 }
 
-fn b() → int {
+fn b() → signed {
     print "b"
     return 2
 }

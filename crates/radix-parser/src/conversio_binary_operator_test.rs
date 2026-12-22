@@ -5,9 +5,9 @@
 //! is refused by name (`PARSE030.conversio_before_binary_operator`) with the
 //! parenthesized spelling as help, never as a bare `expected_expression` or a
 //! call-arguments error. Tiers above the fold stay legal: comparisons
-//! (`(x ↦ int) ≻ 0`), shifts, and bitwise operators consume their operators
+//! (`(x ↦ signed) ≻ 0`), shifts, and bitwise operators consume their operators
 //! after a conversion without a diagnostic. Sources use the `la` reader pack
-//! like the other parser tests (`fractus`, `int` are that pack's spellings);
+//! like the other parser tests (`fractus`, `signed` are that pack's spellings);
 //! an en source behaves identically for its own type spellings.
 
 use crate::test_support::parse_ok_la;
@@ -36,6 +36,6 @@ fn parenthesized_conversion_takes_the_operator() {
 
 #[test]
 fn comparison_after_conversion_stays_legal() {
-    let _ = parse_ok_la("sit _ b ← (s ↦ int) ≻ 0");
-    let _ = parse_ok_la("sit _ b ← (s ↦ int) ≡ 0");
+    let _ = parse_ok_la("sit _ b ← (s ↦ signed) ≻ 0");
+    let _ = parse_ok_la("sit _ b ← (s ↦ signed) ≡ 0");
 }

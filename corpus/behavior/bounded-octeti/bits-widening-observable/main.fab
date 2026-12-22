@@ -10,7 +10,7 @@ import from "norma:console"
 main {
     let u8 source ← 255
     let b8 raw ← source ↦ b8
-    console.out ⇇ "§ §\n"(raw ↦ u16, raw ↦ int)
+    console.out ⇇ "§ §\n"(raw ↦ u16, raw ↦ signed)
 }
 
 +++ text stdout

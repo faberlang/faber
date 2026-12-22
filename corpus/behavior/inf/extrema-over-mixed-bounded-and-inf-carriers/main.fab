@@ -15,7 +15,7 @@ incipit {
     sit inf big ← 18446744073709551616
     sit inf small ← 5
     sit inf neg ← -big
-    sit numerus bounded ← 6
+    sit signatus bounded ← 6
     console.out ⇇ "§\n"(big.maximus(bounded))
     console.out ⇇ "§\n"(big.maximus(small))
     console.out ⇇ "§\n"(big.minimus(small))

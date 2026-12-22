@@ -249,12 +249,12 @@ fn build_file_table(value llbc_tree) → map<string, string> {
     if files_val ⊭ list<value> then return files
 
     let list<value> items ↤ files_val ⊥ []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let item {
         if item ⊨ map<string, value> {
             let value id_val ← value.get(item, "id")
-            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let signed fid ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
             let string fname ← extract_file_name(item)
 
             if fname.length() ≻ 0 {
@@ -274,14 +274,14 @@ fn collect_raw_section(value translated, string field_name, string kind, mut map
     if decls_val ⊭ list<value> then return
 
     let list<value> items ↤ decls_val ⊥ []
-    mut int slot ← 0
+    mut signed slot ← 0
 
     for from items let entry {
         let value ok_val ← value.get(entry, "Ok")
 
         if ok_val ⊨ map<string, value> {
             let value id_val ← value.get(ok_val, "def_id")
-            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot else slot
+            let signed did ← when id_val ⊨ signed then id_val ↦ signed ⊥ slot else slot
             let string tid ← index.format_typed_id(kind, did)
 
             if ¬ out.has(tid) {
@@ -325,13 +325,13 @@ fn extract_node_source(value node, map<string, string> files) → diagnostic.Sou
 
     if beg_val ⊭ map<string, value> then return null
 
-    let int line ← value.get(beg_val, "line") ↦ int ⊥ 0
-    let int col ← value.get(beg_val, "col") ↦ int ⊥ 0
+    let signed line ← value.get(beg_val, "line") ↦ signed ⊥ 0
+    let signed col ← value.get(beg_val, "col") ↦ signed ⊥ 0
     let value file_id_val ← value.get(data_val, "file_id")
     mut string file_name ← ""
 
-    if file_id_val ⊨ int {
-        let string fid ← "§"(file_id_val ↦ int ⊥ -1)
+    if file_id_val ⊨ signed {
+        let string fid ← "§"(file_id_val ↦ signed ⊥ -1)
         let string ∪ none resolved ← files.get(fid)
         file_name ← when resolved ≢ null then resolved else "file:§"(fid)
     }
@@ -368,7 +368,7 @@ fn is_unsafe_intrinsic_path(string path) → bool {
     return path.contains("transmute") or path.contains("::offset") or path.contains("copy_nonoverlapping") or path.contains("volatile_") or path.contains("atomic_") or path.contains("::uninit") or path.contains("::zeroed") or path.contains("::assume") or path.contains("::abort") or path.contains("ptr::read") or path.contains("ptr::write")
 }
 
-fn type_contains_ref(value ty_val, int depth) → bool {
+fn type_contains_ref(value ty_val, signed depth) → bool {
     if depth ≻ 32 then return true
 
     let value raw ← unwrap_untagged(ty_val)
@@ -414,11 +414,11 @@ fn type_is_raw_ptr(value ty_val) → bool {
     return value.get(raw, "RawPtr") ⊭ none
 }
 
-fn count_mut_refs_in_fields(value fields_val, map<string, value> raw_by_id, int depth, mut map<string, bool> visited) → int {
+fn count_mut_refs_in_fields(value fields_val, map<string, value> raw_by_id, signed depth, mut map<string, bool> visited) → signed {
     if fields_val ⊭ list<value> then return 0
 
     let list<value> fields ↤ fields_val ⊥ []
-    mut int total ← 0
+    mut signed total ← 0
 
     for from fields let f {
         if f ⊨ map<string, value> {
@@ -429,7 +429,7 @@ fn count_mut_refs_in_fields(value fields_val, map<string, value> raw_by_id, int 
     return total
 }
 
-fn count_mut_refs_in_type_decl(string tid, map<string, value> raw_by_id, int depth, mut map<string, bool> visited) → int {
+fn count_mut_refs_in_type_decl(string tid, map<string, value> raw_by_id, signed depth, mut map<string, bool> visited) → signed {
     if visited.has(tid) or ¬ raw_by_id.has(tid) then return 0
 
     visited[tid] ← true
@@ -447,11 +447,11 @@ fn count_mut_refs_in_type_decl(string tid, map<string, value> raw_by_id, int dep
 
     if enum_val ⊨ list<value> {
         let list<value> variants ↤ enum_val ⊥ []
-        mut int best ← 0
+        mut signed best ← 0
 
         for from variants let var_obj {
             if var_obj ⊨ map<string, value> {
-                let int vc ← count_mut_refs_in_fields(value.get(var_obj, "fields"), raw_by_id, depth + 1, mut visited)
+                let signed vc ← count_mut_refs_in_fields(value.get(var_obj, "fields"), raw_by_id, depth + 1, mut visited)
 
                 if vc ≻ best {
                     best ← vc
@@ -465,7 +465,7 @@ fn count_mut_refs_in_type_decl(string tid, map<string, value> raw_by_id, int dep
     return 0
 }
 
-fn count_mut_refs(value ty_val, map<string, value> raw_by_id, int depth, mut map<string, bool> visited) → int {
+fn count_mut_refs(value ty_val, map<string, value> raw_by_id, signed depth, mut map<string, bool> visited) → signed {
     if depth ≻ 32 then return 2
 
     let value raw ← unwrap_untagged(ty_val)
@@ -476,7 +476,7 @@ fn count_mut_refs(value ty_val, map<string, value> raw_by_id, int depth, mut map
 
     if ref_val ⊨ list<value> {
         let list<value> parts ↤ ref_val ⊥ []
-        mut int c ← 0
+        mut signed c ← 0
 
         if parts.length() ≽ 3 and parts[2] ⊨ string {
             let string rk ← parts[2] ↦ string ⊥ ""
@@ -496,7 +496,7 @@ fn count_mut_refs(value ty_val, map<string, value> raw_by_id, int depth, mut map
     let value adt_val ← value.get(raw, "Adt")
 
     if adt_val ⊨ map<string, value> {
-        mut int total ← 0
+        mut signed total ← 0
         let value types_val ← value.get(value.get(adt_val, "generics"), "types")
 
         if types_val ⊨ list<value> {
@@ -509,8 +509,8 @@ fn count_mut_refs(value ty_val, map<string, value> raw_by_id, int depth, mut map
 
         let value id_val ← value.get(adt_val, "id")
 
-        if id_val ⊨ int {
-            let string tid ← index.format_typed_id(index.KIND_TYPE, id_val ↦ int ⊥ -1)
+        if id_val ⊨ signed {
+            let string tid ← index.format_typed_id(index.KIND_TYPE, id_val ↦ signed ⊥ -1)
             total ← total + count_mut_refs_in_type_decl(tid, raw_by_id, depth + 1, mut visited)
         }
 
@@ -523,7 +523,7 @@ fn count_mut_refs(value ty_val, map<string, value> raw_by_id, int depth, mut map
         let list<value> items ↤ arr_val ⊥ []
 
         if items.length() ≽ 1 {
-            let int ec ← count_mut_refs(items[0], raw_by_id, depth + 1, mut visited)
+            let signed ec ← count_mut_refs(items[0], raw_by_id, depth + 1, mut visited)
 
             if ec ≻ 0 then return 2
         }
@@ -534,7 +534,7 @@ fn count_mut_refs(value ty_val, map<string, value> raw_by_id, int depth, mut map
     let value sl_val ← value.get(raw, "Slice")
 
     if sl_val ⊭ none {
-        let int sc ← count_mut_refs(sl_val, raw_by_id, depth + 1, mut visited)
+        let signed sc ← count_mut_refs(sl_val, raw_by_id, depth + 1, mut visited)
 
         if sc ≻ 0 then return 2
     }
@@ -542,7 +542,7 @@ fn count_mut_refs(value ty_val, map<string, value> raw_by_id, int depth, mut map
     return 0
 }
 
-fn is_pure_scalar_type(value ty_val, int depth) → bool {
+fn is_pure_scalar_type(value ty_val, signed depth) → bool {
     if depth ≻ 16 then return false
 
     let value raw ← unwrap_untagged(ty_val)
@@ -614,8 +614,8 @@ fn check_scalar_type(value scalar_val, mut ItemContext ctx, string context_op, d
 fn check_adt_type(value adt_val, mut ItemContext ctx, string context_op, diagnostic.SourceLocation ∪ none source) → void {
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊨ int {
-        let string tid ← index.format_typed_id(index.KIND_TYPE, id_val ↦ int ⊥ -1)
+    if id_val ⊨ signed {
+        let string tid ← index.format_typed_id(index.KIND_TYPE, id_val ↦ signed ⊥ -1)
         let index.DeclEntry ∪ none entry ← index.lookup_entry(ctx.decl_index, tid)
 
         if entry ≢ null and is_interior_mutability_path(entry.path) {
@@ -773,12 +773,12 @@ fn build_local_type_map(value structured) → map<string, value> {
     if list_val ⊭ list<value> then return out
 
     let list<value> items ↤ list_val ⊥ []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let loc {
         if loc ⊨ map<string, value> {
             let value id_val ← value.get(loc, "index")
-            let int lid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let signed lid ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
             let value ty_val ← value.get(loc, "ty")
 
             if ty_val ⊭ none {
@@ -802,8 +802,8 @@ fn resolve_place_type(value place, ItemContext ctx) → value {
     if kind_val ⊨ map<string, value> {
         let value local_val ← value.get(kind_val, "Local")
 
-        if local_val ⊨ int {
-            let string key ← "§"(local_val ↦ int ⊥ -1)
+        if local_val ⊨ signed {
+            let string key ← "§"(local_val ↦ signed ⊥ -1)
 
             if ctx.locals.has(key) then return ctx.locals[key]
         }
@@ -821,7 +821,7 @@ fn root_local_key(value place) → string ∪ none {
 
     let value local_val ← value.get(kind_val, "Local")
 
-    if local_val ⊨ int then return "§"(local_val ↦ int ⊥ -1)
+    if local_val ⊨ signed then return "§"(local_val ↦ signed ⊥ -1)
 
     let value proj_val ← value.get(kind_val, "Projection")
 
@@ -842,7 +842,7 @@ fn is_direct_return_local(value place) → bool {
     if kind_val ⊭ map<string, value> then return false
 
     let value local_val ← value.get(kind_val, "Local")
-    return local_val ⊨ int and local_val ↦ int ⊥ -1 ≡ 0
+    return local_val ⊨ signed and local_val ↦ signed ⊥ -1 ≡ 0
 }
 
 fn is_projected_place(value place) → bool {
@@ -1107,7 +1107,7 @@ fn check_aggregate_rval(value agg_val, mut ItemContext ctx, string context_op, d
 
     let value agg_kind ← parts[0]
     let bool is_closure ← agg_kind ⊨ map<string, value> and value.get(agg_kind, "Closure") ⊭ none
-    mut int op_count ← 0
+    mut signed op_count ← 0
     let bool has_op_list ← parts[1] ⊨ list<value>
 
     if has_op_list {
@@ -1404,9 +1404,9 @@ fn is_overflow_intrinsic_call(value call_obj, ItemContext ctx) → bool {
 
     let value fun_id_val ← value.get(kind_val, "Fun")
 
-    if fun_id_val ⊭ int then return false
+    if fun_id_val ⊭ signed then return false
 
-    let string callee_tid ← index.format_typed_id(index.KIND_FUN, fun_id_val ↦ int ⊥ -1)
+    let string callee_tid ← index.format_typed_id(index.KIND_FUN, fun_id_val ↦ signed ⊥ -1)
     let index.DeclEntry ∪ none entry ← index.lookup_entry(ctx.decl_index, callee_tid)
 
     if entry ≡ null then return false
@@ -1520,9 +1520,9 @@ fn closure_fun_has_empty_env(value fun_decl, map<string, value> raw_by_id) → b
 
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊭ int then return false
+    if id_val ⊭ signed then return false
 
-    let string tid ← index.format_typed_id(index.KIND_TYPE, id_val ↦ int ⊥ -1)
+    let string tid ← index.format_typed_id(index.KIND_TYPE, id_val ↦ signed ⊥ -1)
 
     if ¬ raw_by_id.has(tid) then return false
 
@@ -1556,16 +1556,16 @@ fn closure_payload_verified_noncapturing(value closure_val, map<string, value> r
 
     let value tid_val ← value.get(closure_val, "type_id")
 
-    if tid_val ⊨ int {
-        let string tid ← index.format_typed_id(index.KIND_TYPE, tid_val ↦ int ⊥ -1)
+    if tid_val ⊨ signed {
+        let string tid ← index.format_typed_id(index.KIND_TYPE, tid_val ↦ signed ⊥ -1)
         return raw_by_id.has(tid) and closure_type_is_empty_env(raw_by_id[tid])
     }
 
     let value id_val ← value.get(closure_val, "id")
 
-    if id_val ⊨ int {
-        let string tid ← index.format_typed_id(index.KIND_TYPE, id_val ↦ int ⊥ -1)
-        let string fid ← index.format_typed_id(index.KIND_FUN, id_val ↦ int ⊥ -1)
+    if id_val ⊨ signed {
+        let string tid ← index.format_typed_id(index.KIND_TYPE, id_val ↦ signed ⊥ -1)
+        let string fid ← index.format_typed_id(index.KIND_FUN, id_val ↦ signed ⊥ -1)
 
         if raw_by_id.has(tid) then return closure_type_is_empty_env(raw_by_id[tid])
 
@@ -1576,8 +1576,8 @@ fn closure_payload_verified_noncapturing(value closure_val, map<string, value> r
 
     let value fun_val ← value.get(closure_val, "fun")
 
-    if fun_val ⊨ int {
-        let string fid ← index.format_typed_id(index.KIND_FUN, fun_val ↦ int ⊥ -1)
+    if fun_val ⊨ signed {
+        let string fid ← index.format_typed_id(index.KIND_FUN, fun_val ↦ signed ⊥ -1)
         return raw_by_id.has(fid) and closure_fun_has_empty_env(raw_by_id[fid], raw_by_id)
     }
 
@@ -2052,7 +2052,7 @@ fn check_fun_signature(value ok_val, mut ItemContext ctx) → void {
         record_refusal(mut ctx, "signature.abi:§"(label), REASON_FOREIGN_ABI, "foreign ABI `§` on function `§` is not admitted"(label, path), null)
     }
 
-    mut int mut_ref_inputs ← 0
+    mut signed mut_ref_inputs ← 0
     let value inputs_val ← value.get(sig_val, "inputs")
 
     if inputs_val ⊨ list<value> {

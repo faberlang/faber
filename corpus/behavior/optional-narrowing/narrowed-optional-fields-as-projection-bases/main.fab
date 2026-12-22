@@ -9,7 +9,7 @@ import from "norma:console"
 
 # A narrowed optional field is a projection base even outside JSON decoding.
 class Leaf {
-    mut int value
+    mut signed value
 }
 
 type LeafAlias = Leaf

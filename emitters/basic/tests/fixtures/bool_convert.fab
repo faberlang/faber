@@ -15,8 +15,8 @@ main {
     console.print("§"(42 ↦ bool))
     console.print("§"(0.0 ↦ bool))
     console.print("§"(2.5 ↦ bool))
-    console.print("§"(t ↦ int))
-    console.print("§"(f ↦ int))
+    console.print("§"(t ↦ signed))
+    console.print("§"(f ↦ signed))
     console.print("§"(t ↦ float))
     console.print("§"(f ↦ float))
 }

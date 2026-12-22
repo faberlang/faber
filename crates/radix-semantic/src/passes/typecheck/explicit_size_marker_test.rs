@@ -118,8 +118,8 @@ fn assert_shape_witness(fixture: &AnalyzedFixture, binding: &ResolvedGenericBind
 fn mixed_list_binds_the_type_then_the_marked_size() {
     let fixture = compile(
         r"incipit {
-    sit lista<numerus> xs ← [1, 2, 3, 4]
-    sit tensor<numerus, [4]> t ← mk<numerus, magnitudo 4>(xs)
+    sit lista<signatus> xs ← [1, 2, 3, 4]
+    sit tensor<signatus, [4]> t ← mk<signatus, magnitudo 4>(xs)
 }",
     );
     accepts(&fixture);
@@ -135,8 +135,8 @@ fn mixed_list_binds_the_type_then_the_marked_size() {
 fn the_marker_decides_the_slot_not_the_position() {
     let fixture = compile(
         r"incipit {
-    sit lista<numerus> xs ← [1, 2, 3, 4]
-    sit tensor<numerus, [4]> t ← mk<magnitudo 4, numerus>(xs)
+    sit lista<signatus> xs ← [1, 2, 3, 4]
+    sit tensor<signatus, [4]> t ← mk<magnitudo 4, numerus>(xs)
 }",
     );
     accepts(&fixture);
@@ -148,8 +148,8 @@ fn the_marker_decides_the_slot_not_the_position() {
 fn a_shape_only_list_leaves_the_type_to_inference() {
     let fixture = compile(
         r"incipit {
-    sit lista<numerus> xs ← [1, 2, 3, 4]
-    sit tensor<numerus, [4]> t ← mk<magnitudo 4>(xs)
+    sit lista<signatus> xs ← [1, 2, 3, 4]
+    sit tensor<signatus, [4]> t ← mk<magnitudo 4>(xs)
 }",
     );
     accepts(&fixture);
@@ -165,8 +165,8 @@ fn a_shape_only_list_leaves_the_type_to_inference() {
 fn a_whole_shape_is_one_size_argument() {
     let fixture = compile(
         r"incipit {
-    sit lista<numerus> xs ← [1, 2, 3, 4, 5, 6]
-    sit tensor<numerus, [2, 3]> t ← shaped<numerus, magnitudo [2, 3]>(xs)
+    sit lista<signatus> xs ← [1, 2, 3, 4, 5, 6]
+    sit tensor<signatus, [2, 3]> t ← shaped<signatus, magnitudo [2, 3]>(xs)
 }",
     );
     accepts(&fixture);
@@ -176,13 +176,13 @@ fn a_whole_shape_is_one_size_argument() {
 #[test]
 fn a_whole_shape_fills_an_argument_position_with_no_annotation() {
     let fixture = compile(
-        r"functio total(tensor<numerus, [4]> cells) → numerus {
+        r"functio total(tensor<signatus, [4]> cells) → signatus {
     redde 0
 }
 
 incipit {
-    sit lista<numerus> xs ← [1, 2, 3, 4]
-    sit _ n ← total(shaped<numerus, magnitudo [4]>(xs))
+    sit lista<signatus> xs ← [1, 2, 3, 4]
+    sit _ n ← total(shaped<signatus, magnitudo [4]>(xs))
 }",
     );
     accepts(&fixture);
@@ -193,8 +193,8 @@ incipit {
 fn a_shape_that_agrees_with_the_store_is_legal() {
     let fixture = compile(
         r"incipit {
-    sit lista<numerus> xs ← [1, 2, 3, 4]
-    sit tensor<numerus, [4]> t ← shaped<numerus, magnitudo [4]>(xs)
+    sit lista<signatus> xs ← [1, 2, 3, 4]
+    sit tensor<signatus, [4]> t ← shaped<signatus, magnitudo [4]>(xs)
 }",
     );
     accepts(&fixture);
@@ -204,8 +204,8 @@ fn a_shape_that_agrees_with_the_store_is_legal() {
 fn a_shape_that_conflicts_with_the_store_is_an_incompatible_tensor_index() {
     let fixture = compile(
         r"incipit {
-    sit lista<numerus> xs ← [1, 2, 3, 4]
-    sit tensor<numerus, [5]> t ← shaped<numerus, magnitudo [4]>(xs)
+    sit lista<signatus> xs ← [1, 2, 3, 4]
+    sit tensor<signatus, [5]> t ← shaped<signatus, magnitudo [4]>(xs)
 }",
     );
     rejects_with_id(&fixture, DiagnosticId::IncompatibleTensorIndex);
@@ -215,8 +215,8 @@ fn a_shape_that_conflicts_with_the_store_is_an_incompatible_tensor_index() {
 fn a_scalar_size_that_conflicts_with_the_store_is_the_same_error() {
     let fixture = compile(
         r"incipit {
-    sit lista<numerus> xs ← [1, 2, 3, 4]
-    sit tensor<numerus, [5]> t ← mk<numerus, magnitudo 4>(xs)
+    sit lista<signatus> xs ← [1, 2, 3, 4]
+    sit tensor<signatus, [5]> t ← mk<signatus, magnitudo 4>(xs)
 }",
     );
     rejects_with_id(&fixture, DiagnosticId::IncompatibleTensorIndex);
@@ -226,8 +226,8 @@ fn a_scalar_size_that_conflicts_with_the_store_is_the_same_error() {
 fn a_bare_natural_in_the_list_requires_the_marker() {
     let fixture = compile(
         r"incipit {
-    sit lista<numerus> xs ← [1, 2, 3, 4]
-    sit tensor<numerus, [4]> t ← mk<numerus, 4>(xs)
+    sit lista<signatus> xs ← [1, 2, 3, 4]
+    sit tensor<signatus, [4]> t ← mk<signatus, 4>(xs)
 }",
     );
     rejects_with_id(&fixture, DiagnosticId::SizeMarkerRequired);
@@ -237,8 +237,8 @@ fn a_bare_natural_in_the_list_requires_the_marker() {
 fn a_bare_shape_in_the_list_requires_the_marker() {
     let fixture = compile(
         r"incipit {
-    sit lista<numerus> xs ← [1, 2, 3, 4]
-    sit tensor<numerus, [4]> t ← shaped<numerus, [4]>(xs)
+    sit lista<signatus> xs ← [1, 2, 3, 4]
+    sit tensor<signatus, [4]> t ← shaped<signatus, [4]>(xs)
 }",
     );
     rejects_with_id(&fixture, DiagnosticId::SizeMarkerRequired);
@@ -247,8 +247,8 @@ fn a_bare_shape_in_the_list_requires_the_marker() {
 #[test]
 fn a_bare_size_param_name_forwarded_requires_the_marker() {
     let fixture = compile(
-        r"functio forward<magnitudo D>(lista<numerus> xs) → tensor<numerus, [D]> ⇥ textus {
-    redde mk<numerus, D>(xs)
+        r"functio forward<magnitudo D>(lista<signatus> xs) → tensor<signatus, [D]> ⇥ textus {
+    redde mk<signatus, D>(xs)
 }",
     );
     rejects_with_id(&fixture, DiagnosticId::SizeMarkerRequired);
@@ -257,8 +257,8 @@ fn a_bare_size_param_name_forwarded_requires_the_marker() {
 #[test]
 fn a_marked_size_param_name_forwards_the_callers_size() {
     let fixture = compile(
-        r"functio forward<magnitudo D>(lista<numerus> xs) → tensor<numerus, [D]> ⇥ textus {
-    redde mk<numerus, magnitudo D>(xs)
+        r"functio forward<magnitudo D>(lista<signatus> xs) → tensor<signatus, [D]> ⇥ textus {
+    redde mk<signatus, magnitudo D>(xs)
 }",
     );
     accepts(&fixture);
@@ -272,7 +272,7 @@ fn the_marker_on_a_callee_without_size_params_is_named() {
 }
 
 incipit {
-    sit _ y ← ident<numerus, magnitudo 4>(1)
+    sit _ y ← ident<signatus, magnitudo 4>(1)
 }",
     );
     assert!(
@@ -287,8 +287,8 @@ incipit {
 fn more_marked_sizes_than_size_params_is_an_arity_error() {
     let fixture = compile(
         r"incipit {
-    sit lista<numerus> xs ← [1, 2, 3, 4]
-    sit tensor<numerus, [4]> t ← mk<numerus, magnitudo 4, magnitudo 4>(xs)
+    sit lista<signatus> xs ← [1, 2, 3, 4]
+    sit tensor<signatus, [4]> t ← mk<signatus, magnitudo 4, magnitudo 4>(xs)
 }",
     );
     rejects_with_id(&fixture, DiagnosticId::WrongNumberOfTypeArguments);
@@ -298,9 +298,9 @@ fn more_marked_sizes_than_size_params_is_an_arity_error() {
 fn a_run_time_dimension_inside_an_explicit_shape_is_refused_by_name() {
     let fixture = compile(
         r"incipit {
-    sit lista<numerus> xs ← [1, 2, 3, 4]
-    sit numerus n ← 4
-    sit _ t ← shaped<numerus, magnitudo [n]>(xs)
+    sit lista<signatus> xs ← [1, 2, 3, 4]
+    sit signatus n ← 4
+    sit _ t ← shaped<signatus, magnitudo [n]>(xs)
 }",
     );
     rejects_with_id(&fixture, DiagnosticId::SizeShapeDimensionUnsupported);
@@ -310,8 +310,8 @@ fn a_run_time_dimension_inside_an_explicit_shape_is_refused_by_name() {
 fn a_hole_inside_an_explicit_shape_is_refused_by_name() {
     let fixture = compile(
         r"incipit {
-    sit lista<numerus> xs ← [1, 2, 3, 4]
-    sit _ t ← shaped<numerus, magnitudo [_]>(xs)
+    sit lista<signatus> xs ← [1, 2, 3, 4]
+    sit _ t ← shaped<signatus, magnitudo [_]>(xs)
 }",
     );
     rejects_with_id(&fixture, DiagnosticId::SizeShapeDimensionUnsupported);
@@ -321,7 +321,7 @@ fn a_hole_inside_an_explicit_shape_is_refused_by_name() {
 fn a_shape_outside_a_call_list_is_refused_by_name() {
     let fixture = crate::test_support::analyze_source_la(
         r"incipit {
-    sit tensor<numerus, [magnitudo [2, 3]]> t ← vacua
+    sit tensor<signatus, [magnitudo [2, 3]]> t ← vacua
 }",
     );
     assert!(

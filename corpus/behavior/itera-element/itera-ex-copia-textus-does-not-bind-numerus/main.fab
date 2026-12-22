@@ -8,7 +8,7 @@ importa ex "norma:console"
 
 functio f(copia<textus> t) → vacuum {
     itera ex t sit x {
-        sit numerus y ← x
+        sit signatus y ← x
         console.out ⇇ "§\n"( y)
     }
 }

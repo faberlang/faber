@@ -11,8 +11,8 @@ use radix_module::driver::Config;
 use std::fs;
 use std::path::Path;
 
-const GEO_WITH_MODULE: &str = "module geometry\n\n@ public\nfn one() → int {\n    return 1\n}\n";
-const GEO_WITHOUT_MODULE: &str = "@ public\nfn one() → int {\n    return 1\n}\n";
+const GEO_WITH_MODULE: &str = "module geometry\n\n@ public\nfn one() → signed {\n    return 1\n}\n";
+const GEO_WITHOUT_MODULE: &str = "@ public\nfn one() → signed {\n    return 1\n}\n";
 
 fn write(dir: &Path, relative: &str, source: &str) {
     let path = dir.join(relative);
@@ -131,7 +131,7 @@ fn library_default_import_binds_declared_module_name() {
     write(
         home.path(),
         "probe/src/geo.fab",
-        "regio geometria\n\n@ publica\nfunctio unum() → numerus {\n    redde 1\n}\n",
+        "regio geometria\n\n@ publica\nfunctio unum() → signatus {\n    redde 1\n}\n",
     );
     let app = test_temp_dir("default-import-library-app");
     write(
@@ -169,12 +169,12 @@ fn library_internal_default_import_binds_declared_module_name() {
     write(
         home.path(),
         "probe/src/geo.fab",
-        "regio geometria\n\n@ publica\nfunctio unum() → numerus {\n    redde 1\n}\n",
+        "regio geometria\n\n@ publica\nfunctio unum() → signatus {\n    redde 1\n}\n",
     );
     write(
         home.path(),
         "probe/src/util.fab",
-        "importa ex \"probe:geo\"\n\n@ publica\nfunctio duo() → numerus {\n    redde geometria.unum() + 1\n}\n",
+        "importa ex \"probe:geo\"\n\n@ publica\nfunctio duo() → signatus {\n    redde geometria.unum() + 1\n}\n",
     );
     let app = test_temp_dir("default-import-library-inner-app");
     write(

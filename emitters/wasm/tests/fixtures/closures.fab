@@ -4,53 +4,53 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-type Adder = (int) capture → int
+type Adder = (signed) capture → signed
 
 class Box {
     let Adder cb
 }
 
-fn apply((int) capture → int f, int x) → int {
+fn apply((signed) capture → signed f, signed x) → signed {
     return f(x)
 }
 
-fn apply_plain((int) → int f, int x) → int {
+fn apply_plain((signed) → signed f, signed x) → signed {
     return f(x)
 }
 
-fn double(int x) → int {
+fn double(signed x) → signed {
     return x * 2
 }
 
-fn make_adder(int base) → Adder {
-    return fn (int x) capture → int ∴ x + base
+fn make_adder(signed base) → Adder {
+    return fn (signed x) capture → signed ∴ x + base
 }
 
-fn make_counter() → () capture → int {
-    mut int n ← 0
-    return fn () capture → int {
+fn make_counter() → () capture → signed {
+    mut signed n ← 0
+    return fn () capture → signed {
         n ← n + 1
         return n
     }
 }
 
-fn make_param_counter(int start) → () capture → int {
-    mut int c ← start
-    return fn () capture → int {
+fn make_param_counter(signed start) → () capture → signed {
+    mut signed c ← start
+    return fn () capture → signed {
         c ← c + 1
         return c
     }
 }
 
-fn call_box(Box b, int x) → int {
+fn call_box(Box b, signed x) → signed {
     return b.cb(x)
 }
 
 fn compose(Adder f, Adder g) → Adder {
-    return fn (int x) capture → int ∴ f(g(x))
+    return fn (signed x) capture → signed ∴ f(g(x))
 }
 
-fn call_opt(Adder ∪ none mf, int x) → int {
+fn call_opt(Adder ∪ none mf, signed x) → signed {
     if mf ≢ null {
         return mf(x)
     }
@@ -59,20 +59,20 @@ fn call_opt(Adder ∪ none mf, int x) → int {
 }
 
 main {
-    let (int) → int inc ← fn (int x) → int ∴ x + 1
+    let (signed) → signed inc ← fn (signed x) → signed ∴ x + 1
     console.write_line(«inc=§»(inc(5)))
 
-    let int n ← 10
-    let Adder add_n ← fn (int x) capture → int ∴ x + n
+    let signed n ← 10
+    let Adder add_n ← fn (signed x) capture → signed ∴ x + n
     console.write_line(«apply=§ direct=§»(apply(add_n, 3), add_n(4)))
 
-    let (int) → int f ← double
+    let (signed) → signed f ← double
     console.write_line(«named=§ passed=§»(f(21), apply_plain(double, 7)))
 
-    let int k ← 3
+    let signed k ← 3
     let float scale ← 2.5
     let string label ← "multi"
-    let (int) capture → string fmt ← fn (int x) capture → string {
+    let (signed) capture → string fmt ← fn (signed x) capture → string {
         let string s ← «§:§:§»(label, k + x, scale)
         return s
     }
@@ -81,46 +81,46 @@ main {
     let Adder add5 ← make_adder(5)
     console.write_line(«ret=§ imm=§»(add5(7), make_adder(100)(23)))
 
-    let () capture → int next ← make_counter()
+    let () capture → signed next ← make_counter()
     console.write_line(«ctr=§,§»(next(), next()))
 
-    let () capture → int pnext ← make_param_counter(40)
+    let () capture → signed pnext ← make_param_counter(40)
     console.write_line(«pctr=§,§»(pnext(), pnext()))
 
-    mut int shared ← 10
+    mut signed shared ← 10
     let () capture → void bump ← fn () capture → void {
         shared ← shared + 1
     }
-    let () capture → int read_shared ← fn () capture → int ∴ shared
+    let () capture → signed read_shared ← fn () capture → signed ∴ shared
     bump()
     console.write_line(«shared1=§,§»(shared, read_shared()))
     shared ← 20
     bump()
     console.write_line(«shared2=§,§»(shared, read_shared()))
 
-    let (int) capture → Adder curried ← fn (int a) capture → Adder ∴ fn (int b) capture → int ∴ a + b
+    let (signed) capture → Adder curried ← fn (signed a) capture → Adder ∴ fn (signed b) capture → signed ∴ a + b
     let Adder add3 ← curried(3)
     console.write_line(«curry=§»(add3(4)))
 
-    let (int, int) → int sub ← fn (int a, int b) → int ∴ a - b
+    let (signed, signed) → signed sub ← fn (signed a, signed b) → signed ∴ a - b
     console.write_line(«sub=§»(sub(10, 3)))
 
-    let Box b ← Box { cb ← fn (int x) capture → int ∴ x + k }
+    let Box b ← Box { cb ← fn (signed x) capture → signed ∴ x + k }
     console.write_line(«box=§»(call_box(b, 9)))
 
-    mut list<() capture → int> fs ← []
+    mut list<() capture → signed> fs ← []
 
     for range 0 ‥ 3 let i {
-        fs.append(fn () capture → int ∴ i * 10)
+        fs.append(fn () capture → signed ∴ i * 10)
     }
 
     console.write_line(«loop=§,§,§»(fs[0](), fs[1](), fs[2]()))
 
-    mut list<() capture → int> per_iter ← []
+    mut list<() capture → signed> per_iter ← []
 
     for range 0 ‥ 3 let i {
-        mut int v ← i * 10
-        per_iter.append(fn () capture → int {
+        mut signed v ← i * 10
+        per_iter.append(fn () capture → signed {
             v ← v + 1
             return v
         })
@@ -128,14 +128,14 @@ main {
 
     console.write_line(«iter=§,§,§,§»(per_iter[0](), per_iter[0](), per_iter[1](), per_iter[2]()))
 
-    let () → int ⇥ string fail_fn ← fn () → int ⇥ string {
+    let () → signed ⇥ string fail_fn ← fn () → signed ⇥ string {
         throw "boom"
     }
-    let int fallback ← fail_fn() ⊥ 99
+    let signed fallback ← fail_fn() ⊥ 99
     console.write_line(«fail=§»(fallback))
 
-    mut list<int> xs ← [1, 2]
-    let () capture → int get_len ← fn () capture → int ∴ xs.length()
+    mut list<signed> xs ← [1, 2]
+    let () capture → signed get_len ← fn () capture → signed ∴ xs.length()
     xs.append(3)
     console.write_line(«list_len=§»(get_len()))
 
@@ -148,27 +148,27 @@ main {
     mutate_fs()
     console.write_line(«fs=§:§»(fval, sval))
 
-    mut int cnt ← 5
+    mut signed cnt ← 5
     let () capture → void up ← fn () capture → void {
         cnt ↑
     }
-    let () capture → int read_cnt ← fn () capture → int ∴ cnt
+    let () capture → signed read_cnt ← fn () capture → signed ∴ cnt
     up()
     up()
     console.write_line(«up=§,§»(cnt, read_cnt()))
 
-    let Adder dbl ← fn (int x) capture → int ∴ x * 2
+    let Adder dbl ← fn (signed x) capture → signed ∴ x * 2
     let Adder both ← compose(add_n, dbl)
     console.write_line(«comp=§»(both(3)))
     console.write_line(«opt=§,§»(call_opt(null, 5), call_opt(add_n, 5)))
 
-    mut Adder cur ← fn (int x) capture → int ∴ x + 1
-    let (int) capture → int call_cur ← fn (int x) capture → int ∴ cur(x)
-    let int r1 ← call_cur(10)
-    cur ← fn (int x) capture → int ∴ x * 3
-    let int r2 ← call_cur(10)
+    mut Adder cur ← fn (signed x) capture → signed ∴ x + 1
+    let (signed) capture → signed call_cur ← fn (signed x) capture → signed ∴ cur(x)
+    let signed r1 ← call_cur(10)
+    cur ← fn (signed x) capture → signed ∴ x * 3
+    let signed r2 ← call_cur(10)
     console.write_line(«rebind=§,§»(r1, r2))
 
-    let list<(int) → int> fns ← [double]
+    let list<(signed) → signed> fns ← [double]
     console.write_line(«list_fn=§»(fns[0](21)))
 }

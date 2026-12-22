@@ -12,12 +12,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn add_key(mut map<string, int> target, int v) → void {
+fn add_key(mut map<string, signed> target, signed v) → void {
     target["b"] ← v
 }
 
 main {
-    mut map<string, int> m ← { "a": 1 }
+    mut map<string, signed> m ← { "a": 1 }
 
     for from m at [k] let v {
         m[k] ← v

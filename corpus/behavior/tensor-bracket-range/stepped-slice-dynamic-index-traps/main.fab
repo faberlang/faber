@@ -14,7 +14,7 @@ import from "norma:console"
 # The range has a statically known extent; the selected row is checked at run time.
 main {
     let tf32[2, 4] t ← [[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0]] ↦ tensor<f32, [2, 4]>
-    mut int row ← 1
+    mut signed row ← 1
     row ← row + 1
     let tf32[2] slice ← t[[row, 0 ‥ 4 step 2]]
     console.out ⇇ "§\n"(slice)

@@ -49,14 +49,14 @@ import from "norma:console"
 class Nauta {
     mut string nomen
     mut string navis optional
-    mut int gradus = 0
+    mut signed gradus = 0
 
     fn titulus() → string {
         return "§@§"(self.nomen, self.navis coalesce "terra")
     }
 }
 
-fn classificata(int n) → string {
+fn classificata(signed n) → string {
     if n ≽ 10 then return "veteranus"
 
     if n ≽ 5 then return "peritus"
@@ -75,13 +75,13 @@ main {
         console.out ⇇ "§\n"(titulus(n))
     }
 
-    mut list<int> gradus ← empty
+    mut list<signed> gradus ← empty
 
     for inclusive 6 step 2 let i {
         gradus.append(i * 3)
     }
 
-    let list<int> magni ← gradus.filter(fn (int g) ∴ g ≽ 6).map(fn (int g) ∴ g + 1)
+    let list<signed> magni ← gradus.filter(fn (signed g) ∴ g ≽ 6).map(fn (signed g) ∴ g + 1)
     console.out ⇇ "§\n"(magni)
 }
 

@@ -68,7 +68,7 @@ fn unit_pass_literal_has_void_type_and_discharges_void_fault_recovery() {
 
 #[test]
 fn unit_pass_literal_in_non_void_slot_reports_type_mismatch() {
-    let source = "incipit {\n    sit numerus x ← tacet\n}";
+    let source = "incipit {\n    sit signatus x ← tacet\n}";
     let fixture = analyze_source_la(source);
     assert!(
         fixture

@@ -11,7 +11,7 @@ import from "norma:sexp"
 @ public
 class IndexId {
     let envelope.OwnerId owner
-    let int index
+    let signed index
 }
 
 @ public
@@ -24,7 +24,7 @@ class RecordField {
 class AppliedPolicyArg {
     let string kind
     let string name
-    let int infer_var
+    let signed infer_var
 }
 
 @ public
@@ -45,9 +45,9 @@ class RuntimeExtent {
     let string kind
     let bool has_binding
     let envelope.DefId binding
-    let int target_index
+    let signed target_index
     let list<string> fields
-    let int axis
+    let signed axis
 }
 
 @ public
@@ -79,7 +79,7 @@ union IndexNode {
         list<IndexId> values
     },
     IndexInfer {
-        int var_id
+        signed var_id
     },
     Unspecified,
     Add {
@@ -110,8 +110,8 @@ union TypeNode {
     Scalar {
         string kind
         string detail
-        int width_node
-        int node
+        signed width_node
+        signed node
     },
     Array {
         envelope.TypeId element
@@ -227,9 +227,9 @@ union TypeNode {
     Function {
         list<Parameter> params
         envelope.TypeId result
-        int error_index
+        signed error_index
         list<bool> flags
-        int type_params
+        signed type_params
     },
     Param {
         string name
@@ -239,14 +239,14 @@ union TypeNode {
         list<AppliedArg> args
     },
     Infer {
-        int var_id
+        signed var_id
     },
     InferUnion {
-        int var_id
+        signed var_id
     },
     MarkerHole {
         string family
-        int var_id
+        signed var_id
     },
     Union {
         list<envelope.TypeId> members
@@ -304,16 +304,16 @@ class PolicyWordPair {
 
 @ public
 class ForwardedPolicyWordsSite {
-    let int hir_id
+    let signed hir_id
     let list<PolicyWordPair> words
 }
 
 @ public
 class TypeTableProvenance {
     let bool has_authored_over_128_int
-    let int authored_over_128_int_node
+    let signed authored_over_128_int_node
     let bool has_authored_wide_int
-    let int authored_wide_int_node
+    let signed authored_wide_int_node
     let list<AssocSizeProjection> assoc_size_values
     let list<ForwardedPolicyWordsSite> forwarded_policy_words
 }
@@ -321,20 +321,20 @@ class TypeTableProvenance {
 @ public
 class Tables {
     let envelope.Envelope artifact
-    let int interner
-    let int types
-    let int symbol_count
-    let int type_count
+    let signed interner
+    let signed types
+    let signed symbol_count
+    let signed type_count
 
     # Present on tables returned by module decoding; standalone tables have no unit index.
-    let map<int, bool> definitions
+    let map<signed, bool> definitions
 
     # Shape/index arena and optional trailing type-table provenance.
-    let int table_node = -1
-    let int indices = -1
-    let int index_count = 0
-    let int next_index_var = 0
-    let int unspecified_shape = -1
+    let signed table_node = -1
+    let signed indices = -1
+    let signed index_count = 0
+    let signed next_index_var = 0
+    let signed unspecified_shape = -1
     let string authored_bits = "0"
     let bool authored_page_width = false
 }
@@ -347,10 +347,10 @@ fn check_index_owner(envelope.OwnerId expected, IndexId id) → void ⇥ envelop
 @ public
 fn decode(envelope.Envelope artifact) → Tables ⇥ envelope.HirError {
     let sexp.Tree tree ← artifact.tree
-    let int off ← envelope.payload_offset(artifact)
+    let signed off ← envelope.payload_offset(artifact)
 
-    mut int interner ← 0
-    mut int table ← 0
+    mut signed interner ← 0
+    mut signed table ← 0
 
     do {
         interner ← wire.child(tree, tree.root, 3 + off)
@@ -367,46 +367,46 @@ fn decode(envelope.Envelope artifact) → Tables ⇥ envelope.HirError {
 
 # Provider units carry their own interner and type arena in the same tree.
 @ public
-fn decode_at(envelope.Envelope artifact, int interner, int table) → Tables ⇥ envelope.HirError {
+fn decode_at(envelope.Envelope artifact, signed interner, signed table) → Tables ⇥ envelope.HirError {
     let sexp.Tree tree ← artifact.tree
 
     do {
         wire.expect_tag(tree, interner, "interner")
         wire.expect_tag(tree, table, "type-table")
-        let int indices ← wire.child(tree, table, 5)
+        let signed indices ← wire.child(tree, table, 5)
         wire.expect_tag(tree, indices, "indices")
-        let int types ← wire.child(tree, table, 6)
+        let signed types ← wire.child(tree, table, 6)
         wire.expect_tag(tree, types, "types")
-        let int next_var_node ← wire.child(tree, wire.child(tree, table, 1), 1)
+        let signed next_var_node ← wire.child(tree, wire.child(tree, table, 1), 1)
         let string next_var_raw ← wire.integer(tree, next_var_node, false)
-        mut int next_index_var ← 0
+        mut signed next_index_var ← 0
 
         for from next_var_raw ↦ list<b8> let byte {
-            let int digit ← ((byte ↦ u8) ↦ int) - 48
+            let signed digit ← ((byte ↦ u8) ↦ signed) - 48
             next_index_var ← next_index_var * 10 + digit
         }
 
-        let int unspec_node ← wire.child(tree, wire.child(tree, table, 2), 1)
-        mut int unspecified_shape ← -1
+        let signed unspec_node ← wire.child(tree, wire.child(tree, table, 2), 1)
+        mut signed unspecified_shape ← -1
 
         if ¬ is_nil_node(tree, unspec_node) {
             let string unspec_raw ← wire.integer(tree, unspec_node, false)
             unspecified_shape ← 0
 
             for from unspec_raw ↦ list<b8> let byte {
-                let int digit ← ((byte ↦ u8) ↦ int) - 48
+                let signed digit ← ((byte ↦ u8) ↦ signed) - 48
                 unspecified_shape ← unspecified_shape * 10 + digit
             }
         }
 
         let string authored_bits ← wire.integer(tree, wire.child(tree, wire.child(tree, table, 3), 1), false)
-        let int page_node ← wire.child(tree, wire.child(tree, table, 4), 1)
+        let signed page_node ← wire.child(tree, wire.child(tree, table, 4), 1)
         let bool authored_page_width ← wire.symbol(tree, page_node) ≡ "#t"
-        let int symbol_count ← wire.arity(tree, interner) - 1
+        let signed symbol_count ← wire.arity(tree, interner) - 1
         mut map<string, bool> seen ← empty
 
         for range 1 ‥ symbol_count + 1 let i {
-            let int row ← wire.child(tree, interner, i)
+            let signed row ← wire.child(tree, interner, i)
             let string name ← wire.string_atom(tree, row)
 
             if seen.has(name) then throw variant Invalid { reason = "duplicate interner entry", node = row }
@@ -439,7 +439,7 @@ fn symbol(Tables tables, envelope.SymbolId id) → string ⇥ envelope.HirError 
     }
 }
 
-fn is_nil_node(sexp.Tree tree, int node) → bool {
+fn is_nil_node(sexp.Tree tree, signed node) → bool {
     let sexp.SexpNode value ← tree.nodes[node]
 
     match value {
@@ -449,7 +449,7 @@ fn is_nil_node(sexp.Tree tree, int node) → bool {
 }
 
 # Parse an arena offset without overflow, bounding it against the arena size.
-fn target_index_kind(sexp.Tree tree, int node, int count, string message) → int ⇥ envelope.HirError {
+fn target_index_kind(sexp.Tree tree, signed node, signed count, string message) → signed ⇥ envelope.HirError {
     mut string raw ← ""
 
     do {
@@ -462,10 +462,10 @@ fn target_index_kind(sexp.Tree tree, int node, int count, string message) → in
     }
 
     let list<b8> bytes ↤ raw
-    mut int value ← 0
+    mut signed value ← 0
 
     for range 0 ‥ bytes.length() let i {
-        let int digit ← ((bytes[i] ↦ u8) ↦ int) - 48
+        let signed digit ← ((bytes[i] ↦ u8) ↦ signed) - 48
 
         if value ≻ count / 10 or (value ≡ count / 10 and digit ≻ count % 10) then throw variant InvalidReference { reason = message }
 
@@ -479,26 +479,26 @@ fn target_index_kind(sexp.Tree tree, int node, int count, string message) → in
     return value
 }
 
-fn target_index(sexp.Tree tree, int node, int count) → int ⇥ envelope.HirError {
+fn target_index(sexp.Tree tree, signed node, signed count) → signed ⇥ envelope.HirError {
     return target_index_kind(tree, node, count, "type index out of range")
 }
 
-fn index_ref(Tables tables, int node) → IndexId ⇥ envelope.HirError {
-    let int value ← target_index_kind(tables.artifact.tree, node, tables.index_count, "shape index out of range")
+fn index_ref(Tables tables, signed node) → IndexId ⇥ envelope.HirError {
+    let signed value ← target_index_kind(tables.artifact.tree, node, tables.index_count, "shape index out of range")
     return IndexId { owner = tables.artifact.owner, index = value }
 }
 
-fn type_ref(Tables tables, int node) → envelope.TypeId ⇥ envelope.HirError {
-    let int value ← target_index(tables.artifact.tree, node, tables.type_count)
+fn type_ref(Tables tables, signed node) → envelope.TypeId ⇥ envelope.HirError {
+    let signed value ← target_index(tables.artifact.tree, node, tables.type_count)
     return envelope.TypeId { owner = tables.artifact.owner, index = value }
 }
 
-fn parse_uint_int(sexp.Tree tree, int node) → int ⇥ envelope.HirError {
+fn parse_uint_int(sexp.Tree tree, signed node) → signed ⇥ envelope.HirError {
     let string raw ← uint_text(tree, node)
-    mut int value ← 0
+    mut signed value ← 0
 
     for from raw ↦ list<b8> let byte {
-        let int digit ← ((byte ↦ u8) ↦ int) - 48
+        let signed digit ← ((byte ↦ u8) ↦ signed) - 48
 
         if value ≻ 429496729 or (value ≡ 429496729 and digit ≻ 5) then throw variant Malformed { reason = "integer out of range", node = node }
 
@@ -508,7 +508,7 @@ fn parse_uint_int(sexp.Tree tree, int node) → int ⇥ envelope.HirError {
     return value
 }
 
-fn uint_text(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
+fn uint_text(sexp.Tree tree, signed node) → string ⇥ envelope.HirError {
     do {
         return wire.integer(tree, node, false)
     }
@@ -519,9 +519,9 @@ fn uint_text(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
     }
 }
 
-fn signed_or_unsigned_text(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
+fn signed_or_unsigned_text(sexp.Tree tree, signed node) → string ⇥ envelope.HirError {
     do {
-        let int kind ← wire.hir_atom_kind(tree, node, 40)
+        let signed kind ← wire.hir_atom_kind(tree, node, 40)
 
         if kind ≢ 1 and kind ≢ 2 then throw variant Invalid { reason = "expected integer atom", node = node }
 
@@ -534,7 +534,7 @@ fn signed_or_unsigned_text(sexp.Tree tree, int node) → string ⇥ envelope.Hir
     }
 }
 
-fn str_at(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
+fn str_at(sexp.Tree tree, signed node) → string ⇥ envelope.HirError {
     do {
         return wire.string_atom(tree, node)
     }
@@ -545,7 +545,7 @@ fn str_at(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
     }
 }
 
-fn child(sexp.Tree tree, int parent, int index) → int ⇥ envelope.HirError {
+fn child(sexp.Tree tree, signed parent, signed index) → signed ⇥ envelope.HirError {
     do {
         return wire.child(tree, parent, index)
     }
@@ -556,7 +556,7 @@ fn child(sexp.Tree tree, int parent, int index) → int ⇥ envelope.HirError {
     }
 }
 
-fn tag_at(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
+fn tag_at(sexp.Tree tree, signed node) → string ⇥ envelope.HirError {
     do {
         return wire.symbol(tree, node)
     }
@@ -567,7 +567,7 @@ fn tag_at(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
     }
 }
 
-fn arity(sexp.Tree tree, int node) → int ⇥ envelope.HirError {
+fn arity(sexp.Tree tree, signed node) → signed ⇥ envelope.HirError {
     do {
         return wire.arity(tree, node)
     }
@@ -578,7 +578,7 @@ fn arity(sexp.Tree tree, int node) → int ⇥ envelope.HirError {
     }
 }
 
-fn shape(sexp.Tree tree, int node, string tag, int count) → void ⇥ envelope.HirError {
+fn shape(sexp.Tree tree, signed node, string tag, signed count) → void ⇥ envelope.HirError {
     do {
         wire.expect_tag(tree, node, tag)
 
@@ -591,7 +591,7 @@ fn shape(sexp.Tree tree, int node, string tag, int count) → void ⇥ envelope.
     }
 }
 
-fn boolean(sexp.Tree tree, int node) → bool ⇥ envelope.HirError {
+fn boolean(sexp.Tree tree, signed node) → bool ⇥ envelope.HirError {
     do {
         if wire.hir_atom_kind(tree, node, 8) ≢ 3 then throw variant Invalid { reason = "expected boolean", node = node }
 
@@ -604,7 +604,7 @@ fn boolean(sexp.Tree tree, int node) → bool ⇥ envelope.HirError {
     }
 }
 
-fn decode_field_list(sexp.Tree tree, int node) → list<string> ⇥ envelope.HirError {
+fn decode_field_list(sexp.Tree tree, signed node) → list<string> ⇥ envelope.HirError {
     shape(tree, node, "fields", -1)
     mut list<string> result ← []
 
@@ -615,7 +615,7 @@ fn decode_field_list(sexp.Tree tree, int node) → list<string> ⇥ envelope.Hir
     return result
 }
 
-fn decode_runtime_extent(Tables tables, int node) → RuntimeExtent ⇥ envelope.HirError {
+fn decode_runtime_extent(Tables tables, signed node) → RuntimeExtent ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let envelope.OwnerId owner ← tables.artifact.owner
     let envelope.DefId empty_def ← envelope.DefId { owner = owner, raw = -1 }
@@ -661,7 +661,7 @@ fn index_of(Tables tables, IndexId id) → IndexNode ⇥ envelope.HirError {
     if tables.indices ≺ 0 or id.index ≺ 0 or id.index ≽ tables.index_count then throw variant InvalidReference { reason = "shape index out of range" }
 
     let sexp.Tree tree ← tables.artifact.tree
-    let int node ← child(tree, tables.indices, id.index + 1)
+    let signed node ← child(tree, tables.indices, id.index + 1)
     let string tag ← tag_at(tree, child(tree, node, 0))
 
     if tag ≡ "unspecified" {
@@ -692,7 +692,7 @@ fn index_of(Tables tables, IndexId id) → IndexNode ⇥ envelope.HirError {
     if tag ≡ "length-range" {
         shape(tree, node, tag, 4)
         let string min_val ← uint_text(tree, child(tree, node, 1))
-        let int max_node ← child(tree, node, 2)
+        let signed max_node ← child(tree, node, 2)
         mut bool has_max ← false
         mut string max_val ← ""
 
@@ -748,48 +748,48 @@ fn provenance(Tables tables) → TypeTableProvenance ⇥ envelope.HirError {
 
     let sexp.Tree tree ← tables.artifact.tree
     let envelope.OwnerId owner ← tables.artifact.owner
-    let int count ← arity(tree, tables.table_node)
+    let signed count ← arity(tree, tables.table_node)
     mut bool has_over ← false
-    mut int over_node ← -1
+    mut signed over_node ← -1
     mut bool has_wide ← false
-    mut int wide_node ← -1
+    mut signed wide_node ← -1
     mut list<AssocSizeProjection> projections ← []
     mut list<ForwardedPolicyWordsSite> sites ← []
 
     for range 7 ‥ count let i {
-        let int extra ← child(tree, tables.table_node, i)
+        let signed extra ← child(tree, tables.table_node, i)
         let string tag ← tag_at(tree, child(tree, extra, 0))
 
         if tag ≡ "authored-over-128-int" {
             has_over ← true
-            let int val ← child(tree, extra, 1)
+            let signed val ← child(tree, extra, 1)
 
             if ¬ is_nil_node(tree, val) then over_node ← val
         }
         elif tag ≡ "authored-wide-int" {
             has_wide ← true
-            let int val ← child(tree, extra, 1)
+            let signed val ← child(tree, extra, 1)
 
             if ¬ is_nil_node(tree, val) then wide_node ← val
         }
         elif tag ≡ "assoc-size-values" {
             for range 1 ‥ arity(tree, extra) let j {
-                let int proj ← child(tree, extra, j)
+                let signed proj ← child(tree, extra, j)
                 shape(tree, proj, "projection", 4)
                 projections.append(AssocSizeProjection { path_def = envelope.decode_def(tree, child(tree, proj, 1), owner), base_def = envelope.decode_def(tree, child(tree, proj, 2), owner), index = index_ref(tables, child(tree, proj, 3)) })
             }
         }
         elif tag ≡ "forwarded-policy-words" {
             for range 1 ‥ arity(tree, extra) let j {
-                let int site ← child(tree, extra, j)
+                let signed site ← child(tree, extra, j)
                 shape(tree, site, "site", 3)
-                let int hir_id ← parse_uint_int(tree, child(tree, site, 1))
-                let int words_node ← child(tree, site, 2)
+                let signed hir_id ← parse_uint_int(tree, child(tree, site, 1))
+                let signed words_node ← child(tree, site, 2)
                 shape(tree, words_node, "words", -1)
                 mut list<PolicyWordPair> pairs ← []
 
                 for range 1 ‥ arity(tree, words_node) let k {
-                    let int pair ← child(tree, words_node, k)
+                    let signed pair ← child(tree, words_node, k)
                     shape(tree, pair, "word", 3)
                     pairs.append(PolicyWordPair { authored = str_at(tree, child(tree, pair, 1)), canonical = str_at(tree, child(tree, pair, 2)) })
                 }
@@ -802,7 +802,7 @@ fn provenance(Tables tables) → TypeTableProvenance ⇥ envelope.HirError {
     return TypeTableProvenance { has_authored_over_128_int = has_over, authored_over_128_int_node = over_node, has_authored_wide_int = has_wide, authored_wide_int_node = wide_node, assoc_size_values = projections, forwarded_policy_words = sites }
 }
 
-fn decode_policy_arg(sexp.Tree tree, int node) → AppliedPolicyArg ⇥ envelope.HirError {
+fn decode_policy_arg(sexp.Tree tree, signed node) → AppliedPolicyArg ⇥ envelope.HirError {
     let string ptag ← tag_at(tree, child(tree, node, 0))
     shape(tree, node, ptag, 2)
 
@@ -817,7 +817,7 @@ fn decode_policy_arg(sexp.Tree tree, int node) → AppliedPolicyArg ⇥ envelope
     throw variant Malformed { reason = "invalid applied policy arg", node = node }
 }
 
-fn decode_type_list(Tables tables, int node) → list<envelope.TypeId> ⇥ envelope.HirError {
+fn decode_type_list(Tables tables, signed node) → list<envelope.TypeId> ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     mut list<envelope.TypeId> members ← []
 
@@ -828,19 +828,19 @@ fn decode_type_list(Tables tables, int node) → list<envelope.TypeId> ⇥ envel
     return members
 }
 
-fn function_type(Tables tables, int node) → TypeNode ⇥ envelope.HirError {
+fn function_type(Tables tables, signed node) → TypeNode ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let envelope.OwnerId owner ← tables.artifact.owner
-    let int generic ← child(tree, node, 1)
+    let signed generic ← child(tree, node, 1)
     shape(tree, generic, "type-params", -1)
-    let int params_node ← child(tree, node, 2)
+    let signed params_node ← child(tree, node, 2)
     shape(tree, params_node, "params", -1)
     mut list<Parameter> params ← []
 
     for range 1 ‥ arity(tree, params_node) let i {
-        let int param ← child(tree, params_node, i)
+        let signed param ← child(tree, params_node, i)
         shape(tree, param, "param-type", 5)
-        let int index ← target_index(tree, child(tree, param, 1), tables.type_count)
+        let signed index ← target_index(tree, child(tree, param, 1), tables.type_count)
         let string mode ← tag_at(tree, child(tree, param, 2))
 
         if mode ≢ "owned" and mode ≢ "ref" and mode ≢ "mut-ref" and mode ≢ "move" then throw variant Malformed { reason = "invalid parameter mode", node = param }
@@ -848,9 +848,9 @@ fn function_type(Tables tables, int node) → TypeNode ⇥ envelope.HirError {
         params.append(Parameter { ty = envelope.TypeId { owner = owner, index = index }, mode = mode, is_optional = boolean(tree, child(tree, param, 3)), is_sponte = boolean(tree, child(tree, param, 4)) })
     }
 
-    let int result ← target_index(tree, child(tree, node, 3), tables.type_count)
-    let int error_node ← child(tree, node, 4)
-    mut int error_index ← -1
+    let signed result ← target_index(tree, child(tree, node, 3), tables.type_count)
+    let signed error_node ← child(tree, node, 4)
+    mut signed error_index ← -1
 
     if ¬ is_nil_node(tree, error_node) then error_index ← target_index(tree, error_node, tables.type_count)
 
@@ -871,7 +871,7 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
 
     let sexp.Tree tree ← tables.artifact.tree
     let envelope.OwnerId owner ← tables.artifact.owner
-    let int node ← child(tree, tables.types, id.index + 1)
+    let signed node ← child(tree, tables.types, id.index + 1)
     let string tag ← tag_at(tree, child(tree, node, 0))
 
     if tag ≡ "primitive" then return variant Primitive { name = tag_at(tree, child(tree, node, 1)) }
@@ -904,7 +904,7 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
     if tag ≡ "ranged-array" {
         let envelope.TypeId element ← type_ref(tables, child(tree, node, 1))
         let string min_val ← uint_text(tree, child(tree, node, 2))
-        let int max_node ← child(tree, node, 3)
+        let signed max_node ← child(tree, node, 3)
         mut bool has_max ← false
         mut string max_val ← ""
 
@@ -926,7 +926,7 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
 
     if tag ≡ "heap" {
         let envelope.TypeId element ← type_ref(tables, child(tree, node, 1))
-        let int cap_node ← child(tree, node, 2)
+        let signed cap_node ← child(tree, node, 2)
         mut bool has_cap ← false
         mut IndexId cap ← IndexId { owner = owner, index = -1 }
 
@@ -952,7 +952,7 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
         mut list<RecordField> fields ← []
 
         for range 1 ‥ arity(tree, node) let i {
-            let int field ← child(tree, node, i)
+            let signed field ← child(tree, node, i)
             shape(tree, field, "field", 3)
             fields.append(RecordField { name = str_at(tree, child(tree, field, 1)), ty = type_ref(tables, child(tree, field, 2)) })
         }
@@ -995,7 +995,7 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
         mut list<AppliedArg> args ← []
 
         for range 2 ‥ arity(tree, node) let i {
-            let int arg ← child(tree, node, i)
+            let signed arg ← child(tree, node, i)
             let string atag ← tag_at(tree, child(tree, arg, 0))
 
             if atag ≡ "type" {

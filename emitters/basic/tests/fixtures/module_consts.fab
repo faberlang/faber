@@ -7,12 +7,12 @@ import from "norma:console"
 
 # Module constants reach a function as one-write locals and fold to literals.
 
-const int LIMIT = 4
+const signed LIMIT = 4
 
 const f64 RATE = 0.5
 
 main {
-    mut int total ← 0
+    mut signed total ← 0
 
     for exclusive LIMIT let i {
         total ← total + i

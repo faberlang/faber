@@ -8,8 +8,8 @@ use crate::{IndexExpr, Type};
 fn bounded_list_typechecks_as_bounded_array_distinct_from_unbounded() {
     let unit = analyze_ok_la(
         r"incipit {
-    sit lista<numerus, magnitudo 8> bounded ← vacua
-    sit lista<numerus> unbounded ← vacua
+    sit lista<signatus, magnitudo 8> bounded ← vacua
+    sit lista<signatus> unbounded ← vacua
     nota bounded
     nota unbounded
 }",
@@ -22,17 +22,17 @@ fn bounded_list_typechecks_as_bounded_array_distinct_from_unbounded() {
             Type::BoundedArray { capacity, .. }
                 if matches!(unit.types.get_index(*capacity), IndexExpr::Literal(8))
         ),
-        "lista<numerus, magnitudo 8> must intern as BoundedArray {{ 8 }}, got {:?}",
+        "lista<signatus, magnitudo 8> must intern as BoundedArray {{ 8 }}, got {:?}",
         unit.types.get(tys[0])
     );
     assert!(
         matches!(unit.types.get(tys[1]), Type::Array(_)),
-        "lista<numerus> stays Type::Array, got {:?}",
+        "lista<signatus> stays Type::Array, got {:?}",
         unit.types.get(tys[1])
     );
     assert!(
         !unit.types.equals(tys[0], tys[1]),
-        "lista<numerus, magnitudo 8> ≠ lista<numerus>"
+        "lista<signatus, magnitudo 8> ≠ lista<signatus>"
     );
     assert!(
         !matches!(unit.types.get(tys[1]), Type::BoundedArray { .. }),
@@ -91,7 +91,7 @@ fn unannotated_list_literal_carries_exact_bound() {
 fn bounded_list_hole_solves_from_literal_witness() {
     let unit = analyze_ok_la(
         r"incipit {
-    sit lista<numerus, magnitudo _> xs ← [1, 2]
+    sit lista<signatus, magnitudo _> xs ← [1, 2]
     nota xs
 }",
     );
@@ -102,7 +102,7 @@ fn bounded_list_hole_solves_from_literal_witness() {
             Type::BoundedArray { capacity, .. }
                 if matches!(unit.types.get_index(*capacity), IndexExpr::Literal(2))
         ),
-        "lista<numerus, magnitudo _> literal witness must solve to 2, got {:?}",
+        "lista<signatus, magnitudo _> literal witness must solve to 2, got {:?}",
         unit.types.get(ty)
     );
 }

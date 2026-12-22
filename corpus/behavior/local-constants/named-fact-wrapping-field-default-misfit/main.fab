@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-fixum numerus k = 300
+fixum signatus k = 300
 genus G {
     sit modulus<u8> b = k
 }

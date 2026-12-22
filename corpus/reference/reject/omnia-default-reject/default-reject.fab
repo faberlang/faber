@@ -48,7 +48,7 @@ enum E {
     b
 }
 
-fn f(E e) → int {
+fn f(E e) → signed {
     match all e {
         case a {
             return 1

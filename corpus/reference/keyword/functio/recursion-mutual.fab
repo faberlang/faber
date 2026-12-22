@@ -23,23 +23,23 @@ import from "norma:console"
 # recursive calls selected by the value conditional.
 # =============================================================================
 
-fn isEven(int n) → bool {
+fn isEven(signed n) → bool {
     if n ≡ 0 then return true
 
     return isOdd(n - 1)
 }
 
-fn isOdd(int n) → bool {
+fn isOdd(signed n) → bool {
     if n ≡ 0 then return false
 
     return isEven(n - 1)
 }
 
-fn fib(int n) → int {
+fn fib(signed n) → signed {
     return when n ≼ 1 then n else fib(n - 1) + fib(n - 2)
 }
 
-fn ack(int m, int n) → int {
+fn ack(signed m, signed n) → signed {
     if m ≡ 0 then return n + 1
 
     if n ≡ 0 then return ack(m - 1, 1)
@@ -47,11 +47,11 @@ fn ack(int m, int n) → int {
     return ack(m - 1, ack(m, n - 1))
 }
 
-fn gcd(int a, int b) → int {
+fn gcd(signed a, signed b) → signed {
     return when b ≡ 0 then a else gcd(b, a % b)
 }
 
-fn pow(int b, int e) → int {
+fn pow(signed b, signed e) → signed {
     return when e ≡ 0 then 1 else b * pow(b, e - 1)
 }
 

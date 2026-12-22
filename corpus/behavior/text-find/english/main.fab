@@ -25,8 +25,8 @@ main {
     console.out ⇇ "§\n"(blank_text.find("") coalesce -1)
     console.out ⇇ "§\n"(blank_text.find("", 1) coalesce -1)
     console.out ⇇ "§\n"(blank_text.find("a") coalesce -1)
-    let list<int> xs ← [1, 2]
-    console.out ⇇ "§\n"(xs.find(fn (int x) ∴ x ≻ 1) coalesce -1)
+    let list<signed> xs ← [1, 2]
+    console.out ⇇ "§\n"(xs.find(fn (signed x) ∴ x ≻ 1) coalesce -1)
 }
 
 +++ text stdout

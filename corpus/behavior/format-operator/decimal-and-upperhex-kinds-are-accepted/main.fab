@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int n ← -42
+    let signed n ← -42
     let u8 byte ← 255
     let inf big ← -255
     console.out ⇇ "§\n"(n ¶ "07d")

@@ -5,7 +5,7 @@ diagnostics = ["E1192"]
 
 +++ faber
 functio grow() → vacuum ⇥ textus {
-    varia lista<numerus, [8]> xs ← vacua
+    varia lista<signatus, [8]> xs ← vacua
 
     itera ex xs sit x {
         xs.immerge(x)

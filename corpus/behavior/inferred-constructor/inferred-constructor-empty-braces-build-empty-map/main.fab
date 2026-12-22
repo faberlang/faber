@@ -7,5 +7,5 @@ check_only = true
 
 +++ faber
 incipit {
-    sit tabula<textus, numerus> m ← _ {}
+    sit tabula<textus, signatus> m ← _ {}
 }

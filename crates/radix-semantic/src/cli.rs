@@ -1063,7 +1063,11 @@ impl CliBuilder<'_> {
     ) -> CliType {
         match builtin_head.map(BuiltinTypeHead::from_syntax) {
             Some(BuiltinTypeHead::Primitive(Primitive::String)) => CliType::Text,
-            Some(BuiltinTypeHead::Primitive(Primitive::Int)) => CliType::Int,
+            Some(
+                BuiltinTypeHead::Primitive(Primitive::Int)
+                | BuiltinTypeHead::Signed
+                | BuiltinTypeHead::Unsigned,
+            ) => CliType::Int,
             Some(BuiltinTypeHead::Primitive(Primitive::Float)) => CliType::Float,
             Some(BuiltinTypeHead::Primitive(Primitive::Bool)) => CliType::Bool,
             Some(BuiltinTypeHead::Primitive(Primitive::Unknown)) => CliType::Unknown,
@@ -1088,7 +1092,11 @@ impl CliBuilder<'_> {
                 let spelling = self.interner.resolve(inner.name);
                 match element.builtin_head.map(BuiltinTypeHead::from_syntax) {
                     Some(BuiltinTypeHead::Primitive(Primitive::String)) => CliType::TextList,
-                    Some(BuiltinTypeHead::Primitive(Primitive::Int)) => CliType::IntList,
+                    Some(
+                        BuiltinTypeHead::Primitive(Primitive::Int)
+                        | BuiltinTypeHead::Signed
+                        | BuiltinTypeHead::Unsigned,
+                    ) => CliType::IntList,
                     // Keep raw-byte recognition on the element spelling so it shares list
                     // syntax while remaining a distinct CLI conversion family.
                     _ if radix_types::BitsWidth::from_marker(spelling)

@@ -24,7 +24,7 @@ fn dump_steps(string tag, list<core_types.CopyStep> steps) → void {
     console.out ⇇ "RPC § §\n"(tag, parts.join(","))
 }
 
-fn dump_order(string tag, list<int> order) → void {
+fn dump_order(string tag, list<signed> order) → void {
     mut list<string> parts ← []
 
     for from order let id {
@@ -36,14 +36,14 @@ fn dump_order(string tag, list<int> order) → void {
 
 fn dump_frame(string tag, core_types.FrameLayout layout) → void {
     mut list<string> slots ← []
-    let list<int> slot_keys ← sort via asc from layout.slot_offsets.keys()
+    let list<signed> slot_keys ← sort via asc from layout.slot_offsets.keys()
 
     for from slot_keys let k {
         slots.append("§:§"(k, layout.slot_offsets[k]))
     }
 
     mut list<string> vals ← []
-    let list<int> val_keys ← sort via asc from layout.val_offsets.keys()
+    let list<signed> val_keys ← sort via asc from layout.val_offsets.keys()
 
     for from val_keys let k {
         vals.append("§:§"(k, layout.val_offsets[k]))
@@ -54,7 +54,7 @@ fn dump_frame(string tag, core_types.FrameLayout layout) → void {
 
 fn dump_plan_tagged(string prefix, string tag, core_types.AllocPlan plan) → void {
     mut list<string> slots ← []
-    let list<int> slot_keys ← sort via asc from plan.slot_locs.keys()
+    let list<signed> slot_keys ← sort via asc from plan.slot_locs.keys()
 
     for from slot_keys let k {
         let core_types.SlotLoc sl ← plan.slot_locs[k]
@@ -66,7 +66,7 @@ fn dump_plan_tagged(string prefix, string tag, core_types.AllocPlan plan) → vo
     }
 
     mut list<string> vals ← []
-    let list<int> val_keys ← sort via asc from plan.val_locs.keys()
+    let list<signed> val_keys ← sort via asc from plan.val_locs.keys()
 
     for from val_keys let k {
         let core_types.ValLoc vl ← plan.val_locs[k]
@@ -239,7 +239,7 @@ main {
     dump_plan("b", regalloc.baseline(fn_b))
 
     let program.Function opt_a ← make_fn_opt_a()
-    let list<int> ord_a ← core_lib.order_blocks(opt_a)
+    let list<signed> ord_a ← core_lib.order_blocks(opt_a)
     mut set<u8> cs_a ← empty
     cs_a.add(3 ↦ wrapping<u8>)
     cs_a.add(4 ↦ wrapping<u8>)
@@ -253,7 +253,7 @@ main {
     dump_plan_tagged("OPT", "a", regalloc.optimized_with_config(opt_a, ord_a, cfg_a))
 
     let program.Function opt_b ← make_fn_opt_b()
-    let list<int> ord_b ← core_lib.order_blocks(opt_b)
+    let list<signed> ord_b ← core_lib.order_blocks(opt_b)
     mut set<u8> cs_b ← empty
     cs_b.add(10 ↦ wrapping<u8>)
     cs_b.add(11 ↦ wrapping<u8>)

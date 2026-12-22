@@ -21,7 +21,7 @@ kernel doubled<size N>(tensor<f32, [N]> xs, mut tensor<f32, [1]> out) → void {
     }
 }
 
-fn total_of(int n) → f32 {
+fn total_of(signed n) → f32 {
     let size N ← n
     mut tensor<f32, [size N]> xs ← tf32[size N] {}
 

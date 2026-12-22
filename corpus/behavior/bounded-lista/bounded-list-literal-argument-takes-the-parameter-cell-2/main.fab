@@ -6,5 +6,5 @@ diagnostics = ["E0825"]
 +++ faber
 importa ex "norma:console"
 
-functio consume(lista<numerus, [3]> xs) → vacuum { console.out ⇇ "§\n"( xs) }
+functio consume(lista<signatus, [3]> xs) → vacuum { console.out ⇇ "§\n"( xs) }
 incipit { consume([1, 2, 3, 4]) }

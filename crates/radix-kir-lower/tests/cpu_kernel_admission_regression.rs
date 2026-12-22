@@ -365,7 +365,7 @@ kernel total<size R, size C>(tensor<i32, [R, C]> source, mut tensor<i32, [1]> re
     }
 }
 
-fn solve<size R, size C>(mut tensor<i32, [R, C]> a, mut tensor<i32, [R, C]> b, mut tensor<i32, [1]> result, int steps) → void {
+fn solve<size R, size C>(mut tensor<i32, [R, C]> a, mut tensor<i32, [R, C]> b, mut tensor<i32, [1]> result, signed steps) → void {
     initialize(mut a)
     for exclusive steps let step {
         if step % 2 ≡ 0 {

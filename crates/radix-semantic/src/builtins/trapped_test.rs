@@ -32,7 +32,7 @@ fn builtin_registration_keeps_user_ids_at_base() {
 #[test]
 fn capture_boundary_appends_one_generic_declaration() {
     let mut unit = analyze_source_la(concat!(
-        "functio f() → numerus ⇥ textus {\n    redde 42\n}\n\n",
+        "functio f() → signatus ⇥ textus {\n    redde 42\n}\n\n",
         "incipit {\n    sit _ r ← capta { f() }\n    nota r\n}\n",
     ));
     assert!(unit.is_ok(), "expected no errors: {:?}", unit.diagnostics);

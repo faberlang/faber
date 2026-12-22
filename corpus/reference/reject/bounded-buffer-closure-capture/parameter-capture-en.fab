@@ -18,12 +18,12 @@ check_only = true
 +++ faber
 import from "norma:console"
 
-fn inspect(list<int, [4]> values) {
-    let () capture → int read ← fn () capture → int ∴ values[0]
+fn inspect(list<signed, [4]> values) {
+    let () capture → signed read ← fn () capture → signed ∴ values[0]
     console.out ⇇ "§\n"(read())
 }
 
 main {
-    let list<int, [4]> values ← [1]
+    let list<signed, [4]> values ← [1]
     inspect(values)
 }

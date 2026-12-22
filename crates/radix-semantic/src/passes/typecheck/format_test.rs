@@ -30,7 +30,7 @@ fn sign_on_text_is_rejected_by_part() {
 #[test]
 fn precision_with_radix_kind_is_rejected() {
     test_support::assert_rejects_with_id_and_args_la(
-        "functio f(numerus n) → textus { redde n ¶ \".2x\" }",
+        "functio f(signatus n) → textus { redde n ¶ \".2x\" }",
         radix_diagnostics::DiagnosticId::FormatSpecPartInvalid,
         &[DiagnosticArg::new("part", "precision")],
     );

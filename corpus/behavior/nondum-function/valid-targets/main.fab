@@ -6,10 +6,10 @@ check_only = true
 
 +++ faber
 @ unstable { target = rs, ratio = "later" }
-fn rust_only() → int
+fn rust_only() → signed
 
 @ unstable { target = typescript, ratio = "later" }
-fn ts_only() → int
+fn ts_only() → signed
 
 @ unstable
-fn everywhere() → int
+fn everywhere() → signed

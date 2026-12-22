@@ -45,7 +45,7 @@ main {
     console.out ⇇ "§\n"(a * b)
     console.out ⇇ "§\n"(a - b - 250)
     console.out ⇇ "§\n"(a + c)
-    let int mean ← (a + b) / 2
+    let signed mean ← (a + b) / 2
     console.out ⇇ "§\n"(mean)
     let u8 half ← (a + b) / 2
     console.out ⇇ "§\n"(half)

@@ -12,16 +12,16 @@ class Fixed implements Measured { const size N = 3 }
 class Other implements Measured { const size N = 5 }
 class Box<size D> implements Measured { const size N = D }
 
-fn forward<M implements Measured>(int x) → int {
+fn forward<M implements Measured>(signed x) → signed {
     return leaf.consume<size M.N>(x)
 }
 
-fn first(int n) → int {
+fn first(signed n) → signed {
     let size A ← n
     return forward<Box<size A>>(n)
 }
 
-fn second(int n) → int {
+fn second(signed n) → signed {
     let size B ← n
     return forward<Box<size B>>(n)
 }

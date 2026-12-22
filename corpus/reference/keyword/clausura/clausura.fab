@@ -57,9 +57,9 @@ statement, and \texttt{∴} followed by one expression, as in the example.
 import from "norma:console"
 
 main {
-    let (int) → int dupla ← fn (int x) ∴ x * 2
+    let (signed) → signed dupla ← fn (signed x) ∴ x * 2
     console.out ⇇ "§\n"(dupla(5))
-    let (int, int) → int summa ← fn (int a, int b) → int ∴ a + b
+    let (signed, signed) → signed summa ← fn (signed a, signed b) → signed ∴ a + b
     console.out ⇇ "§\n"(summa(2, 3))
 }
 

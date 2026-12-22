@@ -44,7 +44,7 @@ import from "norma:console"
 main {
     # --- Typed immutable declarations ---
 
-    let int aetas ← 30
+    let signed aetas ← 30
     let string nomen ← "Marcus"
     let bool viget ← true
     console.out ⇇ "§\n"(aetas)
@@ -53,7 +53,7 @@ main {
 
     # --- Typed mutable declarations ---
 
-    mut int numeratio ← 0
+    mut signed numeratio ← 0
     mut string condicio ← "pendens"
     mut bool currit ← false
     console.out ⇇ "§\n"(numeratio)

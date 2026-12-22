@@ -10,8 +10,8 @@ discretio Cista<T> {
     Plena { T res }
 }
 
-functio facere() → Cista<numerus> {
-    redde finge Plena { res = 1 } ∷ Cista<numerus>
+functio facere() → Cista<signatus> {
+    redde finge Plena { res = 1 } ∷ Cista<signatus>
 }
 
 functio wrong(Cista<textus> value) → textus {

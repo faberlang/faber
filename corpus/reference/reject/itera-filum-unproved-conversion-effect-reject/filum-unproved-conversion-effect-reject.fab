@@ -18,8 +18,8 @@ stderr_contains = "unproved_conversion_effect"
 
 # This intentionally refused thread loop is not independent. Implicit conversion assignment has effects the proof cannot bound; convert explicitly before the lane loop.
 incipit {
-    varia tensor<numerus, [4]> lanes ← vacua
-    varia tensor<numerus, [4]> output ← vacua
+    varia tensor<signatus, [4]> lanes ← vacua
+    varia tensor<signatus, [4]> output ← vacua
 
     itera ex lanes apud [i] filum lane sit value { output[i] ↤ "5" }
 }

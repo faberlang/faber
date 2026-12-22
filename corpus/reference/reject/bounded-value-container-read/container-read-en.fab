@@ -19,7 +19,7 @@ check_only = true
 import from "norma:console"
 
 main {
-    let list<list<int, [4]>> values ← [[1]]
-    let list<int, [4]> b ← values[0]
+    let list<list<signed, [4]>> values ← [[1]]
+    let list<signed, [4]> b ← values[0]
     console.out ⇇ "§\n"(b[0])
 }

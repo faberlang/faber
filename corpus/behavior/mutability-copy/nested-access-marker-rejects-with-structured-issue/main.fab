@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1697"]
 
 +++ faber
-incipit { sit lista<copy numerus> xs }
+incipit { sit lista<copy signatus> xs }

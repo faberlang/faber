@@ -50,7 +50,7 @@ fn fault_from_value(value raw) → fault.IoFault {
 # Opaque listener handle from http:listen.
 @ public
 class Listener {
-    mut int handle = 0
+    mut signed handle = 0
 
     fn accept() → Incoming ⇥ fault.IoFault {
         return accept_incoming(self.handle)
@@ -60,7 +60,7 @@ class Listener {
         return call 'http:stop' (self.handle) ↦ void
     }
 
-    fn port() → int {
+    fn port() → signed {
         return listener_port(self.handle)
     }
 }
@@ -69,14 +69,14 @@ class Listener {
 @ public
 class Incoming {
     mut string id = ""
-    mut int connection = 0
+    mut signed connection = 0
     mut httpreq.Request req = httpreq.Request {}
 }
 
 # Open chunked writer from http:respond_open.
 @ public
 class Stream {
-    mut int writer = 0
+    mut signed writer = 0
 
     fn write(list<b8> data) → void ⇥ fault.IoFault {
         return write_chunk(self, data)
@@ -93,14 +93,14 @@ class Stream {
 
 # Bind a listener. The returned number is an opaque handle.
 @ public
-fn listen(list<value> args) → int ⇥ fault.IoFault {
-    return call 'http:listen' (args) ↦ int
+fn listen(list<value> args) → signed ⇥ fault.IoFault {
+    return call 'http:listen' (args) ↦ signed
 }
 
 # Accept one request record from a listener. The returned valor contains the
 # provider request id plus method, path, headers, body, and connection fields.
 @ public
-fn accept(int handle) → value ⇥ fault.IoFault {
+fn accept(signed handle) → value ⇥ fault.IoFault {
     return call 'http:accept' (handle) ↦ value
 }
 
@@ -113,8 +113,8 @@ fn respond(list<value> args) → void ⇥ fault.IoFault {
 
 # Begin a chunked response. `args` is [request_id, status, headers].
 @ public
-fn respond_open(list<value> args) → int ⇥ fault.IoFault {
-    return call 'http:respond_open' (args) ↦ int
+fn respond_open(list<value> args) → signed ⇥ fault.IoFault {
+    return call 'http:respond_open' (args) ↦ signed
 }
 
 # Write one payload. The provider wraps it as a chunk and blocks if the
@@ -132,44 +132,44 @@ fn respond_finish(list<value> args) → void ⇥ fault.IoFault {
 
 # Stop a listener and release its pending request state.
 @ public
-fn stop(int handle) → void ⇥ fault.IoFault {
+fn stop(signed handle) → void ⇥ fault.IoFault {
     return call 'http:stop' (handle) ↦ void
 }
 
 @ public
-fn bind(int port) → Listener ⇥ fault.IoFault {
-    let int handle ← listen([port ↦ value])
+fn bind(signed port) → Listener ⇥ fault.IoFault {
+    let signed handle ← listen([port ↦ value])
     return Listener { handle ← handle }
 }
 
 # Two-argument listen: text second item is bind_host (provider default body cap).
 @ public
-fn bind_at(int port, string host) → Listener ⇥ fault.IoFault {
-    let int handle ← listen([port ↦ value, host ↦ value])
+fn bind_at(signed port, string host) → Listener ⇥ fault.IoFault {
+    let signed handle ← listen([port ↦ value, host ↦ value])
     return Listener { handle ← handle }
 }
 
 @ public
-fn bind_limited(int port, int max_body_bytes) → Listener ⇥ fault.IoFault {
-    let int handle ← listen([port ↦ value, max_body_bytes ↦ value])
+fn bind_limited(signed port, signed max_body_bytes) → Listener ⇥ fault.IoFault {
+    let signed handle ← listen([port ↦ value, max_body_bytes ↦ value])
     return Listener { handle ← handle }
 }
 
 @ public
-fn bind_full(int port, int max_body_bytes, string host) → Listener ⇥ fault.IoFault {
-    let int handle ← listen([port ↦ value, max_body_bytes ↦ value, host ↦ value])
+fn bind_full(signed port, signed max_body_bytes, string host) → Listener ⇥ fault.IoFault {
+    let signed handle ← listen([port ↦ value, max_body_bytes ↦ value, host ↦ value])
     return Listener { handle ← handle }
 }
 
 @ public
-fn bind_tls(int port, string cert, string key) → Listener ⇥ fault.IoFault {
-    let int handle ↤ call 'http:listen_tls' ([port ↦ value, cert ↦ value, key ↦ value])
+fn bind_tls(signed port, string cert, string key) → Listener ⇥ fault.IoFault {
+    let signed handle ↤ call 'http:listen_tls' ([port ↦ value, cert ↦ value, key ↦ value])
     return Listener { handle ← handle }
 }
 
 @ public
-fn listener_port(int handle) → int {
-    return call 'http:port' (handle) ↦ int
+fn listener_port(signed handle) → signed {
+    return call 'http:port' (handle) ↦ signed
 }
 
 @ public
@@ -187,7 +187,7 @@ fn incoming_of(value raw) → Incoming {
 }
 
 @ public
-fn accept_incoming(int handle) → Incoming ⇥ fault.IoFault {
+fn accept_incoming(signed handle) → Incoming ⇥ fault.IoFault {
     return incoming_of(accept(handle))
 }
 
@@ -209,7 +209,7 @@ fn keep_alive_version(string version, headers.Headers headers) → bool {
 
 # One-shot reply. The provider writes content-length and reuses eligible connections.
 @ public
-fn reply(Incoming incoming, int status, headers.Headers headers, string body) → void ⇥ fault.IoFault {
+fn reply(Incoming incoming, signed status, headers.Headers headers, string body) → void ⇥ fault.IoFault {
     let list<value> args ← [incoming.id ↦ value, status ↦ value, headers_carrier(headers) ↦ value, body ↦ value]
     return respond(args)
 }
@@ -221,7 +221,7 @@ fn reply_with(Incoming incoming, response.Response response) → void ⇥ fault.
 
 # Begin a chunked response. Caller writes frames then finish.
 @ public
-fn open(Incoming incoming, int status, headers.Headers headers) → Stream ⇥ fault.IoFault {
+fn open(Incoming incoming, signed status, headers.Headers headers) → Stream ⇥ fault.IoFault {
     let list<value> args ← [incoming.id ↦ value, status ↦ value, headers_carrier(headers) ↦ value]
     return Stream { writer ← respond_open(args) }
 }
@@ -285,18 +285,18 @@ fn has_connection_token(headers.Headers headers, string want) → bool {
     return false
 }
 
-fn byte_at(list<b8> data, int i) → int {
-    return (data[i] ↦ u8) ↦ int
+fn byte_at(list<b8> data, signed i) → signed {
+    return (data[i] ↦ u8) ↦ signed
 }
 
 fn line_has_token(string line, string folded_want) → bool {
     let list<b8> bytes ↤ line
-    let int n ← bytes.length()
-    mut int i ← 0
+    let signed n ← bytes.length()
+    mut signed i ← 0
 
     for ∞ while i ≺ n {
         for ∞ while i ≺ n {
-            let int b ← byte_at(bytes, i)
+            let signed b ← byte_at(bytes, i)
 
             if b ≢ 32 and b ≢ 9 and b ≢ 44 then break
 
@@ -305,10 +305,10 @@ fn line_has_token(string line, string folded_want) → bool {
 
         if i ≽ n then return false
 
-        mut int j ← i
+        mut signed j ← i
 
         for ∞ while j ≺ n {
-            let int b ← byte_at(bytes, j)
+            let signed b ← byte_at(bytes, j)
 
             if b ≡ 32 or b ≡ 9 or b ≡ 44 then break
 
@@ -377,12 +377,12 @@ fn ascii_lower(string s) → string {
     return ascii_lower_range(bytes, 0, bytes.length())
 }
 
-fn ascii_lower_range(list<b8> bytes, int start, int end) → string {
+fn ascii_lower_range(list<b8> bytes, signed start, signed end) → string {
     mut list<b8> out ← []
-    mut int i ← start
+    mut signed i ← start
 
     for ∞ while i ≺ end {
-        let int b ← byte_at(bytes, i)
+        let signed b ← byte_at(bytes, i)
 
         if b ≽ 65 and b ≼ 90 {
             out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)

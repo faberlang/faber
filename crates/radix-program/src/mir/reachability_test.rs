@@ -135,8 +135,8 @@ fn package_mir_unused_library_function_not_lowered() {
 // `dupla`; both modules also export an unused function. The fixpoint must
 // keep `computa` (entry → outer) AND `dupla` (outer → inner) while dropping
 // `otiosa` and `inanis`.
-const REACH_INNER: &str = "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio dupla(numerus value) → numerus {\n    redde value * 2\n}\n\n@ publica\nfunctio inanis(numerus value) → numerus {\n    redde value\n}\n";
-const REACH_OUTER: &str = "+++\nlocale = \"la\"\n+++\nimporta ex \"reachlib:inner\" inner\n\n@ publica\nfunctio computa(numerus value) → numerus {\n    redde inner.dupla(value) + 1\n}\n\n@ publica\nfunctio otiosa(numerus value) → numerus {\n    redde value\n}\n";
+const REACH_INNER: &str = "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio dupla(signatus value) → signatus {\n    redde value * 2\n}\n\n@ publica\nfunctio inanis(signatus value) → signatus {\n    redde value\n}\n";
+const REACH_OUTER: &str = "+++\nlocale = \"la\"\n+++\nimporta ex \"reachlib:inner\" inner\n\n@ publica\nfunctio computa(signatus value) → signatus {\n    redde inner.dupla(value) + 1\n}\n\n@ publica\nfunctio otiosa(signatus value) → signatus {\n    redde value\n}\n";
 const REACH_NESTED_MAIN: &str =
     "import from \"reachlib:outer\" outer\n\nmain {\n    print outer.computa(4)\n}\n";
 

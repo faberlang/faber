@@ -8,10 +8,10 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut list<int> xs ← [1]
-    mut list<int> ys ← [2]
-    mut list<int> ∪ none view ← when true then xs else ys
-    let list<int> ∪ none peer ← view
+    mut list<signed> xs ← [1]
+    mut list<signed> ys ← [2]
+    mut list<signed> ∪ none view ← when true then xs else ys
+    let list<signed> ∪ none peer ← view
 
     for exclusive 2 let i {
         view!append(i)

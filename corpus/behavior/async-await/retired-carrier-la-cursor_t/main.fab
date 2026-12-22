@@ -3,4 +3,4 @@ locale = "la"
 diagnostics = ["E1955"]
 
 +++ faber
-functio take(cursor_t<numerus> value) { }
+functio take(cursor_t<signatus> value) { }

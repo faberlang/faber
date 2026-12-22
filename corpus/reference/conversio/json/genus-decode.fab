@@ -50,7 +50,7 @@ class Leaf {
 class Config {
     mut string name
     mut f64 gamma
-    mut int cells
+    mut signed cells
     mut f64 note optional
     mut Leaf leaf
     mut list<Leaf> leaves

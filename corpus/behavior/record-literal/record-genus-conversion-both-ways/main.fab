@@ -13,7 +13,7 @@ import from "norma:console"
 # and a differently ordered record type accepts the value unchanged.
 class Point {
     let f32 g
-    let int w
+    let signed w
 }
 
 main {
@@ -23,21 +23,21 @@ main {
     console.out ⇇ "§\n"(bare)
     let record<*> star ← record<*> { g ← 1.0, w ← 2 }
     console.out ⇇ "§\n"(star)
-    let record<g: f32, w: int> typed ← { g ← 1.0, w ← 2 }
+    let record<g: f32, w: signed> typed ← { g ← 1.0, w ← 2 }
     console.out ⇇ "§\n"(typed)
 
     # Both conversion directions, field by field.
     let Point p ← typed ↦ Point
     console.out ⇇ "§\n"(p.g)
     console.out ⇇ "§\n"(p.w)
-    let record<g: f32, w: int> back ← p ↦ record<g: f32, w: int>
+    let record<g: f32, w: signed> back ← p ↦ record<g: f32, w: signed>
     console.out ⇇ "§\n"(back)
 
     # Identity ignores declaration order.
-    let record<w: int, g: f32> reordered ← record<w: int, g: f32> { w ← 2, g ← 1.0 }
+    let record<w: signed, g: f32> reordered ← record<w: signed, g: f32> { w ← 2, g ← 1.0 }
     console.out ⇇ "§\n"(reordered ≡ typed)
 
-    let record<w: int, g: f32> moved ← typed
+    let record<w: signed, g: f32> moved ← typed
     console.out ⇇ "§\n"(moved ≡ typed)
 }
 

@@ -259,7 +259,7 @@ kernel route<size E, size T, size K, size O, size I>(tf32[E, O, I] bank, ti32[T,
     let tf32[E, O, I] b ← bank
     return b.routed(ids, gates, x)
 }
-fn dim(int x) → int { return x }
+fn dim(signed x) → signed { return x }
 main {
     let size T ← dim(2)
     let size O ← dim(2)

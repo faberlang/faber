@@ -12,15 +12,15 @@ class Box<T> {
 }
 
 main {
-    let Box<int> a ← Box { value = 1 }
-    let Box<int> b ← Box { value = 1 }
-    let Box<int> c ← Box { value = 2 }
+    let Box<signed> a ← Box { value = 1 }
+    let Box<signed> b ← Box { value = 1 }
+    let Box<signed> c ← Box { value = 2 }
     console.out ⇇ "§ § §\n"(a ≡ b, a ≡ c, a ≢ c)
-    mut map<string, Box<int>> m1 ← empty
+    mut map<string, Box<signed>> m1 ← empty
     m1.put("x", a)
-    mut map<string, Box<int>> m2 ← empty
+    mut map<string, Box<signed>> m2 ← empty
     m2.put("x", b)
-    mut map<string, Box<int>> m3 ← empty
+    mut map<string, Box<signed>> m3 ← empty
     m3.put("x", c)
     console.out ⇇ "§ § §\n"(m1 ≡ m2, m1 ≡ m3, m1 ≢ m3)
 }

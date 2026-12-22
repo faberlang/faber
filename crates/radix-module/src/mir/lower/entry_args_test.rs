@@ -97,7 +97,7 @@ fn raw_entry_args_do_not_exempt_user_locals_from_initialization() {
 locale = "en"
 +++
 main args argv {
-    let int uninitialized
+    let signed uninitialized
     print uninitialized
 }
 "#;

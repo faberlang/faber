@@ -58,7 +58,7 @@ fn pick_cell(tf32[2, 2] m) → f32 ∪ none {
     }
 }
 
-fn pick_past(tf32[4] xs, int start) → f32 ∪ none {
+fn pick_past(tf32[4] xs, signed start) → f32 ∪ none {
     return reduce via first from xs at [i] let x {
         return i ≻ start
     }

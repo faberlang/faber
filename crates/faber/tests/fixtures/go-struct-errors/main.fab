@@ -4,7 +4,7 @@ locale = "en"
 +++ faber
 import from "./checks"
 
-fn forward() → int ⇥ checks.Failure {
+fn forward() → signed ⇥ checks.Failure {
     return checks.check(true)
 }
 

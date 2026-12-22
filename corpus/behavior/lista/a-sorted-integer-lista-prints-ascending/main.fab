@@ -11,7 +11,7 @@ import from "norma:console"
 # .sort() orders an integer list by value in place, and the sorted list
 # prints as [a, b, c].
 main {
-    mut list<int> xs ← [10, 3, -7, 2] ∷ list<int>
+    mut list<signed> xs ← [10, 3, -7, 2] ∷ list<signed>
     xs.sort()
     console.out ⇇ "§\n"(xs)
 }

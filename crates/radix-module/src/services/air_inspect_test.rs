@@ -114,7 +114,7 @@ incipit {
 
 #[test]
 fn air_inspect_without_air_functions_reports_empty() {
-    let source = "+++\nlocale = \"en\"\n+++\nmain {\n    let int n ← 42\n}\n";
+    let source = "+++\nlocale = \"en\"\n+++\nmain {\n    let signed n ← 42\n}\n";
     let output = air_output_for_source("plain.fab", source).expect("module without AIR functions should succeed");
     assert_eq!(output, "no air functions\n");
 }

@@ -16,7 +16,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn early() → int {
+fn early() → signed {
     for inclusive 3 let i {
         return i
     }

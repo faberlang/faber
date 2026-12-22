@@ -1168,12 +1168,12 @@ impl<'a> Types<'a> {
         let word = Type::Scalar(ScalarType::U32);
         self.require(
             a.as_ref() == Some(&word) && b.as_ref() == Some(&word),
-            "int dot",
+            "signed dot",
             "the operands are four-byte u32 words",
         );
         self.require(
             acc.as_ref() == Some(&Type::Scalar(ScalarType::I32)),
-            "int dot",
+            "signed dot",
             "the accumulator is an i32",
         );
         Type::Scalar(ScalarType::I32)

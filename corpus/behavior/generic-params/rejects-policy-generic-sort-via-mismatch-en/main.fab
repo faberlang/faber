@@ -6,7 +6,7 @@ diagnostics = ["E1066"]
 import from "norma:console"
 
 class Item {
-    let int score
+    let signed score
 }
 
 fn sort_by_score<via Dir>(list<Item> items) → list<Item> {

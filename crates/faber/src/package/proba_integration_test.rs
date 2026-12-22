@@ -83,12 +83,12 @@ targets = ["rust"]
     fs::write(
         dir.join("src/helpers.fab"),
         r"@ public
-fn double(int n) → int {
+fn double(signed n) → signed {
     return n * 2
 }
 
 @ public
-fn identity(int n) → int {
+fn identity(signed n) → signed {
     return n
 }
 ",
@@ -104,7 +104,7 @@ fn load_with_test_files_discovers_sibling_test_file_and_fab() {
         dir.join("src/helpers.proba"),
         r#"import from "./helpers" helpers
 
-fn local_helper(int n) → int {
+fn local_helper(signed n) → signed {
     return helpers.double(n)
 }
 
@@ -320,7 +320,7 @@ fn test_file_cannot_import_another_test_file() {
     write_minimal_lib_package(dir.path());
     fs::write(
         dir.join("src/a.proba"),
-        r#"fn shared() → int { return 1 }
+        r#"fn shared() → signed { return 1 }
 describe "a" { test "ok" { assert 1 ≡ 1 } }
 "#,
     )

@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1137"]
 
 +++ faber
-functio f(lista<numerus> xs) → lista<numerus> {
+functio f(lista<signatus> xs) → lista<signatus> {
     redde xs.sectio(0, 1)
 }

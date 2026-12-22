@@ -9,6 +9,6 @@ locale = "en"
 module geometry
 
 @ public
-fn area(int width, int height) → int {
+fn area(signed width, signed height) → signed {
     return width * height
 }

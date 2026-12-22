@@ -45,7 +45,7 @@ fn assert_pair_error(source: &str) {
 
 #[test]
 fn undefined_scalar_matrix_and_list_pairs_name_both_types() {
-    assert_pair_error("fn send(int target) → void { target ⇇ \"text\" }\nmain {}");
+    assert_pair_error("fn send(signed target) → void { target ⇇ \"text\" }\nmain {}");
     assert_pair_error(
         "fn send(mut matrix<f32, [2, 2]> target, tf32[2, 2] value) → void { target ⇇ value }\nmain {}",
     );
@@ -57,7 +57,7 @@ fn undefined_scalar_matrix_and_list_pairs_name_both_types() {
 #[test]
 fn tensor_target_non_tensor_values_name_both_types() {
     for source in [
-        "fn send(mut tf32[2] target, int value) → void { target ⇇ value }\nmain {}",
+        "fn send(mut tf32[2] target, signed value) → void { target ⇇ value }\nmain {}",
         "fn send(mut tf32[2] target, string value) → void { target ⇇ value }\nmain {}",
         "fn send(mut tf32[2] target, vector<f32, size 2> value) → void { target ⇇ value }\nmain {}",
     ] {
@@ -97,7 +97,7 @@ fn assert_sink_rewrite(source: &str) {
 #[test]
 fn sink_rewrite_in_a_value_position_keeps_the_value_used_diagnostic() {
     let result = analyze_en(
-        "fn send(mut list<string> target, list<string> value) → void { let int x ← target ⇇ value }\nmain {}",
+        "fn send(mut list<string> target, list<string> value) → void { let signed x ← target ⇇ value }\nmain {}",
     );
     assert!(
         result.diagnostics.iter().any(|diagnostic| {

@@ -9,7 +9,7 @@ use radix_module::driver::Config;
 use crate::analyze::{AnalyzedProgram, analyze_package};
 use crate::test_support::{test_analysis_seams, test_temp_dir};
 
-const SERVE_ORDERS: &str = "+++\nlocale = \"en\"\n[routes]\norders = \"@demo/orders\"\n+++\n\n@ answer 'orders:list'\nfn list_orders(int limit) → int {\n    return limit\n}\n\n@ public\nfn marker() → int {\n    return 1\n}\n";
+const SERVE_ORDERS: &str = "+++\nlocale = \"en\"\n[routes]\norders = \"@demo/orders\"\n+++\n\n@ answer 'orders:list'\nfn list_orders(signed limit) → signed {\n    return limit\n}\n\n@ public\nfn marker() → signed {\n    return 1\n}\n";
 
 /// Library package `shop` (provider `shop`) with `modules`, and consumer
 /// package `app` whose `main.fab` is `main_source`, lock-pinned to `shop`.
@@ -66,7 +66,7 @@ fn arg<'a>(diagnostic: &'a Diagnostic, name: &str) -> &'a str {
         )
 }
 
-const CALLER: &str = "+++\nlocale = \"en\"\n+++\n\nimport from \"shop:serve\" serve\n\nmain {\n    print serve.marker()\n    let int n ← call 'orders:list' (3) ↦ int\n    print n\n}\n";
+const CALLER: &str = "+++\nlocale = \"en\"\n+++\n\nimport from \"shop:serve\" serve\n\nmain {\n    print serve.marker()\n    let signed n ← call 'orders:list' (3) ↦ signed\n    print n\n}\n";
 
 #[test]
 fn library_handler_joins_the_program_table() {
@@ -89,7 +89,7 @@ fn local_handler_is_in_file_interface_and_table() {
     write_two_packages(
         &dir,
         &[],
-        "+++\nlocale = \"en\"\n+++\n\n@ answer 'clock:now'\nfn now() → int {\n    return 1\n}\n\nmain {\n    let int n ← call 'clock:now' ↦ int\n    print n\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ answer 'clock:now'\nfn now() → signed {\n    return 1\n}\n\nmain {\n    let signed n ← call 'clock:now' ↦ signed\n    print n\n}\n",
     );
     let program = analyze(&dir).unwrap_or_else(|diagnostics| panic!("{diagnostics:?}"));
     let entry = program.entry_node().expect("entry node");
@@ -108,7 +108,7 @@ fn local_handler_is_in_file_interface_and_table() {
 fn duplicate_route_across_packages_names_both_definitions() {
     let dir = test_temp_dir("route-table-duplicate-packages");
     let main = format!(
-        "{CALLER}\n@ answer 'orders:list'\nfn mine(int limit) → int {{\n    return limit\n}}\n",
+        "{CALLER}\n@ answer 'orders:list'\nfn mine(signed limit) → signed {{\n    return limit\n}}\n",
     );
     write_two_packages(&dir, &[("serve", SERVE_ORDERS)], &main);
     let Err(diagnostics) = analyze(&dir) else {
@@ -141,7 +141,7 @@ fn duplicate_route_across_local_modules_is_rejected() {
     );
     fs::write(
         dir.join("app").join("src").join("other.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ answer 'x:y'\nfn second() {\n}\n\n@ public\nfn marker() → int {\n    return 1\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ answer 'x:y'\nfn second() {\n}\n\n@ public\nfn marker() → signed {\n    return 1\n}\n",
     )
     .expect("write sibling");
     let Err(diagnostics) = analyze(&dir) else {
@@ -176,7 +176,7 @@ fn imported_handler_types_the_opener() {
     write_two_packages(
         &dir,
         &[("serve", SERVE_ORDERS)],
-        &caller_body("    let int n ← call 'orders:list' (\"three\") ↦ int\n    print n"),
+        &caller_body("    let signed n ← call 'orders:list' (\"three\") ↦ signed\n    print n"),
     );
     let Err(diagnostics) = analyze(&dir) else {
         panic!("opener mismatch must fail");
@@ -207,7 +207,7 @@ fn imported_handler_types_the_reply() {
 #[test]
 fn unknown_calls_are_rejected_after_package_route_collection() {
     let dir = test_temp_dir("route-table-unknown-call");
-    let source = "+++\nlocale = \"en\"\n+++\n\nimport from \"shop:serve\" serve\n\nmain {\n    let int n ← call 'orders:list' (3) ↦ int\n    let _ ? ← call 'runtime:echo' (1)\n    let _ ? ← call 'tempus:activum'\n    let _ ? ← call 'orders:lsit' (1)\n    let _ ? ← call 'missing:op' (1)\n}\n";
+    let source = "+++\nlocale = \"en\"\n+++\n\nimport from \"shop:serve\" serve\n\nmain {\n    let signed n ← call 'orders:list' (3) ↦ signed\n    let _ ? ← call 'runtime:echo' (1)\n    let _ ? ← call 'tempus:activum'\n    let _ ? ← call 'orders:lsit' (1)\n    let _ ? ← call 'missing:op' (1)\n}\n";
     write_two_packages(&dir, &[("serve", SERVE_ORDERS)], source);
     let Err(diagnostics) = analyze(&dir) else {
         panic!("unknown calls must fail");
@@ -224,7 +224,7 @@ fn unknown_calls_are_rejected_after_package_route_collection() {
 #[test]
 fn imported_library_calls_are_checked_against_package_routes() {
     let dir = test_temp_dir("route-table-library-unknown-call");
-    let library = "+++\nlocale = \"en\"\n[routes]\nmissing = \"@demo/missing\"\n+++\n\n@ public\nfn marker() → int {\n    let _ ? ← call 'missing:library' (1)\n    return 1\n}\n";
+    let library = "+++\nlocale = \"en\"\n[routes]\nmissing = \"@demo/missing\"\n+++\n\n@ public\nfn marker() → signed {\n    let _ ? ← call 'missing:library' (1)\n    return 1\n}\n";
     let main = "+++\nlocale = \"en\"\n+++\n\nimport from \"shop:serve\" serve\nmain { print serve.marker() }\n";
     write_two_packages(&dir, &[("serve", library)], main);
     let Err(diagnostics) = analyze(&dir) else {
@@ -283,7 +283,7 @@ fn manifest_route_aliases_inherit_scoped_dependencies_and_let_routes_override() 
     assert!(!aliases.contains_key("shop"));
 }
 
-const EXTERNAL_ORDERS: &str = "+++\nlocale = \"en\"\n[routes]\norders = \"@demo/orders\"\n+++\n\nanswer 'orders:fetch' (int id) external → string\n\n@ public\nfn marker() → int {\n    return 1\n}\n";
+const EXTERNAL_ORDERS: &str = "+++\nlocale = \"en\"\n[routes]\norders = \"@demo/orders\"\n+++\n\nanswer 'orders:fetch' (signed id) external → string\n\n@ public\nfn marker() → signed {\n    return 1\n}\n";
 
 #[test]
 fn bodied_answer_overrides_imported_external_route_across_packages() {
@@ -291,7 +291,7 @@ fn bodied_answer_overrides_imported_external_route_across_packages() {
     write_two_packages(
         &dir,
         &[("serve", EXTERNAL_ORDERS)],
-        "+++\nlocale = \"en\"\n+++\n\nimport from \"shop:serve\" serve\n\nanswer 'orders:fetch' (int id) → string {\n    return \"mock\"\n}\n\nmain {\n    print serve.marker()\n    let string s ← call 'orders:fetch' (7) ↦ string\n    print s\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\nimport from \"shop:serve\" serve\n\nanswer 'orders:fetch' (signed id) → string {\n    return \"mock\"\n}\n\nmain {\n    print serve.marker()\n    let string s ← call 'orders:fetch' (7) ↦ string\n    print s\n}\n",
     );
     let program = analyze(&dir).unwrap_or_else(|diagnostics| panic!("{diagnostics:?}"));
     let entry = program
@@ -325,7 +325,7 @@ fn imported_external_override_error_types_must_match() {
     for (i, error) in [" ⇥ value", "", " ⇥ string"].into_iter().enumerate() {
         let dir = test_temp_dir(&format!("route-table-error-override-{i}"));
         let handler = format!(
-            "+++\nlocale = \"en\"\n[routes]\norders = \"@demo/orders\"\n+++\n\nanswer 'orders:fetch' (int id) → string{error} {{\n    return \"mock\"\n}}\n\n@ public\nfn marker() → int {{ return 1 }}\n"
+            "+++\nlocale = \"en\"\n[routes]\norders = \"@demo/orders\"\n+++\n\nanswer 'orders:fetch' (signed id) → string{error} {{\n    return \"mock\"\n}}\n\n@ public\nfn marker() → signed {{ return 1 }}\n"
         );
         let main = "+++\nlocale = \"en\"\n+++\n\nimport from \"shop:serve\" serve\nimport from \"shop:handler\" handler\n\nmain {\n    print serve.marker()\n    print handler.marker()\n}\n";
         write_two_packages(&dir, &[("serve", &external), ("handler", &handler)], main);

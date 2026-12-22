@@ -7,5 +7,5 @@ check_only = true
 
 +++ faber
 incipit {
-    sit intervallum<numerus, 2> evens ← 0 ‥ 10 per 2
+    sit intervallum<signatus, 2> evens ← 0 ‥ 10 per 2
 }

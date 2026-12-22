@@ -16,7 +16,7 @@ import from "norma:console"
 # program-logic class, status 70; the text before it is kept.
 main {
     let string text ← "abc"
-    let int i ← "abcdef".length()
+    let signed i ← "abcdef".length()
     console.out ⇇ "§\n"("before")
     console.out ⇇ "§\n"(text[i])
     console.out ⇇ "§\n"("after")

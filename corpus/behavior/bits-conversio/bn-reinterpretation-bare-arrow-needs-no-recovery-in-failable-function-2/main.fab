@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio bits(f32 x) → b32 ⇥ numerus {
+functio bits(f32 x) → b32 ⇥ signatus {
     redde x ↦ b32
 }

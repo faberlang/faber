@@ -211,7 +211,7 @@ pub(crate) fn intervallum_step_index(
 pub(crate) fn is_integer_intervallum_bound(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(ty),
-        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
+        Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _)
     )
 }
 

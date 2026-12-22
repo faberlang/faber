@@ -16,12 +16,12 @@ import from "./module_builder" let mb
 fn emit_range_header_from_handle(
     mut es.FnState st,
     mb.WasmModule mod,
-    int range_loc,
-    int idx_loc,
-    int end_loc,
-    int step_loc,
-    int asc_loc,
-    int incl_loc
+    signed range_loc,
+    signed idx_loc,
+    signed end_loc,
+    signed step_loc,
+    signed asc_loc,
+    signed incl_loc
 ) → void {
     st.local_get(range_loc)
     st.call(mod.imp_interval_start)
@@ -44,10 +44,10 @@ fn emit_range_header_from_handle(
 @ public
 fn emit_dyn_range_exit_check(
     mut es.FnState st,
-    int idx_loc,
-    int end_loc,
-    int asc_loc,
-    int incl_loc
+    signed idx_loc,
+    signed end_loc,
+    signed asc_loc,
+    signed incl_loc
 ) → void {
     st.local_get(asc_loc)
     st.op(binary.OP_IF)
@@ -101,11 +101,11 @@ fn emit_dyn_range_exit_check(
 @ public
 fn emit_range_count(
     mut es.FnState st,
-    int lower_loc,
-    int end_loc,
-    int step_loc,
+    signed lower_loc,
+    signed end_loc,
+    signed step_loc,
     bool inclusive,
-    int out_len_loc
+    signed out_len_loc
 ) → void {
     st.local_get(end_loc)
     st.local_get(lower_loc)
@@ -135,8 +135,8 @@ fn emit_range_count(
 fn emit_lockstep_len_check(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int expected_len_loc,
-    int actual_len_loc
+    signed expected_len_loc,
+    signed actual_len_loc
 ) → void {
     st.local_get(actual_len_loc)
     st.local_get(expected_len_loc)
@@ -153,10 +153,10 @@ fn emit_lockstep_len_check(
 fn emit_field_load_slot(
     mut es.FnState st,
     mb.WasmModule mod,
-    int src_loc,
-    int slot,
-    int field_wty,
-    int dst_loc
+    signed src_loc,
+    signed slot,
+    signed field_wty,
+    signed dst_loc
 ) → void {
     st.local_get(src_loc)
     st.i32_const(slot)
@@ -174,7 +174,7 @@ fn emit_field_load_slot(
     st.local_set(dst_loc)
 }
 
-fn inc_dec_boundary_val(int width, int is_uns, string op) → int {
+fn inc_dec_boundary_val(signed width, signed is_uns, string op) → signed {
     if op ≡ "dec" {
         if is_uns ≢ 0 then return 0
 
@@ -194,7 +194,7 @@ fn inc_dec_boundary_val(int width, int is_uns, string op) → int {
     return (1 ⇐ (width - 1)) - 1
 }
 
-fn inc_dec_overflow_text(int width, int is_uns, string op) → string {
+fn inc_dec_overflow_text(signed width, signed is_uns, string op) → string {
     if op ≡ "dec" {
         if is_uns ≢ 0 then return "-1"
 
@@ -231,9 +231,9 @@ fn emit_inc_dec_delta_policy(
     mut es.FnState st,
     mut mb.WasmModule mod,
     string policy,
-    int width,
-    int is_uns,
-    int wide_w,
+    signed width,
+    signed is_uns,
+    signed wide_w,
     string op,
     string trap_site
 ) → void {
@@ -246,7 +246,7 @@ fn emit_inc_dec_delta_policy(
         return
     }
 
-    let int arith_op ← when op ≡ "dec" then binary.OP_I64_SUB else binary.OP_I64_ADD
+    let signed arith_op ← when op ≡ "dec" then binary.OP_I64_SUB else binary.OP_I64_ADD
 
     if policy ≡ "wrap" {
         st.i64_const(1)
@@ -257,7 +257,7 @@ fn emit_inc_dec_delta_policy(
                 es.mask_word(mut st, width)
             }
             else {
-                let int sh ← 64 - width
+                let signed sh ← 64 - width
                 st.i64_const(sh)
                 st.op(binary.OP_I64_SHL)
                 st.i64_const(sh)
@@ -269,8 +269,8 @@ fn emit_inc_dec_delta_policy(
     }
 
     if policy ≡ "sat" and width ≻ 0 {
-        let int val_loc ← st.alloc_local(-1, binary.VAL_I64)
-        let int bound ← inc_dec_boundary_val(width, is_uns, op)
+        let signed val_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let signed bound ← inc_dec_boundary_val(width, is_uns, op)
         st.local_set(val_loc)
         st.local_get(val_loc)
         st.i64_const(bound)
@@ -287,8 +287,8 @@ fn emit_inc_dec_delta_policy(
     }
 
     if policy ≡ "trap" and width ≻ 0 {
-        let int val_loc ← st.alloc_local(-1, binary.VAL_I64)
-        let int bound ← inc_dec_boundary_val(width, is_uns, op)
+        let signed val_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let signed bound ← inc_dec_boundary_val(width, is_uns, op)
         let string ov ← inc_dec_overflow_text(width, is_uns, op)
         let string tname ← «§§»(when is_uns ≢ 0 then "u" else "i", width)
         let string site ← when trap_site.length() ≻ 0 then trap_site else "assignment"
@@ -321,12 +321,12 @@ fn emit_inc_dec_delta_policy(
 fn emit_inc_dec_local_policy(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int def_id,
-    int lidx,
+    signed def_id,
+    signed lidx,
     string policy,
-    int width,
-    int is_uns,
-    int wide_w,
+    signed width,
+    signed is_uns,
+    signed wide_w,
     string op,
     string trap_site
 ) → void {
@@ -350,12 +350,12 @@ fn emit_inc_dec_local_policy(
 fn emit_inc_dec_field_tail_policy(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int obj_tmp,
-    int slot,
+    signed obj_tmp,
+    signed slot,
     string policy,
-    int width,
-    int is_uns,
-    int wide_w,
+    signed width,
+    signed is_uns,
+    signed wide_w,
     string op,
     string trap_site
 ) → void {
@@ -373,12 +373,12 @@ fn emit_inc_dec_field_tail_policy(
 fn emit_inc_dec_list_tail_policy(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int arr_loc,
-    int idx_loc,
+    signed arr_loc,
+    signed idx_loc,
     string policy,
-    int width,
-    int is_uns,
-    int wide_w,
+    signed width,
+    signed is_uns,
+    signed wide_w,
     string op,
     string trap_site
 ) → void {
@@ -395,12 +395,12 @@ fn emit_inc_dec_list_tail_policy(
 fn emit_inc_dec_map_tail_policy(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int map_loc,
-    int key_loc,
+    signed map_loc,
+    signed key_loc,
     string policy,
-    int width,
-    int is_uns,
-    int wide_w,
+    signed width,
+    signed is_uns,
+    signed wide_w,
     string op,
     string trap_site
 ) → void {
@@ -420,8 +420,8 @@ fn emit_inc_dec_map_tail_policy(
 fn emit_inc_dec_delta(
     mut es.FnState st,
     mb.WasmModule mod,
-    int word_w,
-    int wide_w,
+    signed word_w,
+    signed wide_w,
     string op
 ) → void {
     if wide_w ≻ 0 {
@@ -442,10 +442,10 @@ fn emit_inc_dec_delta(
 fn emit_inc_dec_local_ex(
     mut es.FnState st,
     mb.WasmModule mod,
-    int def_id,
-    int lidx,
-    int word_w,
-    int wide_w,
+    signed def_id,
+    signed lidx,
+    signed word_w,
+    signed wide_w,
     string op
 ) → void {
     if st.is_boxed_def(def_id) {
@@ -468,10 +468,10 @@ fn emit_inc_dec_local_ex(
 fn emit_inc_dec_field_tail_ex(
     mut es.FnState st,
     mb.WasmModule mod,
-    int obj_tmp,
-    int slot,
-    int word_w,
-    int wide_w,
+    signed obj_tmp,
+    signed slot,
+    signed word_w,
+    signed wide_w,
     string op
 ) → void {
     st.local_set(obj_tmp)
@@ -488,10 +488,10 @@ fn emit_inc_dec_field_tail_ex(
 fn emit_inc_dec_list_tail(
     mut es.FnState st,
     mb.WasmModule mod,
-    int arr_loc,
-    int idx_loc,
-    int word_w,
-    int wide_w,
+    signed arr_loc,
+    signed idx_loc,
+    signed word_w,
+    signed wide_w,
     string op
 ) → void {
     st.local_get(arr_loc)
@@ -504,11 +504,11 @@ fn emit_inc_dec_list_tail(
 }
 
 @ public
-fn emit_block_loop_open(mut es.FnState st) → int {
+fn emit_block_loop_open(mut es.FnState st) → signed {
     st.op(binary.OP_BLOCK)
     st.op(binary.BLOCK_VOID)
     st.ctrl_depth ← st.ctrl_depth + 1
-    let int break_d ← st.ctrl_depth
+    let signed break_d ← st.ctrl_depth
     st.op(binary.OP_LOOP)
     st.op(binary.BLOCK_VOID)
     st.ctrl_depth ← st.ctrl_depth + 1
@@ -516,7 +516,7 @@ fn emit_block_loop_open(mut es.FnState st) → int {
 }
 
 @ public
-fn emit_idx_exit_check(mut es.FnState st, int idx_loc, int len_loc) → void {
+fn emit_idx_exit_check(mut es.FnState st, signed idx_loc, signed len_loc) → void {
     st.local_get(idx_loc)
     st.local_get(len_loc)
     st.op(binary.OP_I64_GE_S)
@@ -525,11 +525,11 @@ fn emit_idx_exit_check(mut es.FnState st, int idx_loc, int len_loc) → void {
 }
 
 @ public
-fn emit_cont_open(mut es.FnState st, int break_d) → int {
+fn emit_cont_open(mut es.FnState st, signed break_d) → signed {
     st.op(binary.OP_BLOCK)
     st.op(binary.BLOCK_VOID)
     st.ctrl_depth ← st.ctrl_depth + 1
-    let int cont_d ← st.ctrl_depth
+    let signed cont_d ← st.ctrl_depth
     st.break_depths.append(break_d)
     st.cont_depths.append(cont_d)
     return cont_d
@@ -544,7 +544,7 @@ fn emit_cont_close(mut es.FnState st) → void {
 }
 
 @ public
-fn emit_idx_loop_close(mut es.FnState st, int idx_loc) → void {
+fn emit_idx_loop_close(mut es.FnState st, signed idx_loc) → void {
     st.local_get(idx_loc)
     st.i64_const(1)
     st.op(binary.OP_I64_ADD)
@@ -569,9 +569,9 @@ fn emit_loop_back_close(mut es.FnState st) → void {
 fn emit_init_arr_len(
     mut es.FnState st,
     mb.WasmModule mod,
-    int arr_loc,
-    int len_loc,
-    int idx_loc
+    signed arr_loc,
+    signed len_loc,
+    signed idx_loc
 ) → void {
     st.local_set(arr_loc)
     st.local_get(arr_loc)
@@ -584,11 +584,11 @@ fn emit_init_arr_len(
 @ public
 fn emit_init_range_cur(
     mut es.FnState st,
-    int lower_loc,
-    int end_loc,
+    signed lower_loc,
+    signed end_loc,
     bool descending,
     bool inclusive,
-    int c_loc
+    signed c_loc
 ) → void {
     if descending {
         st.local_get(end_loc)
@@ -607,10 +607,10 @@ fn emit_init_range_cur(
 }
 
 @ public
-fn emit_bind_field_name(mut es.FnState st, mut mb.WasmModule mod, int name_def, string fname) → void {
+fn emit_bind_field_name(mut es.FnState st, mut mb.WasmModule mod, signed name_def, string fname) → void {
     if name_def ≺ 0 then return
 
-    let int n_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed n_loc ← st.alloc_local(-1, binary.VAL_I32)
     es.emit_text_const(mut st, mut mod, fname)
     st.local_set(n_loc)
     st.rebind_local(name_def, n_loc, binary.VAL_I32, -1)
@@ -621,21 +621,21 @@ fn emit_bind_field_val(
     mut es.FnState st,
     mb.WasmModule mod,
     mb.StructMeta sm,
-    int src_loc,
-    int slot,
-    int def_id
+    signed src_loc,
+    signed slot,
+    signed def_id
 ) → void {
     if def_id ≺ 0 or slot ≺ 0 then return
 
-    let int fwty ← sm.field_types[slot]
-    let int fty_id ← sm.field_ty_ids[slot]
-    let int v_loc ← st.alloc_local(-1, fwty)
+    let signed fwty ← sm.field_types[slot]
+    let signed fty_id ← sm.field_ty_ids[slot]
+    let signed v_loc ← st.alloc_local(-1, fwty)
     emit_field_load_slot(mut st, mod, src_loc, slot, fwty, v_loc)
     st.rebind_local(def_id, v_loc, fwty, fty_id)
 }
 
 @ public
-fn emit_map_step_open(mut es.FnState st, int out_wty, int out_ty_id, int out_opt) → void {
+fn emit_map_step_open(mut es.FnState st, signed out_wty, signed out_ty_id, signed out_opt) → void {
     st.op(binary.OP_BLOCK)
     st.op(out_wty)
     st.ctrl_depth ← st.ctrl_depth + 1
@@ -645,7 +645,7 @@ fn emit_map_step_open(mut es.FnState st, int out_wty, int out_ty_id, int out_opt
 }
 
 @ public
-fn emit_map_step_close(mut es.FnState st, int out_loc) → void {
+fn emit_map_step_close(mut es.FnState st, signed out_loc) → void {
     st.map_ret_depths ← es.pop_last(st.map_ret_depths)
     st.map_ret_ty_ids ← es.pop_last(st.map_ret_ty_ids)
     st.map_ret_opt_codes ← es.pop_last(st.map_ret_opt_codes)
@@ -655,13 +655,13 @@ fn emit_map_step_close(mut es.FnState st, int out_loc) → void {
 }
 
 @ public
-fn emit_map_ret_branch(mut es.FnState st, int mdepth) → void {
+fn emit_map_ret_branch(mut es.FnState st, signed mdepth) → void {
     st.op(binary.OP_BR)
     binary.write_u32(mut st.code, st.ctrl_depth - mdepth)
 }
 
 @ public
-fn emit_void_block_open(mut es.FnState st) → int {
+fn emit_void_block_open(mut es.FnState st) → signed {
     st.op(binary.OP_BLOCK)
     st.op(binary.BLOCK_VOID)
     st.ctrl_depth ← st.ctrl_depth + 1
@@ -679,10 +679,10 @@ fn emit_range_init_with_done(
     mut es.FnState st,
     bool descending,
     bool inclusive,
-    int lower_loc,
-    int end_loc,
-    int idx_loc,
-    int done_loc
+    signed lower_loc,
+    signed end_loc,
+    signed idx_loc,
+    signed done_loc
 ) → void {
     st.local_get(lower_loc)
     st.local_get(end_loc)
@@ -713,7 +713,7 @@ fn emit_range_init_with_done(
 }
 
 @ public
-fn emit_range_done_exit_check(mut es.FnState st, int done_loc) → void {
+fn emit_range_done_exit_check(mut es.FnState st, signed done_loc) → void {
     st.local_get(done_loc)
     st.op(binary.OP_BR_IF)
     binary.write_u32(mut st.code, 1)
@@ -723,12 +723,12 @@ fn emit_range_done_exit_check(mut es.FnState st, int done_loc) → void {
 fn emit_range_advance_checked(
     mut es.FnState st,
     bool inclusive,
-    int idx_loc,
-    int lower_loc,
-    int end_loc,
-    int step_loc,
-    int asc_loc,
-    int done_loc
+    signed idx_loc,
+    signed lower_loc,
+    signed end_loc,
+    signed step_loc,
+    signed asc_loc,
+    signed done_loc
 ) → void {
     st.local_get(asc_loc)
     st.op(binary.OP_IF)
@@ -780,9 +780,9 @@ fn emit_for_range_init_idx(
     mut es.FnState st,
     bool descending,
     bool inclusive,
-    int lower_loc,
-    int end_loc,
-    int idx_loc
+    signed lower_loc,
+    signed end_loc,
+    signed idx_loc
 ) → void {
     if descending {
         if inclusive {
@@ -815,9 +815,9 @@ fn emit_for_from_iter_prep(
     mut es.FnState st,
     mb.WasmModule mod,
     string ikind,
-    int arr_loc,
-    int len_loc,
-    int idx_loc
+    signed arr_loc,
+    signed len_loc,
+    signed idx_loc
 ) → void {
     if ikind ≡ "set" {
         st.call(mod.imp_array_from_set)
@@ -833,11 +833,11 @@ fn emit_for_from_iter_prep(
 fn emit_for_from_elem_load(
     mut es.FnState st,
     mb.WasmModule mod,
-    int arr_loc,
-    int idx_loc,
-    int item_loc,
+    signed arr_loc,
+    signed idx_loc,
+    signed item_loc,
     string ekind,
-    int item_wty
+    signed item_wty
 ) → void {
     st.local_get(arr_loc)
     st.local_get(idx_loc)
@@ -860,11 +860,11 @@ fn emit_for_from_elem_load(
 fn emit_for_map_iter_prep(
     mut es.FnState st,
     mb.WasmModule mod,
-    int map_loc,
-    int keys_loc,
-    int vals_loc,
-    int len_loc,
-    int idx_loc
+    signed map_loc,
+    signed keys_loc,
+    signed vals_loc,
+    signed len_loc,
+    signed idx_loc
 ) → void {
     st.local_set(map_loc)
     st.local_get(map_loc)
@@ -884,7 +884,7 @@ fn emit_for_map_iter_prep(
 fn emit_map_fields_ctor(
     mut es.FnState st,
     mb.StructMeta res_sm,
-    list<int> slot_locs
+    list<signed> slot_locs
 ) → void {
     st.i32_const(res_sm.genus_id)
 
@@ -904,11 +904,11 @@ fn emit_map_fields_ctor(
 fn emit_lockstep_load_item(
     mut es.FnState st,
     mb.WasmModule mod,
-    int src_kind_code,
-    int cur_loc,
-    int arr_loc,
-    int idx_loc,
-    int item_loc,
+    signed src_kind_code,
+    signed cur_loc,
+    signed arr_loc,
+    signed idx_loc,
+    signed item_loc,
     string elem_kind
 ) → void {
     if item_loc ≺ 0 then return
@@ -937,7 +937,7 @@ fn emit_lockstep_load_item(
 }
 
 @ public
-fn emit_local_copy_slice(mut es.FnState st, mb.WasmModule mod, int lidx, bool push_back) → void {
+fn emit_local_copy_slice(mut es.FnState st, mb.WasmModule mod, signed lidx, bool push_back) → void {
     if push_back {
         st.local_get(lidx)
         st.call(mod.imp_collection_copy)
@@ -952,13 +952,13 @@ fn emit_local_copy_slice(mut es.FnState st, mb.WasmModule mod, int lidx, bool pu
 fn emit_assign_local_store(
     mut es.FnState st,
     mb.WasmModule mod,
-    int def_id,
-    int lidx,
+    signed def_id,
+    signed lidx,
     bool keep_val
 ) → void {
     if st.is_boxed_def(def_id) {
-        let int vwty ← st.find_local_type(def_id)
-        let int tmp ← st.alloc_local(-1, vwty)
+        let signed vwty ← st.find_local_type(def_id)
+        let signed tmp ← st.alloc_local(-1, vwty)
         st.local_set(tmp)
         st.local_get(lidx)
         st.i64_const(0)
@@ -985,10 +985,10 @@ fn emit_assign_local_store(
 fn emit_inc_dec_map_tail(
     mut es.FnState st,
     mb.WasmModule mod,
-    int map_loc,
-    int key_loc,
-    int word_w,
-    int wide_w,
+    signed map_loc,
+    signed key_loc,
+    signed word_w,
+    signed wide_w,
     string op
 ) → void {
     st.local_set(key_loc)
@@ -1010,7 +1010,7 @@ fn emit_break_or_continue(
     mut es.EmitErr err,
     bool is_break
 ) → void {
-    let list<int> depths ← when is_break then st.break_depths else st.cont_depths
+    let list<signed> depths ← when is_break then st.break_depths else st.cont_depths
 
     if depths.length() ≡ 0 {
         if is_break {
@@ -1023,7 +1023,7 @@ fn emit_break_or_continue(
         return
     }
 
-    let int target ← depths[depths.length() - 1]
+    let signed target ← depths[depths.length() - 1]
 
     for from st.catch_depths let cd {
         if cd ≻ target {
@@ -1032,7 +1032,7 @@ fn emit_break_or_continue(
     }
 
     st.op(binary.OP_BR)
-    let int rel ← st.ctrl_depth - target
+    let signed rel ← st.ctrl_depth - target
     binary.write_u32(mut st.code, rel)
 }
 
@@ -1050,9 +1050,9 @@ fn emit_handled_try_open(mut es.FnState st, mb.WasmModule mod) → void {
 fn emit_handled_catch_open(
     mut es.FnState st,
     mb.WasmModule mod,
-    int err_def,
-    int err_ty,
-    int err_wty
+    signed err_def,
+    signed err_ty,
+    signed err_wty
 ) → void {
     st.break_depths ← es.pop_last(st.break_depths)
     st.catch_depths ← es.pop_last(st.catch_depths)
@@ -1066,7 +1066,7 @@ fn emit_handled_catch_open(
     st.call(mod.imp_err_take)
 
     if err_wty ≢ 0 {
-        let int err_loc ← st.alloc_local(err_def, err_wty)
+        let signed err_loc ← st.alloc_local(err_def, err_wty)
         st.set_local_ty_id(err_def, err_ty)
 
         if err_wty ≡ binary.VAL_I32 {
@@ -1084,7 +1084,7 @@ fn emit_handled_catch_open(
 }
 
 @ public
-fn emit_range_step_trap(mut es.FnState st, mut mb.WasmModule mod, int step_loc, bool descending, int asc_loc) → void {
+fn emit_range_step_trap(mut es.FnState st, mut mb.WasmModule mod, signed step_loc, bool descending, signed asc_loc) → void {
     st.local_get(step_loc)
     st.i64_const(0)
     st.op(binary.OP_I64_LE_S)
@@ -1099,7 +1099,7 @@ fn emit_range_step_trap(mut es.FnState st, mut mb.WasmModule mod, int step_loc, 
 }
 
 @ public
-fn emit_field_set_op(mut es.FnState st, mb.WasmModule mod, int fty) → void {
+fn emit_field_set_op(mut es.FnState st, mb.WasmModule mod, signed fty) → void {
     if fty ≡ binary.VAL_I64 {
         st.call(mod.imp_field_set_i64)
     }
@@ -1112,7 +1112,7 @@ fn emit_field_set_op(mut es.FnState st, mb.WasmModule mod, int fty) → void {
 }
 
 @ public
-fn emit_inf_range_step_trap(mut es.FnState st, mut mb.WasmModule mod, int step_loc, bool descending, int asc_loc) → void {
+fn emit_inf_range_step_trap(mut es.FnState st, mut mb.WasmModule mod, signed step_loc, bool descending, signed asc_loc) → void {
     st.local_get(step_loc)
     st.i64_const(0)
     st.call(mod.imp_inf_int)
@@ -1135,9 +1135,9 @@ fn emit_inf_range_init_idx(
     mb.WasmModule mod,
     bool descending,
     bool inclusive,
-    int lower_loc,
-    int end_loc,
-    int idx_loc
+    signed lower_loc,
+    signed end_loc,
+    signed idx_loc
 ) → void {
     if descending {
         st.local_get(end_loc)
@@ -1162,10 +1162,10 @@ fn emit_inf_range_exit_check(
     mut es.FnState st,
     mb.WasmModule mod,
     bool inclusive,
-    int idx_loc,
-    int lower_loc,
-    int end_loc,
-    int asc_loc
+    signed idx_loc,
+    signed lower_loc,
+    signed end_loc,
+    signed asc_loc
 ) → void {
     st.local_get(asc_loc)
     st.op(binary.OP_IF)
@@ -1187,7 +1187,7 @@ fn emit_inf_range_exit_check(
 }
 
 @ public
-fn emit_inf_range_advance(mut es.FnState st, mb.WasmModule mod, int idx_loc, int step_loc, int asc_loc) → void {
+fn emit_inf_range_advance(mut es.FnState st, mb.WasmModule mod, signed idx_loc, signed step_loc, signed asc_loc) → void {
     st.local_get(asc_loc)
     st.op(binary.OP_IF)
     st.op(binary.BLOCK_VOID)

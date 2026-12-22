@@ -613,9 +613,9 @@ pub(super) fn eval_int_dot(
     a_signed: bool,
     b_signed: bool,
 ) -> Result<Value, Stop> {
-    let a = u32_word(a, "an int dot operand")?;
-    let b = u32_word(b, "an int dot operand")?;
-    let acc = i32_word(acc, "an int dot accumulator")?;
+    let a = u32_word(a, "an signed dot operand")?;
+    let b = u32_word(b, "an signed dot operand")?;
+    let acc = i32_word(acc, "an signed dot accumulator")?;
     Ok(eval_int_dot_words(a, b, acc, a_signed, b_signed))
 }
 

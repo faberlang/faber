@@ -98,7 +98,7 @@ fn render_issue(string n, string title) → string {
 #[test]
 fn conversion_assign_call_source_with_default_reemits_across_all_styles() {
     let source = r#"class Box {
-    mut int count = 0
+    mut signed count = 0
 }
 
 fn fetch() → string {
@@ -106,15 +106,15 @@ fn fetch() → string {
 }
 
 @ public
-fn run(bool flag) → int {
-    mut int status ← 0
-    status ← fetch() ↦ int ⊥ -1
-    let int local_status ← fetch() ↦ int ⊥ 0
-    let int formatted ← "§"(fetch()) ↦ int ⊥ 0
-    let int branched ← (flag ✓ "1" ✗ fetch()) ↦ int ⊥ 0
-    mut int direct ← 0
+fn run(bool flag) → signed {
+    mut signed status ← 0
+    status ← fetch() ↦ signed ⊥ -1
+    let signed local_status ← fetch() ↦ signed ⊥ 0
+    let signed formatted ← "§"(fetch()) ↦ signed ⊥ 0
+    let signed branched ← (flag ✓ "1" ✗ fetch()) ↦ signed ⊥ 0
+    mut signed direct ← 0
     direct ↤ (fetch()) ⊥ -1
-    let Box b ← Box { count ← fetch() ↦ int ⊥ 0 }
+    let Box b ← Box { count ← fetch() ↦ signed ⊥ 0 }
     return status + local_status + formatted + branched + direct + b.count
 }
 "#;
@@ -128,10 +128,13 @@ fn run(bool flag) → int {
         assert!(once.contains("direct ↤ (fetch()) ⊥ -1"), "{style:?}:\n{once}");
         if !style.is_preserve() {
             assert!(once.contains("status ↤ (fetch()) ⊥ -1"), "{style:?}:\n{once}");
-            assert!(once.contains("let int local_status ↤ (fetch()) ⊥ 0"), "{style:?}:\n{once}");
-            assert!(once.contains("let int formatted ↤ (\"§\"(fetch())) ⊥ 0"), "{style:?}:\n{once}");
+            assert!(once.contains("let signed local_status ↤ (fetch()) ⊥ 0"), "{style:?}:\n{once}");
             assert!(
-                once.contains("let int branched ↤ (when flag then \"1\" else fetch()) ⊥ 0"),
+                once.contains("let signed formatted ↤ (\"§\"(fetch())) ⊥ 0"),
+                "{style:?}:\n{once}"
+            );
+            assert!(
+                once.contains("let signed branched ↤ (when flag then \"1\" else fetch()) ⊥ 0"),
                 "{style:?}:\n{once}"
             );
             assert!(once.contains("count ↤ (fetch()) ⊥ 0"), "{style:?}:\n{once}");

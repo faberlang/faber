@@ -21,9 +21,9 @@ check_only = true
 # a bracket store is the unchecked "developer knows best" form. Drain a list
 # with `for ∞ while` plus `xs.remove_first()` when a worklist is what is meant.
 main {
-    mut list<int> xs ← [1, 2]
+    mut list<signed> xs ← [1, 2]
 
     for from xs let x {
-        let int ∪ none y ← xs.remove_first()
+        let signed ∪ none y ← xs.remove_first()
     }
 }

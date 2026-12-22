@@ -17,7 +17,7 @@ fn softmax_batch_assign<size B, size R, size C>(tensor<f32, [B, R, C]> x, mut te
     o ⇇ x.softmax()
 }
 
-fn exercise(int batch, int rows, int cols) → void {
+fn exercise(signed batch, signed rows, signed cols) → void {
     let size B ← batch
     let size R ← rows
     let size C ← cols

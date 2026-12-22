@@ -55,14 +55,14 @@ the promise. It needs an asynchronous context, \texttt{async} or
 +++ faber
 import from "norma:console"
 
-fn answer(int value) async → int {
+fn answer(signed value) async → signed {
     return value
 }
 
 main async {
-    let async<int> pending ← answer(7)
-    let int fixed ↢ pending
-    mut int counter ↢ answer(8)
+    let async<signed> pending ← answer(7)
+    let signed fixed ↢ pending
+    mut signed counter ↢ answer(8)
     let _ inferred ↢ answer(9)
     counter ← counter + 1
     console.out ⇇ "§\n"(fixed)

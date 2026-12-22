@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1189"]
 
 +++ faber
-functio divide(lista<numerus> a, lista<numerus> b) → lista<numerus> {
+functio divide(lista<signatus> a, lista<signatus> b) → lista<signatus> {
     redde a / b
 }

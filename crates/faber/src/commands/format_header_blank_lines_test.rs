@@ -257,7 +257,7 @@ still opaque
 
 +++ faber
 main {
-    let int x ← 1
+    let signed x ← 1
     x ← 2
     print x
 }
@@ -273,7 +273,7 @@ diagnostic_contains = \"immutable_second_assignment\"
 
 +++ faber
 main {
-    let int x ← 1
+    let signed x ← 1
     x ← 2
     print x
 }

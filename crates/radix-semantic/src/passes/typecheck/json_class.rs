@@ -142,6 +142,8 @@ impl TypeChecker<'_> {
                 Primitive::None
                 | Primitive::Bool
                 | Primitive::Int
+                | Primitive::Signed
+                | Primitive::Unsigned
                 | Primitive::Float
                 | Primitive::String
                 | Primitive::Ascii

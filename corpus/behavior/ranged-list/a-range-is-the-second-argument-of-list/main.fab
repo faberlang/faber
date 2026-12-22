@@ -12,9 +12,9 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut list<int, [4 ‥ 8]> a ← [1, 2, 3, 4]
-    mut list<int, [1 … ∞]> b ← [1]
-    let list<int, [2 … 2]> c ← [1, 2]
+    mut list<signed, [4 ‥ 8]> a ← [1, 2, 3, 4]
+    mut list<signed, [1 … ∞]> b ← [1]
+    let list<signed, [2 … 2]> c ← [1, 2]
     console.out ⇇ "§\n"(a)
     console.out ⇇ "§\n"(b)
     console.out ⇇ "§\n"(c)

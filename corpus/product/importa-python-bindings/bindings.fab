@@ -21,6 +21,6 @@ fn root(f64 x) → f64 {
 }
 
 @ public
-fn ceiling(f64 x) → int {
+fn ceiling(f64 x) → signed {
     return m.ceil(x)
 }

@@ -30,7 +30,7 @@ décrire "terminologie de seconde passe (fr)" {
     }
 
     test "derniers éléments" {
-        soit liste<entier> xs ← [1, 2, 3]
+        soit liste<signé> xs ← [1, 2, 3]
         soit _ fin ← xs.derniers(2) ⊥ []
         affirmer fin.longueur() ≡ 2
     }

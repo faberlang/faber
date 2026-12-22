@@ -12,27 +12,27 @@ import from "norma:air/ir"
 @ public
 union ValidationError {
     InvalidFunctionHandle {
-        int index
-        int found
+        signed index
+        signed found
     },
     DuplicateValue {
-        int func
-        int value
+        signed func
+        signed value
     },
     DanglingValue {
-        int func
-        int value
+        signed func
+        signed value
     },
     InvalidCall {
-        int func
+        signed func
         string reason
     },
     InvalidTensorOp {
-        int func
+        signed func
         string reason
     },
     InvalidMatch {
-        int func
+        signed func
         string reason
     },
     InvalidOrigin {
@@ -45,15 +45,15 @@ union ValidationError {
         string reason
     },
     UnsortedRecordFields {
-        int ty
+        signed ty
         string field
     },
     InvalidNumeric {
-        int func
+        signed func
         string reason
     },
     InvalidArenaRef {
-        int func
+        signed func
         string reason
     }
 }
@@ -63,8 +63,8 @@ class ValidatedAir {
     let ir.AirDocument document
 }
 
-fn clone_set(set<int> src) → set<int> {
-    mut set<int> out ← empty
+fn clone_set(set<signed> src) → set<signed> {
+    mut set<signed> out ← empty
 
     for from src let item {
         out.add(item)
@@ -73,8 +73,8 @@ fn clone_set(set<int> src) → set<int> {
     return out
 }
 
-fn clone_map(map<int, int> src) → map<int, int> {
-    mut map<int, int> out ← empty
+fn clone_map(map<signed, signed> src) → map<signed, signed> {
+    mut map<signed, signed> out ← empty
 
     for from src.keys() let key {
         out[key] ← src[key]
@@ -83,7 +83,7 @@ fn clone_map(map<int, int> src) → map<int, int> {
     return out
 }
 
-fn is_exact_type(list<types.AirType> type_table, int ty_id) → bool {
+fn is_exact_type(list<types.AirType> type_table, signed ty_id) → bool {
     if ty_id ≺ 0 or ty_id ≽ type_table.length() then return false
 
     let types.AirType ty ← type_table[ty_id]
@@ -103,7 +103,7 @@ fn type_matches_materialize_width(types.AirType ty, string width) → bool {
     }
 }
 
-fn block_contains_binding(ir.AirFunction func, int block_id, int target) → bool {
+fn block_contains_binding(ir.AirFunction func, signed block_id, signed target) → bool {
     if block_id ≺ 0 or block_id ≽ func.blocks.length() then return false
 
     let ir.AirBlock blk ← func.blocks[block_id]
@@ -142,7 +142,7 @@ fn block_contains_binding(ir.AirFunction func, int block_id, int target) → boo
     return false
 }
 
-fn find_function_by_id(list<ir.AirFunction> funcs, int id) → int {
+fn find_function_by_id(list<ir.AirFunction> funcs, signed id) → signed {
     for exclusive funcs.length() let i {
         if funcs[i].id ≡ id then return i
     }
@@ -150,8 +150,8 @@ fn find_function_by_id(list<ir.AirFunction> funcs, int id) → int {
     return -1
 }
 
-fn count_functions_by_source(list<ir.AirFunction> funcs, int source) → int {
-    mut int count ← 0
+fn count_functions_by_source(list<ir.AirFunction> funcs, signed source) → signed {
+    mut signed count ← 0
 
     for from funcs let f {
         if f.source ≡ source then count ↑
@@ -160,7 +160,7 @@ fn count_functions_by_source(list<ir.AirFunction> funcs, int source) → int {
     return count
 }
 
-fn find_function_by_source(list<ir.AirFunction> funcs, int source) → int {
+fn find_function_by_source(list<ir.AirFunction> funcs, signed source) → signed {
     for exclusive funcs.length() let i {
         if funcs[i].source ≡ source then return i
     }
@@ -168,11 +168,11 @@ fn find_function_by_source(list<ir.AirFunction> funcs, int source) → int {
     return -1
 }
 
-fn check_visible(int func_id, int val, set<int> visible, mut list<ValidationError> errs) → void {
+fn check_visible(signed func_id, signed val, set<signed> visible, mut list<ValidationError> errs) → void {
     if ¬ visible.has(val) then errs.append(variant ValidationError.DanglingValue { func ← func_id, value ← val })
 }
 
-fn validate_block_scopes(ir.AirDocument doc, ir.AirFunction func, int block_id, mut set<int> visible, mut set<int> bound_anywhere, mut list<ValidationError> errs) → void {
+fn validate_block_scopes(ir.AirDocument doc, ir.AirFunction func, signed block_id, mut set<signed> visible, mut set<signed> bound_anywhere, mut list<ValidationError> errs) → void {
     if block_id ≺ 0 or block_id ≽ func.blocks.length() {
         errs.append(variant ValidationError.InvalidArenaRef { func ← func.id, reason ← "block id § out of range"(block_id) })
         return
@@ -202,7 +202,7 @@ fn validate_block_scopes(ir.AirDocument doc, ir.AirFunction func, int block_id, 
     if blk.result ≢ null then check_visible(func.id, blk.result, visible, mut errs)
 }
 
-fn validate_expr_scopes(ir.AirDocument doc, ir.AirFunction func, int expr_id, set<int> visible, mut set<int> bound_anywhere, mut list<ValidationError> errs) → void {
+fn validate_expr_scopes(ir.AirDocument doc, ir.AirFunction func, signed expr_id, set<signed> visible, mut set<signed> bound_anywhere, mut list<ValidationError> errs) → void {
     if expr_id ≺ 0 or expr_id ≽ func.exprs.length() {
         errs.append(variant ValidationError.InvalidArenaRef { func ← func.id, reason ← "expr index § out of range"(expr_id) })
         return
@@ -263,7 +263,7 @@ fn validate_expr_scopes(ir.AirDocument doc, ir.AirFunction func, int expr_id, se
             }
         }
         case Call let callee, args {
-            let int matches ← count_functions_by_source(doc.functions, callee)
+            let signed matches ← count_functions_by_source(doc.functions, callee)
 
             if matches ≡ 0 {
                 errs.append(variant ValidationError.InvalidCall { func ← func.id, reason ← "unknown callee (def §)"(callee) })
@@ -272,8 +272,8 @@ fn validate_expr_scopes(ir.AirDocument doc, ir.AirFunction func, int expr_id, se
                 errs.append(variant ValidationError.InvalidCall { func ← func.id, reason ← "ambiguous call target (def §)"(callee) })
             }
             else {
-                let int idx ← find_function_by_source(doc.functions, callee)
-                let int param_count ← doc.functions[idx].params.length()
+                let signed idx ← find_function_by_source(doc.functions, callee)
+                let signed param_count ← doc.functions[idx].params.length()
 
                 if param_count ≢ args.length() then errs.append(variant ValidationError.InvalidCall { func ← func.id, reason ← "call (def §) has § args, function has § params"(callee, args.length(), param_count) })
             }
@@ -283,7 +283,7 @@ fn validate_expr_scopes(ir.AirDocument doc, ir.AirFunction func, int expr_id, se
             }
         }
         case TensorOp let op, args {
-            let int ∪ none fixed ← ir.tensor_op_fixed_arity(op)
+            let signed ∪ none fixed ← ir.tensor_op_fixed_arity(op)
 
             if fixed ≢ null and args.length() ≢ fixed then errs.append(variant ValidationError.InvalidTensorOp { func ← func.id, reason ← "tensor § expects § args, found §"(ir.tensor_op_name(op), fixed, args.length()) })
 
@@ -297,7 +297,7 @@ fn validate_expr_scopes(ir.AirDocument doc, ir.AirFunction func, int expr_id, se
                         errs.append(variant ValidationError.InvalidTensorOp { func ← func.id, reason ← "scan combine (def 0)" })
                     }
                     else {
-                        let int matches ← count_functions_by_source(doc.functions, combine)
+                        let signed matches ← count_functions_by_source(doc.functions, combine)
 
                         if matches ≡ 0 {
                             errs.append(variant ValidationError.InvalidTensorOp { func ← func.id, reason ← "unknown scan combine (def §)"(combine) })
@@ -306,7 +306,7 @@ fn validate_expr_scopes(ir.AirDocument doc, ir.AirFunction func, int expr_id, se
                             errs.append(variant ValidationError.InvalidTensorOp { func ← func.id, reason ← "ambiguous scan combine (def §)"(combine) })
                         }
                         else {
-                            let int idx ← find_function_by_source(doc.functions, combine)
+                            let signed idx ← find_function_by_source(doc.functions, combine)
 
                             if doc.functions[idx].params.length() ≢ 2 then errs.append(variant ValidationError.InvalidTensorOp { func ← func.id, reason ← "scan combine (def §) must have 2 parameters"(combine) })
                         }
@@ -316,16 +316,16 @@ fn validate_expr_scopes(ir.AirDocument doc, ir.AirFunction func, int expr_id, se
             }
         }
         case Block let inner {
-            mut set<int> nested ← clone_set(visible)
+            mut set<signed> nested ← clone_set(visible)
             validate_block_scopes(doc, func, inner, mut nested, mut bound_anywhere, mut errs)
         }
         case If let cond, then_blk, else_blk {
             check_visible(func.id, cond, visible, mut errs)
-            mut set<int> then_vis ← clone_set(visible)
+            mut set<signed> then_vis ← clone_set(visible)
             validate_block_scopes(doc, func, then_blk, mut then_vis, mut bound_anywhere, mut errs)
 
             if else_blk ≢ null {
-                mut set<int> else_vis ← clone_set(visible)
+                mut set<signed> else_vis ← clone_set(visible)
                 validate_block_scopes(doc, func, else_blk, mut else_vis, mut bound_anywhere, mut errs)
             }
         }
@@ -344,7 +344,7 @@ fn validate_expr_scopes(ir.AirDocument doc, ir.AirFunction func, int expr_id, se
 
                 if arm.patterns.length() ≢ scrutinees.length() then errs.append(variant ValidationError.InvalidMatch { func ← func.id, reason ← "match arm has § patterns for § scrutinees"(arm.patterns.length(), scrutinees.length()) })
 
-                mut set<int> arm_vis ← clone_set(visible)
+                mut set<signed> arm_vis ← clone_set(visible)
                 validate_block_scopes(doc, func, arm.body, mut arm_vis, mut bound_anywhere, mut errs)
             }
         }
@@ -352,7 +352,7 @@ fn validate_expr_scopes(ir.AirDocument doc, ir.AirFunction func, int expr_id, se
 }
 
 fn validate_origins(ir.AirDocument doc, mut list<ValidationError> errs) → void {
-    let int len ← doc.origins.length()
+    let signed len ← doc.origins.length()
 
     for from doc.functions let func {
         if func.origin ≺ 0 or func.origin ≽ len {
@@ -381,7 +381,7 @@ fn validate_origins(ir.AirDocument doc, mut list<ValidationError> errs) → void
 
         match entry.role {
             case Vjp let primal_fn, primal_bind {
-                let int p_idx ← find_function_by_id(doc.functions, primal_fn)
+                let signed p_idx ← find_function_by_id(doc.functions, primal_fn)
 
                 if p_idx ≺ 0 {
                     errs.append(variant ValidationError.InvalidOrigin { reason ← "vjp origin o§ references missing primal f§"(i, primal_fn) })
@@ -395,14 +395,14 @@ fn validate_origins(ir.AirDocument doc, mut list<ValidationError> errs) → void
     }
 }
 
-fn returned_binding_vjp_primal(ir.AirFunction func) → int ∪ none {
+fn returned_binding_vjp_primal(ir.AirFunction func) → signed ∪ none {
     if func.body ≺ 0 or func.body ≽ func.blocks.length() then return null
 
     let ir.AirBlock blk ← func.blocks[func.body]
 
     if blk.result ≡ null then return null
 
-    let int res_val ← blk.result
+    let signed res_val ← blk.result
 
     for from blk.bindings let bind_idx {
         if bind_idx ≺ 0 or bind_idx ≽ func.bindings.length() then continue
@@ -421,7 +421,7 @@ fn returned_binding_vjp_primal(ir.AirFunction func) → int ∪ none {
 }
 
 fn validate_companions(ir.AirDocument doc, mut list<ValidationError> errs) → void {
-    mut set<int> seen_primals ← empty
+    mut set<signed> seen_primals ← empty
 
     for from doc.companions let link {
         if seen_primals.has(link.primal) {
@@ -436,8 +436,8 @@ fn validate_companions(ir.AirDocument doc, mut list<ValidationError> errs) → v
             continue
         }
 
-        let int p_idx ← find_function_by_id(doc.functions, link.primal)
-        let int b_idx ← find_function_by_id(doc.functions, link.backward)
+        let signed p_idx ← find_function_by_id(doc.functions, link.primal)
+        let signed b_idx ← find_function_by_id(doc.functions, link.backward)
 
         if p_idx ≺ 0 or b_idx ≺ 0 {
             errs.append(variant ValidationError.InvalidCompanion { reason ← "companion references missing function f§/f§"(link.primal, link.backward) })
@@ -446,18 +446,18 @@ fn validate_companions(ir.AirDocument doc, mut list<ValidationError> errs) → v
 
         let ir.AirFunction primal ← doc.functions[p_idx]
         let ir.AirFunction backward ← doc.functions[b_idx]
-        let int ∪ none ret_vjp ← returned_binding_vjp_primal(backward)
+        let signed ∪ none ret_vjp ← returned_binding_vjp_primal(backward)
 
         if ret_vjp ≢ null and ret_vjp ≢ link.primal then errs.append(variant ValidationError.InvalidCompanion { reason ← "companion primal f§ result vjp names f§"(link.primal, ret_vjp) })
 
-        mut map<int, int> param_pos ← empty
+        mut map<signed, signed> param_pos ← empty
 
         for exclusive primal.params.length() let pos {
             param_pos[primal.params[pos].value] ← pos
         }
 
-        mut set<int> seen_wrt ← empty
-        mut int last_pos ← -1
+        mut set<signed> seen_wrt ← empty
+        mut signed last_pos ← -1
 
         for from link.wrt let v {
             if ¬ param_pos.has(v) {
@@ -471,7 +471,7 @@ fn validate_companions(ir.AirDocument doc, mut list<ValidationError> errs) → v
             }
 
             seen_wrt.add(v)
-            let int pos ← param_pos[v]
+            let signed pos ← param_pos[v]
 
             if ¬ link.explicit_wrt {
                 if last_pos ≽ 0 and pos ≼ last_pos then errs.append(variant ValidationError.InvalidCompanion { reason ← "inferred wrt v§ is not in declaration order"(v) })
@@ -482,7 +482,7 @@ fn validate_companions(ir.AirDocument doc, mut list<ValidationError> errs) → v
     }
 }
 
-fn check_prior_type(list<types.AirType> table, int target, int owner_idx, string what, mut list<ValidationError> errs) → void {
+fn check_prior_type(list<types.AirType> table, signed target, signed owner_idx, string what, mut list<ValidationError> errs) → void {
     if target ≺ 0 or target ≽ table.length() or target ≽ owner_idx {
         errs.append(variant ValidationError.InvalidTypeRef { reason ← what + " t§ out of range at t§"(target, owner_idx) })
         return
@@ -491,12 +491,12 @@ fn check_prior_type(list<types.AirType> table, int target, int owner_idx, string
     if is_exact_type(table, target) then errs.append(variant ValidationError.InvalidTypeRef { reason ← what + " cannot reference (exact)" })
 }
 
-fn check_type_id(int type_count, int id, string what, mut list<ValidationError> errs) → void {
+fn check_type_id(signed type_count, signed id, string what, mut list<ValidationError> errs) → void {
     if id ≺ 0 or id ≽ type_count then errs.append(variant ValidationError.InvalidTypeRef { reason ← what + " type t§ out of range (count §)"(id, type_count) })
 }
 
 fn validate_type_handles(ir.AirDocument doc, mut list<ValidationError> errs) → void {
-    let int count ← doc.types.length()
+    let signed count ← doc.types.length()
 
     for exclusive count let i {
         let types.AirType entry ← doc.types[i]
@@ -563,11 +563,11 @@ fn validate_type_handles(ir.AirDocument doc, mut list<ValidationError> errs) →
     }
 }
 
-fn validate_numeric_block(ir.AirDocument doc, ir.AirFunction func, int block_id, mut map<int, int> visible, mut list<ValidationError> errs) → void {
+fn validate_numeric_block(ir.AirDocument doc, ir.AirFunction func, signed block_id, mut map<signed, signed> visible, mut list<ValidationError> errs) → void {
     if block_id ≺ 0 or block_id ≽ func.blocks.length() then return
 
     let ir.AirBlock blk ← func.blocks[block_id]
-    let int type_count ← doc.types.length()
+    let signed type_count ← doc.types.length()
 
     for from blk.bindings let bind_idx {
         if bind_idx ≺ 0 or bind_idx ≽ func.bindings.length() then continue
@@ -604,15 +604,15 @@ fn validate_numeric_block(ir.AirDocument doc, ir.AirFunction func, int block_id,
                 if ¬ type_matches_materialize_width(ty, width) then errs.append(variant ValidationError.InvalidNumeric { func ← func.id, reason ← "materialize result type must match its width" })
             }
             case Block let inner {
-                mut map<int, int> nested ← clone_map(visible)
+                mut map<signed, signed> nested ← clone_map(visible)
                 validate_numeric_block(doc, func, inner, mut nested, mut errs)
             }
             case If let ?, then_blk, else_blk {
-                mut map<int, int> then_vis ← clone_map(visible)
+                mut map<signed, signed> then_vis ← clone_map(visible)
                 validate_numeric_block(doc, func, then_blk, mut then_vis, mut errs)
 
                 if else_blk ≢ null {
-                    mut map<int, int> else_vis ← clone_map(visible)
+                    mut map<signed, signed> else_vis ← clone_map(visible)
                     validate_numeric_block(doc, func, else_blk, mut else_vis, mut errs)
                 }
             }
@@ -620,7 +620,7 @@ fn validate_numeric_block(ir.AirDocument doc, ir.AirFunction func, int block_id,
                 for from arms let arm_idx {
                     if arm_idx ≺ 0 or arm_idx ≽ func.arms.length() then continue
 
-                    mut map<int, int> arm_vis ← clone_map(visible)
+                    mut map<signed, signed> arm_vis ← clone_map(visible)
                     validate_numeric_block(doc, func, func.arms[arm_idx].body, mut arm_vis, mut errs)
                 }
             }
@@ -640,8 +640,8 @@ fn validate(ir.AirDocument doc) → list<ValidationError> {
     }
 
     for from doc.functions let func {
-        mut set<int> bound_anywhere ← empty
-        mut set<int> visible ← empty
+        mut set<signed> bound_anywhere ← empty
+        mut set<signed> visible ← empty
 
         for from func.params let param {
             if bound_anywhere.has(param.value) {
@@ -662,7 +662,7 @@ fn validate(ir.AirDocument doc) → list<ValidationError> {
     validate_type_handles(doc, mut errs)
 
     for from doc.functions let func {
-        mut map<int, int> vis_tys ← empty
+        mut map<signed, signed> vis_tys ← empty
 
         for from func.params let param {
             vis_tys[param.value] ← param.ty

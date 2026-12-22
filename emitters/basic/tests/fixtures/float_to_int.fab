@@ -9,6 +9,6 @@ import from "norma:console"
 main {
     mut float big ← 1e20
     console.print("§"("start"))
-    let int n ← big ↦ int via trunc
+    let signed n ← big ↦ signed via trunc
     console.print("§"(n))
 }

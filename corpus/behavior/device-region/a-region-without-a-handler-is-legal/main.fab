@@ -14,7 +14,7 @@ fn bump<size N>(tensor<f32, [N]> dom, mut tensor<f32, [N]> t, i32 step) → void
     }
 }
 
-fn host_helper(int x) → int {
+fn host_helper(signed x) → signed {
     return x + 1
 }
 

@@ -16,12 +16,12 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio finis_vacuus() → numerus {
+functio finis_vacuus() → signatus {
     console.out ⇇ "§\n"("finis")
     redde -3
 }
 
-functio gradus_positivus() → numerus {
+functio gradus_positivus() → signatus {
     console.out ⇇ "§\n"("gradus")
     redde 2
 }
@@ -56,7 +56,7 @@ incipit {
         redde k
     })
 
-    varia numerus negativus ← -3
+    varia signatus negativus ← -3
     console.out ⇇ "§\n"("reductiones negativae")
 
     console.out ⇇ "§\n"(reducta via summa ante negativus)
@@ -84,7 +84,7 @@ incipit {
     console.out ⇇ "§\n"(reducta via numeratio usque 0 sit k {
         redde verum
     })
-    sit numerus terminus_negativus ← -3
+    sit signatus terminus_negativus ← -3
 
     console.out ⇇ "§\n"(reducta via summa ante terminus_negativus)
     console.out ⇇ "§\n"(reducta via summa usque terminus_negativus)

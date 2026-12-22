@@ -59,12 +59,12 @@ main {
     let string nomen ← "Marcus"
     console.out ⇇ "§\n"(nomen)
 
-    let int aetas ← 30
+    let signed aetas ← 30
     console.out ⇇ "§\n"("nomen: §"(nomen))
     console.out ⇇ "§\n"("aetas: §"(aetas))
 
-    let int x ← 10
-    let int y ← 20
+    let signed x ← 10
+    let signed y ← 20
     console.out ⇇ "§\n"("summa: §"(x + y))
 
     console.out ⇇ "§\n"("coordinata: § §"(x, y))

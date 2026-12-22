@@ -11,7 +11,7 @@ importa ex "norma:console"
 incipit {
     varia tf32[2, 2] t ← tf32[2, 2] {}
     t[[0, 0]] ← 3.0
-    sit numerus past ← 7
+    sit signatus past ← 7
 
     fac {
         t.ponde([past, past], 9.0)

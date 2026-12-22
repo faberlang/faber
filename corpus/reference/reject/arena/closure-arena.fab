@@ -16,5 +16,5 @@ check_only = true
 
 +++ faber
 main {
-    let _ f ← fn (int x) arena → int ∴ x + 1
+    let _ f ← fn (signed x) arena → signed ∴ x + 1
 }

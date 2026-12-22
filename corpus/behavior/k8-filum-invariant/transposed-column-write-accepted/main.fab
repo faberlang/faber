@@ -7,9 +7,9 @@ check_only = true
 
 +++ faber
 incipit {
-    varia tensor<numerus, [2]> col ← vacua
-    varia tensor<numerus, [2, 3]> cache ← vacua
-    sit numerus pos ← 1
+    varia tensor<signatus, [2]> col ← vacua
+    varia tensor<signatus, [2, 3]> cache ← vacua
+    sit signatus pos ← 1
 
     itera ex col apud [j] filum lane sit value {
         cache[[j, pos]] ← value

@@ -12,17 +12,17 @@ use crate::test_support;
 const ORDERABLE: &str = "\
 @ radix contract \"ordering\"
 implendum Orderable<T> {
-    functio compare(T other) → numerus
+    functio compare(T other) → signatus
 }
 
 genus Persona implet Orderable<Persona> {
-    varia numerus anni
+    varia signatus anni
 
-    functio compare(Persona other) → numerus { redde ego.anni - other.anni }
+    functio compare(Persona other) → signatus { redde ego.anni - other.anni }
 }
 
 genus Lapis {
-    varia numerus massa
+    varia signatus massa
 }
 
 functio maior<T implet Orderable<T>>(T a, T b) → T {
@@ -105,7 +105,7 @@ fn unbounded_parameter_has_no_glyphs() {
 fn builtins_satisfy_the_bound_without_implements() {
     test_support::assert_accepts_la(&with_orderable(
         "incipit {\n\
-         sit numerus n ← maior(3, 9)\n\
+         sit signatus n ← maior(3, 9)\n\
          sit fractus f ← maior(1.5, 2.5)\n\
          sit textus t ← maior(\"pirum\", \"malum\")\n\
          sit Persona p ← maior(Persona { anni = 3 }, Persona { anni = 5 })\n\
@@ -137,8 +137,8 @@ fn boolean_does_not_conform() {
 fn tuples_order_lexicographically_and_satisfy_the_bound() {
     test_support::assert_accepts_la(&with_orderable(
         "incipit {\n\
-         sit bivalens x ← iuncta<numerus, textus>[1, \"b\"] ≺ iuncta<numerus, textus>[1, \"c\"]\n\
-         sit iuncta<numerus, textus> m ← maior(iuncta<numerus, textus>[1, \"b\"], iuncta<numerus, textus>[2, \"a\"])\n\
+         sit bivalens x ← iuncta<signatus, textus>[1, \"b\"] ≺ iuncta<signatus, textus>[1, \"c\"]\n\
+         sit iuncta<signatus, textus> m ← maior(iuncta<signatus, textus>[1, \"b\"], iuncta<signatus, textus>[2, \"a\"])\n\
          }\n",
     ));
 }
@@ -147,7 +147,7 @@ fn tuples_order_lexicographically_and_satisfy_the_bound() {
 fn tuple_with_a_non_orderable_element_does_not_order() {
     let errors = test_support::compile_and_get_diagnostics_la(&with_orderable(
         "incipit {\n\
-         sit bivalens x ← iuncta<numerus, bivalens>[1, verum] ≺ iuncta<numerus, bivalens>[1, falsum]\n\
+         sit bivalens x ← iuncta<signatus, bivalens>[1, verum] ≺ iuncta<signatus, bivalens>[1, falsum]\n\
          }\n",
     ));
     assert!(
@@ -161,7 +161,7 @@ fn contract_ordered_operands_must_share_a_type() {
     test_support::assert_rejects_with_id_la(
         &with_orderable(
             "incipit {\n\
-             sit bivalens x ← iuncta<numerus, textus>[1, \"b\"] ≺ iuncta<textus, numerus>[\"b\", 1]\n\
+             sit bivalens x ← iuncta<signatus, textus>[1, \"b\"] ≺ iuncta<textus, numerus>[\"b\", 1]\n\
              }\n",
         ),
         radix_diagnostics::DiagnosticId::OrderingOperandsDiffer,

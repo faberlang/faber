@@ -31,13 +31,13 @@ fn refused(fault.IoFault f) → bool {
 }
 
 main {
-    let int handle ↤ call 'http:listen' ([0 ↦ value])
-    let int port ↤ call 'http:port' (handle)
+    let signed handle ↤ call 'http:listen' ([0 ↦ value])
+    let signed port ↤ call 'http:port' (handle)
     let string live ← "http://127.0.0.1:§"(port)
 
     # A second listener, stopped at once, leaves a port nothing answers on.
-    let int gone ↤ call 'http:listen' ([0 ↦ value])
-    let int dead_port ↤ call 'http:port' (gone)
+    let signed gone ↤ call 'http:listen' ([0 ↦ value])
+    let signed dead_port ↤ call 'http:port' (gone)
     let void stopped ↤ call 'http:stop' (gone)
     let string dead ← "http://127.0.0.1:§/"(dead_port)
 
@@ -50,7 +50,7 @@ main {
     pairs.put("x-verb", "pairs")
 
     # Every verb against the dead port: ConnectionRefused.
-    mut int refusals ← 0
+    mut signed refusals ← 0
 
     do { client.get_with(dead, extra) } catch err { if refused(err) { refusals ← refusals + 1 } }
 
@@ -81,7 +81,7 @@ main {
     # Every session verb against the live, silent listener: a fault, then the
     # request the verb wrote is waiting at the listener.
     let client.Client session ← client.session_timeout(150)
-    mut int timeouts ← 0
+    mut signed timeouts ← 0
 
     do { client.get_on(session, live + "/get") } catch err { timeouts ← timeouts + 1 }
 

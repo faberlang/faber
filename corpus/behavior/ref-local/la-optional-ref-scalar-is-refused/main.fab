@@ -6,8 +6,8 @@ diagnostics = ["E0739"]
 +++ faber
 importa ex "norma:console"
 
-functio f(numerus ∪ nihil forte) → numerus {
-    de numerus ∪ nihil cursus ← forte
+functio f(signatus ∪ nihil forte) → signatus {
+    de signatus ∪ nihil cursus ← forte
     redde 5
 }
 

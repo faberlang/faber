@@ -28,6 +28,6 @@ check_only = true
 #
 main {
     let f64 x ← 1.5
-    let int rounded ← x ↦ int via Floor
+    let signed rounded ← x ↦ signed via Floor
     let i32 parsed ← "ff" ↦ i32 via Hex
 }

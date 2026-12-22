@@ -488,7 +488,7 @@ pub(self) fn wide_int_target(ty: &Type) -> Option<(i64, NumericWidth)> {
 
 pub(self) fn narrow_int_target(ty: &Type) -> Option<(i64, NumericWidth)> {
     match ty {
-        Type::Primitive(Primitive::Int) => Some((0, NumericWidth::I64)),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => Some((0, NumericWidth::I64)),
         Type::SizedNumeric(Primitive::Int, w) if w.integer_range().is_some() => Some((0, *w)),
         Type::ModularWord(w) if w.integer_range().is_some() => Some((1, *w)),
         Type::SaturatingWord(w) if w.integer_range().is_some() => Some((2, *w)),

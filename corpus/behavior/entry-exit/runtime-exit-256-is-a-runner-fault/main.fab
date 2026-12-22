@@ -9,7 +9,7 @@ stderr_contains = "main exit code outside 0..255"
 +++ faber
 # A run-time exit value outside the POSIX 0..255 range is a runner logic
 # fault, not a wrapped or truncated process status.
-fn status() → int {
+fn status() → signed {
     return 256
 }
 

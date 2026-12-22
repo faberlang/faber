@@ -21,7 +21,7 @@ import from "norma:console"
 
 class Exhibit {
     let string title
-    let int rank
+    let signed rank
     let bool active
 }
 
@@ -33,7 +33,7 @@ main {
             case string as s {
                 console.out ⇇ "§\n"("§=text:§"(name, s))
             }
-            case int as n {
+            case signed as n {
                 console.out ⇇ "§\n"("§=num:§"(name, n + 1))
             }
             case bool as b {

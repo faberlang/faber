@@ -17,14 +17,14 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class State {
-    let int kept
-    let int tag
-    let int sum
+    let signed kept
+    let signed tag
+    let signed sum
 }
 
 class Pair {
-    let int left
-    let int right
+    let signed left
+    let signed right
 }
 
 main {

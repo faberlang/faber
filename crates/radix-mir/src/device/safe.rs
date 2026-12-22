@@ -623,7 +623,7 @@ impl<'a> DeviceSafeClassifier<'a> {
         ) && call.args.len() == 2
             && matches!(
                 self.types().get(call.return_ty.semantic_id()),
-                Type::Primitive(Primitive::Int | Primitive::Float)
+                Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
                     | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
             )
     }
@@ -661,7 +661,7 @@ impl<'a> DeviceSafeClassifier<'a> {
     fn is_plain_scalar_conversion_ty(&self, ty: MirType) -> bool {
         matches!(
             self.types().get(ty.semantic_id()),
-            Type::Primitive(Primitive::Int | Primitive::Float)
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
                 | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
                 | Type::Bits(_)
                 | Type::Pages { .. }
@@ -681,7 +681,8 @@ impl<'a> DeviceSafeClassifier<'a> {
             && !crate::is_d64_type(conversion.target_ty, self.types())
             && matches!(
                 self.types().get(conversion.target_ty.semantic_id()),
-                Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
+                Type::Primitive(Primitive::Int | Primitive::Signed)
+                    | Type::SizedNumeric(Primitive::Int, _)
             )
     }
 
@@ -744,7 +745,7 @@ impl<'a> DeviceSafeClassifier<'a> {
                 self.machine
                     .record_policy(format!("device host value type {semantic:?}"));
             }
-            Type::Primitive(Primitive::Int | Primitive::Float)
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
             | Type::SizedNumeric(Primitive::Int, _) => {
                 self.check_device_layout(ty);
             }

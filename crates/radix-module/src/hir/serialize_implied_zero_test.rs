@@ -12,7 +12,7 @@ use radix_hir::{HirExpression, HirExpressionKind, HirModule, HirRangeKind};
 
 const SOURCE: &str = "+++ toml\nlocale = \"en\"\n+++ faber\n\
 main {\n\
-    let int bound ← -3\n\
+    let signed bound ← -3\n\
     for exclusive bound let i {}\n\
     for inclusive -1 let j {}\n\
     for exclusive 0 step 2 let k {}\n\
@@ -20,9 +20,9 @@ main {\n\
     for exclusive bound with inclusive 0 let c with d {}\n\
     for range 0 ‥ -3 let p {}\n\
     for range 10 … 0 step 5 let q {}\n\
-    let int s ← reduce via sum exclusive bound let e { return e }\n\
-    let int t ← reduce via product inclusive bound\n\
-    let int u ← reduce via sum from 0 ‥ -3\n\
+    let signed s ← reduce via sum exclusive bound let e { return e }\n\
+    let signed t ← reduce via product inclusive bound\n\
+    let signed u ← reduce via sum from 0 ‥ -3\n\
 }\n";
 
 /// One `(implied_start, kind)` pair per `range` node, in walk order.

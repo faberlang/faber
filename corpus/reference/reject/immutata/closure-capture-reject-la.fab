@@ -15,7 +15,7 @@ diagnostic = "E0988"
 check_only = true
 
 +++ faber
-functio inspice(numerus x) → numerus {
-    sit () captura → numerus g ← functio () captura immutata → numerus { x ↑ redde x }
+functio inspice(signatus x) → signatus {
+    sit () captura → signatus g ← functio () captura immutata → signatus { x ↑ redde x }
     redde g()
 }

@@ -14,7 +14,7 @@ use std::process::{Command, Stdio};
 
 const GOOD: &str = "main {\n    print 1\n}\n";
 const BAD_SOURCE: &str = "main {\n    print undefined_name\n}\n";
-const WARNING_ONLY: &str = "main {\n    let int unused ← 1\n    print 2\n}\n";
+const WARNING_ONLY: &str = "main {\n    let signed unused ← 1\n    print 2\n}\n";
 
 const USAGE: i32 = 64;
 const DATA_ERROR: i32 = 65;
@@ -1114,7 +1114,7 @@ fn check_surfaces_base64_section_warnings_across_routes_and_respects_deny_warnin
     fs::write(
         pkg.join("src/helper.fab"),
         format!(
-            "@ public\nfn n() → int {{ return 1 }}\n\n+++ base64 stdout sha256:{}\n{}\n",
+            "@ public\nfn n() → signed {{ return 1 }}\n\n+++ base64 stdout sha256:{}\n{}\n",
             handroll::sha256_hex(&big_bytes),
             handroll::base64::encode_wrapped(&big_bytes),
         ),
@@ -1164,7 +1164,7 @@ fn check_surfaces_base64_section_warnings_across_routes_and_respects_deny_warnin
     fs::write(
         lib_root.join("src/a.fab"),
         format!(
-            "@ public\nfn a() → int {{ return 1 }}\n\n+++ base64 stdout sha256:{}\n{long_b64}\n",
+            "@ public\nfn a() → signed {{ return 1 }}\n\n+++ base64 stdout sha256:{}\n{long_b64}\n",
             handroll::sha256_hex(&long_bytes),
         ),
     )
@@ -1172,7 +1172,7 @@ fn check_surfaces_base64_section_warnings_across_routes_and_respects_deny_warnin
     fs::write(
         lib_root.join("src/b.fab"),
         format!(
-            "@ public\nfn b() → int {{ return 2 }}\n\n+++ base64 stdout sha256:{}\n{}\n",
+            "@ public\nfn b() → signed {{ return 2 }}\n\n+++ base64 stdout sha256:{}\n{}\n",
             handroll::sha256_hex(&big_bytes),
             handroll::base64::encode_wrapped(&big_bytes),
         ),

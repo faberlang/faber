@@ -58,7 +58,7 @@ import from "norma:console"
 
 main {
     let string nomen ← "Marcus"
-    let int aetas ← 30
+    let signed aetas ← 30
 
     let string salutatio ← "Salve, §!"(nomen)
     console.out ⇇ "§\n"(salutatio)

@@ -43,11 +43,11 @@ fn nested_u6(wrapping<unsigned[6]> a) → wrapping<unsigned[6]> {
     return (a * a + a) * a - 1
 }
 
-fn shl_u6(wrapping<unsigned[6]> a, int n) → wrapping<unsigned[6]> {
+fn shl_u6(wrapping<unsigned[6]> a, signed n) → wrapping<unsigned[6]> {
     return id(a ⇐ n)
 }
 
-fn shr_u6(wrapping<unsigned[6]> a, int n) → wrapping<unsigned[6]> {
+fn shr_u6(wrapping<unsigned[6]> a, signed n) → wrapping<unsigned[6]> {
     return id(a ⇒ n)
 }
 
@@ -75,11 +75,11 @@ fn rem_i4(wrapping<signed[4]> a, wrapping<signed[4]> b) → wrapping<signed[4]> 
     return a % b
 }
 
-fn shl_i4(wrapping<signed[4]> a, int n) → wrapping<signed[4]> {
+fn shl_i4(wrapping<signed[4]> a, signed n) → wrapping<signed[4]> {
     return a ⇐ n
 }
 
-fn shr_i4(wrapping<signed[4]> a, int n) → wrapping<signed[4]> {
+fn shr_i4(wrapping<signed[4]> a, signed n) → wrapping<signed[4]> {
     return a ⇒ n
 }
 

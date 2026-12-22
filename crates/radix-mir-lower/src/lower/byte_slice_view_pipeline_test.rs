@@ -359,7 +359,7 @@ fn list_bisect_cases_validate_and_emit_clif() {
 #[test]
 fn window_host_array_coordinate_read_lowers_through_analysis() {
     let source = r#"
-fn read(tensor<i32, [2, 3]> data, list<int> coords) → i32 {
+fn read(tensor<i32, [2, 3]> data, list<signed> coords) → i32 {
     return data[coords]
 }
 main {}
@@ -519,7 +519,7 @@ fn optional_range_extremum_store_emits_clif() {
 
 #[test]
 fn conditional_bounded_ref_place_sources_lower_without_duplicate() {
-    let source = "main {\n    mut list<int, size 4> a ← [1]\n    mut list<int, size 4> b ← [2]\n    ref list<int, size 4> view ← true ✓ a ✗ b\n    print view[0]\n}\n";
+    let source = "main {\n    mut list<signed, size 4> a ← [1]\n    mut list<signed, size 4> b ← [2]\n    ref list<signed, size 4> view ← true ✓ a ✗ b\n    print view[0]\n}\n";
     with_lowered_case(source, "en", false, |program, _| {
         let function = program
             .functions
@@ -582,10 +582,10 @@ fn conditional_bounded_ref_place_sources_lower_without_duplicate() {
 #[test]
 fn scoped_bounded_ref_repoint_lowers_from_the_inner_place() {
     let source = "main {
-    let list<int, size 4> a ← [1]
-    ref list<int, size 4> view ← a
+    let list<signed, size 4> a ← [1]
+    ref list<signed, size 4> view ← a
     if true {
-        let list<int, size 4> inner ← [2]
+        let list<signed, size 4> inner ← [2]
         view ← inner
         print view[0]
     }
@@ -780,11 +780,11 @@ fn element_generic_bounded_byte_ref_forwards_the_same_handle() {
 #[test]
 fn nonbyte_bounded_ref_binding_and_call_forward_the_same_handle() {
     for (ty, init) in [
-        ("list<int, size 1 ‥ 4>", "[1, 2]"),
+        ("list<signed, size 1 ‥ 4>", "[1, 2]"),
         ("string[8]", "\"hello\""),
         ("ascii[8]", "'hello'"),
-        ("queue<int, size 4>", "empty"),
-        ("stack<int, size 4>", "empty"),
+        ("queue<signed, size 4>", "empty"),
+        ("stack<signed, size 4>", "empty"),
     ] {
         let source = format!(
             "fn lend(ref {ty} a) → ref {ty} {{ return a }}\nmain {{\n let {ty} a ← {init}\n ref {ty} b ← a\n ref {ty} c ← lend(b)\n print c.length()\n}}"
@@ -805,13 +805,13 @@ fn nonbyte_bounded_ref_binding_and_call_forward_the_same_handle() {
 #[test]
 fn contextual_closure_bounded_ref_call_forwards_the_same_handle() {
     for (ty, init) in [
-        ("list<int, [4]>", "[1, 2]"),
-        ("list<int, size 1 ‥ 4>", "[1, 2]"),
+        ("list<signed, [4]>", "[1, 2]"),
+        ("list<signed, size 1 ‥ 4>", "[1, 2]"),
         ("list<b8, [4]>", "|01| ↦ list<b8, [4]>"),
         ("string[8]", "\"hello\""),
         ("ascii[8]", "'hello'"),
-        ("queue<int, [4]>", "empty"),
-        ("stack<int, [4]>", "empty"),
+        ("queue<signed, [4]>", "empty"),
+        ("stack<signed, [4]>", "empty"),
     ] {
         for body in ["∴ input".to_owned(), format!("→ ref {ty} {{ return input }}")] {
             let source = format!(

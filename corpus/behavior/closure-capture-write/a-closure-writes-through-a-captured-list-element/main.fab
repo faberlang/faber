@@ -11,8 +11,8 @@ import from "norma:console"
 # A closure that stores into an element of a captured list reaches the
 # caller's list.
 main {
-    mut list<int> xs ← [1, 2, 3]
-    let _ set_first ← fn (int x) capture ∴ xs[0] ← x
+    mut list<signed> xs ← [1, 2, 3]
+    let _ set_first ← fn (signed x) capture ∴ xs[0] ← x
     set_first(40)
     set_first(41)
     console.out ⇇ "§\n"(xs)

@@ -12,20 +12,20 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 
 # A call whose run-time extents do not agree fails before the callee body
 # runs; nothing catches it here, so the run ends.
-fn same_rows<size N>(ref tf32[N, 2] left, ref tf32[N, 2] right) → int {
+fn same_rows<size N>(ref tf32[N, 2] left, ref tf32[N, 2] right) → signed {
     console.out ⇇ "§\n"("entered")
     return left.length()
 }
 
 main {
-    let int n ← runtime_extent(2)
-    let int m ← runtime_extent(3)
+    let signed n ← runtime_extent(2)
+    let signed m ← runtime_extent(3)
     let list<f32> flat_left ← [1.0, 2.0, 3.0, 4.0]
     let list<f32> flat_right ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[size n, 2] left ← flat_left ↦ tensor<f32, [size n, 2]>

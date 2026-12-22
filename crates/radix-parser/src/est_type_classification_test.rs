@@ -78,13 +78,13 @@ fn est_declared_implendum_ordo_typus_are_type_tests() {
         "functio f(Color ∪ nihil r) → bivalens { redde r ⊨ Color }",
     ));
     assert_type_check(
-        "typus Par = numerus ∪ textus\n\nfunctio f(Par ∪ nihil r) → bivalens { redde r ⊨ Par }",
+        "typus Par = signatus ∪ textus\n\nfunctio f(Par ∪ nihil r) → bivalens { redde r ⊨ Par }",
     );
 }
 
 #[test]
 fn est_primitive_is_a_type_test() {
-    assert_type_check("functio f(numerus ∪ textus u) → bivalens { redde u ⊨ numerus }");
+    assert_type_check("functio f(signatus ∪ textus u) → bivalens { redde u ⊨ signatus }");
 }
 
 #[test]
@@ -131,7 +131,7 @@ fn non_est_is_a_negative_type_test() {
 fn est_value_name_is_still_parsed_as_a_type() {
     // The parser does not guess: an identifier that names no type still parses
     // as a type. The semantic pass rejects the value target by name (design note).
-    assert_type_check("functio f(numerus x, numerus aliud) → bivalens { redde x ⊨ aliud }");
+    assert_type_check("functio f(signatus x, signatus aliud) → bivalens { redde x ⊨ aliud }");
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn declared_type_name_is_not_claimed_in_other_positions() {
     // Ordinary construction use of a declared type name, and the return
     // annotation's named type, parse unchanged.
     let result = parse_source(concat!(
-        "genus Punctum {\n    varia numerus x\n}\n\n",
+        "genus Punctum {\n    varia signatus x\n}\n\n",
         "functio f() → Punctum { redde Punctum { x = 1 } }",
     ));
     assert!(result.success(), "{:?}", result.errors);

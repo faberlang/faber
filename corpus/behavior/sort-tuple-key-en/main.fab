@@ -9,8 +9,8 @@ import from "norma:console"
 
 class Person {
     mut string name
-    mut int age
-    mut int rank
+    mut signed age
+    mut signed rank
 }
 
 fn names(list<Person> ps) → string {

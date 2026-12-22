@@ -9,8 +9,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut list<int> xs ← [1]
-    let () capture → int f ← fn () capture → int ∴ xs.length()
+    mut list<signed> xs ← [1]
+    let () capture → signed f ← fn () capture → signed ∴ xs.length()
     xs.append(2)
     xs.append(3)
     console.out ⇇ "§\n"(f())

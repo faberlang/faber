@@ -30,7 +30,7 @@ const string STAGE_BOUNDARY = "boundary"
 const string BOUNDARY_FORMAT_V1 = "charon-import-boundary-v1"
 
 @ public
-const int BOUNDARY_SCHEMA_VERSION = 1
+const signed BOUNDARY_SCHEMA_VERSION = 1
 
 @ public
 const string REASON_MISSING_MANIFEST = "missing_boundary_manifest"
@@ -93,7 +93,7 @@ class BoundaryBinding {
 
 @ public
 class BoundaryManifest {
-    let int schema_version
+    let signed schema_version
     let string format
     let string ∪ none package_name
     let string ∪ none package_path
@@ -124,14 +124,14 @@ class BoundarySet {
 class BoundaryLoadResult {
     let BoundaryManifest ∪ none manifest
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 @ public
 class BoundarySetLoadResult {
     let BoundarySet ∪ none boundary_set
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 @ public
@@ -227,7 +227,7 @@ fn is_blank(string s) → bool {
     return s.trim().length() ≡ 0
 }
 
-fn load_fail(string reason, string ∪ none item, string message, int exit_code) → BoundaryLoadResult {
+fn load_fail(string reason, string ∪ none item, string message, signed exit_code) → BoundaryLoadResult {
     return BoundaryLoadResult { manifest ← null, error ← diagnostic.make_diagnostic(STAGE_BOUNDARY, reason, item, null, message), exit_code ← exit_code }
 }
 
@@ -236,8 +236,8 @@ fn ascii_lower_str(string raw) → string {
     mut list<b8> out ← []
 
     for from bytes let rb {
-        let int b ← (rb ↦ u8) ↦ int
-        let int low ← when b ≽ 65 and b ≼ 90 then b + 32 else b
+        let signed b ← (rb ↦ u8) ↦ signed
+        let signed low ← when b ≽ 65 and b ≼ 90 then b + 32 else b
         let u8 uv ↤ low ⊥ 0
         out.append(uv ↦ b8)
     }
@@ -396,7 +396,7 @@ fn read_str_list(value obj, string key, string item_label) → BoundStrListResul
 fn check_schema_and_format(value tree, string source_label) → diagnostic.Diagnostic ∪ none {
     let value sv ← value.get(tree, "schema_version")
 
-    if sv ⊭ int or sv ↦ int ⊥ -1 ≢ BOUNDARY_SCHEMA_VERSION {
+    if sv ⊭ signed or sv ↦ signed ⊥ -1 ≢ BOUNDARY_SCHEMA_VERSION {
         return diagnostic.make_diagnostic(STAGE_BOUNDARY, REASON_INVALID_MANIFEST, source_label, null, "boundary manifest requires integer `schema_version` = §"(BOUNDARY_SCHEMA_VERSION))
     }
 
@@ -442,7 +442,7 @@ fn parse_field_spec_list(value raw, string item_label, string field_key) → Bou
 
     let list<value> vals ↤ raw ⊥ []
     mut list<BoundaryFieldSpec> out ← []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from vals let v {
         if v ⊨ string {
@@ -476,7 +476,7 @@ fn parse_field_spec_list(value raw, string item_label, string field_key) → Bou
     return BoundFieldListResult { fields ← out, present ← true, error ← null }
 }
 
-fn parse_variant_spec_entry(value v, string item_label, int idx) → BoundVariantParseResult {
+fn parse_variant_spec_entry(value v, string item_label, signed idx) → BoundVariantParseResult {
     let string vlabel ← "§.variants[§]"(item_label, idx)
 
     if v ⊨ string {
@@ -527,7 +527,7 @@ fn parse_variants_array(value entry, string item_label) → BoundVariantParseRes
         }
 
         let list<value> items ↤ raw_v ⊥ []
-        mut int idx ← 0
+        mut signed idx ← 0
 
         for from items let v {
             let BoundVariantParseResult pr ← parse_variant_spec_entry(v, item_label, idx)
@@ -557,7 +557,7 @@ fn parse_variants_array(value entry, string item_label) → BoundVariantParseRes
 
         let list<value> sitems ↤ raw_vs ⊥ []
         mut list<BoundaryVariantSpec> explicit_specs ← []
-        mut int sidx ← 0
+        mut signed sidx ← 0
 
         for from sitems let sv {
             let BoundVariantParseResult spr ← parse_variant_spec_entry(sv, item_label, sidx)
@@ -584,7 +584,7 @@ fn parse_variants_array(value entry, string item_label) → BoundVariantParseRes
     return BoundVariantParseResult { names ← names, specs ← specs, has_specs ← has_specs, error ← null }
 }
 
-fn parse_binding_entry(value entry, int idx, string source_label) → BoundBindingResult {
+fn parse_binding_entry(value entry, signed idx, string source_label) → BoundBindingResult {
     let string label ← "§:bindings[§]"(source_label, idx)
 
     if entry ⊭ map<string, value> {
@@ -669,7 +669,7 @@ fn parse_bindings_array(value tree, string source_label, bool allow_shared) → 
     mut map<string, bool> seen_symbols ← empty
     mut map<string, bool> seen_tuples ← empty
     mut map<string, bool> shared_set ← empty
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from entries let entry {
         let BoundBindingResult parsed ← parse_binding_entry(entry, idx, source_label)
@@ -765,13 +765,13 @@ fn parse_boundary_manifest_json(string raw, string source_label, bool allow_shar
     return BoundaryLoadResult { manifest ← m, error ← null, exit_code ← diagnostic.EXIT_OK }
 }
 
-fn load_manifest_with_mode(string path, int max_bytes, bool allow_shared) → BoundaryLoadResult {
+fn load_manifest_with_mode(string path, signed max_bytes, bool allow_shared) → BoundaryLoadResult {
     if ¬ fs.exists(path) or fs.is_directory(path) {
         return load_fail(REASON_MISSING_MANIFEST, path, "boundary manifest does not exist or is a directory: §"(path), diagnostic.EXIT_NO_INPUT)
     }
 
     do {
-        let int sz ← fs.byte_length(path)
+        let signed sz ← fs.byte_length(path)
 
         if sz ≻ max_bytes {
             return load_fail(REASON_INVALID_MANIFEST, path, "boundary manifest exceeds --max-bytes limit (§ > §)"(sz, max_bytes), diagnostic.EXIT_DATA_ERR)
@@ -786,12 +786,12 @@ fn load_manifest_with_mode(string path, int max_bytes, bool allow_shared) → Bo
 }
 
 @ public
-fn load_boundary_manifest(string path, int max_bytes) → BoundaryLoadResult {
+fn load_boundary_manifest(string path, signed max_bytes) → BoundaryLoadResult {
     return load_manifest_with_mode(path, max_bytes, false)
 }
 
 @ public
-fn load_boundary_catalog(string path, int max_bytes) → BoundaryLoadResult {
+fn load_boundary_catalog(string path, signed max_bytes) → BoundaryLoadResult {
     return load_manifest_with_mode(path, max_bytes, true)
 }
 
@@ -857,7 +857,7 @@ fn build_boundary_set(list<BoundaryManifest> manifests) → BoundarySetLoadResul
 }
 
 @ public
-fn load_boundary_set(list<string> paths, int max_bytes) → BoundarySetLoadResult {
+fn load_boundary_set(list<string> paths, signed max_bytes) → BoundarySetLoadResult {
     if paths.length() ≡ 0 {
         return BoundarySetLoadResult { boundary_set ← empty_boundary_set(), error ← null, exit_code ← diagnostic.EXIT_OK }
     }
@@ -1086,8 +1086,8 @@ fn decode_adt_name(value adt_val, index.DeclIndex decl_index) → string {
 
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊨ int {
-        let string tid ← index.format_typed_id(index.KIND_TYPE, id_val ↦ int ⊥ -1)
+    if id_val ⊨ signed {
+        let string tid ← index.format_typed_id(index.KIND_TYPE, id_val ↦ signed ⊥ -1)
         let index.DeclEntry ∪ none entry ← index.lookup_entry(decl_index, tid)
 
         if entry ≢ null and entry.path.length() ≻ 0 then return entry.path

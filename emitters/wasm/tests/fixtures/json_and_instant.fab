@@ -12,17 +12,17 @@ class Meta {
     @ json { name = "wire_tag" }
     mut string tag
     @ json { name = "a\\b" }
-    mut int slashed
+    mut signed slashed
 }
 
 @ json
 class Payload {
     mut string name
-    mut int count
+    mut signed count
     mut bool active
     mut f64 score
     mut Meta meta
-    mut int note optional
+    mut signed note optional
 }
 
 @ json
@@ -71,7 +71,7 @@ main {
     let value v_flt ← 3.5
     let value v_bool ← true
     let value v_nil ← null
-    console.out ⇇ "is=§ § § § §\n"(v_nil ⊨ none, v_bool ⊨ bool, v_num ⊨ int, v_flt ⊨ float, v_str ⊨ string)
+    console.out ⇇ "is=§ § § § §\n"(v_nil ⊨ none, v_bool ⊨ bool, v_num ⊨ signed, v_flt ⊨ float, v_str ⊨ string)
 
     let json ∪ none bad ← json.try_parse("{bad]")
     let json ∪ none good ← json.try_parse(«{"ok":1}»)

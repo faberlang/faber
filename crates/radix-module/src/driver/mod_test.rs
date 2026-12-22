@@ -118,7 +118,7 @@ pub(crate) fn faber_emit(name: &str, source: &str) -> crate::driver::FaberReemit
 #[cfg(feature = "hir-faber")]
 #[test]
 fn reemit_preserves_inline_comments_on_their_syntax_boundaries() {
-    let source = "functio f() → vacuum {\n  sit numerus x ← 1 # trailing\n}\n";
+    let source = "functio f() → vacuum {\n  sit signatus x ← 1 # trailing\n}\n";
     let result = faber_emit("inline-comment.fab", source);
     assert!(
         result.success(),
@@ -146,7 +146,7 @@ pub(crate) fn rust_output(result: crate::CompileResult) -> crate::RustOutput {
 fn sqrt_lane_air_rejects_hir_direct_rust_target() {
     let source = r#"
 @ radix lane "air"
-functio loss() → numerus {
+functio loss() → signatus {
     redde 1
 }
 "#;
@@ -175,11 +175,11 @@ fn sqrt_lane_kept_rust_caller_of_air_still_targetlane001() {
     // and TARGETLANE001 still fires. Do not use gradientes_simple_loss here.
     let source = r#"
 @ radix lane "air"
-functio loss() → numerus {
+functio loss() → signatus {
     redde 1
 }
 
-functio wrapper() → numerus {
+functio wrapper() → signatus {
     redde loss()
 }
 "#;
@@ -206,7 +206,7 @@ functio wrapper() → numerus {
 fn sqrt_lane_air_rejects_hir_direct_swift_target() {
     let source = r#"
 @ radix lane "air"
-functio loss() → numerus {
+functio loss() → signatus {
     redde 1
 }
 "#;
@@ -237,7 +237,7 @@ fn sqrt_lane_air_tolerated_for_faber_surface_target() {
     // MIR, so the MIR-backed-target lane policy must not reject it.
     let source = r#"
 @ radix lane "air"
-functio loss() → numerus {
+functio loss() → signatus {
     redde 1
 }
 "#;
@@ -300,7 +300,7 @@ fn typescript_output_preserves_diagnostic_severity() {
 #[test]
 #[cfg(feature = "hir-faber")]
 fn user_defined_item_named_status_is_not_silently_dropped_from_faber_output() {
-    let source = "incipit {\n  sit numerus custom_status ← 1\n}\n";
+    let source = "incipit {\n  sit signatus custom_status ← 1\n}\n";
 
     let result = faber_emit("custom_status.fab", source);
 
@@ -380,7 +380,7 @@ fn deny_warnings_suppresses_output_after_promotion() {
     let result = compile(
         &session,
         "deny-unused.fab",
-        "incipit { sit numerus unused ← 1 }",
+        "incipit { sit signatus unused ← 1 }",
         ModuleCompileRequest::default(),
     );
 
@@ -592,7 +592,7 @@ mod templating_tests;
 // `deny_warnings`.
 
 const LEADING_UNDERSCORE_SOURCE: &str = r"
-functio _auxilium() → numerus { redde 1 }
+functio _auxilium() → signatus { redde 1 }
 incipit { nota _auxilium() }
 ";
 
@@ -694,7 +694,7 @@ fn provider_unit_caps_internal_warnings_under_consumer_deny_warnings() {
     let temp = tempfile::tempdir().expect("tempdir");
     let provider_path = temp.path().join("dep.fab");
     // Contains an unused variable warning (WARN001) inside the provider body.
-    let provider_source = "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio septem() → numerus {\n    sit numerus unused ← 99\n    redde 7\n}\n";
+    let provider_source = "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio septem() → signatus {\n    sit signatus unused ← 99\n    redde 7\n}\n";
     std::fs::write(&provider_path, provider_source).expect("write provider");
 
     let consumer_session = Session::new(

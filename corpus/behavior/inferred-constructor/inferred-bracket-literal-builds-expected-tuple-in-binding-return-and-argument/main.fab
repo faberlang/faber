@@ -11,18 +11,18 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio f() → iuncta<numerus, textus> {
+functio f() → iuncta<signatus, textus> {
     redde [1, "a"]
 }
 
-functio g(iuncta<numerus, textus> t) → numerus {
+functio g(iuncta<signatus, textus> t) → signatus {
     redde t[0]
 }
 
 incipit {
-    sit iuncta<numerus, textus> t ← [1, "a"]
-    sit iuncta<numerus, numerus> v ← [5, 6]
-    sit lista<numerus> xs ← [1, 2]
+    sit iuncta<signatus, textus> t ← [1, "a"]
+    sit iuncta<signatus, signatus> v ← [5, 6]
+    sit lista<signatus> xs ← [1, 2]
     console.out ⇇ "§\n"(g([3, "c"]))
     console.out ⇇ "§\n"(g([4, "d"]))
 }

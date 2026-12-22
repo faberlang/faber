@@ -116,8 +116,8 @@ fn with_empty_entry(source: &Path) -> (tempfile::TempDir, PathBuf) {
 }
 
 const DECLINED_PROGRAM: &str = r#"
-fn count_items(channel s) → int {
-    mut int n ← 0
+fn count_items(channel s) → signed {
+    mut signed n ← 0
     for from s.receive<string>().iterator() let item {
         print item.data
         n ← n + 1
@@ -372,7 +372,7 @@ fn a_program_that_traps_on_clif_jit_is_not_rerun() {
     let source = dir.path().join("trap.fab");
     fs::write(
         &source,
-        "main {\n    let list<int> xs ← [10, 20, 30]\n    mut int n ← 9\n    print \"before\"\n    print xs[n]\n}\n",
+        "main {\n    let list<signed> xs ← [10, 20, 30]\n    mut signed n ← 9\n    print \"before\"\n    print xs[n]\n}\n",
     )
     .expect("fixture");
     let plain = outcome(faber().arg("run").arg(&source));
@@ -496,7 +496,7 @@ fn cli_options_and_file_imports_bind_on_the_jit() {
     .expect("entry");
     fs::write(
         dir.path().join("jobs.fab"),
-        "@ public\nfn answer() → int { return 42 }\n",
+        "@ public\nfn answer() → signed { return 42 }\n",
     )
     .expect("sibling");
     let plain = outcome(faber().args(["run"]).arg(&imported));
@@ -716,9 +716,9 @@ fn mix(wrapping<u64> z0) → wrapping<u64> {
     return z ⊻ z ⇒ 31
 }
 
-fn bucket(wrapping<u64> h, int m) → int {
+fn bucket(wrapping<u64> h, signed m) → signed {
     let inf r ← (h ↦ inf) % (m ↦ inf)
-    return r ↦ int ⊥ 0
+    return r ↦ signed ⊥ 0
 }
 
 main {
@@ -875,15 +875,15 @@ fn scale_into(tensor<f32, [4]> input, f32 factor, mut tensor<f32, [4]> output) �
     }
 }
 
-fn rows<size R, size C>(tensor<f32, [R, C]> grid) → int {
+fn rows<size R, size C>(tensor<f32, [R, C]> grid) → signed {
     return grid.shape()[0]
 }
 
-fn cells<size R, size C>(tensor<f32, [R, C]> grid) → int {
+fn cells<size R, size C>(tensor<f32, [R, C]> grid) → signed {
     return R * C
 }
 
-fn width<size R, size C>(tensor<f32, [R, C]> grid) → int {
+fn width<size R, size C>(tensor<f32, [R, C]> grid) → signed {
     return C
 }
 
@@ -1087,9 +1087,9 @@ fn poke(tensor<f32, [4]> src, i32 write, mut tensor<f32, [8]> dst) → void {{
 {helper}
 
 @ cli "fault-effect"
-@ operand int write
+@ operand signed write
 main args args {{
-    let int write ← args.write
+    let signed write ← args.write
     mut tensor<f32, [4]> src ← tf32[4] {{}}
     src[[1]] ← 1.5
     mut tensor<f32, [8]> dst ← tf32[8] {{}}
@@ -1412,9 +1412,9 @@ fn poke(tensor<f32, [4]> src, i32 write, mut tensor<f32, [8]> dst) → void {
 }
 
 @ cli "fault-order"
-@ operand int write
+@ operand signed write
 main args args {
-    let int write ← args.write
+    let signed write ← args.write
     mut tensor<f32, [4]> src ← tf32[4] {}
     src[[1]] ← 1.5
     mut tensor<f32, [8]> dst ← tf32[8] {}
@@ -1493,8 +1493,8 @@ fn a_declined_host_half_is_refused_unless_reference_was_requested() {
         format!(
             r#"import from "norma:fs" fsys
 
-fn count_items(channel s) → int {{
-    mut int n ← 0
+fn count_items(channel s) → signed {{
+    mut signed n ← 0
     for from s.receive<string>().iterator() let item {{
         print item.data
         n ← n + 1
@@ -1993,8 +1993,8 @@ main {{
     fill1(mut x3)
     gemv(w3, x3, mut y3)
     print checksum(y3)
-    let int rows ← 11
-    let int width ← 263
+    let signed rows ← 11
+    let signed width ← 263
     let size R ← rows
     let size K ← width
     mut tensor<f32, [size R, size K]> w4 ← tf32[size R, size K] {{}}
@@ -2349,8 +2349,8 @@ fn soft<size R, size C>(tensor<f32, [R, C]> s, mut tensor<f32, [R, C]> p) → vo
     p ⇇ s.softmax()
 }
 
-fn check<size R, size C>(tensor<f32, [R, C]> s, tensor<f32, [R, C]> p) → int {
-    mut int bad ← 0
+fn check<size R, size C>(tensor<f32, [R, C]> s, tensor<f32, [R, C]> p) → signed {
+    mut signed bad ← 0
     for range 0 ‥ R let r {
         mut f64 m ← -1.0e30
         for range 0 ‥ C let c {
@@ -2380,7 +2380,7 @@ main {
     soft(s1, mut p1)
     print check(s1, p1)
     for range 0 ‥ 2 let k {
-        let int width ← 64 + k * 1984
+        let signed width ← 64 + k * 1984
         let size C ← width
         mut tensor<f32, [3, size C]> s2 ← tf32[3, size C] {}
         mut tensor<f32, [3, size C]> p2 ← tf32[3, size C] {}
@@ -2843,7 +2843,7 @@ fn sized<size Q>(tensor<f32, [Q]> e, mut tensor<f32, [4]> o) → void {
 main {
     mut tensor<f32, [12]> e12 ← tf32[12] {}
     mut tensor<f32, [5]> e5 ← tf32[5] {}
-    let int width ← 7
+    let signed width ← 7
     let size W ← width
     mut tensor<f32, [size W]> ew ← tf32[size W] {}
     mut tensor<f32, [4]> a ← tf32[4] {}
@@ -3115,19 +3115,19 @@ fn lay<size R, size C>(tensor<f32, [R, C]> s, tensor<f32, [C]> w, tensor<f32, [C
     return s.layer_norm(axis 1, 0.00001, w, b)
 }
 
-fn score(int h, int c) → f64 {
+fn score(signed h, signed c) → f64 {
     return (((h * 7 + c * 3) % 11) ↦ f64) * 0.25 - 1.0
 }
 
-fn outside(f64 got, f64 want) → int {
+fn outside(f64 got, f64 want) → signed {
     if (got - want).abs() ≻ 0.00001 + 0.0001 * want.abs() {
         return 1
     }
     return 0
 }
 
-fn check_softmax<size R, size C>(int rows, int width, tensor<f32, [R, C]> p) → int {
-    mut int bad ← 0
+fn check_softmax<size R, size C>(signed rows, signed width, tensor<f32, [R, C]> p) → signed {
+    mut signed bad ← 0
     for range 0 ‥ rows let h {
         mut f64 m ← score(h, 0)
         for range 0 ‥ width let c {
@@ -3146,8 +3146,8 @@ fn check_softmax<size R, size C>(int rows, int width, tensor<f32, [R, C]> p) →
     return bad
 }
 
-fn check_rms<size R, size C>(int rows, int width, tensor<f32, [R, C]> y) → int {
-    mut int bad ← 0
+fn check_rms<size R, size C>(signed rows, signed width, tensor<f32, [R, C]> y) → signed {
+    mut signed bad ← 0
     for range 0 ‥ rows let h {
         mut f64 sq ← 0.0
         for range 0 ‥ width let c {
@@ -3162,8 +3162,8 @@ fn check_rms<size R, size C>(int rows, int width, tensor<f32, [R, C]> y) → int
     return bad
 }
 
-fn check_layer<size R, size C>(int rows, int width, tensor<f32, [R, C]> y) → int {
-    mut int bad ← 0
+fn check_layer<size R, size C>(signed rows, signed width, tensor<f32, [R, C]> y) → signed {
+    mut signed bad ← 0
     for range 0 ‥ rows let h {
         mut f64 sum ← 0.0
         for range 0 ‥ width let c {
@@ -3267,16 +3267,16 @@ fn rows<size C>(tensor<f32, [3, C]> s) → tensor<f32, [3, C]> {
     return s.softmax()
 }
 
-fn score(int h, int c) → f64 {
+fn score(signed h, signed c) → f64 {
     return (((h * 7 + c * 3) % 11) ↦ f64) * 0.25 - 1.0
 }
 
-fn check(int width) → int {
+fn check(signed width) → signed {
     let size C ← width
     mut tensor<f32, [3, size C]> s ← tf32[3, size C] {}
     fill(mut s)
     let tensor<f32, [3, size C]> p ← rows(s)
-    mut int bad ← 0
+    mut signed bad ← 0
     for range 0 ‥ 3 let h {
         mut f64 m ← score(h, 0)
         for range 0 ‥ width let c {

@@ -6,25 +6,25 @@ locale = "en"
 # 128-bit literal formatting helpers.
 
 @ public
-const int WIDE_OP_ADD = 1
+const signed WIDE_OP_ADD = 1
 
 @ public
-const int WIDE_OP_SUB = 2
+const signed WIDE_OP_SUB = 2
 
 @ public
-const int WIDE_OP_MUL = 3
+const signed WIDE_OP_MUL = 3
 
 @ public
-const int WIDE_OP_COMPARE = 4
+const signed WIDE_OP_COMPARE = 4
 
 @ public
-const int WIDE_OP_ADVANCE = 5
+const signed WIDE_OP_ADVANCE = 5
 
 @ public
-const int WIDE_OP_IMPORT = 6
+const signed WIDE_OP_IMPORT = 6
 
 @ public
-const int WIDE_OP_EXPORT = 7
+const signed WIDE_OP_EXPORT = 7
 
 @ public
 fn trap_program() → string {
@@ -205,7 +205,7 @@ fn format_exact_literal(i128 value) → string {
     }
 
     mut list<string> zeros ← []
-    let int pad ← 45 - mag.length()
+    let signed pad ← 45 - mag.length()
 
     if pad ≻ 0 {
         for exclusive pad let ? {

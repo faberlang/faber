@@ -26,7 +26,7 @@ import from "norma:process"
 import from "norma:value"
 
 class RunResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
@@ -38,7 +38,7 @@ fn find_fsh_binary() → string ⇥ string {
         throw "could not locate `fsh` binary"
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
 
     if status ≢ 0 or out.length() ≡ 0 {
@@ -61,7 +61,7 @@ fn run_cli(string fsh_bin, string entry_path, list<string> cli_args) → RunResu
         throw "failed to execute `§`"(entry_path)
     }
 
-    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return RunResult { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn expect_ok(RunResult res, string label) → value ⇥ string {
@@ -182,7 +182,7 @@ fn verify_controls(string fsh_bin, string entry, string tmp_dir) → void ⇥ st
     expect_refused(strict_res, strict_dest, "nontrivial_unwind", "slice 4 checked_add_u32 --mode strict refusal")
 
     let list<string> refused_roots ← ["charon_controls_fixture::wrapping_add_u32", "charon_controls_fixture::shift_left_u32", "charon_controls_fixture::index_array", "charon_controls_fixture::mutate_before_panic", "charon_controls_fixture::aliased_collection", "charon_controls_fixture::observable_drop"]
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from refused_roots let root {
         let string rdest ← fs.join([tmp_dir, "slice-controls-refused-§"(idx)])
@@ -226,7 +226,7 @@ fn verify_hamming_closures_and_adapter_map(string fsh_bin, string entry, string 
 main {
     let string entry ← fs.resolve("tools/charon-import/src/main.fab")
     let string tmp_dir ← fs.join([fs.temp_dir(), "charon-translate-unified-§"(process.pid())])
-    mut int exit_code ← 0
+    mut signed exit_code ← 0
 
     do {
         let string fsh_bin ← find_fsh_binary()

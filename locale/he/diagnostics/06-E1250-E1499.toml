@@ -446,7 +446,7 @@ help = "נתח טקסט עשרוני בלי רמז בסיס; לפורמט בסי
 
 [diagnostics.E1367]
 message = "צף או עשרוני אינו מומר לשלם בלי לנקוב את העיגול"
-help = "נקוב כלל עיגול, למשל `x ↦ {numerus} via floor` או `x ↦ {numerus} via half_even` (גם `ceil` ו־`trunc`)"
+help = "נקוב כלל עיגול, למשל `x ↦ {signatus} via floor` או `x ↦ {signatus} via half_even` (גם `ceil` ו־`trunc`)"
 
 [diagnostics.E1368]
 message = "`_ {{ … }` בונה את הטיפוס הצפוי, אך הטיפוס הצפוי הוא איחוד של מספר טיפוסים"
@@ -549,7 +549,7 @@ message = "`∷` קובע עובדה שהמהדר יכול להוכיח; ייח�
 help = "המר במפורש עם `↦`, כמו `n ↦ u8`"
 
 [diagnostics.E1393]
-message = "להמרה ל־`{lista}<b8>` מ־`{numerus}`, `{fractus}` או `{bivalens}` אין רוחב בתים או endianness ברירת מחדל"
+message = "להמרה ל־`{lista}<b8>` מ־`{signatus}`, `{fractus}` או `{bivalens}` אין רוחב בתים או endianness ברירת מחדל"
 help = "בחר מספר 16, 32 או 64 ביט והמר אותו ל־`{lista}<b8, {magnitudo} N>` עם `{via} le` או `{via} be`; קבע את N לרוחב הבתים שלו"
 
 [diagnostics.E1394]
@@ -565,7 +565,7 @@ message = "להמרה מ־`{lista}<b8>` ל־`{fractus}` אין רוחב או end
 help = "קרא חלון בתים ברוחב מדויק עם סדר מפורש, למשל `raw[0 ‥ 4] ↦ f32 via le`"
 
 [diagnostics.E1397]
-message = "להמרה מ־`{lista}<b8>` ל־`{numerus}` אין רוחב או endianness ברירת מחדל"
+message = "להמרה מ־`{lista}<b8>` ל־`{signatus}` אין רוחב או endianness ברירת מחדל"
 help = "בחר יעד ברוחב קבוע וחלון בתים מדויק, למשל `bytes[0 ‥ 4] ↦ u32 {via} le`"
 
 [diagnostics.E1398]
@@ -714,7 +714,7 @@ help = "המר `{valor}` ל־`{textus}` תחילה, כמו `{valor} ↦ {textus}
 
 [diagnostics.E1434]
 message = "חילוץ {valor} לטיפוס מספרי בגודל אינו נתמך"
-help = "חלץ ערכים מספריים כ־`{numerus}` או `{fractus}` תחילה, ואז המר לטיפוס בגודל"
+help = "חלץ ערכים מספריים כ־`{signatus}` או `{fractus}` תחילה, ואז המר לטיפוס בגודל"
 
 [diagnostics.E1435]
 message = "`{valor} ∷ T` אינו נתמך כי לא ניתן לאשר את צורת ערך דינמי בזמן הידור"
@@ -754,7 +754,7 @@ help = "החל חוזה זה רק על הצהרות {functio}"
 
 [diagnostics.E1444]
 message = "שדה חוזה הערה `{field}` חייב להיות בעל טיפוס סקלרי"
-help = "הצהר שדות סקלריים בלבד: `{textus} name`, `{numerus} n`, `{fractus} f` או `{bivalens} flag`"
+help = "הצהר שדות סקלריים בלבד: `{textus} name`, `{signatus} n`, `{fractus} f` או `{bivalens} flag`"
 
 [diagnostics.E1445]
 message = "סמן `@ annotation` לא תקף{?detail|: |}"
@@ -766,7 +766,7 @@ help = "השתמש בליטרל מחרוזת, מספר, בוליאני או `{nu
 
 [diagnostics.E1447]
 message = "חוזי הערה אינם יכולים להצהיר מתודות{?method|: |}"
-help = "הצהר שדות סקלריים בלבד: `{textus} name`, `{numerus} n`, `{fractus} f` או `{bivalens} flag`"
+help = "הצהר שדות סקלריים בלבד: `{textus} name`, `{signatus} n`, `{fractus} f` או `{bivalens} flag`"
 
 [diagnostics.E1448]
 message = "`@ annotation` תקף רק מיד לפני הצהרת {genus}{?placement|, not on |}"
@@ -921,8 +921,8 @@ message = "{implendum} שני טוען את חוזה הסדר"
 help = "השתמש בחוזה אחד בלבד לכל תפקיד מהדר; הסר את ההצהרה או הייבוא העודפים"
 
 [diagnostics.E1486]
-message = "חוזה הסדר חייב להצהיר בדיוק `compare(T other) → {numerus}` על פרמטר טיפוס אחד"
-help = "הצהר `{implendum} Orderable<T>` עם המתודה היחידה `{functio} compare(T other) → {numerus}`"
+message = "חוזה הסדר חייב להצהיר בדיוק `compare(T other) → {signatus}` על פרמטר טיפוס אחד"
+help = "הצהר `{implendum} Orderable<T>` עם המתודה היחידה `{functio} compare(T other) → {signatus}`"
 
 [diagnostics.E1487]
 message = "@ faber contract תקף רק על {implendum}"

@@ -56,7 +56,7 @@ import from "norma:console"
 #   extents when the conversion runs, reading the witnessed size parameter
 #   from the tensor argument. TypeScript, Go and Swift decline by name.
 
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 
@@ -65,7 +65,7 @@ fn decode<size N>(tensor<f32, [N]> proto, list<b8> raw) → tensor<f32, [N]> ⇥
 }
 
 main {
-    let int n ← runtime_extent(3)
+    let signed n ← runtime_extent(3)
     let list<f32> values ← [1.0, 2.0, 3.0]
     let tensor<f32, [size n]> proto ← values ↦ tensor<f32, [size n]>
     let list<b8> raw ← |00 00 80 3f 00 00 00 40 00 00 40 40|
@@ -74,7 +74,7 @@ main {
         let tensor<f32, [size n]> decoded ← decode(proto, raw)
         console.out ⇇ "§\n"(decoded[[0]])
         console.out ⇇ "§\n"(decoded[[2]])
-        let list<int, [1]> dims ← proto.shape()
+        let list<signed, [1]> dims ← proto.shape()
         console.out ⇇ "§\n"(dims)
     }
     catch err {

@@ -64,11 +64,11 @@ kernel usum<size H, size W>(tensor<u32, [H, W]> src, mut tensor<u32, [2]> out) �
 }
 
 @ cli { name = "c4-grid-reduce-int" }
-@ operand { type = int, binding = rows }
-@ operand { type = int, binding = cols }
+@ operand { type = signed, binding = rows }
+@ operand { type = signed, binding = cols }
 main args args {
-    let int rows ← args.rows
-    let int cols ← args.cols
+    let signed rows ← args.rows
+    let signed cols ← args.cols
     let size R ← rows
     let size C ← cols
     mut tensor<i32, [size R, size C]> wavy ← ti32[size R, size C] {}

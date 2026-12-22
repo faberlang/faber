@@ -71,9 +71,9 @@ fn deprecated_print_in_filum_lane_is_refused_with_the_console_linked() {
 fn host_writes_outside_the_filum_lane_stay_admitted_with_the_console_linked() {
     let source = concat!(
         "+++ toml\nlocale = \"la\"\n\n+++ faber\n\n",
-        "functio log_value(numerus x) → vacuum { nota x }\n",
+        "functio log_value(signatus x) → vacuum { nota x }\n",
         "incipit {\n",
-        "    varia tensor<numerus, [4]> grid ← vacua\n",
+        "    varia tensor<signatus, [4]> grid ← vacua\n",
         "    itera ex grid apud [i] filum lane sit value { grid[i] ← value }\n",
         "    nota 1\n",
         "    itera ex grid apud [j] sit value { nota value }\n",

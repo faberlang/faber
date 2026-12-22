@@ -16,7 +16,7 @@ importa ex "norma:console"
 # output before it is kept.
 incipit {
     sit b8 a ← 15
-    sit numerus n ← 0 - 1
+    sit signatus n ← 0 - 1
     console.out ⇇ "§\n"("a")
     console.out ⇇ "§\n"(a ⇐ n)
 }

@@ -161,7 +161,7 @@ fn rule5_a_sink_into_is_not_a_value_to_initialize_with() {
     assert_rejects(
         &with_sinking(
             r#"fn write(mut Box sink) → void {
-    let int v ← sink ⇇ "x"
+    let signed v ← sink ⇇ "x"
 }
 main {}"#,
         ),
@@ -192,7 +192,7 @@ main {}"#,
 fn rule8_an_int_receiver_is_not_a_sink() {
     assert_rejects(
         &with_sinking(
-            r#"fn write(int x) → void {
+            r#"fn write(signed x) → void {
     x ⇇ "x"
 }
 main {}"#,

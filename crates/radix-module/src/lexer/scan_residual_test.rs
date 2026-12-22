@@ -77,7 +77,7 @@ exemplars = ["./exemplars/salve-munde.llm.fab"]
         panic!("async should lex as source-local contextual identifier");
     };
     let TokenKind::Ident(int_sym) = result.tokens[1].kind else {
-        panic!("int should lex as source-local type identifier");
+        panic!("signed should lex as source-local type identifier");
     };
 
     assert_eq!(result.interner.resolve(async_sym), "async");

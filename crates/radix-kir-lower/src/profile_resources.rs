@@ -14,7 +14,7 @@ pub fn resource_scalar(types: &TypeTable, mut ty: TypeId) -> Option<ScalarType> 
         Type::Primitive(Primitive::Bool) => Some(ScalarType::Bool),
         Type::Primitive(Primitive::Float)
         | Type::SizedNumeric(Primitive::Float, NumericWidth::F64) => Some(ScalarType::F64),
-        Type::Primitive(Primitive::Int)
+        Type::Primitive(Primitive::Int | Primitive::Signed)
         | Type::SizedNumeric(Primitive::Int, NumericWidth::I64 | NumericWidth::D64)
         | Type::ModularWord(NumericWidth::I64)
         | Type::SaturatingWord(NumericWidth::I64)

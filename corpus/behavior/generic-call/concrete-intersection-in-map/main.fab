@@ -12,19 +12,19 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 interface A {
-    fn a() → int
+    fn a() → signed
 }
 
 interface B {
-    fn b() → int
+    fn b() → signed
 }
 
 class Box implements A, B {
-    fn a() → int {
+    fn a() → signed {
         return 0
     }
 
-    fn b() → int {
+    fn b() → signed {
         return 0
     }
 }

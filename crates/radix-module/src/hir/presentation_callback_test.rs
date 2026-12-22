@@ -12,7 +12,7 @@ fn nested_callback_witness_preserves_arity_and_tensor_shape() {
         let mut unit = crate::driver::analyze_source(
             &session,
             "callback.fab",
-            "functio scribe((numerus) → vacuum sink) → vacuum { }\n",
+            "functio scribe((signatus) → vacuum sink) → vacuum { }\n",
             AnalyzeRequest::default(),
         )
         .expect("analyze callback fixture");

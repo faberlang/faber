@@ -7,12 +7,12 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio copia(ratio<a: numerus, b: numerus> r) → ratio<a: numerus, b: numerus> {
+functio copia(ratio<a: signatus, b: signatus> r) → ratio<a: signatus, b: signatus> {
     redde mapa ex r sit x { redde x }
 }
 
 incipit {
-    sit ratio<a: numerus, b: numerus> r ← ratio<a: numerus, b: numerus> { a = 1, b = 2 }
+    sit ratio<a: signatus, b: signatus> r ← ratio<a: signatus, b: signatus> { a = 1, b = 2 }
     console.out ⇇ "§\n"(copia(r))
 }
 

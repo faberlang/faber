@@ -43,7 +43,7 @@ import from "norma:console"
 
 main {
     let string s ← "abc"
-    let int i ← -1
+    let signed i ← -1
     console.out ⇇ "§\n"("before")
     console.out ⇇ "§\n"(s[i])
 }

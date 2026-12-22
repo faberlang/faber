@@ -13,18 +13,18 @@ import from "norma:sexp"
 
 @ public
 class Statement {
-    let int node
-    let int id
+    let signed node
+    let signed id
     let string kind
-    let int expression
+    let signed expression
     let envelope.OwnerId owner
     let envelope.SymbolId local_name
 
     # A negative type index and definition denote absent local fields.
     let envelope.TypeId local_type
     let envelope.DefId local_definition
-    let list<int> nested_expressions
-    let list<int> nested_blocks
+    let list<signed> nested_expressions
+    let list<signed> nested_blocks
 }
 
 @ public
@@ -32,7 +32,7 @@ class Block {
     let list<Statement> statements
 
     # -1 means the block has no tail expression.
-    let int tail
+    let signed tail
     let envelope.OwnerId owner
 }
 
@@ -41,23 +41,23 @@ class Block {
 # represents absent typing.
 @ public
 class Expression {
-    let int id
+    let signed id
     let envelope.OwnerId owner
     let envelope.TypeId ty
     let string kind
     let string detail
     let envelope.DefId definition
-    let int payload
+    let signed payload
     let string literal_value
 
     # Authored spelling for int-text/float-text/math-atom, regex flags, or negative when absent.
     let envelope.SymbolId literal_spelling
     let envelope.TypeId conversion_target
-    let int conversion_parameters
-    let int conversion_route
-    let int conversion_store
-    let list<int> children
-    let list<int> blocks
+    let signed conversion_parameters
+    let signed conversion_route
+    let signed conversion_store
+    let list<signed> children
+    let list<signed> blocks
 }
 
 # All 9 HirPattern variants. Nested pattern nodes are offsets into the unit tree.
@@ -71,11 +71,11 @@ union Pattern {
     PatternAlias {
         envelope.DefId definition
         envelope.SymbolId name
-        int inner_node
+        signed inner_node
     },
     PatternVariant {
         envelope.DefId definition
-        list<int> subpattern_nodes
+        list<signed> subpattern_nodes
     },
     PatternTypeTest {
         envelope.TypeId ty
@@ -92,29 +92,29 @@ union Pattern {
         envelope.TypeId resolved
     },
     PatternOr {
-        list<int> subpattern_nodes
+        list<signed> subpattern_nodes
     },
     PatternLiteral {
         string kind
         string value
         envelope.SymbolId spelling
-        int node
+        signed node
     },
     PatternNegatedLiteral {
         string kind
         string value
         envelope.SymbolId spelling
-        int node
+        signed node
     }
 }
 
 class LiteralInfo {
     let string kind
     let string value
-    let int spelling
+    let signed spelling
 }
 
-fn child(sexp.Tree tree, int node, int index) → int ⇥ envelope.HirError {
+fn child(sexp.Tree tree, signed node, signed index) → signed ⇥ envelope.HirError {
     do {
         return wire.child(tree, node, index)
     }
@@ -125,7 +125,7 @@ fn child(sexp.Tree tree, int node, int index) → int ⇥ envelope.HirError {
     }
 }
 
-fn shape(sexp.Tree tree, int node, string name, int count) → void ⇥ envelope.HirError {
+fn shape(sexp.Tree tree, signed node, string name, signed count) → void ⇥ envelope.HirError {
     do {
         wire.expect_tag(tree, node, name)
 
@@ -138,7 +138,7 @@ fn shape(sexp.Tree tree, int node, string name, int count) → void ⇥ envelope
     }
 }
 
-fn tag(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
+fn tag(sexp.Tree tree, signed node) → string ⇥ envelope.HirError {
     do {
         return wire.symbol(tree, node)
     }
@@ -149,7 +149,7 @@ fn tag(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
     }
 }
 
-fn arity(sexp.Tree tree, int node) → int ⇥ envelope.HirError {
+fn arity(sexp.Tree tree, signed node) → signed ⇥ envelope.HirError {
     do {
         return wire.arity(tree, node)
     }
@@ -160,7 +160,7 @@ fn arity(sexp.Tree tree, int node) → int ⇥ envelope.HirError {
     }
 }
 
-fn nil(sexp.Tree tree, int node) → bool {
+fn nil(sexp.Tree tree, signed node) → bool {
     let sexp.SexpNode current ← tree.nodes[node]
 
     match current {
@@ -169,7 +169,7 @@ fn nil(sexp.Tree tree, int node) → bool {
     }
 }
 
-fn string_atom(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
+fn string_atom(sexp.Tree tree, signed node) → string ⇥ envelope.HirError {
     do {
         return wire.string_atom(tree, node)
     }
@@ -180,7 +180,7 @@ fn string_atom(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
     }
 }
 
-fn expect_bool(sexp.Tree tree, int node) → void ⇥ envelope.HirError {
+fn expect_bool(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
     do {
         if wire.hir_atom_kind(tree, node, 8) ≢ 3 then throw variant Invalid { reason = "expected boolean", node = node }
     }
@@ -191,7 +191,7 @@ fn expect_bool(sexp.Tree tree, int node) → void ⇥ envelope.HirError {
     }
 }
 
-fn expect_short_bool(sexp.Tree tree, int node) → bool ⇥ envelope.HirError {
+fn expect_short_bool(sexp.Tree tree, signed node) → bool ⇥ envelope.HirError {
     let sexp.SexpNode current ← tree.nodes[node]
 
     match current {
@@ -208,7 +208,7 @@ fn expect_short_bool(sexp.Tree tree, int node) → bool ⇥ envelope.HirError {
     throw variant Malformed { reason = "expected boolean", node = node }
 }
 
-fn unsigned(sexp.Tree tree, int node) → int ⇥ envelope.HirError {
+fn unsigned(sexp.Tree tree, signed node) → signed ⇥ envelope.HirError {
     mut string raw ← ""
 
     do {
@@ -220,10 +220,10 @@ fn unsigned(sexp.Tree tree, int node) → int ⇥ envelope.HirError {
         }
     }
 
-    mut int value ← 0
+    mut signed value ← 0
 
     for from raw ↦ list<b8> let byte {
-        let int digit ← ((byte ↦ u8) ↦ int) - 48
+        let signed digit ← ((byte ↦ u8) ↦ signed) - 48
 
         if value ≻ 429496729 or (value ≡ 429496729 and digit ≻ 5) then throw variant Malformed { reason = "integer out of range", node = node }
 
@@ -233,7 +233,7 @@ fn unsigned(sexp.Tree tree, int node) → int ⇥ envelope.HirError {
     return value
 }
 
-fn unsigned_u64(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
+fn unsigned_u64(sexp.Tree tree, signed node) → string ⇥ envelope.HirError {
     mut string raw ← ""
 
     do {
@@ -246,13 +246,13 @@ fn unsigned_u64(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
     }
 
     let list<b8> bytes ↤ raw
-    mut int start ← 0
+    mut signed start ← 0
 
-    for ∞ while start ≺ bytes.length() and (bytes[start] ↦ u8) ↦ int ≡ 48 {
+    for ∞ while start ≺ bytes.length() and (bytes[start] ↦ u8) ↦ signed ≡ 48 {
         start ↑
     }
 
-    let int digits ← bytes.length() - start
+    let signed digits ← bytes.length() - start
 
     if digits ≻ 20 then throw variant Malformed { reason = "u64 out of range", node = node }
 
@@ -265,7 +265,7 @@ fn unsigned_u64(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
     return raw
 }
 
-fn signed_i128(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
+fn signed_i128(sexp.Tree tree, signed node) → string ⇥ envelope.HirError {
     do {
         return wire.integer(tree, node, true)
     }
@@ -276,44 +276,44 @@ fn signed_i128(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
     }
 }
 
-fn parse_small_uint(sexp.Tree tree, int node, int ceiling) → int ⇥ envelope.HirError {
-    let int value ← unsigned(tree, node)
+fn parse_small_uint(sexp.Tree tree, signed node, signed ceiling) → signed ⇥ envelope.HirError {
+    let signed value ← unsigned(tree, node)
 
     if value ≻ ceiling then throw variant Malformed { reason = "integer exceeds limit", node = node }
 
     return value
 }
 
-fn validate_span(types.Tables tables, int node) → void ⇥ envelope.HirError {
+fn validate_span(types.Tables tables, signed node) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let bool folded ← tables.artifact.spans_folded
     shape(tree, node, "span", envelope.span_arity(folded))
 
     if folded then return
 
-    let int start ← unsigned(tree, child(tree, node, 1))
-    let int end ← unsigned(tree, child(tree, node, 2))
+    let signed start ← unsigned(tree, child(tree, node, 1))
+    let signed end ← unsigned(tree, child(tree, node, 2))
 
     if start ≻ end then throw variant Malformed { reason = "reversed span", node = node }
 }
 
-fn validate_type_id(types.Tables tables, int node, string message) → int ⇥ envelope.HirError {
-    let int id ← unsigned(tables.artifact.tree, node)
+fn validate_type_id(types.Tables tables, signed node, string message) → signed ⇥ envelope.HirError {
+    let signed id ← unsigned(tables.artifact.tree, node)
 
     if id ≽ tables.type_count then throw variant InvalidReference { reason = message }
 
     return id
 }
 
-fn validate_index_id(types.Tables tables, int node, string message) → int ⇥ envelope.HirError {
-    let int id ← unsigned(tables.artifact.tree, node)
+fn validate_index_id(types.Tables tables, signed node, string message) → signed ⇥ envelope.HirError {
+    let signed id ← unsigned(tables.artifact.tree, node)
 
     if id ≽ tables.index_count then throw variant InvalidReference { reason = message }
 
     return id
 }
 
-fn symbol_index(types.Tables tables, int node) → int ⇥ envelope.HirError {
+fn symbol_index(types.Tables tables, signed node) → signed ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let string value ← string_atom(tree, node)
 
@@ -324,7 +324,7 @@ fn symbol_index(types.Tables tables, int node) → int ⇥ envelope.HirError {
     throw variant InvalidReference { reason = "symbol absent from interner" }
 }
 
-fn validate_symbol_list(types.Tables tables, int node, string list_tag) → void ⇥ envelope.HirError {
+fn validate_symbol_list(types.Tables tables, signed node, string list_tag) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     shape(tree, node, list_tag, -1)
 
@@ -333,14 +333,14 @@ fn validate_symbol_list(types.Tables tables, int node, string list_tag) → void
     }
 }
 
-fn validate_binding(types.Tables tables, int node) → void ⇥ envelope.HirError {
+fn validate_binding(types.Tables tables, signed node) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     shape(tree, node, "binding", 3)
     envelope.decode_def(tree, child(tree, node, 1), tables.artifact.owner)
     symbol_index(tables, child(tree, node, 2))
 }
 
-fn validate_bindings(types.Tables tables, int node) → void ⇥ envelope.HirError {
+fn validate_bindings(types.Tables tables, signed node) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     shape(tree, node, "bindings", -1)
 
@@ -349,32 +349,32 @@ fn validate_bindings(types.Tables tables, int node) → void ⇥ envelope.HirErr
     }
 }
 
-fn validate_f64_bits(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
+fn validate_f64_bits(sexp.Tree tree, signed node) → string ⇥ envelope.HirError {
     shape(tree, node, "f64-bits", 2)
     return unsigned_u64(tree, child(tree, node, 1))
 }
 
-fn validate_store(types.Tables tables, int node) → void ⇥ envelope.HirError {
+fn validate_store(types.Tables tables, signed node) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     shape(tree, node, "store", 5)
     let string kind ← tag(tree, child(tree, node, 1))
 
     if kind ≢ "declaration" and kind ≢ "assignment" and kind ≢ "argument" and kind ≢ "parameter-default" and kind ≢ "return" and kind ≢ "yield" and kind ≢ "throw" and kind ≢ "field" and kind ≢ "element" and kind ≢ "tuple-position" and kind ≢ "conversion-default" and kind ≢ "await-binding" then throw variant Malformed { reason = "invalid store kind", node = node }
 
-    let int slot ← child(tree, node, 2)
+    let signed slot ← child(tree, node, 2)
 
     if ¬ nil(tree, slot) then symbol_index(tables, slot)
 
-    let int inferred_from ← child(tree, node, 3)
+    let signed inferred_from ← child(tree, node, 3)
 
     if ¬ nil(tree, inferred_from) then validate_span(tables, inferred_from)
 
-    let int inferred_text ← child(tree, node, 4)
+    let signed inferred_text ← child(tree, node, 4)
 
     if ¬ nil(tree, inferred_text) then string_atom(tree, inferred_text)
 }
 
-fn validate_numeric_width(sexp.Tree tree, int node) → void ⇥ envelope.HirError {
+fn validate_numeric_width(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
     let sexp.SexpNode current ← tree.nodes[node]
 
     match current {
@@ -388,22 +388,22 @@ fn validate_numeric_width(sexp.Tree tree, int node) → void ⇥ envelope.HirErr
 
             if wtag ≡ "signed-bits" {
                 shape(tree, node, wtag, 2)
-                let int bits ← parse_small_uint(tree, child(tree, node, 1), 65535)
+                let signed bits ← parse_small_uint(tree, child(tree, node, 1), 65535)
 
                 if bits ≺ 2 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 then throw variant Malformed { reason = "non-canonical signed width", node = node }
             }
             elif wtag ≡ "unsigned-bits" {
                 shape(tree, node, wtag, 2)
-                let int bits ← parse_small_uint(tree, child(tree, node, 1), 65535)
+                let signed bits ← parse_small_uint(tree, child(tree, node, 1), 65535)
 
                 if bits ≺ 1 or bits ≡ 8 or bits ≡ 16 or bits ≡ 32 or bits ≡ 64 then throw variant Malformed { reason = "non-canonical unsigned width", node = node }
             }
             elif wtag ≡ "float-bits" {
                 shape(tree, node, wtag, 4)
                 let bool signed ← expect_short_bool(tree, child(tree, node, 1))
-                let int exp ← parse_small_uint(tree, child(tree, node, 2), 255)
-                let int mant ← parse_small_uint(tree, child(tree, node, 3), 255)
-                mut int sign_bits ← 0
+                let signed exp ← parse_small_uint(tree, child(tree, node, 2), 255)
+                let signed mant ← parse_small_uint(tree, child(tree, node, 3), 255)
+                mut signed sign_bits ← 0
 
                 if signed then sign_bits ← 1
 
@@ -413,8 +413,8 @@ fn validate_numeric_width(sexp.Tree tree, int node) → void ⇥ envelope.HirErr
             }
             elif wtag ≡ "decimal-bits" {
                 shape(tree, node, wtag, 3)
-                let int bits ← parse_small_uint(tree, child(tree, node, 1), 255)
-                let int scale ← parse_small_uint(tree, child(tree, node, 2), 255)
+                let signed bits ← parse_small_uint(tree, child(tree, node, 1), 255)
+                let signed scale ← parse_small_uint(tree, child(tree, node, 2), 255)
 
                 if bits ≺ 2 or bits ≻ 64 or scale ≻ 18 or (bits ≡ 64 and scale ≡ 8) then throw variant Malformed { reason = "invalid decimal width", node = node }
             }
@@ -428,7 +428,7 @@ fn validate_numeric_width(sexp.Tree tree, int node) → void ⇥ envelope.HirErr
     }
 }
 
-fn validate_json_value(types.Tables tables, int node, int depth) → void ⇥ envelope.HirError {
+fn validate_json_value(types.Tables tables, signed node, signed depth) → void ⇥ envelope.HirError {
     if depth ≻ 128 then throw variant LimitExceeded { reason = "json literal depth exceeded" }
 
     let sexp.Tree tree ← tables.artifact.tree
@@ -436,7 +436,7 @@ fn validate_json_value(types.Tables tables, int node, int depth) → void ⇥ en
 
     if jtag ≡ "object" {
         for range 1 ‥ arity(tree, node) let i {
-            let int member ← child(tree, node, i)
+            let signed member ← child(tree, node, i)
             shape(tree, member, "member", 4)
             validate_span(tables, child(tree, member, 1))
             symbol_index(tables, child(tree, member, 2))
@@ -472,11 +472,11 @@ fn validate_json_value(types.Tables tables, int node, int depth) → void ⇥ en
     }
 }
 
-fn decode_literal_info(types.Tables tables, int literal) → LiteralInfo ⇥ envelope.HirError {
+fn decode_literal_info(types.Tables tables, signed literal) → LiteralInfo ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let string detail ← tag(tree, child(tree, literal, 0))
     mut string literal_value ← ""
-    mut int literal_spelling ← -1
+    mut signed literal_spelling ← -1
 
     if detail ≡ "int" {
         shape(tree, literal, detail, 2)
@@ -511,7 +511,7 @@ fn decode_literal_info(types.Tables tables, int literal) → LiteralInfo ⇥ env
     }
     elif detail ≡ "string" or detail ≡ "ascii" or detail ≡ "bytes" {
         shape(tree, literal, detail, 2)
-        let int sym_node ← child(tree, literal, 1)
+        let signed sym_node ← child(tree, literal, 1)
         symbol_index(tables, sym_node)
         literal_value ← string_atom(tree, sym_node)
     }
@@ -521,16 +521,16 @@ fn decode_literal_info(types.Tables tables, int literal) → LiteralInfo ⇥ env
     }
     elif detail ≡ "regex" {
         shape(tree, literal, detail, 3)
-        let int pat_node ← child(tree, literal, 1)
+        let signed pat_node ← child(tree, literal, 1)
         symbol_index(tables, pat_node)
         literal_value ← string_atom(tree, pat_node)
-        let int flags_node ← child(tree, literal, 2)
+        let signed flags_node ← child(tree, literal, 2)
 
         if ¬ nil(tree, flags_node) then literal_spelling ← symbol_index(tables, flags_node)
     }
     elif detail ≡ "bool" {
         shape(tree, literal, detail, 2)
-        let int value ← child(tree, literal, 1)
+        let signed value ← child(tree, literal, 1)
         expect_bool(tree, value)
         literal_value ← tag(tree, value)
     }
@@ -553,7 +553,7 @@ fn is_valid_marker(string marker) → bool {
     return marker ≡ "ref" or marker ≡ "mut" or marker ≡ "own" or marker ≡ "copy" or marker ≡ "axis"
 }
 
-fn validate_thread(sexp.Tree tree, int node) → void ⇥ envelope.HirError {
+fn validate_thread(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
     if nil(tree, node) then return
 
     shape(tree, node, "thread", 3)
@@ -564,13 +564,13 @@ fn validate_thread(sexp.Tree tree, int node) → void ⇥ envelope.HirError {
     unsigned(tree, child(tree, node, 2))
 }
 
-fn validate_thread_directive(sexp.Tree tree, int node) → void ⇥ envelope.HirError {
+fn validate_thread_directive(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
     let string word ← tag(tree, node)
 
     if word ≢ "lane" and word ≢ "ordered" then throw variant Malformed { reason = "invalid collective thread directive", node = node }
 }
 
-fn validate_reduction_op(types.Tables tables, int node) → void ⇥ envelope.HirError {
+fn validate_reduction_op(types.Tables tables, signed node) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let string otag ← tag(tree, child(tree, node, 0))
 
@@ -586,7 +586,7 @@ fn validate_reduction_op(types.Tables tables, int node) → void ⇥ envelope.Hi
     }
 }
 
-fn validate_direction(types.Tables tables, int node) → void ⇥ envelope.HirError {
+fn validate_direction(types.Tables tables, signed node) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let string dtag ← tag(tree, child(tree, node, 0))
 
@@ -602,13 +602,13 @@ fn validate_direction(types.Tables tables, int node) → void ⇥ envelope.HirEr
     }
 }
 
-fn validate_group_domain(sexp.Tree tree, int node) → void ⇥ envelope.HirError {
+fn validate_group_domain(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
     if nil(tree, node) then return
 
     shape(tree, node, "group-domain", -1)
 
     for range 1 ‥ arity(tree, node) let i {
-        let int domain ← child(tree, node, i)
+        let signed domain ← child(tree, node, i)
         let string dtag ← tag(tree, child(tree, domain, 0))
 
         if dtag ≡ "integer-range" {
@@ -626,7 +626,7 @@ fn validate_group_domain(sexp.Tree tree, int node) → void ⇥ envelope.HirErro
     }
 }
 
-fn validate_policy_pattern(types.Tables tables, int node, int depth) → void ⇥ envelope.HirError {
+fn validate_policy_pattern(types.Tables tables, signed node, signed depth) → void ⇥ envelope.HirError {
     if depth ≻ 128 then throw variant LimitExceeded { reason = "policy pattern depth exceeded" }
 
     let sexp.Tree tree ← tables.artifact.tree
@@ -649,7 +649,7 @@ fn validate_policy_pattern(types.Tables tables, int node, int depth) → void �
     }
 }
 
-fn decode_pattern_at(types.Tables tables, int node, int depth) → Pattern ⇥ envelope.HirError {
+fn decode_pattern_at(types.Tables tables, signed node, signed depth) → Pattern ⇥ envelope.HirError {
     if depth ≻ 128 then throw variant LimitExceeded { reason = "pattern depth exceeded" }
 
     if node ≺ 0 or node ≽ tables.artifact.tree.nodes.length() then throw variant InvalidReference { reason = "pattern node out of range" }
@@ -665,27 +665,27 @@ fn decode_pattern_at(types.Tables tables, int node, int depth) → Pattern ⇥ e
     elif ptag ≡ "binding" {
         shape(tree, node, ptag, 3)
         let envelope.DefId def ← envelope.decode_def(tree, child(tree, node, 1), owner)
-        let int name_idx ← symbol_index(tables, child(tree, node, 2))
+        let signed name_idx ← symbol_index(tables, child(tree, node, 2))
         return variant PatternBinding { definition = def, name = envelope.SymbolId { owner = owner, index = name_idx } }
     }
     elif ptag ≡ "alias" {
         shape(tree, node, ptag, 4)
         let envelope.DefId def ← envelope.decode_def(tree, child(tree, node, 1), owner)
-        let int name_idx ← symbol_index(tables, child(tree, node, 2))
-        let int inner ← child(tree, node, 3)
+        let signed name_idx ← symbol_index(tables, child(tree, node, 2))
+        let signed inner ← child(tree, node, 3)
         let Pattern ? ← decode_pattern_at(tables, inner, depth + 1)
         return variant PatternAlias { definition = def, name = envelope.SymbolId { owner = owner, index = name_idx }, inner_node = inner }
     }
     elif ptag ≡ "variant" {
-        let int count ← arity(tree, node)
+        let signed count ← arity(tree, node)
 
         if count ≺ 2 then throw variant Malformed { reason = "invalid variant pattern arity", node = node }
 
         let envelope.DefId def ← envelope.decode_def(tree, child(tree, node, 1), owner)
-        mut list<int> subs ← []
+        mut list<signed> subs ← []
 
         for range 2 ‥ count let i {
-            let int sub ← child(tree, node, i)
+            let signed sub ← child(tree, node, i)
             let Pattern ? ← decode_pattern_at(tables, sub, depth + 1)
             subs.append(sub)
         }
@@ -694,16 +694,16 @@ fn decode_pattern_at(types.Tables tables, int node, int depth) → Pattern ⇥ e
     }
     elif ptag ≡ "type-test" {
         shape(tree, node, ptag, 4)
-        let int ty_idx ← validate_type_id(tables, child(tree, node, 1), "pattern type outside table")
-        let int cand_node ← child(tree, node, 2)
+        let signed ty_idx ← validate_type_id(tables, child(tree, node, 1), "pattern type outside table")
+        let signed cand_node ← child(tree, node, 2)
         mut envelope.DefId cand ← envelope.DefId { owner = owner, raw = -1 }
 
         if ¬ nil(tree, cand_node) then cand ← envelope.decode_def(tree, cand_node, owner)
 
-        let int bind_node ← child(tree, node, 3)
+        let signed bind_node ← child(tree, node, 3)
         mut bool has_binding ← false
         mut envelope.DefId bind_def ← envelope.DefId { owner = owner, raw = -1 }
-        mut int bind_name ← -1
+        mut signed bind_name ← -1
 
         if ¬ nil(tree, bind_node) {
             shape(tree, bind_node, "binding", 3)
@@ -720,10 +720,10 @@ fn decode_pattern_at(types.Tables tables, int node, int depth) → Pattern ⇥ e
 
         if family ≢ "record" and family ≢ "tensor" then throw variant Malformed { reason = "invalid pattern family", node = node }
 
-        let int bind_node ← child(tree, node, 2)
+        let signed bind_node ← child(tree, node, 2)
         mut bool has_binding ← false
         mut envelope.DefId bind_def ← envelope.DefId { owner = owner, raw = -1 }
-        mut int bind_name ← -1
+        mut signed bind_name ← -1
 
         if ¬ nil(tree, bind_node) {
             shape(tree, bind_node, "binding", 3)
@@ -732,18 +732,18 @@ fn decode_pattern_at(types.Tables tables, int node, int depth) → Pattern ⇥ e
             bind_name ← symbol_index(tables, child(tree, bind_node, 2))
         }
 
-        let int resolved_node ← child(tree, node, 3)
-        mut int resolved_idx ← -1
+        let signed resolved_node ← child(tree, node, 3)
+        mut signed resolved_idx ← -1
 
         if ¬ nil(tree, resolved_node) then resolved_idx ← validate_type_id(tables, resolved_node, "pattern type outside table")
 
         return variant PatternFamily { family = family, has_binding = has_binding, binding_def = bind_def, binding_name = envelope.SymbolId { owner = owner, index = bind_name }, resolved = envelope.TypeId { owner = owner, index = resolved_idx } }
     }
     elif ptag ≡ "or" {
-        mut list<int> subs ← []
+        mut list<signed> subs ← []
 
         for range 1 ‥ arity(tree, node) let i {
-            let int sub ← child(tree, node, i)
+            let signed sub ← child(tree, node, i)
             let Pattern ? ← decode_pattern_at(tables, sub, depth + 1)
             subs.append(sub)
         }
@@ -765,43 +765,43 @@ fn decode_pattern_at(types.Tables tables, int node, int depth) → Pattern ⇥ e
 }
 
 @ public
-fn decode_pattern(types.Tables tables, int node) → Pattern ⇥ envelope.HirError {
+fn decode_pattern(types.Tables tables, signed node) → Pattern ⇥ envelope.HirError {
     return decode_pattern_at(tables, node, 0)
 }
 
-fn decode_statement_node(types.Tables tables, int statement) → Statement ⇥ envelope.HirError {
+fn decode_statement_node(types.Tables tables, signed statement) → Statement ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let envelope.OwnerId owner ← tables.artifact.owner
     shape(tree, statement, "statement", 4)
-    let int id ← unsigned(tree, child(tree, statement, 1))
+    let signed id ← unsigned(tree, child(tree, statement, 1))
     validate_span(tables, child(tree, statement, 2))
-    let int payload ← child(tree, statement, 3)
+    let signed payload ← child(tree, statement, 3)
     let string kind ← tag(tree, child(tree, payload, 0))
-    mut int expression ← -1
-    mut int local_index ← -1
-    mut int local_name ← -1
+    mut signed expression ← -1
+    mut signed local_index ← -1
+    mut signed local_name ← -1
     mut envelope.DefId definition ← envelope.DefId { owner = owner, raw = -1 }
-    mut list<int> nested_expressions ← []
-    mut list<int> nested_blocks ← []
+    mut list<signed> nested_expressions ← []
+    mut list<signed> nested_blocks ← []
 
     if kind ≡ "local-statement" {
         shape(tree, payload, kind, 2)
-        let int value ← child(tree, payload, 1)
+        let signed value ← child(tree, payload, 1)
         shape(tree, value, "local", 10)
         definition ← envelope.decode_def(tree, child(tree, value, 1), owner)
         local_name ← symbol_index(tables, child(tree, value, 2))
-        let int type_node ← child(tree, value, 3)
+        let signed type_node ← child(tree, value, 3)
 
         if ¬ nil(tree, type_node) then local_index ← validate_type_id(tables, type_node, "local type outside table")
 
-        let int init_node ← child(tree, value, 4)
+        let signed init_node ← child(tree, value, 4)
 
         if ¬ nil(tree, init_node) then expression ← init_node
 
         expect_bool(tree, child(tree, value, 5))
         expect_bool(tree, child(tree, value, 6))
         expect_bool(tree, child(tree, value, 7))
-        let int await_store ← child(tree, value, 8)
+        let signed await_store ← child(tree, value, 8)
 
         if ¬ nil(tree, await_store) then validate_store(tables, await_store)
 
@@ -815,7 +815,7 @@ fn decode_statement_node(types.Tables tables, int statement) → Statement ⇥ e
     }
     elif kind ≡ "return" or kind ≡ "return-thread" {
         shape(tree, payload, kind, 2)
-        let int value ← child(tree, payload, 1)
+        let signed value ← child(tree, payload, 1)
 
         if ¬ nil(tree, value) then expression ← value
     }
@@ -831,7 +831,7 @@ fn decode_statement_node(types.Tables tables, int statement) → Statement ⇥ e
     }
     elif kind ≡ "guard" {
         for range 1 ‥ arity(tree, payload) let i {
-            let int clause ← child(tree, payload, i)
+            let signed clause ← child(tree, payload, i)
             shape(tree, clause, "clause", 4)
             nested_expressions.append(child(tree, clause, 1))
             nested_blocks.append(child(tree, clause, 2))
@@ -846,12 +846,12 @@ fn decode_statement_node(types.Tables tables, int statement) → Statement ⇥ e
 }
 
 @ public
-fn decode_block(types.Tables tables, int node) → Block ⇥ envelope.HirError {
+fn decode_block(types.Tables tables, signed node) → Block ⇥ envelope.HirError {
     if node ≺ 0 or node ≽ tables.artifact.tree.nodes.length() then throw variant InvalidReference { reason = "block node out of range" }
 
     let sexp.Tree tree ← tables.artifact.tree
     shape(tree, node, "block", 7)
-    let int sequence ← child(tree, node, 1)
+    let signed sequence ← child(tree, node, 1)
     shape(tree, sequence, "statements", -1)
     mut list<Statement> statements ← []
 
@@ -859,17 +859,17 @@ fn decode_block(types.Tables tables, int node) → Block ⇥ envelope.HirError {
         statements.append(decode_statement_node(tables, child(tree, sequence, i)))
     }
 
-    mut int tail ← child(tree, node, 2)
+    mut signed tail ← child(tree, node, 2)
 
     if nil(tree, tail) then tail ← -1
 
     validate_span(tables, child(tree, node, 3))
-    let int discipline ← child(tree, node, 4)
+    let signed discipline ← child(tree, node, 4)
     shape(tree, discipline, "discipline", 4)
     expect_bool(tree, child(tree, discipline, 1))
     expect_bool(tree, child(tree, discipline, 2))
     expect_bool(tree, child(tree, discipline, 3))
-    let int breakable ← child(tree, node, 5)
+    let signed breakable ← child(tree, node, 5)
 
     if ¬ nil(tree, breakable) {
         let string bkind ← tag(tree, breakable)
@@ -877,7 +877,7 @@ fn decode_block(types.Tables tables, int node) → Block ⇥ envelope.HirError {
         if bkind ≢ "do" and bkind ≢ "all" and bkind ≢ "batch" and bkind ≢ "device" and bkind ≢ "eligible" then throw variant Malformed { reason = "invalid breakable kind", node = breakable }
     }
 
-    let int end_node ← child(tree, node, 6)
+    let signed end_node ← child(tree, node, 6)
 
     if ¬ nil(tree, end_node) {
         shape(tree, end_node, "end", 3)
@@ -888,7 +888,7 @@ fn decode_block(types.Tables tables, int node) → Block ⇥ envelope.HirError {
     return Block { statements = statements, tail = tail, owner = tables.artifact.owner }
 }
 
-fn referenced_def(types.Tables tables, int node) → envelope.DefId ⇥ envelope.HirError {
+fn referenced_def(types.Tables tables, signed node) → envelope.DefId ⇥ envelope.HirError {
     let envelope.DefId definition ← envelope.decode_def(tables.artifact.tree, node, tables.artifact.owner)
 
     # Rust load_sexp accepts the reserved builtin band without a declaration.
@@ -897,23 +897,23 @@ fn referenced_def(types.Tables tables, int node) → envelope.DefId ⇥ envelope
     return definition
 }
 
-fn conversion_member_value(sexp.Tree tree, int node) → void ⇥ envelope.HirError {
+fn conversion_member_value(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
     let string raw ← signed_i128(tree, node)
     let list<b8> bytes ↤ raw
-    mut int start ← 0
+    mut signed start ← 0
     mut bool negative ← false
-    let int first ↤ bytes[0] ↦ u8
+    let signed first ↤ bytes[0] ↦ u8
 
     if first ≡ 43 or first ≡ 45 {
         start ← 1
         negative ← first ≡ 45
     }
 
-    for ∞ while start ≺ bytes.length() and (bytes[start] ↦ u8) ↦ int ≡ 48 {
+    for ∞ while start ≺ bytes.length() and (bytes[start] ↦ u8) ↦ signed ≡ 48 {
         start ↑
     }
 
-    let int digits ← bytes.length() - start
+    let signed digits ← bytes.length() - start
     let string magnitude ↤ bytes[start ‥ bytes.length()] ⊥ ""
     mut string limit ← "9223372036854775807"
 
@@ -922,7 +922,7 @@ fn conversion_member_value(sexp.Tree tree, int node) → void ⇥ envelope.HirEr
     if digits ≻ 19 or (digits ≡ 19 and magnitude ≻ limit) then throw variant Malformed { reason = "conversion member value out of range", node = node }
 }
 
-fn validate_conversion_route(types.Tables tables, int node) → void ⇥ envelope.HirError {
+fn validate_conversion_route(types.Tables tables, signed node) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let string kind ← tag(tree, child(tree, node, 0))
 
@@ -933,21 +933,21 @@ fn validate_conversion_route(types.Tables tables, int node) → void ⇥ envelop
     }
     elif kind ≡ "enum-route" {
         shape(tree, node, kind, 3)
-        let int row ← child(tree, node, 1)
+        let signed row ← child(tree, node, 1)
         let string row_kind ← tag(tree, child(tree, row, 0))
 
         if row_kind ≢ "to-int" and row_kind ≢ "from-int" and row_kind ≢ "to-string" then throw variant Malformed { reason = "invalid conversion row", node = row }
 
         shape(tree, row, row_kind, 1)
-        let int members ← child(tree, node, 2)
+        let signed members ← child(tree, node, 2)
         shape(tree, members, "members", -1)
 
         for range 1 ‥ arity(tree, members) let i {
-            let int member ← child(tree, members, i)
+            let signed member ← child(tree, members, i)
             shape(tree, member, "conversion-member", 4)
             referenced_def(tables, child(tree, member, 1))
             symbol_index(tables, child(tree, member, 2))
-            let int value ← child(tree, member, 3)
+            let signed value ← child(tree, member, 3)
             let string value_kind ← tag(tree, child(tree, value, 0))
 
             if value_kind ≡ "none" {
@@ -967,19 +967,19 @@ fn validate_conversion_route(types.Tables tables, int node) → void ⇥ envelop
     }
 }
 
-fn append_call_args(types.Tables tables, int args_node, mut list<int> children) → void ⇥ envelope.HirError {
+fn append_call_args(types.Tables tables, signed args_node, mut list<signed> children) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     shape(tree, args_node, "arguments", -1)
 
     for range 1 ‥ arity(tree, args_node) let i {
-        let int arg ← child(tree, args_node, i)
+        let signed arg ← child(tree, args_node, i)
         shape(tree, arg, "argument", 6)
-        let int name_node ← child(tree, arg, 1)
+        let signed name_node ← child(tree, arg, 1)
 
         if ¬ nil(tree, name_node) then symbol_index(tables, name_node)
 
         expect_bool(tree, child(tree, arg, 2))
-        let int marker_node ← child(tree, arg, 3)
+        let signed marker_node ← child(tree, arg, 3)
 
         if ¬ nil(tree, marker_node) and ¬ is_valid_marker(tag(tree, marker_node)) then throw variant Malformed { reason = "invalid argument marker", node = marker_node }
 
@@ -988,7 +988,7 @@ fn append_call_args(types.Tables tables, int args_node, mut list<int> children) 
     }
 }
 
-fn validate_call_parts(types.Tables tables, int types_node, int args_node, int err_node, mut list<int> children) → void ⇥ envelope.HirError {
+fn validate_call_parts(types.Tables tables, signed types_node, signed args_node, signed err_node, mut list<signed> children) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     shape(tree, types_node, "types", -1)
 
@@ -1001,12 +1001,12 @@ fn validate_call_parts(types.Tables tables, int types_node, int args_node, int e
     if ¬ nil(tree, err_node) then referenced_def(tables, err_node)
 }
 
-fn append_catch(types.Tables tables, int catch_node, mut list<int> blocks) → void ⇥ envelope.HirError {
+fn append_catch(types.Tables tables, signed catch_node, mut list<signed> blocks) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     shape(tree, catch_node, "catch", 6)
     envelope.decode_def(tree, child(tree, catch_node, 1), tables.artifact.owner)
     symbol_index(tables, child(tree, catch_node, 2))
-    let int ty_node ← child(tree, catch_node, 3)
+    let signed ty_node ← child(tree, catch_node, 3)
 
     if ¬ nil(tree, ty_node) then validate_type_id(tables, ty_node, "catch type outside table")
 
@@ -1014,7 +1014,7 @@ fn append_catch(types.Tables tables, int catch_node, mut list<int> blocks) → v
     validate_span(tables, child(tree, catch_node, 5))
 }
 
-fn append_parameter(types.Tables tables, int param_node, mut list<int> children) → void ⇥ envelope.HirError {
+fn append_parameter(types.Tables tables, signed param_node, mut list<signed> children) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     shape(tree, param_node, "parameter", 9)
     envelope.decode_def(tree, child(tree, param_node, 1), tables.artifact.owner)
@@ -1026,14 +1026,14 @@ fn append_parameter(types.Tables tables, int param_node, mut list<int> children)
 
     expect_bool(tree, child(tree, param_node, 5))
     expect_bool(tree, child(tree, param_node, 6))
-    let int default_node ← child(tree, param_node, 7)
+    let signed default_node ← child(tree, param_node, 7)
 
     if ¬ nil(tree, default_node) then children.append(default_node)
 
     validate_span(tables, child(tree, param_node, 8))
 }
 
-fn append_guard(types.Tables tables, int guard_node, mut list<int> children) → void ⇥ envelope.HirError {
+fn append_guard(types.Tables tables, signed guard_node, mut list<signed> children) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
 
     if nil(tree, guard_node) then return
@@ -1046,11 +1046,11 @@ fn append_guard(types.Tables tables, int guard_node, mut list<int> children) →
     children.append(child(tree, guard_node, 2))
 }
 
-fn append_optional_expr(sexp.Tree tree, int node, mut list<int> children) → void {
+fn append_optional_expr(sexp.Tree tree, signed node, mut list<signed> children) → void {
     if ¬ nil(tree, node) then children.append(node)
 }
 
-fn append_expressions_list(types.Tables tables, int node, mut list<int> children) → void ⇥ envelope.HirError {
+fn append_expressions_list(types.Tables tables, signed node, mut list<signed> children) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     shape(tree, node, "expressions", -1)
 
@@ -1059,22 +1059,22 @@ fn append_expressions_list(types.Tables tables, int node, mut list<int> children
     }
 }
 
-fn append_field_steps(types.Tables tables, int node, mut list<int> blocks) → void ⇥ envelope.HirError {
+fn append_field_steps(types.Tables tables, signed node, mut list<signed> blocks) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     shape(tree, node, "field-steps", -1)
 
     for range 1 ‥ arity(tree, node) let i {
-        let int step ← child(tree, node, i)
+        let signed step ← child(tree, node, i)
         shape(tree, step, "field-step", 3)
         symbol_index(tables, child(tree, step, 1))
         blocks.append(child(tree, step, 2))
     }
 }
 
-fn append_object_field(types.Tables tables, int node, mut list<int> children) → void ⇥ envelope.HirError {
+fn append_object_field(types.Tables tables, signed node, mut list<signed> children) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     shape(tree, node, "object-field", 3)
-    let int key ← child(tree, node, 1)
+    let signed key ← child(tree, node, 1)
     let string ktag ← tag(tree, child(tree, key, 0))
 
     if ktag ≡ "ident" or ktag ≡ "string" {
@@ -1092,11 +1092,11 @@ fn append_object_field(types.Tables tables, int node, mut list<int> children) �
     append_optional_expr(tree, child(tree, node, 2), mut children)
 }
 
-fn decode_optional_chain_or_non_null(types.Tables tables, int payload, string kind, mut list<int> children) → string ⇥ envelope.HirError {
+fn decode_optional_chain_or_non_null(types.Tables tables, signed payload, string kind, mut list<signed> children) → string ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     shape(tree, payload, kind, 3)
     children.append(child(tree, payload, 1))
-    let int access ← child(tree, payload, 2)
+    let signed access ← child(tree, payload, 2)
     let string detail ← tag(tree, child(tree, access, 0))
 
     if detail ≡ "value" and kind ≡ "non-null" {
@@ -1121,7 +1121,7 @@ fn decode_optional_chain_or_non_null(types.Tables tables, int payload, string ki
     return detail
 }
 
-fn validate_range_kind(sexp.Tree tree, int node) → string ⇥ envelope.HirError {
+fn validate_range_kind(sexp.Tree tree, signed node) → string ⇥ envelope.HirError {
     let string kind ← tag(tree, node)
 
     if kind ≢ "inclusive" and kind ≢ "exclusive" then throw variant Malformed { reason = "invalid range kind", node = node }
@@ -1129,38 +1129,38 @@ fn validate_range_kind(sexp.Tree tree, int node) → string ⇥ envelope.HirErro
     return kind
 }
 
-fn validate_range_step_fact(sexp.Tree tree, int node) → void ⇥ envelope.HirError {
+fn validate_range_step_fact(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
     let string fact ← tag(tree, node)
 
     if fact ≢ "absent" and fact ≢ "known-positive" and fact ≢ "known-nonpositive" and fact ≢ "unknown" then throw variant Malformed { reason = "invalid range step fact", node = node }
 }
 
 @ public
-fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.HirError {
+fn decode_expression(types.Tables tables, signed node) → Expression ⇥ envelope.HirError {
     if node ≺ 0 or node ≽ tables.artifact.tree.nodes.length() then throw variant InvalidReference { reason = "expression node out of range" }
 
     let sexp.Tree tree ← tables.artifact.tree
     let envelope.OwnerId owner ← tables.artifact.owner
     shape(tree, node, "expression", 5)
-    let int id ← unsigned(tree, child(tree, node, 1))
+    let signed id ← unsigned(tree, child(tree, node, 1))
     validate_span(tables, child(tree, node, 2))
-    let int type_node ← child(tree, node, 3)
-    mut int index ← -1
+    let signed type_node ← child(tree, node, 3)
+    mut signed index ← -1
 
     if ¬ nil(tree, type_node) then index ← validate_type_id(tables, type_node, "expression type outside table")
 
-    let int payload ← child(tree, node, 4)
+    let signed payload ← child(tree, node, 4)
     let string kind ← tag(tree, child(tree, payload, 0))
     mut string detail ← ""
     mut envelope.DefId definition ← envelope.DefId { owner = owner, raw = -1 }
-    mut list<int> children ← []
-    mut list<int> blocks ← []
+    mut list<signed> children ← []
+    mut list<signed> blocks ← []
     mut string literal_value ← ""
-    mut int literal_spelling ← -1
-    mut int conversion_target ← -1
-    mut int conversion_parameters ← -1
-    mut int conversion_route ← -1
-    mut int conversion_store ← -1
+    mut signed literal_spelling ← -1
+    mut signed conversion_target ← -1
+    mut signed conversion_parameters ← -1
+    mut signed conversion_route ← -1
+    mut signed conversion_store ← -1
 
     if kind ≡ "path" {
         shape(tree, payload, kind, 2)
@@ -1178,7 +1178,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
     }
     elif kind ≡ "embed" {
         shape(tree, payload, kind, 2)
-        let int sym_node ← child(tree, payload, 1)
+        let signed sym_node ← child(tree, payload, 1)
         symbol_index(tables, sym_node)
         literal_value ← string_atom(tree, sym_node)
     }
@@ -1207,7 +1207,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
     elif kind ≡ "method-call" {
         shape(tree, payload, kind, 6)
         children.append(child(tree, payload, 1))
-        let int name_node ← child(tree, payload, 2)
+        let signed name_node ← child(tree, payload, 2)
         symbol_index(tables, name_node)
         detail ← string_atom(tree, name_node)
         validate_call_parts(tables, child(tree, payload, 3), child(tree, payload, 4), child(tree, payload, 5), mut children)
@@ -1215,7 +1215,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
     elif kind ≡ "gradient" {
         shape(tree, payload, kind, 3)
         children.append(child(tree, payload, 1))
-        let int selectors ← child(tree, payload, 2)
+        let signed selectors ← child(tree, payload, 2)
         shape(tree, selectors, "selectors", -1)
 
         for range 1 ‥ arity(tree, selectors) let i {
@@ -1225,7 +1225,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
     elif kind ≡ "field" {
         shape(tree, payload, kind, 3)
         children.append(child(tree, payload, 1))
-        let int field ← child(tree, payload, 2)
+        let signed field ← child(tree, payload, 2)
         symbol_index(tables, field)
         detail ← string_atom(tree, field)
     }
@@ -1245,30 +1245,30 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
         shape(tree, payload, kind, 5)
         children.append(child(tree, payload, 1))
         blocks.append(child(tree, payload, 2))
-        let int then_catch ← child(tree, payload, 3)
+        let signed then_catch ← child(tree, payload, 3)
 
         if ¬ nil(tree, then_catch) then append_catch(tables, then_catch, mut blocks)
 
-        let int else_block ← child(tree, payload, 4)
+        let signed else_block ← child(tree, payload, 4)
 
         if ¬ nil(tree, else_block) then blocks.append(else_block)
     }
     elif kind ≡ "match" {
         shape(tree, payload, kind, 4)
-        let int subjects ← child(tree, payload, 1)
+        let signed subjects ← child(tree, payload, 1)
         shape(tree, subjects, "subjects", -1)
 
         for range 1 ‥ arity(tree, subjects) let i {
             children.append(child(tree, subjects, i))
         }
 
-        let int arms ← child(tree, payload, 2)
+        let signed arms ← child(tree, payload, 2)
         shape(tree, arms, "arms", -1)
 
         for range 1 ‥ arity(tree, arms) let i {
-            let int arm ← child(tree, arms, i)
+            let signed arm ← child(tree, arms, i)
             shape(tree, arm, "arm", 4)
-            let int patterns ← child(tree, arm, 1)
+            let signed patterns ← child(tree, arm, 1)
             shape(tree, patterns, "patterns", -1)
 
             for range 1 ‥ arity(tree, patterns) let p {
@@ -1283,15 +1283,15 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
     }
     elif kind ≡ "policy-dispatch" {
         shape(tree, payload, kind, 5)
-        let int param_node ← child(tree, payload, 1)
+        let signed param_node ← child(tree, payload, 1)
         symbol_index(tables, param_node)
         detail ← string_atom(tree, param_node)
         validate_span(tables, child(tree, payload, 2))
-        let int arms ← child(tree, payload, 3)
+        let signed arms ← child(tree, payload, 3)
         shape(tree, arms, "arms", -1)
 
         for range 1 ‥ arity(tree, arms) let i {
-            let int arm ← child(tree, arms, i)
+            let signed arm ← child(tree, arms, i)
             shape(tree, arm, "arm", 5)
             validate_policy_pattern(tables, child(tree, arm, 1), 0)
             expect_bool(tree, child(tree, arm, 2))
@@ -1303,10 +1303,10 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
     }
     elif kind ≡ "policy-test" {
         shape(tree, payload, kind, 5)
-        let int param_node ← child(tree, payload, 1)
+        let signed param_node ← child(tree, payload, 1)
         symbol_index(tables, param_node)
         detail ← string_atom(tree, param_node)
-        let int member_node ← child(tree, payload, 2)
+        let signed member_node ← child(tree, payload, 2)
         symbol_index(tables, member_node)
         literal_value ← string_atom(tree, member_node)
         expect_bool(tree, child(tree, payload, 3))
@@ -1322,7 +1322,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
         validate_thread(tree, child(tree, payload, 3))
         definition ← envelope.decode_def(tree, child(tree, payload, 4), owner)
         symbol_index(tables, child(tree, payload, 5))
-        let int bty ← child(tree, payload, 6)
+        let signed bty ← child(tree, payload, 6)
 
         if ¬ nil(tree, bty) then validate_type_id(tables, bty, "binding type outside table")
 
@@ -1365,14 +1365,14 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
         append_field_steps(tables, child(tree, payload, 9), mut blocks)
     }
     elif kind ≡ "map-fields" {
-        let int count ← arity(tree, payload)
+        let signed count ← arity(tree, payload)
 
         if count ≢ 7 and count ≢ 9 then throw variant Malformed { reason = "invalid map-fields arity", node = payload }
 
         children.append(child(tree, payload, 1))
         definition ← envelope.decode_def(tree, child(tree, payload, 2), owner)
         symbol_index(tables, child(tree, payload, 3))
-        let int conv_ty ← child(tree, payload, 4)
+        let signed conv_ty ← child(tree, payload, 4)
 
         if ¬ nil(tree, conv_ty) then conversion_target ← validate_type_id(tables, conv_ty, "field map conversion type outside table")
 
@@ -1380,24 +1380,24 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
         append_field_steps(tables, child(tree, payload, 6), mut blocks)
 
         if count ≡ 9 {
-            let int additional ← child(tree, payload, 7)
+            let signed additional ← child(tree, payload, 7)
             shape(tree, additional, "map-sources", -1)
 
             for range 1 ‥ arity(tree, additional) let i {
-                let int src ← child(tree, additional, i)
+                let signed src ← child(tree, additional, i)
                 shape(tree, src, "map-source", 4)
                 children.append(child(tree, src, 1))
                 envelope.decode_def(tree, child(tree, src, 2), owner)
                 symbol_index(tables, child(tree, src, 3))
             }
 
-            let int nb ← child(tree, payload, 8)
+            let signed nb ← child(tree, payload, 8)
 
             if ¬ nil(tree, nb) then validate_binding(tables, nb)
         }
     }
     elif kind ≡ "range" {
-        let int count ← arity(tree, payload)
+        let signed count ← arity(tree, payload)
 
         if count ≢ 6 and count ≢ 7 and count ≢ 8 then throw variant Malformed { reason = "invalid range arity", node = payload }
 
@@ -1437,7 +1437,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
     }
     elif kind ≡ "array" {
         for range 1 ‥ arity(tree, payload) let i {
-            let int elem ← child(tree, payload, i)
+            let signed elem ← child(tree, payload, i)
             let string etag ← tag(tree, child(tree, elem, 0))
 
             if etag ≡ "element" or etag ≡ "spread" {
@@ -1456,11 +1456,11 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
     elif kind ≡ "struct-literal" {
         shape(tree, payload, kind, 3)
         definition ← envelope.decode_def(tree, child(tree, payload, 1), owner)
-        let int fields ← child(tree, payload, 2)
+        let signed fields ← child(tree, payload, 2)
         shape(tree, fields, "fields", -1)
 
         for range 1 ‥ arity(tree, fields) let i {
-            let int fv ← child(tree, fields, i)
+            let signed fv ← child(tree, fields, i)
             shape(tree, fv, "field-value", 3)
             symbol_index(tables, child(tree, fv, 1))
             children.append(child(tree, fv, 2))
@@ -1468,14 +1468,14 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
     }
     elif kind ≡ "tuple" {
         shape(tree, payload, kind, 3)
-        let int elems ← child(tree, payload, 1)
+        let signed elems ← child(tree, payload, 1)
         shape(tree, elems, "elements", -1)
 
         for range 1 ‥ arity(tree, elems) let i {
             children.append(child(tree, elems, i))
         }
 
-        let int explicit_types ← child(tree, payload, 2)
+        let signed explicit_types ← child(tree, payload, 2)
 
         if ¬ nil(tree, explicit_types) {
             shape(tree, explicit_types, "types", -1)
@@ -1487,10 +1487,10 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
     }
     elif kind ≡ "format-call" {
         shape(tree, payload, kind, 3)
-        let int tmpl ← child(tree, payload, 1)
+        let signed tmpl ← child(tree, payload, 1)
         symbol_index(tables, tmpl)
         literal_value ← string_atom(tree, tmpl)
-        let int args ← child(tree, payload, 2)
+        let signed args ← child(tree, payload, 2)
         shape(tree, args, "arguments", -1)
 
         for range 1 ‥ arity(tree, args) let i {
@@ -1515,24 +1515,24 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
         shape(tree, payload, kind, 4)
         blocks.append(child(tree, payload, 1))
         children.append(child(tree, payload, 2))
-        let int err_ty ← child(tree, payload, 3)
+        let signed err_ty ← child(tree, payload, 3)
 
         if ¬ nil(tree, err_ty) then validate_type_id(tables, err_ty, "error type outside table")
     }
     elif kind ≡ "closure" {
         shape(tree, payload, kind, 5)
-        let int params ← child(tree, payload, 1)
+        let signed params ← child(tree, payload, 1)
         shape(tree, params, "parameters", -1)
 
         for range 1 ‥ arity(tree, params) let i {
             append_parameter(tables, child(tree, params, i), mut children)
         }
 
-        let int ret_ty ← child(tree, payload, 2)
+        let signed ret_ty ← child(tree, payload, 2)
 
         if ¬ nil(tree, ret_ty) then validate_type_id(tables, ret_ty, "parameter type outside table")
 
-        let int err_ty ← child(tree, payload, 3)
+        let signed err_ty ← child(tree, payload, 3)
 
         if ¬ nil(tree, err_ty) then validate_type_id(tables, err_ty, "parameter type outside table")
 
@@ -1542,7 +1542,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
         shape(tree, payload, kind, 4)
         children.append(child(tree, payload, 1))
         conversion_target ← validate_type_id(tables, child(tree, payload, 2), "ascribe target type outside table")
-        let int entries ← child(tree, payload, 3)
+        let signed entries ← child(tree, payload, 3)
 
         if ¬ nil(tree, entries) {
             shape(tree, entries, "entries", -1)
@@ -1575,7 +1575,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
     }
     elif kind ≡ "route" {
         shape(tree, payload, kind, 3)
-        let int route_node ← child(tree, payload, 1)
+        let signed route_node ← child(tree, payload, 1)
         symbol_index(tables, route_node)
         detail ← string_atom(tree, route_node)
         append_optional_expr(tree, child(tree, payload, 2), mut children)
@@ -1597,7 +1597,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
     elif kind ≡ "format" {
         shape(tree, payload, kind, 3)
         children.append(child(tree, payload, 1))
-        let int spec_node ← child(tree, payload, 2)
+        let signed spec_node ← child(tree, payload, 2)
         symbol_index(tables, spec_node)
         detail ← string_atom(tree, spec_node)
     }
@@ -1605,15 +1605,15 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
         shape(tree, payload, kind, 15)
         validate_reduction_op(tables, child(tree, payload, 1))
         children.append(child(tree, payload, 2))
-        let int locksteps ← child(tree, payload, 3)
+        let signed locksteps ← child(tree, payload, 3)
         shape(tree, locksteps, "locksteps", -1)
 
         for range 1 ‥ arity(tree, locksteps) let i {
-            let int ls ← child(tree, locksteps, i)
+            let signed ls ← child(tree, locksteps, i)
             shape(tree, ls, "lockstep", 4)
             children.append(child(tree, ls, 1))
             validate_binding(tables, child(tree, ls, 2))
-            let int raw_b ← child(tree, ls, 3)
+            let signed raw_b ← child(tree, ls, 3)
 
             if ¬ nil(tree, raw_b) then validate_binding(tables, raw_b)
         }
@@ -1621,22 +1621,22 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
         validate_bindings(tables, child(tree, payload, 4))
         validate_bindings(tables, child(tree, payload, 5))
         append_optional_expr(tree, child(tree, payload, 6), mut children)
-        let int filum ← child(tree, payload, 7)
+        let signed filum ← child(tree, payload, 7)
 
         if ¬ nil(tree, filum) then validate_thread_directive(tree, filum)
 
-        let int bind ← child(tree, payload, 8)
+        let signed bind ← child(tree, payload, 8)
 
         if ¬ nil(tree, bind) then validate_binding(tables, bind)
 
         append_optional_expr(tree, child(tree, payload, 9), mut children)
-        let int body_node ← child(tree, payload, 10)
+        let signed body_node ← child(tree, payload, 10)
 
         if ¬ nil(tree, body_node) then blocks.append(body_node)
 
         append_optional_expr(tree, child(tree, payload, 11), mut children)
         expect_bool(tree, child(tree, payload, 12))
-        let int prelude ← child(tree, payload, 13)
+        let signed prelude ← child(tree, payload, 13)
         shape(tree, prelude, "prelude", -1)
 
         for range 1 ‥ arity(tree, prelude) let i {
@@ -1653,7 +1653,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
             }
         }
 
-        let int raw_binding ← child(tree, payload, 14)
+        let signed raw_binding ← child(tree, payload, 14)
 
         if ¬ nil(tree, raw_binding) then validate_binding(tables, raw_binding)
     }
@@ -1667,7 +1667,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
         shape(tree, payload, kind, 6)
         children.append(child(tree, payload, 1))
         validate_binding(tables, child(tree, payload, 2))
-        let int state_ty ← child(tree, payload, 3)
+        let signed state_ty ← child(tree, payload, 3)
 
         if ¬ nil(tree, state_ty) then conversion_target ← validate_type_id(tables, state_ty, "state type outside table")
 
@@ -1698,11 +1698,11 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
         if detail ≢ "values" and detail ≢ "keys" then throw variant Malformed { reason = "invalid sort source", node = payload }
 
         children.append(child(tree, payload, 3))
-        let int bind ← child(tree, payload, 4)
+        let signed bind ← child(tree, payload, 4)
 
         if ¬ nil(tree, bind) then validate_binding(tables, bind)
 
-        let int body_node ← child(tree, payload, 5)
+        let signed body_node ← child(tree, payload, 5)
 
         if ¬ nil(tree, body_node) then blocks.append(body_node)
 
@@ -1720,7 +1720,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
 
         conversion_target ← validate_type_id(tables, child(tree, payload, 3), "shaped comparison type outside table")
         validate_index_id(tables, child(tree, payload, 4), "shaped comparison index outside table")
-        let int operands ← child(tree, payload, 5)
+        let signed operands ← child(tree, payload, 5)
         let string broadcast ← tag(tree, child(tree, operands, 0))
 
         if broadcast ≢ "shapes" and broadcast ≢ "shape_scalar" and broadcast ≢ "scalar_shape" then throw variant Malformed { reason = "invalid shaped comparison broadcast mode", node = operands }
@@ -1756,7 +1756,7 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
 
         if detail ≢ "print" and detail ≢ "debug" and detail ≢ "warn" and detail ≢ "write" then throw variant Malformed { reason = "invalid output kind", node = payload }
 
-        let int args ← child(tree, payload, 2)
+        let signed args ← child(tree, payload, 2)
         shape(tree, args, "arguments", -1)
 
         for range 1 ‥ arity(tree, args) let i {
@@ -1773,18 +1773,18 @@ fn decode_expression(types.Tables tables, int node) → Expression ⇥ envelope.
 # Carried conversion verdicts are unit-local; -1 means no verdict was carried.
 # The unit selects its own verdict table, including provider-local facts.
 @ public
-fn conversion_verdict(module.Unit unit, Expression expression) → int ⇥ envelope.HirError {
+fn conversion_verdict(module.Unit unit, Expression expression) → signed ⇥ envelope.HirError {
     envelope.check_owner(unit.tables.artifact.owner, expression.owner)
     let sexp.Tree tree ← unit.tables.artifact.tree
-    let int verdicts ← unit.conversion_verdicts
+    let signed verdicts ← unit.conversion_verdicts
     shape(tree, verdicts, "conversion-policy-verdicts", -1)
-    mut int result ← -1
+    mut signed result ← -1
 
     for range 1 ‥ arity(tree, verdicts) let i {
-        let int row ← child(tree, verdicts, i)
+        let signed row ← child(tree, verdicts, i)
         shape(tree, row, "verdict", 3)
-        let int id ← unsigned(tree, child(tree, row, 1))
-        let int mask ← unsigned(tree, child(tree, row, 2))
+        let signed id ← unsigned(tree, child(tree, row, 1))
+        let signed mask ← unsigned(tree, child(tree, row, 2))
 
         if mask ≻ 65535 then throw variant Malformed { reason = "conversion verdict overflow", node = row }
 
@@ -1855,7 +1855,7 @@ fn lookup_parameter_path(types.Tables tables, module.Function function, Expressi
     throw variant InvalidReference { reason = "parameter definition not found in function" }
 }
 
-fn push_walk_item(mut list<int> stack_node, mut list<bool> stack_is_block, int top, int node, bool is_block, int max_nodes) → int ⇥ envelope.HirError {
+fn push_walk_item(mut list<signed> stack_node, mut list<bool> stack_is_block, signed top, signed node, bool is_block, signed max_nodes) → signed ⇥ envelope.HirError {
     if top ≽ max_nodes then throw variant LimitExceeded { reason = "expression budget exceeded" }
 
     if top ≺ stack_node.length() {
@@ -1870,25 +1870,25 @@ fn push_walk_item(mut list<int> stack_node, mut list<bool> stack_is_block, int t
     return top + 1
 }
 
-fn walk_items(types.Tables tables, list<int> init_nodes, list<bool> init_blocks, int max_nodes) → list<Expression> ⇥ envelope.HirError {
+fn walk_items(types.Tables tables, list<signed> init_nodes, list<bool> init_blocks, signed max_nodes) → list<Expression> ⇥ envelope.HirError {
     if max_nodes ≺ 0 then throw variant LimitExceeded { reason = "negative expression budget" }
 
-    mut list<int> stack_node ← []
+    mut list<signed> stack_node ← []
     mut list<bool> stack_is_block ← []
-    mut int top ← 0
-    mut int init_idx ← init_nodes.length()
+    mut signed top ← 0
+    mut signed init_idx ← init_nodes.length()
 
     for ∞ while init_idx ≻ 0 {
         init_idx ↓
         top ← push_walk_item(mut stack_node, mut stack_is_block, top, init_nodes[init_idx], init_blocks[init_idx], max_nodes)
     }
 
-    mut int block_steps ← 0
+    mut signed block_steps ← 0
     mut list<Expression> result ← []
 
     for ∞ while top ≻ 0 {
         top ↓
-        let int node ← stack_node[top]
+        let signed node ← stack_node[top]
         let bool is_block ← stack_is_block[top]
 
         if is_block {
@@ -1899,12 +1899,12 @@ fn walk_items(types.Tables tables, list<int> init_nodes, list<bool> init_blocks,
 
             if nested.tail ≽ 0 then top ← push_walk_item(mut stack_node, mut stack_is_block, top, nested.tail, false, max_nodes)
 
-            mut int stmt_idx ← nested.statements.length()
+            mut signed stmt_idx ← nested.statements.length()
 
             for ∞ while stmt_idx ≻ 0 {
                 stmt_idx ↓
                 let Statement st ← nested.statements[stmt_idx]
-                mut int ci ← st.nested_expressions.length()
+                mut signed ci ← st.nested_expressions.length()
 
                 for ∞ while ci ≻ 0 {
                     ci ↓
@@ -1922,14 +1922,14 @@ fn walk_items(types.Tables tables, list<int> init_nodes, list<bool> init_blocks,
 
             let Expression current ← decode_expression(tables, node)
             result.append(current)
-            mut int bidx ← current.blocks.length()
+            mut signed bidx ← current.blocks.length()
 
             for ∞ while bidx ≻ 0 {
                 bidx ↓
                 top ← push_walk_item(mut stack_node, mut stack_is_block, top, current.blocks[bidx], true, max_nodes)
             }
 
-            mut int index ← current.children.length()
+            mut signed index ← current.children.length()
 
             for ∞ while index ≻ 0 {
                 index ↓
@@ -1945,7 +1945,7 @@ fn walk_items(types.Tables tables, list<int> init_nodes, list<bool> init_blocks,
 # left-to-right child order. The explicit budget bounds work even for
 # caller-constructed cyclic trees.
 @ public
-fn walk_expression(types.Tables tables, int root, int max_nodes) → list<Expression> ⇥ envelope.HirError {
+fn walk_expression(types.Tables tables, signed root, signed max_nodes) → list<Expression> ⇥ envelope.HirError {
     if max_nodes ≺ 0 then throw variant LimitExceeded { reason = "negative expression budget" }
 
     return walk_items(tables, [root], [false], max_nodes)
@@ -1954,12 +1954,12 @@ fn walk_expression(types.Tables tables, int root, int max_nodes) → list<Expres
 # Statement expressions (including nested guard clauses and blocks) followed by
 # the optional tail, each in preorder.
 @ public
-fn walk_block(types.Tables tables, Block block, int max_nodes) → list<Expression> ⇥ envelope.HirError {
+fn walk_block(types.Tables tables, Block block, signed max_nodes) → list<Expression> ⇥ envelope.HirError {
     envelope.check_owner(tables.artifact.owner, block.owner)
 
     if max_nodes ≺ 0 then throw variant LimitExceeded { reason = "negative expression budget" }
 
-    mut list<int> roots ← []
+    mut list<signed> roots ← []
     mut list<bool> root_is_block ← []
 
     for from block.statements let statement {

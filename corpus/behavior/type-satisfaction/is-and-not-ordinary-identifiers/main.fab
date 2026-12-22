@@ -7,17 +7,17 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn is(int x) → int {
+fn is(signed x) → signed {
     return x * 2
 }
 
-fn not(int x) → int {
+fn not(signed x) → signed {
     return x + 10
 }
 
-fn add_ordinary_names() → int {
-    let int is ← 1
-    let int not ← 2
+fn add_ordinary_names() → signed {
+    let signed is ← 1
+    let signed not ← 2
     return is + not
 }
 
@@ -26,8 +26,8 @@ main {
     console.out ⇇ "§\n"(is(3))
     console.out ⇇ "§\n"(not(4))
 
-    let int ∪ string v ← 5
-    console.out ⇇ "§\n"(v ⊨ int ∪ string)
+    let signed ∪ string v ← 5
+    console.out ⇇ "§\n"(v ⊨ signed ∪ string)
     console.out ⇇ "§\n"(v ⊭ string)
 }
 

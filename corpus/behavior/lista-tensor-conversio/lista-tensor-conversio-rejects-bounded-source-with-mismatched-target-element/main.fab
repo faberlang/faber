@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1382"]
 
 +++ faber
-functio selecta(lista<numerus, [8]> src) → tensor<textus, [8]> {
+functio selecta(lista<signatus, [8]> src) → tensor<textus, [8]> {
   redde src ↦ tensor<textus, [8]>
 }

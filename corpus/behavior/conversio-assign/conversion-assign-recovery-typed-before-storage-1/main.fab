@@ -5,6 +5,6 @@ diagnostics = ["E0861"]
 
 +++ faber
 incipit {
-  varia numerus count ← 0
+  varia signatus count ← 0
   count ↤ "x" ⊥ "fallback"
 }

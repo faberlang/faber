@@ -11,7 +11,7 @@ import from "norma:console"
 # `none` is a map key beside ordinary keys: it is stored, read back, and
 # deleted without disturbing them.
 main {
-    mut map<int ∪ none, string> m ← empty
+    mut map<signed ∪ none, string> m ← empty
     m.put(null, "nothing")
     m.put(5, "five")
     console.out ⇇ "§\n"(m.length())

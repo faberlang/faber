@@ -7,17 +7,17 @@ target = "rust"
 +++ faber
 import from "norma:console"
 
-fn method<size N>(mut heap<int, size N, via desc> h) → void ⇥ string {
+fn method<size N>(mut heap<signed, size N, via desc> h) → void ⇥ string {
     h.push(99)
 }
 
-fn operator<size N>(mut heap<int, size N, via desc> h) → void ⇥ string {
+fn operator<size N>(mut heap<signed, size N, via desc> h) → void ⇥ string {
     h ⇇ 99
 }
 
 main {
-    mut heap<int> scratch ← empty
-    mut heap<int, size 2, via desc> full ← empty
+    mut heap<signed> scratch ← empty
+    mut heap<signed, size 2, via desc> full ← empty
     full.push(1)
     full ⇇ 4
 
@@ -41,7 +41,7 @@ main {
     console.out ⇇ "§\n"(full.pop() coalesce 0)
     console.out ⇇ "§\n"(full.pop() coalesce 0)
 
-    mut heap<int, size 0, via desc> zero ← empty
+    mut heap<signed, size 0, via desc> zero ← empty
 
     do {
         method(mut zero)

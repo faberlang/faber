@@ -3,11 +3,11 @@ locale = "la"
 diagnostics = ["E0836"]
 
 +++ faber
-functio pete() fiet → numerus ⇥ textus {
+functio pete() fiet → signatus ⇥ textus {
     iace "malum"
 }
 
-functio flumen() flumen → numerus {
+functio flumen() flumen → signatus {
     cede exspecta pete()
 }
 

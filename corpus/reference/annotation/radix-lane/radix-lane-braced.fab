@@ -34,7 +34,7 @@ import from "norma:console"
 # =============================================================================
 
 @ radix { lane = "hir-direct" }
-fn loss() → int {
+fn loss() → signed {
     return 1
 }
 

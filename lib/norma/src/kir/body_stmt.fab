@@ -13,8 +13,8 @@ import from "norma:kir/wire_util" let wu
 import from "norma:kir/body"
 import from "norma:kir/body_meta" let bm
 
-fn decode_let_or_assign(sexp.Tree tree, string kind, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_let_or_assign(sexp.Tree tree, string kind, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft(kind, "stmt")
     wu.fields(tree, p, ["var", "value"])
     d.var ← wu.number(tree, wu.field(tree, p, "var", 2), 4294967295)
@@ -22,11 +22,11 @@ fn decode_let_or_assign(sexp.Tree tree, string kind, int p, body.Pending item, m
     return body.freeze_node(d)
 }
 
-fn decode_var(sexp.Tree tree, int p, body.Pending item, list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+fn decode_var(sexp.Tree tree, signed p, body.Pending item, list<body.Pending> queue) → body.Node ⇥ wire.WireError {
     mut body.NodeDraft d ← body.new_draft("Var", "stmt")
     wu.fields(tree, p, ["var", "ty"])
     d.var ← wu.number(tree, wu.field(tree, p, "var", 2), 4294967295)
-    let int type_id ← wu.field(tree, p, "ty", 2)
+    let signed type_id ← wu.field(tree, p, "ty", 2)
     d.type_node ← type_id
 
     if wire.symbol(tree, wire.child(tree, type_id, 0)) ≡ "string" {
@@ -36,7 +36,7 @@ fn decode_var(sexp.Tree tree, int p, body.Pending item, list<body.Pending> queue
     }
 
     let string tk ← wu.tag(tree, type_id)
-    let int tp ← wu.payload(tree, type_id)
+    let signed tp ← wu.payload(tree, type_id)
     d.type_kind ← tk
 
     switch tk {
@@ -53,9 +53,9 @@ fn decode_var(sexp.Tree tree, int p, body.Pending item, list<body.Pending> queue
     return body.freeze_node(d)
 }
 
-fn decode_store(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
-    let int count ← wire.arity(tree, p) - 1
+fn decode_store(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
+    let signed count ← wire.arity(tree, p) - 1
     mut body.NodeDraft d ← body.new_draft("Store", "stmt")
     d.align ← "Element"
 
@@ -81,8 +81,8 @@ fn decode_store(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending>
     return body.freeze_node(d)
 }
 
-fn decode_if(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_if(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft("If", "stmt")
     wu.fields(tree, p, ["cond", "then_block", "else_block"])
     bm.add_field(tree, p, "cond", 3, "expr", depth, item.budget, item.max_depth, mut queue, mut d.children)
@@ -91,21 +91,21 @@ fn decode_if(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> qu
     return body.freeze_node(d)
 }
 
-fn decode_loop(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_loop(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft("Loop", "stmt")
     wu.fields(tree, p, ["body"])
     bm.add_field(tree, p, "body", 1, "block", depth, item.budget, item.max_depth, mut queue, mut d.children)
     return body.freeze_node(d)
 }
 
-fn decode_for(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_for(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft("For", "stmt")
     wu.fields(tree, p, ["var", "from", "to", "step", "law", "body"])
     d.size_node ← wu.field(tree, p, "step", 6)
     bm.size_shape(tree, d.size_node, item, queue.length())
-    let int law ← wu.field(tree, p, "law", 6)
+    let signed law ← wu.field(tree, p, "law", 6)
 
     if wire.symbol(tree, wire.child(tree, law, 0)) ≡ "null" {
         wire.expect_arity(tree, law, 1)
@@ -121,7 +121,7 @@ fn decode_for(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> q
     return body.freeze_node(d)
 }
 
-fn decode_fence(sexp.Tree tree, int p) → body.Node ⇥ wire.WireError {
+fn decode_fence(sexp.Tree tree, signed p) → body.Node ⇥ wire.WireError {
     mut body.NodeDraft d ← body.new_draft("Fence", "stmt")
     wu.fields(tree, p, ["scope", "order"])
     d.text ← wu.choice(tree, wu.field(tree, p, "scope", 2), ["Workgroup", "Device"])
@@ -129,8 +129,8 @@ fn decode_fence(sexp.Tree tree, int p) → body.Node ⇥ wire.WireError {
     return body.freeze_node(d)
 }
 
-fn decode_atomic(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_atomic(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft("Atomic", "stmt")
     wu.fields(tree, p, ["op", "target", "value", "expected", "scope", "order", "result"])
     d.op ← wu.choice(tree, wu.field(tree, p, "op", 7), ["Add", "Min", "Max", "And", "Or", "Xor", "Exchange", "CompareExchange"])
@@ -138,7 +138,7 @@ fn decode_atomic(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending
     d.policy ← wu.choice(tree, wu.field(tree, p, "order", 7), ["Relaxed", "Acquire", "Release", "AcquireRelease"])
     bm.add_field(tree, p, "target", 7, "place", depth, item.budget, item.max_depth, mut queue, mut d.children)
     bm.add_field(tree, p, "value", 7, "expr", depth, item.budget, item.max_depth, mut queue, mut d.children)
-    let int expected_node ← wu.field(tree, p, "expected", 7)
+    let signed expected_node ← wu.field(tree, p, "expected", 7)
     mut bool has_expected ← false
 
     if wire.symbol(tree, wire.child(tree, expected_node, 0)) ≡ "null" {
@@ -149,7 +149,7 @@ fn decode_atomic(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending
         bm.push(mut queue, mut d.children, expected_node, "expr", depth, item.budget, item.max_depth)
     }
 
-    let int result_node ← wu.field(tree, p, "result", 7)
+    let signed result_node ← wu.field(tree, p, "result", 7)
     mut bool has_result ← false
 
     if wire.symbol(tree, wire.child(tree, result_node, 0)) ≡ "null" {
@@ -165,19 +165,19 @@ fn decode_atomic(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending
     return body.freeze_node(d)
 }
 
-fn decode_fold(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_fold(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft("Fold", "stmt")
     wu.fields(tree, p, ["op", "ty", "domain", "scope", "order", "result"])
     d.op ← wu.choice(tree, wu.field(tree, p, "op", 6), ["Sum", "Product", "Max", "Min", "ArgMax", "ArgMin", "All", "Any", "Count", "Mean"])
     d.ty ← wu.scalar(tree, wu.field(tree, p, "ty", 6))
     d.text ← wu.choice(tree, wu.field(tree, p, "scope", 6), ["Serial", "Subgroup", "Workgroup", "Grid"])
     let bm.FoldOrderInfo ord ← bm.decode_fold_order(tree, wu.field(tree, p, "order", 6), item, queue.length())
-    let int dom ← wu.field(tree, p, "domain", 6)
+    let signed dom ← wu.field(tree, p, "domain", 6)
     wu.fields(tree, dom, ["count", "index", "elem"])
-    let int dom_count ← wu.field(tree, dom, "count", 3)
+    let signed dom_count ← wu.field(tree, dom, "count", 3)
     bm.size_shape(tree, dom_count, item, queue.length() + ord.used)
-    let int dom_index ← wu.number(tree, wu.field(tree, dom, "index", 3), 4294967295)
+    let signed dom_index ← wu.number(tree, wu.field(tree, dom, "index", 3), 4294967295)
     d.var ← wu.number(tree, wu.field(tree, p, "result", 6), 4294967295)
     d.size_node ← dom_count
     bm.add_field(tree, dom, "elem", 3, "expr", depth, item.budget, item.max_depth, mut queue, mut d.children)
@@ -186,18 +186,18 @@ fn decode_fold(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> 
     return body.freeze_node(d)
 }
 
-fn decode_scan(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_scan(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft("Scan", "stmt")
     wu.fields(tree, p, ["op", "total", "domain", "order", "output"])
     d.op ← wu.choice(tree, wu.field(tree, p, "op", 5), ["Sum", "Product", "Max", "Min"])
     d.text ← wu.choice(tree, wu.field(tree, p, "total", 5), ["Inclusive", "Exclusive"])
     let bm.ScanOrderInfo ord ← bm.decode_scan_order(tree, wu.field(tree, p, "order", 5), item, queue.length())
-    let int dom ← wu.field(tree, p, "domain", 5)
+    let signed dom ← wu.field(tree, p, "domain", 5)
     wu.fields(tree, dom, ["count", "index", "elem"])
-    let int dom_count ← wu.field(tree, dom, "count", 3)
+    let signed dom_count ← wu.field(tree, dom, "count", 3)
     bm.size_shape(tree, dom_count, item, queue.length() + ord.used)
-    let int dom_index ← wu.number(tree, wu.field(tree, dom, "index", 3), 4294967295)
+    let signed dom_index ← wu.number(tree, wu.field(tree, dom, "index", 3), 4294967295)
     d.size_node ← dom_count
     bm.add_field(tree, dom, "elem", 3, "expr", depth, item.budget, item.max_depth, mut queue, mut d.children)
     bm.add_field(tree, p, "output", 5, "place", depth, item.budget, item.max_depth, mut queue, mut d.children)
@@ -206,8 +206,8 @@ fn decode_scan(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> 
     return body.freeze_node(d)
 }
 
-fn decode_frag_fill(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_frag_fill(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft("FragFill", "stmt")
     wu.fields(tree, p, ["frag", "spec", "value"])
     let bm.FragSpecInfo spec ← bm.decode_frag_spec(tree, wu.field(tree, p, "spec", 3))
@@ -219,8 +219,8 @@ fn decode_frag_fill(sexp.Tree tree, int p, body.Pending item, mut list<body.Pend
     return body.freeze_node(d)
 }
 
-fn decode_frag_load(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_frag_load(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft("FragLoad", "stmt")
     wu.fields(tree, p, ["frag", "spec", "from", "pitch", "transpose"])
     let bm.FragSpecInfo spec ← bm.decode_frag_spec(tree, wu.field(tree, p, "spec", 5))
@@ -234,39 +234,39 @@ fn decode_frag_load(sexp.Tree tree, int p, body.Pending item, mut list<body.Pend
     return body.freeze_node(d)
 }
 
-fn decode_frag_store(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_frag_store(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft("FragStore", "stmt")
     wu.fields(tree, p, ["frag", "to", "pitch", "epilogue"])
     d.var ← wu.number(tree, wu.field(tree, p, "frag", 4), 4294967295)
     bm.add_field(tree, p, "to", 4, "place", depth, item.budget, item.max_depth, mut queue, mut d.children)
     bm.add_field(tree, p, "pitch", 4, "expr", depth, item.budget, item.max_depth, mut queue, mut d.children)
-    let int epilogue ← bm.decode_epilogue(tree, wu.field(tree, p, "epilogue", 4), depth, item.budget, item.max_depth, mut queue, mut d.children, mut tables)
+    let signed epilogue ← bm.decode_epilogue(tree, wu.field(tree, p, "epilogue", 4), depth, item.budget, item.max_depth, mut queue, mut d.children, mut tables)
     d.meta ← tables.frags.length()
     tables.frags.append(body.FragMeta { frag ← d.var, elem ← "", m ← 0, n ← 0, k ← 0, transpose ← false, a ← -1, b ← -1, acc ← -1, epilogue ← epilogue })
     return body.freeze_node(d)
 }
 
-fn decode_tile_mma(sexp.Tree tree, int p, mut body.Tables tables) → body.Node ⇥ wire.WireError {
+fn decode_tile_mma(sexp.Tree tree, signed p, mut body.Tables tables) → body.Node ⇥ wire.WireError {
     mut body.NodeDraft d ← body.new_draft("TileMma", "stmt")
     wu.fields(tree, p, ["spec", "a", "b", "acc"])
     let bm.FragSpecInfo spec ← bm.decode_frag_spec(tree, wu.field(tree, p, "spec", 4))
-    let int a ← wu.number(tree, wu.field(tree, p, "a", 4), 4294967295)
-    let int b ← wu.number(tree, wu.field(tree, p, "b", 4), 4294967295)
-    let int acc ← wu.number(tree, wu.field(tree, p, "acc", 4), 4294967295)
+    let signed a ← wu.number(tree, wu.field(tree, p, "a", 4), 4294967295)
+    let signed b ← wu.number(tree, wu.field(tree, p, "b", 4), 4294967295)
+    let signed acc ← wu.number(tree, wu.field(tree, p, "acc", 4), 4294967295)
     d.ty ← spec.elem
     d.meta ← tables.frags.length()
     tables.frags.append(body.FragMeta { frag ← -1, elem ← spec.elem, m ← spec.m, n ← spec.n, k ← spec.k, transpose ← false, a ← a, b ← b, acc ← acc, epilogue ← -1 })
     return body.freeze_node(d)
 }
 
-fn decode_matmul2d(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_matmul2d(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft("Matmul2d", "stmt")
     wu.fields(tree, p, ["tile_m", "tile_n", "simdgroups", "transpose_right", "elem", "acc", "out_elem", "a", "b", "c", "m", "n", "k", "tile_row", "tile_col"])
-    let int tile_m ← wu.number(tree, wu.field(tree, p, "tile_m", 15), 65535)
-    let int tile_n ← wu.number(tree, wu.field(tree, p, "tile_n", 15), 65535)
-    let int simdgroups ← wu.number(tree, wu.field(tree, p, "simdgroups", 15), 255)
+    let signed tile_m ← wu.number(tree, wu.field(tree, p, "tile_m", 15), 65535)
+    let signed tile_n ← wu.number(tree, wu.field(tree, p, "tile_n", 15), 65535)
+    let signed simdgroups ← wu.number(tree, wu.field(tree, p, "simdgroups", 15), 255)
     let bool transpose_right ← wu.boolean_value(tree, wu.field(tree, p, "transpose_right", 15))
     let string elem ← wu.scalar(tree, wu.field(tree, p, "elem", 15))
     let string acc ← wu.scalar(tree, wu.field(tree, p, "acc", 15))
@@ -286,12 +286,12 @@ fn decode_matmul2d(sexp.Tree tree, int p, body.Pending item, mut list<body.Pendi
     return body.freeze_node(d)
 }
 
-fn decode_fault(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
-    let int depth ← item.depth + 1
+fn decode_fault(sexp.Tree tree, signed p, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+    let signed depth ← item.depth + 1
     mut body.NodeDraft d ← body.new_draft("Fault", "stmt")
     wu.fields(tree, p, ["code", "detail"])
     d.var ← wu.number(tree, wu.field(tree, p, "code", 2), 4294967295)
-    let int detail_node ← wu.field(tree, p, "detail", 2)
+    let signed detail_node ← wu.field(tree, p, "detail", 2)
 
     if wire.symbol(tree, wire.child(tree, detail_node, 0)) ≡ "null" {
         wire.expect_arity(tree, detail_node, 1)
@@ -304,7 +304,7 @@ fn decode_fault(sexp.Tree tree, int p, body.Pending item, mut list<body.Pending>
 }
 
 @ public
-fn decode(sexp.Tree tree, int id, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
+fn decode(sexp.Tree tree, signed id, body.Pending item, mut list<body.Pending> queue, mut body.Tables tables) → body.Node ⇥ wire.WireError {
     if wire.symbol(tree, wire.child(tree, id, 0)) ≡ "string" {
         switch wu.text(tree, id) {
             case "Break" then return body.leaf_node("Break", "stmt")
@@ -315,7 +315,7 @@ fn decode(sexp.Tree tree, int id, body.Pending item, mut list<body.Pending> queu
     }
 
     let string kind ← wu.tag(tree, id)
-    let int p ← wu.payload(tree, id)
+    let signed p ← wu.payload(tree, id)
 
     switch kind {
         case "Let" then return decode_let_or_assign(tree, kind, p, item, mut queue)

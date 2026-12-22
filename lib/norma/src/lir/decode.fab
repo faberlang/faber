@@ -11,15 +11,15 @@ import from "norma:lir/types"
 import from "norma:lir/ir"
 import from "norma:lir/program"
 
-const int U8_MAX = 255
-const int U32_MAX = 4294967295
-const int I8_MIN = -128
-const int I8_MAX = 127
-const int I16_MIN = -32768
-const int I16_MAX = 32767
-const int I32_MIN = -2147483648
-const int I32_MAX = 2147483647
-const int MAX_ATOM_CHARS = 65536
+const signed U8_MAX = 255
+const signed U32_MAX = 4294967295
+const signed I8_MIN = -128
+const signed I8_MAX = 127
+const signed I16_MIN = -32768
+const signed I16_MAX = 32767
+const signed I32_MIN = -2147483648
+const signed I32_MAX = 2147483647
+const signed MAX_ATOM_CHARS = 65536
 
 fn is_syntax_limit(string reason) → bool {
     switch reason {
@@ -53,7 +53,7 @@ fn parse_tree(list<b8> raw, types.LirLimits limits) → sexp.Tree ⇥ types.Code
     }
 }
 
-fn w_arity(sexp.Tree tree, int id, string ctx) → int ⇥ types.CodecError {
+fn w_arity(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
     do {
         return wire.arity(tree, id)
     }
@@ -63,7 +63,7 @@ fn w_arity(sexp.Tree tree, int id, string ctx) → int ⇥ types.CodecError {
     }
 }
 
-fn w_child(sexp.Tree tree, int id, int index, string ctx) → int ⇥ types.CodecError {
+fn w_child(sexp.Tree tree, signed id, signed index, string ctx) → signed ⇥ types.CodecError {
     do {
         return wire.child(tree, id, index)
     }
@@ -73,7 +73,7 @@ fn w_child(sexp.Tree tree, int id, int index, string ctx) → int ⇥ types.Code
     }
 }
 
-fn w_atom_kind(sexp.Tree tree, int id, string ctx) → int ⇥ types.CodecError {
+fn w_atom_kind(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
     do {
         return wire.hir_atom_kind(tree, id, MAX_ATOM_CHARS)
     }
@@ -83,8 +83,8 @@ fn w_atom_kind(sexp.Tree tree, int id, string ctx) → int ⇥ types.CodecError 
     }
 }
 
-fn expect_sym(sexp.Tree tree, int id, string ctx) → string ⇥ types.CodecError {
-    let int kind ← w_atom_kind(tree, id, ctx)
+fn expect_sym(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
+    let signed kind ← w_atom_kind(tree, id, ctx)
 
     if kind ≢ 0 then throw malformed("expected symbol for " + ctx)
 
@@ -97,9 +97,9 @@ fn expect_sym(sexp.Tree tree, int id, string ctx) → string ⇥ types.CodecErro
     }
 }
 
-fn try_sym(sexp.Tree tree, int id) → string {
+fn try_sym(sexp.Tree tree, signed id) → string {
     do {
-        let int kind ← wire.hir_atom_kind(tree, id, MAX_ATOM_CHARS)
+        let signed kind ← wire.hir_atom_kind(tree, id, MAX_ATOM_CHARS)
 
         if kind ≢ 0 then return ""
 
@@ -111,7 +111,7 @@ fn try_sym(sexp.Tree tree, int id) → string {
     }
 }
 
-fn expect_str(sexp.Tree tree, int id, string ctx) → string ⇥ types.CodecError {
+fn expect_str(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
     do {
         return wire.string_atom(tree, id)
     }
@@ -121,15 +121,15 @@ fn expect_str(sexp.Tree tree, int id, string ctx) → string ⇥ types.CodecErro
     }
 }
 
-fn parse_decimal_i64(string text, string ctx) → int ⇥ types.CodecError {
+fn parse_decimal_i64(string text, string ctx) → signed ⇥ types.CodecError {
     let list<b8> bytes ↤ text
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
 
     if n ≡ 0 then throw malformed("invalid integer for " + ctx)
 
-    mut int start ← 0
+    mut signed start ← 0
     mut bool negative ← false
-    let int first ↤ bytes[0] ↦ u8
+    let signed first ↤ bytes[0] ↦ u8
 
     if first ≡ 43 or first ≡ 45 {
         start ← 1
@@ -138,19 +138,19 @@ fn parse_decimal_i64(string text, string ctx) → int ⇥ types.CodecError {
 
     if start ≡ n then throw malformed("invalid integer for " + ctx)
 
-    mut int sig ← start
+    mut signed sig ← start
 
-    for ∞ while sig ≺ n and (bytes[sig] ↦ u8) ↦ int ≡ 48 {
+    for ∞ while sig ≺ n and (bytes[sig] ↦ u8) ↦ signed ≡ 48 {
         sig ↑
     }
 
     for range start ‥ n let i {
-        let int c ↤ bytes[i] ↦ u8
+        let signed c ↤ bytes[i] ↦ u8
 
         if c ≺ 48 or c ≻ 57 then throw malformed("invalid integer for " + ctx)
     }
 
-    let int digits ← n - sig
+    let signed digits ← n - sig
 
     if digits ≡ 0 then return 0
 
@@ -167,10 +167,10 @@ fn parse_decimal_i64(string text, string ctx) → int ⇥ types.CodecError {
         if digits ≻ 19 or (digits ≡ 19 and mag ≻ i64_max) then throw malformed("integer out of range for " + ctx)
     }
 
-    mut int acc ← 0
+    mut signed acc ← 0
 
     for range sig ‥ n let i {
-        let int d ← ((bytes[i] ↦ u8) ↦ int) - 48
+        let signed d ← ((bytes[i] ↦ u8) ↦ signed) - 48
         acc ← acc * 10 + d
     }
 
@@ -179,14 +179,14 @@ fn parse_decimal_i64(string text, string ctx) → int ⇥ types.CodecError {
     return acc
 }
 
-fn expect_u32(sexp.Tree tree, int id, string ctx) → int ⇥ types.CodecError {
-    let int kind ← w_atom_kind(tree, id, ctx)
+fn expect_u32(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
+    let signed kind ← w_atom_kind(tree, id, ctx)
 
     if kind ≢ 2 then throw malformed("expected uint for " + ctx)
 
     do {
         let string text ← wire.symbol(tree, id)
-        let int value ← parse_decimal_i64(text, ctx)
+        let signed value ← parse_decimal_i64(text, ctx)
 
         if value ≺ 0 or value ≻ U32_MAX then throw malformed("u32 out of range for " + ctx)
 
@@ -198,8 +198,8 @@ fn expect_u32(sexp.Tree tree, int id, string ctx) → int ⇥ types.CodecError {
     }
 }
 
-fn expect_i64(sexp.Tree tree, int id, string ctx) → int ⇥ types.CodecError {
-    let int kind ← w_atom_kind(tree, id, ctx)
+fn expect_i64(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
+    let signed kind ← w_atom_kind(tree, id, ctx)
 
     if kind ≢ 1 and kind ≢ 2 then throw malformed("expected integer for " + ctx)
 
@@ -213,8 +213,8 @@ fn expect_i64(sexp.Tree tree, int id, string ctx) → int ⇥ types.CodecError {
     }
 }
 
-fn expect_i128_str(sexp.Tree tree, int id, string ctx) → string ⇥ types.CodecError {
-    let int kind ← w_atom_kind(tree, id, ctx)
+fn expect_i128_str(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
+    let signed kind ← w_atom_kind(tree, id, ctx)
 
     if kind ≢ 1 and kind ≢ 2 then throw malformed("expected integer for " + ctx)
 
@@ -230,23 +230,23 @@ fn expect_i128_str(sexp.Tree tree, int id, string ctx) → string ⇥ types.Code
 
 fn canonical_i128(string text) → string {
     let list<b8> bytes ↤ text
-    let int n ← bytes.length()
-    mut int start ← 0
+    let signed n ← bytes.length()
+    mut signed start ← 0
     mut bool negative ← false
-    let int first ↤ bytes[0] ↦ u8
+    let signed first ↤ bytes[0] ↦ u8
 
     if first ≡ 43 or first ≡ 45 {
         start ← 1
         negative ← first ≡ 45
     }
 
-    mut int sig ← start
+    mut signed sig ← start
 
-    for ∞ while sig ≺ n and (bytes[sig] ↦ u8) ↦ int ≡ 48 {
+    for ∞ while sig ≺ n and (bytes[sig] ↦ u8) ↦ signed ≡ 48 {
         sig ↑
     }
 
-    let int digits ← n - sig
+    let signed digits ← n - sig
 
     if digits ≡ 0 then return "+0"
 
@@ -261,8 +261,8 @@ fn canonical_i128(string text) → string {
     return mag
 }
 
-fn expect_bool(sexp.Tree tree, int id, string ctx) → bool ⇥ types.CodecError {
-    let int kind ← w_atom_kind(tree, id, ctx)
+fn expect_bool(sexp.Tree tree, signed id, string ctx) → bool ⇥ types.CodecError {
+    let signed kind ← w_atom_kind(tree, id, ctx)
 
     if kind ≢ 3 then throw malformed("malformed " + ctx)
 
@@ -276,7 +276,7 @@ fn expect_bool(sexp.Tree tree, int id, string ctx) → bool ⇥ types.CodecError
     }
 }
 
-fn is_nil(sexp.Tree tree, int id) → bool {
+fn is_nil(sexp.Tree tree, signed id) → bool {
     do {
         return wire.hir_atom_kind(tree, id, MAX_ATOM_CHARS) ≡ 5
     }
@@ -286,8 +286,8 @@ fn is_nil(sexp.Tree tree, int id) → bool {
     }
 }
 
-fn expect_float_raw(sexp.Tree tree, int id, string ctx) → string ⇥ types.CodecError {
-    let int kind ← w_atom_kind(tree, id, ctx)
+fn expect_float_raw(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
+    let signed kind ← w_atom_kind(tree, id, ctx)
 
     if kind ≢ 6 then throw malformed("expected " + ctx)
 
@@ -316,32 +316,32 @@ fn expect_float_raw(sexp.Tree tree, int id, string ctx) → string ⇥ types.Cod
     return text
 }
 
-fn parse_prefixed_id(sexp.Tree tree, int id, string prefix) → int ⇥ types.CodecError {
+fn parse_prefixed_id(sexp.Tree tree, signed id, string prefix) → signed ⇥ types.CodecError {
     let string s ← expect_sym(tree, id, prefix)
 
     if ¬ s.starts_with(prefix) then throw malformed("expected `§<n>`, got `§`"(prefix, s))
 
     let list<b8> bytes ↤ s
-    let int start ← prefix.length()
-    let int n ← bytes.length()
+    let signed start ← prefix.length()
+    let signed n ← bytes.length()
 
     if start ≽ n then throw malformed("invalid id `§`"(s))
 
     for range start ‥ n let i {
-        let int c ↤ bytes[i] ↦ u8
+        let signed c ↤ bytes[i] ↦ u8
 
         if c ≺ 48 or c ≻ 57 then throw malformed("invalid id `§`"(s))
     }
 
     let string rest ↤ bytes[start ‥ n] ⊥ ""
-    let int value ← parse_decimal_i64(rest, prefix)
+    let signed value ← parse_decimal_i64(rest, prefix)
 
     if value ≺ 0 or value ≻ U32_MAX then throw malformed("invalid id `§`"(s))
 
     return value
 }
 
-fn parse_ty_node(sexp.Tree tree, int id) → types.Ty ⇥ types.CodecError {
+fn parse_ty_node(sexp.Tree tree, signed id) → types.Ty ⇥ types.CodecError {
     let string name ← expect_sym(tree, id, "type")
     let types.Ty ∪ none ty ← types.parse_ty(name)
 
@@ -350,12 +350,12 @@ fn parse_ty_node(sexp.Tree tree, int id) → types.Ty ⇥ types.CodecError {
     return ty
 }
 
-fn parse_sig(sexp.Tree tree, int id) → types.Sig ⇥ types.CodecError {
-    let int n ← w_arity(tree, id, "sig")
+fn parse_sig(sexp.Tree tree, signed id) → types.Sig ⇥ types.CodecError {
+    let signed n ← w_arity(tree, id, "sig")
 
     if n ≢ 4 or try_sym(tree, w_child(tree, id, 0, "sig")) ≢ "sig" then throw malformed("malformed sig")
 
-    let int cc_node ← w_child(tree, id, 1, "cc")
+    let signed cc_node ← w_child(tree, id, 1, "cc")
 
     if w_arity(tree, cc_node, "cc") ≢ 2 or try_sym(tree, w_child(tree, cc_node, 0, "cc")) ≢ "cc" then throw malformed("malformed cc")
 
@@ -364,8 +364,8 @@ fn parse_sig(sexp.Tree tree, int id) → types.Sig ⇥ types.CodecError {
 
     if cc ≡ null then throw malformed("unknown cc `§`"(cc_name))
 
-    let int params_node ← w_child(tree, id, 2, "params")
-    let int pn ← w_arity(tree, params_node, "params")
+    let signed params_node ← w_child(tree, id, 2, "params")
+    let signed pn ← w_arity(tree, params_node, "params")
 
     if pn ≺ 1 or try_sym(tree, w_child(tree, params_node, 0, "params")) ≢ "params" then throw malformed("malformed params")
 
@@ -375,8 +375,8 @@ fn parse_sig(sexp.Tree tree, int id) → types.Sig ⇥ types.CodecError {
         params.append(parse_ty_node(tree, w_child(tree, params_node, i, "param type")))
     }
 
-    let int rets_node ← w_child(tree, id, 3, "rets")
-    let int rn ← w_arity(tree, rets_node, "rets")
+    let signed rets_node ← w_child(tree, id, 3, "rets")
+    let signed rn ← w_arity(tree, rets_node, "rets")
 
     if rn ≺ 1 or try_sym(tree, w_child(tree, rets_node, 0, "rets")) ≢ "rets" then throw malformed("malformed rets")
 
@@ -389,9 +389,9 @@ fn parse_sig(sexp.Tree tree, int id) → types.Sig ⇥ types.CodecError {
     return types.Sig { params ← params, rets ← rets, cc ← cc }
 }
 
-fn parse_align(sexp.Tree tree, int id) → types.AlignFact ⇥ types.CodecError {
+fn parse_align(sexp.Tree tree, signed id) → types.AlignFact ⇥ types.CodecError {
     if sexp.is_list(tree, id) {
-        let int n ← w_arity(tree, id, "align")
+        let signed n ← w_arity(tree, id, "align")
 
         if n ≡ 2 and try_sym(tree, w_child(tree, id, 0, "align")) ≡ "bytes" {
             return variant Bytes { n ← expect_u32(tree, w_child(tree, id, 1, "align bytes"), "align bytes") }
@@ -409,9 +409,9 @@ fn parse_align(sexp.Tree tree, int id) → types.AlignFact ⇥ types.CodecError 
     throw malformed("malformed align")
 }
 
-fn parse_mem_flags(sexp.Tree tree, int id) → types.MemFlags ⇥ types.CodecError {
+fn parse_mem_flags(sexp.Tree tree, signed id) → types.MemFlags ⇥ types.CodecError {
     if sexp.is_list(tree, id) {
-        let int n ← w_arity(tree, id, "mem flags")
+        let signed n ← w_arity(tree, id, "mem flags")
 
         if n ≡ 2 and try_sym(tree, w_child(tree, id, 0, "mem flags")) ≡ "volatile" {
             return types.mem_volatile(parse_align(tree, w_child(tree, id, 1, "align")))
@@ -421,8 +421,8 @@ fn parse_mem_flags(sexp.Tree tree, int id) → types.MemFlags ⇥ types.CodecErr
     return types.MemFlags { align ← parse_align(tree, id), volatile ← false }
 }
 
-fn parse_constant(sexp.Tree tree, int id) → ir.Constant ⇥ types.CodecError {
-    let int n ← w_arity(tree, id, "const")
+fn parse_constant(sexp.Tree tree, signed id) → ir.Constant ⇥ types.CodecError {
+    let signed n ← w_arity(tree, id, "const")
 
     if n ≡ 0 then throw malformed("empty const")
 
@@ -437,7 +437,7 @@ fn parse_constant(sexp.Tree tree, int id) → ir.Constant ⇥ types.CodecError {
         case "i8" {
             if n ≢ 2 then throw malformed("malformed const `i8`")
 
-            let int v ← expect_i64(tree, w_child(tree, id, 1, "i8"), "i8")
+            let signed v ← expect_i64(tree, w_child(tree, id, 1, "i8"), "i8")
 
             if v ≺ I8_MIN or v ≻ I8_MAX then throw malformed("i8 out of range")
 
@@ -446,7 +446,7 @@ fn parse_constant(sexp.Tree tree, int id) → ir.Constant ⇥ types.CodecError {
         case "i16" {
             if n ≢ 2 then throw malformed("malformed const `i16`")
 
-            let int v ← expect_i64(tree, w_child(tree, id, 1, "i16"), "i16")
+            let signed v ← expect_i64(tree, w_child(tree, id, 1, "i16"), "i16")
 
             if v ≺ I16_MIN or v ≻ I16_MAX then throw malformed("i16 out of range")
 
@@ -455,7 +455,7 @@ fn parse_constant(sexp.Tree tree, int id) → ir.Constant ⇥ types.CodecError {
         case "i32" {
             if n ≢ 2 then throw malformed("malformed const `i32`")
 
-            let int v ← expect_i64(tree, w_child(tree, id, 1, "i32"), "i32")
+            let signed v ← expect_i64(tree, w_child(tree, id, 1, "i32"), "i32")
 
             if v ≺ I32_MIN or v ≻ I32_MAX then throw malformed("i32 out of range")
 
@@ -464,7 +464,7 @@ fn parse_constant(sexp.Tree tree, int id) → ir.Constant ⇥ types.CodecError {
         case "i64" {
             if n ≢ 2 then throw malformed("malformed const `i64`")
 
-            let int v ← expect_i64(tree, w_child(tree, id, 1, "i64"), "i64")
+            let signed v ← expect_i64(tree, w_child(tree, id, 1, "i64"), "i64")
             return variant ir.Constant.I64 { value ← v }
         }
         case "i128" {
@@ -489,9 +489,9 @@ fn parse_constant(sexp.Tree tree, int id) → ir.Constant ⇥ types.CodecError {
     }
 }
 
-fn parse_convert_op(sexp.Tree tree, int id) → ir.ConvertOp ⇥ types.CodecError {
+fn parse_convert_op(sexp.Tree tree, signed id) → ir.ConvertOp ⇥ types.CodecError {
     if sexp.is_list(tree, id) {
-        let int n ← w_arity(tree, id, "convert op")
+        let signed n ← w_arity(tree, id, "convert op")
 
         if n ≢ 2 then throw malformed("malformed convert op")
 
@@ -524,17 +524,17 @@ fn parse_convert_op(sexp.Tree tree, int id) → ir.ConvertOp ⇥ types.CodecErro
 }
 
 class Edge {
-    let int target
-    let list<int> args
+    let signed target
+    let list<signed> args
 }
 
-fn parse_edge(sexp.Tree tree, int id) → Edge ⇥ types.CodecError {
-    let int n ← w_arity(tree, id, "edge")
+fn parse_edge(sexp.Tree tree, signed id) → Edge ⇥ types.CodecError {
+    let signed n ← w_arity(tree, id, "edge")
 
     if n ≡ 0 then throw malformed("empty edge")
 
-    let int target ← parse_prefixed_id(tree, w_child(tree, id, 0, "edge"), "bb")
-    mut list<int> args ← []
+    let signed target ← parse_prefixed_id(tree, w_child(tree, id, 0, "edge"), "bb")
+    mut list<signed> args ← []
 
     for range 1 ‥ n let i {
         args.append(parse_prefixed_id(tree, w_child(tree, id, i, "edge arg"), "v"))
@@ -543,8 +543,8 @@ fn parse_edge(sexp.Tree tree, int id) → Edge ⇥ types.CodecError {
     return Edge { target ← target, args ← args }
 }
 
-fn parse_val_list(sexp.Tree tree, int parent, int start, int count) → list<int> ⇥ types.CodecError {
-    mut list<int> vals ← []
+fn parse_val_list(sexp.Tree tree, signed parent, signed start, signed count) → list<signed> ⇥ types.CodecError {
+    mut list<signed> vals ← []
 
     for range start ‥ count let i {
         vals.append(parse_prefixed_id(tree, w_child(tree, parent, i, "val"), "v"))
@@ -553,7 +553,7 @@ fn parse_val_list(sexp.Tree tree, int parent, int start, int count) → list<int
     return vals
 }
 
-fn parse_op_arith(sexp.Tree tree, int id, string tag, int n) → ir.Op ⇥ types.CodecError {
+fn parse_op_arith(sexp.Tree tree, signed id, string tag, signed n) → ir.Op ⇥ types.CodecError {
     if n ≢ 4 then throw malformed("malformed op `§`"(tag))
 
     switch tag {
@@ -609,8 +609,8 @@ fn parse_op_arith(sexp.Tree tree, int id, string tag, int n) → ir.Op ⇥ types
     }
 }
 
-fn parse_op(sexp.Tree tree, int id) → ir.Op ⇥ types.CodecError {
-    let int n ← w_arity(tree, id, "op")
+fn parse_op(sexp.Tree tree, signed id) → ir.Op ⇥ types.CodecError {
+    let signed n ← w_arity(tree, id, "op")
 
     if n ≡ 0 then throw malformed("empty op")
 
@@ -671,19 +671,19 @@ fn parse_op(sexp.Tree tree, int id) → ir.Op ⇥ types.CodecError {
         case "load" {
             if n ≢ 5 then throw malformed("malformed op `load`")
 
-            let int off ← expect_i64(tree, w_child(tree, id, 3, "load offset"), "load offset")
+            let signed off ← expect_i64(tree, w_child(tree, id, 3, "load offset"), "load offset")
 
             if off ≺ I32_MIN or off ≻ I32_MAX then throw malformed("load offset out of range")
 
             let types.Ty ty ← parse_ty_node(tree, w_child(tree, id, 1, "load ty"))
-            let int addr ← parse_prefixed_id(tree, w_child(tree, id, 2, "load addr"), "v")
+            let signed addr ← parse_prefixed_id(tree, w_child(tree, id, 2, "load addr"), "v")
             let types.MemFlags flags ← parse_mem_flags(tree, w_child(tree, id, 4, "load flags"))
             return variant ir.Op.Load { addr ← addr, offset ← off, ty ← ty, flags ← flags }
         }
         case "store" {
             if n ≢ 5 then throw malformed("malformed op `store`")
 
-            let int off ← expect_i64(tree, w_child(tree, id, 2, "store offset"), "store offset")
+            let signed off ← expect_i64(tree, w_child(tree, id, 2, "store offset"), "store offset")
 
             if off ≺ I32_MIN or off ≻ I32_MAX then throw malformed("store offset out of range")
 
@@ -723,8 +723,8 @@ fn parse_op(sexp.Tree tree, int id) → ir.Op ⇥ types.CodecError {
             if n ≺ 3 then throw malformed("malformed op `call.indirect`")
 
             let types.Sig sig ← parse_sig(tree, w_child(tree, id, 1, "sig"))
-            let int callee ← parse_prefixed_id(tree, w_child(tree, id, 2, "callee"), "v")
-            let list<int> args ← parse_val_list(tree, id, 3, n)
+            let signed callee ← parse_prefixed_id(tree, w_child(tree, id, 2, "callee"), "v")
+            let list<signed> args ← parse_val_list(tree, id, 3, n)
             return variant CallIndirect { callee ← callee, sig ← sig, args ← args }
         }
         case "atomic" {
@@ -740,19 +740,19 @@ fn parse_op(sexp.Tree tree, int id) → ir.Op ⇥ types.CodecError {
 
             if ord ≡ null then throw malformed("unknown ordering `§`"(oname))
 
-            let int addr ← parse_prefixed_id(tree, w_child(tree, id, 3, "addr"), "v")
-            let int val_node ← w_child(tree, id, 4, "val")
-            let int exp_node ← w_child(tree, id, 5, "expected")
-            let int ∪ none val ← when is_nil(tree, val_node) then null else parse_prefixed_id(tree, val_node, "v")
-            let int ∪ none expected ← when is_nil(tree, exp_node) then null else parse_prefixed_id(tree, exp_node, "v")
+            let signed addr ← parse_prefixed_id(tree, w_child(tree, id, 3, "addr"), "v")
+            let signed val_node ← w_child(tree, id, 4, "val")
+            let signed exp_node ← w_child(tree, id, 5, "expected")
+            let signed ∪ none val ← when is_nil(tree, val_node) then null else parse_prefixed_id(tree, val_node, "v")
+            let signed ∪ none expected ← when is_nil(tree, exp_node) then null else parse_prefixed_id(tree, exp_node, "v")
             return variant Atomic { op ← aop, addr ← addr, val ← val, expected ← expected, ordering ← ord }
         }
         default then throw malformed("malformed op `§`"(tag))
     }
 }
 
-fn parse_term(sexp.Tree tree, int id) → ir.Term ⇥ types.CodecError {
-    let int n ← w_arity(tree, id, "term")
+fn parse_term(sexp.Tree tree, signed id) → ir.Term ⇥ types.CodecError {
+    let signed n ← w_arity(tree, id, "term")
 
     if n ≡ 0 then throw malformed("empty term")
 
@@ -768,7 +768,7 @@ fn parse_term(sexp.Tree tree, int id) → ir.Term ⇥ types.CodecError {
         case "br" {
             if n ≢ 4 then throw malformed("malformed term `br`")
 
-            let int cond ← parse_prefixed_id(tree, w_child(tree, id, 1, "cond"), "v")
+            let signed cond ← parse_prefixed_id(tree, w_child(tree, id, 1, "cond"), "v")
             let Edge t_edge ← parse_edge(tree, w_child(tree, id, 2, "then edge"))
             let Edge e_edge ← parse_edge(tree, w_child(tree, id, 3, "else edge"))
             return variant Branch { cond ← cond, then_bb ← t_edge.target, then_args ← t_edge.args, else_bb ← e_edge.target, else_args ← e_edge.args }
@@ -776,20 +776,20 @@ fn parse_term(sexp.Tree tree, int id) → ir.Term ⇥ types.CodecError {
         case "switch" {
             if n ≢ 4 then throw malformed("malformed term `switch`")
 
-            let int val ← parse_prefixed_id(tree, w_child(tree, id, 1, "switch val"), "v")
-            let int cases_node ← w_child(tree, id, 2, "cases")
-            let int cn ← w_arity(tree, cases_node, "cases")
+            let signed val ← parse_prefixed_id(tree, w_child(tree, id, 1, "switch val"), "v")
+            let signed cases_node ← w_child(tree, id, 2, "cases")
+            let signed cn ← w_arity(tree, cases_node, "cases")
 
             if cn ≺ 1 or try_sym(tree, w_child(tree, cases_node, 0, "cases")) ≢ "cases" then throw malformed("malformed switch cases")
 
             mut list<ir.SwitchCase> cases ← []
 
             for range 1 ‥ cn let i {
-                let int pair ← w_child(tree, cases_node, i, "case")
+                let signed pair ← w_child(tree, cases_node, i, "case")
 
                 if w_arity(tree, pair, "case") ≢ 2 then throw malformed("malformed switch case")
 
-                let int cval ← expect_i64(tree, w_child(tree, pair, 0, "case value"), "case value")
+                let signed cval ← expect_i64(tree, w_child(tree, pair, 0, "case value"), "case value")
                 let Edge cedge ← parse_edge(tree, w_child(tree, pair, 1, "case edge"))
                 cases.append(ir.SwitchCase { value ← cval, target ← cedge.target, args ← cedge.args })
             }
@@ -817,25 +817,25 @@ fn parse_term(sexp.Tree tree, int id) → ir.Term ⇥ types.CodecError {
     }
 }
 
-fn parse_val_pair(sexp.Tree tree, int id, string ctx) → ir.ValBinding ⇥ types.CodecError {
+fn parse_val_pair(sexp.Tree tree, signed id, string ctx) → ir.ValBinding ⇥ types.CodecError {
     if w_arity(tree, id, ctx) ≢ 2 then throw malformed("malformed " + ctx)
 
     return ir.ValBinding { val ← parse_prefixed_id(tree, w_child(tree, id, 0, ctx), "v"), ty ← parse_ty_node(tree, w_child(tree, id, 1, ctx)) }
 }
 
-fn parse_block(sexp.Tree tree, int id) → ir.Block ⇥ types.CodecError {
-    let int n ← w_arity(tree, id, "block")
+fn parse_block(sexp.Tree tree, signed id) → ir.Block ⇥ types.CodecError {
+    let signed n ← w_arity(tree, id, "block")
 
     if n ≺ 3 or try_sym(tree, w_child(tree, id, 0, "block")) ≢ "block" then throw malformed("malformed block")
 
-    let int bid ← parse_prefixed_id(tree, w_child(tree, id, 1, "block id"), "bb")
+    let signed bid ← parse_prefixed_id(tree, w_child(tree, id, 1, "block id"), "bb")
     mut ir.BlockHint hint ← ir.BlockHint.Normal
     mut list<ir.ValBinding> params ← []
     mut list<ir.Inst> insts ← []
-    mut int idx ← 2
+    mut signed idx ← 2
 
     if idx ≺ n {
-        let int cand ← w_child(tree, id, idx, "block item")
+        let signed cand ← w_child(tree, id, idx, "block item")
 
         if sexp.is_list(tree, cand) and w_arity(tree, cand, "hint") ≻ 0 and try_sym(tree, w_child(tree, cand, 0, "hint")) ≡ "hint" {
             if w_arity(tree, cand, "hint") ≢ 2 then throw malformed("malformed block hint")
@@ -851,10 +851,10 @@ fn parse_block(sexp.Tree tree, int id) → ir.Block ⇥ types.CodecError {
     }
 
     if idx ≺ n {
-        let int cand ← w_child(tree, id, idx, "block item")
+        let signed cand ← w_child(tree, id, idx, "block item")
 
         if sexp.is_list(tree, cand) and w_arity(tree, cand, "params") ≻ 0 and try_sym(tree, w_child(tree, cand, 0, "params")) ≡ "params" {
-            let int pn ← w_arity(tree, cand, "params")
+            let signed pn ← w_arity(tree, cand, "params")
 
             for range 1 ‥ pn let i {
                 params.append(parse_val_pair(tree, w_child(tree, cand, i, "block param"), "block param"))
@@ -867,12 +867,12 @@ fn parse_block(sexp.Tree tree, int id) → ir.Block ⇥ types.CodecError {
     if idx ≽ n then throw malformed("block missing terminator")
 
     for range idx ‥ n - 1 let i {
-        let int inode ← w_child(tree, id, i, "inst")
+        let signed inode ← w_child(tree, id, i, "inst")
 
         if w_arity(tree, inode, "inst") ≢ 3 or try_sym(tree, w_child(tree, inode, 0, "inst")) ≢ "inst" then throw malformed("malformed inst")
 
-        let int res_node ← w_child(tree, inode, 1, "res")
-        let int rn ← w_arity(tree, res_node, "res")
+        let signed res_node ← w_child(tree, inode, 1, "res")
+        let signed rn ← w_arity(tree, res_node, "res")
 
         if rn ≺ 1 or try_sym(tree, w_child(tree, res_node, 0, "res")) ≢ "res" then throw malformed("malformed inst res")
 
@@ -889,20 +889,20 @@ fn parse_block(sexp.Tree tree, int id) → ir.Block ⇥ types.CodecError {
     return ir.Block { id ← bid, hint ← hint, params ← params, insts ← insts, term ← term }
 }
 
-fn parse_function(sexp.Tree tree, int id) → program.Function ⇥ types.CodecError {
-    let int n ← w_arity(tree, id, "fn")
+fn parse_function(sexp.Tree tree, signed id) → program.Function ⇥ types.CodecError {
+    let signed n ← w_arity(tree, id, "fn")
 
     if n ≺ 4 or try_sym(tree, w_child(tree, id, 0, "fn")) ≢ "fn" then throw malformed("malformed fn")
 
-    let int fid ← parse_prefixed_id(tree, w_child(tree, id, 1, "fn id"), "fn")
+    let signed fid ← parse_prefixed_id(tree, w_child(tree, id, 1, "fn id"), "fn")
     let string fname ← expect_str(tree, w_child(tree, id, 2, "fn name"), "fn name")
     let types.Sig sig ← parse_sig(tree, w_child(tree, id, 3, "sig"))
     mut string ∪ none section ← null
     mut list<program.StackSlot> slots ← []
-    mut int idx ← 4
+    mut signed idx ← 4
 
     if idx ≺ n {
-        let int cand ← w_child(tree, id, idx, "fn item")
+        let signed cand ← w_child(tree, id, idx, "fn item")
 
         if sexp.is_list(tree, cand) and w_arity(tree, cand, "section") ≻ 0 and try_sym(tree, w_child(tree, cand, 0, "section")) ≡ "section" {
             if w_arity(tree, cand, "section") ≢ 2 then throw malformed("malformed fn section")
@@ -913,29 +913,29 @@ fn parse_function(sexp.Tree tree, int id) → program.Function ⇥ types.CodecEr
     }
 
     if idx ≺ n {
-        let int cand ← w_child(tree, id, idx, "fn item")
+        let signed cand ← w_child(tree, id, idx, "fn item")
 
         if sexp.is_list(tree, cand) and w_arity(tree, cand, "slots") ≻ 0 and try_sym(tree, w_child(tree, cand, 0, "slots")) ≡ "slots" {
-            let int sn ← w_arity(tree, cand, "slots")
+            let signed sn ← w_arity(tree, cand, "slots")
 
             for range 1 ‥ sn let i {
-                let int sl ← w_child(tree, cand, i, "slot")
+                let signed sl ← w_child(tree, cand, i, "slot")
 
                 if w_arity(tree, sl, "slot") ≢ 5 or try_sym(tree, w_child(tree, sl, 0, "slot")) ≢ "slot" then throw malformed("malformed slot")
 
-                let int sid ← parse_prefixed_id(tree, w_child(tree, sl, 1, "slot id"), "s")
+                let signed sid ← parse_prefixed_id(tree, w_child(tree, sl, 1, "slot id"), "s")
                 let string kname ← expect_sym(tree, w_child(tree, sl, 2, "slot kind"), "slot kind")
                 let program.SlotKind ∪ none kind ← program.parse_slot_kind(kname)
 
                 if kind ≡ null then throw malformed("unknown slot kind `§`"(kname))
 
-                let int sz_node ← w_child(tree, sl, 3, "slot size")
-                let int al_node ← w_child(tree, sl, 4, "slot align")
+                let signed sz_node ← w_child(tree, sl, 3, "slot size")
+                let signed al_node ← w_child(tree, sl, 4, "slot align")
 
                 if w_arity(tree, sz_node, "slot size") ≢ 2 or try_sym(tree, w_child(tree, sz_node, 0, "size")) ≢ "size" or w_arity(tree, al_node, "slot align") ≢ 2 or try_sym(tree, w_child(tree, al_node, 0, "align")) ≢ "align" then throw malformed("malformed slot attrs")
 
-                let int sz ← expect_u32(tree, w_child(tree, sz_node, 1, "slot size"), "slot size")
-                let int al ← expect_u32(tree, w_child(tree, al_node, 1, "slot align"), "slot align")
+                let signed sz ← expect_u32(tree, w_child(tree, sz_node, 1, "slot size"), "slot size")
+                let signed al ← expect_u32(tree, w_child(tree, al_node, 1, "slot align"), "slot align")
                 slots.append(program.StackSlot { id ← sid, size ← sz, align ← al, kind ← kind })
             }
 
@@ -952,24 +952,24 @@ fn parse_function(sexp.Tree tree, int id) → program.Function ⇥ types.CodecEr
     return program.Function { id ← fid, name ← fname, sig ← sig, section ← section, slots ← slots, blocks ← blocks }
 }
 
-fn parse_data_section(sexp.Tree tree, int field_id, int fn_count) → list<program.DataObject> ⇥ types.CodecError {
+fn parse_data_section(sexp.Tree tree, signed field_id, signed fn_count) → list<program.DataObject> ⇥ types.CodecError {
     mut list<program.DataObject> out ← []
 
     for range 1 ‥ fn_count let i {
-        let int obj ← w_child(tree, field_id, i, "data obj")
-        let int on ← w_arity(tree, obj, "data obj")
+        let signed obj ← w_child(tree, field_id, i, "data obj")
+        let signed on ← w_arity(tree, obj, "data obj")
 
         if (on ≢ 6 and on ≢ 7) or try_sym(tree, w_child(tree, obj, 0, "obj")) ≢ "obj" then throw malformed("malformed data obj")
 
-        let int id ← parse_prefixed_id(tree, w_child(tree, obj, 1, "data id"), "data")
+        let signed id ← parse_prefixed_id(tree, w_child(tree, obj, 1, "data id"), "data")
         let string dname ← expect_str(tree, w_child(tree, obj, 2, "data name"), "data name")
-        let int al ← w_child(tree, obj, 3, "align")
-        let int ro ← w_child(tree, obj, 4, "readonly")
+        let signed al ← w_child(tree, obj, 3, "align")
+        let signed ro ← w_child(tree, obj, 4, "readonly")
         mut string ∪ none section ← null
-        mut int by_idx ← 5
+        mut signed by_idx ← 5
 
         if on ≡ 7 {
-            let int sec ← w_child(tree, obj, 5, "section")
+            let signed sec ← w_child(tree, obj, 5, "section")
 
             if w_arity(tree, sec, "section") ≢ 2 or try_sym(tree, w_child(tree, sec, 0, "section")) ≢ "section" then throw malformed("malformed data section")
 
@@ -977,17 +977,17 @@ fn parse_data_section(sexp.Tree tree, int field_id, int fn_count) → list<progr
             by_idx ← 6
         }
 
-        let int by ← w_child(tree, obj, by_idx, "bytes")
-        let int bn ← w_arity(tree, by, "bytes")
+        let signed by ← w_child(tree, obj, by_idx, "bytes")
+        let signed bn ← w_arity(tree, by, "bytes")
 
         if w_arity(tree, al, "align") ≢ 2 or try_sym(tree, w_child(tree, al, 0, "align")) ≢ "align" or w_arity(tree, ro, "readonly") ≢ 2 or try_sym(tree, w_child(tree, ro, 0, "readonly")) ≢ "readonly" or bn ≡ 0 or try_sym(tree, w_child(tree, by, 0, "bytes")) ≢ "bytes" then throw malformed("malformed data obj attrs")
 
-        let int align ← expect_u32(tree, w_child(tree, al, 1, "data align"), "data align")
+        let signed align ← expect_u32(tree, w_child(tree, al, 1, "data align"), "data align")
         let bool readonly ← expect_bool(tree, w_child(tree, ro, 1, "readonly"), "readonly")
         mut list<b8> bytes ← []
 
         for range 1 ‥ bn let b {
-            let int bv ← expect_u32(tree, w_child(tree, by, b, "byte"), "byte")
+            let signed bv ← expect_u32(tree, w_child(tree, by, b, "byte"), "byte")
 
             if bv ≺ 0 or bv ≻ U8_MAX then throw malformed("byte out of range")
 
@@ -1009,29 +1009,29 @@ class DecodedLir {
 
 class ParsedHeader {
     let types.LirHeader header
-    let int body_start
-    let int count
+    let signed body_start
+    let signed count
 }
 
-fn is_lower_byte(int b) → bool ∴ b ≽ 97 and b ≼ 122
+fn is_lower_byte(signed b) → bool ∴ b ≽ 97 and b ≼ 122
 
-fn is_digit_byte(int b) → bool ∴ b ≽ 48 and b ≼ 57
+fn is_digit_byte(signed b) → bool ∴ b ≽ 48 and b ≼ 57
 
-fn is_nonzero_digit_byte(int b) → bool ∴ b ≽ 49 and b ≼ 57
+fn is_nonzero_digit_byte(signed b) → bool ∴ b ≽ 49 and b ≼ 57
 
 @ public
 fn valid_feature_tag(string tag) → bool {
     let list<b8> bytes ↤ tag
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
 
     if n ≺ 4 then return false
 
-    mut int split ← -1
-    mut int i ← 0
+    mut signed split ← -1
+    mut signed i ← 0
 
     for ∞ while i + 1 ≺ n {
-        let int b0 ↤ bytes[i] ↦ u8
-        let int b1 ↤ bytes[i + 1] ↦ u8
+        let signed b0 ↤ bytes[i] ↦ u8
+        let signed b1 ↤ bytes[i + 1] ↦ u8
 
         if b0 ≡ 45 and b1 ≡ 118 then split ← i
 
@@ -1040,26 +1040,26 @@ fn valid_feature_tag(string tag) → bool {
 
     if split ≼ 0 then return false
 
-    let int first ↤ bytes[0] ↦ u8
+    let signed first ↤ bytes[0] ↦ u8
 
     if ¬ is_lower_byte(first) then return false
 
     for range 1 ‥ split let j {
-        let int b ↤ bytes[j] ↦ u8
+        let signed b ↤ bytes[j] ↦ u8
 
         if ¬ is_lower_byte(b) and ¬ is_digit_byte(b) and b ≢ 45 then return false
     }
 
-    let int v_start ← split + 2
+    let signed v_start ← split + 2
 
     if v_start ≽ n then return false
 
-    let int v0 ↤ bytes[v_start] ↦ u8
+    let signed v0 ↤ bytes[v_start] ↦ u8
 
     if ¬ is_nonzero_digit_byte(v0) then return false
 
     for range v_start + 1 ‥ n let k {
-        let int b ↤ bytes[k] ↦ u8
+        let signed b ↤ bytes[k] ↦ u8
 
         if ¬ is_digit_byte(b) then return false
     }
@@ -1067,16 +1067,16 @@ fn valid_feature_tag(string tag) → bool {
     return true
 }
 
-fn compare_ascii_bytes(string a, string b) → int {
+fn compare_ascii_bytes(string a, string b) → signed {
     let list<b8> ba ↤ a
     let list<b8> bb ↤ b
-    let int la ← ba.length()
-    let int lb ← bb.length()
-    let int lim ← when la ≺ lb then la else lb
+    let signed la ← ba.length()
+    let signed lb ← bb.length()
+    let signed lim ← when la ≺ lb then la else lb
 
     for range 0 ‥ lim let i {
-        let int xa ↤ ba[i] ↦ u8
-        let int xb ↤ bb[i] ↦ u8
+        let signed xa ↤ ba[i] ↦ u8
+        let signed xb ↤ bb[i] ↦ u8
 
         if xa ≺ xb then return -1
 
@@ -1090,18 +1090,18 @@ fn compare_ascii_bytes(string a, string b) → int {
     return 0
 }
 
-fn parse_requires_field(sexp.Tree tree, int node_id) → list<string> ⇥ types.CodecError {
+fn parse_requires_field(sexp.Tree tree, signed node_id) → list<string> ⇥ types.CodecError {
     if ¬ sexp.is_list(tree, node_id) then throw malformed("expected `(requires (<tag> ...))`")
 
-    let int ar ← w_arity(tree, node_id, "requires")
+    let signed ar ← w_arity(tree, node_id, "requires")
 
     if ar ≢ 2 or try_sym(tree, w_child(tree, node_id, 0, "requires")) ≢ "requires" then throw malformed("expected `(requires (<tag> ...))`")
 
-    let int tags_id ← w_child(tree, node_id, 1, "requires tag list")
+    let signed tags_id ← w_child(tree, node_id, 1, "requires tag list")
 
     if ¬ sexp.is_list(tree, tags_id) then throw malformed("expected list for requires tag list")
 
-    let int tag_count ← w_arity(tree, tags_id, "requires tag list")
+    let signed tag_count ← w_arity(tree, tags_id, "requires tag list")
     mut list<string> tags ← []
     mut string ∪ none prev ← null
 
@@ -1112,7 +1112,7 @@ fn parse_requires_field(sexp.Tree tree, int node_id) → list<string> ⇥ types.
 
         if prev ≢ null {
             let string p ← prev coalesce ""
-            let int cmp ← compare_ascii_bytes(p, tag)
+            let signed cmp ← compare_ascii_bytes(p, tag)
 
             if cmp ≡ 0 then throw malformed("duplicate feature tag `§` in `requires`"(tag))
 
@@ -1129,17 +1129,17 @@ fn parse_requires_field(sexp.Tree tree, int node_id) → list<string> ⇥ types.
 fn check_envelope_header(sexp.Tree tree) → ParsedHeader ⇥ types.CodecError {
     if ¬ sexp.is_list(tree, tree.root) then throw variant InvalidEnvelope
 
-    let int count ← w_arity(tree, tree.root, "envelope")
+    let signed count ← w_arity(tree, tree.root, "envelope")
 
     if count ≺ 2 then throw variant InvalidEnvelope
 
     if try_sym(tree, w_child(tree, tree.root, 0, "head")) ≢ "lir" then throw variant InvalidEnvelope
 
-    let int header_node ← w_child(tree, tree.root, 1, "header")
+    let signed header_node ← w_child(tree, tree.root, 1, "header")
 
     if ¬ sexp.is_list(tree, header_node) then throw variant InvalidEnvelope
 
-    let int hn ← w_arity(tree, header_node, "header")
+    let signed hn ← w_arity(tree, header_node, "header")
 
     if hn ≢ 2 then throw variant InvalidEnvelope
 
@@ -1147,8 +1147,8 @@ fn check_envelope_header(sexp.Tree tree) → ParsedHeader ⇥ types.CodecError {
 
     if htag ≢ "schema" and htag ≢ "format" then throw variant InvalidEnvelope
 
-    let int ver_node ← w_child(tree, header_node, 1, "header version")
-    mut int kind ← 0
+    let signed ver_node ← w_child(tree, header_node, 1, "header version")
+    mut signed kind ← 0
 
     do {
         kind ← wire.hir_atom_kind(tree, ver_node, MAX_ATOM_CHARS)
@@ -1160,7 +1160,7 @@ fn check_envelope_header(sexp.Tree tree) → ParsedHeader ⇥ types.CodecError {
 
     if kind ≢ 2 then throw variant InvalidEnvelope
 
-    mut int version ← 0
+    mut signed version ← 0
 
     do {
         let string vtext ← wire.symbol(tree, ver_node)
@@ -1206,7 +1206,7 @@ fn decode_bounded_with_header(list<b8> raw, types.LirLimits limits) → DecodedL
 
     let sexp.Tree tree ← parse_tree(raw, limits)
     let ParsedHeader parsed ← check_envelope_header(tree)
-    let int count ← parsed.count
+    let signed count ← parsed.count
     mut string ∪ none name ← null
     mut bool seen_data ← false
     mut bool seen_imports ← false
@@ -1218,8 +1218,8 @@ fn decode_bounded_with_header(list<b8> raw, types.LirLimits limits) → DecodedL
     mut list<program.Function> functions ← []
 
     for range parsed.body_start ‥ count let i {
-        let int field_id ← w_child(tree, tree.root, i, "top-level field")
-        let int fn_count ← w_arity(tree, field_id, "top-level field")
+        let signed field_id ← w_child(tree, tree.root, i, "top-level field")
+        let signed fn_count ← w_arity(tree, field_id, "top-level field")
 
         if fn_count ≡ 0 then throw malformed("empty top-level field")
 
@@ -1249,7 +1249,7 @@ fn decode_bounded_with_header(list<b8> raw, types.LirLimits limits) → DecodedL
                 seen_imports ← true
 
                 for range 1 ‥ fn_count let j {
-                    let int imp ← w_child(tree, field_id, j, "import")
+                    let signed imp ← w_child(tree, field_id, j, "import")
 
                     if w_arity(tree, imp, "import") ≢ 4 or try_sym(tree, w_child(tree, imp, 0, "import")) ≢ "import" then throw malformed("malformed import")
 
@@ -1262,7 +1262,7 @@ fn decode_bounded_with_header(list<b8> raw, types.LirLimits limits) → DecodedL
                 seen_entries ← true
 
                 for range 1 ‥ fn_count let j {
-                    let int ent ← w_child(tree, field_id, j, "entry")
+                    let signed ent ← w_child(tree, field_id, j, "entry")
 
                     if w_arity(tree, ent, "entry") ≢ 4 or try_sym(tree, w_child(tree, ent, 0, "entry")) ≢ "entry" then throw malformed("malformed entry")
 
@@ -1272,7 +1272,7 @@ fn decode_bounded_with_header(list<b8> raw, types.LirLimits limits) → DecodedL
                     if kind ≡ null then throw malformed("unknown entry `§`"(kname))
 
                     let string ename ← expect_str(tree, w_child(tree, ent, 2, "entry name"), "entry name")
-                    let int efunc ← parse_prefixed_id(tree, w_child(tree, ent, 3, "fn"), "fn")
+                    let signed efunc ← parse_prefixed_id(tree, w_child(tree, ent, 3, "fn"), "fn")
                     entries.append(program.Entry { name ← ename, func ← efunc, kind ← kind })
                 }
             }

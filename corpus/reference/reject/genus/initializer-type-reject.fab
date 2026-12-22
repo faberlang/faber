@@ -25,7 +25,7 @@ import from "norma:console"
 # genus declares for that field. A `text` initializer for an `int` field is a
 # check error, so a mismatched value never enters a genus.
 
-class A { mut int x }
+class A { mut signed x }
 
 main {
     let A a ← A { x = "text" }

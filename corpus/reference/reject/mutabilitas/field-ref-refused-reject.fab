@@ -24,8 +24,8 @@ import from "norma:console"
 # `ref` names a re-pointable read-only view, which a field never is.
 
 class Punctum {
-    ref int x
-    mut int y
+    ref signed x
+    mut signed y
 }
 
 main {

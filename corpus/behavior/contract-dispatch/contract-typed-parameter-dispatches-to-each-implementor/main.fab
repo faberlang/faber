@@ -12,47 +12,47 @@ importa ex "norma:console"
 # `implendum`-typed parameter reaches each local `genus` that `implet` the
 # contract.
 implendum Crescens {
-    functio cresce(numerus per) → vacuum
-    functio adde(varia numerus k) → vacuum
-    functio mensura() → numerus
+    functio cresce(signatus per) → vacuum
+    functio adde(varia signatus k) → vacuum
+    functio mensura() → signatus
 }
 
 genus Quadratum implet Crescens {
-    varia numerus latus
+    varia signatus latus
 
-    functio cresce(numerus per) → vacuum {
+    functio cresce(signatus per) → vacuum {
         ego.latus ← ego.latus + per
     }
 
-    functio adde(varia numerus k) → vacuum {
+    functio adde(varia signatus k) → vacuum {
         ego.latus ← ego.latus + k
         k ← k + 100
     }
 
-    functio mensura() → numerus {
+    functio mensura() → signatus {
         redde ego.latus * ego.latus
     }
 }
 
 genus Rectum implet Crescens {
-    varia numerus lat
-    varia numerus alt
+    varia signatus lat
+    varia signatus alt
 
-    functio cresce(numerus per) → vacuum {
+    functio cresce(signatus per) → vacuum {
         ego.lat ← ego.lat + per
         ego.alt ← ego.alt + per
     }
 
-    functio adde(varia numerus k) → vacuum {
+    functio adde(varia signatus k) → vacuum {
         ego.lat ← ego.lat + k
     }
 
-    functio mensura() → numerus {
+    functio mensura() → signatus {
         redde ego.lat * ego.alt
     }
 }
 
-functio summa(Crescens c) → numerus {
+functio summa(Crescens c) → signatus {
     c.cresce(1)
     redde c.mensura()
 }

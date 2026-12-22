@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int negative ← -3
+    let signed negative ← -3
 
     console.out ⇇ "§\n"("exclusive literal zero")
 

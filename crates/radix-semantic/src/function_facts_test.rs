@@ -424,9 +424,9 @@ fn function_captures(source: &str, wanted: &str) -> Vec<CaptureFact> {
 fn mutating_closure_capture_records_mutate_mode() {
     let captures = function_captures(
         r"
-functio counter() → () → numerus {
-    varia numerus c ← 0
-    redde functio () → numerus {
+functio counter() → () → signatus {
+    varia signatus c ← 0
+    redde functio () → signatus {
         c ← c + 1
         redde c
     }
@@ -443,10 +443,10 @@ incipit { }
 fn mutating_loop_binder_capture_records_mutate_mode() {
     let captures = function_captures(
         r"
-functio loops() → numerus {
-    varia numerus total ← 0
+functio loops() → signatus {
+    varia signatus total ← 0
     itera ex [1, 2, 3] varia v {
-        sit _ f ← functio () → numerus {
+        sit _ f ← functio () → signatus {
             v ← v + 10
             redde v
         }
@@ -470,11 +470,11 @@ incipit { }
 fn moved_out_closure_capture_records_consume_mode() {
     let captures = function_captures(
         r"
-functio eat(own lista<numerus> xs) → vacuum {
+functio eat(own lista<signatus> xs) → vacuum {
     nota xs.longitudo()
 }
 functio demo() → vacuum {
-    varia lista<numerus> a ← [1, 2, 3]
+    varia lista<signatus> a ← [1, 2, 3]
     sit _ f ← functio () → vacuum ∴ eat(own a)
 }
 incipit { }
@@ -495,9 +495,9 @@ incipit { }
 fn read_only_closure_capture_records_read_mode() {
     let captures = function_captures(
         r"
-functio peek() → () → numerus {
-    varia numerus n ← 1
-    redde functio () → numerus ∴ n
+functio peek() → () → signatus {
+    varia signatus n ← 1
+    redde functio () → signatus ∴ n
 }
 incipit { }
 ",
@@ -513,9 +513,9 @@ incipit { }
 fn write_outside_closure_leaves_read_capture_intact() {
     let captures = function_captures(
         r"
-functio mixed() → () → numerus {
-    varia numerus n ← 1
-    sit _ peek ← functio () → numerus ∴ n
+functio mixed() → () → signatus {
+    varia signatus n ← 1
+    sit _ peek ← functio () → signatus ∴ n
     n ← n + 2
     redde peek
 }
@@ -535,8 +535,8 @@ incipit { }
 fn loop_binder_used_only_outside_closures_is_not_a_capture() {
     let captures = function_captures(
         r"
-functio loose() → numerus {
-    varia numerus t ← 0
+functio loose() → signatus {
+    varia signatus t ← 0
     itera ex [1, 2] varia v {
         t ← t + v
     }
@@ -553,8 +553,8 @@ incipit { }
 fn parameter_captured_by_closure_records_read_capture() {
     let captures = function_captures(
         r"
-functio wraps(numerus m) → () → numerus {
-    redde functio () → numerus ∴ m
+functio wraps(signatus m) → () → signatus {
+    redde functio () → signatus ∴ m
 }
 incipit { }
 ",
@@ -571,9 +571,9 @@ fn method_call_on_capture_inside_closure_records_mutate_mode() {
     // fail closed, matching the shared capture analysis.
     let captures = function_captures(
         r"
-functio prober() → () → numerus {
-    varia lista<numerus> xs ← [1]
-    redde functio () → numerus ∴ xs.longitudo()
+functio prober() → () → signatus {
+    varia lista<signatus> xs ← [1]
+    redde functio () → signatus ∴ xs.longitudo()
 }
 incipit { }
 ",
@@ -587,9 +587,9 @@ incipit { }
 fn closure_local_used_only_inside_its_own_closure_is_not_a_capture() {
     let captures = function_captures(
         r"
-functio outer() → () → numerus {
-    redde functio () → numerus {
-        varia numerus only ← 7
+functio outer() → () → signatus {
+    redde functio () → signatus {
+        varia signatus only ← 7
         redde only
     }
 }
@@ -607,10 +607,10 @@ incipit { }
 fn closure_local_captured_by_nested_closure_records_mutate_mode() {
     let captures = function_captures(
         r"
-functio nest() → () → () → numerus {
-    redde functio () → () → numerus {
-        varia numerus inner ← 5
-        redde functio () → numerus {
+functio nest() → () → () → signatus {
+    redde functio () → () → signatus {
+        varia signatus inner ← 5
+        redde functio () → signatus {
             inner ← inner + 1
             redde inner
         }
@@ -634,11 +634,11 @@ fn closure_match_arm_binder_is_not_a_capture() {
     // so reading it is not a capture; only the enclosing local is.
     let captures = function_captures(
         r"
-functio matcher() → (numerus ∪ textus) → numerus {
-    sit numerus extra ← 2
-    redde functio (numerus ∪ textus u) → numerus {
+functio matcher() → (signatus ∪ textus) → signatus {
+    sit signatus extra ← 2
+    redde functio (signatus ∪ textus u) → signatus {
         discerne u {
-            casu numerus sit i {
+            casu signatus sit i {
                 redde i + extra
             }
             casu textus sit s {
@@ -691,11 +691,11 @@ incipit { }
 fn entry_row_captures_stay_empty() {
     let fixture = crate::test_support::analyze_ok_la(
         r"
-functio helper() → numerus {
+functio helper() → signatus {
     redde 1
 }
 incipit {
-    sit _ f ← functio () → numerus ∴ helper()
+    sit _ f ← functio () → signatus ∴ helper()
 }
 ",
     );

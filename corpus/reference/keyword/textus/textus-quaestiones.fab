@@ -44,7 +44,7 @@ import from "norma:console"
 
 main {
     let string nuntius ← " Ave Roma "
-    let int longitudo ← nuntius.length()
+    let signed longitudo ← nuntius.length()
     let bool habetroma ← nuntius.contains("Roma")
     let bool initiumest ← nuntius.starts_with(" Ave")
     let bool finisest ← nuntius.ends_with(" ")

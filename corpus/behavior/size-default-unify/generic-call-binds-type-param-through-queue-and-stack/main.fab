@@ -6,31 +6,31 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio peek_lista<T>(lista<T> q) → numerus {
+functio peek_lista<T>(lista<T> q) → signatus {
     redde 0
 }
 
-functio peek_queue<T>(queue<T> q) → numerus {
+functio peek_queue<T>(queue<T> q) → signatus {
     redde 0
 }
 
-functio peek_stack<T>(stack<T> s) → numerus {
+functio peek_stack<T>(stack<T> s) → signatus {
     redde 0
 }
 
-functio peek_bounded_queue<T>(queue<T, [4]> q) → numerus {
+functio peek_bounded_queue<T>(queue<T, [4]> q) → signatus {
     redde 0
 }
 
-functio peek_bounded_stack<T>(stack<T, [4]> s) → numerus {
+functio peek_bounded_stack<T>(stack<T, [4]> s) → signatus {
     redde 0
 }
 
-functio caller(lista<numerus> l, queue<numerus> q, stack<numerus> s, queue<numerus, [4]> bq, stack<numerus, [4]> bs) → numerus {
-    sit numerus a ← peek_lista<numerus>(l)
-    sit numerus b ← peek_queue<numerus>(q)
-    sit numerus c ← peek_stack<numerus>(s)
-    sit numerus d ← peek_bounded_queue<numerus>(bq)
-    sit numerus e ← peek_bounded_stack<numerus>(bs)
+functio caller(lista<signatus> l, queue<signatus> q, stack<signatus> s, queue<signatus, [4]> bq, stack<signatus, [4]> bs) → signatus {
+    sit signatus a ← peek_lista<signatus>(l)
+    sit signatus b ← peek_queue<signatus>(q)
+    sit signatus c ← peek_stack<signatus>(s)
+    sit signatus d ← peek_bounded_queue<signatus>(bq)
+    sit signatus e ← peek_bounded_stack<signatus>(bs)
     redde a + b + c + d + e
 }

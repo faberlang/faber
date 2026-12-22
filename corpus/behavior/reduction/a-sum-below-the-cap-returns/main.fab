@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 # A reducta sum below the cap returns through the `int` store (f1s, ruling 21).
-functio total(tensor<i64, [3]> a) → numerus {
+functio total(tensor<i64, [3]> a) → signatus {
     redde reducta via summa ex a sit s {
         redde s
     }

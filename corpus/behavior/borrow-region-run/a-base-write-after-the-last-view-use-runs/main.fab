@@ -12,7 +12,7 @@ main {
     let list<f32> data ← [1.0, 2.0, 3.0, 4.0]
     mut tensor<f32, [2, 2]> base ← data ↦ tensor<f32, [2, 2]>
     let tensor<f32, [2, 2]> view ← base.transpose()
-    let int dimensions ← view.length()
+    let signed dimensions ← view.length()
     base.set([0, 0], 9.0)
     console.out ⇇ "§\n"(dimensions)
 }

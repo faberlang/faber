@@ -5,10 +5,10 @@ use radix_module::hir::artifact::load_hir_sexp;
 
 #[test]
 fn yield_await_wire_accepts_lowering_and_rejects_authored_binding() {
-    let source = "functio valor() fiet → numerus { redde 9 }\n\
-                  functio flumen() flumen → numerus {\n\
+    let source = "functio valor() fiet → signatus { redde 9 }\n\
+                  functio flumen() flumen → signatus {\n\
                       cede exspecta valor()\n\
-                      sit numerus x ← exspecta valor()\n\
+                      sit signatus x ← exspecta valor()\n\
                       cede x\n\
                       cede x\n\
                   }";

@@ -7,12 +7,12 @@ import from "norma:console"
 
 # Booleans in variables, parameters, results, and conditions (BASIC -1 and 0).
 
-fn is_even(int n) → bool {
+fn is_even(signed n) → bool {
     return n % 2 ≡ 0
 }
 
 main {
-    mut int score ← 0
+    mut signed score ← 0
 
     for inclusive 9 let i {
         let bool even ← is_even(i)

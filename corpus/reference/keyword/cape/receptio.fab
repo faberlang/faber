@@ -43,7 +43,7 @@ importa ex "norma:console"
 # =============================================================================
 
 # per-arm then — the cape wraps only the `si` arm; the `secus` arm is bare
-functio bracchium(bivalens malum) → numerus {
+functio bracchium(bivalens malum) → signatus {
     si malum {
         iace "x"
     }
@@ -54,7 +54,7 @@ functio bracchium(bivalens malum) → numerus {
 }
 
 # per-arm secus — the handler moves to the `secus` arm; the `si` arm is bare
-functio bracchium_secus(bivalens malum) → numerus {
+functio bracchium_secus(bivalens malum) → signatus {
     si malum ergo redde 1
     secus {
         iace "x"
@@ -66,7 +66,7 @@ functio bracchium_secus(bivalens malum) → numerus {
 
 # per-arm sin — the else-if arm carries its own handler; the trailing
 # `secus` arm keeps its value when the chain falls through
-functio bracchium_sin(bivalens primus, bivalens secundus) → numerus {
+functio bracchium_sin(bivalens primus, bivalens secundus) → signatus {
     si primus ergo redde 1
     sin secundus {
         iace "x"
@@ -79,7 +79,7 @@ functio bracchium_sin(bivalens primus, bivalens secundus) → numerus {
 
 # whole-construct fac — one cape wraps the whole block; a caught iace
 # anywhere inside exits to the recovery arm
-functio conatus(bivalens malum) → numerus {
+functio conatus(bivalens malum) → signatus {
     fac {
         si malum {
             iace "x"
@@ -94,7 +94,7 @@ functio conatus(bivalens malum) → numerus {
 
 # whole-construct elige — one cape wraps the whole branch construct; a
 # throwing casu arm exits to the recovery arm, ceterum keeps its value
-functio electio(bivalens malum) → numerus {
+functio electio(bivalens malum) → signatus {
     elige malum {
         casu verum {
             iace "x"
@@ -109,8 +109,8 @@ functio electio(bivalens malum) → numerus {
 
 # recovery-arm conversion — the inline ⊥ default resolves a failed
 # conversion inside its own expression (no handler needed)
-functio lectio(textus s) → numerus {
-    sit numerus v ↤ s ⊥ 0
+functio lectio(textus s) → signatus {
+    sit signatus v ↤ s ⊥ 0
     redde v
 }
 

@@ -18,6 +18,6 @@ main {
     }
 
     let pages[1] p ← words ↦ pages[1]
-    mut int idx ← 32
+    mut signed idx ← 32
     console.out ⇇ "§\n"(p[idx][0])
 }

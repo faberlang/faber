@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus finis ← -3
+    sit signatus finis ← -3
 
     console.out ⇇ "§\n"("ante literal negative")
 

@@ -18,7 +18,7 @@ kernel pass_on(tensor<f32, [1]> source, mut tensor<f32, [1]> destination) → vo
 @ cli { name = "launch-chain" }
 @ operand { type = int, binding = n }
 main args args {
-    let int n ← args.n
+    let signed n ← args.n
     mut tensor<f32, [1]> a ← tensor<f32, [1]> {}
     mut tensor<f32, [1]> b ← tensor<f32, [1]> {}
     a[[0]] ← 42.0
@@ -31,8 +31,8 @@ main args args {
             pass_on(b, mut a)
         }
     }
-    let int left ← a[[0]] ↦ int via floor
-    let int right ← b[[0]] ↦ int via floor
+    let signed left ← a[[0]] ↦ signed via floor
+    let signed right ← b[[0]] ↦ signed via floor
     print "values §"(left * 1000 + right)
 }
 "#;

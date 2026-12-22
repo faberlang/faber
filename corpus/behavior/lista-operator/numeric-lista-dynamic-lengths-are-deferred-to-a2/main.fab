@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio dynamic(lista<numerus> a, lista<numerus> b) → lista<numerus> {
+functio dynamic(lista<signatus> a, lista<signatus> b) → lista<signatus> {
     redde a + b
 }

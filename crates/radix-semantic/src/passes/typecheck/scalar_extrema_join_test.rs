@@ -103,8 +103,8 @@ fn a_written_integer_literal_takes_a_float_receiver_width() {
 #[test]
 fn bare_integer_extrema_keep_the_native_carrier() {
     let types = extrema_call_types(
-        "functio high(numerus a, numerus b) → numerus {\n    redde a.maximus(b)\n}\n\
-         functio low(numerus a) → numerus {\n    redde a ⊓ 2\n}\n\
+        "functio high(signatus a, signatus b) → signatus {\n    redde a.maximus(b)\n}\n\
+         functio low(signatus a) → signatus {\n    redde a ⊓ 2\n}\n\
          functio sized_high(i64 a) → i64 {\n    redde a ⊔ 2\n}\n",
     );
     assert_eq!(
@@ -173,7 +173,7 @@ fn inferred_literal_pair_extrema_default_to_f64() {
 fn extrema_typed_cross_family_reject_and_explicit_conversion_accept() {
     use crate::test_support::analyze_source_la;
     let fixture = analyze_source_la(
-        "functio f(numerus n, f64 x) → f64 { redde n ⊔ x }\nfunctio g(numerus n, f64 x) → f64 { redde x.minimus(n) }",
+        "functio f(signatus n, f64 x) → f64 { redde n ⊔ x }\nfunctio g(signatus n, f64 x) → f64 { redde x.minimus(n) }",
     );
     assert_eq!(
         fixture
@@ -184,6 +184,6 @@ fn extrema_typed_cross_family_reject_and_explicit_conversion_accept() {
             .count(),
         2
     );
-    let fixture = analyze_source_la("functio f(numerus n, f64 x) → f64 { redde (n ↦ f64) ⊔ x }");
+    let fixture = analyze_source_la("functio f(signatus n, f64 x) → f64 { redde (n ↦ f64) ⊔ x }");
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
 }

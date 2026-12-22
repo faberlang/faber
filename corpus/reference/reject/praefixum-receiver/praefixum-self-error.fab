@@ -45,10 +45,10 @@ import from "norma:console"
 #   praefixum-self-error.expected — the stable diagnostic identity.
 
 class Cista {
-    mut int n
+    mut signed n
 
-    fn ter() → int {
-        const int k = comptime {
+    fn ter() → signed {
+        const signed k = comptime {
             return self.n
         }
         return k

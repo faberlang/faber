@@ -21,12 +21,12 @@ import from "norma:console"
 # record, including the list field it carries.
 
 class H {
-    mut list<int> values
-    mut int n
+    mut list<signed> values
+    mut signed n
 }
 
-fn build(int n) → H {
-    mut list<int> v ← empty
+fn build(signed n) → H {
+    mut list<signed> v ← empty
 
     for exclusive n let i {
         v.append(i * 10)
@@ -35,7 +35,7 @@ fn build(int n) → H {
     return H { values ← v, n ← n }
 }
 
-fn fill(int n) → list<H> {
+fn fill(signed n) → list<H> {
     mut list<H> hs ← empty
     hs.append(build(1))
     hs.append(build(1))

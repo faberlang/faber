@@ -9,20 +9,20 @@ import from "norma:console"
 
 # A compositional bound evaluates each effectful operand once, at entry, in
 # source order, before the fold runs.
-fn left(mut int calls) → int {
+fn left(mut signed calls) → signed {
     calls ← calls + 1
     console.out ⇇ "§\n"("left")
     return 2
 }
 
-fn right(mut int calls) → int {
+fn right(mut signed calls) → signed {
     calls ← calls + 1
     console.out ⇇ "§\n"("right")
     return 2
 }
 
 main {
-    mut int calls ← 0
+    mut signed calls ← 0
 
     console.out ⇇ "§\n"(reduce via sum exclusive (left(mut calls) + right(mut calls)) let i {
         return i

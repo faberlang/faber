@@ -13,7 +13,7 @@ locale = "en"
 # of the input instead of slicing a fresh one-character textus per byte.
 
 @ public
-fn is_whitespace(int c) → bool {
+fn is_whitespace(signed c) → bool {
     return c ≡ 32 or c ≡ 9 or c ≡ 10 or c ≡ 13
 }
 
@@ -21,19 +21,19 @@ fn is_whitespace(int c) → bool {
 # DIGITS / NUMBER TERMINATORS
 # =========================================================================
 @ public
-fn is_digit(int c) → bool {
+fn is_digit(signed c) → bool {
     return c ≽ 48 and c ≼ 57
 }
 
 # A value terminator: the bytes that legally end a scanned token.
 @ public
-fn is_terminator(int c) → bool {
+fn is_terminator(signed c) → bool {
     return c ≡ 44 or c ≡ 125 or c ≡ 93 or is_whitespace(c)
 }
 
 # JSON strings may not contain an unescaped U+0000..U+001F codepoint.
 @ public
-fn is_control(int c) → bool {
+fn is_control(signed c) → bool {
     return c ≺ 32
 }
 
@@ -43,7 +43,7 @@ fn is_control(int c) → bool {
 # Escape bytes are ASCII: the two-byte short escapes, plus \u00HH for an
 # unnamed control code. `quote` appends these codes directly.
 @ public
-fn escape_letter(int c) → int ∪ none {
+fn escape_letter(signed c) → signed ∪ none {
     if c ≡ 34 then return 34
 
     if c ≡ 92 then return 92
@@ -63,7 +63,7 @@ fn escape_letter(int c) → int ∪ none {
 
 # Lowercase hex digit code for \u00HH.
 @ public
-fn hex_letter(int digit) → int {
+fn hex_letter(signed digit) → signed {
     if digit ≺ 10 then return 48 + digit
 
     return 87 + digit
@@ -76,7 +76,7 @@ fn hex_letter(int digit) → int {
 # literal byte it represents. Returns null for unknown letters (caller signals
 # a syntax error); "u" is handled separately by the caller.
 @ public
-fn unescape_byte(int c) → int ∪ none {
+fn unescape_byte(signed c) → signed ∪ none {
     if c ≡ 34 then return 34
 
     if c ≡ 92 then return 92
@@ -102,7 +102,7 @@ fn unescape_byte(int c) → int ∪ none {
 
 # Single-hex-byte → numeric value. Returns null for non-hex bytes.
 @ public
-fn hex_value(int c) → int ∪ none {
+fn hex_value(signed c) → signed ∪ none {
     if c ≽ 48 and c ≼ 57 then return c - 48
 
     if c ≽ 97 and c ≼ 102 then return c - 87

@@ -15,19 +15,19 @@ import from "norma:console"
 import from "./nn"
 
 class H1B {
-    mut int x
+    mut signed x
 
-    fn gelu() → int {
+    fn gelu() → signed {
         return self.x * 2
     }
 }
 
-fn structa(int x) → H1B {
+fn structa(signed x) → H1B {
     return H1B { x = x }
 }
 
 main {
-    let int nn_value ← nn.gelu()
+    let signed nn_value ← nn.gelu()
     let H1B h1b ← structa(21)
     console.out ⇇ "§\n"(h1b.gelu())
     console.out ⇇ "§\n"(nn_value)

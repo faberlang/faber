@@ -4,12 +4,12 @@ locale = "la"
 diagnostics = ["E1137"]
 
 +++ faber
-functio may_fail() → numerus ⇥ textus {
+functio may_fail() → signatus ⇥ textus {
     iace "failed"
 }
 
 functio discard() → vacuum {
-    sit numerus ? ← may_fail()
+    sit signatus ? ← may_fail()
 }
 
 incipit {

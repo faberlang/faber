@@ -24,26 +24,26 @@ import from "norma:time"
 
 import from "norma:value"
 
-const int EXPECTED_CHECKED_COUNT = 1112064
+const signed EXPECTED_CHECKED_COUNT = 1112064
 
-const int EXPECTED_ACCEPTED_COUNT = 9
+const signed EXPECTED_ACCEPTED_COUNT = 9
 
 const string LEXER_ROOT = "radix_lexer::scan::is_trojan_bidi_control"
 
 const string PKG_NAME = "radix-lexer-bidi"
 
 class RunResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
 
 class ReplayResult {
-    let int checked
-    let list<int> accepted
+    let signed checked
+    let list<signed> accepted
 }
 
-fn expected_bidi_scalars() → list<int> {
+fn expected_bidi_scalars() → list<signed> {
     return [8234, 8235, 8236, 8237, 8238, 8294, 8295, 8296, 8297]
 }
 
@@ -54,7 +54,7 @@ fn find_binary(string tool) → string ⇥ string {
         throw "could not locate `§` binary"(tool)
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
 
     if status ≢ 0 or out.length() ≡ 0 {
@@ -71,7 +71,7 @@ fn run_cmd(list<string> argv) → RunResult ⇥ string {
         throw "failed to execute command: §"(argv.join(" "))
     }
 
-    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return RunResult { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn run_cmd_in(list<string> argv, string cwd) → RunResult ⇥ string {
@@ -81,7 +81,7 @@ fn run_cmd_in(list<string> argv, string cwd) → RunResult ⇥ string {
         throw "failed to execute command in §: §"(cwd, argv.join(" "))
     }
 
-    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return RunResult { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn write_text(string path, string content) → void ⇥ string {
@@ -154,8 +154,8 @@ fn copy_generated_pkg(string src_pkg, string dst_pkg) → void ⇥ string {
 }
 
 fn parse_replay_output(string raw, string label) → ReplayResult ⇥ string {
-    mut int checked ← -1
-    mut list<int> accepted ← []
+    mut signed checked ← -1
+    mut list<signed> accepted ← []
     let list<string> lines ← raw.trim().split("\n")
 
     for from lines let line {
@@ -171,7 +171,7 @@ fn parse_replay_output(string raw, string label) → ReplayResult ⇥ string {
             if body.length() ≻ 0 {
                 for from body.split(",") let tok {
                     let string tok_trim ← tok.trim()
-                    let int cp ↤ tok_trim ⊥ -1
+                    let signed cp ↤ tok_trim ⊥ -1
 
                     if cp ≺ 0 {
                         throw "§: invalid scalar token `§`"(label, tok)
@@ -190,7 +190,7 @@ fn parse_replay_output(string raw, string label) → ReplayResult ⇥ string {
     return ReplayResult { checked ← checked, accepted ← accepted }
 }
 
-fn format_int_list(list<int> items) → string {
+fn format_int_list(list<signed> items) → string {
     mut list<string> parts ← []
 
     for from items let n {
@@ -200,7 +200,7 @@ fn format_int_list(list<int> items) → string {
     return parts.join(",")
 }
 
-fn compare_replays(ReplayResult actual, ReplayResult rust_oracle, list<int> expected, string label) → string {
+fn compare_replays(ReplayResult actual, ReplayResult rust_oracle, list<signed> expected, string label) → string {
     if actual.checked ≢ EXPECTED_CHECKED_COUNT {
         return "§: checked count mismatch (expected §, got §)"(label, EXPECTED_CHECKED_COUNT, actual.checked)
     }
@@ -224,7 +224,7 @@ fn compare_replays(ReplayResult actual, ReplayResult rust_oracle, list<int> expe
     return ""
 }
 
-fn require_match(ReplayResult actual, ReplayResult rust_oracle, list<int> expected, string label) → void ⇥ string {
+fn require_match(ReplayResult actual, ReplayResult rust_oracle, list<signed> expected, string label) → void ⇥ string {
     let string diff ← compare_replays(actual, rust_oracle, expected, label)
 
     if diff.length() ≻ 0 {
@@ -326,7 +326,7 @@ fn run_clif_consumer(string faber_bin, string gen_pkg, string work_dir, string s
     make_dir(libhome)
     copy_generated_pkg(gen_pkg, pkg_dst)
     write_text(fs.join([consumer_dir, "faber.toml"]), «[package]↵name = "bidi-consumer"↵version = "0.1.0"↵edition = "balbus"↵↵[paths]↵source = "src"↵entry = "main.fab"↵library_home = "libhome"↵↵[build]↵kind = "bin"↵target = "clif"↵↵[locale]↵locale = "en"↵»)
-    write_text(fs.join([consumer_src, "main.fab"]), «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "radix-lexer-bidi:generated" let { is_trojan_bidi_control }↵↵main {↵    mut int checked ← 0↵    mut list<string> accepted ← []↵↵    for range 0 … 55295 let cp {↵        checked ← checked + 1↵↵        if is_trojan_bidi_control(cp ↦ u32) {↵            accepted.append("§"(cp))↵        }↵    }↵↵    for range 57344 … 1114111 let cp {↵        checked ← checked + 1↵↵        if is_trojan_bidi_control(cp ↦ u32) {↵            accepted.append("§"(cp))↵        }↵    }↵↵    console.out ⇇ "checked=§\naccepted=§\n"(checked, accepted.join(","))↵}↵»)
+    write_text(fs.join([consumer_src, "main.fab"]), «+++ toml↵locale = "en"↵↵+++ faber↵import from "norma:console"↵import from "radix-lexer-bidi:generated" let { is_trojan_bidi_control }↵↵main {↵    mut signed checked ← 0↵    mut list<string> accepted ← []↵↵    for range 0 … 55295 let cp {↵        checked ← checked + 1↵↵        if is_trojan_bidi_control(cp ↦ u32) {↵            accepted.append("§"(cp))↵        }↵    }↵↵    for range 57344 … 1114111 let cp {↵        checked ← checked + 1↵↵        if is_trojan_bidi_control(cp ↦ u32) {↵            accepted.append("§"(cp))↵        }↵    }↵↵    console.out ⇇ "checked=§\naccepted=§\n"(checked, accepted.join(","))↵}↵»)
     let RunResult bld ← run_cmd([faber_bin, "build", "--target", "clif", "--out-dir", out_dir, consumer_dir])
 
     if bld.status ≢ 0 {
@@ -372,7 +372,7 @@ fn run_rust_bootstrap(string faber_bin, string cargo_bin, string repo_root, stri
     return parse_replay_output(exec.stdout, "path_b_rust_bootstrap")
 }
 
-fn run_negative_control(string faber_bin, string gen_pkg, string work_dir, ReplayResult rust_oracle, list<int> expected) → void ⇥ string {
+fn run_negative_control(string faber_bin, string gen_pkg, string work_dir, ReplayResult rust_oracle, list<signed> expected) → void ⇥ string {
     let string neg_pkg ← fs.join([work_dir, "neg-pkg"])
     copy_generated_pkg(gen_pkg, neg_pkg)
     let string gen_path ← fs.join([neg_pkg, "src", "generated.fab"])
@@ -411,7 +411,7 @@ fn run_all() → void ⇥ string {
     let string repo_root ← process.cwd()
     let string work_dir ← fs.join([fs.temp_dir(), "charon-lexer-bidi-§-§"(process.pid(), time.monotonic())])
     make_dir(work_dir)
-    let list<int> expected ← expected_bidi_scalars()
+    let list<signed> expected ← expected_bidi_scalars()
 
     do {
         let string gen_pkg ← run_lexer_import(fsh_bin, faber_bin, repo_root, work_dir)

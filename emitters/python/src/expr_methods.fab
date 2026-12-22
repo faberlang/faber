@@ -10,7 +10,7 @@ import from "./expr_values"
 import from "./expr_regex"
 
 @ public
-fn bounded_list_method(string operation, string base, list<string> args, int cap) → string ⇥ string {
+fn bounded_list_method(string operation, string base, list<string> args, signed cap) → string ⇥ string {
     if cap ≺ 0 then throw "unsupported bounded list mutation"
 
     if args.length() ≡ 1 {
@@ -148,7 +148,7 @@ fn float_method(string operation, string base, list<string> args) → string ⇥
     throw "unsupported float method " + operation
 }
 
-fn int_bounds_reduce_expr(string op_sym, string init_val, string items_expr, int bits, bool is_signed) → string {
+fn int_bounds_reduce_expr(string op_sym, string init_val, string items_expr, signed bits, bool is_signed) → string {
     if bits ≻ 0 {
         if is_signed then return "__import__('functools').reduce(lambda _a, _b: (lambda _p: _p if -(1 << §) <= _p < (1 << §) else _trap('integer overflow', 70, 'ERR033'))(_a § _b), §, §)"(bits - 1, bits - 1, op_sym, items_expr, init_val)
 
@@ -159,7 +159,7 @@ fn int_bounds_reduce_expr(string op_sym, string init_val, string items_expr, int
 }
 
 @ public
-fn reduction_op_expr(string op, string res_ty, string items_expr, int bits coalesce 64, bool is_signed coalesce true, bool check_int_bounds coalesce false) → string {
+fn reduction_op_expr(string op, string res_ty, string items_expr, signed bits coalesce 64, bool is_signed coalesce true, bool check_int_bounds coalesce false) → string {
     if op ≡ "argmax" or op ≡ "argmaxima" {
         return "(lambda _xs: max(enumerate(_xs), key=lambda _p: ((0, 0, -_p[0]) if isinstance(_p[1], float) and math.isnan(_p[1]) else (1, _p[1], -_p[0])))[0] if _xs else None)(§)"(items_expr)
     }
@@ -432,7 +432,7 @@ fn set_method(string operation, string base, list<string> args) → string ⇥ s
 }
 
 @ public
-fn swizzle_index(string ch) → int {
+fn swizzle_index(string ch) → signed {
     if ch ≡ "x" or ch ≡ "r" or ch ≡ "s" then return 0
 
     if ch ≡ "y" or ch ≡ "g" or ch ≡ "t" then return 1
@@ -473,7 +473,7 @@ fn fma_scalar_expr(string el, string a, string b, string c) → string {
 }
 
 @ public
-fn matrix_inverse_expr(string el, int dim, string base) → string ⇥ string {
+fn matrix_inverse_expr(string el, signed dim, string base) → string ⇥ string {
     mut string wrap ← "float"
 
     if el ≡ "f16" then wrap ← "_f16"
@@ -492,7 +492,7 @@ fn matrix_inverse_expr(string el, int dim, string base) → string ⇥ string {
 }
 
 @ public
-fn matrix_det_expr(int dim, string base) → string ⇥ string {
+fn matrix_det_expr(signed dim, string base) → string ⇥ string {
     if dim ≡ 2 {
         return "(lambda _m: _m[0][0] * _m[1][1] - _m[0][1] * _m[1][0])(§)"(base)
     }

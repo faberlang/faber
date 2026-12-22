@@ -26,6 +26,6 @@ interface Sink<T> {
 }
 
 main {
-    let int value ← 0
+    let signed value ← 0
     value ⇇ "item"
 }

@@ -26,7 +26,7 @@ interface Figurabile {
 }
 
 class Circulus implements Figurabile {
-    mut int radius = 1
+    mut signed radius = 1
 
     fn nomen() → string {
         return "circulus"

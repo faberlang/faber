@@ -37,7 +37,7 @@ functio k(tensor<f32, [8]> src, tensor<f32, [8]> dst) → vacuum {
     assert_eq!(unproven_count(arithmetic), 1);
     let parameter = r"
 @ nucleum
-functio k(tensor<f32, [8]> src, numerus j) → f32 ∪ nihil {
+functio k(tensor<f32, [8]> src, signatus j) → f32 ∪ nihil {
     redde src[j]
 }
 ";
@@ -236,7 +236,7 @@ functio k<magnitudo Small, magnitudo Big>(tensor<f32, [Small]> small, tensor<f32
 fn kernel_index_warning_keeps_unproven_runtime_index_on_concrete_extents() {
     let source = r"
 @ nucleum
-functio k(tensor<f32, [4]> small, tensor<f32, [8]> big, numerus j) → vacuum {
+functio k(tensor<f32, [4]> small, tensor<f32, [8]> big, signatus j) → vacuum {
     itera ex big apud [i] filum lane sit v {
         sit f32 value ← small[j]
     }
@@ -248,7 +248,7 @@ functio k(tensor<f32, [4]> small, tensor<f32, [8]> big, numerus j) → vacuum {
 #[test]
 fn kernel_index_warning_is_silent_outside_a_kernel() {
     let source = r"
-functio k(tensor<f32, [8]> src, numerus j) → f32 ∪ nihil {
+functio k(tensor<f32, [8]> src, signatus j) → f32 ∪ nihil {
     redde src[j]
 }
 ";
@@ -262,7 +262,7 @@ fn kernel_index_warning_is_silent_for_a_constant_index_in_range() {
     for index in ["K", "K + 1", "[K]"] {
         let source = format!(
             r"
-fixum numerus K = 2
+fixum signatus K = 2
 
 @ nucleum
 functio k(tensor<f32, [8]> src) → f32 ∪ nihil {{
@@ -275,7 +275,7 @@ functio k(tensor<f32, [8]> src) → f32 ∪ nihil {{
     let local = r"
 @ nucleum
 functio k(tensor<f32, [8]> src) → f32 ∪ nihil {
-    fixum numerus K = 2
+    fixum signatus K = 2
     redde src[K]
 }
 ";
@@ -288,7 +288,7 @@ fn kernel_index_warning_proves_a_runtime_let_point_within_a_literal_extent() {
     let source = r"
 @ nucleum
 functio k(tensor<f32, [8]> src) → vacuum {
-    sit numerus i ← 2
+    sit signatus i ← 2
     sit f32 value ← src[i]
 }
 ";
@@ -299,8 +299,8 @@ functio k(tensor<f32, [8]> src) → vacuum {
 fn kernel_index_warning_keeps_a_runtime_parameter_copy_unproven() {
     let source = r"
 @ nucleum
-functio k(tensor<f32, [8]> src, numerus j) → vacuum {
-    sit numerus i ← j
+functio k(tensor<f32, [8]> src, signatus j) → vacuum {
+    sit signatus i ← j
     sit f32 value ← src[i]
 }
 ";
@@ -310,7 +310,7 @@ functio k(tensor<f32, [8]> src, numerus j) → vacuum {
 #[test]
 fn a_constant_index_out_of_range_is_refused_at_compile_time() {
     let source = r"
-fixum numerus K = 8
+fixum signatus K = 8
 
 @ nucleum
 functio k(tensor<f32, [8]> src) → f32 ∪ nihil {
@@ -343,7 +343,7 @@ functio k(tensor<f32, [8]> src, tensor<f32, [8]> dst) → vacuum {
     assert_eq!(unproven_count(arithmetic), 0);
     let parameter = r"
 @ nucleum intutus
-functio k(tensor<f32, [8]> src, numerus j) → f32 ∪ nihil {
+functio k(tensor<f32, [8]> src, signatus j) → f32 ∪ nihil {
     redde src[j]
 }
 ";
@@ -355,7 +355,7 @@ fn kernel_index_warning_survives_the_relaxed_tier() {
     // Only the unsafe tier elides index checks; `laxus` still checks them.
     let source = r"
 @ nucleum laxus
-functio k(tensor<f32, [8]> src, numerus j) → f32 ∪ nihil {
+functio k(tensor<f32, [8]> src, signatus j) → f32 ∪ nihil {
     redde src[j]
 }
 ";

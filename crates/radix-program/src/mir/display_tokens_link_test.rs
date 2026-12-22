@@ -5,7 +5,7 @@
 use super::*;
 
 const HELPER: &str = r#"@ public
-fn greet() → int {
+fn greet() → signed {
     print true
     return 1
 }
@@ -110,7 +110,7 @@ fn write_two_locale_package(dir: &Path, helper: &str, main: &str) -> PathBuf {
 
 #[test]
 fn library_import_in_another_locale_keeps_its_own_tokens() {
-    const LA_HELPER: &str = "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio salve() → numerus {\n    nota verum\n    redde 1\n}\n";
+    const LA_HELPER: &str = "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio salve() → signatus {\n    nota verum\n    redde 1\n}\n";
     const EN_MAIN: &str = "+++\nlocale = \"en\"\n+++\nimport from \"./helper\" helper\n\nmain {\n    print true\n    print helper.salve()\n}\n";
     let dir = crate::test_support::test_temp_dir("display-tokens-two-locales");
     let entry = write_two_locale_package(dir.as_ref(), LA_HELPER, EN_MAIN);

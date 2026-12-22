@@ -114,7 +114,7 @@ fn sexp_types_deterministic_encode_text() {
     // Finite float endpoints use uppercase #x bits (bar-quoted by handroll).
     assert!(text.contains("|#x0000000000000000|"));
     assert!(text.contains("|#x3FF0000000000000|"));
-    assert!(text.contains("(ranged-int i64 trapping +0 +16)"));
+    assert!(text.contains("(ranged-signed i64 trapping +0 +16)"));
     assert!(text.contains("(t3 (exact))"));
 }
 
@@ -241,7 +241,7 @@ fn sexp_types_rejects_malformed_and_unsupported() {
             "(t0 (ranged-float f64 trapping 0.0 pos_inf inclusive))",
             |e| matches!(e, TypeCodecError::Malformed { .. }),
         ),
-        ("(t0 (ranged-int i64 trapping +5 +1))", |e| {
+        ("(t0 (ranged-signed i64 trapping +5 +1))", |e| {
             matches!(e, TypeCodecError::Malformed { .. })
         }),
         ("(t0 (tensor f64 4))", |e| {
@@ -364,7 +364,7 @@ fn sexp_types_materialize_rejects_out_of_width_and_bad_policy_float() {
         lo: 0,
         hi: 1000,
     }]) else {
-        panic!("expected out-of-width ranged-int to be rejected");
+        panic!("expected out-of-width ranged-signed to be rejected");
     };
     assert!(matches!(err, TypeCodecError::Malformed { .. }), "{err}");
 

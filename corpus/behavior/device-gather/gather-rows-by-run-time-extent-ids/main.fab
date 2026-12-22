@@ -18,7 +18,7 @@ fn rows<size V, size D, size T>(tensor<f32, [V, D]> table, tensor<u32, [T]> ids,
     out ⇇ table.gather(ids)
 }
 
-fn run(int vocab, int width, int tokens) → void {
+fn run(signed vocab, signed width, signed tokens) → void {
     let size V ← vocab
     let size D ← width
     let size T ← tokens

@@ -57,7 +57,7 @@ impl KeywordPack for SlotTestPack {
     fn type_latin_key(&self, text: &str) -> Option<&str> {
         match text {
             "bool" => Some("bivalens"),
-            "int" => Some("numerus"),
+            "signed" => Some("signatus"),
             "string" => Some("textus"),
             "void" => Some("vacuum"),
             "list" => Some("lista"),
@@ -95,7 +95,7 @@ impl KeywordPack for QueueFallbackPack {
     }
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
-        (text == "int").then_some("numerus")
+        (text == "signed").then_some("signatus")
     }
 
     fn has_latin_fallback(&self) -> bool {
@@ -140,7 +140,7 @@ fn parser_over_with_pack(source: &str) -> Parser {
 
 #[test]
 fn latin_fallback_allows_queue_and_stack_but_nonfallback_seals_them() {
-    let source = "fn f(queue<int> q, stack<int> s) → stack<int> { return s }";
+    let source = "fn f(queue<signed> q, stack<signed> s) → stack<signed> { return s }";
 
     let fallback = parse(lex_with_locale_pack(
         source,
@@ -294,7 +294,7 @@ fn statement_terminal_literal_is_not_a_retired_predicate() {
     // fired PARSE001. A literal in operand position is a value; only a
     // statement-start literal followed by an operand is the retired form.
     let mut parser = parser_over_with_pack(
-        "genus X {\n    fn f() → bool {\n        mut int j ← 0\n        if j ≡ 1 then return false\n        j ← j + 1\n        return true\n    }\n}\n",
+        "genus X {\n    fn f() → bool {\n        mut signed j ← 0\n        if j ≡ 1 then return false\n        j ← j + 1\n        return true\n    }\n}\n",
     );
     let result = parser.parse_program();
     assert!(

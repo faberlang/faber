@@ -30,15 +30,15 @@ const string INDEX_MODE_HEADERS = "headers"
 # Files above this size use explicit `"index_mode": "headers"` in `build_index_from_table`
 # to keep full-file inspection within `< 500 MiB` RSS; reachable declarations are still
 # decoded on demand in `reach`, `admit`, and `translate`.
-const int FULL_INDEX_DECODE_MAX_BYTES = 1048576
+const signed FULL_INDEX_DECODE_MAX_BYTES = 1048576
 
 @ public
 class DeclSpan {
     let string file
-    let int start_line
-    let int start_col
-    let int end_line
-    let int end_col
+    let signed start_line
+    let signed start_col
+    let signed end_line
+    let signed end_col
 }
 
 @ public
@@ -51,19 +51,19 @@ class SignatureSummary {
     let bool ∪ none is_variadic
     let string ∪ none type_kind
     let string ∪ none global_type
-    let int ∪ none global_init_fun_id
+    let signed ∪ none global_init_fun_id
     let string ∪ none global_kind
-    let int type_params
-    let int const_params
-    let int trait_clauses
+    let signed type_params
+    let signed const_params
+    let signed trait_clauses
 }
 
 @ public
 class DeclEntry {
     let string typed_id
     let string kind
-    let int id
-    let int slot_index
+    let signed id
+    let signed slot_index
     let string path
     let list<string> name_segments
     let list<string> alias_paths
@@ -88,8 +88,8 @@ class DanglingRef {
 @ public
 class DuplicateId {
     let string typed_id
-    let int first_slot
-    let int duplicate_slot
+    let signed first_slot
+    let signed duplicate_slot
     let string first_path
     let string duplicate_path
 }
@@ -102,21 +102,21 @@ class AmbiguousPath {
 
 @ public
 class DeclCounts {
-    let int fun_count
-    let int type_count
-    let int global_count
-    let int ok_count
-    let int skipped_count
-    let int error_count
-    let int missing_count
-    let int local_count
-    let int foreign_count
+    let signed fun_count
+    let signed type_count
+    let signed global_count
+    let signed ok_count
+    let signed skipped_count
+    let signed error_count
+    let signed missing_count
+    let signed local_count
+    let signed foreign_count
 }
 
 @ public
 class DeclIndex {
     let list<DeclEntry> entries
-    let map<string, int> by_id
+    let map<string, signed> by_id
     let map<string, list<string>> by_path
     let list<DanglingRef> dangling_ids
     let list<DuplicateId> duplicate_ids
@@ -152,23 +152,23 @@ class RawTables {
 }
 
 class CountBuilder {
-    mut int fun_count = 0
-    mut int type_count = 0
-    mut int global_count = 0
-    mut int ok_count = 0
-    mut int skipped_count = 0
-    mut int error_count = 0
-    mut int missing_count = 0
-    mut int local_count = 0
-    mut int foreign_count = 0
+    mut signed fun_count = 0
+    mut signed type_count = 0
+    mut signed global_count = 0
+    mut signed ok_count = 0
+    mut signed skipped_count = 0
+    mut signed error_count = 0
+    mut signed missing_count = 0
+    mut signed local_count = 0
+    mut signed foreign_count = 0
 }
 
 @ public
-fn format_typed_id(string kind, int id) → string {
+fn format_typed_id(string kind, signed id) → string {
     return "§:§"(kind, id)
 }
 
-fn kind_rank(string kind) → int {
+fn kind_rank(string kind) → signed {
     if kind ≡ KIND_FUN then return 0
 
     if kind ≡ KIND_TYPE then return 1
@@ -214,7 +214,7 @@ fn first_string_value(value node) → string ∪ none {
     return null
 }
 
-fn list_len_of_field(value obj, string key) → int {
+fn list_len_of_field(value obj, string key) → signed {
     let value v ← value.get(obj, key)
 
     if v ⊭ list<value> then return 0
@@ -252,12 +252,12 @@ fn build_file_table(value translated) → map<string, string> {
     if files_val ⊭ list<value> then return files
 
     let list<value> items ↤ files_val ⊥ []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let item {
         if item ⊨ map<string, value> {
             let value id_val ← value.get(item, "id")
-            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let signed fid ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
             let string fname ← extract_file_name(item)
 
             if fname.length() ≻ 0 {
@@ -276,7 +276,7 @@ fn ascii_lower(string s) → string {
     mut list<b8> out ← []
 
     for from src let raw_byte {
-        let int b ← (raw_byte ↦ u8) ↦ int
+        let signed b ← (raw_byte ↦ u8) ↦ signed
 
         if b ≽ 65 and b ≼ 90 {
             out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
@@ -350,8 +350,8 @@ fn format_adt_type(value adt_val, RawTables tables, bool short_names) → string
 
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊨ int {
-        let string key ← "§"(id_val ↦ int ⊥ -1)
+    if id_val ⊨ signed {
+        let string key ← "§"(id_val ↦ signed ⊥ -1)
 
         if short_names {
             let string ∪ none sn ← tables.type_short.get(key)
@@ -432,7 +432,7 @@ fn format_builtin_elem(value builtin_elem) → string {
     if builtin_elem ⊨ map<string, value> {
         let value tuple_val ← value.get(builtin_elem, "Tuple")
 
-        if tuple_val ⊨ int then return "Tuple(§)"(tuple_val ↦ int ⊥ 0)
+        if tuple_val ⊨ signed then return "Tuple(§)"(tuple_val ↦ signed ⊥ 0)
 
         let string ∪ none key ← map_first_key(builtin_elem)
 
@@ -449,8 +449,8 @@ fn format_ident_pair(value ident_val) → string {
         if parts.length() ≽ 1 and parts[0] ⊨ string {
             let string base ← parts[0] ↦ string ⊥ ""
 
-            if parts.length() ≽ 2 and parts[1] ⊨ int {
-                let int disambig ← parts[1] ↦ int ⊥ 0
+            if parts.length() ≽ 2 and parts[1] ⊨ signed {
+                let signed disambig ← parts[1] ↦ signed ⊥ 0
 
                 if disambig ≢ 0 {
                     return "§#§"(base, disambig)
@@ -473,8 +473,8 @@ fn format_trait_impl_segment(value trait_val, RawTables tables) → string {
     mut string trait_name ← "Trait"
     let value trait_id_val ← value.get(target_ref, "id")
 
-    if trait_id_val ⊨ int {
-        let string tid ← "§"(trait_id_val ↦ int ⊥ -1)
+    if trait_id_val ⊨ signed {
+        let string tid ← "§"(trait_id_val ↦ signed ⊥ -1)
         let string ∪ none tn ← tables.trait_short.get(tid)
 
         if tn ≢ null {
@@ -502,7 +502,7 @@ fn format_trait_impl_segment(value trait_val, RawTables tables) → string {
 fn extract_name_nodes(value name_val) → list<value> {
     mut list<value> reversed ← []
     mut value current ← unwrap_untagged(name_val)
-    mut int guard_count ← 0
+    mut signed guard_count ← 0
 
     for ∞ while current ⊨ map<string, value> and guard_count ≺ 512 {
         let value elem ← value.get(current, "elem")
@@ -519,7 +519,7 @@ fn extract_name_nodes(value name_val) → list<value> {
     }
 
     mut list<value> ordered ← []
-    mut int i ← reversed.length() - 1
+    mut signed i ← reversed.length() - 1
 
     for ∞ while i ≽ 0 {
         ordered.append(reversed[i])
@@ -563,7 +563,7 @@ fn format_builtin_path_pair(value builtin_val) → NamePair ∪ none {
     if parts.length() ≺ 1 then return null
 
     let string bname ← format_builtin_elem(parts[0])
-    let int dis ← when parts.length() ≽ 2 and parts[1] ⊨ int then parts[1] ↦ int ⊥ 0 else 0
+    let signed dis ← when parts.length() ≽ 2 and parts[1] ⊨ signed then parts[1] ↦ signed ⊥ 0 else 0
     let string seg ← when dis ≢ 0 then "§#§"(bname, dis) else bname
     return NamePair { canonical ← seg, simple ← seg, is_inherent ← false }
 }
@@ -585,8 +585,8 @@ fn format_simple_name_elem(value elem) → NamePair ∪ none {
 
     let value dis_val ← value.get(elem, "Disambiguator")
 
-    if dis_val ⊨ int {
-        let string seg ← "#§"(dis_val ↦ int ⊥ 0)
+    if dis_val ⊨ signed {
+        let string seg ← "#§"(dis_val ↦ signed ⊥ 0)
         return NamePair { canonical ← seg, simple ← seg, is_inherent ← false }
     }
 
@@ -667,14 +667,14 @@ fn build_name_table(value translated, string field_name, RawTables empty_tables,
     if decls_val ⊭ list<value> then return out
 
     let list<value> items ↤ decls_val ⊥ []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let entry {
         let value ok_val ← value.get(entry, "Ok")
 
         if ok_val ⊨ map<string, value> {
             let value id_val ← value.get(ok_val, "def_id")
-            let int did ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let signed did ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
             let value name_val ← value.get(value.get(ok_val, "item_meta"), "name")
             let FormattedName fname ← format_name_segments(name_val, empty_tables)
 
@@ -729,14 +729,14 @@ fn extract_span(value item_meta, RawTables tables) → DeclSpan ∪ none {
 
     if beg_val ⊭ map<string, value> or end_val ⊭ map<string, value> then return null
 
-    let int start_line ← value.get(beg_val, "line") ↦ int ⊥ 0
-    let int start_col ← value.get(beg_val, "col") ↦ int ⊥ 0
-    let int end_line ← value.get(end_val, "line") ↦ int ⊥ 0
-    let int end_col ← value.get(end_val, "col") ↦ int ⊥ 0
+    let signed start_line ← value.get(beg_val, "line") ↦ signed ⊥ 0
+    let signed start_col ← value.get(beg_val, "col") ↦ signed ⊥ 0
+    let signed end_line ← value.get(end_val, "line") ↦ signed ⊥ 0
+    let signed end_col ← value.get(end_val, "col") ↦ signed ⊥ 0
     mut string file_name ← ""
 
-    if file_id_val ⊨ int {
-        let string fid ← "§"(file_id_val ↦ int ⊥ -1)
+    if file_id_val ⊨ signed {
+        let string fid ← "§"(file_id_val ↦ signed ⊥ -1)
         let string ∪ none resolved ← tables.files.get(fid)
         file_name ← when resolved ≢ null then resolved else "file:§"(fid)
     }
@@ -816,7 +816,7 @@ fn extract_global_body_status(value ok_val, string opacity, string decl_status) 
     let value init_val ← value.get(ok_val, "init")
     let value body_val ← value.get(ok_val, "body")
 
-    if init_val ⊨ int or body_val ⊨ int then return "structured"
+    if init_val ⊨ signed or body_val ⊨ signed then return "structured"
 
     if body_val ⊨ string and body_val ↦ string ⊥ "" ≡ "Opaque" then return "opaque"
 
@@ -871,13 +871,13 @@ fn extract_global_signature(value ok_val, RawTables tables) → SignatureSummary
     let string ∪ none gtype ← when ty_val ⊭ none then format_type_expr(ty_val, tables, false) else null
     let value init_val ← value.get(ok_val, "init")
     let value body_val ← value.get(ok_val, "body")
-    mut int ∪ none init_fun_id ← null
+    mut signed ∪ none init_fun_id ← null
 
-    if init_val ⊨ int {
-        init_fun_id ← init_val ↦ int ⊥ 0
+    if init_val ⊨ signed {
+        init_fun_id ← init_val ↦ signed ⊥ 0
     }
-    elif body_val ⊨ int {
-        init_fun_id ← body_val ↦ int ⊥ 0
+    elif body_val ⊨ signed {
+        init_fun_id ← body_val ↦ signed ⊥ 0
     }
 
     let value gkind_val ← value.get(ok_val, "global_kind")
@@ -890,12 +890,12 @@ fn should_skip_ref_key(string key) → bool {
 }
 
 fn ref_target_id(string kind, value v) → string ∪ none {
-    if v ⊨ int then return format_typed_id(kind, v ↦ int ⊥ -1)
+    if v ⊨ signed then return format_typed_id(kind, v ↦ signed ⊥ -1)
 
     if v ⊨ map<string, value> {
         let value id_val ← value.get(v, "id")
 
-        if id_val ⊨ int then return format_typed_id(kind, id_val ↦ int ⊥ -1)
+        if id_val ⊨ signed then return format_typed_id(kind, id_val ↦ signed ⊥ -1)
     }
 
     return null
@@ -907,8 +907,8 @@ fn record_ref_edge(string key, value v, string from_id, string context, mut list
     if key ≡ "Adt" and v ⊨ map<string, value> {
         let value id_val ← value.get(v, "id")
 
-        if id_val ⊨ int {
-            target ← format_typed_id(KIND_TYPE, id_val ↦ int ⊥ -1)
+        if id_val ⊨ signed {
+            target ← format_typed_id(KIND_TYPE, id_val ↦ signed ⊥ -1)
         }
     }
     elif key ≡ "Fun" {
@@ -986,13 +986,13 @@ fn is_skipped_reason(string reason) → bool {
     return reason ≡ "NotUsed" or reason ≡ "Skipped" or reason.starts_with("Skipped")
 }
 
-fn extract_err_entry(string kind, value err_val, int slot_index, RawTables tables) → DeclEntry {
+fn extract_err_entry(string kind, value err_val, signed slot_index, RawTables tables) → DeclEntry {
     let string reason ← extract_err_reason(err_val)
     let bool skipped ← is_skipped_reason(reason)
     let string status ← when skipped then "skipped" else "error"
     let string body_status ← when skipped then "none" else "error"
     let value err_id_val ← value.get(err_val, "def_id")
-    let int eid ← when err_id_val ⊨ int then err_id_val ↦ int ⊥ slot_index else slot_index
+    let signed eid ← when err_id_val ⊨ signed then err_id_val ↦ signed ⊥ slot_index else slot_index
     let FormattedName fname ← format_name_segments(value.get(err_val, "name"), tables)
     let string tid ← format_typed_id(kind, eid)
     return DeclEntry { typed_id ← tid, kind ← kind, id ← eid, slot_index ← slot_index, path ← fname.path, name_segments ← fname.segments, alias_paths ← fname.alias_paths, origin ← "unknown", opacity ← "unknown", status ← status, error_reason ← reason, body_status ← body_status, signature ← null, span ← null, referenced_ids ← [] }
@@ -1015,7 +1015,7 @@ fn extract_ok_details(string kind, value ok_val, string tid, string opacity, str
     let SignatureSummary gsig ← extract_global_signature(ok_val, tables)
     collect_refs(value.get(ok_val, "ty"), tid, "type", mut entry_edges)
     collect_refs(value.get(ok_val, "generics"), tid, "generics", mut entry_edges)
-    let int ∪ none init_fid ← gsig.global_init_fun_id
+    let signed ∪ none init_fid ← gsig.global_init_fun_id
 
     if init_fid ≢ null and opacity ≢ "missing" and status ≢ "missing" {
         entry_edges.append(RefEdge { from_id ← tid, target_id ← format_typed_id(KIND_FUN, init_fid), context ← "init" })
@@ -1032,7 +1032,7 @@ fn extract_body_status(string kind, value ok_val, string opacity, string status)
     return extract_global_body_status(ok_val, opacity, status)
 }
 
-fn extract_entry(string kind, value raw_entry, int slot_index, RawTables tables, mut list<RefEdge> all_edges) → DeclEntry {
+fn extract_entry(string kind, value raw_entry, signed slot_index, RawTables tables, mut list<RefEdge> all_edges) → DeclEntry {
     if raw_entry ⊨ none {
         let string tid ← format_typed_id(kind, slot_index)
         return DeclEntry { typed_id ← tid, kind ← kind, id ← slot_index, slot_index ← slot_index, path ← "", name_segments ← [], alias_paths ← [], origin ← "unknown", opacity ← "unknown", status ← "missing", error_reason ← "missing_slot", body_status ← "none", signature ← null, span ← null, referenced_ids ← [] }
@@ -1050,7 +1050,7 @@ fn extract_entry(string kind, value raw_entry, int slot_index, RawTables tables,
     }
 
     let value id_val ← value.get(ok_val, "def_id")
-    let int did ← when id_val ⊨ int then id_val ↦ int ⊥ slot_index else slot_index
+    let signed did ← when id_val ⊨ signed then id_val ↦ signed ⊥ slot_index else slot_index
     let string tid ← format_typed_id(kind, did)
     let value item_meta ← value.get(ok_val, "item_meta")
     let FormattedName fname ← format_name_segments(value.get(item_meta, "name"), tables)
@@ -1077,7 +1077,7 @@ fn collect_decl_section(value translated, string field_name, string kind, RawTab
     if decls_val ⊭ list<value> then return
 
     let list<value> items ↤ decls_val ⊥ []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let raw_entry {
         entries.append(extract_entry(kind, raw_entry, idx, tables, mut all_edges))
@@ -1130,7 +1130,7 @@ fn tally_entry(mut CountBuilder counts, DeclEntry entry) → void {
     }
 }
 
-fn zero_pad_20(int count) → string {
+fn zero_pad_20(signed count) → string {
     if count ≼ 0 then return ""
 
     if count ≡ 1 then return "0"
@@ -1172,7 +1172,7 @@ fn zero_pad_20(int count) → string {
     return "0000000000000000000"
 }
 
-fn pad_sort_num(int n) → string {
+fn pad_sort_num(signed n) → string {
     let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
     let string zeros ← zero_pad_20(20 - digits.length())
 
@@ -1183,7 +1183,7 @@ fn pad_sort_num(int n) → string {
     return "1§§"(zeros, digits)
 }
 
-fn detect_dangling_refs(list<DeclEntry> entries, map<string, int> by_id, list<RefEdge> all_edges) → list<DanglingRef> {
+fn detect_dangling_refs(list<DeclEntry> entries, map<string, signed> by_id, list<RefEdge> all_edges) → list<DanglingRef> {
     mut map<string, bool> seen ← empty
     mut list<DanglingRef> out ← []
 
@@ -1198,7 +1198,7 @@ fn detect_dangling_refs(list<DeclEntry> entries, map<string, int> by_id, list<Re
             continue
         }
 
-        let int target_idx ← by_id[edge.target_id]
+        let signed target_idx ← by_id[edge.target_id]
         let DeclEntry target_entry ← entries[target_idx]
 
         if target_entry.status ≡ "missing" {
@@ -1231,17 +1231,17 @@ fn finalize_decl_index(list<DeclEntry> raw_entries, list<RefEdge> all_edges, str
     let list<DeclEntry> entries ← sort via asc from raw_entries let r {
         return "§|§|§"(kind_rank(r.kind), pad_sort_num(r.id), pad_sort_num(r.slot_index))
     }
-    mut map<string, int> by_id ← empty
+    mut map<string, signed> by_id ← empty
     mut map<string, list<string>> by_path ← empty
     mut list<DuplicateId> raw_dups ← []
     mut CountBuilder cb ← CountBuilder {}
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from entries let entry {
         tally_entry(mut cb, entry)
 
         if by_id.has(entry.typed_id) {
-            let int first_idx ← by_id[entry.typed_id]
+            let signed first_idx ← by_id[entry.typed_id]
             let DeclEntry first_entry ← entries[first_idx]
             raw_dups.append(DuplicateId { typed_id ← entry.typed_id, first_slot ← first_entry.slot_index, duplicate_slot ← entry.slot_index, first_path ← first_entry.path, duplicate_path ← entry.path })
         }
@@ -1273,8 +1273,8 @@ fn finalize_decl_index(list<DeclEntry> raw_entries, list<RefEdge> all_edges, str
 
 fn build_name_table_from_table(mut decl_table.DeclTable tbl, string kind, RawTables empty_tables, bool short_only) → map<string, string> {
     mut map<string, string> out ← empty
-    let int count ← decl_table.decl_count(tbl, kind)
-    mut int idx ← 0
+    let signed count ← decl_table.decl_count(tbl, kind)
+    mut signed idx ← 0
 
     for ∞ while idx ≺ count {
         let value ∪ none raw_entry ← decl_table.decode_decl_opts(mut tbl, kind, idx, false)
@@ -1284,7 +1284,7 @@ fn build_name_table_from_table(mut decl_table.DeclTable tbl, string kind, RawTab
 
             if ok_val ⊨ map<string, value> {
                 let value id_val ← value.get(ok_val, "def_id")
-                let int did ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+                let signed did ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
                 let value name_val ← value.get(value.get(ok_val, "item_meta"), "name")
                 let FormattedName fname ← format_name_segments(name_val, empty_tables)
 
@@ -1312,8 +1312,8 @@ fn build_raw_tables_from_table(mut decl_table.DeclTable tbl) → RawTables {
 }
 
 fn collect_decl_section_from_table(mut decl_table.DeclTable tbl, string kind, RawTables tables, mut list<DeclEntry> entries, mut list<RefEdge> all_edges) → void {
-    let int count ← decl_table.decl_count(tbl, kind)
-    mut int idx ← 0
+    let signed count ← decl_table.decl_count(tbl, kind)
+    mut signed idx ← 0
 
     for ∞ while idx ≺ count {
         let value ∪ none raw_entry ← decl_table.decode_decl_opts(mut tbl, kind, idx, true)
@@ -1324,13 +1324,13 @@ fn collect_decl_section_from_table(mut decl_table.DeclTable tbl, string kind, Ra
 }
 
 fn resolve_header_impl_alias(map<string, string> type_short, string path) → string ∪ none {
-    let int ∪ none marker ← path.find("<impl type:")
+    let signed ∪ none marker ← path.find("<impl type:")
 
     if marker ≡ null then return null
 
     let string prefix ← path.slice(0, marker) ⊥ ""
     let string rest ← path.slice(marker + 11, path.length()) ⊥ ""
-    let int ∪ none close_pos ← rest.find(">")
+    let signed ∪ none close_pos ← rest.find(">")
 
     if close_pos ≡ null then return null
 
@@ -1419,7 +1419,7 @@ fn build_index(value llbc_root) → DeclIndex {
 fn lookup_entry(DeclIndex idx, string typed_id) → DeclEntry ∪ none {
     if ¬ idx.by_id.has(typed_id) then return null
 
-    let int pos ← idx.by_id[typed_id]
+    let signed pos ← idx.by_id[typed_id]
     return idx.entries[pos]
 }
 
@@ -1506,7 +1506,7 @@ fn collect_reachable_ids(DeclIndex idx, list<string> roots) → map<string, bool
         }
     }
 
-    mut int head ← 0
+    mut signed head ← 0
 
     for ∞ while head ≺ queue.length() {
         let string cur_id ← queue[head]
@@ -1573,7 +1573,7 @@ fn opt_bool_value(bool ∪ none b) → value {
     return null
 }
 
-fn opt_int_value(int ∪ none n) → value {
+fn opt_int_value(signed ∪ none n) → value {
     if n ≢ null then return n ↦ value
 
     return null
@@ -1711,11 +1711,11 @@ fn inventory_to_value(DeclIndex idx) → value {
 
 fn needs_json_escape(string s) → bool {
     let ref list<b8> raw ← s.bytes()
-    let int n ← raw.length()
-    mut int i ← 0
+    let signed n ← raw.length()
+    mut signed i ← 0
 
     for ∞ while i ≺ n {
-        let int b ← (raw[i] ↦ u8) ↦ int
+        let signed b ← (raw[i] ↦ u8) ↦ signed
 
         if b ≺ 32 or b ≡ 34 or b ≡ 92 then return true
 

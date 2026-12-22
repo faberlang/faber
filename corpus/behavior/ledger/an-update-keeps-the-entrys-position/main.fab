@@ -11,7 +11,7 @@ import from "norma:console"
 # Storing into an existing key updates the entry in place: iteration still
 # walks the original insertion order with the new value.
 main {
-    mut ledger<string, int> x ← { "b": 2, "a": 1, "c": 3 }
+    mut ledger<string, signed> x ← { "b": 2, "a": 1, "c": 3 }
     x["a"] ← 10
 
     for from x at [name] let count {

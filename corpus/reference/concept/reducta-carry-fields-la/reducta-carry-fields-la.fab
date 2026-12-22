@@ -17,14 +17,14 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 genus Status {
-    sit numerus servatum
-    sit numerus nota_id
-    sit numerus summa
+    sit signatus servatum
+    sit signatus nota_id
+    sit signatus summa
 }
 
 genus Par {
-    sit numerus sinister
-    sit numerus dexter
+    sit signatus sinister
+    sit signatus dexter
 }
 
 incipit {

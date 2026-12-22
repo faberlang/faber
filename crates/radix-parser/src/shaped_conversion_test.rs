@@ -80,7 +80,7 @@ fn shaped_conversion_excludes_intervals_fixum_and_field_initializers() {
 
 #[test]
 fn shaped_conversion_checkpoint_rolls_back_both_glyphs() {
-    let source = "a ↞ f<numerus>(x) ↠ f32";
+    let source = "a ↞ f<signatus>(x) ↠ f32";
     let lexed = lex_source_la(source);
     let mut parser = Parser::new(lexed.tokens, lexed.interner, ParseOptions::default());
     let before = parser.checkpoint();

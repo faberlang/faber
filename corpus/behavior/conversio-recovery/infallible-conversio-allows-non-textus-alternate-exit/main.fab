@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio widen(numerus n) → fractus ⇥ numerus {
+functio widen(signatus n) → fractus ⇥ signatus {
     redde n ↦ fractus
 }

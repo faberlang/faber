@@ -46,7 +46,7 @@ fn saluta(string nomen) → string {
     return "Salve, §!"(nomen)
 }
 
-fn adde(int a, int b) → int {
+fn adde(signed a, signed b) → signed {
     return a + b
 }
 

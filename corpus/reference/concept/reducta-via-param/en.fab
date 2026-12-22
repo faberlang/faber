@@ -21,7 +21,7 @@ stderr_contains = ["rust_reduction_expression_reached_codegen_not_yet"]
 
 +++ faber
 class Item {
-    let int score
+    let signed score
 }
 
 @ public

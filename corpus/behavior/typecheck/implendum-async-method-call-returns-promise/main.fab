@@ -7,9 +7,9 @@ check_only = true
 
 +++ faber
 implendum Source {
-    functio read() fiet → numerus
+    functio read() fiet → signatus
 }
 
-functio caller(Source source) → fiet<numerus> {
+functio caller(Source source) → fiet<signatus> {
     redde source.read()
 }

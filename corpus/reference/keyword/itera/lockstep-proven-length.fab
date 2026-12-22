@@ -19,7 +19,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn kept(list<f64> xs, list<bool> keep) → int ⇥ string {
+fn kept(list<f64> xs, list<bool> keep) → signed ⇥ string {
     require xs.length() ≡ keep.length() throw "lengths differ"
 
     mut i32 n ← 0
@@ -33,7 +33,7 @@ fn kept(list<f64> xs, list<bool> keep) → int ⇥ string {
     return n
 }
 
-fn guarded_by_reject(list<i16> xs, list<i16> ys) → int ⇥ string {
+fn guarded_by_reject(list<i16> xs, list<i16> ys) → signed ⇥ string {
     reject xs.length() ≢ ys.length() throw "lengths differ"
 
     mut i32 total ← 0
@@ -45,7 +45,7 @@ fn guarded_by_reject(list<i16> xs, list<i16> ys) → int ⇥ string {
     return total
 }
 
-fn adjacent_pairs(list<i16> xs) → int {
+fn adjacent_pairs(list<i16> xs) → signed {
     let i32 n ← xs.length()
     mut i32 total ← 0
 

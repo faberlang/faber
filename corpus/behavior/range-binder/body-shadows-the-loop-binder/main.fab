@@ -11,10 +11,10 @@ import from "norma:console"
 # A range loop whose body declares a binding with the binder's own name: the
 # body sees its own value, and the next iteration still gets the next count.
 main {
-    mut int total ← 0
+    mut signed total ← 0
 
     for exclusive 3 let i {
-        let int i ← 5
+        let signed i ← 5
         total ← total + i
         console.out ⇇ "§\n"(i)
     }

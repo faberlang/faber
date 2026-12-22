@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(textus ∪ nihil x) → numerus {
+functio f(textus ∪ nihil x) → signatus {
     si ¬ (x ⊨ nihil) ergo redde x.longitudo()
 
     redde 0

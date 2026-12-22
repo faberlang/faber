@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1133"]
 
 +++ faber
-functio f(numerus x, numerus aliud) → bivalens { redde x ⊨ aliud }
+functio f(signatus x, signatus aliud) → bivalens { redde x ⊨ aliud }

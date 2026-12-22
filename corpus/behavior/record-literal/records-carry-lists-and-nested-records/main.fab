@@ -11,11 +11,11 @@ import from "norma:console"
 # A record field may carry another record or a list; the fields read and the
 # whole nested record prints as nested construction literals.
 main {
-    let record<id: int, inner: record<a: int, b: int>> r ← record<id: int, inner: record<a: int, b: int>> { id ← 1, inner ← record<a: int, b: int> { a ← 2, b ← 3 } }
+    let record<id: signed, inner: record<a: signed, b: signed>> r ← record<id: signed, inner: record<a: signed, b: signed>> { id ← 1, inner ← record<a: signed, b: signed> { a ← 2, b ← 3 } }
     console.out ⇇ "§\n"(r.id)
     console.out ⇇ "§\n"(r.inner.b)
     console.out ⇇ "§\n"(r)
-    let record<name: string, xs: list<int>> s ← record<name: string, xs: list<int>> { name ← 'a', xs ← [1, 2, 3] }
+    let record<name: string, xs: list<signed>> s ← record<name: string, xs: list<signed>> { name ← 'a', xs ← [1, 2, 3] }
     console.out ⇇ "§\n"(s.xs[2])
     console.out ⇇ "§\n"(s.name)
 }

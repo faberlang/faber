@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio pack(numerus n) → ascii[2] {
+functio pack(signatus n) → ascii[2] {
     redde n ↦ ascii[2] via hex
 }

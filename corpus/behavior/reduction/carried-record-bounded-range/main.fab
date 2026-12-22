@@ -3,8 +3,8 @@ locale = "en"
 
 +++ faber
 main {
-    let record<history: list<int, [1 … 4]>> initial ← { history = [1] }
-    let record<history: list<int, [1 … 4]>> result ← reduce exclusive 3 carry initial as state let i {
+    let record<history: list<signed, [1 … 4]>> initial ← { history = [1] }
+    let record<history: list<signed, [1 … 4]>> result ← reduce exclusive 3 carry initial as state let i {
         return state
     }
 }

@@ -10,14 +10,14 @@ import from "norma:random" let random
 describe "n2 leaves" {
     test "clock sleep zero and monotonic do not go backwards" {
         time.sleep(0)
-        let int before ← time.monotonic()
-        let int after ← time.monotonic()
+        let signed before ← time.monotonic()
+        let signed after ← time.monotonic()
         assert after ≽ before
     }
 
     test "seeded random_int is deterministic" {
         random.seed(7)
-        let int first ← random.random_int(1, 9)
+        let signed first ← random.random_int(1, 9)
         random.seed(7)
         assert random.random_int(1, 9) ≡ first
     }

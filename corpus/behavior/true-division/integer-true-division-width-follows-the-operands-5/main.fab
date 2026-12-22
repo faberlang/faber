@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio p(numerus a) → f64 {
+functio p(signatus a) → f64 {
     redde a ÷ 3
 }

@@ -13,7 +13,7 @@ union Carrier<S, A> {
 }
 
 @ public
-fn primum_value(Carrier<int, bool> c) → int {
+fn primum_value(Carrier<signed, bool> c) → signed {
     match c {
         case Primum let value {
             return value

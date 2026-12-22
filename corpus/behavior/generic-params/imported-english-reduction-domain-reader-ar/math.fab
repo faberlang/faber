@@ -7,6 +7,6 @@ check_only = true
 
 +++ faber
 @ public
-fn wrapper<via V ∈ [sum, max]>(int x) → int {
+fn wrapper<via V ∈ [sum, max]>(signed x) → signed {
     return x
 }

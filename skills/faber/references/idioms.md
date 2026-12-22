@@ -39,15 +39,15 @@ Prefer:
 - record-field disjointness at kernel calls: sibling fields of one record with at least one `mut` and disjoint underlying storage are disjoint places for a launch, so `run(raw, mut p.a, mut p.b)` writes both in one call; the same field twice, a prefix path, or the whole record beside one of its fields overlap and is `E1559` (borrow conflict errors `E1532`–`E1535` apply the same rule)
 - parameter trust at kernel calls: two distinct parameters overlap unless at least one is `mut`/`own` (la `varia`/`penes`); overlapping read-only parameters stay legal (`E1559`)
 - parameters take no `let`/`mut`/`const`: `own` and `copy` parameters are writable by the callee, `mut` writes the caller's value, unmarked and `ref` are read-only; `own` takes only a whole local binding or a fresh value (`eat(own make())`), and `a` is dead after `eat(own a)` (`E1529`); to give away a field write `dup(copy b.xs)` instead
-- distinct holes for distinct slots: `_` fills a type/shape slot (`let _ value ← expr`, `tf32[_]`), while `?` fills a positional name slot and binds nothing (`let int ? ← expr`, a parameter `int ?`, an array pattern element, or a loop binder). The name hole cannot be read, may repeat in one scope, and raises no unused warning. `_` remains the catch-all `case _`, but is refused as a loop binder and array-pattern element. Every written `for` binder opens with `let` or `mut` (omitting `let`/`mut` with a binder is `E0178`); the entire binder series may be omitted (`for from xs { … }`) to discard all loop values. A written binder series covers the complete head
+- distinct holes for distinct slots: `_` fills a type/shape slot (`let _ value ← expr`, `tf32[_]`), while `?` fills a positional name slot and binds nothing (`let signed ? ← expr`, a parameter `signed ?`, an array pattern element, or a loop binder). The name hole cannot be read, may repeat in one scope, and raises no unused warning. `_` remains the catch-all `case _`, but is refused as a loop binder and array-pattern element. Every written `for` binder opens with `let` or `mut` (omitting `let`/`mut` with a binder is `E0178`); the entire binder series may be omitted (`for from xs { … }`) to discard all loop values. A written binder series covers the complete head
 - comments use `#` on their own line or after a complete statement or `{` (`#` inside an unfinished expression is `E0085`)
 - `async` / `generator` / `stream` (la `fiet` / `fiunt` / `flumen`) for new async and stream code
 - `readonly` (la `immutata`) after a parameter list explicitly protects its receiver, parameters, and (on closures) outer captures from mutation; local `mut` bindings, I/O, and `async` remain allowed. It is explicit-only: unlabeled callables are never inferred readonly, and a readonly closure may not declare `mut` parameters.
-- `arena` (contextual postfix modifier in both `en` and `la`) after a concrete synchronous function or class method parameter list isolates scratch allocations (records, strings, lists, maps, regexes, `inf`) in a pooled child arena, promoting only exit values and error payloads back to the caller. It composes with `pure` and `readonly`: `fn summarize(int seed) pure arena → int`.
-- closures and function types are capture-free by default; add `capture` (la `captura`) after `(...)` only when a closure captures outer bindings, and `pure` (la `purus`) when a callable must stay effect-free: `fn add(f32 a, f32 b) pure → f32`, `fn (int x) capture → int ∴ x + offset`
+- `arena` (contextual postfix modifier in both `en` and `la`) after a concrete synchronous function or class method parameter list isolates scratch allocations (records, strings, lists, maps, regexes, `inf`) in a pooled child arena, promoting only exit values and error payloads back to the caller. It composes with `pure` and `readonly`: `fn summarize(signed seed) pure arena → signed`.
+- closures and function types are capture-free by default; add `capture` (la `captura`) after `(...)` only when a closure captures outer bindings, and `pure` (la `purus`) when a callable must stay effect-free: `fn add(f32 a, f32 b) pure → f32`, `fn (signed x) capture → signed ∴ x + offset`
 - the long type spellings (`list<f32>`, `tensor<f32, [2, 2]>`) in general code; the width sugar (`lf32`, `tf32[2, 2]`, bare `f32`) belongs in numeric and tensor code. Match the surrounding file
-- capacity facts in brackets: `list<T, [N]>`, `queue<T, [N]>`, `stack<T, [N]>`, `string[N]`, `ascii[N]`, `vector<f32, [4]>` (bare angle-list counts are `E0594` / `E0657` / `E0783`; `vf32[4]` and `[_]` holes are also available; explicit generic call sizes still use `size`: `mk<int, size 4>(xs)`). `list<T, [N]>` is at most N elements; `[lo ‥ hi]` is a half-open length range (`[lo … hi]` includes `hi`); growth past the maximum or removal below the minimum reports on `⇥`, and a minimum of one or more makes `first()` / `last()` non-optional. A short list literal takes its destination's capacity (also in class fields); an over-long literal is refused. Sized and ranged lists keep their size contract across import and export. Bounded buffers (`list<T, [N]>`, upper-bounded `list<T, [lo…hi]>`, `list<b8, [N]>`, `string[N]`, `ascii[N]`, `queue<T, [N]>`, `stack<T, [N]>`) are explicit values whose unmarked bind from a named place is refused (`E1666`; spell `copy`, `own`, or `ref`), while register-class `vector`/`matrix` copy on every bind and refuse `ref`/`copy`/`own` (`E0739`), and `pages[N]` stay aliasing containers beside unbounded containers and classes. A `ref` view over a bounded buffer is read-only and freezes the buffer while the view is live: a write to the source is `E1535` and an `own` move of it is `E1537`, and the source is released after the view's last use. A bounded view cannot be stored or returned beyond its source (`E1832` on a store; a return is `E1539` unless all roots are `ref` parameters or the borrowed receiver and the return is `ref`-marked); closure capture is currently always refused (`E1538`), and re-pointing an existing `ref` view slot (`cur ← other`) is allowed if the new source lives at least as long as the slot
-- **Size values:** `size` is the exact naturals (including zero), unlike possibly-negative `int`. A type-usable run-time size is an initialized write-once witness, `let size N ← n` (la `sit magnitudo N ← n`), usable in tensor dimensions. Deferred `let size`, `mut size` and `ref size` are not witnesses. Static sizes are `const size N = 64` (la `fixum magnitudo N = 64`). The checked store rejects a negative lift; a bare value name is never an implicit lift. Reading a size as an ordinary value safely widens to read-only `int` (`N + 1`). See `corpus/reference/concept/size-law/size-law.fab`.
+- capacity facts in brackets: `list<T, [N]>`, `queue<T, [N]>`, `stack<T, [N]>`, `string[N]`, `ascii[N]`, `vector<f32, [4]>` (bare angle-list counts are `E0594` / `E0657` / `E0783`; `vf32[4]` and `[_]` holes are also available; explicit generic call sizes still use `size`: `mk<signed, size 4>(xs)`). `list<T, [N]>` is at most N elements; `[lo ‥ hi]` is a half-open length range (`[lo … hi]` includes `hi`); growth past the maximum or removal below the minimum reports on `⇥`, and a minimum of one or more makes `first()` / `last()` non-optional. A short list literal takes its destination's capacity (also in class fields); an over-long literal is refused. Sized and ranged lists keep their size contract across import and export. Bounded buffers (`list<T, [N]>`, upper-bounded `list<T, [lo…hi]>`, `list<b8, [N]>`, `string[N]`, `ascii[N]`, `queue<T, [N]>`, `stack<T, [N]>`) are explicit values whose unmarked bind from a named place is refused (`E1666`; spell `copy`, `own`, or `ref`), while register-class `vector`/`matrix` copy on every bind and refuse `ref`/`copy`/`own` (`E0739`), and `pages[N]` stay aliasing containers beside unbounded containers and classes. A `ref` view over a bounded buffer is read-only and freezes the buffer while the view is live: a write to the source is `E1535` and an `own` move of it is `E1537`, and the source is released after the view's last use. A bounded view cannot be stored or returned beyond its source (`E1832` on a store; a return is `E1539` unless all roots are `ref` parameters or the borrowed receiver and the return is `ref`-marked); closure capture is currently always refused (`E1538`), and re-pointing an existing `ref` view slot (`cur ← other`) is allowed if the new source lives at least as long as the slot
+- **Size values:** `size` is the exact naturals (including zero), unlike possibly-negative `signed`. A type-usable run-time size is an initialized write-once witness, `let size N ← n` (la `sit magnitudo N ← n`), usable in tensor dimensions. Deferred `let size`, `mut size` and `ref size` are not witnesses. Static sizes are `const size N = 64` (la `fixum magnitudo N = 64`). The checked store rejects a negative lift; a bare value name is never an implicit lift. Reading a size as an ordinary value safely widens to read-only `signed` (`N + 1`). See `corpus/reference/concept/size-law/size-law.fab`.
 - no `bytes` / `byte` type words (la `octeti` / `octetus`): use `list<b8>` / `list<b8, [N]>`, `b8` for raw byte bits and `u8` for a numeric byte
 - a newline ends a bare `return`; a returned expression must begin on the `return` line
 - no mixing plain and numbered template holes: it stays legal but warns `W0056`, and plain holes count from argument 0 independently of numbered ones; number every hole
@@ -123,7 +123,7 @@ Do not invent package manifest keys. Read a working package first, for example `
 
 ## Stdlib Style
 
-Collection primitives (en `string`, `int`, `float`, `list<T>`, `map<K,V>`, `set<T>`; la `textus`, `numerus`, `fractus`, `lista<T>`, `tabula<K,V>`, `copia<T>`) are compiler-owned.
+Collection primitives (en `string`, `signed`, `float`, `list<T>`, `map<K,V>`, `set<T>`; la `textus`, `signatus`, `fractus`, `lista<T>`, `tabula<K,V>`, `copia<T>`) are compiler-owned.
 
 User-facing `norma:*` modules live in `lib/norma/src/` (flat, English-spelled module names: `norma:fs`, `norma:text`, `norma:json`, `norma:console`, `norma:time`; `lib/norma/src/*.fab` is the module list). `norma:console` also exports a callable, failable `print(string)` (`import from "norma:console" let { print }`), distinct from the `print` statement; `print(...)` with no function in scope is `E0508`. Optional libraries live in their own repos and are not universal stdlib. Generated-code runtime types live under `runtime/`.
 
@@ -170,7 +170,7 @@ From exempla:
 ```fab
 class Person {
     mut string name
-    mut int age = 0
+    mut signed age = 0
     const string city = "Rome"
 }
 
@@ -188,12 +188,12 @@ place's type and the conversion is the point of the line:
 import from "norma:console"
 
 main {
-    mut int n ← 0
+    mut signed n ← 0
     n ↤ "42"
-    let int total ↤ "7"
+    let signed total ↤ "7"
     n ↤ "x" ⊥ 0
-    mut int a ← 0
-    mut int b ← 0
+    mut signed a ← 0
+    mut signed b ← 0
     a ↤ b ↤ "42"
     a ↤ b ↤ "x" ⊥ 0
     console.out ⇇ "§ § § §\n"(n, total, a, b)
@@ -305,7 +305,7 @@ main {
     let u8 a ← 200
     let u8 b ← 100
     let _ sum ← a + b
-    let int q ← -7 / 2
+    let signed q ← -7 / 2
     let f64 r ← 7 ÷ 2
     console.out ⇇ "§ § §\n"(sum, q, r)
 }
@@ -349,14 +349,14 @@ The frontmatter `term` and `related` values are Latin registry keys, so `itera` 
 
 ## Semantic Tone
 
-Container and other type arguments are invariant: a named `list<u8>` is not a `list<int>` (convert with `↦ list<int>` or build a fresh destination; fresh literals, spreads and lifted results are built by element stores). A generic class method keeps its type parameters rigid, so handle or default `T ∪ none` before storing it in `T`. Integer guards, loop bounds and lengths can prove a list or text `at` / `slice` safe, so no handler is needed (mutation invalidates the proof). A function or module-level value may share a pack type word such as `list` or `tensor`. An optional call skips its arguments when the receiver is absent, captures the receiver before evaluating them, accepts `mut` arguments and flattens an optional result.
+Container and other type arguments are invariant: a named `list<u8>` is not a `list<signed>` (convert with `↦ list<signed>` or build a fresh destination; fresh literals, spreads and lifted results are built by element stores). A generic class method keeps its type parameters rigid, so handle or default `T ∪ none` before storing it in `T`. Integer guards, loop bounds and lengths can prove a list or text `at` / `slice` safe, so no handler is needed (mutation invalidates the proof). A function or module-level value may share a pack type word such as `list` or `tensor`. An optional call skips its arguments when the receiver is absent, captures the receiver before evaluating them, accepts `mut` arguments and flattens an optional result.
 
 Preserve visible distinctions:
 
 - `let` versus `mut` versus `ref` versus `const` (la `sit` / `varia` / `de` / `fixum`): write-once name, writable name, read-only `ref` (re-pointable name over aliasing containers/`pages`/classes, borrowed freezing view over bounded buffers, refused with `E0739` on scalars and register-class `vector`/`matrix`), compile-time constant
 - `class` versus `interface` (la `genus` / `implendum`)
 - `enum` versus `union` (la `ordo` / `discretio`)
-- `switch` versus `match` (la `elige` / `discerne`): `match` matches a closed set only (variants of a `union`/`enum`, or members of a union), and a pattern outside it is `E0870` (`case u32` over an `int`, `case list<int, [4]>` over a `list<int>`); an open scrutinee uses `switch`, and an integer's width or a length is asked with `⊨` or `.length()` in an `if`
+- `switch` versus `match` (la `elige` / `discerne`): `match` matches a closed set only (variants of a `union`/`enum`, or members of a union), and a pattern outside it is `E0870` (`case u32` over an `signed`, `case list<signed, [4]>` over a `list<signed>`); an open scrutinee uses `switch`, and an integer's width or a length is asked with `⊨` or `.length()` in an `if`
 - `ref` versus `mut` versus `from` (la `de` / `varia` / `ex`); a `ref` view over a sized buffer freezes the source while the view is live (`E1535` on a write, `E1537` on an `own` move) and releases it after the view's last use; the view cannot escape its source (`E1539` by return, `E1832` by storage, `E1538` by closure capture, which is always refused), and re-pointing an existing `ref` view slot (`cur ← other`) is accepted
 - `T ∪ none` (la `T ∪ nihil`) versus `optional` (la `sponte`) class field slots (on parameters `optional` is retired with `E1889`)
 - `async` / `generator` / `stream` (la `fiet` / `fiunt` / `flumen`) versus ordinary functions
@@ -460,7 +460,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   CLIF rank-2 tensor-primary/range refusal: `corpus/reference/reject/reducta/reducta-lockstep-unsupported.fab`.
 
   ```fab
-  fn total(tensor<int, [4]> a, tensor<int, [4]> b) → int {
+  fn total(tensor<signed, [4]> a, tensor<signed, [4]> b) → signed {
       return reduce via sum from a with b let x with y { return x * y }
   }
   ```
@@ -514,8 +514,8 @@ Before writing any loop, check whether a dedicated construct states the intent:
   **Before — hand-rolled `_max_index` loop:**
 
   ```fab
-  fn _max_index(list<f32> xs) → int {
-      mut int best ← 0
+  fn _max_index(list<f32> xs) → signed {
+      mut signed best ← 0
       mut f32 best_val ← xs.get(0) coalesce 0.0 ∷ f32
       for range 1 ‥ xs.length() let i {
           let f32 v ← xs.get(i) coalesce 0.0 ∷ f32
@@ -531,7 +531,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   **After — dedicated best-index method:**
 
   ```fab
-  fn best_index(list<f32> xs) → int {
+  fn best_index(list<f32> xs) → signed {
       return xs.argmax() coalesce 0
   }
   ```
@@ -539,7 +539,7 @@ Before writing any loop, check whether a dedicated construct states the intent:
   `argmax()` and `argmin()` share the first-index tie law: among equal
   winners the least index wins. The same law is the parallel-combine law:
   partials pair as `(value desc, index asc)`, so sequential scan and
-  tree-combine agree. An empty source yields the null (`int ∪ none`), so
+  tree-combine agree. An empty source yields the null (`signed ∪ none`), so
   compose `coalesce` (la `vel`) at the call site; never use a `−1` sentinel.
   NaN behavior is aligned with `reduce via max from`'s implemented fold: NaN
   never wins while a number participates, and an all-NaN source keeps index 0.
@@ -656,9 +656,9 @@ guessing).
 **Bad — re-derived extent plus stride indexing:**
 
 ```fab
-fn sum_bad(list<f32> data, list<int> shape) → f32 {
-    let int rows ← shape.get(0) coalesce 1
-    let int cols ← shape.get(1) coalesce 1
+fn sum_bad(list<f32> data, list<signed> shape) → f32 {
+    let signed rows ← shape.get(0) coalesce 1
+    let signed cols ← shape.get(1) coalesce 1
     mut f32 total ← 0.0
     for exclusive rows let i {
         for exclusive cols let j {
@@ -721,10 +721,10 @@ place of one of these is non-idiomatic.
   (likewise `⊗` `⊙` `×` and `⊺`). Kernel bodies are checked at
   `faber check` time for the host-free subset with dedicated kernel-legality
   diagnostics (`corpus/reference/reject/nucleum/legality-reject.fab`). Tensor/matrix iteration
-  coordinates in a kernel use `i32`; host iteration coordinates remain `int`
+  coordinates in a kernel use `i32`; host iteration coordinates remain `signed`
   (AIR retains its constant-extent narrowing). Kernel reduction coordinates,
   `count` results and `argmax`/`argmin` coordinates use the same `i32` carrier
-  (including tuple, optional and grouped results); host reductions keep `int`. Kernel launch requirements
+  (including tuple, optional and grouped results); host reductions keep `signed`. Kernel launch requirements
   prove the coordinate extent and exact index arithmetic fit; an unproven
   tensor access still carries its runtime bounds guard and `W0053`. A kernel may call
   kernels, and a private kernel is not callable from host code. A kernel or
@@ -804,8 +804,8 @@ return error.message
   follow the type parameters (`<T, size N>`, `max_dynamic<size Figura>` in
   `corpus/reference/concept/summa/max-min.fab`); an applied natural-number argument is a
   capacity fact, not a width marker. A call passes an explicit size behind
-  the same word, as `axis` is passed: `mk<int, size 4>(xs)`,
-  `tensor.construct<int, size [4]>(xs)`; a bare natural there is
+  the same word, as `axis` is passed: `mk<signed, size 4>(xs)`,
+  `tensor.construct<signed, size [4]>(xs)`; a bare natural there is
   `E1570`.
 
 ### Kernel composition mode and manifest-bound graphics stages
@@ -872,7 +872,7 @@ return error.message
 
 ### Labeled tuple values (`tuple`, la `iuncta`)
 
-- **What:** A tuple may label type slots (`tuple<gx: string, gw: int>`),
+- **What:** A tuple may label type slots (`tuple<gx: string, gw: signed>`),
   construct positionally, and read a labeled member (`pair.gx`) or a literal
   position (`pair[0]`).
 - **Why:** Labels make multi-value API results readable without changing tuple
@@ -943,18 +943,18 @@ the comma opens the next loop inward, so `i` is outer and `j` inner. For a
 zero-start single loop, prefer `for exclusive n` or `for inclusive n` over
 writing the explicit zero endpoint. All ranges are strictly ascending intervals (empty when inverted); use `for reverse a ‥ b` / `for reverse a … b` (la `itera retro`) to walk an interval downward. Aligned
 lists use lockstep `for from a with b let x with y`. It folds through closure
-intrinsics, whose parameters are typed: `nums.reduce(fn (int acc, int x) ∴ acc + x, 0)`.
+intrinsics, whose parameters are typed: `nums.reduce(fn (signed acc, signed x) ∴ acc + x, 0)`.
 Prefer the construct that states the operation's shape instead of reproducing
 its imperative scaffolding.
 
 | Hand-rolled habit | Faber construct |
 | --- | --- |
 | counter-guarded / managed counter walks | nested `for range` clauses (the first is outermost); aligned collections use lockstep `for from a with b let x with y` (`corpus/reference/keyword/itera/lockstep-n2.fab`) |
-| accumulator variable + loop | `.reduce(fn (int acc, int x) ∴ expr, init)` — no managed binding; closure parameters are typed |
-| transform loop building a new list | `.map(fn (int x) ∴ expr)` |
-| predicate loop with appends | `.filter(fn (int x) ∴ pred)` |
+| accumulator variable + loop | `.reduce(fn (signed acc, signed x) ∴ expr, init)` — no managed binding; closure parameters are typed |
+| transform loop building a new list | `.map(fn (signed x) ∴ expr)` |
+| predicate loop with appends | `.filter(fn (signed x) ∴ pred)` |
 | tensor reduction loops | `reduce via sum from t at [i] let s { return s }`, `reduce via max from scores at [i, j]` (one `at` name per axis) |
-| best-index scan loops | `.argmax() coalesce 0` / `.argmin() coalesce 0` twins (`int ∪ none`; empty yields null) |
+| best-index scan loops | `.argmax() coalesce 0` / `.argmin() coalesce 0` twins (`signed ∪ none`; empty yields null) |
 
 **Convert or record.** Hunt these families in existing source and convert
 when a covering construct exists. If no construct covers the site, leave the

@@ -16,7 +16,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn bound(int n) → int { return n }
+fn bound(signed n) → signed { return n }
 
 main {
     console.out ⇇ "§\n"("empty")

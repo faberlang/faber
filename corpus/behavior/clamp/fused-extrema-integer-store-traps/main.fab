@@ -11,8 +11,8 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn large(int a, int b) → int {
-    let int result ← (a + 1).maximum(b)
+fn large(signed a, signed b) → signed {
+    let signed result ← (a + 1).maximum(b)
     return result
 }
 

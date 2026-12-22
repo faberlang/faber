@@ -68,7 +68,7 @@ fn classify(Color c) → void {
 
 main {
     # list
-    let list<int> primi ← [2, 3, 5, 7]
+    let list<signed> primi ← [2, 3, 5, 7]
 
     if 5 ∈ primi {
         console.out ⇇ "§\n"("list in")
@@ -92,7 +92,7 @@ main {
     }
 
     # map: the test is on the keys
-    mut map<string, int> puncta ← empty
+    mut map<string, signed> puncta ← empty
     puncta["alpha"] ← 1
     puncta["beta"] ← 2
     let string present ← "beta"

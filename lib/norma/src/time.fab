@@ -19,7 +19,7 @@ locale = "en"
 
 # Why: Pad a single-digit field to two decimal characters for RFC3339 wire.
 @ private
-fn pad2(int n) → string {
+fn pad2(signed n) → string {
     if n ≺ 10 then return "0§"(n ↦ string)
 
     return n ↦ string
@@ -27,7 +27,7 @@ fn pad2(int n) → string {
 
 # Why: Pad a year (or similar) to four decimal digits on the wire.
 @ private
-fn pad4(int n) → string {
+fn pad4(signed n) → string {
     mut string out ↤ n
 
     for ∞ while out.length() ≺ 4 {
@@ -39,16 +39,16 @@ fn pad4(int n) → string {
 
 # Why: Slice a fixed wire substring and parse it as a civil integer field.
 @ private
-fn field(instant t, int start, int end) → int {
+fn field(instant t, signed start, signed end) → signed {
     let string wire ↤ t
 
     # An instant's canonical wire has digits at every civil position, so the default never applies.
-    return wire[start ‥ end] ↦ int ⊥ 0
+    return wire[start ‥ end] ↦ signed ⊥ 0
 }
 
 # Why: Build canonical UTC RFC3339 wire from civil components (always ends with Z).
 @ private
-fn wire(int year, int month, int day, int hour, int minute, int second) → string {
+fn wire(signed year, signed month, signed day, signed hour, signed minute, signed second) → string {
     return "§-§-§T§:§:§Z"(pad4(year), pad2(month), pad2(day), pad2(hour), pad2(minute), pad2(second))
 }
 
@@ -74,37 +74,37 @@ fn render(instant t) → string {
 
 # Why: Four-digit calendar year from wire positions [0, 4).
 @ public
-fn year(instant t) → int {
+fn year(instant t) → signed {
     return field(t, 0, 4)
 }
 
 # Why: Month of year (1-indexed) from wire positions [5, 7).
 @ public
-fn month(instant t) → int {
+fn month(instant t) → signed {
     return field(t, 5, 7)
 }
 
 # Why: Day of month from wire positions [8, 10).
 @ public
-fn day(instant t) → int {
+fn day(instant t) → signed {
     return field(t, 8, 10)
 }
 
 # Why: UTC hour from wire positions [11, 13).
 @ public
-fn hour(instant t) → int {
+fn hour(instant t) → signed {
     return field(t, 11, 13)
 }
 
 # Why: UTC minute from wire positions [14, 16).
 @ public
-fn minute(instant t) → int {
+fn minute(instant t) → signed {
     return field(t, 14, 16)
 }
 
 # Why: UTC second from wire positions [17, 19); sub-second wire tails are floored.
 @ public
-fn second(instant t) → int {
+fn second(instant t) → signed {
     return field(t, 17, 19)
 }
 
@@ -115,7 +115,7 @@ fn second(instant t) → int {
 # Verb: construct from "struere" (to build, arrange)
 # Why: midnight UTC from calendar date; invalid civil input throws.
 @ public
-fn construct(int year, int month, int day) → instant ⇥ string {
+fn construct(signed year, signed month, signed day) → instant ⇥ string {
     let string wire_text ← wire(year, month, day, 0, 0, 0)
     return wire_text ↦ instant
 }
@@ -123,7 +123,7 @@ fn construct(int year, int month, int day) → instant ⇥ string {
 # Verb: construct_moment — full civil moment (date + time)
 # Why: UTC instant from all civil components; invalid input throws.
 @ public
-fn construct_moment(int year, int month, int day, int hour, int minute, int second) → instant ⇥ string {
+fn construct_moment(signed year, signed month, signed day, signed hour, signed minute, signed second) → instant ⇥ string {
     let string wire_text ← wire(year, month, day, hour, minute, second)
     return wire_text ↦ instant
 }
@@ -142,13 +142,13 @@ fn now() → instant<ns> {
 # MONOTONIC CLOCK (never decreases)
 # =========================================================================
 @ public
-fn monotonic() → int {
-    return call 'tempus:monotonicum' ↦ int
+fn monotonic() → signed {
+    return call 'tempus:monotonicum' ↦ signed
 }
 
 @ public
-fn active() → int {
-    return call 'tempus:activum' ↦ int
+fn active() → signed {
+    return call 'tempus:activum' ↦ signed
 }
 
 # =========================================================================
@@ -161,12 +161,12 @@ fn active() → int {
 # Both postures share `tempus:dormiet`; the `async` posture is caller
 # posture, not a second route.
 @ public
-fn sleep_async(int ms) async → void {
+fn sleep_async(signed ms) async → void {
     return call 'tempus:dormiet' (ms) ↦ void
 }
 
 @ public
-fn sleep(int ms) → void {
+fn sleep(signed ms) → void {
     return call 'tempus:dormiet' (ms) ↦ void
 }
 
@@ -178,7 +178,7 @@ fn sleep(int ms) → void {
 # and yields `now()`. Stop by dropping the handle or breaking the loop.
 @ public
 class Ticker {
-    mut int period_ms = 0
+    mut signed period_ms = 0
 
     fn next() → instant<ns> {
         return tick(self)
@@ -191,7 +191,7 @@ fn tick(Ticker ticks) → instant<ns> {
 }
 
 @ public
-fn interval(int ms) → Ticker {
+fn interval(signed ms) → Ticker {
     return Ticker { period_ms ← ms }
 }
 
@@ -200,26 +200,26 @@ fn interval(int ms) → Ticker {
 # =========================================================================
 # Why: trivial native Faber bodies; no host route needed.
 @ public
-fn MILLISECOND() → int {
+fn MILLISECOND() → signed {
     return 1
 }
 
 @ public
-fn SECOND() → int {
+fn SECOND() → signed {
     return 1000
 }
 
 @ public
-fn MINUTE() → int {
+fn MINUTE() → signed {
     return 60000
 }
 
 @ public
-fn HOUR() → int {
+fn HOUR() → signed {
     return 3600000
 }
 
 @ public
-fn DAY() → int {
+fn DAY() → signed {
     return 86400000
 }

@@ -27,7 +27,7 @@ import from "norma:console"
 # "bounded collection push at capacity" and does not reach the final print.
 
 main {
-    mut list<int, [2]> xs ← [1, 2]
+    mut list<signed, [2]> xs ← [1, 2]
     console.out ⇇ "§\n"("before")
     xs.append(3)
     console.out ⇇ "§\n"("unreached")

@@ -24,14 +24,14 @@ genus Civis implet Nomen, Salutans {
     }
 }
 
-functio peek<T>(T ∩ Nomen x) → numerus {
+functio peek<T>(T ∩ Nomen x) → signatus {
     redde 0
 }
 
-functio caller_inter(Nomen ∩ Salutans ns) → numerus {
+functio caller_inter(Nomen ∩ Salutans ns) → signatus {
     redde peek(ns)
 }
 
-functio caller_genus(Civis c) → numerus {
+functio caller_genus(Civis c) → signatus {
     redde peek(c)
 }

@@ -45,8 +45,8 @@ functio adFahrenheit(Celsius c) → Fahrenheit {
 ";
 
 const FAILABLE: &str = "
-genus Mensura { varia numerus valor }
-genus Positiva { varia numerus valor }
+genus Mensura { varia signatus valor }
+genus Positiva { varia signatus valor }
 
 @ conversio
 functio adPositivam(Mensura m) → Positiva ⇥ textus {

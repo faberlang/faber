@@ -20,7 +20,7 @@ diagnostics = ["E0025"]
 +++ faber
 import from "norma:console"
 
-fn upper() → int {
+fn upper() → signed {
     console.out ⇇ "§\n"( 9)
     return -2
 }

@@ -9,6 +9,6 @@ check_only = true
 import from "norma:console"
 
 main {
-    let list<list<int>> xs ← [[1], [2]]
+    let list<list<signed>> xs ← [[1], [2]]
     console.out ⇇ "§\n"(xs.bisect([1]))
 }

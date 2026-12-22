@@ -13,7 +13,7 @@ check_only = true
 +++ faber test
 probandum "composite key map looks up and iterates rank two" {
     proba "lookup and length" {
-        varia tabula<iuncta<textus, numerus>, numerus> sales ← vacua
+        varia tabula<iuncta<textus, signatus>, signatus> sales ← vacua
         sales[["east", 2024]] ← 5
         sales[["west", 2024]] ← 7
         sales[["east", 2024]] ← 6
@@ -22,10 +22,10 @@ probandum "composite key map looks up and iterates rank two" {
         adfirma sales.longitudo() ≡ 2
     }
     proba "each apud part goes back into the key brackets" {
-        varia tabula<iuncta<textus, numerus>, numerus> sales ← vacua
+        varia tabula<iuncta<textus, signatus>, signatus> sales ← vacua
         sales[["east", 2024]] ← 6
         sales[["west", 2024]] ← 7
-        varia numerus total ← 0
+        varia signatus total ← 0
         itera ex sales apud [regio, annus] sit v {
             adfirma sales[[regio, annus]] ≡ v
             total ← total + v

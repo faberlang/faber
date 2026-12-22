@@ -6,4 +6,4 @@ diagnostics = ["E1380"]
 +++ faber
 importa ex "norma:console"
 
-incipit { console.out ⇇ "§\n"( [1] ↦ tabula<textus, numerus>) }
+incipit { console.out ⇇ "§\n"( [1] ↦ tabula<textus, signatus>) }

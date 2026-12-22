@@ -3,7 +3,7 @@ locale = "en"
 diagnostics = ["E1850"]
 
 +++ faber
-fn future() async → int {
+fn future() async → signed {
   return 1
 }
 

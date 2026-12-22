@@ -52,17 +52,17 @@ import from "norma:console"
 union LookupError {
     Missing {
         string key
-        int layer
+        signed layer
     }
 }
 
 # Named thrower — live throw, not a bool-struct. Passed as the callback value.
-fn lookup_throw(string name, int layer) → tensor<f32, [1]> ⇥ LookupError {
+fn lookup_throw(string name, signed layer) → tensor<f32, [1]> ⇥ LookupError {
     throw variant Missing { key = name, layer = layer }
 }
 
 # ⇥ caller invokes the function-typed parameter. The throw propagates.
-fn apply((string, int) → tensor<f32, [1]> ⇥ LookupError lookup, string name, int layer) → tensor<f32, [1]> ⇥ LookupError {
+fn apply((string, signed) → tensor<f32, [1]> ⇥ LookupError lookup, string name, signed layer) → tensor<f32, [1]> ⇥ LookupError {
     return lookup(name, layer)
 }
 

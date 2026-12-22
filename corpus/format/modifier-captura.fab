@@ -14,26 +14,26 @@ locale = "la"
 # captura — Marks a closure or function type as capturing.
 # =============================================================================
 
-functio adde_unum(numerus x) purus → numerus {
+functio adde_unum(signatus x) purus → signatus {
     redde x + 1
 }
 
-functio applica((numerus) captura → numerus f, numerus v) → numerus {
+functio applica((signatus) captura → signatus f, signatus v) → signatus {
     redde f(v)
 }
 
-typus CapturaCallback = (numerus) captura → numerus
+typus CapturaCallback = (signatus) captura → signatus
 
 incipit {
-    sit numerus basis ← 0
-    sit (numerus) captura → numerus f ← functio (numerus x) captura → numerus ∴ adde_unum(x) + basis
+    sit signatus basis ← 0
+    sit (signatus) captura → signatus f ← functio (signatus x) captura → signatus ∴ adde_unum(x) + basis
     scribe f(41)
     scribe applica(f, 9)
-    sit CapturaCallback ∪ nihil opt ← functio (numerus x) captura → numerus ∴ x + 100 + basis
+    sit CapturaCallback ∪ nihil opt ← functio (signatus x) captura → signatus ∴ x + 100 + basis
 
     si opt ⊭ nihil ergo scribe opt(1)
 
-    sit textus ∪ (numerus) captura → numerus mixta ← functio (numerus x) captura → numerus ∴ x + 200 + basis
+    sit textus ∪ (signatus) captura → signatus mixta ← functio (signatus x) captura → signatus ∴ x + 200 + basis
 
     si mixta ⊨ textus ergo scribe mixta
     secus ergo scribe mixta(2)

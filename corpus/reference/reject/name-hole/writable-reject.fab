@@ -18,5 +18,5 @@ check_only = true
 # A name hole has no name to write, fix at compile time, or reference.
 
 main {
-    mut int ? ← 3
+    mut signed ? ← 3
 }

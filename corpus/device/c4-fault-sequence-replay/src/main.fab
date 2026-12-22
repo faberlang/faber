@@ -30,9 +30,9 @@ kernel pick_pair(tensor<i32, [4]> a_pick, tensor<i32, [4]> b_pick, tensor<f32, [
 }
 
 @ cli { name = "c4-fault-sequence-replay" }
-@ operand { type = int, binding = fault_at }
+@ operand { type = signed, binding = fault_at }
 main args args {
-    let int fault_at ← args.fault_at
+    let signed fault_at ← args.fault_at
     mut tensor<i32, [4]> ap ← tensor<i32, [4]> {}
     mut tensor<i32, [4]> bp ← tensor<i32, [4]> {}
     mut tensor<i32, [4]> bad ← tensor<i32, [4]> {}

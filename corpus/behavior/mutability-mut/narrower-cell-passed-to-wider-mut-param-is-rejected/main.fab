@@ -7,7 +7,7 @@ diagnostics = ["E0966"]
 
 importa ex "norma:console"
 
-functio setit(varia numerus x) → vacuum {
+functio setit(varia signatus x) → vacuum {
     x ← 300
 }
 incipit {

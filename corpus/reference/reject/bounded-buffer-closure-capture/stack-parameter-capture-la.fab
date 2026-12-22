@@ -18,7 +18,7 @@ check_only = true
 +++ faber
 importa ex "norma:console"
 
-functio inspect(stack<numerus, [4]> values) {
+functio inspect(stack<signatus, [4]> values) {
     sit () captura → vacuum read ← functio () captura → vacuum { console.out ⇇ "§\n"( values) }
     read()
 }

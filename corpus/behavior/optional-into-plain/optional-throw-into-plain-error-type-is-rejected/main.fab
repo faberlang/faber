@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E0974"]
 
 +++ faber
-functio f(numerus ∪ nihil x) → numerus ⇥ numerus {
+functio f(signatus ∪ nihil x) → signatus ⇥ signatus {
     iace x
 }

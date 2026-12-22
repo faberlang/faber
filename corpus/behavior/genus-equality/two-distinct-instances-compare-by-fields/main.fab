@@ -11,8 +11,8 @@ import from "norma:console"
 # Two separately built records with equal fields are equal; changing one field
 # makes them unequal. Equality walks the fields, it is not identity.
 class Point {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
 main {

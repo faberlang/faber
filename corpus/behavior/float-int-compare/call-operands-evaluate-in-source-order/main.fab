@@ -15,7 +15,7 @@ fn left() → float {
     return 1.5
 }
 
-fn right() → int {
+fn right() → signed {
     console.out ⇇ "§\n"("right")
     return 2
 }

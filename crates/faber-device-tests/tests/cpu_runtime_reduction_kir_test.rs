@@ -36,7 +36,7 @@ fn argmax_token<size V>(tensor<f32, [V]> atx, mut tensor<i32, [1]> atid) → voi
 }
 
 @ cli "cpu-runtime-reduction-kir"
-@ operand int n
+@ operand signed n
 main args args {
     let size N ← args.n
     mut tensor<f32, [size N]> xs ← tf32[size N] {}

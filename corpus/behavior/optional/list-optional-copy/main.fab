@@ -7,13 +7,13 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn count(list<int> ∪ none value) → int {
+fn count(list<signed> ∪ none value) → signed {
     return value!length()
 }
 
 main {
-    let list<int> ∪ none value ← [1, 2]
-    mut list<int> ∪ none copied ← copy value
+    let list<signed> ∪ none value ← [1, 2]
+    mut list<signed> ∪ none copied ← copy value
     console.out ⇇ "§\n"(copied ≢ null)
     console.out ⇇ "§\n"(copied ⊨ none)
     console.out ⇇ "§\n"(copied ⊭ none)

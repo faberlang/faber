@@ -60,6 +60,6 @@ the case only checks the program.
 +++ faber
 @ cli { name = "optio-smoke" }
 @ option { binding = verbose, short = "v", long = "verbose", type = bool, description = "Verbose mode" }
-@ option { binding = count, long = "count", type = int, description = "Repeat count" }
+@ option { binding = count, long = "count", type = signed, description = "Repeat count" }
 main args args {
 }

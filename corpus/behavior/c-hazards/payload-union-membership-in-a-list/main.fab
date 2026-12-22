@@ -10,7 +10,7 @@ import from "norma:console"
 
 union Shape {
     Circle {
-        int radius
+        signed radius
     },
     Nothing
 }

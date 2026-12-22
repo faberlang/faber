@@ -9,21 +9,21 @@ const MAIN: &str = r#"class Weights<size D> {
 }
 
 class Model {
-    let (int) → string run
-    let (int) → int count
+    let (signed) → string run
+    let (signed) → signed count
 }
 
-fn use_weights<size D>(Weights<size D> w, int k) → string {
+fn use_weights<size D>(Weights<size D> w, signed k) → string {
     return "k=§"(k)
 }
 
-fn build(int d) → Model {
+fn build(signed d) → Model {
     let size D ← d
     let tensor<f32, [D]> n ← tf32[D] {}
     let Weights<size D> w ← Weights<size D> { out_norm = n }
     return Model {
-        run = fn (int k) → string ∴ use_weights(w, k),
-        count = fn (int ignored) → int ∴ w.out_norm.length()
+        run = fn (signed k) → string ∴ use_weights(w, k),
+        count = fn (signed ignored) → signed ∴ w.out_norm.length()
     }
 }
 

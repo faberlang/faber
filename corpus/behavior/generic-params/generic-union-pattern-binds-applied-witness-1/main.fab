@@ -12,7 +12,7 @@ discretio Cista<T> {
     }
 }
 
-functio legere(Cista<numerus> c) → numerus {
+functio legere(Cista<signatus> c) → signatus {
     discerne c {
         casu Plena sit res {
             redde res + 1

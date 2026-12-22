@@ -36,7 +36,7 @@ import from "norma:console"
 # See also: tensor, size, generic, magnitudo
 # =============================================================================
 
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 
@@ -47,7 +47,7 @@ fn make<size H, size W>() → tf32[H, W] {
 }
 
 main {
-    mut int n ← runtime_extent(3)
+    mut signed n ← runtime_extent(3)
     let size N ← n
     n ← n + 10
     console.out ⇇ "§\n"(N)

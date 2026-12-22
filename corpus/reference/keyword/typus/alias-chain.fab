@@ -35,7 +35,7 @@ import from "norma:console"
 # See also: typus, genus
 # =============================================================================
 
-type A = int
+type A = signed
 
 type B = A
 
@@ -45,7 +45,7 @@ class Holder {
     let C n
 }
 
-fn twice(B x) → int {
+fn twice(B x) → signed {
     return x * 2
 }
 

@@ -17,10 +17,10 @@ check_only = true
 +++ faber
 import from "norma:console"
 
-fn neighbour(mut tensor<int, [4]> xs, tensor<int, [4]> ys) → void {
+fn neighbour(mut tensor<signed, [4]> xs, tensor<signed, [4]> ys) → void {
     for from xs with ys at [i] let x with y {
         xs[i] ← x
-        let int n ← xs[i - 1] + y
+        let signed n ← xs[i - 1] + y
         console.out ⇇ "§\n"(n)
     }
 }

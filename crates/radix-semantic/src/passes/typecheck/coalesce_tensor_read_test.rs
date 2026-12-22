@@ -111,7 +111,7 @@ fn literal_get_read_after_a_generic_mut_write_through_is_plain() {
 
 #[test]
 fn runtime_index_read_is_plain_in_the_same_way() {
-    let source = "fn pick(tensor<f32, [4]> xs, int i) → f32 {\n    return xs[[i]]\n}\n";
+    let source = "fn pick(tensor<f32, [4]> xs, signed i) → f32 {\n    return xs[[i]]\n}\n";
     assert_eq!(error_ids(source), []);
     let defaulted = source.replace("xs[[i]]\n", "xs[[i]] coalesce 0.0\n");
     assert_eq!(

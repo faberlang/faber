@@ -4,18 +4,18 @@ locale = "la"
 +++ faber
 importa ex "norma:console"
 
-discretio Choice { Ok { numerus value }, Other }
-typus Binary = (numerus, numerus) → numerus
-functio add(numerus x, numerus y) → numerus ∴ x + y
-functio extract(Choice c) → numerus {
+discretio Choice { Ok { signatus value }, Other }
+typus Binary = (signatus, signatus) → signatus
+functio add(signatus x, signatus y) → signatus ∴ x + y
+functio extract(Choice c) → signatus {
     discerne c { casu Ok sit v ∴ v ceterum ∴ 0 }
 }
-functio choose(bivalens value) → numerus {
+functio choose(bivalens value) → signatus {
     si value ∴ 1 secus ∴ 2
 }
 incipit {
-    sit Binary f ← functio (numerus x, numerus y) ∴ x + y
-    sit numerus n ← (1 + 2)
+    sit Binary f ← functio (signatus x, signatus y) ∴ x + y
+    sit signatus n ← (1 + 2)
     console.out ⇇ "§ § § § §\n"(n, f(1, 2), add(2, 3), choose(verum), extract(finge Ok { value = 7 }))
 }
 

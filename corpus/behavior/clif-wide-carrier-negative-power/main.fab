@@ -7,23 +7,23 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn quotient(int x) → int {
-    let int result ← (x + 0) / -8
+fn quotient(signed x) → signed {
+    let signed result ← (x + 0) / -8
     return result
 }
 
-fn remainder(int x) → int {
-    let int result ← (x + 0) % -8
+fn remainder(signed x) → signed {
+    let signed result ← (x + 0) % -8
     return result
 }
 
-fn recover(int x) → int {
-    let int result ← (x + 1) / -8
+fn recover(signed x) → signed {
+    let signed result ← (x + 1) / -8
     return result
 }
 
-fn minimum_divisor(int x) → int {
-    let int result ← (x + 0) % (-9223372036854775807 - 1)
+fn minimum_divisor(signed x) → signed {
+    let signed result ← (x + 0) % (-9223372036854775807 - 1)
     return result
 }
 

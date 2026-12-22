@@ -11,12 +11,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn make(int lo, int hi) → range<int> {
+fn make(signed lo, signed hi) → range<signed> {
     return lo … hi - 1
 }
 
 main {
-    let int min ← -9223372036854775808
-    let range<int> result ← make(0, min)
+    let signed min ← -9223372036854775808
+    let range<signed> result ← make(0, min)
     console.out ⇇ "§\n"(result)
 }

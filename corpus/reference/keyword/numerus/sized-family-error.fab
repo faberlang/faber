@@ -44,6 +44,6 @@ import from "norma:console"
 # pin the PARSE040 `numeric_wrapper_retired` diagnostic the parser gives every wrapped form (N7d).
 
 main {
-    let int<f32> invalid ← 1.0 ∷ f32
+    let signed<f32> invalid ← 1.0 ∷ f32
     console.out ⇇ "§\n"(invalid)
 }

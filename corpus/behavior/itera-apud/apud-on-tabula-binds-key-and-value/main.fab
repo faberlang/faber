@@ -11,10 +11,10 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio pairs(tabula<textus, numerus> m) → vacuum {
+functio pairs(tabula<textus, signatus> m) → vacuum {
     itera ex m apud [k] sit v {
         sit textus key ← k
-        sit numerus value ← v
+        sit signatus value ← v
         console.out ⇇ "§ §\n"("§"(key), "§"(value))
     }
 }

@@ -109,7 +109,7 @@ fn native_cli_error_wording_matches_canonical_cli_diagnostics() {
             &fields,
             &["--count".to_owned(), "bad".to_owned()]
         ),
-        Err("invalid numerus value 'bad' for option 'count'".to_owned())
+        Err("invalid signatus value 'bad' for option 'count'".to_owned())
     );
     assert_eq!(
         parse(arena_ptr, &fields, &[]),
@@ -121,7 +121,7 @@ fn native_cli_error_wording_matches_canonical_cli_diagnostics() {
             &fields,
             &["ada".to_owned(), "not-a-number".to_owned()]
         ),
-        Err("invalid numerus value 'not-a-number' for operand 'n'".to_owned())
+        Err("invalid signatus value 'not-a-number' for operand 'n'".to_owned())
     );
     assert_eq!(
         parse(

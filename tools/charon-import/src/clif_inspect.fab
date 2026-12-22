@@ -28,16 +28,16 @@ class InspectArgs {
     mut list<string> roots = []
     mut string dest = ""
     mut string ∪ none record = null
-    mut int max_bytes = intake.DEFAULT_MAX_BYTES
-    mut int max_depth = intake.DEFAULT_MAX_DEPTH
-    mut int chunk_bytes = intake.DEFAULT_CHUNK_BYTES
+    mut signed max_bytes = intake.DEFAULT_MAX_BYTES
+    mut signed max_depth = intake.DEFAULT_MAX_DEPTH
+    mut signed chunk_bytes = intake.DEFAULT_CHUNK_BYTES
     mut list<string> sections = []
     mut bool capture_bodies = false
     mut bool include_headers = false
     mut diagnostic.Diagnostic ∪ none error = null
 }
 
-fn fail_exit(diagnostic.Diagnostic diag, int code) → never {
+fn fail_exit(diagnostic.Diagnostic diag, signed code) → never {
     diagnostic.write_diagnostic(diag)
     process.exit_process(code)
 }
@@ -52,9 +52,9 @@ fn write_line_or_exit(string text) → void {
     }
 }
 
-fn parse_pos_int(string raw) → int ∪ none {
+fn parse_pos_int(string raw) → signed ∪ none {
     do {
-        let int n ↤ raw.trim()
+        let signed n ↤ raw.trim()
 
         if n ≻ 0 then return n
     }
@@ -66,7 +66,7 @@ fn parse_pos_int(string raw) → int ∪ none {
 }
 
 fn split_flag_eq(string arg) → list<string> {
-    let int ∪ none pos ← arg.find("=")
+    let signed ∪ none pos ← arg.find("=")
 
     if pos ≡ null then return [arg]
 
@@ -82,7 +82,7 @@ fn set_arg_error(mut InspectArgs cfg, string message) → void {
 }
 
 fn apply_int_flag(mut InspectArgs cfg, string flag, string raw) → void {
-    let int ∪ none parsed ← parse_pos_int(raw)
+    let signed ∪ none parsed ← parse_pos_int(raw)
 
     if parsed ≡ null {
         set_arg_error(mut cfg, "`§` expects a positive integer, got `§`"(flag, raw))
@@ -127,7 +127,7 @@ fn apply_value_flag(mut InspectArgs cfg, string flag, string val) → void {
 
 fn parse_cli(list<string> argv) → InspectArgs {
     mut InspectArgs cfg ← InspectArgs {}
-    mut int i ← 1
+    mut signed i ← 1
 
     if i ≺ argv.length() and argv[i] ≡ "inspect" {
         i ↑
@@ -237,8 +237,8 @@ fn verify_provenance_record(string record_path, intake.IntakeSummary summary, li
 
     let value expected_bytes ← value.get(llbc_info, "byte_length")
 
-    if expected_bytes ⊨ int {
-        let int exp_len ← expected_bytes ↦ int ⊥ -1
+    if expected_bytes ⊨ signed {
+        let signed exp_len ← expected_bytes ↦ signed ⊥ -1
 
         if exp_len ≢ summary.byte_length {
             return diagnostic.make_diagnostic("validate", "byte_length_mismatch", null, null, "LLBC byte length mismatch: computed §, provenance expects §"(summary.byte_length, exp_len))
@@ -330,7 +330,7 @@ fn render_result_json(InspectArgs cfg, intake.IntakeSummary summary, list<string
     dedup_info["backrefs"] ← summary.dedup_backref_count ↦ value
     dedup_info["resolved"] ← summary.dedup_resolved_count ↦ value
     dedup_info["unresolved"] ← summary.dedup_unresolved_count ↦ value
-    mut int cap_bytes ← 0
+    mut signed cap_bytes ← 0
 
     for from captured_bodies.keys() let k {
         let string ∪ none body_txt ← captured_bodies.get(k)

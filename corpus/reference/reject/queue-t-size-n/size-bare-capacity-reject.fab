@@ -31,8 +31,8 @@ import from "norma:console"
 #   • Writing a count hole requires the marker (`queue<int, [_]>`); bare `_` is a type hole.
 
 main {
-    mut queue<int, 4> q ← empty
-    mut stack<int, 4> s ← empty
+    mut queue<signed, 4> q ← empty
+    mut stack<signed, 4> s ← empty
     let string<8> t ← "ab" ↦ string<8>
     let ascii<4> c ← 'x'
     console.out ⇇ "§\n"(q.length())

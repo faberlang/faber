@@ -10,13 +10,13 @@ import from "norma:console"
 
 # The extent of each axis comes from the tensor's own shape at run time,
 # whether the shape was fixed in the type or bound from a run-time size.
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 
 main {
-    let int r ← runtime_extent(3)
-    let int c ← runtime_extent(5)
+    let signed r ← runtime_extent(3)
+    let signed c ← runtime_extent(5)
     let tf32[size r, size c] t ← tf32[size r, size c] {}
     console.out ⇇ "§ §\n"(t.shape()[0], t.shape()[1])
     let tf32[7] v ← tf32[7] {}

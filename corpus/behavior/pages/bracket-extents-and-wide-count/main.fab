@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn read_block_lane<size N>(ref pages[N] buf, int blk, int lane) → b32 {
+fn read_block_lane<size N>(ref pages[N] buf, signed blk, signed lane) → b32 {
     return buf[blk][lane]
 }
 

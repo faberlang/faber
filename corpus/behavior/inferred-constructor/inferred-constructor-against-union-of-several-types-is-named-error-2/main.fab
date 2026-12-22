@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1368"]
 
 +++ faber
-genus P { varia numerus x = 0 } incipit { sit P ∪ textus p ← _ { x = 1 } }
+genus P { varia signatus x = 0 } incipit { sit P ∪ textus p ← _ { x = 1 } }

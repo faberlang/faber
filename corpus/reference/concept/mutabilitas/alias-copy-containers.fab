@@ -27,54 +27,54 @@ import from "norma:console"
 
 main {
     # --- map: alias then copy ------------------------------------------------
-    mut map<string, int> m ← { "a": 1 }
-    mut map<string, int> n ← m
+    mut map<string, signed> m ← { "a": 1 }
+    mut map<string, signed> n ← m
     n["b"] ← 2
     console.out ⇇ "§\n"(m.length())
-    mut map<string, int> o ← copy m
+    mut map<string, signed> o ← copy m
     o["c"] ← 3
     console.out ⇇ "§\n"(m.length())
 
     # --- set: alias then copy ------------------------------------------------
-    mut set<int> s ← [1]
-    mut set<int> t ← s
+    mut set<signed> s ← [1]
+    mut set<signed> t ← s
     t.add(2)
     console.out ⇇ "§\n"(s.length())
     s ← [1]
-    mut set<int> u ← copy s
+    mut set<signed> u ← copy s
     u.add(3)
     console.out ⇇ "§\n"(s.length())
 
     # --- queue: alias then copy ----------------------------------------------
-    mut queue<int> q ← empty
-    mut queue<int> r ← q
+    mut queue<signed> q ← empty
+    mut queue<signed> r ← q
     r.append(1)
     console.out ⇇ "§\n"(q.length())
     q ← empty
-    mut queue<int> w ← copy q
+    mut queue<signed> w ← copy q
     w.append(1)
     console.out ⇇ "§\n"(q.length())
 
     # --- nested deep copy: lists inside a list -------------------------------
-    mut list<list<int>> a ← [[1], [2]]
-    mut list<list<int>> b ← copy a
+    mut list<list<signed>> a ← [[1], [2]]
+    mut list<list<signed>> b ← copy a
     b[0].append(99)
     b[1][0] ← 77
     console.out ⇇ "§\n"(a)
     console.out ⇇ "§\n"(b)
 
     # --- nested deep copy: a list inside a map -------------------------------
-    mut map<string, list<int>> m2 ← empty
+    mut map<string, list<signed>> m2 ← empty
     m2["k"] ← [1]
-    mut map<string, list<int>> n2 ← copy m2
+    mut map<string, list<signed>> n2 ← copy m2
     n2["k"].append(2)
     console.out ⇇ "§\n"(m2["k"])
     console.out ⇇ "§\n"(n2["k"])
 
     # --- nested deep copy: a set inside a list -------------------------------
-    mut set<int> s2 ← [1]
-    mut list<set<int>> ls ← [s2]
-    mut list<set<int>> lc ← copy ls
+    mut set<signed> s2 ← [1]
+    mut list<set<signed>> ls ← [s2]
+    mut list<set<signed>> lc ← copy ls
     lc[0].add(5)
     console.out ⇇ "§\n"(ls[0].length())
 }

@@ -23,13 +23,13 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn bound(int n) → int {
+fn bound(signed n) → signed {
     console.out ⇇ "§ §\n"("bound", n)
     return n
 }
 
 main {
-    let int total ← reduce exclusive bound(9) step 2 with exclusive bound(2) carry 1 as acc let i with j {
+    let signed total ← reduce exclusive bound(9) step 2 with exclusive bound(2) carry 1 as acc let i with j {
         return (10 * acc + i + j) / (i - i)
     }
 

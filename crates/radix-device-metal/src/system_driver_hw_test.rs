@@ -277,7 +277,7 @@ fn system_driver_rotation_does_not_wait_for_the_newest_window() {
     const ROTATION_MSL: &str = "kernel void bump(device float* io) { io[0] = io[0] + 1.0f; } \
         kernel void spin(device float* io [[buffer(0)]], \
         uint t [[thread_position_in_grid]]) { float x = io[t]; \
-        for (int i = 0; i < 100000; i++) { x = x * 1.0000001f + 0.0000001f; } io[t] = x; }";
+        for (signed i = 0; i < 100000; i++) { x = x * 1.0000001f + 0.0000001f; } io[t] = x; }";
     let devices = crate::system_devices();
     let Some(device) = devices.first() else {
         eprintln!("skipping: no Metal device enumerated");
@@ -368,7 +368,7 @@ fn system_driver_read_settles_windows_still_in_flight() {
     // a second of it per window, against microseconds of host encoding.
     const SPIN_MSL: &str = "kernel void spin(device float* io [[buffer(0)]], \
         device uint* completed [[buffer(1)]], uint t [[thread_position_in_grid]]) { float x = io[t]; \
-        for (int i = 0; i < 100000; i++) { x = x * 1.0000001f + 0.0000001f; } io[t] = x; \
+        for (signed i = 0; i < 100000; i++) { x = x * 1.0000001f + 0.0000001f; } io[t] = x; \
         if (t == 0) { completed[0] += 1; } }";
     let devices = crate::system_devices();
     let Some(device) = devices.first() else {
@@ -482,7 +482,7 @@ fn system_driver_read_settles_windows_still_in_flight() {
 fn per_launch_gpu_time_matches_the_command_buffer_clock() {
     const SPIN_MSL: &str = "kernel void spin(device float* io [[buffer(0)]], \
         uint t [[thread_position_in_grid]]) { float x = io[t]; \
-        for (int i = 0; i < 20000; i++) { x = x * 1.0000001f + 0.0000001f; } io[t] = x; }";
+        for (signed i = 0; i < 20000; i++) { x = x * 1.0000001f + 0.0000001f; } io[t] = x; }";
     let devices = crate::system_devices();
     let Some(device) = devices.first() else {
         eprintln!("skipping: no Metal device enumerated");

@@ -6,14 +6,14 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio make<magnitudo H, magnitudo W>() → numerus {
+functio make<magnitudo H, magnitudo W>() → signatus {
     redde 1
 }
 
-functio forward<magnitudo W>() → numerus {
+functio forward<magnitudo W>() → signatus {
     redde make<magnitudo 3, magnitudo W>()
 }
 
 incipit {
-    sit numerus a ← make<magnitudo 3, magnitudo 4>()
+    sit signatus a ← make<magnitudo 3, magnitudo 4>()
 }

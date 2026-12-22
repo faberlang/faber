@@ -48,26 +48,26 @@ fn make<T, size N>(list<T> xs) → tensor<T, [N]> ⇥ string {
     return xs ↦ tensor<T, [N]>
 }
 
-fn total(tensor<int, [4]> cells) → int {
+fn total(tensor<signed, [4]> cells) → signed {
     return tensor.sum(cells)
 }
 
 main {
-    let list<int> data ← [5, 6, 7, 8]
+    let list<signed> data ← [5, 6, 7, 8]
 
     # Mixed: the type, then the size.
-    let tensor<int, [4]> row ← make<int, size 4>(data)
+    let tensor<signed, [4]> row ← make<signed, size 4>(data)
     console.out ⇇ "§\n"(tensor.sum(row))
 
     # Shape-only: the element type comes from the data.
-    let tensor<int, [4]> inferred ← make<size 4>(data)
+    let tensor<signed, [4]> inferred ← make<size 4>(data)
     console.out ⇇ "§\n"(tensor.sum(inferred))
 
     # A whole shape, as an argument: no annotation supplies it here.
-    console.out ⇇ "§\n"(total(tensor.construct<int, size [4]>(data)))
+    console.out ⇇ "§\n"(total(tensor.construct<signed, size [4]>(data)))
 
     # A two-dimensional shape.
-    let tensor<int, [2, 2]> grid ← tensor.construct<int, size [2, 2]>(data)
+    let tensor<signed, [2, 2]> grid ← tensor.construct<signed, size [2, 2]>(data)
     console.out ⇇ "§\n"(tensor.flatten(grid))
 }
 

@@ -50,7 +50,7 @@ the example, \texttt{errors string} therefore binds a local called
 \end{itemize}
 
 +++ faber
-fn parse(string raw) errors string → int {
+fn parse(string raw) errors string → signed {
     return 0
 }
 

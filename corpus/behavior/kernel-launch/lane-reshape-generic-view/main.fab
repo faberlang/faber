@@ -9,7 +9,7 @@ import from "norma:console"
 
 @ public
 kernel generic_view<size Rows>(tensor<f32, [8]> src, mut tensor<f32, [Rows, 4]> out) → void {
-    assert (Rows ↦ int) * 4 ≡ 8
+    assert (Rows ↦ signed) * 4 ≡ 8
     let tensor<f32, [Rows, 4]> view ← src.reshape([Rows, 4])
 
     for from out at [row, col] thread lane {

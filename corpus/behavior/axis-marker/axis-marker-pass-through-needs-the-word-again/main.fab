@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1547"]
 
 +++ faber
-functio rows(axis numerus a) → numerus { redde a + 1 }
-functio bare_pass(axis numerus a) → numerus { redde rows(a) }
+functio rows(axis signatus a) → signatus { redde a + 1 }
+functio bare_pass(axis signatus a) → signatus { redde rows(a) }
 incipit { }

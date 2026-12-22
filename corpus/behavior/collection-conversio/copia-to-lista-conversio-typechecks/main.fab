@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 incipit {
-    varia copia<numerus> s ← vacua
+    varia copia<signatus> s ← vacua
     s.adde(1)
-    sit _ xs ← s ↦ lista<numerus>
+    sit _ xs ← s ↦ lista<signatus>
 }

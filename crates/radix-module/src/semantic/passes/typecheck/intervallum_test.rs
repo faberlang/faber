@@ -40,7 +40,7 @@ fn range_runtime_step_in_a_binding_rejects() {
     // A step known only at run time stays inline-only: it is refused, never
     // silently dropped to step 1.
     let source = r"incipit {
-  varia numerus k ← 2
+  varia signatus k ← 2
   sit _ fines ← 0‥10 per k
 }";
     rejects_with_id(&compile(source), DiagnosticId::IntervalValueStepUnsupported);
@@ -51,7 +51,7 @@ fn range_step_binding_literal_mismatch_rejects() {
     // A literal step must match the declared `S` either way; it is a type
     // error, never a silent conversion.
     let source = r"incipit {
-  sit intervallum<numerus, 2> evens ← 0‥10 per 3
+  sit intervallum<signatus, 2> evens ← 0‥10 per 3
 }";
     rejects_with_id(&compile(source), DiagnosticId::InitializerAnnotationMismatch);
 }
@@ -60,7 +60,7 @@ fn range_step_binding_literal_mismatch_rejects() {
 fn range_step_binding_missing_step_rejects() {
     // A step-less value is `intervallum<T, 1>`: declaring step 2 mismatches.
     let source = r"incipit {
-  sit intervallum<numerus, 2> evens ← 0‥10
+  sit intervallum<signatus, 2> evens ← 0‥10
 }";
     rejects_with_id(&compile(source), DiagnosticId::InitializerAnnotationMismatch);
 }
@@ -107,7 +107,7 @@ fn range_sized_float_rejects() {
 #[test]
 fn range_materialize_half_open_codegen() {
     let source = r"incipit {
-  sit lista<numerus> xs ← 0‥10 ↦ lista<numerus>
+  sit lista<signatus> xs ← 0‥10 ↦ lista<signatus>
 }";
     let result = compile(source);
     accepts(&result);
@@ -140,8 +140,8 @@ fn interval_conversion_retirement_rejects_range_and_stored_targets() {
     for source in [
         r"incipit { sit _ clamped ← 15 ↦ 0‥10 }",
         r"incipit { sit _ clamped ← 15 ↦ 0…10 }",
-        r"incipit { sit numerus clamped ← 15 ↦ 0 ‥ 10 }",
-        r"incipit { sit numerus clamped ← 15 ↦ 0 … 10 }",
+        r"incipit { sit signatus clamped ← 15 ↦ 0 ‥ 10 }",
+        r"incipit { sit signatus clamped ← 15 ↦ 0 … 10 }",
         r"incipit { sit _ clamped ← 15 ↦ -5‥5 }",
         r"incipit { sit _ clamped ← 15 ↦ -5…5 }",
     ] {
@@ -157,7 +157,7 @@ fn interval_conversion_retirement_rejects_range_and_stored_targets() {
         );
     }
     let stored = r"incipit {
-  sit intervallum<numerus> fines ← 0‥10
+  sit intervallum<signatus> fines ← 0‥10
   sit _ clamped ← 15 ↦ fines
 }";
     rejects_with_id(&compile(stored), DiagnosticId::UnknownType);
@@ -192,14 +192,14 @@ fn range_sized_integer_range_clamp_rejects_until_runtime_helpers_exist() {
 #[test]
 fn range_clamp_stepped_receiver_literal_rejects() {
     let source = r"incipit {
-  sit numerus x ← (0…10 per 2).clamp(15)
+  sit signatus x ← (0…10 per 2).clamp(15)
 }";
     rejects_with_id(&compile(source), DiagnosticId::IntervalValueStepUnsupported);
 }
 
 #[test]
 fn range_instant_length_rejects() {
-    let source = r"functio probe(intervallum<instans> fines) → numerus {
+    let source = r"functio probe(intervallum<instans> fines) → signatus {
   redde fines.longitudo()
 }";
     rejects_with_id(&compile(source), DiagnosticId::IntervalLongitudoBound);
@@ -207,7 +207,7 @@ fn range_instant_length_rejects() {
 
 #[test]
 fn range_sized_integer_length_rejects_until_runtime_helpers_exist() {
-    let source = r"functio probe(intervallum<u8> fines) → numerus {
+    let source = r"functio probe(intervallum<u8> fines) → signatus {
   redde fines.longitudo()
 }";
     rejects_with_id(&compile(source), DiagnosticId::IntervalLongitudoBound);
@@ -215,13 +215,13 @@ fn range_sized_integer_length_rejects_until_runtime_helpers_exist() {
 
 #[test]
 fn range_step_zero_rejects_not_positive() {
-    let source = r"functio probe(intervallum<numerus, 0> fines) → vacuum { }";
+    let source = r"functio probe(intervallum<signatus, 0> fines) → vacuum { }";
     rejects_with_id(&compile(source), DiagnosticId::RangeStepNotPositive);
 }
 
 #[test]
 fn range_step_name_rejects_must_be_constant() {
-    let source = r"functio probe(intervallum<numerus, n> fines) → vacuum { }";
+    let source = r"functio probe(intervallum<signatus, n> fines) → vacuum { }";
     rejects_with_id(&compile(source), DiagnosticId::IntervalStepMustBeConstant);
 }
 
@@ -233,14 +233,14 @@ fn range_step_instant_bound_rejects_not_integer() {
 
 #[test]
 fn range_step_arity_still_rejects_three_args() {
-    let source = r"functio probe(intervallum<numerus, 2, 3> fines) → vacuum { }";
+    let source = r"functio probe(intervallum<signatus, 2, 3> fines) → vacuum { }";
     rejects_with_id(&compile(source), DiagnosticId::IntervalArity);
 }
 
 #[test]
 fn range_stepped_receiver_clamp_rejects() {
     let source = r"incipit {
-  sit intervallum<numerus, 2> evens ← 0‥10 per 2
+  sit intervallum<signatus, 2> evens ← 0‥10 per 2
   sit _ clamped ← evens.clamp(3)
 }";
     rejects_with_id(&compile(source), DiagnosticId::IntervalValueStepUnsupported);
@@ -249,7 +249,7 @@ fn range_stepped_receiver_clamp_rejects() {
 #[test]
 fn stepped_range_intersection_rejects() {
     let source = r"incipit {
-  sit intervallum<numerus, 2> evens ← 0‥10 per 2
+  sit intervallum<signatus, 2> evens ← 0‥10 per 2
   sit _ hit ← evens.inter(evens)
 }";
     rejects_with_id(&compile(source), DiagnosticId::IntervalValueStepUnsupported);
@@ -258,7 +258,7 @@ fn stepped_range_intersection_rejects() {
 #[test]
 fn range_stepped_receiver_union_rejects() {
     let source = r"incipit {
-  sit intervallum<numerus, 2> evens ← 0‥10 per 2
+  sit intervallum<signatus, 2> evens ← 0‥10 per 2
   sit _ merged ← evens.union(evens)
 }";
     rejects_with_id(&compile(source), DiagnosticId::IntervalValueStepUnsupported);

@@ -36,7 +36,7 @@ import from "norma:console"
 # defaultable fields zero-initialize; missing mandatory fields fail at runtime
 # (recoverable via a `⊥` default). Extra JSON keys are ignored.
 
-type Count = int
+type Count = signed
 
 type Total = Count
 
@@ -52,12 +52,12 @@ class AliasDefaults {
 
 class Persona {
     mut string nomen
-    mut int aetas optional
+    mut signed aetas optional
     mut string regio = "Roma"
     mut instant born
     mut string praenomen
     mut ascii signum
-    mut int score
+    mut signed score
     mut float ratio
     mut bool activus
 }

@@ -6,9 +6,9 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(tabula<textus, numerus> p) → numerus {
+functio f(tabula<textus, signatus> p) → signatus {
     itera ex p.valores() sit r {
-        varia numerus y ← r
+        varia signatus y ← r
         y ← y + 1
     }
 

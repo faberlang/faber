@@ -7,14 +7,14 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn identity(int n) → int {
+fn identity(signed n) → signed {
     return n
 }
 
 main {
-    let int n ← [10, 20]
+    let signed n ← [10, 20]
         [1]
-    let int m ← identity
+    let signed m ← identity
         (n)
     console.out ⇇ "§\n"
         (m)

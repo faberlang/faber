@@ -37,6 +37,6 @@ import from "norma:console"
 
 # This exemplum intentionally fails to compile: the second `¶` has no reading.
 main {
-    let int n ← 255
+    let signed n ← 255
     console.out ⇇ "§\n"(n ¶ "x" ¶ "b")
 }

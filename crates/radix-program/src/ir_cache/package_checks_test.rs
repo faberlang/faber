@@ -25,11 +25,11 @@ use crate::library::LibraryInterfaceCache;
 use crate::paths::normalize_path;
 use crate::test_support::{test_analysis_seams, test_temp_dir};
 
-const SERVE_ORDERS: &str = "+++\nlocale = \"en\"\n[routes]\norders = \"@demo/orders\"\n+++\n\n@ answer 'orders:list'\nfn list_orders(int limit) → int {\n    return limit\n}\n\n@ public\nfn marker() → int {\n    return 1\n}\n";
+const SERVE_ORDERS: &str = "+++\nlocale = \"en\"\n[routes]\norders = \"@demo/orders\"\n+++\n\n@ answer 'orders:list'\nfn list_orders(signed limit) → signed {\n    return limit\n}\n\n@ public\nfn marker() → signed {\n    return 1\n}\n";
 
-const SERVE_ORDERS_NO_HANDLER: &str = "+++\nlocale = \"en\"\n[routes]\norders = \"@demo/orders\"\n+++\n\n@ public\nfn marker() → int {\n    return 1\n}\n";
+const SERVE_ORDERS_NO_HANDLER: &str = "+++\nlocale = \"en\"\n[routes]\norders = \"@demo/orders\"\n+++\n\n@ public\nfn marker() → signed {\n    return 1\n}\n";
 
-const SERVE_ORDERS_PRIVATE_HANDLER: &str = "+++\nlocale = \"en\"\n[routes]\norders = \"@demo/orders\"\n+++\n\n@ answer 'orders:list'\nfn hidden_orders(int limit) → int {\n    return limit\n}\n\n@ public\nfn marker() → int {\n    return 1\n}\n";
+const SERVE_ORDERS_PRIVATE_HANDLER: &str = "+++\nlocale = \"en\"\n[routes]\norders = \"@demo/orders\"\n+++\n\n@ answer 'orders:list'\nfn hidden_orders(signed limit) → signed {\n    return limit\n}\n\n@ public\nfn marker() → signed {\n    return 1\n}\n";
 
 fn write_two_packages(dir: &Path, modules: &[(&str, &str)], main_source: &str) {
     let library = dir.join("libhome").join("shop");
@@ -246,8 +246,8 @@ fn write_local_lib_package(dir: &Path, modules: &[(&str, &str)]) {
 #[test]
 fn private_duplicate_route_in_unimported_local_module_matches_clean_build() {
     let dir = test_temp_dir("pkg-checks-private-dup-local");
-    let main_src = "+++\nlocale = \"en\"\n+++\n\n@ answer 'orders:list'\nfn main_orders(int limit) → int {\n    return limit\n}\n\n@ public\nfn run() → int {\n    let int n ← call 'orders:list' (1) ↦ int\n    return n\n}\n";
-    let unimported_src = "+++\nlocale = \"en\"\n+++\n\n@ answer 'orders:list'\nfn private_orders(int limit) → int {\n    return limit\n}\n";
+    let main_src = "+++\nlocale = \"en\"\n+++\n\n@ answer 'orders:list'\nfn main_orders(signed limit) → signed {\n    return limit\n}\n\n@ public\nfn run() → signed {\n    let signed n ← call 'orders:list' (1) ↦ signed\n    return n\n}\n";
+    let unimported_src = "+++\nlocale = \"en\"\n+++\n\n@ answer 'orders:list'\nfn private_orders(signed limit) → signed {\n    return limit\n}\n";
     write_local_lib_package(
         &dir,
         &[("main", main_src), ("zz_unimported", unimported_src)],
@@ -324,7 +324,7 @@ fn private_duplicate_route_in_unimported_local_module_matches_clean_build() {
 #[test]
 fn private_duplicate_route_across_packages_matches_clean_build() {
     let dir = test_temp_dir("pkg-checks-private-dup-lib");
-    let main_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"shop:serve\" serve\n\n@ answer 'orders:list'\nfn mine(int limit) → int {\n    return limit\n}\n\nmain {\n    let int _m ← serve.marker()\n}\n";
+    let main_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"shop:serve\" serve\n\n@ answer 'orders:list'\nfn mine(signed limit) → signed {\n    return limit\n}\n\nmain {\n    let signed _m ← serve.marker()\n}\n";
     write_two_packages(&dir, &[("serve", SERVE_ORDERS_PRIVATE_HANDLER)], main_src);
 
     let Err(fresh_diags) = analyze_pkg(&dir) else {
@@ -383,7 +383,7 @@ fn private_duplicate_route_across_packages_matches_clean_build() {
 #[test]
 fn removing_library_route_handler_matches_clean_unknown_call_diagnostic() {
     let dir = test_temp_dir("pkg-checks-remove-lib-route");
-    let main_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"shop:serve\" serve\n\nmain {\n    let int _m ← serve.marker()\n    let int _n ← call 'orders:list' (3) ↦ int\n}\n";
+    let main_src = "+++\nlocale = \"en\"\n+++\n\nimport from \"shop:serve\" serve\n\nmain {\n    let signed _m ← serve.marker()\n    let signed _n ← call 'orders:list' (3) ↦ signed\n}\n";
     write_two_packages(&dir, &[("serve", SERVE_ORDERS)], main_src);
 
     // Baseline clean package passes and captures valid summary bundle.
@@ -443,10 +443,10 @@ fn removing_library_route_handler_matches_clean_unknown_call_diagnostic() {
 #[test]
 fn shifting_source_lines_updates_span_to_match_clean_build_while_summary_digest_stays_stable() {
     let dir = test_temp_dir("pkg-checks-shifted-lines");
-    let main_v1 = "+++\nlocale = \"en\"\n+++\n\n@ answer 'orders:list'\nfn main_orders(int limit) → int {\n    return limit\n}\n\n@ public\nfn run() → int {\n    let int n ← call 'orders:list' (1) ↦ int\n    return n\n}\n";
-    let extra_v1 = "+++\nlocale = \"en\"\n+++\n\n@ answer 'orders:list'\nfn private_orders(int limit) → int {\n    return limit\n}\n";
-    let main_v2 = "+++\nlocale = \"en\"\n+++\n\n\n\n\n@ answer 'orders:list'\nfn main_orders(int limit) → int {\n    return limit\n}\n\n@ public\nfn run() → int {\n    let int n ← call 'orders:list' (1) ↦ int\n    return n\n}\n";
-    let extra_v2 = "+++\nlocale = \"en\"\n+++\n\n\n\n\n\n@ answer 'orders:list'\nfn private_orders(int limit) → int {\n    return limit\n}\n";
+    let main_v1 = "+++\nlocale = \"en\"\n+++\n\n@ answer 'orders:list'\nfn main_orders(signed limit) → signed {\n    return limit\n}\n\n@ public\nfn run() → signed {\n    let signed n ← call 'orders:list' (1) ↦ signed\n    return n\n}\n";
+    let extra_v1 = "+++\nlocale = \"en\"\n+++\n\n@ answer 'orders:list'\nfn private_orders(signed limit) → signed {\n    return limit\n}\n";
+    let main_v2 = "+++\nlocale = \"en\"\n+++\n\n\n\n\n@ answer 'orders:list'\nfn main_orders(signed limit) → signed {\n    return limit\n}\n\n@ public\nfn run() → signed {\n    let signed n ← call 'orders:list' (1) ↦ signed\n    return n\n}\n";
+    let extra_v2 = "+++\nlocale = \"en\"\n+++\n\n\n\n\n\n@ answer 'orders:list'\nfn private_orders(signed limit) → signed {\n    return limit\n}\n";
 
     write_local_lib_package(&dir, &[("main", main_v1), ("zz_extra", extra_v1)]);
     let main_path = dir.join("app").join("src").join("main.fab");
@@ -560,8 +560,8 @@ fn shifting_source_lines_updates_span_to_match_clean_build_while_summary_digest_
 #[test]
 fn duplicate_route_suppresses_unknown_call_diagnostics_like_clean_build() {
     let dir = test_temp_dir("pkg-checks-dup-suppresses-unknown");
-    let main_src = "+++\nlocale = \"en\"\n+++\n\n@ answer 'orders:list'\nfn a(int limit) → int { return limit }\n\n@ public\nfn run() {\n    let _ ? ← call 'missing:nope' (1)\n}\n";
-    let other_src = "+++\nlocale = \"en\"\n+++\n\n@ answer 'orders:list'\nfn b(int limit) → int { return limit }\n";
+    let main_src = "+++\nlocale = \"en\"\n+++\n\n@ answer 'orders:list'\nfn a(signed limit) → signed { return limit }\n\n@ public\nfn run() {\n    let _ ? ← call 'missing:nope' (1)\n}\n";
+    let other_src = "+++\nlocale = \"en\"\n+++\n\n@ answer 'orders:list'\nfn b(signed limit) → signed { return limit }\n";
     write_local_lib_package(&dir, &[("main", main_src), ("other", other_src)]);
     let main_path = dir.join("app").join("src").join("main.fab");
     let other_path = dir.join("app").join("src").join("other.fab");
@@ -636,7 +636,7 @@ fn cli_mount_package_returns_fallback_required() {
 #[test]
 fn test_root_package_returns_fallback_required() {
     let dir = test_temp_dir("pkg-checks-test-root-fallback");
-    let main_src = "+++\nlocale = \"en\"\n+++\n\n@ public\nfn helper() → int { return 1 }\n\ntest \"basic\" {\n    assert helper() ≡ 1\n}\n\nmain {\n    print helper()\n}\n";
+    let main_src = "+++\nlocale = \"en\"\n+++\n\n@ public\nfn helper() → signed { return 1 }\n\ntest \"basic\" {\n    assert helper() ≡ 1\n}\n\nmain {\n    print helper()\n}\n";
     write_two_packages(&dir, &[], main_src);
 
     let (program, mut lib_cache) = analyze_pkg_with_cache(&dir).expect("test package analyzes");

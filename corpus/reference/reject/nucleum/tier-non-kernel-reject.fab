@@ -29,7 +29,7 @@ import from "norma:console"
 
 @ kernel relaxed
 class P {
-    let int a
+    let signed a
 }
 
 main {

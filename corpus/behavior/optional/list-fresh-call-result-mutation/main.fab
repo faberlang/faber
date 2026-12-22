@@ -7,24 +7,24 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn make(int n) → list<int> {
+fn make(signed n) → list<signed> {
     return [n]
 }
 
-fn mark(int n) → int {
+fn mark(signed n) → signed {
     console.out ⇇ "§\n"(n)
     return n
 }
 
-fn forward(int n) → list<int> {
+fn forward(signed n) → list<signed> {
     return make(n)
 }
 
 main {
-    let list<int> ∪ none unrelated ← [8]
+    let list<signed> ∪ none unrelated ← [8]
 
     for exclusive 2 let i {
-        mut list<int> values ← forward(mark(i))
+        mut list<signed> values ← forward(mark(i))
         values[0] ← 9
         values.append(3)
         console.out ⇇ "§\n"(values.length())

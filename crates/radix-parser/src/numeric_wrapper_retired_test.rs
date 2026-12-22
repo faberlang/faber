@@ -17,7 +17,7 @@ use radix_syntax::{StmtKind, TypeExprKind};
 const ID: radix_diagnostics::DiagnosticId = radix_diagnostics::DiagnosticId::NumericWrapperRetired;
 
 /// Type words of every locale pack for the integer and float families.
-const INT_WORDS: [&str; 7] = ["numerus", "int", "整数", "عدد", "संख्या", "จํานวน", "số"];
+const INT_WORDS: [&str; 7] = ["signatus", "signed", "整数", "عدد", "संख्या", "จํานวน", "số"];
 const FLOAT_WORDS: [&str; 7] = [
     "fractus",
     "float",
@@ -51,7 +51,7 @@ impl KeywordPack for AllNumericWords {
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
         if INT_WORDS.contains(&text) {
-            Some("numerus")
+            Some("signatus")
         } else if FLOAT_WORDS.contains(&text) {
             Some("fractus")
         } else {
@@ -119,16 +119,16 @@ fn assert_one_wrapper(source: &str, form: &str, bare: &str) {
 #[test]
 fn every_family_correct_wrapper_is_rejected_with_its_bare_marker() {
     for (word, width) in [
-        ("numerus", "i8"),
-        ("numerus", "i16"),
-        ("numerus", "i32"),
-        ("numerus", "i64"),
-        ("numerus", "u8"),
-        ("numerus", "u16"),
-        ("numerus", "u32"),
-        ("numerus", "u64"),
-        ("numerus", "d64"),
-        ("numerus", "inf"),
+        ("signatus", "i8"),
+        ("signatus", "i16"),
+        ("signatus", "i32"),
+        ("signatus", "i64"),
+        ("signatus", "u8"),
+        ("signatus", "u16"),
+        ("signatus", "u32"),
+        ("signatus", "u64"),
+        ("signatus", "d64"),
+        ("signatus", "inf"),
         ("fractus", "f16"),
         ("fractus", "f32"),
         ("fractus", "f64"),
@@ -168,51 +168,59 @@ fn every_locale_word_of_the_type_pack_is_rejected() {
 
 #[test]
 fn wrong_family_wrappers_are_rejected_as_the_wrapper() {
-    assert_one_wrapper("let numerus<f32> x ← 1", "numerus<f32>", "f32");
+    assert_one_wrapper("let signatus<f32> x ← 1", "signatus<f32>", "f32");
     assert_one_wrapper("let fractus<i32> x ← 1", "fractus<i32>", "i32");
-    assert_one_wrapper("let int<f32> x ← 1", "int<f32>", "f32");
+    assert_one_wrapper("let signed<f32> x ← 1", "signed<f32>", "f32");
 }
 
 #[test]
 fn the_marker_holes_are_rejected_and_name_the_bare_word() {
-    assert_one_wrapper("let numerus<_> x ← 1", "numerus<_>", "numerus");
+    assert_one_wrapper("let signatus<_> x ← 1", "signatus<_>", "signatus");
     assert_one_wrapper("let fractus<_> x ← 1", "fractus<_>", "fractus");
 }
 
 #[test]
 fn the_removed_d32_and_extra_arguments_are_rejected_as_the_wrapper() {
-    assert_one_wrapper("let numerus<d32> x ← 1", "numerus<d32>", "numerus");
+    assert_one_wrapper("let signatus<d32> x ← 1", "signatus<d32>", "signatus");
     assert_one_wrapper(
-        "let numerus<u32, Foo> x ← 1",
-        "numerus<u32, Foo>",
-        "numerus",
+        "let signatus<u32, Foo> x ← 1",
+        "signatus<u32, Foo>",
+        "signatus",
     );
-    assert_one_wrapper("let numerus<W> x ← 1", "numerus<W>", "numerus");
+    assert_one_wrapper("let signatus<W> x ← 1", "signatus<W>", "signatus");
 }
 
 #[test]
 fn a_wrapper_is_rejected_in_every_type_position() {
     for (source, form, bare) in [
-        ("let lista<numerus<i32>> xs ← vacua", "numerus<i32>", "i32"),
+        (
+            "let lista<signatus<i32>> xs ← vacua",
+            "signatus<i32>",
+            "i32",
+        ),
         (
             "let tensor<fractus<f32>, [2, 3]> t ← vacua",
             "fractus<f32>",
             "f32",
         ),
-        ("let _ n ← s ↦ numerus<u32>", "numerus<u32>", "u32"),
-        ("let _ n ← x ↦ numerus<i32> ⊥ 0", "numerus<i32>", "i32"),
-        ("let lista<numerus<u64>> ids ← vacua", "numerus<u64>", "u64"),
+        ("let _ n ← s ↦ signatus<u32>", "signatus<u32>", "u32"),
+        ("let _ n ← x ↦ signatus<i32> ⊥ 0", "signatus<i32>", "i32"),
+        (
+            "let lista<signatus<u64>> ids ← vacua",
+            "signatus<u64>",
+            "u64",
+        ),
     ] {
         assert_one_wrapper(source, form, bare);
     }
     // Parameter and return positions report one diagnostic each.
-    let result = parse_words("fn f(numerus<i32> a) → fractus<f64> { redde 1.0 }");
+    let result = parse_words("fn f(signatus<i32> a) → fractus<f64> { redde 1.0 }");
     assert_eq!(retired(&result).len(), 2, "{:?}", result.errors);
 }
 
 #[test]
 fn the_rejection_recovers_so_later_diagnostics_still_appear() {
-    let result = parse_words("let numerus<i32> a ← 1\nlet _ b ← )\nlet numerus<u8> c ← 3");
+    let result = parse_words("let signatus<i32> a ← 1\nlet _ b ← )\nlet signatus<u8> c ← 3");
     assert_eq!(retired(&result).len(), 2, "{:?}", result.errors);
     let program = result.program.as_ref().expect("recovered program");
     // The first declaration keeps its annotation as the bare marker.
@@ -241,7 +249,7 @@ fn the_bare_markers_and_bare_words_parse() {
         "let inf x ← 1",
         "let f32 x ← 1.0",
         "let bf16 x ← 1.0",
-        "let numerus x ← 1",
+        "let signatus x ← 1",
         "let fractus x ← 1.0",
         "let lista<u32> xs ← vacua",
         "let tensor<f32, [2, 3]> t ← vacua",

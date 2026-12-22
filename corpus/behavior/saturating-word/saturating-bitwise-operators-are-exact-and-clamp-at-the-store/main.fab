@@ -9,14 +9,14 @@ check_only = true
 probandum "∧ ∨ ⊻ ∼ ⇐ ⇒ are exact over integers; only the store clamps (sx6, ruling 19)" {
     proba "∼s" {
         varia saturatus<u8> s ← 200
-        sit numerus non_s ← (∼ s)
+        sit signatus non_s ← (∼ s)
         adfirma non_s ≡ -201
         sit saturatus<u8> t ← (∼ s)
         adfirma t ≡ 0
     }
     proba "s ∨ 0x100" {
         varia saturatus<u8> s ← 200
-        sit numerus or_val ← (s ∨ 0x100)
+        sit signatus or_val ← (s ∨ 0x100)
         adfirma or_val ≡ 456
         sit saturatus<u8> u ← (s ∨ 0x100)
         adfirma u ≡ 255

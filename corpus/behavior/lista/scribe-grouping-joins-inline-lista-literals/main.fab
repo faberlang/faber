@@ -13,7 +13,7 @@ main {
     console.out ⇇ "§ §\n"([1], [2])
     console.out ⇇ "§ §\n"(2, [1])
     console.out ⇇ "§ § §\n"(1, [2], 3.5)
-    let list<int> l ← [1]
+    let list<signed> l ← [1]
     console.out ⇇ "§ §\n"(l, 5)
 }
 

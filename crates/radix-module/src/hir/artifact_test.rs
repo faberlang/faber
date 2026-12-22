@@ -544,7 +544,7 @@ fn load_unit_for(source: &str) -> Result<AnalyzedModule, HirArtifactError> {
 fn authored_policy_range_survives_the_fhir_round_trip() {
     let loaded = load_unit_for(concat!(
         "+++\nlocale = \"en\"\n+++\n",
-        "fn bounded() → int {\n",
+        "fn bounded() → signed {\n",
         "    let trapping<i32, -∞‥8> value ← 1\n",
         "    return 0\n",
         "}\n",
@@ -568,8 +568,8 @@ fn authored_policy_range_survives_the_fhir_round_trip() {
 fn comptime_module_constant_survives_the_fhir_round_trip() {
     let source = concat!(
         "+++\nlocale = \"en\"\n+++\n\n",
-        "const int N = comptime {\n",
-        "    const int t = 3\n",
+        "const signed N = comptime {\n",
+        "    const signed t = 3\n",
         "    return t\n",
         "}\n",
     );
@@ -594,8 +594,8 @@ fn comptime_block_constant_survives_the_fhir_round_trip() {
     let source = concat!(
         "+++\nlocale = \"en\"\n+++\n\n",
         "main {\n",
-        "    const int x = comptime {\n",
-        "        const int t = 3\n",
+        "    const signed x = comptime {\n",
+        "        const signed t = 3\n",
         "        return t\n",
         "    }\n",
         "    print x\n",
@@ -609,8 +609,8 @@ fn comptime_class_constant_survives_the_fhir_round_trip() {
     let source = concat!(
         "+++\nlocale = \"en\"\n+++\n\n",
         "class Tab {\n",
-        "    const int X = comptime {\n",
-        "        const int t = 3\n",
+        "    const signed X = comptime {\n",
+        "        const signed t = 3\n",
         "        return t\n",
         "    }\n",
         "}\n\n",
@@ -871,7 +871,7 @@ fn transparent_alias_annotation_survives_the_fhir_round_trip() {
         "type Cognomen = string\n",
         "type Viget = bool\n",
         "type Nomina = list<string>\n",
-        "type Puncta = list<int>\n",
+        "type Puncta = list<signed>\n",
         "type Index = map<string, int>\n",
         "type NomenOptivum = string \u{222a} none\n\n",
         "main {\n",
@@ -1128,7 +1128,7 @@ fn fhir_artifact_keeps_inferred_set_literal_hole() {
     use crate::hir::serialize::from_analyzed;
     use radix_hir::{HirOwnerRef, HirTypeFormHead, HirTypeSlot};
 
-    let source = "+++\nlocale = \"en\"\n+++\n\nmain {\n    let set<int> s ← _ [1, 2]\n    print s.length()\n}\n";
+    let source = "+++\nlocale = \"en\"\n+++\n\nmain {\n    let set<signed> s ← _ [1, 2]\n    print s.length()\n}\n";
     let session = Session::new(
         Config::default()
             .with_latin_locale()
@@ -1989,9 +1989,9 @@ fn struct_field_type_sites_remap_to_struct_owner_once() {
     use crate::hir::serialize::from_analyzed;
     use radix_hir::{HirItemKind, HirOwnerRef, HirTypeSite, HirTypeSlot};
 
-    let source = "class Point {\n    mut int x\n    mut int y\n}\n\
+    let source = "class Point {\n    mut signed x\n    mut signed y\n}\n\
                   class Label {\n    mut string text\n    mut bool visible\n}\n\
-                  fn identity(int value) → int { return value }\n";
+                  fn identity(signed value) → signed { return value }\n";
     let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
         .expect("load English locale pack");
     let session = crate::driver::Session::new(
@@ -2205,7 +2205,7 @@ fn contract_roles_survive_fhir_round_trip() {
     let mut unit = crate::driver::analyze_source(
         &session,
         "contract-roles.fab",
-        "functio echo(numerus value) → numerus { redde value }\nincipit { }\n",
+        "functio echo(signatus value) → signatus { redde value }\nincipit { }\n",
         AnalyzeRequest::default(),
     )
     .expect("analyze contract-role fixture");
@@ -2306,7 +2306,7 @@ fn tensor_edge_policy_facts_survive_fhir_round_trip() {
     let mut unit = crate::driver::analyze_source(
         &session,
         "edge-policy-round-trip.fab",
-        "functio echo(numerus value) → numerus { redde value }\nincipit { }\n",
+        "functio echo(signatus value) → signatus { redde value }\nincipit { }\n",
         AnalyzeRequest::default(),
     )
     .expect("analyze edge-policy artifact fixture");
@@ -2487,7 +2487,7 @@ fn conversion_assign_fhir_artifact_round_trip_preserves_operator() {
     // artifact round-trip (serialize → text loader, which runs referential-
     // integrity validation) must carry the conversion-directed assignment
     // through unchanged, and every claimed HIR backend must re-emit it.
-    let source = "incipit {\n  varia numerus count ← 0\n  count ↤ \"42\" ⊥ 0\n  nota count\n}\n";
+    let source = "incipit {\n  varia signatus count ← 0\n  count ↤ \"42\" ⊥ 0\n  nota count\n}\n";
 
     let session = crate::driver::Session::new(crate::driver::Config::default().with_latin_locale());
     let unit = crate::driver::analyze_source(&session, "conversio-assign.faber", source, AnalyzeRequest::default())
@@ -2518,26 +2518,26 @@ fn field_construction_arrows_survive_fhir_roundtrip_and_canonicalize_legacy_eq()
     let source = "\
 @ annotation { target = fn }
 class Tag {
-    let int level
+    let signed level
 }
 
 @ annotation { target = field }
 class FieldTag {
-    let int level
+    let signed level
 }
 
 class Box {
-    let int a
-    let int b
+    let signed a
+    let signed b
     let u16 c
 }
 
 union Res {
-    Ok { int v }
+    Ok { signed v }
 }
 
 @ Tag { level = 1 }
-fn build(int x, list<b8> raw) → Box {
+fn build(signed x, list<b8> raw) → Box {
     let Box legacy ← Box { a = x, b ↤ \"42\" ⊥ 0, c ↤ raw via be }
     let Res ok ← variant Ok { v ↤ \"7\" ⊥ 0 }
     print ok
@@ -2623,9 +2623,9 @@ fn capability_provenance_survives_serialize_and_load() {
         &session,
         "prov.fab",
         r"
-functio utitur() → numerus {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia in lista<numerus> view ← xs
+functio utitur() → signatus {
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia in lista<signatus> view ← xs
     redde view.longitudo()
 }
 incipit { }
@@ -2791,7 +2791,7 @@ incipit {
 #[test]
 fn air_lane_metadata_survives_fhir_round_trip() {
     let source = r#"@ radix lane "air"
-functio lane_probe() → numerus {
+functio lane_probe() → signatus {
     redde 1
 }
 
@@ -3188,12 +3188,12 @@ fn lockstep_reduction_binder_conversion_witnesses_ride_the_artifact() {
     let cases = [
         (
             "both",
-            "functio mix(tensor<i8, [4]> a, tensor<i8, [4]> b) → numerus {\n    redde reducta via summa ex a cum b sit j ↦ numerus cum k ↦ u8 ⊥ 7 si k ≻ 2 ∴ j + k\n}\n",
+            "functio mix(tensor<i8, [4]> a, tensor<i8, [4]> b) → signatus {\n    redde reducta via summa ex a cum b sit j ↦ signatus cum k ↦ u8 ⊥ 7 si k ≻ 2 ∴ j + k\n}\n",
             2usize,
         ),
         (
             "extra_only",
-            "functio mix(tensor<i8, [4]> a, tensor<i8, [4]> b) → numerus {\n    redde reducta via summa ex a cum b sit j cum k ↦ numerus ⊥ 7 si k ≻ 2 ∴ (j ↦ numerus) + k\n}\n",
+            "functio mix(tensor<i8, [4]> a, tensor<i8, [4]> b) → signatus {\n    redde reducta via summa ex a cum b sit j cum k ↦ signatus ⊥ 7 si k ≻ 2 ∴ (j ↦ signatus) + k\n}\n",
             1usize,
         ),
     ];

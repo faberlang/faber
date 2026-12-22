@@ -7,17 +7,17 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn inner() → int ⇥ string {
+fn inner() → signed ⇥ string {
     console.out ⇇ "§\n"(10)
     return 3
 }
 
-fn outer(int value) → int ⇥ string {
+fn outer(signed value) → signed ⇥ string {
     console.out ⇇ "§\n"(20)
     return value
 }
 
-fn total() → int ⇥ string {
+fn total() → signed ⇥ string {
     return reduce via sum exclusive outer(inner()) let i {
         return i
     }

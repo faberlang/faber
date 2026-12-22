@@ -115,7 +115,7 @@ fn comparison_expression_still_parses_as_binary() {
 fn parses_multiple_type_args_on_direct_call() {
     let result = parse_ok_la(
         r"incipit {
-    sit bivalens ok ← convert<numerus, textus>(42)
+    sit bivalens ok ← convert<signatus, textus>(42)
 }",
     );
     let call = first_call_expr(&result);
@@ -160,7 +160,7 @@ fn parses_natural_type_args_on_direct_call() {
 fn parses_whole_shape_after_the_size_marker() {
     let result = parse_ok_la(
         r"incipit {
-    sit _ x ← construe<numerus, magnitudo [2, 3]>(data)
+    sit _ x ← construe<signatus, magnitudo [2, 3]>(data)
 }",
     );
     let call = first_call_expr(&result);
@@ -206,7 +206,7 @@ fn parses_the_empty_and_single_dimension_shapes() {
 fn parses_a_size_name_operand_beside_a_type() {
     let result = parse_ok_la(
         r"incipit {
-    sit _ x ← mk<numerus, magnitudo n>(data)
+    sit _ x ← mk<signatus, magnitudo n>(data)
 }",
     );
     let call = first_call_expr(&result);
@@ -232,7 +232,7 @@ fn parses_double_less_than_as_comparison_not_broken_type_args() {
     // Regression: shift must not be parsed as call-site type arguments.
     let result = parse_ok_la(
         r"incipit {
-    sit numerus x ← a ⇐ 2
+    sit signatus x ← a ⇐ 2
 }",
     );
     let program = result.program.as_ref().expect("program");
@@ -271,7 +271,7 @@ fn contextual_via_name_remains_a_generic_argument() {
 
 #[test]
 fn contextual_via_type_arguments_preserve_lookahead_boundaries() {
-    for (args, expected_len) in [("via", 1), ("via, numerus", 2), ("via ∪ numerus", 1)] {
+    for (args, expected_len) in [("via", 1), ("via, signatus", 2), ("via ∪ signatus", 1)] {
         let result = parse_ok_la(&format!("incipit {{ sit _ x ← f<{args}>(value) }}"));
         let call = first_call_expr(&result);
         assert_eq!(call.type_args.len(), expected_len, "{args}");
@@ -294,7 +294,7 @@ fn contextual_via_type_arguments_preserve_lookahead_boundaries() {
 
 #[test]
 fn generic_call_conversion_keeps_via_on_conversion() {
-    let result = parse_ok_la("sit _ x ← f<numerus, magnitudo 2>(value) ↦ u32 via hex");
+    let result = parse_ok_la("sit _ x ← f<signatus, magnitudo 2>(value) ↦ u32 via hex");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected var declaration");
@@ -312,7 +312,7 @@ fn generic_call_conversion_keeps_via_on_conversion() {
 
 #[test]
 fn generic_call_conversion_assignment_keeps_via_on_assignment() {
-    let result = parse_ok_la("sit u32 x ↤ f<numerus, magnitudo 2>(value) via hex");
+    let result = parse_ok_la("sit u32 x ↤ f<signatus, magnitudo 2>(value) via hex");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected var declaration");
@@ -332,16 +332,16 @@ fn generic_call_conversion_assignment_keeps_via_on_assignment() {
 fn shaped_conversion_preserves_generic_and_receiver_calls() {
     for (source, args, receiver) in [
         (
-            "sit _ x ← f<numerus, magnitudo 2>(value) ↠ u32 via hex",
+            "sit _ x ← f<signatus, magnitudo 2>(value) ↠ u32 via hex",
             2,
             false,
         ),
         (
-            "sit u32 x ↞ f<numerus, magnitudo 2>(value) via hex",
+            "sit u32 x ↞ f<signatus, magnitudo 2>(value) via hex",
             2,
             false,
         ),
-        ("x ↞ receiver.f<numerus>(value) via hex ⊥ 0", 1, true),
+        ("x ↞ receiver.f<signatus>(value) via hex ⊥ 0", 1, true),
     ] {
         let result = parse_ok_la(source);
         let program = result.program.unwrap();
@@ -418,9 +418,9 @@ fn generic_call_followed_by_via_on_next_line_is_a_separate_call() {
 #[test]
 fn parses_policy_generic_params_and_ordering() {
     let result = parse_ok_la(
-        r"functio a<via V>(numerus x) → numerus { redde x }
+        r"functio a<via V>(signatus x) → signatus { redde x }
 functio b<T, via V>(T x) → T { redde x }
-functio c<magnitudo N, via V>(numerus x) → numerus { redde x }
+functio c<magnitudo N, via V>(signatus x) → signatus { redde x }
 functio d<T, magnitudo N, via V>(T x) → T { redde x }",
     );
     let program = result.program.as_ref().expect("program");
@@ -472,7 +472,7 @@ fn contextual_bare_via_remains_a_type_parameter_in_declarations() {
     let result = parse_ok_la(
         r"functio a<via>(via x) → via { redde x }
 functio b<via, T>(via x, T y) → via { redde x }
-functio c<via = numerus>(via x) → via { redde x }",
+functio c<via = signatus>(via x) → via { redde x }",
     );
     let program = result.program.as_ref().expect("program");
     for index in 0..3 {
@@ -495,7 +495,7 @@ functio c<via = numerus>(via x) → via { redde x }",
 fn parses_policy_generic_call_args_and_preserves_spans() {
     let result = parse_ok_la(
         r"incipit {
-    sit numerus x ← f<numerus, magnitudo 4, via summa>(1)
+    sit signatus x ← f<signatus, magnitudo 4, via summa>(1)
 }",
     );
     let call = first_call_expr(&result);
@@ -517,7 +517,7 @@ fn parses_policy_generic_call_args_and_preserves_spans() {
 fn rejects_type_or_size_param_after_via_param() {
     for source in [
         "functio bad<via V, T>(T x) → T { redde x }",
-        "functio bad<via V, magnitudo N>(numerus x) → numerus { redde x }",
+        "functio bad<via V, magnitudo N>(signatus x) → signatus { redde x }",
         "functio bad<via V, fractus F>(F x) → F { redde x }",
     ] {
         crate::test_support::assert_parse_error_id_la(
@@ -530,9 +530,9 @@ fn rejects_type_or_size_param_after_via_param() {
 #[test]
 fn parses_via_param_default_as_bare_member() {
     for source in [
-        "functio a<via V = summa>(numerus x) → numerus { redde x }",
+        "functio a<via V = summa>(signatus x) → signatus { redde x }",
         "functio b<T, via V = summa>(T x) → T { redde x }",
-        "functio c<magnitudo N, via V = summa>(numerus x) → numerus { redde x }",
+        "functio c<magnitudo N, via V = summa>(signatus x) → signatus { redde x }",
     ] {
         let result = parse_ok_la(source);
         let program = result.program.as_ref().expect("program");
@@ -556,7 +556,7 @@ fn parses_via_param_default_as_bare_member() {
 
 #[test]
 fn parses_via_param_domain_as_named_enum_or_member_list() {
-    let named = parse_ok_la("functio a<via V ∈ Strategy>(numerus x) → numerus { redde x }");
+    let named = parse_ok_la("functio a<via V ∈ Strategy>(signatus x) → signatus { redde x }");
     let program = named.program.as_ref().expect("program");
     let radix_syntax::StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function declaration");
@@ -570,7 +570,7 @@ fn parses_via_param_domain_as_named_enum_or_member_list() {
         other => panic!("expected named domain, got {other:?}"),
     }
 
-    let list = parse_ok_la("functio b<via V ∈ [par, impar]>(numerus x) → numerus { redde x }");
+    let list = parse_ok_la("functio b<via V ∈ [par, impar]>(signatus x) → signatus { redde x }");
     let program = list.program.as_ref().expect("program");
     let radix_syntax::StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function declaration");
@@ -588,7 +588,7 @@ fn parses_via_param_domain_as_named_enum_or_member_list() {
     }
 
     let defaulted =
-        parse_ok_la("functio c<via V ∈ [par, impar] = par>(numerus x) → numerus { redde x }");
+        parse_ok_la("functio c<via V ∈ [par, impar] = par>(signatus x) → signatus { redde x }");
     let program = defaulted.program.as_ref().expect("program");
     let radix_syntax::StmtKind::Func(func) = &program.statements[0].kind else {
         panic!("expected function declaration");
@@ -607,11 +607,11 @@ fn parses_via_param_domain_as_named_enum_or_member_list() {
 #[test]
 fn rejects_non_member_via_param_defaults() {
     crate::test_support::assert_parse_error_id_la(
-        "functio bad<via V = 42>(numerus x) → numerus { redde x }",
+        "functio bad<via V = 42>(signatus x) → signatus { redde x }",
         radix_diagnostics::DiagnosticId::GenericDefaultWrongClass,
     );
     crate::test_support::assert_parse_error_id_la(
-        "functio bad<via V = >(numerus x) → numerus { redde x }",
+        "functio bad<via V = >(signatus x) → signatus { redde x }",
         radix_diagnostics::DiagnosticId::GenericDefaultMissingValue,
     );
 }
@@ -627,8 +627,8 @@ fn rejects_non_trailing_default_after_via_default() {
 #[test]
 fn rejects_trailing_via_policy_after_call_while_preserving_conversion_and_next_line() {
     for source in [
-        "incipit { sit numerus x ← f(1) via summa }",
-        "incipit { sit numerus x ← receiver.method(1) via max }",
+        "incipit { sit signatus x ← f(1) via summa }",
+        "incipit { sit signatus x ← receiver.method(1) via max }",
     ] {
         crate::test_support::assert_parse_error_id_la(
             source,

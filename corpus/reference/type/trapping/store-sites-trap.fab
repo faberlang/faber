@@ -44,12 +44,12 @@ import from "norma:console"
 # See also: store-sites, store-sites-trap-return, store-sites-trap-field, store-sites-trap-element
 # =============================================================================
 
-fn hold(trapping<u8> given) → int {
+fn hold(trapping<u8> given) → signed {
     return given
 }
 
 main {
-    let int n ← 100
+    let signed n ← 100
     console.out ⇇ "§\n"(hold(200))
     console.out ⇇ "§\n"(hold(n + 100))
     console.out ⇇ "§\n"(n + 200)

@@ -46,9 +46,9 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    mut list<int, [4]> a ← [1, 2, 3, 4]
+    mut list<signed, [4]> a ← [1, 2, 3, 4]
 
-    ref list<int, [4]> b ← a
+    ref list<signed, [4]> b ← a
     console.out ⇇ "§\n"(b[1])
 
     # `b`'s last use was the read above, so `a` unfreezes and may be written.

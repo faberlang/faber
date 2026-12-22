@@ -164,16 +164,16 @@ fn type_to_faber_renders_intervallum_step() {
 
     assert_eq!(
         codegen.type_to_faber(stepped, &names, &surface),
-        "intervallum<numerus, 2>"
+        "intervallum<signatus, 2>"
     );
     // Step 1 is canonical silence: bare and explicit `1` share one spelling.
     assert_eq!(
         codegen.type_to_faber(bare, &names, &surface),
-        "intervallum<numerus>"
+        "intervallum<signatus>"
     );
     assert_eq!(
         codegen.type_to_faber(explicit_one, &names, &surface),
-        "intervallum<numerus>"
+        "intervallum<signatus>"
     );
 }
 
@@ -582,21 +582,21 @@ fn bounded_capacities_emit_canonical_bracket_syntax() {
             types.vector_with_width(f32_ty, n_plus_1),
             "vector<f32, [N + 1]>",
         ),
-        (types.bounded_array(int_ty, eight), "lista<numerus, [8]>"),
-        (types.bounded_array(int_ty, hole), "lista<numerus, [_]>"),
+        (types.bounded_array(int_ty, eight), "lista<signatus, [8]>"),
+        (types.bounded_array(int_ty, hole), "lista<signatus, [_]>"),
         (
             types.ranged_array(int_ty, 1, Some(8)),
-            "lista<numerus, [1 … 8]>",
+            "lista<signatus, [1 … 8]>",
         ),
         (
             types.ranged_array(int_ty, 1, None),
-            "lista<numerus, [1 … ∞]>",
+            "lista<signatus, [1 … ∞]>",
         ),
         (types.bounded_octeti(four), "lista<b8, [4]>"),
-        (types.bounded_queue(int_ty, eight), "queue<numerus, [8]>"),
-        (types.bounded_queue(int_ty, hole), "queue<numerus, [_]>"),
-        (types.bounded_stack(int_ty, eight), "stack<numerus, [8]>"),
-        (types.bounded_stack(int_ty, hole), "stack<numerus, [_]>"),
+        (types.bounded_queue(int_ty, eight), "queue<signatus, [8]>"),
+        (types.bounded_queue(int_ty, hole), "queue<signatus, [_]>"),
+        (types.bounded_stack(int_ty, eight), "stack<signatus, [8]>"),
+        (types.bounded_stack(int_ty, hole), "stack<signatus, [_]>"),
         // words[N] unifies with bits[32 * N] and pages[N] uses bracket syntax.
         (types.symbolic_bits(words_n), "verba[N]"),
         (types.pages(param_n), "paginae[N]"),
@@ -658,10 +658,10 @@ fn erratum_type_head_projects_through_the_pack_surface() {
     let codegen = FaberCodegen::new(&types, &interner);
     assert_eq!(
         codegen.type_to_faber(builtin, &names, &surface),
-        "error<numerus>"
+        "error<signatus>"
     );
     assert_eq!(
         codegen.type_to_faber(user, &names, &surface),
-        "erratum<numerus>"
+        "erratum<signatus>"
     );
 }

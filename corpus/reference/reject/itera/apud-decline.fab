@@ -62,7 +62,7 @@ fn ragged(list<list<f32>> rows) → void {
     }
 }
 
-fn members(set<int> s) → void {
+fn members(set<signed> s) → void {
     for from s at [i] let member {
         console.out ⇇ "§\n"(member)
     }

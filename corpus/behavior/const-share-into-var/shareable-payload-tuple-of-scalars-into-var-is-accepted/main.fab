@@ -6,8 +6,8 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio prend(de iuncta<numerus, numerus> p) → numerus {
-    varia iuncta<numerus, numerus> q ← p
+functio prend(de iuncta<signatus, signatus> p) → signatus {
+    varia iuncta<signatus, signatus> q ← p
     redde 0
 }
 

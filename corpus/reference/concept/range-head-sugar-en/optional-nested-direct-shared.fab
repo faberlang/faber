@@ -16,7 +16,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-class Inner { mut int value }
+class Inner { mut signed value }
 type InnerAlias = Inner
 class Outer { let InnerAlias item }
 class Wrapper { let Outer item }

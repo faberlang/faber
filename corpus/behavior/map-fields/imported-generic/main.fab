@@ -10,7 +10,7 @@ import from "norma:console"
 import from "./maps" maps
 
 main {
-    let record<a: int, b: bool> r ← record<a: int, b: bool> { a = 3, b = true }
+    let record<a: signed, b: bool> r ← record<a: signed, b: bool> { a = 3, b = true }
     console.out ⇇ "§\n"(maps.copy(r))
 }
 

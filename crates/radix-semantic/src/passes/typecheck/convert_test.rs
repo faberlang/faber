@@ -64,7 +64,7 @@ fn primitive_conversion_matrix_cases() -> &'static [ConversionMatrixCase] {
         },
         ConversionMatrixCase {
             name: "fractus_to_numerus",
-            source: "incipit { sit _ n ← 1.5 ↦ numerus via trunc }",
+            source: "incipit { sit _ n ← 1.5 ↦ signatus via trunc }",
             expect: MatrixExpect::Accepts,
         },
         ConversionMatrixCase {
@@ -79,7 +79,7 @@ fn primitive_conversion_matrix_cases() -> &'static [ConversionMatrixCase] {
         },
         ConversionMatrixCase {
             name: "bivalens_to_numerus",
-            source: "incipit { sit _ n ← verum ↦ numerus }",
+            source: "incipit { sit _ n ← verum ↦ signatus }",
             expect: MatrixExpect::Accepts,
         },
         ConversionMatrixCase {
@@ -94,7 +94,7 @@ fn primitive_conversion_matrix_cases() -> &'static [ConversionMatrixCase] {
         },
         ConversionMatrixCase {
             name: "textus_to_numerus",
-            source: r#"incipit { sit _ n ← "42" ↦ numerus }"#,
+            source: r#"incipit { sit _ n ← "42" ↦ signatus }"#,
             expect: MatrixExpect::Accepts,
         },
         ConversionMatrixCase {
@@ -124,7 +124,7 @@ fn primitive_conversion_matrix_cases() -> &'static [ConversionMatrixCase] {
         },
         ConversionMatrixCase {
             name: "octeti_to_numerus",
-            source: "incipit { sit _ n ← |00| ↦ numerus }",
+            source: "incipit { sit _ n ← |00| ↦ signatus }",
             expect: MatrixExpect::RejectsId(DiagnosticId::BytesToIntUnspecified),
         },
         ConversionMatrixCase {
@@ -164,7 +164,7 @@ fn primitive_conversion_matrix_cases() -> &'static [ConversionMatrixCase] {
         },
         ConversionMatrixCase {
             name: "valor_to_numerus",
-            source: r"incipit { sit valor v ← 42 sit numerus n ← v ↦ numerus }",
+            source: r"incipit { sit valor v ← 42 sit signatus n ← v ↦ signatus }",
             expect: MatrixExpect::Accepts,
         },
         ConversionMatrixCase {
@@ -189,12 +189,12 @@ fn primitive_conversion_matrix_cases() -> &'static [ConversionMatrixCase] {
         },
         ConversionMatrixCase {
             name: "valor_to_numerus_recovery",
-            source: r#"incipit { sit valor v ← "x" sit numerus n ← v ↦ numerus ⊥ 0 }"#,
+            source: r#"incipit { sit valor v ← "x" sit signatus n ← v ↦ signatus ⊥ 0 }"#,
             expect: MatrixExpect::Accepts,
         },
         ConversionMatrixCase {
             name: "valor_to_lista",
-            source: r"incipit { sit valor v ← [1, 2, 3] sit lista<numerus> xs ← v ↦ lista<numerus> }",
+            source: r"incipit { sit valor v ← [1, 2, 3] sit lista<signatus> xs ← v ↦ lista<signatus> }",
             expect: MatrixExpect::Accepts,
         },
         ConversionMatrixCase {
@@ -204,17 +204,17 @@ fn primitive_conversion_matrix_cases() -> &'static [ConversionMatrixCase] {
         },
         ConversionMatrixCase {
             name: "lista_to_valor",
-            source: r"incipit { sit lista<numerus> xs ← [1, 2] sit valor v ← xs ↦ valor }",
+            source: r"incipit { sit lista<signatus> xs ← [1, 2] sit valor v ← xs ↦ valor }",
             expect: MatrixExpect::Accepts,
         },
         ConversionMatrixCase {
             name: "tensor_to_valor_compose",
-            source: r"incipit { sit tensor<numerus, [2]> t ← [1, 2] ↦ tensor<numerus, [2]> sit valor v ← t ↦ valor }",
+            source: r"incipit { sit tensor<signatus, [2]> t ← [1, 2] ↦ tensor<signatus, [2]> sit valor v ← t ↦ valor }",
             expect: MatrixExpect::Accepts,
         },
         ConversionMatrixCase {
             name: "valor_verte_numerus",
-            source: r"incipit { sit valor v ← 42 sit numerus n ← v ∷ numerus }",
+            source: r"incipit { sit valor v ← 42 sit signatus n ← v ∷ numerus }",
             expect: MatrixExpect::RejectsId(DiagnosticId::ValorVerteUnsupported),
         },
         ConversionMatrixCase {
@@ -224,12 +224,12 @@ fn primitive_conversion_matrix_cases() -> &'static [ConversionMatrixCase] {
         },
         ConversionMatrixCase {
             name: "valor_to_cursor",
-            source: r"incipit { sit valor v ← [1] sit _ c ← v ↦ cursor<numerus> }",
+            source: r"incipit { sit valor v ← [1] sit _ c ← v ↦ cursor<signatus> }",
             expect: MatrixExpect::RejectsId(DiagnosticId::ValorToCursorBoundary),
         },
         ConversionMatrixCase {
             name: "valor_to_promissum",
-            source: r"incipit { sit valor v ← 1 sit _ p ← v ↦ fiet<numerus> }",
+            source: r"incipit { sit valor v ← 1 sit _ p ← v ↦ fiet<signatus> }",
             expect: MatrixExpect::RejectsId(DiagnosticId::ValorToPromiseBoundary),
         },
         ConversionMatrixCase {
@@ -239,12 +239,12 @@ fn primitive_conversion_matrix_cases() -> &'static [ConversionMatrixCase] {
         },
         ConversionMatrixCase {
             name: "promissum_to_valor",
-            source: r"functio box(fiet<numerus> p) → valor { redde p ↦ valor }",
+            source: r"functio box(fiet<signatus> p) → valor { redde p ↦ valor }",
             expect: MatrixExpect::RejectsId(DiagnosticId::PromiseToValorBoundary),
         },
         ConversionMatrixCase {
             name: "cursor_to_valor",
-            source: r"functio box(cursor<numerus> c) → valor { redde c ↦ valor }",
+            source: r"functio box(cursor<signatus> c) → valor { redde c ↦ valor }",
             expect: MatrixExpect::RejectsId(DiagnosticId::CursorToValorBoundary),
         },
     ]
@@ -284,32 +284,32 @@ fn collection_conversion_matrix_cases() -> &'static [CollectionMatrixCase] {
     &[
         CollectionMatrixCase {
             name: "lista_to_copia",
-            source: "incipit { sit _ s ← [1, 2] ↦ copia<numerus> }",
+            source: "incipit { sit _ s ← [1, 2] ↦ copia<signatus> }",
             expect: MatrixExpect::Accepts,
         },
         CollectionMatrixCase {
             name: "copia_to_lista",
-            source: "incipit {\n  sit copia<numerus> s ← [1, 2] ↦ copia<numerus>\n  sit _ xs ← s ↦ lista<numerus>\n}",
+            source: "incipit {\n  sit copia<signatus> s ← [1, 2] ↦ copia<signatus>\n  sit _ xs ← s ↦ lista<signatus>\n}",
             expect: MatrixExpect::Accepts,
         },
         CollectionMatrixCase {
             name: "tensor_to_lista",
-            source: "incipit {\n  sit tensor<numerus, []> t ← vacua\n  sit _ xs ← t ↦ lista<numerus>\n}",
+            source: "incipit {\n  sit tensor<signatus, []> t ← vacua\n  sit _ xs ← t ↦ lista<signatus>\n}",
             expect: MatrixExpect::Accepts,
         },
         CollectionMatrixCase {
             name: "lista_to_tensor",
-            source: "incipit { sit _ t ← [1, 2, 3] ↦ tensor<numerus, [3]> }",
+            source: "incipit { sit _ t ← [1, 2, 3] ↦ tensor<signatus, [3]> }",
             expect: MatrixExpect::Accepts,
         },
         CollectionMatrixCase {
             name: "cursor_to_lista",
-            source: "incipit { sit _ xs ← [1, 2] ↦ cursor<numerus> ↦ lista<numerus> }",
+            source: "incipit { sit _ xs ← [1, 2] ↦ cursor<signatus> ↦ lista<signatus> }",
             expect: MatrixExpect::Accepts,
         },
         CollectionMatrixCase {
             name: "lista_to_cursor",
-            source: "incipit { sit _ c ← [1, 2] ↦ cursor<numerus> }",
+            source: "incipit { sit _ c ← [1, 2] ↦ cursor<signatus> }",
             expect: MatrixExpect::Accepts,
         },
         CollectionMatrixCase {
@@ -324,7 +324,7 @@ fn collection_conversion_matrix_cases() -> &'static [CollectionMatrixCase] {
             name: "tabula_to_lista_values",
             source: r#"incipit {
   sit tabula<textus, numerus> m ← { "a": 1 }
-  sit _ vs ← m ↦ lista<numerus>
+  sit _ vs ← m ↦ lista<signatus>
 }"#,
             expect: MatrixExpect::Accepts,
         },
@@ -335,33 +335,33 @@ fn collection_conversion_matrix_cases() -> &'static [CollectionMatrixCase] {
         },
         CollectionMatrixCase {
             name: "sync_to_promissum",
-            source: "incipit { sit _ p ← 1 ↦ fiet<numerus> }",
+            source: "incipit { sit _ p ← 1 ↦ fiet<signatus> }",
             expect: MatrixExpect::RejectsId(DiagnosticId::PromiseTargetBoundary),
         },
         CollectionMatrixCase {
             name: "promissum_to_sync",
-            source: r"functio takesPromissum(fiet<numerus> p) → numerus {
-  sit _ n ← p ↦ numerus
+            source: r"functio takesPromissum(fiet<signatus> p) → signatus {
+  sit _ n ← p ↦ signatus
   redde n
 }",
             expect: MatrixExpect::RejectsId(DiagnosticId::PromiseSourceBoundary),
         },
         CollectionMatrixCase {
             name: "copia_to_tabula",
-            source: "incipit {\n  sit copia<numerus> s ← [1] ↦ copia<numerus>\n  sit _ m ← s ↦ tabula<textus, numerus>\n}",
+            source: "incipit {\n  sit copia<signatus> s ← [1] ↦ copia<signatus>\n  sit _ m ← s ↦ tabula<textus, numerus>\n}",
             expect: MatrixExpect::RejectsId(DiagnosticId::CrossCollectionUnsupported),
         },
         CollectionMatrixCase {
             name: "tabula_to_copia",
             source: r#"incipit {
   sit tabula<textus, numerus> m ← { "a": 1 }
-  sit _ s ← m ↦ copia<numerus>
+  sit _ s ← m ↦ copia<signatus>
 }"#,
             expect: MatrixExpect::RejectsId(DiagnosticId::CrossCollectionUnsupported),
         },
         CollectionMatrixCase {
             name: "tensor_to_copia",
-            source: "incipit {\n  sit tensor<numerus, []> t ← vacua\n  sit _ s ← t ↦ copia<numerus>\n}",
+            source: "incipit {\n  sit tensor<signatus, []> t ← vacua\n  sit _ s ← t ↦ copia<signatus>\n}",
             expect: MatrixExpect::RejectsId(DiagnosticId::CrossCollectionUnsupported),
         },
     ]
@@ -377,22 +377,22 @@ fn tensor_conversion_matrix_cases() -> &'static [TensorMatrixCase] {
     &[
         TensorMatrixCase {
             name: "lista_to_tensor",
-            source: "incipit { sit _ t ← [1, 2, 3] ↦ tensor<numerus, [3]> }",
+            source: "incipit { sit _ t ← [1, 2, 3] ↦ tensor<signatus, [3]> }",
             expect: MatrixExpect::Accepts,
         },
         TensorMatrixCase {
             name: "tensor_to_lista",
-            source: "incipit {\n  sit tensor<numerus, []> t ← vacua\n  sit _ xs ← t ↦ lista<numerus>\n}",
+            source: "incipit {\n  sit tensor<signatus, []> t ← vacua\n  sit _ xs ← t ↦ lista<signatus>\n}",
             expect: MatrixExpect::Accepts,
         },
         TensorMatrixCase {
             name: "tensor_numerus_to_fractus",
-            source: "incipit {\n  sit tensor<numerus, []> a ← vacua\n  sit _ b ← a ↠ fractus\n}",
+            source: "incipit {\n  sit tensor<signatus, []> a ← vacua\n  sit _ b ← a ↠ fractus\n}",
             expect: MatrixExpect::Accepts,
         },
         TensorMatrixCase {
             name: "tensor_fractus_to_numerus",
-            source: "incipit {\n  sit tensor<fractus, []> b ← vacua\n  sit _ a ← b ↠ numerus via trunc\n}",
+            source: "incipit {\n  sit tensor<fractus, []> b ← vacua\n  sit _ a ← b ↠ signatus via trunc\n}",
             expect: MatrixExpect::Accepts,
         },
         // Element-width lattice pairs: see `tensor_element_width_lattice_matrix_typecheck` (100 cells).
@@ -403,12 +403,12 @@ fn tensor_conversion_matrix_cases() -> &'static [TensorMatrixCase] {
         },
         TensorMatrixCase {
             name: "tensor_to_scalar",
-            source: "incipit {\n  sit tensor<numerus, []> t ← vacua\n  sit _ n ← t ↦ numerus\n}",
+            source: "incipit {\n  sit tensor<signatus, []> t ← vacua\n  sit _ n ← t ↦ signatus\n}",
             expect: MatrixExpect::RejectsId(DiagnosticId::TensorToScalarUnsupported),
         },
         TensorMatrixCase {
             name: "scalar_to_tensor",
-            source: "incipit { sit _ t ← 1 ↦ tensor<numerus, []> }",
+            source: "incipit { sit _ t ← 1 ↦ tensor<signatus, []> }",
             expect: MatrixExpect::RejectsId(DiagnosticId::ScalarToTensorUnsupported),
         },
     ]
@@ -1114,9 +1114,9 @@ fn conversion_assign_channel_mismatch_keeps_sem010_shape() {
 fn cast_ascription_rejects_unrelated_record_pair() {
     test_support::assert_rejects_with_id_and_args_la(
         r"
-genus P { varia numerus x }
+genus P { varia signatus x }
 
-genus Q { varia numerus y }
+genus Q { varia signatus y }
 
 functio probe(P p) → Q {
     redde p ∷ Q
@@ -1150,7 +1150,7 @@ functio probe(P p) → Q {
 // accepts is refused with the hint name.
 #[test]
 fn conversion_row_tail_settles_identical_and_keeps_row_refusals() {
-    test_support::assert_accepts_la("incipit { sit numerus x ← 1\nsit _ y ← x ↦ numerus }");
+    test_support::assert_accepts_la("incipit { sit signatus x ← 1\nsit _ y ← x ↦ signatus }");
     test_support::assert_rejects_with_id_la(
         "incipit { sit _ y ← verum ↦ regex }",
         DiagnosticId::RegexOperandUnsupported,
@@ -1168,7 +1168,7 @@ fn conversion_row_tail_settles_identical_and_keeps_row_refusals() {
 fn policy_word_conversion_rejects_recovery_slot() {
     for target in ["modulus<u8>", "saturatus<u8>"] {
         test_support::assert_rejects_with_id_la(
-            &format!("incipit {{ sit numerus x ← 300\nsit _ b ← x ↦ {target} ⊥ 0 }}"),
+            &format!("incipit {{ sit signatus x ← 300\nsit _ b ← x ↦ {target} ⊥ 0 }}"),
             radix_diagnostics::DiagnosticId::WordConversionRecoveryUnsupported,
         );
     }
@@ -1658,28 +1658,28 @@ fn conversio_code_point_pair_and_failure_channel() {
         radix_diagnostics::DiagnosticId::CodeHintPairMismatch,
     );
     test_support::assert_rejects_with_id_la(
-        "functio f(numerus n) → textus[1] ⇥ numerus { redde n ↦ textus[1] via code }",
+        "functio f(signatus n) → textus[1] ⇥ numerus { redde n ↦ textus[1] via code }",
         radix_diagnostics::DiagnosticId::ConversionFailureChannelFaultRequired,
     );
     test_support::assert_accepts_la(
-        "functio f(numerus n) → textus[1] { redde n ↦ textus[1] via code ⊥ \"?\" }",
+        "functio f(signatus n) → textus[1] { redde n ↦ textus[1] via code ⊥ \"?\" }",
     );
     test_support::assert_accepts_la(
-        "functio f(numerus n) → ascii[1] { redde n ↦ ascii[1] via code ⊥ '?' }",
+        "functio f(signatus n) → ascii[1] { redde n ↦ ascii[1] via code ⊥ '?' }",
     );
     test_support::assert_rejects_with_id_la(
         "functio f(textus s) → textus[1] { redde s ↦ textus[1] via code ⊥ \"?\" }",
         radix_diagnostics::DiagnosticId::CodeHintPairMismatch,
     );
     test_support::assert_accepts_la(
-        "functio f(numerus n) → textus[1] ⇥ textus { redde n ↦ textus[1] via code }",
+        "functio f(signatus n) → textus[1] ⇥ textus { redde n ↦ textus[1] via code }",
     );
     test_support::assert_rejects_with_id_la(
-        "functio f(numerus n) ⇥ numerus { varia textus[1] c ← \"?\"\n c ↤ n via code }",
+        "functio f(signatus n) ⇥ numerus { varia textus[1] c ← \"?\"\n c ↤ n via code }",
         radix_diagnostics::DiagnosticId::ConversionFailureChannelFaultRequired,
     );
     test_support::assert_accepts_la(
-        "functio f(numerus n) { varia textus[1] c ← \"?\"\n c ↤ n via code ⊥ \"?\" }",
+        "functio f(signatus n) { varia textus[1] c ← \"?\"\n c ↤ n via code ⊥ \"?\" }",
     );
     test_support::assert_rejects_with_id_la(
         "functio f(textus[1] c) { varia i64 n ← 0\n n ↤ c via code }",
@@ -1946,12 +1946,12 @@ fn verte_integer_literal_rejects_aggregate_targets() {
     for source in [
         "incipit { sit _ x ← 1 ∷ ratio<g: numerus> }",
         "incipit { sit _ x ← 1 ∷ tabula<textus, numerus> }",
-        "incipit { sit _ x ← 1 ∷ lista<numerus> }",
+        "incipit { sit _ x ← 1 ∷ lista<signatus> }",
         "incipit { sit _ x ← 1 ∷ vector<f32, magnitudo 4> }",
-        "incipit { sit _ x ← 1 ∷ copia<numerus> }",
+        "incipit { sit _ x ← 1 ∷ copia<signatus> }",
         "discretio Color { ruber } incipit { sit _ x ← 1 ∷ Color }",
         "incipit { sit _ x ← 1 ∷ complexus<f32> }",
-        "genus Punctum { sit numerus g } incipit { sit _ x ← 1 ∷ Punctum }",
+        "genus Punctum { sit signatus g } incipit { sit _ x ← 1 ∷ Punctum }",
     ] {
         let result = test_support::analyze_source_la(source);
         let errors: Vec<_> = result.diagnostics.iter().filter(|d| d.is_error()).collect();
@@ -1962,7 +1962,7 @@ fn verte_integer_literal_rejects_aggregate_targets() {
             Some(radix_diagnostics::DiagnosticId::VerteSourceNotConstructor)
         );
     }
-    test_support::assert_accepts_la("incipit { sit _ x ← [1, 2] ∷ lista<numerus> }");
+    test_support::assert_accepts_la("incipit { sit _ x ← [1, 2] ∷ lista<signatus> }");
 }
 
 fn verte_error_signatures(source: &str) -> Vec<(String, Option<DiagnosticId>)> {
@@ -1989,21 +1989,21 @@ fn verte_error_signatures(source: &str) -> Vec<(String, Option<DiagnosticId>)> {
 fn verte_non_constructor_source_rejects_aggregate_targets() {
     for source in [
         // plain call -> record / list / set / vector / complex / enum
-        "functio f() → numerus { redde 1 } incipit { sit _ x ← f() ∷ ratio<g: numerus> }",
-        "functio f() → numerus { redde 1 } incipit { sit _ x ← f() ∷ lista<numerus> }",
-        "functio f() → numerus { redde 1 } incipit { sit _ x ← f() ∷ copia<numerus> }",
+        "functio f() → signatus { redde 1 } incipit { sit _ x ← f() ∷ ratio<g: numerus> }",
+        "functio f() → signatus { redde 1 } incipit { sit _ x ← f() ∷ lista<signatus> }",
+        "functio f() → signatus { redde 1 } incipit { sit _ x ← f() ∷ copia<signatus> }",
         "functio f() → f32 { redde 1.0 } incipit { sit _ x ← f() ∷ vector<f32, magnitudo 2> }",
         "functio f() → f32 { redde 1.0 } incipit { sit _ x ← f() ∷ complexus<f32> }",
-        "discretio Color { ruber } functio f() → numerus { redde 1 } incipit { sit _ x ← f() ∷ Color }",
+        "discretio Color { ruber } functio f() → signatus { redde 1 } incipit { sit _ x ← f() ∷ Color }",
         // float and text literals are not aggregate constructors either
         "incipit { sit _ x ← 1.0 ∷ complexus<f32> }",
-        "incipit { sit _ x ← \"quinque\" ∷ lista<numerus> }",
+        "incipit { sit _ x ← \"quinque\" ∷ lista<signatus> }",
         // a variant-constructor call is accepted only for its own enum
         "discretio Color { ruber } incipit { sit _ x ← finge Color.ruber {} ∷ ratio<g: numerus> }",
         // a generic type parameter is not a construction of the target
-        "functio f<T>(T x) → lista<numerus> { redde x ∷ lista<numerus> }",
+        "functio f<T>(T x) → lista<signatus> { redde x ∷ lista<signatus> }",
         // a union value is not a value of the bare list type
-        "incipit { sit lista<numerus> ∪ nihil xs ← [1] sit _ ys ← xs ∷ lista<numerus> }",
+        "incipit { sit lista<signatus> ∪ nihil xs ← [1] sit _ ys ← xs ∷ lista<signatus> }",
     ] {
         let signatures = verte_error_signatures(source);
         assert_eq!(
@@ -2019,7 +2019,7 @@ fn verte_non_constructor_source_rejects_aggregate_targets() {
     // either: pointed at a foreign genus, the entries check refuses by name
     // (SEM010) instead of staying silent for MIR.
     let signatures = verte_error_signatures(
-        "genus Punctum { sit numerus g } genus Altera { sit textus t } incipit { sit _ x ← ({ g = 1 } ∷ Punctum) ∷ Altera }",
+        "genus Punctum { sit signatus g } genus Altera { sit textus t } incipit { sit _ x ← ({ g = 1 } ∷ Punctum) ∷ Altera }",
     );
     assert_eq!(
         signatures,
@@ -2037,15 +2037,15 @@ fn verte_non_constructor_source_rejects_aggregate_targets() {
 #[test]
 fn verte_shape_guard_accepts_construction_sources() {
     for source in [
-        "incipit { sit lista<numerus> xs ← [1, 2] sit _ ys ← xs ∷ lista<numerus> }",
-        "incipit { sit copia<numerus> s ← [1] ∷ copia<numerus> sit _ t ← s ∷ copia<numerus> }",
-        "incipit { sit _ x ← [1, 2] ∷ lista<numerus> }",
-        "incipit { sit _ x ← [1] ∷ copia<numerus> }",
+        "incipit { sit lista<signatus> xs ← [1, 2] sit _ ys ← xs ∷ lista<signatus> }",
+        "incipit { sit copia<signatus> s ← [1] ∷ copia<signatus> sit _ t ← s ∷ copia<signatus> }",
+        "incipit { sit _ x ← [1, 2] ∷ lista<signatus> }",
+        "incipit { sit _ x ← [1] ∷ copia<signatus> }",
         "incipit { sit _ v ← [1.0, 2.0] ∷ vector<f32, magnitudo 2> }",
         "incipit { sit _ m ← { \"k\": 1 } ∷ tabula<textus, numerus> }",
         "discretio Color { ruber } incipit { sit _ x ← finge Color.ruber {} ∷ Color }",
-        "genus Forma { sit numerus res } incipit { sit _ x ← Forma { res = 1 } ∷ Forma }",
-        "functio mk<T>(T v) → lista<T> { redde [v] } incipit { sit _ x ← mk(1) ∷ lista<numerus> }",
+        "genus Forma { sit signatus res } incipit { sit _ x ← Forma { res = 1 } ∷ Forma }",
+        "functio mk<T>(T v) → lista<T> { redde [v] } incipit { sit _ x ← mk(1) ∷ lista<signatus> }",
         // a discerne/est-narrowed variant still ascribes to its parent enum
         "genus Detalia { varia textus corpus } \
          discretio Porta { DetaliaPorta { Detalia detalia }, TextusPorta { textus textus } } \
@@ -2125,7 +2125,7 @@ fn verte_narrowed_variant_source_carries_variant_struct_type() {
 /// analysis keeps the source's own diagnostics and never adds SEM011.
 #[test]
 fn verte_error_typed_source_stays_silent() {
-    let source = "genus Punctum { sit numerus g } incipit { sit Punctum p ← Punctum { g = 1 } sit _ x ← p.nihil ∷ lista<numerus> }";
+    let source = "genus Punctum { sit signatus g } incipit { sit Punctum p ← Punctum { g = 1 } sit _ x ← p.nihil ∷ lista<signatus> }";
     let signatures = verte_error_signatures(source);
     assert!(
         signatures.iter().all(|(code, _)| code != "SEM011"),

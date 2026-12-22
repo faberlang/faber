@@ -10,7 +10,7 @@ importa ex "norma:console"
 
 incipit {
     sit _ base ← 10
-    sit _ adde ← functio (numerus x) captura ∴ x + base
+    sit _ adde ← functio (signatus x) captura ∴ x + base
     console.out ⇇ "§\n"(adde(5))
 }
 

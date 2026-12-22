@@ -16,7 +16,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn parse(bool fail) → int ⇥ string {
+fn parse(bool fail) → signed ⇥ string {
     if fail {
         throw "bad"
     }
@@ -24,9 +24,9 @@ fn parse(bool fail) → int ⇥ string {
     return 5
 }
 
-fn choose(bool fail) → int {
-    let int x
-    mut int y
+fn choose(bool fail) → signed {
+    let signed x
+    mut signed y
 
     do {
         x ← parse(fail)
@@ -39,8 +39,8 @@ fn choose(bool fail) → int {
     return x + y
 }
 
-fn rethrow(bool fail) → int ⇥ string {
-    let int value
+fn rethrow(bool fail) → signed ⇥ string {
+    let signed value
 
     do {
         value ← parse(fail)
@@ -52,8 +52,8 @@ fn rethrow(bool fail) → int ⇥ string {
     return value
 }
 
-fn recover(bool fail) → int {
-    mut int value
+fn recover(bool fail) → signed {
+    mut signed value
 
     do {
         value ← parse(fail)
@@ -65,8 +65,8 @@ fn recover(bool fail) → int {
     return value
 }
 
-fn conditional(bool condition) → int {
-    mut int value
+fn conditional(bool condition) → signed {
+    mut signed value
 
     if condition {
         value ← 4
@@ -81,8 +81,8 @@ fn conditional(bool condition) → int {
     return value
 }
 
-fn conditional_recover(bool condition, bool fail) → int {
-    mut int value
+fn conditional_recover(bool condition, bool fail) → signed {
+    mut signed value
 
     if condition {
         value ← parse(fail)
@@ -97,11 +97,11 @@ fn conditional_recover(bool condition, bool fail) → int {
     return value
 }
 
-fn loop_exits() → int {
-    mut int total ← 0
+fn loop_exits() → signed {
+    mut signed total ← 0
 
     for range 1 … 2 let count {
-        let int value
+        let signed value
 
         do {
             value ← parse(count ≡ 1)
@@ -114,7 +114,7 @@ fn loop_exits() → int {
     }
 
     for ∞ {
-        let int value
+        let signed value
 
         do {
             value ← parse(true)
@@ -129,7 +129,7 @@ fn loop_exits() → int {
     return total
 }
 
-fn exit_paths() → int ⇥ string {
+fn exit_paths() → signed ⇥ string {
     do {
         return 7
     }

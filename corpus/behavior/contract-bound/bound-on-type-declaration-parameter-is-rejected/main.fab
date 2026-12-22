@@ -5,7 +5,7 @@ diagnostics = ["E0636"]
 
 +++ faber
 implendum Comparabile<T> {
-    functio confer(T alius) → numerus
+    functio confer(T alius) → signatus
 }
 
 genus Capsa<T implet Comparabile<T>> {

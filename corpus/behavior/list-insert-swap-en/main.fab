@@ -7,23 +7,23 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn row() → int {
+fn row() → signed {
     console.out ⇇ "§\n"(10)
     return 0
 }
 
-fn invalid() → int {
+fn invalid() → signed {
     console.out ⇇ "§\n"(11)
     return -1
 }
 
-fn value() → int {
+fn value() → signed {
     console.out ⇇ "§\n"(12)
     return 8
 }
 
 main {
-    mut list<list<int>> rows ← [[1, 2]]
+    mut list<list<signed>> rows ← [[1, 2]]
     rows[row()].insert(rows[0].length(), 7)
     rows[0].swap(0, rows[0].length() - 1)
     console.out ⇇ "§\n"(rows[0][0])
@@ -57,7 +57,7 @@ main {
     console.out ⇇ "§\n"(rows[0][0])
     console.out ⇇ "§\n"(rows[0][1])
     console.out ⇇ "§\n"(rows[0][2])
-    mut list<int> empty ← []
+    mut list<signed> empty ← []
 
     do {
         empty.swap(0, 0)

@@ -45,7 +45,7 @@ main {
     if text ≡ "-18446744073709551616" { print 32 }
     let value fallback ← 9 ↦ value
     let value second ← xs.get(1) coalesce fallback
-    print second ↦ int
+    print second ↦ signed
     print xs.length()
 }
 "#;
@@ -99,7 +99,7 @@ main {
     if first_text ≡ "18446744073709551616" { print 52 }
     let value nine ← 9 ↦ value
     let value second ← opts.get(1) coalesce nine
-    print second ↦ int
+    print second ↦ signed
     print xs.length()
 }
 "#;
@@ -124,7 +124,7 @@ main {
     values["key"] ← 9
     do { xs.insert(-1, data()) } catch err { print 61 }
     let map<string, value> boxed ← xs[0] ↦ map<string, value>
-    print boxed["key"] ↦ int
+    print boxed["key"] ↦ signed
     print values["key"]
     print xs.length()
 }
@@ -140,7 +140,7 @@ fn list_mutation_nontext_map_value_remains_refused_clif() {
 locale = "en"
 +++
 main {
-    mut map<int, int> values ← empty
+    mut map<signed, int> values ← empty
     values[1] ← 2
     mut list<value> xs ← []
     xs.insert(0, values)
@@ -183,10 +183,10 @@ main {
     let value fallback ← 0 ↦ value
     let value first ← xs.get(0) coalesce fallback
     let map<string, value> mapped ← first ↦ map<string, value>
-    print mapped["x"] ↦ int
+    print mapped["x"] ↦ signed
     let value nine ← 9 ↦ value
     let value second ← xs.get(1) coalesce nine
-    print second ↦ int
+    print second ↦ signed
     print xs.length()
 }
 "#;
@@ -198,12 +198,12 @@ fn list_mutation_nested_list_value_clif() {
     let source = r#"+++
 locale = "en"
 +++
-fn rows() → list<list<int>> {
+fn rows() → list<list<signed>> {
     print 80
     return [[1, 2], [3]]
 }
 main {
-    mut list<list<int>> original ← rows()
+    mut list<list<signed>> original ← rows()
     mut list<value> xs ← []
     xs.insert(0, original)
     original[0][0] ← 9
@@ -211,9 +211,9 @@ main {
     let list<value> boxed ← xs[0] ↦ list<value>
     let list<value> first ← boxed[0] ↦ list<value>
     let list<value> second ← boxed[1] ↦ list<value>
-    print first[0] ↦ int
-    print first[1] ↦ int
-    print second[0] ↦ int
+    print first[0] ↦ signed
+    print first[1] ↦ signed
+    print second[0] ↦ signed
     print original[0][0]
     print xs.length()
 }
@@ -235,8 +235,8 @@ main {
     let list<value> outer ← xs[0] ↦ list<value>
     let list<value> middle ← outer[0] ↦ list<value>
     let list<value> inner ← middle[0] ↦ list<value>
-    print inner[0] ↦ int
-    print inner[1] ↦ int
+    print inner[0] ↦ signed
+    print inner[1] ↦ signed
     let list<value> vacant ← middle[1] ↦ list<value>
     print vacant.length()
     print xs.length()
@@ -261,7 +261,7 @@ main {
     let list<value> outer ← xs[0] ↦ list<value>
     let list<value> saved_row ← outer[0] ↦ list<value>
     let map<string, value> saved_item ← saved_row[0] ↦ map<string, value>
-    print saved_item["x"] ↦ int
+    print saved_item["x"] ↦ signed
     print xs.length()
 }
 "#;
@@ -287,9 +287,9 @@ main {
     data["x"] ← 9 ↦ value
     do { xs.insert(-1, make()) } catch err { print 84 }
     let map<string, value> saved ← xs[0] ↦ map<string, value>
-    print saved["x"] ↦ int
+    print saved["x"] ↦ signed
     if (saved["y"] ↦ string) ≡ "word" { print 85 }
-    print data["x"] ↦ int
+    print data["x"] ↦ signed
     print xs.length()
 }
 "#;
@@ -316,10 +316,10 @@ main {
     let value zero ← 0 ↦ value
     let value first ← xs.get(0) coalesce zero
     let map<string, value> mapped ← first ↦ map<string, value>
-    print mapped["x"] ↦ int
+    print mapped["x"] ↦ signed
     let value nine ← 9 ↦ value
     let value absent ← xs.get(1) coalesce nine
-    print absent ↦ int
+    print absent ↦ signed
     print xs.length()
 }
 "#;
@@ -333,21 +333,21 @@ fn list_mutation_contextual_optional_nested_list_projections_clif() {
             r#"+++
 locale = "en"
 +++
-class Holder {{ mut list<list<int>> ∪ none item }}
-fn present() → list<list<int>> ∪ none {{ return [[1, 2]] }}
+class Holder {{ mut list<list<signed>> ∪ none item }}
+fn present() → list<list<signed>> ∪ none {{ return [[1, 2]] }}
 main {{
-    let list<list<int>> ∪ none saved ← present()
-    let list<list<list<int>>> rows ← [[[1, 2]]]
+    let list<list<signed>> ∪ none saved ← present()
+    let list<list<list<signed>>> rows ← [[[1, 2]]]
     let Holder holder ← Holder {{ item = present() }}
-    let list<list<list<int>> ∪ none> options ← [present()]
+    let list<list<list<signed>> ∪ none> options ← [present()]
     mut list<value ∪ none> xs ← []
     xs.insert(0, {argument})
     let value fallback ← 0 ↦ value
     let value first ← xs.get(0) coalesce fallback
     let list<value> outer ← first ↦ list<value>
     let list<value> inner ← outer[0] ↦ list<value>
-    print inner[0] ↦ int
-    print inner[1] ↦ int
+    print inner[0] ↦ signed
+    print inner[1] ↦ signed
 }}
 "#
         );
@@ -388,10 +388,10 @@ main {
     let value second ← xs.get(1) coalesce fallback2
     let value third ← xs.get(2) coalesce fallback3
     let value fourth ← xs.get(3) coalesce fallback4
-    print first ↦ int
-    print second ↦ int
-    print third ↦ int
-    print fourth ↦ int
+    print first ↦ signed
+    print second ↦ signed
+    print third ↦ signed
+    print fourth ↦ signed
     let value true_fallback ← false ↦ value
     let value false_fallback ← false ↦ value
     let value fifth ← xs.get(4) coalesce true_fallback
@@ -420,11 +420,11 @@ fn list_mutation_optional_nested_value_clif() {
     let source = r#"+++
 locale = "en"
 +++
-fn present() → list<list<int>> ∪ none {
+fn present() → list<list<signed>> ∪ none {
     print 86
     return [[4, 5]]
 }
-fn missing() → list<list<int>> ∪ none { return null }
+fn missing() → list<list<signed>> ∪ none { return null }
 main {
     mut list<value ∪ none> xs ← []
     xs.insert(0, present())
@@ -434,11 +434,11 @@ main {
     let value first ← xs.get(0) coalesce zero
     let list<value> outer ← first ↦ list<value>
     let list<value> row ← outer[0] ↦ list<value>
-    print row[0] ↦ int
-    print row[1] ↦ int
+    print row[0] ↦ signed
+    print row[1] ↦ signed
     let value nine ← 9 ↦ value
     let value absent ← xs.get(1) coalesce nine
-    print absent ↦ int
+    print absent ↦ signed
     print xs.length()
 }
 "#;
@@ -450,15 +450,15 @@ fn list_mutation_map_collection_value_clif() {
     let source = r#"+++
 locale = "en"
 +++
-fn make() → map<string, list<int>> {
+fn make() → map<string, list<signed>> {
     print 90
-    mut map<string, list<int>> item ← empty
+    mut map<string, list<signed>> item ← empty
     item["x"] ← [4, 5]
     return item
 }
 main {
-    mut map<string, list<int>> item ← make()
-    let list<map<string, list<int>>> items ← [item]
+    mut map<string, list<signed>> item ← make()
+    let list<map<string, list<signed>>> items ← [item]
     mut list<value> xs ← []
     xs.insert(0, item)
     xs.insert(1, items)
@@ -469,9 +469,9 @@ main {
     let list<value> saved_items ← xs[1] ↦ list<value>
     let map<string, value> saved_item ← saved_items[0] ↦ map<string, value>
     let list<value> inner2 ← saved_item["x"] ↦ list<value>
-    print inner[0] ↦ int
-    print inner[1] ↦ int
-    print inner2[0] ↦ int
+    print inner[0] ↦ signed
+    print inner[1] ↦ signed
+    print inner2[0] ↦ signed
     print item["x"][0]
     print xs.length()
 }
@@ -497,7 +497,7 @@ main {
     xs.insert(1, absent())
     do { xs.insert(-1, present()) } catch err { print 2 }
     let map<string, value> mapped ← xs[0] ↦ map<string, value>
-    print mapped["n"] ↦ int
+    print mapped["n"] ↦ signed
     if xs[1] ⊨ none { print 3 }
     print xs.length()
 }
@@ -510,8 +510,8 @@ fn list_mutation_optional_list_and_scalar_into_value_clif() {
     let source = r#"+++
 locale = "en"
 +++
-fn present() → list<list<int>> ∪ none { return [[4, 5]] }
-fn absent() → list<list<int>> ∪ none { return null }
+fn present() → list<list<signed>> ∪ none { return [[4, 5]] }
+fn absent() → list<list<signed>> ∪ none { return null }
 fn number() → i32 ∪ none { return 17 }
 fn missing_number() → i32 ∪ none { return null }
 main {
@@ -522,10 +522,10 @@ main {
     xs.insert(3, missing_number())
     let list<value> outer ← xs[0] ↦ list<value>
     let list<value> inner ← outer[0] ↦ list<value>
-    print inner[0] ↦ int
-    print inner[1] ↦ int
+    print inner[0] ↦ signed
+    print inner[1] ↦ signed
     if xs[1] ⊨ none { print 1 }
-    print xs[2] ↦ int
+    print xs[2] ↦ signed
     if xs[3] ⊨ none { print 2 }
     print xs.length()
 }
@@ -575,10 +575,10 @@ main {
     let value first ← xs.get(0) coalesce fallback
     let list<value> items ← first ↦ list<value>
     let map<string, value> item ← items[0] ↦ map<string, value>
-    print item["x"] ↦ int
+    print item["x"] ↦ signed
     let value nine ← 9 ↦ value
     let value second ← xs.get(1) coalesce nine
-    print second ↦ int
+    print second ↦ signed
     print xs.length()
 }
 "#;

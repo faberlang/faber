@@ -15,4 +15,4 @@ diagnostic = "E0987"
 check_only = true
 
 +++ faber
-functio inspice(in numerus x) immutata → numerus { redde x }
+functio inspice(in signatus x) immutata → signatus { redde x }

@@ -19,7 +19,7 @@ fn filum_lane_directive_parses() {
 fn filum_ordered_directive_parses_for_collectives() {
     let _ = parse_ok_la("redde reducta via summa ex t apud [i] filum ordered sit s { redde s }");
     let _ = parse_ok_la("redde scan via summa ex t apud [i] filum ordered sit k { redde k }");
-    let _ = parse_ok_la("varia numerus ordered ← 5");
+    let _ = parse_ok_la("varia signatus ordered ← 5");
     let _ = parse_ok_la(
         "itera ex t filum group sit v { redde reducta via summa ex t apud [i] filum ordered sit s { redde s } }",
     );
@@ -33,7 +33,7 @@ fn filum_group_directive_parses() {
     let _ = parse_ok_la("itera ex t apud [i] filum group sit v { tacet }");
     let _ = parse_ok_la("redde reducta via summa ex t apud [i] filum group sit s { redde s }");
     let _ = parse_ok_la("redde scan via summa ex t apud [i] filum group sit k { redde k }");
-    let _ = parse_ok_la("varia numerus group ← 5");
+    let _ = parse_ok_la("varia signatus group ← 5");
 }
 
 #[test]
@@ -89,7 +89,7 @@ fn filum_missing_word_is_refused_by_name() {
 
 #[test]
 fn lane_stays_an_ordinary_identifier() {
-    let _ = parse_ok_la("varia numerus lane ← 5");
+    let _ = parse_ok_la("varia signatus lane ← 5");
     let _ = parse_ok_la("redde lane");
 }
 

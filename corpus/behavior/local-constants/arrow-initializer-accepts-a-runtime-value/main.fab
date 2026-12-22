@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(numerus p) → numerus {
-    sit numerus n ← p + 1
+functio f(signatus p) → signatus {
+    sit signatus n ← p + 1
     redde n
 }

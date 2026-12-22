@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio divide(numerus a, numerus b) → numerus ⇥ textus {
+functio divide(signatus a, signatus b) → signatus ⇥ textus {
     si b ≡ 0 {
         iace "division by zero"
     }

@@ -42,7 +42,7 @@ check_only = true
 # EXPECTED OUTPUT:
 #   Compile-only declaration tour (no incipit).
 
-fn numerica(int a, int b) → int {
+fn numerica(signed a, signed b) → signed {
     return (a + b) * 2
 }
 
@@ -50,7 +50,7 @@ fn fracta(float a, float b) → float {
     return (a + b) / 2.0
 }
 
-fn comparata(int a, int b) → bool {
+fn comparata(signed a, signed b) → bool {
     return a ≼ b
 }
 

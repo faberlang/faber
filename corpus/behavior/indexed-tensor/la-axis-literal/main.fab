@@ -3,7 +3,7 @@ locale = "la"
 diagnostics = ["E1818"]
 
 +++ faber
-functio invalid(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates, numerus k) → tf32[2, 3] {
+functio invalid(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates, signatus k) → tf32[2, 3] {
     redde x.scatter(axis k, ids, updates)
 }
 incipit {}

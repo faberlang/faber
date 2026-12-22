@@ -11,8 +11,8 @@ importa ex "norma:console"
 # Lockstep iteration over aligned sources binds each source's element, and an
 # apud clause binds the shared coordinate index.
 incipit {
-    sit lista<numerus> ks ← [1, 2, 3]
-    sit lista<numerus> vs ← [10, 20, 30]
+    sit lista<signatus> ks ← [1, 2, 3]
+    sit lista<signatus> vs ← [10, 20, 30]
     sit lista<textus> ts ← ["a", "b", "c"]
 
     itera ex ks cum vs sit k cum v {

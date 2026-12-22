@@ -5,11 +5,11 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio make() → lista<lista<numerus, [4]>> {
+functio make() → lista<lista<signatus, [4]>> {
     redde [[1]]
 }
 
 incipit {
-    sit lista<lista<numerus, [4]>> m ← [[1], [2]]
-    sit lista<lista<numerus, [4]>> exVoco ← [sparge make()]
+    sit lista<lista<signatus, [4]>> m ← [[1], [2]]
+    sit lista<lista<signatus, [4]>> exVoco ← [sparge make()]
 }

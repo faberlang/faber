@@ -45,22 +45,22 @@ import from "norma:console"
 #   [1, 2]
 
 main {
-    mut map<int, string> names ← empty
+    mut map<signed, string> names ← empty
     names[9] ← "y"
     names[5] ← "x"
-    mut list<int> nameKeys ← names ↦ list<int>
+    mut list<signed> nameKeys ← names ↦ list<signed>
     nameKeys.sort()
     console.out ⇇ "§\n"(nameKeys)
     mut list<string> nameValues ← names ↦ list<string>
     nameValues.sort()
     console.out ⇇ "§\n"(nameValues)
-    mut map<string, int> counts ← empty
+    mut map<string, signed> counts ← empty
     counts["b"] ← 2
     counts["a"] ← 1
     mut list<string> countKeys ← counts ↦ list<string>
     countKeys.sort()
     console.out ⇇ "§\n"(countKeys)
-    mut list<int> countValues ← counts ↦ list<int>
+    mut list<signed> countValues ← counts ↦ list<signed>
     countValues.sort()
     console.out ⇇ "§\n"(countValues)
 }

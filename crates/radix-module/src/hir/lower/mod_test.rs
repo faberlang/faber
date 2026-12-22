@@ -126,7 +126,7 @@ fn lowers_require_to_guarded_throw() {
     // `requirit cond iace err` desugars to `si non (cond) { iace err }`:
     // a Si expression whose condition is the negated condition and whose
     // then-block throws the error payload.
-    let source = "functio f() → numerus ⇥ textus {\n  requirit verum iace \"bad\"\n  redde 1\n}";
+    let source = "functio f() → signatus ⇥ textus {\n  requirit verum iace \"bad\"\n  redde 1\n}";
     let (lowered, _, _) = lower_source(source);
     let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
         panic!("expected function item");
@@ -160,7 +160,7 @@ fn lowers_en_require_surface_to_guarded_throw() {
     // identity and desugars identically.
     let pack_path = crate::locale::workspace_locale_pack_path("en");
     let pack = crate::locale::LocalePack::from_toml_path(&pack_path).expect("installed en pack should load");
-    let source = "fn f() → int ⇥ string {\n  require true throw \"bad\"\n  return 1\n}";
+    let source = "fn f() → signed ⇥ string {\n  require true throw \"bad\"\n  return 1\n}";
     let (lowered, _, _) = lower_source_with_locale_pack(source, &pack);
     let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
         panic!("expected function item");
@@ -186,7 +186,7 @@ fn lowers_en_require_surface_to_guarded_throw() {
 fn preserves_spread_args_in_optional_and_non_null_calls() {
     let source = r"
 functio run(ignotum callback) → vacuum {
-  sit lista<numerus> values ← [1, 2]
+  sit lista<signatus> values ← [1, 2]
   callback?(sparge values)
   callback!(sparge values)
 }
@@ -223,7 +223,7 @@ fn lowers_non_null_method_call_to_method_call_on_asserted_receiver() {
     // audit1-a2: `xs!.appende(1)` is a `MethodCall` whose receiver is the bare
     // assertion `NonNull(xs, Value)`, not a `Call` over `NonNull(Member)`.
     let source = r"
-functio run(lista<numerus> ∪ nihil xs) → vacuum {
+functio run(lista<signatus> ∪ nihil xs) → vacuum {
   xs!appende(1)
 }
 ";
@@ -256,7 +256,7 @@ functio run(lista<numerus> ∪ nihil xs) → vacuum {
 #[test]
 fn lowers_guard_to_first_class_statement_in_source_order() {
     let source = r"
-functio probe(numerus n) → numerus {
+functio probe(signatus n) → signatus {
   custodi {
     si n ≺ 0 {
       redde -1
@@ -463,7 +463,7 @@ genus lista<T> {
 #[test]
 fn annotation_union_deduplicates_structurally_equal_compound_members() {
     let source = r"incipit {
-  sit lista<numerus> ∪ lista<numerus> values ← vacua
+  sit lista<signatus> ∪ lista<signatus> values ← vacua
 }";
 
     let (lowered, _, types) = lower_source(source);
@@ -513,7 +513,7 @@ fn union_hole_lowers_to_infer_union_distinct_from_infer() {
     // Signature slots stay explicit (ruling g): `→ ∪` return holes are banned,
     // so the return is pinned to `numerus` and only the binding holes prove
     // the ∪-vs-_ lowering.
-    let source = r"functio f(∪ x, _ m) → numerus { redde 1 }";
+    let source = r"functio f(∪ x, _ m) → signatus { redde 1 }";
 
     let (lowered, _, types) = lower_source(source);
     let hir = lowered.hir;
@@ -538,17 +538,17 @@ fn union_hole_lowers_to_infer_union_distinct_from_infer() {
     let ret_ty = ret_ty.expect("expected explicit return type");
     assert!(
         matches!(types.get(ret_ty), Type::Primitive(Primitive::Int)),
-        "`→ numerus` return type should lower to Type::Numerus, got {:?}",
+        "`→ signatus` return type should lower to Type::Numerus, got {:?}",
         types.get(ret_ty)
     );
 }
 
 #[test]
 fn lower_union_type_dedups_alias_and_identical_members() {
-    let source = r"typus Id = numerus
+    let source = r"typus Id = signatus
 
-functio f(Id ∪ numerus x) → vacuum {}
-functio g(textus ∪ textus ∪ numerus y) → vacuum {}";
+functio f(Id ∪ signatus x) → vacuum {}
+functio g(textus ∪ textus ∪ signatus y) → vacuum {}";
 
     let (lowered, _, types) = lower_source(source);
     let hir = lowered.hir;
@@ -602,11 +602,11 @@ fn lower_union_type_dedups_alias_members_even_when_not_typeid_adjacent() {
     // alias survived) where two are correct. The sort key now peels aliases,
     // so equals-true pairs are always adjacent.
     let source = r"typus L = textus
-typus Id = numerus
+typus Id = signatus
 
-functio f(numerus ∪ L ∪ Id x) → vacuum {}
-functio g(Id ∪ textus ∪ numerus y) → vacuum {}
-functio h(numerus ∪ L ∪ Id ∪ textus z) → vacuum {}";
+functio f(signatus ∪ L ∪ Id x) → vacuum {}
+functio g(Id ∪ textus ∪ signatus y) → vacuum {}
+functio h(signatus ∪ L ∪ Id ∪ textus z) → vacuum {}";
 
     let (lowered, _, types) = lower_source(source);
     let hir = lowered.hir;
@@ -635,7 +635,7 @@ functio h(numerus ∪ L ∪ Id ∪ textus z) → vacuum {}";
         );
         assert!(
             members.iter().any(|member| types.equals(*member, numerus)),
-            "union must keep the numerus member, got {members:?}"
+            "union must keep the signatus member, got {members:?}"
         );
         assert!(
             members.iter().any(|member| types.equals(*member, textus)),
@@ -649,10 +649,10 @@ fn lower_union_type_dedups_alias_chain_members() {
     // Alias chains must peel to the innermost target before sorting, so an
     // alias of an alias still clusters with the type it ultimately resolves to.
     let source = r"typus L = textus
-typus B = numerus
+typus B = signatus
 typus A = B
 
-functio f(numerus ∪ L ∪ A x) → vacuum {}";
+functio f(signatus ∪ L ∪ A x) → vacuum {}";
 
     let (lowered, _, types) = lower_source(source);
     let hir = lowered.hir;
@@ -691,10 +691,10 @@ fn lower_union_type_unifies_spellings_across_alias_dedup() {
     // to a three-member union that no longer `equals` the two-member
     // `numerus ∪ textus` spelling.
     let source = r"typus L = textus
-typus Id = numerus
+typus Id = signatus
 
-functio f(numerus ∪ L ∪ Id x) → vacuum {}
-functio g(numerus ∪ textus y) → vacuum {}";
+functio f(signatus ∪ L ∪ Id x) → vacuum {}
+functio g(signatus ∪ textus y) → vacuum {}";
 
     let (lowered, _, types) = lower_source(source);
     let hir = lowered.hir;
@@ -905,7 +905,7 @@ fn interface_params_keep_signature_name_when_runtime_alias_is_present() {
 #[test]
 fn lowers_interface_method_posture() {
     let source = r"implendum Streamer {
-  functio next() flumen → numerus ⇥ textus
+  functio next() flumen → signatus ⇥ textus
 }";
 
     let (lowered, _, _) = lower_source(source);
@@ -920,7 +920,7 @@ fn lowers_interface_method_posture() {
 #[test]
 fn lowers_interface_posture_words_to_async_stream() {
     let source = r"implendum Streamer {
-  functio next() flumen → numerus
+  functio next() flumen → signatus
 }";
 
     let (lowered, _, _) = lower_source(source);
@@ -935,7 +935,7 @@ fn lowers_interface_posture_words_to_async_stream() {
 #[test]
 fn reversed_interface_posture_words_are_a_named_parse_error() {
     let source = r"implendum Streamer {
-  functio next() fiunt fiet → numerus
+  functio next() fiunt fiet → signatus
 }";
     let parsed = crate::parser::parse(crate::lexer::lex_with_locale_pack(source, &crate::locale::latin_locale_pack()));
     assert!(
@@ -966,7 +966,7 @@ functio f() fiet → vacuum { redde }
 #[test]
 fn lowers_generator_posture_to_sync_stream() {
     let source = r"
-functio f() fiunt → numerus { cede 1 }
+functio f() fiunt → signatus { cede 1 }
 ";
     let (lowered, _, _) = lower_source(source);
     let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
@@ -981,7 +981,7 @@ functio f() fiunt → numerus { cede 1 }
 #[test]
 fn lowers_async_generator_posture_to_async_stream() {
     let source = r"
-functio f() flumen → numerus { cede 1 }
+functio f() flumen → signatus { cede 1 }
 ";
     let (lowered, _, _) = lower_source(source);
     let HirItemKind::Function(func) = &lowered.hir.items[0].kind else {
@@ -996,7 +996,7 @@ functio f() flumen → numerus { cede 1 }
 #[test]
 fn lowers_yield_source_to_yield_intent() {
     let source = r"
-functio stream() fiunt → numerus {
+functio stream() fiunt → signatus {
   cede 1
 }
 ";
@@ -1042,17 +1042,17 @@ fn assert_morphology_hir_identities(lowered: &crate::hir::LoweredProgram) {
 #[test]
 fn llm_morphology_source_lowers_to_latin_hir_identities() {
     let latin = r"
-functio fetch() fiet → numerus { redde 1 }
-functio stream() flumen → numerus {
-  sit numerus value ↢ fetch()
+functio fetch() fiet → signatus { redde 1 }
+functio stream() flumen → signatus {
+  sit signatus value ↢ fetch()
   exspecta fetch()
   cede value
 }
 ";
     let llm = r"
-fn fetch() async → int { return 1 }
-fn stream() stream → int {
-  let int value ↢ fetch()
+fn fetch() async → signed { return 1 }
+fn stream() stream → signed {
+  let signed value ↢ fetch()
   await fetch()
   yield value
 }
@@ -1180,7 +1180,7 @@ fn target_only_unstable_lowers_to_hir_availability() {
     let source = r"
 implendum tempus {
   @ nondum rs
-  functio siste(numerus handle) → vacuum
+  functio siste(signatus handle) → vacuum
 }
 ";
     let (lowered, interner, _) = lower_source(source);
@@ -1201,7 +1201,7 @@ fn reason_only_unstable_lowers_to_hir_availability() {
     let source = r#"
 implendum tempus {
   @ nondum "timer handles are not implemented"
-  functio siste(numerus handle) → vacuum
+  functio siste(signatus handle) → vacuum
 }
 "#;
     let (lowered, interner, _) = lower_source(source);
@@ -1234,11 +1234,11 @@ functio f() → vacuum { tacet }
 fn promotes_sqrt_lane_sugar_and_braced_to_identical_hir_fields() {
     let sugar = r#"
 @ radix lane "air"
-functio f() → numerus { redde 1 }
+functio f() → signatus { redde 1 }
 "#;
     let canonical = r#"
 @ radix { lane = "air" }
-functio f() → numerus { redde 1 }
+functio f() → signatus { redde 1 }
 "#;
     assert_matching_hir_annotations(sugar, canonical);
 }
@@ -1281,7 +1281,7 @@ fn assert_matching_hir_annotations_on_first_item(sugar: &str, canonical: &str) {
 #[test]
 fn preserves_comptime_static_block() {
     let source = r"
-fixum numerus N = praefixum {
+fixum signatus N = praefixum {
   redde 2 + 3
 }
 ";
@@ -1305,7 +1305,7 @@ fixum numerus N = praefixum {
 fn preserves_var_decl_is_await() {
     let source = r"
 functio onero() → vacuum {
-  sit numerus x ← 42
+  sit signatus x ← 42
   tacet
 }
 ";
@@ -1377,7 +1377,7 @@ functio inire() → vacuum {
 // ── F-014: Top-level varia mutability preservation ──
 #[test]
 fn preserves_top_level_mut_mutability() {
-    let source = "varia numerus counter ← 0";
+    let source = "varia signatus counter ← 0";
 
     let (lowered, _, _) = lower_source(source);
     let HirItemKind::Constant(konst) = &lowered.hir.items[0].kind else {
@@ -1389,7 +1389,7 @@ fn preserves_top_level_mut_mutability() {
 
 #[test]
 fn preserves_top_level_const_immutability() {
-    let source = "sit numerus answer ← 42";
+    let source = "sit signatus answer ← 42";
 
     let (lowered, _, _) = lower_source(source);
     let HirItemKind::Constant(konst) = &lowered.hir.items[0].kind else {
@@ -1428,7 +1428,7 @@ fn assert_hir_annotation_values_match(
 #[test]
 fn lowers_switch_with_catch_into_handled_expression() {
     let source = r"
-functio dispatch(numerus x) → vacuum {
+functio dispatch(signatus x) → vacuum {
   elige x {
     casu 1 {
       tacet
@@ -1515,7 +1515,7 @@ fn llm_pack_async_posture_lowers_without_annotation() {
     let pack = crate::locale::LocalePack::from_toml_path(&pack_path).expect("installed en pack should load");
 
     let source = r"
-fn fetch() async → int { return 1 }
+fn fetch() async → signed { return 1 }
 ";
     let (lowered, _, _) = lower_source_with_locale_pack(source, &pack);
     assert_eq!(lowered.hir.items.len(), 1);
@@ -1710,7 +1710,7 @@ fn unshadowed_empty_lowers_to_empty() {
     let (lowered, _, _) = lower_source(
         r"
 incipit {
-  sit lista<numerus> values ← vacua
+  sit lista<signatus> values ← vacua
 }
 ",
     );
@@ -1763,7 +1763,7 @@ incipit {
 fn empty_call_lowers_to_call_on_path() {
     let (lowered, _, _) = lower_source(
         r"
-functio vacua() → numerus { redde 1 }
+functio vacua() → signatus { redde 1 }
 incipit {
   sit _ x ← vacua()
 }

@@ -8,16 +8,16 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn pair() generator → int {
+fn pair() generator → signed {
     yield 1
     yield 2
 }
 
 main {
     console.out ⇇ "§\n"(pair())
-    let list<int> all ← pair() ↦ list<int>
+    let list<signed> all ← pair() ↦ list<signed>
     console.out ⇇ "§\n"(all.length())
-    mut int total ← 0
+    mut signed total ← 0
 
     for from pair() let n {
         total ← total + n

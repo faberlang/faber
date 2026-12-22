@@ -29,15 +29,15 @@ fn encode(list<b8> data) → list<b8> {
 @ public
 fn decode(list<b8> data) → list<b8> ⇥ string {
     mut list<b8> body ← []
-    mut int i ← 0
-    let int n ← data.length()
+    mut signed i ← 0
+    let signed n ← data.length()
 
     for ∞ while i ≺ n {
-        let int line_end ← find_crlf(data, i)
+        let signed line_end ← find_crlf(data, i)
 
         if line_end ≺ 0 then throw "norma:http/chunked.decode: truncated"
 
-        let int size ← parse_size_line(data, i, line_end)
+        let signed size ← parse_size_line(data, i, line_end)
         i ← line_end + 2
 
         if size ≡ 0 {
@@ -61,15 +61,15 @@ fn decode(list<b8> data) → list<b8> ⇥ string {
     throw "norma:http/chunked.decode: truncated"
 }
 
-fn hex_string(int n) → string {
+fn hex_string(signed n) → string {
     if n ≡ 0 then return "0"
 
     let string digits ← "0123456789abcdef"
     mut string acc ← ""
-    mut int v ← n
+    mut signed v ← n
 
     for ∞ while v ≻ 0 {
-        let int d ← v % 16
+        let signed d ← v % 16
         acc ← digits[d ‥ d + 1] + acc
         v ← v / 16
     }
@@ -77,18 +77,18 @@ fn hex_string(int n) → string {
     return acc
 }
 
-fn byte_at(list<b8> data, int i) → int {
-    return (data.get(i) ⁇ 0 ∷ b8 ↦ u8) ↦ int
+fn byte_at(list<b8> data, signed i) → signed {
+    return (data.get(i) ⁇ 0 ∷ b8 ↦ u8) ↦ signed
 }
 
-fn at_crlf(list<b8> data, int i) → bool {
+fn at_crlf(list<b8> data, signed i) → bool {
     if i + 1 ≽ data.length() then return false
 
     return byte_at(data, i) ≡ 13 and byte_at(data, i + 1) ≡ 10
 }
 
-fn find_crlf(list<b8> data, int start) → int {
-    mut int i ← start
+fn find_crlf(list<b8> data, signed start) → signed {
+    mut signed i ← start
 
     for ∞ while i + 1 ≺ data.length() {
         if byte_at(data, i) ≡ 13 and byte_at(data, i + 1) ≡ 10 then return i
@@ -100,15 +100,15 @@ fn find_crlf(list<b8> data, int start) → int {
 }
 
 # Size-line: 1*HEXDIG [chunk-ext] before the CRLF at `end`.
-fn parse_size_line(list<b8> data, int start, int end) → int ⇥ string {
+fn parse_size_line(list<b8> data, signed start, signed end) → signed ⇥ string {
     if start ≽ end then throw "norma:http/chunked.decode: invalid size line"
 
-    mut int i ← start
-    mut int extent ← 0
-    mut int digits ← 0
+    mut signed i ← start
+    mut signed extent ← 0
+    mut signed digits ← 0
 
     for ∞ while i ≺ end {
-        let int d ← hex_digit(byte_at(data, i))
+        let signed d ← hex_digit(byte_at(data, i))
 
         if d ≺ 0 then break
 
@@ -127,7 +127,7 @@ fn parse_size_line(list<b8> data, int start, int end) → int ⇥ string {
     return extent
 }
 
-fn hex_digit(int n) → int {
+fn hex_digit(signed n) → signed {
     if n ≽ 48 and n ≼ 57 then return n - 48
 
     if n ≽ 65 and n ≼ 70 then return n - 55
@@ -138,8 +138,8 @@ fn hex_digit(int n) → int {
 }
 
 # chunk-ext = *( BWS ";" BWS token [ BWS "=" BWS (token / quoted-string) ] )
-fn parse_extensions(list<b8> data, int start, int end) → void ⇥ string {
-    mut int i ← skip_bws(data, start, end)
+fn parse_extensions(list<b8> data, signed start, signed end) → void ⇥ string {
+    mut signed i ← skip_bws(data, start, end)
 
     for ∞ while i ≺ end {
         if byte_at(data, i) ≢ 59 then throw "norma:http/chunked.decode: illegal extension"
@@ -180,11 +180,11 @@ fn parse_extensions(list<b8> data, int start, int end) → void ⇥ string {
     }
 }
 
-fn parse_quoted(list<b8> data, int start, int end) → int ⇥ string {
-    mut int i ← start
+fn parse_quoted(list<b8> data, signed start, signed end) → signed ⇥ string {
+    mut signed i ← start
 
     for ∞ while i ≺ end {
-        let int n ← byte_at(data, i)
+        let signed n ← byte_at(data, i)
 
         if n ≡ 13 or n ≡ 10 then throw "norma:http/chunked.decode: illegal extension"
 
@@ -195,7 +195,7 @@ fn parse_quoted(list<b8> data, int start, int end) → int ⇥ string {
 
             if i ≽ end then throw "norma:http/chunked.decode: illegal extension"
 
-            let int esc ← byte_at(data, i)
+            let signed esc ← byte_at(data, i)
 
             if esc ≡ 13 or esc ≡ 10 then throw "norma:http/chunked.decode: illegal extension"
         }
@@ -206,11 +206,11 @@ fn parse_quoted(list<b8> data, int start, int end) → int ⇥ string {
     throw "norma:http/chunked.decode: illegal extension"
 }
 
-fn skip_bws(list<b8> data, int start, int end) → int {
-    mut int i ← start
+fn skip_bws(list<b8> data, signed start, signed end) → signed {
+    mut signed i ← start
 
     for ∞ while i ≺ end {
-        let int n ← byte_at(data, i)
+        let signed n ← byte_at(data, i)
 
         if n ≢ 32 and n ≢ 9 then return i
 
@@ -220,7 +220,7 @@ fn skip_bws(list<b8> data, int start, int end) → int {
     return i
 }
 
-fn is_tchar(int n) → bool {
+fn is_tchar(signed n) → bool {
     if n ≽ 48 and n ≼ 57 then return true
 
     if n ≽ 65 and n ≼ 90 then return true
@@ -260,18 +260,18 @@ fn is_tchar(int n) → bool {
     return false
 }
 
-fn skip_trailers(list<b8> data, int start) → int ⇥ string {
-    mut int i ← start
-    let int n ← data.length()
+fn skip_trailers(list<b8> data, signed start) → signed ⇥ string {
+    mut signed i ← start
+    let signed n ← data.length()
 
     for ∞ while i ≺ n {
-        let int line_end ← find_crlf(data, i)
+        let signed line_end ← find_crlf(data, i)
 
         if line_end ≺ 0 then throw "norma:http/chunked.decode: truncated"
 
         if line_end ≡ i then return i + 2
 
-        mut int colon ← i
+        mut signed colon ← i
 
         for ∞ while colon ≺ line_end and byte_at(data, colon) ≢ 58 {
             colon ↑

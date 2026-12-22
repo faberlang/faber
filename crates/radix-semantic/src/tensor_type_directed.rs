@@ -35,7 +35,7 @@ pub struct CompleteTensorType {
 }
 
 /// Explanation when an operation requires a tensor type with fully concrete dimensions.
-pub const TENSOR_TYPE_ARG_INCOMPLETE_MSG: &str = "tensor type argument must be a complete tensor type such as tf32[2, 2] or tensor<numerus, [4]>";
+pub const TENSOR_TYPE_ARG_INCOMPLETE_MSG: &str = "tensor type argument must be a complete tensor type such as tf32[2, 2] or tensor<signatus, [4]>";
 /// Migration explanation for the removed module-level `structa_forma` spelling.
 pub const TENSOR_STRUCTA_FORMA_OLD_FORM_MSG: &str =
     "tensor.structa_forma was removed; use tensor.structa<CompleteTensorType>(data)";

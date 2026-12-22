@@ -11,7 +11,7 @@ diagnostics = ["E0194"]
 check_only = true
 
 +++ faber
-functio f(lista<numerus> a, lista<numerus> b) → numerus {
+functio f(lista<signatus> a, lista<signatus> b) → signatus {
     redde reducta via summa ex a et b sit x et y {
         redde x * y
     }

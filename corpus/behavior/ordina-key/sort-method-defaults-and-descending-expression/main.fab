@@ -10,7 +10,7 @@ import from "norma:console"
 # Default methods remain ascending; the descending expression is a stable copy.
 class Item {
     mut string name
-    mut int key
+    mut signed key
 }
 
 fn names(list<Item> items) → list<string> {
@@ -27,13 +27,13 @@ main {
     items.sort(fn (Item item) ∴ item.key)
     console.out ⇇ "§\n"(names(items))
 
-    mut list<int> numbers ← [3, 1, 2]
-    let list<int> sorted ← numbers.sorted()
+    mut list<signed> numbers ← [3, 1, 2]
+    let list<signed> sorted ← numbers.sorted()
     console.out ⇇ "§\n"(sorted)
     console.out ⇇ "§\n"(numbers)
     numbers.sort()
     console.out ⇇ "§\n"(numbers)
-    mut list<int> empty ← []
+    mut list<signed> empty ← []
     empty.sort()
     console.out ⇇ "§\n"(empty.sorted())
 }

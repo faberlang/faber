@@ -13,11 +13,11 @@ importa ex "norma:console"
 
 genus P {
     varia f64 g
-    varia numerus w
+    varia signatus w
 }
 
 incipit {
     sit P p ← P { g = 1.0, w = 2 }
-    sit ratio<w: numerus, g: f64> r ← p ↦ ratio<g: f64, w: numerus>
+    sit ratio<w: signatus, g: f64> r ← p ↦ ratio<g: f64, w: signatus>
     console.out ⇇ "§\n"(r.w)
 }

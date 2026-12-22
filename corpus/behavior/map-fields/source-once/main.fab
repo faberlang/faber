@@ -7,17 +7,17 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn source(record<a: int, b: int> r) → record<a: int, b: int> {
+fn source(record<a: signed, b: signed> r) → record<a: signed, b: signed> {
     console.out ⇇ "§\n"("source")
     return r
 }
 
-fn transform(record<a: int, b: int> r) → record<a: int, b: int> {
+fn transform(record<a: signed, b: signed> r) → record<a: signed, b: signed> {
     return map from source(r) let x { return x ∨ 8 }
 }
 
 main {
-    let record<a: int, b: int> r ← record<a: int, b: int> { a = 3, b = 4 }
+    let record<a: signed, b: signed> r ← record<a: signed, b: signed> { a = 3, b = 4 }
     console.out ⇇ "§\n"(transform(r))
 }
 

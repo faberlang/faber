@@ -3,4 +3,4 @@ locale = "en"
 
 +++ faber
 @ public
-const int LIMIT = 8
+const signed LIMIT = 8

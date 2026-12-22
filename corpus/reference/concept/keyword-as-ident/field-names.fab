@@ -30,10 +30,10 @@ import from "norma:console"
 #   field-names.expected — 10
 
 class K {
-    mut int class
-    mut int fn
-    mut int if
-    mut int return
+    mut signed class
+    mut signed fn
+    mut signed if
+    mut signed return
 }
 
 main {

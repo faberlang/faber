@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-fixum numerus K = 1
+fixum signatus K = 1
 
 functio rows(tensor<f32, [2, 3]> g) → tensor<f32, [2]> {
     redde g.summa(axis 1)

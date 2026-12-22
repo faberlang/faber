@@ -10,6 +10,6 @@ orders = "@demo/orders"
 
 +++ faber
 @ ad 'orders/list'
-functio liste(numerus n) → numerus {
+functio liste(signatus n) → signatus {
     redde n
 }

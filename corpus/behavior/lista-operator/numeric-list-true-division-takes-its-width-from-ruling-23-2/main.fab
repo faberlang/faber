@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1040"]
 
 +++ faber
-functio kept(lista<numerus> a) → lista<numerus> {
+functio kept(lista<signatus> a) → lista<signatus> {
     redde a ÷ 2
 }

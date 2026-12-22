@@ -53,8 +53,8 @@ fn convert(pack_id: &str, source: &str) -> String {
 const EN_FAMILY: &str = r#"+++
 locale = "en"
 +++
-fn drain(channel s) → int {
-    mut int n ← 0
+fn drain(channel s) → signed {
+    mut signed n ← 0
     for from s.receive<string>().iterator() let f {
         n ← n + 1
     }
@@ -76,8 +76,8 @@ main {
 const LA_FAMILY: &str = r#"+++
 locale = "la"
 +++
-functio drain(sermo s) → numerus {
-    varia numerus n ← 0
+functio drain(sermo s) → signatus {
+    varia signatus n ← 0
     itera ex s.tuus<textus>().cursor() sit f {
         n ← n + 1
     }
@@ -114,19 +114,19 @@ fn en_family_words_stay_ordinary_identifiers() {
 locale = "en"
 +++
 class Packet {
-    mut int frame = 0
+    mut signed frame = 0
     mut string channel = ""
 }
 
-fn send(int recv) → int {
+fn send(signed recv) → signed {
     return recv + 1
 }
 
 main {
-    let int frame ← 3
+    let signed frame ← 3
     let string channel ← "c"
     let Packet p ← Packet { frame = frame, channel = channel }
-    let int recv ← send(p.frame)
+    let signed recv ← send(p.frame)
     print recv
     print channel
     for from [1, 2] let frame {
@@ -196,8 +196,8 @@ fn en_view_method_alone_registers_frame_types() {
     let source = r#"+++
 locale = "en"
 +++
-fn drain(channel s) → int {
-    mut int n ← 0
+fn drain(channel s) → signed {
+    mut signed n ← 0
     for from s.receive<string>().iterator() let f {
         n ← n + 1
     }

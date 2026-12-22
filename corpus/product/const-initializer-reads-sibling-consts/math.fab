@@ -2,9 +2,9 @@
 locale = "en"
 
 +++ faber
-const int N = 320
+const signed N = 320
 
-const int K = 960
+const signed K = 960
 
 @ internal
-const int ELEMENTS = N * K
+const signed ELEMENTS = N * K

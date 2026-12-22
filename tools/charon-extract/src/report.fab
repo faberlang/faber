@@ -9,47 +9,47 @@ import from "norma:fs"
 import from "norma:json" let json_codec
 
 @ public
-const int EXIT_OK = 0
+const signed EXIT_OK = 0
 
 @ public
-const int EXIT_PROCESS_ERROR = 1
+const signed EXIT_PROCESS_ERROR = 1
 
 @ public
-const int EXIT_USAGE = 64
+const signed EXIT_USAGE = 64
 
 @ public
-const int EXIT_IO_ERROR = 66
+const signed EXIT_IO_ERROR = 66
 
 @ public
-const int EXIT_TIMEOUT = 124
+const signed EXIT_TIMEOUT = 124
 
 @ public
-const int EXIT_OUTPUT_LIMIT = 125
+const signed EXIT_OUTPUT_LIMIT = 125
 
 @ public
-const int EXIT_CANCELLED = 130
+const signed EXIT_CANCELLED = 130
 
 @ public
-const int EXIT_MEMORY_LIMIT = 137
+const signed EXIT_MEMORY_LIMIT = 137
 
 @ public
 class Budgets {
-    let int ∪ none max_wall_ms
-    let int ∪ none max_rss_bytes
-    let int ∪ none max_output_bytes
-    let int poll_interval_ms
+    let signed ∪ none max_wall_ms
+    let signed ∪ none max_rss_bytes
+    let signed ∪ none max_output_bytes
+    let signed poll_interval_ms
 }
 
 @ public
 class Observed {
-    let int wall_time_ms
-    let int peak_rss_bytes
-    let int output_bytes
-    let int samples
-    let int ∪ none exit_code
-    let int ∪ none child_pgid
+    let signed wall_time_ms
+    let signed peak_rss_bytes
+    let signed output_bytes
+    let signed samples
+    let signed ∪ none exit_code
+    let signed ∪ none child_pgid
     let bool group_cleaned
-    let int remaining_group_processes
+    let signed remaining_group_processes
 }
 
 @ public
@@ -80,7 +80,7 @@ fn default_platform_limitations() → list<string> {
 }
 
 @ public
-fn exit_code_for_reason(string stop_reason) → int {
+fn exit_code_for_reason(string stop_reason) → signed {
     if stop_reason ≡ "completed" then return EXIT_OK
 
     if stop_reason ≡ "timeout" then return EXIT_TIMEOUT
@@ -94,7 +94,7 @@ fn exit_code_for_reason(string stop_reason) → int {
     return EXIT_PROCESS_ERROR
 }
 
-fn optional_int_to_value(int ∪ none n) → value {
+fn optional_int_to_value(signed ∪ none n) → value {
     if n ≢ null {
         return n ↦ value
     }
@@ -152,7 +152,7 @@ fn artifacts_to_value(Artifacts a) → value {
     return obj ↦ value
 }
 
-fn monitoring_to_value(int poll_interval_ms, list<string> limitations) → value {
+fn monitoring_to_value(signed poll_interval_ms, list<string> limitations) → value {
     mut list<value> lim_values ← []
 
     for from limitations let lim {

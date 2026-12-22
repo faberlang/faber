@@ -29,9 +29,9 @@ import from "norma:console"
 # DELIBERATE: the discerne below is the rejected form, kept on purpose to pin
 # the diagnostic. The accepted spellings are `case Dot { … }` or a default arm.
 
-union Shape { Circle { int r }, Rect { int w }, Dot }
+union Shape { Circle { signed r }, Rect { signed w }, Dot }
 
-fn f(Shape s) → int {
+fn f(Shape s) → signed {
     match s {
         case Circle let r { return r }
         case Rect let w { return w }

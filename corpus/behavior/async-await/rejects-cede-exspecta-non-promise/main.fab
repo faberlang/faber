@@ -3,6 +3,6 @@ locale = "la"
 diagnostics = ["E0834"]
 
 +++ faber
-functio flumen() flumen → numerus {
+functio flumen() flumen → signatus {
     cede exspecta 1
 }

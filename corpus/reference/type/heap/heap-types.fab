@@ -24,19 +24,19 @@ check_only = true
 # slot is optional and precedes the direction slot.
 # =============================================================================
 
-type IntHeap = heap<int>
+type IntHeap = heap<signed>
 
-type AscendingIntHeap = heap<int, via asc>
+type AscendingIntHeap = heap<signed, via asc>
 
-type DescendingIntHeap = heap<int, via desc>
+type DescendingIntHeap = heap<signed, via desc>
 
-type BoundedIntHeap = heap<int, size 8>
+type BoundedIntHeap = heap<signed, size 8>
 
-type BoundedDescendingIntHeap = heap<int, size 8, via desc>
+type BoundedDescendingIntHeap = heap<signed, size 8, via desc>
 
-fn accepts(heap<int> h, heap<int, via desc> d, heap<int, size 8> b, heap<int, size 8, via desc> bd) → void {
+fn accepts(heap<signed> h, heap<signed, via desc> d, heap<signed, size 8> b, heap<signed, size 8, via desc> bd) → void {
 }
 
-fn same_default(heap<int> h) → heap<int, via asc> {
+fn same_default(heap<signed> h) → heap<signed, via asc> {
     return h
 }

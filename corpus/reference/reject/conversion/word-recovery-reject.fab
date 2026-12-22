@@ -26,6 +26,6 @@ check_only = true
 #   • Wrap and clamp are values, not failures.
 #
 main {
-    let int n ← 300
+    let signed n ← 300
     let wrapping<u8> w ← n ↦ wrapping<u8> ⊥ 0
 }

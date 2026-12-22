@@ -34,16 +34,16 @@ type Pairs<T> = list<T>
 
 type Table<K, V> = map<K, V>
 
-fn count(Pairs<int> p) → int {
+fn count(Pairs<signed> p) → signed {
     return p.length()
 }
 
 main {
-    let Pairs<int> p ← [1, 2]
+    let Pairs<signed> p ← [1, 2]
     console.out ⇇ "§\n"(p.length())
     console.out ⇇ "§\n"(count(p))
     console.out ⇇ "§\n"(p)
-    mut Table<string, int> t ← empty
+    mut Table<string, signed> t ← empty
     t.put("a", 1)
     console.out ⇇ "§\n"(t.length())
 }

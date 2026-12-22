@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1187"]
 
 +++ faber
-functio hadamard(lista<numerus, [4]> a, lista<numerus, [8]> b) → lista<numerus, [4]> {
+functio hadamard(lista<signatus, [4]> a, lista<signatus, [8]> b) → lista<signatus, [4]> {
     redde a ⊙ b
 }

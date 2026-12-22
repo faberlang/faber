@@ -33,7 +33,7 @@ fn unknown_into_integer_cell_converts_for_the_import_target() {
 importa python "math" m
 
 incipit {
-    sit numerus n ← m.count()
+    sit signatus n ← m.count()
 }
 "#,
         Target::HirPython,
@@ -89,7 +89,7 @@ fn unknown_bridges_into_nullable_scalar_cells() {
 importa python "math" m
 
 incipit {
-    sit numerus ∪ nihil forsitan ← m.opt()
+    sit signatus ∪ nihil forsitan ← m.opt()
 }
 "#,
         Target::HirPython,

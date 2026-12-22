@@ -49,7 +49,7 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   conversio_channel.expected — `5` then `caught`.
 
-fn widen(int n) → d64 ⇥ string {
+fn widen(signed n) → d64 ⇥ string {
     return n ↦ d64
 }
 

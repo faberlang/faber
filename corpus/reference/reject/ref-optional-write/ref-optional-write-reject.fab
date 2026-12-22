@@ -26,7 +26,7 @@ import from "norma:console"
 # `assign_through_ref`; the walk that only reads is ref-optional-cursor.
 
 class Node {
-    mut int value
+    mut signed value
     mut Node next optional
 }
 

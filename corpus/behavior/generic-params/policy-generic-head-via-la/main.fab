@@ -9,7 +9,7 @@ importa ex "norma:console"
 
 genus Item {
     sit textus nomen
-    sit numerus score
+    sit signatus score
 }
 
 functio sort_by_score<via Dir>(lista<Item> items) → lista<Item> {

@@ -8,6 +8,6 @@ importa ex "norma:console"
 
 incipit {
     sit ratio<g: f32> a ← ratio<g: f32> { g = 1.0 }
-    sit ratio<g: numerus> b ← a
+    sit ratio<g: signatus> b ← a
     console.out ⇇ "§\n"( b.g)
 }

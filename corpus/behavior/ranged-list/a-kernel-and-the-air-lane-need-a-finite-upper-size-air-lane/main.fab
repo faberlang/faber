@@ -8,7 +8,7 @@ import from "norma:console"
 
 # The reverse-AD lane unrolls the same way.
 @ radix lane "air"
-fn p(list<int, [1 … ∞]> xs) → int {
+fn p(list<signed, [1 … ∞]> xs) → signed {
     return 1
 }
 main { console.out ⇇ "§\n"( 1) }

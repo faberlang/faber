@@ -41,7 +41,7 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    mut int d ← 2
+    mut signed d ← 2
     console.out ⇇ "§\n"(10 / d)
     console.out ⇇ "§\n"(10 % d)
     d ← d - 2

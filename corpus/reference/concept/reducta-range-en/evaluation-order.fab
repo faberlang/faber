@@ -15,12 +15,12 @@ import from "norma:console"
 
 # Source range steps must be literals and term bodies must be pure. The
 # lowering unit test additionally pins effectful steps at the HIR boundary.
-fn mark(string label, int value) → int {
+fn mark(string label, signed value) → signed {
     console.out ⇇ "§\n"(label)
     return value
 }
 
-fn bound(string label, int value, bool fail) → int ⇥ string {
+fn bound(string label, signed value, bool fail) → signed ⇥ string {
     console.out ⇇ "§\n"(label)
 
     if fail {

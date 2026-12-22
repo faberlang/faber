@@ -9,8 +9,8 @@ import from "norma:console"
 
 # Seed the checksum independently of the loop-carried remainder.
 main {
-    mut int x ← 0
-    mut int acc ← 231159235
+    mut signed x ← 0
+    mut signed acc ← 231159235
 
     for exclusive 2000 let i {
         for exclusive 1000 let j {

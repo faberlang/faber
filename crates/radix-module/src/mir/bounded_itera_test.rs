@@ -14,8 +14,8 @@ fn session() -> Session {
 
 #[test]
 fn bounded_list_from_lowers_to_len_static_split() {
-    let source = r"functio sumBounded(lista<numerus, magnitudo 8> xs) → numerus {
-  varia numerus total ← 0
+    let source = r"functio sumBounded(lista<signatus, magnitudo 8> xs) → signatus {
+  varia signatus total ← 0
   itera ex xs sit x {
     total ← total + x
   }
@@ -96,7 +96,7 @@ fn ksum(list<f32, size 4> values) → f32 {
     );
     for lane in 0..4 {
         assert!(
-            dump.contains(&format!("[const int {lane}]")),
+            dump.contains(&format!("[const signed {lane}]")),
             "the capacity lane {lane} must be straight-line indexed: {dump}"
         );
     }
@@ -136,7 +136,7 @@ fn kproduct(list<f32, size 4> values) → f32 {
 /// runtime-length index loop an unbounded list does, not a static split.
 #[test]
 fn bounded_list_ref_lowers_to_index_loop() {
-    let source = r"functio firstIndex(lista<numerus, magnitudo 8> xs) → numerus {
+    let source = r"functio firstIndex(lista<signatus, magnitudo 8> xs) → signatus {
   itera de xs sit index {
     redde index
   }
@@ -163,7 +163,7 @@ fn bounded_list_ref_lowers_to_index_loop() {
 /// loop has no literal-capacity dependence.
 #[test]
 fn bounded_list_ref_above_ten_lowers() {
-    let source = r"functio firstIndex(lista<numerus, magnitudo 16> xs) → numerus {
+    let source = r"functio firstIndex(lista<signatus, magnitudo 16> xs) → signatus {
   itera de xs sit index {
     redde index
   }
@@ -190,7 +190,7 @@ fn bounded_list_ref_above_ten_lowers() {
 fn bounded_list_from_arm_k_unrolls_only_lanes_below_k() {
     // list<number, magnitudo 3>: arm 2 must read exactly lanes 0 and 1 by constant
     // index — no dead-slot (i >= len) read anywhere in the split.
-    let source = r"functio visit(lista<numerus, magnitudo 3> xs) → vacuum {
+    let source = r"functio visit(lista<signatus, magnitudo 3> xs) → vacuum {
   itera ex xs sit x {
     nota x
   }
@@ -205,7 +205,7 @@ fn bounded_list_from_arm_k_unrolls_only_lanes_below_k() {
     let dump = dump_program(lowered.validated.program());
     let index_constants = ["0", "1", "2"]
         .iter()
-        .map(|lane| format!("[const int {lane}]"))
+        .map(|lane| format!("[const signed {lane}]"))
         .collect::<Vec<_>>();
     for constant in &index_constants {
         assert!(
@@ -215,7 +215,7 @@ fn bounded_list_from_arm_k_unrolls_only_lanes_below_k() {
     }
     // Capacity 3: arm k reads only lanes 0..k, so lane 3 (a dead slot when
     // len < 4... here len <= 3) is never projected.
-    assert!(!dump.contains("[const int 3]"), "no arm may read lane >= capacity: {dump}");
+    assert!(!dump.contains("[const signed 3]"), "no arm may read lane >= capacity: {dump}");
 }
 
 /// Above the N <= 10 split cap the `ex` value loop lowers as the plain
@@ -223,7 +223,7 @@ fn bounded_list_from_arm_k_unrolls_only_lanes_below_k() {
 /// `len`, and there is no static split.
 #[test]
 fn bounded_list_from_capacity_above_ten_lowers_to_length_loop() {
-    let source = r"functio big(lista<numerus, magnitudo 11> xs) → vacuum {
+    let source = r"functio big(lista<signatus, magnitudo 11> xs) → vacuum {
   itera ex xs sit x {
     nota x
   }
@@ -317,7 +317,7 @@ fn lowers_scalar_bounded_buffers_to_live_prefix_static_splits() {
             );
         }
         assert!(
-            !dump.contains("[const int 8]"),
+            !dump.contains("[const signed 8]"),
             "{name} no arm may read lane >= capacity (dead slot): {dump}"
         );
     }
@@ -356,9 +356,9 @@ fn scalar_bounded_buffers_capacity_above_ten_stay_unsupported() {
 /// `interval_materialize` call and walks that array in order.
 #[test]
 fn for_interval_value_materializes_in_order() {
-    let source = r"functio intervalTotal() → numerus {
-  sit intervallum<numerus> r ← 2‥5
-  varia numerus total ← 0
+    let source = r"functio intervalTotal() → signatus {
+  sit intervallum<signatus> r ← 2‥5
+  varia signatus total ← 0
   itera ab r sit i {
     total ← total + i
   }

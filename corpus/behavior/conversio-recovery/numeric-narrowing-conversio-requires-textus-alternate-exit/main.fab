@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1956"]
 
 +++ faber
-functio narrow(numerus n) → u8 ⇥ numerus {
+functio narrow(signatus n) → u8 ⇥ signatus {
     redde n ↦ u8
 }

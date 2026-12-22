@@ -12,7 +12,7 @@ import from "norma:console"
 # arithmetic, coalesce over none, and list element reads all keep the decimal.
 class Pt {
     mut d64 x
-    mut int n
+    mut signed n
 }
 
 fn pick(d64 ∪ none x, d64 fallback) → d64 {

@@ -15,22 +15,22 @@ import from "./bfab"
 
 import from "./hir_parse"
 
-fn hex_char(int v) → string {
+fn hex_char(signed v) → string {
     return "0123456789abcdef"[v ‥ v + 1]
 }
 
-fn byte_to_hex2(int b) → string {
-    let int hi ← (b ⇒ 4) ∧ 0xF
-    let int lo ← b ∧ 0xF
+fn byte_to_hex2(signed b) → string {
+    let signed hi ← (b ⇒ 4) ∧ 0xF
+    let signed lo ← b ∧ 0xF
     return "§§"(hex_char(hi), hex_char(lo))
 }
 
 fn u64_to_hex16(wrapping<u64> val) → string {
     mut list<string> parts ← ["0x"]
-    mut int shift ← 60
+    mut signed shift ← 60
 
     for exclusive 16 let ? {
-        let int nib ← ((val ⇒ shift) ∧ 0xF) ↦ int ⊥ 0
+        let signed nib ← ((val ⇒ shift) ∧ 0xF) ↦ signed ⊥ 0
         parts.append(hex_char(nib))
         shift ← shift - 4
     }
@@ -40,13 +40,13 @@ fn u64_to_hex16(wrapping<u64> val) → string {
 
 fn json_escape_string(string s) → string {
     let ref list<b8> bs ← s.bytes()
-    let int n ← bs.length()
+    let signed n ← bs.length()
     mut list<string> out ← ["\""]
-    mut int chunk_start ← 0
-    mut int i ← 0
+    mut signed chunk_start ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ n {
-        let int b ← (bs[i] ↦ u8) ↦ int
+        let signed b ← (bs[i] ↦ u8) ↦ signed
         mut string esc ← ""
 
         if b ≡ 34 {
@@ -128,16 +128,16 @@ fn read_file_text_or_die(string path) → string {
     }
 }
 
-fn format_node_json(list<b8> data, bfab.BfabSection sec, bfab.BfabTree tree, int root_id) → string ⇥ bfab.BfabError {
+fn format_node_json(list<b8> data, bfab.BfabSection sec, bfab.BfabTree tree, signed root_id) → string ⇥ bfab.BfabError {
     # Iterative post-order/state-machine JSON serializer (safe at depth 1024).
     mut list<string> out ← []
-    mut list<int> st_node ← [root_id]
-    mut list<int> st_next ← [0]
+    mut list<signed> st_node ← [root_id]
+    mut list<signed> st_next ← [0]
 
     for ∞ while st_node.length() ≻ 0 {
-        let int top ← st_node.length() - 1
-        let int nid ← st_node[top]
-        let int idx ← st_next[top]
+        let signed top ← st_node.length() - 1
+        let signed nid ← st_node[top]
+        let signed idx ← st_next[top]
         let bfab.BfabNode cur ← tree.nodes[nid]
 
         match cur {
@@ -152,7 +152,7 @@ fn format_node_json(list<b8> data, bfab.BfabSection sec, bfab.BfabTree tree, int
                     }
 
                     st_next[top] ← idx + 1
-                    let int kid_id ← tree.kids[first + idx]
+                    let signed kid_id ← tree.kids[first + idx]
                     st_node.append(kid_id)
                     st_next.append(0)
                 }
@@ -282,13 +282,13 @@ fn cmd_dump(string path) → void {
     }
 }
 
-fn cmd_seek(string path, string section_name, int item_pos) → void {
+fn cmd_seek(string path, string section_name, signed item_pos) → void {
     let list<b8> raw ← read_file_bytes_or_die(path)
     let bfab.BfabLimits limits ← bfab.default_limits()
 
     do {
         let bfab.BfabContainer c ← bfab.open_container(raw, limits)
-        let int toc_idx ← bfab.find_section(c, section_name)
+        let signed toc_idx ← bfab.find_section(c, section_name)
 
         if toc_idx ≺ 0 {
             write_line_ok("{\"ok\":true,\"found\":false}")
@@ -296,7 +296,7 @@ fn cmd_seek(string path, string section_name, int item_pos) → void {
         }
 
         let bfab.BfabSection sec ← bfab.open_section(c, toc_idx, limits)
-        let int offset ← bfab.seek_item(c.bytes, sec, item_pos)
+        let signed offset ← bfab.seek_item(c.bytes, sec, item_pos)
         let bfab.BfabTree tree ← bfab.decode_subtree(c.bytes, sec, offset, limits)
         let string root_json ← format_node_json(c.bytes, sec, tree, tree.root)
         write_line_ok("{\"ok\":true,\"found\":true,\"item_count\":§,\"node\":§}"(sec.item_index_count, root_json))
@@ -306,13 +306,13 @@ fn cmd_seek(string path, string section_name, int item_pos) → void {
     }
 }
 
-fn cmd_bench_indexed(string path, string section_name, int iters) → void {
+fn cmd_bench_indexed(string path, string section_name, signed iters) → void {
     let list<b8> raw ← read_file_bytes_or_die(path)
     let bfab.BfabLimits limits ← bfab.default_limits()
 
     do {
         let bfab.BfabContainer c ← bfab.open_container(raw, limits)
-        let int toc_idx ← bfab.find_section(c, section_name)
+        let signed toc_idx ← bfab.find_section(c, section_name)
 
         if toc_idx ≺ 0 {
             write_line_ok("missing_section")
@@ -320,20 +320,20 @@ fn cmd_bench_indexed(string path, string section_name, int iters) → void {
         }
 
         let bfab.BfabSection sec ← bfab.open_section(c, toc_idx, limits)
-        mut int total_children ← 0
-        mut int found_tags ← 0
+        mut signed total_children ← 0
+        mut signed found_tags ← 0
 
         for exclusive iters let ? {
-            let list<int> kids ← bfab.child_offsets(c.bytes, sec, sec.stream_pos, limits)
+            let list<signed> kids ← bfab.child_offsets(c.bytes, sec, sec.stream_pos, limits)
             total_children ← total_children + kids.length()
-            let int mods ← bfab.find_child_by_tag(c.bytes, sec, sec.stream_pos, "modules", limits)
+            let signed mods ← bfab.find_child_by_tag(c.bytes, sec, sec.stream_pos, "modules", limits)
 
             if mods ≽ 0 {
-                let list<int> mkids ← bfab.child_offsets(c.bytes, sec, mods, limits)
+                let list<signed> mkids ← bfab.child_offsets(c.bytes, sec, mods, limits)
                 found_tags ← found_tags + mkids.length()
             }
 
-            let int hdr ← bfab.find_child_by_tag(c.bytes, sec, sec.stream_pos, "header", limits)
+            let signed hdr ← bfab.find_child_by_tag(c.bytes, sec, sec.stream_pos, "header", limits)
 
             if hdr ≽ 0 {
                 let string h ← bfab.head_symbol(c.bytes, sec, hdr, limits)
@@ -352,13 +352,13 @@ fn cmd_bench_indexed(string path, string section_name, int iters) → void {
     }
 }
 
-fn cmd_bench_seek(string path, string section_name, int iters) → void {
+fn cmd_bench_seek(string path, string section_name, signed iters) → void {
     let list<b8> raw ← read_file_bytes_or_die(path)
     let bfab.BfabLimits limits ← bfab.default_limits()
 
     do {
         let bfab.BfabContainer c ← bfab.open_container(raw, limits)
-        let int toc_idx ← bfab.find_section(c, section_name)
+        let signed toc_idx ← bfab.find_section(c, section_name)
 
         if toc_idx ≺ 0 {
             write_line_ok("missing_section")
@@ -366,13 +366,13 @@ fn cmd_bench_seek(string path, string section_name, int iters) → void {
         }
 
         let bfab.BfabSection sec ← bfab.open_section(c, toc_idx, limits)
-        mut int hits ← 0
+        mut signed hits ← 0
 
         for exclusive iters let ? {
             for exclusive sec.item_index_count let idx {
-                let int off ← bfab.seek_item(c.bytes, sec, idx)
+                let signed off ← bfab.seek_item(c.bytes, sec, idx)
                 let bfab.BfabAtom atom ← bfab.peek_node(c.bytes, sec, off, limits)
-                let int ? ← atom.next_pos
+                let signed ? ← atom.next_pos
                 hits ↑
             }
         }
@@ -385,13 +385,13 @@ fn cmd_bench_seek(string path, string section_name, int iters) → void {
     }
 }
 
-fn cmd_bench_tree(string path, string section_name, int iters) → void {
+fn cmd_bench_tree(string path, string section_name, signed iters) → void {
     let list<b8> raw ← read_file_bytes_or_die(path)
     let bfab.BfabLimits limits ← bfab.default_limits()
 
     do {
         let bfab.BfabContainer c ← bfab.open_container(raw, limits)
-        let int toc_idx ← bfab.find_section(c, section_name)
+        let signed toc_idx ← bfab.find_section(c, section_name)
 
         if toc_idx ≺ 0 {
             write_line_ok("missing_section")
@@ -399,8 +399,8 @@ fn cmd_bench_tree(string path, string section_name, int iters) → void {
         }
 
         let bfab.BfabSection sec ← bfab.open_section(c, toc_idx, limits)
-        mut int total_nodes ← 0
-        mut int total_kids ← 0
+        mut signed total_nodes ← 0
+        mut signed total_kids ← 0
 
         for exclusive iters let ? {
             let bfab.BfabTree tree ← bfab.decode_subtree(c.bytes, sec, sec.stream_pos, limits)
@@ -416,10 +416,10 @@ fn cmd_bench_tree(string path, string section_name, int iters) → void {
     }
 }
 
-fn cmd_bench_text(string path, int iters) → void {
+fn cmd_bench_text(string path, signed iters) → void {
     let string doc ← read_file_text_or_die(path)
-    mut int total_nodes ← 0
-    mut int total_kids ← 0
+    mut signed total_nodes ← 0
+    mut signed total_kids ← 0
 
     for exclusive iters let ? {
         do {
@@ -463,31 +463,31 @@ main {
     }
 
     if cmd ≡ "seek" and args.length() ≽ 4 {
-        let int idx ← args[3] ↦ int ⊥ -1
+        let signed idx ← args[3] ↦ signed ⊥ -1
         cmd_seek(path, args[2], idx)
         process.exit_process(0)
     }
 
     if cmd ≡ "bench-indexed" and args.length() ≽ 4 {
-        let int iters ← args[3] ↦ int ⊥ 1
+        let signed iters ← args[3] ↦ signed ⊥ 1
         cmd_bench_indexed(path, args[2], iters)
         process.exit_process(0)
     }
 
     if cmd ≡ "bench-seek" and args.length() ≽ 4 {
-        let int iters ← args[3] ↦ int ⊥ 1
+        let signed iters ← args[3] ↦ signed ⊥ 1
         cmd_bench_seek(path, args[2], iters)
         process.exit_process(0)
     }
 
     if cmd ≡ "bench-tree" and args.length() ≽ 4 {
-        let int iters ← args[3] ↦ int ⊥ 1
+        let signed iters ← args[3] ↦ signed ⊥ 1
         cmd_bench_tree(path, args[2], iters)
         process.exit_process(0)
     }
 
     if cmd ≡ "bench-text" and args.length() ≽ 3 {
-        let int iters ← args[2] ↦ int ⊥ 1
+        let signed iters ← args[2] ↦ signed ⊥ 1
         cmd_bench_text(path, iters)
         process.exit_process(0)
     }

@@ -22,7 +22,7 @@ nucleum k<magnitudo NR, magnitudo N>(tensor<f32, [NR]> c, varia tensor<f32, [N]>
 }
 
 incipit {
-    sit numerus nr ← 5
+    sit signatus nr ← 5
     sit magnitudo NR ← nr
     varia tensor<f32, [magnitudo NR]> c ← tf32[magnitudo NR] {}
     varia tensor<f32, [magnitudo 2]> r ← [1.0, 2.0] ↦ tensor<f32, [magnitudo 2]>

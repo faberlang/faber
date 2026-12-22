@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn check_witness(int n) → void {
+fn check_witness(signed n) → void {
     let size N ← n
 
     let saturating<u32, 0 ‥ N> sat_u32_ex ← 10

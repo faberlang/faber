@@ -11,7 +11,7 @@ use crate::test_support::analyze_source_for_target_la;
 use radix_target::Target;
 
 const PLAIN_FUNCTION_RESOURCE_ID: &str = r#"
-functio f(sermo s) → numerus {
+functio f(sermo s) → signatus {
     redde s.resource_id("Connection")
 }
 "#;

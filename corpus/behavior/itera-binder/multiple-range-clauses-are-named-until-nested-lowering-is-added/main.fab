@@ -6,7 +6,7 @@ diagnostics = ["E0930"]
 +++ faber
 importa ex "norma:console"
 
-functio shadow(numerus m, numerus k) → vacuum {
+functio shadow(signatus m, signatus k) → vacuum {
     itera ante m, ante k sit i, k {
         console.out ⇇ "§\n"(i)
     }

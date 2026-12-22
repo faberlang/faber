@@ -10,7 +10,7 @@ import from "norma:console"
 
 # A mutating method on a list element changes the stored list.
 main {
-    mut list<list<int>> m ← [[1, 2], [3, 4]]
+    mut list<list<signed>> m ← [[1, 2], [3, 4]]
     m[0].append(5)
     console.out ⇇ "§\n"(m)
 }

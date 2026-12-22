@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio widen(i32 n) → numerus {
-    redde n ∷ numerus
+functio widen(i32 n) → signatus {
+    redde n ∷ signatus
 }

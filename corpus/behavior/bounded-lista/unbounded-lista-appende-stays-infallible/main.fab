@@ -7,6 +7,6 @@ check_only = true
 
 +++ faber
 incipit {
-    varia lista<numerus> xs ← vacua
+    varia lista<signatus> xs ← vacua
     xs.appende(1)
 }

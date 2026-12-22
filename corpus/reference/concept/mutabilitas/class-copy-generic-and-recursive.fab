@@ -16,7 +16,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-class Inner { mut int value }
+class Inner { mut signed value }
 class Outer { let Inner item }
 class Generic<T> {
     let T label
@@ -28,7 +28,7 @@ class Slot<Tag, T> {
     let T item
     let T other
 }
-class Holder<T> { let Slot<int, Slot<string, T>> slot }
+class Holder<T> { let Slot<signed, Slot<string, T>> slot }
 class Wrapped { let Holder<Inner> holder }
 class Node {
     let Inner item
@@ -46,7 +46,7 @@ main {
     let Generic<string> generic_snapshot ← copy labeled
     let Envelope envelope_snapshot ← copy envelope
     let Slot<string, Inner> slot ← Slot<string, Inner> { label = "inner", item = original, other = original }
-    let Slot<int, Slot<string, Inner>> nested ← Slot<int, Slot<string, Inner>> { label = 0, item = slot, other = slot }
+    let Slot<signed, Slot<string, Inner>> nested ← Slot<signed, Slot<string, Inner>> { label = 0, item = slot, other = slot }
     let Holder<Inner> holder ← Holder<Inner> { slot = nested }
     let Wrapped wrapped ← Wrapped { holder = holder }
     let Slot<string, Inner> slot_snapshot ← copy slot

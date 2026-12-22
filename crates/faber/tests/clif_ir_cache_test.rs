@@ -203,11 +203,11 @@ locale = "en"
 
 @ public
 class Item {{
-    let int base
+    let signed base
 }}
 
 @ public
-fn score(Item item) → int {{
+fn score(Item item) → signed {{
     return {shared_body}
 }}
 "#
@@ -224,7 +224,7 @@ import from "./shared" shared
 
 @ public
 class Box {
-    let int value
+    let signed value
 }
 
 @ public
@@ -233,18 +233,18 @@ enum Tag {
     high
 }
 
-fn _apply((int) capture → int f, int x) → int {
+fn _apply((signed) capture → signed f, signed x) → signed {
     return f(x)
 }
 
 @ public
-fn compute(Box b) → int {
-    let int bias ← shared.score(shared.Item { base = b.value })
-    return _apply(fn (int n) capture → int ∴ n + bias, 3)
+fn compute(Box b) → signed {
+    let signed bias ← shared.score(shared.Item { base = b.value })
+    return _apply(fn (signed n) capture → signed ∴ n + bias, 3)
 }
 
 @ public
-fn label(Tag t) → int {
+fn label(Tag t) → signed {
     switch t {
         case Tag.low {
             return 10
@@ -267,7 +267,7 @@ import from "./shared" shared
 
 @ public
 class Box {
-    let int value
+    let signed value
 }
 
 @ public
@@ -276,18 +276,18 @@ enum Tag {
     high
 }
 
-fn _apply((int) capture → int f, int x) → int {
+fn _apply((signed) capture → signed f, signed x) → signed {
     return f(x)
 }
 
 @ public
-fn compute(Box b) → int {
-    let int bias ← shared.score(shared.Item { base = b.value })
-    return _apply(fn (int n) capture → int ∴ n + bias + 100, 5)
+fn compute(Box b) → signed {
+    let signed bias ← shared.score(shared.Item { base = b.value })
+    return _apply(fn (signed n) capture → signed ∴ n + bias + 100, 5)
 }
 
 @ public
-fn label(Tag t) → int {
+fn label(Tag t) → signed {
     switch t {
         case Tag.low {
             return 30
@@ -311,9 +311,9 @@ import from "./right" right
 import from "./shared" shared
 
 main {
-    let int a ← left.compute(left.Box { value = 4 })
-    let int b ← right.compute(right.Box { value = 6 })
-    let int s ← shared.score(shared.Item { base = 5 })
+    let signed a ← left.compute(left.Box { value = 4 })
+    let signed b ← right.compute(right.Box { value = 6 })
+    let signed s ← shared.score(shared.Item { base = 5 })
     print a
     print b
     print left.label(left.Tag.high)
@@ -461,8 +461,8 @@ locale = "en"
 
 @ public
 class Pair {
-    let int first
-    let int second
+    let signed first
+    let signed second
 }
 
 @ public
@@ -472,12 +472,12 @@ enum Mode {
 }
 
 @ public
-fn alpha(Pair p) → int {
+fn alpha(Pair p) → signed {
     return p.first * 10 + p.second
 }
 
 @ public
-fn beta(Mode m, int x) → int {
+fn beta(Mode m, signed x) → signed {
     switch m {
         case Mode.add {
             return x + 7
@@ -493,7 +493,7 @@ locale = "en"
 +++
 
 @ public
-fn beta(Mode m, int x) → int {
+fn beta(Mode m, signed x) → signed {
     switch m {
         case Mode.add {
             return x + 7
@@ -511,14 +511,14 @@ enum Mode {
 }
 
 @ public
-fn alpha(Pair p) → int {
+fn alpha(Pair p) → signed {
     return p.first * 10 + p.second
 }
 
 @ public
 class Pair {
-    let int second
-    let int first
+    let signed second
+    let signed first
 }
 "#;
     fs::write(pkg.join("src/provider.fab"), provider_v1).expect("write provider v1");
@@ -531,7 +531,7 @@ locale = "en"
 import from "./provider" provider
 
 @ public
-fn summarize(int a, int b) → int {
+fn summarize(signed a, signed b) → signed {
     let provider.Pair p ← provider.Pair { first = a, second = b }
     return provider.alpha(p) + provider.beta(provider.Mode.add, a) + provider.beta(provider.Mode.sub, b)
 }
@@ -919,7 +919,7 @@ fn clif_l1_output_cache_invalidates_on_imported_library_edit() {
     .expect("write lib manifest");
     fs::write(
         lib_src.join("math.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn bump(int x) → int {\n    return x + 10\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn bump(signed x) → signed {\n    return x + 10\n}\n",
     )
     .expect("write extlib v1");
 
@@ -968,7 +968,7 @@ fn clif_l1_output_cache_invalidates_on_imported_library_edit() {
     // Edit imported library source -> must invalidate L1 with 0 false hits.
     fs::write(
         lib_src.join("math.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn bump(int x) → int {\n    return x + 99\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn bump(signed x) → signed {\n    return x + 99\n}\n",
     )
     .expect("write extlib v2");
     let out3 = temp.path().join("out-3");
@@ -1049,22 +1049,22 @@ locale = "en"
 +++
 
 @ public
-fn add_bias(int x, int bias coalesce 10) → int {
+fn add_bias(signed x, signed bias coalesce 10) → signed {
     return x + bias
 }
 
 @ public
-fn read_ref(ref list<int> xs) → int {
+fn read_ref(ref list<signed> xs) → signed {
     return xs[0] * 2
 }
 
 @ public
-fn pair_score(int a coalesce 1, int b coalesce 2) → int {
+fn pair_score(signed a coalesce 1, signed b coalesce 2) → signed {
     return a * 10 + b
 }
 
 @ public
-fn typed_opt(int ∪ none x coalesce null) → int {
+fn typed_opt(signed ∪ none x coalesce null) → signed {
     if x ≡ null {
         return 3
     }
@@ -1078,8 +1078,8 @@ locale = "en"
 import from "./provider" provider
 
 @ public
-fn run_all(int x) → int {
-    let list<int> vals ← [x]
+fn run_all(signed x) → signed {
+    let list<signed> vals ← [x]
     return provider.add_bias(x) + provider.read_ref(vals) + provider.pair_score() + provider.typed_opt()
 }
 "#;
@@ -1099,7 +1099,7 @@ locale = "en"
 
 import from "./caller" caller
 
-fn extra_local(int n) → int {
+fn extra_local(signed n) → signed {
     return n + 100
 }
 
@@ -1184,7 +1184,7 @@ main {
     );
 
     // 4. Edit imported parameter mode (ref list<int> -> owned list<int>): must invalidate cleanly.
-    let provider_mode = provider_default.replace("ref list<int> xs", "list<int> xs");
+    let provider_mode = provider_default.replace("ref list<signed> xs", "list<signed> xs");
     fs::write(pkg.join("src/provider.fab"), &provider_mode).expect("write provider mode");
     let clean_mode = build_and_run_clif(
         &pkg,
@@ -1209,8 +1209,8 @@ main {
 
     // 5. Reorder imported parameters (a=1, b=2 -> b=1, a=2): must invalidate and change output.
     let provider_order = provider_mode.replace(
-        "fn pair_score(int a coalesce 1, int b coalesce 2)",
-        "fn pair_score(int b coalesce 1, int a coalesce 2)",
+        "fn pair_score(signed a coalesce 1, signed b coalesce 2)",
+        "fn pair_score(signed b coalesce 1, signed a coalesce 2)",
     );
     fs::write(pkg.join("src/provider.fab"), &provider_order).expect("write provider order");
     let clean_order = build_and_run_clif(
@@ -1238,8 +1238,8 @@ main {
 
     // 6. Change imported parameter type (int ∪ none x coalesce null -> int x coalesce 9).
     let provider_typed = provider_order.replace(
-        "fn typed_opt(int ∪ none x coalesce null) → int {\n    if x ≡ null {\n        return 3\n    }\n    return x\n}",
-        "fn typed_opt(int x coalesce 9) → int {\n    return x\n}",
+        "fn typed_opt(signed ∪ none x coalesce null) → signed {\n    if x ≡ null {\n        return 3\n    }\n    return x\n}",
+        "fn typed_opt(signed x coalesce 9) → signed {\n    return x\n}",
     );
     fs::write(pkg.join("src/provider.fab"), &provider_typed).expect("write provider typed");
     let clean_typed = build_and_run_clif(

@@ -13,7 +13,7 @@ use radix_hir::HirItemKind;
 #[test]
 fn queue_and_stack_declarations_lower_to_distinct_kinds() {
     let unit =
-        analyze_ok_la("functio f(queue<numerus> q, stack<textus, magnitudo 4> s) → vacuum {}");
+        analyze_ok_la("functio f(queue<signatus> q, stack<textus, magnitudo 4> s) → vacuum {}");
     let hir = unit.hir.as_ref().expect("HIR");
     let item = hir.items.first().expect("function item");
     let HirItemKind::Function(function) = &item.kind else {
@@ -37,8 +37,8 @@ fn queue_and_stack_declarations_lower_to_distinct_kinds() {
 #[test]
 fn bounded_queue_and_stack_push_use_alternate_exit_but_pop_stays_nullable() {
     for source in [
-        r"functio queue_push(varia queue<numerus, magnitudo 2> q) → vacuum {
-    varia queue<numerus, magnitudo 2> values ← exemplum q
+        r"functio queue_push(varia queue<signatus, magnitudo 2> q) → vacuum {
+    varia queue<signatus, magnitudo 2> values ← exemplum q
     values.appende(1)
 }",
         r#"functio stack_push(varia stack<textus, magnitudo 2> s) → vacuum {
@@ -52,8 +52,8 @@ fn bounded_queue_and_stack_push_use_alternate_exit_but_pop_stays_nullable() {
         );
     }
     crate::test_support::assert_accepts_la(
-        r"functio queue_pop(varia queue<numerus, magnitudo 2> q) → numerus ∪ nihil {
-    varia queue<numerus, magnitudo 2> values ← exemplum q
+        r"functio queue_pop(varia queue<signatus, magnitudo 2> q) → signatus ∪ nihil {
+    varia queue<signatus, magnitudo 2> values ← exemplum q
     redde values.decapita()
 }
 
@@ -68,27 +68,27 @@ functio stack_pop(varia stack<textus, magnitudo 2> s) → textus ∪ nihil {
 fn queue_stack_pair_multiply_and_divide_require_the_glyphs() {
     for (source, expected) in [
         (
-            "functio f(queue<numerus> a, queue<numerus> b) → queue<numerus> { redde a * b }",
+            "functio f(queue<signatus> a, queue<signatus> b) → queue<signatus> { redde a * b }",
             DiagnosticId::QueueStackMultiplyRequiresGlyph,
         ),
         (
-            "functio f(queue<numerus> a, queue<numerus> b) → queue<numerus> { redde a / b }",
+            "functio f(queue<signatus> a, queue<signatus> b) → queue<signatus> { redde a / b }",
             DiagnosticId::QueueStackDivideRequiresGlyph,
         ),
         (
-            "functio f(stack<numerus> a, stack<numerus> b) → stack<numerus> { redde a * b }",
+            "functio f(stack<signatus> a, stack<signatus> b) → stack<signatus> { redde a * b }",
             DiagnosticId::QueueStackMultiplyRequiresGlyph,
         ),
         (
-            "functio f(stack<numerus> a, stack<numerus> b) → stack<numerus> { redde a / b }",
+            "functio f(stack<signatus> a, stack<signatus> b) → stack<signatus> { redde a / b }",
             DiagnosticId::QueueStackDivideRequiresGlyph,
         ),
         (
-            "functio f(queue<numerus, magnitudo 4> a, queue<numerus, magnitudo 2> b) → queue<numerus, magnitudo 2> { redde a * b }",
+            "functio f(queue<signatus, magnitudo 4> a, queue<signatus, magnitudo 2> b) → queue<signatus, magnitudo 2> { redde a * b }",
             DiagnosticId::QueueStackMultiplyRequiresGlyph,
         ),
         (
-            "functio f(stack<numerus, magnitudo 4> a, stack<numerus, magnitudo 4> b) → stack<numerus, magnitudo 4> { redde a / b }",
+            "functio f(stack<signatus, magnitudo 4> a, stack<signatus, magnitudo 4> b) → stack<signatus, magnitudo 4> { redde a / b }",
             DiagnosticId::QueueStackDivideRequiresGlyph,
         ),
     ] {
@@ -99,11 +99,11 @@ fn queue_stack_pair_multiply_and_divide_require_the_glyphs() {
 #[test]
 fn queue_stack_hadamard_keeps_kind_and_minimizes_bounded_capacity() {
     let unit = crate::test_support::analyze_ok_la(
-        r"functio queue_bounded(queue<numerus, magnitudo 8> a, queue<numerus, magnitudo 3> b) → queue<numerus, magnitudo 3> {
+        r"functio queue_bounded(queue<signatus, magnitudo 8> a, queue<signatus, magnitudo 3> b) → queue<signatus, magnitudo 3> {
     redde a ⊙ b
 }
 
-functio stack_bounded(stack<numerus, magnitudo 2> a, stack<numerus, magnitudo 7> b) → stack<numerus, magnitudo 2> {
+functio stack_bounded(stack<signatus, magnitudo 2> a, stack<signatus, magnitudo 7> b) → stack<signatus, magnitudo 2> {
     redde a ⊘ b
 }",
     );
@@ -130,11 +130,11 @@ functio stack_bounded(stack<numerus, magnitudo 2> a, stack<numerus, magnitudo 7>
 fn queue_stack_hadamard_rejects_mixed_kinds_scalars_and_non_numeric_elements() {
     for (source, expected) in [
         (
-            "functio f(queue<numerus> q, stack<numerus> s) → queue<numerus> { redde q ⊙ s }",
+            "functio f(queue<signatus> q, stack<signatus> s) → queue<signatus> { redde q ⊙ s }",
             DiagnosticId::GlyphOperandsUnsupported,
         ),
         (
-            "functio f(queue<numerus> q) → queue<numerus> { redde q ⊙ 2 }",
+            "functio f(queue<signatus> q) → queue<signatus> { redde q ⊙ 2 }",
             DiagnosticId::GlyphOperandsUnsupported,
         ),
         (
@@ -149,11 +149,11 @@ fn queue_stack_hadamard_rejects_mixed_kinds_scalars_and_non_numeric_elements() {
 #[test]
 fn queue_stack_arithmetic_preserves_kind_and_minimizes_bounded_capacity() {
     let unit = crate::test_support::analyze_ok_la(
-        r"functio queue_bounded(queue<numerus, magnitudo 8> a, queue<numerus, magnitudo 3> b) → queue<numerus, magnitudo 3> {
+        r"functio queue_bounded(queue<signatus, magnitudo 8> a, queue<signatus, magnitudo 3> b) → queue<signatus, magnitudo 3> {
     redde a + b
 }
 
-functio stack_bounded(stack<numerus, magnitudo 2> a, stack<numerus, magnitudo 7> b) → stack<numerus, magnitudo 2> {
+functio stack_bounded(stack<signatus, magnitudo 2> a, stack<signatus, magnitudo 7> b) → stack<signatus, magnitudo 2> {
     redde a ⊙ b
 }",
     );
@@ -181,7 +181,7 @@ functio stack_bounded(stack<numerus, magnitudo 2> a, stack<numerus, magnitudo 7>
 #[test]
 fn queue_stack_arithmetic_rejects_mixed_kinds_and_non_numeric_elements() {
     for source in [
-        "functio mixed(queue<numerus> q, stack<numerus> s) → queue<numerus> { redde q + s }",
+        "functio mixed(queue<signatus> q, stack<signatus> s) → queue<signatus> { redde q + s }",
         "functio text_queue(queue<textus> q, queue<textus> r) → queue<textus> { redde q + r }",
     ] {
         crate::test_support::assert_rejects_with_id_la(
@@ -222,12 +222,12 @@ fn heap_requires_element_before_size_and_direction() {
     for source in [
         "functio f(heap<magnitudo 4, numerus> h) → vacuum {}",
         "functio f(heap<via descendens, numerus> h) → vacuum {}",
-        "functio f(heap<numerus, via descendens, magnitudo 4> h) → vacuum {}",
+        "functio f(heap<signatus, via descendens, magnitudo 4> h) → vacuum {}",
     ] {
         assert_rejects_with_id_la(source, DiagnosticId::HeapGenericOrder);
     }
     crate::test_support::assert_accepts_la(
-        "functio f(heap<numerus> a, heap<numerus, via descendens> b, heap<numerus, magnitudo 4> c, heap<numerus, magnitudo 4, via descendens> d) → vacuum {}",
+        "functio f(heap<signatus> a, heap<signatus, via descendens> b, heap<signatus, magnitudo 4> c, heap<signatus, magnitudo 4, via descendens> d) → vacuum {}",
     );
 }
 

@@ -46,7 +46,7 @@ locale = "en"
 @ public
 @ radix contract "ordering"
 interface LocalOrder<T> {
-    fn compare(T other) → int
+    fn compare(T other) → signed
 }
 "#,
     )
@@ -59,8 +59,8 @@ locale = "en"
 +++
 import from "./order" let { LocalOrder }
 class Score implements LocalOrder<Score> {
-    mut int value = 0
-    fn compare(Score other) → int { return self.value - other.value }
+    mut signed value = 0
+    fn compare(Score other) → signed { return self.value - other.value }
 }
 fn smaller<T implements LocalOrder<T>>(T a, T b) → T {
     if a.compare(b) ≺ 0 then return a

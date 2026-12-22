@@ -7,19 +7,19 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn mark(int n) → int {
+fn mark(signed n) → signed {
     console.out ⇇ "§\n"(n)
     return n
 }
 
 main {
-    mut list<int> xs ← [1]
-    mut list<int> ys ← [2]
-    let list<int> ∪ none x ← xs
-    let list<int> ∪ none y ← ys
-    mut list<int> ∪ none selected ← when false then xs else ys
-    let list<int> ∪ none peer ← selected
-    mut list<int> ∪ none first ← when true then xs else ys
+    mut list<signed> xs ← [1]
+    mut list<signed> ys ← [2]
+    let list<signed> ∪ none x ← xs
+    let list<signed> ∪ none y ← ys
+    mut list<signed> ∪ none selected ← when false then xs else ys
+    let list<signed> ∪ none peer ← selected
+    mut list<signed> ∪ none first ← when true then xs else ys
     selected!append(mark(3))
     first!append(mark(4))
 

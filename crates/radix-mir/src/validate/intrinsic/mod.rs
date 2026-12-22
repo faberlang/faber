@@ -108,7 +108,7 @@ impl Validator<'_, '_> {
                     let signed_lane = |ty: MirType| {
                         matches!(
                             self.type_kind(ty),
-                            Type::Primitive(Primitive::Int)
+                            Type::Primitive(Primitive::Int | Primitive::Signed)
                                 | Type::SizedNumeric(Primitive::Int, NumericWidth::I64)
                         )
                     };

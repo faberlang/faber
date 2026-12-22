@@ -10,8 +10,8 @@ union ShapeError {
 }
 
 @ public
-fn numel(list<int> shape) → int ⇥ ShapeError {
-    mut int product ← 1
+fn numel(list<signed> shape) → signed ⇥ ShapeError {
+    mut signed product ← 1
 
     for from shape let dim {
         require dim ≽ 0 throw variant Negative { message = "neg" }

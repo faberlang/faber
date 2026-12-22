@@ -3,4 +3,4 @@ locale = "en"
 diagnostics = ["E1671"]
 
 +++ faber
-schema S { column int id column int other }
+schema S { column signed id column signed other }

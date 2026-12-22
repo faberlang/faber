@@ -17,11 +17,11 @@ import from "./cases" let { DiffCase, ExpectedOutcome }
 @ public
 @ json
 class SideResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
     let bool timed_out
-    let int elapsed_ms
+    let signed elapsed_ms
     let string classification
 }
 
@@ -57,7 +57,7 @@ class RunOutput {
     let string cases_path
     let string rust_driver
     let string faber_driver
-    let int timeout_ms
+    let signed timeout_ms
     let SideResult rust_compile
     let SideResult faber_compile
     let list<CaseReport> results
@@ -66,32 +66,32 @@ class RunOutput {
 @ public
 fn strip_trailing_eol(string text) → string {
     if text.ends_with("\r\n") {
-        let int end ← text.length() - 2
+        let signed end ← text.length() - 2
         return text.slice(0, end) ⊥ text
     }
 
     if text.ends_with("\n") {
-        let int end ← text.length() - 1
+        let signed end ← text.length() - 1
         return text.slice(0, end) ⊥ text
     }
 
     return text
 }
 
-fn capture_command(list<string> argv, string stdin_text, int timeout_ms) → SideResult {
-    let int start_ns ← time.monotonic()
+fn capture_command(list<string> argv, string stdin_text, signed timeout_ms) → SideResult {
+    let signed start_ns ← time.monotonic()
 
     do {
         let value raw ← process.capture_with(argv, process.CaptureOptions { stdin ← stdin_text, timeout_ms ← timeout_ms })
-        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
-        let int status ← value.get(raw, "status") ↦ int ⊥ -1
+        let signed elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        let signed status ← value.get(raw, "status") ↦ signed ⊥ -1
         let string stdout_text ← value.get(raw, "stdout") ↦ string ⊥ ""
         let string stderr_text ← value.get(raw, "stderr") ↦ string ⊥ ""
         let bool timed_out ← timeout_ms ≽ 0 and status ≡ -1 and elapsed_ms ≽ timeout_ms
         return SideResult { status ← status, stdout ← stdout_text, stderr ← stderr_text, timed_out ← timed_out, elapsed_ms ← elapsed_ms, classification ← "" }
     }
     catch err {
-        let int elapsed_ms ← (time.monotonic() - start_ns) / 1000000
+        let signed elapsed_ms ← (time.monotonic() - start_ns) / 1000000
         return SideResult { status ← -1, stdout ← "", stderr ← "failed to invoke process: §"(err), timed_out ← false, elapsed_ms ← elapsed_ms, classification ← "execution_failure" }
     }
 }
@@ -265,8 +265,8 @@ fn describe_expected(ExpectedOutcome expected) → string {
     return "error(§)"(expected.failure_class)
 }
 
-fn evaluate_case(DiffCase item, CompileOutcome rust_build, CompileOutcome faber_build, int default_timeout_ms) → CaseReport {
-    let int effective_timeout ← when item.timeout_ms ≽ 0 then item.timeout_ms else default_timeout_ms
+fn evaluate_case(DiffCase item, CompileOutcome rust_build, CompileOutcome faber_build, signed default_timeout_ms) → CaseReport {
+    let signed effective_timeout ← when item.timeout_ms ≽ 0 then item.timeout_ms else default_timeout_ms
     mut SideResult rust_res ← rust_build.result
     mut SideResult faber_res ← faber_build.result
 
@@ -307,7 +307,7 @@ fn evaluate_case(DiffCase item, CompileOutcome rust_build, CompileOutcome faber_
 }
 
 @ public
-fn run_suite(string cases_path, list<DiffCase> cases, string rust_driver, string faber_driver, int timeout_ms, string work_dir) → RunOutput {
+fn run_suite(string cases_path, list<DiffCase> cases, string rust_driver, string faber_driver, signed timeout_ms, string work_dir) → RunOutput {
     let CompileOutcome rust_build ← compile_rust(rust_driver, work_dir)
     let CompileOutcome faber_build ← compile_faber(faber_driver, work_dir)
     mut list<CaseReport> results ← []

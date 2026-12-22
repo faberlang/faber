@@ -21,13 +21,13 @@ use radix_module::lexer::Span;
 use radix_module::semantic::Resolver;
 use std::path::PathBuf;
 
-const METHOD_LIB: &str = "+++\nlocale = \"la\"\n+++\n@ publica\ngenus Punctum {\n    varia numerus x\n\n    functio dupla() → numerus {\n        redde ego.x * 2\n    }\n}\n\n@ publica\nfunctio structa(numerus x) → Punctum {\n    redde Punctum { x = x }\n}\n";
+const METHOD_LIB: &str = "+++\nlocale = \"la\"\n+++\n@ publica\ngenus Punctum {\n    varia signatus x\n\n    functio dupla() → signatus {\n        redde ego.x * 2\n    }\n}\n\n@ publica\nfunctio structa(signatus x) → Punctum {\n    redde Punctum { x = x }\n}\n";
 const METHOD_MAIN: &str = "import from \"methlib:lib\" lib\n\nmain {\n    let lib.Punctum p ← lib.structa(21)\n    print p.dupla()\n}\n";
-const LOCAL_METHOD_LIB: &str = "@ public {}\nclass Punctum {\n    mut int x\n\n    fn dupla() → int {\n        return self.x * 2\n    }\n}\n\n@ public {}\nfn structa(int x) → Punctum {\n    return Punctum { x = x }\n}\n";
+const LOCAL_METHOD_LIB: &str = "@ public {}\nclass Punctum {\n    mut signed x\n\n    fn dupla() → signed {\n        return self.x * 2\n    }\n}\n\n@ public {}\nfn structa(signed x) → Punctum {\n    return Punctum { x = x }\n}\n";
 const LOCAL_METHOD_MAIN: &str = "import from \"./math\" math\n\nmain {\n    let math.Punctum p ← math.structa(21)\n    print p.dupla()\n}\n";
 
-const CALLBACK_LIB: &str = "@ publica\ngenus Lectio {\n    varia bivalens successus\n    varia numerus valor\n    varia textus causa\n}\n\n@ publica\nfunctio applica((numerus, numerus) captura → Lectio f, numerus x) → numerus {\n    sit Lectio lectio ← f(x, 2)\n    si ¬ lectio.successus ergo redde 0\n    redde lectio.valor\n}\n";
-const CALLBACK_MAIN: &str = "importa ex \"callbacklib:lib\" lib\n\nincipit {\n    sit numerus factor ← 1\n    nota lib.applica(functio (numerus x, numerus y) captura → lib.Lectio ∴ lib.Lectio { successus = verum, valor = x * y * factor, causa = \"\" }, 21)\n}\n";
+const CALLBACK_LIB: &str = "@ publica\ngenus Lectio {\n    varia bivalens successus\n    varia signatus valor\n    varia textus causa\n}\n\n@ publica\nfunctio applica((signatus, signatus) captura → Lectio f, signatus x) → signatus {\n    sit Lectio lectio ← f(x, 2)\n    si ¬ lectio.successus ergo redde 0\n    redde lectio.valor\n}\n";
+const CALLBACK_MAIN: &str = "importa ex \"callbacklib:lib\" lib\n\nincipit {\n    sit signatus factor ← 1\n    nota lib.applica(functio (signatus x, signatus y) captura → lib.Lectio ∴ lib.Lectio { successus = verum, valor = x * y * factor, causa = \"\" }, 21)\n}\n";
 
 // The forma-shadowing guard (fd0c939) false-positive exclusion: a local
 // `h1b` whose method call `h1b.gelu()` must NOT be rewritten into a
@@ -36,8 +36,8 @@ const CALLBACK_MAIN: &str = "importa ex \"callbacklib:lib\" lib\n\nincipit {\n  
 // rewrote ANY HIR-generated receiver def (>= 1_000_000), so `h1b.gelu()` was
 // rewritten to `nn.gelu(h1b)` — an arity-corrupting synthetic-path call.
 const GELU_LIB: &str =
-    "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio gelu() → numerus {\n    redde 7\n}\n";
-const GELU_MAIN: &str = "import from \"gelulib:lib\" nn\n\nclass H1B {\n    mut int x\n\n    fn gelu() → int {\n        return self.x * 2\n    }\n}\n\nfn structa(int x) → H1B {\n    return H1B { x = x }\n}\n\nmain {\n    let int nn_value ← nn.gelu()\n    let H1B h1b ← structa(21)\n    print h1b.gelu()\n    print nn_value\n}\n";
+    "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio gelu() → signatus {\n    redde 7\n}\n";
+const GELU_MAIN: &str = "import from \"gelulib:lib\" nn\n\nclass H1B {\n    mut signed x\n\n    fn gelu() → signed {\n        return self.x * 2\n    }\n}\n\nfn structa(signed x) → H1B {\n    return H1B { x = x }\n}\n\nmain {\n    let signed nn_value ← nn.gelu()\n    let H1B h1b ← structa(21)\n    print h1b.gelu()\n    print nn_value\n}\n";
 
 #[test]
 fn package_mir_rewrites_runtime_conversion_types_with_imported_types() {
@@ -290,7 +290,7 @@ locale = "en"
         src.join("codes.fab"),
         r"
 @ public
-fn encoded(int n) → int {
+fn encoded(signed n) → signed {
     return n + 50
 }
 ",
@@ -303,16 +303,16 @@ import from "geomlib:codes" codes
 
 @ public
 class Mesh {
-    mut int n
+    mut signed n
 
-    fn layout_count() → int ∪ none {
+    fn layout_count() → signed ∪ none {
         if self.n ≡ 0 then return null
         return codes.encoded(self.n) + 50
     }
 }
 
 @ public
-fn mesh(int n) → Mesh {
+fn mesh(signed n) → Mesh {
     return Mesh { n = n + 1 }
 }
 "#,
@@ -449,8 +449,8 @@ fn package_mir_passes_captured_entry_closure_to_linked_library_function() {
 // MIR lowerer lowered it as a plain call and the cape handler's blocks
 // orphaned ("block bbN is not reachable from entry", PKG001). The success
 // path (`4`) and the error path (`caught`) both prove handler reachability.
-const FAILABLE_METHOD_LIB: &str = "+++\nlocale = \"la\"\n+++\n@ publica\ngenus Divisor {\n    varia numerus x\n\n    functio reciproca() → numerus ⇥ textus {\n        si ego.x ≡ 0 {\n            iace \"division by zero\"\n        }\n        redde 100 / ego.x\n    }\n}\n\n@ publica\nfunctio structa(numerus x) → Divisor {\n    redde Divisor { x = x }\n}\n";
-const FAILABLE_METHOD_MAIN: &str = "import from \"failib:lib\" lib\n\nmain {\n    let lib.Divisor ok ← lib.structa(25)\n    do {\n        let int r ← ok.reciproca()\n        print r\n    }\n    catch err {\n        print \"caught\"\n    }\n    let lib.Divisor bad ← lib.structa(0)\n    do {\n        let int r2 ← bad.reciproca()\n        print r2\n    }\n    catch err {\n        print \"caught\"\n    }\n}\n";
+const FAILABLE_METHOD_LIB: &str = "+++\nlocale = \"la\"\n+++\n@ publica\ngenus Divisor {\n    varia signatus x\n\n    functio reciproca() → signatus ⇥ textus {\n        si ego.x ≡ 0 {\n            iace \"division by zero\"\n        }\n        redde 100 / ego.x\n    }\n}\n\n@ publica\nfunctio structa(signatus x) → Divisor {\n    redde Divisor { x = x }\n}\n";
+const FAILABLE_METHOD_MAIN: &str = "import from \"failib:lib\" lib\n\nmain {\n    let lib.Divisor ok ← lib.structa(25)\n    do {\n        let signed r ← ok.reciproca()\n        print r\n    }\n    catch err {\n        print \"caught\"\n    }\n    let lib.Divisor bad ← lib.structa(0)\n    do {\n        let signed r2 ← bad.reciproca()\n        print r2\n    }\n    catch err {\n        print \"caught\"\n    }\n}\n";
 
 #[test]
 fn package_mir_library_nominal_failable_method_preserves_handler_reachability() {
@@ -502,16 +502,15 @@ fn package_mir_const_data_member_verte_initializer_transplants() {
 // referenced N and K stay unmarked (module-private): every top-level const is
 // linked for transplant, and only exports become member-reference targets.
 const PATH_CONST_SIBLING_MATH: &str =
-    "const int N = 320\n\nconst int K = 960\n\n@ internal\nconst int ELEMENTS = N * K\n";
+    "const signed N = 320\n\nconst signed K = 960\n\n@ internal\nconst signed ELEMENTS = N * K\n";
 const PATH_CONST_SIBLING_MAIN: &str =
     "import from \"./math\" math\n\nmain {\n    print math.ELEMENTS\n}\n";
-const PATH_CONST_LIB: &str = "+++\nlocale = \"en\"\n+++\nconst int N = 320\n\nconst int K = 960\n\n@ public\nconst int ELEMENTS = N * K\n";
+const PATH_CONST_LIB: &str = "+++\nlocale = \"en\"\n+++\nconst signed N = 320\n\nconst signed K = 960\n\n@ public\nconst signed ELEMENTS = N * K\n";
 const PATH_CONST_LIB_MAIN: &str =
     "import from \"pathclib:lib\" vals\n\nmain {\n    print vals.ELEMENTS\n}\n";
 // design note: a `Path` to an `@ private` const of the same source unit links — the
 // const is transplanted without becoming a member-reference target.
-const PATH_CONST_PRIVATA_MATH: &str =
-    "@ private\nconst int PRIVATE_N = 320\n\n@ internal\nconst int ELEMENTS = PRIVATE_N * 3\n";
+const PATH_CONST_PRIVATA_MATH: &str = "@ private\nconst signed PRIVATE_N = 320\n\n@ internal\nconst signed ELEMENTS = PRIVATE_N * 3\n";
 const PATH_CONST_PRIVATA_MAIN: &str =
     "import from \"./math\" math\n\nmain {\n    print math.ELEMENTS\n}\n";
 
@@ -633,9 +632,9 @@ fn package_mir_const_data_member_path_initializer_module_private_target_transpla
 // never a name sweep across the unit's imports (which bails when more than
 // one import exports the method: BOTH `forma` and `typo` export `causa` here,
 // mirroring gradus shape.fab + dtype.fab).
-const FORMA_LIB: &str = "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio quantitas(lista<numerus> forma) → numerus {\n    redde forma.longitudo()\n}\n\n@ publica\nfunctio causa(numerus n) → numerus {\n    redde n + 1\n}\n";
-const TYPO_LIB: &str = "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio causa(numerus n) → numerus {\n    redde n + 2\n}\n";
-const FORMA_MAIN: &str = "import from \"forma:lib\" forma\nimport from \"typo:lib\" typo\n\n# The local param `forma` shadows the import binding `forma` — the shadowed\n# namespace-reference shape of gradus tensor.fab `_quantitas_forma`.\nfn dubbia(list<int> forma) → int {\n    let int n ← forma.quantitas(forma)\n    return forma.causa(n)\n}\n\nmain {\n    print dubbia([2, 3, 4])\n    print typo.causa(7)\n}\n";
+const FORMA_LIB: &str = "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio quantitas(lista<signatus> forma) → signatus {\n    redde forma.longitudo()\n}\n\n@ publica\nfunctio causa(signatus n) → signatus {\n    redde n + 1\n}\n";
+const TYPO_LIB: &str = "+++\nlocale = \"la\"\n+++\n@ publica\nfunctio causa(signatus n) → signatus {\n    redde n + 2\n}\n";
+const FORMA_MAIN: &str = "import from \"forma:lib\" forma\nimport from \"typo:lib\" typo\n\n# The local param `forma` shadows the import binding `forma` — the shadowed\n# namespace-reference shape of gradus tensor.fab `_quantitas_forma`.\nfn dubbia(list<signed> forma) → signed {\n    let signed n ← forma.quantitas(forma)\n    return forma.causa(n)\n}\n\nmain {\n    print dubbia([2, 3, 4])\n    print typo.causa(7)\n}\n";
 
 /// The shadowed-alias rewrite fires for synthetic HIR receiver defs: a local
 /// param named like an import binding resolves its namespace calls through
@@ -1109,7 +1108,7 @@ union NnError {
 }
 
 @ public
-fn linear_carrier(int x) → int ⇥ NnError {
+fn linear_carrier(signed x) → signed ⇥ NnError {
     return 42
 }
 "#;
@@ -1180,7 +1179,7 @@ fn from_nn_error(nn.NnError err) → GradusError {
 }
 
 @ public
-fn wrapper(int x) → int ⇥ GradusError {
+fn wrapper(signed x) → signed ⇥ GradusError {
     return nn.linear_carrier(x)
 }
 "#;
@@ -1198,7 +1197,7 @@ union GradusError {
 }
 
 @ public
-fn wrapper(int x) → int ⇥ GradusError {
+fn wrapper(signed x) → signed ⇥ GradusError {
     return nn.linear_carrier(x)
 }
 "#;

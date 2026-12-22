@@ -29,12 +29,12 @@ import from "norma:console"
 #   • expecting the longer list to be truncated or stored as is.
 
 main {
-    let list<int> big ← [1, 2, 3]
-    let list<int> small ← [4, 5]
-    let list<int, [2]> over ← big ↦ list<int, [2]> ⊥ [7, 8]
+    let list<signed> big ← [1, 2, 3]
+    let list<signed> small ← [4, 5]
+    let list<signed, [2]> over ← big ↦ list<signed, [2]> ⊥ [7, 8]
     console.out ⇇ "§\n"(over)
     console.out ⇇ "§\n"(over.length())
-    let list<int, [2]> fits ← small ↦ list<int, [2]> ⊥ [7, 8]
+    let list<signed, [2]> fits ← small ↦ list<signed, [2]> ⊥ [7, 8]
     console.out ⇇ "§\n"(fits)
 }
 

@@ -79,7 +79,7 @@ locale/*/pack.toml ──► radix-lexer ──║ radix-parser ║──► rad
 
 1. Prose is English.
 2. A construct is named by its English internal name in backticks. On first mention in a file when the canonical key clarifies the link to packs or the lexer, add the Latin spelling once: `` `thread` (la `filum`) ``.
-3. Latin words used as English prose ("the numerus value", "an octeti literal") are out of rule: quote the internal name or use English.
+3. Latin words used as English prose ("the signatus value", "an octeti literal") are out of rule: quote the internal name or use English.
 
 ## R5. Files and modules
 

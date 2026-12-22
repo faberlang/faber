@@ -10,15 +10,15 @@ import from "norma:console"
 # A null-checked optional genus value used as a field object and as a method
 # receiver after the check narrows it.
 class Counter {
-    mut int count
+    mut signed count
     let string label
 
-    fn advance(int by) → int {
+    fn advance(signed by) → signed {
         self.count ← self.count + by
         return self.count
     }
 
-    fn doubled() → int {
+    fn doubled() → signed {
         return self.count * 2
     }
 }
@@ -29,7 +29,7 @@ fn describe(Counter ∪ none c) → string {
     return "empty"
 }
 
-fn advance_held(bool make) → int {
+fn advance_held(bool make) → signed {
     mut Counter ∪ none held ← null
 
     if make {
@@ -41,7 +41,7 @@ fn advance_held(bool make) → int {
     return -1
 }
 
-fn count_or_zero(Counter ∪ none c) → int {
+fn count_or_zero(Counter ∪ none c) → signed {
     return when c ≡ null then 0 else c.count
 }
 

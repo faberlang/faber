@@ -384,7 +384,7 @@ fn is_text(ty: &Type) -> bool {
 fn is_number(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
+        Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _)
     )
 }
 
@@ -429,7 +429,7 @@ fn is_vector(ty: &Type) -> bool {
 fn is_numeric_scalar(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Primitive(Primitive::Int | Primitive::Float)
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
             | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
     )
 }

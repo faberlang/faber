@@ -8,7 +8,7 @@ check_only = true
 +++ faber
 discretio E {
     V {
-        lista<numerus> f
+        lista<signatus> f
     }
 }
 

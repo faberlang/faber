@@ -59,7 +59,7 @@ forms \texttt{return await e} (return after waiting), \texttt{yield await e}
 +++ faber
 import from "norma:console"
 
-fn answer() async → int {
+fn answer() async → signed {
     return 1
 }
 

@@ -19,12 +19,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn score<T>(T item) → int {
-    mut int total ← 0
+fn score<T>(T item) → signed {
+    mut signed total ← 0
 
     for from item at [name] let value {
         match value {
-            case int as n {
+            case signed as n {
                 total ← total + n
             }
             case string as s {
@@ -38,8 +38,8 @@ fn score<T>(T item) → int {
 }
 
 main {
-    let record<a: int, b: string> first ← record<a: int, b: string> { a = 5, b = "ok" }
-    let record<x: int, y: int, z: bool> second ← record<x: int, y: int, z: bool> { x = 3, y = 4, z = true }
+    let record<a: signed, b: string> first ← record<a: signed, b: string> { a = 5, b = "ok" }
+    let record<x: signed, y: signed, z: bool> second ← record<x: signed, y: signed, z: bool> { x = 3, y = 4, z = true }
 
     console.out ⇇ "§\n"(score(first))
     console.out ⇇ "§\n"(score(second))

@@ -8,13 +8,13 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio fb() → numerus {
+functio fb() → signatus {
     console.out ⇇ "§\n"("fb")
     redde 0
 }
 
 incipit {
-    varia numerus count ← 0
+    varia signatus count ← 0
     count ↤ "42" ⊥ fb()
     console.out ⇇ "§\n"(count)
 }

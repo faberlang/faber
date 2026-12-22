@@ -17,7 +17,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus terminus ← 4
+    sit signatus terminus ← 4
 
     itera ante terminus sit i {
         console.out ⇇ "§\n"(i)
@@ -35,7 +35,7 @@ incipit {
         console.out ⇇ "§\n"(i)
     }
 
-    sit numerus terminus_negativus ← -3
+    sit signatus terminus_negativus ← -3
     console.out ⇇ "§\n"("ante zero")
 
     itera ante 0 sit i {
@@ -48,7 +48,7 @@ incipit {
         console.out ⇇ "§\n"(i)
     }
 
-    sit numerus terminus_nullus ← 0
+    sit signatus terminus_nullus ← 0
 
     itera ante terminus_nullus per 2 sit i {
         console.out ⇇ "§\n"(i)
@@ -58,7 +58,7 @@ incipit {
         console.out ⇇ "§\n"(i)
     }
 
-    sit numerus zero ← 0
+    sit signatus zero ← 0
     console.out ⇇ "§\n"("dynamic zero")
 
     itera ante zero sit i {
@@ -69,7 +69,7 @@ incipit {
         console.out ⇇ "§\n"(i)
     }
 
-    varia numerus negativus ← -3
+    varia signatus negativus ← -3
     console.out ⇇ "§\n"("dynamic negative")
 
     itera ante negativus sit i {

@@ -11,8 +11,8 @@ import from "./emit_state" let es
 import from "./module_builder" let mb
 
 @ public
-fn emit_unwrap_i32_handle(mut es.FnState st, mb.WasmModule mod, int opt_loc) → int {
-    let int recv_loc ← st.alloc_local(-1, binary.VAL_I32)
+fn emit_unwrap_i32_handle(mut es.FnState st, mb.WasmModule mod, signed opt_loc) → signed {
+    let signed recv_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_get(opt_loc)
     st.call(mod.imp_option_get)
     st.op(binary.OP_I32_WRAP_I64)
@@ -21,7 +21,7 @@ fn emit_unwrap_i32_handle(mut es.FnState st, mb.WasmModule mod, int opt_loc) →
 }
 
 @ public
-fn emit_option_none_if_needed(mut es.FnState st, mb.WasmModule mod, bool res_is_void, int kcode) → void {
+fn emit_option_none_if_needed(mut es.FnState st, mb.WasmModule mod, bool res_is_void, signed kcode) → void {
     if res_is_void then return
 
     st.i32_const(kcode)
@@ -33,12 +33,12 @@ fn emit_optchain_member_body(
     mut es.FnState st,
     mb.WasmModule mod,
     mb.StructMeta sm,
-    int opt_loc,
-    int slot,
+    signed opt_loc,
+    signed slot,
     bool recv_is_opt,
-    int kcode
+    signed kcode
 ) → void {
-    let int fty ← sm.field_types[slot]
+    let signed fty ← sm.field_types[slot]
     let bool field_is_opt ← slot ≺ sm.field_opt_codes.length() and sm.field_opt_codes[slot] ≻ 0
 
     if ¬recv_is_opt {
@@ -109,10 +109,10 @@ fn emit_optchain_member_body(
 fn emit_optchain_map_get(
     mut es.FnState st,
     mb.WasmModule mod,
-    int recv_loc,
-    int key_loc,
+    signed recv_loc,
+    signed key_loc,
     string vkind,
-    int kcode
+    signed kcode
 ) → void {
     st.local_get(recv_loc)
     st.local_get(key_loc)
@@ -149,10 +149,10 @@ fn emit_optchain_map_get(
 fn emit_optchain_array_get(
     mut es.FnState st,
     mb.WasmModule mod,
-    int recv_loc,
-    int idx_loc,
+    signed recv_loc,
+    signed idx_loc,
     string ae_kind,
-    int kcode
+    signed kcode
 ) → void {
     st.local_get(idx_loc)
     st.i64_const(0)
@@ -191,7 +191,7 @@ fn emit_optchain_array_get(
 }
 
 @ public
-fn emit_optchain_call_else(mut es.FnState st, mb.WasmModule mod, bool res_is_void, int kcode) → void {
+fn emit_optchain_call_else(mut es.FnState st, mb.WasmModule mod, bool res_is_void, signed kcode) → void {
     st.op(binary.OP_ELSE)
     emit_option_none_if_needed(mut st, mod, res_is_void, kcode)
     st.ctrl_depth ← st.ctrl_depth - 1
@@ -199,7 +199,7 @@ fn emit_optchain_call_else(mut es.FnState st, mb.WasmModule mod, bool res_is_voi
 }
 
 @ public
-fn emit_optchain_opt_open(mut es.FnState st, mb.WasmModule mod, int opt_loc, int btype) → int {
+fn emit_optchain_opt_open(mut es.FnState st, mb.WasmModule mod, signed opt_loc, signed btype) → signed {
     st.local_set(opt_loc)
     st.local_get(opt_loc)
     st.call(mod.imp_option_is_present)
@@ -214,8 +214,8 @@ fn emit_non_null_member_slot(
     mut es.FnState st,
     mb.StructMeta sm,
     string fname
-) → int {
-    let int slot ← es.find_string_idx(sm.field_names, fname)
+) → signed {
+    let signed slot ← es.find_string_idx(sm.field_names, fname)
 
     if slot ≽ 0 then st.i32_const(slot)
 
@@ -223,9 +223,9 @@ fn emit_non_null_member_slot(
 }
 
 @ public
-fn emit_optchain_recv(mut es.FnState st, mb.WasmModule mod, bool recv_is_opt, int opt_loc, bool res_is_void) → int {
+fn emit_optchain_recv(mut es.FnState st, mb.WasmModule mod, bool recv_is_opt, signed opt_loc, bool res_is_void) → signed {
     if recv_is_opt {
-        let int btype ← when res_is_void then binary.BLOCK_VOID else binary.VAL_I32
+        let signed btype ← when res_is_void then binary.BLOCK_VOID else binary.VAL_I32
         return emit_optchain_opt_open(mut st, mod, opt_loc, btype)
     }
 
@@ -237,9 +237,9 @@ fn emit_optchain_recv(mut es.FnState st, mb.WasmModule mod, bool recv_is_opt, in
 fn emit_opt_coalesce_open(
     mut es.FnState st,
     mb.WasmModule mod,
-    int opt_loc,
+    signed opt_loc,
     bool res_is_opt,
-    int res_wty,
+    signed res_wty,
     string ekind,
     bool tag_wide
 ) → void {

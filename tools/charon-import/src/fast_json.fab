@@ -11,10 +11,10 @@ locale = "en"
 
 class JsonCursor {
     let string src
-    let int byte_len
+    let signed byte_len
     let bool is_ascii
     let bool skip_unused
-    mut int pos
+    mut signed pos
     mut bool ok
     mut bool saw_wrapper
     mut map<string, string> intern
@@ -27,13 +27,13 @@ class ParseOutcome {
     let bool saw_wrapper
 }
 
-fn byte_at(ref list<b8> bv, int idx) → int {
-    return (bv[idx] ↦ u8) ↦ int
+fn byte_at(ref list<b8> bv, signed idx) → signed {
+    return (bv[idx] ↦ u8) ↦ signed
 }
 
 fn skip_ws(ref list<b8> bv, mut JsonCursor c) → void {
     for ∞ while c.pos ≺ c.byte_len {
-        let int b ← byte_at(bv, c.pos)
+        let signed b ← byte_at(bv, c.pos)
 
         if b ≡ 32 or b ≡ 10 or b ≡ 13 or b ≡ 9 {
             c.pos ↑
@@ -44,11 +44,11 @@ fn skip_ws(ref list<b8> bv, mut JsonCursor c) → void {
     }
 }
 
-fn is_ws(int b) → bool {
+fn is_ws(signed b) → bool {
     return b ≡ 32 or b ≡ 10 or b ≡ 13 or b ≡ 9
 }
 
-fn is_digit(int b) → bool {
+fn is_digit(signed b) → bool {
     return b ≽ 48 and b ≼ 57
 }
 
@@ -74,7 +74,7 @@ fn intern_str(mut JsonCursor c, string s) → string {
     return s
 }
 
-fn hex_digit(int b) → int {
+fn hex_digit(signed b) → signed {
     if b ≽ 48 and b ≼ 57 then return b - 48
 
     if b ≽ 97 and b ≼ 102 then return b - 87
@@ -84,7 +84,7 @@ fn hex_digit(int b) → int {
     return -1
 }
 
-fn append_utf8_scalar(mut list<b8> out, int cp) → void {
+fn append_utf8_scalar(mut list<b8> out, signed cp) → void {
     if cp ≼ 127 {
         out.append((cp ↦ u8 ⊥ 0) ↦ b8)
     }
@@ -105,16 +105,16 @@ fn append_utf8_scalar(mut list<b8> out, int cp) → void {
     }
 }
 
-fn read_hex4(ref list<b8> bv, mut JsonCursor c) → int {
+fn read_hex4(ref list<b8> bv, mut JsonCursor c) → signed {
     if c.pos + 4 ≻ c.byte_len {
         c.ok ← false
         return -1
     }
 
-    let int d0 ← hex_digit(byte_at(bv, c.pos))
-    let int d1 ← hex_digit(byte_at(bv, c.pos + 1))
-    let int d2 ← hex_digit(byte_at(bv, c.pos + 2))
-    let int d3 ← hex_digit(byte_at(bv, c.pos + 3))
+    let signed d0 ← hex_digit(byte_at(bv, c.pos))
+    let signed d1 ← hex_digit(byte_at(bv, c.pos + 1))
+    let signed d2 ← hex_digit(byte_at(bv, c.pos + 2))
+    let signed d3 ← hex_digit(byte_at(bv, c.pos + 3))
 
     if d0 ≺ 0 or d1 ≺ 0 or d2 ≺ 0 or d3 ≺ 0 {
         c.ok ← false
@@ -125,13 +125,13 @@ fn read_hex4(ref list<b8> bv, mut JsonCursor c) → int {
     return d0 * 4096 + d1 * 256 + d2 * 16 + d3
 }
 
-fn slice_raw_bytes(ref list<b8> bv, JsonCursor c, int start, int end) → string {
+fn slice_raw_bytes(ref list<b8> bv, JsonCursor c, signed start, signed end) → string {
     let _ ? ← c
 
     if end ≼ start then return ""
 
     mut list<b8> out ← []
-    mut int i ← start
+    mut signed i ← start
 
     for ∞ while i ≺ end {
         out.append(bv[i])
@@ -141,9 +141,9 @@ fn slice_raw_bytes(ref list<b8> bv, JsonCursor c, int start, int end) → string
     return out ↦ string ⊥ ""
 }
 
-fn unescape_string(ref list<b8> bv, mut JsonCursor c, int start, int first_esc) → string {
+fn unescape_string(ref list<b8> bv, mut JsonCursor c, signed start, signed first_esc) → string {
     mut list<b8> out ← []
-    mut int i ← start
+    mut signed i ← start
 
     for ∞ while i ≺ first_esc {
         out.append(bv[i])
@@ -153,7 +153,7 @@ fn unescape_string(ref list<b8> bv, mut JsonCursor c, int start, int first_esc) 
     c.pos ← first_esc
 
     for ∞ while c.pos ≺ c.byte_len {
-        let int b ← byte_at(bv, c.pos)
+        let signed b ← byte_at(bv, c.pos)
 
         if b ≡ 34 {
             c.pos ↑
@@ -171,7 +171,7 @@ fn unescape_string(ref list<b8> bv, mut JsonCursor c, int start, int first_esc) 
             return ""
         }
 
-        let int esc ← byte_at(bv, c.pos + 1)
+        let signed esc ← byte_at(bv, c.pos + 1)
         c.pos ← c.pos + 2
 
         if esc ≡ 34 or esc ≡ 92 or esc ≡ 47 {
@@ -193,14 +193,14 @@ fn unescape_string(ref list<b8> bv, mut JsonCursor c, int start, int first_esc) 
             out.append((12 ↦ u8 ⊥ 0) ↦ b8)
         }
         elif esc ≡ 117 {
-            let int hi ← read_hex4(bv, mut c)
+            let signed hi ← read_hex4(bv, mut c)
 
             if hi ≺ 0 then return ""
 
             if hi ≽ 55296 and hi ≼ 56319 {
                 if c.pos + 2 ≼ c.byte_len and byte_at(bv, c.pos) ≡ 92 and byte_at(bv, c.pos + 1) ≡ 117 {
                     c.pos ← c.pos + 2
-                    let int lo ← read_hex4(bv, mut c)
+                    let signed lo ← read_hex4(bv, mut c)
 
                     if lo ≽ 56320 and lo ≼ 57343 {
                         append_utf8_scalar(mut out, 65536 + (hi - 55296) * 1024 + (lo - 56320))
@@ -235,11 +235,11 @@ fn parse_string_raw(ref list<b8> bv, mut JsonCursor c) → string {
         return ""
     }
 
-    let int start ← c.pos + 1
-    mut int i ← start
+    let signed start ← c.pos + 1
+    mut signed i ← start
 
     for ∞ while i ≺ c.byte_len {
-        let int b ← byte_at(bv, i)
+        let signed b ← byte_at(bv, i)
 
         if b ≡ 34 {
             c.pos ← i + 1
@@ -266,7 +266,7 @@ fn skip_string(ref list<b8> bv, mut JsonCursor c) → void {
     c.pos ↑
 
     for ∞ while c.pos ≺ c.byte_len {
-        let int b ← byte_at(bv, c.pos)
+        let signed b ← byte_at(bv, c.pos)
 
         if b ≡ 34 {
             c.pos ↑
@@ -292,7 +292,7 @@ fn skip_value(ref list<b8> bv, mut JsonCursor c) → void {
         return
     }
 
-    let int b ← byte_at(bv, c.pos)
+    let signed b ← byte_at(bv, c.pos)
 
     if b ≡ 34 {
         skip_string(bv, mut c)
@@ -300,10 +300,10 @@ fn skip_value(ref list<b8> bv, mut JsonCursor c) → void {
     }
 
     if b ≡ 123 or b ≡ 91 {
-        mut int depth ← 0
+        mut signed depth ← 0
 
         for ∞ while c.pos ≺ c.byte_len {
-            let int ch ← byte_at(bv, c.pos)
+            let signed ch ← byte_at(bv, c.pos)
 
             if ch ≡ 34 {
                 skip_string(bv, mut c)
@@ -328,7 +328,7 @@ fn skip_value(ref list<b8> bv, mut JsonCursor c) → void {
     }
 
     for ∞ while c.pos ≺ c.byte_len {
-        let int ch ← byte_at(bv, c.pos)
+        let signed ch ← byte_at(bv, c.pos)
 
         if is_ws(ch) or ch ≡ 44 or ch ≡ 125 or ch ≡ 93 then return
 
@@ -337,7 +337,7 @@ fn skip_value(ref list<b8> bv, mut JsonCursor c) → void {
 }
 
 fn parse_number(ref list<b8> bv, mut JsonCursor c) → value {
-    let int start ← c.pos
+    let signed start ← c.pos
     mut bool is_float ← false
 
     if c.pos ≺ c.byte_len and byte_at(bv, c.pos) ≡ 45 {
@@ -345,7 +345,7 @@ fn parse_number(ref list<b8> bv, mut JsonCursor c) → value {
     }
 
     for ∞ while c.pos ≺ c.byte_len {
-        let int b ← byte_at(bv, c.pos)
+        let signed b ← byte_at(bv, c.pos)
 
         if is_digit(b) {
             c.pos ↑
@@ -383,7 +383,7 @@ fn parse_number(ref list<b8> bv, mut JsonCursor c) → value {
 
     if tok.length() ≼ 18 {
         do {
-            return (tok ↦ int) ↦ value
+            return (tok ↦ signed) ↦ value
         }
         catch err {
             let _ ? ← err
@@ -397,7 +397,7 @@ fn parse_number(ref list<b8> bv, mut JsonCursor c) → value {
         let inf lowest ← -9223372036854775808
         let inf highest ← 9223372036854775807
 
-        if exact ≽ lowest and exact ≼ highest then return (exact ↦ int) ↦ value
+        if exact ≽ lowest and exact ≼ highest then return (exact ↦ signed) ↦ value
 
         return exact ↦ value
     }
@@ -410,14 +410,14 @@ fn parse_number(ref list<b8> bv, mut JsonCursor c) → value {
 
 fn parse_keyword(ref list<b8> bv, mut JsonCursor c, string kw, value out) → value {
     let ref list<b8> kb ← kw.bytes()
-    let int klen ← kb.length()
+    let signed klen ← kb.length()
 
     if c.pos + klen ≻ c.byte_len {
         c.ok ← false
         return null
     }
 
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ klen {
         if byte_at(bv, c.pos + i) ≢ byte_at(kb, i) {
@@ -454,7 +454,7 @@ fn parse_array(ref list<b8> bv, mut JsonCursor c) → value {
             return null
         }
 
-        let int delim ← byte_at(bv, c.pos)
+        let signed delim ← byte_at(bv, c.pos)
 
         if delim ≡ 93 {
             c.pos ↑
@@ -521,7 +521,7 @@ fn parse_object(ref list<b8> bv, mut JsonCursor c) → value {
             return null
         }
 
-        let int delim ← byte_at(bv, c.pos)
+        let signed delim ← byte_at(bv, c.pos)
 
         if delim ≡ 125 {
             c.pos ↑
@@ -549,7 +549,7 @@ fn parse_value(ref list<b8> bv, mut JsonCursor c) → value {
         return null
     }
 
-    let int b ← byte_at(bv, c.pos)
+    let signed b ← byte_at(bv, c.pos)
 
     if b ≡ 123 then return parse_object(bv, mut c)
 
@@ -575,7 +575,7 @@ fn parse_value(ref list<b8> bv, mut JsonCursor c) → value {
 @ public
 fn parse_text(string text, bool skip_unused) → ParseOutcome {
     ref list<b8> bv ← text.bytes()
-    let int blen ← bv.length()
+    let signed blen ← bv.length()
     mut JsonCursor c ← JsonCursor { src ← text, byte_len ← blen, is_ascii ← blen ≡ text.length(), skip_unused ← skip_unused, pos ← 0, ok ← true, saw_wrapper ← false, intern ← empty }
     let value root ← parse_value(bv, mut c)
     skip_ws(bv, mut c)

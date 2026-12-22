@@ -11,8 +11,8 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn overflow(int x) → int {
-    let int result ← x * 3 + 1
+fn overflow(signed x) → signed {
+    let signed result ← x * 3 + 1
     return result
 }
 

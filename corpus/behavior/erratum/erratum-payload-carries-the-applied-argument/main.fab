@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1040"]
 
 +++ faber
-functio lege(erratum<textus> e) → numerus {
+functio lege(erratum<textus> e) → signatus {
     redde e.payload
 }

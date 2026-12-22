@@ -575,7 +575,7 @@ impl<'a> FunctionBuilder<'a> {
                     && (term_ty != accumulator_ty
                         || !matches!(
                             self.normalized_type(accumulator_ty.semantic_id()),
-                            Type::Primitive(Primitive::Float | Primitive::Int)
+                            Type::Primitive(Primitive::Float | Primitive::Int | Primitive::Signed)
                                 | Type::SizedNumeric(
                                     Primitive::Float,
                                     radix_types::NumericWidth::F32 | radix_types::NumericWidth::F64
@@ -1510,7 +1510,7 @@ impl<'a> FunctionBuilder<'a> {
             let integer_element = |ty: TypeId| {
                 matches!(
                     self.normalized_type(ty),
-                    Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
+                    Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _)
                 )
             };
             let compatible = (tensor_primary.is_some()
@@ -1540,7 +1540,7 @@ impl<'a> FunctionBuilder<'a> {
             }
             let safe_carrier = |axis: &HirExpression| match axis.ty.map(|ty| self.normalized_type(ty)) {
                 Some(Type::Range(element, _)) => match self.normalized_type(*element) {
-                    Type::Primitive(Primitive::Int) => true,
+                    Type::Primitive(Primitive::Int | Primitive::Signed) => true,
                     Type::SizedNumeric(Primitive::Int, width) => width
                         .integer_range()
                         .is_some_and(|(min, max)| min >= i128::from(i64::MIN) && max <= i128::from(i64::MAX)),
@@ -1711,7 +1711,9 @@ impl<'a> FunctionBuilder<'a> {
                 )
                 && let Some((min, max)) = match self.normalized_type(element) {
                     Type::SizedNumeric(Primitive::Int, width) => width.integer_range(),
-                    Type::Primitive(Primitive::Int) => Some((i128::from(i64::MIN), i128::from(i64::MAX))),
+                    Type::Primitive(Primitive::Int | Primitive::Signed) => {
+                        Some((i128::from(i64::MIN), i128::from(i64::MAX)))
+                    }
                     _ => None,
                 }
             {

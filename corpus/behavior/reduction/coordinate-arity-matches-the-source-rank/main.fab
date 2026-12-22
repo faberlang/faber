@@ -5,6 +5,6 @@ diagnostics = ["E0910"]
 
 +++ faber
 
-functio sum(matrix<numerus, [2, 3]> xs) → numerus {
+functio sum(matrix<signatus, [2, 3]> xs) → signatus {
     redde reducta via summa ex xs apud [i]
 }

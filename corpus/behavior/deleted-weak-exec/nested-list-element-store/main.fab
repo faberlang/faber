@@ -10,7 +10,7 @@ import from "norma:console"
 
 # A store through two indices writes the inner element.
 main {
-    mut list<list<int>> grid ← [[1, 2], [3, 4]]
+    mut list<list<signed>> grid ← [[1, 2], [3, 4]]
     grid[1][0] ← 30
     console.out ⇇ "§\n"(grid[1][0])
     console.out ⇇ "§\n"(grid[0][0])

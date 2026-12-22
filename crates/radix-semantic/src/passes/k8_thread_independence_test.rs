@@ -73,7 +73,7 @@ fn rejected_id(source: &str, expected_id: DiagnosticId) {
 
 fn body(statements: &str) -> String {
     format!(
-        "incipit {{\n varia tensor<numerus, [4]> grid ← vacua\n itera ex grid apud [i] filum lane sit value {{\n {statements}\n }}\n }}"
+        "incipit {{\n varia tensor<signatus, [4]> grid ← vacua\n itera ex grid apud [i] filum lane sit value {{\n {statements}\n }}\n }}"
     )
 }
 
@@ -293,8 +293,8 @@ functio view_read<magnitudo N>(tensor<i32, [N, N]> src,
 fn nested_lane_permutations_keep_the_composed_coordinate_rule() {
     rejected_lane(
         r"@ nucleum
-functio nested<magnitudo N, magnitudo P>(tensor<numerus, [N, P]> src,
-        varia tensor<numerus, [P, N]> o) → vacuum {
+functio nested<magnitudo N, magnitudo P>(tensor<signatus, [N, P]> src,
+        varia tensor<signatus, [P, N]> o) → vacuum {
     itera ex src apud [i, p] filum lane sit outer {
         itera ex src apud [j, q] filum lane sit inner { o[[q, j]] ← inner }
     }
@@ -317,7 +317,7 @@ fn escaping_throw_in_filum_lane_is_admitted() {
     // order, delivered at loop completion, or at the next host read or the
     // `fac gregatim` handler inside it); the corpus pins that rule, not this gate.
     accepted(
-        r#"functio implere(tensor<numerus, [4]> fons, varia tensor<numerus, [4]> meta) → vacuum ⇥ textus {
+        r#"functio implere(tensor<signatus, [4]> fons, varia tensor<signatus, [4]> meta) → vacuum ⇥ textus {
     itera ex fons apud [i] filum lane sit value {
         meta[i] ← value
         si i ≡ 2 { iace "cadit" }
@@ -332,7 +332,7 @@ fn escaping_error_from_failable_helper_is_admitted() {
     // call's effect scan is clean, so nothing here refuses the escaping error.
     accepted(
         r#"functio iaculans() → vacuum ⇥ textus { iace "auxilium" }
-functio implere(tensor<numerus, [4]> fons, varia tensor<numerus, [4]> meta) → vacuum ⇥ textus {
+functio implere(tensor<signatus, [4]> fons, varia tensor<signatus, [4]> meta) → vacuum ⇥ textus {
     itera ex fons apud [i] filum lane sit value {
         meta[i] ← value
         si i ≡ 2 { iaculans() }
@@ -345,7 +345,7 @@ functio implere(tensor<numerus, [4]> fons, varia tensor<numerus, [4]> meta) → 
 fn print_after_filum_loop_and_in_plain_loop_is_admitted() {
     accepted(
         r"incipit {
-    varia tensor<numerus, [4]> grid ← vacua
+    varia tensor<signatus, [4]> grid ← vacua
     itera ex grid apud [i] filum lane sit value { }
     nota 1
     itera ex grid apud [j] sit value { nota value }
@@ -363,9 +363,9 @@ fn non_own_coordinate_write_rejected() {
 fn hidden_mutating_call_write_rejected() {
     rejected(
         r"
-functio poke(varia tensor<numerus, [4]> target) → vacuum { target[0] ← 9 }
+functio poke(varia tensor<signatus, [4]> target) → vacuum { target[0] ← 9 }
 incipit {
-    varia tensor<numerus, [4]> grid ← vacua
+    varia tensor<signatus, [4]> grid ← vacua
     itera ex grid apud [i] filum lane sit value {
         grid[i] ← value
         poke(varia grid)
@@ -377,12 +377,12 @@ incipit {
     rejected(
         r"
 genus Counter {
-    varia numerus count
-    functio accipe(numerus index) → numerus { ego.count ← ego.count + 1
+    varia signatus count
+    functio accipe(signatus index) → signatus { ego.count ← ego.count + 1
         redde ego.count }
 }
 incipit {
-    varia tensor<numerus, [4]> grid ← vacua
+    varia tensor<signatus, [4]> grid ← vacua
     varia Counter counter ← Counter { count = 0 }
     itera ex grid apud [i] filum lane sit value {
         grid[i] ← value
@@ -401,15 +401,15 @@ fn snapshot_of_a_later_mutated_source_is_not_its_live_alias() {
     // write through `i1` and the read through `i2` share one address.
     rejected(
         r"incipit {
-    varia tensor<numerus, [3]> row ← vacua
-    varia tensor<numerus, [3, 3]> cache ← vacua
-    varia numerus m ← 0
-    sit numerus i1 ← m
+    varia tensor<signatus, [3]> row ← vacua
+    varia tensor<signatus, [3, 3]> cache ← vacua
+    varia signatus m ← 0
+    sit signatus i1 ← m
     m ← 2
-    sit numerus i2 ← m
+    sit signatus i2 ← m
     itera ex row apud [j] filum lane sit value {
         cache[[i1, j]] ← value
-        sit numerus x ← cache.accipe([i2, j])
+        sit signatus x ← cache.accipe([i2, j])
     }
 }",
         "written_storage_neighbor_read",
@@ -418,12 +418,12 @@ fn snapshot_of_a_later_mutated_source_is_not_its_live_alias() {
     // it is not a write at the live mutable's address.
     rejected(
         r"incipit {
-    varia tensor<numerus, [3]> row ← vacua
-    varia tensor<numerus, [3, 3]> cache ← vacua
-    varia numerus m ← 0
+    varia tensor<signatus, [3]> row ← vacua
+    varia tensor<signatus, [3, 3]> cache ← vacua
+    varia signatus m ← 0
     m ← 2
     itera ex row apud [j] filum lane sit value {
-        sit numerus i ← m
+        sit signatus i ← m
         cache[[i, j]] ← value
     }
 }",
@@ -433,13 +433,13 @@ fn snapshot_of_a_later_mutated_source_is_not_its_live_alias() {
     // a snapshot of a value-stable source keeps resolving through it.
     accepted(
         r"incipit {
-    varia tensor<numerus, [3]> row ← vacua
-    varia tensor<numerus, [3, 3]> cache ← vacua
-    varia numerus m ← 2
+    varia tensor<signatus, [3]> row ← vacua
+    varia tensor<signatus, [3, 3]> cache ← vacua
+    varia signatus m ← 2
     itera ex row apud [j] filum lane sit value {
         cache[[m, j]] ← value
-        sit numerus jj ← j
-        sit numerus x ← cache.accipe([m, jj])
+        sit signatus jj ← j
+        sit signatus x ← cache.accipe([m, jj])
     }
 }",
     );
@@ -476,21 +476,21 @@ fn initializer_expansion_work_is_memoized_and_capped() {
 fn multiple_fields_through_a_direct_alias_share_the_owned_row() {
     accepted(
         r"incipit {
-    varia tensor<numerus, [4, 3]> grid ← vacua
-    varia tensor<numerus, [4, 3]> alias ← grid
-    varia tensor<numerus, [4]> lanes ← vacua
+    varia tensor<signatus, [4, 3]> grid ← vacua
+    varia tensor<signatus, [4, 3]> alias ← grid
+    varia tensor<signatus, [4]> lanes ← vacua
     itera ex lanes apud [i] filum lane sit value {
         grid[[i, 0]] ← value
         alias[[i, 1]] ← value + 1
-        sit numerus total ← grid[[i, 0]] + alias[[i, 1]]
+        sit signatus total ← grid[[i, 0]] + alias[[i, 1]]
     }
 }",
     );
     rejected(
         r"incipit {
-    varia tensor<numerus, [4, 3]> grid ← vacua
-    varia tensor<numerus, [4, 3]> alias ← grid
-    varia tensor<numerus, [4]> lanes ← vacua
+    varia tensor<signatus, [4, 3]> grid ← vacua
+    varia tensor<signatus, [4, 3]> alias ← grid
+    varia tensor<signatus, [4]> lanes ← vacua
     itera ex lanes apud [i] filum lane sit value {
         grid[[i, 0]] ← value
         alias[[i + 1, 1]] ← value + 1
@@ -514,7 +514,7 @@ fn same_flattened_pitch_row_writes_are_admitted() {
             scratch[[i * 4 + j]] ← value
             scratch[[i * 4 + j]] ← scratch[[i * 4 + j]] + value
         }
-        sit numerus caput ← scratch[[i * 4]]
+        sit signatus caput ← scratch[[i * 4]]
         scratch[[i * 4 + 3]] ← caput
     }
 }",
@@ -549,14 +549,14 @@ fn pure_value_method_call_is_not_an_access() {
     // A registered value method on a scalar receiver reads no storage: the
     // call must prove, not decline as an unproved effect.
     accepted(&body(
-        "sit numerus magnitude ← value.abs()\n grid[i] ← value + magnitude",
+        "sit signatus magnitude ← value.abs()\n grid[i] ← value + magnitude",
     ));
 }
 
 #[test]
 fn neighbor_read_of_written_tensor_rejected() {
     rejected(
-        &body("sit numerus prior ← grid[i + 1]\n grid[i] ← prior"),
+        &body("sit signatus prior ← grid[i + 1]\n grid[i] ← prior"),
         "written_storage_neighbor_read",
     );
     rejected(
@@ -569,8 +569,8 @@ fn neighbor_read_of_written_tensor_rejected() {
 fn direct_alias_neighbor_rejected() {
     rejected(
         r"incipit {
-    varia tensor<numerus, [4]> grid ← vacua
-    varia tensor<numerus, [4]> alias ← grid
+    varia tensor<signatus, [4]> grid ← vacua
+    varia tensor<signatus, [4]> alias ← grid
     itera ex grid apud [i] filum lane sit value {
         grid[i] ← alias[i + 1]
     }
@@ -580,9 +580,9 @@ fn direct_alias_neighbor_rejected() {
     // A later rebind cannot erase a possible storage root, including branches.
     rejected(
         r"incipit {
-    varia tensor<numerus, [4]> grid ← vacua
-    varia tensor<numerus, [4]> other ← vacua
-    varia tensor<numerus, [4]> alias ← other
+    varia tensor<signatus, [4]> grid ← vacua
+    varia tensor<signatus, [4]> other ← vacua
+    varia tensor<signatus, [4]> alias ← other
     si verum { alias ← grid }
     itera ex grid apud [i] filum lane sit value {
         grid[i] ← alias[i + 1]
@@ -596,11 +596,11 @@ fn direct_alias_neighbor_rejected() {
 fn field_alias_neighbor_rejected() {
     rejected(
         r"
-genus Holder { varia tensor<numerus, [4]> data }
+genus Holder { varia tensor<signatus, [4]> data }
 incipit {
-    varia tensor<numerus, [4]> grid ← vacua
+    varia tensor<signatus, [4]> grid ← vacua
     varia Holder holder ← Holder { data = grid }
-    varia tensor<numerus, [4]> alias ← holder.data
+    varia tensor<signatus, [4]> alias ← holder.data
     itera ex grid apud [i] filum lane sit value {
         grid[i] ← alias[i + 1]
     }
@@ -613,9 +613,9 @@ incipit {
 fn transformed_view_neighbor_rejected() {
     rejected(
         r"incipit {
-    varia tensor<numerus, [2, 2]> grid ← vacua
+    varia tensor<signatus, [2, 2]> grid ← vacua
     itera ex grid apud [i, j] filum lane sit value {
-        sit numerus neighbor ← grid.transpose().accipe([i, j])
+        sit signatus neighbor ← grid.transpose().accipe([i, j])
         grid.ponde([i, j], neighbor)
     }
 }",
@@ -623,10 +623,10 @@ fn transformed_view_neighbor_rejected() {
     );
     rejected(
         r"incipit {
-    varia tensor<numerus, [4]> grid ← vacua
-    varia tensor<numerus, [3]> lanes ← vacua
+    varia tensor<signatus, [4]> grid ← vacua
+    varia tensor<signatus, [3]> lanes ← vacua
     itera ex lanes apud [i] filum lane sit value {
-        sit numerus neighbor ← grid.sectio(1, 4).accipe([i])
+        sit signatus neighbor ← grid.sectio(1, 4).accipe([i])
         grid[i] ← neighbor
     }
 }",
@@ -639,9 +639,9 @@ fn tensor_source_conversion_keeps_unknown_decline() {
     // A cross-family representation bridge is not a freshness proof.
     rejected(
         r"incipit {
-    varia tensor<numerus, [4]> lanes ← vacua
-    sit sparsa<numerus, [4]> sparse ← lanes ↦ sparsa<numerus, [4]>
-    varia tensor<numerus, [4]> copy ← sparse ↦ tensor<numerus, [4]>
+    varia tensor<signatus, [4]> lanes ← vacua
+    sit sparsa<signatus, [4]> sparse ← lanes ↦ sparsa<signatus, [4]>
+    varia tensor<signatus, [4]> copy ← sparse ↦ tensor<signatus, [4]>
     itera ex lanes apud [i] filum lane sit value {
         copy[i] ← value
     }
@@ -654,8 +654,8 @@ fn tensor_source_conversion_keeps_unknown_decline() {
 fn outer_local_update_rejected() {
     rejected(
         r"incipit {
-    varia tensor<numerus, [4]> grid ← vacua
-    varia numerus total ← 0
+    varia tensor<signatus, [4]> grid ← vacua
+    varia signatus total ← 0
     itera ex grid apud [i] filum lane sit value {
         total ← total + value
     }
@@ -667,7 +667,7 @@ fn outer_local_update_rejected() {
 #[test]
 fn iteration_local_update_accepted() {
     accepted(&body(
-        "varia numerus local ← value\n local ← local + 1\n local ↑\n grid[i] ← local",
+        "varia signatus local ← value\n local ← local + 1\n local ↑\n grid[i] ← local",
     ));
 }
 
@@ -675,8 +675,8 @@ fn iteration_local_update_accepted() {
 fn ordinary_non_thread_loop_unchanged() {
     accepted(
         r"incipit {
-    varia tensor<numerus, [4]> grid ← vacua
-    varia numerus total ← 0
+    varia tensor<signatus, [4]> grid ← vacua
+    varia signatus total ← 0
     itera ex grid apud [i] sit value {
         total ← total + grid[i + 1]
         grid[0] ← total
@@ -736,9 +736,9 @@ fn group_outer_lane_inner_composes_coordinates_but_nested_group_is_refused() {
         }
     }
     let source = r"incipit {
-        varia tensor<numerus, [2]> rows ← vacua
-        varia tensor<numerus, [3]> cols ← vacua
-        varia tensor<numerus, [2, 3]> grid ← vacua
+        varia tensor<signatus, [2]> rows ← vacua
+        varia tensor<signatus, [3]> cols ← vacua
+        varia tensor<signatus, [2, 3]> grid ← vacua
         itera ex rows apud [i] filum lane sit row {
             itera ex cols apud [j] filum lane sit col {
                 grid[[i, j]] ← row + col

@@ -15,7 +15,7 @@ import from "norma:console"
 # `⇇` has no reporting channel: a push past the maximum aborts the run
 # before anything is printed.
 main {
-    mut list<int, [1 … 2]> xs ← [1]
+    mut list<signed, [1 … 2]> xs ← [1]
     xs ⇇ 2
     xs ⇇ 3
     console.out ⇇ "unreachable\n"

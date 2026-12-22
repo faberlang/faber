@@ -28,7 +28,7 @@ fn backward_companion_name_registered_in_resolver() {
     let source = r#"
 @ radix lane "air"
 @ radix backward "mul_backward"
-functio mul_pair(numerus a, numerus b) → numerus {
+functio mul_pair(signatus a, signatus b) → signatus {
     redde a + b
 }
 "#;
@@ -79,13 +79,13 @@ fn backward_companion_no_sem001_on_call() {
         r#"
 @ radix lane "air"
 @ radix backward "mul_backward"
-functio mul_pair(numerus a, numerus b) → numerus {
+functio mul_pair(signatus a, signatus b) → signatus {
     redde a + b
 }
 
 incipit {
-    sit numerus x ← 5
-    sit numerus result ← mul_pair(x, x)
+    sit signatus x ← 5
+    sit signatus result ← mul_pair(x, x)
     nota result
 }
 "#,
@@ -112,7 +112,7 @@ fn unknown_names_still_produce_sem001() {
     let (_, errors) = analyze(
         r"
 incipit {
-    sit numerus result ← non_existent_func()
+    sit signatus result ← non_existent_func()
     nota result
 }
 ",
@@ -131,7 +131,7 @@ fn backward_without_air_lane_not_preregistered() {
     let source = r#"
 @ radix lane "mir"
 @ radix backward "wrong_backward"
-functio f(numerus a) → numerus {
+functio f(signatus a) → signatus {
     redde a
 }
 "#;
@@ -164,7 +164,7 @@ fn predeclared_def_id_consumed_by_radix_lane_collect() {
     let source = r#"
 @ radix lane "air"
 @ radix backward "my_backward"
-functio f(numerus a) → numerus {
+functio f(signatus a) → signatus {
     redde a
 }
 "#;

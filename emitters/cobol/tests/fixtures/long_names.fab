@@ -2,23 +2,23 @@
 locale = "en"
 
 +++ faber
-fn a_b_c_d_e_f_g_h_i_j_k_l_m_n(int v) → int {
+fn a_b_c_d_e_f_g_h_i_j_k_l_m_n(signed v) → signed {
     return v + 1
 }
 
-fn a_very_long_function_name_that_exceeds_thirty_one(int v) → int {
+fn a_very_long_function_name_that_exceeds_thirty_one(signed v) → signed {
     return v * 2
 }
 
-fn a_very_long_function_name_that_exceeds_thirty_two(int v) → int {
+fn a_very_long_function_name_that_exceeds_thirty_two(signed v) → signed {
     return v * 3
 }
 
-fn compute_order_total_price_with_tax(int v) → int {
+fn compute_order_total_price_with_tax(signed v) → signed {
     return a_b_c_d_e_f_g_h_i_j_k_l_m_n(v) + 100
 }
 
-fn x_y_z_x_y_z_x_y_z_x_y_z_x_y_z_x_y_z(int v) → int {
+fn x_y_z_x_y_z_x_y_z_x_y_z_x_y_z_x_y_z(signed v) → signed {
     return v - 1
 }
 

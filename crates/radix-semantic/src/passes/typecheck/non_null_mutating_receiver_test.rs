@@ -15,7 +15,7 @@ use crate::test_support;
 use crate::{SemanticErrorKind, WarningKind};
 
 const ISSUE: &str = "imperativus_operator_method_requires_varia_receiver";
-const PRELUDE: &str = "functio forte() → lista<numerus> ∪ nihil { redde [1, 2] }\n";
+const PRELUDE: &str = "functio forte() → lista<signatus> ∪ nihil { redde [1, 2] }\n";
 
 fn arg<'a>(err: &'a crate::SemanticError, name: &str) -> Option<&'a str> {
     err.args
@@ -27,7 +27,7 @@ fn arg<'a>(err: &'a crate::SemanticError, name: &str) -> Option<&'a str> {
 #[test]
 fn constant_optional_list_non_null_append_is_rejected() {
     let source = format!(
-        "{PRELUDE}incipit {{\n    sit lista<numerus> ∪ nihil xs ← forte()\n    xs!appende(1)\n}}"
+        "{PRELUDE}incipit {{\n    sit lista<signatus> ∪ nihil xs ← forte()\n    xs!appende(1)\n}}"
     );
     let result = test_support::analyze_source_la(&source);
     let err = result
@@ -43,7 +43,7 @@ fn constant_optional_list_non_null_remove_is_rejected() {
     // Value-returning in-place mutator: the registry predicate, not the
     // return type, decides.
     let source = format!(
-        "{PRELUDE}incipit {{\n    sit lista<numerus> ∪ nihil xs ← forte()\n    xs!detrahe()\n}}"
+        "{PRELUDE}incipit {{\n    sit lista<signatus> ∪ nihil xs ← forte()\n    xs!detrahe()\n}}"
     );
     test_support::assert_rejects_with_id_la(
         &source,
@@ -54,7 +54,7 @@ fn constant_optional_list_non_null_remove_is_rejected() {
 #[test]
 fn mutable_optional_list_non_null_append_is_accepted() {
     let source = format!(
-        "{PRELUDE}incipit {{\n    varia lista<numerus> ∪ nihil xs ← forte()\n    xs!appende(1)\n    nota xs\n}}"
+        "{PRELUDE}incipit {{\n    varia lista<signatus> ∪ nihil xs ← forte()\n    xs!appende(1)\n    nota xs\n}}"
     );
     let result = test_support::analyze_source_la(&source);
     assert!(result.is_ok(), "diagnostics: {:?}", result.diagnostics);
@@ -71,7 +71,7 @@ fn mutable_optional_list_non_null_append_is_accepted() {
 #[test]
 fn constant_optional_list_non_null_read_is_accepted() {
     let source = format!(
-        "{PRELUDE}incipit {{\n    sit lista<numerus> ∪ nihil xs ← forte()\n    nota xs!longitudo()\n}}"
+        "{PRELUDE}incipit {{\n    sit lista<signatus> ∪ nihil xs ← forte()\n    nota xs!longitudo()\n}}"
     );
     test_support::assert_accepts_la(&source);
 }
@@ -79,7 +79,7 @@ fn constant_optional_list_non_null_read_is_accepted() {
 #[test]
 fn sem020_names_binding_and_method_on_direct_receiver() {
     let result = test_support::analyze_source_la(
-        "incipit {\n    sit lista<numerus> xs ← [3, 1, 2]\n    xs.appende(4)\n}",
+        "incipit {\n    sit lista<signatus> xs ← [3, 1, 2]\n    xs.appende(4)\n}",
     );
     let err = result
         .diagnostics
@@ -93,7 +93,7 @@ fn sem020_names_binding_and_method_on_direct_receiver() {
 #[test]
 fn sem020_names_binding_and_method_through_non_null() {
     let source = format!(
-        "{PRELUDE}incipit {{\n    sit lista<numerus> ∪ nihil ys ← forte()\n    ys!appende(1)\n}}"
+        "{PRELUDE}incipit {{\n    sit lista<signatus> ∪ nihil ys ← forte()\n    ys!appende(1)\n}}"
     );
     let result = test_support::analyze_source_la(&source);
     let err = result

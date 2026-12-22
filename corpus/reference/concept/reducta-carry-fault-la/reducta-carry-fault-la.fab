@@ -16,7 +16,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio accipe_positivum(numerus x) → numerus ⇥ textus {
+functio accipe_positivum(signatus x) → signatus ⇥ textus {
     si x ≺ 0 {
         iace "elementum negativum"
     }
@@ -25,12 +25,12 @@ functio accipe_positivum(numerus x) → numerus ⇥ textus {
 }
 
 incipit {
-    varia numerus fructus ← 99
+    varia signatus fructus ← 99
     varia textus captum ← "nullum"
 
     fac {
         fructus ← reducta ex [3, 4, -1, 8] fer 0 ut acc sit x {
-            sit numerus v ← accipe_positivum(x)
+            sit signatus v ← accipe_positivum(x)
             redde acc + v
         }
     } cape err {

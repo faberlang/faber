@@ -11,26 +11,26 @@ importa ex "norma:console"
 # A field read through a `∪` of nominal members projects each live member.
 genus Circulus {
     varia textus nomen
-    varia numerus radius
+    varia signatus radius
 
-    functio area() → numerus {
+    functio area() → signatus {
         redde 3 * ego.radius * ego.radius
     }
 
-    functio scala(numerus k) → numerus {
+    functio scala(signatus k) → signatus {
         redde k * ego.radius
     }
 }
 
 genus Quadratum {
     varia textus nomen
-    varia numerus latus
+    varia signatus latus
 
-    functio area() → numerus {
+    functio area() → signatus {
         redde ego.latus * ego.latus
     }
 
-    functio scala(numerus k) → numerus {
+    functio scala(signatus k) → signatus {
         redde k + ego.latus
     }
 }

@@ -22,8 +22,8 @@ main {
     let vector<f32, [3]> y ← [0.0, 1.0, 0.0] ↦ vector<f32, [3]>
     console.out ⇇ "§\n"( vector.cross(y, x))
     assert vector.dot(x, x) ≡ 1.0
-    let vector<int, [2]> p ← [3, 4] ↦ vector<int, [2]>
-    let vector<int, [2]> q ← [1, 2] ↦ vector<int, [2]>
+    let vector<signed, [2]> p ← [3, 4] ↦ vector<signed, [2]>
+    let vector<signed, [2]> q ← [1, 2] ↦ vector<signed, [2]>
     console.out ⇇ "§\n"( vector.dot(p, q))
 }
 

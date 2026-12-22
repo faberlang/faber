@@ -9,15 +9,15 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # The inclusive end exercises u64::MAX; the other range starts above i64::MAX.
-fn zero() → int {
+fn zero() → signed {
     return 0
 }
 
-fn negative() → int {
+fn negative() → signed {
     return -1
 }
 
-fn six() → int {
+fn six() → signed {
     return 6
 }
 

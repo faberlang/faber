@@ -7,8 +7,8 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn probe(string s) → int ⇥ string {
-    console.out ⇇ "§\n"(s ↦ int)
+fn probe(string s) → signed ⇥ string {
+    console.out ⇇ "§\n"(s ↦ signed)
     return 7
 }
 

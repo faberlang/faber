@@ -26,7 +26,7 @@ import from "norma:console"
 # shows the same for a container: `b.append(2)` reaches `a`, `b ← [9]` does not.
 
 class BoxProbe {
-    mut int v = 0
+    mut signed v = 0
 }
 
 main {
@@ -38,8 +38,8 @@ main {
     console.out ⇇ "§\n"(a.v)
     console.out ⇇ "§\n"(b.v)
 
-    mut list<int> c ← [1]
-    mut list<int> d ← c
+    mut list<signed> c ← [1]
+    mut list<signed> d ← c
     d.append(2)
     d ← [9]
     console.out ⇇ "§\n"(c)

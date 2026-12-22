@@ -7,7 +7,7 @@ use radix_semantic::PassConfig;
 
 #[test]
 fn reduction_prelude_witness_controls_emission() {
-    let source = "functio f(tensor<numerus, [4]> xs) → fractus { redde ∑ ex xs sit x ↦ fractus { redde x } }";
+    let source = "functio f(tensor<signatus, [4]> xs) → fractus { redde ∑ ex xs sit x ↦ fractus { redde x } }";
     let parsed = parse(lex(source));
     assert!(parsed.success(), "{:?}", parsed.errors);
     let mut interner = parsed.interner;
@@ -317,11 +317,11 @@ fn lockstep_reduction_binder_conversions_reemit_in_both_locales() {
 fn ordinary_reduction_and_sort_keep_their_binder_bodies() {
     for (source, expected) in [
         (
-            "functio f(tensor<numerus, [4]> xs) → numerus { redde ∑ ex xs sit x ∴ x }",
+            "functio f(tensor<signatus, [4]> xs) → signatus { redde ∑ ex xs sit x ∴ x }",
             "sit x ∴ x",
         ),
         (
-            "functio f(lista<numerus> xs) { sit lista<numerus> a ← ordinata via ascendens ex xs sit p { redde p } }",
+            "functio f(lista<signatus> xs) { sit lista<signatus> a ← ordinata via ascendens ex xs sit p { redde p } }",
             "ordinata via ascendens ex xs sit p",
         ),
     ] {
@@ -350,7 +350,7 @@ fn ordinary_reduction_and_sort_keep_their_binder_bodies() {
 fn parameterized_policy_words_are_reemitted_verbatim() {
     for (source, form) in [
         (
-            "functio f(tensor<numerus, [4]> xs) → numerus { redde ∑ ex xs sit x ∴ x }",
+            "functio f(tensor<signatus, [4]> xs) → signatus { redde ∑ ex xs sit x ∴ x }",
             "reduction",
         ),
         (
@@ -358,7 +358,7 @@ fn parameterized_policy_words_are_reemitted_verbatim() {
             "scan",
         ),
         (
-            "functio f(lista<numerus> xs) { sit lista<numerus> a ← ordinata via ascendens ex xs sit p { redde p } }",
+            "functio f(lista<signatus> xs) { sit lista<signatus> a ← ordinata via ascendens ex xs sit p { redde p } }",
             "sort",
         ),
     ] {
@@ -432,8 +432,8 @@ fn parameterized_policy_words_are_reemitted_verbatim() {
 #[test]
 fn three_shape_named_body_round_trips_in_both_locales() {
     for (english, source) in [
-        (false, "functio f(numerus x) → numerus ∴ x * 2"),
-        (true, "fn f(int x) → int ∴ x * 2"),
+        (false, "functio f(signatus x) → signatus ∴ x * 2"),
+        (true, "fn f(signed x) → signed ∴ x * 2"),
     ] {
         let locale = Locale(english);
         let emit = |source: &str| {
@@ -466,11 +466,11 @@ fn three_shape_branch_comment_round_trips_in_both_locales() {
     for (english, source) in [
         (
             false,
-            "functio f(numerus x) → numerus {\n # before branch\n si x ≺ 0 ∴ 0 # negative\n secus ∴ x\n}",
+            "functio f(signatus x) → signatus {\n # before branch\n si x ≺ 0 ∴ 0 # negative\n secus ∴ x\n}",
         ),
         (
             true,
-            "fn f(int x) → int {\n # before branch\n if x ≺ 0 ∴ 0 # negative\n else ∴ x\n}",
+            "fn f(signed x) → signed {\n # before branch\n if x ≺ 0 ∴ 0 # negative\n else ∴ x\n}",
         ),
     ] {
         let locale = Locale(english);

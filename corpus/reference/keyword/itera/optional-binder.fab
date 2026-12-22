@@ -31,8 +31,8 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let list<int> values ← [2, 3]
-    mut int total ← 0
+    let list<signed> values ← [2, 3]
+    mut signed total ← 0
 
     for from values {
         total ← total + 1

@@ -99,8 +99,8 @@ main {
 
     # ------------------------------------------------ decimal against integer
     # The integer peer joins at scale 0, exactly: 4.2 is above 4 and below 5.
-    let int four ← 4
-    let int five ← 5
+    let signed four ← 4
+    let signed five ← 5
     console.out ⇇ "§\n"(a ≻ four)
     console.out ⇇ "§\n"(a ≺ five)
     console.out ⇇ "§\n"(a ≻ five)

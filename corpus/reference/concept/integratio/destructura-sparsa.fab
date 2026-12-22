@@ -47,8 +47,8 @@ import from "norma:console"
 # BACKEND:
 #   Go e2e whitelist — expression-valued block / typing not yet for Go.
 
-fn summa(list<int> numeri) → int {
-    return numeri.reduce(fn (int acc, int n) ∴ acc + n, 0)
+fn summa(list<signed> numeri) → signed {
+    return numeri.reduce(fn (signed acc, signed n) ∴ acc + n, 0)
 }
 
 main {
@@ -57,8 +57,8 @@ main {
     let _ omnes ← [0, spread prima, spread secunda, 5]
     let [initium, alterum, tertium] ← omnes
     console.out ⇇ "§\n"("caput: § § §"(initium, alterum, tertium))
-    let _ paria ← omnes.filter(fn (int n) ∴ n % 2 ≡ 0)
-    let _ aucta ← paria.map(fn (int n) → int {
+    let _ paria ← omnes.filter(fn (signed n) ∴ n % 2 ≡ 0)
+    let _ aucta ← paria.map(fn (signed n) → signed {
         return n + 10
     })
     console.out ⇇ "§\n"(summa(aucta))

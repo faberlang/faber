@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn remainder(int x, wrapping<u64> divisor) → int {
+fn remainder(signed x, wrapping<u64> divisor) → signed {
     return (x / 64) % divisor
 }
 

@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn zero_values(int count) → list<f32> {
+fn zero_values(signed count) → list<f32> {
     mut list<f32> values ← []
 
     for exclusive count let i {
@@ -17,7 +17,7 @@ fn zero_values(int count) → list<f32> {
     return values
 }
 
-fn solve(int count) → void ⇥ string {
+fn solve(signed count) → void ⇥ string {
     let size q ← count
     mut tensor<f32, [size q, 6]> stress ← zero_values(6 * q) ↦ tensor<f32, [size q, 6]>
     # Tensor display is flat; check the converted rank and extents separately.

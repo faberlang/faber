@@ -51,7 +51,7 @@ class ItemNameTable {
 
 @ public
 class LocalNameEntry {
-    let int local_id
+    let signed local_id
     let string ∪ none origin_name
     let string role
     let string faber_name
@@ -64,7 +64,7 @@ class BodyNameTable {
     let string owner_typed_id
     let list<LocalNameEntry> entries
     let map<string, LocalNameEntry> by_local_id
-    let map<string, int> by_faber_name
+    let map<string, signed> by_faber_name
 }
 
 class ItemCandidate {
@@ -77,13 +77,13 @@ class ItemCandidate {
 }
 
 class RawLocal {
-    let int local_id
+    let signed local_id
     let string ∪ none origin_name
     let string role
 }
 
 class LocalCandidate {
-    let int local_id
+    let signed local_id
     let string ∪ none origin_name
     let string role
     mut string candidate
@@ -137,11 +137,11 @@ fn build_reserved_set(string locale) → map<string, bool> {
 }
 
 fn is_reserved_en_word(string name) → bool {
-    let int n ← name.length()
+    let signed n ← name.length()
 
     if n ≡ 2 {
         ref list<b8> bs ← name.bytes()
-        let int b0 ← (bs[0] ↦ u8) ↦ int
+        let signed b0 ← (bs[0] ↦ u8) ↦ signed
 
         if b0 ≡ 97 then return name ≡ "as" or name ≡ "at"
 
@@ -164,7 +164,7 @@ fn is_reserved_en_word(string name) → bool {
 
     if n ≡ 3 {
         ref list<b8> bs ← name.bytes()
-        let int b0 ← (bs[0] ↦ u8) ↦ int
+        let signed b0 ← (bs[0] ↦ u8) ↦ signed
 
         if b0 ≡ 78 then return name ≡ "NaN"
 
@@ -209,7 +209,7 @@ fn is_reserved_en_word(string name) → bool {
 
     if n ≡ 4 {
         ref list<b8> bs ← name.bytes()
-        let int b0 ← (bs[0] ↦ u8) ↦ int
+        let signed b0 ← (bs[0] ↦ u8) ↦ signed
 
         if b0 ≡ 83 then return name ≡ "Self"
 
@@ -258,7 +258,7 @@ fn is_reserved_en_word(string name) → bool {
 
     if n ≡ 5 {
         ref list<b8> bs ← name.bytes()
-        let int b0 ← (bs[0] ↦ u8) ↦ int
+        let signed b0 ← (bs[0] ↦ u8) ↦ signed
 
         if b0 ≡ 97 then return name ≡ "alias" or name ≡ "allow" or name ≡ "arena" or name ≡ "ascii" or name ≡ "async" or name ≡ "await"
 
@@ -305,7 +305,7 @@ fn is_reserved_en_word(string name) → bool {
 
     if n ≡ 6 {
         ref list<b8> bs ← name.bytes()
-        let int b0 ← (bs[0] ↦ u8) ↦ int
+        let signed b0 ← (bs[0] ↦ u8) ↦ signed
 
         if b0 ≡ 97 then return name ≡ "answer" or name ≡ "argmax" or name ≡ "argmin" or name ≡ "assert" or name ≡ "atomic"
 
@@ -350,7 +350,7 @@ fn is_reserved_en_word(string name) → bool {
 
     if n ≡ 7 {
         ref list<b8> bs ← name.bytes()
-        let int b0 ← (bs[0] ↦ u8) ↦ int
+        let signed b0 ← (bs[0] ↦ u8) ↦ signed
 
         if b0 ≡ 97 then return name ≡ "allowed"
 
@@ -381,7 +381,7 @@ fn is_reserved_en_word(string name) → bool {
 
     if n ≡ 8 {
         ref list<b8> bs ← name.bytes()
-        let int b0 ← (bs[0] ↦ u8) ↦ int
+        let signed b0 ← (bs[0] ↦ u8) ↦ signed
 
         if b0 ≡ 77 then return name ≡ "MapFault"
 
@@ -441,11 +441,11 @@ fn is_reserved_name(string name, string locale) → bool {
     return is_reserved_en_word(name)
 }
 
-fn is_ascii_alpha(int b) → bool {
+fn is_ascii_alpha(signed b) → bool {
     return (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122)
 }
 
-fn is_ascii_digit(int b) → bool {
+fn is_ascii_digit(signed b) → bool {
     return b ≽ 48 and b ≼ 57
 }
 
@@ -455,8 +455,8 @@ fn is_path_like(string raw) → bool {
     ref list<b8> src ← raw.bytes()
 
     if src.length() ≽ 2 {
-        let int b0 ← (src[0] ↦ u8) ↦ int
-        let int b1 ← (src[1] ↦ u8) ↦ int
+        let signed b0 ← (src[0] ↦ u8) ↦ signed
+        let signed b1 ← (src[1] ↦ u8) ↦ signed
 
         if is_ascii_alpha(b0) and b1 ≡ 58 then return true
     }
@@ -475,7 +475,7 @@ fn has_reserved_temp_prefix(string name) → bool {
 fn trim_trailing_underscore(list<b8> raw) → list<b8> {
     if raw.length() ≡ 0 then return raw
 
-    let int last_b ← (raw[raw.length() - 1] ↦ u8) ↦ int
+    let signed last_b ← (raw[raw.length() - 1] ↦ u8) ↦ signed
 
     if last_b ≢ 95 then return raw
 
@@ -487,7 +487,7 @@ fn finish_sanitized_bytes(list<b8> raw) → string {
 
     if trimmed.length() ≡ 0 then return "item"
 
-    let int first_b ← (trimmed[0] ↦ u8) ↦ int
+    let signed first_b ← (trimmed[0] ↦ u8) ↦ signed
     let string rendered ← trimmed ↦ string ⊥ "item"
 
     if is_ascii_digit(first_b) then return "n_" + rendered
@@ -504,7 +504,7 @@ fn sanitize_identifier(string raw) → string {
     mut bool last_underscore ← true
 
     for from src let raw_byte {
-        let int b ← (raw_byte ↦ u8) ↦ int
+        let signed b ← (raw_byte ↦ u8) ↦ signed
 
         if is_ascii_alpha(b) or is_ascii_digit(b) {
             out.append(raw_byte)
@@ -525,7 +525,7 @@ fn sanitize_segment(string raw) → string {
     return sanitize_identifier(raw)
 }
 
-fn pad_sort_num(int n) → string {
+fn pad_sort_num(signed n) → string {
     let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
     mut string zeros ← ""
 
@@ -540,7 +540,7 @@ fn pad_sort_num(int n) → string {
     return "1§§"(zeros, digits)
 }
 
-fn kind_rank(string kind) → int {
+fn kind_rank(string kind) → signed {
     if kind ≡ index.KIND_FUN then return 0
 
     if kind ≡ index.KIND_TYPE then return 1
@@ -576,15 +576,15 @@ fn sanitize_all_segments(list<string> raw_segments) → list<string> {
     return out
 }
 
-fn join_suffix(list<string> segments, int depth) → string {
-    let int len ← segments.length()
+fn join_suffix(list<string> segments, signed depth) → string {
+    let signed len ← segments.length()
 
     if len ≡ 0 then return "item"
 
-    let int take_count ← when depth ≻ len then len else depth
-    let int start ← len - take_count
+    let signed take_count ← when depth ≻ len then len else depth
+    let signed start ← len - take_count
     mut list<string> parts ← []
-    mut int i ← start
+    mut signed i ← start
 
     for ∞ while i ≺ len {
         parts.append(segments[i])
@@ -639,18 +639,18 @@ fn make_item_candidate(index.DeclEntry entry, map<string, bool> reserved) → It
     return ItemCandidate { entry ← entry, requested_short ← raw_leaf, raw_segments ← raw_segs, safe_segments ← safe_segs, candidate ← cand, reason ← reason }
 }
 
-fn count_item_candidates(list<ItemCandidate> items) → map<string, int> {
-    mut map<string, int> counts ← empty
+fn count_item_candidates(list<ItemCandidate> items) → map<string, signed> {
+    mut map<string, signed> counts ← empty
 
     for from items let item {
-        let int prev ← when counts.has(item.candidate) then counts[item.candidate] else 0
+        let signed prev ← when counts.has(item.candidate) then counts[item.candidate] else 0
         counts[item.candidate] ← prev + 1
     }
 
     return counts
 }
 
-fn any_expandable_collision(list<ItemCandidate> items, map<string, int> counts, int depth) → bool {
+fn any_expandable_collision(list<ItemCandidate> items, map<string, signed> counts, signed depth) → bool {
     for from items let item {
         if counts[item.candidate] ≻ 1 and item.safe_segments.length() ≽ depth {
             return true
@@ -661,11 +661,11 @@ fn any_expandable_collision(list<ItemCandidate> items, map<string, int> counts, 
 }
 
 fn expand_colliding_items(mut list<ItemCandidate> items, map<string, bool> reserved) → void {
-    mut int depth ← 2
-    mut map<string, int> counts ← count_item_candidates(items)
+    mut signed depth ← 2
+    mut map<string, signed> counts ← count_item_candidates(items)
 
     for ∞ while any_expandable_collision(items, counts, depth) {
-        mut int i ← 0
+        mut signed i ← 0
 
         for ∞ while i ≺ items.length() {
             let string prev_cand ← items[i].candidate
@@ -688,9 +688,9 @@ fn expand_colliding_items(mut list<ItemCandidate> items, map<string, bool> reser
 }
 
 fn finalize_unique_items(mut list<ItemCandidate> items, map<string, bool> reserved) → void {
-    let map<string, int> post_counts ← count_item_candidates(items)
+    let map<string, signed> post_counts ← count_item_candidates(items)
     mut map<string, bool> used ← empty
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ items.length() {
         let string base ← items[i].candidate
@@ -700,7 +700,7 @@ fn finalize_unique_items(mut list<ItemCandidate> items, map<string, bool> reserv
         if still_dup or used.has(chosen) {
             let string with_id ← guard_item_name("§_§_§"(base, items[i].entry.kind, items[i].entry.id), reserved)
             chosen ← with_id
-            mut int attempt ← 1
+            mut signed attempt ← 1
 
             for ∞ while used.has(chosen) {
                 chosen ← guard_item_name("§_§"(with_id, attempt), reserved)
@@ -802,7 +802,7 @@ fn lookup_origin_id(ItemNameTable table, string faber_name) → string ∪ none 
     return table.by_faber_name[faber_name]
 }
 
-fn classify_local_role(int local_id, int arg_count, string ∪ none origin_name) → string {
+fn classify_local_role(signed local_id, signed arg_count, string ∪ none origin_name) → string {
     if local_id ≡ 0 then return ROLE_RETURN
 
     if local_id ≽ 1 and local_id ≼ arg_count then return ROLE_PARAM
@@ -832,11 +832,11 @@ fn extract_local_list(value locals_spec) → list<value> {
     return []
 }
 
-fn parse_one_raw_local(value item, int pos, int arg_count) → RawLocal ∪ none {
+fn parse_one_raw_local(value item, signed pos, signed arg_count) → RawLocal ∪ none {
     if item ⊭ map<string, value> then return null
 
     let value idx_val ← value.get(item, "index")
-    let int local_id ← when idx_val ⊨ int then idx_val ↦ int ⊥ pos else pos
+    let signed local_id ← when idx_val ⊨ signed then idx_val ↦ signed ⊥ pos else pos
     let value name_val ← value.get(item, "name")
     let string ∪ none origin_name ← when name_val ⊨ string then name_val ↦ string ⊥ "" else null
     let string role ← classify_local_role(local_id, arg_count, origin_name)
@@ -845,10 +845,10 @@ fn parse_one_raw_local(value item, int pos, int arg_count) → RawLocal ∪ none
 
 fn parse_raw_locals(value locals_spec) → list<RawLocal> {
     let value arg_val ← when locals_spec ⊨ map<string, value> then value.get(locals_spec, "arg_count") else null
-    let int arg_count ← when arg_val ⊨ int then arg_val ↦ int ⊥ 0 else 0
+    let signed arg_count ← when arg_val ⊨ signed then arg_val ↦ signed ⊥ 0 else 0
     let list<value> raw_list ← extract_local_list(locals_spec)
     mut list<RawLocal> parsed ← []
-    mut int pos ← 0
+    mut signed pos ← 0
 
     for from raw_list let item {
         let RawLocal ∪ none rec ← parse_one_raw_local(item, pos, arg_count)
@@ -924,11 +924,11 @@ fn make_local_candidate(RawLocal raw, map<string, bool> reserved, map<string, st
     return make_named_local_candidate(raw, orig, reserved, item_names)
 }
 
-fn count_local_candidates(list<LocalCandidate> locals) → map<string, int> {
-    mut map<string, int> counts ← empty
+fn count_local_candidates(list<LocalCandidate> locals) → map<string, signed> {
+    mut map<string, signed> counts ← empty
 
     for from locals let l {
-        let int prev ← when counts.has(l.candidate) then counts[l.candidate] else 0
+        let signed prev ← when counts.has(l.candidate) then counts[l.candidate] else 0
         counts[l.candidate] ← prev + 1
     }
 
@@ -936,9 +936,9 @@ fn count_local_candidates(list<LocalCandidate> locals) → map<string, int> {
 }
 
 fn disambiguate_locals(mut list<LocalCandidate> locals, map<string, bool> reserved, map<string, string> item_names) → void {
-    let map<string, int> counts ← count_local_candidates(locals)
+    let map<string, signed> counts ← count_local_candidates(locals)
     mut map<string, bool> used ← empty
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ locals.length() {
         let string base ← locals[i].candidate
@@ -948,7 +948,7 @@ fn disambiguate_locals(mut list<LocalCandidate> locals, map<string, bool> reserv
         if shadowed or used.has(chosen) {
             let string suffix_base ← "§_§"(base, locals[i].local_id)
             chosen ← suffix_base
-            mut int attempt ← 1
+            mut signed attempt ← 1
 
             for ∞ while used.has(chosen) or reserved.has(chosen) or item_names.has(chosen) {
                 chosen ← "§_s§"(suffix_base, attempt)
@@ -981,7 +981,7 @@ fn allocate_body_names(string owner_typed_id, value locals_spec, ItemNameTable i
     disambiguate_locals(mut candidates, reserved, item_table.by_faber_name)
     mut list<LocalNameEntry> entries ← []
     mut map<string, LocalNameEntry> by_local_id ← empty
-    mut map<string, int> by_faber_name ← empty
+    mut map<string, signed> by_faber_name ← empty
 
     for from candidates let c {
         let string ∪ none orig ← c.origin_name
@@ -997,7 +997,7 @@ fn allocate_body_names(string owner_typed_id, value locals_spec, ItemNameTable i
 }
 
 @ public
-fn lookup_local_name(BodyNameTable body_table, int local_id) → string ∪ none {
+fn lookup_local_name(BodyNameTable body_table, signed local_id) → string ∪ none {
     let string key ← "§"(local_id)
 
     if ¬ body_table.by_local_id.has(key) then return null
@@ -1006,7 +1006,7 @@ fn lookup_local_name(BodyNameTable body_table, int local_id) → string ∪ none
 }
 
 @ public
-fn lookup_origin_local_id(BodyNameTable body_table, string faber_name) → int ∪ none {
+fn lookup_origin_local_id(BodyNameTable body_table, string faber_name) → signed ∪ none {
     if ¬ body_table.by_faber_name.has(faber_name) then return null
 
     return body_table.by_faber_name[faber_name]

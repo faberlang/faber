@@ -39,20 +39,20 @@ fn from_target(string method, string target, headers.Headers headers, string bod
     return Request { method ← method, path ← path, query ← query, headers ← headers, body ← body }
 }
 
-fn byte_at(list<b8> data, int i) → int {
-    return (data[i] ↦ u8) ↦ int
+fn byte_at(list<b8> data, signed i) → signed {
+    return (data[i] ↦ u8) ↦ signed
 }
 
-fn as_b8(int value) → b8 {
+fn as_b8(signed value) → b8 {
     return (value ↦ u8 ⊥ 0) ↦ b8
 }
 
 fn target_path(string target) → string {
     let list<b8> bytes ↤ target
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
 
     for exclusive n let i {
-        let int b ← byte_at(bytes, i)
+        let signed b ← byte_at(bytes, i)
 
         if b ≡ 63 or b ≡ 35 then return bytes[0 ‥ i] ↦ string ⊥ ""
     }
@@ -62,16 +62,16 @@ fn target_path(string target) → string {
 
 fn target_query(string target) → string {
     let list<b8> bytes ↤ target
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
 
     for exclusive n let i {
-        let int b ← byte_at(bytes, i)
+        let signed b ← byte_at(bytes, i)
 
         if b ≡ 35 then return ""
 
         if b ≡ 63 {
-            let int start ← i + 1
-            mut int j ← start
+            let signed start ← i + 1
+            mut signed j ← start
 
             for ∞ while j ≺ n {
                 if byte_at(bytes, j) ≡ 35 then return bytes[start ‥ j] ↦ string ⊥ ""
@@ -89,17 +89,17 @@ fn target_query(string target) → string {
 fn decode_query_field(string query, string name) → string ∪ none {
     let string want ← percent_decode(name)
     let list<b8> bytes ↤ query
-    let int n ← bytes.length()
-    mut int i ← 0
+    let signed n ← bytes.length()
+    mut signed i ← 0
 
     for ∞ while i ≼ n {
-        mut int amp ← i
+        mut signed amp ← i
 
         for ∞ while amp ≺ n and byte_at(bytes, amp) ≢ 38 {
             amp ↑
         }
 
-        mut int eq ← i
+        mut signed eq ← i
         mut bool has_eq ← false
 
         for ∞ while eq ≺ amp {
@@ -111,9 +111,9 @@ fn decode_query_field(string query, string name) → string ∪ none {
             eq ↑
         }
 
-        mut int key_end ← amp
-        mut int val_start ← amp
-        let int val_end ← amp
+        mut signed key_end ← amp
+        mut signed val_start ← amp
+        let signed val_end ← amp
 
         if has_eq {
             key_end ← eq
@@ -136,21 +136,21 @@ fn percent_decode(string s) → string {
 }
 
 # Malformed escapes retain their literal bytes; invalid UTF-8 falls back to empty.
-fn percent_decode_range(list<b8> bytes, int start, int end) → string {
+fn percent_decode_range(list<b8> bytes, signed start, signed end) → string {
     mut list<b8> out ← []
     let b8 space ← as_b8(32)
-    mut int i ← start
+    mut signed i ← start
 
     for ∞ while i ≺ end {
-        let int b ← byte_at(bytes, i)
+        let signed b ← byte_at(bytes, i)
 
         if b ≡ 43 {
             out.append(space)
             i ↑
         }
         elif b ≡ 37 and i + 2 ≺ end {
-            let int hi ← hex_byte_value(byte_at(bytes, i + 1))
-            let int lo ← hex_byte_value(byte_at(bytes, i + 2))
+            let signed hi ← hex_byte_value(byte_at(bytes, i + 1))
+            let signed lo ← hex_byte_value(byte_at(bytes, i + 2))
 
             if hi ≺ 0 or lo ≺ 0 {
                 out.append(bytes[i])
@@ -171,7 +171,7 @@ fn percent_decode_range(list<b8> bytes, int start, int end) → string {
     return out ↦ string ⊥ ""
 }
 
-fn hex_byte_value(int b) → int {
+fn hex_byte_value(signed b) → signed {
     if b ≽ 48 and b ≼ 57 then return b - 48
 
     if b ≽ 97 and b ≼ 102 then return b - 87

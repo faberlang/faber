@@ -8,10 +8,10 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # An alias can name a tuple type; the alias and the spelled-out tuple are one type.
-type Pair = tuple<int, string>
+type Pair = tuple<signed, string>
 
 fn make() → Pair {
-    let Pair p ← tuple<int, string> [1, "a"]
+    let Pair p ← tuple<signed, string> [1, "a"]
     return p
 }
 

@@ -8,12 +8,12 @@ check_only = true
 +++ faber
 discretio Forma {
     Plena {
-        numerus res
+        signatus res
     },
     Vacua
 }
 
-functio value() → numerus {
+functio value() → signatus {
     redde 1
 }
 

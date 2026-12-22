@@ -194,7 +194,7 @@ fn assert_packed_symbol_presence(label: &str, obj: &[u8], expect_packed: bool) {
 #[test]
 fn clif_packed_byte_list_empty_and_boundaries_differential() {
     let empty = r#"
-fn probe() → int {
+fn probe() → signed {
     mut list<b8> buf ← []
     return buf.length()
 }
@@ -203,7 +203,7 @@ fn probe() → int {
     assert_packed_symbol_presence("packed_empty", &obj, true);
 
     let boundaries = r#"
-fn probe() → int {
+fn probe() → signed {
     mut list<b8> buf ← []
     let b8 zero ← (0 ↦ u8) ↦ b8
     let b8 low_max ← (127 ↦ u8) ↦ b8
@@ -216,10 +216,10 @@ fn probe() → int {
     if buf.length() ≢ 4 {
         return -1
     }
-    let int a ← buf[0] ↦ u8
-    let int b ← buf[1] ↦ u8
-    let int c ← buf[2] ↦ u8
-    let int d ← buf[3] ↦ u8
+    let signed a ← buf[0] ↦ u8
+    let signed b ← buf[1] ↦ u8
+    let signed c ← buf[2] ↦ u8
+    let signed d ← buf[3] ↦ u8
     if a ≢ 0 or b ≢ 127 or c ≢ 128 or d ≢ 255 {
         return -2
     }
@@ -230,13 +230,13 @@ fn probe() → int {
     assert_packed_symbol_presence("packed_boundaries", &obj, true);
 
     let literal = r#"
-fn probe() → int {
+fn probe() → signed {
     let list<b8> buf ← [0, 1, 127, 128, 255]
     if buf.length() ≢ 5 {
         return -1
     }
-    let int first ← buf[0] ↦ u8
-    let int last ← buf[4] ↦ u8
+    let signed first ← buf[0] ↦ u8
+    let signed last ← buf[4] ↦ u8
     if first ≢ 0 or last ≢ 255 {
         return -2
     }
@@ -250,7 +250,7 @@ fn probe() → int {
 #[test]
 fn clif_packed_byte_list_growth_across_doublings_differential() {
     let growth = r#"
-fn probe() → int {
+fn probe() → signed {
     mut list<b8> buf ← []
     for exclusive 1500 let j {
         let u8 u ← (j % 256) ↦ u8
@@ -259,7 +259,7 @@ fn probe() → int {
     if buf.length() ≢ 1500 {
         return -1
     }
-    mut int sum ← 0
+    mut signed sum ← 0
     for exclusive buf.length() let i {
         sum ← sum + (buf[i] ↦ u8)
     }
@@ -278,25 +278,25 @@ fn probe() → int {
 #[test]
 fn clif_packed_byte_list_try_call_recovery_differential() {
     let recovery = r#"
-fn might_fail(bool boom) → int ⇥ string {
+fn might_fail(bool boom) → signed ⇥ string {
     if boom {
         throw "boom"
     }
     return 42
 }
 
-fn probe() → int {
+fn probe() → signed {
     mut list<b8> buf ← []
     buf.append((0 ↦ u8) ↦ b8)
     buf.append((255 ↦ u8) ↦ b8)
-    mut int recovered ← 0
+    mut signed recovered ← 0
     do {
         recovered ← might_fail(true)
     }
     catch e {
         recovered ← 99
     }
-    mut int ok_val ← 0
+    mut signed ok_val ← 0
     do {
         ok_val ← might_fail(false)
     }
@@ -304,9 +304,9 @@ fn probe() → int {
         ok_val ← -1
     }
     buf.append((17 ↦ u8) ↦ b8)
-    let int a ← buf[0] ↦ u8
-    let int b ← buf[1] ↦ u8
-    let int c ← buf[2] ↦ u8
+    let signed a ← buf[0] ↦ u8
+    let signed b ← buf[1] ↦ u8
+    let signed c ← buf[2] ↦ u8
     return recovered * 10000 + ok_val * 100 + a + b + c
 }
 "#;
@@ -325,7 +325,7 @@ fn build() → list<b8> {
     buf.append((255 ↦ u8) ↦ b8)
     return buf
 }
-fn probe() → int {
+fn probe() → signed {
     let list<b8> xs ← build()
     return (xs[0] ↦ u8) + (xs[1] ↦ u8)
 }
@@ -335,7 +335,7 @@ fn probe() → int {
 
     // 2. Alias assignment.
     let alias_assign = r#"
-fn probe() → int {
+fn probe() → signed {
     mut list<b8> buf ← []
     buf.append((7 ↦ u8) ↦ b8)
     let list<b8> alias ← buf
@@ -348,7 +348,7 @@ fn probe() → int {
 
     // 3. Indexed write.
     let indexed_write = r#"
-fn probe() → int {
+fn probe() → signed {
     mut list<b8> buf ← []
     buf.append((10 ↦ u8) ↦ b8)
     buf[0] ← (255 ↦ u8) ↦ b8
@@ -360,10 +360,10 @@ fn probe() → int {
 
     // 4. Pass to generic helper (caller list<b8> stays packed; generic callee may use List).
     let generic_helper = r#"
-fn count<T>(ref list<T> xs) → int {
+fn count<T>(ref list<T> xs) → signed {
     return xs.length()
 }
-fn probe() → int {
+fn probe() → signed {
     mut list<b8> buf ← []
     buf.append((1 ↦ u8) ↦ b8)
     buf.append((255 ↦ u8) ↦ b8)
@@ -379,12 +379,12 @@ fn probe() → int {
 
     // 5. Raw view / slice.
     let raw_slice = r#"
-fn probe() → int {
+fn probe() → signed {
     mut list<b8> buf ← []
     buf.append((1 ↦ u8) ↦ b8)
     buf.append((200 ↦ u8) ↦ b8)
     buf.append((255 ↦ u8) ↦ b8)
-    mut int sum ← 0
+    mut signed sum ← 0
     do {
         let ref list<b8, [2]> view ← buf.slice<size 2>(1)
         sum ← (view[0] ↦ u8) + (view[1] ↦ u8)
@@ -410,7 +410,7 @@ const TRAP_CASES: &[TrapCase] = &[
     TrapCase {
         name: "packed_empty_oob",
         body: r#"
-fn probe() → int {
+fn probe() → signed {
     mut list<b8> buf ← []
     return buf[0] ↦ u8
 }
@@ -420,10 +420,10 @@ fn probe() → int {
     TrapCase {
         name: "packed_negative_index",
         body: r#"
-fn probe() → int {
+fn probe() → signed {
     mut list<b8> buf ← []
     buf.append((42 ↦ u8) ↦ b8)
-    let int idx ← -1
+    let signed idx ← -1
     return buf[idx] ↦ u8
 }
 "#,
@@ -432,10 +432,10 @@ fn probe() → int {
     TrapCase {
         name: "packed_past_end",
         body: r#"
-fn probe() → int {
+fn probe() → signed {
     mut list<b8> buf ← []
     buf.append((42 ↦ u8) ↦ b8)
-    let int idx ← 1
+    let signed idx ← 1
     return buf[idx] ↦ u8
 }
 "#,
@@ -444,7 +444,7 @@ fn probe() → int {
     TrapCase {
         name: "packed_u64_above_i64_max",
         body: r#"
-fn probe() → int {
+fn probe() → signed {
     mut list<b8> buf ← []
     buf.append((42 ↦ u8) ↦ b8)
     let u64 idx ← 9223372036854775808
@@ -461,9 +461,9 @@ fn escape_it() → list<b8> {
     buf.append((42 ↦ u8) ↦ b8)
     return buf
 }
-fn probe() → int {
+fn probe() → signed {
     let list<b8> buf ← escape_it()
-    let int idx ← -1
+    let signed idx ← -1
     return buf[idx] ↦ u8
 }
 "#,
@@ -477,7 +477,7 @@ fn escape_it() → list<b8> {
     buf.append((42 ↦ u8) ↦ b8)
     return buf
 }
-fn probe() → int {
+fn probe() → signed {
     let list<b8> buf ← escape_it()
     let u64 idx ← 9223372036854775808
     return buf[idx] ↦ u8

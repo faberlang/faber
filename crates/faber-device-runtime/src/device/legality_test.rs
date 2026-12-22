@@ -71,7 +71,7 @@ fn soma(tf32[2] x) → tf32[2] {
     return x ⊙ x
 }
 
-fn host_capability(int n) → int {
+fn host_capability(signed n) → signed {
     let _ conv ← call 'runtime:echo' ("salve") ↦ void
     return n
 }"#,

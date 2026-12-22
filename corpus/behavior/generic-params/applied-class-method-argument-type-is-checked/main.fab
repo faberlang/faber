@@ -12,6 +12,6 @@ genus Cista<T> {
     }
 }
 
-functio a(Cista<numerus> b) → textus {
+functio a(Cista<signatus> b) → textus {
     redde b.idem("x")
 }

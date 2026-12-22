@@ -154,7 +154,7 @@ main {
     let f32 total ← reduce from scales with rates carry 0.0 as acc let sx with sy {
         return acc + sx * sy
     }
-    let int steps ← scales.length()
+    let signed steps ← scales.length()
     for exclusive steps let s {
         let f32 sx ← scales[s]
         let f32 sy ← rates[s]
@@ -226,8 +226,8 @@ fn step_sources_are_recognized_rows() {
 /// Source comparisons must not reject an otherwise recognized training plan.
 #[test]
 fn training_recognition_does_not_admit_source_loop_counts() {
-    let source =
-        CARRIED_SOURCES_PACKAGE.replace("let int steps ← scales.length()", "let int steps ← 3");
+    let source = CARRIED_SOURCES_PACKAGE
+        .replace("let signed steps ← scales.length()", "let signed steps ← 3");
     let package = carried_sources_package("independent-count", &source);
     with_lowered_package_mir(
         &radix::module::driver::Config::default()
@@ -649,7 +649,7 @@ main {
     let tf32[2] a ← [1.0, 2.0] ↦ tensor<f32, [2]>
     let tf32[2] b ← [3.0, 4.0] ↦ tensor<f32, [2]>
     let record<a: tf32[2], b: tf32[2]> weights ← { a = a, b = b }
-    let record<weights: record<a: tf32[2], b: tf32[2]>, history: list<int, [1 … 4]>> initial ← { weights = weights, history = [0] }
+    let record<weights: record<a: tf32[2], b: tf32[2]>, history: list<signed, [1 … 4]>> initial ← { weights = weights, history = [0] }
     let _ result ← reduce exclusive 3 carry initial as state let i {
         let _ backward ← loss_backward(state.weights, null, 1.0)
         let _ gradients ← backward[0]
@@ -667,7 +667,7 @@ main {
     let f32 total ← reduce from scales with rates carry 0.0 as acc let sx with sy {
         return acc + sx * sy
     }
-    let int steps ← scales.length()
+    let signed steps ← scales.length()
     for exclusive steps let s {
         let f32 sx ← scales[s]
         let f32 sy ← rates[s]

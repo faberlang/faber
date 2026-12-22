@@ -3,4 +3,4 @@ locale = "he"
 diagnostics = ["E1671"]
 
 +++ faber
-סכמה S { עמודה שלם id עמודה שלם other }
+סכמה S { עמודה עם_סימן id עמודה עם_סימן other }

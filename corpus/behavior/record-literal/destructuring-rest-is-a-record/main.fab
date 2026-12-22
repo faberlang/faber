@@ -11,7 +11,7 @@ import from "norma:console"
 # The rest of a destructuring binding is itself a record of the leftover
 # fields.
 main {
-    let record<loss: f32, steps: int> metrics ← record<loss: f32, steps: int> { loss ← 3.0, steps ← 4 }
+    let record<loss: f32, steps: signed> metrics ← record<loss: f32, steps: signed> { loss ← 3.0, steps ← 4 }
     let {loss, rest leftover} ← metrics
     console.out ⇇ "§\n"(leftover.steps)
     console.out ⇇ "§\n"(leftover)

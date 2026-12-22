@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio rangeSync(numerus n) fiunt → numerus {
+functio rangeSync(signatus n) fiunt → signatus {
     itera ante n sit i {
         cede i
     }

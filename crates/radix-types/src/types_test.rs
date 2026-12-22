@@ -1437,7 +1437,7 @@ fn assignable_memo_keeps_directional_answers_stable() {
     assert!(!types.is_assignable(ignotum, number));
     assert!(
         !types.is_assignable(ignotum, number),
-        "directional memo key must not conflate (ignotum, numerus) with (numerus, ignotum)"
+        "directional memo key must not conflate (ignotum, signatus) with (signatus, ignotum)"
     );
 }
 
@@ -1788,7 +1788,7 @@ fn f003_alias_wrapped_integer_to_float_not_assignable() {
 
     assert!(
         !types.is_assignable(alias_numerus, alias_fractus),
-        "F-003: alias-wrapped numerus must not be assignable to alias-wrapped fractus"
+        "F-003: alias-wrapped signatus must not be assignable to alias-wrapped fractus"
     );
 }
 
@@ -2305,11 +2305,11 @@ fn f066_applied_invariant_assignable() {
     // `numerus` == i64 via equals, so Applied should still be equal.
     assert!(
         types.equals(applied_numerus, applied_i64),
-        "Applied<numerus> equals Applied<i64> because numerus == i64"
+        "Applied<signatus> equals Applied<i64> because numerus == i64"
     );
     assert!(
         types.is_assignable(applied_numerus, applied_i64),
-        "F-066: Applied<numerus> assignable to Applied<i64> via invariant equals"
+        "F-066: Applied<signatus> assignable to Applied<i64> via invariant equals"
     );
     assert!(
         types.is_assignable(applied_numerus, applied_numerus),
@@ -2571,7 +2571,7 @@ fn bounded_forms_are_distinct_from_bare_primitives_and_each_other() {
     assert!(!types.equals(textus4, text), "textus<magnitudo 4> ≠ textus");
     assert!(
         !types.equals(lista8, list),
-        "lista<numerus, magnitudo 8> ≠ lista<numerus>"
+        "lista<signatus, magnitudo 8> ≠ lista<signatus>"
     );
     assert!(!types.equals(octeti8, bytes), "octeti<8> ≠ octeti");
 

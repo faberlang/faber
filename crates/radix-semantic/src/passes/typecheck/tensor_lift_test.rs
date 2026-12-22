@@ -83,11 +83,11 @@ fn tensor_times_tensor_rejects_with_the_rule_alternatives() {
 #[test]
 fn family_crossing_needs_a_conversion() {
     operands_invalid(
-        "functio f(tensor<f32, [2]> a, numerus n) → tensor<f32, [2]> { redde a + n }",
+        "functio f(tensor<f32, [2]> a, signatus n) → tensor<f32, [2]> { redde a + n }",
         FAMILY_CROSSING,
     );
     operands_invalid(
-        "functio f(tensor<numerus, [2]> a, f64 x) → tensor<numerus, [2]> { redde a * x }",
+        "functio f(tensor<signatus, [2]> a, f64 x) → tensor<signatus, [2]> { redde a * x }",
         FAMILY_CROSSING,
     );
 }
@@ -205,7 +205,7 @@ fn true_division_lifts_on_any_shape_with_ruling_23_widths() {
         r"functio f(tensor<u8, [2]> a, tensor<u8, [2]> b) → tensor<f32, [2]> { redde a ÷ b }
 functio g(tensor<i16, [2]> a, tensor<u8, [2]> b) → tensor<f32, [2]> { redde a ÷ b }
 functio h(tensor<i32, [2]> a, tensor<i32, [2]> b) → tensor<f64, [2]> { redde a ÷ b }
-functio i(tensor<numerus, [2]> a) → tensor<f64, [2]> { redde a ÷ 3 }
+functio i(tensor<signatus, [2]> a) → tensor<f64, [2]> { redde a ÷ 3 }
 functio j(tensor<u8, [2]> a) → tensor<f32, [2]> { redde a ÷ 2 }
 functio k(tensor<u8, [2]> a) → tensor<f32, [2]> { redde 100 ÷ a }
 functio l(tensor<u8, [2]> a, i16 s) → tensor<f32, [2]> { redde a ÷ s }",
@@ -364,7 +364,7 @@ fn select_needs_a_boolean_mask_and_same_shape_branches() {
 #[test]
 fn plain_vel_on_a_tensor_is_an_error() {
     rejects(
-        "functio f(tensor<numerus ∪ nihil, [2]> a) → tensor<numerus, [2]> { redde a vel 0 }",
+        "functio f(tensor<signatus ∪ nihil, [2]> a) → tensor<signatus, [2]> { redde a vel 0 }",
         SemanticErrorKind::TypeMismatch,
         DiagnosticId::TensorCoalesceRequiresEach,
         &[],
@@ -375,7 +375,7 @@ fn plain_vel_on_a_tensor_is_an_error() {
 #[test]
 fn vel_singula_fills_each_nihil_cell() {
     accepts(
-        "functio f(tensor<numerus ∪ nihil, [2]> a) → tensor<numerus, [2]> { redde a vel singula 0 }",
+        "functio f(tensor<signatus ∪ nihil, [2]> a) → tensor<signatus, [2]> { redde a vel singula 0 }",
     );
 }
 
@@ -402,7 +402,7 @@ fn vel_singula_needs_a_tensor() {
 #[test]
 fn fallback_type_must_match_the_element() {
     rejects(
-        "functio f(tensor<numerus ∪ nihil, [2]> a) → tensor<numerus, [2]> { redde a vel singula \"x\" }",
+        "functio f(tensor<signatus ∪ nihil, [2]> a) → tensor<signatus, [2]> { redde a vel singula \"x\" }",
         SemanticErrorKind::TypeMismatch,
         DiagnosticId::CoalesceFallbackTypeMismatch,
         &[],

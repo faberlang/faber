@@ -50,7 +50,7 @@ import from "norma:console"
 
 union T {
     A {
-        int n
+        signed n
     },
     B
 }

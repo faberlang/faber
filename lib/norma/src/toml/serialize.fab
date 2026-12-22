@@ -7,7 +7,7 @@ locale = "en"
 # Ordinary Faber. Renders a codec-neutral value tree as TOML text.
 # Nested maps become [tables]; lists of maps become [[array of tables]].
 
-fn as_b8(int value) → b8 {
+fn as_b8(signed value) → b8 {
     return (value ↦ u8 ⊥ 0) ↦ b8
 }
 
@@ -36,7 +36,7 @@ fn as_float(value node) → float {
     return node ↦ float ⊥ 0.0
 }
 
-fn hex_digit(int nibble) → b8 {
+fn hex_digit(signed nibble) → b8 {
     if nibble ≺ 10 then return as_b8(48 + nibble)
 
     return as_b8(87 + nibble)
@@ -49,7 +49,7 @@ fn quote(string s) → string {
     mut list<b8> out ← [dq]
 
     for from bytes let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if b ≡ 34 {
             out.append(bs)
@@ -96,7 +96,7 @@ fn quote(string s) → string {
     return out ↦ string ⊥ ""
 }
 
-fn is_bare_byte(int b) → bool {
+fn is_bare_byte(signed b) → bool {
     if b ≽ 65 and b ≼ 90 then return true
 
     if b ≽ 97 and b ≼ 122 then return true
@@ -112,7 +112,7 @@ fn is_bare_key(string key) → bool {
     if bytes.length() ≡ 0 then return false
 
     for from bytes let raw {
-        if ¬ is_bare_byte((raw ↦ u8) ↦ int) then return false
+        if ¬ is_bare_byte((raw ↦ u8) ↦ signed) then return false
     }
 
     return true
@@ -133,7 +133,7 @@ fn encode_scalar(value node) → string ⇥ string {
 
     if node ⊨ string then return quote(as_text(node))
 
-    if node ⊨ int then return as_integer(node) ↦ string
+    if node ⊨ signed then return as_integer(node) ↦ string
 
     if node ⊨ float then return as_float(node) ↦ string
 

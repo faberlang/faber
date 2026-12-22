@@ -269,7 +269,6 @@ matrix = "matrix"
 meus = "sender"
 modulus = "modultyp"
 nihil = "nichts"
-numerus = "ganzzahl"
 numquam = "niemals"
 objectum = "objekt"
 paginae = "seiten"
@@ -985,7 +984,7 @@ help = "schließe die Typargumentliste mit `>` vor dem `(` des Aufrufs"
 
 [diagnostics.E0117]
 message = "schließende geschweifte Klammer nach dem Klassenrumpf erwartet"
-help = "schließe die Klasse nach ihren Mitgliedern, wie in `{genus} Name {{ {sit} {numerus} value }`"
+help = "schließe die Klasse nach ihren Mitgliedern, wie in `{genus} Name {{ {sit} {signatus} value }`"
 
 [diagnostics.E0118]
 message = "`∴` nach der Closure-Signatur erwartet"
@@ -1377,7 +1376,7 @@ help = "beginne nach den Record-Typargumenten die Felder mit `{{`"
 
 [diagnostics.E0215]
 message = "ein `{ratio}`-Typargument muss ein Label haben"
-help = "schreibe jedes `{ratio}`-Typargument als `field: type`, zum Beispiel `name: {numerus}`"
+help = "schreibe jedes `{ratio}`-Typargument als `field: type`, zum Beispiel `name: {signatus}`"
 
 [diagnostics.E0216]
 message = "`>` nach den {ratio}-Typargumenten erwartet"
@@ -1473,11 +1472,11 @@ help = "vergleiche mit `≡` für `{verum}` oder `{falsum}`; verwende `⊨ {nihi
 
 [diagnostics.E0239]
 message = "schließende geschweifte Klammer nach dem Schema-Rumpf erwartet"
-help = "schließe das Schema nach seinen Spalten, wie in `{schema} Name {{ {columna} {numerus} id }`"
+help = "schließe das Schema nach seinen Spalten, wie in `{schema} Name {{ {columna} {signatus} id }`"
 
 [diagnostics.E0240]
 message = "öffnende geschweifte Klammer für den Schema-Rumpf erwartet"
-help = "beginne den Schema-Rumpf mit `{{`, wie in `{schema} Name {{ {columna} {numerus} id }`"
+help = "beginne den Schema-Rumpf mit `{{`, wie in `{schema} Name {{ {columna} {signatus} id }`"
 
 [diagnostics.E0241]
 message = "`)` nach den {scriptum}-Argumenten erwartet"
@@ -1565,7 +1564,7 @@ help = "beginne den Union-Rumpf mit `{{`, wie in `{discretio} Name {{ First, Sec
 
 [diagnostics.E0262]
 message = "schließende geschweifte Klammer nach den Feldern der Union-Variante erwartet"
-help = "schließe die Nutzdaten einer Variante nach ihren Feldern, wie in `Circle {{ {numerus} radius }`"
+help = "schließe die Nutzdaten einer Variante nach ihren Feldern, wie in `Circle {{ {signatus} radius }`"
 
 [diagnostics.E0263]
 message = "vector erfordert eine Breite nach dem Elementtyp"
@@ -1589,7 +1588,7 @@ help = "behalte `←` für gewöhnliche Bindungen bei; abgewartete Bindungen ver
 
 [diagnostics.E0268]
 message = "eine konvertierende Zuweisung `↤` erfordert einen konkreten Zieltyp"
-help = "schreibe einen konkreten Typ für die Bindung, z. B. `{sit} {numerus} x ↤ value`"
+help = "schreibe einen konkreten Typ für die Bindung, z. B. `{sit} {signatus} x ↤ value`"
 
 [diagnostics.E0269]
 message = "Kommas trennen keine Mitglieder eines Deklarationsblocks"
@@ -2121,7 +2120,7 @@ help = "Die Spezifikation in Anführungszeichen schreiben, z. B. `x ¶ \".2\"`; 
 
 [diagnostics.E0403]
 message = "Ein Sortier- oder Reduktionsausdruck kann keine Schleifenquelle sein"
-help = "Zuerst an einen Namen binden und dann über den Namen iterieren: `{sit} {lista}<{numerus}> ys ← {ordinata} {via} {ascendens} {ex} xs`, danach `{itera} {ex} ys {sit} x`"
+help = "Zuerst an einen Namen binden und dann über den Namen iterieren: `{sit} {lista}<{signatus}> ys ← {ordinata} {via} {ascendens} {ex} xs`, danach `{itera} {ex} ys {sit} x`"
 
 [diagnostics.E0404]
 message = "`{glyph}` ist ein abgeschaffter Operator; die Negation von `≡` wird `{replacement}` geschrieben"
@@ -2885,7 +2884,7 @@ help = "schreibe `{magnitudo} _` für eine inferierte Anzahl oder Kapazität; ei
 
 [diagnostics.E0594]
 message = "eine Kapazität wird nach `{magnitudo}` geschrieben"
-help = "schreibe `{queue}<{numerus}, {magnitudo} 4>`, `{stack}<{numerus}, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` oder `{ascii}<{magnitudo} 8>` für eine Kapazität von höchstens dieser Größe; eine bloße Zahl ist keine Kapazität"
+help = "schreibe `{queue}<{signatus}, {magnitudo} 4>`, `{stack}<{signatus}, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` oder `{ascii}<{magnitudo} 8>` für eine Kapazität von höchstens dieser Größe; eine bloße Zahl ist keine Kapazität"
 
 [diagnostics.E0595]
 message = "Kommentar hat keine gelowerte Anweisung oder kein Element, an das er angehängt werden kann"
@@ -3074,7 +3073,7 @@ help = "lass die Schrittweite bei instant-Schranken weg; schreibe `{intervallum}
 
 [diagnostics.E0642]
 message = "die Schrittweite von range muss ein positives Ganzzahlliteral sein"
-help = "verwende ein positives Ganzzahlliteral für die Compile-Zeit-Schrittweite, etwa `{intervallum}<{numerus}, 2>`"
+help = "verwende ein positives Ganzzahlliteral für die Compile-Zeit-Schrittweite, etwa `{intervallum}<{signatus}, 2>`"
 
 [diagnostics.E0643]
 message = "ungültiger Ausdruck während der Absenkung erzeugt"
@@ -3134,7 +3133,7 @@ help = "verwende benannte Argumente nur bei der Anwendung eines Zeichenketten- o
 
 [diagnostics.E0657]
 message = "eine Listenanzahl wird nach `{magnitudo}` geschrieben"
-help = "schreibe `{lista}<{numerus}, {magnitudo} 4>` für höchstens 4 Elemente oder `{lista}<{numerus}, {magnitudo} 1 … 8>` für einen Bereich; ein bloßer Bereich begrenzt einen Wert, keine Anzahl"
+help = "schreibe `{lista}<{signatus}, {magnitudo} 4>` für höchstens 4 Elemente oder `{lista}<{signatus}, {magnitudo} 1 … 8>` für einen Bereich; ein bloßer Bereich begrenzt einen Wert, keine Anzahl"
 
 [diagnostics.E0658]
 message = "{lista} erfordert einen Typparameter"
@@ -3225,7 +3224,7 @@ message = "ein Kernel kann keinen `{family}`-Wert verwenden ({site}); er benöti
 help = "verwende Tensoren, Vektoren, Matrizen, Werttypen oder eine begrenzte Sammlung mit statischer Kapazität"
 
 [diagnostics.E0680]
-message = "ein Kernel kann `{numerus}` nicht verwenden ({site}); Kernel-Ganzzahlen benötigen eine explizite Breite"
+message = "ein Kernel kann `{signatus}` nicht verwenden ({site}); Kernel-Ganzzahlen benötigen eine explizite Breite"
 help = "schreibe i32 oder i64"
 
 [diagnostics.E0681]
@@ -3282,7 +3281,7 @@ help = "deklariere `⇥ {textus}` (eine konstante Meldung pro Fehlerstelle) und 
 
 [diagnostics.E0694]
 message = "ein Kernel kann keine Liste ohne Obergrenze verwenden ({site}); er entrollt jeden Platz bis zum Maximum"
-help = "gib der Liste eine endliche konstante Größe, etwa `{lista}<{numerus}, {magnitudo} 1 … 8>`"
+help = "gib der Liste eine endliche konstante Größe, etwa `{lista}<{signatus}, {magnitudo} 1 … 8>`"
 
 [diagnostics.E0695]
 message = "eine unbegrenzte `∞`-Schleife ist innerhalb eines Kernels oder Gerätebereichs nicht zulässig"
@@ -3382,11 +3381,11 @@ help = "verwende nicht-negative Werte für beide Grenzen, da eine Listenlänge n
 
 [diagnostics.E0719]
 message = "die Grenze eines Listenlängenbereichs muss ein nicht-negatives Ganzzahlliteral oder ∞ sein"
-help = "verwende Ganzzahlwerte oder Unendlichkeitsmarkierungen (`-∞` nur an der unteren Grenze), etwa `{lista}<{numerus}, {magnitudo} 1 ‥ ∞>`; Namen und Größenausdrücke sind keine konstanten Schranken"
+help = "verwende Ganzzahlwerte oder Unendlichkeitsmarkierungen (`-∞` nur an der unteren Grenze), etwa `{lista}<{signatus}, {magnitudo} 1 ‥ ∞>`; Namen und Größenausdrücke sind keine konstanten Schranken"
 
 [diagnostics.E0720]
 message = "ein Listenlängenbereich nimmt kein Speicherrichtlinienwort an"
-help = "schreibe den Bereich auf die Liste, etwa `{lista}<{numerus}, {magnitudo} 1 … 8>`; er löst immer einen Trap aus, und saturating, trapping und wrapping erwarten eine Zahlenbreite"
+help = "schreibe den Bereich auf die Liste, etwa `{lista}<{signatus}, {magnitudo} 1 … 8>`; er löst immer einen Trap aus, und saturating, trapping und wrapping erwarten eine Zahlenbreite"
 
 [diagnostics.E0721]
 message = "der Listenlängenbereich enthält keine gültige Länge"
@@ -3722,7 +3721,7 @@ help = "Verwende genau ein Zeichen für das Kurz-Flag, ohne führenden Bindestri
 
 [diagnostics.E0804]
 message = "CLI-Listentypen müssen einen benannten Elementtyp verwenden"
-help = "Verwende einen benannten Elementtyp, wie `{lista}<{textus}>` oder `{lista}<{numerus}>`"
+help = "Verwende einen benannten Elementtyp, wie `{lista}<{textus}>` oder `{lista}<{signatus}>`"
 
 [diagnostics.E0805]
 message = "{label}-Operand `{binding}` kollidiert mit einer globalen CLI-Bindung"
@@ -3774,11 +3773,11 @@ help = "Lasse den `{incipit}`-Wurzelrumpf leer; lege das Befehlsverhalten in `@ 
 
 [diagnostics.E0817]
 message = "Nicht unterstützter CLI-Listenelementtyp `{type}`"
-help = "Verwende `{lista}` mit `{textus}`-, `{numerus}`- oder `b8`-Elementen für eine CLI-Liste"
+help = "Verwende `{lista}` mit `{textus}`-, `{signatus}`- oder `b8`-Elementen für eine CLI-Liste"
 
 [diagnostics.E0818]
 message = "Nicht unterstützter CLI-Typ `{type}`"
-help = "Verwende `{textus}`, `{numerus}`, `{fractus}`, `{bivalens}`, `{ignotum}` oder einen unterstützten `{lista}`-Typ"
+help = "Verwende `{textus}`, `{signatus}`, `{fractus}`, `{bivalens}`, `{ignotum}` oder einen unterstützten `{lista}`-Typ"
 
 [diagnostics.E0819]
 message = "Nicht unterstützte CLI-Typform"
@@ -3942,7 +3941,7 @@ help = "Kopiere von einem Wert desselben {genus}-Typs"
 
 [diagnostics.E0859]
 message = "Konvertierungsgesteuerte Zuweisung `↤` erfordert einen aufgelösten Zieltyp"
-help = "Schreibe einen konkreten Typ für das Ziel, z. B. `{sit} {numerus} x ↤ value`"
+help = "Schreibe einen konkreten Typ für das Ziel, z. B. `{sit} {signatus} x ↤ value`"
 
 [diagnostics.E0860]
 message = "Fehlerkanal-Konflikt bei propagierender {conversio}"
@@ -3954,7 +3953,7 @@ help = "Mache den `⊥`-Fallback zu einem Wert des Zieltyps der Konvertierung"
 
 [diagnostics.E0862]
 message = "Elementtyp von {copia} ist nicht hashbar"
-help = "Verwende hashbare Elemente wie {textus}, {numerus} oder {iuncta} mit hashbaren Teilen; vermeide {fractus}, {json}, reguläre Ausdrücke und veränderliche Sammlungen"
+help = "Verwende hashbare Elemente wie {textus}, {signatus} oder {iuncta} mit hashbaren Teilen; vermeide {fractus}, {json}, reguläre Ausdrücke und veränderliche Sammlungen"
 
 [diagnostics.E0863]
 message = "'⇇' kann Wert {value} nicht in Ziel {target} kopieren"
@@ -4130,7 +4129,7 @@ help = "Konvertiere die Ganzzahl explizit mit `↦`"
 
 [diagnostics.E0906]
 message = "Bereichsgrenzentyp muss int oder instant sein"
-help = "Verwende {numerus}- oder {instans}-Grenzen; dimensionierte {numerus}- und {instans}-Typen funktionieren ebenfalls"
+help = "Verwende {signatus}- oder {instans}-Grenzen; dimensionierte {signatus}- und {instans}-Typen funktionieren ebenfalls"
 
 [diagnostics.E0907]
 message = "Wertschritt wird für diesen Bereich nicht unterstützt"
@@ -4393,7 +4392,7 @@ message = "numerische Operanden erforderlich"
 help = "numerische Werte für beide Operanden dieses Operators verwenden"
 
 [diagnostics.E0972]
-message = "Ganzzahlliteral liegt außerhalb des {numerus}-Bereichs"
+message = "Ganzzahlliteral liegt außerhalb des {signatus}-Bereichs"
 help = "einen Wert von -9223372036854775808 bis 9223372036854775807 schreiben, einen größeren nichtnegativen Wert in einem `u64`-Feld speichern oder das Feld als `inf` deklarieren, um beliebige Ganzzahlen aufzunehmen"
 
 [diagnostics.E0973]
@@ -4790,7 +4789,7 @@ help = "auf beiden Seiten von `+` `{textus}`- oder `{ascii}`-Werte verwenden; an
 
 [diagnostics.E1072]
 message = "Schlüsseltyp von {tabula} ist nicht hashbar"
-help = "hashbare Schlüssel wie {textus}, {numerus} oder {iuncta} mit hashbaren Bestandteilen verwenden; {fractus}, {json}, reguläre Ausdrücke und veränderliche Sammlungen vermeiden"
+help = "hashbare Schlüssel wie {textus}, {signatus} oder {iuncta} mit hashbaren Bestandteilen verwenden; {fractus}, {json}, reguläre Ausdrücke und veränderliche Sammlungen vermeiden"
 
 [diagnostics.E1073]
 message = "{exspecta} erfordert einen asynchronen Kontext"
@@ -5114,7 +5113,7 @@ help = "die innere Dimension kontrahieren: Vektorbreiten müssen übereinstimmen
 
 [diagnostics.E1156]
 message = "Operator {op} erfordert numerische Elementtypen"
-help = "numerische Elementtypen verwenden ({numerus}, {fractus} oder größenbestimmte numerische Typen)"
+help = "numerische Elementtypen verwenden ({signatus}, {fractus} oder größenbestimmte numerische Typen)"
 
 [diagnostics.E1157]
 message = "Operator {op} ist auf diese Operandentypen nicht anwendbar"
@@ -5197,12 +5196,12 @@ message = "Typ der Bereichsgrenze muss int oder instant sein"
 help = "int-, float-, instant- oder größenbestimmte skalare Grenzen verwenden"
 
 [diagnostics.E1178]
-message = "Hilfsfunktionen zur Bereichserweiterung unterstützen nur reine {numerus}-Grenzen"
-help = "derzeit reine {numerus}-{intervallum}-Grenzen für Erweiterungshilfen verwenden"
+message = "Hilfsfunktionen zur Bereichserweiterung unterstützen nur reine {signatus}-Grenzen"
+help = "derzeit reine {signatus}-{intervallum}-Grenzen für Erweiterungshilfen verwenden"
 
 [diagnostics.E1179]
-message = "Bereichs-`{longitudo}` erfordert `{numerus}`-Grenzen"
-help = "`{numerus}`-Grenzen für einen Bereich verwenden, der an `.{longitudo}()` übergeben wird"
+message = "Bereichs-`{longitudo}` erfordert `{signatus}`-Grenzen"
+help = "`{signatus}`-Grenzen für einen Bereich verwenden, der an `.{longitudo}()` übergeben wird"
 
 [diagnostics.E1180]
 message = "keine definierte Into-Operation akzeptiert den Wert {value} für das Ziel {target}"
@@ -5226,7 +5225,7 @@ help = "literale Bereichsgrenzen und eine statische Basisausdehnung verwenden un
 
 [diagnostics.E1185]
 message = "`ldexp`-Exponent muss eine Ganzzahl mit fester Breite sein"
-help = "eine feste vorzeichenbehaftete oder vorzeichenlose Ganzzahl (z. B. `{numerus}`, `i32`, `u8`) oder einen gleich geformten Ganzzahl-Container übergeben"
+help = "eine feste vorzeichenbehaftete oder vorzeichenlose Ganzzahl (z. B. `{signatus}`, `i32`, `u8`) oder einen gleich geformten Ganzzahl-Container übergeben"
 
 [diagnostics.E1186]
 message = "Ordnen einer Liste von Bitwerten wird nicht unterstützt; eine Bits-Liste besitzt nur Ganzwert-Gleichheit"
@@ -5649,7 +5648,7 @@ message = "die Tensor-Empfängermethode `from_flat` ist veraltet"
 help = "`flat ↦ {tensor}<f32, [2, 2]>` schreiben, um flache Daten in einen Tensor zu konvertieren"
 
 [diagnostics.E1292]
-message = "Tensor-Typargument muss ein vollständiger Tensor-Typ wie tf32[2, 2] oder `{tensor}<{numerus}, [4]>` sein"
+message = "Tensor-Typargument muss ein vollständiger Tensor-Typ wie tf32[2, 2] oder `{tensor}<{signatus}, [4]>` sein"
 help = "sowohl Elementtyp als auch Form im Tensor-Typargument angeben"
 
 [diagnostics.E1293]
@@ -5865,8 +5864,8 @@ message = "Eine Umwandlung nach {bivalens} kann nicht fehlschlagen und nimmt dah
 help = "Entferne den Wiederherstellungszweig; verwende das Wahrheitswert-Ergebnis direkt"
 
 [diagnostics.E1351]
-message = "Der Hinweis {code} wandelt nur `textus[1] ↦ u32 {via} {code}` (Codepunkt lesen) und `{numerus} ↦ textus[1] {via} {code}` (Codepunkt erzeugen) um"
-help = "Verwende `textus[1] ↦ u32 {via} {code}` oder `{numerus} ↦ textus[1] {via} {code}`; ohne {code} wird eine Zahl in ihre Ziffern umgewandelt"
+message = "Der Hinweis {code} wandelt nur `textus[1] ↦ u32 {via} {code}` (Codepunkt lesen) und `{signatus} ↦ textus[1] {via} {code}` (Codepunkt erzeugen) um"
+help = "Verwende `textus[1] ↦ u32 {via} {code}` oder `{signatus} ↦ textus[1] {via} {code}`; ohne {code} wird eine Zahl in ihre Ziffern umgewandelt"
 
 [diagnostics.E1352]
 message = "Die Umwandlung zwischen komplexen Werten und `{lista}<b8>` erfordert eine explizite Byte-Reihenfolge"
@@ -5930,7 +5929,7 @@ help = "Parse Dezimaltext ohne Basis-Hinweis; für eine Basisformatierung wandle
 
 [diagnostics.E1367]
 message = "Eine Gleitkomma- oder Dezimalzahl wird nicht ohne Angabe der Rundung in eine Ganzzahl umgewandelt"
-help = "Gib eine Rundungsregel an, zum Beispiel `x ↦ {numerus} {via} {floor}` oder `x ↦ {numerus} {via} {half_even}` (auch `{ceil}` und `{trunc}`)"
+help = "Gib eine Rundungsregel an, zum Beispiel `x ↦ {signatus} {via} {floor}` oder `x ↦ {signatus} {via} {half_even}` (auch `{ceil}` und `{trunc}`)"
 
 [diagnostics.E1368]
 message = "`_ {{ … }` erstellt den erwarteten Typ, aber der erwartete Typ ist eine Vereinigung aus mehreren Typen"
@@ -6033,7 +6032,7 @@ message = "`∷` benennt eine Tatsache, die der Compiler beweisen kann; diese nu
 help = "Wandle explizit mit `↦` um, wie in `n ↦ u8`"
 
 [diagnostics.E1393]
-message = "Die Umwandlung von `{numerus}`, `{fractus}` oder `{bivalens}` nach `{lista}<b8>` hat keine Standard-Bytebreite oder -Endianness"
+message = "Die Umwandlung von `{signatus}`, `{fractus}` oder `{bivalens}` nach `{lista}<b8>` hat keine Standard-Bytebreite oder -Endianness"
 help = "Wähle eine 16-, 32- oder 64-Bit-Zahl und wandle sie mit `{via} {le}` oder `{via} {be}` nach `{lista}<b8, {magnitudo} N>` um; setze N auf ihre Bytebreite"
 
 [diagnostics.E1394]
@@ -6049,7 +6048,7 @@ message = "Die Umwandlung von `{lista}<b8>` nach `{fractus}` hat keine Standardb
 help = "Lies ein Bytefenster exakter Breite mit expliziter Reihenfolge, z. B. `raw[0 ‥ 4] ↦ f32 {via} {le}`"
 
 [diagnostics.E1397]
-message = "Die Umwandlung von `{lista}<b8>` nach `{numerus}` hat keine Standardbreite oder -Endianness"
+message = "Die Umwandlung von `{lista}<b8>` nach `{signatus}` hat keine Standardbreite oder -Endianness"
 help = "Wähle ein Ziel fester Breite und ein exaktes Bytefenster, zum Beispiel `bytes[0 ‥ 4] ↦ u32 {via} {le}`"
 
 [diagnostics.E1398]
@@ -6198,7 +6197,7 @@ help = "Wandle `{valor}` zuerst nach `{textus}` um, etwa `{valor} ↦ {textus} �
 
 [diagnostics.E1434]
 message = "Die Extraktion von {valor} in einen Zahlentyp mit Größenangabe wird nicht unterstützt"
-help = "Extrahiere numerische Werte zuerst als `{numerus}` oder `{fractus}` und wandle sie dann in einen Typ mit Größenangabe um"
+help = "Extrahiere numerische Werte zuerst als `{signatus}` oder `{fractus}` und wandle sie dann in einen Typ mit Größenangabe um"
 
 [diagnostics.E1435]
 message = "`{valor} ∷ T` wird nicht unterstützt, da die Form eines dynamischen Werts zur Kompilierzeit nicht zugesichert werden kann"
@@ -6238,7 +6237,7 @@ help = "Wende diesen Vertrag nur auf {functio}-Deklarationen an"
 
 [diagnostics.E1444]
 message = "Das Anmerkungsvertrags-Feld `{field}` muss einen skalaren Typ haben"
-help = "Deklariere nur skalare Felder: `{textus} name`, `{numerus} n`, `{fractus} f` oder `{bivalens} flag`"
+help = "Deklariere nur skalare Felder: `{textus} name`, `{signatus} n`, `{fractus} f` oder `{bivalens} flag`"
 
 [diagnostics.E1445]
 message = "Ungültige `@ {annotatio}`-Markierung{?detail|: |}"
@@ -6250,7 +6249,7 @@ help = "Verwende ein Text-, Zahlen-, Boolesch- oder `{nulla}`-Literal passend zu
 
 [diagnostics.E1447]
 message = "Anmerkungsverträge können keine Methoden deklarieren{?method|: |}"
-help = "Deklariere nur skalare Felder: `{textus} name`, `{numerus} n`, `{fractus} f` oder `{bivalens} flag`"
+help = "Deklariere nur skalare Felder: `{textus} name`, `{signatus} n`, `{fractus} f` oder `{bivalens} flag`"
 
 [diagnostics.E1448]
 message = "`@ {annotatio}` ist nur unmittelbar vor einer {genus}-Deklaration gültig{?placement|, nicht bei |}"
@@ -6405,8 +6404,8 @@ message = "Eine zweite {implendum} beansprucht den Ordnungsvertrag"
 help = "Verwende für jede Compiler-Rolle nur einen Vertrag; entferne die zusätzliche Deklaration oder den Import"
 
 [diagnostics.E1486]
-message = "Der Ordnungsvertrag muss genau `compare(T other) → {numerus}` über genau einen Typparameter deklarieren"
-help = "Deklariere `{implendum} Orderable<T>` mit der einzigen Methode `{functio} compare(T other) → {numerus}`"
+message = "Der Ordnungsvertrag muss genau `compare(T other) → {signatus}` über genau einen Typparameter deklarieren"
+help = "Deklariere `{implendum} Orderable<T>` mit der einzigen Methode `{functio} compare(T other) → {signatus}`"
 
 [diagnostics.E1487]
 message = "@ faber contract ist nur an einer {implendum} gültig"
@@ -6654,7 +6653,7 @@ help = "schreibe beim Aufruf die Markierung so, wie sie in der Signatur deklarie
 
 [diagnostics.E1548]
 message = "die `{axis}`-Markierung ist hier angegeben, aber der Parameter ist nicht als `{axis}` deklariert"
-help = "entferne die `{axis}`-Markierung oder deklariere den Parameter als `{axis} {numerus}`"
+help = "entferne die `{axis}`-Markierung oder deklariere den Parameter als `{axis} {signatus}`"
 
 [diagnostics.E1549]
 message = "dieses Argument ist mit `{found}` markiert, aber sein Parameter ist als `{expected}` deklariert"
@@ -6742,7 +6741,7 @@ help = "binde über `{copy}`, um die Quelle zu duplizieren"
 
 [diagnostics.E1570]
 message = "dieses Argument ist ein `{magnitudo}`-Argument und muss mit der `{magnitudo}`-Markierung geschrieben werden"
-help = "schreibe die Markierung so, wie die Signatur den Parameter deklariert, zum Beispiel `f<{numerus}, {magnitudo} 4>(x)`"
+help = "schreibe die Markierung so, wie die Signatur den Parameter deklariert, zum Beispiel `f<{signatus}, {magnitudo} 4>(x)`"
 
 [diagnostics.E1571]
 message = "die `{magnitudo}`-Markierung ist hier angegeben, aber die aufgerufene Funktion deklariert keinen `{magnitudo}`-Parameter"
@@ -6790,7 +6789,7 @@ help = "verwende in AIR-Lane-Funktionen einen beschränkten Ganzzahltyp oder ver
 
 [diagnostics.E1582]
 message = "@ faber {{ lane = \"{lane}\" } weist eine Liste ohne Größenobergrenze ab: Reverse-AD entrollt jeden Slot bis zum Maximum"
-help = "gib der Liste eine endliche konstante Größe wie `{lista}<{numerus}, {magnitudo} 1 … 8>` oder verlagere die Liste aus der Lane"
+help = "gib der Liste eine endliche konstante Größe wie `{lista}<{signatus}, {magnitudo} 1 … 8>` oder verlagere die Liste aus der Lane"
 
 [diagnostics.E1583]
 message = "@ faber {{ lane = \"{lane}\" } weist diesen Funktionsrumpf ab: Zuweisung ist eine Mutation außerhalb der v1-AIR-Teilmenge"
@@ -8043,7 +8042,7 @@ help = "binde die Iterationskoordinate mit `{apud}` in einer `{filum}`-Schleife:
 
 [diagnostics.W0053]
 message = "ein Index innerhalb eines Kernels konnte nicht als im Bereich liegend bewiesen werden; er bleibt geprüft (ein Vergleich pro Lane, fatal bei Fehlschlag)"
-help = "begrenze den Index mit einem Bereichstyp (wie `{saturatus}<{numerus}, 0 ‥ N>`) oder einer Bereichsprüfung oder lies mit `{accipe}`"
+help = "begrenze den Index mit einem Bereichstyp (wie `{saturatus}<{signatus}, 0 ‥ N>`) oder einer Bereichsprüfung oder lies mit `{accipe}`"
 
 [diagnostics.W0054]
 message = "Zeichenkettenliteral maskiert `\\\"` unnötig"

@@ -10,7 +10,7 @@ use radix_semantic::{
 
 #[test]
 fn unspelled_conversion_fault_metadata_reaches_mir() {
-    let source = "functio g(textus s) → numerus {\n    fac { redde s ↦ numerus } cape err { redde 0 }\n}\n";
+    let source = "functio g(textus s) → signatus {\n    fac { redde s ↦ signatus } cape err { redde 0 }\n}\n";
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("la")).unwrap();
     let mut parsed = radix_parser::parse(radix_lexer::lex_with_locale_pack(source, &pack));
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);

@@ -7,6 +7,6 @@ check_only = true
 
 +++ faber
 functio check(tf32[16] input, u64 id) → f32 {
-    sit lista<numerus> idx ← [id]
+    sit lista<signatus> idx ← [id]
     redde input.accipe(idx) ⊥ 0.0
 }

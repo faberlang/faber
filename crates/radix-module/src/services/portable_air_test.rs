@@ -110,15 +110,18 @@ fn portable_air_cache_stamp_tracks_imported_interface_digests() {
     let dir = tempfile::tempdir().expect("tempdir");
     let provider_path = dir.path().join("provider.fab");
     let path = dir.path().join("dual.fab");
-    std::fs::write(&provider_path, "@ public\nfn double(int x) → int {\n    return x + x\n}\n")
-        .expect("write provider");
+    std::fs::write(
+        &provider_path,
+        "@ public\nfn double(signed x) → signed {\n    return x + x\n}\n",
+    )
+    .expect("write provider");
     let original = concat!(
         "+++ toml\n",
         "locale = \"en\"\n",
         "\n",
         "+++ faber\n",
         "import from \"./provider\" let provider\n",
-        "fn compute() → int {\n",
+        "fn compute() → signed {\n",
         "    return provider.double(21)\n",
         "}\n",
         "\n",
@@ -153,7 +156,7 @@ fn portable_air_cache_stamp_tracks_imported_interface_digests() {
     // imported interface and the stamp over it must not move.
     std::fs::write(
         &provider_path,
-        "# body-only refactor with extra lines\n\n@ public\nfn double(int x) → int {\n    let int y ← x * 2\n    return y\n}\n",
+        "# body-only refactor with extra lines\n\n@ public\nfn double(signed x) → signed {\n    let signed y ← x * 2\n    return y\n}\n",
     )
     .expect("rewrite provider");
     let second = refresh_portable_air_cache(&config, &path, &first.text).expect("second cache");
@@ -165,7 +168,7 @@ fn portable_air_cache_stamp_tracks_imported_interface_digests() {
     // must move even though the authored body is byte-identical.
     std::fs::write(
         &provider_path,
-        "@ public\nfn double(int x) → int {\n    return x + x\n}\n\n@ public\nfn extra() → int {\n    return 1\n}\n",
+        "@ public\nfn double(signed x) → signed {\n    return x + x\n}\n\n@ public\nfn extra() → signed {\n    return 1\n}\n",
     )
     .expect("rewrite provider");
     let third = refresh_portable_air_cache(&config, &path, &second.text).expect("third cache");
@@ -176,7 +179,7 @@ fn portable_air_cache_stamp_tracks_imported_interface_digests() {
 #[test]
 fn portable_air_freshness_stamp_changes_with_body() {
     let a = portable_air_freshness_stamp("main {}\n", &[]);
-    let b = portable_air_freshness_stamp("main { let int x ← 1 }\n", &[]);
+    let b = portable_air_freshness_stamp("main { let signed x ← 1 }\n", &[]);
     assert_ne!(a, b);
     assert_eq!(a, portable_air_freshness_stamp("main {}\n", &[]));
 }
@@ -186,8 +189,11 @@ fn portable_air_cache_refuses_unproven_imports() {
     let _guard = CACHE_HIT_TEST_LOCK.lock().expect("lock");
     let dir = tempfile::tempdir().expect("tempdir");
     let provider_path = dir.path().join("provider.fab");
-    std::fs::write(&provider_path, "@ public\nfn double(int x) → int {\n    return x + x\n}\n")
-        .expect("write provider");
+    std::fs::write(
+        &provider_path,
+        "@ public\nfn double(signed x) → signed {\n    return x + x\n}\n",
+    )
+    .expect("write provider");
     let path = dir.path().join("dual.fab");
     // WHY: a direct import the contract cannot prove (here: no resolvable
     // provider, so no installed interface) still passes analysis when its
@@ -560,7 +566,7 @@ fn portable_air_freshness_stamp_covers_flags_sequence_schema_body_and_digests() 
     );
     assert_ne!(
         base,
-        portable_air_freshness_stamp("main { let int x ← 1 }\n", &digests_ab),
+        portable_air_freshness_stamp("main { let signed x ← 1 }\n", &digests_ab),
         "stamp must change with authored body"
     );
 

@@ -584,7 +584,7 @@ W0010 = "deny"
     .expect("write manifest");
 
     let fmt_file = dir.path().join("src/main.fab");
-    let source = "main {\n    let int unused ← 1\n}\n";
+    let source = "main {\n    let signed unused ← 1\n}\n";
     std::fs::write(&fmt_file, source).expect("write source");
 
     // Package manifest `[diagnostics] W0010 = "deny"` refuses formatting even with default CLI policy.

@@ -9,7 +9,7 @@ stderr_contains = "iteration sources must have equal length"
 +++ faber
 import from "norma:console"
 
-fn bound(int n) → int { console.out ⇇ "§\n"(n)
+fn bound(signed n) → signed { console.out ⇇ "§\n"(n)
     return n }
 main {
     for exclusive bound(-3) with inclusive bound(0) let i with j {

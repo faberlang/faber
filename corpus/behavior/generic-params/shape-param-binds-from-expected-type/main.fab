@@ -16,6 +16,6 @@ functio make<T, magnitudo Figura>(T x) → tensor<T, Figura> {
 }
 
 incipit {
-    sit tensor<numerus, [2, 2]> u ← make(5)
+    sit tensor<signatus, [2, 2]> u ← make(5)
     console.out ⇇ "§\n"(u.longitudo())
 }

@@ -22,14 +22,14 @@ use crate::test_support;
 const ARCA: &str = "\
 genus Arca {
     @ privata
-    varia numerus secretum
-    varia numerus apertum
+    varia signatus secretum
+    varia signatus apertum
 
-    functio lege() → numerus {
+    functio lege() → signatus {
         redde ego.secretum
     }
 
-    functio muta(numerus n) → vacuum {
+    functio muta(signatus n) → vacuum {
         ego.secretum ← n
         ego.occulta()
     }
@@ -71,7 +71,7 @@ fn same_file_code_reaches_private_members_and_updates_via_from() {
 #[test]
 fn same_file_free_constructor_and_inspector_reach_private_members() {
     test_support::assert_accepts_la(&format!(
-        "{ARCA}functio fac(numerus n) → Arca {{\n    redde Arca {{ secretum = n, apertum = 0 }}\n}}\n\nfunctio inspice(Arca a) → numerus {{\n    a.occulta()\n    redde a.secretum\n}}\n"
+        "{ARCA}functio fac(signatus n) → Arca {{\n    redde Arca {{ secretum = n, apertum = 0 }}\n}}\n\nfunctio inspice(Arca a) → signatus {{\n    a.occulta()\n    redde a.secretum\n}}\n"
     ));
 }
 
@@ -362,7 +362,7 @@ fn imported_private_members_and_construction_are_rejected_even_in_same_package()
 #[test]
 fn imported_private_field_in_record_conversion_is_rejected() {
     let to_genus = analyze_importer(
-        "    sit ratio<secretum: numerus, domesticum: numerus, apertum: numerus> r ← { secretum = 1, domesticum = 2, apertum = 3 }\n    sit arcae.Arca a ← r ↦ arcae.Arca",
+        "    sit ratio<secretum: signatus, domesticum: signatus, apertum: numerus> r ← { secretum = 1, domesticum = 2, apertum = 3 }\n    sit arcae.Arca a ← r ↦ arcae.Arca",
         true,
     );
     assert!(
@@ -377,7 +377,7 @@ fn imported_private_field_in_record_conversion_is_rejected() {
     );
 
     let to_record = analyze_importer(
-        "    sit arcae.Arca a ← arcae.fac_arcam()\n    sit ratio<secretum: numerus, domesticum: numerus, apertum: numerus> r ← a ↦ ratio<secretum: numerus, domesticum: numerus, apertum: numerus>",
+        "    sit arcae.Arca a ← arcae.fac_arcam()\n    sit ratio<secretum: signatus, domesticum: signatus, apertum: numerus> r ← a ↦ ratio<secretum: signatus, domesticum: signatus, apertum: numerus>",
         true,
     );
     assert!(

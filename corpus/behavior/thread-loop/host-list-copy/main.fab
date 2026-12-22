@@ -8,8 +8,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> src ← [1, 2, 3]
-    mut list<int> dst ← [9, 9, 9, 9]
+    let list<signed> src ← [1, 2, 3]
+    mut list<signed> dst ← [9, 9, 9, 9]
 
     for from src at [i] thread lane let v {
         dst[i] ← v

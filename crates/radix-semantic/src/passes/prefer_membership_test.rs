@@ -78,7 +78,7 @@ fn assert_rewritten_checks_and_is_quiet_en(rewritten: &str) {
 
 #[test]
 fn prefer_membership_positive_two_term_string_chain() {
-    let source = r#"fn parse_flag(string s) → int {
+    let source = r#"fn parse_flag(string s) → signed {
     if s ≡ "true" or s ≡ "1" {
         return 1
     }
@@ -230,7 +230,7 @@ fn prefer_membership_unparenthesized_subchain_inside_larger_disjunction() {
 
 #[test]
 fn prefer_membership_suppresses_duplicate_warnings_on_long_and_grouped_chains() {
-    let source = r#"fn classify(int n) → bool {
+    let source = r#"fn classify(signed n) → bool {
     let bool a ← n ≡ 1 or n ≡ 2 or n ≡ 3 or n ≡ 4
     let bool b ← (n ≡ 5 or n ≡ 6) or n ≡ 7
     let bool c ← n ≡ 8 or (n ≡ 9 or n ≡ 10)
@@ -251,7 +251,7 @@ fn prefer_membership_suppresses_duplicate_warnings_on_long_and_grouped_chains() 
 
 #[test]
 fn prefer_membership_handles_two_adjacent_distinct_subject_runs() {
-    let source = r#"fn either_pair(int a, int b) → bool {
+    let source = r#"fn either_pair(signed a, signed b) → bool {
     return a ≡ 1 or a ≡ 2 or b ≡ 3 or b ≡ 4
 }
 "#;
@@ -272,8 +272,8 @@ fn prefer_membership_handles_two_adjacent_distinct_subject_runs() {
 
 #[test]
 fn prefer_membership_accepts_constants_enum_variants_negated_ints_and_reversed_order() {
-    let source = r#"const int LOW = 10
-const int HIGH = 20
+    let source = r#"const signed LOW = 10
+const signed HIGH = 20
 const i32 CODE_A = 1
 const i32 CODE_B = 2
 
@@ -283,8 +283,8 @@ enum Color {
     blue
 }
 
-fn check_all(int n, i32 code, Color c, string s) → bool {
-    const int LOCAL_CAP = 30
+fn check_all(signed n, i32 code, Color c, string s) → bool {
+    const signed LOCAL_CAP = 30
     let bool r1 ← n ≡ LOW or n ≡ HIGH or n ≡ LOCAL_CAP
     let bool r2 ← code ≡ CODE_A or code ≡ CODE_B
     let bool r3 ← c ≡ Color.red or c ≡ Color.green
@@ -345,15 +345,15 @@ fn prefer_membership_latin_locale_preserves_authored_spellings() {
 
 #[test]
 fn prefer_membership_skips_unsafe_evaluation_order_and_short_circuit_cases() {
-    let source = r#"fn next() → int {
+    let source = r#"fn next() → signed {
     return 1
 }
 
-fn compute() → int {
+fn compute() → signed {
     return 2
 }
 
-fn unsafe_cases(int x, int a, int b) → bool {
+fn unsafe_cases(signed x, signed a, signed b) → bool {
     let bool c1 ← next() ≡ 1 or next() ≡ 2
     let bool c2 ← x ≡ a or x ≡ compute()
     let bool c3 ← x ≢ a and x ≢ compute()
@@ -374,11 +374,11 @@ fn unsafe_cases(int x, int a, int b) → bool {
 
 #[test]
 fn prefer_membership_preserves_trailing_short_circuit_call_after_pure_prefix() {
-    let source = r#"fn compute() → int {
+    let source = r#"fn compute() → signed {
     return 3
 }
 
-fn mixed_prefix(int x) → bool {
+fn mixed_prefix(signed x) → bool {
     return x ≡ 1 or x ≡ 2 or x ≡ compute()
 }
 "#;
@@ -402,11 +402,11 @@ fn prefer_membership_skips_mismatched_ops_operands_types_and_paren_boundaries() 
     bool enabled,
     string s,
     string other,
-    int n,
+    signed n,
     u64 big,
     f32 narrow_f,
     float f,
-    int ∪ none maybe
+    signed ∪ none maybe
 ) → bool {
     let bool eq_with_and ← s ≡ "a" and s ≡ "b"
     let bool neq_with_or ← s ≢ "a" or s ≢ "b"

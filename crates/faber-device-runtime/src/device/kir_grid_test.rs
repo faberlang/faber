@@ -394,7 +394,7 @@ fn min<size N>(tf32[N] src) → f32 ∪ none {
 }
 
 main {
-    let int n ← 3
+    let signed n ← 3
     let size N ← n
     let tf32[size N] src ← tf32[size N] {}
     print argmax(src)

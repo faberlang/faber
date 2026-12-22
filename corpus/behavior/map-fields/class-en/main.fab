@@ -8,8 +8,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Pair {
-    let int a
-    let int b
+    let signed a
+    let signed b
 }
 
 fn copy(Pair p) → Pair {

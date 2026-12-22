@@ -699,7 +699,7 @@ locale = "la"
 
 @ publica
 genus Vector3 {
-    varia lista<numerus> elementa
+    varia lista<signatus> elementa
 
     functio validum() → bivalens {
         redde ego.elementa.longitudo() ≡ 3

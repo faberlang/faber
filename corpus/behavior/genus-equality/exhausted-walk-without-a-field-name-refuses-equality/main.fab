@@ -4,7 +4,7 @@ diagnostics = ["E0873"]
 
 +++ faber
 class Capsa {
-    let int valor
+    let signed valor
 }
 
 type Level0 = Capsa

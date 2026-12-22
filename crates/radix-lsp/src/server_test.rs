@@ -132,7 +132,7 @@ fn open_change_pull_close_and_shutdown_over_stdio() {
         "params": {
             "textDocument": { "uri": uri, "version": 2 },
             "contentChanges": [{
-                "text": "+++ toml\r\nlocale = \"en\"\r\n+++ faber\r\nmain {\r\n    let string ? ← \"🎉\"\r\n    let int ? ← 1\r\n}\r\n"
+                "text": "+++ toml\r\nlocale = \"en\"\r\n+++ faber\r\nmain {\r\n    let string ? ← \"🎉\"\r\n    let signed ? ← 1\r\n}\r\n"
             }]
         }
     })));
@@ -265,7 +265,7 @@ fn stale_analysis_results_are_suppressed_and_closed_documents_clear_state() {
                 "uri": uri,
                 "languageId": "faber",
                 "version": 1,
-                "text": "main {\n    let int x ← 1\n}\n"
+                "text": "main {\n    let signed x ← 1\n}\n"
             }
         }
     });
@@ -277,7 +277,7 @@ fn stale_analysis_results_are_suppressed_and_closed_documents_clear_state() {
         "method": "textDocument/didChange",
         "params": {
             "textDocument": { "uri": uri, "version": 2 },
-            "contentChanges": [{ "text": "main {\n    let int x ← 2\n}\n" }]
+            "contentChanges": [{ "text": "main {\n    let signed x ← 2\n}\n" }]
         }
     });
     let _change_out = server.handle_raw_message(&change.to_string());
@@ -375,10 +375,11 @@ fn server_does_not_discover_sibling_imports_from_filesystem() {
     let main_file = dir.join("main.fab");
     std::fs::write(
         &sibling,
-        "@ public\nfn answer() → int {\n    return 42\n}\n",
+        "@ public\nfn answer() → signed {\n    return 42\n}\n",
     )
     .expect("write sibling");
-    let source = "import from \"./helper\" let { answer }\nmain {\n    let int x ← answer()\n}\n";
+    let source =
+        "import from \"./helper\" let { answer }\nmain {\n    let signed x ← answer()\n}\n";
     std::fs::write(&main_file, source).expect("write main");
 
     let uri = format!("file://{}", main_file.display());
@@ -438,7 +439,7 @@ fn server_honors_declared_frontmatter_locale_and_renders_pack_messages() {
                 "uri": clean_uri,
                 "languageId": "faber",
                 "version": 1,
-                "text": "+++\nlocale = \"la\"\n+++\nincipit {\n    sit numerus ? ← 1\n}\n"
+                "text": "+++\nlocale = \"la\"\n+++\nincipit {\n    sit signatus ? ← 1\n}\n"
             }
         }
     });
@@ -482,13 +483,13 @@ fn stdio_round_trip_for_document_symbols_hover_definition_and_references() {
     let uri = "file:///virtual/nav.fab";
     let source = "\
 # Double an integer.
-fn double(int n) → int {
+fn double(signed n) → signed {
     return n + n
 }
 
 main {
     let _ result ← double(21)
-    let int ? ← result
+    let signed ? ← result
 }
 ";
 
@@ -600,7 +601,12 @@ main {
     assert_eq!(symbols[1].name, "main");
 
     let hover: Hover = serde_json::from_value(frames[3]["result"].clone()).expect("decode hover");
-    assert!(hover.contents.value.contains("fn double(int n) → int"));
+    assert!(
+        hover
+            .contents
+            .value
+            .contains("fn double(signed n) → signed")
+    );
     assert!(hover.contents.value.contains("Double an integer."));
 
     let def: Location =
@@ -630,9 +636,9 @@ fn server_supports_cross_file_hover_definition_references_and_workspace_symbols(
     let math_file = dir.join("math.fab");
     let main_file = dir.join("main.fab");
     let math_source =
-        "# Triple a number.\n@ public\nfn triple(int n) → int {\n    return n * 3\n}\n";
+        "# Triple a number.\n@ public\nfn triple(signed n) → signed {\n    return n * 3\n}\n";
     let main_source =
-        "import from \"./math\" let math\nmain {\n    let int ? ← math.triple(7)\n}\n";
+        "import from \"./math\" let math\nmain {\n    let signed ? ← math.triple(7)\n}\n";
     std::fs::write(&math_file, math_source).expect("write math.fab");
     std::fs::write(&main_file, main_source).expect("write main.fab");
 
@@ -812,7 +818,7 @@ fn server_handles_custom_view_ir_request_over_dirty_buffers() {
 
     // Open an unsaved in-memory buffer and request HIR view.
     let uri = "file:///virtual/view_ir_demo.fab";
-    let text = "fn f() → int { return 7 }\n";
+    let text = "fn f() → signed { return 7 }\n";
     server.handle_raw_message(
         &json!({
             "jsonrpc": "2.0",
@@ -894,7 +900,7 @@ fn server_advertises_and_serves_semantic_tokens_for_en_and_la_documents() {
     );
 
     let uri = "file:///virtual/highlight.fab";
-    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\n# doc\n@ public\nfn add(int a, int b) → int {\n    return a + b\n}\n";
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\n# doc\n@ public\nfn add(signed a, signed b) → signed {\n    return a + b\n}\n";
     server.handle_raw_message(
         &json!({
             "jsonrpc": "2.0",
@@ -1060,9 +1066,10 @@ fn has_error(diags: &[crate::protocol::LspDiagnostic]) -> bool {
 #[test]
 fn workspace_body_only_edit_skips_dependents_and_unrelated_modules() {
     let ws = TempWorkspace::new("body-skip");
-    let math_v1 = "@ public\nfn triple(int n) → int {\n    return n * 3\n}\n";
-    let main_src = "import from \"./math\" let math\nmain {\n    let int ? ← math.triple(7)\n}\n";
-    let util_src = "@ public\nfn one() → int {\n    return 1\n}\n";
+    let math_v1 = "@ public\nfn triple(signed n) → signed {\n    return n * 3\n}\n";
+    let main_src =
+        "import from \"./math\" let math\nmain {\n    let signed ? ← math.triple(7)\n}\n";
+    let util_src = "@ public\nfn one() → signed {\n    return 1\n}\n";
 
     let math_uri = ws.write("math.fab", math_v1);
     let main_uri = ws.write("main.fab", main_src);
@@ -1079,7 +1086,7 @@ fn workspace_body_only_edit_skips_dependents_and_unrelated_modules() {
     let hits_before = server.cache_metrics().digest_hits;
     let skipped_before = server.cache_metrics().skipped_modules;
 
-    let math_v2 = "# Body-only change with extra blank line.\n\n@ public\nfn triple(int n) → int {\n    return n + n + n\n}\n";
+    let math_v2 = "# Body-only change with extra blank line.\n\n@ public\nfn triple(signed n) → signed {\n    return n + n + n\n}\n";
     let published = did_change(&mut server, &math_uri, 2, math_v2);
 
     assert_eq!(published.len(), 1, "only edited document should publish");
@@ -1127,9 +1134,10 @@ fn workspace_body_only_edit_skips_dependents_and_unrelated_modules() {
 #[test]
 fn workspace_signature_edit_invalidates_dependents_and_revert_clears_diagnostics() {
     let ws = TempWorkspace::new("sig-edit");
-    let math_v1 = "@ public\nfn triple(int n) → int {\n    return n * 3\n}\n";
-    let main_src = "import from \"./math\" let math\nmain {\n    let int ? ← math.triple(7)\n}\n";
-    let util_src = "@ public\nfn one() → int {\n    return 1\n}\n";
+    let math_v1 = "@ public\nfn triple(signed n) → signed {\n    return n * 3\n}\n";
+    let main_src =
+        "import from \"./math\" let math\nmain {\n    let signed ? ← math.triple(7)\n}\n";
+    let util_src = "@ public\nfn one() → signed {\n    return 1\n}\n";
 
     let math_uri = ws.write("math.fab", math_v1);
     let main_uri = ws.write("main.fab", main_src);
@@ -1141,7 +1149,8 @@ fn workspace_signature_edit_invalidates_dependents_and_revert_clears_diagnostics
     did_open(&mut server, &util_uri, 1, util_src);
 
     // Signature change breaks main.fab's call site while leaving util.fab unaffected.
-    let math_v2 = "@ public\nfn triple(int n, int factor) → int {\n    return n * factor\n}\n";
+    let math_v2 =
+        "@ public\nfn triple(signed n, signed factor) → signed {\n    return n * factor\n}\n";
     let changed = did_change(&mut server, &math_uri, 2, math_v2);
     let main_pub = changed
         .iter()
@@ -1185,9 +1194,10 @@ fn workspace_signature_edit_invalidates_dependents_and_revert_clears_diagnostics
 #[test]
 fn workspace_added_and_removed_export_invalidates_dependents() {
     let ws = TempWorkspace::new("export-change");
-    let math_v1 = "@ public\nfn triple(int n) → int {\n    return n * 3\n}\n";
-    let main_src = "import from \"./math\" let { triple }\nmain {\n    let int ? ← triple(7)\n}\n";
-    let util_src = "@ public\nfn one() → int {\n    return 1\n}\n";
+    let math_v1 = "@ public\nfn triple(signed n) → signed {\n    return n * 3\n}\n";
+    let main_src =
+        "import from \"./math\" let { triple }\nmain {\n    let signed ? ← triple(7)\n}\n";
+    let util_src = "@ public\nfn one() → signed {\n    return 1\n}\n";
 
     let math_uri = ws.write("math.fab", math_v1);
     let main_uri = ws.write("main.fab", main_src);
@@ -1199,7 +1209,7 @@ fn workspace_added_and_removed_export_invalidates_dependents() {
     did_open(&mut server, &util_uri, 1, util_src);
 
     // Removing the exported visibility invalidates main.fab.
-    let math_removed = "fn triple(int n) → int {\n    return n * 3\n}\n";
+    let math_removed = "fn triple(signed n) → signed {\n    return n * 3\n}\n";
     let removed_pub = did_change(&mut server, &math_uri, 2, math_removed);
     let main_err = removed_pub
         .iter()
@@ -1209,7 +1219,7 @@ fn workspace_added_and_removed_export_invalidates_dependents() {
     assert!(server.cache_metrics().last_skipped_uris.contains(&util_uri));
 
     // Restoring triple and adding a new export quad invalidates main.fab and restores clean state.
-    let math_added = "@ public\nfn triple(int n) → int {\n    return n * 3\n}\n\n@ public\nfn quad(int n) → int {\n    return n * 4\n}\n";
+    let math_added = "@ public\nfn triple(signed n) → signed {\n    return n * 3\n}\n\n@ public\nfn quad(signed n) → signed {\n    return n * 4\n}\n";
     let added_pub = did_change(&mut server, &math_uri, 3, math_added);
     let main_clean = added_pub
         .iter()
@@ -1226,9 +1236,10 @@ fn workspace_added_and_removed_export_invalidates_dependents() {
 #[test]
 fn workspace_syntax_error_fails_closed_and_recovers_on_revert() {
     let ws = TempWorkspace::new("syntax-error");
-    let math_v1 = "@ public\nfn triple(int n) → int {\n    return n * 3\n}\n";
-    let main_src = "import from \"./math\" let math\nmain {\n    let int ? ← math.triple(7)\n}\n";
-    let util_src = "@ public\nfn one() → int {\n    return 1\n}\n";
+    let math_v1 = "@ public\nfn triple(signed n) → signed {\n    return n * 3\n}\n";
+    let main_src =
+        "import from \"./math\" let math\nmain {\n    let signed ? ← math.triple(7)\n}\n";
+    let util_src = "@ public\nfn one() → signed {\n    return 1\n}\n";
 
     let math_uri = ws.write("math.fab", math_v1);
     let main_uri = ws.write("main.fab", main_src);
@@ -1241,7 +1252,7 @@ fn workspace_syntax_error_fails_closed_and_recovers_on_revert() {
 
     let fallbacks_before = server.cache_metrics().full_fallbacks;
 
-    let broken = "@ public\nfn triple(int n → int {\n    return n * 3\n}\n";
+    let broken = "@ public\nfn triple(signed n → signed {\n    return n * 3\n}\n";
     let broken_pub = did_change(&mut server, &math_uri, 2, broken);
     assert!(
         broken_pub
@@ -1309,9 +1320,9 @@ fn workspace_syntax_error_fails_closed_and_recovers_on_revert() {
 #[test]
 fn workspace_cross_file_rename_sequence_has_no_stale_diagnostics() {
     let ws = TempWorkspace::new("cross-rename");
-    let math_v1 = "@ public\nfn triple(int n) → int {\n    return n * 3\n}\n";
-    let main_v1 = "import from \"./math\" let math\nmain {\n    let int ? ← math.triple(7)\n}\n";
-    let util_src = "@ public\nfn one() → int {\n    return 1\n}\n";
+    let math_v1 = "@ public\nfn triple(signed n) → signed {\n    return n * 3\n}\n";
+    let main_v1 = "import from \"./math\" let math\nmain {\n    let signed ? ← math.triple(7)\n}\n";
+    let util_src = "@ public\nfn one() → signed {\n    return 1\n}\n";
 
     let math_uri = ws.write("math.fab", math_v1);
     let main_uri = ws.write("main.fab", main_v1);
@@ -1323,7 +1334,7 @@ fn workspace_cross_file_rename_sequence_has_no_stale_diagnostics() {
     did_open(&mut server, &util_uri, 1, util_src);
 
     // Step 1: rename provider export.
-    let math_v2 = "@ public\nfn tripled(int n) → int {\n    return n * 3\n}\n";
+    let math_v2 = "@ public\nfn tripled(signed n) → signed {\n    return n * 3\n}\n";
     let step1 = did_change(&mut server, &math_uri, 2, math_v2);
     assert!(
         step1
@@ -1333,7 +1344,8 @@ fn workspace_cross_file_rename_sequence_has_no_stale_diagnostics() {
     assert!(server.cache_metrics().last_skipped_uris.contains(&util_uri));
 
     // Step 2: rename caller site.
-    let main_v2 = "import from \"./math\" let math\nmain {\n    let int ? ← math.tripled(7)\n}\n";
+    let main_v2 =
+        "import from \"./math\" let math\nmain {\n    let signed ? ← math.tripled(7)\n}\n";
     let step2 = did_change(&mut server, &main_uri, 2, main_v2);
     assert!(
         step2
@@ -1360,7 +1372,7 @@ fn workspace_unsupported_generic_export_and_cycle_fail_closed() {
     let ws = TempWorkspace::new("fail-closed");
     let gen_v1 = "@ public\nfn id<T>(T value) → T {\n    return value\n}\n";
     let gen_v2 = "@ public\nfn id<T>(T value) → T {\n    let T copy ← value\n    return copy\n}\n";
-    let caller_src = "import from \"./gen\" let gen\nmain {\n    let int ? ← gen.id(7)\n}\n";
+    let caller_src = "import from \"./gen\" let gen\nmain {\n    let signed ? ← gen.id(7)\n}\n";
 
     let gen_uri = ws.write("gen.fab", gen_v1);
     let caller_uri = ws.write("caller.fab", caller_src);
@@ -1390,9 +1402,9 @@ fn workspace_unsupported_generic_export_and_cycle_fail_closed() {
 
     // Cycle check: a.fab <-> b.fab.
     let ws_cycle = TempWorkspace::new("cycle");
-    let a_v1 = "import from \"./b\" let b\n@ public\nfn fa(int n) → int {\n    if n ≤ 0 { return 0 }\n    return b.fb(n - 1)\n}\n";
-    let a_v2 = "import from \"./b\" let b\n@ public\nfn fa(int n) → int {\n    if n ≤ 0 { return 0 }\n    let int prev ← n - 1\n    return b.fb(prev)\n}\n";
-    let b_src = "import from \"./a\" let a\n@ public\nfn fb(int n) → int {\n    if n ≤ 0 { return 0 }\n    return a.fa(n - 1)\n}\n";
+    let a_v1 = "import from \"./b\" let b\n@ public\nfn fa(signed n) → signed {\n    if n ≤ 0 { return 0 }\n    return b.fb(n - 1)\n}\n";
+    let a_v2 = "import from \"./b\" let b\n@ public\nfn fa(signed n) → signed {\n    if n ≤ 0 { return 0 }\n    let signed prev ← n - 1\n    return b.fb(prev)\n}\n";
+    let b_src = "import from \"./a\" let a\n@ public\nfn fb(signed n) → signed {\n    if n ≤ 0 { return 0 }\n    return a.fa(n - 1)\n}\n";
 
     let a_uri = ws_cycle.write("a.fab", a_v1);
     let b_uri = ws_cycle.write("b.fab", b_src);

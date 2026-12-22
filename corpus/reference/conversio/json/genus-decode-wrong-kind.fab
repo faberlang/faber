@@ -42,7 +42,7 @@ import from "norma:json"
 
 @ json
 class Child {
-    mut int value
+    mut signed value
 }
 
 @ json

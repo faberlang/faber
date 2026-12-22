@@ -8,5 +8,5 @@ check_only = true
 +++ faber
 incipit {
     sit valor v ← { "a": 1 } ↦ valor
-    sit tabula<textus, numerus> m ← v ↦ tabula<textus, numerus>
+    sit tabula<textus, signatus> m ← v ↦ tabula<textus, signatus>
 }

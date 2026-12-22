@@ -42,13 +42,13 @@ fn hex_u64(u64 v) → string {
     mut u64 cur ← v
 
     for exclusive 16 {
-        let int d ← (cur % 16) ↦ int ⊥ 0
+        let signed d ← (cur % 16) ↦ signed ⊥ 0
         chars.append(digits[d])
         cur ← cur / 16
     }
 
     mut string out ← "0x"
-    mut int i ← 15
+    mut signed i ← 15
 
     for ∞ while i ≽ 0 {
         out ← out + chars[i]
@@ -116,7 +116,7 @@ fn dump_prog(string label, radix_kir_math_types.Prog p) → void {
     console.write_line("  outputs: §"(outputs.join(","))) ⊥ pass
     console.write_line("  output_tys: §"(out_tys.join(","))) ⊥ pass
     console.write_line("  ops: §"(p.ops.length())) ⊥ pass
-    mut int i ← 0
+    mut signed i ← 0
 
     for from p.ops let op {
         console.write_line("    §: § : §"(i, fmt_op(op), fmt_ty(p.tys[i]))) ⊥ pass

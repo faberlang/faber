@@ -8,6 +8,6 @@ functio label(textus t) → textus {
     redde t
 }
 
-functio bad(copia<numerus> s) → copia<textus> {
+functio bad(copia<signatus> s) → copia<textus> {
     redde s.mappata(label)
 }

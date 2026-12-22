@@ -8,11 +8,11 @@ import from "norma:console"
 # Exact widened integer intermediates past 2^32 - 1 must not lose precision in
 # Commodore BASIC V2's 32-bit float mantissa.
 
-fn delta(u32 x) → int {
+fn delta(u32 x) → signed {
     return (x + 2) - x
 }
 
-fn delta_signed(i32 x) → int {
+fn delta_signed(i32 x) → signed {
     return (x + 2000000000) - x
 }
 

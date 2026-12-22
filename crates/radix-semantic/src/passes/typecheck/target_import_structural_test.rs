@@ -15,7 +15,7 @@ fn unknown_into_list_cell_is_refused_by_name() {
 importa python "math" m
 
 incipit {
-    sit lista<numerus> xs ← m.arange(5)
+    sit lista<signatus> xs ← m.arange(5)
 }
 "#,
         Target::HirPython,
@@ -60,7 +60,7 @@ fn forced_conversion_lands_the_trust_transfer() {
 importa python "math" m
 
 incipit {
-    sit lista<numerus> xs ← m.arange(5) ↦ lista<numerus>
+    sit lista<signatus> xs ← m.arange(5) ↦ lista<signatus>
 }
 "#,
         Target::HirPython,

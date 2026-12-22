@@ -30,7 +30,7 @@ import from "norma:process"
 import from "norma:value"
 
 class IterTestRun {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
@@ -40,7 +40,7 @@ fn find_bin(string tool) → string ⇥ string {
 
     if res ⊨ none then throw "could not locate `§` binary"(tool)
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
 
     if status ≢ 0 or out.length() ≡ 0 then throw "`which §` failed"(tool)
@@ -53,7 +53,7 @@ fn run_cmd(list<string> argv) → IterTestRun ⇥ string {
 
     if res ⊨ none then throw "failed to execute command"
 
-    return IterTestRun { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return IterTestRun { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn write_text(string path, string content) → void ⇥ string {

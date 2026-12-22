@@ -7,7 +7,7 @@ diagnostics = ["E0974"]
 import from "norma:console"
 
 main {
-    let list<int> xs ← [1, 2, 3]
-    let int head ← xs.first()
+    let list<signed> xs ← [1, 2, 3]
+    let signed head ← xs.first()
     console.out ⇇ "§\n"(head)
 }

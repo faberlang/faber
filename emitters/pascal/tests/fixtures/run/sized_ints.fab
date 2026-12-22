@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-fn widen(u8 a, u8 b) → int {
+fn widen(u8 a, u8 b) → signed {
     return a + b
 }
 
@@ -31,7 +31,7 @@ main {
     print big
     let i32 lo ← -2147483648
     print lo
-    let int wide ← lo ↦ int
+    let signed wide ← lo ↦ signed
     print wide - 1
     mut u16 w ← 65535
     w ← w - 1

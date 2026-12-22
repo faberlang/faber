@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio check(numerus n) → vacuum ⇥ textus {
+functio check(signatus n) → vacuum ⇥ textus {
     si n ≺ 0 {
         iace "check failed"
     }

@@ -443,9 +443,11 @@ impl Parser {
             } else if path.len() == 1
                 && matches!(
                     head_kind,
-                    Some(BuiltinTypeHead::Primitive(
-                        Primitive::Int | Primitive::Float
-                    ))
+                    Some(
+                        BuiltinTypeHead::Primitive(Primitive::Int | Primitive::Float)
+                            | BuiltinTypeHead::Signed
+                            | BuiltinTypeHead::Unsigned
+                    )
                 )
                 && self.check(&TokenKind::LtAscii)
             {
@@ -869,21 +871,25 @@ impl Parser {
         self.interner.resolve(ident.name) == radix_types::NumericWidth::Inf.faber_marker()
     }
 
-    /// Whether an argument names `numerus` (or `int`) with no nested arguments.
+    /// Whether an argument names the signed integer marker with no nested arguments.
     fn generic_arg_is_int_marker(&self, arg: &GenericArgExpr) -> bool {
         match arg {
             GenericArgExpr::Type(TypeExpr {
                 kind: TypeExprKind::Named(_, nested),
                 builtin_head,
                 ..
-            }) if nested.is_empty() => {
-                *builtin_head == Some(radix_syntax::SyntaxBuiltinTypeHead::Integer)
-            }
+            }) if nested.is_empty() => matches!(
+                builtin_head,
+                Some(
+                    radix_syntax::SyntaxBuiltinTypeHead::Integer
+                        | radix_syntax::SyntaxBuiltinTypeHead::Signed
+                )
+            ),
             GenericArgExpr::Name(ident) => {
                 let text = self.interner.resolve(ident.name);
-                BuiltinTypeHead::from_canonical_name(text)
-                    == Some(BuiltinTypeHead::Primitive(Primitive::Int))
-                    || text == "int"
+                BuiltinTypeHead::from_canonical_name(text) == Some(BuiltinTypeHead::Signed)
+                    || text == "signatus"
+                    || text == "signed"
             }
             _ => false,
         }

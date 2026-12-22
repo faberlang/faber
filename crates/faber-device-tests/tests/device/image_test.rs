@@ -939,14 +939,14 @@ fn mm<size M, size K, size N>(tensor<f32, [M, K]> a, tensor<f32, [K, N]> b, mut 
     o ⇇ a ⋅ b
 }
 
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 
 main {
-    let int m ← runtime_extent(3)
-    let int k ← runtime_extent(5)
-    let int n ← runtime_extent(7)
+    let signed m ← runtime_extent(3)
+    let signed k ← runtime_extent(5)
+    let signed n ← runtime_extent(7)
     let tensor<f32, [size m, size k]> a ← tf32[size m, size k] {}
     let tensor<f32, [size k, size n]> b ← tf32[size k, size n] {}
     mut tensor<f32, [size m, size n]> o ← tf32[size m, size n] {}
@@ -961,14 +961,14 @@ fn mm<size M, size K, size N>(tensor<f32, [M, K]> a, tensor<f32, [K, N]> b) → 
     return a ⋅ b
 }
 
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 
 main {
-    let int m ← runtime_extent(3)
-    let int k ← runtime_extent(5)
-    let int n ← runtime_extent(7)
+    let signed m ← runtime_extent(3)
+    let signed k ← runtime_extent(5)
+    let signed n ← runtime_extent(7)
     let tensor<f32, [size m, size k]> a ← tf32[size m, size k] {}
     let tensor<f32, [size k, size n]> b ← tf32[size k, size n] {}
     let tensor<f32, [size m, size n]> o ← mm(a, b)

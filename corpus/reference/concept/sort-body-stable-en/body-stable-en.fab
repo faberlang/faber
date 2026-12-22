@@ -17,7 +17,7 @@ import from "norma:console"
 # descending is not the reverse of ascending.
 class Person {
     mut string name
-    mut int age
+    mut signed age
 }
 
 fn names(list<Person> ps) → string {

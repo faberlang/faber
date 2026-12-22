@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E1192"]
 
 +++ faber
-functio f(varia queue<numerus> q) → vacuum {
+functio f(varia queue<signatus> q) → vacuum {
     itera ex q sit x {
         q.decapita()
     }

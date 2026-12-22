@@ -1434,7 +1434,7 @@ fn operator_via_policy_param_accepts_valid_and_rejects_incompatible_bindings() {
             "valid_forwarded_reduce_sort_scan_range",
             r#"
 genus Item {
-    sit numerus score
+    sit signatus score
 }
 functio reduce_rows<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
     redde reducta via Op ex x apud [r, c] pro r sit v { redde v }
@@ -1448,7 +1448,7 @@ functio reduce_rows_fill<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]> x
 functio reduce_opt<via Op>(tensor<f32, [4]> xs) → f32 ∪ nihil {
     redde reducta via Op ex xs
 }
-functio reduce_range<via Op>(numerus n) → numerus {
+functio reduce_range<via Op>(signatus n) → signatus {
     redde reducta via Op ex 0 ‥ n sit k { redde k }
 }
 functio sort_by_score<via Dir>(lista<Item> items) → lista<Item> {
@@ -1572,7 +1572,7 @@ incipit {
         (
             "range_reduce_positional_rejected",
             r#"
-functio fold_range<via Op>(numerus n) → numerus {
+functio fold_range<via Op>(signatus n) → signatus {
     redde reducta via Op ex 0 ‥ n sit k { redde k }
 }
 incipit {
@@ -1585,7 +1585,7 @@ incipit {
         (
             "range_reduce_bodyless_all_rejected",
             r#"
-functio fold_range<via Op>(numerus n) → bivalens {
+functio fold_range<via Op>(signatus n) → bivalens {
     redde reducta via Op ex 0 ‥ n
 }
 incipit {
@@ -1662,11 +1662,11 @@ incipit {
         (
             "sort_bound_to_reduction_word",
             r#"
-functio sort_nums<via Dir>(lista<numerus> xs) → lista<numerus> {
+functio sort_nums<via Dir>(lista<signatus> xs) → lista<signatus> {
     redde ordinata via Dir ex xs
 }
 incipit {
-    sit lista<numerus> xs ← [3, 1, 2]
+    sit lista<signatus> xs ← [3, 1, 2]
     nota sort_nums<via summa>(xs)
 }
 "#,
@@ -1746,7 +1746,7 @@ fn operator_via_policy_param_en_locale_resolves_authored_words_and_rejects_misma
             "en_valid_reduce_scan_sort",
             r#"
 class Item {
-    let int score
+    let signed score
 }
 fn reduce_rows<size R, size C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
     return reduce via Op from x at [r, c] per r let v { return v }
@@ -1757,7 +1757,7 @@ fn reduce_rows_fill<size R, size C, via Op>(tensor<f32, [R, C]> x) → tensor<f3
 fn fold_pred<via Op>(tensor<f32, [4]> xs) → bool {
     return reduce via Op from xs let v { return v ≻ 0.0 }
 }
-fn fold_count<via Op>(tensor<f32, [4]> xs) → int {
+fn fold_count<via Op>(tensor<f32, [4]> xs) → signed {
     return reduce via Op from xs let v { return v ≻ 0.0 }
 }
 fn sort_items<via Dir>(list<Item> items) → list<Item> {
@@ -1888,11 +1888,11 @@ main {
         (
             "en_sort_wrong_slot_sum",
             r#"
-fn sort_nums<via Dir>(list<int> xs) → list<int> {
+fn sort_nums<via Dir>(list<signed> xs) → list<signed> {
     return sort via Dir from xs
 }
 main {
-    let list<int> xs ← [3, 1, 2]
+    let list<signed> xs ← [3, 1, 2]
     print sort_nums<via sum>(xs)
 }
 "#,
@@ -2735,31 +2735,39 @@ fn bits_to_numerus_generic_failure_is_judged_per_instance() {
         crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
             .unwrap();
     for (template, width, accepted) in [
-        ("fn widen<bits B>(B x) → int {{ return x ↦ int }}", 8, true),
-        ("fn widen<bits B>(B x) → int {{ return x ↦ int }}", 63, true),
         (
-            "fn widen<bits B>(B x) → int {{ return x ↦ int }}",
+            "fn widen<bits B>(B x) → signed {{ return x ↦ signed }}",
+            8,
+            true,
+        ),
+        (
+            "fn widen<bits B>(B x) → signed {{ return x ↦ signed }}",
+            63,
+            true,
+        ),
+        (
+            "fn widen<bits B>(B x) → signed {{ return x ↦ signed }}",
             64,
             false,
         ),
         (
-            "fn widen<bits B>(B x) → int ⇥ string {{ return x ↦ int }}",
+            "fn widen<bits B>(B x) → signed ⇥ string {{ return x ↦ signed }}",
             64,
             true,
         ),
         (
-            "fn widen<bits B>(B x) → int {{ return (x ↦ int ⊥ 0) }}",
+            "fn widen<bits B>(B x) → signed {{ return (x ↦ signed ⊥ 0) }}",
             64,
             true,
         ),
         (
-            "fn widen<bits B>(B x) → int {{ do {{ return x ↦ int }} catch err {{ return 0 }} }}",
+            "fn widen<bits B>(B x) → signed {{ do {{ return x ↦ signed }} catch err {{ return 0 }} }}",
             64,
             true,
         ),
     ] {
         let source = format!(
-            "{template}\nmain {{ let bits[{width}] x ← 200\n    let int y ← widen<bits[{width}]>(x)\n    print y }}\n"
+            "{template}\nmain {{ let bits[{width}] x ← 200\n    let signed y ← widen<bits[{width}]>(x)\n    print y }}\n"
         );
         let mut config = PassConfig::for_target(Target::MirClif);
         config.locale_pack = Some(en_pack.clone());

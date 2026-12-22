@@ -56,7 +56,7 @@ string for \texttt{throw "..."}, the declared error union for a
 import from "norma:console"
 
 main {
-    mut int attempt ← 0
+    mut signed attempt ← 0
 
     do {
         attempt ← attempt + 1

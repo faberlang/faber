@@ -22,9 +22,9 @@ fn append_u8_list(mut list<b8> out, list<b8> values) → void {
 }
 
 @ public
-fn sps(int width, int height) → list<b8> {
-    let int mb_w ← width / 16
-    let int mb_h ← height / 16
+fn sps(signed width, signed height) → list<b8> {
+    let signed mb_w ← width / 16
+    let signed mb_h ← height / 16
     mut bits.Bits out ← bits.bits_new()
     bits.bits_put_bits(mut out, 66, 8)
     # constraint_set1_flag marks the constrained-baseline subset; remaining
@@ -64,7 +64,7 @@ fn sps(int width, int height) → list<b8> {
 }
 
 @ public
-fn pps(int qp) → list<b8> {
+fn pps(signed qp) → list<b8> {
     mut bits.Bits out ← bits.bits_new()
     bits.bits_put_ue(mut out, 0)
     bits.bits_put_ue(mut out, 0)
@@ -85,29 +85,29 @@ fn pps(int qp) → list<b8> {
     return bits.annex_b(104 ↦ u8, out) ↦ list<b8>
 }
 
-fn put_recon(mut list<b8> recon, int index, int value) → void {
+fn put_recon(mut list<b8> recon, signed index, signed value) → void {
     recon[index] ← (transform.clamp_byte(value) ↦ u8 ⊥ 0) ↦ b8
 }
 
-fn dc_predict(list<b8> recon, int width, int x, int y, int local_x, int local_y) → int {
+fn dc_predict(list<b8> recon, signed width, signed x, signed y, signed local_x, signed local_y) → signed {
     let bool have_left ← local_x ≻ 0
     let bool have_top ← local_y ≻ 0
 
     if have_left and have_top {
-        let int left ← reduce via sum exclusive 4 let k { return (recon[(y + k) * width + x - 1] ↦ u8) ↦ int }
-        let int top ← reduce via sum exclusive 4 let k { return (recon[(y - 1) * width + x + k] ↦ u8) ↦ int }
+        let signed left ← reduce via sum exclusive 4 let k { return (recon[(y + k) * width + x - 1] ↦ u8) ↦ signed }
+        let signed top ← reduce via sum exclusive 4 let k { return (recon[(y - 1) * width + x + k] ↦ u8) ↦ signed }
 
         return left + top + 4 ⇒ 3
     }
 
     if have_left {
-        let int left ← reduce via sum exclusive 4 let k { return (recon[(y + k) * width + x - 1] ↦ u8) ↦ int }
+        let signed left ← reduce via sum exclusive 4 let k { return (recon[(y + k) * width + x - 1] ↦ u8) ↦ signed }
 
         return left + 2 ⇒ 2
     }
 
     if have_top {
-        let int top ← reduce via sum exclusive 4 let k { return (recon[(y - 1) * width + x + k] ↦ u8) ↦ int }
+        let signed top ← reduce via sum exclusive 4 let k { return (recon[(y - 1) * width + x + k] ↦ u8) ↦ signed }
 
         return top + 2 ⇒ 2
     }
@@ -115,7 +115,7 @@ fn dc_predict(list<b8> recon, int width, int x, int y, int local_x, int local_y)
     return 128
 }
 
-fn block_n_c(list<int> counts, int bx, int by) → int {
+fn block_n_c(list<signed> counts, signed bx, signed by) → signed {
     let bool left ← bx ≻ 0
     let bool top ← by ≻ 0
 
@@ -128,26 +128,26 @@ fn block_n_c(list<int> counts, int bx, int by) → int {
     return 0
 }
 
-fn encode_luma_block(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, int bx, int by, int qp, mut list<int> counts) → void {
-    let int pred ← dc_predict(recon, width, bx, by, bx % 16, by % 16)
-    mut list<int> residual ← empty
+fn encode_luma_block(mut bits.Bits out, list<b8> src, mut list<b8> recon, signed width, signed bx, signed by, signed qp, mut list<signed> counts) → void {
+    let signed pred ← dc_predict(recon, width, bx, by, bx % 16, by % 16)
+    mut list<signed> residual ← empty
 
     for exclusive 4 let y {
         for exclusive 4 let x {
-            residual.append(((src[(by + y) * width + bx + x] ↦ u8) ↦ int) - pred)
+            residual.append(((src[(by + y) * width + bx + x] ↦ u8) ↦ signed) - pred)
         }
     }
 
-    let list<int> transformed ← transform.forward4(residual)
-    let list<int> quantized ← transform.quantize4(transformed, qp)
-    let list<int> scan ← transform.zigzag4(quantized)
-    let int local_x ← bx % 16
-    let int local_y ← by % 16
-    let int n_c ← block_n_c(counts, local_x, local_y)
+    let list<signed> transformed ← transform.forward4(residual)
+    let list<signed> quantized ← transform.quantize4(transformed, qp)
+    let list<signed> scan ← transform.zigzag4(quantized)
+    let signed local_x ← bx % 16
+    let signed local_y ← by % 16
+    let signed n_c ← block_n_c(counts, local_x, local_y)
     let cavlc.CavlcResult result ← cavlc.cavlc_write(mut out, scan, n_c, 16)
     counts[local_y / 4 * 4 + local_x / 4] ← result.total_coeff
-    let list<int> dequantized ← transform.dequantize4(quantized, qp)
-    let list<int> restored ← transform.inverse4(dequantized)
+    let list<signed> dequantized ← transform.dequantize4(quantized, qp)
+    let list<signed> restored ← transform.inverse4(dequantized)
 
     for exclusive 4 let y {
         for exclusive 4 let x {
@@ -156,13 +156,13 @@ fn encode_luma_block(mut bits.Bits out, list<b8> src, mut list<b8> recon, int wi
     }
 }
 
-fn write_i4_mb(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, int height, int mb_x, int mb_y, int qp) → void {
-    let int y_size ← width * height
-    let int c_width ← width / 2
-    let int c_height ← height / 2
-    let int c_size ← c_width * c_height
-    let int u_base ← y_size
-    let int v_base ← y_size + c_size
+fn write_i4_mb(mut bits.Bits out, list<b8> src, mut list<b8> recon, signed width, signed height, signed mb_x, signed mb_y, signed qp) → void {
+    let signed y_size ← width * height
+    let signed c_width ← width / 2
+    let signed c_height ← height / 2
+    let signed c_size ← c_width * c_height
+    let signed u_base ← y_size
+    let signed v_base ← y_size + c_size
     bits.bits_put_ue(mut out, 0)
 
     for exclusive 16 let i {
@@ -174,9 +174,9 @@ fn write_i4_mb(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, i
     # intra 4:2:0, codeNum=0).
     bits.bits_put_ue(mut out, 0)
     bits.bits_put_se(mut out, 0)
-    mut list<int> counts ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    let list<int> bx_order ← [0, 4, 0, 4, 8, 12, 8, 12, 0, 4, 0, 4, 8, 12, 8, 12]
-    let list<int> by_order ← [0, 0, 4, 4, 0, 0, 4, 4, 8, 8, 12, 12, 8, 8, 12, 12]
+    mut list<signed> counts ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let list<signed> bx_order ← [0, 4, 0, 4, 8, 12, 8, 12, 0, 4, 0, 4, 8, 12, 8, 12]
+    let list<signed> by_order ← [0, 0, 4, 4, 0, 0, 4, 4, 8, 8, 12, 12, 8, 8, 12, 12]
 
     for exclusive 16 let block {
         encode_luma_block(mut out, src, mut recon, width, mb_x * 16 + bx_order[block], mb_y * 16 + by_order[block], qp, mut counts)
@@ -186,55 +186,55 @@ fn write_i4_mb(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, i
     # four AC blocks (H.264 residual(), 4:2:0). The intra prediction here is
     # the constant 128 plane, so each residual sample is src - 128. One
     # macroblock is one slice, so every chroma AC block's nC is zero.
-    mut list<list<int>> dc_by_plane ← empty
-    mut list<list<list<int>>> scans_by_plane ← empty
+    mut list<list<signed>> dc_by_plane ← empty
+    mut list<list<list<signed>>> scans_by_plane ← empty
 
     for exclusive 2 let plane {
-        let int base ← plane ≡ 0 ✓ u_base ✗ v_base
-        mut list<int> sums ← empty
-        mut list<list<int>> scans ← empty
+        let signed base ← plane ≡ 0 ✓ u_base ✗ v_base
+        mut list<signed> sums ← empty
+        mut list<list<signed>> scans ← empty
 
         for exclusive 2 let by {
             for exclusive 2 let bx {
-                mut list<int> residual ← empty
+                mut list<signed> residual ← empty
 
                 for exclusive 4 let dy {
                     for exclusive 4 let dx {
-                        let int p ← base + (mb_y * 8 + by * 4 + dy) * c_width + mb_x * 8 + bx * 4 + dx
-                        let int value ← ((src[p] ↦ u8) ↦ int) - 128
+                        let signed p ← base + (mb_y * 8 + by * 4 + dy) * c_width + mb_x * 8 + bx * 4 + dx
+                        let signed value ← ((src[p] ↦ u8) ↦ signed) - 128
                         residual.append(value)
                     }
                 }
 
                 sums.append(residual.sum())
-                let list<int> scan ← transform.zigzag4(transform.quantize4(transform.forward4(residual), transform.chroma_qp(qp)))
-                let list<int> ac ← scan[1 ‥ 16]
+                let list<signed> scan ← transform.zigzag4(transform.quantize4(transform.forward4(residual), transform.chroma_qp(qp)))
+                let list<signed> ac ← scan[1 ‥ 16]
 
                 scans.append(ac)
             }
         }
 
-        let list<int> levels ← transform.chroma_dc_quant(sums, qp)
+        let list<signed> levels ← transform.chroma_dc_quant(sums, qp)
         cavlc.cavlc_write(mut out, levels, -1, 4)
         dc_by_plane.append(transform.chroma_dc_inverse(levels, qp))
         scans_by_plane.append(scans)
     }
 
     for exclusive 2 let plane {
-        let int base ← plane ≡ 0 ✓ u_base ✗ v_base
-        let list<int> dc ← dc_by_plane[plane]
-        let list<list<int>> scans ← scans_by_plane[plane]
+        let signed base ← plane ≡ 0 ✓ u_base ✗ v_base
+        let list<signed> dc ← dc_by_plane[plane]
+        let list<list<signed>> scans ← scans_by_plane[plane]
 
         for exclusive 4 let block {
-            let int bx ← block % 2
-            let int by ← block / 2
-            mut list<int> dequantized ← transform.dequantize4(transform.ac_scatter(scans[block]), transform.chroma_qp(qp))
+            let signed bx ← block % 2
+            let signed by ← block / 2
+            mut list<signed> dequantized ← transform.dequantize4(transform.ac_scatter(scans[block]), transform.chroma_qp(qp))
             dequantized[0] ← dc[block]
-            let list<int> pixels ← transform.inverse4(dequantized)
+            let list<signed> pixels ← transform.inverse4(dequantized)
 
             for exclusive 4 let y {
                 for exclusive 4 let x {
-                    let int p ← base + (mb_y * 8 + by * 4 + y) * c_width + mb_x * 8 + bx * 4 + x
+                    let signed p ← base + (mb_y * 8 + by * 4 + y) * c_width + mb_x * 8 + bx * 4 + x
                     put_recon(mut recon, p, 128 + pixels[y * 4 + x])
                 }
             }
@@ -246,13 +246,13 @@ fn write_i4_mb(mut bits.Bits out, list<b8> src, mut list<b8> recon, int width, i
         let cavlc.CavlcResult r0 ← cavlc.cavlc_write(mut out, scans[0], 0, 15)
         let cavlc.CavlcResult r1 ← cavlc.cavlc_write(mut out, scans[1], r0.total_coeff, 15)
         let cavlc.CavlcResult r2 ← cavlc.cavlc_write(mut out, scans[2], r0.total_coeff, 15)
-        let int n_c3 ← (r1.total_coeff + r2.total_coeff + 1) / 2
+        let signed n_c3 ← (r1.total_coeff + r2.total_coeff + 1) / 2
         cavlc.cavlc_write(mut out, scans[3], n_c3, 15)
     }
 }
 
 @ public
-fn slice(int width, int height, int frame_num, int mb_index, int mb_x, int mb_y, int qp, list<b8> src, mut list<b8> recon) → list<b8> {
+fn slice(signed width, signed height, signed frame_num, signed mb_index, signed mb_x, signed mb_y, signed qp, list<b8> src, mut list<b8> recon) → list<b8> {
     mut bits.Bits out ← bits.bits_new()
     bits.bits_put_ue(mut out, mb_index)
     bits.bits_put_ue(mut out, 7)

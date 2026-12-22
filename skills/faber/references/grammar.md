@@ -159,13 +159,13 @@ main {
     # let: write-once
     # mut: writable
     let string name ← "Mark"
-    mut int index ← 0
+    mut signed index ← 0
     # inferred forms write the `_` type slot; `let inferred ← 1` is E0288
     let _ inferred ← 1
     mut _ total ← 0
     let list<string> xs ← empty
     # deferred: assign exactly once before any read
-    let int late
+    let signed late
     # ref: re-pointable read-only name over an aliasing place (la de)
     ref list<string> cur ← xs
 }
@@ -184,7 +184,7 @@ fn greet() {
     console.out ⇇ "Hello"
 }
 
-fn double(int n) → int {
+fn double(signed n) → signed {
     return n * 2
 }
 ```
@@ -197,7 +197,7 @@ Parameter and field markers:
 - parameter writes follow the marker, never a binding word (parameters take no `let`/`mut`/`const`): unmarked and `ref` are read-only (`E1502` / `E1506`), `mut` writes the caller's value, `own` and `copy` are always writable by the callee (method call, field store, reassignment, element store; an `own` tensor may be rebound whole, a `mut` tensor may not). Only a whole local binding may be passed as `own`: field/element, unmarked parameter, module constant, or `for` binder is `E1564` / `E1565` / `E1563` / `E1562` (`copy b.xs` is fine and keeps `b` alive); after `eat(own a)` a later read of `a` is `E1529` (also `E1526` moved in loop, `E1527` moved name captured by closure; `own`/`copy` belong on the value side of a binding, `let _ b ← own a`, and a binding-position marker is `E0287`)
 - `readonly` (la `immutata`) functions, class methods and interface methods reject `mut` parameters, including `axis mut`, even when unused (`E0987`). Inside a readonly callable the receiver, parameters, and a closure's outer captures are deep read-only (`E0988`); local `mut` bindings, host I/O, and `async` remain allowed, and unlabeled callables are never inferred readonly.
 - `arena` (contextual postfix modifier in both `en` and `la`) runs a concrete synchronous function or class method body inside a pooled child arena, resets all scratch chunks on exit (retaining up to 1 MiB warm per pooled child), and promotes only the returned value or error-channel payload into the caller's active arena. Scalars, root-owned tensors, direct `sret` wide values, rodata, and parent-owned values pass through without copying. It composes with `pure` and `readonly`, and is refused on interface methods (`E1964`), kernels (`E1965`), `answer` routes (`E1966`), closures (`E1967`), function types (`E1968`), `static`/`async`/`generator` postures (`E1969`), generic declarations (`E1970`), `mut` non-scalar parameters (`E1971`), `mut` receivers (`E1972`), non-promotable inputs (`E1973`) or exits (`E1974`), `thread` loops (`E1975`), and `do device` blocks (`E1976`).
-- `?` may replace a parameter's positional name (`fn f(int ?) { … }`): it binds nothing, cannot be read, may repeat in one scope, and raises no unused-name warning. `_` is not a parameter-name placeholder; it fills type/shape slots, while `?` fills name slots.
+- `?` may replace a parameter's positional name (`fn f(signed ?) { … }`): it binds nothing, cannot be read, may repeat in one scope, and raises no unused-name warning. `_` is not a parameter-name placeholder; it fills type/shape slots, while `?` fills name slots.
 - `rest` (la `ceteri`) — rest parameter
 - `optional` (la `sponte`) — optional/voluntary declaration slot (post-name) on fields; on a parameter it is retired (`E1889`), write `T ∪ none x coalesce null` (la `T ∪ nihil x vel nulla`)
 - `as` (la `ut`) — alias
@@ -211,7 +211,7 @@ Parameter and field markers:
 - integer-width type parameters take `signed` (la `signatus`, witnesses concrete `signed[2..=65535]`,
   including byte/word shorthands `i8`..`i512`) or `unsigned` (la `insignatus`, witnesses concrete
   `unsigned[1..=65535]`, including byte/word shorthands `u8`..`u512`; bare `signed`, `unsigned`, and
-  `int` are refused as witnesses) before the name: `fn sum<signed I>(list<I> xs) → I`.
+  `signed` are refused as witnesses) before the name: `fn sum<signed I>(list<I> xs) → I`.
   Like `float`, the word is a marker only before a parameter name; defaults are allowed
   (`<signed I = i32>`), `implements` bounds and `@ faber type` (legacy `@ radix typus`) are not. In the body `I op I → I`
   for `+ - * / %`, bitwise and shifts; arithmetic is exact and only a store into `I` applies the
@@ -237,13 +237,13 @@ Parameter and field markers:
   `signed I` / `unsigned U` value they adopt its type (`let I jj ← j % (2 * h)`), and an
   expression of only dimensions and constants stores into `I` / `U` through the checked store
   (`let U p ← j - 1` traps when `j` is 0 unless `if j ≻ 0` proves it). In a kernel, `j` beside
-  `u32` / `u64` adopts that width. Unguided, `j` stays `i32` in kernels and `int` on host.
+  `u32` / `u64` adopts that width. Unguided, `j` stays `i32` in kernels and `signed` on host.
 - explicit generic arguments at a call echo the kind the signature declares: an explicit size
-  carries the `size` marker (la `magnitudo`), `mk<int, size 4>(xs)` for `fn mk<T, size N>`,
-  `tensor.construct<int, size [4]>(xs)` for a whole shape (`size [2, 3]`, naturals only), and
+  carries the `size` marker (la `magnitudo`), `mk<signed, size 4>(xs)` for `fn mk<T, size N>`,
+  `tensor.construct<signed, size [4]>(xs)` for a whole shape (`size [2, 3]`, naturals only), and
   `f<size n>(x)` for an in-scope integer. The list binds by marker (a `size` argument binds the
   next `size` parameter, an unmarked one the next type parameter), and the marker is required:
-  a bare `mk<int, 4>(xs)` is `E1570`, `size` on a callee with no `size`
+  a bare `mk<signed, 4>(xs)` is `E1570`, `size` on a callee with no `size`
   parameter is `E1571` (`corpus/reference/concept/generic-call-size-arguments/call-size-args.fab`,
   `corpus/reference/operator-group/size/lista-tensor-explicit-shape.fab`)
 
@@ -256,7 +256,7 @@ Parameter and field markers:
   class Box<size N> implements Measured { const size D = N }
   class Slot<size N> {}
   fn consume<size N>() {}
-  fn use<M implements Measured>(Slot<size M.D> slot, tensor<f32, [M.D]> dims) → int {
+  fn use<M implements Measured>(Slot<size M.D> slot, tensor<f32, [M.D]> dims) → signed {
       consume<size M.D>()
       return size M.D
   }
@@ -268,7 +268,7 @@ Parameter and field markers:
   genus Arca<magnitudo N> implet Mensuratum { fixum magnitudo D = N }
   genus Locus<magnitudo N> {}
   functio consume<magnitudo N>() {}
-  functio utere<M implet Mensuratum>(Locus<magnitudo M.D> locus, tensor<f32, [M.D]> dims) → numerus {
+  functio utere<M implet Mensuratum>(Locus<magnitudo M.D> locus, tensor<f32, [M.D]> dims) → signatus {
       consume<magnitudo M.D>()
       redde magnitudo M.D
   }
@@ -308,13 +308,13 @@ to `←` or `↦`. Both `via` hints and `⊥ default` (see **Format (`¶`) and d
 import from "norma:console"
 
 main {
-    mut int count ← 0
-    mut int a ← 0
-    mut int b ← 0
-    # string → int conversion, then store
+    mut signed count ← 0
+    mut signed a ← 0
+    mut signed b ← 0
+    # string → signed conversion, then store
     count ↤ "42"
     # typed initializer: convert to the written type (scalars, tensors, vectors, bytes)
-    let int typed ↤ "7"
+    let signed typed ↤ "7"
     let tensor<f32, [4]> weights ↤ [1.0, 1.5, 2.0, -3.0]
     let list<b8> raw ↤ weights via le
     # ⊥ default stored only on conversion failure
@@ -332,16 +332,16 @@ Rejected: `let _ x ↤ …` / `mut _ x ↤ …` and destructuring with `↤` (`E
 Teaching exemplar: `corpus/reference/operator-group/numerus/numerus-widening.fab`.
 
 - **Exact values, checked stores.** Host integer arithmetic computes the exact result and widens across power-of-two static containers (`u8 + u8` is `u16`, `u8 - u8` is `i16`, `u64 + u64` is `u128`, `u64 - u64` is `i128`). A value is checked only where it lands in a typed slot (declaration, assignment, field, argument, `return`, element). A trapping slot traps with "N does not fit in `T` (…)"; `wrapping<W>` reduces; `saturating<W>` clamps once at the store. An expression with no slot never traps for size. Device kernels remain capped at 64-bit integers; an operand typed `inf` has no static bound (see **The unbounded integer `inf`** below). An implicit trap never enters `⇥`; explicit `↦ T` is the recoverable form.
-- **Untyped constants** are exact values that join the other operand's range (`x + 10` is the same operation at every `x`). Every `=` initializer (module `const`, local `const`, class field default `=`, and construction `=`) is a domain fact and rejects any out-of-domain constant with `E1069` regardless of store policy (`trapping`, `saturating`, or `wrapping`); runtime `←` stores apply the destination's policy. `_` slots take the range type (or `int` for constants alone).
+- **Untyped constants** are exact values that join the other operand's range (`x + 10` is the same operation at every `x`). Every `=` initializer (module `const`, local `const`, class field default `=`, and construction `=`) is a domain fact and rejects any out-of-domain constant with `E1069` regardless of store policy (`trapping`, `saturating`, or `wrapping`); runtime `←` stores apply the destination's policy. `_` slots take the range type (or `signed` for constants alone).
 - **Division.** `/` floors, `%` takes the divisor's sign (`-7 / 2` is `-4`, `-7 % 2` is `1`); `÷` is true division (`f32` for an 8/16-bit widest operand, else `f64`; `7 ÷ 2` is `3.5`).
 - **Families.** Implicit integer widening is lossless only, and `u64` has no implicit widening: a typed `u64` with a typed signed operand is a compile error (fix with `↦`); constants are exempt. Crossing integer / decimal (`d64`) / float needs `↦`; comparisons across families are exact and need none (`i64 ≺ f64` is legal). A kernel widens integers by the same lossless join, and refuses an implicit float join that would yield `f64` (`E1183`; write `x ↦ f64`).
 - **Bits.** On numbers shifts are unmasked (`x ⇐ n` is `x·2ⁿ`); `∼ x` is `-x - 1`; for fixed-width complement or hashing use `wrapping<W>`. Raw `bits[W]` requires a static width `1..=65535`; `b8 b16 b32 b64 b128 b256 b512` are aliases, and bare `bits` is refused. These are not numbers: each operation acts at its own width (`0xF0 ⇐ 4` on a `b8` is `0x00`, `∼ 0xF0` is `0x0f`, a shift by W or more gives zeros, a negative count is an error). They support equality, unsigned-pattern ordering and `∧ ∨ ⊻ ∼ ⇐ ⇒`; exact-width scalar bitcasts use `↦`, including `d64 ↔ bits[64]`. Generic `<bits B>` and packed `tensor<bits[W], …>` are supported, subject to target restrictions.
 - **Multi-word values (`words[N]`).** `words[N]` (la `verba[N]`, `1 ≤ N ≤ 2047`) resolves identically to `bits[32 * N]`. Value-class (copy). Shares the full unified `bits` operator set — same-width `≡`/`≢`, unsigned ordering `≺ ≼ ≻ ≽`, bitwise `∧ ∨ ⊻ ∼`, masked shifts `⇐ ⇒`, and word-lane indexing `x[i] → b32` (`0 ‥ N`, little-endian word order) — and refuses arithmetic (`+ - * / % ÷`, unary `-`). Explicit conversions (`↦`): universal exact-width bitcasts without `via` (`words[N] ↔ words[N]`, `words[1] ↔ i32|u32|f32|b32`, `words[2] ↔ i64|u64|f64|b64`, `words[4] ↔ i128|u128|b128`, `words[8] ↔ i256|u256|b256`, `bits[32 * N] ↔ signed[32 * N]|unsigned[32 * N]`), `words[N] ↔ list<b32, [N]>` and checked `list<b32>` (no `via`), `words[N] ↔ list<b8, [4 * N]>` and checked `list<b8> via le|be`, `list<words[N]> ↔ list<b32>` (`N ≥ 2`, no `via`), `list<words[N]> ↔ list<b8> via le|be`, `string ↦ words[N] via hex` (failable), and `words[N] ↦ ascii[8 * N] via hex`.
 - **Page-aligned buffers (`pages[N]`).** `pages[N]` (la `paginae[N]`, `1 ≤ N ≤ 65535`) holds `N` 4 KiB pages = `32 * N` `words[32]` = `1024 * N` `b32` = `4096 * N` bytes. Buffer-class aliasing container (explicitly excluded from explicit-value bounded buffers: unmarked `b ← a` shares storage, `let` into `mut` is `E1662`, and `ref`/`mut`/`own`/`copy` apply; a live `ref` freezes writes and `own` moves on the source until last use). Admits same-width `≡`/`≢`, word-wise `∧ ∨ ⊻ ∼`, and sub-unit indexing `x[i] → words[32]` (`0 ‥ 32 * N`, composing with `words[32][j] → b32`); refuses arithmetic (`+ - * / % ÷`, unary `-`), implicit ordering (`≺ ≼ ≻ ≽`), and cross-page shifts (`⇐ ⇒`). Explicit conversions (`↦`): `pages[N] ↔ pages[N]` (no `via`), `pages[N] ↔ list<words[32], [32 * N]>` and checked `list<words[32]>` (no `via`), `pages[N] ↔ list<b32, [1024 * N]>` and checked `list<b32>` (no `via`), `pages[N] ↔ list<b8, [4096 * N]>` and checked `list<b8> via le|be`; direct `pages[N] ↔ string`, cross-width `pages[N] ↔ pages[M]`, scalar/`words[M] ↔ pages[N]`, `pages[N] ↔ list<b16|b64|u32>`, and `pages[N] ↔ tensor<…>` are refused.
-- **Float to integer.** A float or `d64` source needs a rounding choice: `x ↦ int via floor|ceil|half_even|trunc`; the bare `x ↦ int` is `E1367`, and `⊥ default` / `⇥` follow the `via` as for any failable conversion (`corpus/reference/operator-group/conversion/float-to-int-via.fab`). The glyph `⌊x⌉` (nearest) is the short form of `via half_even`.
+- **Float to integer.** A float or `d64` source needs a rounding choice: `x ↦ signed via floor|ceil|half_even|trunc`; the bare `x ↦ signed` is `E1367`, and `⊥ default` / `⇥` follow the `via` as for any failable conversion (`corpus/reference/operator-group/conversion/float-to-int-via.fab`). The glyph `⌊x⌉` (nearest) is the short form of `via half_even`.
 - **Local constant.** `const T x = e` is a compile-time local whose value must lie in `T`'s declared domain (`E1069` otherwise, regardless of policy); a run-time binding uses `let T x ← e`, while `const T x ← e` reports `E0310`.
 - **AIR lane.** In an `@ faber lane "air"` function (legacy `@ radix lane "air"` emits `I0010`) every integer store and operation must be proven to fit by the range rule; otherwise it is a compile error (declare a wider slot or use `↦ T ⊥ default`). `src.gather(axis k, ids)` and `dst.scatter<via sum>(axis k, ids, src)` admit static axes and rank-one i32/u32 IDs to AIR; the indexed MIR bridge, the interpreter, and the clif-jit CPU bridge all run these operations, with host semantics: gather copies the selected slices in id order along the axis, and scatter applies update slices in logical lane order, so duplicate ids under overwrite keep the last logical lane's update while the reduction policies accumulate in lane order. Static out-of-range axes are rejected (`E0840`), as are scatter updates with a statically mismatched shape (`E0899`): the update shape must match the destination with the selected axis replaced by the ID count. `table.gather(ids)` is admitted there with a run-time rank-one `tensor<u32, [n]>` ids operand (static `n`); MIR execution traps on out-of-bounds gather and scatter indices. Native StableHLO/XLA clamps out-of-bounds gather indices and drops out-of-bounds scatter updates; portable programs must supply in-range indices. The generated companion's table gradient is the compiler's scatter-add (repeated ids accumulate, unselected rows stay zero). The KIR device path lowers explicit indexed gather and scatter at any static axis, and the legacy axis-zero `TensorScatterAdd`. Indexed scatter starts from the destination tensor and scans IDs in logical order in each output lane. The KIR bounds stage checks IDs even when the result has no elements.
-- **The unbounded integer `inf`** (teaching exemplar `corpus/reference/type/inf/inf.fab`, with `corpus/reference/operator-group/inf-conversio/inf-conversio.fab`, `inf-json.fab`). The bare marker `inf` is an integer with no bound — opt in by declaring a slot `inf` or converting an operand `↦ inf`; nothing becomes `inf` by default, and a lone literal of any length defaults to `int` (a literal past `u64` needs a wide integer slot or `inf`, else `E0972`). `inf`, `trapping<inf>`, `wrapping<inf>`, `saturating<inf>` (la `exactus`/`modulus`/`saturatus`) all name the same type; the marker is ASCII in every locale, with no prefixed sugar (`linf` is an identifier). `inf` is the implicit lossless target of every integer width including `u64` (`let inf x ← u` needs no `↦`) and widens into nothing; on the host `u64 - u64` widens to `i128` without `inf`, while opt-in `inf` lifts any static bound. On `inf`: `+ - * ⇐ power` never trap, `/` `%` floor, `∧ ∨ ⊻ ∼` use infinite two's complement, a zero divisor or negative shift count/exponent still traps, comparisons against every integer width, `d64` and float are exact, and an `inf` is a valid `map` key. Narrowing back is a checked conversion: `x ↦ u64 ⊥ 9` (a value that does not fit takes the default; without `⊥`/handler it is `E1138`), `↦ wrapping<W>` reduces and `↦ saturating<W>` clamps (never fail); `↦ float` rounds and a magnitude past the float range is `inf`/`-inf`; a float or `d64` → `inf` needs an explicit rounding hint (`via floor`, `ceil`, `half_even` or `trunc`) and a NaN or infinite float fails; text parses any number of digits (`"ff" ↦ inf via hex`); `inf ↦ list<b8> via be`/`le` is minimal two's complement. A store from `inf` into a bounded slot traps (``300 does not fit in `u8` ...``). `inf` is host-only: `E0759` (tensor/vector/matrix/`sparse` element), `E0679` (kernel), `E1581` (AIR lane). `∞` is the float infinity, never an `inf` value, and a float ∞ prints as `inf`. Targets: `clif-jit`, the interpreter, Python, and sexp carry it; Swift and external emitter plugins fail closed by name (`inf_target_unsupported`) — check `faber targets` for per-target gaps.
+- **The unbounded integer `inf`** (teaching exemplar `corpus/reference/type/inf/inf.fab`, with `corpus/reference/operator-group/inf-conversio/inf-conversio.fab`, `inf-json.fab`). The bare marker `inf` is an integer with no bound — opt in by declaring a slot `inf` or converting an operand `↦ inf`; nothing becomes `inf` by default, and a lone literal of any length defaults to `signed` (a literal past `u64` needs a wide integer slot or `inf`, else `E0972`). `inf`, `trapping<inf>`, `wrapping<inf>`, `saturating<inf>` (la `exactus`/`modulus`/`saturatus`) all name the same type; the marker is ASCII in every locale, with no prefixed sugar (`linf` is an identifier). `inf` is the implicit lossless target of every integer width including `u64` (`let inf x ← u` needs no `↦`) and widens into nothing; on the host `u64 - u64` widens to `i128` without `inf`, while opt-in `inf` lifts any static bound. On `inf`: `+ - * ⇐ power` never trap, `/` `%` floor, `∧ ∨ ⊻ ∼` use infinite two's complement, a zero divisor or negative shift count/exponent still traps, comparisons against every integer width, `d64` and float are exact, and an `inf` is a valid `map` key. Narrowing back is a checked conversion: `x ↦ u64 ⊥ 9` (a value that does not fit takes the default; without `⊥`/handler it is `E1138`), `↦ wrapping<W>` reduces and `↦ saturating<W>` clamps (never fail); `↦ float` rounds and a magnitude past the float range is `inf`/`-inf`; a float or `d64` → `inf` needs an explicit rounding hint (`via floor`, `ceil`, `half_even` or `trunc`) and a NaN or infinite float fails; text parses any number of digits (`"ff" ↦ inf via hex`); `inf ↦ list<b8> via be`/`le` is minimal two's complement. A store from `inf` into a bounded slot traps (``300 does not fit in `u8` ...``). `inf` is host-only: `E0759` (tensor/vector/matrix/`sparse` element), `E0679` (kernel), `E1581` (AIR lane). `∞` is the float infinity, never an `inf` value, and a float ∞ prints as `inf`. Targets: `clif-jit`, the interpreter, Python, and sexp carry it; Swift and external emitter plugins fail closed by name (`inf_target_unsupported`) — check `faber targets` for per-target gaps.
 - **`≈` on integers.** Between integers of any width including `inf`, `≈` is one exact rule, `10⁹·|a − b| ≤ max(|a|, |b|)`, not a float compare (`corpus/reference/operator-group/fuzzy-eq/approx-integers.fab`).
 
 ## Bit Reinterpretation and Float Field Reads
@@ -433,7 +433,7 @@ source-emitter coverage. Teaching exemplum:
 ```fab
 class Person {
     let string name
-    mut int age = 0
+    mut signed age = 0
     const string ORIGIN = "Rome"
 }
 
@@ -442,7 +442,7 @@ interface Logger {
 }
 
 union Event {
-    Click { int x int y },
+    Click { signed x signed y },
     Quit
 }
 ```
@@ -507,7 +507,7 @@ The formatter always pads both `‥` and `…` with spaces in type positions, ju
 
 Primitives:
 
-- `string`, `ascii`, `int`, `float`, `bool`
+- `string`, `ascii`, `signed`, `float`, `bool`
 - `trapping<W>` (la `exactus<W>`) — the trapping policy spelled out: the same type as the bare marker `W`, and a store traps when the value does not fit (integer widths and `d64`; float widths too: a trapping float cell rejects non-finite values at stores and conversions)
 - `wrapping<W>` (la `modulus<W>`) — modular word, signed or unsigned; the value reduces mod 2^W at the store, and `↦` into it reduces and cannot fail
 - `saturating<W>` (la `saturatus<W>`) — saturating integer or binary float width; arithmetic is exact and the value clamps to `W` **once, at the store** (never per operation); for integers `↦` into it clamps and cannot fail, while a float `saturating<F>` clamps overflow and `±∞` into `[F.MIN, F.MAX]` (the finite endpoints) and traps on NaN
@@ -519,21 +519,21 @@ Primitives:
 - `string[1]` / `ascii[1]` — exact-length one-scalar text values; elements of `string`/`ascii` iteration and `string[i]`/`ascii[i]` indexing (they widen losslessly to `string` / `ascii`)
 - There is no `bytes` or `byte` type. A byte string is `list<b8>` (la `lista<b8>`, bounded `list<b8, [N]>`); a raw byte is `b8`; a numeric byte is `u8`. `list<b8>` is not a list of numbers: it converts to `list<u8>` only with an explicit `↦`
 
-Sized integers use `signed[W]` / `unsigned[W]` (la `signatus[W]` / `insignatus[W]`), with bare byte/word shorthands `i8`/`i16`/`i32`/`i64`/`i128`/`i256`/`i512` and `u8`/`u16`/`u32`/`u64`/`u128`/`u256`/`u512`. Non-byte widths use the parameterized form, e.g. `signed[7]` or `unsigned[4]`, not `i7` or `u4`. Count names such as `w4` and `p2` are not built-in types; use `words[4]` and `pages[2]`. Parameterized binary floats use `float[E, M]` / `float[S, E, M]` (la `fractus[E, M]` / `fractus[S, E, M]`): the two-parameter form is signed shorthand for `float[1, E, M]`. `S ∈ {0, 1}`, `E ∈ 1..=11` (`E ≥ 2` when `M ≥ 1`), `M ∈ 0..=52`, and `S + E + M ≤ 64`. `M = 0` uses OCP exponent-only encoding; unsigned `float[0, 8, 0]` is 8-bit UE8M0. Other numeric markers are `f16`, `bf16`, `f32`, `f64`, `d64`, and `inf`. Bare `int` / `float` are `i64` / `f64`. Policy words keep their argument: `trapping<W>` / `wrapping<W>` / `saturating<W>`.
+Sized integers use `signed[W]` / `unsigned[W]` (la `signatus[W]` / `insignatus[W]`), with bare byte/word shorthands `i8`/`i16`/`i32`/`i64`/`i128`/`i256`/`i512` and `u8`/`u16`/`u32`/`u64`/`u128`/`u256`/`u512`. Non-byte widths use the parameterized form, e.g. `signed[7]` or `unsigned[4]`, not `i7` or `u4`. Count names such as `w4` and `p2` are not built-in types; use `words[4]` and `pages[2]`. Parameterized binary floats use `float[E, M]` / `float[S, E, M]` (la `fractus[E, M]` / `fractus[S, E, M]`): the two-parameter form is signed shorthand for `float[1, E, M]`. `S ∈ {0, 1}`, `E ∈ 1..=11` (`E ≥ 2` when `M ≥ 1`), `M ∈ 0..=52`, and `S + E + M ≤ 64`. `M = 0` uses OCP exponent-only encoding; unsigned `float[0, 8, 0]` is 8-bit UE8M0. Other numeric markers are `f16`, `bf16`, `f32`, `f64`, `d64`, and `inf`. Bare `signed` / `float` are `i64` / `f64`. Policy words keep their argument: `trapping<W>` / `wrapping<W>` / `saturating<W>`.
 
-Width constants use `Type.MEMBER`: signed widths `i2`…`i64` and `int` have `MIN`/`MAX`; unsigned widths `u1`…`u64` have `MIN`/`MAX`; `f16`, `bf16`, `f32`, `f64`, and `float` have `MIN`/`MAX` (finite endpoints), `INFINITY`/`NEG_INFINITY`, and `NAN` (canonical quiet NaN). `signed I`, `unsigned U`, and `float F` parameters expose the corresponding members, resolved at monomorphization. These are legal in constant expressions, host code, and kernel bodies, subject to target support.
+Width constants use `Type.MEMBER`: signed widths `i2`…`i64` and `signed` have `MIN`/`MAX`; unsigned widths `u1`…`u64` have `MIN`/`MAX`; `f16`, `bf16`, `f32`, `f64`, and `float` have `MIN`/`MAX` (finite endpoints), `INFINITY`/`NEG_INFINITY`, and `NAN` (canonical quiet NaN). `signed I`, `unsigned U`, and `float F` parameters expose the corresponding members, resolved at monomorphization. These are legal in constant expressions, host code, and kernel bodies, subject to target support.
 
 
 Collections and buffers:
 
 - `list<T>`, `map<K,V>`, `set<T>`, `queue<T>`, `stack<T>`, `heap<T>` (la `lista`, `tabula`, `copia`)
 - bounded capacity forms use `[...]` (widths, capacities, and shapes use `[...]`; types and `via` policies use `<...>`): `string[N]` / `string[_]` (la `textus[N]`), `ascii[N]` / `ascii[_]`, `list<T, [N]>` / `list<T, [_]>`, `queue<T, [N]>` / `queue<T, [_]>`, `stack<T, [N]>` / `stack<T, [_]>`, and `vector<T, [N]>` / `vector<T, [_]>`; container capacities are compile-time values (literals, `size` parameters, static `const size`, or affine/division terms; supported run-time tensor extents are a separate case)
-- **Short literals:** a fresh list literal takes the destination's capacity or length range, so `let list<int, [0 … 3]> pair ← [1, 2]` is legal and prints `[1, 2]`; an overlong literal is still refused, and the rule covers list-valued fields. Sized and length-ranged list types keep their constraints across export and import (`corpus/reference/operator-group/list-t-size-lo-dot-dot-hi/ranged-short-literal.fab`, `corpus/reference/keyword/genus/sized-list-field-literal.fab`).
+- **Short literals:** a fresh list literal takes the destination's capacity or length range, so `let list<signed, [0 … 3]> pair ← [1, 2]` is legal and prints `[1, 2]`; an overlong literal is still refused, and the rule covers list-valued fields. Sized and length-ranged list types keep their constraints across export and import (`corpus/reference/operator-group/list-t-size-lo-dot-dot-hi/ranged-short-literal.fab`, `corpus/reference/keyword/genus/sized-list-field-literal.fab`).
 - **List search and join:** `xs.find(pred)` walks left to right, stops at the first match and returns the element or `none` (one optional, never nested; tensor `reduce via first` instead evaluates every predicate). `xs.extend(ys)` appends all of `ys` in order, in place; the receiver must be an unbounded `mut list<T>` (a bounded or length-ranged receiver is `E1135`), the source may be bounded, and `xs.extend(xs)` appends the original elements once (`corpus/reference/concept/reperta-over-optional-elements/find-optional-element.fab`, `methodi-extende.fab`).
-- **Invariant type arguments:** a named `list<u8>` does not become `list<int>`; container, tuple, reference and function type arguments are invariant. Write `↦ list<int>` or build a fresh destination (fresh literals, spreads and lifted results are built by element stores). A generic class method keeps its type parameters rigid, so `T ∪ none` cannot be stored into `T` unhandled. A function or module value may share a pack type word such as `list` or `tensor`; type lookup still finds the builtin.
+- **Invariant type arguments:** a named `list<u8>` does not become `list<signed>`; container, tuple, reference and function type arguments are invariant. Write `↦ list<signed>` or build a fresh destination (fresh literals, spreads and lifted results are built by element stores). A generic class method keeps its type parameters rigid, so `T ∪ none` cannot be stored into `T` unhandled. A function or module value may share a pack type word such as `list` or `tensor`; type lookup still finds the builtin.
 - `async<T>`, `generator<T>`, `stream<T>` (la `fiet`, `fiunt`, `flumen`); async and stream also accept `<T ⇥ E>`. Nested carriers remain distinct.
 - `tensor<T, Figura>`, `sparse<T, Figura>` (la `sparsa`) — shaped buffers
-- **Size lift and force:** `size` is the exact naturals (including zero), unlike possibly-negative `int`. A type-usable run-time lift is the initialized, write-once witness `let size N ← n` (la `sit magnitudo N ← n`); it may appear in tensor dimensions, including tensor literals. A deferred `let size`, `mut size` and `ref size` are not witnesses. A static size uses `const size N = 2` (la `fixum magnitudo N = 2`), with a natural literal. A negative value reports a recoverable error. A bare value name is never an implicit lift: an `int` parameter does not become a size by inference, so write the explicit `size` marker where the run-time value is supplied. Reading a size as an ordinary value safely widens to read-only `int` (`N + 1`, `print N`). See `corpus/reference/concept/size-law/size-law.fab` and the size paragraph in `grammar/sources/source.fg`.
+- **Size lift and force:** `size` is the exact naturals (including zero), unlike possibly-negative `signed`. A type-usable run-time lift is the initialized, write-once witness `let size N ← n` (la `sit magnitudo N ← n`); it may appear in tensor dimensions, including tensor literals. A deferred `let size`, `mut size` and `ref size` are not witnesses. A static size uses `const size N = 2` (la `fixum magnitudo N = 2`), with a natural literal. A negative value reports a recoverable error. A bare value name is never an implicit lift: an `signed` parameter does not become a size by inference, so write the explicit `size` marker where the run-time value is supplied. Reading a size as an ordinary value safely widens to read-only `signed` (`N + 1`, `print N`). See `corpus/reference/concept/size-law/size-law.fab` and the size paragraph in `grammar/sources/source.fg`.
 - `vector<T, [N]>`, `matrix<T, [R, C]>` — register-class values, not buffer aliases: every bind and store copies the whole value (`b ← a` copies, like a scalar), and `ref`/`copy`/`own` (including `ref T ∪ none`) are refused with `E0739`. The `vf32[4]` shorthand is identical to `vector<f32, [4]>`, and `vector<T, [_]>` is the width inference hole.
 - `atomic<T>` — storage-sensitive atomic cell; `T` is `i32` or `u32` only (`E0589`), access through `load`/`store`/`exchange`/`compare_exchange`
 - `record<Label: T, …>` (la `ratio`) — labeled record type; every element needs a unique label, fields are accessed by label only (no positional or bracket access). Record identity ignores field order and compares field types exactly (no width subtyping); a record is not a class. `record<*>` (la `ratio<*>`) is the whole-field-list hole, legal only as the sole `record` argument: `record<g: f32, *>` is `E0212` and `record<_>` is `E0215`. A bare `{ field ← value }` with no typed cell is `record<*>`, each field taking its default type, while `_ { … }` still needs a cell. A record is immutable (no field assignment), prints like a genus value without the name (`{ g = 1.0, w = 2 }`, written order), and `↦` converts a record to and from a genus with the same fields. `faber explain record` for construction forms; see `corpus/reference/keyword/ratio/ratio.fab`.
@@ -558,9 +558,9 @@ Type forms:
 - ownership prefixes on types: `ref T`, `mut T`
 - inferred binding type: `let _ name ← value`, `mut _ name ← value`, `ref _ name ← place`, `const _ NAME = value`; there is no type-omitted declaration (`let name ← value`, `mut name`, `ref name`, `const name` are `E0288`); binders take no type slot
 - `heap<T[, size N][, via asc | desc]>` is a host priority queue. Give the element type first; the optional compile-time natural `size N` precedes the optional direction word (Latin `magnitudo`, `ascendens` / `descendens`). Ascending is the default and explicit `via asc` gives the same type. Descending is distinct. Heaps do not infer direction.
-- Use `heap<int> {}` or `mut heap<int> h ← empty` to construct an empty heap. Insert with `h.push(v)` or `h ⇇ v`. `h.pop()` removes and `h.peek()` reads the smallest live element (largest with `via desc`); both return `T ∪ none`. `h.length()` counts live elements and `h.isempty()` tests for zero. A full bounded heap takes the alternate exit before mutation; capacity zero always overflows.
+- Use `heap<signed> {}` or `mut heap<signed> h ← empty` to construct an empty heap. Insert with `h.push(v)` or `h ⇇ v`. `h.pop()` removes and `h.peek()` reads the smallest live element (largest with `via desc`); both return `T ∪ none`. `h.length()` counts live elements and `h.isempty()` tests for zero. A full bounded heap takes the alternate exit before mutation; capacity zero always overflows.
 - type holes: `_` fills a type or shape slot (`let _ name`, `_ { … }`, `tf32[_]`, `_ /pattern/`); `∪` is a standalone finite-union hole. Bounded capacity slots use `[_]` (`string[_]`, `ascii[_]`, `list<T, [_]>`, `queue<T, [_]>`, `stack<T, [_]>`, `vector<T, [_]>`). A policy generic slot uses `via _` as its inference hole (`f<via _>(x)`): solved from initializer/expected or call-argument witnesses, unsolved it is `E0706`, conflicting witnesses are `E1719`, in a parameter/return signature `E0704`, and bare `_` there is `E0705`. `_` also remains the catch-all match pattern (`case _`).
-- name hole: `?` fills a positional name slot and binds nothing: `let int ? ← value`, `fn f(int ?) { … }`, array destructuring `[first, ?]`, a variant payload binder `case V let a, ?`, and a loop name `for from xs let ?`. It cannot be read, may repeat in one scope, and does not raise an unused warning. `_` is refused as a loop binder, as a lone typed binding (`let int _ ← e`) and as an array-pattern element; `?` fills those name slots. `mut ?`, `const ?` and `ref ?` are refused by name (`E0302`). `T?` as a type suffix is refused (write `T ∪ none`); `int ?` in a name slot is the hole. These holes are not interchangeable.
+- name hole: `?` fills a positional name slot and binds nothing: `let signed ? ← value`, `fn f(signed ?) { … }`, array destructuring `[first, ?]`, a variant payload binder `case V let a, ?`, and a loop name `for from xs let ?`. It cannot be read, may repeat in one scope, and does not raise an unused warning. `_` is refused as a loop binder, as a lone typed binding (`let signed _ ← e`) and as an array-pattern element; `?` fills those name slots. `mut ?`, `const ?` and `ref ?` are refused by name (`E0302`). `T?` as a type suffix is refused (write `T ∪ none`); `signed ?` in a name slot is the hole. These holes are not interchangeable.
 - loop binders: every written `for` or carried-`reduce` binder series opens with `let` or `mut` (`let mut` makes every head binder mutable); the entire binder series may be omitted (`for from xs { … }`) to discard values, while a written series covers the complete head. A `for` name may carry an ordinary `↦` conversion tail, including `via` and `⊥`, applied to each value before the body; each lockstep name has its own tail. Array and object patterns take none; carried reductions currently refuse binder tails (`E0220`).
 - inferred constructor: `_ { x ← 1 }` builds the cell's class, `_ [1, "a"]` its tuple or list; a bare `{ x ← 1 }` or `[1, "a"]` takes the cell's type (sugar for `_ shape`); with no typed cell a bare `{ x ← 1 }` defaults to `record<*>`, while `_ { … }` is `E1371` (`corpus/reference/keyword/genus/inferred-constructor*.fab`, `inferred-literals.fab`)
 - labeled tuple forms: `tuple` (la `iuncta`) type arguments, construction, and member access
@@ -594,7 +594,7 @@ Banned:
 - `switch` / `case` / `default` — switch-like dispatch; alternatives use commas: `case a, b { ... }` (la `casu a, b { ... }`)
 - `match` / `case` — pattern-match dispatch, a statement not an expression; `match all` (la `discerne omnia`) is the exhaustive form and forbids `default` (`E1524`, `E1517`); patterns are flat (no nesting, no guards, no range patterns)
   - Multi-subject form: `match a with b { case Circle let r with Square let s { … } case _ with _ { … } }`; subjects are paths into a closed set, as for one subject, and arms are tried in order—the first whose patterns all match runs. `_` matches anything for its subject; `default` is the catch-all. Text subjects are refused by name (`E0871`).
-  - Closed set only: a union's members or an enum/`union`'s variants. A type pattern outside the scrutinee's closed set is `E0870`; width (`case u32`) and length-shape (`case list<int, [4]>`) patterns are refused — ask width with `⊨`, length with `if x.length() …`; open scrutinees use `switch`
+  - Closed set only: a union's members or an enum/`union`'s variants. A type pattern outside the scrutinee's closed set is `E0870`; width (`case u32`) and length-shape (`case list<signed, [4]>`) patterns are refused — ask width with `⊨`, length with `if x.length() …`; open scrutinees use `switch`
 
   ```fab fragment
   match a with b {
@@ -621,7 +621,7 @@ Banned:
   `corpus/reference/reject/reducta/reducta-lockstep-unsupported.fab`.
 
   ```fab
-  fn total(tensor<int, [4]> a, tensor<int, [4]> b) → int {
+  fn total(tensor<signed, [4]> a, tensor<signed, [4]> b) → signed {
       return reduce via sum from a with b let x with y { return x * y }
   }
   ```
@@ -737,7 +737,7 @@ Posture words go after the parameters; a posture annotation above the declaratio
 - `[ ... ]` — list
 - `{ "key": constant }` — JSON document (`json`); values are JSON constants only
 - `Type { field ← expr }` / `Type { field ↤ expr [via ...] [⊥ ...] }` — class / record / variant construction
-- `∞` — positive infinity; `NaN` — universal NaN literal (spelled `NaN` identically in every locale pack; former `nonnumerus` and lowercase `nan` in value position are retired with `E1819`). Both are contextual floating-point literals: a surrounding `f16`, `bf16`, `f32`, or `f64` supplies the width, bare `float` remains unsized, and neither form has a width suffix. `-∞` is unary negation of `∞`, not a separate literal. An `int` context rejects either form (fail-closed); neither maps to an integer.
+- `∞` — positive infinity; `NaN` — universal NaN literal (spelled `NaN` identically in every locale pack; former `nonnumerus` and lowercase `nan` in value position are retired with `E1819`). Both are contextual floating-point literals: a surrounding `f16`, `bf16`, `f32`, or `f64` supplies the width, bare `float` remains unsized, and neither form has a width suffix. `-∞` is unary negation of `∞`, not a separate literal. An `signed` context rejects either form (fail-closed); neither maps to an integer.
 - `"pattern" ↦ regex` — compiled regex from dynamic text, failable at run time; `regex /pattern/` and `_ /pattern/` — inline regex literal (the locale regex type word or `_`, then a raw slash-delimited body; the lexer uses one-token lookbehind on the immediately preceding emitted token without skipping trivia and rejects `.regex`, so a newline or `#` comment between `regex`/`_` and `/` stops regex lexing and leaves `/` as division or a C-comment error; `\/` is the only escape and a slash inside a character class needs it too, so write `[\/]`; no suffix flags, use the inline `(?i)` form)
 
 Bare `{ key ← expr }` / `{ key ↤ expr [via ...] [⊥ ...] }` field literals are legal: they use the expected type or default to an inferred record. They are not the colon-keyed JSON-literal form.
@@ -747,7 +747,7 @@ value, `¶` says how it is shown (`"§"(price ¶ ".2")`). Same glyph in every lo
 `¶` binds looser than arithmetic, tighter than comparison; it does not chain. Integer specs support
 `d`, `x`, `X`, `b`, `o`, width, alignment and zero-padding (e.g. `n ¶ "07d"`, `n ¶ "08X"`).
 Radix kinds reject precision; negative values use a sign followed by the magnitude. `⊥` supplies a value when a
-conversion or a failable call fails: `let int n ↤ "abc" ⊥ 0` (or `let _ n ← "abc" ↦ int ⊥ 0`), or `let int n ←
+conversion or a failable call fails: `let signed n ↤ "abc" ⊥ 0` (or `let _ n ← "abc" ↦ signed ⊥ 0`), or `let signed n ←
 read_count() ⊥ 0` when `read_count` is failable. On a conversion it follows the target immediately (`↦ T ⊥
 expr`, or the right side of `↤`); at a call site it follows the call. `⇥ E` names an error **type** only, never a fallback value.
 
@@ -761,7 +761,7 @@ Grounded in `grammar/sources/source.fg` and probes against the built binary.
   range checks, emits on Rust, Go, Swift, and TS, and runs on `clif-jit` and in kernels (see
   `corpus/behavior/membership/inclusive-literal-range-includes-both-ends/` and
   `corpus/behavior/membership/range-membership-runs-inside-a-lane-loop-kernel/`).
-  A character-range form such as `x ∈ '0' … '9'` is not supported: the bounds must be `int` or `instant` (`E1177`), and the text operand is refused too (`E1235`), so convert first (`c ↦ int ∈ 48 … 57`).
+  A character-range form such as `x ∈ '0' … '9'` is not supported: the bounds must be `signed` or `instant` (`E1177`), and the text operand is refused too (`E1235`), so convert first (`c ↦ signed ∈ 48 … 57`).
 - `a ⊔ b` / `a ⊓ b` — max / min (additive tier, left-associative; chain `x ⊔ lo ⊓ hi` for inline scalar/list/vector/matrix/tensor clamping, or use `range.clamp(x)` for stored ranges). `↑` / `↓` — postfix increment / decrement
   statements (checked store of the slot's policy).
 - `x ∷ T` — static ascription (compile-time fact; a numeric narrowing through `∷` is `E1392`); `x ↦ T` is the checked runtime conversion to a target type.
@@ -790,7 +790,7 @@ Grounded in `grammar/sources/source.fg` and probes against the built binary.
 - `thread group` (la `filum group`) admits a top-level, single-source full-rank group loop on clif-jit. A group inside a thread loop is refused as `E0883`; group-mode reductions and scans are refused as `E0628`. Lane loops, threaded reductions and scans inside a group remain unsupported.
 - `for … at […] thread lane let value { … }` (la `itera … filum`) is shipped lane-loop syntax; a comma-separated head with one `thread` clause spans one lane domain, with the left clause outermost and range binders as coordinates. Kernel legality admits unranged `trapping<f16|bf16|f32|f64>` cells, subject to target support; `saturating<float>` and ranged float cells are refused with `E0691` and `E0684`. Superscript powers (`x²`) and general run-time container capacities remain unshipped (supported run-time tensor extents are a separate case, e.g. `tensor<f32, [2, size n]>`). See "Admitted, Not Shipped" in `grammar/sources/source.fg`.
 - **Newline boundaries and return placement:** Newlines are not general trivia. Beyond bare `return` (a newline ends `return`, `return thread`, or `return await` — its payload must begin on the same line), the live parser enforces 10+ same-line continuation guards: `yield await`; same-line `throw`/`panic … if cond` guards; `assert` missing-particle string checks; unbraced output (`print`/`write`/`warn`/`debug`) and `from` extraction lists; conversion `via <hint>` clauses and trailing-`via` call checks; construction `from <source>` suffixes; dotless `?field`/`!field` (and retired `?.`/`!.`); math prefix words; `await`, implied-range, and retired prefix/ternary/ASCII-`is` lookaheads; compact `∴ expr` trailing-atom checks; bare/unbraced `@` annotations and `@ option … type <T>`; `schema` same-line `column`; and binding/field/import disambiguation. `return thread` would end only the current lane (no value, also from a nested ordinary loop); plain `return` cannot leave a lane. Correctly placed `return thread` is currently refused as `E1037` until lowering supports it. Outside a lane (`E1038`), with a value (`E1039`), or inside a nested closure or reduction body (`E1036`) each has a dedicated placement diagnostic.
-- **Relational schemas (`schema`):** `schema S { column int id }` permits a single inline column on the header line (no newline is required after `{` or before `}`). Columns carry no commas; `column column …` or a second `column` on the same line after `column T name` is rejected at parse time with `E1671` (`PARSE010:schema_nested_column`).
+- **Relational schemas (`schema`):** `schema S { column signed id }` permits a single inline column on the header line (no newline is required after `{` or before `}`). Columns carry no commas; `column column …` or a second `column` on the same line after `column T name` is rejected at parse time with `E1671` (`PARSE010:schema_nested_column`).
 - **Ordered prefix scan:** `scan via op [total inclusive|exclusive] from source [at […]] [per key] [order asc|desc] thread lane let value { … }` (square-bracketed clauses optional; default inclusive, row-major; operators `sum product max min all any count`, exclusive extrema refused by name; lowers on `clif-jit` (the default run's CPU device), the runner, Metal and CUDA). The shape is the grammar's `scan_expr`; see `corpus/behavior/scan/inclusive-exclusive-and-descending-sum-scans-keep-source-order/`.
 - `do pure`, `do readonly`, and `do static` (la `fac purus`, `fac immutata`, `fac generis`) compose in any order with at most one runtime modifier. Each discipline may appear once; repeats or a second runtime word are `E0363`. Nested disciplines accumulate; the `catch` handler does not inherit the block discipline. There is no `do free` or `static async`.
 - `do batch { … } catch e { … }` (la `fac gregatim`; legacy `do all` stays accepted in the same modifier slot) defers kernel fault delivery to the block exit; `do device { … } catch e { … }` also checks device-region legality and currently lowers like `do batch`. `faber check --device cpu|metal|cuda` reports placement and synchronisation advice (`I0001`–`I0007`) without running.

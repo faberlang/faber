@@ -59,13 +59,13 @@ main {
     console.out ⇇ "§\n"(skip_two(5.0))
     console.out ⇇ "§\n"(stop_at(4.0))
 
-    mut int total ← 11
+    mut signed total ← 11
     {
-        let int inner ← 5
+        let signed inner ← 5
         console.out ⇇ "§\n"(inner)
     }
     console.out ⇇ "§\n"(total)
-    let int inner ← 13
+    let signed inner ← 13
     console.out ⇇ "§\n"(inner)
 }
 

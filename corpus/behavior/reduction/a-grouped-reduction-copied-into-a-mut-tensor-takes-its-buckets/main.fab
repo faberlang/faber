@@ -10,17 +10,17 @@ import from "norma:console"
 # A grouped reduction takes its bucket shape from the tensor it is stored
 # into. Copied into a `mut` tensor parameter, the expected type is the
 # parameter's access-marked type, which still names the bucket shape.
-fn bucket_sums(tensor<f32, [5]> w, tensor<int, [5]> k, mut tensor<f32, [3]> o) → void {
+fn bucket_sums(tensor<f32, [5]> w, tensor<signed, [5]> k, mut tensor<f32, [3]> o) → void {
     o ⇇ reduce via sum from w at [i] per [k[i]]
 }
 
-fn bucket_maxima(tensor<f32, [5]> w, tensor<int, [5]> k, mut tensor<f32, [3]> o) → void {
+fn bucket_maxima(tensor<f32, [5]> w, tensor<signed, [5]> k, mut tensor<f32, [3]> o) → void {
     o ⇇ reduce via max from w at [i] per [k[i]] coalesce each -1.0
 }
 
 main {
     let tf32[5] w ← [2.0, 3.0, 4.0, 5.0, 6.0] ↦ tensor<f32, [5]>
-    let tensor<int, [5]> k ← [1, 0, 1, 0, 1] ↦ tensor<int, [5]>
+    let tensor<signed, [5]> k ← [1, 0, 1, 0, 1] ↦ tensor<signed, [5]>
     mut tf32[3] sums ← tf32[3] {}
     mut tf32[3] maxima ← tf32[3] {}
     bucket_sums(w, k, mut sums)

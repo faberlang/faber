@@ -86,7 +86,7 @@ main {
     mut string tok_none ← "none"
     mut string tok_tuple ← "tuple"
     mut string input_path ← ""
-    mut int i ← 1
+    mut signed i ← 1
 
     for ∞ while i ≺ args.length() {
         let string arg ← args[i]
@@ -212,7 +212,7 @@ main {
     }
 
     let lir.DisplayTokens tokens ← lir.DisplayTokens { true_tok ← tok_true, false_tok ← tok_false, none_tok ← tok_none, tuple_tok ← tok_tuple }
-    mut list<int> obj_bytes ← []
+    mut list<signed> obj_bytes ← []
 
     do {
         if is_x86_64_arch(arch) then obj_bytes ← x86_64.compile_lir_sexp_to_elf_with_tokens(lir_payload, opt_basic, tokens)

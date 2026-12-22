@@ -19,7 +19,7 @@ fn orderaxisasc<size M, size N, size P>(tensor<f32, [M, N, P]> x) → tensor<u32
     return x.argsort(axis 1)
 }
 
-fn check(int m, int n, int p) → void {
+fn check(signed m, signed n, signed p) → void {
     let size M ← m
     let size N ← n
     let size P ← p

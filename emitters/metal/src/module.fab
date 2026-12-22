@@ -24,8 +24,8 @@ class AssembledProgram {
     let list<string> entries
     let list<msl_helpers.HelperBlock> helpers
     let list<string> stage_bodies
-    let int kernel_start
-    let int kernel_end
+    let signed kernel_start
+    let signed kernel_end
 }
 
 @ public {}
@@ -54,7 +54,7 @@ fn assign_entry(string raw_name, mut map<string, bool> taken) → string {
         return base
     }
 
-    mut int suffix ← 2
+    mut signed suffix ← 2
 
     for ∞ {
         let string candidate ← "§{base}_§{n}"(base: base, n: suffix)
@@ -95,7 +95,7 @@ fn check_metal_target(program.Program prog) → void ⇥ protocol.EmitError {
     require prog.target ≡ "metal" or prog.target ≡ "metal4" throw protocol.refusal("target", "metal_unsupported_target", prog.target, "metal printer: program `§{prog}` targets `§{target}`, not metal"(prog: prog.name, target: prog.target))
 }
 
-fn assemble_one(program.Program prog, mut map<string, bool> taken, int kernel_start, int max_nodes, int max_depth) → AssembledProgram ⇥ protocol.EmitError {
+fn assemble_one(program.Program prog, mut map<string, bool> taken, signed kernel_start, signed max_nodes, signed max_depth) → AssembledProgram ⇥ protocol.EmitError {
     check_metal_target(prog)
     mut list<string> entries ← empty
     mut list<record.StageSpec> specs ← empty
@@ -123,12 +123,12 @@ fn assemble_one(program.Program prog, mut map<string, bool> taken, int kernel_st
     }
 
     let string isolated_msl ← render_msl_unit(helpers, bodies)
-    let int kernel_end ← kernel_start + entries.length()
+    let signed kernel_end ← kernel_start + entries.length()
     return AssembledProgram { name ← prog.name, target_id ← prog.target, isolated_msl ← isolated_msl, dispatch_json ← dispatch_json, entries ← entries, helpers ← helpers, stage_bodies ← bodies, kernel_start ← kernel_start, kernel_end ← kernel_end }
 }
 
 @ public {}
-fn assemble(list<program.Program> progs, list<string> taken_names, bool share_symbols, int max_nodes, int max_depth) → AssembledModule ⇥ protocol.EmitError {
+fn assemble(list<program.Program> progs, list<string> taken_names, bool share_symbols, signed max_nodes, signed max_depth) → AssembledModule ⇥ protocol.EmitError {
     mut map<string, bool> shared_taken ← copy_taken(taken_names)
     mut list<AssembledProgram> programs ← empty
     mut list<string> all_entries ← empty
@@ -137,7 +137,7 @@ fn assemble(list<program.Program> progs, list<string> taken_names, bool share_sy
     mut list<string> all_bodies ← empty
 
     for from progs let prog {
-        let int start_idx ← all_entries.length()
+        let signed start_idx ← all_entries.length()
         mut AssembledProgram assembled ← AssembledProgram { name ← "", target_id ← "", isolated_msl ← "", dispatch_json ← "", entries ← empty, helpers ← empty, stage_bodies ← empty, kernel_start ← 0, kernel_end ← 0 }
 
         if share_symbols {

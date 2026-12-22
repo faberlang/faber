@@ -15,6 +15,6 @@ genus Par<K, V> {
     }
 }
 
-functio a(Par<textus, numerus> p) → numerus {
+functio a(Par<textus, signatus> p) → signatus {
     redde p.accipeValor()
 }

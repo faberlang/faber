@@ -381,7 +381,7 @@ fn mixed_script_compile_yields_warning_and_still_parses_and_analyzes() {
     // Cyrillic `а` beside Latin `dd`, defined and called: the S-A5 shape.
     // Advisory only — check succeeds with no error-severity diagnostic.
     let source =
-        "+++\nlocale = \"en\"\n+++\nfn аdd(int n) → int {\n    return n + 1\n}\n\nmain {\n    print аdd(41)\n}\n";
+        "+++\nlocale = \"en\"\n+++\nfn аdd(signed n) → signed {\n    return n + 1\n}\n\nmain {\n    print аdd(41)\n}\n";
 
     let result = crate::services::check_diagnostics_for_source("confusable.fab", source, false);
 

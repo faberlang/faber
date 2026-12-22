@@ -51,13 +51,13 @@ asynchronously and is consumed from an async body such as
 +++ faber
 import from "norma:console"
 
-fn grena(int n) generator → int {
+fn grena(signed n) generator → signed {
     for exclusive n let i {
         yield i
     }
 }
 
-fn grena_futurum(int n) stream → int {
+fn grena_futurum(signed n) stream → signed {
     for exclusive n let i {
         yield i
     }
@@ -70,7 +70,7 @@ main async {
         console.out ⇇ "§\n"("  numerus: §"(n))
     }
 
-    mut list<int> effecta ← []
+    mut list<signed> effecta ← []
 
     for from grena(5) let n {
         effecta.append(n * 2)

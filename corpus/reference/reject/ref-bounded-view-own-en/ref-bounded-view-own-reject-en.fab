@@ -26,9 +26,9 @@ import from "norma:console"
 # diagnostic is `cannot_move_while_borrowed`.
 
 main {
-    mut list<int, [4]> a ← [1, 2, 3, 4]
+    mut list<signed, [4]> a ← [1, 2, 3, 4]
 
-    ref list<int, [4]> b ← a
-    let list<int, [4]> c ← own a
+    ref list<signed, [4]> b ← a
+    let list<signed, [4]> c ← own a
     console.out ⇇ "§\n"(b[0])
 }

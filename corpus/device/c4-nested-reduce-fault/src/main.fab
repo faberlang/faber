@@ -28,9 +28,9 @@ kernel guarded_sum<size R, size C>(tensor<f32, [C]> src, tensor<f32, [R]> xs, mu
 }
 
 @ cli { name = "c4-nested-reduce-fault" }
-@ operand { type = int, binding = bad }
+@ operand { type = signed, binding = bad }
 main args args {
-    let int bad ← args.bad
+    let signed bad ← args.bad
     mut tensor<f32, [4]> src ← tf32[4] {}
 
     for exclusive 4 let k {

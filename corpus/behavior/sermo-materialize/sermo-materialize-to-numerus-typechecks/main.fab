@@ -7,5 +7,5 @@ check_only = true
 
 +++ faber
 incipit {
-    sit _ n ← ad 'runtime:echo' (5) ↦ numerus
+    sit _ n ← ad 'runtime:echo' (5) ↦ signatus
 }

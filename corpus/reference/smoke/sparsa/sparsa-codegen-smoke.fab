@@ -32,8 +32,8 @@ import from "norma:console"
 
 main {
     let sparse<float, [2, 3]> s ← empty
-    let int len ← s.length()
-    let int count ← s.count_nonzero()
+    let signed len ← s.length()
+    let signed count ← s.count_nonzero()
     console.out ⇇ "§ §\n"(len, count)
 }
 

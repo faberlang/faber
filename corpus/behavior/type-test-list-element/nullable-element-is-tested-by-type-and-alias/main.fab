@@ -10,13 +10,13 @@ import from "norma:console"
 
 # A type test on an indexed element of a nullable list, against a plain type
 # and against an alias of it. Only the present elements pass.
-type Count = int
+type Count = signed
 
-fn scan(list<int ∪ none> xs) → int {
-    mut int hits ← 0
+fn scan(list<signed ∪ none> xs) → signed {
+    mut signed hits ← 0
 
     for exclusive xs.length() let i {
-        if xs[i] ⊨ int {
+        if xs[i] ⊨ signed {
             hits ← hits + 1
         }
 
@@ -28,10 +28,10 @@ fn scan(list<int ∪ none> xs) → int {
     return hits
 }
 
-fn first_two(list<int ∪ none> xs) → int {
-    mut int hits ← 0
+fn first_two(list<signed ∪ none> xs) → signed {
+    mut signed hits ← 0
 
-    if xs[0] ⊨ int {
+    if xs[0] ⊨ signed {
         hits ← hits + 1
     }
 
@@ -39,7 +39,7 @@ fn first_two(list<int ∪ none> xs) → int {
         hits ← hits + 10
     }
 
-    if xs[1] ⊨ int {
+    if xs[1] ⊨ signed {
         hits ← hits + 100
     }
 
@@ -47,7 +47,7 @@ fn first_two(list<int ∪ none> xs) → int {
 }
 
 main {
-    let list<int ∪ none> xs ← [1, null, 3]
+    let list<signed ∪ none> xs ← [1, null, 3]
     console.out ⇇ "§\n"(scan(xs))
     console.out ⇇ "§\n"(first_two(xs))
 }

@@ -33,9 +33,9 @@ main {
     console.out ⇇ "§\n"(pipeline)
     assert pipeline ≼ 5.0
 
-    let int bits ← 1
-    let int per_shift_glyph ← bits ⇐ 4
-    let int per_shift_method ← bits.shifted_left(4)
+    let signed bits ← 1
+    let signed per_shift_glyph ← bits ⇐ 4
+    let signed per_shift_method ← bits.shifted_left(4)
     assert per_shift_glyph ≡ per_shift_method
     console.out ⇇ "§\n"(per_shift_glyph)
 }

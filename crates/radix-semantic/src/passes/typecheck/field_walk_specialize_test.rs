@@ -9,11 +9,11 @@ use radix_hir::HirItemKind;
 
 fn field_walk_calls_source(count: usize) -> String {
     let mut source = String::from(
-        "functio count_fields<T>(T res) → numerus {\n    varia numerus n ← 0\n    itera ex res apud [k] sit v {\n        n ← n + 1\n    }\n    redde n\n}\n\nincipit {\n",
+        "functio count_fields<T>(T res) → signatus {\n    varia signatus n ← 0\n    itera ex res apud [k] sit v {\n        n ← n + 1\n    }\n    redde n\n}\n\nincipit {\n",
     );
     for i in 0..count {
         source.push_str(&format!(
-            "    sit ratio<f{i}: numerus> r{i} ← ratio<f{i}: numerus> {{ f{i} = {i} }}\n    sit numerus c{i} ← count_fields(r{i})\n"
+            "    sit ratio<f{i}: numerus> r{i} ← ratio<f{i}: numerus> {{ f{i} = {i} }}\n    sit signatus c{i} ← count_fields(r{i})\n"
         ));
     }
     source.push_str("}\n");
@@ -52,8 +52,8 @@ fn field_walk_specialize_admits_over_100_distinct_record_shapes() {
 fn field_walk_specialize_same_key_recursion_reuses_instance() {
     let result = test_support::analyze_source_la(
         r#"
-functio walk<T>(T res, bivalens again) → numerus {
-    varia numerus n ← 0
+functio walk<T>(T res, bivalens again) → signatus {
+    varia signatus n ← 0
     itera ex res apud [k] sit v {
         n ← n + 1
     }
@@ -65,7 +65,7 @@ functio walk<T>(T res, bivalens again) → numerus {
 
 incipit {
     sit ratio<a: numerus> r ← ratio<a: numerus> { a = 1 }
-    sit numerus n ← walk(r, verum)
+    sit signatus n ← walk(r, verum)
 }
 "#,
     );
@@ -109,8 +109,8 @@ fn field_walk_specialize_enforces_raised_monomorphization_budget() {
 fn field_walk_specialize_stops_polymorphic_recursion_at_depth_guard() {
     let result = test_support::analyze_source_la(
         r#"
-functio grow<T>(T res) → numerus {
-    varia numerus n ← 0
+functio grow<T>(T res) → signatus {
+    varia signatus n ← 0
     itera ex res apud [k] sit v {
         sit ratio<inner: T> next ← ratio<inner: T> { inner = res }
         n ← n + grow(next)
@@ -120,7 +120,7 @@ functio grow<T>(T res) → numerus {
 
 incipit {
     sit ratio<a: numerus> r ← ratio<a: numerus> { a = 1 }
-    sit numerus n ← grow(r)
+    sit signatus n ← grow(r)
 }
 "#,
     );

@@ -820,7 +820,7 @@ pub(crate) fn rep_of(table: &TypeTable, ty: MirType) -> Lowered<Rep> {
             Ok(Rep::List)
         }
         Type::Range(element, _) => match resolve(table, *element) {
-            Type::Primitive(Primitive::Int) => Ok(Rep::Tuple),
+            Type::Primitive(Primitive::Int | Primitive::Signed) => Ok(Rep::Tuple),
             _ => Err(crate::lower::decline_not_yet!(
                 "interval_of_non_integers",
                 "interval of non-integers"
@@ -2250,7 +2250,7 @@ impl FunctionLower<'_, '_> {
             let width = match resolve(self.state.input.types, ty.semantic_id()) {
                 // A claimed bare-integer temporary was computed on the checked
                 // exact path; it can include values up to u64::MAX.
-                Type::Primitive(Primitive::Int) => {
+                Type::Primitive(Primitive::Int | Primitive::Signed) => {
                     let temp = match operand {
                         MirOperand::Temp(temp) => Some(*temp),
                         MirOperand::Place(MirPlace {

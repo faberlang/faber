@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio grid(numerus m, numerus n) → vacuum {
+functio grid(signatus m, signatus n) → vacuum {
     itera ante m sit i {
         itera ante n sit j {
         }

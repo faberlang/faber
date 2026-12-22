@@ -5,5 +5,5 @@ diagnostics = ["E0512"]
 
 +++ faber
 ordo MyEnum { Red, Green }
- incipit { sit numerus subject ← 1
+ incipit { sit signatus subject ← 1
  discerne subject { casu MyEnum.Missing {} } }

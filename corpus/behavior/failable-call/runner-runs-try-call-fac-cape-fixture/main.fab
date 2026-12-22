@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio divide(numerus a, numerus b) → numerus ⇥ textus {
+functio divide(signatus a, signatus b) → signatus ⇥ textus {
     si b ≡ 0 {
         iace "division by zero"
     }
@@ -16,7 +16,7 @@ functio divide(numerus a, numerus b) → numerus ⇥ textus {
     redde a / b
 }
 
-functio tutum(numerus a, numerus b) → numerus {
+functio tutum(signatus a, signatus b) → signatus {
     fac {
         redde divide(a, b)
     }

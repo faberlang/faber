@@ -48,7 +48,7 @@ fn ap<T, U>((T) → U f, list<T> xs) → list<U> {
 }
 
 main {
-    console.out ⇇ "§\n"(ap(fn (int x) ∴ x + 1, [4, 5]))
+    console.out ⇇ "§\n"(ap(fn (signed x) ∴ x + 1, [4, 5]))
 }
 
 +++ text stdout

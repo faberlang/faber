@@ -25,7 +25,7 @@ fn bound() → u64 {
     return 0
 }
 
-fn stride() → int {
+fn stride() → signed {
     console.out ⇇ "§\n"("step")
     return -2
 }

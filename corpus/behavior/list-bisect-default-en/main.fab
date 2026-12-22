@@ -8,11 +8,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> xs ← [10, 20, 20, 30]
+    let list<signed> xs ← [10, 20, 20, 30]
     console.out ⇇ "§\n"(xs.bisect(20))
     console.out ⇇ "§\n"(xs.bisect(5))
     console.out ⇇ "§\n"(xs.bisect(35))
-    let list<int> empty ← []
+    let list<signed> empty ← []
     console.out ⇇ "§\n"(empty.bisect(20))
 }
 

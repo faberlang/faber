@@ -25,10 +25,10 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let int x ← 1
+    let signed x ← 1
 
     if true {
-        let int x ← 2
+        let signed x ← 2
         console.out ⇇ "§\n"(x)
     }
 

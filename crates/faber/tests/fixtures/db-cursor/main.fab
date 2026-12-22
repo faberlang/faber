@@ -13,11 +13,11 @@ fn early(string path) → void ⇥ db.DbFault {
     return
 }
 
-fn raw_next(int connection) → value ⇥ value {
+fn raw_next(signed connection) → value ⇥ value {
     return call 'db:next' (connection) ↦ value
 }
 
-fn raw_closed(int connection) → bool {
+fn raw_closed(signed connection) → bool {
     do {
         let value ignored ← raw_next(connection)
         return false
@@ -27,9 +27,9 @@ fn raw_closed(int connection) → bool {
     }
 }
 
-fn raw_early(string path) → int ⇥ value {
+fn raw_early(string path) → signed ⇥ value {
     let channel lease ← call 'db:open' (path)
-    let int id ← lease ↦ int
+    let signed id ← lease ↦ signed
     let list<value> parameters ← []
     let list<value> args ← [id ↦ value, "SELECT NULL" ↦ value, parameters ↦ value]
     let value metadata ← call 'db:query' (args) ↦ value
@@ -49,7 +49,7 @@ main args args {
         if row ⊭ none {
             assert row.length() ≡ 2
             assert value.is_null(row[0])
-            assert (row[1] ↦ int ⊥ (-1)) ≡ 42
+            assert (row[1] ↦ signed ⊥ (-1)) ≡ 42
         }
 
         let list<value> ∪ none end ← cursor.next()
@@ -65,7 +65,7 @@ main args args {
 
         assert closed_error
         early(args.database)
-        let int raw_id ← raw_early(args.database) ⊥ (-1)
+        let signed raw_id ← raw_early(args.database) ⊥ (-1)
         assert raw_closed(raw_id)
         let db.Connection connection ← db.open(args.database)
         assert connection.close() ⊥ false

@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1040"]
 
 +++ faber
-functio win(lista<numerus> xs) → numerus { redde xs[0 ‥ 4] }
+functio win(lista<signatus> xs) → signatus { redde xs[0 ‥ 4] }

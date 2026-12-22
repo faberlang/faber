@@ -23,7 +23,7 @@ import from "norma:console"
 # alias name its root, allowing the source and alias to remain interleaved.
 
 class BoxProbe {
-    mut int v = 0
+    mut signed v = 0
 }
 
 fn bump(mut BoxProbe b) → void {
@@ -38,8 +38,8 @@ main {
     bump(mut b)
     console.out ⇇ "§\n"(a.v)
 
-    mut list<int> first ← [1]
-    mut list<int> second ← first
+    mut list<signed> first ← [1]
+    mut list<signed> second ← first
     second.append(2)
     console.out ⇇ "§\n"(first.length())
     first.append(3)

@@ -33,21 +33,21 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let list<int> bases ← [100, 200, 300]
-    let list<int> keys ← [1, 2, 3]
-    let list<int> payloads ← [10, 20, 30]
+    let list<signed> bases ← [100, 200, 300]
+    let list<signed> keys ← [1, 2, 3]
+    let list<signed> payloads ← [10, 20, 30]
 
     for from bases with keys with payloads let base with key with payload {
-        let int total ← base + key + payload
+        let signed total ← base + key + payload
         console.out ⇇ "§\n"(total)
     }
 
-    let list<int> rows ← [1, 2]
-    let list<int> cols ← [3, 4]
-    let list<int> cells ← [5, 6]
+    let list<signed> rows ← [1, 2]
+    let list<signed> cols ← [3, 4]
+    let list<signed> cells ← [5, 6]
 
     for from rows with cols with cells let row with col with cell {
-        let int grid ← row * col + cell
+        let signed grid ← row * col + cell
         console.out ⇇ "§\n"(grid)
     }
 }

@@ -38,7 +38,7 @@ pub(super) fn int(expr: &HirExpression) -> i128 {
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::Int(v)) => i128::from(*v),
         HirExpressionKind::Unary(HirUnOp::Neg, inner) => -int(inner),
-        other => panic!("expected int literal, got {other:?}"),
+        other => panic!("expected signed literal, got {other:?}"),
     }
 }
 
@@ -65,8 +65,8 @@ pub(super) fn arg<'a>(diagnostic: &'a Diagnostic, name: &str) -> Option<&'a str>
 #[test]
 fn loop_with_callee_folds_to_int_literal() {
     let unit = analyze_ok(
-        "functio quadratum(numerus n) → numerus {\n    redde n * n\n}\n\
-         fixum numerus SUMMA = praefixum {\n    varia numerus s ← 0\n    \
+        "functio quadratum(signatus n) → signatus {\n    redde n * n\n}\n\
+         fixum signatus SUMMA = praefixum {\n    varia signatus s ← 0\n    \
          itera ab 1‥4 sit i {\n        s ← s + quadratum(i)\n    }\n    redde s\n}\n\
          incipit {\n    nota SUMMA\n}\n",
     );
@@ -76,9 +76,9 @@ fn loop_with_callee_folds_to_int_literal() {
 #[test]
 fn dependent_statics_fold_after_evaluation() {
     let unit = analyze_ok(
-        "fixum numerus B = praefixum {\n    redde A * 2\n}\n\
-         fixum numerus C = B + 1\n\
-         fixum numerus A = praefixum {\n    redde 0 - 3\n}\n",
+        "fixum signatus B = praefixum {\n    redde A * 2\n}\n\
+         fixum signatus C = B + 1\n\
+         fixum signatus A = praefixum {\n    redde 0 - 3\n}\n",
     );
     assert_eq!(int(&static_value(&unit, "A")), -3);
     assert_eq!(int(&static_value(&unit, "B")), -6);
@@ -88,7 +88,7 @@ fn dependent_statics_fold_after_evaluation() {
 #[test]
 fn list_result_is_an_array_literal() {
     let unit = analyze_ok(
-        "fixum lista<numerus> L = praefixum {\n    varia lista<numerus> xs ← vacua\n    \
+        "fixum lista<signatus> L = praefixum {\n    varia lista<signatus> xs ← vacua\n    \
          itera ab 0‥3 sit i {\n        xs.appende(i * 10)\n    }\n    redde xs\n}\n",
     );
     let HirExpressionKind::Array(elements) = static_value(&unit, "L").kind else {
@@ -108,7 +108,7 @@ fn list_result_is_an_array_literal() {
 #[test]
 fn class_result_is_a_typed_construction_literal() {
     let unit = analyze_ok(
-        "genus Punctum {\n    sit numerus x\n    sit numerus y\n}\n\
+        "genus Punctum {\n    sit signatus x\n    sit signatus y\n}\n\
          fixum Punctum P = praefixum {\n    redde Punctum { x = 2 * 3, y = 0 - 1 }\n}\n",
     );
     let HirExpressionKind::Ascribe { entries: Some(entries), .. } = static_value(&unit, "P").kind else {
@@ -127,7 +127,7 @@ fn class_result_is_a_typed_construction_literal() {
 #[test]
 fn panic_is_a_build_error_carrying_its_message() {
     let diagnostic = rejection(
-        "fixum numerus N = praefixum {\n    si 1 ≡ 1 {\n        mori \"limes excessus\"\n    }\n    redde 1\n}\n",
+        "fixum signatus N = praefixum {\n    si 1 ≡ 1 {\n        mori \"limes excessus\"\n    }\n    redde 1\n}\n",
         DiagnosticId::ComptimeFailed,
     );
     assert_eq!(arg(&diagnostic, "message"), Some("limes excessus"));
@@ -137,7 +137,7 @@ fn panic_is_a_build_error_carrying_its_message() {
 #[test]
 fn endless_loop_hits_the_step_limit() {
     let diagnostic = rejection(
-        "fixum numerus N = praefixum {\n    varia numerus i ← 0\n    itera ∞ dum verum {\n        i ← i + 1\n    }\n    redde i\n}\n",
+        "fixum signatus N = praefixum {\n    varia signatus i ← 0\n    itera ∞ dum verum {\n        i ← i + 1\n    }\n    redde i\n}\n",
         DiagnosticId::ComptimeStepLimit,
     );
     assert_eq!(arg(&diagnostic, "name"), Some("N"));
@@ -154,7 +154,7 @@ fn faber_reemission_keeps_the_authored_body() {
     let unit = analyze_source(
         &session,
         "praefixum.fab",
-        "fixum numerus N = praefixum {\n    redde 2 + 2\n}\n",
+        "fixum signatus N = praefixum {\n    redde 2 + 2\n}\n",
         AnalyzeRequest::default(),
     )
     .expect("analysis");
@@ -257,7 +257,7 @@ pub(super) mod imported {
     #[test]
     fn flag_off_refuses_an_imported_call_by_name() {
         refused(
-            &format!("{IMPORT}fixum numerus G = praefixum {{\n    redde consts.seven()\n}}\n"),
+            &format!("{IMPORT}fixum signatus G = praefixum {{\n    redde consts.seven()\n}}\n"),
             "G",
             "consts.seven",
         );
@@ -266,7 +266,7 @@ pub(super) mod imported {
     #[test]
     fn flag_off_refuses_an_imported_value_by_name() {
         refused(
-            &format!("{IMPORT}fixum numerus E = praefixum {{\n    redde consts.BASE + 1\n}}\n"),
+            &format!("{IMPORT}fixum signatus E = praefixum {{\n    redde consts.BASE + 1\n}}\n"),
             "E",
             "consts.BASE",
         );
@@ -276,8 +276,8 @@ pub(super) mod imported {
     fn flag_off_refuses_a_reference_reached_through_a_local_helper() {
         refused(
             &format!(
-                "{IMPORT}functio auxilium() → numerus {{\n    redde consts.seven()\n}}\n\
-                 fixum numerus G = praefixum {{\n    redde auxilium()\n}}\n"
+                "{IMPORT}functio auxilium() → signatus {{\n    redde consts.seven()\n}}\n\
+                 fixum signatus G = praefixum {{\n    redde auxilium()\n}}\n"
             ),
             "G",
             "consts.seven",
@@ -287,8 +287,8 @@ pub(super) mod imported {
     #[test]
     fn flag_off_evaluates_the_sites_that_reach_nothing() {
         let diagnostics = refusal(&format!(
-            "{IMPORT}fixum numerus L = praefixum {{\n    redde 2 + 3\n}}\n\
-             fixum numerus G = praefixum {{\n    redde consts.seven()\n}}\n"
+            "{IMPORT}fixum signatus L = praefixum {{\n    redde 2 + 3\n}}\n\
+             fixum signatus G = praefixum {{\n    redde consts.seven()\n}}\n"
         ));
         let ids: Vec<_> = diagnostics.iter().filter_map(|d| d.diagnostic_id).collect();
         assert_eq!(ids, [DiagnosticId::ComptimeImportUnavailable], "diagnostics: {diagnostics:?}");
@@ -298,8 +298,8 @@ pub(super) mod imported {
     fn flag_on_leaves_every_initializer_unevaluated() {
         let unit = analyze_with(
             &format!(
-                "{IMPORT}fixum numerus L = praefixum {{\n    redde 2 + 3\n}}\n\
-                 fixum numerus G = praefixum {{\n    redde consts.seven()\n}}\n"
+                "{IMPORT}fixum signatus L = praefixum {{\n    redde 2 + 3\n}}\n\
+                 fixum signatus G = praefixum {{\n    redde consts.seven()\n}}\n"
             ),
             true,
         )
@@ -310,7 +310,7 @@ pub(super) mod imported {
 
     #[test]
     fn local_only_comptime_evaluates_in_both_modes() {
-        let source = format!("{IMPORT}fixum numerus L = praefixum {{\n    redde 2 + 3\n}}\n");
+        let source = format!("{IMPORT}fixum signatus L = praefixum {{\n    redde 2 + 3\n}}\n");
         for defer in [false, true] {
             let unit = analyze_with(&source, defer).unwrap_or_else(|diagnostics| panic!("{diagnostics:?}"));
             assert_eq!(int(&static_value(&unit, "L")), 5, "defer = {defer}");

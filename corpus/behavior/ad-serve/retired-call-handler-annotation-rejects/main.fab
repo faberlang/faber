@@ -10,7 +10,7 @@ import from "norma:console"
 
 # `call` is the route opener; the handler annotation is `answer`.
 @ call 'clock/now'
-fn nunc() → int {
+fn nunc() → signed {
     return 1
 }
 

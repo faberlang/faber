@@ -10,7 +10,7 @@ import from "norma:console"
 
 # A runtime size declaration that lifts a nonnegative value binds it.
 main {
-    mut int h ← 2
+    mut signed h ← 2
     let size H ← h
     console.out ⇇ "§\n"(H)
 }

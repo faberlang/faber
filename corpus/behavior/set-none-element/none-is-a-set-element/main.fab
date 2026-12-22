@@ -11,7 +11,7 @@ import from "norma:console"
 # `none` is a hashable element: it is stored once, found, and removed like
 # any other member.
 main {
-    mut set<int ∪ none> s ← empty
+    mut set<signed ∪ none> s ← empty
     s.add(5)
     s.add(null)
     s.add(5)

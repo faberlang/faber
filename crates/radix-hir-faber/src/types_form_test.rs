@@ -283,11 +283,11 @@ fn intervallum_form_keeps_step_argument() {
 
     assert_eq!(
         render_at(&codegen, &declared_site(1), stepped, &LaSurface),
-        "intervallum<numerus, 2>"
+        "intervallum<signatus, 2>"
     );
     assert_eq!(
         render_at(&codegen, &declared_site(2), bare, &LaSurface),
-        "intervallum<numerus>"
+        "intervallum<signatus>"
     );
 }
 

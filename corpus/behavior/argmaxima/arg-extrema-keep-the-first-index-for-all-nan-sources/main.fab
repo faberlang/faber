@@ -8,11 +8,11 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio maximum(tensor<f64, [3]> values) → numerus {
+functio maximum(tensor<f64, [3]> values) → signatus {
     redde reducta via argmaxima ex values
 }
 
-functio minimum(tensor<f64, [3]> values) → numerus {
+functio minimum(tensor<f64, [3]> values) → signatus {
     redde reducta via argminima ex values
 }
 

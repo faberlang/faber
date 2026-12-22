@@ -11,16 +11,16 @@ import from "norma:console"
 # A rotate-half kernel whose row width, half width and position all arrive at
 # run time: the row's first half rotates against its second half, (j, j + half),
 # by the angle the run-time position sets for that pair.
-fn rt(int v) → int {
+fn rt(signed v) → signed {
     return v
 }
 
-fn rope_half<size N>(int half, int pos, tensor<f32, [2, N]> x) → tensor<f32, [2, N]> {
+fn rope_half<size N>(signed half, signed pos, tensor<f32, [2, N]> x) → tensor<f32, [2, N]> {
     mut tensor<f32, [2, N]> o ← tf32[2, N] {}
 
     for exclusive 2 let i {
         for exclusive N let j {
-            let int p ← j % half
+            let signed p ← j % half
             let f32 freq ← (0.0 - (p ↦ f32) / (half ↦ f32)).exp()
             let f32 ang ← (pos ↦ f32) * freq
             let f32 c ← ang.cos()
@@ -39,9 +39,9 @@ fn rope_half<size N>(int half, int pos, tensor<f32, [2, N]> x) → tensor<f32, [
 }
 
 main {
-    let int n ← rt(4)
-    let int half ← rt(2)
-    let int pos ← rt(1)
+    let signed n ← rt(4)
+    let signed half ← rt(2)
+    let signed pos ← rt(1)
     let size N ← n
     let list<f32> flat ← [1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0]
     let tensor<f32, [2, size N]> x ← flat ↦ tensor<f32, [2, size N]>

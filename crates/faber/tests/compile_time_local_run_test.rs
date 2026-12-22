@@ -29,7 +29,7 @@ fn run(label: &str, source: &str) -> (String, String, bool) {
 fn constants_run_as_immutable_locals() {
     let (stdout, stderr, ok) = run(
         "runs",
-        "fn f(int p) → int {\n    const int k = 3 * 4\n    const int m = k + 1\n    const _ n = 7\n    return p + m + n\n}\n\nmain {\n    print f(1)\n}\n",
+        "fn f(signed p) → signed {\n    const signed k = 3 * 4\n    const signed m = k + 1\n    const _ n = 7\n    return p + m + n\n}\n\nmain {\n    print f(1)\n}\n",
     );
     assert!(ok, "stderr: {stderr}");
     assert_eq!(stdout.trim(), "21");
@@ -39,7 +39,7 @@ fn constants_run_as_immutable_locals() {
 fn a_runtime_value_is_rejected_with_the_local_constant_issue() {
     let (_, stderr, ok) = run(
         "runtime",
-        "fn f(int p) → int {\n    const int k = p + 1\n    return k\n}\n\nmain {\n    print f(1)\n}\n",
+        "fn f(signed p) → signed {\n    const signed k = p + 1\n    return k\n}\n\nmain {\n    print f(1)\n}\n",
     );
     assert!(!ok);
     assert!(
@@ -60,7 +60,7 @@ fn a_constant_that_does_not_fit_its_type_is_rejected() {
 
 #[test]
 fn mutable_initializer_with_equals_is_rejected() {
-    let (_, stderr, ok) = run("varia", "main {\n    mut int n = 3\n    print n\n}\n");
+    let (_, stderr, ok) = run("varia", "main {\n    mut signed n = 3\n    print n\n}\n");
     assert!(!ok);
     assert!(
         stderr.contains("varia_compile_time_initializer"),

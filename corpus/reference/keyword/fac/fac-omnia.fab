@@ -53,7 +53,7 @@ importa ex "norma:console"
 #   do not use this device-delivery mechanism. This example's `iace` is a
 #   synchronous host error and demonstrates ordinary `cape` handling only.
 
-functio conatus(bivalens malum) → numerus {
+functio conatus(bivalens malum) → signatus {
     fac omnia {
         si malum {
             iace "casu"

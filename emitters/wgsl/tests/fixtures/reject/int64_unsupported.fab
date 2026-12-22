@@ -2,10 +2,10 @@
 locale = "en"
 
 +++ faber
-fn add64(int a, int b) → int {
+fn add64(signed a, signed b) → signed {
     return a + b
 }
 
 main {
-    let int r ← add64(1, 2)
+    let signed r ← add64(1, 2)
 }

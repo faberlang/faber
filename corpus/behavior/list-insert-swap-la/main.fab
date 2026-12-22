@@ -7,23 +7,23 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio row() → numerus {
+functio row() → signatus {
     console.out ⇇ "§\n"(10)
     redde 0
 }
 
-functio invalid() → numerus {
+functio invalid() → signatus {
     console.out ⇇ "§\n"(11)
     redde -1
 }
 
-functio value() → numerus {
+functio value() → signatus {
     console.out ⇇ "§\n"(12)
     redde 8
 }
 
 incipit {
-    varia lista<lista<numerus>> rows ← [[1, 2]]
+    varia lista<lista<signatus>> rows ← [[1, 2]]
     rows[row()].insere(rows[0].longitudo(), 7)
     rows[0].commuta(0, rows[0].longitudo() - 1)
     console.out ⇇ "§\n"(rows[0][0])
@@ -57,7 +57,7 @@ incipit {
     console.out ⇇ "§\n"(rows[0][0])
     console.out ⇇ "§\n"(rows[0][1])
     console.out ⇇ "§\n"(rows[0][2])
-    varia lista<numerus> empty ← []
+    varia lista<signatus> empty ← []
 
     fac {
         empty.commuta(0, 0)

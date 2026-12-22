@@ -6,7 +6,7 @@ diagnostics = ["E0927"]
 +++ faber
 importa ex "norma:console"
 
-functio zip(lista<numerus> xs, lista<numerus> ys) → vacuum {
+functio zip(lista<signatus> xs, lista<signatus> ys) → vacuum {
     itera ex xs cum ys sit x {
         console.out ⇇ "§\n"( x)
     }

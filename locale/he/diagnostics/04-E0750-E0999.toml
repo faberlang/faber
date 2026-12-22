@@ -219,7 +219,7 @@ help = "השתמש בדיוק בתו אחד לדגל הקצר, בלי מקף מ�
 
 [diagnostics.E0804]
 message = "טיפוסי רשימת CLI חייבים להשתמש בטיפוס איבר בעל שם"
-help = "השתמש בטיפוס איבר בעל שם, כמו `{lista}<{textus}>` או `{lista}<{numerus}>`"
+help = "השתמש בטיפוס איבר בעל שם, כמו `{lista}<{textus}>` או `{lista}<{signatus}>`"
 
 [diagnostics.E0805]
 message = "אופרנד {label} `{binding}` מתנגש עם קישור CLI גלובלי"
@@ -271,11 +271,11 @@ help = "השאר את גוף ה-`{incipit}` השורשי ריק; שים התנה
 
 [diagnostics.E0817]
 message = "טיפוס איבר רשימת CLI לא נתמך `{type}`"
-help = "השתמש ב-`{lista}` עם איברי `{textus}`, `{numerus}` או `b8` לרשימת CLI"
+help = "השתמש ב-`{lista}` עם איברי `{textus}`, `{signatus}` או `b8` לרשימת CLI"
 
 [diagnostics.E0818]
 message = "טיפוס CLI לא נתמך `{type}`"
-help = "השתמש ב-`{textus}`, `{numerus}`, `{fractus}`, `{bivalens}`, `{ignotum}`, או בטיפוס `{lista}` נתמך"
+help = "השתמש ב-`{textus}`, `{signatus}`, `{fractus}`, `{bivalens}`, `{ignotum}`, או בטיפוס `{lista}` נתמך"
 
 [diagnostics.E0819]
 message = "צורת טיפוס CLI לא נתמכת"
@@ -451,7 +451,7 @@ help = "הפוך את חלופת `⊥` לערך מטיפוס יעד ההמרה"
 
 [diagnostics.E0862]
 message = "טיפוס איבר {copia} אינו ניתן לגיבוב"
-help = "השתמש באיברים ניתנים לגיבוב כמו {textus}, {numerus}, או {iuncta} עם חלקים ניתנים לגיבוב; הימנע מ-{fractus}, {json}, ביטויים רגולריים ואוספים משתנים"
+help = "השתמש באיברים ניתנים לגיבוב כמו {textus}, {signatus}, או {iuncta} עם חלקים ניתנים לגיבוב; הימנע מ-{fractus}, {json}, ביטויים רגולריים ואוספים משתנים"
 
 [diagnostics.E0863]
 message = "'⇇' אינו יכול להעתיק את הערך {value} ליעד {target}"
@@ -627,7 +627,7 @@ help = "המר את השלם במפורש עם `↦`"
 
 [diagnostics.E0906]
 message = "טיפוס גבול טווח חייב להיות int או instant"
-help = "השתמש בגבולות {numerus} או {instans}; גם טיפוסי {numerus} ו-{instans} בגודל עובדים"
+help = "השתמש בגבולות {signatus} או {instans}; גם טיפוסי {signatus} ו-{instans} בגודל עובדים"
 
 [diagnostics.E0907]
 message = "צעד ערך אינו נתמך לטווח זה"
@@ -890,7 +890,7 @@ message = "נדרשים אופרנדים מספריים"
 help = "השתמש בערכים מספריים לשני האופרנדים של אופרטור זה"
 
 [diagnostics.E0972]
-message = "מילולי שלם מחוץ לטווח {numerus}"
+message = "מילולי שלם מחוץ לטווח {signatus}"
 help = "כתוב ערך מ--9223372036854775808 עד 9223372036854775807, אחסן ערך גדול יותר שאינו שלילי בחריץ `u64`, או הצהר את החריץ `inf` כדי להחזיק כל שלם"
 
 [diagnostics.E0973]

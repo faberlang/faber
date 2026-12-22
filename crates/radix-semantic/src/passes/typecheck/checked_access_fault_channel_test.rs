@@ -8,11 +8,11 @@ use radix_diagnostics::{DiagnosticArg, DiagnosticId};
 #[test]
 fn enclosing_family_channel_accepts_the_checked_read() {
     let unit = crate::test_support::analyze_ok_la(
-        "functio f(lista<numerus> xs) → numerus ⇥ IndexFault {\n    redde xs.apud(1)\n}\n",
+        "functio f(lista<signatus> xs) → signatus ⇥ IndexFault {\n    redde xs.apud(1)\n}\n",
     );
     assert!(unit.success());
     let _ = crate::test_support::analyze_ok_la(
-        "functio g(tabula<textus, numerus> m) → numerus ⇥ MapFault {\n    redde m.apud(\"k\")\n}\n",
+        "functio g(tabula<textus, numerus> m) → signatus ⇥ MapFault {\n    redde m.apud(\"k\")\n}\n",
     );
     let _ = crate::test_support::analyze_ok_la(
         "functio h(textus s) → textus ⇥ IndexFault {\n    redde s.apud(0)\n}\n",
@@ -26,14 +26,14 @@ fn enclosing_family_channel_accepts_the_checked_read() {
 #[test]
 fn enclosing_text_channel_still_carries_the_checked_read() {
     let _ = crate::test_support::analyze_ok_la(
-        "functio f(lista<numerus> xs) → numerus ⇥ textus {\n    redde xs.apud(1)\n}\n",
+        "functio f(lista<signatus> xs) → signatus ⇥ textus {\n    redde xs.apud(1)\n}\n",
     );
 }
 
 #[test]
 fn a_family_channel_of_the_other_family_refuses_the_checked_read() {
     crate::test_support::assert_rejects_with_id_and_args_la(
-        "functio f(lista<numerus> xs) → numerus ⇥ MapFault {\n    redde xs.apud(1)\n}\n",
+        "functio f(lista<signatus> xs) → signatus ⇥ MapFault {\n    redde xs.apud(1)\n}\n",
         DiagnosticId::FailableCallConversionAbsent,
         &[
             DiagnosticArg::new("source", "textus"),
@@ -45,7 +45,7 @@ fn a_family_channel_of_the_other_family_refuses_the_checked_read() {
 #[test]
 fn slice_row_in_index_fault_function_takes_the_family_channel() {
     let unit = crate::test_support::analyze_ok_la(
-        "functio f(lista<numerus> xs) → lista<numerus> ⇥ IndexFault {
+        "functio f(lista<signatus> xs) → lista<signatus> ⇥ IndexFault {
     redde xs.sectio(0, 1)
 }
 ",
@@ -56,7 +56,7 @@ fn slice_row_in_index_fault_function_takes_the_family_channel() {
         "functio f(ascii s) → textus ⇥ IndexFault {\n    redde s.sectio(0, 1)\n}\n",
     );
     crate::test_support::assert_rejects_with_id_and_args_la(
-        "functio f(lista<numerus> xs) → lista<numerus> ⇥ MapFault {
+        "functio f(lista<signatus> xs) → lista<signatus> ⇥ MapFault {
     redde xs.sectio(0, 1)
 }
 ",

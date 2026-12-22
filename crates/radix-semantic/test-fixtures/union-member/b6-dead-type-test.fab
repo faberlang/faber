@@ -3,5 +3,5 @@ class Aliud {
 }
 
 fn probe(string ∪ Aliud v) → bool {
-    return v ⊨ int
+    return v ⊨ signed
 }

@@ -24,7 +24,7 @@ import from "norma:net/connection"
 
 main async {
     let listener.Listener server_listener ↢ net.listen_async(0)
-    let int port ← server_listener.port()
+    let signed port ← server_listener.port()
     assert port ≻ 0
     let connection.Socket client ↢ net.connect_async("127.0.0.1", port, false)
     let connection.Socket server ↢ server_listener.accept_async()

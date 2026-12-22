@@ -11,6 +11,6 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int, [4]> b ← when true then [1] else [2]
+    let list<signed, [4]> b ← when true then [1] else [2]
     console.out ⇇ "§\n"(b[0])
 }

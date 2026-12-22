@@ -403,7 +403,7 @@ main {}
     assert_eq!(modes, [MirParamMode::Owned, MirParamMode::Lane]);
     assert!(dump.contains("filum_reduce op=argmax form=grid"), "{dump}");
     assert!(
-        dump.contains("const int -1"),
+        dump.contains("const signed -1"),
         "the negated coalesce identity is one constant:\n{dump}"
     );
     assert!(!dump.contains("form=nested"), "{dump}");

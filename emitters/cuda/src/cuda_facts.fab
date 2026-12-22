@@ -15,25 +15,25 @@ import from "norma:kir/program"
 import from "norma:kir/body"
 import from "./cuda_types"
 
-const int SAFE_LO = -4611686018427387904
-const int SAFE_HI = 4611686018427387903
-const int I32_MIN = -2147483648
-const int I32_MAX = 2147483647
-const int U32_MAX = 4294967295
-const int MUL_SAFE = 2147483647
+const signed SAFE_LO = -4611686018427387904
+const signed SAFE_HI = 4611686018427387903
+const signed I32_MIN = -2147483648
+const signed I32_MAX = 2147483647
+const signed U32_MAX = 4294967295
+const signed MUL_SAFE = 2147483647
 
 @ public {}
 class Interval {
     let bool has_low
-    let int low
+    let signed low
     let bool has_high
-    let int high
+    let signed high
 }
 
 @ public {}
 class FlowSnapshot {
-    let map<int, Interval> var_ranges
-    let map<int, bool> var_pinned
+    let map<signed, Interval> var_ranges
+    let map<signed, bool> var_pinned
 }
 
 @ public {}
@@ -43,32 +43,32 @@ class Facts {
     let list<body.FoldMeta> folds
     let list<body.ScanMeta> scans
     let list<body.AtomicMeta> atomics
-    let int wg_x
-    let int wg_y
-    let int wg_z
-    let int grid_x
-    let int grid_y
-    let int grid_z
+    let signed wg_x
+    let signed wg_y
+    let signed wg_z
+    let signed grid_x
+    let signed grid_y
+    let signed grid_z
     let bool has_launch
-    mut map<int, Interval> var_ranges
-    mut map<int, bool> var_pinned
-    mut map<int, int> let_exprs
-    mut map<int, bool> is_const_var
+    mut map<signed, Interval> var_ranges
+    mut map<signed, bool> var_pinned
+    mut map<signed, signed> let_exprs
+    mut map<signed, bool> is_const_var
     mut map<string, string> buffer_elems
     mut map<string, string> scalar_tys
     mut map<string, string> shared_elems
     mut map<string, string> private_elems
     mut map<string, string> scratch_elems
     mut map<string, string> field_tys
-    mut map<int, string> narrow_vars
-    mut map<int, string> narrowed_consts
+    mut map<signed, string> narrow_vars
+    mut map<signed, string> narrowed_consts
 }
 
-fn min_i(int a, int b) → int {
+fn min_i(signed a, signed b) → signed {
     return when a ≺ b then a else b
 }
 
-fn max_i(int a, int b) → int {
+fn max_i(signed a, signed b) → signed {
     return when a ≻ b then a else b
 }
 
@@ -78,28 +78,28 @@ fn unbounded() → Interval {
 }
 
 @ public {}
-fn range_iv(int lo, int hi) → Interval {
+fn range_iv(signed lo, signed hi) → Interval {
     return Interval { has_low ← true, low ← lo, has_high ← true, high ← hi }
 }
 
 @ public {}
-fn exact_iv(int v) → Interval {
+fn exact_iv(signed v) → Interval {
     return Interval { has_low ← true, low ← v, has_high ← true, high ← v }
 }
 
 @ public {}
-fn low_iv(int lo) → Interval {
+fn low_iv(signed lo) → Interval {
     return Interval { has_low ← true, low ← lo, has_high ← false, high ← 0 }
 }
 
 @ public {}
-fn high_iv(int hi) → Interval {
+fn high_iv(signed hi) → Interval {
     return Interval { has_low ← false, low ← 0, has_high ← true, high ← hi }
 }
 
 fn iv_intersect(Interval a, Interval b) → Interval {
     let bool hl ← a.has_low or b.has_low
-    mut int lo ← 0
+    mut signed lo ← 0
 
     if a.has_low and b.has_low {
         lo ← max_i(a.low, b.low)
@@ -112,7 +112,7 @@ fn iv_intersect(Interval a, Interval b) → Interval {
     }
 
     let bool hh ← a.has_high or b.has_high
-    mut int hi ← 0
+    mut signed hi ← 0
 
     if a.has_high and b.has_high {
         hi ← min_i(a.high, b.high)
@@ -133,9 +133,9 @@ fn iv_intersect(Interval a, Interval b) → Interval {
 
 fn iv_join(Interval a, Interval b) → Interval {
     let bool hl ← a.has_low and b.has_low
-    let int lo ← when hl then min_i(a.low, b.low) else 0
+    let signed lo ← when hl then min_i(a.low, b.low) else 0
     let bool hh ← a.has_high and b.has_high
-    let int hi ← when hh then max_i(a.high, b.high) else 0
+    let signed hi ← when hh then max_i(a.high, b.high) else 0
     return Interval { has_low ← hl, low ← lo, has_high ← hh, high ← hi }
 }
 
@@ -195,7 +195,7 @@ fn scalar_iv(string ty) → Interval {
     }
 }
 
-fn safe_add(int a, int b) → int ∪ none {
+fn safe_add(signed a, signed b) → signed ∪ none {
     if a ≻ 0 and b ≻ SAFE_HI - a {
         return null
     }
@@ -207,7 +207,7 @@ fn safe_add(int a, int b) → int ∪ none {
     return a + b
 }
 
-fn safe_sub(int a, int b) → int ∪ none {
+fn safe_sub(signed a, signed b) → signed ∪ none {
     if b ≺ 0 and a ≻ SAFE_HI + b {
         return null
     }
@@ -219,13 +219,13 @@ fn safe_sub(int a, int b) → int ∪ none {
     return a - b
 }
 
-fn safe_mul(int a, int b) → int ∪ none {
+fn safe_mul(signed a, signed b) → signed ∪ none {
     if a ≡ 0 or b ≡ 0 {
         return 0
     }
 
-    let int aa ← when a ≺ 0 then 0 - a else a
-    let int ab ← when b ≺ 0 then 0 - b else b
+    let signed aa ← when a ≺ 0 then 0 - a else a
+    let signed ab ← when b ≺ 0 then 0 - b else b
 
     if aa ≻ MUL_SAFE or ab ≻ MUL_SAFE {
         return null
@@ -236,10 +236,10 @@ fn safe_mul(int a, int b) → int ∪ none {
 
 fn iv_add(Interval a, Interval b) → Interval {
     mut bool hl ← false
-    mut int lo ← 0
+    mut signed lo ← 0
 
     if a.has_low and b.has_low {
-        let int ∪ none s ← safe_add(a.low, b.low)
+        let signed ∪ none s ← safe_add(a.low, b.low)
 
         if s ≢ null {
             hl ← true
@@ -248,10 +248,10 @@ fn iv_add(Interval a, Interval b) → Interval {
     }
 
     mut bool hh ← false
-    mut int hi ← 0
+    mut signed hi ← 0
 
     if a.has_high and b.has_high {
-        let int ∪ none s ← safe_add(a.high, b.high)
+        let signed ∪ none s ← safe_add(a.high, b.high)
 
         if s ≢ null {
             hh ← true
@@ -264,10 +264,10 @@ fn iv_add(Interval a, Interval b) → Interval {
 
 fn iv_sub(Interval a, Interval b) → Interval {
     mut bool hl ← false
-    mut int lo ← 0
+    mut signed lo ← 0
 
     if a.has_low and b.has_high {
-        let int ∪ none s ← safe_sub(a.low, b.high)
+        let signed ∪ none s ← safe_sub(a.low, b.high)
 
         if s ≢ null {
             hl ← true
@@ -276,10 +276,10 @@ fn iv_sub(Interval a, Interval b) → Interval {
     }
 
     mut bool hh ← false
-    mut int hi ← 0
+    mut signed hi ← 0
 
     if a.has_high and b.has_low {
-        let int ∪ none s ← safe_sub(a.high, b.low)
+        let signed ∪ none s ← safe_sub(a.high, b.low)
 
         if s ≢ null {
             hh ← true
@@ -295,23 +295,23 @@ fn iv_mul(Interval a, Interval b) → Interval {
         return unbounded()
     }
 
-    let int ∪ none p1 ← safe_mul(a.low, b.low)
-    let int ∪ none p2 ← safe_mul(a.low, b.high)
-    let int ∪ none p3 ← safe_mul(a.high, b.low)
-    let int ∪ none p4 ← safe_mul(a.high, b.high)
+    let signed ∪ none p1 ← safe_mul(a.low, b.low)
+    let signed ∪ none p2 ← safe_mul(a.low, b.high)
+    let signed ∪ none p3 ← safe_mul(a.high, b.low)
+    let signed ∪ none p4 ← safe_mul(a.high, b.high)
 
     if p1 ≡ null or p2 ≡ null or p3 ≡ null or p4 ≡ null {
         return unbounded()
     }
 
-    let int lo ← min_i(min_i(p1, p2), min_i(p3, p4))
-    let int hi ← max_i(max_i(p1, p2), max_i(p3, p4))
+    let signed lo ← min_i(min_i(p1, p2), min_i(p3, p4))
+    let signed hi ← max_i(max_i(p1, p2), max_i(p3, p4))
     return range_iv(lo, hi)
 }
 
 fn iv_neg(Interval a) → Interval {
     mut bool hl ← false
-    mut int lo ← 0
+    mut signed lo ← 0
 
     if a.has_high and a.high ≽ SAFE_LO and a.high ≼ SAFE_HI {
         hl ← true
@@ -319,7 +319,7 @@ fn iv_neg(Interval a) → Interval {
     }
 
     mut bool hh ← false
-    mut int hi ← 0
+    mut signed hi ← 0
 
     if a.has_low and a.low ≽ SAFE_LO and a.low ≼ SAFE_HI {
         hh ← true
@@ -355,7 +355,7 @@ fn iv_rem(Interval a, Interval b) → Interval {
 
 fn iv_shr(Interval a, Interval b) → Interval {
     if b.has_low and b.has_high and b.low ≡ b.high and b.low ≽ 0 and b.low ≼ 62 {
-        mut int shift ← 1
+        mut signed shift ← 1
 
         for range 0 ‥ b.low {
             shift ← shift * 2
@@ -385,8 +385,8 @@ fn iv_bitand(Interval a, Interval b) → Interval {
     return unbounded()
 }
 
-fn clone_iv_map(map<int, Interval> src) → map<int, Interval> {
-    mut map<int, Interval> out ← empty
+fn clone_iv_map(map<signed, Interval> src) → map<signed, Interval> {
+    mut map<signed, Interval> out ← empty
 
     for from src.keys() let k {
         out.put(k, src.get(k) ⁇ unbounded())
@@ -395,8 +395,8 @@ fn clone_iv_map(map<int, Interval> src) → map<int, Interval> {
     return out
 }
 
-fn clone_bool_map(map<int, bool> src) → map<int, bool> {
-    mut map<int, bool> out ← empty
+fn clone_bool_map(map<signed, bool> src) → map<signed, bool> {
+    mut map<signed, bool> out ← empty
 
     for from src.keys() let k {
         out.put(k, src.get(k) ⁇ false)
@@ -405,7 +405,7 @@ fn clone_bool_map(map<int, bool> src) → map<int, bool> {
     return out
 }
 
-fn axis_index(string axis) → int {
+fn axis_index(string axis) → signed {
     switch axis {
         case "X" {
             return 0
@@ -419,7 +419,7 @@ fn axis_index(string axis) → int {
     }
 }
 
-fn launch_axis(program.Launch launch, int idx, bool is_grid) → int {
+fn launch_axis(program.Launch launch, signed idx, bool is_grid) → signed {
     let list<program.SizeExpr> arr ← when is_grid then launch.grid else launch.workgroup
 
     if idx ≺ arr.length() and arr[idx].kind ≡ "Literal" {
@@ -526,7 +526,7 @@ fn restore_flow(mut Facts facts, FlowSnapshot snap) → void {
 }
 
 @ public {}
-fn pin_let(mut Facts facts, int var_id, int expr_id) → void {
+fn pin_let(mut Facts facts, signed var_id, signed expr_id) → void {
     facts.let_exprs.put(var_id, expr_id)
     let Interval iv ← eval_range(facts, expr_id, 0)
     facts.var_ranges.put(var_id, iv)
@@ -534,7 +534,7 @@ fn pin_let(mut Facts facts, int var_id, int expr_id) → void {
 }
 
 @ public {}
-fn pin_scalar_range(mut Facts facts, int var_id, string ty) → void {
+fn pin_scalar_range(mut Facts facts, signed var_id, string ty) → void {
     mut string k ← ty
 
     switch ty {
@@ -573,23 +573,23 @@ fn pin_scalar_range(mut Facts facts, int var_id, string ty) → void {
 }
 
 @ public {}
-fn invalidate_var(mut Facts facts, int var_id) → void {
+fn invalidate_var(mut Facts facts, signed var_id) → void {
     facts.var_ranges.delete(var_id)
     facts.var_pinned.delete(var_id)
 }
 
 @ public {}
-fn invalidate_assigned_in(mut Facts facts, list<int> block_roots) → void {
-    mut list<int> stack ← empty
+fn invalidate_assigned_in(mut Facts facts, list<signed> block_roots) → void {
+    mut list<signed> stack ← empty
 
     for from block_roots let r {
         stack.append(r)
     }
 
-    mut int sp ← 0
+    mut signed sp ← 0
 
     for ∞ while sp ≺ stack.length() {
-        let int id ← stack[sp]
+        let signed id ← stack[sp]
         sp ↑
 
         if id ≺ 0 or id ≽ facts.nodes.length() {
@@ -625,8 +625,8 @@ fn invalidate_assigned_in(mut Facts facts, list<int> block_roots) → void {
     }
 }
 
-fn stmt_block_children(Facts facts, body.Node n) → list<int> {
-    mut list<int> out ← empty
+fn stmt_block_children(Facts facts, body.Node n) → list<signed> {
+    mut list<signed> out ← empty
 
     for from n.children let c {
         if c ≽ 0 and c ≺ facts.nodes.length() and facts.nodes[c].role ≡ "stmt" {
@@ -638,7 +638,7 @@ fn stmt_block_children(Facts facts, body.Node n) → list<int> {
 }
 
 @ public {}
-fn block_exits_arm(list<body.Node> nodes, list<int> stmts) → bool {
+fn block_exits_arm(list<body.Node> nodes, list<signed> stmts) → bool {
     if stmts.length() ≡ 0 {
         return false
     }
@@ -650,21 +650,21 @@ fn block_exits_arm(list<body.Node> nodes, list<int> stmts) → bool {
     }
 
     if last.kind ≡ "If" and last.children.length() ≡ 3 {
-        let int then_id ← last.children[1]
-        let int else_id ← last.children[2]
+        let signed then_id ← last.children[1]
+        let signed else_id ← last.children[2]
         return block_exits_arm(nodes, nodes[then_id].children) and block_exits_arm(nodes, nodes[else_id].children)
     }
 
     return false
 }
 
-fn push_var_bound(mut Facts facts, int var_id, Interval bound) → void {
+fn push_var_bound(mut Facts facts, signed var_id, Interval bound) → void {
     let Interval prev ← facts.var_ranges.get(var_id) ⁇ unbounded()
     facts.var_ranges.put(var_id, iv_intersect(prev, bound))
 }
 
 @ public {}
-fn push_flow_guard(mut Facts facts, int cond_id, bool truth) → void {
+fn push_flow_guard(mut Facts facts, signed cond_id, bool truth) → void {
     if cond_id ≺ 0 or cond_id ≽ facts.nodes.length() {
         return
     }
@@ -694,14 +694,14 @@ fn push_flow_guard(mut Facts facts, int cond_id, bool truth) → void {
         return
     }
 
-    let int lhs_id ← cond.children[0]
-    let int rhs_id ← cond.children[1]
+    let signed lhs_id ← cond.children[0]
+    let signed rhs_id ← cond.children[1]
     let string op ← cond.op
     let Interval rhs_iv ← eval_range(facts, rhs_id, 0)
     let Interval lhs_iv ← eval_range(facts, lhs_id, 0)
 
     if facts.nodes[lhs_id].kind ≡ "Var" {
-        let int v ← facts.nodes[lhs_id].var
+        let signed v ← facts.nodes[lhs_id].var
         let string eff ← when truth then op else negate_cmp(op)
 
         if eff ≡ "Lt" and rhs_iv.has_high {
@@ -722,7 +722,7 @@ fn push_flow_guard(mut Facts facts, int cond_id, bool truth) → void {
     }
 
     if facts.nodes[rhs_id].kind ≡ "Var" {
-        let int v ← facts.nodes[rhs_id].var
+        let signed v ← facts.nodes[rhs_id].var
         let string eff ← flip_cmp(when truth then op else negate_cmp(op))
 
         if eff ≡ "Lt" and lhs_iv.has_high {
@@ -786,7 +786,7 @@ fn flip_cmp(string op) → string {
     }
 }
 
-fn load_place_elem(Facts facts, int place_id) → string {
+fn load_place_elem(Facts facts, signed place_id) → string {
     if place_id ≺ 0 or place_id ≽ facts.nodes.length() {
         return ""
     }
@@ -813,7 +813,7 @@ fn load_place_elem(Facts facts, int place_id) → string {
 }
 
 @ public {}
-fn eval_range(Facts facts, int expr_id, int depth) → Interval {
+fn eval_range(Facts facts, signed expr_id, signed depth) → Interval {
     if expr_id ≺ 0 or expr_id ≽ facts.nodes.length() or depth ≻ 24 {
         return unbounded()
     }
@@ -823,7 +823,7 @@ fn eval_range(Facts facts, int expr_id, int depth) → Interval {
     switch n.kind {
         case "Const" {
             if n.op ≡ "Int" {
-                let int ∪ none parsed ← cuda_types.parse_int_exact(n.text) ⊥ null
+                let signed ∪ none parsed ← cuda_types.parse_int_exact(n.text) ⊥ null
 
                 if parsed ≢ null {
                     return exact_iv(parsed)
@@ -846,8 +846,8 @@ fn eval_range(Facts facts, int expr_id, int depth) → Interval {
             return unbounded()
         }
         case "ThreadId" {
-            let int idx ← axis_index(n.op)
-            mut int sz ← facts.wg_z
+            let signed idx ← axis_index(n.op)
+            mut signed sz ← facts.wg_z
 
             if idx ≡ 0 {
                 sz ← facts.wg_x
@@ -863,8 +863,8 @@ fn eval_range(Facts facts, int expr_id, int depth) → Interval {
             return range_iv(0, U32_MAX)
         }
         case "GroupId" {
-            let int idx ← axis_index(n.op)
-            mut int sz ← facts.grid_z
+            let signed idx ← axis_index(n.op)
+            mut signed sz ← facts.grid_z
 
             if idx ≡ 0 {
                 sz ← facts.grid_x
@@ -880,8 +880,8 @@ fn eval_range(Facts facts, int expr_id, int depth) → Interval {
             return range_iv(0, U32_MAX)
         }
         case "GroupSize" {
-            let int idx ← axis_index(n.op)
-            mut int sz ← facts.wg_z
+            let signed idx ← axis_index(n.op)
+            mut signed sz ← facts.wg_z
 
             if idx ≡ 0 {
                 sz ← facts.wg_x
@@ -1011,25 +1011,25 @@ fn eval_range(Facts facts, int expr_id, int depth) → Interval {
 }
 
 @ public {}
-fn proven_in(Facts facts, int expr_id, int lo, int hi) → bool {
+fn proven_in(Facts facts, signed expr_id, signed lo, signed hi) → bool {
     let Interval iv ← eval_range(facts, expr_id, 0)
     return iv.has_low and iv.has_high and iv.low ≽ lo and iv.high ≼ hi
 }
 
 @ public {}
-fn proven_nonneg(Facts facts, int expr_id) → bool {
+fn proven_nonneg(Facts facts, signed expr_id) → bool {
     let Interval iv ← eval_range(facts, expr_id, 0)
     return iv.has_low and iv.low ≽ 0
 }
 
 @ public {}
-fn proven_positive(Facts facts, int expr_id) → bool {
+fn proven_positive(Facts facts, signed expr_id) → bool {
     let Interval iv ← eval_range(facts, expr_id, 0)
     return iv.has_low and iv.low ≽ 1
 }
 
 @ public {}
-fn exact_const(Facts facts, int expr_id) → int ∪ none {
+fn exact_const(Facts facts, signed expr_id) → signed ∪ none {
     let Interval iv ← eval_range(facts, expr_id, 0)
 
     if iv.has_low and iv.has_high and iv.low ≡ iv.high {
@@ -1040,7 +1040,7 @@ fn exact_const(Facts facts, int expr_id) → int ∪ none {
 }
 
 @ public {}
-fn fits_u32(Facts facts, int expr_id) → bool {
+fn fits_u32(Facts facts, signed expr_id) → bool {
     return proven_in(facts, expr_id, 0, U32_MAX)
 }
 
@@ -1048,12 +1048,12 @@ fn fits_u32(Facts facts, int expr_id) → bool {
 # `radix_kir::word_uses::reduced_bindings`
 # =============================================================================
 @ public {}
-fn reduced_bindings(body.Body decoded) → map<int, bool> {
-    mut map<int, int> uses ← empty
-    mut map<int, int> bindings ← empty
-    mut list<int> roots ← empty
-    mut map<int, bool> definitions ← empty
-    mut map<int, bool> duplicates ← empty
+fn reduced_bindings(body.Body decoded) → map<signed, bool> {
+    mut map<signed, signed> uses ← empty
+    mut map<signed, signed> bindings ← empty
+    mut list<signed> roots ← empty
+    mut map<signed, bool> definitions ← empty
+    mut map<signed, bool> duplicates ← empty
 
     for from decoded.nodes let n {
         if n.role ≡ "stmt" {
@@ -1098,12 +1098,12 @@ fn reduced_bindings(body.Body decoded) → map<int, bool> {
         }
     }
 
-    mut map<int, bool> result ← empty
+    mut map<signed, bool> result ← empty
 
     for from roots let root_v {
-        mut int v ← root_v
-        mut list<int> chain ← empty
-        mut map<int, bool> in_chain ← empty
+        mut signed v ← root_v
+        mut list<signed> chain ← empty
+        mut map<signed, bool> in_chain ← empty
 
         for ∞ {
             if uses.get(v) ⁇ 0 ≢ 1 or in_chain.has(v) or duplicates.has(v) {
@@ -1117,7 +1117,7 @@ fn reduced_bindings(body.Body decoded) → map<int, bool> {
                 break
             }
 
-            let int rhs_id ← bindings.get(v) ⁇ (-1)
+            let signed rhs_id ← bindings.get(v) ⁇ (-1)
             let body.Node rhs ← decoded.nodes[rhs_id]
 
             if rhs.kind ≡ "Var" {
@@ -1139,7 +1139,7 @@ fn reduced_bindings(body.Body decoded) → map<int, bool> {
     return result
 }
 
-fn mark_def(int v, mut map<int, bool> defs, mut map<int, bool> dups) → void {
+fn mark_def(signed v, mut map<signed, bool> defs, mut map<signed, bool> dups) → void {
     if defs.has(v) {
         dups.put(v, true)
     }
@@ -1187,7 +1187,7 @@ fn scratch_names(body.Body decoded) → list<string> {
     return out
 }
 
-fn infer_expr_ty(Facts facts, list<body.Node> nodes, map<int, string> var_tys, int id) → string {
+fn infer_expr_ty(Facts facts, list<body.Node> nodes, map<signed, string> var_tys, signed id) → string {
     if id ≺ 0 or id ≽ nodes.length() {
         return ""
     }
@@ -1286,7 +1286,7 @@ fn infer_expr_ty(Facts facts, list<body.Node> nodes, map<int, string> var_tys, i
     }
 }
 
-fn is_int_literal(list<body.Node> nodes, int id) → bool {
+fn is_int_literal(list<body.Node> nodes, signed id) → bool {
     if id ≺ 0 or id ≽ nodes.length() {
         return false
     }
@@ -1297,7 +1297,7 @@ fn is_int_literal(list<body.Node> nodes, int id) → bool {
 
 @ public {}
 fn faults_with_scratch(Facts facts, body.Body decoded) → bool {
-    mut map<int, string> var_tys ← empty
+    mut map<signed, string> var_tys ← empty
 
     for from decoded.nodes let n {
         if n.role ≡ "stmt" and n.kind ≡ "Fault" {
@@ -1356,14 +1356,14 @@ fn faults_with_scratch(Facts facts, body.Body decoded) → bool {
 # =============================================================================
 @ public {}
 class SincosPair {
-    let int first
-    let int second
-    let int input_var
+    let signed first
+    let signed second
+    let signed input_var
     let bool sine_first
 }
 
 @ public {}
-fn adjacent_sincos(list<body.Node> nodes, int first_id, int second_id) → SincosPair ∪ none {
+fn adjacent_sincos(list<body.Node> nodes, signed first_id, signed second_id) → SincosPair ∪ none {
     let body.Node a ← nodes[first_id]
     let body.Node b ← nodes[second_id]
 
@@ -1413,13 +1413,13 @@ fn adjacent_sincos(list<body.Node> nodes, int first_id, int second_id) → Sinco
 # =============================================================================
 @ public {}
 class ExtremumMatch {
-    let int a_id
-    let int b_id
+    let signed a_id
+    let signed b_id
     let bool greater
     let bool has_nan_checks
 }
 
-fn node_equal(list<body.Node> nodes, int x, int y) → bool {
+fn node_equal(list<body.Node> nodes, signed x, signed y) → bool {
     if x ≡ y {
         return true
     }
@@ -1445,21 +1445,21 @@ fn is_stable_leaf(body.Node n) → bool {
 }
 
 @ public {}
-fn match_pointwise_extremum(list<body.Node> nodes, int expr_id) → ExtremumMatch ∪ none {
-    mut int ord_id ← expr_id
+fn match_pointwise_extremum(list<body.Node> nodes, signed expr_id) → ExtremumMatch ∪ none {
+    mut signed ord_id ← expr_id
     mut bool has_nan ← false
-    mut int nan_a ← -1
-    mut int nan_b ← -1
+    mut signed nan_a ← -1
+    mut signed nan_b ← -1
     let body.Node root ← nodes[expr_id]
 
     if root.kind ≡ "Select" and root.children.length() ≡ 3 {
         let body.Node c1 ← nodes[root.children[0]]
-        let int a1 ← root.children[1]
+        let signed a1 ← root.children[1]
         let body.Node o1 ← nodes[root.children[2]]
 
         if c1.kind ≡ "Compare" and c1.op ≡ "Ne" and c1.children.length() ≡ 2 and node_equal(nodes, c1.children[0], c1.children[1]) and node_equal(nodes, c1.children[0], a1) and o1.kind ≡ "Select" and o1.children.length() ≡ 3 {
             let body.Node c2 ← nodes[o1.children[0]]
-            let int b2 ← o1.children[1]
+            let signed b2 ← o1.children[1]
 
             if c2.kind ≡ "Compare" and c2.op ≡ "Ne" and c2.children.length() ≡ 2 and node_equal(nodes, c2.children[0], c2.children[1]) and node_equal(nodes, c2.children[0], b2) {
                 ord_id ← o1.children[2]
@@ -1482,8 +1482,8 @@ fn match_pointwise_extremum(list<body.Node> nodes, int expr_id) → ExtremumMatc
         return null
     }
 
-    let int b_id ← ord.children[1]
-    let int a_id ← cmp.children[1]
+    let signed b_id ← ord.children[1]
+    let signed a_id ← cmp.children[1]
 
     if ¬ node_equal(nodes, cmp.children[0], b_id) {
         return null
@@ -1539,6 +1539,6 @@ fn match_pointwise_extremum(list<body.Node> nodes, int expr_id) → ExtremumMatc
 }
 
 @ public {}
-fn unused_stmt_children(Facts facts, body.Node n) → list<int> {
+fn unused_stmt_children(Facts facts, body.Node n) → list<signed> {
     return stmt_block_children(facts, n)
 }

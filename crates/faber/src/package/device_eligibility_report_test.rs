@@ -8,7 +8,7 @@ fn leaf(f32 value) → f32 { return value * 2.0 }
 fn caller(f32 value) → f32 { return leaf(value) }
 fn effect(f32 value) → f32 { print value
     return value }
-fn wide(int value) → int { return value }
+fn wide(signed value) → signed { return value }
 fn generic<T>(f32 value) → f32 { return value }
 "#;
 

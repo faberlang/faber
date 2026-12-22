@@ -18,11 +18,11 @@ stderr_contains = "captured_mut_host"
 
 # This intentionally refused thread loop is not independent. A reduction term must not call helpers that write captured mutable storage; keep the term pure and return a value for reduction.
 @ nucleum
-functio dirty(varia tensor<numerus, [4]> t, numerus x) → numerus { t[0] ← x
+functio dirty(varia tensor<signatus, [4]> t, signatus x) → signatus { t[0] ← x
     redde x
 }
 @ nucleum
-functio kernel(varia tensor<numerus, [4]> xs) → numerus {
+functio kernel(varia tensor<signatus, [4]> xs) → signatus {
     redde reducta via summa ex xs apud [i] filum lane sit s { redde dirty(varia xs, s) }
 }
 incipit {}

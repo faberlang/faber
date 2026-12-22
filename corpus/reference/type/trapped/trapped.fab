@@ -67,7 +67,7 @@ carried by the variant tags \texttt{returned} and \texttt{thrown}, read with
 +++ faber
 import from "norma:console"
 
-fn half(int n) → int ⇥ string {
+fn half(signed n) → signed ⇥ string {
     if n % 2 ≢ 0 {
         throw "odd"
     }

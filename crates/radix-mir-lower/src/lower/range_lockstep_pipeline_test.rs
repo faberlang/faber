@@ -199,7 +199,7 @@ fn stepped_descending_lockstep_length_mismatch_is_refused() {
         analysis.diagnostics
     );
     lower_case(
-        "main { for reverse 0 … 10 step 5 with 0 … 10 step 5 let i with j { let int value ← i + j } }",
+        "main { for reverse 0 … 10 step 5 with 0 … 10 step 5 let i with j { let signed value ← i + j } }",
         "en",
     );
 }
@@ -476,11 +476,11 @@ fn implied_range_reductions_and_explicit_inverted_lower_through_pipeline() {
     with_lowered_case(body, "en", |validated| {
         let dump = dump_program(validated.program());
         // Entry validates the authored step before the ascending admission test.
-        assert!(dump.contains("%2 = _2 > const int 0: ty#3\n    branch %2 bb3 bb4"), "{dump}");
+        assert!(dump.contains("%2 = _2 > const signed 0: ty#3\n    branch %2 bb3 bb4"), "{dump}");
         assert!(dump.contains("bb4:\n    runtime panic"), "{dump}");
         assert!(dump.contains("%4 = _0 < _1: ty#3\n    branch %4 bb5 bb7"), "{dump}");
         // The inclusive product folds only on admission and starts at identity 1.
-        assert!(dump.contains("%47 = const int 1: ty#40"), "{dump}");
+        assert!(dump.contains("%47 = const signed 1: ty#40"), "{dump}");
         assert!(dump.contains("%52 = _29 <= _30: ty#3\n    branch %52 bb51 bb53"), "{dump}");
         assert!(dump.contains("%47 = %47 * %53"), "{dump}");
     });
@@ -504,7 +504,7 @@ fn explicit_product_axes_use_ascending_admission() {
             let dump = dump_program(validated.program());
             assert!(dump.matches(" <= ").count() >= 2, "{dump}");
             assert!(!dump.contains(" >= "), "{dump}");
-            assert!(!dump.contains("const int -1"), "{dump}");
+            assert!(!dump.contains("const signed -1"), "{dump}");
             assert!(dump.contains("runtime panic"), "{dump}");
         },
     );
@@ -1044,12 +1044,12 @@ fn joined_reduction_evaluates_constant_companion_expressions() {
         with_lowered_case_allow_empty(source, "en", |validated| {
             let dump = dump_program(validated.program());
             assert_eq!(
-                dump.matches("const int 9223372036854775807 + const int 1")
+                dump.matches("const signed 9223372036854775807 + const signed 1")
                     .count(),
                 1,
                 "{dump}"
             );
-            assert!(dump.contains(" - const int 9223372036854775807"), "{dump}");
+            assert!(dump.contains(" - const signed 9223372036854775807"), "{dump}");
         });
     }
 }
@@ -1070,7 +1070,7 @@ fn joined_reduction_primary_precedes_tensor_capture() {
         with_lowered_case_mode(source, "en", true, true, |validated| {
             let dump = dump_program(validated.program());
             let overflow = dump
-                .find("const int 9223372036854775807 + const int 1")
+                .find("const signed 9223372036854775807 + const signed 1")
                 .unwrap();
             let tensor_call = dump[overflow..].find("call def#").expect(&dump) + overflow;
             assert!(overflow < tensor_call, "{dump}");
@@ -1092,7 +1092,7 @@ fn joined_reduction_tensor_precedes_later_range() {
         let dump = dump_program(validated.program());
         let call = dump.find("call def#").expect(&dump);
         let overflow = dump
-            .find("const int 9223372036854775807 + const int 1")
+            .find("const signed 9223372036854775807 + const signed 1")
             .expect(&dump);
         assert!(call < overflow, "{dump}");
         assert_eq!(dump.matches("call def#").count(), 1, "{dump}");
@@ -1244,9 +1244,9 @@ fn joined_empty_dynamic_steps_are_checked_in_source_order() {
 #[test]
 fn mixed_collection_range_lowers_through_pipeline() {
     let source = r#"
-fn bound(int n) → int { return n }
-fn probe(list<int> xs, int n, int step_size) → int {
-    mut int total ← 0
+fn bound(signed n) → signed { return n }
+fn probe(list<signed> xs, signed n, signed step_size) → signed {
+    mut signed total ← 0
     for from xs with exclusive bound(n) let x with i { total ← total + x + i }
     for inclusive bound(n) with xs with 3 … 1 let i with x with j { total ← total + i + x + j }
     for from xs with exclusive bound(n) step step_size let x with i { total ← total + x + i }
@@ -1272,8 +1272,8 @@ fn mixed_latin_cum_lowers_through_pipeline() {
         .unwrap();
     let body = body
         .replace("importa ex \"norma:console\"", "")
-        .replace("console.out ⇇ \"§ §\\n\"(x, i)", "sit numerus sum ← x + i")
-        .replace("console.out ⇇ \"§ § §\\n\"(i, x, j)", "sit numerus sum ← i + x + j");
+        .replace("console.out ⇇ \"§ §\\n\"(x, i)", "sit signatus sum ← x + i")
+        .replace("console.out ⇇ \"§ § §\\n\"(i, x, j)", "sit signatus sum ← i + x + j");
     with_lowered_case_mode_and_interner(&body, "la", false, true, |validated, interner| {
         assert!(
             !radix_mir_clif::emit_object(validated, interner)
@@ -1292,10 +1292,10 @@ fn mixed_latin_cum_lowers_through_pipeline() {
         .unwrap();
     let body = body
         .replace("import from \"norma:console\"", "")
-        .replace("console.out ⇇ \"§ §\\n\"(x, i)", "let int sum ← x + i")
+        .replace("console.out ⇇ \"§ §\\n\"(x, i)", "let signed sum ← x + i")
         .replace(
             "console.out ⇇ \"§ §\\n\"(values[0], values[1])",
-            "let int sum ← values[0] + values[1]",
+            "let signed sum ← values[0] + values[1]",
         );
     with_lowered_case_mode_and_interner(&body, "en", false, true, |validated, interner| {
         assert!(
@@ -1347,8 +1347,8 @@ fn probe() → i32 {
     );
     with_lowered_case_mode_and_interner(
         r#"
-fn probe(list<int> xs, int m, int stride) → int {
-    mut int total ← 0
+fn probe(list<signed> xs, signed m, signed stride) → signed {
+    mut signed total ← 0
     for from xs with exclusive 0 with inclusive m step stride let x with i with j {
         total ← total + 777
     }
@@ -1431,8 +1431,8 @@ fn probe(list<int> xs, int m, int stride) → int {
     );
     with_lowered_case_mode(
         r#"
-fn values() → tensor<int, [3]> { return [10, 11, 12] ↦ tensor<int, [3]> }
-fn probe() → int { return reduce via sum exclusive 3 with values() let i with j { return i + j } }
+fn values() → tensor<signed, [3]> { return [10, 11, 12] ↦ tensor<signed, [3]> }
+fn probe() → signed { return reduce via sum exclusive 3 with values() let i with j { return i + j } }
 "#,
         "en",
         true,
@@ -1449,7 +1449,7 @@ fn probe() → int { return reduce via sum exclusive 3 with values() let i with 
         .unwrap();
     let body = body
         .replace("import from \"norma:console\"", "")
-        .replace("console.out ⇇ \"body § §\\n\"(i, x)", "let int sum ← i + x");
+        .replace("console.out ⇇ \"body § §\\n\"(i, x)", "let signed sum ← i + x");
     with_lowered_case_mode_and_interner(&body, "en", false, true, |validated, interner| {
         assert!(
             !radix_mir_clif::emit_object(validated, interner)
@@ -1503,9 +1503,9 @@ fn regression_range_and_reduction_cases_lower() {
 #[test]
 fn dynamic_direct_lockstep_runs_in_both_directions() {
     let source = r#"
-fn bound(int n) → int { return n }
-fn probe() → int {
-    mut int total ← 0
+fn bound(signed n) → signed { return n }
+fn probe() → signed {
+    mut signed total ← 0
     for inclusive bound(4) step bound(2) with reverse bound(7) … bound(9) let i with j {
         total ← total + i * 10 + j
     }

@@ -21,17 +21,17 @@ class RefusalEntry {
     let string lower_stage
     let string lower_reason
     let string lower_message
-    let int refused_count
+    let signed refused_count
     let bool blocked
 }
 
 @ public
 class MatrixSummary {
-    let int total_controls
-    let int passed
-    let int failed
-    let int blocked
-    let int refused
+    let signed total_controls
+    let signed passed
+    let signed failed
+    let signed blocked
+    let signed refused
 }
 
 @ public
@@ -90,7 +90,7 @@ fn collect_unique_operations(list<value> refusal_objs) → list<string> {
 fn build_refusal_entry(string root, bool admitted, list<value> refusal_objs, bool lower_ok, string lower_reason, string lower_message) → RefusalEntry {
     let list<string> reasons ← collect_unique_reasons(refusal_objs)
     let list<string> ops ← collect_unique_operations(refusal_objs)
-    let int refused_count ← refusal_objs.length()
+    let signed refused_count ← refusal_objs.length()
     let bool blocked ← ¬ admitted or ¬ lower_ok
     mut string stage ← "admit"
 
@@ -111,9 +111,9 @@ fn build_refusal_entry(string root, bool admitted, list<value> refusal_objs, boo
 }
 
 @ public
-fn summarize_matrix(int diff_passed_count, int diff_failed_count, list<RefusalEntry> refusals) → MatrixSummary {
-    mut int blocked ← 0
-    mut int refused ← 0
+fn summarize_matrix(signed diff_passed_count, signed diff_failed_count, list<RefusalEntry> refusals) → MatrixSummary {
+    mut signed blocked ← 0
+    mut signed refused ← 0
 
     for from refusals let entry {
         if entry.blocked {
@@ -125,7 +125,7 @@ fn summarize_matrix(int diff_passed_count, int diff_failed_count, list<RefusalEn
         }
     }
 
-    let int total_controls ← diff_passed_count + diff_failed_count + blocked
+    let signed total_controls ← diff_passed_count + diff_failed_count + blocked
     return MatrixSummary { total_controls ← total_controls, passed ← diff_passed_count, failed ← diff_failed_count, blocked ← blocked, refused ← refused }
 }
 
@@ -292,10 +292,10 @@ describe "refusal_matrix" {
         let MatrixReceipt rec ← MatrixReceipt { fixture_llbc ← "fixtures/charon/controls/controls.llbc.json", fixture_provenance ← "fixtures/charon/controls/provenance.json", rust_overflow_checks ← true, diff_passed ← true, corruption_detected ← true, corruption_verdict ← "unexpected_success", summary ← s, differential_cases ← [], refusals ← [e1] }
         let string encoded ← render_matrix_receipt_json(rec) ⊥ ""
         let value decoded ← parse_val(encoded)
-        assert (value.get(decoded, "schema_version") ↦ int ⊥ -1) ≡ 1
+        assert (value.get(decoded, "schema_version") ↦ signed ⊥ -1) ≡ 1
         assert value.get(decoded, "corruption_detected") ↦ bool ⊥ false
         let value sum ← value.get(decoded, "summary")
-        assert (value.get(sum, "passed") ↦ int ⊥ -1) ≡ 6
-        assert (value.get(sum, "blocked") ↦ int ⊥ -1) ≡ 1
+        assert (value.get(sum, "passed") ↦ signed ⊥ -1) ≡ 6
+        assert (value.get(sum, "blocked") ↦ signed ⊥ -1) ≡ 1
     }
 }

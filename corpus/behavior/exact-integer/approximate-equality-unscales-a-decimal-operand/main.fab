@@ -10,7 +10,7 @@ probandum "≈ computes in the float operand's width on true values (f4, ruling 
     proba "3.0 against 3.0000000001 and 3" {
         varia d64 d ← 3.0
         varia fractus f ← 3.0000000001
-        varia numerus i ← 3
+        varia signatus i ← 3
         adfirma d ≈ f
         adfirma d ≈ i
         adfirma i ≈ f
@@ -18,7 +18,7 @@ probandum "≈ computes in the float operand's width on true values (f4, ruling 
     }
     proba "3.5 against 3" {
         varia d64 d ← 3.5
-        varia numerus i ← 3
+        varia signatus i ← 3
         adfirma ¬ (d ≈ i)
         adfirma d ≉ i
     }

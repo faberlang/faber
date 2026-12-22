@@ -24,14 +24,14 @@ fn generic_method_witnesses_cover_inference_and_zero_arguments() {
     let source = r#"
 genus Pair<A, B> {
     functio first<C>(A a, B b, C c) → C { redde c }
-    functio zero<C>() → numerus { redde 1 }
+    functio zero<C>() → signatus { redde 1 }
     functio forward<C>(A a, B b, C c) → C { redde ego.first<C>(a, b, c) }
 }
-functio make() → Pair<numerus, textus> { redde Pair {} }
+functio make() → Pair<signatus, textus> { redde Pair {} }
 incipit {
-    sit Pair<numerus, textus> p ← make()
+    sit Pair<signatus, textus> p ← make()
     sit textus a ← p.first(1, "y", "x")
-    sit numerus b ← p.zero<textus>()
+    sit signatus b ← p.zero<textus>()
     sit textus d ← p.forward<textus>(1, "y", "z")
     nota a
     nota b

@@ -7,23 +7,23 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn choose(bool left, list<int> ∪ none x, list<int> ∪ none y) → list<int> ∪ none {
+fn choose(bool left, list<signed> ∪ none x, list<signed> ∪ none y) → list<signed> ∪ none {
     if left then return x
 
     return y
 }
 
-fn identity(list<int> ∪ none value) → list<int> ∪ none {
+fn identity(list<signed> ∪ none value) → list<signed> ∪ none {
     return value
 }
 
 main {
-    mut list<int> xs ← [1]
-    mut list<int> ys ← [2]
-    let list<int> ∪ none x ← xs
-    let list<int> ∪ none y ← ys
-    mut list<int> ∪ none selected ← identity(choose(false, x, y))
-    let list<int> ∪ none peer ← selected
+    mut list<signed> xs ← [1]
+    mut list<signed> ys ← [2]
+    let list<signed> ∪ none x ← xs
+    let list<signed> ∪ none y ← ys
+    mut list<signed> ∪ none selected ← identity(choose(false, x, y))
+    let list<signed> ∪ none peer ← selected
     selected!append(3)
     console.out ⇇ "§\n"(x!length())
     console.out ⇇ "§\n"(y!length())

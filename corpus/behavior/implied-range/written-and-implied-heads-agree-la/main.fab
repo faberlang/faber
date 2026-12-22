@@ -8,8 +8,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 # Capita intervalli ab zero scripta et implicita eosdem numeros legunt.
-functio scripta() → numerus {
-    varia numerus summa ← 0
+functio scripta() → signatus {
+    varia signatus summa ← 0
 
     itera ab 0 ‥ 6 sit i {
         summa ← summa + i
@@ -18,8 +18,8 @@ functio scripta() → numerus {
     redde summa
 }
 
-functio implicita() → numerus {
-    varia numerus summa ← 0
+functio implicita() → signatus {
+    varia signatus summa ← 0
 
     itera ante 6 sit i {
         summa ← summa + i

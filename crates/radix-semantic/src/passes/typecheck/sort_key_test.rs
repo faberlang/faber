@@ -31,7 +31,7 @@ fn rejects_with_id(result: &crate::SemanticResult, id: DiagnosticId) {
 const PERSONA: &str = r"
 genus Persona {
     varia textus nomen
-    varia numerus aetas
+    varia signatus aetas
     varia bivalens activa
 }
 
@@ -66,7 +66,7 @@ fn ordering_numeric_key_is_retired_by_name() {
 #[test]
 fn ordering_key_retirement_is_the_only_diagnostic() {
     let result = compile(&with_persona(
-        "    sit lista<Persona> o ← ps.ordinata(functio (Persona p) ∴ p.aetas)\n    sit numerus ? ← o.longitudo()",
+        "    sit lista<Persona> o ← ps.ordinata(functio (Persona p) ∴ p.aetas)\n    sit signatus ? ← o.longitudo()",
     ));
     assert_eq!(
         result.diagnostics.len(),
@@ -97,13 +97,13 @@ fn sort_record_key_rejects() {
 fn nested_list_sort_and_sorted_without_key_are_refused_by_name() {
     rejects_with_id(
         &compile(
-            "incipit {\n    varia lista<lista<numerus>> xss ← [[2, 1], [1]]\n    xss.ordina()\n}\n",
+            "incipit {\n    varia lista<lista<signatus>> xss ← [[2, 1], [1]]\n    xss.ordina()\n}\n",
         ),
         DiagnosticId::SortSourceUnordered,
     );
     rejects_with_id(
         &compile(
-            "incipit {\n    sit lista<lista<numerus>> xss ← [[2, 1], [1]]\n    sit lista<lista<numerus>> o ← xss.ordinata()\n    nota o.longitudo()\n}\n",
+            "incipit {\n    sit lista<lista<signatus>> xss ← [[2, 1], [1]]\n    sit lista<lista<signatus>> o ← xss.ordinata()\n    nota o.longitudo()\n}\n",
         ),
         DiagnosticId::SortSourceUnordered,
     );
@@ -124,14 +124,14 @@ fn nested_list_sort_and_sorted_without_key_are_refused_by_name() {
 #[test]
 fn orderable_list_sort_and_sorted_still_accept() {
     accepts(&compile(
-        "incipit {\n    varia lista<numerus> xs ← [3, 1, 2]\n    xs.ordina()\n    sit lista<numerus> ys ← xs.ordinata()\n    varia lista<textus> ts ← [\"b\", \"a\"]\n    ts.ordina()\n    sit lista<textus> us ← ts.ordinata()\n    nota ys.longitudo()\n    nota us.longitudo()\n}\n",
+        "incipit {\n    varia lista<signatus> xs ← [3, 1, 2]\n    xs.ordina()\n    sit lista<signatus> ys ← xs.ordinata()\n    varia lista<textus> ts ← [\"b\", \"a\"]\n    ts.ordina()\n    sit lista<textus> us ← ts.ordinata()\n    nota ys.longitudo()\n    nota us.longitudo()\n}\n",
     ));
 }
 
 #[test]
 fn optional_element_list_sort_reaches_the_backends() {
     accepts(&compile(
-        "incipit {\n    varia lista<numerus ∪ nihil> xs ← [nulla, 3]\n    xs.ordina()\n    sit lista<numerus ∪ nihil> ys ← xs.ordinata()\n    nota ys.longitudo()\n}\n",
+        "incipit {\n    varia lista<signatus ∪ nihil> xs ← [nulla, 3]\n    xs.ordina()\n    sit lista<signatus ∪ nihil> ys ← xs.ordinata()\n    nota ys.longitudo()\n}\n",
     ));
 }
 

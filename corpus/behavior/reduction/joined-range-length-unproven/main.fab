@@ -9,7 +9,7 @@ target = "clif"
 check_only = true
 
 +++ faber
-fn fold(int n) → int {
+fn fold(signed n) → signed {
     return reduce via sum exclusive n with exclusive 3 let i with x { return i + x }
 }
 main { }

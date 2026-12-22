@@ -333,13 +333,20 @@ impl FunctionBuilder<'_> {
 fn scalar_type(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(ty),
-        Type::Primitive(Primitive::Bool | Primitive::Int | Primitive::Float | Primitive::String | Primitive::Ascii)
+        Type::Primitive(
+            Primitive::Bool
+                | Primitive::Int
+                | Primitive::Signed
+                | Primitive::Float
+                | Primitive::String
+                | Primitive::Ascii
+        )
     )
 }
 
 fn literal_int_list(expr: &HirExpression, types: &TypeTable) -> bool {
     matches!(&expr.kind, HirExpressionKind::Array(items)
-        if expr.ty.is_some_and(|ty| matches!(types.get(ty), Type::Array(element) if matches!(types.get(*element), Type::Primitive(Primitive::Int))))
+        if expr.ty.is_some_and(|ty| matches!(types.get(ty), Type::Array(element) if matches!(types.get(*element), Type::Primitive(Primitive::Int | Primitive::Signed))))
             && items.iter().all(|item| matches!(item, HirArrayElement::Expr(expr) if matches!(expr.kind, HirExpressionKind::Literal(HirLiteral::Int(value)) if i64::try_from(value).is_ok()))))
 }
 
@@ -362,7 +369,7 @@ pub(super) fn capture_deferred_call(
         params.len() >= args.len()
             && params.iter().all(|param| {
                 matches!(param.mode, HirParamMode::Owned)
-                    && param.ty.is_some_and(|ty| scalar_type(types, ty) || matches!(types.get(ty), Type::Array(element) if matches!(types.get(*element), Type::Primitive(Primitive::Int))))
+                    && param.ty.is_some_and(|ty| scalar_type(types, ty) || matches!(types.get(ty), Type::Array(element) if matches!(types.get(*element), Type::Primitive(Primitive::Int | Primitive::Signed))))
             })
             && params.iter().skip(args.len()).all(|param| param.default.is_some_and(|default| capture_async_arg(default, types)))
     }) && args.iter().all(|arg| {
@@ -388,14 +395,14 @@ fn pure_literal_call(
         params.len() >= args.len()
             && params.iter().all(|param| matches!(param.mode, HirParamMode::Owned) && param.ty.is_some_and(|ty| match types.get(ty) {
                 Type::Primitive(Primitive::Bool) => true,
-                Type::Array(element) => matches!(types.get(*element), Type::Primitive(Primitive::Int)),
+                Type::Array(element) => matches!(types.get(*element), Type::Primitive(Primitive::Int | Primitive::Signed)),
                 _ => false,
             }))
             && params.iter().skip(args.len()).all(|param| param.default.is_some_and(|default| matches!(default.kind, HirExpressionKind::Literal(HirLiteral::Bool(_)))))
     }) && args.iter().all(|arg| {
         !arg.spread && arg.marker.is_none() && arg.name.is_none() && match &arg.expr.kind {
             HirExpressionKind::Literal(HirLiteral::Bool(_)) => true,
-            HirExpressionKind::Array(items) => arg.expr.ty.is_some_and(|ty| matches!(types.get(ty), Type::Array(element) if matches!(types.get(*element), Type::Primitive(Primitive::Int)))) && items.iter().all(|item| matches!(item, HirArrayElement::Expr(expr) if matches!(expr.kind, HirExpressionKind::Literal(HirLiteral::Int(value)) if i64::try_from(value).is_ok()))),
+            HirExpressionKind::Array(items) => arg.expr.ty.is_some_and(|ty| matches!(types.get(ty), Type::Array(element) if matches!(types.get(*element), Type::Primitive(Primitive::Int | Primitive::Signed)))) && items.iter().all(|item| matches!(item, HirArrayElement::Expr(expr) if matches!(expr.kind, HirExpressionKind::Literal(HirLiteral::Int(value)) if i64::try_from(value).is_ok()))),
             _ => false,
         }
     })
@@ -500,7 +507,7 @@ pub(super) fn linear_stored_async(
                         continue;
                     }
                     let inert_middle = body.statements[index + 1..index + distance + 1].iter().all(|stmt| {
-                    matches!(&stmt.kind, HirStatementKind::Local(local) if !local.is_await && local.await_store.is_none() && local.ty.is_some_and(|ty| matches!(self.types.get(ty), Type::Primitive(Primitive::Bool | Primitive::Int | Primitive::Float | Primitive::String | Primitive::Ascii))) && matches!(local.init.as_ref().map(|expr| &expr.kind), Some(HirExpressionKind::Literal(_))))
+                    matches!(&stmt.kind, HirStatementKind::Local(local) if !local.is_await && local.await_store.is_none() && local.ty.is_some_and(|ty| matches!(self.types.get(ty), Type::Primitive(Primitive::Bool | Primitive::Int | Primitive::Signed | Primitive::Float | Primitive::String | Primitive::Ascii))) && matches!(local.init.as_ref().map(|expr| &expr.kind), Some(HirExpressionKind::Literal(_))))
                 });
                     if distance > 0
                         && !inert_middle

@@ -38,7 +38,7 @@ import from "norma:console"
 main {
     let ascii[2] a ← 'ab'
     let ascii[2] b ← 'ab'
-    let int n ← a.length()
+    let signed n ← a.length()
     let bool vacant ← a.is_empty()
     console.out ⇇ "§\n"(n)
     console.out ⇇ "§\n"(vacant)

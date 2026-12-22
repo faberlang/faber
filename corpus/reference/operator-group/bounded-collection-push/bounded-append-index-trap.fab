@@ -22,7 +22,7 @@ import from "norma:console"
 
 # A projection does not remove the bounded list's push check.
 main {
-    mut list<list<int, [1]>> rows ← [[1]]
+    mut list<list<signed, [1]>> rows ← [[1]]
     console.out ⇇ "§\n"("before")
     rows[0].append(2)
     console.out ⇇ "§\n"("after")

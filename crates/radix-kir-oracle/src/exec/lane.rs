@@ -852,9 +852,9 @@ impl Lane<'_> {
                 a_signed,
                 b_signed,
             } => {
-                let a = u32_word(&self.eval(a)?, "an int dot operand")?;
-                let b = u32_word(&self.eval(b)?, "an int dot operand")?;
-                let acc = i32_word(&self.eval(acc)?, "an int dot accumulator")?;
+                let a = u32_word(&self.eval(a)?, "an signed dot operand")?;
+                let b = u32_word(&self.eval(b)?, "an signed dot operand")?;
+                let acc = i32_word(&self.eval(acc)?, "an signed dot accumulator")?;
                 Ok(eval_int_dot_words(a, b, acc, *a_signed, *b_signed))
             }
             Expr::Bitcast { value, to } => eval_bitcast(self.eval(value)?, *to, self.reference),

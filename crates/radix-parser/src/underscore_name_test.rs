@@ -45,7 +45,7 @@ fn parse_en(source: &str) -> ParseResult {
 }
 
 fn body(statement: &str) -> String {
-    format!("fn f() → int {{\n    {statement}\n    return 0\n}}")
+    format!("fn f() → signed {{\n    {statement}\n    return 0\n}}")
 }
 
 fn assert_en_issue(source: &str, id: radix_diagnostics::DiagnosticId) {
@@ -88,7 +88,7 @@ fn underscore_is_refused_in_a_range_loop_binder() {
 #[test]
 fn underscore_is_refused_in_a_parameter_name() {
     assert_parse_error_matches_la(
-        "functio f(numerus _) → numerus { redde 0 }",
+        "functio f(signatus _) → signatus { redde 0 }",
         ParseExpectation::Id(radix_diagnostics::DiagnosticId::UnderscoreNameRefused),
     );
 }
@@ -119,7 +119,7 @@ fn underscore_is_refused_in_a_rest_binding() {
 
 #[test]
 fn name_hole_is_the_typed_local_discard() {
-    let result = crate::test_support::parse_program_la("sit numerus ? ← 3");
+    let result = crate::test_support::parse_program_la("sit signatus ? ← 3");
     assert!(result.success(), "{:?}", result.errors);
     let StmtKind::Var(decl) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected a local");

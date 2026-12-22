@@ -31,29 +31,29 @@ import from "norma:console"
 
 interface Grower {
     fn grow() → void
-    fn get() → int
+    fn get() → signed
 }
 
 class Circ implements Grower {
-    mut int r = 1
+    mut signed r = 1
 
     fn grow() → void {
         self.r ← self.r + 1
     }
 
-    fn get() → int {
+    fn get() → signed {
         return self.r
     }
 }
 
 class Sq implements Grower {
-    mut int s = 10
+    mut signed s = 10
 
     fn grow() → void {
         self.s ← self.s + 5
     }
 
-    fn get() → int {
+    fn get() → signed {
         return self.s
     }
 }
@@ -63,7 +63,7 @@ fn bump(mut Grower g) → void {
     g.grow()
 }
 
-fn peek(ref Grower g) → int {
+fn peek(ref Grower g) → signed {
     return g.get()
 }
 

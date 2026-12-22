@@ -30,7 +30,7 @@ import from "norma:console"
 # See also: ascii-methods, textus, slice-window
 # =============================================================================
 
-fn proven_ops(ascii a, int lo, int hi) → ascii {
+fn proven_ops(ascii a, signed lo, signed hi) → ascii {
     if lo ≽ 0 and lo ≼ hi and hi ≼ a.length() {
         return a.slice(lo, hi)
     }
@@ -38,7 +38,7 @@ fn proven_ops(ascii a, int lo, int hi) → ascii {
     return ''
 }
 
-fn proven_char(ascii a, int i) → ascii[1] {
+fn proven_char(ascii a, signed i) → ascii[1] {
     if i ≽ 0 and i ≺ a.length() {
         return a.at(i)
     }

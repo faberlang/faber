@@ -21,10 +21,10 @@ use radix_hir::HirId;
 #[test]
 fn unbounded_loop_early_return_and_break_lower() {
     let source = r#"
-functio early() → numerus {
+functio early() → signatus {
     itera ∞ { redde 7 }
 }
-functio exit() → numerus {
+functio exit() → signatus {
     itera ∞ { rumpe }
     redde 9
 }

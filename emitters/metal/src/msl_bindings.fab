@@ -16,7 +16,7 @@ import from "./msl_helpers"
 
 @ public {}
 class FieldLayout {
-    let int offset
+    let signed offset
     let msl_types.ValueType value_type
 }
 
@@ -38,13 +38,13 @@ class StageContext {
     let string tier
     let string determinism
     let string entry_name
-    let int wg_x
-    let int wg_y
-    let int wg_z
-    let int grid_x
-    let int grid_y
-    let int grid_z
-    let int wg_total
+    let signed wg_x
+    let signed wg_y
+    let signed wg_z
+    let signed grid_x
+    let signed grid_y
+    let signed grid_z
+    let signed wg_total
     let bool needs_fault
     let string lane_window_expr
     let string constants_ident
@@ -54,25 +54,25 @@ class StageContext {
     let StageSchema schema
     let map<string, bool> const_privates
     let map<string, bool> wide_buffers
-    let map<string, int> extent_offsets
-    let map<string, int> scalar_offsets
-    let map<string, int> window_offsets
-    let map<string, int> slab_offsets
+    let map<string, signed> extent_offsets
+    let map<string, signed> scalar_offsets
+    let map<string, signed> window_offsets
+    let map<string, signed> slab_offsets
 }
 
 class ConstantsLayout {
     let bool has_block
     let record.ConstantsBlock block
-    let map<string, int> extent_offsets
-    let map<string, int> scalar_offsets
-    let map<string, int> window_offsets
-    let map<string, int> slab_offsets
+    let map<string, signed> extent_offsets
+    let map<string, signed> scalar_offsets
+    let map<string, signed> window_offsets
+    let map<string, signed> slab_offsets
 }
 
 class SlotBuilder {
     let sexp.Tree tree
     let StageSchema schema
-    mut int next_slot
+    mut signed next_slot
     mut bool bound_consts
     mut list<string> kernel_params
     mut list<record.Binding> bindings
@@ -152,12 +152,12 @@ class SlotBuilder {
     }
 }
 
-fn align_up(int offset, int align) → int {
-    let int rem ← offset % align
+fn align_up(signed offset, signed align) → signed {
+    let signed rem ← offset % align
     return when rem ≡ 0 then offset else offset + (align - rem)
 }
 
-fn record_has_decimal(sexp.Tree tree, int type_node) → bool ⇥ protocol.EmitError {
+fn record_has_decimal(sexp.Tree tree, signed type_node) → bool ⇥ protocol.EmitError {
     mut _ info ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
 
     do {
@@ -217,7 +217,7 @@ fn decode_buffer_param(sexp.Tree tree, program.Param p, mut map<string, msl_type
     throw protocol.not_yet(elem.kind, "metal printer: buffer element kind `§` is not implemented"(elem.kind))
 }
 
-fn decode_record_fields(sexp.Tree tree, string param_name, int type_node, mut map<string, FieldLayout> out) → bool ⇥ protocol.EmitError {
+fn decode_record_fields(sexp.Tree tree, string param_name, signed type_node, mut map<string, FieldLayout> out) → bool ⇥ protocol.EmitError {
     mut _ info ← program.TypeInfo { kind ← "", scalar ← "", width ← "", name ← "", size ← 0, align ← 0, fields ← empty }
 
     do {
@@ -320,15 +320,15 @@ fn find_constants_block_name(list<program.Param> params) → string {
     return "stage"
 }
 
-fn place_constants_slots(list<program.Param> params, mut list<record.ConstantEntry> entries, mut map<string, int> window_offsets, mut map<string, int> slab_offsets) → int {
-    mut int size ← 0
+fn place_constants_slots(list<program.Param> params, mut list<record.ConstantEntry> entries, mut map<string, signed> window_offsets, mut map<string, signed> slab_offsets) → signed {
+    mut signed size ← 0
 
     for from params let p {
         if p.kind ≢ "Constants" {
             continue
         }
 
-        mut int offset ← 0
+        mut signed offset ← 0
 
         for from p.slots let slot {
             if slot.kind ≡ "Window" {
@@ -353,28 +353,28 @@ fn place_constants_slots(list<program.Param> params, mut list<record.ConstantEnt
 
 fn layout_constants_block(list<program.Param> params, StageSchema schema) → ConstantsLayout {
     mut list<record.ConstantEntry> entries ← empty
-    mut map<string, int> extent_offsets ← empty
-    mut map<string, int> scalar_offsets ← empty
-    mut map<string, int> window_offsets ← empty
-    mut map<string, int> slab_offsets ← empty
-    mut int size ← place_constants_slots(params, mut entries, mut window_offsets, mut slab_offsets)
+    mut map<string, signed> extent_offsets ← empty
+    mut map<string, signed> scalar_offsets ← empty
+    mut map<string, signed> window_offsets ← empty
+    mut map<string, signed> slab_offsets ← empty
+    mut signed size ← place_constants_slots(params, mut entries, mut window_offsets, mut slab_offsets)
 
     for from params let p {
         switch p.kind {
             case "Range" {
-                let int off ← align_up(size, 8)
+                let signed off ← align_up(size, 8)
                 entries.append(record.ConstantEntry { offset ← off, value ← record.constant_window(p.name) })
                 window_offsets.put(p.name, off)
                 size ← off + 8
             }
             case "SlabOrigin" {
-                let int off ← align_up(size, 8)
+                let signed off ← align_up(size, 8)
                 entries.append(record.ConstantEntry { offset ← off, value ← record.constant_slab_origin(p.buffer) })
                 slab_offsets.put(p.buffer, off)
                 size ← off + 16
             }
             case "Extent" {
-                let int off ← align_up(size, 4)
+                let signed off ← align_up(size, 4)
                 entries.append(record.ConstantEntry { offset ← off, value ← record.constant_extent(p.buffer, p.axis) })
                 extent_offsets.put("§{buf}:§{axis}"(buf: p.buffer, axis: p.axis), off)
                 size ← off + 4
@@ -382,8 +382,8 @@ fn layout_constants_block(list<program.Param> params, StageSchema schema) → Co
             case "Scalar" {
                 if schema.scalars.has(p.name) {
                     let msl_types.ValueType vt ← schema.scalars.get(p.name) ⁇ msl_types.scalar_type("")
-                    let int sz ← msl_types.scalar_size_bytes(vt.scalar)
-                    let int off ← align_up(size, sz)
+                    let signed sz ← msl_types.scalar_size_bytes(vt.scalar)
+                    let signed off ← align_up(size, sz)
                     entries.append(record.ConstantEntry { offset ← off, value ← record.constant_scalar(p.name, vt.scalar) })
                     scalar_offsets.put(p.name, off)
                     size ← off + sz
@@ -396,7 +396,7 @@ fn layout_constants_block(list<program.Param> params, StageSchema schema) → Co
     }
 
     let bool has_block ← entries.length() ≻ 0
-    let int aligned_size ← when has_block then align_up(size, 8) else 0
+    let signed aligned_size ← when has_block then align_up(size, 8) else 0
     let _ block ← record.ConstantsBlock { name ← find_constants_block_name(params), entries ← entries, size ← aligned_size }
     return ConstantsLayout { has_block ← has_block, block ← block, extent_offsets ← extent_offsets, scalar_offsets ← scalar_offsets, window_offsets ← window_offsets, slab_offsets ← slab_offsets }
 }
@@ -441,14 +441,14 @@ fn is_folded_param(program.Param p, StageSchema schema) → bool {
 }
 
 @ public {}
-fn literal_wg_x(program.Launch launch) → int {
+fn literal_wg_x(program.Launch launch) → signed {
     return when launch.workgroup[0].kind ≡ "Literal" then launch.workgroup[0].literal else 0
 }
 
-fn literal_wg_total(program.Launch launch) → int {
-    let int x ← when launch.workgroup[0].kind ≡ "Literal" then launch.workgroup[0].literal else 0
-    let int y ← when launch.workgroup[1].kind ≡ "Literal" then launch.workgroup[1].literal else 1
-    let int z ← when launch.workgroup[2].kind ≡ "Literal" then launch.workgroup[2].literal else 1
+fn literal_wg_total(program.Launch launch) → signed {
+    let signed x ← when launch.workgroup[0].kind ≡ "Literal" then launch.workgroup[0].literal else 0
+    let signed y ← when launch.workgroup[1].kind ≡ "Literal" then launch.workgroup[1].literal else 1
+    let signed z ← when launch.workgroup[2].kind ≡ "Literal" then launch.workgroup[2].literal else 1
     return x * y * z
 }
 
@@ -473,11 +473,11 @@ fn resolve_lane_window_expr(program.Stage stage, ConstantsLayout consts, string 
         return ""
     }
 
-    let int idx ← (consts.window_offsets.get(stage.span.range_name) ⁇ 0) / 8
+    let signed idx ← (consts.window_offsets.get(stage.span.range_name) ⁇ 0) / 8
     return "§{ident}[§{idx}].x"(ident: const_ident, idx: idx)
 }
 
-fn literal_dim(list<program.SizeExpr> dims, int idx) → int {
+fn literal_dim(list<program.SizeExpr> dims, signed idx) → signed {
     return when dims[idx].kind ≡ "Literal" then dims[idx].literal else 0
 }
 
@@ -519,30 +519,30 @@ fn build_stage_context(program.Program prog, program.Stage stage, string entry_n
     builder.ensure_private_records(stage.work.private_arrays)
     builder.ensure_shared_records(stage.work.shared_arrays)
     let string lane_win ← resolve_lane_window_expr(stage, consts, const_ident)
-    let int wg_x ← literal_dim(stage.launch.workgroup, 0)
-    let int wg_y ← literal_dim(stage.launch.workgroup, 1)
-    let int wg_z ← literal_dim(stage.launch.workgroup, 2)
-    let int grid_x ← literal_dim(stage.launch.grid, 0)
-    let int grid_y ← literal_dim(stage.launch.grid, 1)
-    let int grid_z ← literal_dim(stage.launch.grid, 2)
+    let signed wg_x ← literal_dim(stage.launch.workgroup, 0)
+    let signed wg_y ← literal_dim(stage.launch.workgroup, 1)
+    let signed wg_z ← literal_dim(stage.launch.workgroup, 2)
+    let signed grid_x ← literal_dim(stage.launch.grid, 0)
+    let signed grid_y ← literal_dim(stage.launch.grid, 1)
+    let signed grid_z ← literal_dim(stage.launch.grid, 2)
     return StageContext { target ← prog.target, tier ← prog.tier, determinism ← prog.determinism, entry_name ← entry_name, wg_x ← wg_x, wg_y ← wg_y, wg_z ← wg_z, grid_x ← grid_x, grid_y ← grid_y, grid_z ← grid_z, wg_total ← literal_wg_total(stage.launch), needs_fault ← needs_fault, lane_window_expr ← lane_win, constants_ident ← const_ident, kernel_params ← builder.kernel_params, bindings ← builder.bindings, record_helpers ← builder.record_helpers, schema ← schema, const_privates ← const_private_set(stage.work.private_arrays), wide_buffers ← wide_buffer_set(stage.wide_buffers), extent_offsets ← consts.extent_offsets, scalar_offsets ← consts.scalar_offsets, window_offsets ← consts.window_offsets, slab_offsets ← consts.slab_offsets }
 }
 
 @ public {}
-fn emit_extent_read(StageContext ctx, string buffer, int axis) → string ⇥ protocol.EmitError {
+fn emit_extent_read(StageContext ctx, string buffer, signed axis) → string ⇥ protocol.EmitError {
     let string key ← "§{buf}:§{axis}"(buf: buffer, axis: axis)
     require ctx.extent_offsets.has(key) throw protocol.refusal("kir", "metal_missing_extent", key, "metal printer: missing extent constant `§`"(key))
-    let int word_idx ← (ctx.extent_offsets.get(key) ⁇ 0) / 4
+    let signed word_idx ← (ctx.extent_offsets.get(key) ⁇ 0) / 4
     return "((constant uint*)§{ident})[§{idx}]"(ident: ctx.constants_ident, idx: word_idx)
 }
 
-fn pow2_shift(int n) → int {
+fn pow2_shift(signed n) → signed {
     if n ≼ 0 {
         return -1
     }
 
-    mut int v ← n
-    mut int k ← 0
+    mut signed v ← n
+    mut signed k ← 0
 
     for ∞ while v ≻ 1 {
         if v % 2 ≢ 0 {
@@ -556,7 +556,7 @@ fn pow2_shift(int n) → int {
     return k
 }
 
-fn emit_div_ceil_size(sexp.Tree tree, int left_node, int right_node, StageContext ctx, mut map<string, bool> helper_flags) → string ⇥ protocol.EmitError {
+fn emit_div_ceil_size(sexp.Tree tree, signed left_node, signed right_node, StageContext ctx, mut map<string, bool> helper_flags) → string ⇥ protocol.EmitError {
     mut _ rhs ← program.SizeExpr { kind ← "", literal ← 0, buffer ← "", axis ← 0, left ← -1, right ← -1 }
 
     do {
@@ -570,7 +570,7 @@ fn emit_div_ceil_size(sexp.Tree tree, int left_node, int right_node, StageContex
     let string l ← emit_size_expr(tree, left_node, ctx, mut helper_flags)
 
     if rhs.kind ≡ "Literal" {
-        let int sh ← pow2_shift(rhs.literal)
+        let signed sh ← pow2_shift(rhs.literal)
 
         if sh ≡ 0 {
             return l
@@ -587,7 +587,7 @@ fn emit_div_ceil_size(sexp.Tree tree, int left_node, int right_node, StageContex
 }
 
 @ public {}
-fn emit_size_expr(sexp.Tree tree, int size_node, StageContext ctx, mut map<string, bool> helper_flags) → string ⇥ protocol.EmitError {
+fn emit_size_expr(sexp.Tree tree, signed size_node, StageContext ctx, mut map<string, bool> helper_flags) → string ⇥ protocol.EmitError {
     mut _ sz ← program.SizeExpr { kind ← "", literal ← 0, buffer ← "", axis ← 0, left ← -1, right ← -1 }
 
     do {

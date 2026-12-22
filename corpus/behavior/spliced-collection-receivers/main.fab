@@ -7,12 +7,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn list_source() → list<int> {
+fn list_source() → list<signed> {
     console.out ⇇ "§\n"("contains receiver")
     return [2, 4]
 }
 
-fn map_source() → map<string, int> {
+fn map_source() → map<string, signed> {
     console.out ⇇ "§\n"("keys receiver")
     return { "alpha": 1 }
 }

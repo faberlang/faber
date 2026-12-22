@@ -5,7 +5,7 @@ diagnostics = ["E1069"]
 
 +++ faber
 fixum u8 A = 200
-functio f() → numerus {
+functio f() → signatus {
     fixum u8 d = A + 100
     redde 0
 }

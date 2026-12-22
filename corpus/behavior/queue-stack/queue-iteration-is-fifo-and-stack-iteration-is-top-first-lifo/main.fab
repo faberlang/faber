@@ -11,7 +11,7 @@ importa ex "norma:console"
 # Queue iteration follows insertion order (FIFO); stack iteration follows
 # removal order (top-first LIFO).
 incipit {
-    varia queue<numerus> q ← vacua
+    varia queue<signatus> q ← vacua
     q.appende(1)
     q.appende(2)
     q.appende(3)
@@ -20,7 +20,7 @@ incipit {
         console.out ⇇ "§\n"(item)
     }
 
-    varia stack<numerus> s ← vacua
+    varia stack<signatus> s ← vacua
     s.appende(1)
     s.appende(2)
     s.appende(3)

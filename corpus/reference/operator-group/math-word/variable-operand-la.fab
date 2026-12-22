@@ -15,7 +15,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit numerus sin ← 0
+    sit signatus sin ← 0
     console.out ⇇ "§\n"(sin - 127)
 
     si sin ≡ 0 {

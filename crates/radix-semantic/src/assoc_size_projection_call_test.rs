@@ -7,7 +7,7 @@ use radix_types::{ExplicitSize, GenericBindingSource, GenericWitness};
 fn assoc_size_projection_call_witness() {
     let source = "implendum Forma { fixum magnitudo D }\n\
         functio consume<T, magnitudo N>(tensor<T, [N]> x) {}\n\
-        functio forward<M implet Forma>(tensor<f32, [M.D]> x) { sit numerus M ← 7
+        functio forward<M implet Forma>(tensor<f32, [M.D]> x) { sit signatus M ← 7
  consume<f32, magnitudo M.D>(x) }";
     let fixture = test_support::analyze_source_la(source);
     assert!(fixture.success(), "{:?}", fixture.diagnostics);
@@ -81,9 +81,9 @@ fn assoc_size_projection_call_witness() {
 fn assoc_size_projection_call_diagnostics() {
     use radix_diagnostics::DiagnosticId;
     for (source, id) in [
-        ("functio consume<magnitudo N>() {} functio f<M>() { sit numerus M ← 7
+        ("functio consume<magnitudo N>() {} functio f<M>() { sit signatus M ← 7
  consume<magnitudo M.D>() }", DiagnosticId::AssocSizeParamUnbounded),
-        ("implendum A {} functio consume<magnitudo N>() {} functio f<M implet A>() { sit numerus M ← 7
+        ("implendum A {} functio consume<magnitudo N>() {} functio f<M implet A>() { sit signatus M ← 7
  consume<magnitudo M.D>() }", DiagnosticId::AssocSizeMemberUnknown),
     ] {
         let fixture = test_support::analyze_source_la(source);
@@ -156,7 +156,7 @@ fn assoc_size_projection_call_controls() {
             DiagnosticId::SizeMarkerRequired,
         ),
         (
-            "functio consume<T>() {} functio f() { consume<numerus, magnitudo 4>() }",
+            "functio consume<T>() {} functio f() { consume<signatus, magnitudo 4>() }",
             DiagnosticId::SizeMarkerUnexpected,
         ),
     ] {

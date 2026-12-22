@@ -2,8 +2,8 @@
 locale = "en"
 
 +++ faber
-fn walk(int a, int b, int stride) {
-    mut int seen ← 0
+fn walk(signed a, signed b, signed stride) {
+    mut signed seen ← 0
 
     for range a … b step stride let i {
         print i

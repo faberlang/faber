@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E0302"]
 
 +++ faber
-functio f() → vacuum { varia numerus ? ← 3 }
+functio f() → vacuum { varia signatus ? ← 3 }

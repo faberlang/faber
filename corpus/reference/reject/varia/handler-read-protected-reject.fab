@@ -18,7 +18,7 @@ check_only = true
 +++ faber
 import from "norma:console"
 
-fn parse(bool fail) → int ⇥ string {
+fn parse(bool fail) → signed ⇥ string {
     if fail {
         throw "bad"
     }
@@ -26,8 +26,8 @@ fn parse(bool fail) → int ⇥ string {
     return 1
 }
 
-fn pick() → int {
-    let int x
+fn pick() → signed {
+    let signed x
 
     do {
         x ← parse(true)

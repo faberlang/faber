@@ -52,7 +52,7 @@ import from "norma:console"
 
 main {
     let b8 a ← 243
-    let int n ← 0 - 1
+    let signed n ← 0 - 1
     console.out ⇇ "§\n"("before")
     console.out ⇇ "§\n"(a ⇐ n)
 }

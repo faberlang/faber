@@ -19,7 +19,7 @@ main {
     print a + 10
     let wrapping<u16> w ← (a + 10) ↦ wrapping<u16>
     print w
-    let int wide ← (a + 10) ↦ int
+    let signed wide ← (a + 10) ↦ signed
     print wide
     let wrapping<u8> x ← 200
     let wrapping<u8> y ← 100

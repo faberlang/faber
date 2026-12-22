@@ -14,18 +14,18 @@ fn io_fault_from(value raw) → fault.IoFault {
 # Timeout is in milliseconds; zero attempts acquisition once. Close explicitly
 # or use with_lock for release on both normal return and a propagated fault.
 @ public
-fn acquire(string path, bool shared, int timeout_ms) → int ⇥ fault.IoFault {
-    return call 'seratura:acquire' ([path ↦ value, shared ↦ value, timeout_ms ↦ value]) ↦ int
+fn acquire(string path, bool shared, signed timeout_ms) → signed ⇥ fault.IoFault {
+    return call 'seratura:acquire' ([path ↦ value, shared ↦ value, timeout_ms ↦ value]) ↦ signed
 }
 
 @ public
-fn release(int guard) → void ⇥ fault.IoFault {
+fn release(signed guard) → void ⇥ fault.IoFault {
     return call 'seratura:release' (guard) ↦ void
 }
 
 @ public
-fn with_lock(string path, bool shared, int timeout_ms, () → void ⇥ fault.IoFault action) → void ⇥ fault.IoFault {
-    let int guard ← acquire(path, shared, timeout_ms)
+fn with_lock(string path, bool shared, signed timeout_ms, () → void ⇥ fault.IoFault action) → void ⇥ fault.IoFault {
+    let signed guard ← acquire(path, shared, timeout_ms)
 
     do {
         action()

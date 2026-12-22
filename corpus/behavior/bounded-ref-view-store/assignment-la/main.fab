@@ -4,8 +4,8 @@ diagnostics = ["E1832"]
 
 +++ faber
 incipit {
-    sit lista<numerus, [4]> a ← [1]
-    de lista<numerus, [4]> b ← a
-    varia lista<numerus, [4]> c ← [2]
+    sit lista<signatus, [4]> a ← [1]
+    de lista<signatus, [4]> b ← a
+    varia lista<signatus, [4]> c ← [2]
     c ← b
 }

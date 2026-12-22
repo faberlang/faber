@@ -6,11 +6,11 @@ import from "norma:console"
 
 class Item {
     mut string label
-    mut int rank
+    mut signed rank
     mut float weight
 }
 
-fn by_rank(Item it) → int {
+fn by_rank(Item it) → signed {
     return it.rank
 }
 
@@ -31,7 +31,7 @@ fn labels(list<Item> xs) → string {
 
 main {
     # 1. Keyless sort via on int, float (NaN + -0.0), string (Unicode code point)
-    let list<int> nums ← [3, 1, 4, 1, 5, 9, 2]
+    let list<signed> nums ← [3, 1, 4, 1, 5, 9, 2]
     console.out ⇇ "§\n"(sort via asc from nums)
     console.out ⇇ "§\n"(sort via desc from nums)
     console.out ⇇ "§\n"(nums)
@@ -48,14 +48,14 @@ main {
     console.out ⇇ "§\n"(sort via desc from ts)
 
     # 2. Set and map sources (values via `from`, keys via `ref`)
-    mut set<int> s ← empty
+    mut set<signed> s ← empty
     s.add(30)
     s.add(10)
     s.add(20)
     console.out ⇇ "§\n"(sort via asc from s)
     console.out ⇇ "§\n"(sort via desc from s)
 
-    mut map<string, int> m ← empty
+    mut map<string, signed> m ← empty
     m["gamma"] ← 30
     m["alpha"] ← 20
     m["beta"] ← 10
@@ -108,7 +108,7 @@ main {
     }
     console.out ⇇ "early=§\n"(labels(by_early))
 
-    let list<int> parity_src ← [3, 1, 2, 4]
+    let list<signed> parity_src ← [3, 1, 2, 4]
     console.out ⇇ "b_asc=§\n"(sort via asc from parity_src let x {
         return x % 2 ≡ 0
     })
@@ -128,14 +128,14 @@ main {
     mut_items.sort<via asc>(by_rank)
     console.out ⇇ "m_fn=§\n"(labels(mut_items))
 
-    let int sign ← -1
+    let signed sign ← -1
     mut_items.sort(fn (Item it) capture ∴ it.rank * sign)
     console.out ⇇ "m_cap=§\n"(labels(mut_items))
 
     # 5. Keyless sort<via desc>() and non-mutating sorted() / sorted<via desc>()
-    mut list<int> ms ← [3, 1, 2, 4]
-    let list<int> s_asc ← ms.sorted()
-    let list<int> s_desc ← ms.sorted<via desc>()
+    mut list<signed> ms ← [3, 1, 2, 4]
+    let list<signed> s_asc ← ms.sorted()
+    let list<signed> s_desc ← ms.sorted<via desc>()
     console.out ⇇ "ms_orig=§\n"(ms)
     console.out ⇇ "s_asc=§\n"(s_asc)
     console.out ⇇ "s_desc=§\n"(s_desc)
@@ -143,13 +143,13 @@ main {
     console.out ⇇ "ms_desc=§\n"(ms)
 
     # 6. Empty and single-element edge cases
-    mut list<int> emp ← []
+    mut list<signed> emp ← []
     console.out ⇇ "emp_via=§\n"(sort via desc from emp)
     console.out ⇇ "emp_sorted=§\n"(emp.sorted<via desc>())
     emp.sort<via desc>()
     console.out ⇇ "emp_len=§\n"(emp.length())
 
-    mut list<int> one ← [42]
+    mut list<signed> one ← [42]
     console.out ⇇ "one_via=§\n"(sort via desc from one)
     console.out ⇇ "one_sorted=§\n"(one.sorted<via desc>())
     one.sort<via desc>()

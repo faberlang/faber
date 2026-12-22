@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1418"]
 
 +++ faber
-incipit { sit _ t ← ad 'runtime:echo' ("salve") ↦ tensor<numerus, [2]> }
+incipit { sit _ t ← ad 'runtime:echo' ("salve") ↦ tensor<signatus, [2]> }

@@ -12,13 +12,13 @@ import from "norma:console"
 # span; the joined range is inclusive when either side is. Ranges with a gap
 # between them have neither.
 main {
-    let range<int> left ← 1 ‥ 4
-    let range<int> right ← 3 … 6
-    let range<int> empty_range ← 0 ‥ 0
+    let range<signed> left ← 1 ‥ 4
+    let range<signed> right ← 3 … 6
+    let range<signed> empty_range ← 0 ‥ 0
     console.out ⇇ "§\n"(left.intersect(right) coalesce empty_range)
     console.out ⇇ "§\n"(left.union(right) coalesce empty_range)
-    let range<int> first ← 1 ‥ 2
-    let range<int> second ← 4 … 5
+    let range<signed> first ← 1 ‥ 2
+    let range<signed> second ← 4 … 5
     console.out ⇇ "§\n"(first.intersect(second) ⊨ none)
     console.out ⇇ "§\n"(first.union(second) ⊨ none)
 }

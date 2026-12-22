@@ -10,7 +10,7 @@ fn package(dir: &Path, provider: &str, version: &str) {
     std::fs::write(
         dir.join("src/hello.fab"),
         format!(
-            "@ public\nfn hello() → int {{\n  return {}\n}}\n",
+            "@ public\nfn hello() → signed {{\n  return {}\n}}\n",
             version.split('.').next().unwrap()
         ),
     )
@@ -28,13 +28,13 @@ fn snapshot_lifecycle_and_failed_update_preserves_active_library() {
     let active = home.join("libraries/demo/src/hello.fab");
     assert_eq!(
         std::fs::read_to_string(&active).unwrap(),
-        "@ public\nfn hello() → int {\n  return 1\n}\n"
+        "@ public\nfn hello() → signed {\n  return 1\n}\n"
     );
     let resolver = radix_program::library::LibraryResolver::new(home.join("libraries"));
     let module = resolver.resolve("demo:hello").unwrap().unwrap();
     assert_eq!(
         std::fs::read_to_string(module.interface_path).unwrap(),
-        "@ public\nfn hello() → int {\n  return 1\n}\n"
+        "@ public\nfn hello() → signed {\n  return 1\n}\n"
     );
     assert_eq!(list(&home).unwrap()[0].version, "1.0.0");
     let receipt = |home: &Path| -> toml::Value {
@@ -50,43 +50,43 @@ fn snapshot_lifecycle_and_failed_update_preserves_active_library() {
     package(&source, "demo", "2.0.0");
     assert_eq!(
         std::fs::read_to_string(&active).unwrap(),
-        "@ public\nfn hello() → int {\n  return 1\n}\n"
+        "@ public\nfn hello() → signed {\n  return 1\n}\n"
     );
     update(&home, "demo").unwrap();
     assert_eq!(
         std::fs::read_to_string(&active).unwrap(),
-        "@ public\nfn hello() → int {\n  return 2\n}\n"
+        "@ public\nfn hello() → signed {\n  return 2\n}\n"
     );
     assert_ne!(receipt(&home)["sha256"], before["sha256"]);
     std::fs::write(source.join("src/hello.fab"), "not valid faber {{{").unwrap();
     assert!(update(&home, "demo").is_err());
     assert_eq!(
         std::fs::read_to_string(&active).unwrap(),
-        "@ public\nfn hello() → int {\n  return 2\n}\n"
+        "@ public\nfn hello() → signed {\n  return 2\n}\n"
     );
     std::fs::write(
         source.join("src/hello.fab"),
-        "@ public\nfn hello() → int {\n  return missing_name\n}\n",
+        "@ public\nfn hello() → signed {\n  return missing_name\n}\n",
     )
     .unwrap();
     assert!(update(&home, "demo").is_err());
     assert_eq!(
         std::fs::read_to_string(&active).unwrap(),
-        "@ public\nfn hello() → int {\n  return 2\n}\n"
+        "@ public\nfn hello() → signed {\n  return 2\n}\n"
     );
     package(&source, "demo", "2.0.0");
     std::os::unix::fs::symlink(temp.path(), source.join("escape")).unwrap();
     assert!(update(&home, "demo").is_err());
     assert_eq!(
         std::fs::read_to_string(&active).unwrap(),
-        "@ public\nfn hello() → int {\n  return 2\n}\n"
+        "@ public\nfn hello() → signed {\n  return 2\n}\n"
     );
     std::fs::remove_file(source.join("escape")).unwrap();
     package(&source, "other", "3.0.0");
     assert!(update(&home, "demo").is_err());
     assert_eq!(
         std::fs::read_to_string(&active).unwrap(),
-        "@ public\nfn hello() → int {\n  return 2\n}\n"
+        "@ public\nfn hello() → signed {\n  return 2\n}\n"
     );
     assert_eq!(list(&home).unwrap()[0].version, "2.0.0");
     remove(&home, "demo").unwrap();

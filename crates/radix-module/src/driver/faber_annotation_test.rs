@@ -26,7 +26,7 @@ fn faber_consolidates_compiler_directives_without_deprecation() {
 @ public
 @ faber contract "ordering"
 interface MyOrderable<T> {
-    fn compare(T other) → int
+    fn compare(T other) → signed
 }
 
 @ public
@@ -54,7 +54,7 @@ fn radix_annotation_is_info_with_fix_in_balbus_and_error_in_hyginus() {
 @ public
 @ radix contract "ordering"
 interface LegacyOrderable<T> {
-    fn compare(T other) → int
+    fn compare(T other) → signed
 }
 "#;
 
@@ -129,7 +129,7 @@ fn unknown_faber_directive_and_policy_target_fail_closed() {
     let bad_directive = r#"
 @ public
 @ faber bogus
-fn f() → int {
+fn f() → signed {
     return 1
 }
 "#;
@@ -147,7 +147,7 @@ fn f() → int {
     let bad_target = r#"
 @ public
 @ faber allow(not_a_real_lint_target)
-fn g() → int {
+fn g() → signed {
     return 1
 }
 "#;
@@ -167,7 +167,7 @@ fn deprecated_declarations_emit_info_and_respect_retired_and_deprecated_wrappers
     let source = r#"
 @ public
 @ faber deprecated { since = "1.28", note = "use new_add", replace = "new_add", retired = "hyginus" }
-fn old_add(int a, int b) → int {
+fn old_add(signed a, signed b) → signed {
     return a + b
 }
 
@@ -176,11 +176,11 @@ fn old_add(int a, int b) → int {
 class LegacyPoint {
     @ public
     @ faber deprecated "1.28" "use x2"
-    let int x
+    let signed x
 
     @ public
     @ faber deprecated
-    fn bump() → int {
+    fn bump() → signed {
         return self.x + 1
     }
 }
@@ -194,16 +194,16 @@ enum LegacyMode {
 
 @ public
 @ faber deprecated "deprecated wrapper stays silent for soft advisories"
-fn legacy_wrapper(int v) → int {
+fn legacy_wrapper(signed v) → signed {
     let LegacyPoint p ← LegacyPoint { x = v }
     return old_add(p.x, p.bump())
 }
 
 @ public
-fn consumer(int v) → int {
+fn consumer(signed v) → signed {
     let LegacyPoint p ← LegacyPoint { x = v }
     let LegacyMode m ← LegacyMode.Fast
-    mut int bonus ← 0
+    mut signed bonus ← 0
     match m {
         case LegacyMode.Fast { bonus ← 1 }
         case LegacyMode.Safe { bonus ← 0 }
@@ -264,21 +264,21 @@ fn scoped_faber_allow_warn_deny_in_en_and_la_respects_nesting_and_provider_cappi
     let en_source = r#"
 @ public
 @ faber deprecated "use v2"
-fn old_fn() → int {
+fn old_fn() → signed {
     return 1
 }
 
 @ public
 @ faber allow(deprecated)
-fn allowed_caller() → int {
+fn allowed_caller() → signed {
     return old_fn()
 }
 
 @ public
 @ faber deny(deprecated)
-fn denied_outer_allowed_inner() → int {
+fn denied_outer_allowed_inner() → signed {
     @ faber allow(deprecated)
-    let int x ← old_fn()
+    let signed x ← old_fn()
     return x
 }
 "#;
@@ -295,13 +295,13 @@ fn denied_outer_allowed_inner() → int {
     let denied_source = r#"
 @ public
 @ faber deprecated "use v2"
-fn old_fn() → int {
+fn old_fn() → signed {
     return 1
 }
 
 @ public
 @ faber deny(deprecated)
-fn strict_caller() → int {
+fn strict_caller() → signed {
     return old_fn()
 }
 "#;
@@ -333,13 +333,13 @@ fn strict_caller() → int {
     let la_source = r#"
 @ publica
 @ faber obsoletum { ex = "1.28", ratio = "ute novum", pro = "novum", finis = "hyginus" }
-functio vetus() → numerus {
+functio vetus() → signatus {
     redde 7
 }
 
 @ publica
 @ faber permitte(deprecated)
-functio vocans() → numerus {
+functio vocans() → signatus {
     redde vetus()
 }
 "#;
@@ -362,7 +362,7 @@ module oldlib
 
 @ public
 @ faber deprecated { since = "1.28", note = "use calc_v2", replace = "calc_v2" }
-fn legacy_calc(int x) → int {
+fn legacy_calc(signed x) → signed {
     return x + 1
 }
 
@@ -370,19 +370,19 @@ fn legacy_calc(int x) → int {
 class OldBox {
     @ public
     @ faber deprecated "use value"
-    let int val
+    let signed val
 }
 "#;
     let consumer_source = r#"import from "./oldlib" let oldlib
 
 @ public
-fn run(oldlib.OldBox b) → int {
+fn run(oldlib.OldBox b) → signed {
     return oldlib.legacy_calc(b.val)
 }
 
 @ public
 @ faber allow(deprecated)
-fn quiet(oldlib.OldBox b) → int {
+fn quiet(oldlib.OldBox b) → signed {
     return oldlib.legacy_calc(b.val)
 }
 "#;
@@ -456,18 +456,18 @@ module old_mod
 
 @ public
 @ faber deprecated { since = "1.28", note = "use v2", replace = "v2", retired = "hyginus" }
-fn old_fn() → int {
+fn old_fn() → signed {
     return 1
 }
 
 @ public
-fn caller_under_module_allow() → int {
+fn caller_under_module_allow() → signed {
     return old_fn()
 }
 
 @ public
 @ faber allow(deprecated)
-fn caller() → int {
+fn caller() → signed {
     return old_fn()
 }
 
@@ -517,7 +517,7 @@ fn imported_member_deprecations_do_not_bleed_across_same_named_types() {
 class Item {
     @ public
     @ faber deprecated { since = "1.0", note = "gone", retired = "hyginus" }
-    let int val
+    let signed val
 }
 "#;
     let clean_source = r#"module lib_clean
@@ -525,19 +525,19 @@ class Item {
 @ public
 class Item {
     @ public
-    let int val
+    let signed val
 }
 "#;
     let consumer_source = r#"import from "./lib_old" let lib_old
 import from "./lib_clean" let lib_clean
 
 @ public
-fn read_clean(lib_clean.Item x) → int {
+fn read_clean(lib_clean.Item x) → signed {
     return x.val
 }
 
 @ public
-fn use_old_type(lib_old.Item y) → int {
+fn use_old_type(lib_old.Item y) → signed {
     return 1
 }
 "#;
@@ -580,7 +580,7 @@ module legacy_mod
 
 @ public
 @ faber deprecated { since = "1.28", note = "use v2", replace = "v2", retired = "hyginus" }
-fn old_fn() → int {
+fn old_fn() → signed {
     return 1
 }
 "#;

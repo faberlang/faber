@@ -1070,7 +1070,7 @@ pub(in crate::lower) fn grid_result_form(types: &TypeTable, ty: TypeId) -> bool 
         loop {
             match types.get(ty) {
                 Type::Alias(_, inner) => ty = *inner,
-                Type::Primitive(Primitive::Float | Primitive::Int | Primitive::Bool)
+                Type::Primitive(Primitive::Float | Primitive::Int | Primitive::Signed | Primitive::Bool)
                 | Type::SizedNumeric(Primitive::Float | Primitive::Int, _) => return true,
                 _ => return false,
             }

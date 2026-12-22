@@ -7,8 +7,8 @@ diagnostics = ["E0955"]
 importa ex "norma:console"
 
 incipit {
-  sit tensor<numerus, [2, 3]> a ← vacua
-  sit tensor<numerus, [3]> b ← vacua
-  sit tensor<numerus, [2, 1]> c ← a.matmul(b)
+  sit tensor<signatus, [2, 3]> a ← vacua
+  sit tensor<signatus, [3]> b ← vacua
+  sit tensor<signatus, [2, 1]> c ← a.matmul(b)
   console.out ⇇ "§\n"( c.longitudo())
 }

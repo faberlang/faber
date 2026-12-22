@@ -11,8 +11,8 @@ import from "norma:console"
 import from "norma:http/client"
 
 main {
-    let int handle ↤ call 'http:listen' ([0 ↦ value])
-    let int port ↤ call 'http:port' (handle)
+    let signed handle ↤ call 'http:listen' ([0 ↦ value])
+    let signed port ↤ call 'http:port' (handle)
     assert port ≻ 0
     let void stopped ↤ call 'http:stop' (handle)
     let client.Url parsed ← client.split("https://127.0.0.1:443/json")

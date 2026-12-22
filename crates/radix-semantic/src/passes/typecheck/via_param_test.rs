@@ -23,7 +23,7 @@ functio fold_bool_source<via Op>(tensor<bivalens, [4]> xs) → bivalens {
 }
 
 @ publica
-functio fold_predicate_body<via Op>(tensor<f32, [4]> xs) → numerus {
+functio fold_predicate_body<via Op>(tensor<f32, [4]> xs) → signatus {
     redde reducta via Op ex xs sit x { redde x ≻ 0.0 }
 }
 
@@ -54,12 +54,12 @@ functio fold_rows_predicate<magnitudo R, magnitudo C, via Op>(tensor<f32, [R, C]
 }
 
 @ publica
-functio fold_range_body<via Op>(numerus n) → numerus {
+functio fold_range_body<via Op>(signatus n) → signatus {
     redde reducta via Op ex 0 ‥ n sit k { redde k }
 }
 
 @ publica
-functio fold_range_direct<via Op>(numerus n) → numerus {
+functio fold_range_direct<via Op>(signatus n) → signatus {
     redde reducta via Op ex 0 ‥ n
 }
 ",
@@ -83,7 +83,7 @@ functio missing_stmt<via Op>(tensor<f32, [4]> xs) {
 ",
         r"
 @ publica
-functio missing_range<via Op>(numerus n) {
+functio missing_range<via Op>(signatus n) {
     sit _ out ← reducta via Op ex 0 ‥ n sit k { redde k }
 }
 ",
@@ -173,11 +173,11 @@ fn via_param_sort_accepts_keyless_and_keyed_templates() {
     assert_accepts_la(
         r"
 genus Item {
-    sit numerus score
+    sit signatus score
 }
 
 @ publica
-functio sort_plain<via Dir>(lista<numerus> xs) → lista<numerus> {
+functio sort_plain<via Dir>(lista<signatus> xs) → lista<signatus> {
     redde ordinata via Dir ex xs
 }
 
@@ -213,7 +213,7 @@ functio bad_scan(tensor<f32, [4]> xs) → tensor<f32, [4]> {
     assert_rejects_with_id_la(
         r"
 @ publica
-functio bad_sort(lista<numerus> xs) → lista<numerus> {
+functio bad_sort(lista<signatus> xs) → lista<signatus> {
     redde ordinata via bogus ex xs
 }
 ",

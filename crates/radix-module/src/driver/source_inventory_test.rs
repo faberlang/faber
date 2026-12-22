@@ -47,7 +47,7 @@ fn count(inv: &Inventory, suite: &str, construct: &str) -> usize {
 #[test]
 fn counts_top_level_statement_kinds() {
     let inv = inventory_of(
-        "const int a = 1\nif a ∈ 0‥10 {\n    print \"x\"\n}\nif a ∈ 0‥10 {\n    print \"y\"\n}\nmain {}\n",
+        "const signed a = 1\nif a ∈ 0‥10 {\n    print \"x\"\n}\nif a ∈ 0‥10 {\n    print \"y\"\n}\nmain {}\n",
     );
     assert_eq!(count(&inv, "", "top:var"), 1);
     assert_eq!(count(&inv, "", "top:si"), 2);
@@ -95,7 +95,7 @@ fn counts_every_hook_kind_and_suite_member() {
 
 #[test]
 fn does_not_count_statements_inside_bodies() {
-    let inv = inventory_of("fn f() → int {\n    if true {\n        print \"x\"\n    }\n    return 1\n}\n");
+    let inv = inventory_of("fn f() → signed {\n    if true {\n        print \"x\"\n    }\n    return 1\n}\n");
     assert_eq!(count(&inv, "", "top:func"), 1);
     assert_eq!(count(&inv, "", "top:si"), 0);
 }
@@ -123,8 +123,8 @@ fn lost_reports_a_missing_hook() {
 
 #[test]
 fn lost_reports_a_missing_top_level_statement() {
-    let source = inventory_of("const int a = 1\nif a ∈ 0‥10 {\n    print \"x\"\n}\nmain {}\n");
-    let output = inventory_of("const int a = 1\nmain {}\n");
+    let source = inventory_of("const signed a = 1\nif a ∈ 0‥10 {\n    print \"x\"\n}\nmain {}\n");
+    let output = inventory_of("const signed a = 1\nmain {}\n");
     let found = lost(&source, &output);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].construct, "top:si");
@@ -148,6 +148,6 @@ fn lost_reports_a_missing_nested_test() {
 #[test]
 fn lost_ignores_constructs_only_the_output_has() {
     let source = inventory_of("main {}\n");
-    let output = inventory_of("const int a = 1\nmain {}\n");
+    let output = inventory_of("const signed a = 1\nmain {}\n");
     assert!(lost(&source, &output).is_empty());
 }

@@ -6,7 +6,7 @@ import from "norma:console"
 
 class Item {
     mut string name
-    let int code
+    let signed code
 }
 
 fn find_item(bool ok) → Item ∪ none {
@@ -17,7 +17,7 @@ fn find_item(bool ok) → Item ∪ none {
     return null
 }
 
-fn find_code(bool ok) → int ∪ none {
+fn find_code(bool ok) → signed ∪ none {
     if ok {
         return 42
     }
@@ -62,10 +62,10 @@ main {
     let Item returned ← unwrap_item_return(true)
     console.write_line("ret=§"(returned.name))
 
-    let int ∪ none n ← find_code(true)
+    let signed ∪ none n ← find_code(true)
 
     if n ≢ null {
-        let int v ← n
+        let signed v ← n
         console.write_line("num=§"(v))
     }
 

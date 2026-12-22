@@ -67,12 +67,12 @@ fn run_deque(body: &str, expected: &[&str]) {
 fn package_mir_norma_deque_links_and_executes() {
     run_deque(
         r#"
-    mut deque.Deque<int> d ← deque.from_list<int>([1, 2])
+    mut deque.Deque<signed> d ← deque.from_list<signed>([1, 2])
     d.prepend(0)
     print d.to_list().length()
     print d.first()
     print d.last()
-    mut deque.Deque<int> e ← deque.empty<int>()
+    mut deque.Deque<signed> e ← deque.empty<signed>()
     print e.to_list().length()
     print e.first()
     print d.pop_front()

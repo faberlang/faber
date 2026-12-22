@@ -8,15 +8,15 @@
 use crate::test_support::{analyze_ok_la, analyze_source_la, assert_rejects_with_id_la};
 use radix_diagnostics::DiagnosticId;
 
-const DEFS: &str = "functio bump(varia lista<numerus> xs) → vacuum { xs.appende(1) }\n\
-functio eat(own lista<numerus> xs) → vacuum { nota xs.longitudo() }\n\
-functio dup(copy lista<numerus> xs) → vacuum { nota xs.longitudo() }\n\
-functio peek(lista<numerus> xs) → vacuum { nota xs.longitudo() }\n\
-functio peek_ref(de lista<numerus> xs) → vacuum { nota xs.longitudo() }\n\
-functio make() → lista<numerus> { redde [1, 2] }\n";
+const DEFS: &str = "functio bump(varia lista<signatus> xs) → vacuum { xs.appende(1) }\n\
+functio eat(own lista<signatus> xs) → vacuum { nota xs.longitudo() }\n\
+functio dup(copy lista<signatus> xs) → vacuum { nota xs.longitudo() }\n\
+functio peek(lista<signatus> xs) → vacuum { nota xs.longitudo() }\n\
+functio peek_ref(de lista<signatus> xs) → vacuum { nota xs.longitudo() }\n\
+functio make() → lista<signatus> { redde [1, 2] }\n";
 
 fn call(body: &str) -> String {
-    format!("{DEFS}incipit {{\n    varia lista<numerus> a ← [1, 2, 3]\n    {body}\n}}")
+    format!("{DEFS}incipit {{\n    varia lista<signatus> a ← [1, 2, 3]\n    {body}\n}}")
 }
 
 #[test]
@@ -132,14 +132,14 @@ fn temporary_with_matching_own_or_copy_marker_is_accepted() {
     );
 }
 
-const GENUS: &str = "genus Box {\n    varia numerus n\n    \
-functio fill(varia lista<numerus> ys) → vacuum { ys.appende(1) }\n    \
-functio take(own lista<numerus> ys) → vacuum { nota ys.longitudo() }\n    \
-functio look(lista<numerus> ys) → vacuum { nota ys.longitudo() }\n}\n";
+const GENUS: &str = "genus Box {\n    varia signatus n\n    \
+functio fill(varia lista<signatus> ys) → vacuum { ys.appende(1) }\n    \
+functio take(own lista<signatus> ys) → vacuum { nota ys.longitudo() }\n    \
+functio look(lista<signatus> ys) → vacuum { nota ys.longitudo() }\n}\n";
 
 fn method(body: &str) -> String {
     format!(
-        "{GENUS}incipit {{\n    varia lista<numerus> a ← [1]\n    varia Box b ← Box {{ n = 1 }}\n    {body}\n}}"
+        "{GENUS}incipit {{\n    varia lista<signatus> a ← [1]\n    varia Box b ← Box {{ n = 1 }}\n    {body}\n}}"
     )
 }
 
@@ -173,32 +173,32 @@ fn method_receiver_carries_no_marker_and_intrinsics_are_exempt() {
     let _ = analyze_ok_la(&method("nota a.longitudo()"));
 }
 
-const APPLY: &str = "functio apply((varia lista<numerus>) → vacuum f, varia lista<numerus> xs) → vacuum {\n    f(varia xs)\n}\n";
+const APPLY: &str = "functio apply((varia lista<signatus>) → vacuum f, varia lista<signatus> xs) → vacuum {\n    f(varia xs)\n}\n";
 
 #[test]
 fn function_value_calls_use_the_function_type_modes() {
     let _ = analyze_ok_la(&format!(
-        "{DEFS}{APPLY}incipit {{\n    varia lista<numerus> a ← [1]\n    apply(bump, varia a)\n}}"
+        "{DEFS}{APPLY}incipit {{\n    varia lista<signatus> a ← [1]\n    apply(bump, varia a)\n}}"
     ));
     for (call, expected) in [
         ("f(xs)", DiagnosticId::CallMarkerMissing),
         ("f(own xs)", DiagnosticId::CallMarkerMismatch),
     ] {
         let source = format!(
-            "{DEFS}functio apply((varia lista<numerus>) → vacuum f, varia lista<numerus> xs) → vacuum {{\n    {call}\n}}\nincipit {{ }}"
+            "{DEFS}functio apply((varia lista<signatus>) → vacuum f, varia lista<signatus> xs) → vacuum {{\n    {call}\n}}\nincipit {{ }}"
         );
         assert_rejects_with_id_la(&source, expected);
     }
     // The type declares no mode: any mutating marker is on a read-only slot.
     let source = format!(
-        "{DEFS}functio apply((lista<numerus>) → vacuum f, varia lista<numerus> xs) → vacuum {{\n    f(varia xs)\n}}\nincipit {{ }}"
+        "{DEFS}functio apply((lista<signatus>) → vacuum f, varia lista<signatus> xs) → vacuum {{\n    f(varia xs)\n}}\nincipit {{ }}"
     );
     assert_rejects_with_id_la(
         &source,
         radix_diagnostics::DiagnosticId::CallMarkerOnReadOnly,
     );
     let source = format!(
-        "{DEFS}functio apply((lista<numerus>) → vacuum f, lista<numerus> xs) → vacuum {{\n    f(de xs)\n}}\nincipit {{ }}"
+        "{DEFS}functio apply((lista<signatus>) → vacuum f, lista<signatus> xs) → vacuum {{\n    f(de xs)\n}}\nincipit {{ }}"
     );
     let _ = analyze_ok_la(&source);
 }
@@ -207,7 +207,7 @@ fn function_value_calls_use_the_function_type_modes() {
 fn function_typed_field_calls_use_the_function_type_modes() {
     let src = |call: &str| {
         format!(
-            "{DEFS}genus Hook {{\n    varia (varia lista<numerus>) → vacuum act\n}}\nincipit {{\n    varia lista<numerus> a ← [1]\n    varia Hook h ← Hook {{ act = bump }}\n    {call}\n}}"
+            "{DEFS}genus Hook {{\n    varia (varia lista<signatus>) → vacuum act\n}}\nincipit {{\n    varia lista<signatus> a ← [1]\n    varia Hook h ← Hook {{ act = bump }}\n    {call}\n}}"
         )
     };
     let _ = analyze_ok_la(&src("h.act(varia a)"));
@@ -228,11 +228,11 @@ fn analyze_en(source: &str) -> crate::test_support::AnalyzedFixture {
 
 fn diagnostic_ids_en(call: &str) -> Vec<DiagnosticId> {
     let source = format!(
-        "fn bump(mut list<int> xs) → void {{ xs[0] ← 9 }}\n\
-fn eat(own list<int> xs) → void {{ print xs[0] }}\n\
-fn dup(copy list<int> xs) → void {{ print xs[0] }}\n\
-fn peek(list<int> xs) → void {{ print xs[0] }}\n\
-main {{\n    mut list<int> a ← [1, 2]\n    {call}\n}}\n"
+        "fn bump(mut list<signed> xs) → void {{ xs[0] ← 9 }}\n\
+fn eat(own list<signed> xs) → void {{ print xs[0] }}\n\
+fn dup(copy list<signed> xs) → void {{ print xs[0] }}\n\
+fn peek(list<signed> xs) → void {{ print xs[0] }}\n\
+main {{\n    mut list<signed> a ← [1, 2]\n    {call}\n}}\n"
     );
     analyze_en(&source)
         .diagnostics

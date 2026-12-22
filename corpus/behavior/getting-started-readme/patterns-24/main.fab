@@ -12,11 +12,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int left ← 3
-    let int right ← 7
-    let list<int> values ← [1, 5, 12]
-    let int high ← left ⊔ right
-    let list<int> clamped ← values ⊔ 4 ⊓ 8
+    let signed left ← 3
+    let signed right ← 7
+    let list<signed> values ← [1, 5, 12]
+    let signed high ← left ⊔ right
+    let list<signed> clamped ← values ⊔ 4 ⊓ 8
     console.out ⇇ "§\n"(high)
     console.out ⇇ "§\n"(clamped)
 }

@@ -158,8 +158,8 @@ fn a_map_reaching_a_genus_extraction_decodes_with_value_defaults() {
     // primitive field with its natural zero under the value policy.
     let source = en("
 class Punctum {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
 main {
@@ -182,10 +182,10 @@ main {
 fn tagged_genus_value_uses_recovery_and_same_genus_round_trips() {
     let source = en("
 class Punctum {
-    mut int x
+    mut signed x
 }
 class Other {
-    mut int id
+    mut signed id
 }
 main {
     let Punctum original ← Punctum { x = 3 }
@@ -211,7 +211,7 @@ fn json_genus_decoding_matches_the_runner_field_policy() {
 class Payload {
     @ json { name = "wire" }
     mut string id
-    mut int count
+    mut signed count
     mut bool ok
 }
 
@@ -235,7 +235,7 @@ main {
 class Payload {
     @ json { name = "wire" }
     mut string id
-    mut int count
+    mut signed count
     mut bool ok
 }
 
@@ -259,11 +259,11 @@ fn elementwise_dynamic_container_conversion_takes_the_recovery() {
     let list = en("
 main {
     let list<value> raw ← [\"5\"]
-    let list<int> parsed ← raw ↦ list<int> ⊥ [0]
+    let list<signed> parsed ← raw ↦ list<signed> ⊥ [0]
     print parsed
 }
 ");
-    let code = emit(&list).expect("a list of value to a list of int emits Racket");
+    let code = emit(&list).expect("a list of value to a list of signed emits Racket");
     let Some((stdout, stderr)) = racket(&code) else {
         return;
     };
@@ -274,11 +274,11 @@ main {
     let map<string, value> raw ← { \"count\": \"5\" }
     let map<string, int> fallback ← { \"count\": 0 }
     let map<string, int> parsed ← raw ↦ map<string, int> ⊥ fallback
-    let list<int> values ← parsed ↦ list<int>
+    let list<signed> values ← parsed ↦ list<signed>
     print values
 }
 ");
-    let code = emit(&map).expect("a map of value to a map of int emits Racket");
+    let code = emit(&map).expect("a map of value to a map of signed emits Racket");
     let Some((stdout, stderr)) = racket(&code) else {
         return;
     };
@@ -340,7 +340,7 @@ fn json_genus_missing_nullable_field_defaults_instead_of_failing() {
 @ json
 class Payload {
     mut string id
-    mut int ∪ none count
+    mut signed ∪ none count
 }
 
 main {
@@ -382,7 +382,7 @@ fn external_racket_build_links_siblings_and_rejects_missing_modules() {
     assert!(!product.exists());
     std::fs::write(
         src.join("util.fab"),
-        "@ public\nfn twice(int n) → int { return n * 2 }\n",
+        "@ public\nfn twice(signed n) → signed { return n * 2 }\n",
     )
     .unwrap();
     for alias in ["sexp", "rkt", "racket", "lisp"] {

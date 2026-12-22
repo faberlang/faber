@@ -150,7 +150,7 @@ A capture boundary reifies exits into a disjoint sum:
 
 +++ faber
 # Inline code comment stays in EXAMPLE, not scraped as header prose.
-fn half(int n) → int {
+fn half(signed n) → signed {
     if n > 0 {
         return n
     }

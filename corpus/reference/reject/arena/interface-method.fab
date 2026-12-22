@@ -16,7 +16,7 @@ check_only = true
 
 +++ faber
 interface Reader {
-    fn read() arena → int
+    fn read() arena → signed
 }
 
 main {}

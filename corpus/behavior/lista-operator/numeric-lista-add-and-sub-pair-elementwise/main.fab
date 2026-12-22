@@ -6,10 +6,10 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio addita(lista<numerus> a, lista<numerus> b) → lista<numerus> {
+functio addita(lista<signatus> a, lista<signatus> b) → lista<signatus> {
     redde a + b
 }
 
-functio subtrahe(lista<numerus> a, lista<numerus> b) → lista<numerus> {
+functio subtrahe(lista<signatus> a, lista<signatus> b) → lista<signatus> {
     redde a - b
 }

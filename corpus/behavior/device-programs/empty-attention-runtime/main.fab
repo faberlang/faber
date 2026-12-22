@@ -14,7 +14,7 @@ kernel attend<size Rows>(tensor<f32, [1, 1, Rows, 2]> q, mut tensor<f32, [1, 4, 
     return q.attention<via causal>(k, v, scale, valid, pos)
 }
 
-fn runtime(int n) → int {
+fn runtime(signed n) → signed {
     return n
 }
 

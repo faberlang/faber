@@ -245,22 +245,22 @@ fn contains_iteration(block: &radix_hir::HirBlock) -> bool {
 fn policy_generic_specializes_distinct_policies_forwards_and_swaps_simultaneously() {
     let mut fixture = analyze_source_for_target_la(
         r#"
-functio pair<via A, via B>(numerus x) → numerus {
+functio pair<via A, via B>(signatus x) → signatus {
     redde x
 }
 
-functio swap<via A, via B>(numerus x) → numerus {
+functio swap<via A, via B>(signatus x) → signatus {
     redde pair<via B, via A>(x)
 }
 
-functio outer<via V>(numerus x) → numerus {
+functio outer<via V>(signatus x) → signatus {
     redde swap<via V, via maxima>(x)
 }
 
 incipit {
-    sit numerus a ← outer<via summa>(1)
-    sit numerus b ← outer<via summa>(2)
-    sit numerus c ← outer<via minima>(3)
+    sit signatus a ← outer<via summa>(1)
+    sit signatus b ← outer<via summa>(2)
+    sit signatus c ← outer<via minima>(3)
 }
 "#,
         Target::MirClif,
@@ -679,10 +679,10 @@ ordo Layout {
     half
 }
 
-functio compute<via L ∈ Layout = interleaved>(numerus x) → numerus {
-    sit numerus p ← L ≡ half ✓ (x + 100) ✗ (x + 200)
+functio compute<via L ∈ Layout = interleaved>(signatus x) → signatus {
+    sit signatus p ← L ≡ half ✓ (x + 100) ✗ (x + 200)
     sit bivalens flag ← L ≢ half
-    varia numerus bonus ← 0
+    varia signatus bonus ← 0
     si L ≡ half {
         bonus ← 300
     } secus {
@@ -702,8 +702,8 @@ functio compute<via L ∈ Layout = interleaved>(numerus x) → numerus {
 }
 
 incipit {
-    sit numerus a ← compute(1)
-    sit numerus b ← compute<via half>(2)
+    sit signatus a ← compute(1)
+    sit signatus b ← compute<via half>(2)
     nota a
     nota b
 }
@@ -928,9 +928,9 @@ fn localized_direction_policy_predicates_and_dispatches_fold_to_member_values() 
     config.locale_pack = Some(pack);
     let mut fixture = crate::test_support::analyze_source_with_config(
         r#"
-fn adjust<via Dir ∈ [asc, desc] = asc>(int x) → int {
-    let int sign ← Dir ≡ asc ✓ 1 ✗ -1
-    mut int bonus ← 0
+fn adjust<via Dir ∈ [asc, desc] = asc>(signed x) → signed {
+    let signed sign ← Dir ≡ asc ✓ 1 ✗ -1
+    mut signed bonus ← 0
 
     if Dir ≢ asc {
         bonus ← 10
@@ -939,11 +939,11 @@ fn adjust<via Dir ∈ [asc, desc] = asc>(int x) → int {
     return x * sign + bonus
 }
 
-fn forward_asc<via Sub ∈ [asc]>(int x) → int {
+fn forward_asc<via Sub ∈ [asc]>(signed x) → signed {
     return adjust<via Sub>(x)
 }
 
-fn route<via Dir ∈ [asc, desc] = desc>(int x) → int {
+fn route<via Dir ∈ [asc, desc] = desc>(signed x) → signed {
     match Dir {
         case asc {
             return x + 1
@@ -1015,7 +1015,7 @@ fn operator_policy_specialization_rewrites_reduce_scan_and_sort_heads_and_reject
     let mut fixture = crate::test_support::analyze_source_with_config(
         r#"
 class Item {
-    let int score
+    let signed score
 }
 
 fn reduce_rows<size R, size C, via Op>(tensor<f32, [R, C]> x) → tensor<f32, [R]> {
@@ -1261,7 +1261,7 @@ incipit {
 fn specialization_absorbs_bottom_in_union_results() {
     let mut fixture = crate::test_support::analyze_source_la(
         r#"@ radix lane "air"
-functio value<T>(numerus x) → T ∪ numerus { redde x }
+functio value<T>(signatus x) → T ∪ numerus { redde x }
 incipit { sit _ x ← value<numquam>(1) nota x }"#,
     );
     assert!(fixture.result.is_ok(), "{:?}", fixture.result.diagnostics);
@@ -1298,7 +1298,7 @@ fn specialization_canonicalizes_empty_promise_error() {
     let mut fixture = crate::test_support::analyze_source_la(
         r#"@ radix lane "air"
 functio identity<E>(fiet<numerus ⇥ E> p) → fiet<numerus ⇥ E> { redde p }
-functio caller(fiet<numerus> p) → fiet<numerus> { redde identity<numquam>(p) }"#,
+functio caller(fiet<signatus> p) → fiet<signatus> { redde identity<numquam>(p) }"#,
     );
     assert!(fixture.result.is_ok(), "{:?}", fixture.result.diagnostics);
     let mut hir = fixture.result.hir.take().unwrap();

@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E0505"]
 
 +++ faber
-functio bad<T>(tensor<T, [2]> x) → numerus {
+functio bad<T>(tensor<T, [2]> x) → signatus {
     redde T
 }

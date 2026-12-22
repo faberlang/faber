@@ -20,7 +20,7 @@ importa ex "norma:console"
 # This exemplum intentionally fails to compile: a reduce expression is never
 # written in a loop header. Bind the reduced value to a name, then loop over it.
 incipit {
-    sit lista<numerus> xs ← [3, 1, 2]
+    sit lista<signatus> xs ← [3, 1, 2]
 
     itera ex reducta via summa ex xs sit x {
         console.out ⇇ "§\n"(x)

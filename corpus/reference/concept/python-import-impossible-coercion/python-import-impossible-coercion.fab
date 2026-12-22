@@ -24,6 +24,6 @@ import from "norma:console"
 import python "os.path" let p
 
 main {
-    let int sep ← p.sep
+    let signed sep ← p.sep
     console.out ⇇ "§\n"(sep)
 }

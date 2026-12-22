@@ -14,14 +14,14 @@ implendum Salutans {
     functio saluta() → textus
 }
 
-functio early(Nomen x) → numerus {
+functio early(Nomen x) → signatus {
     redde 1
 }
 
-functio peek<T>(Nomen ∩ T x) → numerus {
+functio peek<T>(Nomen ∩ T x) → signatus {
     redde 0
 }
 
-functio caller(Nomen ∩ Salutans ns) → numerus {
+functio caller(Nomen ∩ Salutans ns) → signatus {
     redde peek(ns)
 }

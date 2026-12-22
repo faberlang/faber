@@ -21,7 +21,7 @@ stderr_contains = ["rust_reduction_expression_reached_codegen_not_yet"]
 
 +++ faber
 genus Item {
-    sit numerus score
+    sit signatus score
 }
 
 @ publica

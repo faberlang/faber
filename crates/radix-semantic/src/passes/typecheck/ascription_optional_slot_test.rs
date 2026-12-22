@@ -18,7 +18,7 @@ fn rejects(result: &crate::SemanticResult) {
 fn ascribed_list_with_wrong_element_still_rejects() {
     rejects(&compile(
         r#"incipit {
-  sit lista<numerus ∪ nihil> xs ← [nulla, "x"] ∷ lista<numerus ∪ nihil>
+  sit lista<signatus ∪ nihil> xs ← [nulla, "x"] ∷ lista<signatus ∪ nihil>
   nota xs
 }"#,
     ));

@@ -28,7 +28,7 @@ fn cancel_offset<size N>(tensor<f32, [N]> value) → tensor<f32, [N]> {
     return value
 }
 
-fn runtime_size(int value) → int {
+fn runtime_size(signed value) → signed {
     return value
 }
 
@@ -45,7 +45,7 @@ main {
     let tensor<f32, [0]> zero ← empty_flat ↦ tensor<f32, [0]>
     let tensor<f32, [0]> canceled ← cancel_offset(zero)
     console.out ⇇ "§\n"(canceled.shape()[0])
-    let int n ← runtime_size(4)
+    let signed n ← runtime_size(4)
     let tensor<f32, [size (n - 1)]> dynamic ← three_values ↦ tensor<f32, [size (n - 1)]>
     let tensor<f32, [size (n - 1)]> dynamic_tail ← drop_one(dynamic)
     console.out ⇇ "§\n"(dynamic_tail.shape()[0])

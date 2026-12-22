@@ -4,11 +4,11 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-fn put_score(mut map<string, int> scores, string name, int value) → void {
+fn put_score(mut map<string, signed> scores, string name, signed value) → void {
     scores[name] ← value
 }
 
-fn read_score(mut map<string, int> scores, string name) → int {
+fn read_score(mut map<string, signed> scores, string name) → signed {
     scores["touch"] ← 0
     scores.delete("touch")
     return scores[name]
@@ -29,7 +29,7 @@ fn add_name(mut set<string> names, string name) → void {
 }
 
 main {
-    mut map<string, int> scores ← empty
+    mut map<string, signed> scores ← empty
     put_score(mut scores, "alice", 10)
     put_score(mut scores, "bob", 20)
     console.write_line("map_len=§"(scores.length()))

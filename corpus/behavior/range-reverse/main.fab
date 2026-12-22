@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn walk_neg_wide(int a, int b, unsigned[128] stride) → void {
+fn walk_neg_wide(signed a, signed b, unsigned[128] stride) → void {
     for reverse a … b step stride let i {
         console.out ⇇ "w§\n"(i)
     }
@@ -34,7 +34,7 @@ main {
         console.out ⇇ "l§:§\n"(i, j)
     }
 
-    let int total ← reduce via sum reverse 1 … 7
+    let signed total ← reduce via sum reverse 1 … 7
     console.out ⇇ "r§\n"(total)
 
     walk_neg_wide(-5, 3, 4)

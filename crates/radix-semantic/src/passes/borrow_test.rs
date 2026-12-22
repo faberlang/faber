@@ -1564,7 +1564,7 @@ fn reports_conversion_assign_through_ref_parameter() {
     // ownership-mode pass must flag an assignment through a `de` parameter
     // regardless of which operator was written.
     let source = r#"
-genus Punctum { varia numerus x }
+genus Punctum { varia signatus x }
 functio mutate(de Punctum p) → vacuum {
   p.x ↤ "2"
 }

@@ -10,7 +10,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn grena_futurum(int n) stream → int {
+fn grena_futurum(signed n) stream → signed {
     for exclusive n let i {
         yield i
     }

@@ -7,18 +7,18 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio adde_unum(numerus ego) → numerus {
+functio adde_unum(signatus ego) → signatus {
     redde ego + 1
 }
 
-functio ex_sit() → numerus {
-    sit numerus ego ← 10
-    sit numerus self ← 2
+functio ex_sit() → signatus {
+    sit signatus ego ← 10
+    sit signatus self ← 2
     redde ego + self
 }
 
-functio ex_varia() → numerus {
-    varia numerus ego ← 3
+functio ex_varia() → signatus {
+    varia signatus ego ← 3
 
     si verum {
         ego ← ego + 4

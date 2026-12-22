@@ -10,12 +10,12 @@ stderr_contains = "list add length mismatch"
 # Elementwise arithmetic on queues with different live lengths aborts the
 # run; nothing is printed.
 incipit {
-    varia queue<numerus> q ← vacua
+    varia queue<signatus> q ← vacua
     q.appende(1)
     q.appende(2)
-    varia queue<numerus> r ← vacua
+    varia queue<signatus> r ← vacua
     r.appende(10)
-    sit queue<numerus> ? ← q + r
+    sit queue<signatus> ? ← q + r
 }
 
 +++ text stdout

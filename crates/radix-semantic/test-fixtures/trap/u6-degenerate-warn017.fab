@@ -6,7 +6,7 @@ locale = "en"
 # as the uninhabited `never` and WARN036 (`trap_error_channel_empty`) fires
 # instead of an inference error.
 
-fn infallible() → int {
+fn infallible() → signed {
     return 42
 }
 

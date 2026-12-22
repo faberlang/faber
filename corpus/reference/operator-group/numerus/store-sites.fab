@@ -55,7 +55,7 @@ main {
     console.out ⇇ "§\n"(wrap_at_return())
     console.out ⇇ "§\n"(clamp_at_argument(250 + 10))
     console.out ⇇ "§\n"(clamp_at_argument(5))
-    let int v ← 250 + 10
+    let signed v ← 250 + 10
     let Gauge gauge ← Gauge { level = v, tag = v }
     console.out ⇇ "§\n"(gauge)
     let list<saturating<u8>> levels ← [250 + 10, 5 - 10]

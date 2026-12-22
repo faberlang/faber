@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E0900"]
 
 +++ faber
-functio f(de lista<numerus> x) → lista<numerus> { redde x } incipit { sit (lista<numerus>) → lista<numerus> g ← f }
+functio f(de lista<signatus> x) → lista<signatus> { redde x } incipit { sit (lista<signatus>) → lista<signatus> g ← f }

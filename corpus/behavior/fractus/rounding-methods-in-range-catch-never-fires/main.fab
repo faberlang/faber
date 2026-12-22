@@ -9,28 +9,28 @@ importa ex "norma:console"
 
 # Infallible rounding methods do not invoke the wrappers' catch handler.
 
-functio prop_pavimentum(fractus x) → numerus ⇥ textus {
+functio prop_pavimentum(fractus x) → signatus ⇥ textus {
     redde x.floor()
 }
 
-functio prop_rotunda(fractus x) → numerus ⇥ textus {
+functio prop_rotunda(fractus x) → signatus ⇥ textus {
     redde x.round()
 }
 
-functio prop_tectum(fractus x) → numerus ⇥ textus {
+functio prop_tectum(fractus x) → signatus ⇥ textus {
     redde x.ceiling()
 }
 
-functio prop_trunca(fractus x) → numerus ⇥ textus {
+functio prop_trunca(fractus x) → signatus ⇥ textus {
     redde x.truncate()
 }
 
 functio check_all(fractus x) → textus {
     fac {
-        sit numerus a ← prop_pavimentum(x)
-        sit numerus b ← prop_rotunda(x)
-        sit numerus c ← prop_tectum(x)
-        sit numerus d ← prop_trunca(x)
+        sit signatus a ← prop_pavimentum(x)
+        sit signatus b ← prop_rotunda(x)
+        sit signatus c ← prop_tectum(x)
+        sit signatus d ← prop_trunca(x)
         redde "ok"
     } cape e {
         redde "caught"

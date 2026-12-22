@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio doubled(copia<numerus> s) → copia<numerus> {
-    redde s.mappata(functio (numerus n) ∴ n * 2)
+functio doubled(copia<signatus> s) → copia<signatus> {
+    redde s.mappata(functio (signatus n) ∴ n * 2)
 }

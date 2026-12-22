@@ -42,7 +42,7 @@ fn io_fault(value raw) → fault.IoFault {
 # (terminate the child). Both call the same `processus:*` routes by pid.
 @ public
 class Subprocess {
-    mut int pid
+    mut signed pid
 }
 
 # Options for `capture_with`. Every field defaults, so a caller sets only what
@@ -55,7 +55,7 @@ class CaptureOptions {
     mut string stdin = ""
     mut string cwd = ""
     mut map<string, string> env = empty
-    mut int timeout_ms = -1
+    mut signed timeout_ms = -1
     mut bool raw = false
 }
 
@@ -81,7 +81,7 @@ class SpawnOptions {
 # Param named `args` because `argumenta` is TokenKind::Argumenta.
 @ public
 fn spawn(list<string> args) → Subprocess ⇥ fault.IoFault {
-    let int child ↤ call 'processus:genera' (args)
+    let signed child ↤ call 'processus:genera' (args)
     return Subprocess { pid ← child }
 }
 
@@ -92,7 +92,7 @@ fn spawn(list<string> args) → Subprocess ⇥ fault.IoFault {
 fn spawn_with(list<string> args, SpawnOptions options) → Subprocess ⇥ fault.IoFault {
     let list<value> opts ← [options.cwd ↦ value, options.env ↦ value, options.new_process_group ↦ value]
     let list<value> opener ← [args ↦ value, opts ↦ value]
-    let int child ↤ call 'processus:genera' (opener)
+    let signed child ↤ call 'processus:genera' (opener)
     return Subprocess { pid ← child }
 }
 
@@ -106,8 +106,8 @@ fn spawn_with(list<string> args, SpawnOptions options) → Subprocess ⇥ fault.
 
 # Block until the child exits; returns its exit code (-1 if signal-killed)
 @ public
-fn wait(Subprocess child) → int ⇥ fault.IoFault {
-    return call 'processus:exspecta' (child.pid) ↦ int
+fn wait(Subprocess child) → signed ⇥ fault.IoFault {
+    return call 'processus:exspecta' (child.pid) ↦ signed
 }
 
 # =========================================================================
@@ -135,8 +135,8 @@ fn kill(Subprocess child) → void ⇥ fault.IoFault {
 # lista<string | nihil | tabula> is untyped, so they stay off the
 # surface until a later typed record (R1: one meaning).
 @ public
-fn detach(list<string> args) → int ⇥ fault.IoFault {
-    return call 'processus:dimitte' (args) ↦ int
+fn detach(list<string> args) → signed ⇥ fault.IoFault {
+    return call 'processus:dimitte' (args) ↦ signed
 }
 
 # Execute an argv vector directly and capture status, stdout, and stderr.
@@ -249,8 +249,8 @@ fn chdir(string path) → void ⇥ fault.IoFault {
 
 # Get process ID
 @ public
-fn pid() → int {
-    return call 'processus:identitas' ↦ int
+fn pid() → signed {
+    return call 'processus:identitas' ↦ signed
 }
 
 # =========================================================================
@@ -275,7 +275,7 @@ fn argv() → list<string> {
 
 # Exit process with code (never returns)
 @ public
-fn exit_process(int code) → never {
+fn exit_process(signed code) → never {
     let void ? ← call 'processus:exi' (code) ↦ void
     panic "process exit returned unexpectedly"
 }

@@ -45,37 +45,37 @@ fn format_idempotent(source: &str) -> String {
 #[test]
 fn bare_class_fields_pack_tightly_while_methods_stay_separated() {
     let source = "class Point {
-    mut int x
+    mut signed x
 
-    mut int y
+    mut signed y
 
 
 
-    mut int z
+    mut signed z
 
-    fn doubled() → int {
+    fn doubled() → signed {
         return self.x * 2
     }
 }
 
 main {
     mut Point p ← Point { x = 1, y = 2, z = 3 }
-    let int ? ← p.doubled()
+    let signed ? ← p.doubled()
 }
 ";
     let expected = "class Point {
-    mut int x
-    mut int y
-    mut int z
+    mut signed x
+    mut signed y
+    mut signed z
 
-    fn doubled() → int {
+    fn doubled() → signed {
         return self.x * 2
     }
 }
 
 main {
     mut Point p ← Point { x = 1, y = 2, z = 3 }
-    let int ? ← p.doubled()
+    let signed ? ← p.doubled()
 }
 ";
     assert_eq!(format_idempotent(source), expected);
@@ -84,17 +84,17 @@ main {
 #[test]
 fn class_fields_without_blank_lines_stay_tight() {
     let source = "class Point {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 
-    fn doubled() → int {
+    fn doubled() → signed {
         return self.x * 2
     }
 }
 
 main {
     mut Point p ← Point { x ← 1, y ← 2 }
-    let int ? ← p.doubled()
+    let signed ? ← p.doubled()
 }
 ";
     assert_eq!(format_idempotent(source), source);
@@ -104,29 +104,29 @@ main {
 fn no_blank_line_follows_the_opening_brace_of_a_class() {
     let source = "class Point {
 
-    mut int x
+    mut signed x
 
-    fn doubled() → int {
+    fn doubled() → signed {
         return self.x * 2
     }
 }
 
 main {
     mut Point p ← Point { x = 1 }
-    let int ? ← p.doubled()
+    let signed ? ← p.doubled()
 }
 ";
     let expected = "class Point {
-    mut int x
+    mut signed x
 
-    fn doubled() → int {
+    fn doubled() → signed {
         return self.x * 2
     }
 }
 
 main {
     mut Point p ← Point { x = 1 }
-    let int ? ← p.doubled()
+    let signed ? ← p.doubled()
 }
 ";
     assert_eq!(format_idempotent(source), expected);
@@ -182,10 +182,10 @@ main {
 fn commented_members_get_a_blank_line_above_the_comment() {
     let source = "class Point {
     # the x axis
-    mut int x
+    mut signed x
     # the y axis
-    mut int y
-    mut int z
+    mut signed y
+    mut signed z
 }
 
 enum Color {
@@ -196,18 +196,18 @@ enum Color {
 
 main {
     mut Point p ← Point { x ← 1, y ← 2, z ← 3 }
-    let int ? ← p.x
+    let signed ? ← p.x
     mut Color c ← Blue
     let Color ? ← c
 }
 ";
     let expected = "class Point {
     # the x axis
-    mut int x
+    mut signed x
 
     # the y axis
-    mut int y
-    mut int z
+    mut signed y
+    mut signed z
 }
 
 enum Color {
@@ -219,7 +219,7 @@ enum Color {
 
 main {
     mut Point p ← Point { x ← 1, y ← 2, z ← 3 }
-    let int ? ← p.x
+    let signed ? ← p.x
     mut Color c ← Blue
     let Color ? ← c
 }

@@ -582,7 +582,7 @@ fn a_failed_case_reports_its_message_and_keeps_the_output_it_printed() {
 #[test]
 fn an_overrunning_case_is_killed_and_fails_without_ending_the_run() {
     let report = run_english(
-        "test \"spins\" timeout 1 {\n    mut int i ← 0\n    for ∞ while true { i ← i + 1 }\n}\n\ntest \"after\" {\n    assert 1 ≡ 1\n}\n",
+        "test \"spins\" timeout 1 {\n    mut signed i ← 0\n    for ∞ while true { i ← i + 1 }\n}\n\ntest \"after\" {\n    assert 1 ≡ 1\n}\n",
         &super::TestRunOptions::default(),
     );
     assert_eq!(report.failed(), 1, "{report:?}");
@@ -601,7 +601,7 @@ fn an_overrunning_case_is_killed_and_fails_without_ending_the_run() {
 fn a_call_the_jit_does_not_serve_blocks_only_the_case_that_reaches_it() {
     crate::commands::configure_embedded_library_fallback_if_needed(true);
     let report = run_english(
-        "import from \"norma:random\" random\n\ntest \"draws\" {\n    random.seed(7)\n    let int drawn ← random.random_int(1, 9)\n    assert drawn ≽ 1\n}\n\ntest \"plain\" {\n    assert 1 ≡ 1\n}\n",
+        "import from \"norma:random\" random\n\ntest \"draws\" {\n    random.seed(7)\n    let signed drawn ← random.random_int(1, 9)\n    assert drawn ≽ 1\n}\n\ntest \"plain\" {\n    assert 1 ≡ 1\n}\n",
         &super::TestRunOptions::default(),
     );
     assert_eq!(report.passed(), 1, "{report:?}");
@@ -629,12 +629,12 @@ fn standalone_temp_dir(label: &str) -> tempfile::TempDir {
 fn write_standalone_chain(dir: &std::path::Path) {
     fs::write(
         dir.join("inner.fab"),
-        "@ public\nfn seven() → int {\n    return 7\n}\n",
+        "@ public\nfn seven() → signed {\n    return 7\n}\n",
     )
     .expect("inner.fab");
     fs::write(
         dir.join("helper.fab"),
-        "import from \"./inner\" inner\n\n@ public\nfn seven() → int {\n    return inner.seven()\n}\n",
+        "import from \"./inner\" inner\n\n@ public\nfn seven() → signed {\n    return inner.seven()\n}\n",
     )
     .expect("helper.fab");
 }
@@ -688,7 +688,7 @@ locale = "en"
 import from "./helper" helper
 
 @ public
-fn value() → int {
+fn value() → signed {
     return helper.seven()
 }
 
@@ -722,7 +722,7 @@ locale = "en"
 import from "./helper" helper
 
 @ public
-fn value() → int {
+fn value() → signed {
     return helper.seven()
 }
 
@@ -790,7 +790,7 @@ locale = "en"
 
 +++ faber
 @ public
-fn value() → int {
+fn value() → signed {
     return 1
 }
 

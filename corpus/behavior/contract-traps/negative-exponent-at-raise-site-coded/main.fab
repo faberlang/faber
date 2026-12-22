@@ -13,7 +13,7 @@ import from "norma:console"
 
 # A computed negative exponent at the power site delivers
 # `ArithmeticaFault.NegativeExponent`.
-fn power(int base, int exponent) → int ⇥ string {
+fn power(signed base, signed exponent) → signed ⇥ string {
     return base.power(exponent)
 }
 

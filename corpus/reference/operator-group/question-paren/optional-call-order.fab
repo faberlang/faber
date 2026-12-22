@@ -17,21 +17,21 @@ import from "norma:console"
 
 # Optional chains capture the receiver before evaluating their operands.
 
-type Op = (int) → int
+type Op = (signed) → signed
 
-fn identity(int x) → int {
+fn identity(signed x) → signed {
     return x
 }
 
 main {
-    mut list<int> ∪ none xs ← [10]
-    let () capture → int idx ← fn () capture → int {
+    mut list<signed> ∪ none xs ← [10]
+    let () capture → signed idx ← fn () capture → signed {
         xs ← null
         return 0
     }
     console.out ⇇ "§\n"(xs?[idx()])
     mut Op ∪ none f ← identity
-    let () capture → int arg ← fn () capture → int {
+    let () capture → signed arg ← fn () capture → signed {
         f ← null
         return 7
     }

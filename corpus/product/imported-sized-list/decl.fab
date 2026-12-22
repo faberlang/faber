@@ -9,14 +9,14 @@ locale = "en"
 
 @ public
 class Block {
-    let int scale
-    let list<int, [4]> qs
+    let signed scale
+    let list<signed, [4]> qs
 }
 
 @ public
-type Quad = list<int, [4]>
+type Quad = list<signed, [4]>
 
 @ public
-fn quad_sum(Quad q) → int {
+fn quad_sum(Quad q) → signed {
     return q[0] + q[1] + q[2] + q[3]
 }

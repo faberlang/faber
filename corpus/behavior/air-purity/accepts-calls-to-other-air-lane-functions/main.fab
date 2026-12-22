@@ -7,11 +7,11 @@ check_only = true
 
 +++ faber
 @ radix { lane = "air" }
-functio square(i32 x) → numerus {
+functio square(i32 x) → signatus {
     redde x * x
 }
 
 @ radix { lane = "air" }
-functio loss(i32 x) → numerus {
+functio loss(i32 x) → signatus {
     redde square(x)
 }

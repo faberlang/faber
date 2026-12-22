@@ -52,51 +52,51 @@ import from "norma:console"
 #   -1
 
 class Bag {
-    mut list<int> ∪ none items
+    mut list<signed> ∪ none items
 }
 
-fn make() → list<int> ∪ none {
+fn make() → list<signed> ∪ none {
     return [1, 2, 3]
 }
 
-fn size(list<int> ∪ none xs) → int {
+fn size(list<signed> ∪ none xs) → signed {
     if xs ⊭ none then return xs.length()
 
     return 0
 }
 
-fn held(list<int> ∪ none xs) → int {
+fn held(list<signed> ∪ none xs) → signed {
     if xs ⊭ none then return xs.length()
 
     return -1
 }
 
-fn make_empty() → list<int> ∪ none {
+fn make_empty() → list<signed> ∪ none {
     return empty
 }
 
 main {
-    let list<int> ∪ none declared ← [10, 20]
+    let list<signed> ∪ none declared ← [10, 20]
     console.out ⇇ "§\n"(size(declared))
-    mut list<int> ∪ none later ← null
+    mut list<signed> ∪ none later ← null
     later ← [4, 5, 6, 7]
     console.out ⇇ "§\n"(size(later))
     console.out ⇇ "§\n"(size([8, 9]))
-    let list<int> ∪ none returned ← make()
+    let list<signed> ∪ none returned ← make()
     console.out ⇇ "§\n"(size(returned))
     let Bag bag ← Bag { items = [1] }
     console.out ⇇ "§\n"(size(bag.items))
-    let list<int> ∪ none blank ← empty
+    let list<signed> ∪ none blank ← empty
     console.out ⇇ "§\n"(held(blank))
-    mut list<int> ∪ none refilled ← [1, 2]
+    mut list<signed> ∪ none refilled ← [1, 2]
     refilled ← empty
     console.out ⇇ "§\n"(held(refilled))
     console.out ⇇ "§\n"(held(empty))
-    let list<int> ∪ none made ← make_empty()
+    let list<signed> ∪ none made ← make_empty()
     console.out ⇇ "§\n"(held(made))
     let Bag empty_bag ← Bag { items = empty }
     console.out ⇇ "§\n"(held(empty_bag.items))
-    let list<int> ∪ none absent ← null
+    let list<signed> ∪ none absent ← null
     console.out ⇇ "§\n"(held(absent))
 }
 

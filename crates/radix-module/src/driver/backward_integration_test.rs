@@ -329,7 +329,7 @@ fn computed_list_indexes_lower() {
     for index in ["i", "i * k", "i * k + q"] {
         let source = format!(
             r#"
-fn lookup(list<f32> a, int i, int k, int q) → f32 {{
+fn lookup(list<f32> a, signed i, signed k, signed q) → f32 {{
     return a[{index}]
 }}
 "#

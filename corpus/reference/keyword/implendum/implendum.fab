@@ -56,7 +56,7 @@ interface Figurabile {
 }
 
 class Circulus implements Figurabile {
-    mut int radius = 10
+    mut signed radius = 10
 
     fn depinge() → void {
         console.out ⇇ "§\n"("circulus radius: §"(self.radius))
@@ -64,7 +64,7 @@ class Circulus implements Figurabile {
 }
 
 class Quadratum implements Figurabile {
-    mut int latus = 5
+    mut signed latus = 5
 
     fn depinge() → void {
         console.out ⇇ "§\n"("quadratum latus: §"(self.latus))

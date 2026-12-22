@@ -11,13 +11,13 @@ interface Empty {}
 interface Measured { const size N }
 interface AlsoMeasured { const size N }
 class Fixed implements Empty, Measured, AlsoMeasured { const size N = 3 }
-class Slot<size D> { let int id }
+class Slot<size D> { let signed id }
 
-fn consume<size D>(Slot<size D> slot, tensor<f32, [D]> shape) → int { return D }
-fn later<M implements Empty ∩ Measured>(Slot<size M.N> slot, tensor<f32, [M.N]> shape) → int {
+fn consume<size D>(Slot<size D> slot, tensor<f32, [D]> shape) → signed { return D }
+fn later<M implements Empty ∩ Measured>(Slot<size M.N> slot, tensor<f32, [M.N]> shape) → signed {
     return consume<size M.N>(slot, shape) + size M.N
 }
-fn duplicate<M implements Measured ∩ AlsoMeasured>(Slot<size M.N> slot, tensor<f32, [M.N]> shape) → int {
+fn duplicate<M implements Measured ∩ AlsoMeasured>(Slot<size M.N> slot, tensor<f32, [M.N]> shape) → signed {
     return consume<size M.N>(slot, shape) + size M.N
 }
 

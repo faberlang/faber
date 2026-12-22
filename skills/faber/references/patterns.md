@@ -19,7 +19,7 @@ Fences: a `fab` fence is a complete unit that passes `faber check`; a `text` fen
 Reading the claims: a `✗` marked **rejected** is a compile error today (the
 code is named); a plain `✗` compiles and is only non-canonical. A snippet shown
 without `main` is a function body or declaration fragment. Failable
-conversions (`↦` to a width that can fail, such as `"7" ↦ int`) must be handled
+conversions (`↦` to a width that can fail, such as `"7" ↦ signed`) must be handled
 in every function except `main`: `⊥ default`, or a `⇥ string` error
 channel on the function; the snippets below that omit the handler sit in
 `main`.
@@ -118,23 +118,23 @@ canon-violation · Evidence: `corpus/reference/operator-group/ergo/ergo-redde.fa
 
 ```text
 # ✗ rejected (E0428): invented optional suffix
-fn divide(int a, int b) → int? {
+fn divide(signed a, signed b) → signed? {
     …
 }
 
 # ✗ rejected (E0427): the null value word in type position
-fn divide(int a, int b) → int ∪ null {
+fn divide(signed a, signed b) → signed ∪ null {
     …
 }
 
 # ✓ union with the null type
-fn divide(int a, int b) → int ∪ none {
+fn divide(signed a, signed b) → signed ∪ none {
     …
 }
 ```
 
 ```fab
-fn divide(int a, int b) → int ∪ none {
+fn divide(signed a, signed b) → signed ∪ none {
     if b ≡ 0 then return null
     return a / b
 }
@@ -175,7 +175,7 @@ non-preferred · Evidence: `grammar/sources/source.fg` ("The typed zero `Type {}
 import from "norma:console"
 
 class Config {
-    let int count
+    let signed count
 }
 
 main {
@@ -202,49 +202,49 @@ let _ items ← empty
 let _ items ← []
 
 # ✓ declared type + empty initializer
-let list<int> items ← empty
+let list<signed> items ← empty
 ```
 
 ```fab
 import from "norma:console"
 
 main {
-    let list<int> items ← empty
+    let list<signed> items ← empty
     console.out ⇇ "§\n"(items)
 }
 ```
 
 ## optional-slot-sponte
 
-**Omittable `genus` fields use the optional-slot marker `optional` (la `sponte`), not a nullable union — the marker expresses omission, `∪ none` expresses absence. A `∪ none` field must still be written.** An omittable parameter is not spelled with the marker (that form is retired): declare a nullable type with a default, `int ∪ none page coalesce null`, so the declared type matches the body type.
+**Omittable `genus` fields use the optional-slot marker `optional` (la `sponte`), not a nullable union — the marker expresses omission, `∪ none` expresses absence. A `∪ none` field must still be written.** An omittable parameter is not spelled with the marker (that form is retired): declare a nullable type with a default, `signed ∪ none page coalesce null`, so the declared type matches the body type.
 
-non-preferred · Evidence: `corpus/reference/keyword/sponte/sponte.fab` (common-mistakes note); verified: `paginate()` against an `int ∪ none page` parameter is `E1323`, and `Q { name ← "x" }` against an `int ∪ none limit` field is `E0536`, while the field omission passes with `optional` and the parameter omission passes with `T ∪ none x coalesce null` (`corpus/behavior/call-defaults/an-omitted-bare-optional-parameter-is-null`)
+non-preferred · Evidence: `corpus/reference/keyword/sponte/sponte.fab` (common-mistakes note); verified: `paginate()` against an `signed ∪ none page` parameter is `E1323`, and `Q { name ← "x" }` against an `signed ∪ none limit` field is `E0536`, while the field omission passes with `optional` and the parameter omission passes with `T ∪ none x coalesce null` (`corpus/behavior/call-defaults/an-omitted-bare-optional-parameter-is-null`)
 
 ```text
 # ✗ nullable union modeling an omittable argument (callers still must pass `null`)
-fn paginate(int ∪ none page) → int {
+fn paginate(signed ∪ none page) → signed {
     …
 }
 
 # ✓ parameter default (`optional` on parameters is retired with E1889)
-fn paginate(int page coalesce 1) → int {
+fn paginate(signed page coalesce 1) → signed {
     …
 }
 
 # ✓ `optional` belongs on omittable class fields
 class Query {
     let string name
-    let int limit optional
+    let signed limit optional
 }
 ```
 
 ```fab
 class Query {
     let string name
-    let int limit optional
+    let signed limit optional
 }
 
-fn paginate(int page coalesce 1) → int {
+fn paginate(signed page coalesce 1) → signed {
     return page
 }
 ```
@@ -257,7 +257,7 @@ non-preferred · Evidence: `corpus/reference/operator-group/ergo/ergo-redde.fab`
 
 ```text
 # ✗ full block for a single-statement guard
-fn classify(int x) → string {
+fn classify(signed x) → string {
     if x ≺ 0 {
         return "negative"
     }
@@ -265,7 +265,7 @@ fn classify(int x) → string {
 }
 
 # ✓ compact valued return (`∴ expr`) and void return (`then return`)
-fn classify(int x) → string {
+fn classify(signed x) → string {
     if x ≺ 0 ∴ "negative"
     return "positive"
 }
@@ -279,24 +279,24 @@ fn bail(bool stop) → void {
 
 **When the conversion is the point of the line and the destination is an assignable place with a known type, use `place ↤ value` (optionally `⊥ default`) instead of routing `↦` and storing `←` separately.**
 
-non-preferred · Evidence: `idioms.md` (Conversion-Directed Assignment); `corpus/reference/operator-group/conversion-assign/conversio-assign.fab`; `grammar/sources/source.fg` `fixum_decl`, `assignment`, `inline_default` (`inline_default ::= '⊥' unary_expr`), and the Conversion-Directed Assignment prose. `↤` needs a concrete destination type: `let int total ↤ "7"` is legal, but an inferred slot (`let _ total ↤ "7"`) cannot supply the conversion target (`E0268`); `⊥` belongs to failable conversions (including the one `↤` performs) and failable calls, and is not a fallback on an ordinary `←` assignment. Apply `↤` only where its precondition genuinely holds — an assignable place with a known type where the conversion is the point of the line; otherwise explicit `↦` reads clearer.
+non-preferred · Evidence: `idioms.md` (Conversion-Directed Assignment); `corpus/reference/operator-group/conversion-assign/conversio-assign.fab`; `grammar/sources/source.fg` `fixum_decl`, `assignment`, `inline_default` (`inline_default ::= '⊥' unary_expr`), and the Conversion-Directed Assignment prose. `↤` needs a concrete destination type: `let signed total ↤ "7"` is legal, but an inferred slot (`let _ total ↤ "7"`) cannot supply the conversion target (`E0268`); `⊥` belongs to failable conversions (including the one `↤` performs) and failable calls, and is not a fallback on an ordinary `←` assignment. Apply `↤` only where its precondition genuinely holds — an assignable place with a known type where the conversion is the point of the line; otherwise explicit `↦` reads clearer.
 
 ```text
 # (in main — see the failable-conversion note in the preamble)
 # ✗ typed declaration, explicit route + store (declaration form — most of the live family)
-let int total ← "7" ↦ int
+let signed total ← "7" ↦ signed
 let tensor<f32, [4]> t ← [1.0, 1.5, 2.0, -3.0] ↦ tensor<f32, [4]>
 let list<b8> raw ← t ↦ list<b8> via le
 
 # ✓ conversion is the point of the binding — the written type is the target
-let int total ↤ "7"
+let signed total ↤ "7"
 let tensor<f32, [4]> t ↤ [1.0, 1.5, 2.0, -3.0]
 let list<b8> raw ↤ t via le
 
-mut int count ← 0
+mut signed count ← 0
 
 # ✗ explicit route + separate store when the place fixes the target (reassignment form)
-count ← "42" ↦ int
+count ← "42" ↦ signed
 
 # ✓ conversion is the point of the line
 count ↤ "42"
@@ -306,25 +306,25 @@ count ↤ "42"
 import from "norma:console"
 
 main {
-    let int total ↤ "7"
+    let signed total ↤ "7"
     let tensor<f32, [4]> t ↤ [1.0, 1.5, 2.0, -3.0]
     let list<b8> raw ↤ t via le
-    mut int count ← 0
+    mut signed count ← 0
     count ↤ "42"
-    mut int a ← 0
-    mut int b ← 0
+    mut signed a ← 0
+    mut signed b ← 0
     a ↤ b ↤ "x" ⊥ 7
     console.out ⇇ "§ § § § § §\n"(total, t, raw, count, a, b)
 }
 ```
 
-Recovery is the `⊥` default: `count ↤ "x" ⊥ 0` stores 0 when the conversion fails. Outside `main`, an unhandled failable conversion is `E1138`, so write `let int total ↤ "7" ⊥ 0` or give the function a `⇥ string` channel.
+Recovery is the `⊥` default: `count ↤ "x" ⊥ 0` stores 0 when the conversion fails. Outside `main`, an unhandled failable conversion is `E1138`, so write `let signed total ↤ "7" ⊥ 0` or give the function a `⇥ string` channel.
 
 `↤` binds at the same precedence as `←` and is right-associative: `a ↤ b ↤ "42"` is `a ↤ (b ↤ "42")` (EBNF `assignment`). In a right-associated chain, `⊥ default` attaches to the nearest `↤`, not the outer one (probe: `a ↤ b ↤ "x" ⊥ 7` leaves both `a` and `b` at 7).
 
 ```text
-mut int a ← 0
-mut int b ← 0
+mut signed a ← 0
+mut signed b ← 0
 
 # ✓ inner converts first; `⊥ 7` rides the nearest `↤` (`b ↤ ("x" ⊥ 7)`)
 a ↤ b ↤ "x" ⊥ 7
@@ -360,13 +360,13 @@ non-preferred · Evidence: a leading-underscore function name warns (`W0049`) be
 fn buildQuadMesh() → quad_mesh { … }
 
 # ✗ underscore-marked "private" helper (W0049)
-fn _staged(list<f32> data, list<int> shape) → tensor.Tensor { … }
+fn _staged(list<f32> data, list<signed> shape) → tensor.Tensor { … }
 
 # ✓ library naming regime; ordinary helper name (default-private already hides it)
 @ public
-fn build_quad_mesh(int code) → data.ColoredQuadMesh { … }
+fn build_quad_mesh(signed code) → data.ColoredQuadMesh { … }
 
-fn staged(list<f32> data, list<int> shape) → tensor.Tensor { … }
+fn staged(list<f32> data, list<signed> shape) → tensor.Tensor { … }
 ```
 
 Note: norma's Latin-stem public API names are a documented repo dialect, still snake_case. Norma source currently has no `_`-prefixed helper (`rg 'fn _[a-z]' lib/norma/src` finds none); report any hit as `W0049` residue. One lesson stands: private-only helpers force cross-file duplication — publish one leaf helper instead of copying a private one per file.
@@ -379,16 +379,16 @@ canon-violation · Evidence: `corpus/reference/keyword/importa/auxilium.fab` (on
 
 ```text
 # ✗ exported-by-intent but unmarked — importers cannot see it
-fn face_code_valid(int code) → bool { … }
+fn face_code_valid(signed code) → bool { … }
 
 # ✓ explicit export marker (`@ public` recommended; braced `@ public { }` also accepted)
 @ public
-fn face_code_valid(int code) → bool { … }
+fn face_code_valid(signed code) → bool { … }
 ```
 
 ```fab
 @ public
-fn face_code_valid(int code) → bool {
+fn face_code_valid(signed code) → bool {
     return code ≽ 0
 }
 ```
@@ -425,7 +425,7 @@ non-preferred · Evidence: the `union ShapeError` + `⇥` + `require … throw v
 
 ```text
 # ✗ untyped string throw as the operation's error surface
-fn numel(list<int> f) → int ⇥ string {
+fn numel(list<signed> f) → signed ⇥ string {
     require f.length() ≻ 0 throw "empty shape"
     …
 }
@@ -438,7 +438,7 @@ union ShapeError {
 }
 
 @ public
-fn numel(list<int> f) → int ⇥ ShapeError {
+fn numel(list<signed> f) → signed ⇥ ShapeError {
     require f.length() ≻ 0 throw variant NegativeDimension {message ← "empty shape"}
     …
 }
@@ -609,7 +609,7 @@ non-preferred · Evidence: `corpus/reference/concept/summa/max-min.fab`; `crates
 ```text
 # ✗ row-max loop: a sentinel and a second counter walk the flat carrier
 mut f32 maximum ← x.data.get(i * cols) coalesce 0.0
-mut int j ← 0
+mut signed j ← 0
 for ∞ while j ≺ end {
     let f32 value ← x.data.get(i * cols + j) coalesce 0.0
     if value ≻ maximum {
@@ -676,7 +676,7 @@ main {
 }
 ```
 
-**Bounded-buffer family — shipped.** `list<T, [N]>` (la `lista<T, [N]>`), `string[N]` and `ascii[N]` (beside `list<b8, [N]>`, `queue<T, [N]>`, `stack<T, [N]>`, and upper-bounded `list<T, [lo…hi]>`) are the explicit-value capacity-bearing forms (`grammar/sources/source.fg` Generic Collections lists the bounded list form as the shipped one): they do not alias, so an unmarked bind from a named place is refused (`E1666`; spell `copy`, `own`, or `ref` for a borrowed freezing read-only view), whereas `pages[N]` remain aliasing containers. `list<T, [N]>` is a capacity, at most N elements (`[0 … N]`), not an exact length; a length range is `[lo ‥ hi]` (half open) or `[lo … hi]`, and a fresh literal takes its destination's capacity, so `let list<int, [0 … 3]> pair ← [1, 2]` is legal (`corpus/reference/operator-group/list-t-size-lo-dot-dot-hi/ranged-short-literal.fab`, `corpus/reference/keyword/genus/sized-list-field-literal.fab`). Probed: `mut list<f32, [2]> a ← [1.0, 2.0, 3.0]` is rejected (`E0899`), the type works in parameter position, and `append` on a bounded list is a failable call (`E1137` without a handler). The `string[_]` / `ascii[_]` forms infer capacity; a bare `_` in a legacy angle-list count slot is `E0593`. Bounded `map` / `set` are not implied by the family.
+**Bounded-buffer family — shipped.** `list<T, [N]>` (la `lista<T, [N]>`), `string[N]` and `ascii[N]` (beside `list<b8, [N]>`, `queue<T, [N]>`, `stack<T, [N]>`, and upper-bounded `list<T, [lo…hi]>`) are the explicit-value capacity-bearing forms (`grammar/sources/source.fg` Generic Collections lists the bounded list form as the shipped one): they do not alias, so an unmarked bind from a named place is refused (`E1666`; spell `copy`, `own`, or `ref` for a borrowed freezing read-only view), whereas `pages[N]` remain aliasing containers. `list<T, [N]>` is a capacity, at most N elements (`[0 … N]`), not an exact length; a length range is `[lo ‥ hi]` (half open) or `[lo … hi]`, and a fresh literal takes its destination's capacity, so `let list<signed, [0 … 3]> pair ← [1, 2]` is legal (`corpus/reference/operator-group/list-t-size-lo-dot-dot-hi/ranged-short-literal.fab`, `corpus/reference/keyword/genus/sized-list-field-literal.fab`). Probed: `mut list<f32, [2]> a ← [1.0, 2.0, 3.0]` is rejected (`E0899`), the type works in parameter position, and `append` on a bounded list is a failable call (`E1137` without a handler). The `string[_]` / `ascii[_]` forms infer capacity; a bare `_` in a legacy angle-list count slot is `E0593`. Bounded `map` / `set` are not implied by the family.
 
 **Hardcoded-width variant spellings in closed host-vocabulary enums are temporary.** A graphics library's `VertexFormat` (`Float32x4`, `Uint32`, …) mirrors WebGPU `GPUVertexFormat` (itself inherited from three.js); the spellings are accepted only because component width is a runtime value generics cannot parameterize — not because they are canonical. The intent is to convert such unions to proper generics once value-parameterized generics land; the library marks them with a TEMPORARY SHAPE note, so do not flag them today, and treat new ones that mirror a host vocabulary the same way.
 
@@ -713,7 +713,7 @@ non-preferred · Evidence: `corpus/reference/operator-group/conversion/octeti-en
 
 ```text
 # ✗ manual little-endian assembly
-fn header8(int n) → list<u8> {
+fn header8(signed n) → list<u8> {
     mut list<u8> out ← empty
     out.append((n ⇒ 0) ↦ u8 ⊥ 0)
     out.append((n ⇒ 8) ↦ u8 ⊥ 0)
@@ -755,7 +755,7 @@ non-preferred · Evidence: the range states bounds and stride directly; a run-ti
 
 ```text
 # ✗ open-ended counter walk over a fixed span
-mut int i ← 0
+mut signed i ← 0
 for ∞ while i ≺ values.length() {
     out ← out + values[i]
     i ← i + 1
@@ -773,8 +773,8 @@ for exclusive values.length() step 3 let i {
 ```
 
 ```fab
-fn sum_step(list<int> values) → int {
-    mut int out ← 0
+fn sum_step(list<signed> values) → signed {
+    mut signed out ← 0
     for exclusive values.length() step 3 let i {
         out ← out + values[i]
     }
@@ -792,14 +792,14 @@ non-preferred · Evidence: `skills/faber/references/idioms.md` (iteration and re
 
 ```text
 # ✗ compound predicate over two lengths
-mut int i ← 0
+mut signed i ← 0
 for ∞ while i ≺ target.length() and i ≺ candidate.length() {
     if target[i] ≢ candidate[i] { return i }
     i ← i + 1
 }
 
 # ✓ hoist the shared bound once, then walk it
-mut int bound ← target.length()
+mut signed bound ← target.length()
 if candidate.length() ≺ bound { bound ← candidate.length() }
 for exclusive bound let i {
     if target[i] ≢ candidate[i] { return i }
@@ -867,19 +867,19 @@ canon-violation · Evidence: `skills/faber/SKILL.md` — `xs.insert(i, value)` a
 
 ```text
 # ✗ write-once receiver asked to mutate
-let Deque<int> queue ← Deque<int> { }
+let Deque<signed> queue ← Deque<signed> { }
 queue.push(1)
 
 # ✓ writable receiver, writable field
-mut Deque<int> queue ← Deque<int> { }
+mut Deque<signed> queue ← Deque<signed> { }
 queue.push(1)
 ```
 
 ```fab
 class Counter {
-    mut int hits = 0
+    mut signed hits = 0
 
-    fn bump() → int {
+    fn bump() → signed {
         self.hits ← self.hits + 1
         return self.hits
     }
@@ -901,7 +901,7 @@ fn identity<T>(T value) → T {
 }
 ```
 
-Review direction: near-identical functions differing only in an element/field type (or hand-rolled `int`/`string` variants of one algorithm) are the finding; the generic form is the preferred shape.
+Review direction: near-identical functions differing only in an element/field type (or hand-rolled `signed`/`string` variants of one algorithm) are the finding; the generic form is the preferred shape.
 
 ## locale-pin-at-manifest
 
@@ -971,13 +971,13 @@ non-preferred · Evidence: the channel follows the kind of failure, not the repo
 
 ```text
 # ✗ absence expressed as failure — not-found is not an error
-fn first(list<int> xs) → int ⇥ LookupError {
+fn first(list<signed> xs) → signed ⇥ LookupError {
     require xs.length() ≻ 0 throw variant LookupError {message ← "empty"}
     return xs[0]
 }
 
 # ✓ absence returns the optional union
-fn first(list<int> xs) → int ∪ none {
+fn first(list<signed> xs) → signed ∪ none {
     if xs.length() ≡ 0 then return null
     return xs[0]
 }
@@ -1037,17 +1037,17 @@ The mirror direction is equally binding: when the left side carries the type, th
 **Hole selection follows the shape (`W0029`/`W0031`):**
 
 - `_` — exactly one inhabitant type flows in (literals, constructor calls, single-typed calls). A `_` solved to a multi-member union warns (`W0029`).
-- `∪` — the slot accumulates a member per direct flow: `mut ∪ mixed ← 1` then `mixed ← "hello"` solves `int ∪ string`. Solved monomorphically it warns (`W0031`).
-- `list<∪>` — heterogeneous element inference: `let list<∪> nodes ← [1, "two", 3]` solves `list<int ∪ string>`.
+- `∪` — the slot accumulates a member per direct flow: `mut ∪ mixed ← 1` then `mixed ← "hello"` solves `signed ∪ string`. Solved monomorphically it warns (`W0031`).
+- `list<∪>` — heterogeneous element inference: `let list<∪> nodes ← [1, "two", 3]` solves `list<signed ∪ string>`.
 - A `_` over `T ∪ none` stays quiet — one optional inhabitant is not a multi-member sum.
 
 Scope: bindings whose other side is explicit. Public signatures — parameters, returns, fields — state their types; `?` can replace a parameter name but never supplies or infers its type.
 
-**The holes name different slots.** `_` remains a type/shape hole (`let _ x ← expr`, `_ { … }`, `tf32[_]`, `_ /pattern/`) and the match catch-all (`case _`). `?` occupies a positional name slot and creates no binding: `let int ? ← expr`, `fn f(int ?) { … }`, `let [head, ?] ← pair`, `case Rect let ?, h`, or `for exclusive n let ? { … }`. It cannot be read, may repeat in one scope, and raises no unused warning. `_` never names a binding: any name slot that receives it — a loop binder, a parameter, a `catch` binding — is `E0259`, and the loop binder is simply omitted instead; `_` as an array-pattern element is `E0323` (write `?`). Written loop binders open with `let` or `mut`.
+**The holes name different slots.** `_` remains a type/shape hole (`let _ x ← expr`, `_ { … }`, `tf32[_]`, `_ /pattern/`) and the match catch-all (`case _`). `?` occupies a positional name slot and creates no binding: `let signed ? ← expr`, `fn f(signed ?) { … }`, `let [head, ?] ← pair`, `case Rect let ?, h`, or `for exclusive n let ? { … }`. It cannot be read, may repeat in one scope, and raises no unused warning. `_` never names a binding: any name slot that receives it — a loop binder, a parameter, a `catch` binding — is `E0259`, and the loop binder is simply omitted instead; `_` as an array-pattern element is `E0323` (write `?`). Written loop binders open with `let` or `mut`.
 
 ```text
-let int ? ← value
-fn f(int ?) { … }
+let signed ? ← value
+fn f(signed ?) { … }
 let [head, ?] ← pair
 for exclusive n let ? { … }
 ```
@@ -1068,7 +1068,7 @@ let tuple<gx: f32, gw: f32> grads ← tuple<gx: f32, gw: f32> [1.5, 0.25]
 apply(grads.gx, grads.gw)
 ```
 
-Live-surface notes from the exemplar: labels compose with holes (`tuple<loss: _, int>`); labels are identity-erased (labeled and unlabeled forms assign across); partial binding uses `let {loss, rest leftover} ← metrics`. Labels are legal only in tuple type-argument position — a label in a non-tuple generic list (`f<gx: T>(x)`, `list<gx: T>`) is a parse error. Combine with `type-holes-no-duplication`: `let _ pair ← tuple<gx: string, gw: int> ["hello", 42]` — the labeled constructor already names the type.
+Live-surface notes from the exemplar: labels compose with holes (`tuple<loss: _, signed>`); labels are identity-erased (labeled and unlabeled forms assign across); partial binding uses `let {loss, rest leftover} ← metrics`. Labels are legal only in tuple type-argument position — a label in a non-tuple generic list (`f<gx: T>(x)`, `list<gx: T>`) is a parse error. Combine with `type-holes-no-duplication`: `let _ pair ← tuple<gx: string, gw: signed> ["hello", 42]` — the labeled constructor already names the type.
 
 ## named-template-holes
 
@@ -1089,7 +1089,7 @@ import from "norma:console"
 
 main {
     let string name ← "Ada"
-    let int count ← 3
+    let signed count ← 3
     let string status ← "ok"
     let _ anonymous ← "§ | § | §"(name, count, status)
     let _ named ← "§{name} | §{count} | §{status}"(name: name, count: count, status: status)
@@ -1109,7 +1109,7 @@ non-preferred · Evidence: EBNF `cape_clause?` attachment points — `do` blocks
 ```text
 # ✗ one whole-body handler for three different failures; recovery knows nothing
 #   about which step failed (the whole-body shape is the first complete block below)
-fn handle(int x) → string ⇥ string {
+fn handle(signed x) → string ⇥ string {
     do {
         if x ≺ 0 then throw "negative input"
         step_a(x)
@@ -1122,7 +1122,7 @@ fn handle(int x) → string ⇥ string {
 }
 
 # ✓ catch attached where recovery happens — per arm, smallest scope
-fn handle(int x) → string {
+fn handle(signed x) → string {
     if x ≺ 0 {
         step_a(x)
     }
@@ -1140,15 +1140,15 @@ fn handle(int x) → string {
 ```
 
 ```fab
-fn step_a(int x) → void ⇥ string {
+fn step_a(signed x) → void ⇥ string {
     if x ≺ 0 then throw "negative input"
 }
 
-fn step_b(int x) → void ⇥ string {
+fn step_b(signed x) → void ⇥ string {
     if x ≡ 0 then throw "zero input"
 }
 
-fn handle(int x) → string ⇥ string {
+fn handle(signed x) → string ⇥ string {
     do {
         if x ≺ 0 then throw "negative input"
         step_a(x)
@@ -1216,13 +1216,13 @@ main {
 }
 ```
 
-Returning a negative literal into an optional slot (`if x ≡ 3 then return -1` on `→ int ∪ none`) works directly — no `0 - 1` or intermediate `let` workaround is needed.
+Returning a negative literal into an optional slot (`if x ≡ 3 then return -1` on `→ signed ∪ none`) works directly — no `0 - 1` or intermediate `let` workaround is needed.
 
 ## switch-for-equality-dispatch
 
 **Dispatch on a literal discriminant uses the value-branch statement — `switch x { case k { … } default { … } }` (la `elige`/`casu`/`ceterum`) — not an `if x ≡ k then return …` ladder.**
 
-non-preferred · Evidence: `corpus/reference/keyword/elige/` (marked canonical, with a note that it works with text, number, and other comparable types); en surface from the locale pack (`switch`/`case`/`default`, `locale/en/pack.toml`); re-probed (en `switch`/`case`/`default` on `int`, block and `case 1 then return …` forms, check clean); a live ladder shape is `if code ≡ 1 then return …`. Do not confuse with `match` (`discerne`), which matches closed sets — unions, enums, variants — not numeric widths or lengths.
+non-preferred · Evidence: `corpus/reference/keyword/elige/` (marked canonical, with a note that it works with text, number, and other comparable types); en surface from the locale pack (`switch`/`case`/`default`, `locale/en/pack.toml`); re-probed (en `switch`/`case`/`default` on `signed`, block and `case 1 then return …` forms, check clean); a live ladder shape is `if code ≡ 1 then return …`. Do not confuse with `match` (`discerne`), which matches closed sets — unions, enums, variants — not numeric widths or lengths.
 
 ```text
 # ✗ equality ladder over a code discriminant
@@ -1246,7 +1246,7 @@ switch code {
 ```
 
 ```fab
-fn choose(int code) → int ∪ none {
+fn choose(signed code) → signed ∪ none {
     switch code {
         case 1 {
             return 10
@@ -1267,19 +1267,19 @@ Guard conditions stay `if` — range checks (`if code ≼ 2`), boolean predicate
 
 **Pairwise or elementwise extrema use `⊔` / `⊓`; a whole-tensor reduction uses `reduce via max from` / `reduce via min from` — neither needs a hand-rolled max/min branch.**
 
-non-preferred · Evidence: `corpus/reference/operator-group/maximum/minmax-infix.fab` (scalar, list, tensor, and chained clamp); `corpus/reference/concept/summa/max-min.fab` (reduction expressions over shaped inputs); parser precedence in `crates/radix-parser/src/expr.rs`; `grammar/sources/source.fg` `additive_expr` (`⊔ ⊓` sit at the `+ -` tier). Probed: `left ⊔ right` and `values ⊔ 4 ⊓ 8` over a `list<int>` check clean.
+non-preferred · Evidence: `corpus/reference/operator-group/maximum/minmax-infix.fab` (scalar, list, tensor, and chained clamp); `corpus/reference/concept/summa/max-min.fab` (reduction expressions over shaped inputs); parser precedence in `crates/radix-parser/src/expr.rs`; `grammar/sources/source.fg` `additive_expr` (`⊔ ⊓` sit at the `+ -` tier). Probed: `left ⊔ right` and `values ⊔ 4 ⊓ 8` over a `list<signed>` check clean.
 
 ```text
 # ✗ hand-rolled pairwise maximum and manual clamp (a `mut` loop binder is a fresh
 #   element slot, so assigning it does not clamp the list)
-mut int high ← left
+mut signed high ← left
 if right ≻ high {
     high ← right
 }
 
 # ✓ infix extrema express the operation directly
-let int high ← left ⊔ right
-let list<int> clamped ← values ⊔ 4 ⊓ 8
+let signed high ← left ⊔ right
+let list<signed> clamped ← values ⊔ 4 ⊓ 8
 
 # ✓ whole-tensor reduction keeps its dedicated head and caller identity
 let f32 maximum ← reduce via max from scores coalesce 0.0
@@ -1289,11 +1289,11 @@ let f32 maximum ← reduce via max from scores coalesce 0.0
 import from "norma:console"
 
 main {
-    let int left ← 3
-    let int right ← 7
-    let list<int> values ← [1, 5, 12]
-    let int high ← left ⊔ right
-    let list<int> clamped ← values ⊔ 4 ⊓ 8
+    let signed left ← 3
+    let signed right ← 7
+    let list<signed> values ← [1, 5, 12]
+    let signed high ← left ⊔ right
+    let list<signed> clamped ← values ⊔ 4 ⊓ 8
     console.out ⇇ "§\n"(high)
     console.out ⇇ "§\n"(clamped)
 }
@@ -1330,7 +1330,7 @@ import from "norma:console"
 
 main {
     let u8 port ← 42 ∷ u8
-    let int count ← 42
+    let signed count ← 42
 
     if port ≅ count {
         console.out ⇇ "§\n"("same value")
@@ -1345,16 +1345,16 @@ bare literal spelled `18446744073709551615 ∷ u64` is `E0972` — `-1 ≅ big` 
 
 ## exact-list-equality-through-cast
 
-**When strict same-type list equality (`≡`) is intended against a fresh list literal, state the concrete list type with `↦` — `X ≡ ([ … ] ↦ list<int>)` — or use promoted-exact `≅` when comparing values across capacities/widths.**
+**When strict same-type list equality (`≡`) is intended against a fresh list literal, state the concrete list type with `↦` — `X ≡ ([ … ] ↦ list<signed>)` — or use promoted-exact `≅` when comparing values across capacities/widths.**
 
-non-preferred · Evidence: `grammar/sources/source.fg` `cast_expr` / `conversio_expr`; `crates/radix-semantic/src/passes/typecheck/ops.rs` (exact equality); `crates/radix-semantic/src/passes/typecheck/ops/list_lift.rs` (promoted-exact list `≅`); `crates/radix-semantic/src/passes/typecheck/convert_test.rs` (typed list conversion). A fresh literal `[1, 2]` has bounded capacity while `actual` is unbounded `list<int>`, so strict `≡` rejects it (`E0872`), whereas `≅` compares elements directly across capacities.
+non-preferred · Evidence: `grammar/sources/source.fg` `cast_expr` / `conversio_expr`; `crates/radix-semantic/src/passes/typecheck/ops.rs` (exact equality); `crates/radix-semantic/src/passes/typecheck/ops/list_lift.rs` (promoted-exact list `≅`); `crates/radix-semantic/src/passes/typecheck/convert_test.rs` (typed list conversion). A fresh literal `[1, 2]` has bounded capacity while `actual` is unbounded `list<signed>`, so strict `≡` rejects it (`E0872`), whereas `≅` compares elements directly across capacities.
 
 ```text
 # ✗ rejected (E0872): strict `≡` against bounded list literal
 assert actual ≡ [1, 2]
 
-# ✓ strict same-type equality: bind the comparison literal to `list<int>`
-assert actual ≡ ([1, 2] ↦ list<int>)
+# ✓ strict same-type equality: bind the comparison literal to `list<signed>`
+assert actual ≡ ([1, 2] ↦ list<signed>)
 
 # ✓ promoted-exact elementwise equality across capacities/widths
 assert actual ≅ [1, 2]
@@ -1362,13 +1362,13 @@ assert actual ≅ [1, 2]
 
 ```fab
 main {
-    let list<int> actual ← [1, 2]
-    assert actual ≡ ([1, 2] ↦ list<int>)
+    let list<signed> actual ← [1, 2]
+    assert actual ≡ ([1, 2] ↦ list<signed>)
     assert actual ≅ [1, 2]
 }
 ```
 
-The `↦` cast states the exact `list<int>` type when strict `≡` is desired; `≅` compares list values elementwise across differing capacities and compatible element widths.
+The `↦` cast states the exact `list<signed>` type when strict `≡` is desired; `≅` compares list values elementwise across differing capacities and compatible element widths.
 
 ## equality-ladder-tier-choice
 
@@ -1381,7 +1381,7 @@ non-preferred · Evidence: the equality ladder described below; `crates/radix-se
 assert port ≈ count
 
 # ✓ strict when both operands already have the same type
-assert same_width ≡ (42 ∷ int)
+assert same_width ≡ (42 ∷ signed)
 
 # ✓ promoted-exact compare across compatible widths, text carriers, or aggregates
 assert port ≅ count
@@ -1539,9 +1539,9 @@ print m.loss
 
 ```fab
 class Shape {
-    let list<int> extents
+    let list<signed> extents
 
-    fn rank() → int {
+    fn rank() → signed {
         return self.extents.length()
     }
 }
@@ -1551,11 +1551,11 @@ Keep a method when the body does work — computation, arguments, mutation, or a
 
 ```text
 # ✓ derived / operational surface stays a call
-fn rank() → int {
+fn rank() → signed {
     return self.shape.length()
 }
 
-fn get(list<int> indices) → f32 ⇥ TensorError {
+fn get(list<signed> indices) → f32 ⇥ TensorError {
     …
 }
 ```
@@ -1574,14 +1574,14 @@ canon-violation · Evidence: `grammar/sources/source.fg` `genus_field_decl` (`le
 # ✗ rejected (E0295)
 class Person {
     string name
-    int age = 0
+    signed age = 0
 }
 
 # ✓ explicit modifier
 class Person {
     let string name
-    mut int age = 0
-    mut int limit optional
+    mut signed age = 0
+    mut signed limit optional
     const string HOME = "Rome"
 }
 ```
@@ -1589,8 +1589,8 @@ class Person {
 ```fab
 class Person {
     let string name
-    mut int age = 0
-    mut int limit optional
+    mut signed age = 0
+    mut signed limit optional
     const string HOME = "Rome"
 }
 ```
@@ -1601,22 +1601,22 @@ Note the preceding entries' `class` snippets elide fields for brevity; a real cl
 
 **A module constant is `const T NAME = e` (la `fixum`) — `=` supplies the compile-time value. Module-level `static` is not a declaration form, and module-level `let` / `mut` bindings are not allowed.**
 
-canon-violation · Evidence: `const T x = e` (la `fixum`) is a typed compile-time constant; `grammar/sources/source.fg` `fixum_decl` (`'=' const_init`). `static int X = 3` reports `E0319`; `let f32 TOL ← 0.5` reports `E1642`; `const int X = 3` and `const f32 Y = 0.5` check clean. Class-level constants are members written `const T X = e`.
+canon-violation · Evidence: `const T x = e` (la `fixum`) is a typed compile-time constant; `grammar/sources/source.fg` `fixum_decl` (`'=' const_init`). `static signed X = 3` reports `E0319`; `let f32 TOL ← 0.5` reports `E1642`; `const signed X = 3` and `const f32 Y = 0.5` check clean. Class-level constants are members written `const T X = e`.
 
 ```text
 # ✗ rejected (E0319)
-static int LIMIT = 3
+static signed LIMIT = 3
 
 # ✗ rejected (E1642): runtime store at module level
 let f32 TOLERANCE ← 0.5
 
 # ✓ compile-time constant (also legal inside a function body, and with `embed` / `comptime` initializers)
-const int LIMIT = 3
+const signed LIMIT = 3
 const f32 TOLERANCE = 0.5
 ```
 
 ```fab
-const int LIMIT = 3
+const signed LIMIT = 3
 const f32 TOLERANCE = 0.5
 ```
 
@@ -1624,7 +1624,7 @@ const f32 TOLERANCE = 0.5
 
 **`/` and `%` on integers are floor operations; a real-valued quotient is `÷`. Never route an integer `/` into a float slot.**
 
-non-preferred · Evidence: the Division prose in `grammar/sources/source.fg` (`a / b` is ⌊a / b⌋, `-7 / 2` is −4, `-7 % 2` is 1; `÷` is real division with no method twin). Verified: `let f64 avg ← a / b` with `int` operands is rejected (`E0904`); `a ÷ b` checks and yields `f64` for default `int`, `f32` for 8/16-bit operands.
+non-preferred · Evidence: the Division prose in `grammar/sources/source.fg` (`a / b` is ⌊a / b⌋, `-7 / 2` is −4, `-7 % 2` is 1; `÷` is real division with no method twin). Verified: `let f64 avg ← a / b` with `signed` operands is rejected (`E0904`); `a ÷ b` checks and yields `f64` for default `signed`, `f32` for 8/16-bit operands.
 
 ```text
 # ✗ rejected (E0904): integer quotient stored as a float
@@ -1634,18 +1634,18 @@ let f64 avg ← total / count
 let f64 avg ← total ÷ count
 
 # ✓ integer floor division stays `/`
-let int pages ← total / page_size
+let signed pages ← total / page_size
 ```
 
 ```fab
 import from "norma:console"
 
 main {
-    let int total ← 7
-    let int count ← 2
-    let int page_size ← 3
+    let signed total ← 7
+    let signed count ← 2
+    let signed page_size ← 3
     let f64 avg ← total ÷ count
-    let int pages ← total / page_size
+    let signed pages ← total / page_size
     console.out ⇇ "§\n"(avg)
     console.out ⇇ "§\n"(pages)
 }

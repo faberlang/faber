@@ -16,6 +16,6 @@ importa ex "norma:console"
 # never `⇥`.
 incipit {
     sit inf b ← 3
-    varia numerus e ← -1
+    varia signatus e ← -1
     console.out ⇇ "§\n"(b.power(e))
 }

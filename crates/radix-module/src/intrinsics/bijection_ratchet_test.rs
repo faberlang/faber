@@ -63,8 +63,8 @@ struct Dtype {
 fn list_dtypes() -> Vec<Dtype> {
     vec![dtype(
         "numerus",
-        "lista<numerus>",
-        "varia lista<numerus> r ← [1, 2, 3]",
+        "lista<signatus>",
+        "varia lista<signatus> r ← [1, 2, 3]",
         "",
         "",
         "1",
@@ -84,7 +84,7 @@ fn numeric_dtypes() -> Vec<Dtype> {
     // the law (SEM011 number-only rows reject float at the gate and the
     // sweep pins that instead of counting it green).
     vec![
-        dtype("numerus", "numerus", "varia numerus r ← 5", "", "", "1", "numerus", "0"),
+        dtype("numerus", "numerus", "varia signatus r ← 5", "", "", "1", "numerus", "0"),
         dtype("fractus", "fractus", "varia fractus r ← 1.5", "", "", "1.5", "fractus", "0"),
     ]
 }
@@ -123,7 +123,7 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
         )],
         IntrinsicReceiver::Decimal => vec![dtype("d64", "d64", "varia d64 r ← 5", "", "", "1", "d64", "0")],
         IntrinsicReceiver::Map => vec![dtype(
-            "textus→numerus",
+            "textus→signatus",
             "tabula<textus, numerus>",
             "varia tabula<textus, numerus> r ← vacua",
             "",
@@ -134,9 +134,9 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
         )],
         IntrinsicReceiver::Set => vec![dtype(
             "numerus",
-            "copia<numerus> r, copia<numerus> altera",
-            "varia copia<numerus> r ← vacua",
-            "copia<numerus> altera",
+            "copia<signatus> r, copia<signatus> altera",
+            "varia copia<signatus> r ← vacua",
+            "copia<signatus> altera",
             "",
             "1",
             "numerus",
@@ -164,8 +164,8 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
         )],
         IntrinsicReceiver::Queue => vec![dtype(
             "numerus",
-            "queue<numerus>",
-            "varia queue<numerus> r ← vacua",
+            "queue<signatus>",
+            "varia queue<signatus> r ← vacua",
             "",
             "",
             "1",
@@ -174,8 +174,8 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
         )],
         IntrinsicReceiver::Stack => vec![dtype(
             "numerus",
-            "stack<numerus>",
-            "varia stack<numerus> r ← vacua",
+            "stack<signatus>",
+            "varia stack<signatus> r ← vacua",
             "",
             "",
             "1",
@@ -184,8 +184,8 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
         )],
         IntrinsicReceiver::Heap => vec![dtype(
             "numerus",
-            "heap<numerus>",
-            "varia heap<numerus> r ← vacua",
+            "heap<signatus>",
+            "varia heap<signatus> r ← vacua",
             "",
             "",
             "1",
@@ -250,8 +250,8 @@ fn dtypes_for(receiver: IntrinsicReceiver) -> Vec<Dtype> {
         )],
         IntrinsicReceiver::Range => vec![dtype(
             "numerus",
-            "intervallum<numerus> r",
-            "varia intervallum<numerus> r ← 0‥6",
+            "intervallum<signatus> r",
+            "varia intervallum<signatus> r ← 0‥6",
             "",
             "",
             "1",

@@ -11,11 +11,11 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio count<T>(lista<T, [1 … ∞]> xs) → numerus {
+functio count<T>(lista<T, [1 … ∞]> xs) → signatus {
     redde xs.longitudo()
 }
 
 incipit {
-    sit lista<numerus, [1 … ∞]> xs ← [7]
-    console.out ⇇ "§\n"(count<numerus>(xs))
+    sit lista<signatus, [1 … ∞]> xs ← [7]
+    console.out ⇇ "§\n"(count<signatus>(xs))
 }

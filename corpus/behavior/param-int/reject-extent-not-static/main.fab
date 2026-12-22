@@ -7,7 +7,7 @@ diagnostics = ["E0702"]
 import from "norma:console"
 
 main {
-    let int n ← 8
+    let signed n ← 8
     let signed[size n] bad_rt ← 1
     let signed[_] bad_infer ← 1
     let unsigned[_] bad_u_infer ← 1

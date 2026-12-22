@@ -11,7 +11,7 @@ import from "norma:console"
 import from "norma:deque" let deque
 
 main {
-  mut deque.Deque<int> d ← deque.from_list<int>([1, 2])
+  mut deque.Deque<signed> d ← deque.from_list<signed>([1, 2])
   d.prepend(0)
   console.out ⇇ "§\n"(d.length())
   console.out ⇇ "§\n"(d.to_list().length())
@@ -21,7 +21,7 @@ main {
   console.out ⇇ "§\n"(d.pop_front())
   console.out ⇇ "§\n"(d.pop_back())
   console.out ⇇ "§\n"(d.length())
-  mut deque.Deque<int> e ← deque.empty<int>()
+  mut deque.Deque<signed> e ← deque.empty<signed>()
   console.out ⇇ "§\n"(e.first())
   console.out ⇇ "§\n"(e.pop_front())
   console.out ⇇ "§\n"(e.is_empty())

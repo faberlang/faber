@@ -6,8 +6,8 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio prend(numerus ∪ fractus p) → numerus {
-    varia numerus ∪ fractus q ← p
+functio prend(signatus ∪ fractus p) → signatus {
+    varia signatus ∪ fractus q ← p
     redde 0
 }
 

@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio lane<magnitudo N>(vector<f32, [N]> v, numerus i) → f32 {
+functio lane<magnitudo N>(vector<f32, [N]> v, signatus i) → f32 {
     redde v[i]
 }

@@ -141,7 +141,7 @@ fn embed_in_a_hole_slot_requires_a_type() {
 #[test]
 fn embed_into_a_non_file_slot_is_one_error() {
     let fixture =
-        analyze_source_with_config_la("fixum numerus N = insere \"n.txt\"\n", text_config());
+        analyze_source_with_config_la("fixum signatus N = insere \"n.txt\"\n", text_config());
     let errors: Vec<_> = fixture
         .diagnostics
         .iter()

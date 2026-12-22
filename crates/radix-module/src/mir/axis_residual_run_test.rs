@@ -80,7 +80,7 @@ fn integer_axis_mean_accepts_the_tf64_result_and_refuses_ti32() {
 fn named_const_axis_matches_the_literal_axis() {
     let named = ok_tf32(
         "",
-        "    const int K = 1\n    let tf32[2] rows ← grid.sum(axis K)\n    print rows[0]\n    print rows[1]",
+        "    const signed K = 1\n    let tf32[2] rows ← grid.sum(axis K)\n    print rows[0]\n    print rows[1]",
     );
     let literal = ok_tf32(
         "",
@@ -151,7 +151,7 @@ fn parenthesized_and_negative_axes_are_handled_at_the_call_site() {
 fn module_level_const_axis_is_admitted() {
     assert_eq!(
         ok_tf32(
-            "const int K = 1\n",
+            "const signed K = 1\n",
             "    let tf32[2] rows ← grid.sum(axis K)\n    print rows[0]\n    print rows[1]"
         ),
         ["6.0", "15.0"]

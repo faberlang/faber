@@ -12,6 +12,6 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit iuncta<loss: _, numerus> pair ← iuncta<f32, numerus> [1.0, 2]
+    sit iuncta<loss: _, signatus> pair ← iuncta<f32, signatus> [1.0, 2]
     console.out ⇇ "§\n"(pair[0])
 }

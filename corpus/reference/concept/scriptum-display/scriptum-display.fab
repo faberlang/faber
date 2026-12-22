@@ -48,7 +48,7 @@ main {
     let bool no ← false
     let float whole ← 2.0
     let float frac ← 2.5
-    let int count ← 7
+    let signed count ← 7
     let string word ← "hi"
     console.out ⇇ "§\n"("yes=§"(yes))
     console.out ⇇ "§\n"("no=§"(no))

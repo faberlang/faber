@@ -54,15 +54,15 @@ kernel gather<size N, size M>(tensor<i32, [N]> pick, tensor<vector<f32, [4]>, [M
 }
 
 @ cli { name = "c4-index-fault" }
-@ operand { type = int, binding = rows }
-@ operand { type = int, binding = cols }
-@ operand { type = int, binding = shift }
-@ operand { type = int, binding = mode }
+@ operand { type = signed, binding = rows }
+@ operand { type = signed, binding = cols }
+@ operand { type = signed, binding = shift }
+@ operand { type = signed, binding = mode }
 main args args {
-    let int rows ← args.rows
-    let int cols ← args.cols
-    let int shift ← args.shift
-    let int mode ← args.mode
+    let signed rows ← args.rows
+    let signed cols ← args.cols
+    let signed shift ← args.shift
+    let signed mode ← args.mode
     let size R ← rows
     let size C ← cols
     mut tensor<f32, [size R, size C]> src ← tf32[size R, size C] {}

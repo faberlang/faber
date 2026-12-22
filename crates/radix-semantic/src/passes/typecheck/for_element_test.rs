@@ -54,7 +54,7 @@ functio f() → vacuum {
         "ordo Color { rubrum, viridis, caeruleum }
 functio f() → vacuum {
     itera ex Color sit c {
-        sit numerus x ← c
+        sit signatus x ← c
         nota x
     }
 }",

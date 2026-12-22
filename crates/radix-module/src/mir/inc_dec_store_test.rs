@@ -7,7 +7,7 @@
 
 use crate::mir::clif_harness_test::{ClifRunRequest, run_source_clif_jit};
 
-const CELL: &str = "genus Cell {\n    varia numerus c\n    varia u8 b\n    varia i8 k\n    varia u64 u\n    varia modulus<u8> w\n    varia saturatus<u8> s\n    varia modulus<i64> mw\n    varia saturatus<i64> ms\n}\n";
+const CELL: &str = "genus Cell {\n    varia signatus c\n    varia u8 b\n    varia i8 k\n    varia u64 u\n    varia modulus<u8> w\n    varia saturatus<u8> s\n    varia modulus<i64> mw\n    varia saturatus<i64> ms\n}\n";
 
 fn cell(overrides: &str) -> String {
     let base = [
@@ -78,7 +78,7 @@ fn increment_past_i64_max_traps_at_the_store_on_every_place_kind() {
         "9223372036854775808 does not fit in `i64` (assignment to `u`)",
     );
     store_trap(
-        "varia numerus u ← 9223372036854775807\nu ↑",
+        "varia signatus u ← 9223372036854775807\nu ↑",
         "9223372036854775808 does not fit in `i64` (assignment to `u`)",
     );
     store_trap(
@@ -86,7 +86,7 @@ fn increment_past_i64_max_traps_at_the_store_on_every_place_kind() {
         "9223372036854775808 does not fit in `i64` (assignment to `c`)",
     );
     store_trap(
-        "varia lista<numerus> xs ← [9223372036854775807]\nxs[0] ↑",
+        "varia lista<signatus> xs ← [9223372036854775807]\nxs[0] ↑",
         "9223372036854775808 does not fit in `i64` (assignment)",
     );
 }
@@ -96,11 +96,11 @@ fn a_successor_outside_the_whole_64_bit_range_is_the_range_trap() {
     // The same identity and text as `m - 1` and `u + 1` at the cap.
     range_trap("varia i64 u ← -9223372036854775808\nu ↓");
     range_trap(&format!("{}\np.c ↓", cell("c=-9223372036854775808")));
-    range_trap("varia lista<numerus> xs ← [-9223372036854775808]\nxs[0] ↓");
+    range_trap("varia lista<signatus> xs ← [-9223372036854775808]\nxs[0] ↓");
     range_trap("varia u64 u ← 18446744073709551615\nu ↑");
     range_trap(&format!("{}\np.u ↑", cell("u=18446744073709551615")));
     range_trap("varia lista<u64> xs ← [18446744073709551615]\nxs[0] ↑");
-    range_trap("varia i64 m ← -9223372036854775808\nsit numerus r ← m - 1");
+    range_trap("varia i64 m ← -9223372036854775808\nsit signatus r ← m - 1");
     range_trap("varia u64 m ← 18446744073709551615\nsit u64 r ← m + 1");
 }
 
@@ -187,7 +187,7 @@ fn in_range_steps_still_store_at_the_edges() {
         ok("varia i64 a ← 9223372036854775807\na ↓\nnota a\nvaria i64 b ← -9223372036854775808\nb ↑\nnota b"),
         ["9223372036854775806", "-9223372036854775807"]
     );
-    assert_eq!(ok("varia numerus i ← 41\ni ↑\ni ↑\ni ↓\nnota i"), ["42"]);
+    assert_eq!(ok("varia signatus i ← 41\ni ↑\ni ↑\ni ↓\nnota i"), ["42"]);
     assert_eq!(ok("varia u8 x ← 254\nx ↑\nnota x\nvaria u8 y ← 1\ny ↓\nnota y"), ["255", "0"]);
     assert_eq!(
         ok(&format!(
@@ -197,7 +197,7 @@ fn in_range_steps_still_store_at_the_edges() {
         ["2", "-128", "255"]
     );
     assert_eq!(
-        ok("varia lista<numerus> xs ← [1, 2]\nxs[0] ↑\nxs[1] ↓\nnota xs[0]\nnota xs[1]"),
+        ok("varia lista<signatus> xs ← [1, 2]\nxs[0] ↑\nxs[1] ↓\nnota xs[0]\nnota xs[1]"),
         ["2", "1"]
     );
 }

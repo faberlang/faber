@@ -17,12 +17,12 @@ check_only = true
 +++ faber
 import from "norma:console"
 
-fn apply((int) → int f, int x) → int {
+fn apply((signed) → signed f, signed x) → signed {
     return f(x)
 }
 
 main {
-    let int offset ← 10
-    let (int) capture → int add_offset ← fn (int x) capture → int ∴ x + offset
+    let signed offset ← 10
+    let (signed) capture → signed add_offset ← fn (signed x) capture → signed ∴ x + offset
     console.out ⇇ "§\n"( apply(add_offset, 5))
 }

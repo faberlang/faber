@@ -2,8 +2,8 @@
 locale = "en"
 
 +++ faber
-fn sum_to(int n) → int {
-    mut int total ← 0
+fn sum_to(signed n) → signed {
+    mut signed total ← 0
 
     for range 1 ‥ n + 1 let i {
         total ← total + i
@@ -12,11 +12,11 @@ fn sum_to(int n) → int {
     return total
 }
 
-fn floor_div(int a, int b) → int {
+fn floor_div(signed a, signed b) → signed {
     return a / b
 }
 
-fn floor_mod(int a, int b) → int {
+fn floor_mod(signed a, signed b) → signed {
     return a % b
 }
 

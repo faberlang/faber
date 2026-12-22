@@ -10,9 +10,9 @@ import from "norma:console"
 import from "norma:order" let { Orderable }
 
 class Score implements Orderable<Score> {
-    mut int value = 0
+    mut signed value = 0
 
-    fn compare(Score other) → int {
+    fn compare(Score other) → signed {
         return self.value - other.value
     }
 }

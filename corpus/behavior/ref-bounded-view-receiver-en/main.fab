@@ -8,9 +8,9 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Holder {
-    mut list<int, [4]> values
+    mut list<signed, [4]> values
 
-    fn choose(ref list<int, [4]> other, bool flag) → ref list<int, [4]> {
+    fn choose(ref list<signed, [4]> other, bool flag) → ref list<signed, [4]> {
         if flag { return self.values }
 
         return other
@@ -18,10 +18,10 @@ class Holder {
 }
 main {
     mut Holder holder ← Holder { values = [1] }
-    mut list<int, [4]> other ← [2]
-    ref list<int, [4]> first ← holder.choose(other, true)
+    mut list<signed, [4]> other ← [2]
+    ref list<signed, [4]> first ← holder.choose(other, true)
     console.out ⇇ "§\n"(first[0])
-    ref list<int, [4]> second ← holder.choose(other, false)
+    ref list<signed, [4]> second ← holder.choose(other, false)
     console.out ⇇ "§\n"(second[0])
     holder.values[0] ← 3
     other[0] ← 4

@@ -8,14 +8,14 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn divisor() → int {
+fn divisor() → signed {
     console.out ⇇ "§\n"("divisor")
     return 2
 }
 
 main {
-    mut int n ← 7
-    let int r ← n % divisor()
+    mut signed n ← 7
+    let signed r ← n % divisor()
     console.out ⇇ "§\n"(r)
     let wrapping<u8> w ← 255
     console.out ⇇ "§\n"(w % 4)

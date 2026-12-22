@@ -40,7 +40,7 @@ main {
     let value doc ← toml.parse("name = \"faber\"\nversion = 1\n")
     assert value.is_map(doc)
     assert (value.get(doc, "name") ↦ string ⊥ "") ≡ "faber"
-    assert (value.get(doc, "version") ↦ int ⊥ 0) ≡ 1
+    assert (value.get(doc, "version") ↦ signed ⊥ 0) ≡ 1
     let string wire ← toml.stringify(doc)
     let value again ← toml.parse(wire)
     assert (value.get(again, "name") ↦ string ⊥ "") ≡ "faber"
@@ -53,7 +53,7 @@ main {
     assert (value.get(value.get_index(bin_list, 0), "name") ↦ string ⊥ "") ≡ "x"
     assert (value.get(value.get_index(bin_list, 1), "name") ↦ string ⊥ "") ≡ "y"
     let value underscored ← toml.parse("x = 1_000\n")
-    assert (value.get(underscored, "x") ↦ int ⊥ 0) ≡ 1000
+    assert (value.get(underscored, "x") ↦ signed ⊥ 0) ≡ 1000
     let value roundtrip ← toml.parse(toml.stringify(toml.parse("[[bin]]\nname = \"x\"\n\n[[bin]]\nname = \"y\"\n")))
     let value round_bins ← value.get(roundtrip, "bin")
     assert value.is_list(round_bins)

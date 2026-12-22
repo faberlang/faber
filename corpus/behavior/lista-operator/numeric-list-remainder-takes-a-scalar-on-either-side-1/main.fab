@@ -6,10 +6,10 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio left(lista<numerus> xs, numerus n) → lista<numerus> {
+functio left(lista<signatus> xs, signatus n) → lista<signatus> {
     redde xs % n
 }
 
-functio right(lista<numerus> xs, numerus n) → lista<numerus> {
+functio right(lista<signatus> xs, signatus n) → lista<signatus> {
     redde n % xs
 }

@@ -13,7 +13,7 @@ import from "norma:console"
 
 main {
     let u8 port ← 42 ∷ u8
-    let int count ← 42
+    let signed count ← 42
 
     if port ≅ count {
         console.out ⇇ "§\n"("same value")

@@ -42,7 +42,7 @@ import from "norma:console"
 # =============================================================================
 
 @ answer 'numeri:twice'
-fn twice(int n) → int {
+fn twice(signed n) → signed {
     return n * 2
 }
 
@@ -53,13 +53,13 @@ fn greeting() → string {
 
 main {
     let _ s ← open 'numeri:twice' (21)
-    let int doubled ← s ↦ int
+    let signed doubled ← s ↦ signed
     console.out ⇇ "§\n"(doubled)
     let channel<none, string> g ← open 'salutatio:greeting'
     console.out ⇇ "§\n"(g ↦ string)
-    let channel<int, int> t ← open 'numeri:twice' (5)
+    let channel<signed, signed> t ← open 'numeri:twice' (5)
     let channel loose ← t
-    console.out ⇇ "§\n"(loose ↦ int)
+    console.out ⇇ "§\n"(loose ↦ signed)
 }
 
 +++ text stdout

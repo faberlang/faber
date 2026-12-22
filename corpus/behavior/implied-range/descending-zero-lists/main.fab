@@ -8,8 +8,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int below ← -3
-    let int zero ← 0
+    let signed below ← -3
+    let signed zero ← 0
     console.out ⇇ "§\n"("implied")
 
     for exclusive below let i { console.out ⇇ "§\n"(i) }
@@ -27,8 +27,8 @@ main {
     for reverse 0 … 10 step 5 let i { console.out ⇇ "§\n"(i) }
 
     console.out ⇇ "§\n"("lists")
-    let list<int> left ← [0, 2, 4]
-    let list<int> right ← [10, 5, 0]
+    let list<signed> left ← [0, 2, 4]
+    let list<signed> right ← [10, 5, 0]
 
     for from left with right at [index] let i with j { console.out ⇇ "§ § §\n"("§"(index), "§"(i), "§"(j)) }
 }

@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E0974"]
 
 +++ faber
-functio check(lista<numerus, [1 … 4]> xs) → numerus {
-    redde xs.reperta(functio (numerus d) ∴ d ≻ 10)
+functio check(lista<signatus, [1 … 4]> xs) → signatus {
+    redde xs.reperta(functio (signatus d) ∴ d ≻ 10)
 }

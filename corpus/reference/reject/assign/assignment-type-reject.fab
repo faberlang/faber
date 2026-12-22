@@ -37,7 +37,7 @@ import from "norma:console"
 # This exemplum intentionally fails to compile.
 
 main {
-    mut int x ← 1
+    mut signed x ← 1
     x ← "s"
     console.out ⇇ "§\n"( x)
 }

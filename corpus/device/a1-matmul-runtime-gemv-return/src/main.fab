@@ -32,11 +32,11 @@ kernel gemv<size M, size K>(tensor<f32, [M, K]> w, tensor<f32, [K]> x) → tenso
 }
 
 @ cli { name = "a1-matmul-runtime-gemv-return" }
-@ operand { type = int, binding = m }
-@ operand { type = int, binding = k }
+@ operand { type = signed, binding = m }
+@ operand { type = signed, binding = k }
 main args args {
-    let int m ← args.m
-    let int k ← args.k
+    let signed m ← args.m
+    let signed k ← args.k
     let size M ← m
     let size K ← k
     mut tensor<f32, [size M, size K]> w ← tf32[size M, size K] {}

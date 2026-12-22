@@ -6,9 +6,9 @@ diagnostics = ["E1503"]
 +++ faber
 
 genus Sacculus {
-    varia lista<numerus> xs
+    varia lista<signatus> xs
 
-    functio adde(numerus x) → vacuum { ego.xs.appende(x) }
+    functio adde(signatus x) → vacuum { ego.xs.appende(x) }
 }
 incipit {
     sit Sacculus s ← Sacculus { xs = [] }

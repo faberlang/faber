@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-const int LIMIT = 10
+const signed LIMIT = 10
 
 const float SCALE = 2.5
 
@@ -10,12 +10,12 @@ const string GREETING = "hello"
 
 const bool DEBUG = false
 
-fn scaled(int n) → float {
+fn scaled(signed n) → float {
     return (n ↦ float) * SCALE
 }
 
 main {
-    mut int total ← 0
+    mut signed total ← 0
 
     for exclusive LIMIT let i {
         total ← total + i

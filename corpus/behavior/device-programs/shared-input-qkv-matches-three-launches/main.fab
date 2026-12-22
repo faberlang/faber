@@ -59,7 +59,7 @@ main {
     project(wk, x, mut ref_k)
     project(wv, x, mut ref_v)
 
-    mut int misses ← 0
+    mut signed misses ← 0
 
     for from q at [i] let value {
         let f32 reference ← ref_q[[i]]

@@ -65,7 +65,7 @@ fn parse_schema_columns(source: &str) -> (String, Vec<ColumnSummary>) {
 fn parses_schema_with_required_columns() {
     let (name, columns) = parse_schema_columns(
         "schema PersonaQuaerenda {
-            columna numerus id
+            columna signatus id
             columna textus nomen : plenum
             columna bivalens activa : statim
         }",
@@ -76,7 +76,7 @@ fn parses_schema_with_required_columns() {
     // Identity mapping (no alias row).
     assert_eq!(columns[0].name, "id");
     assert_eq!(columns[0].source_alias, None);
-    assert_eq!(columns[0].type_name, "numerus");
+    assert_eq!(columns[0].type_name, "signatus");
     assert!(!columns[0].nullable);
 
     // Visible-column rename (alias row).
@@ -94,13 +94,13 @@ fn parses_schema_with_required_columns() {
 fn parses_nullable_columns_through_union_nihil() {
     let (_, columns) = parse_schema_columns(
         "schema PersonaAmpla {
-            columna numerus id
+            columna signatus id
             columna textus ∪ nihil email : electronica
             columna instans ∪ nihil created_at : creata
         }",
     );
     assert_eq!(columns.len(), 3);
-    assert_eq!(columns[0].type_name, "numerus");
+    assert_eq!(columns[0].type_name, "signatus");
     assert!(!columns[0].nullable);
     assert_eq!(columns[1].type_name, "union");
     assert!(columns[1].nullable);
@@ -117,12 +117,12 @@ fn parses_all_five_fixture_alias_cases() {
     // fixture, exercised through the S2 grammar in one source body.
     let (_, columns) = parse_schema_columns(
         "schema PersonaQuaerenda {
-            columna numerus id
+            columna signatus id
             columna textus nomen : plenum
             columna bivalens activa : statim
             columna textus ∪ nihil email : electronica
             columna instans ∪ nihil created_at : creata
-            columna numerus ∪ nihil salarium : stipendium
+            columna signatus ∪ nihil salarium : stipendium
         }",
     );
     assert_eq!(columns.len(), 6);
@@ -156,7 +156,7 @@ fn preserves_canonical_column_order() {
     // the parsed column list must be exactly source order.
     let (_, columns) = parse_schema_columns(
         "schema PersonaBrevis {
-            columna numerus id
+            columna signatus id
             columna textus nomen : plenum
         }",
     );
@@ -180,13 +180,13 @@ fn duplicate_visible_names_parse_without_error() {
     // locks the surface boundary: both shapes parse cleanly.
     let _ = parse_ok_la(
         "schema Duplicata {
-            columna numerus id
-            columna numerus id
+            columna signatus id
+            columna signatus id
         }",
     );
     let _ = parse_ok_la(
         "schema Collidens {
-            columna numerus id
+            columna signatus id
             columna textus nomen : plenum
             columna textus plenum : plenum
         }",
@@ -199,7 +199,7 @@ fn duplicate_visible_names_parse_without_error() {
 
 #[test]
 fn missing_column_name_is_a_parse_error() {
-    let result = parse_program_la("schema S { columna numerus : plenum }");
+    let result = parse_program_la("schema S { columna signatus : plenum }");
     assert!(
         result
             .errors
@@ -214,14 +214,14 @@ fn missing_column_name_is_a_parse_error() {
 fn malformed_alias_is_a_parse_error() {
     // A `:` with no source name after it is a malformed alias row.
     assert_parse_error_matches_la(
-        "schema S { columna numerus id : }",
+        "schema S { columna signatus id : }",
         ParseExpectation::Kind(ParseErrorKind::Expected),
     );
 }
 
 #[test]
 fn schema_without_name_is_a_parse_error() {
-    let result = parse_program_la("schema { columna numerus id }");
+    let result = parse_program_la("schema { columna signatus id }");
     assert!(
         result
             .errors
@@ -254,7 +254,7 @@ fn comment_before_schema_close_is_claimed() {
     // A full-line comment before a schema's closing `}` is legal
     // SchemaDecl.end_trivia (mirrors ClassDecl), so it is claimed and no
     // invalid-placement diagnostic is reported.
-    let source = "schema S {\n  columna numerus id\n  # before close\n}\n";
+    let source = "schema S {\n  columna signatus id\n  # before close\n}\n";
     let result = parse_program_la(source);
     assert!(result.success(), "{:?}", result.errors);
 
@@ -277,7 +277,7 @@ fn comment_before_schema_close_is_claimed() {
 #[test]
 fn comment_between_columns_is_claimed_as_column_trivia() {
     let source =
-        "schema S {\n  columna numerus id\n  # between\n  columna textus nomen : plenum\n}\n";
+        "schema S {\n  columna signatus id\n  # between\n  columna textus nomen : plenum\n}\n";
     let result = parse_program_la(source);
     assert!(result.success(), "{:?}", result.errors);
 
@@ -307,7 +307,7 @@ fn trailing_comment_after_column_is_not_a_nested_column() {
     // Regression: `columna number id # comment` falsely raised
     // `schema_nested_column`.
     let mut lexed = crate::test_support::lex_source_la(
-        "schema S {\n  columna numerus id\n  columna textus nomen\n}\n",
+        "schema S {\n  columna signatus id\n  columna textus nomen\n}\n",
     );
     let ident_idx = lexed
         .tokens

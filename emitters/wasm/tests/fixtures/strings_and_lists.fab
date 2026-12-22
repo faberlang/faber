@@ -12,7 +12,7 @@ main {
     let bool has_wasm ← clean.contains("WASM")
     console.write_line(«has=§»(has_wasm))
 
-    mut list<int> nums ← [10, 20, 30]
+    mut list<signed> nums ← [10, 20, 30]
     nums.append(40)
     console.write_line(«count=§»(nums.length()))
     console.write_line(«third=§»(nums[2]))

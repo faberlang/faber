@@ -27,10 +27,10 @@ main {
     print sv
     sv ↓
     print sv
-    let int n ← -5
+    let signed n ← -5
     let saturating<u8> floor ← n ↦ saturating<u8>
     print floor
-    let int back ← high ↦ int
+    let signed back ← high ↦ signed
     print back
     print lift(250)
     let saturating<i64> edge ← 9223372036854775807

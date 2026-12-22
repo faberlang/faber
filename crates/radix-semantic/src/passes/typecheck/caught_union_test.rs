@@ -66,7 +66,7 @@ fn union_primitives(
 #[test]
 fn caught_union_empty_cape_binds_ignotum() {
     let (unit, tys) = cape_bindings(concat!(
-        "functio f() → numerus {\n",
+        "functio f() → signatus {\n",
         "    fac {\n        redde 1\n    } cape err {\n        redde 0\n    }\n",
         "}\n",
     ));
@@ -83,8 +83,8 @@ fn caught_union_empty_cape_binds_ignotum() {
 #[test]
 fn caught_union_singleton_and_repeated_type_bind_directly() {
     let (unit, tys) = cape_bindings(concat!(
-        "functio cadit_textum() → numerus ⇥ textus {\n    redde 1\n}\n\n",
-        "functio f() → numerus {\n",
+        "functio cadit_textum() → signatus ⇥ textus {\n    redde 1\n}\n\n",
+        "functio f() → signatus {\n",
         "    fac {\n        redde cadit_textum()\n    } cape err {\n        redde 0\n    }\n",
         "    fac {\n",
         "        si verum { redde cadit_textum() } secus { redde cadit_textum() }\n",
@@ -100,9 +100,9 @@ fn caught_union_singleton_and_repeated_type_bind_directly() {
 #[test]
 fn caught_union_distinct_types_bind_the_canonical_union() {
     let (unit, tys) = cape_bindings(concat!(
-        "functio cadit_textum() → numerus ⇥ textus {\n    redde 1\n}\n\n",
-        "functio cadit_numerum() → numerus ⇥ numerus {\n    redde 2\n}\n\n",
-        "functio f() → numerus {\n",
+        "functio cadit_textum() → signatus ⇥ textus {\n    redde 1\n}\n\n",
+        "functio cadit_numerum() → signatus ⇥ numerus {\n    redde 2\n}\n\n",
+        "functio f() → signatus {\n",
         "    fac {\n",
         "        si verum { redde cadit_textum() } secus { redde cadit_numerum() }\n",
         "    } cape err {\n        redde 0\n    }\n",
@@ -125,9 +125,9 @@ fn caught_union_nested_boundaries_isolate_members() {
     // handler escapes to the restored outer boundary, which never sees the
     // inner body's textus member.
     let (unit, tys) = cape_bindings(concat!(
-        "functio cadit_textum() → numerus ⇥ textus {\n    redde 1\n}\n\n",
-        "functio cadit_numerum() → numerus ⇥ numerus {\n    redde 2\n}\n\n",
-        "functio f() → numerus {\n",
+        "functio cadit_textum() → signatus ⇥ textus {\n    redde 1\n}\n\n",
+        "functio cadit_numerum() → signatus ⇥ numerus {\n    redde 2\n}\n\n",
+        "functio f() → signatus {\n",
         "    fac {\n",
         "        fac {\n            redde cadit_textum()\n        } cape internus {\n            redde cadit_numerum()\n        }\n",
         "    } cape externus {\n        redde 0\n    }\n",
@@ -147,9 +147,9 @@ fn caught_union_nested_boundaries_isolate_members() {
 fn caught_union_mixed_family_and_other_error_type() {
     // A declared fault family is one member beside an ordinary error type.
     let (unit, tys) = cape_bindings(concat!(
-        "functio indicem() → numerus ⇥ IndexFault {\n    iace finge IndexFault.NegativeIndex\n}\n\n",
-        "functio cadit_textum() → numerus ⇥ textus {\n    redde 1\n}\n\n",
-        "functio f() → numerus {\n",
+        "functio indicem() → signatus ⇥ IndexFault {\n    iace finge IndexFault.NegativeIndex\n}\n\n",
+        "functio cadit_textum() → signatus ⇥ textus {\n    redde 1\n}\n\n",
+        "functio f() → signatus {\n",
         "    fac {\n",
         "        si verum { redde indicem() } secus { redde cadit_textum() }\n",
         "    } cape err {\n        redde 0\n    }\n",
@@ -175,9 +175,9 @@ fn caught_union_nested_capta_keeps_its_members_out_of_the_catch() {
     // The other nesting order: a `capta` inside the protected body owns the
     // textus error, so the catch collects only the outer producer's numerus.
     let (unit, tys) = cape_bindings(concat!(
-        "functio cadit_textum() → numerus ⇥ textus {\n    redde 1\n}\n\n",
-        "functio cadit_numerum() → numerus ⇥ numerus {\n    redde 2\n}\n\n",
-        "functio f() → numerus {\n",
+        "functio cadit_textum() → signatus ⇥ textus {\n    redde 1\n}\n\n",
+        "functio cadit_numerum() → signatus ⇥ numerus {\n    redde 2\n}\n\n",
+        "functio f() → signatus {\n",
         "    fac {\n",
         "        sit _ r ← capta { cadit_textum() }\n",
         "        nota r\n",
@@ -201,9 +201,9 @@ fn caught_union_conditional_cape_binds_the_then_branch_members() {
     // The `si … cape` form opens the same collecting slot as `fac … cape`:
     // distinct producers inside the then-branch bind the canonical union.
     let (unit, tys) = cape_bindings(concat!(
-        "functio cadit_textum() → numerus ⇥ textus {\n    redde 1\n}\n\n",
-        "functio cadit_numerum() → numerus ⇥ numerus {\n    redde 2\n}\n\n",
-        "functio f() → numerus {\n",
+        "functio cadit_textum() → signatus ⇥ textus {\n    redde 1\n}\n\n",
+        "functio cadit_numerum() → signatus ⇥ numerus {\n    redde 2\n}\n\n",
+        "functio f() → signatus {\n",
         "    si verum {\n",
         "        si verum { redde cadit_textum() } secus { redde cadit_numerum() }\n",
         "    } cape err {\n",
@@ -234,9 +234,9 @@ fn caught_union_call_default_inside_catch_does_not_pollute_binding() {
     // textus error never reaches the enclosing catch, which binds only the
     // escaping numerus producer.
     let (unit, tys) = cape_bindings(concat!(
-        "functio cadit_textum() → numerus ⇥ textus {\n    redde 1\n}\n\n",
-        "functio cadit_numerum() → numerus ⇥ numerus {\n    redde 2\n}\n\n",
-        "functio f() → numerus {\n",
+        "functio cadit_textum() → signatus ⇥ textus {\n    redde 1\n}\n\n",
+        "functio cadit_numerum() → signatus ⇥ numerus {\n    redde 2\n}\n\n",
+        "functio f() → signatus {\n",
         "    fac {\n",
         "        sit _ n ← cadit_textum() ⊥ 0\n",
         "        nota n\n",

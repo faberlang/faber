@@ -106,7 +106,7 @@ impl FunctionBuilder<'_> {
                 Some(MirOperand::Constant(MirConstant::Nil))
             }
             Type::Primitive(Primitive::Void) => Some(MirOperand::Constant(MirConstant::Unit)),
-            Type::Primitive(Primitive::Int) => Some(MirOperand::Constant(MirConstant::Int(0))),
+            Type::Primitive(Primitive::Int | Primitive::Signed) => Some(MirOperand::Constant(MirConstant::Int(0))),
             // Bare zeros have primitive types; typed temps retain sized slot types for field/local
             // validation.
             Type::Primitive(Primitive::Signed | Primitive::Unsigned)

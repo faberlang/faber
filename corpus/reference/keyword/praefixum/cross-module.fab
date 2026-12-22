@@ -43,11 +43,11 @@ import from "norma:console"
 
 import from "./numeri"
 
-const int A = comptime {
+const signed A = comptime {
     return numeri.BASE + 1
 }
 
-const int B = comptime {
+const signed B = comptime {
     return numeri.septem()
 }
 

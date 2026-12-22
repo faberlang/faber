@@ -51,7 +51,7 @@ import from "norma:console"
 
 schema Persona {
     column string nomen
-    column int aetas : years
+    column signed aetas : years
     column string ∪ none electronica : email
 }
 

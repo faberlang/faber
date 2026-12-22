@@ -264,7 +264,7 @@ fn pick_w<size R, size C, size S>(tensor<f32, [R, C]> w, mut tensor<f32, [S]> ou
     }
 }
 
-fn outside(f64 got, f64 want) → int {
+fn outside(f64 got, f64 want) → signed {
     if (got - want).abs() ≻ kernel.ATOL + kernel.RTOL * want.abs() then return 1
 
     return 0
@@ -272,7 +272,7 @@ fn outside(f64 got, f64 want) → int {
 
 # The host f64 replay of the training step: the loss before each step, then the
 # trained w1 (inputs x hidden) and w2 (hidden x outputs), row-major, in one list.
-fn reference(int batch, int inputs, int hidden, int outputs, int steps, f64 lr) → list<f64> {
+fn reference(signed batch, signed inputs, signed hidden, signed outputs, signed steps, f64 lr) → list<f64> {
     mut list<f64> x ← []
 
     for exclusive batch let b {
@@ -414,20 +414,20 @@ fn reference(int batch, int inputs, int hidden, int outputs, int steps, f64 lr) 
 }
 
 @ cli { name = "span-train-probe" }
-@ operand { type = int, binding = batch }
-@ operand { type = int, binding = inputs }
-@ operand { type = int, binding = hidden }
-@ operand { type = int, binding = outputs }
-@ operand { type = int, binding = chunks }
-@ operand { type = int, binding = steps }
-@ operand { type = int, binding = lr_micro }
+@ operand { type = signed, binding = batch }
+@ operand { type = signed, binding = inputs }
+@ operand { type = signed, binding = hidden }
+@ operand { type = signed, binding = outputs }
+@ operand { type = signed, binding = chunks }
+@ operand { type = signed, binding = steps }
+@ operand { type = signed, binding = lr_micro }
 main args args {
-    let int batch ← args.batch
-    let int inputs ← args.inputs
-    let int hidden ← args.hidden
-    let int outputs ← args.outputs
-    let int chunks ← args.chunks
-    let int steps ← args.steps
+    let signed batch ← args.batch
+    let signed inputs ← args.inputs
+    let signed hidden ← args.hidden
+    let signed outputs ← args.outputs
+    let signed chunks ← args.chunks
+    let signed steps ← args.steps
     let f32 lr ← (args.lr_micro ↦ f32) * 0.000001
     let size B ← batch
     let size K ← inputs
@@ -435,7 +435,7 @@ main args args {
     let size N ← outputs
     let size C ← chunks
     let size S ← steps
-    let int rows ← batch / chunks
+    let signed rows ← batch / chunks
     let f32 dscale ← 2.0 ÷ (batch * outputs ↦ f32)
 
     mut tensor<f32, [size B, size K]> x ← tf32[size B, size K] {}
@@ -494,14 +494,14 @@ main args args {
 
     let list<f64> want ← reference(batch, inputs, hidden, outputs, steps, (args.lr_micro ↦ f64) * 0.000001)
     let f64 mean_scale ← (batch * outputs ↦ f64) * ((dscale ↦ f64) * (dscale ↦ f64))
-    mut int bad_loss ← 0
+    mut signed bad_loss ← 0
 
     for exclusive steps let step {
         bad_loss ← bad_loss + outside((history[[step]] ↦ f64) / mean_scale, want[step])
     }
 
-    let int w1_at ← steps
-    let int w2_at ← steps + inputs * hidden
+    let signed w1_at ← steps
+    let signed w2_at ← steps + inputs * hidden
     mut f64 want_w1_sum ← 0.0
     mut f64 want_w1_mix ← 0.0
 
@@ -518,16 +518,16 @@ main args args {
         want_w2_mix ← want_w2_mix + want[w2_at + flat] * ((1 + flat % 7) ↦ f64)
     }
 
-    mut int bad_sums ← 0
+    mut signed bad_sums ← 0
     bad_sums ← bad_sums + outside(sums[[0]] ↦ f64, want_w1_sum)
     bad_sums ← bad_sums + outside(sums[[1]] ↦ f64, want_w1_mix)
     bad_sums ← bad_sums + outside(sums[[2]] ↦ f64, want_w2_sum)
     bad_sums ← bad_sums + outside(sums[[3]] ↦ f64, want_w2_mix)
-    mut int bad_samples ← 0
+    mut signed bad_samples ← 0
 
     for exclusive 8 let s {
-        let int at1 ← s * 37 % inputs * hidden + s * 101 % hidden
-        let int at2 ← s * 53 % hidden * outputs + s * 29 % outputs
+        let signed at1 ← s * 37 % inputs * hidden + s * 101 % hidden
+        let signed at2 ← s * 53 % hidden * outputs + s * 29 % outputs
         bad_samples ← bad_samples + outside(samples1[[s]] ↦ f64, want[w1_at + at1])
         bad_samples ← bad_samples + outside(samples2[[s]] ↦ f64, want[w2_at + at2])
     }

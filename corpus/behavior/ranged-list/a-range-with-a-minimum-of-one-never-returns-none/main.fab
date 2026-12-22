@@ -13,8 +13,8 @@ import from "norma:console"
 
 # `first` and `last` are the element, not `int ∪ none`.
 main {
-    let list<int, [1 … ∞]> xs ← [1, 2, 3]
-    let int head ← xs.first()
-    let int tail ← xs.last()
+    let list<signed, [1 … ∞]> xs ← [1, 2, 3]
+    let signed head ← xs.first()
+    let signed tail ← xs.last()
     console.out ⇇ "§\n"(head + tail)
 }

@@ -18,8 +18,8 @@ stderr_contains = "inconsistent_written_coordinate"
 
 # This intentionally refused thread loop is not independent. Writes to one storage use incompatible lane-row pitches; choose one consistent disjoint layout.
 incipit {
-    varia tensor<numerus, [3]> lanes ← vacua
-    varia tensor<numerus, [15]> scratch ← vacua
+    varia tensor<signatus, [3]> lanes ← vacua
+    varia tensor<signatus, [15]> scratch ← vacua
 
     itera ex lanes apud [i] filum lane sit value {
         itera ante 4 sit j {

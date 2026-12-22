@@ -7,5 +7,5 @@ check_only = true
 
 +++ faber
 incipit {
-    sit numerus answer ↤ "42"
+    sit signatus answer ↤ "42"
 }

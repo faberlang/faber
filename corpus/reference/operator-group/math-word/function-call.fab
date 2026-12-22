@@ -21,7 +21,7 @@ fn abs(f64 value) → f64 {
 main {
     let f64 value ← -2.0
     console.out ⇇ "§\n"(value.abs())
-    let int integer ← -3
+    let signed integer ← -3
     console.out ⇇ "§\n"(integer.abs())
 }
 

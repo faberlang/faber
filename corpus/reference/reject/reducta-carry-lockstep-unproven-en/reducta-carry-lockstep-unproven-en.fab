@@ -16,7 +16,7 @@ check_only = true
 
 +++ faber
 
-fn fold(list<int> xs, list<int> ys) → int {
+fn fold(list<signed> xs, list<signed> ys) → signed {
     return reduce from xs with ys carry 0 as acc let x with y {
         return acc + x * y
     }

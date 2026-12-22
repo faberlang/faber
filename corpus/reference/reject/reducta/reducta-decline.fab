@@ -33,7 +33,7 @@ functio non_scalar(tensor<textus, [4]> values) → textus {
     redde reducta via summa ex values apud [i] sit value { redde value }
 }
 
-functio count_needs_bool(tensor<numerus, [4]> values) → numerus {
+functio count_needs_bool(tensor<signatus, [4]> values) → signatus {
     redde reducta via numeratio ex values
 }
 

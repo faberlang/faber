@@ -11,7 +11,7 @@ fn make<size H, size W>() → tf32[H, W] {
     return out
 }
 main {
-    mut int w ← 4
+    mut signed w ← 4
     let tf32[3, 4] a ← make<size 3, size w>()
     print a.shape().get(0)
     print a.shape().get(1)

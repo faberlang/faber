@@ -1099,7 +1099,9 @@ impl AirPurityChecker<'_> {
             ty = *inner;
         }
         match self.types.get(ty) {
-            Type::Primitive(Primitive::Int) => NumericWidth::I64.integer_range(),
+            Type::Primitive(Primitive::Int | Primitive::Signed) => {
+                NumericWidth::I64.integer_range()
+            }
             // `inf` has no range; AIR rejects it by type (`air_unbounded_integer`).
             Type::SizedNumeric(Primitive::Int, width) | Type::SaturatingWord(width) => {
                 width.integer_range()

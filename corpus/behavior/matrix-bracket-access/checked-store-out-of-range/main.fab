@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio put(numerus i) → vacuum ⇥ textus {
+functio put(signatus i) → vacuum ⇥ textus {
     varia matrix<f32, [2, 2]> m ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
     m.ponde([0, i], 8.0)
     console.out ⇇ "§\n"(m)
@@ -15,8 +15,8 @@ functio put(numerus i) → vacuum ⇥ textus {
 
 incipit {
     varia matrix<f32, [2, 2]> m ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
-    sit numerus far ← 5
-    sit numerus below ← 0 - 1
+    sit signatus far ← 5
+    sit signatus below ← 0 - 1
 
     fac {
         m.ponde([far, 0], 9.0)

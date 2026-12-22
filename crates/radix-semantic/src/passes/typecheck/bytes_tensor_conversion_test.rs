@@ -98,7 +98,7 @@ fn non_literal_extents_are_not_rejected_here() {
 #[test]
 fn handlers_cover_the_failable_conversion() {
     assert_accepts_la(concat!(
-        "functio w(lista<b8> b) → numerus {\n",
+        "functio w(lista<b8> b) → signatus {\n",
         "    fac {\n        sit _ t ← b ↦ tensor<f32, [2]> via le\n        redde 1\n",
         "    } cape err {\n        redde 0\n    }\n",
         "}\n",
@@ -295,7 +295,7 @@ fn tensor_to_bytes_with_an_unsupported_element_is_declined_by_name() {
         }
     }
     let err = error_with_id(
-        "functio w(tensor<numerus, [2]> t) → lista<b8> { redde t ↦ lista<b8> via le }",
+        "functio w(tensor<signatus, [2]> t) → lista<b8> { redde t ↦ lista<b8> via le }",
         TENSOR_ELEMENT,
     );
     assert_eq!(err.kind, SemanticErrorKind::ConversionInvalid);
@@ -309,7 +309,7 @@ const RECORD: &str = "genus Tabula {\n    varia f16 a\n    varia lista<i8, magni
 
 fn record_read(shape: &str, hint: &str) -> String {
     format!(
-        "{RECORD}functio w(lista<b8> b) → numerus ⇥ textus {{ sit _ t ← b ↦ tensor<Tabula, {shape}> via {hint}\n redde 1 }}"
+        "{RECORD}functio w(lista<b8> b) → signatus ⇥ textus {{ sit _ t ← b ↦ tensor<Tabula, {shape}> via {hint}\n redde 1 }}"
     )
 }
 

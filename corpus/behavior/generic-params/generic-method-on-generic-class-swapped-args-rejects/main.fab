@@ -12,11 +12,11 @@ genus Something<A> {
     }
 }
 
-functio make() → Something<numerus> {
+functio make() → Something<signatus> {
     redde Something { }
 }
 
 incipit {
-    sit Something<numerus> s ← make()
+    sit Something<signatus> s ← make()
     sit _ result ← s.run<textus>("x", 1)
 }

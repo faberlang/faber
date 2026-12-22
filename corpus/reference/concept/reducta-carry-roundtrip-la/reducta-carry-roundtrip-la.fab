@@ -20,7 +20,7 @@ diagnostics = ["E1765"]
 
 +++ faber
 @ publica
-functio simplex_ex_apud(lista<numerus> xs) → numerus {
+functio simplex_ex_apud(lista<signatus> xs) → signatus {
     redde reducta ex xs apud [i] fer 0 ut summa sit x {
         si x ≺ 0 {
             siste
@@ -33,8 +33,8 @@ functio simplex_ex_apud(lista<numerus> xs) → numerus {
 }
 
 @ publica
-functio capita_simul(tensor<numerus, [3]> xs, tensor<numerus, [3]> ys) → numerus {
-    sit numerus paria ← reducta ex xs cum ys fer 0 ut acc sit x cum y {
+functio capita_simul(tensor<signatus, [3]> xs, tensor<signatus, [3]> ys) → signatus {
+    sit signatus paria ← reducta ex xs cum ys fer 0 ut acc sit x cum y {
         redde acc + x * y
     }
     redde reducta ex xs cum ys apud [i] fer paria ut acc sit x cum ? {
@@ -47,11 +47,11 @@ functio capita_simul(tensor<numerus, [3]> xs, tensor<numerus, [3]> ys) → numer
 }
 
 @ publica
-functio capita_comma(tensor<numerus, [3]> xs, tensor<numerus, [3]> ys, lista<numerus> zs) → numerus {
-    sit numerus cratis ← reducta ex xs, ex zs apud [i, j] fer 0 ut acc sit x, z {
+functio capita_comma(tensor<signatus, [3]> xs, tensor<signatus, [3]> ys, lista<signatus> zs) → signatus {
+    sit signatus cratis ← reducta ex xs, ex zs apud [i, j] fer 0 ut acc sit x, z {
         redde acc + x + z + i + j
     }
-    sit numerus mixta ← reducta ex xs cum ys, ex zs apud [i, j] fer cratis ut acc sit x cum y, z {
+    sit signatus mixta ← reducta ex xs cum ys, ex zs apud [i, j] fer cratis ut acc sit x cum y, z {
         redde acc + x + y + z + i + j
     }
     redde reducta ex xs, ex zs fer mixta ut acc sit ?, z {
@@ -60,17 +60,17 @@ functio capita_comma(tensor<numerus, [3]> xs, tensor<numerus, [3]> ys, lista<num
 }
 
 @ publica
-functio capita_intervallorum() → numerus {
-    sit numerus a ← reducta ab 0 ‥ 4 fer 0 ut acc sit i {
+functio capita_intervallorum() → signatus {
+    sit signatus a ← reducta ab 0 ‥ 4 fer 0 ut acc sit i {
         redde acc + i
     }
-    sit numerus b ← reducta ab 0 … 4 fer a ut acc sit i {
+    sit signatus b ← reducta ab 0 … 4 fer a ut acc sit i {
         redde acc + i
     }
-    sit numerus c ← reducta ante 4 fer b ut acc sit i {
+    sit signatus c ← reducta ante 4 fer b ut acc sit i {
         redde acc + i
     }
-    sit numerus d ← reducta usque 4 fer c ut acc sit i {
+    sit signatus d ← reducta usque 4 fer c ut acc sit i {
         redde acc + i
     }
     redde reducta ante 8 per 2 fer d ut acc sit i {
@@ -79,7 +79,7 @@ functio capita_intervallorum() → numerus {
 }
 
 @ publica
-functio caput_de(tabula<textus, numerus> tab) → numerus {
+functio caput_de(tabula<textus, signatus> tab) → signatus {
     redde reducta de tab fer 0 ut num sit clavis {
         si clavis ≡ "siste" {
             siste
@@ -90,17 +90,17 @@ functio caput_de(tabula<textus, numerus> tab) → numerus {
 }
 
 @ publica
-functio foramina_et_omissa(lista<numerus> xs) → numerus {
-    sit numerus a ← reducta ex xs fer 0 ut summa sit ? {
+functio foramina_et_omissa(lista<signatus> xs) → signatus {
+    sit signatus a ← reducta ex xs fer 0 ut summa sit ? {
         redde summa + 1
     }
-    sit numerus b ← reducta ex xs fer a ut summa {
+    sit signatus b ← reducta ex xs fer a ut summa {
         redde summa + 1
     }
-    sit numerus c ← reducta ex xs fer b ut summa sit x {
+    sit signatus c ← reducta ex xs fer b ut summa sit x {
         redde summa + x
     }
-    sit numerus d ← reducta ex xs fer c ut summa varia x {
+    sit signatus d ← reducta ex xs fer c ut summa varia x {
         x ← x + 1
         redde summa + x
     }

@@ -314,7 +314,8 @@ impl Validator<'_, '_> {
         // `number`; this test does not restrict which integer width a target supports.
         if !matches!(
             self.type_kind(result_ty),
-            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
+            Type::Primitive(Primitive::Int | Primitive::Signed)
+                | Type::SizedNumeric(Primitive::Int, _)
         ) {
             self.error(span, "tensor extent result is not numerus");
         }

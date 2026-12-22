@@ -41,9 +41,9 @@ kernel table_sum<size N>(tensor<i32, [N]> idx, tensor<f32, [4]> table, mut tenso
 }
 
 @ cli { name = "c4-grid-reduce-fault" }
-@ operand { type = int, binding = shift }
+@ operand { type = signed, binding = shift }
 main args args {
-    let int shift ← args.shift
+    let signed shift ← args.shift
     mut tensor<i32, [3]> idx ← ti32[3] {}
 
     for exclusive 3 let i {

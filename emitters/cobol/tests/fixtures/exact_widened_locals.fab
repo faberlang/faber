@@ -2,12 +2,12 @@
 locale = "en"
 
 +++ faber
-fn check(int x) {
+fn check(signed x) {
     let _ product ← x * x
     let _ neighbor ← product - 1
     assert product ≻ neighbor panic "wide comparison"
     print product
-    let int delta ← neighbor - product
+    let signed delta ← neighbor - product
     print delta
     let _ negative ← 0 - product
     assert negative ≺ 0 panic "wide negative product"

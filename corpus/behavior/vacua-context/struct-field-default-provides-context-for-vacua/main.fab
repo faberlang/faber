@@ -7,5 +7,5 @@ check_only = true
 
 +++ faber
 genus S {
-    varia lista<numerus> f = vacua
+    varia lista<signatus> f = vacua
 }

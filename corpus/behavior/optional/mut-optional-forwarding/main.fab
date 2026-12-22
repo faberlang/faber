@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-class Cache { let int n }
+class Cache { let signed n }
 
 fn put(mut Cache ∪ none value) → void { value ← Cache { n = 7 } }
 fn forward(mut Cache ∪ none value) → void { put(mut value) }
@@ -21,9 +21,9 @@ fn put_failable(mut Cache ∪ none value, bool fail) → void ⇥ string {
 
     value ← Cache { n = 9 }
 }
-fn put_list(mut list<int> ∪ none value) → void { value ← [7] }
-fn clear_list(mut list<int> ∪ none value) → void { value ← null }
-fn put_list_failable(mut list<int> ∪ none value) → void ⇥ string { value ← [9] }
+fn put_list(mut list<signed> ∪ none value) → void { value ← [7] }
+fn clear_list(mut list<signed> ∪ none value) → void { value ← null }
+fn put_list_failable(mut list<signed> ∪ none value) → void ⇥ string { value ← [9] }
 
 main {
     mut Cache ∪ none value ← null
@@ -48,7 +48,7 @@ main {
 
     if value ⊨ Cache { console.out ⇇ "§\n"(value.n) }
 
-    mut list<int> ∪ none values ← null
+    mut list<signed> ∪ none values ← null
     put_list(mut values)
     console.out ⇇ "§\n"(values!get(0) coalesce -1)
 

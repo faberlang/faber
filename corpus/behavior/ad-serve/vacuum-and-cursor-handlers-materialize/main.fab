@@ -18,7 +18,7 @@ functio scribe(textus t) → vacuum {
 }
 
 @ ad 'numeri:tres'
-functio tres() fiunt → numerus {
+functio tres() fiunt → signatus {
     cede 1
     cede 2
     cede 3
@@ -26,7 +26,7 @@ functio tres() fiunt → numerus {
 
 incipit {
     sit vacuum v ← ad 'nota:scribe' ("hic") ↦ vacuum
-    sit lista<numerus> xs ← aperi 'numeri:tres' ↦ lista<numerus>
+    sit lista<signatus> xs ← aperi 'numeri:tres' ↦ lista<signatus>
     console.out ⇇ "§\n"(xs.longitudo())
 }
 

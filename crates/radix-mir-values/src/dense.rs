@@ -622,7 +622,7 @@ pub fn dense_kind_of_type(types: &TypeTable, ty: TypeId) -> Option<DenseKind> {
         Type::PolicyFloat(_, width) | Type::SizedNumeric(Primitive::Float, width) => {
             float_kind(*width)
         }
-        Type::Primitive(Primitive::Int) => Some(DenseKind::I64),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => Some(DenseKind::I64),
         Type::Primitive(Primitive::Float) => Some(DenseKind::F64),
         Type::SizedNumeric(Primitive::Int, width) => match width {
             NumericWidth::I32 => Some(DenseKind::I32),

@@ -19,7 +19,7 @@ import from "norma:process"
 import from "norma:value"
 
 class RunResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
@@ -31,7 +31,7 @@ fn find_fsh_binary() → string ⇥ string {
         throw "could not locate `fsh` binary"
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
 
     if status ≢ 0 or out.length() ≡ 0 {
@@ -49,7 +49,7 @@ fn check_tool_absent(string tool, string cwd, map<string, string> env) → void 
         return
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
 
     if status ≡ 0 {
         throw "expected `§` to be absent from restricted PATH"(tool)
@@ -70,7 +70,7 @@ fn run_entry(string fsh_bin, string entry_path, list<string> cli_args, string cw
         throw "failed to execute charon-import entry point"
     }
 
-    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return RunResult { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn parse_object(string raw, string label) → value ⇥ string {
@@ -84,7 +84,7 @@ fn parse_object(string raw, string label) → value ⇥ string {
     return tree
 }
 
-fn expect_eq_int(int actual, int expected, string label) → void ⇥ string {
+fn expect_eq_int(signed actual, signed expected, string label) → void ⇥ string {
     if actual ≢ expected {
         throw "§: expected §, got §"(label, expected, actual)
     }
@@ -102,7 +102,7 @@ fn expect_absent(string path, string label) → void ⇥ string {
     }
 }
 
-fn assert_diagnostic(RunResult res, int expected_status, string expected_stage, string expected_reason, string ∪ none expected_item, bool expect_source, string label) → void ⇥ string {
+fn assert_diagnostic(RunResult res, signed expected_status, string expected_stage, string expected_reason, string ∪ none expected_item, bool expect_source, string label) → void ⇥ string {
     expect_eq_int(res.status, expected_status, label + " status")
     let value obj ← parse_object(res.stderr, label)
     expect_eq_str(value.require_string(obj, "stage"), expected_stage, label + " stage")
@@ -137,8 +137,8 @@ fn assert_diagnostic(RunResult res, int expected_status, string expected_stage, 
             throw "§: expected non-empty source.file"(label)
         }
 
-        let int line ← value.get(src_val, "line") ↦ int ⊥ 0
-        let int col ← value.get(src_val, "column") ↦ int ⊥ 0
+        let signed line ← value.get(src_val, "line") ↦ signed ⊥ 0
+        let signed col ← value.get(src_val, "column") ↦ signed ⊥ 0
 
         if line ≺ 1 or col ≺ 1 {
             throw "§: expected positive source line and column"(label)
@@ -212,7 +212,7 @@ fn verify_cases(string fsh_bin, string entry_path, string llbc_fixture, string r
     expect_eq_str(value.require_string(ok_obj, "charon_version"), "0.1.343", "inspect valid charon_version")
     expect_eq_str(value.require_string(ok_obj, "schema_version"), "1", "inspect valid schema_version")
     expect_eq_str(value.require_string(ok_obj, "target"), "aarch64-apple-darwin", "inspect valid target")
-    expect_eq_int(value.get(ok_obj, "pointer_width") ↦ int ⊥ 0, 64, "inspect valid pointer_width")
+    expect_eq_int(value.get(ok_obj, "pointer_width") ↦ signed ⊥ 0, 64, "inspect valid pointer_width")
 
     if ¬ (value.get(ok_obj, "ok") ↦ bool ⊥ false) {
         throw "inspect valid: expected ok=true"
@@ -309,7 +309,7 @@ main {
     let string record_fixture ← fs.resolve("fixtures/charon/scalar/scalar.provenance.json")
     let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-smoke-§"(process.pid())])
     let string restricted_bin ← fs.join([tmp_dir, "bin"])
-    mut int exit_code ← 0
+    mut signed exit_code ← 0
 
     do {
         let string fsh_bin ← find_fsh_binary()

@@ -10,12 +10,12 @@ import from "norma:console"
 # `for ∞` loops whose stride is not a unit step keep the unbounded form and
 # draw no W0072 (#214): a data-dependent width walk, a step of two, and a
 # countdown. The stderr section is empty, so any warning fails the case.
-fn widths(int n) → int {
-    mut int i ← 0
-    mut int count ← 0
+fn widths(signed n) → signed {
+    mut signed i ← 0
+    mut signed count ← 0
 
     for ∞ while i ≺ n {
-        let int step ← 1 + i % 3
+        let signed step ← 1 + i % 3
         count ← count + 1
         i ← i + step
     }
@@ -23,9 +23,9 @@ fn widths(int n) → int {
     return count
 }
 
-fn evens(int n) → int {
-    mut int i ← 0
-    mut int count ← 0
+fn evens(signed n) → signed {
+    mut signed i ← 0
+    mut signed count ← 0
 
     for ∞ while i ≺ n {
         count ← count + 1
@@ -35,9 +35,9 @@ fn evens(int n) → int {
     return count
 }
 
-fn countdown(int n) → int {
-    mut int i ← n
-    mut int count ← 0
+fn countdown(signed n) → signed {
+    mut signed i ← n
+    mut signed count ← 0
 
     for ∞ while i ≻ 0 {
         count ← count + 1

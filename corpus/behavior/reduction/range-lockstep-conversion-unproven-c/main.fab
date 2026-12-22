@@ -15,7 +15,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn length() → int { return 3 }
+fn length() → signed { return 3 }
 main {
     console.out ⇇ "§\n"( "before")
     console.out ⇇ "§\n"( reduce via sum exclusive length() with exclusive 2 let i ↦ f32 with j ↦ f32 { return i + j })

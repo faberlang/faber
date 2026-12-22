@@ -47,15 +47,15 @@ import from "norma:console"
 #   ["a", "b", "a"]
 
 main {
-    mut list<int> xs ← [3, 1, 2, 1]
-    mut set<int> unique ← xs ↦ set<int>
+    mut list<signed> xs ← [3, 1, 2, 1]
+    mut set<signed> unique ← xs ↦ set<signed>
     console.out ⇇ "§\n"(unique.length())
     console.out ⇇ "§\n"(xs)
-    mut list<int> first ← unique ↦ list<int>
+    mut list<signed> first ← unique ↦ list<signed>
     first.sort()
     console.out ⇇ "§\n"(first)
     console.out ⇇ "§\n"(unique.length())
-    mut list<int> second ← unique ↦ list<int>
+    mut list<signed> second ← unique ↦ list<signed>
     second.sort()
     console.out ⇇ "§\n"(second)
     mut list<string> names ← ["a", "b", "a"]

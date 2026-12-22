@@ -4,7 +4,7 @@ diagnostics = ["E1851"]
 
 +++ faber
 main {
-    let int ∪ none a ← 5
-    let int b ← a ?? 0
-    let int ? ← b
+    let signed ∪ none a ← 5
+    let signed b ← a ?? 0
+    let signed ? ← b
 }

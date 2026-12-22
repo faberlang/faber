@@ -18,7 +18,7 @@ check_only = true
 import from "norma:console"
 
 @ answer 'runtime:echo'
-fn a() → int {
+fn a() → signed {
     return 1
 }
 main {

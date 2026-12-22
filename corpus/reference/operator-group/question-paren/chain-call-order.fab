@@ -33,18 +33,18 @@ import from "norma:console"
 # See also: chain-call, optional-chain, optionalis
 # =============================================================================
 
-type Op = (int) → int
+type Op = (signed) → signed
 
-fn shout(int x) → int {
+fn shout(signed x) → signed {
     return x + 100
 }
 
-fn arg() → int {
+fn arg() → signed {
     console.out ⇇ "§\n"("arg evaluated")
     return 5
 }
 
-fn idx() → int {
+fn idx() → signed {
     console.out ⇇ "§\n"("idx evaluated")
     return 1
 }
@@ -52,15 +52,15 @@ fn idx() → int {
 main {
     let Op ∪ none absent ← null
     console.out ⇇ "§\n"(absent?(arg()))
-    let Op ∪ none present ← fn (int x) → int ∴ x * 2
+    let Op ∪ none present ← fn (signed x) → signed ∴ x * 2
     console.out ⇇ "§\n"(present?(arg()))
     let Op ∪ none named ← shout
     console.out ⇇ "§\n"(named?(1))
     let Op plain ← shout
     console.out ⇇ "§\n"(plain(2))
-    let list<int> ∪ none gone ← null
+    let list<signed> ∪ none gone ← null
     console.out ⇇ "§\n"(gone?[idx()])
-    let list<int> ∪ none here ← [10, 20, 30]
+    let list<signed> ∪ none here ← [10, 20, 30]
     console.out ⇇ "§\n"(here?[idx()])
 }
 

@@ -11,16 +11,16 @@ import from "norma:console"
 # A list parameter that is only measured, walked or element-written keeps its
 # caller's list; a structural append still reaches the caller; an own or copy
 # parameter measures its own list.
-fn size(list<int> xs) → int {
+fn size(list<signed> xs) → signed {
     return xs.length()
 }
 
-fn bounded_size(list<int, [8]> xs) → int {
+fn bounded_size(list<signed, [8]> xs) → signed {
     return xs.length()
 }
 
-fn total_values(list<int> xs) → int {
-    mut int total ← 0
+fn total_values(list<signed> xs) → signed {
+    mut signed total ← 0
 
     for exclusive xs.length() let i {
         total ← total + xs[i]
@@ -29,36 +29,36 @@ fn total_values(list<int> xs) → int {
     return total
 }
 
-fn forward_size(list<int> xs) → int {
+fn forward_size(list<signed> xs) → signed {
     return size(xs)
 }
 
-fn replace_first(mut list<int> xs) → int {
+fn replace_first(mut list<signed> xs) → signed {
     xs[0] ← 7
     return xs.length()
 }
 
-fn append_and_size(mut list<int> xs) → int {
+fn append_and_size(mut list<signed> xs) → signed {
     xs.append(8)
     return xs.length()
 }
 
-fn keep_after_size(list<int> xs) → list<int> {
-    let int n ← xs.length()
+fn keep_after_size(list<signed> xs) → list<signed> {
+    let signed n ← xs.length()
     return xs
 }
 
-fn owned_size(own list<int> xs) → int {
+fn owned_size(own list<signed> xs) → signed {
     return xs.length()
 }
 
-fn copied_size(copy list<int> xs) → int {
+fn copied_size(copy list<signed> xs) → signed {
     return xs.length()
 }
 
 main {
-    mut list<int> values ← [1, 2]
-    mut list<int, [8]> bounded_values ← [1, 2, 3, 4, 5, 6, 7, 8]
+    mut list<signed> values ← [1, 2]
+    mut list<signed, [8]> bounded_values ← [1, 2, 3, 4, 5, 6, 7, 8]
     console.out ⇇ "§\n"(size(values))
     console.out ⇇ "§\n"(bounded_size(bounded_values))
     console.out ⇇ "§\n"(total_values(values))

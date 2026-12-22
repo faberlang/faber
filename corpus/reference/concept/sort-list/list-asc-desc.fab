@@ -15,9 +15,9 @@ importa ex "norma:console"
 
 # sort via asc|desc from <list> builds a new list; the source is unchanged.
 incipit {
-    sit lista<numerus> xs ← [3, 1, 2, 3, 0]
-    sit lista<numerus> up ← ordinata via ascendens ex xs
-    sit lista<numerus> down ← ordinata via descendens ex xs
+    sit lista<signatus> xs ← [3, 1, 2, 3, 0]
+    sit lista<signatus> up ← ordinata via ascendens ex xs
+    sit lista<signatus> down ← ordinata via descendens ex xs
     console.out ⇇ "§\n"(up)
     console.out ⇇ "§\n"(down)
     console.out ⇇ "§\n"(xs)

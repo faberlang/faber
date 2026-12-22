@@ -3,4 +3,4 @@ locale = "en"
 diagnostics = ["E1955"]
 
 +++ faber
-fn take(promissum<int> value) { }
+fn take(promissum<signed> value) { }

@@ -3,6 +3,6 @@ locale = "en"
 
 +++ faber
 @ public
-fn causa(int n) → int {
+fn causa(signed n) → signed {
     return n + 2
 }

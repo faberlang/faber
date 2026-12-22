@@ -8,16 +8,16 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Bundle {
-    let list<int> values
-    let map<string, int> counts
+    let list<signed> values
+    let map<string, signed> counts
 }
 
 main {
-    mut map<string, int> first ← empty
+    mut map<string, signed> first ← empty
     first.put("x", 1)
-    mut map<string, int> second ← empty
+    mut map<string, signed> second ← empty
     second.put("x", 1)
-    mut map<string, int> different ← empty
+    mut map<string, signed> different ← empty
     different.put("x", 2)
     let Bundle a ← Bundle { values = [1, 2], counts = first }
     let Bundle b ← Bundle { values = [1, 2], counts = second }

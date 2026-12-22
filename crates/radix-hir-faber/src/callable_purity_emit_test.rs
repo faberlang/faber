@@ -86,7 +86,10 @@ fn function_declarations_and_interface_methods_emit_purity_modifiers() {
         &Surface,
         &mut function_writer,
     );
-    assert_eq!(function_writer.finish(), "functio compute() pure → int\n");
+    assert_eq!(
+        function_writer.finish(),
+        "functio compute() pure → signed\n"
+    );
 
     let method = HirInterfaceMethod {
         def_id: DefId(1),
@@ -118,7 +121,7 @@ fn function_declarations_and_interface_methods_emit_purity_modifiers() {
     assert!(
         interface_writer
             .finish()
-            .contains("functio apply() pure → int"),
+            .contains("functio apply() pure → signed"),
         "interface methods retain their localized callable modifiers"
     );
 }
@@ -161,7 +164,7 @@ fn interface_emits_associated_size_rows_bodyless() {
     codegen.generate_interface(&interface, &FxHashMap::default(), &Surface, &mut writer);
     assert_eq!(
         writer.finish(),
-        "implendum Mensuratum {\n    fixum magnitudo N\n\n    functio lege() → int\n}\n"
+        "implendum Mensuratum {\n    fixum magnitudo N\n\n    functio lege() → signed\n}\n"
     );
 }
 
@@ -190,7 +193,7 @@ fn closure_emits_purity_from_its_function_signature() {
     let codegen = crate::FaberCodegen::new(&types, &interner);
     let mut writer = CodeWriter::new();
     codegen.write_expr(&closure, &FxHashMap::default(), &Surface, &mut writer);
-    assert_eq!(writer.finish(), "fn () capture pure → int ∴ 1");
+    assert_eq!(writer.finish(), "fn () capture pure → signed ∴ 1");
 }
 
 #[test]
@@ -202,7 +205,7 @@ fn function_types_emit_purity_before_the_return_arrow() {
     let codegen = crate::FaberCodegen::new(&types, &interner);
     assert_eq!(
         codegen.type_to_faber(function, &FxHashMap::default(), &Surface),
-        "() capture pure → int"
+        "() capture pure → signed"
     );
 }
 
@@ -218,7 +221,7 @@ fn unqualified_function_types_remain_unqualified() {
     let codegen = crate::FaberCodegen::new(&types, &interner);
     assert_eq!(
         codegen.type_to_faber(function, &FxHashMap::default(), &Surface),
-        "() → int"
+        "() → signed"
     );
 }
 
@@ -233,7 +236,7 @@ fn readonly_modifier_emits_before_capture_and_pure() {
     let codegen = crate::FaberCodegen::new(&types, &interner);
     assert_eq!(
         codegen.type_to_faber(function_ty, &FxHashMap::default(), &Surface),
-        "() readonly capture pure → int"
+        "() readonly capture pure → signed"
     );
 }
 
@@ -414,12 +417,12 @@ fn emits_static_modifier_in_canonical_order_on_functions_methods_and_types() {
     );
     assert_eq!(
         writer.finish(),
-        "functio decode() readonly pure static → int\n"
+        "functio decode() readonly pure static → signed\n"
     );
 
     assert_eq!(
         codegen.type_to_faber(func_ty, &FxHashMap::default(), &Surface),
-        "() readonly capture pure static → int"
+        "() readonly capture pure static → signed"
     );
 
     let interface = HirInterface {
@@ -450,7 +453,7 @@ fn emits_static_modifier_in_canonical_order_on_functions_methods_and_types() {
     );
     assert_eq!(
         iface_writer.finish(),
-        "implendum Stepper {\n    functio step() pure static → int\n}\n"
+        "implendum Stepper {\n    functio step() pure static → signed\n}\n"
     );
 }
 
@@ -491,5 +494,5 @@ fn function_declaration_emits_arena_after_purity_modifiers() {
         &Surface,
         &mut writer,
     );
-    assert_eq!(writer.finish(), "functio scratch() pure arena → int\n");
+    assert_eq!(writer.finish(), "functio scratch() pure arena → signed\n");
 }

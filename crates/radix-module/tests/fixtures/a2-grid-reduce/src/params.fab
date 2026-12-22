@@ -24,11 +24,11 @@ locale = "en"
 # Steps of the corpus-size run on the synthetic 8 x 8 grid; the independent
 # reference in `reference/` runs exactly this many steps too.
 @ public
-const int STEPS = 20
+const signed STEPS = 20
 
 # Steps between centrifugal-potential updates (donor POTENTIAL_EVERY).
 @ public
-const int POTENTIAL_EVERY = 10
+const signed POTENTIAL_EVERY = 10
 
 # --- Device clock layout ----------------------------------------------------
 
@@ -100,17 +100,17 @@ class Params {
 @ json
 @ public
 class GeoMeta {
-    let int step
-    let int width
-    let int height
+    let signed step
+    let signed width
+    let signed height
 }
 
 @ json
 @ public
 class Meta {
-    let int width
-    let int height
-    let int cell
+    let signed width
+    let signed height
+    let signed cell
     let GeoMeta geo
 }
 
@@ -159,7 +159,7 @@ fn flip_profile() → FlipProfile {
     let float delta ← (π * FLIP_CORE_HOURS * 3600.0 ÷ (2.0 * duration)).minimum(π ÷ 2.0 - 0.000001)
     let float power ← 0.5.maximum(-2.0.ln() ÷ (2.0 * delta.cos().ln()))
     # Normalize so the rate integrates to the full angle over the duration.
-    let int n ← 4000
+    let signed n ← 4000
     mut float integral ← 0.0
 
     for exclusive n let i {

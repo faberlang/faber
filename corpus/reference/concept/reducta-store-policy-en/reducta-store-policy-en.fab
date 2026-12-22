@@ -22,7 +22,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int max ← 9223372036854775807
+    let signed max ← 9223372036854775807
     let wrapping<u8> wrapped ← reduce via sum exclusive 2 let i {
         return max
     } ↦ wrapping<u8>

@@ -13,7 +13,7 @@ import from "norma:console"
 # returns null directly.
 class Cursor {
     let string corpus
-    let int window
+    let signed window
 }
 
 union ReadError {

@@ -50,7 +50,7 @@ import from "norma:console"
 #   constant, so the program would not compile; the exponent below comes from a
 #   function call, so the check is a runtime fact on every target.
 
-fn minus() → int {
+fn minus() → signed {
     return -1
 }
 

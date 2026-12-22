@@ -54,8 +54,8 @@ list argument, exactly as the example below does with a plain
 +++ faber
 import from "norma:console"
 
-fn summa(list<int> numeri) → int {
-    return numeri.reduce(fn (int acc, int n) capture ∴ acc + n, 0)
+fn summa(list<signed> numeri) → signed {
+    return numeri.reduce(fn (signed acc, signed n) capture ∴ acc + n, 0)
 }
 
 main {

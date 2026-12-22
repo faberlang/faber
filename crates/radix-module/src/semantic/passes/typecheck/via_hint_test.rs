@@ -104,31 +104,31 @@ const ROWS: &[Row] = &[
     Row {
         name: "hex",
         frame: "functio f(textus s) → i32 {{ redde s {} ⊥ 0 }}",
-        legacy: "↦ numerus<i32, hex>",
+        legacy: "↦ signatus<i32, hex>",
         via: "↦ i32 via hex",
     },
     Row {
         name: "bin",
         frame: "functio f(textus s) → u8 {{ redde s {} ⊥ 0 }}",
-        legacy: "↦ numerus<u8, bin>",
+        legacy: "↦ signatus<u8, bin>",
         via: "↦ u8 via bin",
     },
     Row {
         name: "oct",
         frame: "functio f(textus s) → i32 {{ redde s {} ⊥ 0 }}",
-        legacy: "↦ numerus<i32, oct>",
+        legacy: "↦ signatus<i32, oct>",
         via: "↦ i32 via oct",
     },
     Row {
         name: "be",
         frame: "incipit {{ sit _ v ← |de ad be ef|[0‥4] {} }}",
-        legacy: "↦ numerus<u32, be>",
+        legacy: "↦ signatus<u32, be>",
         via: "↦ u32 via be",
     },
     Row {
         name: "le",
         frame: "incipit {{ sit _ v ← |de ad be ef|[0‥4] {} }}",
-        legacy: "↦ numerus<u32, le>",
+        legacy: "↦ signatus<u32, le>",
         via: "↦ u32 via le",
     },
     Row {
@@ -146,12 +146,12 @@ const ROWS: &[Row] = &[
     Row {
         name: "code read",
         frame: "functio f(ascii[1] c) → u32 {{ redde c {} }}",
-        legacy: "↦ numerus<u32, code>",
+        legacy: "↦ signatus<u32, code>",
         via: "↦ u32 via code",
     },
     Row {
         name: "code build",
-        frame: "functio f(numerus n) → ascii[1] {{ redde n {} ⊥ '?' }}",
+        frame: "functio f(signatus n) → ascii[1] {{ redde n {} ⊥ '?' }}",
         legacy: "↦ ascii<1, code>",
         via: "↦ ascii[1] via code",
     },
@@ -193,7 +193,7 @@ fn every_retired_type_argument_spelling_is_rejected_pointing_at_the_clause() {
     for row in ROWS {
         // The wrapped numeric heads are rejected whole (N7d); the other scalar
         // heads keep the hint diagnostic.
-        let id = if row.legacy.starts_with("↦ numerus<") || row.legacy.starts_with("↦ fractus<") {
+        let id = if row.legacy.starts_with("↦ signatus<") || row.legacy.starts_with("↦ fractus<") {
             DiagnosticId::NumericWrapperRetired
         } else {
             DiagnosticId::ConversionHintTypeArgument
@@ -205,9 +205,9 @@ fn every_retired_type_argument_spelling_is_rejected_pointing_at_the_clause() {
 #[test]
 fn the_retired_type_argument_is_rejected_under_the_english_surface() {
     for source in [
-        "fn f(string s) → i32 { return s ↦ int<i32, hex> ⊥ 0 }",
+        "fn f(string s) → i32 { return s ↦ signed<i32, hex> ⊥ 0 }",
         "fn f(u32 n) → f32 { return n ↦ float<f32, Bits> }",
-        "fn f(ascii[1] c) → u32 { return c ↦ int<u32, code> }",
+        "fn f(ascii[1] c) → u32 { return c ↦ signed<u32, code> }",
     ] {
         assert_id(&diagnostics_with(english_config(), source), DiagnosticId::NumericWrapperRetired);
     }
@@ -243,7 +243,7 @@ fn via_bits_is_the_retirement_diagnostic_not_a_hint() {
 
 #[test]
 fn a_plain_conversion_carries_no_hint() {
-    let hints = entry_conversions(r#"incipit { sit _ a ← "22" ↦ numerus }"#);
+    let hints = entry_conversions(r#"incipit { sit _ a ← "22" ↦ signatus }"#);
     assert_eq!(hints.len(), 1);
     assert!(hints[0].1.is_empty());
 }
@@ -290,10 +290,10 @@ fn an_unknown_hint_after_via_is_a_structured_error() {
 #[test]
 fn title_case_policy_word_is_rejected_as_unknown_hint() {
     for (source, hint) in [
-        ("fn f(f64 x) → int { return x ↦ int via Floor }", "Floor"),
-        ("fn f(f64 x) → int { return x ↦ int via Ceil }", "Ceil"),
-        ("fn f(f64 x) → int { return x ↦ int via Trunc }", "Trunc"),
-        ("fn f(f64 x) → int { return x ↦ int via HalfEven }", "HalfEven"),
+        ("fn f(f64 x) → signed { return x ↦ signed via Floor }", "Floor"),
+        ("fn f(f64 x) → signed { return x ↦ signed via Ceil }", "Ceil"),
+        ("fn f(f64 x) → signed { return x ↦ signed via Trunc }", "Trunc"),
+        ("fn f(f64 x) → signed { return x ↦ signed via HalfEven }", "HalfEven"),
         ("fn f(string s) → i32 { return s ↦ i32 via Hex ⊥ 0 }", "Hex"),
         ("fn f(string s) → u8 { return s ↦ u8 via Bin ⊥ 0 }", "Bin"),
         ("fn f(string s) → i32 { return s ↦ i32 via Oct ⊥ 0 }", "Oct"),
@@ -326,8 +326,8 @@ fn title_case_policy_word_is_rejected_as_unknown_hint() {
 #[test]
 fn retired_interval_conversion_targets_reject_via_hints() {
     for source in [
-        "functio f(numerus n) → numerus { redde n ↦ 0‥10 via hex }",
-        "functio f(numerus n) → numerus { redde n ↦ 0‥=10 via hex }",
+        "functio f(signatus n) → signatus { redde n ↦ 0‥10 via hex }",
+        "functio f(signatus n) → signatus { redde n ↦ 0‥=10 via hex }",
     ] {
         let diagnostics = diagnostics_with(latin_config(), source);
         assert!(
@@ -345,9 +345,9 @@ fn via_on_a_target_that_takes_no_hint_is_a_structured_error() {
     // A numeric range is not a conversion target: `↦ 0‥10` is retired as a
     // clamp spelling, so the type slot only holds named targets here.
     for source in [
-        "functio f(numerus n) → textus { redde n ↦ textus via hex }",
-        "functio f(numerus n) → bivalens { redde n ↦ bivalens via le }",
-        "functio f(numerus n) → lista<numerus> { redde n ↦ lista<numerus> via hex }",
+        "functio f(signatus n) → textus { redde n ↦ textus via hex }",
+        "functio f(signatus n) → bivalens { redde n ↦ bivalens via le }",
+        "functio f(signatus n) → lista<signatus> { redde n ↦ lista<signatus> via hex }",
         "functio f(verba[4] n) → lista<b32, magnitudo 4> { redde n ↦ lista<b32, magnitudo 4> via le }",
     ] {
         assert_id(
@@ -484,16 +484,16 @@ fn vietnamese_english_floor_spelling_is_rejected_as_unknown_hint() {
 
 #[test]
 fn policy_words_stay_ordinary_identifiers_and_methods_under_en_and_vi() {
-    let en_src = r#"fn hex() → int {
+    let en_src = r#"fn hex() → signed {
     return 2
 }
 
-fn check(f64 x) → int {
-    let int code ← 1
-    let int floored ← x.floor()
-    let int rounded ← x ↦ int via floor ⊥ 0
+fn check(f64 x) → signed {
+    let signed code ← 1
+    let signed floored ← x.floor()
+    let signed rounded ← x ↦ signed via floor ⊥ 0
     let i32 parsed ← "ff" ↦ i32 via hex ⊥ 0
-    return code + hex() + floored + rounded + (parsed ↦ int)
+    return code + hex() + floored + rounded + (parsed ↦ signed)
 }"#;
     let en_diags = diagnostics_with(english_config(), en_src);
     assert!(

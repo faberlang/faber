@@ -18,18 +18,18 @@ import from "./protocol"
 import from "./types"
 
 @ public
-const int RK_ENTRY = 0
+const signed RK_ENTRY = 0
 
 @ public
-const int RK_PROCEDURE = 1
+const signed RK_PROCEDURE = 1
 
 @ public
-const int RK_FUNCTION = 2
+const signed RK_FUNCTION = 2
 
 @ public
 class CodeWriter {
     mut list<string> parts
-    mut int depth
+    mut signed depth
     mut bool at_line_start
 
     fn indent() → void {
@@ -105,7 +105,7 @@ class FnInfo {
 
 @ public
 class Routine {
-    let int kind
+    let signed kind
     let types.Ty ret_ty
     mut map<string, NameTy> hoisted
     mut string continue_label
@@ -114,15 +114,15 @@ class Routine {
     mut map<string, NameTy> vars
     mut map<string, bool> copies
     mut list<NameTy> locals
-    mut list<int> callees
+    mut list<signed> callees
 
-    fn bind_param(int def_id, string raw, types.Ty ty) → string {
+    fn bind_param(signed def_id, string raw, types.Ty ty) → string {
         let string name ← self.namer.claim(names.prefixed_binding_name(true, raw))
         self.vars["§"(def_id)] ← NameTy { name ← name, ty ← ty }
         return name
     }
 
-    fn bind_local(int def_id, string raw, types.Ty ty) → string {
+    fn bind_local(signed def_id, string raw, types.Ty ty) → string {
         let string name ← self.namer.claim(names.prefixed_binding_name(false, raw))
         self.vars["§"(def_id)] ← NameTy { name ← name, ty ← ty }
         self.locals.append(NameTy { name ← name, ty ← ty })
@@ -141,15 +141,15 @@ class Routine {
         return name
     }
 
-    fn mark_copy(int def_id) → void {
+    fn mark_copy(signed def_id) → void {
         self.copies["§"(def_id)] ← true
     }
 
-    fn is_copy(int def_id) → bool {
+    fn is_copy(signed def_id) → bool {
         return self.copies.get("§"(def_id)) ⊭ none
     }
 
-    fn lookup_var(int def_id) → NameTy ∪ none {
+    fn lookup_var(signed def_id) → NameTy ∪ none {
         let string key ← "§"(def_id)
 
         return self.vars.get(key)
@@ -157,7 +157,7 @@ class Routine {
 }
 
 @ public
-fn new_routine(int kind, types.Ty ret_ty, names.Namer scope) → Routine {
+fn new_routine(signed kind, types.Ty ret_ty, names.Namer scope) → Routine {
     return Routine {
         kind ← kind,
         ret_ty ← ret_ty,
@@ -175,7 +175,7 @@ fn new_routine(int kind, types.Ty ret_ty, names.Namer scope) → Routine {
 @ public
 class Emitter {
     let sexp.Tree tree
-    let list<int> type_nodes
+    let list<signed> type_nodes
     let hir.DisplayTokens display
     let names.Namer scope
     mut types.NamedTypes named
@@ -214,16 +214,16 @@ class Emitter {
         self.set_err(t.err_issue, t.err_shape, "unsupported on target pascal: §"(t.err_shape))
     }
 
-    fn fail_wide_op(list<int> expr_nodes, string oper) → void {
-        mut int bits ← 0
+    fn fail_wide_op(list<signed> expr_nodes, string oper) → void {
+        mut signed bits ← 0
 
         for from expr_nodes let enode {
             if enode ≺ 0 then continue
 
-            let int ty_id ← hir.expr_ty(self.tree, enode)
+            let signed ty_id ← hir.expr_ty(self.tree, enode)
 
             if ty_id ≽ 0 {
-                let int b ← types.wide_int_bits(self.tree, self.type_nodes, ty_id)
+                let signed b ← types.wide_int_bits(self.tree, self.type_nodes, ty_id)
 
                 if b ≻ 0 {
                     bits ← b
@@ -244,19 +244,19 @@ class Emitter {
         )
     }
 
-    fn need_helper(int h) → void {
+    fn need_helper(signed h) → void {
         self.used_helpers["§"(h)] ← true
     }
 
-    fn has_helper(int h) → bool {
+    fn has_helper(signed h) → bool {
         return self.used_helpers.get("§"(h)) ⊭ none
     }
 
-    fn helper_count() → int {
+    fn helper_count() → signed {
         return self.used_helpers.length()
     }
 
-    fn class_of(int ty_id) → types.Ty {
+    fn class_of(signed ty_id) → types.Ty {
         let types.Ty t ← types.classify(self.tree, self.type_nodes, self.named, ty_id)
 
         if t.is_err() {
@@ -266,7 +266,7 @@ class Emitter {
         return t
     }
 
-    fn record_field(int rec_idx, string field_name) → NameTy ∪ none {
+    fn record_field(signed rec_idx, string field_name) → NameTy ∪ none {
         let types.RecordInfo ∪ none ro ← self.named.get_record(rec_idx)
 
         if ro ⊨ none {

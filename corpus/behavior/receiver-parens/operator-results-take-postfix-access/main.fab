@@ -12,11 +12,11 @@ import from "norma:console"
 # parentheses around its receiver when the program is re-emitted: without them
 # the postfix would bind to the last operand only.
 class Pair {
-    mut int re
-    mut int im
+    mut signed re
+    mut signed im
 }
 
-fn make(int re, int im) → Pair {
+fn make(signed re, signed im) → Pair {
     return Pair { re = re, im = im }
 }
 
@@ -30,7 +30,7 @@ main {
     let tf32[2] u ← [10.0, 20.0] ↦ tensor<f32, [2]>
     let f32 second ← (t + u)[[1]]
     console.out ⇇ "§\n"(second)
-    let int re ← make(3, 4).re
+    let signed re ← make(3, 4).re
     console.out ⇇ "§\n"(re)
 }
 

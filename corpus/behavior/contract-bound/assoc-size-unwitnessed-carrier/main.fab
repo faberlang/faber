@@ -11,17 +11,17 @@ import from "norma:console"
 interface Measured { const size N }
 
 class Box<size D> implements Measured {
-    let int id
+    let signed id
     const size N = D
 
-    fn read() → int { return Box.N }
+    fn read() → signed { return Box.N }
 }
 
-fn forward<size D>(Box<size D> box) → int {
+fn forward<size D>(Box<size D> box) → signed {
     return box.read()
 }
 
-fn serve(int n) → int {
+fn serve(signed n) → signed {
     let size D ← n
     let Box<size D> box ← Box<size D> { id ← 0 }
     return forward<size D>(box)

@@ -312,9 +312,9 @@ locale = "en"
 @ public
 const string schema_version = "2.0.0"
 @ private
-const int BASE = 20
+const signed BASE = 20
 @ public
-const int ANSWER = BASE * 2 + 2
+const signed ANSWER = BASE * 2 + 2
 @ public
 const list<string> KEYS = ["a", "b"]
 "#,
@@ -329,7 +329,7 @@ fn version() → string {
     return keys.schema_version
 }
 @ public
-fn answer() → int {
+fn answer() → signed {
     return keys.ANSWER
 }
 @ public
@@ -405,10 +405,10 @@ fn ping() → string {
 locale = "en"
 +++
 @ private
-const int BASE = 40
+const signed BASE = 40
 
 @ public
-const int VAL = BASE + 2
+const signed VAL = BASE + 2
 "#,
         Some(
             r#"+++
@@ -417,7 +417,7 @@ locale = "en"
 import from "./keys"
 
 @ public
-fn read_val() → int {
+fn read_val() → signed {
     return keys.VAL
 }
 "#,
@@ -461,13 +461,13 @@ fn package_test_library_call_default_references_linked_const() {
 locale = "en"
 +++
 @ private
-const int BASE = 20
+const signed BASE = 20
 
 @ public
-const int DEFAULT_STEP = BASE + 1
+const signed DEFAULT_STEP = BASE + 1
 
 @ public
-fn step_from(int start, int delta coalesce DEFAULT_STEP) → int {
+fn step_from(signed start, signed delta coalesce DEFAULT_STEP) → signed {
     return start + delta
 }
 "#,
@@ -478,7 +478,7 @@ locale = "en"
 import from "defaultlib:keys" keys
 
 @ public
-fn advance(int start) → int {
+fn advance(signed start) → signed {
     return keys.step_from(start)
 }
 "#,

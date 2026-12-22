@@ -30,7 +30,7 @@ fn package_emission_cannot_ignore_an_evm_contract_requirement() {
 @ contract { target = "evm" }
 class Arithmetic {
     @ public
-    fn add(int a, int b) → int { return a + b }
+    fn add(signed a, signed b) → signed { return a + b }
 }
 main { print 7 }
 "#,
@@ -106,7 +106,7 @@ entry = "main.fab"
 "#,
     )
     .expect("write manifest");
-    fs::write(dir.join("src/main.fab"), "main { let int unused ← 1 }\n").expect("write entry");
+    fs::write(dir.join("src/main.fab"), "main { let signed unused ← 1 }\n").expect("write entry");
 
     let config = Config::default()
         .with_diagnostic_policy(radix_module::driver::DiagnosticPolicy::deny_warnings());
@@ -141,7 +141,7 @@ W0010 = "deny"
 "#,
     )
     .expect("write manifest");
-    fs::write(dir.join("src/main.fab"), "main { let int unused ← 1 }\n").expect("write entry");
+    fs::write(dir.join("src/main.fab"), "main { let signed unused ← 1 }\n").expect("write entry");
 
     // Without CLI overrides, manifest `[diagnostics] W0010 = "deny"` promotes W0010 to error.
     let denied = compile_package(&Config::default(), &dir, &test_seams());
@@ -345,7 +345,7 @@ fn compile_package_wasm_reports_external_plugin_unavailable() {
         "[package]\nname = \"wasm-external-plugin\"\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
     )
     .expect("write manifest");
-    fs::write(dir.join("src/main.fab"), "main { let int x ← 1 }\n").expect("write entry");
+    fs::write(dir.join("src/main.fab"), "main { let signed x ← 1 }\n").expect("write entry");
 
     let config = Config::default().with_target(Target::MirWasm);
     let result = compile_package(&config, &dir, &test_seams());

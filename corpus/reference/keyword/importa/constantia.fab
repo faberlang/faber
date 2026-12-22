@@ -37,7 +37,7 @@ import from "norma:console"
 #   5 when run standalone.
 
 @ public
-const int BASE = 5
+const signed BASE = 5
 
 main {
     console.out ⇇ "§\n"(BASE)

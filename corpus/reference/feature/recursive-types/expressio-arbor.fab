@@ -48,7 +48,7 @@ import from "norma:console"
 
 union Expr {
     Numerus {
-        int valor
+        signed valor
     },
     Nega {
         Expr interior
@@ -63,7 +63,7 @@ union Expr {
     }
 }
 
-fn evalua(Expr e) → int {
+fn evalua(Expr e) → signed {
     match e {
         case Numerus let valor {
             return valor
@@ -98,17 +98,17 @@ fn depinge(Expr e) → string {
 }
 
 class Nodus {
-    mut int valor
+    mut signed valor
     mut Nodus ∪ none sequens
 }
 
-fn summa(Nodus ∪ none n) → int {
+fn summa(Nodus ∪ none n) → signed {
     if n ⊨ none then return 0
 
     return n.valor + summa(n.sequens)
 }
 
-fn longitudo(Nodus ∪ none n) → int {
+fn longitudo(Nodus ∪ none n) → signed {
     if n ⊨ none then return 0
 
     return 1 + longitudo(n.sequens)

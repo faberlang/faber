@@ -36,10 +36,10 @@ import from "norma:console"
 #   5 when run standalone.
 
 @ public
-const int BASE = 5
+const signed BASE = 5
 
 @ public
-fn septem() → int {
+fn septem() → signed {
     return 7
 }
 

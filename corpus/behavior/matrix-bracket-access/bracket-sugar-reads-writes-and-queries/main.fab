@@ -14,7 +14,7 @@ incipit {
     varia matrix<f32, [2, 2]> grid ← [[1.0, 2.0], [3.0, 4.0]] ↦ matrix<f32, [2, 2]>
     sit f32 a ← grid[[1, 0]]
     grid[[0, 1]] ← 9.0
-    sit numerus r ← 1
+    sit signatus r ← 1
     grid[[r, r]] ← grid[[r, r]] + 0.5
     sit f32 ∪ nihil g ← grid.accipe([0, 1])
     sit f32 t ← grid.apud([1, 1])

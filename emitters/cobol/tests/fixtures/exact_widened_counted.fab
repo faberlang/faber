@@ -2,8 +2,8 @@
 locale = "en"
 
 +++ faber
-fn sum_to(int n) → int {
-    mut int total ← 0
+fn sum_to(signed n) → signed {
+    mut signed total ← 0
 
     for range 1 ‥ n + 1 let i {
         total ← total + i
@@ -12,8 +12,8 @@ fn sum_to(int n) → int {
     return total
 }
 
-fn visit(int n) {
-    mut int visits ← 0
+fn visit(signed n) {
+    mut signed visits ← 0
 
     for range n ‥ n + 1 let i {
         print i
@@ -23,8 +23,8 @@ fn visit(int n) {
     assert visits ≡ 1 panic "range visits"
 }
 
-fn visit_down(int n) {
-    mut int visits ← 0
+fn visit_down(signed n) {
+    mut signed visits ← 0
 
     for range n ‥ n - 1 let i {
         print i

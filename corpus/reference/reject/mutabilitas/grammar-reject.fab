@@ -23,7 +23,7 @@ import from "norma:console"
 # pins only the stable diagnostic identity, not paths or rendered prose.
 
 main {
-    let list<int> xs ← own [1]
-    let list<int> ys ← own xs
+    let list<signed> xs ← own [1]
+    let list<signed> ys ← own xs
     console.out ⇇ "§\n"(xs.length())
 }

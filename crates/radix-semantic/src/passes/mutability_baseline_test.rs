@@ -13,8 +13,8 @@ fn baseline_alias_on_bind_is_legal() {
     let _ = analyze_ok_la(
         r"
 incipit {
-    varia lista<numerus> a ← [1, 2, 3]
-    varia lista<numerus> b ← a
+    varia lista<signatus> a ← [1, 2, 3]
+    varia lista<signatus> b ← a
     b.appende(4)
     nota a.longitudo()
 }
@@ -26,11 +26,11 @@ incipit {
 fn baseline_var_into_mut_param_is_legal() {
     let _ = analyze_ok_la(
         r"
-functio poke(varia lista<numerus> xs) → vacuum {
+functio poke(varia lista<signatus> xs) → vacuum {
     xs.appende(4)
 }
 incipit {
-    varia lista<numerus> a ← [1, 2, 3]
+    varia lista<signatus> a ← [1, 2, 3]
     poke(varia a)
     nota a.longitudo()
 }

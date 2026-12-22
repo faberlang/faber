@@ -12,36 +12,36 @@ locale = "en"
 
 import from "norma:text"
 
-const int MAX_WORD = 30
+const signed MAX_WORD = 30
 
-const int MAX_ENCODED_FUNCTION = 30
+const signed MAX_ENCODED_FUNCTION = 30
 
 const string UPPER_ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
-fn char_cost(int byte, bool is_func) → int {
+fn char_cost(signed byte, bool is_func) → signed {
     if is_func and byte ≡ 45 then return 2
 
     return 1
 }
 
-fn text_cost(string s, bool is_func) → int {
+fn text_cost(string s, bool is_func) → signed {
     let list<b8> raw ← text.encode(s)
-    mut int total ← 0
+    mut signed total ← 0
 
     for from raw let b {
-        total ← total + char_cost((b ↦ u8) ↦ int, is_func)
+        total ← total + char_cost((b ↦ u8) ↦ signed, is_func)
     }
 
     return total
 }
 
-fn ascii_prefix(string s, int room, bool is_func) → string {
+fn ascii_prefix(string s, signed room, bool is_func) → string {
     let list<b8> raw ← text.encode(s)
-    mut int used ← 0
-    mut int keep ← 0
+    mut signed used ← 0
+    mut signed keep ← 0
 
     for from raw let b {
-        let int c ← char_cost((b ↦ u8) ↦ int, is_func)
+        let signed c ← char_cost((b ↦ u8) ↦ signed, is_func)
 
         if used + c ≻ room then break
 
@@ -52,7 +52,7 @@ fn ascii_prefix(string s, int room, bool is_func) → string {
     return s.slice(0, keep) ⊥ ""
 }
 
-fn map_ascii_byte(int code) → string {
+fn map_ascii_byte(signed code) → string {
     if code ≽ 65 and code ≼ 90 then return UPPER_ALPHA.slice(code - 65, code - 64) ⊥ ""
 
     if code ≽ 97 and code ≼ 122 then return UPPER_ALPHA.slice(code - 97, code - 96) ⊥ ""
@@ -70,7 +70,7 @@ fn sanitize_body(string raw) → string ∪ none {
     mut bool last_dash ← false
 
     for from bytes let b {
-        let int code ← (b ↦ u8) ↦ int
+        let signed code ← (b ↦ u8) ↦ signed
         let string mapped ← map_ascii_byte(code)
 
         if mapped.length() ≡ 0 then return null
@@ -124,18 +124,18 @@ fn mint(mut map<string, bool> used, string prefix, string raw, bool is_func) →
     if body_opt ⊨ none then return null
 
     let string body ↤ body_opt
-    let int limit ← when is_func then MAX_ENCODED_FUNCTION else MAX_WORD
+    let signed limit ← when is_func then MAX_ENCODED_FUNCTION else MAX_WORD
     let string full ← "§-§"(prefix, body)
     let string base ← trim_trailing_dashes(ascii_prefix(full, limit, is_func))
     mut string candidate ← base
-    mut int n ← 2
+    mut signed n ← 2
 
     for ∞ {
         if used.get(candidate) ⊨ none then break
 
         let string suffix ← "-§"(n)
-        let int scost ← text_cost(suffix, is_func)
-        let int keep ← when limit ≻ scost then limit - scost else 0
+        let signed scost ← text_cost(suffix, is_func)
+        let signed keep ← when limit ≻ scost then limit - scost else 0
         let string stem ← ascii_prefix(base, keep, is_func)
         candidate ← "§§"(stem, suffix)
         n ← n + 1

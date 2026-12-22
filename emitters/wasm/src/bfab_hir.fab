@@ -14,70 +14,70 @@ import from "norma:sexp"
 
 import from "./bfab"
 
-const int OP_LIST_SMALL_MAX = 0x1F
-const int OP_UINT_SMALL_BASE = 0x20
-const int OP_UINT_SMALL_MAX = 0x2F
-const int OP_UINT14_BASE = 0x30
-const int OP_UINT14_MAX = 0x6F
-const int OP_SYM_INLINE_BASE = 0x70
-const int OP_SYM_INLINE_MAX = 0xEF
-const int OP_LIST_VARINT = 0xF0
-const int OP_SYM_VARINT = 0xF1
-const int OP_QUOTED_SYM = 0xF2
-const int OP_STR = 0xF3
-const int OP_UINT_VARINT = 0xF4
-const int OP_INT_VARINT = 0xF5
-const int OP_FLOAT64 = 0xF6
-const int OP_BOOL_FALSE = 0xF7
-const int OP_BOOL_TRUE = 0xF8
-const int OP_SHORT_BOOL_FALSE = 0xF9
-const int OP_SHORT_BOOL_TRUE = 0xFA
-const int OP_NIL = 0xFB
+const signed OP_LIST_SMALL_MAX = 0x1F
+const signed OP_UINT_SMALL_BASE = 0x20
+const signed OP_UINT_SMALL_MAX = 0x2F
+const signed OP_UINT14_BASE = 0x30
+const signed OP_UINT14_MAX = 0x6F
+const signed OP_SYM_INLINE_BASE = 0x70
+const signed OP_SYM_INLINE_MAX = 0xEF
+const signed OP_LIST_VARINT = 0xF0
+const signed OP_SYM_VARINT = 0xF1
+const signed OP_QUOTED_SYM = 0xF2
+const signed OP_STR = 0xF3
+const signed OP_UINT_VARINT = 0xF4
+const signed OP_INT_VARINT = 0xF5
+const signed OP_FLOAT64 = 0xF6
+const signed OP_BOOL_FALSE = 0xF7
+const signed OP_BOOL_TRUE = 0xF8
+const signed OP_SHORT_BOOL_FALSE = 0xF9
+const signed OP_SHORT_BOOL_TRUE = 0xFA
+const signed OP_NIL = 0xFB
 
-const int UINT_CACHE_SIZE = 256
+const signed UINT_CACHE_SIZE = 256
 
 class CursorState {
-    mut int pos = 0
-    mut int node_count = 0
-    mut int obs_idx = 0
+    mut signed pos = 0
+    mut signed node_count = 0
+    mut signed obs_idx = 0
     mut wrapping<u64> uval = 0
     mut i128 ival = 0
-    mut list<int> skip_stack = []
+    mut list<signed> skip_stack = []
 }
 
 fn make_small_uints() → list<string> {
     return ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"]
 }
 
-fn byte_at(list<b8> data, int pos) → int {
-    return (data[pos] ↦ u8) ↦ int
+fn byte_at(list<b8> data, signed pos) → signed {
+    return (data[pos] ↦ u8) ↦ signed
 }
 
-fn read_u32_le(list<b8> data, int pos) → int {
-    let int b0 ← byte_at(data, pos)
-    let int b1 ← byte_at(data, pos + 1)
-    let int b2 ← byte_at(data, pos + 2)
-    let int b3 ← byte_at(data, pos + 3)
+fn read_u32_le(list<b8> data, signed pos) → signed {
+    let signed b0 ← byte_at(data, pos)
+    let signed b1 ← byte_at(data, pos + 1)
+    let signed b2 ← byte_at(data, pos + 2)
+    let signed b3 ← byte_at(data, pos + 3)
     return b0 ∨ (b1 ⇐ 8) ∨ (b2 ⇐ 16) ∨ (b3 ⇐ 24)
 }
 
-fn check_item_index(list<b8> data, int stream_pos, int item_index_pos, int item_index_count, int obs_idx, int pos) → void ⇥ string {
+fn check_item_index(list<b8> data, signed stream_pos, signed item_index_pos, signed item_index_count, signed obs_idx, signed pos) → void ⇥ string {
     if obs_idx ≽ item_index_count then throw "invalid BFAB hir section (invalid_item_index): item_index missing depth-1/depth-2 entry"
 
-    let int expected_rel ← read_u32_le(data, item_index_pos + obs_idx * 4)
+    let signed expected_rel ← read_u32_le(data, item_index_pos + obs_idx * 4)
 
     if pos - stream_pos ≢ expected_rel then throw "invalid BFAB hir section (invalid_item_index): item_index offset mismatch at §"(obs_idx)
 }
 
-fn read_uleb128_slow(list<b8> data, int start_pos, int stream_end, mut CursorState cur) → void ⇥ string {
+fn read_uleb128_slow(list<b8> data, signed start_pos, signed stream_end, mut CursorState cur) → void ⇥ string {
     mut wrapping<u64> result ← 0
-    mut int shift ← 0
-    mut int pos ← start_pos
+    mut signed shift ← 0
+    mut signed pos ← start_pos
 
     for range 1 … 10 let index {
         if pos ≽ stream_end then throw "invalid BFAB hir section (truncated_input): EOF inside ULEB128"
 
-        let int b ← byte_at(data, pos)
+        let signed b ← byte_at(data, pos)
         pos ↑
 
         if index ≡ 10 {
@@ -112,9 +112,9 @@ fn read_uleb128_slow(list<b8> data, int start_pos, int stream_end, mut CursorSta
     throw "invalid BFAB hir section (integer_overflow): ULEB128 overflows u64"
 }
 
-fn read_uleb128(list<b8> data, int start_pos, int stream_end, mut CursorState cur) → void ⇥ string {
+fn read_uleb128(list<b8> data, signed start_pos, signed stream_end, mut CursorState cur) → void ⇥ string {
     if start_pos ≺ stream_end {
-        let int b0 ← byte_at(data, start_pos)
+        let signed b0 ← byte_at(data, start_pos)
 
         if b0 ∧ 0x80 ≡ 0 {
             cur.uval ↤ b0
@@ -123,10 +123,10 @@ fn read_uleb128(list<b8> data, int start_pos, int stream_end, mut CursorState cu
         }
 
         if start_pos + 1 ≺ stream_end {
-            let int b1 ← byte_at(data, start_pos + 1)
+            let signed b1 ← byte_at(data, start_pos + 1)
 
             if b1 ∧ 0x80 ≡ 0 and b1 ≢ 0 {
-                let int v ← (b0 ∧ 0x7F) ∨ (b1 ⇐ 7)
+                let signed v ← (b0 ∧ 0x7F) ∨ (b1 ⇐ 7)
                 cur.uval ↤ v
                 cur.pos ← start_pos + 2
                 return
@@ -137,16 +137,16 @@ fn read_uleb128(list<b8> data, int start_pos, int stream_end, mut CursorState cu
     read_uleb128_slow(data, start_pos, stream_end, mut cur)
 }
 
-fn read_sleb128(list<b8> data, int start_pos, int stream_end, mut CursorState cur) → void ⇥ string {
+fn read_sleb128(list<b8> data, signed start_pos, signed stream_end, mut CursorState cur) → void ⇥ string {
     mut b128 result ← 0
-    mut int shift ← 0
-    mut int prev ← 0
-    mut int pos ← start_pos
+    mut signed shift ← 0
+    mut signed prev ← 0
+    mut signed pos ← start_pos
 
     for range 1 … 19 let index {
         if pos ≽ stream_end then throw "invalid BFAB hir section (truncated_input): EOF inside SLEB128"
 
-        let int b ← byte_at(data, pos)
+        let signed b ← byte_at(data, pos)
         pos ↑
 
         if index ≡ 19 {
@@ -195,25 +195,25 @@ fn read_sleb128(list<b8> data, int start_pos, int stream_end, mut CursorState cu
     throw "invalid BFAB hir section (integer_overflow): SLEB128 overflows i128"
 }
 
-fn check_str_id(wrapping<u64> raw_sid, int string_count) → int ⇥ string {
+fn check_str_id(wrapping<u64> raw_sid, signed string_count) → signed ⇥ string {
     if raw_sid ≻ 0xFFFFFFFF then throw "invalid BFAB hir section (integer_overflow): string index overflows u32"
 
     let wrapping<u64> sc_u64 ↤ string_count
 
     if raw_sid ≽ sc_u64 then throw "invalid BFAB hir section (string_index_out_of_bounds): string index out of bounds"
 
-    return raw_sid ↦ int ⊥ 0
+    return raw_sid ↦ signed ⊥ 0
 }
 
-fn decode_str_at(list<b8> data, int str_offsets_pos, int str_data_pos, int str_id) → string ⇥ string {
-    let int off_start ← read_u32_le(data, str_offsets_pos + str_id * 4)
-    let int off_end ← read_u32_le(data, str_offsets_pos + (str_id + 1) * 4)
-    let int len ← off_end - off_start
+fn decode_str_at(list<b8> data, signed str_offsets_pos, signed str_data_pos, signed str_id) → string ⇥ string {
+    let signed off_start ← read_u32_le(data, str_offsets_pos + str_id * 4)
+    let signed off_end ← read_u32_le(data, str_offsets_pos + (str_id + 1) * 4)
+    let signed len ← off_end - off_start
 
     if len ≼ 0 then return ""
 
-    let int base ← str_data_pos + off_start
-    let int end ← base + len
+    let signed base ← str_data_pos + off_start
+    let signed end ← base + len
 
     if base ≺ 0 or end ≻ data.length() {
         throw "invalid BFAB hir section (string_index_out_of_bounds): string slice out of bounds"
@@ -223,23 +223,23 @@ fn decode_str_at(list<b8> data, int str_offsets_pos, int str_data_pos, int str_i
     return seg ↦ string ⊥ ""
 }
 
-fn is_span_str_bytes(list<b8> data, int str_offsets_pos, int str_data_pos, int str_id) → bool {
-    let int off_start ← read_u32_le(data, str_offsets_pos + str_id * 4)
-    let int off_end ← read_u32_le(data, str_offsets_pos + (str_id + 1) * 4)
+fn is_span_str_bytes(list<b8> data, signed str_offsets_pos, signed str_data_pos, signed str_id) → bool {
+    let signed off_start ← read_u32_le(data, str_offsets_pos + str_id * 4)
+    let signed off_end ← read_u32_le(data, str_offsets_pos + (str_id + 1) * 4)
 
     if off_end - off_start ≢ 4 then return false
 
-    let int base ← str_data_pos + off_start
+    let signed base ← str_data_pos + off_start
     return byte_at(data, base) ≡ 115 and byte_at(data, base + 1) ≡ 112 and byte_at(data, base + 2) ≡ 97 and byte_at(data, base + 3) ≡ 110
 }
 
 # Returns >= 0 byte offset immediately after the `span` symbol if child 0
 # is a valid symbol matching `"span"`, or -1 otherwise.
-fn match_span_sym(list<b8> data, int pos, int stream_end, int string_count, int str_offsets_pos, int str_data_pos, int span_str_id) → int {
-    let int op0 ← byte_at(data, pos)
+fn match_span_sym(list<b8> data, signed pos, signed stream_end, signed string_count, signed str_offsets_pos, signed str_data_pos, signed span_str_id) → signed {
+    let signed op0 ← byte_at(data, pos)
 
     if op0 ≽ OP_SYM_INLINE_BASE and op0 ≼ OP_SYM_INLINE_MAX {
-        let int sid ← op0 - OP_SYM_INLINE_BASE
+        let signed sid ← op0 - OP_SYM_INLINE_BASE
 
         if sid ≽ string_count then return -1
 
@@ -251,7 +251,7 @@ fn match_span_sym(list<b8> data, int pos, int stream_end, int string_count, int 
     }
 
     if op0 ≡ OP_SYM_VARINT and pos + 1 ≺ stream_end {
-        let int b0 ← byte_at(data, pos + 1)
+        let signed b0 ← byte_at(data, pos + 1)
 
         if b0 ∧ 0x80 ≡ 0 {
             if b0 ≽ string_count then return -1
@@ -264,10 +264,10 @@ fn match_span_sym(list<b8> data, int pos, int stream_end, int string_count, int 
         }
 
         if pos + 2 ≺ stream_end {
-            let int b1 ← byte_at(data, pos + 2)
+            let signed b1 ← byte_at(data, pos + 2)
 
             if b1 ∧ 0x80 ≡ 0 and b1 ≢ 0 {
-                let int sid ← (b0 ∧ 0x7F) ∨ (b1 ⇐ 7)
+                let signed sid ← (b0 ∧ 0x7F) ∨ (b1 ⇐ 7)
 
                 if sid ≽ string_count then return -1
 
@@ -284,10 +284,10 @@ fn match_span_sym(list<b8> data, int pos, int stream_end, int string_count, int 
 }
 
 # Returns the next byte offset if a valid uint token sits at `pos`, or -1.
-fn skip_fast_uint(list<b8> data, int pos, int stream_end) → int {
+fn skip_fast_uint(list<b8> data, signed pos, signed stream_end) → signed {
     if pos ≽ stream_end then return -1
 
-    let int op ← byte_at(data, pos)
+    let signed op ← byte_at(data, pos)
 
     if op ≽ OP_UINT14_BASE and op ≼ OP_UINT14_MAX {
         if pos + 2 ≼ stream_end then return pos + 2
@@ -300,12 +300,12 @@ fn skip_fast_uint(list<b8> data, int pos, int stream_end) → int {
     }
 
     if op ≡ OP_UINT_VARINT and pos + 1 ≺ stream_end {
-        let int b0 ← byte_at(data, pos + 1)
+        let signed b0 ← byte_at(data, pos + 1)
 
         if b0 ∧ 0x80 ≡ 0 then return pos + 2
 
         if pos + 2 ≺ stream_end {
-            let int b1 ← byte_at(data, pos + 2)
+            let signed b1 ← byte_at(data, pos + 2)
 
             if b1 ∧ 0x80 ≡ 0 {
                 if b1 ≢ 0 then return pos + 3
@@ -314,7 +314,7 @@ fn skip_fast_uint(list<b8> data, int pos, int stream_end) → int {
             }
 
             if pos + 3 ≺ stream_end {
-                let int b2 ← byte_at(data, pos + 3)
+                let signed b2 ← byte_at(data, pos + 3)
 
                 if b2 ∧ 0x80 ≡ 0 and b2 ≢ 0 {
                     return pos + 4
@@ -326,10 +326,10 @@ fn skip_fast_uint(list<b8> data, int pos, int stream_end) → int {
     return -1
 }
 
-fn finish_skip_frame(mut list<int> stack) → void {
+fn finish_skip_frame(mut list<signed> stack) → void {
     for ∞ while stack.length() ≻ 0 {
-        let int top ← stack.length() - 1
-        let int rem ← stack[top] - 1
+        let signed top ← stack.length() - 1
+        let signed rem ← stack[top] - 1
 
         if rem ≻ 0 {
             stack[top] ← rem
@@ -340,23 +340,23 @@ fn finish_skip_frame(mut list<int> stack) → void {
     }
 }
 
-fn skip_span_children(list<b8> data, bfab.BfabSection sec, int child_count, int base_depth, int pending_outer, bool has_index, bfab.BfabLimits limits, mut CursorState cur) → void ⇥ string {
+fn skip_span_children(list<b8> data, bfab.BfabSection sec, signed child_count, signed base_depth, signed pending_outer, bool has_index, bfab.BfabLimits limits, mut CursorState cur) → void ⇥ string {
     for ∞ while cur.skip_stack.length() ≻ 0 {
         let _ ? ← cur.skip_stack.remove_last()
     }
 
-    let int stream_pos ← sec.stream_pos
-    let int stream_end ← stream_pos + sec.stream_len
-    let int item_index_pos ← sec.item_index_pos
-    let int item_index_count ← sec.item_index_count
-    let int string_count ← sec.string_count
-    let int max_nodes ← limits.max_nodes
-    let int max_depth ← limits.max_depth
+    let signed stream_pos ← sec.stream_pos
+    let signed stream_end ← stream_pos + sec.stream_len
+    let signed item_index_pos ← sec.item_index_pos
+    let signed item_index_count ← sec.item_index_count
+    let signed string_count ← sec.string_count
+    let signed max_nodes ← limits.max_nodes
+    let signed max_depth ← limits.max_depth
     let wrapping<u64> max_arity_u64 ↤ limits.max_list_arity
-    mut int pos ← cur.pos
-    mut int nodes ← cur.node_count
-    mut int obs_idx ← cur.obs_idx
-    mut int pending_children ← pending_outer + child_count
+    mut signed pos ← cur.pos
+    mut signed nodes ← cur.node_count
+    mut signed obs_idx ← cur.obs_idx
+    mut signed pending_children ← pending_outer + child_count
     cur.skip_stack.append(child_count)
 
     for ∞ while cur.skip_stack.length() ≻ 0 {
@@ -364,7 +364,7 @@ fn skip_span_children(list<b8> data, bfab.BfabSection sec, int child_count, int 
             throw "invalid BFAB hir section (truncated_input): EOF before node token"
         }
 
-        let int depth ← base_depth + cur.skip_stack.length() - 1
+        let signed depth ← base_depth + cur.skip_stack.length() - 1
 
         if has_index and (depth ≡ 1 or depth ≡ 2) {
             check_item_index(data, stream_pos, item_index_pos, item_index_count, obs_idx, pos)
@@ -375,7 +375,7 @@ fn skip_span_children(list<b8> data, bfab.BfabSection sec, int child_count, int 
 
         if nodes ≻ max_nodes then throw "invalid BFAB hir section (limit_exceeded): decoded node count exceeds max_nodes"
 
-        let int opcode ← byte_at(data, pos)
+        let signed opcode ← byte_at(data, pos)
         pos ↑
         pending_children ↓
         mut bool completed ← true
@@ -393,8 +393,8 @@ fn skip_span_children(list<b8> data, bfab.BfabSection sec, int child_count, int 
 
             if depth ≽ max_depth then throw "invalid BFAB hir section (excessive_depth): nesting exceeds max_depth"
 
-            let int remaining ← stream_end - pos
-            let int arity ↤ arity_u64 ⊥ 0
+            let signed remaining ← stream_end - pos
+            let signed arity ↤ arity_u64 ⊥ 0
 
             if arity ≻ remaining - pending_children then throw "invalid BFAB hir section (child_bounds_exceeded): pending children exceed remaining bytes"
 
@@ -413,13 +413,13 @@ fn skip_span_children(list<b8> data, bfab.BfabSection sec, int child_count, int 
             pos ↑
         }
         elif opcode ≽ OP_SYM_INLINE_BASE and opcode ≼ OP_SYM_INLINE_MAX {
-            let int sid ← opcode - OP_SYM_INLINE_BASE
+            let signed sid ← opcode - OP_SYM_INLINE_BASE
 
             if sid ≽ string_count then throw "invalid BFAB hir section (string_index_out_of_bounds): SymInline index out of bounds"
         }
         elif opcode ≡ OP_SYM_VARINT or opcode ≡ OP_QUOTED_SYM or opcode ≡ OP_STR {
             read_uleb128(data, pos, stream_end, mut cur)
-            let int ? ← check_str_id(cur.uval, string_count)
+            let signed ? ← check_str_id(cur.uval, string_count)
             pos ← cur.pos
         }
         elif opcode ≡ OP_UINT_VARINT {
@@ -454,20 +454,20 @@ fn skip_span_children(list<b8> data, bfab.BfabSection sec, int child_count, int 
 
 @ public
 fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) → sexp.Tree ⇥ string {
-    let int stream_pos ← sec.stream_pos
-    let int stream_end ← stream_pos + sec.stream_len
-    let int str_offsets_pos ← sec.str_offsets_pos
-    let int str_data_pos ← sec.str_data_pos
-    let int string_count ← sec.string_count
-    let int item_index_pos ← sec.item_index_pos
-    let int item_index_count ← sec.item_index_count
+    let signed stream_pos ← sec.stream_pos
+    let signed stream_end ← stream_pos + sec.stream_len
+    let signed str_offsets_pos ← sec.str_offsets_pos
+    let signed str_data_pos ← sec.str_data_pos
+    let signed string_count ← sec.string_count
+    let signed item_index_pos ← sec.item_index_pos
+    let signed item_index_count ← sec.item_index_count
     let bool has_index ← bfab.has_item_index(sec)
-    let int max_nodes ← limits.max_nodes
-    let int max_depth ← limits.max_depth
+    let signed max_nodes ← limits.max_nodes
+    let signed max_depth ← limits.max_depth
     let wrapping<u64> max_arity_u64 ↤ limits.max_list_arity
     mut list<sexp.SexpNode> nodes ← []
-    mut list<int> kids ← []
-    mut map<int, bool> quoted_symbols ← empty
+    mut list<signed> kids ← []
+    mut map<signed, bool> quoted_symbols ← empty
     mut list<string> str_cache ← []
     mut list<bool> str_loaded ← []
 
@@ -485,18 +485,18 @@ fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) 
     }
 
     let list<string> small_uints ← make_small_uints()
-    mut int span_node_id ← -1
-    mut int span_str_id ← -1
-    mut int span_op ← -1
+    mut signed span_node_id ← -1
+    mut signed span_str_id ← -1
+    mut signed span_op ← -1
     mut CursorState cur ← CursorState {}
-    mut int pos ← stream_pos
-    mut int node_count ← 0
-    mut int pending_children ← 0
-    mut int obs_idx ← 0
-    mut int depth ← 0
-    mut list<int> stack_first ← []
-    mut list<int> stack_count ← []
-    mut list<int> stack_rem ← []
+    mut signed pos ← stream_pos
+    mut signed node_count ← 0
+    mut signed pending_children ← 0
+    mut signed obs_idx ← 0
+    mut signed depth ← 0
+    mut list<signed> stack_first ← []
+    mut list<signed> stack_count ← []
+    mut list<signed> stack_rem ← []
 
     for ∞ {
         if pos ≽ stream_end then throw "invalid BFAB hir section (truncated_input): EOF before completing S-expression"
@@ -510,17 +510,17 @@ fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) 
 
         if node_count ≻ max_nodes then throw "invalid BFAB hir section (limit_exceeded): decoded node count exceeds max_nodes"
 
-        let int opcode ← byte_at(data, pos)
+        let signed opcode ← byte_at(data, pos)
         pos ↑
 
         if depth ≻ 0 {
             pending_children ↓
         }
 
-        mut int ready_id ← -1
+        mut signed ready_id ← -1
 
         if opcode ≽ OP_SYM_INLINE_BASE and opcode ≼ OP_SYM_INLINE_MAX {
-            let int sid ← opcode - OP_SYM_INLINE_BASE
+            let signed sid ← opcode - OP_SYM_INLINE_BASE
 
             if sid ≽ string_count then throw "invalid BFAB hir section (string_index_out_of_bounds): SymInline index out of bounds"
 
@@ -551,8 +551,8 @@ fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) 
 
             if depth ≽ max_depth then throw "invalid BFAB hir section (excessive_depth): nesting exceeds max_depth"
 
-            let int remaining ← stream_end - pos
-            let int count ↤ arity_u64 ⊥ 0
+            let signed remaining ← stream_end - pos
+            let signed count ↤ arity_u64 ⊥ 0
 
             if count ≻ remaining - pending_children then throw "invalid BFAB hir section (child_bounds_exceeded): pending children exceed remaining bytes"
 
@@ -561,7 +561,7 @@ fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) 
                 nodes.append(variant sexp.SexpNode.List { first ← kids.length(), count ← 0 })
             }
             else {
-                mut int span_c1 ← -1
+                mut signed span_c1 ← -1
 
                 if depth ≻ 0 {
                     if span_op ≽ 0 and byte_at(data, pos) ≡ span_op {
@@ -574,7 +574,7 @@ fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) 
 
                 if span_c1 ≽ 0 {
                     if span_str_id ≺ 0 {
-                        let int op_span ← byte_at(data, pos)
+                        let signed op_span ← byte_at(data, pos)
 
                         if op_span ≽ OP_SYM_INLINE_BASE and op_span ≼ OP_SYM_INLINE_MAX {
                             span_str_id ← op_span - OP_SYM_INLINE_BASE
@@ -585,10 +585,10 @@ fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) 
                     mut bool fast_done ← false
 
                     if count ≡ 3 and ¬ has_index and node_count + 3 ≼ max_nodes {
-                        let int span_c2 ← skip_fast_uint(data, span_c1, stream_end)
+                        let signed span_c2 ← skip_fast_uint(data, span_c1, stream_end)
 
                         if span_c2 ≽ 0 {
-                            let int span_end ← skip_fast_uint(data, span_c2, stream_end)
+                            let signed span_end ← skip_fast_uint(data, span_c2, stream_end)
 
                             if span_end ≽ 0 {
                                 pos ← span_end
@@ -609,9 +609,9 @@ fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) 
                     }
 
                     if span_node_id ≺ 0 {
-                        let int sym_id ← nodes.length()
+                        let signed sym_id ← nodes.length()
                         nodes.append(variant sexp.SexpNode.Symbol { text ← "span" })
-                        let int first ← kids.length()
+                        let signed first ← kids.length()
                         kids.append(sym_id)
                         span_node_id ← nodes.length()
                         nodes.append(variant sexp.SexpNode.List { first ← first, count ← 1 })
@@ -620,7 +620,7 @@ fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) 
                     ready_id ← span_node_id
                 }
                 else {
-                    let int kid_base ← kids.length()
+                    let signed kid_base ← kids.length()
 
                     for exclusive count {
                         kids.append(0)
@@ -636,16 +636,16 @@ fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) 
             }
         }
         elif opcode ≽ OP_UINT_SMALL_BASE and opcode ≼ OP_UINT_SMALL_MAX {
-            let int v ← opcode - OP_UINT_SMALL_BASE
+            let signed v ← opcode - OP_UINT_SMALL_BASE
             ready_id ← nodes.length()
             nodes.append(variant sexp.SexpNode.Symbol { text ← small_uints[v] })
         }
         elif opcode ≽ OP_UINT14_BASE and opcode ≼ OP_UINT14_MAX {
             if pos ≽ stream_end then throw "invalid BFAB hir section (truncated_input): EOF inside Uint14 operand"
 
-            let int lo ← byte_at(data, pos)
+            let signed lo ← byte_at(data, pos)
             pos ↑
-            let int v ← ((opcode - OP_UINT14_BASE) ⇐ 8) ∨ lo
+            let signed v ← ((opcode - OP_UINT14_BASE) ⇐ 8) ∨ lo
             mut string text ← ""
 
             if v ≺ 16 {
@@ -670,7 +670,7 @@ fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) 
         }
         elif opcode ≡ OP_SYM_VARINT {
             read_uleb128(data, pos, stream_end, mut cur)
-            let int sid ← check_str_id(cur.uval, string_count)
+            let signed sid ← check_str_id(cur.uval, string_count)
             pos ← cur.pos
             mut string text ← ""
 
@@ -688,7 +688,7 @@ fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) 
         }
         elif opcode ≡ OP_QUOTED_SYM {
             read_uleb128(data, pos, stream_end, mut cur)
-            let int sid ← check_str_id(cur.uval, string_count)
+            let signed sid ← check_str_id(cur.uval, string_count)
             pos ← cur.pos
             mut string text ← ""
 
@@ -707,7 +707,7 @@ fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) 
         }
         elif opcode ≡ OP_STR {
             read_uleb128(data, pos, stream_end, mut cur)
-            let int sid ← check_str_id(cur.uval, string_count)
+            let signed sid ← check_str_id(cur.uval, string_count)
             pos ← cur.pos
             mut string text ← ""
 
@@ -730,7 +730,7 @@ fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) 
             mut string text ← ""
 
             if uval ≺ 16 {
-                text ← small_uints[uval ↦ int ⊥ 0]
+                text ← small_uints[uval ↦ signed ⊥ 0]
             }
             else {
                 text ← "§"(uval)
@@ -776,7 +776,7 @@ fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) 
             throw "invalid BFAB hir section (invalid_opcode): reserved opcode §"(opcode)
         }
 
-        mut int attached ← ready_id
+        mut signed attached ← ready_id
 
         if depth ≡ 0 {
             if pos ≺ stream_end then throw "invalid BFAB hir section (trailing_bytes): trailing bytes after root S-expression"
@@ -789,10 +789,10 @@ fn decode_hir_tree(list<b8> data, bfab.BfabSection sec, bfab.BfabLimits limits) 
         }
 
         for ∞ while depth ≻ 0 {
-            let int top ← depth - 1
-            let int first ← stack_first[top]
-            let int count ← stack_count[top]
-            let int rem ← stack_rem[top]
+            let signed top ← depth - 1
+            let signed first ← stack_first[top]
+            let signed count ← stack_count[top]
+            let signed rem ← stack_rem[top]
             kids[first + (count - rem)] ← attached
 
             if rem ≻ 1 {

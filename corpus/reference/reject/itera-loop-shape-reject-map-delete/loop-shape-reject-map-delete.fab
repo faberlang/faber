@@ -22,7 +22,7 @@ check_only = true
 # Methods are checked; drain a map with `for ∞ while` plus `m.delete(k)` when a
 # worklist is what is meant.
 main {
-    mut map<string, int> m ← empty
+    mut map<string, signed> m ← empty
     m["a"] ← 1
 
     for from m let v {

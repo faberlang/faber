@@ -4,7 +4,7 @@ diagnostics = ["E0988"]
 
 +++ faber
 incipit {
-    varia numerus x ← 1
+    varia signatus x ← 1
 
     fac immutata {
         fac immutata { tacet }

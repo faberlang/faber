@@ -12,32 +12,32 @@ import from "./runner" let { CaseReport, DiffDetail, RunOutput, SideResult }
 
 @ public
 class VerdictCounts {
-    let int pass
-    let int compiler_refusal
-    let int execution_failure
-    let int timeout
-    let int wrong_output
-    let int missing_output
-    let int unexpected_success
+    let signed pass
+    let signed compiler_refusal
+    let signed execution_failure
+    let signed timeout
+    let signed wrong_output
+    let signed missing_output
+    let signed unexpected_success
 }
 
 @ public
 class ReportSummary {
-    let int total
-    let int passed
-    let int failed
+    let signed total
+    let signed passed
+    let signed failed
     let VerdictCounts counts
 }
 
 @ public
 fn build_summary(RunOutput run) → ReportSummary {
-    mut int c_pass ← 0
-    mut int c_compiler_refusal ← 0
-    mut int c_execution_failure ← 0
-    mut int c_timeout ← 0
-    mut int c_wrong_output ← 0
-    mut int c_missing_output ← 0
-    mut int c_unexpected_success ← 0
+    mut signed c_pass ← 0
+    mut signed c_compiler_refusal ← 0
+    mut signed c_execution_failure ← 0
+    mut signed c_timeout ← 0
+    mut signed c_wrong_output ← 0
+    mut signed c_missing_output ← 0
+    mut signed c_unexpected_success ← 0
 
     for from run.results let item {
         switch item.verdict {
@@ -68,8 +68,8 @@ fn build_summary(RunOutput run) → ReportSummary {
         }
     }
 
-    let int total ← run.results.length()
-    let int failed ← total - c_pass
+    let signed total ← run.results.length()
+    let signed failed ← total - c_pass
     return ReportSummary { total ← total, passed ← c_pass, failed ← failed, counts ← VerdictCounts { pass ← c_pass, compiler_refusal ← c_compiler_refusal, execution_failure ← c_execution_failure, timeout ← c_timeout, wrong_output ← c_wrong_output, missing_output ← c_missing_output, unexpected_success ← c_unexpected_success } }
 }
 

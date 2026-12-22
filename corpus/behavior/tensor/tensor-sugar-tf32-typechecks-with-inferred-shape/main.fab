@@ -13,7 +13,7 @@ importa ex "norma:console"
 
 incipit {
     sit lista<f32> flat ← [1.0, 2.0]
-    sit lista<numerus> shape ← [2, 1]
+    sit lista<signatus> shape ← [2, 1]
     sit _ grid ← flat ↦ tensor<f32, [2, 1]>
     console.out ⇇ "§\n"(grid.longitudo())
 }

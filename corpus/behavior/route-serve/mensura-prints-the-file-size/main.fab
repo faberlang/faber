@@ -14,7 +14,7 @@ incipit {
     sit textus tmp ← ad 'solum:temporarium' ↦ textus
     sit textus p ← ad 'solum:iunge' ([tmp, "route-serve-mensura.bin"]) ↦ textus
     sit vacuum w ← ad 'solum:conde' ([p, "abcdefgh"]) ↦ vacuum
-    console.out ⇇ "§\n"(ad 'solum:mensura' (p) ↦ numerus)
+    console.out ⇇ "§\n"(ad 'solum:mensura' (p) ↦ signatus)
     sit vacuum d ← ad 'solum:dele' (p) ↦ vacuum
 }
 

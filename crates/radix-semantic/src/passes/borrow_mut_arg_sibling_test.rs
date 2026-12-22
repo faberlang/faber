@@ -244,8 +244,8 @@ fn resolve(list<string> base_items, list<string> extra) → Store {
 
 const APPLIED_BOX: &str = r#"
 class Box<T> { mut T value }
-class Store { mut Box<int> item }
-fn apply(mut Store s, Box<int> other) → void {
+class Store { mut Box<signed> item }
+fn apply(mut Store s, Box<signed> other) → void {
     s.item.value ← other.value
 }
 "#;
@@ -253,7 +253,7 @@ fn apply(mut Store s, Box<int> other) → void {
 #[test]
 fn applied_class_field_construction_rejects_child() {
     let functions = format!(
-        "{APPLIED_BOX}\nfn resolve(Box<int> child) → Store {{\n    mut Store s ← Store {{ item = child }}\n    apply(mut s, child)\n    return s\n}}\n"
+        "{APPLIED_BOX}\nfn resolve(Box<signed> child) → Store {{\n    mut Store s ← Store {{ item = child }}\n    apply(mut s, child)\n    return s\n}}\n"
     );
     let source = program(
         &functions,
@@ -265,7 +265,7 @@ fn applied_class_field_construction_rejects_child() {
 #[test]
 fn applied_class_field_write_rejects_child() {
     let functions = format!(
-        "{APPLIED_BOX}\nfn resolve(Box<int> child) → Store {{\n    mut Store s ← Store {{ item = Box {{ value = 0 }} }}\n    s.item ← child\n    apply(mut s, child)\n    return s\n}}\n"
+        "{APPLIED_BOX}\nfn resolve(Box<signed> child) → Store {{\n    mut Store s ← Store {{ item = Box {{ value = 0 }} }}\n    s.item ← child\n    apply(mut s, child)\n    return s\n}}\n"
     );
     let source = program(
         &functions,
@@ -277,7 +277,7 @@ fn applied_class_field_write_rejects_child() {
 #[test]
 fn fresh_applied_class_beside_mut_record_is_accepted() {
     let functions = format!(
-        "{APPLIED_BOX}\nfn resolve(Box<int> child) → Store {{\n    mut Store s ← Store {{ item = child }}\n    apply(mut s, Box {{ value = 2 }})\n    return s\n}}\n"
+        "{APPLIED_BOX}\nfn resolve(Box<signed> child) → Store {{\n    mut Store s ← Store {{ item = child }}\n    apply(mut s, Box {{ value = 2 }})\n    return s\n}}\n"
     );
     assert_clean(&program(
         &functions,
@@ -418,7 +418,7 @@ class State {
     mut string speech_state = ""
 }
 
-fn update(mut State st, string raw) → int {
+fn update(mut State st, string raw) → signed {
     let string ss ← "§"(raw)
     st.speech_state ← ss
     return ss.length()
@@ -426,21 +426,21 @@ fn update(mut State st, string raw) → int {
 "#;
     assert_clean(&program(
         functions,
-        "    mut State st ← State {}\n    let int n ← update(mut st, \"ready\")\n    print n",
+        "    mut State st ← State {}\n    let signed n ← update(mut st, \"ready\")\n    print n",
     ));
 }
 
 #[test]
 fn mut_string_param_rebind_keeps_rhs_readable() {
     let functions = r#"
-fn replace(mut string dst, string src) → int {
+fn replace(mut string dst, string src) → signed {
     dst ← src
     return src.length()
 }
 "#;
     assert_clean(&program(
         functions,
-        "    mut string out ← \"\"\n    let int n ← replace(mut out, \"hello\")\n    print n",
+        "    mut string out ← \"\"\n    let signed n ← replace(mut out, \"hello\")\n    print n",
     ));
 }
 
@@ -460,10 +460,10 @@ fn touch(mut State st) → void {
     st.recent.append("touched")
 }
 
-fn update(mut State st) → int {
+fn update(mut State st) → signed {
     mut list<string> next ← ["a"]
     st.recent ← next
-    let int len ← st.recent.length()
+    let signed len ← st.recent.length()
     let Cfg cfg ← Cfg {}
     st.config ← cfg
     touch(mut st)
@@ -472,7 +472,7 @@ fn update(mut State st) → int {
 "#;
     assert_clean(&program(
         functions,
-        "    mut State st ← State {}\n    let int n ← update(mut st)\n    print n",
+        "    mut State st ← State {}\n    let signed n ← update(mut st)\n    print n",
     ));
 }
 
@@ -516,7 +516,7 @@ class Cfg {
 
 class State {
     mut Cfg ∪ none config = null
-    mut int ticks = 0
+    mut signed ticks = 0
 }
 
 class Msg {
@@ -527,7 +527,7 @@ fn bump(mut State st) → void {
     st.ticks ← st.ticks + 1
 }
 
-fn handle(mut Msg msg) → int {
+fn handle(mut Msg msg) → signed {
     let Cfg ∪ none c ← msg.st.config
     if c ≡ null {
         return 0
@@ -539,7 +539,7 @@ fn handle(mut Msg msg) → int {
 "#;
     assert_clean(&program(
         functions,
-        "    mut Msg msg ← Msg { st ← State { config ← Cfg {} } }\n    let int n ← handle(mut msg)\n    print n",
+        "    mut Msg msg ← Msg { st ← State { config ← Cfg {} } }\n    let signed n ← handle(mut msg)\n    print n",
     ));
 }
 
@@ -556,7 +556,7 @@ class Cfg {
 
 class State {
     mut Cfg ∪ none config = null
-    mut int ticks = 0
+    mut signed ticks = 0
 }
 
 class Msg {
@@ -593,11 +593,11 @@ fn handle(mut Msg msg) → void {
 fn sibling_scalar_fields_allow_mut_and_unmarked_read_in_one_call() {
     let functions = r#"
 class TwoInts {
-    mut int a = 0
-    mut int b = 1
+    mut signed a = 0
+    mut signed b = 1
 }
 
-fn bump(mut int a, int b) → void {
+fn bump(mut signed a, signed b) → void {
     a ← a + b
 }
 
@@ -615,7 +615,7 @@ fn run(mut TwoInts t) → void {
 fn sibling_aliasing_class_fields_are_disjoint_on_mut_param_and_literal_local() {
     let functions = r#"
 class Alerter {
-    mut int count = 0
+    mut signed count = 0
 }
 
 class State {
@@ -633,7 +633,7 @@ fn check_alert_ref(ref list<string> h, mut Alerter a) → void {
     a.count ← h.length()
 }
 
-fn bump_with_len(mut Alerter a, int n) → void {
+fn bump_with_len(mut Alerter a, signed n) → void {
     a.count ← a.count + n
 }
 
@@ -654,7 +654,7 @@ fn run(mut State st) → void {
     swap_lists(mut st.left, mut st.right)
 }
 
-fn run_local() → int {
+fn run_local() → signed {
     mut State st ← State { alerter ← Alerter {}, history ← ["a"], left ← [], right ← ["b"] }
     check_alert(mut st.alerter, st.history)
     merge(mut st.left, st.right)
@@ -681,7 +681,7 @@ class Cfg {
 }
 
 class Tracker {
-    mut int count = 0
+    mut signed count = 0
 }
 
 class State {
@@ -697,7 +697,7 @@ fn tracker_handle(mut Tracker t, HotkeySpec spec) → void {
     t.count ← spec.name.length()
 }
 
-fn handle(mut Msg msg) → int {
+fn handle(mut Msg msg) → signed {
     let Cfg ∪ none c ← msg.st.config
     if c ≡ null {
         return 0
@@ -717,12 +717,12 @@ fn handle(mut Msg msg) → int {
 fn writing_sibling_field_while_mut_local_borrows_disjoint_field_is_accepted() {
     let functions = r#"
 class Pair {
-    mut list<int> a = []
-    mut list<int> b = []
+    mut list<signed> a = []
+    mut list<signed> b = []
 }
 
-fn run(mut Pair p) → int {
-    mut mut list<int> ax ← p.a
+fn run(mut Pair p) → signed {
+    mut mut list<signed> ax ← p.a
     p.b.append(1)
     ax.append(2)
     return p.a.length() + p.b.length()

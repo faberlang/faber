@@ -13,7 +13,7 @@ import from "norma:console"
 
 # `append` on a finite range is failable, so it needs a handler.
 main {
-    mut list<int, [1 ‥ 3]> xs ← [1]
+    mut list<signed, [1 ‥ 3]> xs ← [1]
 
     do {
         xs.append(2)

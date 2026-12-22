@@ -894,7 +894,7 @@ impl<'a, 'ctx> AirFunctionToMir<'a, 'ctx> {
             let Some(shape_list_ty) = types.find_array(number_type) else {
                 lowerer.errors.push(AirToMirError::unsupported(
                     span,
-                    "one-operand Forma requires an interned lista<numerus> shape carrier",
+                    "one-operand Forma requires an interned lista<signatus> shape carrier",
                 ));
                 return None;
             };

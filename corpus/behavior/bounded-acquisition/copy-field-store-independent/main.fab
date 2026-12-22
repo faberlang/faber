@@ -8,11 +8,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Holder {
-    mut list<int, [4]> values
+    mut list<signed, [4]> values
 }
 
 main {
-    mut list<int, [4]> source ← [1, 2]
+    mut list<signed, [4]> source ← [1, 2]
     mut Holder holder ← Holder { values = [9] }
     holder.values ← copy source
     holder.values[0] ← 3

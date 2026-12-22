@@ -41,45 +41,45 @@ import from "norma:console"
 #   ts-reserved-field-names.expected — the computed values, then the displayed genus.
 
 class Pouch {
-    mut int yield
-    mut int delete
-    mut int default
-    mut int static
-    mut int enum
-    mut int implements
-    mut int interface
-    mut int package
-    mut int private
-    mut int protected
-    mut int public
+    mut signed yield
+    mut signed delete
+    mut signed default
+    mut signed static
+    mut signed enum
+    mut signed implements
+    mut signed interface
+    mut signed package
+    mut signed private
+    mut signed protected
+    mut signed public
 
-    fn new(int await) → int {
-        let int let ← await + self.yield
+    fn new(signed await) → signed {
+        let signed let ← await + self.yield
         return let + self.delete + self.default
     }
 
-    fn function() → int {
+    fn function() → signed {
         return self.static + self.enum + self.implements + self.interface
     }
 
-    fn visibility() → int {
+    fn visibility() → signed {
         return self.package + self.private + self.protected + self.public
     }
 }
 
 union Shift {
     Move {
-        int yield
-        int delete
+        signed yield
+        signed delete
     },
     Stay
 }
 
-fn pack(int yield, int default) → int {
+fn pack(signed yield, signed default) → signed {
     return yield + default
 }
 
-fn weigh(Shift s) → int {
+fn weigh(Shift s) → signed {
     match s {
         case Move let yield, delete {
             return yield * 10 + delete
@@ -108,8 +108,8 @@ main {
     console.out ⇇ "§\n"(weigh(variant Stay ∷ Shift))
 
     # Destructuring reads the properties and binds escaped local names.
-    let int yield ← b.yield
-    let int new ← b.delete
+    let signed yield ← b.yield
+    let signed new ← b.delete
     console.out ⇇ "§\n"(yield)
     console.out ⇇ "§\n"(new)
     console.out ⇇ "§\n"(b)

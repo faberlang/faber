@@ -16,7 +16,7 @@ import from "norma:console"
 # one past the end aborts instead of clamping to the available characters.
 main {
     let string s ← "abc"
-    mut int hi ← 2
+    mut signed hi ← 2
     console.out ⇇ "§\n"(s[0 ‥ hi])
     hi ← hi + 97
     console.out ⇇ "§\n"(s[2 ‥ hi])

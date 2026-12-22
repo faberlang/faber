@@ -495,7 +495,7 @@ impl TypeChecker<'_> {
     pub fn is_intervallum_runtime_number_bound(&mut self, bound: TypeId) -> bool {
         matches!(
             self.types.get(self.resolve_inferred_type(bound)),
-            Type::Primitive(Primitive::Int)
+            Type::Primitive(Primitive::Int | Primitive::Signed)
         )
     }
 

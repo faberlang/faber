@@ -13,7 +13,7 @@ import from "norma:console"
 
 main {
     let string s ← "abc"
-    mut int end ← 0
+    mut signed end ← 0
     end ← end - 1
 
     do {

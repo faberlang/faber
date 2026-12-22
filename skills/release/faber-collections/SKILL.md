@@ -29,9 +29,9 @@ need a handler. The same distinction applies to text:
 import from "norma:console" let console
 
 main {
-    let list<int> xs ← [10, 20, 30]
+    let list<signed> xs ← [10, 20, 30]
     let string s ← "héj"
-    mut int far ← 2
+    mut signed far ← 2
     far ← far + 5
 
     # bracket read: in range only (out of range would end the run)
@@ -52,7 +52,7 @@ main {
 
     mut string list_status ← ""
     do {
-        let int v ← xs.at(far)
+        let signed v ← xs.at(far)
         list_status ← "§"(v)
     }
     catch err {
@@ -81,15 +81,15 @@ and reserve `⊥` strictly for failable calls (`⇥ E`) or conversions:
 | Need | Form |
 | --- | --- |
 | Optional value (`T ∪ none`), e.g. `map.get(k)`, `list.get(i)` | `counts.get(k) coalesce 0` |
-| Failable call or conversion (`⇥ E`), e.g. `s ↦ int`, `xs.at(i)` | `s ↦ int ⊥ 0` |
+| Failable call or conversion (`⇥ E`), e.g. `s ↦ signed`, `xs.at(i)` | `s ↦ signed ⊥ 0` |
 
 ```fab
 import from "norma:console" let console
 
 main {
-    mut map<string, int> counts ← empty
+    mut map<string, signed> counts ← empty
     for from ["auth", "api", "auth"] let svc {
-        let int cur ← counts.get(svc) coalesce 0
+        let signed cur ← counts.get(svc) coalesce 0
         counts[svc] ← cur + 1
     }
     console.print("auth=§"(counts.get("auth") coalesce 0))
@@ -99,7 +99,7 @@ main {
 Use `a ‥ b` for an exclusive-end range and `a … b` for inclusive; two-ended
 ranges may descend. `for exclusive n let i` starts at zero and ascends. A
 mutation that changes the shape of the collection being walked is not allowed.
-Convert string to integer with `text ↦ int` or `let int n ↤ text`, and handle
+Convert string to integer with `text ↦ signed` or `let signed n ↤ text`, and handle
 failure with `⊥`, `catch`, or a declared error channel. Render a number to text
 with `"§"(n)`. See `faber skill read faber-errors` for failures.
 

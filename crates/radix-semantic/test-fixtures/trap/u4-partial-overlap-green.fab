@@ -6,7 +6,7 @@ locale = "en"
 # channel. Legal; each slot keeps its own shape and the variants keep them
 # apart.
 
-fn partial() → int ⇥ string ∪ int {
+fn partial() → signed ⇥ string ∪ signed {
     return 1
 }
 

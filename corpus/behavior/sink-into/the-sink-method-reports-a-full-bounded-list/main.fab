@@ -10,12 +10,12 @@ import from "norma:console"
 
 # The method form reports the same overflow through the declared error
 # channel instead of dying.
-fn grow(mut list<int, [2]> xs) → void ⇥ string {
+fn grow(mut list<signed, [2]> xs) → void ⇥ string {
     xs.sink(3)
 }
 
 main {
-    mut list<int, [2]> xs ← [1, 2]
+    mut list<signed, [2]> xs ← [1, 2]
 
     do {
         grow(mut xs)

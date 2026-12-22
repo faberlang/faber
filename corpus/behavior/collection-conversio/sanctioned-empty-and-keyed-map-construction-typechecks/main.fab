@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 incipit {
-    sit tabula<textus, numerus> a ← vacua
-    sit tabula<textus, numerus> b ← { "alpha": 1 }
-    sit tabula<textus, numerus> c ← {}
+    sit tabula<textus, signatus> a ← vacua
+    sit tabula<textus, signatus> b ← { "alpha": 1 }
+    sit tabula<textus, signatus> c ← {}
 }

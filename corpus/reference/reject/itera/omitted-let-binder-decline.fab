@@ -17,7 +17,7 @@ check_only = true
 +++ faber
 import from "norma:console"
 
-fn omittedLetBinder(list<int> values) → void {
+fn omittedLetBinder(list<signed> values) → void {
     for from values value {
         console.out ⇇ "§\n"(value)
     }

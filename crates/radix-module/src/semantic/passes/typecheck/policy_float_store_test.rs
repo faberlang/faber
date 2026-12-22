@@ -374,7 +374,7 @@ fn policy_float_store_position_yield() {
 
 #[test]
 fn policy_float_store_position_throw() {
-    let source = "functio iacit(exactus<f32> v) → numerus ⇥ exactus<f32> {\n    iace v * v\n}\n";
+    let source = "functio iacit(exactus<f32> v) → signatus ⇥ exactus<f32> {\n    iace v * v\n}\n";
     assert_eq!(kinds(source), vec![HirStoreKind::Throw]);
 }
 
@@ -407,7 +407,7 @@ fn policy_float_store_position_tuple() {
 
 #[test]
 fn policy_float_store_position_conversion_default() {
-    let source = entry("sit numerus n ← 5\nsit exactus<f32> r ← n ↦ exactus<f32> ⊥ (t * t)\nnota r");
+    let source = entry("sit signatus n ← 5\nsit exactus<f32> r ← n ↦ exactus<f32> ⊥ (t * t)\nnota r");
     assert_eq!(kinds(&source), vec![HirStoreKind::ConversionDefault]);
 }
 

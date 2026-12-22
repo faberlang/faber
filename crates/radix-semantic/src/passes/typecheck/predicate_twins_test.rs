@@ -12,9 +12,9 @@ use crate::{Primitive, Type};
 fn predicate_twins_accept_filter_shaped_lambdas_and_return_bool() {
     let unit = analyze_ok_la(
         r"incipit {
-    sit lista<numerus> xs ← vacua
-    sit bivalens all_ok ← xs.omnia(functio (numerus d) ∴ d ≽ 0)
-    sit bivalens any_negative ← xs.quilibet(functio (numerus d) ∴ d ≺ 0)
+    sit lista<signatus> xs ← vacua
+    sit bivalens all_ok ← xs.omnia(functio (signatus d) ∴ d ≽ 0)
+    sit bivalens any_negative ← xs.quilibet(functio (signatus d) ∴ d ≺ 0)
     nota all_ok
     nota any_negative
 }",
@@ -34,8 +34,8 @@ fn predicate_twins_accept_filter_shaped_lambdas_and_return_bool() {
 fn find_returns_the_option_of_the_element_type() {
     let unit = analyze_ok_la(
         r"incipit {
-    sit lista<numerus> xs ← vacua
-    sit numerus ∪ nihil hit ← xs.reperta(functio (numerus d) ∴ d ≻ 10)
+    sit lista<signatus> xs ← vacua
+    sit signatus ∪ nihil hit ← xs.reperta(functio (signatus d) ∴ d ≻ 10)
     nota hit
 }",
     );
@@ -58,10 +58,10 @@ fn text_find_overloads_and_list_find_have_distinct_receivers() {
     let unit = analyze_ok_la(
         r#"incipit {
     sit textus s ← "aéé"
-    sit numerus ∪ nihil a ← s.reperi("é")
-    sit numerus ∪ nihil b ← s.reperi("é", 2)
-    sit lista<numerus> xs ← [1, 2]
-    sit numerus ∪ nihil c ← xs.reperta(functio (numerus x) ∴ x ≻ 1)
+    sit signatus ∪ nihil a ← s.reperi("é")
+    sit signatus ∪ nihil b ← s.reperi("é", 2)
+    sit lista<signatus> xs ← [1, 2]
+    sit signatus ∪ nihil c ← xs.reperta(functio (signatus x) ∴ x ≻ 1)
     nota a
     nota b
     nota c
@@ -84,8 +84,8 @@ fn text_find_rejects_non_text_needle_and_non_integer_offset() {
     use crate::test_support::assert_rejects_with_id_la;
     use radix_diagnostics::DiagnosticId;
     for source in [
-        "incipit { sit textus s ← \"abc\"\n sit numerus ∪ nihil x ← s.reperi(1) }",
-        "incipit { sit textus s ← \"abc\"\n sit numerus ∪ nihil x ← s.reperi(\"a\", \"bad\") }",
+        "incipit { sit textus s ← \"abc\"\n sit signatus ∪ nihil x ← s.reperi(1) }",
+        "incipit { sit textus s ← \"abc\"\n sit signatus ∪ nihil x ← s.reperi(\"a\", \"bad\") }",
     ] {
         assert_rejects_with_id_la(source, DiagnosticId::SemanticArgumentTypeMismatch);
     }

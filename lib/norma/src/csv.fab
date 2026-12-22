@@ -33,7 +33,7 @@ class Decoder {
     }
 
     fn push(b8 byte) → list<string> ∪ none {
-        let int b ↤ byte ↦ u8
+        let signed b ↤ byte ↦ u8
 
         if self.cr_pending {
             self.cr_pending ← false
@@ -139,8 +139,8 @@ class Reader {
     mut fs.Reader source = fs.Reader {}
     mut Decoder decoder = Decoder {}
     mut list<b8> chunk = []
-    mut int offset = 0
-    mut int chunk_size = 4096
+    mut signed offset = 0
+    mut signed chunk_size = 4096
     mut bool ended = false
 
     fn next() → list<string> ∪ none ⇥ fault.IoFault {
@@ -174,7 +174,7 @@ class Reader {
 }
 
 @ public
-fn reader(fs.Reader source, int chunk_size) → Reader {
+fn reader(fs.Reader source, signed chunk_size) → Reader {
     return Reader { source ← source, chunk_size ← chunk_size }
 }
 

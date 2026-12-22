@@ -62,11 +62,11 @@ division is \texttt{÷}.
 import from "norma:console"
 
 main {
-    let int value ← -7
-    let int absolutus ← value.abs()
-    let int signum ← value.sign()
-    let int minor ← value.minimum(3)
-    let int maior ← value.maximum(3)
+    let signed value ← -7
+    let signed absolutus ← value.abs()
+    let signed signum ← value.sign()
+    let signed minor ← value.minimum(3)
+    let signed maior ← value.maximum(3)
     console.out ⇇ "§ § § §\n"(absolutus, signum, minor, maior)
 }
 

@@ -14,4 +14,4 @@ genus Rec<T> {
     varia Rec<iuncta<T, T>> ∪ nihil next
 }
 
-functio pede(Rec<numerus> r) → vacuum { }
+functio pede(Rec<signatus> r) → vacuum { }

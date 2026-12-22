@@ -14,7 +14,7 @@ check_only = true
 module module_with_tests
 
 @ public
-fn clamp(int x, int lo, int hi) → int {
+fn clamp(signed x, signed lo, signed hi) → signed {
     if x ≺ lo then return lo
 
     if x ≻ hi then return hi

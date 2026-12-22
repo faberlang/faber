@@ -115,7 +115,7 @@ main {
 
 #[test]
 fn rejections_carry_their_catalog_code_and_issue() {
-    let tensor = latin("functio f(tensor<inf, [2]> t) → numerus { redde 0 }\n");
+    let tensor = latin("functio f(tensor<inf, [2]> t) → signatus { redde 0 }\n");
     expect(&tensor, DiagnosticId::TensorElementUnbounded);
 
     let kernel = latin("@ nucleum\n@ publica\nfunctio k(inf x) → u32 { redde 1 }\n");
@@ -126,7 +126,7 @@ fn rejections_carry_their_catalog_code_and_issue() {
     let air = expect(&air, DiagnosticId::AirUnboundedInteger);
     assert_eq!(arg_of(air, "lane"), Some("air"));
 
-    let sugar = latin("functio f(linf x) → numerus { redde 0 }\n");
+    let sugar = latin("functio f(linf x) → signatus { redde 0 }\n");
     expect(&sugar, DiagnosticId::UnknownType);
 
     // inf track U3: arithmetic and conversions are typed, not rejected.
@@ -134,7 +134,7 @@ fn rejections_carry_their_catalog_code_and_issue() {
     assert_accepts(&latin("functio f(inf a) → i32 { redde a ↦ i32 ⊥ 0 }\n"));
     let failable = latin("functio f(inf a) → i32 { redde a ↦ i32 }\n");
     expect(&failable, DiagnosticId::FailableConversionRequiresHandler);
-    let literal = latin("incipit { sit numerus x ← 18446744073709551616\n nota x }\n");
+    let literal = latin("incipit { sit signatus x ← 18446744073709551616\n nota x }\n");
     expect(&literal, DiagnosticId::IntLiteralOutOfRange);
 }
 

@@ -75,7 +75,7 @@ fn soft_returned<size B, size R, size C>(tensor<f32, [B, R, C]> x) → tensor<f3
 # One row's elements against the f64 recompute. `form` 0 is RMS norm, 1 is
 # layer norm, 2 is softmax; `want` for one element is built from the row's
 # statistics.
-fn want_of(f64 v, f64 gc, f64 mean, f64 rms, f64 inv, f64 top, f64 total, int form) → f64 {
+fn want_of(f64 v, f64 gc, f64 mean, f64 rms, f64 inv, f64 top, f64 total, signed form) → f64 {
     if form ≡ 0 then return v * rms * gc
 
     if form ≡ 1 then return (v - mean) * inv * gc
@@ -83,8 +83,8 @@ fn want_of(f64 v, f64 gc, f64 mean, f64 rms, f64 inv, f64 top, f64 total, int fo
     return (v - top).exp() / total
 }
 
-fn check2<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, tensor<f32, [R, C]> o, int form) → int {
-    mut int bad ← 0
+fn check2<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, tensor<f32, [R, C]> o, signed form) → signed {
+    mut signed bad ← 0
 
     for exclusive R let r {
         mut f64 sum ← 0.0
@@ -120,8 +120,8 @@ fn check2<size R, size C>(tensor<f32, [R, C]> x, tensor<f32, [C]> g, tensor<f32,
     return bad
 }
 
-fn check1<size C>(tensor<f32, [C]> x, tensor<f32, [C]> g, tensor<f32, [C]> o, int form) → int {
-    mut int bad ← 0
+fn check1<size C>(tensor<f32, [C]> x, tensor<f32, [C]> g, tensor<f32, [C]> o, signed form) → signed {
+    mut signed bad ← 0
     mut f64 sum ← 0.0
     mut f64 sumsq ← 0.0
 
@@ -154,8 +154,8 @@ fn check1<size C>(tensor<f32, [C]> x, tensor<f32, [C]> g, tensor<f32, [C]> o, in
     return bad
 }
 
-fn check_softmax<size B, size R, size C>(tensor<f32, [B, R, C]> x, tensor<f32, [B, R, C]> o) → int {
-    mut int bad ← 0
+fn check_softmax<size B, size R, size C>(tensor<f32, [B, R, C]> x, tensor<f32, [B, R, C]> o) → signed {
+    mut signed bad ← 0
 
     for exclusive B let b {
         for exclusive R let r {
@@ -188,11 +188,11 @@ fn check_softmax<size B, size R, size C>(tensor<f32, [B, R, C]> x, tensor<f32, [
     return bad
 }
 
-fn cell(int i, int j, int k) → f32 {
+fn cell(signed i, signed j, signed k) → f32 {
     return ((i * 5 + j * 7 + k * 3) % 11 ↦ f32) * 0.25 - 1.0
 }
 
-fn run_rows(int r, int c) → void {
+fn run_rows(signed r, signed c) → void {
     let size SR ← r
     let size SC ← c
     mut tensor<f32, [size SR, size SC]> x ← tf32[size SR, size SC] {}
@@ -217,7 +217,7 @@ fn run_rows(int r, int c) → void {
     console.out ⇇ "§\n"(check2(x, g, e, 1))
 }
 
-fn run_vector(int c) → void {
+fn run_vector(signed c) → void {
     let size SC ← c
     mut tensor<f32, [size SC]> x ← tf32[size SC] {}
 
@@ -235,7 +235,7 @@ fn run_vector(int c) → void {
     console.out ⇇ "§\n"(check1(x, g, d, 1))
 }
 
-fn run_batched(int b, int r, int c) → void {
+fn run_batched(signed b, signed r, signed c) → void {
     let size SB ← b
     let size SR ← r
     let size SC ← c

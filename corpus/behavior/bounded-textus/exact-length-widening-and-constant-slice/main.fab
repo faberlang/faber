@@ -15,11 +15,11 @@ fn tail_length(string[6] s) → string[3] {
     return s.slice(3, s.length())
 }
 
-fn widen_string(string s) → int {
+fn widen_string(string s) → signed {
     return s.length()
 }
 
-fn widen_ascii(ascii a) → int {
+fn widen_ascii(ascii a) → signed {
     return a.length()
 }
 

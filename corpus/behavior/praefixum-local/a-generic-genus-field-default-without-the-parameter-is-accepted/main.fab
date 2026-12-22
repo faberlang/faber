@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 genus Cista<T> {
-    sit numerus cap = praefixum {
+    sit signatus cap = praefixum {
         redde 4
     }
     sit T item

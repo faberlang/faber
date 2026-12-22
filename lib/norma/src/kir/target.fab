@@ -31,12 +31,12 @@ union TargetError {
 }
 
 class ScanState {
-    mut int depth
+    mut signed depth
     mut bool quoted
     mut bool escaped
 }
 
-fn scan_byte(int b, int max_depth, mut ScanState st) → void ⇥ TargetError {
+fn scan_byte(signed b, signed max_depth, mut ScanState st) → void ⇥ TargetError {
     if st.quoted {
         if st.escaped {
             st.escaped ← false
@@ -74,21 +74,21 @@ fn scan_byte(int b, int max_depth, mut ScanState st) → void ⇥ TargetError {
 }
 
 @ public
-fn scan(string text, int max_bytes, int max_depth) → void ⇥ TargetError {
+fn scan(string text, signed max_bytes, signed max_depth) → void ⇥ TargetError {
     let list<b8> bytes ↤ text
     reject max_bytes ≺ 0 or bytes.length() ≻ max_bytes throw variant LimitExceeded { reason ← "target byte limit exceeded" }
     reject max_depth ≺ 0 or max_depth ≻ 128 throw variant LimitExceeded { reason ← "target depth limit exceeded" }
     mut _ st ← ScanState { depth ← 0, quoted ← false, escaped ← false }
 
     for from bytes let raw {
-        scan_byte((raw ↦ u8) ↦ int, max_depth, mut st)
+        scan_byte((raw ↦ u8) ↦ signed, max_depth, mut st)
     }
 
     reject st.quoted or st.depth ≢ 0 throw variant Malformed { reason ← "unterminated target JSON" }
 }
 
 @ public
-fn parse_bounded(string text, int max_bytes, int max_depth) → json ⇥ TargetError {
+fn parse_bounded(string text, signed max_bytes, signed max_depth) → json ⇥ TargetError {
     scan(text, max_bytes, max_depth)
 
     do {
@@ -149,21 +149,21 @@ fn array(value v) → list<value> ⇥ TargetError {
 
 @ public
 class SharedBanks {
-    let int count
-    let int width_bytes
+    let signed count
+    let signed width_bytes
 }
 
 @ public
 class FragShape {
-    let int m
-    let int n
-    let int k
+    let signed m
+    let signed n
+    let signed k
 }
 
 @ public
 class FragmentEntry {
     let string elem
-    let int bits
+    let signed bits
     let string acc
     let string tier
     let FragShape shape
@@ -180,24 +180,24 @@ class RoutineEntry {
 
 @ public
 class FillRules {
-    let int grid_partial_cap
-    let int gemv_rows_per_workgroup
+    let signed grid_partial_cap
+    let signed gemv_rows_per_workgroup
 }
 
 # Typed schema-1 KIR target descriptor covering all 18 wire fields.
 # `u64`-domain fields use `inf` so values above signed `int` stay exact.
 @ public
 class Target {
-    let int schema
+    let signed schema
     let string id
     let string kind
-    let int subgroup_width
-    let int max_workgroup
+    let signed subgroup_width
+    let signed max_workgroup
     let list<inf> max_grid
     let inf shared_bytes
     let SharedBanks ∪ none shared_banks
-    let int shared_pad
-    let int vector_width_bytes
+    let signed shared_pad
+    let signed vector_width_bytes
     let string vector_align
     let bool uniform_control_required
     let list<FragmentEntry> fragments
@@ -214,16 +214,16 @@ class DecodedTargetPair {
 }
 
 class LaunchLimits {
-    let int subgroup_width
-    let int max_workgroup
+    let signed subgroup_width
+    let signed max_workgroup
     let list<inf> max_grid
 }
 
 class MemoryAndVectors {
     let inf shared_bytes
     let SharedBanks ∪ none shared_banks
-    let int shared_pad
-    let int vector_width_bytes
+    let signed shared_pad
+    let signed vector_width_bytes
     let string vector_align
     let bool uniform_control_required
 }
@@ -244,8 +244,8 @@ fn has_feature(Target target, string feature) → bool {
     return false
 }
 
-fn to_u32_int(inf n) → int {
-    return n ↦ int ⊥ 0
+fn to_u32_int(inf n) → signed {
+    return n ↦ signed ⊥ 0
 }
 
 fn scalar(value v) → string ⇥ TargetError {
@@ -401,7 +401,7 @@ fn validate_features(value raw_features) → list<string> ⇥ TargetError {
     return features
 }
 
-fn decode_pair(string text_wire, int max_bytes, int max_depth) → DecodedTargetPair ⇥ TargetError {
+fn decode_pair(string text_wire, signed max_bytes, signed max_depth) → DecodedTargetPair ⇥ TargetError {
     let json doc ← parse_bounded(text_wire, max_bytes, max_depth)
     let value root ↤ doc
     require root ⊨ map<string, value> throw variant Malformed { reason ← "expected target object" }
@@ -429,12 +429,12 @@ fn decode_pair(string text_wire, int max_bytes, int max_depth) → DecodedTarget
 # The original parsed value is retained: arrays preserve wire table order and
 # integer values remain exact (including u64 values above signed int range).
 @ public
-fn decode(string text_wire, int max_bytes, int max_depth) → json ⇥ TargetError {
+fn decode(string text_wire, signed max_bytes, signed max_depth) → json ⇥ TargetError {
     return decode_pair(text_wire, max_bytes, max_depth).doc
 }
 
 # Decode a schema-1 target descriptor into the typed `Target` struct.
 @ public
-fn decode_target(string text_wire, int max_bytes, int max_depth) → Target ⇥ TargetError {
+fn decode_target(string text_wire, signed max_bytes, signed max_depth) → Target ⇥ TargetError {
     return decode_pair(text_wire, max_bytes, max_depth).value
 }

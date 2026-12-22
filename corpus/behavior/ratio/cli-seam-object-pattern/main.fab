@@ -13,7 +13,7 @@ importa ex "norma:console"
 
 @ cli { nomen = "tool" }
 @ optio { binding = verbose, brevis = "v", longum = "verbose", typus = bivalens }
-@ optio { binding = limen, brevis = "l", longum = "limen", typus = numerus }
+@ optio { binding = limen, brevis = "l", longum = "limen", typus = signatus }
 incipit argumenta args {
     sit {verbose, limen} ← args
     console.out ⇇ "§\n"(verbose)

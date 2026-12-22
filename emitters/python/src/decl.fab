@@ -35,7 +35,7 @@ fn section(string doc) → sexp.Tree ⇥ string {
     }
 }
 
-fn import_class_methods(mut state.Emitter em, int field_node, string owner_class) → void {
+fn import_class_methods(mut state.Emitter em, signed field_node, string owner_class) → void {
     let _ methods_node ← hir.find_child_by_tag(em.tree, field_node, "methods")
 
     if methods_node ≺ 0 then return
@@ -57,7 +57,7 @@ fn import_class_methods(mut state.Emitter em, int field_node, string owner_class
 
 # A selective binding and its nominal type have separate compiler IDs.
 # Resolve the type through the declaring file interface, even for aliases.
-fn imported_class(mut state.Emitter em, int resolver, string source, string symbol, string owner) → void ⇥ string {
+fn imported_class(mut state.Emitter em, signed resolver, string source, string symbol, string owner) → void ⇥ string {
     let _ rows ← em.kids(hir.find_child_by_tag(em.tree, resolver, "file-interfaces"))
 
     for range 1 ‥ rows.length() let i {
@@ -91,7 +91,7 @@ fn imported_class(mut state.Emitter em, int resolver, string source, string symb
     throw "missing class interface"
 }
 
-fn import_namespace_classes(mut state.Emitter em, int resolver, string source, string alias_name, string owner) → void ⇥ string {
+fn import_namespace_classes(mut state.Emitter em, signed resolver, string source, string alias_name, string owner) → void ⇥ string {
     let _ fi_node ← hir.find_child_by_tag(em.tree, resolver, "file-interfaces")
 
     if fi_node ≺ 0 then return
@@ -140,7 +140,7 @@ fn import_namespace_classes(mut state.Emitter em, int resolver, string source, s
     }
 }
 
-fn import_namespace_enums(mut state.Emitter em, int resolver, string source, string alias_name, string owner) → void ⇥ string {
+fn import_namespace_enums(mut state.Emitter em, signed resolver, string source, string alias_name, string owner) → void ⇥ string {
     let _ fi_node ← hir.find_child_by_tag(em.tree, resolver, "file-interfaces")
 
     if fi_node ≺ 0 then return
@@ -323,7 +323,7 @@ fn register_provider_exports(string source, mut map<string, string> local_export
     }
 }
 
-fn validate_crypto_calls(state.Emitter em, int node, int crypto_def) → void {
+fn validate_crypto_calls(state.Emitter em, signed node, signed crypto_def) → void {
     if crypto_def ≺ 0 or hir.is_nil(em.tree, node) then return
 
     let _ tag ← em.tag(node)
@@ -357,7 +357,7 @@ fn validate_crypto_calls(state.Emitter em, int node, int crypto_def) → void {
     }
 }
 
-fn validate_fs_calls(state.Emitter em, int node, int fs_def) → void {
+fn validate_fs_calls(state.Emitter em, signed node, signed fs_def) → void {
     if fs_def ≺ 0 or hir.is_nil(em.tree, node) then return
 
     let _ tag ← em.tag(node)
@@ -386,7 +386,7 @@ fn validate_fs_calls(state.Emitter em, int node, int fs_def) → void {
     }
 }
 
-fn validate_provider_members(state.Emitter em, int node, int provider_def, string provider_name, list<string> allowed) → void {
+fn validate_provider_members(state.Emitter em, signed node, signed provider_def, string provider_name, list<string> allowed) → void {
     if provider_def ≺ 0 or hir.is_nil(em.tree, node) then return
 
     let _ tag ← em.tag(node)
@@ -438,7 +438,7 @@ fn emit_provider_shims(list<string> provider_shims, mut list<string> out) → vo
     }
 }
 
-fn register_deque_class(mut state.Emitter em, int resolver) → void {
+fn register_deque_class(mut state.Emitter em, signed resolver) → void {
     let _ nom ← hir.find_child_by_tag(em.tree, resolver, "imported-nominal-types")
 
     if nom ≺ 0 then return
@@ -471,7 +471,7 @@ fn register_deque_class(mut state.Emitter em, int resolver) → void {
     }
 }
 
-fn bind_provider_selective(mut state.Emitter em, string source_name, list<int> bindings, mut list<string> provider_shims) → void ⇥ string {
+fn bind_provider_selective(mut state.Emitter em, string source_name, list<signed> bindings, mut list<string> provider_shims) → void ⇥ string {
     let _ key_prefix ← provider_prefix(source_name)
 
     for range 1 ‥ bindings.length() let j {
@@ -515,7 +515,7 @@ fn bind_provider_selective(mut state.Emitter em, string source_name, list<int> b
     elif is_time_module(source_name) and ¬ provider_shims.contains("time") then provider_shims.append("time")
 }
 
-fn bind_text_selective(mut state.Emitter em, list<int> bindings, mut list<string> text_shims) → void ⇥ string {
+fn bind_text_selective(mut state.Emitter em, list<signed> bindings, mut list<string> text_shims) → void ⇥ string {
     for range 1 ‥ bindings.length() let j {
         let _ selected ← em.kids(bindings[j])
 
@@ -535,7 +535,7 @@ fn bind_text_selective(mut state.Emitter em, list<int> bindings, mut list<string
     }
 }
 
-fn bind_console_selective(mut state.Emitter em, list<int> bindings, mut list<string> console_shims) → void ⇥ string {
+fn bind_console_selective(mut state.Emitter em, list<signed> bindings, mut list<string> console_shims) → void ⇥ string {
     for range 1 ‥ bindings.length() let j {
         let _ selected ← em.kids(bindings[j])
 
@@ -556,7 +556,7 @@ fn bind_console_selective(mut state.Emitter em, list<int> bindings, mut list<str
     }
 }
 
-fn bind_import(mut state.Emitter em, int node, int resolver, map<string, string> imports, mut list<string> console_shims, mut list<string> text_shims, mut list<string> provider_shims, int module_node) → void ⇥ string {
+fn bind_import(mut state.Emitter em, signed node, signed resolver, map<string, string> imports, mut list<string> console_shims, mut list<string> text_shims, mut list<string> provider_shims, signed module_node) → void ⇥ string {
     let _ imp ← em.kids(node)
 
     if imp.length() ≺ 5 then throw "invalid import"
@@ -694,7 +694,7 @@ fn is_metadata_annotation(string name, list<string> user_annotations) → bool {
     return ["privata", "protecta", "radix", "faber", "doc", "deprecated", "annotatio", "conversio", "json", "nomen", "descriptio", "versio", "alias", "purus", "meta", "nondum", "verte", "tag", "solum", "omitte", "metior"].contains(name)
 }
 
-fn collect_user_annotations(state.Emitter em, int items_node) → list<string> {
+fn collect_user_annotations(state.Emitter em, signed items_node) → list<string> {
     let _ items ← em.kids(items_node)
     mut list<string> names ← []
 
@@ -722,7 +722,7 @@ fn collect_user_annotations(state.Emitter em, int items_node) → list<string> {
     return names
 }
 
-fn check_item_annotations(state.Emitter em, int ann_node, list<string> user_annotations) → bool ⇥ string {
+fn check_item_annotations(state.Emitter em, signed ann_node, list<string> user_annotations) → bool ⇥ string {
     let _ marks ← em.kids(ann_node)
     mut bool is_public ← false
 
@@ -744,7 +744,7 @@ fn check_item_annotations(state.Emitter em, int ann_node, list<string> user_anno
     return is_public
 }
 
-fn function_annotations(state.Emitter em, int ann_node, int cli, list<string> user_annotations) → list<bool> ⇥ string {
+fn function_annotations(state.Emitter em, signed ann_node, signed cli, list<string> user_annotations) → list<bool> ⇥ string {
     let _ marks ← em.kids(ann_node)
     mut bool is_public ← false
     mut bool is_command ← false
@@ -768,7 +768,7 @@ fn function_annotations(state.Emitter em, int ann_node, int cli, list<string> us
     return [is_public, is_command]
 }
 
-fn publish_item(state.Emitter em, list<int> item, string key, mut map<string, string> exports, list<string> user_annotations) → void ⇥ string {
+fn publish_item(state.Emitter em, list<signed> item, string key, mut map<string, string> exports, list<string> user_annotations) → void ⇥ string {
     if ¬ check_item_annotations(em, item[3], user_annotations) then return
 
     if exports.has(key) then throw "duplicate export"
@@ -782,7 +782,7 @@ fn is_ident_char(string ch) → bool {
     return "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_".contains(ch)
 }
 
-fn block_reads_class_const(state.Emitter em, int node, int owner_def, list<string> keys) → bool {
+fn block_reads_class_const(state.Emitter em, signed node, signed owner_def, list<string> keys) → bool {
     if owner_def ≺ 0 or keys.length() ≡ 0 or hir.is_nil(em.tree, node) then return false
 
     let _ tag ← em.tag(node)
@@ -808,7 +808,7 @@ fn block_reads_class_const(state.Emitter em, int node, int owner_def, list<strin
 fn replace_const_reads(string line, string receiver, string global_ref, list<string> keys) → string ⇥ string {
     mut list<string> out ← []
     let _ n ← line.length()
-    mut int i ← 0
+    mut signed i ← 0
     mut string quote ← ""
     mut bool escaped ← false
 
@@ -871,7 +871,7 @@ fn replace_const_reads(string line, string receiver, string global_ref, list<str
     return out.join("")
 }
 
-fn enum_items(mut state.Emitter em, int node) → void ⇥ string {
+fn enum_items(mut state.Emitter em, signed node) → void ⇥ string {
     let _ parts ← em.kids(node)
 
     if parts.length() ≢ 5 then throw "unsupported enum declaration"
@@ -916,7 +916,7 @@ fn enum_items(mut state.Emitter em, int node) → void ⇥ string {
     }
 }
 
-fn register_class(mut state.Emitter em, string owner, int node) → void ⇥ string {
+fn register_class(mut state.Emitter em, string owner, signed node) → void ⇥ string {
     let _ decl ← em.kids(node)
 
     if decl.length() ≢ 6 then throw "unsupported class declaration"
@@ -950,7 +950,7 @@ fn register_class(mut state.Emitter em, string owner, int node) → void ⇥ str
     }
 }
 
-fn is_supported_type_atom(state.Emitter em, int type_atom) → bool {
+fn is_supported_type_atom(state.Emitter em, signed type_atom) → bool {
     let _ node ← em.type_node(type_atom)
     let _ tag ← em.tag(node)
     let _ ks ← em.kids(node)
@@ -975,7 +975,7 @@ fn is_supported_type_atom(state.Emitter em, int type_atom) → bool {
     return ["int", "bool", "b8", "bits", "char", "string", "ascii", "value", "unknown", "option", "void", "none", "never", "float", "f16", "bf16", "f32", "f64", "d64", "decimal", "param", "array", "bounded-array", "ranged-array", "ranged-int", "tuple", "tensor", "sparse", "vector", "matrix", "struct", "record", "enum", "union", "func", "map", "set", "queue", "stack", "bounded-queue", "bounded-stack", "complex", "range", "promise", "json", "regex", "match", "instant", "bytes"].contains(ty_name)
 }
 
-fn bind_unique_size_params(mut state.Emitter em, int fn_def, int type_params_node) → void {
+fn bind_unique_size_params(mut state.Emitter em, signed fn_def, signed type_params_node) → void {
     if fn_def ≺ 0 then return
 
     let _ rgc ← hir.find_child_by_tag(em.tree, em.tree.root, "resolved-generic-calls")
@@ -1061,7 +1061,7 @@ fn bind_unique_size_params(mut state.Emitter em, int fn_def, int type_params_nod
     }
 }
 
-fn size_check_lines(state.Emitter em, int params_node, string indent, list<string> bound_unique, mut list<string> checked_params) → list<string> ⇥ string {
+fn size_check_lines(state.Emitter em, signed params_node, string indent, list<string> bound_unique, mut list<string> checked_params) → list<string> ⇥ string {
     if em.tag(params_node) ≢ "parameters" then return []
 
     let _ table ← hir.find_child_by_tag(em.tree, em.tree.root, "type-table")
@@ -1073,9 +1073,9 @@ fn size_check_lines(state.Emitter em, int params_node, string indent, list<strin
     mut list<string> pnames ← []
     mut list<string> unique_pnames ← []
     mut list<string> pexprs ← []
-    mut list<int> pprods ← []
-    mut list<int> poffsets ← []
-    mut list<int> pdivs ← []
+    mut list<signed> pprods ← []
+    mut list<signed> poffsets ← []
+    mut list<signed> pdivs ← []
     mut list<bool> poptional ← []
 
     for range 1 ‥ params.length() let j {
@@ -1083,8 +1083,8 @@ fn size_check_lines(state.Emitter em, int params_node, string indent, list<strin
 
         if param.length() ≺ 8 then continue
 
-        mut int ty_atom ← param[3]
-        mut int ty_node ← em.type_node(ty_atom)
+        mut signed ty_atom ← param[3]
+        mut signed ty_node ← em.type_node(ty_atom)
         mut bool is_opt ← false
 
         if em.tag(ty_node) ≡ "ref" and em.kids(ty_node).length() ≡ 3 {
@@ -1112,10 +1112,10 @@ fn size_check_lines(state.Emitter em, int params_node, string indent, list<strin
         if em.tag(tuple_node) ≢ "tuple" or dims.length() ≺ 2 then continue
 
         mut string found_param ← ""
-        mut int param_count ← 0
-        mut int other_prod ← 1
-        mut int axis_offset ← 0
-        mut int axis_div ← 1
+        mut signed param_count ← 0
+        mut signed other_prod ← 1
+        mut signed axis_offset ← 0
+        mut signed axis_div ← 1
         mut bool all_other_lit ← true
 
         for range 1 ‥ dims.length() let d {
@@ -1151,13 +1151,13 @@ fn size_check_lines(state.Emitter em, int params_node, string indent, list<strin
                 }
 
                 found_param ← em.atom(bkids[1])
-                axis_offset ← off_raw ↦ int ⊥ 0
+                axis_offset ← off_raw ↦ signed ⊥ 0
                 param_count ← param_count + 1
             }
             elif em.tag(dnode) ≡ "divide" and dkids.length() ≡ 3 {
                 let _ base_idx ← hir.parse_int_atom(em.tree, dkids[1])
                 let _ div_raw ← em.atom(dkids[2])
-                let _ div_val ← div_raw ↦ int ⊥ 0
+                let _ div_val ← div_raw ↦ signed ⊥ 0
 
                 if base_idx ≺ 0 or base_idx ≽ indices.length() - 1 or ¬ state.is_signed_int_text(div_raw) or div_val ≼ 0 {
                     all_other_lit ← false
@@ -1210,7 +1210,7 @@ fn size_check_lines(state.Emitter em, int params_node, string indent, list<strin
 
     for range 0 ‥ unique_pnames.length() let u {
         let _ uname ← unique_pnames[u]
-        mut int hits ← 0
+        mut signed hits ← 0
 
         for from pnames let pn {
             if pn ≡ uname then hits ← hits + 1
@@ -1295,7 +1295,7 @@ fn size_check_lines(state.Emitter em, int params_node, string indent, list<strin
     return lines
 }
 
-fn definition(mut state.Emitter em, string name, int fn_def, list<int> fnparts, string receiver, int receiver_def, map<string, list<string>> class_const_keys, bool is_public) → list<string> ⇥ string {
+fn definition(mut state.Emitter em, string name, signed fn_def, list<signed> fnparts, string receiver, signed receiver_def, map<string, list<string>> class_const_keys, bool is_public) → list<string> ⇥ string {
     if fnparts.length() ≺ 10 or ¬ ["sync-finite", "async-finite", "sync-stream", "async-stream"].contains(em.atom(fnparts[8])) then throw "unsupported function"
 
     if ¬ hir.is_nil(em.tree, fnparts[6]) and em.type_name(hir.parse_int_atom(em.tree, fnparts[6])) ≡ "" then throw "unsupported function error channel"
@@ -1430,7 +1430,7 @@ fn definition(mut state.Emitter em, string name, int fn_def, list<int> fnparts, 
 
     let _ wrap_async_defaults ← em.async_context and (copy_lines.length() ≻ 0 or check_lines.length() ≻ 0 or witness_lines.length() ≻ 0)
     mut list<string> lines ← []
-    mut int inner_def_line ← -1
+    mut signed inner_def_line ← -1
 
     if wrap_async_defaults {
         mut list<string> bare_names ← []
@@ -1512,7 +1512,7 @@ fn definition(mut state.Emitter em, string name, int fn_def, list<int> fnparts, 
     return lines
 }
 
-fn collect_const_deps(state.Emitter em, int node, map<string, int> key_to_idx, mut list<int> deps) → void {
+fn collect_const_deps(state.Emitter em, signed node, map<string, signed> key_to_idx, mut list<signed> deps) → void {
     if hir.is_nil(em.tree, node) then return
 
     let _ tag ← em.tag(node)
@@ -1556,7 +1556,7 @@ fn collect_const_deps(state.Emitter em, int node, map<string, int> key_to_idx, m
     }
 }
 
-fn topo_visit_const(int idx, list<list<int>> deps, mut list<int> state_arr, mut list<int> order) → void {
+fn topo_visit_const(signed idx, list<list<signed>> deps, mut list<signed> state_arr, mut list<signed> order) → void {
     if state_arr[idx] ≢ 0 then return
 
     state_arr[idx] ← 1
@@ -1569,11 +1569,11 @@ fn topo_visit_const(int idx, list<list<int>> deps, mut list<int> state_arr, mut 
     order.append(idx)
 }
 
-fn emit_class_defaults_and_consts(mut state.Emitter em, list<int> items, mut list<string> out, mut map<string, list<string>> class_const_keys) → void ⇥ string {
+fn emit_class_defaults_and_consts(mut state.Emitter em, list<signed> items, mut list<string> out, mut map<string, list<string>> class_const_keys) → void ⇥ string {
     mut list<string> const_keys ← []
     mut list<string> const_targets ← []
-    mut list<int> const_exprs ← []
-    mut list<int> const_types ← []
+    mut list<signed> const_exprs ← []
+    mut list<signed> const_types ← []
 
     for range 1 ‥ items.length() let i {
         let _ item ← em.kids(items[i])
@@ -1645,23 +1645,23 @@ fn emit_class_defaults_and_consts(mut state.Emitter em, list<int> items, mut lis
         }
     }
 
-    mut map<string, int> key_to_idx ← {}
+    mut map<string, signed> key_to_idx ← {}
 
     for range 0 ‥ const_keys.length() let k {
         key_to_idx[const_keys[k]] ← k
     }
 
-    mut list<list<int>> deps ← []
-    mut list<int> visit_state ← []
+    mut list<list<signed>> deps ← []
+    mut list<signed> visit_state ← []
 
     for range 0 ‥ const_keys.length() let k {
-        mut list<int> row_deps ← []
+        mut list<signed> row_deps ← []
         collect_const_deps(em, const_exprs[k], key_to_idx, mut row_deps)
         deps.append(row_deps)
         visit_state.append(0)
     }
 
-    mut list<int> order ← []
+    mut list<signed> order ← []
 
     for range 0 ‥ const_keys.length() let k {
         topo_visit_const(k, deps, mut visit_state, mut order)

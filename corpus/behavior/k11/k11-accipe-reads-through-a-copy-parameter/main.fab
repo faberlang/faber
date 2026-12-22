@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio lege(exemplum tf32[2] t, numerus i) → f32 {
+functio lege(exemplum tf32[2] t, signatus i) → f32 {
     redde t.accipe([i]) ⊥ 7.0
 }
 

@@ -37,26 +37,26 @@ import from "norma:console"
 
 class Circulus {
     mut string nomen
-    mut int radius
+    mut signed radius
 
-    fn area() → int {
+    fn area() → signed {
         return 3 * self.radius * self.radius
     }
 
-    fn scala(int k) → int {
+    fn scala(signed k) → signed {
         return k * self.radius
     }
 }
 
 class Quadratum {
     mut string nomen
-    mut int latus
+    mut signed latus
 
-    fn area() → int {
+    fn area() → signed {
         return self.latus * self.latus
     }
 
-    fn scala(int k) → int {
+    fn scala(signed k) → signed {
         return k + self.latus
     }
 }

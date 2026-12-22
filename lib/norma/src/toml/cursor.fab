@@ -11,5 +11,5 @@ locale = "en"
 @ public
 class Scan {
     mut value payload
-    mut int index
+    mut signed index
 }

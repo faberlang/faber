@@ -32,7 +32,7 @@ import from "norma:process"
 import from "norma:value"
 
 class RunResult {
-    let int status
+    let signed status
     let string stdout
     let string stderr
 }
@@ -44,7 +44,7 @@ fn find_binary(string tool) → string ⇥ string {
         throw "could not locate `§` binary"(tool)
     }
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
     let string out ← (value.get(res, "stdout") ↦ string ⊥ "").trim()
 
     if status ≢ 0 or out.length() ≡ 0 {
@@ -60,7 +60,7 @@ fn check_tool_absent(string tool, string cwd, map<string, string> env) → void 
 
     if res ⊨ none then return
 
-    let int status ← value.get(res, "status") ↦ int ⊥ -1
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
 
     if status ≡ 0 {
         throw "expected `§` to be absent from restricted PATH"(tool)
@@ -75,7 +75,7 @@ fn run_cmd(list<string> argv, string cwd, map<string, string> env) → RunResult
         throw "failed to execute command"
     }
 
-    return RunResult { status ← value.get(res, "status") ↦ int ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
+    return RunResult { status ← value.get(res, "status") ↦ signed ⊥ -1, stdout ← value.get(res, "stdout") ↦ string ⊥ "", stderr ← value.get(res, "stderr") ↦ string ⊥ "" }
 }
 
 fn run_entry(string fsh_bin, string entry_path, list<string> cli_args, string cwd, map<string, string> env) → RunResult ⇥ string {
@@ -140,7 +140,7 @@ fn sha256_hex(string text) → string ⇥ string {
     }
 }
 
-fn utf8_len(string text) → int {
+fn utf8_len(string text) → signed {
     let list<b8> raw ↤ text
     return raw.length()
 }
@@ -156,7 +156,7 @@ fn parse_object(string raw, string label) → value ⇥ string {
     return tree
 }
 
-fn expect_eq_int(int actual, int expected, string label) → void ⇥ string {
+fn expect_eq_int(signed actual, signed expected, string label) → void ⇥ string {
     if actual ≢ expected {
         throw "§: expected §, got §"(label, expected, actual)
     }
@@ -206,11 +206,11 @@ fn name_2(string mod_name, string fn_name) → string {
     return «{"Untagged":{"elem":{"Ident":["§",0]},"parent":{"Untagged":{"elem":{"Ident":["§",0]},"parent":null}}}}»(fn_name, mod_name)
 }
 
-fn pl(int id, string ty) → string {
+fn pl(signed id, string ty) → string {
     return «{"kind":{"Local":§},"ty":§}»(id, ty)
 }
 
-fn op_copy(int id, string ty) → string {
+fn op_copy(signed id, string ty) → string {
     return «{"Copy":[§,{}]}»(pl(id, ty))
 }
 
@@ -218,20 +218,20 @@ fn op_i32(string dec) → string {
     return «{"Const":{"Untagged":{"kind":{"Integer":{"Signed":["I32","§"]}},"ty":§}}}»(dec, t_i32())
 }
 
-fn st_assign(int id, string ty, string op) → string {
+fn st_assign(signed id, string ty, string op) → string {
     return «{"id":§,"kind":{"Assign":[§,{"Use":[§,"Yes"]}]}}»(id, pl(id, ty), op)
 }
 
-fn st_call(int target_id, string args_json, int dest_id, string dest_ty) → string {
+fn st_call(signed target_id, string args_json, signed dest_id, string dest_ty) → string {
     return «{"id":§,"kind":{"Call":{"call":{"args":[§],"func":{"Regular":{"generics":{"const_generics":[],"regions":[],"trait_refs":[],"types":[]},"kind":{"Fun":§}}},"safety":"Inherit"},"dest":§}}}»(dest_id + 10, args_json, target_id, pl(dest_id, dest_ty))
 }
 
-fn fn_decl(int def_id, string mod_name, string fn_name, string inputs_json, string output_json, int arg_count, string locals_json, string stmts_json) → string {
+fn fn_decl(signed def_id, string mod_name, string fn_name, string inputs_json, string output_json, signed arg_count, string locals_json, string stmts_json) → string {
     let string body_json ← «{"Structured":{"arg_count":§,"body":{"span":§,"statements":[§]},"locals":{"arg_count":§,"locals":[§]},"span":§}}»(arg_count, span_json(), stmts_json, arg_count, locals_json, span_json())
     return «{"Ok":{"body":§,"def_id":§,"generics":{"const_var_groups":[],"region_var_groups":[],"trait_clauses":[],"type_var_groups":[]},"item_meta":{"attr_info":{"attributes":[],"public":true},"is_local":true,"name":§,"opacity":"Public","span":§},"signature":{"inputs":[§],"output":§,"regions_hierarchy":[]}}}»(body_json, def_id, name_2(mod_name, fn_name), span_json(), inputs_json, output_json)
 }
 
-fn opaque_fn_decl(int def_id, string mod_name, string fn_name) → string {
+fn opaque_fn_decl(signed def_id, string mod_name, string fn_name) → string {
     return «{"Ok":{"body":{"Opaque":null},"def_id":§,"generics":{"const_var_groups":[],"region_var_groups":[],"trait_clauses":[],"type_var_groups":[]},"item_meta":{"attr_info":{"attributes":[],"public":false},"is_local":false,"name":§,"opacity":"Transparent","span":§},"signature":{"inputs":[§],"output":§,"regions_hierarchy":[]}}}»(def_id, name_2(mod_name, fn_name), span_json(), t_i32(), t_i32())
 }
 
@@ -263,7 +263,7 @@ fn build_raw_ptr_llbc() → string {
 
 fn build_provenance_json(string llbc_text) → string ⇥ string {
     let string dig ← sha256_hex(llbc_text)
-    let int len ← utf8_len(llbc_text)
+    let signed len ← utf8_len(llbc_text)
     return «{"artifacts":{"fun_decl_count":5,"replay_llbc_bytes":§,"replay_llbc_sha256":"§","type_decl_count":0},"build":{"overflow_checks":true,"pointer_width":64,"target":"aarch64-apple-darwin"},"charon_options":{"cli_flags":["--no-dedup-serialized-ast"],"no_dedup_serialized_ast":true,"representation":"structured_llbc"},"runtime_checks":{"contract_checks":false,"overflow_checks":true,"ub_checks":true},"schema_version":"1","selection":{"include":[],"start_from":["charon_pkg_demo::root","charon_pkg_demo::answer"]},"source":{"crate_manifest_sha256":"1111111111111111111111111111111111111111111111111111111111111111","crate_name":"charon_pkg_demo","crate_source_sha256":"2222222222222222222222222222222222222222222222222222222222222222","source_id":"charon_pkg_demo@0.1.0"},"tool_versions":{"charon_version":"0.1.343"},"upstream_notice":{"notice_file":"NOTICE","notice_sha256":"3333333333333333333333333333333333333333333333333333333333333333","origin":"First-party synthetic test fixture; Apache-2.0 OR MIT"}}»(len, dig)
 }
 
@@ -331,7 +331,7 @@ fn assert_inventory_fields(string inv_text, string dest_a, string dest_b, string
     let value pkg ← value.get(inv, "package")
     expect_eq_str(value.require_string(pkg, "name"), "charon-pkg-demo", "inventory package.name")
     let value counts ← value.get(inv, "ownership_counts")
-    expect_eq_int(value.get(counts, "generated") ↦ int ⊥ -1, 2, "inventory ownership_counts.generated")
+    expect_eq_int(value.get(counts, "generated") ↦ signed ⊥ -1, 2, "inventory ownership_counts.generated")
     let list<value> files ← require_list(inv, "files")
     expect_eq_int(files.length(), 2, "inventory files count")
     expect_eq_str(value.require_string(files[0], "path"), "faber.toml", "inventory file 0 path")
@@ -526,7 +526,7 @@ main {
     let string scalar_prov ← fs.resolve("fixtures/charon/scalar/scalar.provenance.json")
     let string tmp_dir ← fs.join([fs.temp_dir(), "charon-import-pkg-emit-§"(process.pid())])
     let string restricted_bin ← fs.join([tmp_dir, "bin"])
-    mut int exit_code ← 0
+    mut signed exit_code ← 0
 
     do {
         let string fsh_bin ← find_binary("fsh")

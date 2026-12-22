@@ -50,7 +50,7 @@ fn cleanup_dir(string dir) → void {
 fn run_checked(list<string> argv, string label) → void {
     do {
         let value res ← process.capture(argv)
-        let int status ← value.get(res, "status") ↦ int ⊥ -1
+        let signed status ← value.get(res, "status") ↦ signed ⊥ -1
 
         if status ≢ 0 {
             let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""
@@ -103,7 +103,7 @@ main {
     let list<string> args ← process.argv()
     mut bool write_mode ← false
     mut string local_tarball ← ""
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ args.length() {
         let string arg ← args[i]

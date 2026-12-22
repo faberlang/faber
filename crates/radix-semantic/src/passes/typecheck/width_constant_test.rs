@@ -87,8 +87,8 @@ fn width_constant_all_float_members_typecheck() {
 #[test]
 fn width_constant_value_shadow_does_not_become_a_type() {
     for source in [
-        "fn bad(int i32) → int { return i32.MAX }\nmain {}",
-        "fn bad(int i7) → int { return i7.MAX }\nmain {}",
+        "fn bad(signed i32) → signed { return i32.MAX }\nmain {}",
+        "fn bad(signed i7) → signed { return i7.MAX }\nmain {}",
     ] {
         let fixture = analyze(source, "en");
         assert!(fixture.is_err());
@@ -469,11 +469,11 @@ fn width_constant_alias_endpoints_export_bilingual() {
     for (locale, source) in [
         (
             "en",
-            "const int low = int.MIN\nconst float high = float.MAX\nmain {}",
+            "const signed low = int.MIN\nconst float high = float.MAX\nmain {}",
         ),
         (
             "la",
-            "fixum numerus low = numerus.MIN\nfixum fractus high = fractus.MAX\nincipit {}",
+            "fixum signatus low = numerus.MIN\nfixum fractus high = fractus.MAX\nincipit {}",
         ),
     ] {
         let fixture = analyze(source, locale);

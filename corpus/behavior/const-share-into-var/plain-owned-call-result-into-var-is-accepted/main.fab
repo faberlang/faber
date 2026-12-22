@@ -11,13 +11,13 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio pick(lista<numerus> xs) → lista<numerus> {
+functio pick(lista<signatus> xs) → lista<signatus> {
     redde xs
 }
 
 incipit {
-    sit lista<numerus> xs ← [1, 2]
-    varia lista<numerus> ys ← pick(xs)
+    sit lista<signatus> xs ← [1, 2]
+    varia lista<signatus> ys ← pick(xs)
     ys.appende(3)
     console.out ⇇ "§\n"(ys)
 }

@@ -11,33 +11,33 @@ import from "norma:kir/body"
 import from "./msl_types"
 import from "./msl_typing"
 
-const int SAFE_LO = -4611686018427387904
-const int SAFE_HI = 4611686018427387903
-const int I32_MIN = -2147483648
-const int I32_MAX = 2147483647
-const int U32_MAX = 4294967295
-const int MUL_SAFE = 2147483647
+const signed SAFE_LO = -4611686018427387904
+const signed SAFE_HI = 4611686018427387903
+const signed I32_MIN = -2147483648
+const signed I32_MAX = 2147483647
+const signed U32_MAX = 4294967295
+const signed MUL_SAFE = 2147483647
 
 @ public {}
 class Interval {
     let bool has_low
-    let int low
+    let signed low
     let bool has_high
-    let int high
+    let signed high
 }
 
 @ public {}
 class VarGuard {
-    let int var_id
+    let signed var_id
     let Interval prev
     let bool had_prev
 }
 
-fn min_int(int a, int b) → int {
+fn min_int(signed a, signed b) → signed {
     return when a ≺ b then a else b
 }
 
-fn max_int(int a, int b) → int {
+fn max_int(signed a, signed b) → signed {
     return when a ≻ b then a else b
 }
 
@@ -47,28 +47,28 @@ fn unbounded() → Interval {
 }
 
 @ public {}
-fn range_iv(int low, int high) → Interval {
+fn range_iv(signed low, signed high) → Interval {
     return Interval { has_low ← true, low ← low, has_high ← true, high ← high }
 }
 
 @ public {}
-fn exact_iv(int v) → Interval {
+fn exact_iv(signed v) → Interval {
     return Interval { has_low ← true, low ← v, has_high ← true, high ← v }
 }
 
 @ public {}
-fn low_only(int low) → Interval {
+fn low_only(signed low) → Interval {
     return Interval { has_low ← true, low ← low, has_high ← false, high ← 0 }
 }
 
 @ public {}
-fn high_only(int high) → Interval {
+fn high_only(signed high) → Interval {
     return Interval { has_low ← false, low ← 0, has_high ← true, high ← high }
 }
 
 fn iv_intersect(Interval a, Interval b) → Interval {
     let bool has_low ← a.has_low or b.has_low
-    mut int low ← 0
+    mut signed low ← 0
 
     if a.has_low and b.has_low {
         low ← max_int(a.low, b.low)
@@ -81,7 +81,7 @@ fn iv_intersect(Interval a, Interval b) → Interval {
     }
 
     let bool has_high ← a.has_high or b.has_high
-    mut int high ← 0
+    mut signed high ← 0
 
     if a.has_high and b.has_high {
         high ← min_int(a.high, b.high)
@@ -98,15 +98,15 @@ fn iv_intersect(Interval a, Interval b) → Interval {
 
 fn iv_join(Interval a, Interval b) → Interval {
     let bool has_low ← a.has_low and b.has_low
-    let int low ← when has_low then min_int(a.low, b.low) else 0
+    let signed low ← when has_low then min_int(a.low, b.low) else 0
     let bool has_high ← a.has_high and b.has_high
-    let int high ← when has_high then max_int(a.high, b.high) else 0
+    let signed high ← when has_high then max_int(a.high, b.high) else 0
     return Interval { has_low ← has_low, low ← low, has_high ← has_high, high ← high }
 }
 
 fn iv_max_bounds(Interval a, Interval b) → Interval {
     let bool has_low ← a.has_low or b.has_low
-    mut int low ← 0
+    mut signed low ← 0
 
     if a.has_low and b.has_low {
         low ← max_int(a.low, b.low)
@@ -119,15 +119,15 @@ fn iv_max_bounds(Interval a, Interval b) → Interval {
     }
 
     let bool has_high ← a.has_high and b.has_high
-    let int high ← when has_high then max_int(a.high, b.high) else 0
+    let signed high ← when has_high then max_int(a.high, b.high) else 0
     return Interval { has_low ← has_low, low ← low, has_high ← has_high, high ← high }
 }
 
 fn iv_min_bounds(Interval a, Interval b) → Interval {
     let bool has_low ← a.has_low and b.has_low
-    let int low ← when has_low then min_int(a.low, b.low) else 0
+    let signed low ← when has_low then min_int(a.low, b.low) else 0
     let bool has_high ← a.has_high or b.has_high
-    mut int high ← 0
+    mut signed high ← 0
 
     if a.has_high and b.has_high {
         high ← min_int(a.high, b.high)
@@ -201,15 +201,15 @@ fn scalar_interval(string sc) → Interval {
 
 fn parse_safe_int(string text) → Interval {
     let list<b8> bytes ↤ text
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
 
     if n ≡ 0 or n ≻ 18 {
         return unbounded()
     }
 
-    mut int start ← 0
+    mut signed start ← 0
     mut bool neg ← false
-    let int first ↤ bytes[0] ↦ u8
+    let signed first ↤ bytes[0] ↦ u8
 
     if first ≡ 45 {
         neg ← true
@@ -220,10 +220,10 @@ fn parse_safe_int(string text) → Interval {
         return unbounded()
     }
 
-    mut int acc ← 0
+    mut signed acc ← 0
 
     for range start ‥ n let i {
-        let int b ↤ bytes[i] ↦ u8
+        let signed b ↤ bytes[i] ↦ u8
 
         if b ≺ 48 or b ≻ 57 {
             return unbounded()
@@ -232,7 +232,7 @@ fn parse_safe_int(string text) → Interval {
         acc ← acc * 10 + (b - 48)
     }
 
-    let int val ← when neg then 0 - acc else acc
+    let signed val ← when neg then 0 - acc else acc
 
     if val ≺ SAFE_LO or val ≻ SAFE_HI {
         return unbounded()
@@ -241,13 +241,13 @@ fn parse_safe_int(string text) → Interval {
     return exact_iv(val)
 }
 
-fn pow2_exp(int v) → int {
+fn pow2_exp(signed v) → signed {
     if v ≼ 0 {
         return -1
     }
 
-    mut int cur ← v
-    mut int k ← 0
+    mut signed cur ← v
+    mut signed k ← 0
 
     for ∞ while cur ≻ 1 {
         if cur % 2 ≢ 0 {
@@ -278,7 +278,7 @@ fn iv_mul_nonneg(Interval a, Interval b) → Interval {
         return unbounded()
     }
 
-    let int low ← when a.low ≼ MUL_SAFE and b.low ≼ MUL_SAFE then a.low * b.low else 0
+    let signed low ← when a.low ≼ MUL_SAFE and b.low ≼ MUL_SAFE then a.low * b.low else 0
 
     if a.has_high and b.has_high and a.high ≼ MUL_SAFE and b.high ≼ MUL_SAFE {
         return range_iv(low, a.high * b.high)
@@ -292,7 +292,7 @@ fn iv_div(Interval a, Interval b) → Interval {
         return unbounded()
     }
 
-    let int low ← when b.has_high and b.high ≻ 0 then a.low / b.high else 0
+    let signed low ← when b.has_high and b.high ≻ 0 then a.low / b.high else 0
 
     if a.has_high {
         return range_iv(low, a.high / b.low)
@@ -338,7 +338,7 @@ fn iv_shr(Interval a, Interval b) → Interval {
         return unbounded()
     }
 
-    mut int div ← 1
+    mut signed div ← 1
 
     for range 0 ‥ b.low {
         div ← div * 2
@@ -424,16 +424,16 @@ fn guard_interval(string op, Interval rhs) → Interval {
 class Facts {
     let body.Body decoded
     let msl_typing.StageAnalysis typing
-    let int wg_x
-    let int wg_y
-    let int wg_z
-    let int grid_x
-    let int grid_y
-    let int grid_z
-    mut map<int, Interval> var_ranges
+    let signed wg_x
+    let signed wg_y
+    let signed wg_z
+    let signed grid_x
+    let signed grid_y
+    let signed grid_z
+    mut map<signed, Interval> var_ranges
     mut list<VarGuard> guard_stack
 
-    fn axis_wg(string axis) → int {
+    fn axis_wg(string axis) → signed {
         switch axis {
             case "X" {
                 return self.wg_x
@@ -447,7 +447,7 @@ class Facts {
         }
     }
 
-    fn axis_grid(string axis) → int {
+    fn axis_grid(string axis) → signed {
         switch axis {
             case "X" {
                 return self.grid_x
@@ -461,7 +461,7 @@ class Facts {
         }
     }
 
-    fn arith_interval(body.Node node, int depth) → Interval {
+    fn arith_interval(body.Node node, signed depth) → Interval {
         let Interval a ← self.interval_at(node.children[0], depth - 1)
         let Interval b ← self.interval_at(node.children[1], depth - 1)
 
@@ -493,7 +493,7 @@ class Facts {
         }
     }
 
-    fn convert_interval(body.Node node, int depth) → Interval {
+    fn convert_interval(body.Node node, signed depth) → Interval {
         let Interval inner ← self.interval_at(node.children[0], depth - 1)
         let Interval dst ← scalar_interval(node.ty)
 
@@ -508,7 +508,7 @@ class Facts {
         return dst
     }
 
-    fn leaf_interval(body.Node node, int id) → Interval {
+    fn leaf_interval(body.Node node, signed id) → Interval {
         switch node.kind {
             case "Const" {
                 return when node.op ≡ "Int" then parse_safe_int(node.text) else unbounded()
@@ -521,15 +521,15 @@ class Facts {
                 return scalar_interval(self.typing.node_types[id].scalar)
             }
             case "ThreadId" {
-                let int w ← self.axis_wg(node.op)
+                let signed w ← self.axis_wg(node.op)
                 return range_iv(0, when w ≻ 0 then w - 1 else 1023)
             }
             case "GroupId" {
-                let int g ← self.axis_grid(node.op)
+                let signed g ← self.axis_grid(node.op)
                 return range_iv(0, when g ≻ 0 then g - 1 else U32_MAX)
             }
             case "GroupSize" {
-                let int w ← self.axis_wg(node.op)
+                let signed w ← self.axis_wg(node.op)
                 return when w ≻ 0 then exact_iv(w) else range_iv(1, 1024)
             }
             case "SubgroupLane" {
@@ -568,7 +568,7 @@ class Facts {
         return iv_join(t, e)
     }
 
-    fn select_interval(body.Node node, int depth) → Interval {
+    fn select_interval(body.Node node, signed depth) → Interval {
         let Interval t ← self.interval_at(node.children[1], depth - 1)
         let Interval e ← self.interval_at(node.children[2], depth - 1)
         let body.Node cmp ← self.decoded.nodes[node.children[0]]
@@ -586,7 +586,7 @@ class Facts {
         return self.select_extremum(cmp.op, straight, swapped, t, e)
     }
 
-    fn interval_at(int id, int depth) → Interval {
+    fn interval_at(signed id, signed depth) → Interval {
         if depth ≼ 0 {
             return scalar_interval(self.typing.node_types[id].scalar)
         }
@@ -609,11 +609,11 @@ class Facts {
         }
     }
 
-    fn interval(int id) → Interval {
+    fn interval(signed id) → Interval {
         return self.interval_at(id, 12)
     }
 
-    fn proven_nonzero(int id) → bool {
+    fn proven_nonzero(signed id) → bool {
         let Interval iv ← self.interval(id)
 
         if iv.has_low and iv.low ≽ 1 {
@@ -623,27 +623,27 @@ class Facts {
         return iv.has_high and iv.high ≼ -1
     }
 
-    fn proven_nonneg(int id) → bool {
+    fn proven_nonneg(signed id) → bool {
         let Interval iv ← self.interval(id)
         return iv.has_low and iv.low ≽ 0
     }
 
-    fn proven_positive(int id) → bool {
+    fn proven_positive(signed id) → bool {
         let Interval iv ← self.interval(id)
         return iv.has_low and iv.low ≽ 1
     }
 
-    fn proven_in_u32(int id) → bool {
+    fn proven_in_u32(signed id) → bool {
         let Interval iv ← self.interval(id)
         return iv.has_low and iv.has_high and iv.low ≽ 0 and iv.high ≼ U32_MAX
     }
 
-    fn proven_in_i32(int id) → bool {
+    fn proven_in_i32(signed id) → bool {
         let Interval iv ← self.interval(id)
         return iv.has_low and iv.has_high and iv.low ≽ I32_MIN and iv.high ≼ I32_MAX
     }
 
-    fn exact_pow2(int id) → int {
+    fn exact_pow2(signed id) → signed {
         let Interval iv ← self.interval(id)
 
         if ¬ iv.has_low or ¬ iv.has_high or iv.low ≢ iv.high {
@@ -653,16 +653,16 @@ class Facts {
         return pow2_exp(iv.low)
     }
 
-    fn pin_let(int var_id, int expr_id) → void {
+    fn pin_let(signed var_id, signed expr_id) → void {
         self.var_ranges.put(var_id, self.interval(expr_id))
     }
 
-    fn invalidate(int var_id) → void {
+    fn invalidate(signed var_id) → void {
         let string sc ← (self.typing.var_types.get(var_id) ⁇ msl_types.scalar_type("")).scalar
         self.var_ranges.put(var_id, scalar_interval(sc))
     }
 
-    fn invalidate_assigned_in(int block_id) → void {
+    fn invalidate_assigned_in(signed block_id) → void {
         let body.Node blk ← self.decoded.nodes[block_id]
 
         for from blk.children let sid {
@@ -670,7 +670,7 @@ class Facts {
         }
     }
 
-    fn invalidate_stmt(int stmt_id) → void {
+    fn invalidate_stmt(signed stmt_id) → void {
         let body.Node s ← self.decoded.nodes[stmt_id]
 
         switch s.kind {
@@ -697,7 +697,7 @@ class Facts {
         }
     }
 
-    fn narrow_var(int var_id, Interval constraint) → void {
+    fn narrow_var(signed var_id, Interval constraint) → void {
         if ¬ constraint.has_low and ¬ constraint.has_high {
             return
         }
@@ -709,8 +709,8 @@ class Facts {
     }
 
     fn apply_compare_guard(body.Node cmp, string eff_op) → void {
-        let int l_id ← cmp.children[0]
-        let int r_id ← cmp.children[1]
+        let signed l_id ← cmp.children[0]
+        let signed r_id ← cmp.children[1]
         let body.Node l_node ← self.decoded.nodes[l_id]
         let body.Node r_node ← self.decoded.nodes[r_id]
 
@@ -723,8 +723,8 @@ class Facts {
         }
     }
 
-    fn push_guard(int cond_id, bool truth) → int {
-        let int mark ← self.guard_stack.length()
+    fn push_guard(signed cond_id, bool truth) → signed {
+        let signed mark ← self.guard_stack.length()
         let body.Node c ← self.decoded.nodes[cond_id]
 
         if c.kind ≡ "Unary" and c.op ≡ "Not" {
@@ -746,8 +746,8 @@ class Facts {
         return mark
     }
 
-    fn pop_guards(int mark) → void {
-        mut int n ← self.guard_stack.length()
+    fn pop_guards(signed mark) → void {
+        mut signed n ← self.guard_stack.length()
 
         for ∞ while n ≻ mark {
             let VarGuard g ← self.guard_stack[n - 1]
@@ -767,9 +767,9 @@ class Facts {
 }
 
 @ public {}
-fn block_always_exits(body.Body decoded, int block_id) → bool {
+fn block_always_exits(body.Body decoded, signed block_id) → bool {
     let body.Node blk ← decoded.nodes[block_id]
-    let int n ← blk.children.length()
+    let signed n ← blk.children.length()
 
     if n ≡ 0 {
         return false
@@ -780,6 +780,6 @@ fn block_always_exits(body.Body decoded, int block_id) → bool {
 }
 
 @ public {}
-fn new_facts(body.Body decoded, msl_typing.StageAnalysis typing, int wg_x, int wg_y, int wg_z, int grid_x, int grid_y, int grid_z) → Facts {
+fn new_facts(body.Body decoded, msl_typing.StageAnalysis typing, signed wg_x, signed wg_y, signed wg_z, signed grid_x, signed grid_y, signed grid_z) → Facts {
     return Facts { decoded ← decoded, typing ← typing, wg_x ← wg_x, wg_y ← wg_y, wg_z ← wg_z, grid_x ← grid_x, grid_y ← grid_y, grid_z ← grid_z, var_ranges ← empty, guard_stack ← empty }
 }

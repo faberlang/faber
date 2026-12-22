@@ -193,8 +193,8 @@ fn exp_reduced(mut radix_kir_math_types.Builder b, radix_kir_math_types.V r_hi, 
     mut radix_kir_math_types.V t58
     coeffs ← []
     factorial ← ((4611686018427387904 ↦ u64) ↦ b64) ↦ f64
-    mut int __it_cur_1 ← 0 ↦ int ⊥ 0
-    let int __it_end_1 ← 13 ↦ int ⊥ 0
+    mut signed __it_cur_1 ← 0 ↦ signed ⊥ 0
+    let signed __it_end_1 ← 13 ↦ signed ⊥ 0
 
     for ∞ {
         if __it_cur_1 ≺ __it_end_1 {
@@ -667,8 +667,8 @@ fn f64_log_parts(mut radix_kir_math_types.Builder b, radix_kir_math_types.V x) �
     t117 ← s
     z ← radix_kir_math_ir.mul(mut b, t116, t117)
     mut list<f64> __col_1 ← []
-    mut int __itv_1 ← 0 ↦ int ⊥ 0
-    let int __itv_end_1 ← 13 ↦ int ⊥ 0
+    mut signed __itv_1 ← 0 ↦ signed ⊥ 0
+    let signed __itv_end_1 ← 13 ↦ signed ⊥ 0
 
     for ∞ while __itv_1 ≺ __itv_end_1 {
         __col_1.append(cl_46_p0_fn493(radix_kir_math_types.Tuple1_i32 { f0 ← __itv_1 ↦ i32 ⊥ 0 }))

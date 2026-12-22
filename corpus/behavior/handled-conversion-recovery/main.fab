@@ -9,8 +9,8 @@ import from "norma:console"
 
 main {
     do {
-        console.out ⇇ "§\n"("42" ↦ int)
-        console.out ⇇ "§\n"("xx" ↦ int)
+        console.out ⇇ "§\n"("42" ↦ signed)
+        console.out ⇇ "§\n"("xx" ↦ signed)
     }
     catch err {
         console.out ⇇ "§\n"("caught")
@@ -22,13 +22,13 @@ main {
         }
 
         console.out ⇇ "§\n"(5 ↦ string)
-        console.out ⇇ "§\n"("xx" ↦ int ⊥ 9)
+        console.out ⇇ "§\n"("xx" ↦ signed ⊥ 9)
     }
     catch err {
         console.out ⇇ "§\n"("unexpected")
     }
 
-    console.out ⇇ "§\n"("xx" ↦ int ⊥ 9)
+    console.out ⇇ "§\n"("xx" ↦ signed ⊥ 9)
 }
 
 +++ text stdout

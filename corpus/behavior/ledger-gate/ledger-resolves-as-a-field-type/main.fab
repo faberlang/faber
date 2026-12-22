@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 genus Libri {
-    varia tabulae<textus, numerus> entries
+    varia tabulae<textus, signatus> entries
 }
 
 functio f(Libri b) → vacuum {

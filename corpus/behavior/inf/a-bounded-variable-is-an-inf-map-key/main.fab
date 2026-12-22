@@ -12,7 +12,7 @@ importa ex "norma:console"
 # store and the read.
 
 incipit {
-    sit numerus key ← 5
+    sit signatus key ← 5
     varia tabula<inf, textus> names ← vacua
     names[key] ← "five"
     console.out ⇇ "§\n"(names[key])

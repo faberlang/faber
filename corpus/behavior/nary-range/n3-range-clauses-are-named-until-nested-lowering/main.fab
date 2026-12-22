@@ -11,7 +11,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio cube(numerus m, numerus n, numerus k) → vacuum {
+functio cube(signatus m, signatus n, signatus k) → vacuum {
     itera ante m sit i {
         itera ante n sit j {
             itera ante k sit p {

@@ -112,7 +112,7 @@ fn resolve_errors(source: &str) -> Vec<crate::SemanticError> {
 }
 
 const PERSONA_QUAERENDA: &str = "schema PersonaQuaerenda {
-    columna numerus id
+    columna signatus id
     columna textus nomen : plenum
     columna bivalens activa : statim
 }";
@@ -181,7 +181,7 @@ fn nullable_columns_derive_required_from_union_type() {
     // lowered column type is `Type::Option(T)`.
     let (mut parsed, resolver, types) = resolve_program(
         "schema PersonaAmpla {
-            columna numerus id
+            columna signatus id
             columna textus ∪ nihil email : electronica
             columna instans ∪ nihil created_at : creata
         }",
@@ -270,7 +270,7 @@ fn duplicate_visible_name_raises_schema_duplicate_visible() {
     // DUPLICATE-VISIBLE: the same public name declared twice.
     let result = compile_and_expect(
         "schema S {
-            columna numerus id
+            columna signatus id
             columna textus nomen
             columna bivalens nomen
         }",
@@ -333,7 +333,7 @@ fn rejections_raise_semantically_with_structured_issues() {
     // alias collision; unknown type from a column type outside the namespace).
     let errors = resolve_errors(
         "schema S {
-            columna numerus id
+            columna signatus id
             columna textus nomen : plenum
             columna textus plenum
             columna IgnotaRes malum
@@ -356,7 +356,7 @@ fn nested_schema_column_raises_schema_nested_column() {
     // Column whose type is itself a schema (the semantic nested-column class).
     let result = compile_and_expect(
         "schema A {
-            columna numerus id
+            columna signatus id
         }
 
         schema B {
@@ -382,7 +382,7 @@ fn method_member_raises_pinned_schema_method_key() {
     // the AST exists, with `schema_method` as the issue fact.
     compile_and_expect(
         "schema S {
-            columna numerus id
+            columna signatus id
             functio f() → vacuum {}
         }",
         "PARSE010",
@@ -423,7 +423,7 @@ fn bare_series_keyword_anchors_unregressed() {
     );
 
     compile_and_expect(
-        "typus Bad = series<numerus>",
+        "typus Bad = series<signatus>",
         "SEM008",
         DiagnosticId::SeriesParams,
     );

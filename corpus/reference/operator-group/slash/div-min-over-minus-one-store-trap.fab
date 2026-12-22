@@ -37,9 +37,9 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let int m ← -9223372036854775808
-    let int d ← -1
-    let int q ← m / d
+    let signed m ← -9223372036854775808
+    let signed d ← -1
+    let signed q ← m / d
     console.out ⇇ "§\n"(q)
 }
 

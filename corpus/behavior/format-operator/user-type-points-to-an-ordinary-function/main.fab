@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1145"]
 
 +++ faber
-genus Punctum { varia numerus x } functio f(Punctum p) → textus { redde p ¶ "5" }
+genus Punctum { varia signatus x } functio f(Punctum p) → textus { redde p ¶ "5" }

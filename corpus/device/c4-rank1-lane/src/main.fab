@@ -28,9 +28,9 @@ kernel copy<size N>(tensor<f32, [N]> src, mut tensor<f32, [N]> dst) → void {
 }
 
 @ cli { name = "c4-rank1-lane" }
-@ operand { type = int, binding = n }
+@ operand { type = signed, binding = n }
 main args args {
-    let int n ← args.n
+    let signed n ← args.n
     let size N ← n
     mut tensor<f32, [size N]> src ← tf32[size N] {}
 
@@ -42,7 +42,7 @@ main args args {
     copy(src, mut dst)
     let f32 zero ← 0.0
     mut f32 sum ← 0.0
-    mut int bad ← 0
+    mut signed bad ← 0
 
     for exclusive n let i {
         let f32 got ← dst[[i]] coalesce zero

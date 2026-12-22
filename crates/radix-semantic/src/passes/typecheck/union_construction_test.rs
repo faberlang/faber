@@ -124,7 +124,7 @@ fn imported_union_full_path_with_local_shadow_binds_imported_identity() {
     let source = r#"importa ex "./token" token
 
 discretio TokenKind {
-    Numerus { numerus code },
+    Numerus { signatus code },
     Palabra
 }
 
@@ -184,7 +184,7 @@ fn imported_union_qualified_construct_with_payload_checks_green() {
     // through the import alias, replacing a `token_kind_*()` constructor.
     let source = r#"importa ex "./token" token
 
-functio token_kind_numerus(numerus code) → token.TokenKind {
+functio token_kind_numerus(signatus code) → token.TokenKind {
     redde finge token.Numerus { code = code } ∷ token.TokenKind
 }"#;
     let diagnostics = analyze_consumer_diagnostics(source);
@@ -654,7 +654,7 @@ incipit {
 fn positional_variant_calls_are_rejected() {
     for call in ["Plena(1)", "Forma.Plena(1)", "Vacua()", "Forma.Vacua()"] {
         let source = format!(
-            "discretio Forma {{ Plena {{ numerus res }}, Vacua }}\nfunctio construct() → Forma {{ redde {call} }}"
+            "discretio Forma {{ Plena {{ signatus res }}, Vacua }}\nfunctio construct() → Forma {{ redde {call} }}"
         );
         let fixture = crate::test_support::analyze_source_la(&source);
         assert!(
@@ -675,8 +675,8 @@ fn positional_variant_calls_are_rejected() {
 
 #[test]
 fn braced_variants_and_ordinary_calls_remain_valid() {
-    let source = r#"discretio Forma { Plena { numerus res }, Vacua }
-functio value() → numerus { redde 1 }
+    let source = r#"discretio Forma { Plena { signatus res }, Vacua }
+functio value() → signatus { redde 1 }
 functio construct() → Forma { redde finge Plena { res ← value() } ∷ Forma }
 functio empty() → Forma { redde finge Vacua { } ∷ Forma }"#;
     let fixture = crate::test_support::analyze_source_la(source);
@@ -698,9 +698,9 @@ fn imported_positional_variant_call_is_rejected() {
 
 #[test]
 fn ordinary_method_on_shadowing_value_is_not_a_variant_call() {
-    let source = r#"discretio Forma { Plena { numerus res } }
-genus Lector { functio Plena() → numerus { redde 2 } }
-functio read(Lector Forma) → numerus { redde Forma.Plena() }"#;
+    let source = r#"discretio Forma { Plena { signatus res } }
+genus Lector { functio Plena() → signatus { redde 2 } }
+functio read(Lector Forma) → signatus { redde Forma.Plena() }"#;
     let fixture = crate::test_support::analyze_source_la(source);
     assert!(fixture.is_ok(), "{:?}", fixture.diagnostics);
 }
@@ -708,7 +708,7 @@ functio read(Lector Forma) → numerus { redde Forma.Plena() }"#;
 #[test]
 fn generic_variant_call_is_rejected() {
     let source = r#"discretio Cista<T> { Plena { T res } }
-functio construct() → Cista<numerus> { redde Plena<numerus>(1) }"#;
+functio construct() → Cista<signatus> { redde Plena<signatus>(1) }"#;
     let fixture = crate::test_support::analyze_source_la(source);
     assert!(
         fixture.diagnostics.iter().any(|d| d.diagnostic_id
@@ -779,7 +779,7 @@ fn corpus_braced_variant_and_ordinary_call_case_is_clean() {
 fn refused_positional_variant_argument_reports_only_the_refusal() {
     for call in ["Plena(1)", "Forma.Vacua()"] {
         let source = format!(
-            "discretio Forma {{ Plena {{ numerus res }}, Vacua }}\nfunctio pass(Forma v) → Forma {{ redde v }}\nfunctio construct() → Forma {{ redde pass({call}) }}"
+            "discretio Forma {{ Plena {{ signatus res }}, Vacua }}\nfunctio pass(Forma v) → Forma {{ redde v }}\nfunctio construct() → Forma {{ redde pass({call}) }}"
         );
         let fixture = crate::test_support::analyze_source_la(&source);
         let errors: Vec<_> = fixture

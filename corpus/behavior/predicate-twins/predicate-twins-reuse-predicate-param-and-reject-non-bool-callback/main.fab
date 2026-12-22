@@ -4,10 +4,10 @@ locale = "la"
 diagnostics = ["E0825"]
 
 +++ faber
-functio numeric(numerus d) → numerus {
+functio numeric(signatus d) → signatus {
     redde d
 }
 
-functio bad(lista<numerus> xs) → bivalens {
+functio bad(lista<signatus> xs) → bivalens {
     redde xs.omnia(numeric)
 }

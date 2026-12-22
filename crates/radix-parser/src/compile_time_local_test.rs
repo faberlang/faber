@@ -12,7 +12,7 @@ use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::{AstMutability, BindingPattern, StmtKind, VarDecl};
 
 /// English surface for the binding words only: `const`/`var` resolve to the
-/// `fixum`/`varia` identities, `int` to `number`.
+/// `fixum`/`varia` identities, `signed` to `number`.
 struct EnBindingPack;
 
 impl KeywordPack for EnBindingPack {
@@ -36,7 +36,7 @@ impl KeywordPack for EnBindingPack {
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
         match text {
-            "int" => Some("numerus"),
+            "signed" => Some("signatus"),
             "void" => Some("vacuum"),
             _ => None,
         }
@@ -84,7 +84,7 @@ fn single_issue(result: &ParseResult, id: radix_diagnostics::DiagnosticId) {
 
 #[test]
 fn latin_fixum_with_equals_is_a_compile_time_local() {
-    let result = parse_ok_la("functio f() → vacuum { fixum numerus n = 4 * 8 }");
+    let result = parse_ok_la("functio f() → vacuum { fixum signatus n = 4 * 8 }");
     let decl = first_local(&result);
     assert!(decl.compile_time);
     assert_eq!(decl.mutability, AstMutability::Immutable);
@@ -95,7 +95,7 @@ fn latin_fixum_with_equals_is_a_compile_time_local() {
 
 #[test]
 fn english_const_with_equals_is_a_compile_time_local() {
-    let result = parse_en("fn f() → void { const int n = 4 * 8 }");
+    let result = parse_en("fn f() → void { const signed n = 4 * 8 }");
     assert!(result.success(), "parse errors: {:?}", result.errors);
     let decl = first_local(&result);
     assert!(decl.compile_time);
@@ -110,18 +110,18 @@ fn inferred_slot_is_accepted() {
 
 #[test]
 fn arrow_initializer_stays_a_runtime_store() {
-    let result = parse_ok_la("functio f() → vacuum { sit numerus n ← 7 }");
+    let result = parse_ok_la("functio f() → vacuum { sit signatus n ← 7 }");
     assert!(!first_local(&result).compile_time);
 }
 
 #[test]
 fn varia_with_equals_is_rejected() {
-    let latin = parse_program_la("functio f() → vacuum { varia numerus n = 7 }");
+    let latin = parse_program_la("functio f() → vacuum { varia signatus n = 7 }");
     single_issue(
         &latin,
         radix_diagnostics::DiagnosticId::MutCompileTimeInitializer,
     );
-    let english = parse_en("fn f() → void { mut int n = 7 }");
+    let english = parse_en("fn f() → void { mut signed n = 7 }");
     single_issue(
         &english,
         radix_diagnostics::DiagnosticId::MutCompileTimeInitializer,
@@ -130,7 +130,7 @@ fn varia_with_equals_is_rejected() {
 
 #[test]
 fn destructuring_with_equals_is_rejected() {
-    let result = parse_program_la("functio f(lista<numerus> xs) → vacuum { fixum [a, b] = xs }");
+    let result = parse_program_la("functio f(lista<signatus> xs) → vacuum { fixum [a, b] = xs }");
     single_issue(
         &result,
         radix_diagnostics::DiagnosticId::CompileTimeRequiresName,

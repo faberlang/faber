@@ -214,7 +214,7 @@ functio bad() → math.Wrapper<3>
 /// `lista<numerus> ∪ textus`. The export side does not wait for the solver —
 /// it materializes the union the interface snapshot receives.
 const SOLVED_UNION_PROVIDER: &str = r"@ publica
-functio probe(lista<numerus> ∪ textus u) → vacuum {
+functio probe(lista<signatus> ∪ textus u) → vacuum {
     tacet
 }
 ";
@@ -281,7 +281,7 @@ fn solved_union_signature_round_trips_to_the_consumer() {
         r#"importa ex "math:union" math
 
 functio call_list() → vacuum {
-    sit lista<numerus> xs ← [1, 2]
+    sit lista<signatus> xs ← [1, 2]
     math.probe(xs)
 }
 

@@ -23,7 +23,7 @@ fn touch<size C>(mut list<tensor<f32, [C, 4]>> ka) → f32 {
 }
 
 main {
-    let int c ← 8
+    let signed c ← 8
     let size C ← c
     mut list<tensor<f32, [size C, 4]>> ka ← empty
     let tensor<f32, [size C, 4]> k ← tf32[size C, 4] {}

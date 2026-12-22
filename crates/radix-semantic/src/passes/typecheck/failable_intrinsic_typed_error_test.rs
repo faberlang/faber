@@ -21,11 +21,11 @@ functio ex_textus(textus err) → Erratum { redde finge Indicis {} ∷ Erratum }
 const TENSOR: &str = "varia tensor<f32, [4]> t ← vacua\n";
 
 fn read(body: &str) -> String {
-    format!("functio lege(numerus i) → fractus ⇥ Erratum {{\n    {TENSOR}    {body}\n}}\n")
+    format!("functio lege(signatus i) → fractus ⇥ Erratum {{\n    {TENSOR}    {body}\n}}\n")
 }
 
 fn store(body: &str) -> String {
-    format!("functio pone(numerus i) → vacuum ⇥ Erratum {{\n    {TENSOR}    {body}\n}}\n")
+    format!("functio pone(signatus i) → vacuum ⇥ Erratum {{\n    {TENSOR}    {body}\n}}\n")
 }
 
 fn without_conversion(function: &str) -> String {
@@ -97,7 +97,9 @@ fn get_catch_at_the_spot_checks_without_a_conversion() {
 #[test]
 fn get_runtime_index_outside_main_without_a_handler_is_rejected() {
     test_support::assert_rejects_with_id_la(
-        &format!("functio lege(numerus i) → fractus {{\n    {TENSOR}    redde t.accipe([i])\n}}\n"),
+        &format!(
+            "functio lege(signatus i) → fractus {{\n    {TENSOR}    redde t.accipe([i])\n}}\n"
+        ),
         radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
     );
 }

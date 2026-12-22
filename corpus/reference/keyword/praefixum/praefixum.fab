@@ -61,16 +61,16 @@ and a body that does not finish within its time limit is stopped.
 import from "norma:console"
 
 class Punctum {
-    let int x
-    let int y
+    let signed x
+    let signed y
 }
 
-fn quadratum(int n) → int {
+fn quadratum(signed n) → signed {
     return n * n
 }
 
-const int SUMMA_QUADRATORUM = comptime {
-    mut int total ← 0
+const signed SUMMA_QUADRATORUM = comptime {
+    mut signed total ← 0
 
     for range 1 ‥ 11 let i {
         total ← total + quadratum(i)
@@ -79,8 +79,8 @@ const int SUMMA_QUADRATORUM = comptime {
     return total
 }
 
-const list<int> PRIMI = comptime {
-    mut list<int> found ← empty
+const list<signed> PRIMI = comptime {
+    mut list<signed> found ← empty
 
     for range 2 ‥ 30 let n {
         mut bool isPrime ← true
@@ -113,7 +113,7 @@ const Punctum ORIGO = comptime {
     return Punctum { x = SUMMA_QUADRATORUM % 10, y = -3 }
 }
 
-const int DUPLEX = SUMMA_QUADRATORUM * 2
+const signed DUPLEX = SUMMA_QUADRATORUM * 2
 
 main {
     console.out ⇇ "§\n"( SUMMA_QUADRATORUM)

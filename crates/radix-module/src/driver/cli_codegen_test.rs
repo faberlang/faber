@@ -107,7 +107,7 @@ fn rust_cli_dynamic_exit_uses_the_hygienic_entry_args_binding() {
     let session = test_session_la(Target::HirRust);
     let source = r#"
 @ cli "tool"
-@ operandus numerus status
+@ operandus signatus status
 incipit argumenta argv exitus (argv.status) {
 }
 "#;

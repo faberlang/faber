@@ -42,7 +42,7 @@ fn mixed_hole_second_param_solves_from_argument() {
 }
 
 incipit {
-    sit _ x ← both<numerus, _>(1, "k")
+    sit _ x ← both<signatus, _>(1, "k")
     nota x
 }"#,
     );
@@ -53,7 +53,7 @@ incipit {
             unit.types.get(tys[0]),
             crate::Type::Primitive(crate::Primitive::String)
         ),
-        "both<numerus, _>(1, \"k\") must solve B to textus, got {:?}",
+        "both<signatus, _>(1, \"k\") must solve B to textus, got {:?}",
         unit.types.get(tys[0])
     );
 }
@@ -67,7 +67,7 @@ functio load<T>(T value) → T {
 }
 
 incipit {
-    sit numerus n ← load<_>(1)
+    sit signatus n ← load<_>(1)
     nota n
 }",
         DiagnosticId::GenericTypeArgDomain,
@@ -131,7 +131,7 @@ functio load<T>(T value) → T {
 }
 
 incipit {
-    sit numerus n ← load<numerus>(1)
+    sit signatus n ← load<signatus>(1)
     nota n
 }",
         DiagnosticId::GenericTypeArgDomain,
@@ -152,7 +152,7 @@ functio load<T>(T value) → T {
 }
 
 incipit {
-    sit numerus n ← load(1)
+    sit signatus n ← load(1)
     nota n
 }",
         DiagnosticId::GenericTypeArgDomain,
@@ -243,7 +243,7 @@ fn explicit_generic_call_rejects_inferred_receiver_method() {
 fn explicit_generic_call_rejects_intrinsic_method_type_args() {
     rejects_with_id_and_args(
         r"incipit {
-    sit lista<numerus> xs ← [1, 2, 3]
+    sit lista<signatus> xs ← [1, 2, 3]
     sit _ n ← xs.longitudo<textus>()
 }",
         DiagnosticId::IntrinsicMethodTypeArgs,
@@ -628,22 +628,22 @@ fn spread_argument_diagnostic_is_reported_once() {
             .count()
     };
     let spread = count(
-        r#"functio duo(numerus a, numerus b) → numerus {
+        r#"functio duo(signatus a, signatus b) → signatus {
     redde a + b
 }
 
 incipit {
-    sit numerus n ← duo(sparge (1 + "a"))
+    sit signatus n ← duo(sparge (1 + "a"))
     nota n
 }"#,
     );
     let plain = count(
-        r#"functio duo(numerus a, numerus b) → numerus {
+        r#"functio duo(signatus a, signatus b) → signatus {
     redde a + b
 }
 
 incipit {
-    sit numerus n ← duo((1 + "a"), 2)
+    sit signatus n ← duo((1 + "a"), 2)
     nota n
 }"#,
     );
@@ -700,7 +700,7 @@ incipit {
 #[test]
 fn size_mentioned_in_parameter_keeps_shape_diagnostic_when_unbound() {
     rejects_with_id_and_args(
-        r"functio take<magnitudo N>(tensor<f32, [N]> x) → numerus {
+        r"functio take<magnitudo N>(tensor<f32, [N]> x) → signatus {
     redde 1
 }
 incipit {
@@ -714,7 +714,7 @@ incipit {
 #[test]
 fn substituted_union_absorbs_never() {
     let unit = crate::test_support::analyze_ok_la(
-        r#"functio value<T>(numerus x) → T ∪ numerus {
+        r#"functio value<T>(signatus x) → T ∪ numerus {
     redde x
 }
 incipit {
@@ -758,7 +758,7 @@ incipit {
 #[test]
 fn substituted_union_keeps_optional_inhabited_member() {
     let unit = crate::test_support::analyze_ok_la(
-        r#"functio value<T>(T ∪ numerus ∪ nihil x) → T ∪ numerus ∪ nihil {
+        r#"functio value<T>(T ∪ signatus ∪ nihil x) → T ∪ signatus ∪ nihil {
     redde x
 }
 incipit {
@@ -803,13 +803,13 @@ fn inferred_generic_callback_return_uses_sibling_witness() {
     redde f(value)
 }
 incipit {
-    sit numerus result ← apply(1, functio (numerus x) ∴ x + 1)
+    sit signatus result ← apply(1, functio (signatus x) ∴ x + 1)
     nota result
 }",
     );
     let bad = compile(
         r"functio apply<T>(T value, (T) → T f) → T { redde f(value) }
-incipit { sit numerus result ← apply(1, functio (bivalens x) ∴ x) nota result }",
+incipit { sit signatus result ← apply(1, functio (bivalens x) ∴ x) nota result }",
     );
     assert!(
         bad.diagnostics

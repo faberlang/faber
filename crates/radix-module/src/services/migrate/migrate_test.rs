@@ -18,16 +18,16 @@ fn la_session(edition: Edition) -> Session {
 
 #[test]
 fn splice_text_edits_refuses_overlapping_and_conflicting_edits_and_deduplicates_identical() {
-    let src = "let int x ← a ≠ b\n";
+    let src = "let signed x ← a ≠ b\n";
     let neq_start = src.find('≠').expect("neq glyph") as u32;
     let neq_end = neq_start + '≠'.len_utf8() as u32;
     let dup = TextEdit { span: Span::new(neq_start, neq_end), replacement: "≢".to_owned() };
     let (spliced, count) = splice_text_edits(src, &[dup.clone(), dup]).expect("duplicate ok");
     assert_eq!(count, 1);
-    assert_eq!(spliced, "let int x ← a ≢ b\n");
+    assert_eq!(spliced, "let signed x ← a ≢ b\n");
 
     let overlap_a = TextEdit { span: Span::new(0, 7), replacement: "var int".to_owned() };
-    let overlap_b = TextEdit { span: Span::new(4, 9), replacement: "int y".to_owned() };
+    let overlap_b = TextEdit { span: Span::new(4, 9), replacement: "signed y".to_owned() };
     let err = splice_text_edits(src, &[overlap_a, overlap_b]).expect_err("overlap must refuse");
     assert!(err.contains("overlapping"), "unexpected error: {err}");
 
@@ -46,7 +46,7 @@ locale = \"en\"\n\
 # leading comment stays byte-identical\n\
 @ radix lane \"mir\"\n\
 @ public\n\
-fn differs(int a, int b) → bool {\n\
+fn differs(signed a, signed b) → bool {\n\
     return a ≠ b\n\
 }\n\
 \n\
@@ -95,7 +95,7 @@ untouched fixture line\n";
 
 #[test]
 fn single_id_migration_scopes_edits_to_selected_pass() {
-    let source = "@ radix lane \"mir\"\nfn differs(int a, int b) → bool {\n    return a ≠ b\n}\n";
+    let source = "@ radix lane \"mir\"\nfn differs(signed a, signed b) → bool {\n    return a ≠ b\n}\n";
     let session = en_session(Edition::Balbus);
 
     let radix_only = migrate_source(
@@ -120,7 +120,7 @@ fn single_id_migration_scopes_edits_to_selected_pass() {
 
 #[test]
 fn to_edition_hyginus_migrates_radix_and_refuses_unmigratable_1x_forms_in_program_and_test() {
-    let migratable = "@ radix lane \"mir\"\n@ publica\nfunctio add(numerus a, numerus b) → numerus {\n    redde a + b\n}\n\n+++ faber test\nproba \"add\" {\n    adfirma add(1, 2) ≡ 3\n}\n";
+    let migratable = "@ radix lane \"mir\"\n@ publica\nfunctio add(signatus a, signatus b) → signatus {\n    redde a + b\n}\n\n+++ faber test\nproba \"add\" {\n    adfirma add(1, 2) ≡ 3\n}\n";
     let session = la_session(Edition::Balbus);
     let result = migrate_source(
         &session,
@@ -148,7 +148,7 @@ fn to_edition_hyginus_migrates_radix_and_refuses_unmigratable_1x_forms_in_progra
     let unmigratable_test = concat!(
         "+++ faber\n",
         "@ publica\n",
-        "functio add(numerus a, numerus b) → numerus {\n",
+        "functio add(signatus a, signatus b) → signatus {\n",
         "    redde a + b\n",
         "}\n",
         "\n",
@@ -174,7 +174,7 @@ fn unknown_migration_id_is_rejected() {
     let err = migrate_source(
         &session,
         "x.fab",
-        "fn f() → int { return 1 }\n",
+        "fn f() → signed { return 1 }\n",
         MigrateOptions {
             selection: MigrationSelection::Single(MigrationId("does-not-exist")),
             ..MigrateOptions::default()

@@ -28,7 +28,7 @@ class Wrapper {
 
 main {
     mut Wrapper outer ← Wrapper { inner = util.Widget { value = 10 } }
-    let () capture pure → int f ← fn () capture pure → int {
+    let () capture pure → signed f ← fn () capture pure → signed {
         outer.grow_twice()
         return outer.inner.value
     }

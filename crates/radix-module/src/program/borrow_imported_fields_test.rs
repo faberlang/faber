@@ -78,7 +78,7 @@ fn imported_list_field_indices_with_unproven_overlap_are_rejected() {
     let path = root.join("main.fab");
     let session = crate::driver::Session::new(english_config());
     let source = format!(
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./cache\" let c\n{KERNEL}\nfn store(mut c.Cache cache, int i, int j) → void {{\n    write_pair(mut cache.keys[i], mut cache.keys[j])\n}}\nmain {{}}\n"
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./cache\" let c\n{KERNEL}\nfn store(mut c.Cache cache, signed i, signed j) → void {{\n    write_pair(mut cache.keys[i], mut cache.keys[j])\n}}\nmain {{}}\n"
     );
     fs::write(&path, &source).unwrap();
     let errors = crate::program::analyze_prepared_program_path(&session, &path, &source)

@@ -33,7 +33,7 @@ import from "norma:console"
 # =============================================================================
 
 @ bogus { a = 1 }
-fn f() → int {
+fn f() → signed {
     return 1
 }
 

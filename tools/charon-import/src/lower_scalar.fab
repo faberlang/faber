@@ -55,7 +55,7 @@ const string TY_VOID = "void"
 class ScalarType {
     let string name
     let string kind
-    let int bits
+    let signed bits
 }
 
 @ public
@@ -78,7 +78,7 @@ class ScalarConstResult {
 
 @ public
 class LoweredLocal {
-    let int local_id
+    let signed local_id
     let string faber_name
     let string role
     let ScalarType ty
@@ -91,14 +91,14 @@ class LoweredRvalue {
     let string kind
     let ScalarType ty
     let string ∪ none literal
-    let int ∪ none source_local_id
+    let signed ∪ none source_local_id
     let string ∪ none source_name
 }
 
 @ public
 class LoweredStmt {
     let string kind
-    let int ∪ none target_local_id
+    let signed ∪ none target_local_id
     let string ∪ none target_name
     let LoweredRvalue ∪ none rhs
     let ScalarType ∪ none return_ty
@@ -128,7 +128,7 @@ class LowerResult {
 }
 
 class ScalarLocalState {
-    let int local_id
+    let signed local_id
     let string faber_name
     let string role
     let ScalarType ty
@@ -139,13 +139,13 @@ class ScalarLocalState {
 
 class LowerContext {
     let string typed_id
-    let int arg_count
+    let signed arg_count
     let ScalarType return_ty
     let naming.BodyNameTable body_names
     let map<string, string> files
     let diagnostic.SourceLocation ∪ none fn_source
     mut map<string, ScalarLocalState> states
-    mut list<int> local_order
+    mut list<signed> local_order
     mut list<LoweredStmt> stmts
     mut bool returned
 }
@@ -156,7 +156,7 @@ class ScalarRvalueDecodeResult {
 }
 
 class ScalarPlaceDecodeResult {
-    let int ∪ none local_id
+    let signed ∪ none local_id
     let ScalarType ∪ none ty
     let diagnostic.Diagnostic ∪ none error
 }
@@ -401,15 +401,15 @@ fn decode_return_type(value ty_val, string ∪ none item, diagnostic.SourceLocat
     return decode_scalar_type(ty_val, item, source)
 }
 
-fn is_ascii_digit(int b) → bool {
+fn is_ascii_digit(signed b) → bool {
     return b ≽ 48 and b ≼ 57
 }
 
 fn strip_leading_zeros(list<b8> digits) → string {
-    mut int start ← 0
+    mut signed start ← 0
 
     for ∞ while start + 1 ≺ digits.length() {
-        let int b ← (digits[start] ↦ u8) ↦ int
+        let signed b ← (digits[start] ↦ u8) ↦ signed
 
         if b ≢ 48 then break
 
@@ -417,7 +417,7 @@ fn strip_leading_zeros(list<b8> digits) → string {
     }
 
     mut list<b8> out ← []
-    mut int i ← start
+    mut signed i ← start
 
     for ∞ while i ≺ digits.length() {
         out.append(digits[i])
@@ -427,18 +427,18 @@ fn strip_leading_zeros(list<b8> digits) → string {
     return out ↦ string ⊥ "0"
 }
 
-fn compare_unsigned_decimal(string a, string b) → int {
+fn compare_unsigned_decimal(string a, string b) → signed {
     if a.length() ≺ b.length() then return -1
 
     if a.length() ≻ b.length() then return 1
 
     let list<b8> ab ↤ a
     let list<b8> bb ↤ b
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ ab.length() {
-        let int da ← (ab[i] ↦ u8) ↦ int
-        let int db ← (bb[i] ↦ u8) ↦ int
+        let signed da ← (ab[i] ↦ u8) ↦ signed
+        let signed db ← (bb[i] ↦ u8) ↦ signed
 
         if da ≺ db then return -1
 
@@ -450,14 +450,14 @@ fn compare_unsigned_decimal(string a, string b) → int {
     return 0
 }
 
-fn validate_digits(list<b8> raw, int start_idx) → string ∪ none {
+fn validate_digits(list<b8> raw, signed start_idx) → string ∪ none {
     if start_idx ≽ raw.length() then return null
 
     mut list<b8> digits ← []
-    mut int i ← start_idx
+    mut signed i ← start_idx
 
     for ∞ while i ≺ raw.length() {
-        let int b ← (raw[i] ↦ u8) ↦ int
+        let signed b ← (raw[i] ↦ u8) ↦ signed
 
         if ¬ is_ascii_digit(b) then return null
 
@@ -475,8 +475,8 @@ fn check_signed_decimal(string raw_str, ScalarType ty, string ∪ none item, dia
         return DecimalCheckResult { canonical ← null, error ← lower_diag("invalid_constant", item, source, "empty integer constant literal") }
     }
 
-    let bool is_neg ← (bytes[0] ↦ u8) ↦ int ≡ 45
-    let int start_idx ← when is_neg then 1 else 0
+    let bool is_neg ← (bytes[0] ↦ u8) ↦ signed ≡ 45
+    let signed start_idx ← when is_neg then 1 else 0
     let string ∪ none mag ← validate_digits(bytes, start_idx)
 
     if mag ≡ null {
@@ -649,12 +649,12 @@ fn build_file_name_map(value translated) → map<string, string> {
     if files_val ⊭ list<value> then return files
 
     let list<value> items ↤ files_val ⊥ []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let item {
         if item ⊨ map<string, value> {
             let value id_val ← value.get(item, "id")
-            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let signed fid ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
             let string fname ← extract_file_name(item)
 
             if fname.length() ≻ 0 {
@@ -681,13 +681,13 @@ fn extract_source_location(value obj, map<string, string> files) → diagnostic.
 
     if beg_val ⊭ map<string, value> then return null
 
-    let int line ← value.get(beg_val, "line") ↦ int ⊥ 0
-    let int col ← value.get(beg_val, "col") ↦ int ⊥ 0
+    let signed line ← value.get(beg_val, "line") ↦ signed ⊥ 0
+    let signed col ← value.get(beg_val, "col") ↦ signed ⊥ 0
     let value fid_val ← value.get(data_val, "file_id")
     mut string fname ← ""
 
-    if fid_val ⊨ int {
-        let string key ← "§"(fid_val ↦ int ⊥ -1)
+    if fid_val ⊨ signed {
+        let string key ← "§"(fid_val ↦ signed ⊥ -1)
         let string ∪ none found ← files.get(key)
         fname ← when found ≢ null then found else "file:§"(key)
     }
@@ -715,7 +715,7 @@ fn find_fun_decl_obj(value llbc_root, index.DeclEntry entry) → value ∪ none 
 
     let value def_id_val ← value.get(ok_val, "def_id")
 
-    if def_id_val ⊨ int and def_id_val ↦ int ⊥ -1 ≢ entry.id then return null
+    if def_id_val ⊨ signed and def_id_val ↦ signed ⊥ -1 ≢ entry.id then return null
 
     return ok_val
 }
@@ -735,12 +735,12 @@ fn decode_place_local(value place_val, string item, diagnostic.SourceLocation �
 
     let value local_val ← value.get(kind_val, "Local")
 
-    if local_val ⊭ int {
+    if local_val ⊭ signed {
         let string ∪ none pkey ← first_map_key(kind_val)
         return ScalarPlaceDecodeResult { local_id ← null, ty ← null, error ← lower_diag("unsupported_place", item, source, "unsupported place kind `§` (only direct local slots are supported)"(pkey ⁇ "unknown")) }
     }
 
-    let int lid ← local_val ↦ int ⊥ -1
+    let signed lid ← local_val ↦ signed ⊥ -1
     let value ty_val ← value.get(raw, "ty")
 
     if ty_val ⊭ none {
@@ -756,7 +756,7 @@ fn decode_place_local(value place_val, string item, diagnostic.SourceLocation �
     return ScalarPlaceDecodeResult { local_id ← lid, ty ← null, error ← null }
 }
 
-fn lookup_local_state(LowerContext ctx, int lid) → ScalarLocalState ∪ none {
+fn lookup_local_state(LowerContext ctx, signed lid) → ScalarLocalState ∪ none {
     let string key ← "§"(lid)
 
     if ¬ ctx.states.has(key) then return null
@@ -764,7 +764,7 @@ fn lookup_local_state(LowerContext ctx, int lid) → ScalarLocalState ∪ none {
     return ctx.states[key]
 }
 
-fn set_local_state(mut LowerContext ctx, int lid, string life, bool assigned, bool read) → void {
+fn set_local_state(mut LowerContext ctx, signed lid, string life, bool assigned, bool read) → void {
     let string key ← "§"(lid)
 
     if ¬ ctx.states.has(key) then return
@@ -778,7 +778,7 @@ fn verify_read_local(mut LowerContext ctx, value place_val, string op_kind, diag
 
     if pl.error ≢ null then return ScalarRvalueDecodeResult { rhs ← null, error ← pl.error }
 
-    let int ∪ none lid ← pl.local_id
+    let signed ∪ none lid ← pl.local_id
 
     if lid ≡ null {
         return ScalarRvalueDecodeResult { rhs ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "missing local slot id") }
@@ -900,7 +900,7 @@ fn resolve_assign_target(LowerContext ctx, value place_val, diagnostic.SourceLoc
 
     if lhs_pl.error ≢ null then return ScalarLhsTargetResult { state ← null, error ← lhs_pl.error }
 
-    let int ∪ none lhs_id ← lhs_pl.local_id
+    let signed ∪ none lhs_id ← lhs_pl.local_id
 
     if lhs_id ≡ null {
         return ScalarLhsTargetResult { state ← null, error ← lower_diag("bad_local_slot", ctx.typed_id, source, "missing destination local slot id") }
@@ -966,11 +966,11 @@ fn lower_assign_stmt(mut LowerContext ctx, value assign_val, diagnostic.SourceLo
 }
 
 fn lower_storage_marker(mut LowerContext ctx, value local_id_val, string next_life, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
-    if local_id_val ⊭ int {
+    if local_id_val ⊭ signed {
         return lower_diag("bad_local_slot", ctx.typed_id, source, "storage marker local id must be an integer")
     }
 
-    let int lid ← local_id_val ↦ int ⊥ -1
+    let signed lid ← local_id_val ↦ signed ⊥ -1
     let ScalarLocalState ∪ none st ← lookup_local_state(ctx, lid)
 
     if st ≡ null {
@@ -1120,7 +1120,7 @@ fn decode_sig_inputs(value sig_val, string typed_id, diagnostic.SourceLocation �
     return out
 }
 
-fn pad_sort_id(int n) → string {
+fn pad_sort_id(signed n) → string {
     let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
     mut string zeros ← ""
 
@@ -1131,7 +1131,7 @@ fn pad_sort_id(int n) → string {
     return "§§"(zeros, digits)
 }
 
-fn local_role_for(int lid, int arg_count) → string {
+fn local_role_for(signed lid, signed arg_count) → string {
     if lid ≡ 0 then return naming.ROLE_RETURN
 
     if lid ≽ 1 and lid ≼ arg_count then return naming.ROLE_PARAM
@@ -1139,7 +1139,7 @@ fn local_role_for(int lid, int arg_count) → string {
     return naming.ROLE_LOCAL
 }
 
-fn check_local_sig_type(int lid, ScalarType ty, int arg_count, list<ScalarType> sig_inputs, ScalarType sig_output, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+fn check_local_sig_type(signed lid, ScalarType ty, signed arg_count, list<ScalarType> sig_inputs, ScalarType sig_output, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
     if lid ≡ 0 and ty.name ≢ sig_output.name {
         return lower_diag("incompatible_type", typed_id, fn_source, "return slot 0 type `§` does not match signature output `§`"(ty.name, sig_output.name))
     }
@@ -1151,7 +1151,7 @@ fn check_local_sig_type(int lid, ScalarType ty, int arg_count, list<ScalarType> 
     return null
 }
 
-fn register_local_entry(int lid, ScalarType ty, int arg_count, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, ScalarLocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
+fn register_local_entry(signed lid, ScalarType ty, signed arg_count, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, ScalarLocalState> states, mut list<signed> ids) → diagnostic.Diagnostic ∪ none {
     let string ∪ none fname ← naming.lookup_local_name(body_names, lid)
 
     if fname ≡ null {
@@ -1166,13 +1166,13 @@ fn register_local_entry(int lid, ScalarType ty, int arg_count, naming.BodyNameTa
     return null
 }
 
-fn validate_and_register_local(value item, int pos, int arg_count, list<ScalarType> sig_inputs, ScalarType sig_output, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, ScalarLocalState> states, mut list<int> ids) → diagnostic.Diagnostic ∪ none {
+fn validate_and_register_local(value item, signed pos, signed arg_count, list<ScalarType> sig_inputs, ScalarType sig_output, naming.BodyNameTable body_names, string typed_id, diagnostic.SourceLocation ∪ none fn_source, mut map<string, ScalarLocalState> states, mut list<signed> ids) → diagnostic.Diagnostic ∪ none {
     if item ⊭ map<string, value> {
         return lower_diag("bad_local_slot", typed_id, fn_source, "local entry at position § is not an object"(pos))
     }
 
     let value idx_val ← value.get(item, "index")
-    let int lid ← when idx_val ⊨ int then idx_val ↦ int ⊥ pos else pos
+    let signed lid ← when idx_val ⊨ signed then idx_val ↦ signed ⊥ pos else pos
 
     if lid ≺ 0 or states.has("§"(lid)) {
         return lower_diag("bad_local_slot", typed_id, fn_source, "invalid or duplicate local slot id `§`"(lid))
@@ -1196,12 +1196,12 @@ fn validate_and_register_local(value item, int pos, int arg_count, list<ScalarTy
     return register_local_entry(lid, ty, arg_count, body_names, typed_id, fn_source, mut states, mut ids)
 }
 
-fn verify_required_slots(map<string, ScalarLocalState> states, int arg_count, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
+fn verify_required_slots(map<string, ScalarLocalState> states, signed arg_count, string typed_id, diagnostic.SourceLocation ∪ none fn_source) → diagnostic.Diagnostic ∪ none {
     if ¬ states.has("0") {
         return lower_diag("bad_local_slot", typed_id, fn_source, "locals table is missing return slot 0")
     }
 
-    mut int p ← 1
+    mut signed p ← 1
 
     for ∞ while p ≼ arg_count {
         if ¬ states.has("§"(p)) {
@@ -1255,7 +1255,7 @@ fn init_context_from_body(value ok_val, string typed_id, naming.ItemNameTable it
         return ScalarBodyInitResult { ctx ← null, error ← lower_diag("missing_locals", typed_id, fn_source, "function body is missing `locals` table") }
     }
 
-    let int arg_count ← value.get(locals_val, "arg_count") ↦ int ⊥ -1
+    let signed arg_count ← value.get(locals_val, "arg_count") ↦ signed ⊥ -1
 
     if arg_count ≢ sig_inputs.length() {
         return ScalarBodyInitResult { ctx ← null, error ← lower_diag("bad_local_slot", typed_id, fn_source, "locals arg_count (§) does not match signature inputs (§)"(arg_count, sig_inputs.length())) }
@@ -1270,8 +1270,8 @@ fn init_context_from_body(value ok_val, string typed_id, naming.ItemNameTable it
     let list<value> raw_locals ↤ list_val ⊥ []
     let naming.BodyNameTable body_names ← naming.allocate_body_names(typed_id, locals_val, item_names, "en")
     mut map<string, ScalarLocalState> states ← empty
-    mut list<int> raw_ids ← []
-    mut int pos ← 0
+    mut list<signed> raw_ids ← []
+    mut signed pos ← 0
 
     for from raw_locals let item {
         let diagnostic.Diagnostic ∪ none err ← validate_and_register_local(item, pos, arg_count, sig_inputs, sig_output, body_names, typed_id, fn_source, mut states, mut raw_ids)
@@ -1285,7 +1285,7 @@ fn init_context_from_body(value ok_val, string typed_id, naming.ItemNameTable it
 
     if slot_err ≢ null then return ScalarBodyInitResult { ctx ← null, error ← slot_err }
 
-    let list<int> sorted_ids ← sort via asc from raw_ids let id {
+    let list<signed> sorted_ids ← sort via asc from raw_ids let id {
         return pad_sort_id(id)
     }
     return ScalarBodyInitResult { ctx ← LowerContext { typed_id ← typed_id, arg_count ← arg_count, return_ty ← sig_output, body_names ← body_names, files ← files, fn_source ← fn_source, states ← states, local_order ← sorted_ids, stmts ← [], returned ← false }, error ← null }
@@ -1315,7 +1315,7 @@ fn build_lowered_fn(LowerContext ctx, string faber_name, bool is_public) → Low
 
 fn pick_mut_shadow_name(string base_name, mut map<string, bool> used) → string {
     mut string cand ← "mut_" + base_name
-    mut int attempt ← 1
+    mut signed attempt ← 1
 
     for ∞ while used.has(cand) {
         cand ← "mut_§_§"(base_name, attempt)
@@ -1354,7 +1354,7 @@ fn render_stmt_line(LoweredStmt st, map<string, string> name_remap) → string {
 }
 
 fn collect_mutated_params(LoweredFn func) → map<string, bool> {
-    mut map<string, int> param_ids ← empty
+    mut map<string, signed> param_ids ← empty
 
     for from func.params let p {
         param_ids["§"(p.local_id)] ← 1
@@ -1536,7 +1536,7 @@ describe "scalar type decoding" {
     test "accepts bool and signed/unsigned 8..64-bit integers" {
         let list<string> signed_tags ← ["I8", "I16", "I32", "I64"]
         let list<string> signed_names ← ["i8", "i16", "i32", "i64"]
-        mut int i ← 0
+        mut signed i ← 0
 
         for ∞ while i ≺ signed_tags.length() {
             let value tv ← parse_doc(«{"Untagged":{"Scalar":{"Integer":{"Signed":"§"}}}}»(signed_tags[i]))
@@ -1553,7 +1553,7 @@ describe "scalar type decoding" {
 
         let list<string> unsigned_tags ← ["U8", "U16", "U32", "U64"]
         let list<string> unsigned_names ← ["u8", "u16", "u32", "u64"]
-        mut int j ← 0
+        mut signed j ← 0
 
         for ∞ while j ≺ unsigned_tags.length() {
             let value tv ← parse_doc(«{"Untagged":{"Scalar":{"Integer":{"Unsigned":"§"}}}}»(unsigned_tags[j]))

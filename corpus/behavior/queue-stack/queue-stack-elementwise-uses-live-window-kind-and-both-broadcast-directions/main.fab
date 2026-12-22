@@ -11,14 +11,14 @@ importa ex "norma:console"
 # Queue/stack arithmetic preserves the live window, the collection kind and
 # the operand order, and broadcasts in both directions.
 incipit {
-    varia queue<numerus> q ← vacua
+    varia queue<signatus> q ← vacua
     q.appende(1)
     q.appende(2)
-    varia queue<numerus> r ← vacua
+    varia queue<signatus> r ← vacua
     r.appende(10)
     r.appende(20)
-    sit queue<numerus> sum ← q + r
-    sit queue<numerus> scaled ← q * 3
+    sit queue<signatus> sum ← q + r
+    sit queue<signatus> scaled ← q * 3
 
     itera ex sum sit item {
         console.out ⇇ "§\n"(item)
@@ -32,13 +32,13 @@ incipit {
         console.out ⇇ "§\n"(item)
     }
 
-    varia stack<numerus> a ← vacua
+    varia stack<signatus> a ← vacua
     a.appende(2)
     a.appende(4)
-    varia stack<numerus> b ← vacua
+    varia stack<signatus> b ← vacua
     b.appende(1)
     b.appende(3)
-    sit stack<numerus> products ← a ⊙ b
+    sit stack<signatus> products ← a ⊙ b
 
     itera ex products sit item {
         console.out ⇇ "§\n"(item)

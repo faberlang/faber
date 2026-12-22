@@ -35,7 +35,7 @@ locale = "en"
 # the target-typed fallback value.
 
 main {
-    let int n ← call 'runtime:echo' ("non-numeric") ↦ int ⊥ 0
+    let signed n ← call 'runtime:echo' ("non-numeric") ↦ signed ⊥ 0
     assert n ≡ 0
 }
 

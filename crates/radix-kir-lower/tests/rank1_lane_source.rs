@@ -52,12 +52,12 @@ fn console_free_body(case: &str) -> String {
 
 /// The `main` head of the case as the CLI declares it: the `c4-rank1-lane`
 /// command with its one integer operand, bound to `args.n`.
-const CLI_MAIN_HEAD: &str = "@ cli { name = \"c4-rank1-lane\" }\n@ operand { type = int, binding = n }\nmain args args {\n    let int n ← args.n\n";
+const CLI_MAIN_HEAD: &str = "@ cli { name = \"c4-rank1-lane\" }\n@ operand { type = int, binding = n }\nmain args args {\n    let signed n ← args.n\n";
 
 /// The same head with the operand at its `case.toml` value: the harness has
 /// no CLI program, so `main` takes no arguments.
 fn plain_main_head() -> String {
-    format!("main {{\n    let int n ← {N}\n")
+    format!("main {{\n    let signed n ← {N}\n")
 }
 
 /// The `+++ faber` body of the case up to and including `main`'s call of

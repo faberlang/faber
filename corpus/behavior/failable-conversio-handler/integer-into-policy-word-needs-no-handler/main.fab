@@ -6,6 +6,6 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio g(numerus x) → modulus<u8> {
+functio g(signatus x) → modulus<u8> {
     redde x ↦ modulus<u8>
 }

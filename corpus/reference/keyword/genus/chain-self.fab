@@ -45,18 +45,18 @@ import from "norma:console"
 #   9, 18
 
 class Acc {
-    mut int v = 0
+    mut signed v = 0
 
-    fn add(int n) → Acc {
+    fn add(signed n) → Acc {
         self.v ← self.v + n
         return self
     }
 
-    fn get() → int {
+    fn get() → signed {
         return self.v
     }
 
-    fn twice() → int {
+    fn twice() → signed {
         return self.get() * 2
     }
 }

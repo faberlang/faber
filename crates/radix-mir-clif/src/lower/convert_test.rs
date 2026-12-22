@@ -3720,7 +3720,7 @@ fn instans_reads_plan_epoch_counts_and_keep_other_targets_refused() {
     // Every precision spelling reads as an epoch count at its declared unit.
     for instant in [seconds, nanos, millis] {
         let plan = numeric_conversion(&f.types, instant, int)
-            .expect("an instant to bare int read plans as an integer conversion");
+            .expect("an instant to bare signed read plans as an integer conversion");
         assert!(matches!(plan.source, Num::Ins(_)));
         assert!(matches!(plan.target, Num::Int(_)));
     }
@@ -3926,7 +3926,10 @@ fn instans_to_int_reads_the_exact_epoch_count_on_jit() {
         let status = unsafe { (jit.value_entry())(std::ptr::null(), cell.as_mut_ptr()) };
         assert_eq!(status, 0);
         assert_eq!(cell[0], abi::TAG_INT);
-        assert_eq!(cell[1], expected, "{wire:?} at precision code {code} ↦ int");
+        assert_eq!(
+            cell[1], expected,
+            "{wire:?} at precision code {code} ↦ signed"
+        );
     }
 }
 

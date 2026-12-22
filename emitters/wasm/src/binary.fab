@@ -7,251 +7,251 @@ locale = "en"
 
 # WebAssembly value types
 @ public
-const int VAL_I32 = 0x7F
+const signed VAL_I32 = 0x7F
 @ public
-const int VAL_I64 = 0x7E
+const signed VAL_I64 = 0x7E
 @ public
-const int VAL_F32 = 0x7D
+const signed VAL_F32 = 0x7D
 @ public
-const int VAL_F64 = 0x7C
+const signed VAL_F64 = 0x7C
 @ public
-const int BLOCK_VOID = 0x40
+const signed BLOCK_VOID = 0x40
 
 # Section IDs
 @ public
-const int SEC_TYPE = 1
+const signed SEC_TYPE = 1
 @ public
-const int SEC_IMPORT = 2
+const signed SEC_IMPORT = 2
 @ public
-const int SEC_FUNCTION = 3
+const signed SEC_FUNCTION = 3
 @ public
-const int SEC_TABLE = 4
+const signed SEC_TABLE = 4
 @ public
-const int SEC_MEMORY = 5
+const signed SEC_MEMORY = 5
 @ public
-const int SEC_EXPORT = 7
+const signed SEC_EXPORT = 7
 @ public
-const int SEC_ELEMENT = 9
+const signed SEC_ELEMENT = 9
 @ public
-const int SEC_CODE = 10
+const signed SEC_CODE = 10
 @ public
-const int SEC_DATA = 11
+const signed SEC_DATA = 11
 
 # Export / import descriptor kinds
 @ public
-const int KIND_FUNC = 0x00
+const signed KIND_FUNC = 0x00
 @ public
-const int KIND_TABLE = 0x01
+const signed KIND_TABLE = 0x01
 @ public
-const int KIND_MEM = 0x02
+const signed KIND_MEM = 0x02
 
 # Control instructions
 @ public
-const int OP_UNREACHABLE = 0x00
+const signed OP_UNREACHABLE = 0x00
 @ public
-const int OP_NOP = 0x01
+const signed OP_NOP = 0x01
 @ public
-const int OP_BLOCK = 0x02
+const signed OP_BLOCK = 0x02
 @ public
-const int OP_LOOP = 0x03
+const signed OP_LOOP = 0x03
 @ public
-const int OP_IF = 0x04
+const signed OP_IF = 0x04
 @ public
-const int OP_ELSE = 0x05
+const signed OP_ELSE = 0x05
 @ public
-const int OP_END = 0x0B
+const signed OP_END = 0x0B
 @ public
-const int OP_BR = 0x0C
+const signed OP_BR = 0x0C
 @ public
-const int OP_BR_IF = 0x0D
+const signed OP_BR_IF = 0x0D
 @ public
-const int OP_RETURN = 0x0F
+const signed OP_RETURN = 0x0F
 @ public
-const int OP_CALL = 0x10
+const signed OP_CALL = 0x10
 @ public
-const int OP_CALL_INDIRECT = 0x11
+const signed OP_CALL_INDIRECT = 0x11
 @ public
-const int OP_DROP = 0x1A
+const signed OP_DROP = 0x1A
 
 # Variable instructions
 @ public
-const int OP_LOCAL_GET = 0x20
+const signed OP_LOCAL_GET = 0x20
 @ public
-const int OP_LOCAL_SET = 0x21
+const signed OP_LOCAL_SET = 0x21
 @ public
-const int OP_LOCAL_TEE = 0x22
+const signed OP_LOCAL_TEE = 0x22
 
 # Constants
 @ public
-const int OP_I32_CONST = 0x41
+const signed OP_I32_CONST = 0x41
 @ public
-const int OP_I64_CONST = 0x42
+const signed OP_I64_CONST = 0x42
 @ public
-const int OP_F64_CONST = 0x44
+const signed OP_F64_CONST = 0x44
 
 # Numeric comparisons & ops
 @ public
-const int OP_I32_EQZ = 0x45
+const signed OP_I32_EQZ = 0x45
 @ public
-const int OP_I32_EQ = 0x46
+const signed OP_I32_EQ = 0x46
 @ public
-const int OP_I32_NE = 0x47
+const signed OP_I32_NE = 0x47
 @ public
-const int OP_I32_LT_S = 0x48
+const signed OP_I32_LT_S = 0x48
 @ public
-const int OP_I32_GT_S = 0x4A
+const signed OP_I32_GT_S = 0x4A
 @ public
-const int OP_I32_LE_S = 0x4C
+const signed OP_I32_LE_S = 0x4C
 @ public
-const int OP_I32_GE_S = 0x4E
+const signed OP_I32_GE_S = 0x4E
 @ public
-const int OP_I32_AND = 0x71
+const signed OP_I32_AND = 0x71
 @ public
-const int OP_I32_OR = 0x72
+const signed OP_I32_OR = 0x72
 @ public
-const int OP_I32_XOR = 0x73
+const signed OP_I32_XOR = 0x73
 
 @ public
-const int OP_I64_EQZ = 0x50
+const signed OP_I64_EQZ = 0x50
 @ public
-const int OP_I64_EQ = 0x51
+const signed OP_I64_EQ = 0x51
 @ public
-const int OP_I64_NE = 0x52
+const signed OP_I64_NE = 0x52
 @ public
-const int OP_I64_LT_S = 0x53
+const signed OP_I64_LT_S = 0x53
 @ public
-const int OP_I64_GT_S = 0x55
+const signed OP_I64_GT_S = 0x55
 @ public
-const int OP_I64_LE_S = 0x57
+const signed OP_I64_LE_S = 0x57
 @ public
-const int OP_I64_GE_S = 0x59
+const signed OP_I64_GE_S = 0x59
 
 @ public
-const int OP_F64_EQ = 0x61
+const signed OP_F64_EQ = 0x61
 @ public
-const int OP_F64_NE = 0x62
+const signed OP_F64_NE = 0x62
 @ public
-const int OP_F64_LT = 0x63
+const signed OP_F64_LT = 0x63
 @ public
-const int OP_F64_GT = 0x64
+const signed OP_F64_GT = 0x64
 @ public
-const int OP_F64_LE = 0x65
+const signed OP_F64_LE = 0x65
 @ public
-const int OP_F64_GE = 0x66
+const signed OP_F64_GE = 0x66
 
 @ public
-const int OP_I64_ADD = 0x7C
+const signed OP_I64_ADD = 0x7C
 @ public
-const int OP_I64_SUB = 0x7D
+const signed OP_I64_SUB = 0x7D
 @ public
-const int OP_I64_MUL = 0x7E
+const signed OP_I64_MUL = 0x7E
 @ public
-const int OP_I64_DIV_S = 0x7F
+const signed OP_I64_DIV_S = 0x7F
 @ public
-const int OP_I64_REM_S = 0x81
+const signed OP_I64_REM_S = 0x81
 @ public
-const int OP_I64_AND = 0x83
+const signed OP_I64_AND = 0x83
 @ public
-const int OP_I64_OR = 0x84
+const signed OP_I64_OR = 0x84
 @ public
-const int OP_I64_XOR = 0x85
+const signed OP_I64_XOR = 0x85
 @ public
-const int OP_I64_SHL = 0x86
+const signed OP_I64_SHL = 0x86
 @ public
-const int OP_I64_SHR_S = 0x87
+const signed OP_I64_SHR_S = 0x87
 @ public
-const int OP_I64_SHR_U = 0x88
+const signed OP_I64_SHR_U = 0x88
 @ public
-const int OP_I64_LT_U = 0x54
+const signed OP_I64_LT_U = 0x54
 @ public
-const int OP_I64_GT_U = 0x56
+const signed OP_I64_GT_U = 0x56
 @ public
-const int OP_I64_LE_U = 0x58
+const signed OP_I64_LE_U = 0x58
 @ public
-const int OP_I64_GE_U = 0x5A
+const signed OP_I64_GE_U = 0x5A
 @ public
-const int OP_I64_CLZ = 0x79
+const signed OP_I64_CLZ = 0x79
 @ public
-const int OP_I64_CTZ = 0x7A
+const signed OP_I64_CTZ = 0x7A
 @ public
-const int OP_I64_POPCNT = 0x7B
+const signed OP_I64_POPCNT = 0x7B
 @ public
-const int OP_I64_DIV_U = 0x80
+const signed OP_I64_DIV_U = 0x80
 @ public
-const int OP_I64_REM_U = 0x82
+const signed OP_I64_REM_U = 0x82
 @ public
-const int OP_I64_ROTL = 0x89
+const signed OP_I64_ROTL = 0x89
 @ public
-const int OP_I64_ROTR = 0x8A
+const signed OP_I64_ROTR = 0x8A
 
 @ public
-const int OP_F64_ABS = 0x99
+const signed OP_F64_ABS = 0x99
 @ public
-const int OP_F64_NEG = 0x9A
+const signed OP_F64_NEG = 0x9A
 @ public
-const int OP_F64_CEIL = 0x9B
+const signed OP_F64_CEIL = 0x9B
 @ public
-const int OP_F64_FLOOR = 0x9C
+const signed OP_F64_FLOOR = 0x9C
 @ public
-const int OP_F64_TRUNC = 0x9D
+const signed OP_F64_TRUNC = 0x9D
 @ public
-const int OP_F64_NEAREST = 0x9E
+const signed OP_F64_NEAREST = 0x9E
 @ public
-const int OP_F64_SQRT = 0x9F
+const signed OP_F64_SQRT = 0x9F
 @ public
-const int OP_F64_ADD = 0xA0
+const signed OP_F64_ADD = 0xA0
 @ public
-const int OP_F64_SUB = 0xA1
+const signed OP_F64_SUB = 0xA1
 @ public
-const int OP_F64_MUL = 0xA2
+const signed OP_F64_MUL = 0xA2
 @ public
-const int OP_F64_DIV = 0xA3
+const signed OP_F64_DIV = 0xA3
 @ public
-const int OP_F64_MIN = 0xA4
+const signed OP_F64_MIN = 0xA4
 @ public
-const int OP_F64_MAX = 0xA5
+const signed OP_F64_MAX = 0xA5
 @ public
-const int OP_F64_COPYSIGN = 0xA6
+const signed OP_F64_COPYSIGN = 0xA6
 
 # Conversions
 @ public
-const int OP_I32_WRAP_I64 = 0xA7
+const signed OP_I32_WRAP_I64 = 0xA7
 @ public
-const int OP_I64_TRUNC_F64_S = 0xB0
+const signed OP_I64_TRUNC_F64_S = 0xB0
 @ public
-const int OP_I64_EXTEND_I32_S = 0xAC
+const signed OP_I64_EXTEND_I32_S = 0xAC
 @ public
-const int OP_I64_EXTEND_I32_U = 0xAD
+const signed OP_I64_EXTEND_I32_U = 0xAD
 @ public
-const int OP_F32_DEMOTE_F64 = 0xB6
+const signed OP_F32_DEMOTE_F64 = 0xB6
 @ public
-const int OP_F64_PROMOTE_F32 = 0xBB
+const signed OP_F64_PROMOTE_F32 = 0xBB
 @ public
-const int OP_I32_REINTERPRET_F32 = 0xBC
+const signed OP_I32_REINTERPRET_F32 = 0xBC
 @ public
-const int OP_I64_REINTERPRET_F64 = 0xBD
+const signed OP_I64_REINTERPRET_F64 = 0xBD
 @ public
-const int OP_F32_REINTERPRET_I32 = 0xBE
+const signed OP_F32_REINTERPRET_I32 = 0xBE
 @ public
-const int OP_F64_REINTERPRET_I64 = 0xBF
+const signed OP_F64_REINTERPRET_I64 = 0xBF
 @ public
-const int OP_F64_CONVERT_I64_S = 0xB9
+const signed OP_F64_CONVERT_I64_S = 0xB9
 @ public
-const int OP_F64_CONVERT_I64_U = 0xBA
+const signed OP_F64_CONVERT_I64_U = 0xBA
 
 @ public
-fn append_bytes(mut list<int> dst, list<int> src) → void {
+fn append_bytes(mut list<signed> dst, list<signed> src) → void {
     for from src let b {
         dst.append(b ∧ 0xFF)
     }
 }
 
 @ public
-fn write_u32(mut list<int> out, int val) → void {
-    mut int v ← val
+fn write_u32(mut list<signed> out, signed val) → void {
+    mut signed v ← val
 
     for ∞ {
-        mut int b ← v ∧ 0x7F
+        mut signed b ← v ∧ 0x7F
         v ← (v ⇒ 7) ∧ 0x01FFFFFF
 
         if v ≢ 0 {
@@ -265,11 +265,11 @@ fn write_u32(mut list<int> out, int val) → void {
 }
 
 @ public
-fn write_i64(mut list<int> out, int val) → void {
-    mut int v ← val
+fn write_i64(mut list<signed> out, signed val) → void {
+    mut signed v ← val
 
     for ∞ {
-        mut int b ← v ∧ 0x7F
+        mut signed b ← v ∧ 0x7F
         v ← v ⇒ 7
         let bool sign_bit ← (b ∧ 0x40) ≢ 0
         let bool done ← (v ≡ 0 and ¬sign_bit) or (v ≡ -1 and sign_bit)
@@ -285,13 +285,13 @@ fn write_i64(mut list<int> out, int val) → void {
 }
 
 @ public
-fn write_i32(mut list<int> out, int val) → void {
+fn write_i32(mut list<signed> out, signed val) → void {
     write_i64(mut out, val)
 }
 
 @ public
-fn write_f64_bits(mut list<int> out, int bits) → void {
-    mut int shift ← 0
+fn write_f64_bits(mut list<signed> out, signed bits) → void {
+    mut signed shift ← 0
 
     for range 0 ‥ 8 let ? {
         out.append((bits ⇒ shift) ∧ 0xFF)
@@ -300,13 +300,13 @@ fn write_f64_bits(mut list<int> out, int bits) → void {
 }
 
 @ public
-fn string_utf8_bytes(string s) → list<int> {
+fn string_utf8_bytes(string s) → list<signed> {
     let list<b8> raw ← s ↦ list<b8>
-    mut list<int> out ← []
+    mut list<signed> out ← []
 
     for from raw let b {
         let u8 u ← b ↦ u8
-        let int v ← u ↦ int ⊥ 0
+        let signed v ← u ↦ signed ⊥ 0
         out.append(v ∧ 0xFF)
     }
 
@@ -314,21 +314,21 @@ fn string_utf8_bytes(string s) → list<int> {
 }
 
 @ public
-fn write_name(mut list<int> out, string s) → void {
-    let list<int> raw ← string_utf8_bytes(s)
+fn write_name(mut list<signed> out, string s) → void {
+    let list<signed> raw ← string_utf8_bytes(s)
     write_u32(mut out, raw.length())
     append_bytes(mut out, raw)
 }
 
 @ public
-fn write_section(mut list<int> out, int section_id, list<int> payload) → void {
+fn write_section(mut list<signed> out, signed section_id, list<signed> payload) → void {
     out.append(section_id ∧ 0xFF)
     write_u32(mut out, payload.length())
     append_bytes(mut out, payload)
 }
 
 @ public
-fn write_header(mut list<int> out) → void {
+fn write_header(mut list<signed> out) → void {
     # Magic "\0asm" + version 1
     out.append(0x00)
     out.append(0x61)
@@ -341,7 +341,7 @@ fn write_header(mut list<int> out) → void {
 }
 
 @ public
-fn to_b8_list(list<int> raw) → list<b8> {
+fn to_b8_list(list<signed> raw) → list<b8> {
     mut list<b8> out ← []
 
     for from raw let v {

@@ -83,8 +83,8 @@ union ShapeError {
 }
 
 @ public { }
-fn numel(list<int> shape) → int ⇥ ShapeError {
-    mut int product ← 1
+fn numel(list<signed> shape) → signed ⇥ ShapeError {
+    mut signed product ← 1
     for from shape let dim {
         require dim ≽ 0 throw variant Negative { message = "neg" }
         product ← product * dim
@@ -122,21 +122,21 @@ union TensorError {
 class Tensor {
     mut dtype.DType dtype
     mut list<f32> data
-    mut list<int> shape
+    mut list<signed> shape
 
-    fn shape() → list<int> {
+    fn shape() → list<signed> {
         return self.shape
     }
 
-    fn get(list<int> indices) → f32 ⇥ TensorError {
+    fn get(list<signed> indices) → f32 ⇥ TensorError {
         require indices.length() ≽ 1 throw variant OutOfBounds { message = "empty" }
-        let int i ← indices.get(0) coalesce 0
+        let signed i ← indices.get(0) coalesce 0
         return self.data.get(i) coalesce 0.0
     }
 }
 
 @ private { }
-fn _numel_shape(list<int> shape) → int ⇥ TensorError {
+fn _numel_shape(list<signed> shape) → signed ⇥ TensorError {
     do {
         return shape.numel(shape)
     }
@@ -147,8 +147,8 @@ fn _numel_shape(list<int> shape) → int ⇥ TensorError {
 }
 
 @ public { }
-fn construct(list<f32> data, list<int> shape) → Tensor ⇥ TensorError {
-    let int product ← _numel_shape(shape)
+fn construct(list<f32> data, list<signed> shape) → Tensor ⇥ TensorError {
+    let signed product ← _numel_shape(shape)
     require data.length() ≡ product throw variant OutOfBounds { message = "mismatch" }
     return Tensor { dtype = dtype.f32(), data = data, shape = shape }
 }
@@ -182,7 +182,7 @@ import from "tensorlib:tensor" tensor
 
 fn prove_nested_tensor_methods() {
     let tensor.Cache c ← tensor.sample()
-    let list<int> shape ← c.key().shape()
+    let list<signed> shape ← c.key().shape()
     print shape.length()
     print shape.get(0) coalesce -1
     print shape.get(1) coalesce -1

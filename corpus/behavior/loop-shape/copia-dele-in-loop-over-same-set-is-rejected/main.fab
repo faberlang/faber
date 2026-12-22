@@ -5,7 +5,7 @@ diagnostics = ["E1192"]
 
 +++ faber
 incipit {
-    varia copia<numerus> s ← vacua
+    varia copia<signatus> s ← vacua
 
     itera ex s sit x {
         s.dele(x)

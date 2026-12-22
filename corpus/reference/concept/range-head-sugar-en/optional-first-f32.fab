@@ -16,12 +16,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn end_value() → int {
+fn end_value() → signed {
     console.out ⇇ "§\n"(11)
     return -1
 }
 
-fn stride_value() → int {
+fn stride_value() → signed {
     console.out ⇇ "§\n"(12)
     return 2
 }
@@ -34,10 +34,10 @@ main {
     console.out ⇇ "§\n"(reduce via first from -9223372036854775808 … -9223372036854775808 let x ↦ f32 { return x ≺ -1.0 })
     console.out ⇇ "§\n"(reduce via first from 4611686293305294849 … 4611686293305294849 let x ↦ f32 { return x ≻ 4611686018427387904.0 })
     console.out ⇇ "§\n"(reduce via first exclusive end_value() step stride_value() let x ↦ f32 { return x ≻ 0.0 })
-    console.out ⇇ "§\n"(reduce via first exclusive -1 let x ↦ f32 { let int z ← 0
-        let int y ← 1 / z
+    console.out ⇇ "§\n"(reduce via first exclusive -1 let x ↦ f32 { let signed z ← 0
+        let signed y ← 1 / z
         return x ≻ 0.0 })
-    console.out ⇇ "§\n"(reduce via first reverse 0 … 2 let x ↦ f32 if x ≺ 2.0 { mut int y ← 1
+    console.out ⇇ "§\n"(reduce via first reverse 0 … 2 let x ↦ f32 if x ≺ 2.0 { mut signed y ← 1
         y ← y - 1
         return x ≺ 1.0 })
 }

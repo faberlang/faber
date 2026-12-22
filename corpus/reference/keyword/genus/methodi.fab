@@ -44,14 +44,14 @@ import from "norma:console"
 #   50, 30, falsum, then counter values 0, 1, 3
 
 class Forma {
-    mut int latitudo = 1
-    mut int altitudo = 1
+    mut signed latitudo = 1
+    mut signed altitudo = 1
 
-    fn area() → int {
+    fn area() → signed {
         return self.latitudo * self.altitudo
     }
 
-    fn ambitus() → int {
+    fn ambitus() → signed {
         return 2 * (self.latitudo + self.altitudo)
     }
 
@@ -61,14 +61,14 @@ class Forma {
 }
 
 class Numerator {
-    mut int numerus = 0
+    mut signed numerus = 0
 
     fn auge() → void {
         # mutate instance state via ego
         self.numerus ← self.numerus + 1
     }
 
-    fn accipe() → int {
+    fn accipe() → signed {
         return self.numerus
     }
 }

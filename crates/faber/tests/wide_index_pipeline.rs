@@ -125,7 +125,7 @@ locale = "en"
 
 +++ faber
 main {
-    let list<int> values ← [41, 42]
+    let list<signed> values ← [41, 42]
     let unsigned[128] index ← INDEX
     print values[index]
 }

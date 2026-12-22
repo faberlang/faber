@@ -13,6 +13,6 @@ import from "norma:console"
 
 main {
     let value input ← 7 ↦ value
-    let list<int> result ← input ↦ list<int>
+    let list<signed> result ← input ↦ list<signed>
     console.out ⇇ "§\n"(result)
 }

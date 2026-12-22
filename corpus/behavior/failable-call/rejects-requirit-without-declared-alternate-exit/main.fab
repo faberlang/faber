@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E0889"]
 
 +++ faber
-functio f() → numerus {
+functio f() → signatus {
   requirit verum iace "bad"
   redde 1
 }

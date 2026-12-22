@@ -103,14 +103,14 @@ class TranslateOutcome {
     let list<string> emitted_paths
     let string report_sha256
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 @ public
 class AdapterMapLoadResult {
     let adapter.AdapterRegistry ∪ none registry
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 class AdapterEntryLoadResult {
@@ -133,7 +133,7 @@ class CheckedPrepResult {
 class OptionalTextResult {
     let string ∪ none text
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 class LowerDispatchResult {
@@ -144,7 +144,7 @@ class LowerDispatchResult {
     let diagnostic.Diagnostic ∪ none error
 }
 
-fn translate_fail(string command, diagnostic.Diagnostic diag, int code) → TranslateOutcome {
+fn translate_fail(string command, diagnostic.Diagnostic diag, signed code) → TranslateOutcome {
     return TranslateOutcome { ok ← false, command ← command, package_name ← "", dest ← "", report_path ← "", requested_roots ← [], resolved_ids ← [], exported_names ← [], emitted_paths ← [], report_sha256 ← "", error ← diag, exit_code ← code }
 }
 
@@ -152,7 +152,7 @@ fn translate_ok(string command, string package_name, string dest, string report_
     return TranslateOutcome { ok ← true, command ← command, package_name ← package_name, dest ← dest, report_path ← report_path, requested_roots ← requested_roots, resolved_ids ← resolved_ids, exported_names ← exported_names, emitted_paths ← emitted_paths, report_sha256 ← report_sha256, error ← null, exit_code ← diagnostic.EXIT_OK }
 }
 
-fn utf8_byte_len(string text) → int {
+fn utf8_byte_len(string text) → signed {
     let list<b8> raw ↤ text
     return raw.length()
 }
@@ -181,7 +181,7 @@ fn file_paths_of(list<package_emit.GeneratedFileDigest> digests) → list<string
 
 fn build_root_selections(list<string> requested_roots, list<string> resolved_ids) → list<package_emit.RootSelection> {
     mut list<package_emit.RootSelection> out ← []
-    let int count ← requested_roots.length() ⊓ resolved_ids.length()
+    let signed count ← requested_roots.length() ⊓ resolved_ids.length()
 
     for exclusive count let i {
         out.append(package_emit.RootSelection { requested ← requested_roots[i], typed_id ← resolved_ids[i] })
@@ -210,13 +210,13 @@ fn validate_destination_fresh(string dest) → diagnostic.Diagnostic ∪ none {
     return null
 }
 
-fn read_bounded_text(string path, int max_bytes, string stage, string missing_reason, string unreadable_reason, string label) → OptionalTextResult {
+fn read_bounded_text(string path, signed max_bytes, string stage, string missing_reason, string unreadable_reason, string label) → OptionalTextResult {
     if ¬ fs.exists(path) or fs.is_directory(path) {
         return OptionalTextResult { text ← null, error ← diagnostic.make_diagnostic(stage, missing_reason, path, null, "§ file does not exist or is a directory: §"(label, path)), exit_code ← diagnostic.EXIT_NO_INPUT }
     }
 
     do {
-        let int sz ← fs.byte_length(path)
+        let signed sz ← fs.byte_length(path)
 
         if sz ≻ max_bytes {
             return OptionalTextResult { text ← null, error ← diagnostic.make_diagnostic(stage, "file_too_large", path, null, "§ file exceeds --max-bytes limit (§ > §)"(label, sz, max_bytes)), exit_code ← diagnostic.EXIT_DATA_ERR }
@@ -256,15 +256,15 @@ fn optional_string_field(value obj, string key) → string ∪ none {
     return null
 }
 
-fn optional_int_field(value obj, string key) → int ∪ none {
+fn optional_int_field(value obj, string key) → signed ∪ none {
     let value raw ← value.get(obj, key)
 
-    if raw ⊨ int then return raw ↦ int ⊥ 0
+    if raw ⊨ signed then return raw ↦ signed ⊥ 0
 
     return null
 }
 
-fn parse_adapter_entry(value item, int idx) → AdapterEntryLoadResult {
+fn parse_adapter_entry(value item, signed idx) → AdapterEntryLoadResult {
     if item ⊭ map<string, value> {
         return AdapterEntryLoadResult { entry ← null, error ← diagnostic.make_diagnostic(adapter.STAGE_ADAPTER, "invalid_adapter_map", "entry:§"(idx), null, "adapter registry entry must be a JSON object") }
     }
@@ -295,7 +295,7 @@ fn parse_adapter_entry(value item, int idx) → AdapterEntryLoadResult {
 }
 
 @ public
-fn load_adapter_registry(string ∪ none adapter_map_path, int max_bytes) → AdapterMapLoadResult {
+fn load_adapter_registry(string ∪ none adapter_map_path, signed max_bytes) → AdapterMapLoadResult {
     if adapter_map_path ≡ null {
         return AdapterMapLoadResult { registry ← adapter.AdapterRegistry { entries ← [] }, error ← null, exit_code ← diagnostic.EXIT_OK }
     }
@@ -328,7 +328,7 @@ fn load_adapter_registry(string ∪ none adapter_map_path, int max_bytes) → Ad
 
     let list<value> raw_entries ↤ entries_val ⊥ []
     mut list<adapter.AdapterEntry> entries ← []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from raw_entries let item {
         let AdapterEntryLoadResult parsed ← parse_adapter_entry(item, idx)
@@ -344,8 +344,8 @@ fn load_adapter_registry(string ∪ none adapter_map_path, int max_bytes) → Ad
     return AdapterMapLoadResult { registry ← adapter.AdapterRegistry { entries ← entries }, error ← null, exit_code ← diagnostic.EXIT_OK }
 }
 
-fn check_iter_borrows(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph graph, int expected_width) → diagnostic.Diagnostic ∪ none {
-    let int ∪ none maybe_width ← when expected_width ≻ 0 then expected_width else null
+fn check_iter_borrows(value llbc_tree, index.DeclIndex decl_index, reach.ReachGraph graph, signed expected_width) → diagnostic.Diagnostic ∪ none {
+    let signed ∪ none maybe_width ← when expected_width ≻ 0 then expected_width else null
     let generics.TargetWidthResult tw ← generics.resolve_target_width(llbc_tree, maybe_width)
 
     if tw.error ≢ null or tw.info ≡ null {
@@ -480,7 +480,7 @@ fn elide_source_if_enabled(string source, bool enabled) → TextOrError {
     return TextOrError { text ← elided.after_source, error ← null }
 }
 
-fn update_digest_in_list(value files_val, string rel_path, int byte_len, string sha256) → value {
+fn update_digest_in_list(value files_val, string rel_path, signed byte_len, string sha256) → value {
     if files_val ⊭ list<value> then return files_val
 
     let list<value> items ↤ files_val ⊥ []
@@ -507,7 +507,7 @@ fn update_digest_in_list(value files_val, string rel_path, int byte_len, string 
     return next ↦ value
 }
 
-fn refresh_file_digest_json(string json_path, string rel_path, int byte_len, string sha256) → TextOrError {
+fn refresh_file_digest_json(string json_path, string rel_path, signed byte_len, string sha256) → TextOrError {
     if ¬ fs.exists(json_path) then return TextOrError { text ← "", error ← null }
 
     do {
@@ -541,7 +541,7 @@ fn refresh_file_digest_json(string json_path, string rel_path, int byte_len, str
 fn verify_elided_file(string gen_path) → diagnostic.Diagnostic ∪ none {
     do {
         let value raw ← process.capture_with(["faber", "check", "--lower", gen_path], process.CaptureOptions { timeout_ms ← 60000 })
-        let int status ← value.get(raw, "status") ↦ int ⊥ -1
+        let signed status ← value.get(raw, "status") ↦ signed ⊥ -1
 
         if status ≢ 0 {
             let string stderr ← value.get(raw, "stderr") ↦ string ⊥ ""
@@ -590,7 +590,7 @@ fn maybe_elide_emitted_package(string dest, bool enabled, string orig_report_sha
 
     if verr ≢ null then return TextOrError { text ← "", error ← verr }
 
-    let int byte_len ← utf8_byte_len(elided.after_source)
+    let signed byte_len ← utf8_byte_len(elided.after_source)
     let string gen_sha ← sha256_hex_text(elided.after_source)
     let TextOrError inv_res ← refresh_file_digest_json(fs.join([dest, package_emit.INVENTORY_FILE_NAME]), package_emit.GENERATED_REL, byte_len, gen_sha)
 
@@ -766,7 +766,7 @@ fn run_scalar_translate(cli.CliOptions opts, validate.ValidatedInput summary, va
 
     let boundary.BoundarySet ∪ none boundaries ← when bnd_load.boundary_set.active then bnd_load.boundary_set else null
     let reach.ReachGraph graph ← reach.trace_reachable_with_boundary(llbc_tree, decl_index, resolved_ids, boundaries)
-    let int ∪ none expected_width ← when summary.pointer_width ≻ 0 then summary.pointer_width else null
+    let signed ∪ none expected_width ← when summary.pointer_width ≻ 0 then summary.pointer_width else null
     let generics.GenericResolutionReport gen_report ← generics.resolve_concrete_instances(llbc_tree, decl_index, resolved_ids, expected_width)
     let CheckedPrepResult checked_prep ← prepare_checked_scalar(llbc_tree, decl_index, graph, resolved_ids, opts.mode)
     let admit.AdmissionPolicy policy ← when checked_prep.matched then admit.checked_scalar_policy(checked_prep.discharged_ids) else admit.default_scalar_policy()
@@ -789,7 +789,7 @@ fn run_scalar_translate(cli.CliOptions opts, validate.ValidatedInput summary, va
         return translate_fail(opts.command, lowered.error ⁇ diagnostic.make_diagnostic("lower", "lowering_failed", opts.roots[0], null, "failed to lower selected roots"), diagnostic.EXIT_DATA_ERR)
     }
 
-    let int eff_width ← when gen_report.target_width ≢ null then gen_report.target_width.pointer_width_bits else summary.pointer_width
+    let signed eff_width ← when gen_report.target_width ≢ null then gen_report.target_width.pointer_width_bits else summary.pointer_width
     mut list<string> included_ids ← copy lowered.reach_graph.bodies
 
     for from checked_prep.discharged_ids let did {
@@ -830,13 +830,13 @@ fn run_scalar_translate(cli.CliOptions opts, validate.ValidatedInput summary, va
     return translate_ok(opts.command, emitted.package_name, emitted.dest, emitted.report_path, opts.roots, resolved_ids, emitted.exported_names, file_paths_of(emitted.generated_files), emitted.report_sha256)
 }
 
-fn parse_fun_def_ids(list<string> resolved_ids) → list<int> {
-    mut list<int> out ← []
+fn parse_fun_def_ids(list<string> resolved_ids) → list<signed> {
+    mut list<signed> out ← []
 
     for from resolved_ids let rid {
         if rid.starts_with("fun:") {
             let string num_str ← rid.slice(4, rid.length()) ⊥ ""
-            let int parsed ↤ num_str ⊥ -1
+            let signed parsed ↤ num_str ⊥ -1
 
             if parsed ≽ 0 {
                 out.append(parsed)
@@ -876,7 +876,7 @@ fn should_try_unified_core(cli.CliOptions opts, diagnostic.Diagnostic scalar_dia
         let bool is_ctrl_msg ← msg.contains("wrapping_add") or msg.contains("wrapping_sub") or msg.contains("wrapping_mul") or msg.contains("panic_const_shl_overflow") or msg.contains("panic_const_shr_overflow") or msg.contains("panic_bounds_check")
 
         if is_ctrl_msg {
-            let list<int> fids ← parse_fun_def_ids(resolved_ids)
+            let list<signed> fids ← parse_fun_def_ids(resolved_ids)
 
             if fids.length() ≡ 1 {
                 mut ir_decode.IrEnv ir_env ← ir_tape_decode.build_env_from_table(mut tbl)
@@ -903,7 +903,7 @@ fn should_try_unified_core(cli.CliOptions opts, diagnostic.Diagnostic scalar_dia
 }
 
 fn run_unified_translate(cli.CliOptions opts, validate.ValidatedInput summary, value ∪ none record_tree, mut decl_table.DeclTable tbl, index.DeclIndex decl_index, list<string> resolved_ids, boundary.BoundarySet ∪ none boundaries) → TranslateOutcome {
-    let list<int> root_fids ← parse_fun_def_ids(resolved_ids)
+    let list<signed> root_fids ← parse_fun_def_ids(resolved_ids)
 
     if root_fids.length() ≡ 0 {
         return translate_fail(opts.command, diagnostic.make_diagnostic("lower", "empty_selection", null, null, "unified lowering requires at least one resolved function root"), diagnostic.EXIT_DATA_ERR)

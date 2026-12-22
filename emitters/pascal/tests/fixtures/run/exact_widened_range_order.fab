@@ -2,18 +2,18 @@
 locale = "en"
 
 +++ faber
-fn capture(int tag, int value) → int {
+fn capture(signed tag, signed value) → signed {
     print tag
     return value
 }
 
-fn visit(int n) {
+fn visit(signed n) {
     for range capture(10, n) ‥ capture(20, n) + 1 step capture(30, 1) let i {
         print i
     }
 }
 
-fn jump(int n, int m) {
+fn jump(signed n, signed m) {
     let _ stop ← n * n
     let _ negative ← n * m
 

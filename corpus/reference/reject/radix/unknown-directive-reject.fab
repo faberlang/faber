@@ -24,7 +24,7 @@ import from "norma:console"
 # Any other directive word is `SEM018:unknown_directive`.
 
 @ radix bogus "x"
-fn f() → int {
+fn f() → signed {
     return 1
 }
 

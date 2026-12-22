@@ -449,7 +449,7 @@ fn a_list_equality_against_a_scalar_is_the_whole_value_rejection() {
             &[("kind", "list")],
         );
         rejects(
-            &function("lista<numerus> a", "bivalens", &format!("2 {op} a")),
+            &function("lista<signatus> a", "bivalens", &format!("2 {op} a")),
             SemanticErrorKind::OperandTypesInvalid,
             DiagnosticId::AggregateEqualityScalarOperand,
             &[("kind", "list")],
@@ -637,7 +637,7 @@ fn a_bool_aggregate_is_not_a_truth_value() {
 
 #[test]
 fn list_equality_against_a_scalar_names_the_per_element_glyph() {
-    for ty in ["lista<f32>", "lista<f32, magnitudo 4>", "lista<numerus>"] {
+    for ty in ["lista<f32>", "lista<f32, magnitudo 4>", "lista<signatus>"] {
         for op in ["≡", "≢"] {
             rejects(
                 &function(&format!("{ty} a"), "bivalens", &format!("a {op} 2")),
@@ -649,7 +649,7 @@ fn list_equality_against_a_scalar_names_the_per_element_glyph() {
     }
     // Two lists keep the whole-value rule.
     accepts(&function(
-        "lista<numerus> a, lista<numerus> b",
+        "lista<signatus> a, lista<signatus> b",
         "bivalens",
         "a ≡ b",
     ));

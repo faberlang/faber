@@ -162,7 +162,7 @@ fn wide_int_target(ty: &Type) -> Option<(WideIntPolicy, u16, bool)> {
 fn is_int_or_wide_scalar(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Primitive(Primitive::Int)
+        Type::Primitive(Primitive::Int | Primitive::Signed)
             | Type::SizedNumeric(Primitive::Int, _)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)

@@ -26,30 +26,30 @@ fn is_tensor_kind(string k) → bool {
 @ public
 fn is_mut_ref_tensor(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut list<string> type_kinds,
-    int ty_id
+    signed ty_id
 ) → bool {
-    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
+    let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
 
     if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "ref" or hir.kid_count(htree, nid) ≺ 3 then return false
 
     if hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≢ "mutable" then return false
 
-    let int inner ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2))
+    let signed inner ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2))
     return et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, inner) ≡ "tensor"
 }
 
 @ public
 fn tensor_elem_ty(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
-    int ty_id
-) → int {
-    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
-    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
+    signed ty_id
+) → signed {
+    let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
     if nid ≺ 0 or hir.kid_count(htree, nid) ≺ 2 then return -1
 
@@ -61,16 +61,16 @@ fn tensor_elem_ty(
 @ public
 fn tensor_elem_name(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
-    int ty_id
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
+    signed ty_id
 ) → string {
-    let int ety ← tensor_elem_ty(htree, type_nodes, mut resolved_types, ty_id)
+    let signed ety ← tensor_elem_ty(htree, type_nodes, mut resolved_types, ty_id)
 
     if ety ≺ 0 then return "f32"
 
-    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ety)
-    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+    let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ety)
+    let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
     if nid ≺ 0 then return "f32"
 
@@ -93,7 +93,7 @@ fn tensor_elem_name(
     }
 
     if head ≡ "bits" {
-        let int bw ← et.bits_width(htree, type_nodes, mut resolved_types, ety)
+        let signed bw ← et.bits_width(htree, type_nodes, mut resolved_types, ety)
 
         if bw ≻ 0 then return «b§»(bw)
     }
@@ -106,42 +106,42 @@ fn tensor_elem_name(
 @ public
 fn tensor_static_shape(
     sexp.Tree htree,
-    int root_node,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
-    int ty_id
-) → list<int> {
-    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
-    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+    signed root_node,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
+    signed ty_id
+) → list<signed> {
+    let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
     if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "tensor" or hir.kid_count(htree, nid) ≺ 3 then return [0]
 
-    let int idx_id ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2))
+    let signed idx_id ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2))
 
     if idx_id ≺ 0 or root_node ≺ 0 then return [0]
 
-    let int tt ← hir.find_child_by_tag(htree, root_node, "type-table")
+    let signed tt ← hir.find_child_by_tag(htree, root_node, "type-table")
 
     if tt ≺ 0 then return [0]
 
-    let int indices ← hir.find_child_by_tag(htree, tt, "indices")
+    let signed indices ← hir.find_child_by_tag(htree, tt, "indices")
 
     if indices ≺ 0 then return [0]
 
-    let int slot ← idx_id + 1
+    let signed slot ← idx_id + 1
 
     if slot ≽ hir.kid_count(htree, indices) then return [0]
 
-    let int inode ← hir.kid_at(htree, indices, slot)
+    let signed inode ← hir.kid_at(htree, indices, slot)
 
     if hir.head_sym(htree, inode) ≢ "tuple" then return [0]
 
-    let int kn ← hir.kid_count(htree, inode)
-    mut list<int> out ← [1]
+    let signed kn ← hir.kid_count(htree, inode)
+    mut list<signed> out ← [1]
 
     for range 1 ‥ kn let i {
-        let int d_id ← hir.parse_int_atom(htree, hir.kid_at(htree, inode, i))
-        let int d ← eet.index_literal_cap(htree, root_node, d_id)
+        let signed d_id ← hir.parse_int_atom(htree, hir.kid_at(htree, inode, i))
+        let signed d ← eet.index_literal_cap(htree, root_node, d_id)
 
         if d ≺ 0 then return [0]
 
@@ -155,14 +155,14 @@ fn tensor_static_shape(
 fn emit_push_shape_list(
     mut es.FnState st,
     mb.WasmModule mod,
-    list<int> shape_spec
+    list<signed> shape_spec
 ) → void {
     if shape_spec.length() ≡ 0 or shape_spec[0] ≡ 0 {
         st.i32_const(0)
         return
     }
 
-    let int list_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed list_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.i32_const(1)
     st.call(mod.imp_array_new)
     st.local_set(list_loc)
@@ -178,14 +178,14 @@ fn emit_push_shape_list(
 }
 
 @ public
-fn conv_endian_mode(sexp.Tree htree, int conv_node) → int {
+fn conv_endian_mode(sexp.Tree htree, signed conv_node) → signed {
     if conv_node ≺ 0 or hir.kid_count(htree, conv_node) ≺ 4 then return 0
 
-    let int pnode ← hir.kid_at(htree, conv_node, 3)
+    let signed pnode ← hir.kid_at(htree, conv_node, 3)
 
     if hir.is_nil(htree, pnode) or hir.head_sym(htree, pnode) ≢ "parameters" then return 0
 
-    let list<int> pks ← hir.kids_or_empty(htree, pnode)
+    let list<signed> pks ← hir.kids_or_empty(htree, pnode)
 
     for range 1 ‥ pks.length() let i {
         let string tok ← hir.string_atom_text(htree, pks[i])
@@ -201,12 +201,12 @@ fn conv_endian_mode(sexp.Tree htree, int conv_node) → int {
 @ public
 fn emit_pack_arg(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut es.FnState st,
     string kind,
-    int arg_ty
-) → int {
+    signed arg_ty
+) → signed {
     if kind ≡ "tensor" {
         st.op(binary.OP_I64_EXTEND_I32_U)
         return 0
@@ -249,15 +249,15 @@ fn emit_unpack_res(mut es.FnState st, string res_kind) → void {
 @ public
 fn emit_empty_tensor(
     sexp.Tree htree,
-    int root_node,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    signed root_node,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int ty_id
+    signed ty_id
 ) → void {
     let string ename ← tensor_elem_name(htree, type_nodes, mut resolved_types, ty_id)
-    let list<int> sspec ← tensor_static_shape(htree, root_node, type_nodes, mut resolved_types, ty_id)
+    let list<signed> sspec ← tensor_static_shape(htree, root_node, type_nodes, mut resolved_types, ty_id)
     st.i32_const(0)
     emit_push_shape_list(mut st, mod, sspec)
     es.emit_text_const(mut st, mut mod, ename)
@@ -268,17 +268,17 @@ fn emit_empty_tensor(
 @ public
 fn try_emit_conversion(
     sexp.Tree htree,
-    int root_node,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    signed root_node,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int target_ty,
-    int conv_node,
+    signed target_ty,
+    signed conv_node,
     string sk,
     string tk
 ) → bool {
-    let int emode ← conv_endian_mode(htree, conv_node)
+    let signed emode ← conv_endian_mode(htree, conv_node)
 
     if tk ≡ "tensor" {
         let string ename ← tensor_elem_name(htree, type_nodes, mut resolved_types, target_ty)
@@ -288,7 +288,7 @@ fn try_emit_conversion(
                 st.call(mod.imp_vec_to_list)
             }
 
-            let list<int> sspec ← tensor_static_shape(htree, root_node, type_nodes, mut resolved_types, target_ty)
+            let list<signed> sspec ← tensor_static_shape(htree, root_node, type_nodes, mut resolved_types, target_ty)
             emit_push_shape_list(mut st, mod, sspec)
             es.emit_text_const(mut st, mut mod, ename)
             st.i32_const(emode)
@@ -298,8 +298,8 @@ fn try_emit_conversion(
         }
 
         if sk ≡ "tensor" {
-            let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
-            let int e_loc ← st.alloc_local(-1, binary.VAL_I32)
+            let signed h_loc ← st.alloc_local(-1, binary.VAL_I32)
+            let signed e_loc ← st.alloc_local(-1, binary.VAL_I32)
             st.local_set(h_loc)
             es.emit_text_const(mut st, mut mod, ename)
             st.local_set(e_loc)
@@ -323,7 +323,7 @@ fn try_emit_conversion(
             return true
         }
 
-        let int mode ← when et.is_nested_list_type(htree, type_nodes, mut resolved_types, target_ty) then 1 else 0
+        let signed mode ← when et.is_nested_list_type(htree, type_nodes, mut resolved_types, target_ty) then 1 else 0
         st.i32_const(mode)
         st.i32_const(0)
         st.call(mod.imp_ten_to_list)
@@ -361,7 +361,7 @@ fn emit_index_set_tail(
     bool keep_val
 ) → void {
     if ekind ≡ "float" {
-        mut int tmp ← -1
+        mut signed tmp ← -1
 
         if keep_val {
             tmp ← st.alloc_local(-1, binary.VAL_F64)
@@ -380,7 +380,7 @@ fn emit_index_set_tail(
         st.op(binary.OP_I64_EXTEND_I32_U)
     }
 
-    mut int tmp ← -1
+    mut signed tmp ← -1
 
     if keep_val {
         tmp ← st.alloc_local(-1, binary.VAL_I64)
@@ -403,10 +403,10 @@ fn emit_index_set_tail(
 fn emit_binary_tail(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int a_loc,
-    int ak,
-    int b_loc,
-    int bk,
+    signed a_loc,
+    signed ak,
+    signed b_loc,
+    signed bk,
     string op,
     string out_elem,
     string res_kind
@@ -425,11 +425,11 @@ fn emit_binary_tail(
 fn emit_unary_tail(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int recv_loc,
+    signed recv_loc,
     string op,
-    int arg1_loc,
-    int arg2_loc,
-    int arg_mode,
+    signed arg1_loc,
+    signed arg2_loc,
+    signed arg_mode,
     string res_kind
 ) → void {
     st.local_get(recv_loc)
@@ -458,11 +458,11 @@ fn emit_unary_tail(
 fn emit_reduce_tail(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int recv_loc,
+    signed recv_loc,
     string op,
-    int axis_loc,
+    signed axis_loc,
     bool has_axis,
-    int keep_dims,
+    signed keep_dims,
     string res_kind
 ) → void {
     st.local_get(recv_loc)
@@ -484,10 +484,10 @@ fn emit_reduce_tail(
 fn emit_copy_into(
     mut es.FnState st,
     mb.WasmModule mod,
-    int dst_loc,
-    int src_loc
+    signed dst_loc,
+    signed src_loc
 ) → void {
-    let int spec_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed spec_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.i32_const(1)
     st.call(mod.imp_array_new)
     st.local_set(spec_loc)
@@ -507,9 +507,9 @@ fn emit_copy_into(
 fn emit_for_from_tensor_prep(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int ten_loc,
-    int len_loc,
-    int idx_loc
+    signed ten_loc,
+    signed len_loc,
+    signed idx_loc
 ) → void {
     st.local_set(ten_loc)
     st.local_get(ten_loc)
@@ -527,13 +527,13 @@ fn emit_for_from_tensor_prep(
 fn emit_for_from_tensor_load(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int ten_loc,
-    int idx_loc,
-    int item_loc,
+    signed ten_loc,
+    signed idx_loc,
+    signed item_loc,
     string ekind
 ) → void {
-    let int flat_loc ← st.alloc_local(-1, binary.VAL_I32)
-    let int idx_list ← st.alloc_local(-1, binary.VAL_I32)
+    let signed flat_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed idx_list ← st.alloc_local(-1, binary.VAL_I32)
     st.local_get(ten_loc)
     es.emit_text_const(mut st, mut mod, "flatten")
     st.i64_const(0)
@@ -559,14 +559,14 @@ fn emit_for_from_tensor_load(
 fn emit_method_arg_as_idx_list(
     mut es.FnState st,
     mb.WasmModule mod,
-    int raw_loc,
+    signed raw_loc,
     string arg_kind
-) → int {
+) → signed {
     if arg_kind ≡ "array" {
         return raw_loc
     }
 
-    let int list_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed list_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.i32_const(1)
     st.call(mod.imp_array_new)
     st.local_set(list_loc)
@@ -578,7 +578,7 @@ fn emit_method_arg_as_idx_list(
 }
 
 @ public
-fn arg_has_label(sexp.Tree htree, int arg_node, string label) → bool {
+fn arg_has_label(sexp.Tree htree, signed arg_node, string label) → bool {
     if hir.kid_count(htree, arg_node) ≺ 4 then return false
 
     return hir.atom_text(htree, hir.kid_at(htree, arg_node, 3)) ≡ label
@@ -587,17 +587,17 @@ fn arg_has_label(sexp.Tree htree, int arg_node, string label) → bool {
 @ public
 fn method_has_via_causal(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
-    int types_node
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
+    signed types_node
 ) → bool {
     if hir.is_nil(htree, types_node) or hir.head_sym(htree, types_node) ≢ "types" then return false
 
-    let list<int> ks ← hir.kids_or_empty(htree, types_node)
+    let list<signed> ks ← hir.kids_or_empty(htree, types_node)
 
     for range 1 ‥ ks.length() let i {
-        let int tid ← hir.parse_int_atom(htree, ks[i])
-        let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, tid)
+        let signed tid ← hir.parse_int_atom(htree, ks[i])
+        let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, tid)
 
         if nid ≽ 0 and hir.head_sym(htree, nid) ≡ "param" and hir.kid_count(htree, nid) ≽ 2 {
             let string p ← hir.string_atom_text(htree, hir.kid_at(htree, nid, 1))
@@ -612,22 +612,22 @@ fn method_has_via_causal(
 @ public
 fn method_rope_size(
     sexp.Tree htree,
-    int root_node,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
-    int types_node
-) → int {
+    signed root_node,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
+    signed types_node
+) → signed {
     if hir.is_nil(htree, types_node) or hir.head_sym(htree, types_node) ≢ "types" then return 0
 
-    let list<int> ks ← hir.kids_or_empty(htree, types_node)
+    let list<signed> ks ← hir.kids_or_empty(htree, types_node)
 
     for range 1 ‥ ks.length() let i {
-        let int tid ← hir.parse_int_atom(htree, ks[i])
-        let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, tid)
+        let signed tid ← hir.parse_int_atom(htree, ks[i])
+        let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, tid)
 
         if nid ≽ 0 and hir.head_sym(htree, nid) ≡ "size" and hir.kid_count(htree, nid) ≽ 2 {
-            let int idx_id ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
-            let int v ← eet.index_literal_cap(htree, root_node, idx_id)
+            let signed idx_id ← hir.parse_int_atom(htree, hir.kid_at(htree, nid, 1))
+            let signed v ← eet.index_literal_cap(htree, root_node, idx_id)
 
             if v ≻ 0 then return v
         }
@@ -693,9 +693,9 @@ fn map_binop_name(string op) → string {
 fn emit_slice_from_array_loc(
     mut es.FnState st,
     mb.WasmModule mod,
-    int recv_loc,
-    int spec_loc,
-    int mode
+    signed recv_loc,
+    signed spec_loc,
+    signed mode
 ) → void {
     st.local_get(recv_loc)
     st.local_get(spec_loc)
@@ -708,14 +708,14 @@ fn emit_slice_from_array_loc(
 fn emit_pack_2_and_slice(
     mut es.FnState st,
     mb.WasmModule mod,
-    int recv_loc,
-    int a_loc,
+    signed recv_loc,
+    signed a_loc,
     bool a_is_i32,
-    int b_loc,
+    signed b_loc,
     bool b_is_i32,
-    int mode
+    signed mode
 ) → void {
-    let int spec_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed spec_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.i32_const(1)
     st.call(mod.imp_array_new)
     st.local_set(spec_loc)
@@ -739,14 +739,14 @@ fn emit_pack_2_and_slice(
 @ public
 fn emit_tensor_crea(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int fill_loc,
+    signed fill_loc,
     string fill_kind,
-    int shape_loc,
-    int res_ty
+    signed shape_loc,
+    signed res_ty
 ) → void {
     let string ename ← tensor_elem_name(htree, type_nodes, mut resolved_types, res_ty)
     st.local_get(shape_loc)
@@ -774,11 +774,11 @@ fn emit_tensor_crea(
 fn emit_tensor_norm_call(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int x_loc,
-    int w_loc,
-    int b_loc,
-    int eps_loc,
-    int axis_loc,
+    signed x_loc,
+    signed w_loc,
+    signed b_loc,
+    signed eps_loc,
+    signed axis_loc,
     string op
 ) → void {
     st.local_get(x_loc)
@@ -820,7 +820,7 @@ fn emit_tensor_norm_call(
 fn emit_tensor_shape_call(
     mut es.FnState st,
     mb.WasmModule mod,
-    int recv_loc
+    signed recv_loc
 ) → void {
     st.local_get(recv_loc)
     st.i32_const(3)
@@ -832,10 +832,10 @@ fn emit_tensor_shape_call(
 fn emit_tensor_index_coords_to_list(
     mut es.FnState st,
     mb.WasmModule mod,
-    list<int> slot_locs,
+    list<signed> slot_locs,
     list<bool> slot_is_range
-) → int {
-    let int spec_loc ← st.alloc_local(-1, binary.VAL_I32)
+) → signed {
+    let signed spec_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.i32_const(3)
     st.call(mod.imp_array_new)
     st.local_set(spec_loc)
@@ -854,15 +854,15 @@ fn emit_tensor_index_coords_to_list(
 }
 
 @ public
-fn index_expr_slots(sexp.Tree htree, int idx_expr) → list<int> {
+fn index_expr_slots(sexp.Tree htree, signed idx_expr) → list<signed> {
     if hir.kid_count(htree, idx_expr) ≺ 5 then return [idx_expr]
 
-    let int body ← hir.kid_at(htree, idx_expr, 4)
+    let signed body ← hir.kid_at(htree, idx_expr, 4)
 
     if hir.head_sym(htree, body) ≢ "array" then return [idx_expr]
 
-    let list<int> elems ← hir.kids_or_empty(htree, body)
-    mut list<int> out ← []
+    let list<signed> elems ← hir.kids_or_empty(htree, body)
+    mut list<signed> out ← []
 
     for range 1 ‥ elems.length() let i {
         out.append(hir.kid_at(htree, elems[i], 1))
@@ -874,52 +874,52 @@ fn index_expr_slots(sexp.Tree htree, int idx_expr) → list<int> {
 @ public
 fn is_range_tensor_slice_arg(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut list<string> type_kinds,
-    int slot_expr
+    signed slot_expr
 ) → bool {
     if hir.kid_count(htree, slot_expr) ≺ 4 then return false
 
     if hir.kid_count(htree, slot_expr) ≽ 5 and hir.head_sym(htree, hir.kid_at(htree, slot_expr, 4)) ≡ "range" then return true
 
-    let int sty ← hir.parse_int_atom(htree, hir.kid_at(htree, slot_expr, 3))
+    let signed sty ← hir.parse_int_atom(htree, hir.kid_at(htree, slot_expr, 3))
     return et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, sty) ≡ "range"
 }
 
 @ public
 fn emit_tensor_view_or_permute_typed(
     sexp.Tree htree,
-    int root_node,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    signed root_node,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut es.FnState st,
     mb.WasmModule mod,
-    int rl,
-    int recv_ty,
-    int res_ty,
+    signed rl,
+    signed recv_ty,
+    signed res_ty,
     string mname
 ) → bool {
-    let list<int> dst_s ← tensor_static_shape(htree, root_node, type_nodes, mut resolved_types, res_ty)
+    let list<signed> dst_s ← tensor_static_shape(htree, root_node, type_nodes, mut resolved_types, res_ty)
 
     if dst_s.length() ≺ 1 or dst_s[0] ≡ 0 then return false
 
     if mname ≡ "permute" or mname ≡ "permuta" {
-        let list<int> src_s ← tensor_static_shape(htree, root_node, type_nodes, mut resolved_types, recv_ty)
+        let list<signed> src_s ← tensor_static_shape(htree, root_node, type_nodes, mut resolved_types, recv_ty)
 
         if src_s.length() ≢ dst_s.length() or src_s[0] ≡ 0 then return false
 
-        let int rank ← src_s.length() - 1
-        mut list<int> used ← []
-        mut list<int> perm ← [1]
+        let signed rank ← src_s.length() - 1
+        mut list<signed> used ← []
+        mut list<signed> perm ← [1]
 
         for range 0 ‥ rank let ? {
             used.append(0)
         }
 
         for range 0 ‥ rank let i {
-            let int target ← dst_s[i + 1]
-            mut int found ← -1
+            let signed target ← dst_s[i + 1]
+            mut signed found ← -1
 
             for range 0 ‥ rank let j {
                 if used[j] ≡ 0 and src_s[j + 1] ≡ target {
@@ -934,14 +934,14 @@ fn emit_tensor_view_or_permute_typed(
             perm.append(found)
         }
 
-        let int pl ← st.alloc_local(-1, binary.VAL_I32)
+        let signed pl ← st.alloc_local(-1, binary.VAL_I32)
         emit_push_shape_list(mut st, mod, perm)
         st.local_set(pl)
         emit_slice_from_array_loc(mut st, mod, rl, pl, 6)
         return true
     }
 
-    let int sl ← st.alloc_local(-1, binary.VAL_I32)
+    let signed sl ← st.alloc_local(-1, binary.VAL_I32)
     emit_push_shape_list(mut st, mod, dst_s)
     st.local_set(sl)
     emit_slice_from_array_loc(mut st, mod, rl, sl, tensor_slice_mode(mname))
@@ -952,12 +952,12 @@ fn emit_tensor_view_or_permute_typed(
 fn emit_tensor_sectio_range_loc(
     mut es.FnState st,
     mb.WasmModule mod,
-    int rl,
-    int start_loc,
-    int end_loc,
-    int step_loc
+    signed rl,
+    signed start_loc,
+    signed end_loc,
+    signed step_loc
 ) → void {
-    let int rloc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed rloc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_get(start_loc)
     st.local_get(end_loc)
 
@@ -972,12 +972,12 @@ fn emit_tensor_sectio_range_loc(
     st.i32_const(when step_loc ≽ 0 then 1 else 0)
     st.call(mod.imp_interval_new)
     st.local_set(rloc)
-    let int sl ← emit_tensor_index_coords_to_list(mut st, mod, [rloc], [true])
+    let signed sl ← emit_tensor_index_coords_to_list(mut st, mod, [rloc], [true])
     emit_slice_from_array_loc(mut st, mod, rl, sl, 0)
 }
 
 @ public
-fn tensor_slice_mode(string mname) → int {
+fn tensor_slice_mode(string mname) → signed {
     if mname ≡ "expande" or mname ≡ "expand" then return 5
 
     if mname ≡ "permute" or mname ≡ "permuta" then return 6
@@ -986,7 +986,7 @@ fn tensor_slice_mode(string mname) → int {
 }
 
 @ public
-fn pick_tensor_ty(string rk, string tk, int res_ty, int lty, int rty) → int {
+fn pick_tensor_ty(string rk, string tk, signed res_ty, signed lty, signed rty) → signed {
     if rk ≡ "tensor" then return res_ty
 
     if tk ≡ "tensor" then return lty
@@ -998,7 +998,7 @@ fn pick_tensor_ty(string rk, string tk, int res_ty, int lty, int rty) → int {
 fn emit_ten_unary_simple(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int rl,
+    signed rl,
     string mname,
     string rk
 ) → void {
@@ -1008,12 +1008,12 @@ fn emit_ten_unary_simple(
 @ public
 fn emit_tensor_to_list_call(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut es.FnState st,
     mb.WasmModule mod,
-    int rl,
-    int res_ty
+    signed rl,
+    signed res_ty
 ) → void {
     st.local_get(rl)
     st.i32_const(when et.is_nested_list_type(htree, type_nodes, mut resolved_types, res_ty) then 1 else 0)
@@ -1024,22 +1024,22 @@ fn emit_tensor_to_list_call(
 @ public
 fn emit_tensor_bin_from_locs(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int al,
-    int ak,
-    int bl,
-    int bk,
+    signed al,
+    signed ak,
+    signed bl,
+    signed bk,
     string op,
-    int lty,
-    int rty,
-    int res_ty,
+    signed lty,
+    signed rty,
+    signed res_ty,
     string tk,
     string rk
 ) → void {
-    let int oty ← pick_tensor_ty(rk, tk, res_ty, lty, rty)
+    let signed oty ← pick_tensor_ty(rk, tk, res_ty, lty, rty)
     let string out_elem ← when es.is_comparison_op(op) then "bool" else tensor_elem_name(htree, type_nodes, mut resolved_types, oty)
     emit_binary_tail(mut st, mut mod, al, ak, bl, bk, map_binop_name(op), out_elem, rk)
 }
@@ -1047,23 +1047,23 @@ fn emit_tensor_bin_from_locs(
 @ public
 fn emit_tensor_method_bin_from_locs(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int rl,
-    int bl,
-    int bk,
+    signed rl,
+    signed bl,
+    signed bk,
     string mname,
-    int recv_ty,
-    int res_ty,
+    signed recv_ty,
+    signed res_ty,
     string rk
 ) → void {
-    let int al ← st.alloc_local(-1, binary.VAL_I64)
+    let signed al ← st.alloc_local(-1, binary.VAL_I64)
     st.local_get(rl)
     st.op(binary.OP_I64_EXTEND_I32_U)
     st.local_set(al)
-    let int oty ← when is_tensor_kind(rk) then res_ty else recv_ty
+    let signed oty ← when is_tensor_kind(rk) then res_ty else recv_ty
     emit_binary_tail(mut st, mut mod, al, 0, bl, bk, map_binop_name(mname), tensor_elem_name(htree, type_nodes, mut resolved_types, oty), rk)
 }
 
@@ -1071,8 +1071,8 @@ fn emit_tensor_method_bin_from_locs(
 fn emit_tensor_index_get_from_locs(
     mut es.FnState st,
     mb.WasmModule mod,
-    int rl,
-    int il,
+    signed rl,
+    signed il,
     string rk
 ) → void {
     if is_tensor_kind(rk) {
@@ -1089,41 +1089,41 @@ fn emit_tensor_index_get_from_locs(
 fn emit_tensor_norm_from_args(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int rl,
-    int wl,
-    int bl,
-    int epsl,
-    int axl,
+    signed rl,
+    signed wl,
+    signed bl,
+    signed epsl,
+    signed axl,
     string mname
 ) → void {
     emit_tensor_norm_call(mut st, mut mod, rl, wl, bl, epsl, axl, mname)
 }
 
 @ public
-fn tensor_reduction_axis(sexp.Tree htree, int bindings_node, int group_expr) → int {
+fn tensor_reduction_axis(sexp.Tree htree, signed bindings_node, signed group_expr) → signed {
     if hir.is_nil(htree, group_expr) then return -1
 
-    let list<int> bks ← hir.kids_or_empty(htree, bindings_node)
+    let list<signed> bks ← hir.kids_or_empty(htree, bindings_node)
 
     if bks.length() ≺ 2 then return -2
 
-    mut list<int> kept ← []
+    mut list<signed> kept ← []
 
     if hir.kid_count(htree, group_expr) ≽ 5 {
-        let int gbody ← hir.kid_at(htree, group_expr, 4)
+        let signed gbody ← hir.kid_at(htree, group_expr, 4)
         let string gh ← hir.head_sym(htree, gbody)
 
         if gh ≡ "path" {
             kept.append(hir.decode_def_id(htree, hir.kid_at(htree, gbody, 1)))
         }
         elif gh ≡ "array" {
-            let list<int> eks ← hir.kids_or_empty(htree, gbody)
+            let list<signed> eks ← hir.kids_or_empty(htree, gbody)
 
             for range 1 ‥ eks.length() let j {
-                let int elx ← hir.kid_at(htree, eks[j], 1)
+                let signed elx ← hir.kid_at(htree, eks[j], 1)
 
                 if hir.kid_count(htree, elx) ≽ 5 and hir.head_sym(htree, hir.kid_at(htree, elx, 4)) ≡ "path" {
-                    let int pb ← hir.kid_at(htree, elx, 4)
+                    let signed pb ← hir.kid_at(htree, elx, 4)
                     kept.append(hir.decode_def_id(htree, hir.kid_at(htree, pb, 1)))
                 }
             }
@@ -1133,11 +1133,11 @@ fn tensor_reduction_axis(sexp.Tree htree, int bindings_node, int group_expr) →
         }
     }
 
-    mut int missing ← -2
+    mut signed missing ← -2
 
     for range 1 ‥ bks.length() let i {
-        let int bnode ← bks[i]
-        let int bdef ← hir.decode_def_id(htree, hir.kid_at(htree, bnode, 1))
+        let signed bnode ← bks[i]
+        let signed bdef ← hir.decode_def_id(htree, hir.kid_at(htree, bnode, 1))
         mut bool found ← false
 
         for from kept let kd {
@@ -1158,12 +1158,12 @@ fn tensor_reduction_axis(sexp.Tree htree, int bindings_node, int group_expr) →
 fn emit_tensor_reduction_from_loc(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int rl,
+    signed rl,
     string op,
-    int ax,
+    signed ax,
     string rk
 ) → void {
-    mut int axl ← -1
+    mut signed axl ← -1
     let bool has_ax ← ax ≽ 0
 
     if has_ax {
@@ -1179,9 +1179,9 @@ fn emit_tensor_reduction_from_loc(
 fn emit_tensor_fill_call(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int rl,
+    signed rl,
     string mname,
-    int vl,
+    signed vl,
     string rk
 ) → void {
     emit_unary_tail(mut st, mut mod, rl, mname, vl, -1, 0, rk)
@@ -1191,9 +1191,9 @@ fn emit_tensor_fill_call(
 fn emit_tensor_transpose_axes(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int rl,
-    int a0,
-    int a1,
+    signed rl,
+    signed a0,
+    signed a1,
     string rk
 ) → void {
     emit_unary_tail(mut st, mut mod, rl, "transpose", a0, a1, 1, rk)
@@ -1227,17 +1227,17 @@ fn is_set_method(string mname) → bool {
 @ public
 fn emit_tensor_set_from_locs(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut list<string> type_kinds,
     mut es.FnState st,
     mb.WasmModule mod,
-    int rl,
-    int il,
-    int recv_ty,
+    signed rl,
+    signed il,
+    signed recv_ty,
     bool keep_val
 ) → void {
-    let int ety ← tensor_elem_ty(htree, type_nodes, mut resolved_types, recv_ty)
+    let signed ety ← tensor_elem_ty(htree, type_nodes, mut resolved_types, recv_ty)
     let string ek ← et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, ety)
     emit_index_set_tail(mut st, mod, ek, keep_val)
 }
@@ -1246,12 +1246,12 @@ fn emit_tensor_set_from_locs(
 fn emit_tensor_norm_rope_tail(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int rl,
-    int posl,
-    int tbll,
-    int dim
+    signed rl,
+    signed posl,
+    signed tbll,
+    signed dim
 ) → void {
-    let int diml ← st.alloc_local(-1, binary.VAL_I32)
+    let signed diml ← st.alloc_local(-1, binary.VAL_I32)
     st.i32_const(dim)
     st.local_set(diml)
     emit_tensor_norm_call(mut st, mut mod, rl, tbll, posl, -1, diml, "rope")
@@ -1261,7 +1261,7 @@ fn emit_tensor_norm_rope_tail(
 fn emit_tensor_idx_slot_finish(
     mut es.FnState st,
     mb.WasmModule mod,
-    list<int> slocs,
+    list<signed> slocs,
     list<bool> srngs
 ) → void {
     st.local_get(emit_tensor_index_coords_to_list(mut st, mod, slocs, srngs))
@@ -1278,7 +1278,7 @@ fn is_crea_method(string mname) → bool {
 }
 
 @ public
-fn is_norm_or_rope(string mname, int nargs) → bool {
+fn is_norm_or_rope(string mname, signed nargs) → bool {
     return ((mname ≡ "rms_norm" or mname ≡ "layer_norm") and nargs ≽ 4) or (mname ≡ "rope" and nargs ≽ 3)
 }
 
@@ -1286,10 +1286,10 @@ fn is_norm_or_rope(string mname, int nargs) → bool {
 fn emit_tensor_slice_single_range(
     mut es.FnState st,
     mb.WasmModule mod,
-    int rl,
-    int rarg
+    signed rl,
+    signed rarg
 ) → void {
-    let int sl ← emit_tensor_index_coords_to_list(mut st, mod, [rarg], [true])
+    let signed sl ← emit_tensor_index_coords_to_list(mut st, mod, [rarg], [true])
     emit_slice_from_array_loc(mut st, mod, rl, sl, 0)
 }
 
@@ -1297,9 +1297,9 @@ fn emit_tensor_slice_single_range(
 fn emit_tensor_concat_or_gather_tail(
     mut es.FnState st,
     mb.WasmModule mod,
-    int rl,
-    int al,
-    int axl,
+    signed rl,
+    signed al,
+    signed axl,
     string mname
 ) → void {
     emit_pack_2_and_slice(mut st, mod, rl, al, true, axl, false, when mname ≡ "concat" then 2 else 1)
@@ -1308,12 +1308,12 @@ fn emit_tensor_concat_or_gather_tail(
 @ public
 fn emit_tensor_method_softmax_tail(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int rl,
-    int tnode,
+    signed rl,
+    signed tnode,
     string rk
 ) → void {
     let bool causal ← method_has_via_causal(htree, type_nodes, mut resolved_types, tnode)
@@ -1323,15 +1323,15 @@ fn emit_tensor_method_softmax_tail(
 @ public
 fn emit_tensor_dispatch_simple(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int rl,
+    signed rl,
     string mname,
-    int nargs,
-    int tnode,
-    int res_ty,
+    signed nargs,
+    signed tnode,
+    signed res_ty,
     string rk
 ) → bool {
     if mname ≡ "shape" {
@@ -1358,15 +1358,15 @@ fn emit_tensor_dispatch_simple(
 }
 
 @ public
-fn is_tensor_reduce_call(sexp.Tree htree, string mname, list<int> aks) → bool {
+fn is_tensor_reduce_call(sexp.Tree htree, string mname, list<signed> aks) → bool {
     return is_reduce_method(mname) and (aks.length() ≡ 1 or (aks.length() ≽ 2 and arg_has_label(htree, aks[1], "axis")))
 }
 
 @ public
 fn emit_tensor_method_get_set_prep(
     mut es.FnState st,
-    int rl,
-    int il
+    signed rl,
+    signed il
 ) → void {
     st.local_get(rl)
     st.local_get(il)
@@ -1375,12 +1375,12 @@ fn emit_tensor_method_get_set_prep(
 @ public
 fn emit_tensor_crea_zero(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int shape_loc,
-    int res_ty
+    signed shape_loc,
+    signed res_ty
 ) → void {
     let string ename ← tensor_elem_name(htree, type_nodes, mut resolved_types, res_ty)
     st.local_get(shape_loc)

@@ -111,7 +111,7 @@ fn convert_shift_cast_operand_parenthesizes() {
     let source = r#"+++
 locale = "la"
 +++
-functio be4(numerus n) → lista<u8> ⇥ textus {
+functio be4(signatus n) → lista<u8> ⇥ textus {
     varia lista<u8> out ← []
     out.appende((n ⇒ 24) ↦ u8)
     redde out
@@ -138,7 +138,7 @@ fn convert_list_element_cast_parenthesizes() {
     let source = r#"+++
 locale = "la"
 +++
-functio casted_bytes(numerus n) → lista<u8> {
+functio casted_bytes(signatus n) → lista<u8> {
     redde [
         (n % 256) ∷ u8,
         ((n ⇒ 8) % 256) ∷ u8
@@ -265,7 +265,7 @@ locale = "la"
 locale = "la"
 +++
 @ publica
-functio muta(numerus p) → numerus {
+functio muta(signatus p) → signatus {
     redde p + 1
 }
 "#,
@@ -277,7 +277,7 @@ locale = "la"
 +++
 importa ex "./parameter" parametrum
 
-functio passus(numerus p) → numerus {
+functio passus(signatus p) → signatus {
     redde parametrum.muta(p)
 }
 "#;
@@ -327,7 +327,7 @@ fn convert_intrinsic_receiver_projects_surface_spelling() {
     let source = r#"+++
 locale = "la"
 +++
-functio passus(lista<numerus> x) → numerus {
+functio passus(lista<signatus> x) → signatus {
     redde x.longitudo()
 }
 "#;
@@ -355,14 +355,14 @@ fn convert_nominal_receiver_method_keeps_canonical_spelling() {
 locale = "la"
 +++
 genus Tabulatio {
-    varia lista<numerus> historia
+    varia lista<signatus> historia
 
-    functio longitudo() → numerus {
+    functio longitudo() → signatus {
         redde ego.historia.longitudo()
     }
 }
 
-functio probe(Tabulatio t) → numerus {
+functio probe(Tabulatio t) → signatus {
     redde t.longitudo()
 }
 "#;
@@ -408,7 +408,7 @@ fn reader_keyword_reverse_lookup_matches_nfkc_normalized_text() {
     // scanner NFKC-decomposes before keyword lookup; the pack reverse maps
     // must carry NFKC keys or the spelling lexes as an identifier and the
     // fac/cape recovery fence fails re-validation in that locale.
-    let source = "+++\nlocale = \"la\"\n+++\nfunctio tutum(numerus a, numerus b) → numerus {\n    fac {\n        redde a / b\n    }\n    cape err {\n        mone err\n        redde 0\n    }\n}\n";
+    let source = "+++\nlocale = \"la\"\n+++\nfunctio tutum(signatus a, signatus b) → signatus {\n    fac {\n        redde a / b\n    }\n    cape err {\n        mone err\n        redde 0\n    }\n}\n";
     let pack = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("th-TH"))
         .expect("th-TH pack should load");
     let session = Session::new(

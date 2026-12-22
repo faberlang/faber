@@ -31,7 +31,7 @@ fn check_cached_attention(runtime_capacity: bool) {
         source.replacen("kernel attend(", "kernel attend<size C>(", 1)
             .replacen("tensor<f32, [1, 4, 2]> k", "tensor<f32, [1, C, 2]> k", 1)
             .replacen("tensor<f32, [1, 4, 2]> v", "tensor<f32, [1, C, 2]> v", 1)
-            .replace("main {", "@ cli { name = \"attention-capacity\" }\n@ operand { type = int, binding = n }\nmain args args {\n    let int n ← args.n\n    let size C ← n")
+            .replace("main {", "@ cli { name = \"attention-capacity\" }\n@ operand { type = int, binding = n }\nmain args args {\n    let signed n ← args.n\n    let size C ← n")
             .replace("[1, 4, 2]", "[1, size C, 2]")
     } else {
         source.to_owned()

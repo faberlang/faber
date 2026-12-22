@@ -48,18 +48,18 @@ fn saluta() → void {
     console.out ⇇ "§\n"("Salve!")
 }
 
-fn adde(int a, int b) → int {
+fn adde(signed a, signed b) → signed {
     return a + b
 }
 
-fn multiplica(int x, int y) → int {
+fn multiplica(signed x, signed y) → signed {
     return x * y
 }
 
 class Computator {
-    mut int valor = 0
+    mut signed valor = 0
 
-    fn pone(int n) → Computator {
+    fn pone(signed n) → Computator {
         self.valor ← n
         return self
     }
@@ -69,7 +69,7 @@ class Computator {
         return self
     }
 
-    fn accipe() → int {
+    fn accipe() → signed {
         return self.valor
     }
 }
@@ -79,12 +79,12 @@ main {
     saluta()
 
     # Call with arguments
-    let int summa ← adde(10, 20)
+    let signed summa ← adde(10, 20)
     # 30
     console.out ⇇ "§\n"(summa)
 
     # Multiple arguments
-    let int productum ← multiplica(5, 6)
+    let signed productum ← multiplica(5, 6)
     # 30
     console.out ⇇ "§\n"(productum)
 
@@ -96,13 +96,13 @@ main {
 
     # Chained method calls
     mut Computator alter ← Computator {}
-    let int value ← alter.pone(5).duplica().duplica().accipe()
+    let signed value ← alter.pone(5).duplica().duplica().accipe()
     # 20
     console.out ⇇ "§\n"(value)
 
     # Call with sparge
-    let list<int> numeri ← [3, 7]
-    let int sparse ← adde(spread numeri)
+    let list<signed> numeri ← [3, 7]
+    let signed sparse ← adde(spread numeri)
     # 10
     console.out ⇇ "§\n"(sparse)
 }

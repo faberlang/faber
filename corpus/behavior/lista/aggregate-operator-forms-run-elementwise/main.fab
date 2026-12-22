@@ -23,8 +23,8 @@ incipit {
     console.out ⇇ "§\n"(a ⊙ b)
     console.out ⇇ "§\n"(a ⊘ b)
     console.out ⇇ "§\n"(-a)
-    sit lista<numerus> n ← [7, 8, -9]
-    sit lista<numerus> m ← [2, 3, 4]
+    sit lista<signatus> n ← [7, 8, -9]
+    sit lista<signatus> m ← [2, 3, 4]
     console.out ⇇ "§\n"(n % 4)
     console.out ⇇ "§\n"(n ⊘ m)
     console.out ⇇ "§\n"(n ÷ m)

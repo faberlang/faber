@@ -34,13 +34,13 @@ import from "norma:console"
 # See also: sin, secus, ergo, ternarius
 # =============================================================================
 
-fn f(int n) → string {
+fn f(signed n) → string {
     if n ≺ 0 then return "neg"
     elif n ≡ 0 then return "zero"
     else then return "pos"
 }
 
-fn g(int n) → string {
+fn g(signed n) → string {
     if n ≺ 0 then return "neg"
     elif n ≡ 0 then return "zero"
     elif n ≺ 10 then return "small"

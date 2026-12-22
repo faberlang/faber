@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 @ cli { name = "tool" }
-@ operand { type = int, binding = count, coalesce = 9 }
+@ operand { type = signed, binding = count, coalesce = 9 }
 main args args {
     console.out ⇇ "§\n"(args.count)
 }

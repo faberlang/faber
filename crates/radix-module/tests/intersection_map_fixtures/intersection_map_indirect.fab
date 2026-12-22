@@ -3,11 +3,11 @@ locale = "en"
 
 +++ faber
 interface A {
-    fn a() → int
+    fn a() → signed
 }
 
 interface B {
-    fn b() → int
+    fn b() → signed
 }
 
 type Reader = (map<string, A ∩ B>) → string

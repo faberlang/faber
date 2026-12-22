@@ -48,21 +48,21 @@ const STATS_FIXTURE: &str = r#"
 /// metered artifact carries discovery targets for every row family the meter
 /// emits on the CPU route.
 const CONSUMER_FIXTURE: &str = r#"
-fn digits() generator → int {
+fn digits() generator → signed {
     yield 7
 }
 
-fn bump(int n) → int {
+fn bump(signed n) → signed {
     return n + 1
 }
 
 main {
-    mut int total ← 0
+    mut signed total ← 0
     for exclusive 12 {
         total ← bump(total)
     }
     mut string raw ← "41"
-    mut int parsed ↤ raw
+    mut signed parsed ↤ raw
     total ← bump(parsed)
     print "total=", total
     print digits()
@@ -714,7 +714,7 @@ fn build_commit_maps_empty_to_none_and_populates_artifact_metadata() {
 fn runtime_error_emits_stats_before_cli_failure_for_both_sinks() {
     let (_dir, package) = write_package(
         "runtime-error",
-        "main {\n    print \"before\"\n    let list<int> base ← [1, 2]\n    print base[5]\n}\n",
+        "main {\n    print \"before\"\n    let list<signed> base ← [1, 2]\n    print base[5]\n}\n",
     );
     let output_dir = tempfile::tempdir().expect("create stats output directory");
     let stats_file = output_dir.path().join("runtime.json");
@@ -854,7 +854,7 @@ fn named_consumer_proof_discovers_hot_function_conversion_and_cursor_rows() {
         .intrinsics
         .iter()
         .find(|row| row.name == "convert")
-        .expect("conversion row from the runtime textus→int convert-assign");
+        .expect("conversion row from the runtime textus→signed convert-assign");
     // Since N4 U5 (1f2ecc1a1) every checked integer store is a `Convert` node
     // and meters under the same `convert` row: 13 `n + 1` returns in `bump`
     // + 12 `i ← i + 1` stores + the one runtime `↤` = 26.

@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> xs ← [1]
-    let int maximum ← 9223372036854775807
-    console.out ⇇ "§\n"(xs.reduce(fn (int acc, int x) ∴ acc + x, maximum))
+    let list<signed> xs ← [1]
+    let signed maximum ← 9223372036854775807
+    console.out ⇇ "§\n"(xs.reduce(fn (signed acc, signed x) ∴ acc + x, maximum))
 }

@@ -71,7 +71,7 @@ fn real_pipeline_prepares_single_and_hybrid_tiers() {
     let mir_source = dir.path().join("mir-host.fab");
     std::fs::write(
         &mir_source,
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { let int x ← 1 + 2 }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { let signed x ← 1 + 2 }\n",
     )
     .unwrap();
     for (name, tiers, extra, expected, source) in [
@@ -195,7 +195,7 @@ fn canonical_mir_is_byte_identical_across_consumers_and_refuses_legacy_edge_guar
     let source = dir.path().join("range.fab");
     std::fs::write(
         &source,
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { mut int s ← 0\nfor range 0 … 4 let i { s ← s + i } }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { mut signed s ← 0\nfor range 0 … 4 let i { s ← s + i } }\n",
     )
     .unwrap();
 
@@ -591,7 +591,11 @@ fn targets_use_dispatch_precedence_and_do_not_advertise_unwired_routes() {
 fn successful_stderr_and_refusal_are_not_lost() {
     let dir = tempfile::tempdir().unwrap();
     let fixture = dir.path().join("warning.fab");
-    std::fs::write(&fixture, "main {\n    let int unused ← 1\n    print 2\n}\n").unwrap();
+    std::fs::write(
+        &fixture,
+        "main {\n    let signed unused ← 1\n    print 2\n}\n",
+    )
+    .unwrap();
     let path = dir.path().join("faber-emit-diagnosticmock");
     let caps = &schema_fixture(
         r#"{"protocol_version":1,"target":"diagnosticmock","input_tiers":[{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}]}"#,
@@ -882,7 +886,7 @@ fn external_preparation_forwards_library_home() {
     std::fs::write(provider.join("faber.toml"), "[package]\nname = \"pluginfixture8811\"\nversion = \"0.1.0\"\n\n[library]\nprovider = \"pluginfixture8811\"\n\n[paths]\nsource = \"src\"\n\n[build]\nkind = \"lib\"\ntargets = [\"rust\"]\n").unwrap();
     std::fs::write(
         provider.join("src/gradient.fab"),
-        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn marker() → int { return 1 }\n",
+        "+++\nlocale = \"en\"\n+++\n\n@ public\nfn marker() → signed { return 1 }\n",
     )
     .unwrap();
     std::fs::write(
@@ -1310,7 +1314,7 @@ mod package_tests;
 fn external_preflight_fails_closed_on_package_only_analysis_error() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("main.fab");
-    let program = "+++ toml\nlocale = \"la\"\n\n+++ faber\nfunctio value(inf x) → inf { redde x }\nfixum numerus N = praefixum {\n    si 1 ≡ 1 { mori \"limes excessus\" }\n    redde 1\n}\n";
+    let program = "+++ toml\nlocale = \"la\"\n\n+++ faber\nfunctio value(inf x) → inf { redde x }\nfixum signatus N = praefixum {\n    si 1 ≡ 1 { mori \"limes excessus\" }\n    redde 1\n}\n";
     std::fs::write(&source, program).unwrap();
     let config = faber_cli::package::product_locale_base()
         .with_target(radix::module::codegen::Target::HirFhir);
@@ -1380,7 +1384,7 @@ fn canonical_hir_matches_across_targets_and_evaluates_comptime_uniformly() {
     let source = dir.path().join("uniform.fab");
     std::fs::write(
         &source,
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst int ANSWER = comptime { return 2 + 3 }\nfn chain(f32 a, f32 b) → f32 { return (a + b) - a }\nmain { print ANSWER }\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nconst signed ANSWER = comptime { return 2 + 3 }\nfn chain(f32 a, f32 b) → f32 { return (a + b) - a }\nmain { print ANSWER }\n",
     )
     .unwrap();
     for (name, extra) in [
@@ -1491,12 +1495,12 @@ fn canonical_hir_package_matches_across_targets_and_evaluates_comptime_uniformly
     .unwrap();
     std::fs::write(
         src.join("helper.fab"),
-        "@ public\nfn value() → int { return 7 }\n",
+        "@ public\nfn value() → signed { return 7 }\n",
     )
     .unwrap();
     std::fs::write(
         src.join("main.fab"),
-        "import from \"norma:console\"\nimport from \"./helper\"\nconst int ANSWER = comptime { return helper.value() + 5 }\nfn chain(f32 a, f32 b) → f32 { return (a + b) - a }\nmain { console.out ⇇ \"§\\n\"(ANSWER) }\n",
+        "import from \"norma:console\"\nimport from \"./helper\"\nconst signed ANSWER = comptime { return helper.value() + 5 }\nfn chain(f32 a, f32 b) → f32 { return (a + b) - a }\nmain { console.out ⇇ \"§\\n\"(ANSWER) }\n",
     )
     .unwrap();
     let dump_root = dir.path().join("dumps");

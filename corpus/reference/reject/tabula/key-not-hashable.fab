@@ -34,10 +34,10 @@ check_only = true
 # See also: tabula, copia, iuncta
 # =============================================================================
 
-fn weights(map<f64, string> m) → int {
+fn weights(map<f64, string> m) → signed {
     return m.length()
 }
 
-fn members(set<list<int>> s) → int {
+fn members(set<list<signed>> s) → signed {
     return s.length()
 }

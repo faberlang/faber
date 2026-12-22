@@ -74,8 +74,8 @@ fn infinity_and_nan_literals_follow_contextual_float_width() {
 #[test]
 fn non_finite_literals_fail_closed_in_integer_contexts() {
     for source in [
-        "incipit { sit numerus bad ← ∞ }",
-        "incipit { sit numerus bad ← NaN }",
+        "incipit { sit signatus bad ← ∞ }",
+        "incipit { sit signatus bad ← NaN }",
         "incipit { sit fractus bad ← nan }",
         "incipit { sit fractus bad ← nonnumerus }",
     ] {

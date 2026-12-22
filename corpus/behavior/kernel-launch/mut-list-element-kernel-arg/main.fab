@@ -28,10 +28,10 @@ class Store<size N> {
 }
 
 class Counter {
-    mut int n = 0
+    mut signed n = 0
 
-    fn next() → int {
-        let int cur ← self.n
+    fn next() → signed {
+        let signed cur ← self.n
         self.n ← cur + 1
         return cur
     }
@@ -53,11 +53,11 @@ kernel kv_write_row<size C, size K>(tensor<f32, [K]> row, mut tensor<f32, [C, K]
     }
 }
 
-fn write_kv<size C, size K>(mut Session<size C, size K> sess, int idx, tensor<f32, [K]> k, i32 pos) → void {
+fn write_kv<size C, size K>(mut Session<size C, size K> sess, signed idx, tensor<f32, [K]> k, i32 pos) → void {
     kv_write_row(k, mut sess.full_kv.keys[idx], pos)
 }
 
-fn write_slot<size N>(tensor<f32, [N]> src, mut Store<size N> store, int idx) → void {
+fn write_slot<size N>(tensor<f32, [N]> src, mut Store<size N> store, signed idx) → void {
     scale_vec(src, mut store.slots[idx].value)
 }
 

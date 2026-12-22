@@ -36,24 +36,24 @@ import from "norma:console"
 #   Runner: a call through a function value passes arguments exactly as a
 #   direct call does, so a `mut` parameter is written through to the caller.
 
-fn peek(list<int> xs) → void {
+fn peek(list<signed> xs) → void {
     console.out ⇇ "§\n"(xs.length())
 }
 
-fn apply((list<int>) → void f, list<int> xs) → void {
+fn apply((list<signed>) → void f, list<signed> xs) → void {
     f(xs)
 }
 
-fn twice(int n) → int {
+fn twice(signed n) → signed {
     return n * 2
 }
 
 main {
-    mut list<int> a ← [1, 2, 3]
+    mut list<signed> a ← [1, 2, 3]
     apply(peek, a)
-    let (list<int>) → void g ← peek
+    let (list<signed>) → void g ← peek
     g(a)
-    let (int) → int t ← twice
+    let (signed) → signed t ← twice
     console.out ⇇ "§\n"(t(21))
 }
 

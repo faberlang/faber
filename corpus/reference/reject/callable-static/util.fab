@@ -12,15 +12,15 @@ no_expected = "prints-nothing"
 
 +++ faber
 @ public
-fn helper(int x) → int {
+fn helper(signed x) → signed {
     return x + 1
 }
 
 @ public
 class Worker {
-    let int bias
+    let signed bias
 
-    fn run(int x) → int {
+    fn run(signed x) → signed {
         return x + self.bias
     }
 }

@@ -217,7 +217,7 @@ fn host(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → f32 {{
 fn a_shape_query_after_a_launch_is_silent() {
     let source = format!(
         r"{KERNELS}
-fn host(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → int {{
+fn host(tensor<f32, [4]> src, mut tensor<f32, [4]> out) → signed {{
     do batch {{
         fill(src, mut out)
         return out.length()

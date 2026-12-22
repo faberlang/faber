@@ -34,7 +34,7 @@ fn make<elem, size N>() → vector<elem, [_]> {
     panic "infer width stub"
 }
 
-fn inferSmoke() → int {
+fn inferSmoke() → signed {
     return 0
 }
 

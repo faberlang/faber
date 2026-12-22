@@ -46,7 +46,7 @@ fn mask(width: u32) -> u64 {
 /// The width and signedness of a fixed integer type, `int` included.
 fn integer_shape(ty: &Type) -> Option<(u32, bool)> {
     let width = match ty {
-        Type::Primitive(Primitive::Int) => return Some((64, true)),
+        Type::Primitive(Primitive::Int | Primitive::Signed) => return Some((64, true)),
         Type::SizedNumeric(Primitive::Int, width)
         | Type::ModularWord(width)
         | Type::SaturatingWord(width) => width,

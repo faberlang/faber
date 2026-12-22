@@ -25,21 +25,21 @@ class Emitter {
     mut list<string> lines
     mut list<string> pre_stmts
     mut map<string, bool> helpers
-    mut list<map<int, bool>> frag_scopes
+    mut list<map<signed, bool>> frag_scopes
     mut msl_facts.Facts facts
     mut list<string> hoisted_decls
     mut map<string, string> hoisted_scalars
     mut map<string, bool> hoisted_lanes
-    mut int next_hoisted_scalar
-    mut int depth
-    mut int next_tmp
+    mut signed next_hoisted_scalar
+    mut signed depth
+    mut signed next_tmp
 
     fn hoist_scalar(string name, string msl_ty, string read_expr) → string {
         if self.hoisted_scalars.has(name) {
             return self.hoisted_scalars.get(name) ⁇ read_expr
         }
 
-        let int idx ← self.next_hoisted_scalar
+        let signed idx ← self.next_hoisted_scalar
         self.next_hoisted_scalar ← idx + 1
         let string ident ← "kir_stage_scalar_§"(idx)
         self.hoisted_scalars.put(name, ident)
@@ -59,26 +59,26 @@ class Emitter {
     }
 
     fn push_frag_scope() → void {
-        let map<int, bool> fresh ← empty
+        let map<signed, bool> fresh ← empty
         self.frag_scopes.append(fresh)
     }
 
     fn pop_frag_scope() → void {
-        let int n ← self.frag_scopes.length()
+        let signed n ← self.frag_scopes.length()
 
         if n ≻ 1 {
             self.frag_scopes ← self.frag_scopes[0 ‥ n - 1]
         }
     }
 
-    fn declare_frag(int frag_id) → bool {
+    fn declare_frag(signed frag_id) → bool {
         for from self.frag_scopes let scope {
             if scope.has(frag_id) {
                 return false
             }
         }
 
-        let int top ← self.frag_scopes.length() - 1
+        let signed top ← self.frag_scopes.length() - 1
         self.frag_scopes[top].put(frag_id, true)
         return true
     }
@@ -94,7 +94,7 @@ class Emitter {
     }
 
     fn tmp() → string {
-        let int id ← self.next_tmp
+        let signed id ← self.next_tmp
         self.next_tmp ← id + 1
         return "kir_t§"(id)
     }
@@ -141,11 +141,11 @@ class Emitter {
         self.line("return;")
     }
 
-    fn node(int id) → body.Node {
+    fn node(signed id) → body.Node {
         return self.decoded.nodes[id]
     }
 
-    fn node_type(int id) → msl_types.ValueType {
+    fn node_type(signed id) → msl_types.ValueType {
         return self.typing.node_types[id]
     }
 
@@ -185,21 +185,21 @@ class Emitter {
         return "static_cast<uint>(§)"(raw_idx)
     }
 
-    fn size_expr(int size_node) → string ⇥ protocol.EmitError {
+    fn size_expr(signed size_node) → string ⇥ protocol.EmitError {
         return msl_bindings.emit_size_expr(self.tree, size_node, self.ctx, mut self.helpers)
     }
 }
 
 @ public {}
 fn new_emitter(sexp.Tree tree, body.Body decoded, msl_bindings.StageContext ctx, msl_typing.StageAnalysis typing) → Emitter {
-    let map<int, bool> root_scope ← empty
+    let map<signed, bool> root_scope ← empty
     let msl_facts.Facts facts ← msl_facts.new_facts(decoded, typing, ctx.wg_x, ctx.wg_y, ctx.wg_z, ctx.grid_x, ctx.grid_y, ctx.grid_z)
     return Emitter { tree ← tree, decoded ← decoded, ctx ← ctx, typing ← typing, lines ← empty, pre_stmts ← empty, helpers ← empty, frag_scopes ← [root_scope], facts ← facts, hoisted_decls ← empty, hoisted_scalars ← empty, hoisted_lanes ← empty, next_hoisted_scalar ← 0, depth ← 1, next_tmp ← 0 }
 }
 
 @ public {}
 fn vector_aligned(body.Node node, string elem_scalar) → bool {
-    let int lanes ← when node.width ≡ "W2" then 2 else 4
-    let int need_bytes ← msl_types.scalar_size_bytes(elem_scalar) * lanes
+    let signed lanes ← when node.width ≡ "W2" then 2 else 4
+    let signed need_bytes ← msl_types.scalar_size_bytes(elem_scalar) * lanes
     return node.align ≡ "Bytes" and node.align_bytes ≽ need_bytes
 }

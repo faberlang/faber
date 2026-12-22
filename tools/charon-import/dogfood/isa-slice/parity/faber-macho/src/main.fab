@@ -8,7 +8,7 @@ import from "./types"
 
 fn byte_hex(u8 b) → string {
     let string hex ← "0123456789abcdef"
-    let int v ← b ↦ int
+    let signed v ← b ↦ signed
     let string hi ← hex.slice(v / 16, v / 16 + 1) ⊥ "0"
     let string lo ← hex.slice(v % 16, v % 16 + 1) ⊥ "0"
     return hi + lo

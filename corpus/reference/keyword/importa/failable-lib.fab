@@ -36,11 +36,11 @@ import from "norma:console"
 
 @ public
 class S {
-    mut int n = 0
+    mut signed n = 0
 }
 
 @ public
-fn f(int x) → S ⇥ string {
+fn f(signed x) → S ⇥ string {
     if x ≺ 0 {
         throw "negative"
     }

@@ -11,15 +11,15 @@ import from "norma:console"
 # Declarations named like reserved words of the target language (`void`,
 # `delete`, `typeof`) keep their source spelling for callers: the
 # call sites and the declarations agree whatever the target renames.
-fn void() → int {
+fn void() → signed {
     return 1
 }
 
-fn delete(int n) → int {
+fn delete(signed n) → signed {
     return n + 2
 }
 
-fn typeof(int n) → int {
+fn typeof(signed n) → signed {
     return n * 3
 }
 

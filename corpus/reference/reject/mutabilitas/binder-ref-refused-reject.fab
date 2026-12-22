@@ -24,7 +24,7 @@ import from "norma:console"
 # local or a parameter, not for a loop binder.
 
 main {
-    let list<int> xs ← [1, 2, 3]
+    let list<signed> xs ← [1, 2, 3]
 
     for from xs ref x {
         console.out ⇇ "§\n"(x)

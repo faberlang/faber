@@ -44,7 +44,7 @@ impl KeywordPack for EnPack {
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
         match text {
-            "int" => Some("numerus"),
+            "signed" => Some("signatus"),
             "none" => Some("nihil"),
             _ => None,
         }
@@ -63,12 +63,12 @@ fn retired_issue_reported(result: &ParseResult) -> bool {
 
 #[test]
 fn la_declared_nihil_variable_reads_as_the_binding() {
-    let _ = parse_ok_la("functio f() {\n    varia numerus nihil ← 1\n    scribe nihil\n}\n");
+    let _ = parse_ok_la("functio f() {\n    varia signatus nihil ← 1\n    scribe nihil\n}\n");
 }
 
 #[test]
 fn en_declared_nihil_variable_reads_as_the_binding() {
-    let result = parse_en("fn f() {\n    mut int nihil ← 1\n    print nihil\n}\n");
+    let result = parse_en("fn f() {\n    mut signed nihil ← 1\n    print nihil\n}\n");
     assert!(
         result.success(),
         "declared `nihil` must read as a variable: {:?}",
@@ -114,12 +114,12 @@ fn en_bare_none_in_value_position_reports_the_null_value_hint() {
 
 #[test]
 fn en_declared_none_variable_reads_as_the_binding() {
-    let result = parse_en("fn f() {\n    mut int none ← 1\n    print none\n}\n");
+    let result = parse_en("fn f() {\n    mut signed none ← 1\n    print none\n}\n");
     assert!(result.success(), "{:?}", result.errors);
 }
 
 #[test]
 fn en_bound_localized_name_does_not_bind_canonical_name() {
-    let result = parse_en("fn f() {\n    mut int none ← 1\n    print nihil\n}\n");
+    let result = parse_en("fn f() {\n    mut signed none ← 1\n    print nihil\n}\n");
     assert!(retired_issue_reported(&result), "{:?}", result.errors);
 }

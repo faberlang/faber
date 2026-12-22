@@ -66,7 +66,7 @@ fn vector_chain_ending_in_a_scalar_result_checks() {
 #[test]
 fn list_intrinsic_chain_into_a_numeric_twin_checks() {
     accepted_in_en(
-        "fn t(list<int> xs) → int {
+        "fn t(list<signed> xs) → signed {
     return xs.sorted().length().added(1)
 }",
     );
@@ -75,7 +75,7 @@ fn list_intrinsic_chain_into_a_numeric_twin_checks() {
 #[test]
 fn list_length_into_a_numeric_twin_checks() {
     accepted_in_en(
-        "fn t(list<int> xs) → int {
+        "fn t(list<signed> xs) → signed {
     return xs.length().added(1)
 }",
     );
@@ -84,7 +84,7 @@ fn list_length_into_a_numeric_twin_checks() {
 #[test]
 fn text_intrinsic_chain_into_a_numeric_twin_checks() {
     accepted_in_en(
-        "fn t(string s) → int {
+        "fn t(string s) → signed {
     return s.trim().length().added(1)
 }",
     );

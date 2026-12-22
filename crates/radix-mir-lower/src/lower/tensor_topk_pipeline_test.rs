@@ -9,7 +9,7 @@ use super::*;
 #[test]
 fn tensor_topk_lowers_to_distinct_mir_op_and_never_enters_list_lowering() {
     let en_source = r#"
-fn demo(tensor<f32, [4]> v, tensor<f32, [2, 5, 3]> t, list<int> xs) → int {
+fn demo(tensor<f32, [4]> v, tensor<f32, [2, 5, 3]> t, list<signed> xs) → signed {
     let [v1, i1] ← v.topk<size 2>()
     let [v2, i2] ← t.topk<size 3, via asc>(axis 1)
     let [v3, i3] ← t.topk<size 0, via desc>(axis 0)
@@ -55,7 +55,7 @@ fn demo(tensor<f32, [4]> v, tensor<f32, [2, 5, 3]> t, list<int> xs) → int {
     });
 
     let la_source = r#"
-functio demo(tensor<f32, [2, 4]> m) → numerus {
+functio demo(tensor<f32, [2, 4]> m) → signatus {
     sit [vals, idxs] ← m.topk<magnitudo 2, via ascendens>(axis 1)
     redde idxs.longitudo()
 }

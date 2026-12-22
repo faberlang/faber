@@ -11,14 +11,14 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn start() → int {
+fn start() → signed {
     console.out ⇇ "§\n"(42)
     return 0
 }
 
 main {
-    let list<int> input ← [2, 4, 6]
-    mut list<int> output ← [0, 0, 0]
+    let list<signed> input ← [2, 4, 6]
+    mut list<signed> output ← [0, 0, 0]
 
     for from input[start() ‥ 3] at [i] thread lane let value {
         output[i] ← value
@@ -34,7 +34,7 @@ main {
 
     console.out ⇇ "§\n"(output[0])
 
-    mut list<int> untouched ← [9]
+    mut list<signed> untouched ← [9]
 
     for from input[0 ‥ 0] at [i] thread lane let value {
         untouched[i] ← value

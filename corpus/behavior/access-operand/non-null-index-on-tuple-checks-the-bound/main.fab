@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E1082"]
 
 +++ faber
-functio past(iuncta<numerus, textus> t) → numerus {
-    sit numerus s ← t![5]
+functio past(iuncta<signatus, textus> t) → signatus {
+    sit signatus s ← t![5]
     redde s
 }

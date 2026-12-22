@@ -4,11 +4,11 @@ locale = "la"
 diagnostics = ["E0836"]
 
 +++ faber
-functio fetch() fiet → numerus ⇥ textus {
+functio fetch() fiet → signatus ⇥ textus {
   iace "bad"
 }
 
-functio caller() fiet → numerus {
+functio caller() fiet → signatus {
   sit _ value ↢ fetch()
   redde value
 }

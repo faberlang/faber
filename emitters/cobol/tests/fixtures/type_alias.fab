@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-type Count = int
+type Count = signed
 
 type Flag = bool
 

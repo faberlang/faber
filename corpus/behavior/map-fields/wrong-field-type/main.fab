@@ -3,6 +3,6 @@ locale = "la"
 diagnostics = ["E1853"]
 
 +++ faber
-functio f(ratio<aetas: numerus, nomen: textus> r) → ratio<aetas: numerus, nomen: textus> {
+functio f(ratio<aetas: signatus, nomen: textus> r) → ratio<aetas: signatus, nomen: textus> {
     redde mapa ex r sit x { redde "textus" }
 }

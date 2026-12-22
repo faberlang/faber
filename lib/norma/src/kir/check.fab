@@ -33,7 +33,7 @@ fn same_type_header(program.TypeInfo a, program.TypeInfo b) → bool {
 }
 
 # Compare semantic types rather than wire key order or arena indices.
-fn same_type(sexp.Tree tree, int left, int right) → bool ⇥ target.TargetError {
+fn same_type(sexp.Tree tree, signed left, signed right) → bool ⇥ target.TargetError {
     reject left ≺ 0 or right ≺ 0 throw variant InvalidReference { reason ← "invalid type reference" }
     let program.TypeInfo a ← program.decode_type(tree, left)
     let program.TypeInfo b ← program.decode_type(tree, right)
@@ -54,7 +54,7 @@ fn same_type(sexp.Tree tree, int left, int right) → bool ⇥ target.TargetErro
     return true
 }
 
-fn same_element(sexp.Tree tree, int left, int right) → bool ⇥ target.TargetError {
+fn same_element(sexp.Tree tree, signed left, signed right) → bool ⇥ target.TargetError {
     reject left ≺ 0 or right ≺ 0 throw variant InvalidReference { reason ← "invalid element reference" }
     let program.ElementType a ← program.decode_element(tree, left)
     let program.ElementType b ← program.decode_element(tree, right)
@@ -66,7 +66,7 @@ fn same_element(sexp.Tree tree, int left, int right) → bool ⇥ target.TargetE
     return true
 }
 
-fn contains_var(list<int> vars, int id) → bool {
+fn contains_var(list<signed> vars, signed id) → bool {
     for from vars let var {
         if var ≡ id then return true
     }
@@ -74,8 +74,8 @@ fn contains_var(list<int> vars, int id) → bool {
     return false
 }
 
-fn copy_ints(list<int> source) → list<int> {
-    mut list<int> out ← empty
+fn copy_ints(list<signed> source) → list<signed> {
+    mut list<signed> out ← empty
 
     for from source let item {
         out.append(item)
@@ -102,7 +102,7 @@ fn check_place_ref(body.Node node, StagePlaces places) → void ⇥ target.Targe
     }
 }
 
-fn check_expr(body.Body decoded, int id, list<int> vars, StagePlaces places) → void ⇥ target.TargetError {
+fn check_expr(body.Body decoded, signed id, list<signed> vars, StagePlaces places) → void ⇥ target.TargetError {
     let body.Node node ← decoded.nodes[id]
 
     if node.role ≡ "place" {
@@ -120,36 +120,36 @@ fn check_expr(body.Body decoded, int id, list<int> vars, StagePlaces places) →
     }
 }
 
-fn bind_var(mut list<int> vars, int var_id) → void ⇥ target.TargetError {
+fn bind_var(mut list<signed> vars, signed var_id) → void ⇥ target.TargetError {
     reject contains_var(vars, var_id) throw variant InvalidReference { reason ← "duplicate variable" }
     vars.append(var_id)
 }
 
-fn check_for_stmt(body.Body decoded, body.Node stmt, list<int> vars, list<int> mutable_vars, StagePlaces places) → void ⇥ target.TargetError {
+fn check_for_stmt(body.Body decoded, body.Node stmt, list<signed> vars, list<signed> mutable_vars, StagePlaces places) → void ⇥ target.TargetError {
     check_expr(decoded, stmt.children[0], vars, places)
     check_expr(decoded, stmt.children[1], vars, places)
-    mut list<int> loop_vars ← copy_ints(vars)
+    mut list<signed> loop_vars ← copy_ints(vars)
     bind_var(mut loop_vars, stmt.var)
     check_block(decoded, stmt.children[2], loop_vars, mutable_vars, places)
 }
 
-fn check_fold_stmt(body.Body decoded, body.Node stmt, mut list<int> vars, StagePlaces places) → void ⇥ target.TargetError {
+fn check_fold_stmt(body.Body decoded, body.Node stmt, mut list<signed> vars, StagePlaces places) → void ⇥ target.TargetError {
     let body.FoldMeta fold ← decoded.folds[stmt.meta]
-    mut list<int> domain_vars ← copy_ints(vars)
+    mut list<signed> domain_vars ← copy_ints(vars)
     bind_var(mut domain_vars, fold.domain_index)
     check_expr(decoded, stmt.children[0], domain_vars, places)
     bind_var(mut vars, fold.result)
 }
 
-fn check_scan_stmt(body.Body decoded, body.Node stmt, list<int> vars, StagePlaces places) → void ⇥ target.TargetError {
+fn check_scan_stmt(body.Body decoded, body.Node stmt, list<signed> vars, StagePlaces places) → void ⇥ target.TargetError {
     let body.ScanMeta scan ← decoded.scans[stmt.meta]
-    mut list<int> domain_vars ← copy_ints(vars)
+    mut list<signed> domain_vars ← copy_ints(vars)
     bind_var(mut domain_vars, scan.domain_index)
     check_expr(decoded, stmt.children[0], domain_vars, places)
     check_expr(decoded, stmt.children[1], domain_vars, places)
 }
 
-fn check_atomic_stmt(body.Body decoded, body.Node stmt, mut list<int> vars, StagePlaces places) → void ⇥ target.TargetError {
+fn check_atomic_stmt(body.Body decoded, body.Node stmt, mut list<signed> vars, StagePlaces places) → void ⇥ target.TargetError {
     for from stmt.children let child {
         check_expr(decoded, child, vars, places)
     }
@@ -159,7 +159,7 @@ fn check_atomic_stmt(body.Body decoded, body.Node stmt, mut list<int> vars, Stag
     if atomic.has_result then bind_var(mut vars, atomic.result)
 }
 
-fn check_assign_stmt(body.Body decoded, body.Node stmt, list<int> vars, list<int> mutable_vars, StagePlaces places) → void ⇥ target.TargetError {
+fn check_assign_stmt(body.Body decoded, body.Node stmt, list<signed> vars, list<signed> mutable_vars, StagePlaces places) → void ⇥ target.TargetError {
     for from stmt.children let child {
         check_expr(decoded, child, vars, places)
     }
@@ -168,7 +168,7 @@ fn check_assign_stmt(body.Body decoded, body.Node stmt, list<int> vars, list<int
     require contains_var(mutable_vars, stmt.var) throw variant InvalidReference { reason ← "assignment to immutable variable" }
 }
 
-fn check_stmt(body.Body decoded, body.Node stmt, mut list<int> vars, mut list<int> mutable_vars, StagePlaces places) → void ⇥ target.TargetError {
+fn check_stmt(body.Body decoded, body.Node stmt, mut list<signed> vars, mut list<signed> mutable_vars, StagePlaces places) → void ⇥ target.TargetError {
     switch stmt.kind {
         case "If" {
             check_expr(decoded, stmt.children[0], vars, places)
@@ -200,9 +200,9 @@ fn check_stmt(body.Body decoded, body.Node stmt, mut list<int> vars, mut list<in
     }
 }
 
-fn check_block(body.Body decoded, int id, list<int> inherited, list<int> inherited_mutable, StagePlaces places) → void ⇥ target.TargetError {
-    mut list<int> vars ← copy_ints(inherited)
-    mut list<int> mutable_vars ← copy_ints(inherited_mutable)
+fn check_block(body.Body decoded, signed id, list<signed> inherited, list<signed> inherited_mutable, StagePlaces places) → void ⇥ target.TargetError {
+    mut list<signed> vars ← copy_ints(inherited)
+    mut list<signed> mutable_vars ← copy_ints(inherited_mutable)
 
     for from decoded.nodes[id].children let stmt_id {
         check_stmt(decoded, decoded.nodes[stmt_id], mut vars, mut mutable_vars, places)
@@ -284,7 +284,7 @@ fn check_kernel_stage(sexp.Tree tree, program.Stage stage, map<string, bool> scr
     let map<string, bool> buffers ← collect_param_buffers(ps)
     let _ places ← StagePlaces { buffers ← buffers, shared_arrays ← array_name_set(stage.work.shared_arrays), private_arrays ← array_name_set(stage.work.private_arrays), scratch ← scratch_names }
     let body.Body decoded ← body_decode.decode(tree, stage.work.body, limits)
-    let list<int> no_vars ← empty
+    let list<signed> no_vars ← empty
     check_block(decoded, 0, no_vars, no_vars, places)
 }
 

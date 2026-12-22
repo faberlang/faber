@@ -23,7 +23,7 @@ check_only = true
 # assignment; declare the binder `mut` to write through it.
 
 class P {
-    mut int x = 0
+    mut signed x = 0
 }
 
 main {

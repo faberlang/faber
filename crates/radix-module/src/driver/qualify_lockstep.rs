@@ -31,7 +31,7 @@ fn ts_integer_range(types: &TypeTable, expr: &HirExpression) -> bool {
     fn integer(types: &TypeTable, ty: TypeId) -> bool {
         match types.get(types.peel_access_marker(ty).1) {
             Type::Alias(_, inner) => integer(types, *inner),
-            Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _) => true,
+            Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _) => true,
             _ => false,
         }
     }

@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn double(int n) → int {
+fn double(signed n) → signed {
     return n + n
 }
 

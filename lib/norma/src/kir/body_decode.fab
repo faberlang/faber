@@ -18,10 +18,10 @@ import from "norma:kir/body_meta" let bm
 import from "norma:kir/body_stmt" let bs
 import from "norma:kir/body_expr" let be
 
-fn decode_block(sexp.Tree tree, int id, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
+fn decode_block(sexp.Tree tree, signed id, body.Pending item, mut list<body.Pending> queue) → body.Node ⇥ wire.WireError {
     mut body.NodeDraft d ← body.new_draft("Block", "block")
     wire.expect_tag(tree, id, "array")
-    let int count ← wire.arity(tree, id)
+    let signed count ← wire.arity(tree, id)
 
     for range 1 ‥ count let i {
         bm.push(mut queue, mut d.children, wire.child(tree, id, i), "stmt", item.depth + 1, item.budget, item.max_depth)
@@ -52,13 +52,13 @@ fn classify_wire_error(wire.WireError err) → target.TargetError {
 }
 
 @ public
-fn decode(sexp.Tree tree, int id, body.Limits limits) → body.Body ⇥ target.TargetError {
+fn decode(sexp.Tree tree, signed id, body.Limits limits) → body.Body ⇥ target.TargetError {
     reject limits.nodes ≺ 1 or limits.depth ≺ 0 throw variant LimitExceeded { reason ← "invalid body limits" }
     mut list<body.Pending> queue ← [body.Pending { wire_node ← id, role ← "block", depth ← 0, budget ← limits.nodes, max_depth ← limits.depth }]
     mut list<body.Node> nodes ← empty
     mut _ tables ← body.Tables { folds ← empty, scans ← empty, frags ← empty, epilogues ← empty, matmuls ← empty, atomics ← empty }
-    mut map<int, bool> seen ← empty
-    mut int i ← 0
+    mut map<signed, bool> seen ← empty
+    mut signed i ← 0
 
     for ∞ while i ≺ queue.length() {
         reject queue.length() ≻ limits.nodes or queue[i].depth ≻ limits.depth throw variant LimitExceeded { reason ← "body limit exceeded" }

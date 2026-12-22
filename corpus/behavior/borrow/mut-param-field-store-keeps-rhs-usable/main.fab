@@ -19,14 +19,14 @@ fn touch(mut State st) → void {
     st.recent.append("touched")
 }
 
-fn update(mut State st, string raw) → int {
+fn update(mut State st, string raw) → signed {
     let string ss ← "§"(raw)
     st.speech_state ← ss
-    let int s_len ← ss.length()
+    let signed s_len ← ss.length()
 
     mut list<string> next ← ["a"]
     st.recent ← next
-    let int r_len ← st.recent.length()
+    let signed r_len ← st.recent.length()
 
     let Cfg cfg ← Cfg {}
     st.config ← cfg
@@ -36,7 +36,7 @@ fn update(mut State st, string raw) → int {
 
 main {
     mut State st ← State {}
-    let int total ← update(mut st, "ready")
+    let signed total ← update(mut st, "ready")
     console.out ⇇ "§ § §\n"(total, st.speech_state, st.recent.length())
 }
 

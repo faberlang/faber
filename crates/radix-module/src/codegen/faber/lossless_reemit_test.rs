@@ -75,7 +75,7 @@ fn assert_fixed_point(emitted: &str, locale: &str) {
 fn trailing_comments_survive_statements_declarations_and_block_openers() {
     let source = format!(
         "{EN}fn run() {{ # block opener comment\n\
-             let int answer ← 1 # declaration comment\n\
+             let signed answer ← 1 # declaration comment\n\
              print answer # statement comment\n\
          }}\n"
     );
@@ -252,10 +252,10 @@ fn top_level_tests_stay_outside_suites() {
 
 #[test]
 fn errors_modifier_binding_stays_in_the_signature() {
-    let source = format!("{EN}fn parse(string raw) errors failure → int {{\n    return 0\n}}\n");
+    let source = format!("{EN}fn parse(string raw) errors failure → signed {{\n    return 0\n}}\n");
     let emitted = reemit(&source, "en");
     assert!(
-        emitted.contains("fn parse(string raw) errors failure → int {"),
+        emitted.contains("fn parse(string raw) errors failure → signed {"),
         "the `errors` binding must re-emit in the signature:\n{emitted}"
     );
     assert_fixed_point(&emitted, "en");
@@ -284,7 +284,7 @@ fn modifier_binding_keeps_its_own_kind_and_order() {
 
 #[test]
 fn modifier_bindings_survive_locale_conversion() {
-    let source = format!("{EN}fn parse(string raw) errors failure → int {{\n    return 0\n}}\n");
+    let source = format!("{EN}fn parse(string raw) errors failure → signed {{\n    return 0\n}}\n");
     let la = reemit(&source, "la");
     assert!(la.contains("errata failure"), "{la}");
     let back = reemit(&la, "en");
@@ -293,15 +293,15 @@ fn modifier_bindings_survive_locale_conversion() {
 
 #[test]
 fn method_modifier_binding_stays_in_the_signature() {
-    let source = format!("{EN}class Box {{\n    fn probe() errors failure → int {{\n        return 0\n    }}\n}}\n");
+    let source = format!("{EN}class Box {{\n    fn probe() errors failure → signed {{\n        return 0\n    }}\n}}\n");
     let emitted = reemit(&source, "en");
-    assert!(emitted.contains("fn probe() errors failure → int {"), "{emitted}");
+    assert!(emitted.contains("fn probe() errors failure → signed {"), "{emitted}");
     assert_fixed_point(&emitted, "en");
 }
 
 #[test]
 fn function_without_modifier_bindings_is_unchanged() {
-    let source = format!("{EN}fn plain(string raw) → int {{\n    return 0\n}}\n");
+    let source = format!("{EN}fn plain(string raw) → signed {{\n    return 0\n}}\n");
     let emitted = reemit(&source, "en");
     assert!(!emitted.contains("errors") && !emitted.contains("options"), "{emitted}");
 }
@@ -324,8 +324,8 @@ fn record_annotation_keeps_its_hole_and_authored_order() {
 #[test]
 fn record_annotation_keeps_authored_field_order() {
     let source = format!(
-        "{EN}main {{\n    let record<w: int, g: _> hole ← record<g: f32, w: int> {{ g = 1.0, w = 2 }}\n    print hole.w\n}}\n"
+        "{EN}main {{\n    let record<w: signed, g: _> hole ← record<g: f32, w: int> {{ g = 1.0, w = 2 }}\n    print hole.w\n}}\n"
     );
     let emitted = reemit(&source, "en");
-    assert!(emitted.contains("record<w: int, g: _> hole"), "{emitted}");
+    assert!(emitted.contains("record<w: signed, g: _> hole"), "{emitted}");
 }

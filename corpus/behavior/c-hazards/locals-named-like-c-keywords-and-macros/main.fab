@@ -8,19 +8,19 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn keep(int value) → int {
-    let int p_value ← 100
+fn keep(signed value) → signed {
+    let signed p_value ← 100
     return value + p_value
 }
 
 main {
-    let int char ← 1
-    let int goto ← 2
-    let int stdout ← 3
-    let int INT64_MAX ← 4
-    let int NULL ← 5
-    let int printf ← 6
-    let int main_ ← 7
+    let signed char ← 1
+    let signed goto ← 2
+    let signed stdout ← 3
+    let signed INT64_MAX ← 4
+    let signed NULL ← 5
+    let signed printf ← 6
+    let signed main_ ← 7
     console.out ⇇ "§ § § §\n"(char, goto, stdout, INT64_MAX)
     console.out ⇇ "§\n"(NULL + printf + main_)
     console.out ⇇ "§\n"(keep(2))

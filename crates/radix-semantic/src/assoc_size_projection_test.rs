@@ -217,15 +217,15 @@ fn assoc_size_projection_bracketed_extents() {
             DiagnosticId::AssocSizeMemberUnknown,
         ),
         (
-            "functio f(numerus M, tensor<f32, [M.D]> x) {}",
+            "functio f(signatus M, tensor<f32, [M.D]> x) {}",
             DiagnosticId::AssocSizeParamUnbounded,
         ),
         (
-            "genus Holder { varia numerus M functio f(tensor<f32, [M.D]> x) {} }",
+            "genus Holder { varia signatus M functio f(tensor<f32, [M.D]> x) {} }",
             DiagnosticId::AssocSizeParamUnbounded,
         ),
         (
-            "implendum A { functio D() → numerus }\nfunctio f<M implet A>(tensor<f32, [M.D]> x) {}",
+            "implendum A { functio D() → signatus }\nfunctio f<M implet A>(tensor<f32, [M.D]> x) {}",
             DiagnosticId::AssocSizeMemberUnknown,
         ),
     ] {

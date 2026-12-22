@@ -12,12 +12,12 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Row {
-    mut int n
+    mut signed n
 }
 
 main {
     mut list<Row> rows ← [Row { n = 1 }]
-    mut int i ← 1
+    mut signed i ← 1
     i ← i + 5
     rows[i].n ← 4
     console.out ⇇ "§\n"(rows)

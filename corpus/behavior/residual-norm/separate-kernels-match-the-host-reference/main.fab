@@ -34,8 +34,8 @@ fn norm_rows(tensor<f32, [2, 4]> nrx, tensor<f32, [4]> nrw, mut tensor<f32, [2, 
 }
 
 # The residual is dyadic, so the exact f32 sums are the reference.
-fn residual_bad(tensor<f32, [2, 4]> xa, tensor<f32, [2, 4]> xb, tensor<f32, [2, 4]> res) → int {
-    mut int bad ← 0
+fn residual_bad(tensor<f32, [2, 4]> xa, tensor<f32, [2, 4]> xb, tensor<f32, [2, 4]> res) → signed {
+    mut signed bad ← 0
 
     for exclusive 2 let t {
         for exclusive 4 let j {
@@ -50,8 +50,8 @@ fn residual_bad(tensor<f32, [2, 4]> xa, tensor<f32, [2, 4]> xb, tensor<f32, [2, 
 
 # RMSNorm recompute in f64 from the exact residual:
 # out = x * w / sqrt(mean(x^2) + eps), tolerance 1e-5 + 1e-4 * |want|.
-fn norm_bad(tensor<f32, [2, 4]> res, tensor<f32, [2, 4]> base, tensor<f32, [4]> w, f32 eps) → int {
-    mut int bad ← 0
+fn norm_bad(tensor<f32, [2, 4]> res, tensor<f32, [2, 4]> base, tensor<f32, [4]> w, f32 eps) → signed {
+    mut signed bad ← 0
 
     for exclusive 2 let t {
         mut f64 sumsq ← 0.0

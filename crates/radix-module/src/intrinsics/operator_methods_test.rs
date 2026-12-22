@@ -104,7 +104,7 @@ fn rejects_imperativus_negate_on_const_receiver() {
 fn rejects_imperativus_bit_and_assign_on_const_receiver() {
     rejects_imperativus_on_const(
         r"incipit {
-    sit numerus x ← 1
+    sit signatus x ← 1
     x.coniunge(2)
 }",
     );

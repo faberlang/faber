@@ -7,57 +7,57 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn item(int n) → int {
+fn item(signed n) → signed {
     console.out ⇇ "§\n"(n)
     return n
 }
 
-fn fallback() → list<int> {
+fn fallback() → list<signed> {
     console.out ⇇ "§\n"("fallback")
     return [item(7), item(8)]
 }
 
-fn empty_items() → list<int> {
+fn empty_items() → list<signed> {
     return empty
 }
 
-fn forward() → list<int> {
+fn forward() → list<signed> {
     return fallback()
 }
 
-fn descend(int n) → list<int> {
+fn descend(signed n) → list<signed> {
     if n ≼ 0 then return [17]
 
     return descend(n - 1)
 }
 
-fn varying(int n) → list<int> {
+fn varying(signed n) → list<signed> {
     if n ≡ 0 then return [41]
 
     return [42, 43]
 }
 
-fn index() → int {
+fn index() → signed {
     console.out ⇇ "§\n"("index")
     return 1
 }
 
-fn count(list<int> xs) → int {
+fn count(list<signed> xs) → signed {
     return xs.length()
 }
 
-fn choose(int ∪ none value) → int {
+fn choose(signed ∪ none value) → signed {
     return value coalesce count([item(11)])
 }
 
-fn choose_return(int ∪ none value) → int {
+fn choose_return(signed ∪ none value) → signed {
     return value coalesce forward().length()
 }
 
 main {
     for exclusive 2 let iteration {
-        let int ∪ none present ← 9
-        let int ∪ none absent ← null
+        let signed ∪ none present ← 9
+        let signed ∪ none absent ← null
         console.out ⇇ "§\n"(choose(present))
         console.out ⇇ "§\n"(choose(absent))
         console.out ⇇ "§\n"(choose_return(present))
@@ -65,14 +65,14 @@ main {
         console.out ⇇ "§\n"(empty_items().length())
         console.out ⇇ "§\n"(descend(2).get(0) coalesce -1)
         console.out ⇇ "§\n"(varying(iteration).length())
-        mut list<int> starts_empty ← empty_items()
+        mut list<signed> starts_empty ← empty_items()
         starts_empty.append(13)
         starts_empty[0] ← item(14)
         console.out ⇇ "§\n"(starts_empty[0])
         console.out ⇇ "§\n"(count([item(1), item(2)]))
-        let list<int> xs ← [item(3), count([item(4)])]
+        let list<signed> xs ← [item(3), count([item(4)])]
         console.out ⇇ "§\n"(xs.length())
-        mut list<int> ys ← [item(5), item(6)]
+        mut list<signed> ys ← [item(5), item(6)]
         ys.append(9)
         console.out ⇇ "§\n"(ys.length())
         console.out ⇇ "§\n"(fallback().get(index()) coalesce -1)
@@ -81,7 +81,7 @@ main {
             console.out ⇇ "§\n"(x)
         }
 
-        mut list<int> made ← forward()
+        mut list<signed> made ← forward()
         made.append(12)
 
         for from made let x {

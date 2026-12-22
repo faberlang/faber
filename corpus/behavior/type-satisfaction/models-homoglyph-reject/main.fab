@@ -3,6 +3,6 @@ locale = "en"
 diagnostics = ["E0079"]
 
 +++ faber
-fn probe(int ∪ string x) → bool {
-    return x ⊧ int
+fn probe(signed ∪ string x) → bool {
+    return x ⊧ signed
 }

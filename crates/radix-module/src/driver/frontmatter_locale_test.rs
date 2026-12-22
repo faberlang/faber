@@ -18,7 +18,7 @@ fn frontmatter_diagnostics_report_physical_line_and_body_source_line() {
 locale = \"en\"
 +++
 
-fn broken(int value) → int {
+fn broken(signed value) → signed {
     return missing
 }
 ";
@@ -367,7 +367,7 @@ exemplars = ["example"]
         Some("ru")
     );
     assert_eq!(
-        detect_other_locale_in(&config, "functio f(numerus x) { redde x }", None, &priority),
+        detect_other_locale_in(&config, "functio f(signatus x) { redde x }", None, &priority),
         Some("la")
     );
 
@@ -385,7 +385,7 @@ exemplars = ["example"]
     let diagnostics = match crate::driver::analyze_source(
         &session,
         "untagged_la.fab",
-        "functio salve(numerus x) → numerus { redde x }",
+        "functio salve(signatus x) → signatus { redde x }",
         crate::driver::AnalyzeRequest::default(),
     ) {
         Ok(_) => panic!("untagged Latin source should fail analysis under en baseline"),
@@ -515,7 +515,7 @@ fn edition_flows_end_to_end_through_lex_parse_semantic_and_driver() {
     use crate::parser::{ParseOptions, parse_with_options};
     use crate::semantic::{PassConfig, analyze};
 
-    let body = "functio id(numerus x) → numerus { redde x }\n";
+    let body = "functio id(signatus x) → signatus { redde x }\n";
 
     // 1. Lexer carries the configured Edition.
     let lexer = Lexer::new(body).with_edition(Edition::Hyginus);
@@ -690,7 +690,7 @@ fn check_codes(result: &crate::services::CheckDiagnosticsResult) -> Vec<&str> {
 /// gets the W0002 reading ahead of the default-English errors.
 #[test]
 fn check_w0002_advisory_respects_explicit_session_reader() {
-    const SOURCE: &str = "incipit {\n    sit numerus x ← \"a\"\n}\n";
+    const SOURCE: &str = "incipit {\n    sit signatus x ← \"a\"\n}\n";
 
     let explicit = Config::default()
         .with_target(Target::HirRust)

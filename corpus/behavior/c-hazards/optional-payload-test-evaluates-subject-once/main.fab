@@ -8,14 +8,14 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn next() → int ∪ none {
+fn next() → signed ∪ none {
     console.out ⇇ "§\n"("next")
     return 3
 }
 
 main {
-    console.out ⇇ "§\n"(next() ⊨ int)
-    console.out ⇇ "§\n"(next() ⊭ int)
+    console.out ⇇ "§\n"(next() ⊨ signed)
+    console.out ⇇ "§\n"(next() ⊭ signed)
 }
 
 +++ text stdout

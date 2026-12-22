@@ -75,15 +75,15 @@ fn own_names() → list<string> {
     ]
 }
 
-fn is_ascii_digit(int b) → bool {
+fn is_ascii_digit(signed b) → bool {
     return b ≽ 48 and b ≼ 57
 }
 
-fn is_ascii_alpha(int b) → bool {
+fn is_ascii_alpha(signed b) → bool {
     return (b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122)
 }
 
-fn to_b8(int x) → b8 {
+fn to_b8(signed x) → b8 {
     let u8 u ← x ↦ u8 ⊥ 0
     return u ↦ b8
 }
@@ -94,7 +94,7 @@ fn ascii_lower(string s) → string {
     mut list<b8> out ← []
 
     for from bytes let b {
-        let int c ← (b ↦ u8) ↦ int
+        let signed c ← (b ↦ u8) ↦ signed
 
         if c ≽ 65 and c ≼ 90 {
             out.append(to_b8(c + 32))
@@ -112,14 +112,14 @@ fn eq_ignore_ascii_case(string a, string b) → bool {
     return ascii_lower(a) ≡ ascii_lower(b)
 }
 
-fn skip_utf8_cont(list<b8> bytes, int start) → int {
-    let int n ← bytes.length()
-    mut int pos ← start
+fn skip_utf8_cont(list<b8> bytes, signed start) → signed {
+    let signed n ← bytes.length()
+    mut signed pos ← start
 
     for ∞ {
         if pos ≽ n then break
 
-        let int cb ← (bytes[pos] ↦ u8) ↦ int
+        let signed cb ← (bytes[pos] ↦ u8) ↦ signed
 
         if (cb ∧ 0xC0) ≢ 0x80 then break
 
@@ -129,7 +129,7 @@ fn skip_utf8_cont(list<b8> bytes, int start) → int {
     return pos
 }
 
-fn push_ascii_ident_byte(b8 raw_b, int code, bool first_char, mut list<b8> out) → void {
+fn push_ascii_ident_byte(b8 raw_b, signed code, bool first_char, mut list<b8> out) → void {
     let bool valid ← code ≡ 95 or is_ascii_alpha(code) or is_ascii_digit(code)
 
     if first_char and is_ascii_digit(code) {
@@ -149,18 +149,18 @@ fn push_ascii_ident_byte(b8 raw_b, int code, bool first_char, mut list<b8> out) 
 @ public
 fn sanitize_ident(string raw, string fallback) → string {
     let list<b8> bytes ← text.encode(raw)
-    let int n ← bytes.length()
+    let signed n ← bytes.length()
 
     if n ≡ 0 then return fallback
 
     mut list<b8> out ← []
-    mut int i ← 0
+    mut signed i ← 0
     mut bool first_char ← true
 
     for ∞ {
         if i ≽ n then break
 
-        let int b ← (bytes[i] ↦ u8) ↦ int
+        let signed b ← (bytes[i] ↦ u8) ↦ signed
 
         if b ≺ 0x80 {
             push_ascii_ident_byte(bytes[i], b, first_char, mut out)
@@ -202,7 +202,7 @@ class Namer {
     fn claim(string raw) → string {
         let string base ← sanitize_ident(raw, "v")
         mut string candidate ← base
-        mut int suffix ← 1
+        mut signed suffix ← 1
 
         for ∞ {
             let string key ← ascii_lower(candidate)
@@ -235,8 +235,8 @@ fn program_scope() → Namer {
 
 # Format an `Int64` value for Pascal (`Low(Int64)` for `i64::MIN`).
 @ public
-fn pascal_i64(int value) → string {
-    let int min_i64 ← (-9223372036854775807) - 1
+fn pascal_i64(signed value) → string {
+    let signed min_i64 ← (-9223372036854775807) - 1
 
     if value ≡ min_i64 then return "Low(Int64)"
 
@@ -260,7 +260,7 @@ fn pascal_string(string s) → string {
     mut bool open ← false
 
     for from bytes let b {
-        let int code ← (b ↦ u8) ↦ int
+        let signed code ← (b ↦ u8) ↦ signed
 
         if code ≽ 0x20 and code ≺ 0x7F {
             if ¬open {
@@ -294,15 +294,15 @@ fn pascal_string(string s) → string {
 
 # Format a 12-digit uppercase hex suffix for COM interface GUIDs.
 @ public
-fn hex12_upper(int value) → string {
+fn hex12_upper(signed value) → string {
     let list<string> hex ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
     mut list<string> out ← []
-    mut int shift ← 44
+    mut signed shift ← 44
 
     for ∞ {
         if shift ≺ 0 then break
 
-        let int nib ← (value ⇒ shift) ∧ 0xF
+        let signed nib ← (value ⇒ shift) ∧ 0xF
         out.append(hex[nib])
         shift ← shift - 4
     }

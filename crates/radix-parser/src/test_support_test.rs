@@ -9,7 +9,7 @@ fn latin_test_pack_parses_incipit() {
 
 #[test]
 fn latin_test_pack_matches_registry_direct_surface() {
-    let source = "generis numerus LIMES = 4 * 1024";
+    let source = "generis signatus LIMES = 4 * 1024";
     // Deliberately compare against pack-less registry-direct Latin lexing.
     assert_eq!(
         parse_program_la(source).errors.len(),

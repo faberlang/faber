@@ -40,7 +40,7 @@ fn conditional_join_takes_the_inhabited_branch_whichever_side_it_is_on() {
         ("left_peer", "(v ✓ 1 ✗ fail())"),
     ] {
         let result = analyze_ok_la(&format!(
-            "{FAIL}functio {name}(bivalens v) → numerus ⇥ textus {{ redde {expression} }}\n"
+            "{FAIL}functio {name}(bivalens v) → signatus ⇥ textus {{ redde {expression} }}\n"
         ));
         assert_eq!(
             returned_type(&result, name),
@@ -53,7 +53,7 @@ fn conditional_join_takes_the_inhabited_branch_whichever_side_it_is_on() {
 #[test]
 fn conditional_join_of_two_bottoms_is_bottom_and_still_satisfies_the_return() {
     let result = analyze_ok_la(&format!(
-        "{FAIL}functio both(bivalens v) → numerus ⇥ textus {{ redde (v ✓ fail() ✗ fail()) }}\n"
+        "{FAIL}functio both(bivalens v) → signatus ⇥ textus {{ redde (v ✓ fail() ✗ fail()) }}\n"
     ));
     assert!(is_bottom(&returned_type(&result, "both")));
 }
@@ -61,7 +61,7 @@ fn conditional_join_of_two_bottoms_is_bottom_and_still_satisfies_the_return() {
 #[test]
 fn conditional_join_keeps_a_peer_type_mismatch() {
     let result = analyze_source_la(&format!(
-        "{FAIL}functio wrong(bivalens v) → numerus ⇥ textus {{ redde (v ✓ fail() ✗ \"a\") }}\n"
+        "{FAIL}functio wrong(bivalens v) → signatus ⇥ textus {{ redde (v ✓ fail() ✗ \"a\") }}\n"
     ));
     assert!(
         result
@@ -76,7 +76,7 @@ fn conditional_join_keeps_a_peer_type_mismatch() {
 #[test]
 fn coalesce_with_a_bottom_fallback_has_the_success_type() {
     let result = analyze_ok_la(&format!(
-        "{FAIL}functio coalesced(numerus ∪ nihil v) → numerus ⇥ textus {{ redde v vel fail() }}\n"
+        "{FAIL}functio coalesced(signatus ∪ nihil v) → signatus ⇥ textus {{ redde v vel fail() }}\n"
     ));
     assert_eq!(
         returned_type(&result, "coalesced"),
@@ -84,14 +84,14 @@ fn coalesce_with_a_bottom_fallback_has_the_success_type() {
     );
     // The same join inside a recovering value context.
     let _ = analyze_ok_la(&format!(
-        "{FAIL}functio caught(numerus ∪ nihil v) → numerus {{ fac {{ redde v vel fail() }} cape err {{ redde 7 }} }}\n"
+        "{FAIL}functio caught(signatus ∪ nihil v) → signatus {{ fac {{ redde v vel fail() }} cape err {{ redde 7 }} }}\n"
     ));
 }
 
 #[test]
 fn coalesce_fallback_mismatch_is_not_hidden_by_bottom_rules() {
     let result = analyze_source_la(&format!(
-        "{FAIL}functio wrong(numerus ∪ nihil v) → numerus ⇥ textus {{ redde v vel \"a\" }}\n"
+        "{FAIL}functio wrong(signatus ∪ nihil v) → signatus ⇥ textus {{ redde v vel \"a\" }}\n"
     ));
     assert!(
         result

@@ -7,7 +7,7 @@ importa ex "norma:console"
 
 genus Res {
     varia textus nomen
-    varia numerus clavis
+    varia signatus clavis
 }
 
 incipit {

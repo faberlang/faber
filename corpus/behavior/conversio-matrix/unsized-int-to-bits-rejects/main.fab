@@ -3,6 +3,6 @@ locale = "en"
 diagnostics = ["E1347"]
 
 +++ faber
-fn bad(int x) → b64 {
+fn bad(signed x) → b64 {
     return x ↦ b64
 }

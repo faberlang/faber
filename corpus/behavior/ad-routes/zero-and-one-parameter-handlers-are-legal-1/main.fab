@@ -10,6 +10,6 @@ clock = "@demo/clock"
 
 +++ faber
 @ ad 'clock:now'
-functio nunc() → numerus {
+functio nunc() → signatus {
     redde 1
 }

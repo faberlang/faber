@@ -271,7 +271,7 @@ fn package_check_no_diagnostics_keeps_coded_compact_headers() {
         "package-check-normal",
         r#"
 main {
-    let int n ← "not a number"
+    let signed n ← "not a number"
     print n
 }
 "#,
@@ -301,7 +301,7 @@ fn package_check_default_diagnostics_includes_phase_and_span() {
         "package-check-expanded",
         r#"
 main {
-    let int n ← "not a number"
+    let signed n ← "not a number"
     print n
 }
 "#,

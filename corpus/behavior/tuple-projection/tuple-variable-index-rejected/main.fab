@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1295"]
 
 +++ faber
-functio bad(numerus i, iuncta<f32, f32> pair) → f32 {
+functio bad(signatus i, iuncta<f32, f32> pair) → f32 {
     redde pair[i]
 }

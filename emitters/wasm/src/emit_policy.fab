@@ -59,21 +59,21 @@ fn lookup_policy_value(list<string> names, list<string> values, string name) →
 # Report whether a declaration HIR payload carries any non-policy generic
 # type parameter (anything other than `policy` or `size`).
 @ public
-fn has_non_policy_type_params(sexp.Tree htree, int payload) → bool {
+fn has_non_policy_type_params(sexp.Tree htree, signed payload) → bool {
     if payload ≺ 0 or hir.kid_count(htree, payload) ≺ 3 then return false
 
-    let int params_node ← hir.kid_at(htree, payload, 2)
+    let signed params_node ← hir.kid_at(htree, payload, 2)
 
     if hir.head_sym(htree, params_node) ≢ "type-params" then return false
 
-    let int pn ← hir.kid_count(htree, params_node)
+    let signed pn ← hir.kid_count(htree, params_node)
 
     for range 1 ‥ pn let i {
-        let int param_node ← hir.kid_at(htree, params_node, i)
+        let signed param_node ← hir.kid_at(htree, params_node, i)
 
         if hir.kid_count(htree, param_node) ≺ 4 then return true
 
-        let int gen_node ← hir.kid_at(htree, param_node, 3)
+        let signed gen_node ← hir.kid_at(htree, param_node, 3)
 
         if hir.kid_count(htree, gen_node) ≺ 3 then return true
 
@@ -87,20 +87,20 @@ fn has_non_policy_type_params(sexp.Tree htree, int payload) → bool {
 
 # Extract declared `via` policy parameter names from a function HIR payload.
 @ public
-fn policy_param_names(sexp.Tree htree, int payload) → list<string> {
+fn policy_param_names(sexp.Tree htree, signed payload) → list<string> {
     mut list<string> names ← []
 
     if payload ≺ 0 or hir.kid_count(htree, payload) ≺ 3 then return names
 
-    let int params_node ← hir.kid_at(htree, payload, 2)
-    let int pn ← hir.kid_count(htree, params_node)
+    let signed params_node ← hir.kid_at(htree, payload, 2)
+    let signed pn ← hir.kid_count(htree, params_node)
 
     for range 1 ‥ pn let i {
-        let int param_node ← hir.kid_at(htree, params_node, i)
+        let signed param_node ← hir.kid_at(htree, params_node, i)
 
         if hir.kid_count(htree, param_node) ≺ 4 then continue
 
-        let int gen_node ← hir.kid_at(htree, param_node, 3)
+        let signed gen_node ← hir.kid_at(htree, param_node, 3)
 
         if hir.kid_count(htree, gen_node) ≽ 3 and hir.atom_text(htree, hir.kid_at(htree, gen_node, 2)) ≡ "policy" {
             names.append(hir.atom_text(htree, hir.kid_at(htree, gen_node, 1)))
@@ -110,10 +110,10 @@ fn policy_param_names(sexp.Tree htree, int payload) → list<string> {
     return names
 }
 
-fn policy_param_default(sexp.Tree htree, int gen_node) → string {
+fn policy_param_default(sexp.Tree htree, signed gen_node) → string {
     if hir.kid_count(htree, gen_node) ≺ 5 then return ""
 
-    let int dnode ← hir.kid_at(htree, gen_node, 4)
+    let signed dnode ← hir.kid_at(htree, gen_node, 4)
 
     if hir.is_nil(htree, dnode) or hir.head_sym(htree, dnode) ≢ "policy-name" or hir.kid_count(htree, dnode) ≺ 2 then return ""
 
@@ -122,20 +122,20 @@ fn policy_param_default(sexp.Tree htree, int gen_node) → string {
 
 # Extract declared default policy member names (empty string if no default).
 @ public
-fn policy_param_defaults(sexp.Tree htree, int payload) → list<string> {
+fn policy_param_defaults(sexp.Tree htree, signed payload) → list<string> {
     mut list<string> defaults ← []
 
     if payload ≺ 0 or hir.kid_count(htree, payload) ≺ 3 then return defaults
 
-    let int params_node ← hir.kid_at(htree, payload, 2)
-    let int pn ← hir.kid_count(htree, params_node)
+    let signed params_node ← hir.kid_at(htree, payload, 2)
+    let signed pn ← hir.kid_count(htree, params_node)
 
     for range 1 ‥ pn let i {
-        let int param_node ← hir.kid_at(htree, params_node, i)
+        let signed param_node ← hir.kid_at(htree, params_node, i)
 
         if hir.kid_count(htree, param_node) ≺ 4 then continue
 
-        let int gen_node ← hir.kid_at(htree, param_node, 3)
+        let signed gen_node ← hir.kid_at(htree, param_node, 3)
 
         if hir.kid_count(htree, gen_node) ≽ 3 and hir.atom_text(htree, hir.kid_at(htree, gen_node, 2)) ≡ "policy" {
             defaults.append(policy_param_default(htree, gen_node))
@@ -148,13 +148,13 @@ fn policy_param_defaults(sexp.Tree htree, int payload) → list<string> {
 # Extract concrete `via` policy arguments from a call's `(types ...)` node,
 # substituting any forwarded policy parameters from the caller's bindings.
 @ public
-fn extract_call_policy_args(sexp.Tree htree, list<int> type_nodes, int types_node, list<string> cur_names, list<string> cur_values) → list<string> {
+fn extract_call_policy_args(sexp.Tree htree, list<signed> type_nodes, signed types_node, list<string> cur_names, list<string> cur_values) → list<string> {
     mut list<string> args ← []
-    let int tn ← hir.kid_count(htree, types_node)
+    let signed tn ← hir.kid_count(htree, types_node)
 
     for range 1 ‥ tn let i {
-        let int tid ← hir.parse_int_atom(htree, hir.kid_at(htree, types_node, i))
-        let int node ← hir.resolve_alias_node(htree, type_nodes, tid)
+        let signed tid ← hir.parse_int_atom(htree, hir.kid_at(htree, types_node, i))
+        let signed node ← hir.resolve_alias_node(htree, type_nodes, tid)
 
         if node ≺ 0 or hir.head_sym(htree, node) ≢ "param" then continue
 
@@ -172,7 +172,7 @@ fn extract_call_policy_args(sexp.Tree htree, list<int> type_nodes, int types_nod
 
 # Combine explicit call policy arguments with callee defaults.
 @ public
-fn merge_call_policy(sexp.Tree htree, int payload, list<string> call_args) → list<string> {
+fn merge_call_policy(sexp.Tree htree, signed payload, list<string> call_args) → list<string> {
     let list<string> defaults ← policy_param_defaults(htree, payload)
     mut list<string> values ← []
 
@@ -190,7 +190,7 @@ fn merge_call_policy(sexp.Tree htree, int payload, list<string> call_args) → l
 
 # Test whether a `(member ...)`, `(wildcard)`, or `(or ...)` policy pattern matches `value`.
 @ public
-fn policy_pattern_matches(sexp.Tree htree, int pat_node, string value) → bool {
+fn policy_pattern_matches(sexp.Tree htree, signed pat_node, string value) → bool {
     if pat_node ≺ 0 or ¬sexp.is_list(htree, pat_node) then return false
 
     let string tag ← hir.head_sym(htree, pat_node)
@@ -202,7 +202,7 @@ fn policy_pattern_matches(sexp.Tree htree, int pat_node, string value) → bool 
     }
 
     if tag ≡ "or" {
-        let int kn ← hir.kid_count(htree, pat_node)
+        let signed kn ← hir.kid_count(htree, pat_node)
 
         for range 1 ‥ kn let i {
             if policy_pattern_matches(htree, hir.kid_at(htree, pat_node, i), value) then return true
@@ -215,7 +215,7 @@ fn policy_pattern_matches(sexp.Tree htree, int pat_node, string value) → bool 
 # Select the matching arm body expression node from a `(policy-dispatch ...)`.
 # Returns -1 if the policy parameter or member is unresolved.
 @ public
-fn select_policy_arm(sexp.Tree htree, int dispatch_node, list<string> names, list<string> values) → int {
+fn select_policy_arm(sexp.Tree htree, signed dispatch_node, list<string> names, list<string> values) → signed {
     if hir.kid_count(htree, dispatch_node) ≺ 4 then return -1
 
     let string pname ← hir.atom_text(htree, hir.kid_at(htree, dispatch_node, 1))
@@ -223,15 +223,15 @@ fn select_policy_arm(sexp.Tree htree, int dispatch_node, list<string> names, lis
 
     if pval.length() ≡ 0 then return -1
 
-    let int arms_node ← hir.kid_at(htree, dispatch_node, 3)
-    let int an ← hir.kid_count(htree, arms_node)
+    let signed arms_node ← hir.kid_at(htree, dispatch_node, 3)
+    let signed an ← hir.kid_count(htree, arms_node)
 
     for range 1 ‥ an let i {
-        let int arm_node ← hir.kid_at(htree, arms_node, i)
+        let signed arm_node ← hir.kid_at(htree, arms_node, i)
 
         if hir.kid_count(htree, arm_node) ≺ 4 then continue
 
-        let int pat_node ← hir.kid_at(htree, arm_node, 1)
+        let signed pat_node ← hir.kid_at(htree, arm_node, 1)
         let bool is_default ← hir.parse_bool_atom(htree, hir.kid_at(htree, arm_node, 2))
 
         if is_default or policy_pattern_matches(htree, pat_node, pval) {
@@ -245,7 +245,7 @@ fn select_policy_arm(sexp.Tree htree, int dispatch_node, list<string> names, lis
 # Evaluate a `(policy-test param member negated span)` node.
 # Returns 1 (true), 0 (false), or -1 (unresolved).
 @ public
-fn eval_policy_test(sexp.Tree htree, int test_node, list<string> names, list<string> values) → int {
+fn eval_policy_test(sexp.Tree htree, signed test_node, list<string> names, list<string> values) → signed {
     if hir.kid_count(htree, test_node) ≺ 4 then return -1
 
     let string pname ← hir.atom_text(htree, hir.kid_at(htree, test_node, 1))
@@ -260,12 +260,12 @@ fn eval_policy_test(sexp.Tree htree, int test_node, list<string> names, list<str
     return when result then 1 else 0
 }
 
-fn eval_policy_binary(sexp.Tree htree, int body, list<string> names, list<string> values) → int {
+fn eval_policy_binary(sexp.Tree htree, signed body, list<string> names, list<string> values) → signed {
     let string op ← hir.atom_text(htree, hir.kid_at(htree, body, 1))
 
     if op ≢ "and" and op ≢ "or" then return -1
 
-    let int lhs ← eval_policy_predicate(htree, hir.kid_at(htree, body, 2), names, values)
+    let signed lhs ← eval_policy_predicate(htree, hir.kid_at(htree, body, 2), names, values)
 
     if op ≡ "and" {
         if lhs ≡ 0 then return 0
@@ -285,16 +285,16 @@ fn eval_policy_binary(sexp.Tree htree, int body, list<string> names, list<string
 # Evaluate a pure compile-time boolean predicate over `policy-test`, `not`, `and`, `or`.
 # Returns 1 (true), 0 (false), or -1 (runtime / not purely static).
 @ public
-fn eval_policy_predicate(sexp.Tree htree, int expr_node, list<string> names, list<string> values) → int {
+fn eval_policy_predicate(sexp.Tree htree, signed expr_node, list<string> names, list<string> values) → signed {
     if expr_node ≺ 0 or hir.kid_count(htree, expr_node) ≺ 5 then return -1
 
-    let int body ← hir.kid_at(htree, expr_node, 4)
+    let signed body ← hir.kid_at(htree, expr_node, 4)
     let string tag ← hir.head_sym(htree, body)
 
     if tag ≡ "policy-test" then return eval_policy_test(htree, body, names, values)
 
     if tag ≡ "unary" and hir.kid_count(htree, body) ≽ 3 and hir.atom_text(htree, hir.kid_at(htree, body, 1)) ≡ "not" {
-        let int inner ← eval_policy_predicate(htree, hir.kid_at(htree, body, 2), names, values)
+        let signed inner ← eval_policy_predicate(htree, hir.kid_at(htree, body, 2), names, values)
 
         if inner ≡ 1 then return 0
 

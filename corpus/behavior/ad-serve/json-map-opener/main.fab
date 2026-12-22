@@ -11,8 +11,8 @@ tabula = "@demo/tabula"
 importa ex "norma:console"
 
 @ ad 'tabula:json'
-functio summa(tabula<textus, numerus> entries) → numerus {
-    varia numerus total ← 0
+functio summa(tabula<textus, signatus> entries) → signatus {
+    varia signatus total ← 0
 
     itera ex entries sit value {
         total ← total + value
@@ -24,8 +24,8 @@ functio summa(tabula<textus, numerus> entries) → numerus {
 incipit {
     sit json payload ← { "first": 20, "second": 22 }
     sit valor apertum ← payload ↦ valor
-    sit tabula<textus, numerus> entries ← apertum ↦ tabula<textus, numerus>
-    console.out ⇇ "§\n"(ad 'tabula:json' (entries) ↦ numerus)
+    sit tabula<textus, signatus> entries ← apertum ↦ tabula<textus, signatus>
+    console.out ⇇ "§\n"(ad 'tabula:json' (entries) ↦ signatus)
 }
 
 +++ text stdout

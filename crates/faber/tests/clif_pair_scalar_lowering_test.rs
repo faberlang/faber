@@ -68,7 +68,11 @@ fn run_jit_int(label: &str, source: &str) -> RunResult {
                     stats = after.delta_since(before);
                 }
                 assert_eq!(status, 0, "{label} exited {status}");
-                assert_eq!(cell[0], radix_mir_clif::abi::TAG_INT, "{label} non-int tag");
+                assert_eq!(
+                    cell[0],
+                    radix_mir_clif::abi::TAG_INT,
+                    "{label} non-signed tag"
+                );
                 value = cell[1];
             });
         }
@@ -105,17 +109,17 @@ locale = "en"
 
 +++ faber
 class Pair {
-    let int a
-    let int b
+    let signed a
+    let signed b
 }
 
-fn sum_pair_record(int a, int b) → int {
+fn sum_pair_record(signed a, signed b) → signed {
     let Pair p ← Pair { a ← a, b ← b }
     return p.a + p.b
 }
 
-fn probe() → int {
-    mut int total ← 0
+fn probe() → signed {
+    mut signed total ← 0
     for exclusive 256 let i {
         total ← total + sum_pair_record(i, i + 1)
     }
@@ -135,17 +139,17 @@ locale = "en"
 
 +++ faber
 class Pair {
-    let int a
-    let int b
+    let signed a
+    let signed b
 }
 
-fn sum_pair_record(int a, int b) → int {
+fn sum_pair_record(signed a, signed b) → signed {
     let Pair p ← Pair { a ← a, b ← b }
     return p.a + p.b
 }
 
 main {
-    mut int total ← 0
+    mut signed total ← 0
     for exclusive 256 let i {
         total ← total + sum_pair_record(i, i + 1)
     }
@@ -172,18 +176,18 @@ locale = "en"
 
 +++ faber
 class Pair {
-    let int a
-    let int b
+    let signed a
+    let signed b
 }
 
-fn reversed_snapshot(int a, int b) → int {
-    mut int x ← a
+fn reversed_snapshot(signed a, signed b) → signed {
+    mut signed x ← a
     let Pair p ← Pair { b ← b, a ← x }
     x ← 999
     return p.a * 10 + p.b
 }
 
-fn probe() → int {
+fn probe() → signed {
     return reversed_snapshot(3, 7)
 }
 "#;
@@ -212,17 +216,17 @@ class WideishPair {
     let u32 b
 }
 
-fn sum_narrow(i8 a, u16 b) → int {
+fn sum_narrow(i8 a, u16 b) → signed {
     let NarrowPair p ← NarrowPair { a ← a, b ← b }
     return p.a + p.b
 }
 
-fn sum_mid(i32 a, u32 b) → int {
+fn sum_mid(i32 a, u32 b) → signed {
     let WideishPair p ← WideishPair { a ← a, b ← b }
     return p.a + p.b
 }
 
-fn probe() → int {
+fn probe() → signed {
     return sum_narrow(-5, 300) + sum_mid(1000, 2000)
 }
 "#;
@@ -242,17 +246,17 @@ locale = "en"
 
 +++ faber
 class Pair {
-    mut int a
-    let int b
+    mut signed a
+    let signed b
 }
 
-fn mutate_pair(int a, int b) → int {
+fn mutate_pair(signed a, signed b) → signed {
     mut Pair p ← Pair { a ← a, b ← b }
     p.a ← p.a + 10
     return p.a + p.b
 }
 
-fn branch_pair(int a, int b, bool take_a) → int {
+fn branch_pair(signed a, signed b, bool take_a) → signed {
     let Pair p ← Pair { a ← a, b ← b }
     if take_a {
         return p.a
@@ -260,7 +264,7 @@ fn branch_pair(int a, int b, bool take_a) → int {
     return p.b
 }
 
-fn eq_and_display(int a, int b) → int {
+fn eq_and_display(signed a, signed b) → signed {
     let Pair p ← Pair { a ← a, b ← b }
     let Pair q ← Pair { a ← a, b ← b }
     if p ≢ q {
@@ -272,7 +276,7 @@ fn eq_and_display(int a, int b) → int {
     return 1
 }
 
-fn probe() → int {
+fn probe() → signed {
     return mutate_pair(1, 2) + branch_pair(4, 9, true) + branch_pair(4, 9, false) + eq_and_display(2, 3)
 }
 "#;
@@ -293,11 +297,11 @@ locale = "en"
 
 +++ faber
 class Pair {
-    mut int a
-    let int b
+    mut signed a
+    let signed b
 }
 
-fn mutate_pair(int a, int b) → int {
+fn mutate_pair(signed a, signed b) → signed {
     mut Pair p ← Pair { a ← a, b ← b }
     p.a ← p.a + 10
     return p.a + p.b

@@ -180,7 +180,7 @@ functio f(varia tensor<i32, [2, 3]> out) → vacuum { itera ab 0‥2, ab 0‥3 a
     );
 
     // Each field-walk step checks a fresh clone of the same lane head.
-    let source = "@ nucleum\n@ publica\nfunctio f(ratio<a: numerus, b: numerus> r) → vacuum { itera ex r apud [k] sit v { itera ab 0‥2 apud [i] filum lane sit x { tacet } } }";
+    let source = "@ nucleum\n@ publica\nfunctio f(ratio<a: signatus, b: numerus> r) → vacuum { itera ex r apud [k] sit v { itera ab 0‥2 apud [i] filum lane sit x { tacet } } }";
     let result = test_support::analyze_source_la(source);
     assert_eq!(
         result
@@ -263,7 +263,7 @@ fn zero_origin_range_keeps_destination_after_materialization() {
             .unwrap(),
     );
     let result = test_support::analyze_source_with_config(
-        "fn f(int h) → void { for exclusive h at [i] let x { } }",
+        "fn f(signed h) → void { for exclusive h at [i] let x { } }",
         config,
     );
     assert!(result.is_ok(), "{:?}", result.diagnostics);

@@ -42,17 +42,17 @@ import from "norma:console"
 #   49, 300, "Julius habet 30 annos", falsum, verum, 5.0
 
 # Single typed parameter
-fn quadratum(int n) → int {
+fn quadratum(signed n) → signed {
     return n * n
 }
 
 # Multiple typed parameters
-fn adde(int a, int b) → int {
+fn adde(signed a, signed b) → signed {
     return a + b
 }
 
 # Mixed types for string formatting
-fn narra(string nomen, int aetas) → string {
+fn narra(string nomen, signed aetas) → string {
     return "§ habet § annos"(nomen, aetas)
 }
 

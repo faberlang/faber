@@ -6,5 +6,5 @@ diagnostics = ["E1876"]
 check_only = true
 
 +++ faber
-fn bad(heap<via desc, int> h) → void {
+fn bad(heap<via desc, signed> h) → void {
 }

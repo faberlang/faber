@@ -8,7 +8,7 @@ check_only = true
 +++ faber
 genus Locus {
     sit textus regio
-    sit numerus annus
+    sit signatus annus
 }
 
 discretio Clavis {
@@ -16,10 +16,10 @@ discretio Clavis {
         textus nomen
     },
     Numerus {
-        numerus n
+        signatus n
     }
 }
 
-functio probe(tabula<textus, numerus> a, tabula<iuncta<textus, numerus>, numerus> b, tabula<Locus, numerus> c, copia<Clavis> d, copia<u8> e) → numerus {
+functio probe(tabula<textus, signatus> a, tabula<iuncta<textus, signatus>, signatus> b, tabula<Locus, signatus> c, copia<Clavis> d, copia<u8> e) → signatus {
     redde a.longitudo() + b.longitudo() + c.longitudo() + d.longitudo() + e.longitudo()
 }

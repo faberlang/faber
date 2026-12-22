@@ -62,8 +62,8 @@ main {
     fill1(mut x3)
     gemv(w3, x3, mut y3)
     console.out ⇇ "§\n"(checksum(y3))
-    let int rows ← 11
-    let int width ← 263
+    let signed rows ← 11
+    let signed width ← 263
     let size R ← rows
     let size K ← width
     mut tensor<f32, [size R, size K]> w4 ← tf32[size R, size K] {}

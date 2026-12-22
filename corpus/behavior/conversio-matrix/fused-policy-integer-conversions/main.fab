@@ -7,37 +7,37 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn wrap_signed(int input) → int {
-    let int result ← ((input ↦ wrapping<i8>) ↦ int) + 1
+fn wrap_signed(signed input) → signed {
+    let signed result ← ((input ↦ wrapping<i8>) ↦ signed) + 1
     return result
 }
 
-fn wrap_unsigned(int input) → int {
-    let int result ← ((input ↦ wrapping<u8>) ↦ int) + 1
+fn wrap_unsigned(signed input) → signed {
+    let signed result ← ((input ↦ wrapping<u8>) ↦ signed) + 1
     return result
 }
 
-fn clamp_signed(int input) → int {
-    let int result ← ((input ↦ saturating<i8>) ↦ int) + 1
+fn clamp_signed(signed input) → signed {
+    let signed result ← ((input ↦ saturating<i8>) ↦ signed) + 1
     return result
 }
 
-fn clamp_unsigned(int input) → int {
-    let int result ← ((input ↦ saturating<u8>) ↦ int) + 1
+fn clamp_unsigned(signed input) → signed {
+    let signed result ← ((input ↦ saturating<u8>) ↦ signed) + 1
     return result
 }
 
-fn wrap_high(u64 input) → int {
-    let int result ← ((input ↦ wrapping<u8>) ↦ int) + 1
+fn wrap_high(u64 input) → signed {
+    let signed result ← ((input ↦ wrapping<u8>) ↦ signed) + 1
     return result
 }
 
-fn clamp_high(u64 input) → int {
-    let int result ← ((input ↦ saturating<i8>) ↦ int) + 1
+fn clamp_high(u64 input) → signed {
+    let signed result ← ((input ↦ saturating<i8>) ↦ signed) + 1
     return result
 }
 
-fn maximum() → int {
+fn maximum() → signed {
     return 9223372036854775807
 }
 
@@ -49,8 +49,8 @@ main {
     console.out ⇇ "§\n"(clamp_signed(-130))
     console.out ⇇ "§\n"(clamp_unsigned(-1))
     console.out ⇇ "§\n"(clamp_unsigned(300))
-    let int largest ← maximum()
-    let int recovered ← ((((largest + 1) - largest) ↦ wrapping<i8>) ↦ int) + 1
+    let signed largest ← maximum()
+    let signed recovered ← ((((largest + 1) - largest) ↦ wrapping<i8>) ↦ signed) + 1
     console.out ⇇ "§\n"(recovered)
     let u64 high ← 18446744073709551615
     console.out ⇇ "§\n"(wrap_high(high))

@@ -162,8 +162,8 @@ fn package_mir_merged_validation_carries_imported_variants() {
 /// the merged validation context had no parameter list for the imported union,
 /// so the payload stayed uninstantiated and validation failed with
 /// `PKG001:mir_validation_named_aggregate_field_type_mismatch`.
-const NOMINAL_GENERIC_UNION_UTIL: &str = "@ public\nunion Carrier<S, A> {\n    Primum { S value },\n    Secundum { A alterum }\n}\n\n@ public\nfn primum_value(Carrier<int, bool> c) \u{2192} int {\n    match c {\n        case Primum let value {\n            return value\n        }\n        case Secundum let alterum {\n            if alterum {\n                return 1\n            }\n            return 0\n        }\n    }\n}\n";
-const NOMINAL_GENERIC_UNION_MAIN: &str = "import from \"./util\" * as utilModule\n\nfn run() \u{2192} int {\n    let utilModule.Carrier<int, bool> c \u{2190} variant utilModule.Carrier.Primum { value = 4 } \u{2237} utilModule.Carrier<int, bool>\n    return utilModule.primum_value(c)\n}\n\nmain {\n    print run()\n}\n";
+const NOMINAL_GENERIC_UNION_UTIL: &str = "@ public\nunion Carrier<S, A> {\n    Primum { S value },\n    Secundum { A alterum }\n}\n\n@ public\nfn primum_value(Carrier<signed, bool> c) \u{2192} int {\n    match c {\n        case Primum let value {\n            return value\n        }\n        case Secundum let alterum {\n            if alterum {\n                return 1\n            }\n            return 0\n        }\n    }\n}\n";
+const NOMINAL_GENERIC_UNION_MAIN: &str = "import from \"./util\" * as utilModule\n\nfn run() \u{2192} int {\n    let utilModule.Carrier<signed, bool> c \u{2190} variant utilModule.Carrier.Primum { value = 4 } \u{2237} utilModule.Carrier<signed, bool>\n    return utilModule.primum_value(c)\n}\n\nmain {\n    print run()\n}\n";
 
 /// Cross-module generic union construction must validate: the imported
 /// union's parameter list travels with the remap, so the variant payload is
@@ -214,7 +214,7 @@ fn package_mir_merged_validation_carries_imported_enum_type_params() {
 /// A sibling module that both declares a private generic union and constructs
 /// its payload. The entry never imports the union, so the merged entry context
 /// can only learn its parameter list from the linked unit's remapped metadata.
-const NOMINAL_PRIVATE_GENERIC_UNION_UTIL: &str = "union Carrier<S, A> {\n    Primum { S value },\n    Secundum { A alterum }\n}\n\n@ public\nfn carrier_value() \u{2192} int {\n    let Carrier<int, bool> c \u{2190} variant Primum { value = 4 } \u{2237} Carrier<int, bool>\n    match c {\n        case Primum let value {\n            return value\n        }\n        case Secundum let alterum {\n            if alterum {\n                return 1\n            }\n            return 0\n        }\n    }\n}\n";
+const NOMINAL_PRIVATE_GENERIC_UNION_UTIL: &str = "union Carrier<S, A> {\n    Primum { S value },\n    Secundum { A alterum }\n}\n\n@ public\nfn carrier_value() \u{2192} int {\n    let Carrier<signed, bool> c \u{2190} variant Primum { value = 4 } \u{2237} Carrier<signed, bool>\n    match c {\n        case Primum let value {\n            return value\n        }\n        case Secundum let alterum {\n            if alterum {\n                return 1\n            }\n            return 0\n        }\n    }\n}\n";
 const NOMINAL_PRIVATE_GENERIC_UNION_MAIN: &str =
     "import from \"./util\" * as utilModule\n\nmain {\n    print utilModule.carrier_value()\n}\n";
 
@@ -322,8 +322,8 @@ fn canonical_nominal_identity_key_shape_is_module_qualified() {
 // payload — resolves in the consumer and the merge succeeds. The positive test
 // pins that CURRENT truth; the library-payload test below proves fail-closed
 // still fires where a payload module stays genuinely foreign to the consumer.
-const NOMINAL_VARIANT_OTHER: &str = "@ public\nclass Weird {\n    mut int gradus\n}\n";
-const NOMINAL_VARIANT_UTIL: &str = "import from \"./other\" * as otherModule\n\n@ public\nclass Gradus {\n    mut int gradus\n}\n\n@ public\nunion Color {\n    rubrum,\n    caeruleum { otherModule.Weird gradus }\n}\n\n@ public\nfn primus() → Color {\n    return Color.rubrum\n}\n";
+const NOMINAL_VARIANT_OTHER: &str = "@ public\nclass Weird {\n    mut signed gradus\n}\n";
+const NOMINAL_VARIANT_UTIL: &str = "import from \"./other\" * as otherModule\n\n@ public\nclass Gradus {\n    mut signed gradus\n}\n\n@ public\nunion Color {\n    rubrum,\n    caeruleum { otherModule.Weird gradus }\n}\n\n@ public\nfn primus() → Color {\n    return Color.rubrum\n}\n";
 const NOMINAL_VARIANT_MAIN: &str =
     "import from \"./util\" * as utilModule\n\nmain {\n    print 1\n}\n";
 
@@ -335,8 +335,8 @@ const NOMINAL_VARIANT_MAIN: &str =
 // merge succeeds. The fail-closed arm (council-11) stays in the remap for a
 // nominal whose home module is in no import chain.
 const NOMINAL_LIBRARY_MOD: &str =
-    "+++\nlocale = \"en\"\n+++\n@ public\nclass Something {\n    mut int gradus\n}\n";
-const NOMINAL_VARIANT_UTIL_LIBRARY: &str = "import from \"prov:mod\" * as provModule\n\n@ public\nclass Gradus {\n    mut int gradus\n}\n\n@ public\nunion Color {\n    rubrum,\n    caeruleum { provModule.Something gradus }\n}\n\n@ public\nfn primus() → Color {\n    return Color.rubrum\n}\n";
+    "+++\nlocale = \"en\"\n+++\n@ public\nclass Something {\n    mut signed gradus\n}\n";
+const NOMINAL_VARIANT_UTIL_LIBRARY: &str = "import from \"prov:mod\" * as provModule\n\n@ public\nclass Gradus {\n    mut signed gradus\n}\n\n@ public\nunion Color {\n    rubrum,\n    caeruleum { provModule.Something gradus }\n}\n\n@ public\nfn primus() → Color {\n    return Color.rubrum\n}\n";
 const NOMINAL_VARIANT_MAIN_LIBRARY: &str =
     "import from \"./util\" * as utilModule\n\nmain {\n    print 1\n}\n";
 
@@ -417,7 +417,7 @@ fn package_mir_transitive_variant_payload_types_do_not_require_struct_schema() {
     let dir = crate::test_support::test_temp_dir("variant-payload-type");
     let entry = write_nominal_package(
         &dir,
-        "import from \"norma:net\" net\n\n@ public\nfn value() → int {\n    return 1\n}\n",
+        "import from \"norma:net\" net\n\n@ public\nfn value() → signed {\n    return 1\n}\n",
         "import from \"./util\" util\n\nmain {\n    print util.value()\n}\n",
     );
     let result = with_interpreted_lowered_package_mir(
@@ -434,7 +434,7 @@ fn package_mir_transitive_norma_time_import_keeps_linked_schemas() {
     let dir = crate::test_support::test_temp_dir("norma-time-type-arena");
     let entry = write_nominal_package(
         &dir,
-        "import from \"norma:time\" let clock\n\n@ public\nfn value() → int {\n    return 1\n}\n",
+        "import from \"norma:time\" let clock\n\n@ public\nfn value() → signed {\n    return 1\n}\n",
         "import from \"./util\" util\n\nmain {\n    print util.value()\n}\n",
     );
     with_interpreted_lowered_package_mir(

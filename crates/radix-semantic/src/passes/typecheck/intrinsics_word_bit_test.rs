@@ -108,7 +108,7 @@ fn word_bit_accepts_fixed_width_signed_unsigned_and_raw_bits_with_exact_result_t
 #[test]
 fn word_bit_rejects_bare_unsized_and_inf_receivers() {
     assert_rejects_with_id_la(
-        "functio f(numerus x) → vacuum { x.clz() }",
+        "functio f(signatus x) → vacuum { x.clz() }",
         DiagnosticId::WordBitReceiverRequiresFixedWidth,
     );
     assert_rejects_with_id_la(
@@ -124,7 +124,7 @@ fn word_bit_rejects_bare_unsized_and_inf_receivers() {
         DiagnosticId::WordBitReceiverRequiresFixedWidth,
     );
     assert_rejects_with_id_en(
-        "fn f(int x) → void { x.reverse() }",
+        "fn f(signed x) → void { x.reverse() }",
         DiagnosticId::WordBitReceiverRequiresFixedWidth,
     );
     assert_rejects_with_id_en(
@@ -208,7 +208,7 @@ fn word_bit_rejects_non_integer_and_negative_rotate_amounts() {
         DiagnosticId::WordBitRotateCountNegative,
     );
     assert_rejects_with_id_la(
-        "fixum numerus K = -2
+        "fixum signatus K = -2
         functio f(u32 x) → vacuum { x.rotl(K) }",
         DiagnosticId::WordBitRotateCountNegative,
     );

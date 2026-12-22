@@ -7,7 +7,7 @@ locale = "en"
 # `T ∪ E` and narrowed with `is`; the tagged result is not a union, so that
 # spelling now mismatches.)
 
-fn failable(bool fail) → int ⇥ string {
+fn failable(bool fail) → signed ⇥ string {
     if fail {
         throw "boom"
     }
@@ -16,7 +16,7 @@ fn failable(bool fail) → int ⇥ string {
 }
 
 main {
-    let trapped<int, string> r ← trap {
+    let trapped<signed, string> r ← trap {
         failable(false)
     }
 

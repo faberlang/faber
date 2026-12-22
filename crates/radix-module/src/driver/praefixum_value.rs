@@ -83,12 +83,14 @@ impl Reader<'_, '_> {
             return self.cell(inner, i64::from(inner_tag), inner_bits);
         }
         match (self.table.get(ty), tag) {
-            (Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _), abi::TAG_INT) => {
-                Ok(Value::Int(bits))
-            }
-            (Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _), abi::TAG_U64) => {
-                Ok(Value::UInt(u64::from_ne_bytes(bits.to_ne_bytes())))
-            }
+            (
+                Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _),
+                abi::TAG_INT,
+            ) => Ok(Value::Int(bits)),
+            (
+                Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _),
+                abi::TAG_U64,
+            ) => Ok(Value::UInt(u64::from_ne_bytes(bits.to_ne_bytes()))),
             (
                 Type::Primitive(Primitive::Float)
                 | Type::SizedNumeric(Primitive::Float, _)

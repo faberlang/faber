@@ -36,7 +36,7 @@ locale = "en"
 fn accumulate(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> {
     mut tensor<f32, [2, 2]> acc ← copy x
     for range 0‥4 let i {
-        let int k ← i * 2 + 1
+        let signed k ← i * 2 + 1
         acc ← acc + x
     }
     return acc
@@ -47,7 +47,7 @@ fn accumulate(tensor<f32, [2, 2]> x) → tensor<f32, [2, 2]> {
 fn scale<size N>(tensor<f32, [N]> x) → tensor<f32, [N]> {
     mut tensor<f32, [N]> acc ← copy x
     for range 0‥3 let i {
-        let int k ← i * 2 + 1
+        let signed k ← i * 2 + 1
         acc ← acc + x
     }
     return acc

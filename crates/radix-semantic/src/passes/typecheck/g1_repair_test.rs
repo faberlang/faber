@@ -72,7 +72,7 @@ fn float_literal_beside_a_float_outside_the_finite_range_is_rejected() {
 // 2. Calls and conditionals into a narrower slot get the store node
 // ---------------------------------------------------------------------------
 
-const BIG: &str = "functio big() → numerus { redde 300 }\n";
+const BIG: &str = "functio big() → signatus { redde 300 }\n";
 
 #[test]
 fn call_result_into_a_narrower_slot_is_a_checked_store() {
@@ -88,7 +88,7 @@ fn call_result_into_a_narrower_slot_is_a_checked_store() {
 
 #[test]
 fn method_result_into_a_narrower_slot_is_a_checked_store() {
-    let source = "genus Q {\n    functio m() → numerus {\n        redde 300\n    }\n}\n\
+    let source = "genus Q {\n    functio m() → signatus {\n        redde 300\n    }\n}\n\
                   functio take(u8 v) → vacuum {\n    nota v\n}\n\
                   functio go(Q q) → vacuum {\n    sit u8 x ← q.m()\n    take(q.m())\n    nota x\n}\n";
     assert_eq!(
@@ -105,7 +105,7 @@ fn call_as_a_parameter_default_is_a_checked_store() {
 
 #[test]
 fn conditional_into_a_narrower_slot_is_a_checked_store() {
-    let mixed = "incipit {\nsit numerus n ← 300\nsit bivalens c ← verum\n\
+    let mixed = "incipit {\nsit signatus n ← 300\nsit bivalens c ← verum\n\
                  sit u8 x ← c ✓ n ✗ 1\nnota x\n}\n";
     assert_eq!(kinds(mixed), vec![HirStoreKind::Declaration]);
     let branches = "incipit {\nsit u8 a ← 200\nsit u16 b ← 300\n\

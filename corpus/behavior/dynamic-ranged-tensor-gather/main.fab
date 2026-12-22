@@ -50,9 +50,9 @@ fn gather(tensor<i32, [9]> idx, tensor<f32, [4, 8]> w, mut tensor<f32, [9, 8]> o
 }
 
 @ cli { name = "dynamic-ranged-tensor-gather" }
-@ operand { type = int, binding = n }
+@ operand { type = signed, binding = n }
 main args args {
-    let int n ← args.n
+    let signed n ← args.n
     mut tensor<f32, [4, 8]> w ← empty
     mut tensor<i32, [9]> idx ← empty
     mut tensor<f32, [9, 8]> out ← empty
@@ -63,7 +63,7 @@ main args args {
         gather(idx, w, mut out)
     }
 
-    mut int bad ← 0
+    mut signed bad ← 0
 
     for exclusive 9 let t {
         # Independent host clamp of the routed id into the expert rows.

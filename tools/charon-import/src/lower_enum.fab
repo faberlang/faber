@@ -83,19 +83,19 @@ const string VARIANT_KIND_STRUCT = "struct"
 
 @ public
 class EnumField {
-    let int index
+    let signed index
     let string rust_name
     let string faber_name
     let string rust_type
     let string faber_type
     let bool is_boxed
     let bool is_positional
-    let int ∪ none adt_def_id
+    let signed ∪ none adt_def_id
 }
 
 @ public
 class EnumVariant {
-    let int variant_id
+    let signed variant_id
     let string discriminant
     let string rust_name
     let string faber_name
@@ -105,7 +105,7 @@ class EnumVariant {
 
 @ public
 class LoweredEnum {
-    let int def_id
+    let signed def_id
     let string typed_id
     let string rust_path
     let string faber_name
@@ -116,7 +116,7 @@ class LoweredEnum {
 
 @ public
 class EnumSccGroup {
-    let list<int> members
+    let list<signed> members
     let bool is_cyclic
 }
 
@@ -134,7 +134,7 @@ class EnumTypeResult {
 @ public
 class LoweredEnumFn {
     let bool ok
-    let int def_id
+    let signed def_id
     let string faber_name
     let bool is_public
     let string faber_source
@@ -156,7 +156,7 @@ class EnumTypeRef {
     let string faber_type
     let bool is_boxed
     let bool is_ref
-    let int ∪ none enum_def_id
+    let signed ∪ none enum_def_id
     let bool is_unit
 }
 
@@ -166,77 +166,77 @@ class EnumTypeCheck {
 }
 
 class EnumDraft {
-    let int def_id
+    let signed def_id
     let string typed_id
     let string rust_path
     let string base_name
     let bool is_public
     let list<EnumVariant> variants
-    let list<int> dep_ids
-    let list<int> unboxed_dep_ids
+    let list<signed> dep_ids
+    let list<signed> unboxed_dep_ids
 }
 
 class EnumDeclCtx {
     let map<string, string> files
     let map<string, value> type_decls
-    mut map<string, int> visit_state
+    mut map<string, signed> visit_state
     mut map<string, EnumDraft> drafts
-    mut list<int> seen_order
-    mut map<string, int> used_names
+    mut list<signed> seen_order
+    mut map<string, signed> used_names
     mut list<diagnostic.Diagnostic> diagnostics
 }
 
 class EnumTarjanState {
-    let map<string, list<int>> adj
-    mut int next_index
-    mut map<string, int> indices
-    mut map<string, int> lowlinks
+    let map<string, list<signed>> adj
+    mut signed next_index
+    mut map<string, signed> indices
+    mut map<string, signed> lowlinks
     mut map<string, bool> on_stack
-    mut list<int> stack
+    mut list<signed> stack
     mut list<EnumSccGroup> groups
 }
 
 class EnumLocalInfo {
-    let int local_id
+    let signed local_id
     let string faber_name
     let EnumTypeRef ty
     mut bool is_declared
     mut string ∪ none expr_override
     mut string ∪ none disc_of_key
-    mut int ∪ none disc_enum_id
+    mut signed ∪ none disc_enum_id
     mut string ∪ none alias_of_key
-    mut int ∪ none alias_enum_id
-    mut int ∪ none alias_variant_id
-    mut int ∪ none alias_field_idx
+    mut signed ∪ none alias_enum_id
+    mut signed ∪ none alias_variant_id
+    mut signed ∪ none alias_field_idx
     mut string ∪ none box_of_key
-    mut int ∪ none box_enum_id
+    mut signed ∪ none box_enum_id
 }
 
 class EnumGuardEntry {
-    let int enum_def_id
-    let int variant_id
+    let signed enum_def_id
+    let signed variant_id
     let bool is_ambiguous
 }
 
 class EnumSwitchBranchInfo {
-    let int branch_idx
-    let list<int> variant_ids
+    let signed branch_idx
+    let list<signed> variant_ids
 }
 
 class EnumFnCtx {
-    let int def_id
+    let signed def_id
     let string fn_name
     let string rust_path
-    let int arg_count
+    let signed arg_count
     let EnumTypeResult lowered_enums
     let map<string, string> files
     let map<string, value> fun_decls
     let diagnostic.SourceLocation ∪ none fn_source
     mut map<string, EnumLocalInfo> locals
-    mut list<int> local_order
-    mut map<string, int> used_names
+    mut list<signed> local_order
+    mut map<string, signed> used_names
     mut map<string, string> fn_name_by_id
-    mut int temp_seq
+    mut signed temp_seq
     mut list<diagnostic.Diagnostic> diagnostics
 }
 
@@ -245,9 +245,9 @@ class EnumPlaceInfo {
     let string expr
     let EnumTypeRef ty
     let bool has_variant_field
-    let int ∪ none base_enum_id
-    let int ∪ none variant_id
-    let int ∪ none field_idx
+    let signed ∪ none base_enum_id
+    let signed ∪ none variant_id
+    let signed ∪ none field_idx
     let string ∪ none base_key
 }
 
@@ -272,7 +272,7 @@ class EnumEmitResult {
 class EnumDiscriminantInfo {
     let string place_key
     let string subject_expr
-    let int enum_def_id
+    let signed enum_def_id
 }
 
 fn enum_unwrap_untagged(value node) → value {
@@ -310,7 +310,7 @@ fn enum_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪ 
     return diagnostic.make_diagnostic(STAGE_LOWER, reason, item, source, message)
 }
 
-fn enum_indent(int depth) → string {
+fn enum_indent(signed depth) → string {
     mut string out ← ""
 
     for exclusive depth {
@@ -323,12 +323,12 @@ fn enum_indent(int depth) → string {
 fn enum_build_files(value translated) → map<string, string> {
     mut map<string, string> files ← empty
     let list<value> items ← enum_list_field(translated, "files")
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let item {
         if item ⊨ map<string, value> {
             let value id_val ← value.get(item, "id")
-            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let signed fid ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
             let value name_val ← value.get(item, "name")
             mut string fname ← ""
 
@@ -364,7 +364,7 @@ fn enum_build_files(value translated) → map<string, string> {
 fn enum_index_ok_decls(value translated, string table_key) → map<string, value> {
     mut map<string, value> out ← empty
     let list<value> items ← enum_list_field(translated, table_key)
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let entry {
         if entry ⊨ map<string, value> {
@@ -372,7 +372,7 @@ fn enum_index_ok_decls(value translated, string table_key) → map<string, value
 
             if ok_val ⊨ map<string, value> {
                 let value id_val ← value.get(ok_val, "def_id")
-                let int did ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+                let signed did ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
                 out["§"(did)] ← ok_val
             }
         }
@@ -429,7 +429,7 @@ fn enum_extract_path_segments(value name_node) → list<string> {
     }
 
     mut list<string> out ← []
-    mut int idx ← rev.length() - 1
+    mut signed idx ← rev.length() - 1
 
     for exclusive rev.length() {
         out.append(rev[idx])
@@ -457,7 +457,7 @@ fn enum_decl_rust_path(value decl_obj) → string {
     return segs.join("::")
 }
 
-fn enum_decl_short_name(value decl_obj, int def_id) → string {
+fn enum_decl_short_name(value decl_obj, signed def_id) → string {
     let list<string> segs ← enum_decl_segments(decl_obj)
 
     if segs.length() ≻ 0 {
@@ -526,7 +526,7 @@ fn enum_has_unresolved_generics(value decl_obj) → bool {
     return false
 }
 
-fn enum_allocate_unique(string cand, mut map<string, int> used, string fallback) → string {
+fn enum_allocate_unique(string cand, mut map<string, signed> used, string fallback) → string {
     mut string base ← cand
 
     if base.length() ≡ 0 {
@@ -538,7 +538,7 @@ fn enum_allocate_unique(string cand, mut map<string, int> used, string fallback)
         return base
     }
 
-    mut int suffix ← 2
+    mut signed suffix ← 2
 
     for exclusive 10000 {
         let string alt ← "§_§"(base, suffix)
@@ -554,7 +554,7 @@ fn enum_allocate_unique(string cand, mut map<string, int> used, string fallback)
     return "§_fallback"(base)
 }
 
-fn enum_sanitize_type_name(string raw, int def_id) → string {
+fn enum_sanitize_type_name(string raw, signed def_id) → string {
     mut string cand ← naming.sanitize_identifier(raw)
 
     if cand.length() ≡ 0 {
@@ -568,7 +568,7 @@ fn enum_sanitize_type_name(string raw, int def_id) → string {
     return cand
 }
 
-fn enum_sanitize_variant_name(string raw, int variant_id, mut map<string, int> used) → string {
+fn enum_sanitize_variant_name(string raw, signed variant_id, mut map<string, signed> used) → string {
     mut string cand ← naming.sanitize_identifier(raw)
 
     if cand.length() ≡ 0 {
@@ -582,7 +582,7 @@ fn enum_sanitize_variant_name(string raw, int variant_id, mut map<string, int> u
     return enum_allocate_unique(cand, mut used, "Variant§"(variant_id))
 }
 
-fn enum_sanitize_field_name(string raw, int idx, bool is_positional, mut map<string, int> used) → string {
+fn enum_sanitize_field_name(string raw, signed idx, bool is_positional, mut map<string, signed> used) → string {
     mut string cand ← ""
 
     if is_positional {
@@ -603,7 +603,7 @@ fn enum_sanitize_field_name(string raw, int idx, bool is_positional, mut map<str
     return enum_allocate_unique(cand, mut used, "f§"(idx))
 }
 
-fn enum_sanitize_fn_name(string raw, int def_id, mut map<string, int> used) → string {
+fn enum_sanitize_fn_name(string raw, signed def_id, mut map<string, signed> used) → string {
     mut string cand ← naming.sanitize_identifier(raw)
 
     if cand.length() ≡ 0 {
@@ -617,16 +617,16 @@ fn enum_sanitize_fn_name(string raw, int def_id, mut map<string, int> used) → 
     return enum_allocate_unique(cand, mut used, "enum_fn_§"(def_id))
 }
 
-fn enum_parse_discriminant(value disc_val, int fallback_id) → string ∪ none {
+fn enum_parse_discriminant(value disc_val, signed fallback_id) → string ∪ none {
     if disc_val ⊨ none then return "§"(fallback_id)
 
-    if disc_val ⊨ int {
-        return "§"(disc_val ↦ int ⊥ fallback_id)
+    if disc_val ⊨ signed {
+        return "§"(disc_val ↦ signed ⊥ fallback_id)
     }
 
     if disc_val ⊨ string {
         let string ds ← disc_val ↦ string ⊥ ""
-        let int parsed ↤ ds ⊥ fallback_id
+        let signed parsed ↤ ds ⊥ fallback_id
 
         if "§"(parsed) ≡ ds then return ds
 
@@ -820,11 +820,11 @@ fn enum_decode_field_ty(value ty_val, bool boxed_ctx, mut EnumDeclCtx ctx, strin
 
         let value id_val ← value.get(adt_val, "id")
 
-        if id_val ⊭ int {
+        if id_val ⊭ signed {
             return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_UNSUPPORTED_FIELD, item, source, "ADT field missing integer def_id") }
         }
 
-        let int target_id ← id_val ↦ int ⊥ -1
+        let signed target_id ← id_val ↦ signed ⊥ -1
         let string tkey ← "§"(target_id)
         let value ∪ none target_decl ← ctx.type_decls.get(tkey)
 
@@ -838,7 +838,7 @@ fn enum_decode_field_ty(value ty_val, bool boxed_ctx, mut EnumDeclCtx ctx, strin
 
         let string target_base ← enum_sanitize_type_name(enum_decl_short_name(target_decl, target_id), target_id)
         let string target_path ← enum_decl_rust_path(target_decl)
-        let int prev_state ← ctx.visit_state.get(tkey) ⁇ 0
+        let signed prev_state ← ctx.visit_state.get(tkey) ⁇ 0
 
         if prev_state ≡ 0 {
             if ¬ enum_visit_decl(mut ctx, target_id) {
@@ -853,9 +853,9 @@ fn enum_decode_field_ty(value ty_val, bool boxed_ctx, mut EnumDeclCtx ctx, strin
     return EnumTypeCheck { ty ← null, error ← enum_diag(REASON_UNSUPPORTED_FIELD, item, source, "unsupported enum field type kind: §"(kname ⁇ "unknown")) }
 }
 
-fn enum_visit_decl(mut EnumDeclCtx ctx, int def_id) → bool {
+fn enum_visit_decl(mut EnumDeclCtx ctx, signed def_id) → bool {
     let string key ← "§"(def_id)
-    let int state ← ctx.visit_state.get(key) ⁇ 0
+    let signed state ← ctx.visit_state.get(key) ⁇ 0
 
     if state ≻ 0 then return true
 
@@ -912,15 +912,15 @@ fn enum_visit_decl(mut EnumDeclCtx ctx, int def_id) → bool {
     }
 
     ctx.visit_state[key] ← 1
-    let int diag_before ← ctx.diagnostics.length()
+    let signed diag_before ← ctx.diagnostics.length()
     let string base_name ← enum_allocate_unique(enum_sanitize_type_name(enum_decl_short_name(decl_opt, def_id), def_id), mut ctx.used_names, "Enum§"(def_id))
-    mut map<string, int> used_variants ← empty
+    mut map<string, signed> used_variants ← empty
     mut list<EnumVariant> variants ← []
-    mut list<int> dep_ids ← []
-    mut list<int> unboxed_dep_ids ← []
+    mut list<signed> dep_ids ← []
+    mut list<signed> unboxed_dep_ids ← []
     mut map<string, bool> dep_seen ← empty
     mut map<string, bool> unboxed_seen ← empty
-    mut int vid ← 0
+    mut signed vid ← 0
 
     for from raw_variants let rv {
         if rv ⊭ map<string, value> {
@@ -940,9 +940,9 @@ fn enum_visit_decl(mut EnumDeclCtx ctx, int def_id) → bool {
 
         let list<value> raw_fields ← enum_list_field(rv, "fields")
         mut list<EnumField> fields ← []
-        mut map<string, int> used_fields ← empty
+        mut map<string, signed> used_fields ← empty
         mut bool any_positional ← false
-        mut int fidx ← 0
+        mut signed fidx ← 0
 
         for from raw_fields let rf {
             if rf ⊭ map<string, value> {
@@ -973,7 +973,7 @@ fn enum_visit_decl(mut EnumDeclCtx ctx, int def_id) → bool {
             }
 
             if topt.enum_def_id ≢ null {
-                let int did ← topt.enum_def_id
+                let signed did ← topt.enum_def_id
                 let string dkey ← "§"(did)
 
                 if ¬ dep_seen.has(dkey) {
@@ -1010,31 +1010,31 @@ fn enum_visit_decl(mut EnumDeclCtx ctx, int def_id) → bool {
     return true
 }
 
-fn enum_tarjan_visit(mut EnumTarjanState st, int v) → void {
+fn enum_tarjan_visit(mut EnumTarjanState st, signed v) → void {
     let string vkey ← "§"(v)
-    let int cur_idx ← st.next_index
+    let signed cur_idx ← st.next_index
     st.next_index ↑
     st.indices[vkey] ← cur_idx
     st.lowlinks[vkey] ← cur_idx
     st.stack.append(v)
     st.on_stack[vkey] ← true
-    let list<int> neighbors ← when st.adj.has(vkey) then st.adj[vkey] else []
+    let list<signed> neighbors ← when st.adj.has(vkey) then st.adj[vkey] else []
 
     for from neighbors let w {
         let string wkey ← "§"(w)
 
         if ¬ st.indices.has(wkey) {
             enum_tarjan_visit(mut st, w)
-            let int lw ← st.lowlinks.get(wkey) ⁇ cur_idx
-            let int lv ← st.lowlinks.get(vkey) ⁇ cur_idx
+            let signed lw ← st.lowlinks.get(wkey) ⁇ cur_idx
+            let signed lv ← st.lowlinks.get(vkey) ⁇ cur_idx
 
             if lw ≺ lv {
                 st.lowlinks[vkey] ← lw
             }
         }
         elif st.on_stack.get(wkey) ⁇ false {
-            let int iw ← st.indices.get(wkey) ⁇ cur_idx
-            let int lv ← st.lowlinks.get(vkey) ⁇ cur_idx
+            let signed iw ← st.indices.get(wkey) ⁇ cur_idx
+            let signed lv ← st.lowlinks.get(vkey) ⁇ cur_idx
 
             if iw ≺ lv {
                 st.lowlinks[vkey] ← iw
@@ -1043,11 +1043,11 @@ fn enum_tarjan_visit(mut EnumTarjanState st, int v) → void {
     }
 
     if st.lowlinks.get(vkey) ⁇ (-1) ≡ cur_idx {
-        mut list<int> members ← []
+        mut list<signed> members ← []
 
         for ∞ {
-            let int last_idx ← st.stack.length() - 1
-            let int w ← st.stack[last_idx]
+            let signed last_idx ← st.stack.length() - 1
+            let signed w ← st.stack[last_idx]
             st.stack ← st.stack.take(last_idx) ⊥ []
             st.on_stack["§"(w)] ← false
             members.append(w)
@@ -1055,11 +1055,11 @@ fn enum_tarjan_visit(mut EnumTarjanState st, int v) → void {
             if w ≡ v then break
         }
 
-        let list<int> sorted_members ← sort via asc from members
+        let list<signed> sorted_members ← sort via asc from members
         mut bool is_cyclic ← sorted_members.length() ≻ 1
 
         if ¬ is_cyclic and sorted_members.length() ≡ 1 {
-            let int only ← sorted_members[0]
+            let signed only ← sorted_members[0]
 
             for from neighbors let w {
                 if w ≡ only {
@@ -1072,8 +1072,8 @@ fn enum_tarjan_visit(mut EnumTarjanState st, int v) → void {
     }
 }
 
-fn enum_compute_sccs(list<int> node_ids, map<string, list<int>> adj) → list<EnumSccGroup> {
-    let list<int> sorted_nodes ← sort via asc from node_ids
+fn enum_compute_sccs(list<signed> node_ids, map<string, list<signed>> adj) → list<EnumSccGroup> {
+    let list<signed> sorted_nodes ← sort via asc from node_ids
     mut EnumTarjanState st ← EnumTarjanState { adj ← adj, next_index ← 0, indices ← empty, lowlinks ← empty, on_stack ← empty, stack ← [], groups ← [] }
 
     for from sorted_nodes let nid {
@@ -1093,7 +1093,7 @@ fn enum_render_union_decl(LoweredEnum en) → string {
     }
 
     lines.append("union § {"(en.faber_name))
-    mut int vi ← 0
+    mut signed vi ← 0
 
     for from en.variants let v {
         let string comma ← when vi + 1 ≺ en.variants.length() then "," else ""
@@ -1129,7 +1129,7 @@ fn enum_render_types_source(list<LoweredEnum> enums) → string {
 }
 
 @ public
-fn lower_enum_decls(value llbc_doc, list<int> root_def_ids) → EnumTypeResult {
+fn lower_enum_decls(value llbc_doc, list<signed> root_def_ids) → EnumTypeResult {
     let value translated ← value.get(llbc_doc, "translated")
 
     if translated ⊭ map<string, value> {
@@ -1147,8 +1147,8 @@ fn lower_enum_decls(value llbc_doc, list<int> root_def_ids) → EnumTypeResult {
         }
     }
 
-    mut map<string, list<int>> unboxed_adj ← empty
-    mut map<string, list<int>> all_adj ← empty
+    mut map<string, list<signed>> unboxed_adj ← empty
+    mut map<string, list<signed>> all_adj ← empty
 
     for from ctx.seen_order let nid {
         let string k ← "§"(nid)
@@ -1289,8 +1289,8 @@ fn enum_decode_body_ty(value ty_val, EnumTypeResult lowered_enums, string ∪ no
 
         let value id_val ← value.get(adt_val, "id")
 
-        if id_val ⊨ int {
-            let int did ← id_val ↦ int ⊥ -1
+        if id_val ⊨ signed {
+            let signed did ← id_val ↦ signed ⊥ -1
             let LoweredEnum ∪ none en ← lowered_enums.by_def_id.get("§"(did))
 
             if en ≢ null {
@@ -1459,7 +1459,7 @@ fn enum_find_variant_by_disc(LoweredEnum en, string disc) → EnumVariant ∪ no
     return null
 }
 
-fn enum_check_field_guard(EnumFnCtx ctx, map<string, EnumGuardEntry> guards, string base_key, int base_enum_id, int variant_id, int field_idx) → diagnostic.Diagnostic ∪ none {
+fn enum_check_field_guard(EnumFnCtx ctx, map<string, EnumGuardEntry> guards, string base_key, signed base_enum_id, signed variant_id, signed field_idx) → diagnostic.Diagnostic ∪ none {
     let LoweredEnum ∪ none en ← ctx.lowered_enums.by_def_id.get("§"(base_enum_id))
 
     if en ≡ null {
@@ -1502,8 +1502,8 @@ fn enum_resolve_place(EnumFnCtx ctx, map<string, EnumGuardEntry> guards, value p
 
     let value loc_val ← value.get(pk, "Local")
 
-    if loc_val ⊨ int {
-        let int lid ← loc_val ↦ int ⊥ -1
+    if loc_val ⊨ signed {
+        let signed lid ← loc_val ↦ signed ⊥ -1
         let EnumLocalInfo ∪ none info ← ctx.locals.get("§"(lid))
 
         if info ≡ null {
@@ -1555,14 +1555,14 @@ fn enum_resolve_place(EnumFnCtx ctx, map<string, EnumGuardEntry> guards, value p
                     return EnumPlaceResult { place ← null, error ← enum_diag(REASON_INVALID_FIELD, ctx.rust_path, ctx.fn_source, "malformed Field projection") }
                 }
 
-                let int fidx ← when fparts[1] ⊨ int then fparts[1] ↦ int ⊥ -1 else -1
+                let signed fidx ← when fparts[1] ⊨ signed then fparts[1] ↦ signed ⊥ -1 else -1
 
                 if fparts[0] ⊨ none {
                     return EnumPlaceResult { place ← EnumPlaceInfo { key ← base.key, expr ← base.expr, ty ← base.ty, has_variant_field ← false, base_enum_id ← null, variant_id ← null, field_idx ← fidx, base_key ← base.key }, error ← null }
                 }
 
-                let int vid ← when fparts[0] ⊨ int then fparts[0] ↦ int ⊥ -1 else -1
-                let int ∪ none benum_id ← base.ty.enum_def_id
+                let signed vid ← when fparts[0] ⊨ signed then fparts[0] ↦ signed ⊥ -1 else -1
+                let signed ∪ none benum_id ← base.ty.enum_def_id
 
                 if benum_id ≡ null {
                     return EnumPlaceResult { place ← null, error ← enum_diag(REASON_UNSUPPORTED_ENUM, ctx.rust_path, ctx.fn_source, "variant Field projection on non-enum place `§`"(base.expr)) }
@@ -1718,7 +1718,7 @@ fn enum_restore_declared(mut EnumFnCtx ctx, map<string, bool> snap) → void {
     }
 }
 
-fn enum_emit_local_assign(mut EnumFnCtx ctx, int lhs_id, string rhs_expr, int depth) → string {
+fn enum_emit_local_assign(mut EnumFnCtx ctx, signed lhs_id, string rhs_expr, signed depth) → string {
     mut EnumLocalInfo info ← ctx.locals["§"(lhs_id)]
     let string sp ← enum_indent(depth)
 
@@ -1741,7 +1741,7 @@ fn enum_emit_local_assign(mut EnumFnCtx ctx, int lhs_id, string rhs_expr, int de
     return "§§ ← §"(sp, info.faber_name, rhs_expr)
 }
 
-fn enum_collect_block_bound_fields(value stmts_val, string subject_key, int enum_id, int variant_id, mut map<string, bool> used_fields) → void {
+fn enum_collect_block_bound_fields(value stmts_val, string subject_key, signed enum_id, signed variant_id, mut map<string, bool> used_fields) → void {
     if stmts_val ⊭ list<value> then return
 
     let list<value> stmts ↤ stmts_val ⊥ []
@@ -1798,7 +1798,7 @@ fn enum_collect_block_bound_fields(value stmts_val, string subject_key, int enum
     }
 }
 
-fn enum_scan_place_fields(value place_node, string subject_key, int enum_id, int variant_id, mut map<string, bool> used_fields) → void {
+fn enum_scan_place_fields(value place_node, string subject_key, signed enum_id, signed variant_id, mut map<string, bool> used_fields) → void {
     if place_node ⊭ map<string, value> then return
 
     let value pk ← value.get(place_node, "kind")
@@ -1819,9 +1819,9 @@ fn enum_scan_place_fields(value place_node, string subject_key, int enum_id, int
                 if fv ⊨ list<value> {
                     let list<value> fparts ↤ fv ⊥ []
 
-                    if fparts.length() ≡ 2 and fparts[0] ⊨ int and fparts[1] ⊨ int {
-                        let int vid ← fparts[0] ↦ int ⊥ -1
-                        let int fid ← fparts[1] ↦ int ⊥ -1
+                    if fparts.length() ≡ 2 and fparts[0] ⊨ signed and fparts[1] ⊨ signed {
+                        let signed vid ← fparts[0] ↦ signed ⊥ -1
+                        let signed fid ← fparts[1] ↦ signed ⊥ -1
 
                         if vid ≡ variant_id {
                             let _ ? ← subject_key
@@ -1849,9 +1849,9 @@ fn enum_is_ub_branch(value branch_obj) → bool {
     return false
 }
 
-fn enum_tail_list(list<value> stmts, int start_idx) → list<value> {
+fn enum_tail_list(list<value> stmts, signed start_idx) → list<value> {
     mut list<value> out ← []
-    mut int idx ← start_idx
+    mut signed idx ← start_idx
 
     for ∞ while idx ≺ stmts.length() {
         out.append(stmts[idx])
@@ -1861,12 +1861,12 @@ fn enum_tail_list(list<value> stmts, int start_idx) → list<value> {
     return out
 }
 
-fn enum_branch_binder_name(EnumFnCtx ctx, string subject_expr, int vid, int fid) → string {
+fn enum_branch_binder_name(EnumFnCtx ctx, string subject_expr, signed vid, signed fid) → string {
     let _ ? ← ctx
     return "§_v§_f§"(subject_expr.replace(".", "_"), vid, fid)
 }
 
-fn enum_lower_switch(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, map<string, EnumDiscriminantInfo> disc_map, value sw_obj, list<value> trailing_stmts, int depth) → EnumEmitResult {
+fn enum_lower_switch(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, map<string, EnumDiscriminantInfo> disc_map, value sw_obj, list<value> trailing_stmts, signed depth) → EnumEmitResult {
     let value data_obj ← value.get(sw_obj, "data")
     let list<value> branch_objs ← enum_list_field(sw_obj, "branches")
 
@@ -1887,12 +1887,12 @@ fn enum_lower_switch(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, map<
     let value scr_pk ← value.get(scr_place, "kind")
     let value scr_lid_val ← when scr_pk ⊨ map<string, value> then value.get(scr_pk, "Local") else null
 
-    if scr_lid_val ⊭ int {
+    if scr_lid_val ⊭ signed {
         ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "Switch scrutinee is not a tracked local"))
         return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
     }
 
-    let int scr_lid ← scr_lid_val ↦ int ⊥ -1
+    let signed scr_lid ← scr_lid_val ↦ signed ⊥ -1
     let EnumDiscriminantInfo ∪ none dinfo ← disc_map.get("§"(scr_lid))
 
     if dinfo ≡ null {
@@ -1908,8 +1908,8 @@ fn enum_lower_switch(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, map<
     }
 
     let list<value> pairs ← enum_list_field(data_obj, "branches")
-    mut map<string, list<int>> grouped_vids ← empty
-    mut list<int> branch_order ← []
+    mut map<string, list<signed>> grouped_vids ← empty
+    mut list<signed> branch_order ← []
     mut map<string, bool> seen_branch ← empty
     mut map<string, bool> covered_vids ← empty
 
@@ -1921,7 +1921,7 @@ fn enum_lower_switch(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, map<
 
         let list<value> pitems ↤ pair ⊥ []
 
-        if pitems.length() ≢ 2 or pitems[1] ⊭ int {
+        if pitems.length() ≢ 2 or pitems[1] ⊭ signed {
             ctx.diagnostics.append(enum_diag(REASON_UNKNOWN_VARIANT, ctx.rust_path, ctx.fn_source, "malformed Switch branch target"))
             return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
         }
@@ -1940,7 +1940,7 @@ fn enum_lower_switch(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, map<
             return EnumEmitResult { ok ← false, lines ← [], terminated ← false }
         }
 
-        let int bidx ← pitems[1] ↦ int ⊥ -1
+        let signed bidx ← pitems[1] ↦ signed ⊥ -1
         let string bkey ← "§"(bidx)
 
         if ¬ seen_branch.has(bkey) {
@@ -1949,14 +1949,14 @@ fn enum_lower_switch(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, map<
             grouped_vids[bkey] ← []
         }
 
-        mut list<int> vlist ← grouped_vids[bkey]
+        mut list<signed> vlist ← grouped_vids[bkey]
         vlist.append(matched_v.variant_id)
         grouped_vids[bkey] ← vlist
         covered_vids["§"(matched_v.variant_id)] ← true
     }
 
     let value fb_val ← value.get(data_obj, "fallback")
-    let int fb_idx ← when fb_val ⊨ int then fb_val ↦ int ⊥ -1 else -1
+    let signed fb_idx ← when fb_val ⊨ signed then fb_val ↦ signed ⊥ -1 else -1
     let bool fb_is_empty ← fb_idx ≽ 0 and fb_idx ≺ branch_objs.length() and enum_list_field(branch_objs[fb_idx], "statements").length() ≡ 0
     let bool all_covered ← covered_vids.length() ≽ en.variants.length()
     let bool has_real_fb ← fb_idx ≽ 0 and fb_idx ≺ branch_objs.length() and ¬ enum_is_ub_branch(branch_objs[fb_idx]) and ¬ (all_covered and fb_is_empty)
@@ -1987,10 +1987,10 @@ fn enum_lower_switch(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, map<
             effective_stmts ← trailing_stmts
         }
 
-        let list<int> vids ← grouped_vids["§"(bidx)]
+        let list<signed> vids ← grouped_vids["§"(bidx)]
 
         if vids.length() ≡ 1 {
-            let int vid ← vids[0]
+            let signed vid ← vids[0]
             let EnumVariant vinfo ← en.variants[vid]
             mut map<string, EnumGuardEntry> arm_guards ← enum_copy_guards(guards)
             arm_guards[dinfo.place_key] ← EnumGuardEntry { enum_def_id ← en.def_id, variant_id ← vid, is_ambiguous ← false }
@@ -2122,7 +2122,7 @@ fn enum_lower_switch(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, map<
     return EnumEmitResult { ok ← true, lines ← lines, terminated ← all_terminated }
 }
 
-fn enum_lower_assign(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, mut map<string, EnumDiscriminantInfo> disc_map, value assign_val, int depth, mut list<string> out_lines) → bool {
+fn enum_lower_assign(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, mut map<string, EnumDiscriminantInfo> disc_map, value assign_val, signed depth, mut list<string> out_lines) → bool {
     if assign_val ⊭ list<value> {
         ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "malformed Assign statement"))
         return false
@@ -2140,12 +2140,12 @@ fn enum_lower_assign(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, mut 
     let value lhs_pk ← value.get(lhs_node, "kind")
     let value lhs_lid_val ← when lhs_pk ⊨ map<string, value> then value.get(lhs_pk, "Local") else null
 
-    if lhs_lid_val ⊭ int {
+    if lhs_lid_val ⊭ signed {
         ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "unsupported non-local Assign target in enum function"))
         return false
     }
 
-    let int lhs_id ← lhs_lid_val ↦ int ⊥ -1
+    let signed lhs_id ← lhs_lid_val ↦ signed ⊥ -1
     mut EnumLocalInfo lhs_info ← ctx.locals["§"(lhs_id)]
 
     if rhs_node ⊭ map<string, value> {
@@ -2349,22 +2349,22 @@ fn enum_lower_assign(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, mut 
         let value kind ← value.get(agg_val, "kind")
         let list<value> ops ← enum_list_field(agg_val, "ops")
         let value adt_kind ← when kind ⊨ map<string, value> then value.get(kind, "Adt") else null
-        mut int adt_id ← -1
-        mut int vid ← -1
+        mut signed adt_id ← -1
+        mut signed vid ← -1
 
         if adt_kind ⊨ map<string, value> {
             let value id_v ← value.get(adt_kind, "id")
             let value vid_v ← value.get(adt_kind, "variant_id")
-            adt_id ← when id_v ⊨ int then id_v ↦ int ⊥ -1 else -1
-            vid ← when vid_v ⊨ int then vid_v ↦ int ⊥ -1 else -1
+            adt_id ← when id_v ⊨ signed then id_v ↦ signed ⊥ -1 else -1
+            vid ← when vid_v ⊨ signed then vid_v ↦ signed ⊥ -1 else -1
         }
         elif adt_kind ⊨ list<value> {
             let list<value> ap ↤ adt_kind ⊥ []
 
-            if ap.length() ≽ 2 and ap[0] ⊨ map<string, value> and ap[1] ⊨ int {
+            if ap.length() ≽ 2 and ap[0] ⊨ map<string, value> and ap[1] ⊨ signed {
                 let value aid ← value.get(ap[0], "Adt")
-                adt_id ← when aid ⊨ int then aid ↦ int ⊥ -1 else -1
-                vid ← ap[1] ↦ int ⊥ -1
+                adt_id ← when aid ⊨ signed then aid ↦ signed ⊥ -1 else -1
+                vid ← ap[1] ↦ signed ⊥ -1
             }
         }
 
@@ -2388,7 +2388,7 @@ fn enum_lower_assign(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, mut 
         }
 
         mut list<string> finits ← []
-        mut int fi ← 0
+        mut signed fi ← 0
 
         for from ops let op_item {
             let EnumTextResult op_res ← enum_resolve_operand(ctx, guards, op_item)
@@ -2411,7 +2411,7 @@ fn enum_lower_assign(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, mut 
     return false
 }
 
-fn enum_lower_call(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, value call_obj, int depth, mut list<string> out_lines) → bool {
+fn enum_lower_call(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, value call_obj, signed depth, mut list<string> out_lines) → bool {
     let value inner_call ← value.get(call_obj, "call")
     let value dest_obj ← value.get(call_obj, "dest")
 
@@ -2425,12 +2425,12 @@ fn enum_lower_call(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, value 
     let value fkind ← when reg_obj ⊨ map<string, value> then value.get(reg_obj, "kind") else null
     let value target_id_val ← when fkind ⊨ map<string, value> then value.get(fkind, "Fun") else null
 
-    if target_id_val ⊭ int {
+    if target_id_val ⊭ signed {
         ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "unsupported indirect or intrinsic Call in enum function"))
         return false
     }
 
-    let int target_id ← target_id_val ↦ int ⊥ -1
+    let signed target_id ← target_id_val ↦ signed ⊥ -1
     let string ∪ none callee_name ← ctx.fn_name_by_id.get("§"(target_id))
 
     if callee_name ≡ null {
@@ -2455,18 +2455,18 @@ fn enum_lower_call(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, value 
     let value dest_pk ← value.get(dest_obj, "kind")
     let value dest_lid_val ← when dest_pk ⊨ map<string, value> then value.get(dest_pk, "Local") else null
 
-    if dest_lid_val ⊭ int {
+    if dest_lid_val ⊭ signed {
         ctx.diagnostics.append(enum_diag(REASON_UNSUPPORTED_BODY, ctx.rust_path, ctx.fn_source, "Call destination must be a local"))
         return false
     }
 
-    let int dest_id ← dest_lid_val ↦ int ⊥ -1
+    let signed dest_id ← dest_lid_val ↦ signed ⊥ -1
     let string call_expr ← "§(§)"(callee_name, arg_exprs.join(", "))
     out_lines.append(enum_emit_local_assign(mut ctx, dest_id, call_expr, depth))
     return true
 }
 
-fn enum_lower_stmts(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, map<string, EnumDiscriminantInfo> parent_disc, list<value> stmts, int depth) → EnumEmitResult {
+fn enum_lower_stmts(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, map<string, EnumDiscriminantInfo> parent_disc, list<value> stmts, signed depth) → EnumEmitResult {
     mut list<string> lines ← []
     mut map<string, EnumDiscriminantInfo> disc_map ← empty
 
@@ -2475,7 +2475,7 @@ fn enum_lower_stmts(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, map<s
     }
 
     let string sp ← enum_indent(depth)
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for ∞ while idx ≺ stmts.length() {
         let value st ← stmts[idx]
@@ -2581,10 +2581,10 @@ fn enum_lower_stmts(mut EnumFnCtx ctx, map<string, EnumGuardEntry> guards, map<s
     return EnumEmitResult { ok ← true, lines ← lines, terminated ← false }
 }
 
-fn enum_build_fn_map(map<string, value> fun_decls, list<int> fn_ids) → map<string, string> {
+fn enum_build_fn_map(map<string, value> fun_decls, list<signed> fn_ids) → map<string, string> {
     mut map<string, string> used ← empty
     mut map<string, string> out ← empty
-    mut map<string, int> used_names ← empty
+    mut map<string, signed> used_names ← empty
 
     for from fn_ids let fid {
         let string k ← "§"(fid)
@@ -2602,7 +2602,7 @@ fn enum_build_fn_map(map<string, value> fun_decls, list<int> fn_ids) → map<str
     return out
 }
 
-fn enum_lower_fn_with_map(value llbc_doc, EnumTypeResult lowered_enums, map<string, string> fn_name_map, int fn_def_id, bool is_public) → LoweredEnumFn {
+fn enum_lower_fn_with_map(value llbc_doc, EnumTypeResult lowered_enums, map<string, string> fn_name_map, signed fn_def_id, bool is_public) → LoweredEnumFn {
     let value translated ← value.get(llbc_doc, "translated")
 
     if translated ⊭ map<string, value> {
@@ -2632,10 +2632,10 @@ fn enum_lower_fn_with_map(value llbc_doc, EnumTypeResult lowered_enums, map<stri
 
     let value locals_obj ← value.get(struct_body, "locals")
     let list<value> raw_locals ← enum_list_field(locals_obj, "locals")
-    let int arg_count ← when locals_obj ⊨ map<string, value> and value.get(locals_obj, "arg_count") ⊨ int then value.get(locals_obj, "arg_count") ↦ int ⊥ 0 else 0
+    let signed arg_count ← when locals_obj ⊨ map<string, value> and value.get(locals_obj, "arg_count") ⊨ signed then value.get(locals_obj, "arg_count") ↦ signed ⊥ 0 else 0
     mut EnumFnCtx ctx ← EnumFnCtx { def_id ← fn_def_id, fn_name ← fn_name, rust_path ← rust_path, arg_count ← arg_count, lowered_enums ← lowered_enums, files ← files, fun_decls ← fun_decls, fn_source ← source, locals ← empty, local_order ← [], used_names ← empty, fn_name_by_id ← fn_name_map, temp_seq ← 0, diagnostics ← [] }
     mut list<string> param_sigs ← []
-    mut int lidx ← 0
+    mut signed lidx ← 0
 
     for from raw_locals let rloc {
         if rloc ⊭ map<string, value> {
@@ -2643,7 +2643,7 @@ fn enum_lower_fn_with_map(value llbc_doc, EnumTypeResult lowered_enums, map<stri
             continue
         }
 
-        let int lid ← when value.get(rloc, "index") ⊨ int then value.get(rloc, "index") ↦ int ⊥ lidx else lidx
+        let signed lid ← when value.get(rloc, "index") ⊨ signed then value.get(rloc, "index") ↦ signed ⊥ lidx else lidx
         let EnumTypeCheck tc ← enum_decode_body_ty(value.get(rloc, "ty"), lowered_enums, rust_path, source)
 
         if tc.error ≢ null or tc.ty ≡ null {
@@ -2708,7 +2708,7 @@ fn enum_lower_fn_with_map(value llbc_doc, EnumTypeResult lowered_enums, map<stri
 }
 
 @ public
-fn lower_enum_function(value llbc_doc, EnumTypeResult lowered_enums, int fn_def_id, bool is_public) → LoweredEnumFn {
+fn lower_enum_function(value llbc_doc, EnumTypeResult lowered_enums, signed fn_def_id, bool is_public) → LoweredEnumFn {
     let value translated ← value.get(llbc_doc, "translated")
     let map<string, value> fun_decls ← when translated ⊨ map<string, value> then enum_index_ok_decls(translated, "fun_decls") else empty
     let map<string, string> fn_map ← enum_build_fn_map(fun_decls, [fn_def_id])
@@ -2716,7 +2716,7 @@ fn lower_enum_function(value llbc_doc, EnumTypeResult lowered_enums, int fn_def_
 }
 
 @ public
-fn lower_enum_module(value llbc_doc, list<int> root_type_ids, list<int> root_fn_ids, bool is_public) → EnumModuleResult {
+fn lower_enum_module(value llbc_doc, list<signed> root_type_ids, list<signed> root_fn_ids, bool is_public) → EnumModuleResult {
     let EnumTypeResult types_res ← lower_enum_decls(llbc_doc, root_type_ids)
 
     if ¬ types_res.ok {
@@ -2748,7 +2748,7 @@ fn lower_enum_module(value llbc_doc, list<int> root_type_ids, list<int> root_fn_
 }
 
 @ public
-fn lower_general_enums_from_json(string json_text, list<int> root_type_ids, list<int> root_fn_ids, bool is_public) → EnumModuleResult {
+fn lower_general_enums_from_json(string json_text, list<signed> root_type_ids, list<signed> root_fn_ids, bool is_public) → EnumModuleResult {
     do {
         let json doc ← json_codec.parse(json_text)
         return lower_enum_module(doc ↦ value, root_type_ids, root_fn_ids, is_public)
@@ -2760,7 +2760,7 @@ fn lower_general_enums_from_json(string json_text, list<int> root_type_ids, list
 }
 
 @ public
-fn lower_enum_crate_from_file(string llbc_path, list<int> root_type_ids, list<int> root_fn_ids, bool is_public) → EnumModuleResult {
+fn lower_enum_crate_from_file(string llbc_path, list<signed> root_type_ids, list<signed> root_fn_ids, bool is_public) → EnumModuleResult {
     do {
         let string raw ← fs.read_file<string>(llbc_path)
         return lower_general_enums_from_json(raw, root_type_ids, root_fn_ids, is_public)

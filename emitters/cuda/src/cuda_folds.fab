@@ -29,7 +29,7 @@ class OrderedConsts {
     let string two
 }
 
-fn workgroup_lanes(cuda_context.KernelPrinter kp) → int ⇥ protocol.EmitError {
+fn workgroup_lanes(cuda_context.KernelPrinter kp) → signed ⇥ protocol.EmitError {
     if kp.launch.workgroup[0].kind ≢ "Literal" or kp.launch.workgroup[1].kind ≢ "Literal" or kp.launch.workgroup[2].kind ≢ "Literal" {
         throw protocol.not_yet("a workgroup fold under a launch that is not a literal one-dimensional workgroup")
     }
@@ -38,7 +38,7 @@ fn workgroup_lanes(cuda_context.KernelPrinter kp) → int ⇥ protocol.EmitError
         throw protocol.not_yet("a workgroup fold under a launch that is not a literal one-dimensional workgroup")
     }
 
-    let int x ← kp.launch.workgroup[0].literal
+    let signed x ← kp.launch.workgroup[0].literal
 
     if x ≻ 4294967295 or x ≺ 0 {
         throw protocol.impossible("a workgroup wider than 2^32 - 1")
@@ -47,12 +47,12 @@ fn workgroup_lanes(cuda_context.KernelPrinter kp) → int ⇥ protocol.EmitError
     return x
 }
 
-fn is_pow2(int n) → bool {
+fn is_pow2(signed n) → bool {
     if n ≼ 0 {
         return false
     }
 
-    mut int v ← n
+    mut signed v ← n
 
     for ∞ while v ≻ 1 {
         if v % 2 ≢ 0 {
@@ -212,7 +212,7 @@ fn is_ordered_op(string op) → bool {
     return op ≡ "Max" or op ≡ "Min" or op ≡ "ArgMax" or op ≡ "ArgMin"
 }
 
-fn eval_element(mut cuda_context.KernelPrinter kp, int idx_var, string at_reg, int elem_id) → cuda_types.RegValue ⇥ protocol.EmitError {
+fn eval_element(mut cuda_context.KernelPrinter kp, signed idx_var, string at_reg, signed elem_id) → cuda_types.RegValue ⇥ protocol.EmitError {
     let cuda_context.KernelSnapshot snap ← kp.snapshot()
     kp.locals.put(idx_var, cuda_context.LocalInfo { kind ← "Value", value ← cuda_types.val(at_reg, "u32"), wide_ty ← "" })
 
@@ -235,7 +235,7 @@ fn eval_element(mut cuda_context.KernelPrinter kp, int idx_var, string at_reg, i
     }
 }
 
-fn emit_elements(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, int elem_id, string ty, list<Partial> parts, int lanes, string count, string lane, string base, bool checked, OrderedConsts c) → void ⇥ protocol.EmitError {
+fn emit_elements(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, signed elem_id, string ty, list<Partial> parts, signed lanes, string count, string lane, string base, bool checked, OrderedConsts c) → void ⇥ protocol.EmitError {
     let bool ordered ← parts.length() ≻ 0 and parts[0].idx_reg ≢ ""
     let string lane_base ← kp.reg(cuda_types.REG_WORD)
     kp.line("add.u32 §, §, §;"(lane_base, base, lane))
@@ -272,8 +272,8 @@ fn emit_elements(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, int elem_i
     }
 }
 
-fn shuffle_steps(mut cuda_context.KernelPrinter kp, string op, string ty, Partial acc, int from_step, OrderedConsts c) → void ⇥ protocol.EmitError {
-    mut int step ← from_step
+fn shuffle_steps(mut cuda_context.KernelPrinter kp, string op, string ty, Partial acc, signed from_step, OrderedConsts c) → void ⇥ protocol.EmitError {
+    mut signed step ← from_step
 
     for ∞ while step ≽ 1 {
         let cuda_types.RegValue moved ← cuda_math.move_across(mut kp, cuda_types.val(acc.val_reg, ty), "down", "§"(step))
@@ -288,9 +288,9 @@ fn shuffle_steps(mut cuda_context.KernelPrinter kp, string op, string ty, Partia
     }
 }
 
-fn workgroup_tree(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, string ty, int lanes, cuda_types.RegValue tid, Partial acc, string arg_result_ty, OrderedConsts c) → void ⇥ protocol.EmitError {
+fn workgroup_tree(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, string ty, signed lanes, cuda_types.RegValue tid, Partial acc, string arg_result_ty, OrderedConsts c) → void ⇥ protocol.EmitError {
     let string sfx ← cuda_types.ty_suffix(ty)
-    let int bytes ← cuda_types.ty_bytes(ty)
+    let signed bytes ← cuda_types.ty_bytes(ty)
     let bool ordered ← acc.idx_reg ≢ ""
 
     if kp.fold_arrays.has(ty) {
@@ -334,8 +334,8 @@ fn workgroup_tree(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, string ty
     }
 
     kp.line("bar.sync 0;")
-    let int last_shared ← when lanes ≻ kp.subgroup then 2 * kp.subgroup else 1
-    mut int step ← lanes / 2
+    let signed last_shared ← when lanes ≻ kp.subgroup then 2 * kp.subgroup else 1
+    mut signed step ← lanes / 2
 
     for ∞ while step ≽ last_shared {
         let cuda_types.RegValue active ← kp.fresh("bool")
@@ -378,7 +378,7 @@ fn workgroup_tree(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, string ty
         }
 
         combine_partial(mut kp, fm.op, ty, acc, Partial { val_reg ← hv.reg, idx_reg ← hi }, c)
-        let int half_sg ← kp.subgroup / 2
+        let signed half_sg ← kp.subgroup / 2
         shuffle_steps(mut kp, fm.op, ty, acc, half_sg, c)
         let cuda_types.RegValue first ← kp.fresh("bool")
         kp.line("setp.eq.u32 §, §, 0;"(first.reg, tid.reg))
@@ -408,7 +408,7 @@ fn workgroup_tree(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, string ty
     kp.locals.put(fm.result, cuda_context.LocalInfo { kind ← "Value", value ← res, wide_ty ← "" })
 }
 
-fn emit_bool_fold(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, int elem_id) → void ⇥ protocol.EmitError {
+fn emit_bool_fold(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, signed elem_id) → void ⇥ protocol.EmitError {
     if fm.scope ≢ "Serial" and fm.scope ≢ "Subgroup" and fm.scope ≢ "Workgroup" {
         throw protocol.not_yet("a § fold"(fm.scope.lowercase()))
     }
@@ -417,7 +417,7 @@ fn emit_bool_fold(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, int elem_
         throw protocol.not_yet("a § fold of §"(fm.op.lowercase(), fm.ty.lowercase()))
     }
 
-    mut int lanes ← 1
+    mut signed lanes ← 1
     mut string idx ← ""
 
     if fm.scope ≡ "Serial" {
@@ -499,7 +499,7 @@ fn emit_bool_fold(mut cuda_context.KernelPrinter kp, body.FoldMeta fm, int elem_
 @ public {}
 fn emit_fold(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protocol.EmitError {
     let body.FoldMeta fm ← kp.decoded.folds[n.meta]
-    let int elem_id ← n.children[0]
+    let signed elem_id ← n.children[0]
 
     if fm.op ≡ "All" or fm.op ≡ "Any" {
         emit_bool_fold(mut kp, fm, elem_id)
@@ -511,7 +511,7 @@ fn emit_fold(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protoc
     }
 
     let bool subgroup ← fm.scope ≡ "Subgroup"
-    mut int partials ← 0
+    mut signed partials ← 0
 
     if fm.order_kind ≡ "Target" and subgroup {
         partials ← kp.subgroup
@@ -551,7 +551,7 @@ fn emit_fold(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protoc
         throw protocol.not_yet("a fold of §"(fm.ty.lowercase()))
     }
 
-    let int lanes ← when subgroup then kp.subgroup else workgroup_lanes(kp)
+    let signed lanes ← when subgroup then kp.subgroup else workgroup_lanes(kp)
 
     if ¬ is_pow2(lanes) or lanes ≺ kp.subgroup or lanes ≻ partials {
         throw protocol.not_yet("a fold of § partials on § lanes (needs a power of two from the subgroup width § to the partial count)"(partials, lanes, kp.subgroup))
@@ -565,7 +565,7 @@ fn emit_fold(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protoc
         c ← OrderedConsts { active ← true, zero ← cuda_memory.u32_const(mut kp, 0), one ← cuda_memory.u32_const(mut kp, 1), two ← cuda_memory.u32_const(mut kp, 2) }
     }
 
-    let int per_lane ← partials / lanes
+    let signed per_lane ← partials / lanes
     let string id_lit ← fold_identity(ty, fm.op, native)
     mut list<Partial> parts ← empty
 
@@ -610,7 +610,7 @@ fn emit_fold(mut cuda_context.KernelPrinter kp, body.Node n) → void ⇥ protoc
     kp.line("@!§ bra §;"(more.reg, exit))
     emit_elements(mut kp, fm, elem_id, ty, parts, lanes, count, lane, base, true, c)
     kp.start_block(exit)
-    mut int step ← per_lane / 2
+    mut signed step ← per_lane / 2
 
     for ∞ while step ≽ 1 {
         for range 0 ‥ step let j {

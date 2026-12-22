@@ -9,8 +9,8 @@ importa ex "norma:console"
 # Lists with statically unequal lengths are refused during checking, before
 # execution can enter the lockstep body.
 incipit {
-  sit lista<numerus> ks ← [1, 2, 3]
-  sit lista<numerus> vs ← [10, 20]
+  sit lista<signatus> ks ← [1, 2, 3]
+  sit lista<signatus> vs ← [10, 20]
   itera ex ks cum vs sit k cum v {
     console.out ⇇ "§\n"(k + v)
   }

@@ -183,7 +183,9 @@ pub(crate) fn expand_interface_target_defs(
 /// or `u64 > i64::MAX`), matching `inf-est` and CLIF `value_member_tests`.
 fn is_fixed_width_int_type(ty: &Type) -> bool {
     match ty {
-        Type::Primitive(Primitive::Int) | Type::ModularWord(_) | Type::SaturatingWord(_) => true,
+        Type::Primitive(Primitive::Int | Primitive::Signed)
+        | Type::ModularWord(_)
+        | Type::SaturatingWord(_) => true,
         Type::SizedNumeric(Primitive::Int, width) => {
             *width != NumericWidth::Inf && !width.is_decimal()
         }

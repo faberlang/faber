@@ -144,7 +144,7 @@ fn shaped_conversion_shared_type_tail_rejects_exit_arrow_recovery() {
 #[test]
 fn conversion_with_up_tack_default_parses() {
     // design note: `↦ T ⊥ value` populates the conversion's `recovery` slot.
-    let result = parse_ok_la(r#"sit _ n ← "bad" ↦ numerus ⊥ 0"#);
+    let result = parse_ok_la(r#"sit _ n ← "bad" ↦ signatus ⊥ 0"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -279,7 +279,7 @@ fn tokenless_keyword_after_nihil_value_does_not_trigger_retired_prefix() {
     let result = parse_ok_la(
         r"
 incipit {
-  sit numerus ∪ nihil maybe ← nulla
+  sit signatus ∪ nihil maybe ← nulla
   nota 42
 }
 ",
@@ -338,7 +338,7 @@ fn conversion_list_sugar_target_parses_as_type() {
 
 #[test]
 fn conversion_followed_by_vel_parses_as_nullish_coalesce() {
-    let result = parse_ok_la(r"sit _ n ← (a ↦ numerus) vel 0");
+    let result = parse_ok_la(r"sit _ n ← (a ↦ signatus) vel 0");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -887,7 +887,7 @@ fn json_literal_object_with_all_scalar_wire_tokens() {
 fn json_literal_number_mapping_splits_number_and_float() {
     // No `.` or `e` -> Numerus; with `.` or `e` -> Fractus (contract §5).
     let value =
-        json_literal_of(r#"sit _ v ← { "int": 42, "float": 3.14, "big": 1000000, "exp": 1e5 }"#);
+        json_literal_of(r#"sit _ v ← { "signed": 42, "float": 3.14, "big": 1000000, "exp": 1e5 }"#);
     let JsonValue::Object(members) = value else {
         panic!("expected object")
     };
@@ -975,8 +975,8 @@ fn json_literal_genus_construction_keeps_faber_equals_grammar() {
     // This is the genus construction regression guard (contract §12).
     let result = parse_ok_la(
         r"
-genus Point { varia numerus x = 0 }
-functio main() → numerus {
+genus Point { varia signatus x = 0 }
+functio main() → signatus {
     sit _ p ← Point { x = 10 }
     redde 0
 }
@@ -1059,7 +1059,7 @@ fn rejects_unlabeled_ratio_constructor_type_argument() {
     // lookahead), so the specific `ratio_type_arg_label_required` issue is
     // gone — the unlabeled form must still fail at parse time.
     let result =
-        parse_program_la(r"incipit { sit _ point ← ratio<f32, w: numerus> { g = 1.0, w = 2 } }");
+        parse_program_la(r"incipit { sit _ point ← ratio<f32, w: signatus> { g = 1.0, w = 2 } }");
     assert!(
         !result.success(),
         "unlabeled ratio constructor type argument must stay rejected, got {:?}",
@@ -1235,7 +1235,7 @@ fn matrix_conversion_from_nested_list_literal_parses() {
 
 #[test]
 fn intervallum_materialize_conversion_parses_after_range() {
-    let result = parse_ok_la("sit _ xs ← 0‥10 ↦ lista<numerus>");
+    let result = parse_ok_la("sit _ xs ← 0‥10 ↦ lista<signatus>");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -1340,7 +1340,7 @@ fn conversion_integer_non_range_does_not_discard_token() {
     // restore state so the token is not silently consumed. When followed
     // by a type keyword, the parser must not silently drop the Integer
     // and parse the type keyword as the target.
-    let result = crate::test_support::parse_program_la(r"sit _ clamped ← value ↦ 42 numerus");
+    let result = crate::test_support::parse_program_la(r"sit _ clamped ← value ↦ 42 signatus");
     assert!(
         !result.success(),
         "expected parse error for Integer followed by type keyword, got success"
@@ -1349,7 +1349,7 @@ fn conversion_integer_non_range_does_not_discard_token() {
 
 #[test]
 fn parses_tuple_construction_with_two_elements() {
-    let result = parse_ok_la(r#"incipit { sit _ pair ← iuncta<textus, numerus> ["salve", 42] }"#);
+    let result = parse_ok_la(r#"incipit { sit _ pair ← iuncta<textus, signatus> ["salve", 42] }"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
@@ -1372,7 +1372,7 @@ fn parses_tuple_construction_with_two_elements() {
     let TypeExprKind::Named(second_type, _) = &iuncta.type_args[1].kind else {
         panic!("expected named type");
     };
-    assert_eq!(result.interner.resolve(second_type.name), "numerus");
+    assert_eq!(result.interner.resolve(second_type.name), "signatus");
     assert_eq!(iuncta.elements.len(), 2);
     assert!(matches!(
         iuncta.elements[0].kind,
@@ -1387,7 +1387,7 @@ fn parses_tuple_construction_with_two_elements() {
 #[test]
 fn parses_labeled_tuple_construction() {
     let result =
-        parse_ok_la(r#"incipit { sit _ pair ← iuncta<gx: textus, gw: numerus> ["salve", 42] }"#);
+        parse_ok_la(r#"incipit { sit _ pair ← iuncta<gx: textus, gw: signatus> ["salve", 42] }"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Entry(incipit) = &program.statements[0].kind else {
         panic!("expected incipit");
@@ -1439,7 +1439,7 @@ fn parses_tuple_construction_with_single_element() {
 #[test]
 fn parses_tuple_construction_with_nested_types() {
     let result = parse_ok_la(
-        r#"incipit { sit _ nested ← iuncta<iuncta<textus, numerus>, textus> [iuncta<textus, numerus> ["a", 1], "b"] }"#,
+        r#"incipit { sit _ nested ← iuncta<iuncta<textus, signatus>, textus> [iuncta<textus, signatus> ["a", 1], "b"] }"#,
     );
     let program = result.program.as_ref().expect("program");
     let StmtKind::Entry(incipit) = &program.statements[0].kind else {
@@ -1658,7 +1658,7 @@ fn expr_stmt(program: &radix_syntax::Program) -> &radix_syntax::ExprStmt {
 
 #[test]
 fn conversion_assign_typed_fixum_initializer_parses_as_assignment() {
-    let result = parse_ok_la(r#"sit numerus n ↤ "42""#);
+    let result = parse_ok_la(r#"sit signatus n ↤ "42""#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -1676,7 +1676,7 @@ fn conversion_assign_typed_fixum_initializer_parses_as_assignment() {
 
 #[test]
 fn conversion_assign_typed_varia_initializer_parses_as_assignment() {
-    let result = parse_ok_la(r#"varia numerus n ↤ "42""#);
+    let result = parse_ok_la(r#"varia signatus n ↤ "42""#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -1693,7 +1693,7 @@ fn conversion_assign_typed_varia_initializer_parses_as_assignment() {
 fn conversion_assign_via_hint_precedes_default_in_declaration() {
     // prior work: `a ↤ x via trunc ⊥ 0` carries the hint on the assign
     // node, before the default, exactly as `x ↦ T via trunc ⊥ 0` does.
-    let result = parse_ok_la("sit numerus a ↤ x via trunc ⊥ 0");
+    let result = parse_ok_la("sit signatus a ↤ x via trunc ⊥ 0");
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -1858,7 +1858,7 @@ fn conversion_assign_bare_json_right_side_is_grammar_driven_not_type_driven() {
     // grammar. The parser never consults the destination's semantic type —
     // the destination here is `tabula<text, number>`, which must not
     // select or change JSON grammar.
-    let result = parse_ok_la(r#"sit tabula<textus, numerus> scores ↤ { "alice": 10 }"#);
+    let result = parse_ok_la(r#"sit tabula<textus, signatus> scores ↤ { "alice": 10 }"#);
     let program = result.program.as_ref().expect("program");
     let StmtKind::Var(var) = &program.statements[0].kind else {
         panic!("expected variable declaration");
@@ -2775,7 +2775,7 @@ incipit exitus code {
 
     let reduce_src = "\
 incipit {
-    sit numerus s ← reducta via summa ex xs sit v ↦ numerus ⊥ fallback {
+    sit signatus s ← reducta via summa ex xs sit v ↦ signatus ⊥ fallback {
         x ← v
         redde x
     }

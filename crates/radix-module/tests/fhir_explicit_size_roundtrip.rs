@@ -28,16 +28,16 @@ fn shaped<T, size Shape>(list<T> data) → tensor<T, Shape> ⇥ string {
     return data ↦ tensor<T, Shape>
 }
 
-fn total(tensor<int, [4]> cells) → int {
+fn total(tensor<signed, [4]> cells) → signed {
     return 0
 }
 
 main {
-    let list<int> data ← [5, 6, 7, 8]
-    let tensor<int, [4]> row ← make<int, size 4>(data)
-    let tensor<int, [4]> inferred ← make<size 4>(data)
-    let tensor<int, [2, 2]> grid ← shaped<int, size [2, 2]>(data)
-    print total(shaped<int, size [4]>(data))
+    let list<signed> data ← [5, 6, 7, 8]
+    let tensor<signed, [4]> row ← make<signed, size 4>(data)
+    let tensor<signed, [4]> inferred ← make<size 4>(data)
+    let tensor<signed, [2, 2]> grid ← shaped<signed, size [2, 2]>(data)
+    print total(shaped<signed, size [4]>(data))
 }
 "#;
 
@@ -92,10 +92,10 @@ fn faber_emit_keeps_the_marker_and_the_whole_shape() {
     let faber = emit(Target::HirFaber, &loaded);
 
     for form in [
-        "make<int, size 4>(data)",
+        "make<signed, size 4>(data)",
         "make<size 4>(data)",
-        "shaped<int, size [2, 2]>(data)",
-        "shaped<int, size [4]>(data)",
+        "shaped<signed, size [2, 2]>(data)",
+        "shaped<signed, size [4]>(data)",
     ] {
         assert!(faber.contains(form), "the Faber emit must re-spell `{form}`:\n{faber}");
     }

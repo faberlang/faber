@@ -49,8 +49,8 @@ class AlignmentImportRequest {
     let string dest
     let string package_name
     let string locale
-    let int max_bytes
-    let int max_depth
+    let signed max_bytes
+    let signed max_depth
     let string ∪ none faber_bin
 }
 
@@ -58,14 +58,14 @@ class AlignmentImportRequest {
 class AlignmentImportResult {
     let bool ok
     let package_emit.EmitResult ∪ none emitted
-    let int raw_blocker_count
+    let signed raw_blocker_count
     let list<string> discharged_panic_helpers
-    let int admission_refusal_count
+    let signed admission_refusal_count
     let bool admission_admitted
     let string generated_source
     let list<string> resolved_root_ids
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
 }
 
 class PendingCheckedCall {
@@ -90,7 +90,7 @@ class LowerState {
     mut map<string, bool> zero_guarded
     mut map<string, PendingCheckedCall> pending_ovf
     let diagnostic.SourceLocation ∪ none source
-    let int arg_count
+    let signed arg_count
     let lower_scalar.ScalarType return_ty
     mut list<string> lines
 }
@@ -106,7 +106,7 @@ fn lower_diag(string reason, string ∪ none item, diagnostic.SourceLocation ∪
     return diagnostic.make_diagnostic(STAGE_LOWER, reason, item, source, message)
 }
 
-fn fail_import(diagnostic.Diagnostic err, int exit_code, int raw_blockers, list<string> discharged, int refusal_count, bool admitted, list<string> resolved_ids) → AlignmentImportResult {
+fn fail_import(diagnostic.Diagnostic err, signed exit_code, signed raw_blockers, list<string> discharged, signed refusal_count, bool admitted, list<string> resolved_ids) → AlignmentImportResult {
     return AlignmentImportResult { ok ← false, emitted ← null, raw_blocker_count ← raw_blockers, discharged_panic_helpers ← discharged, admission_refusal_count ← refusal_count, admission_admitted ← admitted, generated_source ← "", resolved_root_ids ← resolved_ids, error ← err, exit_code ← exit_code }
 }
 
@@ -137,7 +137,7 @@ fn is_assert_panic_const_path(string path) → bool {
 
 fn build_discharged_reach_graph(reach.ReachGraph raw, list<string> discharged_ids) → reach.ReachGraph {
     mut list<reach.ReachNode> nodes ← []
-    mut int rem_blockers ← 0
+    mut signed rem_blockers ← 0
 
     for from raw.nodes let n {
         if n.is_blocker and list_contains_str(discharged_ids, n.typed_id) {
@@ -178,7 +178,7 @@ fn find_fun_decl_ok(value llbc_root, index.DeclEntry entry) → value ∪ none {
     return ok_val
 }
 
-fn decode_place_local_and_field(value place_val) → list<int> ∪ none {
+fn decode_place_local_and_field(value place_val) → list<signed> ∪ none {
     if place_val ⊭ map<string, value> then return null
 
     let value kind ← value.get(place_val, "kind")
@@ -187,8 +187,8 @@ fn decode_place_local_and_field(value place_val) → list<int> ∪ none {
 
     let value local_v ← value.get(kind, "Local")
 
-    if local_v ⊨ int {
-        return [local_v ↦ int ⊥ -1, -1]
+    if local_v ⊨ signed {
+        return [local_v ↦ signed ⊥ -1, -1]
     }
 
     let value proj_v ← value.get(kind, "Projection")
@@ -203,11 +203,11 @@ fn decode_place_local_and_field(value place_val) → list<int> ∪ none {
             let value base_local ← value.get(inner_kind, "Local")
             let value field_v ← value.get(proj_elem, "Field")
 
-            if base_local ⊨ int and field_v ⊨ list<value> {
+            if base_local ⊨ signed and field_v ⊨ list<value> {
                 let list<value> fparts ↤ field_v ⊥ []
 
-                if fparts.length() ≡ 2 and fparts[1] ⊨ int {
-                    return [base_local ↦ int ⊥ -1, fparts[1] ↦ int ⊥ -1]
+                if fparts.length() ≡ 2 and fparts[1] ⊨ signed {
+                    return [base_local ↦ signed ⊥ -1, fparts[1] ↦ signed ⊥ -1]
                 }
             }
         }
@@ -244,12 +244,12 @@ fn resolve_operand_expr(LowerState st, value op_node, diagnostic.SourceLocation 
     let value place_opt ← extract_operand_place(raw)
 
     if place_opt ≢ null {
-        let list<int> ∪ none lf ← decode_place_local_and_field(place_opt)
+        let list<signed> ∪ none lf ← decode_place_local_and_field(place_opt)
 
         if lf ≡ null then return null
 
-        let int lid ← lf[0]
-        let int fid ← lf[1]
+        let signed lid ← lf[0]
+        let signed fid ← lf[1]
         let string key ← "§"(lid)
 
         if fid ≡ 0 {
@@ -350,7 +350,7 @@ fn extract_binop_tag(value op_node) → string ∪ none {
     return null
 }
 
-fn local_display_name(LowerState st, int lid) → string {
+fn local_display_name(LowerState st, signed lid) → string {
     let string ∪ none found ← naming.lookup_local_name(st.body_names, lid)
 
     if found ≢ null then return found
@@ -490,13 +490,13 @@ fn lower_assign_statement(mut LowerState st, value assign_val, string indent) �
 
     if parts.length() ≢ 2 then return lower_diag("invalid_assign", st.typed_id, st.source, "Assign payload must have [place, rvalue]")
 
-    let list<int> ∪ none dst_lf ← decode_place_local_and_field(parts[0])
+    let list<signed> ∪ none dst_lf ← decode_place_local_and_field(parts[0])
 
     if dst_lf ≡ null or dst_lf[1] ≢ -1 {
         return lower_diag("unsupported_place", st.typed_id, st.source, "alignment Assign target must be a scalar local")
     }
 
-    let int dst_lid ← dst_lf[0]
+    let signed dst_lid ← dst_lf[0]
     let string dst_key ← "§"(dst_lid)
     let value rv ← unwrap_untagged(parts[1])
 
@@ -521,7 +521,7 @@ fn lower_assign_statement(mut LowerState st, value assign_val, string indent) �
             let value src_place ← extract_operand_place(uparts[0])
 
             if src_place ≢ null {
-                let list<int> ∪ none slf ← decode_place_local_and_field(src_place)
+                let list<signed> ∪ none slf ← decode_place_local_and_field(src_place)
 
                 if slf ≢ null and slf[1] ≡ -1 {
                     let string skey ← "§"(slf[0])
@@ -571,7 +571,7 @@ fn lower_assign_statement(mut LowerState st, value assign_val, string indent) �
                 let value lhs_place ← extract_operand_place(bparts[1])
 
                 if lhs_place ≢ null {
-                    let list<int> ∪ none llf ← decode_place_local_and_field(lhs_place)
+                    let list<signed> ∪ none llf ← decode_place_local_and_field(lhs_place)
 
                     if llf ≢ null and llf[1] ≡ -1 {
                         let string lkey ← "§"(llf[0])
@@ -597,7 +597,7 @@ fn lower_assign_statement(mut LowerState st, value assign_val, string indent) �
             mut bool is_guarded ← false
 
             if rhs_place ≢ null {
-                let list<int> ∪ none rlf ← decode_place_local_and_field(rhs_place)
+                let list<signed> ∪ none rlf ← decode_place_local_and_field(rhs_place)
 
                 if rlf ≢ null and rlf[1] ≡ -1 {
                     let string rkey ← "§"(rlf[0])
@@ -661,7 +661,7 @@ fn lower_assert_statement(mut LowerState st, value assert_stmt_val, string inden
 
     if cond_place ≡ null then return lower_diag("unsupported_assert", st.typed_id, st.source, "Assert cond must be Move or Copy place")
 
-    let list<int> ∪ none clf ← decode_place_local_and_field(cond_place)
+    let list<signed> ∪ none clf ← decode_place_local_and_field(cond_place)
 
     if clf ≡ null then return lower_diag("unsupported_assert", st.typed_id, st.source, "failed to decode Assert cond place")
 
@@ -712,9 +712,9 @@ fn lower_call_statement(mut LowerState st, value call_stmt_val, string indent) �
     let value func_reg ← value.get(value.get(call_obj, "func"), "Regular")
     let value fun_id_v ← value.get(value.get(func_reg, "kind"), "Fun")
 
-    if fun_id_v ⊭ int then return lower_diag("unsupported_call", st.typed_id, st.source, "alignment Call must target a direct Fun ID")
+    if fun_id_v ⊭ signed then return lower_diag("unsupported_call", st.typed_id, st.source, "alignment Call must target a direct Fun ID")
 
-    let string callee_tid ← index.format_typed_id(index.KIND_FUN, fun_id_v ↦ int ⊥ -1)
+    let string callee_tid ← index.format_typed_id(index.KIND_FUN, fun_id_v ↦ signed ⊥ -1)
     let index.DeclEntry ∪ none callee_entry ← index.lookup_entry(st.decl_index, callee_tid)
 
     if callee_entry ≡ null then return lower_diag("missing_callee", st.typed_id, st.source, "callee `§` missing from declaration index"(callee_tid))
@@ -734,13 +734,13 @@ fn lower_call_statement(mut LowerState st, value call_stmt_val, string indent) �
         return lower_diag("unsupported_call", st.typed_id, st.source, "unsupported callee `§` in alignment function"(callee_entry.path))
     }
 
-    let list<int> ∪ none dst_lf ← decode_place_local_and_field(dest_val)
+    let list<signed> ∪ none dst_lf ← decode_place_local_and_field(dest_val)
 
     if dst_lf ≡ null or dst_lf[1] ≢ -1 {
         return lower_diag("unsupported_place", st.typed_id, st.source, "overflow call destination must be a tuple local")
     }
 
-    let int dst_lid ← dst_lf[0]
+    let signed dst_lid ← dst_lf[0]
     let string dst_key ← "§"(dst_lid)
 
     if ¬ st.local_types.has(dst_key) then return lower_diag("missing_local_type", st.typed_id, st.source, "overflow call tuple local `§` missing element type"(dst_lid))
@@ -797,7 +797,7 @@ fn lower_switch_statement(mut LowerState st, value sw_val, string indent) → di
     let value sw_branches ← value.get(data_val, "branches")
     let value fb_val ← value.get(data_val, "fallback")
 
-    if sw_branches ⊭ list<value> or fb_val ⊭ int then return lower_diag("unsupported_switch", st.typed_id, st.source, "Switch requires single bool branch + fallback")
+    if sw_branches ⊭ list<value> or fb_val ⊭ signed then return lower_diag("unsupported_switch", st.typed_id, st.source, "Switch requires single bool branch + fallback")
 
     let list<value> sw_list ↤ sw_branches ⊥ []
 
@@ -809,10 +809,10 @@ fn lower_switch_statement(mut LowerState st, value sw_val, string indent) → di
 
     let list<value> pair ↤ pair_v ⊥ []
 
-    if pair.length() ≢ 2 or pair[1] ⊭ int then return lower_diag("unsupported_switch", st.typed_id, st.source, "malformed Switch branch target")
+    if pair.length() ≢ 2 or pair[1] ⊭ signed then return lower_diag("unsupported_switch", st.typed_id, st.source, "malformed Switch branch target")
 
-    let int explicit_idx ← pair[1] ↦ int ⊥ -1
-    let int fallback_idx ← fb_val ↦ int ⊥ -1
+    let signed explicit_idx ← pair[1] ↦ signed ⊥ -1
+    let signed fallback_idx ← fb_val ↦ signed ⊥ -1
 
     if explicit_idx ≺ 0 or explicit_idx ≽ branch_blocks.length() or fallback_idx ≺ 0 or fallback_idx ≽ branch_blocks.length() {
         return lower_diag("unsupported_switch", st.typed_id, st.source, "Switch branch index out of range")
@@ -1026,7 +1026,7 @@ fn lower_alignment_function(value llbc_root, index.DeclIndex decl_index, naming.
     mut map<string, bool> is_tuple_local ← empty
 
     for from locals_arr let loc {
-        let int lid ← value.get(loc, "index") ↦ int ⊥ -1
+        let signed lid ← value.get(loc, "index") ↦ signed ⊥ -1
         let string lkey ← "§"(lid)
         let value lty ← value.get(loc, "ty")
         let lower_scalar.ScalarTypeResult st_res ← lower_scalar.decode_scalar_type(lty, fun_typed_id, null)
@@ -1046,7 +1046,7 @@ fn lower_alignment_function(value llbc_root, index.DeclIndex decl_index, naming.
     }
 
     mut list<string> param_parts ← []
-    mut int pidx ← 1
+    mut signed pidx ← 1
 
     for from inputs let in_ty_v {
         let lower_scalar.ScalarTypeResult in_res ← lower_scalar.decode_scalar_type(in_ty_v, fun_typed_id, null)
@@ -1110,7 +1110,7 @@ fn import_alignment_package(AlignmentImportRequest req) → AlignmentImportResul
     }
 
     let reach.ReachGraph raw_graph ← reach.trace_reachable(llbc_tree, decl_index, resolution.resolved_ids)
-    let int raw_blocker_count ← raw_graph.blockers.length()
+    let signed raw_blocker_count ← raw_graph.blockers.length()
     mut list<string> discharged_ids ← []
 
     for from raw_graph.blockers let blk {
@@ -1123,7 +1123,7 @@ fn import_alignment_package(AlignmentImportRequest req) → AlignmentImportResul
 
     let admit.AdmissionPolicy policy ← admit.AdmissionPolicy { name ← "alignment-checked-arith", allow_scoped_iterator_borrows ← false, allow_noncapturing_closures ← false, admitted_adapter_ids ← discharged_ids, allow_intrinsic_ub_unwind ← true }
     let admit.AdmissionReport admission ← admit.admit_reachable(llbc_tree, decl_index, raw_graph, policy)
-    let int refusal_count ← admission.refusals.length()
+    let signed refusal_count ← admission.refusals.length()
 
     if ¬ admission.admitted {
         mut diagnostic.Diagnostic adiag ← lower_diag("admission_refused", null, null, "alignment admission refused")
@@ -1158,7 +1158,7 @@ fn import_alignment_package(AlignmentImportRequest req) → AlignmentImportResul
     let package_emit.SourceIdentity src_id ← package_emit.source_identity_from_summary(summary, decl_index.counts.global_count, checked.record_tree)
     let package_emit.ToolSettings settings ← package_emit.default_tool_settings(req.locale, req.max_bytes, req.max_depth, policy.name)
     mut list<package_emit.RootSelection> root_sels ← []
-    let int sel_count ← req.roots.length() ⊓ resolution.resolved_ids.length()
+    let signed sel_count ← req.roots.length() ⊓ resolution.resolved_ids.length()
 
     for exclusive sel_count let i {
         root_sels.append(package_emit.RootSelection { requested ← req.roots[i], typed_id ← resolution.resolved_ids[i] })

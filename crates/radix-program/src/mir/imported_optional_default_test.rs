@@ -10,7 +10,7 @@ use super::clif_harness_test::{ClifPackageRequest, run_package_clif_jit};
 use super::*;
 
 const UTIL: &str = r#"@ public
-fn plus(int a coalesce 5) → int {
+fn plus(signed a coalesce 5) → signed {
     return a + 1
 }
 
@@ -84,7 +84,7 @@ fn imported_sibling_default_call_runs() {
     let dir = crate::test_support::test_temp_dir("imported-sibling-default");
     let mid = r#"import from "./util" util
 @ public
-fn twice() → int { return util.plus() + util.plus() }
+fn twice() → signed { return util.plus() + util.plus() }
 "#;
     let main = r#"import from "./mid" mid
 main {

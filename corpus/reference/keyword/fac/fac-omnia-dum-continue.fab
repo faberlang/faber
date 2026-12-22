@@ -44,7 +44,7 @@ importa ex "norma:console"
 #   Runner: plain fac inside itera.
 
 incipit {
-    varia numerus i ← 0
+    varia signatus i ← 0
 
     itera ∞ dum i ≺ 3 {
         i ← i + 1

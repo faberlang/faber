@@ -24,7 +24,7 @@ fn two_calls_with_different_shapes_both_check() {
     // The c1 probe: pre-Z3 the first call bound the shared inference hole
     // program-wide and the second call was incompatible_tensor_index. The
     // call-boundary argument check alone exercises the per-call binding.
-    let source = r#"fn rows(tensor<f32, [_, _]> t) → int { return 1 }
+    let source = r#"fn rows(tensor<f32, [_, _]> t) → signed { return 1 }
 
 main {
     let tf32[2, 3] a ← tf32[2, 3] {}
@@ -45,7 +45,7 @@ main {
 fn anonymous_and_literal_axes_stay_distinct_within_one_call() {
     // A declared extent stays checked at the call while the `_` axes bind
     // per call from their own argument.
-    let source = r#"fn pick(tensor<f32, [_, 3]> t) → int { return 1 }
+    let source = r#"fn pick(tensor<f32, [_, 3]> t) → signed { return 1 }
 
 main {
     let tf32[2, 3] a ← tf32[2, 3] {}
@@ -58,7 +58,7 @@ main {
     assert!(result.is_ok(), "{:?}", result.err());
 
     let mismatched = analyze(
-        "fn pick(tensor<f32, [_, 3]> t) → int { return 1 }\nmain {\n    let tf32[2, 4] bad ← tf32[2, 4] {}\n    print pick(bad)\n}\n",
+        "fn pick(tensor<f32, [_, 3]> t) → signed { return 1 }\nmain {\n    let tf32[2, 4] bad ← tf32[2, 4] {}\n    print pick(bad)\n}\n",
     );
     assert!(
         mismatched.is_err(),

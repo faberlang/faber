@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Terminus {
-    mut int valor = 0
+    mut signed valor = 0
 
     fn creo() → void {
         if self.valor ≻ 100 {
@@ -19,8 +19,8 @@ class Terminus {
 }
 
 class Circulus {
-    mut int radius = 1
-    mut int diameter = 0
+    mut signed radius = 1
+    mut signed diameter = 0
 
     fn creo() → void {
         self.diameter ← self.radius * 2

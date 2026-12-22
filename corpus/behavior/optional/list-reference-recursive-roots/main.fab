@@ -7,12 +7,12 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn relay(int remaining, list<int> ∪ none seed) → list<int> ∪ none {
-    let list<int> fresh ← [remaining]
+fn relay(signed remaining, list<signed> ∪ none seed) → list<signed> ∪ none {
+    let list<signed> fresh ← [remaining]
 
     if remaining ≡ 0 then return seed
 
-    let list<int> ∪ none next ← relay(remaining - 1, seed)
+    let list<signed> ∪ none next ← relay(remaining - 1, seed)
 
     if fresh.get(0) coalesce -1 ≢ remaining then return null
 
@@ -20,9 +20,9 @@ fn relay(int remaining, list<int> ∪ none seed) → list<int> ∪ none {
 }
 
 main {
-    mut list<int> xs ← [1]
-    let list<int> ∪ none source ← xs
-    mut list<int> ∪ none escaped ← relay(140, source)
+    mut list<signed> xs ← [1]
+    let list<signed> ∪ none source ← xs
+    mut list<signed> ∪ none escaped ← relay(140, source)
     escaped!append(2)
     console.out ⇇ "§\n"(xs)
 }

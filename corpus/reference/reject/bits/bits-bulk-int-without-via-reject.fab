@@ -40,6 +40,6 @@ import from "norma:console"
 
 main {
     let list<b8> raw ← |01 02|
-    let list<int> wide ← raw ↦ list<int>
+    let list<signed> wide ← raw ↦ list<signed>
     console.out ⇇ "§\n"( wide)
 }

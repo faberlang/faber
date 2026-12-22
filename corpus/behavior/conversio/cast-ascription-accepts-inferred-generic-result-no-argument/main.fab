@@ -19,6 +19,6 @@ functio mk<T>() → Box<T> {
 }
 
 incipit {
-    sit Box<numerus> b ← mk() ∷ Box<numerus>
+    sit Box<signatus> b ← mk() ∷ Box<signatus>
     console.out ⇇ "§\n"(b)
 }

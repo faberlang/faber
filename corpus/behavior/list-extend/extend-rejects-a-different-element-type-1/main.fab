@@ -4,8 +4,8 @@ locale = "la"
 diagnostics = ["E0825"]
 
 +++ faber
-functio bad(lista<textus> names) → lista<numerus> {
-    varia lista<numerus> out ← vacua
+functio bad(lista<textus> names) → lista<signatus> {
+    varia lista<signatus> out ← vacua
     out.extende(names)
     redde out
 }

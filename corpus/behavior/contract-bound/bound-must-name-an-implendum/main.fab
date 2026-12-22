@@ -5,7 +5,7 @@ diagnostics = ["E0896"]
 
 +++ faber
 genus Arca {
-    varia numerus pondus
+    varia signatus pondus
 }
 
 functio f<T implet Arca>(T a) → T { redde a }

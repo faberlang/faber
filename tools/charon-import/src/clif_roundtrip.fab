@@ -48,7 +48,7 @@ fn check_synthetic() → void {
         fail_msg("synthetic fun:0 decode returned null")
     }
 
-    let int unres ← decl_table.count_unresolved_dedup(decoded)
+    let signed unres ← decl_table.count_unresolved_dedup(decoded)
 
     if unres ≢ 0 or tbl.stats.backrefs_unresolved ≢ 0 or tbl.stats.backrefs_resolved ≺ 5 {
         fail_msg("synthetic unresolved dedup: tree=§ stats=§ resolved=§"(unres, tbl.stats.backrefs_unresolved, tbl.stats.backrefs_resolved))
@@ -98,7 +98,7 @@ fn check_file_decl(string path, string typed_id) → void {
         fail_msg("failed to decode § from §"(typed_id, path))
     }
 
-    let int unres ← decl_table.count_unresolved_dedup(decoded)
+    let signed unres ← decl_table.count_unresolved_dedup(decoded)
 
     if unres ≢ 0 or tbl.stats.backrefs_unresolved ≢ 0 {
         fail_msg("unresolved dedup in § §: tree=§ stats=§"(path, typed_id, unres, tbl.stats.backrefs_unresolved))
@@ -112,7 +112,7 @@ main {
     let list<string> args ← process.argv()
     mut string ∪ none input_path ← null
     mut string ∪ none typed_id ← null
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ args.length() {
         let string a ← args[i]

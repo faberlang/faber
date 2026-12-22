@@ -7,10 +7,10 @@ check_only = true
 
 +++ faber
 genus Circle {
-    varia numerus radius
+    varia signatus radius
 }
 
-functio area(Circle ∪ nihil u) → numerus {
+functio area(Circle ∪ nihil u) → signatus {
     discerne u {
         casu Circle sit c {
             redde c.radius

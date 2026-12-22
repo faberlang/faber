@@ -18,53 +18,53 @@ class FnDecl {
     let list<string> policy_names
     let list<string> policy_values
     let string policy_key
-    let int unit_id
-    let int def_id
+    let signed unit_id
+    let signed def_id
     let string name
-    let list<int> param_defs
-    let list<int> param_types
-    let list<int> param_ty_ids
-    let int ret_wasm_type
-    let int ret_ty_id
+    let list<signed> param_defs
+    let list<signed> param_types
+    let list<signed> param_ty_ids
+    let signed ret_wasm_type
+    let signed ret_ty_id
     let string ret_kind
     let bool is_failable
-    let int body_node
-    let int type_idx
-    let int wasm_fn_idx
+    let signed body_node
+    let signed type_idx
+    let signed wasm_fn_idx
     let bool is_exported
 }
 
 @ public
 class StructMethod {
-    let int unit_id
-    let int sidx
-    let int struct_def_id
+    let signed unit_id
+    let signed sidx
+    let signed struct_def_id
     let string name
-    let int method_def_id
-    let int payload_node
-    mut int fn_decl_idx
+    let signed method_def_id
+    let signed payload_node
+    mut signed fn_decl_idx
 }
 
 @ public
 class StructIfaceImpl {
-    let int sidx
-    let int iface_unit
-    let int iface_def_id
+    let signed sidx
+    let signed iface_unit
+    let signed iface_def_id
 }
 
 @ public
 class ConstDecl {
-    let int unit_id
-    let int def_id
+    let signed unit_id
+    let signed def_id
     let string name
-    let int expr_node
+    let signed expr_node
 }
 
 @ public
 class AnswerRoute {
     let string route
     let string canonical_route
-    let int fn_decl_idx
+    let signed fn_decl_idx
 }
 
 @ public
@@ -88,67 +88,67 @@ class EmitErr {
 
 @ public
 class FnState {
-    mut list<int> code
-    mut list<int> extra_locals
-    mut list<int> local_defs
-    mut list<int> local_indices
-    mut list<int> local_types
-    mut list<int> local_ty_ids
-    mut list<int> boxed_defs
-    mut int param_count
-    mut int ret_wasm_type
-    mut int ret_ty_id
-    mut int ret_opt_code
+    mut list<signed> code
+    mut list<signed> extra_locals
+    mut list<signed> local_defs
+    mut list<signed> local_indices
+    mut list<signed> local_types
+    mut list<signed> local_ty_ids
+    mut list<signed> boxed_defs
+    mut signed param_count
+    mut signed ret_wasm_type
+    mut signed ret_ty_id
+    mut signed ret_opt_code
     mut bool is_failable
-    mut int ctrl_depth
-    mut list<int> break_depths
-    mut list<int> cont_depths
-    mut list<int> catch_depths
-    mut int sort_ret_depth
-    mut int sort_ret_loc
-    mut int sort_ret_ty_id
-    mut int sort_ret_opt_code
-    mut list<int> map_ret_depths
-    mut list<int> map_ret_ty_ids
-    mut list<int> map_ret_opt_codes
+    mut signed ctrl_depth
+    mut list<signed> break_depths
+    mut list<signed> cont_depths
+    mut list<signed> catch_depths
+    mut signed sort_ret_depth
+    mut signed sort_ret_loc
+    mut signed sort_ret_ty_id
+    mut signed sort_ret_opt_code
+    mut list<signed> map_ret_depths
+    mut list<signed> map_ret_ty_ids
+    mut list<signed> map_ret_opt_codes
     mut pe.PairAnalysis pair_analysis
-    mut list<int> elided_pair_defs
-    mut list<int> elided_pair_loc0
-    mut list<int> elided_pair_loc1
+    mut list<signed> elided_pair_defs
+    mut list<signed> elided_pair_loc0
+    mut list<signed> elided_pair_loc1
     mut list<string> elided_pair_field0
     mut list<string> elided_pair_field1
-    mut list<int> carry_acc_locs
-    mut list<int> carry_ty_ids
-    mut list<int> carry_stop_depths
-    mut list<int> carry_cont_depths
-    mut list<int> carry_rem_levels
-    mut list<int> carry_saved_idx
-    mut list<int> carry_saved_rem
-    mut list<int> carry_saved_cont
-    mut list<int> reduce_ret_locs
-    mut list<int> reduce_ret_depths
-    mut list<int> reduce_ret_ty_ids
-    mut list<int> reduce_ret_opt_codes
+    mut list<signed> carry_acc_locs
+    mut list<signed> carry_ty_ids
+    mut list<signed> carry_stop_depths
+    mut list<signed> carry_cont_depths
+    mut list<signed> carry_rem_levels
+    mut list<signed> carry_saved_idx
+    mut list<signed> carry_saved_rem
+    mut list<signed> carry_saved_cont
+    mut list<signed> reduce_ret_locs
+    mut list<signed> reduce_ret_depths
+    mut list<signed> reduce_ret_ty_ids
+    mut list<signed> reduce_ret_opt_codes
     mut bool track_str_relocs
     mut bool uses_indirect_call
-    mut list<int> str_reloc_pos
-    mut list<int> str_reloc_len
+    mut list<signed> str_reloc_pos
+    mut list<signed> str_reloc_len
     mut list<string> str_reloc_text
 
-    fn carry_enter_loop(int cont_d) → void {
-        let int n ← self.carry_acc_locs.length()
+    fn carry_enter_loop(signed cont_d) → void {
+        let signed n ← self.carry_acc_locs.length()
 
         if n ≡ 0 then return
 
-        let int idx ← n - 1
-        let int rem ← self.carry_rem_levels[idx]
-        let int prev_cont ← self.carry_cont_depths[idx]
+        let signed idx ← n - 1
+        let signed rem ← self.carry_rem_levels[idx]
+        let signed prev_cont ← self.carry_cont_depths[idx]
         self.carry_saved_idx.append(idx)
         self.carry_saved_rem.append(rem)
         self.carry_saved_cont.append(prev_cont)
 
         if rem ≻ 0 {
-            let int next_rem ← rem - 1
+            let signed next_rem ← rem - 1
             self.carry_rem_levels[idx] ← next_rem
 
             if next_rem ≡ 0 {
@@ -158,13 +158,13 @@ class FnState {
     }
 
     fn carry_leave_loop() → void {
-        let int m ← self.carry_saved_idx.length()
+        let signed m ← self.carry_saved_idx.length()
 
         if m ≡ 0 then return
 
-        let int idx ← self.carry_saved_idx[m - 1]
-        let int rem ← self.carry_saved_rem[m - 1]
-        let int prev_cont ← self.carry_saved_cont[m - 1]
+        let signed idx ← self.carry_saved_idx[m - 1]
+        let signed rem ← self.carry_saved_rem[m - 1]
+        let signed prev_cont ← self.carry_saved_cont[m - 1]
         self.carry_saved_idx ← pop_last(self.carry_saved_idx)
         self.carry_saved_rem ← pop_last(self.carry_saved_rem)
         self.carry_saved_cont ← pop_last(self.carry_saved_cont)
@@ -175,7 +175,7 @@ class FnState {
         }
     }
 
-    fn register_elided_pair(int def_id, int loc0, int loc1, string field0, string field1) → void {
+    fn register_elided_pair(signed def_id, signed loc0, signed loc1, string field0, string field1) → void {
         self.elided_pair_defs.append(def_id)
         self.elided_pair_loc0.append(loc0)
         self.elided_pair_loc1.append(loc1)
@@ -183,7 +183,7 @@ class FnState {
         self.elided_pair_field1.append(field1)
     }
 
-    fn find_elided_pair(int def_id) → int {
+    fn find_elided_pair(signed def_id) → signed {
         for range 0 ‥ self.elided_pair_defs.length() let i {
             if self.elided_pair_defs[i] ≡ def_id then return i
         }
@@ -191,8 +191,8 @@ class FnState {
         return -1
     }
 
-    fn alloc_local(int def_id, int wasm_ty) → int {
-        let int idx ← self.param_count + self.extra_locals.length()
+    fn alloc_local(signed def_id, signed wasm_ty) → signed {
+        let signed idx ← self.param_count + self.extra_locals.length()
         self.extra_locals.append(wasm_ty)
 
         if def_id ≽ 0 {
@@ -205,7 +205,7 @@ class FnState {
         return idx
     }
 
-    fn set_local_ty_id(int def_id, int ty_id) → void {
+    fn set_local_ty_id(signed def_id, signed ty_id) → void {
         for range 0 ‥ self.local_defs.length() let i {
             if self.local_defs[i] ≡ def_id {
                 self.local_ty_ids[i] ← ty_id
@@ -214,7 +214,7 @@ class FnState {
         }
     }
 
-    fn find_local_ty_id(int def_id) → int {
+    fn find_local_ty_id(signed def_id) → signed {
         for range 0 ‥ self.local_defs.length() let i {
             if self.local_defs[i] ≡ def_id then return self.local_ty_ids[i]
         }
@@ -222,7 +222,7 @@ class FnState {
         return -1
     }
 
-    fn find_local(int def_id) → int {
+    fn find_local(signed def_id) → signed {
         for range 0 ‥ self.local_defs.length() let i {
             if self.local_defs[i] ≡ def_id then return self.local_indices[i]
         }
@@ -230,7 +230,7 @@ class FnState {
         return -1
     }
 
-    fn find_local_type(int def_id) → int {
+    fn find_local_type(signed def_id) → signed {
         for range 0 ‥ self.local_defs.length() let i {
             if self.local_defs[i] ≡ def_id then return self.local_types[i]
         }
@@ -238,7 +238,7 @@ class FnState {
         return 0
     }
 
-    fn set_local_type(int def_id, int wty) → void {
+    fn set_local_type(signed def_id, signed wty) → void {
         for range 0 ‥ self.local_defs.length() let i {
             if self.local_defs[i] ≡ def_id {
                 self.local_types[i] ← wty
@@ -247,7 +247,7 @@ class FnState {
         }
     }
 
-    fn rebind_local(int def_id, int idx, int wasm_ty, int ty_id) → void {
+    fn rebind_local(signed def_id, signed idx, signed wasm_ty, signed ty_id) → void {
         for range 0 ‥ self.local_defs.length() let i {
             if self.local_defs[i] ≡ def_id {
                 self.local_indices[i] ← idx
@@ -263,35 +263,35 @@ class FnState {
         self.local_ty_ids.append(ty_id)
     }
 
-    fn is_boxed_def(int def_id) → bool {
+    fn is_boxed_def(signed def_id) → bool {
         return ec.list_contains_int(self.boxed_defs, def_id)
     }
 
-    fn op(int opcode) → void {
+    fn op(signed opcode) → void {
         self.code.append(opcode ∧ 0xFF)
     }
 
-    fn call(int fn_idx) → void {
+    fn call(signed fn_idx) → void {
         self.op(binary.OP_CALL)
         binary.write_u32(mut self.code, fn_idx)
     }
 
-    fn local_get(int idx) → void {
+    fn local_get(signed idx) → void {
         self.op(binary.OP_LOCAL_GET)
         binary.write_u32(mut self.code, idx)
     }
 
-    fn local_set(int idx) → void {
+    fn local_set(signed idx) → void {
         self.op(binary.OP_LOCAL_SET)
         binary.write_u32(mut self.code, idx)
     }
 
-    fn i32_const(int val) → void {
+    fn i32_const(signed val) → void {
         self.op(binary.OP_I32_CONST)
         binary.write_i32(mut self.code, val)
     }
 
-    fn i64_const(int val) → void {
+    fn i64_const(signed val) → void {
         self.op(binary.OP_I64_CONST)
         binary.write_i64(mut self.code, val)
     }
@@ -304,11 +304,11 @@ fn new_emit_err() → EmitErr {
 
 @ public
 fn new_fn_state(
-    list<int> boxed_defs,
-    int param_count,
-    int ret_wasm_type,
-    int ret_ty_id,
-    int ret_opt_code,
+    list<signed> boxed_defs,
+    signed param_count,
+    signed ret_wasm_type,
+    signed ret_ty_id,
+    signed ret_opt_code,
     bool is_failable,
     pe.PairAnalysis pair_analysis
 ) → FnState {
@@ -368,7 +368,7 @@ fn empty_pair_analysis() → pe.PairAnalysis {
 }
 
 @ public
-fn find_string_idx(list<string> items, string target) → int {
+fn find_string_idx(list<string> items, string target) → signed {
     for range 0 ‥ items.length() let i {
         if items[i] ≡ target then return i
     }
@@ -412,7 +412,7 @@ fn is_i32_handle_kind(string k) → bool {
 }
 
 @ public
-fn host_kind_code(string k) → int {
+fn host_kind_code(string k) → signed {
     if k ≡ "float" then return 2
 
     if k ≡ "string" or k ≡ "cursor-string" or k ≡ "bool" then return 4
@@ -440,7 +440,7 @@ fn struct_field_eq_char(string k) → string {
 }
 
 @ public
-fn wty_for_kind(string k) → int {
+fn wty_for_kind(string k) → signed {
     if k ≡ "float" then return binary.VAL_F64
 
     if is_i32_handle_kind(k) then return binary.VAL_I32
@@ -464,7 +464,7 @@ fn is_set_binary_method(string mname) → bool {
 }
 
 @ public
-fn float_unary_hw_opcode(string name) → int {
+fn float_unary_hw_opcode(string name) → signed {
     switch name {
         case "abs" { return binary.OP_F64_ABS }
         case "sqrt" { return binary.OP_F64_SQRT }
@@ -477,12 +477,12 @@ fn float_unary_hw_opcode(string name) → int {
 }
 
 @ public
-fn is_float_rounding_op(int op) → bool {
+fn is_float_rounding_op(signed op) → bool {
     return op ≡ binary.OP_F64_FLOOR or op ≡ binary.OP_F64_CEIL or op ≡ binary.OP_F64_TRUNC or op ≡ binary.OP_F64_NEAREST
 }
 
 @ public
-fn float_math_u1_opcode(string name) → int {
+fn float_math_u1_opcode(string name) → signed {
     switch name {
         case "sin" { return 0 }
         case "cos" { return 1 }
@@ -509,7 +509,7 @@ fn float_math_u1_opcode(string name) → int {
 }
 
 @ public
-fn float_math_b2_opcode(string name) → int {
+fn float_math_b2_opcode(string name) → signed {
     switch name {
         case "atan2" { return 0 }
         case "pow", "power" { return 1 }
@@ -519,8 +519,8 @@ fn float_math_b2_opcode(string name) → int {
 }
 
 @ public
-fn pop_last(list<int> xs) → list<int> {
-    mut list<int> out ← []
+fn pop_last(list<signed> xs) → list<signed> {
+    mut list<signed> out ← []
 
     if xs.length() ≼ 1 then return out
 
@@ -533,13 +533,13 @@ fn pop_last(list<int> xs) → list<int> {
 
 @ public
 fn emit_text_const(mut FnState st, mut mb.WasmModule mod, string s) → void {
-    let list<int> loc ← mod.intern_string(s)
+    let list<signed> loc ← mod.intern_string(s)
 
     if st.track_str_relocs {
         st.op(binary.OP_I32_CONST)
-        let int pos ← st.code.length()
+        let signed pos ← st.code.length()
         binary.write_i32(mut st.code, loc[0])
-        let int rlen ← st.code.length() - pos
+        let signed rlen ← st.code.length() - pos
         st.str_reloc_pos.append(pos)
         st.str_reloc_len.append(rlen)
         st.str_reloc_text.append(s)
@@ -553,7 +553,7 @@ fn emit_text_const(mut FnState st, mut mb.WasmModule mod, string s) → void {
 }
 
 @ public
-fn mask_word(mut FnState st, int width) → void {
+fn mask_word(mut FnState st, signed width) → void {
     if width ≡ 0 or width ≡ 64 then return
 
     st.i64_const((1 ⇐ width) - 1)
@@ -561,7 +561,7 @@ fn mask_word(mut FnState st, int width) → void {
 }
 
 @ public
-fn emit_zero_of_wty(mut FnState st, int wty) → void {
+fn emit_zero_of_wty(mut FnState st, signed wty) → void {
     if wty ≡ binary.VAL_I64 {
         st.i64_const(0)
     }
@@ -577,23 +577,23 @@ fn emit_zero_of_wty(mut FnState st, int wty) → void {
 @ public
 fn emit_err_unwind(mut FnState st) → void {
     if st.catch_depths.length() ≻ 0 {
-        let int target ← st.catch_depths[st.catch_depths.length() - 1]
-        let int rel ← st.ctrl_depth - target
+        let signed target ← st.catch_depths[st.catch_depths.length() - 1]
+        let signed rel ← st.ctrl_depth - target
         st.op(binary.OP_BR)
         binary.write_u32(mut st.code, rel)
         return
     }
 
-    let int rwty ← st.ret_wasm_type
+    let signed rwty ← st.ret_wasm_type
     emit_zero_of_wty(mut st, rwty)
     st.op(binary.OP_RETURN)
 }
 
 @ public
-fn emit_post_failable_check(mut FnState st, mb.WasmModule mod, int res_wty) → void {
+fn emit_post_failable_check(mut FnState st, mb.WasmModule mod, signed res_wty) → void {
     if st.catch_depths.length() ≡ 0 and ¬st.is_failable then return
 
-    let int tmp_loc ← when res_wty ≢ 0 then st.alloc_local(-1, res_wty) else -1
+    let signed tmp_loc ← when res_wty ≢ 0 then st.alloc_local(-1, res_wty) else -1
 
     if tmp_loc ≽ 0 {
         st.local_set(tmp_loc)
@@ -613,7 +613,7 @@ fn emit_post_failable_check(mut FnState st, mb.WasmModule mod, int res_wty) → 
 }
 
 @ public
-fn emit_box_push_value(mut FnState st, mb.WasmModule mod, int wty) → void {
+fn emit_box_push_value(mut FnState st, mb.WasmModule mod, signed wty) → void {
     if wty ≡ binary.VAL_F64 {
         st.call(mod.imp_array_push_f64)
         return
@@ -627,7 +627,7 @@ fn emit_box_push_value(mut FnState st, mb.WasmModule mod, int wty) → void {
 }
 
 @ public
-fn emit_box_load_value(mut FnState st, mb.WasmModule mod, int wty) → void {
+fn emit_box_load_value(mut FnState st, mb.WasmModule mod, signed wty) → void {
     if wty ≡ binary.VAL_F64 {
         st.call(mod.imp_array_get_f64)
         return
@@ -641,7 +641,7 @@ fn emit_box_load_value(mut FnState st, mb.WasmModule mod, int wty) → void {
 }
 
 @ public
-fn emit_box_set_value(mut FnState st, mb.WasmModule mod, int wty) → void {
+fn emit_box_set_value(mut FnState st, mb.WasmModule mod, signed wty) → void {
     if wty ≡ binary.VAL_F64 {
         st.call(mod.imp_array_set_f64)
         return

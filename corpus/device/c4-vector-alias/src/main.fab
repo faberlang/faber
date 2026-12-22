@@ -17,11 +17,11 @@ kernel poke(mut tensor<vector<f32, [4]>, [2]> src, i32 pick) → void {
 }
 
 @ cli { name = "vector-alias-repro" }
-@ operand { type = int, binding = pick }
-@ operand { type = int, binding = mode }
+@ operand { type = signed, binding = pick }
+@ operand { type = signed, binding = mode }
 main args args {
     let i32 pick ← args.pick ↦ i32
-    let int mode ← args.mode
+    let signed mode ← args.mode
     let vector<f32, [4]> one ← [1.0, 2.0, 3.0, 4.0] ↦ vector<f32, [4]>
     mut tensor<vector<f32, [4]>, [2]> src ← tensor<vector<f32, [4]>, [2]> {}
 

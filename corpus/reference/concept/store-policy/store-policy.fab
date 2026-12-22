@@ -48,15 +48,15 @@ main {
     # destination policies part ways; the word sources already hold the value
     # their own policy produced (300 wrapped to 44, clamped to 255, ranged to
     # 99).
-    let int plain_big ← 300
-    let int plain_neg ← -1
+    let signed plain_big ← 300
+    let signed plain_neg ← -1
     let trapping<u8> fits ← 250
     let wrapping<u8> wrapped ← 300
     let saturating<u8> clamped ← 300
     let saturating<u8, 0 ‥ 100> ranged ← 300
     let inf unbounded ← 300
     # Plain destination: the width check only, no policy.
-    mut int plain_slot ← plain_big
+    mut signed plain_slot ← plain_big
     console.out ⇇ "§\n"(plain_slot)
     plain_slot ← plain_big + 0
     console.out ⇇ "§\n"(plain_slot)

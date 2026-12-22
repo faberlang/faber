@@ -31,7 +31,7 @@ publica = "public"
 [types]
 textus = "string"
 bivalens = "bool"
-numerus = "int"
+signatus = "signed"
 nihil = "none"
 lista = "list"
 

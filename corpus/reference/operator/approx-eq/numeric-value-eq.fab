@@ -59,7 +59,7 @@ import from "norma:console"
 
 main {
     let u8 port ← 42 ∷ u8
-    let int count ← 42
+    let signed count ← 42
     let _ same_width ← port ≅ count
     console.out ⇇ "§\n"(same_width)
     let _ int_float ← 1 ≅ 1.0

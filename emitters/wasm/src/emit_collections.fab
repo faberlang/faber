@@ -24,7 +24,7 @@ import from "./module_builder" let mb
 
 import from "./units" let ug
 
-fn handle_kind_code(string k) → int {
+fn handle_kind_code(string k) → signed {
     if k ≡ "d64" then return 3
 
     return es.host_kind_code(k)
@@ -33,24 +33,24 @@ fn handle_kind_code(string k) → int {
 @ public
 fn is_bounded_array(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
-    int ty_id
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
+    signed ty_id
 ) → bool {
-    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
-    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+    let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
     return nid ≽ 0 and hir.head_sym(htree, nid) ≡ "bounded-array"
 }
 
 @ public
 fn bounded_array_cap_idx(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
-    int ty_id
-) → int {
-    let int peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
-    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
+    signed ty_id
+) → signed {
+    let signed peeled ← et.unwrap_ref_ty_id(htree, type_nodes, mut resolved_types, ty_id)
+    let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, peeled)
 
     if nid ≺ 0 or hir.head_sym(htree, nid) ≢ "bounded-array" or hir.kid_count(htree, nid) ≺ 3 then return -1
 
@@ -61,10 +61,10 @@ fn bounded_array_cap_idx(
 fn emit_bounded_array_set_cap(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int cap,
+    signed cap,
     string trap_msg
 ) → void {
-    let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed h_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_set(h_loc)
     st.local_get(h_loc)
     st.call(mod.imp_array_length)
@@ -84,15 +84,15 @@ fn emit_bounded_array_set_cap(
 @ public
 fn emit_array_lit_cap_tail(
     sexp.Tree htree,
-    int root_node,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    signed root_node,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int ty_id
+    signed ty_id
 ) → void {
     if et.is_bounded_bytes(htree, type_nodes, mut resolved_types, ty_id) {
-        let int cap ← eet.index_literal_cap(htree, root_node, et.bounded_bytes_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
+        let signed cap ← eet.index_literal_cap(htree, root_node, et.bounded_bytes_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
 
         if cap ≽ 0 {
             st.i32_const(cap)
@@ -101,7 +101,7 @@ fn emit_array_lit_cap_tail(
         }
     }
     elif is_bounded_array(htree, type_nodes, mut resolved_types, ty_id) {
-        let int cap ← eet.index_literal_cap(htree, root_node, bounded_array_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
+        let signed cap ← eet.index_literal_cap(htree, root_node, bounded_array_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
 
         if cap ≽ 0 {
             emit_bounded_array_set_cap(mut st, mut mod, cap, "bounded collection push at capacity")
@@ -113,10 +113,10 @@ fn emit_array_lit_cap_tail(
 fn emit_bounded_array_set_cap_throw(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int cap,
+    signed cap,
     string err_msg
 ) → void {
-    let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed h_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_set(h_loc)
     st.local_get(h_loc)
     st.call(mod.imp_array_length)
@@ -138,17 +138,17 @@ fn emit_bounded_array_set_cap_throw(
 fn emit_checked_int_range_throw(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int val_loc,
-    int src_uns,
-    int dst_w,
-    int dst_uns
+    signed val_loc,
+    signed src_uns,
+    signed dst_w,
+    signed dst_uns
 ) → void {
     if dst_w ≼ 0 or dst_w ≻ 64 then return
 
     mut bool need_lo ← false
-    mut int lo_v ← 0
+    mut signed lo_v ← 0
     mut bool need_hi ← false
-    mut int hi_v ← 0
+    mut signed hi_v ← 0
 
     if dst_uns ≢ 0 {
         if src_uns ≡ 0 {
@@ -205,37 +205,37 @@ fn emit_checked_int_range_throw(
 @ public
 fn emit_bounded_array_conv_tail(
     sexp.Tree htree,
-    int root_node,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    signed root_node,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut list<string> type_kinds,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int src_ty,
-    int target_ty,
-    int conv_node
+    signed src_ty,
+    signed target_ty,
+    signed conv_node
 ) → bool {
     let bool src_ba ← is_bounded_array(htree, type_nodes, mut resolved_types, src_ty)
     let bool dst_ba ← is_bounded_array(htree, type_nodes, mut resolved_types, target_ty)
     let bool src_bb ← et.is_bounded_bytes(htree, type_nodes, mut resolved_types, src_ty)
     let bool dst_bb ← et.is_bounded_bytes(htree, type_nodes, mut resolved_types, target_ty)
-    let int src_elem_ty ← when src_bb then -1 else et.array_elem_type(htree, type_nodes, mut resolved_types, src_ty)
-    let int dst_elem_ty ← when dst_bb then -1 else et.array_elem_type(htree, type_nodes, mut resolved_types, target_ty)
+    let signed src_elem_ty ← when src_bb then -1 else et.array_elem_type(htree, type_nodes, mut resolved_types, src_ty)
+    let signed dst_elem_ty ← when dst_bb then -1 else et.array_elem_type(htree, type_nodes, mut resolved_types, target_ty)
     let string src_ek ← when src_bb then "int" else et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, src_elem_ty)
     let string dst_ek ← when dst_bb then "int" else et.type_kind(htree, type_nodes, mut resolved_types, mut type_kinds, dst_elem_ty)
-    let int src_bw ← when src_bb then 8 else et.bits_width(htree, type_nodes, mut resolved_types, src_elem_ty)
-    let int dst_bw ← when dst_bb then 8 else et.bits_width(htree, type_nodes, mut resolved_types, dst_elem_ty)
-    let list<int> src_ws ← when src_bb then [8, 1] else et.int_target_width_sign(htree, type_nodes, mut resolved_types, src_elem_ty)
-    let list<int> dst_ws ← when dst_bb then [8, 1] else et.int_target_width_sign(htree, type_nodes, mut resolved_types, dst_elem_ty)
+    let signed src_bw ← when src_bb then 8 else et.bits_width(htree, type_nodes, mut resolved_types, src_elem_ty)
+    let signed dst_bw ← when dst_bb then 8 else et.bits_width(htree, type_nodes, mut resolved_types, dst_elem_ty)
+    let list<signed> src_ws ← when src_bb then [8, 1] else et.int_target_width_sign(htree, type_nodes, mut resolved_types, src_elem_ty)
+    let list<signed> dst_ws ← when dst_bb then [8, 1] else et.int_target_width_sign(htree, type_nodes, mut resolved_types, dst_elem_ty)
     let bool numeric_pair ← (src_ek ≡ "int" or src_ek ≡ "float") and (dst_ek ≡ "int" or dst_ek ≡ "float" or dst_ek ≡ "inf")
     let bool elem_diff ← numeric_pair and (src_ek ≢ dst_ek or src_bw ≢ dst_bw or src_ws[0] ≢ dst_ws[0] or src_ws[1] ≢ dst_ws[1] or (src_ek ≡ "float" and et.sized_float_kind(htree, type_nodes, mut resolved_types, dst_elem_ty) ≡ "f32"))
-    let int cap ← when dst_ba then eet.index_literal_cap(htree, root_node, bounded_array_cap_idx(htree, type_nodes, mut resolved_types, target_ty)) else -1
+    let signed cap ← when dst_ba then eet.index_literal_cap(htree, root_node, bounded_array_cap_idx(htree, type_nodes, mut resolved_types, target_ty)) else -1
 
     if elem_diff {
-        let int src_loc ← st.alloc_local(-1, binary.VAL_I32)
-        let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
-        let int out_loc ← st.alloc_local(-1, binary.VAL_I32)
-        let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let signed src_loc ← st.alloc_local(-1, binary.VAL_I32)
+        let signed len_loc ← st.alloc_local(-1, binary.VAL_I64)
+        let signed out_loc ← st.alloc_local(-1, binary.VAL_I32)
+        let signed idx_loc ← st.alloc_local(-1, binary.VAL_I64)
         st.local_set(src_loc)
         st.local_get(src_loc)
         st.call(mod.imp_array_length)
@@ -255,7 +255,7 @@ fn emit_bounded_array_conv_tail(
             st.op(binary.OP_END)
         }
 
-        let int out_kcode ← handle_kind_code(dst_ek)
+        let signed out_kcode ← handle_kind_code(dst_ek)
         st.i32_const(out_kcode)
         st.call(mod.imp_array_new)
         st.local_set(out_loc)
@@ -303,7 +303,7 @@ fn emit_bounded_array_conv_tail(
                 st.op(binary.OP_I64_EXTEND_I32_U)
             }
             else {
-                let int rmode ← et.conv_round_mode(htree, conv_node)
+                let signed rmode ← et.conv_round_mode(htree, conv_node)
                 st.i32_const(rmode)
                 st.i32_const(dst_ws[0])
                 st.i32_const(dst_ws[1])
@@ -341,7 +341,7 @@ fn emit_bounded_array_conv_tail(
             st.call(mod.imp_array_push_f64)
         }
         else {
-            let int val_loc ← st.alloc_local(-1, binary.VAL_I64)
+            let signed val_loc ← st.alloc_local(-1, binary.VAL_I64)
             st.call(mod.imp_array_get)
             st.local_set(val_loc)
 
@@ -349,7 +349,7 @@ fn emit_bounded_array_conv_tail(
                 st.local_get(val_loc)
 
                 if dst_ws[1] ≡ 0 and src_bw ≺ 64 {
-                    let int sh ← 64 - src_bw
+                    let signed sh ← 64 - src_bw
                     st.i64_const(sh)
                     st.op(binary.OP_I64_SHL)
                     st.i64_const(sh)
@@ -415,21 +415,21 @@ fn emit_bounded_array_conv_tail(
 fn emit_conv_assign_dispatch(
     sexp.Tree htree,
     list<ug.UnitInfo> units,
-    int cur_unit,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    signed cur_unit,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut list<string> type_kinds,
     mut es.FnState st,
     mut mb.WasmModule mod,
     mut es.EmitErr err,
-    int src_ty,
-    int target_ty,
-    int params_node,
+    signed src_ty,
+    signed target_ty,
+    signed params_node,
     string sk,
     string tk,
     string dst_opt_ek
 ) → void {
-    let int root_node ← units[cur_unit].root_node
+    let signed root_node ← units[cur_unit].root_node
 
     if eet.emit_ascii_conv(htree, root_node, type_nodes, mut resolved_types, mut st, mut mod, src_ty, target_ty, sk, tk, params_node) then return
 
@@ -453,21 +453,21 @@ fn emit_conv_assign_dispatch(
 fn emit_conversion_cast_dispatch(
     sexp.Tree htree,
     list<ug.UnitInfo> units,
-    int cur_unit,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    signed cur_unit,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut list<string> type_kinds,
     mut es.FnState st,
     mut mb.WasmModule mod,
     mut es.EmitErr err,
-    int src_ty,
-    int target_ty,
-    int conv_node,
+    signed src_ty,
+    signed target_ty,
+    signed conv_node,
     string sk,
     string tk,
     string dst_opt_ek
 ) → void {
-    let int root_node ← units[cur_unit].root_node
+    let signed root_node ← units[cur_unit].root_node
 
     if eet.emit_ascii_conv(htree, root_node, type_nodes, mut resolved_types, mut st, mut mod, src_ty, target_ty, sk, tk, conv_node) then return
 
@@ -490,17 +490,17 @@ fn emit_conversion_cast_dispatch(
 @ public
 fn emit_empty_collection(
     sexp.Tree htree,
-    int root_node,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
+    signed root_node,
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
     mut list<string> type_kinds,
     mut es.FnState st,
     mb.WasmModule mod,
     mut es.EmitErr err,
-    int ty_id,
+    signed ty_id,
     string k,
-    int ek,
-    int vk
+    signed ek,
+    signed vk
 ) → void {
     if eet.emit_extra_empty(htree, root_node, type_nodes, mut resolved_types, mut type_kinds, mut st, mod, ty_id, k) then return
 
@@ -510,12 +510,12 @@ fn emit_empty_collection(
         st.call(mod.imp_map_set_ordered)
     }
     elif k ≡ "array" and et.is_bounded_bytes(htree, type_nodes, mut resolved_types, ty_id) {
-        let int cap ← eet.index_literal_cap(htree, root_node, et.bounded_bytes_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
+        let signed cap ← eet.index_literal_cap(htree, root_node, et.bounded_bytes_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
         st.i32_const(cap)
         st.call(mod.imp_array_set_cap)
     }
     elif k ≡ "array" and is_bounded_array(htree, type_nodes, mut resolved_types, ty_id) {
-        let int cap ← eet.index_literal_cap(htree, root_node, bounded_array_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
+        let signed cap ← eet.index_literal_cap(htree, root_node, bounded_array_cap_idx(htree, type_nodes, mut resolved_types, ty_id))
 
         if cap ≽ 0 {
             st.i32_const(cap)
@@ -525,12 +525,12 @@ fn emit_empty_collection(
 }
 
 @ public
-fn count_explicit_args_after(sexp.Tree htree, int args_node, int start_idx) → int {
-    let int akn ← hir.kid_count(htree, args_node)
-    mut int count ← 0
+fn count_explicit_args_after(sexp.Tree htree, signed args_node, signed start_idx) → signed {
+    let signed akn ← hir.kid_count(htree, args_node)
+    mut signed count ← 0
 
     for range start_idx ‥ akn let k {
-        let int next_arg ← hir.kid_at(htree, args_node, k)
+        let signed next_arg ← hir.kid_at(htree, args_node, k)
 
         if hir.kid_count(htree, next_arg) ≺ 5 then continue
 
@@ -545,11 +545,11 @@ fn count_explicit_args_after(sexp.Tree htree, int args_node, int start_idx) → 
 @ public
 fn is_copy_ref_param(
     sexp.Tree htree,
-    list<int> type_nodes,
-    mut list<int> resolved_types,
-    int ty_id
+    list<signed> type_nodes,
+    mut list<signed> resolved_types,
+    signed ty_id
 ) → bool {
-    let int nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
+    let signed nid ← et.resolve_type_node(htree, type_nodes, mut resolved_types, ty_id)
     return nid ≽ 0 and hir.kid_count(htree, nid) ≽ 3 and hir.head_sym(htree, nid) ≡ "ref" and hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "copy"
 }
 
@@ -558,16 +558,16 @@ fn param_needs_copy_clone(
     list<sexp.Tree> trees,
     list<ug.UnitInfo> units,
     es.FnDecl callee,
-    int pidx,
+    signed pidx,
     bool arg_has_copy
 ) → bool {
     if pidx ≺ 0 or pidx ≽ callee.param_ty_ids.length() then return false
 
     let ug.UnitInfo cu ← units[callee.unit_id]
     let sexp.Tree ct ← trees[cu.tree_idx]
-    mut list<int> rtypes ← copy cu.resolved_types
+    mut list<signed> rtypes ← copy cu.resolved_types
     mut list<string> tkinds ← copy cu.type_kinds
-    let int pty ← callee.param_ty_ids[pidx]
+    let signed pty ← callee.param_ty_ids[pidx]
 
     if ¬arg_has_copy and ¬is_copy_ref_param(ct, cu.type_nodes, mut rtypes, pty) then return false
 
@@ -578,9 +578,9 @@ fn param_needs_copy_clone(
 fn emit_spread_arg_elem(
     mut es.FnState st,
     mb.WasmModule mod,
-    int arr_loc,
-    int j,
-    int pwty,
+    signed arr_loc,
+    signed j,
+    signed pwty,
     bool clone_copy
 ) → void {
     st.local_get(arr_loc)
@@ -678,12 +678,12 @@ fn is_array_drop_method(string mname) → bool {
 }
 
 @ public
-fn is_array_take_method(string mname, int argc) → bool {
+fn is_array_take_method(string mname, signed argc) → bool {
     return (mname ≡ "prima" or mname ≡ "take") and argc ≽ 1
 }
 
 @ public
-fn is_array_take_last_method(string mname, int argc) → bool {
+fn is_array_take_last_method(string mname, signed argc) → bool {
     return (mname ≡ "ultima" or mname ≡ "take_last") and argc ≽ 1
 }
 
@@ -725,8 +725,8 @@ fn is_map_has_method(string mname) → bool {
 @ public
 fn emit_array_extremum_opt(mut es.FnState st, mb.WasmModule mod, string ekind, bool is_last) → void {
     let bool is_f64 ← ekind ≡ "float"
-    let int kcode ← handle_kind_code(ekind)
-    let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed kcode ← handle_kind_code(ekind)
+    let signed arr_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.local_set(arr_loc)
     st.local_get(arr_loc)
     st.call(mod.imp_array_is_empty)
@@ -752,11 +752,11 @@ fn emit_array_extremum_opt(mut es.FnState st, mb.WasmModule mod, string ekind, b
 }
 
 fn emit_array_contains_aggregate(mut es.FnState st, mb.WasmModule mod) → void {
-    let int needle_loc ← st.alloc_local(-1, binary.VAL_I32)
-    let int arr_loc ← st.alloc_local(-1, binary.VAL_I32)
-    let int len_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int found_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed needle_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed arr_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed len_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed found_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.op(binary.OP_I32_WRAP_I64)
     st.local_set(needle_loc)
     st.local_set(arr_loc)
@@ -808,7 +808,7 @@ fn emit_array_method_call(
     string mname,
     string ekind,
     bool wrap_opt,
-    int argc,
+    signed argc,
     string policy
 ) → void {
     let bool narrow ← et.is_handle_kind(ekind)
@@ -959,11 +959,11 @@ fn emit_array_method_call(
 fn emit_map_get_option_tail(
     mut es.FnState st,
     mb.WasmModule mod,
-    int map_loc,
-    int key_loc,
+    signed map_loc,
+    signed key_loc,
     string vkind
 ) → void {
-    let int vcode ← handle_kind_code(vkind)
+    let signed vcode ← handle_kind_code(vkind)
     st.local_get(map_loc)
     st.local_get(key_loc)
     st.call(mod.imp_map_contains)
@@ -1120,8 +1120,8 @@ fn check_membership_elem_kind(mut es.EmitErr err, string op, string rkind, strin
 }
 
 @ public
-fn emit_array_new_local(mut es.FnState st, mb.WasmModule mod, string ekind) → int {
-    let int h_loc ← st.alloc_local(-1, binary.VAL_I32)
+fn emit_array_new_local(mut es.FnState st, mb.WasmModule mod, string ekind) → signed {
+    let signed h_loc ← st.alloc_local(-1, binary.VAL_I32)
     st.i32_const(handle_kind_code(ekind))
     st.call(mod.imp_array_new)
     st.local_set(h_loc)
@@ -1149,14 +1149,14 @@ fn emit_range_slice_array(
     mut es.FnState st,
     mut mb.WasmModule mod,
     string ekind,
-    int arr_loc,
-    int range_loc
+    signed arr_loc,
+    signed range_loc
 ) → void {
-    let int start_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int end_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int step_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int incl_loc ← st.alloc_local(-1, binary.VAL_I32)
-    let int limit_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed start_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed end_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed step_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed incl_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed limit_loc ← st.alloc_local(-1, binary.VAL_I64)
     st.local_get(range_loc)
     st.call(mod.imp_interval_start)
     st.local_set(start_loc)
@@ -1232,8 +1232,8 @@ fn emit_range_slice_array(
     es.emit_post_failable_check(mut st, mod, 0)
     st.ctrl_depth ← st.ctrl_depth - 1
     st.op(binary.OP_END)
-    let int out_loc ← emit_array_new_local(mut st, mod, ekind)
-    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed out_loc ← emit_array_new_local(mut st, mod, ekind)
+    let signed idx_loc ← st.alloc_local(-1, binary.VAL_I64)
     st.local_get(start_loc)
     st.local_set(idx_loc)
     st.op(binary.OP_BLOCK)
@@ -1285,14 +1285,14 @@ fn emit_range_slice_array(
 fn emit_range_slice_string(
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int str_loc,
-    int range_loc
+    signed str_loc,
+    signed range_loc
 ) → void {
-    let int start_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int end_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int step_loc ← st.alloc_local(-1, binary.VAL_I64)
-    let int incl_loc ← st.alloc_local(-1, binary.VAL_I32)
-    let int limit_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed start_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed end_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed step_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed incl_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed limit_loc ← st.alloc_local(-1, binary.VAL_I64)
     st.local_get(range_loc)
     st.call(mod.imp_interval_start)
     st.local_set(start_loc)
@@ -1368,8 +1368,8 @@ fn emit_range_slice_string(
     es.emit_post_failable_check(mut st, mod, 0)
     st.ctrl_depth ← st.ctrl_depth - 1
     st.op(binary.OP_END)
-    let int out_loc ← st.alloc_local(-1, binary.VAL_I32)
-    let int idx_loc ← st.alloc_local(-1, binary.VAL_I64)
+    let signed out_loc ← st.alloc_local(-1, binary.VAL_I32)
+    let signed idx_loc ← st.alloc_local(-1, binary.VAL_I64)
     es.emit_text_const(mut st, mut mod, "")
     st.local_set(out_loc)
     st.local_get(start_loc)

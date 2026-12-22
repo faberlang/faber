@@ -37,12 +37,12 @@ fn capabilities_json() → string {
     return «{"protocol_version":1,"target":"metal","description":"Pure-Faber Apple Metal Shading Language (MSL) emitter plugin over +++ sexp kir","output_extension":"metal","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["kir"],"schema_versions":{"kir":1},"kir_target":"metal","kir_target_descriptor":§}»(target_descriptor_json())
 }
 
-fn hex_nibble(int v) → string {
+fn hex_nibble(signed v) → string {
     let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
     return digits[v]
 }
 
-fn escape_byte(int b) → string {
+fn escape_byte(signed b) → string {
     switch b {
         case 34 {
             return «\"»
@@ -75,10 +75,10 @@ fn escape_byte(int b) → string {
 fn json_string(string s) → string {
     mut list<string> parts ← [«"»]
     let list<b8> bytes ↤ s
-    mut int start ← 0
+    mut signed start ← 0
 
     for from bytes at [i] let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if b ≡ 34 or b ≡ 92 or b ≺ 32 {
             if i ≻ start {

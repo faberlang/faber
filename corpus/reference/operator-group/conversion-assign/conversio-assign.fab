@@ -61,19 +61,19 @@ that too. In declarations the same arrow initializes a typed binding:
 import from "norma:console"
 
 main {
-    mut int count ← 0
+    mut signed count ← 0
     count ↤ "42"
     console.out ⇇ "§\n"(count)
 
-    let int typed ↤ "7"
+    let signed typed ↤ "7"
     console.out ⇇ "§\n"(typed)
 
-    mut int recovered ← 0
+    mut signed recovered ← 0
     recovered ↤ "x" ⊥ 0
     console.out ⇇ "§\n"(recovered)
 
-    mut int a ← 0
-    mut int b ← 0
+    mut signed a ← 0
+    mut signed b ← 0
     a ↤ (b ↤ "42")
     console.out ⇇ "§\n"(a)
     console.out ⇇ "§\n"(b)

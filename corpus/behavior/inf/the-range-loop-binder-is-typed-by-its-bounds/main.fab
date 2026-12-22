@@ -14,7 +14,7 @@ probandum "the range loop binder is typed by its bounds" {
     proba "an inf bound gives an inf binder" {
         sit inf top ← 18446744073709551616
         varia inf first ← 0
-        varia numerus count ← 0
+        varia signatus count ← 0
         varia lista<inf> xs ← vacua
         itera ab top ‥ top + 3 sit i {
             si count ≡ 0 {
@@ -38,7 +38,7 @@ probandum "the range loop binder is typed by its bounds" {
         adfirma total ≡ 5050
     }
     proba "bounded bounds keep the numerus binder" {
-        varia numerus total ← 0
+        varia signatus total ← 0
         itera ab 0 ‥ 5 sit i {
             total ← total + i
         }

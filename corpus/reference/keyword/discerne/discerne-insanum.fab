@@ -45,7 +45,7 @@ import from "norma:console"
 union Mandatum {
     Moveo {
         string locus
-        int passus
+        signed passus
     },
     Loquere {
         string verba

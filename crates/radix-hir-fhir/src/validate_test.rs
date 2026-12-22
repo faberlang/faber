@@ -2259,7 +2259,7 @@ fn generic_alias_body_matches_binds_params_by_name() {
     let bindings = [(Symbol(1), int_ty), (Symbol(2), string_ty)];
     assert!(
         super::generic_alias_body_matches(&snapshot, &bindings, &[], swapped_body, swapped_witness),
-        "map<V, K> must bind K=int and V=string into map<string, int>"
+        "map<V, K> must bind K=signed and V=string into map<string, int>"
     );
     assert!(
         !super::generic_alias_body_matches(
@@ -2269,13 +2269,13 @@ fn generic_alias_body_matches_binds_params_by_name() {
             swapped_body,
             misordered_witness
         ),
-        "map<V, K> must not match map<int, string> for the same bindings"
+        "map<V, K> must not match map<signed, string> for the same bindings"
     );
 
     let one_binding = [(Symbol(1), int_ty)];
     assert!(
         super::generic_alias_body_matches(&snapshot, &one_binding, &[], list_body, list_int),
-        "list<T> must match list<int> when T is bound to int"
+        "list<T> must match list<signed> when T is bound to int"
     );
     assert!(
         !super::generic_alias_body_matches(&snapshot, &one_binding, &[], list_body, list_string),
@@ -2408,7 +2408,7 @@ fn transparent_generic_alias_witness_binds_authored_args() {
             &int_form
         ),
         Some(vec![radix_types::AppliedArg::Type(int_ty)]),
-        "list<T> with T=int must witness its applied argument"
+        "list<T> with T=signed must witness its applied argument"
     );
 
     let string_form = radix_hir::HirTypeForm {
@@ -2428,7 +2428,7 @@ fn transparent_generic_alias_witness_binds_authored_args() {
             &string_form
         ),
         None,
-        "a T=string binding must not match a list<int> site witness"
+        "a T=string binding must not match a list<signed> site witness"
     );
 
     let undeclared_params = handroll::FxHashMap::default();

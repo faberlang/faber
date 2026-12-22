@@ -37,7 +37,7 @@ fn rms_below_f32<size R>(tensor<f64, [R, 4]> x, tensor<f64, [4]> g, mut tensor<f
     o ⇇ x.rms_norm(axis 1, 1.0e-50, g)
 }
 
-fn want_of<size R>(tensor<f64, [R, 4]> x, tensor<f64, [4]> g, int r, int c, f64 eps, int form) → f64 {
+fn want_of<size R>(tensor<f64, [R, 4]> x, tensor<f64, [4]> g, signed r, signed c, f64 eps, signed form) → f64 {
     mut f64 sum ← 0.0
     mut f64 sumsq ← 0.0
 
@@ -58,8 +58,8 @@ fn want_of<size R>(tensor<f64, [R, 4]> x, tensor<f64, [4]> g, int r, int c, f64 
     return x[[r, c]] / (sumsq / 4.0 + eps).sqrt() * g[[c]]
 }
 
-fn bad_count<size R>(tensor<f64, [R, 4]> x, tensor<f64, [4]> g, tensor<f64, [R, 4]> o, f64 eps, int form) → int {
-    mut int bad ← 0
+fn bad_count<size R>(tensor<f64, [R, 4]> x, tensor<f64, [4]> g, tensor<f64, [R, 4]> o, f64 eps, signed form) → signed {
+    mut signed bad ← 0
 
     for exclusive 2 let r {
         for exclusive 4 let c {

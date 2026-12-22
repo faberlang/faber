@@ -56,7 +56,7 @@ fn wide_list_index_stores_lower_through_pipeline() {
 
 #[test]
 fn any_list_literal_constructs_concrete_array_and_validates() {
-    let source = "main {\n let any xs ← [1, 2, 3]\n let bool a ← xs ⊨ list<int>\n}\n";
+    let source = "main {\n let any xs ← [1, 2, 3]\n let bool a ← xs ⊨ list<signed>\n}\n";
     with_lowered_case_mode_and_interner(source, "en", false, true, |validated, interner| {
         let types = validated.validation().types.as_table();
         let functions = &validated.program().functions;

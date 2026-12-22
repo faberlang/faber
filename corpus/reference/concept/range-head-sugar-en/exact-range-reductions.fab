@@ -17,7 +17,7 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let int max ← 9223372036854775807
+    let signed max ← 9223372036854775807
     console.out ⇇ "§\n"(reduce via product inclusive 0 let k {
         return max
     })

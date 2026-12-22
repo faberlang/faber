@@ -161,9 +161,12 @@ impl HirVisitor for PureStaticScan<'_> {
         // unsized runtime value. Paths and all other expressions still need leaf types.
         let index_literal = std::mem::take(&mut self.allow_unsized_index_literal)
             && matches!(expr.kind, HirExpressionKind::Literal(HirLiteral::Int(_)))
-            && expr
-                .ty
-                .is_some_and(|ty| matches!(self.types.get(ty), Type::Primitive(Primitive::Int)));
+            && expr.ty.is_some_and(|ty| {
+                matches!(
+                    self.types.get(ty),
+                    Type::Primitive(Primitive::Int | Primitive::Signed)
+                )
+            });
         if !index_literal
             && !expr
                 .ty

@@ -37,7 +37,7 @@ fn error_ids(source: &str) -> Vec<Option<DiagnosticId>> {
 #[test]
 fn local_named_after_a_type_word_resolves_as_a_value() {
     let errors = error_ids(
-        "fn supra(list<int> numeri, int limen) → int {\n    mut int int ← 0\n    for from numeri let n {\n        if n ≻ limen {\n            int ← int + 1\n        }\n    }\n    return int\n}\n\nmain {\n    let list<int> numeri ← [1, 2, 3]\n    print supra(numeri, 2)\n}\n",
+        "fn supra(list<signed> numeri, signed limen) → signed {\n    mut signed int ← 0\n    for from numeri let n {\n        if n ≻ limen {\n            int ← int + 1\n        }\n    }\n    return int\n}\n\nmain {\n    let list<signed> numeri ← [1, 2, 3]\n    print supra(numeri, 2)\n}\n",
     );
     assert!(errors.is_empty(), "{errors:?}");
 }

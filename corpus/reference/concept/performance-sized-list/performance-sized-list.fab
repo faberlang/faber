@@ -18,14 +18,14 @@ import from "norma:console"
 # Both branches append the same runtime input sequence of 200,000 values.
 # The benchmark argument repeats construction and summation 50 times; corpus
 # execution takes the default single sweep.
-fn dynamic_total(list<int> input) → int {
-    mut list<int> values ← []
+fn dynamic_total(list<signed> input) → signed {
+    mut list<signed> values ← []
 
     for from input let value {
         values.append(value)
     }
 
-    mut int total ← 0
+    mut signed total ← 0
 
     for from values let value {
         total ← total + value
@@ -34,14 +34,14 @@ fn dynamic_total(list<int> input) → int {
     return total
 }
 
-fn sized_total(list<int> input) → int ⇥ string {
-    mut list<int, [200000]> values ← []
+fn sized_total(list<signed> input) → signed ⇥ string {
+    mut list<signed, [200000]> values ← []
 
     for from input let value {
         values.append(value)
     }
 
-    mut int total ← 0
+    mut signed total ← 0
 
     for from values let value {
         total ← total + value
@@ -51,19 +51,19 @@ fn sized_total(list<int> input) → int ⇥ string {
 }
 
 main args args {
-    mut list<int> input ← []
+    mut list<signed> input ← []
 
     for exclusive 200000 let i {
         input.append(i)
     }
 
-    mut int repeats ← 1
+    mut signed repeats ← 1
 
     if args.length() ≻ 1 and args[1] ≡ "benchmark" {
         repeats ← 50
     }
 
-    mut int total ← 0
+    mut signed total ← 0
 
     for exclusive repeats let repeat {
         if args.length() ≻ 0 and args[0] ≡ "dynamic" {

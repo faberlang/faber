@@ -13,7 +13,7 @@ import from "norma:console"
 
 # A negative shift count at the shift site delivers
 # `ArithmeticaFault.NegativeShiftCount`.
-fn shift(int a, int count) → int {
+fn shift(signed a, signed count) → signed {
     return a ⇐ count
 }
 

@@ -2,8 +2,8 @@
 locale = "en"
 
 +++ faber
-fn clamp(int x, int lo, int hi) → int {
-    mut int out ← x
+fn clamp(signed x, signed lo, signed hi) → signed {
+    mut signed out ← x
 
     if x ≺ lo {
         out ← lo
@@ -15,11 +15,11 @@ fn clamp(int x, int lo, int hi) → int {
     return out
 }
 
-fn larger(int a, int b) → int {
+fn larger(signed a, signed b) → signed {
     return a ≻ b ✓ a ✗ b
 }
 
-fn sign_word(int x) → string {
+fn sign_word(signed x) → string {
     let string word ← x ≺ 0 ✓ "negative" ✗ "non-negative"
     return word
 }
@@ -32,7 +32,7 @@ main {
     print sign_word(0)
     print larger(3, 8)
     print larger(9, 8)
-    mut int n ← 3
+    mut signed n ← 3
     n ← n % 2 ≡ 1 ✓ n * 3 + 1 ✗ n / 2
     print n
 }

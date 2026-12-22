@@ -51,17 +51,17 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   fixum-constans.expected (11 / 27 / 200)
 
-const int BASE_UNIT = 10
+const signed BASE_UNIT = 10
 
-fn total(int width) → int {
-    const int edge = 3
-    const int cells = edge * edge
+fn total(signed width) → signed {
+    const signed edge = 3
+    const signed cells = edge * edge
     const _ margin = 2
     return width * cells + margin
 }
 
-fn ceiling() → int {
-    const int shifted = BASE_UNIT * 2 + 7
+fn ceiling() → signed {
+    const signed shifted = BASE_UNIT * 2 + 7
     return shifted
 }
 

@@ -15,7 +15,7 @@ class Cfg {
 
 class State {
     mut Cfg ∪ none config = null
-    mut int ticks = 0
+    mut signed ticks = 0
 }
 
 class Msg {
@@ -26,7 +26,7 @@ fn bump(mut State st) → void {
     st.ticks ← st.ticks + 1
 }
 
-fn handle(mut Msg msg) → int {
+fn handle(mut Msg msg) → signed {
     let Cfg ∪ none c ← msg.st.config
 
     if c ≡ null {

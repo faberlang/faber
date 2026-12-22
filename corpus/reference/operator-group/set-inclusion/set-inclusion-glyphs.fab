@@ -54,24 +54,24 @@ one-to-one by \texttt{.subset}, \texttt{.subseteq}, \texttt{.supset} and
 import from "norma:console"
 
 main {
-    mut set<int> small ← empty
+    mut set<signed> small ← empty
     small.add(1)
     small.add(2)
 
-    mut set<int> big ← empty
+    mut set<signed> big ← empty
     big.add(1)
     big.add(2)
     big.add(3)
 
-    mut set<int> same ← empty
+    mut set<signed> same ← empty
     same.add(2)
     same.add(1)
 
-    mut set<int> other ← empty
+    mut set<signed> other ← empty
     other.add(2)
     other.add(4)
 
-    let set<int> empty_set ← empty
+    let set<signed> empty_set ← empty
 
     console.out ⇇ "§ § § §\n"(small ⊂ big, small ⊆ big, big ⊃ small, big ⊇ small)
 

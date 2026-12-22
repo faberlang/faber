@@ -146,7 +146,7 @@ fn cl_35_p0_fn278(u32 cb0_c0, local_types.Tuple1_Tuple2_u32_u32 tupled_args) →
 fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<local_types.CopyStep> {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut list<local_types.CopyStep> t0 ← []
     mut list<local_types.Tuple2_u32_u32> pending ← []
     mut list<local_types.CopyStep> steps ← []
@@ -186,14 +186,14 @@ fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<loca
     mut local_types.CopyStep t77 ← variant local_types.CopyStep.Move { src ← 0, dst ← 0 }
     mut u32 t78 ← 0
     let list<local_types.Tuple2_u32_u32> __its_1 ← copy moves
-    mut int __it_idx_1 ← 0
+    mut signed __it_idx_1 ← 0
     mut list<_> iter_flt_3 ← []
 
     for from __its_1 let iter_el_3 {
         if cl_30_p0_fn275(local_types.Tuple1_Tuple2_u32_u32 { f0 ← iter_el_3 }) { iter_flt_3.append(iter_el_3) }
     }
 
-    mut int iter_idx_3 ← 0
+    mut signed iter_idx_3 ← 0
     pending ← copy iter_flt_3
 
     for ∞ {
@@ -210,7 +210,7 @@ fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<loca
             }
 
             let list<local_types.Tuple2_u32_u32> __its_2 ← copy pending
-            mut int __it_idx_2 ← 0
+            mut signed __it_idx_2 ← 0
             mut set<u32> __col_3 ← empty
 
             for from __its_2 let __itv_3 {
@@ -220,9 +220,9 @@ fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<loca
 
             srcs ← __col_3
             let list<local_types.Tuple2_u32_u32> __its_4 ← copy pending
-            mut int __it_idx_4 ← 0
+            mut signed __it_idx_4 ← 0
             mut u64 ∪ none __pos_res_5 ← null
-            mut int __pos_idx_5 ← 0
+            mut signed __pos_idx_5 ← 0
 
             for from __its_4 let __pos_el_5 {
                 if __pos_res_5 ≡ null and cl_34_p0_fn277(srcs, local_types.Tuple1_Tuple2_u32_u32 { f0 ← __pos_el_5 }) { __pos_res_5 ← __pos_idx_5 ↦ wrapping<u64> }
@@ -233,9 +233,9 @@ fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<loca
             t22 ← __pos_res_5
 
             if (t22) ≡ null {
-                let int __rm_i_43 ← (0) ↦ int ⊥ 0
+                let signed __rm_i_43 ← (0) ↦ signed ⊥ 0
                 let _ __rm_v_43 ← pending[__rm_i_43]
-                mut int __rm_j_43 ← __rm_i_43
+                mut signed __rm_j_43 ← __rm_i_43
 
                 for ∞ while __rm_j_43 + 1 ≺ pending.length() {
                     pending[__rm_j_43] ← pending[__rm_j_43 + 1]
@@ -261,9 +261,9 @@ fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<loca
                     }
 
                     let list<local_types.Tuple2_u32_u32> __its_6 ← copy pending
-                    mut int __it_idx_6 ← 0
+                    mut signed __it_idx_6 ← 0
                     mut u64 ∪ none __pos_res_7 ← null
-                    mut int __pos_idx_7 ← 0
+                    mut signed __pos_idx_7 ← 0
 
                     for from __its_6 let __pos_el_7 {
                         if __pos_res_7 ≡ null and cl_35_p0_fn278(cur_dst, local_types.Tuple1_Tuple2_u32_u32 { f0 ← __pos_el_7 }) { __pos_res_7 ← __pos_idx_7 ↦ wrapping<u64> }
@@ -276,9 +276,9 @@ fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<loca
                     if (t54) ≡ null { panic "cycle must close" } else { pos_2 ← t54 }
 
                     t68 ← pos_2
-                    let int __rm_i_66 ← (t68) ↦ int ⊥ 0
+                    let signed __rm_i_66 ← (t68) ↦ signed ⊥ 0
                     let _ __rm_v_66 ← pending[__rm_i_66]
-                    mut int __rm_j_66 ← __rm_i_66
+                    mut signed __rm_j_66 ← __rm_i_66
 
                     for ∞ while __rm_j_66 + 1 ≺ pending.length() {
                         pending[__rm_j_66] ← pending[__rm_j_66 + 1]
@@ -305,9 +305,9 @@ fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<loca
             else {
                 pos ← t22
                 t35 ← pos
-                let int __rm_i_33 ← (t35) ↦ int ⊥ 0
+                let signed __rm_i_33 ← (t35) ↦ signed ⊥ 0
                 let _ __rm_v_33 ← pending[__rm_i_33]
-                mut int __rm_j_33 ← __rm_i_33
+                mut signed __rm_j_33 ← __rm_i_33
 
                 for ∞ while __rm_j_33 + 1 ≺ pending.length() {
                     pending[__rm_j_33] ← pending[__rm_j_33 + 1]
@@ -360,21 +360,21 @@ fn resolve_parallel_copies(list<local_types.Tuple2_u32_u32> moves) → list<loca
 }
 
 @ public
-fn order_blocks(program.Function func) → list<int> {
-    mut list<int> t0 ← []
-    mut list<int> normal ← []
+fn order_blocks(program.Function func) → list<signed> {
+    mut list<signed> t0 ← []
+    mut list<signed> normal ← []
     mut u64 t3 ← 0
-    mut list<int> cold ← []
+    mut list<signed> cold ← []
     mut ir.Block ∪ none t9 ← null
     mut ir.Block block
     mut bool t13 ← false
-    mut int t18 ← 0
+    mut signed t18 ← 0
     mut bool t19 ← false
-    mut int t24 ← 0
-    mut int t27 ← 0
-    mut list<int> t30 ← []
+    mut signed t24 ← 0
+    mut signed t27 ← 0
+    mut list<signed> t30 ← []
     mut ir.BlockHint t31
-    mut int t32 ← 0
+    mut signed t32 ← 0
     mut bool t33 ← false
     t33 ← false
     t3 ← func.blocks.length() ↦ wrapping<u64>
@@ -382,7 +382,7 @@ fn order_blocks(program.Function func) → list<int> {
     cold ← []
     t33 ← true
     let list<ir.Block> __its_1 ← copy func.blocks
-    mut int __it_idx_1 ← 0
+    mut signed __it_idx_1 ← 0
 
     for ∞ {
         if __it_idx_1 ≺ (__its_1).length() {
@@ -415,7 +415,7 @@ fn order_blocks(program.Function func) → list<int> {
         }
         else {
             t18 ← block.id
-            normal.insert((0) ↦ int ⊥ 0, t18) ⊥ pass
+            normal.insert((0) ↦ signed ⊥ 0, t18) ⊥ pass
         }
 
         continue
@@ -444,7 +444,7 @@ fn order_blocks(program.Function func) → list<int> {
 fn compute(program.Function func) → local_types.FrameLayout {
     mut local_types.FrameLayout t0 ← local_types.FrameLayout { slot_offsets ← empty, val_offsets ← empty, val_types ← empty, slots_region_bytes ← 0, frame_size ← 0 }
     mut u32 l_cursor ← 0
-    mut map<int, u32> slot_offsets ← empty
+    mut map<signed, u32> slot_offsets ← empty
     mut program.StackSlot ∪ none t7 ← null
     mut program.StackSlot slot
     mut u32 align ← 0
@@ -453,7 +453,7 @@ fn compute(program.Function func) → local_types.FrameLayout {
     mut u32 t14 ← 0
     mut u32 t15 ← 0
     mut u32 ∪ none t16 ← null
-    mut int t18 ← 0
+    mut signed t18 ← 0
     mut u32 t19 ← 0
     mut u32 t20 ← 0
     mut u32 t21 ← 0
@@ -461,26 +461,26 @@ fn compute(program.Function func) → local_types.FrameLayout {
     mut u32 slots_region_bytes ← 0
     mut u32 t24 ← 0
     mut u32 t25 ← 0
-    mut map<int, types.Ty> val_types ← empty
+    mut map<signed, types.Ty> val_types ← empty
     mut ir.Block ∪ none t30 ← null
     mut ir.Block block
     mut ir.ValBinding ∪ none t37 ← null
-    mut int val ← 0
+    mut signed val ← 0
     mut types.Ty l_ty
     mut types.Ty ∪ none t42 ← null
-    mut int t44 ← 0
+    mut signed t44 ← 0
     mut types.Ty t45
     mut ir.Inst ∪ none t49 ← null
     mut ir.Inst inst
     mut ir.ValBinding ∪ none t56 ← null
-    mut int val_2 ← 0
+    mut signed val_2 ← 0
     mut types.Ty l_ty_2
     mut types.Ty ∪ none t61 ← null
-    mut int t63 ← 0
+    mut signed t63 ← 0
     mut types.Ty t64
-    mut map<int, u32> val_offsets ← empty
+    mut map<signed, u32> val_offsets ← empty
     mut local_types.Tuple2_int_types_Ty ∪ none t69 ← null
-    mut int val_3 ← 0
+    mut signed val_3 ← 0
     mut types.Ty l_ty_3
     mut u32 l_size ← 0
     mut u32 t75 ← 0
@@ -491,21 +491,21 @@ fn compute(program.Function func) → local_types.FrameLayout {
     mut u32 t80 ← 0
     mut u32 t81 ← 0
     mut u32 ∪ none t82 ← null
-    mut int t84 ← 0
+    mut signed t84 ← 0
     mut u32 t85 ← 0
     mut u32 t86 ← 0
     mut u32 t87 ← 0
     mut u32 frame_size ← 0
     mut u32 t89 ← 0
-    mut map<int, u32> t90 ← empty
-    mut map<int, u32> t91 ← empty
-    mut map<int, types.Ty> t92 ← empty
+    mut map<signed, u32> t90 ← empty
+    mut map<signed, u32> t91 ← empty
+    mut map<signed, types.Ty> t92 ← empty
     mut u32 t93 ← 0
     mut u32 t94 ← 0
     l_cursor ← 0
     slot_offsets ← empty
     let list<program.StackSlot> __its_1 ← copy func.slots
-    mut int __it_idx_1 ← 0
+    mut signed __it_idx_1 ← 0
 
     for ∞ {
         if __it_idx_1 ≺ (__its_1).length() {
@@ -544,7 +544,7 @@ fn compute(program.Function func) → local_types.FrameLayout {
     l_cursor ← t25
     val_types ← empty
     let list<ir.Block> __its_3 ← copy func.blocks
-    mut int __it_idx_3 ← 0
+    mut signed __it_idx_3 ← 0
 
     for ∞ {
         if __it_idx_3 ≺ (__its_3).length() {
@@ -560,7 +560,7 @@ fn compute(program.Function func) → local_types.FrameLayout {
 
         block ← t30
         let list<ir.ValBinding> __its_5 ← copy block.params
-        mut int __it_idx_5 ← 0
+        mut signed __it_idx_5 ← 0
 
         for ∞ {
             if __it_idx_5 ≺ (__its_5).length() {
@@ -585,7 +585,7 @@ fn compute(program.Function func) → local_types.FrameLayout {
         }
 
         let list<ir.Inst> __its_7 ← copy block.insts
-        mut int __it_idx_7 ← 0
+        mut signed __it_idx_7 ← 0
 
         for ∞ {
             if __it_idx_7 ≺ (__its_7).length() {
@@ -601,7 +601,7 @@ fn compute(program.Function func) → local_types.FrameLayout {
 
             inst ← t49
             let list<ir.ValBinding> __its_9 ← copy inst.results
-            mut int __it_idx_9 ← 0
+            mut signed __it_idx_9 ← 0
 
             for ∞ {
                 if __it_idx_9 ≺ (__its_9).length() {
@@ -632,7 +632,7 @@ fn compute(program.Function func) → local_types.FrameLayout {
     }
 
     val_offsets ← empty
-    let list<int> bm_keys_66 ← sort via asc from val_types.keys()
+    let list<signed> bm_keys_66 ← sort via asc from val_types.keys()
     mut list<local_types.Tuple2_int_types_Ty> bm_pairs_66 ← []
 
     for from bm_keys_66 let bm_k_66 {
@@ -641,7 +641,7 @@ fn compute(program.Function func) → local_types.FrameLayout {
         if bm_v_66 ≢ null { bm_pairs_66.append(local_types.Tuple2_int_types_Ty { f0 ← bm_k_66, f1 ← bm_v_66 }) }
     }
 
-    mut int bm_idx_66 ← 0
+    mut signed bm_idx_66 ← 0
 
     for ∞ {
         if bm_idx_66 ≺ (bm_pairs_66).length() {

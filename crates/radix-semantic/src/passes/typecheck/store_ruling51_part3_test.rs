@@ -334,7 +334,7 @@ fn policy_and_range_only_unions_are_refused() {
         "main {\n    let u8 ∪ string ∪ saturating<u8> x ← 1\n}\n",
         "main {\n    let trapping<u8, 0 ‥ 10> ∪ u8 x ← 1\n}\n",
         "fn f<size N>(trapping<u8, 0 ‥ N> ∪ u8 x) → void {}\n",
-        "type Bad = int ∪ saturating<i64>\n",
+        "type Bad = signed ∪ saturating<i64>\n",
         "main {\n    let saturating<u8> ∪ wrapping<u8> x ← 1\n}\n",
     ] {
         assert_rejects_en(source, DiagnosticId::UnionMembersDifferOnlyInPolicy);

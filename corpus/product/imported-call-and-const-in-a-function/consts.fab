@@ -3,9 +3,9 @@ locale = "en"
 
 +++ faber
 @ public
-const int BASE = 5
+const signed BASE = 5
 
 @ public
-fn seven() → int {
+fn seven() → signed {
     return 7
 }

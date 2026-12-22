@@ -537,7 +537,7 @@ fn explicit_conversio_and_postfix_chains_preserve_hints_defaults_and_delimiters(
     );
     assert_eq!(
         render(&codegen, &conv, &names),
-        "x ↦ numerus via trunca ⊥ 0"
+        "x ↦ signatus via trunca ⊥ 0"
     );
 
     let opt_chain = expr(

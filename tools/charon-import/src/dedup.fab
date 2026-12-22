@@ -44,37 +44,37 @@ const string NS_BOOL_EXPR = "bool_expr"
 const string NS_GENERIC = "generic"
 
 @ public
-const int NS_ID_GENERIC = 0
+const signed NS_ID_GENERIC = 0
 
 @ public
-const int NS_ID_NAME = 1
+const signed NS_ID_NAME = 1
 
 @ public
-const int NS_ID_TYPE = 2
+const signed NS_ID_TYPE = 2
 
 @ public
-const int NS_ID_SPAN = 3
+const signed NS_ID_SPAN = 3
 
 @ public
-const int NS_ID_TRAIT_DECL_REF = 4
+const signed NS_ID_TRAIT_DECL_REF = 4
 
 @ public
-const int NS_ID_TRAIT_REF = 5
+const signed NS_ID_TRAIT_REF = 5
 
 @ public
-const int NS_ID_CONST_EXPR = 6
+const signed NS_ID_CONST_EXPR = 6
 
 @ public
-const int NS_ID_LAYOUT_EXPR = 7
+const signed NS_ID_LAYOUT_EXPR = 7
 
 @ public
-const int NS_ID_BOOL_EXPR = 8
+const signed NS_ID_BOOL_EXPR = 8
 
 @ public
-const int NS_ID_COUNT = 9
+const signed NS_ID_COUNT = 9
 
 @ public
-fn ns_name_for_id(int ns_id) → string {
+fn ns_name_for_id(signed ns_id) → string {
     if ns_id ≡ NS_ID_NAME then return NS_NAME
 
     if ns_id ≡ NS_ID_TYPE then return NS_TYPE
@@ -95,7 +95,7 @@ fn ns_name_for_id(int ns_id) → string {
 }
 
 @ public
-fn ns_id_for_name(string ns) → int {
+fn ns_id_for_name(string ns) → signed {
     if ns ≡ NS_NAME then return NS_ID_NAME
 
     if ns ≡ NS_TYPE then return NS_ID_TYPE
@@ -128,15 +128,15 @@ const string WRAPPER_DEDUPLICATED = "deduplicated"
 const string WRAPPER_PLAIN = "plain"
 
 @ public
-const int MAX_RESOLVE_DEPTH = 256
+const signed MAX_RESOLVE_DEPTH = 256
 
 @ public
 class DedupStats {
-    mut int untagged_count = 0
-    mut int value_def_count = 0
-    mut int backref_count = 0
-    mut int resolved_count = 0
-    mut int unresolved_count = 0
+    mut signed untagged_count = 0
+    mut signed value_def_count = 0
+    mut signed backref_count = 0
+    mut signed resolved_count = 0
+    mut signed unresolved_count = 0
 }
 
 @ public
@@ -158,7 +158,7 @@ class DedupTable {
 @ public
 class UnwrapResult {
     let string wrapper_kind
-    let int ∪ none def_id
+    let signed ∪ none def_id
     let value resolved
     let bool ok
     let string ∪ none error
@@ -186,7 +186,7 @@ fn encoding_mode(DedupTable tbl) → string {
 }
 
 @ public
-fn encoding_mode_from_counts(int untagged_count, int value_def_count, int backref_count) → string {
+fn encoding_mode_from_counts(signed untagged_count, signed value_def_count, signed backref_count) → string {
     let bool has_dedup ← value_def_count ≻ 0 or backref_count ≻ 0
 
     if has_dedup and untagged_count ≻ 0 {
@@ -224,7 +224,7 @@ fn is_dedup_value_wrapper(value node) → bool {
 
     if pair.length() ≢ 2 then return false
 
-    return pair[0] ⊨ int
+    return pair[0] ⊨ signed
 }
 
 @ public
@@ -232,7 +232,7 @@ fn is_dedup_backref(value node) → bool {
     if ¬ single_key_map(node, "Deduplicated") then return false
 
     let value id_val ← value.get(node, "Deduplicated")
-    return id_val ⊨ int
+    return id_val ⊨ signed
 }
 
 @ public
@@ -323,7 +323,7 @@ fn unwrap_node(mut DedupTable tbl, string ns, value node) → UnwrapResult {
     if is_dedup_value_wrapper(node) {
         let value raw_pair ← value.get(node, "Value")
         let list<value> pair ↤ raw_pair ⊥ []
-        let int did ← pair[0] ↦ int ⊥ -1
+        let signed did ← pair[0] ↦ signed ⊥ -1
         let value inner ← pair[1]
         tbl.stats.value_def_count ↑
         store_entry(mut tbl, ns, "§"(did), inner)
@@ -331,7 +331,7 @@ fn unwrap_node(mut DedupTable tbl, string ns, value node) → UnwrapResult {
     }
 
     if is_dedup_backref(node) {
-        let int did ← value.get(node, "Deduplicated") ↦ int ⊥ -1
+        let signed did ← value.get(node, "Deduplicated") ↦ signed ⊥ -1
         tbl.stats.backref_count ↑
         let value ∪ none found ← lookup_entry(tbl, ns, "§"(did))
 
@@ -348,12 +348,12 @@ fn unwrap_node(mut DedupTable tbl, string ns, value node) → UnwrapResult {
 }
 
 @ public
-fn register_name_path(mut DedupTable tbl, int def_id, string path) → void {
+fn register_name_path(mut DedupTable tbl, signed def_id, string path) → void {
     tbl.name_paths["§"(def_id)] ← path
 }
 
 @ public
-fn lookup_name_path(DedupTable tbl, int def_id) → string ∪ none {
+fn lookup_name_path(DedupTable tbl, signed def_id) → string ∪ none {
     return tbl.name_paths.get("§"(def_id))
 }
 
@@ -362,7 +362,7 @@ fn ascii_lower(string s) → string {
     mut list<b8> out ← []
 
     for from src let raw_byte {
-        let int b ← (raw_byte ↦ u8) ↦ int
+        let signed b ← (raw_byte ↦ u8) ↦ signed
 
         if b ≽ 65 and b ≼ 90 {
             out.append(((b + 32) ↦ u8 ⊥ 0) ↦ b8)
@@ -431,8 +431,8 @@ fn format_ident_pair(value ident_val) → string {
 
     let string base ← parts[0] ↦ string ⊥ ""
 
-    if parts.length() ≽ 2 and parts[1] ⊨ int {
-        let int disambig ← parts[1] ↦ int ⊥ 0
+    if parts.length() ≽ 2 and parts[1] ⊨ signed {
+        let signed disambig ← parts[1] ↦ signed ⊥ 0
 
         if disambig ≢ 0 then return "§#§"(base, disambig)
     }
@@ -455,8 +455,8 @@ fn format_builtin_segment(value builtin_val) → string {
     elif parts[0] ⊨ map<string, value> {
         let value tval ← value.get(parts[0], "Tuple")
 
-        if tval ⊨ int {
-            bname ← "Tuple(§)"(tval ↦ int ⊥ 0)
+        if tval ⊨ signed {
+            bname ← "Tuple(§)"(tval ↦ signed ⊥ 0)
         }
         else {
             let string ∪ none k ← first_map_key(parts[0])
@@ -467,8 +467,8 @@ fn format_builtin_segment(value builtin_val) → string {
         }
     }
 
-    if parts.length() ≽ 2 and parts[1] ⊨ int {
-        let int dis ← parts[1] ↦ int ⊥ 0
+    if parts.length() ≽ 2 and parts[1] ⊨ signed {
+        let signed dis ← parts[1] ↦ signed ⊥ 0
 
         if dis ≢ 0 then return "§#§"(bname, dis)
     }
@@ -476,7 +476,7 @@ fn format_builtin_segment(value builtin_val) → string {
     return bname
 }
 
-fn format_adt_label(mut DedupTable tbl, value adt_val, int depth) → string {
+fn format_adt_label(mut DedupTable tbl, value adt_val, signed depth) → string {
     let value builtin_val ← value.get(adt_val, "builtin")
 
     if builtin_val ⊨ string {
@@ -502,14 +502,14 @@ fn format_adt_label(mut DedupTable tbl, value adt_val, int depth) → string {
 
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊨ int {
-        return "type:§"(id_val ↦ int ⊥ -1)
+    if id_val ⊨ signed {
+        return "type:§"(id_val ↦ signed ⊥ -1)
     }
 
     return "Adt"
 }
 
-fn format_ref_label(mut DedupTable tbl, value raw, int depth) → string ∪ none {
+fn format_ref_label(mut DedupTable tbl, value raw, signed depth) → string ∪ none {
     let value ref_val ← value.get(raw, "Ref")
 
     if ref_val ⊨ list<value> {
@@ -537,7 +537,7 @@ fn format_ref_label(mut DedupTable tbl, value raw, int depth) → string ∪ non
     return null
 }
 
-fn resolve_type_text_rec(mut DedupTable tbl, value node, int depth) → string {
+fn resolve_type_text_rec(mut DedupTable tbl, value node, signed depth) → string {
     if depth ≻ MAX_RESOLVE_DEPTH then return "…"
 
     let UnwrapResult uw ← unwrap_node(mut tbl, NS_TYPE, node)
@@ -561,7 +561,7 @@ fn resolve_type_text_rec(mut DedupTable tbl, value node, int depth) → string {
     return label
 }
 
-fn format_type_inner(mut DedupTable tbl, value raw, int depth) → string {
+fn format_type_inner(mut DedupTable tbl, value raw, signed depth) → string {
     if raw ⊨ string {
         let string s ← raw ↦ string ⊥ ""
         return when s ≡ "Never" then "!" else s
@@ -595,7 +595,7 @@ fn resolve_type_text(mut DedupTable tbl, value node) → string {
     return resolve_type_text_rec(mut tbl, node, 0)
 }
 
-fn format_impl_segment(mut DedupTable tbl, value impl_val, int depth) → string {
+fn format_impl_segment(mut DedupTable tbl, value impl_val, signed depth) → string {
     let value inherent_val ← value.get(impl_val, "Inherent")
 
     if inherent_val ⊭ none {
@@ -618,7 +618,7 @@ fn format_impl_segment(mut DedupTable tbl, value impl_val, int depth) → string
         let value skip_binder ← value.get(uw_trait.resolved, "skip_binder")
         let value target_ref ← when skip_binder ⊭ none then skip_binder else uw_trait.resolved
         let value tid_val ← value.get(target_ref, "id")
-        let string trait_name ← when tid_val ⊨ int then "trait:§"(tid_val ↦ int ⊥ -1) else "Trait"
+        let string trait_name ← when tid_val ⊨ signed then "trait:§"(tid_val ↦ signed ⊥ -1) else "Trait"
         let value types_val ← value.get(value.get(target_ref, "generics"), "types")
 
         if types_val ⊨ list<value> {
@@ -636,7 +636,7 @@ fn format_impl_segment(mut DedupTable tbl, value impl_val, int depth) → string
     return "Impl"
 }
 
-fn format_name_elem_text(mut DedupTable tbl, value elem, int depth) → string {
+fn format_name_elem_text(mut DedupTable tbl, value elem, signed depth) → string {
     if elem ⊭ map<string, value> {
         return when elem ⊨ string then elem ↦ string ⊥ "" else "unknown"
     }
@@ -651,7 +651,7 @@ fn format_name_elem_text(mut DedupTable tbl, value elem, int depth) → string {
 
     let value dis_val ← value.get(elem, "Disambiguator")
 
-    if dis_val ⊨ int then return "#§"(dis_val ↦ int ⊥ 0)
+    if dis_val ⊨ signed then return "#§"(dis_val ↦ signed ⊥ 0)
 
     let value builtin_val ← value.get(elem, "Builtin")
 
@@ -672,7 +672,7 @@ fn format_name_elem_text(mut DedupTable tbl, value elem, int depth) → string {
     return "unknown"
 }
 
-fn resolve_name_text_rec(mut DedupTable tbl, value node, int depth) → string {
+fn resolve_name_text_rec(mut DedupTable tbl, value node, signed depth) → string {
     if depth ≻ MAX_RESOLVE_DEPTH then return "…"
 
     if node ⊨ none then return ""
@@ -728,25 +728,25 @@ fn register_raw_name_json(mut DedupTable tbl, string raw_json) → string {
 
 class FastCursor {
     let string src
-    let int len
-    mut int pos = 0
+    let signed len
+    mut signed pos = 0
 }
 
-fn make_cursor(string src, int start_pos) → FastCursor {
+fn make_cursor(string src, signed start_pos) → FastCursor {
     let ref list<b8> bv ← src.bytes()
     return FastCursor { src ← src, len ← bv.length(), pos ← start_pos }
 }
 
-fn fc_byte(FastCursor c, int idx) → int {
+fn fc_byte(FastCursor c, signed idx) → signed {
     if idx ≺ 0 or idx ≽ c.len then return -1
 
     let ref list<b8> bv ← c.src.bytes()
-    return (bv[idx] ↦ u8) ↦ int
+    return (bv[idx] ↦ u8) ↦ signed
 }
 
 fn fc_skip_ws(mut FastCursor c) → void {
     for ∞ while c.pos ≺ c.len {
-        let int b ← fc_byte(c, c.pos)
+        let signed b ← fc_byte(c, c.pos)
 
         if b ≡ 32 or b ≡ 10 or b ≡ 13 or b ≡ 9 {
             c.pos ↑
@@ -767,7 +767,7 @@ fn fc_read_string(mut FastCursor c) → string {
     mut bool esc ← false
 
     for ∞ while c.pos ≺ c.len {
-        let int b ← fc_byte(c, c.pos)
+        let signed b ← fc_byte(c, c.pos)
         c.pos ↑
 
         if esc {
@@ -788,19 +788,19 @@ fn fc_read_string(mut FastCursor c) → string {
     return buf ↦ string ⊥ ""
 }
 
-fn fc_read_int(mut FastCursor c) → int {
+fn fc_read_int(mut FastCursor c) → signed {
     fc_skip_ws(mut c)
-    mut int sign ← 1
+    mut signed sign ← 1
 
     if fc_byte(c, c.pos) ≡ 45 {
         sign ← -1
         c.pos ↑
     }
 
-    mut int acc ← 0
+    mut signed acc ← 0
 
     for ∞ while c.pos ≺ c.len {
-        let int b ← fc_byte(c, c.pos)
+        let signed b ← fc_byte(c, c.pos)
 
         if b ≽ 48 and b ≼ 57 {
             acc ← acc * 10 + (b - 48)
@@ -816,12 +816,12 @@ fn fc_read_int(mut FastCursor c) → int {
 
 fn fc_skip_value(mut FastCursor c) → void {
     fc_skip_ws(mut c)
-    mut int depth ← 0
+    mut signed depth ← 0
     mut bool in_str ← false
     mut bool esc ← false
 
     for ∞ while c.pos ≺ c.len {
-        let int b ← fc_byte(c, c.pos)
+        let signed b ← fc_byte(c, c.pos)
 
         if in_str {
             c.pos ↑
@@ -865,13 +865,13 @@ fn fc_skip_value(mut FastCursor c) → void {
 
 fn fc_skip_value_and_capture(mut FastCursor c) → string {
     fc_skip_ws(mut c)
-    let int start ← c.pos
-    mut int depth ← 0
+    let signed start ← c.pos
+    mut signed depth ← 0
     mut bool in_str ← false
     mut bool esc ← false
 
     for ∞ while c.pos ≺ c.len {
-        let int b ← fc_byte(c, c.pos)
+        let signed b ← fc_byte(c, c.pos)
 
         if in_str {
             c.pos ↑
@@ -915,7 +915,7 @@ fn fc_skip_value_and_capture(mut FastCursor c) → string {
     return fc_slice_bytes(c, start, c.pos)
 }
 
-fn fc_expect_byte(mut FastCursor c, int expected) → bool {
+fn fc_expect_byte(mut FastCursor c, signed expected) → bool {
     fc_skip_ws(mut c)
 
     if fc_byte(c, c.pos) ≡ expected {
@@ -926,24 +926,24 @@ fn fc_expect_byte(mut FastCursor c, int expected) → bool {
     return false
 }
 
-fn read_int_after_ascii_marker(string raw, string marker) → int ∪ none {
+fn read_int_after_ascii_marker(string raw, string marker) → signed ∪ none {
     let ref list<b8> hay ← raw.bytes()
     let ref list<b8> pat ← marker.bytes()
-    let int hlen ← hay.length()
-    let int plen ← pat.length()
+    let signed hlen ← hay.length()
+    let signed plen ← pat.length()
 
     if plen ≡ 0 or plen ≻ hlen then return null
 
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i + plen ≼ hlen {
-        mut int j ← 0
+        mut signed j ← 0
         mut bool matched ← true
 
         for ∞ while j ≺ plen {
-            let int hidx ← i + j
-            let int hb ← (hay[hidx] ↦ u8) ↦ int
-            let int pb ← (pat[j] ↦ u8) ↦ int
+            let signed hidx ← i + j
+            let signed hb ← (hay[hidx] ↦ u8) ↦ signed
+            let signed pb ← (pat[j] ↦ u8) ↦ signed
 
             if hb ≢ pb {
                 matched ← false
@@ -954,10 +954,10 @@ fn read_int_after_ascii_marker(string raw, string marker) → int ∪ none {
         }
 
         if matched {
-            mut int p ← i + plen
+            mut signed p ← i + plen
 
             for ∞ while p ≺ hlen {
-                let int ws ← (hay[p] ↦ u8) ↦ int
+                let signed ws ← (hay[p] ↦ u8) ↦ signed
 
                 if ws ≡ 32 or ws ≡ 9 or ws ≡ 10 or ws ≡ 13 {
                     p ↑
@@ -967,11 +967,11 @@ fn read_int_after_ascii_marker(string raw, string marker) → int ∪ none {
                 }
             }
 
-            mut int acc ← 0
+            mut signed acc ← 0
             mut bool saw_digit ← false
 
             for ∞ while p ≺ hlen {
-                let int d ← (hay[p] ↦ u8) ↦ int
+                let signed d ← (hay[p] ↦ u8) ↦ signed
 
                 if d ≽ 48 and d ≼ 57 {
                     saw_digit ← true
@@ -996,7 +996,7 @@ fn read_int_after_ascii_marker(string raw, string marker) → int ∪ none {
 
 fn extract_impl_label_from_raw(string raw_elem) → string {
     if raw_elem.contains(«"Inherent"») or raw_elem.contains(«"InherentImplBlock"») or raw_elem.contains(«"Ty"») {
-        let int ∪ none tid ← read_int_after_ascii_marker(raw_elem, «"Adt":{"id":»)
+        let signed ∪ none tid ← read_int_after_ascii_marker(raw_elem, «"Adt":{"id":»)
 
         if tid ≢ null then return "<impl type:§>"(tid)
 
@@ -1004,7 +1004,7 @@ fn extract_impl_label_from_raw(string raw_elem) → string {
     }
 
     if raw_elem.contains(«"Trait"») {
-        let int ∪ none tid ← read_int_after_ascii_marker(raw_elem, «"id":»)
+        let signed ∪ none tid ← read_int_after_ascii_marker(raw_elem, «"id":»)
 
         if tid ≢ null and tid ≽ 0 then return "<impl trait:§>"(tid)
 
@@ -1022,7 +1022,7 @@ fn parse_fast_elem(mut FastCursor c) → string {
         mut FastCursor ec ← make_cursor(raw_elem, 10)
         let string ident ← fc_read_string(mut ec)
         let bool ? ← fc_expect_byte(mut ec, 44)
-        let int dis ← fc_read_int(mut ec)
+        let signed dis ← fc_read_int(mut ec)
 
         if dis ≢ 0 then return "§#§"(ident, dis)
 
@@ -1054,7 +1054,7 @@ fn parse_fast_elem(mut FastCursor c) → string {
     return "unknown"
 }
 
-fn parse_fast_name_inner(mut DedupTable tbl, mut FastCursor c, int depth) → string {
+fn parse_fast_name_inner(mut DedupTable tbl, mut FastCursor c, signed depth) → string {
     if depth ≻ MAX_RESOLVE_DEPTH then return "…"
 
     fc_skip_ws(mut c)
@@ -1113,11 +1113,11 @@ fn parse_fast_name_inner(mut DedupTable tbl, mut FastCursor c, int depth) → st
     return elem_seg
 }
 
-fn parse_fast_name(mut DedupTable tbl, mut FastCursor c, int depth) → string {
+fn parse_fast_name(mut DedupTable tbl, mut FastCursor c, signed depth) → string {
     if depth ≻ MAX_RESOLVE_DEPTH then return "…"
 
     fc_skip_ws(mut c)
-    let int first ← fc_byte(c, c.pos)
+    let signed first ← fc_byte(c, c.pos)
 
     if first ≡ 110 {
         c.pos ← c.pos + 4
@@ -1137,7 +1137,7 @@ fn parse_fast_name(mut DedupTable tbl, mut FastCursor c, int depth) → string {
     }
     elif tag ≡ "Value" {
         let bool ? ← fc_expect_byte(mut c, 91)
-        let int did ← fc_read_int(mut c)
+        let signed did ← fc_read_int(mut c)
         let bool ? ← fc_expect_byte(mut c, 44)
         tbl.stats.value_def_count ↑
         result ← parse_fast_name_inner(mut tbl, mut c, depth + 1)
@@ -1145,7 +1145,7 @@ fn parse_fast_name(mut DedupTable tbl, mut FastCursor c, int depth) → string {
         tbl.name_paths["§"(did)] ← result
     }
     elif tag ≡ "Deduplicated" {
-        let int did ← fc_read_int(mut c)
+        let signed did ← fc_read_int(mut c)
         tbl.stats.backref_count ↑
         let string ∪ none cached ← tbl.name_paths.get("§"(did))
 
@@ -1167,19 +1167,19 @@ fn parse_fast_name(mut DedupTable tbl, mut FastCursor c, int depth) → string {
 }
 
 class RefCursor {
-    let int end_pos
-    mut int pos
+    let signed end_pos
+    mut signed pos
 }
 
-fn rc_byte(ref list<b8> bv, int idx, int end_pos) → int {
+fn rc_byte(ref list<b8> bv, signed idx, signed end_pos) → signed {
     if idx ≺ 0 or idx ≽ end_pos then return -1
 
-    return (bv[idx] ↦ u8) ↦ int
+    return (bv[idx] ↦ u8) ↦ signed
 }
 
 fn rc_skip_ws(ref list<b8> bv, mut RefCursor c) → void {
     for ∞ while c.pos ≺ c.end_pos {
-        let int b ← (bv[c.pos] ↦ u8) ↦ int
+        let signed b ← (bv[c.pos] ↦ u8) ↦ signed
 
         if b ≡ 32 or b ≡ 10 or b ≡ 13 or b ≡ 9 {
             c.pos ↑
@@ -1190,10 +1190,10 @@ fn rc_skip_ws(ref list<b8> bv, mut RefCursor c) → void {
     }
 }
 
-fn rc_expect(ref list<b8> bv, mut RefCursor c, int ch) → bool {
+fn rc_expect(ref list<b8> bv, mut RefCursor c, signed ch) → bool {
     rc_skip_ws(bv, mut c)
 
-    if c.pos ≺ c.end_pos and ((bv[c.pos] ↦ u8) ↦ int) ≡ ch {
+    if c.pos ≺ c.end_pos and ((bv[c.pos] ↦ u8) ↦ signed) ≡ ch {
         c.pos ↑
         return true
     }
@@ -1201,18 +1201,18 @@ fn rc_expect(ref list<b8> bv, mut RefCursor c, int ch) → bool {
     return false
 }
 
-fn rc_key_eq(ref list<b8> bv, int s, int e, string target) → bool {
+fn rc_key_eq(ref list<b8> bv, signed s, signed e, string target) → bool {
     ref list<b8> tb ← target.bytes()
-    let int tlen ← tb.length()
+    let signed tlen ← tb.length()
 
     if e - s ≢ tlen then return false
 
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ tlen {
-        let int bi ← s + i
+        let signed bi ← s + i
 
-        if ((bv[bi] ↦ u8) ↦ int) ≢ ((tb[i] ↦ u8) ↦ int) then return false
+        if ((bv[bi] ↦ u8) ↦ signed) ≢ ((tb[i] ↦ u8) ↦ signed) then return false
 
         i ↑
     }
@@ -1220,17 +1220,17 @@ fn rc_key_eq(ref list<b8> bv, int s, int e, string target) → bool {
     return true
 }
 
-fn rc_read_str_span(ref list<b8> bv, mut RefCursor c) → int {
+fn rc_read_str_span(ref list<b8> bv, mut RefCursor c) → signed {
     rc_skip_ws(bv, mut c)
 
-    if c.pos ≽ c.end_pos or ((bv[c.pos] ↦ u8) ↦ int) ≢ 34 then return -1
+    if c.pos ≽ c.end_pos or ((bv[c.pos] ↦ u8) ↦ signed) ≢ 34 then return -1
 
-    let int start ← c.pos + 1
+    let signed start ← c.pos + 1
     c.pos ← start
     mut bool esc ← false
 
     for ∞ while c.pos ≺ c.end_pos {
-        let int b ← (bv[c.pos] ↦ u8) ↦ int
+        let signed b ← (bv[c.pos] ↦ u8) ↦ signed
         c.pos ↑
 
         if esc {
@@ -1250,14 +1250,14 @@ fn rc_read_str_span(ref list<b8> bv, mut RefCursor c) → int {
 fn rc_read_string(ref list<b8> bv, mut RefCursor c) → string {
     rc_skip_ws(bv, mut c)
 
-    if c.pos ≽ c.end_pos or ((bv[c.pos] ↦ u8) ↦ int) ≢ 34 then return ""
+    if c.pos ≽ c.end_pos or ((bv[c.pos] ↦ u8) ↦ signed) ≢ 34 then return ""
 
     c.pos ↑
     mut list<b8> buf ← []
     mut bool esc ← false
 
     for ∞ while c.pos ≺ c.end_pos {
-        let int b ← (bv[c.pos] ↦ u8) ↦ int
+        let signed b ← (bv[c.pos] ↦ u8) ↦ signed
         c.pos ↑
 
         if esc {
@@ -1278,19 +1278,19 @@ fn rc_read_string(ref list<b8> bv, mut RefCursor c) → string {
     return buf ↦ string ⊥ ""
 }
 
-fn rc_read_int(ref list<b8> bv, mut RefCursor c) → int {
+fn rc_read_int(ref list<b8> bv, mut RefCursor c) → signed {
     rc_skip_ws(bv, mut c)
-    mut int sign ← 1
+    mut signed sign ← 1
 
-    if c.pos ≺ c.end_pos and ((bv[c.pos] ↦ u8) ↦ int) ≡ 45 {
+    if c.pos ≺ c.end_pos and ((bv[c.pos] ↦ u8) ↦ signed) ≡ 45 {
         sign ← -1
         c.pos ↑
     }
 
-    mut int acc ← 0
+    mut signed acc ← 0
 
     for ∞ while c.pos ≺ c.end_pos {
-        let int b ← (bv[c.pos] ↦ u8) ↦ int
+        let signed b ← (bv[c.pos] ↦ u8) ↦ signed
 
         if b ≽ 48 and b ≼ 57 {
             acc ← acc * 10 + (b - 48)
@@ -1306,12 +1306,12 @@ fn rc_read_int(ref list<b8> bv, mut RefCursor c) → int {
 
 fn rc_skip_value(ref list<b8> bv, mut RefCursor c) → void {
     rc_skip_ws(bv, mut c)
-    mut int depth ← 0
+    mut signed depth ← 0
     mut bool in_str ← false
     mut bool esc ← false
 
     for ∞ while c.pos ≺ c.end_pos {
-        let int b ← (bv[c.pos] ↦ u8) ↦ int
+        let signed b ← (bv[c.pos] ↦ u8) ↦ signed
 
         if in_str {
             c.pos ↑
@@ -1353,29 +1353,29 @@ fn rc_skip_value(ref list<b8> bv, mut RefCursor c) → void {
     }
 }
 
-fn rc_read_int_after_marker(ref list<b8> bv, int start_pos, int end_pos, string marker) → int ∪ none {
+fn rc_read_int_after_marker(ref list<b8> bv, signed start_pos, signed end_pos, string marker) → signed ∪ none {
     ref list<b8> pat ← marker.bytes()
-    let int plen ← pat.length()
+    let signed plen ← pat.length()
 
     if plen ≡ 0 or start_pos + plen ≻ end_pos then return null
 
-    let int p0 ← (pat[0] ↦ u8) ↦ int
-    mut int i ← start_pos
-    let int limit ← end_pos - plen
+    let signed p0 ← (pat[0] ↦ u8) ↦ signed
+    mut signed i ← start_pos
+    let signed limit ← end_pos - plen
 
     for ∞ while i ≼ limit {
-        if ((bv[i] ↦ u8) ↦ int) ≢ p0 {
+        if ((bv[i] ↦ u8) ↦ signed) ≢ p0 {
             i ↑
             continue
         }
 
-        mut int j ← 1
+        mut signed j ← 1
         mut bool matched ← true
 
         for ∞ while j ≺ plen {
-            let int bi ← i + j
+            let signed bi ← i + j
 
-            if ((bv[bi] ↦ u8) ↦ int) ≢ ((pat[j] ↦ u8) ↦ int) {
+            if ((bv[bi] ↦ u8) ↦ signed) ≢ ((pat[j] ↦ u8) ↦ signed) {
                 matched ← false
                 break
             }
@@ -1384,12 +1384,12 @@ fn rc_read_int_after_marker(ref list<b8> bv, int start_pos, int end_pos, string 
         }
 
         if matched {
-            mut int p ← i + plen
-            mut int acc ← 0
+            mut signed p ← i + plen
+            mut signed acc ← 0
             mut bool saw_digit ← false
 
             for ∞ while p ≺ end_pos {
-                let int d ← (bv[p] ↦ u8) ↦ int
+                let signed d ← (bv[p] ↦ u8) ↦ signed
 
                 if d ≽ 48 and d ≼ 57 {
                     saw_digit ← true
@@ -1412,29 +1412,29 @@ fn rc_read_int_after_marker(ref list<b8> bv, int start_pos, int end_pos, string 
     return null
 }
 
-fn rc_has_marker(ref list<b8> bv, int start_pos, int end_pos, string marker) → bool {
+fn rc_has_marker(ref list<b8> bv, signed start_pos, signed end_pos, string marker) → bool {
     ref list<b8> pat ← marker.bytes()
-    let int plen ← pat.length()
+    let signed plen ← pat.length()
 
     if plen ≡ 0 or start_pos + plen ≻ end_pos then return false
 
-    let int p0 ← (pat[0] ↦ u8) ↦ int
-    mut int i ← start_pos
-    let int limit ← end_pos - plen
+    let signed p0 ← (pat[0] ↦ u8) ↦ signed
+    mut signed i ← start_pos
+    let signed limit ← end_pos - plen
 
     for ∞ while i ≼ limit {
-        if ((bv[i] ↦ u8) ↦ int) ≢ p0 {
+        if ((bv[i] ↦ u8) ↦ signed) ≢ p0 {
             i ↑
             continue
         }
 
-        mut int j ← 1
+        mut signed j ← 1
         mut bool matched ← true
 
         for ∞ while j ≺ plen {
-            let int bi ← i + j
+            let signed bi ← i + j
 
-            if ((bv[bi] ↦ u8) ↦ int) ≢ ((pat[j] ↦ u8) ↦ int) {
+            if ((bv[bi] ↦ u8) ↦ signed) ≢ ((pat[j] ↦ u8) ↦ signed) {
                 matched ← false
                 break
             }
@@ -1452,7 +1452,7 @@ fn rc_has_marker(ref list<b8> bv, int start_pos, int end_pos, string marker) →
 
 fn rc_parse_elem(ref list<b8> bv, mut RefCursor c) → string {
     rc_skip_ws(bv, mut c)
-    let int start ← c.pos
+    let signed start ← c.pos
 
     if rc_byte(bv, start, c.end_pos) ≢ 123 {
         rc_skip_value(bv, mut c)
@@ -1460,7 +1460,7 @@ fn rc_parse_elem(ref list<b8> bv, mut RefCursor c) → string {
     }
 
     c.pos ← start + 1
-    let int ks ← rc_read_str_span(bv, mut c)
+    let signed ks ← rc_read_str_span(bv, mut c)
 
     if ks ≺ 0 {
         c.pos ← start
@@ -1468,7 +1468,7 @@ fn rc_parse_elem(ref list<b8> bv, mut RefCursor c) → string {
         return "unknown"
     }
 
-    let int ke ← c.pos - 1
+    let signed ke ← c.pos - 1
     let bool ? ← rc_expect(bv, mut c, 58)
     mut string result ← "unknown"
 
@@ -1476,7 +1476,7 @@ fn rc_parse_elem(ref list<b8> bv, mut RefCursor c) → string {
         let bool ? ← rc_expect(bv, mut c, 91)
         let string ident ← rc_read_string(bv, mut c)
         let bool ? ← rc_expect(bv, mut c, 44)
-        let int dis ← rc_read_int(bv, mut c)
+        let signed dis ← rc_read_int(bv, mut c)
         let bool ? ← rc_expect(bv, mut c, 93)
         result ← when dis ≢ 0 then "§#§"(ident, dis) else ident
     }
@@ -1487,19 +1487,19 @@ fn rc_parse_elem(ref list<b8> bv, mut RefCursor c) → string {
         result ← "#§"(rc_read_int(bv, mut c))
     }
     elif rc_key_eq(bv, ks, ke, "Impl") {
-        let int vs ← c.pos
+        let signed vs ← c.pos
         rc_skip_value(bv, mut c)
-        let int ve ← c.pos
+        let signed ve ← c.pos
         mut RefCursor ic ← RefCursor { end_pos ← ve, pos ← vs }
         rc_skip_ws(bv, mut ic)
-        mut int kind ← 0
+        mut signed kind ← 0
 
         if rc_byte(bv, ic.pos, ve) ≡ 123 {
             ic.pos ↑
-            let int iks ← rc_read_str_span(bv, mut ic)
+            let signed iks ← rc_read_str_span(bv, mut ic)
 
             if iks ≽ 0 {
-                let int ike ← ic.pos - 1
+                let signed ike ← ic.pos - 1
 
                 if rc_key_eq(bv, iks, ike, "Inherent") or rc_key_eq(bv, iks, ike, "InherentImplBlock") or rc_key_eq(bv, iks, ike, "Ty") {
                     kind ← 1
@@ -1520,11 +1520,11 @@ fn rc_parse_elem(ref list<b8> bv, mut RefCursor c) → string {
         }
 
         if kind ≡ 1 {
-            let int ∪ none tid ← rc_read_int_after_marker(bv, vs, ve, «"Adt":{"id":»)
+            let signed ∪ none tid ← rc_read_int_after_marker(bv, vs, ve, «"Adt":{"id":»)
             result ← when tid ≢ null then "<impl type:§>"(tid) else "<impl>"
         }
         elif kind ≡ 2 {
-            let int ∪ none tid ← rc_read_int_after_marker(bv, vs, ve, «"id":»)
+            let signed ∪ none tid ← rc_read_int_after_marker(bv, vs, ve, «"id":»)
             result ← when tid ≢ null and tid ≽ 0 then "<impl trait:§>"(tid) else "<impl Trait>"
         }
         else {
@@ -1547,7 +1547,7 @@ fn rc_parse_elem(ref list<b8> bv, mut RefCursor c) → string {
     return result
 }
 
-fn rc_parse_name_inner(mut DedupTable tbl, ref list<b8> bv, mut RefCursor c, int depth) → string {
+fn rc_parse_name_inner(mut DedupTable tbl, ref list<b8> bv, mut RefCursor c, signed depth) → string {
     if depth ≻ MAX_RESOLVE_DEPTH then return "…"
 
     rc_skip_ws(bv, mut c)
@@ -1566,14 +1566,14 @@ fn rc_parse_name_inner(mut DedupTable tbl, ref list<b8> bv, mut RefCursor c, int
             break
         }
 
-        let int ks ← rc_read_str_span(bv, mut c)
+        let signed ks ← rc_read_str_span(bv, mut c)
 
         if ks ≺ 0 {
             c.pos ↑
             continue
         }
 
-        let int ke ← c.pos - 1
+        let signed ke ← c.pos - 1
         let bool ? ← rc_expect(bv, mut c, 58)
 
         if rc_key_eq(bv, ks, ke, "parent") {
@@ -1607,11 +1607,11 @@ fn rc_parse_name_inner(mut DedupTable tbl, ref list<b8> bv, mut RefCursor c, int
     return elem_seg
 }
 
-fn rc_parse_name(mut DedupTable tbl, ref list<b8> bv, mut RefCursor c, int depth) → string {
+fn rc_parse_name(mut DedupTable tbl, ref list<b8> bv, mut RefCursor c, signed depth) → string {
     if depth ≻ MAX_RESOLVE_DEPTH then return "…"
 
     rc_skip_ws(bv, mut c)
-    let int first ← rc_byte(bv, c.pos, c.end_pos)
+    let signed first ← rc_byte(bv, c.pos, c.end_pos)
 
     if first ≡ 110 {
         c.pos ← c.pos + 4
@@ -1621,11 +1621,11 @@ fn rc_parse_name(mut DedupTable tbl, ref list<b8> bv, mut RefCursor c, int depth
     if first ≢ 123 then return ""
 
     c.pos ↑
-    let int ks ← rc_read_str_span(bv, mut c)
+    let signed ks ← rc_read_str_span(bv, mut c)
 
     if ks ≺ 0 then return ""
 
-    let int ke ← c.pos - 1
+    let signed ke ← c.pos - 1
     let bool ? ← rc_expect(bv, mut c, 58)
     mut string result ← ""
 
@@ -1635,7 +1635,7 @@ fn rc_parse_name(mut DedupTable tbl, ref list<b8> bv, mut RefCursor c, int depth
     }
     elif rc_key_eq(bv, ks, ke, "Value") {
         let bool ? ← rc_expect(bv, mut c, 91)
-        let int did ← rc_read_int(bv, mut c)
+        let signed did ← rc_read_int(bv, mut c)
         let bool ? ← rc_expect(bv, mut c, 44)
         tbl.stats.value_def_count ↑
         result ← rc_parse_name_inner(mut tbl, bv, mut c, depth + 1)
@@ -1643,7 +1643,7 @@ fn rc_parse_name(mut DedupTable tbl, ref list<b8> bv, mut RefCursor c, int depth
         tbl.name_paths["§"(did)] ← result
     }
     elif rc_key_eq(bv, ks, ke, "Deduplicated") {
-        let int did ← rc_read_int(bv, mut c)
+        let signed did ← rc_read_int(bv, mut c)
         tbl.stats.backref_count ↑
         let string ∪ none cached ← tbl.name_paths.get("§"(did))
 
@@ -1665,7 +1665,7 @@ fn rc_parse_name(mut DedupTable tbl, ref list<b8> bv, mut RefCursor c, int depth
 }
 
 @ public
-fn register_raw_name_ref(mut DedupTable tbl, ref list<b8> raw_bytes, int start_pos, int end_pos) → string {
+fn register_raw_name_ref(mut DedupTable tbl, ref list<b8> raw_bytes, signed start_pos, signed end_pos) → string {
     if start_pos ≺ 0 or end_pos ≼ start_pos or end_pos ≻ raw_bytes.length() then return ""
 
     mut RefCursor c ← RefCursor { end_pos ← end_pos, pos ← start_pos }
@@ -1687,23 +1687,23 @@ fn register_raw_name_fast(mut DedupTable tbl, string raw_json) → string {
 }
 
 @ public
-fn register_raw_name_bytes(mut DedupTable tbl, list<b8> raw_bytes, int start, int end_pos) → string {
+fn register_raw_name_bytes(mut DedupTable tbl, list<b8> raw_bytes, signed start, signed end_pos) → string {
     if end_pos ≼ start then return ""
 
     let string s ← raw_bytes ↦ string ⊥ ""
     let ref list<b8> sb ← s.bytes()
-    let int safe_end ← when end_pos ≼ sb.length() then end_pos else sb.length()
+    let signed safe_end ← when end_pos ≼ sb.length() then end_pos else sb.length()
     mut FastCursor c ← FastCursor { src ← s, len ← safe_end, pos ← start }
     return parse_fast_name_bytes_only(mut tbl, mut c, 0)
 }
 
 @ public
-fn register_raw_name_bytes_pos(mut DedupTable tbl, list<b8> raw_bytes, int start, int end_pos) → int {
+fn register_raw_name_bytes_pos(mut DedupTable tbl, list<b8> raw_bytes, signed start, signed end_pos) → signed {
     if end_pos ≼ start then return start
 
     let string s ← raw_bytes ↦ string ⊥ ""
     let ref list<b8> sb ← s.bytes()
-    let int safe_end ← when end_pos ≼ sb.length() then end_pos else sb.length()
+    let signed safe_end ← when end_pos ≼ sb.length() then end_pos else sb.length()
     mut FastCursor c ← FastCursor { src ← s, len ← safe_end, pos ← start }
     let string ? ← parse_fast_name_bytes_only(mut tbl, mut c, 0)
 
@@ -1712,10 +1712,10 @@ fn register_raw_name_bytes_pos(mut DedupTable tbl, list<b8> raw_bytes, int start
     return start + 1
 }
 
-fn fc_slice_bytes(FastCursor c, int s, int e) → string {
+fn fc_slice_bytes(FastCursor c, signed s, signed e) → string {
     let ref list<b8> bv ← c.src.bytes()
-    let int blen ← bv.length()
-    let int hi ← when e ≼ blen then e else blen
+    let signed blen ← bv.length()
+    let signed hi ← when e ≼ blen then e else blen
 
     if s ≺ 0 or hi ≼ s then return ""
 
@@ -1724,7 +1724,7 @@ fn fc_slice_bytes(FastCursor c, int s, int e) → string {
     if blen ≡ c.src.length() then return c.src.slice(s, hi) ⊥ ""
 
     mut list<b8> out ← []
-    mut int i ← s
+    mut signed i ← s
 
     for ∞ while i ≺ hi {
         out.append(bv[i])
@@ -1734,19 +1734,19 @@ fn fc_slice_bytes(FastCursor c, int s, int e) → string {
     return out ↦ string ⊥ ""
 }
 
-fn fc_slice_ascii(FastCursor c, int s, int e) → string {
+fn fc_slice_ascii(FastCursor c, signed s, signed e) → string {
     return fc_slice_bytes(c, s, e)
 }
 
-fn fc_skip_val_range(mut FastCursor c) → list<int> {
+fn fc_skip_val_range(mut FastCursor c) → list<signed> {
     fc_skip_ws(mut c)
-    let int start ← c.pos
-    mut int depth ← 0
+    let signed start ← c.pos
+    mut signed depth ← 0
     mut bool in_str ← false
     mut bool esc ← false
 
     for ∞ while c.pos ≺ c.len {
-        let int b ← fc_byte(c, c.pos)
+        let signed b ← fc_byte(c, c.pos)
 
         if in_str {
             c.pos ↑
@@ -1792,14 +1792,14 @@ fn fc_skip_val_range(mut FastCursor c) → list<int> {
 
 fn parse_fast_elem_bytes(mut FastCursor c) → string {
     fc_skip_ws(mut c)
-    let list<int> span ← fc_skip_val_range(mut c)
+    let list<signed> span ← fc_skip_val_range(mut c)
     let string raw_elem ← fc_slice_ascii(c, span[0], span[1])
 
     if raw_elem.starts_with(«{"Ident":["») {
         mut FastCursor ec ← make_cursor(raw_elem, 10)
         let string ident ← fc_read_string(mut ec)
         let bool ? ← fc_expect_byte(mut ec, 44)
-        let int dis ← fc_read_int(mut ec)
+        let signed dis ← fc_read_int(mut ec)
 
         if dis ≢ 0 then return "§#§"(ident, dis)
 
@@ -1831,7 +1831,7 @@ fn parse_fast_elem_bytes(mut FastCursor c) → string {
     return "unknown"
 }
 
-fn parse_fast_name_inner_bytes(mut DedupTable tbl, mut FastCursor c, int depth) → string {
+fn parse_fast_name_inner_bytes(mut DedupTable tbl, mut FastCursor c, signed depth) → string {
     if depth ≻ MAX_RESOLVE_DEPTH then return "…"
 
     fc_skip_ws(mut c)
@@ -1873,7 +1873,7 @@ fn parse_fast_name_inner_bytes(mut DedupTable tbl, mut FastCursor c, int depth) 
             elem_seg ← parse_fast_elem_bytes(mut c)
         }
         else {
-            let list<int> ? ← fc_skip_val_range(mut c)
+            let list<signed> ? ← fc_skip_val_range(mut c)
         }
 
         fc_skip_ws(mut c)
@@ -1890,11 +1890,11 @@ fn parse_fast_name_inner_bytes(mut DedupTable tbl, mut FastCursor c, int depth) 
     return elem_seg
 }
 
-fn parse_fast_name_bytes_only(mut DedupTable tbl, mut FastCursor c, int depth) → string {
+fn parse_fast_name_bytes_only(mut DedupTable tbl, mut FastCursor c, signed depth) → string {
     if depth ≻ MAX_RESOLVE_DEPTH then return "…"
 
     fc_skip_ws(mut c)
-    let int first ← fc_byte(c, c.pos)
+    let signed first ← fc_byte(c, c.pos)
 
     if first ≡ 110 {
         c.pos ← c.pos + 4
@@ -1914,7 +1914,7 @@ fn parse_fast_name_bytes_only(mut DedupTable tbl, mut FastCursor c, int depth) �
     }
     elif tag ≡ "Value" {
         let bool ? ← fc_expect_byte(mut c, 91)
-        let int did ← fc_read_int(mut c)
+        let signed did ← fc_read_int(mut c)
         let bool ? ← fc_expect_byte(mut c, 44)
         tbl.stats.value_def_count ↑
         result ← parse_fast_name_inner_bytes(mut tbl, mut c, depth + 1)
@@ -1922,7 +1922,7 @@ fn parse_fast_name_bytes_only(mut DedupTable tbl, mut FastCursor c, int depth) �
         tbl.name_paths["§"(did)] ← result
     }
     elif tag ≡ "Deduplicated" {
-        let int did ← fc_read_int(mut c)
+        let signed did ← fc_read_int(mut c)
         tbl.stats.backref_count ↑
         let string ∪ none cached ← tbl.name_paths.get("§"(did))
 
@@ -1936,7 +1936,7 @@ fn parse_fast_name_bytes_only(mut DedupTable tbl, mut FastCursor c, int depth) �
         }
     }
     else {
-        let list<int> ? ← fc_skip_val_range(mut c)
+        let list<signed> ? ← fc_skip_val_range(mut c)
     }
 
     let bool ? ← fc_expect_byte(mut c, 125)
@@ -1956,7 +1956,7 @@ fn is_bool_variant_key(string k) → bool {
 }
 
 @ public
-fn infer_ns_id_from_key_pair(string first_key, string second_key, bool has_second) → int {
+fn infer_ns_id_from_key_pair(string first_key, string second_key, bool has_second) → signed {
     if has_second {
         if (first_key ≡ "elem" and second_key ≡ "parent") or (first_key ≡ "parent" and second_key ≡ "elem") {
             return NS_ID_NAME
@@ -2038,7 +2038,7 @@ fn infer_ns_from_value(value inner, string fallback_ns) → string {
 }
 
 @ public
-fn child_ns_id_for_key(string parent_key, string key, int fallback_ns) → int {
+fn child_ns_id_for_key(string parent_key, string key, signed fallback_ns) → signed {
     if key ≡ "name" then return NS_ID_NAME
 
     if key ≡ "span" then return NS_ID_SPAN
@@ -2087,7 +2087,7 @@ fn child_ns_id_for_key(string parent_key, string key, int fallback_ns) → int {
 }
 
 @ public
-fn child_ns_id_for_array_elem(string key, int arr_idx, int fallback_ns) → int {
+fn child_ns_id_for_array_elem(string key, signed arr_idx, signed fallback_ns) → signed {
     if key ≡ "Array" {
         if fallback_ns ≡ NS_ID_CONST_EXPR then return NS_ID_CONST_EXPR
 
@@ -2117,10 +2117,10 @@ fn child_namespace_for_key_ctx(string parent_key, string key, string fallback_ns
     return ns_name_for_id(child_ns_id_for_key(parent_key, key, ns_id_for_name(fallback_ns)))
 }
 
-fn resolve_list_items(mut DedupTable tbl, string parent_key, string ns, list<value> items, int depth) → value {
+fn resolve_list_items(mut DedupTable tbl, string parent_key, string ns, list<value> items, signed depth) → value {
     mut list<value> out ← []
-    let int fallback_id ← ns_id_for_name(ns)
-    mut int i ← 0
+    let signed fallback_id ← ns_id_for_name(ns)
+    mut signed i ← 0
 
     for from items let item {
         let string elem_ns ← ns_name_for_id(child_ns_id_for_array_elem(parent_key, i, fallback_id))
@@ -2131,7 +2131,7 @@ fn resolve_list_items(mut DedupTable tbl, string parent_key, string ns, list<val
     return out ↦ value
 }
 
-fn resolve_map_entries(mut DedupTable tbl, string parent_key, string ns, map<string, value> m, int depth) → value {
+fn resolve_map_entries(mut DedupTable tbl, string parent_key, string ns, map<string, value> m, signed depth) → value {
     mut map<string, value> out ← empty
     let list<string> keys ← m.keys()
 
@@ -2143,7 +2143,7 @@ fn resolve_map_entries(mut DedupTable tbl, string parent_key, string ns, map<str
     return out ↦ value
 }
 
-fn resolve_all_in_value_rec(mut DedupTable tbl, string parent_key, string ns, value node, int depth) → value {
+fn resolve_all_in_value_rec(mut DedupTable tbl, string parent_key, string ns, value node, signed depth) → value {
     if depth ≻ MAX_RESOLVE_DEPTH then return node
 
     if is_untagged_wrapper(node) or is_dedup_value_wrapper(node) or is_dedup_backref(node) {
@@ -2193,7 +2193,7 @@ fn resolve_placeholder_name(DedupTable tbl, string path) → string {
     let string id_text ← path.slice(9, path.length()) ⊥ ""
 
     do {
-        let int did ↤ id_text
+        let signed did ↤ id_text
         let string ∪ none resolved ← lookup_name_path(tbl, did)
 
         if resolved ≢ null then return resolved

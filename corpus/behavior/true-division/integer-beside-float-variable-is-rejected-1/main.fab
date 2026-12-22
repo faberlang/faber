@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1204"]
 
 +++ faber
-functio p(numerus a, f64 b) → f64 { redde a ÷ b }
+functio p(signatus a, f64 b) → f64 { redde a ÷ b }

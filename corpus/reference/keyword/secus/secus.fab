@@ -48,7 +48,7 @@ its own.
 import from "norma:console"
 
 main {
-    let int hour ← 23
+    let signed hour ← 23
 
     if hour ≺ 12 {
         console.out ⇇ "§\n"("morning")

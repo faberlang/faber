@@ -18,7 +18,7 @@ check_only = true
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> xs ← [3, 1, 2]
-    sit lista<numerus> ys ← xs.ordinata(functio (numerus x) ∴ x)
+    sit lista<signatus> xs ← [3, 1, 2]
+    sit lista<signatus> ys ← xs.ordinata(functio (signatus x) ∴ x)
     console.out ⇇ "§\n"(ys)
 }

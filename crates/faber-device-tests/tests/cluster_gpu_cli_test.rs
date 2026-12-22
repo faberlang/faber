@@ -371,8 +371,8 @@ main {
     let tf32[1024] out ← scale_vec(a, b)
     let f32 first ← out[[0]]
     if first ≽ 0.0 or first ≺ 0.0 {
-        let list<int> xs ← [10, 20, 30]
-        mut int bad ← 9
+        let list<signed> xs ← [10, 20, 30]
+        mut signed bad ← 9
         print xs[bad]
     }
     print "SHOULD_NOT_REACH"

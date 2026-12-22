@@ -13,6 +13,6 @@ import from "norma:console"
 
 main {
     let value input ← 7 ↦ value
-    let map<string, int> result ← input ↦ map<string, int>
+    let map<string, signed> result ← input ↦ map<string, signed>
     console.out ⇇ "§\n"(result.length())
 }

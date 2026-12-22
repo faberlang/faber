@@ -1871,7 +1871,7 @@ fn check_range_reduction_expr(
                             && value.ty.is_some_and(|ty| {
                                 matches!(
                                     self.checker.types.get(ty),
-                                    Type::Primitive(Primitive::Int)
+                                    Type::Primitive(Primitive::Int | Primitive::Signed)
                                         | Type::SizedNumeric(Primitive::Int, _)
                                 )
                             })
@@ -2183,7 +2183,7 @@ fn check_group_keys(
 pub(crate) fn is_numeric_scalar(types: &TypeTable, ty: TypeId) -> bool {
     matches!(
         types.get(ty),
-        Type::Primitive(Primitive::Int | Primitive::Float)
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Float)
             | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
     )
 }

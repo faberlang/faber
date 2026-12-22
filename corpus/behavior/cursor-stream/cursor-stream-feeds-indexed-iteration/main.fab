@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio numeri() fiunt → numerus {
+functio numeri() fiunt → signatus {
     cede 0
     cede 1
     cede 2

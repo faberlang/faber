@@ -44,19 +44,19 @@ fn item<'a>(file: &'a DocFile, name: &str) -> &'a DocItem {
 #[test]
 fn comment_block_directly_above_is_the_doc() {
     let file = doc_for(
-        "# Adds one.\n# Second line.\n@ publica\nfunctio adde(numerus a) → numerus {\n    redde a + 1\n}\n",
+        "# Adds one.\n# Second line.\n@ publica\nfunctio adde(signatus a) → signatus {\n    redde a + 1\n}\n",
     );
     let adde = item(&file, "adde");
     assert_eq!(adde.doc.as_deref(), Some("Adds one.\nSecond line."));
     assert_eq!(adde.summary.as_deref(), Some("Adds one."));
-    assert_eq!(adde.signature, "functio adde(numerus a) → numerus");
+    assert_eq!(adde.signature, "functio adde(signatus a) → signatus");
     assert_eq!(adde.annotations, vec!["@ publica".to_owned()]);
 }
 
 #[test]
 fn comment_block_followed_by_blank_line_is_a_note() {
     let file = doc_for(
-        "# ==== SECTION ====\n\n@ publica\nfunctio adde(numerus a) → numerus {\n    redde a + 1\n}\n",
+        "# ==== SECTION ====\n\n@ publica\nfunctio adde(signatus a) → signatus {\n    redde a + 1\n}\n",
     );
     assert_eq!(item(&file, "adde").doc, None);
 }
@@ -64,7 +64,7 @@ fn comment_block_followed_by_blank_line_is_a_note() {
 #[test]
 fn only_the_block_nearest_the_declaration_is_the_doc() {
     let file = doc_for(
-        "# A note.\n\n# The doc.\n@ publica\nfunctio adde(numerus a) → numerus {\n    redde a + 1\n}\n",
+        "# A note.\n\n# The doc.\n@ publica\nfunctio adde(signatus a) → signatus {\n    redde a + 1\n}\n",
     );
     assert_eq!(item(&file, "adde").doc.as_deref(), Some("The doc."));
 }
@@ -72,7 +72,7 @@ fn only_the_block_nearest_the_declaration_is_the_doc() {
 #[test]
 fn private_declarations_are_never_extracted() {
     let file = doc_for(
-        "# Hidden.\nfunctio occulta() → numerus {\n    redde 1\n}\n\n# Also hidden.\n@ privata\nfunctio privata_f() → numerus {\n    redde 2\n}\n\n# Package reach.\n@ interna\nfunctio intra() → numerus {\n    redde 3\n}\n",
+        "# Hidden.\nfunctio occulta() → signatus {\n    redde 1\n}\n\n# Also hidden.\n@ privata\nfunctio privata_f() → signatus {\n    redde 2\n}\n\n# Package reach.\n@ interna\nfunctio intra() → signatus {\n    redde 3\n}\n",
     );
     let names: Vec<&str> = file.items.iter().map(|item| item.name.as_str()).collect();
     assert_eq!(names, vec!["intra"]);
@@ -82,7 +82,7 @@ fn private_declarations_are_never_extracted() {
 #[test]
 fn statement_comments_inside_bodies_are_never_extracted() {
     let file = doc_for(
-        "# Doc.\n@ publica\nfunctio f() → numerus {\n    # TODO: inner note\n    redde 1\n}\n",
+        "# Doc.\n@ publica\nfunctio f() → signatus {\n    # TODO: inner note\n    redde 1\n}\n",
     );
     let rendered = render_text(std::slice::from_ref(&file));
     assert!(!rendered.contains("TODO"), "{rendered}");
@@ -91,7 +91,7 @@ fn statement_comments_inside_bodies_are_never_extracted() {
 #[test]
 fn class_members_render_under_their_type_unless_private() {
     let file = doc_for(
-        "# A point.\n@ publica\ngenus Punctum {\n    # Horizontal.\n    sit numerus x\n    @ privata\n    sit numerus secretum\n    @ interna\n    sit numerus intra\n\n    # Length from origin.\n    functio longitudo() → numerus {\n        redde ego.x\n    }\n}\n",
+        "# A point.\n@ publica\ngenus Punctum {\n    # Horizontal.\n    sit signatus x\n    @ privata\n    sit signatus secretum\n    @ interna\n    sit signatus intra\n\n    # Length from origin.\n    functio longitudo() → signatus {\n        redde ego.x\n    }\n}\n",
     );
     let punctum = item(&file, "Punctum");
     assert_eq!(punctum.kind, "genus");
@@ -110,10 +110,10 @@ fn class_members_render_under_their_type_unless_private() {
         ]
     );
     assert_eq!(punctum.members[0].doc.as_deref(), Some("Horizontal."));
-    assert_eq!(punctum.members[0].signature, "sit numerus x");
+    assert_eq!(punctum.members[0].signature, "sit signatus x");
     assert_eq!(
         punctum.members[2].signature,
-        "functio longitudo() → numerus"
+        "functio longitudo() → signatus"
     );
     assert_eq!(
         punctum.members[2].doc.as_deref(),
@@ -124,7 +124,7 @@ fn class_members_render_under_their_type_unless_private() {
 #[test]
 fn module_doc_anchors_on_regio() {
     let file = doc_for(
-        "# Geometry helpers.\nregio geometria\n\n@ publica\nfunctio f() → numerus {\n    redde 1\n}\n",
+        "# Geometry helpers.\nregio geometria\n\n@ publica\nfunctio f() → signatus {\n    redde 1\n}\n",
     );
     let module = file.module.as_ref().expect("module");
     assert_eq!(module.name, "geometria");
@@ -133,14 +133,14 @@ fn module_doc_anchors_on_regio() {
 
 #[test]
 fn file_without_regio_has_no_module_doc() {
-    let file = doc_for("# Leading block.\n\n@ publica\nfunctio f() → numerus {\n    redde 1\n}\n");
+    let file = doc_for("# Leading block.\n\n@ publica\nfunctio f() → signatus {\n    redde 1\n}\n");
     assert!(file.module.is_none());
 }
 
 #[test]
 fn summary_is_the_first_sentence() {
     let file = doc_for(
-        "# Adds one. Never overflows.\n@ publica\nfunctio adde(numerus a) → numerus {\n    redde a + 1\n}\n",
+        "# Adds one. Never overflows.\n@ publica\nfunctio adde(signatus a) → signatus {\n    redde a + 1\n}\n",
     );
     assert_eq!(item(&file, "adde").summary.as_deref(), Some("Adds one."));
 }
@@ -148,7 +148,7 @@ fn summary_is_the_first_sentence() {
 #[test]
 fn json_shape_is_pinned() {
     let file = doc_for(
-        "# Geo.\nregio geo\n\n# Adds one.\n@ publica\nfunctio adde(numerus a) → numerus {\n    redde a + 1\n}\n",
+        "# Geo.\nregio geo\n\n# Adds one.\n@ publica\nfunctio adde(signatus a) → signatus {\n    redde a + 1\n}\n",
     );
     let json = render_json(&[file]).expect("json");
     assert_eq!(
@@ -157,7 +157,7 @@ fn json_shape_is_pinned() {
             r#"{"schema_version":2,"files":[{"path":"probe.fab","locale":null,"#,
             r#""module":{"name":"geo","doc":"Geo.","deprecated":null},"#,
             r#""items":[{"kind":"function","name":"adde","visibility":"publica","#,
-            r#""annotations":["@ publica"],"signature":"functio adde(numerus a) → numerus","#,
+            r#""annotations":["@ publica"],"signature":"functio adde(signatus a) → signatus","#,
             r#""doc":"Adds one.","summary":"Adds one.","deprecated":null,"members":[]}]}]}"#,
             "\n"
         )
@@ -178,14 +178,14 @@ fn doc_surfaces_deprecated_module_item_and_members_in_text_and_json() {
             "# Old sum.\n",
             "@ public\n",
             "@ faber deprecated { since = \"1.28\", note = \"use sum_v2\", replace = \"sum_v2\", retired = \"hyginus\" }\n",
-            "fn old_sum(int a, int b) → int {\n",
+            "fn old_sum(signed a, signed b) → signed {\n",
             "    return a + b\n",
             "}\n\n",
             "@ public\n",
             "class Point {\n",
             "    @ public\n",
             "    @ faber deprecated \"use x_coord\"\n",
-            "    let int x\n",
+            "    let signed x\n",
             "}\n\n",
             "@ public\n",
             "enum Mode {\n",
@@ -264,7 +264,7 @@ fn english_file_renders_in_its_own_locale() {
     let path = dir.path().join("geo.fab");
     std::fs::write(
         &path,
-        "+++\nlocale = \"en\"\n+++\n\n# Geometry.\nmodule geometry\n\n# Adds one.\n@ public\nfn add(int a) → int {\n    return a + 1\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n# Geometry.\nmodule geometry\n\n# Adds one.\n@ public\nfn add(signed a) → signed {\n    return a + 1\n}\n",
     )
     .expect("write");
     let files = super::document_input(&path).expect("doc");
@@ -276,18 +276,18 @@ fn english_file_renders_in_its_own_locale() {
         Some("geometry")
     );
     let add = item(file, "add");
-    assert_eq!(add.signature, "fn add(int a) → int");
+    assert_eq!(add.signature, "fn add(signed a) → signed");
     assert_eq!(add.annotations, vec!["@ public".to_owned()]);
 }
 
 #[test]
 fn text_render_lists_signature_and_doc() {
     let file = doc_for(
-        "# Adds one.\n@ publica\nfunctio adde(numerus a) → numerus {\n    redde a + 1\n}\n",
+        "# Adds one.\n@ publica\nfunctio adde(signatus a) → signatus {\n    redde a + 1\n}\n",
     );
     let text = render_text(&[file]);
     assert!(
-        text.contains("@ publica\nfunctio adde(numerus a) → numerus\n    Adds one.\n"),
+        text.contains("@ publica\nfunctio adde(signatus a) → signatus\n    Adds one.\n"),
         "{text}"
     );
 }
@@ -303,7 +303,11 @@ fn norma_process_capture_documents_its_result_fields() {
 
     // `faber doc` must expose the returned map's field names and types, so
     // callers do not have to print a runtime value to discover them.
-    for field in ["`status` (int)", "`stdout` (string)", "`stderr` (string)"] {
+    for field in [
+        "`status` (signed)",
+        "`stdout` (string)",
+        "`stderr` (string)",
+    ] {
         assert!(doc.contains(field), "capture doc must name {field}: {doc}");
     }
     // Binary output does not survive the text decode; the doc says so and
@@ -393,7 +397,7 @@ fn configured_library_home_overrides_embedded_norma_module() {
     std::fs::create_dir_all(source.parent().expect("source root")).expect("create source root");
     std::fs::write(
         &source,
-        "+++\nlocale = \"en\"\n+++\n\n# Override module.\n@ public\nfn from_override() → int {\n    return 7\n}\n",
+        "+++\nlocale = \"en\"\n+++\n\n# Override module.\n@ public\nfn from_override() → signed {\n    return 7\n}\n",
     )
     .expect("write override module");
     let config =

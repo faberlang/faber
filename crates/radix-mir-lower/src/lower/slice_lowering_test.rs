@@ -79,11 +79,11 @@ functio f(textus s) → textus {
 #[test]
 fn unproven_suffix_slice_uses_checked_slice_from_without_call_site_length() {
     let source = "
-functio g(textus s, numerus k) → textus ⇥ IndexFault {
+functio g(textus s, signatus k) → textus ⇥ IndexFault {
     redde s.sectio(k, s.longitudo())
 }
 
-functio h(textus s, numerus k) → textus {
+functio h(textus s, signatus k) → textus {
     redde s.sectio(k, s.longitudo()) ⊥ \"\"
 }
 ";
@@ -155,7 +155,7 @@ functio f(ascii s, ascii[16] b) → ascii {
     .expect("proven ascii slice/length lower and validate");
 
     let unproven_source = "
-functio u(ascii s, numerus k) → ascii ⇥ IndexFault {
+functio u(ascii s, signatus k) → ascii ⇥ IndexFault {
     redde s.sectio(0, k)
 }
 ";

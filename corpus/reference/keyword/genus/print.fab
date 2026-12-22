@@ -45,7 +45,7 @@ import from "norma:console"
 #   Punctum { x = 1, nomen = "hello" }, Vacuus {}, Involucrum { … }, Nuntius.Pulsus { … }
 
 class Punctum {
-    mut int x
+    mut signed x
     mut string nomen
 }
 
@@ -54,13 +54,13 @@ class Vacuus {
 
 class Involucrum {
     mut Punctum p
-    mut list<int> gradus
+    mut list<signed> gradus
     mut string titulus
 }
 
 union Nuntius {
     Pulsus {
-        int x
+        signed x
         string y
     },
     Finis

@@ -31,7 +31,7 @@ import from "norma:console"
 # =============================================================================
 
 main {
-    let int big ← 100
+    let signed big ← 100
     let i32 c ← big / 4
     console.out ⇇ "§\n"(c)
     let i32 neg ← big / -4

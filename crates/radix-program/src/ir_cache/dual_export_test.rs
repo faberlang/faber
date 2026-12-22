@@ -135,7 +135,7 @@ fn j1_neutral_byte_fixtures_round_trip_and_validate_via_portable_hir_loader() {
         ("crlf_trailing_blank", b"main {}\r\n\r\n", false),
         (
             "crlf_no_final_newline",
-            b"fn id(int x) \xe2\x86\x92 int { return x }\r\nmain {\r\n    id(1)\r\n}",
+            b"fn id(signed x) \xe2\x86\x92 int { return x }\r\nmain {\r\n    id(1)\r\n}",
             false,
         ),
         ("leading_comment", b"# leading comment\nmain {}\n", false),
@@ -315,10 +315,10 @@ fn provider_change_invalidates_projected_dual_document_and_missing_provider_refu
 
     fs::write(
         &provider_path,
-        "@ public\nfn double(int x) → int {\n    return x + x\n}\n",
+        "@ public\nfn double(signed x) → signed {\n    return x + x\n}\n",
     )
     .expect("write provider");
-    let authored = "import from \"./provider\" let provider\nfn compute() → int { return provider.double(21) }\nmain { compute() }\n";
+    let authored = "import from \"./provider\" let provider\nfn compute() → signed { return provider.double(21) }\nmain { compute() }\n";
     fs::write(&main_path, authored).expect("write main");
 
     let session = neutral_session();
@@ -384,7 +384,7 @@ fn provider_change_invalidates_projected_dual_document_and_missing_provider_refu
 
     fs::write(
         &provider_path,
-        "@ public\nfn double(int x) → float {\n    return 42.0\n}\n",
+        "@ public\nfn double(signed x) → float {\n    return 42.0\n}\n",
     )
     .expect("write updated provider");
     let updated_session = neutral_session();
@@ -417,7 +417,7 @@ fn provider_change_invalidates_projected_dual_document_and_missing_provider_refu
 
     // Real driver with malformed body proves the old dual document stamp is rejected on load.
     let poisoned_dual = dual_text.replacen(
-        "fn compute() → int { return provider.double(21) }",
+        "fn compute() → signed { return provider.double(21) }",
         "not valid !",
         1,
     );

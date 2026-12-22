@@ -7,10 +7,10 @@ fn long_text() → string {
     return s
 }
 
-fn noted(int alpha, int beta, int gamma, int delta) → int {
+fn noted(signed alpha, signed beta, signed gamma, signed delta) → signed {
     # a long remark that is wider than the limit
 
-    let int total ← alpha + beta + gamma + delta
+    let signed total ← alpha + beta + gamma + delta
 
     return total
 }

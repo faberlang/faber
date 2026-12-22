@@ -33,11 +33,11 @@ fn greet(string n, string ∪ none t coalesce null) → string {
     return t coalesce "Mx" + " " + n
 }
 
-fn pag(int p coalesce 1) → int {
+fn pag(signed p coalesce 1) → signed {
     return p
 }
 
-fn many(int a, int b coalesce 10, int c coalesce 20) → int {
+fn many(signed a, signed b coalesce 10, signed c coalesce 20) → signed {
     return a + b + c
 }
 

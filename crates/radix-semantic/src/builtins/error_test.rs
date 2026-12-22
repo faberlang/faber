@@ -21,8 +21,8 @@ impl HirVisitor for CapeBindingCollector {
 #[test]
 fn catch_binds_the_payload_of_a_text_channel() {
     let source = concat!(
-        "functio fallit(numerus x) → numerus ⇥ textus {\n    redde x\n}\n\n",
-        "functio f(numerus x) → numerus {\n",
+        "functio fallit(signatus x) → signatus ⇥ textus {\n    redde x\n}\n\n",
+        "functio f(signatus x) → signatus {\n",
         "    fac {\n        redde fallit(x)\n    } cape err {\n        redde 0\n    }\n}\n",
     );
     let mut unit = analyze_source_la(source);

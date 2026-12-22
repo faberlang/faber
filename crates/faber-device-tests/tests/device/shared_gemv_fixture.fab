@@ -31,7 +31,7 @@ main {
     shared(mut y, a, x, mut z, b)
     project(a, x, mut separate_y)
     project(b, x, mut separate_z)
-    mut int misses ← 0
+    mut signed misses ← 0
 
     for from y at [i] let value {
         let f32 reference ← separate_y[[i]]

@@ -12,7 +12,7 @@ discretio Cista<T> {
     }
 }
 
-functio facere() → Cista<numerus> {
-    sit Cista<numerus> x ← finge Plena { res = 1 }
+functio facere() → Cista<signatus> {
+    sit Cista<signatus> x ← finge Plena { res = 1 }
     redde x
 }

@@ -7,7 +7,7 @@ check_only = false
 +++ faber
 importa ex "norma:console"
 
-functio fetch(bivalens fail) fiet → numerus ⇥ textus {
+functio fetch(bivalens fail) fiet → signatus ⇥ textus {
     console.out ⇇ "body\n"
 
     si fail { iace "bad" }
@@ -15,7 +15,7 @@ functio fetch(bivalens fail) fiet → numerus ⇥ textus {
     redde 42
 }
 
-functio store(bivalens fail) → fiet<numerus ⇥ textus> {
+functio store(bivalens fail) → fiet<signatus ⇥ textus> {
     redde fetch(fail)
 }
 
@@ -24,20 +24,20 @@ functio flag(bivalens fail) → bivalens {
     redde fail
 }
 
-functio consume(fiet<numerus ⇥ textus> pending) fiet → numerus ⇥ textus {
+functio consume(fiet<signatus ⇥ textus> pending) fiet → signatus ⇥ textus {
     console.out ⇇ "consume\n"
-    sit numerus value ↢ pending
+    sit signatus value ↢ pending
     redde value
 }
 
 incipit fiet {
     fac {
-        sit numerus value ↢ consume(fetch(flag(falsum)))
+        sit signatus value ↢ consume(fetch(flag(falsum)))
         console.out ⇇ "ok:§\n"(value)
     } cape err { console.out ⇇ "unexpected:§\n"(err) }
 
     fac {
-        sit numerus value ↢ consume(fetch(flag(verum)))
+        sit signatus value ↢ consume(fetch(flag(verum)))
         console.out ⇇ "unexpected:§\n"(value)
     } cape err { console.out ⇇ "err:§\n"(err) }
 }

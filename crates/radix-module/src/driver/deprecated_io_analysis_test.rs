@@ -98,7 +98,7 @@ fn field_map_reference_case_analysis_is_clean_on_rust() {
 fn deprecated_io_advisory_does_not_reject_a_valid_rust_unit() {
     let source = write_source(
         "advisory",
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn copy(record<a: int, b: int> r) → record<a: int, b: int> {\n    return map from r let x { return x }\n}\n\nmain {\n    let record<a: int, b: int> r ← record<a: int, b: int> { a = 1, b = 2 }\n    print copy(r)\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nfn copy(record<a: signed, b: int> r) → record<a: signed, b: int> {\n    return map from r let x { return x }\n}\n\nmain {\n    let record<a: signed, b: int> r ← record<a: signed, b: int> { a = 1, b = 2 }\n    print copy(r)\n}\n",
     );
     let result = analyze_on_rust(source.path(), DiagnosticPolicy::default());
     let [advisory] = deprecated_advisories(&result)[..] else {

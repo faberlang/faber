@@ -36,7 +36,7 @@ fn reemit(source: &str, to: &str) -> String {
 
 #[test]
 fn ad_annotation_round_trips_between_en_and_la() {
-    let en = "+++\nlocale = \"en\"\n[routes]\norders = \"@demo/orders\"\n+++\n@ answer 'orders:list'\nfn orders(int n) → int {\n    return n\n}\nmain {\n    let int x ← call 'orders:list' (1) ↦ int\n    assert x ≡ 1\n}\n";
+    let en = "+++\nlocale = \"en\"\n[routes]\norders = \"@demo/orders\"\n+++\n@ answer 'orders:list'\nfn orders(signed n) → signed {\n    return n\n}\nmain {\n    let signed x ← call 'orders:list' (1) ↦ signed\n    assert x ≡ 1\n}\n";
     let la = reemit(en, "la");
     assert!(
         la.contains("@ ad 'orders:list'\nfunctio orders"),

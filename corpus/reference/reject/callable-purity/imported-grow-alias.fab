@@ -20,7 +20,7 @@ import from "./util" let util
 
 main {
     mut util.Widget outer ← util.Widget { value = 10 }
-    let () capture pure → int f ← fn () capture pure → int {
+    let () capture pure → signed f ← fn () capture pure → signed {
         outer.grow_alias()
         return outer.value
     }

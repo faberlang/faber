@@ -19,7 +19,7 @@ check_only = true
 import from "norma:console"
 
 main {
-    mut int x
+    mut signed x
 
     do {
         console.out ⇇ "§\n"(1)

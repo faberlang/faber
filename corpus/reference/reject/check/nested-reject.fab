@@ -24,7 +24,7 @@ import from "norma:console"
 # Use a function or an `if` ladder when a value conditional needs more cases.
 # =============================================================================
 
-fn sign(int n) → int {
+fn sign(signed n) → signed {
     return when n ≺ 0 then -1 else when n ≡ 0 then 0 else 1
 }
 

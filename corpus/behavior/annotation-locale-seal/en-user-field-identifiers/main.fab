@@ -8,11 +8,11 @@ check_only = true
 +++ faber
 @ annotation
 class Meta {
-    let int binding
-    let int target
-    let int name
-    let int nomen
-    let int nombre
+    let signed binding
+    let signed target
+    let signed name
+    let signed nomen
+    let signed nombre
 }
 
 @ Meta { binding = 4, target = 5, name = 1, nomen = 2, nombre = 3 }

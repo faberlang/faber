@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn copy(record<a: int, b: bool> r) → record<a: int, b: bool> {
+fn copy(record<a: signed, b: bool> r) → record<a: signed, b: bool> {
     return map from r let x {
         match x {
             case string let s { return x }
@@ -17,7 +17,7 @@ fn copy(record<a: int, b: bool> r) → record<a: int, b: bool> {
 }
 
 main {
-    let record<a: int, b: bool> r ← record<a: int, b: bool> { a = 3, b = true }
+    let record<a: signed, b: bool> r ← record<a: signed, b: bool> { a = 3, b = true }
     console.out ⇇ "§\n"(copy(r))
 }
 

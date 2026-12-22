@@ -6,5 +6,5 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio probe(intervallum<numerus, 2> fines) → vacuum {
+functio probe(intervallum<signatus, 2> fines) → vacuum {
 }

@@ -48,8 +48,8 @@ fn condition_borrow_stays_live_across_back_edge() {
     assert_write_conflict(
         r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia in lista<numerus> view ← xs
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia in lista<signatus> view ← xs
     itera ∞ dum view.longitudo() ≺ 5 {
         xs.appende(4)
     }
@@ -67,8 +67,8 @@ fn condition_borrow_write_before_condition_use_conflicts() {
     assert_write_conflict(
         r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia in lista<numerus> view ← xs
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia in lista<signatus> view ← xs
     itera ∞ dum xs.longitudo() ≺ 5 {
         xs.appende(4)
         nota view.longitudo()
@@ -86,11 +86,11 @@ fn nested_loop_releases_inner_borrow_before_outer_write() {
     assert_accepted(
         r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia numerus i ← 0
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia signatus i ← 0
     itera ∞ dum i ≺ 2 {
-        varia in lista<numerus> view ← xs
-        varia numerus j ← 0
+        varia in lista<signatus> view ← xs
+        varia signatus j ← 0
         itera ∞ dum j ≺ 2 {
             nota view.longitudo()
             j ← j + 1
@@ -111,11 +111,11 @@ fn nested_loop_write_while_inner_borrow_live_conflicts() {
     assert_write_conflict(
         r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia numerus i ← 0
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia signatus i ← 0
     itera ∞ dum i ≺ 2 {
-        varia in lista<numerus> view ← xs
-        varia numerus j ← 0
+        varia in lista<signatus> view ← xs
+        varia signatus j ← 0
         itera ∞ dum j ≺ 2 {
             xs.appende(4)
             nota view.longitudo()
@@ -136,10 +136,10 @@ fn continue_back_edge_does_not_resurrect_released_borrow() {
     assert_accepted(
         r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia numerus i ← 0
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia signatus i ← 0
     itera ∞ dum i ≺ 3 {
-        varia in lista<numerus> view ← xs
+        varia in lista<signatus> view ← xs
         nota view.longitudo()
         xs.appende(4)
         i ← i + 1
@@ -158,10 +158,10 @@ fn body_reestablish_after_release_is_not_a_self_conflict() {
     assert_accepted(
         r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia in lista<numerus> first ← xs
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia in lista<signatus> first ← xs
     nota first.longitudo()
-    varia in lista<numerus> second ← xs
+    varia in lista<signatus> second ← xs
     nota second.longitudo()
     xs.appende(4)
 }
@@ -177,8 +177,8 @@ fn shared_condition_borrow_without_body_write_stays_clean() {
     assert_accepted(
         r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
-    varia de lista<numerus> view ← xs
+    varia lista<signatus> xs ← [1, 2, 3]
+    varia de lista<signatus> view ← xs
     itera ∞ dum view.longitudo() ≺ 5 {
         rumpe
     }
@@ -195,9 +195,9 @@ fn loop_body_borrow_live_at_later_write_conflicts() {
     assert_write_conflict(
         r"
 incipit {
-    varia lista<numerus> xs ← [1, 2, 3]
+    varia lista<signatus> xs ← [1, 2, 3]
     itera ∞ dum xs.longitudo() ≺ 8 {
-        varia in lista<numerus> view ← xs
+        varia in lista<signatus> view ← xs
         xs.appende(4)
         nota view.longitudo()
     }

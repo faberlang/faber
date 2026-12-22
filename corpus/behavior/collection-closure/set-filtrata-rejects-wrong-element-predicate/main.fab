@@ -8,6 +8,6 @@ functio keep(textus t) → bivalens {
     redde t.longitudo() ≻ 0
 }
 
-functio bad(copia<numerus> s) → copia<numerus> {
+functio bad(copia<signatus> s) → copia<signatus> {
     redde s.filtrata(keep)
 }

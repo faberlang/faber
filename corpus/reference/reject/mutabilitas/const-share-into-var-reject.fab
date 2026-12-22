@@ -24,8 +24,8 @@ import from "norma:console"
 # Write `← copy xs` for an independent value or `← own xs` to take it over.
 
 main {
-    let list<int> xs ← [1]
-    mut list<int> ys ← xs
+    let list<signed> xs ← [1]
+    mut list<signed> ys ← xs
     ys.append(2)
     console.out ⇇ "§\n"(xs)
 }

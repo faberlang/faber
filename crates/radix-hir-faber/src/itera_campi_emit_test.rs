@@ -322,8 +322,8 @@ fn multi_arm_match_in_itera_campi_preserves_all_arms_when_step_body_is_pruned() 
         "textus match arm was dropped:\n{emitted}"
     );
     assert!(
-        emitted.contains("casu numerus sit n"),
-        "numerus match arm was dropped:\n{emitted}"
+        emitted.contains("casu signatus sit n"),
+        "signatus match arm was dropped:\n{emitted}"
     );
     assert_eq!(
         emitted.matches("rows.appende(").count(),

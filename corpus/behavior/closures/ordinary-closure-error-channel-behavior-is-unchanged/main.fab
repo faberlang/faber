@@ -6,12 +6,12 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio guard(numerus value) → numerus ⇥ textus {
+functio guard(signatus value) → signatus ⇥ textus {
     redde value
 }
 
 functio take() → vacuum {
-    sit _ plain ← functio (numerus value) → numerus ⇥ textus {
+    sit _ plain ← functio (signatus value) → signatus ⇥ textus {
         si value ≻ 3 {
             iace "too big"
         }

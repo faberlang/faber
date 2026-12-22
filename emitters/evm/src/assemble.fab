@@ -6,14 +6,14 @@ locale = "en"
 # deployment framing (payable raw-entry prefix and nonpayable contract prefix).
 
 @ public
-const int MAX_CODE_SIZE = 24576
+const signed MAX_CODE_SIZE = 24576
 
 @ public
 class Assembly {
-    mut list<int> code
-    mut list<int> labels
-    mut list<int> patch_offsets
-    mut list<int> patch_labels
+    mut list<signed> code
+    mut list<signed> labels
+    mut list<signed> patch_offsets
+    mut list<signed> patch_labels
     mut string err_issue
     mut string err_shape
 
@@ -28,15 +28,15 @@ class Assembly {
         }
     }
 
-    fn op(int opcode) → void {
+    fn op(signed opcode) → void {
         self.code.append(opcode ∧ 0xFF)
     }
 
     # Push a signed 128-bit integer as a 256-bit two's-complement EVM word
     # using minimal PUSH1..PUSH32 encoding (negative values sign-extend to 32 bytes).
     fn push(i128 value) → void {
-        mut list<int> bytes ← []
-        let int fill ← when value ≺ 0 then 0xFF else 0x00
+        mut list<signed> bytes ← []
+        let signed fill ← when value ≺ 0 then 0xFF else 0x00
 
         for range 0 ‥ 16 let ? {
             bytes.append(fill)
@@ -45,17 +45,17 @@ class Assembly {
         # Extract the 16 big-endian two's-complement bytes of `value`.
         # For negative values, `v + 2^128` isn't needed: shifting right arithmetically
         # by `shift` bits and masking with `0xFF` produces exact two's-complement bytes.
-        mut int shift ← 120
+        mut signed shift ← 120
 
         for range 0 ‥ 16 let ? {
             let i128 shifted ← value ⇒ shift
             let i128 masked ← shifted ∧ 0xFF
-            let int b ← masked ↦ int ⊥ 0
+            let signed b ← masked ↦ signed ⊥ 0
             bytes.append(b)
             shift ← shift - 8
         }
 
-        mut int start ← 0
+        mut signed start ← 0
 
         if value ≽ 0 {
             start ← 31
@@ -68,7 +68,7 @@ class Assembly {
             }
         }
 
-        let int count ← 32 - start
+        let signed count ← 32 - start
         self.op(0x5F + count)
 
         for range start ‥ 32 let i {
@@ -76,33 +76,33 @@ class Assembly {
         }
     }
 
-    fn push_int(int value) → void {
+    fn push_int(signed value) → void {
         let i128 wide ↤ value
         self.push(wide)
     }
 
-    fn load(int offset) → void {
+    fn load(signed offset) → void {
         self.push_int(offset)
         self.op(0x51)
     }
 
-    fn store(int offset) → void {
+    fn store(signed offset) → void {
         self.push_int(offset)
         self.op(0x52)
     }
 
-    fn label() → int {
-        let int id ← self.labels.length()
+    fn label() → signed {
+        let signed id ← self.labels.length()
         self.labels.append(-1)
         return id
     }
 
-    fn mark(int label_id) → void {
+    fn mark(signed label_id) → void {
         self.labels[label_id] ← self.code.length()
         self.op(0x5B)
     }
 
-    fn address(int label_id) → void {
+    fn address(signed label_id) → void {
         self.op(0x61)
         self.patch_offsets.append(self.code.length())
         self.patch_labels.append(label_id)
@@ -110,32 +110,32 @@ class Assembly {
         self.code.append(0)
     }
 
-    fn jump(int label_id) → void {
+    fn jump(signed label_id) → void {
         self.address(label_id)
         self.op(0x56)
     }
 
-    fn jump_if(int label_id) → void {
+    fn jump_if(signed label_id) → void {
         self.address(label_id)
         self.op(0x57)
     }
 
-    fn finish() → list<int> {
+    fn finish() → list<signed> {
         if self.code.length() ≻ MAX_CODE_SIZE {
             self.set_err("code_size_limit", "§"(self.code.length()))
             return []
         }
 
         for range 0 ‥ self.patch_offsets.length() let i {
-            let int off ← self.patch_offsets[i]
-            let int lbl ← self.patch_labels[i]
+            let signed off ← self.patch_offsets[i]
+            let signed lbl ← self.patch_labels[i]
 
             if lbl ≺ 0 or lbl ≽ self.labels.length() {
                 self.set_err("missing_label", "§"(lbl))
                 return []
             }
 
-            let int target ← self.labels[lbl]
+            let signed target ← self.labels[lbl]
 
             if target ≺ 0 {
                 self.set_err("missing_label", "§"(lbl))
@@ -169,11 +169,11 @@ fn new_assembly() → Assembly {
 
 # Fixed 15-byte raw deployment prefix copying the appended runtime bytecode.
 @ public
-fn deployment(list<int> runtime) → list<int> {
-    let int size ← runtime.length()
-    let int hi ← (size ⇒ 8) ∧ 0xFF
-    let int lo ← size ∧ 0xFF
-    mut list<int> init ← [
+fn deployment(list<signed> runtime) → list<signed> {
+    let signed size ← runtime.length()
+    let signed hi ← (size ⇒ 8) ∧ 0xFF
+    let signed lo ← size ∧ 0xFF
+    mut list<signed> init ← [
         0x61, hi, lo,
         0x61, 0x00, 0x0F,
         0x60, 0x00,
@@ -193,11 +193,11 @@ fn deployment(list<int> runtime) → list<int> {
 # Fixed 27-byte nonpayable deployment prefix: reverts on CALLVALUE != 0,
 # otherwise copies and returns the appended runtime bytecode.
 @ public
-fn nonpayable_deployment(list<int> runtime) → list<int> {
-    let int size ← runtime.length()
-    let int hi ← (size ⇒ 8) ∧ 0xFF
-    let int lo ← size ∧ 0xFF
-    mut list<int> init ← [
+fn nonpayable_deployment(list<signed> runtime) → list<signed> {
+    let signed size ← runtime.length()
+    let signed hi ← (size ⇒ 8) ∧ 0xFF
+    let signed lo ← size ∧ 0xFF
+    mut list<signed> init ← [
         0x34, 0x15, 0x61, 0x00, 0x0B, 0x57,
         0x60, 0x00, 0x60, 0x00, 0xFD,
         0x5B,
@@ -218,7 +218,7 @@ fn nonpayable_deployment(list<int> runtime) → list<int> {
 }
 
 @ public
-fn to_b8_list(list<int> raw) → list<b8> {
+fn to_b8_list(list<signed> raw) → list<b8> {
     mut list<b8> out ← []
 
     for from raw let v {

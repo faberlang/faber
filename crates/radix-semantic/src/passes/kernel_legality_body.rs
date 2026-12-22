@@ -347,22 +347,24 @@ impl KernelWalk<'_, '_> {
                 self.sink.report(ISSUE_KERNEL_INT, span, &[("site", site)]);
             }
         } else if matches!(family, FAMILY_SIGNED | FAMILY_UNSIGNED | FAMILY_DECIMAL) {
-            // These families default to a fixed host width and never allocate;
-            // the refusal is the missing concrete width, not the host heap.
-            let width = match family {
-                FAMILY_UNSIGNED => NumericWidth::U64,
-                FAMILY_DECIMAL => NumericWidth::D64,
-                _ => NumericWidth::I64,
-            };
-            self.sink.report(
-                ISSUE_NUMERIC_WIDTH_REQUIRED,
-                span,
-                &[
-                    ("family", family),
-                    ("width", width.rust_type()),
-                    ("site", site),
-                ],
-            );
+            if !self.region {
+                // These families default to a fixed host width and never allocate;
+                // the refusal is the missing concrete width, not the host heap.
+                let width = match family {
+                    FAMILY_UNSIGNED => NumericWidth::U64,
+                    FAMILY_DECIMAL => NumericWidth::D64,
+                    _ => NumericWidth::I64,
+                };
+                self.sink.report(
+                    ISSUE_NUMERIC_WIDTH_REQUIRED,
+                    span,
+                    &[
+                        ("family", family),
+                        ("width", width.rust_type()),
+                        ("site", site),
+                    ],
+                );
+            }
         } else {
             self.sink
                 .report(ISSUE_HOST_TYPE, span, &[("family", family), ("site", site)]);

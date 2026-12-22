@@ -17,11 +17,11 @@ check_only = true
 +++ faber
 import from "norma:console"
 
-fn maps(map<string, int> values, list<int> xs) → void {
+fn maps(map<string, signed> values, list<signed> xs) → void {
     for from values with xs let value with x { console.out ⇇ "§ §\n"( value, x) }
 }
 
-fn sets(set<int> values, list<int> xs) → void {
+fn sets(set<signed> values, list<signed> xs) → void {
     for from values with xs let value with x { console.out ⇇ "§ §\n"( value, x) }
 }
 

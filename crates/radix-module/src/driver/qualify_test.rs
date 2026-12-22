@@ -15,7 +15,7 @@ use crate::semantic::passes::comptime::evaluation_order;
 
 /// A module constant from a `praefixum` body, a float expression of literals,
 /// and a literal float expression behind a constant.
-const SOURCE: &str = "fixum numerus CINQUE = praefixum {\n    redde 2 + 3\n}\n\
+const SOURCE: &str = "fixum signatus CINQUE = praefixum {\n    redde 2 + 3\n}\n\
 incipit {\n    sit fractus y ← 0.1 + 0.2\n    nota y\n    nota CINQUE\n}\n";
 
 const PYTHON_IMPORT: &str = "importa python \"math\" m\n\nincipit {\n    scribe m.pi\n}\n";
@@ -476,7 +476,7 @@ fn carried_provider_qualification_matches_source_constants_and_device_rounding()
     use radix_types::DeviceMode;
     use std::sync::{Arc, Mutex};
 
-    let source = "fixum numerus CINQUE = praefixum { redde 2 + 3 }\n\
+    let source = "fixum signatus CINQUE = praefixum { redde 2 + 3 }\n\
 @ radix lane \"air\"\nfunctio via(f32 a, f32 b) → f32 { redde a + b - a }\n\
 functio catena(f32 a, f32 b) → f32 { redde a + b - a }\n";
     for has_entry in [false, true] {
@@ -572,7 +572,7 @@ fn carried_provider_source_less_constant_matches_prepared_source() {
     let provider_path = dir.path().join("provider.fab");
     let source = "import from \"./provider\" provider\nmain { print provider.value() }\n";
     std::fs::write(&root, source).unwrap();
-    let provider_source = "const int K = comptime { return 2 + 3 }\n@ public\nfn value() → int { return K }\n@ radix lane \"air\"\nfn via(f32 a, f32 b) → f32 { return a + b - a }\n";
+    let provider_source = "const signed K = comptime { return 2 + 3 }\n@ public\nfn value() → signed { return K }\n@ radix lane \"air\"\nfn via(f32 a, f32 b) → f32 { return a + b - a }\n";
     std::fs::write(&provider_path, provider_source).unwrap();
     let neutral = Session::new(Config::default().with_target(Target::HirFhir));
     let rust = Session::new(Config::default().with_target(Target::HirRust));

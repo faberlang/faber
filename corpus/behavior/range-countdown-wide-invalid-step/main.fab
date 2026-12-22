@@ -9,7 +9,7 @@ stderr_contains = "range step must be positive"
 diagnostics = ["E1765"]
 
 +++ faber
-fn walk(int n, signed[128] stride) → void {
+fn walk(signed n, signed[128] stride) → void {
     for reverse 0 ‥ n step stride let i { }
 }
 

@@ -9,6 +9,6 @@ check_only = true
 import from "norma:console"
 
 main {
-    let list<map<string, int>> xs ← [{ "a": 1 }]
+    let list<map<string, signed>> xs ← [{ "a": 1 }]
     console.out ⇇ "§\n"(xs.argsort())
 }

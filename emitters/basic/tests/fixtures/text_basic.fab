@@ -12,7 +12,7 @@ fn greet(string who) → string {
     return "Hi, " + who
 }
 
-fn rank(string key) → int {
+fn rank(string key) → signed {
     switch key {
         case "a" {
             return 1

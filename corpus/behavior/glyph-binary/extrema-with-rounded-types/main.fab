@@ -6,14 +6,14 @@ check_only = true
 
 +++ faber
 implendum Comparabile<T> {
-    functio confer(T alius) → numerus
+    functio confer(T alius) → signatus
 }
 
 implendum Nominatum {
     functio nomen() → textus
 }
 
-functio f<T implet Comparabile<T> ∩ Nominatum>(T a, T b, numerus x) → numerus ∪ nihil {
+functio f<T implet Comparabile<T> ∩ Nominatum>(T a, T b, signatus x) → signatus ∪ nihil {
     si a.confer(b) ≻ 0 ergo redde x ⊔ 2 ⊓ 5
 
     redde nulla

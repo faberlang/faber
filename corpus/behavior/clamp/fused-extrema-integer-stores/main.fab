@@ -7,27 +7,27 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn small(int a, int b) → int {
-    let int result ← (a + 1).minimum(b)
+fn small(signed a, signed b) → signed {
+    let signed result ← (a + 1).minimum(b)
     return result
 }
 
-fn large(int a, int b) → int {
-    let int result ← (a - 1).maximum(b)
+fn large(signed a, signed b) → signed {
+    let signed result ← (a - 1).maximum(b)
     return result
 }
 
-fn narrow(int a, int b) → i8 {
+fn narrow(signed a, signed b) → i8 {
     let i8 result ← (a + 1).minimum(b)
     return result
 }
 
-fn quotient(int a, int b) → i8 {
+fn quotient(signed a, signed b) → i8 {
     let i8 result ← a / b
     return result
 }
 
-fn unsigned_store(int a, int b) → u64 {
+fn unsigned_store(signed a, signed b) → u64 {
     let u64 result ← (a + 1).maximum(b)
     return result
 }

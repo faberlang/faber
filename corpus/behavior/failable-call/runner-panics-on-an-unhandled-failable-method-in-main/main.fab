@@ -12,9 +12,9 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Account {
-    let int balance
+    let signed balance
 
-    fn withdraw(int amount) → int ⇥ string {
+    fn withdraw(signed amount) → signed ⇥ string {
         if amount ≻ self.balance {
             throw "insufficient funds"
         }

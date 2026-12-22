@@ -7,6 +7,6 @@ check_only = true
 
 +++ faber
 incipit {
-    sit tabula<textus, numerus> m ← { "a": 1, "b": 2 }
+    sit tabula<textus, signatus> m ← { "a": 1, "b": 2 }
     sit _ ks ← m ↦ lista<textus>
 }

@@ -10,8 +10,8 @@ import from "norma:console"
 import from "./util" * as utilModule
 
 main {
-    let utilModule.Carrier<int, bool> first ← variant utilModule.Carrier.Primum { value = 4 } ∷ utilModule.Carrier<int, bool>
-    let utilModule.Carrier<int, bool> second ← variant utilModule.Carrier.Secundum { alterum = true } ∷ utilModule.Carrier<int, bool>
+    let utilModule.Carrier<signed, bool> first ← variant utilModule.Carrier.Primum { value = 4 } ∷ utilModule.Carrier<signed, bool>
+    let utilModule.Carrier<signed, bool> second ← variant utilModule.Carrier.Secundum { alterum = true } ∷ utilModule.Carrier<signed, bool>
     console.out ⇇ "§\n"( utilModule.primum_value(first))
     console.out ⇇ "§\n"( utilModule.primum_value(second))
 }

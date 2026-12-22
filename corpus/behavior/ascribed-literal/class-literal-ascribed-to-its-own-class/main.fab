@@ -9,7 +9,7 @@ import from "norma:console"
 
 # A class construction ascribed to the class it already has.
 class Plain {
-    let int n
+    let signed n
 }
 
 main {

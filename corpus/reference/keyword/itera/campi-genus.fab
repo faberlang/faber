@@ -21,15 +21,15 @@ import from "norma:console"
 
 class Exhibit {
     let string title
-    let int rank
+    let signed rank
     let bool active
-    const int CATALOG_SIZE = 99
+    const signed CATALOG_SIZE = 99
 }
 
 main {
     let Exhibit display ← Exhibit { title = "field walk", rank = 7, active = true }
     mut list<string> rows ← empty
-    mut int count ← 0
+    mut signed count ← 0
 
     for from display at [name] let value {
         rows.append("§=§"(name, value))

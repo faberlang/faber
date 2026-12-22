@@ -959,7 +959,7 @@ fn translated_list_search_methods_resolve_through_compiler() {
         ),
         (
             "la",
-            "incipit { sit lista<numerus> xs ← [1, 2]\n nota xs.biseca(2)\n nota xs.positio(functio (numerus v) ∴ v ≻ 1) }",
+            "incipit { sit lista<signatus> xs ← [1, 2]\n nota xs.biseca(2)\n nota xs.positio(functio (signatus v) ∴ v ≻ 1) }",
         ),
     ] {
         let compiler = crate::Compiler::new(crate::Config::default().with_resolved_locale_pack(installed_pack(locale)));
@@ -1438,8 +1438,13 @@ fn pack_render_returns_none_when_code_has_no_template_row() {
 #[test]
 fn parse022_body_keyword_uses_the_source_reader_surface_in_message_and_help() {
     let cases = [
-        ("en", "main {\n    let int a ← 1\n    if a ≡ 1 print a\n}", "then", "ergo"),
-        ("la", "incipit {\n    sit numerus a ← 1\n    si a ≡ 1 nota a\n}", "ergo", "then"),
+        ("en", "main {\n    let signed a ← 1\n    if a ≡ 1 print a\n}", "then", "ergo"),
+        (
+            "la",
+            "incipit {\n    sit signatus a ← 1\n    si a ≡ 1 nota a\n}",
+            "ergo",
+            "then",
+        ),
     ];
 
     for (locale, source, expected_word, foreign_word) in cases {
@@ -2243,7 +2248,7 @@ fn en_empty_named_binding_rhs_claims_as_marker() {
     // RHS spelling claims as the marker. The name is unreferenceable in
     // expression position (null-like shadowing).
     let pack = installed_pack("en");
-    let result = parse(lex_with_locale_pack("mut list<int> empty ← empty", &pack));
+    let result = parse(lex_with_locale_pack("mut list<signed> empty ← empty", &pack));
     assert!(
         result.success(),
         "en empty-named binding with marker RHS must parse: {:?}",
@@ -2288,7 +2293,7 @@ fn en_empty_named_binding_rhs_claims_as_marker() {
 #[test]
 fn en_empty_spelling_does_not_claim_marker() {
     let pack = installed_pack("en");
-    let result = parse(lex_with_locale_pack("mut list<int> xs ← vacua", &pack));
+    let result = parse(lex_with_locale_pack("mut list<signed> xs ← vacua", &pack));
     assert!(
         result.success(),
         "en `vacua` must parse as an ordinary identifier: {:?}",
@@ -2663,7 +2668,7 @@ fn census_diagnostic_rows_render_from_their_raising_families() {
     let cases: &[(DiagnosticId, &str)] = &[
         (
             DiagnosticId::SchemaDuplicateVisible,
-            "schema S {\n            columna numerus id\n            columna textus nomen\n            columna bivalens nomen\n        }",
+            "schema S {\n            columna signatus id\n            columna textus nomen\n            columna bivalens nomen\n        }",
         ),
         (
             DiagnosticId::SchemaDuplicateSource,
@@ -2675,12 +2680,12 @@ fn census_diagnostic_rows_render_from_their_raising_families() {
         ),
         (
             DiagnosticId::SchemaMethod,
-            "schema S {\n            columna numerus id\n            functio f() → vacuum {}\n        }",
+            "schema S {\n            columna signatus id\n            functio f() → vacuum {}\n        }",
         ),
         (DiagnosticId::SchemaInheritance, "schema S sub T { }"),
         (
             DiagnosticId::SchemaNestedColumn,
-            "schema A {\n            columna numerus id\n        }\n\n        schema B {\n            columna A interior\n        }",
+            "schema A {\n            columna signatus id\n        }\n\n        schema B {\n            columna A interior\n        }",
         ),
     ];
 
@@ -5226,7 +5231,7 @@ fn check(list<str_old> xs, str_old needle, bool ∪ none fallback) → bool {
     }
 
     // 3. Ordinary local variable sharing a deprecated keyword name does NOT trigger false positives.
-    let var_source = "@ public\nfn ok() → int {\n    let int each_kw ← 42\n    return each_kw\n}\n";
+    let var_source = "@ public\nfn ok() → signed {\n    let signed each_kw ← 42\n    return each_kw\n}\n";
     let var_res = run(balbus_cfg, "var.fab", var_source);
     assert!(
         var_res.success(),
@@ -5967,8 +5972,8 @@ fn ascii_operator_help_uses_source_not_diagnostic_locale() {
             "en",
             [
                 "incipit { si !b { nulla } }",
-                "incipit { sit int x <- 5 }",
-                "incipit { sit int | none x ← 5 }",
+                "incipit { sit signed x <- 5 }",
+                "incipit { sit signed | none x ← 5 }",
             ],
         ),
         (
@@ -5976,8 +5981,8 @@ fn ascii_operator_help_uses_source_not_diagnostic_locale() {
             "la",
             [
                 "main { if !b { null } }",
-                "main { let int x <- 5 }",
-                "main { let int | none x ← 5 }",
+                "main { let signed x <- 5 }",
+                "main { let signed | none x ← 5 }",
             ],
         ),
     ] {

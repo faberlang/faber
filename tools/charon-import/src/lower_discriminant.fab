@@ -57,17 +57,17 @@ class DiscriminantEnv {
     let lower_adt.AdtLoweringResult adts
     let lower_tuple.TypeEnv tuple_env
     let map<string, string> files
-    let map<string, int> local_adt_ids
+    let map<string, signed> local_adt_ids
     let map<string, bool> local_is_tuple2
-    let map<string, int> local_tuple_f0_adt_id
-    let map<string, int> local_tuple_f1_adt_id
+    let map<string, signed> local_tuple_f0_adt_id
+    let map<string, signed> local_tuple_f1_adt_id
 }
 
 @ public
 class DiscriminantBinding {
-    let int disc_local_id
+    let signed disc_local_id
     let string place_key
-    let int adt_def_id
+    let signed adt_def_id
     let string adt_faber_name
 }
 
@@ -75,24 +75,24 @@ class DiscriminantBinding {
 class VerifiedPayloadRead {
     let string place_key
     let string base_place_key
-    let int adt_def_id
+    let signed adt_def_id
     let string adt_faber_name
-    let int variant_id
+    let signed variant_id
     let string variant_rust_name
     let string variant_faber_name
-    let int field_index
+    let signed field_index
     let string field_faber_name
     let string field_faber_type
     let bool is_unicode_scalar
-    let int ∪ none dest_local_id
+    let signed ∪ none dest_local_id
 }
 
 @ public
 class VerifiedDiscriminantBranch {
-    let int branch_index
+    let signed branch_index
     let bool is_fallback
     let list<string> matched_discriminants
-    let list<int> matched_variant_ids
+    let list<signed> matched_variant_ids
     let list<string> matched_variant_names
     let bool terminated
 }
@@ -100,7 +100,7 @@ class VerifiedDiscriminantBranch {
 @ public
 class VerifiedDiscriminantSwitch {
     let string scrutinee_place_key
-    let int adt_def_id
+    let signed adt_def_id
     let string adt_faber_name
     let list<VerifiedDiscriminantBranch> branches
 }
@@ -125,19 +125,19 @@ class PairCaseEntry {
 
 @ public
 class PairMatchPlan {
-    let int tuple_local_id
-    let int adt_def_id
+    let signed tuple_local_id
+    let signed adt_def_id
     let string adt_faber_name
-    let int none_variant_id
+    let signed none_variant_id
     let string none_variant_faber_name
-    let int some_variant_id
+    let signed some_variant_id
     let string some_variant_faber_name
     let string some_field_faber_name
     let string some_field_faber_type
     let bool is_unicode_scalar
     let list<PairCaseEntry> cases
     let list<VerifiedPayloadRead> verified_payload_reads
-    let int verified_switch_count
+    let signed verified_switch_count
 }
 
 @ public
@@ -150,7 +150,7 @@ class PairMatchPlanResult {
 
 @ public
 class LoweredMatchArm {
-    let int variant_id
+    let signed variant_id
     let string variant_rust_name
     let string variant_faber_name
     let bool is_fallback
@@ -162,7 +162,7 @@ class LoweredMatchArm {
 
 @ public
 class LoweredDiscriminantSwitch {
-    let int adt_def_id
+    let signed adt_def_id
     let string adt_faber_name
     let string scrutinee_expr
     let list<LoweredMatchArm> arms
@@ -178,21 +178,21 @@ class SingleSwitchLowerResult {
 }
 
 class FactState {
-    mut map<string, int> active_variants
-    mut map<string, int> adt_of_place
+    mut map<string, signed> active_variants
+    mut map<string, signed> adt_of_place
     mut map<string, DiscriminantBinding> disc_locals
     mut bool terminated
 }
 
 class PlacePath {
-    let int root_local_id
+    let signed root_local_id
     let bool has_tuple_field
-    let int ∪ none tuple_field_index
+    let signed ∪ none tuple_field_index
     let bool has_variant_field
-    let int ∪ none variant_id
-    let int ∪ none variant_field_index
-    let int ∪ none adt_def_id
-    let int ∪ none base_adt_def_id
+    let signed ∪ none variant_id
+    let signed ∪ none variant_field_index
+    let signed ∪ none adt_def_id
+    let signed ∪ none base_adt_def_id
     let string place_key
     let string base_place_key
 }
@@ -220,20 +220,20 @@ class ArmEvalResult {
 class DiscSwitchInfo {
     let bool is_discriminant_switch
     let DiscriminantBinding ∪ none binding
-    let int ∪ none disc_local_id
+    let signed ∪ none disc_local_id
     let diagnostic.Diagnostic ∪ none error
 }
 
 class DiscTargetSpec {
-    let int branch_index
+    let signed branch_index
     let string disc_text
-    let int variant_id
+    let signed variant_id
     let string variant_faber_name
 }
 
 class BranchSpecListResult {
     let list<DiscTargetSpec> specs
-    let int ∪ none fallback_idx
+    let signed ∪ none fallback_idx
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -307,12 +307,12 @@ fn build_file_map(value llbc_root) → map<string, string> {
     if files_val ⊭ list<value> then return files
 
     let list<value> items ↤ files_val ⊥ []
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let item {
         if item ⊨ map<string, value> {
             let value id_val ← value.get(item, "id")
-            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let signed fid ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
             let string fname ← extract_file_name(item)
 
             if fname.length() ≻ 0 {
@@ -337,13 +337,13 @@ fn extract_stmt_source(value stmt_obj, map<string, string> files, diagnostic.Sou
 
     if beg_val ⊭ map<string, value> then return fallback
 
-    let int line ← value.get(beg_val, "line") ↦ int ⊥ 0
-    let int col ← value.get(beg_val, "col") ↦ int ⊥ 0
+    let signed line ← value.get(beg_val, "line") ↦ signed ⊥ 0
+    let signed col ← value.get(beg_val, "col") ↦ signed ⊥ 0
     let value file_id_val ← value.get(data_val, "file_id")
     mut string file_name ← "<unknown>"
 
-    if file_id_val ⊨ int {
-        let string fid ← "§"(file_id_val ↦ int ⊥ -1)
+    if file_id_val ⊨ signed {
+        let string fid ← "§"(file_id_val ↦ signed ⊥ -1)
         file_name ← when files.has(fid) then files[fid] else "file:§"(fid)
     }
 
@@ -387,7 +387,7 @@ fn adt_is_copy(lower_adt.LoweredAdt adt, map<string, lower_adt.LoweredAdt> by_de
     return true
 }
 
-fn extract_adt_def_id_from_ty(value ty_val) → int ∪ none {
+fn extract_adt_def_id_from_ty(value ty_val) → signed ∪ none {
     let value raw ← unwrap_untagged(ty_val)
 
     if raw ⊭ map<string, value> then return null
@@ -400,12 +400,12 @@ fn extract_adt_def_id_from_ty(value ty_val) → int ∪ none {
 
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊭ int then return null
+    if id_val ⊭ signed then return null
 
-    return id_val ↦ int ⊥ -1
+    return id_val ↦ signed ⊥ -1
 }
 
-fn extract_tuple2_field_adt_ids(value adt_val, lower_tuple.TypeEnv tuple_env) → list<int ∪ none> ∪ none {
+fn extract_tuple2_field_adt_ids(value adt_val, lower_tuple.TypeEnv tuple_env) → list<signed ∪ none> ∪ none {
     let value bval ← value.get(adt_val, "builtin")
 
     if bval ⊭ string or bval ↦ string ⊥ "" ≢ "Tuple" then return null
@@ -432,9 +432,9 @@ fn extract_tuple2_field_adt_ids(value adt_val, lower_tuple.TypeEnv tuple_env) �
 
     let value id_val ← value.get(adt_val, "id")
 
-    if id_val ⊭ int then return null
+    if id_val ⊭ signed then return null
 
-    let string dkey ← "§"(id_val ↦ int ⊥ -1)
+    let string dkey ← "§"(id_val ↦ signed ⊥ -1)
 
     if ¬ tuple_env.type_decls_by_id.has(dkey) then return null
 
@@ -456,12 +456,12 @@ fn extract_tuple2_field_adt_ids(value adt_val, lower_tuple.TypeEnv tuple_env) �
 }
 
 fn is_admitted_tuple2_adt(value adt_val, DiscriminantEnv env) → bool {
-    let list<int ∪ none> ∪ none fids ← extract_tuple2_field_adt_ids(adt_val, env.tuple_env)
+    let list<signed ∪ none> ∪ none fids ← extract_tuple2_field_adt_ids(adt_val, env.tuple_env)
 
     if fids ≡ null then return false
 
-    let int ∪ none id0 ← fids[0]
-    let int ∪ none id1 ← fids[1]
+    let signed ∪ none id0 ← fids[0]
+    let signed ∪ none id1 ← fids[1]
 
     if id0 ≢ null and ¬ env.adts.by_def_id.has("§"(id0)) then return false
 
@@ -470,7 +470,7 @@ fn is_admitted_tuple2_adt(value adt_val, DiscriminantEnv env) → bool {
     return true
 }
 
-fn populate_tuple_field_adts(value locals_val, lower_tuple.TypeEnv tuple_env, lower_adt.AdtLoweringResult adts, mut map<string, int> local_adt_ids, mut map<string, bool> local_is_tuple2, mut map<string, int> local_tuple_f0_adt_id, mut map<string, int> local_tuple_f1_adt_id) → void {
+fn populate_tuple_field_adts(value locals_val, lower_tuple.TypeEnv tuple_env, lower_adt.AdtLoweringResult adts, mut map<string, signed> local_adt_ids, mut map<string, bool> local_is_tuple2, mut map<string, signed> local_tuple_f0_adt_id, mut map<string, signed> local_tuple_f1_adt_id) → void {
     if locals_val ⊭ map<string, value> then return
 
     let value list_val ← value.get(locals_val, "locals")
@@ -478,15 +478,15 @@ fn populate_tuple_field_adts(value locals_val, lower_tuple.TypeEnv tuple_env, lo
     if list_val ⊭ list<value> then return
 
     let list<value> items ↤ list_val ⊥ []
-    mut int pos ← 0
+    mut signed pos ← 0
 
     for from items let entry {
         if entry ⊨ map<string, value> {
             let value idx_val ← value.get(entry, "index")
-            let int lid ← when idx_val ⊨ int then idx_val ↦ int ⊥ pos else pos
+            let signed lid ← when idx_val ⊨ signed then idx_val ↦ signed ⊥ pos else pos
             let string lkey ← "§"(lid)
             let value ty_val ← value.get(entry, "ty")
-            let int ∪ none did ← extract_adt_def_id_from_ty(ty_val)
+            let signed ∪ none did ← extract_adt_def_id_from_ty(ty_val)
 
             if did ≢ null {
                 let string dkey ← "§"(did)
@@ -500,11 +500,11 @@ fn populate_tuple_field_adts(value locals_val, lower_tuple.TypeEnv tuple_env, lo
                 let value adt_val ← value.get(raw_ty, "Adt")
 
                 if adt_val ⊨ map<string, value> {
-                    let list<int ∪ none> ∪ none fids ← extract_tuple2_field_adt_ids(adt_val, tuple_env)
+                    let list<signed ∪ none> ∪ none fids ← extract_tuple2_field_adt_ids(adt_val, tuple_env)
 
                     if fids ≢ null {
-                        let int ∪ none id0 ← fids[0]
-                        let int ∪ none id1 ← fids[1]
+                        let signed ∪ none id0 ← fids[0]
+                        let signed ∪ none id1 ← fids[1]
                         let bool ok0 ← id0 ≡ null or adts.by_def_id.has("§"(id0))
                         let bool ok1 ← id1 ≡ null or adts.by_def_id.has("§"(id1))
 
@@ -539,10 +539,10 @@ fn build_discriminant_env(value llbc_root, lower_adt.AdtLoweringResult adts, val
     let bool allow_usize ← adts.target_width ≢ null and adts.target_width.pointer_width_bits ≡ 64
     let lower_tuple.TypeEnv tuple_env ← lower_tuple.make_type_env(llbc_root, admitted, allow_usize)
     let map<string, string> files ← build_file_map(llbc_root)
-    mut map<string, int> local_adt_ids ← empty
+    mut map<string, signed> local_adt_ids ← empty
     mut map<string, bool> local_is_tuple2 ← empty
-    mut map<string, int> local_tuple_f0_adt_id ← empty
-    mut map<string, int> local_tuple_f1_adt_id ← empty
+    mut map<string, signed> local_tuple_f0_adt_id ← empty
+    mut map<string, signed> local_tuple_f1_adt_id ← empty
 
     if locals_val ≢ null {
         populate_tuple_field_adts(locals_val, tuple_env, adts, mut local_adt_ids, mut local_is_tuple2, mut local_tuple_f0_adt_id, mut local_tuple_f1_adt_id)
@@ -555,8 +555,8 @@ fn empty_fact_state() → FactState {
     return FactState { active_variants ← empty, adt_of_place ← empty, disc_locals ← empty, terminated ← false }
 }
 
-fn clone_int_map(map<string, int> src) → map<string, int> {
-    mut map<string, int> out ← empty
+fn clone_int_map(map<string, signed> src) → map<string, signed> {
+    mut map<string, signed> out ← empty
 
     for from src.keys() let k {
         out[k] ← src[k]
@@ -630,7 +630,7 @@ fn invalidate_place_facts(mut FactState state, string target_key) → void {
     }
 }
 
-fn invalidate_local_facts(mut FactState state, int lid) → void {
+fn invalidate_local_facts(mut FactState state, signed lid) → void {
     let string disc_key ← "§"(lid)
 
     if state.disc_locals.has(disc_key) {
@@ -658,10 +658,10 @@ fn intersect_fact_states(list<FactState> states) → FactState {
     if live.length() ≡ 1 then return clone_fact_state(live[0])
 
     let FactState first ← live[0]
-    mut map<string, int> merged_vars ← empty
+    mut map<string, signed> merged_vars ← empty
 
     for from first.active_variants.keys() let k {
-        let int val ← first.active_variants[k]
+        let signed val ← first.active_variants[k]
         mut bool keep ← true
 
         for from live let st {
@@ -675,10 +675,10 @@ fn intersect_fact_states(list<FactState> states) → FactState {
         }
     }
 
-    mut map<string, int> merged_adts ← empty
+    mut map<string, signed> merged_adts ← empty
 
     for from first.adt_of_place.keys() let k {
-        let int val ← first.adt_of_place[k]
+        let signed val ← first.adt_of_place[k]
         mut bool keep ← true
 
         for from live let st {
@@ -719,7 +719,7 @@ fn intersect_fact_states(list<FactState> states) → FactState {
     return FactState { active_variants ← merged_vars, adt_of_place ← merged_adts, disc_locals ← merged_discs, terminated ← false }
 }
 
-fn lookup_adt_for_local(DiscriminantEnv env, int lid) → int ∪ none {
+fn lookup_adt_for_local(DiscriminantEnv env, signed lid) → signed ∪ none {
     let string lkey ← "§"(lid)
 
     if env.local_adt_ids.has(lkey) then return env.local_adt_ids[lkey]
@@ -727,7 +727,7 @@ fn lookup_adt_for_local(DiscriminantEnv env, int lid) → int ∪ none {
     return null
 }
 
-fn lookup_adt_for_tuple_field(DiscriminantEnv env, int lid, int fidx) → int ∪ none {
+fn lookup_adt_for_tuple_field(DiscriminantEnv env, signed lid, signed fidx) → signed ∪ none {
     let string lkey ← "§"(lid)
 
     if fidx ≡ 0 and env.local_tuple_f0_adt_id.has(lkey) then return env.local_tuple_f0_adt_id[lkey]
@@ -737,8 +737,8 @@ fn lookup_adt_for_tuple_field(DiscriminantEnv env, int lid, int fidx) → int �
     return null
 }
 
-fn resolve_adt_def_id_from_place(value place_raw, DiscriminantEnv env, int lid, bool has_tf, int ∪ none tfidx) → int ∪ none {
-    let int ∪ none from_ty ← extract_adt_def_id_from_ty(value.get(place_raw, "ty"))
+fn resolve_adt_def_id_from_place(value place_raw, DiscriminantEnv env, signed lid, bool has_tf, signed ∪ none tfidx) → signed ∪ none {
+    let signed ∪ none from_ty ← extract_adt_def_id_from_ty(value.get(place_raw, "ty"))
 
     if from_ty ≢ null then return from_ty
 
@@ -755,8 +755,8 @@ fn validate_tuple_base_place(value base_raw, DiscriminantEnv env, string item, d
     if ty_val ⊨ none {
         let value local_val ← value.get(value.get(base_raw, "kind"), "Local")
 
-        if local_val ⊨ int {
-            let string lkey ← "§"(local_val ↦ int ⊥ -1)
+        if local_val ⊨ signed {
+            let string lkey ← "§"(local_val ↦ signed ⊥ -1)
 
             if env.local_is_tuple2.has(lkey) then return null
         }
@@ -801,9 +801,9 @@ fn decode_adt_base_place(value base_val, DiscriminantEnv env, string item, diagn
 
     let value local_val ← value.get(kind_val, "Local")
 
-    if local_val ⊨ int {
-        let int lid ← local_val ↦ int ⊥ -1
-        let int ∪ none did ← resolve_adt_def_id_from_place(raw, env, lid, false, null)
+    if local_val ⊨ signed {
+        let signed lid ← local_val ↦ signed ⊥ -1
+        let signed ∪ none did ← resolve_adt_def_id_from_place(raw, env, lid, false, null)
         let string pkey ← "_§"(lid)
         return DiscrPlaceDecodeResult { place ← PlacePath { root_local_id ← lid, has_tuple_field ← false, tuple_field_index ← null, has_variant_field ← false, variant_id ← null, variant_field_index ← null, adt_def_id ← did, base_adt_def_id ← null, place_key ← pkey, base_place_key ← pkey }, error ← null }
     }
@@ -826,18 +826,18 @@ fn decode_adt_base_place(value base_val, DiscriminantEnv env, string item, diagn
 
         let list<value> fparts ↤ field_val ⊥ []
 
-        if fparts.length() ≢ 2 or fparts[1] ⊭ int {
+        if fparts.length() ≢ 2 or fparts[1] ⊭ signed {
             return place_err(REASON_INVALID_VARIANT_PROJECTION, item, source, "malformed `Field` projection tuple")
         }
 
         let value inner_base_raw ← unwrap_untagged(parts[0])
         let value var_tag ← fparts[0]
-        let int fidx ← fparts[1] ↦ int ⊥ -1
+        let signed fidx ← fparts[1] ↦ signed ⊥ -1
 
         if var_tag ⊨ none {
             let value inner_local ← value.get(value.get(inner_base_raw, "kind"), "Local")
 
-            if inner_local ⊭ int {
+            if inner_local ⊭ signed {
                 return place_err(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "nested tuple projection beyond 2-field local tuple is not supported")
             }
 
@@ -849,14 +849,14 @@ fn decode_adt_base_place(value base_val, DiscriminantEnv env, string item, diagn
 
             if terr ≢ null then return DiscrPlaceDecodeResult { place ← null, error ← terr }
 
-            let int lid ← inner_local ↦ int ⊥ -1
-            let int ∪ none did ← resolve_adt_def_id_from_place(raw, env, lid, true, fidx)
+            let signed lid ← inner_local ↦ signed ⊥ -1
+            let signed ∪ none did ← resolve_adt_def_id_from_place(raw, env, lid, true, fidx)
             let string pkey ← "_§.§"(lid, fidx)
             return DiscrPlaceDecodeResult { place ← PlacePath { root_local_id ← lid, has_tuple_field ← true, tuple_field_index ← fidx, has_variant_field ← false, variant_id ← null, variant_field_index ← null, adt_def_id ← did, base_adt_def_id ← null, place_key ← pkey, base_place_key ← pkey }, error ← null }
         }
 
-        if var_tag ⊨ int {
-            let int vid ← var_tag ↦ int ⊥ -1
+        if var_tag ⊨ signed {
+            let signed vid ← var_tag ↦ signed ⊥ -1
             let DiscrPlaceDecodeResult base_res ← decode_adt_base_place(inner_base_raw, env, item, source)
 
             if base_res.error ≢ null or base_res.place ≡ null then return base_res
@@ -878,7 +878,7 @@ fn decode_adt_base_place(value base_val, DiscriminantEnv env, string item, diagn
     return place_err(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "unsupported place kind `§`"(pkey ⁇ "unknown"))
 }
 
-fn require_admitted_adt(DiscriminantEnv env, int ∪ none def_id, string place_key, string item, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ lower_adt.LoweredAdt {
+fn require_admitted_adt(DiscriminantEnv env, signed ∪ none def_id, string place_key, string item, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ lower_adt.LoweredAdt {
     if def_id ≡ null {
         return lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "discriminant/projection place `§` is not an admitted concrete ADT"(place_key))
     }
@@ -892,12 +892,12 @@ fn require_admitted_adt(DiscriminantEnv env, int ∪ none def_id, string place_k
     return env.adts.by_def_id[dkey]
 }
 
-fn verify_variant_payload_projection(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState state, PlacePath pl, int ∪ none dest_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+fn verify_variant_payload_projection(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState state, PlacePath pl, signed ∪ none dest_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
     if ¬ pl.has_variant_field or pl.variant_id ≡ null or pl.variant_field_index ≡ null then return null
 
-    let int vid ← pl.variant_id
-    let int fidx ← pl.variant_field_index
-    mut int ∪ none resolved_did ← pl.base_adt_def_id
+    let signed vid ← pl.variant_id
+    let signed fidx ← pl.variant_field_index
+    mut signed ∪ none resolved_did ← pl.base_adt_def_id
 
     if resolved_did ≡ null and state.adt_of_place.has(pl.base_place_key) {
         resolved_did ← state.adt_of_place[pl.base_place_key]
@@ -925,7 +925,7 @@ fn verify_variant_payload_projection(mut CheckCtx ctx, DiscriminantEnv env, stri
         return lower_diag(REASON_UNGUARDED_PAYLOAD_READ, item, source, "unguarded payload read of `§::§` field `§` on `§` without matching active discriminant guard"(adt.faber_name, target_var.rust_name, fidx, pl.base_place_key))
     }
 
-    let int active_vid ← state.active_variants[pl.base_place_key]
+    let signed active_vid ← state.active_variants[pl.base_place_key]
 
     if active_vid ≢ vid {
         let lower_adt.AdtVariant ∪ none active_var ← lower_adt.lookup_variant_by_id(adt, active_vid)
@@ -940,7 +940,7 @@ fn verify_variant_payload_projection(mut CheckCtx ctx, DiscriminantEnv env, stri
 
 fn place_has_variant_field_proj(value place_val) → bool {
     mut value cur ← unwrap_untagged(place_val)
-    mut int depth ← 0
+    mut signed depth ← 0
 
     for ∞ while cur ⊨ map<string, value> and depth ≺ 16 {
         let value kind_val ← value.get(cur, "kind")
@@ -960,7 +960,7 @@ fn place_has_variant_field_proj(value place_val) → bool {
         if field_val ⊨ list<value> {
             let list<value> fparts ↤ field_val ⊥ []
 
-            if fparts.length() ≽ 1 and fparts[0] ⊨ int then return true
+            if fparts.length() ≽ 1 and fparts[0] ⊨ signed then return true
         }
 
         cur ← unwrap_untagged(parts[0])
@@ -970,7 +970,7 @@ fn place_has_variant_field_proj(value place_val) → bool {
     return false
 }
 
-fn check_place_value_for_payloads(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState state, value place_val, int ∪ none dest_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+fn check_place_value_for_payloads(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState state, value place_val, signed ∪ none dest_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
     let value raw ← unwrap_untagged(place_val)
 
     if raw ⊭ map<string, value> then return null
@@ -992,7 +992,7 @@ fn check_place_value_for_payloads(mut CheckCtx ctx, DiscriminantEnv env, string 
     return null
 }
 
-fn check_operand_for_payloads(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState state, value op_val, int ∪ none dest_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+fn check_operand_for_payloads(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState state, value op_val, signed ∪ none dest_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
     let value raw ← unwrap_untagged(op_val)
 
     if raw ⊭ map<string, value> then return null
@@ -1019,7 +1019,7 @@ fn check_operand_for_payloads(mut CheckCtx ctx, DiscriminantEnv env, string item
     return null
 }
 
-fn check_rvalue_for_payloads(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState state, value rval, int ∪ none dest_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
+fn check_rvalue_for_payloads(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState state, value rval, signed ∪ none dest_local_id, diagnostic.SourceLocation ∪ none source) → diagnostic.Diagnostic ∪ none {
     let value raw ← unwrap_untagged(rval)
 
     if raw ⊭ map<string, value> then return null
@@ -1100,8 +1100,8 @@ fn check_rvalue_for_payloads(mut CheckCtx ctx, DiscriminantEnv env, string item,
 fn parse_disc_tag_text(value tag_val, string item, diagnostic.SourceLocation ∪ none source) → TagParseResult {
     let value raw ← unwrap_untagged(tag_val)
 
-    if raw ⊨ int {
-        let int n ← raw ↦ int ⊥ 0
+    if raw ⊨ signed {
+        let signed n ← raw ↦ signed ⊥ 0
         return TagParseResult { disc_text ← "§"(n), error ← null }
     }
 
@@ -1233,8 +1233,8 @@ fn classify_switch_scrutinee(value data_obj, FactState state, string item, diagn
     let value place_raw ← place_obj ↦ value
     let value lid_val ← value.get(value.get(place_raw, "kind"), "Local")
 
-    if lid_val ⊨ int {
-        let int lid ← lid_val ↦ int ⊥ -1
+    if lid_val ⊨ signed {
+        let signed lid ← lid_val ↦ signed ⊥ -1
         let string lkey ← "§"(lid)
 
         if state.disc_locals.has(lkey) {
@@ -1249,7 +1249,7 @@ fn classify_switch_scrutinee(value data_obj, FactState state, string item, diagn
     return DiscSwitchInfo { is_discriminant_switch ← false, binding ← null, disc_local_id ← null, error ← lower_diag(REASON_UNSUPPORTED_DISCRIMINANT, item, source, "switch scrutinee is neither a tracked enum Discriminant nor a bool") }
 }
 
-fn decode_disc_branch_specs(value data_obj, int num_branches, lower_adt.LoweredAdt adt, string item, diagnostic.SourceLocation ∪ none source) → BranchSpecListResult {
+fn decode_disc_branch_specs(value data_obj, signed num_branches, lower_adt.LoweredAdt adt, string item, diagnostic.SourceLocation ∪ none source) → BranchSpecListResult {
     let value raw_branches_val ← value.get(data_obj, "branches")
 
     if raw_branches_val ⊭ list<value> {
@@ -1267,11 +1267,11 @@ fn decode_disc_branch_specs(value data_obj, int num_branches, lower_adt.LoweredA
 
         let list<value> pair ↤ entry ⊥ []
 
-        if pair.length() ≢ 2 or pair[1] ⊭ int {
+        if pair.length() ≢ 2 or pair[1] ⊭ signed {
             return BranchSpecListResult { specs ← [], fallback_idx ← null, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "discriminant switch branch entry missing integer target index") }
         }
 
-        let int target_idx ← pair[1] ↦ int ⊥ -1
+        let signed target_idx ← pair[1] ↦ signed ⊥ -1
 
         if target_idx ≺ 0 or target_idx ≽ num_branches {
             return BranchSpecListResult { specs ← [], fallback_idx ← null, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "discriminant switch target index `§` out of bounds (0..§)"(target_idx, num_branches)) }
@@ -1300,10 +1300,10 @@ fn decode_disc_branch_specs(value data_obj, int num_branches, lower_adt.LoweredA
     }
 
     let value fb_val ← value.get(data_obj, "fallback")
-    mut int ∪ none fb_idx ← null
+    mut signed ∪ none fb_idx ← null
 
-    if fb_val ⊨ int {
-        let int idx ← fb_val ↦ int ⊥ -1
+    if fb_val ⊨ signed {
+        let signed idx ← fb_val ↦ signed ⊥ -1
 
         if idx ≺ 0 or idx ≽ num_branches {
             return BranchSpecListResult { specs ← [], fallback_idx ← null, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "discriminant switch fallback target index `§` out of bounds (0..§)"(idx, num_branches)) }
@@ -1378,11 +1378,11 @@ fn check_data_switch(mut CheckCtx ctx, DiscriminantEnv env, string item, FactSta
 
     mut list<FactState> out_states ← []
     mut list<VerifiedDiscriminantBranch> rec_branches ← []
-    mut int bi ← 0
+    mut signed bi ← 0
 
     for from branches let br {
         mut list<string> matched_discs ← []
-        mut list<int> matched_vids ← []
+        mut list<signed> matched_vids ← []
         mut list<string> matched_vnames ← []
         let bool is_fb ← spec_res.fallback_idx ≢ null and spec_res.fallback_idx ≡ bi
 
@@ -1466,7 +1466,7 @@ fn check_match_switch(mut CheckCtx ctx, DiscriminantEnv env, string item, FactSt
     mut map<string, bool> covered ← empty
     mut list<FactState> out_states ← []
     mut list<VerifiedDiscriminantBranch> rec_branches ← []
-    mut int bi ← 0
+    mut signed bi ← 0
 
     for from raw_branches let br_entry {
         if br_entry ⊭ list<value> {
@@ -1480,16 +1480,16 @@ fn check_match_switch(mut CheckCtx ctx, DiscriminantEnv env, string item, FactSt
         }
 
         let list<value> raw_vids ↤ bp[0] ⊥ []
-        mut list<int> vids ← []
+        mut list<signed> vids ← []
         mut list<string> discs ← []
         mut list<string> vnames ← []
 
         for from raw_vids let rv {
-            if rv ⊭ int {
+            if rv ⊭ signed {
                 return ArmEvalResult { state ← state, error ← lower_diag(REASON_UNKNOWN_VARIANT_TAG, item, source, "compact `Match` variant tag must be an integer") }
             }
 
-            let int vid ← rv ↦ int ⊥ -1
+            let signed vid ← rv ↦ signed ⊥ -1
             let lower_adt.AdtVariant ∪ none found ← lower_adt.lookup_variant_by_id(adt, vid)
 
             if found ≡ null {
@@ -1538,7 +1538,7 @@ fn check_match_switch(mut CheckCtx ctx, DiscriminantEnv env, string item, FactSt
 
         mut FactState fb_state ← clone_fact_state(state)
         fb_state.adt_of_place[pl.place_key] ← adt.def_id
-        mut list<int> fb_vids ← []
+        mut list<signed> fb_vids ← []
         mut list<string> fb_discs ← []
         mut list<string> fb_vnames ← []
 
@@ -1580,7 +1580,7 @@ fn check_assign_stmt(mut CheckCtx ctx, DiscriminantEnv env, string item, FactSta
     let value lhs_val ← unwrap_untagged(parts[0])
     let value rhs_val ← unwrap_untagged(parts[1])
     let value lhs_local ← value.get(value.get(lhs_val, "kind"), "Local")
-    let int ∪ none dest_lid ← when lhs_local ⊨ int then lhs_local ↦ int ⊥ -1 else null
+    let signed ∪ none dest_lid ← when lhs_local ⊨ signed then lhs_local ↦ signed ⊥ -1 else null
     let value disc_val ← value.get(rhs_val, "Discriminant")
 
     if disc_val ⊭ none {
@@ -1656,8 +1656,8 @@ fn check_call_stmt(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState
         let value raw_dest ← unwrap_untagged(dest_val)
         let value dlid_val ← value.get(value.get(raw_dest, "kind"), "Local")
 
-        if dlid_val ⊨ int {
-            invalidate_local_facts(mut state, dlid_val ↦ int ⊥ -1)
+        if dlid_val ⊨ signed {
+            invalidate_local_facts(mut state, dlid_val ↦ signed ⊥ -1)
         }
         else {
             let DiscrPlaceDecodeResult dpl ← decode_adt_base_place(raw_dest, env, item, source)
@@ -1699,15 +1699,15 @@ fn check_statement(mut CheckCtx ctx, DiscriminantEnv env, string item, FactState
 
     let value sd_val ← value.get(sk, "StorageDead")
 
-    if sd_val ⊨ int {
-        invalidate_local_facts(mut state, sd_val ↦ int ⊥ -1)
+    if sd_val ⊨ signed {
+        invalidate_local_facts(mut state, sd_val ↦ signed ⊥ -1)
         return ArmEvalResult { state ← state, error ← null }
     }
 
     let value sl_val ← value.get(sk, "StorageLive")
 
-    if sl_val ⊨ int {
-        invalidate_local_facts(mut state, sl_val ↦ int ⊥ -1)
+    if sl_val ⊨ signed {
+        invalidate_local_facts(mut state, sl_val ↦ signed ⊥ -1)
         return ArmEvalResult { state ← state, error ← null }
     }
 
@@ -1816,7 +1816,7 @@ fn find_option_char_names(lower_adt.LoweredAdt adt) → SingleOptionNames ∪ no
     return SingleOptionNames { adt ← adt, none_var ← none_var, some_var ← some_var, some_field ← some_var.fields[0] }
 }
 
-fn find_result_names(lower_adt.AdtLoweringResult adts, int result_def_id) → ResultNames ∪ none {
+fn find_result_names(lower_adt.AdtLoweringResult adts, signed result_def_id) → ResultNames ∪ none {
     let string rkey ← "§"(result_def_id)
 
     if ¬ adts.by_def_id.has(rkey) then return null
@@ -1853,7 +1853,7 @@ fn find_result_names(lower_adt.AdtLoweringResult adts, int result_def_id) → Re
     return ResultNames { adt ← adt, ok_var ← ok_var, err_var ← err_var, ok_field ← ok_var.fields[0], err_field ← err_f, err_adt ← err_adt }
 }
 
-fn parse_tuple_local_from_key(string place_key) → int ∪ none {
+fn parse_tuple_local_from_key(string place_key) → signed ∪ none {
     if ¬ place_key.starts_with("_") then return null
 
     if ¬ place_key.ends_with(".0") and ¬ place_key.ends_with(".1") then return null
@@ -1862,7 +1862,7 @@ fn parse_tuple_local_from_key(string place_key) → int ∪ none {
 
     if trimmed.length() ≡ 0 then return null
 
-    let int n ← trimmed ↦ int ⊥ -1
+    let signed n ← trimmed ↦ signed ⊥ -1
 
     if n ≺ 0 then return null
 
@@ -1896,13 +1896,13 @@ fn extract_pair_match_plan(value llbc_tree, lower_adt.AdtLoweringResult adts, st
         return PairMatchPlanResult { ok ← false, plan ← null, check ← check, error ← check.error }
     }
 
-    mut int ∪ none pair_local_id ← null
-    mut int ∪ none pair_adt_id ← null
+    mut signed ∪ none pair_local_id ← null
+    mut signed ∪ none pair_adt_id ← null
     mut bool saw_f0_switch ← false
     mut bool saw_f1_switch ← false
 
     for from check.switches let sw {
-        let int ∪ none tid ← parse_tuple_local_from_key(sw.scrutinee_place_key)
+        let signed ∪ none tid ← parse_tuple_local_from_key(sw.scrutinee_place_key)
 
         if tid ≢ null {
             if sw.scrutinee_place_key.ends_with(".0") {
@@ -2050,7 +2050,7 @@ fn lower_single_adt_switch(DiscriminantEnv env, lower_adt.LoweredAdt adt, value 
     }
 
     if spec_res.fallback_idx ≢ null {
-        let int fb_idx ← spec_res.fallback_idx
+        let signed fb_idx ← spec_res.fallback_idx
 
         for from uncovered let v {
             mut FactState fb_state ← empty_fact_state()
@@ -2093,7 +2093,7 @@ fn lower_single_adt_switch(DiscriminantEnv env, lower_adt.LoweredAdt adt, value 
 }
 
 @ public
-fn render_discriminant_helpers_module(lower_adt.AdtLoweringResult adts, PairMatchPlan plan, string adts_alias, string adts_import_path, int ∪ none result_def_id) → string {
+fn render_discriminant_helpers_module(lower_adt.AdtLoweringResult adts, PairMatchPlan plan, string adts_alias, string adts_import_path, signed ∪ none result_def_id) → string {
     let string opt_ty ← "§.§"(adts_alias, plan.adt_faber_name)
     mut list<string> lines ← []
     lines.append("+++ toml")

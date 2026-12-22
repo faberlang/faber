@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio involve(lista<numerus> v) → lista<numerus> ∪ nihil {
+functio involve(lista<signatus> v) → lista<signatus> ∪ nihil {
     redde v
 }
 

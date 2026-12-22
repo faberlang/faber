@@ -96,13 +96,13 @@ import from "norma:console"
 
 main {
     # ---------------------------------------------------------------- ints
-    let int a ← 7
-    let int b ← 7
+    let signed a ← 7
+    let signed b ← 7
     let u8 narrow ← 3 ∷ u8
     let u16 wider ← 3 ∷ u16
-    let int signed ← -1
+    let signed signed ← -1
     let u64 unsigned ← 18446744073709551615
-    let int large ← 10
+    let signed large ← 10
 
     # --------------------------------------------------------------- floats
     let f32 single ← 2.5 ∷ f32
@@ -116,7 +116,7 @@ main {
     # -------------------------------------------------------------- decimals
     let d64 d64v ← 4.2
     let d64 d64w ← 4.2
-    let int five ← 5
+    let signed five ← 5
 
     # ----------------------------------------------------------- conversio
     let u64 five_u ← 5
@@ -228,20 +228,20 @@ main {
     # Conversio is directional. Every family direction admits.
     console.out ⇇ "§\n"(narrow ↦ u16)
     console.out ⇇ "§\n"(a ↦ u8)
-    console.out ⇇ "§\n"(five_u ↦ int)
+    console.out ⇇ "§\n"(five_u ↦ signed)
     console.out ⇇ "§\n"(a ↦ u64)
     # GT-3: a negative value into an unsigned target fails closed at runtime
     # (conversion never wraps — DEFER-116 boundary contract); the inline
     # recovery supplies the target-typed fallback.
     console.out ⇇ "§\n"(signed ↦ u32 ⊥ 0 ∷ u32)
     console.out ⇇ "§\n"(a ↦ f32)
-    console.out ⇇ "§\n"(single ↦ int via trunc)
+    console.out ⇇ "§\n"(single ↦ signed via trunc)
     console.out ⇇ "§\n"(a ↦ float)
-    console.out ⇇ "§\n"(four_two ↦ int via trunc)
+    console.out ⇇ "§\n"(four_two ↦ signed via trunc)
     console.out ⇇ "§\n"(single ↦ f64)
     console.out ⇇ "§\n"(double ↦ f32)
     console.out ⇇ "§\n"(d64v ↦ d64)
-    console.out ⇇ "§\n"(d64v ↦ int via half_even)
+    console.out ⇇ "§\n"(d64v ↦ signed via half_even)
     console.out ⇇ "§\n"(five ↦ d64)
     console.out ⇇ "§\n"(d64v ↦ float)
     console.out ⇇ "§\n"(four_two ↦ d64)
@@ -249,7 +249,7 @@ main {
     # ----------------------------------------------------- est (type test)
     # design note: `est` / `non est` is a type test, not an equality cell, so it is
     # no longer a column of the table above. The right-hand side is a type.
-    console.out ⇇ "§\n"(a ⊨ int)
+    console.out ⇇ "§\n"(a ⊨ signed)
 }
 
 +++ text stdout

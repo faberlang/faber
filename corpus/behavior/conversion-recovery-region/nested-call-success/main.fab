@@ -8,17 +8,17 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn fb() → int {
+fn fb() → signed {
     console.out ⇇ "§\n"("fb")
     return 7
 }
 
-fn id(int value) → int {
+fn id(signed value) → signed {
     return value
 }
 
 main {
-    let int value ← "42" ↦ int ⊥ id(fb())
+    let signed value ← "42" ↦ signed ⊥ id(fb())
     console.out ⇇ "§\n"(value)
 }
 

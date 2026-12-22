@@ -5,7 +5,7 @@ diagnostics = ["E0528"]
 +++ faber
 import from "norma:console"
 
-fn tag<via V ∈ Missing>(int x) → int {
+fn tag<via V ∈ Missing>(signed x) → signed {
     return x
 }
 

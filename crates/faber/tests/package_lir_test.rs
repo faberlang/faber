@@ -51,19 +51,19 @@ fn write_duplicate_helper_package(root: &Path, mod_b_value: i64) {
     .expect("write manifest");
     fs::write(
         src.join("mod_a.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn helper(int x) → int {\n    return x + 10\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn helper(signed x) → signed {\n    return x + 10\n}\n",
     )
     .expect("write mod_a");
     fs::write(
         src.join("mod_b.fab"),
         format!(
-            "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn helper(int x) → int {{\n    return x + {mod_b_value}\n}}\n"
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn helper(signed x) → signed {{\n    return x + {mod_b_value}\n}}\n"
         ),
     )
     .expect("write mod_b");
     fs::write(
         src.join("main.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./mod_a\" let mod_a\nimport from \"./mod_b\" let mod_b\n\nfn total(int n) → int {\n    return mod_a.helper(n) + mod_b.helper(n)\n}\n\nmain {\n    let int out ← total(1)\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./mod_a\" let mod_a\nimport from \"./mod_b\" let mod_b\n\nfn total(signed n) → signed {\n    return mod_a.helper(n) + mod_b.helper(n)\n}\n\nmain {\n    let signed out ← total(1)\n}\n",
     )
     .expect("write main");
 }
@@ -145,7 +145,7 @@ fn package_lir_lowers_cross_module_generic_specialization() {
     .expect("write math");
     fs::write(
         src.join("main.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./math\" let math\n\nmain {\n    let int n ← math.identity<int>(7)\n    let bool b ← math.identity<bool>(true)\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./math\" let math\n\nmain {\n    let signed n ← math.identity<signed>(7)\n    let bool b ← math.identity<bool>(true)\n}\n",
     )
     .expect("write main");
 
@@ -184,12 +184,12 @@ fn package_lir_lowers_norma_console_with_sibling_module() {
     .expect("write manifest");
     fs::write(
         src.join("greeter.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn answer() → int {\n    return 42\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn answer() → signed {\n    return 42\n}\n",
     )
     .expect("write greeter");
     fs::write(
         src.join("main.fab"),
-        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"norma:console\"\nimport from \"./greeter\" let greeter\n\nmain {\n    let int x ← greeter.answer()\n}\n",
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"norma:console\"\nimport from \"./greeter\" let greeter\n\nmain {\n    let signed x ← greeter.answer()\n}\n",
     )
     .expect("write main");
 

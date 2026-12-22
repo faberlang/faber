@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-type Maybe0 = int ∪ none
+type Maybe0 = signed ∪ none
 
 fn check_0(Maybe0 value) → void {
     console.out ⇇ "§\n"(value ≡ null)
@@ -144,25 +144,25 @@ fn check_14(Maybe14 value) → void {
 }
 
 main {
-    let list<int> values_0 ← [0]
-    let list<int> empty_0 ← empty
+    let list<signed> values_0 ← [0]
+    let list<signed> empty_0 ← empty
     console.out ⇇ "§\n"("int first-empty")
-    let int ∪ none option_0_0 ← empty_0.first()
+    let signed ∪ none option_0_0 ← empty_0.first()
     check_0(option_0_0)
     console.out ⇇ "§\n"("int find-missing")
-    let int ∪ none option_0_1 ← values_0.find(fn (int x) ∴ false)
+    let signed ∪ none option_0_1 ← values_0.find(fn (signed x) ∴ false)
     check_0(option_0_1)
     console.out ⇇ "§\n"("int find-present-zero")
-    let int ∪ none option_0_2 ← values_0.find(fn (int x) ∴ true)
+    let signed ∪ none option_0_2 ← values_0.find(fn (signed x) ∴ true)
     check_0(option_0_2)
     console.out ⇇ "§\n"("int first-present-zero")
-    let int ∪ none option_0_3 ← values_0.first()
+    let signed ∪ none option_0_3 ← values_0.first()
     check_0(option_0_3)
     console.out ⇇ "§\n"("int literal-zero")
-    let int ∪ none option_0_4 ← 0
+    let signed ∪ none option_0_4 ← 0
     check_0(option_0_4)
     console.out ⇇ "§\n"("int literal-null")
-    let int ∪ none option_0_5 ← null
+    let signed ∪ none option_0_5 ← null
     check_0(option_0_5)
     let list<i8> values_1 ← [0]
     let list<i8> empty_1 ← empty

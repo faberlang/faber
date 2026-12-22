@@ -5,11 +5,11 @@ diagnostics = ["E0894"]
 +++ faber
 implendum Mensuratum {
     fixum magnitudo N
-    functio lege() → numerus
+    functio lege() → signatus
 }
 
 genus Tabula implet Mensuratum {
-    functio lege() → numerus { redde 1 }
+    functio lege() → signatus { redde 1 }
 }
 
 incipit { }

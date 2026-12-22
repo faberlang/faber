@@ -9,7 +9,8 @@ use radix_module::diagnostics::DiagnosticId;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const CONSTS: &str = "@ public\nconst int BASE = 5\n\n@ public\nfn seven() → int { return 7 }\n";
+const CONSTS: &str =
+    "@ public\nconst signed BASE = 5\n\n@ public\nfn seven() → signed { return 7 }\n";
 
 fn library_home() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib")
@@ -57,7 +58,7 @@ fn constant<'a>(node: &'a AnalyzedProgramNode, name: &str) -> &'a HirExpression 
 fn int_literal(expression: &HirExpression) -> i128 {
     match &expression.kind {
         HirExpressionKind::Literal(HirLiteral::Int(value)) => i128::from(*value),
-        other => panic!("expected an int literal, got {other:?}"),
+        other => panic!("expected an signed literal, got {other:?}"),
     }
 }
 
@@ -113,7 +114,7 @@ fn prefix_link_evaluates_imported_constant() {
         dir,
         "main.fab",
         "import from \"./consts\" consts\n\n\
-         const int D = comptime {\n    return consts.BASE + 1\n}\n\n\
+         const signed D = comptime {\n    return consts.BASE + 1\n}\n\n\
          main {\n    print D\n}\n",
     );
     let package = analyze(dir);
@@ -130,7 +131,7 @@ fn prefix_link_evaluates_imported_call() {
         dir,
         "main.fab",
         "import from \"./consts\" consts\n\n\
-         const int G = comptime {\n    return consts.seven()\n}\n\n\
+         const signed G = comptime {\n    return consts.seven()\n}\n\n\
          main {\n    print G\n}\n",
     );
     let package = analyze(dir);
@@ -142,18 +143,18 @@ fn prefix_link_evaluates_imported_call() {
 fn prefix_link_evaluates_chained_comptime_modules() {
     let dir = test_temp_dir("praefixum-link-chain");
     let dir = dir.as_ref();
-    write(dir, "base.fab", "@ public\nconst int BASE = 5\n");
+    write(dir, "base.fab", "@ public\nconst signed BASE = 5\n");
     write(
         dir,
         "mid.fab",
         "import from \"./base\" base\n\n\
-         @ public\nconst int MID = comptime {\n    return base.BASE + 1\n}\n",
+         @ public\nconst signed MID = comptime {\n    return base.BASE + 1\n}\n",
     );
     write(
         dir,
         "main.fab",
         "import from \"./mid\" mid\n\n\
-         const int TOP = comptime {\n    return mid.MID + 1\n}\n\n\
+         const signed TOP = comptime {\n    return mid.MID + 1\n}\n\n\
          main {\n    print TOP\n}\n",
     );
     let package = analyze(dir);
@@ -167,18 +168,18 @@ fn prefix_link_evaluates_chained_comptime_modules() {
 fn prefix_link_exported_comptime_feeds_ordinary_constant() {
     let dir = test_temp_dir("praefixum-link-exported-feeds-const");
     let dir = dir.as_ref();
-    write(dir, "base.fab", "@ public\nconst int BASE = 5\n");
+    write(dir, "base.fab", "@ public\nconst signed BASE = 5\n");
     write(
         dir,
         "mid.fab",
         "import from \"./base\" base\n\n\
-         @ public\nconst int MID = comptime {\n    return base.BASE + 1\n}\n",
+         @ public\nconst signed MID = comptime {\n    return base.BASE + 1\n}\n",
     );
     write(
         dir,
         "main.fab",
         "import from \"./mid\" mid\n\n\
-         const int TOP = mid.MID + 1\n\n\
+         const signed TOP = mid.MID + 1\n\n\
          main {\n    print TOP\n}\n",
     );
     let package = analyze(dir);
@@ -195,18 +196,18 @@ fn prefix_link_exported_comptime_feeds_ordinary_constant() {
 fn prefix_link_exported_comptime_feeds_block_constant() {
     let dir = test_temp_dir("praefixum-link-block-const");
     let dir = dir.as_ref();
-    write(dir, "base.fab", "@ public\nconst int BASE = 5\n");
+    write(dir, "base.fab", "@ public\nconst signed BASE = 5\n");
     write(
         dir,
         "mid.fab",
         "import from \"./base\" base\n\n\
-         @ public\nconst int MID = comptime {\n    return base.BASE + 1\n}\n",
+         @ public\nconst signed MID = comptime {\n    return base.BASE + 1\n}\n",
     );
     write(
         dir,
         "main.fab",
         "import from \"./mid\" mid\n\n\
-         fn seven() → int {\n    const int X = mid.MID + 1\n    return X\n}\n\n\
+         fn seven() → signed {\n    const signed X = mid.MID + 1\n    return X\n}\n\n\
          main {\n    print seven()\n}\n",
     );
     let package = analyze(dir);
@@ -225,7 +226,7 @@ fn prefix_link_carried_provider_holds_evaluated_constant() {
         dir,
         "c.fab",
         "import from \"./consts\" consts\n\n\
-         @ public\nconst int G = comptime {\n    return consts.seven()\n}\n",
+         @ public\nconst signed G = comptime {\n    return consts.seven()\n}\n",
     );
     write(
         dir,
@@ -264,13 +265,13 @@ fn prefix_link_imported_callee_that_prints_is_forbidden() {
     write(
         dir,
         "consts.fab",
-        "@ public\nfn loud() → int {\n    print 7\n    return 7\n}\n",
+        "@ public\nfn loud() → signed {\n    print 7\n    return 7\n}\n",
     );
     write(
         dir,
         "main.fab",
         "import from \"./consts\" consts\n\n\
-         const int G = comptime {\n    return consts.loud()\n}\n\n\
+         const signed G = comptime {\n    return consts.loud()\n}\n\n\
          main {\n    print G\n}\n",
     );
     let diagnostics = analyze_err(dir);
@@ -291,13 +292,13 @@ fn prefix_link_endless_imported_callee_hits_the_step_limit() {
     write(
         dir,
         "consts.fab",
-        "@ public\nfn spin() → int {\n    mut int i ← 0\n    for ∞ while true {\n        i ← i + 1\n    }\n    return i\n}\n",
+        "@ public\nfn spin() → signed {\n    mut signed i ← 0\n    for ∞ while true {\n        i ← i + 1\n    }\n    return i\n}\n",
     );
     write(
         dir,
         "main.fab",
         "import from \"./consts\" consts\n\n\
-         const int G = comptime {\n    return consts.spin()\n}\n\n\
+         const signed G = comptime {\n    return consts.spin()\n}\n\n\
          main {\n    print G\n}\n",
     );
     let diagnostics = analyze_err(dir);
@@ -313,7 +314,7 @@ fn prefix_link_library_import_is_unavailable() {
         dir,
         "main.fab",
         "import from \"norma:time\" clock\n\n\
-         const int L = comptime {\n    return clock.SECOND()\n}\n\n\
+         const signed L = comptime {\n    return clock.SECOND()\n}\n\n\
          main {\n    print L\n}\n",
     );
     let diagnostics = analyze_err(dir);
@@ -329,7 +330,7 @@ fn prefix_link_module_without_imports_is_untouched() {
     write(
         dir,
         "main.fab",
-        "const int K = comptime {\n    return 2 + 3\n}\n\n\
+        "const signed K = comptime {\n    return 2 + 3\n}\n\n\
          main {\n    print K\n}\n",
     );
     let package = analyze(dir);
@@ -344,7 +345,7 @@ fn prefix_link_imported_type_result_is_the_importers_own() {
     write(
         dir,
         "consts.fab",
-        "@ public\nclass Box {\n    mut int n\n}\n",
+        "@ public\nclass Box {\n    mut signed n\n}\n",
     );
     write(
         dir,
@@ -416,13 +417,13 @@ fn prefix_link_method_call_evaluates_to_literal() {
     write(
         dir,
         "consts.fab",
-        "@ public\nclass Box {\n    mut int n\n\n    fn get() → int {\n        return self.n\n    }\n}\n",
+        "@ public\nclass Box {\n    mut signed n\n\n    fn get() → signed {\n        return self.n\n    }\n}\n",
     );
     write(
         dir,
         "main.fab",
         "import from \"./consts\" consts\n\n\
-         const int M = comptime {\n    let consts.Box b ← consts.Box { n = 7 }\n    return b.get()\n}\n\n\
+         const signed M = comptime {\n    let consts.Box b ← consts.Box { n = 7 }\n    return b.get()\n}\n\n\
          main {\n    print M\n}\n",
     );
     let package = analyze(dir);
@@ -437,13 +438,13 @@ fn prefix_link_method_that_prints_is_forbidden() {
     write(
         dir,
         "consts.fab",
-        "@ public\nclass Box {\n    mut int n\n\n    fn get() → int {\n        print 7\n        return self.n\n    }\n}\n",
+        "@ public\nclass Box {\n    mut signed n\n\n    fn get() → signed {\n        print 7\n        return self.n\n    }\n}\n",
     );
     write(
         dir,
         "main.fab",
         "import from \"./consts\" consts\n\n\
-         const int M = comptime {\n    let consts.Box b ← consts.Box { n = 7 }\n    return b.get()\n}\n\n\
+         const signed M = comptime {\n    let consts.Box b ← consts.Box { n = 7 }\n    return b.get()\n}\n\n\
          main {\n    print M\n}\n",
     );
     let diagnostics = analyze_err(dir);
@@ -467,18 +468,18 @@ fn prefix_link_method_homonym_type_evaluates_in_its_own_home() {
     write(
         dir,
         "a.fab",
-        "@ public\nclass Box {\n    mut int n\n\n    fn get() → int {\n        return self.n\n    }\n}\n",
+        "@ public\nclass Box {\n    mut signed n\n\n    fn get() → signed {\n        return self.n\n    }\n}\n",
     );
     write(
         dir,
         "b.fab",
-        "@ public\nclass Box {\n    mut int n\n\n    fn get() → int {\n        return self.n + 100\n    }\n}\n",
+        "@ public\nclass Box {\n    mut signed n\n\n    fn get() → signed {\n        return self.n + 100\n    }\n}\n",
     );
     write(
         dir,
         "main.fab",
         "import from \"./a\" a\nimport from \"./b\" b\n\n\
-         const int M = comptime {\n    let a.Box x ← a.Box { n = 7 }\n    return x.get()\n}\n\n\
+         const signed M = comptime {\n    let a.Box x ← a.Box { n = 7 }\n    return x.get()\n}\n\n\
          main {\n    print M\n}\n",
     );
     let package = analyze(dir);
@@ -491,12 +492,12 @@ fn prefix_link_method_homonym_type_evaluates_in_its_own_home() {
 /// is refused as forbidden.
 #[test]
 fn prefix_link_method_homonym_type_effect_is_its_own() {
-    let a_source = "@ public\nclass Box {\n    mut int n\n\n    fn get() → int {\n        return self.n\n    }\n}\n";
-    let b_source = "@ public\nclass Box {\n    mut int n\n\n    fn get() → int {\n        print 7\n        return self.n\n    }\n}\n";
+    let a_source = "@ public\nclass Box {\n    mut signed n\n\n    fn get() → signed {\n        return self.n\n    }\n}\n";
+    let b_source = "@ public\nclass Box {\n    mut signed n\n\n    fn get() → signed {\n        print 7\n        return self.n\n    }\n}\n";
     let main_source = |home: &str| {
         format!(
             "import from \"./a\" a\nimport from \"./b\" b\n\n\
-             const int M = comptime {{\n    let {home}.Box x ← {home}.Box {{ n = 7 }}\n    return x.get()\n}}\n\n\
+             const signed M = comptime {{\n    let {home}.Box x ← {home}.Box {{ n = 7 }}\n    return x.get()\n}}\n\n\
              main {{\n    print M\n}}\n"
         )
     };
@@ -532,7 +533,7 @@ fn prefix_link_library_callee_evaluates_or_is_unavailable() {
         dir,
         "main.fab",
         "import from \"norma:time\" clock\n\n\
-         const int L = comptime {\n    return clock.SECOND()\n}\n\n\
+         const signed L = comptime {\n    return clock.SECOND()\n}\n\n\
          main {\n    print L\n}\n",
     );
     let seams = test_mir_seams();

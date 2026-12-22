@@ -9,17 +9,17 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Alpha {
-    const list<int> FIRST = Alpha.SECOND
-    const list<int> SECOND = Beta.VALUE
+    const list<signed> FIRST = Alpha.SECOND
+    const list<signed> SECOND = Beta.VALUE
 }
 
 class Beta {
-    const list<int> VALUE = [7]
+    const list<signed> VALUE = [7]
 }
 
-const list<int> TOP = BOTTOM
+const list<signed> TOP = BOTTOM
 
-const list<int> BOTTOM = [9]
+const list<signed> BOTTOM = [9]
 
 main {
     console.out ⇇ "§\n"(Alpha.FIRST)

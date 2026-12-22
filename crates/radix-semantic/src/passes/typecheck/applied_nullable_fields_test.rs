@@ -18,7 +18,7 @@ fn assert_concrete_optional_is_interned(unit: &crate::test_support::AnalyzedFixt
             let ty = crate::TypeId(u32::try_from(index).expect("type table fits TypeId"));
             matches!(unit.types.get(ty), Type::Option(inner) if unit.types.equals(*inner, concrete))
         }),
-        "the applied field's Option<numerus> carrier must be interned"
+        "the applied field's Option<signatus> carrier must be interned"
     );
 }
 
@@ -30,7 +30,7 @@ fn local_applied_struct_interns_carrier_for_unread_optional_field() {
 }
 
 incipit {
-    sit Box<numerus> box ← Box {}
+    sit Box<signatus> box ← Box {}
     nota 1
 }"#,
     );
@@ -86,7 +86,7 @@ fn imported_applied_struct_interns_carrier_for_unread_optional_field() {
         r#"importa ex "./box" lib
 
 incipit {
-    sit lib.Box<numerus> box ← lib.Box {}
+    sit lib.Box<signatus> box ← lib.Box {}
     nota 1
 }"#,
         BTreeMap::from([(

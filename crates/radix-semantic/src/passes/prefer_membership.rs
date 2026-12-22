@@ -671,7 +671,7 @@ impl PreferMembershipVisitor<'_> {
             | HirLiteral::IntText {
                 value: magnitude, ..
             } => {
-                if !matches!(target, Type::Primitive(Primitive::Int)) {
+                if !matches!(target, Type::Primitive(Primitive::Int | Primitive::Signed)) {
                     return false;
                 }
                 if negated {

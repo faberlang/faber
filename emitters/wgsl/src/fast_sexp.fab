@@ -24,25 +24,25 @@ class LoadResult {
 
 class Reader {
     let list<b8> bytes
-    let int size
-    mut int pos
-    mut int line
-    mut int line_start
+    let signed size
+    mut signed pos
+    mut signed line
+    mut signed line_start
     mut list<sexp.SexpNode> nodes
-    mut list<int> kids
+    mut list<signed> kids
     mut string err_msg
 
-    fn fail(string why) → int {
+    fn fail(string why) → signed {
         if self.err_msg.length() ≡ 0 {
-            let int col ← self.pos - self.line_start + 1
+            let signed col ← self.pos - self.line_start + 1
             self.err_msg ← "line §, column §: §"(self.line, col, why)
         }
 
         return -1
     }
 
-    fn byte_at(int idx) → int {
-        return (self.bytes[idx] ↦ u8) ↦ int
+    fn byte_at(signed idx) → signed {
+        return (self.bytes[idx] ↦ u8) ↦ signed
     }
 
     fn newline_step() → void {
@@ -59,7 +59,7 @@ class Reader {
 
     fn skip_comment() → void {
         for ∞ while self.pos ≺ self.size {
-            let int b ← self.byte_at(self.pos)
+            let signed b ← self.byte_at(self.pos)
 
             if b ≡ 10 or b ≡ 13 then return
 
@@ -69,7 +69,7 @@ class Reader {
 
     fn skip_space() → void {
         for ∞ while self.pos ≺ self.size {
-            let int b ← self.byte_at(self.pos)
+            let signed b ← self.byte_at(self.pos)
 
             if b ≡ 32 or b ≡ 9 {
                 self.pos ← self.pos + 1
@@ -86,12 +86,12 @@ class Reader {
         }
     }
 
-    fn parse_form(int depth) → int {
+    fn parse_form(signed depth) → signed {
         self.skip_space()
 
         if self.pos ≽ self.size then return self.fail("expected a form at end of input")
 
-        let int b ← self.byte_at(self.pos)
+        let signed b ← self.byte_at(self.pos)
 
         if b ≡ 40 {
             if depth ≻ sexp.max_depth() then return self.fail("nesting deeper than 1024")
@@ -111,11 +111,11 @@ class Reader {
 
         for ∞ {
             if self.pos ≽ self.size {
-                let int ? ← self.fail(«unterminated string: expected '"'»)
+                let signed ? ← self.fail(«unterminated string: expected '"'»)
                 return false
             }
 
-            let int b ← self.byte_at(self.pos)
+            let signed b ← self.byte_at(self.pos)
 
             if b ≡ 34 {
                 self.pos ← self.pos + 1
@@ -123,18 +123,18 @@ class Reader {
             }
 
             if b ≡ 10 or b ≡ 13 {
-                let int ? ← self.fail("raw newline in string")
+                let signed ? ← self.fail("raw newline in string")
                 return false
             }
 
             if b ≡ 92 {
                 if self.pos + 1 ≽ self.size {
-                    let int ? ← self.fail("escape at end of input")
+                    let signed ? ← self.fail("escape at end of input")
                     return false
                 }
 
                 if self.decode_escape_byte(self.byte_at(self.pos + 1)) ≺ 0 {
-                    let int ? ← self.fail("unknown string escape")
+                    let signed ? ← self.fail("unknown string escape")
                     return false
                 }
 
@@ -154,24 +154,24 @@ class Reader {
         }
     }
 
-    fn skip_rest_of_list(int start_depth) → bool {
-        mut int d ← start_depth
+    fn skip_rest_of_list(signed start_depth) → bool {
+        mut signed d ← start_depth
 
         for ∞ {
             self.skip_space()
 
             if self.pos ≽ self.size {
-                let int ? ← self.fail("unterminated list: expected ')'")
+                let signed ? ← self.fail("unterminated list: expected ')'")
                 return false
             }
 
-            let int b ← self.byte_at(self.pos)
+            let signed b ← self.byte_at(self.pos)
 
             if b ≡ 40 {
                 d ← d + 1
 
                 if d ≻ sexp.max_depth() {
-                    let int ? ← self.fail("nesting deeper than 1024")
+                    let signed ? ← self.fail("nesting deeper than 1024")
                     return false
                 }
 
@@ -192,7 +192,7 @@ class Reader {
         }
     }
 
-    fn is_skippable_artifact_child(int child_id) → bool {
+    fn is_skippable_artifact_child(signed child_id) → bool {
         let sexp.SexpNode cur ← self.nodes[child_id]
 
         match cur {
@@ -205,9 +205,9 @@ class Reader {
         }
     }
 
-    fn parse_list(int depth) → int {
+    fn parse_list(signed depth) → signed {
         self.pos ← self.pos + 1
-        mut list<int> children ← []
+        mut list<signed> children ← []
 
         for ∞ {
             self.skip_space()
@@ -219,7 +219,7 @@ class Reader {
                 break
             }
 
-            let int child ← self.parse_form(depth + 1)
+            let signed child ← self.parse_form(depth + 1)
 
             if child ≺ 0 then return -1
 
@@ -232,18 +232,18 @@ class Reader {
             }
         }
 
-        let int first ← self.kids.length()
+        let signed first ← self.kids.length()
 
         for from children let child {
             self.kids.append(child)
         }
 
-        let int id ← self.nodes.length()
+        let signed id ← self.nodes.length()
         self.nodes.append(variant List { first ← first, count ← children.length() })
         return id
     }
 
-    fn decode_escape_byte(int e) → int {
+    fn decode_escape_byte(signed e) → signed {
         switch e {
             case 110 { return 10 }
             case 114 { return 13 }
@@ -254,9 +254,9 @@ class Reader {
         }
     }
 
-    fn parse_string_slow(int start) → int {
+    fn parse_string_slow(signed start) → signed {
         mut list<b8> out ← []
-        mut int k ← start
+        mut signed k ← start
 
         for ∞ while k ≺ self.pos {
             out.append(self.bytes[k])
@@ -266,12 +266,12 @@ class Reader {
         for ∞ {
             if self.pos ≽ self.size then return self.fail(«unterminated string: expected '"'»)
 
-            let int b ← self.byte_at(self.pos)
+            let signed b ← self.byte_at(self.pos)
 
             if b ≡ 34 {
                 self.pos ← self.pos + 1
                 let string decoded ← text.decode(out) ⊥ ""
-                let int id ← self.nodes.length()
+                let signed id ← self.nodes.length()
                 self.nodes.append(variant Str { text ← decoded })
                 return id
             }
@@ -281,7 +281,7 @@ class Reader {
             if b ≡ 92 {
                 if self.pos + 1 ≽ self.size then return self.fail("escape at end of input")
 
-                let int esc ← self.decode_escape_byte(self.byte_at(self.pos + 1))
+                let signed esc ← self.decode_escape_byte(self.byte_at(self.pos + 1))
 
                 if esc ≺ 0 then return self.fail("unknown string escape")
 
@@ -296,19 +296,19 @@ class Reader {
         }
     }
 
-    fn parse_string() → int {
+    fn parse_string() → signed {
         self.pos ← self.pos + 1
-        let int start ← self.pos
+        let signed start ← self.pos
 
         for ∞ {
             if self.pos ≽ self.size then return self.fail(«unterminated string: expected '"'»)
 
-            let int b ← self.byte_at(self.pos)
+            let signed b ← self.byte_at(self.pos)
 
             if b ≡ 34 {
                 let string decoded ← text.decode(self.bytes[start ‥ self.pos]) ⊥ ""
                 self.pos ← self.pos + 1
-                let int id ← self.nodes.length()
+                let signed id ← self.nodes.length()
                 self.nodes.append(variant Str { text ← decoded })
                 return id
             }
@@ -321,15 +321,15 @@ class Reader {
         }
     }
 
-    fn is_delim(int b) → bool {
+    fn is_delim(signed b) → bool {
         switch b {
             case 32, 9, 10, 13, 40, 41, 34, 59 { return true }
             default { return false }
         }
     }
 
-    fn parse_symbol() → int {
-        let int start ← self.pos
+    fn parse_symbol() → signed {
+        let signed start ← self.pos
 
         for ∞ while self.pos ≺ self.size {
             if self.is_delim(self.byte_at(self.pos)) then break
@@ -345,7 +345,7 @@ class Reader {
             return self.fail("symbol must ¬start with the '+++' section marker")
         }
 
-        let int id ← self.nodes.length()
+        let signed id ← self.nodes.length()
         self.nodes.append(variant Symbol { text ← word })
         return id
     }
@@ -353,12 +353,12 @@ class Reader {
 
 class SectionRange {
     let bool ok
-    let int start
-    let int end_pos
+    let signed start
+    let signed end_pos
     let string err_msg
 }
 
-fn is_lower_hex_byte(int b) → bool {
+fn is_lower_hex_byte(signed b) → bool {
     return (b ≽ 48 and b ≼ 57) or (b ≽ 97 and b ≼ 102)
 }
 
@@ -378,17 +378,17 @@ fn is_valid_ir_marker(string line, string tier) → bool {
     let list<b8> dbytes ← text.encode(digest)
 
     for from dbytes let b {
-        if ¬is_lower_hex_byte((b ↦ u8) ↦ int) then return false
+        if ¬is_lower_hex_byte((b ↦ u8) ↦ signed) then return false
     }
 
     return true
 }
 
-fn line_end_in(list<b8> bytes, int start, int n) → int {
-    mut int i ← start
+fn line_end_in(list<b8> bytes, signed start, signed n) → signed {
+    mut signed i ← start
 
     for ∞ while i ≺ n {
-        if ((bytes[i] ↦ u8) ↦ int) ≡ 10 then return i
+        if ((bytes[i] ↦ u8) ↦ signed) ≡ 10 then return i
 
         i ← i + 1
     }
@@ -396,13 +396,13 @@ fn line_end_in(list<b8> bytes, int start, int n) → int {
     return n
 }
 
-fn starts_with_plus3(list<b8> bytes, int start, int stop) → bool {
+fn starts_with_plus3(list<b8> bytes, signed start, signed stop) → bool {
     if stop - start ≺ 3 then return false
 
-    return ((bytes[start] ↦ u8) ↦ int) ≡ 43 and ((bytes[start + 1] ↦ u8) ↦ int) ≡ 43 and ((bytes[start + 2] ↦ u8) ↦ int) ≡ 43
+    return ((bytes[start] ↦ u8) ↦ signed) ≡ 43 and ((bytes[start + 1] ↦ u8) ↦ signed) ≡ 43 and ((bytes[start + 2] ↦ u8) ↦ signed) ≡ 43
 }
 
-fn classify_marker_line(string line) → int {
+fn classify_marker_line(string line) → signed {
     if ¬line.starts_with("+++ sexp") then return 0
 
     if is_valid_ir_marker(line, "hir") then return 1
@@ -416,8 +416,8 @@ fn section_err(string msg) → SectionRange {
     return SectionRange { ok ← false, start ← 0, end_pos ← 0, err_msg ← msg }
 }
 
-fn line_stop_no_cr(list<b8> bytes, int pos, int nl) → int {
-    if nl ≻ pos and ((bytes[nl - 1] ↦ u8) ↦ int) ≡ 13 then return nl - 1
+fn line_stop_no_cr(list<b8> bytes, signed pos, signed nl) → signed {
+    if nl ≻ pos and ((bytes[nl - 1] ↦ u8) ↦ signed) ≡ 13 then return nl - 1
 
     return nl
 }
@@ -425,17 +425,17 @@ fn line_stop_no_cr(list<b8> bytes, int pos, int nl) → int {
 # Select the byte window `[start, end_pos)` of the unique `+++ sexp hir`
 # section in `bytes` without splitting or copying lines.
 fn select_hir_range(list<b8> bytes) → SectionRange {
-    let int n ← bytes.length()
-    mut int pos ← 0
+    let signed n ← bytes.length()
+    mut signed pos ← 0
     mut bool selected ← false
     mut bool active ← false
-    mut int hir_start ← 0
-    mut int hir_end ← n
+    mut signed hir_start ← 0
+    mut signed hir_end ← n
 
     for ∞ while pos ≺ n {
-        let int nl ← line_end_in(bytes, pos, n)
-        let int next_pos ← when nl ≺ n then nl + 1 else n
-        let int stop ← line_stop_no_cr(bytes, pos, nl)
+        let signed nl ← line_end_in(bytes, pos, n)
+        let signed next_pos ← when nl ≺ n then nl + 1 else n
+        let signed stop ← line_stop_no_cr(bytes, pos, nl)
 
         if starts_with_plus3(bytes, pos, stop) {
             if active {
@@ -443,7 +443,7 @@ fn select_hir_range(list<b8> bytes) → SectionRange {
                 active ← false
             }
 
-            let int kind ← classify_marker_line(text.decode(bytes[pos ‥ stop]) ⊥ "")
+            let signed kind ← classify_marker_line(text.decode(bytes[pos ‥ stop]) ⊥ "")
 
             if kind ≺ 0 then return section_err("malformed IR section marker")
 
@@ -465,7 +465,7 @@ fn select_hir_range(list<b8> bytes) → SectionRange {
     return SectionRange { ok ← true, start ← hir_start, end_pos ← hir_end, err_msg ← "" }
 }
 
-fn parse_range(list<b8> bytes, int start, int end_pos) → LoadResult {
+fn parse_range(list<b8> bytes, signed start, signed end_pos) → LoadResult {
     mut Reader r ← Reader {
         bytes ← bytes,
         size ← end_pos,
@@ -476,7 +476,7 @@ fn parse_range(list<b8> bytes, int start, int end_pos) → LoadResult {
         kids ← [],
         err_msg ← ""
     }
-    let int root ← r.parse_form(0)
+    let signed root ← r.parse_form(0)
 
     if root ≺ 0 {
         return LoadResult {
@@ -490,7 +490,7 @@ fn parse_range(list<b8> bytes, int start, int end_pos) → LoadResult {
     r.skip_space()
 
     if r.pos ≺ r.size {
-        let int ? ← r.fail("trailing content after first form")
+        let signed ? ← r.fail("trailing content after first form")
         return LoadResult {
             ok ← false,
             err_stage ← "sexp",

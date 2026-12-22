@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1159"]
 
 +++ faber
-functio scalar(lista<numerus> xs) → lista<numerus> {
+functio scalar(lista<signatus> xs) → lista<signatus> {
     redde xs ⊙ 2
 }

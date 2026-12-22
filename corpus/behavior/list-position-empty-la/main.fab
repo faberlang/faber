@@ -8,8 +8,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> xs ← []
-    console.out ⇇ "§\n"(xs.positio(functio (numerus v) ∴ v ≡ 0))
+    sit lista<signatus> xs ← []
+    console.out ⇇ "§\n"(xs.positio(functio (signatus v) ∴ v ≡ 0))
 }
 
 +++ text stdout

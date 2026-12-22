@@ -19,7 +19,7 @@ fn intrinsic_argument_reads_keep_neighbor_check() {
 
     let program = |index: &str| {
         format!(
-            "incipit {{\n    varia tensor<numerus, [4]> grid ← vacua\n    itera ex grid apud [i] filum lane sit value {{\n        grid.ponde([i], grid.accipe([{index}]) ⊥ value)\n    }}\n}}"
+            "incipit {{\n    varia tensor<signatus, [4]> grid ← vacua\n    itera ex grid apud [i] filum lane sit value {{\n        grid.ponde([i], grid.accipe([{index}]) ⊥ value)\n    }}\n}}"
         )
     };
     let own = analyze_source_la(&program("i"));

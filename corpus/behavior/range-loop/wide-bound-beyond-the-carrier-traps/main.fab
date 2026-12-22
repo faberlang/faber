@@ -14,8 +14,8 @@ import from "norma:console"
 # The walk bound is exact `signed[128]` arithmetic narrowed into the `int`
 # counter carrier, so a bound that does not fit the carrier traps at the store
 # instead of truncating.
-fn walk(int limit) → int {
-    mut int seen ← 0
+fn walk(signed limit) → signed {
+    mut signed seen ← 0
 
     for exclusive limit + 1 {
         seen ← seen + 1

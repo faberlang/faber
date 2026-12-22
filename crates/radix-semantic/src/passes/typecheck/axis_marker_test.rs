@@ -7,9 +7,9 @@
 
 use crate::test_support::{analyze_ok_la, assert_rejects_with_id_la};
 
-const DEFS: &str = "functio rows(axis numerus a) → numerus { redde a + 1 }\n\
-functio plain(numerus a) → numerus { redde a }\n\
-functio pass(axis numerus a) → numerus { redde rows(axis a) }\n";
+const DEFS: &str = "functio rows(axis signatus a) → signatus { redde a + 1 }\n\
+functio plain(signatus a) → signatus { redde a }\n\
+functio pass(axis signatus a) → signatus { redde rows(axis a) }\n";
 
 fn call(body: &str) -> String {
     format!("{DEFS}incipit {{\n    {body}\n}}")
@@ -17,17 +17,17 @@ fn call(body: &str) -> String {
 
 #[test]
 fn axis_marker_marked_call_is_accepted() {
-    let source = "functio rows(axis numerus a) → numerus { redde a + 1 }\n\
-functio plain(numerus a) → numerus { redde a }\n\
-functio pass(axis numerus a) → numerus { redde rows(axis a) }\n\
-incipit {\n    sit numerus x ← rows(axis 1)\n    sit numerus y ← plain(2)\n    sit numerus z ← pass(axis 3)\n}";
+    let source = "functio rows(axis signatus a) → signatus { redde a + 1 }\n\
+functio plain(signatus a) → signatus { redde a }\n\
+functio pass(axis signatus a) → signatus { redde rows(axis a) }\n\
+incipit {\n    sit signatus x ← rows(axis 1)\n    sit signatus y ← plain(2)\n    sit signatus z ← pass(axis 3)\n}";
     let _ = analyze_ok_la(source);
 }
 
 #[test]
 fn axis_marker_bare_argument_to_axis_parameter_is_required() {
     assert_rejects_with_id_la(
-        &call("sit numerus x ← rows(1)"),
+        &call("sit signatus x ← rows(1)"),
         radix_diagnostics::DiagnosticId::AxisMarkerRequired,
     );
 }
@@ -35,7 +35,7 @@ fn axis_marker_bare_argument_to_axis_parameter_is_required() {
 #[test]
 fn axis_marker_on_plain_parameter_is_unexpected() {
     assert_rejects_with_id_la(
-        &call("sit numerus x ← plain(axis 1)"),
+        &call("sit signatus x ← plain(axis 1)"),
         radix_diagnostics::DiagnosticId::AxisMarkerUnexpected,
     );
 }
@@ -58,7 +58,7 @@ fn axis_builtin_laminatio_axis_marker_accepted() {
 
 #[test]
 fn axis_marker_parameter_is_a_plain_int_inside() {
-    let source = "functio rows(axis numerus a) → numerus {\n    sit numerus b ← a * 2\n    redde b + a\n}\nincipit {\n    sit numerus x ← rows(axis 2)\n}";
+    let source = "functio rows(axis signatus a) → signatus {\n    sit signatus b ← a * 2\n    redde b + a\n}\nincipit {\n    sit signatus x ← rows(axis 2)\n}";
     let _ = analyze_ok_la(source);
 }
 
@@ -114,7 +114,7 @@ fn softmax_axis_rank_one_last_is_accepted() {
 
 #[test]
 fn axis_indexed_gather_scatter_checks() {
-    let prefix = "functio f(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates, numerus k) → tf32[2, 3] {\n";
+    let prefix = "functio f(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates, signatus k) → tf32[2, 3] {\n";
     let source = |body: &str| format!("{prefix} {body}\n}}");
     let _ = analyze_ok_la(&source(
         "sit tf32[2, 4] y ← x.gather(axis 1, ids)\n redde x.scatter<via summa>(axis 1, ids, updates)",
@@ -251,7 +251,7 @@ fn axis_indexed_english_surfaces_and_rejections() {
             .unwrap();
     let check = |body: &str| {
         let source = format!(
-            "fn f(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates, int k) → tf32[2, 3] {{ {body} }}\nmain {{}}"
+            "fn f(tf32[2, 3] x, tensor<i32, [4]> ids, tf32[2, 4] updates, signed k) → tf32[2, 3] {{ {body} }}\nmain {{}}"
         );
         let mut config = crate::PassConfig::for_target(radix_target::Target::HirRust);
         config.locale_pack = Some(pack.clone());

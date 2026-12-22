@@ -37,6 +37,6 @@ import from "norma:console"
 
 # This exemplum intentionally fails to compile: `"iso"` is a preset, not a layout.
 main {
-    let int n ← 7
+    let signed n ← 7
     console.out ⇇ "§\n"(n ¶ "iso")
 }

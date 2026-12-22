@@ -24,7 +24,7 @@ const I8S: &str = "sit i8 a ← 100\nsit i8 b ← 100";
 
 #[test]
 fn computed_matrix_index_preserves_widened_integer_width() {
-    let decls = "sit numerus i ← 1\nsit numerus k ← 32\nsit numerus q ← 2";
+    let decls = "sit signatus i ← 1\nsit signatus k ← 32\nsit signatus q ← 2";
     assert_eq!(width_of(decls, "i"), Some(I64));
     assert_eq!(
         width_of(decls, "i * k"),
@@ -188,7 +188,7 @@ fn u64_with_signed_bitwise_operand_widens_losslessly() {
 
 #[test]
 fn u64_range_endpoint_beside_signed_typed_endpoint_joins_to_i128() {
-    for (a, b) in [("u64 a", "numerus b"), ("i32 a", "u64 b")] {
+    for (a, b) in [("u64 a", "signatus b"), ("i32 a", "u64 b")] {
         test_support::assert_analysis_accepts_la(&format!(
             "functio f({a}, {b}) {{\n    sit _ r ← a‥b\n}}\n"
         ));
@@ -296,7 +296,7 @@ fn annotated_range_checks_widened_arithmetic_endpoints() {
         }
     }
     let fixture = test_support::analyze_ok_la(
-        "functio f(numerus lo, numerus hi) → intervallum<numerus> {\n    redde lo … hi - 1\n}\n",
+        "functio f(signatus lo, signatus hi) → intervallum<signatus> {\n    redde lo … hi - 1\n}\n",
     );
     let mut stores = EndpointStores::default();
     walk_program(&mut stores, fixture.hir.as_ref().unwrap());
@@ -306,7 +306,7 @@ fn annotated_range_checks_widened_arithmetic_endpoints() {
         radix_diagnostics::DiagnosticId::StoreConstantOutOfRange,
     );
     test_support::assert_analysis_rejects_with_id_la(
-        "incipit { sit intervallum<numerus> r ← 0 … 1.0 }",
+        "incipit { sit intervallum<signatus> r ← 0 … 1.0 }",
         radix_diagnostics::DiagnosticId::ExpressionTypeMismatch,
     );
 }
@@ -396,7 +396,7 @@ fn runtime_left_shift_widens_without_under_approximating() {
         Some(NumericWidth::Inf)
     );
     assert_eq!(
-        width_of("varia numerus sh ← 128\n", "1 ⇐ sh"),
+        width_of("varia signatus sh ← 128\n", "1 ⇐ sh"),
         Some(NumericWidth::Inf)
     );
 }
@@ -455,7 +455,7 @@ fn range_product_term_keeps_its_widened_width() {
     );
     assert_eq!(
         width_of(
-            "sit numerus max ← 9223372036854775807",
+            "sit signatus max ← 9223372036854775807",
             "reducta via factum usque 1 sit k { redde max }"
         ),
         Some(I64)

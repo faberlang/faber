@@ -19,10 +19,10 @@ class Cista<T> {
 }
 
 main {
-    let Cista<int> b ← Cista<int> { item = 7 }
+    let Cista<signed> b ← Cista<signed> { item = 7 }
     console.out ⇇ "§\n"(b.item)
     console.out ⇇ "§\n"(b.get())
-    let Cista<int> c ← Cista { item = 7 }
+    let Cista<signed> c ← Cista { item = 7 }
     console.out ⇇ "§\n"(c.item)
     console.out ⇇ "§\n"(c.get())
 }

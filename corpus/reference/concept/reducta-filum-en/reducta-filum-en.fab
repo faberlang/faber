@@ -123,19 +123,19 @@ fn p_product(tf32[4] a) → f32 {
     }
 }
 
-fn p_argmax(tf32[4] a) → int {
+fn p_argmax(tf32[4] a) → signed {
     return reduce via argmax from a at [i] let s {
         return s
     }
 }
 
-fn p_argmin(tf32[4] a) → int {
+fn p_argmin(tf32[4] a) → signed {
     return reduce via argmin from a at [i] let s {
         return s
     }
 }
 
-fn p_count(tf32[4] a) → int {
+fn p_count(tf32[4] a) → signed {
     return reduce via count from a at [i] let s {
         return s ≻ 2.0
     }

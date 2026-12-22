@@ -27,6 +27,6 @@ import from "norma:console"
 # This exemplum intentionally demonstrates that rejection.
 
 main {
-    let int n ← 1
+    let signed n ← 1
     console.out ⇇ "§\n"(n[0])
 }

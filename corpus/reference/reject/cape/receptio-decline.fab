@@ -61,7 +61,7 @@ functio custos_itera() → vacuum {
 
 # 3. rethrow — a throw inside the catch arm declines to Tier 2
 @ radix lane "air"
-functio reicit(bivalens malum) → numerus ⇥ textus {
+functio reicit(bivalens malum) → signatus ⇥ textus {
     fac {
         si malum { iace "x" }
 

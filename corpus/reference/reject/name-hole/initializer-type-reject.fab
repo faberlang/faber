@@ -18,5 +18,5 @@ check_only = true
 # A name hole discards only the binding name; it does not skip type checking.
 
 main {
-    let int ? ← true
+    let signed ? ← true
 }

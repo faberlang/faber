@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit _ bump ← functio (numerus n) → numerus {
+    sit _ bump ← functio (signatus n) → signatus {
         redde n + 10
     }
     console.out ⇇ "§\n"(bump(5))

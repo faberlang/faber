@@ -10,8 +10,8 @@ import from "norma:console"
 
 # `empty` at a list or map slot stays an empty collection of that type.
 main {
-    let list<int> a ← empty
-    let map<string, int> b ← empty
+    let list<signed> a ← empty
+    let map<string, signed> b ← empty
     console.out ⇇ "§\n"(a.length())
     console.out ⇇ "§\n"(b.length())
 }

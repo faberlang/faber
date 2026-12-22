@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1012"]
 
 +++ faber
-functio no_coordinates(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus, [2]> {
+functio no_coordinates(tensor<signatus, [3]> xs, tensor<signatus, [3]> keys) → tensor<signatus, [2]> {
     redde reducta via summa ex xs pro [keys[0]]
 }

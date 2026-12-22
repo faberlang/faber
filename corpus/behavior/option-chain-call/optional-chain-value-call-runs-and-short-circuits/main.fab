@@ -9,11 +9,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Holder {
-    mut (int) → int cb optional
+    mut (signed) → signed cb optional
 }
 
 main {
-    let Holder h ← Holder { cb = fn (int x) ∴ x * 2 }
+    let Holder h ← Holder { cb = fn (signed x) ∴ x * 2 }
     console.out ⇇ "§\n"(h.cb?(5))
     let Holder g ← Holder {}
     console.out ⇇ "§\n"(g.cb?(5))

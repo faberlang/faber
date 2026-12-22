@@ -9,17 +9,19 @@
 
 use crate::test_support;
 
-const TAB: &str = "genus Tab {\n    fixum numerus Z = 3\n    varia numerus w = 1\n    functio f() → numerus { redde ego.w + ego.Z }\n}\n";
+const TAB: &str = "genus Tab {\n    fixum signatus Z = 3\n    varia signatus w = 1\n    functio f() → signatus { redde ego.w + ego.Z }\n}\n";
 
 #[test]
 fn static_field_read_through_type_name_is_accepted() {
-    test_support::assert_accepts_la(&format!("{TAB}functio g() → numerus {{ redde Tab.Z + 1 }}"));
+    test_support::assert_accepts_la(&format!(
+        "{TAB}functio g() → signatus {{ redde Tab.Z + 1 }}"
+    ));
 }
 
 #[test]
 fn static_field_read_through_instance_is_named() {
     test_support::assert_rejects_with_id_la(
-        &format!("{TAB}functio g(Tab t) → numerus {{ redde t.Z }}"),
+        &format!("{TAB}functio g(Tab t) → signatus {{ redde t.Z }}"),
         radix_diagnostics::DiagnosticId::StaticFieldReadThroughInstance,
     );
 }
@@ -27,7 +29,7 @@ fn static_field_read_through_instance_is_named() {
 #[test]
 fn static_field_read_of_instance_field_through_type_is_named() {
     test_support::assert_rejects_with_id_la(
-        &format!("{TAB}functio g() → numerus {{ redde Tab.w }}"),
+        &format!("{TAB}functio g() → signatus {{ redde Tab.w }}"),
         radix_diagnostics::DiagnosticId::InstanceFieldReadThroughType,
     );
 }
@@ -47,7 +49,7 @@ fn store_into_const_member_through_instance_or_receiver_is_named() {
         radix_diagnostics::DiagnosticId::AssignmentToConstMember,
     );
     test_support::assert_rejects_with_id_la(
-        "genus Tab {\n    fixum numerus Z = 3\n    functio f() → vacuum { ego.Z ← 1 }\n}\n",
+        "genus Tab {\n    fixum signatus Z = 3\n    functio f() → vacuum { ego.Z ← 1 }\n}\n",
         radix_diagnostics::DiagnosticId::AssignmentToConstMember,
     );
 }
@@ -60,7 +62,7 @@ fn store_into_per_instance_field_stays_accepted() {
 #[test]
 fn static_field_read_of_unknown_field_through_type_is_unknown_struct_field() {
     test_support::assert_rejects_with_id_la(
-        &format!("{TAB}functio g() → numerus {{ redde Tab.nope }}"),
+        &format!("{TAB}functio g() → signatus {{ redde Tab.nope }}"),
         radix_diagnostics::DiagnosticId::UnknownStructField,
     );
 }
@@ -68,7 +70,7 @@ fn static_field_read_of_unknown_field_through_type_is_unknown_struct_field() {
 #[test]
 fn static_field_read_call_through_type_name_keeps_name_not_value() {
     test_support::assert_rejects_with_id_la(
-        &format!("{TAB}functio g() → numerus {{ redde Tab.f() }}"),
+        &format!("{TAB}functio g() → signatus {{ redde Tab.f() }}"),
         radix_diagnostics::DiagnosticId::NameNotValue,
     );
 }
@@ -143,7 +145,7 @@ mod imported {
 
     #[test]
     fn static_field_read_through_imported_type_name_is_accepted() {
-        let fixture = analyze("functio g() → numerus { redde fons.Tab.Z + 1 }");
+        let fixture = analyze("functio g() → signatus { redde fons.Tab.Z + 1 }");
         assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
         let hir = fixture.result.hir.as_ref().expect("hir");
         let body = hir
@@ -163,7 +165,7 @@ mod imported {
 
     #[test]
     fn static_field_read_through_imported_type_name_uses_the_import() {
-        let fixture = analyze("functio g() → numerus { redde fons.Tab.Z }");
+        let fixture = analyze("functio g() → signatus { redde fons.Tab.Z }");
         assert!(fixture.is_ok(), "diagnostics: {:?}", fixture.diagnostics);
         assert!(
             !fixture.diagnostics.iter().any(|err| (err).diagnostic_id
@@ -176,7 +178,7 @@ mod imported {
     #[test]
     fn static_field_read_of_imported_instance_field_through_type_is_named() {
         assert_id(
-            "functio g() → numerus { redde fons.Tab.w }",
+            "functio g() → signatus { redde fons.Tab.w }",
             radix_diagnostics::DiagnosticId::InstanceFieldReadThroughType,
         );
     }
@@ -184,7 +186,7 @@ mod imported {
     #[test]
     fn static_field_read_of_imported_unknown_field_is_unknown_struct_field() {
         assert_id(
-            "functio g() → numerus { redde fons.Tab.nope }",
+            "functio g() → signatus { redde fons.Tab.nope }",
             radix_diagnostics::DiagnosticId::UnknownStructField,
         );
     }
@@ -192,7 +194,7 @@ mod imported {
     #[test]
     fn static_field_read_of_imported_static_through_instance_is_named() {
         assert_id(
-            "functio g(fons.Tab t) → numerus { redde t.Z }",
+            "functio g(fons.Tab t) → signatus { redde t.Z }",
             radix_diagnostics::DiagnosticId::StaticFieldReadThroughInstance,
         );
     }

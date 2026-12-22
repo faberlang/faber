@@ -10,8 +10,8 @@ import from "norma:console"
 # A copy-with-changes rebuilds an inherited bounded list as an independent
 # deep copy: writing through the new value never reaches the source.
 class Mutabile {
-    mut int n
-    mut list<int, [4]> gradus
+    mut signed n
+    mut list<signed, [4]> gradus
 }
 
 main {

@@ -29,13 +29,13 @@ fn is_sort_copy_method(string mname) → bool {
 }
 
 @ public
-fn sort_dir_is_desc(string via_dir) → int {
+fn sort_dir_is_desc(string via_dir) → signed {
     if via_dir.length() ≡ 0 then return 0
 
     let ref list<b8> bs ← via_dir.bytes()
     mut string norm ← via_dir
 
-    if bs.length() ≻ 0 and (bs[0] ↦ u8) ↦ int ≡ 0 {
+    if bs.length() ≻ 0 and (bs[0] ↦ u8) ↦ signed ≡ 0 {
         mut list<b8> rest ← []
 
         for range 1 ‥ bs.length() let i {
@@ -53,7 +53,7 @@ fn sort_dir_is_desc(string via_dir) → int {
 }
 
 @ public
-fn sort_key_kind_code(string kind) → int {
+fn sort_key_kind_code(string kind) → signed {
     switch kind {
         case "int", "bool" { return 0 }
         case "float" { return 1 }
@@ -63,18 +63,18 @@ fn sort_key_kind_code(string kind) → int {
     }
 }
 
-fn find_key_ty_in_subtree(sexp.Tree htree, int nid) → int {
+fn find_key_ty_in_subtree(sexp.Tree htree, signed nid) → signed {
     if nid ≺ 0 or ¬sexp.is_list(htree, nid) then return -1
 
     let string tag ← hir.head_sym(htree, nid)
 
     if tag ≡ "span" or tag ≡ "literal" or tag ≡ "types" or tag ≡ "store" or tag ≡ "discipline" or tag ≡ "sort" or tag ≡ "closure" or tag ≡ "fn" then return -1
 
-    let int kn ← hir.kid_count(htree, nid)
+    let signed kn ← hir.kid_count(htree, nid)
 
     if tag ≡ "return" {
         if kn ≽ 2 {
-            let int val ← hir.kid_at(htree, nid, 1)
+            let signed val ← hir.kid_at(htree, nid, 1)
 
             if ¬hir.is_nil(htree, val) and hir.kid_count(htree, val) ≽ 4 {
                 return hir.parse_int_atom(htree, hir.kid_at(htree, val, 3))
@@ -85,7 +85,7 @@ fn find_key_ty_in_subtree(sexp.Tree htree, int nid) → int {
     }
 
     if tag ≡ "block" and kn ≽ 3 {
-        let int tail ← hir.kid_at(htree, nid, 2)
+        let signed tail ← hir.kid_at(htree, nid, 2)
 
         if ¬hir.is_nil(htree, tail) and hir.kid_count(htree, tail) ≽ 4 {
             return hir.parse_int_atom(htree, hir.kid_at(htree, tail, 3))
@@ -93,7 +93,7 @@ fn find_key_ty_in_subtree(sexp.Tree htree, int nid) → int {
     }
 
     for range 1 ‥ kn let i {
-        let int found ← find_key_ty_in_subtree(htree, hir.kid_at(htree, nid, i))
+        let signed found ← find_key_ty_in_subtree(htree, hir.kid_at(htree, nid, i))
 
         if found ≽ 0 then return found
     }
@@ -102,12 +102,12 @@ fn find_key_ty_in_subtree(sexp.Tree htree, int nid) → int {
 }
 
 @ public
-fn find_sort_key_ty_id(sexp.Tree htree, int body_node) → int {
+fn find_sort_key_ty_id(sexp.Tree htree, signed body_node) → signed {
     return find_key_ty_in_subtree(htree, body_node)
 }
 
 @ public
-fn emit_load_elem(mut es.FnState st, mb.WasmModule mod, int arr_loc, int idx_loc, string elem_kind, int elem_wty) → void {
+fn emit_load_elem(mut es.FnState st, mb.WasmModule mod, signed arr_loc, signed idx_loc, string elem_kind, signed elem_wty) → void {
     st.local_get(arr_loc)
     st.local_get(idx_loc)
 
@@ -124,7 +124,7 @@ fn emit_load_elem(mut es.FnState st, mb.WasmModule mod, int arr_loc, int idx_loc
 }
 
 @ public
-fn emit_push_key_value(mut es.FnState st, mb.WasmModule mod, string key_kind, int key_wty) → void {
+fn emit_push_key_value(mut es.FnState st, mb.WasmModule mod, string key_kind, signed key_wty) → void {
     if key_kind ≡ "float" {
         st.call(mod.imp_array_push_f64)
         st.op(binary.OP_DROP)
@@ -143,11 +143,11 @@ fn emit_push_key_value(mut es.FnState st, mb.WasmModule mod, string key_kind, in
 fn emit_sort_call_final(
     mut es.FnState st,
     mb.WasmModule mod,
-    int arr_loc,
-    int keys_loc,
-    int desc,
-    int key_kind_code,
-    int in_place,
+    signed arr_loc,
+    signed keys_loc,
+    signed desc,
+    signed key_kind_code,
+    signed in_place,
     bool drop_result
 ) → void {
     st.local_get(arr_loc)
@@ -165,23 +165,23 @@ fn emit_sort_call_final(
 @ public
 fn emit_keyed_call_sort(
     list<ug.UnitInfo> units,
-    int cur_unit,
+    signed cur_unit,
     mut es.FnState st,
     mut mb.WasmModule mod,
-    int arr_loc,
-    int fn_loc,
-    int keys_loc,
-    int len_loc,
-    int i_loc,
-    int call_type_idx,
+    signed arr_loc,
+    signed fn_loc,
+    signed keys_loc,
+    signed len_loc,
+    signed i_loc,
+    signed call_type_idx,
     string elem_kind,
-    int elem_wty,
+    signed elem_wty,
     string key_kind,
-    int key_wty,
+    signed key_wty,
     bool is_failable,
-    int desc,
-    int key_kind_code,
-    int in_place,
+    signed desc,
+    signed key_kind_code,
+    signed in_place,
     bool drop_result
 ) → void {
     st.local_get(arr_loc)
@@ -239,7 +239,7 @@ fn emit_keyed_call_sort(
 }
 
 @ public
-fn parse_sort_dir(string dir_tag) → int {
+fn parse_sort_dir(string dir_tag) → signed {
     if dir_tag ≡ "ascending" then return 0
 
     if dir_tag ≡ "descending" then return 1
@@ -248,7 +248,7 @@ fn parse_sort_dir(string dir_tag) → int {
 }
 
 @ public
-fn emit_sort_src_convert(mut es.FnState st, mb.WasmModule mod, string src_kind, string src_mode) → int {
+fn emit_sort_src_convert(mut es.FnState st, mb.WasmModule mod, string src_kind, string src_mode) → signed {
     if src_kind ≡ "set" {
         st.call(mod.imp_array_from_set)
         return 1
@@ -266,10 +266,10 @@ fn emit_sort_src_convert(mut es.FnState st, mb.WasmModule mod, string src_kind, 
 fn emit_sort_key_loop_open(
     mut es.FnState st,
     mb.WasmModule mod,
-    int arr_loc,
-    int keys_loc,
-    int len_loc,
-    int i_loc,
+    signed arr_loc,
+    signed keys_loc,
+    signed len_loc,
+    signed i_loc,
     string key_kind
 ) → void {
     st.local_get(arr_loc)
@@ -299,15 +299,15 @@ fn emit_sort_key_loop_open(
 fn emit_sort_bind_elem(
     mut es.FnState st,
     mb.WasmModule mod,
-    int arr_loc,
-    int i_loc,
-    int bind_loc,
+    signed arr_loc,
+    signed i_loc,
+    signed bind_loc,
     string elem_kind,
-    int elem_wty,
+    signed elem_wty,
     bool bind_boxed
 ) → void {
     if bind_boxed {
-        mut int box_code ← 1
+        mut signed box_code ← 1
 
         if elem_wty ≡ 0x7C {
             box_code ← 2
@@ -332,15 +332,15 @@ fn emit_sort_bind_elem(
 fn emit_sort_key_loop_close(
     mut es.FnState st,
     mb.WasmModule mod,
-    int arr_loc,
-    int keys_loc,
-    int key_loc,
-    int i_loc,
+    signed arr_loc,
+    signed keys_loc,
+    signed key_loc,
+    signed i_loc,
     string key_kind,
-    int key_wty,
-    int desc,
-    int key_code,
-    int in_place
+    signed key_wty,
+    signed desc,
+    signed key_code,
+    signed in_place
 ) → void {
     st.local_get(keys_loc)
     st.local_get(key_loc)

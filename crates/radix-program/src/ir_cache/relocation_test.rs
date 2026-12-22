@@ -369,23 +369,23 @@ fn declaration_reordering_relocates_when_contract_digest_matches() {
     let lib_mod = mod_id(&lib_pkg, "src/lib.fab");
 
     let src_v1 = r"@ publica
-functio alpha(numerus x) → numerus {
+functio alpha(signatus x) → signatus {
     redde x + 1
 }
 
 @ publica
-functio beta(numerus x) → numerus {
+functio beta(signatus x) → signatus {
     redde x * 2
 }
 ";
     // Reordered AND body changed, signatures unchanged!
     let src_v2 = r"@ publica
-functio beta(numerus x) → numerus {
+functio beta(signatus x) → signatus {
     redde x + x
 }
 
 @ publica
-functio alpha(numerus x) → numerus {
+functio alpha(signatus x) → signatus {
     redde 1 + x
 }
 ";
@@ -396,7 +396,7 @@ functio beta(textus x) → textus {
 }
 
 @ publica
-functio alpha(numerus x) → numerus {
+functio alpha(signatus x) → signatus {
     redde 1 + x
 }
 ";

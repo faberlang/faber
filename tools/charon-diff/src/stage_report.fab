@@ -30,18 +30,18 @@ import from "norma:json"
 
 import from "norma:value"
 
-const int SCHEMA_VERSION = 1
+const signed SCHEMA_VERSION = 1
 
 @ public
 class StageCounts {
     let string stage
     let string unit
-    let int denominator
-    let int attempted
-    let int succeeded
-    let int refused
-    let int failed
-    let int skipped
+    let signed denominator
+    let signed attempted
+    let signed succeeded
+    let signed refused
+    let signed failed
+    let signed skipped
     let string first_blocking_item
     let string first_blocking_reason
 }
@@ -62,16 +62,16 @@ class CaseOutcome {
     let string case_id
     let string path
     let string outcome
-    let int count
+    let signed count
     let string reason
     let string item
 }
 
 @ public
 class SuiteReceipt {
-    let int schema_version
+    let signed schema_version
     let string suite_id
-    let int issue
+    let signed issue
     let string source_fixture
     let string source_provenance
     let string receipt_path
@@ -84,12 +84,12 @@ class SuiteReceipt {
 @ public
 class SuiteSummary {
     let string suite_id
-    let int issue
+    let signed issue
     let string source_fixture
-    let int requested_entry_points
-    let int included_helper_count
+    let signed requested_entry_points
+    let signed included_helper_count
     let list<string> included_helpers
-    let int opaque_dependency_count
+    let signed opaque_dependency_count
     let list<string> opaque_dependencies
     let StageCounts extraction
     let StageCounts translation
@@ -99,18 +99,18 @@ class SuiteSummary {
 
 @ public
 class AggregatedReport {
-    let int schema_version
+    let signed schema_version
     let bool integrity_ok
     let bool all_passed
-    let int expected_receipt_count
-    let int loaded_receipt_count
+    let signed expected_receipt_count
+    let signed loaded_receipt_count
     let list<string> missing_receipts
     let list<string> duplicate_case_ids
-    let int duplicate_case_count
-    let int requested_entry_points
-    let int included_helper_count
+    let signed duplicate_case_count
+    let signed requested_entry_points
+    let signed included_helper_count
     let list<string> included_helpers
-    let int opaque_dependency_count
+    let signed opaque_dependency_count
     let list<string> opaque_dependencies
     let StageCounts extraction
     let StageCounts translation
@@ -122,12 +122,12 @@ class AggregatedReport {
 class StageAccumulator {
     let string stage
     let string unit
-    mut int denominator
-    mut int attempted
-    mut int succeeded
-    mut int refused
-    mut int failed
-    mut int skipped
+    mut signed denominator
+    mut signed attempted
+    mut signed succeeded
+    mut signed refused
+    mut signed failed
+    mut signed skipped
     mut string first_blocking_item
     mut string first_blocking_reason
 }
@@ -136,7 +136,7 @@ fn new_accumulator(string stage, string unit) → StageAccumulator {
     return StageAccumulator { stage ← stage, unit ← unit, denominator ← 0, attempted ← 0, succeeded ← 0, refused ← 0, failed ← 0, skipped ← 0, first_blocking_item ← "", first_blocking_reason ← "" }
 }
 
-fn record_outcome(mut StageAccumulator acc, string outcome, int count, string item, string reason) → void {
+fn record_outcome(mut StageAccumulator acc, string outcome, signed count, string item, string reason) → void {
     acc.denominator ← acc.denominator + count
 
     switch outcome {
@@ -193,11 +193,11 @@ fn sort_strings_asc(list<string> items) → list<string> {
         out.append(item)
     }
 
-    let int n ← out.length()
+    let signed n ← out.length()
 
     for range 1 ‥ n let i {
         let string key ← out[i]
-        mut int j ← i - 1
+        mut signed j ← i - 1
 
         for ∞ while j ≽ 0 {
             if out[j] ≼ key then break
@@ -236,11 +236,11 @@ fn sort_entries_by_id(list<EntryPointOutcome> items) → list<EntryPointOutcome>
         out.append(item)
     }
 
-    let int n ← out.length()
+    let signed n ← out.length()
 
     for range 1 ‥ n let i {
         let EntryPointOutcome key ← out[i]
-        mut int j ← i - 1
+        mut signed j ← i - 1
 
         for ∞ while j ≽ 0 {
             if out[j].item_id ≼ key.item_id then break
@@ -262,11 +262,11 @@ fn sort_cases_by_id(list<CaseOutcome> items) → list<CaseOutcome> {
         out.append(item)
     }
 
-    let int n ← out.length()
+    let signed n ← out.length()
 
     for range 1 ‥ n let i {
         let CaseOutcome key ← out[i]
-        mut int j ← i - 1
+        mut signed j ← i - 1
 
         for ∞ while j ≽ 0 {
             if out[j].case_id ≼ key.case_id then break
@@ -288,11 +288,11 @@ fn sort_receipts_by_suite(list<SuiteReceipt> items) → list<SuiteReceipt> {
         out.append(item)
     }
 
-    let int n ← out.length()
+    let signed n ← out.length()
 
     for range 1 ‥ n let i {
         let SuiteReceipt key ← out[i]
-        mut int j ← i - 1
+        mut signed j ← i - 1
 
         for ∞ while j ≽ 0 {
             if out[j].suite_id ≼ key.suite_id then break
@@ -321,14 +321,14 @@ fn read_opt_string(value node, string key, string fallback) → string ⇥ strin
     return child ↦ string
 }
 
-fn read_opt_int(value node, string key, int fallback) → int ⇥ string {
+fn read_opt_int(value node, string key, signed fallback) → signed ⇥ string {
     let value child ← value.get(node, key)
 
     if child ⊨ none then return fallback
 
-    if child ⊭ int then throw "expected int for key `§`"(key)
+    if child ⊭ signed then throw "expected int for key `§`"(key)
 
-    return child ↦ int
+    return child ↦ signed
 }
 
 fn read_string_list(value node, string key) → list<string> ⇥ string {
@@ -350,7 +350,7 @@ fn read_string_list(value node, string key) → list<string> ⇥ string {
     return out
 }
 
-fn parse_entry_point(value node, string suite_id, int index) → EntryPointOutcome ⇥ string {
+fn parse_entry_point(value node, string suite_id, signed index) → EntryPointOutcome ⇥ string {
     if node ⊭ map<string, value> then throw "suite `§`: entry_points[§] must be an object"(suite_id, index)
 
     let string item_id ← value.require_string(node, "item_id")
@@ -370,13 +370,13 @@ fn parse_entry_point(value node, string suite_id, int index) → EntryPointOutco
     return EntryPointOutcome { item_id ← item_id, extraction ← ext, extraction_reason ← ext_r, translation ← trn, translation_reason ← trn_r, build ← bld, build_reason ← bld_r }
 }
 
-fn parse_case_outcome(value node, string suite_id, int index) → CaseOutcome ⇥ string {
+fn parse_case_outcome(value node, string suite_id, signed index) → CaseOutcome ⇥ string {
     if node ⊭ map<string, value> then throw "suite `§`: cases[§] must be an object"(suite_id, index)
 
     let string case_id ← value.require_string(node, "case_id")
     let string path ← read_opt_string(node, "path", "default")
     let string outcome ← value.require_string(node, "outcome")
-    let int count ← read_opt_int(node, "count", 1)
+    let signed count ← read_opt_int(node, "count", 1)
     let string reason ← read_opt_string(node, "reason", "")
     let string item ← read_opt_string(node, "item", "")
 
@@ -391,12 +391,12 @@ fn parse_case_outcome(value node, string suite_id, int index) → CaseOutcome �
 fn normalize_receipt_value(value root, string receipt_path) → SuiteReceipt ⇥ string {
     if root ⊭ map<string, value> then throw "receipt `§`: root must be a JSON object"(receipt_path)
 
-    let int version ← read_opt_int(root, "schema_version", SCHEMA_VERSION)
+    let signed version ← read_opt_int(root, "schema_version", SCHEMA_VERSION)
 
     if version ≢ SCHEMA_VERSION then throw "receipt `§`: unsupported schema_version § (expected §)"(receipt_path, version, SCHEMA_VERSION)
 
     let string suite_id ← value.require_string(root, "suite_id")
-    let int issue ← read_opt_int(root, "issue", 0)
+    let signed issue ← read_opt_int(root, "issue", 0)
     let string source_fixture ← read_opt_string(root, "source_fixture", "")
     let string source_provenance ← read_opt_string(root, "source_provenance", "")
     let list<string> helpers ← sort_unique_strings(read_string_list(root, "included_helpers"))
@@ -457,7 +457,7 @@ fn detect_duplicate_cases(list<SuiteReceipt> ordered_receipts) → list<string> 
     return dup_case_ids
 }
 
-fn fold_suite_entry_points(SuiteReceipt rec, mut StageAccumulator s_ext, mut StageAccumulator s_trn, mut StageAccumulator s_bld, mut StageAccumulator total_ext, mut StageAccumulator total_trn, mut StageAccumulator total_bld) → int {
+fn fold_suite_entry_points(SuiteReceipt rec, mut StageAccumulator s_ext, mut StageAccumulator s_trn, mut StageAccumulator s_bld, mut StageAccumulator total_ext, mut StageAccumulator total_trn, mut StageAccumulator total_bld) → signed {
     let list<EntryPointOutcome> ordered_entries ← sort_entries_by_id(rec.entry_points)
 
     for from ordered_entries let ep {
@@ -497,7 +497,7 @@ fn aggregate_receipts(list<SuiteReceipt> receipts, list<string> missing_receipts
     let list<SuiteReceipt> ordered_receipts ← sort_receipts_by_suite(receipts)
     let list<string> sorted_missing ← sort_unique_strings(missing_receipts)
     let list<string> dup_occurrences ← detect_duplicate_cases(ordered_receipts)
-    let int dup_case_count ← dup_occurrences.length()
+    let signed dup_case_count ← dup_occurrences.length()
     let list<string> sorted_dups ← sort_unique_strings(dup_occurrences)
     mut StageAccumulator total_ext ← new_accumulator("extraction", "entry_points")
     mut StageAccumulator total_trn ← new_accumulator("translation", "entry_points")
@@ -506,7 +506,7 @@ fn aggregate_receipts(list<SuiteReceipt> receipts, list<string> missing_receipts
     mut list<string> all_helpers ← []
     mut list<string> all_opaques ← []
     mut list<SuiteSummary> suite_summaries ← []
-    mut int total_requested ← 0
+    mut signed total_requested ← 0
     mut map<string, bool> case_emitted ← empty
 
     for from ordered_receipts let rec {
@@ -516,7 +516,7 @@ fn aggregate_receipts(list<SuiteReceipt> receipts, list<string> missing_receipts
         mut StageAccumulator s_trn ← new_accumulator("translation", "entry_points")
         mut StageAccumulator s_bld ← new_accumulator("build", "entry_points")
         mut StageAccumulator s_beh ← new_accumulator("behavior", "cases")
-        let int suite_req ← fold_suite_entry_points(rec, mut s_ext, mut s_trn, mut s_bld, mut total_ext, mut total_trn, mut total_bld)
+        let signed suite_req ← fold_suite_entry_points(rec, mut s_ext, mut s_trn, mut s_bld, mut total_ext, mut total_trn, mut total_bld)
         fold_suite_cases(rec, mut case_emitted, mut s_beh, mut total_beh)
         append_qualified(rec.suite_id, suite_helpers, mut all_helpers)
         append_qualified(rec.suite_id, suite_opaques, mut all_opaques)
@@ -533,7 +533,7 @@ fn aggregate_receipts(list<SuiteReceipt> receipts, list<string> missing_receipts
     let bool integrity_ok ← sorted_missing.length() ≡ 0 and sorted_dups.length() ≡ 0
     let bool no_failures ← f_ext.failed ≡ 0 and f_trn.failed ≡ 0 and f_bld.failed ≡ 0 and f_beh.failed ≡ 0
     let bool all_passed ← integrity_ok and no_failures and ordered_receipts.length() ≻ 0
-    let int expected_count ← ordered_receipts.length() + sorted_missing.length()
+    let signed expected_count ← ordered_receipts.length() + sorted_missing.length()
     return AggregatedReport { schema_version ← SCHEMA_VERSION, integrity_ok ← integrity_ok, all_passed ← all_passed, expected_receipt_count ← expected_count, loaded_receipt_count ← ordered_receipts.length(), missing_receipts ← sorted_missing, duplicate_case_ids ← sorted_dups, duplicate_case_count ← dup_case_count, requested_entry_points ← total_requested, included_helper_count ← sorted_helpers.length(), included_helpers ← sorted_helpers, opaque_dependency_count ← sorted_opaques.length(), opaque_dependencies ← sorted_opaques, extraction ← f_ext, translation ← f_trn, build ← f_bld, behavior ← f_beh, suites ← suite_summaries }
 }
 
@@ -566,7 +566,7 @@ fn load_and_aggregate(list<string> receipt_paths) → AggregatedReport ⇥ strin
 }
 
 @ public
-fn strict_exit_code(AggregatedReport report) → int {
+fn strict_exit_code(AggregatedReport report) → signed {
     return when report.all_passed then 0 else 1
 }
 
@@ -784,7 +784,7 @@ class EmitterStageRecord {
 
 @ public
 class EmitterStageReport {
-    let int schema_version
+    let signed schema_version
     let string emitter
     let bool all_passed
     let StageCounts extraction
@@ -895,7 +895,7 @@ fn render_emitter_stage_markdown(EmitterStageReport report) → string {
 }
 
 @ public
-fn emitter_stage_exit_code(EmitterStageReport report) → int {
+fn emitter_stage_exit_code(EmitterStageReport report) → signed {
     return when report.all_passed then 0 else 1
 }
 
@@ -908,7 +908,7 @@ fn make_ep(string id, string ext, string ext_r, string trn, string trn_r, string
     return EntryPointOutcome { item_id ← id, extraction ← ext, extraction_reason ← ext_r, translation ← trn, translation_reason ← trn_r, build ← bld, build_reason ← bld_r }
 }
 
-fn make_case(string cid, string path, string outcome, int count, string reason, string item) → CaseOutcome {
+fn make_case(string cid, string path, string outcome, signed count, string reason, string item) → CaseOutcome {
     return CaseOutcome { case_id ← cid, path ← path, outcome ← outcome, count ← count, reason ← reason, item ← item }
 }
 
@@ -984,7 +984,7 @@ describe "stage_report" {
         do {
             let json doc ← json.parse(encoded)
             let value parsed ← doc ↦ value
-            assert (value.get(parsed, "schema_version") ↦ int ⊥ -1) ≡ 1
+            assert (value.get(parsed, "schema_version") ↦ signed ⊥ -1) ≡ 1
         }
         catch err {
             panic "failed to parse encoded receipt JSON: §"(err)

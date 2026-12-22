@@ -89,7 +89,11 @@ fn portable_hir_faber_emit_stdout_output_canonical_parity_and_ir_only_run() {
     let entry = dir.path().join("main.fab");
     let out_file = dir.path().join("out").join("main.ir.fab");
 
-    fs::write(&helper, "@ public\nfn answer() → int {\n    return 42\n}\n").expect("write helper");
+    fs::write(
+        &helper,
+        "@ public\nfn answer() → signed {\n    return 42\n}\n",
+    )
+    .expect("write helper");
     let entry_source = concat!(
         "+++ toml\n",
         "locale = \"en\"\n",
@@ -297,7 +301,7 @@ fn portable_hir_cache_append_replace_preserve_sections_idempotence_and_debug_par
     // 5. No-final-newline file: debug output BEFORE `--cache` matches the
     //    post-splice cached payload and debug output AFTER `--cache` byte-for-byte.
     let no_nl = dir.path().join("no_newline.fab");
-    fs::write(&no_nl, "main {\n    let int x ← 1\n    assert x ≡ 1\n}").expect("write no_nl");
+    fs::write(&no_nl, "main {\n    let signed x ← 1\n    assert x ≡ 1\n}").expect("write no_nl");
     let no_nl_arg = no_nl.to_str().expect("utf-8 no_nl");
     let debug_before = run_faber(&["debug", "hir", no_nl_arg]);
     assert!(
@@ -347,7 +351,7 @@ fn portable_hir_cache_rejects_output_flag_non_authored_and_broken_inputs() {
     let test_only = dir.path().join("test_only.fab");
     let broken = dir.path().join("broken.fab");
 
-    let authored_src = "main {\n    let int x ← 7\n    assert x ≡ 7\n}\n";
+    let authored_src = "main {\n    let signed x ← 7\n    assert x ≡ 7\n}\n";
     fs::write(&authored, authored_src).expect("write authored");
 
     // Reject `--cache` combined with `-o`.
@@ -457,10 +461,14 @@ fn portable_hir_verify_hir_accepts_fresh_and_rejects_stale_tampered_missing_and_
     let main_file = dir.path().join("main.fab");
     let decoy = dir.path().join("decoy.fab");
 
-    fs::write(&helper, "@ public\nfn value() → int {\n    return 10\n}\n").expect("write helper");
+    fs::write(
+        &helper,
+        "@ public\nfn value() → signed {\n    return 10\n}\n",
+    )
+    .expect("write helper");
     fs::write(
         &main_file,
-        "import from \"./helper\" let helper\n\nmain {\n    let int v ← helper.value()\n    assert v ≻ 0\n}\n",
+        "import from \"./helper\" let helper\n\nmain {\n    let signed v ← helper.value()\n    assert v ≻ 0\n}\n",
     )
     .expect("write main");
 
@@ -496,7 +504,7 @@ fn portable_hir_verify_hir_accepts_fresh_and_rejects_stale_tampered_missing_and_
     // 3. Provider body-only edit with unchanged exported interface stays fresh.
     fs::write(
         &helper,
-        "@ public\nfn value() → int {\n    # comment only\n    return 20\n}\n",
+        "@ public\nfn value() → signed {\n    # comment only\n    return 20\n}\n",
     )
     .expect("write body-only helper edit");
     let verify_body_edit = run_faber(&["check", "--verify-hir", main_arg]);
@@ -509,7 +517,7 @@ fn portable_hir_verify_hir_accepts_fresh_and_rejects_stale_tampered_missing_and_
     // 4. Imported exported-interface change must fail verification as stale.
     fs::write(
         &helper,
-        "@ public\nfn value() → int {\n    return 20\n}\n@ public\nfn extra() → int {\n    return 1\n}\n",
+        "@ public\nfn value() → signed {\n    return 20\n}\n@ public\nfn extra() → signed {\n    return 1\n}\n",
     )
     .expect("write interface-changing helper edit");
     let verify_stale_import = run_faber(&["check", "--verify-hir", main_arg]);
@@ -524,7 +532,11 @@ fn portable_hir_verify_hir_accepts_fresh_and_rejects_stale_tampered_missing_and_
     );
 
     // Restore helper to match fresh_bytes.
-    fs::write(&helper, "@ public\nfn value() → int {\n    return 10\n}\n").expect("restore helper");
+    fs::write(
+        &helper,
+        "@ public\nfn value() → signed {\n    return 10\n}\n",
+    )
+    .expect("restore helper");
 
     // 5. Stale source body edit must fail verification.
     let stale_source = fresh_bytes.replace("assert v ≻ 0", "assert v ≻ 1");
@@ -542,7 +554,7 @@ fn portable_hir_verify_hir_accepts_fresh_and_rejects_stale_tampered_missing_and_
     // 6. Valid-but-tampered canonical payload WITH the original matching stamp must fail!
     fs::write(
         &decoy,
-        "main {\n    let int x ← 999\n    assert x ≡ 999\n}\n",
+        "main {\n    let signed x ← 999\n    assert x ≡ 999\n}\n",
     )
     .expect("write decoy");
     let decoy_debug = run_faber(&["debug", "hir", decoy.to_str().expect("utf-8 decoy")]);

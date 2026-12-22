@@ -44,8 +44,8 @@ fn quieta(f32 x) → f32 {
     return n
 }
 
-fn hosta(int seed) → int {
-    mut int n ← 0
+fn hosta(signed seed) → signed {
+    mut signed n ← 0
     if seed ≡ 1 { n ← 1 }
     if seed ≡ 2 { n ← 2 }
     if seed ≡ 3 { n ← 3 }
@@ -54,8 +54,8 @@ fn hosta(int seed) → int {
     return n
 }
 
-fn brancha(int seed) → int {
-    mut int n ← 0
+fn brancha(signed seed) → signed {
+    mut signed n ← 0
     if seed ≡ 1 { n ← 1 }
     if seed ≡ 2 { n ← 2 }
     if seed ≡ 3 { n ← 3 }

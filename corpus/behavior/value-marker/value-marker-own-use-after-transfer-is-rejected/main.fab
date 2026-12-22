@@ -8,8 +8,8 @@ diagnostics = ["E1528"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> a ← own [1, 2, 3]
-    sit lista<numerus> b ← own a
+    sit lista<signatus> a ← own [1, 2, 3]
+    sit lista<signatus> b ← own a
     console.out ⇇ "§\n"(a)
     console.out ⇇ "§\n"(b)
 }

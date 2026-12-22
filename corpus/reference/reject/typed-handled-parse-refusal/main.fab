@@ -21,6 +21,6 @@ main {
             throw variant ConversionFault.Failed { from = "text", to = "int" }
         }
 
-        "xx" ↦ int
+        "xx" ↦ signed
     }
 }

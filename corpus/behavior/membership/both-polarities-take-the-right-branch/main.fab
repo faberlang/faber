@@ -11,7 +11,7 @@ importa ex "norma:console"
 # A present member hits under ∈ and misses under ∉; an absent member is
 # the mirror: exactly the two hits print.
 incipit {
-    sit lista<numerus> xs ← [1, 2]
+    sit lista<signatus> xs ← [1, 2]
 
     si 1 ∈ xs {
         console.out ⇇ "§\n"("hit")

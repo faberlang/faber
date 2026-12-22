@@ -13,8 +13,8 @@ class Box<T> {
 }
 
 main {
-    mut Box<int> source ← Box { values = [1, 2] }
-    mut Box<int> copied ← copy source
+    mut Box<signed> source ← Box { values = [1, 2] }
+    mut Box<signed> copied ← copy source
     copied.values[0] ← 9
     source.values[1] ← 8
     console.out ⇇ "§\n"(source.values[0])

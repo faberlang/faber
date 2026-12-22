@@ -8,10 +8,10 @@ check_only = true
 +++ faber
 genus Persona {
     varia textus nomen
-    varia numerus aetas
+    varia signatus aetas
 }
 
-functio muta() → numerus ⇥ textus {
+functio muta() → signatus ⇥ textus {
     varia Persona p ← Persona { nomen = "Ada", aetas = 36 }
     p.aetas ↤ "37"
     redde p.aetas

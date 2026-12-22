@@ -48,7 +48,7 @@ import from "norma:console"
 #   is 3), then `risky(-1)` throws "negative input" with no handler in sight:
 #   the program traps with that message.
 
-fn risky(int n) → int ⇥ string {
+fn risky(signed n) → signed ⇥ string {
     if n ≺ 0 {
         throw "negative input"
     }
@@ -58,7 +58,7 @@ fn risky(int n) → int ⇥ string {
 
 main {
     console.out ⇇ "§\n"(risky(1) + 1)
-    let int x ← risky(-1)
+    let signed x ← risky(-1)
     console.out ⇇ "§\n"(x)
     console.out ⇇ "§\n"(99)
 }

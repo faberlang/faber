@@ -10,7 +10,7 @@ import from "norma:console"
 
 # A call result compared to different literals in one condition: each call is a
 # fresh number, not a narrowed binding.
-fn counter() → int {
+fn counter() → signed {
     console.out ⇇ "§\n"("call")
     return 2
 }

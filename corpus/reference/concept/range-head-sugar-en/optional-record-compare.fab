@@ -17,8 +17,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Pair {
-    let int x
-    let int ∪ none y
+    let signed x
+    let signed ∪ none y
 }
 
 main {

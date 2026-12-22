@@ -19,97 +19,97 @@ import from "./protocol"
 # ---------------------------------------------------------------------------
 
 @ public
-const int TY_ERR = 0
+const signed TY_ERR = 0
 
 @ public
-const int TY_INT = 1
+const signed TY_INT = 1
 
 @ public
-const int TY_WIDE = 2
+const signed TY_WIDE = 2
 
 @ public
-const int TY_FLOAT = 3
+const signed TY_FLOAT = 3
 
 @ public
-const int TY_SINGLE = 4
+const signed TY_SINGLE = 4
 
 @ public
-const int TY_BOOL = 5
+const signed TY_BOOL = 5
 
 @ public
-const int TY_TEXT = 6
+const signed TY_TEXT = 6
 
 @ public
-const int TY_VOID = 7
+const signed TY_VOID = 7
 
 @ public
-const int TY_NARROW = 8
+const signed TY_NARROW = 8
 
 @ public
-const int TY_ENUM = 9
+const signed TY_ENUM = 9
 
 @ public
-const int TY_RECORD = 10
+const signed TY_RECORD = 10
 
 @ public
-const int TY_OPTION = 11
+const signed TY_OPTION = 11
 
 # Narrow integer width tags (stored in `Ty.sub`).
 @ public
-const int NARROW_I8 = 1
+const signed NARROW_I8 = 1
 
 @ public
-const int NARROW_I16 = 2
+const signed NARROW_I16 = 2
 
 @ public
-const int NARROW_I32 = 3
+const signed NARROW_I32 = 3
 
 @ public
-const int NARROW_U8 = 4
+const signed NARROW_U8 = 4
 
 @ public
-const int NARROW_U16 = 5
+const signed NARROW_U16 = 5
 
 @ public
-const int NARROW_U32 = 6
+const signed NARROW_U32 = 6
 
 # Optional payload tags (stored in `Ty.sub`; `Ty.index` holds narrow/enum/record id).
 @ public
-const int OPT_INT = 1
+const signed OPT_INT = 1
 
 @ public
-const int OPT_WIDE = 2
+const signed OPT_WIDE = 2
 
 @ public
-const int OPT_NARROW = 3
+const signed OPT_NARROW = 3
 
 @ public
-const int OPT_ENUM = 4
+const signed OPT_ENUM = 4
 
 @ public
-const int OPT_RECORD = 5
+const signed OPT_RECORD = 5
 
 @ public
-const int OPT_FLOAT = 6
+const signed OPT_FLOAT = 6
 
 @ public
-const int OPT_SINGLE = 7
+const signed OPT_SINGLE = 7
 
 @ public
-const int OPT_BOOL = 8
+const signed OPT_BOOL = 8
 
 @ public
-const int OPT_TEXT = 9
+const signed OPT_TEXT = 9
 
 @ public
 class Ty {
-    let int kind
-    let int sub
-    let int index
+    let signed kind
+    let signed sub
+    let signed index
     let string err_issue
     let string err_shape
 
-    fn record_index() → int {
+    fn record_index() → signed {
         if self.kind ≡ TY_RECORD or (self.kind ≡ TY_OPTION and self.sub ≡ OPT_RECORD) then return self.index
 
         return -1
@@ -168,27 +168,27 @@ class Ty {
 }
 
 @ public
-fn ty_simple(int kind) → Ty {
+fn ty_simple(signed kind) → Ty {
     return Ty { kind ← kind, sub ← 0, index ← -1, err_issue ← "", err_shape ← "" }
 }
 
 @ public
-fn ty_narrow(int narrow) → Ty {
+fn ty_narrow(signed narrow) → Ty {
     return Ty { kind ← TY_NARROW, sub ← narrow, index ← -1, err_issue ← "", err_shape ← "" }
 }
 
 @ public
-fn ty_enum(int idx) → Ty {
+fn ty_enum(signed idx) → Ty {
     return Ty { kind ← TY_ENUM, sub ← 0, index ← idx, err_issue ← "", err_shape ← "" }
 }
 
 @ public
-fn ty_record(int idx) → Ty {
+fn ty_record(signed idx) → Ty {
     return Ty { kind ← TY_RECORD, sub ← 0, index ← idx, err_issue ← "", err_shape ← "" }
 }
 
 @ public
-fn ty_option(int payload_kind, int idx) → Ty {
+fn ty_option(signed payload_kind, signed idx) → Ty {
     return Ty { kind ← TY_OPTION, sub ← payload_kind, index ← idx, err_issue ← "", err_shape ← "" }
 }
 
@@ -221,7 +221,7 @@ fn opt_of_ty(Ty inner) → Ty ∪ none {
 }
 
 @ public
-fn narrow_pascal(int narrow) → string {
+fn narrow_pascal(signed narrow) → string {
     let list<string> table ← ["Int64", "ShortInt", "SmallInt", "LongInt", "Byte", "Word", "LongWord"]
 
     if narrow ≽ 1 and narrow ≼ 6 then return table[narrow]
@@ -230,8 +230,8 @@ fn narrow_pascal(int narrow) → string {
 }
 
 @ public
-fn narrow_lo(int narrow) → int {
-    let list<int> table ← [0, -128, -32768, -2147483648, 0, 0, 0]
+fn narrow_lo(signed narrow) → signed {
+    let list<signed> table ← [0, -128, -32768, -2147483648, 0, 0, 0]
 
     if narrow ≽ 1 and narrow ≼ 6 then return table[narrow]
 
@@ -239,8 +239,8 @@ fn narrow_lo(int narrow) → int {
 }
 
 @ public
-fn narrow_hi(int narrow) → int {
-    let list<int> table ← [0, 127, 32767, 2147483647, 255, 65535, 4294967295]
+fn narrow_hi(signed narrow) → signed {
+    let list<signed> table ← [0, 127, 32767, 2147483647, 255, 65535, 4294967295]
 
     if narrow ≽ 1 and narrow ≼ 6 then return table[narrow]
 
@@ -248,7 +248,7 @@ fn narrow_hi(int narrow) → int {
 }
 
 @ public
-fn narrow_name(int narrow) → string {
+fn narrow_name(signed narrow) → string {
     let list<string> table ← ["i64", "i8", "i16", "i32", "u8", "u16", "u32"]
 
     if narrow ≽ 1 and narrow ≼ 6 then return table[narrow]
@@ -257,7 +257,7 @@ fn narrow_name(int narrow) → string {
 }
 
 @ public
-fn narrow_fits(int from_n, int to_n) → bool {
+fn narrow_fits(signed from_n, signed to_n) → bool {
     return narrow_lo(from_n) ≽ narrow_lo(to_n) and narrow_hi(from_n) ≼ narrow_hi(to_n)
 }
 
@@ -267,14 +267,14 @@ fn narrow_fits(int from_n, int to_n) → bool {
 
 @ public
 class EnumMember {
-    let int def_id
+    let signed def_id
     let string raw_name
     let string pascal_name
 }
 
 @ public
 class EnumInfo {
-    let int def_id
+    let signed def_id
     let string pascal
     let list<EnumMember> members
     let string opt_type
@@ -297,7 +297,7 @@ class RecordField {
 
 @ public
 class RecordInfo {
-    let int def_id
+    let signed def_id
     let string pascal
     let list<RecordField> fields
     let bool shared
@@ -317,13 +317,13 @@ class RecordInfo {
 @ public
 class NamedItem {
     let bool is_enum
-    let int enum_idx
-    let int record_idx
+    let signed enum_idx
+    let signed record_idx
 }
 
 @ public
 class NamedTypes {
-    mut map<string, int> by_def
+    mut map<string, signed> by_def
     mut list<NamedItem> items
     mut list<EnumInfo> enums
     mut list<RecordInfo> records
@@ -349,7 +349,7 @@ class NamedTypes {
         }
     }
 
-    fn pascal_name(int item_idx) → string {
+    fn pascal_name(signed item_idx) → string {
         let NamedItem it ← self.items[item_idx]
 
         if it.is_enum then return self.enums[it.enum_idx].pascal
@@ -357,7 +357,7 @@ class NamedTypes {
         return self.records[it.record_idx].pascal
     }
 
-    fn optional_pascal(int item_idx) → string {
+    fn optional_pascal(signed item_idx) → string {
         let NamedItem it ← self.items[item_idx]
 
         if it.is_enum then return self.enums[it.enum_idx].opt_type
@@ -365,7 +365,7 @@ class NamedTypes {
         return self.records[it.record_idx].opt_type
     }
 
-    fn optional_equal_name(int item_idx) → string {
+    fn optional_equal_name(signed item_idx) → string {
         let NamedItem it ← self.items[item_idx]
 
         if it.is_enum then return self.enums[it.enum_idx].opt_equal
@@ -373,7 +373,7 @@ class NamedTypes {
         return self.records[it.record_idx].opt_equal
     }
 
-    fn optional_some_name(int item_idx) → string {
+    fn optional_some_name(signed item_idx) → string {
         let NamedItem it ← self.items[item_idx]
 
         if it.is_enum then return self.enums[it.enum_idx].opt_some
@@ -381,31 +381,31 @@ class NamedTypes {
         return self.records[it.record_idx].opt_some
     }
 
-    fn record_of(int def_id) → Ty ∪ none {
+    fn record_of(signed def_id) → Ty ∪ none {
         let string key ← "§"(def_id)
 
         if self.by_def.get(key) ⊨ none then return null
 
-        let int idx ← self.by_def[key]
+        let signed idx ← self.by_def[key]
 
         if ¬self.items[idx].is_enum then return ty_record(idx)
 
         return null
     }
 
-    fn enum_of(int def_id) → Ty ∪ none {
+    fn enum_of(signed def_id) → Ty ∪ none {
         let string key ← "§"(def_id)
 
         if self.by_def.get(key) ⊨ none then return null
 
-        let int idx ← self.by_def[key]
+        let signed idx ← self.by_def[key]
 
         if self.items[idx].is_enum then return ty_enum(idx)
 
         return null
     }
 
-    fn get_enum(int item_idx) → EnumInfo ∪ none {
+    fn get_enum(signed item_idx) → EnumInfo ∪ none {
         if item_idx ≺ 0 or item_idx ≽ self.items.length() then return null
 
         let NamedItem it ← self.items[item_idx]
@@ -415,7 +415,7 @@ class NamedTypes {
         return self.enums[it.enum_idx]
     }
 
-    fn get_record(int item_idx) → RecordInfo ∪ none {
+    fn get_record(signed item_idx) → RecordInfo ∪ none {
         if item_idx ≺ 0 or item_idx ≽ self.items.length() then return null
 
         let NamedItem it ← self.items[item_idx]
@@ -433,7 +433,7 @@ class NamedTypes {
         return false
     }
 
-    fn is_shared_ref_record(int idx) → bool {
+    fn is_shared_ref_record(signed idx) → bool {
         let RecordInfo ∪ none ro ← self.get_record(idx)
 
         if ro ⊨ none then return false
@@ -442,7 +442,7 @@ class NamedTypes {
         return r.shared_ref
     }
 
-    fn is_unshared_mutable_record(int idx) → bool {
+    fn is_unshared_mutable_record(signed idx) → bool {
         let RecordInfo ∪ none ro ← self.get_record(idx)
 
         if ro ⊨ none then return false
@@ -451,8 +451,8 @@ class NamedTypes {
         return r.shared and ¬r.shared_ref
     }
 
-    fn nested_refs(Ty cls) → int {
-        let int idx ← cls.record_index()
+    fn nested_refs(Ty cls) → signed {
+        let signed idx ← cls.record_index()
 
         if idx ≺ 0 then return 0
 
@@ -461,10 +461,10 @@ class NamedTypes {
         if rec_opt ⊨ none then return 0
 
         let RecordInfo rec ↤ rec_opt
-        mut int count ← 0
+        mut signed count ← 0
 
         for from rec.fields let f {
-            let int nested_idx ← f.ty.record_index()
+            let signed nested_idx ← f.ty.record_index()
 
             if nested_idx ≺ 0 then continue
 
@@ -481,7 +481,7 @@ class NamedTypes {
     }
 
     fn needs_copy(Ty cls) → bool {
-        mut int idx ← -1
+        mut signed idx ← -1
 
         if cls.kind ≡ TY_RECORD {
             idx ← cls.index
@@ -502,7 +502,7 @@ class NamedTypes {
     }
 
     fn is_shared_ref_class(Ty cls) → bool {
-        mut int idx ← -1
+        mut signed idx ← -1
 
         if cls.kind ≡ TY_RECORD {
             idx ← cls.index
@@ -522,7 +522,7 @@ class NamedTypes {
         return rec.shared_ref
     }
 
-    fn find_enum_member_by_def(int variant_def) → int {
+    fn find_enum_member_by_def(signed variant_def) → signed {
         for range 0 ‥ self.items.length() let idx {
             let NamedItem it ← self.items[idx]
 
@@ -538,7 +538,7 @@ class NamedTypes {
         return -1
     }
 
-    fn find_enum_member_pascal(int variant_def) → string {
+    fn find_enum_member_pascal(signed variant_def) → string {
         for from self.enums let info {
             for from info.members let m {
                 if m.def_id ≡ variant_def then return m.pascal_name
@@ -618,7 +618,7 @@ class NamedTypes {
         return lines.join("")
     }
 
-    fn emit_record_type_decl(int idx, RecordInfo info, mut list<string> lines) → void {
+    fn emit_record_type_decl(signed idx, RecordInfo info, mut list<string> lines) → void {
         if info.shared_ref {
             lines.append("  § = interface(IInterface)\n"(info.pascal))
             lines.append("    ['{EFB40000-0000-0000-0000-§}']\n"(names.hex12_upper(idx)))
@@ -742,12 +742,12 @@ class NamedTypes {
         }
     }
 
-    fn emit_record_copy_helpers(int idx, RecordInfo info, mut list<string> lines) → void {
+    fn emit_record_copy_helpers(signed idx, RecordInfo info, mut list<string> lines) → void {
         let Ty rec_ty ← ty_record(idx)
 
         if ¬self.needs_copy(rec_ty) then return
 
-        let int nested_cnt ← self.nested_refs(rec_ty)
+        let signed nested_cnt ← self.nested_refs(rec_ty)
 
         if self.copy_context.length() ≻ 0 {
             self.emit_record_copy_memo(idx, info, mut lines)
@@ -765,7 +765,7 @@ class NamedTypes {
         }
     }
 
-    fn emit_record_helpers(int idx, RecordInfo info, mut list<string> lines) → void {
+    fn emit_record_helpers(signed idx, RecordInfo info, mut list<string> lines) → void {
         if info.shared_ref {
             self.emit_shared_ref_accessors(info, mut lines)
         }
@@ -801,7 +801,7 @@ class NamedTypes {
         return when shared_ref then raw_v else ""
     }
 
-    fn emit_record_copy_memo(int idx, RecordInfo info, mut list<string> lines) → void {
+    fn emit_record_copy_memo(signed idx, RecordInfo info, mut list<string> lines) → void {
         lines.append("function §(v: §; var ctx: §): §;\n"(info.copy_memo, info.pascal, self.copy_context, info.pascal))
 
         if info.shared_ref {
@@ -871,13 +871,13 @@ fn empty_named_types() → NamedTypes {
 # Type-table queries and classification
 # ---------------------------------------------------------------------------
 
-fn type_node_of(list<int> type_nodes, int ty_id) → int {
+fn type_node_of(list<signed> type_nodes, signed ty_id) → signed {
     if ty_id ≺ 0 or ty_id ≽ type_nodes.length() then return -1
 
     return type_nodes[ty_id]
 }
 
-fn ref_mode_matches(int ref_mode, string mode) → bool {
+fn ref_mode_matches(signed ref_mode, string mode) → bool {
     if ref_mode ≡ 3 then return true
 
     if ref_mode ≡ 1 then return mode ≡ "copy"
@@ -887,9 +887,9 @@ fn ref_mode_matches(int ref_mode, string mode) → bool {
     return false
 }
 
-fn unwrap_one_step(sexp.Tree tree, int tnode, int ref_mode, bool unwrap_opt) → int {
+fn unwrap_one_step(sexp.Tree tree, signed tnode, signed ref_mode, bool unwrap_opt) → signed {
     let string tag ← hir.head_sym(tree, tnode)
-    let list<int> ks ← sexp.kids_of(tree, tnode)
+    let list<signed> ks ← sexp.kids_of(tree, tnode)
 
     if tag ≡ "alias" and ks.length() ≽ 3 then return hir.parse_int_atom(tree, ks[2])
 
@@ -904,15 +904,15 @@ fn unwrap_one_step(sexp.Tree tree, int tnode, int ref_mode, bool unwrap_opt) →
 
 # Unwrap `alias`, optional `ref` modes (`0` = none, `1` = copy, `2` = copy/mutable,
 # `3` = any), and optional `option` wrappers, returning the final type sexp node.
-fn unwrap_type_node(sexp.Tree tree, list<int> type_nodes, int ty_id, int ref_mode, bool unwrap_opt) → int {
-    mut int cur ← ty_id
+fn unwrap_type_node(sexp.Tree tree, list<signed> type_nodes, signed ty_id, signed ref_mode, bool unwrap_opt) → signed {
+    mut signed cur ← ty_id
 
     for range 0 ‥ 32 {
-        let int tnode ← type_node_of(type_nodes, cur)
+        let signed tnode ← type_node_of(type_nodes, cur)
 
         if tnode ≺ 0 then return -1
 
-        let int next_id ← unwrap_one_step(tree, tnode, ref_mode, unwrap_opt)
+        let signed next_id ← unwrap_one_step(tree, tnode, ref_mode, unwrap_opt)
 
         if next_id ≺ 0 then return tnode
 
@@ -923,41 +923,41 @@ fn unwrap_type_node(sexp.Tree tree, list<int> type_nodes, int ty_id, int ref_mod
 }
 
 @ public
-fn is_copy_view(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
-    let int tnode ← unwrap_type_node(tree, type_nodes, ty_id, 0, false)
+fn is_copy_view(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → bool {
+    let signed tnode ← unwrap_type_node(tree, type_nodes, ty_id, 0, false)
 
     if tnode ≺ 0 or hir.head_sym(tree, tnode) ≢ "ref" then return false
 
-    let list<int> ks ← sexp.kids_of(tree, tnode)
+    let list<signed> ks ← sexp.kids_of(tree, tnode)
     return ks.length() ≽ 3 and sexp.text(tree, ks[1]) ≡ "copy"
 }
 
 @ public
-fn is_none_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
-    let int tnode ← type_node_of(type_nodes, ty_id)
+fn is_none_type(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → bool {
+    let signed tnode ← type_node_of(type_nodes, ty_id)
 
     if tnode ≺ 0 or hir.head_sym(tree, tnode) ≢ "primitive" then return false
 
-    let list<int> ks ← sexp.kids_of(tree, tnode)
+    let list<signed> ks ← sexp.kids_of(tree, tnode)
     return ks.length() ≽ 2 and sexp.text(tree, ks[1]) ≡ "none"
 }
 
 @ public
-fn is_single(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
-    let int tnode ← unwrap_type_node(tree, type_nodes, ty_id, 1, false)
+fn is_single(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → bool {
+    let signed tnode ← unwrap_type_node(tree, type_nodes, ty_id, 1, false)
 
     if tnode ≺ 0 or hir.head_sym(tree, tnode) ≢ "sized-numeric" then return false
 
-    let list<int> ks ← sexp.kids_of(tree, tnode)
+    let list<signed> ks ← sexp.kids_of(tree, tnode)
     return ks.length() ≽ 3 and sexp.text(tree, ks[1]) ≡ "float" and sexp.text(tree, ks[2]) ≡ "f32"
 }
 
 @ public
-fn is_single_operand(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
-    let int tnode ← type_node_of(type_nodes, ty_id)
+fn is_single_operand(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → bool {
+    let signed tnode ← type_node_of(type_nodes, ty_id)
 
     if tnode ≽ 0 and hir.head_sym(tree, tnode) ≡ "ref" {
-        let list<int> ks ← sexp.kids_of(tree, tnode)
+        let list<signed> ks ← sexp.kids_of(tree, tnode)
 
         if ks.length() ≽ 3 and sexp.text(tree, ks[1]) ≡ "mutable" {
             return is_single(tree, type_nodes, hir.parse_int_atom(tree, ks[2]))
@@ -968,12 +968,12 @@ fn is_single_operand(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
 }
 
 @ public
-fn exact_single_operand(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
-    let int tnode ← unwrap_type_node(tree, type_nodes, ty_id, 2, false)
+fn exact_single_operand(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → bool {
+    let signed tnode ← unwrap_type_node(tree, type_nodes, ty_id, 2, false)
 
     if tnode ≺ 0 or hir.head_sym(tree, tnode) ≢ "sized-numeric" then return false
 
-    let list<int> ks ← sexp.kids_of(tree, tnode)
+    let list<signed> ks ← sexp.kids_of(tree, tnode)
 
     if ks.length() ≺ 3 then return false
 
@@ -986,13 +986,13 @@ fn exact_single_operand(sexp.Tree tree, list<int> type_nodes, int ty_id) → boo
 }
 
 @ public
-fn is_double(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
-    let int tnode ← unwrap_type_node(tree, type_nodes, ty_id, 1, false)
+fn is_double(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → bool {
+    let signed tnode ← unwrap_type_node(tree, type_nodes, ty_id, 1, false)
 
     if tnode ≺ 0 then return false
 
     let string tag ← hir.head_sym(tree, tnode)
-    let list<int> ks ← sexp.kids_of(tree, tnode)
+    let list<signed> ks ← sexp.kids_of(tree, tnode)
 
     if tag ≡ "primitive" and ks.length() ≽ 2 and sexp.text(tree, ks[1]) ≡ "float" then return true
 
@@ -1000,13 +1000,13 @@ fn is_double(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
 }
 
 @ public
-fn is_raw_double_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
-    let int tnode ← type_node_of(type_nodes, ty_id)
+fn is_raw_double_type(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → bool {
+    let signed tnode ← type_node_of(type_nodes, ty_id)
 
     if tnode ≺ 0 then return false
 
     let string tag ← hir.head_sym(tree, tnode)
-    let list<int> ks ← sexp.kids_of(tree, tnode)
+    let list<signed> ks ← sexp.kids_of(tree, tnode)
 
     if tag ≡ "primitive" and ks.length() ≽ 2 and sexp.text(tree, ks[1]) ≡ "float" then return true
 
@@ -1014,13 +1014,13 @@ fn is_raw_double_type(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool 
 }
 
 @ public
-fn shares_a_line(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
-    let int tnode ← unwrap_type_node(tree, type_nodes, ty_id, 0, false)
+fn shares_a_line(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → bool {
+    let signed tnode ← unwrap_type_node(tree, type_nodes, ty_id, 0, false)
 
     if tnode ≺ 0 then return false
 
     let string tag ← hir.head_sym(tree, tnode)
-    let list<int> ks ← sexp.kids_of(tree, tnode)
+    let list<signed> ks ← sexp.kids_of(tree, tnode)
 
     if tag ≡ "primitive" and ks.length() ≽ 2 {
         let string p ← sexp.text(tree, ks[1])
@@ -1031,23 +1031,23 @@ fn shares_a_line(sexp.Tree tree, list<int> type_nodes, int ty_id) → bool {
 }
 
 # Check whether an expression's operand is a native fixed integer other than u64.
-fn is_native_non_u64_int(sexp.Tree tree, list<int> type_nodes, int expr_node) → bool {
-    let int ty_id ← hir.expr_ty(tree, expr_node)
-    let int tnode ← unwrap_type_node(tree, type_nodes, ty_id, 3, false)
+fn is_native_non_u64_int(sexp.Tree tree, list<signed> type_nodes, signed expr_node) → bool {
+    let signed ty_id ← hir.expr_ty(tree, expr_node)
+    let signed tnode ← unwrap_type_node(tree, type_nodes, ty_id, 3, false)
 
     if tnode ≺ 0 then return false
 
     let string tag ← hir.head_sym(tree, tnode)
-    let list<int> ks ← sexp.kids_of(tree, tnode)
+    let list<signed> ks ← sexp.kids_of(tree, tnode)
 
     if tag ≡ "primitive" and ks.length() ≽ 2 and sexp.text(tree, ks[1]) ≡ "int" then return true
 
     if tag ≢ "sized-numeric" or ks.length() ≺ 3 or sexp.text(tree, ks[1]) ≢ "int" then return false
 
-    let int wnode ← ks[2]
+    let signed wnode ← ks[2]
 
     if sexp.is_list(tree, wnode) {
-        let int ek ← hir.expr_kind(tree, expr_node)
+        let signed ek ← hir.expr_kind(tree, expr_node)
         return ek ≽ 0 and hir.head_sym(tree, ek) ≡ "path" and hir.head_sym(tree, wnode) ≡ "signed-bits"
     }
 
@@ -1056,13 +1056,13 @@ fn is_native_non_u64_int(sexp.Tree tree, list<int> type_nodes, int expr_node) �
 }
 
 @ public
-fn can_fuse_trapping_int_store(sexp.Tree tree, list<int> type_nodes, int expr_node) → bool {
-    let int k ← hir.expr_kind(tree, expr_node)
+fn can_fuse_trapping_int_store(sexp.Tree tree, list<signed> type_nodes, signed expr_node) → bool {
+    let signed k ← hir.expr_kind(tree, expr_node)
 
     if k ≺ 0 then return false
 
     let string tag ← hir.head_sym(tree, k)
-    let list<int> ks ← sexp.kids_of(tree, k)
+    let list<signed> ks ← sexp.kids_of(tree, k)
 
     if tag ≡ "binary" and ks.length() ≽ 4 {
         let string bop ← sexp.text(tree, ks[1])
@@ -1084,20 +1084,20 @@ fn can_fuse_trapping_int_store(sexp.Tree tree, list<int> type_nodes, int expr_no
 # Return the signed wide-int bit width (`>= 65`) if `ty_id` is a wide integer,
 # or `0` otherwise.
 @ public
-fn wide_int_bits(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
-    let int tnode ← unwrap_type_node(tree, type_nodes, ty_id, 3, false)
+fn wide_int_bits(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → signed {
+    let signed tnode ← unwrap_type_node(tree, type_nodes, ty_id, 3, false)
 
     if tnode ≺ 0 or hir.head_sym(tree, tnode) ≢ "sized-numeric" then return 0
 
-    let list<int> ks ← sexp.kids_of(tree, tnode)
+    let list<signed> ks ← sexp.kids_of(tree, tnode)
 
     if ks.length() ≺ 3 or sexp.text(tree, ks[1]) ≢ "int" or ¬sexp.is_list(tree, ks[2]) then return 0
 
     let string wtag ← hir.head_sym(tree, ks[2])
-    let list<int> wks ← sexp.kids_of(tree, ks[2])
+    let list<signed> wks ← sexp.kids_of(tree, ks[2])
 
     if (wtag ≡ "signed-bits" or wtag ≡ "unsigned-bits") and wks.length() ≽ 2 {
-        let int b ← hir.parse_int_atom(tree, wks[1])
+        let signed b ← hir.parse_int_atom(tree, wks[1])
 
         if b ≽ 65 then return b
     }
@@ -1105,7 +1105,7 @@ fn wide_int_bits(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
     return 0
 }
 
-fn narrow_from_name(string w) → int {
+fn narrow_from_name(string w) → signed {
     switch w {
         case "i8" { return NARROW_I8 }
         case "i16" { return NARROW_I16 }
@@ -1117,9 +1117,9 @@ fn narrow_from_name(string w) → int {
     }
 }
 
-fn describe_unsupported_type(sexp.Tree tree, int tnode) → string {
+fn describe_unsupported_type(sexp.Tree tree, signed tnode) → string {
     let string tag ← hir.head_sym(tree, tnode)
-    let list<int> ks ← hir.kids_or_empty(tree, tnode)
+    let list<signed> ks ← hir.kids_or_empty(tree, tnode)
 
     switch tag {
         case "array" { return "list type" }
@@ -1157,13 +1157,13 @@ fn describe_unsupported_type(sexp.Tree tree, int tnode) → string {
     }
 }
 
-fn classify_bit_width_int(sexp.Tree tree, int wnode) → Ty {
+fn classify_bit_width_int(sexp.Tree tree, signed wnode) → Ty {
     let string wtag ← hir.head_sym(tree, wnode)
-    let list<int> wks ← hir.kids_or_empty(tree, wnode)
+    let list<signed> wks ← hir.kids_or_empty(tree, wnode)
 
     if wks.length() ≺ 2 then return ty_err(protocol.ISSUE_NOT_YET, "sized integer type (only i8 through i64 and u8 through u32)")
 
-    let int bits ← hir.parse_int_atom(tree, wks[1])
+    let signed bits ← hir.parse_int_atom(tree, wks[1])
 
     if wtag ≡ "signed-bits" {
         if bits ≽ 65 then return ty_simple(TY_WIDE)
@@ -1179,9 +1179,9 @@ fn classify_bit_width_int(sexp.Tree tree, int wnode) → Ty {
     return ty_err(protocol.ISSUE_NOT_YET, "sized integer type (only i8 through i64 and u8 through u32)")
 }
 
-fn classify_sized_numeric(sexp.Tree tree, int tnode, list<int> ks) → Ty {
+fn classify_sized_numeric(sexp.Tree tree, signed tnode, list<signed> ks) → Ty {
     let string prim ← sexp.text(tree, ks[1])
-    let int wnode ← ks[2]
+    let signed wnode ← ks[2]
 
     if prim ≡ "int" {
         if ¬sexp.is_list(tree, wnode) {
@@ -1189,7 +1189,7 @@ fn classify_sized_numeric(sexp.Tree tree, int tnode, list<int> ks) → Ty {
 
             if w ≡ "i64" then return ty_simple(TY_INT)
 
-            let int n ← narrow_from_name(w)
+            let signed n ← narrow_from_name(w)
 
             if n ≻ 0 then return ty_narrow(n)
 
@@ -1206,7 +1206,7 @@ fn classify_sized_numeric(sexp.Tree tree, int tnode, list<int> ks) → Ty {
     return ty_err(protocol.ISSUE_NOT_YET, describe_unsupported_type(tree, tnode))
 }
 
-fn classify_option(sexp.Tree tree, list<int> type_nodes, NamedTypes named, int inner_id) → Ty {
+fn classify_option(sexp.Tree tree, list<signed> type_nodes, NamedTypes named, signed inner_id) → Ty {
     if is_single(tree, type_nodes, inner_id) then return ty_option(OPT_SINGLE, -1)
 
     let Ty payload ← classify(tree, type_nodes, named, inner_id)
@@ -1257,8 +1257,8 @@ fn classify_primitive(string p) → Ty {
     }
 }
 
-fn classify_named_def(sexp.Tree tree, NamedTypes named, string tag, int def_node) → Ty {
-    let int def_id ← hir.decode_def_id(tree, def_node)
+fn classify_named_def(sexp.Tree tree, NamedTypes named, string tag, signed def_node) → Ty {
+    let signed def_id ← hir.decode_def_id(tree, def_node)
 
     if tag ≡ "struct" {
         let Ty ∪ none rec ← named.record_of(def_id)
@@ -1282,13 +1282,13 @@ fn classify_named_def(sexp.Tree tree, NamedTypes named, string tag, int def_node
 }
 
 @ public
-fn classify(sexp.Tree tree, list<int> type_nodes, NamedTypes named, int ty_id) → Ty {
-    let int tnode ← unwrap_type_node(tree, type_nodes, ty_id, 1, false)
+fn classify(sexp.Tree tree, list<signed> type_nodes, NamedTypes named, signed ty_id) → Ty {
+    let signed tnode ← unwrap_type_node(tree, type_nodes, ty_id, 1, false)
 
     if tnode ≺ 0 then return ty_err(protocol.ISSUE_UNSUPPORTED, "invalid type id")
 
     let string tag ← hir.head_sym(tree, tnode)
-    let list<int> ks ← sexp.kids_of(tree, tnode)
+    let list<signed> ks ← sexp.kids_of(tree, tnode)
 
     if tag ≡ "primitive" and ks.length() ≽ 2 then return classify_primitive(sexp.text(tree, ks[1]))
 
@@ -1317,13 +1317,13 @@ fn gate_fail(string issue, string marker, string msg) → GateResult {
     return GateResult { ok ← false, issue ← issue, shape ← marker, message ← msg }
 }
 
-fn decode_width_marker(sexp.Tree tree, int wnode) → string {
+fn decode_width_marker(sexp.Tree tree, signed wnode) → string {
     if wnode ≺ 0 then return "unknown"
 
     if ¬sexp.is_list(tree, wnode) then return sexp.text(tree, wnode)
 
     let string tag ← hir.head_sym(tree, wnode)
-    let list<int> ks ← sexp.kids_of(tree, wnode)
+    let list<signed> ks ← sexp.kids_of(tree, wnode)
 
     if tag ≡ "signed-bits" and ks.length() ≽ 2 then return "i§"(hir.parse_int_atom(tree, ks[1]))
 
@@ -1336,29 +1336,29 @@ fn gate_ok() → GateResult {
     return GateResult { ok ← true, issue ← "", shape ← "", message ← "" }
 }
 
-fn width_node_of(sexp.Tree tree, int tnode, string tag) → int {
+fn width_node_of(sexp.Tree tree, signed tnode, string tag) → signed {
     if tag ≢ "sized-numeric" and tag ≢ "modular-word" and tag ≢ "saturating-word" then return -1
 
-    let list<int> ks ← sexp.kids_of(tree, tnode)
-    let int widx ← when tag ≡ "sized-numeric" then 2 else 1
+    let list<signed> ks ← sexp.kids_of(tree, tnode)
+    let signed widx ← when tag ≡ "sized-numeric" then 2 else 1
 
     if ks.length() ≼ widx or ¬sexp.is_list(tree, ks[widx]) then return -1
 
     return ks[widx]
 }
 
-fn check_type_node_width(sexp.Tree tree, int tnode) → GateResult {
+fn check_type_node_width(sexp.Tree tree, signed tnode) → GateResult {
     let string tag ← hir.head_sym(tree, tnode)
-    let int wnode ← width_node_of(tree, tnode, tag)
+    let signed wnode ← width_node_of(tree, tnode, tag)
 
     if wnode ≺ 0 then return gate_ok()
 
     let string wtag ← hir.head_sym(tree, wnode)
-    let list<int> wks ← sexp.kids_of(tree, wnode)
+    let list<signed> wks ← sexp.kids_of(tree, wnode)
 
     if (wtag ≢ "signed-bits" and wtag ≢ "unsigned-bits") or wks.length() ≺ 2 then return gate_ok()
 
-    let int b ← hir.parse_int_atom(tree, wks[1])
+    let signed b ← hir.parse_int_atom(tree, wks[1])
     let string m ← decode_width_marker(tree, wnode)
 
     if b ≻ 0 and b ≺ 64 {
@@ -1373,15 +1373,15 @@ fn check_type_node_width(sexp.Tree tree, int tnode) → GateResult {
 }
 
 @ public
-fn check_int_width_gate(sexp.Tree tree, int artifact_id, list<int> type_nodes) → GateResult {
-    let int aw_node ← hir.type_table_provenance_node(tree, artifact_id, "authored-wide-int")
+fn check_int_width_gate(sexp.Tree tree, signed artifact_id, list<signed> type_nodes) → GateResult {
+    let signed aw_node ← hir.type_table_provenance_node(tree, artifact_id, "authored-wide-int")
 
     if aw_node ≽ 0 {
         let string m ← decode_width_marker(tree, aw_node)
         return gate_fail(protocol.ISSUE_WIDE_INT, m, "the wide integer width `§` has no carrier on the HirPascal target"(m))
     }
 
-    let int ao_node ← hir.type_table_provenance_node(tree, artifact_id, "authored-over-128-int")
+    let signed ao_node ← hir.type_table_provenance_node(tree, artifact_id, "authored-over-128-int")
 
     if ao_node ≽ 0 {
         let string m ← decode_width_marker(tree, ao_node)
@@ -1401,28 +1401,28 @@ fn check_int_width_gate(sexp.Tree tree, int artifact_id, list<int> type_nodes) �
 # Building `NamedTypes` from module items
 # ---------------------------------------------------------------------------
 
-fn unwrap_nested_struct_def(sexp.Tree tree, list<int> type_nodes, int ty_id) → int {
-    let int tnode ← unwrap_type_node(tree, type_nodes, ty_id, 1, true)
+fn unwrap_nested_struct_def(sexp.Tree tree, list<signed> type_nodes, signed ty_id) → signed {
+    let signed tnode ← unwrap_type_node(tree, type_nodes, ty_id, 1, true)
 
     if tnode ≺ 0 or hir.head_sym(tree, tnode) ≢ "struct" then return -1
 
-    let list<int> ks ← sexp.kids_of(tree, tnode)
+    let list<signed> ks ← sexp.kids_of(tree, tnode)
     return when ks.length() ≽ 2 then hir.decode_def_id(tree, ks[1]) else -1
 }
 
-fn has_optional_struct_in_types(sexp.Tree tree, list<int> type_nodes, int target_def) → bool {
+fn has_optional_struct_in_types(sexp.Tree tree, list<signed> type_nodes, signed target_def) → bool {
     for from type_nodes let tnode {
         if hir.head_sym(tree, tnode) ≢ "option" then continue
 
-        let list<int> ks ← sexp.kids_of(tree, tnode)
+        let list<signed> ks ← sexp.kids_of(tree, tnode)
 
         if ks.length() ≺ 2 then continue
 
-        let int inner ← unwrap_type_node(tree, type_nodes, hir.parse_int_atom(tree, ks[1]), 1, false)
+        let signed inner ← unwrap_type_node(tree, type_nodes, hir.parse_int_atom(tree, ks[1]), 1, false)
 
         if inner ≺ 0 or hir.head_sym(tree, inner) ≢ "struct" then continue
 
-        let list<int> iks ← sexp.kids_of(tree, inner)
+        let list<signed> iks ← sexp.kids_of(tree, inner)
 
         if iks.length() ≽ 2 and hir.decode_def_id(tree, iks[1]) ≡ target_def then return true
     }
@@ -1430,13 +1430,13 @@ fn has_optional_struct_in_types(sexp.Tree tree, list<int> type_nodes, int target
     return false
 }
 
-fn declare_enum(sexp.Tree tree, int def_id, int enum_node, mut NamedTypes out, names.Namer scope) → void {
-    let list<int> ks ← hir.kids_or_empty(tree, enum_node)
+fn declare_enum(sexp.Tree tree, signed def_id, signed enum_node, mut NamedTypes out, names.Namer scope) → void {
+    let list<signed> ks ← hir.kids_or_empty(tree, enum_node)
 
     if ks.length() ≺ 5 then return
 
-    let list<int> tparams ← hir.kids_or_empty(tree, ks[2])
-    let list<int> common ← hir.kids_or_empty(tree, ks[3])
+    let list<signed> tparams ← hir.kids_or_empty(tree, ks[2])
+    let list<signed> common ← hir.kids_or_empty(tree, ks[3])
 
     if tparams.length() ≻ 1 or common.length() ≻ 1 {
         out.fail_not_yet("generic enum or union with shared fields")
@@ -1445,7 +1445,7 @@ fn declare_enum(sexp.Tree tree, int def_id, int enum_node, mut NamedTypes out, n
 
     let string raw ← hir.unquote_string(tree, ks[1])
     let string pascal ← scope.claim(raw)
-    let list<int> vlist ← hir.kids_or_empty(tree, ks[4])
+    let list<signed> vlist ← hir.kids_or_empty(tree, ks[4])
     mut list<EnumMember> members ← []
     mut bool first ← true
 
@@ -1455,18 +1455,18 @@ fn declare_enum(sexp.Tree tree, int def_id, int enum_node, mut NamedTypes out, n
             continue
         }
 
-        let list<int> vks ← hir.kids_or_empty(tree, vnode)
+        let list<signed> vks ← hir.kids_or_empty(tree, vnode)
 
         if vks.length() ≺ 4 then continue
 
-        let list<int> vfields ← hir.kids_or_empty(tree, vks[3])
+        let list<signed> vfields ← hir.kids_or_empty(tree, vks[3])
 
         if vfields.length() ≻ 1 {
             out.fail_not_yet("union variant with a payload")
             return
         }
 
-        let int vdef ← hir.decode_def_id(tree, vks[1])
+        let signed vdef ← hir.decode_def_id(tree, vks[1])
         let string vraw ← hir.unquote_string(tree, vks[2])
         let string mname ← scope.claim("§_§"(raw, vraw))
         members.append(EnumMember { def_id ← vdef, raw_name ← vraw, pascal_name ← mname })
@@ -1477,8 +1477,8 @@ fn declare_enum(sexp.Tree tree, int def_id, int enum_node, mut NamedTypes out, n
     let string opt_some ← scope.claim("FaberOptSome_§"(raw))
     let string opt_present ← scope.claim("FaberOptPresent_§"(raw))
     let string opt_equal ← scope.claim("FaberOptEqual_§"(raw))
-    let int item_idx ← out.items.length()
-    let int enum_idx ← out.enums.length()
+    let signed item_idx ← out.items.length()
+    let signed enum_idx ← out.enums.length()
     out.by_def["§"(def_id)] ← item_idx
     out.enums.append(EnumInfo {
         def_id ← def_id,
@@ -1493,7 +1493,7 @@ fn declare_enum(sexp.Tree tree, int def_id, int enum_node, mut NamedTypes out, n
     out.items.append(NamedItem { is_enum ← true, enum_idx ← enum_idx, record_idx ← -1 })
 }
 
-fn check_field_meta(sexp.Tree tree, list<int> fks) → string {
+fn check_field_meta(sexp.Tree tree, list<signed> fks) → string {
     let string modifier ← when hir.is_nil(tree, fks[4]) then "" else sexp.text(tree, fks[4])
 
     if modifier ≡ "const" then return "genus static field"
@@ -1505,7 +1505,7 @@ fn check_field_meta(sexp.Tree tree, list<int> fks) → string {
     return ""
 }
 
-fn classify_record_field_ty(sexp.Tree tree, list<int> type_nodes, NamedTypes named, int fty_id) → Ty {
+fn classify_record_field_ty(sexp.Tree tree, list<signed> type_nodes, NamedTypes named, signed fty_id) → Ty {
     let Ty fty ← when is_single(tree, type_nodes, fty_id) then ty_simple(TY_SINGLE) else classify(tree, type_nodes, named, fty_id)
 
     if fty.is_err() then return fty
@@ -1523,12 +1523,12 @@ fn classify_record_field_ty(sexp.Tree tree, list<int> type_nodes, NamedTypes nam
 
 fn parse_record_field(
     sexp.Tree tree,
-    list<int> type_nodes,
-    int fnode,
+    list<signed> type_nodes,
+    signed fnode,
     names.Namer field_scope,
     mut NamedTypes out
 ) → RecordField ∪ none {
-    let list<int> fks ← hir.kids_or_empty(tree, fnode)
+    let list<signed> fks ← hir.kids_or_empty(tree, fnode)
 
     if fks.length() ≺ 7 then return null
 
@@ -1539,7 +1539,7 @@ fn parse_record_field(
         return null
     }
 
-    let int fty_id ← hir.parse_int_atom(tree, fks[3])
+    let signed fty_id ← hir.parse_int_atom(tree, fks[3])
     let Ty fty ← classify_record_field_ty(tree, type_nodes, out, fty_id)
 
     if fty.is_err() {
@@ -1586,14 +1586,14 @@ fn finalize_record_fields(list<RecordField> fields, bool shared_ref, names.Namer
 
 fn declare_record(
     sexp.Tree tree,
-    list<int> type_nodes,
-    int def_id,
-    int struct_node,
+    list<signed> type_nodes,
+    signed def_id,
+    signed struct_node,
     map<string, bool> nested,
     mut NamedTypes out,
     names.Namer scope
 ) → void {
-    let list<int> ks ← hir.kids_or_empty(tree, struct_node)
+    let list<signed> ks ← hir.kids_or_empty(tree, struct_node)
 
     if ks.length() ≺ 6 then return
 
@@ -1615,7 +1615,7 @@ fn declare_record(
     let string raw_name ← hir.unquote_string(tree, ks[1])
     let string pascal ← scope.claim(raw_name)
     let names.Namer field_scope ← names.program_scope()
-    let list<int> flist ← hir.kids_or_empty(tree, ks[3])
+    let list<signed> flist ← hir.kids_or_empty(tree, ks[3])
     mut list<RecordField> fields ← []
     mut bool shared ← false
 
@@ -1637,8 +1637,8 @@ fn declare_record(
 
     let bool shared_ref ← shared and (nested.get("§"(def_id)) ⊭ none or has_optional_struct_in_types(tree, type_nodes, def_id))
     let list<RecordField> finalized ← finalize_record_fields(fields, shared_ref, field_scope)
-    let int item_idx ← out.items.length()
-    let int rec_idx ← out.records.length()
+    let signed item_idx ← out.items.length()
+    let signed rec_idx ← out.records.length()
     out.by_def["§"(def_id)] ← item_idx
     out.records.append(RecordInfo {
         def_id ← def_id,
@@ -1660,26 +1660,26 @@ fn declare_record(
     out.items.append(NamedItem { is_enum ← false, enum_idx ← -1, record_idx ← rec_idx })
 }
 
-fn collect_nested_struct_defs(sexp.Tree tree, list<int> type_nodes, list<int> item_kids) → map<string, bool> {
+fn collect_nested_struct_defs(sexp.Tree tree, list<signed> type_nodes, list<signed> item_kids) → map<string, bool> {
     mut map<string, bool> nested ← {}
 
     for range 1 ‥ item_kids.length() let ii {
-        let list<int> iks ← hir.kids_or_empty(tree, item_kids[ii])
+        let list<signed> iks ← hir.kids_or_empty(tree, item_kids[ii])
 
         if iks.length() ≺ 5 or hir.head_sym(tree, iks[4]) ≢ "struct" then continue
 
-        let list<int> sks ← hir.kids_or_empty(tree, iks[4])
+        let list<signed> sks ← hir.kids_or_empty(tree, iks[4])
 
         if sks.length() ≺ 4 then continue
 
-        let list<int> flist ← hir.kids_or_empty(tree, sks[3])
+        let list<signed> flist ← hir.kids_or_empty(tree, sks[3])
 
         for range 1 ‥ flist.length() let fi {
-            let list<int> fks ← hir.kids_or_empty(tree, flist[fi])
+            let list<signed> fks ← hir.kids_or_empty(tree, flist[fi])
 
             if fks.length() ≺ 4 then continue
 
-            let int nested_def ← unwrap_nested_struct_def(tree, type_nodes, hir.parse_int_atom(tree, fks[3]))
+            let signed nested_def ← unwrap_nested_struct_def(tree, type_nodes, hir.parse_int_atom(tree, fks[3]))
 
             if nested_def ≽ 0 {
                 nested["§"(nested_def)] ← true
@@ -1712,18 +1712,18 @@ fn assign_copy_memo_names(mut NamedTypes out, names.Namer scope) → void {
 }
 
 @ public
-fn build_named_types(sexp.Tree tree, list<int> type_nodes, int items_node, names.Namer scope) → NamedTypes {
+fn build_named_types(sexp.Tree tree, list<signed> type_nodes, signed items_node, names.Namer scope) → NamedTypes {
     mut NamedTypes out ← empty_named_types()
-    let list<int> item_kids ← hir.kids_or_empty(tree, items_node)
+    let list<signed> item_kids ← hir.kids_or_empty(tree, items_node)
 
     for range 1 ‥ item_kids.length() let ii {
-        let list<int> iks ← hir.kids_or_empty(tree, item_kids[ii])
+        let list<signed> iks ← hir.kids_or_empty(tree, item_kids[ii])
 
         if iks.length() ≽ 5 and hir.head_sym(tree, iks[4]) ≡ "enum" {
             # Compiler-provided fault types can accompany a checked cast.
             # They are not user enum declarations. References still go through
             # classify_named_def and fail closed for unsupported types.
-            let list<int> identity ← hir.kids_or_empty(tree, iks[2])
+            let list<signed> identity ← hir.kids_or_empty(tree, iks[2])
 
             if identity.length() ≡ 3 and sexp.text(tree, identity[1]) ≡ "builtin" then continue
 
@@ -1736,7 +1736,7 @@ fn build_named_types(sexp.Tree tree, list<int> type_nodes, int items_node, names
     let map<string, bool> nested ← collect_nested_struct_defs(tree, type_nodes, item_kids)
 
     for range 1 ‥ item_kids.length() let ii {
-        let list<int> iks ← hir.kids_or_empty(tree, item_kids[ii])
+        let list<signed> iks ← hir.kids_or_empty(tree, item_kids[ii])
 
         if iks.length() ≽ 5 and hir.head_sym(tree, iks[4]) ≡ "struct" {
             declare_record(tree, type_nodes, hir.decode_def_id(tree, iks[2]), iks[4], nested, mut out, scope)

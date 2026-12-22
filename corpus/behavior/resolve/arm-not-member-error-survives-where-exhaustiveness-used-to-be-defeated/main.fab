@@ -6,8 +6,8 @@ diagnostics = ["E0867"]
 +++ faber
 importa ex "norma:console"
 
-genus Punctum { varia numerus x }
-genus Linea { varia numerus y }
+genus Punctum { varia signatus x }
+genus Linea { varia signatus y }
 functio f(Punctum ∪ Linea u) → vacuum {
     discerne u {
         casu Punctum { console.out ⇇ "§\n"( 1) }

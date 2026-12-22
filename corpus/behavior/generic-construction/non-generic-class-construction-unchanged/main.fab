@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 genus Plana {
-    varia numerus latitudo
+    varia signatus latitudo
 }
 
 functio facere() → Plana {

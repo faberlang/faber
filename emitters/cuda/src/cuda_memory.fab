@@ -23,14 +23,14 @@ class Addr {
     let string elem
 }
 
-fn strip_slab_origin(list<body.Node> nodes, string param, int idx_id) → int {
+fn strip_slab_origin(list<body.Node> nodes, string param, signed idx_id) → signed {
     let body.Node n ← nodes[idx_id]
 
     if n.kind ≢ "Arith" or n.op ≢ "WrapSub" or n.children.length() ≢ 2 {
         return -1
     }
 
-    mut int rhs_id ← n.children[1]
+    mut signed rhs_id ← n.children[1]
     let body.Node rhs ← nodes[rhs_id]
 
     if rhs.kind ≡ "Convert" and (rhs.ty ≡ "I64" or rhs.ty ≡ "U64") and (rhs.policy ≡ "Plain" or rhs.policy ≡ "Wrapping") and rhs.children.length() ≡ 1 {
@@ -51,18 +51,18 @@ fn strip_slab_origin(list<body.Node> nodes, string param, int idx_id) → int {
 }
 
 @ public {}
-fn operand(Addr addr, int elements) → string {
+fn operand(Addr addr, signed elements) → string {
     if elements ≡ 0 {
         return "[§]"(addr.reg)
     }
 
-    let int plus ← addr.reg.find("+") ⁇ (-1)
+    let signed plus ← addr.reg.find("+") ⁇ (-1)
 
     if plus ≽ 0 {
         let string base ← addr.reg.slice(0, plus) ⊥ addr.reg
         let string off_s ← addr.reg.slice(plus + 1, addr.reg.length()) ⊥ "0"
-        let int base_off ← cuda_types.parse_int_exact(off_s) ⊥ 0
-        let int total ← base_off + elements * cuda_types.ty_bytes(addr.elem)
+        let signed base_off ← cuda_types.parse_int_exact(off_s) ⊥ 0
+        let signed total ← base_off + elements * cuda_types.ty_bytes(addr.elem)
         return "[§+§]"(base, total)
     }
 
@@ -72,7 +72,7 @@ fn operand(Addr addr, int elements) → string {
 @ public {}
 fn global_address(mut cuda_context.KernelPrinter kp, cuda_types.RegValue idx, string base, string elem, bool fits_u32) → string ⇥ protocol.EmitError {
     let string r ← kp.reg(cuda_types.REG_DOUBLE)
-    let int sz ← cuda_types.ty_bytes(elem)
+    let signed sz ← cuda_types.ty_bytes(elem)
 
     if idx.ty ≡ "u32" {
         kp.line("mad.wide.u32 §, §, §, §;"(r, idx.reg, sz, base))
@@ -247,14 +247,14 @@ fn emit_constant(mut cuda_context.KernelPrinter kp, body.Node n) → cuda_types.
 }
 
 @ public {}
-fn u32_const(mut cuda_context.KernelPrinter kp, int v) → string {
+fn u32_const(mut cuda_context.KernelPrinter kp, signed v) → string {
     let string out ← kp.reg(cuda_types.REG_WORD)
     kp.line("mov.u32 §, §;"(out, v))
     return out
 }
 
 @ public {}
-fn emit_size_node(mut cuda_context.KernelPrinter kp, int size_wire_id) → string ⇥ protocol.EmitError {
+fn emit_size_node(mut cuda_context.KernelPrinter kp, signed size_wire_id) → string ⇥ protocol.EmitError {
     mut program.SizeExpr se ← program.SizeExpr { kind ← "", literal ← 0, buffer ← "", axis ← 0, left ← -1, right ← -1 }
 
     do {
@@ -298,7 +298,7 @@ fn emit_size_node(mut cuda_context.KernelPrinter kp, int size_wire_id) → strin
             return size_op(mut kp, "max.u32", se.left, se.right)
         }
         case "DivCeil" {
-            mut int power ← 0
+            mut signed power ← 0
 
             do {
                 let program.SizeExpr rb ← program.decode_size(kp.tree, se.right)
@@ -350,7 +350,7 @@ fn emit_size_node(mut cuda_context.KernelPrinter kp, int size_wire_id) → strin
     }
 }
 
-fn size_op(mut cuda_context.KernelPrinter kp, string op, int left_id, int right_id) → string ⇥ protocol.EmitError {
+fn size_op(mut cuda_context.KernelPrinter kp, string op, signed left_id, signed right_id) → string ⇥ protocol.EmitError {
     let string a ← emit_size_node(mut kp, left_id)
     let string b ← emit_size_node(mut kp, right_id)
     let string out ← kp.reg(cuda_types.REG_WORD)
@@ -358,12 +358,12 @@ fn size_op(mut cuda_context.KernelPrinter kp, string op, int left_id, int right_
     return out
 }
 
-fn is_pow2_val(int n) → bool {
+fn is_pow2_val(signed n) → bool {
     if n ≼ 0 {
         return false
     }
 
-    mut int v ← n
+    mut signed v ← n
 
     for ∞ while v ≻ 1 {
         if v % 2 ≢ 0 {
@@ -377,10 +377,10 @@ fn is_pow2_val(int n) → bool {
 }
 
 @ public {}
-fn record_index_offset(mut cuda_context.KernelPrinter kp, int var_id, int val_id) → void {
+fn record_index_offset(mut cuda_context.KernelPrinter kp, signed var_id, signed val_id) → void {
     let body.Node v ← kp.decoded.nodes[val_id]
-    mut int src ← -1
-    mut int delta ← 0
+    mut signed src ← -1
+    mut signed delta ← 0
 
     if v.kind ≡ "Var" {
         src ← v.var
@@ -391,7 +391,7 @@ fn record_index_offset(mut cuda_context.KernelPrinter kp, int var_id, int val_id
         let body.Node b ← kp.decoded.nodes[v.children[1]]
 
         if a.kind ≡ "Var" and b.kind ≡ "Const" and b.op ≡ "Int" and ¬ b.text.starts_with("-") {
-            let int ∪ none off ← cuda_types.parse_int_exact(b.text) ⊥ null
+            let signed ∪ none off ← cuda_types.parse_int_exact(b.text) ⊥ null
 
             if off ≢ null and off ≼ 4294967295 {
                 src ← a.var
@@ -399,7 +399,7 @@ fn record_index_offset(mut cuda_context.KernelPrinter kp, int var_id, int val_id
             }
         }
         elif b.kind ≡ "Var" and a.kind ≡ "Const" and a.op ≡ "Int" and ¬ a.text.starts_with("-") {
-            let int ∪ none off ← cuda_types.parse_int_exact(a.text) ⊥ null
+            let signed ∪ none off ← cuda_types.parse_int_exact(a.text) ⊥ null
 
             if off ≢ null and off ≼ 4294967295 {
                 src ← b.var
@@ -420,12 +420,12 @@ fn record_index_offset(mut cuda_context.KernelPrinter kp, int var_id, int val_id
         return
     }
 
-    mut int base ← src
-    mut int base_off ← 0
+    mut signed base ← src
+    mut signed base_off ← 0
 
     if kp.index_offsets.has(src) {
         let string enc ← kp.index_offsets.get(src) ⁇ ""
-        let int sep ← enc.find(":") ⁇ (-1)
+        let signed sep ← enc.find(":") ⁇ (-1)
 
         if sep ≻ 0 {
             base ← cuda_types.parse_int_exact(enc.slice(0, sep) ⊥ "") ⊥ src
@@ -437,7 +437,7 @@ fn record_index_offset(mut cuda_context.KernelPrinter kp, int var_id, int val_id
         return
     }
 
-    let int total ← base_off + delta
+    let signed total ← base_off + delta
 
     if total ≼ 4294967295 {
         kp.index_offsets.put(var_id, "§:§"(base, total))
@@ -445,10 +445,10 @@ fn record_index_offset(mut cuda_context.KernelPrinter kp, int var_id, int val_id
 }
 
 @ public {}
-fn displaced_buffer_addr(mut cuda_context.KernelPrinter kp, string param, int eff_idx, bool shifted) → Addr ∪ none ⇥ protocol.EmitError {
+fn displaced_buffer_addr(mut cuda_context.KernelPrinter kp, string param, signed eff_idx, bool shifted) → Addr ∪ none ⇥ protocol.EmitError {
     let body.Node idx ← kp.decoded.nodes[eff_idx]
-    mut int raw_var ← -1
-    mut int raw_off ← 0
+    mut signed raw_var ← -1
+    mut signed raw_off ← 0
     mut string raw_lit_ty ← ""
 
     if idx.kind ≡ "Var" {
@@ -459,7 +459,7 @@ fn displaced_buffer_addr(mut cuda_context.KernelPrinter kp, string param, int ef
         let body.Node o ← kp.decoded.nodes[idx.children[1]]
 
         if b.kind ≡ "Var" and o.kind ≡ "Const" and o.op ≡ "Int" and ¬ o.text.starts_with("-") {
-            let int ∪ none off ← cuda_types.parse_int_exact(o.text) ⊥ null
+            let signed ∪ none off ← cuda_types.parse_int_exact(o.text) ⊥ null
 
             if off ≢ null and off ≼ 4294967295 {
                 raw_var ← b.var
@@ -478,17 +478,17 @@ fn displaced_buffer_addr(mut cuda_context.KernelPrinter kp, string param, int ef
         return null
     }
 
-    mut int v ← raw_var
-    mut int off ← raw_off
+    mut signed v ← raw_var
+    mut signed off ← raw_off
     mut string lit_ty ← raw_lit_ty
 
     if kp.index_offsets.has(raw_var) {
         let string enc ← kp.index_offsets.get(raw_var) ⁇ ""
-        let int sep ← enc.find(":") ⁇ (-1)
+        let signed sep ← enc.find(":") ⁇ (-1)
 
         if sep ≻ 0 {
-            let int bv ← cuda_types.parse_int_exact(enc.slice(0, sep) ⊥ "") ⊥ raw_var
-            let int bo ← cuda_types.parse_int_exact(enc.slice(sep + 1, enc.length()) ⊥ "0") ⊥ 0
+            let signed bv ← cuda_types.parse_int_exact(enc.slice(0, sep) ⊥ "") ⊥ raw_var
+            let signed bo ← cuda_types.parse_int_exact(enc.slice(sep + 1, enc.length()) ⊥ "0") ⊥ 0
 
             if bo + raw_off ≼ 4294967295 {
                 v ← bv
@@ -532,7 +532,7 @@ fn displaced_buffer_addr(mut cuda_context.KernelPrinter kp, string param, int ef
     }
 
     let cuda_context.BufInfo buf ← kp.buffers.get(param) ⁇ cuda_context.BufInfo { base ← "", elem ← "f32" }
-    let int bytes ← off * cuda_types.ty_bytes(buf.elem)
+    let signed bytes ← off * cuda_types.ty_bytes(buf.elem)
 
     if bytes ≻ 2147483647 {
         return null
@@ -567,12 +567,12 @@ fn displaced_buffer_addr(mut cuda_context.KernelPrinter kp, string param, int ef
 }
 
 @ public {}
-fn strip_slab(cuda_context.KernelPrinter kp, string param, int idx_id) → int {
+fn strip_slab(cuda_context.KernelPrinter kp, string param, signed idx_id) → signed {
     return strip_slab_origin(kp.decoded.nodes, param, idx_id)
 }
 
 @ public {}
-fn is_place_displaced_ok(cuda_context.KernelPrinter kp, int place_id) → bool {
+fn is_place_displaced_ok(cuda_context.KernelPrinter kp, signed place_id) → bool {
     let body.Node p ← kp.decoded.nodes[place_id]
     return p.kind ≡ "Buffer"
 }

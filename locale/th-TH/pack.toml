@@ -264,7 +264,6 @@ RangeFault = "RangeFault"
 ArithmeticaFault = "ArithmeticaFault"
 ascii = "ascii"
 textus = "ข้อความ"
-numerus = "จํานวน"
 modulus = "ค่ามอดุลัส"
 saturatus = "อิ่มตัว"
 exactus = "แม่นยำ"
@@ -785,7 +784,7 @@ help = "ปิดรายการอาร์กิวเมนต์ชนิ
 
 [diagnostics.E0117]
 message = "ต้องมีวงเล็บปีกกาปิดหลังบอดีของคลาส"
-help = "ปิดคลาสหลังสมาชิก เช่น `{genus} Name {{ {sit} {numerus} value }`"
+help = "ปิดคลาสหลังสมาชิก เช่น `{genus} Name {{ {sit} {signatus} value }`"
 
 [diagnostics.E0118]
 message = "ต้องมี `∴` หลังลายเซ็นของ closure"
@@ -1177,7 +1176,7 @@ help = "หลังอาร์กิวเมนต์ชนิดของเ
 
 [diagnostics.E0215]
 message = "อาร์กิวเมนต์ชนิดของ `{ratio}` ต้องมีป้ายกำกับ"
-help = "เขียนอาร์กิวเมนต์ชนิดของ `{ratio}` แต่ละตัวเป็น `field: type` เช่น `name: {numerus}`"
+help = "เขียนอาร์กิวเมนต์ชนิดของ `{ratio}` แต่ละตัวเป็น `field: type` เช่น `name: {signatus}`"
 
 [diagnostics.E0216]
 message = "ต้องการ `>` หลังอาร์กิวเมนต์ชนิดของ `{ratio}`"
@@ -1273,11 +1272,11 @@ help = "เปรียบเทียบด้วย `≡` กับ `{verum}` 
 
 [diagnostics.E0239]
 message = "ต้องการวงเล็บปีกกาปิดหลังบอดีของ schema"
-help = "ปิด schema หลังคอลัมน์ เช่น `{schema} Name {{ {columna} {numerus} id }`"
+help = "ปิด schema หลังคอลัมน์ เช่น `{schema} Name {{ {columna} {signatus} id }`"
 
 [diagnostics.E0240]
 message = "ต้องการวงเล็บปีกกาเปิดสำหรับบอดีของ schema"
-help = "เริ่มบอดี schema ด้วย `{{` เช่น `{schema} Name {{ {columna} {numerus} id }`"
+help = "เริ่มบอดี schema ด้วย `{{` เช่น `{schema} Name {{ {columna} {signatus} id }`"
 
 [diagnostics.E0241]
 message = "ต้องการ `)` หลังอาร์กิวเมนต์ของ `{scriptum}`"
@@ -1365,7 +1364,7 @@ help = "เริ่มบอดี union ด้วย `{{` เช่น `{discr
 
 [diagnostics.E0262]
 message = "ต้องการวงเล็บปีกกาปิดหลังฟิลด์แวเรียนต์ของ union"
-help = "ปิด payload ของแวเรียนต์หลังฟิลด์ เช่น `Circle {{ {numerus} radius }`"
+help = "ปิด payload ของแวเรียนต์หลังฟิลด์ เช่น `Circle {{ {signatus} radius }`"
 
 [diagnostics.E0263]
 message = "`{vector}` ต้องมีความกว้างหลังชนิดสมาชิก"
@@ -1389,7 +1388,7 @@ help = "ใช้ `←` กับการผูกปกติ; การผู
 
 [diagnostics.E0268]
 message = "การกำหนดค่าพร้อมแปลงชนิด `↤` ต้องระบุชนิดปลายทางที่เป็นรูปธรรม"
-help = "ระบุชนิดที่เป็นรูปธรรมให้ตัวผูก เช่น `{sit} {numerus} x ↤ value`"
+help = "ระบุชนิดที่เป็นรูปธรรมให้ตัวผูก เช่น `{sit} {signatus} x ↤ value`"
 
 [diagnostics.E0269]
 message = "จุลภาคไม่ได้ใช้คั่นสมาชิกในบล็อกประกาศ"
@@ -1424,7 +1423,7 @@ message = "จำนวนเต็มในลิเทอรัล `{json}` �
 help = "หากต้องการเก็บค่าจำนวนเต็มขนาดใหญ่อย่างแม่นยำ ให้แยกวิเคราะห์ข้อความ JSON ด้วย `json.parse` แทน"
 
 [diagnostics.E0277]
-message = "ลิเทอรัลจำนวนเต็ม JSON ต่ำกว่าช่วงของ `{numerus}`"
+message = "ลิเทอรัลจำนวนเต็ม JSON ต่ำกว่าช่วงของ `{signatus}`"
 help = "เขียนค่าเป็นทศนิยม (float) หรือสตริง"
 
 [diagnostics.E0278]
@@ -1921,7 +1920,7 @@ help = "เขียนตัวกำหนดรูปแบบในเคร
 
 [diagnostics.E0403]
 message = "นิพจน์ `{ordinata}` หรือ `{reducta}` ไม่สามารถเป็นแหล่งของลูปได้"
-help = "ผูกไว้กับชื่อก่อน แล้วจึงวนลูปบนชื่อนั้น: `{sit} {lista}<{numerus}> ys ← {ordinata} {via} {ascendens} {ex} xs` จากนั้น `{itera} {ex} ys {sit} x`"
+help = "ผูกไว้กับชื่อก่อน แล้วจึงวนลูปบนชื่อนั้น: `{sit} {lista}<{signatus}> ys ← {ordinata} {via} {ascendens} {ex} xs` จากนั้น `{itera} {ex} ys {sit} x`"
 
 [diagnostics.E0404]
 message = "`{glyph}` เป็นตัวดำเนินการที่เลิกใช้แล้ว; รูปปฏิเสธของ `≡` เขียนเป็น `{replacement}`"
@@ -2685,7 +2684,7 @@ help = "เขียน `{magnitudo} _` สำหรับจำนวนหร�
 
 [diagnostics.E0594]
 message = "ความจุต้องเขียนหลัง `{magnitudo}`"
-help = "เขียน `{queue}<{numerus}, {magnitudo} 4>`, `{stack}<{numerus}, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` หรือ `{ascii}<{magnitudo} 8>` สำหรับความจุไม่เกินจำนวนนั้น; ตัวเลขเปล่าไม่ใช่ความจุ"
+help = "เขียน `{queue}<{signatus}, {magnitudo} 4>`, `{stack}<{signatus}, {magnitudo} 4>`, `{textus}<{magnitudo} 8>` หรือ `{ascii}<{magnitudo} 8>` สำหรับความจุไม่เกินจำนวนนั้น; ตัวเลขเปล่าไม่ใช่ความจุ"
 
 [diagnostics.E0595]
 message = "ความคิดเห็นไม่มีคำสั่งหรือรายการที่ลดระดับแล้วให้ยึดเกาะ"
@@ -2865,7 +2864,7 @@ message = "`{intervallum}` รับขอบเขตหนึ่งราย�
 help = "เขียน `{intervallum}<T>` หรือ `{intervallum}<T, 2>` ด้วยชนิดขอบเขตหนึ่งรายการ และ step ที่เป็นจำนวนเต็มลิเทอรัลบวกแบบไม่บังคับ"
 
 [diagnostics.E0640]
-message = "ชนิดขอบเขตของ `{intervallum}` ต้องเป็น `{numerus}` หรือ `{instans}`"
+message = "ชนิดขอบเขตของ `{intervallum}` ต้องเป็น `{signatus}` หรือ `{instans}`"
 help = "ใช้ชนิดจำนวนเต็มหรือ `{instans}` เป็นขอบเขตของ `{intervallum}`"
 
 [diagnostics.E0641]
@@ -2874,7 +2873,7 @@ help = "ตัด step ออกสำหรับขอบเขต `{instans}`
 
 [diagnostics.E0642]
 message = "step ของ `{intervallum}` ต้องเป็นจำนวนเต็มลิเทอรัลบวก"
-help = "ใช้จำนวนเต็มลิเทอรัลบวกสำหรับ step เวลาคอมไพล์ เช่น `{intervallum}<{numerus}, 2>`"
+help = "ใช้จำนวนเต็มลิเทอรัลบวกสำหรับ step เวลาคอมไพล์ เช่น `{intervallum}<{signatus}, 2>`"
 
 [diagnostics.E0643]
 message = "เกิดนิพจน์ที่ไม่ถูกต้องระหว่าง lowering"
@@ -2934,7 +2933,7 @@ help = "ใช้อาร์กิวเมนต์จริงที่มี
 
 [diagnostics.E0657]
 message = "จำนวนสมาชิกของรายการต้องเขียนหลัง `{magnitudo}`"
-help = "เขียน `{lista}<{numerus}, {magnitudo} 4>` สำหรับไม่เกิน 4 สมาชิก หรือ `{lista}<{numerus}, {magnitudo} 1 … 8>` สำหรับช่วง ช่วงเปล่า ๆ ใช้จำกัดค่า ไม่ใช่จำนวน"
+help = "เขียน `{lista}<{signatus}, {magnitudo} 4>` สำหรับไม่เกิน 4 สมาชิก หรือ `{lista}<{signatus}, {magnitudo} 1 … 8>` สำหรับช่วง ช่วงเปล่า ๆ ใช้จำกัดค่า ไม่ใช่จำนวน"
 
 [diagnostics.E0658]
 message = "`{lista}` ต้องมีพารามิเตอร์ชนิดหนึ่งรายการ"
@@ -3025,7 +3024,7 @@ message = "เคอร์เนลใช้ค่า `{family}` ไม่ได
 help = "ใช้เทนเซอร์ เวกเตอร์ เมทริกซ์ ชนิดค่า หรือคอลเลกชันที่มีขอบเขตความจุคงที่"
 
 [diagnostics.E0680]
-message = "เคอร์เนลใช้ `{numerus}` ไม่ได้ ({site}) จำนวนเต็มในเคอร์เนลต้องระบุความกว้างชัดเจน"
+message = "เคอร์เนลใช้ `{signatus}` ไม่ได้ ({site}) จำนวนเต็มในเคอร์เนลต้องระบุความกว้างชัดเจน"
 help = "เขียน `i32` หรือ `i64`"
 
 [diagnostics.E0681]
@@ -3082,7 +3081,7 @@ help = "ประกาศ `⇥ {textus}` (ข้อความคงที่�
 
 [diagnostics.E0694]
 message = "เคอร์เนลใช้รายการที่ไม่มีขนาดสูงสุดไม่ได้ ({site}) เพราะจะคลี่ทุกช่องจนถึงค่าสูงสุด"
-help = "กำหนดขนาดคงที่ที่จำกัดให้รายการ เช่น `{lista}<{numerus}, {magnitudo} 1 … 8>`"
+help = "กำหนดขนาดคงที่ที่จำกัดให้รายการ เช่น `{lista}<{signatus}, {magnitudo} 1 … 8>`"
 
 [diagnostics.E0695]
 message = "ไม่อนุญาตให้ใช้ลูป `∞` แบบไร้ขอบเขตภายในเคอร์เนลหรือบริเวณอุปกรณ์"
@@ -3182,11 +3181,11 @@ help = "ใช้ค่าที่ไม่ติดลบสำหรับป
 
 [diagnostics.E0719]
 message = "ปลายของช่วงความยาวรายการต้องเป็นจำนวนเต็มลิเทอรัลที่ไม่ติดลบหรือ `∞`"
-help = "ใช้ค่าจำนวนเต็มหรือเครื่องหมายอนันต์ (`-∞` เฉพาะปลายล่าง) เช่น `{lista}<{numerus}, {magnitudo} 1 ‥ ∞>` ชื่อและนิพจน์ขนาดไม่ใช่ขอบเขตคงที่"
+help = "ใช้ค่าจำนวนเต็มหรือเครื่องหมายอนันต์ (`-∞` เฉพาะปลายล่าง) เช่น `{lista}<{signatus}, {magnitudo} 1 ‥ ∞>` ชื่อและนิพจน์ขนาดไม่ใช่ขอบเขตคงที่"
 
 [diagnostics.E0720]
 message = "ช่วงความยาวรายการไม่รับคำนโยบายการจัดเก็บ"
-help = "เขียนช่วงบนรายการ เช่น `{lista}<{numerus}, {magnitudo} 1 … 8>` ช่วงนี้จะ trap เสมอ ส่วน `{saturatus}`, `{exactus}` และ `{modulus}` ต้องใช้กับความกว้างของตัวเลข"
+help = "เขียนช่วงบนรายการ เช่น `{lista}<{signatus}, {magnitudo} 1 … 8>` ช่วงนี้จะ trap เสมอ ส่วน `{saturatus}`, `{exactus}` และ `{modulus}` ต้องใช้กับความกว้างของตัวเลข"
 
 [diagnostics.E0721]
 message = "ช่วงความยาวรายการนี้ไม่มีความยาวใดเลย"
@@ -3522,7 +3521,7 @@ help = "ใช้แฟล็กแบบสั้นความยาวหน
 
 [diagnostics.E0804]
 message = "ชนิดรายการ CLI ต้องใช้ชนิดสมาชิกที่มีชื่อ"
-help = "ใช้ชนิดสมาชิกที่มีชื่อ เช่น `{lista}<{textus}>` หรือ `{lista}<{numerus}>`"
+help = "ใช้ชนิดสมาชิกที่มีชื่อ เช่น `{lista}<{textus}>` หรือ `{lista}<{signatus}>`"
 
 [diagnostics.E0805]
 message = "ตัวถูกดำเนินการ `{binding}` ของ {label} ชนกับการผูกชื่อ CLI ส่วนกลาง"
@@ -3574,11 +3573,11 @@ help = "ปล่อยให้เนื้อหาของ `{incipit}` ห�
 
 [diagnostics.E0817]
 message = "ไม่รองรับชนิดสมาชิกของรายการ CLI `{type}`"
-help = "ใช้ `{lista}` ที่มีสมาชิกเป็น `{textus}`, `{numerus}` หรือ `b8` สำหรับรายการ CLI"
+help = "ใช้ `{lista}` ที่มีสมาชิกเป็น `{textus}`, `{signatus}` หรือ `b8` สำหรับรายการ CLI"
 
 [diagnostics.E0818]
 message = "ไม่รองรับชนิด CLI `{type}`"
-help = "ใช้ `{textus}`, `{numerus}`, `{fractus}`, `{bivalens}`, `{ignotum}` หรือชนิด `{lista}` ที่รองรับ"
+help = "ใช้ `{textus}`, `{signatus}`, `{fractus}`, `{bivalens}`, `{ignotum}` หรือชนิด `{lista}` ที่รองรับ"
 
 [diagnostics.E0819]
 message = "ไม่รองรับรูปทรงชนิด CLI"
@@ -3742,7 +3741,7 @@ help = "คัดลอกจากค่าที่มีชนิด `{genus}
 
 [diagnostics.E0859]
 message = "การกำหนดค่าแบบแปลงชนิด `↤` ต้องมีชนิดปลายทางที่ทราบแน่นอนแล้ว"
-help = "ระบุชนิดที่ชัดเจนให้ปลายทาง เช่น `{sit} {numerus} x ↤ value`"
+help = "ระบุชนิดที่ชัดเจนให้ปลายทาง เช่น `{sit} {signatus} x ↤ value`"
 
 [diagnostics.E0860]
 message = "ช่องทางความล้มเหลวของ `{conversio}` ที่ส่งต่อไม่ตรงกัน"
@@ -3754,7 +3753,7 @@ help = "ทำให้ค่าสำรอง `⊥` เป็นค่าท�
 
 [diagnostics.E0862]
 message = "ชนิดสมาชิกของ `{copia}` ไม่สามารถแฮชได้"
-help = "ใช้สมาชิกที่แฮชได้ เช่น `{textus}`, `{numerus}` หรือ `{iuncta}` ที่มีส่วนประกอบแฮชได้ และหลีกเลี่ยง `{fractus}`, `{json}`, regex และคอลเลกชันที่แก้ไขได้"
+help = "ใช้สมาชิกที่แฮชได้ เช่น `{textus}`, `{signatus}` หรือ `{iuncta}` ที่มีส่วนประกอบแฮชได้ และหลีกเลี่ยง `{fractus}`, `{json}`, regex และคอลเลกชันที่แก้ไขได้"
 
 [diagnostics.E0863]
 message = "`⇇` ไม่สามารถคัดลอกค่า `{value}` ลงในเป้าหมาย `{target}` ได้"
@@ -3929,8 +3928,8 @@ message = "จำนวนเต็มไม่สามารถแปลงเ
 help = "แปลงจำนวนเต็มอย่างชัดเจนด้วย `↦`"
 
 [diagnostics.E0906]
-message = "ชนิดขอบเขตของช่วงต้องเป็น `{numerus}` หรือ `{instans}`"
-help = "ใช้ขอบเขตชนิด `{numerus}` หรือ `{instans}` โดยชนิด `{numerus}` และ `{instans}` ที่ระบุขนาดก็ใช้ได้เช่นกัน"
+message = "ชนิดขอบเขตของช่วงต้องเป็น `{signatus}` หรือ `{instans}`"
+help = "ใช้ขอบเขตชนิด `{signatus}` หรือ `{instans}` โดยชนิด `{signatus}` และ `{instans}` ที่ระบุขนาดก็ใช้ได้เช่นกัน"
 
 [diagnostics.E0907]
 message = "ไม่รองรับการก้าวด้วยค่าสำหรับช่วงนี้"
@@ -4193,7 +4192,7 @@ message = "ต้องใช้ตัวถูกดำเนินการท
 help = "ใช้ค่าตัวเลขสำหรับตัวถูกดำเนินการทั้งสองของตัวดำเนินการนี้"
 
 [diagnostics.E0972]
-message = "ลิเทอรัลจำนวนเต็มอยู่นอกช่วงของ `{numerus}`"
+message = "ลิเทอรัลจำนวนเต็มอยู่นอกช่วงของ `{signatus}`"
 help = "เขียนค่าตั้งแต่ `-9223372036854775808` ถึง `9223372036854775807` เก็บค่าไม่เป็นลบที่ใหญ่กว่านั้นในช่อง `u64` หรือประกาศช่องเป็น `inf` เพื่อเก็บจำนวนเต็มใดก็ได้"
 
 [diagnostics.E0973]
@@ -4590,7 +4589,7 @@ help = "ใช้ค่า `{textus}` หรือ `{ascii}` ทั้งสอ�
 
 [diagnostics.E1072]
 message = "ชนิดคีย์ของ `{tabula}` ทำแฮชไม่ได้"
-help = "ใช้คีย์ที่ทำแฮชได้ เช่น `{textus}`, `{numerus}` หรือ `{iuncta}` ที่มีส่วนประกอบที่ทำแฮชได้; หลีกเลี่ยง `{fractus}`, `{json}`, regex และคอลเล็กชันที่แก้ไขได้"
+help = "ใช้คีย์ที่ทำแฮชได้ เช่น `{textus}`, `{signatus}` หรือ `{iuncta}` ที่มีส่วนประกอบที่ทำแฮชได้; หลีกเลี่ยง `{fractus}`, `{json}`, regex และคอลเล็กชันที่แก้ไขได้"
 
 [diagnostics.E1073]
 message = "`{exspecta}` ต้องใช้ในบริบทอะซิงก์"
@@ -4682,7 +4681,7 @@ help = "ส่งค่าที่มีชนิดตรงกับพาร
 
 [diagnostics.E1095]
 message = "ดัชนีอาร์เรย์ต้องเป็น int"
-help = "ใช้ `{numerus}` ในการจัดดัชนีค่า `{lista}`"
+help = "ใช้ `{signatus}` ในการจัดดัชนีค่า `{lista}`"
 
 [diagnostics.E1096]
 message = "การกระจายอาร์เรย์ต้องใช้อ็อปแรนด์ `{lista}`"
@@ -4745,8 +4744,8 @@ message = "อาร์กิวเมนต์ชนิด `{rejected}` ไม�
 help = "ส่งความกว้างบิตดิบ (`b8`, `b16`, `b32` หรือ `b64`) สำหรับพารามิเตอร์เจเนอริกบิตนี้"
 
 [diagnostics.E1111]
-message = "เมธอดตัวดำเนินการระดับบิตต้องใช้ตัวรับ `{numerus}`"
-help = "เรียกเมธอดระดับบิตบนตัวรับ `{numerus}`"
+message = "เมธอดตัวดำเนินการระดับบิตต้องใช้ตัวรับ `{signatus}`"
+help = "เรียกเมธอดระดับบิตบนตัวรับ `{signatus}`"
 
 [diagnostics.E1112]
 message = "ต้องใช้อ็อปแรนด์บูลีน"
@@ -4914,7 +4913,7 @@ help = "หดมิติภายในให้ตรงกัน: ควา�
 
 [diagnostics.E1156]
 message = "ตัวดำเนินการ `{op}` ต้องใช้ชนิดสมาชิกเป็นตัวเลข"
-help = "ใช้ชนิดสมาชิกตัวเลข (`{numerus}`, `{fractus}` หรือตัวเลขแบบระบุขนาด)"
+help = "ใช้ชนิดสมาชิกตัวเลข (`{signatus}`, `{fractus}` หรือตัวเลขแบบระบุขนาด)"
 
 [diagnostics.E1157]
 message = "ตัวดำเนินการ `{op}` ใช้กับชนิดอ็อปแรนด์เหล่านี้ไม่ได้"
@@ -4993,16 +4992,16 @@ message = "ขอบเขตช่วงต้องเป็น Unicode scalar
 help = "ส่งค่าสตริงหรือ `{ascii}` ที่มี Unicode scalar เพียงหนึ่งตัว"
 
 [diagnostics.E1177]
-message = "ชนิดขอบเขตของช่วงต้องเป็น `{numerus}` หรือ `{instans}`"
-help = "ใช้ขอบเขต `{numerus}`, `{fractus}`, `{instans}` หรือสเกลาร์ที่มีขนาด"
+message = "ชนิดขอบเขตของช่วงต้องเป็น `{signatus}` หรือ `{instans}`"
+help = "ใช้ขอบเขต `{signatus}`, `{fractus}`, `{instans}` หรือสเกลาร์ที่มีขนาด"
 
 [diagnostics.E1178]
-message = "ตัวช่วยขยายช่วงรองรับเฉพาะขอบเขต `{numerus}` เปล่าเท่านั้น"
-help = "ใช้ขอบเขต `{intervallum}` แบบ `{numerus}` เปล่าสำหรับตัวช่วยขยายในตอนนี้"
+message = "ตัวช่วยขยายช่วงรองรับเฉพาะขอบเขต `{signatus}` เปล่าเท่านั้น"
+help = "ใช้ขอบเขต `{intervallum}` แบบ `{signatus}` เปล่าสำหรับตัวช่วยขยายในตอนนี้"
 
 [diagnostics.E1179]
-message = "`{longitudo}` ของช่วงต้องใช้ขอบเขต `{numerus}`"
-help = "ใช้ขอบเขต `{numerus}` สำหรับช่วงที่ส่งไปยัง `.{longitudo}()`"
+message = "`{longitudo}` ของช่วงต้องใช้ขอบเขต `{signatus}`"
+help = "ใช้ขอบเขต `{signatus}` สำหรับช่วงที่ส่งไปยัง `.{longitudo}()`"
 
 [diagnostics.E1180]
 message = "ไม่มีการดำเนินการ into ที่นิยามไว้ที่รับค่า {value} สำหรับเป้าหมาย {target}"
@@ -5026,7 +5025,7 @@ help = "ใช้ขอบเขตช่วงแบบลิเทอรัล
 
 [diagnostics.E1185]
 message = "เลขชี้กำลังของ `ldexp` ต้องเป็นจำนวนเต็มที่มีความกว้างคงที่"
-help = "ส่งจำนวนเต็มมีเครื่องหมายหรือไม่มีเครื่องหมายที่มีความกว้างคงที่ (เช่น `{numerus}`, `i32`, `u8`) หรือคอนเทนเนอร์จำนวนเต็มที่มีรูปร่างเท่ากัน"
+help = "ส่งจำนวนเต็มมีเครื่องหมายหรือไม่มีเครื่องหมายที่มีความกว้างคงที่ (เช่น `{signatus}`, `i32`, `u8`) หรือคอนเทนเนอร์จำนวนเต็มที่มีรูปร่างเท่ากัน"
 
 [diagnostics.E1186]
 message = "ไม่รองรับการจัดลำดับลิสต์ของค่าบิต; ลิสต์บิตมีเพียงการเปรียบเทียบเท่ากันทั้งก้อน"
@@ -5141,8 +5140,8 @@ message = "การกระจาย object ต้องใช้ตัวถ�
 help = "กระจายค่า `{tabula}` หรือ `{tabulae}` ภายในการสร้าง `{tabula}` หรือ `{tabulae}`"
 
 [diagnostics.E1214]
-message = "ดัชนีของ `{lista}<b8>` ต้องเป็น `{numerus}` หรือช่วง"
-help = "ทำดัชนี `{lista}<b8>` ด้วย `{numerus}` หรือช่วงจำนวนเต็ม"
+message = "ดัชนีของ `{lista}<b8>` ต้องเป็น `{signatus}` หรือช่วง"
+help = "ทำดัชนี `{lista}<b8>` ด้วย `{signatus}` หรือช่วงจำนวนเต็ม"
 
 [diagnostics.E1215]
 message = "ลิเทอรัล `{lista}<b8>` มีอักขระไม่ถูกต้อง `{character}`"
@@ -5213,7 +5212,7 @@ message = "float แบบ trapping และ saturating ผสมกับ floa
 help = "แปลงตัวถูกดำเนินการอีกตัวเป็นเซลล์ float เดียวกันด้วย `↦`; float แบบ trapping หรือ saturating จะไม่ผสมกับ float เปล่า เซลล์อื่น หรือความกว้างอื่นโดยปริยาย"
 
 [diagnostics.E1232]
-message = "การเพิ่ม/ลดค่าแบบ postfix ต้องใช้ตัวถูกดำเนินการชนิด `{numerus}`"
+message = "การเพิ่ม/ลดค่าแบบ postfix ต้องใช้ตัวถูกดำเนินการชนิด `{signatus}`"
 help = "ใช้การเพิ่มหรือลดค่าแบบ postfix กับค่าจำนวนเต็ม"
 
 [diagnostics.E1233]
@@ -5449,12 +5448,12 @@ message = "เมธอด `from_flat` ของตัวรับ `{tensor}` �
 help = "เขียน `flat ↦ {tensor}<f32, [2, 2]>` เพื่อแปลงข้อมูลแบบแบนเป็นเทนเซอร์"
 
 [diagnostics.E1292]
-message = "อาร์กิวเมนต์ชนิด `{tensor}` ต้องเป็นชนิด `{tensor}` ที่สมบูรณ์ เช่น `tf32[2, 2]` หรือ `{tensor}<{numerus}, [4]>`"
+message = "อาร์กิวเมนต์ชนิด `{tensor}` ต้องเป็นชนิด `{tensor}` ที่สมบูรณ์ เช่น `tf32[2, 2]` หรือ `{tensor}<{signatus}, [4]>`"
 help = "รวมทั้งชนิดสมาชิกและรูปร่างไว้ในอาร์กิวเมนต์ชนิด `{tensor}`"
 
 [diagnostics.E1293]
-message = "ดัชนีสตริงต้องเป็น `{numerus}` หรือช่วง"
-help = "ทำดัชนีสตริงด้วย `{numerus}` หรือช่วงจำนวนเต็ม"
+message = "ดัชนีสตริงต้องเป็น `{signatus}` หรือช่วง"
+help = "ทำดัชนีสตริงด้วย `{signatus}` หรือช่วงจำนวนเต็ม"
 
 [diagnostics.E1294]
 message = "ลิเทอรัล `{textus}` เกินความจุ {capacity} ที่ประกาศไว้"
@@ -5665,8 +5664,8 @@ message = "การแปลงเป็น `{bivalens}` ไม่สามา�
 help = "ลบส่วนกู้คืนออก และใช้ผลลัพธ์ค่าความจริงโดยตรง"
 
 [diagnostics.E1351]
-message = "คำใบ้ `{code}` แปลงได้เฉพาะ `textus[1] ↦ u32 {via} {code}` (อ่านโค้ดพอยต์) และ `{numerus} ↦ textus[1] {via} {code}` (สร้างอักขระ)"
-help = "ใช้ `textus[1] ↦ u32 {via} {code}` หรือ `{numerus} ↦ textus[1] {via} {code}`; หากไม่ระบุ `{code}` ตัวเลขจะแปลงเป็นหลักตัวเลข"
+message = "คำใบ้ `{code}` แปลงได้เฉพาะ `textus[1] ↦ u32 {via} {code}` (อ่านโค้ดพอยต์) และ `{signatus} ↦ textus[1] {via} {code}` (สร้างอักขระ)"
+help = "ใช้ `textus[1] ↦ u32 {via} {code}` หรือ `{signatus} ↦ textus[1] {via} {code}`; หากไม่ระบุ `{code}` ตัวเลขจะแปลงเป็นหลักตัวเลข"
 
 [diagnostics.E1352]
 message = "การแปลงระหว่างค่าเชิงซ้อนและ `{lista}<b8>` ต้องระบุลำดับไบต์อย่างชัดเจน"
@@ -5730,7 +5729,7 @@ help = "พาร์สข้อความเลขฐานสิบโดย
 
 [diagnostics.E1367]
 message = "ทศนิยมหรือเลขฐานสิบไม่สามารถแปลงเป็นจำนวนเต็มได้โดยไม่ระบุวิธีปัดเศษ"
-help = "ระบุกฎการปัดเศษ เช่น `x ↦ {numerus} {via} {floor}` หรือ `x ↦ {numerus} {via} {half_even}` (รวมถึง `{ceil}` และ `{trunc}`)"
+help = "ระบุกฎการปัดเศษ เช่น `x ↦ {signatus} {via} {floor}` หรือ `x ↦ {signatus} {via} {half_even}` (รวมถึง `{ceil}` และ `{trunc}`)"
 
 [diagnostics.E1368]
 message = "`_ {{ … }` ใช้สร้างชนิดที่คาดหวัง แต่ชนิดที่คาดหวังเป็นยูเนียนของหลายชนิด"
@@ -5829,11 +5828,11 @@ message = "การ materialize เมทริกซ์ต้องใช้�
 help = "materialize `{lista}` ของเซลล์เมทริกซ์ด้วย `↦ {matrix}<T, [R, C]>`; แหล่งข้อมูล literal ต้องใช้รูปทรง literal"
 
 [diagnostics.E1392]
-message = "`∷` ระบุข้อเท็จจริงที่คอมไพเลอร์พิสูจน์ได้; การกำหนดชนิดตัวเลขนี้ทำให้ช่วงแคบลง สูญเสียความแม่นยำทศนิยม หรือข้ามระหว่าง `{numerus}↔{fractus}` จึงเป็นการแปลงชนิด"
+message = "`∷` ระบุข้อเท็จจริงที่คอมไพเลอร์พิสูจน์ได้; การกำหนดชนิดตัวเลขนี้ทำให้ช่วงแคบลง สูญเสียความแม่นยำทศนิยม หรือข้ามระหว่าง `{signatus}↔{fractus}` จึงเป็นการแปลงชนิด"
 help = "แปลงอย่างชัดเจนด้วย `↦` เช่น `n ↦ u8`"
 
 [diagnostics.E1393]
-message = "การแปลงเป็น `{lista}<b8>` จาก `{numerus}`, `{fractus}` หรือ `{bivalens}` ไม่มีความกว้างไบต์หรือลำดับไบต์เริ่มต้น"
+message = "การแปลงเป็น `{lista}<b8>` จาก `{signatus}`, `{fractus}` หรือ `{bivalens}` ไม่มีความกว้างไบต์หรือลำดับไบต์เริ่มต้น"
 help = "เลือกตัวเลข 16, 32 หรือ 64 บิต แล้วแปลงเป็น `{lista}<b8, {magnitudo} N>` ด้วย `{via} {le}` หรือ `{via} {be}` โดยตั้ง `N` เป็นความกว้างไบต์ของตัวเลขนั้น"
 
 [diagnostics.E1394]
@@ -5849,7 +5848,7 @@ message = "การแปลงจาก `{lista}<b8>` เป็น `{fractus}`
 help = "อ่านช่วงไบต์ที่มีความกว้างตรงเป๊ะพร้อมลำดับที่ระบุชัดเจน เช่น `raw[0 ‥ 4] ↦ f32 {via} {le}`"
 
 [diagnostics.E1397]
-message = "การแปลงจาก `{lista}<b8>` เป็น `{numerus}` ไม่มีความกว้างหรือลำดับไบต์เริ่มต้น"
+message = "การแปลงจาก `{lista}<b8>` เป็น `{signatus}` ไม่มีความกว้างหรือลำดับไบต์เริ่มต้น"
 help = "เลือกชนิดเป้าหมายความกว้างคงที่และช่วงไบต์ที่พอดี เช่น `bytes[0 ‥ 4] ↦ u32 {via} {le}`"
 
 [diagnostics.E1398]
@@ -5861,8 +5860,8 @@ message = "การแปลง `{ordo}` นี้ไม่สามารถ�
 help = "ลบค่าเริ่มต้น `⊥` ออก; การแปลง `{ordo}` นี้ไม่สามารถล้มเหลวได้"
 
 [diagnostics.E1400]
-message = "`{ordo}` นี้มีสมาชิกที่เป็นสตริง จึงไม่มีการแปลงเป็น `{numerus}`"
-help = "เฉพาะ `{ordo}` ที่มีสมาชิกเป็นตัวเลขเท่านั้นที่แปลงไปกลับกับ `{numerus}` ได้; แปลงเป็นสตริงเพื่อเอาชื่อสมาชิก"
+message = "`{ordo}` นี้มีสมาชิกที่เป็นสตริง จึงไม่มีการแปลงเป็น `{signatus}`"
+help = "เฉพาะ `{ordo}` ที่มีสมาชิกเป็นตัวเลขเท่านั้นที่แปลงไปกลับกับ `{signatus}` ได้; แปลงเป็นสตริงเพื่อเอาชื่อสมาชิก"
 
 [diagnostics.E1401]
 message = "การแปลงจาก `{promissum}` ข้ามขอบเขต async/sync; ผูกค่าที่ resolve แล้วด้วย `↢` ภายในบอดี้ที่รองรับ async"
@@ -5933,7 +5932,7 @@ message = "การแปลงสเกลาร์เป็น tensor ไม�
 help = "สร้างหรือเติมค่า tensor อย่างชัดเจนด้วยชนิด tensor ที่สมบูรณ์"
 
 [diagnostics.E1418]
-message = "ไม่รองรับเป้าหมายการ materialize ของ `{sermo}`; คาดหวัง `{vacuum}`, `{valor}`, สเกลาร์ (`{numerus}`, `{fractus}`, `{bivalens}`, `{textus}`, `{ascii}`, `{lista}<b8>`, `{instans}`) หรือ `{lista}<T>`"
+message = "ไม่รองรับเป้าหมายการ materialize ของ `{sermo}`; คาดหวัง `{vacuum}`, `{valor}`, สเกลาร์ (`{signatus}`, `{fractus}`, `{bivalens}`, `{textus}`, `{ascii}`, `{lista}<b8>`, `{instans}`) หรือ `{lista}<T>`"
 help = "ใช้เป้าหมายช่องทางที่รองรับ เช่น `{valor}`, `{lista}<T>` หรือชนิดสเกลาร์"
 
 [diagnostics.E1419]
@@ -5998,7 +5997,7 @@ help = "แปลง `{valor}` เป็น `{textus}` ก่อน เช่น
 
 [diagnostics.E1434]
 message = "ไม่รองรับการดึงค่า `{valor}` เป็นชนิดตัวเลขระบุขนาด"
-help = "ดึงค่าตัวเลขเป็น `{numerus}` หรือ `{fractus}` ก่อน แล้วจึงแปลงเป็นชนิดระบุขนาด"
+help = "ดึงค่าตัวเลขเป็น `{signatus}` หรือ `{fractus}` ก่อน แล้วจึงแปลงเป็นชนิดระบุขนาด"
 
 [diagnostics.E1435]
 message = "ไม่รองรับ `{valor} ∷ T` เพราะไม่สามารถยืนยันรูปทรงของค่าแบบไดนามิกตอนคอมไพล์ได้"
@@ -6038,7 +6037,7 @@ help = "ใช้สัญญานี้เฉพาะกับการปร
 
 [diagnostics.E1444]
 message = "ฟิลด์ `{field}` ของสัญญา annotation ต้องเป็นชนิดสเกลาร์"
-help = "ประกาศเฉพาะฟิลด์สเกลาร์เท่านั้น: `{textus} name`, `{numerus} n`, `{fractus} f` หรือ `{bivalens} flag`"
+help = "ประกาศเฉพาะฟิลด์สเกลาร์เท่านั้น: `{textus} name`, `{signatus} n`, `{fractus} f` หรือ `{bivalens} flag`"
 
 [diagnostics.E1445]
 message = "ตัวกำกับ `@ {annotatio}` ไม่ถูกต้อง{?detail|: |}"
@@ -6050,7 +6049,7 @@ help = "ใช้ literal แบบสตริง ตัวเลข บูล�
 
 [diagnostics.E1447]
 message = "สัญญา annotation ไม่สามารถประกาศเมธอดได้{?method|: |}"
-help = "ประกาศเฉพาะฟิลด์สเกลาร์เท่านั้น: `{textus} name`, `{numerus} n`, `{fractus} f` หรือ `{bivalens} flag`"
+help = "ประกาศเฉพาะฟิลด์สเกลาร์เท่านั้น: `{textus} name`, `{signatus} n`, `{fractus} f` หรือ `{bivalens} flag`"
 
 [diagnostics.E1448]
 message = "`@ {annotatio}` ใช้ได้เฉพาะหน้าการประกาศ `{genus}` โดยตรง{?placement|, ไม่ใช่บน |}"
@@ -6205,8 +6204,8 @@ message = "มี `{implendum}` ที่สองอ้างสิทธิ์
 help = "ใช้สัญญาเดียวสำหรับแต่ละบทบาทของคอมไพเลอร์; ลบการประกาศหรือการนำเข้าส่วนเกินออก"
 
 [diagnostics.E1486]
-message = "สัญญา ordering ต้องประกาศเฉพาะ `compare(T other) → {numerus}` บนพารามิเตอร์ชนิดเดียว"
-help = "ประกาศ `{implendum} Orderable<T>` พร้อมเมธอดเดียว `{functio} compare(T other) → {numerus}`"
+message = "สัญญา ordering ต้องประกาศเฉพาะ `compare(T other) → {signatus}` บนพารามิเตอร์ชนิดเดียว"
+help = "ประกาศ `{implendum} Orderable<T>` พร้อมเมธอดเดียว `{functio} compare(T other) → {signatus}`"
 
 [diagnostics.E1487]
 message = "`@ faber contract` ใช้ได้เฉพาะบน `{implendum}` เท่านั้น"
@@ -6454,7 +6453,7 @@ help = "เขียนเครื่องหมาย ณ จุดเรี�
 
 [diagnostics.E1548]
 message = "เครื่องหมาย `{axis}` ถูกเขียนไว้ที่นี่ แต่พารามิเตอร์ไม่ได้ประกาศเป็น `{axis}`"
-help = "ลบเครื่องหมาย `{axis}` ออก หรือประกาศพารามิเตอร์เป็น `{axis} {numerus}`"
+help = "ลบเครื่องหมาย `{axis}` ออก หรือประกาศพารามิเตอร์เป็น `{axis} {signatus}`"
 
 [diagnostics.E1549]
 message = "อาร์กิวเมนต์นี้ถูกทำเครื่องหมาย `{found}` แต่พารามิเตอร์ประกาศเป็น `{expected}`"
@@ -6542,7 +6541,7 @@ help = "ผูกผ่าน `{copy}` เพื่อทำสำเนาต�
 
 [diagnostics.E1570]
 message = "อาร์กิวเมนต์นี้เป็นอาร์กิวเมนต์ `{magnitudo}` และต้องเขียนด้วยเครื่องหมาย `{magnitudo}`"
-help = "เขียนเครื่องหมายตามที่ลายเซ็นประกาศพารามิเตอร์ไว้ เช่น `f<{numerus}, {magnitudo} 4>(x)`"
+help = "เขียนเครื่องหมายตามที่ลายเซ็นประกาศพารามิเตอร์ไว้ เช่น `f<{signatus}, {magnitudo} 4>(x)`"
 
 [diagnostics.E1571]
 message = "เครื่องหมาย `{magnitudo}` ถูกเขียนไว้ที่นี่ แต่ฟังก์ชันที่เรียกไม่ได้ประกาศพารามิเตอร์ `{magnitudo}`"
@@ -6590,7 +6589,7 @@ help = "ใช้ชนิดจำนวนเต็มที่มีขอบ
 
 [diagnostics.E1582]
 message = "@ faber {{ lane = \"{lane}\" } ปฏิเสธรายการที่ไม่มีขนาดสูงสุด: reverse AD คลี่ทุกสล็อตจนถึงค่าสูงสุด"
-help = "กำหนดขนาดคงที่ที่จำกัดให้รายการ เช่น `{lista}<{numerus}, {magnitudo} 1 … 8>` หรือย้ายรายการออกจากเลน"
+help = "กำหนดขนาดคงที่ที่จำกัดให้รายการ เช่น `{lista}<{signatus}, {magnitudo} 1 … 8>` หรือย้ายรายการออกจากเลน"
 
 [diagnostics.E1583]
 message = "@ faber {{ lane = \"{lane}\" } ปฏิเสธบอดีฟังก์ชันนี้: การกำหนดค่าเป็นการเปลี่ยนแปลงที่อยู่นอกเซตย่อย AIR v1"
@@ -7843,7 +7842,7 @@ help = "ผูกพิกัดการวนซ้ำด้วย `{apud}` �
 
 [diagnostics.W0053]
 message = "พิสูจน์ดัชนีในเคอร์เนลว่าอยู่ในช่วงไม่ได้; จึงยังคงการตรวจสอบ (เปรียบเทียบหนึ่งครั้งต่อเลน และล้มเหลวทันทีเมื่อหลุดช่วง)"
-help = "จำกัดขอบเขตดัชนีด้วยชนิดแบบช่วง (เช่น `{saturatus}<{numerus}, 0 ‥ N>`) หรือเงื่อนไขตรวจขอบเขต หรืออ่านด้วย `{accipe}`"
+help = "จำกัดขอบเขตดัชนีด้วยชนิดแบบช่วง (เช่น `{saturatus}<{signatus}, 0 ‥ N>`) หรือเงื่อนไขตรวจขอบเขต หรืออ่านด้วย `{accipe}`"
 
 [diagnostics.W0054]
 message = "สตริงตามตัวอักษรหลบอักขระ `\\\"` โดยไม่จำเป็น"

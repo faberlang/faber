@@ -8,13 +8,13 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn f() → int {
+fn f() → signed {
     console.out ⇇ "§\n"("f")
     return 1
 }
 
 main {
-    mut int n ← 1
+    mut signed n ← 1
     n ← n + f()
     console.out ⇇ "§\n"(n)
 }

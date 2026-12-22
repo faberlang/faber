@@ -32,7 +32,7 @@ fn expect(list<b8> got, list<b8> want, string label) → void ⇥ string {
     }
 }
 
-fn _repeat(int n, u8 b) → list<b8> {
+fn _repeat(signed n, u8 b) → list<b8> {
     mut list<u8> out ← empty
 
     for exclusive n let i {

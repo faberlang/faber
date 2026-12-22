@@ -12,8 +12,8 @@ category = "package"
 # closure calls that wrapper on captured storage.
 import from "./provider" let provider
 
-fn outer(provider.Box box) → int {
-    let () capture pure → int f ← fn () capture pure → int {
+fn outer(provider.Box box) → signed {
+    let () capture pure → signed f ← fn () capture pure → signed {
         box.poke_twice()
         return 1
     }

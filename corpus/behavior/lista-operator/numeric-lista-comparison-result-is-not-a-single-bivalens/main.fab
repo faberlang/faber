@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1040"]
 
 +++ faber
-functio single(lista<numerus> a, lista<numerus> b) → bivalens {
+functio single(lista<signatus> a, lista<signatus> b) → bivalens {
     redde a ≺ b
 }

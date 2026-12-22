@@ -97,7 +97,7 @@ fn expression_statement(result: &ParseResult) -> &radix_syntax::Expr {
 
 #[test]
 fn reduction_head_requires_via_and_parses_unknown_word_as_param() {
-    let missing_via = "functio t(tensor<numerus, [4]> xs) → numerus { reducta ex xs }";
+    let missing_via = "functio t(tensor<signatus, [4]> xs) → signatus { reducta ex xs }";
     crate::test_support::assert_parse_error_id_la(
         missing_via,
         radix_diagnostics::DiagnosticId::ReductionRequiresVia,
@@ -111,7 +111,7 @@ fn reduction_head_requires_via_and_parses_unknown_word_as_param() {
     );
 
     let result = parse_ok_la(
-        "functio t(tensor<numerus, [4]> xs) → numerus { reducta via incognitum ex xs }",
+        "functio t(tensor<signatus, [4]> xs) → signatus { reducta via incognitum ex xs }",
     );
     let program = result.program.expect("program");
     let StmtKind::Func(function) = &program.statements[0].kind else {
@@ -133,7 +133,7 @@ fn reduction_head_requires_via_and_parses_unknown_word_as_param() {
 
 #[test]
 fn reduction_via_rejects_claimed_non_operator_keyword() {
-    let source = "functio t(tensor<numerus, [4]> xs) → numerus { reducta via ex ex xs }";
+    let source = "functio t(tensor<signatus, [4]> xs) → signatus { reducta via ex ex xs }";
     crate::test_support::assert_parse_error_id_la(
         source,
         radix_diagnostics::DiagnosticId::ParseReductionUnknownOperator,
@@ -150,7 +150,7 @@ fn reduction_via_rejects_claimed_non_operator_keyword() {
 #[test]
 fn reduction_node_owns_optional_clauses_and_body() {
     let result = parse_ok_la(
-        "functio t(tensor<numerus, [8]> xs) → numerus { reducta via summa ex xs apud [i] pro i sit x { redde x } }",
+        "functio t(tensor<signatus, [8]> xs) → signatus { reducta via summa ex xs apud [i] pro i sit x { redde x } }",
     );
     let program = result.program.expect("program");
     let StmtKind::Func(function) = &program.statements[0].kind else {
@@ -183,7 +183,7 @@ fn a_vel_after_any_reduction_is_the_operator() {
     // source, a group or a body is the general operator on the reduction's result.
     for source in [
         "functio t(tensor<fractus, [4]> xs) → fractus { redde reducta via maxima ex xs vel 0.5 }",
-        "functio grouped(tensor<fractus, [4]> w, tensor<numerus, [4]> k) → tensor<fractus, [3]> { redde reducta via maxima ex w apud [i] pro [k[i]] vel 0.5 }",
+        "functio grouped(tensor<fractus, [4]> w, tensor<signatus, [4]> k) → tensor<fractus, [3]> { redde reducta via maxima ex w apud [i] pro [k[i]] vel 0.5 }",
         "functio with_body(tensor<fractus, [4]> xs) → fractus { redde reducta via maxima ex xs sit s { redde s } vel 0.5 }",
     ] {
         let result = parse_program_la(source);
@@ -286,7 +286,7 @@ fn implied_range_sources_preserve_their_zero_start_identity() {
 #[test]
 fn body_lookahead_does_not_claim_a_following_call() {
     let result =
-        parse_ok_la("functio t(tensor<numerus, [4]> xs) → numerus { reducta via summa ex xs }");
+        parse_ok_la("functio t(tensor<signatus, [4]> xs) → signatus { reducta via summa ex xs }");
     let program = result.program.expect("program");
     let StmtKind::Func(function) = &program.statements[0].kind else {
         panic!("expected function");
@@ -301,7 +301,7 @@ fn body_lookahead_does_not_claim_a_following_call() {
     assert!(reduction.body.is_none());
 
     let declaration = parse_ok_la(
-        "functio t(tensor<numerus, [4]> xs) → numerus { sit numerus total ← reducta via summa ex xs redde total }",
+        "functio t(tensor<signatus, [4]> xs) → signatus { sit signatus total ← reducta via summa ex xs redde total }",
     );
     let program = declaration.program.expect("program");
     let StmtKind::Func(function) = &program.statements[0].kind else {
@@ -321,10 +321,10 @@ fn body_lookahead_does_not_claim_a_following_call() {
 #[test]
 fn operator_word_and_head_remain_contextual_identifiers() {
     for source in [
-        "functio t() → numerus { summa(2, 3) }",
-        "functio t(numerus summa) → numerus { redde summa }",
-        "functio t(numerus reducta) → numerus { redde reducta }",
-        "functio t(lista<numerus> xs) → vacuum { xs.reducta() }",
+        "functio t() → signatus { summa(2, 3) }",
+        "functio t(signatus summa) → signatus { redde summa }",
+        "functio t(signatus reducta) → signatus { redde reducta }",
+        "functio t(lista<signatus> xs) → vacuum { xs.reducta() }",
     ] {
         assert!(
             parse_program_la(source).success(),
@@ -357,8 +357,8 @@ fn prima_parses_as_the_first_reduction_operator_after_via() {
 #[test]
 fn prima_remains_an_ordinary_identifier_outside_the_via_slot() {
     for source in [
-        "functio t(numerus prima) → numerus { redde prima }",
-        "functio t(lista<numerus> xs) → numerus ∪ nihil { redde xs.prima(2) }",
+        "functio t(signatus prima) → signatus { redde prima }",
+        "functio t(lista<signatus> xs) → signatus ∪ nihil { redde xs.prima(2) }",
     ] {
         assert!(
             parse_program_la(source).success(),
@@ -1028,7 +1028,7 @@ fn retired_lockstep_and_reduction() {
 #[test]
 fn reduction_via_rejects_operator_glyph() {
     assert_parse_error_id_la(
-        "functio t(tensor<numerus, [4]> xs) → numerus { reducta via ∑ ex xs }",
+        "functio t(tensor<signatus, [4]> xs) → signatus { reducta via ∑ ex xs }",
         radix_diagnostics::DiagnosticId::ParseReductionUnknownOperator,
     );
 }
@@ -1079,8 +1079,8 @@ fn for_until_guards_order_cardinality_and_reduction_refusals() {
     assert!(itera_la_while.filter.is_some());
 
     // `until` / `donec` stays contextual outside loop heads.
-    parse_ok_en("let int until ← 1\nprint until");
-    let _ = parse_ok_la("sit numerus donec ← 1\nscribe donec");
+    parse_ok_en("let signed until ← 1\nprint until");
+    let _ = parse_ok_la("sit signatus donec ← 1\nscribe donec");
 
     // Refused order, cardinality, mutual exclusivity, and reductions on `for` heads.
     for (source, expected_issue) in [

@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio f(de lista<numerus> n) → vacuum {
+functio f(de lista<signatus> n) → vacuum {
     n ← [1]
 }
 

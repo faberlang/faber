@@ -23,12 +23,12 @@ fn assoc_size_projection_roundtrip() {
     for (locale, source, marker) in [
         (
             "en",
-            "interface Forma { const size D }\nclass Box { let int D }\nfn field(Box b) → int { return b.D }\nclass Slot<size N> {}\nfn consume<size N>() {}\nfn forward<M implements Forma, size N>(Slot<size M.D> a, tensor<f32, [M.D, N]> b, list<f32, [M.D]> c) → int { consume<size M.D>()\n consume<size N>()\n return size M.D }",
+            "interface Forma { const size D }\nclass Box { let signed D }\nfn field(Box b) → signed { return b.D }\nclass Slot<size N> {}\nfn consume<size N>() {}\nfn forward<M implements Forma, size N>(Slot<size M.D> a, tensor<f32, [M.D, N]> b, list<f32, [M.D]> c) → signed { consume<size M.D>()\n consume<size N>()\n return size M.D }",
             "size",
         ),
         (
             "la",
-            "implendum Forma { fixum magnitudo D }\ngenus Box { sit numerus D }\nfunctio field(Box b) → numerus { redde b.D }\ngenus Slot<magnitudo N> {}\nfunctio consume<magnitudo N>() {}\nfunctio forward<M implet Forma, magnitudo N>(Slot<magnitudo M.D> a, tensor<f32, [M.D, N]> b, lista<f32, [M.D]> c) → numerus { consume<magnitudo M.D>()\n consume<magnitudo N>()\n redde magnitudo M.D }",
+            "implendum Forma { fixum magnitudo D }\ngenus Box { sit signatus D }\nfunctio field(Box b) → signatus { redde b.D }\ngenus Slot<magnitudo N> {}\nfunctio consume<magnitudo N>() {}\nfunctio forward<M implet Forma, magnitudo N>(Slot<magnitudo M.D> a, tensor<f32, [M.D, N]> b, lista<f32, [M.D]> c) → signatus { consume<magnitudo M.D>()\n consume<magnitudo N>()\n redde magnitudo M.D }",
             "magnitudo",
         ),
     ] {

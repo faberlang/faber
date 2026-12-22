@@ -7,5 +7,5 @@ diagnostics = ["E1078"]
 incipit {
   sit lista<f32> flat ← [1.0, 2.0, 3.0, 4.0]
   sit tf32[2, 2] data ← flat ↦ tf32[2, 2]
-  sit _ view ← data.formata<tensor<numerus, [4]>>()
+  sit _ view ← data.formata<tensor<signatus, [4]>>()
 }

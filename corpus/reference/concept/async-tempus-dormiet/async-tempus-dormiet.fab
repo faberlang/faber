@@ -38,14 +38,14 @@ diagnostics = ["E1765"]
 
 import from "norma:time" let tempus
 
-fn duration() async → int {
+fn duration() async → signed {
     return 0
 }
 
 main async {
     tempus.sleep(0)
     await tempus.sleep_async(0)
-    let int ms ← await duration()
+    let signed ms ← await duration()
     tempus.sleep(ms)
     await tempus.sleep_async(ms)
     assert true

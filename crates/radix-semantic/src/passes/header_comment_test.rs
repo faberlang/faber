@@ -34,7 +34,7 @@ fn comment_block(lines: usize, prefix: &str) -> String {
 #[test]
 fn header_at_default_budget_is_clean() {
     let source = format!(
-        "{}\nfunctio f() → numerus {{\n    redde 1\n}}\n",
+        "{}\nfunctio f() → signatus {{\n    redde 1\n}}\n",
         comment_block(10, "line")
     );
     let result = analyze_source_la(&source);
@@ -49,7 +49,7 @@ fn header_at_default_budget_is_clean() {
 fn header_above_default_budget_warns_with_first_line_span_and_args() {
     let first_line = "# line 1";
     let source = format!(
-        "{}\nfunctio f() → numerus {{\n    redde 1\n}}\n",
+        "{}\nfunctio f() → signatus {{\n    redde 1\n}}\n",
         comment_block(11, "line")
     );
     let result = analyze_source_la(&source);
@@ -76,7 +76,7 @@ fn header_above_default_budget_warns_with_first_line_span_and_args() {
 fn multi_paragraph_header_counts_comment_lines_without_blank_spacers() {
     let para1 = comment_block(6, "first");
     let para2 = comment_block(5, "second");
-    let source = format!("{para1}\n\n{para2}\n\nfunctio f() → numerus {{\n    redde 1\n}}\n");
+    let source = format!("{para1}\n\n{para2}\n\nfunctio f() → signatus {{\n    redde 1\n}}\n");
     let result = analyze_source_la(&source);
     let found = header_warnings(&result.diagnostics);
     assert_eq!(found.len(), 1, "{:?}", result.diagnostics);
@@ -91,7 +91,7 @@ fn multi_paragraph_header_counts_comment_lines_without_blank_spacers() {
 #[test]
 fn mid_file_large_comment_does_not_warn() {
     let source = format!(
-        "functio a() → numerus {{\n    redde 1\n}}\n\n{}\nfunctio b() → numerus {{\n    redde 2\n}}\n",
+        "functio a() → signatus {{\n    redde 1\n}}\n\n{}\nfunctio b() → signatus {{\n    redde 2\n}}\n",
         comment_block(15, "mid")
     );
     let result = analyze_source_la(&source);
@@ -105,7 +105,7 @@ fn mid_file_large_comment_does_not_warn() {
 #[test]
 fn comment_after_import_does_not_warn() {
     let source = format!(
-        "importa ex \"norma:console\" sit {{ print }}\n\n{}\nfunctio f() → numerus {{\n    redde 1\n}}\n",
+        "importa ex \"norma:console\" sit {{ print }}\n\n{}\nfunctio f() → signatus {{\n    redde 1\n}}\n",
         comment_block(15, "after import")
     );
     let result = analyze_source_la(&source);
@@ -119,7 +119,7 @@ fn comment_after_import_does_not_warn() {
 #[test]
 fn region_leading_comments_count_as_file_header() {
     let source = format!(
-        "{}\nregio exemplum\n\nfunctio f() → numerus {{\n    redde 1\n}}\n",
+        "{}\nregio exemplum\n\nfunctio f() → signatus {{\n    redde 1\n}}\n",
         comment_block(11, "doc")
     );
     let result = analyze_source_la(&source);
@@ -148,7 +148,7 @@ fn comment_only_file_uses_end_trivia() {
 #[test]
 fn custom_header_budget_raises_or_disables_w0070() {
     let source = format!(
-        "{}\nfunctio f() → numerus {{\n    redde 1\n}}\n",
+        "{}\nfunctio f() → signatus {{\n    redde 1\n}}\n",
         comment_block(15, "line")
     );
     let mut raised = la_config();
@@ -163,7 +163,7 @@ fn custom_header_budget_raises_or_disables_w0070() {
 #[test]
 fn spdx_one_line_comment_warns_w0071() {
     let first_line = "# SPDX-License-Identifier: MIT";
-    let source = format!("{first_line}\nfunctio f() → numerus {{\n    redde 1\n}}\n");
+    let source = format!("{first_line}\nfunctio f() → signatus {{\n    redde 1\n}}\n");
     let result = analyze_source_la(&source);
     let found = header_warnings(&result.diagnostics);
     assert_eq!(found.len(), 1, "{:?}", result.diagnostics);
@@ -192,7 +192,7 @@ fn long_license_header_emits_w0071_and_suppresses_w0070() {
 # subject to the following conditions:
 #
 # The software is provided \"as is\", without warranty of any kind.
-functio f() → numerus {
+functio f() → signatus {
     redde 1
 }
 ";
@@ -214,7 +214,7 @@ fn wrapped_license_boilerplate_and_copyright_combinations_detect() {
         "# Copyright 2026 Example\n# All rights reserved.\n",
     ];
     for header in cases {
-        let source = format!("{header}functio f() → numerus {{\n    redde 1\n}}\n");
+        let source = format!("{header}functio f() → signatus {{\n    redde 1\n}}\n");
         let result = analyze_source_la(&source);
         let found = header_warnings(&result.diagnostics);
         assert_eq!(
@@ -235,7 +235,7 @@ fn ordinary_comments_mentioning_license_or_template_do_not_warn_w0071() {
         "# check whether the user holds a valid license\n",
     ];
     for header in cases {
-        let source = format!("{header}functio f() → numerus {{\n    redde 1\n}}\n");
+        let source = format!("{header}functio f() → signatus {{\n    redde 1\n}}\n");
         let result = analyze_source_la(&source);
         assert!(
             header_warnings(&result.diagnostics).is_empty(),
@@ -247,7 +247,8 @@ fn ordinary_comments_mentioning_license_or_template_do_not_warn_w0071() {
 
 #[test]
 fn w0071_still_warns_when_w0070_budget_is_zero() {
-    let source = "# SPDX-License-Identifier: Apache-2.0\nfunctio f() → numerus {\n    redde 1\n}\n";
+    let source =
+        "# SPDX-License-Identifier: Apache-2.0\nfunctio f() → signatus {\n    redde 1\n}\n";
     let mut config = la_config();
     config.header_comment_budget = Some(0);
     let result = analyze_source_with_config(source, config);
@@ -259,14 +260,14 @@ fn w0071_still_warns_when_w0070_budget_is_zero() {
 #[test]
 fn test_section_flag_suppresses_w0070_and_w0071() {
     let large = format!(
-        "{}\nfunctio f() → numerus {{\n    redde 1\n}}\n",
+        "{}\nfunctio f() → signatus {{\n    redde 1\n}}\n",
         comment_block(12, "test doc")
     );
     let mut config = la_config();
     config.is_test_section = true;
     assert!(header_warnings(&analyze_source_with_config(&large, config).diagnostics).is_empty());
 
-    let license = "# SPDX-License-Identifier: MIT\nfunctio f() → numerus {\n    redde 1\n}\n";
+    let license = "# SPDX-License-Identifier: MIT\nfunctio f() → signatus {\n    redde 1\n}\n";
     let mut config = la_config();
     config.is_test_section = true;
     assert!(header_warnings(&analyze_source_with_config(license, config).diagnostics).is_empty());

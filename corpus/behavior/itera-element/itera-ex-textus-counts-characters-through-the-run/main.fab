@@ -10,8 +10,8 @@ importa ex "norma:console"
 
 # `itera ex` over a textus yields one character per iteration; the lane
 # binding converts to textus and inspects it.
-functio numerumSeptem(textus s) → numerus {
-    varia numerus count ← 0
+functio numerumSeptem(textus s) → signatus {
+    varia signatus count ← 0
 
     itera ex s sit c {
         sit textus t ← c ↦ textus

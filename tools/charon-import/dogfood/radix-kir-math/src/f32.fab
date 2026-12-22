@@ -80,13 +80,13 @@ fn horner(mut radix_kir_math_types.Builder b, radix_kir_math_types.V x, list<f32
     t19 ← coeffs.length() ↦ wrapping<u64>
     t21 ← t19 - 1
     t18 ← t21
-    mut int __it_idx_1 ← 0
-    mut int __it_rev_2 ← (coeffs.take(t18 ↦ int ⊥ 0) ⊥ []).length()
+    mut signed __it_idx_1 ← 0
+    mut signed __it_rev_2 ← (coeffs.take(t18 ↦ signed ⊥ 0) ⊥ []).length()
 
     for ∞ {
         if __it_rev_2 ≻ 0 {
             __it_rev_2 ↓
-            t23 ← (coeffs.take(t18 ↦ int ⊥ 0) ⊥ [])[__it_rev_2]
+            t23 ← (coeffs.take(t18 ↦ signed ⊥ 0) ⊥ [])[__it_rev_2]
         }
         else {
             t23 ← null
@@ -878,7 +878,7 @@ fn trig_reduce_large(mut radix_kir_math_types.Builder b, radix_kir_math_types.V 
     lo ← radix_kir_math_ir.fn_f64(mut b, ((0 ↦ u64) ↦ b64) ↦ f64)
     t115 ← radix_kir_math_types.f32_trig_reduce_large_Builtin
     t18 ← t115
-    mut int __it_idx_1 ← 0
+    mut signed __it_idx_1 ← 0
 
     for ∞ {
         if __it_idx_1 ≺ t18.length() {
@@ -997,7 +997,7 @@ fn trig_reduce_large_f32_call__cb_44(radix_kir_math_types.V cb1_c0, list<radix_k
     b ← tupled_args.f0
     idx ← tupled_args.f1
     l_value ← cb1_c0
-    mut int __it_idx_1 ← 0
+    mut signed __it_idx_1 ← 0
 
     for ∞ {
         if __it_idx_1 ≺ cb1_c1.length() {
@@ -1037,7 +1037,7 @@ fn trig_reduce_large_f32_call__cb_44(radix_kir_math_types.V cb1_c0, list<radix_k
 fn trig_reduce_large_f32(mut radix_kir_math_types.Builder b, radix_kir_math_types.V abs_x) → radix_kir_math_types.Tuple2_V_V {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut radix_kir_math_types.Tuple2_V_V t0
     mut radix_kir_math_types.V l_bits
     mut radix_kir_math_types.V t5
@@ -1308,7 +1308,7 @@ fn trig_reduce_large_f32(mut radix_kir_math_types.Builder b, radix_kir_math_type
 
     for ∞ {
         t50 ← [1011060801, 3680671129, 4113882560, 4230436817, 1313084713, 2734261102]
-        mut int __it_idx_1 ← 0
+        mut signed __it_idx_1 ← 0
 
         for ∞ {
             if __it_idx_1 ≺ t50.length() {
@@ -1709,7 +1709,7 @@ fn guarded__tup_V_V_trig_cb_45(mut radix_kir_math_types.Builder l_self, radix_ki
     t46 ← l_len
     t44 ← radix_kir_math_types.mk_Op_Guard(t45, t46)
     t49 ← l_at
-    l_self.ops[t49 ↦ int ⊥ 0] ← t44
+    l_self.ops[t49 ↦ signed ⊥ 0] ← t44
     t0 ← result
     return t0
 
@@ -1746,7 +1746,7 @@ fn keep_zero_sign(mut radix_kir_math_types.Builder b, radix_kir_math_types.V x, 
 fn trig(list<bool> outputs, bool float_only) → radix_kir_math_types.Prog {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut radix_kir_math_types.Prog t0
     mut radix_kir_math_types.Builder b
     mut list<radix_kir_math_types.Ty> t4 ← []
@@ -1900,7 +1900,7 @@ fn trig(list<bool> outputs, bool float_only) → radix_kir_math_types.Prog {
         t23 ← k
         neg_k ← radix_kir_math_ir.neg(mut b, t23)
         r ← x
-        mut int __it_idx_1 ← 0
+        mut signed __it_idx_1 ← 0
 
         for ∞ {
             if __it_idx_1 ≺ radix_kir_math_types.PIO2_PARTS.length() {
@@ -2009,7 +2009,7 @@ fn trig(list<bool> outputs, bool float_only) → radix_kir_math_types.Prog {
         t123 ← outputs.length() ↦ wrapping<u64>
         results ← []
         t126 ← outputs
-        mut int __it_idx_3 ← 0
+        mut signed __it_idx_3 ← 0
 
         for ∞ {
             if __it_idx_3 ≺ t126.length() {
@@ -2400,7 +2400,7 @@ fn guarded__V_tanh_cb_41(mut radix_kir_math_types.Builder l_self, radix_kir_math
     t46 ← l_len
     t44 ← radix_kir_math_types.mk_Op_Guard(t45, t46)
     t49 ← l_at
-    l_self.ops[t49 ↦ int ⊥ 0] ← t44
+    l_self.ops[t49 ↦ signed ⊥ 0] ← t44
     t0 ← result
     return t0
 
@@ -2749,7 +2749,7 @@ fn guarded__V_erf_cb_42(mut radix_kir_math_types.Builder l_self, radix_kir_math_
     t46 ← l_len
     t44 ← radix_kir_math_types.mk_Op_Guard(t45, t46)
     t49 ← l_at
-    l_self.ops[t49 ↦ int ⊥ 0] ← t44
+    l_self.ops[t49 ↦ signed ⊥ 0] ← t44
     t0 ← result
     return t0
 
@@ -4355,8 +4355,8 @@ fn atan2() → radix_kir_math_types.Prog {
     inv ← radix_kir_math_ir.bitcast(mut b, t106, t107)
     t110 ← nl
     neg_nl ← radix_kir_math_ir.neg(mut b, t110)
-    mut int __it_cur_1 ← 0 ↦ int ⊥ 0
-    let int __it_end_1 ← 3 ↦ int ⊥ 0
+    mut signed __it_cur_1 ← 0 ↦ signed ⊥ 0
+    let signed __it_end_1 ← 3 ↦ signed ⊥ 0
 
     for ∞ {
         if __it_cur_1 ≺ __it_end_1 {
@@ -4436,13 +4436,13 @@ fn atan2() → radix_kir_math_types.Prog {
     t197 ← t198.length() ↦ wrapping<u64>
     t200 ← t197 - 1
     t196 ← t200
-    mut int __it_idx_2 ← 0
-    mut int __it_rev_3 ← (t481.take(t196 ↦ int ⊥ 0) ⊥ []).length()
+    mut signed __it_idx_2 ← 0
+    mut signed __it_rev_3 ← (t481.take(t196 ↦ signed ⊥ 0) ⊥ []).length()
 
     for ∞ {
         if __it_rev_3 ≻ 0 {
             __it_rev_3 ↓
-            t202 ← (t481.take(t196 ↦ int ⊥ 0) ⊥ [])[__it_rev_3]
+            t202 ← (t481.take(t196 ↦ signed ⊥ 0) ⊥ [])[__it_rev_3]
         }
         else {
             t202 ← null
@@ -4557,8 +4557,8 @@ fn atan2() → radix_kir_math_types.Prog {
     deriv ← radix_kir_math_ir.bitcast(mut b, t332, t333)
     t336 ← denom
     neg_denom ← radix_kir_math_ir.neg(mut b, t336)
-    mut int __it_cur_5 ← 0 ↦ int ⊥ 0
-    let int __it_end_5 ← 3 ↦ int ⊥ 0
+    mut signed __it_cur_5 ← 0 ↦ signed ⊥ 0
+    let signed __it_end_5 ← 3 ↦ signed ⊥ 0
 
     for ∞ {
         if __it_cur_5 ≺ __it_end_5 {

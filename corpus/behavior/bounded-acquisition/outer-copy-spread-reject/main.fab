@@ -6,8 +6,8 @@ diagnostics = ["E1666"]
 import from "norma:console"
 
 main {
-    let list<list<int, [4]>> source ← [[1]]
-    let list<list<int, [4]>> result ← copy [spread source]
+    let list<list<signed, [4]>> source ← [[1]]
+    let list<list<signed, [4]>> result ← copy [spread source]
     console.out ⇇ "§\n"(result[0][0])
     console.out ⇇ "§\n"(source[0][0])
 }

@@ -166,7 +166,7 @@ impl Validator<'_, '_> {
             return false;
         };
         let result_width = match self.type_kind(result) {
-            Type::Primitive(Primitive::Int) => NumericWidth::I64,
+            Type::Primitive(Primitive::Int | Primitive::Signed) => NumericWidth::I64,
             Type::SizedNumeric(Primitive::Int, width) => *width,
             _ => return false,
         };

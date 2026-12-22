@@ -17,7 +17,7 @@ check_only = true
 +++ faber
 import from "./util" let util
 
-fn invoke(util.Worker w) static → int {
+fn invoke(util.Worker w) static → signed {
     return w.run(1)
 }
 

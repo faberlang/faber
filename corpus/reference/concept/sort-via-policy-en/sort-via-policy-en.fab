@@ -21,6 +21,6 @@ stderr_contains = ["rust_sort_expression_reached_codegen_not_yet"]
 
 +++ faber
 @ public
-fn ordered<via V>(list<int> xs) → list<int> {
+fn ordered<via V>(list<signed> xs) → list<signed> {
     return sort via V from xs
 }

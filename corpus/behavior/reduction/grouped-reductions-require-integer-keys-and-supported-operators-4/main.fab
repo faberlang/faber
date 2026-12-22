@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1006"]
 
 +++ faber
-functio grouped_max(tensor<numerus, [3]> xs, tensor<numerus, [3]> keys) → tensor<numerus, [2]> {
+functio grouped_max(tensor<signatus, [3]> xs, tensor<signatus, [3]> keys) → tensor<signatus, [2]> {
     redde reducta via maxima ex xs apud [i] pro [keys[i]]
 }

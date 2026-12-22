@@ -13,7 +13,7 @@ const string TARGET = "cobol"
 const string OUTPUT_EXT = "cob"
 
 @ public
-const int HIR_SCHEMA = 169
+const signed HIR_SCHEMA = 169
 
 @ public
 const string ISSUE_SCHEMA = "cobol_schema_error"

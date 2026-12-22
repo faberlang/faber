@@ -23,14 +23,14 @@ fn int_of(unit: &AnalyzedModule, name: &str) -> u64 {
         .find_map(|item| match &item.kind {
             HirItemKind::Constant(konst) if unit.interner.resolve(konst.name) == name => match &konst.value.kind {
                 HirExpressionKind::Literal(HirLiteral::Int(v)) => Some(*v),
-                other => panic!("expected int literal for {name}, got {other:?}"),
+                other => panic!("expected signed literal for {name}, got {other:?}"),
             },
             _ => None,
         })
         .unwrap_or_else(|| panic!("constant {name} not found"))
 }
 
-const HELPER: &str = "functio septem() → numerus {\n    redde 7\n}\n";
+const HELPER: &str = "functio septem() → signatus {\n    redde 7\n}\n";
 
 fn analyze_english_ok(source: &str) -> AnalyzedModule {
     let session = Session::new(Config::default().with_dev_locale_root());
@@ -47,7 +47,7 @@ fn assert_fhir_loads(unit: &AnalyzedModule) {
 #[test]
 fn folded_module_constant_retains_implied_range_node_for_authored_body_and_loads_in_fhir() {
     let unit = analyze_english_ok(
-        "const int TOTAL = comptime {\n    mut int total ← 0\n    for exclusive 5 let i {\n        total ← total + i\n    }\n    return total\n}\nmain {\n    print TOTAL\n}\n",
+        "const signed TOTAL = comptime {\n    mut signed total ← 0\n    for exclusive 5 let i {\n        total ← total + i\n    }\n    return total\n}\nmain {\n    print TOTAL\n}\n",
     );
     assert_eq!(int_of(&unit, "TOTAL"), 10);
     let authored = unit
@@ -106,7 +106,7 @@ fn folded_module_constant_retains_implied_range_node_for_authored_body_and_loads
 #[test]
 fn folded_ranges_preserve_implied_and_explicit_zero_origins() {
     let unit = analyze_english_ok(
-        "const int TOTAL = comptime {\n    mut int total ← 0\n    for exclusive -3 let i {\n        total ← total + 100\n    }\n    for range 0 ‥ -3 let i {\n        total ← total + 1\n    }\n    return total\n}\nmain {\n    print TOTAL\n}\n",
+        "const signed TOTAL = comptime {\n    mut signed total ← 0\n    for exclusive -3 let i {\n        total ← total + 100\n    }\n    for range 0 ‥ -3 let i {\n        total ← total + 1\n    }\n    return total\n}\nmain {\n    print TOTAL\n}\n",
     );
     assert_eq!(int_of(&unit, "TOTAL"), 3);
     let authored = unit
@@ -153,7 +153,7 @@ fn folded_ranges_preserve_implied_and_explicit_zero_origins() {
 #[test]
 fn folded_implied_reductions_keep_authored_origins() {
     let unit = analyze_english_ok(
-        "const int TOTAL = comptime {\n    let int absent ← reduce via sum inclusive -3\n    let int zero ← reduce via sum inclusive 0 let i {\n        return i + 1\n    }\n    return absent + zero\n}\nmain {\n    print TOTAL\n}\n",
+        "const signed TOTAL = comptime {\n    let signed absent ← reduce via sum inclusive -3\n    let signed zero ← reduce via sum inclusive 0 let i {\n        return i + 1\n    }\n    return absent + zero\n}\nmain {\n    print TOTAL\n}\n",
     );
     assert_eq!(int_of(&unit, "TOTAL"), 1);
     let authored = unit
@@ -211,7 +211,7 @@ fn folded_implied_reductions_keep_authored_origins() {
 #[test]
 fn const_comptime_evaluates_at_build_time() {
     let unit = analyze_ok(&format!(
-        "{HELPER}fixum numerus Z = praefixum {{\n    redde septem() + 1\n}}\nincipit {{\n    nota Z\n}}\n"
+        "{HELPER}fixum signatus Z = praefixum {{\n    redde septem() + 1\n}}\nincipit {{\n    nota Z\n}}\n"
     ));
     assert_eq!(int_of(&unit, "Z"), 8);
 }
@@ -227,7 +227,7 @@ fn underscore_takes_its_type_from_the_body() {
 #[test]
 fn dependent_constants_fold_after_the_evaluated_constant() {
     let unit = analyze_ok(&format!(
-        "{HELPER}fixum numerus Z = praefixum {{\n    redde septem()\n}}\nfixum numerus D = Z * 2\nfixum numerus E = D + Z\nincipit {{\n    nota E\n}}\n"
+        "{HELPER}fixum signatus Z = praefixum {{\n    redde septem()\n}}\nfixum signatus D = Z * 2\nfixum signatus E = D + Z\nincipit {{\n    nota E\n}}\n"
     ));
     assert_eq!(int_of(&unit, "D"), 14);
     assert_eq!(int_of(&unit, "E"), 21);

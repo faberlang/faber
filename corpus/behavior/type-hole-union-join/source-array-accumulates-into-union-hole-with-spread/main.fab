@@ -12,7 +12,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> ys ← [1, 2]
+    sit lista<signatus> ys ← [1, 2]
     sit lista<∪> xs ← [1, sparge ys]
     console.out ⇇ "§\n"(xs)
 }

@@ -330,7 +330,7 @@ targets = ["clif"]
     .unwrap();
     fs::write(
         root.join("lib/testlib/src/outer.fab"),
-        "functio computa(numerus value) → numerus {\n    redde value + 1\n}\n",
+        "functio computa(signatus value) → signatus {\n    redde value + 1\n}\n",
     )
     .unwrap();
     let from_file = root.join("main.fab");

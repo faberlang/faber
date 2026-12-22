@@ -13,22 +13,22 @@ import from "norma:sexp"
 import from "norma:text"
 
 # DefId band bases matching radix-types / radix-hir-fhir.
-const int DEF_BASE_BUILTIN = 0
-const int DEF_BASE_USER = 4096
-const int DEF_BASE_HIR_SYNTHETIC = 1000000
-const int DEF_BASE_CLOSURE_LIFT = 1073741824
-const int DEF_BASE_PACKAGE_MIR_SYNTHETIC = 2000000000
-const int DEF_BASE_PROVIDER = 2147479552
-const int DEF_BASE_COMPANION = 2147483648
+const signed DEF_BASE_BUILTIN = 0
+const signed DEF_BASE_USER = 4096
+const signed DEF_BASE_HIR_SYNTHETIC = 1000000
+const signed DEF_BASE_CLOSURE_LIFT = 1073741824
+const signed DEF_BASE_PACKAGE_MIR_SYNTHETIC = 2000000000
+const signed DEF_BASE_PROVIDER = 2147479552
+const signed DEF_BASE_COMPANION = 2147483648
 
 @ public
-const int HIR_SCHEMA_VERSION = 169
+const signed HIR_SCHEMA_VERSION = 169
 
 @ public
-fn head_sym(sexp.Tree tree, int id) → string {
+fn head_sym(sexp.Tree tree, signed id) → string {
     if id ≺ 0 or ¬sexp.is_list(tree, id) then return ""
 
-    let list<int> ks ← sexp.kids_of(tree, id)
+    let list<signed> ks ← sexp.kids_of(tree, id)
 
     if ks.length() ≡ 0 or ¬sexp.is_symbol(tree, ks[0]) then return ""
 
@@ -36,13 +36,13 @@ fn head_sym(sexp.Tree tree, int id) → string {
 }
 
 @ public
-fn find_child_by_tag(sexp.Tree tree, int parent_id, string tag) → int {
+fn find_child_by_tag(sexp.Tree tree, signed parent_id, string tag) → signed {
     if parent_id ≺ 0 or ¬sexp.is_list(tree, parent_id) then return -1
 
-    let list<int> ks ← sexp.kids_of(tree, parent_id)
+    let list<signed> ks ← sexp.kids_of(tree, parent_id)
 
     for range 1 ‥ ks.length() let i {
-        let int cid ← ks[i]
+        let signed cid ← ks[i]
 
         if head_sym(tree, cid) ≡ tag then return cid
     }
@@ -52,14 +52,14 @@ fn find_child_by_tag(sexp.Tree tree, int parent_id, string tag) → int {
 
 # Read a named field value from a serde-encoded MIR struct `((k v) (k v) ...)`.
 @ public
-fn field_val(sexp.Tree tree, int struct_id, string name) → int {
+fn field_val(sexp.Tree tree, signed struct_id, string name) → signed {
     if struct_id ≺ 0 or ¬sexp.is_list(tree, struct_id) then return -1
 
-    let list<int> pairs ← sexp.kids_of(tree, struct_id)
+    let list<signed> pairs ← sexp.kids_of(tree, struct_id)
 
     for from pairs let pair_id {
         if sexp.is_list(tree, pair_id) {
-            let list<int> pks ← sexp.kids_of(tree, pair_id)
+            let list<signed> pks ← sexp.kids_of(tree, pair_id)
 
             if pks.length() ≽ 2 and sexp.is_symbol(tree, pks[0]) and sexp.text(tree, pks[0]) ≡ name then return pks[1]
         }
@@ -70,7 +70,7 @@ fn field_val(sexp.Tree tree, int struct_id, string name) → int {
 
 # Enum variant tag: bare symbol `Variant` or list head `(Variant ...)`.
 @ public
-fn variant_tag(sexp.Tree tree, int id) → string {
+fn variant_tag(sexp.Tree tree, signed id) → string {
     if id ≺ 0 then return ""
 
     if sexp.is_symbol(tree, id) then return sexp.text(tree, id)
@@ -80,14 +80,14 @@ fn variant_tag(sexp.Tree tree, int id) → string {
 
 # Inner value of a serde newtype variant `(Variant (newtype inner))`.
 @ public
-fn variant_newtype(sexp.Tree tree, int id) → int {
+fn variant_newtype(sexp.Tree tree, signed id) → signed {
     if id ≺ 0 or ¬sexp.is_list(tree, id) then return -1
 
-    let list<int> ks ← sexp.kids_of(tree, id)
+    let list<signed> ks ← sexp.kids_of(tree, id)
 
     if ks.length() ≺ 2 or ¬sexp.is_list(tree, ks[1]) then return -1
 
-    let list<int> inner ← sexp.kids_of(tree, ks[1])
+    let list<signed> inner ← sexp.kids_of(tree, ks[1])
 
     if inner.length() ≽ 2 and sexp.is_symbol(tree, inner[0]) and sexp.text(tree, inner[0]) ≡ "newtype" then return inner[1]
 
@@ -96,14 +96,14 @@ fn variant_newtype(sexp.Tree tree, int id) → int {
 
 # Struct field list of a serde struct variant `(Variant (struct ((k v) ...)))`.
 @ public
-fn variant_struct(sexp.Tree tree, int id) → int {
+fn variant_struct(sexp.Tree tree, signed id) → signed {
     if id ≺ 0 or ¬sexp.is_list(tree, id) then return -1
 
-    let list<int> ks ← sexp.kids_of(tree, id)
+    let list<signed> ks ← sexp.kids_of(tree, id)
 
     if ks.length() ≺ 2 or ¬sexp.is_list(tree, ks[1]) then return -1
 
-    let list<int> inner ← sexp.kids_of(tree, ks[1])
+    let list<signed> inner ← sexp.kids_of(tree, ks[1])
 
     if inner.length() ≽ 2 and sexp.is_symbol(tree, inner[0]) and sexp.text(tree, inner[0]) ≡ "struct" then return inner[1]
 
@@ -111,12 +111,12 @@ fn variant_struct(sexp.Tree tree, int id) → int {
 }
 
 @ public
-fn is_nil(sexp.Tree tree, int id) → bool {
+fn is_nil(sexp.Tree tree, signed id) → bool {
     return id ≽ 0 and sexp.is_symbol(tree, id) and sexp.text(tree, id) ≡ "#nil"
 }
 
 @ public
-fn is_true(sexp.Tree tree, int id) → bool {
+fn is_true(sexp.Tree tree, signed id) → bool {
     if id ≺ 0 or ¬sexp.is_symbol(tree, id) then return false
 
     let string t ← sexp.text(tree, id)
@@ -130,18 +130,18 @@ fn strip_leading_plus(string raw) → string {
 }
 
 @ public
-fn parse_int_atom(sexp.Tree tree, int id) → int {
+fn parse_int_atom(sexp.Tree tree, signed id) → signed {
     if id ≺ 0 then return -1
 
     let string cleaned ← strip_leading_plus(sexp.text(tree, id))
-    let int v ↤ cleaned ⊥ (-1)
+    let signed v ↤ cleaned ⊥ (-1)
     return v
 }
 
 # Parse a signed or unsigned decimal integer atom into `i128` without losing
 # precision past `i64::MAX` (needed for `u64` constants and `ranged-int` bounds).
 @ public
-fn parse_i128_atom(sexp.Tree tree, int id) → i128 {
+fn parse_i128_atom(sexp.Tree tree, signed id) → i128 {
     if id ≺ 0 then return 0
 
     let string raw ← sexp.text(tree, id)
@@ -156,12 +156,12 @@ fn parse_i128_str(string raw) → i128 {
 
     let bool neg ← raw.starts_with("-")
     mut i128 acc ← 0
-    mut int start ← 0
+    mut signed start ← 0
 
     if raw.starts_with("-") or raw.starts_with("+") then start ← 1
 
     for range start ‥ bytes.length() let i {
-        let int b ← (bytes[i] ↦ u8) ↦ int
+        let signed b ← (bytes[i] ↦ u8) ↦ signed
 
         if b ≽ 48 and b ≼ 57 {
             let i128 d ↤ (b - 48)
@@ -176,7 +176,7 @@ fn parse_i128_str(string raw) → i128 {
 
 # Unquote a string atom from the S-expression tree (handles simple escapes).
 @ public
-fn unquote_string(sexp.Tree tree, int id) → string {
+fn unquote_string(sexp.Tree tree, signed id) → string {
     if id ≺ 0 then return ""
 
     let string raw ← sexp.text(tree, id)
@@ -190,8 +190,8 @@ fn unquote_string(sexp.Tree tree, int id) → string {
 }
 
 @ public
-fn extract_interner(sexp.Tree htree, int artifact_id) → list<string> {
-    let int inode ← find_child_by_tag(htree, artifact_id, "interner")
+fn extract_interner(sexp.Tree htree, signed artifact_id) → list<string> {
+    let signed inode ← find_child_by_tag(htree, artifact_id, "interner")
     mut list<string> table ← []
 
     if inode ≺ 0 then return table
@@ -212,12 +212,12 @@ fn extract_interner(sexp.Tree htree, int artifact_id) → list<string> {
 
 # Read the HIR artifact header `(header <schema> <fingerprint>)`.
 @ public
-fn hir_schema_version(sexp.Tree htree, int artifact_id) → int {
-    let int header ← find_child_by_tag(htree, artifact_id, "header")
+fn hir_schema_version(sexp.Tree htree, signed artifact_id) → signed {
+    let signed header ← find_child_by_tag(htree, artifact_id, "header")
 
     if header ≺ 0 then return -1
 
-    let list<int> ks ← sexp.kids_of(htree, header)
+    let list<signed> ks ← sexp.kids_of(htree, header)
 
     if ks.length() ≺ 2 then return -1
 
@@ -225,10 +225,10 @@ fn hir_schema_version(sexp.Tree htree, int artifact_id) → int {
 }
 
 @ public
-fn extract_type_nodes(sexp.Tree htree, int artifact_id) → list<int> {
-    let int tt_node ← find_child_by_tag(htree, artifact_id, "type-table")
-    let int tnode ← when tt_node ≽ 0 then find_child_by_tag(htree, tt_node, "types") else find_child_by_tag(htree, artifact_id, "types")
-    mut list<int> out ← []
+fn extract_type_nodes(sexp.Tree htree, signed artifact_id) → list<signed> {
+    let signed tt_node ← find_child_by_tag(htree, artifact_id, "type-table")
+    let signed tnode ← when tt_node ≽ 0 then find_child_by_tag(htree, tt_node, "types") else find_child_by_tag(htree, artifact_id, "types")
+    mut list<signed> out ← []
 
     if tnode ≺ 0 then return out
 
@@ -247,13 +247,13 @@ fn extract_type_nodes(sexp.Tree htree, int artifact_id) → list<int> {
 }
 
 @ public
-fn resolve_symbol(list<string> interner, int sym_id) → string {
+fn resolve_symbol(list<string> interner, signed sym_id) → string {
     if sym_id ≺ 0 or sym_id ≽ interner.length() then return ""
 
     return interner[sym_id]
 }
 
-fn def_band_base(string band) → int {
+fn def_band_base(string band) → signed {
     if band ≡ "builtin" then return DEF_BASE_BUILTIN
 
     if band ≡ "user" then return DEF_BASE_USER
@@ -273,15 +273,15 @@ fn def_band_base(string band) → int {
 
 # Decode a canonical HIR `(def <band> <offset>)` node into its raw u32 DefId.
 @ public
-fn decode_def_id(sexp.Tree htree, int node_id) → int {
+fn decode_def_id(sexp.Tree htree, signed node_id) → signed {
     if node_id ≺ 0 or ¬sexp.is_list(htree, node_id) then return -1
 
-    let list<int> ks ← sexp.kids_of(htree, node_id)
+    let list<signed> ks ← sexp.kids_of(htree, node_id)
 
     if ks.length() ≺ 3 or ¬sexp.is_symbol(htree, ks[0]) or sexp.text(htree, ks[0]) ≢ "def" then return -1
 
-    let int base ← def_band_base(sexp.text(htree, ks[1]))
-    let int offset ← parse_int_atom(htree, ks[2])
+    let signed base ← def_band_base(sexp.text(htree, ks[1]))
+    let signed offset ← parse_int_atom(htree, ks[2])
 
     if base ≺ 0 or offset ≺ 0 then return -1
 
@@ -290,8 +290,8 @@ fn decode_def_id(sexp.Tree htree, int node_id) → int {
 
 # Extract the `semantic` TypeId from a MIR type struct `((layout ...) (semantic N))`.
 @ public
-fn mir_type_semantic(sexp.Tree mtree, int mir_ty_node) → int {
-    let int sem ← field_val(mtree, mir_ty_node, "semantic")
+fn mir_type_semantic(sexp.Tree mtree, signed mir_ty_node) → signed {
+    let signed sem ← field_val(mtree, mir_ty_node, "semantic")
 
     if sem ≺ 0 then return -1
 
@@ -300,8 +300,8 @@ fn mir_type_semantic(sexp.Tree mtree, int mir_ty_node) → int {
 
 # Extract the optional `layout` ID (`-1` for `#nil`) from a MIR type struct.
 @ public
-fn mir_type_layout(sexp.Tree mtree, int mir_ty_node) → int {
-    let int lay ← field_val(mtree, mir_ty_node, "layout")
+fn mir_type_layout(sexp.Tree mtree, signed mir_ty_node) → signed {
+    let signed lay ← field_val(mtree, mir_ty_node, "layout")
 
     if lay ≺ 0 or is_nil(mtree, lay) then return -1
 
@@ -311,19 +311,19 @@ fn mir_type_layout(sexp.Tree mtree, int mir_ty_node) → int {
 # Peel `(ref <mutability> <inner>)` and `(alias <def> <inner>)` wrappers from a
 # semantic TypeId, matching `TypeTable::peel_access_marker` + alias resolution.
 @ public
-fn peel_type(sexp.Tree htree, list<int> type_nodes, int ty_id) → int {
-    mut int cur ← ty_id
-    mut int depth ← 0
+fn peel_type(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → signed {
+    mut signed cur ← ty_id
+    mut signed depth ← 0
 
     for ∞ {
         if depth ≽ 32 or cur ≺ 0 or cur ≽ type_nodes.length() then return -1
 
         depth ← depth + 1
-        let int nid ← type_nodes[cur]
+        let signed nid ← type_nodes[cur]
         let string tag ← head_sym(htree, nid)
 
         if tag ≡ "alias" or tag ≡ "ref" {
-            let list<int> ks ← sexp.kids_of(htree, nid)
+            let list<signed> ks ← sexp.kids_of(htree, nid)
 
             if ks.length() ≽ 3 {
                 cur ← parse_int_atom(htree, ks[2])
@@ -340,18 +340,18 @@ fn peel_type(sexp.Tree htree, list<int> type_nodes, int ty_id) → int {
 
 # Resolve `(alias <def> <inner>)` wrappers only (without peeling `ref`).
 @ public
-fn resolve_alias(sexp.Tree htree, list<int> type_nodes, int ty_id) → int {
-    mut int cur ← ty_id
-    mut int depth ← 0
+fn resolve_alias(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → signed {
+    mut signed cur ← ty_id
+    mut signed depth ← 0
 
     for ∞ {
         if depth ≽ 32 or cur ≺ 0 or cur ≽ type_nodes.length() then return -1
 
         depth ← depth + 1
-        let int nid ← type_nodes[cur]
+        let signed nid ← type_nodes[cur]
 
         if head_sym(htree, nid) ≡ "alias" {
-            let list<int> ks ← sexp.kids_of(htree, nid)
+            let list<signed> ks ← sexp.kids_of(htree, nid)
 
             if ks.length() ≽ 3 {
                 cur ← parse_int_atom(htree, ks[2])
@@ -368,16 +368,16 @@ fn resolve_alias(sexp.Tree htree, list<int> type_nodes, int ty_id) → int {
 
 # Return the DefId if `ty_id` (after peeling access markers/aliases) is `(struct (def ...))`, else `-1`.
 @ public
-fn struct_def_id(sexp.Tree htree, list<int> type_nodes, int ty_id) → int {
-    let int peeled ← peel_type(htree, type_nodes, ty_id)
+fn struct_def_id(sexp.Tree htree, list<signed> type_nodes, signed ty_id) → signed {
+    let signed peeled ← peel_type(htree, type_nodes, ty_id)
 
     if peeled ≺ 0 or peeled ≽ type_nodes.length() then return -1
 
-    let int nid ← type_nodes[peeled]
+    let signed nid ← type_nodes[peeled]
 
     if head_sym(htree, nid) ≢ "struct" then return -1
 
-    let list<int> ks ← sexp.kids_of(htree, nid)
+    let list<signed> ks ← sexp.kids_of(htree, nid)
 
     if ks.length() ≺ 2 then return -1
 
@@ -387,7 +387,7 @@ fn struct_def_id(sexp.Tree htree, list<int> type_nodes, int ty_id) → int {
 # Return `true` if `ann_list_node` (`(annotations ...)`) contains an annotation
 # whose family matches `family_a` or `family_b`.
 @ public
-fn has_annotation(sexp.Tree htree, int ann_list_node, string family_a, string family_b) → bool {
+fn has_annotation(sexp.Tree htree, signed ann_list_node, string family_a, string family_b) → bool {
     if ann_list_node ≺ 0 or ¬sexp.is_list(htree, ann_list_node) then return false
 
     mut bool first ← true
@@ -399,7 +399,7 @@ fn has_annotation(sexp.Tree htree, int ann_list_node, string family_a, string fa
         }
 
         if head_sym(htree, anode) ≡ "annotation" {
-            let list<int> aks ← sexp.kids_of(htree, anode)
+            let list<signed> aks ← sexp.kids_of(htree, anode)
 
             if aks.length() ≽ 2 {
                 let string fam ← unquote_string(htree, aks[1])
@@ -412,8 +412,8 @@ fn has_annotation(sexp.Tree htree, int ann_list_node, string family_a, string fa
     return false
 }
 
-fn field_matches_target(sexp.Tree htree, int fnode, string expected) → bool {
-    let list<int> fks ← sexp.kids_of(htree, fnode)
+fn field_matches_target(sexp.Tree htree, signed fnode, string expected) → bool {
+    let list<signed> fks ← sexp.kids_of(htree, fnode)
 
     if fks.length() ≺ 3 then return false
 
@@ -425,17 +425,17 @@ fn field_matches_target(sexp.Tree htree, int fnode, string expected) → bool {
 
     if ptag ≢ "string" and ptag ≢ "symbol" then return false
 
-    let list<int> pks ← sexp.kids_of(htree, fks[2])
+    let list<signed> pks ← sexp.kids_of(htree, fks[2])
 
     return pks.length() ≽ 2 and unquote_string(htree, pks[1]) ≡ expected
 }
 
-fn annotation_target_is(sexp.Tree htree, int anode, string expected) → bool {
-    let list<int> aks ← sexp.kids_of(htree, anode)
+fn annotation_target_is(sexp.Tree htree, signed anode, string expected) → bool {
+    let list<signed> aks ← sexp.kids_of(htree, anode)
 
     if aks.length() ≺ 3 then return false
 
-    let int fields_node ← aks[2]
+    let signed fields_node ← aks[2]
 
     if head_sym(htree, fields_node) ≢ "fields" then return false
 
@@ -461,7 +461,7 @@ fn annotation_target_is(sexp.Tree htree, int anode, string expected) → bool {
 # Return `true` if `ann_list_node` carries `@ contract { target = "evm" }`
 # (or Latin `@ pactum { scopus = "evm" }`).
 @ public
-fn has_evm_contract_annotation(sexp.Tree htree, int ann_list_node) → bool {
+fn has_evm_contract_annotation(sexp.Tree htree, signed ann_list_node) → bool {
     if ann_list_node ≺ 0 or ¬sexp.is_list(htree, ann_list_node) then return false
 
     mut bool first ← true
@@ -474,7 +474,7 @@ fn has_evm_contract_annotation(sexp.Tree htree, int ann_list_node) → bool {
 
         if head_sym(htree, anode) ≢ "annotation" then continue
 
-        let list<int> aks ← sexp.kids_of(htree, anode)
+        let list<signed> aks ← sexp.kids_of(htree, anode)
 
         if aks.length() ≺ 3 then continue
 

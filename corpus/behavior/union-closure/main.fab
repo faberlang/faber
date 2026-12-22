@@ -7,21 +7,21 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-type Callback = (int) capture → int
-type PureCallback = (int) pure → int
-type StaticCallback = (int) static → int
+type Callback = (signed) capture → signed
+type PureCallback = (signed) pure → signed
+type StaticCallback = (signed) static → signed
 
-fn apply(Callback callback) → int {
+fn apply(Callback callback) → signed {
     return callback(8)
 }
 
-fn keep(string ∪ (int) capture → int value) → string ∪ (int) capture → int {
+fn keep(string ∪ (signed) capture → signed value) → string ∪ (signed) capture → signed {
     return value
 }
 
 main {
-    let int offset ← 4
-    let string ∪ (int) capture → int callable ← fn (int n) capture → int ∴ n + offset
+    let signed offset ← 4
+    let string ∪ (signed) capture → signed callable ← fn (signed n) capture → signed ∴ n + offset
 
     if callable ⊨ string {
         console.out ⇇ "§\n"(callable)
@@ -29,7 +29,7 @@ main {
     else {
         console.out ⇇ "§\n"(callable(3))
         console.out ⇇ "§\n"(apply(callable))
-        let string ∪ (int) capture → int again ← keep(callable)
+        let string ∪ (signed) capture → signed again ← keep(callable)
 
         if again ⊨ string {
             console.out ⇇ "§\n"(again)
@@ -39,10 +39,10 @@ main {
         }
     }
 
-    let (int) capture → int callback ← fn (int n) capture → int ∴ n + offset
+    let (signed) capture → signed callback ← fn (signed n) capture → signed ∴ n + offset
     let string ∪ Callback stored ← callback
     console.out ⇇ "§\n"(stored)
-    let string ∪ (int) capture → int returned ← keep(stored)
+    let string ∪ (signed) capture → signed returned ← keep(stored)
 
     if returned ⊨ string {
         console.out ⇇ "§\n"(returned)
@@ -51,7 +51,7 @@ main {
         console.out ⇇ "§\n"(returned(5))
     }
 
-    let string ∪ (int) capture → int direct ← keep(fn (int n) capture → int ∴ n + offset)
+    let string ∪ (signed) capture → signed direct ← keep(fn (signed n) capture → signed ∴ n + offset)
 
     if direct ⊨ string {
         console.out ⇇ "§\n"(direct)
@@ -60,8 +60,8 @@ main {
         console.out ⇇ "§\n"(direct(6))
     }
 
-    let (int) pure static → int pure_callback ← fn (int n) pure static → int ∴ n + 2
-    let string ∪ (int) → int widened ← pure_callback
+    let (signed) pure static → signed pure_callback ← fn (signed n) pure static → signed ∴ n + 2
+    let string ∪ (signed) → signed widened ← pure_callback
 
     if widened ⊨ string {
         console.out ⇇ "§\n"(widened)
@@ -70,7 +70,7 @@ main {
         console.out ⇇ "§\n"(widened(8))
     }
 
-    let string ∪ (int) → int literal ← fn (int n) pure static → int ∴ n + 3
+    let string ∪ (signed) → signed literal ← fn (signed n) pure static → signed ∴ n + 3
 
     if literal ⊨ string {
         console.out ⇇ "§\n"(literal)
@@ -79,9 +79,9 @@ main {
         console.out ⇇ "§\n"(literal(8))
     }
 
-    let int ∪ Callback number ← 42
+    let signed ∪ Callback number ← 42
 
-    if number ⊨ int {
+    if number ⊨ signed {
         console.out ⇇ "§\n"(number + 1)
     }
     else {
@@ -92,15 +92,15 @@ main {
     console.out ⇇ "§\n"(flag)
     let float ∪ Callback fraction ← 2.0
     console.out ⇇ "§\n"(fraction)
-    let PureCallback ∪ StaticCallback modifiers ← fn (int n) pure → int ∴ n + 1
+    let PureCallback ∪ StaticCallback modifiers ← fn (signed n) pure → signed ∴ n + 1
     console.out ⇇ "§\n"(modifiers)
-    let PureCallback ∪ StaticCallback static_modifiers ← fn (int n) static → int ∴ n + 2
+    let PureCallback ∪ StaticCallback static_modifiers ← fn (signed n) static → signed ∴ n + 2
     console.out ⇇ "§\n"(static_modifiers)
     let ascii[1] ch ← 'x'
     let ascii[1] ∪ Callback letter ← ch
     console.out ⇇ "§\n"(letter)
 
-    let string ∪ (int) capture → int text ← "hello"
+    let string ∪ (signed) capture → signed text ← "hello"
     console.out ⇇ "§\n"(text)
 
     if text ⊨ string {

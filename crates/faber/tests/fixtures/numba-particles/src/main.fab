@@ -76,9 +76,9 @@ functio campus(varia tensor<f32, [33, 33, 3]> tabula) → vacuum {
 }
 
 @ cli { nomen = "orbitae-magnae" }
-@ operandus { typus = numerus, binding = particulae }
-@ operandus { typus = numerus, binding = greges }
-@ operandus { typus = numerus, binding = initium }
+@ operandus { typus = signatus, binding = particulae }
+@ operandus { typus = signatus, binding = greges }
+@ operandus { typus = signatus, binding = initium }
 incipit argumenta args {
     adfirma args.particulae ≽ 256 et args.particulae ≼ 1048576
     adfirma args.greges ≽ 1 et args.greges ≼ 32
@@ -100,7 +100,7 @@ incipit argumenta args {
     varia tensor<f32, [1]> summa ← tf32[1] {}
 
     itera ante args.greges sit grex {
-        sit numerus initium_gregis ← args.initium + grex * args.particulae
+        sit signatus initium_gregis ← args.initium + grex * args.particulae
         semina(initium_gregis ↦ i32, varia initia)
         orbita.integra(dominium, initia, tabula, 1000, 0.05, 0, varia muri, varia gradus_ultimi, varia loca_x, varia loca_y, varia loca_z, varia velocitates_x, varia velocitates_y, varia velocitates_z, varia errores_energiae)
         census(muri, -0.5, 0.5, varia summa)
@@ -124,7 +124,7 @@ incipit argumenta args {
         console.print("summary,§,§,1000,§,§,§,§,§,§,§"(initium_gregis, args.particulae, m0, m1, m2, m3, m4, error, gradus))
 
         itera ante 8 sit q {
-            sit numerus i ← q * (args.particulae - 1) / 7
+            sit signatus i ← q * (args.particulae - 1) / 7
             console.print("sample,§,§,§,§,§,§,§,§,§,§"(initium_gregis + i, muri[[i]], gradus_ultimi[[i]], loca_x[[i]], loca_y[[i]], loca_z[[i]], velocitates_x[[i]], velocitates_y[[i]], velocitates_z[[i]], errores_energiae[[i]]))
         }
     }

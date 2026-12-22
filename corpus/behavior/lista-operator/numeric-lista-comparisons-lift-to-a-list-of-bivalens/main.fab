@@ -6,7 +6,7 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio ordered(lista<numerus> a, lista<numerus> b) → lista<bivalens> {
+functio ordered(lista<signatus> a, lista<signatus> b) → lista<bivalens> {
     redde a ≺ b
 }
 
@@ -14,18 +14,18 @@ functio above(lista<f64> a) → lista<bivalens> {
     redde a ≻ 2.0
 }
 
-functio scalar_left(lista<numerus> a) → lista<bivalens> {
+functio scalar_left(lista<signatus> a) → lista<bivalens> {
     redde 3 ≼ a
 }
 
-functio equal(lista<numerus> a, lista<numerus> b) → bivalens {
+functio equal(lista<signatus> a, lista<signatus> b) → bivalens {
     redde a ≅ b
 }
 
-functio apart(lista<numerus> a, lista<numerus> b) → bivalens {
+functio apart(lista<signatus> a, lista<signatus> b) → bivalens {
     redde a ≇ b
 }
 
-functio bounded(lista<numerus, [4]> a, lista<numerus, [4]> b) → lista<bivalens, [4]> {
+functio bounded(lista<signatus, [4]> a, lista<signatus, [4]> b) → lista<bivalens, [4]> {
     redde a ≽ b
 }

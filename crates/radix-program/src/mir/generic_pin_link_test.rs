@@ -15,7 +15,7 @@ use radix_mir::{
 use radix_module::semantic::{IndexExpr, Type};
 
 const PIN_UTIL: &str = r"@ public
-fn gather<size V, size D, size T>(tensor<f32, [V, D]> table, list<int> ids) → tensor<f32, [T, D]> ⇥ string {
+fn gather<size V, size D, size T>(tensor<f32, [V, D]> table, list<signed> ids) → tensor<f32, [T, D]> ⇥ string {
     let list<f32> flat ← table ↦ list<f32>
     return flat ↦ tensor<f32, [T, D]>
 }
@@ -25,10 +25,10 @@ const PIN_MAIN: &str = r#"import from "./util" * as utilModule
 
 main {
     let tensor<f32, [3, 4]> t ← [[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0], [9.0, 10.0, 11.0, 12.0]] ↦ tensor<f32, [3, 4]>
-    let list<int> ids ← [0, 1, 2]
+    let list<signed> ids ← [0, 1, 2]
     do {
         let tensor<f32, [3, 4]> r ← utilModule.gather<size 3, size 4, size 3>(t, ids)
-        let list<int, size _> s ← r.shape()
+        let list<signed, size _> s ← r.shape()
         print s.length()
         print s[0]
         print s[1]
@@ -43,10 +43,10 @@ const PIN_MAIN_WRONG_COUNT: &str = r#"import from "./util" * as utilModule
 
 main {
     let tensor<f32, [3, 4]> t ← [[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0], [9.0, 10.0, 11.0, 12.0]] ↦ tensor<f32, [3, 4]>
-    let list<int> ids ← [0, 1]
+    let list<signed> ids ← [0, 1]
     do {
         let tensor<f32, [2, 4]> r ← utilModule.gather<size 3, size 4, size 2>(t, ids)
-        let list<int, size _> s ← r.shape()
+        let list<signed, size _> s ← r.shape()
         print s.length()
     }
     catch err {

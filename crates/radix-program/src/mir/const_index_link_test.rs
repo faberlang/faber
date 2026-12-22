@@ -10,7 +10,7 @@
 use super::clif_harness_test::{ClifPackageRequest, run_package_clif_jit};
 use super::*;
 
-const INDEX_PROVIDER: &str = "@ public\nconst int IDX = 2\n";
+const INDEX_PROVIDER: &str = "@ public\nconst signed IDX = 2\n";
 
 fn write_const_index_package(dir: &std::path::Path, main: &str) -> std::path::PathBuf {
     let src = dir.join("src");

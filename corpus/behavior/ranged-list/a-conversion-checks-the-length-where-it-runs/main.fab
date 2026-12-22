@@ -9,9 +9,9 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int> three ← [1, 2, 3]
-    let list<int, [2 ‥ 5]> fits ← three ↦ list<int, [2 … 4]> ⊥ [0, 0]
-    let list<int, [5 … 9]> short ← three ↦ list<int, [5 … 9]> ⊥ [9, 9, 9, 9, 9]
+    let list<signed> three ← [1, 2, 3]
+    let list<signed, [2 ‥ 5]> fits ← three ↦ list<signed, [2 … 4]> ⊥ [0, 0]
+    let list<signed, [5 … 9]> short ← three ↦ list<signed, [5 … 9]> ⊥ [9, 9, 9, 9, 9]
     console.out ⇇ "§\n"(fits)
     console.out ⇇ "§\n"(short)
 }

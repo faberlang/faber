@@ -6,5 +6,5 @@ diagnostics = ["E0506"]
 +++ faber
 ordo MyEnum { Red }
  functio NotAVariant() → vacuum {}
- incipit { sit numerus subject ← 1
+ incipit { sit signatus subject ← 1
  discerne subject { casu MyEnum.NotAVariant {} } }

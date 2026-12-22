@@ -40,7 +40,7 @@ fn bounded_identity_distinct_from_bare_and_across_n() {
     assert!(!types.equals(textus4, text), "textus<magnitudo 4> ≠ textus");
     assert!(
         !types.equals(lista8, list),
-        "lista<numerus, magnitudo 8> ≠ lista<numerus>"
+        "lista<signatus, magnitudo 8> ≠ lista<signatus>"
     );
     assert!(
         !types.is_assignable(ascii8, ascii64),
@@ -143,13 +143,13 @@ fn resolve_interns_bounded_forms() {
         Type::BoundedBytes { capacity } if matches!(types.get_index(*capacity), IndexExpr::Literal(8))
     ));
 
-    let (types, ty) = resolve_alias("typus X = lista<numerus, magnitudo 8>");
+    let (types, ty) = resolve_alias("typus X = lista<signatus, magnitudo 8>");
     assert!(matches!(
         types.get(ty),
         Type::BoundedArray { capacity, .. } if matches!(types.get_index(*capacity), IndexExpr::Literal(8))
     ));
 
-    let (types, ty) = resolve_alias("typus X = lista<numerus>");
+    let (types, ty) = resolve_alias("typus X = lista<signatus>");
     assert!(matches!(types.get(ty), Type::Array(_)));
 
     let (types, ty) = resolve_alias("typus X = ascii");

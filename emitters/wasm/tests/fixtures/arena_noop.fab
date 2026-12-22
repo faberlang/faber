@@ -6,8 +6,8 @@ locale = "en"
 # as a verified scoping no-op and emits ordinary Wasm functions without error.
 import from "norma:console"
 
-fn sum_range(int n) arena → int {
-    mut int acc ← 0
+fn sum_range(signed n) arena → signed {
+    mut signed acc ← 0
 
     for exclusive n let i {
         acc ← acc + i
@@ -16,11 +16,11 @@ fn sum_range(int n) arena → int {
     return acc
 }
 
-fn format_pair(string label, int value) pure arena → string {
+fn format_pair(string label, signed value) pure arena → string {
     return «§=§»(label, value)
 }
 
 main {
-    let int s ← sum_range(10)
+    let signed s ← sum_range(10)
     console.write_line(format_pair("sum", s))
 }

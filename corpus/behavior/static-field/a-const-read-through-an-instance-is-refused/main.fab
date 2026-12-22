@@ -7,9 +7,9 @@ diagnostics = ["E0541"]
 import from "norma:console"
 
 class Tab {
-    const int Z = 3
+    const signed Z = 3
     const string NOMEN = "tabula"
-    mut int w = 1
+    mut signed w = 1
 }
 
 main {

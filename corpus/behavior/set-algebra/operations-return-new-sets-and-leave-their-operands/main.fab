@@ -11,32 +11,32 @@ import from "norma:console"
 # Union, intersection, difference and symmetric difference build new sets;
 # both operands keep their members.
 main {
-    mut set<int> left ← empty
+    mut set<signed> left ← empty
     left.add(1)
     left.add(2)
     left.add(3)
-    mut set<int> right ← empty
+    mut set<signed> right ← empty
     right.add(3)
     right.add(4)
-    let set<int> joined ← left.union(right)
-    let set<int> shared ← left.intersection(right)
-    let set<int> only_left ← left.difference(right)
-    let set<int> apart ← left.difference_symmetric(right)
-    mut list<int> a ← joined ↦ list<int>
+    let set<signed> joined ← left.union(right)
+    let set<signed> shared ← left.intersection(right)
+    let set<signed> only_left ← left.difference(right)
+    let set<signed> apart ← left.difference_symmetric(right)
+    mut list<signed> a ← joined ↦ list<signed>
     a.sort()
-    mut list<int> b ← shared ↦ list<int>
+    mut list<signed> b ← shared ↦ list<signed>
     b.sort()
-    mut list<int> c ← only_left ↦ list<int>
+    mut list<signed> c ← only_left ↦ list<signed>
     c.sort()
-    mut list<int> d ← apart ↦ list<int>
+    mut list<signed> d ← apart ↦ list<signed>
     d.sort()
     console.out ⇇ "§\n"(a)
     console.out ⇇ "§\n"(b)
     console.out ⇇ "§\n"(c)
     console.out ⇇ "§\n"(d)
-    mut list<int> l ← left ↦ list<int>
+    mut list<signed> l ← left ↦ list<signed>
     l.sort()
-    mut list<int> r ← right ↦ list<int>
+    mut list<signed> r ← right ↦ list<signed>
     r.sort()
     console.out ⇇ "§\n"(l)
     console.out ⇇ "§\n"(r)

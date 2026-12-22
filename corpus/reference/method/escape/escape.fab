@@ -54,8 +54,8 @@ main {
 
     # round trip: ^ + escaped + $ matches the whole probe
     let list<string> probes ← ["\\", ".", "+", "*", "?", "(", ")", "|", "[", "]", "{", "}", "^", "$", "#", "&", "-", "~", "a.b", "x+y*z", "(a|b)", "[a-z]{2}", "^start$", "a\\d", "tab\there", "line\nbreak", "é", "😀", "naïve café 😀", "日本語", "", "plain"]
-    mut int tried ← 0
-    mut int whole ← 0
+    mut signed tried ← 0
+    mut signed whole ← 0
 
     for from probes let probe {
         tried ← tried + 1

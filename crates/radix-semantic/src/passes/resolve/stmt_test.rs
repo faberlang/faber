@@ -64,7 +64,7 @@ fn unresolved_retired_var_in_binding_type_head_surfaces_var_retired() {
 
 #[test]
 fn declared_type_named_var_remains_valid_in_binding_type_head() {
-    let source = "genus var { sit numerus v }\nincipit { sit var x ← var { v ← 1 } }";
+    let source = "genus var { sit signatus v }\nincipit { sit var x ← var { v ← 1 } }";
     let parsed = parse(crate::test_support::lex_latin(source));
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     let program = parsed.program.as_ref().expect("program");
@@ -81,8 +81,8 @@ fn failure_channel_unknown_namespace_keeps_lowering_diagnostic() {
         "functio f() → textus ⇥ absent.Fault { redde \"x\" }",
         "genus Reader { functio f() → textus ⇥ absent.Fault { redde \"x\" } }",
         "implendum Reader { functio f() → textus ⇥ absent.Fault }",
-        "incipit { sit _ f ← functio () → numerus ⇥ absent.Fault { redde 1 } }",
-        "functio f((numerus) → numerus ⇥ absent.Fault op) {}",
+        "incipit { sit _ f ← functio () → signatus ⇥ absent.Fault { redde 1 } }",
+        "functio f((signatus) → signatus ⇥ absent.Fault op) {}",
     ] {
         let parsed = parse(crate::test_support::lex_latin(source));
         assert!(parsed.errors.is_empty(), "{source}: {:?}", parsed.errors);

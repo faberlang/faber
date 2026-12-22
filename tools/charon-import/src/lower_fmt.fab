@@ -43,36 +43,36 @@ const string REASON_UNSUPPORTED_FMT_CONSTRUCT = "unsupported_fmt_construct"
 @ public
 const string REASON_MALFORMED_FMT_TEMPLATE = "malformed_fmt_template"
 
-const int FMT_FLAG_SIGN_PLUS = 2097152
+const signed FMT_FLAG_SIGN_PLUS = 2097152
 
-const int FMT_FLAG_SIGN_MINUS = 4194304
+const signed FMT_FLAG_SIGN_MINUS = 4194304
 
-const int FMT_FLAG_ALTERNATE = 8388608
+const signed FMT_FLAG_ALTERNATE = 8388608
 
-const int FMT_FLAG_ZERO_PAD = 16777216
+const signed FMT_FLAG_ZERO_PAD = 16777216
 
-const int FMT_FLAG_DEBUG_LOWER_HEX = 33554432
+const signed FMT_FLAG_DEBUG_LOWER_HEX = 33554432
 
-const int FMT_FLAG_DEBUG_UPPER_HEX = 67108864
+const signed FMT_FLAG_DEBUG_UPPER_HEX = 67108864
 
-const int FMT_FLAG_WIDTH = 134217728
+const signed FMT_FLAG_WIDTH = 134217728
 
-const int FMT_FLAG_PRECISION = 268435456
+const signed FMT_FLAG_PRECISION = 268435456
 
-const int FMT_ALIGN_UNKNOWN = 1610612736
+const signed FMT_ALIGN_UNKNOWN = 1610612736
 
-const int FMT_ALIGN_MASK = 1610612736
+const signed FMT_ALIGN_MASK = 1610612736
 
-const int FMT_FILL_MASK = 2097151
+const signed FMT_FILL_MASK = 2097151
 
 @ public
 class FmtSpec {
     let string kind
-    let int arg_index
-    let int zero_pad_width
-    let int raw_flags
-    let int width
-    let int precision
+    let signed arg_index
+    let signed zero_pad_width
+    let signed raw_flags
+    let signed width
+    let signed precision
     let string arg_type
 }
 
@@ -98,12 +98,12 @@ class FmtCallIr {
     let list<string> arg_exprs
     let list<string> arg_types
     let list<string> eval_order_stmts
-    let int ∪ none dest_local_id
+    let signed ∪ none dest_local_id
 }
 
 @ public
 class FmtParamIr {
-    let int local_id
+    let signed local_id
     let string name
     let string rust_type
     let string faber_type
@@ -151,7 +151,7 @@ class FmtLocalState {
     mut map<string, string> ref_target = empty
     mut map<string, FmtArgBuild> arg_builds = empty
     mut map<string, list<FmtArgBuild>> arg_arrays = empty
-    mut map<string, list<int>> template_bytes = empty
+    mut map<string, list<signed>> template_bytes = empty
     mut map<string, string> str_lits = empty
     mut map<string, list<FmtPiece>> fmt_args_pieces = empty
     mut map<string, list<FmtArgBuild>> fmt_args_items = empty
@@ -159,11 +159,11 @@ class FmtLocalState {
     mut map<string, string> tuple_fields_0 = empty
     mut map<string, list<string>> tuple_fields = empty
     mut map<string, string> temp_decls = empty
-    mut int next_tmp = 0
+    mut signed next_tmp = 0
 }
 
 class FmtFnInfo {
-    let int id
+    let signed id
     let string path
     let string short_name
     let bool is_local
@@ -171,7 +171,7 @@ class FmtFnInfo {
 }
 
 class FmtTypeInfo {
-    let int id
+    let signed id
     let string path
 }
 
@@ -210,12 +210,12 @@ fn fmt_str_or_empty(value v) → string {
     return ""
 }
 
-fn fmt_int_or(value v, int fallback) → int {
-    if v ⊨ int then return v ↦ int ⊥ fallback
+fn fmt_int_or(value v, signed fallback) → signed {
+    if v ⊨ signed then return v ↦ signed ⊥ fallback
 
     if v ⊨ string {
         let string s ← v ↦ string ⊥ ""
-        return s ↦ int ⊥ fallback
+        return s ↦ signed ⊥ fallback
     }
 
     return fallback
@@ -260,17 +260,17 @@ fn fmt_get(value obj, string key) → value {
     return m[key]
 }
 
-fn fmt_id_key(int id) → string {
+fn fmt_id_key(signed id) → string {
     return "§"(id)
 }
 
 fn fmt_escape_faber_str(string raw) → string {
     let list<b8> bytes ↤ raw
     mut list<string> parts ← empty
-    mut int start ← 0
+    mut signed start ← 0
 
     for from bytes at [i] let elem {
-        let int b ↤ elem ↦ u8
+        let signed b ↤ elem ↦ u8
 
         if b ≡ 10 or b ≡ 13 or b ≡ 9 or b ≡ 34 or b ≡ 92 or b ≡ 0 or b ≡ 167 {
             if i ≻ start {
@@ -316,11 +316,11 @@ fn fmt_escape_faber_str(string raw) → string {
 fn fmt_escape_template_text(string raw) → string {
     mut list<string> parts ← empty
     let list<b8> bytes ↤ raw
-    mut int i ← 0
-    let int n ← bytes.length()
+    mut signed i ← 0
+    let signed n ← bytes.length()
 
     for ∞ while i ≺ n {
-        let int b ↤ bytes[i] ↦ u8
+        let signed b ↤ bytes[i] ↦ u8
 
         if b ≡ 10 {
             parts.append("\\n")
@@ -355,31 +355,31 @@ fn fmt_escape_template_text(string raw) → string {
     return parts.join("")
 }
 
-fn fmt_bytes_to_utf8(list<int> raw_bytes, int start, int len) → string {
+fn fmt_bytes_to_utf8(list<signed> raw_bytes, signed start, signed len) → string {
     if len ≼ 0 then return ""
 
     mut list<b8> buf ← empty
 
     for exclusive len let offset {
-        let int b ← raw_bytes[start + offset]
+        let signed b ← raw_bytes[start + offset]
         buf.append((b ↦ u8 ⊥ 0) ↦ b8)
     }
 
     return buf ↦ string ⊥ ""
 }
 
-fn fmt_read_u16_le(list<int> bs, int pos) → int {
+fn fmt_read_u16_le(list<signed> bs, signed pos) → signed {
     return bs[pos] + bs[pos + 1] * 256
 }
 
-fn fmt_read_u32_le(list<int> bs, int pos) → int {
+fn fmt_read_u32_le(list<signed> bs, signed pos) → signed {
     return bs[pos] + bs[pos + 1] * 256 + bs[pos + 2] * 65536 + bs[pos + 3] * 16777216
 }
 
 # =============================================================================
 # SCOPED CHARON DEDUP & UNTAGGED NODE RESOLUTION
 # =============================================================================
-fn fmt_register_value(mut FmtDedupTables tables, string ns, int id, value inner) → void {
+fn fmt_register_value(mut FmtDedupTables tables, string ns, signed id, value inner) → void {
     let string key ← fmt_id_key(id)
 
     if ns ≡ "name" {
@@ -407,7 +407,7 @@ fn fmt_resolve_node(FmtDedupTables tables, value node, string ns) → value {
     }
 
     if fmt_has_key(node, "Deduplicated") {
-        let int id ← fmt_int_or(fmt_get(node, "Deduplicated"), -1)
+        let signed id ← fmt_int_or(fmt_get(node, "Deduplicated"), -1)
         let string key ← fmt_id_key(id)
 
         if ns ≡ "name" and tables.names.has(key) then return tables.names[key]
@@ -439,7 +439,7 @@ fn fmt_walk_dedup(mut FmtDedupTables tables, value node, string ns) → void {
         let list<value> pair ← fmt_list_of(fmt_get(node, "Value"))
 
         if pair.length() ≡ 2 {
-            let int vid ← fmt_int_or(pair[0], -1)
+            let signed vid ← fmt_int_or(pair[0], -1)
             let value inner ← pair[1]
 
             if vid ≽ 0 and ns ≢ "" {
@@ -508,7 +508,7 @@ fn fmt_walk_dedup(mut FmtDedupTables tables, value node, string ns) → void {
 fn fmt_resolve_name_parts(FmtDedupTables tables, value node) → list<string> {
     mut list<string> rev ← empty
     mut value cur ← node
-    mut int guard_count ← 0
+    mut signed guard_count ← 0
 
     for ∞ while cur ⊭ none and guard_count ≺ 64 {
         guard_count ↑
@@ -546,7 +546,7 @@ fn fmt_resolve_name_parts(FmtDedupTables tables, value node) → list<string> {
     }
 
     mut list<string> out ← empty
-    let int n ← rev.length()
+    let signed n ← rev.length()
 
     for exclusive n let i {
         out.append(rev[n - 1 - i])
@@ -561,7 +561,7 @@ fn fmt_resolve_name_path(FmtDedupTables tables, value node) → string {
 
 fn fmt_resolve_short_name(FmtDedupTables tables, value node) → string {
     let list<string> parts ← fmt_resolve_name_parts(tables, node)
-    let int n ← parts.length()
+    let signed n ← parts.length()
 
     if n ≡ 0 then return ""
 
@@ -580,7 +580,7 @@ fn fmt_decode_source_loc(value item_meta, list<string> file_names) → diagnosti
 
     if ¬ fmt_is_dict(data) then return null
 
-    let int file_id ← fmt_int_or(fmt_get(data, "file_id"), -1)
+    let signed file_id ← fmt_int_or(fmt_get(data, "file_id"), -1)
     mut string file_name ← "<unknown>"
 
     if file_id ≽ 0 and file_id ≺ file_names.length() {
@@ -588,8 +588,8 @@ fn fmt_decode_source_loc(value item_meta, list<string> file_names) → diagnosti
     }
 
     let value beg ← fmt_get(data, "beg")
-    let int line ← fmt_int_or(fmt_get(beg, "line"), 0)
-    let int col ← fmt_int_or(fmt_get(beg, "col"), 0)
+    let signed line ← fmt_int_or(fmt_get(beg, "line"), 0)
+    let signed col ← fmt_int_or(fmt_get(beg, "col"), 0)
     return diagnostic.source_location(file_name, line, col)
 }
 
@@ -659,7 +659,7 @@ fn fmt_describe_ty(FmtDedupTables tables, map<string, FmtTypeInfo> types, value 
             if bn ≡ "String" then return "alloc::string::String"
         }
 
-        let int id ← fmt_int_or(fmt_get(adt, "id"), -1)
+        let signed id ← fmt_int_or(fmt_get(adt, "id"), -1)
         let string key ← fmt_id_key(id)
 
         if types.has(key) then return types[key].path
@@ -730,7 +730,7 @@ fn fmt_rust_ty_to_faber(string raw_ty) → string {
     return "string"
 }
 
-fn fmt_decode_const_int(FmtDedupTables tables, value cnode) → int ∪ none {
+fn fmt_decode_const_int(FmtDedupTables tables, value cnode) → signed ∪ none {
     let value c ← fmt_resolve_node(tables, cnode, "const")
 
     if ¬ fmt_is_dict(c) then return null
@@ -771,7 +771,7 @@ fn fmt_decode_const_str(FmtDedupTables tables, value cnode) → string ∪ none 
 # =============================================================================
 # RUST `core::fmt::Arguments::new` BYTECODE TEMPLATE DECODER
 # =============================================================================
-fn fmt_validate_placeholder(string fmt_mode, string raw_type, int raw_flags, int width, int precision, bool has_flags, bool has_width, bool has_precision, bool has_dyn_width, bool has_dyn_precision, int arg_index, string ∪ none item_name, diagnostic.SourceLocation ∪ none source) → FmtTemplateResult {
+fn fmt_validate_placeholder(string fmt_mode, string raw_type, signed raw_flags, signed width, signed precision, bool has_flags, bool has_width, bool has_precision, bool has_dyn_width, bool has_dyn_precision, signed arg_index, string ∪ none item_name, diagnostic.SourceLocation ∪ none source) → FmtTemplateResult {
     let string base_ty ← fmt_unwrap_ref_ty(raw_type)
 
     # Check formatter mode first: only display / debug / lower_hex / upper_hex admitted.
@@ -786,8 +786,8 @@ fn fmt_validate_placeholder(string fmt_mode, string raw_type, int raw_flags, int
     }
 
     if has_flags {
-        let int fill ← raw_flags ∧ FMT_FILL_MASK
-        let int align ← raw_flags ∧ FMT_ALIGN_MASK
+        let signed fill ← raw_flags ∧ FMT_FILL_MASK
+        let signed align ← raw_flags ∧ FMT_ALIGN_MASK
         let bool sign_plus ← raw_flags ∧ FMT_FLAG_SIGN_PLUS ≢ 0
         let bool sign_minus ← raw_flags ∧ FMT_FLAG_SIGN_MINUS ≢ 0
         let bool alternate ← raw_flags ∧ FMT_FLAG_ALTERNATE ≢ 0
@@ -830,7 +830,7 @@ fn fmt_validate_placeholder(string fmt_mode, string raw_type, int raw_flags, int
         let string spec_kind ← when fmt_mode ≡ "lower_hex" then "alt_lower_hex" else "alt_upper_hex"
 
         if zero_pad and flag_width and has_width and width ≻ 0 {
-            let int pad_w ← when width ≻ 2 then width - 2 else 0
+            let signed pad_w ← when width ≻ 2 then width - 2 else 0
             let FmtSpec spec ← FmtSpec { kind ← spec_kind, arg_index ← arg_index, zero_pad_width ← pad_w, raw_flags ← raw_flags, width ← width, precision ← 0, arg_type ← base_ty }
             return FmtTemplateResult { ok ← true, pieces ← [FmtPiece { is_literal ← false, text ← "", spec ← spec }], error ← null }
         }
@@ -853,19 +853,19 @@ fn fmt_validate_placeholder(string fmt_mode, string raw_type, int raw_flags, int
 }
 
 @ public
-fn decode_fmt_template(list<int> raw_bytes, list<string> arg_modes, list<string> arg_types, string ∪ none item_name, diagnostic.SourceLocation ∪ none source) → FmtTemplateResult {
-    let int n ← raw_bytes.length()
+fn decode_fmt_template(list<signed> raw_bytes, list<string> arg_modes, list<string> arg_types, string ∪ none item_name, diagnostic.SourceLocation ∪ none source) → FmtTemplateResult {
+    let signed n ← raw_bytes.length()
 
     if n ≡ 0 {
         return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, item_name, source, "empty core::fmt template bytecode") }
     }
 
     mut list<FmtPiece> pieces ← empty
-    mut int pos ← 0
-    mut int arg_index ← 0
+    mut signed pos ← 0
+    mut signed arg_index ← 0
 
     for ∞ while pos ≺ n {
-        let int b ← raw_bytes[pos]
+        let signed b ← raw_bytes[pos]
         pos ← pos + 1
 
         if b ≡ 0 {
@@ -886,7 +886,7 @@ fn decode_fmt_template(list<int> raw_bytes, list<string> arg_modes, list<string>
                 return FmtTemplateResult { ok ← false, pieces ← [], error ← diagnostic.make_diagnostic(STAGE_LOWER_FMT, REASON_MALFORMED_FMT_TEMPLATE, item_name, source, "truncated u16 literal length in core::fmt template") }
             }
 
-            let int lit_len ← fmt_read_u16_le(raw_bytes, pos)
+            let signed lit_len ← fmt_read_u16_le(raw_bytes, pos)
             pos ← pos + 2
 
             if pos + lit_len ≻ n {
@@ -913,9 +913,9 @@ fn decode_fmt_template(list<int> raw_bytes, list<string> arg_modes, list<string>
             arg_index ← arg_index + 1
         }
         elif b ≻ 192 {
-            mut int raw_flags ← 0
-            mut int width ← 0
-            mut int precision ← 0
+            mut signed raw_flags ← 0
+            mut signed width ← 0
+            mut signed precision ← 0
             let bool has_flags ← b ∧ 1 ≢ 0
             let bool has_width ← b ∧ 2 ≢ 0
             let bool has_precision ← b ∧ 4 ≢ 0
@@ -1074,7 +1074,7 @@ fn fmt_render_template_expr(list<FmtPiece> pieces, list<string> arg_exprs) → s
             let FmtSpec ∪ none maybe_spec ← piece.spec
 
             if maybe_spec ≢ null {
-                let int idx ← maybe_spec.arg_index
+                let signed idx ← maybe_spec.arg_index
                 let string raw_expr ← arg_exprs[idx]
                 tmpl_parts.append("§")
                 call_args.append(fmt_render_arg_expr(maybe_spec, raw_expr))
@@ -1120,7 +1120,7 @@ fn fmt_build_context(value doc) → FmtContext {
         let value td ← fmt_get(wrap, "Ok")
 
         if fmt_is_dict(td) {
-            let int tid ← fmt_int_or(fmt_get(td, "def_id"), i)
+            let signed tid ← fmt_int_or(fmt_get(td, "def_id"), i)
             let string tpath ← fmt_resolve_name_path(tables, fmt_get(fmt_get(td, "item_meta"), "name"))
             types[fmt_id_key(tid)] ← FmtTypeInfo { id ← tid, path ← tpath }
         }
@@ -1133,7 +1133,7 @@ fn fmt_build_context(value doc) → FmtContext {
         let value fd ← fmt_get(wrap, "Ok")
 
         if fmt_is_dict(fd) {
-            let int fid ← fmt_int_or(fmt_get(fd, "def_id"), i)
+            let signed fid ← fmt_int_or(fmt_get(fd, "def_id"), i)
             let value meta ← fmt_get(fd, "item_meta")
             let value name_node ← fmt_get(meta, "name")
             let string fpath ← fmt_resolve_name_path(tables, name_node)
@@ -1150,7 +1150,7 @@ fn fmt_build_context(value doc) → FmtContext {
         let value gd ← fmt_get(wrap, "Ok")
 
         if fmt_is_dict(gd) {
-            let int gid ← fmt_int_or(fmt_get(gd, "def_id"), i)
+            let signed gid ← fmt_int_or(fmt_get(gd, "def_id"), i)
             let string ∪ none maybe_s ← fmt_decode_const_str(tables, fmt_get(gd, "value"))
 
             if maybe_s ≢ null {
@@ -1187,7 +1187,7 @@ fn fmt_file_names(value doc) → list<string> {
 # =============================================================================
 # PLACE / OPERAND / CALL DECODING
 # =============================================================================
-fn fmt_place_local_id(value place) → int {
+fn fmt_place_local_id(value place) → signed {
     let value kind ← fmt_get(place, "kind")
 
     if fmt_has_key(kind, "Local") {
@@ -1197,7 +1197,7 @@ fn fmt_place_local_id(value place) → int {
     return -1
 }
 
-fn fmt_place_root_local(value place) → int {
+fn fmt_place_root_local(value place) → signed {
     let value kind ← fmt_get(place, "kind")
 
     if fmt_has_key(kind, "Local") {
@@ -1213,14 +1213,14 @@ fn fmt_place_root_local(value place) → int {
     return -1
 }
 
-fn fmt_place_field_path(value place) → list<int> {
+fn fmt_place_field_path(value place) → list<signed> {
     let value kind ← fmt_get(place, "kind")
 
     if fmt_has_key(kind, "Projection") {
         let list<value> pair ← fmt_list_of(fmt_get(kind, "Projection"))
 
         if pair.length() ≽ 2 {
-            mut list<int> prefix ← fmt_place_field_path(pair[0])
+            mut list<signed> prefix ← fmt_place_field_path(pair[0])
             let value proj ← pair[1]
 
             if fmt_has_key(proj, "Field") {
@@ -1267,7 +1267,7 @@ fn fmt_resolve_op_expr(FmtContext ctx, FmtLocalState state, value op) → string
             return "\"§\""(fmt_escape_faber_str(maybe_s))
         }
 
-        let int ∪ none maybe_i ← fmt_decode_const_int(ctx.tables, cnode)
+        let signed ∪ none maybe_i ← fmt_decode_const_int(ctx.tables, cnode)
 
         if maybe_i ≢ null {
             return "§"(maybe_i)
@@ -1290,7 +1290,7 @@ fn fmt_resolve_op_expr(FmtContext ctx, FmtLocalState state, value op) → string
     let value pl ← fmt_op_place(op)
 
     if pl ⊭ none {
-        let int lid ← fmt_place_local_id(pl)
+        let signed lid ← fmt_place_local_id(pl)
 
         if lid ≽ 0 {
             let string key ← fmt_id_key(lid)
@@ -1306,8 +1306,8 @@ fn fmt_resolve_op_expr(FmtContext ctx, FmtLocalState state, value op) → string
             return "l_§"(lid)
         }
 
-        let int root_id ← fmt_place_root_local(pl)
-        let list<int> fpath ← fmt_place_field_path(pl)
+        let signed root_id ← fmt_place_root_local(pl)
+        let list<signed> fpath ← fmt_place_field_path(pl)
 
         if root_id ≽ 0 and fpath.length() ≡ 1 {
             let string tkey ← "§.§"(root_id, fpath[0])
@@ -1325,7 +1325,7 @@ fn fmt_resolve_op_ty(FmtContext ctx, FmtLocalState state, value op) → string {
     let value pl ← fmt_op_place(op)
 
     if pl ⊭ none {
-        let int lid ← fmt_place_local_id(pl)
+        let signed lid ← fmt_place_local_id(pl)
 
         if lid ≽ 0 {
             let string key ← fmt_id_key(lid)
@@ -1333,8 +1333,8 @@ fn fmt_resolve_op_ty(FmtContext ctx, FmtLocalState state, value op) → string {
             if state.types.has(key) then return state.types[key]
         }
 
-        let int root_id ← fmt_place_root_local(pl)
-        let list<int> fpath ← fmt_place_field_path(pl)
+        let signed root_id ← fmt_place_root_local(pl)
+        let list<signed> fpath ← fmt_place_field_path(pl)
 
         if root_id ≽ 0 and fpath.length() ≡ 1 {
             let string tkey ← "§.§"(root_id, fpath[0])
@@ -1407,7 +1407,7 @@ fn fmt_fn_info_for_call(FmtContext ctx, value call_obj) → FmtFnInfo ∪ none {
     let value kind ← fmt_get(reg, "kind")
 
     if fmt_has_key(kind, "Fun") {
-        let int fid ← fmt_int_or(fmt_get(kind, "Fun"), -1)
+        let signed fid ← fmt_int_or(fmt_get(kind, "Fun"), -1)
         let string key ← fmt_id_key(fid)
 
         if ctx.fns.has(key) then return ctx.fns[key]
@@ -1427,10 +1427,10 @@ fn fmt_build_local_state(FmtContext ctx, value fd) → FmtLocalState {
     let value structured ← fmt_get(body, "Structured")
     let value locals_obj ← fmt_get(structured, "locals")
     let list<value> locals ← fmt_list_of(fmt_get(locals_obj, "locals"))
-    let int arg_count ← fmt_int_or(fmt_get(locals_obj, "arg_count"), 0)
+    let signed arg_count ← fmt_int_or(fmt_get(locals_obj, "arg_count"), 0)
 
     for from locals at [i] let loc {
-        let int lid ← fmt_int_or(fmt_get(loc, "index"), i)
+        let signed lid ← fmt_int_or(fmt_get(loc, "index"), i)
         let string key ← fmt_id_key(lid)
         let string ty_s ← fmt_describe_ty(ctx.tables, ctx.types, fmt_get(loc, "ty"))
         state.types[key] ← ty_s
@@ -1521,7 +1521,7 @@ fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stm
 
             let value dest_place ← pair[0]
             let value rval ← pair[1]
-            let int dest_id ← fmt_place_local_id(dest_place)
+            let signed dest_id ← fmt_place_local_id(dest_place)
 
             if dest_id ≺ 0 then continue
 
@@ -1535,7 +1535,7 @@ fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stm
 
                 # Global string constant reference (used by `core::fmt::Arguments::from_str`)
                 if fmt_has_key(rp_kind, "Global") {
-                    let int gid ← fmt_int_or(fmt_get(fmt_get(rp_kind, "Global"), "id"), -1)
+                    let signed gid ← fmt_int_or(fmt_get(fmt_get(rp_kind, "Global"), "id"), -1)
                     let string gkey ← fmt_id_key(gid)
 
                     if ctx.global_strs.has(gkey) {
@@ -1548,8 +1548,8 @@ fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stm
                 }
 
                 # Local or deref-local reference
-                let int src_id ← fmt_place_root_local(ref_place)
-                let list<int> fpath ← fmt_place_field_path(ref_place)
+                let signed src_id ← fmt_place_root_local(ref_place)
+                let list<signed> fpath ← fmt_place_field_path(ref_place)
 
                 if src_id ≽ 0 and fpath.length() ≡ 0 {
                     let string skey ← fmt_id_key(src_id)
@@ -1611,7 +1611,7 @@ fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stm
                     if dest_id ≡ 0 and ret_ty ≢ "void" {
                         # Return value assignment
                         if pl ⊭ none {
-                            let int src_id ← fmt_place_local_id(pl)
+                            let signed src_id ← fmt_place_local_id(pl)
 
                             if src_id ≽ 0 {
                                 let string skey ← fmt_id_key(src_id)
@@ -1624,8 +1624,8 @@ fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stm
                                 }
                             }
                             else {
-                                let int root_id ← fmt_place_root_local(pl)
-                                let list<int> fpath ← fmt_place_field_path(pl)
+                                let signed root_id ← fmt_place_root_local(pl)
+                                let list<signed> fpath ← fmt_place_field_path(pl)
 
                                 if root_id ≽ 0 and fpath.length() ≡ 1 {
                                     let string tkey ← "§.§"(root_id, fpath[0])
@@ -1638,7 +1638,7 @@ fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stm
                         }
                     }
                     elif pl ⊭ none {
-                        let int src_id ← fmt_place_local_id(pl)
+                        let signed src_id ← fmt_place_local_id(pl)
 
                         if src_id ≽ 0 {
                             let string skey ← fmt_id_key(src_id)
@@ -1672,10 +1672,10 @@ fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stm
                 # Byte template array `[u8; N]` or Argument array `[rt::Argument; M]`
                 if fmt_has_key(ag_kind, "Array") {
                     if ops.length() ≻ 0 and fmt_has_key(ops[0], "Const") {
-                        mut list<int> bs ← empty
+                        mut list<signed> bs ← empty
 
                         for from ops let op {
-                            let int ∪ none maybe_b ← fmt_decode_const_int(ctx.tables, fmt_get(op, "Const"))
+                            let signed ∪ none maybe_b ← fmt_decode_const_int(ctx.tables, fmt_get(op, "Const"))
 
                             if maybe_b ≢ null {
                                 bs.append(maybe_b)
@@ -1693,7 +1693,7 @@ fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stm
                             let value pl ← fmt_op_place(op)
 
                             if pl ⊭ none {
-                                let int lid ← fmt_place_local_id(pl)
+                                let signed lid ← fmt_place_local_id(pl)
                                 let string key ← fmt_id_key(lid)
 
                                 if state.arg_builds.has(key) {
@@ -1727,7 +1727,7 @@ fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stm
             let value call_wrap ← fmt_get(kind, "Call")
             let value call_obj ← fmt_get(call_wrap, "call")
             let value dest_place ← fmt_get(call_wrap, "dest")
-            let int dest_id ← fmt_place_local_id(dest_place)
+            let signed dest_id ← fmt_place_local_id(dest_place)
             let string dkey ← fmt_id_key(dest_id)
             let list<value> args ← fmt_list_of(fmt_get(call_obj, "args"))
             let FmtFnInfo ∪ none maybe_fn ← fmt_fn_info_for_call(ctx, call_obj)
@@ -1763,8 +1763,8 @@ fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stm
                     return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
                 }
 
-                let int tmpl_lid ← fmt_place_root_local(fmt_op_place(args[0]))
-                let int arr_lid ← fmt_place_root_local(fmt_op_place(args[1]))
+                let signed tmpl_lid ← fmt_place_root_local(fmt_op_place(args[0]))
+                let signed arr_lid ← fmt_place_root_local(fmt_op_place(args[1]))
                 let string tmpl_key ← fmt_id_key(tmpl_lid)
                 let string arr_key ← fmt_id_key(arr_lid)
 
@@ -1773,7 +1773,7 @@ fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stm
                     return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
                 }
 
-                let list<int> tmpl_bytes ← state.template_bytes[tmpl_key]
+                let list<signed> tmpl_bytes ← state.template_bytes[tmpl_key]
                 mut list<FmtArgBuild> items ← []
 
                 if state.arg_arrays.has(arr_key) {
@@ -1815,7 +1815,7 @@ fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stm
                 mut string lit_text ← ""
 
                 if a0_pl ⊭ none {
-                    let int a0_id ← fmt_place_local_id(a0_pl)
+                    let signed a0_id ← fmt_place_local_id(a0_pl)
                     let string a0_key ← fmt_id_key(a0_id)
 
                     if state.str_lits.has(a0_key) {
@@ -1844,7 +1844,7 @@ fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stm
                     return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
                 }
 
-                let int arg_lid ← fmt_place_root_local(fmt_op_place(args[0]))
+                let signed arg_lid ← fmt_place_root_local(fmt_op_place(args[0]))
                 let string akey ← fmt_id_key(arg_lid)
 
                 if ¬ state.fmt_args_ok.has(akey) {
@@ -1891,7 +1891,7 @@ fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stm
                     return FmtStmtResult { ok ← false, emitted ← emitted, fmt_calls ← fmt_calls, diagnostics ← diags }
                 }
 
-                let int buf_lid ← fmt_place_root_local(fmt_op_place(args[0]))
+                let signed buf_lid ← fmt_place_root_local(fmt_op_place(args[0]))
                 let string bkey ← fmt_id_key(buf_lid)
                 mut string buf_name ← "buf"
 
@@ -1902,7 +1902,7 @@ fn fmt_lower_statements(FmtContext ctx, mut FmtLocalState state, list<value> stm
                     buf_name ← state.exprs[bkey]
                 }
 
-                let int arg_lid ← fmt_place_root_local(fmt_op_place(args[1]))
+                let signed arg_lid ← fmt_place_root_local(fmt_op_place(args[1]))
                 let string akey ← fmt_id_key(arg_lid)
 
                 if ¬ state.fmt_args_ok.has(akey) {
@@ -2014,12 +2014,12 @@ fn fmt_lower_one_fn(FmtContext ctx, FmtFnInfo info, list<string> file_names) →
     let value structured ← fmt_get(body, "Structured")
     let value locals_obj ← fmt_get(structured, "locals")
     let list<value> locals ← fmt_list_of(fmt_get(locals_obj, "locals"))
-    let int arg_count ← fmt_int_or(fmt_get(locals_obj, "arg_count"), 0)
+    let signed arg_count ← fmt_int_or(fmt_get(locals_obj, "arg_count"), 0)
     mut list<FmtParamIr> params ← empty
     mut list<string> param_sigs ← empty
 
     for exclusive arg_count let idx {
-        let int loc_idx ← idx + 1
+        let signed loc_idx ← idx + 1
 
         if loc_idx ≺ locals.length() {
             let value loc ← locals[loc_idx]
@@ -2094,7 +2094,7 @@ fn fmt_lower_selected(string json_text, list<string> selected_names, bool filter
 
         if ¬ fmt_is_dict(fd) then continue
 
-        let int fid ← fmt_int_or(fmt_get(fd, "def_id"), i)
+        let signed fid ← fmt_int_or(fmt_get(fd, "def_id"), i)
         let string fkey ← fmt_id_key(fid)
 
         if ¬ ctx.fns.has(fkey) then continue
@@ -2167,7 +2167,7 @@ import from "./lower_fmt" let lf
 
 describe "decode_fmt_template" {
     test "decodes mov.u32 template with two display args" {
-        let list<int> bs ← [10, 109, 111, 118, 46, 117, 51, 50, 32, 37, 114, 192, 2, 44, 32, 192, 1, 59, 0]
+        let list<signed> bs ← [10, 109, 111, 118, 46, 117, 51, 50, 32, 37, 114, 192, 2, 44, 32, 192, 1, 59, 0]
         let lf.FmtTemplateResult res ← lf.decode_fmt_template(bs, ["display", "display"], ["u32", "i64"], "fmt_mov", null)
         assert res.ok
         assert res.pieces.length() ≡ 5
@@ -2179,7 +2179,7 @@ describe "decode_fmt_template" {
     }
 
     test "decodes zero-padded lower hex {:08x}" {
-        let list<int> bs ← [2, 48, 120, 195, 32, 0, 0, 105, 8, 0, 0]
+        let list<signed> bs ← [2, 48, 120, 195, 32, 0, 0, 105, 8, 0, 0]
         let lf.FmtTemplateResult res ← lf.decode_fmt_template(bs, ["lower_hex"], ["u32"], "write_hex_padded", null)
         assert res.ok
         assert res.pieces.length() ≡ 2
@@ -2191,7 +2191,7 @@ describe "decode_fmt_template" {
     }
 
     test "decodes zero-padded decimal {:04}" {
-        let list<int> bs ← [195, 32, 0, 0, 105, 4, 0, 0]
+        let list<signed> bs ← [195, 32, 0, 0, 105, 4, 0, 0]
         let lf.FmtTemplateResult res ← lf.decode_fmt_template(bs, ["display"], ["u32"], "fmt_dec_pad", null)
         assert res.ok
         let lf.FmtSpec ∪ none s ← res.pieces[0].spec
@@ -2201,7 +2201,7 @@ describe "decode_fmt_template" {
     }
 
     test "fails closed on custom Display formatter" {
-        let list<int> bs ← [192, 0]
+        let list<signed> bs ← [192, 0]
         let lf.FmtTemplateResult res ← lf.decode_fmt_template(bs, ["display"], ["my_crate::CustomThing"], "bad_custom", null)
         assert ¬ res.ok
         assert res.error ≢ null
@@ -2210,7 +2210,7 @@ describe "decode_fmt_template" {
     }
 
     test "fails closed on center alignment {:^10}" {
-        let list<int> bs ← [195, 32, 0, 0, 72, 10, 0, 0]
+        let list<signed> bs ← [195, 32, 0, 0, 72, 10, 0, 0]
         let lf.FmtTemplateResult res ← lf.decode_fmt_template(bs, ["display"], ["str"], "bad_center", null)
         assert ¬ res.ok
         assert res.error ≢ null
@@ -2219,7 +2219,7 @@ describe "decode_fmt_template" {
     }
 
     test "fails closed on float precision {:.3}" {
-        let list<int> bs ← [197, 32, 0, 0, 112, 3, 0, 0]
+        let list<signed> bs ← [197, 32, 0, 0, 112, 3, 0, 0]
         let lf.FmtTemplateResult res ← lf.decode_fmt_template(bs, ["display"], ["f64"], "bad_prec", null)
         assert ¬ res.ok
         assert res.error ≢ null
@@ -2228,7 +2228,7 @@ describe "decode_fmt_template" {
     }
 
     test "fails closed on unsupported octal/binary modes" {
-        let list<int> bs ← [192, 0]
+        let list<signed> bs ← [192, 0]
         let lf.FmtTemplateResult res ← lf.decode_fmt_template(bs, ["octal"], ["u32"], "bad_octal", null)
         assert ¬ res.ok
         assert res.error ≢ null

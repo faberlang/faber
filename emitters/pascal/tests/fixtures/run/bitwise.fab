@@ -2,7 +2,7 @@
 locale = "en"
 
 +++ faber
-fn mask(int x) → int {
+fn mask(signed x) → signed {
     return x ∧ 255
 }
 
@@ -11,14 +11,14 @@ main {
     print 12 ∨ 3
     print 12 ⊻ 10
     print ∼ 5
-    let int minus_one ← 0 - 1
+    let signed minus_one ← 0 - 1
     print ∼ minus_one
     print mask(1000)
     print mask(0 - 1)
-    let int mixed ← 6 ∧ 3 ∨ 8 ⊻ 1
+    let signed mixed ← 6 ∧ 3 ∨ 8 ⊻ 1
     print mixed
     print 1 + 2 ∧ 3
-    mut int flags ← 0
+    mut signed flags ← 0
     flags ← flags ∨ 4
     flags ← flags ∨ 1
     print flags ∧ 4

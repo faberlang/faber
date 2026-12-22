@@ -68,7 +68,7 @@ fn nomen() → string {
     return "Marcus Aurelius"
 }
 
-fn duplica(int n) → int {
+fn duplica(signed n) → signed {
     return n * 2
 }
 

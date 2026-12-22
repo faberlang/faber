@@ -7,29 +7,29 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn choose(bool flag, list<int> ∪ none x, list<int> ∪ none y) → list<int> ∪ none {
+fn choose(bool flag, list<signed> ∪ none x, list<signed> ∪ none y) → list<signed> ∪ none {
     if flag then return x
 
     return y
 }
 
-fn identity(list<int> ∪ none value) → list<int> ∪ none {
+fn identity(list<signed> ∪ none value) → list<signed> ∪ none {
     return value
 }
 
 main {
-    mut list<int> xs ← [1]
-    mut list<int> ys ← [2]
-    let list<int> ∪ none selected ← choose(false, xs, ys)
-    let list<int> ∪ none copied ← selected
-    let list<int> ∪ none forwarded ← identity(selected)
+    mut list<signed> xs ← [1]
+    mut list<signed> ys ← [2]
+    let list<signed> ∪ none selected ← choose(false, xs, ys)
+    let list<signed> ∪ none copied ← selected
+    let list<signed> ∪ none forwarded ← identity(selected)
     xs.append(3)
     console.out ⇇ "§\n"(copied!length())
     ys.append(4)
     console.out ⇇ "§\n"(copied!length())
     console.out ⇇ "§\n"(forwarded!length())
 
-    mut list<int> ∪ none value ← xs
+    mut list<signed> ∪ none value ← xs
 
     for exclusive 2 let i {
         xs.append(5)
@@ -42,14 +42,14 @@ main {
 
     console.out ⇇ "§\n"(value!length())
     console.out ⇇ "§\n"(value!get(0) coalesce -1)
-    mut list<int> ∪ none changed ← xs
+    mut list<signed> ∪ none changed ← xs
 
     if true {
         changed ← [9]
     }
 
-    let list<int> ∪ none fresh_copy ← changed
-    let list<int> ∪ none fresh_forward ← identity(changed)
+    let list<signed> ∪ none fresh_copy ← changed
+    let list<signed> ∪ none fresh_forward ← identity(changed)
     xs.append(7)
     console.out ⇇ "§\n"(fresh_copy!get(0) coalesce -1)
     console.out ⇇ "§\n"(fresh_forward!length())

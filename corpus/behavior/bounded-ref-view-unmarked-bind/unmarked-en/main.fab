@@ -8,8 +8,8 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    mut list<int, [4]> a ← [1, 2]
-    ref list<int, [4]> b ← a
+    mut list<signed, [4]> a ← [1, 2]
+    ref list<signed, [4]> b ← a
     let _ c ← b
     console.out ⇇ "§\n"(c[0])
     a[0] ← 9

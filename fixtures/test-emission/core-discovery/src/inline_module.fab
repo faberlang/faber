@@ -1,6 +1,6 @@
 +++ faber
 @ public
-fn inline_double(int n) → int {
+fn inline_double(signed n) → signed {
     return n * 2
 }
 

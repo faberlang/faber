@@ -29,7 +29,7 @@ functio aliquis_magnus(tensor<f32, [4]> a) → bivalens {
     redde ∃ ex a apud [i] sit x ∴ x ≻ 2.5
 }
 
-functio quadrata_ante(numerus n) → numerus {
+functio quadrata_ante(signatus n) → signatus {
     redde ∑ ante n sit k ∴ k * k
 }
 

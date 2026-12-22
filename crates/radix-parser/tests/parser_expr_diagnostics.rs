@@ -75,11 +75,11 @@ const EXPR_CASES: [(DiagnosticId, &str); 28] = [
     ),
     (
         DiagnosticId::TupleElementsStart,
-        "sit _ x ← iuncta<numerus> 1",
+        "sit _ x ← iuncta<signatus> 1",
     ),
     (
         DiagnosticId::TupleElementsEnd,
-        "sit _ x ← iuncta<numerus> [1",
+        "sit _ x ← iuncta<signatus> [1",
     ),
     (DiagnosticId::AdOpenerEnd, "sit _ x ← ad 'route'(1"),
     (DiagnosticId::ComputedKeyEnd, "sit _ x ← Point { a = 1, [k"),

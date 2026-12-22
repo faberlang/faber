@@ -9,7 +9,7 @@ import from "norma:console"
 
 # A defaulted parameter receives its default when the argument is
 # omitted; the callee only ever sees a value.
-fn greet(string who coalesce "world", int times coalesce 2) → string {
+fn greet(string who coalesce "world", signed times coalesce 2) → string {
     return "§ x§"(who, times)
 }
 

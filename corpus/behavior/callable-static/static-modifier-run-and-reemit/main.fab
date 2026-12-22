@@ -12,32 +12,32 @@ import from "norma:console"
 # closures, and function types parses, runs, widens cleanly to non-static
 # function types, and round-trips through `faber format`.
 interface Stepper {
-    fn step(int x) pure static → int
+    fn step(signed x) pure static → signed
 }
 
 class Adder implements Stepper {
-    let int bias
+    let signed bias
 
-    fn step(int x) pure static → int {
+    fn step(signed x) pure static → signed {
         return x + self.bias
     }
 }
 
-fn apply_static((int) static → int f, int x) → int {
+fn apply_static((signed) static → signed f, signed x) → signed {
     return f(x)
 }
 
-fn apply_plain((int) → int f, int x) → int {
+fn apply_plain((signed) → signed f, signed x) → signed {
     return f(x)
 }
 
-fn triple(int x) pure static → int {
+fn triple(signed x) pure static → signed {
     return x * 3
 }
 
 main {
     let Adder adder ← Adder { bias ← 5 }
-    let (int) pure static → int inc ← fn (int x) pure static → int ∴ x + 1
+    let (signed) pure static → signed inc ← fn (signed x) pure static → signed ∴ x + 1
     console.out ⇇ "§\n"(adder.step(4))
     console.out ⇇ "§\n"(apply_static(triple, 4))
     console.out ⇇ "§\n"(apply_static(inc, 9))

@@ -40,18 +40,18 @@ import from "norma:console"
 
 main {
     # Empty-list identities: all → true, any → false.
-    let list<int> empty_values ← empty
-    console.out ⇇ "§\n"(empty_values.all(fn (int d) ∴ d ≽ 0))
-    console.out ⇇ "§\n"(empty_values.any(fn (int d) ∴ d ≺ 0))
+    let list<signed> empty_values ← empty
+    console.out ⇇ "§\n"(empty_values.all(fn (signed d) ∴ d ≽ 0))
+    console.out ⇇ "§\n"(empty_values.any(fn (signed d) ∴ d ≺ 0))
 
     # Decisive element: -1 makes all non-negative false and any-negative true.
-    let list<int> mixed ← [2, -1, 4]
-    console.out ⇇ "§\n"(mixed.all(fn (int d) ∴ d ≽ 0))
-    console.out ⇇ "§\n"(mixed.any(fn (int d) ∴ d ≺ 0))
+    let list<signed> mixed ← [2, -1, 4]
+    console.out ⇇ "§\n"(mixed.all(fn (signed d) ∴ d ≽ 0))
+    console.out ⇇ "§\n"(mixed.any(fn (signed d) ∴ d ≺ 0))
 
     # Guard-shaped reject: the true `any` result throws into this catch.
     do {
-        reject mixed.any(fn (int d) ∴ d ≺ 0) throw "negative dimension"
+        reject mixed.any(fn (signed d) ∴ d ≺ 0) throw "negative dimension"
 
         console.out ⇇ "§\n"("accepted")
     }

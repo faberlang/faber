@@ -11,7 +11,7 @@ import from "norma:console"
 # A method that writes nothing itself but calls a writing method on `self`
 # still changes the caller's receiver.
 class C {
-    mut int n = 1
+    mut signed n = 1
 
     fn inner() → void {
         self.n ← 7

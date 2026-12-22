@@ -15,7 +15,7 @@ diagnostics = ["E1971"]
 check_only = true
 
 +++ faber
-fn mutate(own list<int> xs) arena → int {
+fn mutate(own list<signed> xs) arena → signed {
     xs.append(1)
     return xs.length()
 }

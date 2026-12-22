@@ -96,8 +96,8 @@ fn wide_int_narrowing_conversions(validated: &ValidatedMir<'_>) -> Vec<(bool, bo
 #[test]
 fn wide_range_bound_narrows_into_the_walk_carrier() {
     let source = r#"
-fn walk(int limit) → int {
-    mut int out ← 0
+fn walk(signed limit) → signed {
+    mut signed out ← 0
 
     for exclusive limit - 1 {
         out ← out + 1
@@ -124,7 +124,7 @@ main {
 #[test]
 fn wide_range_bound_beyond_the_carrier_still_emits_a_checked_walk() {
     let source = r#"
-fn walk(int limit) → int {
+fn walk(signed limit) → signed {
     for exclusive limit + 1 {
         print "unreachable"
     }
@@ -209,8 +209,8 @@ fn static_lockstep_checks_out_of_carrier_endpoint_before_walking() {
 #[test]
 fn wide_range_stride_narrows_into_the_walk_carrier() {
     let source = r#"
-fn walk(int step) → int {
-    mut int seen ← 0
+fn walk(signed step) → signed {
+    mut signed seen ← 0
 
     for ∞ step step {
         seen ← seen + 1
@@ -322,8 +322,8 @@ fn wide_remainder_emits_clif() {
 #[test]
 fn wide_dynamic_lockstep_bounds_narrow_into_the_walk_carrier() {
     let source = r#"
-fn walk(int limit) → int {
-    mut int out ← 0
+fn walk(signed limit) → signed {
+    mut signed out ← 0
 
     for range limit - 1 ‥ limit + 1 with exclusive 10 let i with j {
         out ← out + i + j
@@ -352,7 +352,7 @@ main {
 #[test]
 fn wide_dynamic_lockstep_bound_beyond_the_carrier_still_emits_a_checked_walk() {
     let source = r#"
-fn walk(int limit) → int {
+fn walk(signed limit) → signed {
     for exclusive limit + 1 with inclusive limit + 1 let i with j {
         print "unreachable"
     }
@@ -540,7 +540,7 @@ fn optional_value_conversions_emit_clif() {
 main {
     let map<string, value> root ← {"text": "hello", "number": 7, "flag": true, "items": [{"inner": "yes"}]}
     let string text ← root.get("text") ↦ string
-    let int number ← root.get("number") ↦ int
+    let signed number ← root.get("number") ↦ signed
     let inf big ← root.get("number") ↦ inf
     let bool flag ← root.get("flag") ↦ bool
     let list<value> items ↤ root.get("items")
@@ -551,7 +551,7 @@ main {
     let value ∪ none explicit_text ← root.get("text")
     let string explicit_result ← explicit_text ↦ string
     let string fallback ← root.get("missing") ↦ string ⊥ "absent"
-    let int bad_kind ← root.get("text") ↦ int ⊥ 99
+    let signed bad_kind ← root.get("text") ↦ signed ⊥ 99
 }
 "#;
     with_lowered_source(source, |validated, _| {
@@ -639,12 +639,12 @@ fn captured_wide_stride_is_checked_before_narrowing() {
 #[test]
 fn countdown_compares_wide_stride_before_narrowing() {
     let source = r#"
-fn walk(int n, signed[128] stride) → int {
-    mut int total ← 0
+fn walk(signed n, signed[128] stride) → signed {
+    mut signed total ← 0
     for reverse 0 … n step stride let i { total ← total + i }
     return total
 }
-main { let int result ← walk(3, 9223372036854775808) }
+main { let signed result ← walk(3, 9223372036854775808) }
 "#;
     with_lowered_source(source, |validated, _| {
         let conversions = wide_int_narrowing_conversions(validated);

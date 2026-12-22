@@ -39,7 +39,7 @@ import from "norma:console"
 # =============================================================================
 
 fn halve(i32 a, i32 b) → void {
-    let int s ← a + b
+    let signed s ← a + b
     let i32 cell ← s / 1
     console.out ⇇ "§\n"(cell)
 }

@@ -20,7 +20,7 @@ fn analyze_base(source: &str) -> crate::semantic::SemanticResult {
 #[test]
 fn mode_assign_to_ref_rejects_on_base_analysis() {
     let source = r"
-genus Punctum { varia numerus x }
+genus Punctum { varia signatus x }
 functio mutate(de Punctum p) → vacuum {
   p.x ← 2
 }
@@ -45,7 +45,7 @@ incipit { }
 #[test]
 fn mode_assign_to_ref_rejects_for_ts_go_targets() {
     let source = r"
-genus Punctum { varia numerus x }
+genus Punctum { varia signatus x }
 functio mutate(de Punctum p) → vacuum {
   p.x ← 2
 }

@@ -43,7 +43,7 @@ fn sat_mixed(u64 a, i64 b) → saturating<i64> {
     let saturating<i64> result ← a + b
     return result
 }
-fn once(mut int count, u64 value) → u64 {
+fn once(mut signed count, u64 value) → u64 {
     count ← count + 1
     return value
 }
@@ -75,7 +75,7 @@ main {
     let wrapping<i64> wd ← wrap_i_sub(imin, ione)
     let saturating<i64> mixed_high ← sat_mixed(umax, ione)
     let saturating<i64> mixed_fit ← sat_mixed(one, -1)
-    mut int count ← 0
+    mut signed count ← 0
     let saturating<u64> effect ← sat_u_add(once(mut count, umax), one)
     let saturating<u64> chain ← (umax + one) - 5
     let wrapping<u64> ring ← (umax + one) - 5

@@ -34,7 +34,7 @@ fn literal_extent_loop_keeps_literal_bounds_and_runtime_extent_reads_the_carrier
         r"
 main {
     let tf32[2, 3] a ← [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]] ↦ tf32[2, 3]
-    mut int acc ← 0
+    mut signed acc ← 0
     for from a at [i, j] let c { acc ← acc + i * 10 + j }
     print acc
 }
@@ -47,12 +47,12 @@ main {
 
     let runtime = dump(
         r"
-fn rt(int v) → int { return v }
+fn rt(signed v) → signed { return v }
 main {
-    let int n ← rt(3)
+    let signed n ← rt(3)
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[2, size n] a ← flat ↦ tf32[2, size n]
-    mut int acc ← 0
+    mut signed acc ← 0
     for from a at [i, j] let c { acc ← acc + i * 10 + j }
     print acc
 }
@@ -67,13 +67,13 @@ main {
 #[test]
 fn mixed_literal_and_runtime_extent_loop_validates_index_list() {
     let source = r"
-fn rt(int v) → int { return v }
+fn rt(signed v) → signed { return v }
 main {
-    let int n ← rt(3)
+    let signed n ← rt(3)
     let list<f32> flat ← [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     let tf32[2, size n] a ← flat ↦ tensor<f32, [2, size n]>
     mut f32 total ← 0.0
-    mut int coordinates ← 0
+    mut signed coordinates ← 0
     for from a at [i, j] let c {
         total ← total + c
         coordinates ← coordinates + i * 10 + j
@@ -89,9 +89,9 @@ main {
 #[test]
 fn host_runtime_coordinate_conversions_validate_in_mir() {
     let source = r"
-fn rt(int v) → int { return v }
+fn rt(signed v) → signed { return v }
 main {
-    let int n ← rt(3)
+    let signed n ← rt(3)
     let list<f32> flat ← [1.0, 2.0, 3.0]
     let tf32[size n] a ← flat ↦ tensor<f32, [size n]>
     mut f32 total ← 0.0
@@ -108,7 +108,7 @@ main {
 #[test]
 fn host_coordinate_conversions_validate_in_mir() {
     let source = r"
-fn rt(int v) → int { return v }
+fn rt(signed v) → signed { return v }
 
 fn sum_generic<float F, unsigned U, size N>(tensor<F, [N]> src) → F {
     mut F acc ← 0.0
@@ -120,7 +120,7 @@ fn sum_generic<float F, unsigned U, size N>(tensor<F, [N]> src) → F {
 }
 
 main {
-    let int n ← rt(3)
+    let signed n ← rt(3)
     let list<f32> flat ← [1.0, 2.0, 3.0]
     let tf32[size n] a ← flat ↦ tensor<f32, [size n]>
     mut f32 s32 ← 0.0
@@ -143,7 +143,7 @@ main {
 fn numeric_host_runtime_size_specializations_keep_formal_witnesses() {
     let source = english(
         r"
-fn rt(int v) → int { return v }
+fn rt(signed v) → signed { return v }
 fn sum_generic<float F, unsigned U, size N>(tensor<F, [N]> src) → F {
     mut F acc ← 0.0
     for from src at [j] let c {
@@ -153,7 +153,7 @@ fn sum_generic<float F, unsigned U, size N>(tensor<F, [N]> src) → F {
     return acc
 }
 main {
-    let int n ← rt(3)
+    let signed n ← rt(3)
     let list<f32> xs ← [1.0, 2.0, 3.0]
     let list<f64> ys ← [1.0, 2.0, 3.0]
     let tf32[size n] a ← xs ↦ tensor<f32, [size n]>
@@ -270,9 +270,9 @@ fn pair<size N>(tf32[N] a, tf32[N] b) → f32 { return a[[0]] + b[[0]] }
 fn outer<float F, size N, size M>(tf32[N] a, tf32[M] b, F value) → f32 {
     return pair(a, b)
 }
-fn rt(int x) → int { return x }
+fn rt(signed x) → signed { return x }
 main {
-    let int n ← rt(2)
+    let signed n ← rt(2)
     let list<f32> xs ← [1.0, 2.0]
     let tf32[size n] a ← xs ↦ tf32[size n]
     print outer<f32, size n, size n>(a, a, 1.0)

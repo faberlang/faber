@@ -3,4 +3,4 @@ locale = "la"
 diagnostics = ["E0834"]
 
 +++ faber
-incipit fiet { sit numerus value ← exspecta 1 }
+incipit fiet { sit signatus value ← exspecta 1 }

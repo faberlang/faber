@@ -13,6 +13,6 @@ importa ex "norma:console"
 
 incipit {
     sit lista<fractus> xs ← vacua
-    sit numerus first ← xs.argmaxima() vel 0
+    sit signatus first ← xs.argmaxima() vel 0
     console.out ⇇ "§\n"(first)
 }

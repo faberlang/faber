@@ -10,7 +10,7 @@ import from "norma:console"
 
 # Iterating a ledger yields its keys in insertion order, not sorted order.
 main {
-    mut ledger<string, int> x ← { "b": 2, "a": 1, "c": 3 }
+    mut ledger<string, signed> x ← { "b": 2, "a": 1, "c": 3 }
 
     for from x at [name] let count {
         console.out ⇇ "§\n"(name)

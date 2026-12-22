@@ -7,7 +7,7 @@ check_only = true
 
 +++ faber
 implendum Comparabile<T> {
-    functio confer(T alius) → numerus
+    functio confer(T alius) → signatus
 }
 
 implendum Nominatum {

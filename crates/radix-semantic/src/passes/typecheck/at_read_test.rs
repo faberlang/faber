@@ -17,10 +17,10 @@ fn en_pack() -> LocalePack {
 #[test]
 fn at_read_default_types_as_the_element_type() {
     let _ = crate::test_support::analyze_ok_la(
-        "functio f(lista<numerus> xs) → numerus {\n    redde xs.apud(1) ⊥ 0\n}\n",
+        "functio f(lista<signatus> xs) → signatus {\n    redde xs.apud(1) ⊥ 0\n}\n",
     );
     let _ = crate::test_support::analyze_ok_la(
-        "functio f(tabula<textus, numerus> m) → numerus {\n    redde m.apud(\"k\") ⊥ 0\n}\n",
+        "functio f(tabula<textus, numerus> m) → signatus {\n    redde m.apud(\"k\") ⊥ 0\n}\n",
     );
     let _ = crate::test_support::analyze_ok_la(
         "functio f(textus s) → textus {\n    redde s.apud(0) ⊥ \"\"\n}\n",
@@ -30,13 +30,13 @@ fn at_read_default_types_as_the_element_type() {
 #[test]
 fn at_read_catch_handler_checks() {
     let _ = crate::test_support::analyze_ok_la(
-        "functio f(lista<numerus> xs) → numerus {\n    varia numerus n ← 0\n    fac {\n        n ← xs.apud(5)\n    } cape err {\n        n ← 9\n    }\n    redde n\n}\n",
+        "functio f(lista<signatus> xs) → signatus {\n    varia signatus n ← 0\n    fac {\n        n ← xs.apud(5)\n    } cape err {\n        n ← 9\n    }\n    redde n\n}\n",
     );
 }
 
 #[test]
 fn at_read_en_surface_shares_a_source_with_the_loop_clause() {
-    let source = r"fn pick(list<int> xs) → int {
+    let source = r"fn pick(list<signed> xs) → signed {
     for from xs at [i] let v {
     }
     return xs.at(1) ⊥ 0
@@ -61,7 +61,7 @@ fn matrix_method_get_is_nullable() {
 #[test]
 fn matrix_method_indexed_default_types_as_the_element_type() {
     let _ = crate::test_support::analyze_ok_la(
-        "functio f(matrix<f32, [2, 2]> m, numerus i) → f32 { redde m.apud([i, 0]) ⊥ 0.0 }\n",
+        "functio f(matrix<f32, [2, 2]> m, signatus i) → f32 { redde m.apud([i, 0]) ⊥ 0.0 }\n",
     );
 }
 
@@ -77,11 +77,11 @@ fn tensor_slice_literal_invalid_bounds_require_a_handler() {
     for bounds in ["0, 5", "2, 1", "-1, 2", "0, -1"] {
         let call = format!("xs.sectio({bounds}).shape()");
         crate::test_support::assert_rejects_with_id_la(
-            &format!("functio f(tensor<numerus, [2]> xs) {{ nota {call} }}"),
+            &format!("functio f(tensor<signatus, [2]> xs) {{ nota {call} }}"),
             radix_diagnostics::DiagnosticId::FailableCallRequiresHandler,
         );
         let _ = crate::test_support::analyze_ok_la(&format!(
-            "functio f(tensor<numerus, [2]> xs) {{ fac {{ nota {call} }} cape err {{ nota err }} }}"
+            "functio f(tensor<signatus, [2]> xs) {{ fac {{ nota {call} }} cape err {{ nota err }} }}"
         ));
     }
 }
@@ -90,10 +90,10 @@ fn tensor_slice_literal_invalid_bounds_require_a_handler() {
 fn tensor_slice_proven_windows_need_no_handler() {
     for bounds in ["0, 2", "2, 2", "0, 0", "0, 2, 2"] {
         let _ = crate::test_support::analyze_ok_la(&format!(
-            "functio f(tensor<numerus, [2]> xs) {{ nota xs.sectio({bounds}).shape() }}"
+            "functio f(tensor<signatus, [2]> xs) {{ nota xs.sectio({bounds}).shape() }}"
         ));
         let _ = crate::test_support::analyze_ok_la(&format!(
-            "functio f(tensor<numerus, [2]> xs) {{ fac {{ nota xs.sectio({bounds}).shape() }} cape err {{ nota err }} }}"
+            "functio f(tensor<signatus, [2]> xs) {{ fac {{ nota xs.sectio({bounds}).shape() }} cape err {{ nota err }} }}"
         ));
     }
 }

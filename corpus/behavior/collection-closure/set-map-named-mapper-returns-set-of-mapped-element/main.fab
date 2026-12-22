@@ -6,10 +6,10 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio label(numerus n) → textus {
+functio label(signatus n) → textus {
     redde "§"(n)
 }
 
-functio labels(copia<numerus> s) → copia<textus> {
+functio labels(copia<signatus> s) → copia<textus> {
     redde s.mappata(label)
 }

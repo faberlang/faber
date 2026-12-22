@@ -13,8 +13,8 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    varia numerus a ← 5
-    varia numerus n ← -1
+    varia signatus a ← 5
+    varia signatus n ← -1
     console.out ⇇ "§\n"("a")
     console.out ⇇ "§\n"(a ⇒ n)
 }

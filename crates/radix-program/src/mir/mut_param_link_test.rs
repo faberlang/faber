@@ -8,7 +8,7 @@
 use super::*;
 
 const MUT_BASE: &str = r"@ public
-fn zero() → int {
+fn zero() → signed {
     return 0
 }
 ";

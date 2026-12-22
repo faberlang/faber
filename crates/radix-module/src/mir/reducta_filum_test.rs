@@ -80,10 +80,10 @@ fn t_argmax<size N>(tf32[N] a) → i32 {
 fn t_argmin<size N>(tf32[N] a) → i32 {
     return (reduce via argmin from a at [i] thread lane let s { return s }) coalesce -1
 }
-fn p_argmax<size N>(tf32[N] a) → int {
+fn p_argmax<size N>(tf32[N] a) → signed {
     return (reduce via argmax from a at [i] let s { return s }) coalesce -1
 }
-fn p_argmin<size N>(tf32[N] a) → int {
+fn p_argmin<size N>(tf32[N] a) → signed {
     return (reduce via argmin from a at [i] let s { return s }) coalesce -1
 }
 main {
@@ -111,18 +111,18 @@ fn t_hi<size H, size W>(tf32[H, W] m) → tuple<i32, i32> ∪ none {
 fn t_lo<size H, size W>(tf32[H, W] m) → tuple<i32, i32> ∪ none {
     return reduce via argmin from m at [i, j] thread lane let s { return s }
 }
-fn p_hi<size H, size W>(tf32[H, W] m) → tuple<int, int> ∪ none {
+fn p_hi<size H, size W>(tf32[H, W] m) → tuple<signed, int> ∪ none {
     return reduce via argmax from m at [i, j] let s { return s }
 }
-fn p_lo<size H, size W>(tf32[H, W] m) → tuple<int, int> ∪ none {
+fn p_lo<size H, size W>(tf32[H, W] m) → tuple<signed, int> ∪ none {
     return reduce via argmin from m at [i, j] let s { return s }
 }
 main {
     let tf32[2, 3] m ← [[1.0, 5.0, 2.0], [5.0, 0.0, 1.0]] ↦ tf32[2, 3]
     let tuple<i32, i32> hi ← t_hi(m) coalesce tuple<i32, i32> [9, 9]
     let tuple<i32, i32> lo ← t_lo(m) coalesce tuple<i32, i32> [9, 9]
-    let tuple<int, int> phi ← p_hi(m) coalesce tuple<int, int> [9, 9]
-    let tuple<int, int> plo ← p_lo(m) coalesce tuple<int, int> [9, 9]
+    let tuple<signed, int> phi ← p_hi(m) coalesce tuple<signed, int> [9, 9]
+    let tuple<signed, int> plo ← p_lo(m) coalesce tuple<signed, int> [9, 9]
     print hi[0]
     print hi[1]
     print lo[0]
@@ -191,10 +191,10 @@ fn t_count(tf32[0] a) → i32 {
 fn p_max(tf32[0] a) → f32 {
     return reduce via max from a at [i] let s { return s } coalesce 7.5
 }
-fn p_argmax(tf32[0] a) → int ∪ none {
+fn p_argmax(tf32[0] a) → signed ∪ none {
     return reduce via argmax from a at [i] let s { return s }
 }
-fn p_count(tf32[0] a) → int {
+fn p_count(tf32[0] a) → signed {
     return reduce via count from a at [i] let s { return s ≻ 0.0 }
 }
 main {
@@ -228,7 +228,7 @@ fn t_any<size N>(tf32[N] a) → bool {
 fn t_all<size N>(tf32[N] a) → bool {
     return reduce via all from a at [i] thread lane let s { return s ≻ 0.5 }
 }
-fn p_count<size N>(tf32[N] a) → int {
+fn p_count<size N>(tf32[N] a) → signed {
     return reduce via count from a at [i] let s { return s ≻ 2.0 }
 }
 fn p_any<size N>(tf32[N] a) → bool {

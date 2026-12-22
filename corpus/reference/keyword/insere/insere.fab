@@ -63,7 +63,7 @@ class Tabula {
     const string TITULUS = embed "nuntius.txt"
 }
 
-fn embed(int n) → int {
+fn embed(signed n) → signed {
     return n * 2
 }
 

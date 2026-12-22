@@ -5,6 +5,6 @@ diagnostics = ["E1502"]
 
 +++ faber
 incipit {
-  sit numerus count ← 0
+  sit signatus count ← 0
   count ↤ "42"
 }

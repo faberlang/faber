@@ -113,7 +113,7 @@ fn constant<'a>(node: &'a AnalyzedProgramNode, name: &str) -> &'a HirExpression 
 fn int_literal(expr: &HirExpression) -> i128 {
     match &expr.kind {
         HirExpressionKind::Literal(HirLiteral::Int(value)) => i128::from(*value),
-        other => panic!("expected int literal, got {other:?}"),
+        other => panic!("expected signed literal, got {other:?}"),
     }
 }
 
@@ -222,19 +222,19 @@ fn abc_value_changing_edit_reevaluates_b_republishes_and_invalidates_c() {
     write(
         dir,
         "a.fab",
-        "@ public\nfn compute() → int { return 10 + 5 }\n",
+        "@ public\nfn compute() → signed { return 10 + 5 }\n",
     );
     write(
         dir,
         "b.fab",
         "import from \"./a\" a\n\n\
-         @ public\nconst int ANSWER = comptime {\n    return a.compute()\n}\n",
+         @ public\nconst signed ANSWER = comptime {\n    return a.compute()\n}\n",
     );
     write(
         dir,
         "main.fab",
         "import from \"./b\" b\n\n\
-         const int TOP = b.ANSWER + 1\n\n\
+         const signed TOP = b.ANSWER + 1\n\n\
          main {\n    print TOP\n}\n",
     );
 
@@ -262,7 +262,7 @@ fn abc_value_changing_edit_reevaluates_b_republishes_and_invalidates_c() {
     write(
         dir,
         "a.fab",
-        "@ public\nfn compute() → int { return 10 + 6 }\n",
+        "@ public\nfn compute() → signed { return 10 + 6 }\n",
     );
     let (cur_prog, cur_reads) = analyze_capturing(&cfg, dir, &pkg);
     let clean_prog = analyze_clean(&cfg, dir);
@@ -314,19 +314,19 @@ fn abc_value_preserving_edit_reevaluates_b_and_permits_skipping_c() {
     write(
         dir,
         "a.fab",
-        "@ public\nfn compute() → int { return 10 + 5 }\n",
+        "@ public\nfn compute() → signed { return 10 + 5 }\n",
     );
     write(
         dir,
         "b.fab",
         "import from \"./a\" a\n\n\
-         @ public\nconst int ANSWER = comptime {\n    return a.compute()\n}\n",
+         @ public\nconst signed ANSWER = comptime {\n    return a.compute()\n}\n",
     );
     write(
         dir,
         "main.fab",
         "import from \"./b\" b\n\n\
-         const int TOP = b.ANSWER + 1\n\n\
+         const signed TOP = b.ANSWER + 1\n\n\
          main {\n    print TOP\n}\n",
     );
 
@@ -340,7 +340,7 @@ fn abc_value_preserving_edit_reevaluates_b_and_permits_skipping_c() {
     write(
         dir,
         "a.fab",
-        "@ public\nfn compute() → int { return 7 + 8 }\n",
+        "@ public\nfn compute() → signed { return 7 + 8 }\n",
     );
     let (cur_prog, cur_reads) = analyze_capturing(&cfg, dir, &pkg);
     let clean_prog = analyze_clean(&cfg, dir);
@@ -387,27 +387,27 @@ fn transitive_helper_read_and_unrelated_edit_are_tracked_precisely() {
     write(
         dir,
         "helper.fab",
-        "@ public\nfn leaf() → int { return 5 }\n\n\
-         @ public\nfn unrelated() → int { return 100 }\n",
+        "@ public\nfn leaf() → signed { return 5 }\n\n\
+         @ public\nfn unrelated() → signed { return 100 }\n",
     );
     write(
         dir,
         "a.fab",
         "import from \"./helper\" h\n\n\
-         fn private_step(int x) → int { return x + h.leaf() }\n\n\
-         @ public\nfn compute() → int { return private_step(10) }\n",
+         fn private_step(signed x) → signed { return x + h.leaf() }\n\n\
+         @ public\nfn compute() → signed { return private_step(10) }\n",
     );
     write(
         dir,
         "b.fab",
         "import from \"./a\" a\n\n\
-         @ public\nconst int ANSWER = comptime {\n    return a.compute()\n}\n",
+         @ public\nconst signed ANSWER = comptime {\n    return a.compute()\n}\n",
     );
     write(
         dir,
         "main.fab",
         "import from \"./b\" b\n\n\
-         const int TOP = b.ANSWER\n\n\
+         const signed TOP = b.ANSWER\n\n\
          main {\n    print TOP\n}\n",
     );
 
@@ -439,8 +439,8 @@ fn transitive_helper_read_and_unrelated_edit_are_tracked_precisely() {
     write(
         dir,
         "helper.fab",
-        "@ public\nfn leaf() → int { return 5 }\n\n\
-         @ public\nfn unrelated() → int { return 999 }\n",
+        "@ public\nfn leaf() → signed { return 5 }\n\n\
+         @ public\nfn unrelated() → signed { return 999 }\n",
     );
     let (_, same_reads) = analyze_capturing(&cfg, dir, &pkg);
     let same_b = manifest_for(&same_reads, "b.fab");
@@ -453,8 +453,8 @@ fn transitive_helper_read_and_unrelated_edit_are_tracked_precisely() {
     write(
         dir,
         "helper.fab",
-        "@ public\nfn leaf() → int { return 9 }\n\n\
-         @ public\nfn unrelated() → int { return 999 }\n",
+        "@ public\nfn leaf() → signed { return 9 }\n\n\
+         @ public\nfn unrelated() → signed { return 999 }\n",
     );
     let (changed_prog, changed_reads) = analyze_capturing(&cfg, dir, &pkg);
     let (_, changed_main) = changed_prog.node_by_path(&dir.join("main.fab")).unwrap();
@@ -558,14 +558,14 @@ fn method_and_constant_reads_are_recorded_and_invalidated() {
     write(
         dir,
         "a.fab",
-        "@ public\nconst int BASE = 10\n\n\
-         @ public\nclass Box {\n    mut int n\n\n    fn get() → int {\n        return self.n\n    }\n}\n",
+        "@ public\nconst signed BASE = 10\n\n\
+         @ public\nclass Box {\n    mut signed n\n\n    fn get() → signed {\n        return self.n\n    }\n}\n",
     );
     write(
         dir,
         "b.fab",
         "import from \"./a\" a\n\n\
-         @ public\nconst int TOTAL = comptime {\n    let a.Box b ← a.Box { n = a.BASE }\n    return b.get()\n}\n",
+         @ public\nconst signed TOTAL = comptime {\n    let a.Box b ← a.Box { n = a.BASE }\n    return b.get()\n}\n",
     );
     write(
         dir,
@@ -593,8 +593,8 @@ fn method_and_constant_reads_are_recorded_and_invalidated() {
     write(
         dir,
         "a.fab",
-        "@ public\nconst int BASE = 10\n\n\
-         @ public\nclass Box {\n    mut int n\n\n    fn get() → int {\n        return self.n + 5\n    }\n}\n",
+        "@ public\nconst signed BASE = 10\n\n\
+         @ public\nclass Box {\n    mut signed n\n\n    fn get() → signed {\n        return self.n + 5\n    }\n}\n",
     );
     let (_, cur_reads) = analyze_capturing(&cfg, dir, &pkg);
     let cur_b = manifest_for(&cur_reads, "b.fab");
@@ -625,13 +625,13 @@ fn neutral_fhir_preserves_authored_hir_while_recording_evaluated_shadow_manifest
     write(
         dir,
         "a.fab",
-        "@ public\nfn compute() → int { return 10 + 5 }\n",
+        "@ public\nfn compute() → signed { return 10 + 5 }\n",
     );
     write(
         dir,
         "b.fab",
         "import from \"./a\" a\n\n\
-         @ public\nconst int ANSWER = comptime {\n    return a.compute()\n}\n",
+         @ public\nconst signed ANSWER = comptime {\n    return a.compute()\n}\n",
     );
     write(
         dir,
@@ -799,13 +799,13 @@ fn compile_time_failure_in_provider_matches_forced_clean_diagnostics() {
     write(
         dir,
         "a.fab",
-        "@ public\nfn compute() → int { return 10 + 5 }\n",
+        "@ public\nfn compute() → signed { return 10 + 5 }\n",
     );
     write(
         dir,
         "b.fab",
         "import from \"./a\" a\n\n\
-         @ public\nconst int ANSWER = comptime {\n    return a.compute()\n}\n",
+         @ public\nconst signed ANSWER = comptime {\n    return a.compute()\n}\n",
     );
     write(
         dir,
@@ -822,7 +822,7 @@ fn compile_time_failure_in_provider_matches_forced_clean_diagnostics() {
     write(
         dir,
         "a.fab",
-        "@ public\nfn compute() → int {\n    mut int i ← 0\n    for ∞ while true {\n        i ← i + 1\n    }\n    return i\n}\n",
+        "@ public\nfn compute() → signed {\n    mut signed i ← 0\n    for ∞ while true {\n        i ← i + 1\n    }\n    return i\n}\n",
     );
     let tracked_diags = analyze_capturing_err(&cfg, dir, &pkg);
     let clean_diags = analyze_clean_err(&cfg, dir);

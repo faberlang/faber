@@ -2320,8 +2320,6 @@ pub const FOREIGN_TYPE_SURFACES: &[(&str, &str)] = &[
     ("empfänger", "tuus"),
     ("enregistrement", "ratio"),
     ("ensemble", "copia"),
-    ("entero", "numerus"),
-    ("entier", "numerus"),
     ("enviar", "meus"),
     ("envio", "meus"),
     ("envoi", "meus"),
@@ -2344,7 +2342,6 @@ pub const FOREIGN_TYPE_SURFACES: &[(&str, &str)] = &[
     ("flottant", "fractus"),
     ("flutuante", "fractus"),
     ("frame", "scrinium"),
-    ("ganzzahl", "numerus"),
     ("generator", "fiunt"),
     ("gespiegelt", "reflexa"),
     ("giá_trị", "valor"),
@@ -2356,8 +2353,6 @@ pub const FOREIGN_TYPE_SURFACES: &[(&str, &str)] = &[
     ("inconnu", "ignotum"),
     ("instant", "instans"),
     ("instante", "instans"),
-    ("int", "numerus"),
-    ("inteiro", "numerus"),
     ("interceptado", "trapped"),
     ("intervall", "intervallum"),
     ("intervalle", "intervallum"),
@@ -2463,7 +2458,6 @@ pub const FOREIGN_TYPE_SURFACES: &[(&str, &str)] = &[
     ("string", "textus"),
     ("sättigend", "saturatus"),
     ("série", "series"),
-    ("số", "numerus"),
     ("số_thập_phân", "decimalis"),
     ("sổ_cái", "tabulae"),
     ("table", "tabula"),
@@ -2563,7 +2557,6 @@ pub const FOREIGN_TYPE_SURFACES: &[(&str, &str)] = &[
     ("текст", "textus"),
     ("тензор", "tensor"),
     ("фильтр", "filtrum"),
-    ("целое", "numerus"),
     ("אטומי", "atomic"),
     ("אסקי", "ascii"),
     ("בוליאני", "bivalens"),
@@ -2613,7 +2606,6 @@ pub const FOREIGN_TYPE_SURFACES: &[(&str, &str)] = &[
     ("רשימה", "lista"),
     ("שגיאה", "erratum"),
     ("שליחה", "meus"),
-    ("שלם", "numerus"),
     ("שקף_קצה", "reflexa"),
     ("תור", "queue"),
     ("أبدا", "numquam"),
@@ -2639,7 +2631,6 @@ pub const FOREIGN_TYPE_SURFACES: &[(&str, &str)] = &[
     ("سلسلة", "series"),
     ("صفحات", "paginae"),
     ("طابور", "queue"),
-    ("عدد", "numerus"),
     ("عشري", "decimalis"),
     ("فترة", "intervallum"),
     ("فراغ", "vacuum"),
@@ -2707,7 +2698,6 @@ pub const FOREIGN_TYPE_SURFACES: &[(&str, &str)] = &[
     ("विरल", "sparsa"),
     ("शब्द", "verba"),
     ("शृंखला", "series"),
-    ("संख्या", "numerus"),
     ("संतृप्त", "saturatus"),
     ("सटीक", "exactus"),
     ("सदिश", "vector"),
@@ -2722,7 +2712,6 @@ pub const FOREIGN_TYPE_SURFACES: &[(&str, &str)] = &[
     ("คิว", "queue"),
     ("ค่า", "valor"),
     ("ค่ามอดุลัส", "modulus"),
-    ("จํานวน", "numerus"),
     ("ชุด", "copia"),
     ("ช่องทาง", "sermo"),
     ("ซีรีส์", "series"),
@@ -2797,8 +2786,6 @@ pub const FOREIGN_TYPE_SURFACES: &[(&str, &str)] = &[
     ("张量", "tensor"),
     ("張量", "tensor"),
     ("接收", "tuus"),
-    ("整数", "numerus"),
-    ("整數", "numerus"),
     ("文字", "textus"),
     ("文本", "textus"),
     ("无", "nihil"),
@@ -2971,4 +2958,28 @@ pub fn retired_carrier_type_keyword(word: &str) -> Option<crate::KeywordId> {
         }
         _ => None,
     }
+}
+
+/// Retired integer type words that once mapped to the `numerus` row
+/// (en `int`, la `numerus`, and the translated surfaces pruned with that row).
+/// Retained only so the parser can diagnose them with the `signed`/`unsigned` choice.
+#[must_use]
+pub fn retired_int_type_word(word: &str) -> bool {
+    matches!(
+        word,
+        "entero"
+            | "entier"
+            | "ganzzahl"
+            | "int"
+            | "inteiro"
+            | "numerus"
+            | "số"
+            | "целое"
+            | "שלם"
+            | "عدد"
+            | "संख्या"
+            | "จํานวน"
+            | "整数"
+            | "整數"
+    )
 }

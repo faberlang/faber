@@ -7,13 +7,13 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn next(mut int count) → int {
+fn next(mut signed count) → signed {
     count ← count + 1
     return count
 }
 
 main {
-    mut int count ← 0
+    mut signed count ← 0
     let [?, middle, ?] ← [next(mut count), next(mut count), next(mut count)]
     console.out ⇇ "§ §\n"(middle, count)
 }

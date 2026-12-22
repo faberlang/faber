@@ -220,7 +220,7 @@ const TENSOR_VACUA_SOURCE: &str = "\
 incipit {
   sit lista<f32> xs ← vacua
   sit tensor<f32, []> empty ← vacua
-  sit numerus n ← 0
+  sit signatus n ← 0
   nota n
 }
 ";
@@ -398,7 +398,7 @@ fn th_locale_empty_acceptance_is_bounded_to_owned_rows() {
 #[test]
 fn en_empty_marker_rejects_after_alias_removal() {
     let session = session_for("en");
-    let source = with_frontmatter("en", "main {\n  mut list<int> xs ← vacua\n  print xs.length()\n}\n");
+    let source = with_frontmatter("en", "main {\n  mut list<signed> xs ← vacua\n  print xs.length()\n}\n");
     let result = reemit_faber(
         &session,
         session
@@ -459,18 +459,18 @@ fn assert_bare_none_value_named_error(locale: &str, body: &str, replacement: &st
 
 #[test]
 fn en_bare_none_value_is_named_retired_error() {
-    assert_bare_none_value_named_error("en", "main {\n  let int union none n ← nihil\n  print n\n}\n", "null");
+    assert_bare_none_value_named_error("en", "main {\n  let signed union none n ← nihil\n  print n\n}\n", "null");
 }
 
 #[test]
 fn la_bare_none_value_is_named_retired_error() {
-    assert_bare_none_value_named_error("la", "incipit {\n  sit numerus ∪ nihil n ← nihil\n  scribe n\n}\n", "nulla");
+    assert_bare_none_value_named_error("la", "incipit {\n  sit signatus ∪ nihil n ← nihil\n  scribe n\n}\n", "nulla");
 }
 
 #[test]
 fn en_empty_marker_compiles() {
     let session = session_for("en");
-    let source = with_frontmatter("en", "main {\n  mut list<int> xs ← empty\n  print xs.length()\n}\n");
+    let source = with_frontmatter("en", "main {\n  mut list<signed> xs ← empty\n  print xs.length()\n}\n");
     let result = reemit_faber(
         &session,
         session
@@ -487,7 +487,7 @@ fn en_empty_marker_compiles() {
 #[test]
 fn en_empty_named_binding_compiles_with_marker_rhs() {
     let session = session_for("en");
-    let source = with_frontmatter("en", "main {\n  mut list<int> empty ← empty\n  print 0\n}\n");
+    let source = with_frontmatter("en", "main {\n  mut list<signed> empty ← empty\n  print 0\n}\n");
     let result = reemit_faber(
         &session,
         session
@@ -500,7 +500,7 @@ fn en_empty_named_binding_compiles_with_marker_rhs() {
     );
     assert!(
         result.success(),
-        "en `mut list<int> empty ← empty` must compile (RHS is the marker): {:?}",
+        "en `mut list<signed> empty ← empty` must compile (RHS is the marker): {:?}",
         result.diagnostics
     );
 }
@@ -508,7 +508,10 @@ fn en_empty_named_binding_compiles_with_marker_rhs() {
 #[test]
 fn la_empty_marker_still_compiles() {
     let session = session_for("la");
-    let source = with_frontmatter("la", "incipit {\n  varia lista<numerus> xs ← vacua\n  nota xs.longitudo()\n}\n");
+    let source = with_frontmatter(
+        "la",
+        "incipit {\n  varia lista<signatus> xs ← vacua\n  nota xs.longitudo()\n}\n",
+    );
     let result = reemit_faber(
         &session,
         session

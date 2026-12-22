@@ -5,6 +5,6 @@ diagnostics = ["E0950"]
 
 +++ faber
 incipit {
-    varia tabula<iuncta<textus, numerus>, numerus> m ← vacua
+    varia tabula<iuncta<textus, signatus>, signatus> m ← vacua
     m[["east"]] ← 5
 }

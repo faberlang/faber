@@ -11,7 +11,7 @@
 
 fn probe(_ u) → string {
     match u {
-        case list<int> let xs {
+        case list<signed> let xs {
             return "list"
         }
         case string let s {

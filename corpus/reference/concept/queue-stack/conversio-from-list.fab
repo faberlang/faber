@@ -47,13 +47,13 @@ import from "norma:console"
 #   conversio-from-list.expected — one value per print, in order.
 
 main {
-    let list<int> l ← [1, 2, 3]
-    let queue<int> q ← l ↦ queue<int>
-    let stack<int> s ← l ↦ stack<int>
+    let list<signed> l ← [1, 2, 3]
+    let queue<signed> q ← l ↦ queue<signed>
+    let stack<signed> s ← l ↦ stack<signed>
     console.out ⇇ "§\n"(q)
     console.out ⇇ "§\n"(s)
-    console.out ⇇ "§\n"(q ↦ list<int>)
-    console.out ⇇ "§\n"(s ↦ list<int>)
+    console.out ⇇ "§\n"(q ↦ list<signed>)
+    console.out ⇇ "§\n"(s ↦ list<signed>)
 }
 
 +++ text stdout

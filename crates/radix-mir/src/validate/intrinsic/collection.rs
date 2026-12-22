@@ -1087,7 +1087,7 @@ impl Validator<'_, '_> {
                     .equals(*index, self.context.types.primitive(Primitive::Int)) => {}
             _ => self.error(
                 span,
-                "collection argmax/argmin result is not numerus ∪ nihil",
+                "collection argmax/argmin result is not signatus ∪ nihil",
             ),
         }
     }
@@ -1323,7 +1323,8 @@ impl Validator<'_, '_> {
             // the unbounded list of the same element type.
             Type::BoundedArray { element, .. } | Type::RangedArray { element, .. } => {
                 match self.type_kind(return_ty) {
-                    Type::Array(inner) if *inner == *element => {}
+                    Type::Array(inner)
+                        if self.context.types.as_table().equals(*inner, *element) => {}
                     _ => self.error(span, "list slice result type mismatch"),
                 }
             }

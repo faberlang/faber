@@ -54,11 +54,11 @@ is turned back into $T$ only by an await form.
 +++ faber
 import from "norma:console"
 
-fn pass_failable(async<int ⇥ string> pending) → async<int ⇥ string> {
+fn pass_failable(async<signed ⇥ string> pending) → async<signed ⇥ string> {
     return pending
 }
 
-fn compute() async → int {
+fn compute() async → signed {
     return 7
 }
 

@@ -10,7 +10,7 @@ import from "norma:console"
 
 # A `set` whose receiver is a fresh tensor has nowhere to write back: the
 # program still runs, and an out-of-range set still reaches the handler.
-fn far() → int {
+fn far() → signed {
     return 5
 }
 

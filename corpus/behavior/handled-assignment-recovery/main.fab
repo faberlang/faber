@@ -7,7 +7,7 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn parse(bool fail) → int ⇥ string {
+fn parse(bool fail) → signed ⇥ string {
     if fail {
         throw "bad"
     }
@@ -15,8 +15,8 @@ fn parse(bool fail) → int ⇥ string {
     return 5
 }
 
-fn recover(bool fail) → int {
-    mut int value
+fn recover(bool fail) → signed {
+    mut signed value
 
     do {
         value ← parse(fail)

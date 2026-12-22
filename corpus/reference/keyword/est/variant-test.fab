@@ -37,7 +37,7 @@ import from "norma:console"
 
 union Forma {
     Numerus {
-        int v
+        signed v
     },
     Textus {
         string v

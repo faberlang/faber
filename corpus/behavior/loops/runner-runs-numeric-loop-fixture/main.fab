@@ -9,7 +9,7 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    varia numerus summa ← 0
+    varia signatus summa ← 0
 
     itera ab 1 … 3 sit n {
         summa ← summa + n

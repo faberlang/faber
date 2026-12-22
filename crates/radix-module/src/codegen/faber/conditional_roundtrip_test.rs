@@ -38,8 +38,8 @@ fn reemit(source: &str, to: &str) -> String {
 }
 
 const LA: &str =
-    "+++\nlocale = \"la\"\n+++\nfunctio f(numerus n) → textus {\n    redde n ≽ 18 ✓ \"adult\" ✗ \"minor\"\n}\n";
-const LA_PREFIX: &str = "+++\nlocale = \"la\"\n+++\nfunctio f(numerus n) → textus {\n    redde ubi n ≽ 18 ergo \"adult\" secus \"minor\"\n}\n";
+    "+++\nlocale = \"la\"\n+++\nfunctio f(signatus n) → textus {\n    redde n ≽ 18 ✓ \"adult\" ✗ \"minor\"\n}\n";
+const LA_PREFIX: &str = "+++\nlocale = \"la\"\n+++\nfunctio f(signatus n) → textus {\n    redde ubi n ≽ 18 ergo \"adult\" secus \"minor\"\n}\n";
 const LA_GROUPED: &str =
     "+++\nlocale = \"la\"\n+++\nfunctio g(bivalens c, fractus k) → fractus {\n    redde (c ✓ 1.0 ✗ 2.0) * k\n}\n";
 
@@ -101,7 +101,7 @@ fn reemit_ids(source: &str) -> Vec<DiagnosticId> {
 #[test]
 fn en_yields_else_reports_the_retired_conditional_diagnostic() {
     let ids = reemit_ids(
-        "+++ toml\nlocale = \"en\"\n+++ faber\nfn f(int n) → string {\n    return n ≽ 18 yields \"adult\" else \"minor\"\n}\n",
+        "+++ toml\nlocale = \"en\"\n+++ faber\nfn f(signed n) → string {\n    return n ≽ 18 yields \"adult\" else \"minor\"\n}\n",
     );
     assert!(ids.contains(&DiagnosticId::ConditionalSicRemoved), "{ids:?}");
 }

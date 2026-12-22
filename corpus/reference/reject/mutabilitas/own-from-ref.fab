@@ -21,6 +21,6 @@ check_only = true
 # This exemplum intentionally fails to compile.
 
 main {
-    let ref list<int> a ← [1, 2, 3]
-    let list<int> b ← own a
+    let ref list<signed> a ← [1, 2, 3]
+    let list<signed> b ← own a
 }

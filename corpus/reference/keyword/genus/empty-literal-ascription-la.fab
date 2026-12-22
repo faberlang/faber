@@ -27,9 +27,9 @@ importa ex "norma:console"
 # =============================================================================
 
 genus Calc {
-    varia numerus value = 0
+    varia signatus value = 0
 
-    functio set(numerus n) → vacuum {
+    functio set(signatus n) → vacuum {
         ego.value ← n
     }
 }

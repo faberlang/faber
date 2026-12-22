@@ -40,7 +40,7 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   failable-in-closure.expected — one line per call; the handled failures print -1.
 
-fn risky(int n) → int ⇥ string {
+fn risky(signed n) → signed ⇥ string {
     if n ≻ 5 {
         throw "too big"
     }
@@ -49,20 +49,20 @@ fn risky(int n) → int ⇥ string {
 }
 
 # Plain closures inside a failable function: their returns are plain values.
-fn plain(int n) → int ⇥ string {
-    let (int) → int f ← fn (int x) → int {
-        let int y ← x + 1
+fn plain(signed n) → signed ⇥ string {
+    let (signed) → signed f ← fn (signed x) → signed {
+        let signed y ← x + 1
         return y * 2
     }
-    let (int) → int g ← fn (int x) → int ∴ x + 7
-    let int z ← risky(n)
+    let (signed) → signed g ← fn (signed x) → signed ∴ x + 7
+    let signed z ← risky(n)
     return f(z) + g(z)
 }
 
 # A failable call nested in an argument, handled inside the closure.
-fn handled(int n) → int ⇥ string {
-    let (int) → int h ← fn (int x) → int {
-        mut int verdict ← -1
+fn handled(signed n) → signed ⇥ string {
+    let (signed) → signed h ← fn (signed x) → signed {
+        mut signed verdict ← -1
 
         do {
             console.out ⇇ "§\n"("in §"(risky(x)))
@@ -78,9 +78,9 @@ fn handled(int n) → int ⇥ string {
 }
 
 # The same closure in a function with no channel of its own.
-fn handled_free(int n) → int {
-    let (int) → int h ← fn (int x) → int {
-        mut int verdict ← -1
+fn handled_free(signed n) → signed {
+    let (signed) → signed h ← fn (signed x) → signed {
+        mut signed verdict ← -1
 
         do {
             console.out ⇇ "§\n"("in §"(risky(x)))

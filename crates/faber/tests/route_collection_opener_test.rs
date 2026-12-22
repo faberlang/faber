@@ -15,8 +15,8 @@ fn mock_text_set(list<string> args) → string {
 }
 
 @ answer '@faberlang/pagina:sum_ints'
-fn mock_sum(list<int> xs) → int {
-    mut int total ← 0
+fn mock_sum(list<signed> xs) → signed {
+    mut signed total ← 0
     for from xs let x {
         total ← total + x
     }
@@ -24,17 +24,17 @@ fn mock_sum(list<int> xs) → int {
 }
 
 @ answer '@faberlang/pagina:map_lookup'
-fn mock_lookup(map<string, int> m) → int {
+fn mock_lookup(map<string, int> m) → signed {
     return m.get("a") coalesce -1
 }
 
 @ answer '@faberlang/pagina:int_key_lookup'
-fn mock_int_key_lookup(map<int, string> m) → string {
+fn mock_int_key_lookup(map<signed, string> m) → string {
     return m.get(9) coalesce "missing"
 }
 
 @ answer '@faberlang/pagina:stream_ints'
-fn mock_stream(list<int> xs) generator → int {
+fn mock_stream(list<signed> xs) generator → signed {
     for from xs let x {
         yield x
     }
@@ -49,28 +49,28 @@ fn test_typed_str_list() → string {
     return call '@faberlang/pagina:dom_text_set' (args) ↦ string
 }
 
-fn test_int_list() → int {
-    let list<int> nums ← [10, 20, 12]
-    return call '@faberlang/pagina:sum_ints' (nums) ↦ int
+fn test_int_list() → signed {
+    let list<signed> nums ← [10, 20, 12]
+    return call '@faberlang/pagina:sum_ints' (nums) ↦ signed
 }
 
-fn test_map_opener() → int {
+fn test_map_opener() → signed {
     let map<string, int> m ← {"a": 77, "b": 2}
-    return call '@faberlang/pagina:map_lookup' (m) ↦ int
+    return call '@faberlang/pagina:map_lookup' (m) ↦ signed
 }
 
 fn test_int_key_map_opener() → string {
-    mut map<int, string> m ← empty
+    mut map<signed, string> m ← empty
     m[9] ← "nine"
     m[5] ← "five"
     return call '@faberlang/pagina:int_key_lookup' (m) ↦ string
 }
 
-fn test_generator_opener() → int {
-    let list<int> xs ← [10, 20, 12]
+fn test_generator_opener() → signed {
+    let list<signed> xs ← [10, 20, 12]
     let channel s ← call '@faberlang/pagina:stream_ints' (xs)
-    let receive<int> incoming ← s.receive<int>()
-    mut int total ← 0
+    let receive<signed> incoming ← s.receive<signed>()
+    mut signed total ← 0
     for from incoming.iterator() let frame {
         total ← total + frame.data
     }

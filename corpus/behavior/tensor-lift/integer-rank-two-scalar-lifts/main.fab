@@ -8,13 +8,13 @@ diagnostics = ["E1765"]
 importa ex "norma:console"
 
 incipit {
-    sit lista<numerus> data ← [2, 3, 4, 5]
-    sit tensor<numerus, [2, 2]> a ← data ↦ tensor<numerus, [2, 2]>
-    sit tensor<numerus, [2, 2]> x ← a - 1
-    sit tensor<numerus, [2, 2]> y ← 10 - a
-    sit tensor<numerus, [2, 2]> z ← a * 2
-    sit tensor<numerus, [2, 2]> d ← 20 / a
-    sit tensor<numerus, [2, 2]> r ← 20 % a
+    sit lista<signatus> data ← [2, 3, 4, 5]
+    sit tensor<signatus, [2, 2]> a ← data ↦ tensor<signatus, [2, 2]>
+    sit tensor<signatus, [2, 2]> x ← a - 1
+    sit tensor<signatus, [2, 2]> y ← 10 - a
+    sit tensor<signatus, [2, 2]> z ← a * 2
+    sit tensor<signatus, [2, 2]> d ← 20 / a
+    sit tensor<signatus, [2, 2]> r ← 20 % a
     console.out ⇇ "§\n"(x.flatten())
     console.out ⇇ "§\n"(y.flatten())
     console.out ⇇ "§\n"(z.flatten())

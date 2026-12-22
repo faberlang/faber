@@ -12,7 +12,7 @@ main {
     let inf n ← 3
 
     for exclusive n let i {
-        let int x ← i ↦ int
+        let signed x ← i ↦ signed
         console.out ⇇ "§\n"(x)
     }
 }

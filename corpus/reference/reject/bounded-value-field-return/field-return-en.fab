@@ -19,10 +19,10 @@ check_only = true
 import from "norma:console"
 
 class Holder {
-    mut list<int, [4]> values
+    mut list<signed, [4]> values
 }
 
-fn take(Holder holder) → list<int, [4]> {
+fn take(Holder holder) → list<signed, [4]> {
     return holder.values
 }
 

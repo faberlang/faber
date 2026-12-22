@@ -23,210 +23,210 @@ import from "./diagnostic"
 const string SUPPORTED_CHARON_VERSION = "0.1.343"
 
 @ public
-const int DEFAULT_MAX_BYTES = 536870912
+const signed DEFAULT_MAX_BYTES = 536870912
 
 @ public
-const int DEFAULT_MAX_DEPTH = 256
+const signed DEFAULT_MAX_DEPTH = 256
 
 @ public
-const int DEFAULT_CHUNK_BYTES = 4194304
+const signed DEFAULT_CHUNK_BYTES = 4194304
 
 @ public
-const int DIRECT_STRING_SCAN_MAX_BYTES = 536870912
+const signed DIRECT_STRING_SCAN_MAX_BYTES = 536870912
 
 @ public
-const int DEFAULT_MAX_CAPTURED_BODY_BYTES = 8388608
+const signed DEFAULT_MAX_CAPTURED_BODY_BYTES = 8388608
 
 @ public
-const int MAX_DEDUP_ID_INDEX = 16777216
+const signed MAX_DEDUP_ID_INDEX = 16777216
 
-const int KIND_OBJ = 1
+const signed KIND_OBJ = 1
 
-const int KIND_ARR = 2
+const signed KIND_ARR = 2
 
-const int ST_EXPECT_KEY = 0
+const signed ST_EXPECT_KEY = 0
 
-const int ST_EXPECT_COLON = 1
+const signed ST_EXPECT_COLON = 1
 
-const int ST_EXPECT_VALUE = 2
+const signed ST_EXPECT_VALUE = 2
 
-const int ST_EXPECT_COMMA = 3
+const signed ST_EXPECT_COMMA = 3
 
-const int SEC_NONE = 0
+const signed SEC_NONE = 0
 
-const int SEC_FUN = 1
+const signed SEC_FUN = 1
 
-const int SEC_TYPE = 2
+const signed SEC_TYPE = 2
 
-const int SEC_GLOBAL = 3
+const signed SEC_GLOBAL = 3
 
-const int SEC_TRAIT_DECL = 4
+const signed SEC_TRAIT_DECL = 4
 
-const int SEC_TRAIT_IMPL = 5
+const signed SEC_TRAIT_IMPL = 5
 
-const int SEC_SHORT_NAMES = 6
+const signed SEC_SHORT_NAMES = 6
 
-const int SEC_FILES = 7
+const signed SEC_FILES = 7
 
-const int CAP_NONE = 0
+const signed CAP_NONE = 0
 
-const int CAP_TARGET_INFO = 1
+const signed CAP_TARGET_INFO = 1
 
-const int CAP_RUNTIME_CHECKS = 2
+const signed CAP_RUNTIME_CHECKS = 2
 
-const int CAP_FILES = 3
+const signed CAP_FILES = 3
 
-const int CAP_SHORT_NAME_VAL = 4
+const signed CAP_SHORT_NAME_VAL = 4
 
-const int CAP_DECL_NAME = 5
+const signed CAP_DECL_NAME = 5
 
-const int CAP_SELECTED_BODY = 6
+const signed CAP_SELECTED_BODY = 6
 
-const int VAL_NONE = 0
+const signed VAL_NONE = 0
 
-const int VAL_SAW_KEY = 1
+const signed VAL_SAW_KEY = 1
 
-const int VAL_ARR_WAIT_ID = 2
+const signed VAL_ARR_WAIT_ID = 2
 
-const int VAL_ARR_READING_ID = 3
+const signed VAL_ARR_READING_ID = 3
 
-const int VAL_ARR_WAIT_INNER = 4
+const signed VAL_ARR_WAIT_INNER = 4
 
-const int VAL_ARR_IN_INNER = 5
+const signed VAL_ARR_IN_INNER = 5
 
-const int VAL_ARR_SKIP = 6
+const signed VAL_ARR_SKIP = 6
 
-const int MAX_BODY_PEEK_BYTES = 48
+const signed MAX_BODY_PEEK_BYTES = 48
 
 # Integer JSON key tags — eliminates millions of heap string allocations during streaming scan.
-const int K_OTHER = 0
+const signed K_OTHER = 0
 
-const int K_CHARON_VERSION = 1
+const signed K_CHARON_VERSION = 1
 
-const int K_HAS_ERRORS = 2
+const signed K_HAS_ERRORS = 2
 
-const int K_FORMAT = 3
+const signed K_FORMAT = 3
 
-const int K_REPRESENTATION = 4
+const signed K_REPRESENTATION = 4
 
-const int K_TRANSLATED = 5
+const signed K_TRANSLATED = 5
 
-const int K_CRATE_NAME = 6
+const signed K_CRATE_NAME = 6
 
-const int K_PRESET = 7
+const signed K_PRESET = 7
 
-const int K_TARGET_INFO = 8
+const signed K_TARGET_INFO = 8
 
-const int K_RUNTIME_CHECKS = 9
+const signed K_RUNTIME_CHECKS = 9
 
-const int K_FILES = 10
+const signed K_FILES = 10
 
-const int K_SHORT_NAMES = 11
+const signed K_SHORT_NAMES = 11
 
-const int K_TYPE_DECLS = 12
+const signed K_TYPE_DECLS = 12
 
-const int K_FUN_DECLS = 13
+const signed K_FUN_DECLS = 13
 
-const int K_GLOBAL_DECLS = 14
+const signed K_GLOBAL_DECLS = 14
 
-const int K_TRAIT_DECLS = 15
+const signed K_TRAIT_DECLS = 15
 
-const int K_TRAIT_IMPLS = 16
+const signed K_TRAIT_IMPLS = 16
 
-const int K_OK = 17
+const signed K_OK = 17
 
-const int K_ERR = 18
+const signed K_ERR = 18
 
-const int K_DEF_ID = 19
+const signed K_DEF_ID = 19
 
-const int K_REASON = 20
+const signed K_REASON = 20
 
-const int K_BODY = 21
+const signed K_BODY = 21
 
-const int K_KIND = 22
+const signed K_KIND = 22
 
-const int K_ITEM_META = 23
+const signed K_ITEM_META = 23
 
-const int K_IS_LOCAL = 24
+const signed K_IS_LOCAL = 24
 
-const int K_OPACITY = 25
+const signed K_OPACITY = 25
 
-const int K_NAME = 26
+const signed K_NAME = 26
 
-const int K_SPAN = 27
+const signed K_SPAN = 27
 
-const int K_VALUE = 28
+const signed K_VALUE = 28
 
-const int K_UNTAGGED = 29
+const signed K_UNTAGGED = 29
 
-const int K_DEDUPLICATED = 30
+const signed K_DEDUPLICATED = 30
 
-const int K_UNSTRUCTURED = 31
+const signed K_UNSTRUCTURED = 31
 
-const int K_ULLBC = 32
+const signed K_ULLBC = 32
 
-const int K_BAD_DEDUP_TOP = 33
+const signed K_BAD_DEDUP_TOP = 33
 
-const int K_BAD_WRAPPER = 34
+const signed K_BAD_WRAPPER = 34
 
-const int K_ELEM = 35
+const signed K_ELEM = 35
 
-const int K_PARENT = 36
+const signed K_PARENT = 36
 
-const int K_DATA = 37
+const signed K_DATA = 37
 
-const int K_GEN_FROM_SPAN = 38
+const signed K_GEN_FROM_SPAN = 38
 
-const int K_TY = 39
+const signed K_TY = 39
 
-const int K_SKIP_BINDER = 40
+const signed K_SKIP_BINDER = 40
 
-const int K_PARAMS = 41
+const signed K_PARAMS = 41
 
-const int K_TRAIT_DECL_REF = 42
+const signed K_TRAIT_DECL_REF = 42
 
-const int K_TYPE_NS_KEY = 43
+const signed K_TYPE_NS_KEY = 43
 
-const int K_TRAIT_DECL_NS_KEY = 44
+const signed K_TRAIT_DECL_NS_KEY = 44
 
-const int K_TRAIT_REF_NS_KEY = 45
+const signed K_TRAIT_REF_NS_KEY = 45
 
-const int K_CONST_NS_KEY = 46
+const signed K_CONST_NS_KEY = 46
 
-const int K_LAYOUT_NS_KEY = 47
+const signed K_LAYOUT_NS_KEY = 47
 
-const int K_BOOL_NS_KEY = 48
+const signed K_BOOL_NS_KEY = 48
 
-const int K_GENERIC_TYPE = 60
+const signed K_GENERIC_TYPE = 60
 
-const int K_VALUE_LOWER = 49
+const signed K_VALUE_LOWER = 49
 
-const int K_BRANCHES = 50
+const signed K_BRANCHES = 50
 
-const int K_TY_CAP = 51
+const signed K_TY_CAP = 51
 
-const int K_ARRAY = 52
+const signed K_ARRAY = 52
 
-const int K_REF = 53
+const signed K_REF = 53
 
-const int K_RAW_PTR = 54
+const signed K_RAW_PTR = 54
 
-const int K_TYPE_VAR_ONLY = 55
+const signed K_TYPE_VAR_ONLY = 55
 
-const int K_LAYOUT_VAR_ONLY = 56
+const signed K_LAYOUT_VAR_ONLY = 56
 
-const int K_BOOL_VAR_ONLY = 57
+const signed K_BOOL_VAR_ONLY = 57
 
-const int K_UNSTRUCTURED_CAP = 58
+const signed K_UNSTRUCTURED_CAP = 58
 
-const int K_CONSTANT = 59
+const signed K_CONSTANT = 59
 
 @ public
 class DeclHeader {
     let string typed_id
     let string kind
-    let int id
-    let int slot_index
+    let signed id
+    let signed slot_index
     let string path
     let string origin
     let string opacity
@@ -238,42 +238,42 @@ class DeclHeader {
 @ public
 class DeclSlice {
     let string kind
-    let int slot_index
-    let int offset
-    let int length
+    let signed slot_index
+    let signed offset
+    let signed length
     let bool is_null
 }
 
 @ public
 class SliceTable {
-    mut list<int> name_off = []
-    mut list<int> name_len = []
-    mut list<int> type_off = []
-    mut list<int> type_len = []
-    mut list<int> span_off = []
-    mut list<int> span_len = []
-    mut list<int> trait_decl_ref_off = []
-    mut list<int> trait_decl_ref_len = []
-    mut list<int> trait_ref_off = []
-    mut list<int> trait_ref_len = []
-    mut list<int> const_expr_off = []
-    mut list<int> const_expr_len = []
-    mut list<int> layout_expr_off = []
-    mut list<int> layout_expr_len = []
-    mut list<int> bool_expr_off = []
-    mut list<int> bool_expr_len = []
-    mut int total_defs = 0
+    mut list<signed> name_off = []
+    mut list<signed> name_len = []
+    mut list<signed> type_off = []
+    mut list<signed> type_len = []
+    mut list<signed> span_off = []
+    mut list<signed> span_len = []
+    mut list<signed> trait_decl_ref_off = []
+    mut list<signed> trait_decl_ref_len = []
+    mut list<signed> trait_ref_off = []
+    mut list<signed> trait_ref_len = []
+    mut list<signed> const_expr_off = []
+    mut list<signed> const_expr_len = []
+    mut list<signed> layout_expr_off = []
+    mut list<signed> layout_expr_len = []
+    mut list<signed> bool_expr_off = []
+    mut list<signed> bool_expr_len = []
+    mut signed total_defs = 0
 }
 
 @ public
 class IntakeOptions {
-    let int max_bytes
-    let int max_depth
-    let int chunk_bytes
+    let signed max_bytes
+    let signed max_depth
+    let signed chunk_bytes
     let bool compute_digest
     let list<string> capture_sections
     let list<string> capture_body_ids
-    let int max_captured_body_bytes
+    let signed max_captured_body_bytes
 }
 
 @ public
@@ -282,30 +282,30 @@ class IntakeSummary {
     let string crate_name
     let string preset
     let string target
-    let int pointer_width
+    let signed pointer_width
     let bool overflow_checks
     let bool ∪ none ub_checks
     let bool ∪ none contract_checks
-    let int fun_decl_count
-    let int type_decl_count
-    let int global_decl_count
-    let int trait_decl_count
-    let int trait_impl_count
-    let int ok_count
-    let int skipped_count
-    let int error_count
-    let int missing_count
-    let int local_count
-    let int foreign_count
-    let int byte_length
-    let int max_depth_seen
+    let signed fun_decl_count
+    let signed type_decl_count
+    let signed global_decl_count
+    let signed trait_decl_count
+    let signed trait_impl_count
+    let signed ok_count
+    let signed skipped_count
+    let signed error_count
+    let signed missing_count
+    let signed local_count
+    let signed foreign_count
+    let signed byte_length
+    let signed max_depth_seen
     let string sha256
     let string encoding_mode
-    let int untagged_wrapper_count
-    let int dedup_value_def_count
-    let int dedup_backref_count
-    let int dedup_resolved_count
-    let int dedup_unresolved_count
+    let signed untagged_wrapper_count
+    let signed dedup_value_def_count
+    let signed dedup_backref_count
+    let signed dedup_resolved_count
+    let signed dedup_unresolved_count
     let bool has_errors
 }
 
@@ -323,7 +323,7 @@ class IntakeResult {
     let SliceTable dedup_slices
     let string files_json
     let diagnostic.Diagnostic ∪ none error
-    let int exit_code
+    let signed exit_code
     mut string ∪ none source_text = null
 }
 
@@ -332,9 +332,9 @@ class PendingDecl {
     mut bool is_ok = false
     mut bool is_err = false
     mut bool has_def_id = false
-    mut int def_id = -1
-    mut int slot_index = 0
-    mut int slice_start = 0
+    mut signed def_id = -1
+    mut signed slot_index = 0
+    mut signed slice_start = 0
     mut string section_kind = ""
     mut string name_path = ""
     mut string origin = "unknown"
@@ -345,76 +345,76 @@ class PendingDecl {
 
 class ScanCtx {
     let string path
-    let int max_bytes
-    let int max_depth
+    let signed max_bytes
+    let signed max_depth
     let bool want_fun
     let bool want_type
     let bool want_global
     let bool want_trait_decl
     let bool want_trait_impl
     let map<string, bool> capture_body_set
-    let int max_captured_body_bytes
+    let signed max_captured_body_bytes
 
     # Streaming byte/position/UTF-8 state
-    mut int byte_offset = 0
-    mut int line = 1
-    mut int col = 1
-    mut int utf8_needed = 0
-    mut int utf8_code = 0
-    mut int utf8_min = 0
+    mut signed byte_offset = 0
+    mut signed line = 1
+    mut signed col = 1
+    mut signed utf8_needed = 0
+    mut signed utf8_code = 0
+    mut signed utf8_min = 0
 
     # JSON lexical/nesting state (integer key IDs only — zero per-key strings!)
     mut bool in_string = false
     mut bool escaped = false
-    mut int depth = 0
-    mut int max_depth_seen = 0
-    mut list<int> frame_kind = []
-    mut list<int> frame_state = []
-    mut list<int> frame_key = []
-    mut list<int> frame_arr_idx = []
-    mut list<int> frame_ns = []
+    mut signed depth = 0
+    mut signed max_depth_seen = 0
+    mut list<signed> frame_kind = []
+    mut list<signed> frame_state = []
+    mut list<signed> frame_key = []
+    mut list<signed> frame_arr_idx = []
+    mut list<signed> frame_ns = []
 
     # Value:[id, T] offset capture state per stack frame
-    mut list<int> frame_val_state = []
-    mut list<int> frame_val_id = []
+    mut list<signed> frame_val_state = []
+    mut list<signed> frame_val_id = []
     mut list<bool> frame_val_neg = []
-    mut list<int> frame_val_start = []
-    mut list<int> frame_val_ns = []
-    mut list<int> frame_val_k1 = []
-    mut list<int> frame_val_k2 = []
-    mut list<int> frame_val_kcount = []
+    mut list<signed> frame_val_start = []
+    mut list<signed> frame_val_ns = []
+    mut list<signed> frame_val_k1 = []
+    mut list<signed> frame_val_k2 = []
+    mut list<signed> frame_val_kcount = []
 
     # Decl wrapper / body validation peeking
     mut bool peeking_body = false
     mut list<b8> body_peek = []
-    mut int bad_wrapper_depth = 0
+    mut signed bad_wrapper_depth = 0
 
     # Scalar token capture
     mut bool in_key = false
     mut bool in_scalar_str = false
     mut bool in_scalar_lit = false
     mut list<b8> tok_buf = []
-    mut int tok_depth = 0
-    mut int tok_section = 0
-    mut int tok_key = K_OTHER
+    mut signed tok_depth = 0
+    mut signed tok_section = 0
+    mut signed tok_key = K_OTHER
 
     # Raw JSON subtree capture
-    mut int cap_mode = 0
-    mut int cap_depth = 0
+    mut signed cap_mode = 0
+    mut signed cap_depth = 0
     mut list<b8> cap_buf = []
-    mut int cap_start = -1
-    mut int cap_end = -1
+    mut signed cap_start = -1
+    mut signed cap_end = -1
     mut bool direct_slice = false
     mut string cap_body_id = ""
 
     # Section tracking
-    mut int cur_section = 0
+    mut signed cur_section = 0
     mut bool in_translated = false
-    mut int fun_slots = 0
-    mut int type_slots = 0
-    mut int global_slots = 0
-    mut int trait_decl_slots = 0
-    mut int trait_impl_slots = 0
+    mut signed fun_slots = 0
+    mut signed type_slots = 0
+    mut signed global_slots = 0
+    mut signed trait_decl_slots = 0
+    mut signed trait_impl_slots = 0
 
     # Collected metadata
     mut string charon_version = ""
@@ -426,17 +426,17 @@ class ScanCtx {
     mut string target_info_json = ""
     mut string runtime_checks_json = ""
     mut string files_json = ""
-    mut int ok_count = 0
-    mut int skipped_count = 0
-    mut int error_count = 0
-    mut int missing_count = 0
-    mut int local_count = 0
-    mut int foreign_count = 0
+    mut signed ok_count = 0
+    mut signed skipped_count = 0
+    mut signed error_count = 0
+    mut signed missing_count = 0
+    mut signed local_count = 0
+    mut signed foreign_count = 0
 
     # Dedup counters
-    mut int untagged_count = 0
-    mut int value_def_count = 0
-    mut int backref_count = 0
+    mut signed untagged_count = 0
+    mut signed value_def_count = 0
+    mut signed backref_count = 0
 
     # Collected declarations, byte slices & dedup state
     mut PendingDecl pending
@@ -450,7 +450,7 @@ class ScanCtx {
     mut map<string, string> captured_bodies = empty
     mut dedup.DedupTable dedup_tbl
     mut diagnostic.Diagnostic ∪ none error = null
-    mut int exit_code = 0
+    mut signed exit_code = 0
 }
 
 @ public
@@ -459,11 +459,11 @@ fn new_slice_table() → SliceTable {
 }
 
 @ public
-fn default_options(int max_bytes, int max_depth) → IntakeOptions {
+fn default_options(signed max_bytes, signed max_depth) → IntakeOptions {
     return IntakeOptions { max_bytes ← max_bytes, max_depth ← max_depth, chunk_bytes ← DEFAULT_CHUNK_BYTES, compute_digest ← true, capture_sections ← ["fun", "type", "global"], capture_body_ids ← [], max_captured_body_bytes ← DEFAULT_MAX_CAPTURED_BODY_BYTES }
 }
 
-fn grow_and_set(mut list<int> offs, mut list<int> lens, int def_id, int off, int len) → void {
+fn grow_and_set(mut list<signed> offs, mut list<signed> lens, signed def_id, signed off, signed len) → void {
     if def_id ≺ 0 or def_id ≽ MAX_DEDUP_ID_INDEX then return
 
     for ∞ while offs.length() ≼ def_id {
@@ -476,7 +476,7 @@ fn grow_and_set(mut list<int> offs, mut list<int> lens, int def_id, int off, int
 }
 
 @ public
-fn set_dedup_slice(mut SliceTable st, int ns_id, int def_id, int off, int len) → void {
+fn set_dedup_slice(mut SliceTable st, signed ns_id, signed def_id, signed off, signed len) → void {
     if def_id ≺ 0 or off ≺ 0 or len ≼ 0 then return
 
     st.total_defs ↑
@@ -507,14 +507,14 @@ fn set_dedup_slice(mut SliceTable st, int ns_id, int def_id, int off, int len) �
     }
 }
 
-fn read_at(list<int> arr, int idx) → int {
+fn read_at(list<signed> arr, signed idx) → signed {
     if idx ≺ 0 or idx ≽ arr.length() then return -1
 
     return arr[idx]
 }
 
 @ public
-fn get_dedup_slice_offset(SliceTable st, int ns_id, int def_id) → int {
+fn get_dedup_slice_offset(SliceTable st, signed ns_id, signed def_id) → signed {
     if ns_id ≡ dedup.NS_ID_NAME then return read_at(st.name_off, def_id)
 
     if ns_id ≡ dedup.NS_ID_TYPE then return read_at(st.type_off, def_id)
@@ -535,7 +535,7 @@ fn get_dedup_slice_offset(SliceTable st, int ns_id, int def_id) → int {
 }
 
 @ public
-fn get_dedup_slice_length(SliceTable st, int ns_id, int def_id) → int {
+fn get_dedup_slice_length(SliceTable st, signed ns_id, signed def_id) → signed {
     if ns_id ≡ dedup.NS_ID_NAME then return read_at(st.name_len, def_id)
 
     if ns_id ≡ dedup.NS_ID_TYPE then return read_at(st.type_len, def_id)
@@ -559,7 +559,7 @@ fn empty_pending() → PendingDecl {
     return PendingDecl {}
 }
 
-fn section_code_for_key(int key_id) → int {
+fn section_code_for_key(signed key_id) → signed {
     if key_id ≡ K_FUN_DECLS then return SEC_FUN
 
     if key_id ≡ K_TYPE_DECLS then return SEC_TYPE
@@ -577,7 +577,7 @@ fn section_code_for_key(int key_id) → int {
     return SEC_NONE
 }
 
-fn section_kind_name(int sec) → string {
+fn section_kind_name(signed sec) → string {
     if sec ≡ SEC_FUN then return "fun"
 
     if sec ≡ SEC_TYPE then return "type"
@@ -591,7 +591,7 @@ fn section_kind_name(int sec) → string {
     return ""
 }
 
-fn wants_section(ScanCtx ctx, int sec) → bool {
+fn wants_section(ScanCtx ctx, signed sec) → bool {
     if sec ≡ SEC_FUN then return ctx.want_fun
 
     if sec ≡ SEC_TYPE then return ctx.want_type
@@ -605,41 +605,41 @@ fn wants_section(ScanCtx ctx, int sec) → bool {
     return false
 }
 
-fn is_decl_section(int sec) → bool {
+fn is_decl_section(signed sec) → bool {
     return sec ≡ SEC_FUN or sec ≡ SEC_TYPE or sec ≡ SEC_GLOBAL or sec ≡ SEC_TRAIT_DECL or sec ≡ SEC_TRAIT_IMPL
 }
 
-fn is_primary_decl_section(int sec) → bool {
+fn is_primary_decl_section(signed sec) → bool {
     return sec ≡ SEC_FUN or sec ≡ SEC_TYPE or sec ≡ SEC_GLOBAL
 }
 
-fn is_whitespace(int b) → bool {
+fn is_whitespace(signed b) → bool {
     return b ≡ 32 or b ≡ 10 or b ≡ 13 or b ≡ 9
 }
 
 # Fast 64-bit wrapping index helpers — keeps hot scanner arithmetic in a single CPU register
 # instead of widening unguarded field reads to heap-allocated i128 wide_limbs (180x faster in CLIF).
-fn fast_add(int a, int b) → int {
+fn fast_add(signed a, signed b) → signed {
     let wrapping<i64> wa ← a
     let wrapping<i64> wb ← b
-    let int r ← wa + wb
+    let signed r ← wa + wb
     return r
 }
 
-fn fast_sub(int a, int b) → int {
+fn fast_sub(signed a, signed b) → signed {
     let wrapping<i64> wa ← a
     let wrapping<i64> wb ← b
-    let int r ← wa - wb
+    let signed r ← wa - wb
     return r
 }
 
-fn fast_mul_add_digit(int acc, int digit_byte) → int {
+fn fast_mul_add_digit(signed acc, signed digit_byte) → signed {
     let wrapping<i64> wacc ← acc
     let wrapping<i64> wten ← 10
     let wrapping<i64> wdb ← digit_byte
     let wrapping<i64> w48 ← 48
     let wrapping<i64> wd ← wdb - w48
-    let int r ← wacc * wten + wd
+    let signed r ← wacc * wten + wd
     return r
 }
 
@@ -647,7 +647,7 @@ fn is_unstructured_marker(string s) → bool {
     return s.contains("ullbc") or s.contains("ULLBC") or s.contains("unstructured") or s.contains("Unstructured")
 }
 
-fn fail_ctx(mut ScanCtx ctx, string stage, string reason, string message, int exit_code) → void {
+fn fail_ctx(mut ScanCtx ctx, string stage, string reason, string message, signed exit_code) → void {
     if ctx.error ≢ null then return
 
     let diagnostic.SourceLocation loc ← diagnostic.source_location(ctx.path, ctx.line, ctx.col)
@@ -655,25 +655,25 @@ fn fail_ctx(mut ScanCtx ctx, string stage, string reason, string message, int ex
     ctx.exit_code ← exit_code
 }
 
-fn fail_ctx_no_loc(mut ScanCtx ctx, string stage, string reason, string message, int exit_code) → void {
+fn fail_ctx_no_loc(mut ScanCtx ctx, string stage, string reason, string message, signed exit_code) → void {
     if ctx.error ≢ null then return
 
     ctx.error ← diagnostic.make_diagnostic(stage, reason, null, null, message)
     ctx.exit_code ← exit_code
 }
 
-fn fail_intake(string stage, string reason, string message, int exit_code) → IntakeResult {
+fn fail_intake(string stage, string reason, string message, signed exit_code) → IntakeResult {
     let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic(stage, reason, null, null, message)
     return IntakeResult { ok ← false, summary ← null, headers ← [], captured_bodies ← empty, fun_slices ← [], type_slices ← [], global_slices ← [], trait_decl_slices ← [], trait_impl_slices ← [], dedup_slices ← new_slice_table(), files_json ← "", error ← diag, exit_code ← exit_code }
 }
 
-fn fail_intake_loc(string stage, string reason, string path, int line, int col, string message, int exit_code) → IntakeResult {
+fn fail_intake_loc(string stage, string reason, string path, signed line, signed col, string message, signed exit_code) → IntakeResult {
     let diagnostic.SourceLocation loc ← diagnostic.source_location(path, line, col)
     let diagnostic.Diagnostic diag ← diagnostic.make_diagnostic(stage, reason, null, loc, message)
     return IntakeResult { ok ← false, summary ← null, headers ← [], captured_bodies ← empty, fun_slices ← [], type_slices ← [], global_slices ← [], trait_decl_slices ← [], trait_impl_slices ← [], dedup_slices ← new_slice_table(), files_json ← "", error ← diag, exit_code ← exit_code }
 }
 
-fn classify_key_hash(u32 h, int klen) → int {
+fn classify_key_hash(u32 h, signed klen) → signed {
     if klen ≡ 2 {
         if h ≡ 2372 then return K_BAD_WRAPPER
 
@@ -981,11 +981,11 @@ fn classify_key_hash(u32 h, int klen) → int {
     return K_OTHER
 }
 
-fn classify_key_bytes(list<b8> buf, int start, int len) → int {
+fn classify_key_bytes(list<b8> buf, signed start, signed len) → signed {
     if len ≺ 2 or len ≻ 20 then return K_OTHER
 
     mut b32 h ← 0
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ len {
         let b32 nb ← ((buf[start + i] ↦ u8) ↦ u32) ↦ b32
@@ -996,7 +996,7 @@ fn classify_key_bytes(list<b8> buf, int start, int len) → int {
     return classify_key_hash(h ↦ u32, len)
 }
 
-fn infer_ns_from_key_tags(int k1, int k2, int kc, int fallback_ns) → int {
+fn infer_ns_from_key_tags(signed k1, signed k2, signed kc, signed fallback_ns) → signed {
     if kc ≡ 2 {
         if (k1 ≡ K_ELEM and k2 ≡ K_PARENT) or (k1 ≡ K_PARENT and k2 ≡ K_ELEM) then return dedup.NS_ID_NAME
 
@@ -1026,7 +1026,7 @@ fn infer_ns_from_key_tags(int k1, int k2, int kc, int fallback_ns) → int {
     return fallback_ns
 }
 
-fn child_ns_for_key_tag(int parent_k, int key_k, int fallback_ns) → int {
+fn child_ns_for_key_tag(signed parent_k, signed key_k, signed fallback_ns) → signed {
     if key_k ≡ K_NAME then return dedup.NS_ID_NAME
 
     if key_k ≡ K_SPAN then return dedup.NS_ID_SPAN
@@ -1062,7 +1062,7 @@ fn child_ns_for_key_tag(int parent_k, int key_k, int fallback_ns) → int {
     return fallback_ns
 }
 
-fn child_ns_for_arr_tag(int parent_k, int arr_idx, int fallback_ns) → int {
+fn child_ns_for_arr_tag(signed parent_k, signed arr_idx, signed fallback_ns) → signed {
     if parent_k ≡ K_ARRAY {
         if arr_idx ≡ 0 then return dedup.NS_ID_TYPE
 
@@ -1078,7 +1078,7 @@ fn child_ns_for_arr_tag(int parent_k, int arr_idx, int fallback_ns) → int {
     return fallback_ns
 }
 
-fn check_utf8_lead(mut ScanCtx ctx, int b) → void {
+fn check_utf8_lead(mut ScanCtx ctx, signed b) → void {
     if b ≺ 128 then return
 
     if b ≽ 194 and b ≼ 223 {
@@ -1105,7 +1105,7 @@ fn check_utf8_lead(mut ScanCtx ctx, int b) → void {
     fail_ctx(mut ctx, "intake", "invalid_json", "invalid UTF-8 lead byte in LLBC input", diagnostic.EXIT_DATA_ERR)
 }
 
-fn check_utf8_cont(mut ScanCtx ctx, int b) → void {
+fn check_utf8_cont(mut ScanCtx ctx, signed b) → void {
     if b ≺ 128 or b ≻ 191 {
         fail_ctx(mut ctx, "intake", "invalid_json", "invalid UTF-8 continuation byte in LLBC input", diagnostic.EXIT_DATA_ERR)
         return
@@ -1115,7 +1115,7 @@ fn check_utf8_cont(mut ScanCtx ctx, int b) → void {
     ctx.utf8_needed ↓
 
     if ctx.utf8_needed ≡ 0 {
-        let int cp ← ctx.utf8_code
+        let signed cp ← ctx.utf8_code
 
         if cp ≺ ctx.utf8_min or cp ≻ 1114111 or (cp ≽ 55296 and cp ≼ 57343) {
             fail_ctx(mut ctx, "intake", "invalid_json", "invalid UTF-8 scalar sequence in LLBC input", diagnostic.EXIT_DATA_ERR)
@@ -1123,7 +1123,7 @@ fn check_utf8_cont(mut ScanCtx ctx, int b) → void {
     }
 }
 
-fn validate_utf8_byte(mut ScanCtx ctx, int b) → void {
+fn validate_utf8_byte(mut ScanCtx ctx, signed b) → void {
     if ctx.utf8_needed ≡ 0 {
         if b ≺ 128 then return
 
@@ -1134,9 +1134,9 @@ fn validate_utf8_byte(mut ScanCtx ctx, int b) → void {
     check_utf8_cont(mut ctx, b)
 }
 
-fn push_frame(mut ScanCtx ctx, int kind, int state, int ns_id) → void {
-    let int cur_d ← ctx.depth
-    let int next_d ← fast_add(cur_d, 1)
+fn push_frame(mut ScanCtx ctx, signed kind, signed state, signed ns_id) → void {
+    let signed cur_d ← ctx.depth
+    let signed next_d ← fast_add(cur_d, 1)
     ctx.depth ← next_d
 
     if next_d ≻ ctx.max_depth_seen {
@@ -1144,7 +1144,7 @@ fn push_frame(mut ScanCtx ctx, int kind, int state, int ns_id) → void {
     }
 
     if next_d ≻ ctx.max_depth {
-        let int limit ← ctx.max_depth
+        let signed limit ← ctx.max_depth
         fail_ctx(mut ctx, "intake", "nesting_depth_exceeded", "JSON nesting depth § exceeds configured limit §"(next_d, limit), diagnostic.EXIT_DATA_ERR)
         return
     }
@@ -1190,105 +1190,105 @@ fn pop_frame(mut ScanCtx ctx) → void {
     ctx.depth ↓
 }
 
-fn current_key(ScanCtx ctx, int depth_1_based) → int {
-    let int idx ← fast_sub(depth_1_based, 1)
+fn current_key(ScanCtx ctx, signed depth_1_based) → signed {
+    let signed idx ← fast_sub(depth_1_based, 1)
 
     if idx ≺ 0 or idx ≽ ctx.frame_key.length() then return K_OTHER
 
     return ctx.frame_key[idx]
 }
 
-fn set_top_key(mut ScanCtx ctx, int key_k) → void {
-    let int idx ← fast_sub(ctx.depth, 1)
+fn set_top_key(mut ScanCtx ctx, signed key_k) → void {
+    let signed idx ← fast_sub(ctx.depth, 1)
 
     if idx ≽ 0 and idx ≺ ctx.frame_key.length() {
         ctx.frame_key[idx] ← key_k
     }
 }
 
-fn set_top_state(mut ScanCtx ctx, int state) → void {
-    let int idx ← fast_sub(ctx.depth, 1)
+fn set_top_state(mut ScanCtx ctx, signed state) → void {
+    let signed idx ← fast_sub(ctx.depth, 1)
 
     if idx ≽ 0 and idx ≺ ctx.frame_state.length() {
         ctx.frame_state[idx] ← state
     }
 }
 
-fn top_kind(ScanCtx ctx) → int {
-    let int idx ← fast_sub(ctx.depth, 1)
+fn top_kind(ScanCtx ctx) → signed {
+    let signed idx ← fast_sub(ctx.depth, 1)
 
     if idx ≺ 0 or idx ≽ ctx.frame_kind.length() then return 0
 
     return ctx.frame_kind[idx]
 }
 
-fn top_state(ScanCtx ctx) → int {
-    let int idx ← fast_sub(ctx.depth, 1)
+fn top_state(ScanCtx ctx) → signed {
+    let signed idx ← fast_sub(ctx.depth, 1)
 
     if idx ≺ 0 or idx ≽ ctx.frame_state.length() then return 0
 
     return ctx.frame_state[idx]
 }
 
-fn top_ns(ScanCtx ctx) → int {
-    let int idx ← fast_sub(ctx.depth, 1)
+fn top_ns(ScanCtx ctx) → signed {
+    let signed idx ← fast_sub(ctx.depth, 1)
 
     if idx ≺ 0 or idx ≽ ctx.frame_ns.length() then return dedup.NS_ID_GENERIC
 
     return ctx.frame_ns[idx]
 }
 
-fn top_arr_idx(ScanCtx ctx) → int {
-    let int idx ← fast_sub(ctx.depth, 1)
+fn top_arr_idx(ScanCtx ctx) → signed {
+    let signed idx ← fast_sub(ctx.depth, 1)
 
     if idx ≺ 0 or idx ≽ ctx.frame_arr_idx.length() then return 0
 
     return ctx.frame_arr_idx[idx]
 }
 
-fn top_val_state(ScanCtx ctx) → int {
-    let int idx ← fast_sub(ctx.depth, 1)
+fn top_val_state(ScanCtx ctx) → signed {
+    let signed idx ← fast_sub(ctx.depth, 1)
 
     if idx ≺ 0 or idx ≽ ctx.frame_val_state.length() then return VAL_NONE
 
     return ctx.frame_val_state[idx]
 }
 
-fn set_top_val_state(mut ScanCtx ctx, int st) → void {
-    let int idx ← fast_sub(ctx.depth, 1)
+fn set_top_val_state(mut ScanCtx ctx, signed st) → void {
+    let signed idx ← fast_sub(ctx.depth, 1)
 
     if idx ≽ 0 and idx ≺ ctx.frame_val_state.length() {
         ctx.frame_val_state[idx] ← st
     }
 }
 
-fn bump_section_slot(mut ScanCtx ctx, int sec) → int {
+fn bump_section_slot(mut ScanCtx ctx, signed sec) → signed {
     if sec ≡ SEC_FUN {
-        let int s ← ctx.fun_slots
+        let signed s ← ctx.fun_slots
         ctx.fun_slots ↑
         return s
     }
 
     if sec ≡ SEC_TYPE {
-        let int s ← ctx.type_slots
+        let signed s ← ctx.type_slots
         ctx.type_slots ↑
         return s
     }
 
     if sec ≡ SEC_GLOBAL {
-        let int s ← ctx.global_slots
+        let signed s ← ctx.global_slots
         ctx.global_slots ↑
         return s
     }
 
     if sec ≡ SEC_TRAIT_DECL {
-        let int s ← ctx.trait_decl_slots
+        let signed s ← ctx.trait_decl_slots
         ctx.trait_decl_slots ↑
         return s
     }
 
     if sec ≡ SEC_TRAIT_IMPL {
-        let int s ← ctx.trait_impl_slots
+        let signed s ← ctx.trait_impl_slots
         ctx.trait_impl_slots ↑
         return s
     }
@@ -1296,7 +1296,7 @@ fn bump_section_slot(mut ScanCtx ctx, int sec) → int {
     return 0
 }
 
-fn append_decl_slice(mut ScanCtx ctx, int sec, DeclSlice sl) → void {
+fn append_decl_slice(mut ScanCtx ctx, signed sec, DeclSlice sl) → void {
     if sec ≡ SEC_FUN {
         ctx.fun_slices.append(sl)
     }
@@ -1314,22 +1314,22 @@ fn append_decl_slice(mut ScanCtx ctx, int sec, DeclSlice sl) → void {
     }
 }
 
-fn begin_pending_decl(mut ScanCtx ctx, int sec, int start_off) → void {
-    let int slot ← bump_section_slot(mut ctx, sec)
+fn begin_pending_decl(mut ScanCtx ctx, signed sec, signed start_off) → void {
+    let signed slot ← bump_section_slot(mut ctx, sec)
     ctx.pending ← PendingDecl { active ← true, slot_index ← slot, slice_start ← start_off, section_kind ← section_kind_name(sec) }
 }
 
-fn finish_pending_decl(mut ScanCtx ctx, int end_off, bool is_null) → void {
+fn finish_pending_decl(mut ScanCtx ctx, signed end_off, bool is_null) → void {
     if ¬ ctx.pending.active then return
 
-    let int sec ← ctx.cur_section
+    let signed sec ← ctx.cur_section
     let bool primary ← is_primary_decl_section(sec)
-    let int slot ← ctx.pending.slot_index
-    let int eff_id ← when ctx.pending.has_def_id then ctx.pending.def_id else slot
+    let signed slot ← ctx.pending.slot_index
+    let signed eff_id ← when ctx.pending.has_def_id then ctx.pending.def_id else slot
     let string kind ← ctx.pending.section_kind
     let string typed_id ← "§:§"(kind, eff_id)
-    let int sl_start ← ctx.pending.slice_start
-    let int sl_len ← fast_sub(end_off, sl_start)
+    let signed sl_start ← ctx.pending.slice_start
+    let signed sl_len ← fast_sub(end_off, sl_start)
     append_decl_slice(mut ctx, sec, DeclSlice { kind ← kind, slot_index ← slot, offset ← sl_start, length ← sl_len, is_null ← is_null })
     mut string status ← "missing"
     mut string body_status ← "none"
@@ -1382,7 +1382,7 @@ fn finish_pending_decl(mut ScanCtx ctx, int end_off, bool is_null) → void {
     ctx.pending ← empty_pending()
 }
 
-fn hex_digit_val(int b) → int {
+fn hex_digit_val(signed b) → signed {
     if b ≽ 48 and b ≼ 57 then return b - 48
 
     if b ≽ 65 and b ≼ 70 then return b - 55
@@ -1392,7 +1392,7 @@ fn hex_digit_val(int b) → int {
     return -1
 }
 
-fn append_utf8_codepoint(mut list<b8> out, int cp) → void {
+fn append_utf8_codepoint(mut list<b8> out, signed cp) → void {
     if cp ≺ 128 {
         out.append((cp ↦ u8 ⊥ 0) ↦ b8)
     }
@@ -1413,13 +1413,13 @@ fn append_utf8_codepoint(mut list<b8> out, int cp) → void {
     }
 }
 
-fn parse_u4_hex(list<b8> buf, int start) → int {
+fn parse_u4_hex(list<b8> buf, signed start) → signed {
     if start + 4 ≻ buf.length() then return -1
 
-    let int d0 ← hex_digit_val((buf[start] ↦ u8) ↦ int)
-    let int d1 ← hex_digit_val((buf[start + 1] ↦ u8) ↦ int)
-    let int d2 ← hex_digit_val((buf[start + 2] ↦ u8) ↦ int)
-    let int d3 ← hex_digit_val((buf[start + 3] ↦ u8) ↦ int)
+    let signed d0 ← hex_digit_val((buf[start] ↦ u8) ↦ signed)
+    let signed d1 ← hex_digit_val((buf[start + 1] ↦ u8) ↦ signed)
+    let signed d2 ← hex_digit_val((buf[start + 2] ↦ u8) ↦ signed)
+    let signed d3 ← hex_digit_val((buf[start + 3] ↦ u8) ↦ signed)
 
     if d0 ≺ 0 or d1 ≺ 0 or d2 ≺ 0 or d3 ≺ 0 then return -1
 
@@ -1428,12 +1428,12 @@ fn parse_u4_hex(list<b8> buf, int start) → int {
 
 @ public
 fn unescape_json_string(list<b8> buf) → string {
-    let int n ← buf.length()
+    let signed n ← buf.length()
     mut bool has_bs ← false
-    mut int scan_i ← 0
+    mut signed scan_i ← 0
 
     for ∞ while scan_i ≺ n {
-        if (buf[scan_i] ↦ u8) ↦ int ≡ 92 {
+        if (buf[scan_i] ↦ u8) ↦ signed ≡ 92 {
             has_bs ← true
             break
         }
@@ -1444,10 +1444,10 @@ fn unescape_json_string(list<b8> buf) → string {
     if ¬ has_bs then return buf ↦ string ⊥ ""
 
     mut list<b8> out ← []
-    mut int i ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ n {
-        let int b ← (buf[i] ↦ u8) ↦ int
+        let signed b ← (buf[i] ↦ u8) ↦ signed
 
         if b ≢ 92 or i + 1 ≽ n {
             out.append(buf[i])
@@ -1455,7 +1455,7 @@ fn unescape_json_string(list<b8> buf) → string {
             continue
         }
 
-        let int esc ← (buf[i + 1] ↦ u8) ↦ int
+        let signed esc ← (buf[i + 1] ↦ u8) ↦ signed
 
         if esc ≡ 34 or esc ≡ 92 or esc ≡ 47 {
             out.append(buf[i + 1])
@@ -1482,14 +1482,14 @@ fn unescape_json_string(list<b8> buf) → string {
             i ← i + 2
         }
         elif esc ≡ 117 {
-            let int cp ← parse_u4_hex(buf, i + 2)
+            let signed cp ← parse_u4_hex(buf, i + 2)
 
             if cp ≽ 0 {
-                if cp ≽ 55296 and cp ≼ 56319 and i + 12 ≼ n and (buf[i + 6] ↦ u8) ↦ int ≡ 92 and (buf[i + 7] ↦ u8) ↦ int ≡ 117 {
-                    let int low ← parse_u4_hex(buf, i + 8)
+                if cp ≽ 55296 and cp ≼ 56319 and i + 12 ≼ n and (buf[i + 6] ↦ u8) ↦ signed ≡ 92 and (buf[i + 7] ↦ u8) ↦ signed ≡ 117 {
+                    let signed low ← parse_u4_hex(buf, i + 8)
 
                     if low ≽ 56320 and low ≼ 57343 {
-                        let int full_cp ← 65536 + ((cp - 55296) ⇐ 10) + (low - 56320)
+                        let signed full_cp ← 65536 + ((cp - 55296) ⇐ 10) + (low - 56320)
                         append_utf8_codepoint(mut out, full_cp)
                         i ← i + 12
                         continue
@@ -1513,9 +1513,9 @@ fn unescape_json_string(list<b8> buf) → string {
     return out ↦ string ⊥ ""
 }
 
-fn parse_int_token(string raw) → int ∪ none {
+fn parse_int_token(string raw) → signed ∪ none {
     do {
-        let int v ↤ raw.trim()
+        let signed v ↤ raw.trim()
         return v
     }
     catch err {
@@ -1569,7 +1569,7 @@ fn classify_type_kind_peek(mut ScanCtx ctx) → void {
     }
 }
 
-fn finish_capture(mut ScanCtx ctx, int end_off) → void {
+fn finish_capture(mut ScanCtx ctx, signed end_off) → void {
     ctx.cap_end ← end_off
 
     if ctx.direct_slice {
@@ -1577,7 +1577,7 @@ fn finish_capture(mut ScanCtx ctx, int end_off) → void {
         return
     }
 
-    let int mode ← ctx.cap_mode
+    let signed mode ← ctx.cap_mode
     let string raw ← ctx.cap_buf ↦ string ⊥ ""
     ctx.cap_mode ← CAP_NONE
     ctx.cap_buf ← []
@@ -1616,7 +1616,7 @@ fn finish_capture(mut ScanCtx ctx, int end_off) → void {
     }
 }
 
-fn apply_top_scalar(mut ScanCtx ctx, int key_k, string val_text, bool is_str) → void {
+fn apply_top_scalar(mut ScanCtx ctx, signed key_k, string val_text, bool is_str) → void {
     if key_k ≡ K_CHARON_VERSION and is_str {
         ctx.charon_version ← val_text
         ctx.has_charon_version ← true
@@ -1639,7 +1639,7 @@ fn apply_top_scalar(mut ScanCtx ctx, int key_k, string val_text, bool is_str) �
     }
 }
 
-fn apply_translated_scalar(mut ScanCtx ctx, int key_k, string val_text, bool is_str) → void {
+fn apply_translated_scalar(mut ScanCtx ctx, signed key_k, string val_text, bool is_str) → void {
     if key_k ≡ K_CRATE_NAME and is_str {
         ctx.crate_name ← val_text
         return
@@ -1654,10 +1654,10 @@ fn apply_translated_scalar(mut ScanCtx ctx, int key_k, string val_text, bool is_
     }
 }
 
-fn apply_decl_scalar(mut ScanCtx ctx, int key_k, string val_text, bool is_str) → void {
+fn apply_decl_scalar(mut ScanCtx ctx, signed key_k, string val_text, bool is_str) → void {
     if ctx.tok_depth ≡ 5 {
         if key_k ≡ K_DEF_ID and ¬ is_str {
-            let int ∪ none parsed ← parse_int_token(val_text)
+            let signed ∪ none parsed ← parse_int_token(val_text)
 
             if parsed ≢ null {
                 ctx.pending.has_def_id ← true
@@ -1705,14 +1705,14 @@ fn apply_decl_scalar(mut ScanCtx ctx, int key_k, string val_text, bool is_str) �
     }
 }
 
-fn finalize_dedup_value_inner(mut ScanCtx ctx, int arr_idx_pos, int end_off) → void {
-    let int start_off ← ctx.frame_val_start[arr_idx_pos]
-    let int raw_id ← ctx.frame_val_id[arr_idx_pos]
-    let int def_id ← when ctx.frame_val_neg[arr_idx_pos] then fast_sub(0, raw_id) else raw_id
-    let int kc ← ctx.frame_val_kcount[arr_idx_pos]
-    let int k1 ← ctx.frame_val_k1[arr_idx_pos]
-    let int k2 ← ctx.frame_val_k2[arr_idx_pos]
-    let int eff_ns ← infer_ns_from_key_tags(k1, k2, kc, ctx.frame_val_ns[arr_idx_pos])
+fn finalize_dedup_value_inner(mut ScanCtx ctx, signed arr_idx_pos, signed end_off) → void {
+    let signed start_off ← ctx.frame_val_start[arr_idx_pos]
+    let signed raw_id ← ctx.frame_val_id[arr_idx_pos]
+    let signed def_id ← when ctx.frame_val_neg[arr_idx_pos] then fast_sub(0, raw_id) else raw_id
+    let signed kc ← ctx.frame_val_kcount[arr_idx_pos]
+    let signed k1 ← ctx.frame_val_k1[arr_idx_pos]
+    let signed k2 ← ctx.frame_val_k2[arr_idx_pos]
+    let signed eff_ns ← infer_ns_from_key_tags(k1, k2, kc, ctx.frame_val_ns[arr_idx_pos])
     ctx.frame_val_state[arr_idx_pos] ← VAL_NONE
     ctx.value_def_count ↑
 
@@ -1721,10 +1721,10 @@ fn finalize_dedup_value_inner(mut ScanCtx ctx, int arr_idx_pos, int end_off) →
     }
 }
 
-fn flush_scalar_token(mut ScanCtx ctx, bool is_str, int end_off) → void {
+fn flush_scalar_token(mut ScanCtx ctx, bool is_str, signed end_off) → void {
     let string val_text ← unescape_json_string(ctx.tok_buf)
-    let int d ← ctx.tok_depth
-    let int key_k ← ctx.tok_key
+    let signed d ← ctx.tok_depth
+    let signed key_k ← ctx.tok_key
     ctx.tok_buf ← []
     ctx.in_scalar_str ← false
     ctx.in_scalar_lit ← false
@@ -1740,7 +1740,7 @@ fn flush_scalar_token(mut ScanCtx ctx, bool is_str, int end_off) → void {
     }
 
     if d ≡ 3 and is_decl_section(ctx.cur_section) and ¬ is_str and val_text ≡ "null" {
-        let int sec ← ctx.cur_section
+        let signed sec ← ctx.cur_section
         begin_pending_decl(mut ctx, sec, fast_sub(end_off, 4))
         finish_pending_decl(mut ctx, end_off, true)
         return
@@ -1751,15 +1751,15 @@ fn flush_scalar_token(mut ScanCtx ctx, bool is_str, int end_off) → void {
     }
 }
 
-fn on_key_finished(mut ScanCtx ctx, int key_k) → void {
+fn on_key_finished(mut ScanCtx ctx, signed key_k) → void {
     set_top_key(mut ctx, key_k)
     set_top_state(mut ctx, ST_EXPECT_COLON)
 
     if ctx.depth ≽ 2 {
-        let int pidx ← fast_sub(ctx.depth, 2)
+        let signed pidx ← fast_sub(ctx.depth, 2)
 
         if ctx.frame_val_state[pidx] ≡ VAL_ARR_IN_INNER {
-            let int kc ← ctx.frame_val_kcount[pidx]
+            let signed kc ← ctx.frame_val_kcount[pidx]
 
             if kc ≡ 0 {
                 ctx.frame_val_k1[pidx] ← key_k
@@ -1837,7 +1837,7 @@ fn on_key_finished(mut ScanCtx ctx, int key_k) → void {
 fn should_capture_selected_body(ScanCtx ctx) → string ∪ none {
     if ctx.cur_section ≢ SEC_FUN or ¬ ctx.pending.active or ¬ ctx.pending.is_ok then return null
 
-    let int eff_id ← when ctx.pending.has_def_id then ctx.pending.def_id else ctx.pending.slot_index
+    let signed eff_id ← when ctx.pending.has_def_id then ctx.pending.def_id else ctx.pending.slot_index
     let string typed_id ← "fun:§"(eff_id)
 
     if ctx.capture_body_set.has(typed_id) then return typed_id
@@ -1847,8 +1847,8 @@ fn should_capture_selected_body(ScanCtx ctx) → string ∪ none {
     return null
 }
 
-fn enter_translated_value(mut ScanCtx ctx, int key_k) → void {
-    let int sec ← section_code_for_key(key_k)
+fn enter_translated_value(mut ScanCtx ctx, signed key_k) → void {
+    let signed sec ← section_code_for_key(key_k)
 
     if sec ≢ SEC_NONE {
         ctx.cur_section ← sec
@@ -1876,7 +1876,7 @@ fn enter_translated_value(mut ScanCtx ctx, int key_k) → void {
     }
 }
 
-fn enter_decl_field_value(mut ScanCtx ctx, int key_k, int b) → void {
+fn enter_decl_field_value(mut ScanCtx ctx, signed key_k, signed b) → void {
     if key_k ≡ K_BODY and ctx.cur_section ≡ SEC_FUN {
         let string ∪ none cap_id ← should_capture_selected_body(ctx)
 
@@ -1905,7 +1905,7 @@ fn enter_decl_field_value(mut ScanCtx ctx, int key_k, int b) → void {
     }
 }
 
-fn should_capture_scalar_key(int d, int key_k) → bool {
+fn should_capture_scalar_key(signed d, signed key_k) → bool {
     if d ≡ 1 {
         return key_k ≡ K_CHARON_VERSION or key_k ≡ K_HAS_ERRORS or key_k ≡ K_FORMAT or key_k ≡ K_REPRESENTATION
     }
@@ -1925,20 +1925,20 @@ fn should_capture_scalar_key(int d, int key_k) → bool {
     return false
 }
 
-fn child_ns_for_value_start(ScanCtx ctx) → int {
-    let int d ← ctx.depth
+fn child_ns_for_value_start(ScanCtx ctx) → signed {
+    let signed d ← ctx.depth
 
     if d ≼ 0 then return dedup.NS_ID_GENERIC
 
-    let int parent_ns ← top_ns(ctx)
+    let signed parent_ns ← top_ns(ctx)
 
     if top_kind(ctx) ≡ KIND_ARR {
-        let int parent_k ← when d ≽ 2 then current_key(ctx, fast_sub(d, 1)) else K_OTHER
+        let signed parent_k ← when d ≽ 2 then current_key(ctx, fast_sub(d, 1)) else K_OTHER
         return child_ns_for_arr_tag(parent_k, top_arr_idx(ctx), parent_ns)
     }
 
-    let int key_k ← current_key(ctx, d)
-    let int parent_k ← when d ≽ 2 then current_key(ctx, fast_sub(d, 1)) else K_OTHER
+    let signed key_k ← current_key(ctx, d)
+    let signed parent_k ← when d ≽ 2 then current_key(ctx, fast_sub(d, 1)) else K_OTHER
 
     if key_k ≡ K_VALUE or key_k ≡ K_UNTAGGED or key_k ≡ K_DEDUPLICATED {
         return parent_ns
@@ -1951,9 +1951,9 @@ fn child_ns_for_value_start(ScanCtx ctx) → int {
     return child_ns_for_key_tag(parent_k, key_k, parent_ns)
 }
 
-fn prepare_value_start(mut ScanCtx ctx, int b, int byte_pos) → void {
-    let int d ← ctx.depth
-    let int key_k ← current_key(ctx, d)
+fn prepare_value_start(mut ScanCtx ctx, signed b, signed byte_pos) → void {
+    let signed d ← ctx.depth
+    let signed key_k ← current_key(ctx, d)
 
     if d ≡ 1 and key_k ≡ K_TRANSLATED {
         ctx.in_translated ← true
@@ -1967,7 +1967,7 @@ fn prepare_value_start(mut ScanCtx ctx, int b, int byte_pos) → void {
     }
 
     if d ≡ 3 and is_decl_section(ctx.cur_section) and b ≡ 123 {
-        let int sec ← ctx.cur_section
+        let signed sec ← ctx.cur_section
         begin_pending_decl(mut ctx, sec, byte_pos)
         return
     }
@@ -1999,7 +1999,7 @@ fn prepare_value_start(mut ScanCtx ctx, int b, int byte_pos) → void {
     }
 }
 
-fn after_value_closed(mut ScanCtx ctx, int closed_depth, int end_off) → void {
+fn after_value_closed(mut ScanCtx ctx, signed closed_depth, signed end_off) → void {
     if ctx.cap_mode ≢ CAP_NONE and closed_depth ≡ ctx.cap_depth {
         finish_capture(mut ctx, end_off)
     }
@@ -2009,7 +2009,7 @@ fn after_value_closed(mut ScanCtx ctx, int closed_depth, int end_off) → void {
     }
 
     if closed_depth ≻ 0 {
-        let int idx ← fast_sub(closed_depth, 1)
+        let signed idx ← fast_sub(closed_depth, 1)
 
         if idx ≺ ctx.frame_val_state.length() and ctx.frame_val_state[idx] ≡ VAL_ARR_IN_INNER {
             finalize_dedup_value_inner(mut ctx, idx, end_off)
@@ -2044,7 +2044,7 @@ fn after_value_closed(mut ScanCtx ctx, int closed_depth, int end_off) → void {
     }
 }
 
-fn step_body_peek(mut ScanCtx ctx, int b) → void {
+fn step_body_peek(mut ScanCtx ctx, signed b) → void {
     if ¬ ctx.peeking_body or is_whitespace(b) then return
 
     if ctx.body_peek.length() ≺ MAX_BODY_PEEK_BYTES {
@@ -2061,7 +2061,7 @@ fn step_body_peek(mut ScanCtx ctx, int b) → void {
     }
 }
 
-fn step_string_normal(mut ScanCtx ctx, int b, int byte_pos) → void {
+fn step_string_normal(mut ScanCtx ctx, signed b, signed byte_pos) → void {
     if ctx.escaped {
         ctx.escaped ← false
 
@@ -2087,7 +2087,7 @@ fn step_string_normal(mut ScanCtx ctx, int b, int byte_pos) → void {
 
         if ctx.in_key {
             ctx.in_key ← false
-            let int key_k ← classify_key_bytes(ctx.tok_buf, 0, ctx.tok_buf.length())
+            let signed key_k ← classify_key_bytes(ctx.tok_buf, 0, ctx.tok_buf.length())
             ctx.tok_buf ← []
             on_key_finished(mut ctx, key_k)
             return
@@ -2097,7 +2097,7 @@ fn step_string_normal(mut ScanCtx ctx, int b, int byte_pos) → void {
             flush_scalar_token(mut ctx, true, fast_add(byte_pos, 1))
         }
 
-        let int d ← ctx.depth
+        let signed d ← ctx.depth
         after_value_closed(mut ctx, d, fast_add(byte_pos, 1))
         return
     }
@@ -2107,16 +2107,16 @@ fn step_string_normal(mut ScanCtx ctx, int b, int byte_pos) → void {
     }
 }
 
-fn step_open_container(mut ScanCtx ctx, int b, int byte_pos) → void {
-    let int kind ← when b ≡ 123 then KIND_OBJ else KIND_ARR
-    let int state ← when b ≡ 123 then ST_EXPECT_KEY else ST_EXPECT_VALUE
-    let int prev_d ← ctx.depth
+fn step_open_container(mut ScanCtx ctx, signed b, signed byte_pos) → void {
+    let signed kind ← when b ≡ 123 then KIND_OBJ else KIND_ARR
+    let signed state ← when b ≡ 123 then ST_EXPECT_KEY else ST_EXPECT_VALUE
+    let signed prev_d ← ctx.depth
     mut bool start_dedup_arr ← false
-    mut int parent_ns ← dedup.NS_ID_GENERIC
+    mut signed parent_ns ← dedup.NS_ID_GENERIC
 
     if prev_d ≻ 0 {
-        let int pidx ← fast_sub(prev_d, 1)
-        let int pvst ← ctx.frame_val_state[pidx]
+        let signed pidx ← fast_sub(prev_d, 1)
+        let signed pvst ← ctx.frame_val_state[pidx]
         parent_ns ← child_ns_for_value_start(ctx)
 
         if pvst ≡ VAL_SAW_KEY and b ≡ 91 {
@@ -2144,13 +2144,13 @@ fn step_open_container(mut ScanCtx ctx, int b, int byte_pos) → void {
     if ctx.error ≢ null then return
 
     if start_dedup_arr {
-        let int new_idx ← fast_sub(ctx.depth, 1)
+        let signed new_idx ← fast_sub(ctx.depth, 1)
         ctx.frame_val_state[new_idx] ← VAL_ARR_WAIT_ID
         ctx.frame_val_ns[new_idx] ← parent_ns
     }
 }
 
-fn step_close_container(mut ScanCtx ctx, int byte_pos) → void {
+fn step_close_container(mut ScanCtx ctx, signed byte_pos) → void {
     if ctx.in_scalar_lit {
         flush_scalar_token(mut ctx, false, byte_pos)
     }
@@ -2159,12 +2159,12 @@ fn step_close_container(mut ScanCtx ctx, int byte_pos) → void {
 
     if ctx.error ≢ null then return
 
-    let int d ← ctx.depth
+    let signed d ← ctx.depth
     after_value_closed(mut ctx, d, fast_add(byte_pos, 1))
 }
 
-fn step_dedup_id_byte(mut ScanCtx ctx, int idx, int b) → void {
-    let int vst ← ctx.frame_val_state[idx]
+fn step_dedup_id_byte(mut ScanCtx ctx, signed idx, signed b) → void {
+    let signed vst ← ctx.frame_val_state[idx]
 
     if vst ≡ VAL_ARR_WAIT_ID {
         if b ≡ 45 {
@@ -2194,11 +2194,11 @@ fn step_dedup_id_byte(mut ScanCtx ctx, int idx, int b) → void {
     }
 }
 
-fn step_structural_normal(mut ScanCtx ctx, int b, int byte_pos) → void {
+fn step_structural_normal(mut ScanCtx ctx, signed b, signed byte_pos) → void {
     if is_whitespace(b) {
         if ctx.in_scalar_lit {
             flush_scalar_token(mut ctx, false, byte_pos)
-            let int d ← ctx.depth
+            let signed d ← ctx.depth
             after_value_closed(mut ctx, d, byte_pos)
         }
 
@@ -2216,20 +2216,20 @@ fn step_structural_normal(mut ScanCtx ctx, int b, int byte_pos) → void {
     if b ≡ 44 {
         if ctx.in_scalar_lit {
             flush_scalar_token(mut ctx, false, byte_pos)
-            let int d ← ctx.depth
+            let signed d ← ctx.depth
             after_value_closed(mut ctx, d, byte_pos)
         }
         elif ctx.cap_mode ≢ CAP_NONE and ctx.depth ≡ ctx.cap_depth {
             finish_capture(mut ctx, byte_pos)
         }
         elif ctx.depth ≻ 0 and top_val_state(ctx) ≡ VAL_ARR_IN_INNER {
-            let int arr_pos ← fast_sub(ctx.depth, 1)
+            let signed arr_pos ← fast_sub(ctx.depth, 1)
             finalize_dedup_value_inner(mut ctx, arr_pos, byte_pos)
         }
 
         if ctx.depth ≻ 0 {
-            let int idx ← fast_sub(ctx.depth, 1)
-            let int vst ← ctx.frame_val_state[idx]
+            let signed idx ← fast_sub(ctx.depth, 1)
+            let signed vst ← ctx.frame_val_state[idx]
 
             if vst ≡ VAL_ARR_READING_ID {
                 ctx.frame_val_state[idx] ← VAL_ARR_WAIT_INNER
@@ -2255,7 +2255,7 @@ fn step_structural_normal(mut ScanCtx ctx, int b, int byte_pos) → void {
             finish_capture(mut ctx, byte_pos)
         }
         elif ctx.depth ≻ 0 and top_val_state(ctx) ≡ VAL_ARR_IN_INNER {
-            let int arr_pos ← fast_sub(ctx.depth, 1)
+            let signed arr_pos ← fast_sub(ctx.depth, 1)
             finalize_dedup_value_inner(mut ctx, arr_pos, byte_pos)
         }
 
@@ -2268,7 +2268,7 @@ fn step_structural_normal(mut ScanCtx ctx, int b, int byte_pos) → void {
         return
     }
 
-    let int st ← top_state(ctx)
+    let signed st ← top_state(ctx)
 
     if st ≡ ST_EXPECT_KEY and b ≡ 34 {
         ctx.in_string ← true
@@ -2277,8 +2277,8 @@ fn step_structural_normal(mut ScanCtx ctx, int b, int byte_pos) → void {
     }
 
     if ctx.depth ≻ 0 {
-        let int idx ← fast_sub(ctx.depth, 1)
-        let int vst ← ctx.frame_val_state[idx]
+        let signed idx ← fast_sub(ctx.depth, 1)
+        let signed vst ← ctx.frame_val_state[idx]
 
         if vst ≡ VAL_ARR_WAIT_ID or vst ≡ VAL_ARR_READING_ID {
             step_dedup_id_byte(mut ctx, idx, b)
@@ -2296,7 +2296,7 @@ fn step_structural_normal(mut ScanCtx ctx, int b, int byte_pos) → void {
         }
     }
 
-    let int prev_cap ← ctx.cap_mode
+    let signed prev_cap ← ctx.cap_mode
     prepare_value_start(mut ctx, b, byte_pos)
 
     if ctx.error ≢ null then return
@@ -2328,7 +2328,7 @@ fn step_structural_normal(mut ScanCtx ctx, int b, int byte_pos) → void {
         return
     }
 
-    let int kk ← current_key(ctx, ctx.depth)
+    let signed kk ← current_key(ctx, ctx.depth)
 
     if ctx.cap_mode ≡ CAP_NONE and (should_capture_scalar_key(ctx.depth, kk) or (ctx.depth ≡ 3 and is_decl_section(ctx.cur_section) and b ≡ 110)) {
         ctx.in_scalar_lit ← true
@@ -2339,12 +2339,12 @@ fn step_structural_normal(mut ScanCtx ctx, int b, int byte_pos) → void {
     }
 }
 
-fn step_byte(mut ScanCtx ctx, int b) → void {
-    let int byte_pos ← ctx.byte_offset
+fn step_byte(mut ScanCtx ctx, signed b) → void {
+    let signed byte_pos ← ctx.byte_offset
     ctx.byte_offset ← fast_add(byte_pos, 1)
 
     if ctx.byte_offset ≻ ctx.max_bytes {
-        let int limit ← ctx.max_bytes
+        let signed limit ← ctx.max_bytes
         fail_ctx_no_loc(mut ctx, "intake", "file_too_large", "LLBC input exceeds configured limit § bytes"(limit), diagnostic.EXIT_DATA_ERR)
         return
     }
@@ -2402,7 +2402,7 @@ fn parse_target_info(string raw) → list<value> {
 
 class ParsedTarget {
     let string target
-    let int pointer_width
+    let signed pointer_width
     let diagnostic.Diagnostic ∪ none error
 }
 
@@ -2423,11 +2423,11 @@ fn extract_target(ScanCtx ctx) → ParsedTarget {
 
     let value ptr_val ← value.get(obj_val, "target_pointer_size")
 
-    if ptr_val ⊭ int {
+    if ptr_val ⊭ signed {
         return ParsedTarget { target ← "", pointer_width ← 0, error ← diagnostic.make_diagnostic("validate", "missing_target_info", null, null, "LLBC target information missing integer `target_pointer_size`") }
     }
 
-    let int ptr_bytes ← ptr_val ↦ int ⊥ 0
+    let signed ptr_bytes ← ptr_val ↦ signed ⊥ 0
 
     if ptr_bytes ≺ 1 {
         return ParsedTarget { target ← "", pointer_width ← 0, error ← diagnostic.make_diagnostic("validate", "missing_target_info", null, null, "LLBC `target_pointer_size` must be positive, got §"(ptr_bytes)) }
@@ -2579,9 +2579,9 @@ fn finalize_scan(ScanCtx ctx, string path, IntakeOptions opts) → IntakeResult 
     }
 
     let list<DeclHeader> final_headers ← resolve_header_names(ctx)
-    let int eff_untagged ← when ctx.untagged_count ≻ ctx.dedup_tbl.stats.untagged_count then ctx.untagged_count else ctx.dedup_tbl.stats.untagged_count
-    let int eff_val_defs ← when ctx.value_def_count ≻ ctx.dedup_tbl.stats.value_def_count then ctx.value_def_count else ctx.dedup_tbl.stats.value_def_count
-    let int eff_backrefs ← when ctx.backref_count ≻ ctx.dedup_tbl.stats.backref_count then ctx.backref_count else ctx.dedup_tbl.stats.backref_count
+    let signed eff_untagged ← when ctx.untagged_count ≻ ctx.dedup_tbl.stats.untagged_count then ctx.untagged_count else ctx.dedup_tbl.stats.untagged_count
+    let signed eff_val_defs ← when ctx.value_def_count ≻ ctx.dedup_tbl.stats.value_def_count then ctx.value_def_count else ctx.dedup_tbl.stats.value_def_count
+    let signed eff_backrefs ← when ctx.backref_count ≻ ctx.dedup_tbl.stats.backref_count then ctx.backref_count else ctx.dedup_tbl.stats.backref_count
     mut string enc_mode ← dedup.MODE_UNTAGGED
 
     if eff_val_defs ≻ 0 or eff_backrefs ≻ 0 {
@@ -2593,30 +2593,30 @@ fn finalize_scan(ScanCtx ctx, string path, IntakeOptions opts) → IntakeResult 
 }
 
 fn scan_chunk(mut ScanCtx ctx, list<b8> chunk) → void {
-    let int clen ← chunk.length()
-    mut int i ← 0
+    let signed clen ← chunk.length()
+    mut signed i ← 0
 
     for ∞ while i ≺ clen {
         if ctx.error ≢ null then return
 
-        let int b ← (chunk[i] ↦ u8) ↦ int
+        let signed b ← (chunk[i] ↦ u8) ↦ signed
 
         # Fast path 1: contiguous ASCII key sitting completely inside chunk — zero copy, zero allocation!
         if ctx.in_key and ¬ ctx.escaped and ctx.tok_buf.length() ≡ 0 and ctx.cap_mode ≡ CAP_NONE and ¬ ctx.peeking_body and ctx.utf8_needed ≡ 0 and b ≺ 128 and b ≢ 34 and b ≢ 92 and b ≢ 10 {
-            let int start_i ← i
+            let signed start_i ← i
             i ↑
 
             for ∞ while i ≺ clen {
-                let int nb ← (chunk[i] ↦ u8) ↦ int
+                let signed nb ← (chunk[i] ↦ u8) ↦ signed
 
                 if nb ≡ 34 {
-                    let int klen ← fast_sub(i, start_i)
-                    let int total_adv ← fast_add(klen, 1)
+                    let signed klen ← fast_sub(i, start_i)
+                    let signed total_adv ← fast_add(klen, 1)
                     ctx.byte_offset ← fast_add(ctx.byte_offset, total_adv)
                     ctx.col ← fast_add(ctx.col, total_adv)
 
                     if ctx.byte_offset ≻ ctx.max_bytes {
-                        let int limit ← ctx.max_bytes
+                        let signed limit ← ctx.max_bytes
                         fail_ctx_no_loc(mut ctx, "intake", "file_too_large", "LLBC input exceeds configured limit § bytes"(limit), diagnostic.EXIT_DATA_ERR)
                         return
                     }
@@ -2626,7 +2626,7 @@ fn scan_chunk(mut ScanCtx ctx, list<b8> chunk) → void {
                     mut b32 kh ← 0
 
                     if klen ≽ 2 and klen ≼ 20 {
-                        mut int hi ← start_i
+                        mut signed hi ← start_i
 
                         for ∞ while hi ≺ i {
                             let b32 hb ← ((chunk[hi] ↦ u8) ↦ u32) ↦ b32
@@ -2635,21 +2635,21 @@ fn scan_chunk(mut ScanCtx ctx, list<b8> chunk) → void {
                         }
                     }
 
-                    let int key_k ← when klen ≽ 2 and klen ≼ 20 then classify_key_hash(kh ↦ u32, klen) else K_OTHER
+                    let signed key_k ← when klen ≽ 2 and klen ≼ 20 then classify_key_hash(kh ↦ u32, klen) else K_OTHER
                     on_key_finished(mut ctx, key_k)
                     i ↑
                     break
                 }
 
                 if nb ≽ 128 or nb ≡ 92 or nb ≡ 10 {
-                    mut int j ← start_i
+                    mut signed j ← start_i
 
                     for ∞ while j ≺ i {
                         ctx.tok_buf.append(chunk[j])
                         j ↑
                     }
 
-                    let int adv ← fast_sub(i, start_i)
+                    let signed adv ← fast_sub(i, start_i)
                     ctx.byte_offset ← fast_add(ctx.byte_offset, adv)
                     ctx.col ← fast_add(ctx.col, adv)
                     break
@@ -2659,14 +2659,14 @@ fn scan_chunk(mut ScanCtx ctx, list<b8> chunk) → void {
             }
 
             if ctx.in_key and i ≽ clen {
-                mut int j ← start_i
+                mut signed j ← start_i
 
                 for ∞ while j ≺ clen {
                     ctx.tok_buf.append(chunk[j])
                     j ↑
                 }
 
-                let int adv ← fast_sub(clen, start_i)
+                let signed adv ← fast_sub(clen, start_i)
                 ctx.byte_offset ← fast_add(ctx.byte_offset, adv)
                 ctx.col ← fast_add(ctx.col, adv)
             }
@@ -2676,11 +2676,11 @@ fn scan_chunk(mut ScanCtx ctx, list<b8> chunk) → void {
 
         # Fast path 2: skip contiguous ASCII bytes inside non-captured string bodies.
         if ctx.in_string and ¬ ctx.escaped and ¬ ctx.in_key and ¬ ctx.in_scalar_str and ctx.cap_mode ≡ CAP_NONE and ¬ ctx.peeking_body and ctx.utf8_needed ≡ 0 and b ≺ 128 and b ≢ 34 and b ≢ 92 and b ≢ 10 {
-            let int start_i ← i
+            let signed start_i ← i
             i ↑
 
             for ∞ while i ≺ clen {
-                let int nb ← (chunk[i] ↦ u8) ↦ int
+                let signed nb ← (chunk[i] ↦ u8) ↦ signed
 
                 if nb ≽ 128 or nb ≡ 34 or nb ≡ 92 or nb ≡ 10 {
                     break
@@ -2689,12 +2689,12 @@ fn scan_chunk(mut ScanCtx ctx, list<b8> chunk) → void {
                 i ↑
             }
 
-            let int run ← fast_sub(i, start_i)
+            let signed run ← fast_sub(i, start_i)
             ctx.byte_offset ← fast_add(ctx.byte_offset, run)
             ctx.col ← fast_add(ctx.col, run)
 
             if ctx.byte_offset ≻ ctx.max_bytes {
-                let int limit ← ctx.max_bytes
+                let signed limit ← ctx.max_bytes
                 fail_ctx_no_loc(mut ctx, "intake", "file_too_large", "LLBC input exceeds configured limit § bytes"(limit), diagnostic.EXIT_DATA_ERR)
                 return
             }
@@ -2707,11 +2707,11 @@ fn scan_chunk(mut ScanCtx ctx, list<b8> chunk) → void {
     }
 }
 
-fn slice_ref_string(ref list<b8> raw, int start_pos, int end_pos) → string {
+fn slice_ref_string(ref list<b8> raw, signed start_pos, signed end_pos) → string {
     if start_pos ≺ 0 or end_pos ≼ start_pos or end_pos ≻ raw.length() then return ""
 
     mut list<b8> out ← []
-    mut int i ← start_pos
+    mut signed i ← start_pos
 
     for ∞ while i ≺ end_pos {
         out.append(raw[i])
@@ -2722,52 +2722,52 @@ fn slice_ref_string(ref list<b8> raw, int start_pos, int end_pos) → string {
 }
 
 fn scan_ref_bytes(mut ScanCtx ctx, ref list<b8> raw) → void {
-    let int clen ← raw.length()
-    mut int i ← 0
+    let signed clen ← raw.length()
+    mut signed i ← 0
 
     for ∞ while i ≺ clen {
         if ctx.error ≢ null then return
 
-        let int b ← (raw[i] ↦ u8) ↦ int
+        let signed b ← (raw[i] ↦ u8) ↦ signed
 
         # Fast path 1: contiguous ASCII key sitting in buffer — inline hash, zero alloc!
         if ctx.in_key and ¬ ctx.escaped and ctx.tok_buf.length() ≡ 0 and ¬ ctx.peeking_body and b ≢ 34 and b ≢ 92 and b ≢ 10 {
-            let int start_i ← i
+            let signed start_i ← i
             mut b32 kh ← ((raw[i] ↦ u8) ↦ u32) ↦ b32
             i ↑
 
             for ∞ while i ≺ clen {
-                let int nb ← (raw[i] ↦ u8) ↦ int
+                let signed nb ← (raw[i] ↦ u8) ↦ signed
 
                 if nb ≡ 34 {
-                    let int klen ← fast_sub(i, start_i)
-                    let int total_adv ← fast_add(klen, 1)
+                    let signed klen ← fast_sub(i, start_i)
+                    let signed total_adv ← fast_add(klen, 1)
                     ctx.byte_offset ← fast_add(ctx.byte_offset, total_adv)
                     ctx.col ← fast_add(ctx.col, total_adv)
 
                     if ctx.byte_offset ≻ ctx.max_bytes {
-                        let int limit ← ctx.max_bytes
+                        let signed limit ← ctx.max_bytes
                         fail_ctx_no_loc(mut ctx, "intake", "file_too_large", "LLBC input exceeds configured limit § bytes"(limit), diagnostic.EXIT_DATA_ERR)
                         return
                     }
 
                     ctx.in_string ← false
                     ctx.in_key ← false
-                    let int key_k ← when klen ≽ 2 and klen ≼ 20 then classify_key_hash(kh ↦ u32, klen) else K_OTHER
+                    let signed key_k ← when klen ≽ 2 and klen ≼ 20 then classify_key_hash(kh ↦ u32, klen) else K_OTHER
                     on_key_finished(mut ctx, key_k)
                     i ↑
                     break
                 }
 
                 if nb ≡ 92 or nb ≡ 10 {
-                    mut int j ← start_i
+                    mut signed j ← start_i
 
                     for ∞ while j ≺ i {
                         ctx.tok_buf.append(raw[j])
                         j ↑
                     }
 
-                    let int adv ← fast_sub(i, start_i)
+                    let signed adv ← fast_sub(i, start_i)
                     ctx.byte_offset ← fast_add(ctx.byte_offset, adv)
                     ctx.col ← fast_add(ctx.col, adv)
                     break
@@ -2778,7 +2778,7 @@ fn scan_ref_bytes(mut ScanCtx ctx, ref list<b8> raw) → void {
             }
 
             if ctx.in_key and i ≽ clen {
-                let int adv ← fast_sub(clen, start_i)
+                let signed adv ← fast_sub(clen, start_i)
                 ctx.byte_offset ← fast_add(ctx.byte_offset, adv)
                 ctx.col ← fast_add(ctx.col, adv)
             }
@@ -2788,11 +2788,11 @@ fn scan_ref_bytes(mut ScanCtx ctx, ref list<b8> raw) → void {
 
         # Fast path 2: skip contiguous non-special bytes inside non-scalar strings (even when capturing!).
         if ctx.in_string and ¬ ctx.escaped and ¬ ctx.in_key and ¬ ctx.in_scalar_str and ¬ ctx.peeking_body and b ≢ 34 and b ≢ 92 and b ≢ 10 {
-            let int start_i ← i
+            let signed start_i ← i
             i ↑
 
             for ∞ while i ≺ clen {
-                let int nb ← (raw[i] ↦ u8) ↦ int
+                let signed nb ← (raw[i] ↦ u8) ↦ signed
 
                 if nb ≡ 34 or nb ≡ 92 or nb ≡ 10 {
                     break
@@ -2801,12 +2801,12 @@ fn scan_ref_bytes(mut ScanCtx ctx, ref list<b8> raw) → void {
                 i ↑
             }
 
-            let int run ← fast_sub(i, start_i)
+            let signed run ← fast_sub(i, start_i)
             ctx.byte_offset ← fast_add(ctx.byte_offset, run)
             ctx.col ← fast_add(ctx.col, run)
 
             if ctx.byte_offset ≻ ctx.max_bytes {
-                let int limit ← ctx.max_bytes
+                let signed limit ← ctx.max_bytes
                 fail_ctx_no_loc(mut ctx, "intake", "file_too_large", "LLBC input exceeds configured limit § bytes"(limit), diagnostic.EXIT_DATA_ERR)
                 return
             }
@@ -2814,12 +2814,12 @@ fn scan_ref_bytes(mut ScanCtx ctx, ref list<b8> raw) → void {
             continue
         }
 
-        let int prev_cap ← ctx.cap_mode
-        let int byte_pos ← ctx.byte_offset
+        let signed prev_cap ← ctx.cap_mode
+        let signed byte_pos ← ctx.byte_offset
         ctx.byte_offset ← fast_add(byte_pos, 1)
 
         if ctx.byte_offset ≻ ctx.max_bytes {
-            let int limit ← ctx.max_bytes
+            let signed limit ← ctx.max_bytes
             fail_ctx_no_loc(mut ctx, "intake", "file_too_large", "LLBC input exceeds configured limit § bytes"(limit), diagnostic.EXIT_DATA_ERR)
             return
         }
@@ -2838,8 +2838,8 @@ fn scan_ref_bytes(mut ScanCtx ctx, ref list<b8> raw) → void {
         }
 
         if ctx.direct_slice and prev_cap ≢ CAP_NONE and ctx.cap_mode ≡ CAP_NONE {
-            let int start_pos ← ctx.cap_start
-            let int end_pos ← when ctx.cap_end ≻ start_pos then ctx.cap_end else fast_add(byte_pos, 1)
+            let signed start_pos ← ctx.cap_start
+            let signed end_pos ← when ctx.cap_end ≻ start_pos then ctx.cap_end else fast_add(byte_pos, 1)
             ctx.cap_start ← -1
             ctx.cap_end ← -1
 
@@ -2910,7 +2910,7 @@ fn scan_file_streaming(string path, IntakeOptions opts) → IntakeResult {
     }
 
     do {
-        let int disk_bytes ← fs.byte_length(path)
+        let signed disk_bytes ← fs.byte_length(path)
 
         if disk_bytes ≻ opts.max_bytes {
             return fail_intake("intake", "file_too_large", "LLBC input size § bytes exceeds configured limit § bytes: §"(disk_bytes, opts.max_bytes, path), diagnostic.EXIT_DATA_ERR)
@@ -2922,7 +2922,7 @@ fn scan_file_streaming(string path, IntakeOptions opts) → IntakeResult {
 
     mut ScanCtx ctx ← build_scan_ctx(path, opts)
 
-    mut int known_bytes ← 0
+    mut signed known_bytes ← 0
 
     do {
         known_bytes ← fs.byte_length(path)
@@ -2953,7 +2953,7 @@ fn scan_file_streaming(string path, IntakeOptions opts) → IntakeResult {
         }
     }
 
-    let int chunk_sz ← when opts.chunk_bytes ≻ 0 then opts.chunk_bytes else DEFAULT_CHUNK_BYTES
+    let signed chunk_sz ← when opts.chunk_bytes ≻ 0 then opts.chunk_bytes else DEFAULT_CHUNK_BYTES
 
     do {
         let fs.Reader reader ← fs.reader(path)
@@ -2978,13 +2978,13 @@ fn scan_file_streaming(string path, IntakeOptions opts) → IntakeResult {
 }
 
 fn resolve_type_impl_alias(map<string, string> type_short, string path) → string {
-    let int ∪ none marker ← path.find("<impl type:")
+    let signed ∪ none marker ← path.find("<impl type:")
 
     if marker ≡ null then return path
 
     let string prefix ← path.slice(0, marker) ⊥ ""
     let string rest ← path.slice(marker + 11, path.length()) ⊥ ""
-    let int ∪ none close_pos ← rest.find(">")
+    let signed ∪ none close_pos ← rest.find(">")
 
     if close_pos ≡ null then return path
 

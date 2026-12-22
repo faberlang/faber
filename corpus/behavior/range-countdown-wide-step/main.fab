@@ -7,11 +7,11 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn walk(int n, signed[128] stride) → void {
+fn walk(signed n, signed[128] stride) → void {
     for reverse 0 … n step stride let i { console.out ⇇ "§\n"(i) }
 }
 
-fn walk_unsigned(int n, unsigned[128] stride) → void {
+fn walk_unsigned(signed n, unsigned[128] stride) → void {
     for reverse 0 … n step stride let i { console.out ⇇ "§\n"(i) }
 }
 

@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1956"]
 
 +++ faber
-functio trunc(fractus x) → numerus ⇥ numerus {
-    redde x ↦ numerus via trunc
+functio trunc(fractus x) → signatus ⇥ signatus {
+    redde x ↦ signatus via trunc
 }

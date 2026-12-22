@@ -24,12 +24,12 @@ Every binding writes a type slot before its name. The slot is never optional, bu
 
 | Form | Meaning |
 | --- | --- |
-| `let int n ← 1` | write-once run-time binding with an explicit type |
+| `let signed n ← 1` | write-once run-time binding with an explicit type |
 | `let _ n ← 1` | the same, with the type inferred from the initializer |
-| `mut int n ← 1` | writable binding; later stores use `n ← 2` |
-| `const int N = 5` | compile-time value, written with `=` rather than `←` |
+| `mut signed n ← 1` | writable binding; later stores use `n ← 2` |
+| `const signed N = 5` | compile-time value, written with `=` rather than `←` |
 
-Two different holes fill two different slots. `_` is the *type* hole (`let _ n ← 1`). `?` is the *name* hole: it occupies a name position and binds nothing (`let int ? ← compute()`, or a discarded loop binder `for from xs let ? { ... }`). They never substitute for each other, and `let n ← 1` with no type slot is a compile error (`E0288`).
+Two different holes fill two different slots. `_` is the *type* hole (`let _ n ← 1`). `?` is the *name* hole: it occupies a name position and binds nothing (`let signed ? ← compute()`, or a discarded loop binder `for from xs let ? { ... }`). They never substitute for each other, and `let n ← 1` with no type slot is a compile error (`E0288`).
 
 The only run-time store is `←`. Writing `=` for a store, `+=`, or `x++` is not Faber. Postfix `x ↑` and `x ↓` exist as statements, and `=` appears only where a value is a compile-time fact (constants, field defaults, enum members).
 
@@ -56,7 +56,7 @@ Using `==` is diagnosed with a recovery to `≡` (`E0381`):
 
 ```fab reject=E0381
 main {
-    let int x ← 5
+    let signed x ← 5
     if x == 5 {
         print x
     }
@@ -76,7 +76,7 @@ The clearest case of a value with no width until it is stored is `π`. It is an 
 ```fab
 import from "norma:console" let console
 
-fn describe(int n) → string {
+fn describe(signed n) → string {
     if n ≺ 0 {
         return "negative"
     }
@@ -90,14 +90,14 @@ fn describe(int n) → string {
 
 main {
     let _ a ← -7
-    let int b ← 2
+    let signed b ← 2
     console.print("floor: §, rem: §, true: §"(a / b, a % b, a ÷ b))
     console.print(describe(a))
 
     let string size ← when b ≻ 1 then "big" else "small"
     console.print(size)
 
-    mut int total ← 0
+    mut signed total ← 0
     for inclusive 4 let i {
         total ← total + i
     }
@@ -135,18 +135,18 @@ A function declares typed parameters, a return type after `→`, and a body that
 ```fab
 import from "norma:console" let console
 
-fn double(int n) → int {
+fn double(signed n) → signed {
     return n * 2
 }
 
 main {
-    let list<int> xs ← [1, 2, 3, 4, 5, 6]
-    let list<int> evens ← xs.filter(fn (int x) → bool ∴ x % 2 ≡ 0)
-    let list<int> doubled ← evens.map(fn (int x) → int ∴ double(x))
-    let int total ← doubled.reduce(fn (int acc, int x) → int ∴ acc + x, 0)
+    let list<signed> xs ← [1, 2, 3, 4, 5, 6]
+    let list<signed> evens ← xs.filter(fn (signed x) → bool ∴ x % 2 ≡ 0)
+    let list<signed> doubled ← evens.map(fn (signed x) → signed ∴ double(x))
+    let signed total ← doubled.reduce(fn (signed acc, signed x) → signed ∴ acc + x, 0)
     console.print("§ §"(doubled, total))
 
-    mut map<string, int> stock ← empty
+    mut map<string, signed> stock ← empty
     stock["pear"] ← 3
     stock["apple"] ← 5
     mut list<string> rows ← empty
@@ -176,18 +176,18 @@ A value that may be missing has the union type `T ∪ none`, and the absent valu
 ```fab
 import from "norma:console" let console
 
-fn find_age(map<string, int> ages, string name) → int ∪ none {
+fn find_age(map<string, signed> ages, string name) → signed ∪ none {
     return ages.get(name)
 }
 
 main {
-    mut map<string, int> ages ← empty
+    mut map<string, signed> ages ← empty
     ages["ada"] ← 36
 
-    let int ∪ none missing ← find_age(ages, "bob")
+    let signed ∪ none missing ← find_age(ages, "bob")
     console.print("bob: §"(missing coalesce -1))
 
-    let int ∪ none ada ← find_age(ages, "ada")
+    let signed ∪ none ada ← find_age(ages, "ada")
     if ada ≢ null {
         console.print("ada next year: §"(ada + 1))
     }
@@ -207,12 +207,12 @@ locale = "la"
 +++ faber
 importa ex "norma:console" sit console
 
-functio duplica(numerus n) → numerus {
+functio duplica(signatus n) → signatus {
     redde n * 2
 }
 
 incipit {
-    sit numerus x ← duplica(21)
+    sit signatus x ← duplica(21)
     console.scribe("§"(x))
 }
 ```

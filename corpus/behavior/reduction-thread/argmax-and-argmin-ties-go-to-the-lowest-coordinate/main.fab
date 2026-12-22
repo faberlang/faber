@@ -40,13 +40,13 @@ fn t_argmin_store<size N>(tf32[N] a, mut ti32[1] out) → void {
     } coalesce (-1) ↦ i32
 }
 
-fn p_argmax<size N>(tf32[N] a) → int {
+fn p_argmax<size N>(tf32[N] a) → signed {
     return reduce via argmax from a at [i] let s {
         return s
     } coalesce (-1)
 }
 
-fn p_argmin<size N>(tf32[N] a) → int {
+fn p_argmin<size N>(tf32[N] a) → signed {
     return reduce via argmin from a at [i] let s {
         return s
     } coalesce (-1)

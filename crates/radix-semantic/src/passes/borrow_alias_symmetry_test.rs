@@ -48,10 +48,10 @@ fn assert_rejects(source: &str, expected: DiagnosticId) {
 fn deep_mut_local_then_shallow_mut_local_is_rejected() {
     assert_rejects(
         r"main {
-    mut list<int> a ← [1, 2, 3]
-    mut list<int> b ← a
-    mut mut list<int> x ← b
-    mut mut list<int> y ← a
+    mut list<signed> a ← [1, 2, 3]
+    mut list<signed> b ← a
+    mut mut list<signed> x ← b
+    mut mut list<signed> y ← a
     print x.length()
     print y.length()
 }",
@@ -63,10 +63,10 @@ fn deep_mut_local_then_shallow_mut_local_is_rejected() {
 fn shallow_mut_local_then_deep_mut_local_is_rejected() {
     assert_rejects(
         r"main {
-    mut list<int> a ← [1, 2, 3]
-    mut list<int> b ← a
-    mut mut list<int> y ← a
-    mut mut list<int> x ← b
+    mut list<signed> a ← [1, 2, 3]
+    mut list<signed> b ← a
+    mut mut list<signed> y ← a
+    mut mut list<signed> x ← b
     print x.length()
     print y.length()
 }",
@@ -82,9 +82,9 @@ fn shallow_mut_local_then_deep_mut_local_is_rejected() {
 fn read_of_the_source_while_a_deep_alias_is_mutably_borrowed_is_rejected() {
     assert_rejects(
         r"main {
-    mut list<int> a ← [1, 2, 3]
-    mut list<int> b ← a
-    mut mut list<int> x ← b
+    mut list<signed> a ← [1, 2, 3]
+    mut list<signed> b ← a
+    mut mut list<signed> x ← b
     print a.length()
     print x.length()
 }",
@@ -96,9 +96,9 @@ fn read_of_the_source_while_a_deep_alias_is_mutably_borrowed_is_rejected() {
 fn read_of_a_deep_alias_while_the_source_is_mutably_borrowed_is_rejected() {
     assert_rejects(
         r"main {
-    mut list<int> a ← [1, 2, 3]
-    mut list<int> b ← a
-    mut mut list<int> x ← a
+    mut list<signed> a ← [1, 2, 3]
+    mut list<signed> b ← a
+    mut mut list<signed> x ← a
     print b.length()
     print x.length()
 }",
@@ -110,9 +110,9 @@ fn read_of_a_deep_alias_while_the_source_is_mutably_borrowed_is_rejected() {
 fn write_to_the_source_while_a_deep_alias_is_mutably_borrowed_is_rejected() {
     assert_rejects(
         r"main {
-    mut list<int> a ← [1, 2, 3]
-    mut list<int> b ← a
-    mut mut list<int> x ← b
+    mut list<signed> a ← [1, 2, 3]
+    mut list<signed> b ← a
+    mut mut list<signed> x ← b
     a.append(4)
     print x.length()
 }",

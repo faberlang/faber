@@ -54,7 +54,7 @@ fn lower_result(source: &str) -> Result<MirProgram, Vec<MirError>> {
 fn bound_generator_preserves_stepped_walk() {
     let case = failable_copy_test::lower_case(
         r#"+++ faber
-fn marked(int x) generator → int {
+fn marked(signed x) generator → signed {
     yield x
     yield x + 1
 }
@@ -71,7 +71,7 @@ fn unread() {
 }
 
 fn collect() {
-    let list<int> values ← marked(3) ↦ list<int>
+    let list<signed> values ← marked(3) ↦ list<signed>
 }
 
 main { walk() unread() collect() }
@@ -122,7 +122,7 @@ main { walk() unread() collect() }
 fn bound_generator_unused_without_list_type_stays_stepped() {
     let case = failable_copy_test::lower_case(
         r#"+++ faber
-fn marked(int x) generator → int {
+fn marked(signed x) generator → signed {
     yield x
 }
 
@@ -149,7 +149,7 @@ main { unread() }
 #[test]
 fn bound_generator_unsupported_use_declines() {
     let errors = lower_result(
-        r#"fn marked(int x) generator → int {
+        r#"fn marked(signed x) generator → signed {
     yield x
 }
 
@@ -175,7 +175,7 @@ main { double_walk() }
 fn bound_generator_inside_outer_loop_preserves_stepped_walk() {
     let case = failable_copy_test::lower_case(
         r#"+++ faber
-fn marked(int x) generator → int {
+fn marked(signed x) generator → signed {
     yield x
     yield x + 1
 }
@@ -209,7 +209,7 @@ main { walk() }
     assert!(streams > 0);
 
     let errors = lower_result(
-        r#"fn marked(int x) generator → int { yield x }
+        r#"fn marked(signed x) generator → signed { yield x }
 fn walk() {
     for from [0, 1] let i {
         let _ values ← marked(i)
@@ -239,32 +239,32 @@ fn carrier_annotation_direct_async_argument_lowers() {
 
 #[test]
 fn runtime_carrier_annotations_lower() {
-    let source = r#"fn task() async → int { return 1 }
-fn sequence() generator → int { yield 2 }
-fn events() stream → int { yield 3 }
-fn fallible_task(bool fail) async → int ⇥ string {
+    let source = r#"fn task() async → signed { return 1 }
+fn sequence() generator → signed { yield 2 }
+fn events() stream → signed { yield 3 }
+fn fallible_task(bool fail) async → signed ⇥ string {
     if fail { throw "task-error" }
     return 4
 }
-fn fallible_events() stream → int ⇥ string { yield 6 throw "stream-error" }
-fn nested() generator → async<int> { yield task() }
+fn fallible_events() stream → signed ⇥ string { yield 6 throw "stream-error" }
+fn nested() generator → async<signed> { yield task() }
 main async {
-    let async<int> initial_pending ← task()
-    let int initial_value ↢ initial_pending
-    let generator<int> numbers ← sequence()
+    let async<signed> initial_pending ← task()
+    let signed initial_value ↢ initial_pending
+    let generator<signed> numbers ← sequence()
     for from numbers let n {}
-    let stream<int> initial_messages ← events()
+    let stream<signed> initial_messages ← events()
     for from initial_messages let n {}
     do {
         let async<int ⇥ string> pending ← fallible_task(false)
-        let int value ↢ pending
+        let signed value ↢ pending
     } catch err {}
     do {
         let stream<int ⇥ string> messages ← fallible_events()
         for from messages let n {}
     } catch err {}
-    let generator<async<int> > tasks ← nested()
-    for from tasks let pending { let int value ↢ pending }
+    let generator<async<signed> > tasks ← nested()
+    for from tasks let pending { let signed value ↢ pending }
 }
 "#;
     lower_result(source).unwrap_or_else(|errors| panic!("runtime carrier annotations must lower: {errors:#?}"));

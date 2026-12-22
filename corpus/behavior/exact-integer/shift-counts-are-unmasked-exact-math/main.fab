@@ -14,10 +14,10 @@ probandum "shift counts are unmasked; the math is exact (ruling 10)" {
         adfirma y ≡ 9223372036854775808
     }
     proba "numerus right shifts" {
-        varia numerus a ← 5
-        varia numerus n ← 200
+        varia signatus a ← 5
+        varia signatus n ← 200
         adfirma a ⇒ n ≡ 0
-        varia numerus m ← -5
+        varia signatus m ← -5
         adfirma m ⇒ n ≡ -1
         adfirma m ⇒ 1 ≡ -3
     }

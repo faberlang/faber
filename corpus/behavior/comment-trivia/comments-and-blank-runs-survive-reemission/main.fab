@@ -11,16 +11,16 @@ import from "norma:console"
 # header comment
 
 # second header comment
-fn compute(int x) → int {
+fn compute(signed x) → signed {
     # leading comment
 
 
 
-    let int y ← x + 1
+    let signed y ← x + 1
     # comment between statements
 
     # a second comment after a gap
-    let (int) capture → int bump ← fn (int n) capture → int {
+    let (signed) capture → signed bump ← fn (signed n) capture → signed {
         do {
             # comment inside the closure
 

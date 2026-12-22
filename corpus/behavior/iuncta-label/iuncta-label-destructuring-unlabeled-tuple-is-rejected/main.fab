@@ -4,7 +4,7 @@ locale = "la"
 diagnostics = ["E0777"]
 
 +++ faber
-functio bad(iuncta<f32, numerus> pair) → f32 {
+functio bad(iuncta<f32, signatus> pair) → f32 {
     sit {gx} ← pair
     redde gx
 }

@@ -13,12 +13,12 @@ enum Color {
 union Shape {
     Point,
     Circle { float radius },
-    Rect { int width int height },
-    Labeled { string tag int score }
+    Rect { signed width signed height },
+    Labeled { string tag signed score }
 }
 
-fn color_code(Color c) → int {
-    mut int code ← 0
+fn color_code(Color c) → signed {
+    mut signed code ← 0
 
     match c {
         case Color.Red { code ← 10 }
@@ -42,7 +42,7 @@ fn describe_shape(Shape s) → string {
     return out
 }
 
-fn classify_int(int n) → string {
+fn classify_int(signed n) → string {
     mut string out ← "other"
 
     switch n {
@@ -55,8 +55,8 @@ fn classify_int(int n) → string {
     return out
 }
 
-fn classify_method(string m) → int {
-    mut int code ← 0
+fn classify_method(string m) → signed {
+    mut signed code ← 0
 
     switch m {
         case "GET", "HEAD" { code ← 200 }
@@ -68,7 +68,7 @@ fn classify_method(string m) → int {
     return code
 }
 
-fn divide(int a, int b) → int ⇥ string {
+fn divide(signed a, signed b) → signed ⇥ string {
     if b ≡ 0 {
         throw "div-by-zero"
     }
@@ -76,9 +76,9 @@ fn divide(int a, int b) → int ⇥ string {
     return a / b
 }
 
-fn chain_divide(int a, int b, int c) → int ⇥ string {
-    let int first ← divide(a, b)
-    let int second ← divide(first, c)
+fn chain_divide(signed a, signed b, signed c) → signed ⇥ string {
+    let signed first ← divide(a, b)
+    let signed second ← divide(first, c)
     return second + 1
 }
 
@@ -107,20 +107,20 @@ fn describe_opt_tag(Tag ∪ none t) → string {
     }
 }
 
-fn ascribe_shape(string t, int n) → Shape {
+fn ascribe_shape(string t, signed n) → Shape {
     return variant Labeled { tag ← t, score ← n } ∷ Shape
 }
 
-fn early_return_in_do(bool stop) → int {
+fn early_return_in_do(bool stop) → signed {
     do {
         if stop {
             return 99
         }
 
-        let int ? ← divide(10, 0)
+        let signed ? ← divide(10, 0)
     }
     catch err {
-        let int ? ← err.length()
+        let signed ? ← err.length()
         return -1
     }
 
@@ -133,7 +133,7 @@ main {
     console.write_line(«hm:§,§,§,§»(classify_method("GET"), classify_method("HEAD"), classify_method("POST"), classify_method("PUT")))
 
     # 2. when expressions (int, string, float, bool)
-    let int w1 ← when 3 ≻ 2 then 42 else 7
+    let signed w1 ← when 3 ≻ 2 then 42 else 7
     let string w2 ← when false then "yes" else "no"
     let float w3 ← when 1 ≡ 1 then 1.5 else 2.5
     let bool w4 ← when w1 ≡ 42 then true else false
@@ -158,12 +158,12 @@ main {
     console.write_line(«ueq:§,§»(s2 ≡ s2b, s2 ≡ s0))
 
     # 5. failable functions, throw, multi-level propagation, do/catch, early return/break, and ⊥
-    mut int ok_v ← 0
+    mut signed ok_v ← 0
     mut string caught ← "none"
 
     do {
         ok_v ← chain_divide(100, 5, 2)
-        let int ? ← chain_divide(100, 0, 2)
+        let signed ? ← chain_divide(100, 0, 2)
         ok_v ← -999
     }
     catch err {
@@ -174,7 +174,7 @@ main {
     console.write_line(«early:§,§»(early_return_in_do(true), early_return_in_do(false)))
 
     # break inside do/catch must balance host catchDepth
-    mut int break_sum ← 0
+    mut signed break_sum ← 0
 
     for range 0 ‥ 5 let i {
         do {
@@ -182,24 +182,24 @@ main {
                 break
             }
 
-            let int q ← divide(10, i + 1)
+            let signed q ← divide(10, i + 1)
             break_sum ← break_sum + q
         }
         catch err {
-            let int ? ← err.length()
+            let signed ? ← err.length()
             break_sum ← -999
         }
     }
 
-    let int fb1 ← divide(10, 0) ⊥ -7
-    let int fb2 ← divide(10, 2) ⊥ -7
+    let signed fb1 ← divide(10, 0) ⊥ -7
+    let signed fb2 ← divide(10, 2) ⊥ -7
     let string fb3 ← "hi".slice(0, 99) ⊥ "sliced-fb"
-    let int fb4 ← "abc" ↦ int ⊥ -9
+    let signed fb4 ← "abc" ↦ signed ⊥ -9
     console.write_line(«fb:§,§,§,§,§»(break_sum, fb1, fb2, fb3, fb4))
 
     # 6. for from map, map.keys(), map.values(), and list at [i]
-    let map<string, int> scores ← {"a": 10, "b": 20, "c": 30}
-    mut int vsum ← 0
+    let map<string, signed> scores ← {"a": 10, "b": 20, "c": 30}
+    mut signed vsum ← 0
     mut string kjoin ← ""
 
     for from scores at [k] let v {
@@ -210,8 +210,8 @@ main {
     }
 
     let list<string> ks ← scores.keys()
-    let list<int> vs ← scores.values()
-    mut int idx_weighted ← 0
+    let list<signed> vs ← scores.values()
+    mut signed idx_weighted ← 0
 
     for from vs at [i] let v {
         idx_weighted ← idx_weighted + i * v

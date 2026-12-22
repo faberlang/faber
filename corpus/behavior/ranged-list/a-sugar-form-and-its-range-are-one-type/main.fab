@@ -9,10 +9,10 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int, [3]> sized ← [1, 2, 3]
-    let list<int, [0 … 3]> same ← copy sized
-    let list<int> plain ← [7]
-    let list<int, [0 … ∞]> open ← plain
+    let list<signed, [3]> sized ← [1, 2, 3]
+    let list<signed, [0 … 3]> same ← copy sized
+    let list<signed> plain ← [7]
+    let list<signed, [0 … ∞]> open ← plain
     console.out ⇇ "§\n"(same)
     console.out ⇇ "§\n"(open)
 }

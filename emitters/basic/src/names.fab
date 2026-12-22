@@ -60,12 +60,12 @@ class NamePool {
 }
 
 @ public
-fn local_slot(int lid) → string {
+fn local_slot(signed lid) → string {
     return "L:§"(lid)
 }
 
 @ public
-fn temp_slot(int tid) → string {
+fn temp_slot(signed tid) → string {
     return "T:§"(tid)
 }
 
@@ -85,12 +85,12 @@ fn inner_loop_slot() → string {
 }
 
 @ public
-fn captured_slot(int seq, int idx) → string {
+fn captured_slot(signed seq, signed idx) → string {
     return "C:§:§"(seq, idx)
 }
 
 @ public
-fn fn_slot_key(int fid, string slot) → string {
+fn fn_slot_key(signed fid, string slot) → string {
     return "§/§"(fid, slot)
 }
 
@@ -118,7 +118,7 @@ class Namer {
         return ""
     }
 
-    fn scalar(int fid, string slot, string hint_upper) → string {
+    fn scalar(signed fid, string slot, string hint_upper) → string {
         let string key ← fn_slot_key(fid, slot)
         let string picked ← self.scalars.name(key, hint_upper)
 
@@ -135,7 +135,7 @@ class Namer {
         return picked
     }
 
-    fn array(int fid, string slot, string hint_upper, string bounds) → string {
+    fn array(signed fid, string slot, string hint_upper, string bounds) → string {
         let string key ← fn_slot_key(fid, slot)
         let bool known ← key ∈ self.arrays.assigned
         let string picked ← self.arrays.name(key, hint_upper)

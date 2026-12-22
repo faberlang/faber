@@ -53,14 +53,14 @@ import from "norma:console"
 
 class Rec {
     mut bool ok
-    mut int ∪ none opt
+    mut signed ∪ none opt
     mut ascii[1] c
     mut ascii a
     mut ascii u
     mut list<string> names
     mut d64 price
     mut f32 ratio
-    const int LIMIT = 4
+    const signed LIMIT = 4
 }
 
 class Vacuus {
@@ -68,7 +68,7 @@ class Vacuus {
 
 union Node {
     Leaf {
-        int v
+        signed v
     },
     Finis
 }
@@ -85,7 +85,7 @@ enum Color {
 
 union Shape {
     @ shared
-    int kind
+    signed kind
 
     Dot,
     Circle {
@@ -117,7 +117,7 @@ main {
     console.out ⇇ "§\n"(letters)
     let list<ascii> marks ← ['q', 'abc']
     console.out ⇇ "§\n"(marks)
-    let list<int> numbers ← [0, 1, 2]
+    let list<signed> numbers ← [0, 1, 2]
     console.out ⇇ "§\n"(numbers)
     let list<bool> flags ← [true, false]
     console.out ⇇ "§\n"(flags)

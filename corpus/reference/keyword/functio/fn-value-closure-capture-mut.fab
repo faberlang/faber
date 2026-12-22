@@ -37,9 +37,9 @@ import from "norma:console"
 #   direct call does, so a `mut` parameter is written through to the caller.
 
 main {
-    let int extra ← 7
-    mut list<int> a ← [1, 2, 3]
-    let (mut list<int>) capture → void add ← fn (mut list<int> xs) capture ∴ xs.append(extra)
+    let signed extra ← 7
+    mut list<signed> a ← [1, 2, 3]
+    let (mut list<signed>) capture → void add ← fn (mut list<signed> xs) capture ∴ xs.append(extra)
     add(mut a)
     add(mut a)
     console.out ⇇ "§\n"(a)

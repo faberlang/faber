@@ -14,7 +14,7 @@ incipit {
 
     console.out ⇇ "§\n"("-")
 
-    varia numerus visum ← 0
+    varia signatus visum ← 0
 
     itera ante 0 cum ante 0 sit i cum j {
         visum ← visum + 1

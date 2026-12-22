@@ -12,8 +12,8 @@ import from "norma:console"
 @ json
 class Record {
     @ json { name = "a\\b" }
-    mut int slashed
-    mut int plain
+    mut signed slashed
+    mut signed plain
 }
 
 main {

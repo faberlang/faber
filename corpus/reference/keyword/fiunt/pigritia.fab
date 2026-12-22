@@ -37,8 +37,8 @@ importa ex "norma:console"
 #   Rust (`itera ex` over a same-module generator resumes an async-block
 #   state machine per step).
 
-functio potentiae() fiunt → numerus {
-    varia numerus n ← 1
+functio potentiae() fiunt → signatus {
+    varia signatus n ← 1
 
     itera ∞ donec falsum {
         console.out ⇇ "§\n"("produco §"(n))

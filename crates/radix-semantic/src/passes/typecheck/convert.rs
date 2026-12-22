@@ -1851,7 +1851,7 @@ impl TypeChecker<'_> {
                     && self.is_symbolic_or_param_bits_type(source_ty)
                     && matches!(
                         self.types.get(self.numeric_expected_type(target_resolved)),
-                        Type::Primitive(Primitive::Int)
+                        Type::Primitive(Primitive::Int | Primitive::Signed)
                     )
                     && self.conversion_sink_is_policy_dependent()
                 {
@@ -1904,7 +1904,7 @@ impl TypeChecker<'_> {
                     ) || (self.is_symbolic_or_param_bits_type(source_ty)
                         && matches!(
                             self.types.get(self.numeric_expected_type(target_resolved)),
-                            Type::Primitive(Primitive::Int)
+                            Type::Primitive(Primitive::Int | Primitive::Signed)
                         )
                         && self.conversion_sink_is_policy_dependent()))
                 {
@@ -2769,6 +2769,8 @@ impl TypeChecker<'_> {
                     Primitive::Void
                         | Primitive::Value
                         | Primitive::Int
+                        | Primitive::Signed
+                        | Primitive::Unsigned
                         | Primitive::Float
                         | Primitive::Bool
                         | Primitive::String
@@ -4713,7 +4715,7 @@ impl TypeChecker<'_> {
     /// decimal width), `modulus<W>`, or `saturatus<W>`.
     fn is_integer_conversion_operand(&self, ty: TypeId) -> bool {
         match self.types.get(self.peel_alias_chain(ty)) {
-            Type::Primitive(Primitive::Int)
+            Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }

@@ -7,7 +7,7 @@ functio monstra(textus nomen) → textus {
     redde nomen
 }
 
-functio ianua(numerus code) → bivalens {
+functio ianua(signatus code) → bivalens {
     si code ≡ 42 ergo redde verum
 
     redde falsum

@@ -19,7 +19,7 @@ kernel dynamic<size M, size K, size N>(tensor<f32, [M, K]> a, tensor<f32, [K, N]
     out ⇇ a ⋅ b
 }
 
-fn runtime(int n) → int {
+fn runtime(signed n) → signed {
     return n
 }
 

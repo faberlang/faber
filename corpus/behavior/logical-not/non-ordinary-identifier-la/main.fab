@@ -7,17 +7,17 @@ diagnostics = ["E1765"]
 +++ faber
 importa ex "norma:console"
 
-functio non(numerus x) → numerus {
+functio non(signatus x) → signatus {
     redde x + 10
 }
 
-functio lege_non() → numerus {
-    sit numerus non ← 1
-    sit numerus y ← non + 1
+functio lege_non() → signatus {
+    sit signatus non ← 1
+    sit signatus y ← non + 1
     redde y + non
 }
 
-functio redde_non(numerus non) → numerus {
+functio redde_non(signatus non) → signatus {
     redde non
 }
 
@@ -26,9 +26,9 @@ incipit {
     console.out ⇇ "§\n"(redde_non(7))
     console.out ⇇ "§\n"(non(1))
 
-    sit numerus ∪ textus non ← 42
+    sit signatus ∪ textus non ← 42
     console.out ⇇ "§\n"(non ⊭ textus)
-    console.out ⇇ "§\n"(¬ (non ⊭ numerus))
+    console.out ⇇ "§\n"(¬ (non ⊭ signatus))
 }
 
 +++ text stdout

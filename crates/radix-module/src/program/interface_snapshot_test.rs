@@ -73,7 +73,7 @@ locale = "en"
 @ public
 @ radix contract "ordering"
 interface Orderable<T> {
-    fn compare(T other) → int
+    fn compare(T other) → signed
 }
 "#;
     assert_eq!(
@@ -356,7 +356,7 @@ locale = "la"
 
 +++ faber
 @ ad '@demo/clock:now'
-functio nunc() → numerus { redde 1 }
+functio nunc() → signatus { redde 1 }
 @ ad '@demo/log:write'
 functio scribe(textus[8] s) { }
 "#;
@@ -375,7 +375,7 @@ locale = "la"
 
 +++ faber
 @ ad '@demo/clock:now'
-functio nunc() → numerus { redde 1 }
+functio nunc() → signatus { redde 1 }
 @ ad '@demo/log:read'
 functio lege() → textus[8] { redde "abcdefgh" }
 "#;

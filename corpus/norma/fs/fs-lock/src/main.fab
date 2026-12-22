@@ -29,12 +29,12 @@ main {
     fs.create_dir(run)
     let string lock_path ← fs.join([run, "writer.lock"])
     let string data_path ← fs.join([run, "with-lock.txt"])
-    let int guard ← lock.acquire(lock_path, false, 0)
+    let signed guard ← lock.acquire(lock_path, false, 0)
     mut bool timed_out ← false
 
     # A second exclusive holder cannot take the lock while the first holds it.
     do {
-        let int second ← lock.acquire(lock_path, false, 20)
+        let signed second ← lock.acquire(lock_path, false, 20)
         lock.release(second)
         assert false panic "second exclusive lock succeeded"
     }
@@ -54,12 +54,12 @@ main {
     lock.release(guard)
 
     # The released lock is immediately available again.
-    let int again ← lock.acquire(lock_path, false, 0)
+    let signed again ← lock.acquire(lock_path, false, 0)
     lock.release(again)
 
     # A released guard cannot be released twice, and leaves its sidecar free.
     let string double_path ← fs.join([run, "double-release.lock"])
-    let int double_guard ← lock.acquire(double_path, false, 0)
+    let signed double_guard ← lock.acquire(double_path, false, 0)
     lock.release(double_guard)
     mut bool closed ← false
 
@@ -79,7 +79,7 @@ main {
     }
 
     assert closed
-    let int reacquired ← lock.acquire(double_path, false, 0)
+    let signed reacquired ← lock.acquire(double_path, false, 0)
     lock.release(reacquired)
     fs.delete(double_path)
 
@@ -89,7 +89,7 @@ main {
         fs.write_file(fs.join([root, "with-lock.txt"]), "with-lock")
     })
     assert fs.read_file<string>(data_path) ≡ "with-lock"
-    let int after ← lock.acquire(lock_path, false, 0)
+    let signed after ← lock.acquire(lock_path, false, 0)
     lock.release(after)
 
     # with_lock releases on a propagated fault: the action reads a missing file.
@@ -114,16 +114,16 @@ main {
     }
 
     assert failed
-    let int released ← lock.acquire(lock_path, false, 0)
+    let signed released ← lock.acquire(lock_path, false, 0)
     lock.release(released)
 
     # Two shared holders coexist; an exclusive acquisition still times out.
-    let int shared_a ← lock.acquire(lock_path, true, 0)
-    let int shared_b ← lock.acquire(lock_path, true, 0)
+    let signed shared_a ← lock.acquire(lock_path, true, 0)
+    let signed shared_b ← lock.acquire(lock_path, true, 0)
     mut bool shared_refused ← false
 
     do {
-        let int exclusive ← lock.acquire(lock_path, false, 20)
+        let signed exclusive ← lock.acquire(lock_path, false, 20)
         lock.release(exclusive)
         assert false panic "exclusive lock acquired under shared holders"
     }

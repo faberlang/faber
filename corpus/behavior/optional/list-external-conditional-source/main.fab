@@ -7,13 +7,13 @@ diagnostics = ["E1765"]
 +++ faber
 import from "norma:console"
 
-fn identity(list<int> ∪ none value) → list<int> ∪ none {
+fn identity(list<signed> ∪ none value) → list<signed> ∪ none {
     return value
 }
 
-fn inspect(bool select_external, list<int> ∪ none external) → int {
-    mut list<int> local ← [8]
-    mut list<int> ∪ none selected ← local
+fn inspect(bool select_external, list<signed> ∪ none external) → signed {
+    mut list<signed> local ← [8]
+    mut list<signed> ∪ none selected ← local
 
     if select_external {
         selected ← identity(external)
@@ -23,9 +23,9 @@ fn inspect(bool select_external, list<int> ∪ none external) → int {
     return selected!length()
 }
 
-fn replace(bool select_local, list<int> ∪ none external) → int {
-    mut list<int> local ← [8]
-    mut list<int> ∪ none selected ← null
+fn replace(bool select_local, list<signed> ∪ none external) → signed {
+    mut list<signed> local ← [8]
+    mut list<signed> ∪ none selected ← null
     selected ← external
 
     if select_local {
@@ -36,9 +36,9 @@ fn replace(bool select_local, list<int> ∪ none external) → int {
     return selected!length()
 }
 
-fn recurse(int n, list<int> ∪ none external) → int {
-    mut list<int> local ← [n]
-    mut list<int> ∪ none selected ← local
+fn recurse(signed n, list<signed> ∪ none external) → signed {
+    mut list<signed> local ← [n]
+    mut list<signed> ∪ none selected ← local
 
     if n ≻ 0 {
         return recurse(n - 1, local)
@@ -53,7 +53,7 @@ fn recurse(int n, list<int> ∪ none external) → int {
 }
 
 main {
-    mut list<int> xs ← [1]
+    mut list<signed> xs ← [1]
     console.out ⇇ "§\n"(inspect(true, xs))
     console.out ⇇ "§\n"(inspect(false, xs))
     console.out ⇇ "§\n"(replace(true, xs))

@@ -8,7 +8,7 @@ import from "norma:sexp"
 import from "./hir"
 import from "./state"
 
-fn cli_text(state.Emitter em, int node) → string ⇥ string {
+fn cli_text(state.Emitter em, signed node) → string ⇥ string {
     if hir.is_nil(em.tree, node) then return "None"
 
     if ¬ sexp.is_string(em.tree, node) then throw "invalid CLI text"
@@ -16,7 +16,7 @@ fn cli_text(state.Emitter em, int node) → string ⇥ string {
     return state.literal(em.atom(node))
 }
 
-fn cli_default(state.Emitter em, int node) → string ⇥ string {
+fn cli_default(state.Emitter em, signed node) → string ⇥ string {
     let _ parts ← em.kids(node)
 
     if parts.length() ≢ 2 then throw "unsupported CLI default"
@@ -31,7 +31,7 @@ fn cli_default(state.Emitter em, int node) → string ⇥ string {
         if raw.starts_with("+") then raw ← raw[1 ‥ raw.length()]
 
         do {
-            let int parsed ↤ raw
+            let signed parsed ↤ raw
             return "§"(parsed)
         }
         catch err {
@@ -44,7 +44,7 @@ fn cli_default(state.Emitter em, int node) → string ⇥ string {
     throw "unsupported CLI default"
 }
 
-fn cli_flags_needs_ext(state.Emitter em, int node) → bool {
+fn cli_flags_needs_ext(state.Emitter em, signed node) → bool {
     let _ options ← em.kids(node)
 
     for range 1 ‥ options.length() let i {
@@ -69,7 +69,7 @@ fn cli_flags_needs_ext(state.Emitter em, int node) → bool {
     return false
 }
 
-fn cli_operands_needs_ext(state.Emitter em, int node) → bool {
+fn cli_operands_needs_ext(state.Emitter em, signed node) → bool {
     let _ operands ← em.kids(node)
 
     for range 1 ‥ operands.length() let i {
@@ -81,7 +81,7 @@ fn cli_operands_needs_ext(state.Emitter em, int node) → bool {
     return false
 }
 
-fn cli_flags_ext(state.Emitter em, int node) → string ⇥ string {
+fn cli_flags_ext(state.Emitter em, signed node) → string ⇥ string {
     let _ options ← em.kids(node)
 
     if em.tag(node) ≢ "options" then throw "invalid CLI options"
@@ -108,7 +108,7 @@ fn cli_flags_ext(state.Emitter em, int node) → string ⇥ string {
     return "[§]"(values.join(", "))
 }
 
-fn cli_operands_ext(state.Emitter em, int node) → string ⇥ string {
+fn cli_operands_ext(state.Emitter em, signed node) → string ⇥ string {
     if em.tag(node) ≢ "operands" then throw "invalid CLI operands"
 
     let _ operands ← em.kids(node)
@@ -133,7 +133,7 @@ fn cli_operands_ext(state.Emitter em, int node) → string ⇥ string {
     return "[§]"(values.join(", "))
 }
 
-fn cli_flags(state.Emitter em, int node) → string ⇥ string {
+fn cli_flags(state.Emitter em, signed node) → string ⇥ string {
     let _ options ← em.kids(node)
 
     if em.tag(node) ≢ "options" then throw "invalid CLI options"
@@ -162,7 +162,7 @@ fn cli_flags(state.Emitter em, int node) → string ⇥ string {
     return "[§]"(values.join(", "))
 }
 
-fn cli_operands(state.Emitter em, int node) → string ⇥ string {
+fn cli_operands(state.Emitter em, signed node) → string ⇥ string {
     if em.tag(node) ≢ "operands" then throw "invalid CLI operands"
 
     let _ operands ← em.kids(node)
@@ -181,7 +181,7 @@ fn cli_operands(state.Emitter em, int node) → string ⇥ string {
     return "[§]"(values.join(", "))
 }
 
-fn command_target(state.Emitter em, list<int> cmd, map<string, string> functions) → string ⇥ string {
+fn command_target(state.Emitter em, list<signed> cmd, map<string, string> functions) → string ⇥ string {
     let _ symbol ← em.atom(cmd[4])
 
     if hir.is_nil(em.tree, cmd[2]) {
@@ -214,7 +214,7 @@ fn command_target(state.Emitter em, list<int> cmd, map<string, string> functions
 }
 
 @ public
-fn cli_plan(mut state.Emitter em, int node, map<string, string> functions) → string ⇥ string {
+fn cli_plan(mut state.Emitter em, signed node, map<string, string> functions) → string ⇥ string {
     let _ plan ← em.kids(node)
 
     if plan.length() ≢ 12 then throw "unsupported CLI exit"

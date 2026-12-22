@@ -1411,7 +1411,7 @@ fn wrong_locale_keyword_preserves_authored_token_and_expected_spelling() {
     let la = load_pack("la");
 
     let parsed_en = radix_parser::parse(radix_lexer::lex_with_locale_pack(
-        "functio f() → int { return 1 }\n",
+        "functio f() → signed { return 1 }\n",
         &en,
     ));
     let error = parsed_en
@@ -1598,7 +1598,7 @@ fn tuple_bounds_rendered() {
         .expect("English pack");
     for (index, expected) in [(1, false), (2, true)] {
         let source =
-            format!("fn select(tuple<int, bool> values) → bool {{ return values[{index}] }}");
+            format!("fn select(tuple<signed, bool> values) → bool {{ return values[{index}] }}");
         let mut config = PassConfig::for_target(Target::HirRust);
         config.locale_pack = Some(pack.clone());
         let result = analyze_source_with_config(&source, config);
@@ -1655,7 +1655,7 @@ fn tuple_binder_rendered() {
 #[test]
 fn tuple_empty_rest_bounds_rendered() {
     // Binding every labeled field constructs a real zero-element rest tuple.
-    let source = "functio bad(iuncta<gx: numerus> pair) → numerus { sit {gx, ceteri tail} ← pair redde tail[0] }";
+    let source = "functio bad(iuncta<gx: numerus> pair) → signatus { sit {gx, ceteri tail} ← pair redde tail[0] }";
     let mut config = PassConfig::for_target(Target::HirRust);
     config.locale_pack = Some(load_pack("la"));
     let result = analyze_source_with_config(source, config);

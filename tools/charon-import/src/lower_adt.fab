@@ -51,31 +51,31 @@ const string VARIANT_UNIT = "unit"
 const string VARIANT_PAYLOAD = "payload"
 
 @ public
-const int UNICODE_MAX = 1114111
+const signed UNICODE_MAX = 1114111
 
 @ public
-const int SURROGATE_START = 55296
+const signed SURROGATE_START = 55296
 
 @ public
-const int SURROGATE_END = 57343
+const signed SURROGATE_END = 57343
 
 @ public
-const int MANIFEST_SCHEMA_VERSION = 1
+const signed MANIFEST_SCHEMA_VERSION = 1
 
 @ public
 class AdtField {
-    let int index
+    let signed index
     let string rust_name
     let string faber_name
     let string rust_type
     let string faber_type
     let bool is_unicode_scalar
-    let int ∪ none adt_def_id
+    let signed ∪ none adt_def_id
 }
 
 @ public
 class AdtVariant {
-    let int variant_id
+    let signed variant_id
     let string discriminant
     let string rust_name
     let string faber_name
@@ -86,7 +86,7 @@ class AdtVariant {
 
 @ public
 class LoweredAdt {
-    let int def_id
+    let signed def_id
     let string typed_id
     let string rust_path
     let string canonical_key
@@ -99,9 +99,9 @@ class LoweredAdt {
 
 @ public
 class LoweredAggregate {
-    let int def_id
+    let signed def_id
     let string adt_faber_name
-    let int variant_id
+    let signed variant_id
     let string variant_rust_name
     let string variant_faber_name
     let string constructor_name
@@ -133,7 +133,7 @@ class ResolvedFieldType {
     let string rust_type
     let string faber_type
     let bool is_unicode_scalar
-    let int ∪ none adt_def_id
+    let signed ∪ none adt_def_id
 }
 
 class AdtFieldTypeResult {
@@ -153,17 +153,17 @@ class AdtOperandDecodeResult {
 }
 
 class RawFieldDraft {
-    let int index
+    let signed index
     let string rust_name
     let string faber_name
     let string rust_type
     let string faber_type
     let bool is_unicode_scalar
-    let int ∪ none adt_def_id
+    let signed ∪ none adt_def_id
 }
 
 class RawVariantDraft {
-    let int variant_id
+    let signed variant_id
     let string discriminant
     let string rust_name
     let string kind
@@ -171,7 +171,7 @@ class RawVariantDraft {
 }
 
 class RawAdtDraft {
-    let int def_id
+    let signed def_id
     let string typed_id
     let string rust_path
     let string canonical_key
@@ -186,9 +186,9 @@ class AdtLowerCtx {
     let index.DeclIndex decl_index
     let map<string, string> files
     let map<string, value> type_decls
-    mut map<string, int> visit_state
+    mut map<string, signed> visit_state
     mut map<string, RawAdtDraft> drafts
-    mut list<int> order
+    mut list<signed> order
     mut list<diagnostic.Diagnostic> diagnostics
 }
 
@@ -248,12 +248,12 @@ fn extract_file_name(value file_obj) → string {
 fn build_file_map(value translated) → map<string, string> {
     mut map<string, string> files ← empty
     let list<value> items ← list_field(translated, "files")
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let item {
         if item ⊨ map<string, value> {
             let value id_val ← value.get(item, "id")
-            let int fid ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+            let signed fid ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
             let string fname ← extract_file_name(item)
 
             if fname.length() ≻ 0 {
@@ -275,7 +275,7 @@ fn extract_decl_source(value decl_obj, map<string, string> files) → diagnostic
 fn index_ok_type_decls(value translated) → map<string, value> {
     mut map<string, value> out ← empty
     let list<value> items ← list_field(translated, "type_decls")
-    mut int idx ← 0
+    mut signed idx ← 0
 
     for from items let entry {
         if entry ⊨ map<string, value> {
@@ -283,7 +283,7 @@ fn index_ok_type_decls(value translated) → map<string, value> {
 
             if ok_val ⊨ map<string, value> {
                 let value id_val ← value.get(ok_val, "def_id")
-                let int did ← when id_val ⊨ int then id_val ↦ int ⊥ idx else idx
+                let signed did ← when id_val ⊨ signed then id_val ↦ signed ⊥ idx else idx
                 out["§"(did)] ← ok_val
             }
         }
@@ -294,31 +294,31 @@ fn index_ok_type_decls(value translated) → map<string, value> {
     return out
 }
 
-fn ascii_lower_byte(int b) → int {
+fn ascii_lower_byte(signed b) → signed {
     if b ≽ 65 and b ≼ 90 then return b + 32
 
     return b
 }
 
-fn ascii_upper_byte(int b) → int {
+fn ascii_upper_byte(signed b) → signed {
     if b ≽ 97 and b ≼ 122 then return b - 32
 
     return b
 }
 
-fn is_ascii_upper(int b) → bool {
+fn is_ascii_upper(signed b) → bool {
     return b ≽ 65 and b ≼ 90
 }
 
-fn is_ascii_lower(int b) → bool {
+fn is_ascii_lower(signed b) → bool {
     return b ≽ 97 and b ≼ 122
 }
 
-fn is_ascii_digit(int b) → bool {
+fn is_ascii_digit(signed b) → bool {
     return b ≽ 48 and b ≼ 57
 }
 
-fn is_ascii_alpha(int b) → bool {
+fn is_ascii_alpha(signed b) → bool {
     return is_ascii_upper(b) or is_ascii_lower(b)
 }
 
@@ -328,7 +328,7 @@ fn to_pascal_case(string raw) → string {
     mut bool cap_next ← true
 
     for from src let raw_byte {
-        let int b ← (raw_byte ↦ u8) ↦ int
+        let signed b ← (raw_byte ↦ u8) ↦ signed
 
         if is_ascii_alpha(b) or is_ascii_digit(b) {
             if cap_next {
@@ -346,7 +346,7 @@ fn to_pascal_case(string raw) → string {
 
     if out.length() ≡ 0 then return "Type"
 
-    let int first_b ← (out[0] ↦ u8) ↦ int
+    let signed first_b ← (out[0] ↦ u8) ↦ signed
 
     if is_ascii_digit(first_b) then return "T" + (out ↦ string ⊥ "Type")
 
@@ -357,14 +357,14 @@ fn to_snake_case(string raw) → string {
     let list<b8> src ↤ raw
     mut list<b8> out ← []
     mut bool last_underscore ← true
-    mut int prev_kind ← 0
-    mut int i ← 0
+    mut signed prev_kind ← 0
+    mut signed i ← 0
 
     for ∞ while i ≺ src.length() {
-        let int b ← (src[i] ↦ u8) ↦ int
+        let signed b ← (src[i] ↦ u8) ↦ signed
 
         if is_ascii_upper(b) {
-            let int next_b ← when i + 1 ≺ src.length() then (src[i + 1] ↦ u8) ↦ int else 0
+            let signed next_b ← when i + 1 ≺ src.length() then (src[i + 1] ↦ u8) ↦ signed else 0
             let bool need_sep ← ¬ last_underscore and (prev_kind ≡ 1 or prev_kind ≡ 2 or (prev_kind ≡ 3 and is_ascii_lower(next_b)))
 
             if need_sep {
@@ -433,7 +433,7 @@ fn guard_fn_name(string raw) → string {
     return clean
 }
 
-fn pad_num(int n) → string {
+fn pad_num(signed n) → string {
     let string digits ← when n ≺ 0 then "§"(0 - n) else "§"(n)
     mut string zeros ← ""
 
@@ -447,7 +447,7 @@ fn pad_num(int n) → string {
 }
 
 @ public
-fn is_valid_unicode_scalar(int code_point) → bool {
+fn is_valid_unicode_scalar(signed code_point) → bool {
     if code_point ≺ 0 or code_point ≻ UNICODE_MAX then return false
 
     if code_point ≽ SURROGATE_START and code_point ≼ SURROGATE_END then return false
@@ -455,13 +455,13 @@ fn is_valid_unicode_scalar(int code_point) → bool {
     return true
 }
 
-fn decode_utf8_single_scalar(string s) → int ∪ none {
+fn decode_utf8_single_scalar(string s) → signed ∪ none {
     let list<b8> bs ↤ s
-    let int n ← bs.length()
+    let signed n ← bs.length()
 
     if n ≡ 0 then return null
 
-    let int b0 ← (bs[0] ↦ u8) ↦ int
+    let signed b0 ← (bs[0] ↦ u8) ↦ signed
 
     if b0 ≺ 128 {
         if n ≢ 1 then return null
@@ -472,23 +472,23 @@ fn decode_utf8_single_scalar(string s) → int ∪ none {
     if b0 ≽ 194 and b0 ≼ 223 {
         if n ≢ 2 then return null
 
-        let int b1 ← (bs[1] ↦ u8) ↦ int
+        let signed b1 ← (bs[1] ↦ u8) ↦ signed
 
         if b1 ≺ 128 or b1 ≻ 191 then return null
 
-        let int cp ← (b0 - 192) * 64 + (b1 - 128)
+        let signed cp ← (b0 - 192) * 64 + (b1 - 128)
         return when is_valid_unicode_scalar(cp) then cp else null
     }
 
     if b0 ≽ 224 and b0 ≼ 239 {
         if n ≢ 3 then return null
 
-        let int b1 ← (bs[1] ↦ u8) ↦ int
-        let int b2 ← (bs[2] ↦ u8) ↦ int
+        let signed b1 ← (bs[1] ↦ u8) ↦ signed
+        let signed b2 ← (bs[2] ↦ u8) ↦ signed
 
         if b1 ≺ 128 or b1 ≻ 191 or b2 ≺ 128 or b2 ≻ 191 then return null
 
-        let int cp ← (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
+        let signed cp ← (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
 
         if cp ≺ 2048 or ¬ is_valid_unicode_scalar(cp) then return null
 
@@ -498,13 +498,13 @@ fn decode_utf8_single_scalar(string s) → int ∪ none {
     if b0 ≽ 240 and b0 ≼ 244 {
         if n ≢ 4 then return null
 
-        let int b1 ← (bs[1] ↦ u8) ↦ int
-        let int b2 ← (bs[2] ↦ u8) ↦ int
-        let int b3 ← (bs[3] ↦ u8) ↦ int
+        let signed b1 ← (bs[1] ↦ u8) ↦ signed
+        let signed b2 ← (bs[2] ↦ u8) ↦ signed
+        let signed b3 ← (bs[3] ↦ u8) ↦ signed
 
         if b1 ≺ 128 or b1 ≻ 191 or b2 ≺ 128 or b2 ≻ 191 or b3 ≺ 128 or b3 ≻ 191 then return null
 
-        let int cp ← (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
+        let signed cp ← (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
 
         if cp ≺ 65536 or ¬ is_valid_unicode_scalar(cp) then return null
 
@@ -547,7 +547,7 @@ fn has_unresolved_ref_generics(value adt_ref) → bool {
 fn extract_name_nodes(value name_val) → list<value> {
     mut list<value> reversed ← []
     mut value current ← unwrap_untagged(name_val)
-    mut int guard_count ← 0
+    mut signed guard_count ← 0
 
     for ∞ while current ⊨ map<string, value> and guard_count ≺ 512 {
         let value elem ← value.get(current, "elem")
@@ -564,7 +564,7 @@ fn extract_name_nodes(value name_val) → list<value> {
     }
 
     mut list<value> ordered ← []
-    mut int i ← reversed.length() - 1
+    mut signed i ← reversed.length() - 1
 
     for ∞ while i ≽ 0 {
         ordered.append(reversed[i])
@@ -590,7 +590,7 @@ fn extract_inst_type_args(value decl_obj) → list<value> {
     return []
 }
 
-fn extract_leaf_ident(value decl_obj, int def_id) → string {
+fn extract_leaf_ident(value decl_obj, signed def_id) → string {
     let value name_val ← value.get(value.get(decl_obj, "item_meta"), "name")
     let list<value> nodes ← extract_name_nodes(name_val)
     mut string last ← "Type§"(def_id)
@@ -615,7 +615,7 @@ fn extract_leaf_ident(value decl_obj, int def_id) → string {
     return last
 }
 
-fn extract_plain_path(value decl_obj, int def_id) → string {
+fn extract_plain_path(value decl_obj, signed def_id) → string {
     let value name_val ← value.get(value.get(decl_obj, "item_meta"), "name")
     let list<value> nodes ← extract_name_nodes(name_val)
     mut list<string> segs ← []
@@ -652,7 +652,7 @@ fn field_ty_err(string reason, string ∪ none item, diagnostic.SourceLocation �
     return AdtFieldTypeResult { ty ← null, error ← lower_diag(reason, item, source, message) }
 }
 
-fn field_ty_ok(string rust_type, string faber_type, bool is_unicode_scalar, int ∪ none adt_def_id) → AdtFieldTypeResult {
+fn field_ty_ok(string rust_type, string faber_type, bool is_unicode_scalar, signed ∪ none adt_def_id) → AdtFieldTypeResult {
     return AdtFieldTypeResult { ty ← ResolvedFieldType { rust_type ← rust_type, faber_type ← faber_type, is_unicode_scalar ← is_unicode_scalar, adt_def_id ← adt_def_id }, error ← null }
 }
 
@@ -761,11 +761,11 @@ fn resolve_field_type(mut AdtLowerCtx ctx, value ty_val, string ∪ none item, d
 
         let value id_val ← value.get(adt_val, "id")
 
-        if id_val ⊭ int {
+        if id_val ⊭ signed {
             return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "ADT field reference missing integer `id`")
         }
 
-        let int dep_id ← id_val ↦ int ⊥ -1
+        let signed dep_id ← id_val ↦ signed ⊥ -1
         let bool ok ← draft_adt(mut ctx, dep_id)
 
         if ¬ ok {
@@ -781,7 +781,7 @@ fn resolve_field_type(mut AdtLowerCtx ctx, value ty_val, string ∪ none item, d
     return field_ty_err(REASON_UNSUPPORTED_LAYOUT, item, source, "unsupported ADT field type kind `§`"(tkey ⁇ "unknown"))
 }
 
-fn parse_discriminant_string(value disc_val, int fallback_id) → string {
+fn parse_discriminant_string(value disc_val, signed fallback_id) → string {
     if disc_val ⊨ map<string, value> {
         let value sval ← value.get(disc_val, "Signed")
 
@@ -800,7 +800,7 @@ fn parse_discriminant_string(value disc_val, int fallback_id) → string {
         }
     }
 
-    if disc_val ⊨ int then return "§"(disc_val ↦ int ⊥ fallback_id)
+    if disc_val ⊨ signed then return "§"(disc_val ↦ signed ⊥ fallback_id)
 
     return "§"(fallback_id)
 }
@@ -826,7 +826,7 @@ fn build_canonical_key(value decl_obj, string rust_path, index.DeclIndex decl_in
     return "§<§>"(rust_path, rendered.join(", "))
 }
 
-fn build_base_faber_name(value decl_obj, int def_id, index.DeclIndex decl_index, generics.TargetWidthInfo width_info) → string {
+fn build_base_faber_name(value decl_obj, signed def_id, index.DeclIndex decl_index, generics.TargetWidthInfo width_info) → string {
     let string leaf ← extract_leaf_ident(decl_obj, def_id)
     mut list<string> parts ← [to_pascal_case(leaf)]
     let list<value> type_args ← extract_inst_type_args(decl_obj)
@@ -846,7 +846,7 @@ fn build_base_faber_name(value decl_obj, int def_id, index.DeclIndex decl_index,
     return guard_type_name(parts.join(""))
 }
 
-fn make_field_name(value field_obj, int field_idx) → string {
+fn make_field_name(value field_obj, signed field_idx) → string {
     let value is_pos_val ← value.get(field_obj, "is_positional")
     let bool is_pos ← when is_pos_val ⊨ bool then is_pos_val ↦ bool ⊥ true else true
 
@@ -882,7 +882,7 @@ fn draft_variant_fields(mut AdtLowerCtx ctx, value variant_obj, string item, dia
         return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, item, source, "variant `§` has § payload fields (only unit or single-payload variants are supported)"(vname, raw_fields.length()))
     }
 
-    mut int fidx ← 0
+    mut signed fidx ← 0
 
     for from raw_fields let fobj {
         if fobj ⊭ map<string, value> {
@@ -934,7 +934,7 @@ fn draft_enum_variants(mut AdtLowerCtx ctx, value variants_val, string item, dia
         let value id_val ← value.get(vobj, "id")
         let value name_val ← value.get(vobj, "name")
 
-        if id_val ⊭ int {
+        if id_val ⊭ signed {
             return record_layout_err(mut ctx, REASON_UNKNOWN_VARIANT_TAG, item, source, "enum variant missing integer `id` tag")
         }
 
@@ -942,7 +942,7 @@ fn draft_enum_variants(mut AdtLowerCtx ctx, value variants_val, string item, dia
             return record_layout_err(mut ctx, REASON_UNSUPPORTED_LAYOUT, item, source, "enum variant missing string `name`")
         }
 
-        let int vid ← id_val ↦ int ⊥ -1
+        let signed vid ← id_val ↦ signed ⊥ -1
         let string vname ← name_val ↦ string ⊥ ""
 
         if vid ≺ 0 or vname.length() ≡ 0 {
@@ -973,12 +973,12 @@ fn draft_enum_variants(mut AdtLowerCtx ctx, value variants_val, string item, dia
     return true
 }
 
-fn draft_adt(mut AdtLowerCtx ctx, int def_id) → bool {
+fn draft_adt(mut AdtLowerCtx ctx, signed def_id) → bool {
     let string key ← "§"(def_id)
     let string typed_id ← index.format_typed_id(index.KIND_TYPE, def_id)
 
     if ctx.visit_state.has(key) {
-        let int st ← ctx.visit_state[key]
+        let signed st ← ctx.visit_state[key]
 
         if st ≡ 2 then return true
 
@@ -1046,8 +1046,8 @@ fn draft_adt(mut AdtLowerCtx ctx, int def_id) → bool {
     return true
 }
 
-fn collect_all_enum_def_ids(map<string, value> type_decls) → list<int> {
-    mut list<int> ids ← []
+fn collect_all_enum_def_ids(map<string, value> type_decls) → list<signed> {
+    mut list<signed> ids ← []
     let list<string> keys ← sort via asc from type_decls.keys()
 
     for from keys let k {
@@ -1057,8 +1057,8 @@ fn collect_all_enum_def_ids(map<string, value> type_decls) → list<int> {
         if kind_val ⊨ map<string, value> and value.get(kind_val, "Enum") ⊭ none {
             let value id_val ← value.get(decl_obj, "def_id")
 
-            if id_val ⊨ int {
-                ids.append(id_val ↦ int ⊥ -1)
+            if id_val ⊨ signed {
+                ids.append(id_val ↦ signed ⊥ -1)
             }
         }
     }
@@ -1068,7 +1068,7 @@ fn collect_all_enum_def_ids(map<string, value> type_decls) → list<int> {
     }
 }
 
-fn allocate_unique_type_names(list<int> ordered_ids, map<string, RawAdtDraft> drafts) → map<string, string> {
+fn allocate_unique_type_names(list<signed> ordered_ids, map<string, RawAdtDraft> drafts) → map<string, string> {
     mut map<string, string> out ← empty
     mut map<string, bool> used ← empty
 
@@ -1079,7 +1079,7 @@ fn allocate_unique_type_names(list<int> ordered_ids, map<string, RawAdtDraft> dr
 
         if used.has(cand) {
             cand ← "§_§"(draft.base_faber_name, did)
-            mut int attempt ← 1
+            mut signed attempt ← 1
 
             for ∞ while used.has(cand) {
                 cand ← "§_§_§"(draft.base_faber_name, did, attempt)
@@ -1094,8 +1094,8 @@ fn allocate_unique_type_names(list<int> ordered_ids, map<string, RawAdtDraft> dr
     return out
 }
 
-fn count_union_variant_names(list<int> ordered_ids, map<string, RawAdtDraft> drafts) → map<string, int> {
-    mut map<string, int> counts ← empty
+fn count_union_variant_names(list<signed> ordered_ids, map<string, RawAdtDraft> drafts) → map<string, signed> {
+    mut map<string, signed> counts ← empty
 
     for from ordered_ids let did {
         let RawAdtDraft draft ← drafts["§"(did)]
@@ -1104,7 +1104,7 @@ fn count_union_variant_names(list<int> ordered_ids, map<string, RawAdtDraft> dra
 
         for from draft.variants let v {
             let string vname ← guard_type_name(to_pascal_case(v.rust_name))
-            let int prev ← when counts.has(vname) then counts[vname] else 0
+            let signed prev ← when counts.has(vname) then counts[vname] else 0
             counts[vname] ← prev + 1
         }
     }
@@ -1112,7 +1112,7 @@ fn count_union_variant_names(list<int> ordered_ids, map<string, RawAdtDraft> dra
     return counts
 }
 
-fn resolve_dep_faber_name(int ∪ none dep_id, string fallback, map<string, string> type_names) → string {
+fn resolve_dep_faber_name(signed ∪ none dep_id, string fallback, map<string, string> type_names) → string {
     if dep_id ≢ null {
         let string key ← "§"(dep_id)
 
@@ -1122,9 +1122,9 @@ fn resolve_dep_faber_name(int ∪ none dep_id, string fallback, map<string, stri
     return fallback
 }
 
-fn finalize_adts(list<int> ordered_ids, map<string, RawAdtDraft> drafts) → list<LoweredAdt> {
+fn finalize_adts(list<signed> ordered_ids, map<string, RawAdtDraft> drafts) → list<LoweredAdt> {
     let map<string, string> type_names ← allocate_unique_type_names(ordered_ids, drafts)
-    let map<string, int> union_var_counts ← count_union_variant_names(ordered_ids, drafts)
+    let map<string, signed> union_var_counts ← count_union_variant_names(ordered_ids, drafts)
     mut map<string, bool> used_union_variants ← empty
     mut map<string, bool> used_fns ← empty
     mut list<LoweredAdt> out ← []
@@ -1147,7 +1147,7 @@ fn finalize_adts(list<int> ordered_ids, map<string, RawAdtDraft> drafts) → lis
                     vname ← "§§"(adt_name, raw_vname)
                 }
 
-                mut int vattempt ← 1
+                mut signed vattempt ← 1
 
                 for ∞ while used_union_variants.has(vname) {
                     vname ← "§§_§"(adt_name, raw_vname, vattempt)
@@ -1162,7 +1162,7 @@ fn finalize_adts(list<int> ordered_ids, map<string, RawAdtDraft> drafts) → lis
 
             if used_fns.has(ctor_name) {
                 ctor_name ← "§_§"(ctor_base, rv.variant_id)
-                mut int attempt ← 1
+                mut signed attempt ← 1
 
                 for ∞ while used_fns.has(ctor_name) {
                     ctor_name ← "§_§_§"(ctor_base, rv.variant_id, attempt)
@@ -1192,7 +1192,7 @@ fn render_adt_decl(LoweredAdt adt, mut list<string> lines) → void {
 
     if adt.faber_kind ≡ ADT_KIND_UNIT_ENUM {
         lines.append("enum § {"(adt.faber_name))
-        mut int i ← 0
+        mut signed i ← 0
 
         for from adt.variants let v {
             let string comma ← when i + 1 ≺ adt.variants.length() then "," else ""
@@ -1205,7 +1205,7 @@ fn render_adt_decl(LoweredAdt adt, mut list<string> lines) → void {
     }
 
     lines.append("union § {"(adt.faber_name))
-    mut int i ← 0
+    mut signed i ← 0
 
     for from adt.variants let v {
         let string comma ← when i + 1 ≺ adt.variants.length() then "," else ""
@@ -1290,7 +1290,7 @@ fn opt_str_value(string ∪ none s) → value {
     return null
 }
 
-fn opt_int_value(int ∪ none n) → value {
+fn opt_int_value(signed ∪ none n) → value {
     if n ≢ null then return n ↦ value
 
     return null
@@ -1393,7 +1393,7 @@ fn empty_failure(generics.TargetWidthInfo ∪ none width_info, list<diagnostic.D
 }
 
 @ public
-fn lower_adts(value llbc_tree, list<int> target_def_ids, int ∪ none expected_pointer_width) → AdtLoweringResult {
+fn lower_adts(value llbc_tree, list<signed> target_def_ids, signed ∪ none expected_pointer_width) → AdtLoweringResult {
     let generics.TargetWidthResult tw_res ← generics.resolve_target_width(llbc_tree, expected_pointer_width)
 
     if tw_res.error ≢ null or tw_res.info ≡ null {
@@ -1411,7 +1411,7 @@ fn lower_adts(value llbc_tree, list<int> target_def_ids, int ∪ none expected_p
     let index.DeclIndex decl_index ← index.build_index(llbc_tree)
     let map<string, string> files ← build_file_map(translated)
     let map<string, value> type_decls ← index_ok_type_decls(translated)
-    let list<int> requested ← when target_def_ids.length() ≻ 0 then target_def_ids else collect_all_enum_def_ids(type_decls)
+    let list<signed> requested ← when target_def_ids.length() ≻ 0 then target_def_ids else collect_all_enum_def_ids(type_decls)
 
     if requested.length() ≡ 0 {
         return empty_failure(width_info, [lower_diag(REASON_UNSUPPORTED_LAYOUT, null, null, "no enum type declarations selected for ADT lowering")])
@@ -1443,7 +1443,7 @@ fn lower_adts(value llbc_tree, list<int> target_def_ids, int ∪ none expected_p
 }
 
 @ public
-fn lookup_variant_by_id(LoweredAdt adt, int variant_id) → AdtVariant ∪ none {
+fn lookup_variant_by_id(LoweredAdt adt, signed variant_id) → AdtVariant ∪ none {
     for from adt.variants let v {
         if v.variant_id ≡ variant_id then return v
     }
@@ -1485,13 +1485,13 @@ fn decode_const_operand(value const_val, generics.TargetWidthInfo width_info, st
             }
         }
 
-        mut int ∪ none cp ← null
+        mut signed ∪ none cp ← null
 
         if char_val ⊨ string {
             cp ← decode_utf8_single_scalar(char_val ↦ string ⊥ "")
         }
-        elif char_val ⊨ int {
-            let int n ← char_val ↦ int ⊥ -1
+        elif char_val ⊨ signed {
+            let signed n ← char_val ↦ signed ⊥ -1
 
             if is_valid_unicode_scalar(n) {
                 cp ← n
@@ -1601,11 +1601,11 @@ fn decode_place_type(AdtLoweringResult lowered, value ty_val, string ∪ none it
     if adt_val ⊨ map<string, value> {
         let value id_val ← value.get(adt_val, "id")
 
-        if id_val ⊭ int {
+        if id_val ⊭ signed {
             return field_ty_err(REASON_PAYLOAD_MISMATCH, item, source, "ADT operand type missing integer `id`")
         }
 
-        let string dkey ← "§"(id_val ↦ int ⊥ -1)
+        let string dkey ← "§"(id_val ↦ signed ⊥ -1)
 
         if ¬ lowered.by_def_id.has(dkey) {
             return field_ty_err(REASON_PAYLOAD_MISMATCH, item, source, "ADT operand type `type:§` is not a lowered ADT"(dkey))
@@ -1629,11 +1629,11 @@ fn decode_place_operand(AdtLoweringResult lowered, value place_val, map<string, 
     let value kind_val ← value.get(raw, "kind")
     let value local_val ← when kind_val ⊨ map<string, value> then value.get(kind_val, "Local") else null
 
-    if local_val ⊭ int {
+    if local_val ⊭ signed {
         return op_err(REASON_UNSUPPORTED_LAYOUT, item, source, "aggregate operand must read a direct local slot")
     }
 
-    let int lid ← local_val ↦ int ⊥ -1
+    let signed lid ← local_val ↦ signed ⊥ -1
     let string lkey ← "§"(lid)
     let string expr ← when local_exprs.has(lkey) then local_exprs[lkey] else "l_§"(lid)
     let AdtFieldTypeResult fty ← decode_place_type(lowered, value.get(raw, "ty"), item, source)
@@ -1734,22 +1734,22 @@ fn lower_aggregate(AdtLoweringResult lowered, value agg_val, map<string, string>
 
     let value def_id_val ← value.get(type_ref, "id")
 
-    if def_id_val ⊭ int {
+    if def_id_val ⊭ signed {
         return agg_err(REASON_UNKNOWN_VARIANT_TAG, item, source, "aggregate ADT reference missing integer `id`")
     }
 
-    let int def_id ← def_id_val ↦ int ⊥ -1
+    let signed def_id ← def_id_val ↦ signed ⊥ -1
     let string dkey ← "§"(def_id)
 
     if ¬ lowered.by_def_id.has(dkey) {
         return agg_err(REASON_UNSUPPORTED_LAYOUT, item, source, "aggregate references unlowered ADT `type:§`"(def_id))
     }
 
-    if variant_id_val ⊭ int {
+    if variant_id_val ⊭ signed {
         return agg_err(REASON_UNKNOWN_VARIANT_TAG, item, source, "aggregate for `type:§` missing integer variant tag id"(def_id))
     }
 
-    let int vid ← variant_id_val ↦ int ⊥ -1
+    let signed vid ← variant_id_val ↦ signed ⊥ -1
     let LoweredAdt adt ← lowered.by_def_id[dkey]
     let AdtVariant ∪ none found_var ← lookup_variant_by_id(adt, vid)
 
@@ -1765,7 +1765,7 @@ fn lower_aggregate(AdtLoweringResult lowered, value agg_val, map<string, string>
 
     mut list<string> exprs ← []
     mut list<string> ftypes ← []
-    mut int i ← 0
+    mut signed i ← 0
 
     for from operands let op_val {
         let AdtField expected ← found_var.fields[i]

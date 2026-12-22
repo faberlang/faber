@@ -18,11 +18,11 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 union Message {
-    Number { int n },
+    Number { signed n },
     Empty
 }
 
-fn read_member(record<y: int> ∪ Message value) → int {
+fn read_member(record<y: signed> ∪ Message value) → signed {
     match value {
         case record as r { return r.y }
         case Number let n { return n }
@@ -33,7 +33,7 @@ fn read_member(record<y: int> ∪ Message value) → int {
 }
 
 main {
-    let record<y: int> anon ← record<y: int> { y = 7 }
+    let record<y: signed> anon ← record<y: signed> { y = 7 }
     let Message number ← variant Number { n = 3 } ∷ Message
     let Message empty ← variant Empty ∷ Message
     console.out ⇇ "§\n"(read_member(anon))

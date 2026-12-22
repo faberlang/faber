@@ -7,7 +7,7 @@ diagnostics = ["E0512"]
 discretio A { X }
 
 functio f(A a) → textus {
-    sit numerus missing ← 1
+    sit signatus missing ← 1
 
     discerne a {
         casu missing.A.X { redde "x" }

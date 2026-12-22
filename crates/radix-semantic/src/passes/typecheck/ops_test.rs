@@ -40,19 +40,19 @@ fn unary_negation_accepts_i64_min_literal_and_rejects_non_numeric() {
 
 #[test]
 fn unary_operators_into_an_optional_slot_use_the_bare_numeric_operand() {
-    assert_accepts_la("functio pick() → numerus ∪ nihil { redde -3 }");
+    assert_accepts_la("functio pick() → signatus ∪ nihil { redde -3 }");
     assert_accepts_la(
-        "functio pick() → numerus ∪ nihil { redde -3 }\nincipit { nota pick()!abs() }",
+        "functio pick() → signatus ∪ nihil { redde -3 }\nincipit { nota pick()!abs() }",
     );
-    assert_accepts_la("functio pick(numerus x) → numerus ∪ nihil { redde -x }");
+    assert_accepts_la("functio pick(signatus x) → signatus ∪ nihil { redde -x }");
     assert_accepts_la("functio pick() → fractus ∪ nihil { redde -1.5 }");
     assert_accepts_la("functio pick(i32 x) → i32 ∪ nihil { redde ∼x }");
     assert_rejects_with_id_la(
-        "incipit { sit numerus ∪ nihil x ← nulla\n nota -x }",
+        "incipit { sit signatus ∪ nihil x ← nulla\n nota -x }",
         radix_diagnostics::DiagnosticId::SemanticNumericOperandRequired011,
     );
     assert_rejects_with_id_la(
-        "functio pick(numerus ∪ nihil x) → numerus ∪ nihil { redde -x }",
+        "functio pick(signatus ∪ nihil x) → signatus ∪ nihil { redde -x }",
         radix_diagnostics::DiagnosticId::SemanticNumericOperandRequired011,
     );
 }
@@ -62,10 +62,10 @@ fn unary_not_and_bit_not_enforce_operand_categories() {
     assert_accepts_la("incipit { sit bivalens b ← ¬verum }");
     assert_accepts_la("incipit { sit bivalens b ← ¬(1 ≡ 2) }");
     assert_accepts_la(
-        "functio narrowed(numerus ∪ nihil x) → numerus {\n  si ¬(x ≡ nulla) {\n    redde x + 1\n  }\n  redde 0\n}",
+        "functio narrowed(signatus ∪ nihil x) → signatus {\n  si ¬(x ≡ nulla) {\n    redde x + 1\n  }\n  redde 0\n}",
     );
     assert_accepts_la(
-        "functio loop_until(lista<numerus> xs) → numerus {\n  varia numerus acc ← 0\n  itera ex xs sit x donec ¬(x ≺ 3) {\n    acc ← acc + x\n  }\n  redde acc\n}",
+        "functio loop_until(lista<signatus> xs) → signatus {\n  varia signatus acc ← 0\n  itera ex xs sit x donec ¬(x ≺ 3) {\n    acc ← acc + x\n  }\n  redde acc\n}",
     );
     assert_rejects_with_id_la(
         "incipit { sit _ b ← non 1 }",
@@ -76,7 +76,7 @@ fn unary_not_and_bit_not_enforce_operand_categories() {
         radix_diagnostics::DiagnosticId::PrefixNotRetired,
     );
     assert_rejects_with_id_la(
-        "functio f() → numerus { redde non }",
+        "functio f() → signatus { redde non }",
         radix_diagnostics::DiagnosticId::UnknownIdentifier,
     );
     assert_rejects_with_id_la(
@@ -84,7 +84,7 @@ fn unary_not_and_bit_not_enforce_operand_categories() {
         radix_diagnostics::DiagnosticId::UnknownIdentifier,
     );
     assert_accepts_la(
-        "functio non(numerus x) → numerus ∴ x\nincipit { sit numerus non_val ← non(1)\n sit numerus non ← 2\n sit numerus y ← non + non_val\n sit numerus ? ← y }",
+        "functio non(signatus x) → signatus ∴ x\nincipit { sit signatus non_val ← non(1)\n sit signatus non ← 2\n sit signatus y ← non + non_val\n sit signatus ? ← y }",
     );
     assert_rejects_with_id_la(
         "incipit { sit _ b ← ¬1 }",
@@ -120,9 +120,9 @@ fn binary_text_concatenation_rejects_mixed_non_text_operand() {
 
 #[test]
 fn coalesce_checks_optional_fallback_type_contract() {
-    assert_accepts_la("functio pick(numerus ∪ nihil x) → numerus { redde x vel 0 }");
+    assert_accepts_la("functio pick(signatus ∪ nihil x) → signatus { redde x vel 0 }");
     assert_rejects_with_id_la(
-        "functio pick(numerus ∪ nihil x) → numerus { redde x vel \"bad\" }",
+        "functio pick(signatus ∪ nihil x) → signatus { redde x vel \"bad\" }",
         radix_diagnostics::DiagnosticId::CoalesceFallbackTypeMismatch,
     );
 }

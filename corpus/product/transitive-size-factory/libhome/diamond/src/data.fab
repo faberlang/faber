@@ -5,7 +5,7 @@ locale = "en"
 import from "diamond:math"
 
 @ public
-class Geometry { let int count }
+class Geometry { let signed count }
 
 @ public
 fn make(math.Color color) → Geometry ∪ none {

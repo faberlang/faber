@@ -8,32 +8,32 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 # mixed orders, nested forwarding, literal shapes
-fn rt(int v) → int {
+fn rt(signed v) → signed {
     return v
 }
 
-fn rows<size C>(list<tensor<f32, [C, 4]>> ka) → int {
+fn rows<size C>(list<tensor<f32, [C, 4]>> ka) → signed {
     return C
 }
 
-fn fwd<size C>(list<tensor<f32, [C, 4]>> ka) → int {
+fn fwd<size C>(list<tensor<f32, [C, 4]>> ka) → signed {
     return rows(ka) + 100
 }
 
-fn tfirst<size C>(tensor<f32, [C]> t, list<tensor<f32, [C, 4]>> ka) → int {
+fn tfirst<size C>(tensor<f32, [C]> t, list<tensor<f32, [C, 4]>> ka) → signed {
     return C
 }
 
-fn lfirst<size C>(list<tensor<f32, [C, 4]>> ka, tensor<f32, [C]> t) → int {
+fn lfirst<size C>(list<tensor<f32, [C, 4]>> ka, tensor<f32, [C]> t) → signed {
     return C + 10
 }
 
-fn lfirst2<size C>(tensor<f32, [4]> pad, list<tensor<f32, [C, 4]>> ka) → int {
+fn lfirst2<size C>(tensor<f32, [4]> pad, list<tensor<f32, [C, 4]>> ka) → signed {
     return C + 20
 }
 
 main {
-    let int c ← rt(3)
+    let signed c ← rt(3)
     let size C ← c
     mut list<tensor<f32, [size C, 4]>> ka ← empty
     let tensor<f32, [size C, 4]> x0 ← tf32[size C, 4] {}.fill(1.5)

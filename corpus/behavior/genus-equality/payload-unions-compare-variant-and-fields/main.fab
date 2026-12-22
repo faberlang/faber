@@ -10,8 +10,8 @@ import from "norma:console"
 union Choice {
     Empty,
     Other,
-    Left { int value },
-    Right { int value }
+    Left { signed value },
+    Right { signed value }
 }
 
 class Wrapper {

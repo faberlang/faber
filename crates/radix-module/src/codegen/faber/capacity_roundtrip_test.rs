@@ -36,7 +36,7 @@ fn reemit(source: &str, to: &str) -> String {
         .code
 }
 
-const BODY: &str = "fn f(queue<int, size 4> q, stack<int, size 2> s, string<size 8> t, ascii<size 1> c) → int {\n    return q.length() + s.length() + t.length()\n}\n\nfn k<size N>(queue<int, size N> q, stack<int, size N> s, string<size N> t, ascii<size N> a) → int {\n    return q.length()\n}\n\nmain {\n    mut queue<int, size 4> q ← empty\n    mut stack<int, size 2> s ← empty\n    let string<size 8> t ← \"ab\" ↦ string<size 8>\n    let ascii<size 1> c ← 'x'\n    mut queue<int, size _> h ← empty\n    print q.length()\n    print s.length()\n    print t\n    print c\n    print h.length()\n}\n";
+const BODY: &str = "fn f(queue<signed, size 4> q, stack<signed, size 2> s, string<size 8> t, ascii<size 1> c) → signed {\n    return q.length() + s.length() + t.length()\n}\n\nfn k<size N>(queue<signed, size N> q, stack<signed, size N> s, string<size N> t, ascii<size N> a) → signed {\n    return q.length()\n}\n\nmain {\n    mut queue<signed, size 4> q ← empty\n    mut stack<signed, size 2> s ← empty\n    let string<size 8> t ← \"ab\" ↦ string<size 8>\n    let ascii<size 1> c ← 'x'\n    mut queue<signed, size _> h ← empty\n    print q.length()\n    print s.length()\n    print t\n    print c\n    print h.length()\n}\n";
 
 fn en_source() -> String {
     format!("+++\nlocale = \"en\"\n+++\n{BODY}")
@@ -46,19 +46,19 @@ fn en_source() -> String {
 fn en_format_rewrites_legacy_size_to_brackets() {
     let formatted = reemit(&en_source(), "en");
     for spelled in [
-        "queue<int, [4]> q,",
-        "stack<int, [2]> s,",
+        "queue<signed, [4]> q,",
+        "stack<signed, [2]> s,",
         "string[8] t,",
         "ascii[1] c)",
-        "queue<int, [N]> q,",
-        "stack<int, [N]> s,",
+        "queue<signed, [N]> q,",
+        "stack<signed, [N]> s,",
         "string[N] t,",
         "ascii[N] a)",
-        "mut queue<int, [4]> q ← empty",
+        "mut queue<signed, [4]> q ← empty",
         "let string[8] t ←",
         "↦ string[8]",
         "let ascii[1] c ← 'x'",
-        "mut queue<int, [_]> h ← empty",
+        "mut queue<signed, [_]> h ← empty",
     ] {
         assert!(formatted.contains(spelled), "missing `{spelled}` in:\n{formatted}");
     }
@@ -74,11 +74,11 @@ fn re_emission_is_a_fixed_point() {
 #[test]
 fn en_to_la_round_trip_emits_canonical_brackets() {
     let la = reemit(&en_source(), "la");
-    assert!(la.contains("queue<numerus, [4]> q"), "{la}");
-    assert!(la.contains("stack<numerus, [2]> s"), "{la}");
+    assert!(la.contains("queue<signatus, [4]> q"), "{la}");
+    assert!(la.contains("stack<signatus, [2]> s"), "{la}");
     assert!(la.contains("textus[8] t"), "{la}");
     assert!(la.contains("ascii[1] c"), "{la}");
-    assert!(la.contains("queue<numerus, [_]> h"), "{la}");
+    assert!(la.contains("queue<signatus, [_]> h"), "{la}");
     assert_eq!(reemit(&la, "en"), reemit(&en_source(), "en"));
 }
 

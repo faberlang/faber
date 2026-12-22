@@ -9,10 +9,10 @@ import from "norma:ir/document"
 # The JSON tree is bounded by bytes; parsing additionally caps nesting at 128.
 @ public
 class Limits {
-    let int bytes
-    let int modules
-    let int imports
-    let int providers
+    let signed bytes
+    let signed modules
+    let signed imports
+    let signed providers
 }
 
 @ public
@@ -60,8 +60,8 @@ class DocumentHandle {
 class TestFocus {
     let bool focused
     let list<string> focused_units
-    let int total_cases
-    let int focused_cases
+    let signed total_cases
+    let signed focused_cases
 }
 
 @ public
@@ -134,7 +134,7 @@ fn is_sha256_hex(string digest) → bool {
     if bs.length() ≢ 64 then return false
 
     for from bs let b {
-        let int v ← (b ↦ u8) ↦ int
+        let signed v ← (b ↦ u8) ↦ signed
         let bool is_digit ← v ≽ 48 and v ≼ 57
         let bool is_lower_hex ← v ≽ 97 and v ≼ 102
 
@@ -188,7 +188,7 @@ fn hir_encoding(Package package) → string ∪ none ⇥ PackageError {
 }
 
 @ public
-fn hir_bfab_version(Package package) → int ∪ none ⇥ PackageError {
+fn hir_bfab_version(Package package) → signed ∪ none ⇥ PackageError {
     let map<string, value> fields ← object(package.metadata)
     return optional_hir_bfab_version(fields)
 }
@@ -205,7 +205,7 @@ fn document_path(DocumentHandle handle) → string {
 }
 
 @ public
-fn select_document(DocumentHandle handle, list<b8> bytes, string tier, int max_bytes, int max_sections) → document.Selection ⇥ string {
+fn select_document(DocumentHandle handle, list<b8> bytes, string tier, signed max_bytes, signed max_sections) → document.Selection ⇥ string {
     if handle.path ≡ "" then throw "invalid document handle"
 
     return document.select(bytes, tier, max_bytes, max_sections)
@@ -236,7 +236,7 @@ class MirHandle {
     @ private
     let string owner
     @ private
-    let int definition
+    let signed definition
 }
 
 # Device documents are selectable but cannot own MIR links.
@@ -255,7 +255,7 @@ fn document_handle(Package package, string path) → DocumentHandle ⇥ PackageE
 }
 
 @ public
-fn mir_handle(Package package, string owner, int definition) → MirHandle ⇥ PackageError {
+fn mir_handle(Package package, string owner, signed definition) → MirHandle ⇥ PackageError {
     let value ? ← owner_record(package, owner)
 
     if definition ≺ 0 or definition ≻ 4294967295 then throw variant Invalid { reason = "invalid MIR owner ID" }
@@ -263,7 +263,7 @@ fn mir_handle(Package package, string owner, int definition) → MirHandle ⇥ P
     return MirHandle { graph = package.wire, owner = owner, definition = definition }
 }
 
-fn scoped_id(Package package, string owner, MirHandle handle) → int ⇥ PackageError {
+fn scoped_id(Package package, string owner, MirHandle handle) → signed ⇥ PackageError {
     if handle.graph ≢ package.wire or handle.owner ≢ owner then throw variant Invalid { reason = "foreign MIR handle" }
 
     return handle.definition
@@ -272,14 +272,14 @@ fn scoped_id(Package package, string owner, MirHandle handle) → int ⇥ Packag
 @ public
 class MirTarget {
     let string document
-    let int definition
-    let int function
+    let signed definition
+    let signed function
 }
 
 @ public
 class NominalTarget {
     let string document
-    let int definition
+    let signed definition
 }
 
 fn owner_record(Package package, string owner) → value ⇥ PackageError {
@@ -302,12 +302,12 @@ fn owner_record(Package package, string owner) → value ⇥ PackageError {
     throw variant MissingTarget { kind = "owner" }
 }
 
-fn nonnegative(value item, string key) → int ⇥ PackageError {
+fn nonnegative(value item, string key) → signed ⇥ PackageError {
     let value raw ← field(item, key)
 
-    if raw ⊭ int then throw variant Invalid { reason = "invalid MIR ID" }
+    if raw ⊭ signed then throw variant Invalid { reason = "invalid MIR ID" }
 
-    let int id ↤ raw ⊥ 0
+    let signed id ↤ raw ⊥ 0
 
     if id ≺ 0 or id ≻ 4294967295 then throw variant Invalid { reason = "invalid MIR ID" }
 
@@ -319,14 +319,14 @@ fn decimal_id(string key) → bool {
 
     if bytes.length() ≡ 0 then return false
 
-    if bytes.length() ≻ 1 and (bytes[0] ↦ u8) ↦ int ≡ 48 then return false
+    if bytes.length() ≻ 1 and (bytes[0] ↦ u8) ↦ signed ≡ 48 then return false
 
     if bytes.length() ≻ 10 then return false
 
-    mut int number ← 0
+    mut signed number ← 0
 
     for from bytes let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if b ≺ 48 or b ≻ 57 then return false
 
@@ -353,17 +353,17 @@ fn validate_edges(value record, string name, map<string, bool> documents) → vo
 
         if ¬ documents.has(path) then throw variant MissingTarget { kind = "MIR document" }
 
-        let int ? ← nonnegative(target, "definition")
+        let signed ? ← nonnegative(target, "definition")
 
         if name ≡ "mir_links" {
-            let int ? ← nonnegative(target, "function")
+            let signed ? ← nonnegative(target, "function")
         }
     }
 }
 
 @ public
 fn resolve_link(Package package, string owner, MirHandle handle) → MirTarget ⇥ PackageError {
-    let int caller_definition ← scoped_id(package, owner, handle)
+    let signed caller_definition ← scoped_id(package, owner, handle)
 
     let value record ← owner_record(package, owner)
     let map<string, value> fields ← object(record)
@@ -381,7 +381,7 @@ fn resolve_link(Package package, string owner, MirHandle handle) → MirTarget �
 
 @ public
 fn resolve_nominal(Package package, string owner, MirHandle handle) → NominalTarget ⇥ PackageError {
-    let int local_definition ← scoped_id(package, owner, handle)
+    let signed local_definition ← scoped_id(package, owner, handle)
 
     let value record ← owner_record(package, owner)
     let map<string, value> fields ← object(record)
@@ -527,16 +527,16 @@ fn optional_hir_encoding(map<string, value> fields) → string ∪ none ⇥ Pack
     return enc
 }
 
-fn optional_hir_bfab_version(map<string, value> fields) → int ∪ none ⇥ PackageError {
+fn optional_hir_bfab_version(map<string, value> fields) → signed ∪ none ⇥ PackageError {
     if ¬ fields.has("hir_bfab_version") then return null
 
     let value raw ← fields.get("hir_bfab_version")
 
     if raw ⊨ none then return null
 
-    if raw ⊭ int then throw variant Invalid { reason = "missing or invalid hir_bfab_version in package.json" }
+    if raw ⊭ signed then throw variant Invalid { reason = "missing or invalid hir_bfab_version in package.json" }
 
-    let int version ↤ raw ⊥ 0
+    let signed version ↤ raw ⊥ 0
 
     if version ≢ 1 then throw variant Invalid { reason = "unsupported BFAB version in package.json" }
 
@@ -558,17 +558,17 @@ fn optional_test_focus(map<string, value> fields) → TestFocus ∪ none ⇥ Pac
     let bool focused ↤ raw_focused ⊥ false
     let value raw_total ← field(raw, "total_cases")
 
-    if raw_total ⊭ int then throw variant Invalid { reason = "invalid test_focus total_cases" }
+    if raw_total ⊭ signed then throw variant Invalid { reason = "invalid test_focus total_cases" }
 
-    let int total_cases ↤ raw_total ⊥ 0
+    let signed total_cases ↤ raw_total ⊥ 0
 
     if total_cases ≺ 0 then throw variant Invalid { reason = "invalid test_focus total_cases" }
 
     let value raw_focused_cases ← field(raw, "focused_cases")
 
-    if raw_focused_cases ⊭ int then throw variant Invalid { reason = "invalid test_focus focused_cases" }
+    if raw_focused_cases ⊭ signed then throw variant Invalid { reason = "invalid test_focus focused_cases" }
 
-    let int focused_cases ↤ raw_focused_cases ⊥ 0
+    let signed focused_cases ↤ raw_focused_cases ⊥ 0
 
     if focused_cases ≺ 0 or focused_cases ≻ total_cases then throw variant Invalid { reason = "test_focus focused_cases exceeds total_cases" }
 
@@ -601,7 +601,7 @@ fn safe_path(string path) → bool {
     if path ≡ "" then return false
 
     for from path ↦ list<b8> let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if b ≡ 0 or b ≡ 92 or b ≡ 58 then return false
     }
@@ -644,12 +644,12 @@ fn identity_key(list<string> parts) → string {
 # The JSON parser is recursive. Bound nesting before invoking it, ignoring
 # delimiters inside strings; malformed syntax is left to the JSON parser.
 fn check_depth(list<b8> bytes) → void ⇥ PackageError {
-    mut int depth ← 0
+    mut signed depth ← 0
     mut bool quoted ← false
     mut bool escaped ← false
 
     for from bytes let raw {
-        let int b ↤ raw ↦ u8
+        let signed b ↤ raw ↦ u8
 
         if quoted {
             if escaped {
@@ -699,11 +699,11 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
     if limits.bytes ≺ 0 or wire.length() ≻ limits.bytes then throw variant Limit { resource = "bytes" }
 
     # Count UTF-8 bytes without materializing an unbounded byte list.
-    mut int size ← 0
+    mut signed size ← 0
 
     for from wire let scalar {
-        let int code ↤ scalar ↦ u32 via code
-        mut int width ← 1
+        let signed code ↤ scalar ↦ u32 via code
+        mut signed width ← 1
 
         if code ≽ 65536 {
             width ← 4
@@ -727,9 +727,9 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
 
     let value version ← field(root, "version")
 
-    if version ⊭ int then throw variant Version
+    if version ⊭ signed then throw variant Version
 
-    let int number ↤ version ⊥ 0
+    let signed number ↤ version ⊥ 0
 
     if number ≢ 1 then throw variant Version
 
@@ -744,7 +744,7 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
 
     if top.has("hir_encoding") or top.has("hir_bfab_version") {
         let string ∪ none enc ← optional_hir_encoding(top)
-        let int ∪ none ver ← optional_hir_bfab_version(top)
+        let signed ∪ none ver ← optional_hir_bfab_version(top)
 
         if enc ≡ null {
             if ver ≢ null then throw variant Invalid { reason = "hir_bfab_version requires hir_encoding = \"bfab\"" }
@@ -756,8 +756,8 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
         }
     }
 
-    mut int edges ← 0
-    mut int providers ← 0
+    mut signed edges ← 0
+    mut signed providers ← 0
 
     for from modules let module {
         let list<value> imports ← array(module, "imports")

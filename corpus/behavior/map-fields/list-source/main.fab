@@ -3,6 +3,6 @@ locale = "la"
 diagnostics = ["E0919"]
 
 +++ faber
-functio f(lista<numerus> a) → lista<numerus> {
+functio f(lista<signatus> a) → lista<signatus> {
     redde mapa ex a sit x { redde x }
 }

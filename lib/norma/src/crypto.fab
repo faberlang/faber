@@ -92,7 +92,7 @@ fn Sigma1_32(wrapping<u32> x) → wrapping<u32> {
 }
 
 @ private
-fn word32(list<u8> buf, int off) → wrapping<u32> {
+fn word32(list<u8> buf, signed off) → wrapping<u32> {
     mut wrapping<u32> w ↤ buf[off]
     w ← w ⇐ 8
     w ← w ∨ (buf[off + 1] ↦ wrapping<u32>)
@@ -104,7 +104,7 @@ fn word32(list<u8> buf, int off) → wrapping<u32> {
 }
 
 @ private
-fn schedule32(list<u8> buf, int init) → list<wrapping<u32>> {
+fn schedule32(list<u8> buf, signed init) → list<wrapping<u32>> {
     mut list<wrapping<u32>> w ← []
 
     for exclusive 16 let i {
@@ -181,7 +181,7 @@ fn serialize32(list<wrapping<u32>> h) → list<u8> {
 # The length bytes use the same wrapping extraction as serialize32.
 @ private
 fn pad32(list<b8> data) → list<u8> {
-    let int bit_len ← data.length() * 8
+    let signed bit_len ← data.length() * 8
     mut list<u8> padded ← []
 
     for exclusive data.length() let i {
@@ -195,7 +195,7 @@ fn pad32(list<b8> data) → list<u8> {
     }
 
     for exclusive 8 let i {
-        let int shift ← (7 - i) * 8
+        let signed shift ← (7 - i) * 8
         padded.append(((bit_len ⇒ shift) ↦ wrapping<u8>) ↦ u8)
     }
 
@@ -212,7 +212,7 @@ fn sha256(list<b8> data) → list<b8> {
     let list<u8> padded ← pad32(data)
     let list<wrapping<u32>> k ← K32()
     mut list<wrapping<u32>> state ← [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
-    let int n_blocks ← padded.length() / 64
+    let signed n_blocks ← padded.length() / 64
 
     for exclusive n_blocks let bi {
         let list<wrapping<u32>> w ← schedule32(padded, bi * 64)
@@ -245,7 +245,7 @@ fn Sigma1_64(wrapping<u64> x) → wrapping<u64> {
 }
 
 @ private
-fn word64(list<u8> buf, int off) → wrapping<u64> {
+fn word64(list<u8> buf, signed off) → wrapping<u64> {
     mut wrapping<u64> w ↤ buf[off]
     w ← w ⇐ 8
     w ← w ∨ (buf[off + 1] ↦ wrapping<u64>)
@@ -265,7 +265,7 @@ fn word64(list<u8> buf, int off) → wrapping<u64> {
 }
 
 @ private
-fn schedule64(list<u8> buf, int init) → list<wrapping<u64>> {
+fn schedule64(list<u8> buf, signed init) → list<wrapping<u64>> {
     mut list<wrapping<u64>> w ← []
 
     for exclusive 16 let i {
@@ -323,7 +323,7 @@ fn compress64(list<wrapping<u64>> state, list<wrapping<u64>> w, list<wrapping<u6
 
 # n_words is 8 for SHA-512 and 6 for SHA-384 truncation.
 @ private
-fn serialize64(list<wrapping<u64>> h, int n_words) → list<u8> {
+fn serialize64(list<wrapping<u64>> h, signed n_words) → list<u8> {
     mut list<u8> out ← []
 
     for exclusive n_words let i {
@@ -343,7 +343,7 @@ fn serialize64(list<wrapping<u64>> h, int n_words) → list<u8> {
 
 @ private
 fn pad64(list<b8> data) → list<u8> {
-    let int bit_len ← data.length() * 8
+    let signed bit_len ← data.length() * 8
     mut list<u8> padded ← []
 
     for exclusive data.length() let i {
@@ -362,7 +362,7 @@ fn pad64(list<b8> data) → list<u8> {
     }
 
     for exclusive 8 let i {
-        let int shift ← (7 - i) * 8
+        let signed shift ← (7 - i) * 8
         padded.append(((bit_len ⇒ shift) ↦ wrapping<u8>) ↦ u8)
     }
 
@@ -375,11 +375,11 @@ fn K64() → list<wrapping<u64>> {
 }
 
 @ private
-fn sha512_engine(list<b8> data, list<wrapping<u64>> iv, int n_words) → list<b8> {
+fn sha512_engine(list<b8> data, list<wrapping<u64>> iv, signed n_words) → list<b8> {
     let list<u8> padded ← pad64(data)
     let list<wrapping<u64>> k ← K64()
     mut list<wrapping<u64>> state ← copy iv
-    let int n_blocks ← padded.length() / 128
+    let signed n_blocks ← padded.length() / 128
 
     for exclusive n_blocks let bi {
         let list<wrapping<u64>> w ← schedule64(padded, bi * 128)
@@ -407,7 +407,7 @@ fn sha384(list<b8> data) → list<b8> {
 # MESSAGE AUTHENTICATION
 # =========================================================================
 @ private
-fn validate_hmac_lengths(int key_len, int data_len) → void ⇥ string {
+fn validate_hmac_lengths(signed key_len, signed data_len) → void ⇥ string {
     if data_len ≻ 67108864 then throw "norma:crypto.hmac: input exceeds 67108864-byte limit"
 
     if key_len ≻ 1048576 then throw "norma:crypto.hmac: key exceeds 1048576-byte limit"
@@ -418,7 +418,7 @@ fn validate_hmac_lengths(int key_len, int data_len) → void ⇥ string {
 fn hmac<via Alg ∈ DigestAlg>(list<b8> key, list<b8> data) → list<b8> ⇥ string {
     validate_hmac_lengths(key.length(), data.length())
 
-    let int block
+    let signed block
 
     match Alg {
         case sha256 then block ← 64
@@ -438,16 +438,16 @@ fn hmac<via Alg ∈ DigestAlg>(list<b8> key, list<b8> data) → list<b8> ⇥ str
 }
 
 @ private
-fn byte_int(list<b8> src, int i) → int {
-    return (src.get(i) ⁇ 0 ∷ b8 ↦ u8) ↦ int
+fn byte_int(list<b8> src, signed i) → signed {
+    return (src.get(i) ⁇ 0 ∷ b8 ↦ u8) ↦ signed
 }
 
 @ private
-fn xor_pad(list<b8> key, int block, int mask) → list<b8> {
+fn xor_pad(list<b8> key, signed block, signed mask) → list<b8> {
     mut list<u8> out ← []
 
     for exclusive block let i {
-        mut int b ← 0
+        mut signed b ← 0
 
         if i ≺ key.length() then b ← byte_int(key, i)
 
@@ -473,44 +473,44 @@ fn concat_bytes(list<b8> a, list<b8> b) → list<b8> {
 # >800,000x below i64 overflow). Operates exclusively on public inputs
 # (public key, message, signature) with zero host routes or FFI.
 class EdPoint {
-    let list<int> x
-    let list<int> y
-    let list<int> z
-    let list<int> t
+    let list<signed> x
+    let list<signed> y
+    let list<signed> z
+    let list<signed> t
 }
 
 @ private
-fn ed_p() → list<int> {
+fn ed_p() → list<signed> {
     return [65517, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 32767]
 }
 
 @ private
-fn ed_d() → list<int> {
+fn ed_d() → list<signed> {
     return [30883, 4953, 19914, 30187, 55467, 16705, 2637, 112, 59544, 30585, 16505, 36039, 65139, 11119, 27886, 20995]
 }
 
 @ private
-fn ed_d2() → list<int> {
+fn ed_d2() → list<signed> {
     return [61785, 9906, 39828, 60374, 45398, 33411, 5274, 224, 53552, 61171, 33010, 6542, 64743, 22239, 55772, 9222]
 }
 
 @ private
-fn ed_sqrt_m1() → list<int> {
+fn ed_sqrt_m1() → list<signed> {
     return [41136, 18958, 6951, 50414, 58488, 44335, 6150, 12099, 55207, 15867, 153, 11085, 57099, 20417, 9344, 11139]
 }
 
 @ private
-fn ed_l() → list<int> {
+fn ed_l() → list<signed> {
     return [54253, 23797, 25370, 22546, 40150, 41719, 63966, 5342, 0, 0, 0, 0, 0, 0, 0, 4096]
 }
 
 @ private
-fn fe_zero() → list<int> {
+fn fe_zero() → list<signed> {
     return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 }
 
 @ private
-fn fe_one() → list<int> {
+fn fe_one() → list<signed> {
     return [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 }
 
@@ -525,9 +525,9 @@ fn ed_identity() → EdPoint {
 }
 
 @ private
-fn limbs_gte(list<int> a, list<int> b) → bool {
+fn limbs_gte(list<signed> a, list<signed> b) → bool {
     for exclusive 16 let step {
-        let int i ← 15 - step
+        let signed i ← 15 - step
 
         if a[i] ≻ b[i] then return true
 
@@ -538,12 +538,12 @@ fn limbs_gte(list<int> a, list<int> b) → bool {
 }
 
 @ private
-fn limbs_sub(list<int> a, list<int> b) → list<int> {
-    mut list<int> out ← fe_zero()
-    mut int borrow ← 0
+fn limbs_sub(list<signed> a, list<signed> b) → list<signed> {
+    mut list<signed> out ← fe_zero()
+    mut signed borrow ← 0
 
     for exclusive 16 let i {
-        mut int diff ← a[i] - b[i] - borrow
+        mut signed diff ← a[i] - b[i] - borrow
 
         if diff ≺ 0 {
             diff ← diff + 65536
@@ -560,34 +560,34 @@ fn limbs_sub(list<int> a, list<int> b) → list<int> {
 }
 
 @ private
-fn fe_carry_inplace(mut list<int> o) → void {
+fn fe_carry_inplace(mut list<signed> o) → void {
     for exclusive 15 let i {
-        let int c ← o[i] / 65536
+        let signed c ← o[i] / 65536
         o[i] ← o[i] - c * 65536
         o[i + 1] ← o[i + 1] + c
     }
 
-    let int c15 ← o[15] / 65536
+    let signed c15 ← o[15] / 65536
     o[15] ← o[15] - c15 * 65536
     o[0] ← o[0] + c15 * 38
 }
 
 @ private
-fn fe_canonical(list<int> a) → list<int> {
-    mut list<int> o ← copy a
+fn fe_canonical(list<signed> a) → list<signed> {
+    mut list<signed> o ← copy a
     fe_carry_inplace(mut o)
     fe_carry_inplace(mut o)
-    let int hi ← o[15] / 32768
+    let signed hi ← o[15] / 32768
     o[15] ← o[15] - hi * 32768
     o[0] ← o[0] + hi * 19
 
     for exclusive 15 let i {
-        let int c ← o[i] / 65536
+        let signed c ← o[i] / 65536
         o[i] ← o[i] - c * 65536
         o[i + 1] ← o[i + 1] + c
     }
 
-    let list<int> p ← ed_p()
+    let list<signed> p ← ed_p()
 
     if limbs_gte(o, p) then return limbs_sub(o, p)
 
@@ -595,50 +595,50 @@ fn fe_canonical(list<int> a) → list<int> {
 }
 
 @ private
-fn fe_add(list<int> a, list<int> b) → list<int> {
-    mut list<int> o ← [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3], a[4] + b[4], a[5] + b[5], a[6] + b[6], a[7] + b[7], a[8] + b[8], a[9] + b[9], a[10] + b[10], a[11] + b[11], a[12] + b[12], a[13] + b[13], a[14] + b[14], a[15] + b[15]]
+fn fe_add(list<signed> a, list<signed> b) → list<signed> {
+    mut list<signed> o ← [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3], a[4] + b[4], a[5] + b[5], a[6] + b[6], a[7] + b[7], a[8] + b[8], a[9] + b[9], a[10] + b[10], a[11] + b[11], a[12] + b[12], a[13] + b[13], a[14] + b[14], a[15] + b[15]]
     fe_carry_inplace(mut o)
     return o
 }
 
 @ private
-fn fe_sub(list<int> a, list<int> b) → list<int> {
-    mut list<int> o ← [a[0] + 130996 - b[0], a[1] + 131070 - b[1], a[2] + 131070 - b[2], a[3] + 131070 - b[3], a[4] + 131070 - b[4], a[5] + 131070 - b[5], a[6] + 131070 - b[6], a[7] + 131070 - b[7], a[8] + 131070 - b[8], a[9] + 131070 - b[9], a[10] + 131070 - b[10], a[11] + 131070 - b[11], a[12] + 131070 - b[12], a[13] + 131070 - b[13], a[14] + 131070 - b[14], a[15] + 131070 - b[15]]
+fn fe_sub(list<signed> a, list<signed> b) → list<signed> {
+    mut list<signed> o ← [a[0] + 130996 - b[0], a[1] + 131070 - b[1], a[2] + 131070 - b[2], a[3] + 131070 - b[3], a[4] + 131070 - b[4], a[5] + 131070 - b[5], a[6] + 131070 - b[6], a[7] + 131070 - b[7], a[8] + 131070 - b[8], a[9] + 131070 - b[9], a[10] + 131070 - b[10], a[11] + 131070 - b[11], a[12] + 131070 - b[12], a[13] + 131070 - b[13], a[14] + 131070 - b[14], a[15] + 131070 - b[15]]
     fe_carry_inplace(mut o)
     return o
 }
 
 @ private
-fn fe_neg(list<int> a) → list<int> {
+fn fe_neg(list<signed> a) → list<signed> {
     return fe_sub(fe_zero(), a)
 }
 
 @ private
-fn fe_mul(list<int> a, list<int> b) → list<int> {
-    mut list<int> t ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+fn fe_mul(list<signed> a, list<signed> b) → list<signed> {
+    mut list<signed> t ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
     for exclusive 16 let i {
-        let int ai ← a[i]
+        let signed ai ← a[i]
 
         for exclusive 16 let j {
             t[i + j] ← t[i + j] + ai * b[j]
         }
     }
 
-    mut list<int> o ← [t[0] + 38 * t[16], t[1] + 38 * t[17], t[2] + 38 * t[18], t[3] + 38 * t[19], t[4] + 38 * t[20], t[5] + 38 * t[21], t[6] + 38 * t[22], t[7] + 38 * t[23], t[8] + 38 * t[24], t[9] + 38 * t[25], t[10] + 38 * t[26], t[11] + 38 * t[27], t[12] + 38 * t[28], t[13] + 38 * t[29], t[14] + 38 * t[30], t[15]]
+    mut list<signed> o ← [t[0] + 38 * t[16], t[1] + 38 * t[17], t[2] + 38 * t[18], t[3] + 38 * t[19], t[4] + 38 * t[20], t[5] + 38 * t[21], t[6] + 38 * t[22], t[7] + 38 * t[23], t[8] + 38 * t[24], t[9] + 38 * t[25], t[10] + 38 * t[26], t[11] + 38 * t[27], t[12] + 38 * t[28], t[13] + 38 * t[29], t[14] + 38 * t[30], t[15]]
     fe_carry_inplace(mut o)
     fe_carry_inplace(mut o)
     return o
 }
 
 @ private
-fn fe_sq(list<int> a) → list<int> {
+fn fe_sq(list<signed> a) → list<signed> {
     return fe_mul(a, a)
 }
 
 @ private
-fn fe_sqn(list<int> a, int n) → list<int> {
-    mut list<int> acc ← copy a
+fn fe_sqn(list<signed> a, signed n) → list<signed> {
+    mut list<signed> acc ← copy a
 
     for exclusive n {
         acc ← fe_mul(acc, acc)
@@ -648,9 +648,9 @@ fn fe_sqn(list<int> a, int n) → list<int> {
 }
 
 @ private
-fn fe_eq(list<int> a, list<int> b) → bool {
-    let list<int> ca ← fe_canonical(a)
-    let list<int> cb ← fe_canonical(b)
+fn fe_eq(list<signed> a, list<signed> b) → bool {
+    let list<signed> ca ← fe_canonical(a)
+    let list<signed> cb ← fe_canonical(b)
 
     for exclusive 16 let i {
         if ca[i] ≢ cb[i] then return false
@@ -660,35 +660,35 @@ fn fe_eq(list<int> a, list<int> b) → bool {
 }
 
 @ private
-fn fe_is_zero(list<int> a) → bool {
+fn fe_is_zero(list<signed> a) → bool {
     return fe_eq(a, fe_zero())
 }
 
 # Raise z to (p - 5) / 8 = 2^252 - 3 via standard 11-mul addition chain.
 @ private
-fn fe_pow2523(list<int> z) → list<int> {
-    let list<int> t0 ← fe_sq(z)
-    let list<int> t1 ← fe_sq(fe_sq(t0))
-    let list<int> t2 ← fe_mul(z, t1)
-    let list<int> t3 ← fe_mul(t0, t2)
-    let list<int> t5 ← fe_mul(t2, fe_sq(t3))
-    let list<int> t6 ← fe_mul(fe_sqn(t5, 5), t5)
-    let list<int> t7 ← fe_mul(fe_sqn(t6, 10), t6)
-    let list<int> t8 ← fe_mul(fe_sqn(t7, 20), t7)
-    let list<int> t9 ← fe_mul(fe_sqn(t8, 10), t6)
-    let list<int> t10 ← fe_mul(fe_sqn(t9, 50), t9)
-    let list<int> t11 ← fe_mul(fe_sqn(t10, 100), t10)
-    let list<int> t12 ← fe_mul(fe_sqn(t11, 50), t9)
+fn fe_pow2523(list<signed> z) → list<signed> {
+    let list<signed> t0 ← fe_sq(z)
+    let list<signed> t1 ← fe_sq(fe_sq(t0))
+    let list<signed> t2 ← fe_mul(z, t1)
+    let list<signed> t3 ← fe_mul(t0, t2)
+    let list<signed> t5 ← fe_mul(t2, fe_sq(t3))
+    let list<signed> t6 ← fe_mul(fe_sqn(t5, 5), t5)
+    let list<signed> t7 ← fe_mul(fe_sqn(t6, 10), t6)
+    let list<signed> t8 ← fe_mul(fe_sqn(t7, 20), t7)
+    let list<signed> t9 ← fe_mul(fe_sqn(t8, 10), t6)
+    let list<signed> t10 ← fe_mul(fe_sqn(t9, 50), t9)
+    let list<signed> t11 ← fe_mul(fe_sqn(t10, 100), t10)
+    let list<signed> t12 ← fe_mul(fe_sqn(t11, 50), t9)
     return fe_mul(fe_sqn(t12, 2), z)
 }
 
 @ private
-fn bytes32_to_limbs(list<b8> src, int offset) → list<int> {
-    mut list<int> o ← fe_zero()
+fn bytes32_to_limbs(list<b8> src, signed offset) → list<signed> {
+    mut list<signed> o ← fe_zero()
 
     for exclusive 16 let i {
-        let int lo ← byte_int(src, offset + i * 2)
-        let int hi ← byte_int(src, offset + i * 2 + 1)
+        let signed lo ← byte_int(src, offset + i * 2)
+        let signed hi ← byte_int(src, offset + i * 2 + 1)
         o[i] ← lo + hi * 256
     }
 
@@ -696,21 +696,21 @@ fn bytes32_to_limbs(list<b8> src, int offset) → list<int> {
 }
 
 @ private
-fn point_decode(list<b8> src, int offset) → EdPoint ∪ none {
-    mut list<int> y ← bytes32_to_limbs(src, offset)
-    let int x_sign ← y[15] / 32768
+fn point_decode(list<b8> src, signed offset) → EdPoint ∪ none {
+    mut list<signed> y ← bytes32_to_limbs(src, offset)
+    let signed x_sign ← y[15] / 32768
     y[15] ← y[15] - x_sign * 32768
 
     if limbs_gte(y, ed_p()) then return null
 
-    let list<int> y2 ← fe_sq(y)
-    let list<int> u ← fe_sub(y2, fe_one())
-    let list<int> v ← fe_add(fe_mul(ed_d(), y2), fe_one())
-    let list<int> v3 ← fe_mul(fe_sq(v), v)
-    let list<int> v7 ← fe_mul(fe_sq(v3), v)
-    mut list<int> x ← fe_mul(fe_mul(u, v3), fe_pow2523(fe_mul(u, v7)))
+    let list<signed> y2 ← fe_sq(y)
+    let list<signed> u ← fe_sub(y2, fe_one())
+    let list<signed> v ← fe_add(fe_mul(ed_d(), y2), fe_one())
+    let list<signed> v3 ← fe_mul(fe_sq(v), v)
+    let list<signed> v7 ← fe_mul(fe_sq(v3), v)
+    mut list<signed> x ← fe_mul(fe_mul(u, v3), fe_pow2523(fe_mul(u, v7)))
 
-    let list<int> vx2 ← fe_mul(v, fe_sq(x))
+    let list<signed> vx2 ← fe_mul(v, fe_sq(x))
 
     if ¬ fe_eq(vx2, u) {
         if fe_eq(vx2, fe_neg(u)) {
@@ -733,28 +733,28 @@ fn point_decode(list<b8> src, int offset) → EdPoint ∪ none {
 # Complete extended twisted Edwards addition (RFC 8032 §5.1.4).
 @ private
 fn point_add(EdPoint p, EdPoint q) → EdPoint {
-    let list<int> a ← fe_mul(fe_sub(p.y, p.x), fe_sub(q.y, q.x))
-    let list<int> b ← fe_mul(fe_add(p.y, p.x), fe_add(q.y, q.x))
-    let list<int> c ← fe_mul(fe_mul(p.t, ed_d2()), q.t)
-    let list<int> d ← fe_mul(fe_add(p.z, p.z), q.z)
-    let list<int> e ← fe_sub(b, a)
-    let list<int> f ← fe_sub(d, c)
-    let list<int> g ← fe_add(d, c)
-    let list<int> h ← fe_add(b, a)
+    let list<signed> a ← fe_mul(fe_sub(p.y, p.x), fe_sub(q.y, q.x))
+    let list<signed> b ← fe_mul(fe_add(p.y, p.x), fe_add(q.y, q.x))
+    let list<signed> c ← fe_mul(fe_mul(p.t, ed_d2()), q.t)
+    let list<signed> d ← fe_mul(fe_add(p.z, p.z), q.z)
+    let list<signed> e ← fe_sub(b, a)
+    let list<signed> f ← fe_sub(d, c)
+    let list<signed> g ← fe_add(d, c)
+    let list<signed> h ← fe_add(b, a)
     return EdPoint { x ← fe_mul(e, f), y ← fe_mul(g, h), z ← fe_mul(f, g), t ← fe_mul(e, h) }
 }
 
 # Dedicated extended twisted Edwards doubling (RFC 8032 §5.1.4).
 @ private
 fn point_double(EdPoint p) → EdPoint {
-    let list<int> a ← fe_sq(p.x)
-    let list<int> b ← fe_sq(p.y)
-    let list<int> z2 ← fe_sq(p.z)
-    let list<int> c ← fe_add(z2, z2)
-    let list<int> h ← fe_add(a, b)
-    let list<int> e ← fe_sub(h, fe_sq(fe_add(p.x, p.y)))
-    let list<int> g ← fe_sub(a, b)
-    let list<int> f ← fe_add(c, g)
+    let list<signed> a ← fe_sq(p.x)
+    let list<signed> b ← fe_sq(p.y)
+    let list<signed> z2 ← fe_sq(p.z)
+    let list<signed> c ← fe_add(z2, z2)
+    let list<signed> h ← fe_add(a, b)
+    let list<signed> e ← fe_sub(h, fe_sq(fe_add(p.x, p.y)))
+    let list<signed> g ← fe_sub(a, b)
+    let list<signed> f ← fe_add(c, g)
     return EdPoint { x ← fe_mul(e, f), y ← fe_mul(g, h), z ← fe_mul(f, g), t ← fe_mul(e, h) }
 }
 
@@ -764,22 +764,22 @@ fn point_neg(EdPoint p) → EdPoint {
 }
 
 @ private
-fn limbs_bit(list<int> s, int bit_idx) → int {
-    let int limb ← s[bit_idx / 16]
+fn limbs_bit(list<signed> s, signed bit_idx) → signed {
+    let signed limb ← s[bit_idx / 16]
     return (limb ⇒ (bit_idx % 16)) ∧ 1
 }
 
 # Shamir's trick: compute [s]B + [k]P in a single 256-bit doubling pass.
 @ private
-fn point_double_mul(list<int> s, EdPoint b, list<int> k, EdPoint p) → EdPoint {
+fn point_double_mul(list<signed> s, EdPoint b, list<signed> k, EdPoint p) → EdPoint {
     let EdPoint bp ← point_add(b, p)
     mut EdPoint acc ← ed_identity()
 
     for exclusive 256 let step {
-        let int idx ← 255 - step
+        let signed idx ← 255 - step
         acc ← point_double(acc)
-        let int bs ← limbs_bit(s, idx)
-        let int bk ← limbs_bit(k, idx)
+        let signed bs ← limbs_bit(s, idx)
+        let signed bk ← limbs_bit(k, idx)
 
         if bs ≡ 1 and bk ≡ 1 {
             acc ← point_add(acc, bp)
@@ -796,12 +796,12 @@ fn point_double_mul(list<int> s, EdPoint b, list<int> k, EdPoint p) → EdPoint 
 }
 
 @ private
-fn limbs_shl1_add(list<int> a, int bit) → list<int> {
-    mut list<int> out ← fe_zero()
-    mut int carry ← bit
+fn limbs_shl1_add(list<signed> a, signed bit) → list<signed> {
+    mut list<signed> out ← fe_zero()
+    mut signed carry ← bit
 
     for exclusive 16 let i {
-        let int v ← a[i] * 2 + carry
+        let signed v ← a[i] * 2 + carry
         carry ← v / 65536
         out[i] ← v - carry * 65536
     }
@@ -810,14 +810,14 @@ fn limbs_shl1_add(list<int> a, int bit) → list<int> {
 }
 
 @ private
-fn scalar_mod_l(list<b8> hash64) → list<int> {
-    let list<int> l ← ed_l()
-    mut list<int> acc ← fe_zero()
+fn scalar_mod_l(list<b8> hash64) → list<signed> {
+    let list<signed> l ← ed_l()
+    mut list<signed> acc ← fe_zero()
 
     for exclusive 512 let step {
-        let int bit_idx ← 511 - step
-        let int b ← byte_int(hash64, bit_idx / 8)
-        let int bit ← (b ⇒ (bit_idx % 8)) ∧ 1
+        let signed bit_idx ← 511 - step
+        let signed b ← byte_int(hash64, bit_idx / 8)
+        let signed bit ← (b ⇒ (bit_idx % 8)) ∧ 1
         acc ← limbs_shl1_add(acc, bit)
 
         if limbs_gte(acc, l) then acc ← limbs_sub(acc, l)
@@ -844,7 +844,7 @@ fn verify_ed25519(list<b8> public_key, list<b8> message, list<b8> signature) →
 
     if message.length() ≻ 67108800 then return false
 
-    let list<int> s ← bytes32_to_limbs(signature, 32)
+    let list<signed> s ← bytes32_to_limbs(signature, 32)
 
     if limbs_gte(s, ed_l()) then return false
 
@@ -871,7 +871,7 @@ fn verify_ed25519(list<b8> public_key, list<b8> message, list<b8> signature) →
     }
 
     let list<b8> hram ← sha512(concat_bytes(concat_bytes(r_bytes, public_key), message))
-    let list<int> k ← scalar_mod_l(hram)
+    let list<signed> k ← scalar_mod_l(hram)
 
     # Check [S]B + [k](-A) == R (equivalent to [S]B == R + [k]A).
     let EdPoint lhs ← point_double_mul(s, ed_base(), k, point_neg(a))
@@ -883,16 +883,16 @@ import from "./crypto" let crypto
 
 describe "Ed25519 field subtraction" {
     test "top limb remains unsigned and subtraction stays congruent" {
-        let list<int> a ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-        let list<int> b ← [65534, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535]
-        let list<int> result ← fe_sub(fe_mul(a, fe_one()), fe_mul(b, fe_one()))
+        let list<signed> a ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        let list<signed> b ← [65534, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535]
+        let list<signed> result ← fe_sub(fe_mul(a, fe_one()), fe_mul(b, fe_one()))
         for exclusive 16 let i {
             assert result[i] ≽ 0
             assert result[i] ≺ 65536
         }
         # 0 - (2^256 - 2) == -36 modulo 2^255 - 19.
-        let list<int> expected ← [65481, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 32767]
-        let list<int> canonical ← fe_canonical(result)
+        let list<signed> expected ← [65481, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 65535, 32767]
+        let list<signed> canonical ← fe_canonical(result)
         for exclusive 16 let i {
             assert canonical[i] ≡ expected[i]
         }

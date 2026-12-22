@@ -220,10 +220,10 @@ fn cl_36_p0_fn352(mut radix_kir_math_types.Builder cb0_c0, list<radix_kir_math_t
     t7 ← t9
     t6 ← fn_word(t7)
     acc ← radix_kir_math_ir.fn_u64(mut cb0_c0, t6)
-    mut int __it_idx_1 ← 0
+    mut signed __it_idx_1 ← 0
 
     for ∞ {
-        if __it_idx_1 ≺ cb0_c1.length() and __it_idx_1 ≺ 16 ↦ int ⊥ 0 {
+        if __it_idx_1 ≺ cb0_c1.length() and __it_idx_1 ≺ 16 ↦ signed ⊥ 0 {
             let _ __it_el_2 ← cb0_c1[__it_idx_1]
             t18 ← radix_kir_math_types.Tuple2_u64_V { f0 ← __it_idx_1 ↦ u64 ⊥ 0, f1 ← __it_el_2 }
             __it_idx_1 ↑
@@ -293,7 +293,7 @@ fn add_carry(mut radix_kir_math_types.Builder b, radix_kir_math_types.V a, radix
 fn leading_zeros(mut radix_kir_math_types.Builder b, radix_kir_math_types.V x) → radix_kir_math_types.V {
     mut bool __cf_brk ← false
     mut bool __cf_cont ← false
-    mut int __cf_lvl ← 0
+    mut signed __cf_lvl ← 0
     mut radix_kir_math_types.V t0
     mut radix_kir_math_types.V zero
     mut radix_kir_math_types.V l_count
@@ -339,7 +339,7 @@ fn leading_zeros(mut radix_kir_math_types.Builder b, radix_kir_math_types.V x) �
     l_count ← radix_kir_math_ir.fn_u32(mut b, 0)
     y ← x
     t9 ← [32, 16, 8, 4, 2, 1]
-    mut int __it_idx_1 ← 0
+    mut signed __it_idx_1 ← 0
 
     for ∞ {
         for ∞ {
@@ -798,8 +798,8 @@ fn reduce_large(mut radix_kir_math_types.Builder b, radix_kir_math_types.V abs_x
     t40 ← sixty_three
     u ← radix_kir_math_ir.fn_and(mut b, t39, t40)
     mut list<radix_kir_math_types.V> __col_1 ← []
-    mut int __itv_1 ← 0 ↦ int ⊥ 0
-    let int __itv_end_1 ← ((16 ↦ int ⊥ 0) + 1) ↦ int ⊥ 0
+    mut signed __itv_1 ← 0 ↦ signed ⊥ 0
+    let signed __itv_end_1 ← ((16 ↦ signed ⊥ 0) + 1) ↦ signed ⊥ 0
 
     for ∞ while __itv_1 ≺ __itv_end_1 {
         __col_1.append(cl_34_p0_fn351(mut b, i0, radix_kir_math_types.Tuple1_u32 { f0 ← __itv_1 ↦ u32 ⊥ 0 }))
@@ -808,8 +808,8 @@ fn reduce_large(mut radix_kir_math_types.Builder b, radix_kir_math_types.V abs_x
 
     is_index ← __col_1
     mut list<radix_kir_math_types.V> __col_2 ← []
-    mut int __itv_2 ← 0 ↦ int ⊥ 0
-    let int __itv_end_2 ← 4 ↦ int ⊥ 0
+    mut signed __itv_2 ← 0 ↦ signed ⊥ 0
+    let signed __itv_end_2 ← 4 ↦ signed ⊥ 0
 
     for ∞ while __itv_2 ≺ __itv_end_2 {
         __col_2.append(cl_36_p0_fn352(mut b, is_index, radix_kir_math_types.Tuple1_u64 { f0 ← __itv_2 ↦ u64 ⊥ 0 }))
@@ -817,13 +817,13 @@ fn reduce_large(mut radix_kir_math_types.Builder b, radix_kir_math_types.V abs_x
     }
 
     l_words ← __col_2
-    t59 ← l_words[0 ↦ int ⊥ 0]
+    t59 ← l_words[0 ↦ signed ⊥ 0]
     t58 ← t59
-    t62 ← l_words[1 ↦ int ⊥ 0]
+    t62 ← l_words[1 ↦ signed ⊥ 0]
     t61 ← t62
-    t65 ← l_words[2 ↦ int ⊥ 0]
+    t65 ← l_words[2 ↦ signed ⊥ 0]
     t64 ← t65
-    t68 ← l_words[3 ↦ int ⊥ 0]
+    t68 ← l_words[3 ↦ signed ⊥ 0]
     t67 ← t68
     t57 ← radix_kir_math_types.Tuple4_V_V_V_V { f0 ← t58, f1 ← t61, f2 ← t64, f3 ← t67 }
     wa ← t57.f0
@@ -1228,7 +1228,7 @@ fn guarded__tup_V_V_V_trig_cb_38(mut radix_kir_math_types.Builder l_self, radix_
     t46 ← l_len
     t44 ← radix_kir_math_types.mk_Op_Guard(t45, t46)
     t49 ← l_at
-    l_self.ops[t49 ↦ int ⊥ 0] ← t44
+    l_self.ops[t49 ↦ signed ⊥ 0] ← t44
     t0 ← result
     return t0
 
@@ -1279,8 +1279,8 @@ fn sin_coefficients() → list<f64> {
     mut f64 t36 ← 0.0
     factorial ← ((4618441417868443648 ↦ u64) ↦ b64) ↦ f64
     coefficients ← []
-    mut int __it_cur_1 ← 0 ↦ int ⊥ 0
-    let int __it_end_1 ← 10 ↦ int ⊥ 0
+    mut signed __it_cur_1 ← 0 ↦ signed ⊥ 0
+    let signed __it_end_1 ← 10 ↦ signed ⊥ 0
 
     for ∞ {
         if __it_cur_1 ≺ __it_end_1 {
@@ -1376,8 +1376,8 @@ fn cos_coefficients() → list<f64> {
     mut f64 t36 ← 0.0
     factorial ← ((4627448617123184640 ↦ u64) ↦ b64) ↦ f64
     coefficients ← []
-    mut int __it_cur_1 ← 0 ↦ int ⊥ 0
-    let int __it_end_1 ← 9 ↦ int ⊥ 0
+    mut signed __it_cur_1 ← 0 ↦ signed ⊥ 0
+    let signed __it_end_1 ← 9 ↦ signed ⊥ 0
 
     for ∞ {
         if __it_cur_1 ≺ __it_end_1 {
@@ -1721,7 +1721,7 @@ fn circular_trig(list<bool> outputs) → radix_kir_math_types.Prog {
         t165 ← outputs.length() ↦ wrapping<u64>
         results ← []
         t168 ← outputs
-        mut int __it_idx_1 ← 0
+        mut signed __it_idx_1 ← 0
 
         for ∞ {
             if __it_idx_1 ≺ t168.length() {

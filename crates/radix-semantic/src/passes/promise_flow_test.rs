@@ -274,7 +274,7 @@ fn promise_flow_corpus_cases() {
 #[test]
 fn promise_return_thread_reports_before_later_read() {
     let source = r#"
-functio fetch() fiet → numerus ⇥ textus { iace "bad" }
+functio fetch() fiet → signatus ⇥ textus { iace "bad" }
 functio consume(fiet<numerus ⇥ textus> p) → bivalens { redde consume(p) }
 functio test() → vacuum {
     sit fiet<numerus ⇥ textus> pending ← fetch()
@@ -341,9 +341,9 @@ fn promise_finite_guard_exhaustion() {
     ] {
         let source = format!(
             r#"
-functio fetch() fiet → numerus ⇥ textus {{ iace "bad" }}
+functio fetch() fiet → signatus ⇥ textus {{ iace "bad" }}
 functio consume(fiet<numerus ⇥ textus> p) → bivalens {{ redde consume(p) }}
-functio test(lista<numerus> xs, lista<numerus> ys) {{
+functio test(lista<signatus> xs, lista<signatus> ys) {{
     varia fiet<numerus ⇥ textus> pending ← fetch()
     {initial_read}
     {head} dum consume(pending) {{

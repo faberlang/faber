@@ -54,8 +54,8 @@ import from "norma:console"
 #   so it aborts the run where the index is evaluated.
 
 main {
-    let list<int> xs ← [10, 20, 30]
-    mut int n ← 9
+    let list<signed> xs ← [10, 20, 30]
+    mut signed n ← 9
     console.out ⇇ "§\n"("before")
     console.out ⇇ "§\n"(xs[0 ‥ n])
     console.out ⇇ "§\n"("after")

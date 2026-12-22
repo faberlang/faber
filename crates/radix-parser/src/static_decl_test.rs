@@ -15,7 +15,7 @@ use radix_lexer::{KeywordPack, TokenKind, lex_with_locale_pack};
 use radix_syntax::StmtKind;
 
 /// English surface for the words these tests use: `static` is the pack's
-/// `generis` row, `const` the `fixum` row, `int` the `number` type.
+/// `generis` row, `const` the `fixum` row, `signed` the `number` type.
 struct EnStaticPack;
 
 impl KeywordPack for EnStaticPack {
@@ -38,7 +38,7 @@ impl KeywordPack for EnStaticPack {
     }
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
-        (text == "int").then_some("numerus")
+        (text == "signed").then_some("signatus")
     }
 
     fn keyword_suggestion(&self, _text: &str) -> Option<String> {
@@ -72,14 +72,14 @@ fn assert_retired(result: &ParseResult, keyword: &str, name: &str) {
 
 #[test]
 fn latin_top_level_static_is_retired() {
-    let result = parse_program_la("generis numerus LIMES = 4 * 1024");
+    let result = parse_program_la("generis signatus LIMES = 4 * 1024");
     assert_retired(&result, "generis", "LIMES");
     assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
 }
 
 #[test]
 fn english_top_level_static_reports_the_pack_spelling() {
-    let result = parse_en("static int LIMES = 4096");
+    let result = parse_en("static signed LIMES = 4096");
     assert_retired(&result, "static", "LIMES");
 }
 
@@ -93,7 +93,7 @@ fn annotated_static_is_retired() {
 fn retired_static_with_arrow_initializer_is_still_one_retirement_error() {
     // The retirement answer replaces the old per-shape errors: whatever the
     // old spelling got wrong, the user is told the declaration is gone.
-    let result = parse_program_la("generis numerus L ← 4");
+    let result = parse_program_la("generis signatus L ← 4");
     assert_retired(&result, "generis", "L");
     assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
 }
@@ -101,7 +101,7 @@ fn retired_static_with_arrow_initializer_is_still_one_retirement_error() {
 #[test]
 fn retired_static_inside_a_block_is_the_same_diagnostic() {
     let result =
-        parse_program_la("functio f() → numerus {\n    generis numerus L = 4\n    redde 1\n}");
+        parse_program_la("functio f() → signatus {\n    generis signatus L = 4\n    redde 1\n}");
     assert_retired(&result, "generis", "L");
     assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
 }
@@ -109,7 +109,7 @@ fn retired_static_inside_a_block_is_the_same_diagnostic() {
 #[test]
 fn recovery_resumes_after_the_retired_declaration() {
     let result = parse_program_la(
-        "generis numerus A = 1\nfixum numerus B = 2\nfunctio f() → vacuum { tacet }\nfixum numerus C = 3",
+        "generis signatus A = 1\nfixum signatus B = 2\nfunctio f() → vacuum { tacet }\nfixum signatus C = 3",
     );
     assert_retired(&result, "generis", "A");
     let program = result.program.as_ref().expect("program");
@@ -132,15 +132,16 @@ fn generis_before_a_non_type_stays_an_identifier() {
 
 #[test]
 fn module_constant_is_the_replacement() {
-    let _ = parse_ok_la("fixum numerus LIMES = 4 * 1024");
-    let result = parse_en("const int LIMES = 4096");
+    let _ = parse_ok_la("fixum signatus LIMES = 4 * 1024");
+    let result = parse_en("const signed LIMES = 4096");
     assert!(result.success(), "{:?}", result.errors);
 }
 
 #[test]
 fn static_genus_member_is_retired_as_a_member_not_a_declaration() {
-    let result =
-        parse_program_la("genus Capsa {\n    generis numerus MAXIMUM = 8\n    varia numerus n\n}");
+    let result = parse_program_la(
+        "genus Capsa {\n    generis signatus MAXIMUM = 8\n    varia signatus n\n}",
+    );
     assert!(
         result.errors.iter().any(|err| crate::test_support::has_id(
             err,
@@ -157,12 +158,12 @@ fn static_genus_member_is_retired_as_a_member_not_a_declaration() {
         "{:?}",
         result.errors
     );
-    let _ = parse_ok_la("genus Capsa {\n    fixum numerus MAXIMUM = 8\n    varia numerus n\n}");
+    let _ = parse_ok_la("genus Capsa {\n    fixum signatus MAXIMUM = 8\n    varia signatus n\n}");
 }
 
 #[test]
 fn retired_static_does_not_consume_following_modified_function() {
-    let result = parse_program_la("generis numerus A = 1\nfunctio f() purus → vacuum { tacet }");
+    let result = parse_program_la("generis signatus A = 1\nfunctio f() purus → vacuum { tacet }");
     assert_retired(&result, "generis", "A");
     assert_eq!(result.errors.len(), 1, "{:?}", result.errors);
     let program = result.program.as_ref().expect("program");

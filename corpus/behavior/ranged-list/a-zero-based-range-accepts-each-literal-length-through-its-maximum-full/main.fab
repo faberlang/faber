@@ -12,6 +12,6 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 main {
-    let list<int, [0 … 3]> full ← [1, 2, 3]
+    let list<signed, [0 … 3]> full ← [1, 2, 3]
     console.out ⇇ "§\n"(full)
 }

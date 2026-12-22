@@ -21,11 +21,11 @@ import from "norma:console"
 # with a `string` return where `Figurabile` requires `int`.
 
 interface Figurabile {
-    fn area() → int
+    fn area() → signed
 }
 
 class Quadratum implements Figurabile {
-    mut int latus = 3
+    mut signed latus = 3
 
     fn area() → string {
         return "nine"

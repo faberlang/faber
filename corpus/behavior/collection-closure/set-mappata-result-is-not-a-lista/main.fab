@@ -4,6 +4,6 @@ locale = "la"
 diagnostics = ["E1040"]
 
 +++ faber
-functio bad(copia<numerus> s) → lista<numerus> {
-    redde s.mappata(functio (numerus n) ∴ n * 2)
+functio bad(copia<signatus> s) → lista<signatus> {
+    redde s.mappata(functio (signatus n) ∴ n * 2)
 }

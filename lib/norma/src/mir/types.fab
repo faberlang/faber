@@ -11,46 +11,46 @@ locale = "en"
 import from "norma:sexp"
 
 @ public
-const int SCHEMA_VERSION = 2
+const signed SCHEMA_VERSION = 2
 
 @ public
-const int ARENA_SCHEMA_VERSION = 4
+const signed ARENA_SCHEMA_VERSION = 4
 
 @ public
-const int U32_MAX = 4294967295
+const signed U32_MAX = 4294967295
 
 @ public
-const int U8_MAX = 255
+const signed U8_MAX = 255
 
 @ public
-const int U16_MAX = 65535
+const signed U16_MAX = 65535
 
 @ public
 class MirLimits {
     let sexp.Limits wire
-    let int max_functions
-    let int max_blocks
-    let int max_statements
-    let int max_locals
-    let int max_temps
-    let int max_types
-    let int max_indices
-    let int max_layouts
-    let int max_symbols
-    let int max_fields
-    let int max_depth
+    let signed max_functions
+    let signed max_blocks
+    let signed max_statements
+    let signed max_locals
+    let signed max_temps
+    let signed max_types
+    let signed max_indices
+    let signed max_layouts
+    let signed max_symbols
+    let signed max_fields
+    let signed max_depth
 }
 
 @ public
 class MirSpan {
-    let int start
-    let int end
+    let signed start
+    let signed end
 }
 
 @ public
 class MirTypeRef {
-    let int semantic
-    let int ∪ none layout
+    let signed semantic
+    let signed ∪ none layout
 }
 
 @ public
@@ -62,16 +62,16 @@ enum MirDocumentProfile {
 @ public
 union CodecError {
     Syntax {
-        int line
-        int column
-        int offset
+        signed line
+        signed column
+        signed offset
         string reason
     },
     InvalidEnvelope {
         string reason
     },
     UnsupportedSchema {
-        int version
+        signed version
     },
     Malformed {
         string reason
@@ -90,8 +90,8 @@ union CodecError {
     },
     WrongArity {
         string context
-        int expected
-        int found
+        signed expected
+        signed found
     },
     InvalidVariant {
         string name
@@ -103,7 +103,7 @@ union CodecError {
     },
     DuplicateId {
         string kind
-        int id
+        signed id
     },
     DanglingReference {
         string kind

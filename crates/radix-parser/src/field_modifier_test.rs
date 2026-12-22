@@ -37,7 +37,7 @@ fn field_modifiers(source: &str) -> Vec<Option<FieldModifier>> {
 #[test]
 fn field_records_each_modifier() {
     let modifiers = field_modifiers(
-        "genus Punctum {\n    sit numerus x\n    varia numerus y\n    fixum numerus Z = 3\n}\n",
+        "genus Punctum {\n    sit signatus x\n    varia signatus y\n    fixum signatus Z = 3\n}\n",
     );
     assert_eq!(
         modifiers,
@@ -52,7 +52,7 @@ fn field_records_each_modifier() {
 #[test]
 fn modifier_keeps_sponte_and_default() {
     let modifiers = field_modifiers(
-        "genus Punctum {\n    varia numerus x sponte\n    sit textus nomen = \"a\"\n}\n",
+        "genus Punctum {\n    varia signatus x sponte\n    sit textus nomen = \"a\"\n}\n",
     );
     assert_eq!(
         modifiers,
@@ -63,10 +63,10 @@ fn modifier_keeps_sponte_and_default() {
 #[test]
 fn fixum_with_another_modifier_is_rejected() {
     for source in [
-        "genus Punctum {\n    fixum sit numerus Z = 3\n}\n",
-        "genus Punctum {\n    fixum varia numerus Z = 3\n}\n",
-        "genus Punctum {\n    sit varia numerus x\n}\n",
-        "genus Punctum {\n    varia fixum numerus x = 1\n}\n",
+        "genus Punctum {\n    fixum sit signatus Z = 3\n}\n",
+        "genus Punctum {\n    fixum varia signatus Z = 3\n}\n",
+        "genus Punctum {\n    sit varia signatus x\n}\n",
+        "genus Punctum {\n    varia fixum signatus x = 1\n}\n",
     ] {
         assert_parse_error_matches_la(
             source,
@@ -82,8 +82,8 @@ fn fixum_with_another_modifier_is_rejected() {
 #[test]
 fn unmarked_genus_field_is_rejected() {
     for source in [
-        "genus Punctum {\n    numerus x\n}\n",
-        "genus Punctum {\n    varia numerus x\n    numerus y = 0\n}\n",
+        "genus Punctum {\n    signatus x\n}\n",
+        "genus Punctum {\n    varia signatus x\n    signatus y = 0\n}\n",
         "genus Punctum {\n    @ privata\n    textus nomen sponte\n}\n",
     ] {
         assert_parse_error_matches_la(
@@ -101,7 +101,7 @@ fn unmarked_genus_field_is_rejected() {
 fn discretio_shared_field_stays_unmarked() {
     // Fork F7 held: union shared fields keep today's form.
     let result = parse_ok_la(
-        "discretio Forma {\n    @ publica\n    textus nomen\n    Circulus { numerus r }\n}\n",
+        "discretio Forma {\n    @ publica\n    textus nomen\n    Circulus { signatus r }\n}\n",
     );
     assert!(result.program.is_some());
 }
@@ -116,7 +116,8 @@ fn issue_count(source: &str, id: radix_diagnostics::DiagnosticId) -> usize {
 
 #[test]
 fn interface_assoc_size_declarations_preserve_names_and_methods() {
-    let source = "implendum Forma { fixum magnitudo N functio lege() → numerus fixum magnitudo M }";
+    let source =
+        "implendum Forma { fixum magnitudo N functio lege() → signatus fixum magnitudo M }";
     let parsed = parse_ok_la(source);
     let StmtKind::Interface(interface) = &parsed.program.as_ref().unwrap().statements[0].kind
     else {
@@ -170,7 +171,7 @@ fn interface_assoc_size_initializer_recovery_preserves_following_declaration() {
 
 #[test]
 fn interface_assoc_size_initializer_is_refused() {
-    let source = "implendum Forma { fixum magnitudo N = 3 functio lege() → numerus }";
+    let source = "implendum Forma { fixum magnitudo N = 3 functio lege() → signatus }";
     assert_eq!(
         issue_count(
             source,
@@ -194,13 +195,13 @@ fn interface_assoc_size_initializer_is_refused() {
     // A class constant remains governed by its own initializer rule.
     assert_eq!(
         issue_count(
-            "genus Forma { fixum numerus N = 3 }",
+            "genus Forma { fixum signatus N = 3 }",
             radix_diagnostics::DiagnosticId::InterfaceAssocSizeInitializer,
         ),
         0
     );
     assert!(
-        parse_program_la("implendum Forma { functio lege() → numerus }")
+        parse_program_la("implendum Forma { functio lege() → signatus }")
             .errors
             .is_empty()
     );
@@ -208,7 +209,8 @@ fn interface_assoc_size_initializer_is_refused() {
 
 #[test]
 fn interface_assoc_size_rows_parse_bodyless() {
-    let source = "implendum Forma { fixum magnitudo N fixum magnitudo M functio lege() → numerus }";
+    let source =
+        "implendum Forma { fixum magnitudo N fixum magnitudo M functio lege() → signatus }";
     let parsed = parse_program_la(source);
     assert!(parsed.errors.is_empty());
     let StmtKind::Interface(interface) = &parsed.program.as_ref().unwrap().statements[0].kind
@@ -228,7 +230,7 @@ fn interface_assoc_size_rows_parse_bodyless() {
 fn interface_assoc_size_row_keeps_source_order_and_span() {
     // Rows keep source order and their own spans; an initializer is refused
     // while the row still parses, so a recovered row is not a silent loss.
-    let source = "implendum Forma {\n    fixum magnitudo N\n    functio lege() → numerus\n}";
+    let source = "implendum Forma {\n    fixum magnitudo N\n    functio lege() → signatus\n}";
     let parsed = parse_program_la(source);
     let StmtKind::Interface(interface) = &parsed.program.as_ref().unwrap().statements[0].kind
     else {
@@ -241,7 +243,7 @@ fn interface_assoc_size_row_keeps_source_order_and_span() {
 
 #[test]
 fn const_member_without_initializer_is_named() {
-    let source = "genus Punctum {\n    fixum numerus Z\n    varia numerus y\n}\n";
+    let source = "genus Punctum {\n    fixum signatus Z\n    varia signatus y\n}\n";
     assert_eq!(
         issue_count(
             source,
@@ -254,7 +256,7 @@ fn const_member_without_initializer_is_named() {
 
 #[test]
 fn const_member_with_the_run_time_arrow_is_named() {
-    let source = "genus Punctum {\n    fixum numerus Z ← 3\n    varia numerus y\n}\n";
+    let source = "genus Punctum {\n    fixum signatus Z ← 3\n    varia signatus y\n}\n";
     assert_eq!(
         issue_count(
             source,
@@ -274,7 +276,7 @@ fn const_member_with_the_run_time_arrow_is_named() {
 
 #[test]
 fn retired_static_member_is_named_and_read_as_the_constant() {
-    let source = "genus Punctum {\n    generis numerus Z = 3\n    varia numerus y\n}\n";
+    let source = "genus Punctum {\n    generis signatus Z = 3\n    varia signatus y\n}\n";
     let result = parse_program_la(source);
     assert_eq!(
         issue_count(source, radix_diagnostics::DiagnosticId::StaticMemberRetired),
@@ -302,7 +304,7 @@ fn retired_static_member_is_named_and_read_as_the_constant() {
 
 #[test]
 fn const_member_with_a_default_expression_is_accepted() {
-    let _ = parse_ok_la("genus Punctum {\n    fixum numerus Z = 3 * 4\n    varia numerus y\n}\n");
+    let _ = parse_ok_la("genus Punctum {\n    fixum signatus Z = 3 * 4\n    varia signatus y\n}\n");
 }
 
 #[test]
@@ -328,7 +330,7 @@ fn sponte_on_generic_typed_fields_is_accepted() {
 
 #[test]
 fn interface_assoc_size_arrow_initializer_is_refused() {
-    let source = "implendum Forma { fixum magnitudo N ← 3 functio lege() → numerus }";
+    let source = "implendum Forma { fixum magnitudo N ← 3 functio lege() → signatus }";
     let parsed = parse_program_la(source);
     assert_eq!(
         issue_count(
@@ -349,7 +351,7 @@ fn interface_assoc_size_arrow_initializer_is_refused() {
 
 #[test]
 fn class_const_size_supply_parses_literal_and_forwarded_initializers() {
-    let source = "genus Tabula<magnitudo M> implet Forma {\n    fixum magnitudo N = M\n    varia numerus pondus\n}\n\ngenus Arca implet Forma {\n    fixum magnitudo CAP = 8\n}";
+    let source = "genus Tabula<magnitudo M> implet Forma {\n    fixum magnitudo N = M\n    varia signatus pondus\n}\n\ngenus Arca implet Forma {\n    fixum magnitudo CAP = 8\n}";
     let parsed = parse_ok_la(source);
     let StmtKind::Class(tabula) = &parsed.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected class");
@@ -390,8 +392,8 @@ fn class_const_size_supply_requires_an_equal_initializer() {
         1
     );
     // An ordinary const field keeps its own diagnostics: the size form does
-    // not claim `fixum numerus CAP = 1`.
-    let plain = "genus Arca {\n    fixum numerus CAP = 1\n}";
+    // not claim `fixum signatus CAP = 1`.
+    let plain = "genus Arca {\n    fixum signatus CAP = 1\n}";
     assert_eq!(
         issue_count(
             plain,
@@ -420,7 +422,7 @@ fn colon_typed_params_and_fields_diagnose_and_recover() {
     );
     assert!(parsed.program.is_some());
 
-    let field_src = "genus Punctum {\n    sit x: numerus\n}";
+    let field_src = "genus Punctum {\n    sit x: signatus\n}";
     let parsed_field = parse_program_la(field_src);
     let field_ids: Vec<_> = parsed_field
         .errors
@@ -466,7 +468,7 @@ fn marked_field_with_colon_initializer_is_refused_at_the_colon() {
 
 #[test]
 fn non_const_field_arrow_default_diagnoses_and_recovers() {
-    let source = "genus Cursor {\n    varia numerus pos ← 0\n    sit textus src\n}";
+    let source = "genus Cursor {\n    varia signatus pos ← 0\n    sit textus src\n}";
     let parsed = parse_program_la(source);
     let ids: Vec<_> = parsed
         .errors

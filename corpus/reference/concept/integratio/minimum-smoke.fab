@@ -47,12 +47,12 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   minimum-smoke.expected — par 42 when n is even.
 
-fn par(int n) → bool {
+fn par(signed n) → bool {
     return n % 2 ≡ 0
 }
 
 main {
-    let int n ← 42
+    let signed n ← 42
 
     if par(n) {
         console.out ⇇ "§\n"("par §"(n))

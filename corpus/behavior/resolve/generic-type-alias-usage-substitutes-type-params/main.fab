@@ -9,6 +9,6 @@ check_only = true
 # The alias body `T` binds at declaration, and `X<numerus>` substitutes to `numerus`.
 typus X<T> = T
 
-functio f(numerus x) → X<numerus> {
+functio f(signatus x) → X<signatus> {
     redde x
 }

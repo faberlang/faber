@@ -11,7 +11,7 @@ importa ex "norma:console"
 # A lifted comparison over a bounded list produces a mask of the live length,
 # not the capacity.
 incipit {
-    varia lista<numerus, [4]> a ← vacua
+    varia lista<signatus, [4]> a ← vacua
     a.appende(1)
     a.appende(7)
     sit lista<bivalens, [4]> mask ← a ≽ 2

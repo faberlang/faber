@@ -51,7 +51,7 @@ import from "norma:console"
 
 main {
     let string condicio ← "agens"
-    let int aetas ← 21
+    let signed aetas ← 21
 
     if condicio ∈ ["pendens", "agens", "pausa"] {
         console.out ⇇ "§\n"("condicio valida")

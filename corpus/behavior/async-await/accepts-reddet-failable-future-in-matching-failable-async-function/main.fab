@@ -6,10 +6,10 @@ locale = "la"
 check_only = true
 
 +++ faber
-functio fetch() fiet → numerus ⇥ textus {
+functio fetch() fiet → signatus ⇥ textus {
     iace "bad"
 }
 
-functio caller() fiet → numerus ⇥ textus {
+functio caller() fiet → signatus ⇥ textus {
     redde exspecta fetch()
 }

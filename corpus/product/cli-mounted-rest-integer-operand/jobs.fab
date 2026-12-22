@@ -6,8 +6,8 @@ import from "norma:console"
 
 # The mounted command module: `jobs` is mounted by `main.fab` through `@ commands`.
 @ command "sum"
-@ operand rest int counts
+@ operand rest signed counts
 fn sum() args args {
-  let list<int> counts ← args.counts
+  let list<signed> counts ← args.counts
   console.out ⇇ "§\n"(counts.length())
 }

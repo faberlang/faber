@@ -28,7 +28,7 @@ import from "norma:console"
 
 @ answer 'm:a'
 @ answer 'm:b'
-fn g(int n) → int {
+fn g(signed n) → signed {
     return n
 }
 

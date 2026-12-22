@@ -15,5 +15,5 @@ diagnostics = ["E1879"]
 check_only = true
 
 +++ faber
-discretio Porta { PortaNumerus { numerus numerus } }
+discretio Porta { PortaNumerus { signatus numerus } }
 incipit { sit _ x ← Porta.PortaNumerus }

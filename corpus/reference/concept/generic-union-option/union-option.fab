@@ -55,8 +55,8 @@ fn unwrap_or<T>(Opt<T> o, T d) → T {
 }
 
 main {
-    let Opt<int> a ← variant Some { v = 4 } ∷ Opt<int>
-    let Opt<int> b ← variant Nada ∷ Opt<int>
+    let Opt<signed> a ← variant Some { v = 4 } ∷ Opt<signed>
+    let Opt<signed> b ← variant Nada ∷ Opt<signed>
     console.out ⇇ "§\n"(unwrap_or(a, 0))
     console.out ⇇ "§\n"(unwrap_or(b, 0))
 }

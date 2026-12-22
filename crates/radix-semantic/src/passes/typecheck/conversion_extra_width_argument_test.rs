@@ -10,7 +10,7 @@
 use crate::test_support::assert_rejects_with_id_la;
 
 fn conversion(target: &str) -> String {
-    format!("functio f(numerus n) → numerus {{\n    redde n ↦ {target} ⊥ 0\n}}\n")
+    format!("functio f(signatus n) → signatus {{\n    redde n ↦ {target} ⊥ 0\n}}\n")
 }
 
 fn declaration(target: &str) -> String {

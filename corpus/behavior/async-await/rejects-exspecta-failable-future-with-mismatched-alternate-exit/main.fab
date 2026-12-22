@@ -8,6 +8,6 @@ functio effect() fiet → vacuum ⇥ textus {
   iace "bad"
 }
 
-functio caller() fiet → vacuum ⇥ numerus {
+functio caller() fiet → vacuum ⇥ signatus {
   exspecta effect()
 }

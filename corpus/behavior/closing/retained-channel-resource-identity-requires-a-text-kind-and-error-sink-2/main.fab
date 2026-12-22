@@ -7,6 +7,6 @@ diagnostics = ["E1248"]
 diagnostics = ["E1137"]
 
 +++ faber
-functio f(sermo s) → numerus {
+functio f(sermo s) → signatus {
     redde s.resource_id("Connection")
 }

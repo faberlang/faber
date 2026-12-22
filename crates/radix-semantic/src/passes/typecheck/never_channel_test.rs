@@ -7,8 +7,8 @@ use radix_hir::HirItemKind;
 #[test]
 fn empty_channel_is_infallible_in_hir_and_at_call_site() {
     let result = analyze_source_la(
-        "functio value() → numerus ⇥ numquam { redde 42 }\n\
-         functio caller() → numerus { redde value() }\n",
+        "functio value() → signatus ⇥ numquam { redde 42 }\n\
+         functio caller() → signatus { redde value() }\n",
     );
     assert!(result.is_ok(), "{:?}", result.diagnostics);
     let hir = result.hir.as_ref().expect("checked module");
@@ -26,14 +26,14 @@ fn empty_channel_is_infallible_in_hir_and_at_call_site() {
 #[test]
 fn empty_channel_still_rejects_throw_and_nonempty_needs_handler() {
     for source in [
-        "functio f() → numerus ⇥ numquam { iace \"x\" }\n",
-        "functio f() → numerus ⇥ textus { iace \"x\" }\nfunctio g() → numerus { redde f() }\n",
+        "functio f() → signatus ⇥ numquam { iace \"x\" }\n",
+        "functio f() → signatus ⇥ textus { iace \"x\" }\nfunctio g() → signatus { redde f() }\n",
     ] {
         let result = analyze_source_la(source);
         assert!(result.diagnostics.iter().any(|d| d.is_error()), "{source}");
     }
     let result = analyze_source_la(
-        "functio f() → numerus ⇥ textus { iace \"x\" }\nfunctio g() → numerus { redde f() }\n",
+        "functio f() → signatus ⇥ textus { iace \"x\" }\nfunctio g() → signatus { redde f() }\n",
     );
     assert!(
         result
@@ -48,7 +48,7 @@ fn empty_channel_still_rejects_throw_and_nonempty_needs_handler() {
 #[test]
 fn alias_to_empty_channel_is_infallible() {
     let result = analyze_source_la(
-        "typus Empty = numquam\nfunctio value() → numerus ⇥ Empty { redde 42 }\nfunctio caller() → numerus { redde value() }\n",
+        "typus Empty = numquam\nfunctio value() → signatus ⇥ Empty { redde 42 }\nfunctio caller() → signatus { redde value() }\n",
     );
     assert!(result.is_ok(), "{:?}", result.diagnostics);
     let hir = result.hir.as_ref().unwrap();
@@ -66,7 +66,7 @@ fn alias_to_empty_channel_is_infallible() {
 #[test]
 fn open_error_parameter_is_not_empty() {
     let result = analyze_source_la(
-        "functio f<E>() → numerus ⇥ E { redde 1 }\nfunctio g() → numerus { redde f<textus>() }\n",
+        "functio f<E>() → signatus ⇥ E { redde 1 }\nfunctio g() → signatus { redde f<textus>() }\n",
     );
     assert!(
         result
@@ -81,7 +81,7 @@ fn open_error_parameter_is_not_empty() {
 #[test]
 fn omitted_and_empty_channel_reject_throw_with_same_diagnostic() {
     for channel in ["", " ⇥ numquam"] {
-        let source = format!("functio f() → numerus{channel} {{ iace \"x\" }}\n");
+        let source = format!("functio f() → signatus{channel} {{ iace \"x\" }}\n");
         let result = analyze_source_la(&source);
         assert!(
             result
@@ -99,7 +99,7 @@ fn generic_promise_with_empty_error_specializes_to_infallible() {
     let result = analyze_source_la(
         "typus Empty = numquam\n\
          functio identity<E>(fiet<numerus ⇥ E> p) → fiet<numerus ⇥ E> { redde p }\n\
-         functio caller(fiet<numerus> p) → fiet<numerus> { redde identity<Empty>(p) }\n\
+         functio caller(fiet<signatus> p) → fiet<signatus> { redde identity<Empty>(p) }\n\
          functio failable(fiet<numerus ⇥ textus> p) → fiet<numerus ⇥ textus> { redde identity<textus>(p) }\n",
     );
     assert!(result.is_ok(), "{:?}", result.diagnostics);
@@ -162,10 +162,10 @@ fn generic_body_tensor_element_cannot_specialize_to_never() {
 #[test]
 fn inferred_promise_error_uses_never_only_without_an_inhabited_witness() {
     let result = analyze_source_la(
-        "functio choose<E>(fiet<numerus ⇥ E> first, fiet<numerus ⇥ E> second) → numerus ⇥ E { redde 1 }
-         functio infallible(fiet<numerus> p) → numerus { redde choose(p, p) }
-         functio left(fiet<numerus> p, fiet<numerus ⇥ textus> q) → numerus ⇥ textus { redde choose(q, p) }
-         functio right(fiet<numerus> p, fiet<numerus ⇥ textus> q) → numerus ⇥ textus { redde choose(p, q) }",
+        "functio choose<E>(fiet<numerus ⇥ E> first, fiet<numerus ⇥ E> second) → signatus ⇥ E { redde 1 }
+         functio infallible(fiet<signatus> p) → signatus { redde choose(p, p) }
+         functio left(fiet<signatus> p, fiet<numerus ⇥ textus> q) → signatus ⇥ textus { redde choose(q, p) }
+         functio right(fiet<signatus> p, fiet<numerus ⇥ textus> q) → signatus ⇥ textus { redde choose(p, q) }",
     );
     let actual: Vec<_> = result
         .types
@@ -203,9 +203,9 @@ fn inferred_promise_error_uses_never_only_without_an_inhabited_witness() {
 #[test]
 fn bottom_call_result_does_not_make_callable_returns_covariant() {
     let result = analyze_source_la(
-        "functio fail(numerus x) → numquam { mori \"stop\" }
-         functio wrap(numerus x) → numerus { redde fail(x) }
-         incipit { sit (numerus) → numerus callback ← fail }",
+        "functio fail(signatus x) → numquam { mori \"stop\" }
+         functio wrap(signatus x) → signatus { redde fail(x) }
+         incipit { sit (signatus) → signatus callback ← fail }",
     );
     assert!(
         result

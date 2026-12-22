@@ -7,11 +7,11 @@ diagnostics = ["E1504"]
 
 importa ex "norma:console"
 
-functio poke(varia lista<numerus> xs) → vacuum {
+functio poke(varia lista<signatus> xs) → vacuum {
     xs.appende(4)
 }
 incipit {
-    sit lista<numerus> a ← [1, 2, 3]
+    sit lista<signatus> a ← [1, 2, 3]
     poke(varia a)
     console.out ⇇ "§\n"(a.longitudo())
 }

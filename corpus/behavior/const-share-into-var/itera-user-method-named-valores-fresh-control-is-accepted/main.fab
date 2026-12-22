@@ -7,16 +7,16 @@ check_only = true
 
 +++ faber
 genus Cista {
-    varia lista<numerus> res
+    varia lista<signatus> res
 
-    functio fresca() → lista<lista<numerus>> {
+    functio fresca() → lista<lista<signatus>> {
         redde [[1]]
     }
 }
 
-functio f(Cista p) → numerus {
+functio f(Cista p) → signatus {
     itera ex p.fresca() sit r {
-        varia lista<numerus> y ← r
+        varia lista<signatus> y ← r
         y.appende(1)
     }
 

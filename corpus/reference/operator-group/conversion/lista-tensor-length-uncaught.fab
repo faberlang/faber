@@ -41,8 +41,8 @@ import from "norma:console"
 #   (stderr) error: tensor conversion expected 4 elements, got 1
 
 main {
-    let list<int> short ← [1]
+    let list<signed> short ← [1]
     console.out ⇇ "§\n"("before")
-    let tensor<int, [4]> t ← short ↦ tensor<int, [4]>
+    let tensor<signed, [4]> t ← short ↦ tensor<signed, [4]>
     console.out ⇇ "§\n"(t.sum())
 }

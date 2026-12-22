@@ -19,11 +19,11 @@ fn second_backup() → u8 {
     return 7
 }
 main {
-    let tensor<int, [4]> xs ← [10, 11, 12, 13] ↦ tensor<int, [4]>
+    let tensor<signed, [4]> xs ← [10, 11, 12, 13] ↦ tensor<signed, [4]>
     console.out ⇇ "§\n"( reduce via sum from xs with exclusive 4 let i ↦ f32 with j ↦ f32 { return i + j })
     console.out ⇇ "§\n"( reduce via sum exclusive 0 with exclusive 0 let i ↦ f32 with j ↦ f32 { return i + j })
     console.out ⇇ "§\n"( reduce via sum exclusive 4 with exclusive 4 let i ↦ f32 with j ↦ f32 if i ≻ 1.0 { return i + j })
-    console.out ⇇ "§\n"( reduce via sum from 254 … 257 with 254 … 257 let i with j ↦ u8 ⊥ 7 { return j ↦ int })
+    console.out ⇇ "§\n"( reduce via sum from 254 … 257 with 254 … 257 let i with j ↦ u8 ⊥ 7 { return j ↦ signed })
     console.out ⇇ "§\n"( reduce via sum exclusive 4 with exclusive 4 let i with j ↦ f32 { return j })
     console.out ⇇ "§\n"( reduce via count from 16777215 … 16777218 with 0 … 3 let i ↦ f32 with j if i ≡ (16777216.0 ∷ f32) { return true })
     console.out ⇇ "§\n"( reduce via sum exclusive 8 step 2 with exclusive 8 step 2 let i ↦ f32 with j ↦ f32 { return i + j })

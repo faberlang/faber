@@ -27,7 +27,7 @@ import from "norma:console"
 # N is four, so 0 ‥ N holds 0 to 3. Storing five aborts before the print.
 # =============================================================================
 
-fn runtime_extent(int value) → int {
+fn runtime_extent(signed value) → signed {
     return value
 }
 

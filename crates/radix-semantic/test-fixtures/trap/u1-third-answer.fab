@@ -6,7 +6,7 @@ locale = "en"
 # channel into the tagged genus `trapped<int, string>` (ruling f9d8a611):
 # variants `returned { value }` / `thrown { error }`, read with a match.
 
-fn failable() → int ⇥ string {
+fn failable() → signed ⇥ string {
     return 42
 }
 

@@ -14,25 +14,25 @@ fn artifact() -> HirArtifact {
             .expect("English pack");
     let session = Session::new(Config::default().with_locale_pack(pack));
     let source = r#"
-class Cell { mut int value }
+class Cell { mut signed value }
 fn make<T, size N>(list<T> xs) → tensor<T, [N]> ⇥ string {
     return xs ↦ tensor<T, [N]>
 }
-fn total(tensor<int, [4]> cells) → int { return 0 }
-fn extent(int n) → int { return n }
+fn total(tensor<signed, [4]> cells) → signed { return 0 }
+fn extent(signed n) → signed { return n }
 @ kernel
 @ public
 fn guarded<size N>(tensor<f32, [N]> values) → void {}
 main {
-    let list<int> data ← [5, 6, 7, 8]
-    let tensor<int, [4]> row ← make<int, size 4>(data)
+    let list<signed> data ← [5, 6, 7, 8]
+    let tensor<signed, [4]> row ← make<signed, size 4>(data)
     print total(row)
-    let int guard_n ← 4
+    let signed guard_n ← 4
     let tensor<f32, [size guard_n]> guard_values ← tf32[size guard_n] {}
     guarded(guard_values)
-    let int n ← extent(4)
-    let tensor<int, [size n]> dynamic ← data ↦ tensor<int, [size n]>
-    let int wide ← 300
+    let signed n ← extent(4)
+    let tensor<signed, [size n]> dynamic ← data ↦ tensor<signed, [size n]>
+    let signed wide ← 300
     let u8 narrow ← wide
     print narrow
 }

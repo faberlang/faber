@@ -4,4 +4,4 @@ locale = "la"
 diagnostics = ["E1325"]
 
 +++ faber
-functio pack(numerus n) → ascii[_] { redde n ↦ ascii[_] via hex }
+functio pack(signatus n) → ascii[_] { redde n ↦ ascii[_] via hex }

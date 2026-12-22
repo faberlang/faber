@@ -98,12 +98,12 @@ fn collection_type_zero_is_refused_by_name() {
 
 #[test]
 fn comparison_with_a_type_word_name_still_parses() {
-    let result = parse_source("sit int vector ← 5\nsit bivalens b ← vector ≺ 7");
+    let result = parse_source("sit signed vector ← 5\nsit bivalens b ← vector ≺ 7");
     assert!(result.success(), "{:?}", result.errors);
-    let result = parse_source("sit int tensor ← 5\nsit bivalens b ← tensor ≺ 7");
+    let result = parse_source("sit signed tensor ← 5\nsit bivalens b ← tensor ≺ 7");
     assert!(result.success(), "{:?}", result.errors);
     // The retired ASCII form still recovers as a comparison, reporting only itself.
-    let result = parse_source("sit int vector ← 5\nsit bivalens b ← vector < 7");
+    let result = parse_source("sit signed vector ← 5\nsit bivalens b ← vector < 7");
     assert_eq!(
         issues(&result),
         vec![radix_diagnostics::DiagnosticId::ComparisonAsciiRetired]
@@ -112,7 +112,7 @@ fn comparison_with_a_type_word_name_still_parses() {
 
 #[test]
 fn heap_typed_empty_keeps_size_and_policy_slots() {
-    let result = parse_source("sit _ h ← heap<numerus, magnitudo 0, via descendens> {}");
+    let result = parse_source("sit _ h ← heap<signatus, magnitudo 0, via descendens> {}");
     assert!(result.success(), "{:?}", result.errors);
     let StmtKind::Var(decl) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("variable declaration");
@@ -134,7 +134,7 @@ fn heap_typed_empty_keeps_size_and_policy_slots() {
 fn heap_direction_refuses_glyphs_wrong_locale_words_and_holes() {
     use radix_diagnostics::DiagnosticId;
     for word in ["∑", "desc", "_"] {
-        let result = parse_source(&format!("typus H = heap<numerus, via {word}>"));
+        let result = parse_source(&format!("typus H = heap<signatus, via {word}>"));
         assert!(
             result.errors.iter().any(|error| {
                 error.diagnostic_id == Some(DiagnosticId::HeapDirection)

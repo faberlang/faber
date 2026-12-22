@@ -5,7 +5,7 @@ locale = "en"
 import from "norma:console"
 
 main {
-    mut int s1 ← 0
+    mut signed s1 ← 0
 
     for range 0 ‥ 10 step 2 let i {
         s1 ← s1 * 100 + i
@@ -13,7 +13,7 @@ main {
 
     console.write_line(«§»(s1))
 
-    mut int s2 ← 0
+    mut signed s2 ← 0
 
     for range 5 ‥ 0 let j {
         if j ≡ 3 then continue
@@ -23,7 +23,7 @@ main {
 
     console.write_line(«§»(s2))
 
-    mut int s3 ← 0
+    mut signed s3 ← 0
 
     for range 5 … 0 let k {
         s3 ← s3 * 10 + k
@@ -31,7 +31,7 @@ main {
 
     console.write_line(«§»(s3))
 
-    mut int s4 ← 0
+    mut signed s4 ← 0
 
     for range 10 ‥ 0 step 2 let m {
         s4 ← s4 * 100 + m
@@ -39,7 +39,7 @@ main {
 
     console.write_line(«§»(s4))
 
-    mut int s5 ← 0
+    mut signed s5 ← 0
 
     for exclusive -2 let n {
         s5 ← s5 + n + 1

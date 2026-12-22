@@ -11,15 +11,15 @@ diagnostics = ["E1765"]
 import from "norma:console"
 
 class Counts {
-    let int first
-    let int second
+    let signed first
+    let signed second
 }
 
-fn averaged(Counts counts) → int {
+fn averaged(Counts counts) → signed {
     return (counts.first + counts.second + 1) / 2
 }
 
-fn remainder(Counts counts, int extra, int divisor) → int {
+fn remainder(Counts counts, signed extra, signed divisor) → signed {
     return (counts.first + counts.second + extra) % divisor
 }
 

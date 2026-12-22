@@ -84,16 +84,16 @@ kernel fill_dy(mut tensor<f32, [3840, 256]> g) → void {
     }
 }
 
-fn score(int h, int t, int c) → f64 {
+fn score(signed h, signed t, signed c) → f64 {
     return ((h * 7 + t * 3 + c * 5) % 13 ↦ f64) * 0.25 - 1.5
 }
 
-fn upstream(int h, int t, int c) → f64 {
+fn upstream(signed h, signed t, signed c) → f64 {
     return ((h * 5 + t * 11 + c * 3) % 7 ↦ f64) * 0.125 - 0.375
 }
 
 @ public
-fn outside(f64 got, f64 want, f64 floor) → int {
+fn outside(f64 got, f64 want, f64 floor) → signed {
     let _ got_bits ← (got ↦ b64) ↦ u64
     let _ got_exponent ← got_bits ⇒ 52 ∧ 2047 ∷ u64
     let _ want_bits ← (want ↦ b64) ↦ u64
@@ -107,9 +107,9 @@ fn outside(f64 got, f64 want, f64 floor) → int {
 }
 
 @ cli { name = "softmax-backward-ad" }
-@ operand { type = int, binding = n }
+@ operand { type = signed, binding = n }
 main args args {
-    let int n ← args.n
+    let signed n ← args.n
     mut tensor<f32, [3840, 256]> x ← empty
     mut tensor<f32, [3840, 256]> dy ← empty
     mut tensor<f32, [3840, 256]> dx ← empty
@@ -122,11 +122,11 @@ main args args {
     }
 
     let list<f32> grad ← dx.flatten()
-    mut int bad ← 0
+    mut signed bad ← 0
 
     for exclusive 3840 let r {
-        let int h ← r / 256
-        let int t ← r % 256
+        let signed h ← r / 256
+        let signed t ← r % 256
         mut f64 m ← score(h, t, 0)
 
         for exclusive t + 1 let c {

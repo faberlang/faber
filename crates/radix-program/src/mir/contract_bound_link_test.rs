@@ -17,13 +17,13 @@ use super::*;
 use crate::mir::with_lowered_package_mir;
 
 const BOUND_CONTRACT: &str = r#"interface Weighable<T> {
-    fn weigh(T other) → int
+    fn weigh(T other) → signed
 }
 
 class Box implements Weighable<Box> {
-    mut int weight = 0
+    mut signed weight = 0
 
-    fn weigh(Box other) → int {
+    fn weigh(Box other) → signed {
         return self.weight - other.weight
     }
 }
@@ -45,7 +45,7 @@ const BOUND_CONTRACT_WITHOUT_TYPE_PARAMETER: &str = r#"interface Nominatum {
 }
 
 interface Comparable<T> {
-    fn confer(T alius) → int
+    fn confer(T alius) → signed
 }
 
 fn f<T implements Comparable<T> ∩ Nominatum>(T a, T b) → string {
@@ -123,13 +123,13 @@ fn package_mir_links_contract_method_of_type_parameter_free_contract() {
 const ORDERING_BOUND_CONTRACT: &str = r#"
 @ radix contract "ordering"
 interface Orderable<T> {
-    fn compare(T other) → int
+    fn compare(T other) → signed
 }
 
 class Person implements Orderable<Person> {
-    mut int age = 0
+    mut signed age = 0
 
-    fn compare(Person other) → int {
+    fn compare(Person other) → signed {
         return self.age - other.age
     }
 }
