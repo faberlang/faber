@@ -387,8 +387,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          "${{ steps.faber.outputs.bin }}" library install --force "@faberlang/faber-emit-${TARGET}"
-          "${{ steps.faber.outputs.bin }}" doctor || true
+          faber_bin="${{ steps.faber.outputs.bin }}"
+          bundled="$(dirname "$(dirname "$faber_bin")")/emitters/faber-emit-${TARGET}"
+          if [[ -x "$bundled" ]]; then
+            echo "Using bundled emitter plugin: $bundled"
+          else
+            "$faber_bin" library install --force "@faberlang/faber-emit-${TARGET}"
+          fi
+          "$faber_bin" doctor || true
 
       - name: Run corpus suites
         id: corpus

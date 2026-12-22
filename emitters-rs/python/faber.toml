@@ -1,0 +1,19 @@
+[package]
+name = "faber-emit-python"
+version = "1.0.0"
+edition = "balbus"
+description = "Python HIR external emitter and package builder plugin for Faber"
+license = "MIT OR Apache-2.0"
+
+[emitter]
+target = "python"
+binary = "faber-emit-python"
+protocol_version = 1
+input_tiers = ["hir"]
+output_extension = "py"
+supports_package = true
+supports_build = true
+package_files_v1 = true
+distinct_build_verb = true
+supports_run = false
+host_float_widen = true

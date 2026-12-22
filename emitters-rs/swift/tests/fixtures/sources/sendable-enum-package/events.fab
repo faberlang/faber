@@ -1,0 +1,62 @@
+class Hold {
+    mut int value
+}
+
+@ public
+type Choice = int ∪ string
+
+@ public
+enum Status {
+    Idle,
+    Active
+}
+
+@ public
+union Payload {
+    Ping,
+    Sample {
+        string label
+        record<unit: string, scale: f64> meta
+        Choice choice
+    }
+}
+
+@ public
+union MixedEvent {
+    Ok {
+        int code
+    },
+    Held {
+        Hold hold
+    }
+}
+
+@ public
+fn make_status() → Status {
+    return Status.Active
+}
+
+@ public
+fn make_choice(bool as_text) → Choice {
+    if as_text {
+        return "pkg"
+    }
+
+    return 11
+}
+
+@ public
+fn make_payload(string label, string unit, f64 scale, Choice choice) → Payload {
+    let record<unit: string, scale: f64> meta ← record<unit: string, scale: f64> { unit ← unit, scale ← scale }
+    return variant Payload.Sample { label ← label, meta ← meta, choice ← choice }
+}
+
+@ public
+fn make_mixed(int code) → MixedEvent {
+    return variant MixedEvent.Ok { code ← code }
+}
+
+@ public
+fn make_unsafe_union(int ∪ Hold value) → int ∪ Hold {
+    return value
+}

@@ -1,0 +1,14 @@
+[package]
+name = "isa-aarch64"
+version = "1.42.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+isa-core = { path = "../isa-core" }
+isa-macho = { path = "../isa-macho" }
+radix-lir = { path = "../../../../crates/radix-lir" }
+
+[lints]
+workspace = true

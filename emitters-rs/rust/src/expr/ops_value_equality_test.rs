@@ -1,0 +1,159 @@
+use super::*;
+use crate::expr::ExprEmitPolicy;
+use radix_codegen_shared::CodeWriter;
+use radix_hir::{HirId, HirModule};
+use radix_lexer::{Interner, Span};
+use radix_types::NumericWidth;
+
+fn emit(lhs_type: Type, rhs_type: Type) -> String {
+    let mut types = TypeTable::new();
+    let lhs_ty = types.intern(lhs_type);
+    let rhs_ty = types.intern(rhs_type);
+    let lit = |id, ty| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(7)),
+        ty: Some(ty),
+        span: Span::new(0, 0),
+    };
+    let lhs = lit(1, lhs_ty);
+    let rhs = lit(2, rhs_ty);
+    assert!(numeric_value_comparison_operands(&lhs, &rhs, &types));
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let interner = Interner::new();
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        ExprEmitPolicy::new(false, false, false),
+    );
+    generate_numeric_value_equality_with_emitter(
+        &mut emitter,
+        HirBinOp::StrictEq,
+        &lhs,
+        &rhs,
+        false,
+    )
+    .unwrap();
+    writer.finish()
+}
+
+#[test]
+fn mixed_policy_equality_joins_widths_and_signedness() {
+    let unsigned = emit(
+        Type::SaturatingWord(NumericWidth::U8),
+        Type::ModularWord(NumericWidth::U16),
+    );
+    assert!(unsigned.contains("u16"), "{unsigned}");
+    let mixed = emit(
+        Type::SaturatingWord(NumericWidth::I64),
+        Type::ModularWord(NumericWidth::U64),
+    );
+    assert_eq!(mixed.matches("i128").count(), 2, "{mixed}");
+}
+
+#[test]
+fn same_policy_equality_keeps_its_native_carrier() {
+    let code = emit(
+        Type::SaturatingWord(NumericWidth::U8),
+        Type::SaturatingWord(NumericWidth::U8),
+    );
+    assert!(!code.contains("i128"), "{code}");
+    assert!(code.contains("=="), "{code}");
+}
+
+fn emit_text(op: HirBinOp, bounded: bool, same: bool) -> String {
+    let mut types = TypeTable::new();
+    let capacity = types.intern_index(radix_types::IndexExpr::Literal(8));
+    let lhs_ty = types.intern(if bounded {
+        Type::BoundedString { capacity }
+    } else {
+        Type::Primitive(Primitive::String)
+    });
+    let rhs_ty = if same {
+        lhs_ty
+    } else {
+        types.intern(if bounded {
+            Type::BoundedAscii { capacity }
+        } else {
+            Type::Primitive(Primitive::Ascii)
+        })
+    };
+    let mut interner = Interner::new();
+    let text = interner.intern("hi");
+    let lhs = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Literal(HirLiteral::String(text)),
+        ty: Some(lhs_ty),
+        span: Span::new(0, 0),
+    };
+    let rhs = HirExpression {
+        id: HirId(2),
+        kind: HirExpressionKind::Literal(if same {
+            HirLiteral::String(text)
+        } else {
+            HirLiteral::Ascii(text)
+        }),
+        ty: Some(rhs_ty),
+        span: Span::new(0, 0),
+    };
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        ExprEmitPolicy::new(false, false, false),
+    );
+    generate_binary_expr_with_emitter(&mut emitter, op, &lhs, &rhs, None, false, None).unwrap();
+    writer.finish()
+}
+
+#[test]
+fn text_value_equality_dispatch_widens_both_carriers() {
+    for (op, symbol) in [(HirBinOp::ApproxEq, "=="), (HirBinOp::ApproxNotEq, "!=")] {
+        for bounded in [false, true] {
+            let code = emit_text(op, bounded, false);
+            assert_eq!(code.matches("AsRef::<str>::as_ref").count(), 2, "{code}");
+            assert_eq!(
+                code.matches(".to_textus()").count(),
+                if bounded { 2 } else { 1 },
+                "{code}"
+            );
+            assert!(code.contains(symbol), "{code}");
+            let same = emit_text(op, bounded, true);
+            assert_eq!(same.matches("AsRef::<str>::as_ref").count(), 2, "{same}");
+            assert!(same.contains(symbol), "{same}");
+        }
+    }
+}
+
+#[test]
+fn text_guard_peels_access_but_rejects_optional() {
+    let mut types = TypeTable::new();
+    let text = types.intern(Type::Primitive(Primitive::Ascii));
+    let marked = types.access_marker(radix_types::AccessMarker::Ref, text);
+    let optional = types.intern(Type::Option(text));
+    let expr = |ty| HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Literal(HirLiteral::Int(0)),
+        ty: Some(ty),
+        span: Span::new(0, 0),
+    };
+    assert!(is_cord_text_expr(&expr(marked), &types));
+    assert!(!is_cord_text_expr(&expr(optional), &types));
+}

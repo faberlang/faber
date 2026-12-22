@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
++++ faber
+# A second module-private `Session`, with a different field set again.
+
+class Session {
+    mut string label
+}
+
+@ public
+fn shout(string text) → string {
+    let Session s ← Session { label = text + "!" }
+    return s.label
+}

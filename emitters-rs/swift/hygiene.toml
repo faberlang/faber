@@ -1,0 +1,27 @@
+subtract_self_expect = false
+companion_convention = false
+exclude_path_suffixes = [
+]
+
+# Re-minted from the live production scan (2026-09-21): every value below is
+# the count this crate actually measures, so the ratchet carries no slack.
+# The D-03 baseline pinned `unwrap: 89` on a crate whose only production
+# `.unwrap()` is in `expr/literal.rs`, and `expect: 4` on a crate with none —
+# 92 units of headroom a whole rewrite would not have spent.
+[budgets]
+unwrap = 2
+expect = 2
+    # WHY: `SwiftCodegen::resolve_def_raw` fail-closed F-055 invariant (a
+    # `DefId` missing from the `NameCatalog`); `lib_test.rs` pins the panic and
+    # every emission path reads names through it.
+panic = 1
+unreachable = 0
+todo = 0
+unimplemented = 0
+let_underscore = 2
+    # WHY: D03-SWIFT-2 extracted all inline test modules from the eight
+    # assigned expression files.
+inline_test_modules = 1
+    # WHY: D03-SWIFT-2 extracted test attributes from the eight assigned
+    # expression production files.
+test_attr_in_production = 1

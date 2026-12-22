@@ -1,0 +1,49 @@
+[package]
+name = "faber-emit-cuda"
+version = "1.42.0"
+edition = "2024"
+description = "Faber KIR printer and standalone external emitter plugin for NVIDIA PTX: direct text the driver compiles itself, no LLVM"
+license = "MIT OR Apache-2.0"
+publish = false
+# Integration suites are declared explicitly below.
+autotests = false
+
+# Strictly KIR-only dependencies from public faberlang/faber:
+# zero MIR, zero LLVM, zero parser/semantic frontend, zero CUDA toolkit or device runtime.
+# Recipes are built by `radix-kir-lower` in tests only.
+[dependencies]
+radix-kir = { path = "../../crates/radix-kir" }
+radix-kir-math = { path = "../../crates/radix-kir-math" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+radix-hir = { path = "../../crates/radix-hir" }
+radix-lexer = { path = "../../crates/radix-lexer" }
+radix-mir-lower = { path = "../../crates/radix-mir-lower" }
+radix-parser = { path = "../../crates/radix-parser" }
+radix-runtime-contract = { path = "../../crates/radix-runtime-contract" }
+radix-semantic = { path = "../../crates/radix-semantic" }
+radix-target = { path = "../../crates/radix-target" }
+radix-kir-lower = { path = "../../crates/radix-kir-lower" }
+radix-mir = { path = "../../crates/radix-mir" }
+tempfile = "3"
+
+[lib]
+name = "faber_emit_cuda"
+path = "src/lib.rs"
+
+[[bin]]
+name = "faber-emit-cuda"
+path = "src/main.rs"
+
+[[test]]
+name = "integration"
+path = "tests/main.rs"
+
+[[test]]
+name = "plugin_cli"
+path = "tests/plugin_cli.rs"
+
+[lints]
+workspace = true

@@ -1,0 +1,56 @@
+[package]
+name = "faber-emit-rust"
+version = "1.42.0"
+edition = "2024"
+description = "Standalone Rust HIR external emitter plugin and library for Faber over +++ sexp hir"
+license = "MIT OR Apache-2.0"
+publish = false
+autotests = false
+
+# Strictly HIR-contract dependencies from public faberlang/faber:
+# zero parser, zero semantic frontend, zero MIR/KIR, zero device runtime, zero private radix.
+[dependencies]
+handroll = { path = "../../crates/handroll" }
+radix-codegen-shared = { path = "../../crates/radix-codegen-shared" }
+radix-diagnostics = { path = "../../crates/radix-diagnostics" }
+radix-hir = { path = "../../crates/radix-hir" }
+radix-hir-fhir = { path = "../../crates/radix-hir-fhir" }
+radix-intrinsics = { path = "../../crates/radix-intrinsics" }
+radix-lexer = { path = "../../crates/radix-lexer" }
+radix-runtime-contract = { path = "../../crates/radix-runtime-contract" }
+radix-syntax = { path = "../../crates/radix-syntax" }
+radix-target = { path = "../../crates/radix-target" }
+radix-types = { path = "../../crates/radix-types" }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+[dev-dependencies]
+rayon = "1.10"
+
+[lib]
+name = "faber_emit_rust"
+path = "src/lib.rs"
+
+[[bin]]
+name = "faber-emit-rust"
+path = "src/main.rs"
+
+[[test]]
+name = "plugin_cli"
+path = "tests/plugin_cli.rs"
+
+[[test]]
+name = "runtime_contract_crosscheck"
+path = "tests/runtime_contract_crosscheck.rs"
+
+[[test]]
+name = "emit_integration"
+path = "tests/emit_integration.rs"
+
+[[test]]
+name = "corpus_rust_regression"
+path = "tests/corpus_rust_regression.rs"
+
+[lints]
+workspace = true

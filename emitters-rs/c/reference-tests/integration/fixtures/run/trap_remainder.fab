@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    mut int zero ← 0
+    print "before"
+    let int result ← 7 % zero
+    print result
+}

@@ -1,0 +1,75 @@
++++ toml
+locale = "en"
+
++++ faber
+# Conditionals as values, elif chains, post-tested loops with break,
+# increment and decrement, assert, and comparisons of text and booleans.
+fn grade(int points) → string {
+    let string top ← points ≽ 90 ✓ "A" ✗ "-"
+    return points ≽ 80 ✓ top ✗ "F"
+}
+
+fn classify(int hour) → string {
+    mut string out ← ""
+
+    if hour ≺ 6 {
+        out ← "night"
+    }
+    elif hour ≺ 12 {
+        out ← "morning"
+    }
+    elif hour ≺ 18 {
+        out ← "afternoon"
+    }
+    else {
+        out ← "evening"
+    }
+
+    return out
+}
+
+main {
+    print grade(95), grade(85), grade(10)
+    print classify(3), classify(9), classify(14), classify(20)
+    mut int n ← 0
+
+    for ∞ {
+        n ↑
+
+        if n ≺ 2 {
+            print n
+        }
+
+        if ¬ (n ≺ 4) {
+            break
+        }
+    }
+
+    print "done", n
+    mut int m ← 0
+
+    for ∞ {
+        m ↑
+
+        if m ≡ 3 {
+            break
+        }
+
+        if ¬ (m ≺ 10) {
+            break
+        }
+    }
+
+    print m
+    mut int count ← 5
+    count ↓
+    count ↓
+    count ↑
+    print count
+    print "a" ≺ "b", "b" ≺ "a", "abc" ≡ "abc", "abc" ≢ "abd"
+    print "ab" ≺ "abc", "Zeta" ≻ "alpha", "é" ≻ "z", "😀" ≻ "～"
+    let bool yes ← true
+    print yes ≡ true, yes ≢ true
+    assert count ≡ 4
+    assert "x" ≡ "x" panic "never"
+}

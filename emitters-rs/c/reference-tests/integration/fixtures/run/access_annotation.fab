@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
++++ faber
+# `@ private` / `@ internal` (la `privata` / `interna`) are access-control
+# annotations with no runtime effect, as are public/export markers. The target
+# ignores these visibility families; other annotations stay rejected.
+
+class Counter {
+    @ private
+    mut int total = 0
+
+    @ internal
+    fn add(int value) → void {
+        self.total ← self.total + value
+    }
+
+    fn value() → int {
+        return self.total
+    }
+}
+
+main {
+    mut Counter c ← Counter {}
+    c.add(3)
+    c.add(4)
+    print c.value()
+}

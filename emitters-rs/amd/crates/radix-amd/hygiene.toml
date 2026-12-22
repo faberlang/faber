@@ -1,0 +1,16 @@
+subtract_self_expect = false
+companion_convention = false
+exclude_path_suffixes = ["ir_test.rs", "extra_test.rs"]
+
+[budgets]
+# String formatting cannot fail, and terminators were checked before use.
+unwrap = 14
+expect = 0
+panic = 0
+# The mask-operation match is guarded by the same variants.
+unreachable = 1
+todo = 0
+unimplemented = 0
+let_underscore = 0
+inline_test_modules = 0
+test_attr_in_production = 0

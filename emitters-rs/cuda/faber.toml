@@ -1,0 +1,8 @@
+[package]
+name = "faber-emit-cuda"
+version = "1.0.2"
+edition = "balbus"
+
+[emitter]
+target = "cuda"
+binary = "faber-emit-cuda"

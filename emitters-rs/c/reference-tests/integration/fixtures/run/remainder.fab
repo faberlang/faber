@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    mut int negative ← -7
+    mut int positive ← 7
+    mut int two ← 2
+    mut int negative_two ← 0 - two
+    print negative % two
+    print negative % negative_two
+    print positive % two
+    print positive % negative_two
+
+    mut int low ← 0 - 9223372036854775807 - 1
+    mut int minus_one ← 0 - 1
+    let int zero ← low % minus_one
+    print zero
+
+    mut int big ← 9223372036854775807
+    mut int three ← 3
+    let int recovered ← (big + 1) % three
+    print recovered
+}

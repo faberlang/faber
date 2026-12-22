@@ -1,0 +1,6 @@
+{
+  "target": "go",
+  "protocol_version": 1,
+  "input_tier": "hir",
+  "schema_version": 169
+}

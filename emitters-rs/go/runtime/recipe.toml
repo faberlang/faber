@@ -1,0 +1,22 @@
+# Go backend build recipe: data owned by the backend, embedded in `faber`.
+# A project's `faber.toml` `[target.go]` states only its changes: `flags`,
+# `tags`, `os` and `arch` add to the recipe below, and `build` or `run`
+# replace a command line outright.
+#
+# `faber` runs the merged recipe without knowing the target. `go` comes from
+# PATH; a missing one fails the build by name.
+
+# Command lines, run in the generated module. `{artifact}` is the built
+# program, `{flags}` stands for the project's added flags (and its tags).
+build = ["go", "build", "-buildvcs=false", "{flags}", "-o", "{artifact}", "."]
+run = ["{artifact}"]
+
+# `[target.go]` keys that set a variable in the build command's environment
+# (the child only; `faber` itself reads none of them).
+[project_env]
+os = "GOOS"
+arch = "GOARCH"
+
+# `[target.go]` list keys passed through one flag, values joined by commas.
+[project_flags]
+tags = "-tags"

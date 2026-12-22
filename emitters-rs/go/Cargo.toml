@@ -1,0 +1,27 @@
+[package]
+name = "faber-emit-go"
+version = "1.42.0"
+edition = "2024"
+description = "Standalone Go HIR emitter and builder plugin for Faber (+++ sexp hir)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+handroll = { path = "../../crates/handroll" }
+radix-codegen-shared = { path = "../../crates/radix-codegen-shared" }
+radix-diagnostics = { path = "../../crates/radix-diagnostics" }
+radix-hir = { path = "../../crates/radix-hir" }
+radix-hir-fhir = { path = "../../crates/radix-hir-fhir" }
+radix-intrinsics = { path = "../../crates/radix-intrinsics" }
+radix-lexer = { path = "../../crates/radix-lexer" }
+radix-runtime-contract = { path = "../../crates/radix-runtime-contract" }
+radix-syntax = { path = "../../crates/radix-syntax" }
+radix-target = { path = "../../crates/radix-target" }
+radix-types = { path = "../../crates/radix-types" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+unicode-ident = "1"
+
+[lints]
+workspace = true

@@ -300,6 +300,12 @@ def parse_args() -> argparse.Namespace:
         "--binary", required=True, type=Path, help="Path to the built faber binary (never builds)"
     )
     parser.add_argument(
+        "--emitters-dir",
+        type=Path,
+        default=None,
+        help="Optional directory of built faber-emit-* binaries to bundle under emitters/",
+    )
+    parser.add_argument(
         "--out", required=True, type=Path, help="Scratch output directory for the payload"
     )
     parser.add_argument(
@@ -335,6 +341,18 @@ def main() -> int:
     launcher_path = staging / launcher_relpath(args.triple)
     shutil.copy2(binary, launcher_path)
     launcher_path.chmod(0o755)
+
+    if args.emitters_dir is not None:
+        emitters_src = args.emitters_dir.resolve()
+        if not emitters_src.is_dir():
+            fail(f"--emitters-dir is not a directory: {emitters_src}")
+        emitters_dst = staging / "emitters"
+        emitters_dst.mkdir(parents=True, exist_ok=True)
+        for item in sorted(emitters_src.iterdir()):
+            if item.is_file() and item.name.startswith("faber-emit-"):
+                dest = emitters_dst / item.name
+                shutil.copy2(item, dest)
+                dest.chmod(0o755)
 
     # Resolve this repository's source commit ONCE; both source rows pin it.
     commit = git_commit(RADIX)

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "manifest": null,
+  "entry": "src/main.fab",
+  "modules": [
+    {
+      "source": "src/main.fab",
+      "segments": ["main"],
+      "document": "module-0.fab",
+      "imports": [{"binding": "helper", "source": "src/helper.fab"}],
+      "providers": []
+    },
+    {
+      "source": "src/helper.fab",
+      "segments": ["helper"],
+      "document": "module-1.fab",
+      "imports": [],
+      "providers": []
+    }
+  ],
+  "device": null
+}

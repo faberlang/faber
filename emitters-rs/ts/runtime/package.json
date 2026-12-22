@@ -1,0 +1,86 @@
+{
+  "name": "@faber/runtime",
+  "version": "0.1.0",
+  "description": "Faber language runtime package for generated TypeScript: display, exact, dec, inf, format, modulus, tensor, sparsa, matrix, vector, intervallum, instans, order, dup, json, valor, variant, tuple and atomic namespaces; regex at @faber/runtime/regex.",
+  "license": "MIT",
+  "type": "module",
+  "main": "node.ts",
+  "types": "index.ts",
+  "exports": {
+    ".": {
+      "browser": "./index.ts",
+      "types": "./index.ts",
+      "default": "./node.ts"
+    },
+    "./regex": {
+      "types": "./regex.ts",
+      "default": "./regex.ts"
+    },
+    "./intervallum": {
+      "types": "./intervallum.ts",
+      "default": "./intervallum.ts"
+    },
+    "./instans": {
+      "types": "./instans.ts",
+      "default": "./instans.ts"
+    },
+    "./stdin": {
+      "types": "./stdin.ts",
+      "default": "./stdin.ts"
+    }
+  },
+  "files": [
+    "index.ts",
+    "node.ts",
+    "trap.ts",
+    "dec.ts",
+    "display.ts",
+    "result.ts",
+    "exact.ts",
+    "format.ts",
+    "inf.ts",
+    "modulus.ts",
+    "regex.ts",
+    "tensor.ts",
+    "sparsa.ts",
+    "matrix.ts",
+    "vector.ts",
+    "tsconfig.json",
+    "tsconfig.browser.json",
+    "package.json",
+    "intervallum.ts",
+    "instans.ts",
+    "dup.ts",
+    "order.ts",
+    "json.ts",
+    "valor.ts",
+    "variant.ts",
+    "tuple.ts",
+    "atomic.ts",
+    "sermo.ts",
+    "routes.ts",
+    "stdin.ts",
+    "console.ts",
+    "console.test.ts",
+    "float.ts",
+    "lane_launch.ts",
+    "leaf/browser.ts",
+    "leaf/wire.ts",
+    "leaf/index.ts",
+    "leaf/clock.ts",
+    "leaf/entropy.ts",
+    "leaf/fs.ts",
+    "leaf/http.ts",
+    "leaf/http_wire.ts",
+    "leaf/process.ts",
+    "leaf/process_worker.ts",
+    "leaf/tcp.ts",
+    "leaf/tcp_worker.ts",
+    "leaf/websocket.ts",
+    "leaf/websocket_worker.ts"
+  ],
+  "private": true,
+  "scripts": {
+    "test": "node --test dec.test.ts trap.test.ts display.test.ts exact.test.ts format.test.ts inf.test.ts modulus.test.ts regex.test.ts tensor.test.ts sparsa.test.ts matrix.test.ts vector.test.ts instans.test.ts intervallum.test.ts dup.test.ts order.test.ts prototype-free.test.ts json.test.ts valor.test.ts variant.test.ts tuple.test.ts sermo.test.ts routes.test.ts stdin.test.ts console.test.ts float.test.ts leaf/browser.test.ts leaf/wire.test.ts leaf/index.test.ts leaf/clock.test.ts leaf/entropy.test.ts leaf/fs.test.ts leaf/process.test.ts leaf/tcp.test.ts leaf/websocket.test.ts leaf/http_wire.test.ts leaf/http.test.ts lane_launch.test.ts"
+  }
+}

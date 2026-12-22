@@ -1,0 +1,10 @@
+[package]
+name = "radix-amd-hsaco"
+version = "1.42.0"
+edition = "2024"
+description = "AMDHSA code object writer"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true

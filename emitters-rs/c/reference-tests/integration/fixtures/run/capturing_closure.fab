@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+
++++ faber
+# An immutable enclosing binding is copied into the closure's arena environment.
+
+main {
+    let int n ← 3
+    let (int) → int add ← int x ∴ x + n
+    print add(1)
+}

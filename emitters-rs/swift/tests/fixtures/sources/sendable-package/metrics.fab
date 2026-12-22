@@ -1,0 +1,21 @@
+class Hold {
+    mut int value
+}
+
+@ public
+fn sample(string label, int count, f64 ratio, bool ok) → record<label: string, count: int, ratio: f64, ok: bool, tags: list<string>> {
+    let list<string> tags ← ["p", "q"]
+    return record<label: string, count: int, ratio: f64, ok: bool, tags: list<string>> {
+        label ← label,
+        count ← count,
+        ratio ← ratio,
+        ok ← ok,
+        tags ← tags
+    }
+}
+
+@ public
+fn unsafe_hold(int value) → record<hold: Hold> {
+    let Hold h ← Hold { value ← value }
+    return record<hold: Hold> { hold ← h }
+}

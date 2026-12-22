@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn sum_range(int n) arena → int {
+    mut int acc ← 0
+
+    for exclusive n let i {
+        acc ← acc + i
+    }
+
+    return acc
+}
+
+fn format_pair(string label, int value) pure arena → string {
+    return «§=§»(label, value)
+}
+
+main {
+    let int s ← sum_range(10)
+    console.out ⇇ "§\n"(format_pair("sum", s))
+}
+
++++ text stdout
+sum=45

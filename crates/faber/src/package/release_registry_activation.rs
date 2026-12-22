@@ -1196,6 +1196,18 @@ pub(super) fn sync_installed_packages_with_target(
             });
             continue;
         }
+        if receipt.role == PackageRole::Emitter
+            && let Some(target) = receipt.target.as_deref()
+            && has_bundled_toolchain_emitter(activation, target)
+        {
+            reports.push(PackageSyncReport {
+                package: receipt.package,
+                status: PackageSyncStatus::UpToDate {
+                    version: compat.version.to_string(),
+                },
+            });
+            continue;
+        }
         if receipt.role == PackageRole::Device
             && let Some(target) = receipt.target.as_deref()
             && has_device_dev_link(home, target)
@@ -1483,4 +1495,24 @@ fn try_offline_local_switch(
             to: selected.version,
         })
     }
+}
+
+/// Whether `activation` targets a versioned toolchain that already carries a bundled
+/// `emitters/faber-emit-<target>[.exe]` regular file (as opposed to a store-managed symlink or
+/// Windows `.active` slot). Bundled emitters ship at the compiler's exact commit and must not be
+/// clobbered by catalog sync.
+fn has_bundled_toolchain_emitter(activation: ActivationTarget<'_>, target: &str) -> bool {
+    let ActivationTarget::Toolchain(tc_dir) = activation else {
+        return false;
+    };
+    let dir = toolchain::toolchain_emitters_dir(tc_dir);
+    let file_name = format!("faber-emit-{target}{}", std::env::consts::EXE_SUFFIX);
+    let path = dir.join(&file_name);
+    let Ok(meta) = fs::symlink_metadata(&path) else {
+        return false;
+    };
+    if !meta.file_type().is_file() {
+        return false;
+    }
+    !dir.join(format!(".{file_name}.active")).is_file()
 }

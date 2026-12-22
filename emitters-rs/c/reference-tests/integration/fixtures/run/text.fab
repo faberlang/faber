@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
++++ faber
+# Text built at run time in the arena: concatenation, templates with
+# sequential and indexed holes, holes showing exact values and booleans, a
+# function returning built text, and text grown in a loop.
+fn label(string name, int n) → string {
+    return "<" + name + ":" + "§"(n) + ">"
+}
+
+fn quiet() → int {
+    return 3
+}
+
+main {
+    mut int a ← 7
+    mut string s ← "x"
+    print "a=§, s=§, again §0 §1"(a, s)
+    print "§1-§0"(a, s)
+    print "sum §, flag §, big §"(a + 1, a ≻ 3, a * 1000000000000)
+    mut string t ← "<" + s + ">"
+    print t
+    print label("item", quiet())
+    mut string acc ← ""
+
+    for exclusive 5 let i {
+        acc ← acc + "§,"(i)
+    }
+
+    print acc
+}

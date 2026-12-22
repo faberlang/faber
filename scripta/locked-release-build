@@ -199,6 +199,23 @@ fi
 # against the floor's symbols; the triple's suffix is zigbuild's, the output path is the plain triple.
 GLIBC_FLOOR="${FABER_GLIBC_FLOOR:-2.28}"
 ZIG_VERSION=""; ZIGBUILD_VERSION=""
+EMITTER_PACKAGES=(
+  faber-emit-amd
+  faber-emit-c
+  faber-emit-cuda
+  faber-emit-go
+  faber-emit-isa
+  faber-emit-metal
+  faber-emit-python
+  faber-emit-rust
+  faber-emit-swift
+  faber-emit-ts
+)
+EMITTER_CARGO_ARGS=()
+for pkg in "${EMITTER_PACKAGES[@]}"; do
+  EMITTER_CARGO_ARGS+=(-p "$pkg" --bin "$pkg")
+done
+
 if [[ "$TRIPLE" == *-linux-gnu ]]; then
   command -v cargo-zigbuild >/dev/null && command -v zig >/dev/null \
     || { echo "locked-release-build: a Linux release needs cargo-zigbuild and zig on PATH (glibc floor $GLIBC_FLOOR)" >&2; exit 1; }
@@ -209,6 +226,11 @@ if [[ "$TRIPLE" == *-linux-gnu ]]; then
     cargo zigbuild --locked --release -p faber --bin faber \
       --features full-targets,prebuilt-clif-runtime \
       --target "$TRIPLE.$GLIBC_FLOOR"
+  RUSTC="$(command -v rustc)" \
+  RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
+    RUSTFLAGS="$RELEASE_RUSTFLAGS" \
+    cargo zigbuild --locked --release "${EMITTER_CARGO_ARGS[@]}" \
+      --target "$TRIPLE.$GLIBC_FLOOR"
 else
   RUSTC="$(command -v rustc)" \
   RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
@@ -216,32 +238,62 @@ else
     cargo build --locked --release -p faber --bin faber \
       --features full-targets,prebuilt-clif-runtime \
       --target "$TRIPLE"
+  RUSTC="$(command -v rustc)" \
+  RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
+    RUSTFLAGS="$RELEASE_RUSTFLAGS" \
+    cargo build --locked --release "${EMITTER_CARGO_ARGS[@]}" \
+      --target "$TRIPLE"
 fi
 
 EXE_SUFFIX=""
 if [[ "$IS_WINDOWS" == true ]]; then
   EXE_SUFFIX=".exe"
 fi
-BINARY="${CARGO_TARGET_DIR:-target}/$TRIPLE/release/faber${EXE_SUFFIX}"  # a self-hosted runner keeps its warm target dir outside the checkout
+RELEASE_BIN_DIR="${CARGO_TARGET_DIR:-target}/$TRIPLE/release"
+BINARY="${RELEASE_BIN_DIR}/faber${EXE_SUFFIX}"  # a self-hosted runner keeps its warm target dir outside the checkout
+EMITTERS_STAGE="$SCRATCH/emitters"
+mkdir -p "$EMITTERS_STAGE"
+
+check_glibc_floor() {
+  local bin_path="$1"
+  local need
+  need="$(objdump -T "$bin_path" | { grep -oE 'GLIBC_[0-9]+(\.[0-9]+)*' || true; } | sed 's/GLIBC_//' | sort -V | tail -n 1)"
+  if [[ -z "$need" ]]; then
+    echo "locked-release-build: found no GLIBC_ symbol versions in $bin_path (objdump missing or the binary is not a glibc build); cannot check the floor $GLIBC_FLOOR" >&2; exit 1
+  fi
+  if [[ "$(printf '%s\n%s\n' "$need" "$GLIBC_FLOOR" | sort -V | tail -n 1)" != "$GLIBC_FLOOR" ]]; then
+    echo "locked-release-build: $bin_path needs glibc $need, above the floor $GLIBC_FLOOR" >&2; exit 1
+  fi
+  echo "glibc floor ($(basename "$bin_path")): needs $need (floor $GLIBC_FLOOR)"
+}
+
 case "$TRIPLE" in
   *-linux-gnu)
-    # The floor is checked, not assumed: the newest GLIBC_ symbol version the binary needs.
-    NEED="$(objdump -T "$BINARY" | { grep -oE 'GLIBC_[0-9]+(\.[0-9]+)*' || true; } | sed 's/GLIBC_//' | sort -V | tail -n 1)"
-    if [[ -z "$NEED" ]]; then
-      echo "locked-release-build: found no GLIBC_ symbol versions in $BINARY (objdump missing or the binary is not a glibc build); cannot check the floor $GLIBC_FLOOR" >&2; exit 1
-    fi
-    if [[ "$(printf '%s\n%s\n' "$NEED" "$GLIBC_FLOOR" | sort -V | tail -n 1)" != "$GLIBC_FLOOR" ]]; then
-      echo "locked-release-build: $BINARY needs glibc $NEED, above the floor $GLIBC_FLOOR" >&2; exit 1
-    fi
-    echo "glibc floor: needs $NEED (floor $GLIBC_FLOOR)" ;;
+    check_glibc_floor "$BINARY" ;;
 esac
 "$BINARY" --version
 "$ROOT/scripta/scan-release-leakage" "$BINARY"
+
+for pkg in "${EMITTER_PACKAGES[@]}"; do
+  emitter_bin="${RELEASE_BIN_DIR}/${pkg}${EXE_SUFFIX}"
+  if [[ ! -f "$emitter_bin" ]]; then
+    echo "locked-release-build: missing built emitter binary: $emitter_bin" >&2
+    exit 1
+  fi
+  case "$TRIPLE" in
+    *-linux-gnu)
+      check_glibc_floor "$emitter_bin" ;;
+  esac
+  "$ROOT/scripta/scan-release-leakage" "$emitter_bin"
+  cp "$emitter_bin" "$EMITTERS_STAGE/${pkg}${EXE_SUFFIX}"
+  chmod 755 "$EMITTERS_STAGE/${pkg}${EXE_SUFFIX}" 2>/dev/null || true
+done
 
 "$PYTHON" scripta/assemble-dev-kit \
   --version "$VERSION" \
   --triple "$TRIPLE" \
   --binary "$BINARY" \
+  --emitters-dir "$EMITTERS_STAGE" \
   --out dist \
   --manifest "$SCRATCH"
 STAGING="dist/dev-kit-${VERSION}-${TRIPLE}"

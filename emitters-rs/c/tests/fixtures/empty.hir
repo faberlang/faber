@@ -1,0 +1,564 @@
++++ toml
+locale = "en"
+
++++ sexp hir sha256:f4d8b2a47092dbff9379864d741f47056dfe407e0925443b82c953a6ec25755e
+(
+  artifact
+  (header 169 8636301201451487047)
+  (
+    source
+    "654763f456a23aea5db4498495dd29c5e3bac369a1cacbf78072a6c9c013c20e"
+    "empty.fab"
+  )
+  (
+    interner
+    "main"
+    "transpose"
+    "__faber_glyph_transpose"
+    "__faber_glyph_imaginary"
+    "forma"
+    "template"
+    "params"
+    "global_invocation_x"
+    "global_invocation_y"
+    "global_invocation_z"
+    "global_invocation_id"
+    "workgroup_id_x"
+    "workgroup_id_y"
+    "workgroup_id_z"
+    "workgroup_id"
+    "local_invocation_id_x"
+    "local_invocation_id_y"
+    "local_invocation_id_z"
+    "local_invocation_id"
+    "workgroup_size_x"
+    "workgroup_size_y"
+    "workgroup_size_z"
+    "erratum"
+    "trapped"
+    "returned"
+    "thrown"
+    "policy"
+    "overwrite"
+    "summa"
+    "factum"
+    "maxima"
+    "minima"
+    "direction"
+    "ascendens"
+    "descendens"
+    "inferior"
+    "superior"
+    "N"
+    "mask"
+    "full"
+    "causal"
+    "T"
+    "dim"
+    "layout"
+    "interleaved"
+    "half"
+    "k"
+    "Policy"
+    "above"
+    "aboveeq"
+    "abs"
+    "accipe"
+    "acos"
+    "acosh"
+    "adde"
+    "addita"
+    "addita_bias"
+    "alterna"
+    "alternata"
+    "appende"
+    "applica"
+    "approximata"
+    "apud"
+    "argmaxima"
+    "argminima"
+    "argsort"
+    "ascii"
+    "asin"
+    "asinh"
+    "atan"
+    "atan2"
+    "atanh"
+    "attention"
+    "below"
+    "beloweq"
+    "biseca"
+    "bswap"
+    "cbrt"
+    "ceiling"
+    "clamp"
+    "claves"
+    "clz"
+    "coetus"
+    "collecta"
+    "commuta"
+    "compare_exchange"
+    "complementa"
+    "complementata"
+    "conglutina"
+    "coniuncta"
+    "coniunge"
+    "conj"
+    "consentit"
+    "continet"
+    "control"
+    "cos"
+    "cosh"
+    "count_nonzero"
+    "crea"
+    "cross"
+    "cross_entropy"
+    "ctz"
+    "cumulata"
+    "cursor"
+    "decapita"
+    "dele"
+    "densata"
+    "detach"
+    "determinans"
+    "detrahe"
+    "dextra"
+    "dextrata"
+    "differentia"
+    "digit"
+    "disiuncta"
+    "disiunge"
+    "disloco"
+    "divida"
+    "divide"
+    "divisa"
+    "dot"
+    "dot4"
+    "eq"
+    "exchange"
+    "exhauri"
+    "exime"
+    "exp"
+    "exp2"
+    "expande"
+    "expm1"
+    "extende"
+    "filtrata"
+    "fini"
+    "finis"
+    "finite"
+    "flatten"
+    "floor"
+    "fma"
+    "formata"
+    "gather"
+    "gelu"
+    "habet"
+    "hypot"
+    "immerge"
+    "inanis"
+    "infinite"
+    "inice"
+    "initium"
+    "insere"
+    "inspice"
+    "inter"
+    "intersectio"
+    "inventa"
+    "inventum"
+    "inversa"
+    "inverte"
+    "layer_norm"
+    "ldexp"
+    "lerp"
+    "letter"
+    "limes"
+    "ln"
+    "load"
+    "log10"
+    "log1p"
+    "log2"
+    "logsumexp"
+    "longitudo"
+    "lower"
+    "maior"
+    "maiuscula"
+    "mappata"
+    "materialize"
+    "matmul"
+    "maxime"
+    "maximus"
+    "mean"
+    "minime"
+    "minimus"
+    "minor"
+    "minuscula"
+    "modula"
+    "modulata"
+    "multiplica"
+    "multiplicata"
+    "munita"
+    "muta"
+    "nan"
+    "nega"
+    "negativa"
+    "neq"
+    "nominatus"
+    "norm"
+    "normalize"
+    "omissa"
+    "omnia"
+    "ones"
+    "ordina"
+    "ordinata"
+    "permute"
+    "ponde"
+    "pone"
+    "positio"
+    "power"
+    "prima"
+    "primus"
+    "principium"
+    "prospectus_octetorum"
+    "quilibet"
+    "rank"
+    "recide"
+    "reducta"
+    "relu"
+    "reperi"
+    "reperta"
+    "reple"
+    "reshape"
+    "rms_norm"
+    "rope"
+    "rotl"
+    "rotr"
+    "round"
+    "routed"
+    "rsqrt"
+    "scaled"
+    "scatter"
+    "sectio"
+    "shape"
+    "sigmoid"
+    "sign"
+    "silu"
+    "sin"
+    "sincos"
+    "sinh"
+    "sinistra"
+    "sinistrata"
+    "softmax"
+    "space"
+    "sqrt"
+    "store"
+    "subset"
+    "subseteq"
+    "subtracta"
+    "subtrahe"
+    "supset"
+    "supseteq"
+    "symmetrica"
+    "tan"
+    "tanh"
+    "terminus"
+    "topk"
+    "truncate"
+    "ultima"
+    "ultimus"
+    "unio"
+    "union"
+    "upper"
+    "vacua"
+    "valores"
+    "atomic"
+    "bool"
+    "census"
+    "complex"
+    "set"
+    "trapping"
+    "async"
+    "filter"
+    "generator"
+    "float"
+    "heap"
+    "unknown"
+    "instant"
+    "range"
+    "json"
+    "list"
+    "matrix"
+    "wrapping_ty"
+    "none"
+    "int"
+    "never"
+    "object"
+    "pages"
+    "queue"
+    "any"
+    "record"
+    "rational"
+    "rationalis"
+    "regex"
+    "saturating"
+    "series"
+    "sparse"
+    "stack"
+    "map"
+    "ledger"
+    "tensor"
+    "string"
+    "void"
+    "value"
+    "vector"
+    "words"
+    "stop"
+    "__axis0"
+    "__axis1"
+    "__axis2"
+    "__axis3"
+    "__axis4"
+    "__axis5"
+    "__axis6"
+    "__axis7"
+    "le"
+    "be"
+    "hex"
+    "bin"
+    "oct"
+    "code"
+    "ceil"
+    "trunc"
+    "half_even"
+  )
+  (
+    type-table
+    (next-index-var 0)
+    (unspecified-shape #nil)
+    (authored-bits 0)
+    (authored-page-width #f)
+    (indices (literal 3) (literal 3) (literal 3))
+    (
+      types
+      (primitive string)
+      (primitive int)
+      (primitive float)
+      (primitive bool)
+      (primitive none)
+      (primitive void)
+      (primitive never)
+      (primitive unknown)
+      (primitive bytes)
+      (primitive regex)
+      (primitive match)
+      (primitive json)
+      (primitive value)
+      (primitive ascii)
+      (primitive instant)
+      (primitive signed)
+      (primitive unsigned)
+      (primitive decimal)
+      (struct (def builtin 1))
+      (sized-numeric int u32)
+      (
+        func
+        (type-params)
+        (params)
+        19
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (vector 19 0)
+      (
+        func
+        (type-params)
+        (params)
+        21
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (vector 19 1)
+      (
+        func
+        (type-params)
+        (params)
+        23
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (vector 19 2)
+      (
+        func
+        (type-params)
+        (params)
+        25
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (struct (def builtin 17))
+      (enum (def builtin 18))
+      (bits b8)
+      (array 29)
+      (error)
+      (array 12)
+    )
+  )
+  (resolved-generic-calls)
+  (
+    tensor-edge-policies
+    (calls)
+    (shifted-expressions)
+    (shifted-view-expressions)
+    (shifted-bindings)
+    (shifted-view-bindings)
+    (checked-call-contexts)
+    (function-requirements)
+    (provider-impls)
+    (ordering-comparisons)
+    (word-routes)
+  )
+  (
+    shape-obligations
+    (calls)
+    (call-size-bindings)
+    (functions)
+    (stores)
+    (function-size-bindings)
+    (proven-indexes)
+  )
+  (provenance)
+  (kernel-requirements)
+  (discard-exprs)
+  (
+    module
+    (items)
+    (
+      block
+      (statements)
+      #nil
+      (span 5 7)
+      (discipline #false #false #false)
+      #nil
+      (end 0 (span 5 7))
+    )
+    (annotations)
+    #nil
+    #false
+  )
+  (
+    presentation
+    (
+      trivia
+      (owners (owner 1 program-end #nil))
+      (attachments (attachment 1 (leading (newline (span 7 8)))))
+      (block-ends (block-end 0 (span 5 7)))
+      (program-end 1 (span 0 8))
+      (explicit #nil)
+      #nil
+    )
+    (exprs (marks) (payloads))
+    (
+      loops
+      (conv-binders)
+      (axis-sugar)
+      (scan-conversions)
+      (range-coords)
+    )
+    (bindings (discards) (destructures) (modifiers))
+    (decls (dmarks) (ordered-enums) (variant-paths))
+    (authored-types)
+    (reduction-preludes)
+    (test-hooks)
+  )
+  #nil
+  (
+    resolver
+    (namespace-exports)
+    (file-interfaces)
+    (symbols)
+    (imported-nominal-types)
+    (ambiguous-nominal-types)
+    (
+      conversions
+      (conv 30 0 #nil (span 0 0) #true)
+      (conv 0 30 #nil (span 0 0) #true)
+    )
+    (module-bindings)
+    (shader-roles)
+  )
+  (libraries (bindings) (items) (exports) (reexports))
+  (
+    function-facts
+    (entries)
+    (
+      fact
+      #false
+      #false
+      #false
+      #false
+      #false
+      (calls)
+      (captures)
+      (parameters)
+      #nil
+    )
+  )
+  (resolved-uses)
+  (lanes)
+  (
+    gpu-builtins
+    (builtin (def builtin 2) global-invocation-x)
+    (builtin (def builtin 3) global-invocation-y)
+    (builtin (def builtin 4) global-invocation-z)
+    (builtin (def builtin 5) global-invocation-id)
+    (builtin (def builtin 6) workgroup-id-x)
+    (builtin (def builtin 7) workgroup-id-y)
+    (builtin (def builtin 8) workgroup-id-z)
+    (builtin (def builtin 9) workgroup-id)
+    (builtin (def builtin 10) local-invocation-id-x)
+    (builtin (def builtin 11) local-invocation-id-y)
+    (builtin (def builtin 12) local-invocation-id-z)
+    (builtin (def builtin 13) local-invocation-id)
+    (builtin (def builtin 14) workgroup-size-x)
+    (builtin (def builtin 15) workgroup-size-y)
+    (builtin (def builtin 16) workgroup-size-z)
+  )
+  (providers)
+  (
+    contract-roles
+    (ordering #nil)
+    (ordering-bindings)
+    (closing #nil)
+    (sinking #nil)
+    (sinking-bindings)
+  )
+  (kernel-eligibility)
+  (display-tokens "true" "false" "none" "tuple")
+  #nil
+  (deprecations (module #nil) (policies) (definitions) (members))
+  (stamp 0)
+  (portable-policy "")
+  (callable-discipline)
+  (conversion-policy-verdicts)
+  (local-constant-facts)
+)

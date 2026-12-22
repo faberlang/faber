@@ -1,0 +1,115 @@
++++ toml
+locale = "en"
+
++++ faber
+class Box {
+    mut int value
+}
+
+type Choice = int ∪ string
+
+enum Color {
+    Red,
+    Green
+}
+
+union Event {
+    Empty,
+    Metric {
+        string label
+        int count
+        record<unit: string, scale: f64> meta
+    },
+    Either {
+        Choice choice
+    }
+}
+
+union ParseFault {
+    Bad {
+        string reason
+    }
+}
+
+union Mixed {
+    Safe {
+        int code
+    },
+    Held {
+        Box box
+    }
+}
+
+union Boxed<T> {
+    Item {
+        T val
+    }
+}
+
+union Expr {
+    Lit {
+        int value
+    },
+    Neg {
+        Expr inner
+    }
+}
+
+@ public
+fn make_color() → Color {
+    return Color.Green
+}
+
+@ public
+fn make_event(string label, int count, f64 scale) → Event {
+    let record<unit: string, scale: f64> meta ← record<unit: string, scale: f64> { unit = "ms", scale ← scale }
+    return variant Event.Metric { label ← label, count ← count, meta ← meta }
+}
+
+@ public
+fn make_choice(bool as_text) → Choice {
+    if as_text {
+        return "hi"
+    }
+
+    return 7
+}
+
+@ public
+fn make_either(Choice choice) → Event {
+    return variant Event.Either { choice ← choice }
+}
+
+@ public
+fn parse_code(int n) → int ⇥ ParseFault {
+    if n ≺ 0 {
+        throw variant ParseFault.Bad { reason = "neg" }
+    }
+
+    return n
+}
+
+@ public
+fn make_mixed(int code) → Mixed {
+    return variant Mixed.Safe { code ← code }
+}
+
+@ public
+fn make_unsafe_choice(int ∪ Box value) → int ∪ Box {
+    return value
+}
+
+@ public
+fn make_boxed(int v) → Boxed<int> {
+    return variant Boxed.Item { val ← v }
+}
+
+@ public
+fn make_expr(int v) → Expr {
+    return variant Expr.Lit { value ← v }
+}
+
+@ public
+fn make_box(int value) → Box {
+    return Box { value ← value }
+}

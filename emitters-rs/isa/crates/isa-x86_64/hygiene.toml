@@ -1,0 +1,15 @@
+# Baseline minted on in-tree emitters-rs import; zero slack.
+subtract_self_expect = false
+companion_convention = false
+exclude_path_suffixes = []
+
+[budgets]
+unwrap = 4
+expect = 17
+panic = 2
+unreachable = 39
+todo = 0
+unimplemented = 0
+let_underscore = 0
+inline_test_modules = 1
+test_attr_in_production = 1

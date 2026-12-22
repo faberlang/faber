@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
++++ faber
+# A genus: defaults, construction, methods through self, aliasing through a
+# second binding and through a method, a function returning a genus, and
+# display.
+class Point {
+    mut int x = 0
+    mut int y = 0
+    mut string tag = "p"
+
+    fn sum() → int {
+        return self.x + self.y
+    }
+
+    fn shift(int dx) → void {
+        self.x ← self.x + dx
+    }
+}
+
+fn make(int x) → Point {
+    return _ { x = x, y = x * 2 }
+}
+
+main {
+    mut Point p ← _ { x = 1, y = 2 }
+    print p.x, p.y, p.tag, p.sum()
+    mut Point q ← p
+    q.shift(10)
+    print p.x, q.x
+    p.y ← 5
+    print q.y, q.sum()
+    let Point m ← make(4)
+    print m.x, m.y, m.tag
+    print p
+}

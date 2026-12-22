@@ -1,0 +1,12 @@
+[package]
+name = "isa-elf"
+version = "1.42.0"
+edition = "2024"
+description = "Zero-dependency ELF64 ET_REL (.o) writer for x86_64-unknown-linux-gnu"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

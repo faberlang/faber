@@ -1407,3 +1407,26 @@
 
 # Unified MIR body lowerer grew past 256 KiB with nested callback specialization, Option combinators, and try_fold lowering (#1015) plus collections/nested-Option/inherent-impl lowering (#994); exact size.
 315564 tools/charon-import/src/body_lower.fab
+
+# Pre-existing Rust emitter fixtures and large codegen files frozen on emitters-rs/ import
+1151127 emitters-rs/c/tests/fixtures/c_edges.hir
+1152278 emitters-rs/go/tests/fixtures/cli.hir
+1213806 emitters-rs/go/tests/fixtures/match.hir
+1175858 emitters-rs/go/tests/fixtures/namespace.hir
+1183673 emitters-rs/go/tests/fixtures/pkg_two_file/module-0.fab
+1191751 emitters-rs/go/tests/fixtures/selective.hir
+1160369 emitters-rs/python/tests/portable/console-io.hir
+1160444 emitters-rs/python/tests/portable/float-param.hir
+1184007 emitters-rs/python/tests/portable/pkg_two_file/module-0.fab
+272739 emitters-rs/rust/src/expr/call/intrinsics.rs
+263606 emitters-rs/rust/src/module.rs
+1170391 emitters-rs/swift/tests/fixtures/arena.hir
+1153412 emitters-rs/swift/tests/fixtures/cli.hir
+1153576 emitters-rs/swift/tests/fixtures/console.hir
+1186441 emitters-rs/swift/tests/fixtures/package-literal/module-0.fab
+1216543 emitters-rs/swift/tests/fixtures/package-nominal/module-0.fab
+2237617 emitters-rs/swift/tests/fixtures/provider.hir
+1170379 emitters-rs/swift/tests/fixtures/record.hir
+1160369 emitters-rs/ts/tests/portable/console-io.hir
+1160444 emitters-rs/ts/tests/portable/float-param.hir
+1184007 emitters-rs/ts/tests/portable/pkg_two_file/module-0.fab

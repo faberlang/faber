@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
++++ faber
+# A written step that is not positive aborts when the loop is entered.
+main {
+    mut int step ← 0
+    print "before"
+
+    for exclusive 3 step step let i {
+        print i
+    }
+
+    print "after"
+}

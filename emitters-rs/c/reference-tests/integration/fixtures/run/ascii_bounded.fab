@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+
++++ faber
+# `ascii` is an ASCII-only text; `ascii<size N>` and `string<size N>` are bounded text.
+# The bytes are the same counted UTF-8 value a `string` is, the typechecker
+# proves a literal fits, and a run-time `↦ string<size N>` checks the capacity.
+main {
+    let ascii route ← 'pg:query'
+    print route
+    let ascii<size 8> a ← 'ab'
+    let ascii<size 8> b ← 'ab'
+    print a.length(), a.is_empty()
+
+    if a ≡ b {
+        print 1
+    }
+
+    let string s ← a ↦ string
+    print s
+    let string raw ← "héj"
+    let string<size 8> t ← raw ↦ string<size 8>
+    print t
+    print t.slice(0, 2)
+    let string<size 8> u ← t ↦ string<size 8>
+    print u
+    # The capacity is in code points: these two fit `string<size 2>` / `string<size 4>`
+    # though their UTF-8 is three and four bytes.
+    let string<size 2> acute ← "hé" ↦ string<size 2>
+    let string<size 4> emoji ← "😀" ↦ string<size 4>
+    print acute, emoji
+    # `ascii<size N> ↦ ascii<size M>` is the D7 resize; `numerus ↦ ascii<size N> via
+    # hex|bin|oct` is the fixed-width radix pack (a constant source infers
+    # `_`).
+    let ascii<size 8> wide ← 'abcd'
+    let ascii<size 4> shrunk ← wide ↦ ascii<size 4>
+    print shrunk
+    let ascii<size 2> hex ← 255 ↦ ascii<size 2> via hex
+    let ascii<size 8> padded ← 37 ↦ ascii<size 8> via hex
+    let ascii<size 8> bits ← 255 ↦ ascii<size 8> via bin
+    let ascii<size 3> oct ← 255 ↦ ascii<size 3> via oct
+    let ascii<size 2> inferred ← 255 ↦ ascii<size _> via hex
+    print hex, padded, bits, oct, inferred
+}

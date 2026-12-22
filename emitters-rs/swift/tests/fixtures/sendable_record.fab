@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+
++++ faber
+class Box {
+    mut int value
+}
+
+@ public
+fn make_meta(string unit, f64 scale) → record<unit: string, scale: f64> {
+    return record<unit: string, scale: f64> { unit ← unit, scale ← scale }
+}
+
+@ public
+fn make_summary(string name, int count, f64 ratio, bool ok) → record<name: string, count: int, ratio: f64, ok: bool, tags: list<string>, scores: map<string, int>, unique_tags: set<string>, note: string ∪ none, pair: tuple<int, string>, meta: record<unit: string, scale: f64>> {
+    let list<string> tags ← ["alpha", "beta"]
+    mut map<string, int> scores ← empty
+    scores["x"] ← count
+    let set<string> unique_tags ← tags ↦ set<string>
+    let record<unit: string, scale: f64> meta ← make_meta("ms", ratio)
+    return record<name: string, count: int, ratio: f64, ok: bool, tags: list<string>, scores: map<string, int>, unique_tags: set<string>, note: string ∪ none, pair: tuple<int, string>, meta: record<unit: string, scale: f64>> {
+        name ← name,
+        count ← count,
+        ratio ← ratio,
+        ok ← ok,
+        tags ← tags,
+        scores ← scores,
+        unique_tags ← unique_tags,
+        note ← null,
+        pair ← [count, name],
+        meta ← meta
+    }
+}
+
+@ public
+fn make_unsafe_class_record(int value) → record<box: Box, label: string> {
+    let Box b ← Box { value ← value }
+    return record<box: Box, label: string> { box ← b, label = "held" }
+}
+
+@ public
+fn make_unsafe_closure_record() → record<cb: (int) → int> {
+    return record<cb: (int) → int> { cb ← fn (int x) → int ∴ x + 1 }
+}
