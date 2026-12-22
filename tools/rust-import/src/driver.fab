@@ -1,0 +1,459 @@
++++ toml
+locale = "en"
+
++++ faber
+
+import from "norma:console"
+import from "norma:fs"
+import from "norma:json"
+import from "norma:process"
+import from "norma:value"
+
+import from "./ast"
+import from "./lower"
+import from "./engine_import"
+import from "./context_import"
+import from "./access"
+import from "./cli"
+
+const string NIGHTLY = "nightly-2026-11-25"
+const string NIGHTLY_INSTALL_CMD = "rustup toolchain install nightly-2026-11-25 --profile minimal --component rustc-dev --component llvm-tools-preview"
+
+class NightlyInfo {
+    let string root
+    let map<string, string> env
+}
+
+class HostTools {
+    let string reader
+    let string faber
+}
+
+class TranslationOutput {
+    let list<value> tree
+    let list<value> calls
+}
+
+fn has_extract_manifest(string dir) → bool {
+    return fs.is_regular(fs.join([dir, "extract", "Cargo.toml"]))
+}
+
+fn find_here() → string ⇥ string {
+    let string ∪ none script ← process.script_path()
+    mut string dir ← when script ⊭ none then fs.parent(fs.resolve(script ↦ string ⊥ "")) else fs.resolve(process.cwd())
+
+    for ∞ {
+        if has_extract_manifest(dir) then return dir
+
+        let string nested ← fs.join([dir, "tools", "rust-import"])
+
+        if has_extract_manifest(nested) then return nested
+
+        let string parent ← fs.parent(dir)
+
+        if parent ≡ "" or parent ≡ dir then break
+
+        dir ← parent
+    }
+
+    throw "cannot locate tools/rust-import/extract/Cargo.toml"
+}
+
+fn emit_compiler_messages(string stdout) → void {
+    for from stdout.split("\n") let line {
+        if line.starts_with(«{"reason":"compiler-message"») {
+            let json ∪ none parsed ← json.try_parse(line)
+
+            if parsed ⊭ none {
+                let value msg ← value.find(parsed ↦ value, "message.rendered")
+
+                if msg ⊨ string {
+                    console.err ⇇ "§\n"(msg ↦ string ⊥ "")
+                }
+            }
+        }
+    }
+}
+
+fn run_cmd(list<string> args, string cwd, map<string, string> env, list<string> env_remove) → value ⇥ string {
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(args, process.CaptureOptions { cwd ← cwd, env ← env, env_remove ← env_remove })
+    }
+    catch err {
+        throw "§ failed: §"(args[0], err)
+    }
+
+    let signed status ← ast.as_int(value.get(res, "status"))
+    let string stdout ← ast.as_str(value.get(res, "stdout"))
+    let string stderr ← ast.as_str(value.get(res, "stderr"))
+
+    if status ≢ 0 {
+        emit_compiler_messages(stdout)
+        throw "§ failed (§)\n§"(args[0], status, stderr)
+    }
+
+    return res
+}
+
+fn copy_str_map(map<string, string> m) → map<string, string> {
+    mut map<string, string> out ← empty
+
+    for from m.keys() let k {
+        out[k] ← m[k]
+    }
+
+    return out
+}
+
+fn parse_host_triple(string rustc_vv) → string ⇥ string {
+    for from rustc_vv.split("\n") let line {
+        if line.starts_with("host: ") then return line.slice(6, line.length()).trim()
+    }
+
+    throw "could not determine host triple from rustc -vV"
+}
+
+fn has_rustc_driver_lib(string host_lib) → bool {
+    if ¬ fs.is_directory(host_lib) then return false
+
+    do {
+        for from fs.list_dir(host_lib) let name {
+            if name.starts_with("librustc_driver") then return true
+        }
+    }
+    catch err {
+        return false
+    }
+
+    return false
+}
+
+fn nightly(string repo) → NightlyInfo ⇥ string {
+    mut string root ← ""
+
+    do {
+        let value sys_res ← run_cmd(["rustup", "run", NIGHTLY, "rustc", "--print", "sysroot"], repo, empty, [])
+        root ← ast.as_str(value.get(sys_res, "stdout")).trim()
+    }
+    catch err {
+        throw "missing pinned Rust toolchain § (nightly with rustc-dev); install it with:\n  §\n(detail: §)"(NIGHTLY, NIGHTLY_INSTALL_CMD, err)
+    }
+
+    let string rustc ← fs.join([root, "bin", "rustc"])
+
+    if ¬ fs.is_regular(rustc) {
+        throw "missing rustc in sysroot §; install pinned toolchain with:\n  §"(root, NIGHTLY_INSTALL_CMD)
+    }
+
+    let value vv_res ← run_cmd([rustc, "-vV"], repo, empty, [])
+    let string host ← parse_host_triple(ast.as_str(value.get(vv_res, "stdout")))
+    let string lib ← fs.join([root, "lib"])
+    let string host_lib ← fs.join([lib, "rustlib", host, "lib"])
+
+    if ¬ has_rustc_driver_lib(host_lib) {
+        throw "missing rustc-dev component in §; install it with:\n  §"(host_lib, NIGHTLY_INSTALL_CMD)
+    }
+
+    let string search ← "§:§"(lib, host_lib)
+    mut map<string, string> env ← empty
+    env["RUSTC"] ← rustc
+    env["LD_LIBRARY_PATH"] ← search
+    env["DYLD_LIBRARY_PATH"] ← search
+    return NightlyInfo { root ← root, env ← env }
+}
+
+fn cargo_cmd(list<string> args, string cwd, map<string, string> env, bool use_nightly) → map<string, value> ⇥ string {
+    mut list<string> command ← when use_nightly then ["rustup", "run", NIGHTLY, "cargo"] else ["cargo"]
+    command.extend(args)
+    command.append("--locked")
+    command.append("--message-format=json")
+    let list<string> env_rm ← when use_nightly then ["TYPED"] else []
+    let value res ← run_cmd(command, cwd, env, env_rm)
+    let string stdout ← ast.as_str(value.get(res, "stdout"))
+    mut map<string, value> artifacts ← empty
+
+    for from stdout.split("\n") let line {
+        if line.trim() ≡ "" then continue
+
+        let json ∪ none parsed ← json.try_parse(line)
+
+        if parsed ⊨ none then continue
+
+        let value event ← parsed ↦ value
+
+        if (value.get(event, "reason") ↦ string ⊥ "") ≡ "compiler-artifact" {
+            let string target_name ← ast.as_str(value.find(event, "target.name"))
+            artifacts[target_name] ← event
+        }
+    }
+
+    return artifacts
+}
+
+fn find_rmeta(value artifact) → string ⇥ string {
+    let list<value> filenames ← ast.as_list(value.get(artifact, "filenames"))
+
+    for from filenames let entry {
+        let string p ← ast.as_str(entry)
+
+        if p.ends_with(".rmeta") then return p
+    }
+
+    throw "missing .rmeta filename in cargo artifact"
+}
+
+fn write_text(string path, string data) → void ⇥ string {
+    do {
+        fs.write_file(path, data)
+    }
+    catch err {
+        throw "failed to write §: §"(path, err)
+    }
+}
+
+fn extract_syntax_inputs(list<string> driver, string cpu, string runtime, string inputs, list<string> modules, map<string, string> env) → void ⇥ string {
+    mut map<string, string> sources ← empty
+    sources["engine"] ← fs.join([cpu, "src", "engine.rs"])
+    sources["runtime"] ← fs.join([runtime, "src", "runtime.rs"])
+
+    if "overlap" ∈ modules {
+        sources["overlap"] ← fs.join([cpu, "src", "overlap.rs"])
+    }
+
+    for from sources.keys() let name {
+        mut list<string> cmd ← []
+        cmd.extend(driver)
+        cmd.append(sources[name])
+        let value res ← run_cmd(cmd, cpu, env, ["TYPED"])
+        let string syntax ← ast.as_str(value.get(res, "stdout"))
+        let json ? ← json.parse(syntax)
+        write_text(fs.join([inputs, "§.json"(name)]), syntax)
+    }
+}
+
+fn pkg_version_from_id(string pkg_id) → string {
+    let list<string> hash_parts ← pkg_id.split("#")
+    let string tail ← hash_parts[hash_parts.length() - 1]
+    let list<string> at_parts ← tail.split("@")
+    return at_parts[at_parts.length() - 1]
+}
+
+fn extract(string here, string repo, string target_dir, string cpu, string inputs, list<string> modules) → void ⇥ string {
+    let NightlyInfo ni ← nightly(repo)
+    let string output ← fs.join([target_dir, "nightly"])
+    mut map<string, string> build_env ← copy_str_map(ni.env)
+    build_env["RUSTFLAGS"] ← "-L §"(fs.join([ni.root, "lib"]))
+    let map<string, value> tools ← cargo_cmd(["build", "--manifest-path", fs.join([here, "extract", "Cargo.toml"]), "-p", "export-ast", "--target-dir", output], here, build_env, true)
+    let map<string, value> artifacts ← cargo_cmd(["check", "-p", "radix-device-cpu", "--target-dir", output], cpu, ni.env, true)
+    let string runtime ← fs.parent(ast.as_str(value.get(artifacts["radix_device_core"], "manifest_path")))
+    let string export_ast_exe ← ast.as_str(value.get(tools["export-ast"], "executable"))
+    mut list<string> driver ← [export_ast_exe, "--sysroot", ni.root, "--edition=2024", "--crate-type", "lib", "--crate-name", "radix_device_cpu"]
+    extract_syntax_inputs(driver, cpu, runtime, inputs, modules, ni.env)
+
+    for from ["libc", "radix_device_core"] let dep {
+        let string meta ← find_rmeta(artifacts[dep])
+        driver.append("--extern")
+        driver.append("§=§"(dep, meta))
+        driver.append("-L")
+        driver.append("dependency=§"(fs.parent(meta)))
+    }
+
+    let string version ← pkg_version_from_id(ast.as_str(value.get(artifacts["radix_device_cpu"], "package_id")))
+    mut map<string, string> typed_env ← copy_str_map(ni.env)
+    typed_env["TYPED"] ← "1"
+    typed_env["CARGO_PKG_VERSION"] ← version
+    driver.append("src/lib.rs")
+    let value typed_res ← run_cmd(driver, cpu, typed_env, [])
+    let string typed_stdout ← ast.as_str(value.get(typed_res, "stdout"))
+
+    if typed_stdout.trim() ≡ "" then throw "rustc returned no type facts"
+
+    write_text(fs.join([inputs, "types.jsonl"]), typed_stdout)
+}
+
+fn translate_module(string module, string inputs) → TranslationOutput ⇥ string {
+    if module ≡ "overlap" {
+        mut lower.LowerState st ← lower.new_lower(module, inputs)
+        let list<value> nodes ← lower.lower_module(mut st)
+        lower.check_unseen(st)
+        return TranslationOutput { tree ← nodes, calls ← st.trace }
+    }
+
+    if module ≡ "partition" {
+        mut lower.LowerState st ← engine_import.new_engine(inputs)
+        let list<value> nodes ← engine_import.partition(mut st)
+        return TranslationOutput { tree ← nodes, calls ← st.trace }
+    }
+
+    if module ≡ "engine" {
+        mut lower.LowerState st ← access.new_access(inputs)
+        let list<value> nodes ← access.full(mut st)
+        return TranslationOutput { tree ← nodes, calls ← st.trace }
+    }
+
+    if module ≡ "context" {
+        mut lower.LowerState st ← context_import.new_context(inputs)
+        let list<value> nodes ← context_import.build(mut st, false, false)
+        return TranslationOutput { tree ← nodes, calls ← st.trace }
+    }
+
+    if module ≡ "registry" {
+        mut lower.LowerState st ← context_import.new_context(inputs)
+        let list<value> nodes ← context_import.build(mut st, true, false)
+        return TranslationOutput { tree ← nodes, calls ← st.trace }
+    }
+
+    throw "unknown module §"(module)
+}
+
+fn build_host(string repo) → HostTools ⇥ string {
+    let map<string, value> reader ← cargo_cmd(["build", "-p", "radix-module", "--example", "rust_import", "--no-default-features", "--features", "hir-faber,hir-fhir"], repo, empty, false)
+    let map<string, value> cli_bin ← cargo_cmd(["build", "-p", "faber", "--bin", "faber", "--no-default-features", "--features", "run,hir-faber,hir-fhir"], repo, empty, false)
+    return HostTools { reader ← ast.as_str(value.get(reader["rust_import"], "executable")), faber ← ast.as_str(value.get(cli_bin["faber"], "executable")) }
+}
+
+fn generate(string module, string inputs, string work, string out_dir, string repo, string reader, string faber) → signed ⇥ string {
+    let TranslationOutput tr ← translate_module(module, inputs)
+    let string tree_path ← fs.join([work, "§.tree.json"(module)])
+    let string calls_path ← fs.join([work, "§.calls.json"(module)])
+    let string ast_path ← fs.join([work, "§.ast.json"(module)])
+    let string hir_path ← fs.join([work, "§.hir"(module)])
+    let string fab_path ← fs.join([work, "§.fab"(module)])
+    let string check_path ← fs.join([work, "§.check"(module)])
+    write_text(tree_path, json.stringify_pretty((tr.tree ↦ value) ↦ json, 2) + "\n")
+    write_text(calls_path, json.stringify_pretty((tr.calls ↦ value) ↦ json, 2) + "\n")
+    let value hir_res ← run_cmd([reader, "analyze", tree_path, ast_path], repo, empty, [])
+    write_text(hir_path, ast.as_str(value.get(hir_res, "stdout")))
+    let value fab_res ← run_cmd([reader, "emit", hir_path], repo, empty, [])
+    write_text(fab_path, ast.as_str(value.get(fab_res, "stdout")))
+    let value checked_res ← run_cmd([faber, "check", "--lower", fab_path], repo, empty, [])
+    let string combined ← ast.as_str(value.get(checked_res, "stdout")) + ast.as_str(value.get(checked_res, "stderr"))
+    write_text(check_path, combined.replace(work, out_dir))
+    let value ? ← run_cmd([reader, "reparse", fab_path], repo, empty, [])
+    mut signed fn_count ← 0
+
+    for from tr.tree let item {
+        if (ast.as_list(item)[0] ↦ string ⊥ "") ≡ "fn" then fn_count ↑
+    }
+
+    return fn_count
+}
+
+fn cleanup_dir(string path) → void {
+    if fs.exists(path) {
+        do {
+            fs.remove_tree(path)
+        }
+        catch err {}
+    }
+}
+
+fn promote_outputs(string work, string out) → void ⇥ string {
+    do {
+        for from fs.list_dir(work) let name {
+            if name.contains(".") {
+                fs.rename(fs.join([work, name]), fs.join([out, name]))
+            }
+        }
+    }
+    catch err {
+        throw "failed to promote outputs: §"(err)
+    }
+}
+
+fn print_summary(string out, list<string> modules, map<string, signed> counts) → void {
+    for from modules let m {
+        let signed count ← counts[m]
+        let string word ← when count ≡ 1 then "function" else "functions"
+        console.out ⇇ "§  (§ §, checked and reparsed)\n"(fs.join([out, "§.fab"(m)]), count, word)
+
+        if m ≡ "engine" {
+            console.err ⇇ "Host-only: DirectPtr::at and LaunchContext::direct_target\n"
+        }
+    }
+}
+
+fn run_staged_pipeline(cli.CliArgs args, string here, string repo, string target_dir, string cpu, string out, string work) → void ⇥ string {
+    let list<string> modules ← when args.module ≡ "all" then ["engine", "overlap"] else [args.module]
+    let string inputs ← fs.join([work, "input"])
+
+    do {
+        fs.create_dir(inputs)
+    }
+    catch err {
+        throw "failed to create input dir §: §"(inputs, err)
+    }
+
+    console.err ⇇ "Extracting Rust syntax and type information…\n"
+    extract(here, repo, target_dir, cpu, inputs, modules)
+    console.err ⇇ "Building the local Faber reader and compiler…\n"
+    let HostTools tools ← build_host(repo)
+    mut map<string, signed> counts ← empty
+
+    for from modules let m {
+        counts[m] ← generate(m, inputs, work, out, repo, tools.reader, tools.faber)
+    }
+
+    promote_outputs(work, out)
+    cleanup_dir(work)
+    print_summary(out, modules, counts)
+}
+
+fn execute_pipeline(cli.CliArgs args, string here, string repo, string target_dir) → void ⇥ string {
+    let string cpu ← fs.resolve(args.cpu_dir)
+
+    if ¬ fs.is_regular(fs.join([cpu, "Cargo.toml"])) {
+        throw "missing Cargo.toml in §"(cpu)
+    }
+
+    let string out ← fs.resolve(args.out_dir)
+
+    do {
+        fs.create_dir(out)
+    }
+    catch err {
+        throw "failed to create output dir §: §"(out, err)
+    }
+
+    mut string work ← ""
+
+    do {
+        work ← fs.create_temp_dir(out, ".stage")
+    }
+    catch err {
+        throw "failed to create staging dir under §: §"(out, err)
+    }
+
+    do {
+        run_staged_pipeline(args, here, repo, target_dir, cpu, out, work)
+    }
+    catch err {
+        cleanup_dir(work)
+        throw "§"(err)
+    }
+}
+
+@ public
+fn run_main() → void {
+    do {
+        let string here ← find_here()
+        let string repo ← fs.parent(fs.parent(here))
+        let string target_dir ← fs.join([repo, "target", "rust-import"])
+        let string default_out ← fs.join([target_dir, "out"])
+        let string default_cpu ← fs.join([repo, "crates", "radix-device-cpu"])
+        let cli.CliArgs args ← cli.parse_args(process.argv(), default_out, default_cpu)
+
+        if args.help {
+            console.out ⇇ "§\n"(cli.usage_text())
+            return
+        }
+
+        execute_pipeline(args, here, repo, target_dir)
+    }
+    catch err {
+        console.err ⇇ "rust-import: §\n"(err)
+        process.exit_process(1)
+    }
+}

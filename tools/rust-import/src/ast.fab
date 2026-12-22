@@ -1,0 +1,486 @@
++++ toml
+locale = "en"
+
++++ faber
+
+import from "norma:fs"
+import from "norma:json"
+import from "norma:text"
+import from "norma:value"
+
+@ public
+fn vnull() → value {
+    return null
+}
+
+@ public
+fn vbool(bool b) → value {
+    return b ↦ value
+}
+
+@ public
+fn vint(signed n) → value {
+    return n ↦ value
+}
+
+@ public
+fn vinf(inf n) → value {
+    return n ↦ value
+}
+
+@ public
+fn vstr(string s) → value {
+    return s ↦ value
+}
+
+@ public
+fn vlist(list<value> xs) → value {
+    return xs ↦ value
+}
+
+@ public
+fn read_json(string path) → value ⇥ string {
+    mut string raw ← ""
+
+    do {
+        raw ← fs.read_file<string>(path)
+    }
+    catch err {
+        throw "failed to read §: §"(path, err)
+    }
+
+    let json doc ← json.parse(raw)
+    return doc ↦ value
+}
+
+@ public
+fn as_list(value v) → list<value> ⇥ string {
+    if v ⊭ list<value> then throw "expected list value"
+
+    return v ↦ list<value>
+}
+
+@ public
+fn as_map(value v) → map<string, value> ⇥ string {
+    if v ⊭ map<string, value> then throw "expected map value"
+
+    return v ↦ map<string, value>
+}
+
+@ public
+fn as_str(value v) → string ⇥ string {
+    if v ⊭ string then throw "expected string value"
+
+    return v ↦ string
+}
+
+@ public
+fn as_int(value v) → signed ⇥ string {
+    if v ⊭ signed then throw "expected integer value"
+
+    return v ↦ signed
+}
+
+@ public
+fn as_bool(value v) → bool ⇥ string {
+    if v ⊭ bool then throw "expected bool value"
+
+    return v ↦ bool
+}
+
+@ public
+fn node_of(value a) → list<value> ⇥ string {
+    let value n ← value.get(a, "node")
+    return as_list(n)
+}
+
+@ public
+fn tag_of(value a) → string ⇥ string {
+    let list<value> n ← node_of(a)
+
+    if n.length() ≺ 1 then throw "empty AST node"
+
+    return as_str(n[0])
+}
+
+@ public
+fn at_list(value a) → value ⇥ string {
+    let value span ← value.get(a, "at")
+
+    if span ⊭ list<value> then throw "missing AST span"
+
+    return span
+}
+
+@ public
+fn span_key(signed lo, signed hi) → string {
+    return "§:§"(lo, hi)
+}
+
+@ public
+fn span_key_from(value a) → string ⇥ string {
+    let list<value> span ← as_list(at_list(a))
+
+    if span.length() ≢ 2 then throw "invalid AST span"
+
+    let signed lo ← as_int(span[0])
+    let signed hi ← as_int(span[1])
+    return span_key(lo, hi)
+}
+
+fn val_eq_list(list<value> xs, list<value> ys) → bool {
+    if xs.length() ≢ ys.length() then return false
+
+    for exclusive xs.length() let i {
+        if ¬ val_eq(xs[i], ys[i]) then return false
+    }
+
+    return true
+}
+
+fn val_eq_map(map<string, value> ma, map<string, value> mb_map) → bool {
+    if ma.length() ≢ mb_map.length() then return false
+
+    for from ma.keys() let k {
+        if k ∉ mb_map then return false
+
+        if ¬ val_eq(ma[k], mb_map[k]) then return false
+    }
+
+    return true
+}
+
+@ public
+fn val_eq(value a, value b) → bool {
+    if a ⊨ none or b ⊨ none then return a ⊨ none and b ⊨ none
+
+    if a ⊨ bool and b ⊨ bool then return (a ↦ bool ⊥ false) ≡ (b ↦ bool ⊥ false)
+
+    if a ⊨ string and b ⊨ string then return (a ↦ string ⊥ "") ≡ (b ↦ string ⊥ "")
+
+    if a ⊨ signed and b ⊨ signed then return (a ↦ signed ⊥ 0) ≡ (b ↦ signed ⊥ 0)
+
+    if a ⊨ inf and b ⊨ inf then return (a ↦ inf ⊥ 0) ≡ (b ↦ inf ⊥ 0)
+
+    if a ⊨ float and b ⊨ float then return (a ↦ float ⊥ 0.0) ≡ (b ↦ float ⊥ 0.0)
+
+    if a ⊨ list<value> and b ⊨ list<value> then return val_eq_list(a ↦ list<value> ⊥ [], b ↦ list<value> ⊥ [])
+
+    if a ⊨ map<string, value> and b ⊨ map<string, value> then return val_eq_map(a ↦ map<string, value> ⊥ empty, b ↦ map<string, value> ⊥ empty)
+
+    return false
+}
+
+@ public
+fn copy_env(map<string, value> env) → map<string, value> {
+    mut map<string, value> out ← empty
+
+    for from env.keys() let k {
+        out[k] ← env[k]
+    }
+
+    return out
+}
+
+@ public
+fn safe_name(string n) → string {
+    switch n {
+        case "own" then return "local_groups"
+        case "write" then return "pending"
+        case "ref" then return "view"
+        case "from" then return "source"
+        default then return n
+    }
+}
+
+@ public
+fn binding(value p) → string ⇥ string {
+    let list<value> ps ← as_list(p)
+
+    if ps.length() ≺ 2 or (as_str(ps[0]) ⊥ "") ≢ "bind" then throw "expected bind pattern"
+
+    return safe_name(as_str(ps[1]))
+}
+
+@ public
+fn project(value p, value x, mut map<string, value> env) → void ⇥ string {
+    let list<value> ps ← as_list(p)
+    let string head ← as_str(ps[0])
+
+    if head ≡ "tuple" {
+        let list<value> elems ← as_list(ps[1])
+
+        for exclusive elems.length() let j {
+            project(elems[j], at(x, vint(j)), mut env)
+        }
+
+        return
+    }
+
+    if head ≡ "ref" {
+        project(ps[1], x, mut env)
+        return
+    }
+
+    if head ≡ "bind" {
+        let string raw ← as_str(ps[1])
+        env[raw] ← x
+        return
+    }
+
+    if head ≢ "_" then throw "unsupported pattern in project"
+}
+
+@ public
+fn conjunction(value expr) → list<value> ⇥ string {
+    let list<value> n ← node_of(expr)
+
+    if n.length() ≽ 4 and (n[0] ↦ string ⊥ "") ≡ "binary" and (n[1] ↦ string ⊥ "") ≡ "And" {
+        mut list<value> out ← conjunction(n[2])
+        let list<value> rhs ← conjunction(n[3])
+        out.extend(rhs)
+        return out
+    }
+
+    return [expr]
+}
+
+fn typ_lower_named(string n, list<value> raw_args) → value ⇥ string {
+    mut list<value> args ← []
+
+    for from raw_args let arg {
+        args.append(typ_lower(arg))
+    }
+
+    if n ≡ "Option" {
+        mut list<value> u ← [vstr("union")]
+        u.extend(args)
+        u.append(vstr("none"))
+        return vlist(u)
+    }
+
+    if n ∈ ["Vec", "BTreeMap"] {
+        let string head ← when n ≡ "Vec" then "list" else "map"
+        mut list<value> c ← [vstr(head)]
+        c.extend(args)
+        return vlist(c)
+    }
+
+    if args.length() ≡ 0 {
+        switch n {
+            case "usize" then return vstr("u64")
+            case "str" then return vstr("string")
+            case "String" then return vstr("string")
+            default then return vstr(n)
+        }
+    }
+
+    throw "unsupported type"
+}
+
+@ public
+fn typ_lower(value t) → value ⇥ string {
+    let list<value> parts ← as_list(t)
+    let string k ← as_str(parts[0])
+
+    if k ≡ "ref" then return vlist([vstr("ref"), typ_lower(parts[1])])
+
+    if k ≡ "slice" then return vlist([vstr("list"), typ_lower(parts[1])])
+
+    if k ≡ "tuple" {
+        let list<value> elems ← as_list(parts[1])
+        mut list<value> out ← [vstr("tuple")]
+
+        for from elems let el {
+            out.append(typ_lower(el))
+        }
+
+        return vlist(out)
+    }
+
+    if k ≡ "named" then return typ_lower_named(as_str(parts[1]), as_list(parts[2]))
+
+    throw "unsupported type"
+}
+
+@ public
+fn binop(string op, value a, value b) → value {
+    return vlist([vstr("bin"), vstr(op), a, b])
+}
+
+@ public
+fn at(value x, value i) → value {
+    return vlist([vstr("at"), x, i])
+}
+
+@ public
+fn call(value x, string m, list<value> args) → value {
+    return vlist([vstr("call"), vlist([vstr("member"), x, vstr(m)]), vlist(args)])
+}
+
+@ public
+fn var_decl(string n, value x, value ty, string mode) → value {
+    return vlist([vstr("var"), vstr(mode), vstr(n), ty, x])
+}
+
+@ public
+fn let_var(string n, value x) → value {
+    return var_decl(n, x, vstr("_"), "let")
+}
+
+@ public
+fn nullcheck(value n) → value {
+    return binop("NotEq", n, vnull())
+}
+
+@ public
+fn is_digits(string s) → bool {
+    if s.length() ≡ 0 then return false
+
+    let string digits ← "0123456789"
+
+    for from text.chars(s) let ch {
+        if ¬ digits.contains(ch) then return false
+    }
+
+    return true
+}
+
+@ public
+fn field_access(value x, string n) → value ⇥ string {
+    if is_digits(n) {
+        let signed idx ↤ n
+        return at(x, vint(idx))
+    }
+
+    return vlist([vstr("member"), x, vstr(n)])
+}
+
+@ public
+fn invoke(value n, list<value> args) → value {
+    return vlist([vstr("call"), n, vlist(args)])
+}
+
+@ public
+fn obj(string n, list<value> fields) → value {
+    return vlist([vstr("as"), vstr(n), vlist([vstr("object"), vlist(fields)])])
+}
+
+@ public
+fn opt(value t) → value {
+    return vlist([vstr("union"), t, vstr("none")])
+}
+
+@ public
+fn named(value t) → string ∪ none {
+    if t ⊭ list<value> then return null
+
+    let list<value> parts ↤ t ⊥ []
+
+    if parts.length() ≺ 2 then return null
+
+    if (parts[0] ↦ string ⊥ "") ≢ "named" then return null
+
+    if parts[1] ⊭ string then return null
+
+    return parts[1] ↦ string ⊥ ""
+}
+
+@ public
+fn setval(value a, value b) → value {
+    return vlist([vstr("set"), a, b])
+}
+
+@ public
+fn ret(value a) → value {
+    return vlist([vstr("return"), a])
+}
+
+@ public
+fn guard(value a, list<value> body) → value {
+    return vlist([vstr("if"), a, vlist(body)])
+}
+
+@ public
+fn mb(value a, string n) → value {
+    return vlist([vstr("member"), a, vstr(n)])
+}
+
+@ public
+fn unwrap_block(value x) → value ⇥ string {
+    if tag_of(x) ≡ "block" {
+        let list<value> n ← node_of(x)
+        let list<value> stmts ← as_list(n[1])
+
+        if stmts.length() ≢ 1 then throw "unsupported Rust shape, expected single statement in block"
+
+        let value s ← stmts[0]
+
+        if tag_of(s) ≢ "value" then throw "unsupported Rust shape, expected tag(s) == 'value'"
+
+        let list<value> sn ← node_of(s)
+        return sn[1]
+    }
+
+    return x
+}
+
+@ public
+fn throw_stmt(value x) → value {
+    return vlist([vstr("throw"), x])
+}
+
+@ public
+fn lit_int_val(string raw) → value ⇥ string {
+    let string cleaned ← raw.replace("_", "")
+
+    do {
+        let signed n ↤ cleaned
+        return vint(n)
+    }
+    catch err {
+        let inf big ↤ cleaned
+        return vinf(big)
+    }
+}
+
++++ faber test
+
+describe "ast helpers" {
+    test "span_key encodes start and end" {
+        assert span_key(6738, 6787) ≡ "6738:6787"
+    }
+
+    test "safe_name remaps Faber reserved identifiers" {
+        assert safe_name("own") ≡ "local_groups"
+        assert safe_name("write") ≡ "pending"
+        assert safe_name("ref") ≡ "view"
+        assert safe_name("from") ≡ "source"
+        assert safe_name("other") ≡ "other"
+    }
+
+    test "val_eq compares nested values structurally" {
+        let value a ← vlist([vstr("bin"), vstr("Add"), vint(1), vnull()])
+        let value b ← vlist([vstr("bin"), vstr("Add"), vint(1), vnull()])
+        let value c ← vlist([vstr("bin"), vstr("Sub"), vint(1), vnull()])
+        assert val_eq(a, b)
+        assert ¬ val_eq(a, c)
+    }
+
+    test "copy_env duplicates without aliasing" {
+        mut map<string, value> env ← empty
+        env["x"] ← vstr("x0")
+        mut map<string, value> sub ← copy_env(env)
+        sub["x"] ← vstr("x1")
+        sub["y"] ← vstr("y1")
+        assert val_eq(env["x"], vstr("x0"))
+        assert "y" ∉ env
+        assert val_eq(sub["x"], vstr("x1"))
+    }
+
+    test "typ_lower converts Rust types to Faber tree nodes" {
+        let value opt_usize ← vlist([vstr("named"), vstr("Option"), vlist([vlist([vstr("named"), vstr("usize"), vlist([])])])])
+        let value lowered ← typ_lower(opt_usize) ⊥ vnull()
+        assert val_eq(lowered, vlist([vstr("union"), vstr("u64"), vstr("none")]))
+    }
+}

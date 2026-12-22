@@ -1,0 +1,671 @@
++++ toml
+locale = "en"
+
++++ faber
+
+import from "norma:json"
+import from "norma:text"
+
+import from "./ast"
+import from "./lower"
+import from "./engine_import"
+import from "./context_import"
+
+@ public
+class FormatSegment {
+    let string text
+    let string ∪ none key
+}
+
+@ public
+fn new_access(string inputs) → lower.LowerState ⇥ string {
+    mut lower.LowerState st ← context_import.new_context(inputs)
+    st.on_expr ← access_expr
+    st.on_fn ← access_fn
+    return st
+}
+
+fn read_brace_field(list<string> chars, signed start) → list<string> ⇥ string {
+    mut signed j ← start + 1
+    mut list<string> key_chars ← []
+
+    for ∞ while j ≺ chars.length() {
+        let string ch ← chars[j]
+
+        if ch ≡ "}" {
+            let string key ← key_chars.join("")
+
+            if key.contains(":") or key.contains("!") {
+                throw "unsupported Rust shape, expected not spec and (not conv)"
+            }
+
+            return [key, "§"(j + 1)]
+        }
+
+        if ch ≡ "{" then throw "unexpected '{' in format string"
+
+        key_chars.append(ch)
+        j ↑
+    }
+
+    throw "single '{' encountered in format string"
+}
+
+@ public
+fn parse_format_string(string fmt) → list<FormatSegment> ⇥ string {
+    let list<string> chars ← text.chars(fmt)
+    mut list<FormatSegment> out ← []
+    mut list<string> buf ← []
+    mut signed i ← 0
+
+    for ∞ while i ≺ chars.length() {
+        let string c ← chars[i]
+
+        if c ≡ "{" {
+            if i + 1 ≺ chars.length() and chars[i + 1] ≡ "{" {
+                buf.append("{")
+                i ← i + 2
+                continue
+            }
+
+            let list<string> parsed ← read_brace_field(chars, i)
+            let string key ← parsed[0]
+            let signed next_i ↤ parsed[1]
+            out.append(FormatSegment { text ← buf.join(""), key ← key })
+            buf ← []
+            i ← next_i
+            continue
+        }
+
+        if c ≡ "}" {
+            if i + 1 ≺ chars.length() and chars[i + 1] ≡ "}" {
+                buf.append("}")
+                i ← i + 2
+                continue
+            }
+
+            throw "single '}' encountered in format string"
+        }
+
+        buf.append(c)
+        i ↑
+    }
+
+    if buf.length() ≻ 0 {
+        out.append(FormatSegment { text ← buf.join(""), key ← null })
+    }
+
+    return out
+}
+
+fn check_positional_len_tokens(list<value> tokens) → string ⇥ string {
+    if tokens.length() ≢ 6 then throw "unsupported format! positional arguments"
+
+    let value comma ← tokens[1]
+    let value ident ← tokens[2]
+    let value dot ← tokens[3]
+    let value method ← tokens[4]
+    let value group ← tokens[5]
+
+    if ¬ ast.val_eq(comma, ast.vlist([ast.vstr("punct"), ast.vstr("Comma")])) or ¬ ast.val_eq(dot, ast.vlist([ast.vstr("punct"), ast.vstr("Dot")])) or ¬ ast.val_eq(method, ast.vlist([ast.vstr("name"), ast.vstr("len")])) or ¬ ast.val_eq(group, ast.vlist([ast.vstr("group"), ast.vstr("Parenthesis"), ast.vlist([])])) {
+        throw "unsupported Rust shape in format! positional argument"
+    }
+
+    let list<value> ident_parts ← ast.as_list(ident)
+    return ast.as_str(ident_parts[1])
+}
+
+fn access_format_macro(list<value> a, map<string, value> env) → value ⇥ string {
+    let list<value> tokens ← ast.as_list(a[2])
+    let list<value> lit_tok ← ast.as_list(tokens[0])
+
+    if ast.as_str(lit_tok[0]) ≢ "lit" then throw "unsupported Rust shape, expected lit[0] == 'lit'"
+
+    let string raw_lit ← ast.as_str(lit_tok[1])
+    let json unescaped_json ← json.parse("\"§\""(raw_lit))
+    let string fmt ← ast.as_str(unescaped_json ↦ value)
+    let list<FormatSegment> segments ← parse_format_string(fmt)
+    mut list<string> parts ← []
+    mut list<value> args ← []
+
+    for from segments let seg {
+        parts.append(seg.text)
+
+        if seg.key ⊨ none then continue
+
+        parts.append("§")
+        let string key ← seg.key ↦ string ⊥ ""
+
+        if key ≢ "" {
+            args.append(env[key])
+        }
+        else {
+            let string ident_name ← check_positional_len_tokens(tokens)
+            args.append(ast.call(env[ident_name], "length", []))
+        }
+    }
+
+    let value lit_node ← ast.vlist([ast.vstr("lit"), ast.vstr(parts.join(""))])
+
+    if args.length() ≻ 0 then return ast.invoke(lit_node, args)
+
+    return lit_node
+}
+
+@ public
+fn access_expr(mut lower.LowerState st, value x, map<string, value> env) → value ⇥ string {
+    let list<value> a ← ast.node_of(x)
+    let string k ← ast.as_str(a[0])
+
+    if k ≡ "macro" and ast.as_str(a[1]) ≡ "format" then return access_format_macro(a, env)
+
+    if k ≡ "block" then return lower.eval_expr(mut st, ast.unwrap_block(x), env)
+
+    if k ≡ "if" {
+        let list<value> stmts ← ast.as_list(a[2])
+        let value s ← stmts[0]
+        return ast.vlist([ast.vstr("cond"), lower.eval_expr(mut st, a[1], env), lower.eval_expr(mut st, ast.node_of(s)[1], env), lower.eval_expr(mut st, a[3], env)])
+    }
+
+    if k ≡ "method" and ast.as_str(a[2]) ≡ "to_vec" {
+        engine_import.resolve(mut st, x, "std::slice::", "to_vec")
+        let string n ← engine_import.temp(mut st, "snapshot")
+        st.out.append(ast.var_decl(n, lower.eval_expr(mut st, a[1], env), ast.vlist([ast.vstr("copy"), ast.vlist([ast.vstr("list"), ast.vstr("u8")])]), "let"))
+        return ast.vstr(n)
+    }
+
+    if k ≡ "method" and ast.as_str(a[2]) ≡ "len" {
+        engine_import.resolve_any(mut st, x, ["core::slice", "std::vec::Vec"], "len")
+        return ast.call(lower.eval_expr(mut st, a[1], env), "length", [])
+    }
+
+    return context_import.context_expr(mut st, x, env)
+}
+
+fn pattern_aliases(string cat, list<string> keys, list<value> fields) → map<string, value> ⇥ string {
+    mut map<string, value> aliases ← empty
+
+    if cat ≡ "struct" {
+        for from fields let pair {
+            let list<value> kv ← ast.as_list(pair)
+            aliases[ast.as_str(kv[0])] ← kv[1]
+        }
+
+        return aliases
+    }
+
+    if keys.length() ≢ fields.length() then throw "tuple variant arity mismatch"
+
+    for exclusive keys.length() let i {
+        aliases[keys[i]] ← fields[i]
+    }
+
+    return aliases
+}
+
+fn read_pattern(mut lower.LowerState st, value p, mut map<string, value> env) → list<value> ⇥ string {
+    let list<value> parts ← ast.as_list(p)
+
+    if parts.length() ≺ 3 or ast.as_str(parts[0]) ≢ "variant" or ast.as_str(parts[1]) ≢ "Some" {
+        throw "unsupported Rust shape, expected p[:2] == ['variant', 'Some']"
+    }
+
+    let list<value> case_node ← ast.as_list(ast.as_list(parts[2])[0])
+    let string cat ← ast.as_str(case_node[0])
+    let list<string> tag_parts ← ast.as_str(case_node[1]).split("::")
+
+    if tag_parts.length() ≢ 2 or tag_parts[0] ≢ "Binding" then throw "unsupported Rust shape, expected union == 'Binding'"
+
+    let string variant_name ← tag_parts[1]
+    let list<value> fields ← ast.as_list(case_node[2])
+    let list<value> layout_fields ← ast.as_list(st.layouts[variant_name])
+    mut list<string> keys ← []
+
+    for from layout_fields let item {
+        keys.append(ast.as_str(ast.as_list(item)[0]))
+    }
+
+    let map<string, value> aliases ← pattern_aliases(cat, keys, fields)
+
+    for from aliases.keys() let ak {
+        if ak ∉ keys then throw "unsupported Rust shape, expected aliases.keys() <= set(keys)"
+    }
+
+    mut list<value> bind ← []
+
+    for from keys let key {
+        if key ∉ aliases {
+            bind.append(ast.vstr("?"))
+            continue
+        }
+
+        let string raw ← ast.as_str(ast.as_list(aliases[key])[1])
+        let string name ← engine_import.temp(mut st, raw)
+        env[raw] ← ast.vstr(name)
+        bind.append(ast.vstr(name))
+    }
+
+    return [ast.vstr(variant_name), ast.vlist(bind)]
+}
+
+fn checked_step(mut lower.LowerState st, string what, list<value> cl, map<string, value> env, value lhs, value val, value err) → value ⇥ string {
+    let list<value> pats ← ast.as_list(cl[1])
+    let value body ← cl[2]
+    mut map<string, value> scope ← ast.copy_env(env)
+    let list<value> pat0 ← ast.as_list(pats[0])
+
+    if ast.as_str(pat0[0]) ≡ "bind" {
+        scope[ast.as_str(pat0[1])] ← val
+    }
+
+    if what ≡ "filter" {
+        mut value test ← lower.eval_expr(mut st, body, scope)
+        let list<value> tlist ← ast.as_list(test)
+
+        if tlist.length() ≽ 4 and ast.as_str(tlist[0]) ≡ "bin" and ast.as_str(tlist[1]) ≡ "LtEq" {
+            test ← ast.binop("Gt", tlist[2], tlist[3])
+        }
+        else {
+            test ← ast.vlist([ast.vstr("not"), test])
+        }
+
+        st.out.append(ast.guard(test, [err]))
+        return val
+    }
+
+    if what ≡ "map" then return lower.eval_expr(mut st, body, scope)
+
+    if what ≡ "and_then" {
+        let list<value> bnode ← ast.node_of(body)
+        let value source ← bnode[1]
+        let string m ← ast.as_str(bnode[2])
+        let list<value> idx ← ast.as_list(bnode[3])
+
+        if m ≢ "get" or ast.tag_of(idx[0]) ≢ "range" {
+            throw "unsupported Rust shape, expected m == 'get' and tag(idx[0]) == 'range'"
+        }
+
+        engine_import.resolve(mut st, body, "core::slice::", "get")
+        let value data ← lower.eval_expr(mut st, source, scope)
+        let list<value> rnode ← ast.node_of(idx[0])
+        let value lo ← lower.eval_expr(mut st, rnode[1], scope)
+        let value hi ← lower.eval_expr(mut st, rnode[2], scope)
+
+        if ¬ ast.val_eq(lo, lhs) or ¬ ast.val_eq(hi, val) {
+            throw "unsupported Rust shape, expected lo == lhs and hi == value"
+        }
+
+        st.out.append(ast.guard(ast.binop("Gt", hi, ast.call(data, "length", [])), [err]))
+        return ast.at(data, ast.vlist([ast.vstr("range"), lo, hi]))
+    }
+
+    throw "unsupported checked op §"(what)
+}
+
+fn checked(mut lower.LowerState st, value x, map<string, value> env) → value ⇥ string {
+    let list<value> xn ← ast.node_of(x)
+    mut value check ← xn[1]
+    let string op ← ast.as_str(xn[2])
+    let list<value> closures ← ast.as_list(xn[3])
+
+    if op ≢ "ok_or_else" then throw "unsupported Rust shape, expected op == 'ok_or_else'"
+
+    engine_import.resolve(mut st, x, "std::option::Option", op)
+    let value err ← ast.throw_stmt(lower.eval_expr(mut st, ast.node_of(closures[0])[2], env))
+    mut list<list<value>> ops ← []
+
+    for ∞ while ast.as_str(ast.node_of(check)[2]) ≢ "checked_add" {
+        let list<value> cn ← ast.node_of(check)
+        let value base ← cn[1]
+        let string what ← ast.as_str(cn[2])
+        let list<value> fs ← ast.as_list(cn[3])
+
+        if what ∉ ["and_then", "filter", "map"] then throw "unsupported Rust shape, expected what in ('and_then', 'filter', 'map')"
+
+        engine_import.resolve(mut st, check, "std::option::Option", what)
+        ops.append([ast.vstr(what), ast.vlist(ast.node_of(fs[0]))])
+        check ← base
+    }
+
+    engine_import.resolve(mut st, check, "core::num::<impl usize>", "checked_add")
+    let list<value> add_node ← ast.node_of(check)
+    let value lhs ← lower.eval_expr(mut st, add_node[1], env)
+    let list<value> add_args ← ast.as_list(add_node[3])
+    mut value rhs ← lower.eval_expr(mut st, add_args[0], env)
+
+    if ast.tag_of(add_args[0]) ≡ "method" and ast.as_str(ast.node_of(add_args[0])[2]) ≡ "len" {
+        let string n ← engine_import.temp(mut st, "length")
+        st.out.append(ast.var_decl(n, rhs, ast.vstr("u64"), "let"))
+        rhs ← ast.vstr(n)
+    }
+
+    st.out.append(ast.guard(ast.binop("Gt", lhs, ast.binop("Sub", ast.vstr("MAX_INDEX"), rhs)), [err]))
+    mut value val ← ast.binop("Add", lhs, rhs)
+
+    if ops.length() ≻ 0 and ast.as_str(ops[ops.length() - 1][0]) ≢ "map" {
+        let string n ← engine_import.temp(mut st, "limit")
+        st.out.append(ast.var_decl(n, val, ast.vstr("u64"), "let"))
+        val ← ast.vstr(n)
+    }
+
+    for reverse 0 ‥ ops.length() let idx {
+        let list<value> step ← ops[idx]
+        val ← checked_step(mut st, ast.as_str(step[0]), ast.as_list(step[1]), env, lhs, val, err)
+    }
+
+    return val
+}
+
+fn result_expr(mut lower.LowerState st, value x, map<string, value> env) → void ⇥ string {
+    if ast.tag_of(x) ≡ "call" {
+        let list<value> xn ← ast.node_of(x)
+        let string n ← ast.as_str(ast.node_of(xn[1])[1])
+        let value val ← ast.as_list(xn[2])[0]
+
+        if n ≡ "Err" {
+            st.out.append(ast.throw_stmt(lower.eval_expr(mut st, val, env)))
+            return
+        }
+
+        if n ≡ "Ok" {
+            if ast.val_eq(ast.vlist(ast.node_of(val)), ast.vlist([ast.vstr("tuple"), ast.vlist([])])) then return
+
+            mut value lowered ← lower.eval_expr(mut st, val, env)
+
+            if ast.val_eq(st.result, ast.vlist([ast.vstr("list"), ast.vstr("u8")])) {
+                st.out.append(ast.var_decl("snapshot", lowered, ast.vlist([ast.vstr("copy"), st.result]), "let"))
+                lowered ← ast.vstr("snapshot")
+            }
+
+            st.out.append(ast.ret(lowered))
+            return
+        }
+    }
+
+    st.out.append(ast.ret(checked(mut st, x, env)))
+}
+
+fn dispatch(mut lower.LowerState st, value source, list<value> arms, value default_body) → void {
+    st.out.append(ast.let_var("item", source))
+    let list<value> eq_guard ← [ast.vstr("if"), ast.binop("Eq", ast.vstr("item"), ast.vnull()), default_body]
+    st.out.append(ast.vlist(eq_guard))
+    st.out.append(ast.vlist([ast.vstr("match"), ast.vstr("item"), ast.vlist(arms), default_body]))
+}
+
+fn handle_match(mut lower.LowerState st, value x, map<string, value> env) → void ⇥ string {
+    let list<value> mn ← ast.node_of(x)
+    let value getter ← mn[1]
+    let list<value> branches ← ast.as_list(mn[2])
+    mut list<value> arms ← []
+    mut value default_body ← ast.vnull()
+
+    for from branches let br {
+        let list<value> brow ← ast.as_list(br)
+        let list<value> p ← ast.as_list(brow[0])
+        let value cond ← brow[1]
+        let value rhs ← brow[2]
+
+        if cond ⊭ none then throw "guarded result"
+
+        mut map<string, value> scope ← ast.copy_env(env)
+        st.out ← []
+
+        if ast.as_str(p[0]) ≡ "_" {
+            result_expr(mut st, rhs, scope)
+            default_body ← ast.vlist(st.out)
+        }
+        else {
+            mut list<value> h ← read_pattern(mut st, brow[0], mut scope)
+            result_expr(mut st, rhs, scope)
+            h.append(ast.vlist(st.out))
+            arms.append(ast.vlist(h))
+        }
+    }
+
+    if default_body ⊨ none then throw "unsupported Rust shape, expected default"
+
+    st.out ← []
+    let value source ← lower.eval_expr(mut st, getter, env)
+    dispatch(mut st, source, arms, default_body)
+}
+
+fn handle_matches_macro(mut lower.LowerState st, value x, map<string, value> env) → void ⇥ string {
+    let list<value> mn ← ast.node_of(x)
+    let string mac ← ast.as_str(mn[1])
+    let list<value> tokens ← ast.as_list(mn[2])
+
+    if mac ≢ "matches" or tokens.length() ≢ 9 then throw "unsupported Rust shape, expected mac == 'matches'"
+
+    let value dot ← ast.vlist([ast.vstr("punct"), ast.vstr("Dot")])
+
+    if ¬ ast.val_eq(tokens[1], dot) or ¬ ast.val_eq(tokens[3], dot) or ¬ ast.val_eq(tokens[4], ast.vlist([ast.vstr("name"), ast.vstr("get")])) or ¬ ast.val_eq(tokens[7], ast.vlist([ast.vstr("name"), ast.vstr("Some")])) {
+        throw "unsupported Rust shape in matches!"
+    }
+
+    let list<value> variant_group ← ast.as_list(tokens[8])
+    let list<value> variant_inner ← ast.as_list(variant_group[2])
+    let value dotdot ← ast.vlist([ast.vstr("group"), ast.vstr("Brace"), ast.vlist([ast.vlist([ast.vstr("punct"), ast.vstr("DotDot")])])])
+
+    if ¬ ast.val_eq(variant_inner[variant_inner.length() - 1], dotdot) then throw "unsupported Rust shape, expected DotDot in matches!"
+
+    let string name ← ast.as_str(ast.as_list(variant_inner[2])[1])
+    let string recv_name ← ast.as_str(ast.as_list(tokens[0])[1])
+    let string field_name ← ast.as_str(ast.as_list(tokens[2])[1])
+    let list<value> params_inner ← ast.as_list(ast.as_list(tokens[5])[2])
+    let string idx_name ← ast.as_str(ast.as_list(params_inner[0])[1])
+    let value src ← ast.mb(env[recv_name], field_name)
+    let value get_call ← ast.call(src, "get", [env[idx_name]])
+    mut list<value> qmarks ← []
+
+    for exclusive ast.as_list(st.layouts[name]).length() let i {
+        let signed ? ← i
+        qmarks.append(ast.vstr("?"))
+    }
+
+    let value arm ← ast.vlist([ast.vstr(name), ast.vlist(qmarks), ast.vlist([ast.ret(ast.vbool(true))])])
+    dispatch(mut st, get_call, [arm], ast.vlist([ast.ret(ast.vbool(false))]))
+}
+
+fn handle_let_else(mut lower.LowerState st, list<value> first, list<value> body, map<string, value> env) → void ⇥ string {
+    let value pat ← first[1]
+    let value getter ← first[3]
+    let list<value> alt ← ast.as_list(first[4])
+    let value s ← alt[0]
+    let value err ← ast.node_of(ast.node_of(s)[1])[1]
+    let list<value> err_node ← ast.node_of(err)
+
+    if ¬ ast.val_eq(ast.vlist(ast.node_of(err_node[1])), ast.vlist([ast.vstr("path"), ast.vstr("Err")])) {
+        throw "unsupported Rust shape, expected Err in let-else"
+    }
+
+    let value failure ← ast.throw_stmt(lower.eval_expr(mut st, ast.as_list(err_node[2])[0], env))
+    mut map<string, value> scope ← ast.copy_env(env)
+    mut list<value> h ← read_pattern(mut st, pat, mut scope)
+    st.out ← []
+
+    for range 1 ‥ body.length() let idx {
+        let value st_node ← body[idx]
+        let list<value> sn ← ast.node_of(st_node)
+        let string sk ← ast.as_str(sn[0])
+
+        if sk ≡ "semi" and ast.tag_of(sn[1]) ≡ "try" {
+            let value ? ← checked(mut st, ast.node_of(sn[1])[1], scope)
+        }
+        elif sk ≡ "let" and ast.tag_of(sn[3]) ≡ "try" {
+            let list<value> p ← ast.as_list(sn[1])
+            let string n ← engine_import.temp(mut st, ast.binding(sn[1]))
+            let value val ← checked(mut st, ast.node_of(sn[3])[1], scope)
+            scope[ast.as_str(p[1])] ← ast.vstr(n)
+            st.out.append(ast.var_decl(n, val, ast.vstr("u64"), "let"))
+        }
+        elif sk ≡ "value" {
+            result_expr(mut st, sn[1], scope)
+        }
+        else {
+            lower.eval_stmt(mut st, st_node, mut scope, false)
+        }
+    }
+
+    let list<value> success ← st.out
+    st.out ← []
+    h.append(ast.vlist(success))
+    let value source ← lower.eval_expr(mut st, getter, env)
+    dispatch(mut st, source, [ast.vlist(h)], ast.vlist([failure]))
+}
+
+fn handle(mut lower.LowerState st, list<value> body, map<string, value> env) → void ⇥ string {
+    let list<value> first ← ast.node_of(body[0])
+    let string fk ← ast.as_str(first[0])
+
+    if fk ≡ "value" and ast.tag_of(first[1]) ≡ "match" {
+        handle_match(mut st, first[1], env)
+        return
+    }
+
+    if fk ≡ "value" and ast.tag_of(first[1]) ≡ "macro" {
+        handle_matches_macro(mut st, first[1], env)
+        return
+    }
+
+    if fk ≡ "let-else" {
+        handle_let_else(mut st, first, body, env)
+        return
+    }
+
+    throw "unsupported handle shape §"(fk)
+}
+
+fn access_fn_params(mut lower.LowerState st, string owner, list<value> params, mut map<string, value> env) → list<value> ⇥ string {
+    mut list<value> args ← []
+
+    for from params let pair {
+        let list<value> kv ← ast.as_list(pair)
+        let list<value> p ← ast.as_list(kv[0])
+        let list<value> t ← ast.as_list(kv[1])
+        let string key ← ast.as_str(p[1])
+        mut string name ← key
+        mut value typ ← ast.vnull()
+
+        if key ≡ "self" {
+            name ← "ctx"
+            typ ← ast.vlist([t[0], ast.vstr(owner)])
+        }
+        else {
+            typ ← engine_import.ty(st, kv[1])
+
+            if ast.as_str(t[0]) ≡ "ref" {
+                typ ← ast.vlist([ast.vstr("ref"), typ])
+            }
+        }
+
+        env[key] ← ast.vstr(name)
+        st.used.add(name)
+        args.append(ast.vlist([ast.vstr(name), typ]))
+    }
+
+    return args
+}
+
+@ public
+fn access_fn(mut lower.LowerState st, string owner, value item) → value ⇥ string {
+    let list<value> node ← ast.node_of(item)
+    let string n ← ast.as_str(node[1])
+
+    if owner ≡ "" or n ∉ ["buffer", "buffer_len", "bytes", "write", "is_direct"] {
+        return context_import.context_fn(mut st, owner, item)
+    }
+
+    st.owner ← owner
+    st.used ← empty
+    st.out ← []
+    st.closures ← empty
+    st.is_accumulator ← false
+    let list<value> params ← ast.as_list(node[2])
+    let value out_ty ← node[3]
+    let list<value> body ← ast.as_list(node[4])
+    mut map<string, value> env ← empty
+    let list<value> args ← access_fn_params(mut st, owner, params, mut env)
+    mut value err ← ast.vnull()
+    let string out_named ← ast.named(out_ty) ⁇ ""
+
+    if out_named ≡ "Result" {
+        st.result ← engine_import.ty(st, ast.as_list(ast.as_list(out_ty)[2])[0])
+        err ← ast.vstr("string")
+    }
+    elif out_named ≡ "KernelResult" {
+        st.result ← ast.vstr("void")
+        err ← ast.vstr("string")
+    }
+    else {
+        st.result ← engine_import.ty(st, out_ty)
+    }
+
+    handle(mut st, body, env)
+    let string fn_name ← when n ≡ "write" then "queue_write" else n
+    return ast.vlist([ast.vstr("fn"), ast.vstr(fn_name), ast.vlist(args), st.result, ast.vlist(st.out), err])
+}
+
+@ public
+fn full(mut lower.LowerState st) → list<value> ⇥ string {
+    let inf max_index ← 18446744073709551615
+    mut list<value> out ← [ast.var_decl("MAX_INDEX", ast.vinf(max_index), ast.vstr("u64"), "const")]
+    out.extend(context_import.build(mut st, true, true))
+    return out
+}
+
++++ faber test
+
+fn parse_ok(string fmt) → list<FormatSegment> {
+    do {
+        return parse_format_string(fmt)
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn parse_fails(string fmt) → bool {
+    do {
+        let list<FormatSegment> ? ← parse_format_string(fmt)
+        return false
+    }
+    catch err {
+        return true
+    }
+}
+
+describe "format! parser" {
+    test "parses plain text with no placeholders" {
+        let list<FormatSegment> segs ← parse_ok("hello world")
+        assert segs.length() ≡ 1
+        assert segs[0].text ≡ "hello world"
+        assert segs[0].key ⊨ none
+    }
+
+    test "parses named and positional placeholders" {
+        let list<FormatSegment> segs ← parse_ok("write of {} B at {offset} leaves {span}")
+        assert segs.length() ≡ 3
+        assert segs[0].text ≡ "write of "
+        assert (segs[0].key ↦ string ⊥ "missing") ≡ ""
+        assert segs[1].text ≡ " B at "
+        assert (segs[1].key ↦ string ⊥ "") ≡ "offset"
+        assert segs[2].text ≡ " leaves "
+        assert (segs[2].key ↦ string ⊥ "") ≡ "span"
+    }
+
+    test "parses trailing literal text and escaped braces" {
+        let list<FormatSegment> segs ← parse_ok("{{arg}} {index} is bad }}")
+        assert segs.length() ≡ 2
+        assert segs[0].text ≡ "{arg} "
+        assert (segs[0].key ↦ string ⊥ "") ≡ "index"
+        assert segs[1].text ≡ " is bad }"
+        assert segs[1].key ⊨ none
+    }
+
+    test "rejects format specs, conversions, and unmatched braces" {
+        assert parse_fails("{x:x}")
+        assert parse_fails("{x!r}")
+        assert parse_fails("{unclosed")
+        assert parse_fails("unopened}")
+    }
+}

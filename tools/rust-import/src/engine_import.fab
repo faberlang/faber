@@ -1,0 +1,365 @@
++++ toml
+locale = "en"
+
++++ faber
+
+import from "norma:fs"
+
+import from "./ast"
+import from "./lower"
+
+fn collect_assoc_fns(string owner, value methods, mut list<list<value>> out) → void ⇥ string {
+    for from ast.as_list(methods) let m {
+        if ast.tag_of(m) ≡ "fn" {
+            out.append([ast.vstr(owner), m])
+        }
+    }
+}
+
+fn collect_fns(list<value> items) → list<list<value>> ⇥ string {
+    mut list<list<value>> out ← []
+
+    for from items let item {
+        let list<value> v ← ast.node_of(item)
+        let string head ← ast.as_str(v[0])
+
+        if head ≡ "fn" {
+            out.append([ast.vstr(""), item])
+        }
+        elif head ≡ "impl" {
+            let list<value> self_ty ← ast.as_list(v[1])
+            collect_assoc_fns(ast.as_str(self_ty[1]), v[3], mut out)
+        }
+        elif head ≡ "trait" {
+            collect_assoc_fns(ast.as_str(v[1]), v[2], mut out)
+        }
+    }
+
+    return out
+}
+
+@ public
+fn new_engine(string inputs) → lower.LowerState ⇥ string {
+    mut lower.LowerState st ← lower.new_lower("engine", inputs)
+    st.on_expr ← engine_expr
+    st.on_stmt ← engine_stmt
+    st.on_fn ← engine_fn
+    st.items ← ast.as_list(ast.read_json(fs.join([inputs, "engine.json"])))
+    st.functions ← collect_fns(st.items)
+    let list<value> runtime_items ← ast.as_list(ast.read_json(fs.join([inputs, "runtime.json"])))
+    mut list<value> all_items ← []
+    all_items.extend(st.items)
+    all_items.extend(runtime_items)
+
+    for from all_items let item {
+        if ast.tag_of(item) ≡ "class" {
+            let list<value> n ← ast.node_of(item)
+            st.records[ast.as_str(n[1])] ← n[2]
+        }
+    }
+
+    return st
+}
+
+@ public
+fn resolve(mut lower.LowerState st, value x, string prefix, string suffix) → void ⇥ string {
+    let string site ← ast.span_key_from(x)
+    let string target ← st.methods.get(site) ⁇ ""
+
+    if ¬ target.starts_with(prefix) or ¬ target.ends_with("::§"(suffix)) {
+        throw "unresolved §::§ at § (got §)"(prefix, suffix, site, target)
+    }
+
+    st.trace.append(ast.vlist([ast.at_list(x), ast.vstr(target)]))
+}
+
+@ public
+fn resolve_any(mut lower.LowerState st, value x, list<string> prefixes, string suffix) → void ⇥ string {
+    let string site ← ast.span_key_from(x)
+    let string target ← st.methods.get(site) ⁇ ""
+    mut bool matched ← false
+
+    for from prefixes let p {
+        if target.starts_with(p) {
+            matched ← true
+            break
+        }
+    }
+
+    if ¬ matched or ¬ target.ends_with("::§"(suffix)) {
+        throw "unresolved § at § (got §)"(suffix, site, target)
+    }
+
+    st.trace.append(ast.vlist([ast.at_list(x), ast.vstr(target)]))
+}
+
+fn ty_named(lower.LowerState st, string n, list<value> args) → value ⇥ string {
+    if n ≡ "Range" and (ast.named(args[0]) ⁇ "") ≡ "u64" then return ast.vstr("Span64")
+
+    if n ≡ "Arc" then return ty(st, args[0])
+
+    if n ≡ "Option" then return ast.opt(ty(st, args[0]))
+
+    if n ≡ "Vec" then return ast.vlist([ast.vstr("list"), ty(st, args[0])])
+
+    if n ≡ "BTreeMap" then return ast.vlist([ast.vstr("map"), ty(st, args[0]), ty(st, args[1])])
+
+    if args.length() ≻ 0 then throw "unsupported generic type §"(n)
+
+    switch n {
+        case "Self" then return ast.vstr(st.owner)
+        case "usize" then return ast.vstr("u64")
+        case "str" then return ast.vstr("string")
+        case "String" then return ast.vstr("string")
+        case "LaunchId" then return ast.vstr("u64")
+        default then return ast.vstr(n)
+    }
+}
+
+@ public
+fn ty(lower.LowerState st, value t) → value ⇥ string {
+    if t ⊨ none then return ast.vnull()
+
+    let list<value> parts ← ast.as_list(t)
+    let string k ← ast.as_str(parts[0])
+
+    if k ≡ "ref" then return ty(st, parts[1])
+
+    if k ∈ ["array", "slice"] then return ast.vlist([ast.vstr("list"), ty(st, parts[1])])
+
+    if k ≡ "tuple" {
+        mut list<value> out ← [ast.vstr("tuple")]
+
+        for from ast.as_list(parts[1]) let item {
+            out.append(ty(st, item))
+        }
+
+        return ast.vlist(out)
+    }
+
+    if k ≢ "named" then throw "unsupported type §"(k)
+
+    return ty_named(st, ast.as_str(parts[1]), ast.as_list(parts[2]))
+}
+
+@ public
+fn temp(mut lower.LowerState st, string n) → string {
+    mut string name ← n
+
+    for ∞ while name ∈ st.used {
+        name ← "§_value"(name)
+    }
+
+    st.used.add(name)
+    return name
+}
+
+fn engine_unwrap_or_max(mut lower.LowerState st, value x, value r, list<value> args, map<string, value> env) → value ⇥ string {
+    let list<value> rnode ← ast.node_of(r)
+    let value callee ← rnode[1]
+    let list<value> vals ← ast.as_list(rnode[2])
+    let string dst ← ast.as_str(ast.node_of(callee)[1]).split("::")[0]
+    let list<value> arg0_node ← ast.node_of(args[0])
+
+    if arg0_node.length() ≢ 2 or (arg0_node[0] ↦ string ⊥ "") ≢ "path" or (arg0_node[1] ↦ string ⊥ "") ≢ "§::MAX"(dst) {
+        throw "non-max fallback"
+    }
+
+    resolve(mut st, x, "std::result::Result", "unwrap_or")
+    resolve(mut st, callee, "std::convert::TryFrom", "try_from")
+    resolve(mut st, args[0], "core::num::", "MAX")
+    let string src ← st.t[ast.span_key_from(vals[0])]
+
+    if src ≡ "usize" and dst ≡ "u64" then return lower.eval_expr(mut st, vals[0], env)
+
+    if src ≡ "u64" and dst ≡ "u32" {
+        return ast.binop("Minimum", lower.eval_expr(mut st, vals[0], env), ast.vint(4294967295))
+    }
+
+    throw "unsupported try_from pair § -> §"(src, dst)
+}
+
+fn engine_method_expr(mut lower.LowerState st, value x, list<value> a, map<string, value> env) → value ⇥ string {
+    let value r ← a[1]
+    let string m ← ast.as_str(a[2])
+    let list<value> args ← ast.as_list(a[3])
+
+    if m ≡ "unwrap_or" and ast.tag_of(r) ≡ "call" and ast.tag_of(ast.node_of(r)[1]) ≡ "path" {
+        return engine_unwrap_or_max(mut st, x, r, args, env)
+    }
+
+    if m ∈ ["saturating_add", "saturating_mul"] {
+        resolve(mut st, x, "core::num::<impl u64>", m)
+        let string op ← when m.ends_with("add") then "Add" else "Mul"
+        let value lhs ← lower.eval_expr(mut st, r, env)
+        let value rhs ← lower.eval_expr(mut st, args[0], env)
+        let value val ← ast.binop(op, lhs, rhs)
+        let string tmp ← temp(mut st, "capped")
+        st.out.append(ast.var_decl(tmp, val, ast.vlist([ast.vstr("saturating"), ast.vstr("u64")]), "let"))
+        return ast.vstr(tmp)
+    }
+
+    return lower.lower_expr(mut st, x, env)
+}
+
+fn engine_range_expr(mut lower.LowerState st, list<value> a, map<string, value> env) → value ⇥ string {
+    for range 1 ‥ a.length() let idx {
+        if st.t[ast.span_key_from(a[idx])] ≢ "u64" {
+            throw "unsupported Rust shape, expected u64 range bounds"
+        }
+    }
+
+    let value lo ← lower.eval_expr(mut st, a[1], env)
+    let value hi ← lower.eval_expr(mut st, a[2], env)
+    return ast.obj("Span64", [ast.vlist([ast.vstr("start"), lo]), ast.vlist([ast.vstr("end"), hi])])
+}
+
+@ public
+fn engine_expr(mut lower.LowerState st, value x, map<string, value> env) → value ⇥ string {
+    let list<value> a ← ast.node_of(x)
+    let string k ← ast.as_str(a[0])
+
+    if k ≡ "lit" and ast.as_str(a[1]) ≡ "Bool" then return ast.vbool(ast.as_str(a[2]) ≡ "true")
+
+    if k ≡ "range" then return engine_range_expr(mut st, a, env)
+
+    if k ≡ "method" then return engine_method_expr(mut st, x, a, env)
+
+    if k ≡ "call" {
+        let string n ← ast.as_str(ast.node_of(a[1])[1])
+        let list<value> args ← ast.as_list(a[2])
+
+        if n ≡ "u64::from" {
+            resolve(mut st, a[1], "std::convert::From", "from")
+            let string src ← st.t[ast.span_key_from(args[0])]
+
+            if src ≡ "bool" then return ast.vlist([ast.vstr("cond"), lower.eval_expr(mut st, args[0], env), ast.vint(1), ast.vint(0)])
+
+            if src ≡ "u32" then return lower.eval_expr(mut st, args[0], env)
+
+            throw "unsupported u64::from source §"(src)
+        }
+    }
+
+    return lower.lower_expr(mut st, x, env)
+}
+
+fn engine_let_tuple(mut lower.LowerState st, list<value> pats, value x, mut map<string, value> env) → void ⇥ string {
+    let list<value> exprs ← ast.as_list(ast.node_of(x)[1])
+
+    if pats.length() ≢ exprs.length() then throw "tuple let arity mismatch"
+
+    mut map<string, value> new_bindings ← empty
+
+    for exclusive pats.length() let i {
+        let list<value> p ← ast.as_list(pats[i])
+        let value r ← exprs[i]
+        let string name ← temp(mut st, ast.binding(pats[i]))
+        let value val ← lower.eval_expr(mut st, r, env)
+        let string r_ty ← st.t[ast.span_key_from(r)]
+        let value lowered_ty ← ty(st, ast.vlist([ast.vstr("named"), ast.vstr(r_ty), ast.vlist([])]))
+        st.out.append(ast.var_decl(name, val, lowered_ty, "let"))
+        new_bindings[ast.as_str(p[1])] ← ast.vstr(name)
+    }
+
+    for from new_bindings.keys() let k {
+        env[k] ← new_bindings[k]
+    }
+}
+
+@ public
+fn engine_stmt(mut lower.LowerState st, value stmt, mut map<string, value> env, bool tail) → void ⇥ string {
+    let list<value> a ← ast.node_of(stmt)
+    let string k ← ast.as_str(a[0])
+
+    if k ≡ "let" {
+        let list<value> pat ← ast.as_list(a[1])
+        let value t ← a[2]
+        let value x ← a[3]
+
+        if ast.as_str(pat[0]) ≡ "tuple" and ast.tag_of(x) ≡ "tuple" {
+            engine_let_tuple(mut st, ast.as_list(pat[1]), x, mut env)
+            return
+        }
+
+        let string name ← temp(mut st, ast.binding(a[1]))
+        let value val ← lower.eval_expr(mut st, x, env)
+        let string inferred ← st.t.get(ast.span_key_from(x)) ⁇ "_"
+        mut value resolved_ty ← ast.vstr("_")
+
+        if t ⊭ none {
+            resolved_ty ← ty(st, t)
+        }
+        elif inferred ∈ ["u64", "u32"] {
+            resolved_ty ← ast.vstr(inferred)
+        }
+
+        let string mode ← when ast.as_bool(pat[2]) then "mut" else "let"
+        st.out.append(ast.var_decl(name, val, resolved_ty, mode))
+        env[ast.as_str(pat[1])] ← ast.vstr(name)
+        return
+    }
+
+    if k ≡ "value" and tail {
+        st.out.append(ast.ret(lower.eval_expr(mut st, a[1], env)))
+        return
+    }
+
+    throw "unsupported statement §"(k)
+}
+
+@ public
+fn engine_fn(mut lower.LowerState st, string owner, value item) → value ⇥ string {
+    let list<value> n ← ast.node_of(item)
+    let string name ← ast.as_str(n[1])
+    let list<value> params ← ast.as_list(n[2])
+    let value ret_ty ← n[3]
+    let list<value> body ← ast.as_list(n[4])
+    st.owner ← owner
+    st.used ← empty
+    st.out ← []
+    mut map<string, value> env ← empty
+    mut list<value> args ← []
+
+    for from params let pair {
+        let list<value> kv ← ast.as_list(pair)
+        let list<value> p ← ast.as_list(kv[0])
+        let string arg ← temp(mut st, ast.binding(kv[0]))
+        args.append(ast.vlist([ast.vstr(arg), ty(st, kv[1])]))
+        env[ast.as_str(p[1])] ← ast.vstr(arg)
+    }
+
+    let value result ← ty(st, ret_ty)
+
+    for exclusive body.length() let pos {
+        lower.eval_stmt(mut st, body[pos], mut env, pos ≡ body.length() - 1 and result ⊭ none)
+    }
+
+    return ast.vlist([ast.vstr("fn"), ast.vstr(name), ast.vlist(args), result, ast.vlist(st.out)])
+}
+
+@ public
+fn partition(mut lower.LowerState st) → list<value> ⇥ string {
+    st.owner ← ""
+    mut list<value> out ← [ast.vlist([ast.vstr("class"), ast.vstr("Span64"), ast.vlist([ast.vlist([ast.vstr("start"), ast.vstr("u64")]), ast.vlist([ast.vstr("end"), ast.vstr("u64")])])])]
+
+    for from st.items let i {
+        if ast.tag_of(i) ≡ "const" {
+            let list<value> n ← ast.node_of(i)
+            let value init_val ← lower.eval_expr(mut st, n[3], empty)
+            out.append(ast.var_decl(ast.as_str(n[1]), init_val, ty(st, n[2]), "const"))
+        }
+    }
+
+    for from st.functions let pair {
+        let string owner ← ast.as_str(pair[0])
+        let value item ← pair[1]
+        let list<value> n ← ast.node_of(item)
+
+        if owner ≡ "" and ast.as_str(n[1]) ≢ "add_observation" {
+            out.append(lower.eval_fn(mut st, owner, item))
+        }
+    }
+
+    return out
+}
