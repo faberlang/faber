@@ -79,6 +79,11 @@ def verify(directory):
                 assert run("faber", "emit", "-t", alias, source, env=env) == expected, name
         print(name, "matches on file, stdin and external discovery")
 
+    scatter = run(plugin, "emit", ROOT / "tests/scatter-add.air")
+    assert b"stablehlo.scatter" in scatter
+    assert b"scatter_dims_to_operand_dims = [0]" in scatter
+    assert b"stablehlo.add" in scatter
+
     rope = (ROOT / "tests/rotary.air").read_bytes()
     refuse(plugin, rope.replace(b"(dim +4)", b"(dim +3)"), "invalid rotation width")
     refuse(plugin, b"+++ sexp hir\n(hir)", "missing AIR")

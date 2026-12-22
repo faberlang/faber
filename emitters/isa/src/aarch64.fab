@@ -612,7 +612,11 @@ class FuncEmitter {
 
             let signed delta ← target - fx.word_idx
 
+            if fx.kind ≢ 0 and (delta ≺ -262144 or delta ≻ 262143) then throw "AArch64 branch imm19 out of range"
+
             if fx.kind ≡ 0 {
+                if delta ≺ -33554432 or delta ≻ 33554431 then throw "AArch64 branch imm26 out of range"
+
                 let signed imm26 ← delta ∧ 0x03FFFFFF
                 self.words[fx.word_idx] ← 0x14000000 ∨ imm26
             }

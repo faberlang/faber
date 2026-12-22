@@ -94,6 +94,13 @@ def verify(plugin):
     np.add.at(destination, (slice(None), columns), updates)
     check(indexed, "add_columns", [x, columns, updates], destination)
 
+    scatter = subprocess.check_output([plugin, "emit", ROOT / "tests/scatter-add.air"]).decode()
+    ids = np.array([2, 0, 2], dtype=np.int32)
+    updates = np.arange(6, dtype=np.float32).reshape(3, 2) + 1
+    accumulated = np.zeros((4, 2), dtype=np.float32)
+    np.add.at(accumulated, ids, updates)
+    check(scatter, "scatter_add", [ids, updates], accumulated)
+
     learning = emit(plugin, "learning")
     centered = x - x.mean(1, keepdims=True)
     norm = centered / np.sqrt((centered**2).mean(1, keepdims=True) + 1e-5)

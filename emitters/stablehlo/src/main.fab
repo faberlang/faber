@@ -1070,7 +1070,12 @@ class Writer {
         let string elem ← element(t[0])
         let string ty ← tensor_type(scores, elem)
         let string dots ← self.batch_dot(a[0], a[1], t[0], t[1], ty, 2)
-        let string scale ← self.broadcast(a[3], t[3], ty, "")
+        let string scalar ← tensor_type([], elem)
+        mut string scale_value ← a[3]
+
+        if t[3] ≢ scalar then scale_value ← self.put("stablehlo.convert § : (§) -> §"(scale_value, t[3], scalar))
+
+        let string scale ← self.broadcast(scale_value, scalar, ty, "")
         mut string logits ← self.binary("multiply", dots, scale, ty)
 
         match policy {
