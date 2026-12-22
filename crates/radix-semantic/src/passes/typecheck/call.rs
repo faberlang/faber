@@ -3354,8 +3354,7 @@ impl TypeChecker<'_> {
         if direct_bytes {
             return matches!(self.types.get(item_ty), Type::BoundedBytes { .. }).then_some(item_ty);
         }
-        let exact = self.types.is_assignable(item_ty, expected)
-            && self.types.is_assignable(expected, item_ty);
+        let exact = self.is_exact_or_lossless_text(item_ty, expected);
         if !exact {
             let (_, target_inner) = self.types.peel_access_marker(target_ty);
             if matches!(

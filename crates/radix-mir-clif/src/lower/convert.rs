@@ -5966,9 +5966,7 @@ pub(crate) fn member_tests(table: &TypeTable, target: TypeId) -> Option<Vec<Memb
         }
         // A decimal has its own payload and no open-data box.
         Type::Primitive(Primitive::Decimal) => return None,
-        Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => {
-            return None;
-        }
+        Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => return None,
         ty if super::is_trapping_u64(ty) => MemberTest::Tag(abi::TAG_U64),
         ty if super::trapping_int_width(ty).is_some() => MemberTest::Tag(abi::TAG_INT),
         Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
@@ -5980,7 +5978,9 @@ pub(crate) fn member_tests(table: &TypeTable, target: TypeId) -> Option<Vec<Memb
         Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => {
             MemberTest::Tag(abi::TAG_INS)
         }
-        Type::Primitive(Primitive::String | Primitive::Ascii) => MemberTest::Tag(abi::TAG_TEXT),
+        Type::Primitive(Primitive::String | Primitive::Ascii)
+        | Type::BoundedString { .. }
+        | Type::BoundedAscii { .. } => MemberTest::Tag(abi::TAG_TEXT),
         Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
             MemberTest::Tag(abi::TAG_PACKED_BYTES)
         }

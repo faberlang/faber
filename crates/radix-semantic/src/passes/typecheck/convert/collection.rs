@@ -810,18 +810,36 @@ impl TypeChecker<'_> {
     /// (including a missing slot) does not match.
     fn collection_elems_match(&self, left: Option<TypeId>, right: Option<TypeId>) -> bool {
         match (left, right) {
-            (Some(a), Some(b)) => {
-                self.types.equals(a, b)
-                    || matches!(
-                        (self.types.get(a), self.types.get(b)),
-                        (
-                            Type::BoundedString { .. },
-                            Type::Primitive(Primitive::String)
-                        ) | (Type::BoundedAscii { .. }, Type::Primitive(Primitive::Ascii))
-                    )
-            }
+            (Some(a), Some(b)) => self.types.equals(a, b) || self.is_lossless_text_widening(a, b),
             _ => false,
         }
+    }
+
+    /// Exact-length text widens losslessly to the unbounded text type of the same family.
+    pub(in crate::passes::typecheck) fn is_lossless_text_widening(
+        &self,
+        from: TypeId,
+        to: TypeId,
+    ) -> bool {
+        let (_, from_inner) = self.types.peel_access_marker(from);
+        let (_, to_inner) = self.types.peel_access_marker(to);
+        matches!(
+            (self.types.get(from_inner), self.types.get(to_inner)),
+            (
+                Type::BoundedString { .. },
+                Type::Primitive(Primitive::String)
+            ) | (Type::BoundedAscii { .. }, Type::Primitive(Primitive::Ascii))
+        )
+    }
+
+    /// Exact type agreement (mutual assignability) or lossless exact-length text widening.
+    pub(in crate::passes::typecheck) fn is_exact_or_lossless_text(
+        &self,
+        from: TypeId,
+        to: TypeId,
+    ) -> bool {
+        (self.types.is_assignable(from, to) && self.types.is_assignable(to, from))
+            || self.is_lossless_text_widening(from, to)
     }
 
     /// The named refusal for a disallowed family pairing; list into tabula

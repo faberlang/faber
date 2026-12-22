@@ -1,0 +1,17 @@
++++ toml
+locale = "la"
+
+[case.expect]
+check_only = true
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+importa ex "norma:console"
+
+incipit {
+    sit textus s ← "ab"
+    sit lista<textus> xs ← s.cursor() ↦ lista<textus>
+    console.out ⇇ "§\n"(xs)
+}
