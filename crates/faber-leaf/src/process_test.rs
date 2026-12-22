@@ -948,12 +948,23 @@ fn script_path_install_reset_and_arity() {
     .expect("worker thread");
     assert_eq!(worker_reply, Reply::Str("/tmp/demo/main.fab".to_owned()));
 
-    // Explicit None overrides previous installation.
+    // Explicit None overrides previous installation and stays isolated from concurrent threads.
     super::install_script_path(None);
     assert_eq!(
         serve("processus:scriptum", &[])
             .expect("route")
             .expect("explicit none"),
+        Reply::Nil
+    );
+    std::thread::spawn(|| {
+        super::install_script_path(Some("/tmp/a.fab".to_owned()));
+    })
+    .join()
+    .expect("concurrent install thread");
+    assert_eq!(
+        serve("processus:scriptum", &[])
+            .expect("route")
+            .expect("explicit none remains isolated from concurrent thread"),
         Reply::Nil
     );
 

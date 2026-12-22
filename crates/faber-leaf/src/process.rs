@@ -155,12 +155,9 @@ fn program_argv() -> Vec<String> {
 
 /// Return this thread's installed script path, or the worker fallback, or `None` when uninstalled.
 fn current_script_path() -> Option<String> {
-    let thread_override = THREAD_SCRIPT_PATH.with(|slot| match &*slot.borrow() {
-        ScriptPathSlot::Uninstalled => None,
-        ScriptPathSlot::Installed(path) => Some(path.clone()),
-    });
-    if let Some(path) = thread_override {
-        return path;
+    match THREAD_SCRIPT_PATH.with(|slot| slot.borrow().clone()) {
+        ScriptPathSlot::Installed(path) => return path,
+        ScriptPathSlot::Uninstalled => {}
     }
     match &*lock_script_path() {
         ScriptPathSlot::Uninstalled => None,
