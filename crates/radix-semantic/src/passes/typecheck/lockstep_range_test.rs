@@ -834,3 +834,25 @@ fn descending_joined_reduction_lengths_follow_runtime_direction() {
         }
     }
 }
+
+#[test]
+fn committed_lane_range_written_direction_kernel_is_clean() {
+    let case = include_str!(
+        "../../../../../corpus/behavior/lockstep/lane-range-written-direction/main.fab"
+    );
+    let source = case
+        .split_once("+++ faber\n")
+        .unwrap()
+        .1
+        .split_once("\n+++ ")
+        .unwrap()
+        .0;
+    let mut config = crate::PassConfig::for_target(Target::MirClif);
+    config.locale_pack = Some(
+        crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en"))
+            .unwrap(),
+    );
+    let source = format!("{}\nmain {{}}", source.split_once("\nmain {").unwrap().0);
+    let result = crate::test_support::analyze_source_with_config(&source, config);
+    assert!(result.success(), "{:?}", result.diagnostics);
+}
