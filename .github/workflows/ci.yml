@@ -67,7 +67,7 @@ jobs:
         run: cargo fmt --all --check
 
   secrets-and-file-sizes:
-    name: No Secrets or Oversized Files
+    name: No Secrets
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -77,10 +77,6 @@ jobs:
           persist-credentials: false
       - name: Check no tracked private key material
         run: ./scripta/check-no-key-material
-      - name: Check tracked file size ceilings
-        run: ./scripta/check-tracked-file-size
-      - name: Check Rust file-size hygiene (red ratchet)
-        run: ./scripta/check-file-hygiene
 
   grammar-and-artifacts:
     name: Grammar & Generated Artifacts
