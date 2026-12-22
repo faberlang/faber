@@ -339,6 +339,21 @@ def test_call_answer_routes():
     print(r.stdout.strip())
 
 
+def test_session_equality():
+    """Verify session isolation and cyclic aggregate equality in the JS host runtime."""
+    script = WASM_DIR / "tests" / "session_equality_test.mjs"
+    r = subprocess.run(
+        [NODE, str(script)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=str(WASM_DIR),
+    )
+    if r.returncode != 0:
+        raise RuntimeError(f"session/equality test failed:\n{r.stderr}\n{r.stdout}")
+    print(r.stdout.strip())
+
+
 def test_console_io():
     """Verify sync norma:console methods, read-all, browser stdin queue, and async refusals (#285)."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -4793,6 +4808,7 @@ if __name__ == "__main__":
     test_wave4_traps_coalesce_convassign_loops()
     test_wave5_generics_copy_conv_wrapping()
     test_call_answer_routes()
+    test_session_equality()
     test_console_io()
     test_pair_elision()
     test_pair_elision_runtime()

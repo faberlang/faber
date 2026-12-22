@@ -2134,19 +2134,33 @@ export function buildFaberHost({
     return false;
   }
 
-  function elemEq(kindCode, av, bv) {
+  function elemEq(kindCode, av, bv, seen) {
     if (kindCode === 5) return unpackWide(av) === unpackWide(bv);
     if (kindCode === 3) {
       if (av === bv) return true;
       const ah = handles.tryGet(Number(av));
       const bh = handles.tryGet(Number(bv));
-      if (ah && bh) return aggregateEq(Number(av), Number(bv)) === 1;
+      if (ah && bh) return aggregateEq(Number(av), Number(bv), seen) === 1;
       return false;
     }
     return av === bv;
   }
 
-  function aggregateEq(aH, bH) {
+  function aggregateEq(aH, bH, seen = new Map()) {
+    if (aH === bH) return 1;
+    let partners = seen.get(aH);
+    if (partners?.has(bH)) return 1;
+    if (!partners) seen.set(aH, partners = new Set());
+    partners.add(bH);
+    try {
+      return aggregateEqInner(aH, bH, seen);
+    } finally {
+      partners.delete(bH);
+      if (!partners.size) seen.delete(aH);
+    }
+  }
+
+  function aggregateEqInner(aH, bH, seen) {
     if (aH === bH) return 1;
     const a = handles.tryGet(aH);
     const b = handles.tryGet(bH);
@@ -2155,7 +2169,7 @@ export function buildFaberHost({
     if (a?.kind === "option" && b?.kind === "option") {
       if (!a.present && !b.present) return 1;
       if (a.present !== b.present) return 0;
-      return elemEq(a.elemKind, a.value, b.value) ? 1 : 0;
+      return elemEq(a.elemKind, a.value, b.value, seen) ? 1 : 0;
     }
     if (a?.kind === "inf" && b?.kind === "inf") return a.value === b.value ? 1 : 0;
     if (a?.kind === "d64" && b?.kind === "d64") {
@@ -2170,7 +2184,7 @@ export function buildFaberHost({
     if (a?.kind === "array" && b?.kind === "array") {
       if (a.items.length !== b.items.length) return 0;
       for (let i = 0; i < a.items.length; i += 1) {
-        if (!elemEq(a.elemKind, a.items[i], b.items[i])) return 0;
+        if (!elemEq(a.elemKind, a.items[i], b.items[i], seen)) return 0;
       }
       return 1;
     }
@@ -2180,14 +2194,14 @@ export function buildFaberHost({
         const ae = Array.from(a.entries.entries());
         const be = Array.from(b.entries.entries());
         for (let i = 0; i < ae.length; i += 1) {
-          if (!elemEq(a.keyKind, ae[i][0], be[i][0])) return 0;
-          if (!elemEq(a.valKind, ae[i][1], be[i][1])) return 0;
+          if (!elemEq(a.keyKind, ae[i][0], be[i][0], seen)) return 0;
+          if (!elemEq(a.valKind, ae[i][1], be[i][1], seen)) return 0;
         }
         return 1;
       }
       for (const [k, v] of a.entries.entries()) {
         if (!b.entries.has(k)) return 0;
-        if (!elemEq(a.valKind, v, b.entries.get(k))) return 0;
+        if (!elemEq(a.valKind, v, b.entries.get(k), seen)) return 0;
       }
       return 1;
     }
@@ -2196,7 +2210,7 @@ export function buildFaberHost({
         const hasVal = (set, target) => {
           if (set.items.has(target)) return true;
           for (const candidate of set.items) {
-            if (elemEq(a.elemKind, target, candidate)) return true;
+            if (elemEq(a.elemKind, target, candidate, seen)) return true;
           }
           return false;
         };
@@ -2233,7 +2247,7 @@ export function buildFaberHost({
         const ak = a.kinds[i];
         if (ak === 2) {
           if (i64BitsToF64(a.items[i]) !== i64BitsToF64(b.items[i])) return 0;
-        } else if (!elemEq(ak, a.items[i], b.items[i])) {
+        } else if (!elemEq(ak, a.items[i], b.items[i], seen)) {
           return 0;
         }
       }
@@ -2242,7 +2256,7 @@ export function buildFaberHost({
     if ((a?.kind === "queue" && b?.kind === "queue") || (a?.kind === "stack" && b?.kind === "stack")) {
       if (a.items.length !== b.items.length) return 0;
       for (let i = 0; i < a.items.length; i += 1) {
-        if (!elemEq(a.elemKind, a.items[i], b.items[i])) return 0;
+        if (!elemEq(a.elemKind, a.items[i], b.items[i], seen)) return 0;
       }
       return 1;
     }
@@ -2256,7 +2270,7 @@ export function buildFaberHost({
       const sa = a.items.slice().sort(cmp);
       const sb = b.items.slice().sort(cmp);
       for (let i = 0; i < sa.length; i += 1) {
-        if (!elemEq(a.elemKind, sa[i], sb[i])) return 0;
+        if (!elemEq(a.elemKind, sa[i], sb[i], seen)) return 0;
       }
       return 1;
     }
@@ -2270,7 +2284,7 @@ export function buildFaberHost({
         if (a.fields[i] !== b.fields[i]) {
           const af = handles.tryGet(Number(a.fields[i]));
           const bf = handles.tryGet(Number(b.fields[i]));
-          if (!af || !bf || aggregateEq(Number(a.fields[i]), Number(b.fields[i])) !== 1) return 0;
+          if (!af || !bf || aggregateEq(Number(a.fields[i]), Number(b.fields[i]), seen) !== 1) return 0;
         }
       } else if (a.fields[i] !== b.fields[i]) {
         return 0;
@@ -5806,7 +5820,11 @@ export function buildFaberHost({
     let sCatchDepth = 0;
     let sRouteTable = null;
 
+    // Session state is dynamically scoped and only supports synchronous callbacks.
     function withSession(fn) {
+      if (Object.prototype.toString.call(fn) === "[object AsyncFunction]") {
+        throw new TypeError("withSession requires a synchronous callback");
+      }
       const prevTexts = texts;
       const prevHandles = handles;
       const prevRouteTable = routeTable;
@@ -5819,7 +5837,7 @@ export function buildFaberHost({
 
       texts = sTexts;
       handles = sHandles;
-      routeTable = sRouteTable;
+      routeTable = sRouteTable ?? prevRouteTable;
       activeOnDiagnostic = sessionDiag ?? onDiagnostic;
       activeAnswer = sessionAnswer;
       displayTokens = sDisplayTokens;
@@ -5855,7 +5873,7 @@ export function buildFaberHost({
       withSession,
       texts: sTexts,
       handles: sHandles,
-      exports: instanceRef?.exports,
+      get exports() { return instanceRef?.exports; },
     };
   }
 

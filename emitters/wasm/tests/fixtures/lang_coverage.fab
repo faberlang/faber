@@ -232,6 +232,7 @@ main {
     let Tag ∪ none t_some ← Tag { label ← "hero" }
     let Tag ∪ none t_none ← null
     let Tagged h_some ← variant Holder { tag ← Tag { label ← "nested" } }
+    let Tagged h_same ← variant Holder { tag ← Tag { label ← "nested" } }
     let Tagged h_none ← variant Holder { tag ← null }
     mut string h_out ← ""
 
@@ -251,5 +252,6 @@ main {
 
     console.write_line(«ascr:§|q:§»(describe_shape(ascr), q))
     console.write_line(«opteq:§,§,§,§,§»(ml_none ≡ null, ml_some ≢ null, ml_some ≡ ml_same, ml_some ≡ ml_diff, ml_some ≡ ml_none))
+    console.write_line(«nested_eq:§|§»(h_some ≡ h_same, h_some ≡ h_none))
     console.write_line(«optch:§|§|§|§»(describe_opt_tag(t_some), describe_opt_tag(t_none), h_out, h_empty))
 }
