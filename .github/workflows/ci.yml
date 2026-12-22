@@ -67,7 +67,7 @@ jobs:
         run: cargo fmt --all --check
 
   secrets-and-file-sizes:
-    name: No Secrets
+    name: No Secrets or Oversized Files
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
