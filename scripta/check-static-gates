@@ -285,16 +285,11 @@ gate python3 scripta/extract-test-cases-test.py
 # "BEGIN ... PRIVATE KEY" block in any file fails validation step 1 by name.
 gate python3 scripta/check-no-key-material-test.py
 gate ./scripta/check-no-key-material
-# No new large tracked files: a tracked file at or above 256 KiB fails validation step 1
-# by name unless frozen in scripta/check-tracked-file-size.allow, and a frozen
-# file cannot grow; stale allowlist entries fail too. Stats only, no contents.
+# File-size and Rust file-hygiene scripts remain available on-demand for
+# periodic cleanup sweeps (hard-coded allowlist ratchets disabled per operator
+# direction). Keep their fixture tests passing.
 gate python3 scripta/check-tracked-file-size-test.py
-gate ./scripta/check-tracked-file-size
-# 4-tier Rust file-size hygiene: green/yellow/orange/red (prod <500/<1000/<2000/>=2000;
-# test files 2x: <1000/<2000/<4000/>=4000). Red files are ratcheted in
-# scripta/check-file-hygiene.allow: no new red file, no red file may grow, stale entries fail.
 gate python3 scripta/check-file-hygiene-test.py
-gate ./scripta/check-file-hygiene
 # No unwired test files: a tracked crates/*/src *_test.rs no mod declaration
 # compiles fails validation step 1 by name — agents kept editing test modules nothing
 # declared (2442), so the edits never ran.
