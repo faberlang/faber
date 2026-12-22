@@ -381,7 +381,7 @@ jobs:
               if [[ -n "$LAST_SOURCE_TAG" ]] && git -C repo rev-parse --verify --quiet "refs/tags/${LAST_SOURCE_TAG}" >/dev/null; then
                 echo "### Changes since \`${LAST_SOURCE_TAG}\`"
                 echo ""
-                git -C repo log --no-merges --pretty=format:'- %s (%h)' "${LAST_SOURCE_TAG}..HEAD" | head -n 50
+                git -C repo log -n 50 --no-merges --pretty=format:'- %s (%h)' "${LAST_SOURCE_TAG}..HEAD"
                 echo ""
               fi
             } > "$notes"
