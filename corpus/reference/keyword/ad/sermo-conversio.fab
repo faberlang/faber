@@ -47,9 +47,12 @@ opener back.
   \item \textbf{Dropping \texttt{↦ T} (\texttt{E0877}):}
         \texttt{let string t ← call 'runtime:echo' ("x")} stores a handle in a
         string slot; add the conversion.
-  \item \textbf{Expecting a misspelled route to be caught while checking:} the
-        route is resolved when the call runs, so an unknown route fails at run
-        time, not at \texttt{faber check}.
+  \item \textbf{Assuming every misspelled route is caught while checking:}
+        \texttt{faber check} reports \texttt{E1934} for an unknown route under
+        a \texttt{[routes]} alias or a scoped \texttt{@owner/pkg:} prefix.
+        Reserved built-in prefixes \texttt{runtime:} and \texttt{faber:} are
+        resolved at run time, so misspelled routes under them can pass checking
+        and fail when called.
 \end{itemize}
 
 +++ faber
