@@ -7,65 +7,71 @@ import from "./types"
 fn ci_hex_u32_raw(signed v) → string {
     if v ≡ 0 then return "0"
 
-    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
-    mut signed n ← v
-    mut list<string> digits_out ← []
+    let list<string> digits←["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+    mut signed n←v
+    mut list<string> digits_out←[]
 
     for ∞ while n ≻ 0 {
         digits_out.append(digits[n % 16])
-        n ← n / 16
+        n←n / 16
     }
-    mut list<string> rev ← []
-    let signed cnt ← digits_out.length()
+
+    mut list<string> rev←[]
+    let signed cnt←digits_out.length()
 
     for exclusive cnt let i { rev.append(digits_out[cnt - 1 - i]) }
 
     return rev.join("")
 }
+
 fn fmt_zero_pad(string text, signed width) → string {
     if text.length() ≽ width then return text
 
-    mut list<string> p ← []
+    mut list<string> p←[]
 
     for exclusive (width - text.length()) { p.append("0") }
 
     p.append(text)
     return p.join("")
 }
+
 fn ci_hex_i64(signed v) → string {
-    let i64 w ← v ↦ wrapping<i64>
-    let signed vi ← w ↦ signed
+    let i64 w←v ↦ wrapping<i64>
+    let signed vi←w ↦ signed
 
     if vi ≽ 0 then return ci_hex_u32_raw(vi)
 
-    let signed lo ← vi % 4294967296
-    let signed hi ← ((vi - lo) / 4294967296) + 4294967296
+    let signed lo←vi % 4294967296
+    let signed hi←((vi - lo) / 4294967296) + 4294967296
     return ci_hex_u32_raw(hi) + fmt_zero_pad(ci_hex_u32_raw(lo), 8)
 }
+
 fn ci_hex_u64(u64 v) → string {
-    let i64 s ← v ↦ wrapping<i64>
+    let i64 s←v ↦ wrapping<i64>
     return ci_hex_i64(s ↦ signed)
 }
+
 fn fmt_hex_lower(signed v) → string { return ci_hex_i64(v) }
 
 fn fmt_hex_upper(signed v) → string { return ci_hex_i64(v).uppercase() }
 
 fn ci_char_to_string(u32 cp) → string {
     do {
-        let char ch ← cp ↦ char via code
+        let char ch←cp ↦ char via code
         return ch ↦ string
     }
     catch err {
-        let _ ? ← err
+        let _ ?←err
         panic "invalid Unicode scalar"
     }
 }
+
 fn fmt_char_display(u32 cp) → string { return ci_char_to_string(cp) }
 
 fn fmt_debug_str(string raw) → string {
-    mut list<string> parts ← [«"»]
+    mut list<string> parts←[«"»]
     let list<b8> bs ↤ raw
-    mut signed start ← 0
+    mut signed start←0
 
     for from bs at [i] let elem {
         let signed b ↤ elem ↦ u8
@@ -75,14 +81,16 @@ fn fmt_debug_str(string raw) → string {
 
             if b ≡ 9 { parts.append("\\t") } elif b ≡ 10 { parts.append("\\n") } elif b ≡ 13 { parts.append("\\r") } elif b ≡ 34 { parts.append("\\\"") } elif b ≡ 92 { parts.append("\\\\") } else { parts.append("\\x" + fmt_zero_pad(ci_hex_u32_raw(b), 2)) }
 
-            start ← i + 1
+            start←i + 1
         }
     }
+
     if start ≺ bs.length() { parts.append(bs[start ‥ bs.length()] ↦ string ⊥ "") }
 
     parts.append(«"»)
     return parts.join("")
 }
+
 fn fmt_debug_char(u32 cp) → string {
     let signed v ↤ cp
 
@@ -90,465 +98,504 @@ fn fmt_debug_char(u32 cp) → string {
 
     return "'§'"(ci_char_to_string(cp))
 }
+
 fn ci_f32_to_le_bytes(f32 x) → list<u8> {
-    let u32 bits ← (x ↦ b32) ↦ u32
+    let u32 bits←(x ↦ b32) ↦ u32
     return [(bits % 256) ↦ u8, ((bits / 256) % 256) ↦ u8, ((bits / 65536) % 256) ↦ u8, ((bits / 16777216) % 256) ↦ u8]
 }
+
 fn ci_f32_to_be_bytes(f32 x) → list<u8> {
-    let list<u8> b ← ci_f32_to_le_bytes(x)
+    let list<u8> b←ci_f32_to_le_bytes(x)
     return [b[3], b[2], b[1], b[0]]
 }
+
 fn ci_f64_to_bits(f64 x) → u64 {
-    let b64 w ← x ↦ b64
-    let list<b8> bs ← w ↦ list<b8> via le
-    mut u64 bits ← 0
-    mut signed i ← 7
+    let b64 w←x ↦ b64
+    let list<b8> bs←w ↦ list<b8> via le
+    mut u64 bits←0
+    mut signed i←7
 
     for ∞ while i ≽ 0 {
-        let u64 byte_v ← (bs[i] ↦ u8) ↦ u64
-        bits ← (bits * 256) + byte_v
+        let u64 byte_v←(bs[i] ↦ u8) ↦ u64
+        bits←(bits * 256) + byte_v
         i ↓
     }
+
     return bits
 }
+
 fn ci_f64_to_le_bytes(f64 x) → list<u8> {
-    let b64 w ← x ↦ b64
-    let list<b8> bs ← w ↦ list<b8> via le
+    let b64 w←x ↦ b64
+    let list<b8> bs←w ↦ list<b8> via le
     return [bs[0] ↦ u8, bs[1] ↦ u8, bs[2] ↦ u8, bs[3] ↦ u8, bs[4] ↦ u8, bs[5] ↦ u8, bs[6] ↦ u8, bs[7] ↦ u8]
 }
+
 fn ci_f64_to_be_bytes(f64 x) → list<u8> {
-    let list<u8> b ← ci_f64_to_le_bytes(x)
+    let list<u8> b←ci_f64_to_le_bytes(x)
     return [b[7], b[6], b[5], b[4], b[3], b[2], b[1], b[0]]
 }
+
 fn ci_f32_copysign(f32 mag, f32 sgn) → f32 {
-    let b32 m ← (mag ↦ b32) ∧ ((0x7fff_ffff ↦ u32) ↦ b32)
-    let b32 s ← (sgn ↦ b32) ∧ ((0x8000_0000 ↦ u32) ↦ b32)
+    let b32 m←(mag ↦ b32) ∧ ((0x7fff_ffff ↦ u32) ↦ b32)
+    let b32 s←(sgn ↦ b32) ∧ ((0x8000_0000 ↦ u32) ↦ b32)
     return (m ∨ s) ↦ f32
 }
+
 fn ci_f64_copysign(f64 mag, f64 sgn) → f64 {
-    let b64 m ← (mag ↦ b64) ∧ ((0x7fff_ffff_ffff_ffff ↦ u64) ↦ b64)
-    let b64 s ← (sgn ↦ b64) ∧ ((0x8000_0000_0000_0000 ↦ u64) ↦ b64)
+    let b64 m←(mag ↦ b64) ∧ ((0x7fff_ffff_ffff_ffff ↦ u64) ↦ b64)
+    let b64 s←(sgn ↦ b64) ∧ ((0x8000_0000_0000_0000 ↦ u64) ↦ b64)
     return (m ∨ s) ↦ f64
 }
+
 fn ci_pow_u128(u128 base, u32 exp) → u128 {
-    mut u128 acc ← 1
-    mut u128 b ← base
-    mut u32 e ← exp
+    mut u128 acc←1
+    mut u128 b←base
+    mut u32 e←exp
 
     for ∞ while e ≻ 0 {
         if e % 2 ≡ 1 {
-            acc ← (acc * b) ↦ wrapping<u128>
+            acc←(acc * b) ↦ wrapping<u128>
         }
-        e ← e / 2
+
+        e←e / 2
 
         if e ≻ 0 {
-            b ← (b * b) ↦ wrapping<u128>
+            b←(b * b) ↦ wrapping<u128>
         }
     }
+
     return acc
 }
+
 fn ci_pow_i128(i128 base, u32 exp) → i128 {
-    mut i128 acc ← 1
-    mut i128 b ← base
-    mut u32 e ← exp
+    mut i128 acc←1
+    mut i128 b←base
+    mut u32 e←exp
 
     for ∞ while e ≻ 0 {
         if e % 2 ≡ 1 {
-            acc ← (acc * b) ↦ wrapping<i128>
+            acc←(acc * b) ↦ wrapping<i128>
         }
-        e ← e / 2
+
+        e←e / 2
 
         if e ≻ 0 {
-            b ← (b * b) ↦ wrapping<i128>
+            b←(b * b) ↦ wrapping<i128>
         }
     }
+
     return acc
 }
+
 @ public
 fn cl_70_p0_fn664(types.Tuple1_u32 tupled_args) → string {
-    mut string t0 ← ""
-    mut u32 k ← 0
-    mut u128 v ← 0
-    mut u32 t5 ← 0
-    mut string t6 ← ""
-    mut u64 t10 ← 0
-    mut u128 t11 ← 0
-    mut u64 t13 ← 0
-    mut u128 t14 ← 0
-    mut u128 t15 ← 0
-    k ← tupled_args.f0
-    t5 ← k
-    v ← ci_pow_u128((10) ↦ wrapping<u128>, (t5) ↦ wrapping<u32>)
-    t11 ← v
-    t10 ← (t11) ↦ wrapping<u64>
-    t15 ← v
-    t14 ← ((t15) ⇒ ((64) % 128))
-    t13 ← (t14) ↦ wrapping<u64>
-    t6 ← "    §, §"(("0x" + fmt_zero_pad(ci_hex_u64(t10), 16)), ("0x" + fmt_zero_pad(ci_hex_u64(t13), 16)))
-    t0 ← t6
+    mut string t0←""
+    mut u32 k←0
+    mut u128 v←0
+    mut u32 t5←0
+    mut string t6←""
+    mut u64 t10←0
+    mut u128 t11←0
+    mut u64 t13←0
+    mut u128 t14←0
+    mut u128 t15←0
+    k←tupled_args.f0
+    t5←k
+    v←ci_pow_u128((10) ↦ wrapping<u128>, (t5) ↦ wrapping<u32>)
+    t11←v
+    t10←(t11) ↦ wrapping<u64>
+    t15←v
+    t14←((t15) ⇒ ((64) % 128))
+    t13←(t14) ↦ wrapping<u64>
+    t6←"    §, §"(("0x" + fmt_zero_pad(ci_hex_u64(t10), 16)), ("0x" + fmt_zero_pad(ci_hex_u64(t13), 16)))
+    t0←t6
     return t0
 }
+
 @ public
 fn power_table() → string {
-    mut string t0 ← ""
-    mut string text ← ""
-    mut string t2 ← ""
-    mut u32 t6 ← 0
-    mut u32 t7 ← 0
-    mut u32 t8 ← 0
-    mut list<string> rows ← []
+    mut string t0←""
+    mut string text←""
+    mut string t2←""
+    mut u32 t6←0
+    mut u32 t7←0
+    mut u32 t8←0
+    mut list<string> rows←[]
     mut list<u32> t21
-    mut string t26 ← ""
-    mut string t29 ← ""
-    mut string t39 ← ""
-    mut u32 t40 ← 0
-    mut bool t41 ← false
-    t41 ← false
-    t7 ← ((types.MAX_POWER) + (1))
-    t6 ← t7
-    t8 ← ((2) * (t6))
-    t40 ← types.decimal_asm_power_table_Builtin
-    t39 ← types.Builtin_38
-    t2 ← ".const .align 8 .u64 §[§] = {\n"(t39, t40)
-    text ← t2
-    t41 ← true
-    mut list<string> __col_1 ← []
-    mut signed __itv_1 ← (0) ↦ signed ⊥ 0
-    let signed __itv_end_1 ← ((((types.MAX_POWER) ↦ signed ⊥ 0) + 1)) ↦ signed ⊥ 0
+    mut string t26←""
+    mut string t29←""
+    mut string t39←""
+    mut u32 t40←0
+    mut bool t41←false
+    t41←false
+    t7←((types.MAX_POWER) + (1))
+    t6←t7
+    t8←((2) * (t6))
+    t40←types.decimal_asm_power_table_Builtin
+    t39←types.Builtin_38
+    t2←".const .align 8 .u64 §[§] = {\n"(t39, t40)
+    text←t2
+    t41←true
+    mut list<string> __col_1←[]
+    mut signed __itv_1←(0) ↦ signed ⊥ 0
+    let signed __itv_end_1←((((types.MAX_POWER) ↦ signed ⊥ 0) + 1)) ↦ signed ⊥ 0
 
     for ∞ while __itv_1 ≺ __itv_end_1 {
-        __col_1.append(cl_70_p0_fn664(types.Tuple1_u32 { f0 ← (__itv_1) ↦ u32 ⊥ 0 }))
+        __col_1.append(cl_70_p0_fn664(types.Tuple1_u32 { f0←(__itv_1) ↦ u32 ⊥ 0 }))
         __itv_1 ↑
     }
-    rows ← __col_1
-    t29 ← rows.join(",\n")
-    t26 ← t29
-    text ← text + t26
-    text ← text + "\n};\n"
-    t41 ← false
-    t0 ← text
-    t41 ← false
+
+    rows←__col_1
+    t29←rows.join(",\n")
+    t26←t29
+    text←text + t26
+    text←text + "\n};\n"
+    t41←false
+    t0←text
+    t41←false
     return t0
 
     if ¬ (t41) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn new(string l_name) → types.Asm {
     mut types.Asm t0
-    mut string t2 ← ""
-    mut string t3 ← ""
-    t2 ← l_name
-    t3 ← ""
-    t0 ← types.Asm { f_name ← t2, body ← t3, rd ← 0, r ← 0, p ← 0, labels ← 0 }
+    mut string t2←""
+    mut string t3←""
+    t2←l_name
+    t3←""
+    t0←types.Asm { f_name←t2, body←t3, rd←0, r←0, p←0, labels←0 }
     return t0
 }
+
 @ public
 fn rd(mut types.Asm l_self) → string {
-    mut string t0 ← ""
-    mut u32 t2 ← 0
-    mut string t3 ← ""
-    t2 ← ((l_self.rd) + (1))
-    l_self.rd ← t2
-    t3 ← "%rd§"(l_self.rd)
-    t0 ← t3
+    mut string t0←""
+    mut u32 t2←0
+    mut string t3←""
+    t2←((l_self.rd) + (1))
+    l_self.rd←t2
+    t3←"%rd§"(l_self.rd)
+    t0←t3
     return t0
 }
+
 @ public
 fn w(mut types.Asm l_self) → types.W {
     mut types.W t0
-    mut string t2 ← ""
-    mut string t4 ← ""
-    t2 ← rd(mut l_self)
-    t4 ← rd(mut l_self)
-    t0 ← types.W { lo ← t2, hi ← t4 }
+    mut string t2←""
+    mut string t4←""
+    t2←rd(mut l_self)
+    t4←rd(mut l_self)
+    t0←types.W { lo←t2, hi←t4 }
     return t0
 }
+
 @ public
 fn r(mut types.Asm l_self) → string {
-    mut string t0 ← ""
-    mut u32 t2 ← 0
-    mut string t3 ← ""
-    t2 ← ((l_self.r) + (1))
-    l_self.r ← t2
-    t3 ← "%r§"(l_self.r)
-    t0 ← t3
+    mut string t0←""
+    mut u32 t2←0
+    mut string t3←""
+    t2←((l_self.r) + (1))
+    l_self.r←t2
+    t3←"%r§"(l_self.r)
+    t0←t3
     return t0
 }
+
 @ public
 fn fn_line__String(mut types.Asm l_self, string text) → void {
-    l_self.body ← l_self.body + "    "
-    l_self.body ← l_self.body + text
-    l_self.body ← l_self.body + ci_char_to_string(10)
+    l_self.body←l_self.body + "    "
+    l_self.body←l_self.body + text
+    l_self.body←l_self.body + ci_char_to_string(10)
     return
 }
+
 @ public
 fn load(mut types.Asm l_self, string l_param) → types.D {
     mut types.D t0
     mut types.D d
     mut types.W t4
-    mut string t6 ← ""
-    mut string t8 ← ""
-    mut string t12 ← ""
-    mut string t13 ← ""
-    mut string t29 ← ""
-    mut string t30 ← ""
-    mut string t46 ← ""
-    mut string t47 ← ""
-    mut string t63 ← ""
-    mut string t64 ← ""
-    t4 ← w(mut l_self)
+    mut string t6←""
+    mut string t8←""
+    mut string t12←""
+    mut string t13←""
+    mut string t29←""
+    mut string t30←""
+    mut string t46←""
+    mut string t47←""
+    mut string t63←""
+    mut string t64←""
+    t4←w(mut l_self)
 
     for ∞ {
-        t6 ← r(mut l_self)
-        t8 ← r(mut l_self)
-        d ← types.D { v ← t4, scale ← t6, bad ← t8 }
-        t13 ← "ld.param.b64 §, [§];"(d.v.lo, l_param)
-        t12 ← t13
+        t6←r(mut l_self)
+        t8←r(mut l_self)
+        d←types.D { v←t4, scale←t6, bad←t8 }
+        t13←"ld.param.b64 §, [§];"(d.v.lo, l_param)
+        t12←t13
         fn_line__String(mut l_self, t12)
-        t30 ← "ld.param.b64 §, [§+8];"(d.v.hi, l_param)
-        t29 ← t30
+        t30←"ld.param.b64 §, [§+8];"(d.v.hi, l_param)
+        t29←t30
         fn_line__String(mut l_self, t29)
-        t47 ← "ld.param.b32 §, [§+16];"(d.scale, l_param)
-        t46 ← t47
+        t47←"ld.param.b32 §, [§+16];"(d.scale, l_param)
+        t46←t47
         fn_line__String(mut l_self, t46)
-        t64 ← "ld.param.b32 §, [§+20];"(d.bad, l_param)
-        t63 ← t64
+        t64←"ld.param.b32 §, [§+20];"(d.bad, l_param)
+        t63←t64
         fn_line__String(mut l_self, t63)
-        t0 ← d
+        t0←d
         return t0
         break
         break
     }
+
     panic "unreachable"
 }
+
 @ public
 fn p(mut types.Asm l_self) → string {
-    mut string t0 ← ""
-    mut u32 t2 ← 0
-    mut string t3 ← ""
-    t2 ← ((l_self.p) + (1))
-    l_self.p ← t2
-    t3 ← "%p§"(l_self.p)
-    t0 ← t3
+    mut string t0←""
+    mut u32 t2←0
+    mut string t3←""
+    t2←((l_self.p) + (1))
+    l_self.p←t2
+    t3←"%p§"(l_self.p)
+    t0←t3
     return t0
 }
+
 @ public
 fn pick32(mut types.Asm l_self, string p, string a, string b) → string {
-    mut string t0 ← ""
-    mut string out ← ""
-    mut string t9 ← ""
-    mut string t10 ← ""
-    out ← r(mut l_self)
-    t10 ← "selp.b32 §, §, §, §;"(out, a, b, p)
-    t9 ← t10
+    mut string t0←""
+    mut string out←""
+    mut string t9←""
+    mut string t10←""
+    out←r(mut l_self)
+    t10←"selp.b32 §, §, §, §;"(out, a, b, p)
+    t9←t10
     fn_line__String(mut l_self, t9)
-    t0 ← out
+    t0←out
     return t0
 }
+
 @ public
 fn pow10(mut types.Asm l_self, string k) → types.W {
     mut types.W t0
-    mut string base ← ""
-    mut string addr ← ""
+    mut string base←""
+    mut string addr←""
     mut types.Tuple2_string_string t5
-    mut string t6 ← ""
-    mut string t8 ← ""
-    mut string t12 ← ""
-    mut string t13 ← ""
-    mut string t29 ← ""
-    mut string t30 ← ""
+    mut string t6←""
+    mut string t8←""
+    mut string t12←""
+    mut string t13←""
+    mut string t29←""
+    mut string t30←""
     mut types.W out
-    mut string t51 ← ""
-    mut string t52 ← ""
-    mut string t68 ← ""
-    mut string t69 ← ""
-    mut string t83 ← ""
-    t6 ← rd(mut l_self)
-    t8 ← rd(mut l_self)
-    t5 ← types.Tuple2_string_string { f0 ← t6, f1 ← t8 }
-    base ← t5.f0
-    addr ← t5.f1
-    t83 ← types.decimal_asm_pow10_Builtin
-    t13 ← "mov.u64 §, §;"(base, t83)
-    t12 ← t13
+    mut string t51←""
+    mut string t52←""
+    mut string t68←""
+    mut string t69←""
+    mut string t83←""
+    t6←rd(mut l_self)
+    t8←rd(mut l_self)
+    t5←types.Tuple2_string_string { f0←t6, f1←t8 }
+    base←t5.f0
+    addr←t5.f1
+    t83←types.decimal_asm_pow10_Builtin
+    t13←"mov.u64 §, §;"(base, t83)
+    t12←t13
     fn_line__String(mut l_self, t12)
-    t30 ← "mad.wide.u32 §, §, 16, §;"(addr, k, base)
-    t29 ← t30
+    t30←"mad.wide.u32 §, §, 16, §;"(addr, k, base)
+    t29←t30
     fn_line__String(mut l_self, t29)
-    out ← w(mut l_self)
-    t52 ← "ld.const.u64 §, [§];"(out.lo, addr)
-    t51 ← t52
+    out←w(mut l_self)
+    t52←"ld.const.u64 §, [§];"(out.lo, addr)
+    t51←t52
     fn_line__String(mut l_self, t51)
-    t69 ← "ld.const.u64 §, [§+8];"(out.hi, addr)
-    t68 ← t69
+    t69←"ld.const.u64 §, [§+8];"(out.hi, addr)
+    t68←t69
     fn_line__String(mut l_self, t68)
-    t0 ← out
+    t0←out
     return t0
 }
+
 @ public
 fn is_negative(mut types.Asm l_self, types.W a) → string {
-    mut string t0 ← ""
-    mut string l_p ← ""
-    mut string t7 ← ""
-    mut string t8 ← ""
-    l_p ← p(mut l_self)
-    t8 ← "setp.lt.s64 §, §, 0;"(l_p, a.hi)
-    t7 ← t8
+    mut string t0←""
+    mut string l_p←""
+    mut string t7←""
+    mut string t8←""
+    l_p←p(mut l_self)
+    t8←"setp.lt.s64 §, §, 0;"(l_p, a.hi)
+    t7←t8
     fn_line__String(mut l_self, t7)
-    t0 ← l_p
+    t0←l_p
     return t0
 }
+
 @ public
 fn negate(mut types.Asm l_self, types.W a) → types.W {
     mut types.W t0
     mut types.W out
-    mut string t7 ← ""
-    mut string t8 ← ""
-    mut string t24 ← ""
-    mut string t25 ← ""
-    out ← w(mut l_self)
-    t8 ← "sub.cc.u64 §, 0, §;"(out.lo, a.lo)
-    t7 ← t8
+    mut string t7←""
+    mut string t8←""
+    mut string t24←""
+    mut string t25←""
+    out←w(mut l_self)
+    t8←"sub.cc.u64 §, 0, §;"(out.lo, a.lo)
+    t7←t8
     fn_line__String(mut l_self, t7)
-    t25 ← "subc.u64 §, 0, §;"(out.hi, a.hi)
-    t24 ← t25
+    t25←"subc.u64 §, 0, §;"(out.hi, a.hi)
+    t24←t25
     fn_line__String(mut l_self, t24)
-    t0 ← out
+    t0←out
     return t0
 }
+
 @ public
 fn pick(mut types.Asm l_self, string p, types.W a, types.W b) → types.W {
     mut types.W t0
     mut types.W out
-    mut string t9 ← ""
-    mut string t10 ← ""
-    mut string t32 ← ""
-    mut string t33 ← ""
-    out ← w(mut l_self)
-    t10 ← "selp.b64 §, §, §, §;"(out.lo, a.lo, b.lo, p)
-    t9 ← t10
+    mut string t9←""
+    mut string t10←""
+    mut string t32←""
+    mut string t33←""
+    out←w(mut l_self)
+    t10←"selp.b64 §, §, §, §;"(out.lo, a.lo, b.lo, p)
+    t9←t10
     fn_line__String(mut l_self, t9)
-    t33 ← "selp.b64 §, §, §, §;"(out.hi, a.hi, b.hi, p)
-    t32 ← t33
+    t33←"selp.b64 §, §, §, §;"(out.hi, a.hi, b.hi, p)
+    t32←t33
     fn_line__String(mut l_self, t32)
-    t0 ← out
+    t0←out
     return t0
 }
+
 @ public
 fn magnitude(mut types.Asm l_self, types.W a) → types.Tuple2_W_string {
     mut types.Tuple2_W_string t0
-    mut string negative ← ""
+    mut string negative←""
     mut types.W flipped
     mut types.W t9
-    mut string t12 ← ""
-    mut string t18 ← ""
-    mut bool t19 ← false
-    t19 ← false
-    t19 ← true
-    negative ← is_negative(mut l_self, a)
-    flipped ← negate(mut l_self, a)
-    t12 ← negative
-    t9 ← pick(mut l_self, t12, flipped, a)
-    t19 ← false
-    t18 ← negative
-    t0 ← types.Tuple2_W_string { f0 ← t9, f1 ← t18 }
-    t19 ← false
+    mut string t12←""
+    mut string t18←""
+    mut bool t19←false
+    t19←false
+    t19←true
+    negative←is_negative(mut l_self, a)
+    flipped←negate(mut l_self, a)
+    t12←negative
+    t9←pick(mut l_self, t12, flipped, a)
+    t19←false
+    t18←negative
+    t0←types.Tuple2_W_string { f0←t9, f1←t18 }
+    t19←false
     return t0
 
     if ¬ (t19) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn xor(mut types.Asm l_self, string a, string b) → string {
-    mut string t0 ← ""
-    mut string l_p ← ""
-    mut string t8 ← ""
-    mut string t9 ← ""
-    l_p ← p(mut l_self)
-    t9 ← "xor.pred §, §, §;"(l_p, a, b)
-    t8 ← t9
+    mut string t0←""
+    mut string l_p←""
+    mut string t8←""
+    mut string t9←""
+    l_p←p(mut l_self)
+    t9←"xor.pred §, §, §;"(l_p, a, b)
+    t8←t9
     fn_line__String(mut l_self, t8)
-    t0 ← l_p
+    t0←l_p
     return t0
 }
+
 @ public
 fn fn_and(mut types.Asm l_self, string a, string b) → string {
-    mut string t0 ← ""
-    mut string l_p ← ""
-    mut string t8 ← ""
-    mut string t9 ← ""
-    l_p ← p(mut l_self)
-    t9 ← "and.pred §, §, §;"(l_p, a, b)
-    t8 ← t9
+    mut string t0←""
+    mut string l_p←""
+    mut string t8←""
+    mut string t9←""
+    l_p←p(mut l_self)
+    t9←"and.pred §, §, §;"(l_p, a, b)
+    t8←t9
     fn_line__String(mut l_self, t8)
-    t0 ← l_p
+    t0←l_p
     return t0
 }
+
 @ public
 fn fn_or(mut types.Asm l_self, string a, string b) → string {
-    mut string t0 ← ""
-    mut string l_p ← ""
-    mut string t8 ← ""
-    mut string t9 ← ""
-    l_p ← p(mut l_self)
-    t9 ← "or.pred §, §, §;"(l_p, a, b)
-    t8 ← t9
+    mut string t0←""
+    mut string l_p←""
+    mut string t8←""
+    mut string t9←""
+    l_p←p(mut l_self)
+    t9←"or.pred §, §, §;"(l_p, a, b)
+    t8←t9
     fn_line__String(mut l_self, t8)
-    t0 ← l_p
+    t0←l_p
     return t0
 }
+
 @ public
 fn imm64(mut types.Asm l_self, u64 l_value) → string {
-    mut string t0 ← ""
-    mut string out ← ""
-    mut string t7 ← ""
-    mut string t8 ← ""
-    out ← rd(mut l_self)
-    t8 ← "mov.u64 §, §;"(out, ("0x" + ci_hex_u64(l_value)))
-    t7 ← t8
+    mut string t0←""
+    mut string out←""
+    mut string t7←""
+    mut string t8←""
+    out←rd(mut l_self)
+    t8←"mov.u64 §, §;"(out, ("0x" + ci_hex_u64(l_value)))
+    t7←t8
     fn_line__String(mut l_self, t7)
-    t0 ← out
+    t0←out
     return t0
 }
+
 @ public
 fn fn_not(mut types.Asm l_self, string a) → string {
-    mut string t0 ← ""
-    mut string l_p ← ""
-    mut string t7 ← ""
-    mut string t8 ← ""
-    l_p ← p(mut l_self)
-    t8 ← "not.pred §, §;"(l_p, a)
-    t7 ← t8
+    mut string t0←""
+    mut string l_p←""
+    mut string t7←""
+    mut string t8←""
+    l_p←p(mut l_self)
+    t8←"not.pred §, §;"(l_p, a)
+    t7←t8
     fn_line__String(mut l_self, t7)
-    t0 ← l_p
+    t0←l_p
     return t0
 }
+
 @ public
 fn mul_checked(mut types.Asm l_self, types.W a, types.W b) → types.Tuple2_W_string {
-    mut bool __cf_brk ← false
-    mut bool __cf_cont ← false
-    mut signed __cf_lvl ← 0
+    mut bool __cf_brk←false
+    mut bool __cf_cont←false
+    mut signed __cf_lvl←0
     mut types.Tuple2_W_string t0
     mut types.W ma
-    mut string na ← ""
+    mut string na←""
     mut types.Tuple2_W_string t6
     mut types.W mb
-    mut string nb ← ""
+    mut string nb←""
     mut types.Tuple2_W_string t11
-    mut string negative ← ""
-    mut string t17 ← ""
-    mut string t21 ← ""
-    mut string p00lo ← ""
-    mut string p00hi ← ""
-    mut string p01lo ← ""
-    mut string p01hi ← ""
+    mut string negative←""
+    mut string t17←""
+    mut string t21←""
+    mut string p00lo←""
+    mut string p00hi←""
+    mut string p01lo←""
+    mut string p01hi←""
     mut string p10lo ← ""
     mut string p10hi ← ""
     mut types.Tuple4_string_string_string_string t32
@@ -824,81 +871,102 @@ fn mul_checked(mut types.Asm l_self, types.W a, types.W b) → types.Tuple2_W_st
                         }
                         else {
                         }
+
                         break
                         break
                     }
+
                     __cf_brk ← true
                     __cf_lvl ← 0
                     break
                     break
                 }
+
                 if __cf_brk {
                     if __cf_lvl ≡ 0 {
                         __cf_brk ← false
                         break
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 if __cf_cont {
                     if __cf_lvl ≡ 0 {
                         __cf_cont ← false
                         continue
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 break
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if ¬ (t521) {
             }
             else {
             }
+
             __cf_brk ← true
             __cf_lvl ← 0
             break
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         break
     }
+
     if ¬ (t522) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn is_zero(mut types.Asm l_self, types.W a) → string {
     mut string t0 ← ""
@@ -938,8 +1006,10 @@ fn is_zero(mut types.Asm l_self, types.W a) → string {
         break
         break
     }
+
     panic "unreachable"
 }
+
 @ public
 fn flag(mut types.Asm l_self, string p) → string {
     mut string t0 ← ""
@@ -953,6 +1023,7 @@ fn flag(mut types.Asm l_self, string p) → string {
     t0 ← out
     return t0
 }
+
 @ public
 fn mulk(mut types.Asm l_self, types.D a, string k) → types.D {
     mut types.D t0
@@ -1051,12 +1122,15 @@ fn mulk(mut types.Asm l_self, types.D a, string k) → types.D {
     }
     else {
     }
+
     if ¬ (t166) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn add(mut types.Asm l_self, types.W a, types.W b) → types.W {
     mut types.W t0
@@ -1075,6 +1149,7 @@ fn add(mut types.Asm l_self, types.W a, types.W b) → types.W {
     t0 ← out
     return t0
 }
+
 @ public
 fn sub(mut types.Asm l_self, types.W a, types.W b) → types.W {
     mut types.W t0
@@ -1093,6 +1168,7 @@ fn sub(mut types.Asm l_self, types.W a, types.W b) → types.W {
     t0 ← out
     return t0
 }
+
 @ public
 fn nonzero32(mut types.Asm l_self, string a) → string {
     mut string t0 ← ""
@@ -1106,6 +1182,7 @@ fn nonzero32(mut types.Asm l_self, string a) → string {
     t0 ← l_p
     return t0
 }
+
 @ public
 fn imm32(mut types.Asm l_self, u32 l_value) → string {
     mut string t0 ← ""
@@ -1119,6 +1196,7 @@ fn imm32(mut types.Asm l_self, u32 l_value) → string {
     t0 ← out
     return t0
 }
+
 @ public
 fn fn_set(mut types.Asm l_self, types.W dst, types.W src) → void {
     mut string t6 ← ""
@@ -1133,6 +1211,7 @@ fn fn_set(mut types.Asm l_self, types.W dst, types.W src) → void {
     fn_line__String(mut l_self, t23)
     return
 }
+
 @ public
 fn fn_copy(mut types.Asm l_self, types.W src) → types.W {
     mut types.W t0
@@ -1142,6 +1221,7 @@ fn fn_copy(mut types.Asm l_self, types.W src) → types.W {
     t0 ← out
     return t0
 }
+
 @ public
 fn label(mut types.Asm l_self) → string {
     mut string t0 ← ""
@@ -1153,12 +1233,14 @@ fn label(mut types.Asm l_self) → string {
     t0 ← t3
     return t0
 }
+
 @ public
 fn place(mut types.Asm l_self, string label) → void {
     l_self.body ← l_self.body + label
     l_self.body ← l_self.body + ":\n"
     return
 }
+
 @ public
 fn mod10(mut types.Asm l_self, types.W a) → string {
     mut bool __cf_brk ← false
@@ -1270,11 +1352,13 @@ fn mod10(mut types.Asm l_self, types.W a) → string {
                             } else {
                                 t194 ← null
                             }
+
                             if (t194) ≡ null {
                                 __cf_brk ← true
                                 __cf_lvl ← 0
                                 break
                             }
+
                             subtract ← t194
                             at_least ← p(mut l_self)
 
@@ -1296,124 +1380,156 @@ fn mod10(mut types.Asm l_self, types.W a) → string {
                                 break
                                 break
                             }
+
                             if __cf_brk {
                                 if __cf_lvl ≡ 0 {
                                     __cf_brk ← false
                                     break
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             if __cf_cont {
                                 if __cf_lvl ≡ 0 {
                                     __cf_cont ← false
                                     continue
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             break
                         }
+
                         if __cf_brk {
                             if __cf_lvl ≡ 0 {
                                 __cf_brk ← false
                                 break
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         if __cf_cont {
                             if __cf_lvl ≡ 0 {
                                 __cf_cont ← false
                                 continue
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         __cf_brk ← true
                         __cf_lvl ← 0
                         break
                         continue
                     }
+
                     if __cf_brk {
                         if __cf_lvl ≡ 0 {
                             __cf_brk ← false
                             break
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     if __cf_cont {
                         if __cf_lvl ≡ 0 {
                             __cf_cont ← false
                             continue
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     t0 ← t
                     return t0
                     break
                 }
+
                 if __cf_brk {
                     if __cf_lvl ≡ 0 {
                         __cf_brk ← false
                         break
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 if __cf_cont {
                     if __cf_lvl ≡ 0 {
                         __cf_cont ← false
                         continue
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 __cf_brk ← true
                 __cf_lvl ← 1
                 break
                 break
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         break
     }
+
     panic "unreachable"
 }
+
 @ public
 fn w_of(mut types.Asm l_self, u64 hi, u64 lo) → types.W {
     mut types.W t0
@@ -1428,6 +1544,7 @@ fn w_of(mut types.Asm l_self, u64 hi, u64 lo) → types.W {
     t0 ← types.W { lo ← t4, hi ← t7 }
     return t0
 }
+
 @ public
 fn mul_low(mut types.Asm l_self, types.W a, types.W b) → types.W {
     mut types.W t0
@@ -1477,8 +1594,10 @@ fn mul_low(mut types.Asm l_self, types.W a, types.W b) → types.W {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn normalize(mut types.Asm l_self, types.D a) → types.D {
     mut bool __cf_brk ← false
@@ -1727,11 +1846,13 @@ fn normalize(mut types.Asm l_self, types.D a) → types.D {
                         } else {
                             t286 ← null
                         }
+
                         if (t286) ≡ null {
                             __cf_brk ← true
                             __cf_lvl ← 0
                             break
                         }
+
                         digits ← t286.f0
                         inverse ← t286.f1
                         limit ← t286.f2
@@ -1812,189 +1933,239 @@ fn normalize(mut types.Asm l_self, types.D a) → types.D {
                                                         break
                                                         break
                                                     }
+
                                                     if __cf_brk {
                                                         if __cf_lvl ≡ 0 {
                                                             __cf_brk ← false
                                                             break
                                                         }
+
                                                         __cf_lvl ← __cf_lvl - 1
                                                         break
                                                     }
+
                                                     if __cf_cont {
                                                         if __cf_lvl ≡ 0 {
                                                             __cf_cont ← false
                                                             continue
                                                         }
+
                                                         __cf_lvl ← __cf_lvl - 1
                                                         break
                                                     }
+
                                                     break
                                                 }
+
                                                 if __cf_brk {
                                                     if __cf_lvl ≡ 0 {
                                                         __cf_brk ← false
                                                         break
                                                     }
+
                                                     __cf_lvl ← __cf_lvl - 1
                                                     break
                                                 }
+
                                                 if __cf_cont {
                                                     if __cf_lvl ≡ 0 {
                                                         __cf_cont ← false
                                                         continue
                                                     }
+
                                                     __cf_lvl ← __cf_lvl - 1
                                                     break
                                                 }
+
                                                 break
                                             }
+
                                             if __cf_brk {
                                                 if __cf_lvl ≡ 0 {
                                                     __cf_brk ← false
                                                     break
                                                 }
+
                                                 __cf_lvl ← __cf_lvl - 1
                                                 break
                                             }
+
                                             if __cf_cont {
                                                 if __cf_lvl ≡ 0 {
                                                     __cf_cont ← false
                                                     continue
                                                 }
+
                                                 __cf_lvl ← __cf_lvl - 1
                                                 break
                                             }
+
                                             break
                                             break
                                         }
+
                                         if __cf_brk {
                                             if __cf_lvl ≡ 0 {
                                                 __cf_brk ← false
                                                 break
                                             }
+
                                             __cf_lvl ← __cf_lvl - 1
                                             break
                                         }
+
                                         if __cf_cont {
                                             if __cf_lvl ≡ 0 {
                                                 __cf_cont ← false
                                                 continue
                                             }
+
                                             __cf_lvl ← __cf_lvl - 1
                                             break
                                         }
+
                                         break
                                     }
+
                                     if __cf_brk {
                                         if __cf_lvl ≡ 0 {
                                             __cf_brk ← false
                                             break
                                         }
+
                                         __cf_lvl ← __cf_lvl - 1
                                         break
                                     }
+
                                     if __cf_cont {
                                         if __cf_lvl ≡ 0 {
                                             __cf_cont ← false
                                             continue
                                         }
+
                                         __cf_lvl ← __cf_lvl - 1
                                         break
                                     }
+
                                     break
                                 }
+
                                 if __cf_brk {
                                     if __cf_lvl ≡ 0 {
                                         __cf_brk ← false
                                         break
                                     }
+
                                     __cf_lvl ← __cf_lvl - 1
                                     break
                                 }
+
                                 if __cf_cont {
                                     if __cf_lvl ≡ 0 {
                                         __cf_cont ← false
                                         continue
                                     }
+
                                     __cf_lvl ← __cf_lvl - 1
                                     break
                                 }
+
                                 break
                             }
+
                             if __cf_brk {
                                 if __cf_lvl ≡ 0 {
                                     __cf_brk ← false
                                     break
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             if __cf_cont {
                                 if __cf_lvl ≡ 0 {
                                     __cf_cont ← false
                                     continue
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             break
                         }
+
                         if __cf_brk {
                             if __cf_lvl ≡ 0 {
                                 __cf_brk ← false
                                 break
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         if __cf_cont {
                             if __cf_lvl ≡ 0 {
                                 __cf_cont ← false
                                 continue
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         break
                         break
                     }
+
                     if __cf_brk {
                         if __cf_lvl ≡ 0 {
                             __cf_brk ← false
                             break
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     if __cf_cont {
                         if __cf_lvl ≡ 0 {
                             __cf_cont ← false
                             continue
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     __cf_brk ← true
                     __cf_lvl ← 0
                     break
                     continue
                 }
+
                 if __cf_brk {
                     if __cf_lvl ≡ 0 {
                         __cf_brk ← false
                         break
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 if __cf_cont {
                     if __cf_lvl ≡ 0 {
                         __cf_cont ← false
                         continue
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 flipped ← negate(mut l_self, l_magnitude)
                 t547 ← negative
                 normalized ← pick(mut l_self, t547, flipped, l_magnitude)
@@ -2054,50 +2225,63 @@ fn normalize(mut types.Asm l_self, types.D a) → types.D {
                 return t0
                 break
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             break
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if ¬ (t787) {
         }
         else {
         }
+
         break
         break
     }
+
     panic "unreachable"
 }
+
 @ public
 fn or_bad(mut types.Asm l_self, string fail, string scale, types.D ok) → types.D {
     mut types.D t0
@@ -2120,6 +2304,7 @@ fn or_bad(mut types.Asm l_self, string fail, string scale, types.D ok) → types
     t0 ← types.D { v ← t9, scale ← t16, bad ← t24 }
     return t0
 }
+
 @ public
 fn fn_line__str(mut types.Asm l_self, string text) → void {
     l_self.body ← l_self.body + "    "
@@ -2127,6 +2312,7 @@ fn fn_line__str(mut types.Asm l_self, string text) → void {
     l_self.body ← l_self.body + ci_char_to_string(10)
     return
 }
+
 @ public
 fn ret(mut types.Asm l_self, types.D d) → void {
     mut string t5 ← ""
@@ -2152,6 +2338,7 @@ fn ret(mut types.Asm l_self, types.D d) → void {
     fn_line__str(mut l_self, "ret;")
     return
 }
+
 @ public
 fn dec_param(string l_name) → string {
     mut string t0 ← ""
@@ -2162,12 +2349,14 @@ fn dec_param(string l_name) → string {
     t0 ← t2
     return t0
 }
+
 @ public
 fn dec_return() → string {
     mut string t0 ← ""
     t0 ← dec_param("ret")
     return t0
 }
+
 @ public
 fn cl_219_p0_fn1105(types.Tuple1_string tupled_args) → string {
     mut string t0 ← ""
@@ -2178,6 +2367,7 @@ fn cl_219_p0_fn1105(types.Tuple1_string tupled_args) → string {
     t0 ← t4
     return t0
 }
+
 @ public
 fn finish(types.Asm l_self, list<string> params, string returns) → string {
     mut bool __cf_brk ← false
@@ -2220,6 +2410,7 @@ fn finish(types.Asm l_self, list<string> params, string returns) → string {
         for from params let __itv_2 {
             __col_2.append(cl_219_p0_fn1105(types.Tuple1_string { f0 ← __itv_2 }))
         }
+
         t29 ← __col_2
 
         for ∞ {
@@ -2243,9 +2434,11 @@ fn finish(types.Asm l_self, list<string> params, string returns) → string {
                 } else {
                     t57 ← null
                 }
+
                 if (t57) ≡ null {
                     break
                 }
+
                 decl ← t57.f0
                 prefix ← t57.f1
                 l_count ← t57.f2
@@ -2264,28 +2457,34 @@ fn finish(types.Asm l_self, list<string> params, string returns) → string {
                     text ← (text) + ("    .reg § §<§>;\n"(l_args_3.f1, l_args_3.f2, l_args_3.f0))
                     t65 ← types.mk_Result_void_string_Ok()
                 }
+
                 continue
                 __cf_brk ← true
                 __cf_lvl ← 1
                 break
                 continue
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             t89 ← l_self.body
             text ← text + t89
             text ← text + "}\n"
@@ -2293,26 +2492,33 @@ fn finish(types.Asm l_self, list<string> params, string returns) → string {
             return t0
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         break
     }
+
     panic "unreachable"
 }
+
 @ public
 fn add_or_sub(bool subtract) → string {
     mut bool __cf_brk ← false
@@ -2430,6 +2636,7 @@ fn add_or_sub(bool subtract) → string {
     else {
         l_name ← "kir_dec_sub"
     }
+
     t389 ← true
     f ← new(l_name)
     t10 ← load(mut f, "a")
@@ -2475,6 +2682,7 @@ fn add_or_sub(bool subtract) → string {
             result ← sub(mut f, x.v, y.v)
             t388 ← true
         }
+
         for ∞ {
             t137 ← rd(mut f)
 
@@ -2513,6 +2721,7 @@ fn add_or_sub(bool subtract) → string {
                     t168 ← t169
                     fn_line__String(mut f, t168)
                 }
+
                 t229 ← "and.b64 §, §, §;"(t3_2, t1, t2)
                 t228 ← t229
                 fn_line__String(mut f, t228)
@@ -2570,62 +2779,78 @@ fn add_or_sub(bool subtract) → string {
                 }
                 else {
                 }
+
                 if ¬ (t387) {
                 }
                 else {
                 }
+
                 __cf_brk ← true
                 __cf_lvl ← 0
                 break
                 break
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if ¬ (t388) {
         }
         else {
         }
+
         break
         break
     }
+
     if ¬ (t389) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn multiply() → string {
     mut string t0 ← ""
@@ -2748,20 +2973,25 @@ fn multiply() → string {
     }
     else {
     }
+
     if ¬ (t165) {
     }
     else {
     }
+
     if ¬ (t166) {
     }
     else {
     }
+
     if ¬ (t167) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn limbs(mut types.Asm l_self, types.W w) → list<string> {
     mut bool __cf_brk ← false
@@ -2855,61 +3085,77 @@ fn limbs(mut types.Asm l_self, types.W w) → list<string> {
                 }
                 else {
                 }
+
                 if ¬ (t109) {
                 }
                 else {
                 }
+
                 if ¬ (t110) {
                 }
                 else {
                 }
+
                 if ¬ (t111) {
                 }
                 else {
                 }
+
                 __cf_brk ← true
                 __cf_lvl ← 1
                 break
                 break
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         break
     }
+
     panic "unreachable"
 }
+
 @ public
 fn less(mut types.Asm l_self, types.W a, types.W b, string hi_type) → string {
     mut bool __cf_brk ← false
@@ -2975,50 +3221,63 @@ fn less(mut types.Asm l_self, types.W a, types.W b, string hi_type) → string {
                 break
                 break
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         break
     }
+
     panic "unreachable"
 }
+
 @ public
 fn ult(mut types.Asm l_self, types.W a, types.W b) → string {
     mut string t0 ← ""
     t0 ← less(mut l_self, a, b, "u64")
     return t0
 }
+
 @ public
 fn pack(mut types.Asm l_self, list<string> limbs) → types.W {
     mut types.W t0
@@ -3074,8 +3333,10 @@ fn pack(mut types.Asm l_self, list<string> limbs) → types.W {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn wordwise(mut types.Asm l_self, list<string> u, string v0) → types.Tuple2_W_W {
     mut bool __cf_brk ← false
@@ -3131,9 +3392,11 @@ fn wordwise(mut types.Asm l_self, list<string> u, string v0) → types.Tuple2_W_
             } else {
                 t11 ← null
             }
+
             if (t11) ≡ null {
                 break
             }
+
             i ← t11
             t19 ← rd(mut l_self)
             t21 ← rd(mut l_self)
@@ -3179,60 +3442,76 @@ fn wordwise(mut types.Asm l_self, list<string> u, string v0) → types.Tuple2_W_
                         }
                         else {
                         }
+
                         break
                     }
+
                     if __cf_brk {
                         if __cf_lvl ≡ 0 {
                             __cf_brk ← false
                             break
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     if __cf_cont {
                         if __cf_lvl ≡ 0 {
                             __cf_cont ← false
                             continue
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     break
                 }
+
                 if __cf_brk {
                     if __cf_lvl ≡ 0 {
                         __cf_brk ← false
                         break
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 if __cf_cont {
                     if __cf_lvl ≡ 0 {
                         __cf_cont ← false
                         continue
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 break
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             __cf_brk ← true
             __cf_lvl ← 0
             break
@@ -3241,22 +3520,27 @@ fn wordwise(mut types.Asm l_self, list<string> u, string v0) → types.Tuple2_W_
             break
             continue
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if true {
             mut signed __ri ← 0
             mut signed __rj ← quotient.length() - 1
@@ -3269,6 +3553,7 @@ fn wordwise(mut types.Asm l_self, list<string> u, string v0) → types.Tuple2_W_
                 __rj ↓
             }
         }
+
         high ← imm64(mut l_self, 0)
         t148 ← pack(mut l_self, quotient)
         t155 ← remainder
@@ -3278,8 +3563,10 @@ fn wordwise(mut types.Asm l_self, list<string> u, string v0) → types.Tuple2_W_
         return t0
         break
     }
+
     panic "unreachable"
 }
+
 @ public
 fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types.Tuple2_W_W {
     mut bool __cf_brk ← false
@@ -3750,9 +4037,11 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
             } else {
                 t9 ← null
             }
+
             if (t9) ≡ null {
                 break
             }
+
             limb ← t9
             out ← rd(mut l_self)
             t1717 ← true
@@ -3769,27 +4058,33 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
             }
             else {
             }
+
             __cf_brk ← true
             __cf_lvl ← 0
             break
             continue
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         t37 ← imm64(mut l_self, 0)
         u.append(t37)
         v ← []
@@ -3805,9 +4100,11 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                 } else {
                     t43 ← null
                 }
+
                 if (t43) ≡ null {
                     break
                 }
+
                 limb_2 ← t43
                 out_2 ← rd(mut l_self)
                 t1716 ← true
@@ -3824,27 +4121,33 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                 }
                 else {
                 }
+
                 __cf_brk ← true
                 __cf_lvl ← 0
                 break
                 continue
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             shift ← r(mut l_self)
             t81 ← vn
             t82 ← ((t81) - (1))
@@ -3882,9 +4185,11 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                     } else {
                         t169 ← null
                     }
+
                     if (t169) ≡ null {
                         break
                     }
+
                     i ← t169
                     t176 ← rd(mut l_self)
                     t178 ← rd(mut l_self)
@@ -3918,43 +4223,53 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                         break
                         break
                     }
+
                     if __cf_brk {
                         if __cf_lvl ≡ 0 {
                             __cf_brk ← false
                             break
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     if __cf_cont {
                         if __cf_lvl ≡ 0 {
                             __cf_cont ← false
                             continue
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     __cf_brk ← true
                     __cf_lvl ← 0
                     break
                     continue
                 }
+
                 if __cf_brk {
                     if __cf_lvl ≡ 0 {
                         __cf_brk ← false
                         break
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 if __cf_cont {
                     if __cf_lvl ≡ 0 {
                         __cf_cont ← false
                         continue
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 t272 ← v[(0) ↦ signed ⊥ 0]
                 t275 ← v[(0) ↦ signed ⊥ 0]
                 t268 ← "shl.b64 §, §, §;"(t272, t275, shift)
@@ -3987,9 +4302,11 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                         } else {
                             t357 ← null
                         }
+
                         if (t357) ≡ null {
                             break
                         }
+
                         i_2 ← t357
                         t364 ← rd(mut l_self)
                         t366 ← rd(mut l_self)
@@ -4023,43 +4340,53 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                             break
                             break
                         }
+
                         if __cf_brk {
                             if __cf_lvl ≡ 0 {
                                 __cf_brk ← false
                                 break
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         if __cf_cont {
                             if __cf_lvl ≡ 0 {
                                 __cf_cont ← false
                                 continue
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         __cf_brk ← true
                         __cf_lvl ← 0
                         break
                         continue
                     }
+
                     if __cf_brk {
                         if __cf_lvl ≡ 0 {
                             __cf_brk ← false
                             break
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     if __cf_cont {
                         if __cf_lvl ≡ 0 {
                             __cf_cont ← false
                             continue
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     t460 ← u[(0) ↦ signed ⊥ 0]
                     t463 ← u[(0) ↦ signed ⊥ 0]
                     t456 ← "shl.b64 §, §, §;"(t460, t463, shift)
@@ -4085,13 +4412,16 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                             } else {
                                 t508 ← null
                             }
+
                             if (t508) ≡ null {
                                 break
                             }
+
                             t513 ← imm64(mut l_self, 0)
                             quotient.append(t513)
                             continue
                         }
+
                         t519 ← vn
                         t520 ← ((4) - (t519))
                         t518 ← t520
@@ -4106,9 +4436,11 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                             } else {
                                 t522 ← null
                             }
+
                             if (t522) ≡ null {
                                 break
                             }
+
                             j ← t522
                             t531 ← rd(mut l_self)
 
@@ -4174,10 +4506,12 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                         } else {
                                                             t662 ← null
                                                         }
+
                                                         for ∞ {
                                                             if (t662) ≡ null {
                                                                 break
                                                             }
+
                                                             round ← t662
                                                             t670 ← p(mut l_self)
                                                             t672 ← rd(mut l_self)
@@ -4237,6 +4571,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                                     __cf_lvl ← 4
                                                                                     break
                                                                                 }
+
                                                                                 t814 ← "sub.u64 §, §, 1;"(qhat, qhat)
                                                                                 t813 ← t814
                                                                                 fn_line__String(mut l_self, t813)
@@ -4259,94 +4594,119 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                                 break
                                                                                 break
                                                                             }
+
                                                                             if __cf_brk {
                                                                                 if __cf_lvl ≡ 0 {
                                                                                     __cf_brk ← false
                                                                                     break
                                                                                 }
+
                                                                                 __cf_lvl ← __cf_lvl - 1
                                                                                 break
                                                                             }
+
                                                                             if __cf_cont {
                                                                                 if __cf_lvl ≡ 0 {
                                                                                     __cf_cont ← false
                                                                                     continue
                                                                                 }
+
                                                                                 __cf_lvl ← __cf_lvl - 1
                                                                                 break
                                                                             }
+
                                                                             break
                                                                         }
+
                                                                         if __cf_brk {
                                                                             if __cf_lvl ≡ 0 {
                                                                                 __cf_brk ← false
                                                                                 break
                                                                             }
+
                                                                             __cf_lvl ← __cf_lvl - 1
                                                                             break
                                                                         }
+
                                                                         if __cf_cont {
                                                                             if __cf_lvl ≡ 0 {
                                                                                 __cf_cont ← false
                                                                                 continue
                                                                             }
+
                                                                             __cf_lvl ← __cf_lvl - 1
                                                                             break
                                                                         }
+
                                                                         break
                                                                     }
+
                                                                     if __cf_brk {
                                                                         if __cf_lvl ≡ 0 {
                                                                             __cf_brk ← false
                                                                             break
                                                                         }
+
                                                                         __cf_lvl ← __cf_lvl - 1
                                                                         break
                                                                     }
+
                                                                     if __cf_cont {
                                                                         if __cf_lvl ≡ 0 {
                                                                             __cf_cont ← false
                                                                             continue
                                                                         }
+
                                                                         __cf_lvl ← __cf_lvl - 1
                                                                         break
                                                                     }
+
                                                                     break
                                                                 }
+
                                                                 if __cf_brk {
                                                                     if __cf_lvl ≡ 0 {
                                                                         __cf_brk ← false
                                                                         break
                                                                     }
+
                                                                     __cf_lvl ← __cf_lvl - 1
                                                                     break
                                                                 }
+
                                                                 if __cf_cont {
                                                                     if __cf_lvl ≡ 0 {
                                                                         __cf_cont ← false
                                                                         continue
                                                                     }
+
                                                                     __cf_lvl ← __cf_lvl - 1
                                                                     break
                                                                 }
+
                                                                 break
                                                             }
+
                                                             if __cf_brk {
                                                                 if __cf_lvl ≡ 0 {
                                                                     __cf_brk ← false
                                                                     break
                                                                 }
+
                                                                 __cf_lvl ← __cf_lvl - 1
                                                                 break
                                                             }
+
                                                             if __cf_cont {
                                                                 if __cf_lvl ≡ 0 {
                                                                     __cf_cont ← false
                                                                     continue
                                                                 }
+
                                                                 __cf_lvl ← __cf_lvl - 1
                                                                 break
                                                             }
+
                                                             __cf_brk ← true
                                                             __cf_lvl ← 1
                                                             break
@@ -4355,41 +4715,51 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                             break
                                                             break
                                                         }
+
                                                         if __cf_brk {
                                                             if __cf_lvl ≡ 0 {
                                                                 __cf_brk ← false
                                                                 break
                                                             }
+
                                                             __cf_lvl ← __cf_lvl - 1
                                                             break
                                                         }
+
                                                         if __cf_cont {
                                                             if __cf_lvl ≡ 0 {
                                                                 __cf_cont ← false
                                                                 continue
                                                             }
+
                                                             __cf_lvl ← __cf_lvl - 1
                                                             break
                                                         }
+
                                                         break
                                                         continue
                                                     }
+
                                                     if __cf_brk {
                                                         if __cf_lvl ≡ 0 {
                                                             __cf_brk ← false
                                                             break
                                                         }
+
                                                         __cf_lvl ← __cf_lvl - 1
                                                         break
                                                     }
+
                                                     if __cf_cont {
                                                         if __cf_lvl ≡ 0 {
                                                             __cf_cont ← false
                                                             continue
                                                         }
+
                                                         __cf_lvl ← __cf_lvl - 1
                                                         break
                                                     }
+
                                                     t886 ← settled
                                                     place(mut l_self, t886)
                                                     l_carry ← imm64(mut l_self, 0)
@@ -4409,9 +4779,11 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                 } else {
                                                                     t897 ← null
                                                                 }
+
                                                                 if (t897) ≡ null {
                                                                     break
                                                                 }
+
                                                                 i_3 ← t897
                                                                 t906 ← rd(mut l_self)
 
@@ -4477,100 +4849,125 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                                 break
                                                                                 break
                                                                             }
+
                                                                             if __cf_brk {
                                                                                 if __cf_lvl ≡ 0 {
                                                                                     __cf_brk ← false
                                                                                     break
                                                                                 }
+
                                                                                 __cf_lvl ← __cf_lvl - 1
                                                                                 break
                                                                             }
+
                                                                             if __cf_cont {
                                                                                 if __cf_lvl ≡ 0 {
                                                                                     __cf_cont ← false
                                                                                     continue
                                                                                 }
+
                                                                                 __cf_lvl ← __cf_lvl - 1
                                                                                 break
                                                                             }
+
                                                                             break
                                                                         }
+
                                                                         if __cf_brk {
                                                                             if __cf_lvl ≡ 0 {
                                                                                 __cf_brk ← false
                                                                                 break
                                                                             }
+
                                                                             __cf_lvl ← __cf_lvl - 1
                                                                             break
                                                                         }
+
                                                                         if __cf_cont {
                                                                             if __cf_lvl ≡ 0 {
                                                                                 __cf_cont ← false
                                                                                 continue
                                                                             }
+
                                                                             __cf_lvl ← __cf_lvl - 1
                                                                             break
                                                                         }
+
                                                                         break
                                                                     }
+
                                                                     if __cf_brk {
                                                                         if __cf_lvl ≡ 0 {
                                                                             __cf_brk ← false
                                                                             break
                                                                         }
+
                                                                         __cf_lvl ← __cf_lvl - 1
                                                                         break
                                                                     }
+
                                                                     if __cf_cont {
                                                                         if __cf_lvl ≡ 0 {
                                                                             __cf_cont ← false
                                                                             continue
                                                                         }
+
                                                                         __cf_lvl ← __cf_lvl - 1
                                                                         break
                                                                     }
+
                                                                     __cf_brk ← true
                                                                     __cf_lvl ← 1
                                                                     break
                                                                     break
                                                                 }
+
                                                                 if __cf_brk {
                                                                     if __cf_lvl ≡ 0 {
                                                                         __cf_brk ← false
                                                                         break
                                                                     }
+
                                                                     __cf_lvl ← __cf_lvl - 1
                                                                     break
                                                                 }
+
                                                                 if __cf_cont {
                                                                     if __cf_lvl ≡ 0 {
                                                                         __cf_cont ← false
                                                                         continue
                                                                     }
+
                                                                     __cf_lvl ← __cf_lvl - 1
                                                                     break
                                                                 }
+
                                                                 __cf_brk ← true
                                                                 __cf_lvl ← 0
                                                                 break
                                                                 continue
                                                             }
+
                                                             if __cf_brk {
                                                                 if __cf_lvl ≡ 0 {
                                                                     __cf_brk ← false
                                                                     break
                                                                 }
+
                                                                 __cf_lvl ← __cf_lvl - 1
                                                                 break
                                                             }
+
                                                             if __cf_cont {
                                                                 if __cf_lvl ≡ 0 {
                                                                     __cf_cont ← false
                                                                     continue
                                                                 }
+
                                                                 __cf_lvl ← __cf_lvl - 1
                                                                 break
                                                             }
+
                                                             t1101 ← rd(mut l_self)
                                                             t1103 ← rd(mut l_self)
                                                             t1105 ← p(mut l_self)
@@ -4641,9 +5038,11 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                                         } else {
                                                                                             t1277 ← null
                                                                                         }
+
                                                                                         if (t1277) ≡ null {
                                                                                             break
                                                                                         }
+
                                                                                         i_4 ← t1277
                                                                                         t1284 ← rd(mut l_self)
                                                                                         t1286 ← rd(mut l_self)
@@ -4684,43 +5083,53 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                                             break
                                                                                             break
                                                                                         }
+
                                                                                         if __cf_brk {
                                                                                             if __cf_lvl ≡ 0 {
                                                                                                 __cf_brk ← false
                                                                                                 break
                                                                                             }
+
                                                                                             __cf_lvl ← __cf_lvl - 1
                                                                                             break
                                                                                         }
+
                                                                                         if __cf_cont {
                                                                                             if __cf_lvl ≡ 0 {
                                                                                                 __cf_cont ← false
                                                                                                 continue
                                                                                             }
+
                                                                                             __cf_lvl ← __cf_lvl - 1
                                                                                             break
                                                                                         }
+
                                                                                         __cf_brk ← true
                                                                                         __cf_lvl ← 0
                                                                                         break
                                                                                         continue
                                                                                     }
+
                                                                                     if __cf_brk {
                                                                                         if __cf_lvl ≡ 0 {
                                                                                             __cf_brk ← false
                                                                                             break
                                                                                         }
+
                                                                                         __cf_lvl ← __cf_lvl - 1
                                                                                         break
                                                                                     }
+
                                                                                     if __cf_cont {
                                                                                         if __cf_lvl ≡ 0 {
                                                                                             __cf_cont ← false
                                                                                             continue
                                                                                         }
+
                                                                                         __cf_lvl ← __cf_lvl - 1
                                                                                         break
                                                                                     }
+
                                                                                     l_sum_2 ← rd(mut l_self)
                                                                                     t1403 ← j
                                                                                     t1404 ← vn
@@ -4750,281 +5159,356 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                                                                     break
                                                                                     break
                                                                                 }
+
                                                                                 if __cf_brk {
                                                                                     if __cf_lvl ≡ 0 {
                                                                                         __cf_brk ← false
                                                                                         break
                                                                                     }
+
                                                                                     __cf_lvl ← __cf_lvl - 1
                                                                                     break
                                                                                 }
+
                                                                                 if __cf_cont {
                                                                                     if __cf_lvl ≡ 0 {
                                                                                         __cf_cont ← false
                                                                                         continue
                                                                                     }
+
                                                                                     __cf_lvl ← __cf_lvl - 1
                                                                                     break
                                                                                 }
+
                                                                                 break
                                                                             }
+
                                                                             if __cf_brk {
                                                                                 if __cf_lvl ≡ 0 {
                                                                                     __cf_brk ← false
                                                                                     break
                                                                                 }
+
                                                                                 __cf_lvl ← __cf_lvl - 1
                                                                                 break
                                                                             }
+
                                                                             if __cf_cont {
                                                                                 if __cf_lvl ≡ 0 {
                                                                                     __cf_cont ← false
                                                                                     continue
                                                                                 }
+
                                                                                 __cf_lvl ← __cf_lvl - 1
                                                                                 break
                                                                             }
+
                                                                             break
                                                                         }
+
                                                                         if __cf_brk {
                                                                             if __cf_lvl ≡ 0 {
                                                                                 __cf_brk ← false
                                                                                 break
                                                                             }
+
                                                                             __cf_lvl ← __cf_lvl - 1
                                                                             break
                                                                         }
+
                                                                         if __cf_cont {
                                                                             if __cf_lvl ≡ 0 {
                                                                                 __cf_cont ← false
                                                                                 continue
                                                                             }
+
                                                                             __cf_lvl ← __cf_lvl - 1
                                                                             break
                                                                         }
+
                                                                         break
                                                                     }
+
                                                                     if __cf_brk {
                                                                         if __cf_lvl ≡ 0 {
                                                                             __cf_brk ← false
                                                                             break
                                                                         }
+
                                                                         __cf_lvl ← __cf_lvl - 1
                                                                         break
                                                                     }
+
                                                                     if __cf_cont {
                                                                         if __cf_lvl ≡ 0 {
                                                                             __cf_cont ← false
                                                                             continue
                                                                         }
+
                                                                         __cf_lvl ← __cf_lvl - 1
                                                                         break
                                                                     }
+
                                                                     break
                                                                 }
+
                                                                 if __cf_brk {
                                                                     if __cf_lvl ≡ 0 {
                                                                         __cf_brk ← false
                                                                         break
                                                                     }
+
                                                                     __cf_lvl ← __cf_lvl - 1
                                                                     break
                                                                 }
+
                                                                 if __cf_cont {
                                                                     if __cf_lvl ≡ 0 {
                                                                         __cf_cont ← false
                                                                         continue
                                                                     }
+
                                                                     __cf_lvl ← __cf_lvl - 1
                                                                     break
                                                                 }
+
                                                                 break
                                                             }
+
                                                             if __cf_brk {
                                                                 if __cf_lvl ≡ 0 {
                                                                     __cf_brk ← false
                                                                     break
                                                                 }
+
                                                                 __cf_lvl ← __cf_lvl - 1
                                                                 break
                                                             }
+
                                                             if __cf_cont {
                                                                 if __cf_lvl ≡ 0 {
                                                                     __cf_cont ← false
                                                                     continue
                                                                 }
+
                                                                 __cf_lvl ← __cf_lvl - 1
                                                                 break
                                                             }
+
                                                             break
                                                             break
                                                         }
+
                                                         if __cf_brk {
                                                             if __cf_lvl ≡ 0 {
                                                                 __cf_brk ← false
                                                                 break
                                                             }
+
                                                             __cf_lvl ← __cf_lvl - 1
                                                             break
                                                         }
+
                                                         if __cf_cont {
                                                             if __cf_lvl ≡ 0 {
                                                                 __cf_cont ← false
                                                                 continue
                                                             }
+
                                                             __cf_lvl ← __cf_lvl - 1
                                                             break
                                                         }
+
                                                         break
                                                     }
+
                                                     if __cf_brk {
                                                         if __cf_lvl ≡ 0 {
                                                             __cf_brk ← false
                                                             break
                                                         }
+
                                                         __cf_lvl ← __cf_lvl - 1
                                                         break
                                                     }
+
                                                     if __cf_cont {
                                                         if __cf_lvl ≡ 0 {
                                                             __cf_cont ← false
                                                             continue
                                                         }
+
                                                         __cf_lvl ← __cf_lvl - 1
                                                         break
                                                     }
+
                                                     break
                                                 }
+
                                                 if __cf_brk {
                                                     if __cf_lvl ≡ 0 {
                                                         __cf_brk ← false
                                                         break
                                                     }
+
                                                     __cf_lvl ← __cf_lvl - 1
                                                     break
                                                 }
+
                                                 if __cf_cont {
                                                     if __cf_lvl ≡ 0 {
                                                         __cf_cont ← false
                                                         continue
                                                     }
+
                                                     __cf_lvl ← __cf_lvl - 1
                                                     break
                                                 }
+
                                                 break
                                             }
+
                                             if __cf_brk {
                                                 if __cf_lvl ≡ 0 {
                                                     __cf_brk ← false
                                                     break
                                                 }
+
                                                 __cf_lvl ← __cf_lvl - 1
                                                 break
                                             }
+
                                             if __cf_cont {
                                                 if __cf_lvl ≡ 0 {
                                                     __cf_cont ← false
                                                     continue
                                                 }
+
                                                 __cf_lvl ← __cf_lvl - 1
                                                 break
                                             }
+
                                             break
                                         }
+
                                         if __cf_brk {
                                             if __cf_lvl ≡ 0 {
                                                 __cf_brk ← false
                                                 break
                                             }
+
                                             __cf_lvl ← __cf_lvl - 1
                                             break
                                         }
+
                                         if __cf_cont {
                                             if __cf_lvl ≡ 0 {
                                                 __cf_cont ← false
                                                 continue
                                             }
+
                                             __cf_lvl ← __cf_lvl - 1
                                             break
                                         }
+
                                         break
                                     }
+
                                     if __cf_brk {
                                         if __cf_lvl ≡ 0 {
                                             __cf_brk ← false
                                             break
                                         }
+
                                         __cf_lvl ← __cf_lvl - 1
                                         break
                                     }
+
                                     if __cf_cont {
                                         if __cf_lvl ≡ 0 {
                                             __cf_cont ← false
                                             continue
                                         }
+
                                         __cf_lvl ← __cf_lvl - 1
                                         break
                                     }
+
                                     break
                                 }
+
                                 if __cf_brk {
                                     if __cf_lvl ≡ 0 {
                                         __cf_brk ← false
                                         break
                                     }
+
                                     __cf_lvl ← __cf_lvl - 1
                                     break
                                 }
+
                                 if __cf_cont {
                                     if __cf_lvl ≡ 0 {
                                         __cf_cont ← false
                                         continue
                                     }
+
                                     __cf_lvl ← __cf_lvl - 1
                                     break
                                 }
+
                                 __cf_brk ← true
                                 __cf_lvl ← 1
                                 break
                                 break
                             }
+
                             if __cf_brk {
                                 if __cf_lvl ≡ 0 {
                                     __cf_brk ← false
                                     break
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             if __cf_cont {
                                 if __cf_lvl ≡ 0 {
                                     __cf_cont ← false
                                     continue
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             __cf_brk ← true
                             __cf_lvl ← 0
                             break
                             continue
                         }
+
                         if __cf_brk {
                             if __cf_lvl ≡ 0 {
                                 __cf_brk ← false
                                 break
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         if __cf_cont {
                             if __cf_lvl ≡ 0 {
                                 __cf_cont ← false
                                 continue
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         l_rest ← []
                         mut signed __it_cur_15 ← (0) ↦ signed ⊥ 0
                         let signed __it_end_15 ← (4) ↦ signed ⊥ 0
@@ -5036,13 +5520,16 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                             } else {
                                 t1472 ← null
                             }
+
                             if (t1472) ≡ null {
                                 break
                             }
+
                             t1477 ← rd(mut l_self)
                             l_rest.append(t1477)
                             continue
                         }
+
                         mut signed __it_idx_16 ← 0
                         t1485 ← vn
                         __it_idx_16 ← __it_idx_16 + ((t1485) ↦ signed ⊥ 0)
@@ -5054,15 +5541,18 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                             } else {
                                 t1487 ← null
                             }
+
                             if (t1487) ≡ null {
                                 break
                             }
+
                             limb_3 ← t1487
                             t1494 ← "mov.u64 §, 0;"(limb_3)
                             t1493 ← t1494
                             fn_line__String(mut l_self, t1493)
                             continue
                         }
+
                         plain ← label(mut l_self)
                         l_none_3 ← p(mut l_self)
 
@@ -5084,9 +5574,11 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                 } else {
                                     t1547 ← null
                                 }
+
                                 if (t1547) ≡ null {
                                     break
                                 }
+
                                 i_5 ← t1547
                                 shifted ← rd(mut l_self)
 
@@ -5130,24 +5622,30 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                             __cf_lvl ← 0
                                             break
                                         }
+
                                         break
                                     }
+
                                     if __cf_brk {
                                         if __cf_lvl ≡ 0 {
                                             __cf_brk ← false
                                             break
                                         }
+
                                         __cf_lvl ← __cf_lvl - 1
                                         break
                                     }
+
                                     if __cf_cont {
                                         if __cf_lvl ≡ 0 {
                                             __cf_cont ← false
                                             continue
                                         }
+
                                         __cf_lvl ← __cf_lvl - 1
                                         break
                                     }
+
                                     t1634 ← i_5
                                     t1632 ← l_rest[(t1634) ↦ signed ⊥ 0]
                                     t1628 ← "and.b64 §, §, 0xffffffff;"(t1632, shifted)
@@ -5158,43 +5656,53 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                     break
                                     break
                                 }
+
                                 if __cf_brk {
                                     if __cf_lvl ≡ 0 {
                                         __cf_brk ← false
                                         break
                                     }
+
                                     __cf_lvl ← __cf_lvl - 1
                                     break
                                 }
+
                                 if __cf_cont {
                                     if __cf_lvl ≡ 0 {
                                         __cf_cont ← false
                                         continue
                                     }
+
                                     __cf_lvl ← __cf_lvl - 1
                                     break
                                 }
+
                                 __cf_brk ← true
                                 __cf_lvl ← 0
                                 break
                                 continue
                             }
+
                             if __cf_brk {
                                 if __cf_lvl ≡ 0 {
                                     __cf_brk ← false
                                     break
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             if __cf_cont {
                                 if __cf_lvl ≡ 0 {
                                     __cf_cont ← false
                                     continue
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             start ← label(mut l_self)
                             t1650 ← "bra §;"(start)
                             t1649 ← t1650
@@ -5212,9 +5720,11 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                 } else {
                                     t1671 ← null
                                 }
+
                                 if (t1671) ≡ null {
                                     break
                                 }
+
                                 i_6 ← t1671
                                 t1684 ← i_6
                                 t1682 ← l_rest[(t1684) ↦ signed ⊥ 0]
@@ -5225,6 +5735,7 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                                 fn_line__String(mut l_self, t1677)
                                 continue
                             }
+
                             t1701 ← start
                             place(mut l_self, t1701)
                             t1704 ← pack(mut l_self, quotient)
@@ -5233,98 +5744,125 @@ fn knuth(mut types.Asm l_self, list<string> n, list<string> d, u64 vn) → types
                             return t0
                             break
                         }
+
                         if __cf_brk {
                             if __cf_lvl ≡ 0 {
                                 __cf_brk ← false
                                 break
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         if __cf_cont {
                             if __cf_lvl ≡ 0 {
                                 __cf_cont ← false
                                 continue
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         break
                     }
+
                     if __cf_brk {
                         if __cf_lvl ≡ 0 {
                             __cf_brk ← false
                             break
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     if __cf_cont {
                         if __cf_lvl ≡ 0 {
                             __cf_cont ← false
                             continue
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     break
                 }
+
                 if __cf_brk {
                     if __cf_lvl ≡ 0 {
                         __cf_brk ← false
                         break
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 if __cf_cont {
                     if __cf_lvl ≡ 0 {
                         __cf_cont ← false
                         continue
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 break
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         break
     }
+
     panic "unreachable"
 }
+
 @ public
 fn udivmod(mut types.Asm l_self, types.W n, types.W d) → types.Tuple2_W_W {
     mut bool __cf_brk ← false
@@ -5430,9 +5968,11 @@ fn udivmod(mut types.Asm l_self, types.W n, types.W d) → types.Tuple2_W_W {
             } else {
                 t78 ← null
             }
+
             if (t78) ≡ null {
                 break
             }
+
             vn ← t78
             l_at ← p(mut l_self)
 
@@ -5462,45 +6002,56 @@ fn udivmod(mut types.Asm l_self, types.W n, types.W d) → types.Tuple2_W_W {
                 }
                 else {
                 }
+
                 break
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             __cf_brk ← true
             __cf_lvl ← 0
             break
             continue
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         one_limb ← label(mut l_self)
         t133 ← "bra §;"(one_limb)
         t132 ← t133
@@ -5537,11 +6088,13 @@ fn udivmod(mut types.Asm l_self, types.W n, types.W d) → types.Tuple2_W_W {
                     } else {
                         t215 ← null
                     }
+
                     if (t215) ≡ null {
                         __cf_brk ← true
                         __cf_lvl ← 0
                         break
                     }
+
                     for ∞ {
                         for ∞ {
                             vn_2 ← t215.f0
@@ -5562,104 +6115,131 @@ fn udivmod(mut types.Asm l_self, types.W n, types.W d) → types.Tuple2_W_W {
 
                                 if (t215) ≡ null {
                                 }
+
                                 __cf_cont ← true
                                 __cf_lvl ← 3
                                 break
                                 break
                             }
+
                             if __cf_brk {
                                 if __cf_lvl ≡ 0 {
                                     __cf_brk ← false
                                     break
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             if __cf_cont {
                                 if __cf_lvl ≡ 0 {
                                     __cf_cont ← false
                                     continue
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             break
                         }
+
                         if __cf_brk {
                             if __cf_lvl ≡ 0 {
                                 __cf_brk ← false
                                 break
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         if __cf_cont {
                             if __cf_lvl ≡ 0 {
                                 __cf_cont ← false
                                 continue
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         break
                     }
+
                     if __cf_brk {
                         if __cf_lvl ≡ 0 {
                             __cf_brk ← false
                             break
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     if __cf_cont {
                         if __cf_lvl ≡ 0 {
                             __cf_cont ← false
                             continue
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     if (t215) ≡ null {
                     }
+
                     break
                 }
+
                 if __cf_brk {
                     if __cf_lvl ≡ 0 {
                         __cf_brk ← false
                         break
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 if __cf_cont {
                     if __cf_lvl ≡ 0 {
                         __cf_cont ← false
                         continue
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 __cf_brk ← true
                 __cf_lvl ← 0
                 break
                 continue
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             t264 ← done
             place(mut l_self, t264)
             t272 ← false
@@ -5673,38 +6253,48 @@ fn udivmod(mut types.Asm l_self, types.W n, types.W d) → types.Tuple2_W_W {
             return t0
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         break
     }
+
     if ¬ (t270) {
     }
     else {
     }
+
     if ¬ (t271) {
     }
     else {
     }
+
     if ¬ (t272) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn equal(mut types.Asm l_self, types.W a, types.W b) → string {
     mut string t0 ← ""
@@ -5744,8 +6334,10 @@ fn equal(mut types.Asm l_self, types.W a, types.W b) → string {
         break
         break
     }
+
     panic "unreachable"
 }
+
 @ public
 fn succ(mut types.Asm l_self, types.W a) → types.W {
     mut types.W t0
@@ -5764,6 +6356,7 @@ fn succ(mut types.Asm l_self, types.W a) → types.W {
     t0 ← out
     return t0
 }
+
 @ public
 fn round_half_even(mut types.Asm l_self, string negative, types.W q, types.W r, types.W d) → types.Tuple2_W_string {
     mut types.Tuple2_W_string t0
@@ -5871,8 +6464,10 @@ fn round_half_even(mut types.Asm l_self, string negative, types.W q, types.W r, 
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn divide() → string {
     mut string t0 ← ""
@@ -6070,20 +6665,25 @@ fn divide() → string {
     }
     else {
     }
+
     if ¬ (t309) {
     }
     else {
     }
+
     if ¬ (t310) {
     }
     else {
     }
+
     if ¬ (t311) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn integer_sqrt() → string {
     mut string t0 ← ""
@@ -6294,20 +6894,25 @@ fn integer_sqrt() → string {
     }
     else {
     }
+
     if ¬ (t502) {
     }
     else {
     }
+
     if ¬ (t503) {
     }
     else {
     }
+
     if ¬ (t504) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn isqrt_u256_rem(mut types.Asm l_self, types.W low, types.W high) → types.Tuple3_W_W_string {
     mut bool __cf_brk ← false
@@ -6451,9 +7056,11 @@ fn isqrt_u256_rem(mut types.Asm l_self, types.W low, types.W high) → types.Tup
             } else {
                 t63 ← null
             }
+
             if (t63) ≡ null {
                 break
             }
+
             l_upper ← t63.f0
             l_lower ← t63.f1
             t71 ← "shr.u64 §, §, 62;"(l_carry, l_lower)
@@ -6471,22 +7078,27 @@ fn isqrt_u256_rem(mut types.Asm l_self, types.W low, types.W high) → types.Tup
             break
             continue
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         t119 ← "shl.b64 §, §, 2;"(lo.lo, lo.lo)
         t118 ← t119
         fn_line__String(mut l_self, t118)
@@ -6607,20 +7219,25 @@ fn isqrt_u256_rem(mut types.Asm l_self, types.W low, types.W high) → types.Tup
         return t0
         break
     }
+
     if ¬ (t701) {
     }
     else {
     }
+
     if ¬ (t702) {
     }
     else {
     }
+
     if ¬ (t703) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn integer_sqrt_wide() → string {
     mut string t0 ← ""
@@ -6692,20 +7309,25 @@ fn integer_sqrt_wide() → string {
     }
     else {
     }
+
     if ¬ (t54) {
     }
     else {
     }
+
     if ¬ (t55) {
     }
     else {
     }
+
     if ¬ (t56) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn mul_128x128_to_256(mut types.Asm l_self, types.W a, types.W b) → list<string> {
     mut bool __cf_brk ← false
@@ -6848,43 +7470,54 @@ fn mul_128x128_to_256(mut types.Asm l_self, types.W a, types.W b) → list<strin
             }
             else {
             }
+
             if ¬ (t285) {
             }
             else {
             }
+
             if ¬ (t286) {
             }
             else {
             }
+
             if ¬ (t287) {
             }
             else {
             }
+
             __cf_brk ← true
             __cf_lvl ← 0
             break
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         break
     }
+
     panic "unreachable"
 }
+
 @ public
 fn mul_256x128_to_254(mut types.Asm l_self, list<string> l_p, types.W f) → types.Tuple2_list_string__string {
     mut bool __cf_brk ← false
@@ -7227,47 +7860,59 @@ fn mul_256x128_to_254(mut types.Asm l_self, list<string> l_p, types.W f) → typ
                 break
                 break
             }
+
             if ¬ (t756) {
             }
             else {
             }
+
             if ¬ (t757) {
             }
             else {
             }
+
             if ¬ (t758) {
             }
             else {
             }
+
             if ¬ (t759) {
             }
             else {
             }
+
             __cf_brk ← true
             __cf_lvl ← 0
             break
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         break
     }
+
     panic "unreachable"
 }
+
 @ public
 fn decimal_sqrt() → string {
     mut string t0 ← ""
@@ -7522,48 +8167,59 @@ fn decimal_sqrt() → string {
     }
     else {
     }
+
     if ¬ (t367) {
     }
     else {
     }
+
     if ¬ (t368) {
     }
     else {
     }
+
     if ¬ (t369) {
     }
     else {
     }
+
     if ¬ (t370) {
     }
     else {
     }
+
     if ¬ (t371) {
     }
     else {
     }
+
     if ¬ (t372) {
     }
     else {
     }
+
     if ¬ (t373) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn asm_rd(mut types.Asm l_self) → string {
     mut string t0 ← ""
     t0 ← rd(mut l_self)
     return t0
 }
+
 @ public
 fn asm_p(mut types.Asm l_self) → string {
     mut string t0 ← ""
     t0 ← p(mut l_self)
     return t0
 }
+
 @ public
 fn asm_line__String(mut types.Asm l_self, string text) → void {
     mut string t5 ← ""
@@ -7571,12 +8227,14 @@ fn asm_line__String(mut types.Asm l_self, string text) → void {
     fn_line__String(mut l_self, t5)
     return
 }
+
 @ public
 fn asm_r(mut types.Asm l_self) → string {
     mut string t0 ← ""
     t0 ← r(mut l_self)
     return t0
 }
+
 @ public
 fn emit_negate__Asm(mut types.Asm e, list<string> p2) → list<string> {
     mut bool __cf_brk ← false
@@ -7687,30 +8345,38 @@ fn emit_negate__Asm(mut types.Asm e, list<string> p2) → list<string> {
             break
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         break
     }
+
     if ¬ (t177) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn negation() → string {
     mut string t0 ← ""
@@ -7802,28 +8468,35 @@ fn negation() → string {
     }
     else {
     }
+
     if ¬ (t46) {
     }
     else {
     }
+
     if ¬ (t47) {
     }
     else {
     }
+
     if ¬ (t48) {
     }
     else {
     }
+
     if ¬ (t49) {
     }
     else {
     }
+
     if ¬ (t50) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn emit_from_int__Asm(mut types.Asm e, list<string> p2) → list<string> {
     mut list<string> t0 ← []
@@ -7942,15 +8615,19 @@ fn emit_from_int__Asm(mut types.Asm e, list<string> p2) → list<string> {
         }
         else {
         }
+
         if ¬ (t204) {
         }
         else {
         }
+
         break
         break
     }
+
     panic "unreachable"
 }
+
 @ public
 fn from_integer() → string {
     mut string t0 ← ""
@@ -8038,34 +8715,42 @@ fn from_integer() → string {
     }
     else {
     }
+
     if ¬ (t44) {
     }
     else {
     }
+
     if ¬ (t45) {
     }
     else {
     }
+
     if ¬ (t46) {
     }
     else {
     }
+
     if ¬ (t47) {
     }
     else {
     }
+
     if ¬ (t48) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn slt(mut types.Asm l_self, types.W a, types.W b) → string {
     mut string t0 ← ""
     t0 ← less(mut l_self, a, b, "s64")
     return t0
 }
+
 @ public
 fn compare() → string {
     mut string t0 ← ""
@@ -8266,22 +8951,28 @@ fn compare() → string {
             }
             else {
             }
+
             break
             break
         }
+
         break
         break
     }
+
     if ¬ (t286) {
     }
     else {
     }
+
     if ¬ (t287) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn small(mut types.Asm l_self, types.W n, u64 d, u64 reciprocal) → types.Tuple2_W_W {
     mut bool __cf_brk ← false
@@ -8364,9 +9055,11 @@ fn small(mut types.Asm l_self, types.W n, u64 d, u64 reciprocal) → types.Tuple
             } else {
                 t24 ← null
             }
+
             if (t24) ≡ null {
                 break
             }
+
             i ← t24
             t32 ← rd(mut l_self)
             t34 ← rd(mut l_self)
@@ -8432,96 +9125,122 @@ fn small(mut types.Asm l_self, types.W n, u64 d, u64 reciprocal) → types.Tuple
                                 }
                                 else {
                                 }
+
                                 break
                             }
+
                             if __cf_brk {
                                 if __cf_lvl ≡ 0 {
                                     __cf_brk ← false
                                     break
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             if __cf_cont {
                                 if __cf_lvl ≡ 0 {
                                     __cf_cont ← false
                                     continue
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             break
                         }
+
                         if __cf_brk {
                             if __cf_lvl ≡ 0 {
                                 __cf_brk ← false
                                 break
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         if __cf_cont {
                             if __cf_lvl ≡ 0 {
                                 __cf_cont ← false
                                 continue
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         break
                     }
+
                     if __cf_brk {
                         if __cf_lvl ≡ 0 {
                             __cf_brk ← false
                             break
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     if __cf_cont {
                         if __cf_lvl ≡ 0 {
                             __cf_cont ← false
                             continue
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     break
                 }
+
                 if __cf_brk {
                     if __cf_lvl ≡ 0 {
                         __cf_brk ← false
                         break
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 if __cf_cont {
                     if __cf_lvl ≡ 0 {
                         __cf_cont ← false
                         continue
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 break
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             __cf_brk ← true
             __cf_lvl ← 0
             break
@@ -8530,22 +9249,27 @@ fn small(mut types.Asm l_self, types.W n, u64 d, u64 reciprocal) → types.Tuple
             break
             continue
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if true {
             mut signed __ri ← 0
             mut signed __rj ← quotient.length() - 1
@@ -8558,6 +9282,7 @@ fn small(mut types.Asm l_self, types.W n, u64 d, u64 reciprocal) → types.Tuple
                 __rj ↓
             }
         }
+
         high ← imm64(mut l_self, 0)
         t239 ← pack(mut l_self, quotient)
         t246 ← remainder
@@ -8567,8 +9292,10 @@ fn small(mut types.Asm l_self, types.W n, u64 d, u64 reciprocal) → types.Tuple
         return t0
         break
     }
+
     panic "unreachable"
 }
+
 @ public
 fn udiv_pow10(mut types.Asm l_self, types.W n, string k) → types.Tuple2_W_W {
     mut bool __cf_brk ← false
@@ -8665,9 +9392,11 @@ fn udiv_pow10(mut types.Asm l_self, types.W n, string k) → types.Tuple2_W_W {
             } else {
                 t52 ← null
             }
+
             if (t52) ≡ null {
                 break
             }
+
             power ← t52
             l_label ← label(mut l_self)
 
@@ -8691,47 +9420,58 @@ fn udiv_pow10(mut types.Asm l_self, types.W n, string k) → types.Tuple2_W_W {
                 break
                 break
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if ¬ (t230) {
             }
             else {
             }
+
             __cf_brk ← true
             __cf_lvl ← 0
             break
             continue
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         divisor ← pow10(mut l_self, k)
         t107 ← udivmod(mut l_self, n, divisor)
         q ← t107.f0
@@ -8763,11 +9503,13 @@ fn udiv_pow10(mut types.Asm l_self, types.W n, string k) → types.Tuple2_W_W {
                     } else {
                         t174 ← null
                     }
+
                     if (t174) ≡ null {
                         __cf_brk ← true
                         __cf_lvl ← 0
                         break
                     }
+
                     for ∞ {
                         for ∞ {
                             power_2 ← t174.f0
@@ -8793,104 +9535,131 @@ fn udiv_pow10(mut types.Asm l_self, types.W n, string k) → types.Tuple2_W_W {
 
                                 if (t174) ≡ null {
                                 }
+
                                 __cf_cont ← true
                                 __cf_lvl ← 3
                                 break
                                 break
                             }
+
                             if __cf_brk {
                                 if __cf_lvl ≡ 0 {
                                     __cf_brk ← false
                                     break
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             if __cf_cont {
                                 if __cf_lvl ≡ 0 {
                                     __cf_cont ← false
                                     continue
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             break
                         }
+
                         if __cf_brk {
                             if __cf_lvl ≡ 0 {
                                 __cf_brk ← false
                                 break
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         if __cf_cont {
                             if __cf_lvl ≡ 0 {
                                 __cf_cont ← false
                                 continue
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         break
                     }
+
                     if __cf_brk {
                         if __cf_lvl ≡ 0 {
                             __cf_brk ← false
                             break
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     if __cf_cont {
                         if __cf_lvl ≡ 0 {
                             __cf_cont ← false
                             continue
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     if (t174) ≡ null {
                     }
+
                     break
                 }
+
                 if __cf_brk {
                     if __cf_lvl ≡ 0 {
                         __cf_brk ← false
                         break
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 if __cf_cont {
                     if __cf_lvl ≡ 0 {
                         __cf_cont ← false
                         continue
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 __cf_brk ← true
                 __cf_lvl ← 0
                 break
                 continue
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             t225 ← done
             place(mut l_self, t225)
             t233 ← false
@@ -8904,38 +9673,48 @@ fn udiv_pow10(mut types.Asm l_self, types.W n, string k) → types.Tuple2_W_W {
             return t0
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         break
     }
+
     if ¬ (t231) {
     }
     else {
     }
+
     if ¬ (t232) {
     }
     else {
     }
+
     if ¬ (t233) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn store() → string {
     mut string t0 ← ""
@@ -9189,20 +9968,25 @@ fn store() → string {
     }
     else {
     }
+
     if ¬ (t454) {
     }
     else {
     }
+
     if ¬ (t455) {
     }
     else {
     }
+
     if ¬ (t456) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn to_integer() → string {
     mut bool __cf_brk ← false
@@ -9586,65 +10370,82 @@ fn to_integer() → string {
                     }
                     else {
                     }
+
                     if ¬ (t679) {
                     }
                     else {
                     }
+
                     break
                     break
                 }
+
                 __cf_brk ← true
                 __cf_lvl ← 0
                 break
                 break
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         break
         break
     }
+
     if ¬ (t680) {
     }
     else {
     }
+
     if ¬ (t681) {
     }
     else {
     }
+
     panic "unreachable"
 }
+
 @ public
 fn decimal_asm_library() → string {
     mut bool __cf_brk ← false
@@ -9712,11 +10513,13 @@ fn decimal_asm_library() → string {
                                                     } else {
                                                         t17 ← null
                                                     }
+
                                                     if (t17) ≡ null {
                                                         __cf_brk ← true
                                                         __cf_lvl ← 0
                                                         break
                                                     }
+
                                                     function ← t17
                                                     text ← text + ci_char_to_string(10)
                                                     t26 ← function
@@ -9726,208 +10529,264 @@ fn decimal_asm_library() → string {
                                                     break
                                                     break
                                                 }
+
                                                 if __cf_brk {
                                                     if __cf_lvl ≡ 0 {
                                                         __cf_brk ← false
                                                         break
                                                     }
+
                                                     __cf_lvl ← __cf_lvl - 1
                                                     break
                                                 }
+
                                                 if __cf_cont {
                                                     if __cf_lvl ≡ 0 {
                                                         __cf_cont ← false
                                                         continue
                                                     }
+
                                                     __cf_lvl ← __cf_lvl - 1
                                                     break
                                                 }
+
                                                 __cf_brk ← true
                                                 __cf_lvl ← 9
                                                 break
                                                 continue
                                             }
+
                                             if __cf_brk {
                                                 if __cf_lvl ≡ 0 {
                                                     __cf_brk ← false
                                                     break
                                                 }
+
                                                 __cf_lvl ← __cf_lvl - 1
                                                 break
                                             }
+
                                             if __cf_cont {
                                                 if __cf_lvl ≡ 0 {
                                                     __cf_cont ← false
                                                     continue
                                                 }
+
                                                 __cf_lvl ← __cf_lvl - 1
                                                 break
                                             }
+
                                             t0 ← text
                                             return t0
                                             break
                                         }
+
                                         if __cf_brk {
                                             if __cf_lvl ≡ 0 {
                                                 __cf_brk ← false
                                                 break
                                             }
+
                                             __cf_lvl ← __cf_lvl - 1
                                             break
                                         }
+
                                         if __cf_cont {
                                             if __cf_lvl ≡ 0 {
                                                 __cf_cont ← false
                                                 continue
                                             }
+
                                             __cf_lvl ← __cf_lvl - 1
                                             break
                                         }
+
                                         break
                                     }
+
                                     if __cf_brk {
                                         if __cf_lvl ≡ 0 {
                                             __cf_brk ← false
                                             break
                                         }
+
                                         __cf_lvl ← __cf_lvl - 1
                                         break
                                     }
+
                                     if __cf_cont {
                                         if __cf_lvl ≡ 0 {
                                             __cf_cont ← false
                                             continue
                                         }
+
                                         __cf_lvl ← __cf_lvl - 1
                                         break
                                     }
+
                                     break
                                 }
+
                                 if __cf_brk {
                                     if __cf_lvl ≡ 0 {
                                         __cf_brk ← false
                                         break
                                     }
+
                                     __cf_lvl ← __cf_lvl - 1
                                     break
                                 }
+
                                 if __cf_cont {
                                     if __cf_lvl ≡ 0 {
                                         __cf_cont ← false
                                         continue
                                     }
+
                                     __cf_lvl ← __cf_lvl - 1
                                     break
                                 }
+
                                 break
                             }
+
                             if __cf_brk {
                                 if __cf_lvl ≡ 0 {
                                     __cf_brk ← false
                                     break
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             if __cf_cont {
                                 if __cf_lvl ≡ 0 {
                                     __cf_cont ← false
                                     continue
                                 }
+
                                 __cf_lvl ← __cf_lvl - 1
                                 break
                             }
+
                             break
                         }
+
                         if __cf_brk {
                             if __cf_lvl ≡ 0 {
                                 __cf_brk ← false
                                 break
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         if __cf_cont {
                             if __cf_lvl ≡ 0 {
                                 __cf_cont ← false
                                 continue
                             }
+
                             __cf_lvl ← __cf_lvl - 1
                             break
                         }
+
                         break
                     }
+
                     if __cf_brk {
                         if __cf_lvl ≡ 0 {
                             __cf_brk ← false
                             break
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     if __cf_cont {
                         if __cf_lvl ≡ 0 {
                             __cf_cont ← false
                             continue
                         }
+
                         __cf_lvl ← __cf_lvl - 1
                         break
                     }
+
                     break
                 }
+
                 if __cf_brk {
                     if __cf_lvl ≡ 0 {
                         __cf_brk ← false
                         break
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 if __cf_cont {
                     if __cf_lvl ≡ 0 {
                         __cf_cont ← false
                         continue
                     }
+
                     __cf_lvl ← __cf_lvl - 1
                     break
                 }
+
                 break
             }
+
             if __cf_brk {
                 if __cf_lvl ≡ 0 {
                     __cf_brk ← false
                     break
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             if __cf_cont {
                 if __cf_lvl ≡ 0 {
                     __cf_cont ← false
                     continue
                 }
+
                 __cf_lvl ← __cf_lvl - 1
                 break
             }
+
             break
         }
+
         if __cf_brk {
             if __cf_lvl ≡ 0 {
                 __cf_brk ← false
                 break
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         if __cf_cont {
             if __cf_lvl ≡ 0 {
                 __cf_cont ← false
                 continue
             }
+
             __cf_lvl ← __cf_lvl - 1
             break
         }
+
         break
     }
+
     panic "unreachable"
 }
