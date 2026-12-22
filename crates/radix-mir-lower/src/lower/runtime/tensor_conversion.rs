@@ -472,7 +472,7 @@ impl FunctionBuilder<'_> {
                             _ => None,
                         };
                         let dim = if let Some(direct) = direct {
-                            direct
+                            self.coerce_shape_extent_dimension(direct, span)?
                         } else {
                             let numerus = self.types.primitive(Primitive::Int);
                             if self.body_index_contains_runtime_extent(
@@ -536,6 +536,43 @@ impl FunctionBuilder<'_> {
         };
 
         Some(self.construct_temp(MirAggregateKind::Array, MirAggregateFields::Ordered(fields), shape_ty, span))
+    }
+
+    /// Fit a runtime extent binding into the shape buffer's `numerus` element carrier.
+    ///
+    /// A `size` witness may be backed by an unsigned binding (`unsigned`/`u64`) whose
+    /// full range is not widening-assignable to `numerus`; the runtime conversion keeps
+    /// the checked store into the shape list instead of passing a mismatched local type.
+    fn coerce_shape_extent_dimension(&mut self, operand: MirOperand, span: Span) -> Option<MirOperand> {
+        let shape_element = MirType::semantic(self.types.primitive(Primitive::Int));
+        let source_ty = match &operand {
+            MirOperand::Place(place) => self.place_ty(place),
+            _ => return Some(operand),
+        };
+        let Some(source_ty) = source_ty else {
+            return Some(operand);
+        };
+        if self
+            .types
+            .is_assignable(source_ty.semantic_id(), shape_element.semantic_id())
+        {
+            return Some(operand);
+        }
+        Some(self.runtime_call_value(
+            MirIntrinsic::Convert(MirConversion {
+                store: None,
+                flavor: MirConversionFlavor::Runtime,
+                source_ty,
+                target_ty: shape_element,
+                params: Vec::new(),
+                recovery: None,
+                recovery_block: None,
+                struct_defaults: Vec::new(),
+            }),
+            vec![operand],
+            shape_element,
+            span,
+        ))
     }
 
     /// Lower a zero-value-argument tensor reshape using the analyzed result type's shape.

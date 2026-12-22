@@ -6,7 +6,7 @@ import from "norma:console"
 
 main {
     let list<b8> raw ← |01 00 fc 03 02 00 a8 00|
-    let unsigned[32] rows ← 2
+    let unsigned rows ← 2
     let size A ← rows
     let size B ← 4
     let tensor<unsigned[6], [size A, size B]> t ← raw ↦ tensor<unsigned[6], [size A, size B]> via le
