@@ -326,3 +326,73 @@ fn tensor_to_matrix_conversio_lowers_once_the_element_lista_is_interned() {
         "the flatten carrier must be the pre-interned lista<f32>"
     );
 }
+
+#[test]
+fn runtime_extent_shape_coerces_unsigned_but_not_numerus() {
+    for primitive in [Primitive::Unsigned, Primitive::Int] {
+        let mut types = TypeTable::new();
+        let numerus = types.primitive(Primitive::Int);
+        let extent_ty = types.primitive(primitive);
+        let lista = types.ensure_array(numerus);
+        let element = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+        let binding = DefId(42);
+        let axis = types.intern_index(IndexExpr::Runtime(RuntimeExtentId::ScalarBinding(binding)));
+        let shape = types.intern_index(IndexExpr::Tuple(vec![axis]));
+        let tensor = types.tensor_with_shape(element, shape);
+        let mut builder = FunctionBuilder::new(&types);
+        builder.add_test_binding(binding, MirType::semantic(extent_ty), false);
+        let extent = MirOperand::Place(MirPlace::local(builder.bindings[&binding].local));
+        let block = builder.fresh_block(Span::default());
+        builder.switch_to(block);
+        builder
+            .lower_lista_to_tensor_shape_with_expression(
+                MirOperand::Constant(MirConstant::Int(0)),
+                tensor,
+                None,
+                Span::default(),
+                false,
+            )
+            .expect("runtime shape lowers");
+        assert!(builder.errors.is_empty(), "{:?}", builder.errors);
+        let statements = &builder.blocks[block.0 as usize].statements;
+        let conversions: Vec<_> = statements
+            .iter()
+            .filter_map(|statement| match &statement.kind {
+                MirStatementKind::RuntimeCall { destination: Some(destination), call }
+                    if matches!(call.intrinsic, MirIntrinsic::Convert(_)) =>
+                {
+                    Some((destination, call))
+                }
+                _ => None,
+            })
+            .collect();
+        let expected_axis = if primitive == Primitive::Unsigned {
+            assert_eq!(conversions.len(), 1);
+            let (destination, call) = conversions[0];
+            let MirIntrinsic::Convert(conversion) = &call.intrinsic else {
+                unreachable!()
+            };
+            assert_eq!(conversion.flavor, MirConversionFlavor::Runtime);
+            assert_eq!(conversion.source_ty, MirType::semantic(extent_ty));
+            assert_eq!(conversion.target_ty, MirType::semantic(numerus));
+            assert_eq!(call.args, vec![extent]);
+            let radix_mir::MirPlaceBase::Temp(temp) = destination.base else {
+                panic!("conversion must write a temp")
+            };
+            assert!(destination.projections.is_empty());
+            MirOperand::Temp(temp)
+        } else {
+            assert!(conversions.is_empty(), "numerus must not be converted");
+            extent
+        };
+        assert!(
+            statements.iter().any(|statement| matches!(&statement.kind,
+                MirStatementKind::Construct { aggregate, .. }
+                    if aggregate.ty == MirType::semantic(lista)
+                        && matches!(&aggregate.fields, MirAggregateFields::Ordered(fields)
+                            if matches!(fields.as_slice(), [MirAggregateItem::Operand(axis)] if *axis == expected_axis))
+            )),
+            "shape must contain the expected extent"
+        );
+    }
+}
