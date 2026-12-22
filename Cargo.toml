@@ -4,6 +4,7 @@ members = [
     "runtime/clif",
     "crates/handroll",
     "crates/radix-sexp",
+    "crates/radix-wire",
     "crates/faber-leaf",
     "crates/faber-emitter-protocol",
     "crates/radix-device-core",
@@ -82,6 +83,7 @@ default-members = [
     "runtime/clif",
     "crates/handroll",
     "crates/radix-sexp",
+    "crates/radix-wire",
     "crates/faber-leaf",
     "crates/faber-emitter-protocol",
     "crates/radix-device-core",
@@ -134,6 +136,7 @@ default-members = [
 [workspace.dependencies]
 handroll = { path = "crates/handroll" }
 radix-sexp = { path = "crates/radix-sexp" }
+radix-wire = { path = "crates/radix-wire" }
 
 # Workspace-wide clippy enforcement. Every crate inherits this via
 # `[lints] workspace = true` in its own Cargo.toml. Per-crate overrides

@@ -1,0 +1,13 @@
+[package]
+name = "radix-wire"
+version = "0.84.0"
+edition = "2024"
+description = "Shared IR wire-protocol crate: envelopes, feature tags, Format-2 keyed records, and BFAB v1 version/index helpers"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+radix-sexp = { workspace = true }
+
+[lints]
+workspace = true
