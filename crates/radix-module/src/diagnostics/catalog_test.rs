@@ -269,6 +269,7 @@ fn warning_codes_are_stable() {
         (WarningKind::LargeHeaderComment, "WARN049"),
         (WarningKind::LicenseComment, "WARN050"),
         (WarningKind::UnitStepUnboundedLoop, "WARN051"),
+        (WarningKind::PreferMembership, "WARN052"),
     ];
     for (kind, expected_code) in &cases {
         let spec = semantic_spec(SemanticErrorKind::Warning(*kind));

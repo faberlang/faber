@@ -180,7 +180,8 @@ const fn diagnostic_groups_for(
         | DiagnosticId::RedundantMemberPublic
         | DiagnosticId::RedundantValueEquality
         | DiagnosticId::LargeHeaderComment
-        | DiagnosticId::UnitStepUnboundedLoop => DiagnosticGroups::STYLE,
+        | DiagnosticId::UnitStepUnboundedLoop
+        | DiagnosticId::PreferMembership => DiagnosticGroups::STYLE,
         _ => DiagnosticGroups::NONE,
     };
     if let Some(spec) = deprecation {
@@ -2238,6 +2239,7 @@ define_diagnostic_registry! {
     (LargeHeaderComment, "W0070", Warning),
     (LicenseComment, "W0071", Warning),
     (UnitStepUnboundedLoop, "W0072", Warning),
+    (PreferMembership, "W0073", Warning),
 }
 
 impl DiagnosticId {

@@ -8221,6 +8221,10 @@ help = "move the license notice to a `+++ license <type>` section (e.g. `+++ lic
 message = "this `for ∞` loop walks `{counter}` by unit steps over a known range"
 help = "write `{suggestion}`: a bounded range can be unrolled and spread across kernel thread lanes; the outer `mut {counter}` can then be removed unless code after the loop reads it"
 
+[diagnostics.W0073]
+message = "repeated comparisons against the same value can use `{operator}`"
+help = "replace with `{suggestion}`"
+
 [diagnostics.ERR001]
 message = "file not found"
 help = "Verify that the path exists and is accessible."

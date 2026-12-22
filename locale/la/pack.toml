@@ -7901,6 +7901,10 @@ help = "notitiam licentiae in sectionem `+++ license <type>` (e.g. `+++ license 
 message = "haec iteratio `itera ∞` `{counter}` gradibus singulis per intervallum notum ducit"
 help = "scribe `{suggestion}`: intervallum finitum explicari et per vias filorum nuclei distribui potest; `varia {counter}` exterius tum removeri potest, nisi codex post iterationem id legit"
 
+[diagnostics.W0073]
+message = "comparationes iteratae contra eundem valorem `{operator}` uti possunt"
+help = "substitue per `{suggestion}`"
+
 [diagnostics.ERR001]
 message = "tabula non inventa"
 help = "Inspice utrum via exstat et adiri possit."

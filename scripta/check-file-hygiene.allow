@@ -44,7 +44,7 @@
 4654 crates/radix-device-core/src/span.rs
 2695 crates/radix-device-cuda/src/system.rs
 2468 crates/radix-device-metal/src/lib.rs
-2360 crates/radix-diagnostics/src/registry.rs
+2362 crates/radix-diagnostics/src/registry.rs
 2553 crates/radix-hir-faber/src/types.rs
 2911 crates/radix-hir-fhir/src/type_form_validation.rs
 6440 crates/radix-hir-fhir/src/validate.rs
@@ -127,9 +127,9 @@
 4202 crates/radix-program/src/mir/link.rs
 4033 crates/radix-program/src/mir/lower.rs
 3160 crates/radix-program/src/mir/lower_package.rs
-2232 crates/radix-semantic/src/catalog_semantic.rs
+2239 crates/radix-semantic/src/catalog_semantic.rs
 2538 crates/radix-semantic/src/file_interface.rs
-2097 crates/radix-semantic/src/lib.rs
+2107 crates/radix-semantic/src/lib.rs
 4983 crates/radix-semantic/src/locale.rs
 4707 crates/radix-semantic/src/lower/expr.rs
 2064 crates/radix-semantic/src/lower/mod.rs
