@@ -217,6 +217,12 @@ const makeSessionRoutes = (d, s, p) => (ans) => ({
   },
 });
 
+// Omitted session routes inherit the enclosing host routes.
+const inherited = inst.createSession({ onDiagnostic: () => {} });
+inherited.answer("counter:inc", "2");
+assert.equal(state.get("count"), 2);
+inst.answer("counter:inc", "-2");
+
 const sessA = inst.createSession({ routes: makeSessionRoutes(domA, stateA, pendingA), onDiagnostic: (l) => diagA.push(l) });
 const sessB = inst.createSession({ routes: makeSessionRoutes(domB, stateB, pendingB), onDiagnostic: (l) => diagB.push(l) });
 

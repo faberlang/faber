@@ -1,5 +1,3 @@
-Document internal-only cc fast multi-return registers
+Fix wasm session isolation and cyclic aggregate equality
 
-State in emitters/isa docs and lowering comments that register returns
-beyond SysV's two-GPR class are internal-only and not C-ABI compatible,
-and pin the accepted export and register placement in verify.py.
+Guard recursive comparisons and preserve host session configuration.

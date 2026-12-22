@@ -101,3 +101,11 @@ verification with altered input, and integer widths through 512 bits.
 python3 emitters/wasm/tests/verify.py          # fixtures + contract + seams_host.mjs
 node emitters/wasm/tests/seams_host.mjs        # GAP-HOST-2 seam proofs alone
 ```
+
+### Session callbacks
+
+`session.withSession(fn)` is synchronous: do not return a promise or schedule
+work that uses session state after the callback returns. Async functions are
+rejected before invocation. Use `session.answer` from asynchronous callbacks
+to enter the session separately. Sessions without their own routes inherit
+the enclosing host's routes.
