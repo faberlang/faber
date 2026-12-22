@@ -953,3 +953,10 @@ functio f(textus pat) → signatus {
 "#;
     lower_source(source, &["f"]).expect("regex text failure widens into the mixed catch");
 }
+
+#[test]
+fn failable_promise_field_storage_lowers() {
+    let source = include_str!("../../../../corpus/behavior/typecheck/accepts-failable-promise-field-storage/main.fab");
+    with_lowered_in("la", corpus_body(source), |_| {})
+        .unwrap_or_else(|errors| panic!("failable promise field MIR failed: {errors:?}"));
+}
