@@ -39,7 +39,7 @@ them all, a \texttt{skip} skips them all. The body of a suite holds hooks,
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Putting other statements in the suite (\texttt{E0250}):}
-        \texttt{let int y ← 1} between cases is refused; hooks, cases and
+        \texttt{let signed y ← 1} between cases is refused; hooks, cases and
         nested suites only.
   \item \textbf{Naming the suite with an identifier (\texttt{E0149}):}
         \texttt{describe foo \{ ... \}} is refused; the name is a string

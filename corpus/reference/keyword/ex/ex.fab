@@ -38,7 +38,7 @@ extraction as well as import and iteration.
 \begin{itemize}
   \item \textbf{Naming a field the value lacks (\texttt{E0548} /
         \texttt{E0543}):} a class without that field is \texttt{E0548}, and a
-        value that has no fields at all, such as an \texttt{int}, is
+        value that has no fields at all, such as a \texttt{signed}, is
         \texttt{E0543}.
   \item \textbf{Assigning to an extracted \texttt{let} name
         (\texttt{E1502}):} extract with \texttt{mut} if it must change.

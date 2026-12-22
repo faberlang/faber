@@ -29,8 +29,8 @@ list into it.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Give the destination its type: \texttt{let list<int> xs ← [1, 2, 3]},
-        or \texttt{let list<int> v ← empty} for an empty list.
+  \item Give the destination its type: \texttt{let list<signed> xs ← [1, 2, 3]},
+        or \texttt{let list<signed> v ← empty} for an empty list.
   \item Choose the read by what a missing position means: \texttt{xs[i]} when
         the index is known to be valid, \texttt{xs.get(i)} for
         \texttt{T ∪ none}, \texttt{xs.at(i)} to report on the error channel.

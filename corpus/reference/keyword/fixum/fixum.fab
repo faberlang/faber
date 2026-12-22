@@ -28,9 +28,9 @@ from other constants. Run-time values are a different kind of binding:
 \subsection*{Recommended Patterns}
 \begin{itemize}
   \item Declare a module constant with its type and a compile-time value:
-        \texttt{const int FACTOR = 10}.
-  \item Derive constants from constants, \texttt{const int B = A * 3}, and put
-        a type-level constant in a class as \texttt{const int Z = 1}, read as
+        \texttt{const signed FACTOR = 10}.
+  \item Derive constants from constants, \texttt{const signed B = A * 3}, and put
+        a type-level constant in a class as \texttt{const signed Z = 1}, read as
         \texttt{P.Z}.
   \item Use \texttt{const size N = 64} for a static dimension, and
         \texttt{let} or \texttt{mut} for anything computed at run time.
@@ -42,12 +42,12 @@ from other constants. Run-time values are a different kind of binding:
         run-time \texttt{const} was retired; write \texttt{=}, or use
         \texttt{let}.
   \item \textbf{A value known only at run time (\texttt{E1632}):}
-        \texttt{const int N = f()} is not a compile-time constant.
+        \texttt{const signed N = f()} is not a compile-time constant.
   \item \textbf{Assigning to a constant (\texttt{E1499} /
         \texttt{E1498}):} neither a module constant nor a class constant can
         be stored to.
   \item \textbf{Run-time state at module level (\texttt{E1642}):}
-        \texttt{let int x ← 5} outside \texttt{main} does not exist; a module
+        \texttt{let signed x ← 5} outside \texttt{main} does not exist; a module
         holds constants and declarations.
 \end{itemize}
 

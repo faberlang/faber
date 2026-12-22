@@ -29,7 +29,7 @@ marker is spelled \texttt{mut} in English and \texttt{in} in Latin.
   \item Echo the marker at the call, \texttt{summa(mut xs)}, so the writable
         argument is visible at the call site.
   \item Use it for an in-place update of a scalar or a container:
-        \texttt{fn bump(mut int n) → void \{ n ↑ \}}.
+        \texttt{fn bump(mut signed n) → void \{ n ↑ \}}.
   \item Return a value instead when the function has a single result; reserve
         \texttt{mut} for state the caller already owns.
 \end{itemize}

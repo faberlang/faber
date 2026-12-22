@@ -28,11 +28,11 @@ restricts writes only. Output and other host effects are still allowed, so
 \begin{itemize}
   \item Mark inspection functions and methods \texttt{readonly} so a caller
         knows the arguments and the receiver are left alone:
-        \texttt{fn peek() readonly → int}.
+        \texttt{fn peek() readonly → signed}.
   \item Compute with fresh locals inside the body, as \texttt{inspect} does
-        with \texttt{mut int y ← x}.
+        with \texttt{mut signed y ← x}.
   \item On a closure, write the qualifier in the type and on the literal:
-        \texttt{() capture readonly → int}.
+        \texttt{() capture readonly → signed}.
 \end{itemize}
 
 \subsection*{Common Mistakes}

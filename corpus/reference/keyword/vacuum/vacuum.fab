@@ -39,7 +39,7 @@ is the absent member of a nullable union and \texttt{null} is its value, while
         \texttt{return null}, in a \texttt{void} function does not match its
         signature.
   \item \textbf{Binding the result (\texttt{E0900}):}
-        \texttt{let int x ← log("a")} has no value to store.
+        \texttt{let signed x ← log("a")} has no value to store.
   \item \textbf{Confusing it with the empty collection (\texttt{E1339}):}
         \texttt{empty} is the initializer for a typed collection, not a void
         value; \texttt{let \_ z ← empty} has no declared type to take.

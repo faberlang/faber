@@ -20,9 +20,10 @@ diagnostics = ["E1765"]
 \subsection*{Model}
 \texttt{type N = T} is a definition: it gives a new name to an existing type
 expression, $N :\equiv T$, and the two are interchangeable everywhere. The alias
-is transparent, so \texttt{type Meters = int} and \texttt{type Feet = int} are
-the same type, and the checker will not stop one being passed for the other. A
-nominal type needs a \texttt{class}. An alias may take parameters,
+is transparent, so \texttt{type Meters = signed} and \texttt{type Feet = signed} are
+the same type, and the checker will not stop one being passed for the other.
+These examples choose \texttt{signed} for values that can be negative; use
+\texttt{unsigned} when the domain is nonnegative. A nominal type needs a \texttt{class}. An alias may take parameters,
 \texttt{type Pair<T> = tuple<T, T>}, and angle brackets instantiate any generic
 type. The union \texttt{A ∪ B} is a type whose values are those of either side,
 and \texttt{T ∪ none} is the nullable form. \texttt{object} (Latin
@@ -31,7 +32,7 @@ the same warning (\texttt{W0023}).
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Shorten a long type once: \texttt{type Index = map<string, int>}.
+  \item Shorten a long type once: \texttt{type Index = map<string, signed>}.
   \item Name a nullable shape: \texttt{type NomenOptivum = string ∪ none}.
   \item Parameterize an alias when the shape repeats over a type:
         \texttt{type Pair<T> = tuple<T, T>}.
@@ -39,12 +40,12 @@ the same warning (\texttt{W0023}).
 
 \subsection*{Common Mistakes}
 \begin{itemize}
-  \item \textbf{Expecting a distinct type:} two aliases of \texttt{int}
+  \item \textbf{Expecting a distinct type:} two aliases of \texttt{signed}
         convert silently; use a \texttt{class} for a nominal type.
   \item \textbf{Using the wrong operator (\texttt{E0255}):}
-        \texttt{type Meters ← int}; an alias is a fact and takes \texttt{=}.
+        \texttt{type Meters ← signed}; an alias is a fact and takes \texttt{=}.
   \item \textbf{Giving the wrong number of arguments (\texttt{E1700}):}
-        \texttt{Pair} or \texttt{Pair<int, int>} for a one-parameter alias.
+        \texttt{Pair} or \texttt{Pair<signed, signed>} for a one-parameter alias.
   \item \textbf{Defining a cycle or a repeat (\texttt{E0581},
         \texttt{E0559}):} \texttt{type Loop = Loop}, or two aliases with one
         name.

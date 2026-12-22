@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "package"
 canonical = false
 summary = "A sibling failable function returning a record lowers as a try_call and its success and error arms both run."
-syntax = "let <namespace>.<class> <name> ← <namespace>.<failable-fn>(<int>) | fac { … } cape <err> { … }"
+syntax = "let <namespace>.<class> <name> ← <namespace>.<failable-fn>(<signed>) | fac { … } cape <err> { … }"
 related = ["importa", "functio", "⇥", "fac", "cape"]
 locale = "en"
 

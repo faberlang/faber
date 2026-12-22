@@ -40,8 +40,8 @@ await.
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Using the call as the value (\texttt{E0877}):}
-        \texttt{let int x ← f()} stores a \texttt{async<int>} in an
-        \texttt{int}; consume it with \texttt{↢} first.
+        \texttt{let signed x ← f()} stores a \texttt{async<signed>} in a
+        \texttt{signed}; consume it with \texttt{↢} first.
   \item \textbf{Awaiting outside an asynchronous context
         (\texttt{E1073}, \texttt{E0833}):} \texttt{await} and \texttt{↢}
         need an \texttt{async} function or \texttt{main async}.

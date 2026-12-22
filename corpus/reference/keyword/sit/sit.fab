@@ -31,7 +31,7 @@ a \texttt{let} container cannot be changed through its name, either.
   \item Make \texttt{let} the default binding and reach for \texttt{mut} only
         when a value really changes.
   \item Use \texttt{let \_ x ← expr} to infer the type, or name it,
-        \texttt{let int x ← expr}, when it documents the code.
+        \texttt{let signed x ← expr}, when it documents the code.
   \item Declare first and assign once when the value depends on a branch.
 \end{itemize}
 

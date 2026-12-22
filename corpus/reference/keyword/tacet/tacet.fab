@@ -45,7 +45,7 @@ needed — such as inline fault recovery (\texttt{f() $\bot$ pass}) or a
         rejected for a path without a return.
   \item \textbf{Binding \texttt{pass} to a non-\texttt{void} slot
         (\texttt{E0900}):} \texttt{pass} has type \texttt{void}, so
-        \texttt{let int x $\leftarrow$ pass} is a type mismatch.
+        \texttt{let signed x $\leftarrow$ pass} is a type mismatch.
   \item \textbf{Using it in an AIR-lane function (\texttt{E1624}):}
         \texttt{pass} is outside the v1 AIR subset.
 \end{itemize}

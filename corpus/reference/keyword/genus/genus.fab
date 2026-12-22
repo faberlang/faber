@@ -28,8 +28,8 @@ the type.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Write a modifier on every field, \texttt{mut int x}, and give defaults
-        with \texttt{=}: \texttt{mut int aetas = 0}.
+  \item Write a modifier on every field, \texttt{mut signed x}, and give defaults
+        with \texttt{=}: \texttt{mut signed aetas = 0}.
   \item Construct by naming the class and its fields:
         \texttt{Persona \{ nomen ← "Marcus" \}}, then override defaults only
         where needed.
@@ -40,8 +40,8 @@ the type.
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{A field without a modifier, or a removed one
-        (\texttt{E0295} / \texttt{E0320}):} a bare \texttt{int x} and
-        \texttt{static int y} are both refused.
+        (\texttt{E0295} / \texttt{E0320}):} a bare \texttt{signed x} and
+        \texttt{static signed y} are both refused.
   \item \textbf{A construction that does not match the fields
         (\texttt{E0536} / \texttt{E0546}):} leaving out a required field, or
         naming one the class does not have.

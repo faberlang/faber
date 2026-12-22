@@ -21,7 +21,7 @@ diagnostics = ["E1765"]
 A relational heading is a finite set of attributes, each a pair of a name and a
 domain. Inside a \texttt{schema} body every \texttt{column} contributes one such
 attribute: a type, the public name, and optionally a source name after a colon,
-\texttt{column int age : years}. The alias maps the public attribute onto a
+\texttt{column signed age : years}. The alias maps the public attribute onto a
 differently named source column. A column that may be absent has the nullable
 domain $T \cup \mathrm{none}$, written \texttt{string ∪ none}. Columns are
 metadata: they describe a heading and produce no runtime value. The feature is

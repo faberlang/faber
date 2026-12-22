@@ -23,8 +23,8 @@ $E = \{\, m_1, \dots, m_n \,\}$, each with a discriminant in
 $\mathbb{Z}$: the declaration order by default, or the number written after
 \texttt{=}. The members carry no data, which separates an enum from a
 \texttt{union}, whose variants carry payloads. Members compare by
-discriminant, and \texttt{c ↦ int} yields it. The reverse, \texttt{n ↦ E},
-needs the conversion as well; an enum is never an \texttt{int} implicitly.
+discriminant, and \texttt{c ↦ signed} yields it. The reverse, \texttt{n ↦ E},
+needs the conversion as well; an enum is never a \texttt{signed} implicitly.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
@@ -44,7 +44,7 @@ needs the conversion as well; an enum is never an \texttt{int} implicitly.
         \texttt{switch} or \texttt{match} over an enum without
         \texttt{default} must list every member.
   \item \textbf{Mixing an enum with an integer (\texttt{E0877}):}
-        \texttt{let int n ← c} needs \texttt{c ↦ int}.
+        \texttt{let signed n ← c} needs \texttt{c ↦ signed}.
   \item \textbf{Expecting a payload on a member:} members hold no fields; use
         a \texttt{union} when they must. A repeated member name is
         \texttt{E0559}.

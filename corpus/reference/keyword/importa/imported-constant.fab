@@ -5,7 +5,7 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "importa_decl", "importa_sugar", "named_import", "fixum_decl", "type_annotation", "owned_type", "base_type", "multiplicative_expr", "member_suffix", "incipit_stmt", "nota_stmt", "expression", "literal"]
 category = "package"
 canonical = false
-summary = "An imported constant folds in a module constant initializer: const int D = constantia.BASE * 2."
+summary = "An imported constant folds in a module constant initializer: const signed D = constantia.BASE * 2."
 syntax = "const <type> <name> = <namespace>.<CONST> <op> <expression>"
 related = ["importa", "fixum", "publica"]
 locale = "en"

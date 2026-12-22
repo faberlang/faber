@@ -44,7 +44,7 @@ of integers too.
 \begin{itemize}
   \item Test for absence with \texttt{x ⊨ none} and for presence with
         \texttt{x ⊭ none}; the null value itself is \texttt{null}.
-  \item Dispatch on a dynamic value with \texttt{if v ⊨ int \{ ... \}} and read
+  \item Dispatch on a dynamic value with \texttt{if v ⊨ signed \{ ... \}} and read
         the narrowed name inside the branch.
   \item Compare values with the equality family (\texttt{≡}, \texttt{≢}), as in
         \texttt{enabled ≡ true}, never with \texttt{⊨}.
@@ -53,12 +53,12 @@ of integers too.
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Writing the retired word (\texttt{E1886}):}
-        \texttt{x is int} and \texttt{x not is int} are refused; the
+        \texttt{x is signed} and \texttt{x not is signed} are refused; the
         diagnostic names \texttt{⊨} and \texttt{⊭}.
   \item \textbf{Putting a value on the right (\texttt{E0420}):}
         \texttt{x ⊨ 3} tests types; use \texttt{x ≡ 3} for a value.
   \item \textbf{Putting a type on the right of an equality (\texttt{E0505}):}
-        \texttt{x ≡ int} is not a comparison, because a type name alone is not
+        \texttt{x ≡ signed} is not a comparison, because a type name alone is not
         a value.
   \item \textbf{Expecting element types to be tested:} for a boxed list the
         test checks the list shape only.

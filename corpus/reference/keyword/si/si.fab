@@ -37,7 +37,7 @@ truthiness conversion from numbers or text. Written next to each other, two
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{A non-Boolean condition (\texttt{E0877}):}
-        \texttt{if x \{ ... \}} over an \texttt{int} is rejected; compare it
+        \texttt{if x \{ ... \}} over a \texttt{signed} is rejected; compare it
         with \texttt{≢ 0}.
   \item \textbf{Using \texttt{==} (\texttt{E0381}):} equality is
         \texttt{≡}, and inequality is \texttt{≢}.

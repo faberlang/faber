@@ -29,7 +29,7 @@ is turned back into $T$ only by an await form.
 \subsection*{Recommended Patterns}
 \begin{itemize}
   \item Name the type where a promise crosses a boundary, for example a
-        parameter or return of type \texttt{async<int ⇥ string>}.
+        parameter or return of type \texttt{async<signed ⇥ string>}.
   \item Hold a call's result as \texttt{let \_ p ← f()} and settle it later
         with \texttt{let T x ↢ p}.
   \item Prefer an \texttt{async → T} function to a hand-written promise type;
@@ -39,13 +39,13 @@ is turned back into $T$ only by an await form.
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Using a promise as the value (\texttt{E0877}):}
-        \texttt{let int c ← two()} stores a \texttt{async<int>} in an
-        \texttt{int}; await it first.
+        \texttt{let signed c ← two()} stores a \texttt{async<signed>} in a
+        \texttt{signed}; await it first.
   \item \textbf{Storing a failable promise as an infallible one
-        (\texttt{E0877}):} \texttt{let async<int> p ← f()} loses the
+        (\texttt{E0877}):} \texttt{let async<signed> p ← f()} loses the
         \texttt{⇥ string} channel.
   \item \textbf{Dropping a failable promise (\texttt{E1820}):}
-        \texttt{let async<int ⇥ string> ? ← f()} is refused; await, return
+        \texttt{let async<signed ⇥ string> ? ← f()} is refused; await, return
         or pass it on.
   \item \textbf{Awaiting it with no matching exit (\texttt{E0836},
         \texttt{E0835}):} the awaiting function needs the same \texttt{⇥ E}.

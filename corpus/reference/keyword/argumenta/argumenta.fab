@@ -25,7 +25,7 @@ its record has no fields.
 \subsection*{Recommended Patterns}
 \begin{itemize}
   \item Declare the interface with annotations above the entry and read each
-        binding as a field: \texttt{@ operand \{ type = int, binding = code
+        binding as a field: \texttt{@ operand \{ type = signed, binding = code
         \}} is read as \texttt{args.code}.
   \item The name after \texttt{args} is an ordinary binding; \texttt{args} and
         \texttt{argv} are both common.

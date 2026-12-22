@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "package"
 canonical = false
 summary = "Sibling module whose exported nested-list constant keeps its folded value across the file interface."
-syntax = "@ public const list<list<int>> <name> = [[<int>, <int>], [<int>, <int>]]"
+syntax = "@ public const list<list<signed>> <name> = [[<signed>, <signed>], [<signed>, <signed>]]"
 related = ["importa", "fixum", "publica"]
 locale = "en"
 

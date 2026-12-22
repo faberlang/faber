@@ -43,8 +43,8 @@ ascends: a negative bound is the empty set, whereas the explicit
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Putting a type before the binder (\texttt{E0367}):}
-        \texttt{for exclusive 4 let int i} is refused; convert after the name,
-        \texttt{let i ↦ int}.
+        \texttt{for exclusive 4 let signed i} is refused; convert after the name,
+        \texttt{let i ↦ signed}.
   \item \textbf{Writing the loop the mainstream way (\texttt{E0181}):}
         \texttt{for i in 0 ‥ 4} and \texttt{for 0 ‥ 4 let i} need
         \texttt{from} or \texttt{range} after \texttt{for}.

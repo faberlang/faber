@@ -48,7 +48,7 @@ itself be awaited before it is produced. The call returns an
         stream is \texttt{stream}; \texttt{generator async} is
         refused.
   \item \textbf{Yielding the wrong type (\texttt{E0877}):}
-        \texttt{yield "a"} in a \texttt{generator → int} body.
+        \texttt{yield "a"} in a \texttt{generator → signed} body.
 \end{itemize}
 
 +++ faber

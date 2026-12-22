@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "class"
 canonical = false
 summary = "A record built in a callee and appended or index-stored into a list keeps its fields, including a list field."
-syntax = "fn fill(int n) → list<H> { hs[1] ← build(n) }"
+syntax = "fn fill(signed n) → list<H> { hs[1] ← build(n) }"
 related = ["genus", "lista", "functio"]
 locale = "en"
 

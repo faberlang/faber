@@ -19,19 +19,19 @@ diagnostics = ["E1765"]
 \subsection*{Model}
 A tuple type is a finite product $A_1 \times \cdots \times A_n$ with one
 projection $\pi_i$ per position. A label names a projection without changing the
-type: \texttt{tuple<gx: string, gw: int>} and \texttt{tuple<string, int>} are
+type: \texttt{tuple<gx: string, gw: signed>} and \texttt{tuple<string, signed>} are
 the same product, labels are erased from identity, and assignment works in both
 directions. With a label, \texttt{pair.gx} is \texttt{pair[0]}, the object
 pattern \texttt{let \{gx, gw\} ← pair} binds by label, and \texttt{rest} takes
 the elements not bound by name as a smaller tuple. Labels and unlabeled slots
 mix freely, and the hole \texttt{\_} is solved from the construction witness,
-so \texttt{tuple<f32, \_>} accepts a \texttt{tuple<f32, int>} value. A union
+so \texttt{tuple<f32, \_>} accepts a \texttt{tuple<f32, signed>} value. A union
 element is written as a binary cup, \texttt{tuple<f32, string ∪ none>}.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
   \item Label the elements of a result that callers unpack by name:
-        \texttt{tuple<loss: f32, steps: int>}.
+        \texttt{tuple<loss: f32, steps: signed>}.
   \item Destructure by label and keep the remainder:
         \texttt{let \{loss, rest leftover\} ← metrics}.
   \item Use an unlabeled tuple for a short anonymous pair and index it.
@@ -44,7 +44,7 @@ element is written as a binary cup, \texttt{tuple<f32, string ∪ none>}.
   \item \textbf{Naming a label that is not there (\texttt{E0777}):}
         \texttt{pair.other}, or a by-label pattern against an unlabeled tuple.
   \item \textbf{Repeating a label (\texttt{E0132}):}
-        \texttt{tuple<gx: f32, gx: int>}.
+        \texttt{tuple<gx: f32, gx: signed>}.
   \item \textbf{Putting \texttt{∪} in an element slot (\texttt{E0651}):}
         \texttt{tuple<f32, ∪>} is refused; the union is a binary cup.
   \item \textbf{Supplying the wrong number of elements (\texttt{E1319}):}
