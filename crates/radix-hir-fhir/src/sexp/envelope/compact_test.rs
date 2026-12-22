@@ -8,12 +8,12 @@ use crate::artifact::{
 };
 use crate::test_support::stub_artifact;
 use crate::{HirArtifactError, wire_shape_hash};
-use handroll::sexp::Sexp;
 use radix_hir::{
     HirBlock, HirExpression, HirExpressionKind, HirId, HirItemKind, HirLiteral, HirStatement,
     HirStatementKind,
 };
 use radix_lexer::{Span, Symbol};
+use radix_sexp::sexp::Sexp;
 use radix_types::{DefId, IndexExpr, TypeTable, USER_DEF_ID_BASE};
 use std::collections::BTreeMap;
 

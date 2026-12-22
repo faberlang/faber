@@ -7,12 +7,13 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 # Independence is a compile error, not a text scan (defect-audit P0-1): this
-# dependency set is exactly {handroll, radix-hir, radix-intrinsics, radix-lexer, radix-types}.
+# dependency set is exactly {handroll, radix-hir, radix-intrinsics, radix-lexer, radix-sexp, radix-types}.
 # No path reaches the MIR crate or the AIR production crate, so `nodes`,
 # `independent_reference`, and `sexp` cannot name the bridge or the MIR plan
-# surface. `handroll` is the shared S-expression layer (same crate MIR/LIR use).
+# surface. `radix-sexp` is the shared S-expression layer (same crate MIR/LIR use).
 [dependencies]
 handroll = { path = "../handroll" }
+radix-sexp = { workspace = true }
 radix-hir = { path = "../radix-hir" }
 radix-intrinsics = { path = "../radix-intrinsics" }
 radix-types = { path = "../radix-types" }

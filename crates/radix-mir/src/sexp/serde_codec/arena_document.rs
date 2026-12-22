@@ -1,7 +1,7 @@
 //! Schema 4 transports type, symbol and layout arenas alongside the program.
 
 use super::{CodecError, DocumentError, ValidatedDocumentError, from_sexp, to_sexp};
-use handroll::sexp::Sexp;
+use radix_sexp::sexp::Sexp;
 
 /// Schema of MIR documents that embed the validation arenas.
 pub const ARENA_SCHEMA_VERSION: u64 = 4;
@@ -176,7 +176,7 @@ fn decode_document<'a>(
     text: &str,
     supplied: Option<crate::MirValidationContext<'a>>,
 ) -> Result<crate::ValidatedMir<'a>, ValidatedDocumentError> {
-    let value = handroll::sexp::parse(text)
+    let value = radix_sexp::sexp::parse(text)
         .map_err(super::super::EnvelopeError::Syntax)
         .map_err(DocumentError::Envelope)?;
     let Sexp::List(mut fields) = value else {

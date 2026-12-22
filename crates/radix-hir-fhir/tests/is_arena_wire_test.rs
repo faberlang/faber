@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use handroll::sexp::Sexp;
 use radix_hir::{
     HirFunction, HirId, HirItem, HirItemKind, HirModule, HirPresentation, LibraryRegistry,
 };
@@ -12,6 +11,7 @@ use radix_hir_fhir::{
     decode_sexp, encode_sexp, wire_shape_hash,
 };
 use radix_lexer::{Span, Symbol};
+use radix_sexp::sexp::Sexp;
 use radix_syntax::CallablePosture;
 use radix_types::{DefId, TypeTable};
 

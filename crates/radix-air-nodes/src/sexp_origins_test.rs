@@ -7,9 +7,9 @@ use crate::nodes::{
     AirParam, AirProgram, AirValueId,
 };
 use crate::sexp::{assemble_document, parse_document_sections};
-use handroll::sexp::Sexp;
 use radix_hir::DefId;
 use radix_lexer::{Span, Symbol};
+use radix_sexp::sexp::Sexp;
 use radix_types::TypeId;
 
 fn span(start: u32, end: u32) -> Span {

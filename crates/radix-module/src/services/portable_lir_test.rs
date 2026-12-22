@@ -4,10 +4,10 @@
 
 use std::sync::Mutex;
 
-use handroll::sexp::{self, Sexp};
 use radix_lir::Target;
 use radix_lir::sexp::decode;
 use radix_lir::validate;
+use radix_sexp::sexp::{self, Sexp};
 
 use super::{
     emit_portable_lir_document, portable_lir_freshness_stamp, portable_lir_freshness_stamp_for,

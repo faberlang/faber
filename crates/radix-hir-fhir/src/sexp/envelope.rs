@@ -291,7 +291,7 @@ pub fn encode_sexp(artifact: &HirArtifact) -> Result<String, HirArtifactError> {
 /// Serialize one unit snapshot as a canonical single-line compact S-expression document.
 ///
 /// Uses the same encoded S-expression tree, interner, header, schema version, and wire-shape hash
-/// as [`encode_sexp`], printed via [`handroll::sexp::Sexp::to_string_compact`] without
+/// as [`encode_sexp`], printed via [`radix_sexp::sexp::Sexp::to_string_compact`] without
 /// pretty-print indentation or line breaks. The output has no internal newlines and no trailing
 /// newline; callers writing a `.fab` section must terminate the payload with a newline.
 /// No validation, sorting, or canonicalization is performed: successful serialization does not
@@ -307,7 +307,7 @@ pub fn encode_sexp_compact(artifact: &HirArtifact) -> Result<String, HirArtifact
 /// Serialize one unit snapshot as an experimental BFAB v1 binary container with a single `"hir"` section.
 ///
 /// Uses the exact same encoded S-expression tree, interner, header, schema version, and wire-shape
-/// hash as [`encode_sexp`], written directly via [`handroll::bfab::encode_sexp_container`] without
+/// hash as [`encode_sexp`], written directly via [`radix_sexp::bfab::encode_sexp_container`] without
 /// materializing intermediate S-expression text. No validation, sorting, or canonicalization is
 /// performed: successful serialization does not prove the loader will accept the document.
 ///
@@ -316,7 +316,7 @@ pub fn encode_sexp_compact(artifact: &HirArtifact) -> Result<String, HirArtifact
 /// rejects a value.
 pub fn encode_bfab(artifact: &HirArtifact) -> Result<Vec<u8>, HirArtifactError> {
     let sexp = build_artifact_sexp(artifact)?;
-    handroll::bfab::encode_sexp_container(&[handroll::bfab::SexpSectionSpec {
+    radix_sexp::bfab::encode_sexp_container(&[radix_sexp::bfab::SexpSectionSpec {
         name: "hir",
         tier_schema_version: artifact.schema_version,
         include_item_index: false,

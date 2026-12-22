@@ -69,15 +69,15 @@ fn capture_bfab_dispatch(
 #[cfg(all(unix, feature = "hir-fhir"))]
 fn decode_bfab_module_hir(bytes: &[u8]) -> radix_hir_fhir::HirArtifact {
     assert_eq!(
-        handroll::bfab::guard_text_signing_v1(bytes)
+        radix_sexp::bfab::guard_text_signing_v1(bytes)
             .unwrap_err()
             .kind,
-        handroll::bfab::BfabErrorKind::SignedBinaryForbidden
+        radix_sexp::bfab::BfabErrorKind::SignedBinaryForbidden
     );
-    let sec = handroll::bfab::decode_sexp_section_by_name(
+    let sec = radix_sexp::bfab::decode_sexp_section_by_name(
         bytes,
         "hir",
-        &handroll::bfab::BfabLimits::default(),
+        &radix_sexp::bfab::BfabLimits::default(),
     )
     .unwrap()
     .expect("hir section present");
@@ -169,7 +169,7 @@ fn bfab_four_way_host_plugin_matrix_and_carriage_independence() {
                 m.document
             );
             assert!(
-                !cap.files[&m.document].starts_with(handroll::bfab::MAGIC),
+                !cap.files[&m.document].starts_with(radix_sexp::bfab::MAGIC),
                 "{label}: unexpected BFAB magic"
             );
         }
@@ -186,7 +186,7 @@ fn bfab_four_way_host_plugin_matrix_and_carriage_independence() {
                 m.document
             );
             assert!(
-                cap.files[&m.document].starts_with(handroll::bfab::MAGIC),
+                cap.files[&m.document].starts_with(radix_sexp::bfab::MAGIC),
                 "{label}: missing BFAB magic"
             );
         }
@@ -389,7 +389,7 @@ fn bfab_preserves_schema_mismatch_rational_and_standalone_invariance() {
             .unwrap();
         });
         let received_bytes = std::fs::read(&received).unwrap();
-        assert!(!received_bytes.starts_with(handroll::bfab::MAGIC));
+        assert!(!received_bytes.starts_with(radix_sexp::bfab::MAGIC));
         received_docs.push(received_bytes);
     }
     assert_eq!(received_docs[0], received_docs[1]);

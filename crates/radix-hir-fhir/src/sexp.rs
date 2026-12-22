@@ -2,8 +2,8 @@
 //!
 //! These helpers encode semantic leaves and validated type-table snapshots.
 
-use handroll::sexp::Sexp;
 use radix_lexer::{Interner, Symbol};
+use radix_sexp::sexp::Sexp;
 use radix_types::{
     AppliedArg, BitsWidth, CLOSURE_LIFT_DEF_ID_BASE, COMPANION_DEF_ID_FLAG, ContractRef, DefId,
     FuncSig, GenericParamDescriptor, GenericPolicyArg, HIR_SYNTHETIC_DEF_ID_BASE, IndexId,
@@ -26,7 +26,7 @@ fn invalid(detail: &str) -> HirArtifactError {
 /// # Errors
 /// Rejects malformed, inexact, too-deep, or trailing input as an artifact error.
 pub fn parse_text(text: &str) -> Result<Sexp, HirArtifactError> {
-    handroll::sexp::parse(text).map_err(|error| invalid(&error.to_string()))
+    radix_sexp::sexp::parse(text).map_err(|error| invalid(&error.to_string()))
 }
 
 /// Construct a tagged node with ordered children.

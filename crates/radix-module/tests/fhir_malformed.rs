@@ -56,7 +56,7 @@ fn refuse_text(artifact: &HirArtifact) -> HirArtifactError {
 // Text symbols are spelled by value, so the reader will intern the missing name
 // outside the declared snapshot and the integrity walk must reject the reference.
 fn refuse_missing_symbol(artifact: &HirArtifact, missing: &str) -> HirArtifactError {
-    use handroll::sexp::Sexp;
+    use radix_sexp::sexp::Sexp;
     fn remove(value: &mut Sexp, missing: &str) -> usize {
         let Sexp::List(items) = value else { return 0 };
         let mut removed = 0;
@@ -186,7 +186,7 @@ fn duplicate_shape_call_cannot_erase_guard_relations() {
 
 #[test]
 fn duplicate_interner_row_and_symbol_referring_to_it_are_refused() {
-    use handroll::sexp::Sexp;
+    use radix_sexp::sexp::Sexp;
     let mut original = artifact();
     original.hir.entry_args_name = Some(radix_lexer::Symbol(0));
     let text = radix_hir_fhir::encode_sexp(&original).unwrap();

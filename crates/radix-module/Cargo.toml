@@ -54,6 +54,7 @@ radix-hir = { path = "../radix-hir" }
 radix-hir-fhir = { path = "../radix-hir-fhir", optional = true }
 postcard = { version = "1.1.3", features = ["alloc"] }
 handroll = { path = "../handroll" }
+radix-sexp = { workspace = true }
 radix-air = { path = "../radix-air", optional = true }
 radix-air-bridge = { path = "../radix-air-bridge", optional = true }
 radix-lir = { path = "../radix-lir", optional = true }

@@ -34,7 +34,6 @@
 2744 crates/faber/src/package/clif_device_lift.rs
 2465 crates/faber/src/package/cmd.rs
 2686 crates/faber/src/package/release_registry.rs
-2093 crates/handroll/src/bfab.rs
 2036 crates/radix-air-bridge/src/same_shape_transform_proof.rs
 2010 crates/radix-air-bridge/src/to_mir.rs
 2185 crates/radix-air-nodes/src/nodes.rs
@@ -157,6 +156,7 @@
 3450 crates/radix-semantic/src/passes/typecheck/tensor_index.rs
 3829 crates/radix-semantic/src/scope.rs
 3965 crates/radix-semantic/src/scope/interface.rs
+2093 crates/radix-sexp/src/bfab.rs
 3738 crates/radix-syntax/src/ast.rs
 3408 crates/radix-types/src/numeric_width.rs
 5771 crates/radix-types/src/types.rs

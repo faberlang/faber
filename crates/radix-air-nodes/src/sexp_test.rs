@@ -2,7 +2,7 @@ use super::{
     DOCUMENT_SECTIONS, DocumentError, EnvelopeError, FieldError, SCHEMA_VERSION, assemble_document,
     parse_document_sections, parse_envelope, required_fields,
 };
-use handroll::sexp::Sexp;
+use radix_sexp::sexp::Sexp;
 
 #[test]
 fn sexp_envelope_schema_gate() {

@@ -7,9 +7,9 @@ use crate::sexp::{
     DOCUMENT_SECTIONS, assemble_document, collect_origins, decode_origins, encode_origins,
     parse_document_sections,
 };
-use handroll::sexp::Sexp;
 use radix_hir::{DefId, HirParamMode};
 use radix_lexer::{Interner, Span};
+use radix_sexp::sexp::Sexp;
 use radix_types::TypeId;
 
 fn span(start: u32, end: u32) -> Span {
@@ -541,7 +541,7 @@ fn sexp_functions_rejects_handle_gap_and_unknown_mode() {
       (span 3 4)))
   (ret t0)
   (body (block (span 5 6))))";
-    let parsed = handroll::sexp::parse(bad_mode).unwrap();
+    let parsed = radix_sexp::sexp::parse(bad_mode).unwrap();
     assert!(matches!(
         decode_functions(&[parsed], &origins, &mut interner),
         Err(FunctionCodecError::Malformed { .. })
@@ -636,7 +636,7 @@ fn sexp_functions_round_trip_and_validate_device_posture() {
   (ret t0)
   (body (block (span 10 20))))"
         );
-        let parsed = handroll::sexp::parse(&source).unwrap();
+        let parsed = radix_sexp::sexp::parse(&source).unwrap();
         assert!(
             matches!(
                 decode_functions(&[parsed], &origins, &mut interner),

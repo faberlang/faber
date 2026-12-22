@@ -1,5 +1,5 @@
 use super::{EnvelopeError, SCHEMA_VERSION, parse_envelope};
-use handroll::sexp::Sexp;
+use radix_sexp::sexp::Sexp;
 
 #[test]
 fn sexp_envelope_schema_gate() {

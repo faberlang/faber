@@ -1,13 +1,13 @@
 //! Format 2 core HIR records: module, item, function, parameter, block,
 //! statement, local, argument, and store.
 
-use handroll::sexp::Sexp;
 use radix_hir::{
     HirBlock, HirBlockEnd, HirBreakableKind, HirCallArg, HirFunction, HirItem, HirItemKind,
     HirLocal, HirLocalSize, HirModule, HirParam, HirParamMode, HirStatement, HirStatementKind,
     HirStoreKind, HirStoreSite,
 };
 use radix_lexer::{Interner, Symbol};
+use radix_sexp::sexp::Sexp;
 use radix_syntax::CallablePosture;
 use radix_types::DefId;
 

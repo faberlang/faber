@@ -12,9 +12,9 @@
 //! definitions `(def N)`. Field names and size-parameter spellings resolve
 //! through the caller's [`Interner`].
 
-use handroll::sexp::Sexp;
 use radix_hir::DefId;
 use radix_lexer::Interner;
+use radix_sexp::sexp::Sexp;
 use radix_types::{
     BuiltinAttentionPolicy, IndexId, NumericWidth, Primitive, TypeId,
     routed_contraction::RoutedContraction,

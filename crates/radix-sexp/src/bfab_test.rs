@@ -9,9 +9,9 @@ use crate::bfab::{
     encode_container_with_limits, encode_sexp_container, encode_sleb128, encode_uleb128,
     guard_text_signing_v1,
 };
-use crate::json::{self, JsonValue};
 use crate::sexp::{self, Sexp};
-use crate::sha256::{Sha256, sha256, sha256_hex};
+use handroll::json::{self, JsonValue};
+use handroll::sha256::{Sha256, sha256, sha256_hex};
 
 fn vectors_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/design/bfab-v1-vectors")

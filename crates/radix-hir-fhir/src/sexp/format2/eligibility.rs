@@ -1,7 +1,7 @@
 //! Format 2 kernel eligibility rows: proof status, refusal reasons, and
 //! structured legality diagnostics.
 
-use handroll::sexp::Sexp;
+use radix_sexp::sexp::Sexp;
 use radix_types::DefId;
 
 use crate::artifact::{

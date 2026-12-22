@@ -2,11 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use handroll::bfab::{
-    BfabLimits, SECTION_FLAG_ITEM_INDEX, SexpSectionSpec, decode_sexp_container,
-    encode_sexp_container,
-};
-use handroll::sexp::Sexp;
 use radix_hir::{
     HirExpression, HirExpressionKind, HirField, HirFunction, HirId, HirItem, HirItemKind,
     HirLiteral, HirMethod, HirModule, HirPresentation, HirReceiver, HirStruct, LibraryBinding,
@@ -26,6 +21,11 @@ use radix_hir_fhir::{
     sexp::parse_text, wire_shape_hash,
 };
 use radix_lexer::{Span, Symbol};
+use radix_sexp::bfab::{
+    BfabLimits, SECTION_FLAG_ITEM_INDEX, SexpSectionSpec, decode_sexp_container,
+    encode_sexp_container,
+};
+use radix_sexp::sexp::Sexp;
 use radix_syntax::CallablePosture;
 use radix_types::{DefId, Type, TypeTable, USER_DEF_ID_BASE};
 

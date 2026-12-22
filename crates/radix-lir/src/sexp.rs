@@ -1,6 +1,6 @@
 //! Canonical S-expression codec and `+++ sexp lir` section formatter.
 //!
-//! Uses `handroll::sexp` with the same schema-gated envelope convention as
+//! Uses `radix_sexp::sexp` with the same schema-gated envelope convention as
 //! `radix-mir/src/sexp.rs`: `(lir (schema 1) ...)`.
 
 use crate::ir::{
@@ -13,7 +13,7 @@ use crate::program::{
 };
 
 use crate::types::{AlignFact, CallConv, MemFlags, RoundingMode, Sig, TrapKind, Ty};
-use handroll::sexp::{self, Sexp, SexpError};
+use radix_sexp::sexp::{self, Sexp, SexpError};
 use std::fmt;
 
 /// Version of the legacy LIR S-expression envelope understood by this crate.

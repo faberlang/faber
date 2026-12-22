@@ -1,5 +1,5 @@
 use super::{CodecError, KeyFingerprint, KeyTracking, wire_variant};
-use handroll::sexp::Sexp;
+use radix_sexp::sexp::Sexp;
 use serde::de::{self, EnumAccess, IntoDeserializer, MapAccess, SeqAccess, VariantAccess, Visitor};
 
 #[derive(Clone, Copy)]

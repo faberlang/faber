@@ -6,8 +6,8 @@
 //! are out of scope; this module owns only type payloads, ranges/policies,
 //! tensor dimensions, and type references.
 
-use handroll::sexp::Sexp;
 use radix_lexer::Interner;
+use radix_sexp::sexp::Sexp;
 use radix_types::{
     FloatPolicy, IndexExpr, IntPolicy, NumericWidth, Primitive, Type, TypeId, TypeTable,
     numeric_width::{resolve_ranged_float, resolve_ranged_int},

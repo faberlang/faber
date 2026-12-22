@@ -23,7 +23,7 @@ fn lir_fixture() -> &'static str {
 }
 
 fn assert_target_free_lir(stdout: &str) {
-    use handroll::sexp::{self, Sexp};
+    use radix_sexp::sexp::{self, Sexp};
 
     let payload = stdout
         .strip_prefix("+++ sexp lir\n")

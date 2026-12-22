@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use handroll::sexp::Sexp;
 use radix_hir::{
     HirArgMarker, HirBlock, HirCallArg, HirDeprecationTable, HirEntryPresentation, HirExprMark,
     HirExpression, HirExpressionKind, HirFunction, HirId, HirImport, HirItem, HirItemKind,
@@ -11,6 +10,7 @@ use radix_hir::{
     HirTrivia, HirTriviaAttachment, HirTriviaOwner, HirTriviaOwnerKind, LibraryRegistry,
 };
 use radix_lexer::{Span, Symbol};
+use radix_sexp::sexp::Sexp;
 use radix_syntax::{CallablePosture, GenericParamKind};
 use radix_types::{
     DefId, GenericBindingSource, GenericWitness, NumericWidth, Primitive, ResolvedGenericBinding,

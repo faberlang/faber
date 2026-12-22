@@ -1,6 +1,6 @@
 use crate::{HirArtifactError, sexp::*};
-use handroll::sexp::{Sexp, parse};
 use radix_lexer::Interner;
+use radix_sexp::sexp::{Sexp, parse};
 use radix_types::{
     CLOSURE_LIFT_DEF_ID_BASE, COMPANION_DEF_ID_FLAG, DefId, HIR_SYNTHETIC_DEF_ID_BASE,
     PACKAGE_MIR_SYNTHETIC_DEF_BASE, PROVIDER_DEF_ID_BASE, USER_DEF_ID_BASE,
@@ -1697,8 +1697,8 @@ fn sexp_hir_type_param_roundtrip_and_tamper() {
         ..value
     };
     let mut wire = encode_hir_type_param(&value, &source).unwrap();
-    if let handroll::sexp::Sexp::List(ref mut nodes) = wire {
-        nodes[4] = handroll::sexp::Sexp::Nil;
+    if let radix_sexp::sexp::Sexp::List(ref mut nodes) = wire {
+        nodes[4] = radix_sexp::sexp::Sexp::Nil;
     }
     assert!(decode_hir_type_param(&wire, &mut dest, &types).is_err());
     for text in ["(type-param)", "(bad 1 2 3 4)"] {

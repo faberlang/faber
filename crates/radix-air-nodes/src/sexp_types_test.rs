@@ -3,7 +3,7 @@ use super::{
     materialize_types, project_types,
 };
 use crate::sexp::{DOCUMENT_SECTIONS, assemble_document, parse_document_sections};
-use handroll::sexp::Sexp;
+use radix_sexp::sexp::Sexp;
 use radix_types::{FloatPolicy, IndexExpr, IntPolicy, NumericWidth, Primitive, Type, TypeTable};
 
 fn round_trip(entries: &[AirType]) -> Vec<AirType> {
@@ -604,7 +604,7 @@ fn sexp_types_round_trip_and_validate_records() {
         AirType::Record(vec![("a".to_owned(), 0), ("z".to_owned(), 1)])
     );
 
-    let dup = handroll::sexp::parse("(t0 (record (\"a\" t0) (\"a\" t0)))").unwrap();
+    let dup = radix_sexp::sexp::parse("(t0 (record (\"a\" t0) (\"a\" t0)))").unwrap();
     assert!(matches!(
         decode_types(&[dup]),
         Err(TypeCodecError::Malformed { .. })

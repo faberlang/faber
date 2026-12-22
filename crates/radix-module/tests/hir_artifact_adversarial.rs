@@ -28,7 +28,7 @@ fn load_with_missing_symbol(
     artifact: &radix_hir_fhir::HirArtifact,
     missing: &str,
 ) -> Result<radix_module::driver::AnalyzedModule, HirArtifactError> {
-    use handroll::sexp::Sexp;
+    use radix_sexp::sexp::Sexp;
     fn remove(value: &mut Sexp, missing: &str) -> usize {
         let Sexp::List(items) = value else { return 0 };
         let mut removed = 0;

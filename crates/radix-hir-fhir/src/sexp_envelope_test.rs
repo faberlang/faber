@@ -159,7 +159,7 @@ fn envelope_rejects_a_dangling_discard_expression() {
 #[test]
 fn sexp_envelope_rejects_malformed_payload_arities() {
     use super::{node, parse_text};
-    use handroll::sexp::Sexp;
+    use radix_sexp::sexp::Sexp;
 
     fn child<'a>(value: &'a mut Sexp, tag: &str) -> &'a mut Vec<Sexp> {
         let Sexp::List(items) = value else {
@@ -202,7 +202,7 @@ fn sexp_envelope_rejects_malformed_payload_arities() {
 #[test]
 fn sexp_envelope_rejects_malformed_authored_type_variants() {
     use super::{node, parse_text};
-    use handroll::sexp::Sexp;
+    use radix_sexp::sexp::Sexp;
 
     let text = encode_sexp(&banded(stub_artifact())).expect("artifact encodes");
     let valid_slot = node("declared", []);
