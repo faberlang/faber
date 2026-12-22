@@ -284,7 +284,7 @@ def test_refusal():
         for label, body in [
             ("decimal_bits_32_4", "main {\n    let decimal[32, 4] x ← 1.5\n}\n"),
             ("decimal_bits_64_4", "main {\n    let decimal[64, 4] x ← 1.5\n}\n"),
-            ("decimal_bits_field", "class Box {\n    let decimal[32, 4] val\n}\nmain {\n    let int y ← 0\n}\n"),
+            ("decimal_bits_field", "class Box {\n    let decimal[32, 4] val\n}\nmain {\n    let signed y ← 0\n}\n"),
         ]:
             fab = tmp_dir / f"reject_{label}.fab"
             fab.write_text(f'+++ toml\nlocale = "en"\n\n+++ faber\n{body}', encoding="utf-8")
@@ -424,7 +424,7 @@ process.stdout.write(out);
             "echo_lines",
             '+++ toml\nlocale = "en"\n\n+++ faber\nimport from "norma:console"\n\n'
             'main {\n'
-            '    mut int idx ← 0\n'
+            '    mut signed idx ← 0\n'
             '    for ∞ {\n'
             '        let string ∪ none next ← console.read_line()\n'
             '        if next ⊨ none then break\n'
@@ -520,7 +520,7 @@ process.stdout.write(out);
             '    let bool a ← console.stdin_is_tty()\n'
             '    let bool b ← console.stdout_is_tty()\n'
             '    let bool c ← console.stderr_is_tty()\n'
-            '    let list<int> sz ← console.tty_size()\n'
+            '    let list<signed> sz ← console.tty_size()\n'
             '    console.tty_raw(false)\n'
             '    let string ∪ none k ← console.tty_key()\n'
             '    console.write_line("§:§:§:§:§:§"(a, b, c, sz[0], sz[1], k ⊨ none))\n'
@@ -743,17 +743,17 @@ def test_package_and_library_linking():
         )
         (lib_dir / "src" / "dom.fab").write_text(
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
-            "@ public\nconst int VERSION = 2\n\n"
+            "@ public\nconst signed VERSION = 2\n\n"
             "@ public\nenum UnusedMode {\n    Fast,\n    Slow\n}\n\n"
-            "@ public\nunion Status {\n    Idle,\n    Ready { int code string label }\n}\n\n"
-            "@ public\nfn make_ready(int code, string label) → Status {\n    return variant Ready { code ← code, label ← label }\n}\n\n"
+            "@ public\nunion Status {\n    Idle,\n    Ready { signed code string label }\n}\n\n"
+            "@ public\nfn make_ready(signed code, string label) → Status {\n    return variant Ready { code ← code, label ← label }\n}\n\n"
             "@ public\nclass NodeRef {\n    let string id\n    mut string text\n}\n\n"
             'fn format_pair(string id, string text) → string {\n    return "§=§"(id, text)\n}\n\n'
             "@ public\nfn make_ref(string id, string text) → NodeRef {\n    return NodeRef { id ← id, text ← text }\n}\n\n"
             "@ public\nfn describe(NodeRef r) → string {\n    return format_pair(r.id, r.text)\n}\n\n"
             "@ public\nfn set_text(string id, string text) → void {\n"
             "    let string ? ← call 'runtime:dom_set_text' ([id, text]) ↦ string\n}\n\n"
-            "@ public\nfn unused_async() async → int {\n    return 99\n}\n",
+            "@ public\nfn unused_async() async → signed {\n    return 99\n}\n",
             encoding="utf-8",
         )
 
@@ -768,25 +768,25 @@ def test_package_and_library_linking():
         )
         (app / "src" / "shared.fab").write_text(
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
-            "@ public\nconst int BASE = 10\n\n"
-            "@ public\nclass Box {\n    mut int val\n}\n\n"
-            "@ public\nfn wrap(int x) → Box {\n    return Box { val ← x + BASE }\n}\n",
+            "@ public\nconst signed BASE = 10\n\n"
+            "@ public\nclass Box {\n    mut signed val\n}\n\n"
+            "@ public\nfn wrap(signed x) → Box {\n    return Box { val ← x + BASE }\n}\n",
             encoding="utf-8",
         )
         (app / "src" / "helper.fab").write_text(
             '+++ toml\nlocale = "en"\n\n[routes]\nui = "@demo/ui"\n\n+++ faber\n'
             'import from "./shared"\n'
             'import from "mylib:dom"\n\n'
-            "@ public\nconst int FACTOR = 3\n\n"
-            "@ public\nclass Pair {\n    mut int a\n    let int b\n}\n\n"
-            "@ public\nfn init() → int {\n    return FACTOR * shared.BASE\n}\n\n"
-            "@ public\nfn make_pair(int x) → Pair {\n"
+            "@ public\nconst signed FACTOR = 3\n\n"
+            "@ public\nclass Pair {\n    mut signed a\n    let signed b\n}\n\n"
+            "@ public\nfn init() → signed {\n    return FACTOR * shared.BASE\n}\n\n"
+            "@ public\nfn make_pair(signed x) → Pair {\n"
             "    let shared.Box bx ← shared.wrap(x)\n"
             "    return Pair { a ← bx.val * FACTOR, b ← dom.VERSION }\n}\n\n"
             "@ public\nfn make_greeting(string name) → dom.NodeRef {\n"
             '    return dom.make_ref("#greet", "hi " + name)\n}\n\n'
             "@ answer 'ui:double'\n"
-            "fn handle_double(int x) → int {\n    return x * 2 + shared.BASE\n}\n",
+            "fn handle_double(signed x) → signed {\n    return x * 2 + shared.BASE\n}\n",
             encoding="utf-8",
         )
         (app / "src" / "main.fab").write_text(
@@ -795,7 +795,7 @@ def test_package_and_library_linking():
             'import from "./helper" let h\n'
             'import from "mylib:dom" let dom\n'
             'import from "mylib:dom" let { VERSION, NodeRef, describe, set_text }\n\n'
-            "fn init() → int {\n    return h.init() + 1\n}\n\n"
+            "fn init() → signed {\n    return h.init() + 1\n}\n\n"
             "main {\n"
             "    mut h.Pair p ← h.make_pair(2)\n"
             "    p.a ← p.a + h.FACTOR\n"
@@ -807,8 +807,8 @@ def test_package_and_library_linking():
             '        case dom.Idle { status_txt ← "idle" }\n'
             '        case dom.Ready let code, label { status_txt ← "§:§"(code, label) }\n'
             "    }\n"
-            "    let int doubled ← call 'ui:double' (7) ↦ int\n"
-            "    let int total ← init() + p.a + p.b + VERSION + doubled\n"
+            "    let signed doubled ← call 'ui:double' (7) ↦ signed\n"
+            "    let signed total ← init() + p.a + p.b + VERSION + doubled\n"
             '    console.write_line("total=§ desc=§ st=§ eq=§"(total, describe(nr), status_txt, st ≡ idle))\n'
             '    set_text("#out", "§"(total))\n}\n',
             encoding="utf-8",
@@ -935,7 +935,7 @@ def _build_diamond_fixture(root: pathlib.Path, fan_out: int = 2, cross_links: in
         encoding="utf-8",
     )
     (extlib_dir / "src" / "badge.fab").write_text(
-        '+++\nlocale = "en"\n+++\n\n@ public\nfn tag() → int {\n    return 7001\n}\n',
+        '+++\nlocale = "en"\n+++\n\n@ public\nfn tag() → signed {\n    return 7001\n}\n',
         encoding="utf-8",
     )
     (consumer_dir / "faber.toml").write_text(
@@ -947,21 +947,21 @@ def _build_diamond_fixture(root: pathlib.Path, fan_out: int = 2, cross_links: in
     )
     (consumer_dir / "src" / "core" / "leaf.fab").write_text(
         '+++ toml\nlocale = "en"\n\n+++ faber\nmodule leaf\n\n'
-        '@ public\nfn leaf_base(int x) → int {\n    return x + 11\n}\n\n'
-        '@ public\nfn leaf_sel() → int {\n    return 13\n}\n',
+        '@ public\nfn leaf_base(signed x) → signed {\n    return x + 11\n}\n\n'
+        '@ public\nfn leaf_sel() → signed {\n    return 13\n}\n',
         encoding="utf-8",
     )
     (consumer_dir / "src" / "core" / "util.fab").write_text(
         '+++ toml\nlocale = "en"\n\n+++ faber\nmodule util\n\n'
         'import from "./leaf" let core_leaf\n\n'
-        '@ public\nfn code() → int {\n    return 201 + core_leaf.leaf_base(0)\n}\n',
+        '@ public\nfn code() → signed {\n    return 201 + core_leaf.leaf_base(0)\n}\n',
         encoding="utf-8",
     )
     (consumer_dir / "src" / "alt" / "util.fab").write_text(
         '+++ toml\nlocale = "en"\n\n+++ faber\nmodule util\n\n'
         'import from "§core/leaf" let alt_leaf\n'
         'import from "extlib:badge" let ext_badge\n\n'
-        '@ public\nfn code() → int {\n    return 307 + alt_leaf.leaf_base(0) + ext_badge.tag()\n}\n',
+        '@ public\nfn code() → signed {\n    return 307 + alt_leaf.leaf_base(0) + ext_badge.tag()\n}\n',
         encoding="utf-8",
     )
 
@@ -988,7 +988,7 @@ def _build_diamond_fixture(root: pathlib.Path, fan_out: int = 2, cross_links: in
         (bdir / "helper.fab").write_text(
             '+++ toml\nlocale = "en"\n\n+++ faber\nmodule helper\n\n'
             'import from "§core/leaf" let helper_leaf\n\n'
-            f'@ public\nfn helper_val() → int {{\n    return {helper_val} + helper_leaf.leaf_base(0)\n}}\n',
+            f'@ public\nfn helper_val() → signed {{\n    return {helper_val} + helper_leaf.leaf_base(0)\n}}\n',
             encoding="utf-8",
         )
         node_imports = [
@@ -1015,8 +1015,8 @@ def _build_diamond_fixture(root: pathlib.Path, fan_out: int = 2, cross_links: in
         (bdir / "node.fab").write_text(
             '+++ toml\nlocale = "en"\n\n+++ faber\nmodule node\n\n'
             + "\n".join(node_imports)
-            + f"\n\n@ public\nfn branch_tag() → int {{\n    return {tag}\n}}\n\n"
-            + f'@ public\nfn eval() → int {{\n    return {" + ".join(node_terms)}\n}}\n',
+            + f"\n\n@ public\nfn branch_tag() → signed {{\n    return {tag}\n}}\n\n"
+            + f'@ public\nfn eval() → signed {{\n    return {" + ".join(node_terms)}\n}}\n',
             encoding="utf-8",
         )
         main_imports.append(f'import from "./mid/branch_{branch}/node" let branch_{branch}')
@@ -1025,7 +1025,7 @@ def _build_diamond_fixture(root: pathlib.Path, fan_out: int = 2, cross_links: in
     (consumer_dir / "src" / "main.fab").write_text(
         '+++ toml\nlocale = "en"\n\n+++ faber\n'
         + "\n".join(main_imports)
-        + f'\n\nmain {{\n    let int total ← {" + ".join(main_terms)}\n    console.out ⇇ "§\\n"(total)\n}}\n',
+        + f'\n\nmain {{\n    let signed total ← {" + ".join(main_terms)}\n    console.out ⇇ "§\\n"(total)\n}}\n',
         encoding="utf-8",
     )
     return vendor_home, consumer_dir
@@ -1776,7 +1776,7 @@ def test_cli_reduced_package_dispatch():
         diag_root.mkdir()
         diag_vendor, diag_consumer = _build_diamond_fixture(diag_root, fan_out=2, cross_links=0)
         (diag_consumer / "src" / "core" / "leaf.fab").write_text(
-            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(int x) → int {\n    return \"not-an-int\"\n}\n",
+            "+++\nlocale = \"en\"\n+++\n\n@ public\nfn base(signed x) → signed {\n    return \"not-an-int\"\n}\n",
             encoding="utf-8",
         )
         diag_home = diag_root / "home"
@@ -1960,20 +1960,20 @@ def test_diamond_exported_answers_and_refusals():
         main_p = consumer_dir / "src" / "main.fab"
         main_p.write_text(
             main_p.read_text(encoding="utf-8")
-            + "\n@ answer 'dia:core_util'\nfn ans_core_util(int x) → int {\n    return core_util.code() + x\n}\n"
-            + "\n@ answer 'dia:alt_util'\nfn ans_alt_util(int x) → int {\n    return alt_util.code() + x\n}\n",
+            + "\n@ answer 'dia:core_util'\nfn ans_core_util(signed x) → signed {\n    return core_util.code() + x\n}\n"
+            + "\n@ answer 'dia:alt_util'\nfn ans_alt_util(signed x) → signed {\n    return alt_util.code() + x\n}\n",
             encoding="utf-8",
         )
         for branch in range(2):
             np = consumer_dir / "src" / "mid" / f"branch_{branch}" / "node.fab"
             extra = (
                 f"\n@ answer 'dia:branch_{branch}'\n"
-                f"fn ans_branch_{branch}(int x) → int {{\n    return eval() + x\n}}\n"
+                f"fn ans_branch_{branch}(signed x) → signed {{\n    return eval() + x\n}}\n"
             )
             if branch == 0:
                 extra += (
                     "\n@ answer 'dia:leaf_sel'\n"
-                    "fn ans_leaf_sel(int x) → int {\n    return leaf_sel() + x\n}\n"
+                    "fn ans_leaf_sel(signed x) → signed {\n    return leaf_sel() + x\n}\n"
                 )
             np.write_text(np.read_text(encoding="utf-8") + extra, encoding="utf-8")
 
@@ -2211,8 +2211,8 @@ def test_rss_budget_multifile():
         root = pathlib.Path(tmp)
         (root / "common.fab").write_text(
             '+++ toml\nlocale = "en"\n\n+++ faber\n'
-            "@ public\nclass Item {\n    let int id\n    mut string label\n    let f64 score\n}\n"
-            "@ public\nfn make_item(int id, string label, f64 score) → Item {\n"
+            "@ public\nclass Item {\n    let signed id\n    mut string label\n    let f64 score\n}\n"
+            "@ public\nfn make_item(signed id, string label, f64 score) → Item {\n"
             "    return Item { id ← id, label ← label, score ← score }\n}\n",
             encoding="utf-8",
         )
@@ -2228,11 +2228,11 @@ def test_rss_budget_multifile():
                 'import from "./common" let { Item }',
             ]
             for f in range(fns_per_mod):
-                lines.append(f"@ public\nfn compute_{m}_{f}(int x, string tag) → int {{")
+                lines.append(f"@ public\nfn compute_{m}_{f}(signed x, string tag) → signed {{")
                 lines.append(
                     f'    let Item r ← common.make_item(x + {f}, tag + ":{m}:{f}", (x ↦ f64) * 1.5)'
                 )
-                lines.append("    mut int acc ← r.id")
+                lines.append("    mut signed acc ← r.id")
                 lines.append("    for range 0 ‥ 4 let i {")
                 lines.append(
                     "        if (acc + i) % 2 ≡ 0 { acc ← acc + i * 3 + r.label.length() } else { acc ← acc + i + 1 }"
@@ -2243,7 +2243,7 @@ def test_rss_budget_multifile():
         main_lines = ["+++ toml", 'locale = "en"', "", "+++ faber", 'import from "norma:console"']
         for m in range(num_mods):
             main_lines.append(f'import from "./mod{m}" let m{m}')
-        main_lines.append("main {\n    mut int total ← 0")
+        main_lines.append("main {\n    mut signed total ← 0")
         for m in range(num_mods):
             for f in range(fns_per_mod):
                 main_lines.append(f'    total ← total + m{m}.compute_{m}_{f}({m + f}, "k{m}")')
@@ -2579,21 +2579,21 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-fn overflow_h(heap<int, size 2> h0) → void ⇥ string {
-    mut heap<int, size 2> h ← copy h0
+fn overflow_h(heap<signed, size 2> h0) → void ⇥ string {
+    mut heap<signed, size 2> h ← copy h0
     h.push(2)
     h.push(3)
 }
 
 main {
-    mut heap<int, via desc> h ← empty
+    mut heap<signed, via desc> h ← empty
     h.push(1)
     h.push(5)
-    mut heap<int, via desc> h2 ← copy h
+    mut heap<signed, via desc> h2 ← copy h
     h2.push(9)
     console.out ⇇ "heap: § § | § §\\n"(h.length(), h.pop(), h2.length(), h2.pop())
 
-    mut heap<int, size 2> bh ← empty
+    mut heap<signed, size 2> bh ← empty
     bh.push(1)
 
     do {
@@ -2698,12 +2698,12 @@ import from "norma:json"
 
 @ json
 class Inner {
-    let int code
+    let signed code
 }
 
 @ json
 class Item {
-    let int id
+    let signed id
     let f64 score
     let bool ok
     let string label
@@ -2711,8 +2711,8 @@ class Item {
 }
 
 main {
-    let int ∪ none n1 ← null
-    let int ∪ none n2 ← null
+    let signed ∪ none n1 ← null
+    let signed ∪ none n2 ← null
     console.out ⇇ "nulls: § §\\n"(n1 ⊨ none, n2 ⊨ none)
 
     let value v_null ← null
@@ -2747,9 +2747,9 @@ main {
     console.out ⇇ "eq_diff_inner: §\\n"(a ≡ d_inner)
 
     let json mdoc ← json.parse(«{"zeta":3,"alpha":1,"middle":2}») ⊥ {}
-    let map<string, int> m ← mdoc ↦ map<string, int> ⊥ empty
+    let map<string, signed> m ← mdoc ↦ map<string, signed> ⊥ empty
     let list<string> ks ← m.keys()
-    let list<int> order ← ks.argsort()
+    let list<signed> order ← ks.argsort()
     console.out ⇇ "keys: § § §\\n"(ks[order[0]], ks[order[1]], ks[order[2]])
 }
 """
@@ -2927,11 +2927,11 @@ locale = "en"
 import from "norma:console"
 
 class Alpha {
-    let int a
+    let signed a
 }
 
 class Beta {
-    let int b
+    let signed b
 }
 
 fn classify(Alpha x) → string {
@@ -3032,9 +3032,9 @@ def test_issue_578_regressions():
         qsh_src = """import from "norma:console"
 
 main {
-    mut queue<int> q ← empty
-    mut stack<int> s ← empty
-    mut heap<int> h ← empty
+    mut queue<signed> q ← empty
+    mut stack<signed> s ← empty
+    mut heap<signed> h ← empty
     console.out ⇇ "§ § §\\n"(q.length(), s.length(), h.isempty())
     q.append(1)
     s.append(2)
@@ -3093,8 +3093,8 @@ main {
 
 main {
     do {
-        let int lo ← 5
-        let int hi ← 2
+        let signed lo ← 5
+        let signed hi ← 2
         let _ r ← lo ‥ hi
         console.out ⇇ "no-err: §\\n"(r)
     } catch e {
@@ -3157,8 +3157,8 @@ main {
         # 5b. emit_range_count overflow safety (end == i64::MIN, full i64 span)
         rc_src = """import from "norma:console"
 
-fn count_pair(int lo, int hi, int stride, bool incl, list<int> xs) → int {
-    mut int c ← 0
+fn count_pair(signed lo, signed hi, signed stride, bool incl, list<signed> xs) → signed {
+    mut signed c ← 0
     if incl {
         for from xs with lo … hi step stride let a with b {
             c ↑
@@ -3172,8 +3172,8 @@ fn count_pair(int lo, int hi, int stride, bool incl, list<int> xs) → int {
 }
 
 main {
-    let int lo_min ← -9223372036854775807 - 1
-    let int hi_max ← 9223372036854775807
+    let signed lo_min ← -9223372036854775807 - 1
+    let signed hi_max ← 9223372036854775807
     console.out ⇇ "§ § § §\\n"(
         count_pair(0, lo_min, 1, false, []),
         count_pair(lo_min, lo_min, 1, true, [0]),
@@ -4051,10 +4051,10 @@ locale = "la"
 importa ex "norma:console"
 incipit {
     sit lista<valor> raw ← ["5"]
-    sit lista<numerus> parsed ← raw ↦ lista<numerus> ⊥ [0]
+    sit lista<signatus> parsed ← raw ↦ lista<signatus> ⊥ [0]
     console.out ⇇ "§\\n"(parsed)
     sit lista<valor> ok_raw ← [5, 7]
-    sit lista<numerus> ok_parsed ← ok_raw ↦ lista<numerus> ⊥ [0]
+    sit lista<signatus> ok_parsed ← ok_raw ↦ lista<signatus> ⊥ [0]
     console.out ⇇ "§\\n"(ok_parsed)
 }
 """,
@@ -4174,13 +4174,13 @@ main {
             """+++ toml
 locale = "la"
 +++ faber
-functio peek_bounded_queue<T>(queue<T, [4]> q) → numerus {
+functio peek_bounded_queue<T>(queue<T, [4]> q) → signatus {
     redde 0
 }
-functio peek_bounded_stack<T>(stack<T, [4]> s) → numerus {
+functio peek_bounded_stack<T>(stack<T, [4]> s) → signatus {
     redde 0
 }
-functio caller(queue<numerus, [4]> bq, stack<numerus, [4]> bs) → numerus {
+functio caller(queue<signatus, [4]> bq, stack<signatus, [4]> bs) → signatus {
     redde peek_bounded_queue(bq) + peek_bounded_stack(bs)
 }
 """,
@@ -4190,10 +4190,10 @@ functio caller(queue<numerus, [4]> bq, stack<numerus, [4]> bs) → numerus {
             """+++ toml
 locale = "la"
 +++ faber
-functio peek_ledger<T>(tabulae<textus, T> m) → numerus {
+functio peek_ledger<T>(tabulae<textus, T> m) → signatus {
     redde 0
 }
-functio caller(tabulae<textus, numerus> m) → numerus {
+functio caller(tabulae<textus, signatus> m) → signatus {
     redde peek_ledger(m)
 }
 """,
@@ -4203,16 +4203,16 @@ functio caller(tabulae<textus, numerus> m) → numerus {
             """+++ toml
 locale = "la"
 +++ faber
-functio peek_lista<T>(lista<T> xs) → numerus {
+functio peek_lista<T>(lista<T> xs) → signatus {
     redde 0
 }
-functio peek_queue<T>(queue<T> q) → numerus {
+functio peek_queue<T>(queue<T> q) → signatus {
     redde 0
 }
-functio peek_stack<T>(stack<T> s) → numerus {
+functio peek_stack<T>(stack<T> s) → signatus {
     redde 0
 }
-functio caller(lista<numerus> l, queue<numerus> q, stack<numerus> s) → numerus {
+functio caller(lista<signatus> l, queue<signatus> q, stack<signatus> s) → signatus {
     redde peek_lista(l) + peek_queue(q) + peek_stack(s)
 }
 """,
@@ -4226,13 +4226,13 @@ type Priority<T, size N> = heap<T, size N, via desc>
 fn preserve<T, size N>(heap<T, size N, via desc> value) → heap<T, size N, via desc> {
     return value
 }
-fn concrete(Priority<int, size 4> value) → heap<int, size 4, via desc> {
+fn concrete(Priority<signed, size 4> value) → heap<signed, size 4, via desc> {
     return preserve(value)
 }
-fn canonical(heap<int, size 4> value) → heap<int, size 4, via asc> {
+fn canonical(heap<signed, size 4> value) → heap<signed, size 4, via asc> {
     return value
 }
-fn alias_ops(mut Priority<int, size 4> h) → int ∪ none ⇥ string {
+fn alias_ops(mut Priority<signed, size 4> h) → signed ∪ none ⇥ string {
     h.push(3)
     h ⇇ 4
     return h.peek()
@@ -4244,27 +4244,27 @@ fn alias_ops(mut Priority<int, size 4> h) → int ∪ none ⇥ string {
             """+++ toml
 locale = "la"
 +++ faber
-functio peek_lista<T>(lista<T> q) → numerus {
+functio peek_lista<T>(lista<T> q) → signatus {
     redde 0
 }
-functio peek_queue<T>(queue<T> q) → numerus {
+functio peek_queue<T>(queue<T> q) → signatus {
     redde 0
 }
-functio peek_stack<T>(stack<T> s) → numerus {
+functio peek_stack<T>(stack<T> s) → signatus {
     redde 0
 }
-functio peek_bounded_queue<T>(queue<T, [4]> q) → numerus {
+functio peek_bounded_queue<T>(queue<T, [4]> q) → signatus {
     redde 0
 }
-functio peek_bounded_stack<T>(stack<T, [4]> s) → numerus {
+functio peek_bounded_stack<T>(stack<T, [4]> s) → signatus {
     redde 0
 }
-functio caller(lista<numerus> l, queue<numerus> q, stack<numerus> s, queue<numerus, [4]> bq, stack<numerus, [4]> bs) → numerus {
-    sit numerus a ← peek_lista<numerus>(l)
-    sit numerus b ← peek_queue<numerus>(q)
-    sit numerus c ← peek_stack<numerus>(s)
-    sit numerus d ← peek_bounded_queue<numerus>(bq)
-    sit numerus e ← peek_bounded_stack<numerus>(bs)
+functio caller(lista<signatus> l, queue<signatus> q, stack<signatus> s, queue<signatus, [4]> bq, stack<signatus, [4]> bs) → signatus {
+    sit signatus a ← peek_lista<signatus>(l)
+    sit signatus b ← peek_queue<signatus>(q)
+    sit signatus c ← peek_stack<signatus>(s)
+    sit signatus d ← peek_bounded_queue<signatus>(bq)
+    sit signatus e ← peek_bounded_stack<signatus>(bs)
     redde a + b + c + d + e
 }
 """,
@@ -4309,12 +4309,12 @@ def test_wave4_traps_coalesce_convassign_loops():
 locale = "en"
 +++ faber
 import from "norma:console"
-fn fb() → int {
+fn fb() → signed {
     console.out ⇇ "fb\\n"
     return 7
 }
 main {
-    let list<int> xs ← [1]
+    let list<signed> xs ← [1]
     console.out ⇇ "§\\n"(xs.get(0) coalesce fb())
     console.out ⇇ "§\\n"(xs.get(9) coalesce fb())
 }
@@ -4351,17 +4351,17 @@ locale = "en"
 +++ faber
 import from "norma:console"
 class C {
-    mut int n
+    mut signed n
 }
 main {
     mut C c ← C { n = 0 }
     c.n ↤ "37"
-    mut list<int> xs ← [0]
+    mut list<signed> xs ← [0]
     xs[0] ↤ "bad" ⊥ 9
-    mut int h ← 0
+    mut signed h ← 0
     h ↤ "ff" via hex
-    mut int a ← 0
-    mut int b ← 0
+    mut signed a ← 0
+    mut signed b ← 0
     a ↤ (b ↤ "42")
     console.out ⇇ "§ § § § §\\n"(c.n, xs[0], h, a, b)
 }
@@ -4394,8 +4394,8 @@ locale = "en"
 +++ faber
 import from "norma:console"
 main {
-    let int n ← 0 - 1
-    let int a ← 5
+    let signed n ← 0 - 1
+    let signed a ← 5
     console.out ⇇ "§\\n"(a ⇒ n)
 }
 """,
@@ -4411,7 +4411,7 @@ locale = "en"
 import from "norma:console"
 main {
     let b8 a ← 243
-    let int n ← 0 - 1
+    let signed n ← 0 - 1
     console.out ⇇ "§\\n"(a ⇐ n)
 }
 """,
@@ -4427,7 +4427,7 @@ locale = "en"
 import from "norma:console"
 main {
     let wrapping<u64> h ← 16294208416658607535
-    console.out ⇇ "§ §\\n"(h % 200000001 ↦ int, h / 4000000000000 ↦ int)
+    console.out ⇇ "§ §\\n"(h % 200000001 ↦ signed, h / 4000000000000 ↦ signed)
 }
 """,
             0,
@@ -4481,15 +4481,15 @@ main {
 locale = "en"
 +++ faber
 import from "norma:console"
-fn small(int a, int b) → int {
+fn small(signed a, signed b) → signed {
     return (a + 1).minimum(b)
 }
 main {
-    mut int c1 ← 0
+    mut signed c1 ← 0
     for range 9223372036854775806 … 9223372036854775807 step 2 let x {
         c1 ← c1 + 1
     }
-    mut int c2 ← 0
+    mut signed c2 ← 0
     for reverse 0 ‥ -9223372036854775808 step 1 let x {
         c2 ← c2 + 1
     }
@@ -4506,9 +4506,9 @@ main {
 locale = "en"
 +++ faber
 import from "norma:console"
-type Pair = list<int, [2]>
+type Pair = list<signed, [2]>
 main {
-    let list<int> vals ← [1, 127, 128]
+    let list<signed> vals ← [1, 127, 128]
     let list<i8> narrow ← vals ↦ list<i8> ⊥ [0]
     let Pair over ← [1, 2, 3] ↦ Pair ⊥ [7, 8]
     let list<b8> raw ← |ff 80 7f 01|
@@ -4556,7 +4556,7 @@ locale = "en"
 +++ faber
 import from "norma:console"
 main {
-    mut list<int, [2]> xs ← [1, 2]
+    mut list<signed, [2]> xs ← [1, 2]
     console.out ⇇ "before\\n"
     xs.append(3)
     console.out ⇇ "after\\n"
@@ -4572,7 +4572,7 @@ locale = "en"
 +++ faber
 import from "norma:console"
 class Box {
-    mut list<int, [1]> values
+    mut list<signed, [1]> values
 }
 main {
     mut Box b ← Box { values ← [1] }
@@ -4591,8 +4591,8 @@ locale = "en"
 +++ faber
 import from "norma:console"
 main {
-    let list<int> raw ← [1, 2, 3]
-    let list<int, size 2> b ← raw ↦ list<int, size 2>
+    let list<signed> raw ← [1, 2, 3]
+    let list<signed, size 2> b ← raw ↦ list<signed, size 2>
     console.out ⇇ "§\\n"(b.length())
 }
 """,
@@ -4642,22 +4642,22 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-fn bump_two(copy list<int> a, copy list<int> b) → int {
+fn bump_two(copy list<signed> a, copy list<signed> b) → signed {
     a.append(77)
     b.append(88)
     return a.length() * 10 + b.length()
 }
 
-fn sink_lists(list<list<int>> xs) → int {
+fn sink_lists(list<list<signed>> xs) → signed {
     return xs.length()
 }
 
 main {
-    let list<int> orig ← [1, 2]
-    let list<int> other ← [3]
-    let list<list<int>> pair ← [orig, other]
-    let int ? ← sink_lists(pair)
-    let int res ← bump_two(copy orig, copy other)
+    let list<signed> orig ← [1, 2]
+    let list<signed> other ← [3]
+    let list<list<signed>> pair ← [orig, other]
+    let signed ? ← sink_lists(pair)
+    let signed res ← bump_two(copy orig, copy other)
     console.out ⇇ "§ § §\\n"(res, orig.length(), other.length())
 }
 """

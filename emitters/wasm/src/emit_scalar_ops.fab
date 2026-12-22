@@ -2383,7 +2383,7 @@ fn emit_literal_scalar_op(
         for from hir.string_atom_text(htree, hir.kid_at(htree, inner, 1)).split(" ") let pair {
             if pair.length() ≡ 0 then continue
 
-            let signed octet ← pair ↦ signed via hex ⊥ (-1)
+            let signed octet ← (pair ↦ i64 via hex ⊥ (-1)) ↦ signed
 
             if octet ≺ 0 or octet ≻ 255 {
                 err.set_err("wasm_invalid_literal", "bytes", "invalid byte literal")

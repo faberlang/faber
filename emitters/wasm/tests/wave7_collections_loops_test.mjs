@@ -64,7 +64,7 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-fn walk_neg_int(int a, int b, int stride) → void {
+fn walk_neg_int(signed a, signed b, signed stride) → void {
     for reverse a … b step stride let i {
         console.out ⇇ "w§\\n"(i)
     }
@@ -91,7 +91,7 @@ main {
         console.out ⇇ "l§:§\\n"(i, j)
     }
 
-    let int total ← reduce via sum reverse 1 … 7
+    let signed total ← reduce via sum reverse 1 … 7
     console.out ⇇ "r§\\n"(total)
 
     walk_neg_int(-5, 3, 4)
@@ -137,7 +137,7 @@ main {
     let string s ← "abcd"
     console.out ⇇ "§\\n"(s[0 ‥ 4 step 3])
     console.out ⇇ "§\\n"(s[0 ‥ 3 step 2])
-    let list<int> xs ← [10, 20, 30, 40]
+    let list<signed> xs ← [10, 20, 30, 40]
     console.out ⇇ "§\\n"(xs[0 ‥ 4 step 3])
     console.out ⇇ "§\\n"(xs[0 ‥ 3 step 2])
 }
@@ -166,7 +166,7 @@ locale = "en"
 import from "norma:console"
 
 main {
-    let list<int> xs ← [10, 20, 30, 40]
+    let list<signed> xs ← [10, 20, 30, 40]
     console.out ⇇ "§\\n"(xs[0 ‥ 5 step 2])
 }
 `);
@@ -196,7 +196,7 @@ main {
     }
 
     let list<d64> fixed ← [1.50, 2.50, 3.75]
-    let list<int> tags ← [10, 20, 30]
+    let list<signed> tags ← [10, 20, 30]
     for from fixed with tags let p with t {
         console.out ⇇ "lk=§:§\\n"(t, p)
     }
@@ -245,7 +245,7 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-fn shrink(int n) → int {
+fn shrink(signed n) → signed {
     return n - 10
 }
 

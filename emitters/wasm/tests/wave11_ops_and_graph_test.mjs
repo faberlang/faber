@@ -90,9 +90,9 @@ locale = "en"
 import from "norma:console"
 
 main {
-    let int minimum ← -9223372036854775807 - 1
-    let int minus_one ← -1
-    let int zero ← 0
+    let signed minimum ← -9223372036854775807 - 1
+    let signed minus_one ← -1
+    let signed zero ← 0
     console.out ⇇ "§\\n"(minimum.modulo(minus_one) ⊥ 77)
     console.out ⇇ "§\\n"(minimum.modulo(zero) ⊥ 77)
     console.out ⇇ "§\\n"(minimum.divided(minus_one) ⊥ 88)
@@ -178,8 +178,8 @@ locale = "en"
 import from "norma:console"
 
 class Rec {
-    mut int x
-    const int LIMIT = 4
+    mut signed x
+    const signed LIMIT = 4
 }
 
 main {
@@ -197,8 +197,8 @@ locale = "en"
 import from "norma:console"
 
 class Rec {
-    mut int x
-    const int LIMIT = 4
+    mut signed x
+    const signed LIMIT = 4
 }
 
 main {

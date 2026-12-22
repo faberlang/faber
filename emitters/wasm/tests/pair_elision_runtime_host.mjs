@@ -104,13 +104,13 @@ locale = "en"
 import from "norma:console"
 
 class Pair {
-    let int x
-    let int y
+    let signed x
+    let signed y
 }
 
 @ public
-fn sum_pairs(int n) → int {
-    mut int acc ← 0
+fn sum_pairs(signed n) → signed {
+    mut signed acc ← 0
     for exclusive n let i {
         let Pair p ← Pair { x ← i, y ← i + 1 }
         acc ← acc + p.x + p.y
@@ -119,8 +119,8 @@ fn sum_pairs(int n) → int {
 }
 
 @ public
-fn sum_reversed_pairs(int n) → int {
-    mut int acc ← 0
+fn sum_reversed_pairs(signed n) → signed {
+    mut signed acc ← 0
     for exclusive n let i {
         let Pair p ← Pair { y ← i * 3 + 2, x ← i * 2 + 1 }
         acc ← acc + p.x * 10 - p.y
@@ -200,16 +200,16 @@ rt = "@demo/rt"
 import from "norma:console"
 
 class Pair {
-    let int x
-    let int y
+    let signed x
+    let signed y
 }
 
-fn track(int tag) → int {
-    return call 'runtime:track' (tag) ↦ int
+fn track(signed tag) → signed {
+    return call 'runtime:track' (tag) ↦ signed
 }
 
 @ public
-fn run_reversed() → int {
+fn run_reversed() → signed {
     let Pair p ← Pair { y ← track(1), x ← track(2) }
     return p.x * 100 + p.y
 }
@@ -263,23 +263,23 @@ locale = "en"
 import from "norma:console"
 
 class Pair {
-    let int x
-    let int y
+    let signed x
+    let signed y
 }
 
-fn checked_val(int tag, int fail_on) → int ⇥ string {
+fn checked_val(signed tag, signed fail_on) → signed ⇥ string {
     if tag ≡ fail_on {
         throw «boom-§»(tag)
     }
     return tag * 10
 }
 
-fn pair_fallible(int fail_on) → int ⇥ string {
+fn pair_fallible(signed fail_on) → signed ⇥ string {
     let Pair p ← Pair { y ← checked_val(1, fail_on), x ← checked_val(2, fail_on) }
     return p.x * 100 + p.y
 }
 
-fn run_case(int fail_on) → string {
+fn run_case(signed fail_on) → string {
     do {
         return «ok:§»(pair_fallible(fail_on))
     } catch err {
@@ -304,29 +304,29 @@ rt = "@demo/rt"
 import from "norma:console"
 
 class Pair {
-    let int x
-    let int y
+    let signed x
+    let signed y
 }
 
-fn track(int tag) → int {
-    return call 'runtime:track' (tag) ↦ int
+fn track(signed tag) → signed {
+    return call 'runtime:track' (tag) ↦ signed
 }
 
-fn checked_track(int tag, int fail_on) → int ⇥ string {
-    let int v ← track(tag)
+fn checked_track(signed tag, signed fail_on) → signed ⇥ string {
+    let signed v ← track(tag)
     if tag ≡ fail_on {
         throw «boom-§»(tag)
     }
     return v
 }
 
-fn pair_fallible(int fail_on) → int ⇥ string {
+fn pair_fallible(signed fail_on) → signed ⇥ string {
     let Pair p ← Pair { y ← checked_track(1, fail_on), x ← checked_track(2, fail_on) }
     return p.x * 100 + p.y
 }
 
 @ public
-fn run_case(int fail_on) → string {
+fn run_case(signed fail_on) → string {
     do {
         return «ok:§»(pair_fallible(fail_on))
     } catch err {
@@ -397,57 +397,57 @@ locale = "en"
 import from "norma:console"
 
 class Pair {
-    let int x
-    let int y
+    let signed x
+    let signed y
 }
 
 class MutPair {
-    mut int x
-    let int y
+    mut signed x
+    let signed y
 }
 
-fn fail_add(int x) → int ⇥ string {
+fn fail_add(signed x) → signed ⇥ string {
     if x ≺ 0 {
         throw "neg"
     }
     return x + 1
 }
 
-fn alias_case(int a, int b) → int {
+fn alias_case(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
     let Pair q ← p
     return q.x * 10 + q.y
 }
 
-fn mut_bind_case(int a, int b) → int {
+fn mut_bind_case(signed a, signed b) → signed {
     mut Pair p ← Pair { x ← a, y ← b }
     p ← Pair { x ← b, y ← a }
     return p.x * 10 + p.y
 }
 
-fn mut_field_case(int a, int b) → int {
+fn mut_field_case(signed a, signed b) → signed {
     mut MutPair mp ← MutPair { x ← a, y ← b }
     mp.x ← mp.x + 5
     return mp.x * 10 + mp.y
 }
 
-fn ret_pair(int a, int b) → Pair {
+fn ret_pair(signed a, signed b) → Pair {
     let Pair p ← Pair { x ← a, y ← b }
     return p
 }
 
-fn take_pair(Pair p) → int {
+fn take_pair(Pair p) → signed {
     return p.x * 10 + p.y
 }
 
-fn call_arg_case(int a, int b) → int {
+fn call_arg_case(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
     return take_pair(p)
 }
 
-fn recovery_case(int a, int b) → int {
+fn recovery_case(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
-    mut int out ← 0
+    mut signed out ← 0
     do {
         out ← fail_add(p.x)
     } catch err {
@@ -457,9 +457,9 @@ fn recovery_case(int a, int b) → int {
     return out + p.y
 }
 
-fn for_filter_call_case(int a, int b) → int {
+fn for_filter_call_case(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
-    mut int acc ← 0
+    mut signed acc ← 0
     for range 0 ‥ 3 let i if take_pair(p) ≻ 0 {
         acc ← acc + i
     }
@@ -517,8 +517,8 @@ svc = "@demo/svc"
 import from "norma:console"
 
 class Pair {
-    let int x
-    let int y
+    let signed x
+    let signed y
 }
 
 fn identity_pair(Pair p) → Pair {
@@ -526,8 +526,8 @@ fn identity_pair(Pair p) → Pair {
 }
 
 @ public
-fn elided_local_sum(int n) → int {
-    mut int acc ← 0
+fn elided_local_sum(signed n) → signed {
+    mut signed acc ← 0
     for exclusive n let i {
         let Pair p ← Pair { x ← i, y ← i + 1 }
         acc ← acc + p.x + p.y
@@ -536,22 +536,22 @@ fn elided_local_sum(int n) → int {
 }
 
 @ public
-fn elided_pair_fields_to_host(int a, int b) → int {
+fn elided_pair_fields_to_host(signed a, signed b) → signed {
     let Pair p ← Pair { y ← b, x ← a }
-    let int host_score ← call 'runtime:inspect_pair' ([p.x, p.y]) ↦ int
+    let signed host_score ← call 'runtime:inspect_pair' ([p.x, p.y]) ↦ signed
     return host_score + p.x + p.y
 }
 
 @ public
-fn host_backed_pair_to_host(int a, int b) → int {
+fn host_backed_pair_to_host(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
     let Pair q ← identity_pair(p)
-    let int host_score ← call 'runtime:inspect_pair' ([q.x, q.y]) ↦ int
+    let signed host_score ← call 'runtime:inspect_pair' ([q.x, q.y]) ↦ signed
     return host_score + q.x + q.y
 }
 
 @ answer 'svc:compute'
-fn on_compute(int n) → int {
+fn on_compute(signed n) → signed {
     return elided_local_sum(n) + elided_pair_fields_to_host(n, n + 2) + host_backed_pair_to_host(n + 1, n + 3)
 }
 

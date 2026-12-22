@@ -64,7 +64,7 @@ locale = "en"
 import from "norma:console"
 
 main {
-    let list<int> xs ← [1, 2]
+    let list<signed> xs ← [1, 2]
     let i32 end ← -1
     console.out ⇇ "§\\n"(xs[0 … end step 1])
 }
@@ -98,7 +98,7 @@ locale = "en"
 import from "norma:console"
 
 main {
-    let list<int> xs ← [1, 2, 3, 4]
+    let list<signed> xs ← [1, 2, 3, 4]
     let i32 end ← -1
     console.out ⇇ "§\\n"(xs[0 … end step 2])
 }
@@ -116,8 +116,8 @@ import from "norma:console"
 
 main {
     let string s ← "abc"
-    let list<int> xs ← [10, 20, 30]
-    let int n ← 9223372036854775807
+    let list<signed> xs ← [10, 20, 30]
+    let signed n ← 9223372036854775807
     console.out ⇇ "§\\n"(s[0 ‥ 1 step n])
     console.out ⇇ "§\\n"(s[1 ‥ 3 step n])
     console.out ⇇ "§\\n"(s[1 … 2 step n])
@@ -139,7 +139,7 @@ import from "norma:console"
 
 main {
     let string s ← "abcdef"
-    let list<int> xs ← [1, 2, 3, 4]
+    let list<signed> xs ← [1, 2, 3, 4]
     console.out ⇇ "§\\n"(s[0 ‥ 5 step 2])
     console.out ⇇ "§\\n"(xs[0 ‥ 4 step 2])
 
@@ -232,13 +232,13 @@ locale = "en"
 import from "norma:console"
 
 main {
-    mut int asc_count ← 0
+    mut signed asc_count ← 0
     for range 1 ‥ 11 step 3 let mut i {
         i ← i + 100
         asc_count ← asc_count + 1
     }
 
-    mut int desc_count ← 0
+    mut signed desc_count ← 0
     for reverse 1 … 11 step 3 let mut j {
         j ← j - 100
         desc_count ← desc_count + 1

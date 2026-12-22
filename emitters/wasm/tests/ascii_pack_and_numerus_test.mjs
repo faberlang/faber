@@ -138,7 +138,7 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-fn pack(int n) → ascii[2] {
+fn pack(signed n) → ascii[2] {
     let ascii[2] fallback ← 0 ↦ ascii[2] via hex
     return n ↦ ascii[2] via hex ⊥ fallback
 }
@@ -162,7 +162,7 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-fn pack(int n) → ascii[4] {
+fn pack(signed n) → ascii[4] {
     return n ↦ ascii[4] via hex
 }
 
@@ -183,7 +183,7 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-fn pack(int n) → ascii[2] {
+fn pack(signed n) → ascii[2] {
     return n ↦ ascii[2] via hex
 }
 
@@ -266,7 +266,7 @@ locale = "en"
 import from "norma:console"
 
 fn halve(i32 a, i32 b) → void {
-    let int s ← a + b
+    let signed s ← a + b
     let i32 cell ← s / 1
     console.out ⇇ "§\\n"(cell)
 }
@@ -303,7 +303,7 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-fn value() → int ⇥ string {
+fn value() → signed ⇥ string {
     return 160
 }
 
@@ -369,7 +369,7 @@ locale = "en"
 import from "norma:console"
 
 main {
-    let int x ← 200
+    let signed x ← 200
     let i8 y ← x ↦ i8 ⊥ 0
     console.out ⇇ "§\\n"(y)
 }
@@ -386,7 +386,7 @@ locale = "en"
 import from "norma:console"
 
 main {
-    let int x ← 200
+    let signed x ← 200
     let i8 y ← x ↦ i8
     console.out ⇇ "§\\n"(y)
 }

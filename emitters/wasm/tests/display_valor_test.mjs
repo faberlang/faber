@@ -311,7 +311,7 @@ function testEndToEnd() {
     );
     runCase(
       "bool-map-la",
-      `+++ toml\nlocale = "la"\n\n+++ faber\nimporta ex "norma:console"\nincipit {\n    varia tabula<bivalens, numerus> m ← vacua\n    m.pone(verum, 1)\n    console.out ⇇ "§\\n"(m)\n    varia copia<bivalens> s ← vacua\n    s.adde(falsum)\n    console.out ⇇ "§\\n"(s)\n}\n`,
+      `+++ toml\nlocale = "la"\n\n+++ faber\nimporta ex "norma:console"\nincipit {\n    varia tabula<bivalens, signatus> m ← vacua\n    m.pone(verum, 1)\n    console.out ⇇ "§\\n"(m)\n    varia copia<bivalens> s ← vacua\n    s.adde(falsum)\n    console.out ⇇ "§\\n"(s)\n}\n`,
       "{verum: 1}\n[falsum]"
     );
     runCase(

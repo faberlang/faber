@@ -247,7 +247,7 @@ class PairAnalyzer {
 
         if nid ≺ 0 then return false
 
-        return hir.head_sym(self.htree, nid) ≡ "primitive" and hir.kid_count(self.htree, nid) ≡ 2 and hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 1)) ≡ "int"
+        return hir.head_sym(self.htree, nid) ≡ "primitive" and hir.kid_count(self.htree, nid) ≡ 2 and hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 1)) ∈ ["int", "signed"]
     }
 
     # Resolve a type ID to a struct DefId following `alias` only (rejects `ref`,

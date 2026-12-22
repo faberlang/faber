@@ -24,30 +24,30 @@ locale = "en"
 import from "norma:console"
 
 @ public
-fn add2(int a, int b) → int {
+fn add2(signed a, signed b) → signed {
     return a + b
 }
 
 @ public
-fn sub2(int a, int b) → int {
+fn sub2(signed a, signed b) → signed {
     return a - b
 }
 
 @ public
-fn add_sub_3(int a, int b, int c) → int {
+fn add_sub_3(signed a, signed b, signed c) → signed {
     return (a + b) - c
 }
 
 @ public
-fn sub_add_3(int a, int b, int c) → int {
+fn sub_add_3(signed a, signed b, signed c) → signed {
     return (a - b) + c
 }
 
 @ public
-fn caught_add(int a, int b) → int {
-    mut int res ← -111
+fn caught_add(signed a, signed b) → signed {
+    mut signed res ← -111
     do {
-        let int s ← (a + b) ↦ int
+        let signed s ← (a + b) ↦ signed
         res ← s
     } catch err {
         res ← -777
@@ -56,10 +56,10 @@ fn caught_add(int a, int b) → int {
 }
 
 @ public
-fn caught_sub(int a, int b) → int {
-    mut int res ← -111
+fn caught_sub(signed a, signed b) → signed {
+    mut signed res ← -111
     do {
-        let int d ← (a - b) ↦ int
+        let signed d ← (a - b) ↦ signed
         res ← d
     } catch err {
         res ← -888
@@ -68,69 +68,69 @@ fn caught_sub(int a, int b) → int {
 }
 
 @ public
-fn default_add(int a, int b, int fb) → int {
-    return (a + b) ↦ int ⊥ fb
+fn default_add(signed a, signed b, signed fb) → signed {
+    return (a + b) ↦ signed ⊥ fb
 }
 
 @ public
-fn default_sub(int a, int b, int fb) → int {
-    return (a - b) ↦ int ⊥ fb
+fn default_sub(signed a, signed b, signed fb) → signed {
+    return (a - b) ↦ signed ⊥ fb
 }
 
 @ public
-fn tight_loop(int n) → int {
-    mut int acc ← 0
+fn tight_loop(signed n) → signed {
+    mut signed acc ← 0
     for exclusive n let i {
-        let int s ← acc + i
+        let signed s ← acc + i
         acc ← s - 1
     }
     return acc
 }
 
 @ public
-fn eval_order_check(mut list<int> log, int max_v, int min_v) → int {
-    let int a ← track(mut log, 1, 10) + track(mut log, 2, 20)
-    let int b ← track(mut log, 3, 50) - track(mut log, 4, 8)
-    mut int c ← 0
+fn eval_order_check(mut list<signed> log, signed max_v, signed min_v) → signed {
+    let signed a ← track(mut log, 1, 10) + track(mut log, 2, 20)
+    let signed b ← track(mut log, 3, 50) - track(mut log, 4, 8)
+    mut signed c ← 0
     do {
-        let int ov ← (track(mut log, 10, max_v) + track(mut log, 20, 1)) ↦ int
+        let signed ov ← (track(mut log, 10, max_v) + track(mut log, 20, 1)) ↦ signed
         c ← ov
     } catch err {
         c ← -10
     }
-    mut int d ← 0
+    mut signed d ← 0
     do {
-        let int ov ← (track(mut log, 30, min_v) - track(mut log, 40, 1)) ↦ int
+        let signed ov ← (track(mut log, 30, min_v) - track(mut log, 40, 1)) ↦ signed
         d ← ov
     } catch err {
         d ← -20
     }
-    let int e ← (track(mut log, 50, max_v) + track(mut log, 60, 1)) ↦ int ⊥ -999
-    let int f ← (track(mut log, 70, min_v) - track(mut log, 80, 1)) ↦ int ⊥ -555
+    let signed e ← (track(mut log, 50, max_v) + track(mut log, 60, 1)) ↦ signed ⊥ -999
+    let signed f ← (track(mut log, 70, min_v) - track(mut log, 80, 1)) ↦ signed ⊥ -555
     return a + b + c + d + e + f
 }
 
-fn track(mut list<int> log, int tag, int value) → int {
+fn track(mut list<signed> log, signed tag, signed value) → signed {
     log.append(tag)
     return value
 }
 
 @ public
-fn nested_inner_overflow(int a, int b) → int {
+fn nested_inner_overflow(signed a, signed b) → signed {
     return caught_add(a, b)
 }
 
 @ public
-fn nested_outer(int x, int max_v) → int {
-    let int left ← x + 10
-    let int mid ← nested_inner_overflow(max_v, 1)
-    let int right ← left - 3
+fn nested_outer(signed x, signed max_v) → signed {
+    let signed left ← x + 10
+    let signed mid ← nested_inner_overflow(max_v, 1)
+    let signed right ← left - 3
     return right + mid
 }
 
 main {
-    let int max_v ← 9223372036854775807
-    let int min_v ← -9223372036854775808
+    let signed max_v ← 9223372036854775807
+    let signed min_v ← -9223372036854775808
     # Normal + boundary values
     console.write_line(«add=§,§,§,§,§,§»(
         add2(10, 20),
@@ -192,8 +192,8 @@ main {
     # Tight loop
     console.write_line(«loop=§»(tight_loop(100)))
     # Side-effecting operand evaluation order & single-eval on overflow
-    mut list<int> log ← []
-    let int ev ← eval_order_check(mut log, max_v, min_v)
+    mut list<signed> log ← []
+    let signed ev ← eval_order_check(mut log, max_v, min_v)
     console.write_line(«eval=§ len=§»(ev, log.length()))
     for from log let t {
         console.write_line(«tag=§»(t))

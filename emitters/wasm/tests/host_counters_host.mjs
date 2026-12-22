@@ -22,20 +22,20 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-fn step_a(int x) → int {
+fn step_a(signed x) → signed {
     return x + 1
 }
 
-fn step_b(int x) → int {
+fn step_b(signed x) → signed {
     return step_a(x * 2)
 }
 
-fn step_c(int x) → int {
+fn step_c(signed x) → signed {
     return step_b(x + 3)
 }
 
 @ public
-fn chain(int x) → int {
+fn chain(signed x) → signed {
     return step_c(x)
 }
 
@@ -50,33 +50,33 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-fn step_a(int x) → int {
+fn step_a(signed x) → signed {
     return x + 1
 }
 
-fn step_b(int x) → int {
+fn step_b(signed x) → signed {
     return step_a(x * 2)
 }
 
-fn step_c(int x) → int {
+fn step_c(signed x) → signed {
     return step_b(x + 3)
 }
 
-fn step_d(int x) → int {
+fn step_d(signed x) → signed {
     return step_c(x + 1)
 }
 
-fn step_e(int x) → int {
+fn step_e(signed x) → signed {
     return step_d(x * 2)
 }
 
-fn step_f(int x) → int {
+fn step_f(signed x) → signed {
     return step_e(x + 2)
 }
 
 @ public
-fn chain(int x) → int {
-    mut int acc ← 0
+fn chain(signed x) → signed {
+    mut signed acc ← 0
     for exclusive 5 let i {
         acc ← acc + step_a(i)
     }
@@ -111,7 +111,7 @@ fn host_async_fetch(string payload, string done_route) → void {
 }
 
 @ answer 'calc:triple'
-fn on_triple(int x) → int {
+fn on_triple(signed x) → signed {
     return x * 3
 }
 
@@ -144,12 +144,12 @@ fn on_job_resumed(string body) → void {
 }
 
 @ public
-fn run_local_answer(int x) → int {
-    return call 'calc:triple' (x) ↦ int
+fn run_local_answer(signed x) → signed {
+    return call 'calc:triple' (x) ↦ signed
 }
 
 main {
-    let int v ← run_local_answer(7)
+    let signed v ← run_local_answer(7)
     console.write_line(«local=§»(v))
 }
 `;
@@ -161,13 +161,13 @@ locale = "en"
 import from "norma:console"
 
 class Pair {
-    let int x
-    let int y
+    let signed x
+    let signed y
 }
 
 @ public
-fn sum_pairs(int n) → int {
-    mut int acc ← 0
+fn sum_pairs(signed n) → signed {
+    mut signed acc ← 0
     for exclusive n let i {
         let Pair p ← Pair { x ← i, y ← i + 1 }
         acc ← acc + p.x + p.y
@@ -187,17 +187,17 @@ locale = "en"
 import from "norma:console"
 
 class Pair {
-    let int x
-    let int y
+    let signed x
+    let signed y
 }
 
-fn read_pair(Pair p) → int {
+fn read_pair(Pair p) → signed {
     return p.x + p.y
 }
 
 @ public
-fn sum_escaping_pairs(int n) → int {
-    mut int acc ← 0
+fn sum_escaping_pairs(signed n) → signed {
+    mut signed acc ← 0
     for exclusive n let i {
         let Pair p ← Pair { x ← i, y ← i + 1 }
         acc ← acc + read_pair(p)
