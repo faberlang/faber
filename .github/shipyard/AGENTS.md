@@ -8,10 +8,10 @@ These rules apply to **every** Shipyard role (`agent`, `plan`, `triage`, `reject
 
 - **Allowed in `Done when`:**
   - Observable compiler/runtime behavior verified by targeted crate tests (`cargo test --locked -p <crate> <test_filter>`).
-  - Scoped proof via `check-changed` (rustfmt on touched files, targeted `cargo check --locked --all-targets`, crate hygiene, `radix-hygiene`, `scripta/check-open-core-boundary`).
+  - Scoped proof via `check-changed` (rustfmt on touched files, targeted `cargo check --locked --all-targets`, static checks, `scripta/check-open-core-boundary`).
   - CPU `clif-jit` corpus or CLI checks (`faber corpus|run|check ...` with no other `--target`/`--device`) verified via `"met": "after_merge"`.
 - **Forbidden in `Done when` (never author, carry forward in compaction, uphold in Judge/CTO, or block on in review; scrub via `illegal_done_when` in `triage`/`reject`):**
-  - Building or testing the `faber` binary (`cargo build -p faber`, `cargo test -p faber`), workspace-wide `cargo test`/`clippy`/`cargo doc`, `./scripta/test --stage 1-4`, or `./scripta/test --full`.
+  - Building or testing the `faber` binary (`cargo build -p faber`, `cargo test -p faber`), workspace-wide `cargo test`/`clippy`/`cargo doc`, `cargo test -p radix-hygiene`, `./scripta/test --stage 1-4`, or `./scripta/test --full`.
   - Delivering execution receipts, uploading/attaching CI artifacts or run logs, or running external toolchains / equipped-CI diffchecks (`gfortran`, `cobc`, `fpc`, `diffcheck` against `faber run`, timing/speedup/quiet-period receipts, `--ignored` benchmarks).
   - Running the MIR interpreter (`--device interpreter`, `-c`, REPL) or physical GPU/CUDA/Metal execution in-lane.
   - Posting comments or reporting links to other GitHub issues (implementer agents have no GitHub credentials).

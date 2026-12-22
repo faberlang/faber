@@ -1,6 +1,6 @@
 #!/bin/bash
 # check-changed: the lane's proof for one change. Runs `cargo check --locked --all-targets`,
-# formatting, hygiene, open-core boundary, and commit-message checks on only the crates the
+# formatting, static checks, open-core boundary, and commit-message checks on only the crates the
 # change touches (no workspace-wide build, no debug test-binary linking).
 #
 # Usage: check-changed [main-branch]      (default origin/main)
@@ -168,18 +168,6 @@ if [ -n "$crates" ]; then
   cargo check --locked $pkgs $fargs --all-targets --quiet || { echo "check-changed: cargo check failed"; exit 1; }
   # Note: cargo check --all-targets already type-checks libs, bins, and tests without linking
   # gigabytes of debug test binaries to local build SSDs. Targeted tests are run by the agent.
-  if [ -z "${VIVI_HEAD:-}" ]; then
-    hyg=""
-    for pair in $(printf '%s\n' $crate_dirs | sort -u); do
-      [ -f "${pair#*:}/tests/hygiene.rs" ] && hyg="$hyg -p ${pair%%:*}"
-    done
-    if [ -n "$hyg" ]; then
-      echo "check-changed: cargo test$hyg --test hygiene"
-      cargo test --locked $hyg --test hygiene --quiet || { echo "check-changed: hygiene failed (CI's hygiene check): remove the use it names; hygiene budgets are never raised"; exit 1; }
-    fi
-    echo "check-changed: cargo test -p radix-hygiene --tests"
-    cargo test --locked -p radix-hygiene --tests --quiet || { echo "check-changed: radix-hygiene failed (CI's hygiene check): remove the use it names"; exit 1; }
-  fi
 else
   echo "check-changed: no Rust crate changed (base ${base:0:10}): crate checks skipped"
 fi
