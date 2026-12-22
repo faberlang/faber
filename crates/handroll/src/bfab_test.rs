@@ -740,3 +740,389 @@ fn bfab_leb128_boundaries_and_signing_guard() {
         BfabErrorKind::SignedBinaryForbidden
     );
 }
+
+#[test]
+fn bfab_exact_header_toc_payload_and_sha256_framing_golden() {
+    let tree = sexp::parse("(hir (format 2 0) (requires (rational-v1)) (module (name \"app\")))")
+        .expect("parse hir tree");
+    let bfab_tree = BfabValue::from_sexp(&tree);
+
+    let via_sexp = encode_sexp_container(&[SexpSectionSpec {
+        name: "hir",
+        tier_schema_version: 2,
+        include_item_index: true,
+        root: &tree,
+    }])
+    .expect("encode sexp");
+    let via_bfab = encode_container(&[SectionSpec {
+        name: "hir",
+        tier_schema_version: 2,
+        include_item_index: true,
+        root: &bfab_tree,
+    }])
+    .expect("encode bfab");
+    assert_eq!(via_sexp, via_bfab);
+
+    let toc_end = HEADER_SIZE + TOC_ENTRY_SIZE;
+    let payload = &via_sexp[toc_end..];
+    assert_eq!(via_sexp.len(), 277);
+    assert_eq!(&via_sexp[0..4], b"BFAB");
+    assert_eq!(&via_sexp[4..6], &1_u16.to_le_bytes());
+    assert_eq!(&via_sexp[6..8], &0_u16.to_le_bytes());
+    assert_eq!(&via_sexp[8..12], &1_u32.to_le_bytes());
+    assert_eq!(&via_sexp[12..16], &0_u32.to_le_bytes());
+    assert_eq!(&via_sexp[16..24], &277_u64.to_le_bytes());
+
+    let mut header_hasher = Sha256::new();
+    header_hasher.update(&via_sexp[0..24]);
+    header_hasher.update(&via_sexp[HEADER_SIZE..toc_end]);
+    assert_eq!(&via_sexp[24..56], &header_hasher.finalize());
+
+    assert_eq!(via_sexp[56], 3);
+    assert_eq!(&via_sexp[57..72], b"hir\0\0\0\0\0\0\0\0\0\0\0\0");
+    assert_eq!(&via_sexp[72..76], &2_u32.to_le_bytes());
+    assert_eq!(&via_sexp[76..80], &SECTION_FLAG_ITEM_INDEX.to_le_bytes());
+    assert_eq!(&via_sexp[80..88], &(toc_end as u64).to_le_bytes());
+    assert_eq!(&via_sexp[88..96], &(payload.len() as u64).to_le_bytes());
+    assert_eq!(&via_sexp[96..128], &sha256(payload));
+
+    // Exact section header, Group 1/2 string table, token stream, and item_index bytes.
+    assert_eq!(&payload[0..4], &7_u32.to_le_bytes());
+    assert_eq!(&payload[4..8], &41_u32.to_le_bytes());
+    assert_eq!(&payload[8..12], &16_u32.to_le_bytes());
+    assert_eq!(&payload[12..16], &11_u32.to_le_bytes());
+    let expected_offsets: Vec<u8> = [0_u32, 6, 9, 15, 19, 30, 38, 41]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    assert_eq!(&payload[16..48], expected_offsets.as_slice());
+    assert_eq!(
+        &payload[48..89],
+        b"formathirmodulenamerational-v1requiresapp"
+    );
+    assert_eq!(
+        &payload[89..105],
+        &[
+            0x04, 0x71, 0x03, 0x70, 0x22, 0x20, 0x02, 0x75, 0x01, 0x74, 0x02, 0x72, 0x02, 0x73,
+            0xF3, 0x06,
+        ]
+    );
+    let expected_index: Vec<u8> = [1_u32, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    assert_eq!(&payload[105..149], expected_index.as_slice());
+
+    // Tampering with header/TOC (tier_schema_version), header_toc_sha256, or payload fails SHA-256.
+    let limits = BfabLimits::default();
+    for offset in [24_usize, 72] {
+        let mut bad_toc = via_sexp.clone();
+        bad_toc[offset] ^= 0x01;
+        assert_eq!(
+            decode_container(&bad_toc, &limits)
+                .expect_err("header/toc sha256")
+                .kind,
+            BfabErrorKind::ChecksumMismatch
+        );
+        assert_eq!(
+            decode_section_by_name(&bad_toc, "hir", &limits)
+                .expect_err("seek header/toc sha256")
+                .kind,
+            BfabErrorKind::ChecksumMismatch
+        );
+        assert_eq!(
+            decode_item_at(&bad_toc, "hir", 0, &limits)
+                .expect_err("item seek header/toc sha256")
+                .kind,
+            BfabErrorKind::ChecksumMismatch
+        );
+    }
+
+    let mut bad_payload = via_sexp.clone();
+    let last = bad_payload.len() - 1;
+    bad_payload[last] ^= 0x01;
+    for err in [
+        decode_container(&bad_payload, &limits).expect_err("payload sha256"),
+        decode_section_by_name(&bad_payload, "hir", &limits).expect_err("seek payload sha256"),
+        decode_item_at(&bad_payload, "hir", 0, &limits).expect_err("item payload sha256"),
+    ] {
+        assert_eq!(err.kind, BfabErrorKind::ChecksumMismatch);
+    }
+}
+
+#[test]
+fn bfab_format2_hir_item_index_preorder_positions_and_edge_cases() {
+    let tree = sexp::parse(
+        "(hir (format 2 0) (requires (rational-v1 alpha-v2)) (source (path \"main.fab\")) (module (items (fn main))))",
+    )
+    .expect("parse format 2 hir tree");
+    let bytes = encode_sexp_container(&[SexpSectionSpec {
+        name: "hir",
+        tier_schema_version: 2,
+        include_item_index: true,
+        root: &tree,
+    }])
+    .expect("encode");
+    let limits = BfabLimits::default();
+    let sec = decode_sexp_section_by_name(&bytes, "hir", &limits)
+        .expect("decode")
+        .expect("hir section");
+
+    assert_eq!(sec.entry.tier_schema_version, 2);
+    assert_eq!(sec.entry.encoding_flags, SECTION_FLAG_ITEM_INDEX);
+    assert_eq!(
+        sec.item_index,
+        vec![1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 13, 17, 18, 19]
+    );
+
+    let expected_items = [
+        "hir",
+        "(format 2 0)",
+        "format",
+        "2",
+        "0",
+        "(requires (rational-v1 alpha-v2))",
+        "requires",
+        "(rational-v1 alpha-v2)",
+        "(source (path \"main.fab\"))",
+        "source",
+        "(path \"main.fab\")",
+        "(module (items (fn main)))",
+        "module",
+        "(items (fn main))",
+    ];
+    assert_eq!(sec.item_index.len(), expected_items.len());
+    for (pos, expected_src) in expected_items.iter().enumerate() {
+        let expected = sexp::parse(expected_src).expect("expected sexp");
+        let got_sexp = decode_sexp_item_at(&bytes, "hir", pos, &limits)
+            .expect("seek sexp")
+            .expect("hir present");
+        assert!(sexp_bits_eq(&got_sexp, &expected), "pos {pos}");
+        let got_bfab = decode_item_at(&bytes, "hir", pos, &limits)
+            .expect("seek bfab")
+            .expect("hir present");
+        assert_eq!(got_bfab, BfabValue::from_sexp(&expected), "pos {pos}");
+    }
+
+    // Atom root and empty list with SECTION_FLAG_ITEM_INDEX produce empty item_index.
+    for root in [Sexp::Uint(7), Sexp::List(vec![])] {
+        let encoded = encode_sexp_container(&[SexpSectionSpec {
+            name: "hir",
+            tier_schema_version: 2,
+            include_item_index: true,
+            root: &root,
+        }])
+        .expect("encode empty-index root");
+        let decoded = decode_sexp_section_by_name(&encoded, "hir", &limits)
+            .expect("decode")
+            .expect("hir");
+        assert_eq!(decoded.entry.encoding_flags, SECTION_FLAG_ITEM_INDEX);
+        assert!(decoded.item_index.is_empty());
+        assert_eq!(
+            decode_item_at(&encoded, "hir", 0, &limits)
+                .expect_err("no item 0")
+                .kind,
+            BfabErrorKind::InvalidItemIndex
+        );
+    }
+
+    // Non-empty tree with include_item_index: false leaves flags = 0 and item_index empty.
+    let no_index = encode_sexp_container(&[SexpSectionSpec {
+        name: "hir",
+        tier_schema_version: 2,
+        include_item_index: false,
+        root: &tree,
+    }])
+    .expect("encode unindexed");
+    let no_index_sec = decode_sexp_section_by_name(&no_index, "hir", &limits)
+        .expect("decode")
+        .expect("hir");
+    assert_eq!(no_index_sec.entry.encoding_flags, 0);
+    assert!(no_index_sec.item_index.is_empty());
+
+    // Valid SHA-256 over a mismatched item_index is refused with InvalidItemIndex.
+    let payload = build_section_payload(&["a", "b"], &[0x02, 0x70, 0x71], &[1]);
+    let bad_index = build_single_section_raw(SECTION_FLAG_ITEM_INDEX, &payload);
+    assert_eq!(
+        decode_container(&bad_index, &limits)
+            .expect_err("missing second depth-1 offset")
+            .kind,
+        BfabErrorKind::InvalidItemIndex
+    );
+}
+
+#[test]
+fn bfab_multisection_toc_sort_and_header_seek_isolation() {
+    let air = sexp::parse("(air (schema 1) (types))").unwrap();
+    let hir = sexp::parse("(hir (format 2 0) (requires ()))").unwrap();
+    let mir = sexp::parse("(mir (schema 2) (program))").unwrap();
+
+    let unsorted = encode_sexp_container(&[
+        SexpSectionSpec {
+            name: "mir",
+            tier_schema_version: 2,
+            include_item_index: false,
+            root: &mir,
+        },
+        SexpSectionSpec {
+            name: "air",
+            tier_schema_version: 1,
+            include_item_index: true,
+            root: &air,
+        },
+        SexpSectionSpec {
+            name: "hir",
+            tier_schema_version: 2,
+            include_item_index: true,
+            root: &hir,
+        },
+    ])
+    .expect("encode unsorted");
+    let sorted = encode_sexp_container(&[
+        SexpSectionSpec {
+            name: "air",
+            tier_schema_version: 1,
+            include_item_index: true,
+            root: &air,
+        },
+        SexpSectionSpec {
+            name: "hir",
+            tier_schema_version: 2,
+            include_item_index: true,
+            root: &hir,
+        },
+        SexpSectionSpec {
+            name: "mir",
+            tier_schema_version: 2,
+            include_item_index: false,
+            root: &mir,
+        },
+    ])
+    .expect("encode sorted");
+    assert_eq!(unsorted, sorted);
+
+    let limits = BfabLimits::default();
+    let full = decode_sexp_container(&sorted, &limits).expect("decode");
+    let names: Vec<&str> = full
+        .sections
+        .iter()
+        .map(|s| s.entry.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["air", "hir", "mir"]);
+
+    // Corrupt final byte (inside "mir"); seeking "air" and "hir" still succeeds cleanly.
+    let mut damaged = sorted;
+    let last = damaged.len() - 1;
+    damaged[last] ^= 0xFF;
+    assert!(sexp_bits_eq(
+        &decode_sexp_section_by_name(&damaged, "air", &limits)
+            .expect("air ok")
+            .expect("air found")
+            .root,
+        &air,
+    ));
+    assert!(sexp_bits_eq(
+        &decode_sexp_item_at(&damaged, "hir", 5, &limits)
+            .expect("hir item 5 ok")
+            .expect("hir found"),
+        &sexp::parse("(requires ())").unwrap(),
+    ));
+    assert_eq!(
+        decode_sexp_section_by_name(&damaged, "mir", &limits)
+            .expect_err("mir corrupted")
+            .kind,
+        BfabErrorKind::ChecksumMismatch
+    );
+}
+
+#[test]
+fn bfab_opcode_boundaries_string_dedup_and_codec_refusals() {
+    // Dedup across bare Symbol, QuotedSym, and Str + SymInline(127) -> SymVarint(128) boundary.
+    let mut items: Vec<BfabValue> = (0..130)
+        .map(|i| BfabValue::Symbol(format!("sym-{i:03}")))
+        .collect();
+    items.push(BfabValue::Symbol("sym-000".to_owned())); // frequency 2 -> slot 0
+    items.push(BfabValue::Str("sym-000".to_owned())); // shares slot 0 in Group 1
+    items.push(BfabValue::QuotedSym("1".to_owned())); // Group 2
+    items.push(BfabValue::Str("1".to_owned())); // shares Group 2 slot with QuotedSym("1")
+    items.push(BfabValue::List(vec![BfabValue::Nil; 31])); // ListSmall(31)
+    items.push(BfabValue::List(vec![BfabValue::Nil; 32])); // ListVarint(32)
+    items.push(BfabValue::Uint(15)); // UintSmall(15)
+    items.push(BfabValue::Uint(16)); // Uint14(16)
+    items.push(BfabValue::Uint(16_383)); // Uint14(16383)
+    items.push(BfabValue::Uint(16_384)); // UintVarint(16384)
+
+    let root = BfabValue::List(items);
+    let encoded = encode_container(&[SectionSpec {
+        name: "hir",
+        tier_schema_version: 169,
+        include_item_index: false,
+        root: &root,
+    }])
+    .expect("encode boundaries");
+    let limits = BfabLimits::default();
+    let decoded = decode_container(&encoded, &limits).expect("decode boundaries");
+    let sec = &decoded.sections[0];
+    assert_eq!(sec.root, root);
+    assert_eq!(sec.strings.len(), 131); // 130 bare symbols + 1 shared Group-2 "1"
+    assert_eq!(sec.strings[0], "sym-000");
+    assert_eq!(sec.strings[130], "1");
+    // Pin SymInline(127) -> SymVarint(128) and UintSmall/Uint14/UintVarint tail opcodes.
+    assert!(
+        encoded.windows(4).any(|w| w == [0xEF, 0xF1, 0x80, 0x01]),
+        "expected SymInline(127)=0xEF followed by SymVarint(128)=[0xF1,0x80,0x01]"
+    );
+    assert_eq!(
+        &encoded[encoded.len() - 9..],
+        &[0x2F, 0x30, 0x10, 0x6F, 0xFF, 0xF4, 0x80, 0x80, 0x01]
+    );
+
+    // Reserved opcodes 0xFC..=0xFF, varint overflow, and cross-entry invalid UTF-8 refusals.
+    for op in 0xFC..=0xFF {
+        let bad = build_single_section_raw(0, &build_section_payload(&[], &[op], &[]));
+        assert_eq!(
+            decode_container(&bad, &limits)
+                .expect_err("reserved op")
+                .kind,
+            BfabErrorKind::InvalidOpcode
+        );
+    }
+    let overlong_uleb =
+        build_single_section_raw(0, &build_section_payload(&[], &[0xF4, 0x81, 0x00], &[]));
+    assert_eq!(
+        decode_container(&overlong_uleb, &limits)
+            .expect_err("overlong uleb128")
+            .kind,
+        BfabErrorKind::NonCanonicalVarint
+    );
+    let mut overflow_uleb = vec![0xF4];
+    overflow_uleb.extend_from_slice(&[0x80; 9]);
+    overflow_uleb.push(0x02);
+    let overflow_container =
+        build_single_section_raw(0, &build_section_payload(&[], &overflow_uleb, &[]));
+    assert_eq!(
+        decode_container(&overflow_container, &limits)
+            .expect_err("uleb128 overflow")
+            .kind,
+        BfabErrorKind::IntegerOverflow
+    );
+
+    // A valid 2-byte UTF-8 character split across two string-table entries must fail InvalidUtf8.
+    let mut split_utf8_payload = Vec::new();
+    split_utf8_payload.extend_from_slice(&2_u32.to_le_bytes()); // S = 2
+    split_utf8_payload.extend_from_slice(&2_u32.to_le_bytes()); // B = 2
+    split_utf8_payload.extend_from_slice(&2_u32.to_le_bytes()); // T = 2
+    split_utf8_payload.extend_from_slice(&0_u32.to_le_bytes()); // I = 0
+    for off in [0_u32, 1, 2] {
+        split_utf8_payload.extend_from_slice(&off.to_le_bytes());
+    }
+    split_utf8_payload.extend_from_slice(&[0xC3, 0xA9]); // "é" split [0xC3] | [0xA9]
+    split_utf8_payload.extend_from_slice(&[0x01, 0x70]);
+    let split_utf8 = build_single_section_raw(0, &split_utf8_payload);
+    assert_eq!(
+        decode_container(&split_utf8, &limits)
+            .expect_err("split utf8")
+            .kind,
+        BfabErrorKind::InvalidUtf8
+    );
+}
