@@ -1,0 +1,10 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+import from "./driver"
+
+main {
+    driver.run_main()
+}

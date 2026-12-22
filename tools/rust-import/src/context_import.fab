@@ -1,0 +1,655 @@
++++ toml
+locale = "en"
+
++++ faber
+
+import from "./ast"
+import from "./lower"
+import from "./engine_import"
+
+@ public
+fn new_context(string inputs) → lower.LowerState ⇥ string {
+    mut lower.LowerState st ← engine_import.new_engine(inputs)
+    st.on_expr ← context_expr
+    st.on_stmt ← context_stmt
+    st.on_fn ← context_fn
+    return st
+}
+
+fn is_field_mut(string owner, string field_name) → bool {
+    if owner ∈ ["CpuChunkObservation", "ClosureEngine"] then return true
+
+    if owner ≡ "LaunchContext" {
+        return field_name ∈ ["window", "writes", "stopped", "fault_facts", "cpu_observation"]
+    }
+
+    return false
+}
+
+@ public
+fn fields(lower.LowerState st, string name) → list<value> ⇥ string {
+    let list<value> raw ← ast.as_list(st.records[name])
+    mut list<value> out ← []
+
+    for from raw let pair {
+        let list<value> kv ← ast.as_list(pair)
+        let string fname ← ast.as_str(kv[0])
+        let value fty ← engine_import.ty(st, kv[1])
+        let string mode ← when is_field_mut(name, fname) then "mut" else "let"
+        out.append(ast.vlist([ast.vstr(fname), fty, ast.vstr(mode)]))
+    }
+
+    return out
+}
+
+fn zero_for_ty(value t) → value ⇥ string {
+    if t ⊨ string {
+        let string s ← t ↦ string ⊥ ""
+
+        if s ≡ "u64" then return ast.vint(0)
+
+        if s ≡ "bool" then return ast.vbool(false)
+
+        throw "unsupported default scalar §"(s)
+    }
+
+    let list<value> parts ← ast.as_list(t)
+    let string head ← ast.as_str(parts[0])
+
+    if head ≡ "union" then return ast.vnull()
+
+    if head ∈ ["list", "map"] then return ast.vlist([ast.vstr("empty")])
+
+    throw "unsupported default type §"(head)
+}
+
+fn default_obj(lower.LowerState st, string n) → value ⇥ string {
+    let list<value> flds ← fields(st, n)
+    mut list<value> out_fields ← []
+
+    for from flds let item {
+        let list<value> row ← ast.as_list(item)
+        out_fields.append(ast.vlist([row[0], zero_for_ty(row[1])]))
+    }
+
+    return ast.obj(n, out_fields)
+}
+
+fn context_method_passthru_owner(string m) → string ⇥ string {
+    switch m {
+        case "clone" then return "std::clone::Clone"
+        case "as_deref" then return "std::option::Option"
+        case "into" then return "std::convert::Into"
+        case "to_owned" then return "std::borrow::ToOwned"
+        default then throw "unexpected passthru method §"(m)
+    }
+}
+
+fn context_method_expr(mut lower.LowerState st, value x, list<value> a, map<string, value> env) → value ⇥ string {
+    let value recv ← a[1]
+    let string m ← ast.as_str(a[2])
+    let list<value> args ← ast.as_list(a[3])
+
+    if m ≡ "len" {
+        engine_import.resolve_any(mut st, x, ["core::slice", "std::vec::Vec"], m)
+        return ast.call(lower.eval_expr(mut st, recv, env), "length", [])
+    }
+
+    if m ≡ "get" {
+        engine_import.resolve_any(mut st, x, ["core::slice", "std::collections::BTreeMap"], m)
+        return ast.call(lower.eval_expr(mut st, recv, env), "get", [lower.eval_expr(mut st, args[0], env)])
+    }
+
+    if m ∈ ["window", "is_direct"] {
+        engine_import.resolve(mut st, x, "engine::LaunchContext", m)
+        mut list<value> call_args ← [lower.eval_expr(mut st, recv, env)]
+
+        for from args let arg {
+            call_args.append(lower.eval_expr(mut st, arg, env))
+        }
+
+        return ast.invoke(ast.vstr(m), call_args)
+    }
+
+    if m ∈ ["clone", "as_deref", "into", "to_owned"] {
+        engine_import.resolve(mut st, x, context_method_passthru_owner(m), m)
+        return lower.eval_expr(mut st, recv, env)
+    }
+
+    if m ≡ "unwrap_or_default" and st.t[ast.span_key_from(x)] ≡ "u64" {
+        engine_import.resolve(mut st, x, "std::option::Option", m)
+        return ast.binop("Coalesce", lower.eval_expr(mut st, recv, env), ast.vint(0))
+    }
+
+    if m ≡ "cloned" {
+        engine_import.resolve(mut st, x, "std::option::Option", m)
+        return lower.eval_expr(mut st, recv, env)
+    }
+
+    if m ≡ "ok" and ast.tag_of(recv) ≡ "call" {
+        let list<value> rn ← ast.node_of(recv)
+        let value callee ← rn[1]
+        let list<value> vals ← ast.as_list(rn[2])
+        let list<value> cn ← ast.node_of(callee)
+
+        if cn.length() ≡ 2 and (cn[0] ↦ string ⊥ "") ≡ "path" and (cn[1] ↦ string ⊥ "") ≡ "usize::try_from" and st.t[ast.span_key_from(vals[0])] ≡ "u32" {
+            engine_import.resolve(mut st, x, "std::result::Result", "ok")
+            engine_import.resolve(mut st, callee, "std::convert::TryFrom", "try_from")
+            let string tmp ← engine_import.temp(mut st, "candidate_index")
+            let value decl ← ast.var_decl(tmp, lower.eval_expr(mut st, vals[0], env), ast.vstr("u64"), "let")
+            st.out.append(decl)
+            return ast.vstr(tmp)
+        }
+    }
+
+    return engine_import.engine_expr(mut st, x, env)
+}
+
+fn context_call_expr(mut lower.LowerState st, value x, list<value> a, map<string, value> env) → value ⇥ string {
+    let string n ← ast.as_str(ast.node_of(a[1])[1])
+    let list<value> args ← ast.as_list(a[2])
+
+    if n ≡ "Some" and (st.t.get(ast.span_key_from(x)) ⁇ "").starts_with("std::option::Option") {
+        return lower.eval_expr(mut st, args[0], env)
+    }
+
+    if n.ends_with("::default") {
+        engine_import.resolve(mut st, a[1], "std::default::Default", "default")
+        let string target ← when n.starts_with("Self::") then st.owner else n.split("::")[0]
+        return default_obj(st, target)
+    }
+
+    if n ≡ "Arc::new" {
+        engine_import.resolve(mut st, a[1], "std::sync::Arc", "new")
+        return lower.eval_expr(mut st, args[0], env)
+    }
+
+    if n ∈ st.closures {
+        engine_import.resolve(mut st, x, "std::ops::Fn", "call")
+        let list<value> cl ← ast.as_list(st.closures[n])
+        let list<value> pats ← ast.as_list(cl[0])
+        let value body ← cl[1]
+
+        if pats.length() ≢ args.length() then throw "closure arity mismatch"
+
+        mut map<string, value> sub ← ast.copy_env(env)
+
+        for exclusive pats.length() let i {
+            let list<value> pat ← ast.as_list(pats[i])
+            sub[ast.as_str(pat[1])] ← lower.eval_expr(mut st, args[i], env)
+        }
+
+        return lower.eval_expr(mut st, body, sub)
+    }
+
+    return engine_import.engine_expr(mut st, x, env)
+}
+
+@ public
+fn context_expr(mut lower.LowerState st, value x, map<string, value> env) → value ⇥ string {
+    let list<value> a ← ast.node_of(x)
+    let string k ← ast.as_str(a[0])
+
+    if k ≡ "array" {
+        mut list<value> elems ← []
+
+        for from ast.as_list(a[1]) let q {
+            elems.append(lower.eval_expr(mut st, q, env))
+        }
+
+        return ast.vlist([ast.vstr("array"), ast.vlist(elems)])
+    }
+
+    if k ≡ "struct" and ast.as_str(a[1]) ≡ "Self" {
+        mut list<value> out_fields ← []
+
+        for from ast.as_list(a[2]) let pair {
+            let list<value> kv ← ast.as_list(pair)
+            out_fields.append(ast.vlist([kv[0], lower.eval_expr(mut st, kv[1], env)]))
+        }
+
+        return ast.obj(st.owner, out_fields)
+    }
+
+    if k ≡ "unary" and ast.as_str(a[1]) ≡ "Deref" then return lower.eval_expr(mut st, a[2], env)
+
+    if k ≡ "paren" then return ast.vlist([ast.vstr("paren"), lower.eval_expr(mut st, a[1], env)])
+
+    if k ≡ "method" then return context_method_expr(mut st, x, a, env)
+
+    if k ≡ "call" then return context_call_expr(mut st, x, a, env)
+
+    return engine_import.engine_expr(mut st, x, env)
+}
+
+fn borrow_mut_target(value param) → value ⇥ string {
+    let list<value> target ← ast.node_of(param)
+
+    if target.length() ≺ 3 or (target[0] ↦ string ⊥ "") ≢ "borrow" or ¬ ast.as_bool(target[1]) {
+        throw "unsupported Rust shape, expected target[:2] == ['borrow', True]"
+    }
+
+    return target[2]
+}
+
+fn context_stmt_find(mut lower.LowerState st, value x, value recv, list<value> params, map<string, value> env) → void ⇥ string {
+    engine_import.resolve(mut st, x, "std::iter::Iterator", "find")
+    let lower.MethodCall mc ← lower.method_resolve(mut st, recv)
+    let list<value> it_node ← ast.node_of(mc.recv)
+    let value opt_expr ← it_node[1]
+    let string field_name ← ast.as_str(it_node[2])
+
+    if ast.tag_of(opt_expr) ≢ "try" then throw "unsupported Rust shape, expected tag(opt_expr) == 'try'"
+
+    let value source ← lower.eval_expr(mut st, ast.node_of(opt_expr)[1], env)
+    let list<value> cl ← ast.node_of(params[0])
+    let list<value> pats ← ast.as_list(cl[1])
+    let value cond ← cl[2]
+    let string key ← ast.binding(pats[0])
+    mut map<string, value> head ← ast.copy_env(env)
+    head[ast.as_str(ast.as_list(pats[0])[1])] ← ast.vstr(key)
+    let list<value> top ← st.out
+    st.out ← []
+    let value pred ← lower.eval_expr(mut st, cond, head)
+    st.out.append(ast.guard(pred, [ast.ret(ast.vstr(key))]))
+    let list<value> body ← st.out
+    st.out ← top
+    st.out.append(ast.let_var("available", source))
+    st.out.append(ast.guard(ast.nullcheck(ast.vstr("available")), [ast.vlist([ast.vstr("for"), ast.vstr(key), ast.mb(ast.vstr("available"), field_name), ast.vnull(), ast.vlist(body)])]))
+    st.out.append(ast.ret(ast.vnull()))
+}
+
+fn context_stmt_method(mut lower.LowerState st, value x, list<value> args, map<string, value> env) → bool ⇥ string {
+    let value recv ← args[1]
+    let string m ← ast.as_str(args[2])
+    let list<value> params ← ast.as_list(args[3])
+
+    if m ≡ "push" {
+        engine_import.resolve(mut st, x, "std::vec::Vec", "push")
+        st.out.append(ast.call(lower.eval_expr(mut st, recv, env), "append", [lower.eval_expr(mut st, params[0], env)]))
+        return true
+    }
+
+    if m ≡ "find" {
+        context_stmt_find(mut st, x, recv, params, env)
+        return true
+    }
+
+    if m ≡ "unwrap_or_default" and st.t[ast.span_key_from(x)].starts_with("std::vec::Vec") {
+        engine_import.resolve(mut st, x, "std::option::Option", m)
+        st.out.append(ast.let_var("found", lower.eval_expr(mut st, recv, env)))
+        st.out.append(ast.guard(ast.nullcheck(ast.vstr("found")), [ast.var_decl("snapshot", ast.vstr("found"), ast.vlist([ast.vstr("copy"), st.result]), "let"), ast.ret(ast.vstr("snapshot"))]))
+        st.out.append(ast.ret(ast.vlist([ast.vstr("empty")])))
+        return true
+    }
+
+    if m ≡ "insert" {
+        engine_import.resolve(mut st, x, "std::collections::BTreeMap", "insert")
+        st.out.append(ast.setval(ast.at(lower.eval_expr(mut st, recv, env), lower.eval_expr(mut st, params[0], env)), lower.eval_expr(mut st, params[1], env)))
+        return true
+    }
+
+    return false
+}
+
+fn context_stmt_call(mut lower.LowerState st, list<value> args, map<string, value> env) → bool ⇥ string {
+    let string fname ← ast.as_str(ast.node_of(args[1])[1])
+    let list<value> params ← ast.as_list(args[2])
+
+    if fname ∈ st.accumulators {
+        let value place ← lower.eval_expr(mut st, borrow_mut_target(params[0]), env)
+        st.out.append(ast.setval(place, ast.invoke(ast.vstr(fname), [place, lower.eval_expr(mut st, params[1], env)])))
+        return true
+    }
+
+    if fname ≡ "std::mem::take" {
+        let value place ← lower.eval_expr(mut st, borrow_mut_target(params[0]), env)
+        st.out.append(ast.let_var("saved", place))
+        st.out.append(ast.setval(place, ast.vlist([ast.vstr("empty")])))
+        st.out.append(ast.ret(ast.vstr("saved")))
+        return true
+    }
+
+    return false
+}
+
+fn context_stmt_if_let(mut lower.LowerState st, list<value> args, map<string, value> env) → void ⇥ string {
+    let list<value> ln ← ast.node_of(args[1])
+    let list<value> p ← ast.as_list(ln[1])
+    let value src ← ln[2]
+
+    if p.length() ≺ 3 or ast.as_str(p[0]) ≢ "variant" or ast.as_str(p[1]) ≢ "Some" {
+        throw "unsupported Rust shape, expected p[:2] == ['variant', 'Some']"
+    }
+
+    let value condition ← lower.eval_expr(mut st, src, env)
+    mut map<string, value> inner ← ast.copy_env(env)
+    let list<value> payload ← ast.as_list(p[2])
+    let list<value> inner_pat ← ast.as_list(payload[0])
+    inner[ast.as_str(inner_pat[1])] ← condition
+    let list<value> top ← st.out
+    st.out ← []
+
+    for from ast.as_list(args[2]) let st_node {
+        lower.eval_stmt(mut st, st_node, mut inner, false)
+    }
+
+    let list<value> body_out ← st.out
+    st.out ← top
+    st.out.append(ast.guard(ast.nullcheck(condition), body_out))
+}
+
+fn context_stmt_let(mut lower.LowerState st, list<value> a, mut map<string, value> env) → bool ⇥ string {
+    let list<value> p ← ast.as_list(a[1])
+    let value v ← a[3]
+
+    if ast.tag_of(v) ≡ "closure" {
+        let list<value> cn ← ast.node_of(v)
+        st.closures[ast.binding(a[1])] ← ast.vlist([cn[1], cn[2]])
+        return true
+    }
+
+    if ast.as_str(p[0]) ≡ "slice" {
+        let value values ← lower.eval_expr(mut st, v, env)
+        let list<value> elems ← ast.as_list(p[1])
+
+        for exclusive elems.length() let i {
+            let list<value> b ← ast.as_list(elems[i])
+
+            if ast.as_str(b[0]) ≢ "_" {
+                let string arg ← engine_import.temp(mut st, ast.binding(elems[i]))
+                st.out.append(ast.let_var(arg, ast.at(values, ast.vint(i))))
+                env[ast.as_str(b[1])] ← ast.vstr(arg)
+            }
+        }
+
+        return true
+    }
+
+    return false
+}
+
+fn context_stmt_field_return(mut lower.LowerState st, value x, map<string, value> env, string res_name) → void ⇥ string {
+    let value val ← lower.eval_expr(mut st, x, env)
+    mut list<value> obj_fields ← []
+
+    for from fields(st, res_name) let fitem {
+        let list<value> frow ← ast.as_list(fitem)
+        let string key ← ast.as_str(frow[0])
+        let value ft ← frow[1]
+        mut value fv ← ast.mb(val, key)
+
+        if ft ⊨ list<value> and (ast.as_list(ft)[0] ↦ string ⊥ "") ≡ "list" {
+            st.out.append(ast.var_decl(key, fv, ast.vlist([ast.vstr("copy"), ft]), "let"))
+            fv ← ast.vstr(key)
+        }
+
+        obj_fields.append(ast.vlist([ast.vstr(key), fv]))
+    }
+
+    st.out.append(ast.ret(ast.obj(res_name, obj_fields)))
+}
+
+fn context_stmt_assign(mut lower.LowerState st, list<value> args, map<string, value> env) → void ⇥ string {
+    let value lhs ← lower.eval_expr(mut st, args[1], env)
+    let value rhs ← lower.eval_expr(mut st, args[2], env)
+
+    if st.is_accumulator {
+        st.out.append(ast.var_decl("updated", rhs, ast.vstr("u64"), "let"))
+        st.out.append(ast.ret(ast.vstr("updated")))
+    }
+    else {
+        st.out.append(ast.setval(lhs, rhs))
+    }
+}
+
+fn context_stmt_value_or_semi(mut lower.LowerState st, value x, map<string, value> env, bool tail) → bool ⇥ string {
+    let list<value> args ← ast.node_of(x)
+    let string kind ← ast.as_str(args[0])
+
+    if kind ≡ "if" and ast.tag_of(args[1]) ≡ "let" and args[3] ⊨ none {
+        context_stmt_if_let(mut st, args, env)
+        return true
+    }
+
+    if kind ≡ "assign" {
+        context_stmt_assign(mut st, args, env)
+        return true
+    }
+
+    if kind ≡ "call" and context_stmt_call(mut st, args, env) then return true
+
+    if kind ≡ "method" and context_stmt_method(mut st, x, args, env) then return true
+
+    let string res_name ← st.result ↦ string ⊥ ""
+
+    if tail and kind ≡ "field" and res_name ∈ ["CpuChunkObservation", "LaunchGeometry"] {
+        context_stmt_field_return(mut st, x, env, res_name)
+        return true
+    }
+
+    return false
+}
+
+@ public
+fn context_stmt(mut lower.LowerState st, value s, mut map<string, value> env, bool tail) → void ⇥ string {
+    let list<value> a ← ast.node_of(s)
+    let string k ← ast.as_str(a[0])
+
+    if k ≡ "let" and context_stmt_let(mut st, a, mut env) then return
+
+    if k ∈ ["value", "semi"] and context_stmt_value_or_semi(mut st, a[1], env, tail) then return
+
+    engine_import.engine_stmt(mut st, s, mut env, tail)
+}
+
+fn context_param_type(lower.LowerState st, string owner, string n, string a, list<value> t) → value ⇥ string {
+    if ast.as_str(t[0]) ≡ "mut" and st.is_accumulator then return engine_import.ty(st, t[1])
+
+    if (ast.named(t ↦ value) ⁇ "") ≡ "F" and n ≡ "with_kernel" then return ast.vstr("Kernel")
+
+    if ast.as_str(t[0]) ≡ "unsupported" and ast.as_str(t[1]) ≡ "ImplTrait" and n ≡ "record_fault_fact" {
+        return ast.vstr("string")
+    }
+
+    let value typ ← engine_import.ty(st, t ↦ value)
+
+    if ast.as_str(t[0]) ≡ "ref" and ast.val_eq(typ, ast.vlist([ast.vstr("list"), ast.vstr("u8")])) {
+        return ast.vlist([ast.vstr("ref"), typ])
+    }
+
+    let string ? ← owner
+    let string ? ← a
+    return typ
+}
+
+fn context_fn_param(mut lower.LowerState st, string owner, string n, value pair, mut map<string, value> env) → value ∪ none ⇥ string {
+    let list<value> kv ← ast.as_list(pair)
+    let list<value> p ← ast.as_list(kv[0])
+    let list<value> t ← ast.as_list(kv[1])
+    mut string a ← ast.binding(kv[0])
+
+    if a ∈ ["_source", "_entry"] then return null
+
+    mut value typ ← ast.vnull()
+
+    if a ≡ "self" {
+        if owner ≡ "KernelEngine" then return null
+
+        a ← when owner ≡ "LaunchContext" then "ctx" else "registry"
+        let string mode ← when ast.as_str(t[0]) ≡ "mut" or ast.as_bool(p[2]) then "mut" else "ref"
+        typ ← ast.vlist([ast.vstr(mode), ast.vstr(owner)])
+    }
+    else {
+        typ ← context_param_type(st, owner, n, a, t)
+    }
+
+    if a ≡ "entry" {
+        a ← "entry_name"
+    }
+    elif a ≡ "kernel" {
+        a ← "callback"
+    }
+
+    env[ast.as_str(p[1])] ← ast.vstr(a)
+    st.used.add(a)
+    return ast.vlist([ast.vstr(a), typ])
+}
+
+fn context_fn_params(mut lower.LowerState st, string owner, string n, list<value> params, mut map<string, value> env) → list<value> ⇥ string {
+    mut list<value> args ← []
+
+    for from params let pair {
+        let value ∪ none item ← context_fn_param(mut st, owner, n, pair, mut env)
+
+        if item ⊭ none then args.append(item)
+    }
+
+    return args
+}
+
+fn rename_context_fn(string owner, string raw_n) → string {
+    mut string n ← raw_n
+
+    if n ≡ "new" {
+        n ← when owner ≡ "LaunchContext" then "new_context" else "new_registry"
+    }
+
+    if owner ≡ "KernelEngine" then n ← "default_§"(n)
+
+    if n ≡ "write" then n ← "queue_write"
+
+    return n
+}
+
+@ public
+fn context_fn(mut lower.LowerState st, string owner, value item) → value ⇥ string {
+    let list<value> node ← ast.node_of(item)
+    let string raw_n ← ast.as_str(node[1])
+    let list<value> params ← ast.as_list(node[2])
+    let value ret_ty ← node[3]
+    let list<value> body ← ast.as_list(node[4])
+    st.owner ← owner
+    st.used ← empty
+    st.out ← []
+    st.closures ← empty
+    st.is_accumulator ← raw_n ∈ st.accumulators
+
+    if owner ≡ "" and ¬ st.is_accumulator then return engine_import.engine_fn(mut st, owner, item)
+
+    mut map<string, value> env ← empty
+    let list<value> args ← context_fn_params(mut st, owner, raw_n, params, mut env)
+    st.result ← when ¬ st.is_accumulator then engine_import.ty(st, ret_ty) else ast.as_list(args[0])[1]
+    let string n ← rename_context_fn(owner, raw_n)
+    let bool has_result ← st.result ⊭ none
+
+    for exclusive body.length() let pos {
+        lower.eval_stmt(mut st, body[pos], mut env, pos ≡ body.length() - 1 and has_result)
+    }
+
+    if st.is_accumulator then st.out.append(ast.ret(ast.as_list(args[0])[0]))
+
+    return ast.vlist([ast.vstr("fn"), ast.vstr(n), ast.vlist(args), st.result, ast.vlist(st.out)])
+}
+
+fn binding_enum_variants(list<value> items) → list<value> ⇥ string {
+    for from items let x {
+        if ast.tag_of(x) ≡ "enum" and ast.as_str(ast.node_of(x)[1]) ≡ "Binding" {
+            return ast.as_list(ast.node_of(x)[2])
+        }
+    }
+
+    throw "missing Binding enum"
+}
+
+fn variant_fields(lower.LowerState st, value raw_fields) → value ⇥ string {
+    mut list<value> vfields ← []
+
+    for from ast.as_list(raw_fields) let pair {
+        let list<value> kv ← ast.as_list(pair)
+        let value key ← kv[0]
+        let value t ← kv[1]
+
+        if (ast.named(t) ⁇ "") ≢ "DirectPtr" {
+            let string kname ← when key ⊨ none then "payload" else ast.as_str(key)
+            vfields.append(ast.vlist([ast.vstr(kname), engine_import.ty(st, t)]))
+        }
+    }
+
+    return ast.vlist(vfields)
+}
+
+fn build_binding_layouts(mut lower.LowerState st) → list<value> ⇥ string {
+    st.layouts ← empty
+    mut list<value> layout_items ← []
+
+    for from binding_enum_variants(st.items) let v {
+        let list<value> row ← ast.as_list(v)
+        let string vname ← ast.as_str(row[0])
+        let value vf ← variant_fields(st, row[1])
+        st.layouts[vname] ← vf
+        layout_items.append(ast.vlist([ast.vstr(vname), vf]))
+    }
+
+    return layout_items
+}
+
+fn collect_accumulators(mut lower.LowerState st) → void ⇥ string {
+    st.accumulators ← empty
+
+    for from st.functions let pair {
+        let string owner ← ast.as_str(pair[0])
+
+        if owner ≢ "" then continue
+
+        let list<value> fn_node ← ast.node_of(pair[1])
+        let list<value> p0 ← ast.as_list(ast.as_list(fn_node[2])[0])
+        let list<value> t0 ← ast.as_list(p0[1])
+
+        if ast.as_str(t0[0]) ≡ "mut" and (ast.named(t0[1]) ⁇ "") ≡ "Option" {
+            st.accumulators.add(ast.as_str(fn_node[1]))
+        }
+    }
+}
+
+fn should_skip_fn(lower.LowerState st, string owner, list<value> f, bool registry, bool access) → bool ⇥ string {
+    let string name ← ast.as_str(f[1])
+
+    if owner ≡ "" and name ∉ st.accumulators then return true
+
+    if owner ≡ "DirectPtr" or name ≡ "direct_target" or f[4] ⊨ none then return true
+
+    if owner ∈ ["ClosureEngine", "KernelEngine"] and ¬ registry then return true
+
+    if name ∈ ["buffer", "buffer_len", "is_direct", "bytes", "write"] and ¬ access then return true
+
+    return false
+}
+
+@ public
+fn build(mut lower.LowerState st, bool registry, bool access) → list<value> ⇥ string {
+    collect_accumulators(mut st)
+    mut list<value> out ← engine_import.partition(mut st)
+    let list<value> layout_items ← build_binding_layouts(mut st)
+    out.append(ast.vlist([ast.vstr("union"), ast.vstr("Binding"), ast.vlist(layout_items)]))
+
+    for from ["CpuChunkObservation", "LaunchGeometry", "BufferWindow", "LaunchWindow", "ChunkPlace", "PendingWrite", "LaunchContext"] let cname {
+        out.append(ast.vlist([ast.vstr("class"), ast.vstr(cname), ast.vlist(fields(st, cname))]))
+    }
+
+    if registry {
+        out.append(ast.vlist([ast.vstr("type"), ast.vstr("Kernel"), ast.vlist([ast.vstr("callback"), ast.vlist([ast.vlist([ast.vstr("mut"), ast.vstr("LaunchContext")])]), ast.vstr("void"), ast.vstr("string")])]))
+        out.append(ast.vlist([ast.vstr("class"), ast.vstr("ClosureEngine"), ast.vlist(fields(st, "ClosureEngine"))]))
+    }
+
+    for from st.functions let pair {
+        let string owner ← ast.as_str(pair[0])
+        let value item ← pair[1]
+
+        if should_skip_fn(st, owner, ast.as_list(ast.node_of(item)), registry, access) then continue
+
+        out.append(lower.eval_fn(mut st, owner, item))
+    }
+
+    return out
+}

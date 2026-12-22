@@ -1,0 +1,111 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ faber
+
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+fn find_tool() → string ⇥ string {
+    let string ∪ none script ← process.script_path()
+    mut string dir ← when script ⊭ none then fs.parent(fs.resolve(script ↦ string ⊥ "")) else fs.resolve(process.cwd())
+
+    for ∞ {
+        let string candidate ← fs.join([dir, "translate"])
+
+        if fs.is_regular(candidate) then return candidate
+
+        let string nested ← fs.join([dir, "tools", "rust-import", "translate"])
+
+        if fs.is_regular(nested) then return nested
+
+        let string parent ← fs.parent(dir)
+
+        if parent ≡ "" or parent ≡ dir then break
+
+        dir ← parent
+    }
+
+    throw "cannot locate tools/rust-import/translate"
+}
+
+fn run_checked(list<string> args, string cwd) → void ⇥ string {
+    mut value res ← null
+
+    do {
+        res ← process.capture_with(args, process.CaptureOptions { cwd ← cwd })
+    }
+    catch err {
+        throw "failed to run §: §"(args[0], err)
+    }
+
+    let signed status ← value.get(res, "status") ↦ signed ⊥ -1
+
+    if status ≢ 0 {
+        let string stdout ← value.get(res, "stdout") ↦ string ⊥ ""
+        let string stderr ← value.get(res, "stderr") ↦ string ⊥ ""
+        throw "§ exited with §\nstdout:\n§\nstderr:\n§"(args.join(" "), status, stdout, stderr)
+    }
+}
+
+fn verify_outputs(string out) → void ⇥ string {
+    let list<list<string>> checks ← [
+        ["overlap", "find_cross_chunk_overlap"],
+        ["engine", "queue_write"],
+        ["partition", "chunk_workgroups"]
+    ]
+
+    for from checks let pair {
+        let string mod_name ← pair[0]
+        let string fn_name ← pair[1]
+        let string fab_path ← fs.join([out, "§.fab"(mod_name)])
+        let string hir_path ← fs.join([out, "§.hir"(mod_name)])
+        mut string source ← ""
+        mut signed hir_bytes ← 0
+
+        do {
+            source ← fs.read_file<string>(fab_path)
+            hir_bytes ← fs.byte_length(hir_path)
+        }
+        catch err {
+            throw "failed to inspect § output: §"(mod_name, err)
+        }
+
+        if ¬ source.contains("fn §("(fn_name)) {
+            throw "expected fn §( in §"(fn_name, fab_path)
+        }
+
+        if hir_bytes ≼ 0 {
+            throw "expected non-empty §"(hir_path)
+        }
+    }
+}
+
+main {
+    mut string tmp_dir ← ""
+
+    do {
+        let string tool ← find_tool()
+        tmp_dir ← fs.create_temp_dir("", "rust-import-smoke")
+        let string out ← fs.join([tmp_dir, "translated"])
+        run_checked([tool, "all", "--out-dir", out], tmp_dir)
+        run_checked([tool, "partition", "--out-dir", out], tmp_dir)
+        verify_outputs(out)
+        fs.remove_tree(tmp_dir)
+        console.out ⇇ "smoke ok: all + partition verified in §\n"(out)
+    }
+    catch err {
+        if tmp_dir ≢ "" and fs.exists(tmp_dir) {
+            do {
+                fs.remove_tree(tmp_dir)
+            }
+            catch cleanup_err {}
+        }
+
+        console.err ⇇ "smoke failed: §\n"(err)
+        process.exit_process(1)
+    }
+}

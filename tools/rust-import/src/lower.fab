@@ -1,0 +1,722 @@
++++ toml
+locale = "en"
+
++++ faber
+
+import from "norma:fs"
+import from "norma:json"
+
+import from "./ast"
+
+@ public
+class MethodCall {
+    let value recv
+    let string name
+    let list<value> args
+}
+
+@ public
+class LowerState {
+    mut string inputs
+    mut string name
+    mut map<string, string> t = empty
+    mut map<string, string> methods = empty
+    mut list<value> trace = []
+    mut map<string, value> types = empty
+    mut map<string, value> aliases = empty
+    mut list<value> items = []
+    mut list<list<value>> functions = []
+    mut map<string, value> records = empty
+    mut string owner = ""
+    mut set<string> used = empty
+    mut list<value> out = []
+    mut map<string, value> closures = empty
+    mut bool is_accumulator = false
+    mut set<string> accumulators = empty
+    mut map<string, value> layouts = empty
+    mut value result = null
+    mut (mut LowerState, value, map<string, value>) → value ⇥ string on_expr
+    mut (mut LowerState, value, mut map<string, value>, bool) → void ⇥ string on_stmt
+    mut (mut LowerState, string, value) → value ⇥ string on_fn
+}
+
+fn noop_stmt(mut LowerState st, value s, mut map<string, value> env, bool tail) → void ⇥ string {
+    st.owner ← ""
+    let value ? ← s
+    env["?"] ← ast.vnull()
+    let bool ? ← tail
+    throw "unsupported statement handler"
+}
+
+fn noop_fn(mut LowerState st, string owner, value item) → value ⇥ string {
+    st.owner ← owner
+    let value ? ← item
+    throw "unsupported function handler"
+}
+
+@ public
+fn eval_expr(mut LowerState st, value x, map<string, value> env) → value ⇥ string {
+    let (mut LowerState, value, map<string, value>) → value ⇥ string rec ← st.on_expr
+    return rec(mut st, x, env)
+}
+
+@ public
+fn eval_stmt(mut LowerState st, value s, mut map<string, value> env, bool tail) → void ⇥ string {
+    let (mut LowerState, value, mut map<string, value>, bool) → void ⇥ string rec ← st.on_stmt
+    rec(mut st, s, mut env, tail)
+}
+
+@ public
+fn eval_fn(mut LowerState st, string owner, value item) → value ⇥ string {
+    let (mut LowerState, string, value) → value ⇥ string rec ← st.on_fn
+    return rec(mut st, owner, item)
+}
+
+@ public
+fn new_lower(string module, string inputs) → LowerState ⇥ string {
+    mut LowerState st ← LowerState { inputs ← inputs, name ← module, on_expr ← lower_expr, on_stmt ← noop_stmt, on_fn ← noop_fn }
+    let string types_path ← fs.join([inputs, "types.jsonl"])
+    mut list<string> lines ← []
+
+    do {
+        lines ← fs.read_lines(types_path)
+    }
+    catch err {
+        throw "failed to read §: §"(types_path, err)
+    }
+
+    let string target_path ← "src/§.rs"(module)
+
+    for from lines let line {
+        if line.trim() ≡ "" then continue
+
+        let json row_json ← json.parse(line)
+        let list<value> row ← ast.as_list(row_json ↦ value)
+        let string path ← ast.as_str(row[0])
+
+        if path ≡ target_path {
+            let signed start ← ast.as_int(row[1])
+            let signed end ← ast.as_int(row[2])
+            let string key ← ast.span_key(start, end)
+            st.t[key] ← ast.as_str(row[3])
+
+            if row[4] ⊭ none {
+                st.methods[key] ← ast.as_str(row[4])
+            }
+        }
+    }
+
+    return st
+}
+
+fn expected_method_owner(string m) → string ⇥ string {
+    switch m {
+        case "min" then return "std::cmp::Ord::"
+        case "max" then return "std::cmp::Ord::"
+        case "is_none_or" then return "std::option::Option"
+        case "map" then return "std::iter::Iterator::"
+        case "filter" then return "std::iter::Iterator::"
+        case "iter" then return "core::slice::"
+        case "into_iter" then return "std::iter::IntoIterator::"
+        case "enumerate" then return "std::iter::Iterator::"
+        case "last_mut" then return "core::slice::"
+        case "extend" then return "std::iter::Extend::"
+        case "push" then return "std::vec::Vec"
+        case "entry" then return "std::collections::BTreeMap"
+        case "or_default" then return "std::collections::btree_map::Entry"
+        case "sort_unstable" then return "core::slice::"
+        case "len" then return "std::vec::Vec"
+        case "is_empty" then return "std::vec::Vec"
+        default then throw "unsupported method §"(m)
+    }
+}
+
+@ public
+fn method_resolve(mut LowerState st, value x) → MethodCall ⇥ string {
+    let list<value> n ← ast.node_of(x)
+    let value recv ← n[1]
+    let string m ← ast.as_str(n[2])
+    let list<value> args ← ast.as_list(n[3])
+    let string owner ← expected_method_owner(m)
+    let string key ← ast.span_key_from(x)
+    let string resolved ← st.methods.get(key) ⁇ ""
+
+    if ¬ resolved.starts_with(owner) or ¬ resolved.ends_with("::§"(m)) {
+        throw "unresolved method §: § at §"(m, resolved, key)
+    }
+
+    let value at_span ← ast.at_list(x)
+    st.trace.append(ast.vlist([at_span, ast.vstr(resolved)]))
+    return MethodCall { recv ← recv, name ← m, args ← args }
+}
+
+fn lower_struct_expr(mut LowerState st, string name, list<value> fields, map<string, value> env) → value ⇥ string {
+    mut list<value> out_fields ← []
+
+    for from fields let pair {
+        let list<value> kv ← ast.as_list(pair)
+        let value key ← kv[0]
+        let value val ← eval_expr(mut st, kv[1], env)
+        out_fields.append(ast.vlist([key, val]))
+    }
+
+    return ast.vlist([ast.vstr("as"), ast.vstr(name), ast.vlist([ast.vstr("object"), ast.vlist(out_fields)])])
+}
+
+fn lower_binary_expr(mut LowerState st, list<value> a, map<string, value> env) → value ⇥ string {
+    let string raw_op ← ast.as_str(a[1])
+    mut string op ← raw_op
+
+    switch raw_op {
+        case "Ne" then op ← "NotEq"
+        case "Le" then op ← "LtEq"
+        case "Ge" then op ← "GtEq"
+        case "Rem" then op ← "Mod"
+        default then op ← raw_op
+    }
+
+    let value lhs ← eval_expr(mut st, a[2], env)
+    let value rhs ← eval_expr(mut st, a[3], env)
+    return ast.binop(op, lhs, rhs)
+}
+
+fn check_vec_or_map_new(mut LowerState st, value callee, string n) → void ⇥ string {
+    let string key ← ast.span_key_from(callee)
+    let string resolved ← st.methods.get(key) ⁇ ""
+    let string owner ← when n.starts_with("Vec::") then "std::vec::Vec::" else "std::collections::BTreeMap::"
+    let list<string> parts ← n.split("::")
+    let string suffix ← "::§"(parts[1])
+
+    if ¬ resolved.starts_with(owner) or ¬ resolved.ends_with(suffix) {
+        throw "unresolved constructor §: § at §"(n, resolved, key)
+    }
+
+    let value at_span ← ast.at_list(callee)
+    st.trace.append(ast.vlist([at_span, ast.vstr(resolved)]))
+}
+
+fn lower_call_expr(mut LowerState st, value x, list<value> a, map<string, value> env) → value ⇥ string {
+    let value callee ← a[1]
+    let list<value> callee_node ← ast.node_of(callee)
+    let string op ← ast.as_str(callee_node[0])
+
+    if op ≢ "path" then throw "computed callee"
+
+    let string n ← ast.as_str(callee_node[1])
+    let list<value> args ← ast.as_list(a[2])
+
+    if n ≡ "Some" {
+        let string ty ← st.t.get(ast.span_key_from(x)) ⁇ ""
+
+        if ¬ ty.starts_with("std::option::Option<") then throw "unknown Some"
+
+        return eval_expr(mut st, args[0], env)
+    }
+
+    if n ∈ ["Vec::new", "BTreeMap::new", "Vec::with_capacity"] {
+        check_vec_or_map_new(mut st, callee, n)
+    }
+
+    if n ∈ ["Vec::new", "BTreeMap::new"] and args.length() ≡ 0 {
+        return ast.vlist([ast.vstr("empty")])
+    }
+
+    if n ≡ "Vec::with_capacity" and args.length() ≡ 1 and ast.tag_of(args[0]) ≡ "method" {
+        let MethodCall mc ← method_resolve(mut st, args[0])
+
+        if mc.name ≡ "len" then return ast.vlist([ast.vstr("empty")])
+    }
+
+    throw "unsupported call expression §"(n)
+}
+
+fn lower_method_expr(mut LowerState st, value x, map<string, value> env) → value ⇥ string {
+    let MethodCall mc ← method_resolve(mut st, x)
+    let value r ← eval_expr(mut st, mc.recv, env)
+
+    if mc.name ≡ "len" then return ast.call(r, "length", [])
+
+    if mc.name ≡ "is_empty" then return ast.binop("Eq", ast.call(r, "length", []), ast.vint(0))
+
+    if mc.name ∈ ["min", "max"] {
+        let string op ← when mc.name ≡ "min" then "Minimum" else "Maximum"
+        return ast.binop(op, r, eval_expr(mut st, mc.args[0], env))
+    }
+
+    if mc.name ∈ ["into_iter", "iter"] then return r
+
+    if mc.name ≡ "is_none_or" {
+        let list<value> cl ← ast.node_of(mc.args[0])
+        let list<value> pats ← ast.as_list(cl[1])
+        let value body ← cl[2]
+        mut map<string, value> scope ← ast.copy_env(env)
+        ast.project(pats[0], r, mut scope)
+        return ast.binop("Or", ast.binop("Eq", r, ast.vnull()), eval_expr(mut st, body, scope))
+    }
+
+    throw "unsupported method expression §"(mc.name)
+}
+
+fn lower_lit_expr(list<value> a) → value ⇥ string {
+    let string kind ← ast.as_str(a[1])
+
+    if kind ≡ "Integer" then return ast.lit_int_val(ast.as_str(a[2]))
+
+    if kind ≡ "Str" then return ast.vlist([ast.vstr("lit"), a[2]])
+
+    throw "unsupported literal §"(kind)
+}
+
+@ public
+fn lower_expr(mut LowerState st, value x, map<string, value> env) → value ⇥ string {
+    let list<value> a ← ast.node_of(x)
+    let string k ← ast.as_str(a[0])
+
+    if k ≡ "path" {
+        let string n ← ast.as_str(a[1])
+
+        if n ≡ "None" then return ast.vnull()
+
+        return env.get(n) ⁇ ast.vstr(ast.safe_name(n))
+    }
+
+    if k ≡ "lit" then return lower_lit_expr(a)
+
+    if k ≡ "field" then return ast.field_access(eval_expr(mut st, a[1], env), ast.as_str(a[2]))
+
+    if k ≡ "tuple" {
+        mut list<value> elems ← []
+
+        for from ast.as_list(a[1]) let item {
+            elems.append(eval_expr(mut st, item, env))
+        }
+
+        return ast.vlist([ast.vstr("array"), ast.vlist(elems)])
+    }
+
+    if k ≡ "struct" then return lower_struct_expr(mut st, ast.as_str(a[1]), ast.as_list(a[2]), env)
+
+    if k ≡ "borrow" and ¬ ast.as_bool(a[1]) then return eval_expr(mut st, a[2], env)
+
+    if k ≡ "unary" and ast.as_str(a[1]) ≡ "Not" then return ast.vlist([ast.vstr("not"), eval_expr(mut st, a[2], env)])
+
+    if k ≡ "binary" then return lower_binary_expr(mut st, a, env)
+
+    if k ≡ "call" then return lower_call_expr(mut st, x, a, env)
+
+    if k ≡ "method" then return lower_method_expr(mut st, x, env)
+
+    throw "unsupported expression §"(k)
+}
+
+fn lower_push(mut LowerState st, value x, map<string, value> env) → list<value> ⇥ string {
+    let MethodCall mc ← method_resolve(mut st, x)
+    mut list<value> out ← []
+    mut value dest ← ast.vnull()
+
+    if ast.tag_of(mc.recv) ≡ "method" and ast.as_str(ast.node_of(mc.recv)[2]) ≡ "or_default" {
+        let MethodCall entry_mc ← method_resolve(mut st, mc.recv)
+        let MethodCall key_mc ← method_resolve(mut st, entry_mc.recv)
+
+        if key_mc.name ≢ "entry" or ast.tag_of(key_mc.recv) ≢ "path" or ast.tag_of(key_mc.args[0]) ∉ ["path", "field"] {
+            throw "entry"
+        }
+
+        let value obj ← eval_expr(mut st, key_mc.recv, env)
+        let value key ← eval_expr(mut st, key_mc.args[0], env)
+        dest ← ast.at(obj, key)
+        out.append(ast.guard(ast.binop("NotMember", key, obj), [ast.setval(dest, ast.vlist([ast.vstr("empty")]))]))
+    }
+    else {
+        dest ← eval_expr(mut st, mc.recv, env)
+    }
+
+    if mc.name ≡ "push" {
+        out.append(ast.call(dest, "append", [eval_expr(mut st, mc.args[0], env)]))
+    }
+    elif mc.name ≡ "extend" {
+        let MethodCall map_mc ← method_resolve(mut st, mc.args[0])
+
+        if map_mc.name ≢ "map" then throw "expected map in extend"
+
+        let list<value> cl ← ast.node_of(map_mc.args[0])
+        let list<value> pats ← ast.as_list(cl[1])
+        let value body ← cl[2]
+        mut map<string, value> scope ← ast.copy_env(env)
+        ast.project(pats[0], ast.vstr("pair"), mut scope)
+        let value body_val ← eval_expr(mut st, body, scope)
+        let value src ← eval_expr(mut st, map_mc.recv, env)
+        out.append(ast.vlist([ast.vstr("for"), ast.vstr("pair"), src, ast.vnull(), ast.vlist([ast.call(dest, "append", [body_val])])]))
+    }
+    else {
+        throw "unsupported push op §"(mc.name)
+    }
+
+    return out
+}
+
+fn lower_loop_btree(mut LowerState st, value pat, value it, list<value> body, map<string, value> env, map<string, value> scope) → list<value> ⇥ string {
+    let list<value> pat_parts ← ast.as_list(pat)
+    let list<value> pair_pats ← ast.as_list(pat_parts[1])
+    let string key ← ast.binding(pair_pats[0])
+    let string values ← ast.binding(pair_pats[1])
+    let value source ← eval_expr(mut st, it, env)
+    let string source_name ← ast.as_str(source)
+    let string keys ← "§_keys"(source_name)
+    let value pre_stmt ← ast.var_decl(keys, ast.vlist([ast.vstr("sort"), source, ast.vnull(), ast.vnull()]), ast.vstr("_"), "let")
+    let value items ← ast.at(source, ast.vstr(key))
+    let list<value> first ← ast.node_of(body[0])
+
+    if ast.as_str(first[0]) ≢ "semi" or ast.tag_of(first[1]) ≢ "method" then throw "map consumer"
+
+    let MethodCall mc ← method_resolve(mut st, first[1])
+
+    if mc.name ≢ "sort_unstable" or ast.as_str(eval_expr(mut st, mc.recv, env)) ≢ values then throw "sorted map values"
+
+    let list<value> map_ty ← ast.as_list(st.types[source_name])
+    let value elem_ty ← ast.as_list(map_ty[2])[1]
+    mut value elem ← elem_ty
+
+    if elem_ty ⊨ string {
+        let string alias_name ← elem_ty ↦ string ⊥ ""
+        elem ← st.aliases.get(alias_name) ⁇ elem_ty
+    }
+
+    let list<value> elem_parts ← ast.as_list(elem)
+
+    if ast.as_str(elem_parts[0]) ≢ "tuple" then throw "tuple order"
+
+    mut list<value> order_items ← []
+    let signed tuple_arity ← elem_parts.length() - 1
+
+    for exclusive tuple_arity let j {
+        order_items.append(ast.at(ast.vstr("key_item"), ast.vint(j)))
+    }
+
+    let value order ← ast.vlist([ast.vstr("array"), ast.vlist(order_items)])
+    mut list<value> rest_body ← []
+
+    for range 1 ‥ body.length() let idx {
+        rest_body.append(body[idx])
+    }
+
+    let value orderby ← ast.var_decl(values, ast.vlist([ast.vstr("sort"), items, ast.vstr("key_item"), order]), ast.vstr("_"), "let")
+    mut list<value> loop_body ← [orderby]
+    loop_body.extend(lower_block(mut st, rest_body, scope, false))
+    let value loop_stmt ← ast.vlist([ast.vstr("for"), ast.vstr(key), ast.vstr(keys), ast.vnull(), ast.vlist(loop_body)])
+    return [pre_stmt, loop_stmt]
+}
+
+fn lower_loop_filter(mut LowerState st, value pat, value it, list<value> body, map<string, value> env) → list<value> ⇥ string {
+    let MethodCall mc ← method_resolve(mut st, it)
+    let string binder ← ast.binding(pat)
+    let value source ← eval_expr(mut st, mc.recv, env)
+    let list<value> cl ← ast.node_of(mc.args[0])
+    let list<value> pats ← ast.as_list(cl[1])
+    let value predicate ← cl[2]
+    mut map<string, value> scope ← ast.copy_env(env)
+    ast.project(pats[0], ast.vstr(binder), mut scope)
+    mut value test ← eval_expr(mut st, predicate, scope)
+    let list<value> test_list ← ast.as_list(test)
+
+    if ast.as_str(test_list[0]) ≡ "not" {
+        let list<value> inner ← ast.as_list(test_list[1])
+
+        if inner.length() ≽ 4 and ast.as_str(inner[0]) ≡ "bin" and ast.as_str(inner[1]) ≡ "Eq" {
+            test ← ast.binop("NotEq", inner[2], inner[3])
+        }
+    }
+
+    let value guarded ← ast.guard(test, lower_block(mut st, body, scope, false))
+    return [ast.vlist([ast.vstr("for"), ast.vstr(binder), source, ast.vnull(), ast.vlist([guarded])])]
+}
+
+fn lower_loop(mut LowerState st, value x, map<string, value> env) → list<value> ⇥ string {
+    let list<value> a ← ast.node_of(x)
+    let value pat ← a[1]
+    let value it ← a[2]
+    let list<value> body ← ast.as_list(a[3])
+    mut value coord ← ast.vnull()
+    mut map<string, value> scope ← ast.copy_env(env)
+    mut string binder ← ""
+    mut value source ← ast.vnull()
+
+    if ast.tag_of(it) ≡ "method" {
+        let string m ← ast.as_str(ast.node_of(it)[2])
+
+        if m ≡ "enumerate" {
+            let MethodCall mc ← method_resolve(mut st, it)
+            let list<value> pair_pats ← ast.as_list(ast.as_list(pat)[1])
+            coord ← ast.vstr(ast.binding(pair_pats[0]))
+            binder ← ast.binding(pair_pats[1])
+            source ← eval_expr(mut st, mc.recv, env)
+            return [ast.vlist([ast.vstr("for"), ast.vstr(binder), source, coord, ast.vlist(lower_block(mut st, body, scope, false))])]
+        }
+
+        if m ≡ "filter" then return lower_loop_filter(mut st, pat, it, body, env)
+    }
+
+    source ← eval_expr(mut st, it, env)
+    let string kind ← st.t[ast.span_key_from(it)]
+
+    if kind.starts_with("std::collections::BTreeMap") {
+        return lower_loop_btree(mut st, pat, it, body, env, scope)
+    }
+
+    let list<value> pat_parts ← ast.as_list(pat)
+    let string pat_head ← ast.as_str(pat_parts[0])
+
+    if pat_head ≡ "bind" {
+        binder ← ast.binding(pat)
+    }
+    else {
+        binder ← when pat_head ≡ "ref" then "interval" else "pair"
+        ast.project(pat, ast.vstr(binder), mut scope)
+    }
+
+    return [ast.vlist([ast.vstr("for"), ast.vstr(binder), source, coord, ast.vlist(lower_block(mut st, body, scope, false))])]
+}
+
+fn lower_last_mut(mut LowerState st, value x, map<string, value> env) → list<value> ⇥ string {
+    let list<value> a ← ast.node_of(x)
+    let value subject ← a[1]
+    let list<value> arms ← ast.as_list(a[2])
+    let MethodCall mc ← method_resolve(mut st, subject)
+
+    if mc.name ≢ "last_mut" or arms.length() ≢ 2 then throw "match shape"
+
+    let list<value> arm0 ← ast.as_list(arms[0])
+    let list<value> arm1 ← ast.as_list(arms[1])
+    let list<value> p ← ast.as_list(arm0[0])
+    let value guard_expr ← arm0[1]
+    let value update ← arm0[2]
+    let list<value> wild ← ast.as_list(arm1[0])
+    let value otherwise ← arm1[1]
+    let value append ← arm1[2]
+
+    if p.length() ≺ 3 or ast.as_str(p[0]) ≢ "variant" or ast.as_str(p[1]) ≢ "Some" or ast.as_str(wild[0]) ≢ "_" or otherwise ⊭ none or ast.tag_of(update) ≢ "assign" {
+        throw "guarded last"
+    }
+
+    let value arr ← eval_expr(mut st, mc.recv, env)
+    let list<value> p_payload ← ast.as_list(p[2])
+    let string last ← ast.binding(p_payload[0])
+    mut map<string, value> scope ← ast.copy_env(env)
+    ast.project(p_payload[0], ast.vstr(last), mut scope)
+    let list<value> fields ← ast.as_list(ast.as_list(st.types[ast.as_str(arr)])[1])
+    let list<value> upd ← ast.node_of(update)
+    let value place ← upd[1]
+    let value rhs ← upd[2]
+
+    if ast.as_str(fields[0]) ≢ "tuple" or ast.tag_of(place) ≢ "field" {
+        throw "tuple update"
+    }
+
+    let list<value> place_node ← ast.node_of(place)
+
+    if ast.as_str(eval_expr(mut st, place_node[1], scope)) ≢ last then throw "tuple update"
+
+    let signed idx ↤ ast.as_str(place_node[2])
+    mut list<value> values ← []
+    let signed arity ← fields.length() - 1
+
+    for exclusive arity let j {
+        if j ≡ idx {
+            values.append(eval_expr(mut st, rhs, scope))
+        }
+        else {
+            values.append(ast.at(ast.vstr(last), ast.vint(j)))
+        }
+    }
+
+    let value repl ← ast.setval(ast.at(arr, ast.binop("Sub", ast.call(arr, "length", []), ast.vint(1))), ast.vlist([ast.vstr("array"), ast.vlist(values)]))
+    let value guard_val ← eval_expr(mut st, guard_expr, scope)
+    let list<value> fallback ← lower_push(mut st, append, env)
+    let value if_stmt ← ast.vlist([ast.vstr("if"), ast.binop("And", ast.nullcheck(ast.vstr(last)), guard_val), ast.vlist([repl]), ast.vlist(fallback)])
+    return [ast.var_decl(last, ast.call(arr, "last", []), ast.vstr("_"), "let"), if_stmt]
+}
+
+fn lower_if_chain(mut LowerState st, list<value> args, map<string, value> env) → value ⇥ string {
+    let list<value> tests ← ast.conjunction(args[1])
+    mut map<string, value> scope ← ast.copy_env(env)
+    mut value pred ← ast.vnull()
+
+    for from tests let test {
+        if ast.tag_of(test) ≡ "let" {
+            let list<value> ln ← ast.node_of(test)
+            let list<value> pat ← ast.as_list(ln[1])
+            let value src ← ln[2]
+
+            if pred ⊭ none or pat.length() ≺ 3 or ast.as_str(pat[0]) ≢ "variant" or ast.as_str(pat[1]) ≢ "Some" {
+                throw "let chain"
+            }
+
+            let value val ← eval_expr(mut st, src, env)
+            let list<value> payload ← ast.as_list(pat[2])
+            ast.project(payload[0], val, mut scope)
+            pred ← ast.nullcheck(val)
+        }
+        else {
+            let value check ← eval_expr(mut st, test, scope)
+            pred ← when pred ⊨ none then check else ast.binop("And", pred, check)
+        }
+    }
+
+    return ast.guard(pred, lower_block(mut st, ast.as_list(args[2]), scope, false))
+}
+
+fn lower_stmt_expr(mut LowerState st, string k, value x, map<string, value> env, bool tail, bool is_last) → list<value> ⇥ string {
+    let list<value> args ← ast.node_of(x)
+    let string kind ← ast.as_str(args[0])
+
+    if kind ≡ "for" then return lower_loop(mut st, x, env)
+
+    if kind ≡ "method" and ast.as_str(args[2]) ∈ ["push", "extend"] then return lower_push(mut st, x, env)
+
+    if kind ≡ "match" then return lower_last_mut(mut st, x, env)
+
+    if kind ≡ "if" and args[3] ⊨ none then return [lower_if_chain(mut st, args, env)]
+
+    if kind ≡ "return" then return [ast.ret(eval_expr(mut st, args[1], env))]
+
+    if kind ≡ "assign" then return [ast.setval(eval_expr(mut st, args[1], env), eval_expr(mut st, args[2], env))]
+
+    if k ≡ "value" and tail and is_last then return [ast.ret(eval_expr(mut st, x, env))]
+
+    throw "unsupported statement §"(kind)
+}
+
+@ public
+fn lower_block(mut LowerState st, list<value> stmts, map<string, value> env, bool tail) → list<value> ⇥ string {
+    mut list<value> out ← []
+
+    for exclusive stmts.length() let pos {
+        let value s ← stmts[pos]
+        let list<value> a ← ast.node_of(s)
+        let string k ← ast.as_str(a[0])
+
+        if k ≡ "let" {
+            let list<value> p ← ast.as_list(a[1])
+            let value t ← a[2]
+            let value val ← a[3]
+            let string name ← ast.binding(a[1])
+            let value ty ← when t ⊭ none then ast.typ_lower(t) else ast.vstr("_")
+            st.types[name] ← ty
+            let string mode ← when ast.as_bool(p[2]) then "mut" else "let"
+            out.append(ast.var_decl(name, eval_expr(mut st, val, env), ty, mode))
+            continue
+        }
+
+        if k ∉ ["semi", "value"] then throw "unsupported statement kind §"(k)
+
+        let list<value> emitted ← lower_stmt_expr(mut st, k, a[1], env, tail, pos ≡ stmts.length() - 1)
+        out.extend(emitted)
+    }
+
+    return out
+}
+
+fn lower_decl(mut LowerState st, value x) → value ⇥ string {
+    let list<value> a ← ast.node_of(x)
+    let string k ← ast.as_str(a[0])
+
+    if k ≡ "type" {
+        let string name ← ast.as_str(a[1])
+        let value ty ← ast.typ_lower(a[2])
+        st.aliases[name] ← ty
+        return ast.vlist([ast.vstr("type"), ast.vstr(name), ty])
+    }
+
+    if k ≡ "class" {
+        let string name ← ast.as_str(a[1])
+        mut list<value> fields ← []
+
+        for from ast.as_list(a[2]) let pair {
+            let list<value> kv ← ast.as_list(pair)
+            fields.append(ast.vlist([kv[0], ast.typ_lower(kv[1])]))
+        }
+
+        return ast.vlist([ast.vstr("class"), ast.vstr(name), ast.vlist(fields)])
+    }
+
+    if k ≡ "fn" and ¬ ast.as_bool(a[5]) {
+        let string name ← ast.as_str(a[1])
+        mut list<value> params ← []
+
+        for from ast.as_list(a[2]) let pair {
+            let list<value> kv ← ast.as_list(pair)
+            params.append(ast.vlist([ast.vstr(ast.binding(kv[0])), ast.typ_lower(kv[1])]))
+        }
+
+        let value ret_ty ← ast.typ_lower(a[3])
+        let list<value> body ← lower_block(mut st, ast.as_list(a[4]), empty, true)
+        return ast.vlist([ast.vstr("fn"), ast.vstr(name), ast.vlist(params), ret_ty, ast.vlist(body)])
+    }
+
+    throw "unsupported item §"(k)
+}
+
+fn find_used_class(string inputs, string mod_name, string class_name) → value ⇥ string {
+    let list<value> items ← ast.as_list(ast.read_json(fs.join([inputs, "§.json"(mod_name)])))
+    mut list<value> matches ← []
+
+    for from items let item {
+        let list<value> n ← ast.node_of(item)
+
+        if n.length() ≽ 2 and (n[0] ↦ string ⊥ "") ≡ "class" and (n[1] ↦ string ⊥ "") ≡ class_name {
+            matches.append(item)
+        }
+    }
+
+    if matches.length() ≢ 1 then throw "expected single class match for §::§"(mod_name, class_name)
+
+    return matches[0]
+}
+
+@ public
+fn lower_module(mut LowerState st) → list<value> ⇥ string {
+    let list<value> items ← ast.as_list(ast.read_json(fs.join([st.inputs, "§.json"(st.name)])))
+    mut list<value> out ← []
+
+    for from items let item {
+        if ast.tag_of(item) ≡ "use" {
+            let string raw_use ← ast.as_str(ast.node_of(item)[1])
+
+            if raw_use ≡ "std::collections::BTreeMap" then continue
+
+            let list<string> p ← raw_use.split("::")
+
+            if p.length() ≢ 3 or p[0] ≢ "crate" then throw "unsupported use §"(raw_use)
+
+            let value defn ← find_used_class(st.inputs, p[1], p[2])
+            out.append(lower_decl(mut st, defn))
+        }
+        else {
+            out.append(lower_decl(mut st, item))
+        }
+    }
+
+    return out
+}
+
+@ public
+fn check_unseen(LowerState st) → void ⇥ string {
+    mut set<string> seen ← empty
+
+    for from st.trace let entry {
+        let list<value> pair ← ast.as_list(entry)
+        let list<value> span ← ast.as_list(pair[0])
+        seen.add(ast.span_key(ast.as_int(span[0]), ast.as_int(span[1])))
+    }
+
+    mut list<string> unseen ← []
+
+    for from st.methods.keys() let k {
+        if k ∉ seen then unseen.append(k)
+    }
+
+    if unseen.length() ≻ 0 {
+        unseen.sort()
+        throw "unmapped calls at §"(unseen.join(", "))
+    }
+}

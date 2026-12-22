@@ -1,0 +1,139 @@
++++ toml
+locale = "en"
+
++++ faber
+@ public
+class CliArgs {
+    let bool help
+    let string module
+    let string out_dir
+    let string cpu_dir
+}
+
+@ public
+fn usage_text() → string {
+    return «usage: translate [-h] [--out-dir OUT_DIR] [--cpu-dir CPU_DIR]↵                 {engine,overlap,partition,context,registry,all}↵↵Import a supported Rust CPU module through rustc, Faber syntax and checked HIR.↵↵positional arguments:↵  {engine,overlap,partition,context,registry,all}↵                        CPU module or engine subset (all selects engine and overlap)↵↵options:↵  -h, --help            show this help message and exit↵  --out-dir OUT_DIR     generated files, default target/rust-import/out↵  --cpu-dir CPU_DIR     trusted radix-device-cpu crate directory (defaults to this checkout)»
+}
+
+fn is_valid_module(string m) → bool {
+    return m ∈ ["engine", "overlap", "partition", "context", "registry", "all"]
+}
+
+fn take_flag_value(list<string> argv, signed i, string flag) → string ⇥ string {
+    if i + 1 ≽ argv.length() then throw "argument §: expected one argument"(flag)
+
+    return argv[i + 1]
+}
+
+@ public
+fn parse_args(list<string> argv, string default_out, string default_cpu) → CliArgs ⇥ string {
+    mut string out_dir ← default_out
+    mut string cpu_dir ← default_cpu
+    mut string ∪ none module ← null
+    mut signed i ← 0
+
+    for ∞ while i ≺ argv.length() {
+        let string arg ← argv[i]
+
+        if arg ∈ ["-h", "--help"] {
+            return CliArgs { help ← true, module ← "", out_dir ← out_dir, cpu_dir ← cpu_dir }
+        }
+        elif arg ≡ "--out-dir" {
+            out_dir ← take_flag_value(argv, i, arg)
+            i ← i + 2
+        }
+        elif arg.starts_with("--out-dir=") {
+            out_dir ← arg.slice(10, arg.length())
+            i ↑
+        }
+        elif arg ≡ "--cpu-dir" {
+            cpu_dir ← take_flag_value(argv, i, arg)
+            i ← i + 2
+        }
+        elif arg.starts_with("--cpu-dir=") {
+            cpu_dir ← arg.slice(10, arg.length())
+            i ↑
+        }
+        elif arg.starts_with("-") {
+            throw "unrecognized arguments: §"(arg)
+        }
+        elif module ⊨ none {
+            if ¬ is_valid_module(arg) {
+                throw "invalid module choice: '§' (choose from engine, overlap, partition, context, registry, all)"(arg)
+            }
+
+            module ← arg
+            i ↑
+        }
+        else {
+            throw "unrecognized arguments: §"(arg)
+        }
+    }
+
+    if module ⊨ none then throw "the following arguments are required: module"
+
+    let string selected ← module ↦ string ⊥ ""
+    return CliArgs { help ← false, module ← selected, out_dir ← out_dir, cpu_dir ← cpu_dir }
+}
+
++++ faber test
+
+fn parse_ok(list<string> argv) → CliArgs {
+    do {
+        return parse_args(argv, "/default/out", "/default/cpu")
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn parse_fails(list<string> argv) → bool {
+    do {
+        let CliArgs ? ← parse_args(argv, "/default/out", "/default/cpu")
+        return false
+    }
+    catch err {
+        return true
+    }
+}
+
+describe "cli parser" {
+    test "parses all valid module selections with defaults" {
+        for from ["engine", "overlap", "partition", "context", "registry", "all"] let m {
+            let CliArgs parsed ← parse_ok([m])
+            assert ¬ parsed.help
+            assert parsed.module ≡ m
+            assert parsed.out_dir ≡ "/default/out"
+            assert parsed.cpu_dir ≡ "/default/cpu"
+        }
+    }
+
+    test "parses --out-dir and --cpu-dir in both spaced and equals forms" {
+        let CliArgs a ← parse_ok(["partition", "--out-dir", "/tmp/out", "--cpu-dir", "/tmp/cpu"])
+        assert a.module ≡ "partition"
+        assert a.out_dir ≡ "/tmp/out"
+        assert a.cpu_dir ≡ "/tmp/cpu"
+
+        let CliArgs b ← parse_ok(["--out-dir=/tmp/o2", "overlap", "--cpu-dir=/tmp/c2"])
+        assert b.module ≡ "overlap"
+        assert b.out_dir ≡ "/tmp/o2"
+        assert b.cpu_dir ≡ "/tmp/c2"
+    }
+
+    test "handles -h and --help" {
+        let CliArgs a ← parse_ok(["-h"])
+        assert a.help
+
+        let CliArgs b ← parse_ok(["engine", "--help"])
+        assert b.help
+    }
+
+    test "rejects missing module, bad choice, unknown flags, and missing flag values" {
+        assert parse_fails([])
+        assert parse_fails(["bogus"])
+        assert parse_fails(["engine", "extra"])
+        assert parse_fails(["--unknown"])
+        assert parse_fails(["engine", "--out-dir"])
+        assert parse_fails(["engine", "--cpu-dir"])
+    }
+}
