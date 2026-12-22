@@ -1,0 +1,13 @@
+[package]
+name = "radix-sexp"
+version = "0.84.0"
+edition = "2024"
+description = "Canonical S-expression value model, reader/printer, and bounded BFAB v1 binary container codec"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+handroll = { workspace = true }
+
+[lints]
+workspace = true

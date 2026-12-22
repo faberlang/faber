@@ -1,7 +1,7 @@
 //! Format 2 resolver conversion rows and checked generic call bindings.
 
-use handroll::sexp::Sexp;
 use radix_lexer::Interner;
+use radix_sexp::sexp::Sexp;
 use radix_types::{GenericBindingSource, GenericWitness, ResolvedGenericCall};
 
 use crate::artifact::ConversionRowSnapshot;

@@ -2284,7 +2284,7 @@ fn prepare_with_options_inner(
     }
     if bfab_mode {
         metadata["hir_encoding"] = serde_json::json!("bfab");
-        metadata["hir_bfab_version"] = serde_json::json!(handroll::bfab::FORMAT_VERSION);
+        metadata["hir_bfab_version"] = serde_json::json!(radix_sexp::bfab::FORMAT_VERSION);
     }
     if let Some(providers) = mir_providers {
         metadata["mir_providers"] = providers.into();
@@ -2880,7 +2880,7 @@ fn write_document_with_digest(
 
 #[cfg(feature = "hir-fhir")]
 fn write_bfab_document(root: &Path, document: &str, bytes: &[u8]) -> Result<(), Failure> {
-    if !bytes.starts_with(handroll::bfab::MAGIC) {
+    if !bytes.starts_with(radix_sexp::bfab::MAGIC) {
         return Err(source_error("refusing to write non-BFAB payload as .bfab"));
     }
     std::fs::write(root.join(document), bytes).map_err(|e| transport_error("write", e))?;

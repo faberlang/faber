@@ -1,8 +1,8 @@
 //! Format 2 expression envelope and supported expression kinds.
 
-use handroll::sexp::Sexp;
 use radix_hir::{HirBinOp, HirCallArg, HirConversionTarget, HirExpression, HirExpressionKind};
 use radix_lexer::Interner;
+use radix_sexp::sexp::Sexp;
 use radix_types::DefId;
 
 use crate::HirArtifactError;

@@ -15,8 +15,8 @@ mod presentation;
 mod record;
 mod resolver;
 
-use handroll::sexp::Sexp;
 use radix_lexer::Interner;
+use radix_sexp::sexp::Sexp;
 
 use crate::artifact::{ShapeObligationTableWire, TensorEdgePolicyTableWire};
 use crate::{ContractRolesWire, HirArtifact, HirArtifactError, KernelRequirementsWire};

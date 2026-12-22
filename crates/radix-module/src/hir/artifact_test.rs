@@ -13,7 +13,7 @@ fn load_text(text: &str) -> Result<AnalyzedModule, HirArtifactError> {
 
 // Delete a used name from the serialized interner, leaving its HIR use intact.
 fn load_with_missing_symbol(artifact: &HirArtifact, missing: &str) -> Result<AnalyzedModule, HirArtifactError> {
-    use handroll::sexp::Sexp;
+    use radix_sexp::sexp::Sexp;
     fn remove(value: &mut Sexp, missing: &str) -> usize {
         let Sexp::List(items) = value else { return 0 };
         let mut removed = 0;

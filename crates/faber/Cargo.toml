@@ -82,6 +82,7 @@ unicode-ident = "1"
 tar = "0.4"
 semver = "1"
 handroll = { path = "../handroll" }
+radix-sexp = { workspace = true }
 radix-runtime-contract = { path = "../radix-runtime-contract" }
 # Shared native leaves (core-norma N2): plan-time `solum:*` classification.
 faber-leaf = { path = "../faber-leaf" }

@@ -107,7 +107,7 @@ fn cmd_hir_load_nonexistent_file() {
 fn cmd_hir_load_obsolete_schema_rejected() {
     let name = "schema-input.fab";
     let config = radix::Config::default().with_dev_locale_root();
-    use handroll::sexp::{self, Sexp};
+    use radix_sexp::sexp::{self, Sexp};
     let document = radix::services::emit_portable_hir_document(&config, name, "main { print 1 }\n")
         .expect("emit fixture")
         .text;

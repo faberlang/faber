@@ -193,6 +193,7 @@ dependencies = [
  "radix-hir",
  "radix-lexer",
  "radix-runtime-contract",
+ "radix-sexp",
  "radix-syntax",
  "radix-types",
  "serde",
@@ -223,6 +224,13 @@ dependencies = [
 [[package]]
 name = "radix-runtime-contract"
 version = "0.84.0"
+
+[[package]]
+name = "radix-sexp"
+version = "0.84.0"
+dependencies = [
+ "handroll",
+]
 
 [[package]]
 name = "radix-syntax"

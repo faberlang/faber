@@ -3,7 +3,7 @@
 //! Checking the envelope does not decode or validate MIR. Consumers must not treat
 //! its payload as a validated program.
 
-use handroll::sexp::{self, Sexp, SexpError};
+use radix_sexp::sexp::{self, Sexp, SexpError};
 
 pub mod serde_codec;
 

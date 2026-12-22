@@ -2,7 +2,7 @@
 //!
 //! Package `radix-air-nodes` is the structural independence boundary for the
 //! device-path oracle evidence (defect-audit P0-1): its dependency set is
-//! `{handroll, radix-hir, radix-lexer, radix-types}` only, so the AIR AST
+//! `{handroll, radix-hir, radix-lexer, radix-sexp, radix-types}` only, so the AIR AST
 //! (`nodes`), the independent reference (`independent_reference`), and the AIR
 //! S-expression envelope (`sexp`) cannot name the MIR crate, the AIR→MIR
 //! bridge, or anything owned by the AIR production crate — a violation is an

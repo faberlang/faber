@@ -2,11 +2,11 @@
 
 //! Format 2 HIR encoder integration tests for analyzed standalone fixtures.
 
-use handroll::sexp::Sexp;
 use radix_hir_fhir::HirArtifactError;
 use radix_module::codegen::Target;
 use radix_module::driver::{AnalyzeRequest, Config, Session, analyze_source};
 use radix_module::hir::serialize::from_analyzed;
+use radix_sexp::sexp::Sexp;
 
 const PLAIN_FIXTURE: &str = include_str!("fixtures/hir_artifact/format2/plain.fab");
 const RATIONAL_FIXTURE: &str = include_str!("fixtures/hir_artifact/format2/rational.fab");

@@ -4,7 +4,7 @@
 //! strictly ascending raw UTF-8 byte order; declared defaults are omitted by
 //! the caller. Positional records and `(meta ...)` extension bags are rejected.
 
-use handroll::sexp::Sexp;
+use radix_sexp::sexp::Sexp;
 use radix_types::DefId;
 
 use crate::HirArtifactError;

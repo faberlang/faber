@@ -96,7 +96,7 @@ fn sexp_arena_document_rejects_duplicate_symbols() {
     let types = TypeTable::new();
     let context = MirValidationContext::new(&types);
     let text = encode_arena_document(&MirProgram::default(), &context).unwrap();
-    let Sexp::List(mut document) = handroll::sexp::parse(&text).unwrap() else {
+    let Sexp::List(mut document) = radix_sexp::sexp::parse(&text).unwrap() else {
         panic!("document")
     };
     document[6] = Sexp::List(vec![
@@ -188,7 +188,7 @@ fn sexp_arena_document_checks_supplied_metadata() {
     reject(&text, conflicting_set);
 
     // Set order in the wire representation does not change compatibility.
-    let Sexp::List(mut document) = handroll::sexp::parse(&text).unwrap() else {
+    let Sexp::List(mut document) = radix_sexp::sexp::parse(&text).unwrap() else {
         panic!()
     };
     let Sexp::List(field) = &mut document[5] else {
@@ -376,7 +376,7 @@ fn sexp_self_contained_rejects_bad_references_and_cycles() {
     let context = MirValidationContext::new(&types);
     let original = encode_arena_document(&MirProgram::default(), &context).unwrap();
     let replace = |name: &str, payload: Sexp| {
-        let Sexp::List(mut fields) = handroll::sexp::parse(&original).unwrap() else {
+        let Sexp::List(mut fields) = radix_sexp::sexp::parse(&original).unwrap() else {
             panic!()
         };
         let field = fields.iter_mut().find(|field| matches!(field, Sexp::List(items) if items.first() == Some(&Sexp::Symbol(name.into())))).unwrap();
@@ -459,7 +459,7 @@ fn sexp_self_contained_rejects_duplicate_metadata_members() {
     let mut context = MirValidationContext::new(&types);
     context.method_defs.insert(radix_types::DefId(1));
     let text = encode_arena_document(&MirProgram::default(), &context).unwrap();
-    let Sexp::List(mut document) = handroll::sexp::parse(&text).unwrap() else {
+    let Sexp::List(mut document) = radix_sexp::sexp::parse(&text).unwrap() else {
         panic!()
     };
     let Sexp::List(metadata_field) = &mut document[5] else {

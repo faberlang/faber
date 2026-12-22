@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::sexp::{MAX_DEPTH, Sexp, bare_symbol};
-use crate::sha256::{Sha256, sha256};
+use handroll::sha256::{Sha256, sha256};
 
 /// Exact ASCII container header magic (`42 46 41 42`).
 pub const MAGIC: &[u8; 4] = b"BFAB";

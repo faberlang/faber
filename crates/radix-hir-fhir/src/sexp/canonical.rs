@@ -18,11 +18,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use handroll::bfab::{
-    BfabLimits, SexpSectionSpec, decode_sexp_item_at, decode_sexp_section_by_name,
-    encode_sexp_container,
-};
-use handroll::sexp::Sexp;
 use radix_codegen_shared::emitter_operation::{RequiredFeature, valid_feature_tag};
 use radix_hir::{
     HirExpression, HirField, HirFunction, HirItem, HirItemKind, HirLocal, HirModule, HirParam,
@@ -30,6 +25,11 @@ use radix_hir::{
     visit::{HirVisitor, walk_expr, walk_field, walk_function, walk_item, walk_local, walk_stmt},
 };
 use radix_lexer::{Interner, Span};
+use radix_sexp::bfab::{
+    BfabLimits, SexpSectionSpec, decode_sexp_item_at, decode_sexp_section_by_name,
+    encode_sexp_container,
+};
+use radix_sexp::sexp::Sexp;
 use radix_types::{Type, TypeTableSnapshot};
 
 use super::envelope::{
@@ -834,7 +834,7 @@ pub fn encode_canonical_bfab(artifact: &HirArtifact) -> Result<Vec<u8>, HirArtif
 /// is missing, or the header is not canonical `(hir (format <u32>) (requires (...)))`.
 pub fn decode_canonical_header_bfab(bytes: &[u8]) -> Result<CanonicalHirHeader, HirArtifactError> {
     let limits = BfabLimits::default();
-    let map_err = |error: handroll::bfab::BfabError| HirArtifactError::MalformedSnapshot {
+    let map_err = |error: radix_sexp::bfab::BfabError| HirArtifactError::MalformedSnapshot {
         kind: "bfab",
         detail: error.to_string(),
     };

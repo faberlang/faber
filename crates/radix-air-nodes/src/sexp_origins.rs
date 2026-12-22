@@ -8,9 +8,9 @@
 //! and reference validation against a live [`AirProgram`].
 
 use handroll::FxHashMap;
-use handroll::sexp::Sexp;
 use radix_hir::DefId;
 use radix_lexer::Span;
+use radix_sexp::sexp::Sexp;
 
 use crate::nodes::{
     AirBinding, AirBlock, AirCompanionLink, AirExpr, AirFunction, AirFunctionId, AirOriginRole,

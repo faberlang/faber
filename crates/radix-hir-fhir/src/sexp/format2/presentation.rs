@@ -1,13 +1,13 @@
 //! Format 2 presentation sidecar records: trivia, structural ends, and authored
 //! type forms.
 
-use handroll::sexp::Sexp;
 use radix_hir::{
     HirAuthoredTypeUse, HirBlockEnd, HirEntryPresentation, HirModuleEnd, HirOwnerRef,
     HirPresentation, HirTrivia, HirTriviaAttachment, HirTriviaOwner, HirTriviaOwnerKind,
     HirTriviaSidecar, HirTypeForm, HirTypeFormArg, HirTypeFormHead, HirTypeSite, HirTypeSlot,
 };
 use radix_lexer::{Interner, Span};
+use radix_sexp::sexp::Sexp;
 
 use crate::HirArtifactError;
 

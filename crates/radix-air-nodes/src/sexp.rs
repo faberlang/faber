@@ -12,7 +12,7 @@
 //! Follows the MIR envelope precedent in `radix-mir::sexp`: head + `(schema N)`
 //! first, then fail-closed named fields via [`required_fields`].
 
-use handroll::sexp::{self, Sexp, SexpError};
+use radix_sexp::sexp::{self, Sexp, SexpError};
 
 #[path = "sexp_document.rs"]
 pub mod document;

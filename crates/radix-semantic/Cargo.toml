@@ -17,6 +17,7 @@ implicit_hasher = "allow"
 
 [dependencies]
 handroll = { path = "../handroll" }
+radix-sexp = { workspace = true }
 radix-diagnostics = { path = "../radix-diagnostics" }
 radix-hir = { path = "../radix-hir" }
 radix-hir-fhir = { path = "../radix-hir-fhir", optional = true }

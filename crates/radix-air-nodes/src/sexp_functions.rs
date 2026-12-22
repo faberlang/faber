@@ -10,9 +10,9 @@
 
 use handroll::FxHashMap;
 use handroll::FxHashSet;
-use handroll::sexp::Sexp;
 use radix_hir::{DefId, HirParamMode};
 use radix_lexer::{Interner, Span, Symbol};
+use radix_sexp::sexp::Sexp;
 use radix_types::TypeId;
 
 use crate::nodes::{

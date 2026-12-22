@@ -155,7 +155,7 @@ fn assoc_size_projection_marked_reads() {
         .to_string_compact();
     let mut destination = radix_lexer::Interner::new();
     destination.intern_raw("unrelated");
-    let decoded = handroll::sexp::parse(&wire).expect("portable type table parses");
+    let decoded = radix_sexp::sexp::parse(&wire).expect("portable type table parses");
     let portable = radix_hir_fhir::sexp::decode_type_table(&decoded, &mut destination)
         .expect("portable type table decodes");
     assert_eq!(

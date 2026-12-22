@@ -6,14 +6,14 @@ fn sexp_codec_rejects_nested_unit_struct_aliases() {
     #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
     struct Unit;
     type Key = (u32, Unit);
-    let duplicate = handroll::sexp::parse("(((7 #nil) 1) ((7 (Unit)) 2))").unwrap();
+    let duplicate = radix_sexp::sexp::parse("(((7 #nil) 1) ((7 (Unit)) 2))").unwrap();
     assert_eq!(
         from_sexp::<BTreeMap<Key, u32>>(duplicate).unwrap_err(),
         CodecError {
             message: "duplicate map key".into()
         }
     );
-    let distinct = handroll::sexp::parse("(((7 #nil) 1) ((8 (Unit)) 2))").unwrap();
+    let distinct = radix_sexp::sexp::parse("(((7 #nil) 1) ((8 (Unit)) 2))").unwrap();
     assert_eq!(from_sexp::<BTreeMap<Key, u32>>(distinct).unwrap().len(), 2);
 }
 
@@ -26,14 +26,14 @@ fn sexp_codec_rejects_nested_unit_variant_aliases() {
         Second,
     }
     type Key = (u32, Variant);
-    let duplicate = handroll::sexp::parse("(((7 First) 1) ((7 (First #nil)) 2))").unwrap();
+    let duplicate = radix_sexp::sexp::parse("(((7 First) 1) ((7 (First #nil)) 2))").unwrap();
     assert_eq!(
         from_sexp::<BTreeMap<Key, u32>>(duplicate).unwrap_err(),
         CodecError {
             message: "duplicate map key".into()
         }
     );
-    let distinct = handroll::sexp::parse("(((7 First) 1) ((7 (Second #nil)) 2))").unwrap();
+    let distinct = radix_sexp::sexp::parse("(((7 First) 1) ((7 (Second #nil)) 2))").unwrap();
     assert_eq!(from_sexp::<BTreeMap<Key, u32>>(distinct).unwrap().len(), 2);
 }
 
@@ -79,7 +79,7 @@ fn sexp_codec_rejects_nested_float_aliases() {
     type Key = (u32, FloatKey);
     let bits = 1.0_f64.to_bits();
     let duplicate =
-        handroll::sexp::parse(&format!("(((7 1.0) 1) ((7 (f64-bits {bits})) 2))")).unwrap();
+        radix_sexp::sexp::parse(&format!("(((7 1.0) 1) ((7 (f64-bits {bits})) 2))")).unwrap();
     assert_eq!(
         from_sexp::<BTreeMap<Key, u32>>(duplicate).unwrap_err(),
         CodecError {
@@ -87,35 +87,35 @@ fn sexp_codec_rejects_nested_float_aliases() {
         }
     );
     let duplicate =
-        handroll::sexp::parse(&format!("(((7 1.0) 1) ((7 (f64-bits {bits})) 2))")).unwrap();
+        radix_sexp::sexp::parse(&format!("(((7 1.0) 1) ((7 (f64-bits {bits})) 2))")).unwrap();
     assert_eq!(
         from_sexp::<BTreeMap<(u32, WideFloatKey), u32>>(duplicate).unwrap_err(),
         CodecError {
             message: "duplicate map key".into()
         }
     );
-    let wide_distinct = handroll::sexp::parse("(((7 1.0) 1) ((7 1.00000001) 2))").unwrap();
+    let wide_distinct = radix_sexp::sexp::parse("(((7 1.0) 1) ((7 1.00000001) 2))").unwrap();
     assert_eq!(
         from_sexp::<BTreeMap<(u32, WideFloatKey), u32>>(wide_distinct)
             .unwrap()
             .len(),
         2
     );
-    let rounded = handroll::sexp::parse("(((7 1.0) 1) ((7 1.00000001) 2))").unwrap();
+    let rounded = radix_sexp::sexp::parse("(((7 1.0) 1) ((7 1.00000001) 2))").unwrap();
     assert_eq!(
         from_sexp::<BTreeMap<Key, u32>>(rounded).unwrap_err(),
         CodecError {
             message: "duplicate map key".into()
         }
     );
-    let distinct = handroll::sexp::parse("(((7 1.0) 1) ((7 2.0) 2))").unwrap();
+    let distinct = radix_sexp::sexp::parse("(((7 1.0) 1) ((7 2.0) 2))").unwrap();
     assert_eq!(from_sexp::<BTreeMap<Key, u32>>(distinct).unwrap().len(), 2);
     #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
     struct Row {
         a: u32,
         b: FloatKey,
     }
-    let duplicate = handroll::sexp::parse(&format!(
+    let duplicate = radix_sexp::sexp::parse(&format!(
         "(((((a 7) (b 1.0)) 9) 1) ((((b (f64-bits {bits})) (a +7)) 9) 2))"
     ))
     .unwrap();
@@ -126,7 +126,7 @@ fn sexp_codec_rejects_nested_float_aliases() {
         }
     );
     let distinct =
-        handroll::sexp::parse("(((((a 7) (b 1.0)) 9) 1) ((((b 2.0) (a +7)) 9) 2))").unwrap();
+        radix_sexp::sexp::parse("(((((a 7) (b 1.0)) 9) 1) ((((b 2.0) (a +7)) 9) 2))").unwrap();
     assert_eq!(
         from_sexp::<BTreeMap<(Row, u32), u32>>(distinct)
             .unwrap()
@@ -223,7 +223,7 @@ fn sexp_codec_rejects_reordered_nested_map_keys() {
     use std::collections::BTreeMap;
     type Key = (u32, BTreeMap<u32, u32>);
     let duplicate =
-        handroll::sexp::parse("(((7 ((1 2) (3 4))) 10) ((7 ((3 4) (+1 2))) 20))").unwrap();
+        radix_sexp::sexp::parse("(((7 ((1 2) (3 4))) 10) ((7 ((3 4) (+1 2))) 20))").unwrap();
     assert_eq!(
         from_sexp::<BTreeMap<Key, u32>>(duplicate).unwrap_err(),
         CodecError {
@@ -231,11 +231,11 @@ fn sexp_codec_rejects_reordered_nested_map_keys() {
         }
     );
     let distinct =
-        handroll::sexp::parse("(((7 ((1 2) (3 4))) 10) ((7 ((3 2) (1 4))) 20))").unwrap();
+        radix_sexp::sexp::parse("(((7 ((1 2) (3 4))) 10) ((7 ((3 2) (1 4))) 20))").unwrap();
     assert_eq!(from_sexp::<BTreeMap<Key, u32>>(distinct).unwrap().len(), 2);
     type SeqKey = (u32, Vec<(u32, u32)>);
     let sequence =
-        handroll::sexp::parse("(((7 ((1 2) (3 4))) 10) ((7 ((3 4) (1 2))) 20))").unwrap();
+        radix_sexp::sexp::parse("(((7 ((1 2) (3 4))) 10) ((7 ((3 4) (1 2))) 20))").unwrap();
     assert_eq!(
         from_sexp::<BTreeMap<SeqKey, u32>>(sequence).unwrap().len(),
         2

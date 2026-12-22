@@ -657,6 +657,7 @@ dependencies = [
  "radix-program",
  "radix-runtime-contract",
  "radix-semantic",
+ "radix-sexp",
  "radix-target",
  "radix-types",
  "semver",
@@ -1441,6 +1442,7 @@ dependencies = [
  "radix-hir",
  "radix-intrinsics",
  "radix-lexer",
+ "radix-sexp",
  "radix-types",
 ]
 
@@ -1600,6 +1602,7 @@ dependencies = [
  "radix-hir",
  "radix-lexer",
  "radix-runtime-contract",
+ "radix-sexp",
  "radix-syntax",
  "radix-types",
  "serde",
@@ -1718,7 +1721,7 @@ dependencies = [
 name = "radix-lir"
 version = "0.84.0"
 dependencies = [
- "handroll",
+ "radix-sexp",
  "serde",
 ]
 
@@ -1773,6 +1776,7 @@ dependencies = [
  "radix-hir",
  "radix-lexer",
  "radix-runtime-contract",
+ "radix-sexp",
  "radix-types",
  "serde",
  "serde_json",
@@ -1894,6 +1898,7 @@ dependencies = [
  "radix-program",
  "radix-runtime-contract",
  "radix-semantic",
+ "radix-sexp",
  "radix-syntax",
  "radix-target",
  "radix-types",
@@ -1968,6 +1973,7 @@ dependencies = [
  "radix-lexer",
  "radix-parser",
  "radix-runtime-contract",
+ "radix-sexp",
  "radix-syntax",
  "radix-target",
  "radix-types",
@@ -1975,6 +1981,13 @@ dependencies = [
  "serde_json",
  "toml",
  "unicode-normalization",
+]
+
+[[package]]
+name = "radix-sexp"
+version = "0.84.0"
+dependencies = [
+ "handroll",
 ]
 
 [[package]]

@@ -11,9 +11,9 @@ use crate::sexp::{
     AirType, EnvelopeError, ExprCodecError, FunctionCodecError, SCHEMA_VERSION, TypeCodecError,
     assemble_document, collect_origins, decode_origins, encode_origins,
 };
-use handroll::sexp::Sexp;
 use radix_hir::{DefId, HirParamMode};
 use radix_lexer::Interner;
+use radix_sexp::sexp::Sexp;
 use radix_types::{
     IndexId, TypeId,
     scaled_contraction::{

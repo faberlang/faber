@@ -1,8 +1,8 @@
 //! Format 2 semantic fact side tables: function facts, provenance, resolved uses,
 //! GPU builtins, callable discipline, display tokens, and analysis stamps.
 
-use handroll::sexp::Sexp;
 use radix_lexer::Interner;
+use radix_sexp::sexp::Sexp;
 use radix_types::DefId;
 
 use crate::artifact::{

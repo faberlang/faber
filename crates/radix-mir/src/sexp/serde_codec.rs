@@ -1,13 +1,13 @@
 //! Lossless S-expression encoding of MIR node trees through their serde model.
 //!
 //! MIR node types already derive `Serialize`/`Deserialize`; this module maps that
-//! model onto [`handroll::sexp::Sexp`] without a JSON detour, so floats keep their
+//! model onto [`radix_sexp::sexp::Sexp`] without a JSON detour, so floats keep their
 //! exact bits and output ordering is deterministic. Struct fields print as named
 //! `(field value)` pairs sorted by name; maps print as sorted `(key value)` pairs;
 //! enum variants carry an explicit `newtype`, `tuple`, or `struct` content tag.
 
 use super::{EnvelopeError, FieldError, parse_envelope, required_fields};
-use handroll::sexp::Sexp;
+use radix_sexp::sexp::Sexp;
 use serde::de::{self, DeserializeOwned};
 use serde::ser;
 

@@ -1,7 +1,7 @@
 //! Format 2 engine metadata records: source identity, interner, and type table.
 
-use handroll::sexp::Sexp;
 use radix_lexer::Interner;
+use radix_sexp::sexp::Sexp;
 use radix_types::{TypeId, TypeTableSnapshot};
 
 use crate::HirArtifactError;

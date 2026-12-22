@@ -7,9 +7,9 @@ use crate::sexp::{
     AirType, DOCUMENT_SECTIONS, TypeElement, assemble_document, decode_types, encode_types,
     parse_document_sections,
 };
-use handroll::sexp::Sexp;
 use radix_hir::DefId;
 use radix_lexer::Interner;
+use radix_sexp::sexp::Sexp;
 use radix_types::{
     BuiltinAttentionPolicy, IndexId, NumericWidth, TypeId,
     scaled_contraction::{
@@ -350,7 +350,7 @@ fn sexp_expr_round_trip_aggregates_and_call() {
 #[test]
 fn sexp_expr_record_and_struct_wire_fixtures() {
     let record_wire = r#"(record (("y" v3) ("x" v0)))"#;
-    let parsed_record = handroll::sexp::parse(record_wire).expect("parse record fixture");
+    let parsed_record = radix_sexp::sexp::parse(record_wire).expect("parse record fixture");
     let mut record_interner = Interner::new();
     let decoded_record = decode_expr(&parsed_record, &mut record_interner).expect("decode record");
     let AirExpr::Record { ref fields } = decoded_record else {
@@ -369,7 +369,7 @@ fn sexp_expr_record_and_struct_wire_fixtures() {
     assert_eq!(encoded_record.to_string_compact(), record_wire);
 
     let struct_wire = r#"(struct (def 7) (("second" v4) ("first" v1)))"#;
-    let parsed_struct = handroll::sexp::parse(struct_wire).expect("parse struct fixture");
+    let parsed_struct = radix_sexp::sexp::parse(struct_wire).expect("parse struct fixture");
     let mut struct_interner = Interner::new();
     let decoded_struct = decode_expr(&parsed_struct, &mut struct_interner).expect("decode struct");
     let AirExpr::Struct { def_id, ref fields } = decoded_struct else {
@@ -401,7 +401,7 @@ fn sexp_expr_rejects_noncanonical_aggregate_field_shapes() {
         r#"(struct (def 7) ((x v0)))"#,
     ];
     for wire in rejected {
-        let parsed = handroll::sexp::parse(wire).expect("parse rejected wire fixture");
+        let parsed = radix_sexp::sexp::parse(wire).expect("parse rejected wire fixture");
         assert!(
             matches!(
                 decode_expr(&parsed, &mut interner),
@@ -958,7 +958,7 @@ fn sexp_expr_enforces_fixed_tensor_operand_counts() {
         "(tensor rms-norm v0 v1 v2 (axis +0) (epsilon-operand))",
     ];
     for wire in valid_wire {
-        let parsed = handroll::sexp::parse(wire).expect("parse valid wire");
+        let parsed = radix_sexp::sexp::parse(wire).expect("parse valid wire");
         let decoded = decode_expr(&parsed, &mut interner).expect(wire);
         let reencoded = encode_expr(&decoded, &interner).expect(wire);
         assert_eq!(reencoded, parsed, "round-trip mismatch for {wire}");
@@ -991,7 +991,7 @@ fn sexp_expr_enforces_fixed_tensor_operand_counts() {
         "(tensor batched-attention v0 v1 v2 v3 v4 (policy causal) (kv-heads +8) (q-per-kv +4) (seq +16) (head-dim +64) (hidden +256))",
     ];
     for wire in rejected_wire {
-        let parsed = handroll::sexp::parse(wire).expect("parse rejected wire");
+        let parsed = radix_sexp::sexp::parse(wire).expect("parse rejected wire");
         let err = decode_expr(&parsed, &mut interner)
             .expect_err(&format!("expected Malformed on decode for {wire}"));
         assert!(
@@ -1083,7 +1083,7 @@ fn sexp_expr_enforces_fixed_tensor_operand_counts() {
         "(tensor cross-entropy-integer-vjp v0 v1 v2 v3)",
     ];
     for wire in variable_wire {
-        let parsed = handroll::sexp::parse(wire).expect("parse variable wire");
+        let parsed = radix_sexp::sexp::parse(wire).expect("parse variable wire");
         let decoded = decode_expr(&parsed, &mut interner).expect(wire);
         let reencoded = encode_expr(&decoded, &interner).expect(wire);
         assert_eq!(reencoded, parsed, "variable round-trip mismatch for {wire}");

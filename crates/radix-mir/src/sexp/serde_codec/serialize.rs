@@ -1,5 +1,5 @@
 use super::{CodecError, KeyFingerprint, wire_variant};
-use handroll::sexp::Sexp;
+use radix_sexp::sexp::Sexp;
 use serde::ser::{
     self, SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant, SerializeTuple,
     SerializeTupleStruct, SerializeTupleVariant,

@@ -50,7 +50,7 @@
 //!   `Ptr -> I64` zero-extends, `I64 -> Ptr` keeps the low 32 bits, `PtrAdd` wraps in 32 bits,
 //!   and `Load`/`Store` of `Ty::Ptr` transfer 4 bytes.
 //! * **Canonical S-expression format.** [`sexp`] provides the schema-gated `(lir (schema 1) ...)`
-//!   round-trip codec and `+++ sexp lir` section formatter via `handroll::sexp`.
+//!   round-trip codec and `+++ sexp lir` section formatter via `radix_sexp::sexp`.
 
 pub mod capability;
 pub mod ir;

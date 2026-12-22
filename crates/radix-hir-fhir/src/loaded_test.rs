@@ -125,8 +125,8 @@ fn loaded_provider_arenas_and_failures_survive_unit_codecs() {
     );
     let text = crate::encode_sexp(&old).unwrap();
     let mut sexp = crate::sexp::parse_text(&text).unwrap();
-    fn remove_provider_facts(value: &mut handroll::sexp::Sexp) -> usize {
-        use handroll::sexp::Sexp;
+    fn remove_provider_facts(value: &mut radix_sexp::sexp::Sexp) -> usize {
+        use radix_sexp::sexp::Sexp;
         let Sexp::List(items) = value else { return 0 };
         if matches!(items.first(), Some(Sexp::Symbol(tag)) if tag == "unit") {
             assert_eq!(items.len(), 14);
@@ -154,8 +154,8 @@ fn loaded_provider_arenas_and_failures_survive_unit_codecs() {
     let facts = carried.local_constant_facts.clone();
     let text = crate::encode_sexp(&artifact).expect("encode sexp");
     let mut stale = crate::sexp::parse_text(&text).unwrap();
-    fn remove_carrier(value: &mut handroll::sexp::Sexp) -> usize {
-        use handroll::sexp::Sexp;
+    fn remove_carrier(value: &mut radix_sexp::sexp::Sexp) -> usize {
+        use radix_sexp::sexp::Sexp;
         let Sexp::List(items) = value else { return 0 };
         if matches!(items.first(), Some(Sexp::Symbol(tag)) if tag == "unit") {
             assert_eq!(items.len(), 14);

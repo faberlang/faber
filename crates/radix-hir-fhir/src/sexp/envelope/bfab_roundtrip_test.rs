@@ -11,16 +11,16 @@ use crate::test_support::{
 };
 use crate::validate::validate_hir_artifact;
 use crate::{HirArtifactError, wire_shape_hash};
-use handroll::bfab::{
-    BfabErrorKind, BfabLimits, SECTION_FLAG_ITEM_INDEX, SexpSectionSpec, decode_sexp_container,
-    decode_sexp_item_at, decode_sexp_section_by_name, encode_sexp_container, guard_text_signing_v1,
-};
-use handroll::sexp::Sexp;
 use radix_hir::{
     HirBlock, HirExpression, HirExpressionKind, HirId, HirItemKind, HirLiteral, HirStatement,
     HirStatementKind,
 };
 use radix_lexer::{Span, Symbol};
+use radix_sexp::bfab::{
+    BfabErrorKind, BfabLimits, SECTION_FLAG_ITEM_INDEX, SexpSectionSpec, decode_sexp_container,
+    decode_sexp_item_at, decode_sexp_section_by_name, encode_sexp_container, guard_text_signing_v1,
+};
+use radix_sexp::sexp::Sexp;
 use radix_types::{DefId, IndexExpr, TypeTable, USER_DEF_ID_BASE};
 use std::collections::BTreeMap;
 
