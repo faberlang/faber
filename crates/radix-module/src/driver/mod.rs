@@ -2945,14 +2945,46 @@ fn analyze_source_with_kernel_template_admissions_unadjusted(
     admissions: &PackageKernelTemplateAdmissions,
     locale_candidates: &mut Vec<Diagnostic>,
 ) -> Result<AnalyzedModule, Vec<Diagnostic>> {
-    let AnalyzeRequest { cli_program: cli_program_override, contract } = request;
     let mut diagnostics = Vec::new();
-
-    let Ok(ParsedSourceBody { body, mut program, mut interner, lex_pack, edition }) =
-        parse_frontend_source_deferring_locale(session, name, peeled, &mut diagnostics, locale_candidates)
+    let Ok(parsed) = parse_frontend_source_deferring_locale(session, name, peeled, &mut diagnostics, locale_candidates)
     else {
         return Err(diagnostics);
     };
+    analyze_parsed_body(session, name, peeled, request, admissions, parsed, diagnostics)
+}
+
+/// Analyze trusted, single-file syntax with its original interner for the rust_import example.
+/// No frontmatter, package context or source bytes. Blank padding bounds origin spans.
+#[doc(hidden)]
+pub fn analyze_imported_ast(
+    session: &Session,
+    program: Program,
+    interner: Interner,
+) -> Result<AnalyzedModule, Vec<Diagnostic>> {
+    let name = "imported.ast.json";
+    let padding = " ".repeat(program.span.end as usize);
+    let peeled = peel_raw_source(name, &padding).map_err(|e| vec![source_load_diagnostic(name, &e)])?;
+    let parsed = ParsedSourceBody {
+        body: &padding,
+        program,
+        interner,
+        lex_pack: session.config.locale_pack.clone(),
+        edition: session.config.edition,
+    };
+    analyze_parsed_body(session, name, &peeled, Default::default(), &Default::default(), parsed, vec![])
+}
+
+fn analyze_parsed_body(
+    session: &Session,
+    name: &str,
+    peeled: &PeeledSource,
+    request: AnalyzeRequest,
+    admissions: &PackageKernelTemplateAdmissions,
+    parsed: ParsedSourceBody<'_>,
+    mut diagnostics: Vec<Diagnostic>,
+) -> Result<AnalyzedModule, Vec<Diagnostic>> {
+    let AnalyzeRequest { cli_program: cli_program_override, contract } = request;
+    let ParsedSourceBody { body, mut program, mut interner, lex_pack, edition } = parsed;
     #[cfg(feature = "hir-fhir")]
     let actual_reader_policy = lex_pack
         .as_ref()
