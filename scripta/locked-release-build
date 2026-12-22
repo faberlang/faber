@@ -111,10 +111,10 @@ export SOURCE_DATE_EPOCH
 
 CARGO_REGISTRY_ROOT="${CARGO_HOME:-$HOME/.cargo}/registry"
 CARGO_GIT_ROOT="${CARGO_HOME:-$HOME/.cargo}/git"
-# Deny warnings in the recipe itself instead of inheriting a lane's environment:
-# the shipping build and a local release-gate build must compile the same
-# configuration, so a warning that fails one fails the other.
-RELEASE_RUSTFLAGS="${RUSTFLAGS:-} -D warnings"
+# Keep release builds deterministic without denying warnings: experimental
+# keyword/surface churn shouldn't block danger-zone/edge/stable releases over
+# dead code or platform-gated unused variables.
+RELEASE_RUSTFLAGS="${RUSTFLAGS:-}"
 RELEASE_RUSTFLAGS+=" --remap-path-prefix=${ROOT}=/faberlang"
 RELEASE_RUSTFLAGS+=" --remap-path-prefix=${CARGO_REGISTRY_ROOT}=/cargo/registry"
 RELEASE_RUSTFLAGS+=" --remap-path-prefix=${CARGO_GIT_ROOT}=/cargo/git"

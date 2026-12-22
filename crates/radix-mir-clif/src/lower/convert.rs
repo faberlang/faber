@@ -5874,32 +5874,6 @@ pub(super) fn conversion_fault(variant: &str, from: &str, to: &str) -> Lowered<C
         .ok_or_else(|| Decline::new("unknown conversion fault identity"))
 }
 
-/// Apply valor's erased integer-width law without changing typed-union predicates.
-fn value_member_tests(table: &TypeTable, target: TypeId) -> Option<(Vec<MemberTest>, bool, bool)> {
-    if let Type::Union(members) = resolve(table, target) {
-        let mut tests = Vec::new();
-        let (mut integer, mut inf) = (false, false);
-        for member in members {
-            let (part, has_int, has_inf) = value_member_tests(table, *member)?;
-            tests.extend(part);
-            integer |= has_int;
-            inf |= has_inf;
-        }
-        return Some((tests, integer, inf));
-    }
-    let ty = resolve(table, target);
-    let inf = matches!(ty, Type::SizedNumeric(Primitive::Int, NumericWidth::Inf));
-    let integer = matches!(
-        ty,
-        Type::Primitive(Primitive::Int | Primitive::Signed) | Type::SizedNumeric(Primitive::Int, _)
-    );
-    let mut tests = member_tests(table, target)?;
-    if matches!(ty, Type::SizedNumeric(Primitive::Int, NumericWidth::U64)) {
-        tests = vec![MemberTest::Tag(abi::TAG_INT)];
-    }
-    Some((tests, integer, inf))
-}
-
 /// Rounding choices translated to CLIF instructions or the decimal runtime's mode codes.
 #[derive(Clone, Copy)]
 enum Rounding {
@@ -5911,93 +5885,6 @@ enum Rounding {
     HalfEven,
     /// Discard the fractional part, rounding toward zero.
     Trunc,
-}
-
-/// One erased runtime membership predicate, used singly or as an alternative in a union test.
-///
-/// These are not full semantic type comparisons: widths, collection element types, and generic
-/// arguments are not recovered from runtime payload tags.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum MemberTest {
-    /// Compare the payload tag alone, erasing semantic widths and collection element types.
-    Tag(i64),
-    /// A record definition from the matching program metadata, tested using its display name.
-    /// Direct and boxed record tests distinguish variant records from nominal structs.
-    Struct(radix_hir::DefId),
-    /// A declared enum family from the matching program metadata: a value is a member when it
-    /// carries any of the family's registered variant keys, boxed or as a direct record.
-    Enum(radix_hir::DefId),
-    /// An anonymous (structural) record. Nominal structs box with the same `TAG_STRUCT` tag,
-    /// so the test reads the record's empty display name and non-variant posture instead:
-    /// the payload is a record only when no nominal name is carried.
-    Record,
-    /// The absence of a value, represented by a null optional/open-data handle, not a payload tag.
-    Nil,
-}
-
-/// Build alternative runtime predicates for a semantic target type from `table`.
-///
-/// `Some(tests)` means any predicate may establish membership; nested unions concatenate their
-/// members' predicates without deduplication. An empty union produces an empty vector, which the
-/// dynamic test emitter refuses rather than inventing a matching payload.
-/// `None` means a target/member has no implemented tag/definition test, and makes a containing
-/// union untestable too. Integer/float widths, instant precisions and collection element types are
-/// deliberately erased. Anonymous records test their empty structural name, which keeps them
-/// distinct from nominal structs sharing the `TAG_STRUCT` payload tag; tensor payloads use their
-/// aggregate-cell tag. Unbounded integers accept both ordinary integer and unbounded-integer
-/// tags; decimals have no supported boxed-membership test. This constructs data only, with no CLIF
-/// or runtime effects.
-pub(crate) fn member_tests(table: &TypeTable, target: TypeId) -> Option<Vec<MemberTest>> {
-    Some(vec![match resolve(table, target) {
-        Type::Union(members) => {
-            let mut tests = Vec::new();
-            for member in members {
-                tests.extend(member_tests(table, *member)?);
-            }
-            return Some(tests);
-        }
-        // An unbounded integer is an integer inside `i64` (the plain tag) or
-        // one beyond it (the inf tag): `est inf` holds for every integer.
-        Type::SizedNumeric(Primitive::Int, NumericWidth::Inf) => {
-            return Some(vec![
-                MemberTest::Tag(abi::TAG_INT),
-                MemberTest::Tag(abi::TAG_INF),
-            ]);
-        }
-        // A decimal has its own payload and no open-data box.
-        Type::Primitive(Primitive::Decimal) => return None,
-        Type::SizedNumeric(Primitive::Int, width) if width.is_decimal() => {
-            return None;
-        }
-        ty if super::is_trapping_u64(ty) => MemberTest::Tag(abi::TAG_U64),
-        ty if super::trapping_int_width(ty).is_some() => MemberTest::Tag(abi::TAG_INT),
-        Type::Primitive(Primitive::Float) | Type::SizedNumeric(Primitive::Float, _) => {
-            MemberTest::Tag(abi::TAG_FLOAT)
-        }
-        Type::Primitive(Primitive::Bool) => MemberTest::Tag(abi::TAG_BOOL),
-        // An instant boxes with `TAG_INS` whatever its precision, matching the interpreter's
-        // membership test, which accepts any instant value for either target spelling.
-        Type::Primitive(Primitive::Instant) | Type::SizedInstant(_) => {
-            MemberTest::Tag(abi::TAG_INS)
-        }
-        Type::Primitive(Primitive::String | Primitive::Ascii) => MemberTest::Tag(abi::TAG_TEXT),
-        Type::Primitive(Primitive::Bytes) | Type::BoundedBytes { .. } => {
-            MemberTest::Tag(abi::TAG_PACKED_BYTES)
-        }
-        Type::Array(element) | Type::BoundedArray { element, .. }
-            if matches!(resolve(table, *element), Type::Bits(BitsWidth::B8)) =>
-        {
-            MemberTest::Tag(abi::TAG_PACKED_BYTES)
-        }
-        Type::Array(_) | Type::BoundedArray { .. } => MemberTest::Tag(abi::TAG_LIST),
-        Type::Map(..) => MemberTest::Tag(abi::TAG_MAP),
-        Type::Struct(def) => MemberTest::Struct(*def),
-        Type::Enum(def) => MemberTest::Enum(*def),
-        Type::Record(_) => MemberTest::Record,
-        Type::Tensor(..) => MemberTest::Tag(abi::TAG_TENSOR),
-        Type::Primitive(Primitive::None) => MemberTest::Nil,
-        _ => return None,
-    }])
 }
 
 impl FunctionLower<'_, '_> {
@@ -6640,6 +6527,9 @@ mod convert_wide_value_test;
 
 #[path = "convert_type_check.rs"]
 mod convert_type_check;
+#[cfg(test)]
+use convert_type_check::value_member_tests;
+pub(crate) use convert_type_check::{MemberTest, member_tests};
 
 #[path = "convert_dynamic_scalar.rs"]
 mod convert_dynamic_scalar;
