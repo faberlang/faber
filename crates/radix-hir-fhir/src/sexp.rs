@@ -905,6 +905,9 @@ pub use canonical::{
     encode_canonical_bfab, encode_canonical_sexp, encode_canonical_sexp_compact,
 };
 
+mod format2;
+pub use format2::{FORMAT2_MAJOR, FORMAT2_REVISION, encode_format2_sexp};
+
 #[cfg(test)]
 #[path = "sexp_envelope_test.rs"]
 mod envelope_test;
