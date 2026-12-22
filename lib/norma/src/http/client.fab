@@ -76,6 +76,16 @@ class Receive {
         return call 'http:stop' ([self.reader ↦ value]) ↦ void
     }
 
+    # Use either text or byte reads for a stream, not both: text reads can
+    # retain an incomplete UTF-8 suffix in pending.
+    fn next_bytes() → ByteChunk ⇥ fault.IoFault {
+        return receive_bytes(mut self)
+    }
+
+    fn next_bytes_n(signed max_bytes) → ByteChunk ⇥ fault.IoFault {
+        return receive_bytes_n(mut self, max_bytes)
+    }
+
     fn next() → Chunk ⇥ fault.IoFault {
         return receive(mut self)
     }
@@ -104,6 +114,13 @@ class Request {
 class Chunk {
     mut list<b8> bytes = []
     mut string text = ""
+    mut bool done = false
+}
+
+# Raw http:read result, without text decoding or buffering.
+@ public
+class ByteChunk {
+    mut list<b8> bytes = []
     mut bool done = false
 }
 
@@ -333,6 +350,36 @@ fn receive(mut Receive stream) → Chunk ⇥ fault.IoFault {
 fn receive_n(mut Receive stream, signed max_bytes) → Chunk ⇥ fault.IoFault {
     let list<value> args ↤ [stream.reader ↦ value, max_bytes ↦ value]
     return chunk_of(mut stream, call 'http:read' (args) ↦ value)
+}
+
+# Select byte or text mode before the first read; do not mix them on a
+# handle, since text mode can retain a partial UTF-8 scalar in pending.
+@ public
+fn receive_bytes(mut Receive stream) → ByteChunk ⇥ fault.IoFault {
+    let list<value> args ↤ [stream.reader ↦ value]
+    return byte_chunk_of(call 'http:read' (args) ↦ value)
+}
+
+@ public
+fn receive_bytes_n(mut Receive stream, signed max_bytes) → ByteChunk ⇥ fault.IoFault {
+    let list<value> args ↤ [stream.reader ↦ value, max_bytes ↦ value]
+    return byte_chunk_of(call 'http:read' (args) ↦ value)
+}
+
+fn byte_chunk_of(value raw) → ByteChunk {
+    mut list<b8> bytes ← []
+    mut bool done ← false
+
+    do {
+        let map<string, value> fields ↤ raw
+        bytes ↤ fields["bytes"]
+        done ↤ fields["done"]
+    }
+    catch err {
+        panic "norma:http/client.receive_bytes: malformed http:read response: §"(err)
+    }
+
+    return ByteChunk { bytes ← bytes, done ← done }
 }
 
 fn require_url(string url) → void ⇥ fault.IoFault {

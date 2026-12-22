@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:http/client"
+import from "norma:http/headers"
+import from "norma:process"
+
+main {
+    let list<string> args ← process.argv()
+    let string url ↤ args[0]
+    mut client.Receive stream ← client.open("GET", url, headers.empty(), "")
+    mut list<b8> received ← []
+    mut bool done ← false
+    mut signed pulls ← 0
+
+    for exclusive 16 until done {
+        let client.ByteChunk chunk ← stream.next_bytes_n(2)
+
+        if chunk.bytes.length() ≻ 2 then panic "unbounded read"
+
+        for from chunk.bytes let byte {
+            received.append(byte)
+        }
+
+        done ← chunk.done
+        pulls ← pulls + 1
+    }
+
+    if ¬ done or pulls ≺ 3 or received.length() ≢ 5 then panic "incomplete binary stream"
+
+    if (received[0] ↦ signed) ≢ 128 or (received[1] ↦ signed) ≢ 255 or (received[2] ↦ signed) ≢ 0 or (received[3] ↦ signed) ≢ 65 or (received[4] ↦ signed) ≢ 254 then panic "binary bytes changed"
+
+    let client.ByteChunk eof ← client.receive_bytes(mut stream)
+
+    if ¬ eof.done or eof.bytes.length() ≢ 0 then panic "missing terminal read"
+
+    stream.close()
+}

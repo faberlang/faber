@@ -3131,3 +3131,84 @@ owner = "RowCursor"
 kind = "field"
 canonical = "columns"
 surface = "columns"
+
+# Raw streaming HTTP client API.
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "type"
+canonical = "ByteChunk"
+surface = "ByteChunk"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "type"
+canonical = "ByteChunk"
+surface = "ByteChunk"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "receive_bytes"
+surface = "receive_bytes"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "receive_bytes"
+surface = "receive_bytes"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "receive_bytes_n"
+surface = "receive_bytes_n"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+kind = "function"
+canonical = "receive_bytes_n"
+surface = "receive_bytes_n"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+owner = "Receive"
+kind = "method"
+canonical = "next_bytes"
+surface = "next_bytes"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+owner = "Receive"
+kind = "method"
+canonical = "next_bytes"
+surface = "next_bytes"
+
+[[library_members]]
+provider = "norma"
+module_path = ["http", "client"]
+owner = "Receive"
+kind = "method"
+canonical = "next_bytes_n"
+surface = "next_bytes_n"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["http", "client"]
+owner = "Receive"
+kind = "method"
+canonical = "next_bytes_n"
+surface = "next_bytes_n"
