@@ -1095,3 +1095,70 @@ fn ir_only_input_is_refused_by_run_and_shell_routes() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("cannot run an IR-only file"));
 }
+
+#[cfg(unix)]
+#[test]
+fn script_path_reports_canonical_file_for_fsh_and_null_for_inline() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let dir = temp.path().join("scripts");
+    fs::create_dir_all(&dir).expect("scripts dir");
+    let script = dir.join("where.fab");
+    fs::write(
+        &script,
+        "\
++++ toml
+locale = \"en\"
+
++++ faber
+import from \"norma:console\"
+import from \"norma:process\"
+
+main {
+    let string ∪ none p ← process.script_path()
+    console.out ⇇ \"§\\n\"(p coalesce \"<null>\")
+}
+",
+    )
+    .expect("write script");
+    let canonical = fs::canonicalize(&script).expect("canonicalize script");
+    let link = temp.path().join("where-link.fab");
+    std::os::unix::fs::symlink(&script, &link).expect("symlink script");
+    let fsh = create_fsh_symlink(temp.path());
+
+    // 1. `fsh <file>` and `fsh <symlink>` both report the canonical target path.
+    for target in [&script, &link] {
+        let out = Command::new(&fsh)
+            .arg(target)
+            .output()
+            .expect("run fsh <file>");
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            format!("{}\n", canonical.display())
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    }
+
+    // 2. `fsh -c` reports `null`.
+    let inline_out = Command::new(&fsh)
+        .args([
+            "-c",
+            "import from \"norma:console\"\nimport from \"norma:process\"\nconsole.out ⇇ \"§\\n\"(process.script_path() coalesce \"<null>\")",
+        ])
+        .output()
+        .expect("run fsh -c");
+    assert!(inline_out.status.success(), "{inline_out:?}");
+    assert_eq!(String::from_utf8_lossy(&inline_out.stdout), "<null>\n");
+    assert_eq!(String::from_utf8_lossy(&inline_out.stderr), "");
+
+    // 3. `faber run --no-package <file>` reports the real path, never a staged scratch copy.
+    let run_out = Command::new(faber_bin())
+        .args(["run", "--no-package", &script.display().to_string()])
+        .output()
+        .expect("run faber run --no-package");
+    assert!(run_out.status.success(), "{run_out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&run_out.stdout),
+        format!("{}\n", script.display())
+    );
+}

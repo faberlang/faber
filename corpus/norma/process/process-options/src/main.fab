@@ -51,7 +51,46 @@ main {
     let process.Subprocess leader ← process.spawn_with(["sh", "-c", "exit 0"], grouped)
     assert process.wait(leader) ≡ 0
 
-    console.out ⇇ "§\n"( "process-options-ok")
+    # capture_with / spawn_with: env_remove strips inherited variables while explicit env wins.
+    let process.CaptureOptions remove_absent ← process.CaptureOptions {
+        env_remove ← ["FABER_ABSENT_VAR"]
+    }
+    let value absent_out ← process.capture_with(["sh", "-c", "printf ok"], remove_absent)
+    assert (value.get(absent_out, "stdout") ↦ string) ≡ "ok"
+
+    let process.SpawnOptions spawn_absent ← process.SpawnOptions {
+        env_remove ← ["FABER_ABSENT_VAR"]
+    }
+    let process.Subprocess absent_child ← process.spawn_with(["sh", "-c", "exit 0"], spawn_absent)
+    assert process.wait(absent_child) ≡ 0
+
+    let string ∪ none home_val ← process.read_env("HOME")
+
+    if home_val ≢ null and home_val ≢ "" {
+        let process.CaptureOptions cleared_opts ← process.CaptureOptions { env_remove ← ["HOME"] }
+        let value cleared ← process.capture_with(["sh", "-c", «printf %s "${HOME-unset}"»], cleared_opts)
+        assert (value.get(cleared, "stdout") ↦ string) ≡ "unset"
+
+        let process.CaptureOptions overridden_opts ← process.CaptureOptions {
+            env ← {"HOME": "/faber-override"},
+            env_remove ← ["HOME"]
+        }
+        let value kept ← process.capture_with(["sh", "-c", «printf %s "$HOME"»], overridden_opts)
+        assert (value.get(kept, "stdout") ↦ string) ≡ "/faber-override"
+
+        let process.SpawnOptions spawn_cleared ← process.SpawnOptions { env_remove ← ["HOME"] }
+        let process.Subprocess s_cleared ← process.spawn_with(["sh", "-c", «test "${HOME+set}" != "set"»], spawn_cleared)
+        assert process.wait(s_cleared) ≡ 0
+
+        let process.SpawnOptions spawn_override ← process.SpawnOptions {
+            env ← {"HOME": "/faber-spawn-override"},
+            env_remove ← ["HOME"]
+        }
+        let process.Subprocess s_override ← process.spawn_with(["sh", "-c", «test "$HOME" = "/faber-spawn-override"»], spawn_override)
+        assert process.wait(s_override) ≡ 0
+    }
+
+    console.out ⇇ "§\n"("process-options-ok")
 }
 
 +++ text stdout

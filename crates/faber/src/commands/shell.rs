@@ -696,8 +696,9 @@ fn execute_shell_clif(
                 rendering: &rendering,
                 stats: false,
             };
-            let decline = package::run_default_engine_or_decline(
+            let decline = package::run_default_engine_or_decline_with_script_path(
                 &input_path,
+                Some(&input_path),
                 locale,
                 None,
                 kernel,

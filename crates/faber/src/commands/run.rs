@@ -318,8 +318,9 @@ pub(super) fn cmd_run(
             } else {
                 None
             };
-            package::cmd_run_clif_jit(
+            package::cmd_run_clif_jit_with_script_path(
                 &input_path,
+                Some(&input_path),
                 args.source.locale.as_deref(),
                 args.diagnostics.diagnostics_locale.as_deref(),
                 kernel,
@@ -559,8 +560,9 @@ fn default_engine_route(
             package: args.routing.package,
             no_package: args.routing.no_package,
         };
-        match package::run_default_engine_or_decline(
+        match package::run_default_engine_or_decline_with_script_path(
             input_path,
+            Some(input_path),
             args.source.locale.as_deref(),
             args.diagnostics.diagnostics_locale.as_deref(),
             kernel,

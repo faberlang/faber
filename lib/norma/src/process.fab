@@ -57,6 +57,7 @@ class CaptureOptions {
     mut map<string, string> env = empty
     mut signed timeout_ms = -1
     mut bool raw = false
+    mut list<string> env_remove = empty
 }
 
 # Options for `spawn_with`. Empty `cwd` inherits the caller's directory; `env`
@@ -68,6 +69,7 @@ class SpawnOptions {
     mut string cwd = ""
     mut map<string, string> env = empty
     mut bool new_process_group = false
+    mut list<string> env_remove = empty
 }
 
 # =========================================================================
@@ -90,7 +92,7 @@ fn spawn(list<string> args) → Subprocess ⇥ fault.IoFault {
 # returned `Subprocess` is waited and killed exactly like `spawn`'s.
 @ public
 fn spawn_with(list<string> args, SpawnOptions options) → Subprocess ⇥ fault.IoFault {
-    let list<value> opts ← [options.cwd ↦ value, options.env ↦ value, options.new_process_group ↦ value]
+    let list<value> opts ← [options.cwd ↦ value, options.env ↦ value, options.new_process_group ↦ value, options.env_remove ↦ value]
     let list<value> opener ← [args ↦ value, opts ↦ value]
     let signed child ↤ call 'processus:genera' (opener)
     return Subprocess { pid ← child }
@@ -165,7 +167,7 @@ fn capture(list<string> args) → value ⇥ fault.IoFault {
 # The result record matches `capture`: `status`, `stdout`, `stderr`.
 @ public
 fn capture_with(list<string> args, CaptureOptions options) → value ⇥ fault.IoFault {
-    let list<value> opts ← [options.stdin ↦ value, options.cwd ↦ value, options.env ↦ value, options.timeout_ms ↦ value, options.raw ↦ value]
+    let list<value> opts ← [options.stdin ↦ value, options.cwd ↦ value, options.env ↦ value, options.timeout_ms ↦ value, options.raw ↦ value, options.env_remove ↦ value]
     let list<value> opener ← [args ↦ value, opts ↦ value]
     return call 'processus:captura' (opener) ↦ value
 }
@@ -264,6 +266,28 @@ fn pid() → signed {
 @ public
 fn argv() → list<string> {
     return call 'processus:argumenta' ↦ list<string>
+}
+
+# =========================================================================
+# PROCESS INFO - Script Path
+# =========================================================================
+# Noun: scriptum (script)
+# Why: Returns the executed script path when running a script/package file, or null otherwise.
+
+# Get the executed script path, or null when running inline/stdin/AOT/tests
+@ public
+fn script_path() → string ∪ none {
+    let value raw ↤ call 'processus:scriptum'
+
+    if raw ⊨ none then return null
+
+    do {
+        let string path ↤ raw
+        return path
+    }
+    catch err {
+        return null
+    }
 }
 
 # =========================================================================

@@ -924,3 +924,68 @@ fn package_fs_sha256_matches_ranges_and_bounds() {
     assert!(call(0, buf.len() as i64 + 1, 0, 0, d1_pos as i64).is_err());
     assert!(call(0, 1, 0, 0, buf.len() as i64 - 31).is_err());
 }
+
+#[test]
+fn create_temp_dir_explicit_empty_parent_unique_and_errors() {
+    let (_temp, root) = temp_path("create-temp-dir");
+    fs::create_dir(&root).expect("create root");
+    let root_str = root.to_string_lossy().into_owned();
+
+    // Explicit parent creates distinct directories with the prefix.
+    let Reply::Str(dir_a) = serve_ok(
+        "solum:crea_temporarium",
+        &[Arg::Str(root_str.clone()), Arg::Str("job".to_owned())],
+    ) else {
+        panic!("expected string");
+    };
+    let Reply::Str(dir_b) = serve_ok(
+        "solum:crea_temporarium",
+        &[Arg::Str(root_str.clone()), Arg::Str("job".to_owned())],
+    ) else {
+        panic!("expected string");
+    };
+    assert_ne!(dir_a, dir_b);
+    assert!(Path::new(&dir_a).is_dir());
+    assert!(Path::new(&dir_b).is_dir());
+    assert_eq!(Path::new(&dir_a).parent(), Some(root.as_path()));
+    assert!(
+        Path::new(&dir_a)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("job-"))
+    );
+
+    // Empty parent defaults to std::env::temp_dir().
+    let Reply::Str(dir_default) = serve_ok(
+        "solum:crea_temporarium",
+        &[
+            Arg::Str(String::new()),
+            Arg::Str("faber-leaf-tmp".to_owned()),
+        ],
+    ) else {
+        panic!("expected string");
+    };
+    assert!(Path::new(&dir_default).is_dir());
+    let _ = fs::remove_dir(&dir_default);
+
+    // Invalid prefix containing separators, NUL, or '..' is rejected.
+    for bad_prefix in ["a/b", r"a\b", "a\0b", "..", "foo..bar"] {
+        let err = serve(
+            "solum:crea_temporarium",
+            &[Arg::Str(root_str.clone()), Arg::Str(bad_prefix.to_owned())],
+        )
+        .expect("route")
+        .expect_err("bad prefix must fail");
+        assert_eq!(err.kind(), FsErrorKind::InvalidArgument, "{bad_prefix}");
+    }
+
+    // Missing parent fails with NotFound.
+    let missing_parent = root.join("does-not-exist").to_string_lossy().into_owned();
+    let err = serve(
+        "solum:crea_temporarium",
+        &[Arg::Str(missing_parent), Arg::Str("job".to_owned())],
+    )
+    .expect("route")
+    .expect_err("missing parent must fail");
+    assert_eq!(err.kind(), FsErrorKind::NotFound);
+}

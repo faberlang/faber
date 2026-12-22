@@ -1602,6 +1602,7 @@ fn cmd_run_clif_jit_with_device(
         &effective_input,
         program_args,
     );
+    let _pending_script_path = package::PendingScriptPathGuard::new(Some(input));
     crate::device_cli::clif_device::run_if_kernel_package(
         analysis.clone(),
         &effective_input,
@@ -1613,9 +1614,11 @@ fn cmd_run_clif_jit_with_device(
         stats_reporter.is_some(),
         &route_timing,
     );
+    drop(_pending_script_path);
     drop(isolated_scratch);
-    package::cmd_run_clif_jit(
+    package::cmd_run_clif_jit_with_script_path(
         input,
+        Some(input),
         locale,
         diagnostics_locale,
         kernel,
@@ -1680,6 +1683,7 @@ fn run_default_engine_with_device(
         &effective_input,
         program_args,
     );
+    let _pending_script_path = package::PendingScriptPathGuard::new(Some(input));
     if let Some(kernel_routing) = kernels {
         let route_outcome = crate::device_cli::clif_device::run_default_kernel_package(
             kernel_routing.config,
@@ -1735,6 +1739,7 @@ fn run_default_engine_with_device(
             return decline;
         }
     }
+    drop(_pending_script_path);
     if let Some(guard) = &cleanup {
         drop(guard.borrow_mut().take());
     }
@@ -1749,8 +1754,9 @@ fn run_default_engine_with_device(
         rendering: k.rendering,
         stats: k.stats,
     });
-    package::run_default_engine_or_decline(
+    package::run_default_engine_or_decline_with_script_path(
         input,
+        Some(input),
         locale,
         diagnostics_locale,
         kernel,

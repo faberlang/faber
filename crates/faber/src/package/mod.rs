@@ -165,11 +165,14 @@ pub(crate) use clif_jit::exit_with_cli_help_if_requested;
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 pub use clif_jit::{
     DefaultDecline, EngineBanner, FailureRendering, KernelRouting, StagedScratch, cmd_run_clif_jit,
-    run_default_engine_or_decline, run_staged_engine_or_decline,
+    cmd_run_clif_jit_with_script_path, run_default_engine_or_decline,
+    run_default_engine_or_decline_with_script_path, run_staged_engine_or_decline,
 };
 #[cfg(all(feature = "mir-clif", feature = "run"))]
 #[doc(hidden)]
-pub use clif_jit::{PreExecCleanup, run_device_image, run_image};
+pub use clif_jit::{
+    PendingScriptPathGuard, PreExecCleanup, run_device_image, run_image, run_image_with_script_path,
+};
 #[cfg(feature = "mir-clif")]
 #[doc(hidden)]
 pub use cmd::clif_link_destination;

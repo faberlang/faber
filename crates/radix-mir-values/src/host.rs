@@ -371,6 +371,13 @@ impl BufferHost {
         }
     }
 
+    /// Install an optional script path in the shared native process-route state.
+    #[must_use]
+    pub fn with_script_path(self, script_path: Option<String>) -> Self {
+        faber_leaf::process::install_script_path(script_path);
+        self
+    }
+
     /// Seed or replace a virtual environment entry, including the raw route's seeded-name override.
     /// Names and values are stored verbatim, with no validation or real environment mutation.
     #[must_use]
@@ -565,6 +572,13 @@ impl StdioHost {
     pub fn with_argumenta(argumenta: Vec<String>) -> Self {
         faber_leaf::process::install_argv(argumenta.clone());
         Self { argumenta }
+    }
+
+    /// Install an optional script path in the shared native process-route state.
+    #[must_use]
+    pub fn with_script_path(self, script_path: Option<String>) -> Self {
+        faber_leaf::process::install_script_path(script_path);
+        self
     }
 }
 
