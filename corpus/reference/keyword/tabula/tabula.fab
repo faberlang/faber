@@ -28,7 +28,7 @@ output must be stable.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Declare it with its types, \texttt{mut map<string, int> m ← empty}, and
+  \item Declare it with its types, \texttt{mut map<string, signed> m ← empty}, and
         store with \texttt{m[k] ← v} (or \texttt{put}).
   \item Read a possibly missing key with \texttt{m.get(k) coalesce 0}; test with
         \texttt{has(k)}, remove with \texttt{delete(k)}.
@@ -42,7 +42,7 @@ output must be stable.
         \texttt{m["a"] coalesce 0} is refused, because the bracket read traps
         rather than returning \texttt{none}; use \texttt{m.get("a") coalesce 0}.
   \item \textbf{Using the wrong key or value type (\texttt{E0950},
-        \texttt{E0829}):} \texttt{m[1] ← 2} on a \texttt{map<string, int>} and
+        \texttt{E0829}):} \texttt{m[1] ← 2} on a \texttt{map<string, signed>} and
         \texttt{m["a"] ← "x"} are both refused.
   \item \textbf{Storing into a \texttt{let} map (\texttt{E1502}):} declare the
         map \texttt{mut}.

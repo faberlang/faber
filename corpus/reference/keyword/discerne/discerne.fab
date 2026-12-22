@@ -42,7 +42,7 @@ closed, the compiler can check that the arms cover every $V_i$. A
         that misses a variant and has no \texttt{default} is rejected, naming
         the missing variant.
   \item \textbf{Matching values of an open type (\texttt{E0869}):}
-        \texttt{match} on an \texttt{int} with \texttt{case 1} is rejected;
+        \texttt{match} on a \texttt{signed} with \texttt{case 1} is rejected;
         use \texttt{switch}.
   \item \textbf{Binding the wrong number of fields (\texttt{E1321}):} the
         \texttt{let} list must match the variant's payload.

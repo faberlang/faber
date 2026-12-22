@@ -33,7 +33,7 @@ the member count, and the inclusion glyphs \texttt{⊂ ⊆ ⊃ ⊇} compare sets
 \subsection*{Recommended Patterns}
 \begin{itemize}
   \item Declare it with a destination type,
-        \texttt{mut set<int> numeri ← empty}, then \texttt{add} members.
+        \texttt{mut set<signed> numeri ← empty}, then \texttt{add} members.
   \item Ask membership with \texttt{has(x)} or \texttt{x ∈ s}, and remove with
         \texttt{delete(x)}, which reports whether the member was there.
   \item Use the algebra methods or the inclusion glyphs instead of looping.
@@ -43,7 +43,7 @@ the member count, and the inclusion glyphs \texttt{⊂ ⊆ ⊃ ⊇} compare sets
 \begin{itemize}
   \item \textbf{Leaving \texttt{empty} without a type (\texttt{E1339}):}
         \texttt{let \_ s ← empty} cannot know what the set holds; write
-        \texttt{mut set<int> s ← empty}.
+        \texttt{mut set<signed> s ← empty}.
   \item \textbf{Indexing a set (\texttt{E1169}):} \texttt{s[0]} has no meaning,
         since a set has no positions; ask \texttt{has(x)}.
   \item \textbf{Reaching for \texttt{contains} or \texttt{size()}

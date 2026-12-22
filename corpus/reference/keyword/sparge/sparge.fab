@@ -39,9 +39,9 @@ Every spliced member must have the literal's element type.
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Spreading something that is not a list (\texttt{E1096}):}
-        \texttt{[1, spread n]} with an \texttt{int} is refused.
+        \texttt{[1, spread n]} with a \texttt{signed} is refused.
   \item \textbf{Splicing a different element type (\texttt{E0856}):}
-        \texttt{["x", spread numbers]} mixes \texttt{string} and \texttt{int}.
+        \texttt{["x", spread numbers]} mixes \texttt{string} and \texttt{signed}.
   \item \textbf{Using \texttt{...} (\texttt{E0397}):} there is no ASCII
         spelling; the word is \texttt{spread}.
   \item \textbf{Expecting a call to unpack positional arguments

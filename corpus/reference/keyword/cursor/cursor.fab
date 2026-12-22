@@ -27,11 +27,11 @@ function annotation; that spelling is retired and the posture replaces it.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Write \texttt{fn stream() generator → int} for a synchronous stream
-        and \texttt{stream → int} for an asynchronous one.
+  \item Write \texttt{fn stream() generator → signed} for a synchronous stream
+        and \texttt{stream → signed} for an asynchronous one.
   \item Read it with \texttt{for from stream() let x}, or take it as a
-        parameter typed \texttt{generator<int>}.
-  \item Collect it with \texttt{stream() ↦ list<int>} when every item is
+        parameter typed \texttt{generator<signed>}.
+  \item Collect it with \texttt{stream() ↦ list<signed>} when every item is
         needed at once.
 \end{itemize}
 
@@ -45,8 +45,8 @@ function annotation; that spelling is retired and the posture replaces it.
         \texttt{generator async}, and the posture goes before \texttt{→},
         not after the return type.
   \item \textbf{Treating the call as one value (\texttt{E0877},
-        \texttt{E0900}):} \texttt{let int x ← stream()} binds an iterator to
-        an \texttt{int}.
+        \texttt{E0900}):} \texttt{let signed x ← stream()} binds an iterator to
+        a \texttt{signed}.
   \item \textbf{Using \texttt{yield} in an ordinary function
         (\texttt{E0850}):} only a \texttt{generator} body may yield.
 \end{itemize}

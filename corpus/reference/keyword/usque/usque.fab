@@ -44,7 +44,7 @@ is the empty set.
         reading \texttt{xs[i]} there ends the run with an out-of-range
         failure; positions are \texttt{exclusive}.
   \item \textbf{Putting a type before the binder (\texttt{E0367}):} write
-        \texttt{let i ↦ int}, not \texttt{let int i}.
+        \texttt{let i ↦ signed}, not \texttt{let signed i}.
   \item \textbf{Using a non-integer bound (\texttt{E1177}):} a range bound is
         an integer or an instant.
 \end{itemize}

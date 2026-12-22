@@ -43,13 +43,13 @@ other type has them.
         \texttt{toUpperCase}, \texttt{substring} and \texttt{trimmed} do not
         exist.
   \item \textbf{Calling a text method on a non-string (\texttt{E0547}):}
-        \texttt{n.uppercase()} on an \texttt{int}.
+        \texttt{n.uppercase()} on a \texttt{signed}.
   \item \textbf{Slicing without a proof (\texttt{E1137}):} in a function,
         \texttt{s.slice(1, 4)} needs a guard, a \texttt{⊥} default or a
         \texttt{⇥} channel. In \texttt{main} an out-of-range slice is a run-time
         error instead.
   \item \textbf{Storing a split as a scalar (\texttt{E0877}):}
-        \texttt{let int n ← s.split(" ")} gives a list, not a number.
+        \texttt{let signed n ← s.split(" ")} gives a list, not a number.
 \end{itemize}
 
 +++ faber

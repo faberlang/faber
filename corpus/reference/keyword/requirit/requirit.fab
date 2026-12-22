@@ -40,7 +40,7 @@ is an error value a caller can handle. It needs the error channel
         \texttt{require c} alone is not a statement; the thrown value follows
         \texttt{throw}.
   \item \textbf{A non-Boolean condition (\texttt{E1112}):}
-        \texttt{require x throw ...} over an \texttt{int} needs a comparison.
+        \texttt{require x throw ...} over a \texttt{signed} needs a comparison.
   \item \textbf{Using it where a fatal check is meant:} use \texttt{assert}
         for conditions that no caller should handle.
 \end{itemize}

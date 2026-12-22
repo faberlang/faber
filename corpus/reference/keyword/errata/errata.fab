@@ -40,7 +40,7 @@ the example, \texttt{errors string} therefore binds a local called
         (\texttt{W0023}):} it is a name, and the checker warns that an
         explicit \texttt{unknown} annotation disables precise checking.
   \item \textbf{Using the local as a typed value (\texttt{E0900}):}
-        \texttt{let int x ← e} fails because \texttt{e} is \texttt{unknown}.
+        \texttt{let signed x ← e} fails because \texttt{e} is \texttt{unknown}.
   \item \textbf{Expecting callers to be forced to handle it
         (\texttt{E1137}):} only a \texttt{⇥ E} signature makes a call
         failable; \texttt{errors NAME} does not.

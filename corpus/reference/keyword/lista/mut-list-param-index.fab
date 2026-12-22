@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "Indexing a mutable list parameter uses a checked access that traps when the index is out of range."
-syntax = "fn get(mut list<int> xs, int i) → int { return xs[i] }"
+syntax = "fn get(mut list<signed> xs, signed i) → signed { return xs[i] }"
 related = ["lista", "index-oob-trap", "reads-three-ways"]
 locale = "en"
 

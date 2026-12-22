@@ -32,7 +32,7 @@ the two as \texttt{yield await f()} (Latin \texttt{cede exspecta f()}).
 
 \subsection*{Recommended Patterns}
 \begin{itemize}
-  \item Declare \texttt{fn stream() generator → int \{ yield 1 yield 2 \}} and
+  \item Declare \texttt{fn stream() generator → signed \{ yield 1 yield 2 \}} and
         read it with \texttt{for from stream() let x}.
   \item Use \texttt{stream → T} and \texttt{yield await f()} when
         each item needs a promise.
@@ -45,13 +45,13 @@ the two as \texttt{yield await f()} (Latin \texttt{cede exspecta f()}).
   \item \textbf{Yielding outside a generator body (\texttt{E0850}):} a plain
         function and \texttt{main} both refuse \texttt{yield}.
   \item \textbf{Yielding the wrong type (\texttt{E0877}):}
-        \texttt{yield "a"} in a \texttt{generator → int} body.
+        \texttt{yield "a"} in a \texttt{generator → signed} body.
   \item \textbf{Using \texttt{yield} to wait (\texttt{E0877}):} in an
         \texttt{stream}, \texttt{yield f()} tries to yield the
         promise itself; write \texttt{yield await f()}.
   \item \textbf{Reading the call as one value (\texttt{E0877},
-        \texttt{E0900}):} \texttt{let int x ← stream()} stores an iterator in
-        an \texttt{int}.
+        \texttt{E0900}):} \texttt{let signed x ← stream()} stores an iterator in
+        a \texttt{signed}.
 \end{itemize}
 
 +++ faber

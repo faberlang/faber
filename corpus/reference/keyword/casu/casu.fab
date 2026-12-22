@@ -44,7 +44,7 @@ fall through to the next arm.
         the second arm for one variant in a \texttt{match}, can never run and
         is rejected.
   \item \textbf{A case value of the wrong type (\texttt{E0977}):}
-        \texttt{case "a"} over an \texttt{int} scrutinee is a pattern type
+        \texttt{case "a"} over a \texttt{signed} scrutinee is a pattern type
         mismatch.
   \item \textbf{Literal arms in \texttt{match} (\texttt{E0869}):}
         \texttt{match} discriminates a closed set; test values with

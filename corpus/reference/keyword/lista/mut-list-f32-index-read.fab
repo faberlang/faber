@@ -5,8 +5,8 @@ kind = "keyword"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "functio_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "expression", "member_suffix", "nota_stmt"]
 category = "list"
 canonical = false
-summary = "A mutable list parameter is read by an int variable index inside floating-point arithmetic, using a checked trapping access."
-syntax = "fn add_at(mut list<f32> values, int index) → f32 { return values[index] + (0.5 ∷ f32) }"
+summary = "A mutable list parameter is read by a signed variable index inside floating-point arithmetic, using a checked trapping access."
+syntax = "fn add_at(mut list<f32> values, signed index) → f32 { return values[index] + (0.5 ∷ f32) }"
 related = ["mut-list-param-index", "reads-three-ways", "index-oob-trap"]
 locale = "en"
 

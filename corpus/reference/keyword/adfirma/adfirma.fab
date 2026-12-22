@@ -42,7 +42,7 @@ uses it too, outside any test.
         \texttt{assert x ≡ 10 "msg"} is refused; the form is
         \texttt{assert cond panic message}.
   \item \textbf{Asserting a non-boolean (\texttt{E0828}):}
-        \texttt{assert x} with an \texttt{int} \texttt{x} is refused; compare
+        \texttt{assert x} with a \texttt{signed} \texttt{x} is refused; compare
         it, as in \texttt{assert x ≻ 0}.
   \item \textbf{Trying to catch a failed assertion:} it aborts instead of
         reporting an error value, so no handler sees it.

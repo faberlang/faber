@@ -20,7 +20,7 @@ diagnostics = ["E1765"]
 \subsection*{Model}
 A function is a map $f : A_1 \times \cdots \times A_n \to R$ from its
 parameters to its result, written type first:
-\texttt{fn duplica(int n) → int}. A second exit adds an error channel,
+\texttt{fn duplica(signed n) → signed}. A second exit adds an error channel,
 $f : A \to R \uplus E$, spelled \texttt{⇥ E}. The signature is the whole
 contract: every call is checked against its arity and argument types, and the
 body against its result type. Functions are declared at the top level of a
@@ -39,8 +39,8 @@ module; the program starts in \texttt{main}.
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Carrying over another language's signature
-        (\texttt{E0327} / \texttt{E1867}):} \texttt{fn f(int a) -> int \{ \}}
-        leaves the function without a body, and \texttt{a: int} puts the type
+        (\texttt{E0327} / \texttt{E1867}):} \texttt{fn f(signed a) -> signed \{ \}}
+        leaves the function without a body, and \texttt{a: signed} puts the type
         after the name.
   \item \textbf{A result that does not match (\texttt{E1513} /
         \texttt{E1040} / \texttt{E1512}):} returning a value from a function

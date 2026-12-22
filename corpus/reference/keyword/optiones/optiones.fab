@@ -39,7 +39,7 @@ exist. Command-line options are declared on the entry with
         (\texttt{W0023}):} it is a name, and the checker warns that an
         explicit \texttt{unknown} annotation disables precise checking.
   \item \textbf{Using the local as a typed value (\texttt{E0900}):}
-        \texttt{let int x ← o} fails because \texttt{o} is \texttt{unknown}.
+        \texttt{let signed x ← o} fails because \texttt{o} is \texttt{unknown}.
   \item \textbf{Repeating a flag on the real CLI surface
         (\texttt{E0796}):} each short flag, like each long flag and binding,
         can be declared once.

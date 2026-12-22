@@ -24,9 +24,9 @@ binds $\mathrm{tail} = (x_2, \dots, x_n)$; in a field extraction or object
 pattern it binds the fields not named, as a record; as a CLI operand it
 collects the trailing operands into a list. It is always the last component,
 and there is at most one. The word also parses before a parameter type, but a
-function declared \texttt{rest list<int> xs} is not variadic: it takes one
+function declared \texttt{rest list<signed> xs} is not variadic: it takes one
 list argument, exactly as the example below does with a plain
-\texttt{list<int>} parameter.
+\texttt{list<signed>} parameter.
 
 \subsection*{Recommended Patterns}
 \begin{itemize}

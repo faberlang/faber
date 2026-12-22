@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "class"
 canonical = false
 summary = "A record returned from a callee keeps its fields when stored in a list that outlives the caller."
-syntax = "fn make_list(int seed) → list<Punctum> { return [make_punctum(seed)] }"
+syntax = "fn make_list(signed seed) → list<Punctum> { return [make_punctum(seed)] }"
 related = ["genus", "lista", "functio"]
 locale = "en"
 

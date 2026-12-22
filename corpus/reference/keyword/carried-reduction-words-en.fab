@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "incipit_stmt",
 category = "identifier"
 canonical = false
 summary = "with and stop remain ordinary names outside carried-reduction slots."
-syntax = "let int with ← 1; let int stop ← with"
+syntax = "let signed with ← 1; let signed stop ← with"
 related = ["reduce"]
 locale = "en"
 

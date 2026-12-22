@@ -37,13 +37,13 @@ and a body that does not finish within its time limit is stopped.
   \item Keep the helpers the body calls small, pure functions in the same
         module.
   \item Fold a plain constant from a build-time one with an ordinary
-        \texttt{=}, as in \texttt{const int DUPLEX = SUMMA * 2}.
+        \texttt{=}, as in \texttt{const signed DUPLEX = SUMMA * 2}.
 \end{itemize}
 
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Using it outside a constant initializer (\texttt{E1657}):}
-        \texttt{let int x ← comptime \{ ... \}} is refused; it is legal only
+        \texttt{let signed x ← comptime \{ ... \}} is refused; it is legal only
         as the initializer of a \texttt{const}, at module or block level, or
         of a class field default.
   \item \textbf{Writing the retired call form (\texttt{E0407}):}
@@ -53,7 +53,7 @@ and a body that does not finish within its time limit is stopped.
         (\texttt{E1654}, \texttt{E1655}, \texttt{E1652}):} the build rejects
         the constant and names the chain that got there.
   \item \textbf{Calling a function in a plain constant (\texttt{E1632}):}
-        \texttt{const int M = 3 + side()} is not a compile-time constant;
+        \texttt{const signed M = 3 + side()} is not a compile-time constant;
         use \texttt{comptime}.
 \end{itemize}
 

@@ -40,7 +40,7 @@ asynchronously and is consumed from an async body such as
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Assigning a stream to a list (\texttt{E0877}):}
-        \texttt{let list<int> xs ← gen()} is a type mismatch, because a
+        \texttt{let list<signed> xs ← gen()} is a type mismatch, because a
         generator call is an iterator, not a list.
   \item \textbf{\texttt{yield} outside a generator (\texttt{E0850}):} a plain
         function returns its value with \texttt{return}.

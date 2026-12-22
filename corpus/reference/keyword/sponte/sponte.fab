@@ -22,7 +22,7 @@ check_only = true
 the value out. Its type widens from $T$ to $T \cup \{\mathrm{none}\}$, and
 omission supplies \texttt{none}. The parameter form is retired: an omittable
 parameter is declared with a nullable type and a default,
-\texttt{int ∪ none n coalesce null}, so the declared type matches the body
+\texttt{signed ∪ none n coalesce null}, so the declared type matches the body
 type and an omitted call supplies \texttt{none}.
 
 \subsection*{Recommended Patterns}
@@ -37,8 +37,8 @@ type and an omitted call supplies \texttt{none}.
 \subsection*{Common Mistakes}
 \begin{itemize}
   \item \textbf{Using the value as if it were always there (\texttt{E0974} /
-        \texttt{E1260}):} an optional \texttt{int} cannot be stored in an
-        \texttt{int} cell, and an optional \texttt{string} cannot be
+        \texttt{E1260}):} an optional \texttt{signed} cannot be stored in a
+        \texttt{signed} cell, and an optional \texttt{string} cannot be
         concatenated, until it has been checked.
   \item \textbf{Omitting an argument that is not optional (\texttt{E1323}).}
   \item \textbf{Writing a default with \texttt{=} (\texttt{E0152}):} a

@@ -22,7 +22,7 @@ A \texttt{mut} binding is a mutable cell. Assignment is a state update
 $\sigma' = \sigma[\,x \mapsto v\,]$, written \texttt{x ← v} and, for the
 increment and decrement statements, \texttt{x ↑} and \texttt{x ↓}. The cell
 keeps the type it was declared with, so every later store must fit it. A
-scalar binds by copy: \texttt{mut int y ← x} gives \texttt{y} its own cell, and
+scalar binds by copy: \texttt{mut signed y ← x} gives \texttt{y} its own cell, and
 writing \texttt{y} never changes \texttt{x}.
 
 \subsection*{Recommended Patterns}
@@ -43,7 +43,7 @@ writing \texttt{y} never changes \texttt{x}.
         (\texttt{E0288} / \texttt{E0324}):} \texttt{mut x ← 5} needs
         \texttt{mut \_ x ← 5}, and \texttt{var} is not a binding word.
   \item \textbf{Storing a value of another type (\texttt{E0829}):}
-        \texttt{x ← "hello"} into an \texttt{int} cell is a mismatch.
+        \texttt{x ← "hello"} into a \texttt{signed} cell is a mismatch.
   \item \textbf{Assigning with \texttt{=} (\texttt{E0397}):} the only
         run-time store is \texttt{←}.
 \end{itemize}
