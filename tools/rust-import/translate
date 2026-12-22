@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Import a supported Rust CPU module through rustc, Faber syntax and checked HIR."""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+TARGET = REPO / "target" / "rust-import"
+NIGHTLY = "nightly-2026-11-25"
+sys.path.insert(0, str(HERE / "src"))
+
+from access import Access  # noqa: E402
+from engine_import import Engine  # noqa: E402
+from lower import Lower  # noqa: E402
+
+
+def run(*args, cwd=REPO, env=None):
+    result = subprocess.run(args, cwd=cwd, env=env, capture_output=True)
+    if result.returncode:
+        for line in result.stdout.splitlines():
+            if line.startswith(b'{"reason":"compiler-message"'):
+                print(json.loads(line)["message"]["rendered"], file=sys.stderr)
+        raise RuntimeError(
+            f"{args[0]} failed ({result.returncode})\n{result.stderr.decode(errors='replace')}"
+        )
+    return result
+
+
+def nightly():
+    root = Path(
+        run("rustup", "run", NIGHTLY, "rustc", "--print", "sysroot")
+        .stdout.decode()
+        .strip()
+    )
+    rustc = root / "bin" / "rustc"
+    host = next(
+        s[6:]
+        for s in run(rustc, "-vV").stdout.decode().splitlines()
+        if s.startswith("host: ")
+    )
+    lib = root / "lib"
+    search = os.pathsep.join(map(str, (lib, lib / "rustlib" / host / "lib")))
+    env = dict(
+        os.environ, RUSTC=str(rustc), LD_LIBRARY_PATH=search, DYLD_LIBRARY_PATH=search
+    )
+    env.pop("TYPED", None)
+    return root, env
+
+
+def cargo(*args, cwd=REPO, env=None):
+    command = ("rustup", "run", NIGHTLY, "cargo") if env else ("cargo",)
+    result = run(*command, *args, "--locked", "--message-format=json", cwd=cwd, env=env)
+    return {
+        event["target"]["name"]: event
+        for event in map(json.loads, result.stdout.splitlines())
+        if event["reason"] == "compiler-artifact"
+    }
+
+
+def extract(cpu, inputs, modules):
+    root, env = nightly()
+    output = TARGET / "nightly"
+    tools = cargo(
+        "build",
+        "--manifest-path",
+        HERE / "extract/Cargo.toml",
+        "-p",
+        "export-ast",
+        "--target-dir",
+        output,
+        env=dict(env, RUSTFLAGS=f"-L {root / 'lib'}"),
+    )
+    artifacts = cargo(
+        "check", "-p", "radix-device-cpu", "--target-dir", output, cwd=cpu, env=env
+    )
+    runtime = Path(artifacts["radix_device_core"]["manifest_path"]).parent
+    driver = [
+        tools["export-ast"]["executable"],
+        "--sysroot",
+        root,
+        "--edition=2024",
+        "--crate-type",
+        "lib",
+        "--crate-name",
+        "radix_device_cpu",
+    ]
+    sources = {"engine": cpu / "src/engine.rs", "runtime": runtime / "src/runtime.rs"}
+    if "overlap" in modules:
+        sources["overlap"] = cpu / "src/overlap.rs"
+    for name, path in sources.items():
+        syntax = run(*driver, path, cwd=cpu, env=env).stdout
+        json.loads(syntax)
+        (inputs / f"{name}.json").write_bytes(syntax)
+    for dep in ("libc", "radix_device_core"):
+        meta = next(
+            Path(p) for p in artifacts[dep]["filenames"] if p.endswith(".rmeta")
+        )
+        driver.extend(["--extern", f"{dep}={meta}", "-L", f"dependency={meta.parent}"])
+    version = artifacts["radix_device_cpu"]["package_id"].split("#")[-1].split("@")[-1]
+    typed = run(
+        *driver,
+        "src/lib.rs",
+        cwd=cpu,
+        env=dict(env, TYPED="1", CARGO_PKG_VERSION=version),
+    )
+    if not typed.stdout.strip():
+        raise RuntimeError("rustc returned no type facts")
+    (inputs / "types.jsonl").write_bytes(typed.stdout)
+
+
+def translate(module, inputs):
+    if module == "overlap":
+        translator = Lower(module, inputs)
+        nodes = translator.module()
+        unseen = set(translator.methods) - {tuple(at) for at, _ in translator.trace}
+        if unseen:
+            raise ValueError(f"unmapped calls at {sorted(unseen)}")
+    elif module == "partition":
+        translator = Engine(inputs)
+        nodes = translator.partition()
+    else:
+        translator = Access(inputs)
+        nodes = {
+            "engine": translator.full,
+            "context": translator.context,
+            "registry": translator.registry,
+        }[module]()
+    return nodes, translator.trace
+
+
+def build_host():
+    reader = cargo(
+        "build",
+        "-p",
+        "radix-module",
+        "--example",
+        "rust_import",
+        "--no-default-features",
+        "--features",
+        "hir-faber,hir-fhir",
+    )
+    cli = cargo(
+        "build",
+        "-p",
+        "faber",
+        "--bin",
+        "faber",
+        "--no-default-features",
+        "--features",
+        "run,hir-faber,hir-fhir",
+    )
+    return reader["rust_import"]["executable"], cli["faber"]["executable"]
+
+
+def generate(module, inputs, work, reader, faber):
+    def file(suffix):
+        return work / (module + suffix)
+
+    tree, calls = translate(module, inputs)
+    file(".tree.json").write_text(json.dumps(tree, indent=2, ensure_ascii=False) + "\n")
+    file(".calls.json").write_text(json.dumps(calls, indent=2) + "\n")
+    hir = run(reader, "analyze", file(".tree.json"), file(".ast.json"))
+    file(".hir").write_bytes(hir.stdout)
+    file(".fab").write_bytes(run(reader, "emit", file(".hir")).stdout)
+    checked = run(faber, "check", "--lower", file(".fab"))
+    details = (checked.stdout + checked.stderr).replace(
+        str(work).encode(), str(work.parent).encode()
+    )
+    file(".check").write_bytes(details)
+    run(reader, "reparse", file(".fab"))
+    return sum(item[0] == "fn" for item in tree)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "module",
+        choices=("engine", "overlap", "partition", "context", "registry", "all"),
+        help="CPU module or engine subset (all selects engine and overlap)",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        default=TARGET / "out",
+        help="generated files, default target/rust-import/out",
+    )
+    parser.add_argument(
+        "--cpu-dir",
+        type=Path,
+        default=REPO / "crates/radix-device-cpu",
+        help="trusted radix-device-cpu crate directory (defaults to this checkout)",
+    )
+    args = parser.parse_args()
+    modules = ["engine", "overlap"] if args.module == "all" else [args.module]
+    cpu = args.cpu_dir.resolve()
+    if not (cpu / "Cargo.toml").is_file():
+        parser.error(f"missing Cargo.toml in {cpu}")
+    out = args.out_dir.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out, prefix=".stage-") as stage:
+        work = Path(stage)
+        inputs = work / "input"
+        inputs.mkdir()
+        print("Extracting Rust syntax and type information…", file=sys.stderr)
+        extract(cpu, inputs, modules)
+        print("Building the local Faber reader and compiler…", file=sys.stderr)
+        reader, faber = build_host()
+        counts = {m: generate(m, inputs, work, reader, faber) for m in modules}
+        # Never replace a previous translation with a failed or partial run.
+        for path in work.glob("*.*"):
+            path.replace(out / path.name)
+        for module, count in counts.items():
+            print(
+                f"{out / (module + '.fab')}  ({count} {'function' if count == 1 else 'functions'}, checked and reparsed)"
+            )
+            if module == "engine":
+                print(
+                    "Host-only: DirectPtr::at and LaunchContext::direct_target",
+                    file=sys.stderr,
+                )
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (
+        OSError,
+        RuntimeError,
+        KeyError,
+        IndexError,
+        TypeError,
+        ValueError,
+        StopIteration,
+    ) as exc:
+        sys.exit(f"rust-import: {exc}")

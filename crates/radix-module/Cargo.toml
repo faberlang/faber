@@ -26,6 +26,11 @@ too_many_arguments = "allow"
 name = "bench_compile"
 path = "examples/bench_compile.rs"
 
+# Experimental syntax importer. Its nightly rustc exporter builds separately.
+[[example]]
+name = "rust_import"
+required-features = ["hir-faber", "hir-fhir"]
+
 [dependencies]
 faber-leaf = { path = "../faber-leaf" }
 radix-codegen-shared = { path = "../radix-codegen-shared" }
