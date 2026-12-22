@@ -4,21 +4,32 @@ use std::collections::BTreeMap;
 
 use handroll::sexp::Sexp;
 use radix_hir::{
-    HirArgMarker, HirBlock, HirCallArg, HirDeprecationTable, HirExpression, HirExpressionKind,
-    HirFunction, HirId, HirImport, HirItem, HirItemKind, HirLiteral, HirLocal, HirModule, HirParam,
-    HirParamMode, HirPresentation, HirStatement, HirStatementKind, HirStoreKind, HirStoreSite,
-    LibraryRegistry,
+    HirArgMarker, HirBlock, HirCallArg, HirDeprecationTable, HirEntryPresentation, HirExprMark,
+    HirExpression, HirExpressionKind, HirFunction, HirId, HirImport, HirItem, HirItemKind,
+    HirLiteral, HirLocal, HirModule, HirModuleEnd, HirOwnerRef, HirParam, HirParamMode,
+    HirPresentation, HirSourceAnchorId, HirStatement, HirStatementKind, HirStoreKind, HirStoreSite,
+    HirTrivia, HirTriviaAttachment, HirTriviaOwner, HirTriviaOwnerKind, LibraryRegistry,
 };
 use radix_lexer::{Span, Symbol};
 use radix_syntax::{CallablePosture, GenericParamKind};
-use radix_types::{DefId, NumericWidth, Primitive, Type, TypeId, TypeTable, USER_DEF_ID_BASE};
+use radix_types::{
+    DefId, GenericBindingSource, GenericWitness, NumericWidth, Primitive, ResolvedGenericBinding,
+    ResolvedGenericCall, SemanticParamMode, Type, TypeId, TypeTable, USER_DEF_ID_BASE,
+};
 
 use crate::artifact::{
-    AuthoredWideIntWire, ContractRolesWire, DisplayTokensWire, FunctionFactTableWire,
-    FunctionProvenanceTableWire, KernelEligibilityWire, KernelRequirementsWire, ResolverSnapshot,
-    SCHEMA_VERSION, ShapeObligationTableWire, SourceIdentity, TensorEdgePolicyTableWire,
+    AuthoredWideIntWire, CaptureFactWire, CaptureModeWire, ContractRolesWire, DisplayTokensWire,
+    EligibilityDiagnosticWire, EligibilityReasonWire, EligibilityStatusWire,
+    FunctionEligibilityWire, FunctionFactTableWire, FunctionFactWire, FunctionProvenanceTableWire,
+    FunctionProvenanceWire, GpuBuiltinWire, KernelEligibilityWire, KernelRequirementsWire,
+    LastUseWire, RegionRelationshipWire, ResolvedUseKeyWire, ResolvedUseKindWire, ResolvedUseWire,
+    ResolverSnapshot, ReturnedBorrowWire, SCHEMA_VERSION, ShapeObligationTableWire, SourceIdentity,
+    TensorEdgePolicyTableWire,
 };
-use crate::{HirArtifact, HirArtifactError, encode_format2_sexp, sexp::parse_text};
+use crate::{
+    CallableDisciplineKeyWire, CallableDisciplineWire, HirArtifact, HirArtifactError,
+    encode_format2_sexp, sexp::parse_text,
+};
 
 use super::record::{self, RecordBuilder};
 
@@ -990,4 +1001,308 @@ fn unsupported_shapes_return_path_qualified_errors() {
     assert!(message.contains("hir/source"), "{message}");
     assert!(message.contains("(key value)"), "{message}");
     assert!(message.contains("positional"), "{message}");
+}
+
+#[test]
+fn side_table_records_encode_with_sorted_keys_and_omitted_defaults() {
+    let mut artifact = base_artifact();
+    let user = DefId(USER_DEF_ID_BASE + 1);
+    let other = DefId(USER_DEF_ID_BASE + 2);
+    artifact
+        .resolver
+        .conversion_rows
+        .push(crate::artifact::ConversionRowSnapshot {
+            source: TypeId(0),
+            destination: TypeId(1),
+            fn_def_id: Some(user),
+            span: Span::new(2, 3),
+            builtin: false,
+        });
+    artifact.resolved_generic_calls.push(ResolvedGenericCall {
+        call_span: Span::new(4, 5),
+        call_id: Some(HirId(6)),
+        callee: Some(user),
+        bindings: vec![ResolvedGenericBinding {
+            name: Symbol(1),
+            source: GenericBindingSource::Explicit,
+            witness: GenericWitness::Type(TypeId(0)),
+        }],
+    });
+    artifact.function_facts = FunctionFactTableWire {
+        entries: vec![(
+            user,
+            FunctionFactWire {
+                has_direct_failure: true,
+                may_fail: false,
+                is_async: false,
+                is_generator: false,
+                requires_await: false,
+                call_edges: vec![other],
+                captures: vec![CaptureFactWire {
+                    def_id: other,
+                    mode: CaptureModeWire::Mutate,
+                }],
+                param_modes: vec![(other, SemanticParamMode::MutRef)],
+                err_ty: Some(TypeId(0)),
+            },
+        )],
+        entry: Some(FunctionFactWire {
+            has_direct_failure: false,
+            may_fail: false,
+            is_async: false,
+            is_generator: false,
+            requires_await: false,
+            call_edges: Vec::new(),
+            captures: Vec::new(),
+            param_modes: Vec::new(),
+            err_ty: None,
+        }),
+    };
+    artifact.capability_provenance = FunctionProvenanceTableWire {
+        functions: vec![FunctionProvenanceWire {
+            function: user,
+            returned_borrow: ReturnedBorrowWire::Parameter(other),
+            required_regions: vec![RegionRelationshipWire {
+                from: user,
+                to: other,
+            }],
+            last_uses: vec![LastUseWire {
+                borrower: other,
+                site: HirId(7),
+            }],
+        }],
+    };
+    artifact.resolved_uses = vec![
+        ResolvedUseWire {
+            key: ResolvedUseKeyWire::Local(user),
+            kind: ResolvedUseKindWire::Path,
+            enclosing: Some(other),
+            local: Some(user),
+        },
+        ResolvedUseWire {
+            key: ResolvedUseKeyWire::Portable("portable".to_owned()),
+            kind: ResolvedUseKindWire::Call,
+            enclosing: None,
+            local: None,
+        },
+    ];
+    artifact.gpu_builtins = vec![(user, GpuBuiltinWire::GlobalInvocationX)];
+    artifact.kernel_eligibility = KernelEligibilityWire {
+        functions: vec![(
+            user,
+            FunctionEligibilityWire {
+                status: EligibilityStatusWire::Rejected,
+                reasons: vec![
+                    EligibilityReasonWire::Legality(EligibilityDiagnosticWire {
+                        code: "E1916".to_owned(),
+                        issue: Some("width".to_owned()),
+                        span: Span::new(1, 2),
+                        args: vec![("family".to_owned(), "signed".to_owned())],
+                    }),
+                    EligibilityReasonWire::OutsideSupportedSubset(Span::new(3, 4)),
+                ],
+                dependencies: vec![other],
+            },
+        )],
+    };
+    artifact.callable_discipline = vec![CallableDisciplineWire {
+        key: CallableDisciplineKeyWire::Function(user),
+        authored_pure: true,
+        authored_static: false,
+        settled_pure: true,
+        settled_static: false,
+    }];
+    artifact.display_tokens.true_ = "verum".to_owned();
+    artifact.analysis_stamp = 7;
+
+    let text = encode_format2_sexp(&artifact).expect("side tables encode");
+    let parsed = parse_text(&text).expect("parses");
+    record::validate_keyed_tree(&parsed, "hir").expect("valid keyed tree");
+    let root = parse_root(&text);
+
+    let resolver = root_section(&root, "resolver");
+    let conv = &list_items_for(resolver, "conversions")[0];
+    assert_eq!(
+        field_keys(conv),
+        vec!["destination", "fn", "source", "span"]
+    );
+
+    let generic = root_section(&root, "resolved-generic-calls");
+    let call = &list_items_for(generic, "calls")[0];
+    assert_eq!(
+        field_keys(call),
+        vec!["bindings", "call-id", "callee", "span"]
+    );
+    let binding = &list_items_for(call, "bindings")[0];
+    assert_eq!(field_keys(binding), vec!["name", "source", "witness"]);
+    assert!(matches!(
+        field(binding, "witness"),
+        Some(Sexp::List(items)) if matches!(items.as_slice(), [Sexp::Symbol(tag), Sexp::Uint(0)] if tag == "type")
+    ));
+
+    let facts = root_section(&root, "function-facts");
+    assert_eq!(field_keys(facts), vec!["entries", "entry"]);
+    let entry = &list_items_for(facts, "entries")[0];
+    assert_eq!(field_keys(entry), vec!["def", "fact"]);
+    let fact = field(entry, "fact").expect("fact");
+    assert_eq!(
+        field_keys(fact),
+        vec![
+            "calls",
+            "captures",
+            "direct-failure",
+            "err-ty",
+            "parameters"
+        ]
+    );
+    let capture = &list_items_for(fact, "captures")[0];
+    assert_eq!(field_keys(capture), vec!["def", "mode"]);
+    let parameter = &list_items_for(fact, "parameters")[0];
+    assert_eq!(field_keys(parameter), vec!["def", "mode"]);
+
+    let provenance = root_section(&root, "provenance");
+    let row = &list_items_for(provenance, "functions")[0];
+    assert_eq!(
+        field_keys(row),
+        vec!["function", "last-uses", "regions", "returned-borrow"]
+    );
+    let region = &list_items_for(row, "regions")[0];
+    assert_eq!(field_keys(region), vec!["from", "to"]);
+    let last_use = &list_items_for(row, "last-uses")[0];
+    assert_eq!(field_keys(last_use), vec!["borrower", "site"]);
+    assert!(matches!(
+        field(row, "returned-borrow"),
+        Some(Sexp::List(items)) if matches!(items.first(), Some(Sexp::Symbol(tag)) if tag == "borrow-parameter")
+    ));
+
+    let resolved_uses_section = root_section(&root, "resolved-uses");
+    let local_use = &list_items_for(resolved_uses_section, "uses")[0];
+    assert_eq!(
+        field_keys(local_use),
+        vec!["enclosing", "key", "kind", "local"]
+    );
+    let portable_use = &list_items_for(resolved_uses_section, "uses")[1];
+    assert_eq!(field_keys(portable_use), vec!["key", "kind"]);
+
+    let eligibility = root_section(&root, "kernel-eligibility");
+    let elig = &list_items_for(eligibility, "functions")[0];
+    assert_eq!(
+        field_keys(elig),
+        vec!["def", "dependencies", "reasons", "status"]
+    );
+    let reasons = list_items_for(elig, "reasons");
+    assert!(matches!(
+        reasons[0],
+        Sexp::List(ref items)
+            if matches!(items.first(), Some(Sexp::Symbol(tag)) if tag == "legality")
+    ));
+    let diag = &node_args(&reasons[0])[0];
+    assert_eq!(field_keys(diag), vec!["args", "code", "issue", "span"]);
+    assert!(matches!(
+        list_items_for(diag, "args")[0],
+        Sexp::List(ref items)
+            if matches!(items.as_slice(), [Sexp::Symbol(tag), Sexp::Str(_), Sexp::Str(_)] if tag == "arg")
+    ));
+
+    let discipline = root_section(&root, "callable-discipline");
+    let row = &list_items_for(discipline, "rows")[0];
+    assert_eq!(
+        field_keys(row),
+        vec!["authored-pure", "key", "settled-pure"]
+    );
+
+    let display = root_section(&root, "display-tokens");
+    assert_eq!(field_keys(display), vec!["true"]);
+
+    let stamp = root_section(&root, "analysis-stamp");
+    assert_eq!(field_keys(stamp), vec!["value"]);
+    assert!(matches!(field(stamp, "value"), Some(Sexp::Uint(7))));
+
+    let gpu = root_section(&root, "gpu-builtins");
+    let builtin = &list_items_for(gpu, "builtins")[0];
+    assert_eq!(field_keys(builtin), vec!["def", "name"]);
+}
+
+#[test]
+fn presentation_trivia_and_explicit_entry_encode_and_reject_unsupported_tables() {
+    let mut artifact = base_artifact();
+    artifact.presentation = HirPresentation::empty();
+    artifact.presentation.trivia.entry = HirEntryPresentation::Explicit {
+        start_anchor: Some(HirSourceAnchorId(9)),
+    };
+    artifact.presentation.trivia.program_end = HirModuleEnd {
+        id: HirSourceAnchorId(2),
+        span: Span::new(0, 10),
+    };
+    artifact.presentation.trivia.owners.push(HirTriviaOwner {
+        id: HirSourceAnchorId(1),
+        kind: HirTriviaOwnerKind::UnionSharedField { ordinal: 3 },
+        semantic: Some(HirOwnerRef::Def(DefId(USER_DEF_ID_BASE + 2))),
+    });
+    artifact
+        .presentation
+        .trivia
+        .attachments
+        .push(HirTriviaAttachment {
+            anchor: HirSourceAnchorId(1),
+            leading: vec![
+                HirTrivia::CommentLine {
+                    text: Symbol(1),
+                    span: Span::new(0, 3),
+                },
+                HirTrivia::Newline {
+                    span: Span::new(3, 4),
+                },
+            ],
+        });
+
+    let text = encode_format2_sexp(&artifact).expect("presentation encodes");
+    let parsed = parse_text(&text).expect("parses");
+    record::validate_keyed_tree(&parsed, "hir").expect("valid keyed tree");
+    let root = parse_root(&text);
+    let presentation = root_section(&root, "presentation");
+    let trivia = field(presentation, "trivia").expect("trivia record");
+    assert!(matches!(
+        field(trivia, "entry"),
+        Some(Sexp::List(items)) if matches!(items.as_slice(), [Sexp::Symbol(tag), Sexp::Uint(9)] if tag == "explicit")
+    ));
+    let owner = &list_items_for(trivia, "owners")[0];
+    assert!(matches!(
+        field(owner, "kind"),
+        Some(Sexp::List(items)) if matches!(items.as_slice(), [Sexp::Symbol(tag), Sexp::Uint(3)] if tag == "union-shared-field")
+    ));
+    let attachment = &list_items_for(trivia, "attachments")[0];
+    let leading = list_items_for(attachment, "leading");
+    assert!(matches!(
+        leading[0],
+        Sexp::List(ref items) if matches!(items.first(), Some(Sexp::Symbol(tag)) if tag == "comment")
+    ));
+    assert!(matches!(
+        leading[1],
+        Sexp::List(ref items) if matches!(items.first(), Some(Sexp::Symbol(tag)) if tag == "newline")
+    ));
+
+    let mut unsupported = base_artifact();
+    unsupported
+        .presentation
+        .exprs
+        .marks
+        .push(HirExprMark::GuardIf(HirId(1)));
+    let message = encode_format2_sexp(&unsupported)
+        .expect_err("expr marks rejected")
+        .to_string();
+    assert!(
+        message.contains("hir/presentation/exprs/marks"),
+        "{message}"
+    );
+
+    let mut unsupported = base_artifact();
+    unsupported.resolver.used_namespaces.push(Symbol(1));
+    let message = encode_format2_sexp(&unsupported)
+        .expect_err("used namespaces rejected")
+        .to_string();
+    assert!(
+        message.contains("hir/resolver/used-namespaces"),
+        "{message}"
+    );
 }

@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+
++++ faber
+fn add(signed a, signed b) → signed {
+  let signed sum ← a + b
+  return sum
+}

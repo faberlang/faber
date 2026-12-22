@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+
++++ faber
+fn tenth() → rational {
+  let rational value ← 0.1
+  return value
+}
