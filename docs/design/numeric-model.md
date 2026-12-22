@@ -1,4 +1,6 @@
-# Integer sign domains: signed and unsigned
+# Numeric model
+
+## Integer sign domains: signed and unsigned
 
 Faber names integer types by their sign domain. `signed` (Latin `signatus`) admits negative and nonnegative exact integer values; `unsigned` (Latin `insignatus`) admits only nonnegative values. The retired spellings `int` (English) and `numerus` (Latin) are refused with `E1980` (`IntTypeSpellingRetired`), which points at the active signed surface and explains the signed/unsigned choice.
 
@@ -25,7 +27,7 @@ Expression arithmetic is exact ("math in the ether"). `+`, `-`, and `*` compute 
 
 This separation is why a sign-domain word is the right name instead of a width word: changing `unsigned` to `signed` changes which values are representable; changing `u8` to `saturating<u8>` changes what happens at a store; changing the range narrows where that store policy applies.
 
-# TypeScript integer numeric model
+## TypeScript integer numeric model
 
 The TypeScript backend implements 64-bit integer cells with a split carrier rather than mapping every integer to `bigint`. This preserves a fast JavaScript-number path for ordinary values while keeping integer cells exact beyond JavaScript's safe-integer range. It changes only the backend representation; Faber's integer semantics and source syntax are unchanged.
 
@@ -62,7 +64,7 @@ With a branch-built `faber` and TypeScript compiler, the focused behavior rows p
 
 The TypeScript `map-histogram` and `list-sort` benchmark rows also pass with their former TypeScript known-failure pins removed; their generator intermediates exceed the safe-number range while their stored values and checksums remain exact.
 
-# Float model: host and kernels (operator ruling 2026-11-21)
+## Float model: host and kernels (operator ruling 2026-11-21)
 
 Host code and kernel code round differently on purpose.
 
@@ -132,7 +134,7 @@ The parameterized `bits[W]` family (`W ∈ 1..=65535`, static `size` expressions
 - **P5, byte order.** A `bits[W]` value has no byte order. A byte-aligned multi-byte same-width list conversion (`lista<b16>` ↔ `lista<u16>`) takes no clause; a byte-aligned width change (`lista<b8>` ↔ `lista<b16>`, `lista<b8>` ↔ `lista<b32>`) requires `via le` or `via be`. On 8-bit elements (`lista<b8>` ↔ `lista<b8|u8|i8>`, `lista<b8>` ↔ `tensor<u8|i8, …>`) a lone `via le` or `via be` is an optional no-op, because one byte reads the same in either order.
 - **P6, `littera`.** `b32 ↦ littera` can fail and `littera ↦ b32` cannot; neither type stands in for the other silently. These conversions are ruled and not built.
 
-# Store policy belongs to the destination (ruling 51)
+## Store policy belongs to the destination (ruling 51)
 
 **Ruled 2026-10-27 (operator), amended 2026-11-25. Being implemented under prior work.** The operator's words:
 
