@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "fixum_decl", "
 category = "comptime"
 canonical = false
 summary = "A comptime body runs at build time, so inside a method it may not read the receiver."
-syntax = "class C { fn m() { const int k = comptime { return self.n … } } } — rejected"
+syntax = "class C { fn m() { const signed k = comptime { return self.n … } } } — rejected"
 related = ["praefixum", "fixum"]
 locale = "en"
 diagnostics = ["E1652"]

@@ -8,7 +8,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "conversion"
 canonical = false
 summary = "Rejected route: a failable narrowing outside main needs a ⊥ default, a catch, or a ⇥ E channel."
-syntax = "<int> ↦ <narrower integer> inside a plain fn — rejected without ⊥ / do-catch / ⇥ E"
+syntax = "<signed> ↦ <narrower integer> inside a plain fn — rejected without ⊥ / do-catch / ⇥ E"
 related = ["↦", "⊥", "⇥", "do", "catch"]
 locale = "en"
 
@@ -33,7 +33,7 @@ import from "norma:console"
 # How to make it legal (pick one):
 #   • a `⊥` default:        return x ↦ u8 ⊥ 0
 #   • a local catch:        do { return x ↦ u8 } catch err { return 0 }
-#   • an error channel:     fn narrow(int x) → u8 ⇥ string { return x ↦ u8 }
+#   • an error channel:     fn narrow(signed x) → u8 ⇥ string { return x ↦ u8 }
 #
 # Common mistakes:
 #   • expecting `main`'s exemption to cover a helper it calls — it does not.

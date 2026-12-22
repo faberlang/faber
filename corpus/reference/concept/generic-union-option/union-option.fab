@@ -27,7 +27,7 @@ import from "norma:console"
 #
 # Common mistakes:
 #   • Dropping the ascription on variant construction: the value is
-#     `variant Some { v = 4 } ∷ Opt<int>`, never a bare `variant Some { v = 4 }`.
+#     `variant Some { v = 4 } ∷ Opt<signed>`, never a bare `variant Some { v = 4 }`.
 #
 # See also: generic, discerne, variant
 # =============================================================================

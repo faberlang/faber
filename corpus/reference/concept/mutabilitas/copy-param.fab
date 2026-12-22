@@ -7,7 +7,7 @@ grammar = ["fab_file", "latex_explain_section", "program", "incipit_stmt", "stat
 productions = ["owned_type", "call_marker"]
 category = "binding"
 summary = "D-6: a copy parameter receives a deep duplicate at entry; the caller's value is untouched."
-syntax = "fn take(copy list<int> items)"
+syntax = "fn take(copy list<signed> items)"
 related = ["lista"]
 locale = "en"
 

@@ -24,14 +24,14 @@ import from "norma:console"
 #   • `<T, size N>` declares a type parameter and a size parameter; a
 #     `list<T, [N]>` parameter is witnessed by the argument's element type and
 #     its exact capacity, so `first(numbers)` needs no explicit type arguments.
-#   • Bounded lists with different capacities or element types (`list<int, [3]>`,
-#     `list<string, [2]>`, `list<int, [2]>`) instantiate separate copies of the
+#   • Bounded lists with different capacities or element types (`list<signed, [3]>`,
+#     `list<string, [2]>`, `list<signed, [2]>`) instantiate separate copies of the
 #     same function.
 #   • N is the capacity, not a promise about the current length: `length()`
 #     still reports the live element count.
 #
 # Common mistakes:
-#   • passing a dynamic `list<int>` where `list<int, [N]>` is declared; widening
+#   • passing a dynamic `list<signed>` where `list<signed, [N]>` is declared; widening
 #     is conversion-only (`↦`), see exact-bound-lattice.fab
 # =============================================================================
 

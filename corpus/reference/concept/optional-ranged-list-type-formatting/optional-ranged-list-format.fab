@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "functio_decl", "param_list", "parameter", "re
 category = "list"
 canonical = false
 summary = "Formatting an optional bounded list preserves the authored length range."
-syntax = "list<int, [0 … 3]> ∪ none"
+syntax = "list<signed, [0 … 3]> ∪ none"
 related = ["list<T, size lo … hi>", "format"]
 locale = "en"
 
@@ -21,7 +21,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • `list<int, [0 … 3]> ∪ none` is an optional list whose length is limited
+#   • `list<signed, [0 … 3]> ∪ none` is an optional list whose length is limited
 #     to 0 through 3; `faber format` writes the same range back, not a single
 #     size.
 #   • A caller passes a list within the range, or `null`.

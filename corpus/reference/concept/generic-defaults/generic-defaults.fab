@@ -42,7 +42,7 @@ import from "norma:console"
 #   42
 #   media
 #
-# Explicit and inferred witnesses beat the declared default: pick<int>(42)
+# Explicit and inferred witnesses beat the declared default: pick<signed>(42)
 # binds T explicitly; pick("media") infers T from the argument. Neither
 # call consults `T = string`.
 #

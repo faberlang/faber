@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "locale"
 canonical = false
 summary = "The Latin type word intervallum in an en file is a wrong-locale error (expect parse error)."
-syntax = "let intervallum<int> r ← 1 ‥ 3 — rejected in an en file; write range<int>"
+syntax = "let intervallum<signed> r ← 1 ‥ 3 — rejected in an en file; write range<signed>"
 related = ["intervallum"]
 locale = "en"
 no_expected = "rejects"
@@ -28,7 +28,7 @@ import from "norma:console"
 #   • Parse error — `PARSE040:wrong_locale_type` names the word written and the en spelling to use instead
 #
 # Common mistakes:
-#   • writing `intervallum<int>` in an en file — write `range<int>`
+#   • writing `intervallum<signed>` in an en file — write `range<signed>`
 #
 # See also: intervallum
 # =============================================================================

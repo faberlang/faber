@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "A bare range after a list is refused: a bare range bounds a value, not a count."
-syntax = "list<int, 1 … 8> — rejected; write list<int, [1 … 8]>"
+syntax = "list<signed, 1 … 8> — rejected; write list<signed, [1 … 8]>"
 related = ["list<T, size lo ‥ hi>", "size", "‥", "…"]
 locale = "en"
 no_expected = "rejects"
@@ -30,7 +30,7 @@ import from "norma:console"
 #   • In a type a bare range bounds a value (`trapping<u8, 0 … 255>`); after `size` a range bounds a count. A list names its count, so the range needs `size`.
 #
 # Common mistakes:
-#   • Reading `list<int, 1 … 8>` as a length range; the range is the value bound of a number type.
+#   • Reading `list<signed, 1 … 8>` as a length range; the range is the value bound of a number type.
 
 main {
     let list<signed, 1 … 8> xs ← [1]

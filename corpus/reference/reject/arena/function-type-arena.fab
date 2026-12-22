@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "function_type", "func_modifier"]
 category = "function"
 canonical = false
 summary = "An arena modifier is not allowed on a function type signature."
-syntax = "type Callback = (int) arena → int"
+syntax = "type Callback = (signed) arena → signed"
 related = ["clausura"]
 no_expected = "rejects"
 diagnostics = ["E1968"]

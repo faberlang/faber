@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "functio_decl",
 category = "generic"
 canonical = false
 summary = "A scoped `via P ∈ [...]` policy domain is accepted; listing the same policy member twice is refused with SEM011:policy_domain_duplicate_member."
-syntax = "fn tag<via P ∈ [par, impar, par] = par>(int x) → int — rejected; list each member once"
+syntax = "fn tag<via P ∈ [par, impar, par] = par>(signed x) → signed — rejected; list each member once"
 related = ["policy-param", "generic"]
 locale = "en"
 no_expected = "rejects"

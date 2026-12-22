@@ -7,7 +7,7 @@ category = "reduction"
 grammar = ["reducta_expr", "implied_range", "range_expr"]
 canonical = false
 summary = "Optional folds evaluate local body values in each visited iteration."
-syntax = "reduce via first exclusive <end> let <binder> { let int x ← <value> return <predicate> }"
+syntax = "reduce via first exclusive <end> let <binder> { let signed x ← <value> return <predicate> }"
 related = ["reduce", "first", "max", "min"]
 
 [case.targets.c]

@@ -5,7 +5,7 @@ kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "generic_params", "size_param_list", "size_param", "param_list", "parameter", "return_clause", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "shape_suffix", "figura", "figura_list", "incipit_stmt", "fixum_decl", "redde_stmt", "call_expr", "call_suffix", "call_type_args", "call_type_arg", "argument_list", "argument", "member_suffix", "expression", "literal", "array_literal", "assignment", "place", "itera_stmt", "apud_clause", "nota_stmt", "spelled_lift"]
 category = "tensor"
 canonical = false
-summary = "A size is the exact naturals: an int lifts into one at a spelled, checked store, and a size reads back as an int; a creator binds its sizes as leading run-time parameters."
+summary = "A size is the exact naturals: a signed lifts into one at a spelled, checked store, and a size reads back as a signed; a creator binds its sizes as leading run-time parameters."
 syntax = "let size N ← n"
 related = ["tensor", "size", "generic", "magnitudo"]
 locale = "en"
@@ -21,10 +21,10 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • `let size N ← n` lifts a run-time int into a size at the declaration; the
+#   • `let size N ← n` lifts a run-time signed into a size at the declaration; the
 #     lift is checked (`≽ 0`) there and snapshots `n`, so the later `n ← n + 10`
 #     leaves `N` at 3
-#   • a size name reads as a plain int (`print N`, `N + 1`): the force is a safe
+#   • a size name reads as a plain signed (`print N`, `N + 1`): the force is a safe
 #     widening and needs no spelling
 #   • `const size ROWS = 2` is the static form; it folds in extent positions
 #   • a size name sits in an extent position: `tf32[ROWS, N]`

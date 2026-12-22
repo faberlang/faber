@@ -22,7 +22,7 @@ check_only = true
 # instead of being lowered to a value the targets cannot step.
 #
 # DELIBERATE: the declaration below is the rejected form, kept on purpose to
-# pin SEM008 intervallum_bound. The accepted spelling is range<int>.
+# pin SEM008 intervallum_bound. The accepted spelling is range<signed>.
 
 main {
     let range<string> bad ← 0‥10

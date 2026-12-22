@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "empty is refused for a range whose minimum is one or more."
-syntax = "let list<int, [1 … ∞]> xs ← empty — rejected"
+syntax = "let list<signed, [1 … ∞]> xs ← empty — rejected"
 related = ["list<T, size lo ‥ hi>", "‥", "…"]
 locale = "en"
 no_expected = "rejects"
@@ -30,7 +30,7 @@ import from "norma:console"
 #   • A range that never holds zero elements cannot start from empty.
 #
 # Common mistakes:
-#   • Writing empty to mean a list to fill later; use a range from 0, or list<int>.
+#   • Writing empty to mean a list to fill later; use a range from 0, or list<signed>.
 
 main {
     let list<signed, [1 … ∞]> xs ← empty

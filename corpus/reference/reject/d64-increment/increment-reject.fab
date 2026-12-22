@@ -5,7 +5,7 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "type_arguments", "type_argument", "width_type_sugar", "assignment", "place", "inc_dec_stmt", "expression", "literal"]
 category = "arithmetic"
 canonical = false
-summary = "Postfix ↑/↓ take integer operands only; on d64 the runner would otherwise add one 10^-8 carrier unit (1.5 → 1.50000001), wrong under the decimal model — increment an `int`, or write `d ← d + 1.0`."
+summary = "Postfix ↑/↓ take integer operands only; on d64 the runner would otherwise add one 10^-8 carrier unit (1.5 → 1.50000001), wrong under the decimal model — increment a `signed`, or write `d ← d + 1.0`."
 syntax = "d64"
 related = ["numerus", "d64"]
 locale = "en"
@@ -29,7 +29,7 @@ check_only = true
 #     operand gets.
 #
 # Common mistakes:
-#   • incrementing money — increment an `int`, or write `d ← d + 1.0`
+#   • incrementing money — increment a `signed`, or write `d ← d + 1.0`
 #
 # See also: numerus, d64
 # =============================================================================

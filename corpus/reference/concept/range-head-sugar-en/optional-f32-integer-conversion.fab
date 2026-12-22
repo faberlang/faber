@@ -7,7 +7,7 @@ category = "reduction"
 grammar = ["reducta_expr", "range_expr"]
 canonical = false
 summary = "Integer conversion to f32 avoids binary64 midpoint double rounding."
-syntax = "<int> ↦ f32"
+syntax = "<signed> ↦ f32"
 related = ["reduce", "first"]
 
 [case.targets.c]

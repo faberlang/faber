@@ -5,7 +5,7 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "functio_decl", "param_list", "parameter", "return_clause", "alternate_exit_clause", "type_annotation", "owned_type", "base_type", "si_stmt", "arm", "iace_stmt", "iace_expr", "equality", "equality_tail", "redde_stmt", "incipit_stmt", "call_expr", "call_suffix", "argument_list", "argument", "expression", "literal", "nota_stmt"]
 category = "error"
 summary = "A call to a ⇥ function with no handler is rejected: `do { } catch err { }`, `⊥ default`, or an enclosing `⇥ E` is required."
-syntax = "fn h() → int { return f(1) }  (f is → int ⇥ string)"
+syntax = "fn h() → signed { return f(1) }  (f is → signed ⇥ string)"
 related = ["functio", "⇥", "iace", "cape"]
 locale = "en"
 no_expected = "rejects"
@@ -19,7 +19,7 @@ import from "norma:console"
 
 # failable call — the caller must answer the ⇥ channel
 #
-# f is failable (→ int ⇥ string). h is not, and it neither handles the call
+# f is failable (→ signed ⇥ string). h is not, and it neither handles the call
 # with `do { } catch err { }`, uses a `⊥ default`, nor declares `⇥ E` — so the
 # checker rejects the file with SEM011:failable_call_requires_handler.
 

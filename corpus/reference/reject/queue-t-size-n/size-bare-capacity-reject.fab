@@ -6,7 +6,7 @@ grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "
 category = "list"
 canonical = false
 summary = "A capacity is written after size: a bare queue<T, 4>, stack<T, 4>, string<4> or ascii<4> is retired by name."
-syntax = "queue<int, 4> — rejected; write queue<int, [4]>"
+syntax = "queue<signed, 4> — rejected; write queue<signed, [4]>"
 related = ["stack<T, size N>", "string<size N>", "ascii<size N>", "size"]
 locale = "en"
 no_expected = "rejects"
@@ -24,11 +24,11 @@ import from "norma:console"
 # This exemplum intentionally fails to compile.
 #
 # What this teaches:
-#   • A capacity is a count, so it follows `size`: `queue<int, [4]>` holds at most 4 elements, `stack<int, [4]>` the same, and `string[8]` / `ascii[8]` hold at most 8 characters. The bare number is the same retirement `list<int, 4>` has.
+#   • A capacity is a count, so it follows `size`: `queue<signed, [4]>` holds at most 4 elements, `stack<signed, [4]>` the same, and `string[8]` / `ascii[8]` hold at most 8 characters. The bare number is the same retirement `list<signed, 4>` has.
 #
 # Common mistakes:
 #   • Writing the capacity as a bare number, as these heads once allowed; every bounded head takes `size` first.
-#   • Writing a count hole requires the marker (`queue<int, [_]>`); bare `_` is a type hole.
+#   • Writing a count hole requires the marker (`queue<signed, [_]>`); bare `_` is a type hole.
 
 main {
     mut queue<signed, 4> q ← empty

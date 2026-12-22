@@ -24,7 +24,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • A bare `float ↦ int` is a compile error: the checker refuses it with one
+#   • A bare `float ↦ signed` is a compile error: the checker refuses it with one
 #     named diagnostic (SEM016 float_to_integer_requires_rounding, prior work).
 #   • Say the rounding: `via floor`, `via ceil`, `via half_even` or `via trunc`.
 #

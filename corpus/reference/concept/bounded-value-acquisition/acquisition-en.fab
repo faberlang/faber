@@ -5,7 +5,7 @@ kind = "concept"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "binding_decl", "functio_decl", "param_list", "return_clause", "redde_stmt", "type_annotation", "owned_type", "base_type", "type_arguments", "type_argument", "array_literal", "expression"]
 category = "binding"
 summary = "A named bounded buffer can be copied, moved, or borrowed read-only."
-syntax = "let list<int, [4]> b ← copy a"
+syntax = "let list<signed, [4]> b ← copy a"
 related = ["copy", "own", "ref"]
 locale = "en"
 

@@ -5,8 +5,8 @@ kind = "reject"
 grammar = ["fab_file", "program", "statement", "statement_core", "block_stmt", "incipit_stmt", "fixum_decl", "type_annotation", "owned_type", "base_type", "qualified_type", "conversio_expr", "expression", "literal", "nota_stmt"]
 category = "bits"
 canonical = false
-summary = "A list<b8> never widens to list<int>: the bulk bits conversion keeps the element width."
-syntax = "raw ↦ list<int> — rejected"
+summary = "A list<b8> never widens to list<signed>: the bulk bits conversion keeps the element width."
+syntax = "raw ↦ list<signed> — rejected"
 related = ["bits", "↦", "list<b8>"]
 locale = "en"
 no_expected = "rejects"
@@ -19,13 +19,13 @@ check_only = true
 import from "norma:console"
 
 # =============================================================================
-# bits — A list<b8> never widens to list<int>.
+# bits — A list<b8> never widens to list<signed>.
 # =============================================================================
 #
 # What this teaches:
 #   • a list of raw bits converts only to its same-width numeric element
 #     (`list<b8> ↦ list<u8>`), never to a wider one
-#   • `list<b8> ↦ list<int>` is refused by name, not widened
+#   • `list<b8> ↦ list<signed>` is refused by name, not widened
 #
 # Common mistakes:
 #   • expecting the ordinary list-widening rule to apply — a `b8` is not a

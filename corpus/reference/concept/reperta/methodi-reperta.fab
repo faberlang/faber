@@ -20,7 +20,7 @@ import from "norma:console"
 # =============================================================================
 #
 # What this teaches:
-#   • `xs.find(fn (int x) ∴ x ≻ 10)` returns `int ∪ none`: the first element, in
+#   • `xs.find(fn (signed x) ∴ x ≻ 10)` returns `signed ∪ none`: the first element, in
 #     list order, for which the closure is true; `none` when nothing matches
 #     or the list is empty.
 #   • The predicate runs once per element, left to right, and stops at the
