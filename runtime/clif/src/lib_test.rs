@@ -583,7 +583,7 @@ fn list_sum_wide_preserves_unsigned_payloads_above_i64() {
     let list = list_new_from(arena, &items);
     let mode = 1;
     let low = unsafe { __faber_clif_v1_list_sum_wide(arena, list, mode) };
-    let high = WIDE_HIGH.load(std::sync::atomic::Ordering::Relaxed);
+    let high = __faber_clif_v1_wide_hi(std::ptr::null());
     assert_eq!(join_wide(low, high), i128::from(1_u64 << 63) + 7);
 }
 
@@ -593,7 +593,7 @@ fn list_sum_wide_unsigned_exceeds_u64() {
     let items = [(TAG_INT, -1), (TAG_INT, -1)];
     let list = list_new_from(arena, &items);
     let low = unsafe { __faber_clif_v1_list_sum_wide(arena, list, 1) };
-    let high = WIDE_HIGH.load(std::sync::atomic::Ordering::Relaxed);
+    let high = __faber_clif_v1_wide_hi(std::ptr::null());
     assert_eq!(join_wide(low, high), i128::from(u64::MAX) * 2);
 }
 

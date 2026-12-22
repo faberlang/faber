@@ -142,9 +142,6 @@ use crate::list::{ByteListCarrier, ByteListView, LIST_CAPACITY_HINT_MAX};
 use crate::map::{map_find, map_index_capacity, map_text_in};
 #[cfg(test)]
 #[allow(unused_imports)]
-use crate::numeric::WIDE_HIGH;
-#[cfg(test)]
-#[allow(unused_imports)]
 use crate::text::{char_text, slice_text_characters};
 #[cfg(test)]
 #[allow(unused_imports)]

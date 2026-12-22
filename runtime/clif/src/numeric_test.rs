@@ -11,7 +11,7 @@ fn wide_join_and_return_round_trip_signed_and_unsigned_extremes() {
         EXACT_MAX,
     ] {
         let low = return_wide(value);
-        let high = WIDE_HIGH.load(std::sync::atomic::Ordering::Relaxed);
+        let high = __faber_clif_v1_wide_hi(std::ptr::null());
         assert_eq!(join_wide(low, high), value);
     }
 }
@@ -343,7 +343,7 @@ fn wide_mul_checks_exact_cap_before_returning() {
             b as i64,
             (b >> 64) as i64,
         );
-        let high = WIDE_HIGH.load(std::sync::atomic::Ordering::Relaxed);
+        let high = __faber_clif_v1_wide_hi(std::ptr::null());
         assert_eq!(Some(join_wide(low, high)), expected, "{case}");
         return;
     }
@@ -368,5 +368,24 @@ fn wide_mul_checks_exact_cap_before_returning() {
                 output
             );
         }
+    }
+}
+
+#[test]
+fn wide_high_is_private_to_each_producer_thread() {
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let threads: Vec<_> = [-1_i64, 0]
+        .into_iter()
+        .map(|high| {
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                return_wide(i128::from(high) << 64);
+                barrier.wait();
+                assert_eq!(__faber_clif_v1_wide_hi(std::ptr::null()), high);
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
     }
 }

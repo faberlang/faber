@@ -36,11 +36,10 @@ pub extern "C" fn __faber_clif_v1_text_from_wide(
 pub(crate) const EXACT_MIN: i128 = i64::MIN as i128;
 pub(crate) const EXACT_MAX: i128 = u64::MAX as i128;
 
-/// High half of the latest wide result (the runtime is single-threaded).
-#[cfg(test)]
-pub(crate) static WIDE_HIGH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-#[cfg(not(test))]
-static WIDE_HIGH: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+// The producer and accessor must run on the same thread.
+thread_local! {
+    static WIDE_HIGH: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
 
 pub(crate) fn join_wide(low: i64, high: i64) -> i128 {
     (i128::from(high) << 64) | i128::from(low.cast_unsigned())
@@ -66,7 +65,7 @@ pub(crate) fn return_wide(value: i128) -> i64 {
         hi7,
     ] = value.to_le_bytes();
     let high = i64::from_le_bytes([hi0, hi1, hi2, hi3, hi4, hi5, hi6, hi7]);
-    WIDE_HIGH.store(high, std::sync::atomic::Ordering::Relaxed);
+    WIDE_HIGH.set(high);
     i64::from_le_bytes([lo0, lo1, lo2, lo3, lo4, lo5, lo6, lo7])
 }
 
@@ -116,7 +115,7 @@ pub extern "C" fn __faber_clif_v1_wide_div(
 /// The high half of the latest wide result.
 #[unsafe(no_mangle)]
 pub extern "C" fn __faber_clif_v1_wide_hi(_arena: *const Arena) -> i64 {
-    WIDE_HIGH.load(std::sync::atomic::Ordering::Relaxed)
+    WIDE_HIGH.get()
 }
 
 /// `f32` to the nearest `f16` pattern, ties to even.
