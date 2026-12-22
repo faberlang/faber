@@ -6,19 +6,20 @@
 //! compiler-only MVP spike; unsupported shapes return path-qualified errors and
 //! never fall back to positional records.
 
+mod eligibility;
 mod expr;
+mod facts;
 mod hir;
 mod meta;
+mod presentation;
 mod record;
+mod resolver;
 
 use handroll::sexp::Sexp;
 use radix_lexer::Interner;
 
-use crate::artifact::{FunctionFactTableWire, ShapeObligationTableWire, TensorEdgePolicyTableWire};
-use crate::{
-    ContractRolesWire, DisplayTokensWire, HirArtifact, HirArtifactError, KernelEligibilityWire,
-    KernelRequirementsWire, ResolverSnapshot,
-};
+use crate::artifact::{ShapeObligationTableWire, TensorEdgePolicyTableWire};
+use crate::{ContractRolesWire, HirArtifact, HirArtifactError, KernelRequirementsWire};
 
 use record::{fail, validate_keyed_tree};
 
@@ -71,6 +72,62 @@ fn build_format2_tree(artifact: &HirArtifact) -> Result<Sexp, HirArtifactError> 
             )?,
         ),
     ];
+    if let Some(section) =
+        presentation::encode_presentation(&artifact.presentation, &interner, "hir/presentation")?
+    {
+        sections.push(("presentation", section));
+    }
+    if let Some(section) = resolver::encode_resolver(&artifact.resolver, "hir/resolver")? {
+        sections.push(("resolver", section));
+    }
+    if let Some(section) = resolver::encode_resolved_generic_calls(
+        &artifact.resolved_generic_calls,
+        &interner,
+        "hir/resolved-generic-calls",
+    )? {
+        sections.push(("resolved-generic-calls", section));
+    }
+    if let Some(section) =
+        facts::encode_function_facts(&artifact.function_facts, "hir/function-facts")?
+    {
+        sections.push(("function-facts", section));
+    }
+    if let Some(section) =
+        facts::encode_provenance(&artifact.capability_provenance, "hir/provenance")?
+    {
+        sections.push(("provenance", section));
+    }
+    if let Some(section) =
+        facts::encode_resolved_uses(&artifact.resolved_uses, "hir/resolved-uses")?
+    {
+        sections.push(("resolved-uses", section));
+    }
+    if let Some(section) = facts::encode_gpu_builtins(&artifact.gpu_builtins, "hir/gpu-builtins")? {
+        sections.push(("gpu-builtins", section));
+    }
+    if let Some(section) = eligibility::encode_kernel_eligibility(
+        &artifact.kernel_eligibility,
+        "hir/kernel-eligibility",
+    )? {
+        sections.push(("kernel-eligibility", section));
+    }
+    if let Some(section) = facts::encode_callable_discipline(
+        &artifact.callable_discipline,
+        &interner,
+        "hir/callable-discipline",
+    )? {
+        sections.push(("callable-discipline", section));
+    }
+    if let Some(section) =
+        facts::encode_display_tokens(&artifact.display_tokens, "hir/display-tokens")?
+    {
+        sections.push(("display-tokens", section));
+    }
+    if let Some(section) =
+        facts::encode_analysis_stamp(artifact.analysis_stamp, "hir/analysis-stamp")?
+    {
+        sections.push(("analysis-stamp", section));
+    }
     sections.sort_unstable_by(|(left, _), (right, _)| left.as_bytes().cmp(right.as_bytes()));
     let mut items = vec![
         Sexp::Symbol("hir".into()),
@@ -98,33 +155,11 @@ fn encode_requires(tags: &[String]) -> Sexp {
     )
 }
 
-fn resolver_is_empty(resolver: &ResolverSnapshot) -> bool {
-    resolver.namespace_exports.is_empty()
-        && resolver.file_interfaces.is_empty()
-        && resolver.used_namespaces.is_empty()
-        && resolver.imported_nominal_types.is_empty()
-        && resolver.ambiguous_imported_nominal_types.is_empty()
-        && resolver.conversion_rows.is_empty()
-        && resolver.module_bindings.is_empty()
-        && resolver.selective_shader_contract_roles.is_empty()
-}
-
 fn libraries_is_empty(libraries: &radix_hir::LibraryRegistry) -> bool {
     libraries.bindings.is_empty()
         && libraries.items.is_empty()
         && libraries.exports.is_empty()
         && libraries.reexports.is_empty()
-}
-
-fn function_facts_are_empty(facts: &FunctionFactTableWire) -> bool {
-    facts.entries.is_empty() && facts.entry.is_none()
-}
-
-fn display_tokens_are_default(tokens: &DisplayTokensWire) -> bool {
-    tokens.true_ == "true"
-        && tokens.false_ == "false"
-        && tokens.none == "none"
-        && tokens.tuple == "tuple"
 }
 
 fn unsupported(field: &str, detail: &str) -> HirArtifactError {
@@ -141,22 +176,10 @@ fn validate_artifact_fields(artifact: &HirArtifact) -> Result<(), HirArtifactErr
             "producer policy text is not carried",
         ));
     }
-    if artifact.presentation != radix_hir::HirPresentation::empty() {
-        return Err(unsupported(
-            "presentation",
-            "presentation side tables are not carried yet",
-        ));
-    }
     if artifact.cli_program.is_some() {
         return Err(unsupported(
             "cli_program",
             "CLI surface metadata is not carried yet",
-        ));
-    }
-    if !artifact.resolved_generic_calls.is_empty() {
-        return Err(unsupported(
-            "resolved_generic_calls",
-            "checked generic call bindings are not carried yet",
         ));
     }
     if !artifact.conversion_policy_verdicts.is_empty() {
@@ -171,52 +194,10 @@ fn validate_artifact_fields(artifact: &HirArtifact) -> Result<(), HirArtifactErr
             "function lane assignments are not carried yet",
         ));
     }
-    if !resolver_is_empty(&artifact.resolver) {
-        return Err(unsupported(
-            "resolver",
-            "resolver snapshots are not carried yet",
-        ));
-    }
     if !libraries_is_empty(&artifact.libraries) {
         return Err(unsupported(
             "libraries",
             "library registries are not carried yet",
-        ));
-    }
-    if !function_facts_are_empty(&artifact.function_facts) {
-        return Err(unsupported(
-            "function_facts",
-            "function fact tables are not carried yet",
-        ));
-    }
-    if !artifact.callable_discipline.is_empty() {
-        return Err(unsupported(
-            "callable_discipline",
-            "callable discipline facts are not carried yet",
-        ));
-    }
-    if !artifact.resolved_uses.is_empty() {
-        return Err(unsupported(
-            "resolved_uses",
-            "resolved-use rows are not carried yet",
-        ));
-    }
-    if artifact.analysis_stamp != 0 {
-        return Err(unsupported(
-            "analysis_stamp",
-            "analysis stamps are not carried yet",
-        ));
-    }
-    if !artifact.gpu_builtins.is_empty() {
-        return Err(unsupported(
-            "gpu_builtins",
-            "GPU builtin assignments are not carried yet",
-        ));
-    }
-    if !artifact.capability_provenance.functions.is_empty() {
-        return Err(unsupported(
-            "capability_provenance",
-            "borrow provenance tables are not carried yet",
         ));
     }
     if !artifact.provider_units.is_empty() {
@@ -249,22 +230,10 @@ fn validate_artifact_fields(artifact: &HirArtifact) -> Result<(), HirArtifactErr
             "kernel requirement tables are not carried yet",
         ));
     }
-    if artifact.kernel_eligibility != KernelEligibilityWire::default() {
-        return Err(unsupported(
-            "kernel_eligibility",
-            "kernel eligibility tables are not carried yet",
-        ));
-    }
     if artifact.tensor_edge_policies != TensorEdgePolicyTableWire::default() {
         return Err(unsupported(
             "tensor_edge_policies",
             "tensor edge policy tables are not carried yet",
-        ));
-    }
-    if !display_tokens_are_default(&artifact.display_tokens) {
-        return Err(unsupported(
-            "display_tokens",
-            "non-default display tokens are not carried yet",
         ));
     }
     if artifact.conversation_constructor.is_some() {

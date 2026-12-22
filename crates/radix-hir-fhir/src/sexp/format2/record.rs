@@ -5,6 +5,7 @@
 //! the caller. Positional records and `(meta ...)` extension bags are rejected.
 
 use handroll::sexp::Sexp;
+use radix_types::DefId;
 
 use crate::HirArtifactError;
 
@@ -24,6 +25,12 @@ pub(super) fn child(path: &str, segment: &str) -> String {
 /// Join an indexed child node path segment.
 pub(super) fn indexed(path: &str, segment: &str, index: usize) -> String {
     format!("{path}/{segment}[{index}]")
+}
+
+/// Encode one definition identity as a compact `(def band offset)` atom.
+pub(super) fn def_at(value: DefId, path: &str) -> Result<Sexp, HirArtifactError> {
+    crate::sexp::encode_def_id(value)
+        .map_err(|error| fail(path, format!("invalid definition identity: {error}")))
 }
 
 /// Explicit record schema: allowed and required keys for one record tag.
@@ -49,7 +56,19 @@ pub(super) const RECORD_SCHEMAS: &[RecordSchema] = &[
     RecordSchema {
         tag: "hir",
         required: &["interner", "module", "source", "type-table"],
-        optional: &[],
+        optional: &[
+            "analysis-stamp",
+            "callable-discipline",
+            "display-tokens",
+            "function-facts",
+            "gpu-builtins",
+            "kernel-eligibility",
+            "presentation",
+            "provenance",
+            "resolved-generic-calls",
+            "resolved-uses",
+            "resolver",
+        ],
     },
     RecordSchema {
         tag: "source",
@@ -187,6 +206,202 @@ pub(super) const RECORD_SCHEMAS: &[RecordSchema] = &[
         tag: "store",
         required: &["kind"],
         optional: &["inferred-from", "inferred-text", "slot"],
+    },
+    RecordSchema {
+        tag: "presentation",
+        required: &[],
+        optional: &["authored-types", "trivia"],
+    },
+    RecordSchema {
+        tag: "trivia",
+        required: &[],
+        optional: &[
+            "attachments",
+            "block-ends",
+            "entry",
+            "owners",
+            "program-end",
+        ],
+    },
+    RecordSchema {
+        tag: "owner",
+        required: &["id", "kind"],
+        optional: &["semantic"],
+    },
+    RecordSchema {
+        tag: "attachment",
+        required: &["anchor"],
+        optional: &["leading"],
+    },
+    RecordSchema {
+        tag: "block-end",
+        required: &["id", "span"],
+        optional: &[],
+    },
+    RecordSchema {
+        tag: "program-end",
+        required: &["id", "span"],
+        optional: &[],
+    },
+    RecordSchema {
+        tag: "authored",
+        required: &["form", "site"],
+        optional: &[],
+    },
+    RecordSchema {
+        tag: "site",
+        required: &["owner", "slot"],
+        optional: &[],
+    },
+    RecordSchema {
+        tag: "slot",
+        required: &["kind"],
+        optional: &["annotation", "field", "ordinal"],
+    },
+    RecordSchema {
+        tag: "form",
+        required: &["head", "ty"],
+        optional: &["args", "label"],
+    },
+    RecordSchema {
+        tag: "resolver",
+        required: &[],
+        optional: &["conversions"],
+    },
+    RecordSchema {
+        tag: "conv",
+        required: &["destination", "source", "span"],
+        optional: &["builtin", "fn"],
+    },
+    RecordSchema {
+        tag: "resolved-generic-calls",
+        required: &[],
+        optional: &["calls"],
+    },
+    RecordSchema {
+        tag: "generic-call",
+        required: &["span"],
+        optional: &["bindings", "call-id", "callee"],
+    },
+    RecordSchema {
+        tag: "binding",
+        required: &["name", "source", "witness"],
+        optional: &[],
+    },
+    RecordSchema {
+        tag: "function-facts",
+        required: &[],
+        optional: &["entries", "entry"],
+    },
+    RecordSchema {
+        tag: "entry",
+        required: &["def", "fact"],
+        optional: &[],
+    },
+    RecordSchema {
+        tag: "fact",
+        required: &[],
+        optional: &[
+            "calls",
+            "captures",
+            "direct-failure",
+            "err-ty",
+            "is-async",
+            "is-generator",
+            "may-fail",
+            "parameters",
+            "requires-await",
+        ],
+    },
+    RecordSchema {
+        tag: "capture",
+        required: &["def", "mode"],
+        optional: &[],
+    },
+    RecordSchema {
+        tag: "param-mode",
+        required: &["def", "mode"],
+        optional: &[],
+    },
+    RecordSchema {
+        tag: "provenance",
+        required: &[],
+        optional: &["functions"],
+    },
+    RecordSchema {
+        tag: "provenance-row",
+        required: &["function", "returned-borrow"],
+        optional: &["last-uses", "regions"],
+    },
+    RecordSchema {
+        tag: "region",
+        required: &["from", "to"],
+        optional: &[],
+    },
+    RecordSchema {
+        tag: "last-use",
+        required: &["borrower", "site"],
+        optional: &[],
+    },
+    RecordSchema {
+        tag: "resolved-uses",
+        required: &[],
+        optional: &["uses"],
+    },
+    RecordSchema {
+        tag: "use",
+        required: &["key", "kind"],
+        optional: &["enclosing", "local"],
+    },
+    RecordSchema {
+        tag: "gpu-builtins",
+        required: &[],
+        optional: &["builtins"],
+    },
+    RecordSchema {
+        tag: "builtin",
+        required: &["def", "name"],
+        optional: &[],
+    },
+    RecordSchema {
+        tag: "kernel-eligibility",
+        required: &[],
+        optional: &["functions"],
+    },
+    RecordSchema {
+        tag: "elig",
+        required: &["def", "status"],
+        optional: &["dependencies", "reasons"],
+    },
+    RecordSchema {
+        tag: "diag",
+        required: &["code", "span"],
+        optional: &["args", "issue"],
+    },
+    RecordSchema {
+        tag: "callable-discipline",
+        required: &[],
+        optional: &["rows"],
+    },
+    RecordSchema {
+        tag: "discipline-row",
+        required: &["key"],
+        optional: &[
+            "authored-pure",
+            "authored-static",
+            "settled-pure",
+            "settled-static",
+        ],
+    },
+    RecordSchema {
+        tag: "display-tokens",
+        required: &[],
+        optional: &["false", "none", "true", "tuple"],
+    },
+    RecordSchema {
+        tag: "analysis-stamp",
+        required: &["value"],
+        optional: &[],
     },
 ];
 
