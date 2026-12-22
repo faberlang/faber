@@ -131,7 +131,16 @@ The following small value-shaped payloads remain positional lists (never keyed r
     - `function-facts` — optional: `entries`, `entry` (`entry`: req `def`, `fact`; `fact`: opt `calls`, `captures`, `direct-failure`, `err-ty`, `is-async`, `is-generator`, `may-fail`, `parameters`, `requires-await`; `capture`/`param-mode`: req `def`, `mode`)
     - `gpu-builtins` — optional: `builtins` (`builtin`: req `def`, `name`)
     - `kernel-eligibility` — optional: `functions` (`elig`: req `def`, `status`, opt `dependencies`, `reasons`; `diag`: req `code`, `span`, opt `args`, `issue`)
-    - `presentation` — optional: `authored-types`, `trivia` (`trivia`, `owner`, `attachment`, `block-end`, `program-end`, `authored`, `site`, `slot`, `form`)
+    - `presentation` — optional: `authored-types`, `trivia`
+      - `trivia` — optional: `attachments`, `block-ends`, `entry`, `owners`, `program-end`
+      - `owner` — required: `id` (bare `Uint`), `kind`; optional: `semantic`
+      - `attachment` — required: `anchor`; optional: `leading`
+      - `block-end` — required: `id` (bare `Uint`), `span`
+      - `program-end` — required: `id` (bare `Uint`), `span`
+      - `authored` — required: `form`, `site`
+      - `site` — required: `owner`, `slot`
+      - `slot` — required: `kind`; optional: `annotation`, `field`, `ordinal`
+      - `form` — required: `head`, `ty`; optional: `args`, `label`
     - `provenance` — optional: `functions` (`provenance-row`: req `function`, `returned-borrow`, opt `last-uses`, `regions`; `region`: req `from`, `to`; `last-use`: req `borrower`, `site`)
     - `resolved-generic-calls` — optional: `calls` (`generic-call`: req `span`, opt `bindings`, `call-id`, `callee`; `binding`: req `name`, `source`, `witness`)
     - `resolved-uses` — optional: `uses` (`use`: req `key`, `kind`, opt `enclosing`, `local`)
@@ -154,17 +163,19 @@ The following small value-shaped payloads remain positional lists (never keyed r
 
 ### 4.2 Core HIR body records (frozen from `#1336` spike)
 
+> **Node `id` encoding:** On `item`, `end`, `statement`, `expression`, `owner`, `block-end`, and `program-end` records, the `id` field value is a **bare `Sexp::Uint`** (for example `(id 6)`, matching `valid-plain.hir.fab`). The tagged compact form `(hir-id <u32>)` is used only where a variant tag disambiguates an ID kind (such as `(semantic (hir-id 6))` or `(callable-closure (hir-id 6))`).
+
 | Record tag | Required keys | Optional keys |
 | --- | --- | --- |
-| `item` | `def`, `id`, `kind`, `span` | — |
+| `item` | `def`, `id` (bare `Uint`), `kind`, `span` | — |
 | `function` | `name` | `body`, `cli-args`, `err-ty`, `field-walk-instance`, `field-walk-template`, `is-arena`, `is-async`, `is-capturing`, `is-generator`, `is-kernel`, `is-pure`, `is-readonly`, `is-static`, `parameters`, `posture`, `ret-ty` |
 | `parameter` | `def`, `name`, `span`, `ty` | `default`, `mode`, `optional`, `sponte` |
 | `block` | `span` | `breakable`, `end`, `expr`, `pure`, `readonly`, `statements`, `static` |
-| `end` | `id`, `span` | — |
-| `statement` | `id`, `kind`, `span` | — |
+| `end` | `id` (bare `Uint`), `span` | — |
+| `statement` | `id` (bare `Uint`), `kind`, `span` | — |
 | `local` | `def`, `name` | `await-store`, `init`, `is-await`, `mutable`, `runtime-provided`, `size`, `ty` |
 | `return` | — | `value` |
-| `expression` | `id`, `kind`, `span` | `ty` |
+| `expression` | `id` (bare `Uint`), `kind`, `span` | `ty` |
 | `argument` | `expr`, `span` | `marker`, `name`, `spread` |
 | `call` | `callee` | `arguments`, `error`, `type-args` |
 | `conversion` | `source`, `target` | `implicit`, `params`, `recovery`, `route` |
