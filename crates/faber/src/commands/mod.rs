@@ -891,6 +891,7 @@ fn dispatch(command: Command) {
                 Err(_) => emitter_plugin::dispatch_emit(&args, ir_cache_mode),
             };
             reject_in_memory_engine(Some(target));
+            emit_hir::validate_hir_format_args(&args, target);
             if let Err(refusal) = faber_cli::emitter_protocol::resolve_output_destination(
                 args.output.is_some(),
                 args.out_dir.is_some(),

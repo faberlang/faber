@@ -117,6 +117,11 @@ pub struct EmitArgs {
     #[arg(long, hide = true)]
     pub internal_hir_canonical: bool,
 
+    /// Internal opt-in selector for the Format 2 HIR text writer (`--target hir` only; the
+    /// spike accepts only `2`).
+    #[arg(long = "hir-format", hide = true, value_name = "FORMAT")]
+    pub hir_format: Option<u32>,
+
     /// Internal transport for Canonical LIR `format 1` encoding.
     #[arg(long, hide = true)]
     pub internal_lir_canonical: bool,

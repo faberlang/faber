@@ -1,0 +1,712 @@
++++ toml
+locale = "en"
+
++++ sexp hir sha256:77c5bb3e9dc107c63c59b1f1a68844931e5e4dfb6b4fa0d72ffa1cf7cf9717c4
+(
+  hir
+  (format 2 0)
+  (requires (rational-v1))
+  (
+    callable-discipline
+    (
+      rows
+      (
+        (
+          discipline-row
+          (key (callable-function (def user 0)))
+          (settled-pure #true)
+        )
+      )
+    )
+  )
+  (function-facts (entries ((entry (def (def user 0)) (fact (fact))))))
+  (
+    gpu-builtins
+    (
+      builtins
+      (
+        (builtin (def (def builtin 2)) (name global-invocation-x))
+        (builtin (def (def builtin 3)) (name global-invocation-y))
+        (builtin (def (def builtin 4)) (name global-invocation-z))
+        (builtin (def (def builtin 5)) (name global-invocation-id))
+        (builtin (def (def builtin 6)) (name workgroup-id-x))
+        (builtin (def (def builtin 7)) (name workgroup-id-y))
+        (builtin (def (def builtin 8)) (name workgroup-id-z))
+        (builtin (def (def builtin 9)) (name workgroup-id))
+        (builtin (def (def builtin 10)) (name local-invocation-id-x))
+        (builtin (def (def builtin 11)) (name local-invocation-id-y))
+        (builtin (def (def builtin 12)) (name local-invocation-id-z))
+        (builtin (def (def builtin 13)) (name local-invocation-id))
+        (builtin (def (def builtin 14)) (name workgroup-size-x))
+        (builtin (def (def builtin 15)) (name workgroup-size-y))
+        (builtin (def (def builtin 16)) (name workgroup-size-z))
+      )
+    )
+  )
+  (
+    interner
+    (
+      symbols
+      (
+        "fn"
+        "tenth"
+        "rational"
+        "let"
+        "value"
+        "0.1"
+        "return"
+        "transpose"
+        "__faber_glyph_transpose"
+        "__faber_glyph_imaginary"
+        "forma"
+        "template"
+        "params"
+        "global_invocation_x"
+        "global_invocation_y"
+        "global_invocation_z"
+        "global_invocation_id"
+        "workgroup_id_x"
+        "workgroup_id_y"
+        "workgroup_id_z"
+        "workgroup_id"
+        "local_invocation_id_x"
+        "local_invocation_id_y"
+        "local_invocation_id_z"
+        "local_invocation_id"
+        "workgroup_size_x"
+        "workgroup_size_y"
+        "workgroup_size_z"
+        "erratum"
+        "trapped"
+        "returned"
+        "thrown"
+        "policy"
+        "overwrite"
+        "summa"
+        "factum"
+        "maxima"
+        "minima"
+        "direction"
+        "ascendens"
+        "descendens"
+        "inferior"
+        "superior"
+        "N"
+        "mask"
+        "full"
+        "causal"
+        "T"
+        "dim"
+        "layout"
+        "interleaved"
+        "half"
+        "k"
+        "Policy"
+        "above"
+        "aboveeq"
+        "abs"
+        "accipe"
+        "acos"
+        "acosh"
+        "adde"
+        "addita"
+        "addita_bias"
+        "alterna"
+        "alternata"
+        "appende"
+        "applica"
+        "approximata"
+        "apud"
+        "argmaxima"
+        "argminima"
+        "argsort"
+        "ascii"
+        "asin"
+        "asinh"
+        "atan"
+        "atan2"
+        "atanh"
+        "attention"
+        "below"
+        "beloweq"
+        "biseca"
+        "bswap"
+        "cbrt"
+        "ceiling"
+        "clamp"
+        "claves"
+        "clz"
+        "coetus"
+        "collecta"
+        "commuta"
+        "compare_exchange"
+        "complementa"
+        "complementata"
+        "conglutina"
+        "coniuncta"
+        "coniunge"
+        "conj"
+        "consentit"
+        "continet"
+        "control"
+        "cos"
+        "cosh"
+        "count_nonzero"
+        "crea"
+        "cross"
+        "cross_entropy"
+        "ctz"
+        "cumulata"
+        "cursor"
+        "decapita"
+        "dele"
+        "densata"
+        "detach"
+        "determinans"
+        "detrahe"
+        "dextra"
+        "dextrata"
+        "differentia"
+        "digit"
+        "disiuncta"
+        "disiunge"
+        "disloco"
+        "divida"
+        "divide"
+        "divisa"
+        "dot"
+        "dot4"
+        "eq"
+        "exchange"
+        "exhauri"
+        "exime"
+        "exp"
+        "exp2"
+        "expande"
+        "expm1"
+        "extende"
+        "filtrata"
+        "fini"
+        "finis"
+        "finite"
+        "flatten"
+        "floor"
+        "fma"
+        "formata"
+        "gather"
+        "gelu"
+        "habet"
+        "hypot"
+        "immerge"
+        "inanis"
+        "infinite"
+        "inice"
+        "initium"
+        "insere"
+        "inspice"
+        "inter"
+        "intersectio"
+        "inventa"
+        "inventum"
+        "inversa"
+        "inverte"
+        "layer_norm"
+        "ldexp"
+        "lerp"
+        "letter"
+        "limes"
+        "ln"
+        "load"
+        "log10"
+        "log1p"
+        "log2"
+        "logsumexp"
+        "longitudo"
+        "lower"
+        "maior"
+        "maiuscula"
+        "mappata"
+        "materialize"
+        "matmul"
+        "maxime"
+        "maximus"
+        "mean"
+        "minime"
+        "minimus"
+        "minor"
+        "minuscula"
+        "modula"
+        "modulata"
+        "multiplica"
+        "multiplicata"
+        "munita"
+        "muta"
+        "nan"
+        "nega"
+        "negativa"
+        "neq"
+        "nominatus"
+        "norm"
+        "normalize"
+        "omissa"
+        "omnia"
+        "ones"
+        "ordina"
+        "ordinata"
+        "permute"
+        "ponde"
+        "pone"
+        "positio"
+        "power"
+        "prima"
+        "primus"
+        "principium"
+        "prospectus_octetorum"
+        "quilibet"
+        "rank"
+        "recide"
+        "reducta"
+        "relu"
+        "reperi"
+        "reperta"
+        "reple"
+        "reshape"
+        "rms_norm"
+        "rope"
+        "rotl"
+        "rotr"
+        "round"
+        "routed"
+        "rsqrt"
+        "scaled"
+        "scatter"
+        "sectio"
+        "shape"
+        "sigmoid"
+        "sign"
+        "silu"
+        "sin"
+        "sincos"
+        "sinh"
+        "sinistra"
+        "sinistrata"
+        "softmax"
+        "space"
+        "sqrt"
+        "store"
+        "subset"
+        "subseteq"
+        "subtracta"
+        "subtrahe"
+        "supset"
+        "supseteq"
+        "symmetrica"
+        "tan"
+        "tanh"
+        "terminus"
+        "topk"
+        "truncate"
+        "ultima"
+        "ultimus"
+        "unio"
+        "union"
+        "upper"
+        "vacua"
+        "valores"
+        "atomic"
+        "bool"
+        "census"
+        "complex"
+        "set"
+        "trapping"
+        "async"
+        "filter"
+        "generator"
+        "float"
+        "heap"
+        "unknown"
+        "instant"
+        "range"
+        "json"
+        "list"
+        "matrix"
+        "wrapping_ty"
+        "none"
+        "never"
+        "object"
+        "pages"
+        "queue"
+        "any"
+        "record"
+        "rationalis"
+        "regex"
+        "saturating"
+        "series"
+        "sparse"
+        "stack"
+        "map"
+        "ledger"
+        "tensor"
+        "string"
+        "void"
+        "vector"
+        "words"
+        "stop"
+        "__axis0"
+        "__axis1"
+        "__axis2"
+        "__axis3"
+        "__axis4"
+        "__axis5"
+        "__axis6"
+        "__axis7"
+        "le"
+        "be"
+        "hex"
+        "bin"
+        "oct"
+        "code"
+        "ceil"
+        "trunc"
+        "half_even"
+      )
+    )
+  )
+  (
+    kernel-eligibility
+    (
+      functions
+      (
+        (
+          elig
+          (def (def user 0))
+          (
+            reasons
+            (
+              (outside (span 0 71))
+              (outside (span 0 0))
+              (outside (span 51 54))
+              (outside (span 64 69))
+              (
+                legality
+                (
+                  diag
+                  (
+                    args
+                    ((arg "family" "rational") (arg "site" "return"))
+                  )
+                  (code "E0679")
+                  (span (span 0 71))
+                )
+              )
+              (
+                legality
+                (
+                  diag
+                  (
+                    args
+                    ((arg "family" "rational") (arg "site" "local"))
+                  )
+                  (code "E0679")
+                  (span (span 51 54))
+                )
+              )
+            )
+          )
+          (status rejected)
+        )
+      )
+    )
+  )
+  (
+    module
+    (
+      items
+      (
+        (
+          item
+          (def (def user 0))
+          (id 4)
+          (
+            kind
+            (
+              function
+              (
+                body
+                (
+                  block
+                  (end (end (id 2) (span (span 24 71))))
+                  (span (span 24 71))
+                  (
+                    statements
+                    (
+                      (
+                        statement
+                        (id 0)
+                        (
+                          kind
+                          (
+                            local
+                            (def (def hir-synthetic 0))
+                            (
+                              init
+                              (
+                                expression
+                                (id 1)
+                                (
+                                  kind
+                                  (
+                                    literal
+                                    (
+                                      float-text
+                                      (f64-bits 4591870180066957722)
+                                      "0.1"
+                                    )
+                                  )
+                                )
+                                (span (span 51 54))
+                                (ty 31)
+                              )
+                            )
+                            (name "value")
+                            (ty 31)
+                          )
+                        )
+                        (span (span 28 54))
+                      )
+                      (
+                        statement
+                        (id 2)
+                        (
+                          kind
+                          (
+                            return
+                            (
+                              value
+                              (
+                                expression
+                                (id 3)
+                                (kind (path (def hir-synthetic 0)))
+                                (span (span 64 69))
+                                (ty 31)
+                              )
+                            )
+                          )
+                        )
+                        (span (span 57 69))
+                      )
+                    )
+                  )
+                )
+              )
+              (name "tenth")
+              (ret-ty 31)
+            )
+          )
+          (span (span 0 71))
+        )
+      )
+    )
+  )
+  (
+    presentation
+    (
+      authored-types
+      (
+        (
+          authored
+          (form (form (head (semantic 0)) (ty 31)))
+          (site (site (owner (def user 0)) (slot (slot (kind return)))))
+        )
+        (
+          authored
+          (form (form (head (semantic 0)) (ty 31)))
+          (
+            site
+            (
+              site
+              (owner (def hir-synthetic 0))
+              (slot (slot (kind declared)))
+            )
+          )
+        )
+      )
+    )
+    (
+      trivia
+      (
+        trivia
+        (
+          attachments
+          (
+            (attachment (anchor 0) (leading ((newline (span 25 26)))))
+            (attachment (anchor 1) (leading ((newline (span 54 55)))))
+            (attachment (anchor 2) (leading ((newline (span 69 70)))))
+            (attachment (anchor 3) (leading ((newline (span 71 72)))))
+          )
+        )
+        (block-ends ((block-end (id 2) (span (span 24 71)))))
+        (
+          owners
+          (
+            (owner (id 0) (kind statement) (semantic (hir-id 0)))
+            (owner (id 1) (kind statement) (semantic (hir-id 2)))
+            (owner (id 2) (kind block-end))
+            (owner (id 3) (kind program-end))
+          )
+        )
+        (program-end (program-end (id 3) (span (span 0 72))))
+      )
+    )
+  )
+  (
+    provenance
+    (
+      functions
+      (
+        (
+          provenance-row
+          (function (def user 0))
+          (returned-borrow (borrow-none))
+        )
+      )
+    )
+  )
+  (
+    resolved-uses
+    (
+      uses
+      (
+        (
+          use
+          (enclosing (def user 0))
+          (key (def hir-synthetic 0))
+          (kind path)
+          (local (def hir-synthetic 0))
+        )
+      )
+    )
+  )
+  (
+    resolver
+    (
+      conversions
+      (
+        (
+          conv
+          (builtin #true)
+          (destination 0)
+          (source 30)
+          (span (span 0 0))
+        )
+        (
+          conv
+          (builtin #true)
+          (destination 30)
+          (source 0)
+          (span (span 0 0))
+        )
+      )
+    )
+  )
+  (
+    source
+    (
+      content-hash
+      "e67f5c72cf952e215cb8cdecc8b017daf58c53f3ce6a8c7f79d2e3a10fc215d9"
+    )
+    (path "rational.fab")
+  )
+  (
+    type-table
+    (authored-over-128-int #nil)
+    (indices ((literal 3) (literal 3) (literal 3)))
+    (
+      types
+      (
+        (primitive string)
+        (primitive int)
+        (primitive float)
+        (primitive bool)
+        (primitive none)
+        (primitive void)
+        (primitive never)
+        (primitive unknown)
+        (primitive bytes)
+        (primitive regex)
+        (primitive match)
+        (primitive json)
+        (primitive value)
+        (primitive ascii)
+        (primitive instant)
+        (primitive signed)
+        (primitive unsigned)
+        (primitive decimal)
+        (struct (def builtin 1))
+        (sized-numeric int u32)
+        (
+          func
+          (type-params)
+          (params)
+          19
+          #nil
+          #false
+          #false
+          #false
+          #false
+          #false
+          #false
+        )
+        (vector 19 0)
+        (
+          func
+          (type-params)
+          (params)
+          21
+          #nil
+          #false
+          #false
+          #false
+          #false
+          #false
+          #false
+        )
+        (vector 19 1)
+        (
+          func
+          (type-params)
+          (params)
+          23
+          #nil
+          #false
+          #false
+          #false
+          #false
+          #false
+          #false
+        )
+        (vector 19 2)
+        (
+          func
+          (type-params)
+          (params)
+          25
+          #nil
+          #false
+          #false
+          #false
+          #false
+          #false
+          #false
+        )
+        (struct (def builtin 17))
+        (enum (def builtin 18))
+        (bits b8)
+        (array 29)
+        (rational)
+        (error)
+        (array 12)
+      )
+    )
+  )
+)

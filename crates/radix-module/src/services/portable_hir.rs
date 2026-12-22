@@ -218,6 +218,90 @@ pub fn try_emit_executable_canonical_hir_document(
     Ok((!deferred).then_some(output))
 }
 
+/// Prepare executable Format 2 HIR for a standalone source input.
+///
+/// Reuses the analyzed HIR artifact, zeros `analysis_stamp`, and encodes the
+/// Format 2 `(hir (format 2 0) (requires (...)) ...)` document with the standard
+/// payload digest wrapper. Unsupported shapes and deferred package initializers
+/// return compiler diagnostics; there is no fallback to legacy or Format 1 text.
+///
+/// # Errors
+/// Returns analysis, deferred-initializer, or Format 2 encoding diagnostics.
+pub fn emit_executable_format2_hir_document(
+    config: &Config,
+    name: &str,
+    source: &str,
+) -> Result<PortableHirOutput, Vec<Diagnostic>> {
+    let (output, deferred) = emit_executable_format2_hir_inner(config, name, source)?;
+    if deferred {
+        return Err(vec![format2_deferred_initializer_diagnostic(name)]);
+    }
+    Ok(output)
+}
+
+/// Format 2 counterpart to [`try_emit_executable_hir_document`].
+///
+/// Returns `Ok(None)` when deferred cross-module compile-time initializers
+/// require package linking, which the Format 2 spike does not support.
+///
+/// # Errors
+/// Returns analysis or Format 2 encoding diagnostics.
+pub fn try_emit_executable_format2_hir_document(
+    config: &Config,
+    name: &str,
+    source: &str,
+) -> Result<Option<PortableHirOutput>, Vec<Diagnostic>> {
+    let (output, deferred) = emit_executable_format2_hir_inner(config, name, source)?;
+    Ok((!deferred).then_some(output))
+}
+
+fn emit_executable_format2_hir_inner(
+    config: &Config,
+    name: &str,
+    source: &str,
+) -> Result<(PortableHirOutput, bool), Vec<Diagnostic>> {
+    let peeled = peel_raw_source(name, source).map_err(|error| vec![source_load_diagnostic(name, &error)])?;
+    let eval_config = config
+        .clone()
+        .with_target(Target::HirFhir)
+        .with_defer_imported_praefixum();
+    let session = Session::new(eval_config.clone());
+    let (mut unit, contract) = analyze_prepared_program_with_contract(&session, name, source, false)?;
+    validate_analyzed_for_portable_hir(name, &unit)?;
+    crate::driver::evaluate_praefixum_for_importers(&mut unit, &eval_config, name, source)?;
+    if unit_or_providers_have_pending_comptime(&unit) {
+        return Ok((PortableHirOutput { text: String::new(), diagnostics: Vec::new() }, true));
+    }
+    let content_hash = portable_hir_content_hash(&peeled, &unit, &contract);
+    let edition = peeled
+        .frontmatter
+        .as_ref()
+        .and_then(crate::driver::FileFrontmatter::edition);
+    let mut artifact = crate::hir::serialize::from_analyzed(&unit, &content_hash, &portable_relative_path(name));
+    artifact.analysis_stamp = 0;
+    let mut payload = radix_hir_fhir::encode_format2_sexp(&artifact).map_err(|error| {
+        vec![
+            Diagnostic::error(format!("failed to encode Format 2 HIR: {error}"))
+                .with_phase(DiagnosticPhase::Tool)
+                .with_file(name.to_owned()),
+        ]
+    })?;
+    if !payload.ends_with('\n') {
+        payload.push('\n');
+    }
+    let text = format_ir_only_document(edition, &payload);
+    Ok((PortableHirOutput { text, diagnostics: unit.diagnostics }, false))
+}
+
+fn format2_deferred_initializer_diagnostic(name: &str) -> Diagnostic {
+    Diagnostic::error(
+        "Format 2 HIR supports only standalone source files; deferred package initializers require \
+         package analysis and are not supported by `--hir-format 2`",
+    )
+    .with_phase(DiagnosticPhase::Tool)
+    .with_file(name.to_owned())
+}
+
 fn emit_executable_hir_inner(
     config: &Config,
     name: &str,
