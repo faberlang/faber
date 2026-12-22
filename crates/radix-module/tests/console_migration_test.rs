@@ -53,7 +53,7 @@ fn console_migration_examples_analyze() {
         "corpus/behavior/non-native-ints/run-list-elementwise-u6/main.fab",
         "corpus/behavior/non-native-ints/run-mixed-read-region-alias/main.fab",
         "corpus/behavior/non-native-ints/run-packed-byte-images/main.fab",
-        "corpus/behavior/non-native-ints/run-packed-bytes-negative-runtime-extent/main.fab",
+        "corpus/behavior/non-native-ints/run-packed-bytes-unsigned-runtime-extent/main.fab",
         "corpus/behavior/non-native-ints/run-packed-bytes-runtime-extent/main.fab",
         "corpus/behavior/non-native-ints/run-packed-fill-structa/main.fab",
         "corpus/behavior/non-native-ints/run-packed-list-round-trips/main.fab",
