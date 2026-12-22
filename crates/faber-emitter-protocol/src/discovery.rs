@@ -148,9 +148,51 @@ pub fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Locate `faber-emit-<name>` for a target spelling, searching emitter dirs then `PATH`.
+/// Virtual path prefix representing an emitter library linked directly into this binary.
+const IN_PROCESS_PREFIX: &str = "in-process://faber-emit-";
+
+/// Construct the virtual discovery path for an in-process emitter target.
+#[must_use]
+pub fn in_process_path(target: &str) -> PathBuf {
+    PathBuf::from(format!("{IN_PROCESS_PREFIX}{target}"))
+}
+
+/// Return the registered in-process emitter when `path` is an [`in_process_path`].
+#[must_use]
+pub fn in_process_emitter(path: &Path) -> Option<&'static dyn faber_emitter_api::InProcessEmitter> {
+    let target = path.to_str()?.strip_prefix(IN_PROCESS_PREFIX)?;
+    faber_emitter_api::get(target)
+}
+
+/// Return the local development-links override directory (`<home>/.faber/development-links`), if available.
+#[must_use]
+pub fn development_links_dir() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").filter(|value| !value.is_empty());
+    #[cfg(windows)]
+    let home = home.or_else(|| std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()));
+    home.map(|h| PathBuf::from(h).join(".faber").join("development-links"))
+}
+
+/// Locate `faber-emit-<name>` for a target spelling.
+///
+/// Precedence:
+/// 1. `<home>/.faber/development-links` (explicit local dev override always wins)
+/// 2. In-process registered emitter library (`faber_emitter_api::get`)
+/// 3. Active toolchain `emitters/`, `~/.faber/current/emitters`, `~/.faber/emitters`, and `PATH`
 pub fn discover(name: &str) -> Result<PathBuf, String> {
-    discover_in(name, &search_dirs())
+    let canonical = canonical_external_target(name);
+    if !valid_name(canonical) {
+        return Err(format!("invalid external target name `{canonical}`"));
+    }
+    if let Some(dev_dir) = development_links_dir()
+        && let Ok(override_path) = discover_in(canonical, &[dev_dir])
+    {
+        return Ok(override_path);
+    }
+    if faber_emitter_api::get(canonical).is_some() {
+        return Ok(in_process_path(canonical));
+    }
+    discover_in(canonical, &search_dirs())
 }
 
 /// Locate `faber-emit-<name>` across explicit search directories in precedence order.

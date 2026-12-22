@@ -307,9 +307,33 @@ pub(super) fn reject_document_rational(
     Ok(())
 }
 
-/// first location that carries a name wins, matching lookup precedence.
+/// Discover all available emitters (development overrides, in-process registered emitters, and
+/// disk plugins), keeping the highest-precedence provider per target name to match `discover()`.
 pub(crate) fn discover_all() -> Vec<Discovered> {
-    discover_all_in(&search_dirs())
+    let mut found = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    if let Some(dev_dir) = development_links_dir() {
+        for item in discover_all_in(&[dev_dir]) {
+            if seen.insert(item.name.clone()) {
+                found.push(item);
+            }
+        }
+    }
+    for name in faber_emitter_api::registered_targets() {
+        if !valid_name(name) || is_builtin_target(name) || !seen.insert(name.to_owned()) {
+            continue;
+        }
+        found.push(Discovered {
+            name: name.to_owned(),
+            path: in_process_path(name),
+        });
+    }
+    for item in discover_all_in(&search_dirs()) {
+        if seen.insert(item.name.clone()) {
+            found.push(item);
+        }
+    }
+    found
 }
 
 fn discover_all_in(dirs: &[PathBuf]) -> Vec<Discovered> {
@@ -2381,96 +2405,122 @@ fn emit_with_artifact(
             )
             .map(|session| (emitter_sha256.clone(), session))
         });
-    let mut command = Command::new(&path);
-    command.env_remove(phase_counts::ENV_VAR);
-    #[cfg(feature = "hir-fhir")]
-    if let Some((_, session)) = &wasm_fragment_session {
-        command.env(
-            super::ir_cache_wasm_fragments::WASM_FRAGMENT_CACHE_DIR_ENV,
-            session.read_dir(),
-        );
-        command.env(
-            super::ir_cache_wasm_fragments::WASM_FRAGMENT_STAGE_DIR_ENV,
-            session.stage_dir(),
-        );
-        command.env(
-            super::ir_cache_wasm_fragments::WASM_FRAGMENT_MAX_STAGE_BYTES_ENV,
-            session.max_stage_bytes().to_string(),
-        );
-    } else {
-        command.env_remove(super::ir_cache_wasm_fragments::WASM_FRAGMENT_CACHE_DIR_ENV);
-        command.env_remove(super::ir_cache_wasm_fragments::WASM_FRAGMENT_STAGE_DIR_ENV);
-        command.env_remove(super::ir_cache_wasm_fragments::WASM_FRAGMENT_MAX_STAGE_BYTES_ENV);
-        command.env_remove("FABER_WASM_FRAGMENT_STATS_FILE");
-    }
-    command.arg(verb);
+    let mut plugin_args: Vec<String> = vec![verb.to_owned()];
     if let Some(triple) = &host_isa_triple {
-        command.args(["--arch", triple]);
-        command.args(["--opt", if release { "basic" } else { "none" }]);
+        plugin_args.push("--arch".to_owned());
+        plugin_args.push(triple.clone());
+        plugin_args.push("--opt".to_owned());
+        plugin_args.push(if release { "basic" } else { "none" }.to_owned());
     }
     if emit_library && caps.supports_emit_library && build_dir.is_none() {
-        command.arg("--library");
+        plugin_args.push("--library".to_owned());
     }
     if negotiated_test.is_some() {
-        command.arg("--with-tests");
+        plugin_args.push("--with-tests".to_owned());
     }
     if let Some(transport) = &package_transport {
-        command.arg(transport.dir());
+        plugin_args.push(transport.dir().to_string_lossy().into_owned());
     }
-    phase_counts::record_plugin_launch();
-    let mut child = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| {
-            Failure::new(
-                faber_cli::exit_status::UNAVAILABLE,
-                format!("cannot run `{} {verb}`: {error}", path.display()),
+    let (exit_success, exit_code, status_display, stdout, stderr, write_result) =
+        if let Some(emitter) = in_process_emitter(&path) {
+            phase_counts::record_plugin_launch();
+            let out = faber_emitter_api::invoke_bytes(emitter, &plugin_args, document.as_bytes());
+            (
+                out.success(),
+                Some(out.status),
+                format!("exit status: {}", out.status),
+                out.stdout,
+                out.stderr,
+                Ok(()),
             )
-        })?;
-    let plugin_stdout = child.stdout.take();
-    let plugin_stderr = child.stderr.take();
-    // Drain both output pipes while writing, including when the plugin refuses early.
-    let stdout_thread = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
-        let mut buffer = Vec::new();
-        if let Some(mut pipe) = plugin_stdout {
-            pipe.read_to_end(&mut buffer)?;
-        }
-        Ok(buffer)
-    });
-    let stderr_thread = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
-        let mut buffer = Vec::new();
-        if let Some(mut pipe) = plugin_stderr {
-            pipe.read_to_end(&mut buffer)?;
-        }
-        Ok(buffer)
-    });
-    let write_result = match child.stdin.take() {
-        Some(mut pipe) => pipe.write_all(document.as_bytes()),
-        None => Err(std::io::Error::other("plugin stdin unavailable")),
-    };
-    let result = child
-        .wait()
-        .map_err(|error| format!("cannot wait for `{}` {verb}: {error}", path.display()))?;
-    let stdout = stdout_thread
-        .join()
-        .map_err(|_| "plugin stdout reader panicked".to_owned())?
-        .map_err(|error| format!("cannot read plugin stdout: {error}"))?;
-    let stderr = stderr_thread
-        .join()
-        .map_err(|_| "plugin stderr reader panicked".to_owned())?
-        .map_err(|error| format!("cannot read plugin stderr: {error}"))?;
-    if let Some(diagnostic) = unsupported_emission(target, result.code(), &stdout, &stderr) {
+        } else {
+            let mut command = Command::new(&path);
+            command.env_remove(phase_counts::ENV_VAR);
+            #[cfg(feature = "hir-fhir")]
+            if let Some((_, session)) = &wasm_fragment_session {
+                command.env(
+                    super::ir_cache_wasm_fragments::WASM_FRAGMENT_CACHE_DIR_ENV,
+                    session.read_dir(),
+                );
+                command.env(
+                    super::ir_cache_wasm_fragments::WASM_FRAGMENT_STAGE_DIR_ENV,
+                    session.stage_dir(),
+                );
+                command.env(
+                    super::ir_cache_wasm_fragments::WASM_FRAGMENT_MAX_STAGE_BYTES_ENV,
+                    session.max_stage_bytes().to_string(),
+                );
+            } else {
+                command.env_remove(super::ir_cache_wasm_fragments::WASM_FRAGMENT_CACHE_DIR_ENV);
+                command.env_remove(super::ir_cache_wasm_fragments::WASM_FRAGMENT_STAGE_DIR_ENV);
+                command
+                    .env_remove(super::ir_cache_wasm_fragments::WASM_FRAGMENT_MAX_STAGE_BYTES_ENV);
+                command.env_remove("FABER_WASM_FRAGMENT_STATS_FILE");
+            }
+            command.args(&plugin_args);
+            phase_counts::record_plugin_launch();
+            let mut child = command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|error| {
+                    Failure::new(
+                        faber_cli::exit_status::UNAVAILABLE,
+                        format!("cannot run `{} {verb}`: {error}", path.display()),
+                    )
+                })?;
+            let plugin_stdout = child.stdout.take();
+            let plugin_stderr = child.stderr.take();
+            // Drain both output pipes while writing, including when the plugin refuses early.
+            let stdout_thread = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+                let mut buffer = Vec::new();
+                if let Some(mut pipe) = plugin_stdout {
+                    pipe.read_to_end(&mut buffer)?;
+                }
+                Ok(buffer)
+            });
+            let stderr_thread = std::thread::spawn(move || -> std::io::Result<Vec<u8>> {
+                let mut buffer = Vec::new();
+                if let Some(mut pipe) = plugin_stderr {
+                    pipe.read_to_end(&mut buffer)?;
+                }
+                Ok(buffer)
+            });
+            let write_result = match child.stdin.take() {
+                Some(mut pipe) => pipe.write_all(document.as_bytes()),
+                None => Err(std::io::Error::other("plugin stdin unavailable")),
+            };
+            let result = child
+                .wait()
+                .map_err(|error| format!("cannot wait for `{}` {verb}: {error}", path.display()))?;
+            let stdout = stdout_thread
+                .join()
+                .map_err(|_| "plugin stdout reader panicked".to_owned())?
+                .map_err(|error| format!("cannot read plugin stdout: {error}"))?;
+            let stderr = stderr_thread
+                .join()
+                .map_err(|_| "plugin stderr reader panicked".to_owned())?
+                .map_err(|error| format!("cannot read plugin stderr: {error}"))?;
+            (
+                result.success(),
+                result.code(),
+                result.to_string(),
+                stdout,
+                stderr,
+                write_result,
+            )
+        };
+    if let Some(diagnostic) = unsupported_emission(target, exit_code, &stdout, &stderr) {
         return Err(Failure::unsupported(&diagnostic));
     }
     let refused = render_plugin_stderr(&stderr)
         .map_err(|error| format!("cannot write plugin diagnostics: {error}"))?;
-    if !result.success() || refused {
+    if !exit_success || refused {
         return Err(Failure::new(
-            child_failure_status(result),
+            plugin_exit_failure_status(exit_code),
             format!(
-                "`{} {verb}` failed with {result}{}",
+                "`{} {verb}` failed with {status_display}{}",
                 path.display(),
                 if refused { " (plugin refusal)" } else { "" }
             ),

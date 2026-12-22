@@ -42,7 +42,14 @@ pub(crate) struct EmitterIdentity {
 impl EmitterIdentity {
     /// Inspect `path` and return its canonical identity, or `None` if it cannot be resolved.
     pub(crate) fn inspect(path: &Path) -> Option<Self> {
-        let canonical_path = std::fs::canonicalize(path).ok()?;
+        let exe_fallback;
+        let target_path = if faber_emitter_protocol::in_process_emitter(path).is_some() {
+            exe_fallback = std::env::current_exe().ok()?;
+            exe_fallback.as_path()
+        } else {
+            path
+        };
+        let canonical_path = std::fs::canonicalize(target_path).ok()?;
         let meta = std::fs::metadata(&canonical_path).ok()?;
         #[cfg(unix)]
         let (dev, ino, ctime, ctime_nsec, mode) = {

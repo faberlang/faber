@@ -396,23 +396,21 @@ def smoke_archive(
     if not ok:
         return False, CODEGEN_CLASS, label, detail
 
-    emitters_dir = binary.parent.parent / "emitters"
-    if emitters_dir.is_dir():
-        label = "bundled emitters: faber emit --target rust emits hello-world"
-        res = run([str(binary), "emit", "--target", "rust", str(hello / "src" / "main.fab")], env, work)
-        ok = res.returncode == 0 and "fn main()" in res.stdout
-        print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
-        if not ok:
-            return False, CODEGEN_CLASS, label, stderr_detail(res)
+    label = "in-process emitters: faber emit --target rust emits hello-world without sibling emitters/"
+    res = run([str(bare), "emit", "--target", "rust", str(hello / "src" / "main.fab")], env, work)
+    ok = res.returncode == 0 and "fn main()" in res.stdout
+    print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
+    if not ok:
+        return False, CODEGEN_CLASS, label, stderr_detail(res)
 
-        label = "bundled emitters: faber targets lists bundled Rust emitters"
-        res = run([str(binary), "targets"], env, work)
-        ok = res.returncode == 0 and all(
-            t in res.stdout for t in ("rust", "ts", "go", "swift", "python", "c", "metal", "cuda", "amd", "isa")
-        )
-        print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
-        if not ok:
-            return False, LAYOUT_CLASS, label, stderr_detail(res)
+    label = "in-process emitters: faber targets lists all 10 in-process emitters"
+    res = run([str(bare), "targets"], env, work)
+    ok = res.returncode == 0 and all(
+        t in res.stdout for t in ("rust", "ts", "go", "swift", "python", "c", "metal", "cuda", "amd", "isa")
+    )
+    print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
+    if not ok:
+        return False, LAYOUT_CLASS, label, stderr_detail(res)
 
     res = run([str(binary), "--version"], env, work)
     version_line = res.stdout.splitlines()[0] if res.stdout.splitlines() else ""

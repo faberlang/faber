@@ -106,39 +106,65 @@ mod protocol {
         metrics.emit_processes = metrics.emit_processes.saturating_add(1);
         metrics.record_batch_size(batch_size);
         let _timer = crate::receipt::PhaseTimer::start(&mut metrics.child_invoke_ns);
-        let mut cmd = Command::new(path);
-        cmd.arg("emit");
+        let mut args = vec!["emit".to_owned()];
         match mode {
             Mode::LlvmJson => {
-                cmd.arg("--json");
+                args.push("--json".to_owned());
             }
             Mode::DirectJson => {
-                cmd.args(["--direct", "--json"]);
+                args.push("--direct".to_owned());
+                args.push("--json".to_owned());
             }
             Mode::HsacoJson { device_libs } => {
-                cmd.args(["--hsaco", "--json"]);
+                args.push("--hsaco".to_owned());
+                args.push("--json".to_owned());
                 if let Some(libs) = device_libs {
-                    cmd.arg("--amd-device-libs").arg(libs);
+                    args.push("--amd-device-libs".to_owned());
+                    args.push(libs.to_string_lossy().into_owned());
                 }
             }
         }
-        let mut child = cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| InvokeError::Other(e.to_string()))?;
-        let mut pipe = child
-            .stdin
-            .take()
-            .ok_or_else(|| InvokeError::Other("AMD emitter stdin unavailable".to_owned()))?;
-        let writer = std::thread::spawn(move || pipe.write_all(document.as_bytes()));
-        let output = child.wait_with_output();
-        let written = writer
-            .join()
-            .map_err(|_| InvokeError::Other("AMD emitter stdin writer panicked".to_owned()))?;
-        let output = output.map_err(|e| InvokeError::Other(e.to_string()))?;
-        let stderr_text = String::from_utf8_lossy(&output.stderr);
+        let (success, status_label, stdout, stderr, written) =
+            if let Some(emitter) = faber_emitter_protocol::in_process_emitter(path) {
+                let out = faber_emitter_protocol::faber_emitter_api::invoke_bytes(
+                    emitter,
+                    &args,
+                    document.as_bytes(),
+                );
+                (
+                    out.success(),
+                    format!("exit status: {}", out.status),
+                    out.stdout,
+                    out.stderr,
+                    Ok(()),
+                )
+            } else {
+                let mut cmd = Command::new(path);
+                cmd.args(&args);
+                let mut child = cmd
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .map_err(|e| InvokeError::Other(e.to_string()))?;
+                let mut pipe = child.stdin.take().ok_or_else(|| {
+                    InvokeError::Other("AMD emitter stdin unavailable".to_owned())
+                })?;
+                let writer = std::thread::spawn(move || pipe.write_all(document.as_bytes()));
+                let output = child.wait_with_output();
+                let written = writer.join().map_err(|_| {
+                    InvokeError::Other("AMD emitter stdin writer panicked".to_owned())
+                })?;
+                let output = output.map_err(|e| InvokeError::Other(e.to_string()))?;
+                (
+                    output.status.success(),
+                    output.status.to_string(),
+                    output.stdout,
+                    output.stderr,
+                    written,
+                )
+            };
+        let stderr_text = String::from_utf8_lossy(&stderr);
         let (refusals, _) = parse_refusals(&stderr_text);
         if let Some(refusal) = refusals.into_iter().next() {
             return Err(InvokeError::Refusal(StructuredRefusal {
@@ -148,14 +174,13 @@ mod protocol {
                 message: refusal.message,
             }));
         }
-        if has_malformed_refusal(&stderr_text) || !output.status.success() {
+        if has_malformed_refusal(&stderr_text) || !success {
             return Err(InvokeError::Other(format!(
-                "AMD emitter refused KIR ({}): {stderr_text}",
-                output.status
+                "AMD emitter refused KIR ({status_label}): {stderr_text}"
             )));
         }
         written.map_err(|e| InvokeError::Other(e.to_string()))?;
-        String::from_utf8(output.stdout).map_err(|e| InvokeError::Other(e.to_string()))
+        String::from_utf8(stdout).map_err(|e| InvokeError::Other(e.to_string()))
     }
 }
 

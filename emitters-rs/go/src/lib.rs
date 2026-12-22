@@ -3756,3 +3756,7 @@ mod error_conversion_test;
 #[cfg(test)]
 #[path = "selective_import_test.rs"]
 mod selective_import_test;
+
+pub mod in_process;
+/// Static in-process emitter plugin handle for registration in Faber binaries.
+pub static PLUGIN: in_process::Emitter = in_process::Emitter;

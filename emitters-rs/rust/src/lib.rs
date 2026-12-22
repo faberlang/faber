@@ -165,3 +165,7 @@ pub struct RustFailableFacts {
 #[cfg(test)]
 #[path = "non_native_int_emit_test.rs"]
 mod non_native_int_emit_test;
+
+pub mod in_process;
+/// Static in-process emitter plugin handle for registration in Faber binaries.
+pub static PLUGIN: in_process::Emitter = in_process::Emitter;

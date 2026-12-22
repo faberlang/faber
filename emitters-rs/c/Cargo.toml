@@ -9,6 +9,7 @@ publish = false
 # Strictly HIR-contract dependencies from public faberlang/faber:
 # zero parser, zero semantic frontend, zero MIR/KIR, zero device runtime, zero private radix.
 [dependencies]
+faber-emitter-api = { path = "../../crates/faber-emitter-api" }
 handroll = { path = "../../crates/handroll" }
 radix-codegen-shared = { path = "../../crates/radix-codegen-shared" }
 radix-diagnostics = { path = "../../crates/radix-diagnostics" }

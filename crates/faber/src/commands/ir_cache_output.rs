@@ -412,10 +412,22 @@ pub(super) fn outputs_store_root(cache_root: &Path) -> PathBuf {
 /// Follows executable symlinks intentionally so replacing a symlink target with a new emitter
 /// binary changes the digest and invalidates cached outputs.
 pub(super) fn compute_emitter_sha256(exe_path: &Path) -> Result<Sha256Hex, String> {
-    let mut file = File::open(exe_path).map_err(|err| {
+    let resolved_exe;
+    let file_path = if faber_cli::emitter_protocol::in_process_emitter(exe_path).is_some() {
+        resolved_exe = std::env::current_exe().map_err(|err| {
+            format!(
+                "cannot resolve current executable for in-process emitter `{}` hashing: {err}",
+                exe_path.display()
+            )
+        })?;
+        resolved_exe.as_path()
+    } else {
+        exe_path
+    };
+    let mut file = File::open(file_path).map_err(|err| {
         format!(
             "cannot open emitter executable `{}` for hashing: {err}",
-            exe_path.display()
+            file_path.display()
         )
     })?;
     let mut hasher = handroll::Sha256::new();
@@ -424,7 +436,7 @@ pub(super) fn compute_emitter_sha256(exe_path: &Path) -> Result<Sha256Hex, Strin
         let read = file.read(&mut buf).map_err(|err| {
             format!(
                 "cannot read emitter executable `{}` for hashing: {err}",
-                exe_path.display()
+                file_path.display()
             )
         })?;
         if read == 0 {
