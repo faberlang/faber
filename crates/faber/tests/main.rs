@@ -56,6 +56,8 @@ mod emitter_test_emission_test;
 mod exit_status_test;
 mod external_inf_preflight_test;
 mod fhir_integration_test;
+#[cfg(feature = "hir-fhir")]
+mod format2_hir_cli_test;
 #[cfg(feature = "hir-faber")]
 mod format_integration_test;
 mod format_kernel_modules;

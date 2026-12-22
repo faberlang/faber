@@ -20,6 +20,12 @@ pub(super) fn refuse_not_yet(shape: &str, message: &str) -> ! {
 }
 
 pub(super) fn validate_emit_args(target: &str, args: &crate::cli::EmitArgs) {
+    if args.hir_format.is_some() {
+        refuse(
+            "`--hir-format` is supported only for `emit --target hir` and is not negotiated by \
+             external plugins",
+        );
+    }
     if args.internal_standalone_air
         || args.internal_mir_arena
         || args.internal_hir_host_float_widen

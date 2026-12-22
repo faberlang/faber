@@ -93,8 +93,8 @@ pub use portable_air::{
 pub use portable_hir::{
     PortableHirOutput, PortableHirVerifyFailure, PreparedPortableHirBfabDocument, PreparedPortableHirPackageDocument,
     PreparedPortableHirPackageWithWireDigests, adapt_decoded_hir_host_floats, adapt_portable_hir_document_host_floats,
-    debug_portable_hir_payload, emit_executable_canonical_hir_document, emit_executable_hir_document,
-    emit_portable_hir_document, emit_portable_hir_document_with_host_float_widen,
+    debug_portable_hir_payload, emit_executable_canonical_hir_document, emit_executable_format2_hir_document,
+    emit_executable_hir_document, emit_portable_hir_document, emit_portable_hir_document_with_host_float_widen,
     encode_canonical_hir_package_document, encode_portable_hir_document, encode_portable_hir_package_document,
     encode_portable_hir_package_document_compact, encode_portable_hir_package_document_with_omitted_providers,
     encode_portable_hir_package_document_with_omitted_providers_compact, prepare_canonical_hir_package_bfab,
@@ -102,8 +102,8 @@ pub use portable_hir::{
     prepare_portable_hir_package_document_compact, prepare_portable_hir_package_document_with_omitted_providers,
     prepare_portable_hir_package_document_with_omitted_providers_compact,
     prepare_portable_hir_package_document_with_wire_digests, refresh_portable_hir_cache,
-    try_emit_executable_canonical_hir_document, try_emit_executable_hir_document, validate_analyzed_for_portable_hir,
-    verify_portable_hir_cache,
+    try_emit_executable_canonical_hir_document, try_emit_executable_format2_hir_document,
+    try_emit_executable_hir_document, validate_analyzed_for_portable_hir, verify_portable_hir_cache,
 };
 /// Schema-1 LIR document emission and stamped `--cache` refresh. Available with `lir`.
 #[cfg(feature = "lir")]

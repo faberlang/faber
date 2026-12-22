@@ -14,6 +14,18 @@ use radix::diagnostics::Edition;
 use radix::module::codegen::Target;
 use radix::module::driver::DiagnosticPolicy;
 
+/// Wire format requested for an executable standalone HIR emit.
+#[cfg(feature = "hir-fhir")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum EmitHirWireFormat {
+    /// Default legacy portable HIR (schema 169).
+    Legacy,
+    /// Canonical HIR `format 1`.
+    CanonicalV1,
+    /// Opt-in Format 2 HIR spike writer.
+    Format2,
+}
+
 /// Shared configuration inputs for portable HIR emit, refresh, and verification.
 #[cfg(feature = "hir-fhir")]
 struct PortableHirConfigRequest<'a> {
@@ -104,6 +116,74 @@ fn build_portable_hir_config(
     (config, diagnostic_pack)
 }
 
+/// Validate the explicit Format 2 HIR opt-in before analysis or any output write.
+///
+/// The spike accepts only `--hir-format 2` with `--target hir` and one standalone
+/// source file or stdin; package, cache, legacy/canonical transport, postprocessing,
+/// and plugin options are usage errors rather than being ignored or combined.
+pub(super) fn validate_hir_format_args(
+    args: &crate::cli::EmitArgs,
+    target: crate::cli::FaberCliTarget,
+) {
+    let Some(format) = args.hir_format else {
+        return;
+    };
+    if target != crate::cli::FaberCliTarget::HirDocument {
+        eprintln!("error: `--hir-format` is supported only with `emit --target hir`");
+        exit_status::exit_usage();
+    }
+    if format != 2 {
+        eprintln!(
+            "error: `--hir-format` accepts only `2` for the Format 2 HIR spike (got `{format}`)"
+        );
+        exit_status::exit_usage();
+    }
+    if args.cache {
+        eprintln!("error: `--hir-format 2` cannot be combined with `--cache`");
+        exit_status::exit_usage();
+    }
+    if args.internal_hir_canonical || args.internal_hir_host_float_widen {
+        eprintln!(
+            "error: `--hir-format 2` cannot be combined with `--internal-hir-canonical` or `--internal-hir-host-float-widen`"
+        );
+        exit_status::exit_usage();
+    }
+    if args.routing.package {
+        eprintln!(
+            "error: `--hir-format 2` requires one standalone source file or stdin and cannot be combined with `--package`"
+        );
+        exit_status::exit_usage();
+    }
+    if args.kir_target.is_some()
+        || args.format
+        || args.linter
+        || args.reflection
+        || args.threads.is_some()
+        || args.internal_standalone_air
+        || args.internal_mir_arena
+        || args.internal_lir_canonical
+    {
+        eprintln!(
+            "error: `--hir-format 2` cannot be combined with `--kir-target`, `--format`, `--linter`, `--reflection`, `--threads`, or internal lowering options"
+        );
+        exit_status::exit_usage();
+    }
+    if args.input.len() != 1 {
+        eprintln!("error: `--hir-format 2` requires one standalone source file or stdin");
+        exit_status::exit_usage();
+    }
+    let first = &args.input[0];
+    if first != "-" {
+        let path = std::path::Path::new(first);
+        if path.is_dir() || path.file_name().is_some_and(|name| name == "faber.toml") {
+            eprintln!(
+                "error: `--hir-format 2` requires a single `.fab` source file or stdin, not a directory or manifest"
+            );
+            exit_status::exit_usage();
+        }
+    }
+}
+
 /// Handle `faber emit --target hir [--cache] <file.fab>`.
 pub(super) fn cmd_emit_portable_hir(
     args: &crate::cli::EmitArgs,
@@ -175,12 +255,19 @@ fn cmd_emit_portable_hir_document(
         no_package: args.routing.no_package,
         library_home: args.library.library_home.as_deref(),
     });
+    let wire_format = if args.hir_format == Some(2) {
+        EmitHirWireFormat::Format2
+    } else if args.internal_hir_canonical {
+        EmitHirWireFormat::CanonicalV1
+    } else {
+        EmitHirWireFormat::Legacy
+    };
     let result = emit_executable_hir(
         &config,
         &name,
         &source,
         args.internal_hir_host_float_widen,
-        args.internal_hir_canonical,
+        wire_format,
     );
     match result {
         Ok(output) => {
@@ -216,8 +303,12 @@ fn emit_executable_hir(
     name: &str,
     source: &str,
     widen: bool,
-    canonical_v1: bool,
+    wire_format: EmitHirWireFormat,
 ) -> Result<radix::services::PortableHirOutput, Vec<radix::diagnostics::Diagnostic>> {
+    if wire_format == EmitHirWireFormat::Format2 {
+        return radix::services::emit_executable_format2_hir_document(config, name, source);
+    }
+    let canonical_v1 = wire_format == EmitHirWireFormat::CanonicalV1;
     if Path::new(name).is_file() {
         let standalone = if canonical_v1 {
             radix::services::try_emit_executable_canonical_hir_document(config, name, source)?
@@ -274,12 +365,18 @@ fn emit_executable_hir(
     name: &str,
     source: &str,
     widen: bool,
-    canonical_v1: bool,
+    wire_format: EmitHirWireFormat,
 ) -> Result<radix::services::PortableHirOutput, Vec<radix::diagnostics::Diagnostic>> {
-    if canonical_v1 {
-        radix::services::emit_executable_canonical_hir_document(config, name, source)
-    } else {
-        radix::services::emit_executable_hir_document(config, name, source, widen)
+    match wire_format {
+        EmitHirWireFormat::Format2 => {
+            radix::services::emit_executable_format2_hir_document(config, name, source)
+        }
+        EmitHirWireFormat::CanonicalV1 => {
+            radix::services::emit_executable_canonical_hir_document(config, name, source)
+        }
+        EmitHirWireFormat::Legacy => {
+            radix::services::emit_executable_hir_document(config, name, source, widen)
+        }
     }
 }
 
