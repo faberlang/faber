@@ -1,9 +1,8 @@
-# IR Versioning & Capabilities Contract (Format Major, Tagged Optional Fields & `requires`)
+# IR Versioning & Capabilities Contract (Format 2 Keyed Records, `requires`, & `PROTOCOL_MAJOR = 2`)
 
-- **Tracking**: [#770](https://github.com/faberlang/faber/issues/770) (part of [#195](https://github.com/faberlang/faber/issues/195), Epic [#14](https://github.com/faberlang/faber/issues/14))
-- **Status**: **Target design specification** (no compiler, codec, cache, or plugin behavior is changed by this document)
-- **Next implementation step**: [#771](https://github.com/faberlang/faber/issues/771) — multi-version schema and per-program feature-set negotiation in [`faber-emitter-protocol`](../../crates/faber-emitter-protocol/src/lib.rs)
-- **Related specs**: [Compiler ownership & canonical IR](canonical-ir-and-backend-ownership.md), [BFAB v1 specification](bfab-v1-spec.md), [LIR wire schema 1](lir-wire-v1.md), [Document Signing v1](document-signing-v1.md)
+- **Tracking**: [#1328](https://github.com/faberlang/faber/issues/1328), [#1330](https://github.com/faberlang/faber/issues/1330) (superseding transitional Format-1 sketches from [#770](https://github.com/faberlang/faber/issues/770) / [#771](https://github.com/faberlang/faber/issues/771))
+- **Status**: **Frozen Phase 0 Contract** — updated 2026-12-22 for straight-to-Format-2 (`[2, 0]`) canonical IR, packed BFAB v1 TOC version tuples, and `PROTOCOL_MAJOR = 2` capabilities (no transitional positional Format 1 bridge and no `(meta ...)` bag). See [Format 2 Canonical IR Wire Specification](ir-format-2-spec.md) for the authoritative record grammar, frozen key registry, BFAB `item_index` offsets, and conformance vectors.
+- **Related specs**: [Format 2 Canonical IR Wire Specification](ir-format-2-spec.md), [Compiler ownership & canonical IR](canonical-ir-and-backend-ownership.md), [BFAB v1 specification](bfab-v1-spec.md), [LIR wire schema 1](lir-wire-v1.md), [Document Signing v1](document-signing-v1.md)
 
 ---
 
@@ -46,35 +45,36 @@ Every canonical IR document (`hir`, `air`, `mir`, `lir`, `kir`) uses three ortho
 2. **Named/tagged optional & advisory fields** — omitted when default; unknown tags skipped cleanly by older readers.
 3. **Per-program `(requires (...))` feature set** — the exact sorted set of semantic feature tags used by *that* document.
 
-### 2.1 `format` major (`u32`)
+### 2.1 `format` tuple (`[major, revision]`)
 
-`format` is a non-zero unsigned 32-bit integer (`u32`, starting at `1` for each canonical tier). It versions **only**:
+Format versioning uses a two-atom unsigned 32-bit tuple `(format <u32:major> <u32:revision>)`, starting at **`[2, 0]`** (`(format 2 0)`) for straight-to-Format-2 canonical IR (with no transitional positional Format 1 bridge). It versions **only**:
 
 - Top-level envelope grammar and section header placement.
 - Core value/atom encodings (for example `(def band offset)`, `(f64-bits <u64>)`, `Uint` vs `Int` vs `Nil`).
-- Required positional slots on core structural nodes.
-- The skipping contract for tagged optional fields and the semantics of `(requires (...))`.
+- Keyed record syntax `(tag (key value) ...)` and compact positional atom/variant boundaries.
+- The unknown-key skipping contract and the semantics of `(requires (...))`.
 
-`format` is **rarely bumped**. Adding an advisory field or a new opt-in semantic construct gated by `requires` does **not** bump `format`.
+`format` is **rarely bumped**. Adding an advisory key or a new opt-in semantic construct gated by `requires` does **not** bump `format` or `revision`.
 
 #### Canonical text envelope shape
 
-In canonical mode, the first two children of the tier root list MUST be `(format <u32>)` and `(requires (<tag> ...))`:
+In canonical Format 2 mode, the first two children of the tier root list MUST be `(format <u32:major> <u32:revision>)` and `(requires (<tag> ...))`:
 
 ```lisp
 (<tier>
-  (format 1)
+  (format 2 0)
   (requires (<feature-tag> ...))
+  (<section-tag> (<key> <value>) ...)
   ...)
 ```
 
 - Child `0` is the tier head symbol (`hir`, `air`, `mir`, `lir`, or `kir`).
-- Child `1` is `(format <u32>)`, where `<u32>` is an unsigned integer atom (`Sexp::Uint`).
+- Child `1` is `(format <u32:major> <u32:revision>)`, where both atoms are unsigned integers (`Sexp::Uint`; `(format 2 0)` for Format 2 initial revision).
 - Child `2` is `(requires (<tag> ...))`, where the inner list contains zero or more bare symbols (`Sexp::Symbol`) sorted in strictly ascending raw ASCII/UTF-8 byte order with zero duplicates.
 - Plain programs emit `(requires ())` (explicit empty list, never omitted).
-- Canonical `format >= 1` headers **MUST NOT** emit `wire_shape_hash`.
+- Canonical Format-2 headers **MUST NOT** emit `wire_shape_hash`.
 
-> **Separation from BFAB container version:** A BFAB file's `header.format_version` (`1`) versions the *binary container and S-expression token stream* ([`bfab-v1-spec.md` §3](bfab-v1-spec.md)). Each section's IR `format` major is an independent `u32` carried both in `TOC[i].tier_schema_version` and in the section root's `(format <u32>)` form (§5).
+> **Separation from BFAB container version:** A BFAB file's `header.format_version` (`1`) versions the *binary container and S-expression token stream* ([`bfab-v1-spec.md` §3](bfab-v1-spec.md)). Each section's IR `(format, revision)` tuple is packed as `(format << 16) | revision` in `TOC[i].tier_schema_version` and cross-checked against the section root's `(format <u32:major> <u32:revision>)` form (§6).
 
 ### 2.2 External wire compatibility vs. internal `ir_cache` keys
 
@@ -82,25 +82,25 @@ External interchange and internal incremental compilation have **different** sou
 
 | Boundary | Compatibility / freshness key | Failure policy |
 | --- | --- | --- |
-| **External wire** (compiler ↔ emitter, cross-version readers, archived IR) | `format` major + `program.requires ⊆ emitter.features` | Refuse with named diagnostic before dispatch (missing feature + span, or `format` mismatch). Never gates on `wire_shape_hash` or compiler commit SHA. |
-| **Internal `ir_cache`** ([`crates/radix-program/src/ir_cache/`](../../crates/radix-program/src/ir_cache/mod.rs)) | `producer_build_identity` + `format` major + `EffectivePolicyFingerprint` + encoding + source/dependency digests | **Fail-closed** cache miss forcing fresh lowering whenever `producer_build_identity` is unknown, empty, or changed (`PolicyDisableReason::UnknownProducerBuildIdentity`). |
+| **External wire** (compiler ↔ emitter, cross-version readers, archived IR) | `(format, revision)` tuple + `program.requires ⊆ emitter.features` | Refuse with named diagnostic before dispatch (missing feature + span `E1979`, or version mismatch `E1933`). Never gates on `wire_shape_hash` or compiler commit SHA. |
+| **Internal `ir_cache`** ([`crates/radix-program/src/ir_cache/`](../../crates/radix-program/src/ir_cache/mod.rs)) | `producer_build_identity` + `(wire_family, format, revision)` + `EffectivePolicyFingerprint` + encoding + source/dependency digests | **Fail-closed** cache miss forcing fresh lowering whenever `producer_build_identity` is unknown, empty, or changed (`PolicyDisableReason::UnknownProducerBuildIdentity`). |
 
 In the live codebase, [`EffectivePolicyFingerprint`](../../crates/radix-program/src/ir_cache/policy_fingerprint.rs), [`clif_build.rs`](../../crates/faber/src/package/clif_build.rs), [`kir_document.rs`](../../crates/faber/src/package/kir_document.rs), and [`standalone_air.rs`](../../crates/radix-program/src/ir_cache/standalone_air.rs) already bind internal caches to `producer_build_identity`. Retiring `wire_shape_hash` from the external wire contract keeps `ir_cache` strict and sound: a compiler change that alters lowering output without bumping `format` still invalidates internal caches via `producer_build_identity`, while leaving installed emitters working across releases.
 
-As canonical HIR replaces legacy schema `169` (tracked separately), `wire_shape_hash` is removed from [`FrontendSkipBaseline`](../../crates/radix-program/src/ir_cache/frontend_skip.rs) and [`TransportReuseKey`](../../crates/radix-program/src/ir_cache/transport_reuse.rs) in favor of `format` major paired with `producer_build_identity`.
+As canonical Format-2 HIR replaces legacy schema `169` (Phase 4, [#1334](https://github.com/faberlang/faber/issues/1334)), `wire_shape_hash` is removed from [`FrontendSkipBaseline`](../../crates/radix-program/src/ir_cache/frontend_skip.rs) and [`TransportReuseKey`](../../crates/radix-program/src/ir_cache/transport_reuse.rs) in favor of `(wire_family, format, revision)` paired with `producer_build_identity`.
 
 ---
 
-## 3. Named/Tagged Optional & Advisory Fields
+## 3. Keyed Optional & Advisory Fields
 
-Instead of appending booleans or nullable slots to fixed positional lists (such as HIR's 10-element `(flags ...)` node), extensible metadata and non-default properties are emitted as **tagged optional sublists**.
+Instead of appending booleans or nullable slots to fixed positional lists (such as HIR's 10-element `(flags ...)` node), every Format-2 structural record encodes its fields as **key-value pairs** `(tag (key value) ...)`. `(meta ...)` extension bags are permanently forbidden.
 
 ### 3.1 Encoding rules
 
-- **Form:** `(<tag> <value> ...)` for valued fields, or `(<tag>)` / `(<tag> #true)` for boolean markers (each tier spec fixes the arity of its own tags).
-- **Omit defaults:** When a field equals its documented default (for example `false`, `0`, empty list, or absent), encoders **MUST omit** the tagged form entirely. This keeps canonical byte output minimal and prevents new default-valued fields from perturbing existing documents.
-- **Canonical order:** When multiple tagged optional fields appear in the same container list (typically as a trailing `(meta ...)` or inline option tail), encoders **MUST** emit them sorted in strictly ascending raw ASCII/UTF-8 byte order by `<tag>`.
-- **Duplicate tags:** Decoders **MUST** reject duplicate occurrences of the same `<tag>` within a single scope as malformed.
+- **Form:** Every record field is a 2-element list `(<key> <value>)` where `<key>` is a lowercase ASCII kebab-case `Sexp::Symbol` (`^[a-z][a-z0-9-]*$`).
+- **Omit defaults:** When a field equals its documented default (for example `#false`, `#nil`, `0`, empty list/string, or default enum), encoders **MUST omit** the keyed pair entirely. This keeps canonical byte output minimal and prevents new default-valued fields from perturbing existing documents.
+- **Canonical order:** All keyed fields within a record (and all root sections under the tier envelope) **MUST** be emitted sorted in strictly ascending raw ASCII/UTF-8 byte order by `<key>` / `<section-tag>`.
+- **Duplicate keys:** Decoders **MUST** reject duplicate occurrences of the same `<key>` within a single record as malformed.
 
 ### 3.2 Forward-compatibility skip rule
 
@@ -196,7 +196,7 @@ Every change to a canonical IR MUST be classified into exactly one category:
 
 - **Category (a):** Adding `(is-arena #true)` as a tagged optional allocation hint (only when safe to ignore), adding source-display tokens, or attaching a new optimization/alignment fact.
 - **Category (b):** Adding exact rationals (`rational-v1`), targeted multi-level break (`targeted-break-v1`), or a partial-output contract (`partial-output-v1`).
-- **Category (c):** Replacing `(artifact (header 169 <hash>) ...)` with `(hir (format 1) (requires ...) ...)`, changing `(def band offset)` to a different representation, or removing an unflagged core expression form.
+- **Category (c):** Replacing `(artifact (header 169 <hash>) ...)` with `(hir (format 2 0) (requires ...) ...)`, changing `(def band offset)` to a different representation, or removing an unflagged core expression form.
 
 ---
 
@@ -208,21 +208,23 @@ This contract requires **zero changes** to the [BFAB v1 container specification]
 | --- | ---: | --- |
 | `header.format_version` | `u16` LE | Unchanged (`1`) — versions only the BFAB container and token stream. |
 | `TOC[i].name` | `[u8; 15]` | Tier name (`"hir"`, `"air"`, `"mir"`, `"lir"`, `"kir"`). |
-| `TOC[i].tier_schema_version` | `u32` LE | Carries the tier's canonical `format` major (e.g., `1`), or the legacy sequential schema integer (e.g., `169`) for legacy sections. |
+| `TOC[i].tier_schema_version` | `u32` LE | Packs `(format << 16) \| revision` — e.g., Format `[2, 0]` encodes as `0x0002_0000` (`131072`), while legacy sequential schemas (`<= 65535`, such as `169`) sit naturally in `format == 0`. |
 | `TOC[i].encoding_flags` | `u32` LE | Bit `0` (`SECTION_FLAG_ITEM_INDEX = 0x0000_0001`) enables O(1) header & `requires` seek. |
-| Section `token_stream` root | varint | Exact same S-expression tree as UTF-8 text: `(<tier> (format <u32>) (requires (...)) ...)`. |
+| Section `token_stream` root | varint | Exact same S-expression tree as UTF-8 text: `(<tier> (format 2 0) (requires (...)) ...)`. |
 
 ### Streaming & direct-seek friendliness
 
-With `SECTION_FLAG_ITEM_INDEX` set, [`handroll::bfab`](../../crates/handroll/src/bfab.rs) records every **depth-1 and depth-2** node in strict pre-order inside `item_index` (matching [`bfab-v1-spec.md` §5](bfab-v1-spec.md) and [`bfab_roundtrip_test.rs`](../../crates/radix-hir-fhir/src/sexp/envelope/bfab_roundtrip_test.rs)). Because the canonical header `(format <u32>)` always has exactly two depth-2 children (`format` and `<u32>`), the prefix indices are fixed:
+With `SECTION_FLAG_ITEM_INDEX` set, [`handroll::bfab`](../../crates/handroll/src/bfab.rs) records every **depth-1 and depth-2** node in strict pre-order inside `item_index` (matching [`bfab-v1-spec.md` §5](bfab-v1-spec.md)). Because the Format-2 header `(format 2 0)` always has three depth-2 children (`format`, `2`, `0`), the prefix indices are fixed:
 
 - `item_index[0]` → tier head symbol (e.g., `hir`, depth 1)
-- `item_index[1]` → `(format <u32>)` (depth 1; or legacy `(header ...)` / `(schema ...)`)
-- `item_index[2]` → `format` (depth 2 child of `(format <u32>)`)
-- `item_index[3]` → `<u32>` (depth 2 child of `(format <u32>)`)
-- `item_index[4]` → `(requires (<tag> ...))` (depth 1)
+- `item_index[1]` → `(format 2 0)` (depth 1; cross-checked against packed `TOC[i].tier_schema_version`)
+- `item_index[2]` → `format` (depth 2 child of `(format 2 0)`)
+- `item_index[3]` → `2` (depth 2 child of `(format 2 0)`)
+- `item_index[4]` → `0` (depth 2 child of `(format 2 0)`)
+- `item_index[5]` → `(requires (<tag> ...))` (depth 1)
+- `item_index[8]` → first sorted root section record (depth 1)
 
-A BFAB reader can validate container/section SHA-256 integrity, seek directly to `item_index[1]` and `item_index[4]`, and perform both `format` negotiation and `program.requires ⊆ emitter.features` admission **without decoding the rest of the section payload**. (Readers that also handle legacy headers inspect `item_index[1]` first, since a legacy header may have a different number of depth-2 children — for example HIR's `(header 169 <hash>)` has three.)
+A BFAB reader can validate container/section SHA-256 integrity, unpack `TOC[i].tier_schema_version` at TOC scan time, seek directly to `item_index[1]` and `item_index[5]`, and perform both `(format, revision)` verification and `program.requires ⊆ emitter.features` admission **without decoding the rest of the section payload**. (See [Format 2 Canonical IR Wire Specification](ir-format-2-spec.md) §5 for full details.)
 
 ### Signing boundary preserved
 
@@ -230,53 +232,39 @@ Per [`bfab-v1-spec.md` §8.2](bfab-v1-spec.md), text v1 `+++ signature` trailers
 
 ---
 
-## 7. Legacy Transition, Disambiguation & Rollback
+## 7. Legacy Cutover & Disambiguation
 
-### 7.1 Legacy vs. canonical mapping
+### 7.1 Legacy vs. Format 2 canonical mapping
 
-| Tier | Legacy sequential schema(s) | Canonical starting point |
+There is no transitional Format 1 bridge. Each tier moves directly from its legacy sequential schema to Format 2 (`[2, 0]`):
+
+| Tier | Legacy sequential schema(s) | Canonical Format 2 starting point |
 | --- | --- | --- |
-| HIR | `169` (+ `wire_shape_hash`) | `(hir (format 1) (requires (...)) ...)` |
-| AIR | `1` | `(air (format 1) (requires (...)) ...)` |
-| MIR | `2` (standalone), `4` (arena/package) | `(mir (format 1) (requires (...)) ...)` |
-| LIR | `1` | `(lir (format 1) (requires (...)) ...)` |
-| KIR | `1` | `(kir (format 1) (requires (...)) ...)` |
+| HIR | `169` (+ `wire_shape_hash`) | `(hir (format 2 0) (requires (...)) ...)` |
+| AIR | `1` | `(air (format 2 0) (requires (...)) ...)` |
+| MIR | `2` (standalone), `4` (arena/package) | `(mir (format 2 0) (requires (...)) ...)` |
+| LIR | `1` | `(lir (format 2 0) (requires (...)) ...)` *(keyed LIR deferred)* |
+| KIR | `1` | `(kir (format 2 0) (requires (...)) ...)` *(aligned with [#199](https://github.com/faberlang/faber/issues/199))* |
 
-### 7.2 Disambiguating `schema 1` vs. `format 1`
+### 7.2 Disambiguating legacy schemas vs. Format 2
 
-AIR, LIR, and KIR already use sequential schema integer `1`, which numerically equals canonical `format` major `1`. Three rules prevent aliasing:
+Three rules prevent aliasing between legacy schemas and Format 2:
 
-1. **On the wire (text & BFAB):** Child `1`'s tag is authoritative. Legacy uses `(schema 1)` (or HIR `(header 169 <hash>)`, or KIR `(object ("schema" (number 1)) ...)`), whereas canonical uses `(format 1)` followed by `(requires (...))`. A BFAB reader **MUST** inspect `item_index[1]`'s head symbol and never infer legacy vs. canonical from `TOC[i].tier_schema_version` alone.
-2. **In `capabilities` JSON ([#771](https://github.com/faberlang/faber/issues/771)):** Legacy descriptors keep scalar `schema_version` / `schema_versions`. Canonical descriptors declare `format` / `formats` + per-tier `features` under distinct keys so legacy `1` and canonical `1` cannot collide.
-3. **In `ir_cache` records:** Cache entries tag the wire contract family (`legacy` vs. `canonical`) alongside the version number and `producer_build_identity`.
+1. **On the wire (text & BFAB):** Child `1`'s tag is authoritative (`(format 2 0)` followed by `(requires (...))`), and `TOC[i].tier_schema_version` packs `(format << 16) | revision` (`0x0002_0000` for `[2, 0]`, vs. `format == 0` for legacy schemas `<= 65535`). A BFAB reader **MUST** verify both the packed TOC version and `item_index[1]`.
+2. **In `capabilities` JSON (`PROTOCOL_MAJOR = 2`):** Format-2 emitters advertise `protocol_version: 2` with numeric list-of-pairs `"tiers": { "<tier>": { "formats": [[2, 0]], "features": [...] } }`.
+3. **In `ir_cache` records:** Cache entries tag `(wire_family, format, revision)` alongside `producer_build_identity`.
 
-### 7.3 Multi-version negotiation (handoff to #771)
+### 7.3 Negotiation & direct cutover order ([#1328](https://github.com/faberlang/faber/issues/1328))
 
-When negotiating a tier between the host compiler and an emitter plugin:
-
-1. **Canonical preferred over legacy:** If both host and plugin support at least one canonical `format` major for the tier, select canonical.
-2. **Highest mutual version:** Within the selected family, choose the highest mutually supported version (`max(host ∩ plugin)`).
-3. **Legacy compatibility:** Single-version legacy plugins advertising only `schema_version` continue to work unchanged as long as the host still builds that legacy serializer.
-4. **Fail closed:** If the supported sets are disjoint (or `program.requires ⊈ emitter.features`), refuse cleanly **before** preparing the tier or opening plugin `stdin`.
-
-### 7.4 Reader-first upgrade & rollback order
-
-1. **Contract (this document, #770):** Zero runtime or plugin changes.
-2. **Negotiation (#771):** Land multi-version and `features` negotiation in `faber-emitter-protocol` and CLI dispatch. Legacy-only plugins remain unchanged.
-3. **Upgrade readers first:** Ship emitter releases advertising both their legacy `schema_version` and canonical `format: 1` with their supported `features`.
-4. **Add canonical producer (dual-capable):** Compiler emits canonical `format: 1` for consumers that negotiate it, while continuing to emit legacy for legacy-only plugins. Verify cross-emitter byte equality and per-feature fixture suites.
-5. **Flip defaults:** Make canonical `format: 1` the default only after released consumers support it and corpus/integration gates are green.
-6. **Retire legacy:** Remove legacy sequential schemas, `wire_shape_hash` external gates, and ad hoc boolean capability fields only in a dedicated follow-up after no supported consumer requires them.
-
-**Rollback policy:**
-
-- **Producer rollback (stages 2–5):** Reverting the producer default (or removing canonical from the producer's advertised set) causes dual-capable emitters to fall back cleanly to legacy negotiation with no plugin reinstall.
-- **Feature rollback:** Stopping the producer from emitting a newly introduced `<name>-v1` tag restores compatibility for all plain programs immediately without bumping `format` or replacing emitters.
-- **Consumer rollback:** Older emitters remain usable for all plain programs and any program whose `(requires (...))` is a subset of their advertised `features`.
+1. **Phase 0 ([#1330](https://github.com/faberlang/faber/issues/1330)):** Freeze Format-2 spec and conformance vectors. Zero runtime changes.
+2. **Phase 1 ([#1331](https://github.com/faberlang/faber/issues/1331) + [#1340](https://github.com/faberlang/faber/issues/1340)):** Build shared Rust (`radix-sexp` / `radix-wire`) and Norma (`norma:sexp` / `norma:bfab` / `norma:hir`) Format-2 readers plus `PROTOCOL_MAJOR = 2` capability parsing.
+3. **Phase 2 ([#1332](https://github.com/faberlang/faber/issues/1332)):** Wire opt-in Format-2 emission, `requires` admission fixes, `(wire_family, format, revision)` `ir_cache` keying, `PROTOCOL_MAJOR = 2` registry/updater plumbing, and shared Norma `host_float_widen`.
+4. **Phase 3 ([#1333](https://github.com/faberlang/faber/issues/1333) + [#654](https://github.com/faberlang/faber/issues/654)):** Port/adopt Format 2 in pure-Faber emitters one target at a time (legacy Rust external plugins are not migrated).
+5. **Phase 4 ([#1334](https://github.com/faberlang/faber/issues/1334)):** Flip default to Format 2 and remove legacy schema 169, `wire_shape_hash` external gates, and ad hoc boolean capability flags cleanly.
 
 ---
 
-## 8. Concrete Wire Examples
+## 8. Concrete Wire Examples (Format 2, `[2, 0]`)
 
 ### 8.1 Text S-expression headers
 
@@ -284,31 +272,37 @@ Plain program (no optional semantic features used; default optional flags omitte
 
 ```lisp
 (hir
-  (format 1)
+  (format 2 0)
   (requires ())
-  (source-identity ...)
-  (function "main" ...))
+  (interner)
+  (module)
+  (source (path "plain.fab"))
+  (type-table))
 ```
 
-Program using exact rationals and targeted breaks, plus an optional advisory hint (`is-arena`) that older `format 1` readers may safely skip:
+Program using exact rationals and targeted breaks, plus an optional advisory field (`doc-hint`) directly on the keyed record (no `(meta ...)` bag):
 
 ```lisp
 (hir
-  (format 1)
+  (format 2 0)
   (requires (rational-v1 targeted-break-v1))
-  (source-identity ...)
-  (function "scale"
-    ...
-    (meta
-      (doc-hint "generated helper")
-      (is-arena #true))))
+  (interner ...)
+  (module
+    (items
+      ((item
+        (def (def user 0))
+        (id 1)
+        (kind (function (doc-hint "generated helper") (is-arena #true) (name "scale")))
+        (span (span 0 42))))))
+  (source (path "scale.fab"))
+  (type-table ...))
 ```
 
 Notice that:
 
 - Tags inside `(requires (...))` are sorted ascending (`rational-v1` < `targeted-break-v1`).
-- Tags inside `(meta ...)` are sorted ascending (`doc-hint` < `is-arena`).
-- An older `format 1` reader that does not know `doc-hint` or `is-arena` skips them without error, while checking `rational-v1` and `targeted-break-v1` against its supported `features`.
+- Keys inside every keyed record (`function`, `item`, root sections) are sorted ascending in raw UTF-8 byte order; `(meta ...)` is permanently rejected.
+- An older Format-2 reader that does not know `doc-hint` skips it after bounded structural validation, while checking `rational-v1` and `targeted-break-v1` against its supported `features`.
 
 ### 8.2 BFAB v1 TOC & `ITEM_INDEX` mapping
 
@@ -327,7 +321,7 @@ Header (offset 0..56):
 TOC[0] (offset 56..128):
   name_len            = 3
   name                = "hir\0\0\0\0\0\0\0\0\0\0\0\0"
-  tier_schema_version = 1                 (HIR canonical format major)
+  tier_schema_version = 131072            ((2 << 16) | 0 = 0x0002_0000)
   encoding_flags      = 0x0000_0001       (SECTION_FLAG_ITEM_INDEX)
   byte_offset         = 128
   byte_len            = <section byte len>
@@ -335,74 +329,40 @@ TOC[0] (offset 56..128):
 
 Section[0] token_stream (root = ListSmall / ListVarint):
   item_index[0] -> Symbol("hir")                              (depth 1)
-  item_index[1] -> (format 1)                                 (depth 1; disambiguates from legacy)
+  item_index[1] -> (format 2 0)                               (depth 1; cross-checked with TOC)
   item_index[2] -> Symbol("format")                           (depth 2)
-  item_index[3] -> 1                                          (depth 2)
-  item_index[4] -> (requires (rational-v1 targeted-break-v1)) (depth 1; O(|requires|) gate)
-  item_index[5] -> Symbol("requires")                         (depth 2)
-  item_index[6] -> (rational-v1 targeted-break-v1)            (depth 2; elements are depth 3)
-  item_index[7] -> (source-identity ...)                      (depth 1; remaining forms follow)
+  item_index[3] -> 2                                          (depth 2)
+  item_index[4] -> 0                                          (depth 2)
+  item_index[5] -> (requires (rational-v1 targeted-break-v1)) (depth 1; O(|requires|) gate)
+  item_index[6] -> Symbol("requires")                         (depth 2)
+  item_index[7] -> (rational-v1 targeted-break-v1)            (depth 2; elements are depth 3)
+  item_index[8] -> (interner ...)                             (depth 1; sorted root sections follow)
 ```
 
-### 8.3 `capabilities` JSON descriptors
+### 8.3 `capabilities` JSON descriptors (`PROTOCOL_MAJOR = 2`)
 
-Legacy-only descriptor (exact live shape accepted by [`RawCapabilities`](../../crates/faber-emitter-protocol/src/lib.rs) today):
+Format-2 descriptor (`protocol_version: 2`, numeric list-of-pairs `tiers`, no `supports_rational` or `wire_shape_hash`):
 
 ```json
 {
-  "protocol_version": 1,
+  "protocol_version": 2,
   "target": "example",
   "output_extension": "ex",
-  "supports_rational": false,
-  "input_tiers": [
-    { "tier": "hir", "schema_version": 169 }
-  ]
-}
-```
-
-Illustrative transitional dual-capable descriptor (target shape to be finalized in [#771](https://github.com/faberlang/faber/issues/771)):
-
-```json
-{
-  "protocol_version": 1,
-  "target": "example",
-  "output_extension": "ex",
-  "input_tiers": [
-    {
-      "tier": "hir",
-      "schema_version": 169,
-      "formats": [1],
+  "tiers": {
+    "hir": {
+      "formats": [[2, 0]],
       "features": ["partial-output-v1", "rational-v1"]
     }
-  ]
+  }
 }
 ```
-
-Illustrative canonical-only descriptor (no sequential `schema_version`, no `wire_shape_hash`):
-
-```json
-{
-  "protocol_version": 1,
-  "target": "example",
-  "output_extension": "ex",
-  "input_tiers": [
-    {
-      "tier": "hir",
-      "formats": [1],
-      "features": ["partial-output-v1", "rational-v1"]
-    }
-  ]
-}
-```
-
-> **Note:** Exact JSON field names for multi-version canonical declarations (`formats` vs. `schema_versions`, per-tier `features` typing, and legacy `supports_rational` bridging) are finalized and fixture-tested in [#771](https://github.com/faberlang/faber/issues/771).
 
 ### 8.4 Pre-dispatch missing-feature diagnostic
 
-When a program requires `rational-v1` and `targeted-break-v1`, and the selected `example` plugin advertises `hir` `format 1` with `features: ["partial-output-v1"]`, the compiler refuses **before** opening plugin `stdin` and reports all missing features with their source spans (exact diagnostic code allocated in [#771](https://github.com/faberlang/faber/issues/771)):
+When a program requires `rational-v1` and `targeted-break-v1`, and the selected `example` plugin advertises `hir` `[2, 0]` with `features: ["partial-output-v1"]`, the compiler refuses **before** opening plugin `stdin` and reports all missing features with their source spans (`E1979`):
 
 ```text
-error[emitter_missing_features] target=example tier=hir format=1 missing=rational-v1,targeted-break-v1: plugin `example` does not support required IR feature(s)
+error[E1979] target=example tier=hir format=2.0 missing=rational-v1,targeted-break-v1: plugin `example` does not support required IR feature(s)
   --> src/calc.fab:14:9  (`rational-v1` required here)
   --> src/calc.fab:29:13 (`targeted-break-v1` required here)
 ```
@@ -411,8 +371,8 @@ For `format` major mismatches (or legacy scalar schema mismatches), existing `Em
 
 ---
 
-## 9. Open Implementation Items (Out of Scope for #770)
+## 9. Implementation Rollout Tracking
 
-- Exact JSON schema, negotiation precedence tests, and missing-feature diagnostic code allocation in [`faber-emitter-protocol`](../../crates/faber-emitter-protocol/src/lib.rs) and [`emitter_operation.rs`](../../crates/radix-codegen-shared/src/emitter_operation.rs) — tracked by [#771](https://github.com/faberlang/faber/issues/771).
-- Per-tier canonical `format 1` encoder/decoder rollout, advisory field registries, and feature-tag registries (starting with canonical HIR in [#775](https://github.com/faberlang/faber/issues/775)).
-- Retirement of `wire_shape_hash` from external headers and internal `FrontendSkipBaseline` / `TransportReuseKey` structures once canonical HIR replaces legacy schema `169`.
+- Shared S-expression substrate (`radix-sexp`) and IR wire-protocol layer (`radix-wire`, plus Norma wire convergence) — tracked by [#1340](https://github.com/faberlang/faber/issues/1340).
+- Dormant Format-2 codecs, Norma wire readers, `PROTOCOL_MAJOR = 2` capability parsing, opt-in Format-2 emission, and `ir_cache` keying — tracked by [#1331](https://github.com/faberlang/faber/issues/1331) and [#1332](https://github.com/faberlang/faber/issues/1332).
+- Pure-Faber emitter adoption, Format-2 default cutover, and removal of legacy schema `169` / `wire_shape_hash` — tracked by [#1333](https://github.com/faberlang/faber/issues/1333), [#1334](https://github.com/faberlang/faber/issues/1334), and [#1335](https://github.com/faberlang/faber/issues/1335).
