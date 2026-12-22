@@ -1682,6 +1682,40 @@ pub fn validate_deprecated_console_interface(interface: &FileInterface) -> Resul
     Ok(())
 }
 
+/// Map a parsed built-in type head without arguments onto its portable primitive snapshot.
+pub(super) fn interface_primitive_from_head(
+    head: radix_types::BuiltinTypeHead,
+) -> Option<radix_module::semantic::Primitive> {
+    use radix_module::semantic::Primitive;
+    match head {
+        radix_types::BuiltinTypeHead::Primitive(prim)
+            if matches!(
+                prim,
+                Primitive::Ascii
+                    | Primitive::String
+                    | Primitive::Int
+                    | Primitive::Float
+                    | Primitive::Bool
+                    | Primitive::None
+                    | Primitive::Void
+                    | Primitive::Never
+                    | Primitive::Json
+                    | Primitive::Value
+                    | Primitive::Instant
+                    | Primitive::Signed
+                    | Primitive::Unsigned
+                    | Primitive::Decimal
+            ) =>
+        {
+            Some(prim)
+        }
+        radix_types::BuiltinTypeHead::Signed => Some(Primitive::Signed),
+        radix_types::BuiltinTypeHead::Unsigned => Some(Primitive::Unsigned),
+        radix_types::BuiltinTypeHead::Decimal => Some(Primitive::Decimal),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 #[path = "interface_snapshot_test.rs"]
 mod tests;
