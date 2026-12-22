@@ -1,3 +1,4 @@
-Fix wasm session isolation and cyclic aggregate equality
+Add raw byte streaming to the HTTP client
 
-Guard recursive comparisons and preserve host session configuration.
+Expose bounded binary reads without UTF-8 decoding and prove them over a
+loopback exchange with a corpus case.
