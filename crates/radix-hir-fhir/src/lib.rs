@@ -64,13 +64,13 @@ pub mod sexp;
 /// Whole-artifact S-expression and experimental BFAB v1 codecs and integrity boundary.
 pub use sexp::{
     CANONICAL_FORMAT_VERSION, CanonicalHirDocument, CanonicalHirHeader, FEATURE_RATIONAL_V1,
-    KernelNeutralFactsWire, KernelWideIntermediateWire, compute_required_feature_tags,
-    compute_required_features, decode_canonical_bfab, decode_canonical_bfab_with_external_defs,
-    decode_canonical_header_bfab, decode_canonical_header_sexp, decode_canonical_sexp,
-    decode_canonical_sexp_with_external_defs, decode_sexp, decode_sexp_with_external_defs,
-    decode_sexp_with_external_defs_and_kernel_facts, decode_sexp_with_kernel_facts, encode_bfab,
-    encode_canonical_bfab, encode_canonical_sexp, encode_canonical_sexp_compact, encode_sexp,
-    encode_sexp_compact,
+    FORMAT2_MAJOR, FORMAT2_REVISION, KernelNeutralFactsWire, KernelWideIntermediateWire,
+    compute_required_feature_tags, compute_required_features, decode_canonical_bfab,
+    decode_canonical_bfab_with_external_defs, decode_canonical_header_bfab,
+    decode_canonical_header_sexp, decode_canonical_sexp, decode_canonical_sexp_with_external_defs,
+    decode_sexp, decode_sexp_with_external_defs, decode_sexp_with_external_defs_and_kernel_facts,
+    decode_sexp_with_kernel_facts, encode_bfab, encode_canonical_bfab, encode_canonical_sexp,
+    encode_canonical_sexp_compact, encode_format2_sexp, encode_sexp, encode_sexp_compact,
 };
 mod shape;
 
