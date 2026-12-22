@@ -220,9 +220,9 @@ class Box<T> {
 }
 
 class Concrete {
-    let int n
+    let signed n
 
-    fn get_n() → int {
+    fn get_n() → signed {
         return self.n
     }
 
@@ -254,7 +254,7 @@ fn identitas<T>(T value) → T {
 }
 
 main {
-    console.out ⇇ "§\\n"(identitas<int>(7))
+    console.out ⇇ "§\\n"(identitas<signed>(7))
 }
 `,
       "wasm_unsupported_generic_not_yet",
@@ -271,7 +271,7 @@ locale = "en"
 import from "norma:console"
 
 class Concrete {
-    let int n
+    let signed n
 
     fn echo<T>(T x) → T {
         return x
@@ -280,7 +280,7 @@ class Concrete {
 
 main {
     let Concrete c ← Concrete { n = 1 }
-    console.out ⇇ "§\\n"(c.echo<int>(9))
+    console.out ⇇ "§\\n"(c.echo<signed>(9))
 }
 `,
       "wasm_unsupported_generic_not_yet",

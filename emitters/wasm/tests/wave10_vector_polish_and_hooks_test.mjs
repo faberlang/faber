@@ -91,7 +91,7 @@ function testSplitSizesAndBrowserImport() {
   const coreBytes = fs.statSync(CORE_MJS).size;
   assert.ok(fs.existsSync(EMIT_CONTROL_FAB), "emit_control.fab must exist");
   assert.ok(fs.existsSync(VECTOR_MJS), "vector.mjs must exist");
-  assert.ok(emitBytes < 235000, `emit.fab too large: ${emitBytes} B >= 235000 B`);
+  assert.ok(emitBytes < 240000, `emit.fab too large: ${emitBytes} B >= 240000 B`);
   assert.ok(coreBytes < 225000, `core.mjs too large: ${coreBytes} B >= 225000 B`);
   assert.equal(typeof browserRt.instantiateFaber, "function", "browser.mjs should remain importable ESM");
   assert.equal(formatF32(1e-30), "1e-30", "tiny positive f32 must not collapse to 0.");

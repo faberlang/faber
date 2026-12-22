@@ -80,25 +80,25 @@ function testWordRotateNegativeCountTraps() {
     [
       "bits13_rotl_neg",
       `let bits[13] b ← (1 ↦ unsigned[13]) ↦ bits[13]
-    let int neg ← -1
+    let signed neg ← -1
     console.out ⇇ "§\\n"(b.rotl(neg) ↦ unsigned[13])`,
     ],
     [
       "bits13_rotr_neg",
       `let bits[13] b ← (1 ↦ unsigned[13]) ↦ bits[13]
-    let int neg ← -3
+    let signed neg ← -3
     console.out ⇇ "§\\n"(b.rotr(neg) ↦ unsigned[13])`,
     ],
     [
       "bits64_rotl_neg",
       `let bits[64] b ← (1 ↦ u64) ↦ bits[64]
-    let int neg ← -1
+    let signed neg ← -1
     console.out ⇇ "§\\n"(b.rotl(neg) ↦ u64)`,
     ],
     [
       "bits64_rotr_neg",
       `let bits[64] b ← (1 ↦ u64) ↦ bits[64]
-    let int neg ← -5
+    let signed neg ← -5
     console.out ⇇ "§\\n"(b.rotr(neg) ↦ u64)`,
     ],
   ];

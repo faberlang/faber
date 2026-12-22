@@ -371,7 +371,7 @@ if (fs.existsSync(EMITTER_BIN) && fs.existsSync(FABER_BIN)) {
       "    let d64 pos ← 1.5",
       "    let d64 neg ← -1.5",
       "    let d64 tie ← 2.5",
-      "    mut int n ← 0",
+      "    mut signed n ← 0",
       "    n ↤ pos via floor",
       '    console.out ⇇ "§\\n"(n)',
       "    n ↤ pos via ceil",

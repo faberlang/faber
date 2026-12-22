@@ -793,8 +793,12 @@ fn bulk_elem_spec(
         return [0, 0, 0, 0]
     }
 
-    if head ≡ "primitive" and hir.kid_count(htree, nid) ≽ 2 and hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "int" {
-        return [2, 64, 1, 0]
+    if head ≡ "primitive" and hir.kid_count(htree, nid) ≽ 2 {
+        let string p ← hir.atom_text(htree, hir.kid_at(htree, nid, 1))
+
+        if p ∈ ["int", "signed"] then return [2, 64, 1, 0]
+
+        if p ≡ "unsigned" then return [2, 64, 0, 0]
     }
 
     return [0, 0, 0, 0]

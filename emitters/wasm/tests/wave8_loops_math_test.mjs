@@ -83,17 +83,17 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-fn convert(int value) → f32 ∪ none {
+fn convert(signed value) → f32 ∪ none {
     return value ↦ f32
 }
 
 main {
-    let int midpoint ← 4611686293305294849
+    let signed midpoint ← 4611686293305294849
     let f32 ∪ none held ← convert(midpoint)
     let f32 fallback ← 0.0
     let f32 rounded ← held coalesce fallback
     console.out ⇇ "§\\n"(rounded ↦ f64 ≻ 4611686018427387904.0)
-    let int negative ← -9223372036854775808
+    let signed negative ← -9223372036854775808
     let f32 ∪ none lowest ← negative ↦ f32
     let f32 result ← lowest coalesce fallback
     console.out ⇇ "§\\n"(result ↦ f64 ≺ -1.0)

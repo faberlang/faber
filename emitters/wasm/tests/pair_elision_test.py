@@ -103,8 +103,8 @@ locale = "en"
 import from "norma:console"
 
 class Pair {{
-    let int x
-    let int y
+    let signed x
+    let signed y
 }}
 {extra_decls}
 {body}
@@ -115,8 +115,8 @@ def test_record_loop_242():
     # Exact workload from #242 (host_counters_host.mjs RECORD_LOOP_SOURCE).
     src = wrap(
         """@ public
-fn sum_pairs(int n) → int {
-    mut int acc ← 0
+fn sum_pairs(signed n) → signed {
+    mut signed acc ← 0
     for exclusive n let i {
         let Pair p ← Pair { x ← i, y ← i + 1 }
         acc ← acc + p.x + p.y
@@ -147,7 +147,7 @@ main {
 def test_positive_cases():
     # 1. Reversed source initializer order: Pair { y ← b, x ← a }
     src_rev = wrap(
-        """fn rev(int a, int b) → int {
+        """fn rev(signed a, signed b) → signed {
     let Pair p ← Pair { y ← b, x ← a }
     return p.x + p.y
 }
@@ -169,7 +169,7 @@ main {
 
     # 2. Reversed order with computed expressions & repeated read
     src_rev_expr = wrap(
-        """fn rev_expr(int a, int b) → int {
+        """fn rev_expr(signed a, signed b) → signed {
     let Pair p ← Pair { y ← b + 10, x ← a * 2 }
     return p.x + p.x + p.y
 }
@@ -185,8 +185,8 @@ main {
 
     # 3. Multiple local pairs in one function / loop
     src_multi = wrap(
-        """fn multi(int n) → int {
-    mut int acc ← 0
+        """fn multi(signed n) → signed {
+    mut signed acc ← 0
     for exclusive n let i {
         let Pair p1 ← Pair { x ← i, y ← i + 1 }
         let Pair p2 ← Pair { y ← i * 2, x ← i + 3 }
@@ -209,7 +209,7 @@ main {
 
     # 4. Direct field read passed to format/display (int, NOT the pair object!)
     src_disp_field = wrap(
-        """fn show_field(int a, int b) → string {
+        """fn show_field(signed a, signed b) → string {
     let Pair p ← Pair { x ← a, y ← b }
     return «x=§»(p.x)
 }
@@ -224,7 +224,7 @@ main {
 
     # 5. Local pair inside `main` entry block (plus reversed init order in helper)
     src_main = wrap(
-        """fn rev_helper(int a, int b) → int {
+        """fn rev_helper(signed a, signed b) → signed {
     let Pair p ← Pair { y ← b, x ← a }
     return p.x + p.y
 }
@@ -245,7 +245,7 @@ main {
 def test_negative_cases():
     # 1. Mutable binding + reassignment
     src_mut_bind = wrap(
-        """fn mut_bind(int a, int b) → int {
+        """fn mut_bind(signed a, signed b) → signed {
     mut Pair p ← Pair { x ← a, y ← b }
     p ← Pair { x ← b, y ← a }
     return p.x
@@ -259,12 +259,12 @@ main {
 
     # 2. Mutable field class + field mutation / inc-dec
     src_mut_field = wrap(
-        """fn mut_field(int a, int b) → int {
+        """fn mut_field(signed a, signed b) → signed {
     let MutPair mp ← MutPair { x ← a, y ← b }
     return mp.x
 }
 
-fn mut_field_write(int a, int b) → int {
+fn mut_field_write(signed a, signed b) → signed {
     mut MutPair mp ← MutPair { x ← a, y ← b }
     mp.x ← 5
     mp.x ↑
@@ -275,8 +275,8 @@ main {
     console.write_line(«§»(mut_field(1, 2) + mut_field_write(1, 2)))
 }""",
         extra_decls="""class MutPair {
-    mut int x
-    let int y
+    mut signed x
+    let signed y
 }
 """,
     )
@@ -286,20 +286,20 @@ main {
 
     # 3. Aliases (let, mut, assignment)
     src_aliases = wrap(
-        """fn alias_let(int a, int b) → int {
+        """fn alias_let(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
     let Pair q ← p
     return q.x
 }
 
-fn alias_mut(int a, int b) → int {
+fn alias_mut(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
     mut Pair q ← copy p
     q ← Pair { x ← b, y ← a }
     return q.x
 }
 
-fn alias_assign(int a, int b) → int {
+fn alias_assign(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
     mut Pair q ← Pair { x ← 0, y ← 0 }
     q ← copy p
@@ -320,7 +320,7 @@ main {
 
     # 4. Record update / spread (`from p`)
     src_spread = wrap(
-        """fn spread_use(int a, int b) → int {
+        """fn spread_use(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
     let Pair upd ← Pair { x ← a } from p
     return upd.x
@@ -336,10 +336,10 @@ main {
 
     # 5. Capture by closure
     src_capture = wrap(
-        """fn cap(int a, int b) → int {
+        """fn cap(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
-    let list<int> xs ← [1, 2]
-    return xs.map(fn (int z) capture → int ∴ z + p.x).length()
+    let list<signed> xs ← [1, 2]
+    return xs.map(fn (signed z) capture → signed ∴ z + p.x).length()
 }
 
 main {
@@ -350,16 +350,16 @@ main {
 
     # 6. Call passing object & method call on object
     src_calls = wrap(
-        """fn take_pair(Pair p) → int {
+        """fn take_pair(Pair p) → signed {
     return p.x
 }
 
-fn call_arg(int a, int b) → int {
+fn call_arg(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
     return take_pair(p)
 }
 
-fn method_recv(int a, int b) → int {
+fn method_recv(signed a, signed b) → signed {
     let MethodPair p ← MethodPair { x ← a, y ← b }
     return p.sum()
 }
@@ -368,9 +368,9 @@ main {
     console.write_line(«§»(call_arg(1, 2) + method_recv(1, 2)))
 }""",
         extra_decls="""class MethodPair {
-    let int x
-    let int y
-    fn sum() → int {
+    let signed x
+    let signed y
+    fn sum() → signed {
         return self.x + self.y
     }
 }
@@ -382,7 +382,7 @@ main {
 
     # 7. External route passing [p]
     src_route = wrap(
-        """fn ext_route(int a, int b) → void {
+        """fn ext_route(signed a, signed b) → void {
     let Pair p ← Pair { x ← a, y ← b }
     call 'rt:sink' ([p]) ↦ void
 }
@@ -398,7 +398,7 @@ rt = "@demo/rt"
 
     # 8. Aggregate return
     src_ret = wrap(
-        """fn ret_pair(int a, int b) → Pair {
+        """fn ret_pair(signed a, signed b) → Pair {
     let Pair p ← Pair { x ← a, y ← b }
     return p
 }
@@ -414,7 +414,7 @@ main {
 
     # 9. Display / format / sink-into
     src_disp = wrap(
-        """fn disp_fmt(int a, int b) → string {
+        """fn disp_fmt(signed a, signed b) → string {
     let Pair p ← Pair { x ← a, y ← b }
     return «§»(p)
 }
@@ -431,9 +431,9 @@ main {
 
     # 10. Match uncertainty (declared inside match & read inside match)
     src_match = wrap(
-        """fn match_unc(Color c, int a, int b) → int {
+        """fn match_unc(Color c, signed a, signed b) → signed {
     let Pair outer ← Pair { x ← a, y ← b }
-    mut int acc ← 0
+    mut signed acc ← 0
     match c {
         case Color.Red {
             let Pair inner ← Pair { x ← a, y ← b }
@@ -461,15 +461,15 @@ main {
 
     # 11. Recovery uncertainty (do/catch before, inside, after, and ⊥ fallback)
     src_rec = wrap(
-        """fn fail_add(int x) → int ⇥ string {
+        """fn fail_add(signed x) → signed ⇥ string {
     if x ≺ 0 {
         throw "neg"
     }
     return x + 1
 }
 
-fn rec_decl_in(int a, int b) → int {
-    mut int out ← 0
+fn rec_decl_in(signed a, signed b) → signed {
+    mut signed out ← 0
     do {
         let Pair p ← Pair { x ← a, y ← b }
         out ← fail_add(p.x)
@@ -480,9 +480,9 @@ fn rec_decl_in(int a, int b) → int {
     return out
 }
 
-fn rec_read_in(int a, int b) → int {
+fn rec_read_in(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
-    mut int out ← 0
+    mut signed out ← 0
     do {
         out ← fail_add(p.x)
     } catch err {
@@ -492,9 +492,9 @@ fn rec_read_in(int a, int b) → int {
     return out
 }
 
-fn rec_crosses(int a, int b) → int {
+fn rec_crosses(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
-    mut int out ← 0
+    mut signed out ← 0
     do {
         out ← fail_add(a)
     } catch err {
@@ -504,7 +504,7 @@ fn rec_crosses(int a, int b) → int {
     return out + p.y
 }
 
-fn rec_fallback(int a, int b) → int {
+fn rec_fallback(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
     return fail_add(p.x) ⊥ 0
 }
@@ -521,13 +521,13 @@ main {
 
     # 12. Container & conditional escapes
     src_escape = wrap(
-        """fn cont_escape(int a, int b) → int {
+        """fn cont_escape(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
     let list<Pair> ps ← [p]
     return ps.length()
 }
 
-fn cond_escape(int a, int b) → int {
+fn cond_escape(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
     let Pair q ← Pair { x ← b, y ← a }
     let Pair r ← when a ≻ 0 then p else q
@@ -546,7 +546,7 @@ main {
 
     # 13. Non-integer fields, wrong arity, const field, generic struct, union variant
     src_types = wrap(
-        """fn bad_types() → int {
+        """fn bad_types() → signed {
     let StrPair sp ← StrPair { x ← "a", y ← 1 }
     let FloatPair fp ← FloatPair { x ← 1.0, y ← 1 }
     let BoolPair bp ← BoolPair { x ← true, y ← 1 }
@@ -581,55 +581,55 @@ main {
 }""",
         extra_decls="""class StrPair {
     let string x
-    let int y
+    let signed y
 }
 class FloatPair {
     let f64 x
-    let int y
+    let signed y
 }
 class BoolPair {
     let bool x
-    let int y
+    let signed y
 }
 class I32Pair {
     let i32 x
-    let int y
+    let signed y
 }
 class U8Pair {
     let u8 x
-    let int y
+    let signed y
 }
 class B8Pair {
     let b8 x
-    let int y
+    let signed y
 }
 class I64Pair {
     let i64 x
-    let int y
+    let signed y
 }
 class WidePair {
     let i128 x
-    let int y
+    let signed y
 }
 class OptPair {
-    let int ∪ none x
-    let int y
+    let signed ∪ none x
+    let signed y
 }
 class OneField {
-    let int x
+    let signed x
 }
 class ThreeField {
-    let int x
-    let int y
-    let int z
+    let signed x
+    let signed y
+    let signed z
 }
 class ConstPair {
-    let int x
-    let int y
-    const int Z = 1
+    let signed x
+    let signed y
+    const signed Z = 1
 }
 union Shape {
-    Two { int a int b }
+    Two { signed a signed b }
 }
 """,
     )
@@ -649,31 +649,31 @@ union Shape {
     assert_not_admitted(rep, "bad_types", "sh")
     # For-loop filter expressions (ks[10]) must be scanned for escaping calls, captures, and reads (#576)
     src_for_filter = wrap(
-        """fn use_pair(Pair p) → int {
+        """fn use_pair(Pair p) → signed {
     return p.x + p.y
 }
 
-fn filter_call_escape() → int {
+fn filter_call_escape() → signed {
     let Pair p ← Pair { x ← 1, y ← 2 }
-    mut int acc ← 0
+    mut signed acc ← 0
     for range 0 ‥ 3 let i if use_pair(p) ≻ 0 {
         acc ← acc + i
     }
     return acc
 }
 
-fn filter_capture_escape() → int {
+fn filter_capture_escape() → signed {
     let Pair p ← Pair { x ← 1, y ← 2 }
-    mut int acc ← 0
-    for range 0 ‥ 3 let i if (fn (int n) capture → bool ∴ p.x + n ≻ 0)(i) {
+    mut signed acc ← 0
+    for range 0 ‥ 3 let i if (fn (signed n) capture → bool ∴ p.x + n ≻ 0)(i) {
         acc ← acc + i
     }
     return acc
 }
 
-fn filter_field_read() → int {
+fn filter_field_read() → signed {
     let Pair p ← Pair { x ← 1, y ← 2 }
-    mut int acc ← 0
+    mut signed acc ← 0
     for range 0 ‥ 3 let i if p.x ≺ p.y {
         acc ← acc + i
     }
@@ -691,8 +691,8 @@ main {
     assert ff_ep["read_count"] == 2, f"expected read_count=2 for p.x < p.y in for-filter, got {ff_ep}"
     # Generic struct: rejected cleanly at emit collection time (never admitted)
     src_gen = wrap(
-        """fn gen_pair() → int {
-    let GenPair<int> gp ← GenPair<int> { x ← 1, y ← 2 }
+        """fn gen_pair() → signed {
+    let GenPair<signed> gp ← GenPair<signed> { x ← 1, y ← 2 }
     return gp.x
 }
 
@@ -724,7 +724,7 @@ def _inject_before_return(hir_text: str, stmt_payload: str) -> str:
 
 def test_synthetic_hir_fail_closed():
     base_src = wrap(
-        """fn f(int a, int b) → int {
+        """fn f(signed a, signed b) → signed {
     let Pair p ← Pair { x ← a, y ← b }
     return p.x + p.y
 }

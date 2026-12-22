@@ -544,7 +544,10 @@ impl Sexp {
             self.write_compact(out);
             return;
         };
-        if items.is_empty() || depth * INDENT + self.compact_width() <= MAX_WIDTH {
+        let indent = depth * INDENT;
+        if items.is_empty()
+            || indent < MAX_WIDTH && self.compact_width_bounded(MAX_WIDTH - indent).is_some()
+        {
             self.write_compact(out);
             return;
         }
@@ -555,15 +558,94 @@ impl Sexp {
             item.write_pretty(out, depth + 1);
         }
         out.push('\n');
-        push_spaces(out, depth * INDENT);
+        push_spaces(out, indent);
         out.push(')');
     }
 
-    fn compact_width(&self) -> usize {
-        let mut scratch = String::new();
-        self.write_compact(&mut scratch);
-        scratch.chars().count()
+    /// Return the exact compact character width if it fits within `limit`, or `None` as soon as
+    /// the running width exceeds `limit`. Avoids allocating and formatting whole subtrees just to
+    /// discover they exceed `MAX_WIDTH`.
+    fn compact_width_bounded(&self, limit: usize) -> Option<usize> {
+        let mut used = 0usize;
+        self.add_compact_width(&mut used, limit)?;
+        Some(used)
     }
+
+    fn add_compact_width(&self, used: &mut usize, limit: usize) -> Option<()> {
+        let add = |used: &mut usize, n: usize| -> Option<()> {
+            *used = used.checked_add(n)?;
+            (*used <= limit).then_some(())
+        };
+        match self {
+            Sexp::List(items) => {
+                add(used, 1)?;
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        add(used, 1)?;
+                    }
+                    item.add_compact_width(used, limit)?;
+                }
+                add(used, 1)
+            }
+            Sexp::Symbol(name) => {
+                if bare_symbol(name) {
+                    add_chars_bounded(used, limit, name)
+                } else {
+                    add(used, 1)?;
+                    add_escaped_width_bounded(used, limit, name, '|')?;
+                    add(used, 1)
+                }
+            }
+            Sexp::Str(value) => {
+                add(used, 1)?;
+                add_escaped_width_bounded(used, limit, value, '"')?;
+                add(used, 1)
+            }
+            Sexp::Int(value) => {
+                if (0..=u64::MAX as i128).contains(value) {
+                    add(used, 1)?;
+                }
+                add(used, value.to_string().len())
+            }
+            Sexp::Uint(value) => add(used, value.to_string().len()),
+            Sexp::Float(value) => add(used, print_float(*value).len()),
+            Sexp::Bool(true) => add(used, 5),
+            Sexp::Bool(false) => add(used, 6),
+            Sexp::ShortBool(_) => add(used, 2),
+            Sexp::Nil => add(used, 4),
+        }
+    }
+}
+
+fn add_chars_bounded(used: &mut usize, limit: usize, text: &str) -> Option<()> {
+    for _ in text.chars() {
+        *used += 1;
+        if *used > limit {
+            return None;
+        }
+    }
+    Some(())
+}
+
+fn add_escaped_width_bounded(
+    used: &mut usize,
+    limit: usize,
+    text: &str,
+    quote: char,
+) -> Option<()> {
+    for character in text.chars() {
+        let step = match character {
+            '\\' | '\n' | '\r' | '\t' => 2,
+            c if c == quote => 2,
+            c if c.is_control() => 4,
+            _ => 1,
+        };
+        *used += step;
+        if *used > limit {
+            return None;
+        }
+    }
+    Some(())
 }
 
 fn push_spaces(out: &mut String, count: usize) {

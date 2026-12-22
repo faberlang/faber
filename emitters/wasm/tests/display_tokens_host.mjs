@@ -61,7 +61,7 @@ fn exported_bool(bool b) → void {
 }
 
 @ answer 'job:is_even'
-fn on_is_even(int x) → bool {
+fn on_is_even(signed x) → bool {
     return (x % 2) ≡ 0
 }
 
@@ -121,7 +121,7 @@ functio exported_bool(bivalens b) → vacuum {
 }
 
 @ ad 'job:is_even'
-functio on_is_even(numerus x) → bivalens {
+functio on_is_even(signatus x) → bivalens {
     redde (x % 2) ≡ 0
 }
 
@@ -513,15 +513,15 @@ functio make_closure() → (bivalens) → textus {
 }
 
 @ publica
-functio make_pred() → (numerus) → bivalens {
-    redde functio (numerus x) → bivalens {
+functio make_pred() → (signatus) → bivalens {
+    redde functio (signatus x) → bivalens {
         redde "§"(verum) ≡ "verum" et x ≻ 1
     }
 }
 
 @ publica
-functio make_reducer() → (textus, numerus) → textus {
-    redde functio (textus acc, numerus x) → textus ∴ "§,§"(acc, x ≡ 2)
+functio make_reducer() → (textus, signatus) → textus {
+    redde functio (textus acc, signatus x) → textus ∴ "§,§"(acc, x ≡ 2)
 }
 
 @ publica
@@ -554,10 +554,10 @@ main {
     let (bool) → string cl ← la.make_closure()
     console.write_line(«cl=§|en=§»(cl(false), true))
 
-    let list<int> nums ← [1, 2, 3]
+    let list<signed> nums ← [1, 2, 3]
     let list<bool> bs ← [true, false]
     let list<string> mapped ← bs.map(cl)
-    let list<int> filtered ← nums.filter(la.make_pred())
+    let list<signed> filtered ← nums.filter(la.make_pred())
     let string reduced ← nums.reduce(la.make_reducer(), "init")
     mut list<bool> sorted_bs ← [true, false]
     sorted_bs.sort(la.make_sort_key())

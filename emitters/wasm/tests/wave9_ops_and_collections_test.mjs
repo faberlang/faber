@@ -115,7 +115,7 @@ main {
     console.out ⇇ "§\\n"(0 ↦ bool)
     console.out ⇇ "§\\n"(42 ↦ bool)
     console.out ⇇ "§\\n"(-7 ↦ bool)
-    let bool parsed ← ("123" ↦ int ⊥ 0) ↦ bool
+    let bool parsed ← ("123" ↦ signed ⊥ 0) ↦ bool
     console.out ⇇ "§\\n"(parsed)
 }
 `);

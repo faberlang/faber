@@ -116,9 +116,9 @@ import from "norma:console"
 main {
     let value text ← "x"
     console.out ⇇ "§\\n"(text ⊨ string)
-    console.out ⇇ "§\\n"(text ⊨ int)
+    console.out ⇇ "§\\n"(text ⊨ signed)
     console.out ⇇ "§\\n"(text ⊨ float)
-    console.out ⇇ "§\\n"(text ⊨ list<int>)
+    console.out ⇇ "§\\n"(text ⊨ list<signed>)
     let value flag ← true
     console.out ⇇ "§\\n"(flag)
     console.out ⇇ "§\\n"(flag ⊨ bool)
@@ -128,13 +128,13 @@ main {
     console.out ⇇ "§\\n"(fv)
     console.out ⇇ "§\\n"(fv ⊨ float)
     let value n ← 5
-    console.out ⇇ "§\\n"(n ⊨ int)
+    console.out ⇇ "§\\n"(n ⊨ signed)
     console.out ⇇ "§\\n"(n ⊨ float)
-    console.out ⇇ "§\\n"(n ⊨ string ∪ int)
-    console.out ⇇ "§\\n"(text ⊨ string ∪ int)
-    console.out ⇇ "§\\n"(flag ⊨ string ∪ int)
-    console.out ⇇ "§\\n"(flag ⊭ string ∪ int)
-    console.out ⇇ "§\\n"(n ⊨ int ∪ none)
+    console.out ⇇ "§\\n"(n ⊨ string ∪ signed)
+    console.out ⇇ "§\\n"(text ⊨ string ∪ signed)
+    console.out ⇇ "§\\n"(flag ⊨ string ∪ signed)
+    console.out ⇇ "§\\n"(flag ⊭ string ∪ signed)
+    console.out ⇇ "§\\n"(n ⊨ signed ∪ none)
 }
 `,
     "true\nfalse\nfalse\nfalse\ntrue\ntrue\nfalse\n7.0\ntrue\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\ntrue\n",
@@ -177,12 +177,12 @@ locale = "en"
 import from "norma:console"
 
 class Point {
-    mut int x
-    mut int y
+    mut signed x
+    mut signed y
 }
 
 class Other {
-    mut int id
+    mut signed id
 }
 
 main {

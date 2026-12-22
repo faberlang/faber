@@ -70,7 +70,9 @@ fn vec_elem_name(
 
         if p ≡ "float" then return "f64"
 
-        if p ≡ "int" then return "i64"
+        if p ∈ ["int", "signed"] then return "i64"
+
+        if p ≡ "unsigned" then return "u64"
 
         if p ≡ "bool" then return "bool"
 

@@ -770,7 +770,7 @@ fn is_plain_i64_int(
 
     if hir.kid_count(htree, nid) ≺ 2 then return false
 
-    return hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ≡ "int"
+    return hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ∈ ["int", "signed"]
 }
 
 @ public

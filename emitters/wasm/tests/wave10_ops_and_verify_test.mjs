@@ -95,7 +95,7 @@ import from "norma:console"
 
 main {
     let inf b ← 3
-    mut int e ← -1
+    mut signed e ← -1
     console.out ⇇ "§\\n"(b.power(e))
 }
 `);
@@ -230,9 +230,9 @@ locale = "en"
 import from "norma:console"
 
 class Rec {
-    mut int x
+    mut signed x
     mut string label
-    const int LIMIT = 4
+    const signed LIMIT = 4
 }
 
 main {
@@ -281,7 +281,7 @@ class Box<T> {
 }
 
 main {
-    let Box<int> b ← Box { val ← 1 }
+    let Box<signed> b ← Box { val ← 1 }
     console.out ⇇ "§\\n"(b.val)
 }
 `);

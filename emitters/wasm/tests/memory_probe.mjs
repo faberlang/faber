@@ -19,15 +19,15 @@ locale = "en"
 import from "norma:console"
 
 @ public
-fn run_batches(int batches, int list_len) → int {
-    mut int checksum ← 0
+fn run_batches(signed batches, signed list_len) → signed {
+    mut signed checksum ← 0
     for exclusive batches let b {
-        mut list<int> xs ← []
+        mut list<signed> xs ← []
         for exclusive list_len let i {
-            let int s ← i + b
+            let signed s ← i + b
             xs.append(s % 97)
         }
-        let int n ← xs.length()
+        let signed n ← xs.length()
         for exclusive n let i {
             checksum ← checksum + xs[i]
         }
@@ -36,16 +36,16 @@ fn run_batches(int batches, int list_len) → int {
 }
 
 @ public
-fn run_batches_with_alias(int batches, int list_len) → int {
-    mut int checksum ← 0
-    mut list<int> alias ← []
+fn run_batches_with_alias(signed batches, signed list_len) → signed {
+    mut signed checksum ← 0
+    mut list<signed> alias ← []
     for exclusive batches let b {
-        mut list<int> xs ← []
+        mut list<signed> xs ← []
         for exclusive list_len let i {
-            let int s ← i + b
+            let signed s ← i + b
             xs.append(s % 97)
         }
-        let int n ← xs.length()
+        let signed n ← xs.length()
         for exclusive n let i {
             checksum ← checksum + xs[i]
         }
