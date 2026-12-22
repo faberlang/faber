@@ -113,6 +113,7 @@ mod tensor_lift_jit_test;
 mod test_jobs_cli_test;
 mod typescript_package_plugin_test;
 mod verify_library_cli_test;
+mod wide_integer_lir_cli_test;
 
 #[cfg(feature = "mir-clif")]
 mod wide_index_pipeline;
