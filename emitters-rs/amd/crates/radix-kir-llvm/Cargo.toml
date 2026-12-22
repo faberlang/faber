@@ -1,0 +1,25 @@
+[package]
+name = "radix-kir-llvm"
+version = "1.42.0"
+edition = "2024"
+description = "Faber KIR printer for LLVM IR (AMDGCN, NVPTX)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# The printer depends on `radix-kir` and `radix-kir-math` (the transcendental
+# expansions, which have no dependencies): no LLVM, no MIR. Recipes are built
+# by `radix-kir-lower` in the tests only.
+[dependencies]
+radix-kir = { path = "../../../../crates/radix-kir" }
+radix-kir-math = { path = "../../../../crates/radix-kir-math" }
+
+[dev-dependencies]
+radix-hir = { path = "../../../../crates/radix-hir" }
+radix-lexer = { path = "../../../../crates/radix-lexer" }
+radix-types = { path = "../../../../crates/radix-types" }
+radix-kir-lower = { path = "../../../../crates/radix-kir-lower" }
+radix-mir = { path = "../../../../crates/radix-mir" }
+tempfile = "3"
+
+[lints]
+workspace = true

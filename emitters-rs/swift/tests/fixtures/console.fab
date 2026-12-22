@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
+[case.expect]
+stderr_contains = "W0066"
+
++++ faber
+import from "norma:console"
+
+# `console.out "hi"` is a sink value then a string, two statements that
+# write nothing (#8596); the sink form and `console.print` both write.
+main {
+    console.out "hi"
+    console.out ⇇ "sink\n"
+    console.print("print")
+}
+
++++ text stdout
+sink
+print

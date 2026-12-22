@@ -1,0 +1,8 @@
+[package]
+name = "faber-emit-metal"
+version = "1.0.0"
+edition = "balbus"
+
+[emitter]
+target = "metal"
+binary = "faber-emit-metal"

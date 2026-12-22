@@ -1,0 +1,18 @@
+[package]
+name = "radix-amd-lower"
+version = "1.42.0"
+edition = "2024"
+description = "KIR admission and lowering to AMD wavefront IR"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+radix-amd = { path = "../radix-amd" }
+radix-kir = { path = "../../../../crates/radix-kir" }
+radix-kir-math = { path = "../../../../crates/radix-kir-math" }
+
+[dev-dependencies]
+radix-kir-llvm = { path = "../radix-kir-llvm" }
+
+[lints]
+workspace = true

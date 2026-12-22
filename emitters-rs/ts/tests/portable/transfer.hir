@@ -1,0 +1,1578 @@
++++ toml
+locale = "en"
+
++++ sexp hir sha256:2bc6adcff211ccdb4e3e93c3b167cd893e579aec4ac278a1e3590524be8c077d
+(
+  artifact
+  (header 169 8636301201451487047)
+  (
+    source
+    "8c17894c0a475b48dfed03ff65de115d18f74942dcc0a267430f0de5ef9b481b"
+    "copy-into-view-window-accept.fab"
+  )
+  (
+    interner
+    "fn"
+    "fill"
+    "mut"
+    "tf32"
+    "out"
+    "src"
+    "void"
+    "view"
+    "fill_inferred"
+    "_"
+    "main"
+    "0.0"
+    "tensor"
+    "f32"
+    "let"
+    "1.0"
+    "2.0"
+    "3.0"
+    "4.0"
+    "transpose"
+    "__faber_glyph_transpose"
+    "__faber_glyph_imaginary"
+    "forma"
+    "template"
+    "params"
+    "global_invocation_x"
+    "global_invocation_y"
+    "global_invocation_z"
+    "global_invocation_id"
+    "workgroup_id_x"
+    "workgroup_id_y"
+    "workgroup_id_z"
+    "workgroup_id"
+    "local_invocation_id_x"
+    "local_invocation_id_y"
+    "local_invocation_id_z"
+    "local_invocation_id"
+    "workgroup_size_x"
+    "workgroup_size_y"
+    "workgroup_size_z"
+    "erratum"
+    "trapped"
+    "returned"
+    "thrown"
+    "ConversioFault"
+    "Failed"
+    "OutOfRange"
+    "policy"
+    "overwrite"
+    "summa"
+    "factum"
+    "maxima"
+    "minima"
+    "direction"
+    "ascendens"
+    "descendens"
+    "inferior"
+    "superior"
+    "N"
+    "mask"
+    "full"
+    "causal"
+    "T"
+    "dim"
+    "layout"
+    "interleaved"
+    "half"
+    "k"
+    "Policy"
+    "above"
+    "aboveeq"
+    "abs"
+    "accipe"
+    "acos"
+    "acosh"
+    "adde"
+    "addita"
+    "addita_bias"
+    "alterna"
+    "alternata"
+    "appende"
+    "applica"
+    "approximata"
+    "apud"
+    "argmaxima"
+    "argminima"
+    "argsort"
+    "ascii"
+    "asin"
+    "asinh"
+    "atan"
+    "atan2"
+    "atanh"
+    "attention"
+    "below"
+    "beloweq"
+    "biseca"
+    "bswap"
+    "cbrt"
+    "ceiling"
+    "clamp"
+    "claves"
+    "clz"
+    "coetus"
+    "collecta"
+    "commuta"
+    "compare_exchange"
+    "complementa"
+    "complementata"
+    "conglutina"
+    "coniuncta"
+    "coniunge"
+    "conj"
+    "consentit"
+    "continet"
+    "control"
+    "cos"
+    "cosh"
+    "count_nonzero"
+    "crea"
+    "cross"
+    "cross_entropy"
+    "ctz"
+    "cumulata"
+    "cursor"
+    "decapita"
+    "dele"
+    "densata"
+    "detach"
+    "determinans"
+    "detrahe"
+    "dextra"
+    "dextrata"
+    "differentia"
+    "digit"
+    "disiuncta"
+    "disiunge"
+    "disloco"
+    "divida"
+    "divide"
+    "divisa"
+    "dot"
+    "dot4"
+    "eq"
+    "exchange"
+    "exhauri"
+    "exime"
+    "exp"
+    "exp2"
+    "expande"
+    "expm1"
+    "extende"
+    "filtrata"
+    "fini"
+    "finis"
+    "finite"
+    "flatten"
+    "floor"
+    "fma"
+    "formata"
+    "gather"
+    "gelu"
+    "habet"
+    "hypot"
+    "immerge"
+    "inanis"
+    "infinite"
+    "inice"
+    "initium"
+    "insere"
+    "inspice"
+    "inter"
+    "intersectio"
+    "inventa"
+    "inventum"
+    "inversa"
+    "inverte"
+    "layer_norm"
+    "ldexp"
+    "lerp"
+    "letter"
+    "limes"
+    "ln"
+    "load"
+    "log10"
+    "log1p"
+    "log2"
+    "logsumexp"
+    "longitudo"
+    "lower"
+    "maior"
+    "maiuscula"
+    "mappata"
+    "materialize"
+    "matmul"
+    "maxime"
+    "maximus"
+    "mean"
+    "minime"
+    "minimus"
+    "minor"
+    "minuscula"
+    "modula"
+    "modulata"
+    "multiplica"
+    "multiplicata"
+    "munita"
+    "muta"
+    "nan"
+    "nega"
+    "negativa"
+    "neq"
+    "nominatus"
+    "norm"
+    "normalize"
+    "omissa"
+    "omnia"
+    "ones"
+    "ordina"
+    "ordinata"
+    "permute"
+    "ponde"
+    "pone"
+    "positio"
+    "power"
+    "prima"
+    "primus"
+    "principium"
+    "prospectus_octetorum"
+    "quilibet"
+    "rank"
+    "recide"
+    "reducta"
+    "relu"
+    "reperi"
+    "reperta"
+    "reple"
+    "reshape"
+    "rms_norm"
+    "rope"
+    "rotl"
+    "rotr"
+    "round"
+    "routed"
+    "rsqrt"
+    "scaled"
+    "scatter"
+    "sectio"
+    "shape"
+    "sigmoid"
+    "sign"
+    "silu"
+    "sin"
+    "sincos"
+    "sinh"
+    "sinistra"
+    "sinistrata"
+    "softmax"
+    "space"
+    "sqrt"
+    "store"
+    "subset"
+    "subseteq"
+    "subtracta"
+    "subtrahe"
+    "supset"
+    "supseteq"
+    "symmetrica"
+    "tan"
+    "tanh"
+    "terminus"
+    "topk"
+    "truncate"
+    "ultima"
+    "ultimus"
+    "unio"
+    "union"
+    "upper"
+    "vacua"
+    "valores"
+    "atomic"
+    "bool"
+    "census"
+    "complex"
+    "set"
+    "trapping"
+    "async"
+    "filter"
+    "generator"
+    "float"
+    "heap"
+    "unknown"
+    "instant"
+    "range"
+    "json"
+    "list"
+    "matrix"
+    "wrapping_ty"
+    "none"
+    "int"
+    "never"
+    "object"
+    "pages"
+    "queue"
+    "any"
+    "record"
+    "rational"
+    "rationalis"
+    "regex"
+    "saturating"
+    "series"
+    "sparse"
+    "stack"
+    "map"
+    "ledger"
+    "string"
+    "value"
+    "vector"
+    "words"
+    "stop"
+    "__faber_glyph_round:floor"
+    "__faber_glyph_round:ceiling"
+    "__faber_glyph_round:round"
+    "__faber_glyph_round:truncate"
+    "ceil"
+    "half_even"
+    "trunc"
+    "from"
+    "to"
+    "__axis0"
+    "__axis1"
+    "__axis2"
+    "__axis3"
+    "__axis4"
+    "__axis5"
+    "__axis6"
+    "__axis7"
+    "le"
+    "be"
+    "hex"
+    "bin"
+    "oct"
+    "code"
+  )
+  (
+    type-table
+    (next-index-var 0)
+    (unspecified-shape #nil)
+    (authored-bits 0)
+    (authored-page-width #f)
+    (
+      indices
+      (literal 3)
+      (literal 3)
+      (literal 3)
+      (literal 4)
+      (tuple 3)
+      (literal 2)
+      (literal 2)
+      (tuple 5 6)
+      (literal 2)
+      (literal 2)
+      (tuple 8 9)
+      (literal 4)
+      (tuple 11)
+      (literal 2)
+      (literal 2)
+      (tuple 13 14)
+      (literal 4)
+      (tuple 16)
+      (literal 4)
+      (tuple 18)
+      (literal 2)
+      (literal 2)
+      (tuple 20 21)
+      (literal 2)
+      (literal 2)
+      (tuple 23 24)
+      (runtime (function-parameter-axis 0 0))
+      (runtime (function-parameter-axis 1 0))
+      (runtime (function-parameter-axis 1 1))
+      (tuple 5 6)
+      (tuple 5 6)
+      (runtime (function-parameter-axis 0 0))
+      (runtime (function-parameter-axis 1 0))
+      (runtime (function-parameter-axis 1 1))
+      (literal 4)
+      (literal 4)
+      (tuple 18)
+      (tuple 18)
+      (literal 4)
+      (literal 4)
+      (tuple 23 24)
+      (tuple 23 24)
+      (tuple 3)
+      (tuple 5 6)
+      (tuple 3)
+      (tuple 5 6)
+      (tuple 16)
+      (tuple 16)
+      (tuple 20 21)
+      (tuple 20 21)
+      (tuple 11)
+      (tuple 13 14)
+      (tuple 11)
+      (tuple 13 14)
+      (tuple 16)
+      (tuple 16)
+      (tuple 20 21)
+      (tuple 20 21)
+      (tuple 3)
+      (tuple 5 6)
+      (tuple 8 9)
+      (tuple 5 6)
+      (tuple 11)
+      (tuple 13 14)
+      (tuple 16)
+      (tuple 18)
+      (tuple 20 21)
+      (tuple 23 24)
+      (tuple 20 21)
+      (tuple 20 21)
+      (tuple 18)
+      (tuple 23 24)
+    )
+    (
+      types
+      (primitive string)
+      (primitive int)
+      (primitive float)
+      (primitive bool)
+      (primitive none)
+      (primitive void)
+      (primitive never)
+      (primitive unknown)
+      (primitive bytes)
+      (primitive regex)
+      (primitive match)
+      (primitive json)
+      (primitive value)
+      (primitive ascii)
+      (primitive instant)
+      (primitive signed)
+      (primitive unsigned)
+      (primitive decimal)
+      (struct (def builtin 1))
+      (sized-numeric int u32)
+      (
+        func
+        (type-params)
+        (params)
+        19
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (vector 19 0)
+      (
+        func
+        (type-params)
+        (params)
+        21
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (vector 19 1)
+      (
+        func
+        (type-params)
+        (params)
+        23
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (vector 19 2)
+      (
+        func
+        (type-params)
+        (params)
+        25
+        #nil
+        #false
+        #false
+        #false
+        #false
+        #false
+        #false
+      )
+      (struct (def builtin 17))
+      (enum (def builtin 18))
+      (bits b8)
+      (array 29)
+      (enum (def builtin 21))
+      (sized-numeric float f32)
+      (tensor 32 4)
+      (ref mutable 33)
+      (tensor 32 7)
+      (tensor 32 10)
+      (tensor 32 12)
+      (ref mutable 37)
+      (tensor 32 15)
+      (infer 1000004)
+      (tensor 32 17)
+      (tensor 32 19)
+      (tensor 32 22)
+      (tensor 32 25)
+      (error)
+      (array 12)
+      (param "T")
+      (tensor 32 29)
+      (tensor 32 30)
+      (infer 0)
+      (bounded-array 2 34)
+      (bounded-array 32 34)
+      (array 1)
+      (tensor 32 36)
+      (tensor 32 37)
+      (infer 1)
+      (bounded-array 2 38)
+      (bounded-array 32 38)
+      (tensor 32 40)
+      (tensor 32 41)
+      (tensor 32 42)
+      (ref mutable 61)
+      (tensor 32 43)
+      (tensor 32 44)
+      (ref mutable 64)
+      (tensor 32 45)
+      (tensor 32 46)
+      (tensor 32 47)
+      (tensor 32 48)
+      (tensor 32 49)
+      (tensor 32 50)
+      (ref mutable 71)
+      (tensor 32 51)
+      (tensor 32 52)
+      (ref mutable 74)
+      (tensor 32 53)
+      (tensor 32 54)
+      (tensor 32 55)
+      (tensor 32 56)
+      (tensor 32 57)
+      (tensor 32 58)
+      (ref mutable 81)
+      (tensor 32 59)
+      (tensor 32 60)
+      (tensor 32 61)
+      (tensor 32 62)
+      (ref mutable 86)
+      (tensor 32 63)
+      (tensor 32 64)
+      (tensor 32 65)
+      (tensor 32 66)
+      (tensor 32 67)
+      (tensor 32 68)
+      (tensor 32 69)
+      (tensor 32 70)
+      (tensor 32 71)
+    )
+  )
+  (
+    resolved-generic-calls
+    (
+      call
+      (span 57 60)
+      2
+      #nil
+      (bindings (binding "T" explicit (type 84)))
+    )
+    (
+      call
+      (span 156 159)
+      8
+      #nil
+      (bindings (binding "T" explicit (type 40)))
+    )
+    (call (span 330 334) 27 (def user 0) (bindings))
+    (call (span 353 366) 32 (def user 1) (bindings))
+  )
+  (
+    tensor-edge-policies
+    (calls)
+    (shifted-expressions)
+    (shifted-view-expressions)
+    (shifted-bindings)
+    (shifted-view-bindings)
+    (checked-call-contexts)
+    (function-requirements)
+    (provider-impls)
+    (ordering-comparisons)
+    (word-routes)
+  )
+  (
+    shape-obligations
+    (calls)
+    (call-size-bindings)
+    (functions)
+    (stores)
+    (function-size-bindings)
+    (proven-indexes)
+  )
+  (
+    provenance
+    (function (def user 0) (none) (regions) (last-uses))
+    (function (def user 1) (none) (regions) (last-uses))
+  )
+  (kernel-requirements)
+  (discard-exprs)
+  (
+    module
+    (
+      items
+      (
+        item
+        5
+        (def user 0)
+        (annotations)
+        (
+          function
+          "fill"
+          (type-params)
+          (
+            parameters
+            (
+              parameter
+              (def hir-synthetic 0)
+              "out"
+              82
+              mut
+              #false
+              #false
+              #nil
+              (span 9 24)
+            )
+            (
+              parameter
+              (def hir-synthetic 1)
+              "src"
+              83
+              owned
+              #false
+              #false
+              #nil
+              (span 26 40)
+            )
+          )
+          #nil
+          5
+          #nil
+          (
+            block
+            (
+              statements
+              (
+                statement
+                0
+                (span 57 87)
+                (
+                  expr
+                  (
+                    expression
+                    1
+                    (span 57 87)
+                    5
+                    (
+                      copy-into
+                      (
+                        expression
+                        2
+                        (span 57 79)
+                        84
+                        (
+                          method-call
+                          (
+                            expression
+                            3
+                            (span 57 60)
+                            82
+                            (path (def hir-synthetic 0))
+                          )
+                          "formata"
+                          (types 36)
+                          (arguments)
+                          #nil
+                        )
+                      )
+                      (
+                        expression
+                        4
+                        (span 84 87)
+                        85
+                        (path (def hir-synthetic 1))
+                      )
+                    )
+                  )
+                )
+              )
+            )
+            #nil
+            (span 51 89)
+            (discipline #false #false #false)
+            #nil
+            (end 1 (span 51 89))
+          )
+          sync-finite
+          (
+            flags
+            #false
+            #false
+            #false
+            #false
+            #false
+            #false
+            #false
+            #false
+            #false
+            #false
+          )
+          #nil
+        )
+        (span 1 89)
+      )
+      (
+        item
+        11
+        (def user 1)
+        (annotations)
+        (
+          function
+          "fill_inferred"
+          (type-params)
+          (
+            parameters
+            (
+              parameter
+              (def hir-synthetic 2)
+              "out"
+              87
+              mut
+              #false
+              #false
+              #nil
+              (span 108 123)
+            )
+            (
+              parameter
+              (def hir-synthetic 3)
+              "src"
+              88
+              owned
+              #false
+              #false
+              #nil
+              (span 125 139)
+            )
+          )
+          #nil
+          5
+          #nil
+          (
+            block
+            (
+              statements
+              (
+                statement
+                6
+                (span 156 177)
+                (
+                  expr
+                  (
+                    expression
+                    7
+                    (span 156 177)
+                    5
+                    (
+                      copy-into
+                      (
+                        expression
+                        8
+                        (span 156 169)
+                        88
+                        (
+                          method-call
+                          (
+                            expression
+                            9
+                            (span 156 159)
+                            87
+                            (path (def hir-synthetic 2))
+                          )
+                          "formata"
+                          (types 40)
+                          (arguments)
+                          #nil
+                        )
+                      )
+                      (
+                        expression
+                        10
+                        (span 174 177)
+                        88
+                        (path (def hir-synthetic 3))
+                      )
+                    )
+                  )
+                )
+              )
+            )
+            #nil
+            (span 150 179)
+            (discipline #false #false #false)
+            #nil
+            (end 4 (span 150 179))
+          )
+          sync-finite
+          (
+            flags
+            #false
+            #false
+            #false
+            #false
+            #false
+            #false
+            #false
+            #false
+            #false
+            #false
+          )
+          #nil
+        )
+        (span 91 179)
+      )
+      (
+        item
+        0
+        (def builtin 21)
+        (annotations)
+        (
+          enum
+          "ConversioFault"
+          (type-params)
+          (common-fields)
+          (
+            variants
+            (
+              variant
+              (def builtin 22)
+              "Failed"
+              (
+                fields
+                (variant-field "from" 0 (span 0 0))
+                (variant-field "to" 0 (span 0 0))
+              )
+              (span 0 0)
+            )
+            (
+              variant
+              (def builtin 23)
+              "OutOfRange"
+              (
+                fields
+                (variant-field "from" 0 (span 0 0))
+                (variant-field "to" 0 (span 0 0))
+              )
+              (span 0 0)
+            )
+          )
+        )
+        (span 0 0)
+      )
+    )
+    (
+      block
+      (
+        statements
+        (
+          statement
+          12
+          (span 192 253)
+          (
+            local-statement
+            (
+              local
+              (def hir-synthetic 5)
+              "out"
+              89
+              (
+                expression
+                13
+                (span 212 253)
+                90
+                (
+                  conversion
+                  (
+                    expression
+                    14
+                    (span 212 232)
+                    52
+                    (
+                      array
+                      (
+                        element
+                        (
+                          expression
+                          15
+                          (span 213 216)
+                          32
+                          (literal (float-text (f64-bits 0) "0.0"))
+                        )
+                      )
+                      (
+                        element
+                        (
+                          expression
+                          16
+                          (span 218 221)
+                          32
+                          (literal (float-text (f64-bits 0) "0.0"))
+                        )
+                      )
+                      (
+                        element
+                        (
+                          expression
+                          17
+                          (span 223 226)
+                          32
+                          (literal (float-text (f64-bits 0) "0.0"))
+                        )
+                      )
+                      (
+                        element
+                        (
+                          expression
+                          18
+                          (span 228 231)
+                          32
+                          (literal (float-text (f64-bits 0) "0.0"))
+                        )
+                      )
+                    )
+                  )
+                  42
+                  (parameters)
+                  #nil
+                  #nil
+                  #nil
+                )
+              )
+              #true
+              #false
+              #false
+              #nil
+              none
+            )
+          )
+        )
+        (
+          statement
+          19
+          (span 258 325)
+          (
+            local-statement
+            (
+              local
+              (def hir-synthetic 6)
+              "src"
+              91
+              (
+                expression
+                20
+                (span 281 325)
+                92
+                (
+                  conversion
+                  (
+                    expression
+                    21
+                    (span 281 301)
+                    58
+                    (
+                      array
+                      (
+                        element
+                        (
+                          expression
+                          22
+                          (span 282 285)
+                          32
+                          (
+                            literal
+                            (
+                              float-text
+                              (f64-bits 4607182418800017408)
+                              "1.0"
+                            )
+                          )
+                        )
+                      )
+                      (
+                        element
+                        (
+                          expression
+                          23
+                          (span 287 290)
+                          32
+                          (
+                            literal
+                            (
+                              float-text
+                              (f64-bits 4611686018427387904)
+                              "2.0"
+                            )
+                          )
+                        )
+                      )
+                      (
+                        element
+                        (
+                          expression
+                          24
+                          (span 292 295)
+                          32
+                          (
+                            literal
+                            (
+                              float-text
+                              (f64-bits 4613937818241073152)
+                              "3.0"
+                            )
+                          )
+                        )
+                      )
+                      (
+                        element
+                        (
+                          expression
+                          25
+                          (span 297 300)
+                          32
+                          (
+                            literal
+                            (
+                              float-text
+                              (f64-bits 4616189618054758400)
+                              "4.0"
+                            )
+                          )
+                        )
+                      )
+                    )
+                  )
+                  44
+                  (parameters)
+                  #nil
+                  #nil
+                  #nil
+                )
+              )
+              #false
+              #false
+              #false
+              #nil
+              none
+            )
+          )
+        )
+        (
+          statement
+          26
+          (span 330 348)
+          (
+            expr
+            (
+              expression
+              27
+              (span 330 348)
+              5
+              (
+                call
+                (expression 28 (span 330 334) #nil (path (def user 0)))
+                (types)
+                (
+                  arguments
+                  (
+                    argument
+                    #nil
+                    #false
+                    mut
+                    (
+                      expression
+                      29
+                      (span 339 342)
+                      89
+                      (path (def hir-synthetic 5))
+                    )
+                    (span 335 342)
+                  )
+                  (
+                    argument
+                    #nil
+                    #false
+                    #nil
+                    (
+                      expression
+                      30
+                      (span 344 347)
+                      93
+                      (path (def hir-synthetic 6))
+                    )
+                    (span 344 347)
+                  )
+                )
+                #nil
+              )
+            )
+          )
+        )
+        (
+          statement
+          31
+          (span 353 380)
+          (
+            expr
+            (
+              expression
+              32
+              (span 353 380)
+              5
+              (
+                call
+                (expression 33 (span 353 366) #nil (path (def user 1)))
+                (types)
+                (
+                  arguments
+                  (
+                    argument
+                    #nil
+                    #false
+                    mut
+                    (
+                      expression
+                      34
+                      (span 371 374)
+                      89
+                      (path (def hir-synthetic 5))
+                    )
+                    (span 367 374)
+                  )
+                  (
+                    argument
+                    #nil
+                    #false
+                    #nil
+                    (
+                      expression
+                      35
+                      (span 376 379)
+                      94
+                      (path (def hir-synthetic 6))
+                    )
+                    (span 376 379)
+                  )
+                )
+                #nil
+              )
+            )
+          )
+        )
+      )
+      #nil
+      (span 186 382)
+      (discipline #false #false #false)
+      #nil
+      (end 11 (span 186 382))
+    )
+    (annotations)
+    #nil
+    #false
+  )
+  (
+    presentation
+    (
+      trivia
+      (
+        owners
+        (owner 0 statement (hir 0))
+        (owner 1 block-end #nil)
+        (owner 2 item (hir 5))
+        (owner 3 statement (hir 6))
+        (owner 4 block-end #nil)
+        (owner 5 item (hir 11))
+        (owner 6 entry #nil)
+        (owner 7 statement (hir 12))
+        (owner 8 statement (hir 19))
+        (owner 9 statement (hir 26))
+        (owner 10 statement (hir 31))
+        (owner 11 block-end #nil)
+      )
+      (
+        attachments
+        (attachment 0 (leading (newline (span 52 53))))
+        (attachment 1 (leading (newline (span 87 88))))
+        (attachment 2 (leading (newline (span 0 1))))
+        (attachment 3 (leading (newline (span 151 152))))
+        (attachment 4 (leading (newline (span 177 178))))
+        (
+          attachment
+          5
+          (leading (newline (span 89 90)) (newline (span 90 91)))
+        )
+        (
+          attachment
+          6
+          (leading (newline (span 179 180)) (newline (span 180 181)))
+        )
+        (attachment 7 (leading (newline (span 187 188))))
+        (attachment 8 (leading (newline (span 253 254))))
+        (attachment 9 (leading (newline (span 325 326))))
+        (attachment 10 (leading (newline (span 348 349))))
+        (attachment 11 (leading (newline (span 380 381))))
+      )
+      (
+        block-ends
+        (block-end 1 (span 51 89))
+        (block-end 4 (span 150 179))
+        (block-end 11 (span 186 382))
+      )
+      (program-end 12 (span 1 382))
+      (explicit 6)
+      #nil
+    )
+    (exprs (marks) (payloads))
+    (
+      loops
+      (conv-binders)
+      (axis-sugar)
+      (scan-conversions)
+      (range-coords)
+    )
+    (bindings (discards) (destructures) (modifiers))
+    (decls (dmarks) (ordered-enums) (variant-paths))
+    (
+      authored-types
+      (
+        authored
+        (site (def hir-synthetic 0) (parameter 0))
+        (
+          form
+          82
+          (semantic 0)
+          (
+            args
+            (
+              type
+              (
+                form
+                81
+                (semantic 1)
+                (
+                  args
+                  (type (form 32 (semantic 1) (args) #nil))
+                  (size 58)
+                )
+                #nil
+              )
+            )
+          )
+          #nil
+        )
+      )
+      (
+        authored
+        (site (def hir-synthetic 1) (parameter 1))
+        (
+          form
+          83
+          (semantic 1)
+          (args (type (form 32 (semantic 1) (args) #nil)) (size 59))
+          #nil
+        )
+      )
+      (
+        authored
+        (site (def user 0) (return))
+        (form 5 (semantic 0) (args) #nil)
+      )
+      (
+        authored
+        (site (def hir-synthetic 2) (parameter 0))
+        (
+          form
+          87
+          (semantic 0)
+          (
+            args
+            (
+              type
+              (
+                form
+                86
+                (semantic 1)
+                (
+                  args
+                  (type (form 32 (semantic 1) (args) #nil))
+                  (size 62)
+                )
+                #nil
+              )
+            )
+          )
+          #nil
+        )
+      )
+      (
+        authored
+        (site (def hir-synthetic 3) (parameter 1))
+        (
+          form
+          88
+          (semantic 1)
+          (args (type (form 32 (semantic 1) (args) #nil)) (size 63))
+          #nil
+        )
+      )
+      (
+        authored
+        (site (def user 1) (return))
+        (form 5 (semantic 0) (args) #nil)
+      )
+      (
+        authored
+        (site (def hir-synthetic 5) (declared))
+        (
+          form
+          89
+          (semantic 1)
+          (args (type (form 32 (semantic 1) (args) #nil)) (size 64))
+          #nil
+        )
+      )
+      (
+        authored
+        (site (hir 13) (conversion-target))
+        (
+          form
+          42
+          (semantic 0)
+          (args (type (form 32 (semantic 1) (args) #nil)) (size 19))
+          #nil
+        )
+      )
+      (
+        authored
+        (site (def hir-synthetic 6) (declared))
+        (
+          form
+          91
+          (semantic 1)
+          (args (type (form 32 (semantic 1) (args) #nil)) (size 66))
+          #nil
+        )
+      )
+      (
+        authored
+        (site (hir 20) (conversion-target))
+        (
+          form
+          44
+          (semantic 0)
+          (args (type (form 32 (semantic 1) (args) #nil)) (size 25))
+          #nil
+        )
+      )
+    )
+    (reduction-preludes)
+    (test-hooks)
+  )
+  #nil
+  (
+    resolver
+    (namespace-exports)
+    (file-interfaces)
+    (symbols)
+    (imported-nominal-types)
+    (ambiguous-nominal-types)
+    (
+      conversions
+      (conv 30 0 #nil (span 0 0) #true)
+      (conv 0 30 #nil (span 0 0) #true)
+    )
+    (module-bindings)
+    (shader-roles)
+  )
+  (libraries (bindings) (items) (exports) (reexports))
+  (
+    function-facts
+    (
+      entries
+      (
+        entry
+        (def user 0)
+        (
+          fact
+          #false
+          #false
+          #false
+          #false
+          #false
+          (calls)
+          (captures)
+          (
+            parameters
+            (parameter (def hir-synthetic 0) mut-ref)
+            (parameter (def hir-synthetic 1) owned)
+          )
+          #nil
+        )
+      )
+      (
+        entry
+        (def user 1)
+        (
+          fact
+          #false
+          #false
+          #false
+          #false
+          #false
+          (calls)
+          (captures)
+          (
+            parameters
+            (parameter (def hir-synthetic 2) mut-ref)
+            (parameter (def hir-synthetic 3) owned)
+          )
+          #nil
+        )
+      )
+    )
+    (
+      fact
+      #false
+      #false
+      #false
+      #false
+      #false
+      (calls (def user 0) (def user 1))
+      (captures)
+      (parameters)
+      #nil
+    )
+  )
+  (
+    resolved-uses
+    (
+      use
+      (local (def hir-synthetic 0))
+      path
+      (def user 0)
+      (def hir-synthetic 0)
+    )
+    (
+      use
+      (local (def hir-synthetic 1))
+      path
+      (def user 0)
+      (def hir-synthetic 1)
+    )
+    (
+      use
+      (local (def hir-synthetic 2))
+      path
+      (def user 1)
+      (def hir-synthetic 2)
+    )
+    (
+      use
+      (local (def hir-synthetic 3))
+      path
+      (def user 1)
+      (def hir-synthetic 3)
+    )
+    (use (local (def user 0)) call #nil (def user 0))
+    (use (local (def user 0)) path #nil (def user 0))
+    (use (local (def hir-synthetic 5)) path #nil (def hir-synthetic 5))
+    (use (local (def hir-synthetic 6)) path #nil (def hir-synthetic 6))
+    (use (local (def user 1)) call #nil (def user 1))
+    (use (local (def user 1)) path #nil (def user 1))
+    (use (local (def hir-synthetic 5)) path #nil (def hir-synthetic 5))
+    (use (local (def hir-synthetic 6)) path #nil (def hir-synthetic 6))
+  )
+  (lanes)
+  (
+    gpu-builtins
+    (builtin (def builtin 2) global-invocation-x)
+    (builtin (def builtin 3) global-invocation-y)
+    (builtin (def builtin 4) global-invocation-z)
+    (builtin (def builtin 5) global-invocation-id)
+    (builtin (def builtin 6) workgroup-id-x)
+    (builtin (def builtin 7) workgroup-id-y)
+    (builtin (def builtin 8) workgroup-id-z)
+    (builtin (def builtin 9) workgroup-id)
+    (builtin (def builtin 10) local-invocation-id-x)
+    (builtin (def builtin 11) local-invocation-id-y)
+    (builtin (def builtin 12) local-invocation-id-z)
+    (builtin (def builtin 13) local-invocation-id)
+    (builtin (def builtin 14) workgroup-size-x)
+    (builtin (def builtin 15) workgroup-size-y)
+    (builtin (def builtin 16) workgroup-size-z)
+  )
+  (providers)
+  (
+    contract-roles
+    (ordering #nil)
+    (ordering-bindings)
+    (closing #nil)
+    (sinking #nil)
+    (sinking-bindings)
+  )
+  (
+    kernel-eligibility
+    (
+      elig
+      (def user 0)
+      unproven
+      (reasons (outside (span 57 87)))
+      (dependencies)
+    )
+    (
+      elig
+      (def user 1)
+      unproven
+      (reasons (outside (span 156 177)))
+      (dependencies)
+    )
+  )
+  (display-tokens "true" "false" "none" "tuple")
+  #nil
+  (deprecations (module #nil) (policies) (definitions) (members))
+  (stamp 0)
+  (portable-policy "")
+  (
+    callable-discipline
+    (row (function (def user 0)) #false #false #true #false)
+    (row (function (def user 1)) #false #false #true #false)
+  )
+  (conversion-policy-verdicts)
+  (local-constant-facts)
+)

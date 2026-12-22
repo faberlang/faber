@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
++++ faber
+# A list passed to a function is the caller's list (binds alias, R1), and a
+# list built in a function outlives the call in main's arena.
+fn fill(mut list<int> xs, int count) → void {
+    for exclusive count let i {
+        xs.append(i * i)
+    }
+}
+
+fn evens(int limit) → list<int> {
+    mut list<int> out ← empty
+
+    for exclusive limit let i {
+        if i % 2 ≡ 0 {
+            out.append(i)
+        }
+    }
+
+    return out
+}
+
+fn total(list<int> xs) → int {
+    mut int sum ← 0
+
+    for from xs let x {
+        sum ← sum + x
+    }
+
+    return sum
+}
+
+main {
+    mut list<int> squares ← empty
+    fill(mut squares, 6)
+    print squares, total(squares)
+    let list<int> e ← evens(9)
+    print e, e.length(), total(e)
+    mut list<int> big ← empty
+
+    for exclusive 1000 let n {
+        big.append(n)
+    }
+
+    print big.length(), big[999], total(big)
+}

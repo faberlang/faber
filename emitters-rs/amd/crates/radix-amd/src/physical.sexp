@@ -1,0 +1,15 @@
+(module
+  (stage Physical)
+  (profile "gfx942" (wave Wave64) (sgpr 102 8) (vgpr 256 8) (accum 256 8 (shared-pool 4 4 512)) (special true true true true) (valu-ports 1 1) (valu-constant-bus 1) (tuple-widths 1 2 4 8 16))
+  (kernel "physical"
+    (block b0 (params ((Scalar 2 1) (reg Scalar 1)))
+      ((address Private) (Use (Scalar 2 1) (reg Scalar 1) (fixed (Scalar 2 1))))
+      ((memory Lds Write) (Use (Scalar 2 1) (reg Scalar 1) (fixed (Scalar 2 1))))
+      ((wait Stores Lds))
+      ((fence Workgroup ReadWrite AcquireRelease))
+      (workgroup-barrier)
+      (branch (edge b1 (Use (Scalar 2 1) (reg Scalar 1) (fixed (Scalar 2 1))))))
+    (block b1 (params ((Scalar 2 1) (reg Scalar 1)))
+      (return))
+  )
+)

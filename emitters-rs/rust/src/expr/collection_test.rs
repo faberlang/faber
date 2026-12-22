@@ -1,0 +1,86 @@
+use super::*;
+use radix_codegen_shared::CodeWriter;
+use radix_hir::{HirId, HirModule};
+use radix_lexer::{Interner, Span};
+use radix_types::{AppliedArg, Primitive, TypeTable};
+
+#[test]
+fn imported_generic_string_field_uses_instantiated_type() {
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let parameter = interner.intern("T");
+    let field_name = interner.intern("value");
+    let struct_def = DefId(901);
+    let string_ty = types.primitive(Primitive::String);
+    let parameter_ty = types.intern(Type::Param(parameter));
+    let struct_base = types.intern(Type::Struct(struct_def));
+    let applied_ty = types.intern(Type::Applied(
+        struct_base,
+        vec![AppliedArg::Type(string_ty)],
+    ));
+    let literal_symbol = interner.intern("text");
+    let literal = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Literal(HirLiteral::String(literal_symbol)),
+        ty: Some(string_ty),
+        span: Span::default(),
+    };
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let mut codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    codegen.set_imported_namespace_info(crate::import_params::ImportedNamespaceInfo {
+        word_policy_params: Default::default(),
+        modules: handroll::FxHashMap::default(),
+        function_params: handroll::FxHashMap::default(),
+        function_effects: handroll::FxHashMap::default(),
+        exports: handroll::FxHashMap::default(),
+        type_paths: handroll::FxHashMap::default(),
+        canonical_members: handroll::FxHashMap::default(),
+        struct_fields: [(
+            struct_def,
+            vec![crate::import_params::ImportedStructFieldInfo {
+                name: field_name,
+                ty: parameter_ty,
+                optional: false,
+                type_params: vec![parameter],
+                init: None,
+            }],
+        )]
+        .into_iter()
+        .collect(),
+        struct_methods: handroll::FxHashMap::default(),
+        failable_method_defs: handroll::FxHashSet::default(),
+        async_method_defs: handroll::FxHashSet::default(),
+        method_return_types: handroll::FxHashMap::default(),
+        method_err_types: handroll::FxHashMap::default(),
+        method_params: handroll::FxHashMap::default(),
+        interface_methods: handroll::FxHashMap::default(),
+        enum_variants: handroll::FxHashMap::default(),
+    });
+
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        super::super::ExprEmitPolicy::new(false, false, false),
+    );
+    assert!(
+        write_struct_value_expr(
+            &mut emitter,
+            struct_def,
+            field_name,
+            &literal,
+            Some(applied_ty),
+        )
+        .is_ok(),
+        "imported generic field value emits"
+    );
+    let code = writer.finish();
+    assert_eq!(code, "\"text\".to_string()");
+}

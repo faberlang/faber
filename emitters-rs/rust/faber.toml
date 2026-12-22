@@ -1,0 +1,8 @@
+[package]
+name = "faber-emit-rust"
+version = "1.0.1"
+edition = "balbus"
+
+[emitter]
+target = "rust"
+binary = "faber-emit-rust"

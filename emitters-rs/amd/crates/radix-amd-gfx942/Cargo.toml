@@ -1,0 +1,19 @@
+[package]
+name = "radix-amd-gfx942"
+version = "1.42.0"
+edition = "2024"
+description = "Private gfx942 instruction encoder"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+radix-amd = { path = "../radix-amd" }
+radix-amd-hsaco = { path = "../radix-amd-hsaco" }
+radix-amd-lower = { path = "../radix-amd-lower" }
+radix-kir = { path = "../../../../crates/radix-kir" }
+
+[dev-dependencies]
+radix-kir-llvm = { path = "../radix-kir-llvm" }

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use faber_cli::package::release_registry;
@@ -122,6 +123,7 @@ pub(super) fn stage_release_toolchain(
             tc_bin.display()
         )));
     }
+    extract_bundled_emitters(&archive, &toolchain::toolchain_emitters_dir(&tc_dir))?;
     toolchain::ensure_toolchain_fsh(&tc_dir).map_err(UpdateError::cant_create)?;
     Ok((id, tc_dir, tc_bin, false))
 }
@@ -218,8 +220,122 @@ pub(super) fn stage_rolling_toolchain(
             tc_bin.display()
         )));
     }
+    extract_bundled_emitters(&archive, &toolchain::toolchain_emitters_dir(&tc_dir))?;
     toolchain::ensure_toolchain_fsh(&tc_dir).map_err(UpdateError::cant_create)?;
     Ok((id, tc_dir, tc_bin, EdgeInstallOutcome::Installed))
+}
+
+/// Validate a release archive entry path as a bundled `emitters/faber-emit-<target>[.exe]` file
+/// and return the safe single-segment basename.
+fn bundled_emitter_file_name(raw: &str) -> Option<&str> {
+    let normalized = raw.strip_prefix("./").unwrap_or(raw);
+    let file_name = normalized.strip_prefix("emitters/")?;
+    if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
+        return None;
+    }
+    let stem = file_name
+        .strip_suffix(".exe")
+        .or_else(|| file_name.strip_suffix(".EXE"))
+        .unwrap_or(file_name);
+    let target = stem.strip_prefix("faber-emit-")?;
+    faber_emitter_protocol::valid_name(target).then_some(file_name)
+}
+
+/// Extract any bundled `emitters/faber-emit-*` executables from a `.tar.gz` or `.zip` release
+/// archive into `emitters_dir`. Older archives without an `emitters/` tree return `Ok(0)`.
+pub(super) fn extract_bundled_emitters(
+    archive: &[u8],
+    emitters_dir: &Path,
+) -> Result<usize, UpdateError> {
+    if archive.starts_with(b"PK\x03\x04") {
+        return extract_zip_bundled_emitters(archive, emitters_dir);
+    }
+    let decoder = flate2::read::GzDecoder::new(std::io::Cursor::new(archive));
+    let mut tar = tar::Archive::new(decoder);
+    let entries = tar
+        .entries()
+        .map_err(|err| format!("cannot read the release archive: {err}"))?;
+    let mut extracted = 0_usize;
+    let mut buf = [0_u8; 64 * 1024];
+    for entry in entries {
+        let mut entry = entry.map_err(|err| format!("cannot read the release archive: {err}"))?;
+        let path = entry
+            .path()
+            .map_err(|err| format!("bad path in the release archive: {err}"))?
+            .into_owned();
+        let Some(raw) = path.to_str() else {
+            continue;
+        };
+        let Some(file_name) = bundled_emitter_file_name(raw) else {
+            continue;
+        };
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        write_bundled_emitter_entry(emitters_dir, file_name, &mut entry, &mut buf)?;
+        extracted += 1;
+    }
+    Ok(extracted)
+}
+
+fn extract_zip_bundled_emitters(archive: &[u8], emitters_dir: &Path) -> Result<usize, UpdateError> {
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive))
+        .map_err(|err| format!("cannot read the release zip archive: {err}"))?;
+    let mut extracted = 0_usize;
+    let mut buf = [0_u8; 64 * 1024];
+    for index in 0..zip.len() {
+        let mut entry = zip
+            .by_index(index)
+            .map_err(|err| format!("cannot read the release zip archive: {err}"))?;
+        let name = entry.name().to_owned();
+        let Some(file_name) = bundled_emitter_file_name(&name) else {
+            continue;
+        };
+        if !entry.is_file() {
+            continue;
+        }
+        write_bundled_emitter_entry(emitters_dir, file_name, &mut entry, &mut buf)?;
+        extracted += 1;
+    }
+    Ok(extracted)
+}
+
+fn write_bundled_emitter_entry(
+    emitters_dir: &Path,
+    file_name: &str,
+    reader: &mut dyn Read,
+    buf: &mut [u8],
+) -> Result<(), UpdateError> {
+    fs::create_dir_all(emitters_dir).map_err(|err| {
+        UpdateError::cant_create(format!("cannot create {}: {err}", emitters_dir.display()))
+    })?;
+    let dest = emitters_dir.join(file_name);
+    let staged = emitters_dir.join(format!(".{file_name}.tmp.{}", std::process::id()));
+    drop(fs::remove_file(&staged));
+    let mut file = fs::File::create(&staged).map_err(|err| {
+        UpdateError::cant_create(format!("cannot create {}: {err}", staged.display()))
+    })?;
+    loop {
+        let count = reader.read(buf).map_err(|err| {
+            UpdateError::cant_create(format!("cannot extract emitters/{file_name}: {err}"))
+        })?;
+        if count == 0 {
+            break;
+        }
+        file.write_all(&buf[..count]).map_err(|err| {
+            UpdateError::cant_create(format!("cannot extract emitters/{file_name}: {err}"))
+        })?;
+    }
+    drop(file);
+    set_executable(&staged)?;
+    if let Err(err) = fs::rename(&staged, &dest) {
+        drop(fs::remove_file(&staged));
+        return Err(UpdateError::cant_create(format!(
+            "cannot install {}: {err}",
+            dest.display()
+        )));
+    }
+    Ok(())
 }
 
 /// Format `faber versions` output across versioned toolchains under `<prefix>/toolchains/` and
@@ -537,3 +653,7 @@ fn remove_current_link(prefix: &Path) -> Result<(), UpdateError> {
     drop(fs::remove_file(toolchain::current_marker_path(prefix)));
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "update_toolchain_test.rs"]
+mod tests;

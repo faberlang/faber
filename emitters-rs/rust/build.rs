@@ -1,0 +1,112 @@
+//! Embeds the `faber` Rust runtime, so an installed plugin builds
+//! runtime-backed programs without a source checkout.
+//!
+//! The table holds `runtime/rust` from this repository and `crates/faber-leaf`
+//! from the `faberlang/faber` checkout that the emitter itself depends on.
+//! `src/embedded_runtime.rs` writes it out again at the same relative paths.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::{env, fs};
+
+const RUNTIME_MANIFEST: &str = "runtime/rust/Cargo.toml";
+const EMBEDDED_LEAF_LINE: &str = r#"faber-leaf = { path = "../../crates/faber-leaf" }"#;
+
+fn main() {
+    let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-changed=runtime/rust");
+
+    let mut entries = Vec::new();
+    collect(
+        &root.join("runtime/rust/src"),
+        "runtime/rust/src",
+        &mut entries,
+    );
+    let leaf = faber_leaf_dir(&root);
+    println!(
+        "cargo:rerun-if-changed={}",
+        leaf.join("Cargo.toml").display()
+    );
+    println!("cargo:rerun-if-changed={}", leaf.join("src").display());
+    collect(&leaf.join("src"), "crates/faber-leaf/src", &mut entries);
+    entries.push((
+        "crates/faber-leaf/Cargo.toml".to_owned(),
+        leaf.join("Cargo.toml"),
+    ));
+
+    let manifest = out_dir.join("runtime-Cargo.toml");
+    write(&manifest, &path_dependency_manifest(&root));
+    entries.push((RUNTIME_MANIFEST.to_owned(), manifest));
+    entries.sort();
+
+    // FNV-1a 64 over paths and bytes: the extraction directory follows the content.
+    let mut digest: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut table = String::from("static EMBEDDED_RUNTIME: &[(&str, &[u8])] = &[\n");
+    for (relative, file) in &entries {
+        let bytes = fs::read(file).unwrap_or_else(|err| panic!("read {}: {err}", file.display()));
+        let length = (bytes.len() as u64).to_le_bytes();
+        for byte in relative.bytes().chain([0]).chain(length).chain(bytes) {
+            digest = (digest ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        let file = file.to_str().expect("utf-8 runtime path");
+        writeln!(table, "    ({relative:?}, include_bytes!({file:?})),").expect("write to String");
+    }
+    table.push_str("];\n");
+    writeln!(
+        table,
+        "const EMBEDDED_RUNTIME_DIGEST: &str = \"{digest:016x}\";"
+    )
+    .expect("write to String");
+    write(&out_dir.join("runtime_embedded.rs"), &table);
+}
+
+/// The runtime's manifest with `faber-leaf` pointed at the embedded tree layout.
+fn path_dependency_manifest(root: &Path) -> String {
+    let runtime = fs::read_to_string(root.join(RUNTIME_MANIFEST))
+        .unwrap_or_else(|err| panic!("read {RUNTIME_MANIFEST}: {err}"));
+    let mut replaced = false;
+    let mut out = String::with_capacity(runtime.len());
+    for line in runtime.lines() {
+        if line.starts_with("faber-leaf = ") {
+            out.push_str(EMBEDDED_LEAF_LINE);
+            replaced = true;
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    assert!(
+        replaced,
+        "{RUNTIME_MANIFEST} must declare a `faber-leaf = ...` dependency"
+    );
+    out
+}
+
+/// In-tree `crates/faber-leaf` relative to `emitters-rs/rust`.
+fn faber_leaf_dir(root: &Path) -> PathBuf {
+    let dir = root.join("../../crates/faber-leaf");
+    fs::canonicalize(&dir).unwrap_or_else(|err| panic!("{}: {err}", dir.display()))
+}
+
+/// Every source file below `dir` except the test modules, which only a
+/// `cfg(test)` build loads.
+fn collect(dir: &Path, relative: &str, entries: &mut Vec<(String, PathBuf)>) {
+    let listing = fs::read_dir(dir).unwrap_or_else(|err| panic!("read {}: {err}", dir.display()));
+    for entry in listing {
+        let entry = entry.expect("directory entry");
+        let name = entry.file_name().into_string().expect("utf-8 file name");
+        let (path, relative) = (entry.path(), format!("{relative}/{name}"));
+        if path.is_dir() {
+            collect(&path, &relative, entries);
+        } else if name.ends_with(".rs") && !name.ends_with("_test.rs") {
+            entries.push((relative, path));
+        }
+    }
+}
+
+fn write(path: &Path, text: &str) {
+    fs::write(path, text).unwrap_or_else(|err| panic!("write {}: {err}", path.display()));
+}

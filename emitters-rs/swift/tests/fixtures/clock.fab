@@ -1,0 +1,10 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:time" let { sleep as pause, sleep_async as later }
+
+main async {
+    pause(1)
+    await later(2)
+}

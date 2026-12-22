@@ -1,0 +1,5 @@
+{
+  "tier": "stable",
+  "source": "main { }\n",
+  "contains": "int main(void)"
+}

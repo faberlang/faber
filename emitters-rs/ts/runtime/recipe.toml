@@ -1,0 +1,25 @@
+# TypeScript backend build recipe: data owned by the backend, embedded in
+# `faber`. A project's `faber.toml` `[target.ts]` states only its changes:
+# `build` and `run` replace the command lines, and each `compiler_options`
+# key replaces the same key below.
+#
+# `faber` runs the merged recipe without knowing the target. `tsc` and `node`
+# come from PATH; a missing one fails the build by name.
+
+# Command lines. `{launcher}` is the generated `bin/<name>.js`.
+build = ["tsc", "-p", "tsconfig.json"]
+run = ["node", "{launcher}"]
+
+# Written as `compilerOptions` of the project `tsconfig.json`.
+[compiler_options]
+target = "ES2022"
+module = "nodenext"
+moduleResolution = "nodenext"
+skipLibCheck = true
+# Explicit so the result does not depend on the installed tsc's default
+# (tsc 6 defaults to strict, tsc 5 does not).
+strict = true
+# Node's own types are not required on the build machine.
+types = []
+rootDir = "src"
+outDir = "dist"

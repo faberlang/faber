@@ -1,0 +1,43 @@
+[package]
+name = "faber"
+version = "0.1.0"
+edition = "2024"
+description = "Faber language runtime types for generated Rust"
+license = "MIT OR Apache-2.0"
+
+# Public generated-Rust carriers, embedded in the `faber-emit-rust` plugin. Package name and
+# lib target are both `faber`, so generated `use faber::…` and the dependency
+# key stay aligned.
+#
+# This package is a standalone workspace root, so it builds and tests apart from
+# the emitter.
+[workspace]
+
+[lints.clippy]
+pedantic = "deny"
+# Operator ruling 2026-10-30: implicit_hasher and must_use_candidate are off workspace-wide.
+implicit_hasher = "allow"
+must_use_candidate = "allow"
+# Operator ruling 2026-11-02: too_many_lines is off workspace-wide, like the two above; its findings are not debt.
+too_many_lines = "allow"
+
+[lib]
+name = "faber"
+path = "src/lib.rs"
+
+[features]
+default = ["regex"]
+regex = ["dep:regex", "dep:regex-syntax"]
+test-support = []
+tokio = ["dep:tokio"]
+
+[dependencies]
+# The same `faberlang/faber` revision as the emitter's own dependencies. `build.rs`
+# embeds that checkout's copy and turns this line into a path, so a generated
+# program never clones the compiler repository.
+faber-leaf = { path = "../../../../crates/faber-leaf" }
+libm = "0.2"
+regex = { version = "1", optional = true }
+regex-syntax = { version = "0.8", optional = true }
+rayon = "1.10"
+tokio = { version = "1", optional = true, features = ["rt"] }

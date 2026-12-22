@@ -1,0 +1,15 @@
+import from "./metrics" let metrics
+
+@ public
+fn entry_summary(string label, int count) → record<label: string, count: int, note: string ∪ none> {
+    return record<label: string, count: int, note: string ∪ none> {
+        label ← label,
+        count ← count,
+        note ← null
+    }
+}
+
+@ public
+fn sibling_tag_count() → int {
+    return metrics.sample("probe", 3, 0.5, true).tags.length()
+}

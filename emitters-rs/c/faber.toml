@@ -1,0 +1,8 @@
+[package]
+name = "faber-emit-c"
+version = "1.0.0"
+edition = "balbus"
+
+[emitter]
+target = "c"
+binary = "faber-emit-c"

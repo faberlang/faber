@@ -1,0 +1,8 @@
+[package]
+name = "faber-emit-amd"
+version = "0.1.0"
+edition = "balbus"
+
+[emitter]
+target = "amd"
+binary = "faber-emit-amd"

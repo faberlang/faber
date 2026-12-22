@@ -1,0 +1,6 @@
+{
+  "target": "python",
+  "plugin": "faber-emit-python",
+  "protocol_version": 1,
+  "input_tier": "hir"
+}

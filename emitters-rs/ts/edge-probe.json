@@ -1,0 +1,6 @@
+{
+  "target": "ts",
+  "plugin": "faber-emit-ts",
+  "protocol_version": 1,
+  "input_tier": "hir"
+}

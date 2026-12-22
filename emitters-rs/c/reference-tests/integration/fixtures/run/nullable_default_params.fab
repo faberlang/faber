@@ -1,0 +1,46 @@
++++ toml
+locale = "en"
+
++++ faber
+# Nullable defaulted parameters and the `x![i]` assertion index.
+#
+# A `T ∪ none x coalesce null` parameter may be omitted; the call passes none,
+# and the body may coalesce it. `T x coalesce <expr>` keeps the declared type
+# and the call site runs the default, which is what the runner does
+# (`lower_direct_call_args`). `x![i]` asserts a list is present and then reads
+# the element.
+class Locus {
+    mut string urbs
+}
+
+fn pick(int ∪ none x coalesce null) → int {
+    return x coalesce 3
+}
+
+fn page(int n coalesce 1) → int {
+    return n + 1
+}
+
+fn greet(string ∪ none titulus coalesce null) → string {
+    return titulus coalesce "anon"
+}
+
+fn first(string ∪ none s) → string {
+    return s coalesce "empty"
+}
+
+main {
+    print pick()
+    print pick(9)
+    print page()
+    print page(7)
+    print greet()
+    print greet("Marcus")
+    print first(null)
+    print first("Roma")
+    let list<string, size 3> letters ← ["a", "b", "c"]
+    print letters![0]
+    print letters![2]
+    let Locus ∪ none held ← Locus { urbs = "Roma" }
+    print held!urbs
+}

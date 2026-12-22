@@ -68,6 +68,32 @@ members = [
     # MIR emit-probe integration harness (test-only): pipeline-shaped emit
     # tests that cannot live in a leaf. Workspace member, not a default
     # member — reached via explicit `-p mir-emit-harness`.
+    # In-tree Rust emitter plugins (`emitters-rs/<target>/`), keeping their
+    # clean IR-only dependency boundary (no parser, semantic, or device runtime).
+    "emitters-rs/amd",
+    "emitters-rs/amd/crates/radix-amd",
+    "emitters-rs/amd/crates/radix-amd-gfx942",
+    "emitters-rs/amd/crates/radix-amd-hsaco",
+    "emitters-rs/amd/crates/radix-amd-lower",
+    "emitters-rs/amd/crates/radix-kir-llvm",
+    "emitters-rs/c",
+    "emitters-rs/cuda",
+    "emitters-rs/go",
+    "emitters-rs/isa",
+    "emitters-rs/isa/crates/isa-aarch64",
+    "emitters-rs/isa/crates/isa-core",
+    "emitters-rs/isa/crates/isa-elf",
+    "emitters-rs/isa/crates/isa-macho",
+    "emitters-rs/isa/crates/isa-x86_64",
+    "emitters-rs/metal",
+    "emitters-rs/python",
+    "emitters-rs/rust",
+    "emitters-rs/swift",
+    "emitters-rs/ts",
+]
+exclude = [
+    # Standalone workspace for generated-Rust runtime carriers (package name `faber`).
+    "emitters-rs/rust/runtime/rust",
 ]
 resolver = "2"
 

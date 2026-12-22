@@ -1,0 +1,18 @@
++++ toml
+origin = "crates/faber/src/package_test.rs::package_mir_cli_root_defaulted_integer_operand_executes_without_rust_emit"
+locale = "en"
+
+[case]
+args = []
+
++++ faber
+import from "norma:console"
+
+@ cli { name = "tool" }
+@ operand { type = int, binding = count, coalesce = 9 }
+main args args {
+    console.out ⇇ "§\n"(args.count)
+}
+
++++ text stdout
+9

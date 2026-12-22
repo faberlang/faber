@@ -1,0 +1,18 @@
+[package]
+name = "faber-emit-amd"
+version = "1.42.0"
+edition = "2024"
+description = "Faber KIR external emitter plugin for AMD gfx942 (LLVM IR and direct HSACO)"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+radix-kir = { path = "../../crates/radix-kir" }
+radix-kir-llvm = { path = "crates/radix-kir-llvm" }
+radix-amd-gfx942 = { path = "crates/radix-amd-gfx942" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+[lints]
+workspace = true

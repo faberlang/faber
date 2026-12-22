@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+
++++ faber
+main {
+    print "before conversion"
+    print "x" ↦ int
+}

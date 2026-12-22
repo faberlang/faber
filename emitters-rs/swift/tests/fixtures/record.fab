@@ -1,0 +1,22 @@
++++ toml
+origin = "crates/radix-semantic/src/passes/borrow_mut_arg_sibling_test.rs::fresh_applied_class_beside_mut_record_is_accepted"
+locale = "en"
+
+[case.expect]
+check_only = true
+
++++ faber
+class Box<T> { mut T value }
+class Store { mut Box<int> item }
+fn apply(mut Store s, Box<int> other) → void {
+    s.item.value ← other.value
+}
+fn resolve(Box<int> child) → Store {
+    mut Store s ← Store { item = child }
+    apply(mut s, Box { value = 2 })
+    return s
+}
+main {
+    let Store s ← resolve(Box { value = 1 })
+    print s.item.value
+}

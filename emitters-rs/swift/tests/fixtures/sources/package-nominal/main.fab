@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
+[case]
+category = "package"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# Three modules each declare a private class named `Session` with different
+# fields: the entry's own, and one in each sibling. A private class is visible
+# only in its module, so the three are three types. Merging the package must
+# not map one onto another by name, which would construct one with the other's
+# fields ("named aggregate is missing required field").
+import from "./position" let rooms
+
+import from "./label" let labels
+
+class Session {
+    mut string conversation
+    mut bool done
+}
+
+main {
+    console.out ⇇ "§\n"(rooms.room(8))
+    console.out ⇇ "§\n"(labels.shout("hi"))
+    let Session mine ← Session { conversation = "c", done = false }
+    console.out ⇇ "§\n"(mine.conversation)
+    console.out ⇇ "§\n"(mine.done)
+}
+
++++ text stdout
+6
+hi!
+c
+false

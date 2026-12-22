@@ -103,9 +103,18 @@ else
 fi
 
 mkdir -p "${TOOLCHAIN_DIR}/bin" "${PREFIX}/bin"
-tar -xzf "${tmp}/${archive}" -C "$tmp" bin/faber
+tar -xzf "${tmp}/${archive}" -C "$tmp"
 mv "${tmp}/bin/faber" "${TOOLCHAIN_DIR}/bin/faber"
 chmod 755 "${TOOLCHAIN_DIR}/bin/faber"
+if [ -d "${tmp}/emitters" ]; then
+    mkdir -p "${TOOLCHAIN_DIR}/emitters"
+    for emitter in "${tmp}/emitters"/faber-emit-*; do
+        [ -f "$emitter" ] || continue
+        name="$(basename "$emitter")"
+        mv "$emitter" "${TOOLCHAIN_DIR}/emitters/${name}"
+        chmod 755 "${TOOLCHAIN_DIR}/emitters/${name}"
+    done
+fi
 
 rm -f "${TOOLCHAIN_DIR}/bin/.fsh.link.tmp"
 ln -s "faber" "${TOOLCHAIN_DIR}/bin/.fsh.link.tmp"
@@ -161,7 +170,7 @@ if [ "$INSTALL_DEVICE" = "1" ]; then
         else
             echo "note: no compatible @faberlang/faber-device-runtime published for faber ${VERSION}; skipping device runtime plugin" >&2
         fi
-        if [ "$TRIPLE" = "aarch64-apple-darwin" ]; then
+        if [ "$TRIPLE" = "aarch64-apple-darwin" ] && [ ! -x "${TOOLCHAIN_DIR}/emitters/faber-emit-metal" ]; then
             if "${PREFIX}/bin/faber" library install @faberlang/faber-emit-metal; then
                 echo "emitter:   ${TOOLCHAIN_DIR}/emitters/faber-emit-metal"
             else

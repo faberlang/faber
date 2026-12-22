@@ -1,0 +1,20 @@
++++ toml
+locale = "en"
+
++++ faber
+# Text held in a module other than the entry: a constant, a plain literal and
+# a format template, each with characters that Unicode compatibility
+# normalization (NFKC) would rewrite.
+
+@ public
+const string LABEL = "const ½ x² …"
+
+@ public
+fn plain() → string {
+    return "literal ﬁ x² …"
+}
+
+@ public
+fn templated(int n) → string {
+    return "template § …"(n)
+}

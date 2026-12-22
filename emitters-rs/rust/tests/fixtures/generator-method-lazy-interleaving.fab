@@ -1,0 +1,30 @@
++++ toml
+locale = "en"
+
++++ faber
+class Counter {
+    mut int limit
+
+    fn items() generator → int {
+        for exclusive self.limit let i {
+            print "produce §"(i)
+            yield i
+        }
+    }
+}
+
+main {
+    let Counter counter ← Counter { limit = 3 }
+
+    for from counter.items() let value {
+        print "consume §"(value)
+    }
+}
+
++++ text stdout
+produce 0
+consume 0
+produce 1
+consume 1
+produce 2
+consume 2

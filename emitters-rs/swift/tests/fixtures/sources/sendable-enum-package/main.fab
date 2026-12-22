@@ -1,0 +1,11 @@
+import from "./events" let events
+
+@ public
+fn entry_status() → events.Status {
+    return events.make_status()
+}
+
+@ public
+fn entry_payload(string label, bool as_text) → events.Payload {
+    return events.make_payload(label, "ms", 1.5, events.make_choice(as_text))
+}

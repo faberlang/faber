@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Build the in-tree Rust emitters (`emitters-rs/*`) and stage them into
+# `${CARGO_TARGET_DIR:-target}/emitters/` so local `target/debug/faber` and
+# `target/release/faber` discover them automatically via `<exe>/../emitters`.
+#
+# Usage:
+#   ./scripta/build-emitters [--release] [<target-name> ...]
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+ROOT="$(pwd)"
+
+PROFILE="debug"
+CARGO_PROFILE_ARGS=()
+TARGETS=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --release)
+      PROFILE="release"
+      CARGO_PROFILE_ARGS=(--release)
+      shift
+      ;;
+    -h|--help)
+      sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *)
+      TARGETS+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ ${#TARGETS[@]} -eq 0 ]]; then
+  TARGETS=(amd c cuda go isa metal python rust swift ts)
+fi
+
+CARGO_ARGS=()
+for t in "${TARGETS[@]}"; do
+  CARGO_ARGS+=(-p "faber-emit-${t}" --bin "faber-emit-${t}")
+done
+
+cargo build --locked "${CARGO_PROFILE_ARGS[@]}" "${CARGO_ARGS[@]}"
+
+TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
+OUT_DIR="${TARGET_DIR}/emitters"
+mkdir -p "$OUT_DIR"
+
+EXE_SUFFIX=""
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) EXE_SUFFIX=".exe" ;;
+esac
+
+for t in "${TARGETS[@]}"; do
+  src="${TARGET_DIR}/${PROFILE}/faber-emit-${t}${EXE_SUFFIX}"
+  dst="${OUT_DIR}/faber-emit-${t}${EXE_SUFFIX}"
+  cp "$src" "$dst"
+  chmod 755 "$dst" 2>/dev/null || true
+done
+
+echo "ok: staged ${#TARGETS[@]} emitter(s) into ${OUT_DIR} (${PROFILE})"

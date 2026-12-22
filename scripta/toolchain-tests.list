@@ -418,3 +418,28 @@ radix-mir-clif	--test link_and_run	packed_test::packed_image_object_recovers_cou
 radix-mir-clif	--test link_and_run	packed_test::packed_narrowing_and_lift_store_objects
 radix-mir-clif	--test link_and_run	packed_test::packed_transpose_object_traps_on_invalid_view
 radix-program	--lib	wasm_glue::tests::wasm_glue_seam_node_smoke
+faber-emit-amd	--lib	amd::tests::amdgpu_ir_compiles_and_links_to_a_loadable_hsaco_with_kernel_descriptor
+faber-emit-amd	--lib	amd::tests::compile_to_code_object_removes_its_temp_directory
+faber-emit-amd	--lib	amd::tests::stub_device_libraries_are_linked_so_ocml_calls_resolve_in_the_code_object
+faber-emit-amd	--lib	llvm_host::tests::run_collects_stderr_and_nonzero_status
+faber-emit-amd	--lib	llvm_host::tests::run_collects_stdout_and_success_status
+faber-emit-amd	--lib	llvm_host::tests::run_drains_both_streams_when_stderr_exceeds_pipe_capacity
+faber-emit-metal	--lib	kir::checked_arith_test::the_metal_multiply_overflow_checks_match_rust_checked_mul	macos
+faber-emit-metal	--lib	kir::decimal::tests::the_metal_decimal_library_matches_the_reference	macos
+faber-emit-metal	--lib	kir::floor_div_test::metal_div_ceil_matches_wide_reference	macos
+faber-emit-metal	--lib	kir::floor_div_test::metal_floor32_helpers_match_floor_references	macos
+faber-emit-metal	--lib	kir::floor_div_test::metal_floor_helpers_match_floor_references	macos
+faber-emit-ts	--lib	bounded_list_conversion_emit_test::bounded_list_conversions_check_the_length_under_node
+faber-emit-ts	--lib	numeric_list_conversion_emit_test::numeric_list_conversions_narrow_under_node
+faber-emit-ts	--lib	trap::tests::node_rethrows_a_native_error_and_the_browser_catch_returns_its_class
+radix-kir-llvm	--lib	printer::decimal::tests::decimal_sqrt_helper_matches_the_reference
+radix-kir-llvm	--lib	printer::decimal::tests::printed_decimal_sqrt_kernel_matches_oracle_and_faults_on_both_gpus
+radix-kir-llvm	--lib	printer::decimal::tests::the_decimal_library_compiles_for_both_gpus_with_no_library_call
+radix-kir-llvm	--lib	printer::decimal::tests::the_llvm_decimal_library_matches_the_reference
+radix-kir-llvm	--lib	printer::expansion_test::every_f32_expansion_matches_the_reference_evaluator_bit_for_bit
+radix-kir-llvm	--lib	printer::expansion_test::every_f64_expansion_matches_the_reference_evaluator_bit_for_bit
+radix-kir-llvm	--lib	printer::expansion_test::the_fmod_helper_is_the_host_remainder_bit_for_bit
+radix-kir-llvm	--lib	printer_amd_test::every_form_compiles_for_gfx942
+radix-kir-llvm	--lib	printer_amd_test::integer_division_floors_and_stays_defined_on_the_host
+radix-kir-llvm	--lib	printer_amd_test::narrow_cells_wrap_and_saturate_at_the_store_on_the_host
+radix-kir-llvm	--lib	target_test::planned_workgroups_compile_for_both_gpu_targets
