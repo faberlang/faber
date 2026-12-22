@@ -1618,3 +1618,7 @@ fn collect_nonneg_bindings(hir: &HirModule) -> FxHashSet<DefId> {
         .retain(|def_id| !collector.mutated.contains(def_id));
     collector.candidates
 }
+
+pub mod in_process;
+/// Static in-process emitter plugin handle for registration in Faber binaries.
+pub static PLUGIN: in_process::Emitter = in_process::Emitter;

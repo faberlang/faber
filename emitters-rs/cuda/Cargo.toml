@@ -12,6 +12,7 @@ autotests = false
 # zero MIR, zero LLVM, zero parser/semantic frontend, zero CUDA toolkit or device runtime.
 # Recipes are built by `radix-kir-lower` in tests only.
 [dependencies]
+faber-emitter-api = { path = "../../crates/faber-emitter-api" }
 radix-kir = { path = "../../crates/radix-kir" }
 radix-kir-math = { path = "../../crates/radix-kir-math" }
 serde = { version = "1", features = ["derive"] }

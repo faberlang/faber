@@ -59,10 +59,13 @@ def recipe_build_problems(recipe: str) -> list[str]:
     problems: list[str] = []
     commands = recipe.replace("\\\n", " ")
     for command in ("build", "zigbuild"):
-        match = re.search(rf"cargo {command} --locked --release -p faber --bin faber[^\n]*", commands)
+        match = re.search(
+            rf"cargo {command} --locked --release -p faber-bundle --bin faber-all[^\n]*",
+            commands,
+        )
         if not match:
             problems.append(f"{RECIPE.name}: missing release cargo {command}")
-        elif "--features full-targets,prebuilt-clif-runtime" not in match.group():
+        elif "--features prebuilt-clif-runtime" not in match.group():
             problems.append(f"{RECIPE.name}: cargo {command} must use the release features")
     return problems
 
@@ -237,10 +240,10 @@ def failures() -> list[str]:
         "=/cargo/git",
         "CARGO_MANIFEST_DIR=/faberlang",
         "RUSTC=\"$(command -v rustc)\"",
-        'cargo build --locked --release -p faber --bin faber',
+        'cargo build --locked --release -p faber-bundle --bin faber-all',
         # Linux release builds link against an old glibc through cargo-zigbuild (2026-11-24).
-        'cargo zigbuild --locked --release -p faber --bin faber',
-        "full-targets,prebuilt-clif-runtime",
+        'cargo zigbuild --locked --release -p faber-bundle --bin faber-all',
+        "prebuilt-clif-runtime",
         'export SOURCE_DATE_EPOCH',
         "scripta/scan-release-leakage",
         "scripta/assemble-dev-kit",

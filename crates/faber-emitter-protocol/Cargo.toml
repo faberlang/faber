@@ -10,6 +10,7 @@ publish = false
 workspace = true
 
 [dependencies]
+faber-emitter-api = { path = "../faber-emitter-api" }
 radix = { path = "../radix", default-features = false }
 radix-codegen-shared = { path = "../radix-codegen-shared" }
 radix-hir-fhir = { path = "../radix-hir-fhir" }

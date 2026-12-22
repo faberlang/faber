@@ -199,22 +199,6 @@ fi
 # against the floor's symbols; the triple's suffix is zigbuild's, the output path is the plain triple.
 GLIBC_FLOOR="${FABER_GLIBC_FLOOR:-2.28}"
 ZIG_VERSION=""; ZIGBUILD_VERSION=""
-EMITTER_PACKAGES=(
-  faber-emit-amd
-  faber-emit-c
-  faber-emit-cuda
-  faber-emit-go
-  faber-emit-isa
-  faber-emit-metal
-  faber-emit-python
-  faber-emit-rust
-  faber-emit-swift
-  faber-emit-ts
-)
-EMITTER_CARGO_ARGS=()
-for pkg in "${EMITTER_PACKAGES[@]}"; do
-  EMITTER_CARGO_ARGS+=(-p "$pkg" --bin "$pkg")
-done
 
 if [[ "$TRIPLE" == *-linux-gnu ]]; then
   command -v cargo-zigbuild >/dev/null && command -v zig >/dev/null \
@@ -223,25 +207,15 @@ if [[ "$TRIPLE" == *-linux-gnu ]]; then
   RUSTC="$(command -v rustc)" \
   RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
     RUSTFLAGS="$RELEASE_RUSTFLAGS" \
-    cargo zigbuild --locked --release -p faber --bin faber \
-      --features full-targets,prebuilt-clif-runtime \
-      --target "$TRIPLE.$GLIBC_FLOOR"
-  RUSTC="$(command -v rustc)" \
-  RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
-    RUSTFLAGS="$RELEASE_RUSTFLAGS" \
-    cargo zigbuild --locked --release "${EMITTER_CARGO_ARGS[@]}" \
+    cargo zigbuild --locked --release -p faber-bundle --bin faber-all \
+      --features prebuilt-clif-runtime \
       --target "$TRIPLE.$GLIBC_FLOOR"
 else
   RUSTC="$(command -v rustc)" \
   RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
     RUSTFLAGS="$RELEASE_RUSTFLAGS" \
-    cargo build --locked --release -p faber --bin faber \
-      --features full-targets,prebuilt-clif-runtime \
-      --target "$TRIPLE"
-  RUSTC="$(command -v rustc)" \
-  RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
-    RUSTFLAGS="$RELEASE_RUSTFLAGS" \
-    cargo build --locked --release "${EMITTER_CARGO_ARGS[@]}" \
+    cargo build --locked --release -p faber-bundle --bin faber-all \
+      --features prebuilt-clif-runtime \
       --target "$TRIPLE"
 fi
 
@@ -250,9 +224,7 @@ if [[ "$IS_WINDOWS" == true ]]; then
   EXE_SUFFIX=".exe"
 fi
 RELEASE_BIN_DIR="${CARGO_TARGET_DIR:-target}/$TRIPLE/release"
-BINARY="${RELEASE_BIN_DIR}/faber${EXE_SUFFIX}"  # a self-hosted runner keeps its warm target dir outside the checkout
-EMITTERS_STAGE="$SCRATCH/emitters"
-mkdir -p "$EMITTERS_STAGE"
+BINARY="${RELEASE_BIN_DIR}/faber-all${EXE_SUFFIX}"  # a self-hosted runner keeps its warm target dir outside the checkout
 
 check_glibc_floor() {
   local bin_path="$1"
@@ -274,26 +246,10 @@ esac
 "$BINARY" --version
 "$ROOT/scripta/scan-release-leakage" "$BINARY"
 
-for pkg in "${EMITTER_PACKAGES[@]}"; do
-  emitter_bin="${RELEASE_BIN_DIR}/${pkg}${EXE_SUFFIX}"
-  if [[ ! -f "$emitter_bin" ]]; then
-    echo "locked-release-build: missing built emitter binary: $emitter_bin" >&2
-    exit 1
-  fi
-  case "$TRIPLE" in
-    *-linux-gnu)
-      check_glibc_floor "$emitter_bin" ;;
-  esac
-  "$ROOT/scripta/scan-release-leakage" "$emitter_bin"
-  cp "$emitter_bin" "$EMITTERS_STAGE/${pkg}${EXE_SUFFIX}"
-  chmod 755 "$EMITTERS_STAGE/${pkg}${EXE_SUFFIX}" 2>/dev/null || true
-done
-
 "$PYTHON" scripta/assemble-dev-kit \
   --version "$VERSION" \
   --triple "$TRIPLE" \
   --binary "$BINARY" \
-  --emitters-dir "$EMITTERS_STAGE" \
   --out dist \
   --manifest "$SCRATCH"
 STAGING="dist/dev-kit-${VERSION}-${TRIPLE}"

@@ -5122,3 +5122,7 @@ pub mod document;
 pub mod loaded_adapter;
 pub mod package;
 pub mod protocol;
+
+pub mod in_process;
+/// Static in-process emitter plugin handle for registration in Faber binaries.
+pub static PLUGIN: in_process::Emitter = in_process::Emitter;

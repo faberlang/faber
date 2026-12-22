@@ -1,8 +1,8 @@
-//! Product policy and package orchestration shared by the `faber` CLI and library consumers.
+//! Product policy, package orchestration, and CLI runtime for `faber`.
 //!
 //! This library is named `faber_cli`. It owns input routing, library/locale discovery, package
-//! workflows, artifact postprocessing, reference rendering, and diagnostic exit classification.
-//! Command-line parsing and dispatch live in the binary's `cli` and `commands` modules, not here.
+//! workflows, artifact postprocessing, reference rendering, diagnostic exit classification, and
+//! the reusable [`run_cli`] entry point linked by `faber` and composable `faber-bundle` binaries.
 //! Compiler parsing, semantic analysis, coherent analyzed HIR, and validated MIR are owned by the
 //! module/program APIs exposed through `radix`; this layer supplies product policy to those APIs.
 //!
@@ -13,8 +13,13 @@
 //! library does not parse process arguments or start a compilation. Reader-locale selection,
 //! diagnostic-message locale selection, and backend availability are separate policies; none can
 //! be inferred from the presence of a module or a named target alone. Start with `package` for an
-//! end-to-end product workflow, or `explain` for a reference-only request.
+//! end-to-end product workflow, `explain` for a reference-only request, or [`run_cli`] to launch
+//! the CLI after registering any in-process emitters with `faber_emitter_api`.
 
+extern crate self as faber_cli;
+
+mod cli;
+mod commands;
 mod explain_locale;
 mod explain_render;
 // Shared with `build.rs` (which includes the same file); in the lib the code
@@ -126,8 +131,49 @@ pub fn package_not_yet(message: impl Into<String>) -> radix::module::diagnostics
     )
 }
 
+/// Run the `faber` command-line interface for the current process.
+///
+/// Restores default `SIGPIPE` handling on Unix, registers the linked CLIF runtime when `mir-clif`
+/// is enabled, and dispatches `std::env::args_os()` through the CLI command handlers. Callers that
+/// link in-process emitter libraries (such as `faber-bundle`) register them with
+/// `faber_emitter_api::register` before calling this entry point.
+///
+/// No error value is translated here: the dispatcher owns parse failures and unavailable commands,
+/// and each handler reports failure or terminates explicitly rather than returning it to the caller.
+pub fn run_cli() {
+    restore_default_sigpipe();
+    // The CLIF runtime is linked into this binary; hand its entry points to the compiler so
+    // build-time `praefixum` evaluation runs on the Cranelift JIT with the linked runtime.
+    #[cfg(feature = "mir-clif")]
+    package::register_clif_runtime();
+    commands::run();
+}
+
+/// Restore the default `SIGPIPE` disposition for the rest of the process.
+///
+/// The Rust runtime ignores `SIGPIPE` before `main`, so a reader that closes its end of a pipeline
+/// (`faber corpus list | head`) makes the next `println!` fail with `EPIPE`, which the print macros
+/// report as a panic and a backtrace on stderr. Restoring the default disposition ends the process
+/// on that first write to the closed pipe, the way other command-line tools leave a closed pipeline.
+#[cfg(unix)]
+fn restore_default_sigpipe() {
+    // SAFETY: `libc::signal` with `SIG_DFL` installs no handler and touches no memory; it only
+    // restores the disposition the kernel gives a newly executed process.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
+/// Outside Unix there is no `SIGPIPE` to restore; a closed pipe surfaces there as an ordinary
+/// write error instead.
+#[cfg(not(unix))]
+fn restore_default_sigpipe() {}
+
 #[cfg(test)]
 mod check_stdin_locale_test;
+#[cfg(all(test, feature = "hir-faber"))]
+#[path = "cli_test.rs"]
+mod cli_test;
 #[cfg(test)]
 mod diagnostic_explain_test;
 #[cfg(all(test, feature = "hir-faber"))]

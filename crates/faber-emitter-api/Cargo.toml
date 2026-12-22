@@ -1,0 +1,12 @@
+[package]
+name = "faber-emitter-api"
+version = "1.42.0"
+edition = "2024"
+description = "Zero-dependency in-process emitter plugin trait and registry for Faber"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]

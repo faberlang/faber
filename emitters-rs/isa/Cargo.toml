@@ -8,6 +8,7 @@ publish = false
 
 # Strictly LIR-only dependencies: zero radix-mir, zero Cranelift, zero LLVM.
 [dependencies]
+faber-emitter-api = { path = "../../crates/faber-emitter-api" }
 isa-aarch64 = { path = "crates/isa-aarch64" }
 isa-core = { path = "crates/isa-core" }
 isa-elf = { path = "crates/isa-elf" }

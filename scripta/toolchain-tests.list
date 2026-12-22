@@ -6,156 +6,156 @@
 # Found by scripta/test-spawn-audit (a normal run with logging stand-ins on PATH).
 corpus-matrix	--lib	exempla_e2e::common::tests::command_output_drains_stdout_and_stderr_concurrently
 corpus-matrix	--test e2e_harness	harness::common::tests::command_output_drains_stdout_and_stderr_concurrently
-faber	--bin faber	cli_test::check_air_json_machine_rows_are_versioned_and_complete
-faber	--bin faber	commands::check_air_test::air_exit_parity_with_plain_check
-faber	--bin faber	commands::check_air_test::air_report_marks_annotated_functions
-faber	--bin faber	commands::check_air_test::air_report_renders_three_verdicts
-faber	--bin faber	commands::check_air_test::air_report_splits_admissible_by_annotation
-faber	--bin faber	commands::check_air_test::annotated_diagnostics_byte_identical_with_and_without_air
-faber	--bin faber	commands::check_air_test::default_check_output_unchanged_without_flag
-faber	--bin faber	commands::check_air_test::package_shaped_input_with_air_is_unsupported
-faber	--bin faber	commands::check_library_test::check_library_cli_reports_selected_root
-faber	--bin faber	commands::check_library_test::check_library_cli_unknown_name_exits_nonzero
-faber	--bin faber	commands::check_test::check_default_prints_help_and_no_diagnostics_keeps_the_compact_form
-faber	--bin faber	commands::check_test::check_default_prints_one_explain_footer_for_the_first_error
-faber	--bin faber	commands::check_test::check_lower_accepts_a_program_that_lowers
-faber	--bin faber	commands::check_test::check_lower_accepts_a_single_command_cli_with_a_required_operand
-faber	--bin faber	commands::check_test::check_lower_accepts_a_subcommand_cli_without_argumenta
-faber	--bin faber	commands::check_test::check_lower_accepts_the_optional_parameter_exemplar
-faber	--bin faber	commands::check_test::check_lower_cannot_combine_with_air_or_permissive_or_stdin
-faber	--bin faber	commands::check_test::check_lower_diagnostics_mode_keeps_the_named_issue
-faber	--bin faber	commands::check_test::check_lower_lowers_each_module_of_a_package_without_an_entry
-faber	--bin faber	commands::check_test::check_lower_reports_a_program_that_checks_but_does_not_lower
-faber	--bin faber	commands::check_test::check_resolves_parent_relative_package_from_nested_cwd
-faber	--bin faber	commands::check_test::check_target_needs_a_path_not_stdin
-faber	--bin faber	commands::check_test::check_target_refuses_a_target_this_build_lacks
-faber	--bin faber	commands::check_test::check_target_refuses_what_the_target_policy_refuses
-faber	--bin faber	commands::check_test::check_target_reports_codegen_refusals_analysis_cannot_see
-faber	--bin faber	commands::check_test::plain_check_on_a_library_declaring_clif_keeps_the_library_contract
-faber	--bin faber	commands::check_test::run_build_and_format_print_help_by_default_and_omit_it_when_disabled
-faber	--bin faber	commands::check_test::single_file_check_honours_diagnostics_locale_override
-faber	--bin faber	commands::check_test::single_file_check_honours_reader_locale_override
-faber	--bin faber	commands::convert::inf_tests::convert_keeps_each_inf_spelling_across_locales
-faber	--bin faber	commands::convert::inf_tests::format_is_a_fixed_point_on_the_inf_spellings
-faber	--bin faber	commands::convert::tests::convert_acceptance_a2_flood_package_then_check_converted_package
-faber	--bin faber	commands::convert::tests::convert_canonicalizes_type_range_spacing_in_latin
-faber	--bin faber	commands::convert::tests::convert_check_passes_on_braced_future_annotation_example
-faber	--bin faber	commands::convert::tests::convert_counts_refused_files_and_never_writes_them
-faber	--bin faber	commands::convert::tests::convert_default_exits_0_when_nothing_would_change
-faber	--bin faber	commands::convert::tests::convert_default_writes_nothing_and_exits_1_on_drift
-faber	--bin faber	commands::convert::tests::convert_directory_resolves_each_source_locale_before_emitting_one_target
-faber	--bin faber	commands::convert::tests::convert_en_to_la_to_en_preserves_inline_comments
-faber	--bin faber	commands::convert::tests::convert_from_override_reads_mislabeled_english_source
-faber	--bin faber	commands::convert::tests::convert_generic_class_revalidates_constructor_fields
-faber	--bin faber	commands::convert::tests::convert_implet_orderable_revalidates_in_latin
-faber	--bin faber	commands::convert::tests::convert_imported_mutable_output_from_latin_to_english
-faber	--bin faber	commands::convert::tests::convert_interval_print_revalidates_stepped_value_in_latin
-faber	--bin faber	commands::convert::tests::convert_interval_stepped_value_revalidates_in_latin
-faber	--bin faber	commands::convert::tests::convert_keeps_hints_in_the_via_clause
-faber	--bin faber	commands::convert::tests::convert_la_emits_latin_surface
-faber	--bin faber	commands::convert::tests::convert_localizes
-faber	--bin faber	commands::convert::tests::convert_multi_file_kernel_package_then_check_converted_package
-faber	--bin faber	commands::convert::tests::convert_preserves_authored_type_forms_en_to_la
-faber	--bin faber	commands::convert::tests::convert_preserves_batch_and_legacy_all_identity_between_english_and_latin
-faber	--bin faber	commands::convert::tests::convert_preserves_batch_and_legacy_all_identity_between_english_and_vietnamese
-faber	--bin faber	commands::convert::tests::convert_preserves_suite_hooks_in_each_output_mode
-faber	--bin faber	commands::convert::tests::convert_preserves_template_application_sugar
-faber	--bin faber	commands::convert::tests::convert_preserves_three_way_list_forms_en_to_la
-faber	--bin faber	commands::convert::tests::convert_preserves_trapping_policy_word_spelling
-faber	--bin faber	commands::convert::tests::convert_rejects_the_retired_type_argument_hint_pointing_at_the_clause
-faber	--bin faber	commands::convert::tests::convert_resolves_imports_in_corpus_fixture
-faber	--bin faber	commands::convert::tests::convert_rewrites_frontmatter_to_target_locale
-faber	--bin faber	commands::convert::tests::convert_rewrites_locale_preserves_other_frontmatter_and_reparses
-faber	--bin faber	commands::convert::tests::convert_round_trip_retains_named_conversion_fn_en_la_en
-faber	--bin faber	commands::convert::tests::convert_simulation_drone_mission_package_then_check_converted_package
-faber	--bin faber	commands::convert::tests::convert_spells_the_via_clause_in_each_pack_and_reads_it_back
-faber	--bin faber	commands::convert::tests::convert_to_sparse_ar_stdout_command_exit_status_and_streams
-faber	--bin faber	commands::convert::tests::convert_uses_manifest_import_path_templates
-faber	--bin faber	commands::convert::tests::convert_stdin_to_english_localizes_latin_source
-faber	--bin faber	commands::convert::tests::convert_thai_localizes_surface
-faber	--bin faber	commands::convert::tests::convert_untagged_english_stdin_to_latin_without_from
-faber	--bin faber	commands::convert::tests::convert_write_changes_only_files_that_drift
-faber	--bin faber	commands::convert::tests::format_of_the_via_clause_is_a_fixpoint
-faber	--bin faber	commands::corpus::external::test::stale_emit_pin_runs_remaining_phases_on_child_and_product_routes
-faber	--bin faber --features private-tests	commands::corpus::runner_test::run_bounded_returns_output_when_child_and_pipes_close_promptly
-faber	--bin faber --features private-tests	commands::corpus::runner_test::run_bounded_times_out_when_a_descendant_holds_the_pipe_after_the_parent_exits
-faber	--bin faber --features private-tests,corpus-rust	commands::corpus::rust::test::cargo_failure_keeps_successful_member_runnable_with_relocated_target_dir
-faber	--bin faber --features private-tests,corpus-rust	commands::corpus::rust::test::workspace_build_timeout_is_one_leg_level_report
-faber	--bin faber	commands::cost_test::cli_cost_json_and_min_class_on_fixture
-faber	--bin faber	commands::doctor_test::doctor_cli_exits_zero_with_structural_keys
-faber	--bin faber	commands::doctor_test::doctor_cli_honors_explicit_library_home
-faber	--bin faber --features hir-fhir	commands::emit_test::single_file_emit_outputs_are_pinned_for_direct_targets
-faber	--bin faber	commands::format_test::convert_keeps_membership_glyphs_across_locales
-faber	--bin faber	commands::format_test::format_check_resolves_a_package_files_import_templates
-faber	--bin faber	commands::format_test::format_cli_comment_fixture_reparses
-faber	--bin faber	commands::format_test::format_cli_en_source_is_idempotent
-faber	--bin faber	commands::format_test::format_cli_en_source_keeps_english_types
-faber	--bin faber	commands::format_test::format_cli_formats_valid_imported_mut_call
-faber	--bin faber	commands::format_test::format_cli_keeps_the_in_place_numeric_twin
-faber	--bin faber	commands::format_test::format_cli_keeps_the_transpose_glyph
-faber	--bin faber	commands::format_test::format_cli_la_source_stays_latin
-faber	--bin faber	commands::format_test::format_cli_preserves_inline_comments_idempotently
-faber	--bin faber	commands::format_test::format_cli_round_trips_rounding_and_transpose_glyphs
-faber	--bin faber	commands::format_test::format_cli_still_refuses_read_only_imported_argument
-faber	--bin faber	commands::format_test::format_control_file_unchanged
-faber	--bin faber	commands::format_test::format_default_on_formatted_file_exits_zero
-faber	--bin faber	commands::format_test::format_default_reports_drift_and_writes_nothing
-faber	--bin faber	commands::format_test::format_legacy_format_table_fails_as_unknown_table
-faber	--bin faber	commands::format_test::format_preserves_suite_hooks_in_every_mode
-faber	--bin faber	commands::format_test::format_refuses_hook_loss
-faber	--bin faber	commands::format_test::format_refuses_top_level_statement_loss
-faber	--bin faber	commands::format_test::format_reindents_a_program_section_and_keeps_every_other_section
-faber	--bin faber	commands::format_test::format_resolves_norma_text_import_for_packages_and_single_files
-faber	--bin faber	commands::format_test::format_stdin_en_source_keeps_english_surface
-faber	--bin faber	commands::format_test::format_stdin_keeps_a_negated_glyph_membership_as_a_negation
-faber	--bin faber	commands::format_test::format_stdin_keeps_membership_glyphs_at_the_source_locale
-faber	--bin faber	commands::format_test::format_stdin_preserves_comments_in_expression_owned_blocks
-faber	--bin faber	commands::format_test::format_stdin_preserves_gradus_shaped_generic_tuple_labels
-faber	--bin faber	commands::format_test::format_stdin_preserves_named_tuple_labels_and_label_access
-faber	--bin faber	commands::format_test::format_stdin_roundtrip_matches_canonical_pipeline
-faber	--bin faber	commands::format_test::format_stdout_rejects_multiple_files
-faber	--bin faber	commands::format_test::format_text_modes_print_no_summary
-faber	--bin faber	commands::format_test::format_usage_errors_exit_sixty_four
-faber	--bin faber	commands::format_test::format_width_invalid_manifest_value_is_refused
-faber	--bin faber	commands::format_test::format_width_precedence_flag_then_manifest_then_none
-faber	--bin faber	commands::format_test::format_width_stdin_uses_only_the_flag
-faber	--bin faber	commands::format_test::format_without_paths_reports_the_current_directory
-faber	--bin faber	commands::format_test::format_write_counts_refused_files
-faber	--bin faber	commands::format_test::format_write_flag_writes_in_place
-faber	--bin faber	commands::format_test::format_write_writes_only_changed_files
-faber	--bin faber	commands::format_test::inline_comment_corpus_case_passes_format_check
-faber	--bin faber	commands::format_test::target_bound_import_exemplars_format_stdout_command_exit_status
-faber	--bin faber	commands::format_test::warning_only_exemplars_format_stdout_command_exit_status_and_streams
-faber	--bin faber	commands::mir_dump_test::corpus_emit_refuses_mir_document_target
-faber	--bin faber	commands::mir_dump_test::mir_emit_stdout_and_file_round_trip
-faber	--bin faber	commands::mir_dump_test::mir_keeps_a_files_own_frontmatter_locale
-faber	--bin faber	commands::mir_dump_test::mir_reads_plain_english_source_on_stdin
-faber	--bin faber	commands::mir_dump_test::mir_reads_plain_english_source_without_frontmatter
-faber	--bin faber	commands::perf::perf_test::fake_processes_run_in_rotating_interleaved_order
-faber	--bin faber	commands::regex_literal_format_test::format_la_regex_literal_is_idempotent
-faber	--bin faber --features private-tests	commands::run::tests::default_engine_fallback_tests::a_jit_compile_decline_is_refused_unless_reference_is_explicit
-faber	--bin faber --features private-tests	commands::run::tests::emitted_target_reference_device_refuses_threads_by_issue_name
-faber	--bin faber --features private-tests	commands::run::tests::route_stats_cli_device_run_follows_d4_without_the_retired_refusal
-faber	--bin faber --features private-tests	commands::run::tests::route_stats_manifest_device_run_follows_d4_without_the_retired_refusal
-faber	--bin faber --features private-tests	commands::run::tests::run_rejects_the_retired_backend_flag
-faber	--bin faber --features private-tests	commands::run::tests::run_reports_engine_for_explicit_clif_and_reference_routes
-faber	--bin faber --features private-tests	commands::run::tests::single_file_cli_run_binds_operands_after_double_dash
-faber	--bin faber --features private-tests	commands::run::tests::single_file_cli_run_missing_operand_refuses_by_name
-faber	--bin faber --features private-tests	commands::run::tests::single_file_exit_code_cli_expression
-faber	--bin faber --features private-tests	commands::run::tests::single_file_exit_code_literal
-faber	--bin faber --features private-tests	commands::run_stats_test::named_consumer_proof_discovers_hot_function_conversion_and_cursor_rows
-faber	--bin faber --features private-tests	commands::run_stats_test::pre_execution_and_single_source_failures_emit_no_artifact
-faber	--bin faber --features private-tests	commands::run_stats_test::runtime_error_emits_stats_before_cli_failure_for_both_sinks
-faber	--bin faber --features private-tests	commands::run_stats_test::success_stats_frames_output_and_writes_equivalent_dual_sink_artifact
-faber	--bin faber	commands::test_stats_test::list_with_stats_is_refused_without_artifact
-faber	--bin faber	commands::test_stats_test::success_stats_frames_after_report_and_writes_equivalent_file
-faber	--bin faber	commands::test_stats_test::unstatsed_test_emits_no_marker
-faber	--bin faber	commands::type_range_format_test::format_pads_policy_and_list_ranges_in_english
-faber	--bin faber	commands::type_range_format_test::format_pads_policy_and_list_ranges_in_latin
-faber	--bin faber	commands::typed_zero_format_test::convert_en_to_la_preserves_typed_zero
-faber	--bin faber	commands::typed_zero_format_test::format_en_typed_zero_is_idempotent
-faber	--bin faber	commands::typed_zero_format_test::format_la_typed_zero_is_idempotent
-faber	--bin faber	commands::typed_zero_format_test::format_optional_ranged_list_keeps_authored_bounds_and_is_idempotent
+faber	--lib	cli_test::check_air_json_machine_rows_are_versioned_and_complete
+faber	--lib	commands::check_air_test::air_exit_parity_with_plain_check
+faber	--lib	commands::check_air_test::air_report_marks_annotated_functions
+faber	--lib	commands::check_air_test::air_report_renders_three_verdicts
+faber	--lib	commands::check_air_test::air_report_splits_admissible_by_annotation
+faber	--lib	commands::check_air_test::annotated_diagnostics_byte_identical_with_and_without_air
+faber	--lib	commands::check_air_test::default_check_output_unchanged_without_flag
+faber	--lib	commands::check_air_test::package_shaped_input_with_air_is_unsupported
+faber	--lib	commands::check_library_test::check_library_cli_reports_selected_root
+faber	--lib	commands::check_library_test::check_library_cli_unknown_name_exits_nonzero
+faber	--lib	commands::check_test::check_default_prints_help_and_no_diagnostics_keeps_the_compact_form
+faber	--lib	commands::check_test::check_default_prints_one_explain_footer_for_the_first_error
+faber	--lib	commands::check_test::check_lower_accepts_a_program_that_lowers
+faber	--lib	commands::check_test::check_lower_accepts_a_single_command_cli_with_a_required_operand
+faber	--lib	commands::check_test::check_lower_accepts_a_subcommand_cli_without_argumenta
+faber	--lib	commands::check_test::check_lower_accepts_the_optional_parameter_exemplar
+faber	--lib	commands::check_test::check_lower_cannot_combine_with_air_or_permissive_or_stdin
+faber	--lib	commands::check_test::check_lower_diagnostics_mode_keeps_the_named_issue
+faber	--lib	commands::check_test::check_lower_lowers_each_module_of_a_package_without_an_entry
+faber	--lib	commands::check_test::check_lower_reports_a_program_that_checks_but_does_not_lower
+faber	--lib	commands::check_test::check_resolves_parent_relative_package_from_nested_cwd
+faber	--lib	commands::check_test::check_target_needs_a_path_not_stdin
+faber	--lib	commands::check_test::check_target_refuses_a_target_this_build_lacks
+faber	--lib	commands::check_test::check_target_refuses_what_the_target_policy_refuses
+faber	--lib	commands::check_test::check_target_reports_codegen_refusals_analysis_cannot_see
+faber	--lib	commands::check_test::plain_check_on_a_library_declaring_clif_keeps_the_library_contract
+faber	--lib	commands::check_test::run_build_and_format_print_help_by_default_and_omit_it_when_disabled
+faber	--lib	commands::check_test::single_file_check_honours_diagnostics_locale_override
+faber	--lib	commands::check_test::single_file_check_honours_reader_locale_override
+faber	--lib	commands::convert::inf_tests::convert_keeps_each_inf_spelling_across_locales
+faber	--lib	commands::convert::inf_tests::format_is_a_fixed_point_on_the_inf_spellings
+faber	--lib	commands::convert::tests::convert_acceptance_a2_flood_package_then_check_converted_package
+faber	--lib	commands::convert::tests::convert_canonicalizes_type_range_spacing_in_latin
+faber	--lib	commands::convert::tests::convert_check_passes_on_braced_future_annotation_example
+faber	--lib	commands::convert::tests::convert_counts_refused_files_and_never_writes_them
+faber	--lib	commands::convert::tests::convert_default_exits_0_when_nothing_would_change
+faber	--lib	commands::convert::tests::convert_default_writes_nothing_and_exits_1_on_drift
+faber	--lib	commands::convert::tests::convert_directory_resolves_each_source_locale_before_emitting_one_target
+faber	--lib	commands::convert::tests::convert_en_to_la_to_en_preserves_inline_comments
+faber	--lib	commands::convert::tests::convert_from_override_reads_mislabeled_english_source
+faber	--lib	commands::convert::tests::convert_generic_class_revalidates_constructor_fields
+faber	--lib	commands::convert::tests::convert_implet_orderable_revalidates_in_latin
+faber	--lib	commands::convert::tests::convert_imported_mutable_output_from_latin_to_english
+faber	--lib	commands::convert::tests::convert_interval_print_revalidates_stepped_value_in_latin
+faber	--lib	commands::convert::tests::convert_interval_stepped_value_revalidates_in_latin
+faber	--lib	commands::convert::tests::convert_keeps_hints_in_the_via_clause
+faber	--lib	commands::convert::tests::convert_la_emits_latin_surface
+faber	--lib	commands::convert::tests::convert_localizes
+faber	--lib	commands::convert::tests::convert_multi_file_kernel_package_then_check_converted_package
+faber	--lib	commands::convert::tests::convert_preserves_authored_type_forms_en_to_la
+faber	--lib	commands::convert::tests::convert_preserves_batch_and_legacy_all_identity_between_english_and_latin
+faber	--lib	commands::convert::tests::convert_preserves_batch_and_legacy_all_identity_between_english_and_vietnamese
+faber	--lib	commands::convert::tests::convert_preserves_suite_hooks_in_each_output_mode
+faber	--lib	commands::convert::tests::convert_preserves_template_application_sugar
+faber	--lib	commands::convert::tests::convert_preserves_three_way_list_forms_en_to_la
+faber	--lib	commands::convert::tests::convert_preserves_trapping_policy_word_spelling
+faber	--lib	commands::convert::tests::convert_rejects_the_retired_type_argument_hint_pointing_at_the_clause
+faber	--lib	commands::convert::tests::convert_resolves_imports_in_corpus_fixture
+faber	--lib	commands::convert::tests::convert_rewrites_frontmatter_to_target_locale
+faber	--lib	commands::convert::tests::convert_rewrites_locale_preserves_other_frontmatter_and_reparses
+faber	--lib	commands::convert::tests::convert_round_trip_retains_named_conversion_fn_en_la_en
+faber	--lib	commands::convert::tests::convert_simulation_drone_mission_package_then_check_converted_package
+faber	--lib	commands::convert::tests::convert_spells_the_via_clause_in_each_pack_and_reads_it_back
+faber	--lib	commands::convert::tests::convert_to_sparse_ar_stdout_command_exit_status_and_streams
+faber	--lib	commands::convert::tests::convert_uses_manifest_import_path_templates
+faber	--lib	commands::convert::tests::convert_stdin_to_english_localizes_latin_source
+faber	--lib	commands::convert::tests::convert_thai_localizes_surface
+faber	--lib	commands::convert::tests::convert_untagged_english_stdin_to_latin_without_from
+faber	--lib	commands::convert::tests::convert_write_changes_only_files_that_drift
+faber	--lib	commands::convert::tests::format_of_the_via_clause_is_a_fixpoint
+faber	--lib	commands::corpus::external::test::stale_emit_pin_runs_remaining_phases_on_child_and_product_routes
+faber	--lib --features private-tests	commands::corpus::runner_test::run_bounded_returns_output_when_child_and_pipes_close_promptly
+faber	--lib --features private-tests	commands::corpus::runner_test::run_bounded_times_out_when_a_descendant_holds_the_pipe_after_the_parent_exits
+faber	--lib --features private-tests,corpus-rust	commands::corpus::rust::test::cargo_failure_keeps_successful_member_runnable_with_relocated_target_dir
+faber	--lib --features private-tests,corpus-rust	commands::corpus::rust::test::workspace_build_timeout_is_one_leg_level_report
+faber	--lib	commands::cost_test::cli_cost_json_and_min_class_on_fixture
+faber	--lib	commands::doctor_test::doctor_cli_exits_zero_with_structural_keys
+faber	--lib	commands::doctor_test::doctor_cli_honors_explicit_library_home
+faber	--lib --features hir-fhir	commands::emit_test::single_file_emit_outputs_are_pinned_for_direct_targets
+faber	--lib	commands::format_test::convert_keeps_membership_glyphs_across_locales
+faber	--lib	commands::format_test::format_check_resolves_a_package_files_import_templates
+faber	--lib	commands::format_test::format_cli_comment_fixture_reparses
+faber	--lib	commands::format_test::format_cli_en_source_is_idempotent
+faber	--lib	commands::format_test::format_cli_en_source_keeps_english_types
+faber	--lib	commands::format_test::format_cli_formats_valid_imported_mut_call
+faber	--lib	commands::format_test::format_cli_keeps_the_in_place_numeric_twin
+faber	--lib	commands::format_test::format_cli_keeps_the_transpose_glyph
+faber	--lib	commands::format_test::format_cli_la_source_stays_latin
+faber	--lib	commands::format_test::format_cli_preserves_inline_comments_idempotently
+faber	--lib	commands::format_test::format_cli_round_trips_rounding_and_transpose_glyphs
+faber	--lib	commands::format_test::format_cli_still_refuses_read_only_imported_argument
+faber	--lib	commands::format_test::format_control_file_unchanged
+faber	--lib	commands::format_test::format_default_on_formatted_file_exits_zero
+faber	--lib	commands::format_test::format_default_reports_drift_and_writes_nothing
+faber	--lib	commands::format_test::format_legacy_format_table_fails_as_unknown_table
+faber	--lib	commands::format_test::format_preserves_suite_hooks_in_every_mode
+faber	--lib	commands::format_test::format_refuses_hook_loss
+faber	--lib	commands::format_test::format_refuses_top_level_statement_loss
+faber	--lib	commands::format_test::format_reindents_a_program_section_and_keeps_every_other_section
+faber	--lib	commands::format_test::format_resolves_norma_text_import_for_packages_and_single_files
+faber	--lib	commands::format_test::format_stdin_en_source_keeps_english_surface
+faber	--lib	commands::format_test::format_stdin_keeps_a_negated_glyph_membership_as_a_negation
+faber	--lib	commands::format_test::format_stdin_keeps_membership_glyphs_at_the_source_locale
+faber	--lib	commands::format_test::format_stdin_preserves_comments_in_expression_owned_blocks
+faber	--lib	commands::format_test::format_stdin_preserves_gradus_shaped_generic_tuple_labels
+faber	--lib	commands::format_test::format_stdin_preserves_named_tuple_labels_and_label_access
+faber	--lib	commands::format_test::format_stdin_roundtrip_matches_canonical_pipeline
+faber	--lib	commands::format_test::format_stdout_rejects_multiple_files
+faber	--lib	commands::format_test::format_text_modes_print_no_summary
+faber	--lib	commands::format_test::format_usage_errors_exit_sixty_four
+faber	--lib	commands::format_test::format_width_invalid_manifest_value_is_refused
+faber	--lib	commands::format_test::format_width_precedence_flag_then_manifest_then_none
+faber	--lib	commands::format_test::format_width_stdin_uses_only_the_flag
+faber	--lib	commands::format_test::format_without_paths_reports_the_current_directory
+faber	--lib	commands::format_test::format_write_counts_refused_files
+faber	--lib	commands::format_test::format_write_flag_writes_in_place
+faber	--lib	commands::format_test::format_write_writes_only_changed_files
+faber	--lib	commands::format_test::inline_comment_corpus_case_passes_format_check
+faber	--lib	commands::format_test::target_bound_import_exemplars_format_stdout_command_exit_status
+faber	--lib	commands::format_test::warning_only_exemplars_format_stdout_command_exit_status_and_streams
+faber	--lib	commands::mir_dump_test::corpus_emit_refuses_mir_document_target
+faber	--lib	commands::mir_dump_test::mir_emit_stdout_and_file_round_trip
+faber	--lib	commands::mir_dump_test::mir_keeps_a_files_own_frontmatter_locale
+faber	--lib	commands::mir_dump_test::mir_reads_plain_english_source_on_stdin
+faber	--lib	commands::mir_dump_test::mir_reads_plain_english_source_without_frontmatter
+faber	--lib	commands::perf::perf_test::fake_processes_run_in_rotating_interleaved_order
+faber	--lib	commands::regex_literal_format_test::format_la_regex_literal_is_idempotent
+faber	--lib --features private-tests	commands::run::tests::default_engine_fallback_tests::a_jit_compile_decline_is_refused_unless_reference_is_explicit
+faber	--lib --features private-tests	commands::run::tests::emitted_target_reference_device_refuses_threads_by_issue_name
+faber	--lib --features private-tests	commands::run::tests::route_stats_cli_device_run_follows_d4_without_the_retired_refusal
+faber	--lib --features private-tests	commands::run::tests::route_stats_manifest_device_run_follows_d4_without_the_retired_refusal
+faber	--lib --features private-tests	commands::run::tests::run_rejects_the_retired_backend_flag
+faber	--lib --features private-tests	commands::run::tests::run_reports_engine_for_explicit_clif_and_reference_routes
+faber	--lib --features private-tests	commands::run::tests::single_file_cli_run_binds_operands_after_double_dash
+faber	--lib --features private-tests	commands::run::tests::single_file_cli_run_missing_operand_refuses_by_name
+faber	--lib --features private-tests	commands::run::tests::single_file_exit_code_cli_expression
+faber	--lib --features private-tests	commands::run::tests::single_file_exit_code_literal
+faber	--lib --features private-tests	commands::run_stats_test::named_consumer_proof_discovers_hot_function_conversion_and_cursor_rows
+faber	--lib --features private-tests	commands::run_stats_test::pre_execution_and_single_source_failures_emit_no_artifact
+faber	--lib --features private-tests	commands::run_stats_test::runtime_error_emits_stats_before_cli_failure_for_both_sinks
+faber	--lib --features private-tests	commands::run_stats_test::success_stats_frames_output_and_writes_equivalent_dual_sink_artifact
+faber	--lib	commands::test_stats_test::list_with_stats_is_refused_without_artifact
+faber	--lib	commands::test_stats_test::success_stats_frames_after_report_and_writes_equivalent_file
+faber	--lib	commands::test_stats_test::unstatsed_test_emits_no_marker
+faber	--lib	commands::type_range_format_test::format_pads_policy_and_list_ranges_in_english
+faber	--lib	commands::type_range_format_test::format_pads_policy_and_list_ranges_in_latin
+faber	--lib	commands::typed_zero_format_test::convert_en_to_la_preserves_typed_zero
+faber	--lib	commands::typed_zero_format_test::format_en_typed_zero_is_idempotent
+faber	--lib	commands::typed_zero_format_test::format_la_typed_zero_is_idempotent
+faber	--lib	commands::typed_zero_format_test::format_optional_ranged_list_keeps_authored_bounds_and_is_idempotent
 faber	--test corpus_cli --features private-tests,corpus-rust	corpus_embedded_only_rust_builds_against_materialized_runtime
 faber	--test corpus_cli --features private-tests	corpus_external_recipe_builds_and_checks_the_program_sections
 faber	--test corpus_cli --features private-tests	corpus_external_target_forwards_case_specific_arguments

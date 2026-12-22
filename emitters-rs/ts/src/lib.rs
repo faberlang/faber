@@ -82,3 +82,7 @@ mod target_import_test;
 #[cfg(test)]
 #[path = "target_import_transfer_test.rs"]
 mod target_import_transfer_test;
+
+pub mod in_process;
+/// Static in-process emitter plugin handle for registration in Faber binaries.
+pub static PLUGIN: in_process::Emitter = in_process::Emitter;

@@ -10,9 +10,11 @@ mod discovery;
 mod exit_status;
 
 pub use discovery::{
-    Discovered, TOOLCHAIN_DIR_ENV, canonical_exe_parent_root, canonical_external_target, discover,
-    discover_in, is_executable, search_dirs, search_dirs_from, valid_name,
+    Discovered, TOOLCHAIN_DIR_ENV, canonical_exe_parent_root, canonical_external_target,
+    development_links_dir, discover, discover_in, in_process_emitter, in_process_path,
+    is_executable, search_dirs, search_dirs_from, valid_name,
 };
+pub use faber_emitter_api;
 
 use std::io::Write;
 use std::path::Path;
@@ -1685,30 +1687,54 @@ impl Refusal {
 
 /// Run `<plugin> capabilities` and validate the descriptor against the requested target name.
 pub fn capabilities(path: &Path, expected_target: &str) -> Result<Capabilities, Failure> {
-    let output = Command::new(path)
-        .arg("capabilities")
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| {
-            Failure::new(
-                crate::exit_status::UNAVAILABLE,
-                format!("cannot run `{} capabilities`: {error}", path.display()),
-            )
-        })?;
-    let refused = render_plugin_stderr(&output.stderr)
-        .map_err(|error| format!("cannot write plugin diagnostics: {error}"))?;
-    if !output.status.success() || refused {
-        return Err(Failure::new(
+    let (success, status_code, status_label, stdout, stderr) = if let Some(emitter) =
+        in_process_emitter(path)
+    {
+        let output = faber_emitter_api::invoke_bytes(emitter, &["capabilities".to_owned()], &[]);
+        (
+            output.success(),
+            output.status,
+            format!("exit status: {}", output.status),
+            output.stdout,
+            output.stderr,
+        )
+    } else {
+        let output = Command::new(path)
+            .arg("capabilities")
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| {
+                Failure::new(
+                    crate::exit_status::UNAVAILABLE,
+                    format!("cannot run `{} capabilities`: {error}", path.display()),
+                )
+            })?;
+        (
+            output.status.success(),
             child_failure_status(output.status),
+            output.status.to_string(),
+            output.stdout,
+            output.stderr,
+        )
+    };
+    let refused = render_plugin_stderr(&stderr)
+        .map_err(|error| format!("cannot write plugin diagnostics: {error}"))?;
+    if !success || refused {
+        let code = if status_code == 0 {
+            crate::exit_status::SOFTWARE
+        } else {
+            status_code
+        };
+        return Err(Failure::new(
+            code,
             format!(
-                "`{} capabilities` failed ({}){}",
+                "`{} capabilities` failed ({status_label}){}",
                 path.display(),
-                output.status,
                 if refused { " (plugin refusal)" } else { "" }
             ),
         ));
     }
-    let caps: Capabilities = serde_json::from_slice(&output.stdout).map_err(|error| {
+    let caps: Capabilities = serde_json::from_slice(&stdout).map_err(|error| {
         format!(
             "invalid capabilities JSON from `{}`: {error}",
             path.display()
@@ -1956,17 +1982,21 @@ pub fn render_plugin_stderr(stderr: &[u8]) -> std::io::Result<bool> {
     Ok(refused)
 }
 
-pub fn child_failure_status(status: std::process::ExitStatus) -> i32 {
+/// Map a plugin process exit code (or `None` when terminated by signal) to a `faber` exit code.
+#[must_use]
+pub fn plugin_exit_failure_status(code: Option<i32>) -> i32 {
     use crate::exit_status::{
         CANT_CREATE, CONFIG, DATA_ERROR, NO_INPUT, SOFTWARE, UNAVAILABLE, USAGE,
     };
-    status
-        .code()
-        .filter(|code| {
-            matches!(
-                *code,
-                USAGE | DATA_ERROR | NO_INPUT | UNAVAILABLE | SOFTWARE | CANT_CREATE | CONFIG
-            )
-        })
-        .unwrap_or(SOFTWARE)
+    code.filter(|code| {
+        matches!(
+            *code,
+            USAGE | DATA_ERROR | NO_INPUT | UNAVAILABLE | SOFTWARE | CANT_CREATE | CONFIG
+        )
+    })
+    .unwrap_or(SOFTWARE)
+}
+
+pub fn child_failure_status(status: std::process::ExitStatus) -> i32 {
+    plugin_exit_failure_status(status.code())
 }

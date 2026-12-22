@@ -171,3 +171,7 @@ fn c_sym_name(obj_sym: &str, arch: TargetArch) -> String {
         TargetArch::X86_64Linux => obj_sym.to_owned(),
     }
 }
+
+pub mod in_process;
+/// Static in-process emitter plugin handle for registration in Faber binaries.
+pub static PLUGIN: in_process::Emitter = in_process::Emitter;

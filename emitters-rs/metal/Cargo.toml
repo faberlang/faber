@@ -9,6 +9,7 @@ publish = false
 # Strictly KIR-only dependencies from public faberlang/faber:
 # zero MIR, zero LLVM, zero parser/semantic frontend, zero Metal runtime.
 [dependencies]
+faber-emitter-api = { path = "../../crates/faber-emitter-api" }
 radix-kir = { path = "../../crates/radix-kir" }
 radix-kir-math = { path = "../../crates/radix-kir-math" }
 serde = { version = "1", features = ["derive"] }

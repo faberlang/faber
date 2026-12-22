@@ -697,6 +697,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "faber-bundle"
+version = "1.42.0"
+dependencies = [
+ "faber",
+ "faber-emit-amd",
+ "faber-emit-c",
+ "faber-emit-cuda",
+ "faber-emit-go",
+ "faber-emit-isa",
+ "faber-emit-metal",
+ "faber-emit-python",
+ "faber-emit-rust",
+ "faber-emit-swift",
+ "faber-emit-ts",
+ "faber-emitter-api",
+]
+
+[[package]]
 name = "faber-device-runtime"
 version = "1.38.0"
 dependencies = [
@@ -766,6 +784,7 @@ dependencies = [
 name = "faber-emit-amd"
 version = "1.42.0"
 dependencies = [
+ "faber-emitter-api",
  "radix-amd-gfx942",
  "radix-kir",
  "radix-kir-llvm",
@@ -778,6 +797,7 @@ dependencies = [
 name = "faber-emit-c"
 version = "1.42.0"
 dependencies = [
+ "faber-emitter-api",
  "handroll",
  "radix-codegen-shared",
  "radix-diagnostics",
@@ -798,6 +818,7 @@ dependencies = [
 name = "faber-emit-cuda"
 version = "1.42.0"
 dependencies = [
+ "faber-emitter-api",
  "radix-hir",
  "radix-kir",
  "radix-kir-lower",
@@ -818,6 +839,7 @@ dependencies = [
 name = "faber-emit-go"
 version = "1.42.0"
 dependencies = [
+ "faber-emitter-api",
  "handroll",
  "radix-codegen-shared",
  "radix-diagnostics",
@@ -839,6 +861,7 @@ dependencies = [
 name = "faber-emit-isa"
 version = "1.42.0"
 dependencies = [
+ "faber-emitter-api",
  "isa-aarch64",
  "isa-core",
  "isa-elf",
@@ -855,6 +878,7 @@ dependencies = [
 name = "faber-emit-metal"
 version = "1.42.0"
 dependencies = [
+ "faber-emitter-api",
  "radix-hir",
  "radix-kir",
  "radix-kir-lower",
@@ -871,6 +895,7 @@ dependencies = [
 name = "faber-emit-python"
 version = "1.42.0"
 dependencies = [
+ "faber-emitter-api",
  "handroll",
  "radix-codegen-shared",
  "radix-diagnostics",
@@ -891,6 +916,7 @@ dependencies = [
 name = "faber-emit-rust"
 version = "1.42.0"
 dependencies = [
+ "faber-emitter-api",
  "handroll",
  "radix-codegen-shared",
  "radix-diagnostics",
@@ -912,6 +938,7 @@ dependencies = [
 name = "faber-emit-swift"
 version = "1.42.0"
 dependencies = [
+ "faber-emitter-api",
  "handroll",
  "radix-codegen-shared",
  "radix-diagnostics",
@@ -932,6 +959,7 @@ dependencies = [
 name = "faber-emit-ts"
 version = "1.42.0"
 dependencies = [
+ "faber-emitter-api",
  "handroll",
  "radix-codegen-shared",
  "radix-diagnostics",
@@ -949,9 +977,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "faber-emitter-api"
+version = "1.42.0"
+
+[[package]]
 name = "faber-emitter-protocol"
 version = "1.38.0"
 dependencies = [
+ "faber-emitter-api",
  "radix",
  "radix-codegen-shared",
  "radix-hir-fhir",

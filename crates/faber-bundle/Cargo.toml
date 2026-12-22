@@ -1,0 +1,62 @@
+[package]
+name = "faber-bundle"
+version = "1.42.0"
+edition = "2024"
+description = "Composable single-binary Faber CLI with in-process emitter libraries"
+license = "MIT OR Apache-2.0"
+homepage = "https://faberlang.org"
+repository = "https://github.com/faberlang/faber"
+
+[[bin]]
+name = "faber-stage1"
+path = "src/stage1.rs"
+required-features = ["emit-rust"]
+
+[[bin]]
+name = "faber-all"
+path = "src/all.rs"
+
+[dependencies]
+faber = { path = "../faber", default-features = false, features = ["full-targets"] }
+faber-emitter-api = { path = "../faber-emitter-api" }
+faber-emit-amd = { path = "../../emitters-rs/amd", optional = true }
+faber-emit-c = { path = "../../emitters-rs/c", optional = true }
+faber-emit-cuda = { path = "../../emitters-rs/cuda", optional = true }
+faber-emit-go = { path = "../../emitters-rs/go", optional = true }
+faber-emit-isa = { path = "../../emitters-rs/isa", optional = true }
+faber-emit-metal = { path = "../../emitters-rs/metal", optional = true }
+faber-emit-python = { path = "../../emitters-rs/python", optional = true }
+faber-emit-rust = { path = "../../emitters-rs/rust", optional = true }
+faber-emit-swift = { path = "../../emitters-rs/swift", optional = true }
+faber-emit-ts = { path = "../../emitters-rs/ts", optional = true }
+
+[features]
+default = ["all-rs-emitters"]
+# Forward the prebuilt CLIF archive toggle to `faber` so release and dev builds
+# can match Stage-1 and Stage-2 feature sets identically for `.rlib` reuse.
+prebuilt-clif-runtime = ["faber/prebuilt-clif-runtime"]
+emit-amd = ["dep:faber-emit-amd"]
+emit-c = ["dep:faber-emit-c"]
+emit-cuda = ["dep:faber-emit-cuda"]
+emit-go = ["dep:faber-emit-go"]
+emit-isa = ["dep:faber-emit-isa"]
+emit-metal = ["dep:faber-emit-metal"]
+emit-python = ["dep:faber-emit-python"]
+emit-rust = ["dep:faber-emit-rust"]
+emit-swift = ["dep:faber-emit-swift"]
+emit-ts = ["dep:faber-emit-ts"]
+all-rs-emitters = [
+    "emit-amd",
+    "emit-c",
+    "emit-cuda",
+    "emit-go",
+    "emit-isa",
+    "emit-metal",
+    "emit-python",
+    "emit-rust",
+    "emit-swift",
+    "emit-ts",
+]
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
