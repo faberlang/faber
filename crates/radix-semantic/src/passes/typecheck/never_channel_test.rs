@@ -98,9 +98,9 @@ fn omitted_and_empty_channel_reject_throw_with_same_diagnostic() {
 fn generic_promise_with_empty_error_specializes_to_infallible() {
     let result = analyze_source_la(
         "typus Empty = numquam\n\
-         functio identity<E>(fiet<numerus ⇥ E> p) → fiet<numerus ⇥ E> { redde p }\n\
+         functio identity<E>(fiet<signatus ⇥ E> p) → fiet<signatus ⇥ E> { redde p }\n\
          functio caller(fiet<signatus> p) → fiet<signatus> { redde identity<Empty>(p) }\n\
-         functio failable(fiet<numerus ⇥ textus> p) → fiet<numerus ⇥ textus> { redde identity<textus>(p) }\n",
+         functio failable(fiet<signatus ⇥ textus> p) → fiet<signatus ⇥ textus> { redde identity<textus>(p) }\n",
     );
     assert!(result.is_ok(), "{:?}", result.diagnostics);
 }
@@ -162,10 +162,10 @@ fn generic_body_tensor_element_cannot_specialize_to_never() {
 #[test]
 fn inferred_promise_error_uses_never_only_without_an_inhabited_witness() {
     let result = analyze_source_la(
-        "functio choose<E>(fiet<numerus ⇥ E> first, fiet<numerus ⇥ E> second) → signatus ⇥ E { redde 1 }
+        "functio choose<E>(fiet<signatus ⇥ E> first, fiet<signatus ⇥ E> second) → signatus ⇥ E { redde 1 }
          functio infallible(fiet<signatus> p) → signatus { redde choose(p, p) }
-         functio left(fiet<signatus> p, fiet<numerus ⇥ textus> q) → signatus ⇥ textus { redde choose(q, p) }
-         functio right(fiet<signatus> p, fiet<numerus ⇥ textus> q) → signatus ⇥ textus { redde choose(p, q) }",
+         functio left(fiet<signatus> p, fiet<signatus ⇥ textus> q) → signatus ⇥ textus { redde choose(q, p) }
+         functio right(fiet<signatus> p, fiet<signatus ⇥ textus> q) → signatus ⇥ textus { redde choose(p, q) }",
     );
     let actual: Vec<_> = result
         .types

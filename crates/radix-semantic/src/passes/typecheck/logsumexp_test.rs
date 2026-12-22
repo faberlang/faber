@@ -4,9 +4,9 @@ use radix_hir::{HirExpression, HirExpressionKind, HirLiteral};
 
 fn source(locale: &str, element: &str, result: &str, args: &str) -> String {
     let (function, integer, ret) = if locale == "en" {
-        ("fn", "int", "return")
+        ("fn", "signed", "return")
     } else {
-        ("functio", "numerus", "redde")
+        ("functio", "signatus", "redde")
     };
     format!(
         "{function} reduced(tensor<{element}, [2, 3, 4]> x, {integer} k) → {result} {{ {ret} x.logsumexp({args}) }}"

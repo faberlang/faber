@@ -172,7 +172,7 @@ fn construct_non_extent_type_is_refused_by_name() {
     // The parser claim never fires for scalar type keywords (no `[`), so
     // `int x ← int` keeps its existing named refusal (`NameNotValue`); a
     // bare width marker without a shape is not a constructor.
-    let found = diagnostic_ids("fn main() {\n    let signed x ← int\n}\n");
+    let found = diagnostic_ids("fn main() {\n    let signed x ← signed\n}\n");
     assert!(
         found.contains(&DiagnosticId::NameNotValue),
         "expected NameNotValue for scalar type in value position, got: {found:?}"

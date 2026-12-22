@@ -195,7 +195,7 @@ fn word_source_stores_into_plain_int() {
     let (stores, _) = stores_of(plus_zero);
     assert!(
         stores.is_empty(),
-        "an exact `s + 0` into `numerus` needs no node"
+        "an exact `s + 0` into `signatus` needs no node"
     );
 }
 

@@ -99,7 +99,7 @@ fn awaited_name_hole_is_not_an_unused_binding() {
 #[test]
 fn variant_payload_name_holes_bind_nothing_and_may_repeat() {
     let result = analyze_source_la(
-        "discretio Forma {\nRectum {\nnumerus w\nnumerus h\n},\nPunctum\n}\nfunctio main() → vacuum {\nsit Forma f ← finge Rectum { w = 3, h = 4 } ∷ Forma\ndiscerne f {\ncasu Rectum sit ?, h { nota h }\ncasu Punctum { tacet }\n}\ndiscerne f {\ncasu Rectum sit ?, ? { tacet }\ncasu Punctum { tacet }\n}\n}\n",
+        "discretio Forma {\nRectum {\nsignatus w\nsignatus h\n},\nPunctum\n}\nfunctio main() → vacuum {\nsit Forma f ← finge Rectum { w = 3, h = 4 } ∷ Forma\ndiscerne f {\ncasu Rectum sit ?, h { nota h }\ncasu Punctum { tacet }\n}\ndiscerne f {\ncasu Rectum sit ?, ? { tacet }\ncasu Punctum { tacet }\n}\n}\n",
     );
     assert!(
         result.success(),

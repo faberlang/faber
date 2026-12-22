@@ -39,7 +39,7 @@ impl KeywordPack for CoalesceLocale {
     fn type_latin_key(&self, text: &str) -> Option<&str> {
         if self.english {
             match text {
-                "int" => Some("numerus"),
+                "signed" => Some("signatus"),
                 "list" => Some("lista"),
                 "tensor" => Some("tensor"),
                 // The null type is a pack type row, never the null value word.
@@ -48,7 +48,7 @@ impl KeywordPack for CoalesceLocale {
             }
         } else {
             match text {
-                "numerus" => Some("numerus"),
+                "signatus" => Some("signatus"),
                 "lista" => Some("lista"),
                 "tensor" => Some("tensor"),
                 "nihil" => Some("nihil"),
@@ -117,9 +117,9 @@ impl KeywordSurface for CoalesceLocale {
         match kind {
             TypeBindingKind::Primitive(Primitive::Int) => {
                 if self.english {
-                    "int"
+                    "signed"
                 } else {
-                    "numerus"
+                    "signatus"
                 }
             }
             // The null type word: `none` (en) / `nihil` (la).

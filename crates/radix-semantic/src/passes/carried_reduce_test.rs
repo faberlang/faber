@@ -990,8 +990,8 @@ fn carried_reduce_refuses_unbounded_record_field() {
     let fixture = analyze_source_en(
         r"
 main {
-    let record<history: list<signed>, count: int> initial ← { history = [1], count = 0 }
-    let record<history: list<signed>, count: int> result ← reduce exclusive 3 carry initial as state let i {
+    let record<history: list<signed>, count: signed> initial ← { history = [1], count = 0 }
+    let record<history: list<signed>, count: signed> result ← reduce exclusive 3 carry initial as state let i {
         return { history = state.history, count = state.count + i }
     }
 }
@@ -1066,7 +1066,7 @@ fn carried_reduce_unbounded_aliased_record_fields() {
     let result = analyze_source_en(
         r"
 type History = list<signed>
-type State = record<history: History, count: int>
+type State = record<history: History, count: signed>
 main {
     let State initial ← { history = [1], count = 0 }
     let State result ← reduce exclusive 3 carry initial as state let i {
@@ -1091,7 +1091,7 @@ main {
     assert_ok_en(
         r"
 type History = list<signed, size 1 … 4>
-type State = record<history: History, count: int>
+type State = record<history: History, count: signed>
 main {
     let State initial ← { history = [1], count = 0 }
     let State result ← reduce exclusive 3 carry initial as state let i {

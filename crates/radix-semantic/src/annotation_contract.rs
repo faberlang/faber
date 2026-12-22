@@ -142,7 +142,7 @@ impl ContractFieldType {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Text => Primitive::String.canonical_name(),
-            Self::Int => Primitive::Int.canonical_name(),
+            Self::Int => Primitive::Signed.canonical_name(),
             Self::Float => Primitive::Float.canonical_name(),
             Self::Bool => Primitive::Bool.canonical_name(),
         }

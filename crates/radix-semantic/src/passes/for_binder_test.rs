@@ -31,7 +31,7 @@ functio arrays(lista<signatus> ys) → vacuum {
     }
 }
 
-functio maps(tabula<textus, numerus> values) → vacuum {
+functio maps(tabula<textus, signatus> values) → vacuum {
     itera de values sit key {
         nota key
     }
@@ -764,7 +764,7 @@ functio mismatching_after_call() → vacuum {
 fn lockstep_maps_and_sets_have_their_own_refusal() {
     for source in [
         r#"
-functio bad(tabula<textus, numerus> m, lista<signatus> xs) → vacuum {
+functio bad(tabula<textus, signatus> m, lista<signatus> xs) → vacuum {
     itera ex m cum xs sit x cum y { nota x, y }
 }
 "#,
@@ -1467,7 +1467,7 @@ functio loopum(lista<Point> points) → vacuum {
 fn labeled_tuple_loop_binder_binds_by_label() {
     let binding = test_support::analyze_ok_la(
         r"
-functio bind(iuncta<gx: signatus, gw: numerus> pair) → vacuum {
+functio bind(iuncta<gx: signatus, gw: signatus> pair) → vacuum {
     sit {gx} ← pair
     tacet
 }
@@ -1476,9 +1476,9 @@ functio bind(iuncta<gx: signatus, gw: numerus> pair) → vacuum {
     let looping = test_support::analyze_ok_la(
         r"
 functio loopum() → vacuum {
-    sit lista<iuncta<gx: signatus, gw: numerus>> xs ← [
-        iuncta<signatus, numerus> [1, 2],
-        iuncta<signatus, numerus> [3, 4]
+    sit lista<iuncta<gx: signatus, gw: signatus>> xs ← [
+        iuncta<signatus, signatus> [1, 2],
+        iuncta<signatus, signatus> [3, 4]
     ]
     itera ex xs sit {gx} {
         tacet

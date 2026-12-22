@@ -111,8 +111,7 @@ fn tensor_extremum_methods_follow_static_nonempty_proof() {
 
 #[test]
 fn bracket_index_coalesce_points_to_optional_get() {
-    let map_src =
-        "main {\n    mut map<string, int> m ← empty\n    let signed n ← m[\"a\"] coalesce 0\n}\n";
+    let map_src = "main {\n    mut map<string, signed> m ← empty\n    let signed n ← m[\"a\"] coalesce 0\n}\n";
     assert_eq!(
         error_ids(map_src),
         [Some(DiagnosticId::CoalesceOnBracketIndex)]
@@ -134,7 +133,7 @@ fn bracket_index_coalesce_points_to_optional_get() {
 
 #[test]
 fn map_get_error_default_reports_infallible_call_default() {
-    let source = "main {\n    mut map<string, int> m ← empty\n    let signed ∪ none n ← m.get(\"a\") ⊥ 0\n}\n";
+    let source = "main {\n    mut map<string, signed> m ← empty\n    let signed ∪ none n ← m.get(\"a\") ⊥ 0\n}\n";
     assert_eq!(
         error_ids(source),
         [Some(DiagnosticId::CallDefaultOnInfallibleCall)]

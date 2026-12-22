@@ -114,11 +114,11 @@ fn generic_bits_to_int_checks_each_specialization() {
             ),
             (64, "redde (a ↦ signatus ⊥ 0)", "", None),
             (64, "redde a ↦ signatus", " ⇥ textus", None),
-            (63, "redde a ↦ signatus", " ⇥ numerus", None),
+            (63, "redde a ↦ signatus", " ⇥ signatus", None),
             (
                 64,
                 "redde a ↦ signatus",
-                " ⇥ numerus",
+                " ⇥ signatus",
                 Some(DiagnosticId::ConversionFailureChannelFaultRequired),
             ),
             (
@@ -143,8 +143,8 @@ fn generic_bits_to_int_checks_each_specialization() {
             let witness = witness
                 .replace("{width}", &width.to_string())
                 .replace("{previous}", &(width - 1).to_string());
-            let caller_channel = if channel == " ⇥ numerus" {
-                " ⇥ numerus"
+            let caller_channel = if channel == " ⇥ signatus" {
+                " ⇥ signatus"
             } else {
                 " ⇥ textus"
             };

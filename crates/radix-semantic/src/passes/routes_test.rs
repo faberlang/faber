@@ -50,7 +50,7 @@ fn route_exports_record_handler_shape() {
     assert_eq!(now.opener, None);
     assert!(matches!(
         now.reply,
-        Some(InterfaceTypeSnapshot::Primitive(Primitive::Int { .. }))
+        Some(InterfaceTypeSnapshot::Primitive(Primitive::Signed { .. }))
     ));
     assert_eq!(now.kind, RouteHandlerKind::Sync);
     assert!(!now.failable);
@@ -223,7 +223,7 @@ fn external_route_export_marks_external_and_implicitly_failable() {
     ));
     assert!(matches!(
         ping.reply,
-        Some(InterfaceTypeSnapshot::Primitive(Primitive::Int { .. }))
+        Some(InterfaceTypeSnapshot::Primitive(Primitive::Signed { .. }))
     ));
 }
 

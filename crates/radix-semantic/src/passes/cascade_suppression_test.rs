@@ -249,7 +249,7 @@ fn skill_diagnostic_examples_probe() {
         ),
         (
             "closure arrow",
-            "main { let list<signed> xs ← [1]\n let _ ys ← xs.map(fn (signed x) -> int ∴ x + 1) }\n",
+            "main { let list<signed> xs ← [1]\n let _ ys ← xs.map(fn (signed x) -> signed ∴ x + 1) }\n",
             vec![ClosureBodyStart],
         ),
         (

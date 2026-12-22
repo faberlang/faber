@@ -38,7 +38,7 @@ fn is_constant_index(kind: &HirExpressionKind, index: u64) -> bool {
 fn tuple_label_member_access_typechecks() {
     let source = r"
 functio first(f32 a, signatus b) → f32 {
-    sit iuncta<gx: f32, numerus> p ← iuncta<f32, numerus> [a, b]
+    sit iuncta<gx: f32, signatus> p ← iuncta<f32, signatus> [a, b]
     redde p.gx
 }
 ";
@@ -49,13 +49,13 @@ functio first(f32 a, signatus b) → f32 {
 fn tuple_label_member_lowers_to_the_same_index_as_bracket() {
     let labeled = r"
 functio first(f32 a, signatus b) → f32 {
-    sit iuncta<gx: f32, numerus> p ← iuncta<f32, numerus> [a, b]
+    sit iuncta<gx: f32, signatus> p ← iuncta<f32, signatus> [a, b]
     redde p.gx
 }
 ";
     let indexed = r"
 functio first(f32 a, signatus b) → f32 {
-    sit iuncta<gx: f32, numerus> p ← iuncta<f32, numerus> [a, b]
+    sit iuncta<gx: f32, signatus> p ← iuncta<f32, signatus> [a, b]
     redde p[0]
 }
 ";
@@ -81,7 +81,7 @@ functio first(f32 a, signatus b) → f32 {
 fn tuple_label_bracket_access_stays_legal() {
     let source = r"
 functio first(f32 a, signatus b) → f32 {
-    sit iuncta<gx: f32, numerus> p ← iuncta<f32, numerus> [a, b]
+    sit iuncta<gx: f32, signatus> p ← iuncta<f32, signatus> [a, b]
     redde p[0]
 }
 ";
@@ -92,8 +92,8 @@ functio first(f32 a, signatus b) → f32 {
 fn tuple_labeled_and_unlabeled_types_unify() {
     let source = r"
 functio same(f32 a, signatus b) → bivalens {
-    sit iuncta<gx: f32, numerus> labeled ← iuncta<f32, numerus> [a, b]
-    sit iuncta<f32, numerus> plain ← labeled
+    sit iuncta<gx: f32, signatus> labeled ← iuncta<f32, signatus> [a, b]
+    sit iuncta<f32, signatus> plain ← labeled
     redde labeled ≡ plain
 }
 ";
@@ -114,7 +114,7 @@ functio first(f32 a) → f32 {
 #[test]
 fn tuple_param_label_member_access_typechecks() {
     let source = r"
-functio first(iuncta<gx: f32, numerus> p) → f32 {
+functio first(iuncta<gx: f32, signatus> p) → f32 {
     redde p.gx
 }
 ";
@@ -147,7 +147,7 @@ fn function_locals(source: &str) -> Vec<(String, HirExpressionKind)> {
 fn tuple_label_destructuring_lowers_fields_by_position() {
     let locals = function_locals(
         r"
-functio split(iuncta<gx: f32, gw: numerus> pair) → f32 {
+functio split(iuncta<gx: f32, gw: signatus> pair) → f32 {
     sit {gw, gx} ← pair
     redde gx
 }
@@ -169,7 +169,7 @@ functio split(iuncta<gx: f32, gw: numerus> pair) → f32 {
 fn tuple_label_destructuring_allows_partial_binding() {
     let _locals = function_locals(
         r"
-functio first(iuncta<gx: f32, gw: numerus> pair) → f32 {
+functio first(iuncta<gx: f32, gw: signatus> pair) → f32 {
     sit {gx} ← pair
     redde gx
 }
@@ -181,7 +181,7 @@ functio first(iuncta<gx: f32, gw: numerus> pair) → f32 {
 fn tuple_label_destructuring_rest_is_the_unbound_subtuple() {
     let locals = function_locals(
         r"
-functio second(iuncta<gx: f32, gw: numerus> pair) → signatus {
+functio second(iuncta<gx: f32, gw: signatus> pair) → signatus {
     sit {gx, ceteri tail} ← pair
     redde tail[0]
 }
@@ -206,7 +206,7 @@ functio second(iuncta<gx: f32, gw: numerus> pair) → signatus {
 fn tuple_label_destructuring_mixed_pattern_stays_rejected() {
     let result = test_support::analyze_source_la(
         r"
-functio bad(iuncta<gx: f32, gw: numerus> pair) → f32 {
+functio bad(iuncta<gx: f32, gw: signatus> pair) → f32 {
     sit [gx, {gw}] ← pair
     redde gx
 }

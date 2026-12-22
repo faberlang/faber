@@ -1103,7 +1103,7 @@ fn allocating_intrinsic_methods_and_read_line_are_rejected_in_static() {
         r#"
 functio f1(textus s) generis → textus { redde s.recide() }
 functio f2(lista<signatus, magnitudo 4> xs) generis → lista<signatus> { redde xs.ordinata() }
-functio f3(tabula<textus, numerus> m) generis → lista<textus> { redde m.claves() }
+functio f3(tabula<textus, signatus> m) generis → lista<textus> { redde m.claves() }
 functio f4() generis → textus ∪ nihil { redde lege }
 "#,
         DiagnosticId::StaticAllocationForbidden,

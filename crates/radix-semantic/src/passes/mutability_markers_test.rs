@@ -133,9 +133,9 @@ fn scalar_ref_parameters_reject_across_signature_forms() {
         "fn peek(ref signed ∪ none x) → void {} main {}",
         "fn peek(ref vf32[3] ∪ none x) → void {} main {}",
         "fn peek(ref mf32[2, 2] ∪ none x) → void {} main {}",
-        "type Handler = (ref int) → void",
+        "type Handler = (ref signed) → void",
         "main { let _ f ← fn (ref signed x) → signed ∴ x }",
-        "type Number = int\nfn peek(ref Number x) → void {} main {}",
+        "type Number = signed\nfn peek(ref Number x) → void {} main {}",
     ] {
         assert_rejects_with_id_en(source, DiagnosticId::ScalarAccessMarker);
     }

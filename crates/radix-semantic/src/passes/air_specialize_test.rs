@@ -1261,7 +1261,7 @@ incipit {
 fn specialization_absorbs_bottom_in_union_results() {
     let mut fixture = crate::test_support::analyze_source_la(
         r#"@ radix lane "air"
-functio value<T>(signatus x) → T ∪ numerus { redde x }
+functio value<T>(signatus x) → T ∪ signatus { redde x }
 incipit { sit _ x ← value<numquam>(1) nota x }"#,
     );
     assert!(fixture.result.is_ok(), "{:?}", fixture.result.diagnostics);
@@ -1297,7 +1297,7 @@ incipit { sit _ x ← value<numquam>(1) nota x }"#,
 fn specialization_canonicalizes_empty_promise_error() {
     let mut fixture = crate::test_support::analyze_source_la(
         r#"@ radix lane "air"
-functio identity<E>(fiet<numerus ⇥ E> p) → fiet<numerus ⇥ E> { redde p }
+functio identity<E>(fiet<signatus ⇥ E> p) → fiet<signatus ⇥ E> { redde p }
 functio caller(fiet<signatus> p) → fiet<signatus> { redde identity<numquam>(p) }"#,
     );
     assert!(fixture.result.is_ok(), "{:?}", fixture.result.diagnostics);

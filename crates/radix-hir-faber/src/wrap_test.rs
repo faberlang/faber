@@ -231,7 +231,7 @@ fn wrap_faber_source_keeps_the_conversion_hint_on_its_line() {
 
 #[test]
 fn wrap_faber_source_keeps_the_first_three_tokens_of_a_line_together() {
-    let source = "functio f() {\n    varia mappa<textus, numerus> nomen ← novum\n}\n";
+    let source = "functio f() {\n    varia mappa<textus, signatus> nomen ← novum\n}\n";
     let wrapped = wrap(source, 10);
     assert_same_tokens(source, &wrapped);
     assert!(

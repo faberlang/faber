@@ -77,7 +77,7 @@ fn format_faber_type_renders_failable_promise_channels() {
     let name = |_| "unused".to_owned();
     let rendered = format_faber_type(future, &types, &interner, &name);
 
-    assert_eq!(rendered, "fiet<numerus ⇥ textus>");
+    assert_eq!(rendered, "fiet<signatus ⇥ textus>");
 }
 
 #[test]
@@ -93,22 +93,26 @@ fn format_carrier_types_use_locale_posture_words() {
     for (locale, expected) in [
         (
             "en",
-            ["async<signed>", "async<int ⇥ string>", "generator<signed>"],
+            [
+                "async<signed>",
+                "async<signed ⇥ string>",
+                "generator<signed>",
+            ],
         ),
         (
             "la",
             [
                 "fiet<signatus>",
-                "fiet<numerus ⇥ textus>",
+                "fiet<signatus ⇥ textus>",
                 "fiunt<signatus>",
             ],
         ),
         (
             "de",
             [
-                "asynchron<ganzzahl>",
-                "asynchron<ganzzahl ⇥ text>",
-                "generator<ganzzahl>",
+                "asynchron<vorzeichenbehaftet>",
+                "asynchron<vorzeichenbehaftet ⇥ text>",
+                "generator<vorzeichenbehaftet>",
             ],
         ),
     ] {
@@ -136,7 +140,11 @@ fn carrier_types_parse_format_parse_in_each_reader() {
             "en",
             "fn",
             "return",
-            ["async<signed>", "async<int ⇥ string>", "generator<signed>"],
+            [
+                "async<signed>",
+                "async<signed ⇥ string>",
+                "generator<signed>",
+            ],
         ),
         (
             "la",
@@ -144,7 +152,7 @@ fn carrier_types_parse_format_parse_in_each_reader() {
             "redde",
             [
                 "fiet<signatus>",
-                "fiet<numerus ⇥ textus>",
+                "fiet<signatus ⇥ textus>",
                 "fiunt<signatus>",
             ],
         ),
@@ -153,9 +161,9 @@ fn carrier_types_parse_format_parse_in_each_reader() {
             "funktion",
             "rückgabe",
             [
-                "asynchron<ganzzahl>",
-                "asynchron<ganzzahl ⇥ text>",
-                "generator<ganzzahl>",
+                "asynchron<vorzeichenbehaftet>",
+                "asynchron<vorzeichenbehaftet ⇥ text>",
+                "generator<vorzeichenbehaftet>",
             ],
         ),
     ] {
@@ -236,7 +244,7 @@ fn format_faber_type_renders_latin_record_surface_with_sorted_fields() {
 
     let name = |_| "unused".to_owned();
     let rendered = format_faber_type(record, &types, &interner, &name);
-    assert_eq!(rendered, "ratio<g: f32, w: numerus>");
+    assert_eq!(rendered, "ratio<g: f32, w: signatus>");
 }
 
 #[test]
@@ -251,7 +259,7 @@ fn format_faber_type_latin_record_surface_round_trips_through_parser() {
 
     let name = |_| "unused".to_owned();
     let rendered = format_faber_type(record, &types, &interner, &name);
-    assert_eq!(rendered, "ratio<g: f32, w: numerus>");
+    assert_eq!(rendered, "ratio<g: f32, w: signatus>");
     let source = format!("functio f({rendered} value) → vacuum {{}}");
     let parsed = parse(crate::test_support::lex_latin(&source));
     assert!(
@@ -496,7 +504,7 @@ fn format_faber_type_for_locale_projects_en_and_la_surfaces() {
 
     assert_eq!(fmt(list_int, &en), "list<signed>");
     assert_eq!(fmt(bounded_str, &en), "string<size 64>");
-    assert_eq!(fmt(map_str_int, &en), "map<string, int>");
+    assert_eq!(fmt(map_str_int, &en), "map<string, signed>");
     assert_eq!(fmt(set_str, &en), "set<string>");
     assert_eq!(fmt(bool_ty, &en), "bool");
     assert_eq!(fmt(float_ty, &en), "float");
@@ -508,13 +516,13 @@ fn format_faber_type_for_locale_projects_en_and_la_surfaces() {
     assert_eq!(fmt(wrap_range, &en), "wrapping<u32, 0 … 5>");
     assert_eq!(fmt(tuple_ty, &en), "tuple<signed, string>");
     assert_eq!(fmt(record_ty, &en), "record<a: signed, b: bool>");
-    assert_eq!(fmt(ref_int, &en), "ref int");
+    assert_eq!(fmt(ref_int, &en), "ref signed");
     assert_eq!(fmt(mut_str, &en), "mut string");
     assert_eq!(fmt(func_ty, &en), "(signed) capture pure → bool");
 
     assert_eq!(fmt(list_int, &la), "lista<signatus>");
     assert_eq!(fmt(bounded_str, &la), "textus<magnitudo 64>");
-    assert_eq!(fmt(map_str_int, &la), "tabula<textus, numerus>");
+    assert_eq!(fmt(map_str_int, &la), "tabula<textus, signatus>");
     assert_eq!(fmt(set_str, &la), "copia<textus>");
     assert_eq!(fmt(bool_ty, &la), "bivalens");
     assert_eq!(fmt(float_ty, &la), "fractus");
@@ -526,7 +534,7 @@ fn format_faber_type_for_locale_projects_en_and_la_surfaces() {
     assert_eq!(fmt(wrap_range, &la), "modulus<u32, 0 … 5>");
     assert_eq!(fmt(tuple_ty, &la), "iuncta<signatus, textus>");
     assert_eq!(fmt(record_ty, &la), "ratio<a: signatus, b: bivalens>");
-    assert_eq!(fmt(ref_int, &la), "de numerus");
+    assert_eq!(fmt(ref_int, &la), "de signatus");
     assert_eq!(fmt(mut_str, &la), "varia textus");
     assert_eq!(fmt(func_ty, &la), "(signatus) captura purus → bivalens");
 }
@@ -561,8 +569,8 @@ fn format_faber_type_for_locale_avoids_latin_leaks_in_non_latin_packs() {
         types.sized_instans(InstansPrecision::Millis),
     ];
     let forbidden_latin = [
-        "lista", "tabula", "copia", "textus", "numerus", "fractus", "bivalens", "instans", "verba",
-        "paginae", "nihil",
+        "lista", "tabula", "copia", "textus", "signatus", "fractus", "bivalens", "instans",
+        "verba", "paginae", "nihil",
     ];
     let name = |_| "unused".to_owned();
 

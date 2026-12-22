@@ -199,7 +199,7 @@ fn primitive_conversion_matrix_cases() -> &'static [ConversionMatrixCase] {
         },
         ConversionMatrixCase {
             name: "valor_to_tabula",
-            source: r#"incipit { sit valor v ← { "a": 1 } ↦ valor sit tabula<textus, numerus> m ← v ↦ tabula<textus, numerus> }"#,
+            source: r#"incipit { sit valor v ← { "a": 1 } ↦ valor sit tabula<textus, signatus> m ← v ↦ tabula<textus, signatus> }"#,
             expect: MatrixExpect::Accepts,
         },
         ConversionMatrixCase {
@@ -214,12 +214,12 @@ fn primitive_conversion_matrix_cases() -> &'static [ConversionMatrixCase] {
         },
         ConversionMatrixCase {
             name: "valor_verte_numerus",
-            source: r"incipit { sit valor v ← 42 sit signatus n ← v ∷ numerus }",
+            source: r"incipit { sit valor v ← 42 sit signatus n ← v ∷ signatus }",
             expect: MatrixExpect::RejectsId(DiagnosticId::ValorVerteUnsupported),
         },
         ConversionMatrixCase {
             name: "valor_verte_tabula",
-            source: r#"incipit { sit valor v ← { "a": 1 } ↦ valor sit _ m ← v ∷ tabula<textus, numerus> }"#,
+            source: r#"incipit { sit valor v ← { "a": 1 } ↦ valor sit _ m ← v ∷ tabula<textus, signatus> }"#,
             expect: MatrixExpect::RejectsId(DiagnosticId::ValorVerteUnsupported),
         },
         ConversionMatrixCase {
@@ -315,7 +315,7 @@ fn collection_conversion_matrix_cases() -> &'static [CollectionMatrixCase] {
         CollectionMatrixCase {
             name: "tabula_to_lista_keys",
             source: r#"incipit {
-  sit tabula<textus, numerus> m ← { "a": 1 }
+  sit tabula<textus, signatus> m ← { "a": 1 }
   sit _ ks ← m ↦ lista<textus>
 }"#,
             expect: MatrixExpect::Accepts,
@@ -323,14 +323,14 @@ fn collection_conversion_matrix_cases() -> &'static [CollectionMatrixCase] {
         CollectionMatrixCase {
             name: "tabula_to_lista_values",
             source: r#"incipit {
-  sit tabula<textus, numerus> m ← { "a": 1 }
+  sit tabula<textus, signatus> m ← { "a": 1 }
   sit _ vs ← m ↦ lista<signatus>
 }"#,
             expect: MatrixExpect::Accepts,
         },
         CollectionMatrixCase {
             name: "lista_to_tabula",
-            source: "incipit { sit _ m ← [1] ↦ tabula<textus, numerus> }",
+            source: "incipit { sit _ m ← [1] ↦ tabula<textus, signatus> }",
             expect: MatrixExpect::RejectsId(DiagnosticId::ListToMapUnsupported),
         },
         CollectionMatrixCase {
@@ -348,13 +348,13 @@ fn collection_conversion_matrix_cases() -> &'static [CollectionMatrixCase] {
         },
         CollectionMatrixCase {
             name: "copia_to_tabula",
-            source: "incipit {\n  sit copia<signatus> s ← [1] ↦ copia<signatus>\n  sit _ m ← s ↦ tabula<textus, numerus>\n}",
+            source: "incipit {\n  sit copia<signatus> s ← [1] ↦ copia<signatus>\n  sit _ m ← s ↦ tabula<textus, signatus>\n}",
             expect: MatrixExpect::RejectsId(DiagnosticId::CrossCollectionUnsupported),
         },
         CollectionMatrixCase {
             name: "tabula_to_copia",
             source: r#"incipit {
-  sit tabula<textus, numerus> m ← { "a": 1 }
+  sit tabula<textus, signatus> m ← { "a": 1 }
   sit _ s ← m ↦ copia<signatus>
 }"#,
             expect: MatrixExpect::RejectsId(DiagnosticId::CrossCollectionUnsupported),
@@ -717,7 +717,7 @@ fn failable_call_propagation_rejects_declared_channel_mismatch() {
     assert!(
         err.args
             .iter()
-            .any(|arg| arg.name == "destination" && arg.value == "numerus")
+            .any(|arg| arg.name == "destination" && arg.value == "signatus")
     );
 }
 
@@ -905,7 +905,7 @@ fn bare_arrow_through_registered_row_composes_declared_channel() {
     assert!(
         err.args
             .iter()
-            .any(|arg| arg.name == "destination" && arg.value == "numerus")
+            .any(|arg| arg.name == "destination" && arg.value == "signatus")
     );
 }
 
@@ -1102,7 +1102,7 @@ fn conversion_assign_channel_mismatch_keeps_sem010_shape() {
     assert!(
         err.args
             .iter()
-            .any(|arg| arg.name == "destination" && arg.value == "numerus")
+            .any(|arg| arg.name == "destination" && arg.value == "signatus")
     );
 }
 
@@ -1658,7 +1658,7 @@ fn conversio_code_point_pair_and_failure_channel() {
         radix_diagnostics::DiagnosticId::CodeHintPairMismatch,
     );
     test_support::assert_rejects_with_id_la(
-        "functio f(signatus n) → textus[1] ⇥ numerus { redde n ↦ textus[1] via code }",
+        "functio f(signatus n) → textus[1] ⇥ signatus { redde n ↦ textus[1] via code }",
         radix_diagnostics::DiagnosticId::ConversionFailureChannelFaultRequired,
     );
     test_support::assert_accepts_la(
@@ -1675,7 +1675,7 @@ fn conversio_code_point_pair_and_failure_channel() {
         "functio f(signatus n) → textus[1] ⇥ textus { redde n ↦ textus[1] via code }",
     );
     test_support::assert_rejects_with_id_la(
-        "functio f(signatus n) ⇥ numerus { varia textus[1] c ← \"?\"\n c ↤ n via code }",
+        "functio f(signatus n) ⇥ signatus { varia textus[1] c ← \"?\"\n c ↤ n via code }",
         radix_diagnostics::DiagnosticId::ConversionFailureChannelFaultRequired,
     );
     test_support::assert_accepts_la(
@@ -1944,8 +1944,8 @@ fn integer_conversion_facts_preserve_signed_width_boundaries() {
 #[test]
 fn verte_integer_literal_rejects_aggregate_targets() {
     for source in [
-        "incipit { sit _ x ← 1 ∷ ratio<g: numerus> }",
-        "incipit { sit _ x ← 1 ∷ tabula<textus, numerus> }",
+        "incipit { sit _ x ← 1 ∷ ratio<g: signatus> }",
+        "incipit { sit _ x ← 1 ∷ tabula<textus, signatus> }",
         "incipit { sit _ x ← 1 ∷ lista<signatus> }",
         "incipit { sit _ x ← 1 ∷ vector<f32, magnitudo 4> }",
         "incipit { sit _ x ← 1 ∷ copia<signatus> }",
@@ -1989,7 +1989,7 @@ fn verte_error_signatures(source: &str) -> Vec<(String, Option<DiagnosticId>)> {
 fn verte_non_constructor_source_rejects_aggregate_targets() {
     for source in [
         // plain call -> record / list / set / vector / complex / enum
-        "functio f() → signatus { redde 1 } incipit { sit _ x ← f() ∷ ratio<g: numerus> }",
+        "functio f() → signatus { redde 1 } incipit { sit _ x ← f() ∷ ratio<g: signatus> }",
         "functio f() → signatus { redde 1 } incipit { sit _ x ← f() ∷ lista<signatus> }",
         "functio f() → signatus { redde 1 } incipit { sit _ x ← f() ∷ copia<signatus> }",
         "functio f() → f32 { redde 1.0 } incipit { sit _ x ← f() ∷ vector<f32, magnitudo 2> }",
@@ -1999,7 +1999,7 @@ fn verte_non_constructor_source_rejects_aggregate_targets() {
         "incipit { sit _ x ← 1.0 ∷ complexus<f32> }",
         "incipit { sit _ x ← \"quinque\" ∷ lista<signatus> }",
         // a variant-constructor call is accepted only for its own enum
-        "discretio Color { ruber } incipit { sit _ x ← finge Color.ruber {} ∷ ratio<g: numerus> }",
+        "discretio Color { ruber } incipit { sit _ x ← finge Color.ruber {} ∷ ratio<g: signatus> }",
         // a generic type parameter is not a construction of the target
         "functio f<T>(T x) → lista<signatus> { redde x ∷ lista<signatus> }",
         // a union value is not a value of the bare list type
@@ -2042,7 +2042,7 @@ fn verte_shape_guard_accepts_construction_sources() {
         "incipit { sit _ x ← [1, 2] ∷ lista<signatus> }",
         "incipit { sit _ x ← [1] ∷ copia<signatus> }",
         "incipit { sit _ v ← [1.0, 2.0] ∷ vector<f32, magnitudo 2> }",
-        "incipit { sit _ m ← { \"k\": 1 } ∷ tabula<textus, numerus> }",
+        "incipit { sit _ m ← { \"k\": 1 } ∷ tabula<textus, signatus> }",
         "discretio Color { ruber } incipit { sit _ x ← finge Color.ruber {} ∷ Color }",
         "genus Forma { sit signatus res } incipit { sit _ x ← Forma { res = 1 } ∷ Forma }",
         "functio mk<T>(T v) → lista<T> { redde [v] } incipit { sit _ x ← mk(1) ∷ lista<signatus> }",
@@ -2141,7 +2141,7 @@ fn verte_error_typed_source_stays_silent() {
 /// (`array_ascription_to_map`, SEM016); the shape guard does not take it.
 #[test]
 fn verte_array_literal_to_map_keeps_array_ascription_to_map() {
-    let signatures = verte_error_signatures("incipit { sit _ x ← [1] ∷ tabula<textus, numerus> }");
+    let signatures = verte_error_signatures("incipit { sit _ x ← [1] ∷ tabula<textus, signatus> }");
     assert_eq!(
         signatures,
         vec![(
@@ -2185,7 +2185,7 @@ fn aliased_list_tensor_conversion_requires_failure_handler() {
         );
         test_support::assert_accepts_la(&handled);
         let wrong_channel = format!(
-            "{prefix}functio f({source_type} xs) → {target} ⇥ numerus {{ redde xs ↦ {target} }}"
+            "{prefix}functio f({source_type} xs) → {target} ⇥ signatus {{ redde xs ↦ {target} }}"
         );
         test_support::assert_rejects_with_id_la(
             &wrong_channel,

@@ -21,7 +21,7 @@ fn unknown_field_on_integer_is_named() {
         radix_diagnostics::DiagnosticId::TypeHasNoField,
         &[
             DiagnosticArg::new("member", "nonsense"),
-            DiagnosticArg::new("type", "numerus"),
+            DiagnosticArg::new("type", "signatus"),
         ],
     );
 }

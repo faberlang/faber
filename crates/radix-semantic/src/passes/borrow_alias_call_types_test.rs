@@ -30,7 +30,7 @@ const LIST: Carrier = Carrier {
 };
 
 const MAP: Carrier = Carrier {
-    ty: "map<string, int>",
+    ty: "map<string, signed>",
     decls: "",
     init: r#"{ "alpha": 10 }"#,
     fresh: r#"{ "beta": 20 }"#,

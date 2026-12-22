@@ -53,7 +53,7 @@ fn english_names() -> Vec<String> {
         .replace("functio", "fn")
         .replace("redde", "return")
         .replace("lista<signatus>", "list<signed>")
-        .replace("numerus", "int")
+        .replace("signatus", "signed")
         .replace("fractus", "f64")
         .replace("incipit", "main")
         .replace("sit ", "let ")

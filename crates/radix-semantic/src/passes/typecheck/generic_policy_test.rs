@@ -121,7 +121,7 @@ fn rejects_a_named_domain_that_is_not_an_enum() {
     rejects_with_id(&missing, DiagnosticId::UnknownType);
 
     let non_enum = crate::test_support::analyze_source_la(
-        "typus Strategy = numerus\nfunctio tag<via V ∈ Strategy>(signatus x) → signatus { redde x }\nincipit { }",
+        "typus Strategy = signatus\nfunctio tag<via V ∈ Strategy>(signatus x) → signatus { redde x }\nincipit { }",
     );
     rejects_with_id(&non_enum, DiagnosticId::UnknownType);
 }
@@ -1938,7 +1938,7 @@ fn make<K, V, via Dir ∈ [asc, desc] = asc>() → Ordered<K, V, via Dir> {
     return Ordered {}
 }
 main {
-    let Ordered<string, int> a ← make<string, int>()
+    let Ordered<string, signed> a ← make<string, signed>()
     let Ordered<string, signed, via asc> b ← make<string, signed, via asc>()
     let Ordered<string, signed, via desc> c ← make<string, signed, via desc>()
     let Ordered<string, signed, via asc> d ← a
@@ -1958,7 +1958,7 @@ functio crea<K, V, via Dir ∈ [ascendens, descendens] = ascendens>() → Ordina
     redde Ordinata {}
 }
 incipit {
-    sit Ordinata<textus, numerus> a ← crea<textus, numerus>()
+    sit Ordinata<textus, signatus> a ← crea<textus, signatus>()
     sit Ordinata<textus, signatus, via descendens> b ← crea<textus, signatus, via descendens>()
     sit signatus ? ← a.index.longitudo() + b.index.longitudo()
 }

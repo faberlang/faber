@@ -46,8 +46,8 @@ fn symbolic_integer_facts_do_not_claim_a_width() {
 /// A stable spelling for a family class, for assertion messages.
 fn family_label(family: &NumericFactFamily) -> &'static str {
     match family {
-        NumericFactFamily::SignedInt { .. } => "signed-int",
-        NumericFactFamily::UnsignedInt { .. } => "unsigned-int",
+        NumericFactFamily::SignedInt { .. } => "signed-signed",
+        NumericFactFamily::UnsignedInt { .. } => "unsigned-signed",
         NumericFactFamily::Modular { .. } => "modular",
         NumericFactFamily::ModularSigned { .. } => "modular-signed",
         NumericFactFamily::SaturatingSigned { .. } => "saturating-signed",

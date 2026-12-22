@@ -161,7 +161,7 @@ fn contract_ordered_operands_must_share_a_type() {
     test_support::assert_rejects_with_id_la(
         &with_orderable(
             "incipit {\n\
-             sit bivalens x ← iuncta<signatus, textus>[1, \"b\"] ≺ iuncta<textus, numerus>[\"b\", 1]\n\
+             sit bivalens x ← iuncta<signatus, textus>[1, \"b\"] ≺ iuncta<textus, signatus>[\"b\", 1]\n\
              }\n",
         ),
         radix_diagnostics::DiagnosticId::OrderingOperandsDiffer,

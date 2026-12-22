@@ -49,7 +49,7 @@ fn find_returns_the_option_of_the_element_type() {
     };
     assert!(matches!(
         unit.types.get(*inner),
-        Type::Primitive(Primitive::Int)
+        Type::Primitive(Primitive::Signed)
     ));
 }
 
@@ -74,7 +74,7 @@ fn text_find_overloads_and_list_find_have_distinct_receivers() {
         };
         assert!(matches!(
             unit.types.get(*inner),
-            Type::Primitive(Primitive::Int)
+            Type::Primitive(Primitive::Signed)
         ));
     }
 }

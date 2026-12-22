@@ -139,7 +139,7 @@ fn unmarked_param_forwarded_to_mut_param_is_rejected() {
             DiagnosticId::ImmutableSecondAssignment,
         ),
         (
-            "int",
+            "signed",
             "bi",
             "1",
             SemanticErrorKind::ImmutableAssignment,

@@ -13,7 +13,7 @@ fn field_walk_calls_source(count: usize) -> String {
     );
     for i in 0..count {
         source.push_str(&format!(
-            "    sit ratio<f{i}: numerus> r{i} ← ratio<f{i}: numerus> {{ f{i} = {i} }}\n    sit signatus c{i} ← count_fields(r{i})\n"
+            "    sit ratio<f{i}: signatus> r{i} ← ratio<f{i}: signatus> {{ f{i} = {i} }}\n    sit signatus c{i} ← count_fields(r{i})\n"
         ));
     }
     source.push_str("}\n");
@@ -64,7 +64,7 @@ functio walk<T>(T res, bivalens again) → signatus {
 }
 
 incipit {
-    sit ratio<a: numerus> r ← ratio<a: numerus> { a = 1 }
+    sit ratio<a: signatus> r ← ratio<a: signatus> { a = 1 }
     sit signatus n ← walk(r, verum)
 }
 "#,
@@ -119,7 +119,7 @@ functio grow<T>(T res) → signatus {
 }
 
 incipit {
-    sit ratio<a: numerus> r ← ratio<a: numerus> { a = 1 }
+    sit ratio<a: signatus> r ← ratio<a: signatus> { a = 1 }
     sit signatus n ← grow(r)
 }
 "#,

@@ -275,9 +275,9 @@ fn promise_flow_corpus_cases() {
 fn promise_return_thread_reports_before_later_read() {
     let source = r#"
 functio fetch() fiet → signatus ⇥ textus { iace "bad" }
-functio consume(fiet<numerus ⇥ textus> p) → bivalens { redde consume(p) }
+functio consume(fiet<signatus ⇥ textus> p) → bivalens { redde consume(p) }
 functio test() → vacuum {
-    sit fiet<numerus ⇥ textus> pending ← fetch()
+    sit fiet<signatus ⇥ textus> pending ← fetch()
     redde filum
     consume(pending)
 }
@@ -331,20 +331,20 @@ fn promise_finite_guard_exhaustion() {
         (
             "itera ex xs sit x",
             "consume(pending)",
-            "sit fiet<numerus ⇥ textus> other ← (pending ← fetch())\n        consume(other)\n        perge",
+            "sit fiet<signatus ⇥ textus> other ← (pending ← fetch())\n        consume(other)\n        perge",
         ),
         (
             "itera ex [1, 2] cum [3, 4] sit x cum y",
             "consume(pending)",
-            "sit fiet<numerus ⇥ textus> other ← (pending ← fetch())\n        consume(other)\n        perge",
+            "sit fiet<signatus ⇥ textus> other ← (pending ← fetch())\n        consume(other)\n        perge",
         ),
     ] {
         let source = format!(
             r#"
 functio fetch() fiet → signatus ⇥ textus {{ iace "bad" }}
-functio consume(fiet<numerus ⇥ textus> p) → bivalens {{ redde consume(p) }}
+functio consume(fiet<signatus ⇥ textus> p) → bivalens {{ redde consume(p) }}
 functio test(lista<signatus> xs, lista<signatus> ys) {{
-    varia fiet<numerus ⇥ textus> pending ← fetch()
+    varia fiet<signatus ⇥ textus> pending ← fetch()
     {initial_read}
     {head} dum consume(pending) {{
         {body}
@@ -365,7 +365,7 @@ incipit {{}}
             );
             assert!(
                 source[errors[0].span.start as usize..errors[0].span.end as usize]
-                    .contains("fiet<numerus ⇥ textus> pending")
+                    .contains("fiet<signatus ⇥ textus> pending")
             );
         }
     }

@@ -121,7 +121,7 @@ impl radix_lexer::KeywordPack for Locale {
             return None;
         }
         match text {
-            "int" => Some("numerus"),
+            "signed" => Some("signatus"),
             "float" => Some("fractus"),
             "tensor" => Some("tensor"),
             _ => None,
@@ -130,7 +130,7 @@ impl radix_lexer::KeywordPack for Locale {
     fn type_surfaces(&self) -> Vec<(String, String)> {
         if self.0 {
             vec![
-                ("numerus".into(), "int".into()),
+                ("signatus".into(), "signed".into()),
                 ("fractus".into(), "float".into()),
                 ("tensor".into(), "tensor".into()),
             ]
@@ -189,8 +189,8 @@ impl crate::surface::KeywordSurface for Locale {
         use radix_types::Primitive;
         match (self.0, kind) {
             (_, crate::surface::TypeBindingKind::TensorFamily(_)) => "tensor",
-            (true, crate::surface::TypeBindingKind::Primitive(Primitive::Int)) => "int",
-            (false, crate::surface::TypeBindingKind::Primitive(Primitive::Int)) => "numerus",
+            (true, crate::surface::TypeBindingKind::ParamSigned) => "signed",
+            (false, crate::surface::TypeBindingKind::ParamSigned) => "signatus",
             (true, crate::surface::TypeBindingKind::Primitive(Primitive::Float)) => "float",
             (false, crate::surface::TypeBindingKind::Primitive(Primitive::Float)) => "fractus",
             _ => "type",
@@ -232,9 +232,9 @@ fn reduction_prelude_two_emissions_in_both_locales() {
     for english in [false, true] {
         let locale = Locale(english);
         let (fun, ret, from, let_, if_, int, float) = if english {
-            ("fn", "return", "from", "let", "if", "int", "float")
+            ("fn", "return", "from", "let", "if", "signed", "float")
         } else {
-            ("functio", "redde", "ex", "sit", "si", "numerus", "fractus")
+            ("functio", "redde", "ex", "sit", "si", "signatus", "fractus")
         };
         for (case, tail) in [
             format!("{{ {let_} {float} y ← x\n {ret} y }}"),
@@ -277,10 +277,12 @@ fn lockstep_reduction_binder_conversions_reemit_in_both_locales() {
     for english in [false, true] {
         let locale = Locale(english);
         let (fun, ret, from, with, let_, if_, int, float) = if english {
-            ("fn", "return", "from", "with", "let", "if", "int", "float")
+            (
+                "fn", "return", "from", "with", "let", "if", "signed", "float",
+            )
         } else {
             (
-                "functio", "redde", "ex", "cum", "sit", "si", "numerus", "fractus",
+                "functio", "redde", "ex", "cum", "sit", "si", "signatus", "fractus",
             )
         };
         let cases = [

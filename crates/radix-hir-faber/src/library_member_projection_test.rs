@@ -37,6 +37,7 @@ impl KeywordSurface for DeLikeSurface {
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
             TypeBindingKind::Primitive(Primitive::String) => "text",
+            TypeBindingKind::ParamSigned => "vorzeichenbehaftet",
             TypeBindingKind::Primitive(Primitive::Int) => "ganzzahl",
             TypeBindingKind::Primitive(Primitive::Void) => "leer",
             _ => "typ",

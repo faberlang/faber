@@ -741,7 +741,7 @@ fn wide_mixed_tensor_range_reductions() {
                 assert_eq!(args, [("expected", expected), ("actual", actual)]);
             }
         }
-        for carrier in ["i128", "u64", "u128", "int", "i64", "u32"] {
+        for carrier in ["i128", "u64", "u128", "signed", "i64", "u32"] {
             for head in [
                 "from a with exclusive n let x with i { return x }",
                 "exclusive n with a let i with x { return x }",

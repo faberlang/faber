@@ -105,8 +105,8 @@
 4567 crates/radix-module/src/driver/mod.rs
 4993 crates/radix-module/src/program/compile.rs
 5959 crates/radix-parser/src/decl.rs
-5969 crates/radix-parser/src/expr.rs
-3331 crates/radix-parser/src/lib.rs
+5971 crates/radix-parser/src/expr.rs
+3334 crates/radix-parser/src/lib.rs
 2261 crates/radix-parser/src/types.rs
 3847 crates/radix-program/src/analyze.rs
 2515 crates/radix-program/src/analyze_frontend_skip.rs

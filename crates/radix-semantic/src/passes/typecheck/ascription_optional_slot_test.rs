@@ -31,7 +31,7 @@ fn ascribed_list_with_wrong_element_still_rejects() {
 fn ascribed_list_of_json_maps_with_wrong_value_rejects() {
     rejects(&compile(
         r#"incipit {
-  sit _ l ← [{"a": "x"}] ∷ lista<tabula<textus, numerus>>
+  sit _ l ← [{"a": "x"}] ∷ lista<tabula<textus, signatus>>
   nota l
 }"#,
     ));

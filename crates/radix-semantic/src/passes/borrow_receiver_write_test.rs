@@ -73,7 +73,7 @@ fn alias_of_reference_list_rejects_pop() {
 #[test]
 fn alias_of_reference_map_rejects_bool_returning_delete() {
     assert_alias_write_rejected(
-        "functio f(de tabula<textus, numerus> m) → vacuum { sit tabula<textus, numerus> n ← m\n n.dele(\"k\") }",
+        "functio f(de tabula<textus, signatus> m) → vacuum { sit tabula<textus, signatus> n ← m\n n.dele(\"k\") }",
     );
 }
 
@@ -108,7 +108,7 @@ fn in_param_only_pop_does_not_suggest_ref() {
 
 #[test]
 fn in_param_only_delete_does_not_suggest_ref() {
-    let found = analyze("functio f(varia tabula<textus, numerus> m) → vacuum { m.dele(\"k\") }");
+    let found = analyze("functio f(varia tabula<textus, signatus> m) → vacuum { m.dele(\"k\") }");
     assert!(found.errors.is_empty(), "{:?}", found.errors);
     assert_eq!(
         found.unused_mut_params, 0,

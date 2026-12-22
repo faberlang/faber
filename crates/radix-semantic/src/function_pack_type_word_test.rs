@@ -70,7 +70,7 @@ fn la_function_may_share_a_pack_type_word() {
 
 #[test]
 fn user_type_of_a_pack_type_word_is_still_a_duplicate() {
-    let result = analyze_with("en", "type tensor = int\n");
+    let result = analyze_with("en", "type tensor = signed\n");
     assert!(has_diagnostic(&result, DiagnosticId::DuplicateDefinition));
 }
 
@@ -78,7 +78,7 @@ fn user_type_of_a_pack_type_word_is_still_a_duplicate() {
 fn function_and_user_type_of_one_name_are_still_a_duplicate() {
     let result = analyze_with(
         "en",
-        "type thing = int\nfn thing(signed x) → signed {\n    return x\n}\n",
+        "type thing = signed\nfn thing(signed x) → signed {\n    return x\n}\n",
     );
     assert!(has_diagnostic(&result, DiagnosticId::DuplicateDefinition));
 }

@@ -220,8 +220,8 @@ fn queue_stack_arithmetic_diagnostic_is_localized_in_en_and_la() {
 #[test]
 fn heap_requires_element_before_size_and_direction() {
     for source in [
-        "functio f(heap<magnitudo 4, numerus> h) → vacuum {}",
-        "functio f(heap<via descendens, numerus> h) → vacuum {}",
+        "functio f(heap<magnitudo 4, signatus> h) → vacuum {}",
+        "functio f(heap<via descendens, signatus> h) → vacuum {}",
         "functio f(heap<signatus, via descendens, magnitudo 4> h) → vacuum {}",
     ] {
         assert_rejects_with_id_la(source, DiagnosticId::HeapGenericOrder);

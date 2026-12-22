@@ -61,7 +61,8 @@ impl KeywordSurface for TestSurface {
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
             TypeBindingKind::Primitive(Primitive::String) => "textus",
-            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
+            TypeBindingKind::ParamSigned => "signatus",
+            TypeBindingKind::Primitive(Primitive::Int) => "signatus",
             TypeBindingKind::Primitive(Primitive::Bool) => "bivalens",
             TypeBindingKind::Primitive(Primitive::Void) => "vacuum",
             TypeBindingKind::Collection(radix_types::CollectionKind::List) => "lista",

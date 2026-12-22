@@ -36,7 +36,7 @@ fn trap_binds_inference_hole_to_tagged_result() {
     };
     let (success, error) = trapped_slots(&result, local_ty);
     assert!(
-        is_primitive(&result, success, Primitive::Int),
+        is_primitive(&result, success, Primitive::Signed),
         "R must be the body's success type"
     );
     assert!(
@@ -69,7 +69,7 @@ fn trap_union_hole_annotation_solves_to_tagged_result() {
     );
     let tys = entry_local_tys(&result);
     let (success, error) = trapped_slots(&result, tys[0]);
-    assert!(is_primitive(&result, success, Primitive::Int));
+    assert!(is_primitive(&result, success, Primitive::Signed));
     assert!(is_primitive(&result, error, Primitive::String));
 }
 
@@ -165,7 +165,7 @@ fn trap_captures_raise_payload() {
     ));
     let tys = entry_local_tys(&result);
     let (success, error) = trapped_slots(&result, tys[0]);
-    assert!(is_primitive(&result, success, Primitive::Int));
+    assert!(is_primitive(&result, success, Primitive::Signed));
     assert!(is_primitive(&result, error, Primitive::String));
 }
 
@@ -175,7 +175,7 @@ fn trap_accumulates_each_escaping_error_type_into_the_t_slot() {
     // the escaping error types.
     let result = test_support::analyze_ok_la(concat!(
         "functio f() → signatus ⇥ textus {\n    redde 42\n}\n\n",
-        "functio g() → signatus ⇥ numerus {\n    redde 7\n}\n\n",
+        "functio g() → signatus ⇥ signatus {\n    redde 7\n}\n\n",
         "incipit {\n    sit _ r ← capta { f() }\n    sit _ s ← capta { g() }\n    nota r\n    nota s\n}\n",
     ));
     let tys = entry_local_tys(&result);
@@ -187,7 +187,7 @@ fn trap_accumulates_each_escaping_error_type_into_the_t_slot() {
     // A body whose two calls throw different error types unions them.
     let result = test_support::analyze_ok_la(concat!(
         "functio f() → signatus ⇥ textus {\n    iace \"x\"\n}\n\n",
-        "functio g() → signatus ⇥ numerus {\n    iace 7\n}\n\n",
+        "functio g() → signatus ⇥ signatus {\n    iace 7\n}\n\n",
         "incipit {\n",
         "    sit _ r ← capta {\n",
         "        si verum { f() } secus { g() }\n",
@@ -208,7 +208,7 @@ fn trap_accumulates_each_escaping_error_type_into_the_t_slot() {
             assert!(
                 members
                     .iter()
-                    .any(|ty| is_primitive(&result, *ty, Primitive::Int)),
+                    .any(|ty| is_primitive(&result, *ty, Primitive::Signed)),
                 "signatus error member: {members:?}"
             );
         }
@@ -305,7 +305,7 @@ fn trap_of_infallible_body_warns_and_empties_the_error_channel() {
     );
     let tys = entry_local_tys(&result);
     let (success, error) = trapped_slots(&result, tys[0]);
-    assert!(is_primitive(&result, success, Primitive::Int));
+    assert!(is_primitive(&result, success, Primitive::Signed));
     assert!(
         is_primitive(&result, error, Primitive::Never),
         "the empty error channel types as numquam"

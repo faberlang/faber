@@ -82,7 +82,7 @@ fn non_finite_literals_fail_closed_in_integer_contexts() {
         let result = test_support::analyze_source_la(source);
         assert!(
             !result.success(),
-            "numerus/wrong-locale source unexpectedly accepted: {source}"
+            "signatus/wrong-locale source unexpectedly accepted: {source}"
         );
     }
 }

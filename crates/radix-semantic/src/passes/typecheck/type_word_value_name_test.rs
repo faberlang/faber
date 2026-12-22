@@ -37,7 +37,7 @@ fn error_ids(source: &str) -> Vec<Option<DiagnosticId>> {
 #[test]
 fn local_named_after_a_type_word_resolves_as_a_value() {
     let errors = error_ids(
-        "fn supra(list<signed> numeri, signed limen) → signed {\n    mut signed int ← 0\n    for from numeri let n {\n        if n ≻ limen {\n            int ← int + 1\n        }\n    }\n    return int\n}\n\nmain {\n    let list<signed> numeri ← [1, 2, 3]\n    print supra(numeri, 2)\n}\n",
+        "fn supra(list<signed> numeri, signed limen) → signed {\n    mut signed signed ← 0\n    for from numeri let n {\n        if n ≻ limen {\n            signed ← signed + 1\n        }\n    }\n    return signed\n}\n\nmain {\n    let list<signed> numeri ← [1, 2, 3]\n    print supra(numeri, 2)\n}\n",
     );
     assert!(errors.is_empty(), "{errors:?}");
 }
@@ -45,7 +45,7 @@ fn local_named_after_a_type_word_resolves_as_a_value() {
 #[test]
 fn parameter_named_after_a_type_word_resolves_as_a_value() {
     let errors = error_ids(
-        "fn habet(map<string, int> map, string clavis) → bool {\n    for ref map let k {\n        if k ≡ clavis then return true\n    }\n    return false\n}\n\nmain {\n    let map<string, int> numeri ← { \"a\": 1 }\n    print habet(numeri, \"a\")\n}\n",
+        "fn habet(map<string, signed> map, string clavis) → bool {\n    for ref map let k {\n        if k ≡ clavis then return true\n    }\n    return false\n}\n\nmain {\n    let map<string, signed> numeri ← { \"a\": 1 }\n    print habet(numeri, \"a\")\n}\n",
     );
     assert!(errors.is_empty(), "{errors:?}");
 }

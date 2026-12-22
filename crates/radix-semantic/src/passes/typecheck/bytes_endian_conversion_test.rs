@@ -167,7 +167,7 @@ fn register_windows_admit_every_fixed_width_byte_layout_element() {
 
 #[test]
 fn register_windows_refuse_elements_without_an_exact_byte_row() {
-    for ty in ["numerus", "bivalens", "textus", "b128"] {
+    for ty in ["signatus", "bivalens", "textus", "b128"] {
         test_support::assert_rejects_with_id_la(
             &format!(
                 "functio r(lista<b8, magnitudo 8> b) → vector<{ty}, [2]> {{ redde b ↦ vector<{ty}, [2]> via le }}"

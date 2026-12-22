@@ -35,7 +35,7 @@ impl KeywordPack for English {
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
         match text {
-            "int" => Some("numerus"),
+            "signed" => Some("signatus"),
             "bool" => Some("bivalens"),
             "set" => Some("copia"),
             "range" => Some("intervallum"),
@@ -95,9 +95,9 @@ impl KeywordSurface for English {
         match kind {
             TypeBindingKind::Primitive(Primitive::Int) => {
                 if true {
-                    "int"
+                    "signed"
                 } else {
-                    "numerus"
+                    "signatus"
                 }
             }
             TypeBindingKind::Primitive(Primitive::Bool) => {

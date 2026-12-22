@@ -67,7 +67,7 @@ fn type_name_warns() {
 
 #[test]
 fn type_alias_name_warns() {
-    assert_single("typus _Numeri = numerus", "_Numeri", "type");
+    assert_single("typus _Numeri = signatus", "_Numeri", "type");
 }
 
 #[test]

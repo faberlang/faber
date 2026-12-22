@@ -41,7 +41,7 @@ pub struct TensorElementSpec {
     width: Option<NumericWidth>,
 }
 
-/// Ordered canonical numeric element catalog: bare `numerus`/`fractus` and non-default widths.
+/// Ordered canonical numeric element catalog: bare `signatus`/`fractus` and non-default widths.
 ///
 /// Bare entries stand for `i64` and `f64`; their sized aliases are intentionally absent.
 /// Enumeration uses the slice order and includes identity pairs. It covers signed/unsigned
@@ -51,7 +51,7 @@ pub struct TensorElementSpec {
 pub const SPECS: &[TensorElementSpec] = &[
     TensorElementSpec {
         label: "numerus",
-        faber: "numerus",
+        faber: "signatus",
         rust: "i64",
         prim: Primitive::Int,
         width: None,

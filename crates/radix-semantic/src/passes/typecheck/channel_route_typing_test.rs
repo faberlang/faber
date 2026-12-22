@@ -241,7 +241,7 @@ fn typed_conversation_assigns_to_bare_stream() {
 fn written_typed_form_matching_the_route_is_accepted() {
     accepts(
         TEXT_TO_NUM,
-        "sit sermo<textus, numerus> s ← aperi '@demo/x:y' (\"a\")\nsit signatus n ← s ↦ signatus\nnota n",
+        "sit sermo<textus, signatus> s ← aperi '@demo/x:y' (\"a\")\nsit signatus n ← s ↦ signatus\nnota n",
     );
 }
 

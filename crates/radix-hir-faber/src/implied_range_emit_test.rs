@@ -1207,7 +1207,7 @@ fn implied_range_emit_countdown_in_both_locales() {
             }
         }
         fn type_surface(&self, _: TypeBindingKind) -> &str {
-            "numerus"
+            "signatus"
         }
     }
     let types = TypeTable::new();

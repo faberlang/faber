@@ -45,7 +45,7 @@ fn unknown_into_map_cell_is_refused_by_name() {
 importa python "math" m
 
 incipit {
-    sit tabula<textus, numerus> t ← m.sizes
+    sit tabula<textus, signatus> t ← m.sizes
 }
 "#,
         Target::HirPython,

@@ -110,8 +110,8 @@ fn bare_integer_extrema_keep_the_native_carrier() {
     assert_eq!(
         types,
         vec![
-            Type::Primitive(Primitive::Int),
-            Type::Primitive(Primitive::Int),
+            Type::Primitive(Primitive::Signed),
+            Type::Primitive(Primitive::Signed),
             sized(NumericWidth::I64),
         ]
     );

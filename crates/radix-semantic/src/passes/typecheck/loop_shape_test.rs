@@ -133,7 +133,7 @@ fn list_element_bracket_write_in_loop_is_accepted() {
 #[test]
 fn map_bracket_store_with_new_key_in_for_from_is_rejected() {
     rejects_en_with(
-        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    for from m let v {\n        m[\"b\"] ← v\n    }\n}",
+        "main {\n    mut map<string, signed> m ← { \"a\": 1 }\n    for from m let v {\n        m[\"b\"] ← v\n    }\n}",
         "m",
         "[] ←",
     );
@@ -142,7 +142,7 @@ fn map_bracket_store_with_new_key_in_for_from_is_rejected() {
 #[test]
 fn map_bracket_store_with_non_loop_key_in_at_loop_is_rejected() {
     rejects_en_with(
-        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    let string other ← \"b\"\n    for from m at [k] let v {\n        m[other] ← v\n    }\n}",
+        "main {\n    mut map<string, signed> m ← { \"a\": 1 }\n    let string other ← \"b\"\n    for from m at [k] let v {\n        m[other] ← v\n    }\n}",
         "m",
         "[] ←",
     );
@@ -151,7 +151,7 @@ fn map_bracket_store_with_non_loop_key_in_at_loop_is_rejected() {
 #[test]
 fn map_bracket_store_with_new_key_in_for_ref_is_rejected() {
     rejects_en_with(
-        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    for ref m let k {\n        m[\"b\"] ← 1\n    }\n}",
+        "main {\n    mut map<string, signed> m ← { \"a\": 1 }\n    for ref m let k {\n        m[\"b\"] ← 1\n    }\n}",
         "m",
         "[] ←",
     );
@@ -160,7 +160,7 @@ fn map_bracket_store_with_new_key_in_for_ref_is_rejected() {
 #[test]
 fn map_bracket_store_with_reassigned_key_copy_is_rejected() {
     rejects_en_with(
-        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    for from m at [k] let v {\n        mut string key ← k\n        key ← \"b\"\n        m[key] ← v\n    }\n}",
+        "main {\n    mut map<string, signed> m ← { \"a\": 1 }\n    for from m at [k] let v {\n        mut string key ← k\n        key ← \"b\"\n        m[key] ← v\n    }\n}",
         "m",
         "[] ←",
     );
@@ -169,7 +169,7 @@ fn map_bracket_store_with_reassigned_key_copy_is_rejected() {
 #[test]
 fn map_conversion_bracket_store_with_new_key_is_rejected() {
     rejects_en_with(
-        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    for from m let v {\n        m[\"b\"] ↤ \"2\" ⊥ 0\n    }\n}",
+        "main {\n    mut map<string, signed> m ← { \"a\": 1 }\n    for from m let v {\n        m[\"b\"] ↤ \"2\" ⊥ 0\n    }\n}",
         "m",
         "[] ↤",
     );
@@ -178,7 +178,7 @@ fn map_conversion_bracket_store_with_new_key_is_rejected() {
 #[test]
 fn ledger_bracket_store_with_new_key_is_rejected() {
     rejects_en_with(
-        "main {\n    mut ledger<string, int> m ← empty\n    m[\"a\"] ← 1\n    for from m let v {\n        m[\"b\"] ← v\n    }\n}",
+        "main {\n    mut ledger<string, signed> m ← empty\n    m[\"a\"] ← 1\n    for from m let v {\n        m[\"b\"] ← v\n    }\n}",
         "m",
         "[] ←",
     );
@@ -187,36 +187,36 @@ fn ledger_bracket_store_with_new_key_is_rejected() {
 #[test]
 fn map_bracket_store_using_loop_coordinate_key_is_accepted() {
     accepts_en(
-        "main {\n    mut map<string, int> m ← { \"a\": 1, \"b\": 2 }\n    for from m at [k] let v {\n        m[k] ← v * 10\n    }\n}",
+        "main {\n    mut map<string, signed> m ← { \"a\": 1, \"b\": 2 }\n    for from m at [k] let v {\n        m[k] ← v * 10\n    }\n}",
     );
 }
 
 #[test]
 fn map_bracket_store_using_immutable_for_ref_key_is_accepted() {
     accepts_en(
-        "main {\n    mut map<string, int> m ← { \"a\": 1, \"b\": 2 }\n    for ref m let k {\n        m[k] ← 99\n    }\n}",
+        "main {\n    mut map<string, signed> m ← { \"a\": 1, \"b\": 2 }\n    for ref m let k {\n        m[k] ← 99\n    }\n}",
     );
 }
 
 #[test]
 fn composite_tuple_key_existing_update_is_accepted() {
     accepts_en(
-        "main {\n    mut map<tuple<string, int>, int> sales ← empty\n    sales[[\"east\", 2024]] ← 5\n    for from sales at [region, year] let amount {\n        sales[[region, year]] ← amount + 1\n    }\n}",
+        "main {\n    mut map<tuple<string, signed>, signed> sales ← empty\n    sales[[\"east\", 2024]] ← 5\n    for from sales at [region, year] let amount {\n        sales[[region, year]] ← amount + 1\n    }\n}",
     );
     accepts_en(
-        "main {\n    mut map<tuple<string>, int> single ← empty\n    single[[\"east\"]] ← 5\n    for from single at [region] let amount {\n        single[[region]] ← amount + 1\n    }\n}",
+        "main {\n    mut map<tuple<string>, signed> single ← empty\n    single[[\"east\"]] ← 5\n    for from single at [region] let amount {\n        single[[region]] ← amount + 1\n    }\n}",
     );
 }
 
 #[test]
 fn composite_tuple_key_mismatched_or_swapped_store_is_rejected() {
     rejects_en_with(
-        "main {\n    mut map<tuple<string, int>, int> sales ← empty\n    sales[[\"east\", 2024]] ← 5\n    for from sales at [region, year] let amount {\n        sales[[\"other\", year]] ← amount + 1\n    }\n}",
+        "main {\n    mut map<tuple<string, signed>, signed> sales ← empty\n    sales[[\"east\", 2024]] ← 5\n    for from sales at [region, year] let amount {\n        sales[[\"other\", year]] ← amount + 1\n    }\n}",
         "sales",
         "[] ←",
     );
     rejects_en_with(
-        "main {\n    mut map<tuple<string, string>, int> pairs ← empty\n    pairs[[\"a\", \"b\"]] ← 1\n    for from pairs at [first, second] let value {\n        pairs[[second, first]] ← value + 1\n    }\n}",
+        "main {\n    mut map<tuple<string, string>, signed> pairs ← empty\n    pairs[[\"a\", \"b\"]] ← 1\n    for from pairs at [first, second] let value {\n        pairs[[second, first]] ← value + 1\n    }\n}",
         "pairs",
         "[] ←",
     );
@@ -225,19 +225,19 @@ fn composite_tuple_key_mismatched_or_swapped_store_is_rejected() {
 #[test]
 fn map_bracket_store_into_different_map_is_accepted() {
     accepts_en(
-        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    mut map<string, int> other ← empty\n    for from m let v {\n        other[\"b\"] ← v\n    }\n}",
+        "main {\n    mut map<string, signed> m ← { \"a\": 1 }\n    mut map<string, signed> other ← empty\n    for from m let v {\n        other[\"b\"] ← v\n    }\n}",
     );
 }
 
 #[test]
 fn nested_map_loops_reject_cross_map_key_and_accept_own_key() {
     rejects_en_with(
-        "main {\n    mut map<string, int> m1 ← { \"a\": 1 }\n    mut map<string, int> m2 ← { \"b\": 2 }\n    for from m1 at [k] let v {\n        for from m2 let w {\n            m2[k] ← w\n        }\n    }\n}",
+        "main {\n    mut map<string, signed> m1 ← { \"a\": 1 }\n    mut map<string, signed> m2 ← { \"b\": 2 }\n    for from m1 at [k] let v {\n        for from m2 let w {\n            m2[k] ← w\n        }\n    }\n}",
         "m2",
         "[] ←",
     );
     accepts_en(
-        "main {\n    mut map<string, int> m1 ← { \"a\": 1 }\n    mut map<string, int> m2 ← { \"b\": 2 }\n    for from m1 at [k] let v {\n        for from m2 at [k2] let w {\n            m1[k] ← v + 1\n            m2[k2] ← w + 1\n        }\n    }\n}",
+        "main {\n    mut map<string, signed> m1 ← { \"a\": 1 }\n    mut map<string, signed> m2 ← { \"b\": 2 }\n    for from m1 at [k] let v {\n        for from m2 at [k2] let w {\n            m1[k] ← v + 1\n            m2[k2] ← w + 1\n        }\n    }\n}",
     );
 }
 
@@ -308,17 +308,17 @@ fn alias_declared_inside_loop_body_is_rejected() {
 #[test]
 fn map_bracket_store_through_alias_is_rejected_and_proven_key_update_is_accepted() {
     rejects_en_with(
-        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    mut map<string, int> alias ← m\n    for from m let v {\n        alias[\"b\"] ← v\n    }\n}",
+        "main {\n    mut map<string, signed> m ← { \"a\": 1 }\n    mut map<string, signed> alias ← m\n    for from m let v {\n        alias[\"b\"] ← v\n    }\n}",
         "m",
         "[] ←",
     );
     rejects_en_with(
-        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    mut map<string, int> alias ← m\n    for from alias let v {\n        m[\"b\"] ← v\n    }\n}",
+        "main {\n    mut map<string, signed> m ← { \"a\": 1 }\n    mut map<string, signed> alias ← m\n    for from alias let v {\n        m[\"b\"] ← v\n    }\n}",
         "alias",
         "[] ←",
     );
     accepts_en(
-        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    mut map<string, int> alias ← m\n    for from m at [k] let v {\n        alias[k] ← v + 1\n    }\n}",
+        "main {\n    mut map<string, signed> m ← { \"a\": 1 }\n    mut map<string, signed> alias ← m\n    for from m at [k] let v {\n        alias[k] ← v + 1\n    }\n}",
     );
 }
 
@@ -350,7 +350,7 @@ fn independent_copy_binding_is_not_treated_as_alias() {
         "main {\n    mut list<signed> xs ← [1, 2, 3]\n    mut list<signed> ys ← copy xs\n    for from ys let x {\n        xs.append(x)\n    }\n}",
     );
     accepts_en(
-        "main {\n    mut map<string, int> m ← { \"a\": 1 }\n    mut map<string, int> dup ← copy m\n    for from m let v {\n        dup[\"b\"] ← v\n    }\n}",
+        "main {\n    mut map<string, signed> m ← { \"a\": 1 }\n    mut map<string, signed> dup ← copy m\n    for from m let v {\n        dup[\"b\"] ← v\n    }\n}",
     );
 }
 
@@ -409,12 +409,12 @@ fn total_family_union_match_clearing_alias_in_every_arm_drops_may_alias() {
     // coverage after pattern resolution so clearing `ys` on every arm drops
     // the incoming alias instead of seeding the no-match path.
     accepts_en(
-        "fn probe(record<x: int> ∪ signed value) → void {\n    mut list<signed> xs ← [1, 2, 3]\n    mut list<signed> other ← [4, 5]\n    mut list<signed> ys ← xs\n    match value {\n        case record as r { ys ← other }\n        case int { ys ← other }\n    }\n    for from xs let x { ys.append(x) }\n}\nmain {}",
+        "fn probe(record<x: signed> ∪ signed value) → void {\n    mut list<signed> xs ← [1, 2, 3]\n    mut list<signed> other ← [4, 5]\n    mut list<signed> ys ← xs\n    match value {\n        case record as r { ys ← other }\n        case signed { ys ← other }\n    }\n    for from xs let x { ys.append(x) }\n}\nmain {}",
     );
     // Non-total match that clears `ys` only in the `record` arm still has an
     // uncovered `int` path, so the incoming may-alias must survive.
     rejects_en_with(
-        "fn probe(record<x: int> ∪ signed value) → void {\n    mut list<signed> xs ← [1, 2, 3]\n    mut list<signed> other ← [4, 5]\n    mut list<signed> ys ← xs\n    match value {\n        case record as r { ys ← other }\n    }\n    for from xs let x { ys.append(x) }\n}\nmain {}",
+        "fn probe(record<x: signed> ∪ signed value) → void {\n    mut list<signed> xs ← [1, 2, 3]\n    mut list<signed> other ← [4, 5]\n    mut list<signed> ys ← xs\n    match value {\n        case record as r { ys ← other }\n    }\n    for from xs let x { ys.append(x) }\n}\nmain {}",
         "xs",
         "append",
     );

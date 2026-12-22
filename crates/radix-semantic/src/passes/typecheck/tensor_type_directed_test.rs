@@ -67,7 +67,7 @@ fn tensor_concat_rejects_two_explicit_type_arguments() {
     rejects_with_id(
         &(IMPORT.to_owned()
             + r"functio mala(tf32[2] a, tf32[2] b) → tf32[4] {
-  redde tensor.concat<signatus, numerus>(axis 0, [a, b])
+  redde tensor.concat<signatus, signatus>(axis 0, [a, b])
 }
 incipit { }
 "),

@@ -36,6 +36,6 @@ fn parenthesized_conversion_takes_the_operator() {
 
 #[test]
 fn comparison_after_conversion_stays_legal() {
-    let _ = parse_ok_la("sit _ b ← (s ↦ signed) ≻ 0");
-    let _ = parse_ok_la("sit _ b ← (s ↦ signed) ≡ 0");
+    let _ = parse_ok_la("sit _ b ← (s ↦ signatus) ≻ 0");
+    let _ = parse_ok_la("sit _ b ← (s ↦ signatus) ≡ 0");
 }

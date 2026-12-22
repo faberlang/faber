@@ -32,7 +32,8 @@ impl KeywordSurface for EnSurface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &'static str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Int) => "int",
+            TypeBindingKind::ParamSigned => "signed",
+            TypeBindingKind::Primitive(Primitive::Int) => "signed",
             TypeBindingKind::Primitive(Primitive::None) => "none",
             _ => "type",
         }
@@ -118,7 +119,7 @@ fn render_element_type_test(use_alias_form: bool) -> String {
 
 #[test]
 fn type_test_on_nullable_list_element_emits_valid_target_and_uses_its_own_site() {
-    assert_eq!(render_element_type_test(false), "xs[0] ⊨ int");
+    assert_eq!(render_element_type_test(false), "xs[0] ⊨ signed");
 
     // The distinct authored target spelling proves the site key is the
     // TypeCheck node (id 1), not the list-element operand (id 4).
@@ -168,8 +169,8 @@ fn type_test_emits_satisfaction_glyphs_unconditionally() {
         writer.finish()
     };
 
-    assert_eq!(render(&make_check(1, true)), "x ⊨ int");
-    assert_eq!(render(&make_check(2, false)), "x ⊭ int");
-    assert_eq!(render(&make_check(3, true)), "x ⊨ int");
-    assert_eq!(render(&make_check(4, false)), "x ⊭ int");
+    assert_eq!(render(&make_check(1, true)), "x ⊨ signed");
+    assert_eq!(render(&make_check(2, false)), "x ⊭ signed");
+    assert_eq!(render(&make_check(3, true)), "x ⊨ signed");
+    assert_eq!(render(&make_check(4, false)), "x ⊭ signed");
 }

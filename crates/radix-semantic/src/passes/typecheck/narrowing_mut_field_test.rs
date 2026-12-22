@@ -67,7 +67,7 @@ fn mut_binding_union_type_test_narrows_then_and_else() {
         r#"
 fn pick(signed ∪ string seed) → signed {
     mut signed ∪ string x ← seed
-    if x ⊨ int {
+    if x ⊨ signed {
         return x + 1
     } else {
         return x.length()
@@ -83,7 +83,7 @@ fn mut_binding_union_diverging_guard_narrows_continuation() {
         r#"
 fn pick(signed ∪ string seed) → signed {
     mut signed ∪ string x ← seed
-    if x ⊭ int {
+    if x ⊭ signed {
         return 0
     }
     return x + 1
@@ -136,7 +136,7 @@ fn mut_binding_self_reassignment_uses_narrowed_rhs_then_invalidates() {
         r#"
 fn bump(signed ∪ string seed) → signed {
     mut signed ∪ string x ← seed
-    if x ⊨ int {
+    if x ⊨ signed {
         x ← x + 1
     }
     return 0
@@ -147,7 +147,7 @@ fn bump(signed ∪ string seed) → signed {
         r#"
 fn bump_then_read(signed ∪ string seed) → signed {
     mut signed ∪ string x ← seed
-    if x ⊨ int {
+    if x ⊨ signed {
         x ← x + 1
         return x + 1
     }
@@ -199,7 +199,7 @@ class Box {
 }
 
 fn read(Box b) → signed {
-    if b.v ⊨ int {
+    if b.v ⊨ signed {
         return b.v + 1
     } else {
         return b.v.length()
@@ -249,7 +249,7 @@ class Outer {
 }
 
 fn branch(Outer a) → signed {
-    if a.inner.v ⊨ int {
+    if a.inner.v ⊨ signed {
         return a.inner.v + 1
     } else {
         return a.inner.v.length()
@@ -257,7 +257,7 @@ fn branch(Outer a) → signed {
 }
 
 fn guard(Outer a) → signed {
-    if a.inner.v ⊭ int {
+    if a.inner.v ⊭ signed {
         return 0
     }
     return a.inner.v + 1
@@ -272,7 +272,7 @@ fn record_field_union_type_test_narrows_in_branch_and_after_diverging_guard() {
         r#"
 fn read_record(signed ∪ string seed) → signed {
     let _ r ← { v ← seed }
-    if r.v ⊭ int {
+    if r.v ⊭ signed {
         return 0
     }
     return r.v + 1

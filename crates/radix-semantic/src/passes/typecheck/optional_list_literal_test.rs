@@ -33,7 +33,7 @@ fn empty_still_needs_exactly_one_collection_member() {
         "incipit { sit signatus ∪ nihil a ← vacua nota a }"
     ));
     assert!(rejected(
-        "incipit { sit lista<signatus> ∪ tabula<textus, numerus> a ← vacua nota a }"
+        "incipit { sit lista<signatus> ∪ tabula<textus, signatus> a ← vacua nota a }"
     ));
 }
 
@@ -44,11 +44,11 @@ fn tuple_constructor_stores_into_optional_tuple_slot() {
     // into `i8`.
     assert_accepts_la(
         r"incipit {
-    sit iuncta<i8, numerus> ∪ nihil a ← iuncta<i8, numerus> [100, 2]
+    sit iuncta<i8, signatus> ∪ nihil a ← iuncta<i8, signatus> [100, 2]
     nota a
 }",
     );
     assert!(rejected(
-        "incipit { sit iuncta<i8, numerus> ∪ nihil a ← iuncta<i8, numerus> [300, 2] nota a }"
+        "incipit { sit iuncta<i8, signatus> ∪ nihil a ← iuncta<i8, signatus> [300, 2] nota a }"
     ));
 }

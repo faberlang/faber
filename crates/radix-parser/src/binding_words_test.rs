@@ -464,7 +464,7 @@ fn ref_local_with_a_value_marker_is_named() {
 
 #[test]
 fn ref_local_cannot_destructure() {
-    let result = parse_en(&body("ref signed [a, b] ← head"));
+    let result = parse_en(&body("ref _ [a, b] ← head"));
     assert_issue(
         &result,
         radix_diagnostics::DiagnosticId::RefLocalRequiresName,

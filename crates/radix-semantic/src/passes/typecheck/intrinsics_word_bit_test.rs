@@ -271,7 +271,7 @@ fn word_bit_corpus_reject_cases_match_declared_diagnostics() {
             DiagnosticId::WordBitBswapRequiresByteMultiple,
         ),
         (
-            "reject-rotate-non-int/main.fab",
+            "reject-rotate-non-signed/main.fab",
             DiagnosticId::WordBitRotateAmountMustBeInteger,
         ),
         (

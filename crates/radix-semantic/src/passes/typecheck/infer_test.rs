@@ -733,7 +733,7 @@ fn unify_with_policy_binds_infer_inside_atomic_and_record() {
     assert_eq!(
         atomic_resolved,
         atomic_number,
-        "atomic<T> must bind T := numerus, got {:?}",
+        "atomic<T> must bind T := signatus, got {:?}",
         checker.types.get(atomic_resolved)
     );
 
@@ -751,7 +751,7 @@ fn unify_with_policy_binds_infer_inside_atomic_and_record() {
     assert_eq!(
         record_resolved,
         record_number,
-        "record field hole must bind to numerus, got {:?}",
+        "record field hole must bind to signatus, got {:?}",
         checker.types.get(record_resolved)
     );
 }

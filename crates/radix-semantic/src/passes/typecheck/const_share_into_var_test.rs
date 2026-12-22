@@ -332,7 +332,7 @@ fn wrapped_source_into_var_conditional_parameter_is_accepted() {
 #[test]
 fn shareable_payload_tuple_with_list_into_var_is_accepted() {
     test_support::assert_accepts_la(
-        "functio prend(de iuncta<lista<signatus>, numerus> p) → signatus {\n    varia iuncta<lista<signatus>, numerus> q ← p\n    redde 0\n}\nincipit { }",
+        "functio prend(de iuncta<lista<signatus>, signatus> p) → signatus {\n    varia iuncta<lista<signatus>, signatus> q ← p\n    redde 0\n}\nincipit { }",
     );
 }
 

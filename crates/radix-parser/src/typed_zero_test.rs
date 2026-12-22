@@ -98,12 +98,12 @@ fn collection_type_zero_is_refused_by_name() {
 
 #[test]
 fn comparison_with_a_type_word_name_still_parses() {
-    let result = parse_source("sit signed vector ← 5\nsit bivalens b ← vector ≺ 7");
+    let result = parse_source("sit signatus vector ← 5\nsit bivalens b ← vector ≺ 7");
     assert!(result.success(), "{:?}", result.errors);
-    let result = parse_source("sit signed tensor ← 5\nsit bivalens b ← tensor ≺ 7");
+    let result = parse_source("sit signatus tensor ← 5\nsit bivalens b ← tensor ≺ 7");
     assert!(result.success(), "{:?}", result.errors);
     // The retired ASCII form still recovers as a comparison, reporting only itself.
-    let result = parse_source("sit signed vector ← 5\nsit bivalens b ← vector < 7");
+    let result = parse_source("sit signatus vector ← 5\nsit bivalens b ← vector < 7");
     assert_eq!(
         issues(&result),
         vec![radix_diagnostics::DiagnosticId::ComparisonAsciiRetired]

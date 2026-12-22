@@ -26,7 +26,8 @@ impl KeywordSurface for Surface {
 
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
-            TypeBindingKind::Primitive(Primitive::Int) => "int",
+            TypeBindingKind::ParamSigned => "signed",
+            TypeBindingKind::Primitive(Primitive::Int) => "signed",
             _ => panic!("unexpected type: {kind:?}"),
         }
     }

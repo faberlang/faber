@@ -362,7 +362,7 @@ fn imported_private_members_and_construction_are_rejected_even_in_same_package()
 #[test]
 fn imported_private_field_in_record_conversion_is_rejected() {
     let to_genus = analyze_importer(
-        "    sit ratio<secretum: signatus, domesticum: signatus, apertum: numerus> r ← { secretum = 1, domesticum = 2, apertum = 3 }\n    sit arcae.Arca a ← r ↦ arcae.Arca",
+        "    sit ratio<secretum: signatus, domesticum: signatus, apertum: signatus> r ← { secretum = 1, domesticum = 2, apertum = 3 }\n    sit arcae.Arca a ← r ↦ arcae.Arca",
         true,
     );
     assert!(
@@ -377,7 +377,7 @@ fn imported_private_field_in_record_conversion_is_rejected() {
     );
 
     let to_record = analyze_importer(
-        "    sit arcae.Arca a ← arcae.fac_arcam()\n    sit ratio<secretum: signatus, domesticum: signatus, apertum: numerus> r ← a ↦ ratio<secretum: signatus, domesticum: signatus, apertum: numerus>",
+        "    sit arcae.Arca a ← arcae.fac_arcam()\n    sit ratio<secretum: signatus, domesticum: signatus, apertum: signatus> r ← a ↦ ratio<secretum: signatus, domesticum: signatus, apertum: signatus>",
         true,
     );
     assert!(

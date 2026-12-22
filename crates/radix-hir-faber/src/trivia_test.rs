@@ -62,7 +62,8 @@ impl KeywordSurface for TestSurface {
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
             TypeBindingKind::Primitive(radix_types::Primitive::String) => "textus",
-            TypeBindingKind::Primitive(radix_types::Primitive::Int) => "numerus",
+            TypeBindingKind::ParamSigned => "signatus",
+            TypeBindingKind::Primitive(radix_types::Primitive::Int) => "signatus",
             // The tensor-family kinds must not be swallowed silently by the
             // catch-all: keep the Latin emit behavior for leaf tests.
             TypeBindingKind::TensorFamily(radix_types::TensorFamilyKind::Tensor) => "tensor",

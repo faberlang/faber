@@ -42,22 +42,22 @@ fn assert_clean(source: &str) {
 #[test]
 fn ascii_left_arrow_names_the_store_arrow_at_the_operator() {
     assert_habit(
-        "incipit { sit signed x <- 5 }",
+        "incipit { sit signatus x <- 5 }",
         DiagnosticId::AsciiOperatorRetired,
         &[("operator", "<-"), ("glyph", "←")],
     );
-    assert_clean("incipit { sit signed x ← 5 }");
+    assert_clean("incipit { sit signatus x ← 5 }");
 }
 
 #[test]
 fn ascii_right_arrow_names_the_result_arrow_at_the_operator() {
     assert_habit(
-        "incipit { sit signed x -> 5 }",
+        "incipit { sit signatus x -> 5 }",
         DiagnosticId::AsciiOperatorRetired,
         &[("operator", "->"), ("glyph", "→")],
     );
     // A spaced minus-then-generic-bracket stays negation, not an arrow.
-    let spaced = errors("incipit { sit signed x ← -(1) aut 2 }");
+    let spaced = errors("incipit { sit signatus x ← -(1) aut 2 }");
     assert!(
         spaced
             .errors
@@ -100,7 +100,7 @@ fn ascii_bang_names_logical_negation() {
 
 #[test]
 fn ascii_tilde_names_bitwise_not_and_recovers_without_cascading() {
-    let result = errors("incipit { sit signed x ← ~5 }");
+    let result = errors("incipit { sit signatus x ← ~5 }");
     assert_eq!(
         result.errors.len(),
         1,
@@ -108,12 +108,12 @@ fn ascii_tilde_names_bitwise_not_and_recovers_without_cascading() {
         result.errors
     );
     assert_habit(
-        "incipit { sit signed x ← ~5 }",
+        "incipit { sit signatus x ← ~5 }",
         DiagnosticId::AsciiOperatorRetired,
         &[("operator", "~"), ("glyph", "∼")],
     );
-    assert_clean("incipit { sit signed x ← ∼5 }");
-    assert_clean("incipit { sit signed x ← ∼∼5 }");
+    assert_clean("incipit { sit signatus x ← ∼5 }");
+    assert_clean("incipit { sit signatus x ← ∼∼5 }");
     let logical_not = errors("incipit { sit bivalens b ← ¬verum }");
     assert!(
         logical_not.success(),
@@ -149,21 +149,21 @@ fn type_satisfaction_glyphs_parse_type_rhs_at_equality_precedence() {
 #[test]
 fn type_after_name_names_the_type_before_name_form() {
     assert_habit(
-        "incipit { sit x: signed = 5 }",
+        "incipit { sit x: signatus = 5 }",
         DiagnosticId::ForeignDeclarationHabit,
         &[],
     );
-    assert_clean("incipit { sit signed x ← 5 }");
+    assert_clean("incipit { sit signatus x ← 5 }");
 }
 
 #[test]
 fn foreign_function_declaration_names_the_faber_function_form() {
     assert_habit(
-        "incipit { def add(a: signed, b: signed) -> signed: nulla }",
+        "incipit { def add(a: signatus, b: signatus) -> signatus: nulla }",
         DiagnosticId::ForeignDeclarationHabit,
         &[],
     );
-    assert_clean("functio add(signed a, signed b) → signed { redde a + b }");
+    assert_clean("functio add(signatus a, signatus b) → signatus { redde a + b }");
 }
 
 #[test]
@@ -184,21 +184,21 @@ fn for_loop_mode_names_every_expected_keyword_without_a_short_key_arg() {
 #[test]
 fn pipe_used_as_a_union_names_the_union_glyph() {
     assert_habit(
-        "incipit { sit signed | none x ← 5 }",
+        "incipit { sit signatus | nihil x ← 5 }",
         DiagnosticId::AsciiOperatorRetired,
         &[("operator", "|"), ("glyph", "∪")],
     );
     assert_habit(
-        "incipit { sit signed | none x ← 5; sit b8 y ← |de ad| }",
+        "incipit { sit signatus | nihil x ← 5; sit b8 y ← |de ad| }",
         DiagnosticId::AsciiOperatorRetired,
         &[("operator", "|"), ("glyph", "∪")],
     );
     assert_habit(
-        "incipit { varia signed | none x ← 5; sit b8 y ← |de ad| }",
+        "incipit { varia signatus | nihil x ← 5; sit b8 y ← |de ad| }",
         DiagnosticId::AsciiOperatorRetired,
         &[("operator", "|"), ("glyph", "∪")],
     );
-    assert_clean("incipit { sit signed ∪ none x ← 5 }");
+    assert_clean("incipit { sit signatus ∪ nihil x ← 5 }");
 }
 
 #[test]
@@ -271,7 +271,7 @@ fn english_reader_projects_negation_and_recognizes_union_context() {
         .find(|e| e.diagnostic_id == Some(DiagnosticId::AsciiOperatorRetired))
         .unwrap();
     assert!(err.args.iter().any(|a| a.name == "glyph" && a.value == "¬"));
-    let result = parse("main { let signed | none x ← 5; let b8 y ← |de ad| }");
+    let result = parse("main { let signed | nihil x ← 5; let b8 y ← |de ad| }");
     assert!(result.errors.iter().any(|e| e.diagnostic_id
         == Some(DiagnosticId::AsciiOperatorRetired)
         && e.args.iter().any(|a| a.name == "glyph" && a.value == "∪")));
@@ -281,7 +281,7 @@ fn english_reader_projects_negation_and_recognizes_union_context() {
 
 #[test]
 fn union_pipe_does_not_consume_following_byte_literal() {
-    let source = "incipit { sit signed | none x ← 5; sit b8 y ← |de ad| }";
+    let source = "incipit { sit signatus | nihil x ← 5; sit b8 y ← |de ad| }";
     let result = crate::test_support::lex_source_la(source);
     let error = result
         .errors
@@ -312,7 +312,7 @@ fn postfix_bang_unwrap_rejected_and_recovers_without_call_error() {
     );
 
     assert_habit(
-        "incipit { sit signed x ← entry! }",
+        "incipit { sit signatus x ← entry! }",
         DiagnosticId::PostfixBangUnwrapRejected,
         &[],
     );
@@ -325,9 +325,9 @@ fn postfix_bang_unwrap_rejected_and_recovers_without_call_error() {
         "!= must stay a comparison diagnostic: {:?}",
         neq.errors
     );
-    assert_clean("incipit { sit signed x ← entry!val }");
+    assert_clean("incipit { sit signatus x ← entry!val }");
     assert_habit(
-        "incipit {\n    sit signed x ← entry!\n    redde x\n}",
+        "incipit {\n    sit signatus x ← entry!\n    redde x\n}",
         DiagnosticId::PostfixBangUnwrapRejected,
         &[],
     );
@@ -439,6 +439,9 @@ fn english_retired_type_test_words_name_satisfaction_glyphs_while_identifiers_st
                 "is" => Some("est"),
                 _ => None,
             }
+        }
+        fn type_latin_key(&self, text: &str) -> Option<&str> {
+            (text == "signed").then_some("signatus")
         }
     }
     let parse = |source| super::parse(radix_lexer::lex_with_locale_pack(source, &English));

@@ -32,9 +32,9 @@ fn assert_single_level_integer_optional(source: &str, local: usize) {
     assert!(
         matches!(
             unit.types.get(inner),
-            crate::Type::Primitive(Primitive::Int)
+            crate::Type::Primitive(Primitive::Signed)
         ),
-        "payload must be numerus, got {:?}",
+        "payload must be signatus, got {:?}",
         unit.types.get(inner)
     );
 }

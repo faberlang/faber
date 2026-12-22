@@ -43,8 +43,8 @@ impl KeywordPack for PolicyParamLocale {
     }
 
     fn type_latin_key(&self, text: &str) -> Option<&str> {
-        if self.english && text == "int" {
-            Some("numerus")
+        if self.english && text == "signed" {
+            Some("signatus")
         } else {
             None
         }
@@ -52,8 +52,8 @@ impl KeywordPack for PolicyParamLocale {
 
     fn type_surfaces(&self) -> Vec<(String, String)> {
         vec![(
-            "numerus".to_owned(),
-            if self.english { "int" } else { "numerus" }.to_owned(),
+            "signatus".to_owned(),
+            if self.english { "signed" } else { "signatus" }.to_owned(),
         )]
     }
 
@@ -116,9 +116,9 @@ impl KeywordSurface for PolicyParamLocale {
         match kind {
             TypeBindingKind::Primitive(Primitive::Int) => {
                 if self.english {
-                    "int"
+                    "signed"
                 } else {
-                    "numerus"
+                    "signatus"
                 }
             }
             _ => "type",

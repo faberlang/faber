@@ -97,7 +97,7 @@ fn field_type_mismatch_names_each_member() {
         radix_diagnostics::DiagnosticId::UnionMemberDiffers,
         &[
             DiagnosticArg::new("member", "area"),
-            DiagnosticArg::new("detail", "`fractus` in Circulus, `numerus` in Quadratum"),
+            DiagnosticArg::new("detail", "`fractus` in Circulus, `signatus` in Quadratum"),
         ],
     );
 }

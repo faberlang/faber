@@ -211,7 +211,7 @@ functio f<U implet Comparabile<signatus>>(U a) → signatus { redde a.confer(1) 
     assert_eq!(bounds[0].args.len(), 1);
     assert_eq!(
         types.get(bounds[0].args[0]),
-        &Type::Primitive(Primitive::Int)
+        &Type::Primitive(Primitive::Signed)
     );
     assert_eq!(
         types.get(function.params[0].ty),
@@ -351,7 +351,7 @@ fn assoc_size_imported_unavailable_requirements_fail_closed() {
                     mutates_receiver: Some(false),
                     type_params: Vec::new(),
                     params: Vec::new(),
-                    ret: Box::new(InterfaceTypeSnapshot::Primitive(crate::Primitive::Int)),
+                    ret: Box::new(InterfaceTypeSnapshot::Primitive(crate::Primitive::Signed)),
                     err: None,
                     is_async: false,
                     is_generator: false,

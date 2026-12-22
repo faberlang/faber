@@ -29,7 +29,7 @@ incipit {
             unit.types.get(tys[0]),
             crate::Type::Primitive(crate::Primitive::Int)
         ),
-        "both<_, textus>(1, \"k\") must solve A to bare numerus, got {:?}",
+        "both<_, textus>(1, \"k\") must solve A to bare integer, got {:?}",
         unit.types.get(tys[0])
     );
 }
@@ -72,7 +72,7 @@ incipit {
 }",
         DiagnosticId::GenericTypeArgDomain,
         &[
-            DiagnosticArg::new("rejected", "numerus"),
+            DiagnosticArg::new("rejected", "signatus"),
             DiagnosticArg::new("param", "T"),
             DiagnosticArg::new("accepted", "textus, lista<b8>, lista<textus>"),
         ],
@@ -136,7 +136,7 @@ incipit {
 }",
         DiagnosticId::GenericTypeArgDomain,
         &[
-            DiagnosticArg::new("rejected", "numerus"),
+            DiagnosticArg::new("rejected", "signatus"),
             DiagnosticArg::new("param", "T"),
             DiagnosticArg::new("accepted", "textus, lista<b8>, lista<textus>"),
         ],
@@ -157,7 +157,7 @@ incipit {
 }",
         DiagnosticId::GenericTypeArgDomain,
         &[
-            DiagnosticArg::new("rejected", "numerus"),
+            DiagnosticArg::new("rejected", "signatus"),
             DiagnosticArg::new("param", "T"),
             DiagnosticArg::new("accepted", "textus, lista<b8>, lista<textus>"),
         ],
@@ -256,7 +256,7 @@ fn stream_input_rejects_more_than_one_payload_type_arg() {
     rejects_with_id_and_args(
         r#"incipit {
     sit sermo s ← ad 'runtime:echo' ("salve")
-    sit _ frames ← s.tuus<textus, numerus>()
+    sit _ frames ← s.tuus<textus, signatus>()
 }"#,
         DiagnosticId::StreamViewPayloadTypeArgCount,
         &[DiagnosticArg::new("method", "sermo.tuus")],
@@ -268,7 +268,7 @@ fn stream_output_rejects_more_than_one_payload_type_arg() {
     rejects_with_id_and_args(
         r#"incipit {
     sit sermo s ← ad 'runtime:echo' ("salve")
-    sit _ sink ← s.meus<textus, numerus>()
+    sit _ sink ← s.meus<textus, signatus>()
 }"#,
         DiagnosticId::StreamViewPayloadTypeArgCount,
         &[DiagnosticArg::new("method", "sermo.meus")],
@@ -714,7 +714,7 @@ incipit {
 #[test]
 fn substituted_union_absorbs_never() {
     let unit = crate::test_support::analyze_ok_la(
-        r#"functio value<T>(signatus x) → T ∪ numerus {
+        r#"functio value<T>(signatus x) → T ∪ signatus {
     redde x
 }
 incipit {
@@ -726,7 +726,7 @@ incipit {
     assert!(
         matches!(
             unit.types.get(tys[0]),
-            crate::Type::Primitive(crate::Primitive::Int)
+            crate::Type::Primitive(crate::Primitive::Signed)
         ),
         "{:?}",
         unit.types.get(tys[0])
@@ -775,7 +775,7 @@ incipit {
     };
     assert!(matches!(
         unit.types.get(*inner),
-        crate::Type::Primitive(crate::Primitive::Int)
+        crate::Type::Primitive(crate::Primitive::Signed)
     ));
 }
 

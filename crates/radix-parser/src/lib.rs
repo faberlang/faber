@@ -2281,7 +2281,10 @@ impl Parser {
     /// width-policy, relational and conversation rows), and the keyword-registry
     /// words that fill type slots (`nihil`, `modulus`, `iuncta`).
     fn is_latin_type_word(&self, source: &str) -> bool {
-        radix_types::lookup_primitive_type_spec(source).is_some()
+        // Parameterized numeric heads have no row in `primitive_type_specs` but
+        // remain canonical Latin type words for parser claims and locale sealing.
+        matches!(source, "signatus" | "insignatus" | "bits" | "decimalis")
+            || radix_types::lookup_primitive_type_spec(source).is_some()
             || radix_types::lookup_collection_type_spec(source).is_some()
             || radix_types::lookup_tensor_family_type_spec(source).is_some()
             || self.reader_type_surfaces.contains_key(source)

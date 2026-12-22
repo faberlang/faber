@@ -74,7 +74,7 @@ fn a_negated_big_literal_is_accepted_in_an_inf_slot() {
 
 #[test]
 fn a_literal_beyond_u64_is_out_of_range_everywhere_else() {
-    for slot in ["_ ", "numerus ", "u64 ", "i64 ", "u8 "] {
+    for slot in ["_ ", "signatus ", "u64 ", "i64 ", "u8 "] {
         assert_rejects(
             &format!("incipit {{\nsit {slot}x ← {TWO_TO_64}\nnota x\n}}\n"),
             DiagnosticId::IntLiteralOutOfRange,
@@ -396,7 +396,7 @@ fn a_bounded_integer_converts_into_inf_and_never_fails() {
 
 #[test]
 fn inf_into_a_bounded_trapping_integer_is_failable() {
-    for target in ["u8", "i64", "u64", "numerus"] {
+    for target in ["u8", "i64", "u64", "signatus"] {
         assert_rejects(
             &conversion("inf a", target, &format!("a ↦ {target}")),
             DiagnosticId::FailableConversionRequiresHandler,

@@ -152,7 +152,7 @@ fn imported_union_payload_arity_still_checked() {
 functio kind_name(token.TokenKind k) → textus {
     discerne k {
         casu token.TokenKind.Palabra { redde "palabra" }
-        casu token.TokenKind.Numerus { redde "numerus" }
+        casu token.TokenKind.Numerus { redde "signatus" }
     }
 }"#;
     let diagnostics = analyze_consumer_diagnostics(source);

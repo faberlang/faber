@@ -94,7 +94,8 @@ impl KeywordSurface for LatinSurface {
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
             TypeBindingKind::Primitive(Primitive::String) => "textus",
-            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
+            TypeBindingKind::ParamSigned => "signatus",
+            TypeBindingKind::Primitive(Primitive::Int) => "signatus",
             TypeBindingKind::Primitive(Primitive::Float) => "fractus",
             TypeBindingKind::Primitive(Primitive::Bool) => "bivalens",
             TypeBindingKind::Primitive(Primitive::None) => "nihil",
@@ -238,7 +239,7 @@ impl KeywordSurface for ProbeSurface {
             TypeBindingKind::TensorFamily(TensorFamilyKind::Sparse) => "SPARSA_MARKER",
             TypeBindingKind::TensorFamily(TensorFamilyKind::Atomic) => "ATOMIC_MARKER",
             TypeBindingKind::TensorFamily(TensorFamilyKind::Range) => "INTERVALLUM_MARKER",
-            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
+            TypeBindingKind::Primitive(Primitive::Int) => "signatus",
             _ => "ignotum",
         }
     }
@@ -332,7 +333,7 @@ fn record_type_renders_as_sorted_ratio() {
 
     assert_eq!(
         codegen.type_to_faber(record, &names, &surface),
-        "ratio<g: f32, w: numerus>"
+        "ratio<g: f32, w: signatus>"
     );
 }
 
@@ -622,7 +623,7 @@ impl KeywordSurface for ErratumProbeSurface {
     fn type_surface(&self, kind: TypeBindingKind) -> &str {
         match kind {
             TypeBindingKind::Erratum => "error",
-            TypeBindingKind::Primitive(Primitive::Int) => "numerus",
+            TypeBindingKind::ParamSigned => "signatus",
             _ => "ignotum",
         }
     }

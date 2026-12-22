@@ -9,7 +9,7 @@ use crate::test_support;
 #[test]
 fn potentia_requires_handler_across_scalar_receivers_la() {
     for (ty, arg) in [
-        ("numerus", "2"),
+        ("signatus", "2"),
         ("i32", "2"),
         ("u8", "2"),
         ("modulus<u8>", "2"),
@@ -28,7 +28,7 @@ fn potentia_requires_handler_across_scalar_receivers_la() {
 
 #[test]
 fn div_mod_methods_require_handler_across_scalar_receivers_la() {
-    for ty in ["numerus", "i32", "u8", "inf", "modulus<u8>"] {
+    for ty in ["signatus", "i32", "u8", "inf", "modulus<u8>"] {
         for method in ["divisa", "modulata"] {
             test_support::assert_rejects_with_id_la(
                 &format!("functio f({ty} x, {ty} y) → {ty} {{ redde x.{method}(y) }}"),
@@ -46,7 +46,7 @@ fn div_mod_methods_require_handler_across_scalar_receivers_la() {
 
 #[test]
 fn shift_methods_require_handler_across_integer_and_modular_receivers_la() {
-    for ty in ["numerus", "i32", "u8", "modulus<u8>", "modulus<u64>"] {
+    for ty in ["signatus", "i32", "u8", "modulus<u8>", "modulus<u64>"] {
         for method in ["sinistrata", "dextrata"] {
             test_support::assert_rejects_with_id_la(
                 &format!("functio f({ty} x) → {ty} {{ redde x.{method}(1) }}"),
@@ -65,7 +65,7 @@ fn shift_methods_require_handler_across_integer_and_modular_receivers_la() {
 #[test]
 fn add_sub_mul_methods_remain_infallible_across_scalar_receivers_la() {
     for (ty, arg) in [
-        ("numerus", "1"),
+        ("signatus", "1"),
         ("i32", "1"),
         ("u8", "1"),
         ("inf", "1"),

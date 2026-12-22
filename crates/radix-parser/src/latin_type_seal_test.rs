@@ -363,9 +363,28 @@ fn symmetric_cross_locale_type_sealing_covers_la_and_zh_hans() {
     assert_eq!(expected_of(&result).as_deref(), Some("iuncta"));
 
     // zh-Hans -> la
+    let result = crate::test_support::parse_program_la("sit 文本 x ← \"a\"");
+    assert_eq!(wrong_locale_types(&result), vec!["文本".to_owned()]);
+    assert_eq!(expected_of(&result).as_deref(), Some("textus"));
+
+    // Retired translated integer surface: E1980 names the active signed surface.
     let result = crate::test_support::parse_program_la("sit 整数 x ← 1");
-    assert_eq!(wrong_locale_types(&result), vec!["整数".to_owned()]);
-    assert_eq!(expected_of(&result).as_deref(), Some("signatus"));
+    assert_eq!(
+        result
+            .errors
+            .iter()
+            .filter_map(|e| e.diagnostic_id)
+            .collect::<Vec<_>>(),
+        vec![radix_diagnostics::DiagnosticId::IntTypeSpellingRetired]
+    );
+    assert_eq!(
+        result.errors[0]
+            .args
+            .iter()
+            .find(|a| a.name == "spelling")
+            .map(|a| a.value.as_str()),
+        Some("整数")
+    );
 
     // en -> zh-Hans
     let result = parse_zh_hans(r#"设 string x ← "a""#);
@@ -377,10 +396,25 @@ fn symmetric_cross_locale_type_sealing_covers_la_and_zh_hans() {
     assert_eq!(wrong_locale_types(&result), vec!["signatus".to_owned()]);
     assert_eq!(expected_of(&result).as_deref(), Some("整数"));
 
-    // zh-Hans -> en
+    // zh-Hans -> en: the retired translated integer surface reports E1980 with
+    // the active English signed surface in its fix.
     let result = parse_en("let 整数 x ← 1");
-    assert_eq!(wrong_locale_types(&result), vec!["整数".to_owned()]);
-    assert_eq!(expected_of(&result).as_deref(), Some("signed"));
+    assert_eq!(
+        result
+            .errors
+            .iter()
+            .filter_map(|e| e.diagnostic_id)
+            .collect::<Vec<_>>(),
+        vec![radix_diagnostics::DiagnosticId::IntTypeSpellingRetired]
+    );
+    assert_eq!(
+        result.errors[0]
+            .args
+            .iter()
+            .find(|a| a.name == "spelling")
+            .map(|a| a.value.as_str()),
+        Some("整数")
+    );
 }
 
 #[test]
@@ -722,7 +756,7 @@ fn en_builtin_types_preserve_authored_identifiers_alongside_typed_head() {
     assert_eq!(result.interner.resolve(int_name.name), "signed");
     assert_eq!(
         func.params[0].ty.builtin_head,
-        Some(SyntaxBuiltinTypeHead::Integer)
+        Some(SyntaxBuiltinTypeHead::Signed)
     );
 
     let TypeExprKind::Named(list_name, list_args) = &func.params[1].ty.kind else {
@@ -740,7 +774,7 @@ fn en_builtin_types_preserve_authored_identifiers_alongside_typed_head() {
         panic!("expected named signed");
     };
     assert_eq!(result.interner.resolve(elem_name.name), "signed");
-    assert_eq!(elem_ty.builtin_head, Some(SyntaxBuiltinTypeHead::Integer));
+    assert_eq!(elem_ty.builtin_head, Some(SyntaxBuiltinTypeHead::Signed));
 
     let TypeExprKind::Union(members) = &func.params[2].ty.kind else {
         panic!("expected union");

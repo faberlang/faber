@@ -136,7 +136,7 @@ fn the_marker_decides_the_slot_not_the_position() {
     let fixture = compile(
         r"incipit {
     sit lista<signatus> xs ← [1, 2, 3, 4]
-    sit tensor<signatus, [4]> t ← mk<magnitudo 4, numerus>(xs)
+    sit tensor<signatus, [4]> t ← mk<magnitudo 4, signatus>(xs)
 }",
     );
     accepts(&fixture);

@@ -100,7 +100,7 @@ fn list_unknown_methods_are_rejected() {
 #[test]
 fn map_unknown_method_is_rejected() {
     rejects_unknown_method(
-        "incipit {\n    varia tabula<textus, numerus> m ← {\"a\": 1}\n    m.frobnicate(\"a\")\n    nota m\n}",
+        "incipit {\n    varia tabula<textus, signatus> m ← {\"a\": 1}\n    m.frobnicate(\"a\")\n    nota m\n}",
     );
 }
 

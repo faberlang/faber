@@ -71,7 +71,7 @@ fn list_return_of_another_width_is_refused() {
 
 #[test]
 fn map_value_and_key_of_another_width_are_refused() {
-    rejects("fn f(map<string, u8> m) → map<string, int> {\n    return m\n}\nmain { }");
+    rejects("fn f(map<string, u8> m) → map<string, signed> {\n    return m\n}\nmain { }");
     rejects("fn f(map<u8, string> m) → map<signed, string> {\n    return m\n}\nmain { }");
 }
 
@@ -91,7 +91,7 @@ fn tensor_element_of_another_width_is_refused() {
 
 #[test]
 fn tuple_members_of_another_width_are_refused() {
-    rejects("fn f(tuple<u8, int> t) → tuple<signed, int> {\n    return t\n}\nmain { }");
+    rejects("fn f(tuple<u8, signed> t) → tuple<signed, signed> {\n    return t\n}\nmain { }");
 }
 
 #[test]

@@ -55,7 +55,7 @@ fn sort_unordered_elements_and_keys_are_refused_by_name() {
     );
     rejects_with_id(
         &compile(
-            "functio f(lista<iuncta<signatus, numerus>> xs) {\n    sit lista<iuncta<signatus, numerus>> a ← ordinata via ascendens ex xs\n}\n",
+            "functio f(lista<iuncta<signatus, signatus>> xs) {\n    sit lista<iuncta<signatus, signatus>> a ← ordinata via ascendens ex xs\n}\n",
         ),
         DiagnosticId::SortSourceUnordered,
     );

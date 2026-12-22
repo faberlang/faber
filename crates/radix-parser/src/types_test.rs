@@ -64,7 +64,7 @@ fn policy_generic_argument_rejects_glyphs() {
 
 #[test]
 fn rejects_postfix_array_param_type() {
-    let result = parse_program_la("functio sum(signatus[] items) → signatus { redde 0 }");
+    let result = parse_program_la("functio sum(bivalens[] items) → bivalens { redde 0 }");
     assert!(
         !result.success(),
         "postfix array param type must be rejected, got {:?}",
@@ -1300,7 +1300,7 @@ fn rejects_duplicate_ratio_labels_at_the_duplicate_label() {
         })
         .expect("duplicate label diagnostic");
     let duplicate_label_start =
-        u32::try_from(source.rfind('g').expect("duplicate label")).expect("offset fits u32");
+        u32::try_from(source.rfind("g:").expect("duplicate label")).expect("offset fits u32");
     assert_eq!(error.span.start, duplicate_label_start);
     assert_eq!(error.span.end, duplicate_label_start + 1);
 }
@@ -1779,7 +1779,7 @@ fn builtin_type_heads_cross_parser_wall_with_typed_identity() {
     use radix_syntax::SyntaxBuiltinTypeHead;
 
     let int_ty = binding_annotation("sit signatus x ← 1");
-    assert_eq!(int_ty.builtin_head, Some(SyntaxBuiltinTypeHead::Integer));
+    assert_eq!(int_ty.builtin_head, Some(SyntaxBuiltinTypeHead::Signed));
 
     let list_ty = binding_annotation("sit lista<textus> xs ← vacua");
     assert_eq!(list_ty.builtin_head, Some(SyntaxBuiltinTypeHead::List));

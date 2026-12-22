@@ -891,7 +891,7 @@ fn a_typed_error_channel_on_a_kernel_is_a_named_check_error() {
         r"
 @ nucleum
 @ publica
-functio k(f32 x) → f32 ⇥ numerus {
+functio k(f32 x) → f32 ⇥ signatus {
     si x ≺ 0.0 {
         iace 1
     }

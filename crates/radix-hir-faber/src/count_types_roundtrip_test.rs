@@ -73,12 +73,12 @@ fn empty_error_channel_reemits_canonically_in_both_locales() {
     for (locale, source, expected) in [
         (
             "en",
-            "fn f(async<int ⇥ never> p) → signed ⇥ never { return 1 }\n",
+            "fn f(async<signed ⇥ never> p) → signed ⇥ never { return 1 }\n",
             "async<signed>",
         ),
         (
             "la",
-            "functio f(fiet<numerus ⇥ numquam> p) → signatus ⇥ numquam { redde 1 }\n",
+            "functio f(fiet<signatus ⇥ numquam> p) → signatus ⇥ numquam { redde 1 }\n",
             "fiet<signatus>",
         ),
     ] {
@@ -156,10 +156,10 @@ fn empty_channel_strips_in_every_installed_locale() {
             (format!(" ⇥ {never}"), None),
             (format!(" ⇥ {text}"), Some(text)),
         ] {
-            let source = format!("{functio} f() → {int}{channel} {{ {redde} 1 }}\n");
+            let source = format!("{functio} f() → {signed}{channel} {{ {redde} 1 }}\n");
             let output = reemit(&source);
             assert!(
-                output.contains(&format!("→ {int} ")),
+                output.contains(&format!("→ {signed} ")),
                 "{locale}: expected the return type in\n{output}"
             );
             match kept {

@@ -39,7 +39,7 @@ fn argsort_returns_a_numeric_index_list_and_defaults_to_ascending() {
     };
     assert!(matches!(
         unit.types.get(*element),
-        Type::Primitive(Primitive::Int)
+        Type::Primitive(Primitive::Signed)
     ));
 }
 

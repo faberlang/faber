@@ -2063,7 +2063,7 @@ fn bounded_collection_elements_and_tuple_positions_require_marker() {
         // A bounded outer literal acquires its elements the same way.
         "main {\n    let list<signed, size 4> a ← [1]\n    let list<list<signed, size 4>, size 2> m ← [a]\n}\n",
         // A tuple position is a construction slot like a field initializer.
-        "main {\n    let list<signed, size 4> a ← [1]\n    let tuple<list<signed, size 4>, int> t ← [a, 1]\n}\n",
+        "main {\n    let list<signed, size 4> a ← [1]\n    let tuple<list<signed, size 4>, signed> t ← [a, 1]\n}\n",
         // A stated-type map entry value acquires the named buffer.
         "main {\n    let list<signed, size 4> a ← [1]\n    let map<string, list<signed, size 4>> m ← map<string, list<signed, size 4>> { \"k\" = a }\n}\n",
         // An optional bounded element is refused through the option.
@@ -2092,7 +2092,7 @@ fn bounded_fresh_collection_elements_and_tuple_positions_are_accepted() {
         // A spread of a fresh call stays accepted, as does a scalar literal.
         "fn make() → list<list<signed, size 4>> { return [[1]] }\nmain {\n    let list<list<signed, size 4>> m ← [spread make()]\n    let list<signed> s ← [5, 6]\n    print m[0][0] + s[0]\n}\n",
         // Fresh tuple positions and map entry values need no marker.
-        "fn make() → list<signed, size 4> { return [2] }\nmain {\n    let tuple<list<signed, size 4>, int> t ← [[1], 1]\n    let map<string, list<signed, size 4>> m ← map<string, list<signed, size 4>> { \"k\" = make() }\n}\n",
+        "fn make() → list<signed, size 4> { return [2] }\nmain {\n    let tuple<list<signed, size 4>, signed> t ← [[1], 1]\n    let map<string, list<signed, size 4>> m ← map<string, list<signed, size 4>> { \"k\" = make() }\n}\n",
     ] {
         let result = analyze(source);
         assert!(

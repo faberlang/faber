@@ -23,7 +23,7 @@ fn float_map_key_rejects() {
     assert_rejects(
         r"
 incipit {
-    varia tabula<f64, numerus> m ← vacua
+    varia tabula<f64, signatus> m ← vacua
     nota m.longitudo()
 }",
         DiagnosticId::MapKeyNotHashable,
@@ -34,7 +34,7 @@ incipit {
 fn unsized_float_map_key_rejects_in_parameter() {
     assert_rejects(
         r"
-functio probe(tabula<fractus, numerus> m) → signatus {
+functio probe(tabula<fractus, signatus> m) → signatus {
     redde m.longitudo()
 }",
         DiagnosticId::MapKeyNotHashable,
@@ -45,7 +45,7 @@ functio probe(tabula<fractus, numerus> m) → signatus {
 fn list_map_key_rejects() {
     assert_rejects(
         r"
-functio probe(tabula<lista<signatus>, numerus> m) → signatus {
+functio probe(tabula<lista<signatus>, signatus> m) → signatus {
     redde m.longitudo()
 }",
         DiagnosticId::MapKeyNotHashable,
@@ -67,7 +67,7 @@ functio probe(copia<f32> s) → signatus {
 fn tuple_key_with_float_part_rejects() {
     assert_rejects(
         r"
-functio probe(tabula<iuncta<textus, f64>, numerus> m) → signatus {
+functio probe(tabula<iuncta<textus, f64>, signatus> m) → signatus {
     redde m.longitudo()
 }",
         DiagnosticId::MapKeyNotHashable,
@@ -82,7 +82,7 @@ genus Punctum {
     sit f64 x
 }
 
-functio probe(tabula<Punctum, numerus> m) → signatus {
+functio probe(tabula<Punctum, signatus> m) → signatus {
     redde m.longitudo()
 }",
         DiagnosticId::MapKeyNotHashable,

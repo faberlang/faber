@@ -424,7 +424,7 @@ functio probe(_ u) → vacuum {
     assert!(
         members
             .iter()
-            .any(|ty| matches!(result.types.get(*ty), Type::Primitive(Primitive::Int)))
+            .any(|ty| matches!(result.types.get(*ty), Type::Primitive(Primitive::Signed)))
     );
     assert!(
         members

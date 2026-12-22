@@ -263,7 +263,7 @@ fn locale_numeric_width_metadata_tracks_only_ruled_primitives() {
     let result = analyze(&program, &config, &mut parsed.interner);
 
     for (name, width) in [
-        ("numerus", Some(NumericWidth::I64)),
+        ("signatus", Some(NumericWidth::I64)),
         ("fractus", Some(NumericWidth::F64)),
         ("textus", None),
     ] {
@@ -1003,22 +1003,24 @@ fn generic_widen_accept_and_reject() {
     }
     for (source, expected) in [
         (
-            include_str!("../../../corpus/behavior/param-int/generic-widen/main.fab"),
+            include_str!("../../../corpus/behavior/param-signed/generic-widen/main.fab"),
             None,
         ),
         (
             include_str!(
-                "../../../corpus/behavior/param-int/reject-generic-widen-narrowing/main.fab"
+                "../../../corpus/behavior/param-signed/reject-generic-widen-narrowing/main.fab"
             ),
             Some(radix_diagnostics::DiagnosticId::IncompatibleTensorIndex),
         ),
         (
-            include_str!("../../../corpus/behavior/param-int/reject-generic-widen-family/main.fab"),
+            include_str!(
+                "../../../corpus/behavior/param-signed/reject-generic-widen-family/main.fab"
+            ),
             Some(radix_diagnostics::DiagnosticId::ExpressionTypeMismatch),
         ),
         (
             include_str!(
-                "../../../corpus/behavior/param-int/reject-generic-widen-unrelated/main.fab"
+                "../../../corpus/behavior/param-signed/reject-generic-widen-unrelated/main.fab"
             ),
             Some(radix_diagnostics::DiagnosticId::IncompatibleTensorIndex),
         ),

@@ -261,7 +261,7 @@ fn equality_comparability_checks_anonymous_record_fields() {
         "{:?}",
         result.diagnostics
     );
-    let good = source.replace("set<signed>", "int").replace('≡', "≢");
+    let good = source.replace("set<signed>", "signed").replace('≡', "≢");
     let result = crate::test_support::analyze_source_with_config(&good, config());
     assert!(result.is_ok(), "{:?}", result.diagnostics);
 }

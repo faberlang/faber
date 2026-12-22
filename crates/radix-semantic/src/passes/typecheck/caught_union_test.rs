@@ -101,7 +101,7 @@ fn caught_union_singleton_and_repeated_type_bind_directly() {
 fn caught_union_distinct_types_bind_the_canonical_union() {
     let (unit, tys) = cape_bindings(concat!(
         "functio cadit_textum() → signatus ⇥ textus {\n    redde 1\n}\n\n",
-        "functio cadit_numerum() → signatus ⇥ numerus {\n    redde 2\n}\n\n",
+        "functio cadit_numerum() → signatus ⇥ signatus {\n    redde 2\n}\n\n",
         "functio f() → signatus {\n",
         "    fac {\n",
         "        si verum { redde cadit_textum() } secus { redde cadit_numerum() }\n",
@@ -126,7 +126,7 @@ fn caught_union_nested_boundaries_isolate_members() {
     // inner body's textus member.
     let (unit, tys) = cape_bindings(concat!(
         "functio cadit_textum() → signatus ⇥ textus {\n    redde 1\n}\n\n",
-        "functio cadit_numerum() → signatus ⇥ numerus {\n    redde 2\n}\n\n",
+        "functio cadit_numerum() → signatus ⇥ signatus {\n    redde 2\n}\n\n",
         "functio f() → signatus {\n",
         "    fac {\n",
         "        fac {\n            redde cadit_textum()\n        } cape internus {\n            redde cadit_numerum()\n        }\n",
@@ -176,7 +176,7 @@ fn caught_union_nested_capta_keeps_its_members_out_of_the_catch() {
     // textus error, so the catch collects only the outer producer's numerus.
     let (unit, tys) = cape_bindings(concat!(
         "functio cadit_textum() → signatus ⇥ textus {\n    redde 1\n}\n\n",
-        "functio cadit_numerum() → signatus ⇥ numerus {\n    redde 2\n}\n\n",
+        "functio cadit_numerum() → signatus ⇥ signatus {\n    redde 2\n}\n\n",
         "functio f() → signatus {\n",
         "    fac {\n",
         "        sit _ r ← capta { cadit_textum() }\n",
@@ -202,7 +202,7 @@ fn caught_union_conditional_cape_binds_the_then_branch_members() {
     // distinct producers inside the then-branch bind the canonical union.
     let (unit, tys) = cape_bindings(concat!(
         "functio cadit_textum() → signatus ⇥ textus {\n    redde 1\n}\n\n",
-        "functio cadit_numerum() → signatus ⇥ numerus {\n    redde 2\n}\n\n",
+        "functio cadit_numerum() → signatus ⇥ signatus {\n    redde 2\n}\n\n",
         "functio f() → signatus {\n",
         "    si verum {\n",
         "        si verum { redde cadit_textum() } secus { redde cadit_numerum() }\n",
@@ -235,7 +235,7 @@ fn caught_union_call_default_inside_catch_does_not_pollute_binding() {
     // escaping numerus producer.
     let (unit, tys) = cape_bindings(concat!(
         "functio cadit_textum() → signatus ⇥ textus {\n    redde 1\n}\n\n",
-        "functio cadit_numerum() → signatus ⇥ numerus {\n    redde 2\n}\n\n",
+        "functio cadit_numerum() → signatus ⇥ signatus {\n    redde 2\n}\n\n",
         "functio f() → signatus {\n",
         "    fac {\n",
         "        sit _ n ← cadit_textum() ⊥ 0\n",

@@ -25,7 +25,7 @@ fn rejects_with_id(result: &crate::SemanticResult, id: DiagnosticId) {
 #[test]
 fn ledger_key_follows_the_map_hashable_rule() {
     rejects_with_id(
-        &compile("functio f(tabulae<fractus, numerus> l) {\n}\n"),
+        &compile("functio f(tabulae<fractus, signatus> l) {\n}\n"),
         DiagnosticId::MapKeyNotHashable,
     );
 }
@@ -34,7 +34,7 @@ fn ledger_key_follows_the_map_hashable_rule() {
 fn ledger_ops_loop_shape_change_still_refused() {
     rejects_with_id(
         &compile(
-            "incipit {\n    varia tabulae<textus, numerus> m ← vacua\n    itera de m sit k {\n        m.pone(k, 1)\n    }\n}\n",
+            "incipit {\n    varia tabulae<textus, signatus> m ← vacua\n    itera de m sit k {\n        m.pone(k, 1)\n    }\n}\n",
         ),
         DiagnosticId::LoopCollectionShapeChange,
     );
@@ -44,7 +44,7 @@ fn ledger_ops_loop_shape_change_still_refused() {
 fn ledger_equality_against_map_is_refused() {
     rejects_with_id(
         &compile(
-            "functio f(tabulae<textus, numerus> a, tabula<textus, numerus> b) → bivalens {\n    redde a ≡ b\n}\n",
+            "functio f(tabulae<textus, signatus> a, tabula<textus, signatus> b) → bivalens {\n    redde a ≡ b\n}\n",
         ),
         DiagnosticId::EqualityExactTypesRequired,
     );
@@ -54,7 +54,7 @@ fn ledger_equality_against_map_is_refused() {
 fn ledger_literal_map_to_ledger_stays_a_mismatch() {
     rejects_with_id(
         &compile(
-            "functio f() {\n    varia tabula<textus, numerus> m ← { \"a\": 1 }\n    varia tabulae<textus, numerus> x ← m\n}\n",
+            "functio f() {\n    varia tabula<textus, signatus> m ← { \"a\": 1 }\n    varia tabulae<textus, signatus> x ← m\n}\n",
         ),
         DiagnosticId::InitializerAnnotationMismatch,
     );
@@ -63,8 +63,8 @@ fn ledger_literal_map_to_ledger_stays_a_mismatch() {
 #[test]
 fn ledger_ascription_source_diagnostic_takes_precedence() {
     for source in [
-        "incipit { sit lista<signatus> xs ← [1] sit _ ys ← xs ∷ tabulae<textus, numerus> }",
-        "incipit { sit lista<signatus> xs ← [1] sit tabulae<textus, numerus> ys ← xs ∷ tabulae<textus, numerus> }",
+        "incipit { sit lista<signatus> xs ← [1] sit _ ys ← xs ∷ tabulae<textus, signatus> }",
+        "incipit { sit lista<signatus> xs ← [1] sit tabulae<textus, signatus> ys ← xs ∷ tabulae<textus, signatus> }",
     ] {
         let result = compile(source);
         let errors: Vec<_> = result
@@ -83,7 +83,8 @@ fn ledger_ascription_source_diagnostic_takes_precedence() {
 
 #[test]
 fn ledger_ascription_valid_source_still_refused_by_gate() {
-    let result =
-        compile("functio f(tabulae<textus, numerus> x) { sit _ y ← x ∷ tabulae<textus, numerus> }");
+    let result = compile(
+        "functio f(tabulae<textus, signatus> x) { sit _ y ← x ∷ tabulae<textus, signatus> }",
+    );
     rejects_with_id(&result, DiagnosticId::LedgerOperationNotImplemented);
 }

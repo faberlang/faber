@@ -465,7 +465,7 @@ fn cli_mode_name(mode: crate::cli::CliMode) -> &'static str {
 fn cli_type_name(ty: &crate::cli::CliType) -> &'static str {
     match ty {
         crate::cli::CliType::Text => "textus",
-        crate::cli::CliType::Int => "numerus",
+        crate::cli::CliType::Int => "signatus",
         crate::cli::CliType::Float => "fractus",
         crate::cli::CliType::Bool => "bivalens",
         crate::cli::CliType::Bytes => "lista<b8>",

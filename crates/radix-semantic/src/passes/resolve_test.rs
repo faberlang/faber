@@ -412,7 +412,7 @@ fn reports_return_outside_function() {
 
 #[test]
 fn resolves_type_alias_to_builtin() {
-    let mut parsed = parse(crate::test_support::lex_latin("typus Numeri = numerus"));
+    let mut parsed = parse(crate::test_support::lex_latin("typus Numeri = signatus"));
     assert!(
         parsed.errors.is_empty(),
         "parse errors: {:?}",
@@ -568,7 +568,7 @@ fn match_carrier_has_no_source_type_name() {
 // `primitive_params` arm; no numeric-wrapper lowering path remains.
 #[test]
 fn numeric_primitive_with_param_reports_primitive_params() {
-    for primitive in ["numerus", "fractus"] {
+    for primitive in ["signatus", "fractus"] {
         let mut interner = Interner::new();
         let head = ident(&mut interner, primitive);
         let width_ident = ident(&mut interner, "i32");
@@ -605,7 +605,7 @@ fn numeric_primitive_with_param_reports_primitive_params() {
 fn reports_incomplete_tensor_type_with_structured_event() {
     let mut interner = Interner::new();
     let tensor = ident(&mut interner, "tensor");
-    let number_ident = ident(&mut interner, "numerus");
+    let number_ident = ident(&mut interner, "signatus");
     let number = named_type(number_ident, &interner);
     let tensor_ty = named_type_with_params(tensor, vec![number], &interner);
     let program = func_with_param_type(&mut interner, tensor_ty);
@@ -1586,7 +1586,7 @@ fn type_alias_union_dedups_alias_with_peeled_target_member() {
     // `typus Id = numerus`: the alias and the type it resolves to are distinct
     // arena entries, so `Id ∪ numerus` must collapse to a single member through
     // the canonical sort key — otherwise the union carries a redundant member.
-    let source = "typus Id = numerus\ntypus Numerorum = Id ∪ numerus";
+    let source = "typus Id = signatus\ntypus Numerorum = Id ∪ signatus";
     let mut parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
@@ -1619,7 +1619,7 @@ fn type_alias_union_dedups_alias_even_when_not_typeid_adjacent() {
     // `TypeId`, both survive unless the sort key clusters equals-true members
     // first. `L`'s alias is interned before `Id`'s, so the raw ordinals are
     // `numerus < L < Id` — the exact defect class.
-    let source = "typus L = textus\ntypus Id = numerus\ntypus Numerorum = L ∪ Id ∪ numerus";
+    let source = "typus L = textus\ntypus Id = signatus\ntypus Numerorum = L ∪ Id ∪ signatus";
     let mut parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),
@@ -1656,7 +1656,7 @@ fn type_alias_union_spellings_with_and_without_alias_member_are_equal() {
     // After canonical dedup, the alias spelling `numerus ∪ L ∪ Id` and the
     // direct spelling `numerus ∪ L` resolve to the identical union (the alias
     // member is redundant), so the two resolved types must be equal.
-    let source = "typus L = textus\ntypus Id = numerus\ntypus Numerorum = signatus ∪ L ∪ Id\ntypus NumerorumAliter = signatus ∪ L";
+    let source = "typus L = textus\ntypus Id = signatus\ntypus Numerorum = signatus ∪ L ∪ Id\ntypus NumerorumAliter = signatus ∪ L";
     let mut parsed = parse(crate::test_support::lex_latin(source));
     assert!(
         parsed.errors.is_empty(),

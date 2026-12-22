@@ -509,7 +509,7 @@ functio ragged(lista<lista<signatus>> pairs) → vacuum {
 fn indexed_on_tuple_key_map_with_one_name_rejects_arity() {
     assert_rejects_arity(
         r"
-functio sales(tabula<iuncta<textus, numerus>, numerus> m) → vacuum {
+functio sales(tabula<iuncta<textus, signatus>, signatus> m) → vacuum {
     itera ex m apud [k] sit v {
         tacet
     }

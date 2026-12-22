@@ -39,7 +39,7 @@ fn keyed_literal_accepts_json_typed_cell() {
 
 #[test]
 fn keyed_literal_accepts_map_typed_cell() {
-    accepts("fn main() {\n    let map<string, int> m ← { \"a\": 1 }\n}\n");
+    accepts("fn main() {\n    let map<string, signed> m ← { \"a\": 1 }\n}\n");
 }
 
 #[test]

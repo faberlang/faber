@@ -44,7 +44,7 @@ fn conditional_join_takes_the_inhabited_branch_whichever_side_it_is_on() {
         ));
         assert_eq!(
             returned_type(&result, name),
-            Type::Primitive(Primitive::Int),
+            Type::Primitive(Primitive::Signed),
             "{expression}"
         );
     }
@@ -80,7 +80,7 @@ fn coalesce_with_a_bottom_fallback_has_the_success_type() {
     ));
     assert_eq!(
         returned_type(&result, "coalesced"),
-        Type::Primitive(Primitive::Int)
+        Type::Primitive(Primitive::Signed)
     );
     // The same join inside a recovering value context.
     let _ = analyze_ok_la(&format!(

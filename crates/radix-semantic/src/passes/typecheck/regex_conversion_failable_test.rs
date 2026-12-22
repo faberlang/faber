@@ -80,7 +80,7 @@ fn regex_catch_collects_text_and_keeps_other_failures_distinct() {
     }
     test_support::assert_rejects_with_id_la(
         concat!(
-            "functio fail() ⇥ numerus { iace 1 }\n",
+            "functio fail() ⇥ signatus { iace 1 }\n",
             "functio f(textus pat) {\n",
             "    fac { sit regex r ← pat ↦ regex\n fail() } cape e { nota e.longitudo() }\n",
             "}\n",
@@ -93,7 +93,7 @@ fn regex_catch_collects_text_and_keeps_other_failures_distinct() {
 fn regex_failure_channel_requires_text_and_rejects_invalid_operands() {
     test_support::assert_accepts_la("functio f(textus p) → regex ⇥ textus { redde p ↦ regex }");
     test_support::assert_rejects_with_id_la(
-        "functio f(textus p) → regex ⇥ numerus { redde p ↦ regex }",
+        "functio f(textus p) → regex ⇥ signatus { redde p ↦ regex }",
         radix_diagnostics::DiagnosticId::ConversionFailureChannelStringRequired,
     );
     test_support::assert_rejects_with_id_la(

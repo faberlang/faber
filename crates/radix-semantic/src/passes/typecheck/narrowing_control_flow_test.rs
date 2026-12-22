@@ -392,7 +392,7 @@ fn while_exit_propagates_negated_range_bound_for_bounds_proof() {
 fn while_exit_narrows_immutable_union_type_test_after_normal_exit() {
     assert_accepts_en(
         "fn ensure_int(signed ∪ string x) → signed {\n\
-             while x ⊭ int {\n\
+             while x ⊭ signed {\n\
                  return 0\n\
              }\n\
              return x + 1\n\
@@ -495,7 +495,7 @@ fn while_exit_rejects_range_fact_when_body_can_break() {
 fn while_exit_rejects_union_type_narrowing_when_body_can_break() {
     assert_rejects_with_id_en(
         "fn bad(signed ∪ string x, bool stop) → signed {\n\
-             while x ⊭ int {\n\
+             while x ⊭ signed {\n\
                  if stop { break }\n\
                  return 0\n\
              }\n\

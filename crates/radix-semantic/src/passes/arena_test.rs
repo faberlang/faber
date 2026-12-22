@@ -386,8 +386,8 @@ fn make_matrix(matrix<f32, [2, 2]> m) arena → matrix<f32, [2, 2]> {
     return m
 }
 
-fn make_map(signed n) arena → map<string, int> {
-    mut map<string, int> m ← {}
+fn make_map(signed n) arena → map<string, signed> {
+    mut map<string, signed> m ← {}
     m["n"] ← n
     return m
 }
@@ -1088,7 +1088,7 @@ class Counter {
     mut signed n
 
     fn via_tuple() arena → void {
-        let tuple<Counter, int> pair ← tuple<Counter, int> [self, 0]
+        let tuple<Counter, signed> pair ← tuple<Counter, signed> [self, 0]
         pair[0].n ← 1
     }
 }
@@ -1136,7 +1136,7 @@ class Counter {
     mut signed n
 
     fn sneaky() → void {
-        let tuple<Counter, int> pair ← tuple<Counter, int> [self, 0]
+        let tuple<Counter, signed> pair ← tuple<Counter, signed> [self, 0]
         pair[0].n ← 1
     }
 

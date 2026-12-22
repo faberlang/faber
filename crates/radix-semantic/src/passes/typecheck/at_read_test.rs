@@ -20,7 +20,7 @@ fn at_read_default_types_as_the_element_type() {
         "functio f(lista<signatus> xs) → signatus {\n    redde xs.apud(1) ⊥ 0\n}\n",
     );
     let _ = crate::test_support::analyze_ok_la(
-        "functio f(tabula<textus, numerus> m) → signatus {\n    redde m.apud(\"k\") ⊥ 0\n}\n",
+        "functio f(tabula<textus, signatus> m) → signatus {\n    redde m.apud(\"k\") ⊥ 0\n}\n",
     );
     let _ = crate::test_support::analyze_ok_la(
         "functio f(textus s) → textus {\n    redde s.apud(0) ⊥ \"\"\n}\n",

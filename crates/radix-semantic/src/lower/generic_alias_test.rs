@@ -23,7 +23,7 @@ main {
     print p.length()
     print count(p)
     print p
-    mut Table<string, int> t ← empty
+    mut Table<string, signed> t ← empty
     t.put("a", 1)
     print t.length()
 }"#,

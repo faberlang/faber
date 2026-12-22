@@ -8,7 +8,7 @@ fn tuple_element_hole_solves_from_constructor_witness() {
     let result = test_support::analyze_source_la(
         r"
 incipit {
-    sit iuncta<f32, _> pair ← iuncta<f32, numerus> [1.0, 2]
+    sit iuncta<f32, _> pair ← iuncta<f32, signatus> [1.0, 2]
     nota pair[1] + 0
 }
 ",

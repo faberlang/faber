@@ -190,7 +190,7 @@ fn size_n_specializes_bounded_ascii() {
 #[test]
 fn non_natural_n_rejects() {
     let parsed = parse(crate::test_support::lex_latin(
-        "typus X = ascii<magnitudo numerus>",
+        "typus X = ascii<magnitudo signatus>",
     ));
     assert!(
         parsed.errors.is_empty(),

@@ -165,7 +165,7 @@ class Doc implements _ {
 #[test]
 fn r2_primitive_intersection_is_rejected_in_alias() {
     assert_en_rejects_with_id(
-        "type Bad = int ∩ float",
+        "type Bad = signed ∩ float",
         DiagnosticId::IntersectionPrimitiveOperand,
     );
 }
@@ -173,7 +173,7 @@ fn r2_primitive_intersection_is_rejected_in_alias() {
 #[test]
 fn r2_primitive_intersection_is_rejected_in_annotation() {
     assert_en_rejects_with_id(
-        "fn probe(int ∩ float both) → signed {
+        "fn probe(signed ∩ float both) → signed {
     return 0
 }
 ",
@@ -456,7 +456,7 @@ fn none_bottom(none ∪ never x) → void { print x }\n",
 #[test]
 fn generic_alias_union_absorbs_bottom() {
     let unit = analyze_en(
-        "type Choice<T> = T ∪ int\ntype Maybe<T> = T ∪ none\nfn plain(signed x) → void {}\nfn chosen(Choice<never> x) → void {}\nfn empty(Maybe<never> x) → void {}\nfn only_none(none x) → void {}\n",
+        "type Choice<T> = T ∪ signed\ntype Maybe<T> = T ∪ none\nfn plain(signed x) → void {}\nfn chosen(Choice<never> x) → void {}\nfn empty(Maybe<never> x) → void {}\nfn only_none(none x) → void {}\n",
     );
     let hir = unit.hir.as_ref().expect("hir");
     let param = |name: &str| {

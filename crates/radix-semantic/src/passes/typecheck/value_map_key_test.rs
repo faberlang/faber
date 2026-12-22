@@ -34,6 +34,6 @@ fn valor_to_nested_map_with_int_key_is_rejected() {
 #[test]
 fn valor_to_map_with_text_key_checks() {
     test_support::assert_accepts_la(
-        "incipit {\n    sit valor v ← { \"a\": 1 } ↦ valor\n    sit tabula<textus, numerus> m ← v ↦ tabula<textus, numerus>\n}\n",
+        "incipit {\n    sit valor v ← { \"a\": 1 } ↦ valor\n    sit tabula<textus, signatus> m ← v ↦ tabula<textus, signatus>\n}\n",
     );
 }

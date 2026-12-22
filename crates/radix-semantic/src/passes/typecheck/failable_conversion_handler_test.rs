@@ -39,7 +39,7 @@ fn unhandled_narrowing_in_a_plain_function_is_rejected_with_structured_facts() {
         })
         .unwrap_or_else(|| panic!("expected {ISSUE}, got {:?}", result.diagnostics));
     assert_eq!(err.kind, crate::SemanticErrorKind::OperandTypesInvalid); // SEM011
-    assert_eq!(arg(err, "source"), Some("numerus"));
+    assert_eq!(arg(err, "source"), Some("signatus"));
     assert_eq!(arg(err, "target"), Some("u8"));
     assert!(test_support::args_have_no_legacy_message(&err.args));
 }
@@ -47,9 +47,9 @@ fn unhandled_narrowing_in_a_plain_function_is_rejected_with_structured_facts() {
 #[test]
 fn every_failable_conversion_kind_is_rejected_without_a_handler() {
     for (param, target) in [
-        ("textus", "numerus"),
-        ("fractus", "numerus"),
-        ("numerus", "u8"),
+        ("textus", "signatus"),
+        ("fractus", "signatus"),
+        ("signatus", "u8"),
         ("u16", "u8"),
         ("d64", "i32"),
     ] {
@@ -417,7 +417,7 @@ fn declared_conversion_channels_require_the_family_unless_standalone_legacy() {
         ));
     }
     assert_rejects_with_id_la(
-        "functio f(textus s) → u8 ⇥ textus ∪ numerus { redde s ↦ u8 }",
+        "functio f(textus s) → u8 ⇥ textus ∪ signatus { redde s ↦ u8 }",
         radix_diagnostics::DiagnosticId::ConversionFailureChannelFaultRequired,
     );
 }

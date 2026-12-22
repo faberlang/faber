@@ -211,7 +211,7 @@ fn is_member_absent_from_union_warns() {
     // `est M` where M is not a union member is a statically dead test — a
     // WARN, never an error, so value-equality Binary(Is) stays untouched.
     test_support::assert_warns_with_id_la(
-        &errata_bonum("functio f(Errata ∪ Bonum r) → bivalens { redde r ⊨ numerus }"),
+        &errata_bonum("functio f(Errata ∪ Bonum r) → bivalens { redde r ⊨ signatus }"),
         radix_diagnostics::DiagnosticId::WarnTypeTestMemberAbsent023,
     );
 }
@@ -365,7 +365,7 @@ typus Scalar = signatus ∪ textus
 
 functio inline_pos(signatus ∪ textus ∪ bivalens x) → bivalens {
     si x ⊨ signatus ∪ textus {
-        si x ⊨ numerus {
+        si x ⊨ signatus {
             sit signatus n ← x + 1
             redde n ≻ 0
         }
@@ -379,7 +379,7 @@ functio alias_neg(signatus ∪ textus ∪ bivalens x) → bivalens {
     si x ⊭ Scalar {
         redde x
     }
-    si x ⊨ numerus {
+    si x ⊨ signatus {
         redde x ≻ 0
     }
     sit textus s ← x
@@ -466,7 +466,7 @@ typus TextAlias = textus
 functio check(IntAlias ∪ TextAlias ∪ bivalens x) → bivalens {
     si x ⊭ bivalens {
         sit signatus ∪ textus narrowed ← x
-        redde narrowed ⊨ numerus
+        redde narrowed ⊨ signatus
     }
     redde x
 }

@@ -1429,7 +1429,7 @@ fn bounded_view_store_conversion_aggregate_and_parameter_name() {
     let cases = [
         "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    mut list<signed, size 4> dst ← [2]\n    dst ↤ b\n}",
         "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    let _ values ← [b]\n}",
-        "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    let tuple<list<signed, size 4>, int> values ← [b, 1]\n}",
+        "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    let tuple<list<signed, size 4>, signed> values ← [b, 1]\n}",
         "class Holder { mut list<signed, size 4> values }\nmain {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    mut Holder h ← Holder { values = [2] }\n    h.values ← b\n}",
         "fn use_view(ref list<signed, size 4> b) → void {\n    mut list<signed, size 4> dst ← [2]\n    dst ← b\n}\nmain {}",
         "main {\n    let list<signed, size 4> a ← [1]\n    ref list<signed, size 4> b ← a\n    mut list<list<signed, size 4>> values ← []\n    values.append(b)\n}",

@@ -108,7 +108,7 @@ fn passing_an_unmarked_list_param_to_a_mut_param_is_rejected() {
 fn map_alias_index_store_is_rejected() {
     let src = |mode: &str| {
         format!(
-            "fn f({mode}map<string, int> m) → void {{\n    mut map<string, int> n ← m\n    n[\"a\"] ← 9\n}}\nmain {{\n    mut map<string, int> a ← {{ \"a\": 1 }}\n    f({mode}a)\n}}\n"
+            "fn f({mode}map<string, signed> m) → void {{\n    mut map<string, signed> n ← m\n    n[\"a\"] ← 9\n}}\nmain {{\n    mut map<string, signed> a ← {{ \"a\": 1 }}\n    f({mode}a)\n}}\n"
         )
     };
     assert_rejects(&src(""), SECOND);
@@ -193,7 +193,7 @@ fn passing_a_list_alias_to_a_mut_param_is_rejected_via_reassignment() {
 fn map_alias_index_store_is_rejected_via_reassignment() {
     let src = |mode: &str| {
         format!(
-            "fn f({mode}map<string, int> m) → void {{\n    mut map<string, int> n ← {{}}\n    n ← m\n    n[\"a\"] ← 9\n}}\nmain {{\n    mut map<string, int> a ← {{ \"a\": 1 }}\n    f({mode}a)\n}}\n"
+            "fn f({mode}map<string, signed> m) → void {{\n    mut map<string, signed> n ← {{}}\n    n ← m\n    n[\"a\"] ← 9\n}}\nmain {{\n    mut map<string, signed> a ← {{ \"a\": 1 }}\n    f({mode}a)\n}}\n"
         )
     };
     assert_rejects(&src(""), SECOND);

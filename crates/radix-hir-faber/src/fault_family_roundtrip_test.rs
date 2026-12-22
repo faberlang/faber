@@ -341,7 +341,7 @@ fn construction_equals_format_fixtures_canonicalize_and_reparse() {
                 "urbs = \"Roma\"",
                 "nomen = \"Julia\"",
                 "epistula = \"julia@roma.com\"",
-                "numerus = 100",
+                "signatus = 100",
                 "activus = true",
                 "hospes = \"localis\"",
                 "portus = 8080",

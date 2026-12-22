@@ -38,8 +38,8 @@ fn optional_chain_index_on_tuple_yields_the_element_type() {
 #[test]
 fn payload_variant_requires_constructor() {
     for source in [
-        "discretio Porta { PortaNumerus { signatus numerus } } incipit { sit _ x ← Porta.PortaNumerus }",
-        "discretio Porta { PortaNumerus { signatus numerus } } incipit { sit _ x ← PortaNumerus }",
+        "discretio Porta { PortaNumerus { signatus signatus } } incipit { sit _ x ← Porta.PortaNumerus }",
+        "discretio Porta { PortaNumerus { signatus signatus } } incipit { sit _ x ← PortaNumerus }",
         "discretio Porta { @ commune
  signatus n
  Prima } incipit { sit _ x ← Porta.Prima }",

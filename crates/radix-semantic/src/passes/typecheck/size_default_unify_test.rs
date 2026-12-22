@@ -153,7 +153,7 @@ fn substitute_type_params_rebuilds_every_container_variant() {
         assert_eq!(
             instantiated,
             expected,
-            "{name}<T> must substitute T := numerus; got {:?}",
+            "{name}<T> must substitute T := signatus; got {:?}",
             checker.types.get(instantiated)
         );
     }
@@ -185,7 +185,7 @@ fn substitute_type_params_substitutes_bounded_capacity_and_element() {
         assert_eq!(
             instantiated,
             expected,
-            "{name}<T, N> must substitute T := numerus, N := 4; got {:?}",
+            "{name}<T, N> must substitute T := signatus, N := 4; got {:?}",
             checker.types.get(instantiated)
         );
     }

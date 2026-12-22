@@ -26,7 +26,7 @@ fn generic_arg_type(arg: &radix_syntax::GenericArgExpr) -> &radix_syntax::TypeEx
 #[test]
 fn shaped_conversion_folds_after_additive_and_before_comparison() {
     let source =
-        "sit _ result ← a + b ↠ saturating<i8> via trunc ↠ fractus[4, 3] ⊥ fallback ≺ limit";
+        "sit _ result ← a + b ↠ saturatus<i8> via trunc ↠ fractus[4, 3] ⊥ fallback ≺ limit";
     let result = parse_ok_la(source);
     let program = result.program.unwrap();
     let StmtKind::Var(var) = &program.statements[0].kind else {
@@ -43,7 +43,7 @@ fn shaped_conversion_folds_after_additive_and_before_comparison() {
     };
     assert!(matches!(inner.expr.kind, ExprKind::Binary(_)));
     assert_eq!(inner.expr.span, span_for(source, "a + b"));
-    assert_eq!(inner.target.span, span_for(source, "saturating<i8>"));
+    assert_eq!(inner.target.span, span_for(source, "saturatus<i8>"));
     assert_eq!(outer.target.span, span_for(source, "fractus[4, 3]"));
     assert_eq!(
         inner.via.as_ref().unwrap().word.span,
@@ -98,7 +98,7 @@ fn shaped_conversion_shared_type_tail_preserves_policy_and_default() {
 
 #[test]
 fn shaped_conversion_shared_type_tail_preserves_wrapped_target_and_recovery() {
-    let source = "sit _ result ← value ↦ saturating<i8> via trunc ⊥ fallback";
+    let source = "sit _ result ← value ↦ saturatus<i8> via trunc ⊥ fallback";
     let result = parse_ok_la(source);
     let StmtKind::Var(var) = &result.program.as_ref().unwrap().statements[0].kind else {
         panic!("expected variable declaration");
@@ -111,7 +111,7 @@ fn shaped_conversion_shared_type_tail_preserves_wrapped_target_and_recovery() {
     let TypeExprKind::Named(name, args) = &target.kind else {
         panic!("expected wrapped target type");
     };
-    assert_eq!(result.interner.resolve(name.name), "saturating");
+    assert_eq!(result.interner.resolve(name.name), "saturatus");
     assert_eq!(args.len(), 1);
     let TypeExprKind::Named(element, _) = &generic_arg_type(&args[0]).kind else {
         panic!("expected scalar element type");
@@ -129,7 +129,7 @@ fn shaped_conversion_shared_type_tail_preserves_wrapped_target_and_recovery() {
     assert_eq!(result.interner.resolve(recovery.name), "fallback");
     assert_eq!(
         expr.span,
-        span_for(source, "value ↦ saturating<i8> via trunc ⊥ fallback")
+        span_for(source, "value ↦ saturatus<i8> via trunc ⊥ fallback")
     );
 }
 

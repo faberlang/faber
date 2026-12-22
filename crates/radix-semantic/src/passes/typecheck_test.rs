@@ -206,7 +206,7 @@ incipit {
     // the inner authored ascription keeps its own `AscriptionTarget` site.
     let widened_ascription = discard_exprs[5];
     let radix_hir::HirExpressionKind::Widen { operand, .. } = &widened_ascription.kind else {
-        panic!("expected Widen wrapper around `foo ∷ numerus`");
+        panic!("expected Widen wrapper around `foo ∷ signatus`");
     };
     assert_ne!(widened_ascription.id, operand.id);
     assert!(result.presentation.authored_types.iter().any(|authored| {
@@ -1378,7 +1378,7 @@ fn structured_catch_accumulates_mixed_handler_error_types() {
     let result = crate::test_support::analyze_source_la(
         r#"
 functio fail_text() → signatus ⇥ textus { iace "bad" }
-functio fail_num() → signatus ⇥ numerus { iace 1 }
+functio fail_num() → signatus ⇥ signatus { iace 1 }
 functio handled() → signatus {
     fac {
         fail_text()
@@ -1412,7 +1412,7 @@ functio handled() → signatus {
             }
             _ => false,
         }),
-        "the catch binds textus ∪ numerus: {members:?}"
+        "the catch binds textus ∪ signatus: {members:?}"
     );
 }
 
@@ -1437,14 +1437,14 @@ fn failable_call_rejects_enclosing_error_type_mismatch() {
     crate::test_support::assert_rejects_with_id_and_args_la(
         r#"
 functio fail() → signatus ⇥ textus { iace "bad" }
-functio caller() → signatus ⇥ numerus {
+functio caller() → signatus ⇥ signatus {
     redde fail()
 }
 "#,
         radix_diagnostics::DiagnosticId::FailableCallConversionAbsent,
         &[
             radix_diagnostics::DiagnosticArg::new("source", "textus"),
-            radix_diagnostics::DiagnosticArg::new("destination", "numerus"),
+            radix_diagnostics::DiagnosticArg::new("destination", "signatus"),
         ],
     );
 }
@@ -1608,7 +1608,7 @@ fn tuple_explicit_type_args_accepted_with_unknown_return() {
     // Explicit type args match element types — should typecheck cleanly.
     let source = r"
 functio make() → ignotum {
-    redde iuncta<signatus, numerus> [1, 2]
+    redde iuncta<signatus, signatus> [1, 2]
 }
 ";
     let _result = analyze(source);
@@ -2190,8 +2190,8 @@ fn unused_failable_promise_is_error_without_lint() {
 fn returned_failable_promise_is_not_an_unused_binding() {
     let source = r#"
 functio fetch() fiet → signatus ⇥ textus { iace "bad" }
-functio store() → fiet<numerus ⇥ textus> {
-    sit fiet<numerus ⇥ textus> pending ← fetch()
+functio store() → fiet<signatus ⇥ textus> {
+    sit fiet<signatus ⇥ textus> pending ← fetch()
     redde pending
 }
 "#;
@@ -2262,7 +2262,7 @@ fn hole_failable_promise_parameter_is_error_without_lint() {
 
 #[test]
 fn borrowed_failable_promise_parameter_is_not_dropped() {
-    let source = "functio inspect(de fiet<numerus ⇥ textus> pending) {}";
+    let source = "functio inspect(de fiet<signatus ⇥ textus> pending) {}";
     for lint in [false, true] {
         let mut config = crate::PassConfig::for_target(Target::HirRust);
         config.lint = lint;
@@ -2278,7 +2278,7 @@ fn borrowed_failable_promise_parameter_is_not_dropped() {
 #[test]
 fn returned_failable_promise_parameter_is_not_dropped() {
     let source = r#"
-functio forward(fiet<numerus ⇥ textus> pending) → fiet<numerus ⇥ textus> {
+functio forward(fiet<signatus ⇥ textus> pending) → fiet<signatus ⇥ textus> {
     redde pending
 }
 "#;
@@ -2320,7 +2320,7 @@ fn uninitialized_failable_promise_is_not_dropped() {
     let source = r#"
 functio fetch() fiet → signatus ⇥ textus { iace "bad" }
 functio store() {
-    varia fiet<numerus ⇥ textus> pending
+    varia fiet<signatus ⇥ textus> pending
 }
 "#;
     for lint in [false, true] {
@@ -2359,7 +2359,7 @@ fn failable_promise_consumed_in_both_branches_is_not_dropped() {
     let source = r#"
 functio fetch() fiet → signatus ⇥ textus { iace "bad" }
 functio consume(bivalens flag) fiet → vacuum ⇥ textus {
-    sit fiet<numerus ⇥ textus> pending ← fetch()
+    sit fiet<signatus ⇥ textus> pending ← fetch()
     si flag { sit _ a ↢ pending } secus { sit _ b ↢ pending }
 }
 "#;
@@ -2379,7 +2379,7 @@ fn yield_await_checks_failable_alternate_exit() {
     let unit = analyze(source);
     assert!(unit.success(), "{:?}", unit.diagnostics);
     let mismatch = analyze(
-        "functio pete() fiet → signatus ⇥ textus { redde 1 }\nfunctio flumen() flumen → signatus ⇥ numerus { cede exspecta pete() }",
+        "functio pete() fiet → signatus ⇥ textus { redde 1 }\nfunctio flumen() flumen → signatus ⇥ signatus { cede exspecta pete() }",
     );
     assert!(mismatch.is_err());
     assert!(
@@ -2453,7 +2453,7 @@ fn keyword_carrier_annotations_follow_the_real_type_pipeline() {
         "functio a(fiet<fiunt<signatus>> x) → fiet<fiunt<signatus>> { redde x }\n\
          functio b(fiunt<fiet<signatus>> x) → fiunt<fiet<signatus>> { redde x }\n\
          functio c(flumen<signatus> x) → flumen<signatus> { redde x }\n\
-         functio d(fiet<numerus ⇥ textus> x) → fiet<numerus ⇥ textus> { redde x }",
+         functio d(fiet<signatus ⇥ textus> x) → fiet<signatus ⇥ textus> { redde x }",
     );
     assert!(unit.success(), "diagnostics: {:?}", unit.diagnostics);
 }

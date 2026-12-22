@@ -73,7 +73,7 @@ fn analyze_ok_la(source: &str) -> crate::SemanticResult {
 fn contract_names_keep_canonical_spellings() {
     for (ty, spelling) in [
         (ContractFieldType::Text, "textus"),
-        (ContractFieldType::Int, "numerus"),
+        (ContractFieldType::Int, "signatus"),
         (ContractFieldType::Float, "fractus"),
         (ContractFieldType::Bool, "bivalens"),
     ] {

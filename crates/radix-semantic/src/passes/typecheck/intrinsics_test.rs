@@ -65,7 +65,7 @@ fn selection_methods_share_sort_orderability_gate() {
     ] {
         assert_rejects_with_id_la(source, DiagnosticId::SortSourceUnordered);
     }
-    for elements in ["numerus", "f64", "textus", "bivalens"] {
+    for elements in ["signatus", "f64", "textus", "bivalens"] {
         let _ = analyze_ok_la(&format!(
             "incipit {{ sit lista<{elements}> xs ← []\n nota xs.argsort() }}"
         ));
@@ -188,8 +188,8 @@ fn collection_mutation_error_channel_respects_receiver_bounds() {
 #[test]
 fn receiver_components_preserve_map_and_list_method_types() {
     let _ = analyze_ok_la(
-        "functio keys(tabula<textus, numerus> m) → lista<textus> { redde m.claves() }\n\
-         functio values(tabula<textus, numerus> m) → lista<signatus> { redde m.valores() }\n\
+        "functio keys(tabula<textus, signatus> m) → lista<textus> { redde m.claves() }\n\
+         functio values(tabula<textus, signatus> m) → lista<signatus> { redde m.valores() }\n\
          functio find(lista<signatus> xs) → vacuum { nota xs.biseca(1) }\nincipit {}",
     );
 }

@@ -360,7 +360,7 @@ fn alias_uses_carry_named_heads_and_alias_bodies_stay_semantic() {
 fn tuple_labels_ride_the_form_and_by_label_reads_record_their_label() {
     let fixture = analyze_ok_la(concat!(
         "functio probe() {\n",
-        "    sit iuncta<gx: signatus, gw: numerus> par ← iuncta<signatus, numerus> [1, 2]\n",
+        "    sit iuncta<gx: signatus, gw: signatus> par ← iuncta<signatus, signatus> [1, 2]\n",
         "    sit signatus w ← par.gw\n",
         "}\n"
     ));
@@ -479,7 +479,7 @@ fn typed_stream_annotation_keeps_its_authored_children() {
         "}\n",
         "\n",
         "incipit {\n",
-        "    sit sermo<signatus, numerus> t ← aperi '@demo/numeri:twice' (5)\n",
+        "    sit sermo<signatus, signatus> t ← aperi '@demo/numeri:twice' (5)\n",
         "    sit sermo loose ← t\n",
         "}\n"
     ));
@@ -505,9 +505,9 @@ fn typed_stream_annotation_keeps_its_authored_children() {
         assert!(
             matches!(
                 fixture.result.types.get(child.ty),
-                Type::Primitive(Primitive::Int)
+                Type::Primitive(Primitive::Signed)
             ),
-            "child witnesses the authored `numerus`"
+            "child witnesses the authored `signatus`"
         );
     }
     assert_eq!(Some(form.ty), local_ty, "witness equals HIR type");

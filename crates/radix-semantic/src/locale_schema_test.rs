@@ -972,7 +972,7 @@ ante = { canonical = "shared", aliases = ["twice"] }
 usque = { canonical = "other", aliases = ["twice"] }
 
 [types]
-numerus = "shared"
+signatus = "shared"
 
 [llm]
 system_prompt_snippet = "prompt"

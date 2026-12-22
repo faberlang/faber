@@ -27,7 +27,8 @@ impl KeywordSurface for LatinSurface {
         match kind {
             TypeBindingKind::Primitive(Primitive::None) => "nihil",
             TypeBindingKind::Collection(CollectionKind::List) => "lista",
-            _ => "numerus",
+            TypeBindingKind::ParamSigned => "signatus",
+            _ => "signatus",
         }
     }
 }

@@ -1791,7 +1791,7 @@ fn spell_type_id(types: &TypeTable, id: TypeId, depth: u8) -> String {
         Type::Primitive(prim) => match prim {
             Primitive::Ascii => "ascii",
             Primitive::String => "textus",
-            Primitive::Int => "numerus",
+            Primitive::Int => "signatus",
             Primitive::Float => "fractus",
             Primitive::Bool => "bivalens",
             Primitive::None => "nihil",

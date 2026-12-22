@@ -112,7 +112,7 @@ fn a_preflight_refusal_does_not_reach_the_next_statement() {
         .expect("the literal is annotated");
     assert_eq!(
         result.types.get(ty),
-        &Type::Primitive(Primitive::Int),
+        &Type::Primitive(Primitive::Signed),
         "the following statement keeps its own synthesized type"
     );
 }

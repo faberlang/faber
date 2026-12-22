@@ -109,7 +109,7 @@ fn list_alias_of_reference_param_rejects_element_write() {
 #[test]
 fn map_alias_of_reference_param_rejects_mutating_method() {
     assert_rejected(
-        "functio f(de tabula<textus, numerus> m) → vacuum { sit tabula<textus, numerus> n ← m\n n.pone(\"a\", 1) }",
+        "functio f(de tabula<textus, signatus> m) → vacuum { sit tabula<textus, signatus> n ← m\n n.pone(\"a\", 1) }",
     );
 }
 

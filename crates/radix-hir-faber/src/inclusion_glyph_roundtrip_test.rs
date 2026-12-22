@@ -41,7 +41,7 @@ impl KeywordPack for InclusionLocale {
             return None;
         }
         match text {
-            "int" => Some("numerus"),
+            "signed" => Some("signatus"),
             "bool" => Some("bivalens"),
             "set" => Some("copia"),
             "range" => Some("intervallum"),
@@ -101,9 +101,9 @@ impl KeywordSurface for InclusionLocale {
         match kind {
             TypeBindingKind::Primitive(Primitive::Int) => {
                 if self.english {
-                    "int"
+                    "signed"
                 } else {
-                    "numerus"
+                    "signatus"
                 }
             }
             TypeBindingKind::Primitive(Primitive::Bool) => {

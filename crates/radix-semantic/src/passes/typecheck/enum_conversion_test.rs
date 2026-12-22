@@ -94,7 +94,7 @@ fn integer_to_enum_propagates_through_a_text_channel() {
 #[test]
 fn integer_to_enum_propagation_requires_a_text_channel() {
     assert_rejects_with_id_la(
-        &format!("{COLOR}functio lege(signatus n) → Color ⇥ numerus {{ redde n ↦ Color }}"),
+        &format!("{COLOR}functio lege(signatus n) → Color ⇥ signatus {{ redde n ↦ Color }}"),
         radix_diagnostics::DiagnosticId::ConversionFailureChannelFaultRequired,
     );
 }

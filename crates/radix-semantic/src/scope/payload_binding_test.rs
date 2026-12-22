@@ -34,7 +34,7 @@ functio probe(Eventum e) → vacuum {
 #[test]
 fn payload_binding_modes_exclude_family_patterns() {
     let fixture = analyze_source_la(
-        r"functio probe(ratio<x: numerus> ∪ signatus input) → vacuum {
+        r"functio probe(ratio<x: signatus> ∪ signatus input) → vacuum {
     discerne input {
         casu ratio varia r { tacet }
         casu _ { tacet }

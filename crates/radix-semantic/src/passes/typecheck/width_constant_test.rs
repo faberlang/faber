@@ -469,11 +469,11 @@ fn width_constant_alias_endpoints_export_bilingual() {
     for (locale, source) in [
         (
             "en",
-            "const signed low = int.MIN\nconst float high = float.MAX\nmain {}",
+            "const signed low = signed.MIN\nconst float high = float.MAX\nmain {}",
         ),
         (
             "la",
-            "fixum signatus low = numerus.MIN\nfixum fractus high = fractus.MAX\nincipit {}",
+            "fixum signatus low = signatus.MIN\nfixum fractus high = fractus.MAX\nincipit {}",
         ),
     ] {
         let fixture = analyze(source, locale);

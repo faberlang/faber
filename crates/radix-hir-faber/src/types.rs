@@ -111,7 +111,7 @@ impl super::FaberCodegen<'_> {
                 surface.type_surface(TypeBindingKind::Collection(CollectionKind::List)),
                 BitsWidth::B8.faber_marker()
             ),
-            Type::Primitive(Primitive::Signed) => surface
+            Type::Primitive(Primitive::Int | Primitive::Signed) => surface
                 .type_surface(TypeBindingKind::ParamSigned)
                 .to_owned(),
             Type::Primitive(Primitive::Unsigned) => surface
@@ -995,7 +995,7 @@ impl super::FaberCodegen<'_> {
         form: &HirTypeForm,
         surface: &impl KeywordSurface,
     ) -> Result<String, CodegenError> {
-        let marker = surface.type_surface(TypeBindingKind::Primitive(Primitive::Int));
+        let marker = surface.type_surface(TypeBindingKind::ParamSigned);
         match self.types.get(form.ty) {
             Type::Error => Ok("<error>".to_owned()),
             Type::SizedNumeric(Primitive::Int, radix_types::NumericWidth::I64) => {
@@ -1278,7 +1278,7 @@ impl super::FaberCodegen<'_> {
                     BitsWidth::B8.faber_marker()
                 ))
             }
-            Type::Primitive(Primitive::Signed) => {
+            Type::Primitive(Primitive::Int | Primitive::Signed) => {
                 Self::expect_no_form_args(form)?;
                 Ok(surface
                     .type_surface(TypeBindingKind::ParamSigned)

@@ -309,7 +309,7 @@ pub(super) fn cli_operand_value(
             if let Ok(value) = value.parse::<i64>() {
                 MirConstant::Int(value)
             } else {
-                push_cli_operand_parse_diagnostic(unit, operand, "numerus", value, diagnostics);
+                push_cli_operand_parse_diagnostic(unit, operand, "signatus", value, diagnostics);
                 return None;
             }
         }
@@ -417,7 +417,7 @@ pub(super) fn cli_operand_list_item_value(
             if let Ok(value) = value.parse::<i64>() {
                 Some(MirOperand::Constant(MirConstant::Int(value)))
             } else {
-                push_cli_operand_parse_diagnostic(unit, operand, "numerus", value, diagnostics);
+                push_cli_operand_parse_diagnostic(unit, operand, "signatus", value, diagnostics);
                 None
             }
         }
@@ -462,7 +462,7 @@ pub(super) fn cli_option_value(
             if let Ok(value) = value.parse::<i64>() {
                 MirConstant::Int(value)
             } else {
-                push_cli_option_parse_diagnostic(unit, option, "numerus", value, diagnostics);
+                push_cli_option_parse_diagnostic(unit, option, "signatus", value, diagnostics);
                 return None;
             }
         }

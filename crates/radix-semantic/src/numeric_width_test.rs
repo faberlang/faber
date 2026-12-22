@@ -183,7 +183,7 @@ fn list_bits_sugar_does_not_reserve_value_identifiers() {
     for name in ["lb8", "lb16", "lb32", "lb64"] {
         assert_accepts_la(&format!(
             "functio {name}(signatus x) → signatus {{ redde x }}\n\
-             functio probe(numerus {name}) → signatus {{ redde {name} }}\n\
+             functio probe(signatus {name}) → signatus {{ redde {name} }}\n\
              functio indexed(lista<signatus> {name}) → signatus {{ redde {name}[0] }}\n\
              functio local() → signatus {{\n\
                  sit lista<signatus> {name} ← [7]\n\

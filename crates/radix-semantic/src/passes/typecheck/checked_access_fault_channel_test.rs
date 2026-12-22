@@ -12,7 +12,7 @@ fn enclosing_family_channel_accepts_the_checked_read() {
     );
     assert!(unit.success());
     let _ = crate::test_support::analyze_ok_la(
-        "functio g(tabula<textus, numerus> m) → signatus ⇥ MapFault {\n    redde m.apud(\"k\")\n}\n",
+        "functio g(tabula<textus, signatus> m) → signatus ⇥ MapFault {\n    redde m.apud(\"k\")\n}\n",
     );
     let _ = crate::test_support::analyze_ok_la(
         "functio h(textus s) → textus ⇥ IndexFault {\n    redde s.apud(0)\n}\n",

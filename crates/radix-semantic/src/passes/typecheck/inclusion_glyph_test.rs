@@ -125,7 +125,7 @@ fn set_inclusion_glyphs_reject_non_set_operands() {
         ("fn f(string a, string b) → bool { return a ⊃ b }", "⊃"),
         ("fn f(signed a, signed b) → bool { return a ⊇ b }", "⊇"),
         (
-            "fn f(map<string, int> a, map<string, int> b) → bool { return a ⊆ b }",
+            "fn f(map<string, signed> a, map<string, signed> b) → bool { return a ⊆ b }",
             "⊆",
         ),
         (

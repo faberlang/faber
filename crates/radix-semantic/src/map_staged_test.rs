@@ -76,7 +76,7 @@ fn record_field_count(types: &radix_types::TypeTable, ty: Option<TypeId>) -> Opt
 fn single_source_identity_map_unrolls_checked_steps() {
     let result = crate::test_support::analyze_source_la(
         r#"
-functio copia(ratio<nomen: textus, aetas: numerus> r) → ratio<nomen: textus, aetas: numerus> {
+functio copia(ratio<nomen: textus, aetas: signatus> r) → ratio<nomen: textus, aetas: signatus> {
     redde mapa ex r sit x { redde x }
 }
 "#,
@@ -160,7 +160,7 @@ functio f(ratio<aetas: signatus, nomen: textus> r) → ratio<aetas: signatus, no
 fn impure_map_body_is_refused_by_name() {
     let result = crate::test_support::analyze_source_la(
         r#"
-functio f(ratio<aetas: numerus> r) → ratio<aetas: numerus> {
+functio f(ratio<aetas: signatus> r) → ratio<aetas: signatus> {
     redde mapa ex r sit x {
         nota x
         redde x
@@ -243,19 +243,19 @@ fn map_resolution_checks_sources_and_result_type_before_lowering() {
 fn map_unsupported_head_shapes_are_named() {
     for (source, expected) in [
         (
-            "functio f(ratio<n: numerus> a, ratio<n: numerus> b) → signatus { redde mapa ex a et b sit x { redde x } }",
+            "functio f(ratio<n: signatus> a, ratio<n: signatus> b) → signatus { redde mapa ex a et b sit x { redde x } }",
             DiagnosticId::MapFieldsRequiresSingleBinder,
         ),
         (
-            "functio f(ratio<n: numerus> a) → signatus { redde mapa ex a { redde a } }",
+            "functio f(ratio<n: signatus> a) → signatus { redde mapa ex a { redde a } }",
             DiagnosticId::MapFieldsRequiresSingleBinder,
         ),
         (
-            "functio f(ratio<n: numerus> a) → signatus { redde mapa ex a sit x et y { redde x } }",
+            "functio f(ratio<n: signatus> a) → signatus { redde mapa ex a sit x et y { redde x } }",
             DiagnosticId::MapFieldsRequiresSingleBinder,
         ),
         (
-            "functio f(ratio<n: numerus> a) → signatus { redde mapa ex a apud [i, j] sit x { redde x } }",
+            "functio f(ratio<n: signatus> a) → signatus { redde mapa ex a apud [i, j] sit x { redde x } }",
             DiagnosticId::MapFieldsCoordinatesUnsupported,
         ),
     ] {
@@ -277,8 +277,8 @@ fn map_unsupported_head_shapes_are_named() {
 #[test]
 fn map_term_stop_cannot_escape_to_an_enclosing_reduction() {
     for source in [
-        "functio f(ratio<n: numerus> a) → signatus { redde mapa ex a sit x { siste } }",
-        "functio f(ratio<n: numerus> a) → signatus { redde reducta ex [1] fer 0 ut total sit item { redde mapa ex a sit x { siste } } }",
+        "functio f(ratio<n: signatus> a) → signatus { redde mapa ex a sit x { siste } }",
+        "functio f(ratio<n: signatus> a) → signatus { redde reducta ex [1] fer 0 ut total sit item { redde mapa ex a sit x { siste } } }",
     ] {
         let fixture = crate::test_support::analyze_source_la(source);
         assert_eq!(
@@ -297,7 +297,7 @@ fn map_term_stop_cannot_escape_to_an_enclosing_reduction() {
 
 #[test]
 fn nested_carried_reduction_in_a_map_term_body_owns_its_stop() {
-    let source = "functio f(ratio<n: numerus> a) → ratio<n: numerus> { redde mapa ex a sit x { redde reducta ex [1] fer 0 ut total sit item { siste } } }";
+    let source = "functio f(ratio<n: signatus> a) → ratio<n: signatus> { redde mapa ex a sit x { redde reducta ex [1] fer 0 ut total sit item { siste } } }";
     let fixture = crate::test_support::analyze_source_la(source);
     assert!(fixture.is_ok(), "{:?}", fixture.result.diagnostics);
 }
@@ -305,7 +305,7 @@ fn nested_carried_reduction_in_a_map_term_body_owns_its_stop() {
 #[test]
 fn nested_carried_reduction_value_is_not_a_map_return() {
     let result = crate::test_support::analyze_source_la(
-        "functio f(ratio<n: numerus> a) → ratio<n: numerus> { redde mapa ex a sit x { redde reducta ex [1] fer 0 ut total sit item { redde total + item } } }",
+        "functio f(ratio<n: signatus> a) → ratio<n: signatus> { redde mapa ex a sit x { redde reducta ex [1] fer 0 ut total sit item { redde total + item } } }",
     );
     assert!(result.is_ok(), "{:?}", result.result.diagnostics);
 }
@@ -313,7 +313,7 @@ fn nested_carried_reduction_value_is_not_a_map_return() {
 #[test]
 fn nested_reduction_return_is_not_a_map_return() {
     let result = crate::test_support::analyze_source_la(
-        "functio f(ratio<n: numerus> a) → ratio<n: numerus> { redde mapa ex a sit x { redde reducta via summa usque 1 sit item { redde item } } }",
+        "functio f(ratio<n: signatus> a) → ratio<n: signatus> { redde mapa ex a sit x { redde reducta via summa usque 1 sit item { redde item } } }",
     );
     assert!(result.is_ok(), "{:?}", result.result.diagnostics);
 }
@@ -322,11 +322,11 @@ fn nested_reduction_return_is_not_a_map_return() {
 fn nested_carried_reduction_with_multiple_heads_checks_inner_source() {
     let prefix = "functio impura() → signatus { nota 1 redde 1 }";
     let pure = crate::test_support::analyze_source_la(&format!(
-        "{prefix} functio f(ratio<n: numerus> a) → ratio<n: numerus> {{ redde mapa ex a sit x {{ redde reducta ex [[1]], ex row fer 0 ut total sit row, item {{ redde total + item }} }} }}"
+        "{prefix} functio f(ratio<n: signatus> a) → ratio<n: signatus> {{ redde mapa ex a sit x {{ redde reducta ex [[1]], ex row fer 0 ut total sit row, item {{ redde total + item }} }} }}"
     ));
     assert!(pure.is_ok(), "{:?}", pure.result.diagnostics);
     let impure = crate::test_support::analyze_source_la(&format!(
-        "{prefix} functio f(ratio<n: numerus> a) → ratio<n: numerus> {{ redde mapa ex a sit x {{ redde reducta ex [[1]], ex [impura()] fer 0 ut total sit row, item {{ redde total + item }} }} }}"
+        "{prefix} functio f(ratio<n: signatus> a) → ratio<n: signatus> {{ redde mapa ex a sit x {{ redde reducta ex [[1]], ex [impura()] fer 0 ut total sit row, item {{ redde total + item }} }} }}"
     ));
     assert!(
         find_id(&impure, DiagnosticId::PureImpureCallForbidden),
@@ -338,7 +338,7 @@ fn nested_carried_reduction_with_multiple_heads_checks_inner_source() {
 #[test]
 fn nested_carried_head_does_not_admit_a_nested_map() {
     let result = crate::test_support::analyze_source_la(
-        "functio f(ratio<n: numerus> a) → ratio<n: numerus> { redde mapa ex a sit x { redde reducta ex [[1]], ex [mapa ex a sit y { redde y }] fer 0 ut total sit row, item { redde total } } }",
+        "functio f(ratio<n: signatus> a) → ratio<n: signatus> { redde mapa ex a sit x { redde reducta ex [[1]], ex [mapa ex a sit y { redde y }] fer 0 ut total sit row, item { redde total } } }",
     );
     assert!(
         find_id(&result, DiagnosticId::ReductionBodyEffect),
@@ -355,7 +355,7 @@ fn nested_carried_reduction_owns_its_closure_returns() {
             .unwrap(),
     );
     let result = crate::test_support::analyze_source_with_config(
-        "fn f(record<n: int> a) → record<n: int> { return map from a let x { return reduce from [1] carry 0 as total let item { let (signed) pure → signed bump ← fn (signed v) pure → signed { return v + 1 } return bump(total) } } }",
+        "fn f(record<n: signed> a) → record<n: signed> { return map from a let x { return reduce from [1] carry 0 as total let item { let (signed) pure → signed bump ← fn (signed v) pure → signed { return v + 1 } return bump(total) } } }",
         config,
     );
     assert!(result.is_ok(), "{:?}", result.result.diagnostics);
@@ -364,7 +364,7 @@ fn nested_carried_reduction_owns_its_closure_returns() {
 #[test]
 fn nested_reduction_in_map_still_checks_purity() {
     let result = crate::test_support::analyze_source_la(
-        "functio impura() → signatus { nota 1 redde 1 } functio f(ratio<n: numerus> a) → ratio<n: numerus> { redde mapa ex a sit x { redde reducta ex [impura()] fer 0 ut total sit item { siste } } }",
+        "functio impura() → signatus { nota 1 redde 1 } functio f(ratio<n: signatus> a) → ratio<n: signatus> { redde mapa ex a sit x { redde reducta ex [impura()] fer 0 ut total sit item { siste } } }",
     );
     assert!(
         find_id(&result, DiagnosticId::PureImpureCallForbidden),
@@ -376,7 +376,7 @@ fn nested_reduction_in_map_still_checks_purity() {
 #[test]
 fn nested_carried_reduction_body_still_checks_host_effects() {
     let result = crate::test_support::analyze_source_la(
-        "functio f(ratio<n: numerus> a) → ratio<n: numerus> { redde mapa ex a sit x { redde reducta ex [1] fer 0 ut total sit item { nota item redde total + item } } }",
+        "functio f(ratio<n: signatus> a) → ratio<n: signatus> { redde mapa ex a sit x { redde reducta ex [1] fer 0 ut total sit item { nota item redde total + item } } }",
     );
     assert!(
         find_id(&result, DiagnosticId::PureHostEffectForbidden),
@@ -393,7 +393,7 @@ functio impura(signatus x) → signatus {
     nota x
     redde x
 }
-functio f(ratio<aetas: numerus> r) → ratio<aetas: numerus> {
+functio f(ratio<aetas: signatus> r) → ratio<aetas: signatus> {
     redde mapa ex r sit x { redde impura(x) }
 }
 "#,
@@ -517,7 +517,7 @@ fn map_fields_reject_list_and_capture_mutation() {
     );
     let capture = crate::test_support::analyze_source_la(
         r#"
-functio f(ratio<a: numerus> a) → ratio<a: numerus> {
+functio f(ratio<a: signatus> a) → ratio<a: signatus> {
     varia signatus n ← 0
     redde mapa ex a sit x { n ← 1 redde x }
 }
@@ -538,9 +538,9 @@ fn map_fields_cannot_break_or_continue_an_enclosing_loop() {
     ] {
         let source = format!(
             r#"
-functio f(ratio<a: numerus> a) → vacuum {{
+functio f(ratio<a: signatus> a) → vacuum {{
     itera ex [1] sit item {{
-        sit ratio<a: numerus> b ← mapa ex a sit x {{ {control} redde x }}
+        sit ratio<a: signatus> b ← mapa ex a sit x {{ {control} redde x }}
     }}
 }}
 "#
@@ -579,7 +579,7 @@ fn copy_record(record<a: signed, b: string> r) → record<a: signed, b: string> 
         r#"
 fn effect(signed x) → signed { print x return x }
 fn forward(signed x) → signed { return effect(x) }
-fn copy_record(record<a: int> r) → record<a: int> {
+fn copy_record(record<a: signed> r) → record<a: signed> {
     return map from r let x { return forward(x) }
 }
 "#,
@@ -597,7 +597,7 @@ fn map_fields_loop_control_inside_own_loop_is_not_an_escape() {
     for control in ["perge", "rumpe"] {
         let source = format!(
             r#"
-functio f(ratio<a: numerus> a) → ratio<a: numerus> {{
+functio f(ratio<a: signatus> a) → ratio<a: signatus> {{
     redde mapa ex a sit x {{
         itera ex [1] sit item {{ {control} }}
         redde x
@@ -615,7 +615,7 @@ fn map_fields_rejects_mutating_capture_through_pure_call() {
     let result = crate::test_support::analyze_source_la(
         r#"
 functio cresce(varia signatus n) purus → vacuum { n ↑ }
-functio f(ratio<a: numerus> a) → ratio<a: numerus> {
+functio f(ratio<a: signatus> a) → ratio<a: signatus> {
     varia signatus n ← 0
     redde mapa ex a sit x { cresce(varia n) redde x }
 }
@@ -633,7 +633,7 @@ fn map_fields_allows_mutating_own_local_through_pure_call() {
     let result = crate::test_support::analyze_source_la(
         r#"
 functio cresce(varia signatus n) purus → vacuum { n ↑ }
-functio f(ratio<a: numerus> a) → ratio<a: numerus> {
+functio f(ratio<a: signatus> a) → ratio<a: signatus> {
     redde mapa ex a sit x {
         varia signatus n ← 0
         cresce(varia n)

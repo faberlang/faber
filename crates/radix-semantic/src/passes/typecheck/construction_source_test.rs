@@ -121,7 +121,7 @@ fn bare_record_override_takes_the_destination_type_with_a_source() {
 fn record_source_of_another_record_type_is_rejected() {
     test_support::assert_rejects_with_id_la(
         &with_record_type(
-            "    sit ratio<x: numerus> other ← ratio<x: numerus> { x = 3 }\n    sit ratio<a: signatus, b: f64> q ← ratio<a: signatus, b: f64> { a = 9 } ex other",
+            "    sit ratio<x: signatus> other ← ratio<x: signatus> { x = 3 }\n    sit ratio<a: signatus, b: f64> q ← ratio<a: signatus, b: f64> { a = 9 } ex other",
         ),
         radix_diagnostics::DiagnosticId::ConstructionSourceTypeMismatch,
     );

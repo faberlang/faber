@@ -114,7 +114,7 @@ functio grouped_helper(tensor<signatus, [3]> xs, tensor<signatus, [3]> keys) →
         radix_diagnostics::DiagnosticId::ReductionGroupOpUnsupported,
     );
     assert_rejects_with_id_la(
-        r"functio grouped(matrix<signatus, [2, 3]> xs, tensor<signatus, [6]> keys) → tensor<iuncta<signatus, numerus> ∪ nihil, [2]> {
+        r"functio grouped(matrix<signatus, [2, 3]> xs, tensor<signatus, [6]> keys) → tensor<iuncta<signatus, signatus> ∪ nihil, [2]> {
     redde reducta via argmaxima ex xs apud [i, j] pro [keys[i]]
 }",
         radix_diagnostics::DiagnosticId::ReductionGroupOpUnsupported,
