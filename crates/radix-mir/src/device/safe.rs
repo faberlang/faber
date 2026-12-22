@@ -761,7 +761,6 @@ impl<'a> DeviceSafeClassifier<'a> {
                 | Primitive::Value
                 | Primitive::Unknown
                 | Primitive::Instant
-                | Primitive::Signed
                 | Primitive::Unsigned
                 | Primitive::Decimal,
             )

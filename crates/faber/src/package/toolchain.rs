@@ -451,9 +451,9 @@ fn replace_windows_exe(source: &Path, dest: &Path) -> Result<(), String> {
 /// # Errors
 /// Returns an error if creating or updating the symlink/copy fails.
 pub fn ensure_toolchain_fsh(tc_dir: &Path) -> Result<(), String> {
-    let bin_dir = toolchain_bin_dir(tc_dir);
     #[cfg(unix)]
     {
+        let bin_dir = toolchain_bin_dir(tc_dir);
         atomic_symlink(&bin_dir, "fsh", "faber")
     }
     #[cfg(windows)]
@@ -466,7 +466,7 @@ pub fn ensure_toolchain_fsh(tc_dir: &Path) -> Result<(), String> {
     }
     #[cfg(not(any(unix, windows)))]
     {
-        drop(bin_dir);
+        drop(tc_dir);
         Ok(())
     }
 }
