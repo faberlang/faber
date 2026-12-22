@@ -1171,7 +1171,8 @@
 # Raised for exact wrapping of large rounded float stores.
 # Raised for packed tensor byte image conversion plans and lowering.
 # Raised for ScalarText and bounded string->ascii conversion dispatch.
-294855 crates/radix-mir-clif/src/lower/convert.rs
+# 2026-12-22: int/numerus -> signed/signatus mechanical conversion grew exact size.
+294907 crates/radix-mir-clif/src/lower/convert.rs
 
 # CLIF lowering regressions include packed image conversion and byte-order refusal.
 # Registers indexed tensor row bridge regression tests.
@@ -1394,7 +1395,8 @@
 # 2026-12-13: tensor topk contract added to grammar prose (#14385); exact render size.
 
 # Mechanically imported Tier-1 CUDA/PTX dogfood module (decimal_asm) and its verification report (#745); exact sizes.
-357777 tools/charon-import/dogfood/cuda-tier1/src/decimal_asm.fab
+# 2026-12-22: int/numerus -> signed/signatus mechanical conversion grew exact size.
+358311 tools/charon-import/dogfood/cuda-tier1/src/decimal_asm.fab
 551725 tools/charon-import/dogfood/cuda-tier1/import-report.json
 
 # Generic ADT fixture LLBC extracts pulling transitive BTreeMap/BTreeSet stdlib declarations (#1016); exact sizes.
