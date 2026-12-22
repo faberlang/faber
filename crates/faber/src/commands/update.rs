@@ -59,7 +59,7 @@ use faber_cli::package::release_registry::{
     self, Catalog, FaberCompatibility, FetchError, InstallOptions, LiveTransport, PackageRole,
     PackageSyncReport, PackageSyncStatus, RegistryTransport, ScopedInstallOutcome, ScopedSpec,
 };
-use handroll::{Sha256, sha256_hex};
+use handroll::Sha256;
 use semver::Version;
 use serde::Deserialize;
 
@@ -1730,7 +1730,7 @@ pub(crate) fn install_release(
     let expected = parse_checksum(&checksum)?;
     // Check the compressed bytes before creating directories or touching staging. The checksum
     // comes from the same base as the archive: it detects inconsistency, not a malicious mirror.
-    let actual = sha256_hex(&archive);
+    let actual = handroll::sha256_hex(&archive);
     if actual != expected {
         return Err(format!(
             "checksum mismatch for {archive_url}\n  expected: {expected}\n  actual:   {actual}\n  the downloaded archive was not installed"
@@ -1811,7 +1811,7 @@ pub(crate) fn install_edge_release(
     let archive = fetch_location_with_progress(&archive_url)?;
     let checksum = fetch_location(&checksum_url)?;
     let expected = parse_checksum(&checksum)?;
-    let actual = sha256_hex(&archive);
+    let actual = handroll::sha256_hex(&archive);
     if actual != expected {
         return Err(format!(
             "checksum mismatch for {archive_url}\n  expected: {expected}\n  actual:   {actual}\n  the downloaded archive was not installed"
