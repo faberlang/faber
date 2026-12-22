@@ -188,5 +188,3 @@
 5587 crates/radix-module/src/program/compile_test.rs
 6093 crates/radix-parser/src/mod_test.rs
 4282 crates/radix-semantic/src/passes/resolve_test.rs
-# grew to the 2000-line red threshold when int/numerus became signed/signatus
-2000 crates/radix-lir-lower/src/emit.rs
