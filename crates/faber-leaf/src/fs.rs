@@ -103,6 +103,7 @@ pub(crate) const ROUTES: &[&str] = &[
     "solum:absolve",
     "solum:domus",
     "solum:temporarium",
+    "solum:crea_temporarium",
 ];
 
 /// Resolve an operation name under `faber:fs/<op>` to its registered legacy route string.
@@ -214,6 +215,7 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, FsError>> {
         "solum:absolve" => resolve(args),
         "solum:domus" => home(args),
         "solum:temporarium" => temp_dir(args),
+        "solum:crea_temporarium" => create_temp_dir(args),
         _ => return None,
     };
     Some(result)
@@ -960,6 +962,61 @@ fn temp_dir(args: &[Arg]) -> Result<Reply, FsError> {
     }
     let trimmed = text.trim_end_matches(std::path::is_separator);
     Ok(Reply::Str(trimmed.to_owned()))
+}
+
+static TEMP_DIR_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Create a unique temporary directory under `parent` (or the host temporary directory when
+/// `parent` is empty) with a caller-supplied single-segment `prefix`, returning its path.
+fn create_temp_dir(args: &[Arg]) -> Result<Reply, FsError> {
+    const ROUTE: &str = "solum:crea_temporarium";
+    const MAX_ATTEMPTS: u32 = 64;
+    let parent = expect_str(ROUTE, args, 0, "parent")?;
+    let prefix = expect_str(ROUTE, args, 1, "prefix")?;
+    if prefix.contains('/')
+        || prefix.contains('\\')
+        || prefix.contains('\0')
+        || prefix.contains("..")
+    {
+        return Err(FsError::invalid_argument(
+            ROUTE,
+            "prefix must be a single path segment without separators or '..'",
+        ));
+    }
+    let base = if parent.is_empty() {
+        std::env::temp_dir()
+    } else {
+        PathBuf::from(parent)
+    };
+    let pid = std::process::id();
+    for _ in 0..MAX_ATTEMPTS {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos());
+        let seq = TEMP_DIR_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = if prefix.is_empty() {
+            format!("{pid}-{nanos}-{seq}")
+        } else {
+            format!("{prefix}-{pid}-{nanos}-{seq}")
+        };
+        let candidate = base.join(name);
+        match fs::create_dir(&candidate) {
+            Ok(()) => return Ok(Reply::Str(candidate.to_string_lossy().into_owned())),
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
+            Err(err) => {
+                let candidate_str = candidate.to_string_lossy().into_owned();
+                return Err(FsError::from_io(ROUTE, candidate_str, &err));
+            }
+        }
+    }
+    Err(FsError::from_io(
+        ROUTE,
+        base.to_string_lossy().into_owned(),
+        &std::io::Error::new(
+            ErrorKind::AlreadyExists,
+            "exhausted unique temporary directory attempts",
+        ),
+    ))
 }
 
 /// Give directories a consistent error kind; leave other metadata failures for the actual read.

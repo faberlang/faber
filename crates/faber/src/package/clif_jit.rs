@@ -193,8 +193,47 @@ pub(crate) fn exit_with_cli_help_if_requested(
 /// Program I/O and other accepted runtime effects happen in this process.
 /// Ordinary return uses the program status; runtime traps may terminate directly.
 /// Termination does not unwind the caller's stack.
+#[allow(clippy::too_many_arguments)]
 pub fn cmd_run_clif_jit(
     input: &Path,
+    locale: Option<&str>,
+    diagnostics_locale: Option<&str>,
+    kernel: crate::package::KernelPolicy,
+    analysis: Option<(
+        radix::module::driver::Config,
+        Option<radix::module::locale::LocalePack>,
+    )>,
+    selection: radix::program::mir::DeviceSelection,
+    shape: crate::package::mir::CpuDeviceShape,
+    package_prep: bool,
+    routing: crate::package::HostRunRouting,
+    program_args: &[String],
+    stats_reporter: Option<Box<dyn FnOnce((u64, u64, u64, u64, u64, i32))>>,
+    diagnostic_mode: radix::services::DiagnosticMode,
+) {
+    cmd_run_clif_jit_with_script_path(
+        input,
+        None,
+        locale,
+        diagnostics_locale,
+        kernel,
+        analysis,
+        selection,
+        shape,
+        package_prep,
+        routing,
+        program_args,
+        stats_reporter,
+        diagnostic_mode,
+    );
+}
+
+/// Like [`cmd_run_clif_jit`], installing `script_path` on `norma:process.script_path()` when
+/// executing the accepted JIT image.
+#[allow(clippy::too_many_arguments)]
+pub fn cmd_run_clif_jit_with_script_path(
+    input: &Path,
+    script_path: Option<&Path>,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
     kernel: crate::package::KernelPolicy,
@@ -256,6 +295,7 @@ pub fn cmd_run_clif_jit(
     // host tensor bridge without device admission; prepared CLI-only units use the same package
     // binding path, while other kernel-free inputs fall through to generic JIT compilation.
     // Claimed failures are final on this explicit target.
+    let _pending_script_path = PendingScriptPathGuard::new(script_path);
     if try_kernel_route(
         KernelEntry::Explicit {
             analysis,
@@ -279,6 +319,7 @@ pub fn cmd_run_clif_jit(
         drop(isolated_scratch);
         run_clif_jit_with_stats(
             &effective_input,
+            script_path,
             locale,
             diagnostics_locale,
             kernel,
@@ -355,7 +396,7 @@ pub fn cmd_run_clif_jit(
                 diagnostic_mode,
                 locale_pack.as_ref(),
             );
-            run_image(&image, program_args);
+            run_image_with_script_path(&image, program_args, script_path);
         }
     }
 }
@@ -385,8 +426,10 @@ fn refuse_stats(mode: radix::services::DiagnosticMode) -> ! {
 /// need CLI/package binding or interpreter-only staging are refused by the caller rather than
 /// producing misleading phase values. An accepted compile reports its retained advisories
 /// before starting the image, with the same suppression policy as an untimed run.
+#[allow(clippy::too_many_arguments)]
 fn run_clif_jit_with_stats(
     input: &Path,
+    script_path: Option<&Path>,
     locale: Option<&str>,
     diagnostics_locale: Option<&str>,
     kernel: crate::package::KernelPolicy,
@@ -451,10 +494,16 @@ fn run_clif_jit_with_stats(
         eprintln!("error: {}", radix_mir::names::NO_ENTRY_FUNCTION);
         crate::exit_status::exit_software();
     }
+    let script_path_arg = script_path.map(|path| path.to_string_lossy().into_owned());
     let execution_started = Instant::now();
     // SAFETY: the owned JIT image keeps its entry and runtime symbols alive through this call.
-    let status =
-        unsafe { faber_rt_clif::run_program(program_args.to_vec(), image.program.incipit()) };
+    let status = unsafe {
+        faber_rt_clif::run_program_with_script_path(
+            program_args.to_vec(),
+            script_path_arg,
+            image.program.incipit(),
+        )
+    };
     let execution_ns = u64::try_from(execution_started.elapsed().as_nanos()).unwrap_or(u64::MAX);
     let wall_ms = u64::try_from(wall_started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let timing = combined_preparation_timing(route_timing, timing);
@@ -591,6 +640,35 @@ pub fn run_default_engine_or_decline(
     banner: EngineBanner,
     kernels: Option<&KernelRouting<'_>>,
 ) -> DefaultDecline {
+    run_default_engine_or_decline_with_script_path(
+        input,
+        None,
+        locale,
+        diagnostics_locale,
+        kernel,
+        routing,
+        program_args,
+        note,
+        banner,
+        kernels,
+    )
+}
+
+/// Like [`run_default_engine_or_decline`], installing `script_path` on `norma:process.script_path()`
+/// when executing the accepted JIT image.
+#[allow(clippy::too_many_arguments)]
+pub fn run_default_engine_or_decline_with_script_path(
+    input: &Path,
+    script_path: Option<&Path>,
+    locale: Option<&str>,
+    diagnostics_locale: Option<&str>,
+    kernel: crate::package::KernelPolicy,
+    routing: crate::package::HostRunRouting,
+    program_args: &[String],
+    note: bool,
+    banner: EngineBanner,
+    kernels: Option<&KernelRouting<'_>>,
+) -> DefaultDecline {
     let isolated_scratch = if routing.no_package {
         match tempfile::Builder::new().prefix("faber-run-clif-").tempdir() {
             Ok(dir) => Some(dir),
@@ -618,6 +696,7 @@ pub fn run_default_engine_or_decline(
     };
     run_default_engine_with_staged(
         &effective_input,
+        script_path,
         routing.no_package.then_some(input),
         isolated_scratch.map(StagedScratch::Dir),
         locale,
@@ -650,6 +729,7 @@ pub fn run_staged_engine_or_decline(
 ) -> DefaultDecline {
     run_default_engine_with_staged(
         staged_input,
+        None,
         Some(display_path),
         Some(scratch),
         locale,
@@ -666,6 +746,7 @@ pub fn run_staged_engine_or_decline(
 #[allow(clippy::too_many_arguments)]
 fn run_default_engine_with_staged(
     effective_input: &Path,
+    script_path: Option<&Path>,
     remap_display: Option<&Path>,
     scratch: Option<StagedScratch>,
     locale: Option<&str>,
@@ -683,6 +764,7 @@ fn run_default_engine_with_staged(
         effective_input,
         program_args,
     );
+    let _pending_script_path = PendingScriptPathGuard::new(script_path);
     if let Some(kernel_routing) = kernels
         && let Err(mut decline) = try_kernel_route(
             KernelEntry::Default {
@@ -748,7 +830,7 @@ fn run_default_engine_with_staged(
             }
             // Keep compile warnings on the explicit target's reporting surface. The
             // default route must not add engine-dependent diagnostics to program stderr.
-            run_image(&image, program_args);
+            run_image_with_script_path(&image, program_args, script_path);
         }
         JitCompile::ConfigFailed(diagnostic) => {
             return DefaultDecline::Refused(vec![*diagnostic]);
@@ -956,25 +1038,62 @@ fn try_kernel_route(
     }
 }
 
+thread_local! {
+    static PENDING_SCRIPT_PATH: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Scoped guard that stages an optional script path for [`run_device_image`] on the calling
+/// thread and restores the previous value when dropped.
+pub struct PendingScriptPathGuard(Option<PathBuf>);
+
+impl PendingScriptPathGuard {
+    /// Install `script_path` as the pending path for any device-bridge image handoff on this thread.
+    #[must_use]
+    pub fn new(script_path: Option<&Path>) -> Self {
+        let previous =
+            PENDING_SCRIPT_PATH.with(|slot| slot.replace(script_path.map(Path::to_path_buf)));
+        Self(previous)
+    }
+}
+
+impl Drop for PendingScriptPathGuard {
+    fn drop(&mut self) {
+        let previous = self.0.take();
+        PENDING_SCRIPT_PATH.with(|slot| *slot.borrow_mut() = previous);
+    }
+}
+
 /// Hand the process to the JIT image and exit with the program's own status.
 ///
 /// The runtime returns on normal completion after arena cleanup and stdout
 /// flushing; this function then exits explicitly. Runtime traps and uncaught
 /// failures can exit before that return. No Rust panic is required for either path.
 pub fn run_image(image: &radix::module::ClifJitOutput, program_args: &[String]) -> ! {
-    run_image_with_entry_policy(image, program_args, true)
+    run_image_with_script_path(image, program_args, None)
+}
+
+/// Hand the process to the JIT image with an optional script path for `norma:process.script_path()`.
+pub fn run_image_with_script_path(
+    image: &radix::module::ClifJitOutput,
+    program_args: &[String],
+    script_path: Option<&Path>,
+) -> ! {
+    run_image_with_entry_policy(image, program_args, script_path, true)
 }
 
 /// Hand a device-route image to the runtime; explicit device programs may intentionally be
 /// library-shaped (for example, a kernel declaration with no host `incipit`). Default-device
 /// callers perform their own runner-compatible entry check before this handoff.
 pub fn run_device_image(image: &radix::module::ClifJitOutput, program_args: &[String]) -> ! {
-    run_image_with_entry_policy(image, program_args, false)
+    let script_path = PENDING_SCRIPT_PATH.with(|slot| slot.borrow_mut().take());
+    run_image_with_entry_policy(image, program_args, script_path.as_deref(), false)
 }
 
 fn run_image_with_entry_policy(
     image: &radix::module::ClifJitOutput,
     program_args: &[String],
+    script_path: Option<&Path>,
     require_entry: bool,
 ) -> ! {
     // MIR's runner refuses a library-shaped unit before invoking the always-present host shim;
@@ -983,14 +1102,20 @@ fn run_image_with_entry_policy(
         eprintln!("error: {}", radix_mir::names::NO_ENTRY_FUNCTION);
         crate::exit_status::exit_with(crate::exit_status::SOFTWARE);
     }
+    let script_path_arg = script_path.map(|path| path.to_string_lossy().into_owned());
     // SAFETY: `incipit` is this program's own `faber_clif_incipit`, a
-    // C-ABI `(arena pointer) -> i32` function. `run_program` supplies a live
+    // C-ABI `(arena pointer) -> i32` function. `run_program_with_script_path` supplies a live
     // root arena and initializes process-wide runtime state. The borrowed image
     // keeps the entry callable for the whole call, and its registered runtime
     // symbols point into the runtime linked into this process. Both stay alive
     // whether execution returns a status or terminates the process directly.
-    let status =
-        unsafe { faber_rt_clif::run_program(program_args.to_vec(), image.program.incipit()) };
+    let status = unsafe {
+        faber_rt_clif::run_program_with_script_path(
+            program_args.to_vec(),
+            script_path_arg,
+            image.program.incipit(),
+        )
+    };
     // `std::process::exit` skips thread-local destructors, so explicitly tear down the bridge
     // first to send `Message::Close` and reap any locally spawned cluster worker processes.
     super::clif_device::teardown_device_bridge();

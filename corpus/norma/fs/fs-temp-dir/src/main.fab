@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:fs"
+
+import from "norma:process"
+
+main {
+    let string root ← fs.join([fs.temp_dir(), "norma-fs-temp-dir-root-§"(process.pid())])
+    fs.create_dir(root)
+
+    # Explicit parent creates unique directories with the requested prefix.
+    let string d1 ← fs.create_temp_dir(root, "job")
+    let string d2 ← fs.create_temp_dir(root, "job")
+    assert d1 ≢ d2
+    assert fs.is_directory(d1)
+    assert fs.is_directory(d2)
+    assert fs.parent(d1) ≡ root
+    assert fs.file_name(d1).starts_with("job-")
+
+    # Empty parent defaults to the host temporary directory.
+    let string d3 ← fs.create_temp_dir("", "faber-norma-tmp")
+    assert fs.is_directory(d3)
+    fs.remove_tree(d3)
+
+    # Invalid prefix with path separators or '..' raises IoFault.
+    mut bool rejected ← false
+
+    do {
+        let string ? ← fs.create_temp_dir(root, "../escape")
+    }
+    catch err {
+        rejected ← true
+    }
+
+    assert rejected
+    fs.remove_tree(root)
+    console.out ⇇ "§\n"("fs-temp-dir-ok")
+}
+
++++ text stdout
+fs-temp-dir-ok

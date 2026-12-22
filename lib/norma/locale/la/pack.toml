@@ -3534,3 +3534,32 @@ owner = "Receive"
 kind = "method"
 canonical = "next_bytes_n"
 surface = "next_bytes_n"
+
+[[library_members]]
+provider = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "script_path"
+surface = "scriptum"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["process"]
+kind = "function"
+canonical = "script_path"
+surface = "scriptum"
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "create_temp_dir"
+surface = "crea_temporarium"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "create_temp_dir"
+surface = "crea_temporarium"

@@ -523,6 +523,12 @@ fn temp_dir() → string {
     return call 'solum:temporarium' ↦ string
 }
 
+# Create a unique temporary directory under `parent` (or the host temporary directory when empty)
+@ public
+fn create_temp_dir(string parent, string prefix) → string ⇥ fault.IoFault {
+    return call 'solum:crea_temporarium' ([parent, prefix]) ↦ string
+}
+
 @ private
 fn join_two(string base, string segment) → string {
     if base.ends_with("/") then return "§§"(base, segment)

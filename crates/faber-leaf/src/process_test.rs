@@ -918,3 +918,228 @@ fn capture_reader_propagates_error_before_deadline() {
     )
     .expect("expired capture truncates");
 }
+
+#[test]
+fn script_path_install_reset_and_arity() {
+    let _guard = crate::TEST_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    super::reset_script_path();
+    assert_eq!(
+        serve("processus:scriptum", &[])
+            .expect("route")
+            .expect("uninstalled"),
+        Reply::Nil
+    );
+    super::install_script_path(Some("/tmp/demo/main.fab".to_owned()));
+    assert_eq!(
+        serve("processus:scriptum", &[])
+            .expect("route")
+            .expect("installed"),
+        Reply::Str("/tmp/demo/main.fab".to_owned())
+    );
+    // Worker thread without a thread-local override falls back to the process-wide slot.
+    let worker_reply = std::thread::spawn(|| {
+        serve("processus:scriptum", &[])
+            .expect("route")
+            .expect("worker")
+    })
+    .join()
+    .expect("worker thread");
+    assert_eq!(worker_reply, Reply::Str("/tmp/demo/main.fab".to_owned()));
+
+    // Explicit None overrides previous installation.
+    super::install_script_path(None);
+    assert_eq!(
+        serve("processus:scriptum", &[])
+            .expect("route")
+            .expect("explicit none"),
+        Reply::Nil
+    );
+
+    // reset_execution_state clears script_path too.
+    super::install_script_path(Some("/tmp/other.fab".to_owned()));
+    crate::reset_execution_state();
+    assert_eq!(
+        serve("processus:scriptum", &[])
+            .expect("route")
+            .expect("after reset"),
+        Reply::Nil
+    );
+
+    let err = serve("processus:scriptum", &[Arg::Str("extra".to_owned())])
+        .expect("route")
+        .expect_err("extra argument rejected");
+    assert_eq!(err.kind(), crate::LeafErrorKind::InvalidArgument);
+}
+
+#[test]
+fn capture_and_spawn_options_validate_env_remove_slots() {
+    // Both Arg::Strs and Arg::List(Arg::Str) are accepted; non-strings are rejected.
+    let opts_strs = super::parse_capture_options(
+        "processus:captura",
+        &[
+            Arg::Str(String::new()),
+            Arg::Str(String::new()),
+            Arg::Map(vec![]),
+            Arg::Int(-1),
+            Arg::Bool(false),
+            Arg::Strs(vec!["FOO".to_owned(), "BAR".to_owned()]),
+        ],
+    )
+    .expect("capture 6-slot Strs");
+    assert_eq!(opts_strs.env_remove, vec!["FOO", "BAR"]);
+
+    let opts_list = super::parse_capture_options(
+        "processus:captura",
+        &[
+            Arg::Str(String::new()),
+            Arg::Str(String::new()),
+            Arg::Map(vec![]),
+            Arg::Int(-1),
+            Arg::Bool(false),
+            Arg::List(vec![Arg::Str("BAZ".to_owned())]),
+        ],
+    )
+    .expect("capture 6-slot List");
+    assert_eq!(opts_list.env_remove, vec!["BAZ"]);
+
+    let spawn_legacy = super::parse_spawn_options(
+        "processus:genera",
+        &[Arg::Str(String::new()), Arg::Map(vec![]), Arg::Bool(false)],
+    )
+    .expect("spawn 3-slot legacy");
+    assert!(spawn_legacy.env_remove.is_empty());
+
+    let spawn_4 = super::parse_spawn_options(
+        "processus:genera",
+        &[
+            Arg::Str(String::new()),
+            Arg::Map(vec![]),
+            Arg::Bool(false),
+            Arg::Strs(vec!["DROP_ME".to_owned()]),
+        ],
+    )
+    .expect("spawn 4-slot Strs");
+    assert_eq!(spawn_4.env_remove, vec!["DROP_ME"]);
+
+    let bad_capture = super::parse_capture_options(
+        "processus:captura",
+        &[
+            Arg::Str(String::new()),
+            Arg::Str(String::new()),
+            Arg::Map(vec![]),
+            Arg::Int(-1),
+            Arg::Bool(false),
+            Arg::List(vec![Arg::Int(1)]),
+        ],
+    )
+    .err()
+    .expect("non-string in env_remove must fail");
+    assert_eq!(bad_capture.kind(), crate::LeafErrorKind::InvalidArgument);
+
+    let bad_spawn = super::parse_spawn_options(
+        "processus:genera",
+        &[
+            Arg::Str(String::new()),
+            Arg::Map(vec![]),
+            Arg::Bool(false),
+            Arg::Int(42),
+        ],
+    )
+    .err()
+    .expect("non-list env_remove in spawn must fail");
+    assert_eq!(bad_spawn.kind(), crate::LeafErrorKind::InvalidArgument);
+}
+
+#[cfg(unix)]
+#[test]
+fn capture_and_spawn_env_remove_and_precedence() {
+    let removed_var = "FABER_LEAF_ENV_REMOVE_TEST";
+    let override_var = "FABER_LEAF_ENV_OVERRIDE_TEST";
+    // SAFETY: unique variable names used exclusively by this test.
+    unsafe {
+        std::env::set_var(removed_var, "inherited-removed");
+        std::env::set_var(override_var, "inherited-override");
+    }
+
+    let reply = serve(
+        "processus:captura",
+        &[
+            Arg::Strs(vec![
+                "sh".to_owned(),
+                "-c".to_owned(),
+                format!(
+                    "printf '%s|%s' \"${{{removed_var}:-unset}}\" \"${{{override_var}:-unset}}\""
+                ),
+            ]),
+            Arg::List(vec![
+                Arg::Str(String::new()),
+                Arg::Str(String::new()),
+                Arg::Map(vec![(override_var.to_owned(), "explicit-win".to_owned())]),
+                Arg::Int(-1),
+                Arg::Bool(false),
+                Arg::Strs(vec![removed_var.to_owned(), override_var.to_owned()]),
+            ]),
+        ],
+    )
+    .expect("route")
+    .expect("capture");
+    let Reply::Map(fields) = reply else {
+        panic!("expected map, got {reply:?}");
+    };
+    assert!(fields.contains(&("status".to_owned(), Reply::Int(0))));
+    assert!(fields.contains(&(
+        "stdout".to_owned(),
+        Reply::Str("unset|explicit-win".to_owned())
+    )));
+
+    // Verify spawn_with removes inherited env and lets explicit env override win.
+    let probe = OwnedProbeDir::create();
+    let out_file = probe.path().join("spawn-env.txt");
+    let script = format!(
+        "printf '%s|%s' \"${{{removed_var}:-unset}}\" \"${{{override_var}:-unset}}\" > \"$1\""
+    );
+    let Reply::Int(pid) = serve(
+        "processus:genera",
+        &[
+            Arg::Strs(vec![
+                "sh".to_owned(),
+                "-c".to_owned(),
+                script,
+                "sh".to_owned(),
+                out_file.display().to_string(),
+            ]),
+            Arg::List(vec![
+                Arg::Str(String::new()),
+                Arg::Map(vec![(override_var.to_owned(), "spawn-win".to_owned())]),
+                Arg::Bool(false),
+                Arg::List(vec![
+                    Arg::Str(removed_var.to_owned()),
+                    Arg::Str(override_var.to_owned()),
+                ]),
+            ]),
+        ],
+    )
+    .expect("route")
+    .expect("spawn") else {
+        panic!("expected pid");
+    };
+    let Reply::Int(status) = serve("processus:exspecta", &[Arg::Int(pid)])
+        .expect("route")
+        .expect("wait")
+    else {
+        panic!("expected status");
+    };
+    assert_eq!(status, 0);
+    assert_eq!(
+        std::fs::read_to_string(&out_file).expect("read spawn-env.txt"),
+        "unset|spawn-win"
+    );
+
+    // SAFETY: clean up test-exclusive variables.
+    unsafe {
+        std::env::remove_var(removed_var);
+        std::env::remove_var(override_var);
+    }
+}

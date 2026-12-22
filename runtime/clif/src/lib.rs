@@ -330,9 +330,22 @@ pub type Incipit = unsafe extern "C" fn(*const std::ffi::c_void) -> i32;
 /// program: an `(arena) -> i32` function in the C calling convention that stays
 /// callable for the duration of the call.
 pub unsafe fn run_program(arguments: Vec<String>, incipit: Incipit) -> i32 {
+    unsafe { run_program_with_script_path(arguments, None, incipit) }
+}
+
+/// Run a program with an explicit optional script path installed on `processus:scriptum`.
+///
+/// # Safety
+///
+/// `incipit` must satisfy the same contract as [`run_program`].
+pub unsafe fn run_program_with_script_path(
+    arguments: Vec<String>,
+    script_path: Option<String>,
+    incipit: Incipit,
+) -> i32 {
     // The entry hands back the process exit status (`main exit <expr>`), 0
     // when it returns nothing.
-    unsafe { with_run_arena(arguments, |arena| incipit(arena)) }
+    unsafe { with_run_arena_with_script_path(arguments, script_path, |arena| incipit(arena)) }
 }
 
 /// Run `body` under the run setup and teardown `run_program` gives a program: record the
@@ -353,6 +366,20 @@ pub unsafe fn with_run_arena<R>(
     arguments: Vec<String>,
     body: impl FnOnce(*const std::ffi::c_void) -> R,
 ) -> R {
+    unsafe { with_run_arena_with_script_path(arguments, None, body) }
+}
+
+/// Run `body` under the run setup and teardown [`with_run_arena`] gives, also installing
+/// `script_path` on `faber_leaf::process::install_script_path`.
+///
+/// # Safety
+///
+/// Same safety contract as [`with_run_arena`].
+pub unsafe fn with_run_arena_with_script_path<R>(
+    arguments: Vec<String>,
+    script_path: Option<String>,
+    body: impl FnOnce(*const std::ffi::c_void) -> R,
+) -> R {
     let _ = CONTEXT.set(Context {
         arguments: arguments.clone(),
     });
@@ -369,6 +396,7 @@ pub unsafe fn with_run_arena<R>(
     faber_leaf::reset_execution_state();
     clear_cli_usage();
     faber_leaf::process::install_argv(arguments);
+    faber_leaf::process::install_script_path(script_path);
     let arena = Arena::new();
     let arena_pointer = std::ptr::from_ref(&arena).cast::<std::ffi::c_void>();
     let result = body(arena_pointer);

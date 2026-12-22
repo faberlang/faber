@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+import from "norma:process"
+
+main {
+    let string ∪ none p ← process.script_path()
+
+    if p ≢ null {
+        assert p.length() ≻ 0
+    }
+
+    console.out ⇇ "§\n"("process-script-path-ok")
+}
+
++++ text stdout
+process-script-path-ok

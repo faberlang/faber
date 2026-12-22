@@ -186,6 +186,7 @@ pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub fn reset_execution_state() {
     entropy::reset_seed();
     process::reset_argv();
+    process::reset_script_path();
     tcp::reset_handles();
     fs_lock::reset();
     fs::reset_readers();

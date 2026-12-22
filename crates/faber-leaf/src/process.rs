@@ -48,6 +48,17 @@ const DEADLINE_DRAIN: Duration = Duration::from_millis(250);
 /// Process-wide argv, for worker threads that did not install one themselves.
 static PROGRAM_ARGV: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
+/// Three-state script path override so `Installed(None)` overrides a stale process fallback.
+#[derive(Clone, Default)]
+enum ScriptPathSlot {
+    #[default]
+    Uninstalled,
+    Installed(Option<String>),
+}
+
+/// Process-wide script path override, for worker threads that did not install one themselves.
+static SCRIPT_PATH: Mutex<ScriptPathSlot> = Mutex::new(ScriptPathSlot::Uninstalled);
+
 /// Live spawned children keyed by pid, so `exspecta` / `neca` can reach them.
 static CHILDREN: Mutex<Option<HashMap<i64, Child>>> = Mutex::new(None);
 
@@ -68,6 +79,11 @@ thread_local! {
     /// each other's arguments.
     static THREAD_ARGV: std::cell::RefCell<Option<Vec<String>>> =
         const { std::cell::RefCell::new(None) };
+
+    /// The script path installed on this thread. Mirrors `THREAD_ARGV` so
+    /// concurrent executions in one process do not observe each other's script path.
+    static THREAD_SCRIPT_PATH: std::cell::RefCell<ScriptPathSlot> =
+        const { std::cell::RefCell::new(ScriptPathSlot::Uninstalled) };
 }
 
 /// Install the program arguments, which the caller must supply without executable or script paths.
@@ -97,9 +113,32 @@ pub fn reset_argv() {
     *lock_argv() = None;
 }
 
+/// Install the script path override for `processus:scriptum`.
+///
+/// `Some(path)` records the executed script path; `None` explicitly records the absence of a
+/// script path (for example inline `-c`/`-e`, stdin, or AOT/test runs).
+pub fn install_script_path(path: Option<String>) {
+    THREAD_SCRIPT_PATH.with(|slot| *slot.borrow_mut() = ScriptPathSlot::Installed(path.clone()));
+    *lock_script_path() = ScriptPathSlot::Installed(path);
+}
+
+/// Clear this thread's script-path override and the process-wide worker fallback.
+pub fn reset_script_path() {
+    THREAD_SCRIPT_PATH.with(|slot| *slot.borrow_mut() = ScriptPathSlot::Uninstalled);
+    *lock_script_path() = ScriptPathSlot::Uninstalled;
+}
+
 /// Recover poisoned argv state rather than making subsequent program launches panic.
 fn lock_argv() -> MutexGuard<'static, Option<Vec<String>>> {
     match PROGRAM_ARGV.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// Recover poisoned script-path state rather than making subsequent program launches panic.
+fn lock_script_path() -> MutexGuard<'static, ScriptPathSlot> {
+    match SCRIPT_PATH.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     }
@@ -112,6 +151,21 @@ fn program_argv() -> Vec<String> {
         .with(|slot| slot.borrow().clone())
         .or_else(|| lock_argv().clone())
         .unwrap_or_else(|| std::env::args().skip(1).collect())
+}
+
+/// Return this thread's installed script path, or the worker fallback, or `None` when uninstalled.
+fn current_script_path() -> Option<String> {
+    let thread_override = THREAD_SCRIPT_PATH.with(|slot| match &*slot.borrow() {
+        ScriptPathSlot::Uninstalled => None,
+        ScriptPathSlot::Installed(path) => Some(path.clone()),
+    });
+    if let Some(path) = thread_override {
+        return path;
+    }
+    match &*lock_script_path() {
+        ScriptPathSlot::Uninstalled => None,
+        ScriptPathSlot::Installed(path) => path.clone(),
+    }
 }
 
 const WAIT_ROUTE: &str = "processus:exspecta";
@@ -129,6 +183,7 @@ pub(crate) const ROUTES: &[&str] = &[
     "processus:muta",
     "processus:identitas",
     "processus:argumenta",
+    "processus:scriptum",
     WAIT_ROUTE,
     "processus:neca",
 ];
@@ -182,6 +237,7 @@ pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
         "processus:muta" => chdir(args),
         "processus:identitas" => pid(args),
         "processus:argumenta" => argv(args),
+        "processus:scriptum" => script_path(args),
         WAIT_ROUTE => wait(args),
         "processus:neca" => kill(args),
         _ => return None,
@@ -324,6 +380,9 @@ fn spawn(args: &[Arg]) -> Result<Reply, LeafError> {
         if !opts.cwd.is_empty() {
             command.current_dir(&opts.cwd);
         }
+        for key in &opts.env_remove {
+            command.env_remove(key);
+        }
         for (key, value) in &opts.env {
             command.env(key, value);
         }
@@ -339,26 +398,65 @@ fn spawn(args: &[Arg]) -> Result<Reply, LeafError> {
     Ok(Reply::Int(pid))
 }
 
-/// The options a `processus:genera` call may carry: working directory, environment overrides, and
-/// whether the child should lead a new process group.
+/// Parse an `env_remove` options slot, accepting either `Arg::Strs` or an `Arg::List` of `Arg::Str`.
+fn parse_env_remove(route: &'static str, arg: &Arg) -> Result<Vec<String>, LeafError> {
+    match arg {
+        Arg::Strs(keys) => Ok(keys.clone()),
+        Arg::List(items) => items
+            .iter()
+            .map(|item| match item {
+                Arg::Str(key) => Ok(key.clone()),
+                _ => Err(LeafError::invalid_argument(
+                    route,
+                    "env_remove must be lista<textus>",
+                )),
+            })
+            .collect(),
+        _ => Err(LeafError::invalid_argument(
+            route,
+            "env_remove must be lista<textus>",
+        )),
+    }
+}
+
+/// The options a `processus:genera` call may carry: working directory, environment overrides,
+/// whether the child should lead a new process group, and inherited environment keys to remove.
 struct SpawnOptions {
     cwd: String,
     env: Vec<(String, String)>,
     new_process_group: bool,
+    env_remove: Vec<String>,
 }
 
-/// Validate the three-slot spawn options list; every slot is required and typed.
+/// Validate the three- or four-slot spawn options list; every slot is required and typed.
 fn parse_spawn_options(route: &'static str, items: &[Arg]) -> Result<SpawnOptions, LeafError> {
-    let [Arg::Str(cwd), Arg::Map(env), Arg::Bool(new_process_group)] = items else {
-        return Err(LeafError::invalid_argument(
-            route,
-            "spawn options must be [cwd, env, new_process_group]",
-        ));
+    let (cwd, env, new_process_group, env_remove) = match items {
+        [Arg::Str(cwd), Arg::Map(env), Arg::Bool(new_process_group)] => {
+            (cwd, env, new_process_group, Vec::new())
+        }
+        [
+            Arg::Str(cwd),
+            Arg::Map(env),
+            Arg::Bool(new_process_group),
+            env_remove_arg,
+        ] => (
+            cwd,
+            env,
+            new_process_group,
+            parse_env_remove(route, env_remove_arg)?,
+        ),
+        _ => {
+            return Err(LeafError::invalid_argument(
+                route,
+                "spawn options must be [cwd, env, new_process_group] or [cwd, env, new_process_group, env_remove]",
+            ));
+        }
     };
     Ok(SpawnOptions {
         cwd: cwd.clone(),
         env: env.clone(),
         new_process_group: *new_process_group,
+        env_remove,
     })
 }
 
@@ -509,33 +607,50 @@ fn capture_plain(route: &'static str, child_argv: &[String]) -> Result<Reply, Le
 }
 
 /// The options a `processus:captura` call may carry, in the fixed slot order the Norma wrapper
-/// builds: stdin text, working directory, environment overrides, deadline, and raw-bytes flag.
+/// builds: stdin text, working directory, environment overrides, deadline, raw-bytes flag, and
+/// optional inherited environment keys to remove.
 struct CaptureOptions {
     stdin: String,
     cwd: String,
     env: Vec<(String, String)>,
     timeout_ms: i64,
     raw: bool,
+    env_remove: Vec<String>,
 }
 
-/// Validate the five-slot options list. Every slot is required and typed; a wrong shape is an
-/// invalid argument, never a defaulted slot, so a caller cannot silently lose an option.
+/// Validate the five- or six-slot options list. Every slot is required and typed; a wrong shape is
+/// an invalid argument, never a defaulted slot, so a caller cannot silently lose an option.
 fn parse_capture_options(route: &'static str, items: &[Arg]) -> Result<CaptureOptions, LeafError> {
     let wrong = || {
         LeafError::invalid_argument(
             route,
-            "capture options must be [stdin, cwd, env, timeout_ms, raw]",
+            "capture options must be [stdin, cwd, env, timeout_ms, raw] or [stdin, cwd, env, timeout_ms, raw, env_remove]",
         )
     };
-    let [
-        Arg::Str(stdin),
-        Arg::Str(cwd),
-        Arg::Map(env),
-        Arg::Int(timeout_ms),
-        Arg::Bool(raw),
-    ] = items
-    else {
-        return Err(wrong());
+    let (stdin, cwd, env, timeout_ms, raw, env_remove) = match items {
+        [
+            Arg::Str(stdin),
+            Arg::Str(cwd),
+            Arg::Map(env),
+            Arg::Int(timeout_ms),
+            Arg::Bool(raw),
+        ] => (stdin, cwd, env, timeout_ms, raw, Vec::new()),
+        [
+            Arg::Str(stdin),
+            Arg::Str(cwd),
+            Arg::Map(env),
+            Arg::Int(timeout_ms),
+            Arg::Bool(raw),
+            env_remove_arg,
+        ] => (
+            stdin,
+            cwd,
+            env,
+            timeout_ms,
+            raw,
+            parse_env_remove(route, env_remove_arg)?,
+        ),
+        _ => return Err(wrong()),
     };
     if *timeout_ms < -1 {
         return Err(LeafError::invalid_argument(
@@ -549,6 +664,7 @@ fn parse_capture_options(route: &'static str, items: &[Arg]) -> Result<CaptureOp
         env: env.clone(),
         timeout_ms: *timeout_ms,
         raw: *raw,
+        env_remove,
     })
 }
 
@@ -614,6 +730,9 @@ fn capture_configured(
     command.args(&child_argv[1..]);
     if !opts.cwd.is_empty() {
         command.current_dir(&opts.cwd);
+    }
+    for key in &opts.env_remove {
+        command.env_remove(key);
     }
     for (key, value) in &opts.env {
         command.env(key, value);
@@ -816,4 +935,14 @@ fn argv(args: &[Arg]) -> Result<Reply, LeafError> {
     const ROUTE: &str = "processus:argumenta";
     empty_ok(ROUTE, args)?;
     Ok(Reply::Strs(program_argv()))
+}
+
+/// `processus:scriptum` — the installed script path (`Reply::Str`) or `Reply::Nil` when absent.
+fn script_path(args: &[Arg]) -> Result<Reply, LeafError> {
+    const ROUTE: &str = "processus:scriptum";
+    empty_ok(ROUTE, args)?;
+    Ok(match current_script_path() {
+        Some(path) => Reply::Str(path),
+        None => Reply::Nil,
+    })
 }

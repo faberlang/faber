@@ -1274,3 +1274,18 @@ module_path = ["fs", "lock"]
 kind = "function"
 canonical = "with_lock"
 surface = "with_lock"
+
+[[library_members]]
+provider = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "create_temp_dir"
+surface = "create_temp_dir"
+
+[[library_members]]
+provider = "package"
+package = "norma"
+module_path = ["fs"]
+kind = "function"
+canonical = "create_temp_dir"
+surface = "create_temp_dir"

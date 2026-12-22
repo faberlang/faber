@@ -136,9 +136,11 @@ fn resolve_leaf_route(
         (LeafFamily::Fs, "resolve") => ("absolve", false),
         (LeafFamily::Fs, "home") => ("domus", false),
         (LeafFamily::Fs, "temp_dir") => ("temporarium", false),
+        (LeafFamily::Fs, "create_temp_dir") => ("crea_temporarium", false),
         (LeafFamily::Fs, "digest_file") => ("digere", false),
         // Process (`lib/norma/src/process.fab`)
         (LeafFamily::Process, "argv") => ("argumenta", false),
+        (LeafFamily::Process, "script_path") => ("scriptum", false),
         (LeafFamily::Process, "exec") => ("exsequi", false),
         (LeafFamily::Process, "exec_async") => ("exsequetur", false),
         (LeafFamily::Process, "read_env") => ("lege", false),
