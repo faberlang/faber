@@ -568,3 +568,76 @@ fn ir_sections_report_one_stale_warning() {
     // The explain footer repeats the code, so count the promoted error label itself.
     assert_eq!(stderr.matches("error[W0004]").count(), 1, "{stderr}");
 }
+
+#[test]
+fn format_check_multifile_package_signed_and_unsigned() {
+    let temp_root = TempDir::new("faber-format", "multifile-signed-unsigned");
+    let src_dir = temp_root.join("src");
+    fs::create_dir_all(&src_dir).expect("create src dir");
+    fs::write(
+        temp_root.join("faber.toml"),
+        "[package]\nname = \"signed-iface\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nsource = \"src\"\nentry = \"main.fab\"\n",
+    )
+    .expect("write faber.toml");
+
+    let lib_path = src_dir.join("lib.fab");
+    fs::write(
+        &lib_path,
+        concat!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n",
+            "@ public\n",
+            "fn clamp_signed(signed x, signed lo) → signed {\n",
+            "    if x ≺ lo {\n",
+            "        return lo\n",
+            "    }\n",
+            "    return x\n",
+            "}\n\n",
+            "@ public\n",
+            "fn clamp_unsigned(unsigned x, unsigned hi) → unsigned {\n",
+            "    if x ≻ hi {\n",
+            "        return hi\n",
+            "    }\n",
+            "    return x\n",
+            "}\n",
+        ),
+    )
+    .expect("write lib.fab");
+
+    let main_path = src_dir.join("main.fab");
+    fs::write(
+        &main_path,
+        concat!(
+            "+++ toml\nlocale = \"en\"\n\n+++ faber\n",
+            "import from \"norma:console\"\n",
+            "import from \"./lib\"\n\n",
+            "main {\n",
+            "    let signed a ← lib.clamp_signed(-5, 0)\n",
+            "    let unsigned b ← lib.clamp_unsigned(10, 7)\n",
+            "    console.out ⇇ \"§ §\\n\"(a, b)\n",
+            "}\n",
+        ),
+    )
+    .expect("write main.fab");
+
+    let output = run_faber_capture(
+        &[
+            "format",
+            "--check",
+            lib_path.to_str().expect("utf8 lib path"),
+            main_path.to_str().expect("utf8 main path"),
+        ],
+        None,
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "faber format --check must succeed cleanly on multi-file signed/unsigned package.\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("W0027")
+            && !stderr.contains("E0877")
+            && !stderr.contains("NominalTypeUnsupported"),
+        "format --check must emit zero W0027/E0877 diagnostics:\n{stderr}"
+    );
+}

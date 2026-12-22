@@ -28,6 +28,24 @@ impl FunctionBuilder<'_> {
         self.convert_operand_to(operand, MirType::semantic(payload), carrier.semantic_id(), span)
     }
 
+    /// Settle a saturating word argument for scalar `minimus`/`maximus` calls into the exact
+    /// scalar carrier `carrier`, leaving list and tensor elementwise extrema untouched.
+    pub(super) fn settle_extremum_saturating_arg(
+        &mut self,
+        operand: MirOperand,
+        source: &HirExpression,
+        carrier: MirType,
+        span: Span,
+    ) -> MirOperand {
+        if !matches!(
+            self.normalized_type(carrier.semantic_id()),
+            Type::Primitive(_) | Type::SizedNumeric(..)
+        ) {
+            return operand;
+        }
+        self.settle_saturating_word_operand(operand, source, carrier, span)
+    }
+
     /// Give an unsized float receiver the sized float result's width when contextual typing
     /// selected it.
     ///

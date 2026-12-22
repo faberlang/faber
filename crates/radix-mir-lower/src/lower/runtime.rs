@@ -1318,9 +1318,7 @@ impl FunctionBuilder<'_> {
             if matches!(op, MirCollectionOp::Minimum | MirCollectionOp::Maximum) {
                 lowered_arg = self.adapt_lane_coordinate_operand(lowered_arg, &arg.expr);
                 lowered_arg = self.lift_extremum_operand_to_call_width(lowered_arg, &arg.expr, expr_ty);
-            }
-            if saturating_receiver {
-                lowered_arg = self.settle_saturating_word_operand(lowered_arg, &arg.expr, expr_ty, expr.span);
+                lowered_arg = self.settle_extremum_saturating_arg(lowered_arg, &arg.expr, expr_ty, expr.span);
             }
             lowered_args.push(lowered_arg);
         }

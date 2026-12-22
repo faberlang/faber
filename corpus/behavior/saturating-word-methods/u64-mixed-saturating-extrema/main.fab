@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+fn check_mixed(u64 plain, saturating<u64> sat) → void {
+    let u64 min_ps ← plain ⊓ sat
+    let u64 min_sp ← sat ⊓ plain
+    let u64 max_ps ← plain ⊔ sat
+    let u64 max_sp ← sat ⊔ plain
+    let u64 max_ss ← sat ⊔ sat
+    let u64 min_ss ← sat ⊓ sat
+    console.out ⇇ "§ § § § § §\n"(min_ps, min_sp, max_ps, max_sp, max_ss, min_ss)
+}
+
+main {
+    let u64 a ← 100
+    let saturating<u64> b ← 200
+    check_mixed(a, b)
+
+    # Also test clamped saturating<u64> values at the u64::MAX and 0 boundaries.
+    let u64 cap ← 18446744073709551610
+    let saturating<u64> hi ← cap + 20
+    let saturating<u64> lo ← a - 200
+    console.out ⇇ "§ § § §\n"(cap ⊓ hi, hi ⊓ cap, cap ⊔ hi, a ⊔ lo)
+    console.out ⇇ "§ §\n"(lo ⊓ hi, hi ⊔ lo)
+}
+
++++ text stdout
+100 100 200 200 200 200
+18446744073709551610 18446744073709551610 18446744073709551615 100
+0 18446744073709551615

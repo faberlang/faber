@@ -4174,22 +4174,7 @@ fn interface_type_from_type_expr(
                 if type_params.contains(base) {
                     return Some(InterfaceTypeSnapshot::Param(base.to_owned()));
                 }
-                if let Some(radix_types::BuiltinTypeHead::Primitive(prim)) = head
-                    && matches!(
-                        prim,
-                        Primitive::Ascii
-                            | Primitive::String
-                            | Primitive::Int
-                            | Primitive::Float
-                            | Primitive::Bool
-                            | Primitive::None
-                            | Primitive::Void
-                            | Primitive::Never
-                            | Primitive::Json
-                            | Primitive::Value
-                            | Primitive::Instant
-                    )
-                {
+                if let Some(prim) = head.and_then(super::interface_snapshot::interface_primitive_from_head) {
                     return Some(InterfaceTypeSnapshot::Primitive(prim));
                 }
                 return match base {
