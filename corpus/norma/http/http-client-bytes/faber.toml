@@ -6,6 +6,3 @@ edition = "balbus"
 [paths]
 source = "src"
 entry = "main.fab"
-
-[locale]
-locale = "en"

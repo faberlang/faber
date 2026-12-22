@@ -1,3 +1,4 @@
 Add raw byte streaming to the HTTP client
 
-Expose bounded binary reads without UTF-8 decoding and cover them with a loopback fixture.
+Expose bounded binary reads without UTF-8 decoding and prove them over a
+loopback exchange with a corpus case.

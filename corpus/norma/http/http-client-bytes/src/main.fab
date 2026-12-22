@@ -1,0 +1,95 @@
++++ toml
+locale = "en"
+
+[case.targets.c]
+diagnostics = ["E1765"]
+
++++ faber
+import from "norma:console"
+
+# http-client-bytes: the client's raw byte receive path over a live loopback
+# exchange. The server answers with a payload carrying non-UTF-8 bytes (0x80,
+# 0xFF, 0x00, 0x41, 0xFE) and the client pulls it with Receive.next_bytes_n and
+# Receive.next_bytes: no UTF-8 validation, no text buffering, every chunk
+# bounded, and the exact bytes preserved. The function forms receive_bytes and
+# receive_bytes_n cover the terminal read after done.
+
+import from "norma:http/client"
+
+import from "norma:http/headers"
+
+import from "norma:http/server"
+
+main {
+    let server.Listener listener ← server.bind_full(0, 4096, "127.0.0.1")
+    let signed port ← listener.port()
+    assert port ≻ 0
+    let string base ← "http://127.0.0.1:§"(port)
+    let headers.Headers none ← headers.empty()
+    let list<b8> payload ← |80 ff 00 41 fe|
+    let list<value> bare ← []
+
+    # Bounded raw pulls: no chunk is longer than the bound and the assembled
+    # bytes match the payload the server sent.
+    let client.Request pending ← client.open_pending("GET", base + "/bin", none, "")
+    let server.Incoming incoming ← listener.accept()
+    server.respond([incoming.id ↦ value, 200 ↦ value, bare ↦ value, payload ↦ value])
+    mut client.Receive got ← client.finish_pending(pending)
+    assert got.status ≡ 200
+    mut list<b8> received ← []
+    mut bool done ← false
+    mut signed pulls ← 0
+
+    for ∞ until done {
+        let client.ByteChunk chunk ← got.next_bytes_n(2)
+        assert chunk.bytes.length() ≼ 2
+
+        for from chunk.bytes let byte {
+            received.append(byte)
+        }
+
+        done ← chunk.done
+        pulls ← pulls + 1
+    }
+
+    assert received ≡ payload
+    assert pulls ≽ 3
+
+    # The terminal read after done is empty and still done.
+    let client.ByteChunk eof ← client.receive_bytes(mut got)
+    assert eof.done
+    assert eof.bytes.length() ≡ 0
+    got.close()
+
+    # Unbounded raw pulls through Receive.next_bytes, then a bounded terminal
+    # read through receive_bytes_n.
+    let client.Request second ← client.open_pending("GET", base + "/bin", none, "")
+    let server.Incoming two ← listener.accept()
+    let list<value> open_headers ← []
+    server.respond([two.id ↦ value, 200 ↦ value, open_headers ↦ value, payload ↦ value])
+    mut client.Receive stream ← client.finish_pending(second)
+    assert stream.status ≡ 200
+    mut list<b8> whole ← []
+    mut bool finished ← false
+
+    for ∞ until finished {
+        let client.ByteChunk chunk ← stream.next_bytes()
+
+        for from chunk.bytes let byte {
+            whole.append(byte)
+        }
+
+        finished ← chunk.done
+    }
+
+    assert whole ≡ payload
+    let client.ByteChunk tail ← client.receive_bytes_n(mut stream, 3)
+    assert tail.done
+    assert tail.bytes.length() ≡ 0
+    stream.close()
+    listener.stop()
+    console.out ⇇ "§\n"( "http-client-bytes-ok")
+}
+
++++ text stdout
+http-client-bytes-ok
