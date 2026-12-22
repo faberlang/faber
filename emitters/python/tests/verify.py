@@ -119,6 +119,19 @@ main {
 }
 ''') == ("middle😀\n".encode(), b"high")
 
+    assert execute("bool_comparisons", r'''
+main {
+    let int n ← 2
+    let bool at_most ← n ≼ 2
+    let bool at_least ← n ≽ 2
+    let bool below ← n ≼ 1
+    let bool above ← n ≽ 3
+    let bool either ← below or at_least
+    let bool neither ← below or above
+    console.out ⇇ "§ § § § § §\n"(at_most, at_least, below, above, either, neither)
+}
+''') == (b"true true false false true false\n", b"")
+
     assert execute("stream", r'''
 main {
     mut int total ← 0
