@@ -2840,13 +2840,22 @@ fn generate_call_default_expr_with_emitter(
         type_from_id(success_ty, types),
         Type::Primitive(Primitive::Void)
     );
+    // A null default requires an optional result. The call may have been
+    // painted with that destination type even though its Rust return is bare.
+    let null_default = matches!(default.kind, HirExpressionKind::Literal(HirLiteral::Nil))
+        && !types.equals(success_ty, types.primitive(Primitive::Never));
+    let success_is_optional = type_id_is_option(success_ty, types);
 
     emitter.writer.write("match ");
     let previous_err_ty = emitter.codegen.replace_current_err_ty(err_ty);
     let body_result = write_handled_body_result(
         emitter,
         body,
-        &success_rust,
+        if null_default && success_is_optional {
+            "_"
+        } else {
+            &success_rust
+        },
         &err_rust,
         err_ty,
         success_is_unit,
@@ -2859,6 +2868,19 @@ fn generate_call_default_expr_with_emitter(
 
     let ok = radix_codegen_shared::hygiene::FAC_OK;
     let bottom = types.equals(success_ty, types.primitive(Primitive::Never));
+    if null_default {
+        if success_is_optional {
+            // `From` accepts both a bare payload and an already optional value.
+            emitter.writer.write(&format!(
+                " {{ Ok({ok}) => <{success_rust}>::from({ok}), Err(_) => None }}"
+            ));
+        } else {
+            emitter
+                .writer
+                .write(&format!(" {{ Ok({ok}) => Some({ok}), Err(_) => None }}"));
+        }
+        return Ok(());
+    }
     let result_ty = if bottom {
         emitter
             .writer
@@ -2874,6 +2896,10 @@ fn generate_call_default_expr_with_emitter(
     emitter.writer.write(" }");
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "call_default_test.rs"]
+mod call_default_tests;
 
 fn handled_success_rust(emitter: &ExprEmitter<'_, '_>, success_ty: TypeId) -> String {
     if emitter
