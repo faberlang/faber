@@ -683,6 +683,21 @@ impl LocalePack {
             })
     }
 
+    /// Parse a library-owned member fragment without reading a file.
+    ///
+    /// # Errors
+    /// Returns a TOML or library-member validation error.
+    pub fn from_library_members_str(source: &str) -> Result<Self, LocalePackLoadError> {
+        let document: ReaderPackToml = toml::from_str(source).map_err(LocalePackLoadError::Toml)?;
+        let pack = document.into_pack();
+        let issues = validate_library_member_pack(&pack);
+        if issues.is_empty() {
+            Ok(pack)
+        } else {
+            Err(LocalePackLoadError::Validation(issues))
+        }
+    }
+
     /// Load a library-owned member fragment (`<lib>/locale/<id>/pack.toml`).
     ///
     /// Unlike [`Self::from_toml_path`], this validates only metadata and member

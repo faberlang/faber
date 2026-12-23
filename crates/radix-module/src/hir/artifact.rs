@@ -373,6 +373,16 @@ pub fn load_package_unit_sexp_with_external_defs(
     reconstruct_unit_with_kernel_facts(artifact, &neutral_facts)
 }
 
+/// Validate and reconstruct a standalone in-memory package artifact.
+///
+/// # Errors
+/// Returns an error for an invalid artifact or an invalid reconstructed arena.
+pub fn load_package_unit_artifact(artifact: radix_hir_fhir::HirArtifact) -> Result<AnalyzedModule, HirArtifactError> {
+    radix_hir_fhir::validate_hir_artifact(&artifact)?;
+    portable_validity::check(&artifact)?;
+    reconstruct_unit(artifact)
+}
+
 /// Validate and reconstruct an in-memory package unit against verified external definitions.
 ///
 /// Standalone [`radix_hir_fhir::validate_hir_artifact`] remains strict and unchanged.

@@ -579,6 +579,38 @@ impl LibraryResolver {
             });
         }
 
+        // Explicit installations shadow the embedded library as a whole.
+        let has_norma_home = self
+            .library_home
+            .iter()
+            .chain(self.norma_fallback_home.iter())
+            .any(|home| home.join("norma").is_dir());
+        if provider == "norma"
+            && !has_norma_home
+            && let Some(bundle) = crate::stdlib_bundle::stdlib_bundle()
+        {
+            let module_path: Vec<String> = segments
+                .iter()
+                .map(|segment| (*segment).to_owned())
+                .collect();
+            let interface_path = crate::stdlib_bundle::virtual_norma_path(&module_path);
+            if !bundle
+                .modules
+                .contains_key(module_path.as_slice().join("/").as_str())
+            {
+                return Err(LibraryResolveError::ModuleUnknown {
+                    specifier: specifier.to_owned(),
+                    package: provider.to_owned(),
+                    expected_path: interface_path,
+                    known_modules: bundle.modules.keys().cloned().collect(),
+                });
+            }
+            return Ok(Some(
+                ResolvedLibraryModule::new(provider, module_path, interface_path)
+                    .with_import_provider(raw_provider),
+            ));
+        }
+
         // Search the preferred home, the configured Norma-only fallback, then the in-tree
         // `<repo>/native/norma`, even when embedded extraction failed.
         let in_tree_home = in_tree_library_home();
@@ -683,7 +715,8 @@ impl LibraryResolver {
         let Some((raw_provider, module_path)) = specifier.split_once(':') else {
             return Ok(None);
         };
-        if !matches!(raw_provider, "norma" | "faber")
+        if crate::stdlib_bundle::embedded_norma_module(&from_module.interface_path).is_none()
+            && !matches!(raw_provider, "norma" | "faber")
             && !raw_provider.starts_with('@')
             && let Some(lib_root) =
                 radix_module::program::find_package_root(&from_module.interface_path)
@@ -933,6 +966,9 @@ fn resolve_relative_from_library(
     from_module: &ResolvedLibraryModule,
     specifier: &str,
 ) -> Result<Option<ResolvedLibraryModule>, LibraryResolveError> {
+    if crate::stdlib_bundle::embedded_norma_module(&from_module.interface_path).is_some() {
+        return resolve_relative_embedded_norma(from_module, specifier);
+    }
     if crate::source_files::is_proba_source_path(Path::new(specifier)) {
         return Err(LibraryResolveError::ProviderSpecifierInvalid {
             specifier: specifier.to_owned(),
@@ -1001,6 +1037,50 @@ fn resolve_relative_from_library(
         from_module.package.clone(),
         segments,
         target,
+    )))
+}
+
+/// Resolve a relative import within the virtual standard library root.
+fn resolve_relative_embedded_norma(
+    from_module: &ResolvedLibraryModule,
+    specifier: &str,
+) -> Result<Option<ResolvedLibraryModule>, LibraryResolveError> {
+    let root = Path::new(crate::stdlib_bundle::VIRTUAL_ROOT);
+    let parent = from_module.interface_path.parent().unwrap_or(root);
+    let target = crate::paths::normalize_path(&parent.join(specifier));
+    let relative =
+        target
+            .strip_prefix(root)
+            .map_err(|_| LibraryResolveError::ProviderSpecifierInvalid {
+                specifier: specifier.to_owned(),
+                reason: "relative import resolves outside library source root".to_owned(),
+            })?;
+    let relative = if relative.extension().is_some() {
+        relative.to_path_buf()
+    } else {
+        relative.with_extension("fab")
+    };
+    let path = root.join(&relative);
+    let Some(bundle) = crate::stdlib_bundle::stdlib_bundle() else {
+        return Ok(None);
+    };
+    if crate::stdlib_bundle::embedded_norma_module(&path).is_none() {
+        return Err(LibraryResolveError::ModuleUnknown {
+            specifier: specifier.to_owned(),
+            package: from_module.package.clone(),
+            expected_path: path,
+            known_modules: bundle.modules.keys().cloned().collect(),
+        });
+    }
+    let segments = relative
+        .with_extension("")
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    Ok(Some(ResolvedLibraryModule::new(
+        from_module.package.clone(),
+        segments,
+        path,
     )))
 }
 
@@ -2091,8 +2171,12 @@ fn read_and_parse_library_interface(
     module: &ResolvedLibraryModule,
     library_cache: &LibraryInterfaceCache,
 ) -> Result<CachedLibraryInterface, Diagnostic> {
-    let raw_source = fs::read_to_string(&module.interface_path)
-        .map_err(|err| Diagnostic::io_error(&module.interface_path, &err))?;
+    let embedded = crate::stdlib_bundle::embedded_norma_module(&module.interface_path);
+    let raw_source = match embedded {
+        Some(unit) => unit.source.clone(),
+        None => fs::read_to_string(&module.interface_path)
+            .map_err(|err| Diagnostic::io_error(&module.interface_path, &err))?,
+    };
     let display_name = module.interface_path.display().to_string();
     let peeled = peel_raw_source(&display_name, &raw_source)
         .map_err(|error| source_load_diagnostic(&display_name, &error))?;
@@ -2103,10 +2187,18 @@ fn read_and_parse_library_interface(
     )?;
     // With no declared locale the interface reads the no-locale default (`en`).
     // The resolved pack is cached so interface analysis reads the same surface.
-    let locale_pack = match locale_pack {
+    let mut locale_pack = match locale_pack {
         Some(pack) => pack,
         None => default_library_interface_pack(module, library_cache)?,
     };
+    if embedded.is_some() {
+        crate::stdlib_bundle::merge_norma_locale(&mut locale_pack).map_err(|err| {
+            crate::package_diagnostic_error(radix_module::locale::format_locale_pack_load_error(
+                &err,
+            ))
+            .with_file(module.interface_path.display().to_string())
+        })?;
+    }
     // Library interfaces may declare bodyless function signatures whose
     // bodies a linked target manifest supplies, so the parse here allows
     // them (the analysis config is set up to match).
@@ -2605,6 +2697,17 @@ fn analyze_cached_library_interface_body(
         .as_ref()
         .filter(|_| library_cache.bundle_policy_neutral)
         .and_then(|reader| {
+            if let Some(embedded) =
+                crate::stdlib_bundle::embedded_norma_module(&import.module.interface_path)
+            {
+                return embedded.hir.as_ref().and_then(|artifact| {
+                    let hash = handroll::sha256_hex(embedded.source.as_bytes());
+                    if artifact.source_identity.content_hash != hash {
+                        return None;
+                    }
+                    radix_module::hir::artifact::load_package_unit_artifact(artifact.clone()).ok()
+                });
+            }
             load_bundle_library_unit(&import.module, &contract, library_cache, reader)
         })
         .map(|unit| {
