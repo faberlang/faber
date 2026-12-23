@@ -183,7 +183,7 @@ jobs:
               "clif-jit", "clif", "roundtrip", "mir",
               "rust", "go", "ts", "c", "python", "swift", "wasm",
           }
-          external_emitters = {"rust", "go", "ts", "c", "python", "swift", "wasm"}
+          external_emitters = {"wasm"}
           valid_suites = ("reference", "product", "behavior")
           valid_channels = {"danger-zone", "edge", "latest"}
           valid_devices = {"cpu", "metal"}
