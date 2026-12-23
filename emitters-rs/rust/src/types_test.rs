@@ -282,6 +282,70 @@ fn matching_text_channels_are_accepted() {
 }
 
 #[test]
+fn list_error_channels_preserve_payload_and_propagation() {
+    let mut interner = Interner::new();
+    let error_name = interner.intern("ValidationError");
+    let callee_name = interner.intern("validate");
+    let caller_name = interner.intern("check");
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Int);
+    let error = types.intern(Type::Enum(DefId(1)));
+    let errors = types.array(error);
+    let other_errors = types.array(number);
+    let mut hir = named_enum_hir(DefId(1), error_name);
+    hir.items.push(function_item(
+        20,
+        20,
+        callee_name,
+        number,
+        Some(errors),
+        return_int_body(21, 22, number),
+    ));
+    hir.items.push(function_item(
+        30,
+        30,
+        caller_name,
+        number,
+        Some(errors),
+        return_call_body(31, 32, 33, DefId(20), number),
+    ));
+
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    assert_eq!(
+        failable_error_type_to_rust(&codegen, Some(errors), &types).unwrap(),
+        "Vec<ValidationError>"
+    );
+    assert!(error_type_resolves_for_emission(&codegen, errors, &types));
+    assert!(
+        ensure_matching_failable_error_types(&codegen, Some(errors), Some(other_errors), &types)
+            .is_err()
+    );
+    let output =
+        crate::generate_module(&hir, &types, &interner).expect("list error channel must emit");
+    assert!(output.code.contains("Result<i64, Vec<ValidationError>>"));
+    assert!(output.code.contains("validate()?"));
+}
+
+#[test]
+fn list_error_channels_reject_unsupported_elements_and_unresolved_nominals() {
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Int);
+    let unsupported = types.set(number);
+    let list = types.array(unsupported);
+    let missing = types.intern(Type::Enum(DefId(99)));
+    let missing_list = types.array(missing);
+    let hir = empty_hir();
+    let interner = Interner::new();
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    assert!(failable_error_type_to_rust(&codegen, Some(list), &types).is_err());
+    assert!(!error_type_resolves_for_emission(
+        &codegen,
+        missing_list,
+        &types
+    ));
+}
+
+#[test]
 fn heterogeneous_primitive_channels_are_rejected() {
     let hir = empty_hir();
     let interner = Interner::new();

@@ -160,10 +160,9 @@ fn failable_func_type_unsupported_err_rejects() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
     let number = types.primitive(Primitive::Int);
-    // U2 made union error payloads legal (sealed wrappers / value carriers),
-    // so the unsupported-E fixture uses an unbounded list payload — still a
-    // category the Rust backend refuses for `Result`'s E slot.
-    let bad_err = types.intern(Type::Array(number));
+    // A list may carry an error, but its element must itself be supported.
+    let unsupported_element = types.set(number);
+    let bad_err = types.array(unsupported_element);
     let sig = FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType {
@@ -231,7 +230,8 @@ fn async_func_type_with_unsupported_error_rejects() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
     let number = types.primitive(Primitive::Int);
-    let bad_err = types.intern(Type::Array(number));
+    let unsupported_element = types.set(number);
+    let bad_err = types.array(unsupported_element);
     let sig = async_func_sig(&mut types, Some(bad_err));
     let type_id = types.function(sig.clone());
     let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
@@ -242,6 +242,22 @@ fn async_func_type_with_unsupported_error_rejects() {
             .iter()
             .any(|arg| arg.name == "issue" && arg.value == "rust_failable_func_type_unsupported"),
         "unsupported E must carry a structured issue, got {err:?}"
+    );
+}
+
+#[test]
+fn async_func_type_with_list_error_preserves_payload() {
+    let hir = empty_hir();
+    let interner = Interner::new();
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Int);
+    let errors = types.array(number);
+    let sig = async_func_sig(&mut types, Some(errors));
+    let type_id = types.function(sig.clone());
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    assert_eq!(
+        func_type_to_rust(&codegen, type_id, &sig, &types).expect("list error must emit"),
+        "impl Future<Output = Result<i64, Vec<i64>>>"
     );
 }
 
