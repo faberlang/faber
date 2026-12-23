@@ -26,6 +26,23 @@ fn write_access_prefix(emitter: &mut ExprEmitter<'_, '_>, marker: Option<AccessM
     }
 }
 
+/// A mutable receiver is already a borrow. Lend its referent to a mutable
+/// parameter without trying to borrow the receiver binding itself.
+fn write_mut_receiver_reborrow(
+    emitter: &mut ExprEmitter<'_, '_>,
+    arg: &HirExpression,
+    marker: Option<AccessMarker>,
+) -> Result<bool, CodegenError> {
+    if marker == Some(AccessMarker::Mut)
+        && emitter.codegen.current_self_receiver() == crate::module::SelfReceiverForm::Mutable
+        && matches!(arg.kind, HirExpressionKind::Path(def) if emitter.codegen.self_alias_matches(def))
+    {
+        super::super::ops::write_alias_place_borrow(emitter, arg, true)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 /// U2: emit one argument for a dispatch-typed parameter (`&dyn Trait` /
 /// `&mut dyn Trait` slots) as a borrow of the value — no clone, no boxing.
 /// Returns `Ok(false)` when the parameter is not a dyn-reference slot and the
@@ -336,6 +353,9 @@ pub(in crate::expr) fn generate_call_args_with_target_types_and_modes(
         {
             continue;
         }
+        if write_mut_receiver_reborrow(emitter, &arg.expr, marker)? {
+            continue;
+        }
         write_access_prefix(emitter, marker);
         if write_mut_place_arg(emitter, &arg.expr, marker)? {
             continue;
@@ -610,6 +630,8 @@ pub(in crate::expr) fn generate_direct_call_args_with_optional_params(
                 // Dispatch-typed param (U2): the argument borrows into
                 // `&dyn Trait` / `&mut dyn Trait`; coercion happens at the
                 // call site (unsize from concrete, deref from `Box<dyn>`).
+            } else if write_mut_receiver_reborrow(emitter, &arg.expr, marker)? {
+                // The receiver binding is already a mutable reference.
             } else if write_mut_union_place_arg(emitter, &arg.expr, param_ty, marker)? {
                 // A concrete place is wrapped temporarily; its active member
                 // is written back when the call's guard is dropped.

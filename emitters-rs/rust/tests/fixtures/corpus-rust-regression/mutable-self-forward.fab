@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+class Counter {
+    mut signed value = 0
+
+    fn advance() → void {
+        bump(mut self)
+    }
+}
+
+fn bump(mut Counter counter) → void {
+    counter.value ← counter.value + 1
+}
+
+main {
+    mut Counter counter ← Counter { value ← 1 }
+    counter.advance()
+    bump(mut counter)
+    console.out ⇇ "§\n"(counter.value)
+}
+
++++ text stdout
+3
