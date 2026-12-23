@@ -85,6 +85,31 @@ fn negative_literal(u64 value) → bool {
     return value ≻ -1
 }
 
+@ public
+fn unsigned_below_negative(u64 value) → bool {
+    return value ≺ -1
+}
+
+@ public
+fn negative_below_unsigned(u64 value) → bool {
+    return -1 ≺ value
+}
+
+@ public
+fn small_below_300(u8 value) → bool {
+    return value ≺ 300
+}
+
+@ public
+fn literal_below_small(u8 value) → bool {
+    return 300 ≺ value
+}
+
+@ public
+fn small_equal_300(u8 value) → bool {
+    return value ≅ 300
+}
+
 fn unsigned_checks(u64 lower, u64 higher, u64 maximum) → bool {
     let bool lower_order ← less(lower, higher) and ¬ less(higher, lower)
     let bool upper_order ← greater(higher, lower) and ¬ greater(lower, higher)
@@ -121,10 +146,15 @@ main {
     console.out ⇇ "§ § § §\n"(mixed_less_equal(-1, maximum), mixed_greater(-1, maximum), mixed_greater_equal(-1, maximum), unsigned_widths(4294967295, higher))
     console.out ⇇ "§\n"(negative_literal(maximum))
     assert all_checks()
+    assert ¬ unsigned_below_negative(0)
+    assert negative_below_unsigned(0)
+    assert small_below_300(44)
+    assert ¬ literal_below_small(44)
+    assert ¬ small_equal_300(44)
 }
 
 +++ faber test
-import from "./unsigned-order" let { against_literal, all_checks, greater, greater_equal, less, less_equal, mixed, mixed_greater, mixed_greater_equal, mixed_less_equal, mixed_reverse, negative_literal, unsigned_widths }
+import from "./unsigned-order" let { against_literal, all_checks, greater, greater_equal, less, less_equal, literal_below_small, mixed, mixed_greater, mixed_greater_equal, mixed_less_equal, mixed_reverse, negative_below_unsigned, negative_literal, small_below_300, small_equal_300, unsigned_below_negative, unsigned_widths }
 
 test "all orderings preserve the unsigned sign boundary" {
     let u64 lower ← 9223372036854775807
@@ -156,4 +186,12 @@ test "mixed signs and literals use mathematical order" {
     assert ¬ against_literal(lower)
     assert against_literal(higher)
     assert all_checks()
+}
+
+test "negative and out-of-width literals retain their value" {
+    assert ¬ unsigned_below_negative(0)
+    assert negative_below_unsigned(0)
+    assert small_below_300(44)
+    assert ¬ literal_below_small(44)
+    assert ¬ small_equal_300(44)
 }
