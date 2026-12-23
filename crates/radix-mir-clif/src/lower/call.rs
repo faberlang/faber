@@ -201,6 +201,40 @@ impl ModuleState<'_> {
         Ok(signature)
     }
 
+    /// Fingerprint the actual native signature and the conventions that interpret
+    /// its carriers. The same target and compiler version must produce both sides.
+    pub(super) fn binding_signature(&self, function: &MirFunction) -> Lowered<String> {
+        let signature = self.signature_for(function)?;
+        let mut fingerprint = format!(
+            "clif-v1|{signature:?}|generator={}|closure={}|arena={}|opaque_maps={}|pattern_return={}|return={:?}|error={:?}",
+            function.is_generator,
+            self.closure_environment(function.id).is_some(),
+            function.is_arena,
+            self.opaque_maps_safe,
+            self.patterns.returns(function.id),
+            rep_of(self.input.types, function.return_ty)?,
+            function
+                .error_ty
+                .map(|ty| rep_of(self.input.types, ty))
+                .transpose()?,
+        );
+        for (index, param) in function.params.iter().enumerate() {
+            let rep = super::direct_param_rep(
+                self.input.types,
+                param.mode,
+                self.param_type(function.id, index, param.ty),
+                self.opaque_maps_safe,
+            )?;
+            fingerprint.push_str(&format!(
+                "|{:?}:{rep:?}:pointer={}:pattern={}",
+                param.mode,
+                pointer_param(self.input.types, function, index),
+                self.patterns.param(function.id, index),
+            ));
+        }
+        Ok(fingerprint)
+    }
+
     /// Declare/queue once so recursive calls resolve before definitions.
     pub(super) fn function_id(&mut self, id: MirFunctionId) -> Lowered<FuncId> {
         if let Some(found) = self.functions.get(&id) {
@@ -223,16 +257,29 @@ impl ModuleState<'_> {
             .find(|function| function.id == id)
             .ok_or_else(|| Decline::new("unknown callee"))?;
         let signature = self.signature_for(function)?;
+        let binding = self.input.structs.clif_bindings.get(&id);
+        let (name, linkage, define) = match binding {
+            Some(super::ClifBinding::Import(name)) => (name.clone(), Linkage::Import, false),
+            Some(super::ClifBinding::Export(name)) => (name.clone(), Linkage::Export, true),
+            Some(super::ClifBinding::Archive {
+                symbol,
+                signature: expected,
+            }) if self.binding_signature(function)? == *expected => {
+                (symbol.clone(), Linkage::Import, false)
+            }
+            Some(super::ClifBinding::Archive { .. }) => {
+                (format!("faber_clif_fn_{}", id.0), Linkage::Local, true)
+            }
+            None => (format!("faber_clif_fn_{}", id.0), Linkage::Local, true),
+        };
         let func_id = self
             .module
-            .declare_function(
-                &format!("faber_clif_fn_{}", id.0),
-                Linkage::Local,
-                &signature,
-            )
+            .declare_function(&name, linkage, &signature)
             .map_err(cranelift_error)?;
         self.functions.insert(id, func_id);
-        self.pending.push(id);
+        if define {
+            self.pending.push(id);
+        }
         Ok(func_id)
     }
 }

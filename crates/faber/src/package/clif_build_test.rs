@@ -3,6 +3,17 @@ use crate::package::test_support::diagnostic_has_arg;
 use radix::module::diagnostics::DiagnosticId;
 
 #[test]
+fn standard_and_runtime_archives_have_distinct_cache_paths() {
+    let cache = tempfile::tempdir().expect("temporary cache");
+    let triple = "aarch64-apple-darwin";
+    let runtime = stage_runtime_archive(cache.path(), triple, b"archive").expect("runtime");
+    let standard =
+        stage_clif_archive(cache.path(), triple, b"archive", "faber_std_clif").expect("standard");
+    assert_ne!(runtime, standard);
+    assert_eq!(fs::read(standard).expect("read standard"), b"archive");
+}
+
+#[test]
 fn prebuilt_archive_rides_only_with_the_feature() {
     assert_eq!(
         PREBUILT_CLIF_RUNTIME.is_some(),

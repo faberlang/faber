@@ -651,6 +651,7 @@ dependencies = [
 name = "faber"
 version = "1.43.0"
 dependencies = [
+ "cc",
  "clap",
  "faber-device-runtime",
  "faber-emitter-protocol",
@@ -2192,6 +2193,7 @@ dependencies = [
  "radix-mir-values",
  "radix-runtime-contract",
  "radix-types",
+ "target-lexicon",
  "tempfile",
 ]
 

@@ -100,7 +100,7 @@ fn compile_jit(
             (!routing.no_package).then_some(input_path.as_path()),
         )
         .with_clif_engine(ClifEngine::Jit(ClifRuntimeTable::new(
-            faber_rt_clif::runtime_symbols(),
+            crate::package::clif_std::runtime_symbols(),
         )));
     config = config.with_diagnostic_policy(diagnostic_policy.clone());
     config.import_base_override = import_base_override;
@@ -456,7 +456,7 @@ fn run_clif_jit_with_stats(
         .apply(config, Some(input))
         .with_diagnostic_policy(diagnostic_policy.clone())
         .with_clif_engine(radix::module::ClifEngine::Jit(
-            radix::module::ClifRuntimeTable::new(faber_rt_clif::runtime_symbols()),
+            radix::module::ClifRuntimeTable::new(crate::package::clif_std::runtime_symbols()),
         ));
     let compiled = match radix::program::emit::compile_package_clif_with_timing(
         &config,

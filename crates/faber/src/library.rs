@@ -27,6 +27,8 @@ use radix::program::library::{EmbeddedCacheError, LibraryHomeKind, LibraryResolv
 use crate::package::embedded_runtime::stdlib_bundle;
 
 pub(crate) fn install_stdlib_bundle() {
+    #[cfg(feature = "mir-clif")]
+    crate::package::clif_std::install();
     radix_program::stdlib_bundle::set_stdlib_bundle(stdlib_bundle());
 }
 

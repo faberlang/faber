@@ -40,6 +40,8 @@ pub use build_recipe::exit_code_of;
 #[cfg(feature = "mir-clif")]
 /// Native object/runtime linking for the Cranelift build route.
 pub(crate) mod clif_build;
+#[cfg(feature = "mir-clif")]
+pub(crate) mod clif_std;
 
 /// Whether this binary carries an embedded `runtime/clif` archive matching the
 /// current host triple.

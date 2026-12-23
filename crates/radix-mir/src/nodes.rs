@@ -2862,3 +2862,23 @@ pub enum MirOptionChainLink {
 #[cfg(test)]
 #[path = "nodes_test.rs"]
 mod nodes_test;
+
+/// Name a definition within the compiler's matching embedded Norma archive.
+/// Use the original module-local definition, never a linked program's MIR ID.
+/// The generic modules are instantiated by the consuming program.
+#[must_use]
+pub fn norma_symbol(module: &str, source: u32) -> Option<String> {
+    if matches!(
+        module,
+        "crypto" | "deque" | "order" | "sink" | "sorted_map" | "tensor" | "vector"
+    ) || module.is_empty()
+    {
+        return None;
+    }
+    use std::fmt::Write as _;
+    let mut name = String::from("faber_norma_v1_");
+    for byte in module.bytes() {
+        write!(name, "{byte:02x}").expect("write into String");
+    }
+    Some(format!("{name}_{source}"))
+}

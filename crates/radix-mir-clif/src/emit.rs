@@ -27,6 +27,32 @@ use radix_mir::{MirProgram, MirType, ValidatedMir};
 use radix_types::vocabulary::{CapabilityGap, Lowerability};
 use radix_types::{Type, TypeTable};
 
+static NORMA_SYMBOLS: std::sync::OnceLock<std::collections::HashMap<String, String>> =
+    std::sync::OnceLock::new();
+
+pub(crate) fn install_norma_symbols(symbols: &[(&str, &str)]) -> Result<(), &'static str> {
+    let mut registry = std::collections::HashMap::new();
+    for &(symbol, signature) in symbols {
+        if registry
+            .insert(symbol.to_owned(), signature.to_owned())
+            .is_some()
+        {
+            return Err("duplicate Norma symbol");
+        }
+    }
+    let symbols = registry;
+    if let Some(existing) = NORMA_SYMBOLS.get() {
+        return if *existing == symbols {
+            Ok(())
+        } else {
+            Err("Norma registry differs")
+        };
+    }
+    NORMA_SYMBOLS
+        .set(symbols)
+        .map_err(|_| "Norma registry installation raced")
+}
+
 use crate::capability::{
     DeviceRoute, SLUG_CLIF_SUBSET, classify_clif_reachable, classify_clif_reachable_entries,
     classify_clif_reachable_for_object,
@@ -47,6 +73,13 @@ pub struct ClifObject {
     /// Serialized native object bytes in the format selected by Cranelift for the host.
     /// The vector is an opaque binary artifact, not UTF-8 source or a portable MIR image.
     pub bytes: Vec<u8>,
+}
+
+/// A library object and the native ABI fingerprints of its exported functions.
+#[derive(Debug, Clone)]
+pub struct ClifLibraryObject {
+    pub bytes: Vec<u8>,
+    pub norma_signatures: Vec<(String, String)>,
 }
 
 /// Structured target refusal or dependency failure returned without emitting diagnostics.
@@ -201,6 +234,7 @@ fn prepare_metadata(validated: &ValidatedMir<'_>) -> (TypeTable, StructMeta) {
         })
         .collect();
     let mut structs = StructMeta {
+        clif_bindings: Default::default(),
         conversion_faults: validation.conversion_faults.iter().copied().collect(),
         order: validation
             .struct_field_order
@@ -237,6 +271,36 @@ fn prepare_metadata(validated: &ValidatedMir<'_>) -> (TypeTable, StructMeta) {
             .map(|(id, environment)| (*id, environment.clone()))
             .collect(),
     };
+    // Only replace a unique lowered definition whose native symbol is present
+    // in the installed archive. Generic specializations sharing a source ID
+    // retain their local bodies.
+    if let Some(symbols) = NORMA_SYMBOLS.get() {
+        let mut counts = std::collections::HashMap::new();
+        for function in &program.functions {
+            if let Some(source) = function.source {
+                *counts.entry(source).or_insert(0usize) += 1;
+            }
+        }
+        for function in &program.functions {
+            let Some(source) = function.source else {
+                continue;
+            };
+            if counts.get(&source) != Some(&1) {
+                continue;
+            }
+            if let Some(symbol) = validation.norma_symbols.get(&source)
+                && let Some(signature) = symbols.get(symbol)
+            {
+                structs.clif_bindings.insert(
+                    function.id,
+                    crate::ClifBinding::Archive {
+                        symbol: symbol.clone(),
+                        signature: signature.clone(),
+                    },
+                );
+            }
+        }
+    }
     for (def, names) in &validation.nullable_struct_fields {
         // This adapter only adjusts fields present in the copied metadata; it does not repair
         // missing records or synthesize layouts from nullable-field names.
@@ -251,6 +315,50 @@ fn prepare_metadata(validated: &ValidatedMir<'_>) -> (TypeTable, StructMeta) {
     }
     structs.optional_params = optional_params(program, &mut table);
     (table, structs)
+}
+
+/// Emit separately linked functions identified by export bindings.
+pub fn emit_library_object(
+    validated: &ValidatedMir<'_>,
+    interner: &Interner,
+    exports: &[(radix_mir::MirFunctionId, String)],
+    imports: &[(radix_mir::MirFunctionId, String)],
+    target: &str,
+) -> Result<ClifLibraryObject, ClifError> {
+    for (id, _) in exports {
+        if let Lowerability::Rejected(gaps) =
+            classify_clif_reachable_for_object(validated, Some(*id), interner, None)
+        {
+            return Err(ClifError::from_gaps(&gaps));
+        }
+    }
+    let (types, mut structs) = prepare_metadata(validated);
+    for (id, symbol) in imports {
+        structs
+            .clif_bindings
+            .insert(*id, crate::ClifBinding::Import(symbol.clone()));
+    }
+    for (id, symbol) in exports {
+        structs
+            .clif_bindings
+            .insert(*id, crate::ClifBinding::Export(symbol.clone()));
+    }
+    let input = ProgramInput {
+        structs: &structs,
+        program: validated.program(),
+        types: &types,
+        interner,
+        entry: None,
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    crate::lower::lower_library_for_target(&input, Some(target))
+        .map(|(bytes, norma_signatures)| ClifLibraryObject {
+            bytes,
+            norma_signatures,
+        })
+        .map_err(|decline| ClifError::late_decline(&decline))
 }
 
 /// Emit a host-native relocatable object from validated MIR and its matching interner.

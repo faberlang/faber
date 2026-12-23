@@ -588,13 +588,16 @@ fn run_bound_plain_host(
     if let Some(refusal) = constant_status_refusal(input, validated, interner, exit_code) {
         return HostJitOutcome::HostDeclined(vec![refusal]);
     }
-    let program =
-        match radix_mir_clif::emit_jit(validated, interner, &faber_rt_clif::runtime_symbols()) {
-            Ok(program) => program,
-            Err(error) => {
-                return HostJitOutcome::HostDeclined(vec![clif_refusal_diagnostic(input, &error)]);
-            }
-        };
+    let program = match radix_mir_clif::emit_jit(
+        validated,
+        interner,
+        &crate::package::clif_std::runtime_symbols(),
+    ) {
+        Ok(program) => program,
+        Err(error) => {
+            return HostJitOutcome::HostDeclined(vec![clif_refusal_diagnostic(input, &error)]);
+        }
+    };
     let image = radix::module::ClifJitOutput { program };
     if matches!(
         route,
@@ -647,7 +650,7 @@ fn run_bound_host_tensors(
             radix_mir::names::NO_ENTRY_FUNCTION,
         )]);
     }
-    let mut symbols = faber_rt_clif::runtime_symbols();
+    let mut symbols = crate::package::clif_std::runtime_symbols();
     symbols.extend(bridge_symbols());
     let device_route = radix_mir_clif::capability::DeviceRoute::default();
     let program =
@@ -705,13 +708,16 @@ fn run_bound_cli_host(
             radix_mir::names::NO_ENTRY_FUNCTION,
         )]);
     }
-    let program =
-        match radix_mir_clif::emit_jit(validated, interner, &faber_rt_clif::runtime_symbols()) {
-            Ok(program) => program,
-            Err(error) => {
-                return HostJitOutcome::HostDeclined(vec![clif_refusal_diagnostic(input, &error)]);
-            }
-        };
+    let program = match radix_mir_clif::emit_jit(
+        validated,
+        interner,
+        &crate::package::clif_std::runtime_symbols(),
+    ) {
+        Ok(program) => program,
+        Err(error) => {
+            return HostJitOutcome::HostDeclined(vec![clif_refusal_diagnostic(input, &error)]);
+        }
+    };
     let image = radix::module::ClifJitOutput { program };
     if matches!(
         &route,

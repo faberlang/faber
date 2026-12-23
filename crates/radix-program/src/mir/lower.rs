@@ -114,6 +114,7 @@ pub(super) struct RemappedValidation {
     variant_field_order: HashMap<DefId, Vec<Symbol>>,
     /// Owned diagnostic/display spellings keyed by remapped nominal or variant definitions.
     display_names: HashMap<DefId, String>,
+    norma_symbols: HashMap<DefId, String>,
     /// Compiler-owned conversation carrier definitions in the destination nominal namespace.
     sermo_def: Option<DefId>,
     meus_def: Option<DefId>,
@@ -297,6 +298,7 @@ impl RemappedValidation {
     /// Other signature/variant-field entries fill gaps, while contract and field-flag sets union.
     /// This is not collision validation; the caller must rebuild `ValidatedMir` after applying it.
     fn apply(&self, context: &mut radix_mir::MirValidationContext<'_>) {
+        context.norma_symbols.extend(self.norma_symbols.clone());
         for (def, fields) in &self.struct_fields {
             context
                 .struct_fields

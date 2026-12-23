@@ -1544,6 +1544,17 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
         &consumer_device_roles,
         &consumer_launch_entries,
     )?;
+    // Only the embedded resolver can supply an archive identity. Explicit provider
+    // checkouts and ordinary user functions always retain their own implementation.
+    for ((path, original), linked) in &source_rewrites {
+        if crate::stdlib_bundle::embedded_norma_module(path).is_some()
+            && let Ok(relative) = path.strip_prefix(crate::stdlib_bundle::VIRTUAL_ROOT)
+            && let Some(module) = relative.with_extension("").to_str()
+            && let Some(symbol) = radix_mir::norma_symbol(&module.replace('\\', "/"), original.0)
+        {
+            extra_validation.norma_symbols.insert(*linked, symbol);
+        }
+    }
     merged = rebuild_merged_validated(
         merged,
         &entry_path,

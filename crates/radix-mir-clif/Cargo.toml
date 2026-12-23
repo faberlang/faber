@@ -12,7 +12,8 @@ publish = false
 # feature. `timing` stays off (it lives in cranelift-codegen).
 [dependencies]
 handroll = { path = "../handroll" }
-cranelift-codegen = { version = "=0.136.2", default-features = false, features = ["std", "unwind", "host-arch"] }
+cranelift-codegen = { version = "=0.136.2", default-features = false, features = ["std", "unwind", "host-arch", "x86", "arm64"] }
+target-lexicon = "0.13.5"
 cranelift-frontend = "=0.136.2"
 cranelift-jit = "=0.136.2"
 cranelift-module = "=0.136.2"

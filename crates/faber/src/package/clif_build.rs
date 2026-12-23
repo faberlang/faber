@@ -877,13 +877,31 @@ pub fn link_native_object(req: &NativeLinkRequest<'_>) -> Result<PathBuf, Diagno
     };
     let linker = select_linker(req.target_triple, req.linker_override);
     let linker_display = linker.to_string_lossy().into_owned();
-    let link_args = link_args_for_triple_with_trampoline(
+    let mut link_args = link_args_for_triple_with_trampoline(
         req.target_triple,
         trampoline_file.as_ref().map(tempfile::NamedTempFile::path),
         &object_path,
         &archive,
         &executable,
     );
+    // Static archives are searched from left to right on Unix. The standard
+    // library may itself reference the runtime, so place it before the runtime.
+    if req.runtime_archive_override.is_none()
+        && let Some((triple, bytes)) = super::clif_std::PREBUILT_CLIF_STD
+        && triple == req.target_triple
+    {
+        let standard = stage_clif_archive(
+            &super::embedded_runtime::cache_dir(),
+            triple,
+            bytes,
+            "faber_std_clif",
+        )?;
+        let runtime_index = link_args
+            .iter()
+            .position(|arg| arg == archive.as_os_str())
+            .expect("runtime archive is present in linker arguments");
+        link_args.insert(runtime_index, standard.into_os_string());
+    }
     let output = Command::new(&linker)
         .args(&link_args)
         .output()
@@ -1079,10 +1097,25 @@ pub fn link_isa_executable_with_entry_and_linker(
 /// into place. No fsync is performed, and a failed rename can leave the staging
 /// file behind. Cache I/O failures use `clif_runtime_archive_unavailable`.
 fn stage_runtime_archive(cache: &Path, triple: &str, bytes: &[u8]) -> Result<PathBuf, Diagnostic> {
+    stage_clif_archive(cache, triple, bytes, "faber_rt_clif")
+}
+
+fn stage_clif_archive(
+    cache: &Path,
+    triple: &str,
+    bytes: &[u8],
+    name: &str,
+) -> Result<PathBuf, Diagnostic> {
     static STAGING_SEQ: AtomicU64 = AtomicU64::new(0);
     let digest = handroll::sha256_hex(bytes);
     let dir = cache.join("clif");
-    let archive = dir.join(archive_file_name(triple, &digest));
+    let archive = dir.join(if name == "faber_rt_clif" {
+        archive_file_name(triple, &digest)
+    } else if is_windows_msvc(triple) {
+        format!("{name}-{triple}-{digest}.lib")
+    } else {
+        format!("lib{name}-{triple}-{digest}.a")
+    });
     if archive.is_file() && fs::read(&archive).is_ok_and(|stored| stored == bytes) {
         return Ok(archive);
     }
@@ -1095,7 +1128,7 @@ fn stage_runtime_archive(cache: &Path, triple: &str, bytes: &[u8]) -> Result<Pat
     // Unique per call: concurrent callers write disjoint staging files and
     // the rename lands whole content, so no reader ever sees a torn archive.
     let staging = dir.join(format!(
-        ".libfaber_rt_clif.{}.{}.tmp",
+        ".lib{name}.{}.{}.tmp",
         std::process::id(),
         STAGING_SEQ.fetch_add(1, Ordering::Relaxed)
     ));

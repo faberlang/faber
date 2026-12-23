@@ -40,9 +40,10 @@ mod lower;
 ///
 /// Prefer `emit_object` or `emit_jit` for compiler output; `emit_program` requires prepared facts.
 pub use emit::{
-    ClifError, ClifObject, NO_VALUE_SHAPE, emit_jit, emit_jit_function, emit_jit_functions,
-    emit_jit_value, emit_jit_with_device, emit_object, emit_object_with_cli_help,
-    emit_object_with_device, emit_program, emit_program_with_cli_help, emit_program_with_device,
+    ClifError, ClifLibraryObject, ClifObject, NO_VALUE_SHAPE, emit_jit, emit_jit_function,
+    emit_jit_functions, emit_jit_value, emit_jit_with_device, emit_library_object, emit_object,
+    emit_object_with_cli_help, emit_object_with_device, emit_program, emit_program_with_cli_help,
+    emit_program_with_device,
 };
 /// Lowering-owned JIT image and aggregate metadata used at the emission boundary.
 ///
@@ -50,7 +51,15 @@ pub use emit::{
 /// multiple finalized entrypoints sharing one compiled graph; `StructMeta` supplies caller-prepared
 /// record, closure and route facts for `emit_program`. Their owners live in `lower/jit.rs` and
 /// `lower.rs`, respectively.
-pub use lower::{JitBundle, JitProgram, StructMeta};
+pub use lower::{ClifBinding, JitBundle, JitProgram, StructMeta};
+
+/// Install the symbols actually present in the linked Norma archive.
+///
+/// Repeated installation must use the same registry. An absent registry leaves
+/// ordinary local compilation enabled.
+pub fn install_norma_symbols(symbols: &[(&str, &str)]) -> Result<(), &'static str> {
+    emit::install_norma_symbols(symbols)
+}
 
 #[cfg(test)]
 #[path = "arena_lower_test.rs"]

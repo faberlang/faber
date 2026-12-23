@@ -28,6 +28,8 @@ use std::path::{Path, PathBuf};
 // pin it (`src/build_env.rs`, tested through the lib target).
 #[path = "src/build_env.rs"]
 mod build_env;
+#[path = "build_support/clif_std.rs"]
+mod clif_std;
 #[path = "build_support/corpus_embed.rs"]
 mod corpus_embed;
 #[path = "build_support/corpus_frontmatter.rs"]
@@ -89,6 +91,7 @@ fn run_build() {
     stdlib_bundle::generate(&manifest_dir.join("../.."), &out_dir);
     embed_runtime(&manifest_dir.join("../.."), &out_dir);
     embed_clif_runtime_archive(&manifest_dir.join("../.."), &out_dir);
+    clif_std::build(&manifest_dir.join("../.."), &out_dir);
     let build_commit = emit_build_commit(&manifest_dir.join("../.."));
     emit_build_version(&manifest_dir.join("../.."), &build_commit);
 }

@@ -175,6 +175,122 @@ fn failable_mir_multi_return_lowers_through_the_production_path() {
 }
 
 #[test]
+fn library_objects_use_the_requested_target_format() {
+    let types = TypeTable::new();
+    let integer = MirType::semantic(types.primitive(Primitive::Int));
+    let program = MirProgram {
+        functions: vec![MirFunction {
+            id: MirFunctionId(0),
+            source: None,
+            name: None,
+            params: Vec::new(),
+            locals: Vec::new(),
+            temps: Vec::new(),
+            blocks: vec![MirBlock {
+                id: MirBlockId(0),
+                statements: Vec::new(),
+                terminator: MirTerminator {
+                    kind: MirTerminatorKind::Return(Some(MirOperand::Constant(MirConstant::Int(
+                        42,
+                    )))),
+                    span: Span::default(),
+                },
+                span: Span::default(),
+            }],
+            return_ty: integer,
+            error_ty: None,
+            is_async: false,
+            is_generator: false,
+            is_arena: false,
+            shader_stage: None,
+            span: Span::default(),
+        }],
+    };
+    let mut structs = crate::StructMeta::default();
+    structs.clif_bindings.insert(
+        MirFunctionId(0),
+        crate::ClifBinding::Export("test_norma".into()),
+    );
+    let interner = Interner::new();
+    let input = ProgramInput {
+        structs: &structs,
+        program: &program,
+        types: &types,
+        interner: &interner,
+        entry: None,
+        tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+        cli_help: None,
+        device: None,
+    };
+    for (target, magic) in [
+        ("aarch64-apple-darwin", &[0xcf, 0xfa, 0xed, 0xfe][..]),
+        ("x86_64-unknown-linux-gnu", &[0x7f, b'E', b'L', b'F'][..]),
+        ("x86_64-pc-windows-msvc", &[0x64, 0x86][..]),
+    ] {
+        let (bytes, signatures) =
+            super::lower_library_for_target(&input, Some(target)).expect("target object");
+        assert!(bytes.starts_with(magic), "{target}");
+        assert!(
+            bytes
+                .windows(b"test_norma".len())
+                .any(|bytes| bytes == b"test_norma")
+        );
+        assert_eq!(signatures.len(), 1);
+        assert_eq!(signatures[0].0, "test_norma");
+    }
+
+    // The same source symbol is only imported when the independently computed
+    // native signature agrees. A stale archive must leave the body local.
+    let builder = ObjectBuilder::new(
+        host_isa(true).unwrap(),
+        "signature",
+        default_libcall_names(),
+    )
+    .unwrap();
+    let mut module = ObjectModule::new(builder);
+    let state = super::super::build_module_state(&mut module, &input, EntryMode::Process);
+    let signature = state.binding_signature(&program.functions[0]).unwrap();
+    drop(state);
+    for (expected, linkage) in [
+        (signature, Linkage::Import),
+        ("stale".into(), Linkage::Local),
+    ] {
+        let mut bindings = structs.clone();
+        bindings.clif_bindings.insert(
+            MirFunctionId(0),
+            crate::ClifBinding::Archive {
+                symbol: "test_norma".into(),
+                signature: expected,
+            },
+        );
+        let input = ProgramInput {
+            structs: &bindings,
+            program: &program,
+            types: &types,
+            interner: &interner,
+            entry: None,
+            tokens: ["true", "false", "none", "tuple"].map(str::to_owned),
+            cli_help: None,
+            device: None,
+        };
+        let builder =
+            ObjectBuilder::new(host_isa(true).unwrap(), "binding", default_libcall_names())
+                .unwrap();
+        let mut module = ObjectModule::new(builder);
+        let mut state = super::super::build_module_state(&mut module, &input, EntryMode::Process);
+        let id = state.function_id(MirFunctionId(0)).unwrap();
+        let declaration = state
+            .module
+            .declarations()
+            .get_functions()
+            .find(|(found, _)| *found == id)
+            .unwrap()
+            .1;
+        assert_eq!(declaration.linkage, linkage);
+    }
+}
+
+#[test]
 fn runtime_boundary_rejects_imported_multi_return_signature() {
     let isa = host_isa(true).expect("host isa");
     let builder =

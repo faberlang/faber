@@ -74,7 +74,7 @@ impl UnitJitPlan {
                 None => {}
             }
         }
-        let base_symbols = faber_rt_clif::runtime_symbols();
+        let base_symbols = crate::package::clif_std::runtime_symbols();
         if plain_cases.iter().map(|(_, n)| *n).sum::<usize>() >= 2 {
             plan.plain_host =
                 try_emit_public_bundle(validated, interner, &base_symbols, None, &plain_cases);
@@ -210,7 +210,7 @@ pub fn run_test_case(
             radix::module::codegen::Target::MirClif,
         )
         .map_err(|error| error.message)?;
-        let mut symbols = faber_rt_clif::runtime_symbols();
+        let mut symbols = crate::package::clif_std::runtime_symbols();
         if !super::clif_device::has_host_tensors_in(validated, Some(&reachable)) {
             return radix_mir_clif::emit_jit_function(
                 validated, interner, &symbols, None, function,
