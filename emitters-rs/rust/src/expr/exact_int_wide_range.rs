@@ -41,6 +41,16 @@ pub(super) fn prove(
         | HirExpressionKind::MethodCall(..) => {
             exact_int_range::stored_leaf_interval(expr.ty, types)
         }
+        // Conversion evaluates its source separately and either produces a
+        // value in its target type or traps. Treat that result as a leaf;
+        // emission still checks the source expression independently.
+        HirExpressionKind::Conversion {
+            target: radix_hir::HirConversionTarget::Type(target),
+            route: None,
+            recovery: None,
+            implicit: None,
+            ..
+        } => exact_int_range::trapping_slot_interval(*target, types),
         HirExpressionKind::Binary(op, lhs, rhs) => {
             binary(*op, prove(env, lhs, types)?, prove(env, rhs, types)?)
         }
