@@ -87,7 +87,9 @@ fn read_owner_projection(list<Bucket> buckets) → signed {
 fn read_owner_contains(list<Bucket> buckets) → signed {
     let list<signed> selected ← buckets[0].values
     let bool found ← buckets[0].values.contains(3)
+
     if found then return selected.length()
+
     return 0
 }
 
