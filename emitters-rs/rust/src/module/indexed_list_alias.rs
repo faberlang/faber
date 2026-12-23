@@ -81,11 +81,85 @@ pub(super) fn collect(
         return (FxHashMap::default(), FxHashSet::default());
     }
 
+    // Only a direct, unmarked alias whose every use is a length observation
+    // is known not to mutate or escape the owner. All other acquisitions keep
+    // the persistent escape treatment below, including assignment RHS uses.
+    struct SecondaryAliases<'a> {
+        types: &'a TypeTable,
+        interner: &'a Interner,
+        roots: FxHashSet<DefId>,
+        aliases: FxHashSet<DefId>,
+        allowed_paths: FxHashSet<HirId>,
+        unsafe_aliases: FxHashSet<DefId>,
+        closure_depth: usize,
+        collecting: bool,
+    }
+    impl HirVisitor for SecondaryAliases<'_> {
+        fn visit_local(&mut self, local: &HirLocal) {
+            if self.collecting
+                && !local.mutable
+                && let Some(ty) = local.ty
+                && self.types.peel_access_marker(ty).0.is_none()
+                && self.types.binds_by_sharing(ty)
+                && let Some(init) = &local.init
+                && let HirExpressionKind::Path(id) = init.kind
+                && self.roots.contains(&id)
+            {
+                self.aliases.insert(local.def_id);
+            }
+            walk_local(self, local);
+        }
+
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if !self.collecting {
+                if matches!(expr.kind, HirExpressionKind::Closure(..)) {
+                    self.closure_depth += 1;
+                }
+                if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &expr.kind
+                    && matches!(self.interner.resolve(*method), "length" | "longitudo")
+                    && args.is_empty()
+                    && matches!(receiver.kind, HirExpressionKind::Path(id) if self.aliases.contains(&id))
+                {
+                    self.allowed_paths.insert(receiver.id);
+                }
+                if let HirExpressionKind::Path(id) = expr.kind
+                    && self.aliases.contains(&id)
+                    && (self.closure_depth > 0 || !self.allowed_paths.contains(&expr.id))
+                {
+                    self.unsafe_aliases.insert(id);
+                }
+            }
+            walk_expr(self, expr);
+            if !self.collecting && matches!(expr.kind, HirExpressionKind::Closure(..)) {
+                self.closure_depth -= 1;
+            }
+        }
+    }
+    let mut secondary = SecondaryAliases {
+        types,
+        interner,
+        roots: candidates.found.values().map(|p| p.root).collect(),
+        aliases: FxHashSet::default(),
+        allowed_paths: FxHashSet::default(),
+        unsafe_aliases: FxHashSet::default(),
+        closure_depth: 0,
+        collecting: true,
+    };
+    secondary.visit_program(hir);
+    if !secondary.aliases.is_empty() {
+        secondary.collecting = false;
+        secondary.visit_program(hir);
+        for id in &secondary.unsafe_aliases {
+            secondary.aliases.remove(id);
+        }
+    }
+
     struct Uses<'a> {
         candidates: &'a FxHashMap<DefId, Projection>,
         interner: &'a Interner,
         types: &'a TypeTable,
         owner_roots: FxHashSet<DefId>,
+        readonly_secondary_aliases: FxHashSet<DefId>,
         allowed_alias_paths: FxHashSet<HirId>,
         bad_aliases: FxHashSet<DefId>,
         alias_uses: FxHashSet<DefId>,
@@ -118,6 +192,7 @@ pub(super) fn collect(
             // A second alias of the owner can mutate it without mentioning its
             // root later. Other reads, including scalar observations, are safe.
             if !self.candidates.contains_key(&local.def_id)
+                && !self.readonly_secondary_aliases.contains(&local.def_id)
                 && let Some(init) = &local.init
                 && let Some(ty) = local.ty
                 && root(init).is_some_and(|id| self.owner_roots.contains(&id))
@@ -163,7 +238,20 @@ pub(super) fn collect(
                 self.closure_depth += 1;
             }
             match &expr.kind {
-                HirExpressionKind::Assign(target, _) => self.mutation(target, None),
+                HirExpressionKind::Assign(target, value) => {
+                    self.mutation(target, None);
+                    // Storing the owner in another binding can retain an alias
+                    // beyond this statement, including when it occurs before
+                    // the indexed alias is formed.
+                    if let HirExpressionKind::Path(id) = value.kind
+                        && self.owner_roots.contains(&id)
+                    {
+                        self.owner_mutations
+                            .entry(id)
+                            .or_default()
+                            .push((self.order, None, true));
+                    }
+                }
                 HirExpressionKind::Call(_, _, args, _) => {
                     for arg in args {
                         if arg.marker == Some(radix_hir::HirArgMarker::Mut) {
@@ -249,6 +337,7 @@ pub(super) fn collect(
         interner,
         types,
         owner_roots: candidates.found.values().map(|p| p.root).collect(),
+        readonly_secondary_aliases: secondary.aliases,
         allowed_alias_paths: FxHashSet::default(),
         bad_aliases: FxHashSet::default(),
         alias_uses: FxHashSet::default(),
