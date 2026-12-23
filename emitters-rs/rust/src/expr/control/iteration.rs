@@ -3112,7 +3112,30 @@ fn generate_borrowed_array_for_expr_with_emitter(
     match walk {
         ArrayWalk::Lista => {
             emitter.writer.write("(");
-            emitter.expr_unwrapped(iter)?;
+            if let HirExpressionKind::Array(elements) = &iter.kind
+                && !elements.is_empty()
+                && elements.iter().all(|element| {
+                    matches!(
+                        element,
+                        radix_hir::HirArrayElement::Expr(HirExpression {
+                            kind: HirExpressionKind::Literal(HirLiteral::String(_)),
+                            ..
+                        })
+                    )
+                })
+            {
+                // A fresh list of literals is iterated as text values, even
+                // when individual literals carry distinct inferred bounds.
+                super::super::collection::generate_array_expr(
+                    emitter,
+                    iter.id,
+                    iter.ty,
+                    elements,
+                    Some(emitter.types.primitive(Primitive::String)),
+                )?;
+            } else {
+                emitter.expr_unwrapped(iter)?;
+            }
             emitter.writer.write(").");
             emitter.writer.write(if borrow_mut_item {
                 "iter_mut()"

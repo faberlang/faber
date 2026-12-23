@@ -59,3 +59,7 @@ path = "tests/corpus_rust_regression.rs"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "text_width_regression"
+path = "tests/text_width_regression.rs"
