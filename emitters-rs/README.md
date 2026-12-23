@@ -12,7 +12,6 @@ Each `<target>/` directory builds a standalone `faber-emit-<target>` plugin over
 | `c/` | `faber-emit-c` | `+++ sexp hir` |
 | `cuda/` | `faber-emit-cuda` | `+++ sexp kir` (NVIDIA PTX) |
 | `go/` | `faber-emit-go` | `+++ sexp hir` |
-| `isa/` | `faber-emit-isa` | `+++ sexp lir` (direct AArch64 / x86-64 native objects) |
 | `metal/` | `faber-emit-metal` | `+++ sexp kir` (Apple Metal MSL) |
 | `python/` | `faber-emit-python` | `+++ sexp hir` |
 | `rust/` | `faber-emit-rust` | `+++ sexp hir` (+ embedded `runtime/rust`) |
@@ -22,7 +21,7 @@ Each `<target>/` directory builds a standalone `faber-emit-<target>` plugin over
 ## Building and staging locally
 
 ```sh
-./scripta/build-emitters              # builds all 10 debug emitters into target/emitters/
+./scripta/build-emitters              # builds debug emitters into target/emitters/
 ./scripta/build-emitters --release    # builds release emitters into target/emitters/
 ./scripta/build-emitters rust metal   # builds a subset
 ```

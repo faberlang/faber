@@ -1,6 +1,6 @@
 # ISA regression inventory
 
-This is a traceability inventory, not a claim that parity has been reached. The reference tests are in `emitters-rs/isa`; the legacy integration runner is `tests/verify.py`. A source test that merely emits an object does not prove that its instructions execute correctly. Native execution on one host does not prove cross-target execution; oracle comparison and structural assertions are separate evidence. `none` and `basic` below mean both optimization levels where the reference exercises both.
+This is a historical traceability inventory, not a claim that parity has been reached. Reference names identify tests from the retired Rust ISA emitter; the legacy integration runner is `tests/verify.py`. A source test that merely emits an object does not prove that its instructions execute correctly. Native execution on one host does not prove cross-target execution; oracle comparison and structural assertions are separate evidence. `none` and `basic` below mean both optimization levels where the reference exercises both.
 
 The integrated Faber native run recorded 144 passes and one skipped Mach-O-specific case; the separately selected Mach-O case passed. Native execution was on AArch64 Darwin. Object checks cover both listed targets where stated. The separate CLI verifier and later additions are identified below; passing a test does not by itself establish all reference subcases. Reference files and function names identify exact vectors and expected values.
 

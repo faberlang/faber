@@ -165,7 +165,7 @@ describe "ISA spike native regressions" {
         do {
             let string dir ← fs.create_temp_dir(spike.required_env("ISA_REG_DIR"), "spike-cli-")
             let string source ← "§/hello_add.fab"(dir)
-            let string original ← fs.read_file<string>("emitters-rs/isa/examples/hello_add.fab")
+            let string original ← fs.read_file<string>("emitters/isa/tests/fixtures/hello_add.fab")
             fs.write_file(source, original)
             let string silent_lir ← compile_lir(source)
             let native.NativeResult silent ← run(silent_lir, true)

@@ -1,5 +1,15 @@
 # Native ISA regression suite
 
+To check a compiler with the ISA emitter bundled in-process, run:
+
+```sh
+fsh emitters/isa/tests/bundled_cli.fab /path/to/faber
+```
+
+This checks `targets`, object emission, assembly output, and a linked program
+that prints `42`. It requires a supported native host and retains its scratch
+directory. The compiler must support `faber emit --target isa --asm`.
+
 From the repository root, supply a matching CLIF runtime archive, Faber CLI,
 and directory containing `faber-emit-isa`. Put `fsh`, the release `faber`
 test runner, and host `cc` on `PATH`:

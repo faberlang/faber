@@ -1,0 +1,134 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+This opt-in smoke test requires a compiler with the ISA emitter bundled in
+process. It checks target discovery, object and assembly output, then builds
+and executes a program through the real CLI. The scratch directory is retained.
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+class Result {
+    let signed status
+    let list<b8> stdout
+    let string stderr
+}
+
+fn run(list<string> args) → Result ⇥ string {
+    do {
+        let value result ← process.capture_with(args, process.CaptureOptions { timeout_ms ← 120000, raw ← true })
+        let list<b8> errors ↤ (value.get(result, "stderr")) ⊥ []
+        return Result { status ↤ (value.get(result, "status")) ⊥ -1, stdout ↤ (value.get(result, "stdout")) ⊥ [], stderr ↤ errors ⊥ "invalid stderr" }
+    }
+    catch err {
+        throw "subprocess failed: §"(err)
+    }
+}
+
+@ public
+fn bundled_target(string text) → bool {
+    for from text.split("\n") let line {
+        if line.starts_with("isa available=yes ") and line.contains(" build=yes ") and line.contains("plugin=in-process://faber-emit-isa") {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn check_emission(string compiler, string source, string assembly) → void ⇥ string {
+    do {
+        let Result object ← run([compiler, "emit", "-t", "isa", source])
+
+        if object.status ≢ 0 or object.stdout.length() ≼ 4 {
+            throw "object emit failed: §"(object.stderr)
+        }
+
+        let Result listing ← run([compiler, "emit", "-t", "isa", "--asm", source])
+        let string listing_text ↤ listing.stdout ⊥ ""
+
+        if listing.status ≢ 0 or ¬ listing_text.contains(".text") {
+            throw "assembly emit failed: §"(listing.stderr)
+        }
+
+        let Result file ← run([compiler, "emit", "-t", "isa", "--asm", "-o", assembly, source])
+
+        if file.status ≢ 0 or fs.read_file<string>(assembly) ≢ listing_text {
+            throw "assembly file differs: §"(file.stderr)
+        }
+
+        let Result after ← run([compiler, "emit", "-t", "isa", source])
+
+        if after.status ≢ 0 or after.stdout ≢ object.stdout {
+            throw "object changed after assembly: §"(after.stderr)
+        }
+    }
+    catch err {
+        throw "emission failed: §"(err)
+    }
+}
+
+fn execute(string cli) → void ⇥ string {
+    if ¬ fs.is_regular(cli) then throw "compiler not found: §"(cli)
+
+    let string compiler ← fs.resolve(cli)
+    let Result targets ← run([compiler, "targets"])
+    let string text ↤ targets.stdout ⊥ ""
+
+    if targets.status ≢ 0 or ¬ bundled_target(text) {
+        throw "bundled ISA target missing: §"(text)
+    }
+
+    do {
+        let string scratch ← fs.create_temp_dir("", "faber-isa-bundled-cli-")
+        let string source ← fs.join([scratch, "sample.fab"])
+        let string assembly ← fs.join([scratch, "sample.s"])
+        fs.write_file(source, «+++ toml↵locale = "en"↵↵+++ faber↵main { print 42 }↵»)
+        check_emission(compiler, source, assembly)
+        let Result build ← run([compiler, "build", "-t", "isa", "-o", scratch, source])
+
+        if build.status ≢ 0 then throw "build failed: §"(build.stderr)
+
+        let Result executable ← run([fs.join([scratch, "sample"])])
+        let string output ↤ executable.stdout ⊥ ""
+
+        if executable.status ≢ 0 or output ≢ "42\n" {
+            throw "executable failed: § §"(output, executable.stderr)
+        }
+
+        console.out ⇇ "bundled ISA CLI smoke passed; scratch: §\n"(scratch)
+    }
+    catch err {
+        throw "bundled ISA CLI smoke failed: §"(err)
+    }
+}
+
+main {
+    do {
+        let list<string> args ← process.argv()
+
+        if args.length() ≢ 1 then throw "usage: fsh emitters/isa/tests/bundled_cli.fab FABER_CLI"
+
+        execute(args[0])
+    }
+    catch err {
+        console.err ⇇ "§\n"(err)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "./bundled_cli" let { bundled_target }
+
+test "requires a discovered in-process ISA build route" {
+    assert bundled_target("isa available=yes check=no build=yes plugin=in-process://faber-emit-isa\n")
+    assert ¬ bundled_target("isa available=yes check=no build=yes plugin=/tmp/faber-emit-isa\n")
+    assert ¬ bundled_target("isa available=yes check=no build=no plugin=in-process://faber-emit-isa\n")
+    assert ¬ bundled_target("isa available=yes build=no declares_build=yes plugin=in-process://faber-emit-isa\n")
+    assert ¬ bundled_target("other available=yes build=yes plugin=in-process://faber-emit-isa\n")
+}

@@ -4,6 +4,10 @@ Pure-Faber direct-ISA emitter for schema-1 `+++ sexp lir` documents. It
 produces relocatable x86-64 ELF or AArch64 Mach-O objects and does not accept
 HIR or package documents.
 
+The default bundle's `emit-isa` feature builds this emitter as the generated
+`faber-gen-isa` provider. See [`emitters-gen/isa`](../../emitters-gen/isa/README.md)
+for generation and bundle setup. The commands below build a standalone plugin.
+
 ## Calling convention and C compatibility
 
 `cc fast` is the internal calling convention between Faber-emitted functions.
