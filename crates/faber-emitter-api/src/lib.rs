@@ -254,7 +254,7 @@ impl EmitterRefusal {
     #[must_use]
     pub fn to_json_line(&self) -> String {
         let mut out = String::with_capacity(128 + self.message.len());
-        let _ = write!(
+        write!(
             out,
             "{{\"kind\":\"{}\",\"category\":\"{}\",\"issue\":\"{}\",\"target\":\"{}\",\"shape\":\"{}\",\"message\":\"{}\"}}",
             escape_json(&self.kind),
@@ -263,7 +263,8 @@ impl EmitterRefusal {
             escape_json(&self.target),
             escape_json(&self.shape),
             escape_json(&self.message),
-        );
+        )
+        .unwrap_or(());
         out
     }
 }
@@ -376,25 +377,19 @@ pub trait InProcessEmitter: Send + Sync + 'static {
     fn execute(&self, request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError>;
 }
 
-/// Shared adapter for Stage-1-generated pure-Faber document emitters (`emitters-gen/*`).
-///
-/// Validates that the request is a single-document `emit`, invokes the generated
-/// `emit_document` function inside `catch_unwind`, and maps its result fields directly
-/// to [`EmitterPayload`] or [`EmitterError`].
-///
-/// # Errors
-///
-/// Returns an [`EmitterError`] on unsupported verbs/inputs, emitter refusals, or runtime traps.
-pub fn execute_fab_document_emitter<R, F, U>(
+/// Validated input accepted by pure-Faber package-capable emitters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FabPackageInput<'a> {
+    /// Single `+++ sexp <tier>` text document.
+    Document(&'a str),
+    /// On-disk `EmitterPackage` v1 transport directory (`package.json` + per-module files).
+    PackageDir(&'a Path),
+}
+
+fn validate_document_request<'a>(
     target: &'static str,
-    request: EmitterRequest<'_>,
-    emit_doc: F,
-    unpack: U,
-) -> Result<EmitterPayload, EmitterError>
-where
-    F: FnOnce(String) -> R,
-    U: FnOnce(R) -> (bool, i64, String, String),
-{
+    request: EmitterRequest<'a>,
+) -> Result<&'a str, EmitterError> {
     if request.verb != EmitterVerb::Emit {
         return Err(EmitterError::usage(
             target,
@@ -410,13 +405,62 @@ where
             format!("`{target}` emitter accepts single-document input only"),
         ));
     };
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        emit_doc(document.to_owned())
-    })) {
+    Ok(document)
+}
+
+fn validate_package_request<'a>(
+    target: &'static str,
+    request: EmitterRequest<'a>,
+    allowed_verbs: &[EmitterVerb],
+) -> Result<(EmitterVerb, FabPackageInput<'a>, EmitterOptions), EmitterError> {
+    if !allowed_verbs.contains(&request.verb) {
+        let message = if allowed_verbs.is_empty() {
+            format!(
+                "`{target}` emitter does not accept `{}`",
+                request.verb.as_str()
+            )
+        } else {
+            let allowed = allowed_verbs
+                .iter()
+                .map(|verb| format!("`{}`", verb.as_str()))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "`{target}` emitter supports only {allowed}, not `{}`",
+                request.verb.as_str()
+            )
+        };
+        return Err(EmitterError::usage(target, message));
+    }
+    let input = match request.input {
+        EmitterInput::Document(document) => FabPackageInput::Document(document),
+        EmitterInput::PackageDir(dir) => FabPackageInput::PackageDir(dir),
+        EmitterInput::SealedIr(_) => {
+            return Err(EmitterError::usage(
+                target,
+                format!("`{target}` emitter accepts document or package-directory input only"),
+            ));
+        }
+    };
+    Ok((request.verb, input, request.options))
+}
+
+fn run_fab_emitter<R, O, F, U, M>(
+    target: &'static str,
+    invoke: F,
+    unpack: U,
+    to_payload: M,
+) -> Result<EmitterPayload, EmitterError>
+where
+    F: FnOnce() -> R,
+    U: FnOnce(R) -> (bool, i64, O, String),
+    M: FnOnce(O) -> EmitterPayload,
+{
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(invoke)) {
         Ok(result) => {
             let (ok, status, output, refusal_json) = unpack(result);
             if ok {
-                Ok(EmitterPayload::text(output))
+                Ok(to_payload(output))
             } else {
                 let code = u8::try_from(status).unwrap_or(1);
                 Err(EmitterError::RawRefusalJson {
@@ -437,6 +481,122 @@ where
             })
         }
     }
+}
+
+/// Shared adapter for Stage-1-generated pure-Faber document emitters (`emitters-gen/*`).
+///
+/// Validates that the request is a single-document `emit`, invokes the generated
+/// `emit_document` function inside `catch_unwind`, and maps its result fields directly
+/// to [`EmitterPayload`] or [`EmitterError`].
+///
+/// # Errors
+///
+/// Returns an [`EmitterError`] on unsupported verbs/inputs, emitter refusals, or runtime traps.
+pub fn execute_fab_document_emitter<R, F, U>(
+    target: &'static str,
+    request: EmitterRequest<'_>,
+    emit_doc: F,
+    unpack: U,
+) -> Result<EmitterPayload, EmitterError>
+where
+    F: FnOnce(String) -> R,
+    U: FnOnce(R) -> (bool, i64, String, String),
+{
+    let document = validate_document_request(target, request)?;
+    run_fab_emitter(
+        target,
+        || emit_doc(document.to_owned()),
+        unpack,
+        EmitterPayload::text,
+    )
+}
+
+/// Shared adapter for Stage-1-generated pure-Faber binary document emitters (`emitters-gen/*`).
+///
+/// Validates that the request is a single-document `emit`, invokes the generated
+/// `emit_document` function inside `catch_unwind`, and maps its result fields directly
+/// to a raw-byte [`EmitterPayload`] or [`EmitterError`].
+///
+/// # Errors
+///
+/// Returns an [`EmitterError`] on unsupported verbs/inputs, emitter refusals, or runtime traps.
+pub fn execute_fab_binary_document_emitter<R, F, U>(
+    target: &'static str,
+    request: EmitterRequest<'_>,
+    emit_doc: F,
+    unpack: U,
+) -> Result<EmitterPayload, EmitterError>
+where
+    F: FnOnce(String) -> R,
+    U: FnOnce(R) -> (bool, i64, Vec<u8>, String),
+{
+    let document = validate_document_request(target, request)?;
+    run_fab_emitter(
+        target,
+        || emit_doc(document.to_owned()),
+        unpack,
+        EmitterPayload::bytes,
+    )
+}
+
+/// Shared adapter for Stage-1-generated pure-Faber package-capable text emitters (`emitters-gen/*`).
+///
+/// Validates that the request verb is listed in `allowed_verbs` and that the input is a single
+/// [`EmitterInput::Document`] or [`EmitterInput::PackageDir`], invokes `execute` with the
+/// validated verb, [`FabPackageInput`], and [`EmitterOptions`] inside `catch_unwind`, and maps its
+/// result fields directly to a UTF-8 [`EmitterPayload`] or [`EmitterError`].
+///
+/// # Errors
+///
+/// Returns an [`EmitterError`] on unsupported verbs/inputs, emitter refusals, or runtime traps.
+pub fn execute_fab_package_emitter<R, F, U>(
+    target: &'static str,
+    request: EmitterRequest<'_>,
+    allowed_verbs: &[EmitterVerb],
+    execute: F,
+    unpack: U,
+) -> Result<EmitterPayload, EmitterError>
+where
+    F: FnOnce(EmitterVerb, FabPackageInput<'_>, &EmitterOptions) -> R,
+    U: FnOnce(R) -> (bool, i64, String, String),
+{
+    let (verb, input, options) = validate_package_request(target, request, allowed_verbs)?;
+    run_fab_emitter(
+        target,
+        || execute(verb, input, &options),
+        unpack,
+        EmitterPayload::text,
+    )
+}
+
+/// Shared adapter for Stage-1-generated pure-Faber package-capable binary emitters (`emitters-gen/*`).
+///
+/// Validates that the request verb is listed in `allowed_verbs` and that the input is a single
+/// [`EmitterInput::Document`] or [`EmitterInput::PackageDir`], invokes `execute` with the
+/// validated verb, [`FabPackageInput`], and [`EmitterOptions`] inside `catch_unwind`, and maps its
+/// result fields directly to a raw-byte [`EmitterPayload`] or [`EmitterError`].
+///
+/// # Errors
+///
+/// Returns an [`EmitterError`] on unsupported verbs/inputs, emitter refusals, or runtime traps.
+pub fn execute_fab_binary_package_emitter<R, F, U>(
+    target: &'static str,
+    request: EmitterRequest<'_>,
+    allowed_verbs: &[EmitterVerb],
+    execute: F,
+    unpack: U,
+) -> Result<EmitterPayload, EmitterError>
+where
+    F: FnOnce(EmitterVerb, FabPackageInput<'_>, &EmitterOptions) -> R,
+    U: FnOnce(R) -> (bool, i64, Vec<u8>, String),
+{
+    let (verb, input, options) = validate_package_request(target, request, allowed_verbs)?;
+    run_fab_emitter(
+        target,
+        || execute(verb, input, &options),
+        unpack,
+        EmitterPayload::bytes,
+    )
 }
 
 static REGISTRY: OnceLock<RwLock<BTreeMap<&'static str, &'static dyn InProcessEmitter>>> =
@@ -478,7 +638,7 @@ fn escape_json(s: &str) -> String {
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
             c if c.is_control() => {
-                let _ = write!(out, "\\u{:04x}", u32::from(c));
+                write!(out, "\\u{:04x}", u32::from(c)).unwrap_or(());
             }
             c => out.push(c),
         }
