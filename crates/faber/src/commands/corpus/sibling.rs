@@ -104,6 +104,9 @@ pub(super) fn stage_rust_modules(
             let imported_source = read_imported_source(&imported_path)?;
             let mut command = Command::new(faber);
             command.args(["emit", "-t", "rust"]);
+            if format {
+                command.arg("--format");
+            }
             command.current_dir(working_dir);
             if let Some(home) = library_home {
                 command.arg("--library-home").arg(home);
@@ -117,16 +120,7 @@ pub(super) fn stage_rust_modules(
                     String::from_utf8_lossy(&output.stderr).trim()
                 ));
             }
-            let emitted_raw = if format {
-                faber_cli::postprocess::postprocess_code(
-                    String::from_utf8_lossy(&output.stdout).into_owned(),
-                    radix::module::codegen::Target::HirRust,
-                    true,
-                    false,
-                )
-            } else {
-                String::from_utf8_lossy(&output.stdout).into_owned()
-            };
+            let emitted_raw = String::from_utf8_lossy(&output.stdout);
             let emitted_rust = publish_module_items(&emitted_raw);
             modules.insert(name.clone(), imported_path.clone());
             staged.insert(name, emitted_rust.clone());
