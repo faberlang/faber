@@ -17,49 +17,64 @@ class CopyStep {
 @ public
 fn schedule(list<signed> sources, list<signed> destinations, signed scratch) → list<CopyStep> {
     mut list<signed> srcs ← []
+
     for from sources let source {
         srcs.append(source)
     }
+
     mut list<bool> done ← []
     mut list<CopyStep> steps ← []
+
     for range 0 ‥ srcs.length() {
         done.append(false)
     }
+
     for ∞ {
         mut bool progress ← false
+
         for range 0 ‥ srcs.length() let i {
             if done[i] then continue
+
             let signed d ← destinations[i]
             mut bool blocked ← false
+
             for range 0 ‥ srcs.length() let j {
                 if ¬ done[j] and srcs[j] ≡ d {
                     blocked ← true
                     break
                 }
             }
+
             if ¬ blocked {
                 steps.append(CopyStep { src ← srcs[i], dst ← d })
                 done[i] ← true
                 progress ← true
             }
         }
+
         if progress then continue
+
         mut signed cycle ← -1
+
         for range 0 ‥ srcs.length() let i {
             if ¬ done[i] {
                 cycle ← i
                 break
             }
         }
+
         if cycle ≺ 0 then break
+
         let signed saved ← srcs[cycle]
         steps.append(CopyStep { src ← saved, dst ← scratch })
+
         for range 0 ‥ srcs.length() let j {
             if ¬ done[j] and srcs[j] ≡ saved {
                 srcs[j] ← scratch
             }
         }
     }
+
     return steps
 }
 

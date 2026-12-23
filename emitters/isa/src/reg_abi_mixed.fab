@@ -27,8 +27,10 @@ fn sample_args(signed start) → Arguments {
     mut list<string> insts ← []
     mut list<string> args ← []
     mut signed next ← start
+
     for range 0 ‥ tys.length() let i {
         let string ty ← tys[i]
+
         if ty ≡ "ptr" {
             insts.append("(inst (res (v§ i64)) (const (i64 §)))"(next, vals[i]))
             insts.append("(inst (res (v§ ptr)) (convert bitcast v§ ptr))"(next + 1, next))
@@ -41,21 +43,26 @@ fn sample_args(signed start) → Arguments {
             next ← next + 1
         }
     }
+
     return Arguments { code ← insts.join(" "), names ← args.join(" "), next ← next }
 }
 
 fn checksum(signed id, string name, string cc, bool pair) → string {
     let list<string> tys ← parameter_types()
     mut list<string> params ← []
+
     for range 0 ‥ tys.length() let i {
         params.append("(v§ §)"(i, tys[i]))
     }
+
     mut list<string> insts ← ["(inst (res (v24 i64)) (const (i64 +0)))"]
     mut signed next ← 25
     mut signed acc ← 24
+
     for range 0 ‥ tys.length() let i {
         let string ty ← tys[i]
         mut signed val ← i
+
         if ty ≡ "f32" {
             insts.append("(inst (res (v§ i32)) (convert bitcast v§ i32))"(next, i))
             insts.append("(inst (res (v§ i64)) (convert zext v§ i64))"(next + 1, next))
@@ -72,27 +79,33 @@ fn checksum(signed id, string name, string cc, bool pair) → string {
             val ← next
             next ← next + 1
         }
+
         insts.append("(inst (res (v§ i64)) (const (i64 +§)))"(next, i + 1))
         insts.append("(inst (res (v§ i64)) (int mul v§ v§))"(next + 1, val, next))
         insts.append("(inst (res (v§ i64)) (int add v§ v§))"(next + 2, acc, next + 1))
         acc ← next + 2
         next ← next + 3
     }
+
     mut string rets ← "i64"
     mut string term ← "(ret v§)"(acc)
+
     if pair {
         rets ← "i64 i32"
         insts.append("(inst (res (v§ i32)) (const (i32 +23130)))"(next))
         term ← "(ret v§ v§)"(acc, next)
     }
+
     return «(fn fn§ "§" (sig (cc §) (params §) (rets §)) (block bb0 (params §) § §))»(id, name, cc, tys.join(" "), rets, params.join(" "), insts.join(" "), term)
 }
 
 fn caller(signed id, string name, string kind) → string {
     mut signed start ← 0
+
     if kind ≡ "indirect" {
         start ← 1
     }
+
     let Arguments args ← sample_args(start)
     let string signature ← parameter_types().join(" ")
     mut string params ← ""
@@ -101,6 +114,7 @@ fn caller(signed id, string name, string kind) → string {
     mut string results ← "(v§ i64)"(args.next)
     mut string call ← "(call.import imp0 §)"(args.names)
     mut string term ← "(ret v§)"(args.next)
+
     if kind ≡ "direct" {
         rets ← "i64 i32"
         results ← "(v§ i64) (v§ i32)"(args.next, args.next + 1)
@@ -112,6 +126,7 @@ fn caller(signed id, string name, string kind) → string {
         block_params ← "(v0 ptr)"
         call ← "(call.indirect (sig (cc c) (params §) (rets i64)) v0 §)"(signature, args.names)
     }
+
     return «(fn fn§ "§" (sig (cc fast) (params §) (rets §)) (block bb0 (params §) § (inst (res §) §) §))»(id, name, params, rets, block_params, args.code, results, call, term)
 }
 

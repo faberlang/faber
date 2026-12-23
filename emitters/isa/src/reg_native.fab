@@ -33,7 +33,9 @@ fn matches(NativeResult result, signed status, string stdout, string stderr_frag
 @ public
 fn host_matches(string arch, string system, string machine) → bool {
     if arch ≡ "aarch64-apple-darwin" then return system ≡ "Darwin\n" and machine ≡ "arm64\n"
+
     if arch ≡ "x86_64-unknown-linux-gnu" then return system ≡ "Linux\n" and machine ≡ "x86_64\n"
+
     return false
 }
 
@@ -50,32 +52,45 @@ fn capture(list<string> args) → NativeResult ⇥ string {
 @ public
 fn run_payload_tokens(string payload, string arch, bool opt_basic, string dir, string entry_object, string runtime_archive, list<string> support_objects, lir.DisplayTokens tokens) → NativeResult ⇥ string {
     if ¬ fs.exists(dir) then throw "native regression scratch directory is missing: §"(dir)
+
     if ¬ fs.exists(entry_object) then throw "native regression entry trampoline is missing: §"(entry_object)
+
     if ¬ fs.exists(runtime_archive) then throw "native regression runtime archive is missing: §"(runtime_archive)
+
     if arch ≢ "aarch64-apple-darwin" and arch ≢ "x86_64-unknown-linux-gnu" {
         throw "unsupported native regression architecture: §"(arch)
     }
+
     let NativeResult machine ← capture(["uname", "-m"])
     let NativeResult system ← capture(["uname", "-s"])
+
     if machine.status ≢ 0 or system.status ≢ 0 {
         throw "cannot determine host platform"
     }
+
     if ¬ host_matches(arch, system.stdout, machine.stdout) then throw "native regression architecture does not match host platform"
+
     let string obj_path ← "§/case.o"(dir)
     let string exe_path ← "§/case"(dir)
     let list<signed> bytes ← object.emit_payload(payload, arch, opt_basic, tokens)
+
     do {
         fs.write_bytes(obj_path, macho.to_b8_list(bytes))
     }
     catch err {
         throw "failed to write native regression object: §"(obj_path)
     }
+
     mut list<string> command ← ["cc", entry_object, obj_path]
+
     for from support_objects let support {
         if ¬ fs.exists(support) then throw "native regression support object is missing: §"(support)
+
         command.append(support)
     }
+
     command.append(runtime_archive)
+
     if arch ≡ "aarch64-apple-darwin" {
         command.append("-Wl,-dead_strip")
         command.append("-framework")
@@ -89,10 +104,13 @@ fn run_payload_tokens(string payload, string arch, bool opt_basic, string dir, s
         command.append("-ldl")
         command.append("-lpthread")
     }
+
     command.append("-o")
     command.append(exe_path)
     let NativeResult linked ← capture(command)
+
     if linked.status ≢ 0 then throw "native regression linker failed: §"(linked.stderr)
+
     return capture([exe_path])
 }
 

@@ -18,11 +18,13 @@ fn payload() → string {
     mut string blocks ← ""
     mut signed next_val ← 0
     mut signed block_id ← 0
+
     for from cases let row {
         blocks ← blocks + "(block bb§ (inst (res (v§ i32)) (const (i32 §))) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i64)) (call fn0 v§ v§)) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb99)))"(block_id, next_val, row[0], next_val + 1, row[1], next_val + 2, next_val, next_val + 1, next_val + 3, row[2], next_val + 4, next_val + 2, next_val + 3, next_val + 4, block_id + 1)
         next_val ← next_val + 5
         block_id ← block_id + 1
     }
+
     blocks ← blocks + "(block bb§ (inst (res (v§ i64)) (const (i64 1311768467463790320))) (inst (res (v§ i64)) (call fn2 v§)) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb99)))"(block_id, next_val, next_val + 1, next_val, next_val + 2, next_val, next_val + 1, next_val + 2, block_id + 1)
     next_val ← next_val + 3
     block_id ← block_id + 1

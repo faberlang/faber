@@ -10,8 +10,10 @@ register-pair frame saves. Bitfield instructions retain their encoded immediates
 fn reg(signed n, bool wide, bool stack) → string {
     if n ≡ 31 {
         if stack then return when wide then "sp" else "wsp"
+
         return when wide then "xzr" else "wzr"
     }
+
     return when wide then "x§"(n) else "w§"(n)
 }
 fn cond(signed n) → string {
@@ -25,40 +27,64 @@ fn decode(signed w) → string {
     let signed rm ← (w ⇒ 16) ∧ 31
     let signed ra ← (w ⇒ 10) ∧ 31
     let bool wide ← w ∧ 0x80000000 ≢ 0
+
     if w ∧ 0xffc003e0 ≡ 0xa98003e0 then return "stp §, §, [sp, #-16]!"(reg(rd, true, false), reg(ra, true, false))
+
     if w ∧ 0xffc003e0 ≡ 0xa8c003e0 then return "ldp §, §, [sp], #16"(reg(rd, true, false), reg(ra, true, false))
+
     if w ∧ 0x3fe0fc00 ≡ 0x0b206000 {
         let string op ← when w ∧ 0x40000000 ≢ 0 then "sub" else "add"
         return "§ §, §, §, uxtx"(op, reg(rd, wide, true), reg(rn, wide, true), reg(rm, wide, false))
     }
+
     if w ≡ 0xd5033bbf then return "dmb ish"
+
     if w ≡ 0xd50339bf then return "dmb ishld"
+
     if w ∧ 0xfffffc00 ≡ 0x38401400 then return "ldrb §, [§], #1"(reg(rd, false, false), reg(rn, true, true))
+
     if w ∧ 0xfffffc00 ≡ 0x38001400 then return "strb §, [§], #1"(reg(rd, false, false), reg(rn, true, true))
+
     if w ∧ 0x7fe0ffe0 ≡ 0x2a2003e0 then return "mvn §, §"(reg(rd, wide, false), reg(rm, wide, false))
+
     let signed base ← w ∧ 0x7fe0fc00
     mut string op ← ""
+
     if base ≡ 0x1a000000 then op ← "adc"
+
     if base ≡ 0x3a000000 then op ← "adcs"
+
     if base ≡ 0x5a000000 then op ← "sbc"
+
     if base ≡ 0x7a000000 then op ← "sbcs"
+
     if base ≡ 0x1ac02000 then op ← "lslv"
+
     if base ≡ 0x1ac02400 then op ← "lsrv"
+
     if base ≡ 0x1ac02800 then op ← "asrv"
+
     if base ≡ 0x1b407c00 then op ← "smulh"
+
     if base ≡ 0x1bc07c00 then op ← "umulh"
+
     if op.length() ≻ 0 then return "§ §, §, §"(op, reg(rd, wide, false), reg(rn, wide, false), reg(rm, wide, false))
+
     if w ∧ 0x7fe00000 ≡ 0x1b000000 {
         op ← when w ∧ 0x8000 ≢ 0 then "msub" else "madd"
         return "§ §, §, §, §"(op, reg(rd, wide, false), reg(rn, wide, false), reg(rm, wide, false), reg(ra, wide, false))
     }
+
     if w ∧ 0x7fe00c00 ≡ 0x1a800000 then return "csel §, §, §, §"(reg(rd, wide, false), reg(rn, wide, false), reg(rm, wide, false), cond((w ⇒ 12) ∧ 15))
+
     if w ∧ 0x7fe00c00 ≡ 0x1a800400 then return "csinc §, §, §, §"(reg(rd, wide, false), reg(rn, wide, false), reg(rm, wide, false), cond((w ⇒ 12) ∧ 15))
+
     if w ∧ 0x1f800000 ≡ 0x13000000 {
         let signed opc ← (w ⇒ 29) ∧ 3
         let list<string> names ← ["sbfm", "bfm", "ubfm", "unknown"]
         return "§ §, §, #§, #§"(names[opc], reg(rd, wide, false), reg(rn, wide, false), (w ⇒ 16) ∧ 63, (w ⇒ 10) ∧ 63)
     }
+
     return ""
 }
 

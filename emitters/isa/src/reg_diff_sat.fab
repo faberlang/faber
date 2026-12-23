@@ -17,24 +17,31 @@ import from "./reg_diff_common" let common
 
 fn width_modulus(signed width) → signed {
     if width ≡ 8 then return 256
+
     if width ≡ 16 then return 65536
+
     return 4294967296
 }
 
 fn input_pairs(signed width) → list<list<signed>> {
     if width ≡ 8 then return [[100, 50], [-100, -50], [0, -128], [10, 20], [-1, 5]]
+
     if width ≡ 16 then return [[30000, 10000], [-30000, -10000], [0, -32768], [10, 20], [-1, 5]]
+
     return [[2147483647, 1], [-2147483648, -1], [0, -2147483648], [10, 20], [-1, 5]]
 }
 
 fn signed_result(string op, signed a, signed b, signed half) → signed {
     mut signed result ← when op ≡ "sadd.sat" then a + b else a - b
+
     if result ≺ -half {
         result ← -half
     }
+
     if result ≽ half {
         result ← half - 1
     }
+
     return result
 }
 
@@ -42,15 +49,19 @@ fn unsigned_result(string op, signed a, signed b, signed modulus, signed half) �
     let signed ua ← when a ≺ 0 then a + modulus else a
     let signed ub ← when b ≺ 0 then b + modulus else b
     mut signed result ← when op ≡ "uadd.sat" then ua + ub else ua - ub
+
     if result ≺ 0 {
         result ← 0
     }
+
     if result ≽ modulus {
         result ← modulus - 1
     }
+
     if result ≽ half {
         result ← result - modulus
     }
+
     return result
 }
 
@@ -58,21 +69,27 @@ fn narrow_rows(string op, signed width) → list<list<signed>> {
     let signed modulus ← width_modulus(width)
     let signed half ← modulus / 2
     mut list<list<signed>> rows ← []
+
     for from input_pairs(width) let pair {
         let signed a ← pair[0]
         let signed b ← pair[1]
         let signed result ← when op ∈ ["sadd.sat", "ssub.sat"] then signed_result(op, a, b, half) else unsigned_result(op, a, b, modulus, half)
         rows.append([a, b, result])
     }
+
     return rows
 }
 
 fn wide_rows(string op) → list<list<signed>> {
     let signed lo ← -9223372036854775808
     let signed hi ← 9223372036854775807
+
     if op ≡ "sadd.sat" then return [[hi, 1, hi], [lo, -1, lo], [0, lo, lo], [10, 20, 30], [-1, 5, 4], [hi, -1, hi - 1]]
+
     if op ≡ "ssub.sat" then return [[hi, 1, hi - 1], [lo, -1, lo + 1], [0, lo, hi], [10, 20, -10], [-1, 5, -6], [hi, -1, hi]]
+
     if op ≡ "uadd.sat" then return [[hi, 1, lo], [lo, -1, -1], [0, lo, lo], [10, 20, 30], [-1, 5, -1], [hi, -1, -1]]
+
     return [[hi, 1, hi - 1], [lo, -1, 0], [0, lo, 0], [10, 20, 0], [-1, 5, -6], [hi, -1, 0]]
 }
 

@@ -32,11 +32,13 @@ fn multiply_overflow(bool unsigned) → string {
     let string op ← when unsigned then "umul.ovf" else "smul.ovf"
     mut string blocks ← ""
     mut signed index ← 0
+
     for from rows let row {
         let signed v ← index * 9
         blocks ← blocks + "(block bb§ (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i64) (v§ i8)) (call fn0 v§ v§)) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i8)) (const (i8 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (inst (res (v§ i8)) (cmp eq v§ v§)) (inst (res (v§ i8)) (bit and v§ v§)) (br v§ (bb§) (bb999)))"(index, v, row[0], v + 1, row[1], v + 2, v + 3, v, v + 1, v + 4, row[2], v + 5, row[3], v + 6, v + 2, v + 4, v + 7, v + 3, v + 5, v + 8, v + 6, v + 7, v + 8, index + 1)
         index ← index + 1
     }
+
     let signed final ← index * 9 + 10
     blocks ← blocks + "(block bb§ (inst (res (v§ i32)) (const (i32 0))) (ret v§)) (block bb999 (inst (res (v§ i32)) (const (i32 1))) (ret v§))"(index, final, final, final + 1, final + 1)
     return «(lir (schema 1) (name "mul_overflow") (entries (entry main "main" fn1)) (functions (fn fn0 "subject" (sig (cc fast) (params i64 i64) (rets i64 i8)) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64) (v3 i8)) (int.ovf § v0 v1)) (ret v2 v3))) (fn fn1 "main" (sig (cc fast) (params) (rets i32)) §)))»(op, blocks)
@@ -47,11 +49,13 @@ fn shift_select() → string {
     let list<list<signed>> rows ← [[-16, 2, 1, -4], [-16, 2, 0, 4611686018427387900], [1024, 3, 1, 128]]
     mut string blocks ← ""
     mut signed index ← 0
+
     for from rows let row {
         let signed v ← index * 6
         blocks ← blocks + "(block bb§ (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i8)) (const (i8 §))) (inst (res (v§ i64)) (call fn0 v§ v§ v§)) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))"(index, v, row[0], v + 1, row[1], v + 2, row[2], v + 3, v, v + 1, v + 2, v + 4, row[3], v + 5, v + 3, v + 4, v + 5, index + 1)
         index ← index + 1
     }
+
     let signed final ← index * 6
     blocks ← blocks + "(block bb§ (inst (res (v§ i32)) (const (i32 0))) (ret v§)) (block bb999 (inst (res (v§ i32)) (const (i32 1))) (ret v§))"(index, final, final, final + 1, final + 1)
     return «(lir (schema 1) (name "shift_select") (entries (entry main "main" fn1)) (functions (fn fn0 "subject" (sig (cc fast) (params i64 i64 i8) (rets i64)) (block bb0 (params (v0 i64) (v1 i64) (v2 i8)) (inst (res (v3 i64)) (bit ashr v0 v1)) (inst (res (v4 i64)) (bit lshr v0 v1)) (inst (res (v5 i64)) (select v2 v3 v4)) (ret v5))) (fn fn1 "main" (sig (cc fast) (params) (rets i32)) §)))»(blocks)

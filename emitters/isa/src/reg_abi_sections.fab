@@ -20,7 +20,9 @@ fn section_data() → string {
 @ public
 fn entry_program(signed result) → string {
     let string template ← «(lir (schema 1) (name "entry_test")↵      (entries (entry main "main" fn0))↵      (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets i64))↵        (block bb0 (params (v0 ptr))↵          (inst (res (v1 i64)) (const (i64 @RESULT@)))↵          (ret v1)))))»
+
     if result ≽ 0 then return template.replace("@RESULT@", "+§"(result))
+
     return template.replace("@RESULT@", "§"(result))
 }
 

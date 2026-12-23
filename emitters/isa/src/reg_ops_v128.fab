@@ -24,31 +24,37 @@ fn check_int(mut list<string> out, mut list<string> checks, signed id, string ty
 fn finish(signed id, list<string> out, list<string> checks) → string {
     mut list<string> rest ← []
     mut string accumulator ← checks[0]
+
     for range 1 ‥ checks.length() let i {
         let string result ← "v§"(500 + i)
         rest.append("(inst (res (§ i8)) (bit and § §))"(result, accumulator, checks[i]))
         accumulator ← result
     }
+
     return «(fn fn§ "vector_check_§" (sig (cc fast) (params) (rets i8)) (slots (slot s0 local (size 128) (align 16))) (block bb0 § § (ret §)))»(id, id, out.join(" "), rest.join(" "), accumulator)
 }
 
 fn copy_case() → string {
     mut list<string> out ← ["(inst (res (v0 ptr)) (stack.addr s0))", "(inst (res (v1 i64)) (const (i64 +32)))", "(inst (res (v2 ptr)) (ptr.add v0 v1))"]
     mut list<string> checks ← []
+
     for exclusive 32 let i {
         let signed value ← (i * 7 + 13) % 256
         let signed byte ← when value ≻ 127 then value - 256 else value
         store_int(mut out, 10 + i, "i8", "§"(byte), "v0", i)
         store_int(mut out, 50 + i, "i8", "-86", "v2", i)
     }
+
     out.append("(inst (res) (call fn0 v0 v2))")
     check_int(mut out, mut checks, 100, "i8", "-86", "v2", 4)
     check_int(mut out, mut checks, 103, "i8", "-86", "v2", 21)
+
     for exclusive 16 let i {
         let signed value ← ((i + 3) * 7 + 13) % 256
         let signed byte ← when value ≻ 127 then value - 256 else value
         check_int(mut out, mut checks, 110 + 3 * i, "i8", "§"(byte), "v2", i + 5)
     }
+
     return finish(5, out, checks)
 }
 
@@ -57,17 +63,21 @@ fn select_case(signed id, signed cond, signed swaps, list<string> first, list<st
     mut list<string> checks ← []
     let list<string> a ← ["10", "-20", "30", "-40"]
     let list<string> b ← ["100", "200", "300", "400"]
+
     for exclusive 4 let i {
         store_int(mut out, 10 + i, "i32", a[i], "v0", i * 4)
         store_int(mut out, 20 + i, "i32", b[i], "v0", 16 + i * 4)
     }
+
     out.append("(inst (res (v30 v128.i32)) (load v128.i32 v0 0 natural)) (inst (res (v31 v128.i32)) (load v128.i32 v0 16 natural))")
     out.append("(inst (res (v32 i8)) (const (i8 §))) (inst (res (v33 i64)) (const (i64 §)))"(cond, swaps))
     out.append("(inst (res (v34 v128.i32) (v35 v128.i32)) (call fn1 v30 v31 v32 v33)) (inst (res) (store v0 32 v34 natural)) (inst (res) (store v0 48 v35 natural))")
+
     for exclusive 4 let i {
         check_int(mut out, mut checks, 100 + 3 * i, "i32", first[i], "v0", 32 + i * 4)
         check_int(mut out, mut checks, 120 + 3 * i, "i32", second[i], "v0", 48 + i * 4)
     }
+
     return finish(id, out, checks)
 }
 
@@ -94,11 +104,13 @@ fn spilled_case() → string {
     out.append("(inst (res (v7 v128.f64)) (load v128.f64 v0 0 natural)) (inst (res (v8 v128.f32)) (load v128.f32 v0 0 natural)) (inst (res (v9 v128.i64)) (load v128.i64 v0 0 natural)) (inst (res (v10 v128.f64)) (load v128.f64 v0 16 natural)) (inst (res (v11 v128.f64)) (load v128.f64 v0 32 natural))")
     out.append("(inst (res (v12 i32)) (const (i32 0))) (inst (res (v13 i32)) (const (i32 1)))")
     out.append("(inst (res (v14 v128.f64)) (call fn3 v7 v7 v8 v9 v12 v7 v7 v7 v7 v10 v11)) (inst (res (v15 v128.f64)) (call fn3 v7 v7 v8 v9 v13 v7 v7 v7 v7 v10 v11)) (inst (res) (store v0 48 v14 natural)) (inst (res) (store v0 64 v15 natural))")
+
     for exclusive 4 let i {
         let signed id ← 100 + i * 3
         out.append("(inst (res (v§ i64)) (load i64 v0 § natural)) (inst (res (v§ i64)) (load i64 v0 § natural)) (inst (res (v§ i8)) (cmp eq v§ v§))"(id, 16 + i * 8, id + 1, 48 + i * 8, id + 2, id, id + 1))
         checks.append("v§"(id + 2))
     }
+
     return finish(11, out, checks)
 }
 

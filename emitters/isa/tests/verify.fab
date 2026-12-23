@@ -69,26 +69,33 @@ fn capture(list<string> args, string input) → Result {
 @ public
 fn has_bytes(list<b8> haystack, list<b8> needle) → bool {
     if needle.length() ≡ 0 then return true
+
     if haystack.length() ≺ needle.length() then return false
+
     for range 0 ‥ haystack.length() - needle.length() + 1 let i {
         mut bool equal ← true
+
         for range 0 ‥ needle.length() let j {
             if haystack[i + j] ↦ u8 ≢ needle[j] ↦ u8 {
                 equal ← false
                 break
             }
         }
+
         if equal then return true
     }
+
     return false
 }
 
 @ public
 fn starts_with(list<b8> data, list<b8> prefix) → bool {
     if data.length() ≺ prefix.length() then return false
+
     for range 0 ‥ prefix.length() let i {
         if data[i] ↦ u8 ≢ prefix[i] ↦ u8 then return false
     }
+
     return true
 }
 
@@ -96,6 +103,7 @@ fn validate_caps(string plugin) → void {
     let Result result ← capture([plugin, "capabilities"], "")
     assert result.status ≡ 0
     let string text ↤ result.stdout ⊥ ""
+
     do {
         let json doc ← json.parse(text)
         let value root ↤ doc
@@ -112,6 +120,7 @@ fn validate_caps(string plugin) → void {
         let list<value> features ↤ (value.get(tier, "features")) ⊥ []
         let list<string> expected ← ["atomics-v1", "float-32-v1", "float-64-v1", "fma-v1", "func-addr-v1", "i128-arith-v1", "int-64-v1", "int-div-v1", "mul-ovf-64-v1", "multi-return-v1", "saturating-arith-v1", "simd-128-v1"]
         assert features.length() ≡ expected.length()
+
         for range 0 ‥ expected.length() let i {
             assert features[i] ↦ string ⊥ "" ≡ expected[i]
         }
@@ -123,14 +132,17 @@ fn validate_caps(string plugin) → void {
 
 fn refusal(string plugin, Refusal case) → void {
     let Result result ← capture([plugin, "emit", "--arch", "x86_64-unknown-linux-gnu"], case.input)
+
     if result.status ≢ 2 or result.stdout.length() ≢ 0 {
         panic "refusal §: status §, stderr §"(case.name, result.status, result.stderr)
     }
+
     do {
         let json doc ← json.parse(result.stderr)
         let value root ↤ doc
         let string issue ↤ (value.get(root, "issue")) ⊥ ""
         let string message ↤ (value.get(root, "message")) ⊥ ""
+
         if issue ≢ "isa_unsupported_lir" or ¬ message.contains(case.message) {
             panic "refusal §: §"(case.name, result.stderr)
         }
@@ -142,14 +154,17 @@ fn refusal(string plugin, Refusal case) → void {
 
 fn check_refusals(string plugin, string fixture) → void {
     let list<Refusal> cases ← [Refusal { name ← "schema-2", input ← fixture.replace("(schema 1)", "(schema 2)"), message ← "expected 1" }, Refusal { name ← "format-2", input ← fixture.replace("(schema 1)", "(format 2) (requires ())"), message ← "format version 2" }, Refusal { name ← "format-missing-requires", input ← «(lir (format 1) (name "n"))», message ← "expected `(requires" }, Refusal { name ← "schema-with-requires", input ← «(lir (schema 1) (requires ()) (name "n"))», message ← "unexpected header field `requires`" }, Refusal { name ← "format-unsorted-requires", input ← «(lir (format 1) (requires (simd-128-v1 fma-v1)) (name "n"))», message ← "unsorted feature tag" }, Refusal { name ← "format-unsupported-feature", input ← «(lir (format 1) (requires (future-feature-v99)) (name "n") (functions))», message ← "unsupported LIR required feature(s)" }, Refusal { name ← "legacy-target", input ← «(lir (schema 1) (name "n") (target "aarch64-apple-darwin"))», message ← "legacy LIR" }, Refusal { name ← "validation-undef", input ← «(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i32)) (block bb0 (inst (res (v1 i32)) (bitnot v0)) (ret v1)))))», message ← "undefined or non-dominating" }, Refusal { name ← "i128-const-overflow", input ← «(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets i128)) (block bb0 (inst (res (v0 i128)) (const (i128 +170141183460469231731687303715884105728))) (ret v0)))))», message ← "integer out of range" }, Refusal { name ← "unsupported-atomic-i128", input ← «(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params ptr) (rets i128)) (block bb0 (params (v0 ptr)) (inst (res (v1 i128)) (atomic.load i128 v0 +0 relaxed)) (ret v1)))))», message ← "malformed op" }, Refusal { name ← "unsupported-data-section", input ← «(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (section ".isr_vector") (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))», message ← ".isr_vector" }, Refusal { name ← "invalid-fn-section", input ← «(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section "bad section") (block bb0 (ret)))))», message ← "invalid linker section name" }, Refusal { name ← "duplicate-main", input ← «(lir (schema 1) (name "n") (entries (entry main "a" fn0) (entry main "b" fn0)) (functions (fn fn0 "m" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))», message ← "multiple main entries" }, Refusal { name ← "bad-main-param", input ← «(lir (schema 1) (name "n") (entries (entry main "main" fn0)) (functions (fn fn0 "m" (sig (cc fast) (params i64) (rets)) (block bb0 (params (v0 i64)) (ret)))))», message ← "unsupported main entry parameter" }, Refusal { name ← "bad-main-ret", input ← «(lir (schema 1) (name "n") (entries (entry main "main" fn0)) (functions (fn fn0 "m" (sig (cc fast) (params) (rets i8)) (block bb0 (inst (res (v0 i8)) (const (i8 +0))) (ret v0)))))», message ← "unsupported main entry return type" }]
+
     for from cases let case {
         refusal(plugin, case)
     }
 
     mut string large ← «(lir (schema 1) (name "n") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets i32)) (block bb0 (params (v0 i32)) (jmp (bb1))) »
+
     for range 1 ‥ 299 let i {
         large ← large + "(block bb§ (jmp (bb§))) "(i, i + 1)
     }
+
     large ← large + "(block bb299 (inst (res (v1 i32)) (bitnot v999)) (ret v1)))))"
     refusal(plugin, Refusal { name ← "validation-large-dom-undef", input ← large, message ← "undefined or non-dominating" })
 }
@@ -160,12 +175,15 @@ fn check_objects(string plugin, string fixture) → void {
     let string sectioned ← fixture.replace(signature, signature + "\n      (section \".ramfunc\")")
     let string data_section ← «(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (section ".isr_vector") (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))»
     let list<string> archs ← ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
+
     for from archs let arch {
         for from ["none", "basic"] let opt {
             let Result base ← capture([plugin, "emit", "--arch", arch, "--opt", opt], fixture)
+
             if base.status ≢ 0 {
                 panic "emit § §: §"(arch, opt, base.stderr)
             }
+
             if arch ≡ "aarch64-apple-darwin" {
                 assert starts_with(base.stdout, |cf fa ed fe|)
                 assert has_bytes(base.stdout, "__text" ↦ list<b8>)
@@ -174,6 +192,7 @@ fn check_objects(string plugin, string fixture) → void {
                 assert starts_with(base.stdout, |7f 45 4c 46|)
                 assert has_bytes(base.stdout, ".text" ↦ list<b8>)
             }
+
             let string canonical ← fixture.replace("(schema 1)", "(format 1) (requires (int-64-v1 multi-return-v1))")
             let Result canon ← capture([plugin, "emit", "--arch", arch, "--opt", opt], canonical)
             assert canon.status ≡ 0
@@ -183,6 +202,7 @@ fn check_objects(string plugin, string fixture) → void {
             assert section.status ≡ 2
             assert section.stdout.length() ≡ 0
             assert section.stderr.contains("fn0") and section.stderr.contains(".ramfunc")
+
             do {
                 let value details ↤ json.parse(section.stderr)
                 assert value.get(details, "kind") ↦ string ⊥ "" ≡ "refusal"
@@ -191,10 +211,12 @@ fn check_objects(string plugin, string fixture) → void {
             catch err {
                 panic "invalid function section refusal JSON"
             }
+
             let Result data ← capture([plugin, "emit", "--arch", arch, "--opt", opt], data_section)
             assert data.status ≡ 2
             assert data.stdout.length() ≡ 0
             assert data.stderr.contains("data0") and data.stderr.contains(".isr_vector")
+
             do {
                 let value details ↤ json.parse(data.stderr)
                 assert value.get(details, "kind") ↦ string ⊥ "" ≡ "refusal"
@@ -214,66 +236,84 @@ fn tool_available(string tool) → bool {
 fn symbols(string path) → map<string, string> {
     let string tool ← when tool_available("llvm-nm") then "llvm-nm" else "nm"
     let Result result ← capture([tool, "-P", path], "")
+
     if result.status ≢ 0 {
         panic "nm failed: §"(result.stderr)
     }
+
     let string output ↤ result.stdout ⊥ ""
     mut map<string, string> found ← {}
+
     for from output.split("\n") let line {
         mut list<string> fields ← []
+
         for from line.split(" ") let field {
             if field ≢ "" {
                 fields.append(field)
             }
         }
+
         if fields.length() ≽ 2 {
             found[fields[0]] ← fields[1]
         }
     }
+
     return found
 }
 
 fn check_entry_symbols(string plugin, string directory) → void {
     let list<EntryCase> cases ← entry_cases()
+
     for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
         let bool apple ← arch ≡ "aarch64-apple-darwin"
         let string prefix ← when apple then "_" else ""
+
         for from ["none", "basic"] let opt {
             for from cases let case {
                 let Result object ← capture([plugin, "emit", "--arch", arch, "--opt", opt], case.payload)
+
                 if object.status ≢ 0 {
                     panic "entry emit § §: §"(arch, opt, object.stderr)
                 }
+
                 let string path ← fs.join([directory, "entry-§-§-§.o"(case.name, arch, opt)])
+
                 do {
                     fs.write_bytes(path, object.stdout)
                 }
                 catch err {
                     panic "cannot write object"
                 }
+
                 let map<string, string> names ← symbols(path)
                 assert ¬ ("main" ∈ names)
                 assert ¬ ("_main" ∈ names)
                 assert names[prefix + "__faber_program_entry_v1"] ≡ "T"
                 assert names[prefix + "__faber_entry_body"] ≡ "t"
                 assert names[prefix + "__faber_clif_v1_set_display_tokens"] ≡ "U"
+
                 if case.has_return {
                     assert names[prefix + "__faber_clif_v1_trap"] ≡ "U"
                 }
+
                 if case.name ≡ "user_export_named_main" {
                     assert names[prefix + "faber_user_main"] ≡ "T"
                 }
+
                 if case.name ≡ "user_fn_named_write" {
                     assert ¬ ("write" ∈ names) and ¬ ("_write" ∈ names)
                     assert names[prefix + "faber_fn_write"] ≡ "t"
                 }
+
                 if tool_available("llvm-objdump") {
                     let Result dis ← capture(["llvm-objdump", "-dr", path], "")
                     assert dis.status ≡ 0
                     let string text ↤ dis.stdout ⊥ ""
+
                     if apple {
                         assert text.contains("ARM64_RELOC_BRANCH26\t___faber_clif_v1_set_display_tokens")
                         assert text.contains("ARM64_RELOC_BRANCH26\t___faber_entry_body")
+
                         if case.has_return {
                             assert text.contains("ARM64_RELOC_BRANCH26\t___faber_clif_v1_trap")
                         }
@@ -281,6 +321,7 @@ fn check_entry_symbols(string plugin, string directory) → void {
                     else {
                         assert text.contains("R_X86_64_PLT32\t__faber_clif_v1_set_display_tokens-0x4")
                         assert text.contains("R_X86_64_PLT32\t__faber_entry_body-0x4")
+
                         if case.has_return {
                             assert text.contains("R_X86_64_PLT32\t__faber_clif_v1_trap-0x4")
                             assert text.contains("cmpq\t$0xff, %rax")
@@ -296,20 +337,25 @@ fn check_entry_symbols(string plugin, string directory) → void {
 
 fn check_trap_symbols(string plugin, string directory) → void {
     let string source ← «(lir (schema 1) (name "trap_store_overflow") (entries (entry main "main" fn0)) (functions (fn fn0 "main" (sig (cc fast) (params) (rets)) (block bb0 (trap store-overflow 7)))))»
+
     for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
         let bool apple ← arch ≡ "aarch64-apple-darwin"
         let string prefix ← when apple then "_" else ""
         let Result object ← capture([plugin, "emit", "--arch", arch], source)
+
         if object.status ≢ 0 {
             panic "trap emit §: §"(arch, object.stderr)
         }
+
         let string path ← fs.join([directory, "trap-§.o"(arch)])
+
         do {
             fs.write_bytes(path, object.stdout)
         }
         catch err {
             panic "cannot write trap object"
         }
+
         let map<string, string> names ← symbols(path)
         assert names[prefix + "__faber_rt_v1_trap_kind_site"] ≡ "U"
         assert ¬ (prefix + "faber_rt_v1_trap" ∈ names)
@@ -322,42 +368,52 @@ fn check_name_collisions(string plugin, string fixture, string directory) → vo
     let string lib_doc ← «(lir (schema 1) (name "prefixed_import_lib") (imports (import imp0 "faber_fn_write" (sig (cc c) (params i32) (rets i64))) (import imp1 "write" (sig (cc c) (params i32) (rets i64)))) (entries (entry export "call_both" fn1)) (functions (fn fn0 "write" (sig (cc fast) (params) (rets i64)) (block bb0 (inst (res (v0 i64)) (const (i64 +2))) (ret v0))) (fn fn1 "call_both" (sig (cc fast) (params i32) (rets i64)) (block bb0 (params (v0 i32)) (inst (res (v1 i64)) (call.import imp0 v0)) (inst (res (v2 i64)) (call.import imp1 v0)) (inst (res (v3 i64)) (call fn0)) (inst (res (v4 i64)) (int add v1 v2)) (inst (res (v5 i64)) (int add v4 v3)) (ret v5)))))»
     let string reserved ← «(lir (schema 1) (name "helper_before_export") (imports (import imp0 "write" (sig (cc c) (params i32) (rets i64)))) (entries (entry export "faber_fn_write" fn2)) (functions (fn fn1 "write" (sig (cc fast) (params) (rets i64)) (block bb0 (inst (res (v0 i64)) (const (i64 +3))) (ret v0))) (fn fn2 "faber_fn_write" (sig (cc fast) (params i32) (rets i64)) (block bb0 (params (v0 i32)) (inst (res (v1 i64)) (call.import imp0 v0)) (inst (res (v2 i64)) (call fn1)) (inst (res (v3 i64)) (int add v1 v2)) (ret v3)))))»
     let list<CollisionCase> cases ← [CollisionCase { name ← "import-collide", payload ← imported, imported ← "write", local ← "faber_fn_write", exported ← "call_both", check_relocs ← false, missing_write ← false, check_unique ← false }, CollisionCase { name ← "prefixed-import-main", payload ← main_doc, imported ← "faber_fn_write", local ← "faber_fn_write_fn1", exported ← "__faber_program_entry_v1", check_relocs ← true, missing_write ← true, check_unique ← false }, CollisionCase { name ← "prefixed-import-lib", payload ← lib_doc, imported ← "faber_fn_write", local ← "faber_fn_write_fn0", exported ← "call_both", check_relocs ← true, missing_write ← false, check_unique ← false }, CollisionCase { name ← "helper-before-export", payload ← reserved, imported ← "write", local ← "faber_fn_write_fn1", exported ← "faber_fn_write", check_relocs ← true, missing_write ← false, check_unique ← true }]
+
     for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
         let bool apple ← arch ≡ "aarch64-apple-darwin"
         let string prefix ← when apple then "_" else ""
         let Result basic ← capture([plugin, "emit", "--arch", arch], fixture)
         assert basic.status ≡ 0
         let string base_path ← fs.join([directory, "base-symbols-§.o"(arch)])
+
         do {
             fs.write_bytes(base_path, basic.stdout)
         }
         catch err {
             panic "cannot write base object"
         }
+
         let map<string, string> base_names ← symbols(base_path)
         assert base_names[prefix + "add_checked"] ≡ "T"
         assert ¬ ("main" ∈ base_names) and ¬ ("_main" ∈ base_names)
         assert ¬ ("__faber_program_entry_v1" ∈ base_names) and ¬ ("___faber_program_entry_v1" ∈ base_names)
+
         for from cases let case {
             let Result object ← capture([plugin, "emit", "--arch", arch], case.payload)
+
             if object.status ≢ 0 {
                 panic "symbol case § §: §"(case.name, arch, object.stderr)
             }
+
             let string path ← fs.join([directory, "§-§.o"(case.name, arch)])
+
             do {
                 fs.write_bytes(path, object.stdout)
             }
             catch err {
                 panic "cannot write symbol object"
             }
+
             let map<string, string> names ← symbols(path)
             let string imp ← prefix + case.imported
             let string local ← prefix + case.local
             let string exp ← prefix + case.exported
             assert names[imp] ≡ "U" and names[local] ≡ "t" and names[exp] ≡ "T"
+
             if case.missing_write {
                 assert ¬ ("write" ∈ names) and ¬ ("_write" ∈ names)
             }
+
             if case.check_unique {
                 let string tool ← when tool_available("llvm-nm") then "llvm-nm" else "nm"
                 let Result listing ← capture([tool, "-P", path], "")
@@ -365,16 +421,20 @@ fn check_name_collisions(string plugin, string fixture, string directory) → vo
                 let string text ↤ listing.stdout ⊥ ""
                 mut signed local_count ← 0
                 mut signed export_count ← 0
+
                 for from text.split("\n") let line {
                     if line.starts_with(local + " ") {
                         local_count ↑
                     }
+
                     if line.starts_with(exp + " ") {
                         export_count ↑
                     }
                 }
+
                 assert local_count ≡ 1 and export_count ≡ 1
             }
+
             if case.check_relocs and tool_available("llvm-objdump") {
                 let Result dis ← capture(["llvm-objdump", "-dr", path], "")
                 assert dis.status ≡ 0
@@ -391,36 +451,46 @@ fn check_name_collisions(string plugin, string fixture, string directory) → vo
 fn check_token_objects(string plugin, string directory) → void {
     let string source ← entry_doc("tok_test", " ptr", " (params (v0 ptr))", " i64", "(inst (res (v1 i64)) (const (i64 +19))) (ret v1)", "", "")
     let list<TokenCase> cases ← [TokenCase { name ← "default_en", flags ← [] }, TokenCase { name ← "latin", flags ← ["--token-true", "verum", "--token-false", "falsum", "--token-none", "nihil", "--token-tuple", "iuncta"] }, TokenCase { name ← "utf8_ja", flags ← ["--token-true", "真", "--token-false", "仮", "--token-none", "無", "--token-tuple", "組"] }, TokenCase { name ← "empty_token", flags ← ["--token-true", "", "--token-false", "f", "--token-none", "n", "--token-tuple", "t"] }]
+
     for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
         let bool apple ← arch ≡ "aarch64-apple-darwin"
         let string prefix ← when apple then "_" else ""
+
         for from ["none", "basic"] let opt {
             for from cases let case {
                 mut list<string> args ← [plugin, "emit", "--arch", arch, "--opt", opt]
+
                 for from case.flags let flag {
                     args.append(flag)
                 }
+
                 let Result object ← capture(args, source)
+
                 if object.status ≢ 0 {
                     panic "tokens § § §: §"(case.name, arch, opt, object.stderr)
                 }
+
                 let string path ← fs.join([directory, "token-§-§-§.o"(case.name, arch, opt)])
+
                 do {
                     fs.write_bytes(path, object.stdout)
                 }
                 catch err {
                     panic "cannot write token object"
                 }
+
                 let map<string, string> names ← symbols(path)
                 assert ¬ ("main" ∈ names) and ¬ ("_main" ∈ names)
                 assert names[prefix + "__faber_program_entry_v1"] ≡ "T"
                 assert names[prefix + "__faber_entry_body"] ≡ "t"
                 assert names[prefix + "__faber_clif_v1_set_display_tokens"] ≡ "U"
                 assert names[prefix + "__faber_clif_v1_trap"] ≡ "U"
+
                 if tool_available("llvm-objdump") {
                     let Result dis ← capture(["llvm-objdump", "-dr", path], "")
                     assert dis.status ≡ 0
                     let string text ↤ dis.stdout ⊥ ""
+
                     if apple {
                         for from ["___faber_clif_v1_set_display_tokens", "___faber_entry_body", "___faber_clif_v1_trap"] let symbol {
                             assert text.contains("ARM64_RELOC_BRANCH26\t" + symbol)
@@ -430,6 +500,7 @@ fn check_token_objects(string plugin, string directory) → void {
                         for from ["__faber_clif_v1_set_display_tokens", "__faber_entry_body", "__faber_clif_v1_trap"] let symbol {
                             assert text.contains("R_X86_64_PLT32\t§-0x4"(symbol))
                         }
+
                         assert text.contains("cmpq\t$0xff, %rax") and text.contains("ja\t") and text.contains("ud2")
                     }
                 }
@@ -442,19 +513,25 @@ fn disassembly_for(string text, string symbol) → string {
     let string marker ← "<§>:"(symbol)
     mut bool found ← false
     mut string body ← ""
+
     for from text.split("\n") let line {
         if ¬ found {
             if line.contains(marker) {
                 found ← true
             }
+
             continue
         }
+
         if line.trim() ≡ "" then break
+
         body ← "§§\n"(body, line)
     }
+
     if ¬ found {
         panic "missing disassembly for §"(symbol)
     }
+
     return body
 }
 
@@ -473,46 +550,58 @@ fn check_wide_returns(string plugin, string root, string directory) → void {
     let string readme ← fs.read_file<string>(fs.join([root, "README.md"])) ⊥ ""
     assert readme.contains("internal-only") and readme.contains("C-ABI compatible")
     let string source ← «+++ sexp lir↵(lir (schema 1) (name "cc_fast_wide_return")↵  (entries (entry export "wide_i128_pair" fn0) (entry export "wide_i128_byte" fn1))↵  (functions↵    (fn fn0 "wide_i128_pair" (sig (cc fast) (params) (rets i128 i128))↵      (block bb0 (inst (res (v0 i128)) (const (i128 +1))) (inst (res (v1 i128)) (const (i128 +2))) (ret v0 v1)))↵    (fn fn1 "wide_i128_byte" (sig (cc fast) (params) (rets i128 i8))↵      (block bb0 (inst (res (v0 i128)) (const (i128 +3))) (inst (res (v1 i8)) (const (i8 +7))) (ret v0 v1)))))»
+
     for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
         let bool apple ← arch ≡ "aarch64-apple-darwin"
         let string prefix ← when apple then "_" else ""
+
         for from ["none", "basic"] let opt {
             let Result object ← capture([plugin, "emit", "--arch", arch, "--opt", opt], source)
+
             if object.status ≢ 0 {
                 panic "wide return emit § §: §"(arch, opt, object.stderr)
             }
+
             let string path ← fs.join([directory, "wide-§-§.o"(arch, opt)])
+
             do {
                 fs.write_bytes(path, object.stdout)
             }
             catch err {
                 panic "cannot write wide return object"
             }
+
             let map<string, string> names ← symbols(path)
             assert names[prefix + "wide_i128_pair"] ≡ "T"
             assert names[prefix + "wide_i128_byte"] ≡ "T"
+
             if tool_available("llvm-objdump") {
                 let Result dis ← capture(["llvm-objdump", "-dr", path], "")
                 assert dis.status ≡ 0
                 let string text ↤ dis.stdout ⊥ ""
                 let string pair ← disassembly_for(text, prefix + "wide_i128_pair")
                 let string byte ← disassembly_for(text, prefix + "wide_i128_byte")
+
                 if apple {
                     for from ["x0", "x1", "x2", "x3"] let reg {
                         assert matches_register(pair, reg)
                     }
+
                     for from ["x0", "x1", "x2"] let reg {
                         assert matches_register(byte, reg)
                     }
+
                     assert ¬ matches_register(byte, "x3")
                 }
                 else {
                     for from ["%rax", "%rdx", "%rcx", "%r8"] let reg {
                         assert matches_register(pair, reg)
                     }
+
                     for from ["%rax", "%rdx", "%rcx"] let reg {
                         assert matches_register(byte, reg)
                     }
+
                     assert ¬ matches_register(byte, "%r8")
                 }
             }
@@ -523,28 +612,36 @@ fn check_wide_returns(string plugin, string root, string directory) → void {
 fn check_instruction_objects(string plugin, string root, string directory) → void {
     let list<FixtureCheck> cases ← [FixtureCheck { name ← "fma", file ← "fma.lir", x86_instructions ← ["vfmadd213ss", "vfmadd213sd"] }, FixtureCheck { name ← "atomic", file ← "atomic.lir", x86_instructions ← ["xaddl", "xchgq", "cmpxchgq"] }, FixtureCheck { name ← "v128", file ← "v128.lir", x86_instructions ← ["movdqu"] }, FixtureCheck { name ← "call-indirect-matrix", file ← "call-indirect-matrix.lir", x86_instructions ← ["callq\t*%r11"] }]
     let bool have_objdump ← tool_available("llvm-objdump")
+
     for from cases let case {
         let string payload ← fs.read_file<string>(fs.join([root, "tests", "fixtures", case.file])) ⊥ ""
+
         if payload ≡ "" {
             panic "missing instruction fixture §"(case.file)
         }
+
         for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
             for from ["none", "basic"] let opt {
                 let Result object ← capture([plugin, "emit", "--arch", arch, "--opt", opt], payload)
+
                 if object.status ≢ 0 {
                     panic "§ § §: §"(case.name, arch, opt, object.stderr)
                 }
+
                 if arch ≡ "x86_64-unknown-linux-gnu" and have_objdump {
                     let string path ← fs.join([directory, "§-§-§.o"(case.name, arch, opt)])
+
                     do {
                         fs.write_bytes(path, object.stdout)
                     }
                     catch err {
                         panic "cannot write instruction object"
                     }
+
                     let Result dis ← capture(["llvm-objdump", "-dr", path], "")
                     assert dis.status ≡ 0
                     let string text ↤ dis.stdout ⊥ ""
+
                     for from case.x86_instructions let needle {
                         if ¬ text.contains(needle) {
                             panic "missing § in § §"(needle, case.name, opt)
@@ -559,22 +656,31 @@ fn check_instruction_objects(string plugin, string root, string directory) → v
 fn check_abi_objects(string plugin, string root, string directory) → void {
     let list<string> fixtures ← ["abi-spilled-int.lir", "abi-spilled-mixed.lir", "abi-large-frames.lir", "abi-c-interop.lir"]
     let bool have_objdump ← tool_available("llvm-objdump")
+
     for from fixtures let fixture {
         let string payload ← fs.read_file<string>(fs.join([root, "tests", "fixtures", fixture])) ⊥ ""
+
         if payload ≡ "" then panic "missing ABI fixture §"(fixture)
+
         for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
             for from ["none", "basic"] let opt {
                 let Result object ← capture([plugin, "emit", "--arch", arch, "--opt", opt], payload)
+
                 if object.status ≢ 0 then panic "ABI § § §: §"(fixture, arch, opt, object.stderr)
+
                 if fixture ≡ "abi-large-frames.lir" then assert object.stdout.length() ≺ 8192
+
                 if arch ≡ "x86_64-unknown-linux-gnu" and have_objdump and (fixture ≡ "abi-spilled-int.lir" or fixture ≡ "abi-c-interop.lir") {
                     let string path ← fs.join([directory, "§-§-§.o"(fixture, arch, opt)])
+
                     do { fs.write_bytes(path, object.stdout) }
                     catch err { panic "cannot write ABI object" }
+
                     let Result dis ← capture(["llvm-objdump", "-dr", path], "")
                     assert dis.status ≡ 0
                     let string text ← dis.stdout ↦ string ⊥ ""
                     let list<string> needles ← when fixture ≡ "abi-spilled-int.lir" then ["0x10(%rbp)", "0x18(%rbp)", "0x20(%rbp)", "0x28(%rbp)", "0x30(%rbp)", "0x38(%rbp)", "(%rsp)", "0x28(%rsp)"] else ["R_X86_64_PLT32\tc_mixed_sum-0x4", "callq\t*%r11", "movl\t$0x8, %eax", "(%rsp)", "0x8(%rsp)", "0x10(%rsp)", "0x48(%rsp)"]
+
                     for from needles let needle {
                         if ¬ text.contains(needle) then panic "missing § in ABI § §"(needle, fixture, opt)
                     }
@@ -586,37 +692,47 @@ fn check_abi_objects(string plugin, string root, string directory) → void {
 
 fn check_data_objects(string plugin, string root, string directory) → void {
     let string fixture ← fs.read_file<string>(fs.join([root, "tests", "fixtures", "func-addr-globals.lir"])) ⊥ ""
+
     if fixture ≡ "" {
         panic "missing func-addr-globals fixture"
     }
+
     let string canonical ← fixture.replace("(schema 1)", "(format 1) (requires (func-addr-v1 int-64-v1))")
     let string aligned ← «+++ sexp lir↵(lir (schema 1) (name "aligned_data")↵  (data (obj data0 "ro_pad" (align 1) (readonly #true) (bytes 1))↵        (obj data1 "ro32" (align 32) (readonly #true) (bytes 8 7 6 5 4 3 2 1))↵        (obj data2 "rw_pad" (align 1) (readonly #false) (bytes 2))↵        (obj data3 "rw32" (align 32) (readonly #false) (bytes 24 23 22 21 20 19 18 17))↵        (obj data4 "bss_pad" (align 1) (readonly #false) (bytes 0))↵        (obj data5 "bss64" (align 64) (readonly #false) (bytes 0 0 0 0 0 0 0 0)))↵  (entries (entry export "get_ro32" fn0) (entry export "get_rw32" fn1) (entry export "get_bss64" fn2))↵  (functions↵    (fn fn0 "get_ro32" (sig (cc fast) (params) (rets ptr)) (block bb0 (inst (res (v0 ptr)) (data.addr data1)) (ret v0)))↵    (fn fn1 "get_rw32" (sig (cc fast) (params) (rets ptr)) (block bb0 (inst (res (v0 ptr)) (data.addr data3)) (ret v0)))↵    (fn fn2 "get_bss64" (sig (cc fast) (params) (rets ptr)) (block bb0 (inst (res (v0 ptr)) (data.addr data5)) (ret v0)))))»
+
     for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
         for from ["none", "basic"] let opt {
             let list<string> args ← [plugin, "emit", "--arch", arch, "--opt", opt]
             let Result base ← capture(args, fixture)
+
             if base.status ≢ 0 {
                 panic "func addr § §: §"(arch, opt, base.stderr)
             }
+
             let Result canon ← capture(args, canonical)
             assert canon.status ≡ 0
             assert canon.stdout ≡ base.stdout
             let Result al ← capture(args, aligned)
+
             if al.status ≢ 0 {
                 panic "aligned data § §: §"(arch, opt, al.stderr)
             }
+
             if tool_available("llvm-objdump") {
                 let string path ← fs.join([directory, "func-addr-§-§.o"(arch, opt)])
+
                 do {
                     fs.write_bytes(path, base.stdout)
                 }
                 catch err {
                     panic "cannot write function-address object"
                 }
+
                 let Result dis ← capture(["llvm-objdump", "-h", "-dr", path], "")
                 assert dis.status ≡ 0
                 let string text ↤ dis.stdout ⊥ ""
                 let list<string> needles ← when arch ≡ "aarch64-apple-darwin" then ["__const", "__data", "__bss", "ARM64_RELOC_PAGE21", "ARM64_RELOC_PAGEOFF12", "_add_bias", "_double_val"] else [".rodata", ".data", ".bss", "R_X86_64_PC32", ".Lfaber_data0-0x4", ".Lfaber_data1-0x4", ".Lfaber_data2-0x4", "add_bias-0x4", "double_val-0x4"]
+
                 for from needles let needle {
                     if ¬ text.contains(needle) {
                         panic "missing § in data object § §"(needle, arch, opt)
@@ -629,25 +745,31 @@ fn check_data_objects(string plugin, string root, string directory) → void {
 
 main {
     let string script ← process.script_path() ⁇ ""
+
     if script ≡ "" {
         panic "run this verifier as a script"
     }
+
     let string root ← fs.parent(fs.parent(script))
     let string plugin ← process.read_env("ISA") ⁇ fs.join([root, "target", "faber-emit-isa"])
     let string fixture ← fs.read_file<string>(fs.join([root, "tests", "fixtures", "add-checked.lir"])) ⊥ ""
+
     if fixture ≡ "" {
         panic "missing add-checked fixture"
     }
+
     validate_caps(plugin)
     check_refusals(plugin, fixture)
     check_objects(plugin, fixture)
     mut string directory ← ""
+
     do {
         directory ← fs.create_temp_dir("", "faber-isa-verify-")
     }
     catch err {
         panic "cannot create temporary directory"
     }
+
     check_entry_symbols(plugin, directory)
     check_trap_symbols(plugin, directory)
     check_name_collisions(plugin, fixture, directory)

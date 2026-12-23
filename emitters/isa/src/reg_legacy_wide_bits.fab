@@ -22,17 +22,20 @@ fn binary_check(signed index, signed fid, string a, string b, string result_ty, 
 fn cmp_mask(signed i, signed j) → signed {
     let list<signed> u ← [3, 4, 5, 0, 1, 2]
     mut signed mask ← 0
+
     if i ≡ j {
         mask ← mask + 1 + 8 + 32 + 128 + 512
     }
     else {
         mask ← mask + 2
+
         if i ≺ j {
             mask ← mask + 4 + 8
         }
         else {
             mask ← mask + 16 + 32
         }
+
         if u[i] ≺ u[j] {
             mask ← mask + 64 + 128
         }
@@ -40,16 +43,19 @@ fn cmp_mask(signed i, signed j) → signed {
             mask ← mask + 256 + 512
         }
     }
+
     return mask
 }
 
 fn conversion_check(signed index, signed fid, signed column) → string {
     let signed v ← 1 + index * 20
+
     if fid ≡ 27 {
         let list<string> ty ← ["i8", "i16", "i32", "i64"]
         let list<string> expected ← ["-17", "-12817", "-1985229329", "81985529216486895"]
         return «(block bb§↵          (inst (res (v§ i128)) (const (i128 -44291611843981158765213436369005982225)))↵          (inst (res (v§ ptr)) (stack.addr s0)) (inst (res (v§ ptr)) (stack.addr s1))↵          (inst (res (v§ ptr)) (stack.addr s2)) (inst (res (v§ ptr)) (stack.addr s3))↵          (inst (res) (call fn27 v§ v§ v§ v§ v§))↵          (inst (res (v§ §)) (load § v§ +0 natural))↵          (inst (res (v§ §)) (const (§ §)))↵          (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))»(index + 1, v, v + 1, v + 2, v + 3, v + 4, v, v + 1, v + 2, v + 3, v + 4, v + 5, ty[column], ty[column], v + 1 + column, v + 6, ty[column], ty[column], expected[column], v + 7, v + 5, v + 6, v + 7, index + 2)
     }
+
     let list<string> signed_in ← ["-42", "-1000", "-100000", "-1000000000000"]
     let list<string> unsigned_in ← ["-2", "-292", "-19088744", "-81985529216486896"]
     let list<string> unsigned_out ← ["254", "65244", "4275878552", "18364758544493064720"]
@@ -60,12 +66,15 @@ fn conversion_check(signed index, signed fid, signed column) → string {
 
 fn abi_check(signed index, signed mode, signed iterations) → string {
     let signed v ← 1 + index * 20
+
     if mode ≡ 43 {
         return «(block bb§ (inst (res (v§ i128)) (call fn43))↵          (inst (res (v§ i128)) (const (i128 332041393326771929092)))↵          (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))»(index + 1, v, v + 1, v + 2, v, v + 1, v + 2, index + 2)
     }
+
     if mode ≡ 42 {
         return «(block bb§ (inst (res (v§ i64)) (const (i64 11)))↵          (inst (res (v§ i128)) (const (i128 18446744073709551617)))↵          (inst (res (v§ i128)) (const (i128 -36893488147419103230)))↵          (inst (res (v§ i128)) (const (i128 55340232221128654851)))↵          (inst (res (v§ i128)) (const (i128 -73786976294838206460)))↵          (inst (res (v§ i128)) (const (i128 92233720368547758085)))↵          (inst (res (v§ i64)) (const (i64 -77)))↵          (inst (res (v§ i128)) (call fn46 v§ v§ v§ v§ v§ v§ v§))↵          (inst (res (v§ i128)) (const (i128 332041393326771929092)))↵          (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))»(index + 1, v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7, v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 8, v + 9, v + 7, v + 8, v + 9, index + 2)
     }
+
     let string expected ← when iterations ∈ [0, 6] then "18446744073709551617" else "55340232221128654851"
     return «(block bb§ (inst (res (v§ i128)) (const (i128 18446744073709551617)))↵      (inst (res (v§ i128)) (const (i128 55340232221128654851)))↵      (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i128)) (call fn44 v§ v§ v§))↵      (inst (res (v§ i128)) (const (i128 §))) (inst (res (v§ i8)) (cmp eq v§ v§))↵      (br v§ (bb§) (bb999)))»(index + 1, v, v + 1, v + 2, iterations, v + 3, v, v + 1, v + 2, v + 4, expected, v + 5, v + 3, v + 4, v + 5, index + 2)
 }
@@ -80,6 +89,7 @@ fn payload() → string {
     let list<string> vals ← ["-170141183460469231731687303715884105728", "-18446744073709551616", "-1", "0", "18446744073709551615", "170141183460469231731687303715884105727"]
     mut string checks ← ""
     mut signed index ← 0
+
     for exclusive 9 let i {
         checks ← checks + binary_check(index, 21, pattern, shifts[i], "i128", left[i])
         index ↑
@@ -88,26 +98,31 @@ fn payload() → string {
         checks ← checks + binary_check(index, 23, pattern, shifts[i], "i128", arithmetic[i])
         index ↑
     }
+
     for exclusive 6 let i {
         for exclusive 6 let j {
             checks ← checks + binary_check(index, 24, vals[i], vals[j], "i32", "§"(cmp_mask(i, j)))
             index ↑
         }
     }
+
     for from [25, 26, 27] let fid {
         for exclusive 4 let col {
             checks ← checks + conversion_check(index, fid, col)
             index ↑
         }
     }
+
     for from [43, 42] let fid {
         checks ← checks + abi_check(index, fid, 0)
         index ↑
     }
+
     for from [0, 1, 5, 6] let n {
         checks ← checks + abi_check(index, 44, n)
         index ↑
     }
+
     return «(lir (schema 1) (name "legacy_i128_bits") (entries (entry main "main" fn45)) (functions §↵      (fn fn45 "main" (sig (cc fast) (params ptr) (rets))↵        (slots (slot s0 local (size 64) (align 16)) (slot s1 local (size 8) (align 8))↵               (slot s2 local (size 8) (align 8)) (slot s3 local (size 8) (align 8)))↵        (block bb0 (params (v0 ptr)) (jmp (bb1))) § (block bb§ (ret)) (block bb999 (trap div-by-zero 9)))))»(functions(), checks, index + 1)
 }
 

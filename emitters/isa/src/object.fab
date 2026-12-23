@@ -34,21 +34,27 @@ fn supports_arch(string arch) → bool {
 @ public
 fn emit_payload(string payload, string arch, bool opt_basic, lir.DisplayTokens tokens) → list<signed> ⇥ string {
     if is_x86_64_arch(arch) then return x86_64.compile_lir_sexp_to_elf_with_tokens(payload, opt_basic, tokens)
+
     if is_aarch64_arch(arch) then return aarch64.compile_lir_sexp_to_macho_with_tokens(payload, opt_basic, tokens)
+
     throw "unsupported `--arch` value: " + arch
 }
 
 @ public
 fn emit_program(decoder.DecodedLir decoded, string arch, bool opt_basic, lir.DisplayTokens tokens) → list<signed> ⇥ string {
     if ¬ supports_arch(arch) then throw "unsupported `--arch` value: " + arch
+
     if is_x86_64_arch(arch) then return x86_64.compile_lir_decoded(decoded, opt_basic, tokens)
+
     return aarch64.compile_lir_decoded(decoded, opt_basic, tokens)
 }
 
 @ public
 fn emit_assembly_payload(string payload, string arch, bool opt_basic, lir.DisplayTokens tokens) → string ⇥ string {
     if is_x86_64_arch(arch) then return x86_64.compile_lir_asm(payload, opt_basic, tokens)
+
     if is_aarch64_arch(arch) then return aarch64.compile_lir_asm(payload, opt_basic, tokens)
+
     throw "unsupported `--arch` value: " + arch
 }
 
@@ -66,7 +72,9 @@ fn emit_assembly_document(string document, string arch, bool opt_basic, lir.Disp
 @ public
 fn emit_assembly_program(decoder.DecodedLir decoded, string arch, bool opt_basic, lir.DisplayTokens tokens) → string ⇥ string {
     if ¬ supports_arch(arch) then throw "unsupported `--arch` value: " + arch
+
     if is_x86_64_arch(arch) then return x86_64.compile_lir_decoded_asm(decoded, opt_basic, tokens)
+
     return aarch64.compile_lir_decoded_asm(decoded, opt_basic, tokens)
 }
 

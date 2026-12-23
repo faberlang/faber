@@ -56,18 +56,21 @@ fn guard_byte(mut Guards guards, signed pointer, signed offset, signed expected)
 fn wrapper(list<string> tokens) → string {
     mut Guards guards ← Guards { block ← 1, val ← 10, text ← "" }
     guard_eq(mut guards, 9, "i64", 73)
+
     for range 0 ‥ 4 let i {
         let string token ← tokens[i]
         let list<b8> bytes ↤ token
         let signed pointer ← 1 + i * 2
         guard_eq(mut guards, pointer + 1, "i64", bytes.length())
         guard_pointer(mut guards, pointer, bytes.length() ≡ 0)
+
         for range 0 ‥ bytes.length() let j {
             let signed byte ↤ bytes[j] ↦ u8
             let signed expected ← when byte ≻ 127 then byte - 256 else byte
             guard_byte(mut guards, pointer, j, expected)
         }
     }
+
     let string success ← "(block bb§ (inst (res (v§ ptr)) (data.addr data0)) (inst (res (v§ i64)) (const (i64 +1))) (inst (res) (store v§ +0 v§ natural)) (ret)) (block bb999 (ret))"(guards.block, guards.val, guards.val + 1, guards.val, guards.val + 1)
     return «(lir (schema 1) (name "entry_observer")↵  (data (obj data0 "observed" (align 8) (readonly #false) (bytes 0 0 0 0 0 0 0 0)))↵  (entries (entry export "observe" fn0) (entry export "read_observed" fn1))↵  (functions↵    (fn fn0 "observe" (sig (cc c) (params ptr ptr i64 ptr i64 ptr i64 ptr i64) (rets))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 i64) (v3 ptr) (v4 i64) (v5 ptr) (v6 i64) (v7 ptr) (v8 i64))↵        (inst (res (v9 i64)) (convert bitcast v0 i64)) (jmp (bb1)))↵      § §)↵    (fn fn1 "read_observed" (sig (cc c) (params) (rets i64))↵      (block bb0 (inst (res (v0 ptr)) (data.addr data0)) (inst (res (v1 i64)) (load i64 v0 +0 natural)) (ret v1)))))»(guards.text, success)
 }
@@ -83,6 +86,7 @@ fn run(string child, list<string> expected_tokens, lir.DisplayTokens tokens, sig
     let string observer_path ← fs.join([dir, "observer.o"])
     let list<signed> bytes ← object.emit_payload(child, arch, optimized, tokens)
     let list<signed> observer_bytes ← object.emit_payload(wrapper(expected_tokens), arch, optimized, lir.default_display_tokens())
+
     do {
         fs.write_bytes(raw_path, macho.to_b8_list(bytes))
         fs.write_bytes(observer_path, macho.to_b8_list(observer_bytes))
@@ -90,16 +94,20 @@ fn run(string child, list<string> expected_tokens, lir.DisplayTokens tokens, sig
     catch err {
         throw "cannot write entry observer child"
     }
+
     let string prefix ← when arch ≡ "aarch64-apple-darwin" then "_" else ""
     let list<string> args ← ["llvm-objcopy", "--redefine-sym=§__faber_program_entry_v1=§probe_entry"(prefix, prefix), "--redefine-sym=§__faber_clif_v1_set_display_tokens=§observe"(prefix, prefix), raw_path, renamed_path]
+
     do {
         let value result ← process.capture(args)
         let signed status ↤ (value.get(result, "status")) ⊥ -1
+
         if status ≢ 0 then throw "cannot rename entry observer symbols: §"(value.get(result, "stderr") ↦ string ⊥ "")
     }
     catch err {
         throw "entry observer objcopy failed: §"(err)
     }
+
     return native.run_payload_with(driver(expected_return), arch, optimized, dir, entry, runtime, [renamed_path, observer_path])
 }
 

@@ -12,9 +12,13 @@ Object generation alone does not establish runtime or concurrency behavior.
 +++ faber
 fn atomic_function(signed id, string ty, string ordering, string op) → string {
     let string name ← "atom_§_§_§"(ty, ordering, op)
+
     if op ≡ "load" then return «(fn fn§ "§" (sig (cc fast) (params ptr) (rets §)) (block bb0 (params (v0 ptr)) (inst (res (v1 §)) (atomic load § v0 #nil #nil)) (ret v1)))»(id, name, ty, ty, ordering)
+
     if op ≡ "store" then return «(fn fn§ "§" (sig (cc fast) (params ptr §) (rets)) (block bb0 (params (v0 ptr) (v1 §)) (inst (res) (atomic store § v0 v1 #nil)) (ret)))»(id, name, ty, ty, ordering)
+
     if op ≡ "cmpxchg" then return «(fn fn§ "§" (sig (cc fast) (params ptr § §) (rets §)) (block bb0 (params (v0 ptr) (v1 §) (v2 §)) (inst (res (v3 §)) (atomic cmpxchg § v0 v1 v2)) (ret v3)))»(id, name, ty, ty, ty, ty, ty, ty, ordering)
+
     return «(fn fn§ "§" (sig (cc fast) (params ptr §) (rets §)) (block bb0 (params (v0 ptr) (v1 §)) (inst (res (v2 §)) (atomic § § v0 v1 #nil)) (ret v2)))»(id, name, ty, ty, ty, ty, op, ordering)
 }
 
@@ -23,6 +27,7 @@ fn atomic_matrix() → string {
     mut list<string> functions ← []
     mut list<string> entries ← []
     mut signed id ← 0
+
     for from ["i8", "i16", "i32", "i64"] let ty {
         for from ["relaxed", "acquire", "release", "acq-rel", "seq-cst"] let ordering {
             for from ["load", "store", "add", "xchg", "cmpxchg"] let op {
@@ -32,6 +37,7 @@ fn atomic_matrix() → string {
             }
         }
     }
+
     functions.append(«(fn fn100 "cas_inc_loop" (sig (cc fast) (params ptr i64) (rets)) (block bb0 (params (v0 ptr) (v1 i64)) (inst (res (v2 i64)) (const (i64 +0))) (inst (res (v3 i64)) (const (i64 +1))) (jmp (bb1 v2))) (block bb1 (params (v4 i64)) (inst (res (v5 i8)) (cmp slt v4 v1)) (br v5 (bb2) (bb4))) (block bb2 (inst (res (v6 i64)) (atomic load relaxed v0 #nil #nil)) (jmp (bb3 v6))) (block bb3 (params (v7 i64)) (inst (res (v8 i64)) (int add v7 v3)) (inst (res (v9 i64)) (atomic cmpxchg acq-rel v0 v8 v7)) (inst (res (v10 i8)) (cmp eq v9 v7)) (inst (res (v11 i64)) (int add v4 v3)) (br v10 (bb1 v11) (bb3 v9))) (block bb4 (ret)))»)
     entries.append(«(entry export "cas_inc_loop" fn100)»)
     return «(lir (schema 1) (name "atomic_matrix") (entries §) (functions §))»(entries.join(" "), functions.join(" "))
@@ -57,16 +63,20 @@ fn atomic_single_threaded() → string {
     mut list<string> calls ← []
     mut list<string> combined ← []
     let list<string> widths ← ["i8", "i16", "i32", "i64"]
+
     for exclusive 20 let i {
         checks.append(atomic_case(101 + i, 5 * i, widths[i / 5]))
         calls.append("(inst (res (v§ i8)) (call fn§))"(i, 101 + i))
+
         if i ≡ 1 {
             combined.append("(inst (res (v20 i8)) (bit and v0 v1))")
         }
+
         if i ≻ 1 {
             combined.append("(inst (res (v§ i8)) (bit and v§ v§))"(19 + i, 18 + i, i))
         }
     }
+
     let string main ← «(fn fn121 "main" (sig (cc fast) (params) (rets i32)) (block bb0 § § (inst (res (v41 i8)) (call fn122)) (inst (res (v42 i8)) (bit and v38 v41)) (br v42 (bb1) (bb2))) (block bb1 (inst (res (v39 i32)) (const (i32 +0))) (ret v39)) (block bb2 (inst (res (v40 i32)) (const (i32 +1))) (ret v40)))»(calls.join(" "), combined.join(" "))
     let string checked_main ← main.replace("(br v42 (bb1) (bb2))", "(inst (res (v43 i8)) (call fn123)) (inst (res (v44 i8)) (bit and v42 v43)) (br v44 (bb1) (bb2))")
     return atomic_matrix().replace("(entries ", «(entries (entry main "main" fn121) »).replace("(functions ", "(functions § § § § "(checked_main, high_bits_case(), seq_cst_case(), checks.join(" ")))

@@ -28,6 +28,7 @@ fn word(inf n) → signed {
     let inf modulus ← 18446744073709551616
     let inf half ← 9223372036854775808
     let inf bits ← n % modulus
+
     do {
         return (when bits ≽ half then bits - modulus else bits) ↦ signed
     }
@@ -60,9 +61,11 @@ fn original_results() → list<inf> {
 fn wrapped_fixture(string fixture) → string ⇥ string {
     let string entry_marker ← «(entry export "i128_bits_cmp_conv" fn2))»
     let string end_marker ← "        (ret v20)))))"
+
     if fixture.split(entry_marker).length() ≢ 2 or fixture.split(end_marker).length() ≢ 2 {
         throw "legacy i128 fixture markers changed"
     }
+
     let string result ← fixture.replace(entry_marker, «(entry export "i128_bits_cmp_conv" fn2) (entry export "i128_ovf_sat_c" fn3))»).replace(end_marker, «        (ret v20)))↵    (fn fn3 "i128_ovf_sat_c" (sig (cc fast) (params i128 i128 ptr ptr) (rets))↵      (block bb0 (params (v0 i128) (v1 i128) (v2 ptr) (v3 ptr))↵        (inst (res (v4 i128) (v5 i8)) (call fn1 v0 v1))↵        (inst (res) (store v2 +0 v4 natural))↵        (inst (res) (store v3 +0 v5 natural))↵        (ret)))))»)
     return result.replace("+++ sexp lir\n", "")
 }

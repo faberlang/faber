@@ -13,9 +13,11 @@ import from "norma:process"
 @ public
 fn required_env(string key) → string {
     let string path ↤ (process.read_env(key)) ⊥ ""
+
     if path.length() ≡ 0 {
         panic "missing required environment variable §"(key)
     }
+
     return path
 }
 
@@ -30,9 +32,11 @@ class CheckedAddOracle {
 @ public
 fn checked_add_oracle(i64 a, i64 b) → CheckedAddOracle {
     let i128 sum ← a + b
+
     if sum ≻ 9223372036854775807 or sum ≺ -9223372036854775808 {
         return CheckedAddOracle { trapped ← true, result ← 0, kind ← 3, site ← 1 }
     }
+
     return CheckedAddOracle { trapped ← false, result ← sum, kind ← 0, site ← 0 }
 }
 

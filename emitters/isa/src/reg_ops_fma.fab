@@ -26,18 +26,24 @@ fn vector_block(signed index, string ty, list<string> values) → string {
     let string reference ← when ty ≡ "f32" then "imp0" else "imp1"
     let string bits ← when ty ≡ "f32" then "i32" else "i64"
     mut string comparison ← ""
+
     if index % 9 ≽ 7 {
         comparison ← "(inst (res (v§ i8)) (cmp fne v§ v§))"(base + 7, base + 3, base + 3)
     }
     else {
         comparison ← "(inst (res (v§ §)) (convert bitcast v§ §)) (inst (res (v§ §)) (convert bitcast v§ §)) (inst (res (v§ i8)) (cmp eq v§ v§))"(base + 5, bits, base + 3, bits, base + 6, bits, base + 4, bits, base + 7, base + 5, base + 6)
     }
+
     mut string next ← "bb§"(index + 1)
+
     if index % 9 ≺ 2 {
         next ← "bb§"(100 + index)
     }
+
     let string start ← "(block bb§ (inst (res (v§ §)) (const (§ §))) (inst (res (v§ §)) (const (§ §))) (inst (res (v§ §)) (const (§ §))) (inst (res (v§ §)) (call § v§ v§ v§)) (inst (res (v§ §)) (call.import § v§ v§ v§)) § (br v§ (§) (bb999)))"(index, base, ty, ty, values[0], base + 1, ty, ty, values[1], base + 2, ty, ty, values[2], base + 3, ty, function, base, base + 1, base + 2, base + 4, ty, reference, base, base + 1, base + 2, comparison, base + 7, next)
+
     if index % 9 ≽ 2 then return start
+
     let string discriminator ← "(block bb§ (inst (res (v§ §)) (float fmul v§ v§)) (inst (res (v§ §)) (float fadd v§ v§)) (inst (res (v§ i8)) (cmp fne v§ v§)) (br v§ (bb§) (bb999)))"(100 + index, base + 8, ty, base, base + 1, base + 9, ty, base + 8, base + 2, base + 10, base + 3, base + 9, base + 10, index + 1)
     return "§ §"(start, discriminator)
 }
@@ -47,12 +53,15 @@ fn fma_matrix() → string {
     mut list<string> blocks ← []
     let list<list<string>> first ← vectors32()
     let list<list<string>> second ← vectors64()
+
     for exclusive first.length() let i {
         blocks.append(vector_block(i, "f32", first[i]))
     }
+
     for exclusive second.length() let i {
         blocks.append(vector_block(i + 9, "f64", second[i]))
     }
+
     return «(lir (schema 1) (name "fma_matrix") (imports (import imp0 "fmaf" (sig (cc c) (params f32 f32 f32) (rets f32))) (import imp1 "fma" (sig (cc c) (params f64 f64 f64) (rets f64)))) (entries (entry main "main" fn0)) (functions (fn fn0 "main" (sig (cc fast) (params) (rets i32)) § (block bb18 (inst (res (v300 i32)) (const (i32 +0))) (ret v300)) (block bb999 (inst (res (v301 i32)) (const (i32 +1))) (ret v301))) (fn fn1 "fma_f32" (sig (cc fast) (params f32 f32 f32) (rets f32)) (block bb0 (params (v0 f32) (v1 f32) (v2 f32)) (inst (res (v3 f32)) (fma v0 v1 v2)) (ret v3))) (fn fn2 "fma_f64" (sig (cc fast) (params f64 f64 f64) (rets f64)) (block bb0 (params (v0 f64) (v1 f64) (v2 f64)) (inst (res (v3 f64)) (fma v0 v1 v2)) (ret v3)))))»(blocks.join(" "))
 }
 

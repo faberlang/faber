@@ -1177,22 +1177,30 @@ fn check_canonical_requires(types.LirHeader header) → void ⇥ string {
     match header.family {
         case Legacy {
             if header.version ≢ types.SCHEMA_VERSION then throw "unsupported LIR schema version § (expected 1)"(header.version)
+
             if header.requires.length() ≻ 0 then throw "legacy LIR header cannot carry required features"
+
             return
         }
         case Canonical {
             if header.version ≢ types.CANONICAL_FORMAT_VERSION then throw "unsupported LIR format version § (expected 1)"(header.version)
+
             mut list<string> missing ← []
             mut string ∪ none previous ← null
 
             for from header.requires let tag {
                 if ¬ decoder.valid_feature_tag(tag) then throw "invalid feature tag `§`"(tag)
+
                 if previous ≢ null {
                     let string p ← previous coalesce ""
+
                     if p ≡ tag then throw "duplicate feature tag `§` in `requires`"(tag)
+
                     if p ≻ tag then throw "unsorted feature tag `§` in `requires` (must follow `§`)"(tag, p)
                 }
+
                 previous ← tag
+
                 if ¬ supports_canonical_feature(tag) then missing.append(tag)
             }
 

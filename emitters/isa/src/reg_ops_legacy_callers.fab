@@ -16,6 +16,7 @@ import from "./reg_ops_indirect" let indirect
 
 fn replace_required(string source, string before, string after, signed expected) → string ⇥ string {
     if source.split(before).length() - 1 ≢ expected then throw "legacy caller source shape changed"
+
     return source.replace(before, after)
 }
 

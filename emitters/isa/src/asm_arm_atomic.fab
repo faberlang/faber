@@ -9,13 +9,17 @@ release flags; scalar vector loads and stores preserve their sixteen-byte scale.
 fn reg(signed n, bool wide, bool stack) → string {
     if n ≡ 31 {
         if stack then return "sp"
+
         return when wide then "xzr" else "wzr"
     }
+
     return when wide then "x§"(n) else "w§"(n)
 }
 fn suffix(signed size) → string {
     if size ≡ 0 then return "b"
+
     if size ≡ 1 then return "h"
+
     return ""
 }
 @ public
@@ -24,24 +28,39 @@ fn decode(signed w) → string {
     let signed rn ← (w ⇒ 5) ∧ 31
     let signed rs ← (w ⇒ 16) ∧ 31
     let signed size ← (w ⇒ 30) ∧ 3
+
     if w ∧ 0xffc00000 ≡ 0x3dc00000 then return "ldr q§, [§, #§]"(rd, reg(rn, true, true), ((w ⇒ 10) ∧ 0xfff) * 16)
+
     if w ∧ 0xffc00000 ≡ 0x3d800000 then return "str q§, [§, #§]"(rd, reg(rn, true, true), ((w ⇒ 10) ∧ 0xfff) * 16)
+
     let signed ord ← w ∧ 0x3ffffc00
+
     if ord ≡ 0x08dffc00 then return "ldar§ §, [§]"(suffix(size), reg(rd, size ≡ 3, false), reg(rn, true, true))
+
     if ord ≡ 0x089ffc00 then return "stlr§ §, [§]"(suffix(size), reg(rd, size ≡ 3, false), reg(rn, true, true))
+
     let signed lse ← w ∧ 0x3f20fc00
+
     if lse ≡ 0x38200000 or lse ≡ 0x38208000 {
         mut string op ← when lse ≡ 0x38200000 then "ldadd" else "swp"
+
         if w ∧ 0x00800000 ≢ 0 then op ← op + "a"
+
         if w ∧ 0x00400000 ≢ 0 then op ← op + "l"
+
         return "§§ §, §, [§]"(op, suffix(size), reg(rs, size ≡ 3, false), reg(rd, size ≡ 3, false), reg(rn, true, true))
     }
+
     if w ∧ 0x3fa07c00 ≡ 0x08a07c00 {
         mut string op ← "cas"
+
         if w ∧ 0x00400000 ≢ 0 then op ← op + "a"
+
         if w ∧ 0x00008000 ≢ 0 then op ← op + "l"
+
         return "§§ §, §, [§]"(op, suffix(size), reg(rs, size ≡ 3, false), reg(rd, size ≡ 3, false), reg(rn, true, true))
     }
+
     return ""
 }
 

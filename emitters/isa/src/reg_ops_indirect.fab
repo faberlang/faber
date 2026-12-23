@@ -27,10 +27,12 @@ fn mixed_types() → list<string> {
 fn mixed_wrapper(list<string> types) → string {
     mut list<string> params ← ["(v0 ptr)"]
     mut list<string> arguments ← []
+
     for exclusive types.length() let i {
         params.append("(v§ §)"(i + 1, types[i]))
         arguments.append("v§"(i + 1))
     }
+
     return «(fn fn9 "call_ind_c_mixed" (sig (cc c) (params ptr §) (rets i64)) (block bb0 (params §) (inst (res (v30 i64)) (call.indirect (sig (cc c) (params §) (rets i64)) v0 §)) (ret v30)))»(types.join(" "), params.join(" "), types.join(" "), arguments.join(" "))
 }
 
@@ -38,10 +40,12 @@ fn mixed_check(list<string> types) → string {
     let list<string> values ← ["101", "202", "4660", "90", "268443648", "606", "707", "13398", "126", "1.25", "2.5", "3.75", "4.125", "5.5", "6.25", "7.875", "8.5", "9.75", "11085", "10.625", "60", "324478056", "244837814042640", "72623859790382856"]
     mut list<string> constants ← []
     mut list<string> arguments ← []
+
     for exclusive types.length() let i {
         let signed id ← 100 + i * 2
         let string ty ← when types[i] ≡ "ptr" then "i64" else types[i]
         constants.append("(inst (res (v§ §)) (const (§ §)))"(id, ty, ty, values[i]))
+
         if types[i] ≡ "ptr" {
             constants.append("(inst (res (v§ ptr)) (convert bitcast v§ ptr))"(id + 1, id))
             arguments.append("v§"(id + 1))
@@ -50,6 +54,7 @@ fn mixed_check(list<string> types) → string {
             arguments.append("v§"(id))
         }
     }
+
     return "§ (inst (res (v200 i64)) (call.import imp1 §)) (inst (res (v201 ptr)) (call.import imp0)) (inst (res (v202 i64)) (call fn9 v201 §)) (inst (res (v203 i8)) (cmp eq v200 v202)) (inst (res (v204 i8)) (bit and v43 v203)) (br v204 (bb1) (bb2))"(constants.join(" "), arguments.join(" "), arguments.join(" "))
 }
 
@@ -58,20 +63,27 @@ fn indirect_foreign_program(string mode) → string ⇥ string {
     let list<string> types ← mixed_types()
     let string imports ← «(imports (import imp0 "m13_mixed_target_ptr" (sig (cc c) (params) (rets ptr))) (import imp1 "c_mixed_checksum" (sig (cc c) (params §) (rets i64))) (import imp2 "m13_vec_target_ptr" (sig (cc c) (params) (rets ptr))) (import imp3 "m13_add3_ptr" (sig (cc c) (params) (rets ptr))) (import imp4 "m13_mul5_ptr" (sig (cc c) (params) (rets ptr))) (import imp5 "m13_sub1_ptr" (sig (cc c) (params) (rets ptr))) (import imp6 "m13_call_vec" (sig (cc c) (params ptr ptr) (rets))))»(types.join(" "))
     mut string result ← indirect_program().replace("(entries", "§ (entries"(imports)).replace("(functions", "(functions §"(mixed_wrapper(types)))
+
     if mode ∈ ["table", "all"] {
         result ← result.replace("(func.addr fn4)", "(call.import imp3)").replace("(func.addr fn5)", "(call.import imp4)").replace("(func.addr fn6)", "(call.import imp5)")
+
         if ¬ result.contains("(call.import imp3)") or ¬ result.contains("(call.import imp4)") or ¬ result.contains("(call.import imp5)") {
             throw "foreign table callbacks were not installed"
         }
     }
+
     if mode ∈ ["vector", "all"] {
         result ← result.replace("(inst (res (v25 v128.f32) (v26 i32)) (call fn2 v23 v22 v24)) (inst (res) (store v9 48 v25 natural))", "(inst (res (v46 i64)) (const (i64 48))) (inst (res (v47 ptr)) (ptr.add v9 v46)) (inst (res (v48 ptr)) (func.addr fn2)) (inst (res) (call.import imp6 v48 v47)) (inst (res (v26 i32)) (load i32 v9 64 natural))")
+
         if ¬ result.contains("(call.import imp6 v48 v47)") then throw "foreign vector caller was not installed"
     }
+
     if mode ∈ ["mixed", "all"] {
         result ← result.replace("(br v43 (bb1) (bb2))", mixed_check(types))
+
         if ¬ result.contains("(call fn9 v201 ") then throw "foreign mixed caller was not installed"
     }
+
     return result
 }
 

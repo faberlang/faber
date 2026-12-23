@@ -19,9 +19,13 @@ import from "norma:value"
 fn trampoline(string source) → string ⇥ string {
     let string marker ← «pub const ISA_ENTRY_TRAMPOLINE_C: &str = r#"»
     let list<string> pieces ← source.split(marker)
+
     if pieces.length() ≢ 2 then throw "compiler trampoline marker missing or ambiguous"
+
     let list<string> end ← pieces[1].split(«"#;»)
+
     if end.length() ≺ 2 then throw "compiler trampoline terminator missing"
+
     return end[0]
 }
 
@@ -36,7 +40,9 @@ fn run(list<string> args, map<string, string> env) → string ⇥ string {
         let signed status ↤ (value.get(result, "status")) ⊥ -1
         let string stdout ↤ (value.get(result, "stdout")) ⊥ ""
         let string stderr ↤ (value.get(result, "stderr")) ⊥ ""
+
         if status ≢ 0 then throw "§ failed with status §\n§\n§"(args[0], status, stdout, stderr)
+
         return stdout
     }
     catch err {
@@ -46,10 +52,13 @@ fn run(list<string> args, map<string, string> env) → string ⇥ string {
 
 fn execute(string archive, string cli, string plugin_dir) → void ⇥ string {
     if ¬ fs.is_regular(archive) then throw "runtime archive not found: §"(archive)
+
     if ¬ fs.is_regular(cli) then throw "Faber executable not found: §"(cli)
+
     if ¬ fs.is_directory(plugin_dir) or ¬ fs.is_regular(fs.join([plugin_dir, "faber-emit-isa"])) {
         throw "ISA plugin not found in §"(plugin_dir)
     }
+
     let string root ← process.cwd()
     let string compiler_source ← fs.join([root, "crates/faber/src/package/clif_build.rs"])
     let string support_source ← fs.join([root, "emitters/isa/tests/foreign/abi_helpers.c"])
@@ -60,9 +69,11 @@ fn execute(string archive, string cli, string plugin_dir) → void ⇥ string {
     let string i128_source ← fs.join([root, "emitters/isa/tests/foreign/legacy_i128_callers.c"])
     let string i128_edge_source ← fs.join([root, "emitters/isa/tests/foreign/legacy_i128_edge_callers.c"])
     let string legacy_callers_source ← fs.join([root, "emitters/isa/tests/foreign/abi_legacy_callers.c"])
+
     if ¬ fs.is_regular(compiler_source) or ¬ fs.is_regular(support_source) or ¬ fs.is_regular(foreign_source) or ¬ fs.is_regular(vector_source) or ¬ fs.is_regular(tokens_source) or ¬ fs.is_regular(legacy_source) or ¬ fs.is_regular(i128_source) or ¬ fs.is_regular(i128_edge_source) or ¬ fs.is_regular(legacy_callers_source) {
         throw "run from repository root with the ABI test helper present"
     }
+
     do {
         let string scratch ← fs.create_temp_dir("", "faber-isa-native-")
         let string entry_source ← fs.join([scratch, "entry.c"])
@@ -81,6 +92,7 @@ fn execute(string archive, string cli, string plugin_dir) → void ⇥ string {
         let string system ← run(["uname", "-s"], empty_env)
         let string machine ← run(["uname", "-m"], empty_env)
         mut string arch ← ""
+
         if system ≡ "Darwin\n" and machine ≡ "arm64\n" {
             arch ← "aarch64-apple-darwin"
         }
@@ -90,6 +102,7 @@ fn execute(string archive, string cli, string plugin_dir) → void ⇥ string {
         else {
             throw "unsupported host platform"
         }
+
         let string ? ← run(["cc", "-c", entry_source, "-o", entry], empty_env)
         let string ? ← run(["cc", "-c", support_source, "-o", support], empty_env)
         let string ? ← run(["cc", "-c", foreign_source, "-o", foreign], empty_env)
@@ -120,9 +133,11 @@ fn execute(string archive, string cli, string plugin_dir) → void ⇥ string {
         console.out ⇇ "native regression scratch: §\n"(scratch)
         let string output ← run(["faber", "test", "emitters/isa", "--only-in", "isa_native", "--forbid-only"], env)
         console.out ⇇ "§"(output)
+
         if arch ≡ "aarch64-apple-darwin" {
             let string macho_output ← run(["faber", "test", "emitters/isa/src/reg_wide_pointer.fab", "--only-in", "isa_native_macho", "--filter", "data_object_pointer_relocations_macho_and_elf64 native Mach-O", "--forbid-only"], env)
             console.out ⇇ "§"(macho_output)
+
             if ¬ macho_gate_passed(macho_output) then throw "Mach-O relocation gate did not run and pass exactly once"
         }
     }
@@ -134,7 +149,9 @@ fn execute(string archive, string cli, string plugin_dir) → void ⇥ string {
 main {
     do {
         let list<string> args ← process.argv()
+
         if args.length() ≢ 3 then throw "usage: fsh emitters/isa/tests/native_suite.fab CLIF_RUNTIME_ARCHIVE FABER_CLI ISA_PLUGIN_DIR"
+
         execute(args[0], args[1], args[2])
     }
     catch err {

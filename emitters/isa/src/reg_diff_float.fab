@@ -20,10 +20,15 @@ fn addition() → string {
 
 fn cmp_answers(string op) → list<signed> {
     if op ≡ "feq" then return [0, 1, 1, 0, 0, 0]
+
     if op ≡ "fne" then return [1, 0, 0, 1, 1, 1]
+
     if op ≡ "flt" then return [1, 0, 0, 0, 0, 0]
+
     if op ≡ "fle" then return [1, 1, 1, 0, 0, 0]
+
     if op ≡ "fgt" then return [0, 0, 0, 0, 0, 0]
+
     return [0, 1, 1, 0, 0, 0]
 }
 
@@ -32,10 +37,12 @@ fn comparisons(string op) → string {
     let list<list<string>> pairs ← [["1.0", "2.0"], ["2.0", "2.0"], ["-0.0", "0.0"], ["+nan.0", "1.0"], ["1.0", "+nan.0"], ["+nan.0", "+nan.0"]]
     let list<signed> answers ← cmp_answers(op)
     mut string blocks ← ""
+
     for range 0 ‥ pairs.length() let i {
         let signed v ← i * 5
         blocks ← blocks + "(block bb§ (inst (res (v§ f64)) (const (f64 §))) (inst (res (v§ f64)) (const (f64 §))) (inst (res (v§ i8)) (call fn0 v§ v§)) (inst (res (v§ i8)) (const (i8 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))"(i, v, pairs[i][0], v + 1, pairs[i][1], v + 2, v, v + 1, v + 3, answers[i], v + 4, v + 2, v + 3, v + 4, i + 1)
     }
+
     blocks ← blocks + "(block bb6 (inst (res (v30 i32)) (const (i32 0))) (ret v30)) (block bb999 (inst (res (v31 i32)) (const (i32 1))) (ret v31))"
     return «(lir (schema 1) (name "float_cmp") (entries (entry main "main" fn1)) (functions (fn fn0 "compare" (sig (cc fast) (params f64 f64) (rets i8)) (block bb0 (params (v0 f64) (v1 f64)) (inst (res (v2 i8)) (cmp § v0 v1)) (ret v2))) (fn fn1 "main" (sig (cc fast) (params) (rets i32)) §)))»(op, blocks)
 }
@@ -47,27 +54,37 @@ fn conversion_traps(string dest, signed index) → bool {
 
 fn rounded(string mode, signed index) → signed {
     if index ≡ 4 then return 127
+
     if index ≡ 5 then return 200
+
     if index ≡ 6 then return -1
+
     if mode ≡ "half-even" then return [2, 4, -2, -4][index]
+
     if mode ≡ "floor" then return [2, 3, -3, -4][index]
+
     if mode ≡ "ceil" then return [3, 4, -2, -3][index]
+
     return [2, 3, -2, -3][index]
 }
 
 fn conversion_rows(string mode, string dest, signed only_index) → list<list<string>> {
     let list<string> inputs ← ["2.5", "3.5", "-2.5", "-3.5", "127.0", "200.0", "-1.0", "+nan.0", "+inf.0", "-inf.0"]
     mut list<list<string>> rows ← []
+
     for range 0 ‥ inputs.length() let i {
         if only_index ≽ 0 and i ≢ only_index {
             continue
         }
+
         if only_index ≺ 0 and conversion_traps(dest, i) {
             continue
         }
+
         let signed expected ← when i ≺ 7 then rounded(mode, i) else 0
         rows.append([inputs[i], "§"(expected)])
     }
+
     return rows
 }
 

@@ -56,6 +56,7 @@ fn accessor_bytes(bool apple) → list<b8> {
         let macho.MachOInput input ← macho.MachOInput { text_words ← words, const_data ← [], const_align ← 1, rw_data ← [], rw_data_align ← 1, bss_size ← 0, bss_align ← 1, defined ← syms, text_relocs ← relocs, data_relocs ← [] }
         return macho.to_b8_list(macho.emit_arm64_object(input))
     }
+
     # Two RIP-relative LEA instructions and returns; each displacement has a
     # PC-relative relocation to the corresponding data symbol.
     let list<signed> code ← [0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3, 0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3]
@@ -67,10 +68,13 @@ fn accessor_bytes(bool apple) → list<b8> {
 
 main {
     let list<string> args ← process.argv()
+
     if args.length() ≢ 2 and args.length() ≢ 4 then panic "usage: fsh reg_data_reloc.fab MACHO ELF [MACHO_ACCESSOR ELF_ACCESSOR]"
+
     do {
         fs.write_bytes(args[0], macho_bytes())
         fs.write_bytes(args[1], elf_bytes())
+
         if args.length() ≡ 4 {
             fs.write_bytes(args[2], accessor_bytes(true))
             fs.write_bytes(args[3], accessor_bytes(false))

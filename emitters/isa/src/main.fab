@@ -226,8 +226,10 @@ main {
     }
 
     let lir.DisplayTokens tokens ← lir.DisplayTokens { true_tok ← tok_true, false_tok ← tok_false, none_tok ← tok_none, tuple_tok ← tok_tuple }
+
     if assembly {
         mut string listing ← ""
+
         do {
             listing ← object.emit_assembly_payload(lir_payload, arch, opt_basic, tokens)
         }
@@ -235,6 +237,7 @@ main {
             protocol.write_refusal("refusal", "not_yet", "isa_unsupported_lir", "lir", err)
             process.exit_process(2)
         }
+
         do {
             console.write_partial(listing)
         }
@@ -242,8 +245,10 @@ main {
             let _ ? ← err
             process.exit_process(1)
         }
+
         process.exit_process(0)
     }
+
     mut list<signed> obj_bytes ← []
 
     do {

@@ -22,18 +22,25 @@ import from "./reg_ops_indirect" let indirect
 @ public
 fn verify_targets() → void ⇥ string {
     let string advertised ← protocol.capabilities_json()
+
     for from ["atomics-v1", "float-32-v1", "float-64-v1", "fma-v1", "func-addr-v1", "multi-return-v1", "simd-128-v1"] let feature {
         if ¬ advertised.contains(«"§"»(feature)) then throw "missing advertised feature §"(feature)
     }
+
     let list<string> programs ← [fma.fma_matrix(), atomic.atomic_matrix(), vector.vector_program(), indirect.indirect_foreign_program("all")]
+
     for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
         if ¬ object.supports_arch(arch) then throw "missing architecture §"(arch)
+
         for from programs let program {
             let list<signed> bytes ← object.emit_payload(program, arch, true, lir.default_display_tokens())
+
             if bytes.length() ≼ 4 then throw "empty object for §"(arch)
         }
     }
+
     if object.supports_arch("wasm32") then throw "unexpected wasm object target"
+
     for from programs let program {
         do {
             let _ ? ← object.emit_payload(program, "wasm32", true, lir.default_display_tokens())

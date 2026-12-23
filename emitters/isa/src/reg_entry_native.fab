@@ -21,7 +21,9 @@ fn load_cases() → list<value> ⇥ string {
         let signed status ↤ (value.get(result, "status")) ⊥ -1
         let string output ↤ (value.get(result, "stdout")) ⊥ ""
         let string error ↤ (value.get(result, "stderr")) ⊥ ""
+
         if status ≢ 0 then throw "entry fixture producer failed: §"(error)
+
         let json doc ← json.parse(output)
         let value root ↤ doc
         return root ↦ list<value>

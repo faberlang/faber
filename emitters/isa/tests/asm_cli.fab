@@ -44,14 +44,19 @@ fn expected_artifacts(string arch, list<b8> object, string listing) → bool {
     if object.length() ≺ 4 or ¬ listing.contains(".text") {
         return false
     }
+
     if arch ≡ "x86_64" then return object[0] ↦ u8 ≡ 127 and listing.contains(".intel_syntax")
+
     if arch ≡ "arm64" then return object[0] ↦ u8 ≡ 207 and ¬ listing.contains(".intel_syntax")
+
     return false
 }
 
 fn execute(string cli, string plugin_dir) → void ⇥ string {
     if ¬ fs.is_regular(cli) then throw "compiler not found: §"(cli)
+
     if ¬ fs.is_regular(fs.join([plugin_dir, "faber-emit-isa"])) then throw "ISA plugin not found: §"(plugin_dir)
+
     do {
         let string scratch ← fs.create_temp_dir("", "faber-isa-asm-cli-")
         let string source ← fs.join([scratch, "sample.fab"])
@@ -61,6 +66,7 @@ fn execute(string cli, string plugin_dir) → void ⇥ string {
         mut map<string, string> env ← empty
         env["PATH"] ← "§:§"(fs.resolve(plugin_dir), path)
         let string compiler ← fs.resolve(cli)
+
         for from ["arm64", "x86_64"] let arch {
             env["FABER_ISA_ARCH"] ← arch
             let Result before ← run([compiler, "emit", "-t", "isa", source], env)
@@ -76,10 +82,12 @@ fn execute(string cli, string plugin_dir) → void ⇥ string {
             expect_true(after.status ≡ 0 and after.stdout ≡ before.stdout, "object output changed after assembly")
             expect_true(expected_artifacts(arch, before.stdout, text), "unexpected object or listing for §"(arch))
         }
+
         for from [["--asm", "--cache"], ["--asm", "--library"]] let flags {
             let Result refused ← run([compiler, "emit", "-t", "isa", flags[0], flags[1], source], env)
             expect_true(refused.status ≡ 64 and refused.stdout.length() ≡ 0, "incompatible flags were not refused")
         }
+
         let Result other ← run([compiler, "emit", "-t", "rust", "--asm", source], env)
         expect_true(other.status ≡ 64 and other.stdout.length() ≡ 0, "non-ISA --asm was not refused")
         console.out ⇇ "ISA host assembly smoke passed; scratch: §\n"(scratch)
@@ -92,7 +100,9 @@ fn execute(string cli, string plugin_dir) → void ⇥ string {
 main {
     do {
         let list<string> args ← process.argv()
+
         if args.length() ≢ 2 then throw "usage: fsh emitters/isa/tests/asm_cli.fab FABER_CLI ISA_PLUGIN_DIR"
+
         execute(args[0], args[1])
     }
     catch err {

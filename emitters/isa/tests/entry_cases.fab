@@ -30,11 +30,13 @@ fn entry_cases() → list<EntryCase> {
     mut list<EntryCase> cases ← []
     cases.append(EntryCase { name ← "void_no_arena", payload ← entry_doc("void_no_arena", "", "", "", "(ret)", "", ""), has_return ← false, status ← 0, error ← "" })
     cases.append(EntryCase { name ← "void_arena", payload ← entry_doc("void_arena", " ptr", " (params (v0 ptr))", "", "(ret)", "", ""), has_return ← false, status ← 0, error ← "" })
+
     for from ["i64", "i32"] let ty {
         for from ["0", "42", "255", "-1", "256"] let number {
             if ty ≡ "i32" and (number ≡ "0" or number ≡ "255") {
                 continue
             }
+
             let string raw ← when number.starts_with("-") then number else "+" + number
             let string body ← "(inst (res (v1 §)) (const (§ §))) (ret v1)"(ty, ty, raw)
             let string name ← "exit_§_§"(ty, number)
@@ -44,6 +46,7 @@ fn entry_cases() → list<EntryCase> {
             cases.append(EntryCase { name ← name, payload ← entry_doc(name, " ptr", " (params (v0 ptr))", " " + ty, body, "", ""), has_return ← true, status ← status, error ← error })
         }
     }
+
     cases.append(EntryCase { name ← "arena_threaded_to_body", payload ← entry_doc("arena_threaded_to_body", " ptr", " (params (v0 ptr))", " i64", "(inst (res (v1 i64)) (convert bitcast v0 i64)) (ret v1)", "", ""), has_return ← true, status ← 73, error ← "" })
     let string extra_main ← «(fn fn1 "main" (sig (cc fast) (params) (rets i32)) (block bb0 (inst (res (v0 i32)) (const (i32 +7))) (ret v0)))»
     cases.append(EntryCase { name ← "user_export_named_main", payload ← entry_doc("user_export_named_main", "", "", "", "(ret)", extra_main, « (entry export "main" fn1)»), has_return ← false, status ← 0, error ← "" })
@@ -54,6 +57,7 @@ fn entry_cases() → list<EntryCase> {
 
 main {
     mut list<value> rows ← []
+
     for from entry_cases() let case {
         mut map<string, value> row ← {}
         row["name"] ↤ case.name
@@ -62,6 +66,7 @@ main {
         row["error"] ↤ case.error
         rows.append(row ↦ value)
     }
+
     do {
         let json doc ↤ rows ↦ value
         console.out ⇇ "§\n"(json.stringify(doc))

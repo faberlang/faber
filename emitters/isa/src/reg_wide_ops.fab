@@ -12,15 +12,18 @@ fn binary_payload(string family, string op) → string {
     mut string result_types ← "(v2 i128)"
     mut string returns ← "i128"
     mut string result_values ← "v2"
+
     if family ≡ "int.ovf" {
         result_types ← "(v2 i128) (v3 i8)"
         returns ← "i128 i8"
         result_values ← "v2 v3"
     }
+
     if family ≡ "cmp" {
         result_types ← "(v2 i8)"
         returns ← "i8"
     }
+
     return «(lir (schema 1) (name "wide") (entries (entry export "f" fn0)) (functions (fn fn0 "f" (sig (cc fast) (params i128 i128) (rets §)) (block bb0 (params (v0 i128) (v1 i128)) (inst (res §) (§ § v0 v1)) (ret §)))))»(returns, result_types, family, op, result_values)
 }
 

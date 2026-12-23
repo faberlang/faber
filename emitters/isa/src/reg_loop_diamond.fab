@@ -21,6 +21,7 @@ fn diamond_payload() → string {
 fn diamond_check(signed index, signed fid, signed x, signed y, signed expected, signed arity) → string {
     let signed base ← 1 + index * 5
     mut string code ← "(block bb§ (inst (res (v§ i32)) (const (i32 §)))"(index + 1, base, x)
+
     if arity ≡ 2 {
         code ← code + "(inst (res (v§ i32)) (const (i32 §)))"(base + 1, y)
         code ← code + "(inst (res (v§ i32)) (call fn§ v§ v§))"(base + 2, fid, base, base + 1)
@@ -31,6 +32,7 @@ fn diamond_check(signed index, signed fid, signed x, signed y, signed expected, 
     else {
         code ← code + "(inst (res (v§ i32)) (call fn§))"(base + 2, fid)
     }
+
     return code + "(inst (res (v§ i32)) (const (i32 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb99)))"(base + 3, expected, base + 4, base + 2, base + 3, base + 4, index + 2)
 }
 
