@@ -34,6 +34,7 @@ fn imported_generic_string_field_uses_instantiated_type() {
     };
     let mut codegen = RustCodegen::new_with_types(&hir, &interner, &types);
     codegen.set_imported_namespace_info(crate::import_params::ImportedNamespaceInfo {
+        specialized_nominals: Default::default(),
         word_policy_params: Default::default(),
         modules: handroll::FxHashMap::default(),
         function_params: handroll::FxHashMap::default(),

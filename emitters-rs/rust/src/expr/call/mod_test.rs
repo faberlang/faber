@@ -26,6 +26,7 @@ fn namespace_info(
     effects: Option<ImportedNamespaceFunctionEffects>,
 ) -> ImportedNamespaceInfo<'static> {
     let mut info = ImportedNamespaceInfo {
+        specialized_nominals: Default::default(),
         word_policy_params: Default::default(),
         modules: FxHashMap::default(),
         function_params: FxHashMap::default(),

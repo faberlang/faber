@@ -119,6 +119,7 @@ pub(super) fn generate_record_type_declarations(
             fields.values().copied().collect::<Vec<_>>(),
             false,
             false,
+            false,
             DebugImpl::ConstructionLiteral,
             types,
             writer,
@@ -350,6 +351,7 @@ fn write_declaration_derives(
     fallback_field_tys: Vec<TypeId>,
     cyclic: bool,
     shared_mutable_fields: bool,
+    manual_partial_eq: bool,
     debug: DebugImpl,
     types: &TypeTable,
     writer: &mut CodeWriter,
@@ -369,6 +371,14 @@ fn write_declaration_derives(
     }
     if let Some(row) = plan_row {
         let mut row = row.clone();
+        if manual_partial_eq {
+            row.derives.partial_eq =
+                DeriveEligibility::Ineligible(CapabilityReason::UnsupportedRepresentation);
+            row.derives.eq =
+                DeriveEligibility::Ineligible(CapabilityReason::UnsupportedRepresentation);
+            row.derives.hash =
+                DeriveEligibility::Ineligible(CapabilityReason::UnsupportedRepresentation);
+        }
         if !fallback_field_tys
             .iter()
             .all(|field| rust_clone_supported(*field, types, &mut FxHashSet::default()))
@@ -420,10 +430,10 @@ fn write_declaration_derives(
         if !manual {
             derives.push("Debug");
         }
-        if derives_partial_eq {
+        if derives_partial_eq && !manual_partial_eq {
             derives.push("PartialEq");
         }
-        if derives_hash {
+        if derives_hash && !manual_partial_eq {
             derives.extend(["Eq", "Hash"]);
         }
         if !derives.is_empty() {
@@ -613,46 +623,10 @@ fn generate_function_inner(
     writer: &mut CodeWriter,
     context: FunctionEmitContext<'_>,
 ) -> Result<(), CodegenError> {
-    let policies: Vec<_> = func
-        .type_params
-        .iter()
-        .filter(|param| param.kind == GenericParamKind::Policy)
-        .collect();
     if !crate::module::is_policy_specialized(func) || context.receiver.is_some() {
         return generate_function_body(codegen, def_id, func, types, writer, context);
     }
-    let mut instances = vec![Vec::new()];
-    for param in policies {
-        let members = match &param.domain {
-            Some(
-                radix_hir::HirTypeParamDomain::Named { members, .. }
-                | radix_hir::HirTypeParamDomain::Members(members),
-            ) if !members.is_empty() => members,
-            _ => {
-                return Err(CodegenError::not_yet(
-                    "Rust policy specialization requires a finite domain",
-                    vec![],
-                ));
-            }
-        };
-        if instances.len().saturating_mul(members.len()) > 256 {
-            return Err(CodegenError::not_yet(
-                "Rust policy specialization exceeds 256 instances",
-                vec![],
-            ));
-        }
-        instances = instances
-            .into_iter()
-            .flat_map(|bindings| {
-                members.iter().map(move |&member| {
-                    let mut next = bindings.clone();
-                    next.push((param.name, member));
-                    next
-                })
-            })
-            .collect();
-    }
-    for bindings in instances {
+    for bindings in crate::module::policy_instances(&func.type_params)? {
         let previous = codegen.replace_policy_bindings(bindings);
         let result = generate_function_body(codegen, def_id, func, types, writer, context);
         codegen.replace_policy_bindings(previous);
@@ -1470,7 +1444,7 @@ fn write_function_type_params(
         } else {
             writer.write(&format!("__FaberMapHasher_{}", key.0));
         }
-        writer.write(": std::hash::BuildHasher + Default");
+        writer.write(": std::hash::BuildHasher + Default + Clone");
     }
     for (index, param) in size_params.iter().enumerate() {
         if named_lifetime.is_some()
@@ -1604,6 +1578,19 @@ fn write_type_param_bounds(
         })
     });
     let mut bounds: Vec<String> = Vec::new();
+    let signature_tys: Vec<_> = func
+        .params
+        .iter()
+        .map(|param| param.ty)
+        .chain(func.ret_ty)
+        .collect();
+    if crate::types::generic_map_hasher_keys(&signature_tys, types)
+        .iter()
+        .any(|key| matches!(type_from_id(*key, types), Type::Param(name) if name == param.name))
+    {
+        bounds.push("Eq".to_owned());
+        bounds.push("std::hash::Hash".to_owned());
+    }
     if !clone_refused {
         bounds.push("Clone".to_owned());
     }
@@ -2311,6 +2298,39 @@ pub fn generate_struct(
     types: &TypeTable,
     writer: &mut CodeWriter,
 ) -> Result<(), CodegenError> {
+    if !crate::module::has_finite_policies(&s.type_params) {
+        return generate_struct_body(codegen, def_id, s, types, writer);
+    }
+    for bindings in crate::module::policy_instances(&s.type_params)? {
+        let previous = codegen.replace_policy_bindings(bindings);
+        let result = generate_struct_body(codegen, def_id, s, types, writer);
+        codegen.replace_policy_bindings(previous);
+        result?;
+    }
+    Ok(())
+}
+
+fn struct_declaration_name(codegen: &RustCodegen<'_>, s: &HirStruct) -> String {
+    let mut name = codegen.rust_ident(s.name).into_owned();
+    if crate::module::has_finite_policies(&s.type_params) {
+        let members: Vec<_> = s
+            .type_params
+            .iter()
+            .filter(|param| param.kind == GenericParamKind::Policy)
+            .filter_map(|param| codegen.policy_binding(param.name))
+            .collect();
+        name.push_str(&codegen.policy_suffix(&members));
+    }
+    name
+}
+
+fn generate_struct_body(
+    codegen: &RustCodegen<'_>,
+    def_id: DefId,
+    s: &HirStruct,
+    types: &TypeTable,
+    writer: &mut CodeWriter,
+) -> Result<(), CodegenError> {
     // Own instance fields, from the same registry that drives struct literals.
     let fields = codegen.struct_instance_fields(def_id);
 
@@ -2323,6 +2343,16 @@ pub fn generate_struct(
 
     let (plan_type_id, plan_row) = plan_row_for_nominal(codegen, types, def_id)
         .map_or((None, None), |(id, row)| (Some(id), Some(row)));
+    let manual_partial_eq = crate::module::has_finite_policies(&s.type_params)
+        && fields
+            .iter()
+            .any(|field| matches!(types.get(field.ty), Type::Map(..) | Type::Ledger(..)))
+        && fields.iter().all(|field| {
+            !field.shared
+                && !field.sponte
+                && codegen.boxed_field(def_id, field.name).is_none()
+                && type_supports_partial_eq(codegen, field.ty, types)
+        });
     let manual_debug = write_declaration_derives(
         codegen,
         plan_row,
@@ -2332,12 +2362,13 @@ pub fn generate_struct(
             .iter()
             .any(|field| codegen.boxed_field(def_id, field.name).is_some()),
         fields.iter().any(|field| field.shared),
+        manual_partial_eq,
         DebugImpl::ConstructionLiteral,
         types,
         writer,
     );
     writer.write("pub struct ");
-    writer.write(&codegen.rust_ident(s.name));
+    writer.write(&struct_declaration_name(codegen, s));
     write_type_param_list(
         codegen,
         &s.type_params,
@@ -2387,6 +2418,10 @@ pub fn generate_struct(
     });
     writer.writeln("}");
 
+    if manual_partial_eq {
+        write_struct_partial_eq_impl(codegen, s, &fields, types, writer);
+    }
+
     write_struct_faber_zero_impl(codegen, def_id, s, &fields, types, writer)?;
 
     if manual_debug {
@@ -2422,6 +2457,42 @@ pub fn generate_struct(
 }
 
 pub(crate) use radix_codegen_shared::hygiene::RUST_STRUCT_TYPE_MARKER_FIELD as STRUCT_TYPE_MARKER_FIELD;
+
+fn write_struct_partial_eq_impl(
+    codegen: &RustCodegen<'_>,
+    strukt: &HirStruct,
+    fields: &[crate::module::StructFieldInfo<'_>],
+    types: &TypeTable,
+    writer: &mut CodeWriter,
+) {
+    let field_tys: Vec<_> = fields.iter().map(|field| field.ty).collect();
+    writer.write("impl");
+    write_type_param_list(codegen, &strukt.type_params, &field_tys, types, writer);
+    writer.write(&format!(
+        " PartialEq for {}",
+        struct_declaration_name(codegen, strukt)
+    ));
+    write_type_param_arg_list(codegen, &strukt.type_params, &field_tys, types, writer);
+    writer.write(" where ");
+    for field in fields {
+        writer.write(&owned_type_to_rust(codegen, field.ty, types));
+        writer.write(": PartialEq, ");
+    }
+    writer.writeln(" {");
+    writer.indented(|writer| {
+        writer.writeln("fn eq(&self, other: &Self) -> bool {");
+        writer.indented(|writer| {
+            writer.write("true");
+            for field in fields {
+                let name = codegen.rust_field_ident(field.name);
+                writer.write(&format!(" && self.{name} == other.{name}"));
+            }
+            writer.newline();
+        });
+        writer.writeln("}");
+    });
+    writer.writeln("}");
+}
 
 fn write_struct_faber_zero_impl(
     codegen: &RustCodegen<'_>,
@@ -2481,7 +2552,7 @@ fn write_struct_faber_zero_impl(
         &strukt.type_params,
         &field_tys,
         &field_tys,
-        &codegen.rust_ident(strukt.name),
+        &struct_declaration_name(codegen, strukt),
         types,
         writer,
     );
@@ -3471,7 +3542,7 @@ fn write_struct_debug_impl(
     );
     writer.write(&format!(
         " {DEBUG_TRAIT} for {}",
-        codegen.rust_ident(s.name)
+        struct_declaration_name(codegen, s)
     ));
     write_type_param_arg_list(codegen, &s.type_params, &field_tys, types, writer);
     writer.writeln(" {");
@@ -3843,7 +3914,7 @@ fn write_struct_impl_header(
         writer,
     );
     writer.write(" ");
-    writer.write(&codegen.rust_ident(s.name));
+    writer.write(&struct_declaration_name(codegen, s));
     write_type_param_arg_list(codegen, &s.type_params, &field_tys, types, writer);
 }
 
@@ -4729,6 +4800,7 @@ pub fn generate_enum(
                 .iter()
                 .any(|field| codegen.boxed_field(variant.def_id, field.name).is_some())
         }),
+        false,
         false,
         DebugImpl::ConstructionLiteral,
         types,

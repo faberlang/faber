@@ -95,6 +95,43 @@ main {
 }
 
 #[test]
+fn emits_generic_nominal_and_function_direction_specializations() {
+    let Some(code) = emit_from_faber(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+class Ordered<T, via Dir ∈ [asc, desc] = asc> {
+    mut list<T> items = []
+
+    fn add(T x) → void {
+        self.items.append(x)
+        self.items.sort<via Dir>()
+    }
+}
+
+fn make<T, via Dir ∈ [asc, desc]>(list<T> xs) → Ordered<T, via Dir> {
+    return Ordered { items ← xs }
+}
+"#,
+    ) else {
+        return;
+    };
+    assert!(
+        code.contains("struct Ordered__faber_policy_617363<T>"),
+        "{code}"
+    );
+    assert!(
+        code.contains("struct Ordered__faber_policy_64657363<T>"),
+        "{code}"
+    );
+    assert!(code.contains("fn make__faber_policy_617363"), "{code}");
+    assert!(code.contains("fn make__faber_policy_64657363"), "{code}");
+    assert!(code.contains(".sort()"), "{code}");
+    assert!(code.contains(".sort_by(|a, b| b.cmp(a))"), "{code}");
+}
+
+#[test]
 fn policy_specialized_generator_wrapper_forwards_to_matching_lazy_item() {
     let Some(code) = emit_from_faber(
         r#"+++ toml

@@ -565,6 +565,7 @@ fn captured_format_arg(
         codegen: emitter.codegen,
         types: emitter.types,
         writer: &mut scratch,
+        expected_ty: emitter.expected_ty,
         policy: emitter.policy,
         counted_list_reservation: None,
         counted_list_fill: None,

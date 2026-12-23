@@ -398,6 +398,7 @@ fn rewrite_nested_provider_namespaces_rewrites_modules_and_type_paths() {
     let mut type_paths = FxHashMap::default();
     type_paths.insert(ty_def, "crate::parser::ScanResult".to_owned());
     let mut info = ImportedNamespaceInfo {
+        specialized_nominals: Default::default(),
         modules,
         function_params: FxHashMap::default(),
         word_policy_params: FxHashMap::default(),

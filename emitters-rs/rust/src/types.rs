@@ -605,7 +605,10 @@ pub fn type_to_rust(codegen: &RustCodegen<'_>, type_id: TypeId, types: &TypeTabl
                 let rust_name = if kind == "meus" { "Meus" } else { "Tuus" };
                 return format!("faber::frame::{rust_name}<{payload}>");
             }
-            let base_str = type_to_rust(codegen, *base, types);
+            let mut base_str = type_to_rust(codegen, *base, types);
+            if matches!(types.get(*base), Type::Struct(def) if codegen.specialized_nominal(*def)) {
+                base_str.push_str(&codegen.applied_policy_suffix(args));
+            }
             // U5: the use renders the arity the def emits — a size arg whose
             // param the def dropped (tensor-dim-only) drops here too; the
             // def-side policy is single-sourced in decl.rs.

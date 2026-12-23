@@ -98,7 +98,9 @@ mod mutable_borrowed_locals;
 mod policy_specialization;
 pub(crate) use mutable_borrowed_locals::ReboundAliasRefusal;
 use mutable_borrowed_locals::collect_mutable_borrowed_locals;
-pub(crate) use policy_specialization::is_policy_specialized;
+pub(crate) use policy_specialization::{
+    has_finite_policies, is_policy_specialized, policy_instances,
+};
 #[path = "module/entry.rs"]
 mod entry;
 pub(super) use entry::for_each_hir_function;
@@ -386,6 +388,7 @@ pub enum ConsoleSink {
 }
 
 pub struct RustCodegen<'a> {
+    imported_specialized_nominals: FxHashSet<DefId>,
     /// Concrete policy bindings for the function currently being emitted.
     current_policy_bindings: RefCell<Vec<(Symbol, Symbol)>>,
     /// Canonical names for symbols and definitions visible to generated Rust.
@@ -973,6 +976,7 @@ impl<'a> RustCodegen<'a> {
             cursor_lifetime: Cell::new("'static"),
             current_generator_yield_ty: Cell::new(None),
             current_async_stream_generator: Cell::new(false),
+            imported_specialized_nominals: FxHashSet::default(),
             current_policy_bindings: RefCell::new(Vec::new()),
             current_shape_function: RefCell::new(None),
             word_policy_params: FxHashMap::default(),
@@ -3495,6 +3499,7 @@ impl<'a> RustCodegen<'a> {
     }
 
     pub fn set_imported_namespace_info(&mut self, info: ImportedNamespaceInfo<'a>) {
+        self.imported_specialized_nominals = info.specialized_nominals;
         self.imported_word_policy_params = info.word_policy_params;
         self.imported_namespace_modules = info.modules;
         self.imported_namespace_function_params = info.function_params;

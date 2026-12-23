@@ -41,6 +41,8 @@ pub struct SiblingModuleExports<'a> {
 
 /// Package-local file namespace exports keyed by the importing file's namespace binding.
 pub struct ImportedNamespaceInfo<'a> {
+    /// Importer-local definitions of genera emitted with finite policy specializations.
+    pub specialized_nominals: FxHashSet<DefId>,
     pub modules: FxHashMap<DefId, Vec<String>>,
     pub function_params: FxHashMap<(DefId, String), Vec<FunctionParamInfo<'a>>>,
     pub word_policy_params:
@@ -83,6 +85,23 @@ pub struct ImportedNamespaceInfo<'a> {
     /// parent enum path and the variant name or `resolve_def` reports
     /// CODEGEN001.
     pub enum_variants: FxHashMap<DefId, ImportedEnumVariantInfo>,
+}
+
+pub(crate) fn specialized_sibling_nominals(
+    hir: &HirModule,
+    defs: &FxHashMap<DefId, DefId>,
+) -> FxHashSet<DefId> {
+    hir.items
+        .iter()
+        .filter_map(|item| {
+            let HirItemKind::Struct(strukt) = &item.kind else {
+                return None;
+            };
+            crate::module::has_finite_policies(&strukt.type_params)
+                .then(|| defs.get(&item.def_id).copied())
+                .flatten()
+        })
+        .collect()
 }
 
 /// Emit facts for one imported enum/union variant.
@@ -299,6 +318,7 @@ pub fn build_local_import_namespaces<'entry>(
     let mut type_paths = FxHashMap::default();
     let mut canonical_members = FxHashMap::default();
     let mut struct_fields = FxHashMap::default();
+    let mut specialized_nominals = FxHashSet::default();
     let mut struct_methods = FxHashMap::default();
     let mut failable_method_defs = FxHashSet::default();
     let mut async_method_defs = FxHashSet::default();
@@ -332,6 +352,8 @@ pub fn build_local_import_namespaces<'entry>(
                     sibling.hir,
                     sibling.interner,
                 );
+                specialized_nominals
+                    .extend(specialized_sibling_nominals(sibling.hir, &nominal_defs));
                 collect_sibling_type_paths(
                     entry_interner,
                     resolver,
@@ -438,6 +460,7 @@ pub fn build_local_import_namespaces<'entry>(
                 sibling.hir,
                 sibling.interner,
             );
+            specialized_nominals.extend(specialized_sibling_nominals(sibling.hir, &nominal_defs));
             collect_namespace_function_params(
                 import_item.def_id,
                 sibling,
@@ -485,6 +508,7 @@ pub fn build_local_import_namespaces<'entry>(
     }
 
     ImportedNamespaceInfo {
+        specialized_nominals,
         modules,
         function_params,
         word_policy_params,
@@ -1138,9 +1162,12 @@ pub fn build_file_import_namespaces(
                     })
                     .collect::<Vec<_>>();
                 let effects = ImportedNamespaceFunctionEffects {
-                    policy_specialized: !sig.type_params.is_empty()
+                    policy_specialized: sig
+                        .type_params
+                        .iter()
+                        .any(|param| param.sort == GenericParamSort::Policy)
                         && sig.type_params.iter().all(|param| {
-                            param.sort == GenericParamSort::Policy && param.domain.is_some()
+                            param.sort != GenericParamSort::Policy || param.domain.is_some()
                         }),
                     is_failable: sig.err.is_some(),
                     is_async: sig.is_async,
@@ -1166,6 +1193,7 @@ pub fn build_file_import_namespaces(
     }
 
     ImportedNamespaceInfo {
+        specialized_nominals: FxHashSet::default(),
         modules,
         function_params,
         word_policy_params,
