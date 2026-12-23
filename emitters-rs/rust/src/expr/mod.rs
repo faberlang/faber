@@ -1340,7 +1340,7 @@ pub(crate) fn write_indexed_list_alias(
         .codegen
         .indexed_list_alias(def_id)
         .expect("planned indexed alias");
-    let name = format!("__faber_indexed_alias_{}", def_id.0);
+    let name = emitter.codegen.temp_name('w', def_id.0);
     emitter.expr_overrides.push((projection.index.id, name));
     emitter.writer.write("(*(");
     let result = write_alias_place_borrow(emitter, &projection.init, false);
