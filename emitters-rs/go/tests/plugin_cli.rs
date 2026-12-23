@@ -1,8 +1,39 @@
+use std::io::Read;
+use std::path::Path;
 use std::process::Command;
 
 use faber_emitter_api::{
     EmitterError, EmitterOptions, EmitterPayload, EmitterRequest, InProcessEmitter, OutputFormat,
 };
+
+fn read_gz(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    flate2::read::GzDecoder::new(bytes)
+        .read_to_string(&mut out)
+        .expect("decompress gzip fixture");
+    out
+}
+
+fn materialize_package_dir(src: &Path) -> tempfile::TempDir {
+    let dst = tempfile::tempdir().expect("create temp package dir");
+    for entry in std::fs::read_dir(src).expect("read fixture package dir") {
+        let entry = entry.expect("read fixture entry");
+        let name = entry.file_name();
+        let path = entry.path();
+        let name_str = name.to_string_lossy();
+        if let Some(stem) = name_str.strip_suffix(".gz") {
+            let compressed = std::fs::read(&path).expect("read compressed fixture");
+            let mut bytes = Vec::new();
+            flate2::read::GzDecoder::new(compressed.as_slice())
+                .read_to_end(&mut bytes)
+                .expect("decompress fixture file");
+            std::fs::write(dst.path().join(stem), bytes).expect("write decompressed fixture");
+        } else {
+            std::fs::copy(&path, dst.path().join(&name)).expect("copy fixture file");
+        }
+    }
+    dst
+}
 
 fn execute(req: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
     faber_emit_go::PLUGIN.execute(req)
@@ -53,10 +84,10 @@ fn build_stdout_produces_a_working_executable() {
 
 #[test]
 fn console_sink_build_matches_baseline_and_corpus_output() {
-    let input = include_str!("fixtures/match.hir");
-    let emitted = execute(EmitterRequest::emit_document(input)).unwrap();
+    let input = read_gz(include_bytes!("fixtures/match.hir.gz"));
+    let emitted = execute(EmitterRequest::emit_document(&input)).unwrap();
     assert_eq!(emitted.bytes, include_bytes!("fixtures/match-baseline.go"));
-    let built = execute(EmitterRequest::build_document(input)).unwrap();
+    let built = execute(EmitterRequest::build_document(&input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("program");
     std::fs::write(&binary, built.bytes).unwrap();
@@ -119,10 +150,10 @@ fn single_module_package_and_multi_module_refusal() {
 
 #[test]
 fn cli_entry_matches_baseline_and_runs() {
-    let input = include_str!("fixtures/cli.hir");
-    let emitted = execute(EmitterRequest::emit_document(input)).unwrap();
+    let input = read_gz(include_bytes!("fixtures/cli.hir.gz"));
+    let emitted = execute(EmitterRequest::emit_document(&input)).unwrap();
     assert_eq!(emitted.bytes, include_bytes!("fixtures/cli-baseline.go"));
-    let built = execute(EmitterRequest::build_document(input)).unwrap();
+    let built = execute(EmitterRequest::build_document(&input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("program");
     std::fs::write(&binary, built.bytes).unwrap();
@@ -139,7 +170,7 @@ fn cli_entry_matches_baseline_and_runs() {
 #[test]
 fn single_module_package_can_build_console_cli() {
     let dir = tempfile::tempdir().unwrap();
-    let normalized = include_str!("fixtures/cli.hir")
+    let normalized = read_gz(include_bytes!("fixtures/cli.hir.gz"))
         .lines()
         .map(|line| {
             if line.starts_with("+++ sexp hir ") {
@@ -172,13 +203,13 @@ fn single_module_package_can_build_console_cli() {
 
 #[test]
 fn selective_console_writes_match_baseline_and_run() {
-    let input = include_str!("fixtures/selective.hir");
-    let emitted = execute(EmitterRequest::emit_document(input)).unwrap();
+    let input = read_gz(include_bytes!("fixtures/selective.hir.gz"));
+    let emitted = execute(EmitterRequest::emit_document(&input)).unwrap();
     assert_eq!(
         emitted.bytes,
         include_bytes!("fixtures/selective-baseline.go")
     );
-    let built = execute(EmitterRequest::build_document(input)).unwrap();
+    let built = execute(EmitterRequest::build_document(&input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("program");
     std::fs::write(&binary, built.bytes).unwrap();
@@ -194,8 +225,8 @@ fn selective_console_writes_match_baseline_and_run() {
 
 #[test]
 fn namespace_console_write_keeps_failable_propagation() {
-    let input = include_str!("fixtures/namespace.hir");
-    let emitted = execute(EmitterRequest::emit_document(input)).unwrap();
+    let input = read_gz(include_bytes!("fixtures/namespace.hir.gz"));
+    let emitted = execute(EmitterRequest::emit_document(&input)).unwrap();
     assert_eq!(
         emitted.bytes,
         include_bytes!("fixtures/namespace-baseline.go")
@@ -205,7 +236,7 @@ fn namespace_console_write_keeps_failable_propagation() {
             .unwrap()
             .contains("TrapFailUnhandled(err.Error())")
     );
-    let built = execute(EmitterRequest::build_document(input)).unwrap();
+    let built = execute(EmitterRequest::build_document(&input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("program");
     std::fs::write(&binary, built.bytes).unwrap();
@@ -255,17 +286,19 @@ fn emit_json_wraps_go_source() {
 
 #[test]
 fn multi_module_package_emits_builds_and_runs() {
-    let pkg_dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pkg_two_file");
+    let pkg_tmp = materialize_package_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pkg_two_file"),
+    );
+    let pkg_dir = pkg_tmp.path();
 
-    let emitted = execute(EmitterRequest::emit_package_dir(&pkg_dir)).unwrap();
+    let emitted = execute(EmitterRequest::emit_package_dir(pkg_dir)).unwrap();
     let code = String::from_utf8(emitted.bytes).unwrap();
     assert!(code.contains("package main"), "{code}");
     assert!(code.contains("var helper = struct"), "{code}");
 
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("pkg_bin");
-    let built = execute(EmitterRequest::build_package_dir(&pkg_dir)).unwrap();
+    let built = execute(EmitterRequest::build_package_dir(pkg_dir)).unwrap();
     std::fs::write(&binary, &built.bytes).unwrap();
     #[cfg(unix)]
     {

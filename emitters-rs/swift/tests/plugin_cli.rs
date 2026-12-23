@@ -1,8 +1,39 @@
+use std::io::Read;
+use std::path::Path;
 use std::process::Command;
 
 use faber_emitter_api::{
     EmitterError, EmitterOptions, EmitterPayload, EmitterRequest, InProcessEmitter, OutputFormat,
 };
+
+fn read_gz(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    flate2::read::GzDecoder::new(bytes)
+        .read_to_string(&mut out)
+        .expect("decompress gzip fixture");
+    out
+}
+
+fn materialize_package_dir(src: &Path) -> tempfile::TempDir {
+    let dst = tempfile::tempdir().expect("create temp package dir");
+    for entry in std::fs::read_dir(src).expect("read fixture package dir") {
+        let entry = entry.expect("read fixture entry");
+        let name = entry.file_name();
+        let path = entry.path();
+        let name_str = name.to_string_lossy();
+        if let Some(stem) = name_str.strip_suffix(".gz") {
+            let compressed = std::fs::read(&path).expect("read compressed fixture");
+            let mut bytes = Vec::new();
+            flate2::read::GzDecoder::new(compressed.as_slice())
+                .read_to_end(&mut bytes)
+                .expect("decompress fixture file");
+            std::fs::write(dst.path().join(stem), bytes).expect("write decompressed fixture");
+        } else {
+            std::fs::copy(&path, dst.path().join(&name)).expect("copy fixture file");
+        }
+    }
+    dst
+}
 
 fn execute(req: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
     faber_emit_swift::PLUGIN.execute(req)
@@ -27,9 +58,9 @@ fn capabilities_matches_schema() {
 
 #[test]
 fn emit_json_wraps_swift_source() {
-    let input = include_str!("fixtures/record.hir");
+    let input = read_gz(include_bytes!("fixtures/record.hir.gz"));
     let output = execute(
-        EmitterRequest::emit_document(input).with_options(EmitterOptions {
+        EmitterRequest::emit_document(&input).with_options(EmitterOptions {
             output_format: OutputFormat::Json,
             ..EmitterOptions::default()
         }),
@@ -52,14 +83,14 @@ fn malformed_input_is_structured_refusal() {
 
 #[test]
 fn emits_and_builds_record_fixture() {
-    let input = include_str!("fixtures/record.hir");
-    let output = execute(EmitterRequest::emit_document(input)).unwrap();
+    let input = read_gz(include_bytes!("fixtures/record.hir.gz"));
+    let output = execute(EmitterRequest::emit_document(&input)).unwrap();
     let code = String::from_utf8(output.bytes).unwrap();
     assert!(
         code.contains("struct Store") || code.contains("class Store"),
         "{code}"
     );
-    let built = execute(EmitterRequest::build_document(input)).unwrap();
+    let built = execute(EmitterRequest::build_document(&input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("program");
     std::fs::write(&program, built.bytes).unwrap();
@@ -79,9 +110,10 @@ fn emits_and_builds_record_fixture() {
 
 #[test]
 fn package_nominal_fixture_builds_and_runs() {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/package-nominal");
-    let output = execute(EmitterRequest::build_package_dir(&path)).unwrap();
+    let pkg_tmp = materialize_package_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/package-nominal"),
+    );
+    let output = execute(EmitterRequest::build_package_dir(pkg_tmp.path())).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("program");
     std::fs::write(&program, output.bytes).unwrap();
@@ -125,10 +157,8 @@ fn selective_clock_aliases_build_and_run() {
 
 #[test]
 fn cli_default_operand_builds_and_runs() {
-    let built = execute(EmitterRequest::build_document(include_str!(
-        "fixtures/cli.hir"
-    )))
-    .unwrap();
+    let input = read_gz(include_bytes!("fixtures/cli.hir.gz"));
+    let built = execute(EmitterRequest::build_document(&input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("program");
     std::fs::write(&program, built.bytes).unwrap();
@@ -148,10 +178,8 @@ fn cli_default_operand_builds_and_runs() {
 
 #[test]
 fn unsupported_carried_provider_refuses_explicitly() {
-    let err = execute(EmitterRequest::emit_document(include_str!(
-        "fixtures/provider.hir"
-    )))
-    .unwrap_err();
+    let input = read_gz(include_bytes!("fixtures/provider.hir.gz"));
+    let err = execute(EmitterRequest::emit_document(&input)).unwrap_err();
     let payload: serde_json::Value = serde_json::from_slice(&err.to_stderr_bytes()).unwrap();
     assert_eq!(
         payload["issue"],
@@ -161,12 +189,12 @@ fn unsupported_carried_provider_refuses_explicitly() {
 
 #[test]
 fn arena_fixture_builds_and_runs() {
-    let input = include_str!("fixtures/arena.hir");
-    let emitted = execute(EmitterRequest::emit_document(input)).unwrap();
+    let input = read_gz(include_bytes!("fixtures/arena.hir.gz"));
+    let emitted = execute(EmitterRequest::emit_document(&input)).unwrap();
     let code = String::from_utf8(emitted.bytes).unwrap();
     assert!(code.contains("func sum_range"), "{code}");
     assert!(code.contains("func format_pair"), "{code}");
-    let built = execute(EmitterRequest::build_document(input)).unwrap();
+    let built = execute(EmitterRequest::build_document(&input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("program");
     std::fs::write(&program, built.bytes).unwrap();
@@ -186,10 +214,12 @@ fn arena_fixture_builds_and_runs() {
 
 #[test]
 fn package_literal_emits_library_and_runs() {
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/package-literal");
+    let pkg_tmp = materialize_package_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/package-literal"),
+    );
+    let path = pkg_tmp.path();
     let emitted = execute(
-        EmitterRequest::emit_package_dir(&path).with_options(EmitterOptions {
+        EmitterRequest::emit_package_dir(path).with_options(EmitterOptions {
             library: true,
             ..EmitterOptions::default()
         }),
@@ -201,7 +231,7 @@ fn package_literal_emits_library_and_runs() {
     assert!(code.contains("public static func plain()"), "{code}");
     assert!(code.contains("public static func templated("), "{code}");
 
-    let built = execute(EmitterRequest::build_package_dir(&path)).unwrap();
+    let built = execute(EmitterRequest::build_package_dir(path)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("program");
     std::fs::write(&program, built.bytes).unwrap();
@@ -224,7 +254,7 @@ fn package_literal_emits_library_and_runs() {
 
 #[test]
 fn rejects_incompatible_schema_and_shape_hash() {
-    let input = include_str!("fixtures/arena.hir");
+    let input = read_gz(include_bytes!("fixtures/arena.hir.gz"));
     let schema = radix_hir_fhir::SCHEMA_VERSION;
     let wrong_schema = input.replacen(
         &format!("(header {schema} "),
@@ -267,13 +297,13 @@ fn rejects_incompatible_schema_and_shape_hash() {
 #[test]
 fn sealed_ir_matches_document_byte_for_byte() {
     assert!(faber_emit_swift::PLUGIN.supports_sealed_ir());
-    let doc = include_str!("fixtures/arena.hir");
+    let doc = read_gz(include_bytes!("fixtures/arena.hir.gz"));
     let (_, payload) = doc.split_once("+++ sexp hir").expect("hir fence");
     let (_, body) = payload.split_once('\n').expect("hir newline");
     let artifact = radix_hir_fhir::decode_sexp(body).expect("decode hir");
     let unit = radix_hir_fhir::loaded::reconstruct(artifact.clone()).expect("reconstruct");
 
-    let doc_out = execute(EmitterRequest::emit_document(doc)).expect("document emit");
+    let doc_out = execute(EmitterRequest::emit_document(&doc)).expect("document emit");
     let artifact_out =
         execute(EmitterRequest::emit_sealed_ir(&artifact)).expect("sealed artifact emit");
     let unit_out = execute(EmitterRequest::emit_sealed_ir(&unit)).expect("sealed unit emit");
