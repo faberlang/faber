@@ -7,9 +7,15 @@ An unsupported floating-point sibling must refuse the whole artifact.
 +++ faber
 import from "norma:console"
 
-fn valid(i64 value) → i64 { return value }
+fn valid(i64 value) → i64 {
+    return value
+}
+
 @ public
-fn unsupported(f64 value) → f64 { return value }
+fn unsupported(f64 value) → f64 {
+    return value
+}
+
 main {
     let i64 result ← valid(1)
     console.out ⇇ "§\n"(result)

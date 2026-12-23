@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Matching closed alternatives}
 Each match evaluates its subject once, in a Blood \texttt{match} expression.

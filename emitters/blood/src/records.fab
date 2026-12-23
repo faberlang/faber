@@ -115,7 +115,9 @@ fn declaration(sexp.Tree tree, signed item) → string ⇥ string {
         for range 1 ‥ i let j {
             let _ prior ← hir.child(tree, members, j)
 
-            if validate_field(tree, prior) ≡ field_id or sexp.text(tree, hir.child(tree, prior, 2)) ≡ sexp.text(tree, hir.child(tree, field, 2)) then throw "duplicate record field"
+            if validate_field(tree, prior) ≡ field_id or sexp.text(tree, hir.child(tree, prior, 2)) ≡ sexp.text(tree, hir.child(tree, field, 2)) {
+                throw "duplicate record field"
+            }
         }
 
         let _ ty ← scalar.type_name(tree, hir.child(tree, field, 3))
@@ -137,7 +139,9 @@ fn field_name(sexp.Tree tree, signed type_ref, signed items, string source_name,
 
         if sexp.text(tree, hir.child(tree, field, 2)) ≢ source_name then continue
 
-        if write and hir.atom_text(tree, hir.child(tree, field, 4)) ≢ "mut" then throw "immutable record field"
+        if write and hir.atom_text(tree, hir.child(tree, field, 4)) ≢ "mut" {
+            throw "immutable record field"
+        }
 
         return "f_§"(validate_field(tree, field))
     }
@@ -231,7 +235,9 @@ fn constructor(sexp.Tree tree, signed expression, signed items, list<string> val
 
         if scalar.type_name(tree, hir.child(tree, value, 3)) ≢ scalar.type_name(tree, hir.child(tree, field, 3)) then throw "record field type mismatch"
 
-        if i ≻ 1 then result ← "§, "(result)
+        if i ≻ 1 {
+            result ← "§, "(result)
+        }
 
         result ← "§f_§: §"(result, validate_field(tree, field), values[i - 1])
     }
@@ -307,11 +313,15 @@ fn write_local(sexp.Tree tree, signed field_expression, signed value_expression,
 
     if hir.atom_text(tree, hir.child(tree, local, 5)) ≢ "#true" then throw "immutable record local"
 
-    if hir.atom_text(tree, hir.child(tree, local, 6)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, local, 7)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, local, 8)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, local, 9)) ≢ "none" then throw "unsupported record local"
+    if hir.atom_text(tree, hir.child(tree, local, 6)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, local, 7)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, local, 8)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, local, 9)) ≢ "none" {
+        throw "unsupported record local"
+    }
 
     let _ field ← hir.child(tree, field_expression, 4)
 
-    if ¬ hir.tagged(tree, field_expression, "expression", 5) or ¬ hir.tagged(tree, field, "field", 3) then throw "invalid field write"
+    if ¬ hir.tagged(tree, field_expression, "expression", 5) or ¬ hir.tagged(tree, field, "field", 3) {
+        throw "invalid field write"
+    }
 
     let _ base ← hir.child(tree, field, 1)
 

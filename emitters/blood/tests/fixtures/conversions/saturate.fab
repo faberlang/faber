@@ -1,9 +1,16 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+Saturation clamps 128 to the signed byte maximum.
+
 +++ faber
 import from "norma:console"
-fn convert(i64 x) → saturating<i8> { return x ↦ saturating<i8> }
+
+fn convert(i64 x) → saturating<i8> {
+    return x ↦ saturating<i8>
+}
+
 main {
     let saturating<i8> value ← convert(128)
     console.out ⇇ "§\n"(value ↦ i64)

@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Checking a call boundary}
 The parameter mode and the type-table reference must agree. A source reference
@@ -27,34 +30,48 @@ fn parameter_mode(sexp.Tree tree, signed parameter) → string ⇥ string {
 
     let _ def ← hir.child(tree, parameter, 1)
 
-    if ¬ hir.tagged(tree, def, "def", 3) or hir.atom_text(tree, hir.child(tree, def, 1)) ≢ "hir-synthetic" then throw "invalid parameter identity"
+    if ¬ hir.tagged(tree, def, "def", 3) or hir.atom_text(tree, hir.child(tree, def, 1)) ≢ "hir-synthetic" {
+        throw "invalid parameter identity"
+    }
 
     if hir.parse_int_atom(tree, hir.child(tree, def, 2)) ≺ 0 then throw "invalid parameter identity"
 
     let _ name ← hir.child(tree, parameter, 2)
 
-    if name ≺ 0 or name ≽ tree.nodes.length() then throw "invalid parameter"
+    if name ≺ 0 or name ≽ tree.nodes.length() {
+        throw "invalid parameter"
+    }
 
     if ¬ sexp.is_string(tree, name) then throw "invalid parameter"
 
-    if hir.atom_text(tree, hir.child(tree, parameter, 5)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, parameter, 6)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, parameter, 7)) ≢ "#nil" then throw "unsupported parameter"
+    if hir.atom_text(tree, hir.child(tree, parameter, 5)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, parameter, 6)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, parameter, 7)) ≢ "#nil" {
+        throw "unsupported parameter"
+    }
 
     hir.validate_span(tree, hir.child(tree, parameter, 8))
     let _ mode ← hir.atom_text(tree, hir.child(tree, parameter, 4))
     let _ entry ← hir.type_entry(tree, hir.child(tree, parameter, 3))
 
-    if mode ≡ "owned" and scalar_entry(tree, entry) then return "read"
+    if mode ≡ "owned" and scalar_entry(tree, entry) {
+        return "read"
+    }
 
     if ¬ hir.tagged(tree, entry, "ref", 3) then throw "unsupported parameter type"
 
     let _ qualifier ← hir.atom_text(tree, hir.child(tree, entry, 1))
     let _ base ← hir.type_entry(tree, hir.child(tree, entry, 2))
 
-    if mode ≡ "ref" and qualifier ≡ "immutable" and scalar_entry(tree, base) then return "read"
+    if mode ≡ "ref" and qualifier ≡ "immutable" and scalar_entry(tree, base) {
+        return "read"
+    }
 
-    if mode ≡ "mut" and qualifier ≡ "mutable" and scalar_entry(tree, base) then return "mut"
+    if mode ≡ "mut" and qualifier ≡ "mutable" and scalar_entry(tree, base) {
+        return "mut"
+    }
 
-    if mode ≡ "owned" and qualifier ≡ "own" and hir.tagged(tree, base, "primitive", 2) and hir.atom_text(tree, hir.child(tree, base, 1)) ≡ "string" then return "move"
+    if mode ≡ "owned" and qualifier ≡ "own" and hir.tagged(tree, base, "primitive", 2) and hir.atom_text(tree, hir.child(tree, base, 1)) ≡ "string" {
+        return "move"
+    }
 
     throw "unsupported parameter mode"
 }
@@ -65,7 +82,9 @@ fn argument_mode(sexp.Tree tree, signed parameter, signed argument) → string �
 
     if ¬ hir.tagged(tree, argument, "argument", 6) then throw "invalid argument"
 
-    if hir.atom_text(tree, hir.child(tree, argument, 1)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, argument, 2)) ≢ "#false" then throw "unsupported argument"
+    if hir.atom_text(tree, hir.child(tree, argument, 1)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, argument, 2)) ≢ "#false" {
+        throw "unsupported argument"
+    }
 
     hir.validate_span(tree, hir.child(tree, argument, 5))
     let _ ? ← hir.payload(tree, hir.child(tree, argument, 4))
@@ -73,17 +92,27 @@ fn argument_mode(sexp.Tree tree, signed parameter, signed argument) → string �
     let _ declared ← hir.type_entry(tree, hir.child(tree, parameter, 3))
     mut signed expected ← hir.parse_int_atom(tree, hir.child(tree, parameter, 3))
 
-    if hir.tagged(tree, declared, "ref", 3) then expected ← hir.parse_int_atom(tree, hir.child(tree, declared, 2))
+    if hir.tagged(tree, declared, "ref", 3) {
+        expected ← hir.parse_int_atom(tree, hir.child(tree, declared, 2))
+    }
 
-    if expected ≺ 0 or hir.parse_int_atom(tree, hir.child(tree, value, 3)) ≢ expected then throw "argument type mismatch"
+    if expected ≺ 0 or hir.parse_int_atom(tree, hir.child(tree, value, 3)) ≢ expected {
+        throw "argument type mismatch"
+    }
 
     let _ marker ← hir.atom_text(tree, hir.child(tree, argument, 3))
 
-    if mode ≡ "read" and marker ≡ "#nil" then return ""
+    if mode ≡ "read" and marker ≡ "#nil" {
+        return ""
+    }
 
-    if mode ≡ "mut" and marker ≡ "mut" then return "mut "
+    if mode ≡ "mut" and marker ≡ "mut" {
+        return "mut "
+    }
 
-    if mode ≡ "move" and marker ≡ "own" then return "move "
+    if mode ≡ "move" and marker ≡ "own" {
+        return "move "
+    }
 
     throw "argument mode mismatch"
 }
@@ -110,7 +139,9 @@ fn mutable_local(sexp.Tree tree, signed value, list<signed> locals) → string �
 
     if ¬ hir.tagged(tree, value_type, "sized-numeric", 3) then throw "unsupported mutable type"
 
-    if hir.atom_text(tree, hir.child(tree, value_type, 1)) ≢ "int" or hir.atom_text(tree, hir.child(tree, value_type, 2)) ≢ "i64" then throw "unsupported mutable type"
+    if hir.atom_text(tree, hir.child(tree, value_type, 1)) ≢ "int" or hir.atom_text(tree, hir.child(tree, value_type, 2)) ≢ "i64" {
+        throw "unsupported mutable type"
+    }
 
     mut signed found ← 0
 
@@ -145,13 +176,17 @@ fn owned_text_literal(sexp.Tree tree, signed value) → void ⇥ string {
 
     let _ atom ← hir.child(tree, text, 1)
 
-    if atom ≺ 0 or atom ≽ tree.nodes.length() then throw "invalid text literal"
+    if atom ≺ 0 or atom ≽ tree.nodes.length() {
+        throw "invalid text literal"
+    }
 
     if ¬ sexp.is_string(tree, atom) then throw "invalid text literal"
 
     let _ type_entry ← hir.type_entry(tree, hir.child(tree, value, 3))
 
-    if ¬ hir.tagged(tree, type_entry, "primitive", 2) or hir.atom_text(tree, hir.child(tree, type_entry, 1)) ≢ "string" then throw "invalid text type"
+    if ¬ hir.tagged(tree, type_entry, "primitive", 2) or hir.atom_text(tree, hir.child(tree, type_entry, 1)) ≢ "string" {
+        throw "invalid text type"
+    }
 }
 
 +++ faber test

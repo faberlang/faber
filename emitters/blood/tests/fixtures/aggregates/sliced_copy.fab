@@ -1,10 +1,15 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+The slice retains the original element after the source is mutated. Reject a borrowed translation.
+
 +++ faber
+import from "norma:console"
+
 main {
     mut list<i64> xs ← [1, 2, 3]
     let list<i64> ys ← xs[0 ‥ 2]
     xs[0] ← 9
-    print ys[0]
+    console.out ⇇ "§\n"(ys[0])
 }

@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Assembling a single Blood module}
 The Faber entry block is separate from the item list in HIR. Each helper
@@ -59,7 +62,9 @@ fn program_body(sexp.Tree tree) → string ⇥ string {
 
     if ¬ hir.tagged(tree, annotations, "annotations", 1) then throw "unsupported annotations"
 
-    if hir.atom_text(tree, hir.child(tree, module, 4)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, module, 5)) ≢ "#false" then throw "unsupported module"
+    if hir.atom_text(tree, hir.child(tree, module, 4)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, module, 5)) ≢ "#false" {
+        throw "unsupported module"
+    }
 
     mut string result ← ""
     mut signed imports ← 0

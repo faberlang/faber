@@ -1,11 +1,24 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+Compare a read, a mutable write and an ownership transfer with the independent Blood program.
+
 +++ faber
 import from "norma:console"
-fn read(signed n) → signed { return n }
-fn change(mut signed n) → void { n ← 8 }
-fn take(own string text) → string { return text }
+
+fn read(signed n) → signed {
+    return n
+}
+
+fn change(mut signed n) → void {
+    n ← 8
+}
+
+fn take(own string text) → string {
+    return text
+}
+
 main {
     mut signed n ← 3
     console.out ⇇ "§\n"(read(n))

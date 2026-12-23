@@ -1,7 +1,20 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+The emitter must validate and retain both helpers even though only one is called.
+
 +++ faber
-fn valid(i64 value) → i64 { return value }
-fn unsupported(i64 value) → i64 { return value + 1 }
-main { print valid(1) }
+import from "norma:console"
+
+fn valid(i64 value) → i64 {
+    return value
+}
+
+fn unsupported(i64 value) → i64 {
+    return value + 1
+}
+
+main {
+    console.out ⇇ "§\n"(valid(1))
+}

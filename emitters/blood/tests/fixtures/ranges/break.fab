@@ -1,6 +1,9 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+Leaving the loop at one prevents the write at two.
+
 +++ faber
 import from "norma:console"
 
@@ -10,7 +13,9 @@ fn f() → i64 {
     for exclusive 4 let index {
         if index ≡ 1 then break
 
-        if index ≡ 2 then result ← 7
+        if index ≡ 2 {
+            result ← 7
+        }
     }
 
     return result

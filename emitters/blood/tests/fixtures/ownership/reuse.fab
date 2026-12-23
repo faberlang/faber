@@ -1,9 +1,11 @@
-import from "norma:console"
++++ toml
+locale = "en"
 
-# =============================================================================
-# mutabilitas — own use after move (MU-3)
-# =============================================================================
-# This exemplum intentionally fails to compile.
++++ latex explain
+This negative fixture must fail with E1528. The first list binding is used after ownership has moved.
+
++++ faber
+import from "norma:console"
 
 main {
     let list<signed> a ← own [1, 2, 3]

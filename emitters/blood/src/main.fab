@@ -1,4 +1,7 @@
 #!/usr/bin/env fsh
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Blood emitter entry point}
 Run \texttt{capabilities} to inspect the plugin without reading a program.

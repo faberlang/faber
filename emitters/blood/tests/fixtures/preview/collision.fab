@@ -1,7 +1,20 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+Two helpers use the same parameter spelling. Resolve each reference in its own scope.
+
 +++ faber
-fn left(i64 value) → i64 { return value }
-fn right(i64 value) → i64 { return value }
-main { print right(left(42)) }
+import from "norma:console"
+
+fn left(i64 value) → i64 {
+    return value
+}
+
+fn right(i64 value) → i64 {
+    return value
+}
+
+main {
+    console.out ⇇ "§\n"(right(left(42)))
+}

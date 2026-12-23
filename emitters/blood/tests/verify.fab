@@ -15,9 +15,11 @@ import from "norma:process"
 import from "norma:value"
 
 fn required(string name) → string ⇥ string {
-    let string path ← process.read_env(name) ↦ string ⊥ ""
+    let string path ↤ (process.read_env(name)) ⊥ ""
 
-    if ¬ path.starts_with("/") or ¬ fs.is_regular(path) then throw "§ must name an absolute executable path"(name)
+    if ¬ path.starts_with("/") or ¬ fs.is_regular(path) {
+        throw "§ must name an absolute executable path"(name)
+    }
 
     return path
 }
@@ -72,7 +74,9 @@ fn positive(string faber, string plugin, string blood, string root, string packa
     let string actual ← checked(invoke([blood, "run"], package, "", env), "Blood run")
     let string reference ← checked(invoke([faber, "run", "--target", "clif-jit", source], root, "", env), "CLIF run")
 
-    if actual ≢ expected or reference ≢ expected then throw "output mismatch: §"(name)
+    if actual ≢ expected or reference ≢ expected {
+        throw "output mismatch: §"(name)
+    }
 
     console.out ⇇ "PASS §/§\n"(dir, name)
 }
@@ -83,14 +87,18 @@ fn negative(string faber, string plugin, string root, map<string, string> env, s
     let value result ← invoke([plugin, "emit"], root, hir, env)
     let value repeat ← invoke([plugin, "emit"], root, hir, env)
 
-    if status(result) ≢ 2 or out(result) ≢ "" or status(repeat) ≢ 2 or out(repeat) ≢ "" or errout(result) ≢ errout(repeat) then throw "refusal failed: §"(name)
+    if status(result) ≢ 2 or out(result) ≢ "" or status(repeat) ≢ 2 or out(repeat) ≢ "" or errout(result) ≢ errout(repeat) {
+        throw "refusal failed: §"(name)
+    }
 
     let json diagnostic ← json.parse(errout(result))
     let value fields ↤ diagnostic
-    let string issue ← value.get(fields, "issue") ↦ string ⊥ ""
-    let string target ← value.get(fields, "target") ↦ string ⊥ ""
+    let string issue ↤ (value.get(fields, "issue")) ⊥ ""
+    let string target ↤ (value.get(fields, "target")) ⊥ ""
 
-    if issue ≢ "blood_unsupported" or target ≢ "blood" then throw "invalid refusal: §"(name)
+    if issue ≢ "blood_unsupported" or target ≢ "blood" {
+        throw "invalid refusal: §"(name)
+    }
 
     console.out ⇇ "PASS refusal §/§\n"(dir, name)
 }
@@ -138,7 +146,9 @@ fn failing_edge(string faber, string plugin, string blood, string root, string p
         checked(invoke([blood, "check"], package, "", env), "edge Blood check")
         let value execution ← invoke([blood, "run"], package, "", env)
 
-        if status(execution) ≡ 0 or out(execution) ≢ "" then throw "edge unexpectedly succeeded: §"(name)
+        if status(execution) ≡ 0 or out(execution) ≢ "" {
+            throw "edge unexpectedly succeeded: §"(name)
+        }
     }
 
     console.out ⇇ "PASS failing edge §\n"(name)
@@ -153,14 +163,14 @@ fn positive_group(string faber, string plugin, string blood, string root, string
 fn verify(string faber, string plugin, string blood, string root, string package) → void ⇥ string {
     if fs.file_name(plugin) ≢ "faber-emit-blood" then throw "PLUGIN must be named faber-emit-blood for host discovery"
 
-    let string path ← process.read_env("PATH") ↦ string ⊥ ""
+    let string path ↤ (process.read_env("PATH")) ⊥ ""
     mut map<string, string> env ← empty
     env["PATH"] ← "§:§"(fs.parent(plugin), path)
     let string version ← checked(invoke([blood, "-V"], root, "", env), "Blood version")
 
     if ¬ version.starts_with("blood 0.0.19 ") then throw "expected Blood 0.0.19: §"(version)
 
-    let string suite ← process.read_env("BLOOD_SUITE") ↦ string ⊥ ""
+    let string suite ↤ (process.read_env("BLOOD_SUITE")) ⊥ ""
 
     do {
         fs.write_file(fs.join([package, "package.blood"]), «Package {↵    name: "trial"↵    version: "0.1.0"↵    entry: "trial.main"↵}↵»)
@@ -174,18 +184,28 @@ fn verify(string faber, string plugin, string blood, string root, string package
     positive_group(faber, plugin, blood, root, package, env, [["conversions", "widen", "-2147483648\n"], ["conversions", "wrap", "251\n"], ["conversions", "saturate", "127\n"], ["conversions", "fallback", "7\n"], ["conversions", "in_range", "-128\n"], ["conversions", "below_signed", "7\n"], ["conversions", "above_unsigned", "7\n"], ["conversions", "negative_unsigned", "7\n"], ["conversions", "saturate_negative", "0\n"], ["conversions", "wrap_upper", "44\n"]])
     positive_group(faber, plugin, blood, root, package, env, [["ranges", "ascending", "7\n"], ["ranges", "inclusive", "7\n"], ["ranges", "descending", "7\n"], ["ranges", "filter", "7\n"], ["ranges", "single", "7\n"], ["ranges", "maximum", "7\n"], ["ranges", "continue", "7\n"], ["ranges", "nested", "7\n"], ["ranges", "while_first", "0\n"], ["ranges", "until_first", "0\n"], ["ranges", "guard_filter", "0\n"], ["ranges", "empty", "0\n"], ["ranges", "break", "0\n"]])
 
-    if suite ≢ "phase2" then positive_group(faber, plugin, blood, root, package, env, [["aggregates", "record", "9\n"], ["aggregates", "record_keyword", "9\n"], ["aggregates", "list", "9\n"], ["aggregates", "string", "1\n"], ["aggregates", "option_present", "5\n"], ["aggregates", "option_absent", "9\n"]])
+    if suite ≢ "phase2" {
+        positive_group(faber, plugin, blood, root, package, env, [["aggregates", "record", "9\n"], ["aggregates", "record_keyword", "9\n"], ["aggregates", "list", "9\n"], ["aggregates", "string", "1\n"], ["aggregates", "option_present", "5\n"], ["aggregates", "option_absent", "9\n"]])
+    }
 
-    if suite ≢ "phase2" then positive_group(faber, plugin, blood, root, package, env, [["aggregates", "variant", "9\n"], ["aggregates", "variant_empty", "2\n"], ["aggregates", "text_dollars", "1\n"], ["aggregates", "text_empty", "1\n"], ["aggregates", "text_quotes", "1\n"], ["aggregates", "text_unicode", "1\n"]])
+    if suite ≢ "phase2" {
+        positive_group(faber, plugin, blood, root, package, env, [["aggregates", "variant", "9\n"], ["aggregates", "variant_empty", "2\n"], ["aggregates", "text_dollars", "1\n"], ["aggregates", "text_empty", "1\n"], ["aggregates", "text_quotes", "1\n"], ["aggregates", "text_unicode", "1\n"]])
+    }
 
-    if suite ≢ "phase2" then positive_group(faber, plugin, blood, root, package, env, [["aggregates", "mutable", "8\n"], ["aggregates", "consume", "1\n"], ["aggregates", "presence", "7\n"], ["aggregates", "present_zero", "0\n"], ["aggregates", "present_false", "0\n"], ["aggregates", "lazy", "5\n"]])
+    if suite ≢ "phase2" {
+        positive_group(faber, plugin, blood, root, package, env, [["aggregates", "mutable", "8\n"], ["aggregates", "consume", "1\n"], ["aggregates", "presence", "7\n"], ["aggregates", "present_zero", "0\n"], ["aggregates", "present_false", "0\n"], ["aggregates", "lazy", "5\n"]])
+    }
 
-    if suite ≢ "phase2" then positive_group(faber, plugin, blood, root, package, env, [["aggregates", "length", "2\n"]])
+    if suite ≢ "phase2" {
+        positive_group(faber, plugin, blood, root, package, env, [["aggregates", "length", "2\n"]])
+    }
 
     let list<list<string>> refusals ← [["preview", "stderr"], ["preview", "format"], ["preview", "multiple"], ["preview", "effects"], ["numeric", "unsupported_sibling"], ["ranges", "dynamic"], ["aggregates", "alias"], ["aggregates", "unknown_index"], ["aggregates", "record_branch_alias"], ["aggregates", "record_nested"]]
 
     for from refusals let case_item {
-        if suite ≡ "phase2" and case_item[0] ≡ "aggregates" then continue
+        if suite ≡ "phase2" and case_item[0] ≡ "aggregates" {
+            continue
+        }
 
         negative(faber, plugin, root, env, case_item[0], case_item[1])
     }

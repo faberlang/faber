@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Optional values}
 An optional value is represented with Blood's \texttt{Option<T>}. The
@@ -18,9 +21,7 @@ fn name_at(sexp.Tree tree, signed type_ref, signed depth) → string ⇥ string 
 
     let _ node ← hir.type_entry(tree, type_ref)
 
-    if hir.tagged(tree, node, "option", 2) {
-        return "Option<§>"(name_at(tree, hir.child(tree, node, 1), depth + 1))
-    }
+    if hir.tagged(tree, node, "option", 2) then return "Option<§>"(name_at(tree, hir.child(tree, node, 1), depth + 1))
 
     return scalar.type_name(tree, type_ref)
 }
@@ -95,15 +96,9 @@ fn literal(sexp.Tree tree, signed expression) → string ⇥ string {
     let _ raw ← hir.atom_text(tree, hir.child(tree, value, 1))
 
     switch raw {
-        case "#true" {
-            return present("true")
-        }
-        case "#false" {
-            return present("false")
-        }
-        default {
-            throw "unsupported optional literal"
-        }
+        case "#true" then return present("true")
+        case "#false" then return present("false")
+        default then throw "unsupported optional literal"
     }
 }
 

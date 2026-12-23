@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Independent ownership probes}
 These examples are witnesses for the two compilers, independent of the
@@ -14,9 +17,9 @@ import from "norma:value"
 
 fn run(list<string> args, string cwd, string diagnostic) → string ⇥ string {
     let _ result ← process.capture_with(args, process.CaptureOptions { cwd ← cwd }) ⊥ null
-    let signed status ← value.get(result, "status") ↦ signed ⊥ -1
-    let string errors ← value.get(result, "stderr") ↦ string ⊥ ""
-    let string output ← value.get(result, "stdout") ↦ string ⊥ ""
+    let signed status ↤ (value.get(result, "status")) ⊥ -1
+    let string errors ↤ (value.get(result, "stderr")) ⊥ ""
+    let string output ↤ (value.get(result, "stdout")) ⊥ ""
 
     if diagnostic ≡ "" {
         if status ≢ 0 then throw "probe failed: §"(errors)
@@ -68,10 +71,12 @@ main {
     mut string scratch ← ""
 
     do {
-        let string faber ← process.read_env("FABER") ↦ string ⊥ ""
-        let string blood ← process.read_env("BLOOD") ↦ string ⊥ ""
+        let string faber ↤ (process.read_env("FABER")) ⊥ ""
+        let string blood ↤ (process.read_env("BLOOD")) ⊥ ""
 
-        if ¬ faber.starts_with("/") or ¬ blood.starts_with("/") then throw "set absolute FABER and BLOOD paths"
+        if ¬ faber.starts_with("/") or ¬ blood.starts_with("/") {
+            throw "set absolute FABER and BLOOD paths"
+        }
 
         scratch ← fs.create_temp_dir("", "blood-ownership-")
         probes(faber, blood, scratch)

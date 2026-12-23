@@ -48,7 +48,7 @@ fn quote_raw(string raw) → string ⇥ string {
     mut bool pending ← false
 
     for from raw let char {
-        let string ch ← char ↦ string
+        let string ch ↤ char
 
         if pending {
             pieces.append(escaped(ch))
@@ -81,7 +81,9 @@ fn literal(sexp.Tree tree, signed expr) → string ⇥ string {
 
     let signed atom ← hir.child(tree, value, 1)
 
-    if atom ≺ 0 or atom ≽ tree.nodes.length() then throw "unsupported text literal"
+    if atom ≺ 0 or atom ≽ tree.nodes.length() {
+        throw "unsupported text literal"
+    }
 
     if ¬ sexp.is_string(tree, atom) then throw "unsupported text literal"
 

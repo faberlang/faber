@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Recognizing standard output}
 A field named \texttt{out} is insufficient evidence for standard output.
@@ -18,7 +21,9 @@ import from "norma:sexp"
 import from "./hir"
 
 fn str_is(sexp.Tree tree, signed node, string value) → bool {
-    if node ≺ 0 or node ≽ tree.nodes.length() then return false
+    if node ≺ 0 or node ≽ tree.nodes.length() {
+        return false
+    }
 
     return sexp.is_string(tree, node) and sexp.text(tree, node) ≡ value
 }
@@ -62,7 +67,9 @@ fn validate_import(sexp.Tree tree, signed item) → void ⇥ string {
 
     if hir.atom_text(tree, hir.child(tree, entry, 3)) ≢ "#nil" then throw "unsupported import"
 
-    if hir.atom_text(tree, hir.child(tree, imp, 4)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, imp, 5)) ≢ "#nil" then throw "unsupported import"
+    if hir.atom_text(tree, hir.child(tree, imp, 4)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, imp, 5)) ≢ "#nil" {
+        throw "unsupported import"
+    }
 }
 
 fn imported_console(sexp.Tree tree, signed id) → bool ⇥ string {
@@ -125,14 +132,18 @@ fn argument(sexp.Tree tree, signed sink) → signed ⇥ string {
 
     let _ id ← def_id(tree, hir.child(tree, path, 1))
 
-    if id ≺ 0 or ¬ valid_origin(tree, id) then throw "unsupported output"
+    if id ≺ 0 or ¬ valid_origin(tree, id) {
+        throw "unsupported output"
+    }
 
     hir.require_primitive(tree, hir.child(tree, sink, 2), "string")
     let _ format ← hir.payload(tree, hir.child(tree, sink, 2))
 
     if ¬ hir.tagged(tree, format, "format-call", 3) then throw "unsupported output"
 
-    if ¬ str_is(tree, hir.child(tree, format, 1), "§\n") and ¬ str_is(tree, hir.child(tree, format, 1), "§\\n") then throw "unsupported output"
+    if ¬ str_is(tree, hir.child(tree, format, 1), "§\n") and ¬ str_is(tree, hir.child(tree, format, 1), "§\\n") {
+        throw "unsupported output"
+    }
 
     let _ args ← hir.child(tree, format, 2)
 

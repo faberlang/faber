@@ -44,23 +44,27 @@ fn checked(value result) → string ⇥ string {
 }
 
 fn refusal(value result, signed expected, string issue) → void ⇥ string {
-    if status(result) ≢ expected or out(result) ≢ "" then throw "unexpected status or output: § §"(status(result), errout(result))
+    if status(result) ≢ expected or out(result) ≢ "" {
+        throw "unexpected status or output: § §"(status(result), errout(result))
+    }
 
     let json parsed ← json.parse(errout(result))
     let value fields ↤ parsed
 
-    if value.get(fields, "issue") ↦ string ⊥ "" ≢ issue or value.get(fields, "target") ↦ string ⊥ "" ≢ "blood" then throw "invalid diagnostic"
+    if value.get(fields, "issue") ↦ string ⊥ "" ≢ issue or value.get(fields, "target") ↦ string ⊥ "" ≢ "blood" {
+        throw "invalid diagnostic"
+    }
 }
 
 fn hir_body(string hir) → string ⇥ string {
-    let list<b8> bytes ← hir ↦ list<b8>
+    let list<b8> bytes ↤ hir
     let _ selected ← document.select(bytes, "hir", 67108864, 256)
     let string body ↤ bytes[selected.start ‥ selected.end]
     return body
 }
 
 fn redigest(string body) → string ⇥ string {
-    let list<b8> bytes ← body ↦ list<b8>
+    let list<b8> bytes ↤ body
     return "+++ sexp hir sha256:§\n§"(encoding.hex(crypto.digest<via sha256>(bytes)), body)
 }
 
@@ -70,9 +74,66 @@ fn mutate(string body, string needle, string replacement) → string ⇥ string 
     return body.replace(needle, replacement)
 }
 
+# Keep each fixture self-describing when copied outside the package.
+fn check_markers(string path, string code, bool implementation) → void ⇥ string {
+    mut list<string> markers ← []
+
+    for from code.split("\n") let line {
+        if line.starts_with("+++") {
+            markers.append(line)
+        }
+    }
+
+    mut list<string> expected ← ["+++ toml", "+++ latex explain", "+++ faber"]
+
+    if implementation {
+        expected.append("+++ faber test")
+    }
+
+    if markers.join("\n") ≢ expected.join("\n") then throw "unexpected section layout in §"(path)
+}
+
+fn inspect_sections(string directory, bool implementation) → void ⇥ string {
+    do {
+        for from fs.list_dir(directory) let filename {
+            let _ path ← fs.join([directory, filename])
+
+            if fs.is_directory(path) {
+                inspect_sections(path, implementation)
+            }
+            elif filename.ends_with(".fab") {
+                check_markers(path, fs.read_file<string>(path), implementation)
+            }
+        }
+    }
+    catch err {
+        throw "section check failed: §"(err)
+    }
+}
+
+# Preserve coverage of the old implicit console binding without requiring
+# the formatter to re-emit deprecated syntax in a standalone fixture.
+fn legacy_console(string faber, string root, string scratch, map<string, string> env) → void ⇥ string {
+    let _ path ← fs.join([scratch, "legacy.fab"])
+    let _ program ← «+++ toml↵locale = "en"↵↵+++ latex explain↵Exercise the legacy console binding.↵↵+++ faber↵main {↵    let i64 answer ← 42↵    print answer↵}↵»
+
+    do {
+        fs.write_file(path, program)
+    }
+    catch err {
+        throw "cannot stage legacy input: §"(err)
+    }
+
+    let _ generated ← checked(invoke([faber, "emit", "--target", "blood", path], root, "", env))
+
+    if ¬ generated.contains("std.sys.Stdio.write_out") then throw "missing legacy output"
+}
+
 fn inspect_docs(string faber, string root, string example, map<string, string> env) → void ⇥ string {
     let _ base ← fs.join([root, "emitters", "blood"])
     let _ modules ← fs.join([base, "src"])
+    inspect_sections(modules, true)
+    inspect_sections(fs.join([base, "tests"]), false)
     let _ generated ← checked(invoke([faber, "emit", "--target", "blood", example], root, "", env))
     let _ explanations ← checked(invoke([faber, "explain", "--path", modules, "--json"], root, "", env))
 
@@ -160,7 +221,7 @@ fn verify(string faber, string plugin, string root, string scratch) → void ⇥
     let string body ← hir_body(hir)
     let string wrong_schema ← redigest(mutate(body, "(header 169 ", "(header 999 "))
     refusal(invoke([plugin, "emit"], root, wrong_schema, env), 65, "blood_schema_error")
-    let list<b8> body_bytes ← body ↦ list<b8>
+    let list<b8> body_bytes ↤ body
     let string prefix ↤ body_bytes[0 ‥ body_bytes.length() - 2]
     let string duplicate ← redigest(prefix + " (module) )\n")
     refusal(invoke([plugin, "emit"], root, duplicate, env), 65, "blood_schema_error")
@@ -169,10 +230,13 @@ fn verify(string faber, string plugin, string root, string scratch) → void ⇥
     refusal(invoke([plugin, "emit"], root, bad_hash, env), 65, "blood_schema_error")
     let value host ← invoke([faber, "emit", "--target", "blood", fixture], root, "", env)
 
-    if status(host) ≡ 0 or out(host) ≢ "" or ¬ errout(host).contains("plugin refusal") then throw "host refusal failed"
+    if status(host) ≡ 0 or out(host) ≢ "" or ¬ errout(host).contains("plugin refusal") {
+        throw "host refusal failed"
+    }
 
     let string example ← fs.join([root, "emitters", "blood", "tests", "fixtures", "preview", "example.fab"])
     inspect_docs(faber, root, example, env)
+    legacy_console(faber, root, scratch, env)
     let string example_body ← hir_body(checked(invoke([faber, "emit", "--target", "hir", example], root, "", env)))
     let string expr ← "expression\n                      2\n                      (span 87 88)"
     let string bad_id ← mutate(example_body, expr, "expression\n                      #nil\n                      (span 87 88)")
@@ -188,7 +252,7 @@ fn verify(string faber, string plugin, string root, string scratch) → void ⇥
     refusal(invoke([plugin, "emit"], root, redigest(bad_literal), env), 2, "blood_unsupported")
     let string collision ← fs.join([root, "emitters", "blood", "tests", "fixtures", "preview", "collision.fab"])
     let string collision_body ← hir_body(checked(invoke([faber, "emit", "--target", "hir", collision], root, "", env)))
-    let _ bad_identity ← mutate(collision_body, «(def hir-synthetic 0)↵              "value"», «(invalid 0)↵              "value"»)
+    let _ bad_identity ← mutate(collision_body, «(def hir-synthetic 1)↵              "value"», «(invalid 1)↵              "value"»)
     refusal(invoke([plugin, "emit"], root, redigest(bad_identity), env), 2, "blood_unsupported")
 }
 
@@ -196,10 +260,12 @@ main {
     mut string scratch ← ""
 
     do {
-        let string faber ← process.read_env("FABER") ↦ string ⊥ ""
-        let string plugin ← process.read_env("PLUGIN") ↦ string ⊥ ""
+        let string faber ↤ (process.read_env("FABER")) ⊥ ""
+        let string plugin ↤ (process.read_env("PLUGIN")) ⊥ ""
 
-        if ¬ faber.starts_with("/") or ¬ plugin.starts_with("/") then throw "FABER and PLUGIN must be absolute paths"
+        if ¬ faber.starts_with("/") or ¬ plugin.starts_with("/") {
+            throw "FABER and PLUGIN must be absolute paths"
+        }
 
         let string root ← process.cwd()
         scratch ← fs.create_temp_dir("", "blood-protocol-")

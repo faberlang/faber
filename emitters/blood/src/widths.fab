@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Integer type classification}
 Fixed-width storage and exact mathematical intermediates are distinct HIR
@@ -34,9 +37,13 @@ fn classify(sexp.Tree tree, signed type_id) → string ⇥ string {
 
     if name ∈ ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"] then return name
 
-    if hir.tagged(tree, width, "signed-bits", 2) and hir.atom_text(tree, hir.child(tree, width, 1)) ≡ "128" then return "i128"
+    if hir.tagged(tree, width, "signed-bits", 2) and hir.atom_text(tree, hir.child(tree, width, 1)) ≡ "128" {
+        return "i128"
+    }
 
-    if hir.tagged(tree, width, "unsigned-bits", 2) and hir.atom_text(tree, hir.child(tree, width, 1)) ≡ "128" then return "u128"
+    if hir.tagged(tree, width, "unsigned-bits", 2) and hir.atom_text(tree, hir.child(tree, width, 1)) ≡ "128" {
+        return "u128"
+    }
 
     throw "unsupported scalar type"
 }
@@ -44,7 +51,9 @@ fn classify(sexp.Tree tree, signed type_id) → string ⇥ string {
 fn policy_type(sexp.Tree tree, signed entry) → string ⇥ string {
     let _ name ← hir.atom_text(tree, hir.child(tree, entry, 1))
 
-    if sexp.kid_count(tree, entry) ≢ 2 or name ∉ ["i8", "i16", "i32", "u8", "u16", "u32"] then throw "unsupported policy width"
+    if sexp.kid_count(tree, entry) ≢ 2 or name ∉ ["i8", "i16", "i32", "u8", "u16", "u32"] {
+        throw "unsupported policy width"
+    }
 
     if hir.head_sym(tree, entry) ≡ "modular-word" then return "wrapping:§"(name)
 

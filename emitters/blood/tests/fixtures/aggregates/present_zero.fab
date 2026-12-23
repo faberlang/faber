@@ -1,6 +1,16 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+A present zero must remain distinct from absence.
+
 +++ faber
-fn value() → i64 ∪ none { return 0 }
-main { print value() coalesce 9 }
+import from "norma:console"
+
+fn value() → i64 ∪ none {
+    return 0
+}
+
+main {
+    console.out ⇇ "§\n"(value() ⁇ 9)
+}

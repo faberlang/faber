@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Evaluating operands once}
 A checked operation can refer to an input more than once, for example when
@@ -37,7 +40,9 @@ fn call(string name, list<string> values, list<string> types) → string ⇥ str
     mut bool ordered ← false
 
     for from values let value {
-        if value.contains("(") or value.contains("{") then ordered ← true
+        if value.contains("(") or value.contains("{") {
+            ordered ← true
+        }
     }
 
     if ¬ ordered then return "§(§)"(name, values.join(", "))

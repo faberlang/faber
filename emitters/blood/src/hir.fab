@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Accessing the S-expression arena}
 An arena node ID, a definition index, and a type reference are three
@@ -24,9 +27,13 @@ fn child(sexp.Tree tree, signed id, signed index) → signed {
 fn head_sym(sexp.Tree tree, signed id) → string {
     let _ head ← child(tree, id, 0)
 
-    if head ≺ 0 or head ≽ tree.nodes.length() then return ""
+    if head ≺ 0 or head ≽ tree.nodes.length() {
+        return ""
+    }
 
-    if ¬ sexp.is_symbol(tree, head) or tree.quoted_symbols.has(head) then return ""
+    if ¬ sexp.is_symbol(tree, head) or tree.quoted_symbols.has(head) {
+        return ""
+    }
 
     return sexp.text(tree, head)
 }
@@ -49,9 +56,13 @@ fn find_child_by_tag(sexp.Tree tree, signed id, string tag) → signed {
 
 @ public
 fn atom_text(sexp.Tree tree, signed id) → string {
-    if id ≺ 0 or id ≽ tree.nodes.length() then return ""
+    if id ≺ 0 or id ≽ tree.nodes.length() {
+        return ""
+    }
 
-    if ¬ sexp.is_symbol(tree, id) or tree.quoted_symbols.has(id) then return ""
+    if ¬ sexp.is_symbol(tree, id) or tree.quoted_symbols.has(id) {
+        return ""
+    }
 
     return sexp.text(tree, id)
 }
@@ -59,9 +70,11 @@ fn atom_text(sexp.Tree tree, signed id) → string {
 @ public
 fn parse_int_atom(sexp.Tree tree, signed id) → signed {
     let _ raw ← atom_text(tree, id)
-    let signed value ← raw ↦ signed ⊥ -1
+    let signed value ↤ raw ⊥ -1
 
-    if value ≺ 0 or "§"(value) ≢ raw then return -1
+    if value ≺ 0 or "§"(value) ≢ raw {
+        return -1
+    }
 
     return value
 }
@@ -72,7 +85,9 @@ fn type_entry(sexp.Tree tree, signed reference) → signed ⇥ string {
     let _ table ← find_child_by_tag(tree, tree.root, "type-table")
     let _ types ← find_child_by_tag(tree, table, "types")
 
-    if index ≺ 0 or index ≽ sexp.kid_count(tree, types) - 1 then throw "unknown type reference"
+    if index ≺ 0 or index ≽ sexp.kid_count(tree, types) - 1 {
+        throw "unknown type reference"
+    }
 
     return child(tree, types, index + 1)
 }
@@ -84,7 +99,9 @@ fn validate_span(sexp.Tree tree, signed span) → void ⇥ string {
     let _ start ← parse_int_atom(tree, child(tree, span, 1))
     let _ end ← parse_int_atom(tree, child(tree, span, 2))
 
-    if start ≺ 0 or end ≺ start then throw "invalid source span"
+    if start ≺ 0 or end ≺ start {
+        throw "invalid source span"
+    }
 }
 
 @ public
@@ -101,7 +118,9 @@ fn payload(sexp.Tree tree, signed node) → signed ⇥ string {
 fn require_primitive(sexp.Tree tree, signed expression, string name) → void ⇥ string {
     let _ entry ← type_entry(tree, child(tree, expression, 3))
 
-    if ¬ tagged(tree, entry, "primitive", 2) or atom_text(tree, child(tree, entry, 1)) ≢ name then throw "invalid primitive type"
+    if ¬ tagged(tree, entry, "primitive", 2) or atom_text(tree, child(tree, entry, 1)) ≢ name {
+        throw "invalid primitive type"
+    }
 }
 
 @ public

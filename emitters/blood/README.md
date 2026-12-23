@@ -88,6 +88,13 @@ of two integers. The test suite checks that both CLIF and Blood print `7`
 followed by a newline.
 
 ```faber
++++ toml
+locale = "en"
+
++++ latex explain
+The README example selects the smaller of two integers and writes it once.
+
++++ faber
 import from "norma:console"
 
 fn smaller(i64 a, i64 b) → i64 {

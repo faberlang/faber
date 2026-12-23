@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Checked and policy conversions}
 For a signed 64-bit source and an integer destination up to 32 bits, the
@@ -9,53 +12,25 @@ Other source and destination widths remain refused.
 +++ faber
 fn lower(string ty) → string ⇥ string {
     switch ty {
-        case "i8" {
-            return "-128"
-        }
-        case "i16" {
-            return "-32768"
-        }
-        case "i32" {
-            return "-2147483648"
-        }
-        case "u8" {
-            return "0"
-        }
-        case "u16" {
-            return "0"
-        }
-        case "u32" {
-            return "0"
-        }
-        default {
-            throw "unsupported conversion bounds"
-        }
+        case "i8" then return "-128"
+        case "i16" then return "-32768"
+        case "i32" then return "-2147483648"
+        case "u8" then return "0"
+        case "u16" then return "0"
+        case "u32" then return "0"
+        default then throw "unsupported conversion bounds"
     }
 }
 
 fn upper(string ty) → string ⇥ string {
     switch ty {
-        case "i8" {
-            return "127"
-        }
-        case "i16" {
-            return "32767"
-        }
-        case "i32" {
-            return "2147483647"
-        }
-        case "u8" {
-            return "255"
-        }
-        case "u16" {
-            return "65535"
-        }
-        case "u32" {
-            return "4294967295"
-        }
-        default {
-            throw "unsupported conversion bounds"
-        }
+        case "i8" then return "127"
+        case "i16" then return "32767"
+        case "i32" then return "2147483647"
+        case "u8" then return "255"
+        case "u16" then return "65535"
+        case "u32" then return "4294967295"
+        default then throw "unsupported conversion bounds"
     }
 }
 
@@ -66,9 +41,7 @@ fn convert(string operand, string ty, string mode, string fallback) → string �
 
     if mode ≡ "wrap" then return "(§).to_§()"(operand, ty)
 
-    if mode ≡ "saturate" {
-        return "{ let conversion_value: i64 = §; if conversion_value < §i64 { §§ } else { if conversion_value > §i64 { §§ } else { conversion_value.to_§() } } }"(operand, lo, lo, ty, hi, hi, ty, ty)
-    }
+    if mode ≡ "saturate" then return "{ let conversion_value: i64 = §; if conversion_value < §i64 { §§ } else { if conversion_value > §i64 { §§ } else { conversion_value.to_§() } } }"(operand, lo, lo, ty, hi, hi, ty, ty)
 
     if mode ≡ "fallback" and fallback ≢ "" {
         return "{ let conversion_value: i64 = §; if conversion_value < §i64 || conversion_value > §i64 { § } else { conversion_value.to_§() } }"(operand, lo, hi, fallback, ty)

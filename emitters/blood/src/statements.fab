@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Block scope and control flow}
 A local becomes visible after its initializer. Child blocks inherit the
@@ -42,13 +45,17 @@ class BlockScope {
 fn sequence(sexp.Tree tree, signed block) → signed ⇥ string {
     if ¬ hir.tagged(tree, block, "block", 7) then throw "unsupported block"
 
-    if hir.atom_text(tree, hir.child(tree, block, 2)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, block, 5)) ≢ "#nil" then throw "unsupported block"
+    if hir.atom_text(tree, hir.child(tree, block, 2)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, block, 5)) ≢ "#nil" {
+        throw "unsupported block"
+    }
 
     hir.validate_span(tree, hir.child(tree, block, 3))
     let _ end ← hir.child(tree, block, 6)
 
     if hir.atom_text(tree, end) ≢ "#nil" {
-        if ¬ hir.tagged(tree, end, "end", 3) or hir.parse_int_atom(tree, hir.child(tree, end, 1)) ≺ 0 then throw "invalid block end"
+        if ¬ hir.tagged(tree, end, "end", 3) or hir.parse_int_atom(tree, hir.child(tree, end, 1)) ≺ 0 {
+            throw "invalid block end"
+        }
 
         hir.validate_span(tree, hir.child(tree, end, 2))
     }
@@ -69,7 +76,9 @@ fn sequence(sexp.Tree tree, signed block) → signed ⇥ string {
 }
 
 fn branch(sexp.Tree tree, signed operation, BlockScope ctx, list<signed> locals) → string ⇥ string {
-    if sexp.kid_count(tree, operation) ≢ 5 or hir.atom_text(tree, hir.child(tree, operation, 3)) ≢ "#nil" then throw "unsupported branch"
+    if sexp.kid_count(tree, operation) ≢ 5 or hir.atom_text(tree, hir.child(tree, operation, 3)) ≢ "#nil" {
+        throw "unsupported branch"
+    }
 
     let _ condition ← hir.child(tree, operation, 1)
 
@@ -89,7 +98,9 @@ fn validate_loop_binding(sexp.Tree tree, string id, signed params, list<signed> 
     for from locals let local {
         mut signed identity ← hir.child(tree, local, 1)
 
-        if hir.head_sym(tree, local) ≡ "for" then identity ← hir.child(tree, local, 4)
+        if hir.head_sym(tree, local) ≡ "for" {
+            identity ← hir.child(tree, local, 4)
+        }
 
         if hir.identity(tree, identity, "hir-synthetic") ≡ id then throw "duplicate loop binding"
     }
@@ -140,7 +151,9 @@ fn indent(string code) → string {
     mut list<string> lines ← []
 
     for from code.split("\n") let line {
-        if line ≢ "" then lines.append("    §\n"(line))
+        if line ≢ "" {
+            lines.append("    §\n"(line))
+        }
     }
 
     return lines.join("")
@@ -151,7 +164,9 @@ fn counted_loop(sexp.Tree tree, signed operation, BlockScope ctx, list<signed> l
 
     if widths.classify(tree, hir.child(tree, operation, 6)) ∉ ["i64", "exact-int"] then throw "unsupported loop type"
 
-    if widths.classify(tree, hir.child(tree, range.start, 3)) ∉ ["i64", "exact-int"] or widths.classify(tree, hir.child(tree, range.end, 3)) ∉ ["i64", "exact-int"] then throw "unsupported range type"
+    if widths.classify(tree, hir.child(tree, range.start, 3)) ∉ ["i64", "exact-int"] or widths.classify(tree, hir.child(tree, range.end, 3)) ∉ ["i64", "exact-int"] {
+        throw "unsupported range type"
+    }
 
     validate_loop_binding(tree, range.id, ctx.params, locals)
     let _ start ← expr.render(tree, range.start, ctx.items, ctx.params, locals)
@@ -160,7 +175,9 @@ fn counted_loop(sexp.Tree tree, signed operation, BlockScope ctx, list<signed> l
     scoped.append(operation)
     mut string comparison ← ">="
 
-    if range.inclusive then comparison ← ">"
+    if range.inclusive {
+        comparison ← ">"
+    }
 
     mut string advance ← "if l_§ > 9223372036854775807 - § { break }\nl_§ = l_§ + §\n"(range.id, range.step, range.id, range.id, range.step)
 
@@ -236,9 +253,7 @@ fn operation_text(sexp.Tree tree, signed item, BlockScope ctx, bool direct_main,
 
             return output.line(expr.render(tree, arg, ctx.items, ctx.params, locals))
         }
-        default {
-            throw "unsupported statement"
-        }
+        default then throw "unsupported statement"
     }
 }
 
@@ -257,17 +272,23 @@ fn statement_text(sexp.Tree tree, signed statement, BlockScope ctx, bool direct_
             return line
         }
         case "break" {
-            if ctx.loop_advance ≡ "" or sexp.kid_count(tree, item) ≢ 1 then throw "unsupported break"
+            if ctx.loop_advance ≡ "" or sexp.kid_count(tree, item) ≢ 1 {
+                throw "unsupported break"
+            }
 
             return "break\n"
         }
         case "continue" {
-            if ctx.loop_advance ≡ "" or sexp.kid_count(tree, item) ≢ 1 then throw "unsupported continue"
+            if ctx.loop_advance ≡ "" or sexp.kid_count(tree, item) ≢ 1 {
+                throw "unsupported continue"
+            }
 
             return ctx.loop_advance + "continue\n"
         }
         case "return" {
-            if ctx.return_type ≡ "" or sexp.kid_count(tree, item) ≢ 2 then throw "unsupported return"
+            if ctx.return_type ≡ "" or sexp.kid_count(tree, item) ≢ 2 {
+                throw "unsupported return"
+            }
 
             let _ value ← hir.child(tree, item, 1)
 
@@ -275,9 +296,7 @@ fn statement_text(sexp.Tree tree, signed statement, BlockScope ctx, bool direct_
 
             return "return §\n"(expr.render(tree, value, ctx.items, ctx.params, locals))
         }
-        default {
-            return operation_text(tree, item, ctx, direct_main, locals)
-        }
+        default then return operation_text(tree, item, ctx, direct_main, locals)
     }
 }
 
@@ -291,7 +310,9 @@ fn body(sexp.Tree tree, signed block, BlockScope ctx, bool direct_main, list<sig
         let _ code ← statement_text(tree, statement, ctx, direct_main, mut locals)
 
         for from code.split("\n") let line {
-            if line ≢ "" then lines.append("    §\n"(line))
+            if line ≢ "" {
+                lines.append("    §\n"(line))
+            }
         }
     }
 

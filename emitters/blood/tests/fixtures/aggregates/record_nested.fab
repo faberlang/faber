@@ -1,10 +1,21 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+Reject a record with an unsupported nested record field before emitting any source.
+
 +++ faber
-class Inner { let i64 value }
-class Outer { let Inner inner }
+import from "norma:console"
+
+class Inner {
+    let i64 value
+}
+
+class Outer {
+    let Inner inner
+}
+
 main {
     let Outer outer ← Outer { inner ← Inner { value ← 3 } }
-    print outer.inner.value
+    console.out ⇇ "§\n"(outer.inner.value)
 }

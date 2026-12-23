@@ -1,7 +1,20 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+A present value must suppress the fallback call that would divide by zero.
+
 +++ faber
-fn value() → i64 ∪ none { return 5 }
-fn bad(i64 x) → i64 { return 4 / x }
-main { print value() coalesce bad(0) }
+import from "norma:console"
+
+fn value() → i64 ∪ none {
+    return 5
+}
+
+fn bad(i64 x) → i64 {
+    return 4 / x
+}
+
+main {
+    console.out ⇇ "§\n"(value() ⁇ bad(0))
+}

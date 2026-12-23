@@ -1,8 +1,16 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+An alias created inside a branch can mutate the original record. Refuse the unsupported alias.
+
 +++ faber
-class Pair { mut i64 left }
+import from "norma:console"
+
+class Pair {
+    mut i64 left
+}
+
 main {
     mut Pair a ← Pair { left ← 1 }
 
@@ -11,5 +19,5 @@ main {
         b.left ← 9
     }
 
-    print a.left
+    console.out ⇇ "§\n"(a.left)
 }

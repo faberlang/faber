@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Resolving closed alternatives}
 A constructor's spelling is not an identity. Resolve the enum from the

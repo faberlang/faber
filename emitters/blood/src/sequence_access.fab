@@ -70,7 +70,9 @@ fn resolve(sexp.Tree tree, signed expression, list<signed> locals, bool writing)
 
     let _ local ← local_for(tree, hir.child(tree, index, 1), locals)
 
-    if writing and hir.atom_text(tree, hir.child(tree, local, 5)) ≢ "#true" then throw "immutable sequence"
+    if writing and hir.atom_text(tree, hir.child(tree, local, 5)) ≢ "#true" {
+        throw "immutable sequence"
+    }
 
     let _ element ← sequence.element_type(tree, hir.child(tree, local, 3))
 
@@ -111,7 +113,9 @@ fn length(sexp.Tree tree, signed expression, list<signed> locals) → string ⇥
 
     let _ method ← hir.child(tree, call, 2)
 
-    if ¬ sexp.is_string(tree, method) or sexp.text(tree, method) ≢ "longitudo" then throw "unsupported sequence length"
+    if ¬ sexp.is_string(tree, method) or sexp.text(tree, method) ≢ "longitudo" {
+        throw "unsupported sequence length"
+    }
 
     if ¬ hir.tagged(tree, hir.child(tree, call, 3), "types", 1) then throw "unsupported sequence length"
 

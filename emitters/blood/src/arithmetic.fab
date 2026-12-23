@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Choosing the integer storage boundary}
 A Faber operation can have a wider result than its destination. For a
@@ -48,7 +51,9 @@ fn validate_store(sexp.Tree tree, signed node) → void ⇥ string {
 
     if ¬ hir.tagged(tree, body, "conversion", 7) then throw "unsupported conversion"
 
-    if kind(tree, node) ≢ "i64" or hir.child(tree, body, 2) ≺ 0 then throw "unsupported destination"
+    if kind(tree, node) ≢ "i64" or hir.child(tree, body, 2) ≺ 0 {
+        throw "unsupported destination"
+    }
 
     if widths.classify(tree, hir.child(tree, body, 2)) ≢ "i64" then throw "destination mismatch"
 
@@ -73,28 +78,22 @@ fn validate_store(sexp.Tree tree, signed node) → void ⇥ string {
 fn bounded_remainder(sexp.Tree tree, signed node) → bool ⇥ string {
     let _ body ← hir.payload(tree, node)
 
-    if ¬ hir.tagged(tree, body, "binary", 4) or hir.atom_text(tree, hir.child(tree, body, 1)) ≢ "mod" then return false
+    if ¬ hir.tagged(tree, body, "binary", 4) or hir.atom_text(tree, hir.child(tree, body, 1)) ≢ "mod" {
+        return false
+    }
 
     let _ bound ← literal(tree, hir.child(tree, body, 3), "exact-int")
-    let signed n ← bound ↦ signed ⊥ 0
+    let signed n ↤ bound ⊥ 0
 
     if n ≺ 0 then return kind(tree, node) ∈ ["i8", "i16", "i32"] and n ≽ -128
 
     if n ≡ 0 then return false
 
     switch kind(tree, node) {
-        case "u8" {
-            return n ≼ 256
-        }
-        case "u16" {
-            return n ≼ 65536
-        }
-        case "u32" {
-            return n ≼ 4294967296
-        }
-        default {
-            return false
-        }
+        case "u8" then return n ≼ 256
+        case "u16" then return n ≼ 65536
+        case "u32" then return n ≼ 4294967296
+        default then return false
     }
 }
 
@@ -119,7 +118,9 @@ fn conversion_fault(sexp.Tree tree, signed item) → bool ⇥ string {
 
     if hir.atom_text(tree, hir.child(tree, def, 1)) ≢ "builtin" then return false
 
-    if ¬ hir.tagged(tree, def, "def", 3) or hir.parse_int_atom(tree, hir.child(tree, def, 2)) ≢ 21 then throw "unsupported builtin"
+    if ¬ hir.tagged(tree, def, "def", 3) or hir.parse_int_atom(tree, hir.child(tree, def, 2)) ≢ 21 {
+        throw "unsupported builtin"
+    }
 
     let _ decl ← hir.child(tree, item, 4)
 
@@ -127,7 +128,9 @@ fn conversion_fault(sexp.Tree tree, signed item) → bool ⇥ string {
 
     let _ name ← hir.child(tree, decl, 1)
 
-    if ¬ sexp.is_string(tree, name) or sexp.text(tree, name) ≢ "ConversioFault" then throw "unknown builtin enum"
+    if ¬ sexp.is_string(tree, name) or sexp.text(tree, name) ≢ "ConversioFault" {
+        throw "unknown builtin enum"
+    }
 
     if ¬ hir.tagged(tree, hir.child(tree, decl, 4), "variants", 3) then throw "invalid conversion fault variants"
 

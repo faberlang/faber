@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Function signatures and binding identity}
 A source spelling may be a Blood keyword or recur in a nested scope.
@@ -22,9 +25,13 @@ fn validate_function(sexp.Tree tree, signed function) → void ⇥ string {
 
     if ¬ hir.tagged(tree, generics, "type-params", 1) then throw "unsupported generics"
 
-    if hir.atom_text(tree, hir.child(tree, function, 4)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, function, 6)) ≢ "#nil" then throw "unsupported function"
+    if hir.atom_text(tree, hir.child(tree, function, 4)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, function, 6)) ≢ "#nil" {
+        throw "unsupported function"
+    }
 
-    if hir.atom_text(tree, hir.child(tree, function, 8)) ≢ "sync-finite" or hir.atom_text(tree, hir.child(tree, function, 10)) ≢ "#nil" then throw "unsupported function"
+    if hir.atom_text(tree, hir.child(tree, function, 8)) ≢ "sync-finite" or hir.atom_text(tree, hir.child(tree, function, 10)) ≢ "#nil" {
+        throw "unsupported function"
+    }
 
     let _ flags ← hir.child(tree, function, 9)
 
@@ -40,13 +47,17 @@ fn validate_parameter(sexp.Tree tree, signed param) → string ⇥ string {
 
     let _ name ← hir.child(tree, param, 2)
 
-    if name ≺ 0 or name ≽ tree.nodes.length() then throw "invalid parameter"
+    if name ≺ 0 or name ≽ tree.nodes.length() {
+        throw "invalid parameter"
+    }
 
     if ¬ sexp.is_string(tree, name) then throw "invalid parameter"
 
     hir.validate_span(tree, hir.child(tree, param, 8))
 
-    if hir.atom_text(tree, hir.child(tree, param, 5)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, param, 6)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, param, 7)) ≢ "#nil" then throw "unsupported parameter"
+    if hir.atom_text(tree, hir.child(tree, param, 5)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, param, 6)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, param, 7)) ≢ "#nil" {
+        throw "unsupported parameter"
+    }
 
     return hir.identity(tree, hir.child(tree, param, 1), "hir-synthetic")
 }
@@ -65,9 +76,13 @@ fn parameter_prefix(sexp.Tree tree, signed param, signed count, string ty) → s
 
     let _ ownership_mode ← ownership.parameter_mode(tree, param)
 
-    if ownership_mode ≡ "mut" and ty ≡ "i64" then return "mut "
+    if ownership_mode ≡ "mut" and ty ≡ "i64" {
+        return "mut "
+    }
 
-    if ownership_mode ≡ "move" and ty ≡ "str" then return "move "
+    if ownership_mode ≡ "move" and ty ≡ "str" {
+        return "move "
+    }
 
     throw "unsupported ownership parameter"
 }
@@ -88,7 +103,9 @@ fn render_params(sexp.Tree tree, signed params) → string ⇥ string {
             if prior ≡ pid then throw "duplicate parameter"
         }
 
-        if i ≻ 1 then result ← "§, "(result)
+        if i ≻ 1 {
+            result ← "§, "(result)
+        }
 
         let _ ty ← value_types.name(tree, hir.child(tree, param, 3))
         let _ prefix ← parameter_prefix(tree, param, sexp.kid_count(tree, params) - 1, ty)

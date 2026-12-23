@@ -1,6 +1,16 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+Use a floating-point helper to exercise a structured refusal for otherwise valid HIR.
+
 +++ faber
-fn unsupported(f64 x) → f64 { return x }
-main { print unsupported(1.0) }
+import from "norma:console"
+
+fn unsupported(f64 x) → f64 {
+    return x
+}
+
+main {
+    console.out ⇇ "§\n"(unsupported(1.0))
+}

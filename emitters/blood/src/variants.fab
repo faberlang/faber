@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Closed alternatives}
 Each admitted source union becomes a Blood enum. Names use validated definition
@@ -74,7 +77,9 @@ fn declaration(sexp.Tree tree, signed item) → string ⇥ string {
 
     let _ variants ← hir.child(tree, union_node, 4)
 
-    if hir.head_sym(tree, variants) ≢ "variants" or sexp.kid_count(tree, variants) ≺ 2 then throw "unsupported union variants"
+    if hir.head_sym(tree, variants) ≢ "variants" or sexp.kid_count(tree, variants) ≺ 2 {
+        throw "unsupported union variants"
+    }
 
     mut list<string> parts ← []
     mut list<string> ids ← []
@@ -135,7 +140,9 @@ fn arm_id(sexp.Tree tree, signed arm) → string ⇥ string {
 
     let _ pattern ← hir.child(tree, patterns, 1)
 
-    if hir.head_sym(tree, pattern) ≢ "variant" or sexp.kid_count(tree, pattern) ≺ 2 then throw "unsupported match pattern"
+    if hir.head_sym(tree, pattern) ≢ "variant" or sexp.kid_count(tree, pattern) ≺ 2 {
+        throw "unsupported match pattern"
+    }
 
     hir.validate_span(tree, hir.child(tree, arm, 3))
     return hir.identity(tree, hir.child(tree, pattern, 1), "user")
@@ -193,7 +200,9 @@ fn validate_match(sexp.Tree tree, signed match_node, signed union_item) → void
     let _ alternatives ← hir.child(tree, hir.child(tree, union_item, 4), 4)
     let _ arms ← hir.child(tree, match_node, 2)
 
-    if hir.head_sym(tree, arms) ≢ "arms" or sexp.kid_count(tree, arms) ≢ sexp.kid_count(tree, alternatives) then throw "non-exhaustive match"
+    if hir.head_sym(tree, arms) ≢ "arms" or sexp.kid_count(tree, arms) ≢ sexp.kid_count(tree, alternatives) {
+        throw "non-exhaustive match"
+    }
 
     mut list<string> seen ← []
 
@@ -228,7 +237,9 @@ fn constructor(sexp.Tree tree, signed call, signed alternative, list<string> val
 
     let _ callee ← hir.child(tree, call, 1)
 
-    if ¬ hir.tagged(tree, callee, "expression", 5) or hir.atom_text(tree, hir.child(tree, callee, 3)) ≢ "#nil" then throw "unsupported constructor"
+    if ¬ hir.tagged(tree, callee, "expression", 5) or hir.atom_text(tree, hir.child(tree, callee, 3)) ≢ "#nil" {
+        throw "unsupported constructor"
+    }
 
     let _ path ← hir.child(tree, callee, 4)
 
@@ -238,12 +249,16 @@ fn constructor(sexp.Tree tree, signed call, signed alternative, list<string> val
 
     if id ≢ variant_id(tree, alternative) then throw "invalid constructor"
 
-    if ¬ hir.tagged(tree, hir.child(tree, call, 2), "types", 1) or hir.atom_text(tree, hir.child(tree, call, 4)) ≢ "#nil" then throw "unsupported constructor"
+    if ¬ hir.tagged(tree, hir.child(tree, call, 2), "types", 1) or hir.atom_text(tree, hir.child(tree, call, 4)) ≢ "#nil" {
+        throw "unsupported constructor"
+    }
 
     let _ args ← hir.child(tree, call, 3)
     let _ fields ← hir.child(tree, alternative, 3)
 
-    if hir.head_sym(tree, args) ≢ "arguments" or sexp.kid_count(tree, args) ≢ sexp.kid_count(tree, fields) then throw "invalid constructor arguments"
+    if hir.head_sym(tree, args) ≢ "arguments" or sexp.kid_count(tree, args) ≢ sexp.kid_count(tree, fields) {
+        throw "invalid constructor arguments"
+    }
 
     if values.length() ≢ sexp.kid_count(tree, fields) - 1 then throw "invalid constructor values"
 
@@ -259,9 +274,13 @@ fn constructor(sexp.Tree tree, signed call, signed alternative, list<string> val
 
         let _ name ← hir.child(tree, arg, 1)
 
-        if ¬ sexp.is_string(tree, name) or sexp.text(tree, name) ≢ sexp.text(tree, hir.child(tree, field, 1)) then throw "unsupported constructor argument"
+        if ¬ sexp.is_string(tree, name) or sexp.text(tree, name) ≢ sexp.text(tree, hir.child(tree, field, 1)) {
+            throw "unsupported constructor argument"
+        }
 
-        if hir.atom_text(tree, hir.child(tree, arg, 2)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, arg, 3)) ≢ "#nil" then throw "unsupported constructor argument"
+        if hir.atom_text(tree, hir.child(tree, arg, 2)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, arg, 3)) ≢ "#nil" {
+            throw "unsupported constructor argument"
+        }
 
         let _ value ← hir.child(tree, arg, 4)
 
@@ -290,7 +309,9 @@ fn arm_return(sexp.Tree tree, signed arm, string result_type) → signed ⇥ str
 
     if ¬ hir.tagged(tree, block, "block", 7) then throw "unsupported match arm"
 
-    if hir.atom_text(tree, hir.child(tree, block, 2)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, block, 5)) ≢ "#nil" then throw "unsupported match block"
+    if hir.atom_text(tree, hir.child(tree, block, 2)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, block, 5)) ≢ "#nil" {
+        throw "unsupported match block"
+    }
 
     hir.validate_span(tree, hir.child(tree, block, 3))
     let _ discipline ← hir.child(tree, block, 4)
@@ -304,7 +325,9 @@ fn arm_return(sexp.Tree tree, signed arm, string result_type) → signed ⇥ str
     let _ end ← hir.child(tree, block, 6)
 
     if hir.atom_text(tree, end) ≢ "#nil" {
-        if ¬ hir.tagged(tree, end, "end", 3) or hir.parse_int_atom(tree, hir.child(tree, end, 1)) ≺ 0 then throw "invalid match block"
+        if ¬ hir.tagged(tree, end, "end", 3) or hir.parse_int_atom(tree, hir.child(tree, end, 1)) ≺ 0 {
+            throw "invalid match block"
+        }
 
         hir.validate_span(tree, hir.child(tree, end, 2))
     }

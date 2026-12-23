@@ -1,13 +1,19 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+Initialize fields in source order, then observe a write to a mutable field.
+
 +++ faber
+import from "norma:console"
+
 class Pair {
     mut i64 left
     let bool right
 }
+
 main {
     mut Pair x ← Pair { right ← true, left ← 7 }
     x.left ← 9
-    print x.left
+    console.out ⇇ "§\n"(x.left)
 }

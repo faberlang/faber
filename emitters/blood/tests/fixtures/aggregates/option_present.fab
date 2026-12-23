@@ -1,6 +1,16 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+A present integer survives the default operator unchanged.
+
 +++ faber
-fn unwrap(i64 ∪ none value) → i64 { return value coalesce 9 }
-main { print unwrap(5) }
+import from "norma:console"
+
+fn unwrap(i64 ∪ none value) → i64 {
+    return value ⁇ 9
+}
+
+main {
+    console.out ⇇ "§\n"(unwrap(5))
+}

@@ -1,11 +1,22 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+The absence test must select the first return path.
+
 +++ faber
-fn value() → i64 ∪ none { return null }
+import from "norma:console"
+
+fn value() → i64 ∪ none {
+    return null
+}
+
 fn read() → i64 {
-    if value() ⊨ none { return 7 }
+    if value() ⊨ none then return 7
 
     return 8
 }
-main { print read() }
+
+main {
+    console.out ⇇ "§\n"(read())
+}

@@ -1,1 +1,12 @@
-main { for ∞ { break } }
++++ toml
+locale = "en"
+
++++ latex explain
+An unbounded loop remains unsupported even if its first statement exits.
+
++++ faber
+main {
+    for ∞ {
+        break
+    }
+}

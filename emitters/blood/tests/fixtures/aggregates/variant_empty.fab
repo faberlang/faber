@@ -1,12 +1,26 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+Select the unit alternative and return its constant result.
+
 +++ faber
-union Value { Empty, Number { i64 n } }
-fn read(Value v) → i64 {
-    match v {
-        case Empty { return 2 }
-        case Number let n { return n }
+import from "norma:console"
+
+union Value {
+    Empty,
+    Number {
+        i64 n
     }
 }
-main { print read(variant Empty ∷ Value) }
+
+fn read(Value v) → i64 {
+    match v {
+        case Empty then return 2
+        case Number let n then return n
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(read(variant Empty ∷ Value))
+}

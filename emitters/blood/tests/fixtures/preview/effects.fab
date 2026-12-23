@@ -1,6 +1,17 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Reject output in a helper even when the entry point also writes a line.
+
++++ faber
 import from "norma:console"
+
 fn write_value(i64 value) → i64 {
     console.out ⇇ "§\n"(value)
     return value
 }
-main { print write_value(1) }
+
+main {
+    console.out ⇇ "§\n"(write_value(1))
+}

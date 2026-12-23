@@ -1,6 +1,9 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+An initially false continuation condition prevents the first write.
+
 +++ faber
 import from "norma:console"
 

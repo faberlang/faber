@@ -1,12 +1,26 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+Select the payload alternative and return the integer bound by its pattern.
+
 +++ faber
-union Value { Empty, Number { i64 n } }
-fn read(Value v) → i64 {
-    match v {
-        case Empty { return 0 }
-        case Number let n { return n }
+import from "norma:console"
+
+union Value {
+    Empty,
+    Number {
+        i64 n
     }
 }
-main { print read(variant Number { n = 9 } ∷ Value) }
+
+fn read(Value v) → i64 {
+    match v {
+        case Empty then return 0
+        case Number let n then return n
+    }
+}
+
+main {
+    console.out ⇇ "§\n"(read(variant Number { n = 9 } ∷ Value))
+}

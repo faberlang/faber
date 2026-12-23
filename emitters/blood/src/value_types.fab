@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Value types at the source boundary}
 Scalar storage, optional payloads and nominal declarations have distinct
@@ -28,7 +31,9 @@ fn reference(sexp.Tree tree, signed entry) → string ⇥ string {
     let _ base ← hir.child(tree, entry, 2)
     let _ kind ← hir.type_entry(tree, base)
 
-    if hir.tagged(tree, kind, "primitive", 2) and hir.atom_text(tree, hir.child(tree, kind, 1)) ≡ "string" and mode ∈ ["own", "immutable"] then return "str"
+    if hir.tagged(tree, kind, "primitive", 2) and hir.atom_text(tree, hir.child(tree, kind, 1)) ≡ "string" and mode ∈ ["own", "immutable"] {
+        return "str"
+    }
 
     if mode ∉ ["mutable", "immutable"] then throw "unsupported reference mode"
 
@@ -40,27 +45,17 @@ fn name(sexp.Tree tree, signed type_ref) → string ⇥ string {
     let _ entry ← hir.type_entry(tree, type_ref)
 
     switch hir.head_sym(tree, entry) {
-        case "array" {
-            return sequence.type_name(tree, type_ref)
-        }
-        case "struct" {
-            return records.type_name(tree, type_ref, items(tree))
-        }
-        case "enum" {
-            return variants.type_name(tree, type_ref, items(tree))
-        }
-        case "option" {
-            return optional.type_name(tree, type_ref)
-        }
-        case "ref" {
-            return reference(tree, entry)
-        }
+        case "array" then return sequence.type_name(tree, type_ref)
+        case "struct" then return records.type_name(tree, type_ref, items(tree))
+        case "enum" then return variants.type_name(tree, type_ref, items(tree))
+        case "option" then return optional.type_name(tree, type_ref)
+        case "ref" then return reference(tree, entry)
         case "primitive" {
-            if hir.tagged(tree, entry, "primitive", 2) and hir.atom_text(tree, hir.child(tree, entry, 1)) ≡ "string" then return "str"
+            if hir.tagged(tree, entry, "primitive", 2) and hir.atom_text(tree, hir.child(tree, entry, 1)) ≡ "string" {
+                return "str"
+            }
         }
-        default {
-            pass
-        }
+        default {}
     }
 
     return scalar.type_name(tree, type_ref)
@@ -71,7 +66,9 @@ fn expression(sexp.Tree tree, signed node) → string ⇥ string {
     let _ type_ref ← hir.child(tree, node, 3)
     let _ entry ← hir.type_entry(tree, type_ref)
 
-    if hir.tagged(tree, entry, "primitive", 2) and hir.atom_text(tree, hir.child(tree, entry, 1)) ≡ "int" then return "exact-int"
+    if hir.tagged(tree, entry, "primitive", 2) and hir.atom_text(tree, hir.child(tree, entry, 1)) ≡ "int" {
+        return "exact-int"
+    }
 
     return name(tree, type_ref)
 }

@@ -1,9 +1,19 @@
-fn choose(ref list<signed, size 4> a, ref list<signed, size 4> b, bool flag) → ref list<signed, size 4> {
++++ toml
+locale = "en"
+
++++ latex explain
+A returned view may borrow either argument. Refuse it until both possible owners can be tracked.
+
++++ faber
+import from "norma:console"
+
+fn choose(ref list<signed, [4]> a, ref list<signed, [4]> b, bool flag) → ref list<signed, [4]> {
     return when flag then a else b
 }
+
 main {
-    mut list<signed, size 4> a ← [1]
-    mut list<signed, size 4> b ← [2]
-    ref list<signed, size 4> first ← choose(a, b, true)
-    print first[0]
+    mut list<signed, [4]> a ← [1]
+    mut list<signed, [4]> b ← [2]
+    ref list<signed, [4]> first ← choose(a, b, true)
+    console.out ⇇ "§\n"(first[0])
 }

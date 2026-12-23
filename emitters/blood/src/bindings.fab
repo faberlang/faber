@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Local storage and writes}
 A local is visible only after its initializer succeeds. Check the definition
@@ -34,9 +37,13 @@ fn aggregate_kind(sexp.Tree tree, signed type_ref) → string ⇥ string {
 fn fresh_aggregate(sexp.Tree tree, signed value, string kind) → void ⇥ string {
     let _ tag ← hir.head_sym(tree, hir.payload(tree, value))
 
-    if kind ≡ "struct" and tag ≢ "ascribe" then throw "unsupported record alias"
+    if kind ≡ "struct" and tag ≢ "ascribe" {
+        throw "unsupported record alias"
+    }
 
-    if kind ≡ "array" and tag ≢ "array" then throw "unsupported sequence alias"
+    if kind ≡ "array" and tag ≢ "array" {
+        throw "unsupported sequence alias"
+    }
 }
 
 fn field_assignment(sexp.Tree tree, signed target, signed value, signed items, signed params, list<signed> locals) → string ⇥ string {
@@ -69,7 +76,9 @@ fn field_assignment(sexp.Tree tree, signed target, signed value, signed items, s
 }
 
 fn mutable_parameter(sexp.Tree tree, signed params, string id) → bool ⇥ string {
-    if params ≺ 0 or sexp.kid_count(tree, params) ≢ 2 then return false
+    if params ≺ 0 or sexp.kid_count(tree, params) ≢ 2 {
+        return false
+    }
 
     let _ parameter ← hir.child(tree, params, 1)
 
@@ -158,7 +167,9 @@ fn local_text(sexp.Tree tree, signed item, signed items, signed params, list<sig
 
     mut signed param_count ← 1
 
-    if params ≽ 0 then param_count ← sexp.kid_count(tree, params)
+    if params ≽ 0 {
+        param_count ← sexp.kid_count(tree, params)
+    }
 
     for range 1 ‥ param_count let p {
         let _ param ← hir.child(tree, params, p)
@@ -173,13 +184,17 @@ fn local_text(sexp.Tree tree, signed item, signed items, signed params, list<sig
 
     let _ kind ← aggregate_kind(tree, hir.child(tree, local, 3))
 
-    if kind ≢ "" then fresh_aggregate(tree, value, kind)
+    if kind ≢ "" {
+        fresh_aggregate(tree, value, kind)
+    }
 
     let _ mutability ← hir.atom_text(tree, hir.child(tree, local, 5))
 
     if mutability ∉ ["#true", "#false"] then throw "unsupported local"
 
-    if hir.atom_text(tree, hir.child(tree, local, 6)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, local, 7)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, local, 8)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, local, 9)) ≢ "none" then throw "unsupported local"
+    if hir.atom_text(tree, hir.child(tree, local, 6)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, local, 7)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, local, 8)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, local, 9)) ≢ "none" {
+        throw "unsupported local"
+    }
 
     let _ value_text ← expr.render(tree, value, items, params, locals)
     return "let l_§: § = §\n"(id, ty, value_text)

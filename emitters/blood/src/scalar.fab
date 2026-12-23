@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Representing scalar values}
 The source type table distinguishes a sized signed integer from an exact
@@ -35,38 +38,36 @@ fn integer_limit(string ty, bool negative) → string ⇥ string {
         case "i8" {
             limit ← "127"
 
-            if negative then limit ← "128"
+            if negative {
+                limit ← "128"
+            }
         }
         case "i16" {
             limit ← "32767"
 
-            if negative then limit ← "32768"
+            if negative {
+                limit ← "32768"
+            }
         }
         case "i32" {
             limit ← "2147483647"
 
-            if negative then limit ← "2147483648"
+            if negative {
+                limit ← "2147483648"
+            }
         }
         case "i64" {
             limit ← "9223372036854775807"
 
-            if negative then limit ← "9223372036854775808"
+            if negative {
+                limit ← "9223372036854775808"
+            }
         }
-        case "u8" {
-            limit ← "255"
-        }
-        case "u16" {
-            limit ← "65535"
-        }
-        case "u32" {
-            limit ← "4294967295"
-        }
-        case "u64" {
-            limit ← "18446744073709551615"
-        }
-        default {
-            throw "unsupported literal"
-        }
+        case "u8" then limit ← "255"
+        case "u16" then limit ← "65535"
+        case "u32" then limit ← "4294967295"
+        case "u64" then limit ← "18446744073709551615"
+        default then throw "unsupported literal"
     }
 
     return limit
@@ -88,21 +89,29 @@ fn integer_text(sexp.Tree tree, signed node, bool negative, string ty) → strin
         if ¬ "0123456789".contains(ch ↦ string) then throw "unsupported literal"
     }
 
-    if raw.length() ≻ 1 and raw.starts_with("0") then throw "unsupported literal"
+    if raw.length() ≻ 1 and raw.starts_with("0") {
+        throw "unsupported literal"
+    }
 
-    let unsigned parsed ← raw ↦ unsigned ⊥ 0
+    let unsigned parsed ↤ raw ⊥ 0
 
-    if parsed ≡ 0 and raw ≢ "0" then throw "unsupported literal"
+    if parsed ≡ 0 and raw ≢ "0" {
+        throw "unsupported literal"
+    }
 
     let _ limit ← integer_limit(ty, negative)
 
-    if negative and ty.starts_with("u") then throw "unsupported literal"
+    if negative and ty.starts_with("u") {
+        throw "unsupported literal"
+    }
 
-    let unsigned maximum ← limit ↦ unsigned ⊥ 0
+    let unsigned maximum ↤ limit ⊥ 0
 
     if parsed ≻ maximum then throw "unsupported literal"
 
-    if negative and raw ≢ "0" then return "-" + raw
+    if negative and raw ≢ "0" {
+        return "-" + raw
+    }
 
     return raw
 }
@@ -124,7 +133,9 @@ fn negative_literal(sexp.Tree tree, signed node, string ty) → string ⇥ strin
 
     if width ∉ ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"] then throw "unsupported literal"
 
-    if width ≢ ty and ¬ (ty ≡ "i64" and width ≡ "u64") then throw "unsupported literal"
+    if width ≢ ty and ¬ (ty ≡ "i64" and width ≡ "u64") {
+        throw "unsupported literal"
+    }
 
     if width.starts_with("u") {
         let _ ? ← integer_text(tree, hir.payload(tree, inner), false, width)
@@ -135,7 +146,9 @@ fn negative_literal(sexp.Tree tree, signed node, string ty) → string ⇥ strin
 
     let _ result ← integer_text(tree, hir.payload(tree, inner), true, ty)
 
-    if width ≡ "i64" and result ≡ "-9223372036854775808" then throw "unsupported literal"
+    if width ≡ "i64" and result ≡ "-9223372036854775808" {
+        throw "unsupported literal"
+    }
 
     return result
 }
@@ -148,7 +161,9 @@ fn literal(sexp.Tree tree, signed expr_id) → string ⇥ string {
     let _ node ← hir.child(tree, expr_id, 4)
 
     if ty ≢ "bool" {
-        if hir.head_sym(tree, node) ≡ "unary" and sexp.kid_count(tree, node) ≡ 3 then return negative_literal(tree, node, ty)
+        if hir.head_sym(tree, node) ≡ "unary" and sexp.kid_count(tree, node) ≡ 3 {
+            return negative_literal(tree, node, ty)
+        }
 
         return integer_text(tree, node, false, ty)
     }

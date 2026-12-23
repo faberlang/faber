@@ -1,3 +1,6 @@
++++ toml
+locale = "en"
+
 +++ latex explain
 \subsection*{Checking the HIR envelope}
 Norma selects the HIR section. When a SHA-256 digest is present, verify it
@@ -28,7 +31,9 @@ fn validate_header(sexp.Tree tree) → void ⇥ string {
     if ¬ hir.tagged(tree, tree.root, "artifact", fields.length()) then throw "invalid HIR envelope"
 
     for range 1 ‥ fields.length() let i {
-        if fields[i] ≢ "" and hir.head_sym(tree, hir.child(tree, tree.root, i)) ≢ fields[i] then throw "invalid HIR field"
+        if fields[i] ≢ "" and hir.head_sym(tree, hir.child(tree, tree.root, i)) ≢ fields[i] {
+            throw "invalid HIR field"
+        }
     }
 
     let _ header ← hir.child(tree, tree.root, 1)
@@ -54,9 +59,7 @@ fn validate_preview(sexp.Tree tree) → void ⇥ string {
 fn validate_table(sexp.Tree tree) → void ⇥ string {
     let _ table ← hir.find_child_by_tag(tree, tree.root, "type-table")
     let _ fields ← sexp.kids_of(tree, table)
-    let _ matches ← fields.filter(fn (signed id) capture → bool {
-        return hir.head_sym(tree, id) ≡ "types"
-    })
+    let _ matches ← fields.filter(fn (signed id) capture → bool ∴ hir.head_sym(tree, id) ≡ "types")
 
     if matches.length() ≢ 1 then throw "invalid HIR type table"
 
@@ -78,7 +81,9 @@ fn validate_module(sexp.Tree tree) → void ⇥ string {
 
     let _ block ← hir.child(tree, module, 2)
 
-    if hir.head_sym(tree, block) ≢ "block" and hir.atom_text(tree, block) ≢ "#nil" then throw "invalid HIR module"
+    if hir.head_sym(tree, block) ≢ "block" and hir.atom_text(tree, block) ≢ "#nil" {
+        throw "invalid HIR module"
+    }
 
     if hir.head_sym(tree, hir.child(tree, module, 3)) ≢ "annotations" then throw "invalid HIR module"
 }
@@ -103,11 +108,13 @@ fn parse_hir(string section) → sexp.Tree ⇥ string {
 
 @ public
 fn decode(string document) → sexp.Tree ⇥ string {
-    let list<b8> bytes ← document ↦ list<b8>
+    let list<b8> bytes ↤ document
     let _ selected ← select_hir(bytes)
     let _ body ← bytes[selected.start ‥ selected.end]
 
-    if selected.digest ≢ "" and encoding.hex(crypto.digest<via sha256>(body)) ≢ selected.digest then throw "HIR digest mismatch"
+    if selected.digest ≢ "" and encoding.hex(crypto.digest<via sha256>(body)) ≢ selected.digest {
+        throw "HIR digest mismatch"
+    }
 
     let string section ↤ body
     let _ tree ← parse_hir(section)
