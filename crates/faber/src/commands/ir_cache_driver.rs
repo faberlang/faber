@@ -234,6 +234,7 @@ pub(super) fn cache_store_root(package_root: &Path) -> PathBuf {
 }
 
 /// Map a Wasm package route kind to its named v2 head route (`wasm-build` or `wasm-emit`).
+#[cfg(feature = "hir-fhir")]
 pub(super) fn v2_head_route_for_package_route(route: PackageRouteKind) -> V2HeadRoute {
     match route {
         PackageRouteKind::Build => V2HeadRoute::wasm_build(),
