@@ -511,6 +511,22 @@ fn spawn_prepare(
         .map_err(|_| Failure::from(format!("prepared {} tier is not UTF-8", tier.spelling())))
 }
 
+fn should_retain_preflight_package(
+    canonical: &str,
+    input: &str,
+    stdin: Option<&[u8]>,
+    package: bool,
+) -> bool {
+    package
+        || (canonical == "sexp" && input != "-")
+        || (input != "-"
+            && stdin.is_none()
+            && discover(canonical)
+                .ok()
+                .and_then(|path| in_process_emitter(&path))
+                .is_some_and(|emitter| emitter.supports_sealed_ir()))
+}
+
 /// Prepare every requested tier, bundle them, invoke the plugin, and reproduce its refusal.
 ///
 /// Plugin stderr is rendered even on success; a structured refusal or non-zero exit fails before
@@ -527,7 +543,7 @@ pub(crate) fn emit(
 ) -> Result<(), Failure> {
     let canonical = canonical_external_target(target);
     let air_library = emit_library && canonical == "stablehlo" && !package;
-    let retain_package = package || (canonical == "sexp" && input != "-");
+    let retain_package = should_retain_preflight_package(canonical, input, stdin, package);
     let deferred_preflight = match cache_mode {
         Some(radix::program::ir_cache::CacheControlMode::Enabled)
             if super::ir_cache_driver::is_v1_route_candidate(
@@ -610,7 +626,7 @@ fn emit_with_tests(
 ) -> Result<(), Failure> {
     let canonical = canonical_external_target(target);
     let air_library = emit_library && canonical == "stablehlo" && !package;
-    let retain_package = package || (canonical == "sexp" && input != "-");
+    let retain_package = should_retain_preflight_package(canonical, input, stdin, package);
     let deferred_preflight = match cache_mode {
         Some(radix::program::ir_cache::CacheControlMode::Enabled)
             if super::ir_cache_driver::is_v1_route_candidate(
@@ -1617,7 +1633,7 @@ fn emit_with_artifact(
     } else {
         None
     };
-    let (rational, preflight_package) = if with_tests {
+    let (rational, mut preflight_package) = if with_tests {
         let pre = preflight_external_input_for_tests(
             target,
             input,
@@ -1873,8 +1889,19 @@ fn emit_with_artifact(
         radix::program::ir_cache::ExactPackageKey,
         PathBuf,
     )> = None;
+    #[cfg(feature = "hir-fhir")]
+    let sealed_hir_package_eligible = per_module_package
+        && sealed_ir_eligible
+        && !cache
+        && !with_tests
+        && deferred_preflight.is_none()
+        && in_process_emitter(&path).is_some_and(|emitter| emitter.supports_sealed_ir())
+        && caps.input_tiers.len() == 1
+        && caps.input_tiers[0].tier == Tier::Hir;
+    #[cfg(not(feature = "hir-fhir"))]
+    let sealed_hir_package_eligible = false;
     #[cfg(any(feature = "hir-fhir", feature = "run"))]
-    let package_transport = if per_module_package {
+    let package_transport = if per_module_package && !sealed_hir_package_eligible {
         #[cfg(feature = "hir-fhir")]
         let (exact_hit, deferred_frontend_skip, deferred_preflight_package, deferred_pre_snapshot) =
             if let Some(route) = deferred_preflight.filter(|_| !hir_canonical) {
@@ -2045,7 +2072,8 @@ fn emit_with_artifact(
         if let Some(hit) = exact_hit {
             Some(hit)
         } else {
-            let effective_preflight_package = deferred_preflight_package.or(preflight_package);
+            let effective_preflight_package =
+                deferred_preflight_package.or_else(|| preflight_package.take());
             let requests = |tier| caps.input_tiers.iter().any(|request| request.tier == tier);
             let kir = if requests(Tier::Kir) {
                 Some(prepare(
@@ -2261,12 +2289,46 @@ fn emit_with_artifact(
     enum SealedPreparedIr {
         #[cfg(feature = "hir-fhir")]
         Hir(radix_hir_fhir::HirArtifact),
+        #[cfg(feature = "hir-fhir")]
+        HirPackage(
+            Box<(
+                radix_hir_fhir::emitter_package::EmitterPackage,
+                Vec<radix_hir_fhir::HirArtifact>,
+            )>,
+        ),
         #[cfg(feature = "lir")]
         Lir(radix_lir::Program),
     }
 
     #[cfg(any(feature = "hir-fhir", feature = "lir"))]
-    let sealed_ir: Option<SealedPreparedIr> = if package_transport.is_none()
+    let sealed_ir: Option<SealedPreparedIr> = if sealed_hir_package_eligible {
+        #[cfg(feature = "hir-fhir")]
+        {
+            let carriage = if caps.package_omit_local_providers {
+                super::emitter_package::PackageProviderCarriage::OmitLocalDocuments
+            } else {
+                super::emitter_package::PackageProviderCarriage::Full
+            };
+            let prepared = super::emitter_package::prepare_sealed_hir_package(
+                input,
+                library_home,
+                !hir_canonical && caps.host_float_widen,
+                build_output.as_deref(),
+                browser_output.as_deref(),
+                caps.library_output_extension.is_some(),
+                target,
+                package_supports_rational,
+                hir_canonical,
+                carriage,
+                preflight_package.take(),
+            )?;
+            Some(SealedPreparedIr::HirPackage(Box::new(prepared)))
+        }
+        #[cfg(not(feature = "hir-fhir"))]
+        {
+            None
+        }
+    } else if package_transport.is_none()
         && sealed_ir_eligible
         && !cache
         && in_process_emitter(&path).is_some_and(|emitter| emitter.supports_sealed_ir())
@@ -2274,12 +2336,29 @@ fn emit_with_artifact(
         match caps.input_tiers.as_slice() {
             #[cfg(feature = "hir-fhir")]
             [single] if single.tier == Tier::Hir => {
-                let artifact = super::emit_hir::prepare_sealed_hir_artifact(
-                    input,
-                    stdin,
-                    library_home,
-                    !hir_canonical && caps.host_float_widen,
-                )?;
+                let host_float_widen = !hir_canonical && caps.host_float_widen;
+                #[cfg(feature = "mir-clif")]
+                let reused = if stdin.is_none() && input != "-" && locale.is_none() {
+                    super::emitter_package::prepare_sealed_single_hir_from_preflight(
+                        input,
+                        library_home,
+                        host_float_widen,
+                        preflight_package.take(),
+                    )?
+                } else {
+                    None
+                };
+                #[cfg(not(feature = "mir-clif"))]
+                let reused: Option<radix_hir_fhir::HirArtifact> = None;
+                let artifact = match reused {
+                    Some(artifact) => artifact,
+                    None => super::emit_hir::prepare_sealed_hir_artifact(
+                        input,
+                        stdin,
+                        library_home,
+                        host_float_widen,
+                    )?,
+                };
                 if hir_canonical && let Some(negotiated) = hir_negotiated {
                     let reqs = radix_hir_fhir::compute_required_feature_tags(&artifact)
                         .into_iter()
@@ -2500,6 +2579,10 @@ fn emit_with_artifact(
                         #[cfg(feature = "hir-fhir")]
                         Some(SealedPreparedIr::Hir(artifact)) => {
                             faber_emitter_api::EmitterInput::SealedIr(artifact)
+                        }
+                        #[cfg(feature = "hir-fhir")]
+                        Some(SealedPreparedIr::HirPackage(package)) => {
+                            faber_emitter_api::EmitterInput::SealedIr(&**package)
                         }
                         #[cfg(feature = "lir")]
                         Some(SealedPreparedIr::Lir(program)) => {
@@ -3192,7 +3275,7 @@ fn external_build_with_options(
     cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
 ) -> Result<Option<PathBuf>, Failure> {
     let canonical = canonical_external_target(target);
-    let retain_package = package || (canonical == "sexp" && input != "-");
+    let retain_package = should_retain_preflight_package(canonical, input, None, package);
     let deferred_preflight = match cache_mode {
         Some(radix::program::ir_cache::CacheControlMode::Enabled)
             if super::ir_cache_driver::is_v1_route_candidate(

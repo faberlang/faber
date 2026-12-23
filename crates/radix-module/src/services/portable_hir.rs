@@ -356,9 +356,33 @@ pub fn prepare_portable_hir_package_artifact(
     config: &Config,
     host_float_widen: bool,
 ) -> Result<radix_hir_fhir::HirArtifact, Vec<Diagnostic>> {
-    validate_analyzed_for_portable_hir(name, unit)?;
+    prepare_portable_hir_package_artifact_with_omitted_providers(name, unit, config, host_float_widen, None)
+}
+
+/// Build and validate a [`radix_hir_fhir::HirArtifact`] for a package-analyzed
+/// module without S-expression serialization, optionally omitting proved
+/// top-level local provider entries.
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module, any retained carried provider,
+/// validation, or host-float adaptation fails.
+pub fn prepare_portable_hir_package_artifact_with_omitted_providers(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+    omitted_providers: Option<&BTreeSet<String>>,
+) -> Result<radix_hir_fhir::HirArtifact, Vec<Diagnostic>> {
+    if unit.diagnostics.iter().any(Diagnostic::is_error) {
+        return Err(unit.diagnostics.clone());
+    }
+    let filter = omitted_providers.filter(|omitted| !omitted.is_empty());
+    check_provider_units_healthy_filtered(name, &unit.provider_units, filter)?;
     let relative_path = portable_relative_path(name);
-    let mut artifact = crate::hir::serialize::from_analyzed(unit, "", &relative_path);
+    let mut artifact = match filter {
+        Some(omitted) => crate::hir::serialize::from_analyzed_with_omitted_providers(unit, "", &relative_path, omitted),
+        None => crate::hir::serialize::from_analyzed(unit, "", &relative_path),
+    };
     artifact.analysis_stamp = 0;
     radix_hir_fhir::validate_hir_artifact(&artifact).map_err(|error| {
         vec![

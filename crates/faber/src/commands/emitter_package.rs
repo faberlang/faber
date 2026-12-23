@@ -1078,6 +1078,270 @@ pub(super) fn package_analysis_config(
     config
 }
 
+/// Reuse a single-file preflight analysis to build a validated in-memory
+/// [`radix_hir_fhir::HirArtifact`] without re-analyzing the source file.
+///
+/// Returns `Ok(None)` whenever the retained preflight package does not match
+/// the exact config key or belongs to a manifest-backed package (where
+/// standalone emission may apply manifest diagnostic/kernel overrides).
+#[cfg(all(feature = "hir-fhir", feature = "mir-clif"))]
+pub(super) fn prepare_sealed_single_hir_from_preflight(
+    input: &str,
+    library_home: Option<&Path>,
+    host_float_widen: bool,
+    preflight_package: Option<AnalyzedPreflightPackage>,
+) -> Result<Option<radix_hir_fhir::HirArtifact>, Failure> {
+    let Some(reusable) = preflight_package else {
+        return Ok(None);
+    };
+    let abs_input = faber_cli::package::absolutize_path(Path::new(input));
+    let config = package_analysis_config(&abs_input, library_home);
+    let prepare_key = PreflightPackageConfigKey::from_config(
+        &abs_input,
+        &config,
+        LocaleLoaderKind::EmbeddedProduct,
+        false,
+    );
+    if !reusable.matches_key(&prepare_key) {
+        return Ok(None);
+    }
+    let (mut package, _library_cache, _, _, _) = reusable.into_parts_with_captures();
+    if package.spec.manifest_backed {
+        return Ok(None);
+    }
+    radix::program::qualify::evaluate_emitter_initializers(&mut package, &config)
+        .map_err(diagnostics)?;
+    for diagnostic in &package.diagnostics {
+        eprintln!("{}", radix::module::diagnostics::render_plain(diagnostic));
+    }
+    let Some(entry_id) = package.entry.as_ref() else {
+        return Ok(None);
+    };
+    let Some(node) = package.nodes.get(entry_id) else {
+        return Ok(None);
+    };
+    let artifact = radix::services::prepare_portable_hir_package_artifact(
+        input,
+        &node.analysis,
+        &config,
+        host_float_widen,
+    )
+    .map_err(diagnostics)?;
+    Ok(Some(artifact))
+}
+
+/// Prepare a validated in-memory `(EmitterPackage, Vec<HirArtifact>)` directly
+/// for in-process sealed-IR HIR package emitters, bypassing `TempDir` staging,
+/// `package.json` writes, and `+++ sexp hir` serialization/deserialization.
+#[cfg(feature = "hir-fhir")]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_sealed_hir_package(
+    input: &str,
+    library_home: Option<&Path>,
+    host_float_widen: bool,
+    build_output: Option<&Path>,
+    browser_output: Option<&Path>,
+    allow_entryless: bool,
+    target: &str,
+    supports_rational: bool,
+    hir_canonical: bool,
+    carriage: PackageProviderCarriage,
+    preflight_package: Option<AnalyzedPreflightPackage>,
+) -> Result<
+    (
+        radix_hir_fhir::emitter_package::EmitterPackage,
+        Vec<radix_hir_fhir::HirArtifact>,
+    ),
+    Failure,
+> {
+    let input = faber_cli::package::absolutize_path(Path::new(input));
+    let config = package_analysis_config(&input, library_home);
+    let prepare_key = PreflightPackageConfigKey::from_config(
+        &input,
+        &config,
+        LocaleLoaderKind::EmbeddedProduct,
+        false,
+    );
+    faber_cli::package::discover_package(&input).map_err(|diagnostic| {
+        let status = if diagnostic.issue() == Some("package_path_missing") {
+            faber_cli::exit_status::NO_INPUT
+        } else {
+            faber_cli::exit_status::DATA_ERROR
+        };
+        Failure::new(
+            status,
+            radix::module::diagnostics::render_plain(&diagnostic),
+        )
+    })?;
+    let (mut package, _library_cache) = match preflight_package {
+        Some(reusable) if reusable.matches_key(&prepare_key) => {
+            let (pkg, cache, _, _, _) = reusable.into_parts_with_captures();
+            (pkg, cache)
+        }
+        Some(_) | None => phase_counts::measure_prepare(|| {
+            radix::program::analyze::analyze_package_retaining_library_cache(
+                &config,
+                &input,
+                &faber_cli::package::faber_analysis_seams(),
+            )
+        })
+        .map_err(diagnostics)?,
+    };
+    #[cfg(feature = "mir-clif")]
+    radix::program::qualify::evaluate_emitter_initializers(&mut package, &config)
+        .map_err(diagnostics)?;
+    if !supports_rational {
+        use radix::module::codegen::input::CodegenAnalysis;
+        for node in package.nodes.values() {
+            node.analysis
+                .reject_rational_route(target, false)
+                .map_err(emitter_plugin::rational_failure)?;
+        }
+    }
+    for diagnostic in &package.diagnostics {
+        eprintln!("{}", radix::module::diagnostics::render_plain(diagnostic));
+    }
+    for output in [build_output, browser_output].into_iter().flatten() {
+        for node in package.nodes.values() {
+            emitter_plugin::check_build_collision(output, &node.path)?;
+            for binding in &node.expanded_library_imports {
+                emitter_plugin::check_build_collision(output, &binding.module.interface_path)?;
+            }
+        }
+    }
+    let root = &package.spec.package_root;
+    let relative = |path: &Path| -> Result<String, Failure> { relative_package_source(root, path) };
+    let is_entryless_lib = || -> Result<bool, Failure> {
+        if !(package.spec.manifest_backed && !package.spec.explicit_file_input) {
+            return Ok(false);
+        }
+        let manifest =
+            faber_cli::package::read_manifest(&root.join("faber.toml")).map_err(|diagnostic| {
+                source_error(radix::module::diagnostics::render_plain(&diagnostic))
+            })?;
+        Ok(manifest.build.kind == "lib" && manifest.paths.entry.is_none())
+    };
+    let entry = match package.entry.as_ref() {
+        Some(entry) => Some(relative(
+            &package
+                .nodes
+                .get(entry)
+                .ok_or_else(|| source_error("package entry is missing"))?
+                .path,
+        )?),
+        None if allow_entryless => {
+            if !is_entryless_lib()? {
+                return Err(source_error("package has no entry module"));
+            }
+            None
+        }
+        None => return Err(source_error("package has no entry module")),
+    };
+    let manifest = if package.spec.manifest_backed {
+        Some(
+            std::fs::read_to_string(root.join("faber.toml"))
+                .map_err(|e| source_error(format!("cannot read package manifest: {e}")))?,
+        )
+    } else {
+        None
+    };
+    let local_selection = if carriage == PackageProviderCarriage::OmitLocalDocuments {
+        Some(select_local_provider_edges(&package)?)
+    } else {
+        None
+    };
+    let mut modules = Vec::with_capacity(package.nodes.len());
+    let mut artifacts = Vec::with_capacity(package.nodes.len());
+    for (index, (id, node)) in package.nodes.iter().enumerate() {
+        let source = relative(&node.path)?;
+        let document = format!("module-{index}.fab");
+        let mut imports = Vec::new();
+        for (binding, target_id) in package.imports.local_edges(id) {
+            let target_node = package
+                .nodes
+                .get(target_id)
+                .ok_or_else(|| source_error("package import target is missing"))?;
+            let target_source = relative(&target_node.path)?;
+            imports.push(radix_hir_fhir::emitter_package::EmitterImport {
+                binding: binding.clone(),
+                source: target_source,
+            });
+        }
+        let providers = node
+            .expanded_library_imports
+            .iter()
+            .map(|binding| radix_hir_fhir::emitter_package::EmitterProvider {
+                binding: binding.binding.clone(),
+                selective: binding.selective,
+                provider: binding.module.package.clone(),
+                module: binding.module.module_path.clone(),
+                visibility: match binding.visibility {
+                    radix::module::syntax::Visibility::Private => "private".to_owned(),
+                    radix::module::syntax::Visibility::Public => "public".to_owned(),
+                },
+            })
+            .collect();
+        let omitted: Option<BTreeSet<String>> = local_selection.as_ref().map(|selection| {
+            selection
+                .omittable_spellings(&source)
+                .map(|spellings| spellings.keys().cloned().collect())
+                .unwrap_or_default()
+        });
+        if phase_counts::is_active() {
+            let filter = omitted.as_ref().filter(|set| !set.is_empty());
+            let provider_snapshots =
+                count_carried_provider_snapshots(&node.analysis.provider_units, filter);
+            let omitted_count = omitted.as_ref().map_or(0, |set| set.len() as u64);
+            phase_counts::record_hir_snapshot_encoded(provider_snapshots, omitted_count);
+        }
+        let artifact =
+            radix::services::prepare_portable_hir_package_artifact_with_omitted_providers(
+                &source,
+                &node.analysis,
+                &config,
+                host_float_widen,
+                omitted.as_ref(),
+            )
+            .map_err(diagnostics)?;
+        if hir_canonical && !supports_rational {
+            let reqs = radix_hir_fhir::compute_required_features(&artifact);
+            radix_codegen_shared::emitter_operation::check_required_features(
+                target,
+                "hir",
+                "canonical",
+                radix_hir_fhir::CANONICAL_FORMAT_VERSION,
+                &reqs,
+                &[],
+            )
+            .map_err(|diag| Failure::coded(&diag))?;
+        } else if !supports_rational {
+            emitter_plugin::reject_hir_artifact_rational(&artifact, target)?;
+        }
+        modules.push(radix_hir_fhir::emitter_package::EmitterModule {
+            source,
+            segments: id.segments.clone(),
+            document,
+            imports,
+            providers,
+            module_digest: None,
+            kind: "module".to_owned(),
+            owner: None,
+            unit_id: None,
+        });
+        artifacts.push(artifact);
+    }
+    let envelope = radix_hir_fhir::emitter_package::EmitterPackage {
+        version: 1,
+        manifest,
+        entry,
+        modules,
+        device: None,
+        test_focus: None,
+    };
+    envelope.validate().map_err(source_error)?;
+    Ok((envelope, artifacts))
+}
+
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(all(test, feature = "private-tests")), allow(dead_code))]
 pub(super) fn prepare_with_options(

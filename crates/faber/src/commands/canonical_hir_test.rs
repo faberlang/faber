@@ -547,3 +547,197 @@ fn canonical_format_1_admission_gates_features_before_stdin_and_keeps_legacy_169
         assert!(rec_dual.exists());
     }
 }
+
+#[test]
+fn in_process_sealed_ir_dispatches_single_file_and_package_without_prepare_hook() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct SealedHirMockEmitter {
+        single_hits: AtomicUsize,
+        package_hits: AtomicUsize,
+        package_modules: AtomicUsize,
+    }
+
+    impl faber_emitter_api::InProcessEmitter for SealedHirMockEmitter {
+        fn target(&self) -> &'static str {
+            "sealedhirtest"
+        }
+
+        fn supports_sealed_ir(&self) -> bool {
+            true
+        }
+
+        fn capabilities_json(&self) -> Result<String, faber_emitter_api::EmitterError> {
+            Ok(r#"{"protocol_version":1,"target":"sealedhirtest","output_extension":"txt","supports_package":true,"host_float_widen":false,"supports_rational":true,"package_omit_local_providers":true,"input_tiers":[{"tier":"hir","formats":[1],"features":["rational-v1"]}]}"#.to_owned())
+        }
+
+        fn execute(
+            &self,
+            request: faber_emitter_api::EmitterRequest<'_>,
+        ) -> Result<faber_emitter_api::EmitterPayload, faber_emitter_api::EmitterError> {
+            match request.input {
+                faber_emitter_api::EmitterInput::SealedIr(ir) => {
+                    if ir.downcast_ref::<radix_hir_fhir::HirArtifact>().is_some() {
+                        self.single_hits.fetch_add(1, Ordering::SeqCst);
+                        return Ok(faber_emitter_api::EmitterPayload::text(
+                            "sealed-single\n".to_owned(),
+                        ));
+                    }
+                    if let Some((pkg, artifacts)) = ir.downcast_ref::<(
+                        radix_hir_fhir::emitter_package::EmitterPackage,
+                        Vec<radix_hir_fhir::HirArtifact>,
+                    )>() {
+                        assert_eq!(
+                            pkg.modules.len(),
+                            artifacts.len(),
+                            "package module records and artifacts must stay 1:1"
+                        );
+                        self.package_hits.fetch_add(1, Ordering::SeqCst);
+                        self.package_modules
+                            .store(artifacts.len(), Ordering::SeqCst);
+                        return Ok(faber_emitter_api::EmitterPayload::text(
+                            "sealed-package\n".to_owned(),
+                        ));
+                    }
+                    Err(faber_emitter_api::EmitterError::usage(
+                        "sealedhirtest",
+                        "unexpected sealed IR payload type",
+                    ))
+                }
+                _ => Err(faber_emitter_api::EmitterError::usage(
+                    "sealedhirtest",
+                    "expected sealed IR input",
+                )),
+            }
+        }
+    }
+
+    static MOCK: SealedHirMockEmitter = SealedHirMockEmitter {
+        single_hits: AtomicUsize::new(0),
+        package_hits: AtomicUsize::new(0),
+        package_modules: AtomicUsize::new(0),
+    };
+    faber_emitter_api::register(&MOCK);
+
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    // 1. Single-file sealed HIR dispatch (preflight reuse + zero prepare calls).
+    let single_src = dir.path().join("single.fab");
+    std::fs::write(
+        &single_src,
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain {\n    let signed x ← 42\n    assert x ≡ 42\n}\n",
+    )
+    .expect("write single.fab");
+    let single_out = dir.path().join("single.txt");
+    let prepare_calls = Cell::new(0usize);
+    let panic_prepare = |_tier: Tier, _req: &TierInput<'_>| -> Result<String, Failure> {
+        prepare_calls.set(prepare_calls.get() + 1);
+        Err(Failure::from(
+            "prepare hook must not run on sealed IR path".to_owned(),
+        ))
+    };
+    let preflight = preflight_external_input(
+        "sealedhirtest",
+        single_src.to_str().expect("utf8"),
+        None,
+        None,
+        false,
+        true,
+    )
+    .expect("preflight single");
+    emit_with_options(
+        EmitRequest {
+            target: "sealedhirtest",
+            input: single_src.to_str().expect("utf8"),
+            stdin: None,
+            output: Some(&single_out),
+            build_dir: None,
+            cache: false,
+            package: false,
+            emit_library: false,
+            library_home: None,
+            rational: preflight.rational,
+            preflight_package: preflight.package,
+            deferred_preflight: None,
+            cache_mode: None,
+            program_requires: &[],
+            with_tests: false,
+            locale: None,
+            release: false,
+            sealed_ir_eligible: true,
+            destination: super::OutputDestination::SingleFile,
+        },
+        |_| true,
+        &panic_prepare,
+    )
+    .expect("single-file sealed HIR emit");
+    assert_eq!(prepare_calls.get(), 0);
+    assert_eq!(MOCK.single_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        std::fs::read_to_string(&single_out).expect("read single out"),
+        "sealed-single\n"
+    );
+
+    // 2. Package sealed HIR dispatch (zero TempDir / package.json / prepare calls).
+    let pkg_dir = dir.path().join("pkg");
+    let src_dir = pkg_dir.join("src");
+    std::fs::create_dir_all(&src_dir).expect("mkdir pkg/src");
+    std::fs::write(
+        pkg_dir.join("faber.toml"),
+        "[package]\nname = \"sealed_pkg\"\nversion = \"0.1.0\"\nedition = \"balbus\"\n\n[paths]\nentry = \"main.fab\"\n",
+    )
+    .expect("write faber.toml");
+    std::fs::write(
+        src_dir.join("helper.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\n@ public\nfn answer() → signed { return 42 }\n",
+    )
+    .expect("write helper.fab");
+    std::fs::write(
+        src_dir.join("main.fab"),
+        "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"./helper\"\nmain {\n    assert helper.answer() ≡ 42\n}\n",
+    )
+    .expect("write main.fab");
+    let pkg_out = dir.path().join("pkg.txt");
+    let pkg_preflight = preflight_external_input(
+        "sealedhirtest",
+        pkg_dir.to_str().expect("utf8"),
+        None,
+        None,
+        false,
+        true,
+    )
+    .expect("preflight pkg");
+    emit_with_options(
+        EmitRequest {
+            target: "sealedhirtest",
+            input: pkg_dir.to_str().expect("utf8"),
+            stdin: None,
+            output: Some(&pkg_out),
+            build_dir: None,
+            cache: false,
+            package: true,
+            emit_library: false,
+            library_home: None,
+            rational: pkg_preflight.rational,
+            preflight_package: pkg_preflight.package,
+            deferred_preflight: None,
+            cache_mode: None,
+            program_requires: &[],
+            with_tests: false,
+            locale: None,
+            release: false,
+            sealed_ir_eligible: true,
+            destination: super::OutputDestination::SingleFile,
+        },
+        |_| true,
+        &panic_prepare,
+    )
+    .expect("package sealed HIR emit");
+    assert_eq!(prepare_calls.get(), 0);
+    assert_eq!(MOCK.package_hits.load(Ordering::SeqCst), 1);
+    assert_eq!(MOCK.package_modules.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        std::fs::read_to_string(&pkg_out).expect("read pkg out"),
+        "sealed-package\n"
+    );
+}
