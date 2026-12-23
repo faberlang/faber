@@ -239,3 +239,15 @@ fn optional_tensor_boundary_emits_option_aware_extents_and_matches_stdout() {
     );
     assert_matches_record("optional-tensor-boundary.fab", &code, run);
 }
+
+/// Forwarding a mutable receiver lends its referent, while a local value is
+/// borrowed directly. Both calls must update the original counter.
+#[test]
+fn mutable_self_forward_reborrows_and_matches_stdout() {
+    let Some((code, run)) = emit_and_run("mutable-self-forward.fab") else {
+        return;
+    };
+    assert!(code.contains("bump(&mut *self)"), "{code}");
+    assert!(code.contains("bump(&mut l_counter)"), "{code}");
+    assert_matches_record("mutable-self-forward.fab", &code, run);
+}
