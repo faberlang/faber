@@ -1087,7 +1087,7 @@ fn generate_output(
         // it is retired here rather than kept as a second Metal front end.
         #[cfg(feature = "mir-metal")]
         Target::MirMetal => Err(codegen::not_yet(
-            "the radix driver no longer emits Metal text: a Metal launch goes only through KIR, and `faber emit --target metal-text` is the product's inspection route",
+            "the radix driver no longer emits Metal text: a Metal launch goes only through KIR, and `faber emit --target metal` is the product's inspection route",
             "metal_text_emit_lane_retired",
         )
         .into()),
@@ -3646,13 +3646,13 @@ fn analyze_semantic_program(input: SemanticAnalysisInput<'_>) -> Result<semantic
     let mut pass_config = PassConfig::base();
     pass_config.edition = edition;
     pass_config.target = session.config.target;
-    // The TypeScript, Go, C, Python, Swift, wasm-text and metal-text targets
+    // The TypeScript, Go, C, Python, Swift, wasm-text and metal targets
     // have no ranged-store lowering: their analysis erases the loop-proven `apud` coordinate
     // range to the plain integer carrier. A genuinely declared ranged store still refuses by
     // name at the shared gate.
     pass_config.erase_coordinate_ranges = matches!(
         session.config.target.as_str(),
-        "ts" | "go" | "c" | "python" | "swift" | "wasm-text" | "metal-text"
+        "ts" | "go" | "c" | "python" | "swift" | "wasm-text" | "metal"
     );
     pass_config.namespace_exports = namespace_exports;
     pass_config.namespace_seams = namespace_seams;

@@ -28,7 +28,7 @@ const GPU_REFLECTION_SCHEMA_VERSION: u32 = 1;
 /// Serialize the supported GPU reflection on a compiler output into owned, pretty-printed JSON.
 ///
 /// With the corresponding features enabled, accepts `Output::MetalText` and `Output::WgslText`
-/// and labels them `metal-text` and `wgsl-text`. Returns `Ok(None)` for other output variants or
+/// and labels them `metal` and `wgsl-text`. Returns `Ok(None)` for other output variants or
 /// a supported variant whose reflection is `None`; builds without either backend always return
 /// `Ok(None)`. A present reflection with zero kernels still yields `Some` JSON, not absence.
 ///
@@ -59,7 +59,7 @@ pub fn output_reflection_json(output: &crate::Output) -> Result<Option<String>, 
         // The output variant identifies the emitter; reflected provenance alone cannot select it.
         let (target, reflection) = match output {
             crate::Output::MetalText(out) => match out.reflection.as_ref() {
-                Some(reflection) => ("metal-text", reflection),
+                Some(reflection) => ("metal", reflection),
                 None => return Ok(None),
             },
             _ => return Ok(None),

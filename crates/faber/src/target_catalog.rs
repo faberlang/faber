@@ -25,8 +25,8 @@ pub enum FaberCliTarget {
     #[value(name = "faber", alias = "fab")]
     HirFaber,
 
-    /// Experimental MIR-backed Metal Shading Language source probe.
-    #[value(name = "metal-text", alias = "metal")]
+    /// Metal Shading Language shader source (`faber emit`/`faber build --target metal`).
+    #[value(name = "metal")]
     MirMetal,
 
     /// NVIDIA PTX source for device kernels (emit only).

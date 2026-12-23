@@ -80,12 +80,12 @@ fn cmd_targets_mir_backed_targets_use_supported_wording() {
         metal
             .note
             .contains("supported MIR-backed Metal compute shader source"),
-        "unexpected metal-text note: {}",
+        "unexpected metal note: {}",
         metal.note
     );
     assert!(
         !metal.note.contains("experimental") && !metal.note.contains("probe"),
-        "metal-text note must not use experimental/probe wording: {}",
+        "metal note must not use experimental/probe wording: {}",
         metal.note
     );
 }
@@ -527,7 +527,7 @@ fn emit_reflection_json_serializes_metal_target_contract() {
     let reflection: serde_json::Value = serde_json::from_str(&json).expect("reflection JSON");
 
     assert_eq!(reflection["schema_version"], serde_json::json!(1));
-    assert_eq!(reflection["target"], serde_json::json!("metal-text"));
+    assert_eq!(reflection["target"], serde_json::json!("metal"));
     assert_eq!(
         reflection["kernels"]
             .as_array()
@@ -1615,17 +1615,17 @@ fn faber_surface_clif_and_metal_text_align_flags_and_notes() {
     assert!(metal.check);
     assert!(!metal.run, "shared Faber rows leave run to the faber adapter");
     if crate::codegen::Target::MirMetal.is_available() {
-        assert!(metal.build, "metal-text must advertise build when available");
-        assert!(metal.package, "metal-text must advertise package builds when available");
+        assert!(metal.build, "metal must advertise build when available");
+        assert!(metal.package, "metal must advertise package builds when available");
     }
     assert!(
-        metal.note.contains("faber build --target metal-text") && metal.note.contains("faber run --device metal"),
-        "metal-text Faber note must describe both build/emit and device run routes: {}",
+        metal.note.contains("faber build --target metal") && metal.note.contains("faber run --device metal"),
+        "metal Faber note must describe both build/emit and device run routes: {}",
         metal.note
     );
     assert!(
         !metal.note.contains("emit-only"),
-        "metal-text Faber note must not claim emit-only when build/package are supported: {}",
+        "metal Faber note must not claim emit-only when build/package are supported: {}",
         metal.note
     );
 }

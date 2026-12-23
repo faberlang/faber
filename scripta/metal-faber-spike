@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the validation step 2 Faber -> metal-text -> Swift/Metal launch proof.
+# Run the validation step 2 Faber -> metal -> Swift/Metal launch proof.
 #
 # With no argument, this script creates a tiny @ nucleum Faber fixture in
 # scratch space. With one argument, it uses that .fab fixture instead. The
@@ -48,8 +48,8 @@ if ! (cd "$ROOT" && cargo build --quiet --offline -p faber); then
   echo "error: building the faber product CLI failed" >&2
   exit 1
 fi
-if ! "$ROOT/target/debug/faber" emit -t metal-text "$FABER_SRC" >"$METAL_SRC" 2>"$RADIX_DIAG"; then
-  echo "error: metal-text emission failed" >&2
+if ! "$ROOT/target/debug/faber" emit -t metal "$FABER_SRC" >"$METAL_SRC" 2>"$RADIX_DIAG"; then
+  echo "error: metal emission failed" >&2
   cat "$RADIX_DIAG" >&2
   exit 1
 fi

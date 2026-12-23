@@ -417,7 +417,7 @@ fn format_without_hir_faber_exits_69() {
 fn target_missing_from_the_build_exits_69_not_64() {
     let dir = tempfile::tempdir().expect("scratch");
     let good = source(dir.path(), "good.fab", GOOD);
-    let (code, stderr) = faber(&["emit", "-t", "metal-text", &good]);
+    let (code, stderr) = faber(&["emit", "-t", "metal", &good]);
     assert_eq!(code, Some(UNAVAILABLE), "{stderr}");
     let (code, stderr) = faber(&["emit", "-t", "no-such-target", &good]);
     assert_eq!(code, Some(USAGE), "{stderr}");
@@ -493,7 +493,7 @@ main {
 
     // Default emit: bounded determinism (no contraction pragma).
     let out = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["emit", "--target", "metal-text", &pkg_arg])
+        .args(["emit", "--target", "metal", &pkg_arg])
         .output()
         .expect("run faber emit default");
     assert_eq!(
@@ -507,13 +507,7 @@ main {
 
     // CLI `--deterministic` override on emit: disables fp contraction.
     let out = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args([
-            "emit",
-            "--target",
-            "metal-text",
-            "--deterministic",
-            &pkg_arg,
-        ])
+        .args(["emit", "--target", "metal", "--deterministic", &pkg_arg])
         .output()
         .expect("run faber emit deterministic");
     assert_eq!(
@@ -532,7 +526,7 @@ main {
     )
     .expect("write deterministic manifest");
     let out = Command::new(env!("CARGO_BIN_EXE_faber"))
-        .args(["emit", "--target", "metal-text", &pkg_arg])
+        .args(["emit", "--target", "metal", &pkg_arg])
         .output()
         .expect("run faber emit manifest deterministic");
     assert_eq!(
@@ -547,7 +541,7 @@ main {
     let (code, stderr) = faber(&[
         "build",
         "--target",
-        "metal-text",
+        "metal",
         "-o",
         metal_out.to_str().expect("utf8 out"),
         &pkg_arg,

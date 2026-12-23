@@ -80,7 +80,7 @@ fn target_as_str(Target target) → string {
         case MirWasm { return "wasm-text" }
         case MirClif { return "clif" }
         case MirAmd { return "amd" }
-        case MirMetal { return "metal-text" }
+        case MirMetal { return "metal" }
         case MirScena { return "scena" }
     }
 }
@@ -99,7 +99,7 @@ fn target_availability_spellings(Target target) → list<string> {
         case HirFhir { return ["fhir"] }
         case MirWasm { return ["wasm", "wasm-text", "wat"] }
         case MirClif { return ["clif", "cranelift"] }
-        case MirMetal { return ["metal", "metal-text"] }
+        case MirMetal { return ["metal"] }
         case MirAmd { return ["amd"] }
         case MirScena { return ["scena"] }
     }

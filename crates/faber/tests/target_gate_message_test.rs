@@ -6,7 +6,7 @@
 //! build user could not tell what to do. The gate exits must name the target,
 //! say the refusal is about this build, and point at `faber targets`.
 //!
-//! Runs on the public tree: `metal-text` is not compiled into default public builds,
+//! Runs on the public tree: `metal` is not compiled into default public builds,
 //! so the gate always refuses it here.
 
 #![cfg(not(feature = "mir-metal"))]
@@ -47,7 +47,7 @@ fn assert_refusal_carries_text(output: &Output, stderr: &str) {
         "refusal must keep the structured identity, got:\n{stderr}"
     );
     assert!(
-        stderr.contains("target `metal-text` is not compiled into this faber build"),
+        stderr.contains("target `metal` is not compiled into this faber build"),
         "refusal must name the target and this build, got:\n{stderr}"
     );
     assert!(
@@ -58,14 +58,14 @@ fn assert_refusal_carries_text(output: &Output, stderr: &str) {
 
 #[test]
 fn gated_build_refusal_carries_message_and_help() {
-    let output = run_faber(&["build", "--target", "metal-text"]);
+    let output = run_faber(&["build", "--target", "metal"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_refusal_carries_text(&output, &stderr);
 }
 
 #[test]
 fn gated_emit_refusal_carries_message_and_help() {
-    let output = run_faber(&["emit", "-t", "metal-text"]);
+    let output = run_faber(&["emit", "-t", "metal"]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_refusal_carries_text(&output, &stderr);
 }

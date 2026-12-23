@@ -335,7 +335,7 @@ fn unmasked_target_capabilities(surface: TargetCommandSurface, target: crate::co
                 TargetCapabilities { check: true, build: true, run: false, package: false, note },
             )
         }
-        // `faber emit` and `faber build --target metal-text` lower single-file and package
+        // `faber emit` and `faber build --target metal` lower single-file and package
         // device kernels through KIR to Metal Shading Language source, while
         // `faber run --device metal` executes Metal kernels in process on Apple GPUs.
         crate::codegen::Target::MirMetal => (
@@ -351,7 +351,7 @@ fn unmasked_target_capabilities(surface: TargetCommandSurface, target: crate::co
                 build: true,
                 run: false,
                 package: true,
-                note: "Metal shader source via `faber emit`/`faber build --target metal-text` (single-file and package); in-process Apple GPU execution via `faber run --device metal`",
+                note: "Metal shader source via `faber emit`/`faber build --target metal` (single-file and package); in-process Apple GPU execution via `faber run --device metal`",
             },
         ),
         crate::codegen::Target::MirScena => (

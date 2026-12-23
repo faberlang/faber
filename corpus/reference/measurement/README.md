@@ -22,7 +22,7 @@ this repository:
 | columns | where they are measured |
 | --- | --- |
 | `faber` | **here.** Its backend ships in this repository, and `crates/radix/examples/compat_measure.rs` measures it. |
-| `rust`, `go`, `ts`, `llvm-text`, `wasm-text`, `wasm`, `metal-text`, `wgsl-text`, `sexp-struct`, `sexp` | **in the private development repository only.** Those backends are built there, and the results are committed here at release. This repository cannot recompute them. |
+| `rust`, `go`, `ts`, `llvm-text`, `wasm-text`, `wasm`, `metal`, `wgsl-text`, `sexp-struct`, `sexp` | **in the private development repository only.** Those backends are built there, and the results are committed here at release. This repository cannot recompute them. |
 
 The measured corpus is the exempla this repository ships. Exempla that only
 the private repository carries are left out of the join there too, so every

@@ -996,15 +996,7 @@ class Grid {
 #[test]
 fn both_heads_agree_on_every_default_target() {
     const EMITTING: [&str; 3] = ["rust", "wasm-text", "sexp"];
-    const REFUSING: [&str; 7] = [
-        "ts",
-        "go",
-        "python",
-        "haskell",
-        "c",
-        "metal-text",
-        "wgsl-text",
-    ];
+    const REFUSING: [&str; 7] = ["ts", "go", "python", "haskell", "c", "metal", "wgsl-text"];
 
     let availability = compiled_target_availability();
     let annotation_dir = TempDir::new("faber-kernel-head", "emit-annotation");

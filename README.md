@@ -638,7 +638,7 @@ cannot express is rejected by name, never approximated.
 | --- | --- | --- |
 | **Cranelift** | `faber run`, `faber test`, `faber build` (`-t clif`) | Default native AOT executable (linked against `runtime/clif`) and in-memory JIT (`clif-jit`), with full native stdlib leaves |
 | **CPU Kernels** | `faber run --device cpu` | In-process multi-threaded CPU kernel dispatch via Cranelift KIR (`crates/radix-device-cpu`) |
-| **Apple Metal** | `faber run --device metal`, `-t metal-text` | In-process Apple Silicon GPU execution (`crates/radix-device-metal`) and Metal Shading Language emission (`emitters/metal/`) |
+| **Apple Metal** | `faber run --device metal`, `-t metal` | In-process Apple Silicon GPU execution (`crates/radix-device-metal`) and Metal Shading Language emission (`emitters/metal/`) |
 | **NVIDIA CUDA** | `faber run --device cuda` | In-process NVIDIA GPU execution (`crates/radix-device-cuda`): prints PTX directly from KIR and loads `libcuda` at run time (no LLVM or CUDA toolkit required; multi-GPU via `--partitions N`) |
 | **AMD HIP** | `faber run --device amd` | In-process AMD GPU device runtime (`crates/radix-device-amd`, in progress) |
 | **Faber** | `faber format`, `faber convert` (`-t faber`) | Canonical Faber re-emission in any of the 14 bundled reader locales |
@@ -649,7 +649,7 @@ cannot express is rejected by name, never approximated.
 | Target | `-t` | Output & Role |
 | --- | --- | --- |
 | **WebAssembly** | `wasm` | `emitters/wasm/` (`faber-emit-wasm`): direct `.wasm` 1.0 binary emission plus unified JS/browser host (`instantiateFaber` / `host.mjs`) |
-| **GPU shaders** | `metal-text`, `wgsl` | `emitters/metal/` (MSL from KIR) and `emitters/wgsl/` (WebGPU compute and graphics shaders from HIR) |
+| **GPU shaders** | `metal`, `wgsl` | `emitters/metal/` (MSL from KIR) and `emitters/wgsl/` (WebGPU compute and graphics shaders from HIR) |
 | **Host & specialist** | `python`, `haskell`, `sexp`, `fortran`, `cobol`, `pascal`, `odin`, `basic`, `evm`, `isa`, `stablehlo` | Standalone pure-Faber plugins in `emitters/` (see [emitters/README.md](emitters/README.md) for per-target tier and status) |
 
 ### External host-language emitter plugins

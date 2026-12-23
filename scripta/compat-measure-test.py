@@ -79,7 +79,7 @@ class Rows(unittest.TestCase):
             "ab/ab.fab|MirLowered|unsupported\\|detail\n"
         )
         verdicts = extra.parse_mir(text)
-        self.assertEqual(verdicts["ab/ab.fab"], {"metal-text": "gap"})
+        self.assertEqual(verdicts["ab/ab.fab"], {"metal": "gap"})
         self.assertEqual(extra.split_mir_fields(r"a|b|unsupported\|detail|ok"),
                          ["a", "b", "unsupported|detail", "ok"])
 
@@ -224,7 +224,7 @@ class ExtraProducerRouting(unittest.TestCase):
     def test_only_requested_lanes_are_measured(self) -> None:
         cases = [
             (["rust"], [mock.call("EBNF_MATRIX_HIR_LOG", extra.CARGO_HIR)]),
-            (["metal-text"], [mock.call("EBNF_MATRIX_MIR_LOG", extra.CARGO_MIR)]),
+            (["metal"], [mock.call("EBNF_MATRIX_MIR_LOG", extra.CARGO_MIR)]),
             (cm.ALL_TARGETS, [
                 mock.call("EBNF_MATRIX_HIR_LOG", extra.CARGO_HIR),
                 mock.call("EBNF_MATRIX_MIR_LOG", extra.CARGO_MIR),
@@ -245,7 +245,7 @@ class ExtraProducerRouting(unittest.TestCase):
                 "ab/ab.fab": {"faber": "gap"}
             }) as public:
                 with self.assertRaises(SystemExit) as stop:
-                    emit.measure(["faber", "metal-text"], extra)
+                    emit.measure(["faber", "metal"], extra)
             public.assert_called_once_with(["faber"])
             self.assertEqual(producer.call_args_list, [
                 mock.call("EBNF_MATRIX_HIR_LOG", extra.CARGO_HIR),
@@ -323,7 +323,7 @@ class ExportPolicy(unittest.TestCase):
             "rust": "crates/faber-hir-rust/src/lib.rs",
             "go": "crates/radix-hir-go/src/lib.rs",
             "ts": "crates/radix-hir-ts/src/lib.rs",
-            "metal-text": "emitters/faber-emit-metal/src/lib.rs",
+            "metal": "emitters/faber-emit-metal/src/lib.rs",
             "wasm-text": "crates/radix-mir-wasm/src/lib.rs",
             "wasm": "crates/radix-mir-wasm/src/lib.rs",
             "wgsl-text": "crates/radix-mir-wgsl/src/lib.rs",

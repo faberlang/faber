@@ -172,7 +172,7 @@ impl DeviceChoice {
     pub const fn run_target_spelling(self) -> Option<&'static str> {
         match self {
             Self::Interpreter | Self::Cpu | Self::Cuda | Self::Amd => None,
-            Self::Metal => Some("metal-text"),
+            Self::Metal => Some("metal"),
         }
     }
 

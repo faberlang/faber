@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CORPUS = ROOT / "corpus" / "reference"
 
 HIR_TARGETS = ["rust", "go", "ts", "faber"]
-MIR_TARGETS = ["metal-text"]
+MIR_TARGETS = ["metal"]
 ALL_TARGETS = HIR_TARGETS + MIR_TARGETS
 LANE_OF = {**{t: "hir" for t in HIR_TARGETS}, **{t: "mir" for t in MIR_TARGETS}}
 

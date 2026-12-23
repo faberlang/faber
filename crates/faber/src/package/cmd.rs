@@ -705,7 +705,7 @@ fn build_fhir_package(context: &BuildContext) {
     }
 }
 
-// `.fab` metal-text builds use the package lane. The interpreted
+// `.fab` metal builds use the package lane. The interpreted
 // merged consumer instantiates library imports so concrete imported device
 // kernels join the device program KIR lowers; the single-file lane has no
 // registrations and fails the empty-kernels gate.
@@ -719,7 +719,7 @@ fn build_metal_text_package(context: &BuildContext) {
             Err(diagnostics) => report_diagnostics_and_exit_mode(
                 &diagnostics,
                 context.locale_pack,
-                "metal-text package build failed",
+                "metal package build failed",
                 context.command.diagnostic_mode,
             ),
         };
@@ -1981,7 +1981,7 @@ pub fn lowering_units(config: &radix::module::Config, input_path: &Path) -> Vec<
 /// Compile package-shaped arguments for inspection and print or write the selected output.
 ///
 /// Requires the path-backed input contract of [`compile_package_input`]; EVM package emission is
-/// refused with a usage error. Most targets use that helper, while `metal-text` uses the merged
+/// refused with a usage error. Most targets use that helper, while `metal` uses the merged
 /// package-MIR consumer so imported device registrations participate in emission. Unlike building,
 /// this handler does not materialize a generated Cargo crate or link/run a finished program.
 /// Compilation is file-free: the Wasm package emit returns the merged module's WAT text, and the
@@ -2016,7 +2016,7 @@ pub fn cmd_emit_package(
     diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
     kernel: KernelPolicy,
 ) {
-    // `.fab` metal-text emits take the package lane's merged
+    // `.fab` metal emits take the package lane's merged
     // consumer, mirroring the build branch — radix-program::emit has no
     // MirMetal artifact plan and reports the input as unsupported.
     if use_package_compiler_from_args(command.target, &command.input, command.package)
@@ -2058,7 +2058,7 @@ pub fn cmd_emit_package(
                 Err(diagnostics) => report_diagnostics_and_exit(
                     &diagnostics,
                     locale_pack.as_ref(),
-                    "metal-text package emit failed",
+                    "metal package emit failed",
                 ),
             };
             if command.reflection {

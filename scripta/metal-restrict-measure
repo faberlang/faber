@@ -46,7 +46,7 @@ FAB
 
 AFTER="$SCRATCH/step-after.metal"    # today's emitter: __restrict on buffers
 BEFORE="$SCRATCH/step-before.metal"  # the same source, qualifier stripped
-"$ROOT/target/debug/faber" emit -t metal-text "$FIXTURE" >"$AFTER"
+"$ROOT/target/debug/faber" emit -t metal "$FIXTURE" >"$AFTER"
 sed 's/ __restrict //g' "$AFTER" >"$BEFORE"
 if grep -q '__restrict' "$BEFORE"; then
   echo "metal-restrict-measure: stripping __restrict left occurrences behind" >&2

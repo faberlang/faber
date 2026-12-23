@@ -132,12 +132,7 @@ fn emit_metal_text_refuses_a_program_with_no_admitted_kernel() {
 
     let (stdout, stderr, ok) = run_faber_in(
         &dir,
-        &[
-            "emit",
-            "-t",
-            "metal-text",
-            entry.to_str().expect("entry path"),
-        ],
+        &["emit", "-t", "metal", entry.to_str().expect("entry path")],
     );
     assert!(
         !ok,
@@ -184,12 +179,7 @@ kernel minmod4(tensor<f32, [4]> a, tensor<f32, [4]> b, mut tensor<f32, [4]> out)
 
     let (stdout, stderr, ok) = run_faber_in(
         &dir,
-        &[
-            "emit",
-            "-t",
-            "metal-text",
-            entry.to_str().expect("entry path"),
-        ],
+        &["emit", "-t", "metal", entry.to_str().expect("entry path")],
     );
     assert!(ok, "faber emit -t metal-text failed: {stderr}");
     assert!(
@@ -565,7 +555,7 @@ fn emit_metal_text_b32_shift_and_ranged_store_gate_in_both_routes() {
     fs::write(&entry, source).expect("source");
     let path = entry.to_str().expect("path");
     for extra in [None, Some("--no-package")] {
-        let mut args = vec!["emit", "-t", "metal-text", path];
+        let mut args = vec!["emit", "-t", "metal", path];
         if let Some(flag) = extra {
             args.push(flag);
         }
@@ -585,7 +575,7 @@ fn emit_metal_text_b32_shift_and_ranged_store_gate_in_both_routes() {
     );
     for input in [None, Some("-"), Some("")] {
         for (document, should_succeed) in [(source, true), (ranged.as_str(), false)] {
-            let mut args = vec!["emit", "--no-package", "-t", "metal-text"];
+            let mut args = vec!["emit", "--no-package", "-t", "metal"];
             if let Some(input) = input {
                 args.push(input);
             }
@@ -634,7 +624,7 @@ fn emit_metal_text_b32_shift_and_ranged_store_gate_in_both_routes() {
     }
     fs::write(&entry, ranged).expect("ranged source");
     for extra in [None, Some("--no-package")] {
-        let mut args = vec!["emit", "-t", "metal-text", path];
+        let mut args = vec!["emit", "-t", "metal", path];
         if let Some(flag) = extra {
             args.push(flag);
         }

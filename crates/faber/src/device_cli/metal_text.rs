@@ -1,4 +1,4 @@
-//! KIR-backed Metal Shading Language (`metal-text`) package emitter and reflection builder.
+//! KIR-backed Metal Shading Language (`metal`) package emitter and reflection builder.
 
 use std::path::Path;
 
@@ -153,18 +153,14 @@ fn metal_text_kir_library_with_determinism(
             None,
         )?
     else {
-        return Err(diag(
-            "metal-text requires at least one device kernel".to_owned(),
-        ));
+        return Err(diag("metal requires at least one device kernel".to_owned()));
     };
     // A compute-stage function still needs a metadata row admitting it as a kernel entry, so a
     // program whose every function fails that gate builds a device program with no kernels.
     // Printing an empty library would silently omit those functions; refuse as for a program with
     // no device body at all.
     if device.kernels.is_empty() {
-        return Err(diag(
-            "metal-text requires at least one device kernel".to_owned(),
-        ));
+        return Err(diag("metal requires at least one device kernel".to_owned()));
     }
     // The Metal requirement rows refuse a kernel by name before printing, exactly as the run and
     // image routes refuse it; a refused width names its entry-source line beside the message.

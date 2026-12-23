@@ -1733,7 +1733,7 @@ fn check_target_refusals_with_routing(
     let result = if !no_package
         && package::use_package_compiler_from_args(target, &command.input, command.package)
     {
-        // Package lane. metal-text takes its merged-consumer compile (the
+        // Package lane. metal takes its merged-consumer compile (the
         // package planner has no artifact plan for it); everything else the
         // plan-driven package compiler owns, including the package-MIR `clif`
         // object emitter. The route question goes through the target
@@ -1755,7 +1755,7 @@ fn check_target_refusals_with_routing(
                 package::report_diagnostics_and_exit_mode(
                     &diagnostics,
                     locale_pack,
-                    "metal-text package check failed",
+                    "metal package check failed",
                     command.diagnostic_mode,
                 );
             }

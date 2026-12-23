@@ -9,7 +9,7 @@
 #
 # Format:  "term"."target" = "short reason"
 # Keys must match corpus/index.toml `term` spellings and the target column names
-# (rust, go, ts, faber, wasm-text, wasm, metal-text, wgsl-text,
+# (rust, go, ts, faber, wasm-text, wasm, metal, wgsl-text,
 #  sexp-struct, sexp).
 #
 # Add an entry only for a stated deferral; do not guess planned items.
@@ -18,17 +18,17 @@
 # The four tensor product glyphs lower on most application-lane and systems-lane
 # targets. These are the pairs that still measure 0 capable exempla and are
 # planned for device-target parity.
-"·"."metal-text" = "planned for device targets; measures 0 on this target"
+"·"."metal" = "planned for device targets; measures 0 on this target"
 "·"."wgsl-text" = "planned for device targets; measures 0 on this target"
 "×"."go" = "planned for device targets; measures 0 on this target"
 "×"."wasm-text" = "planned for device targets; measures 0 on this target"
 "×"."wasm" = "planned for device targets; measures 0 on this target"
-"×"."metal-text" = "planned for device targets; measures 0 on this target"
+"×"."metal" = "planned for device targets; measures 0 on this target"
 "×"."wgsl-text" = "planned for device targets; measures 0 on this target"
 "⊗"."go" = "planned for device targets; measures 0 on this target"
 "⊗"."wasm-text" = "planned for device targets; measures 0 on this target"
 "⊗"."wasm" = "planned for device targets; measures 0 on this target"
-"⊗"."metal-text" = "planned for device targets; measures 0 on this target"
+"⊗"."metal" = "planned for device targets; measures 0 on this target"
 "⊗"."wgsl-text" = "planned for device targets; measures 0 on this target"
-"⊙"."metal-text" = "planned for device targets; measures 0 on this target"
+"⊙"."metal" = "planned for device targets; measures 0 on this target"
 "⊙"."wgsl-text" = "planned for device targets; measures 0 on this target"

@@ -277,7 +277,7 @@ fn build_target_accepts_the_cli_vocabulary() {
         ("python", Target::HirPython),
         ("faber", Target::HirFaber),
         ("wasm-text", Target::MirWasm),
-        ("metal-text", Target::MirMetal),
+        ("metal", Target::MirMetal),
         ("c", Target::HirC),
     ] {
         assert_eq!(
