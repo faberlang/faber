@@ -2,11 +2,14 @@
 
 use crate::document::{EmitError, emit_c_document};
 use crate::package::{CPackageUnitSource, emit_c_package_dir};
+use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// Host C compiler drivers in preference order.
 const COMPILERS: [&str; 3] = ["cc", "gcc", "clang"];
@@ -194,30 +197,267 @@ fn find_tool(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
     None
 }
 
+#[derive(Debug, Clone)]
+struct CachedCRuntime {
+    include_dir: PathBuf,
+    pch_header: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PchFlavor {
+    Clang,
+    Gcc,
+    None,
+}
+
+impl PchFlavor {
+    fn extension(self) -> Option<&'static str> {
+        match self {
+            Self::Clang => Some("pch"),
+            Self::Gcc => Some("gch"),
+            Self::None => None,
+        }
+    }
+}
+
+fn c_runtime_cache_root() -> PathBuf {
+    if let Some(dir) = std::env::var_os("FABER_CACHE_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir).join("c-runtime");
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(xdg).join("faber").join("c-runtime");
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+        return PathBuf::from(home)
+            .join(".cache")
+            .join("faber")
+            .join("c-runtime");
+    }
+    std::env::temp_dir().join("faber-c-runtime")
+}
+
+fn fnv1a_pair(chunks: &[&[u8]]) -> String {
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut h2: u64 = 0x8422_2325_cbf2_9ce4;
+    for chunk in chunks {
+        for &b in *chunk {
+            h1 ^= u64::from(b);
+            h1 = h1.wrapping_mul(0x0100_0000_01b3);
+            h2 = h2.wrapping_mul(0x0100_0000_01b3);
+            h2 ^= u64::from(b);
+        }
+        h1 ^= 0xff;
+        h1 = h1.wrapping_mul(0x0100_0000_01b3);
+        h2 = h2.wrapping_mul(0x0100_0000_01b3);
+        h2 ^= 0xff;
+    }
+    format!("{h1:016x}{h2:016x}")
+}
+
+fn compiler_version_and_flavor(compiler: &Path) -> (String, PchFlavor) {
+    let output = Command::new(compiler).arg("--version").output().ok();
+    let text = output
+        .filter(|out| out.status.success())
+        .map(|out| {
+            let mut s = String::from_utf8_lossy(&out.stdout).into_owned();
+            if s.trim().is_empty() {
+                s = String::from_utf8_lossy(&out.stderr).into_owned();
+            }
+            s
+        })
+        .unwrap_or_default();
+    let lower = text.to_ascii_lowercase();
+    let flavor = if lower.contains("clang") {
+        PchFlavor::Clang
+    } else if lower.contains("gcc") || lower.contains("free software foundation") {
+        PchFlavor::Gcc
+    } else {
+        PchFlavor::None
+    };
+    (text, flavor)
+}
+
+fn compiler_identity_digest(compiler: &Path) -> String {
+    let mut chunks: Vec<Vec<u8>> = Vec::with_capacity(RUNTIME.len() * 2 + 12);
+    chunks.push(b"c-runtime-pch-v2".to_vec());
+    chunks.push(b"-O0 -pthread".to_vec());
+    chunks.push(compiler.as_os_str().as_encoded_bytes().to_vec());
+    if let Ok(resolved) = fs::canonicalize(compiler) {
+        chunks.push(resolved.as_os_str().as_encoded_bytes().to_vec());
+        if let Ok(meta) = fs::metadata(&resolved) {
+            chunks.push(meta.len().to_le_bytes().to_vec());
+            if let Ok(modified) = meta.modified()
+                && let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH)
+            {
+                chunks.push(dur.as_nanos().to_le_bytes().to_vec());
+            }
+        }
+    }
+    for key in ["DEVELOPER_DIR", "SDKROOT", "CPATH", "C_INCLUDE_PATH"] {
+        chunks.push(key.as_bytes().to_vec());
+        if let Some(val) = std::env::var_os(key) {
+            chunks.push(val.as_encoded_bytes().to_vec());
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(target) = fs::read_link("/var/db/xcode_select_link") {
+        chunks.push(target.as_os_str().as_encoded_bytes().to_vec());
+    }
+    let mut slices: Vec<&[u8]> = Vec::with_capacity(chunks.len() + RUNTIME.len() * 2);
+    for chunk in &chunks {
+        slices.push(chunk.as_slice());
+    }
+    for (name, content) in RUNTIME {
+        slices.push(name.as_bytes());
+        slices.push(content);
+    }
+    fnv1a_pair(&slices)
+}
+
+fn unique_suffix() -> String {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{n}", std::process::id())
+}
+
+fn existing_pch_header(include_dir: &Path, header_path: &Path) -> Option<PathBuf> {
+    if include_dir.join("faber.h.pch").is_file() || include_dir.join("faber.h.gch").is_file() {
+        Some(header_path.to_path_buf())
+    } else {
+        None
+    }
+}
+
+fn ensure_cached_c_runtime(compiler: &Path) -> Result<CachedCRuntime, BuildError> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedCRuntime>>> = OnceLock::new();
+    let map = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = map.lock()
+        && let Some(hit) = guard.get(compiler)
+        && hit.include_dir.join("faber.h").is_file()
+        && hit
+            .pch_header
+            .as_ref()
+            .is_none_or(|hdr| existing_pch_header(&hit.include_dir, hdr).is_some())
+    {
+        return Ok(hit.clone());
+    }
+
+    let digest = compiler_identity_digest(compiler);
+    let cache_root = c_runtime_cache_root();
+    fs::create_dir_all(&cache_root).map_err(|err| BuildError::Io(err.to_string()))?;
+    let slot_dir = cache_root.join(&digest);
+    let include_dir = slot_dir.join("include");
+    let header_path = include_dir.join("faber.h");
+    let ready_marker = slot_dir.join(".pch-ready");
+
+    // Fast warm path across processes: zero `cc --version` spawn when the slot
+    // is already published on disk.
+    if header_path.is_file() && ready_marker.is_file() {
+        let cached = CachedCRuntime {
+            pch_header: existing_pch_header(&include_dir, &header_path),
+            include_dir,
+        };
+        if let Ok(mut guard) = map.lock() {
+            guard.insert(compiler.to_path_buf(), cached.clone());
+        }
+        return Ok(cached);
+    }
+
+    // 1. Atomically publish the 17 runtime headers into `<slot>/include/`.
+    if !header_path.is_file() {
+        let stage_dir = cache_root.join(format!(".stage-{digest}-{}", unique_suffix()));
+        let stage_include = stage_dir.join("include");
+        fs::create_dir_all(&stage_include).map_err(|err| BuildError::Io(err.to_string()))?;
+        for (name, content) in RUNTIME {
+            fs::write(stage_include.join(name), content)
+                .map_err(|err| BuildError::Io(err.to_string()))?;
+        }
+        if fs::rename(&stage_dir, &slot_dir).is_err() {
+            drop(fs::remove_dir_all(&stage_dir));
+            if !header_path.is_file() {
+                fs::create_dir_all(&include_dir).map_err(|err| BuildError::Io(err.to_string()))?;
+                for (name, content) in RUNTIME {
+                    let target = include_dir.join(name);
+                    if !target.is_file() {
+                        fs::write(&target, content)
+                            .map_err(|err| BuildError::Io(err.to_string()))?;
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Cold path only: probe compiler flavor once and build a precompiled header
+    // directly against the final `faber.h` path so Clang/GCC record the canonical
+    // header path, then rename atomically into place.
+    let (_version, flavor) = compiler_version_and_flavor(compiler);
+    let pch_header = if let Some(ext) = flavor.extension() {
+        let pch_path = include_dir.join(format!("faber.h.{ext}"));
+        if pch_path.is_file() {
+            Some(header_path)
+        } else {
+            let tmp_pch = include_dir.join(format!(".faber.h.{ext}.tmp.{}", unique_suffix()));
+            let ok = Command::new(compiler)
+                .arg("-x")
+                .arg("c-header")
+                .arg("-O0")
+                .arg("-pthread")
+                .arg("-I")
+                .arg(&include_dir)
+                .arg(&header_path)
+                .arg("-o")
+                .arg(&tmp_pch)
+                .output()
+                .is_ok_and(|out| out.status.success() && tmp_pch.is_file());
+            if ok {
+                if fs::rename(&tmp_pch, &pch_path).is_err() {
+                    drop(fs::remove_file(&tmp_pch));
+                }
+                pch_path.is_file().then_some(header_path)
+            } else {
+                drop(fs::remove_file(&tmp_pch));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    drop(fs::write(&ready_marker, b"v2\n"));
+
+    let cached = CachedCRuntime {
+        include_dir,
+        pch_header,
+    };
+    if let Ok(mut guard) = map.lock() {
+        guard.insert(compiler.to_path_buf(), cached.clone());
+    }
+    Ok(cached)
+}
+
 fn compile_and_link_units(units: &[CPackageUnitSource]) -> Result<BuiltArtifact, BuildError> {
     let compiler = find_compiler()?;
+    let cached = ensure_cached_c_runtime(&compiler)?;
     let dir = tempfile::tempdir().map_err(|err| BuildError::Io(err.to_string()))?;
-    let include_dir = dir.path().join("include");
     let src_dir = dir.path().join("src");
     let obj_dir = dir.path().join("obj");
-    fs::create_dir_all(&include_dir).map_err(|err| BuildError::Io(err.to_string()))?;
     fs::create_dir_all(&src_dir).map_err(|err| BuildError::Io(err.to_string()))?;
     fs::create_dir_all(&obj_dir).map_err(|err| BuildError::Io(err.to_string()))?;
-
-    for (name, content) in RUNTIME {
-        fs::write(include_dir.join(name), content)
-            .map_err(|err| BuildError::Io(err.to_string()))?;
-    }
 
     let executable = dir.path().join("program");
     if units.len() == 1 {
         let source_path = src_dir.join(&units[0].file);
         fs::write(&source_path, &units[0].code).map_err(|err| BuildError::Io(err.to_string()))?;
-        let out = Command::new(&compiler)
-            .arg("-O0")
+        let mut cmd = Command::new(&compiler);
+        cmd.arg("-O0")
             .arg("-pthread")
             .arg("-I")
-            .arg(&include_dir)
+            .arg(&cached.include_dir);
+        if let Some(pch_header) = &cached.pch_header
+            && units[0].code.contains("#include \"faber.h\"")
+        {
+            cmd.arg("-include").arg(pch_header);
+        }
+        let out = cmd
             .arg(&source_path)
             .arg("-lm")
             .arg("-o")
@@ -239,7 +479,7 @@ fn compile_and_link_units(units: &[CPackageUnitSource]) -> Result<BuiltArtifact,
             eprint!("{}", String::from_utf8_lossy(&out.stderr));
         }
     } else {
-        let mut objects = Vec::with_capacity(units.len());
+        let mut unit_jobs = Vec::with_capacity(units.len());
         for (idx, unit) in units.iter().enumerate() {
             let source_path = src_dir.join(&unit.file);
             fs::write(&source_path, &unit.code).map_err(|err| BuildError::Io(err.to_string()))?;
@@ -248,31 +488,61 @@ fn compile_and_link_units(units: &[CPackageUnitSource]) -> Result<BuiltArtifact,
                 .and_then(OsStr::to_str)
                 .unwrap_or("unit");
             let object_path = obj_dir.join(format!("{idx}_{stem}.o"));
-            let out = Command::new(&compiler)
-                .arg("-pthread")
-                .arg("-O0")
-                .arg("-c")
-                .arg(&source_path)
-                .arg("-I")
-                .arg(&include_dir)
-                .arg("-o")
-                .arg(&object_path)
-                .output()
-                .map_err(|err| BuildError::CompileFailed(err.to_string()))?;
-            if !out.status.success() {
-                return Err(BuildError::CompileFailed(
-                    String::from_utf8_lossy(&out.stderr).trim_end().to_owned(),
-                ));
+            let use_pch = cached.pch_header.is_some() && unit.code.contains("#include \"faber.h\"");
+            unit_jobs.push((source_path, object_path, use_pch));
+        }
+
+        let results: Vec<Result<Vec<u8>, BuildError>> = std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(unit_jobs.len());
+            for (source_path, object_path, use_pch) in &unit_jobs {
+                let compiler = &compiler;
+                let cached = &cached;
+                handles.push(scope.spawn(move || {
+                    let mut cmd = Command::new(compiler);
+                    cmd.arg("-pthread")
+                        .arg("-O0")
+                        .arg("-c")
+                        .arg("-I")
+                        .arg(&cached.include_dir);
+                    if *use_pch && let Some(pch_header) = &cached.pch_header {
+                        cmd.arg("-include").arg(pch_header);
+                    }
+                    let out = cmd
+                        .arg(source_path)
+                        .arg("-o")
+                        .arg(object_path)
+                        .output()
+                        .map_err(|err| BuildError::CompileFailed(err.to_string()))?;
+                    if !out.status.success() {
+                        return Err(BuildError::CompileFailed(
+                            String::from_utf8_lossy(&out.stderr).trim_end().to_owned(),
+                        ));
+                    }
+                    Ok(out.stderr)
+                }));
             }
-            if !out.stderr.is_empty() {
-                eprint!("{}", String::from_utf8_lossy(&out.stderr));
+            handles
+                .into_iter()
+                .map(|handle| {
+                    handle.join().unwrap_or_else(|_| {
+                        Err(BuildError::CompileFailed(
+                            "C compile worker panicked".to_owned(),
+                        ))
+                    })
+                })
+                .collect()
+        });
+
+        for res in results {
+            let stderr = res?;
+            if !stderr.is_empty() {
+                eprint!("{}", String::from_utf8_lossy(&stderr));
             }
-            objects.push(object_path);
         }
 
         let mut link = Command::new(&compiler);
-        for object in &objects {
-            link.arg(object);
+        for (_, object_path, _) in &unit_jobs {
+            link.arg(object_path);
         }
         let out = link
             .arg("-pthread")
@@ -294,3 +564,7 @@ fn compile_and_link_units(units: &[CPackageUnitSource]) -> Result<BuiltArtifact,
     let bytes = fs::read(&executable).map_err(|err| BuildError::Io(err.to_string()))?;
     Ok(BuiltArtifact { bytes })
 }
+
+#[cfg(test)]
+#[path = "build_test.rs"]
+mod tests;
