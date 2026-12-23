@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This opt-in workload starts at 17 and runs 20 million iterations. The small
+co-located cases check the same kernel without running the timing workload.
+
++++ faber
+@ public
+fn stepper(i64 seed, i64 count) → i64 {
+    mut i64 state ← seed
+    for exclusive count let index {
+        let i64 square ← index * index
+        state ← state + square % 1009
+    }
+    return state
+}
+
+main {
+    print stepper(17, 20000000)
+}
+
++++ faber test
+import from "./split" let workload
+
+
+describe "split workload" {
+    test "empty and small inputs" {
+        assert workload.stepper(17, 0) ≡ 17
+        assert workload.stepper(17, 10) ≡ 302
+    }
+}

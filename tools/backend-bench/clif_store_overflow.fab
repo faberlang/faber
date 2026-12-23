@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The product and remainder evaluate to one, which is added to the largest
+signed 64-bit value. The result does not fit the return destination. Running
+this program must report an integer overflow after replaying the exact chain.
+
++++ faber
+fn overflow(i64 value) → i64 {
+    return 9223372036854775807 + (value * value) % 1009
+}
+
+main {
+    let i64 ? ← overflow(1)
+}

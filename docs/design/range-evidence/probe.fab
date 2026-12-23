@@ -1,0 +1,68 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This module probes exact integer products, destination stores, and a guarded
+list access. The tests sample endpoint and reduced-product results; the
+accompanying design note records the proof obligations and observed guards.
+
++++ faber
+module range_evidence_probe
+
+@ public
+fn wide(i32 a, i32 b) → i64 {
+    return a * b
+}
+
+@ public
+fn narrow(i32 a, i32 b) → i32 {
+    return a * b
+}
+
+@ public
+fn unsigned_wide(u32 a, u32 b) → u64 {
+    return a * b
+}
+
+@ public
+fn inferred(i32 a, i32 b) → i64 {
+    let _ result ← a * b
+    return result
+}
+
+@ public
+fn signed_17(signed[17] a, signed[17] b) → i64 {
+    let i64 result ← a * b
+    return result
+}
+
+@ public
+fn reduced(i64 a, i64 b) → i64 {
+    return (a * b) % 1009
+}
+
+@ public
+fn access(list<signed> xs, signed i) → signed {
+    if i ≽ 0 and i ≺ xs.length() {
+        return xs[i]
+    }
+    return 0
+}
+
++++ faber test
+test "signed endpoints" {
+    assert wide(-2147483648, -2147483648) ≡ 4611686018427387904
+    assert wide(-2147483648, 2147483647) ≡ -4611686016279904256
+    assert inferred(-2147483648, -2147483648) ≡ 4611686018427387904
+}
+test "narrow and unsigned products" {
+    assert narrow(46340, 46340) ≡ 2147395600
+    assert unsigned_wide(4294967295, 4294967295) ≡ 18446744065119617025
+}
+test "wide intermediate reduced before store" {
+    assert reduced(4000000000, 4000000000) ≡ 213
+}
+test "guarded access" {
+    assert access([7, 8], 1) ≡ 8
+    assert access([7, 8], 2) ≡ 0
+}

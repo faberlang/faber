@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A zero divisor must retain its division failure even when an earlier product
+exceeds the signed 64-bit carrier. Running this program must fail.
+
++++ faber
+fn remainder(i64 value, i64 divisor) → i64 {
+    return (value * value) % divisor
+}
+
+main {
+    let i64 ? ← remainder(4000000000, 0)
+}

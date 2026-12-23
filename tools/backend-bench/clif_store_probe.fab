@@ -1,0 +1,88 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The three functions express the same sum of squared indices modulo 1009.
+The intermediate stores distinguish the fused expression from materializing
+its remainder or its square. The tests use independently calculated small
+answers, divisor signs, and exact intermediates beyond the signed 64-bit range,
+including a value that returns to range through cancellation.
+
++++ faber
+@ public
+fn combined(i64 seed, i64 count) → i64 {
+    mut i64 state ← seed
+    for exclusive count let index {
+        state ← state + (index * index) % 1009
+    }
+    return state
+}
+
+@ public
+fn residue_first(i64 seed, i64 count) → i64 {
+    mut i64 state ← seed
+    for exclusive count let index {
+        let i64 residue ← (index * index) % 1009
+        state ← state + residue
+    }
+    return state
+}
+
+@ public
+fn square_first(i64 seed, i64 count) → i64 {
+    mut i64 state ← seed
+    for exclusive count let index {
+        let i64 square ← index * index
+        state ← state + square % 1009
+    }
+    return state
+}
+
+@ public
+fn wide_remainder(i64 value, i64 divisor) → i64 {
+    return (value * value) % divisor
+}
+
+@ public
+fn negative_chain(i64 seed, i64 value) → i64 {
+    return seed + (value * value) % -7
+}
+
+@ public
+fn cancellation(i64 value) → i64 {
+    return value + 1 - 1
+}
+
+@ public
+fn speculative_divisor(i64 value) → i64 {
+    return 42 / ((value * value) % 1009)
+}
+
+main {}
+
++++ faber test
+import from "./clif_store_probe" let probe
+
+describe "checked store chains" {
+    test "equivalent sums" {
+        assert probe.combined(17, 0) ≡ 17
+        assert probe.residue_first(17, 0) ≡ 17
+        assert probe.square_first(17, 0) ≡ 17
+        assert probe.combined(17, 10) ≡ 302
+        assert probe.residue_first(17, 10) ≡ 302
+        assert probe.square_first(17, 10) ≡ 302
+    }
+    test "wide product and divisor signs" {
+        assert probe.wide_remainder(4000000000, 1009) ≡ 213
+        assert probe.wide_remainder(9, 7) ≡ 4
+        assert probe.wide_remainder(9, -7) ≡ -3
+        assert probe.negative_chain(17, 9) ≡ 14
+        assert probe.negative_chain(17, 4000000000) ≡ 12
+    }
+    test "wide intermediate cancellation" {
+        assert probe.cancellation(9223372036854775807) ≡ 9223372036854775807
+    }
+    test "overflowed speculative divisor cannot trap" {
+        assert probe.speculative_divisor(4294967296) ≡ 0
+    }
+}

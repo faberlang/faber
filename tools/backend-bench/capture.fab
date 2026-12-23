@@ -1,0 +1,93 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+Capture provenance, file sizes and SHA-256 digests, and disassembly of one
+executable. The caller supplies a descriptive binary label, the compiler path,
+a platform disassembler choice, the executable and any additional inputs or
+generated artifacts. This records the compiler and files actually supplied; it
+does not infer external plugin identity, linker flags, or build configuration.
+
++++ faber
+import from "norma:process"
+import from "norma:console"
+import from "norma:value"
+import from "norma:fs"
+
+@ public
+fn disassembler_args(string kind, string binary) → list<string> ⇥ string {
+    if kind ≡ "otool" then return ["otool", "-tvV", binary]
+    if kind ≡ "objdump" then return ["objdump", "-d", binary]
+    throw "unsupported disassembler: §"(kind)
+}
+
+fn run(list<string> command) → string ⇥ string {
+    let _ result ← process.capture(command) ⊥ null
+    let signed status ↤ (value.get(result, "status")) ⊥ -1
+    let string stdout ↤ (value.get(result, "stdout")) ⊥ ""
+    let string stderr ↤ (value.get(result, "stderr")) ⊥ ""
+    if status ≢ 0 then throw "command § failed with status §: §"(command[0], status, stderr)
+    return stdout
+}
+
+fn digest(string path) → string ⇥ string {
+    return run(["shasum", "-a", "256", path])
+}
+
+main {
+    let list<string> args ← process.argv()
+    do {
+        if args.length() ≺ 5 then throw "usage: fsh capture.fab OUTPUT_PREFIX LABEL COMPILER otool|objdump EXECUTABLE [FILE ...]"
+        let string prefix ← args[0]
+        let string compiler ← args[2]
+        let string binary ← args[4]
+        mut string report ← "label: §\ncompiler: §\nexecutable: §\n"(args[1], compiler, binary)
+        report ← "§\ncompiler version:\n§"(report, run([compiler, "--version"]))
+        report ← "§\ncompiler sha256:\n§"(report, digest(compiler))
+        report ← "§\nhost:\n§"(report, run(["uname", "-a"]))
+        report ← "§\nrepository revision:\n§"(report, run(["git", "rev-parse", "HEAD"]))
+        report ← "§\nrepository status:\n§"(report, run(["git", "status", "--short"]))
+        report ← report + "\nfiles (bytes and sha256):\n"
+        for exclusive args.length() let index {
+            if index ≽ 4 {
+                let string path ← args[index]
+                let signed size ← fs.byte_length(path) ⊥ -1
+                if size ≺ 0 then throw "cannot stat §"(path)
+                report ← report + "§ bytes §\n"(size, path) + digest(path)
+            }
+        }
+        let string disassembly ← run(disassembler_args(args[3], binary))
+        fs.write_file("§.disassembly"(prefix), disassembly)
+        fs.write_file("§.metadata"(prefix), report)
+        console.out ⇇ "§"(report)
+    }
+    catch err {
+        console.err ⇇ "§\n"(err)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "./capture" let subject
+
+describe "disassembler selection" {
+    test "selects explicit platform commands" {
+        do {
+            let list<string> mac ← subject.disassembler_args("otool", "a b")
+            assert mac.length() ≡ 3
+            assert mac[0] ≡ "otool"
+            assert mac[2] ≡ "a b"
+            let list<string> linux ← subject.disassembler_args("objdump", "binary")
+            assert linux[0] ≡ "objdump"
+            assert linux[1] ≡ "-d"
+        }
+        catch err { panic err }
+    }
+    test "rejects unknown disassembler" {
+        mut bool rejected ← false
+        do { let list<string> ? ← subject.disassembler_args("bad", "binary") }
+        catch err { rejected ← true }
+        assert rejected
+    }
+}

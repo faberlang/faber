@@ -16,6 +16,8 @@
 //! own target range, and bounded word conversions apply their wrapping or saturating
 //! policy before later steps. Zero divisors, failed conversions and signed division
 //! overflow replay the original MIR on the cold path.
+//! Narrow trapping-integer remainder temporaries retain their declared range:
+//! a speculative result outside that range also selects exact replay.
 //! If any operation overflows `i64`, control branches to a cold block that replays
 //! the exact original MIR statements so both recoverable intermediates (such as
 //! `(i64::MAX + 1) - 1`) and exact arithmetic/store trap diagnostics remain
@@ -325,7 +327,13 @@ struct FastStoreChain<'a> {
     dest_var: Variable,
     root_temp: MirTempId,
     bounds: Option<(i64, i64)>,
-    steps: Vec<FastStep<'a>>,
+    steps: Vec<MatchedStep<'a>>,
+}
+
+/// A narrow remainder is speculative until its original type's range is checked.
+struct MatchedStep<'a> {
+    step: FastStep<'a>,
+    bounds: Option<(i64, i64)>,
 }
 
 /// Extract an unprojected temporary operand, if `operand` names one.
@@ -431,7 +439,7 @@ impl FunctionLower<'_, '_> {
         let mut values: FxHashMap<MirTempId, Value> = FxHashMap::default();
         let mut overflow: Option<Value> = None;
 
-        for step in &chain.steps {
+        for MatchedStep { step, bounds } in &chain.steps {
             // An unmodified u64 slot is its bit pattern, not a signed value. Speculate
             // only on its lower half; the upper half replays the original wide chain.
             let mut inputs = Vec::new();
@@ -595,15 +603,7 @@ impl FunctionLower<'_, '_> {
                     operand, low, high, ..
                 } => {
                     let value = self.fast_chain_operand(operand, &values)?;
-                    let too_low = self
-                        .builder
-                        .ins()
-                        .icmp_imm_s(IntCC::SignedLessThan, value, *low);
-                    let too_high =
-                        self.builder
-                            .ins()
-                            .icmp_imm_s(IntCC::SignedGreaterThan, value, *high);
-                    (value, Some(self.builder.ins().bor(too_low, too_high)))
+                    (value, Some(self.fast_range_violation(value, *low, *high)))
                 }
                 FastStep::WordConvert {
                     operand,
@@ -664,6 +664,13 @@ impl FunctionLower<'_, '_> {
                     Some(prev) => self.builder.ins().bor(prev, flag),
                 });
             }
+            if let Some((low, high)) = bounds {
+                let out_of_range = self.fast_range_violation(result, *low, *high);
+                overflow = Some(match overflow {
+                    None => out_of_range,
+                    Some(previous) => self.builder.ins().bor(previous, out_of_range),
+                });
+            }
         }
 
         let Some(&fast_result) = values.get(&chain.root_temp) else {
@@ -671,15 +678,7 @@ impl FunctionLower<'_, '_> {
         };
 
         if let Some((low, high)) = chain.bounds {
-            let too_low = self
-                .builder
-                .ins()
-                .icmp_imm_s(IntCC::SignedLessThan, fast_result, low);
-            let too_high =
-                self.builder
-                    .ins()
-                    .icmp_imm_s(IntCC::SignedGreaterThan, fast_result, high);
-            let out_of_range = self.builder.ins().bor(too_low, too_high);
+            let out_of_range = self.fast_range_violation(fast_result, low, high);
             overflow = Some(match overflow {
                 Some(previous) => self.builder.ins().bor(previous, out_of_range),
                 None => out_of_range,
@@ -719,6 +718,18 @@ impl FunctionLower<'_, '_> {
         Ok(Some(next_index))
     }
 
+    fn fast_range_violation(&mut self, value: Value, low: i64, high: i64) -> Value {
+        let too_low = self
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::SignedLessThan, value, low);
+        let too_high = self
+            .builder
+            .ins()
+            .icmp_imm_s(IntCC::SignedGreaterThan, value, high);
+        self.builder.ins().bor(too_low, too_high)
+    }
+
     /// Match a contiguous slice `statements[start..=store_idx]` without emitting
     /// any CLIF instructions.
     fn match_fast_i64_store_chain<'a>(
@@ -750,7 +761,8 @@ impl FunctionLower<'_, '_> {
             if steps.len() >= MAX_CHAIN_LEN {
                 return None;
             }
-            let step = self.match_fast_step(statement, temp_uses)?;
+            let matched = self.match_fast_step(statement, temp_uses)?;
+            let step = &matched.step;
             let dest = step.dest();
             if !chain_temps.insert(dest) {
                 return None;
@@ -770,7 +782,7 @@ impl FunctionLower<'_, '_> {
             if !inputs_ok {
                 return None;
             }
-            steps.push(step);
+            steps.push(matched);
         }
 
         let (store_idx, dest_var, root_temp, bounds) = store_match?;
@@ -885,7 +897,7 @@ impl FunctionLower<'_, '_> {
         &self,
         statement: &'a MirStatement,
         temp_uses: &TempUses,
-    ) -> Option<FastStep<'a>> {
+    ) -> Option<MatchedStep<'a>> {
         let (place, ty, step) = match &statement.kind {
             MirStatementKind::Assign { place, value } => {
                 if temp_uses.value_is_read(value.id) {
@@ -972,8 +984,35 @@ impl FunctionLower<'_, '_> {
             return None;
         }
         let types = self.state.input.types;
-        if !is_trapping_i64(resolve(types, ty.semantic_id()))
-            && !is_signed_wide(resolve(types, ty.semantic_id()))
+        let result_type = resolve(types, ty.semantic_id());
+        let narrow_remainder = matches!(
+            step,
+            FastStep::ModPow2 { .. }
+                | FastStep::DivConst {
+                    remainder: true,
+                    ..
+                }
+                | FastStep::DivNegConst {
+                    remainder: true,
+                    ..
+                }
+                | FastStep::DivDynamic {
+                    remainder: true,
+                    ..
+                }
+        )
+        .then(|| {
+            let width = super::trapping_int_width(result_type)?;
+            if width.int_bit_width()? >= 64 {
+                return None;
+            }
+            let (low, high) = width.integer_range()?;
+            Some((i64::try_from(low).ok()?, i64::try_from(high).ok()?))
+        })
+        .flatten();
+        if !is_trapping_i64(result_type)
+            && !is_signed_wide(result_type)
+            && narrow_remainder.is_none()
             && !matches!(
                 step,
                 FastStep::Widen { .. }
@@ -983,7 +1022,10 @@ impl FunctionLower<'_, '_> {
         {
             return None;
         }
-        Some(step)
+        Some(MatchedStep {
+            step,
+            bounds: narrow_remainder,
+        })
     }
 
     /// Prove statically that a leaf operand reads an `I64` carrier without traps or
