@@ -282,17 +282,14 @@ fn binary_emission_shape(
                 ExprEmissionShape::Operator(RANK_SHIFT)
             }
         }
-        Eq | NotEq | StrictEq | StrictNotEq | Is | IsNot | Lt | Gt | LtEq | GtEq
-            if is_cord_text_expr(lhs, types) && is_cord_text_expr(rhs, types) =>
-        {
-            ExprEmissionShape::Value
-        }
         Eq | NotEq | StrictEq | StrictNotEq | Lt | Gt | LtEq | GtEq | Is | IsNot
             if binary_has_instant_operand(lhs, rhs, types)
                 || binary_has_nil_equality_operand_types(lhs, rhs, types) =>
         {
             ExprEmissionShape::Value
         }
+        // Text comparisons emit an infix operator even when each operand is
+        // widened through a call, so they retain their comparison rank.
         _ => ExprEmissionShape::Operator(rust_binop_rank(op)),
     }
 }
