@@ -3966,6 +3966,11 @@ impl<'a> RustCodegen<'a> {
         if let Some(path) = self.imported_namespace_type_path(def_id) {
             return path.to_owned();
         }
+        // A declaration in this HIR owns its DefId. A similarly named import
+        // (including an enum variant) cannot supply that declaration's path.
+        if let Some(name) = self.local_nominal_rust_name(def_id) {
+            return name;
+        }
         let name = self.resolve_def(def_id);
         self.unique_imported_namespace_type_path_by_name(name)
             .or_else(|| self.unique_imported_namespace_module_type_path_by_name(name))
