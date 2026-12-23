@@ -12,6 +12,9 @@ mod ad_serve_test;
 #[path = "not_yet_issue_test.rs"]
 mod not_yet_issue_test;
 #[cfg(test)]
+#[path = "projected_alias_conflict_test.rs"]
+mod projected_alias_conflict_test;
+#[cfg(test)]
 #[path = "target_import_test.rs"]
 mod target_import_test;
 
