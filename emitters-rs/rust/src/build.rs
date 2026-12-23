@@ -611,11 +611,59 @@ fn read_cached_deps_file(
     deps.is_valid(needs_faber, needs_tokio).then_some(deps)
 }
 
+// A shared lease covers the entire compiler invocation. Pruning is best effort and
+// only runs with an exclusive lease, so another process never loses active files.
+fn cache_lease(root: &Path, live: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::create_dir_all(root)?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(root.join(".retention.lock"))?;
+    if lock.try_lock().is_ok() {
+        prune_cache(root, live);
+        lock.unlock()?;
+    }
+    lock.lock_shared()?;
+    Ok(lock)
+}
+
+fn prune_cache(root: &Path, live: &Path) {
+    const TTL: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let Some(key) = name.strip_prefix("rustc-deps-") else {
+            continue;
+        };
+        if key.len() != 24 || !key.bytes().all(|b| b.is_ascii_hexdigit()) || path == live {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        if meta
+            .modified()
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > TTL)
+        {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
 fn ensure_cached_deps(
     runtime_path: Option<&Path>,
     plan: &BuildPlan,
     target_dir: &Path,
-) -> Result<CachedRustDeps, BuildError> {
+) -> Result<(CachedRustDeps, fs::File), BuildError> {
     let key = compute_deps_cache_key(
         runtime_path,
         plan.needs_leaf,
@@ -624,23 +672,24 @@ fn ensure_cached_deps(
     )?;
     let slot_dir = target_dir.join(format!("rustc-deps-{key}"));
     let ready_path = slot_dir.join("ready.json");
+    let lease = cache_lease(target_dir, &slot_dir).map_err(|e| BuildError::Io(e.to_string()))?;
 
-    // 1. In-process cache fast path (zero disk reads, zero locks).
+    // 1. In-process cache fast path.
     static MEM_CACHE: OnceLock<Mutex<BTreeMap<PathBuf, CachedRustDeps>>> = OnceLock::new();
     let mem = MEM_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
     if let Ok(guard) = mem.lock()
         && let Some(cached) = guard.get(&slot_dir)
         && cached.is_valid(plan.needs_faber, plan.needs_tokio)
     {
-        return Ok(cached.clone());
+        return Ok((cached.clone(), lease));
     }
 
-    // 2. Lock-free on-disk cache fast path (zero Cargo invocations, fully parallel).
+    // 2. On-disk cache fast path (zero Cargo invocations).
     if let Some(cached) = read_cached_deps_file(&ready_path, plan.needs_faber, plan.needs_tokio) {
         if let Ok(mut guard) = mem.lock() {
             guard.insert(slot_dir, cached.clone());
         }
-        return Ok(cached);
+        return Ok((cached, lease));
     }
 
     // 3. Cold path: build dependencies once under a per-slot file lock.
@@ -674,7 +723,7 @@ fn ensure_cached_deps(
         if let Ok(mut guard) = mem.lock() {
             guard.insert(slot_dir, cached.clone());
         }
-        return Ok(cached);
+        return Ok((cached, lease));
     }
 
     let staging = tempfile::tempdir()
@@ -826,7 +875,7 @@ fn ensure_cached_deps(
         guard.insert(slot_dir, cached.clone());
     }
     drop(lock_file);
-    Ok(cached)
+    Ok((cached, lease))
 }
 
 fn compile_with_cargo(
@@ -854,7 +903,7 @@ fn compile_with_cargo(
         ))
     })?;
 
-    let deps = ensure_cached_deps(runtime_path.as_deref(), plan, &target_dir)?;
+    let (deps, _lease) = ensure_cached_deps(runtime_path.as_deref(), plan, &target_dir)?;
     compile_with_cached_rustc(code, plan, &deps)
 }
 
@@ -1140,6 +1189,39 @@ fn default_cargo_target_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_cache_slots_are_pruned_without_removing_live_or_active_slots() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("rustc-deps-aaaaaaaaaaaaaaaaaaaaaaaa");
+        let live = root.path().join("rustc-deps-bbbbbbbbbbbbbbbbbbbbbbbb");
+        for dir in [&old] {
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("ready.json"), "ready").unwrap();
+            let file = std::fs::File::open(dir).unwrap();
+            file.set_times(std::fs::FileTimes::new().set_modified(
+                std::time::SystemTime::now() - std::time::Duration::from_secs(31 * 24 * 60 * 60),
+            ))
+            .unwrap();
+        }
+        // A shared lease prevents pruning while a different slot is in use.
+        let active = cache_lease(root.path(), &old).unwrap();
+        std::fs::create_dir(&live).unwrap();
+        std::fs::write(live.join("ready.json"), "ready").unwrap();
+        std::fs::File::open(&live)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(
+                std::time::SystemTime::now() - std::time::Duration::from_secs(31 * 24 * 60 * 60),
+            ))
+            .unwrap();
+        let concurrent = cache_lease(root.path(), &live).unwrap();
+        assert!(old.is_dir());
+        drop(concurrent);
+        drop(active);
+        let _lease = cache_lease(root.path(), &live).unwrap();
+        assert!(!old.exists());
+        assert!(live.join("ready.json").is_file());
+    }
 
     fn write_fake_runtime(root: &Path) {
         fs::create_dir_all(root).unwrap();

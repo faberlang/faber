@@ -109,6 +109,9 @@ pub fn build_swift_package_units(
 }
 fn faber_cache_dir() -> PathBuf {
     let nonempty = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    if let Some(dir) = nonempty("FABER_CACHE_DIR") {
+        return PathBuf::from(dir);
+    }
     if let Some(dir) = nonempty("XDG_CACHE_HOME") {
         return PathBuf::from(dir).join("faber");
     }
@@ -164,14 +167,53 @@ fn runtime_cache_ready(dir: &Path) -> bool {
         && dir.join("FaberRuntime.swiftmodule").is_file()
 }
 
-fn ensure_cached_swift_runtime() -> Result<PathBuf, BuildError> {
-    static CACHED_DIR: OnceLock<PathBuf> = OnceLock::new();
-    if let Some(dir) = CACHED_DIR.get()
-        && runtime_cache_ready(dir)
-    {
-        return Ok(dir.clone());
+// A shared lease covers the entire compiler invocation. Pruning is best effort and
+// only runs with an exclusive lease, so another process never loses active files.
+fn cache_lease(root: &Path, live: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::create_dir_all(root)?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(root.join(".retention.lock"))?;
+    if lock.try_lock().is_ok() {
+        prune_cache(root, live);
+        lock.unlock()?;
     }
+    lock.lock_shared()?;
+    Ok(lock)
+}
 
+fn prune_cache(root: &Path, live: &Path) {
+    const TTL: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let key = name.as_ref();
+        if key.len() != 24 || !key.bytes().all(|b| b.is_ascii_hexdigit()) || path == live {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else { continue };
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        if meta
+            .modified()
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > TTL)
+        {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
+fn ensure_cached_swift_runtime() -> Result<(PathBuf, std::fs::File), BuildError> {
     let mut hasher = handroll::sha256::Sha256::new();
     hasher.update(b"faber-swift-runtime-v1\0");
     hasher.update(swiftc_version_signature()?.as_bytes());
@@ -189,9 +231,10 @@ fn ensure_cached_swift_runtime() -> Result<PathBuf, BuildError> {
 
     let cache_root = faber_cache_dir().join("swift-runtime");
     let runtime_dir = cache_root.join(key);
+    let lease =
+        cache_lease(&cache_root, &runtime_dir).map_err(|e| BuildError::Io(e.to_string()))?;
     if runtime_cache_ready(&runtime_dir) {
-        drop(CACHED_DIR.set(runtime_dir.clone()));
-        return Ok(runtime_dir);
+        return Ok((runtime_dir, lease));
     }
 
     std::fs::create_dir_all(&cache_root).map_err(|e| BuildError::Io(e.to_string()))?;
@@ -208,8 +251,7 @@ fn ensure_cached_swift_runtime() -> Result<PathBuf, BuildError> {
         .map_err(|e| BuildError::Io(e.to_string()))?;
 
     if runtime_cache_ready(&runtime_dir) {
-        drop(CACHED_DIR.set(runtime_dir.clone()));
-        return Ok(runtime_dir);
+        return Ok((runtime_dir, lease));
     }
 
     let staging = tempfile::tempdir_in(&cache_root).map_err(|e| BuildError::Io(e.to_string()))?;
@@ -246,12 +288,11 @@ fn ensure_cached_swift_runtime() -> Result<PathBuf, BuildError> {
         .map_err(|e| BuildError::Io(e.to_string()))?;
     drop(lock_file);
 
-    drop(CACHED_DIR.set(runtime_dir.clone()));
-    Ok(runtime_dir)
+    Ok((runtime_dir, lease))
 }
 
 fn build(code: String) -> Result<Artifact, BuildError> {
-    let runtime_dir = ensure_cached_swift_runtime()?;
+    let (runtime_dir, _lease) = ensure_cached_swift_runtime()?;
     let dir = tempfile::tempdir().map_err(|e| BuildError::Io(e.to_string()))?;
     let root = dir.path();
     let source = root.join("program.swift");
@@ -295,4 +336,42 @@ fn target(cmd: &mut Command) {
     #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
     cmd.args(["-target", "x86_64-apple-macos15.0"]);
     let _ = cmd;
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn stale_cache_slots_are_pruned_without_removing_live_or_active_slots() {
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("aaaaaaaaaaaaaaaaaaaaaaaa");
+        let live = root.path().join("bbbbbbbbbbbbbbbbbbbbbbbb");
+        for dir in [&old] {
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join(".ready"), "ready").unwrap();
+            let file = std::fs::File::open(dir).unwrap();
+            file.set_times(std::fs::FileTimes::new().set_modified(
+                std::time::SystemTime::now() - std::time::Duration::from_secs(31 * 24 * 60 * 60),
+            ))
+            .unwrap();
+        }
+        // A shared lease prevents pruning while a different slot is in use.
+        let active = cache_lease(root.path(), &old).unwrap();
+        std::fs::create_dir(&live).unwrap();
+        std::fs::write(live.join(".ready"), "ready").unwrap();
+        std::fs::File::open(&live)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(
+                std::time::SystemTime::now() - std::time::Duration::from_secs(31 * 24 * 60 * 60),
+            ))
+            .unwrap();
+        let concurrent = cache_lease(root.path(), &live).unwrap();
+        assert!(old.is_dir());
+        drop(concurrent);
+        drop(active);
+        let _lease = cache_lease(root.path(), &live).unwrap();
+        assert!(!old.exists());
+        assert!(live.join(".ready").is_file());
+    }
 }
