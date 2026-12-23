@@ -565,18 +565,27 @@ fn compatibility_console_module(package: &EmitterPackage, units: &[LoadedUnit]) 
         .find(|name| !occupied(name))
 }
 
+fn provider_lookup_keys(provider: &EmitterProvider) -> Vec<String> {
+    let mut keys = vec![
+        format!("{}:{}", provider.provider, provider.module.join(":")),
+        format!("{}:{}", provider.provider, provider.module.join("/")),
+    ];
+    // The manifest carries the canonical builtin identity, while the carried
+    // unit retains the spelling used by the source import.
+    if provider.provider == "norma" {
+        keys.push(format!("faber:{}", provider.module.join(":")));
+        keys.push(format!("faber:{}", provider.module.join("/")));
+    }
+    keys.push(provider.binding.clone());
+    keys
+}
+
 fn find_carried_provider<'a>(
     provider_units: &'a BTreeMap<String, LoadedProviderEntry>,
     provider: &EmitterProvider,
 ) -> Option<&'a LoadedProvider> {
-    let colon_key = format!("{}:{}", provider.provider, provider.module.join(":"));
-    let slash_key = format!("{}:{}", provider.provider, provider.module.join("/"));
-    for key in [
-        colon_key.as_str(),
-        slash_key.as_str(),
-        provider.binding.as_str(),
-    ] {
-        if let Some(LoadedProviderEntry::Unit(unit)) = provider_units.get(key) {
+    for key in provider_lookup_keys(provider) {
+        if let Some(LoadedProviderEntry::Unit(unit)) = provider_units.get(&key) {
             return Some(unit.as_ref());
         }
     }
@@ -639,9 +648,9 @@ fn register_provider_type_paths(
             path.push_str(segment);
         }
         path.push_str("::");
-        path.push_str(
-            interner.resolve(bridge.namespace_file_canonical_export_name(binding, export.member)),
-        );
+        let member =
+            interner.resolve(bridge.namespace_file_canonical_export_name(binding, export.member));
+        path.push_str(&crate::import_params::rust_nominal_export_path(member));
         if let Some(variants) = variants_by_enum.get(&export.def_id) {
             for variant in variants {
                 let variant_name = interner.resolve(variant.name);

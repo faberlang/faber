@@ -583,6 +583,12 @@ fn rust_export_ident(
         .to_owned()
 }
 
+/// Imported nominal exports can retain a qualified Faber name such as
+/// `program.Program`. Rust uses `::` between the segments of a type path.
+pub(crate) fn rust_nominal_export_path(name: &str) -> String {
+    name.replace('.', "::")
+}
+
 fn record_namespace_canonical_members(
     resolver: &impl NamespaceImportLookup,
     entry_interner: &Interner,
@@ -622,7 +628,12 @@ fn collect_current_module_type_paths(
     enum_variants: &mut FxHashMap<DefId, ImportedEnumVariantInfo>,
 ) {
     for export in resolver.imported_file_type_exports(binding) {
-        let path = rust_export_ident(resolver, entry_interner, binding, export.member);
+        let path = rust_nominal_export_path(&rust_export_ident(
+            resolver,
+            entry_interner,
+            binding,
+            export.member,
+        ));
         record_imported_enum_variants(
             entry_interner,
             resolver,
@@ -677,12 +688,12 @@ fn collect_sibling_type_paths(
             path.push_str(segment);
         }
         path.push_str("::");
-        path.push_str(&rust_export_ident(
+        path.push_str(&rust_nominal_export_path(&rust_export_ident(
             resolver,
             entry_interner,
             binding,
             export.member,
-        ));
+        )));
         record_imported_enum_variants(
             entry_interner,
             resolver,
@@ -1121,7 +1132,12 @@ pub fn build_file_import_namespaces(
                 export_names.insert(entry_interner.resolve(name_sym).to_owned());
             }
             for export in resolver.imported_file_type_exports(binding) {
-                let member = rust_export_ident(resolver, entry_interner, binding, export.member);
+                let member = rust_nominal_export_path(&rust_export_ident(
+                    resolver,
+                    entry_interner,
+                    binding,
+                    export.member,
+                ));
                 let path = format!("crate::{rust_ident}::{member}");
                 record_imported_enum_variants(
                     entry_interner,
