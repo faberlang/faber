@@ -78,8 +78,33 @@ const RUNTIME: &[(&str, &str)] = &[
 pub fn build_swift_document(input: &str) -> Result<Artifact, BuildError> {
     build(emit_swift_document(input).map_err(BuildError::Emit)?.code)
 }
+pub fn build_swift_loaded_unit(
+    unit: &radix_hir_fhir::loaded::LoadedUnit,
+) -> Result<Artifact, BuildError> {
+    let code = crate::loaded_adapter::emit_loaded_unit(
+        unit,
+        &crate::loaded_adapter::EmitOptions::default(),
+    )
+    .map_err(crate::document::EmitError::from)
+    .map_err(BuildError::Emit)?
+    .code;
+    build(code)
+}
 pub fn build_swift_package_dir(path: &Path) -> Result<Artifact, BuildError> {
     build(emit_swift_package_dir(path).map_err(BuildError::Emit)?.code)
+}
+pub fn build_swift_package_units(
+    package: &radix_hir_fhir::emitter_package::EmitterPackage,
+    units: &[radix_hir_fhir::loaded::LoadedUnit],
+) -> Result<Artifact, BuildError> {
+    let code = crate::package::emit_swift_package_units_with_options(
+        package,
+        units,
+        &crate::loaded_adapter::EmitOptions::default(),
+    )
+    .map_err(BuildError::Emit)?
+    .code;
+    build(code)
 }
 fn build(code: String) -> Result<Artifact, BuildError> {
     let dir = tempfile::tempdir().map_err(|e| BuildError::Io(e.to_string()))?;

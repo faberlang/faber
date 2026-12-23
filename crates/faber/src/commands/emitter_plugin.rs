@@ -581,6 +581,7 @@ pub(crate) fn emit(
             with_tests: false,
             locale: None,
             release: false,
+            sealed_ir_eligible: true,
             destination: if output.is_some() {
                 OutputDestination::SingleFile
             } else {
@@ -668,6 +669,7 @@ fn emit_with_tests(
             with_tests: with_tests,
             locale,
             release: false,
+            sealed_ir_eligible: true,
             destination,
         },
         Tier::preparation_available,
@@ -732,6 +734,7 @@ pub(crate) fn emit_cache(
             with_tests: false,
             locale: None,
             release: false,
+            sealed_ir_eligible: false,
             destination: OutputDestination::Stdout,
         },
         Tier::preparation_available,
@@ -765,6 +768,7 @@ pub(crate) fn emit_cache_with(
             with_tests: false,
             locale: None,
             release: false,
+            sealed_ir_eligible: false,
             destination: OutputDestination::Stdout,
         },
         |_| true,
@@ -791,6 +795,7 @@ struct EmitRequest<'a> {
     with_tests: bool,
     locale: Option<&'a str>,
     release: bool,
+    sealed_ir_eligible: bool,
     destination: OutputDestination,
 }
 
@@ -1028,6 +1033,7 @@ pub(crate) fn emit_with_requirements(
             with_tests: false,
             locale: None,
             release: false,
+            sealed_ir_eligible: false,
             destination: if output.is_some() {
                 OutputDestination::SingleFile
             } else {
@@ -1072,6 +1078,7 @@ fn emit_with_mode_checked(
             with_tests: false,
             locale: None,
             release: false,
+            sealed_ir_eligible: false,
             destination: if build_dir.is_some() {
                 OutputDestination::BundleDir
             } else if output.is_some() {
@@ -1531,6 +1538,7 @@ fn emit_with_artifact(
         with_tests,
         locale,
         release,
+        sealed_ir_eligible,
         destination,
     } = request;
     let target = canonical_external_target(target);
@@ -2249,7 +2257,72 @@ fn emit_with_artifact(
         }
         None
     };
-    let document = if package_transport.is_none() {
+    #[cfg(any(feature = "hir-fhir", feature = "lir"))]
+    enum SealedPreparedIr {
+        #[cfg(feature = "hir-fhir")]
+        Hir(radix_hir_fhir::HirArtifact),
+        #[cfg(feature = "lir")]
+        Lir(radix_lir::Program),
+    }
+
+    #[cfg(any(feature = "hir-fhir", feature = "lir"))]
+    let sealed_ir: Option<SealedPreparedIr> = if package_transport.is_none()
+        && sealed_ir_eligible
+        && !cache
+        && in_process_emitter(&path).is_some_and(|emitter| emitter.supports_sealed_ir())
+    {
+        match caps.input_tiers.as_slice() {
+            #[cfg(feature = "hir-fhir")]
+            [single] if single.tier == Tier::Hir => {
+                let artifact = super::emit_hir::prepare_sealed_hir_artifact(
+                    input,
+                    stdin,
+                    library_home,
+                    !hir_canonical && caps.host_float_widen,
+                )?;
+                if hir_canonical && let Some(negotiated) = hir_negotiated {
+                    let reqs = radix_hir_fhir::compute_required_feature_tags(&artifact)
+                        .into_iter()
+                        .map(RequiredFeature::new)
+                        .collect::<Vec<_>>();
+                    caps.check_tier_features(negotiated, &reqs)
+                        .map_err(|diag| Failure::coded(&diag))?;
+                } else if !caps.supports_rational {
+                    reject_hir_artifact_rational(&artifact, target)?;
+                }
+                Some(SealedPreparedIr::Hir(artifact))
+            }
+            #[cfg(feature = "lir")]
+            [single] if single.tier == Tier::Lir => {
+                let program = super::emit_lir::prepare_sealed_lir_program(
+                    input,
+                    stdin,
+                    library_home,
+                    locale,
+                    lir_canonical,
+                )?;
+                if lir_canonical && let Some(negotiated) = lir_negotiated {
+                    let reqs = radix_lir::capability::required_feature_tags(&program)
+                        .into_iter()
+                        .map(RequiredFeature::new)
+                        .collect::<Vec<_>>();
+                    caps.check_tier_features(negotiated, &reqs)
+                        .map_err(|diag| Failure::coded(&diag))?;
+                }
+                Some(SealedPreparedIr::Lir(program))
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    #[cfg(any(feature = "hir-fhir", feature = "lir"))]
+    let need_document = package_transport.is_none() && sealed_ir.is_none();
+    #[cfg(not(any(feature = "hir-fhir", feature = "lir")))]
+    let need_document = package_transport.is_none();
+
+    let document = if need_document {
         let kir_profile = caps.kir_profile();
         let mut documents = Vec::with_capacity(caps.input_tiers.len());
         for request in &caps.input_tiers {
@@ -2421,7 +2494,22 @@ fn emit_with_artifact(
             };
             let emitter_input = match &package_transport {
                 Some(transport) => faber_emitter_api::EmitterInput::PackageDir(transport.dir()),
-                None => faber_emitter_api::EmitterInput::Document(&document),
+                None => {
+                    #[cfg(any(feature = "hir-fhir", feature = "lir"))]
+                    match &sealed_ir {
+                        #[cfg(feature = "hir-fhir")]
+                        Some(SealedPreparedIr::Hir(artifact)) => {
+                            faber_emitter_api::EmitterInput::SealedIr(artifact)
+                        }
+                        #[cfg(feature = "lir")]
+                        Some(SealedPreparedIr::Lir(program)) => {
+                            faber_emitter_api::EmitterInput::SealedIr(program)
+                        }
+                        None => faber_emitter_api::EmitterInput::Document(&document),
+                    }
+                    #[cfg(not(any(feature = "hir-fhir", feature = "lir")))]
+                    faber_emitter_api::EmitterInput::Document(&document)
+                }
             };
             let emitter_options = faber_emitter_api::EmitterOptions {
                 library: emit_library && caps.supports_emit_library && build_dir.is_none(),
@@ -2655,7 +2743,19 @@ fn emit_with_artifact(
     {
         #[cfg(feature = "mir-clif")]
         {
-            let has_main_entry = document_has_main_entry(&document);
+            let has_main_entry = {
+                #[cfg(feature = "lir")]
+                if let Some(SealedPreparedIr::Lir(program)) = &sealed_ir {
+                    program
+                        .entries
+                        .iter()
+                        .any(|entry| entry.kind == radix_lir::EntryKind::Main)
+                } else {
+                    document_has_main_entry(&document)
+                }
+                #[cfg(not(feature = "lir"))]
+                document_has_main_entry(&document)
+            };
             let executable = faber_cli::package::link_isa_executable_with_entry_and_linker(
                 &stdout,
                 dir,
@@ -3169,6 +3269,7 @@ fn external_build_with_options(
             with_tests,
             locale,
             release,
+            sealed_ir_eligible: true,
             destination: OutputDestination::BundleDir,
         },
         Tier::preparation_available,

@@ -273,3 +273,46 @@ fn emit_json_with_taken_entry_disambiguates_and_capability_refusal_is_structured
         std::process::ExitCode::from(faber_emit_metal::protocol::EXIT_TARGET_REFUSAL)
     );
 }
+
+#[test]
+fn emit_sealed_ir_matches_document_byte_for_byte() {
+    assert!(faber_emit_metal::PLUGIN.supports_sealed_ir());
+    let target = Target::metal();
+    let p1 = sample_add_program("add_a", &target);
+    let p2 = sample_add_program("add_b", &target);
+    let single = vec![(p1.clone(), target.clone())];
+    let batch = vec![(p1, target.clone()), (p2, target)];
+
+    let single_doc = format!(
+        "+++ toml\n\n+++ sexp kir\n{}\n",
+        encode_programs(&single).expect("encode single")
+    );
+    let doc_out = faber_emit_metal::PLUGIN
+        .execute(EmitterRequest::emit_document(&single_doc))
+        .expect("document emit");
+    let sealed_out = faber_emit_metal::PLUGIN
+        .execute(EmitterRequest::emit_sealed_ir(&single))
+        .expect("sealed emit");
+    assert_eq!(sealed_out.bytes, doc_out.bytes);
+
+    let batch_doc = format!(
+        "+++ toml\n\n+++ sexp kir\n{}\n",
+        encode_programs(&batch).expect("encode batch")
+    );
+    let json_opts = EmitterOptions {
+        output_format: OutputFormat::Json,
+        ..EmitterOptions::default()
+    };
+    let doc_json = faber_emit_metal::PLUGIN
+        .execute(EmitterRequest::emit_document(&batch_doc).with_options(json_opts.clone()))
+        .expect("document json emit");
+    let sealed_json = faber_emit_metal::PLUGIN
+        .execute(EmitterRequest::emit_sealed_ir(&batch).with_options(json_opts))
+        .expect("sealed json emit");
+    assert_eq!(sealed_json.bytes, doc_json.bytes);
+
+    let bad = faber_emit_metal::PLUGIN
+        .execute(EmitterRequest::emit_sealed_ir(&42u32))
+        .expect_err("wrong sealed IR type must refuse");
+    assert_eq!(bad.status(), 64);
+}

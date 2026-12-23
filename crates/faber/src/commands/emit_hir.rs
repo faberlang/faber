@@ -588,3 +588,158 @@ pub(super) fn cmd_debug_portable_hir(input: &[String]) {
         &super::single_file_locale_config(input),
     ));
 }
+
+/// Prepare a validated in-memory [`radix_hir_fhir::HirArtifact`] directly
+/// in-process for sealed-IR emitters, avoiding both a child `faber emit --target hir`
+/// process and `+++ sexp hir` serialization/deserialization.
+#[cfg(feature = "hir-fhir")]
+pub(super) fn prepare_sealed_hir_artifact(
+    input: &str,
+    stdin: Option<&[u8]>,
+    library_home: Option<&Path>,
+    host_float_widen: bool,
+) -> Result<radix_hir_fhir::HirArtifact, super::emitter_plugin::Failure> {
+    super::configure_embedded_library_fallback_if_needed(true);
+    let (name, source, file_path) = match stdin {
+        Some(bytes) => {
+            let text = std::str::from_utf8(bytes).map_err(|error| {
+                super::emitter_plugin::Failure::new(
+                    exit_status::DATA_ERROR,
+                    format!("stdin is not valid UTF-8: {error}"),
+                )
+            })?;
+            ("<stdin>".to_owned(), text.to_owned(), None)
+        }
+        None => {
+            let path = Path::new(input);
+            let text = std::fs::read_to_string(path).map_err(|error| {
+                super::emitter_plugin::Failure::new(
+                    exit_status::NO_INPUT,
+                    format!("cannot read `{}`: {error}", path.display()),
+                )
+            })?;
+            (input.to_owned(), text, Some(path))
+        }
+    };
+    let input_vec = vec![input.to_owned()];
+    let locale_input: &[String] = if file_path.is_none() { &[] } else { &input_vec };
+    let code_pack = package::locale_pack_for_emit_with_diagnostic(locale_input, None).map_err(
+        |diagnostic| {
+            let rendered = if diagnostic.issue() == Some("package_path_missing") {
+                radix::module::diagnostics::render_plain(&diagnostic)
+            } else {
+                diagnostic.message.clone()
+            };
+            super::emitter_plugin::Failure::new(
+                exit_status::status_for_diagnostic(&diagnostic),
+                rendered,
+            )
+        },
+    )?;
+    let diagnostic_pack = code_pack.clone();
+    let default_policy = DiagnosticPolicy::default();
+    let effective_policy = match file_path {
+        Some(path) => {
+            package::resolve_diagnostic_policy(&default_policy, path).map_err(|diagnostic| {
+                faber_cli::postprocess::print_diagnostics(
+                    std::slice::from_ref(&diagnostic),
+                    radix::services::DiagnosticMode::Normal,
+                    diagnostic_pack.as_ref(),
+                );
+                super::emitter_plugin::Failure::new(
+                    exit_status::status_for_diagnostic(&diagnostic),
+                    radix::module::diagnostics::render_plain(&diagnostic),
+                )
+            })?
+        }
+        None => default_policy,
+    };
+    let mut base = package::product_locale_base()
+        .with_target(Target::HirFhir)
+        .with_diagnostic_policy(effective_policy);
+    if let Some(home) = library_home {
+        base = base.with_library_home(package::absolutize_path(home));
+    }
+    let base = KernelPolicy::default().apply(base, file_path);
+    let config = match code_pack {
+        Some(pack) => base.with_locale_pack(pack),
+        None => base,
+    };
+    let prepared =
+        prepare_executable_hir_artifact_with_fallback(&config, &name, &source, host_float_widen)
+            .map_err(|diagnostics| {
+                faber_cli::postprocess::print_diagnostics(
+                    &diagnostics,
+                    radix::services::DiagnosticMode::Normal,
+                    diagnostic_pack.as_ref(),
+                );
+                super::emitter_plugin::Failure::new(
+                    exit_status::status_for_compile_failure(&diagnostics),
+                    "preparing the HIR tier failed",
+                )
+            })?;
+    if !prepared.diagnostics.is_empty() {
+        faber_cli::postprocess::print_diagnostics(
+            &prepared.diagnostics,
+            radix::services::DiagnosticMode::Normal,
+            diagnostic_pack.as_ref(),
+        );
+    }
+    Ok(prepared.artifact)
+}
+
+#[cfg(all(feature = "hir-fhir", feature = "mir-clif"))]
+fn prepare_executable_hir_artifact_with_fallback(
+    config: &radix::module::Config,
+    name: &str,
+    source: &str,
+    host_float_widen: bool,
+) -> Result<radix::services::PreparedPortableHirArtifact, Vec<radix::diagnostics::Diagnostic>> {
+    if Path::new(name).is_file() {
+        if let Some(prepared) = radix::services::try_prepare_executable_hir_artifact(
+            config,
+            name,
+            source,
+            host_float_widen,
+        )? {
+            return Ok(prepared);
+        }
+        let mut package = radix::program::analyze::analyze_package(
+            config,
+            Path::new(name),
+            &package::faber_analysis_seams(),
+        )?;
+        radix::program::qualify::evaluate_emitter_initializers(&mut package, config)?;
+        let node = package
+            .entry
+            .as_ref()
+            .and_then(|entry| package.nodes.get(entry))
+            .ok_or_else(|| {
+                vec![radix::diagnostics::Diagnostic::error(
+                    "package entry is missing",
+                )]
+            })?;
+        let artifact = radix::services::prepare_portable_hir_package_artifact(
+            name,
+            &node.analysis,
+            config,
+            host_float_widen,
+        )?;
+        Ok(radix::services::PreparedPortableHirArtifact {
+            artifact,
+            diagnostics: package.diagnostics,
+        })
+    } else {
+        radix::services::prepare_executable_hir_artifact(config, name, source, host_float_widen)
+    }
+}
+
+#[cfg(all(feature = "hir-fhir", not(feature = "mir-clif")))]
+fn prepare_executable_hir_artifact_with_fallback(
+    config: &radix::module::Config,
+    name: &str,
+    source: &str,
+    host_float_widen: bool,
+) -> Result<radix::services::PreparedPortableHirArtifact, Vec<radix::diagnostics::Diagnostic>> {
+    radix::services::prepare_executable_hir_artifact(config, name, source, host_float_widen)
+}

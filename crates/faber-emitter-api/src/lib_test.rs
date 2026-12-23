@@ -11,10 +11,20 @@ impl InProcessEmitter for MockEmitter {
         Ok(r#"{"protocol_version":1,"target":"mock-test"}"#.to_owned())
     }
 
+    fn supports_sealed_ir(&self) -> bool {
+        true
+    }
+
     fn execute(&self, request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
         match (request.verb, request.input) {
             (EmitterVerb::Emit, EmitterInput::Document(doc)) => {
                 Ok(EmitterPayload::text(doc.to_owned()))
+            }
+            (EmitterVerb::Emit, EmitterInput::SealedIr(ir)) => {
+                let value = ir
+                    .downcast_ref::<u64>()
+                    .ok_or_else(|| EmitterError::usage("mock-test", "expected u64 sealed IR"))?;
+                Ok(EmitterPayload::text(format!("sealed:{value}")))
             }
             _ => Err(EmitterError::usage("mock-test", "unsupported request")),
         }
@@ -37,6 +47,13 @@ fn register_lookup_and_execute_round_trip() {
         .expect("emit succeeds");
     assert_eq!(out.bytes, b"hello in-process");
     assert!(!out.executable);
+
+    assert!(emitter.supports_sealed_ir());
+    let sealed_value = 42u64;
+    let sealed = emitter
+        .execute(EmitterRequest::emit_sealed_ir(&sealed_value))
+        .expect("sealed IR succeeds");
+    assert_eq!(sealed.bytes, b"sealed:42");
 
     let err = emitter
         .execute(EmitterRequest::build_document(""))

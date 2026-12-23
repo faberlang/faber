@@ -219,10 +219,12 @@ pub mod services {
     #[cfg(feature = "lir")]
     pub use radix_module::services::{
         PORTABLE_LIR_LAYOUT_VERSION, PortableLirError, PortableLirOutput, PortableLirProfile,
-        emit_portable_lir_document, emit_portable_lir_document_with_diagnostics,
-        emit_portable_lir_document_with_format, lower_validated_mir_to_lir_document,
+        PortableLirProgramOutput, emit_portable_lir_document,
+        emit_portable_lir_document_with_diagnostics, emit_portable_lir_document_with_format,
+        emit_portable_lir_program_with_diagnostics, lower_validated_mir_to_lir_document,
         lower_validated_mir_to_lir_document_with_format,
-        lower_validated_mir_to_lir_document_with_options, portable_lir_freshness_stamp,
+        lower_validated_mir_to_lir_document_with_options,
+        lower_validated_mir_to_lir_program_with_options, portable_lir_freshness_stamp,
         portable_lir_freshness_stamp_for_profile, refresh_portable_lir_cache,
         take_lir_section_cache_hits,
     };
@@ -240,24 +242,26 @@ pub mod services {
     /// with `hir-fhir`.
     #[cfg(feature = "hir-fhir")]
     pub use radix_module::services::{
-        PortableHirOutput, PortableHirVerifyFailure, PreparedPortableHirBfabDocument,
-        PreparedPortableHirPackageDocument, PreparedPortableHirPackageWithWireDigests,
-        adapt_decoded_hir_host_floats, adapt_portable_hir_document_host_floats,
-        debug_portable_hir_payload, emit_executable_canonical_hir_document,
-        emit_executable_format2_hir_document, emit_executable_hir_document,
-        emit_portable_hir_document, emit_portable_hir_document_with_host_float_widen,
-        encode_canonical_hir_package_document, encode_portable_hir_package_document,
-        encode_portable_hir_package_document_compact,
+        PortableHirOutput, PortableHirVerifyFailure, PreparedPortableHirArtifact,
+        PreparedPortableHirBfabDocument, PreparedPortableHirPackageDocument,
+        PreparedPortableHirPackageWithWireDigests, adapt_decoded_hir_host_floats,
+        adapt_portable_hir_document_host_floats, debug_portable_hir_payload,
+        emit_executable_canonical_hir_document, emit_executable_format2_hir_document,
+        emit_executable_hir_document, emit_portable_hir_document,
+        emit_portable_hir_document_with_host_float_widen, encode_canonical_hir_package_document,
+        encode_portable_hir_package_document, encode_portable_hir_package_document_compact,
         encode_portable_hir_package_document_with_omitted_providers,
         encode_portable_hir_package_document_with_omitted_providers_compact,
         prepare_canonical_hir_package_bfab, prepare_canonical_hir_package_document,
+        prepare_executable_hir_artifact, prepare_portable_hir_package_artifact,
         prepare_portable_hir_package_bfab, prepare_portable_hir_package_document,
         prepare_portable_hir_package_document_compact,
         prepare_portable_hir_package_document_with_omitted_providers,
         prepare_portable_hir_package_document_with_omitted_providers_compact,
         prepare_portable_hir_package_document_with_wire_digests, refresh_portable_hir_cache,
         try_emit_executable_canonical_hir_document, try_emit_executable_format2_hir_document,
-        try_emit_executable_hir_document, verify_portable_hir_cache,
+        try_emit_executable_hir_document, try_prepare_executable_hir_artifact,
+        verify_portable_hir_cache,
     };
     /// Analyzed-source MIR inspection and output reflection serialization from
     /// [`radix_module::services`], available with `mir-core`. MIR inspection returns text or

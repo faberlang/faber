@@ -1166,6 +1166,183 @@ mod imp {
             std::process::exit(error.status);
         }
     }
+
+    /// Prepare a validated in-memory [`radix_lir::Program`] directly in-process
+    /// for sealed-IR emitters, avoiding both a child `faber emit --target lir`
+    /// process and `+++ sexp lir` serialization/deserialization.
+    pub(crate) fn prepare_sealed_lir_program(
+        input: &str,
+        stdin: Option<&[u8]>,
+        library_home: Option<&Path>,
+        explicit_locale: Option<&str>,
+        canonical: bool,
+    ) -> Result<radix_lir::Program, super::super::emitter_plugin::Failure> {
+        super::super::configure_embedded_library_fallback_if_needed(true);
+        let default_policy = DiagnosticPolicy::default();
+        let path = (input != "-" && stdin.is_none()).then(|| Path::new(input));
+        let effective_policy = match path {
+            Some(path) => {
+                package::resolve_diagnostic_policy(&default_policy, path).map_err(|diagnostic| {
+                    super::super::emitter_plugin::Failure::new(
+                        exit_status::status_for_diagnostic(&diagnostic),
+                        radix::module::diagnostics::render_plain(&diagnostic),
+                    )
+                })?
+            }
+            None => default_policy,
+        };
+        let mut config = package::product_locale_base()
+            .with_target(radix::module::codegen::Target::MirClif)
+            .with_diagnostic_policy(effective_policy);
+        if let Some(home) = library_home {
+            config = config.with_library_home(package::absolutize_path(home));
+        }
+        if let Some(locale) = explicit_locale {
+            let input_vec = vec![input.to_owned()];
+            match package::locale_pack_for_emit_with_diagnostic(&input_vec, Some(locale)) {
+                Ok(Some(pack)) => config = config.with_resolved_locale_pack(pack),
+                Ok(None) => {}
+                Err(diagnostic) => {
+                    return Err(super::super::emitter_plugin::Failure::new(
+                        exit_status::status_for_diagnostic(&diagnostic),
+                        radix::module::diagnostics::render_plain(&diagnostic),
+                    ));
+                }
+            }
+        }
+        let config = KernelPolicy::default().apply(config, path);
+
+        let result: Result<(radix_lir::Program, Vec<String>), Vec<String>> =
+            if let Some(file_path) = path {
+                let is_package_input = file_path.is_dir()
+                    || file_path
+                        .file_name()
+                        .is_some_and(|name| name == "faber.toml");
+                let use_portable_cache = if !is_package_input && !canonical {
+                    match std::fs::read_to_string(file_path) {
+                        Ok(source) if has_stamped_lir_cache(&source) => Some(source),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                if let Some(source) = use_portable_cache {
+                    let pack = resolve_lir_diagnostic_pack(
+                        input,
+                        Some(file_path),
+                        Some(&source),
+                        &config,
+                        explicit_locale,
+                    );
+                    radix::services::emit_portable_lir_program_with_diagnostics(
+                        input, &source, config, canonical,
+                    )
+                    .map(|out| {
+                        (
+                            out.program,
+                            render_lir_diagnostics(&out.diagnostics, pack.as_ref()),
+                        )
+                    })
+                    .map_err(|error| match error {
+                        radix::services::PortableLirError::Diagnostics(diagnostics) => {
+                            render_lir_diagnostics(&diagnostics, pack.as_ref())
+                        }
+                        radix::services::PortableLirError::Messages(messages) => messages,
+                    })
+                } else {
+                    let abs_path = package::absolutize_path(file_path);
+                    let entry_path = if is_package_input {
+                        package::discover_package(&abs_path)
+                            .ok()
+                            .map(|spec| spec.entry)
+                    } else {
+                        Some(abs_path.clone())
+                    };
+                    let entry_name = entry_path
+                        .as_deref()
+                        .unwrap_or(abs_path.as_path())
+                        .display()
+                        .to_string();
+                    let entry_source = entry_path
+                        .as_deref()
+                        .and_then(|p| std::fs::read_to_string(p).ok());
+                    let pack = resolve_lir_diagnostic_pack(
+                        &entry_name,
+                        Some(&abs_path),
+                        entry_source.as_deref(),
+                        &config,
+                        explicit_locale,
+                    );
+                    let mut retained_warnings: Vec<String> = Vec::new();
+                    match package::with_native_lowered_package_mir_and_help(
+                        &config,
+                        &abs_path,
+                        |lowered, native_help, diagnostics| {
+                            retained_warnings = render_lir_diagnostics(diagnostics, pack.as_ref());
+                            radix::services::lower_validated_mir_to_lir_program_with_options(
+                                &lowered.validated,
+                                native_help,
+                                true,
+                            )
+                        },
+                    ) {
+                        Ok(Ok(program)) => Ok((program, retained_warnings)),
+                        Ok(Err(messages)) => Err(messages),
+                        Err(diagnostics) => {
+                            Err(render_lir_diagnostics(&diagnostics, pack.as_ref()))
+                        }
+                    }
+                }
+            } else {
+                let bytes = stdin.unwrap_or_default();
+                let source = std::str::from_utf8(bytes).map_err(|error| {
+                    super::super::emitter_plugin::Failure::new(
+                        exit_status::DATA_ERROR,
+                        format!("stdin is not valid UTF-8: {error}"),
+                    )
+                })?;
+                let pack = resolve_lir_diagnostic_pack(
+                    "<stdin>",
+                    None,
+                    Some(source),
+                    &config,
+                    explicit_locale,
+                );
+                radix::services::emit_portable_lir_program_with_diagnostics(
+                    "<stdin>", source, config, canonical,
+                )
+                .map(|out| {
+                    (
+                        out.program,
+                        render_lir_diagnostics(&out.diagnostics, pack.as_ref()),
+                    )
+                })
+                .map_err(|error| match error {
+                    radix::services::PortableLirError::Diagnostics(diagnostics) => {
+                        render_lir_diagnostics(&diagnostics, pack.as_ref())
+                    }
+                    radix::services::PortableLirError::Messages(messages) => messages,
+                })
+            };
+
+        match result {
+            Ok((program, warnings)) => {
+                for warning in warnings {
+                    eprintln!("{warning}");
+                }
+                Ok(program)
+            }
+            Err(messages) => {
+                for message in messages {
+                    eprintln!("{message}");
+                }
+                Err(super::super::emitter_plugin::Failure::new(
+                    exit_status::DATA_ERROR,
+                    "preparing the LIR tier failed",
+                ))
+            }
+        }
+    }
 }
 
 #[cfg(not(feature = "lir"))]
@@ -1184,6 +1361,8 @@ mod imp {
 }
 
 pub(super) use imp::cmd_emit_portable_lir;
+#[cfg(feature = "lir")]
+pub(super) use imp::prepare_sealed_lir_program;
 
 #[cfg(all(test, feature = "lir"))]
 #[path = "emit_lir_test.rs"]

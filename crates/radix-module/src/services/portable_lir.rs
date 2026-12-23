@@ -45,6 +45,16 @@ pub struct PortableLirOutput {
     pub diagnostics: Vec<crate::diagnostics::Diagnostic>,
 }
 
+/// Validated in-memory [`radix_lir::Program`] plus retained analysis diagnostics,
+/// prepared without S-expression serialization.
+#[derive(Debug, Clone)]
+pub struct PortableLirProgramOutput {
+    /// Validated LIR program ready for in-process sealed-IR emitters.
+    pub program: radix_lir::Program,
+    /// Soft diagnostics retained from analysis. They do not fail emission.
+    pub diagnostics: Vec<crate::diagnostics::Diagnostic>,
+}
+
 /// Default layout ABI contract version encoded into the host LIR freshness profile.
 pub const PORTABLE_LIR_LAYOUT_VERSION: u32 = 1;
 
@@ -308,6 +318,43 @@ pub fn emit_portable_lir_document_with_diagnostics(
     Ok(PortableLirOutput { text: format_standalone_lir(&payload), diagnostics: analyzed.diagnostics })
 }
 
+/// Analyze `raw_source` and produce a validated in-memory [`radix_lir::Program`]
+/// without S-expression encoding, reusing a fresh `+++ sexp lir` cache section
+/// when present.
+///
+/// # Errors
+///
+/// Returns [`PortableLirError::Diagnostics`] for preparation, analysis, or
+/// `@contract` target-gate failures, and [`PortableLirError::Messages`] for
+/// source, MIR/LIR lowering, or validation failures.
+pub fn emit_portable_lir_program_with_diagnostics(
+    name: &str,
+    raw_source: &str,
+    config: Config,
+    canonical: bool,
+) -> Result<PortableLirProgramOutput, PortableLirError> {
+    let analyzed = analyze_for_portable_lir(name, raw_source, config)?;
+    let profile = PortableLirProfile::clif_host_with_options(LowerConfig::canonical(), analyzed.infer_kernel_helpers);
+    let expected_family = if canonical {
+        radix_lir::sexp::WireFamily::Canonical
+    } else {
+        radix_lir::sexp::WireFamily::Legacy
+    };
+    if let Ok(split) = split_frontmatter(raw_source)
+        && split.has_program
+        && let Some(cached_program) = try_reuse_fresh_lir_program(
+            &split,
+            &profile,
+            analyzed.imported_interface_digests.as_deref(),
+            expected_family,
+        )
+    {
+        return Ok(PortableLirProgramOutput { program: cached_program, diagnostics: analyzed.diagnostics });
+    }
+    let program = lower_and_validate_lir(&analyzed).map_err(PortableLirError::Messages)?;
+    Ok(PortableLirProgramOutput { program, diagnostics: analyzed.diagnostics })
+}
+
 /// Splice or append a stamped `+++ sexp lir sha256:<hex>` section into `source`.
 ///
 /// A fresh, valid `+++ sexp lir sha256:<hex>` section is left byte-identical
@@ -443,6 +490,53 @@ fn try_reuse_fresh_lir_section<'a>(
     Some(section.content)
 }
 
+fn try_reuse_fresh_lir_program(
+    split: &SplitFrontmatter<'_>,
+    profile: &PortableLirProfile,
+    imported_interface_digests: Option<&[String]>,
+    expected_family: radix_lir::sexp::WireFamily,
+) -> Option<radix_lir::Program> {
+    let section = split.lir_section()?;
+    let stamp = section.digest?;
+    let digests = imported_interface_digests?;
+    if stamp != portable_lir_freshness_stamp_for_profile(profile, split.body, digests) {
+        return None;
+    }
+    let decoded = radix_lir::sexp::decode_with_header(section.content).ok()?;
+    if decoded.header.family != expected_family {
+        return None;
+    }
+    radix_lir::validate(&decoded.program).ok()?;
+    LIR_SECTION_CACHE_HITS.fetch_add(1, Ordering::Relaxed);
+    Some(decoded.program)
+}
+
+/// Lower a validated MIR program to a validated in-memory [`radix_lir::Program`]
+/// without S-expression encoding.
+///
+/// # Errors
+///
+/// Returns human-readable error lines when `radix-lir-lower` refuses an unsupported
+/// MIR construct or when `radix-lir` validation fails.
+pub fn lower_validated_mir_to_lir_program_with_options(
+    validated: &crate::mir::ValidatedMir<'_>,
+    cli_help: Option<&str>,
+    prune_unreachable: bool,
+) -> Result<radix_lir::Program, Vec<String>> {
+    let options = radix_lir_lower::LowerOptions { config: LowerConfig::canonical(), cli_help, prune_unreachable };
+    let program = match radix_lir_lower::lower_program_with_options(validated, options) {
+        Ok(program) => program,
+        Err(error) => return Err(vec![format!("error: {error}")]),
+    };
+    if let Err(errors) = radix_lir::validate(&program) {
+        return Err(errors
+            .iter()
+            .map(|error| format!("error: {error}"))
+            .collect());
+    }
+    Ok(program)
+}
+
 /// Lower a validated MIR program (such as a Norma-linked package MIR image) to a
 /// standalone schema-1 `+++ sexp lir` document.
 ///
@@ -482,17 +576,7 @@ pub fn lower_validated_mir_to_lir_document_with_options(
     cli_help: Option<&str>,
     prune_unreachable: bool,
 ) -> Result<String, Vec<String>> {
-    let options = radix_lir_lower::LowerOptions { config: LowerConfig::canonical(), cli_help, prune_unreachable };
-    let program = match radix_lir_lower::lower_program_with_options(validated, options) {
-        Ok(program) => program,
-        Err(error) => return Err(vec![format!("error: {error}")]),
-    };
-    if let Err(errors) = radix_lir::validate(&program) {
-        return Err(errors
-            .iter()
-            .map(|error| format!("error: {error}"))
-            .collect());
-    }
+    let program = lower_validated_mir_to_lir_program_with_options(validated, cli_help, prune_unreachable)?;
     let encoded = if canonical {
         radix_lir::sexp::encode_canonical(&program)
     } else {
@@ -501,7 +585,7 @@ pub fn lower_validated_mir_to_lir_document_with_options(
     Ok(format_standalone_lir(&encoded.to_string_pretty()))
 }
 
-fn lower_and_encode_lir(analyzed: &AnalyzedForLir, canonical: bool) -> Result<String, Vec<String>> {
+fn lower_and_validate_lir(analyzed: &AnalyzedForLir) -> Result<radix_lir::Program, Vec<String>> {
     let options = crate::mir::MirLoweringOptions {
         infer_kernel_helpers: analyzed.infer_kernel_helpers,
         ..crate::mir::MirLoweringOptions::default()
@@ -515,19 +599,11 @@ fn lower_and_encode_lir(analyzed: &AnalyzedForLir, canonical: bool) -> Result<St
                 .collect());
         }
     };
-    let program = match radix_lir_lower::lower_program_with_options(
-        &lowered.validated,
-        radix_lir_lower::LowerOptions { config: LowerConfig::canonical(), cli_help: None, prune_unreachable: true },
-    ) {
-        Ok(program) => program,
-        Err(error) => return Err(vec![format!("error: {error}")]),
-    };
-    if let Err(errors) = radix_lir::validate(&program) {
-        return Err(errors
-            .iter()
-            .map(|error| format!("error: {error}"))
-            .collect());
-    }
+    lower_validated_mir_to_lir_program_with_options(&lowered.validated, None, true)
+}
+
+fn lower_and_encode_lir(analyzed: &AnalyzedForLir, canonical: bool) -> Result<String, Vec<String>> {
+    let program = lower_and_validate_lir(analyzed)?;
     let encoded = if canonical {
         radix_lir::sexp::encode_canonical(&program)
     } else {

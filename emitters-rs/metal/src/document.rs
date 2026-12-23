@@ -235,13 +235,25 @@ pub fn decode_kir_document(input: &str) -> Result<Vec<(Program, Target)>, Docume
 /// or the Metal printer refuses a program.
 pub fn emit_msl_module(input: &str, include_kir: bool) -> Result<String, EmitError> {
     let decoded = decode_kir_document(input)?;
+    emit_msl_programs(&decoded, include_kir)
+}
+
+/// Print one loadable Metal MSL library from already-decoded KIR programs.
+///
+/// # Errors
+///
+/// Returns [`EmitError`] if a target descriptor is not Metal or the Metal printer refuses a program.
+pub fn emit_msl_programs(
+    decoded: &[(Program, Target)],
+    include_kir: bool,
+) -> Result<String, EmitError> {
     let printer = MetalPrinter;
     let mut module = MetalModule::default();
     let mut text = String::new();
     for (program, descriptor) in decoded {
         if descriptor.kind != TargetKind::Metal {
             return Err(EmitError::Print {
-                program: program.name,
+                program: program.name.clone(),
                 error: PrintError::unsupported("target descriptor is not Metal", "metal"),
             });
         }
@@ -249,16 +261,16 @@ pub fn emit_msl_module(input: &str, include_kir: bool) -> Result<String, EmitErr
             text.push_str("// === KIR (");
             text.push_str(&program.name);
             text.push_str(") ===\n");
-            for line in radix_kir::dump::dump(&program).lines() {
+            for line in radix_kir::dump::dump(program).lines() {
                 text.push_str("// ");
                 text.push_str(line);
                 text.push('\n');
             }
         }
         printer
-            .print_into(&mut module, &program, &descriptor)
+            .print_into(&mut module, program, descriptor)
             .map_err(|error| EmitError::Print {
-                program: program.name,
+                program: program.name.clone(),
                 error,
             })?;
     }
@@ -286,15 +298,27 @@ pub fn emit_metal_document_with_taken(
     taken: &[String],
 ) -> Result<Vec<EmittedProgram>, EmitError> {
     let programs = decode_kir_document(input)?;
+    emit_metal_programs_with_taken(&programs, taken)
+}
+
+/// Emit Metal MSL for already-decoded KIR programs, disambiguating stage entry names against `taken`.
+///
+/// # Errors
+///
+/// Returns [`EmitError`] if the Metal printer refuses any program.
+pub fn emit_metal_programs_with_taken(
+    programs: &[(Program, Target)],
+    taken: &[String],
+) -> Result<Vec<EmittedProgram>, EmitError> {
     let printer = MetalPrinter;
     let mut emitted = Vec::with_capacity(programs.len());
     for (program, target) in programs {
         let output = if taken.is_empty() {
-            printer.print(&program, &target)
+            printer.print(program, target)
         } else {
             let mut module = MetalModule::with_taken_entries(taken.iter().cloned());
             printer
-                .print_into(&mut module, &program, &target)
+                .print_into(&mut module, program, target)
                 .map(|mut printed| {
                     printed.artifact = Artifact::Text(module.text());
                     printed
@@ -304,12 +328,11 @@ pub fn emit_metal_document_with_taken(
             program: program.name.clone(),
             error,
         })?;
-        let dispatch = radix_kir::DispatchRecord::new(&program, &output).map_err(|error| {
-            EmitError::Print {
+        let dispatch =
+            radix_kir::DispatchRecord::new(program, &output).map_err(|error| EmitError::Print {
                 program: program.name.clone(),
                 error: PrintError::internal(error.to_string(), "metal"),
-            }
-        })?;
+            })?;
         let msl = match output.artifact {
             Artifact::Text(text) => text,
             Artifact::Bytes(_) => {
@@ -320,10 +343,10 @@ pub fn emit_metal_document_with_taken(
             }
         };
         let entries = output.stages.iter().map(|s| s.entry.clone()).collect();
-        let kir_dump = radix_kir::dump::dump(&program);
+        let kir_dump = radix_kir::dump::dump(program);
         emitted.push(EmittedProgram {
-            name: program.name,
-            target_id: target.id.0,
+            name: program.name.clone(),
+            target_id: target.id.0.clone(),
             msl,
             dispatch,
             stages: output.stages,
@@ -359,6 +382,18 @@ pub fn emit_metal_module_with_taken(
     taken: &[String],
 ) -> Result<EmittedModule, EmitError> {
     let decoded = decode_kir_document(input)?;
+    emit_metal_module_programs_with_taken(&decoded, taken)
+}
+
+/// Emit one combined Metal MSL library from already-decoded KIR programs.
+///
+/// # Errors
+///
+/// Returns [`EmitError`] if a target descriptor is not Metal or the Metal printer refuses any program.
+pub fn emit_metal_module_programs_with_taken(
+    decoded: &[(Program, Target)],
+    taken: &[String],
+) -> Result<EmittedModule, EmitError> {
     let printer = MetalPrinter;
     let mut module = MetalModule::with_taken_entries(taken.iter().cloned());
     let mut programs = Vec::with_capacity(decoded.len());
@@ -366,30 +401,29 @@ pub fn emit_metal_module_with_taken(
     for (program, target) in decoded {
         if target.kind != TargetKind::Metal {
             return Err(EmitError::Print {
-                program: program.name,
+                program: program.name.clone(),
                 error: PrintError::unsupported("target descriptor is not Metal", "metal"),
             });
         }
         let kernel_start = module.kernel_count();
         let output = printer
-            .print_into(&mut module, &program, &target)
+            .print_into(&mut module, program, target)
             .map_err(|error| EmitError::Print {
                 program: program.name.clone(),
                 error,
             })?;
-        let dispatch = radix_kir::DispatchRecord::new(&program, &output).map_err(|error| {
-            EmitError::Print {
+        let dispatch =
+            radix_kir::DispatchRecord::new(program, &output).map_err(|error| EmitError::Print {
                 program: program.name.clone(),
                 error: PrintError::internal(error.to_string(), "metal"),
-            }
-        })?;
+            })?;
         let kernel_end = module.kernel_count();
         let entries: Vec<String> = output.stages.iter().map(|s| s.entry.clone()).collect();
         emitted_entries.extend(entries.iter().cloned());
         let isolated_msl = module.text_of(kernel_start..kernel_end);
         programs.push(EmittedModuleProgram {
-            name: program.name,
-            target_id: target.id.0,
+            name: program.name.clone(),
+            target_id: target.id.0.clone(),
             isolated_msl,
             dispatch,
             entries,

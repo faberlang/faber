@@ -114,11 +114,27 @@ impl From<EmitError> for BuildError {
 /// Returns `BuildError` if emission, compiler lookup, compilation, or I/O fails.
 pub fn build_c_document(input: &str) -> Result<BuiltArtifact, BuildError> {
     let emitted = emit_c_document(input)?;
+    compile_single_c_unit(emitted.code)
+}
+
+/// Emit and compile an already-decoded [`radix_hir_fhir::loaded::LoadedUnit`] into a native executable.
+///
+/// # Errors
+///
+/// Returns `BuildError` if emission, compiler lookup, compilation, or I/O fails.
+pub fn build_c_loaded_unit(
+    unit: &radix_hir_fhir::loaded::LoadedUnit,
+) -> Result<BuiltArtifact, BuildError> {
+    let emitted = crate::document::emit_c_loaded_unit(unit)?;
+    compile_single_c_unit(emitted.code)
+}
+
+fn compile_single_c_unit(code: String) -> Result<BuiltArtifact, BuildError> {
     let unit = CPackageUnitSource {
         file: "main.c".to_owned(),
         source: "main.fab".to_owned(),
         is_entry: true,
-        code: emitted.code,
+        code,
     };
     compile_and_link_units(&[unit])
 }
@@ -131,6 +147,20 @@ pub fn build_c_document(input: &str) -> Result<BuiltArtifact, BuildError> {
 /// or I/O fails.
 pub fn build_c_package_dir(dir: &Path) -> Result<BuiltArtifact, BuildError> {
     let emitted = emit_c_package_dir(dir)?;
+    compile_and_link_units(&emitted.units)
+}
+
+/// Emit, compile, and link an already-decoded `EmitterPackage` and its `LoadedUnit`s.
+///
+/// # Errors
+///
+/// Returns `BuildError` if package emission, compiler lookup, compilation, linking,
+/// or I/O fails.
+pub fn build_c_emitter_package(
+    package: &radix_hir_fhir::emitter_package::EmitterPackage,
+    units: &[radix_hir_fhir::loaded::LoadedUnit],
+) -> Result<BuiltArtifact, BuildError> {
+    let emitted = crate::package::emit_c_package(package, units)?;
     compile_and_link_units(&emitted.units)
 }
 

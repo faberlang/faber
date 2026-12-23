@@ -4,11 +4,15 @@ use faber_emitter_api::{
     EmitterError, EmitterInput, EmitterPayload, EmitterRefusal, EmitterRequest, EmitterVerb,
     InProcessEmitter, OutputFormat,
 };
+use radix_hir_fhir::HirArtifact;
+use radix_hir_fhir::emitter_package::EmitterPackage;
+use radix_hir_fhir::loaded::{LoadedUnit, reconstruct};
 
 use crate::document::decode_hir_document;
 use crate::node_artifact;
 use crate::package::{
-    emit_package_source, emit_single_unit, plan_package_modules, plan_single_unit,
+    emit_package_source, emit_package_source_units, emit_single_unit, plan_package_modules,
+    plan_package_modules_units, plan_single_unit,
 };
 use crate::protocol::{
     EXIT_BUILD_ERROR, EXIT_DATA_ERROR, EXIT_IO_ERROR, EXIT_TARGET_REFUSAL, EXIT_USAGE, Refusal,
@@ -21,6 +25,10 @@ pub struct Emitter;
 impl InProcessEmitter for Emitter {
     fn target(&self) -> &'static str {
         "ts"
+    }
+
+    fn supports_sealed_ir(&self) -> bool {
+        true
     }
 
     fn capabilities_json(&self) -> Result<String, EmitterError> {
@@ -68,6 +76,40 @@ fn run_emit(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError>
                 .map_err(|err| refusal_error(&Refusal::from_document_error(&err)))?;
             emit_single_unit(&unit).map_err(|r| refusal_error(&r))?
         }
+        EmitterInput::SealedIr(ir) => {
+            if let Some(unit) = ir.downcast_ref::<LoadedUnit>() {
+                emit_single_unit(unit).map_err(|r| refusal_error(&r))?
+            } else if let Some(artifact) = ir.downcast_ref::<HirArtifact>() {
+                let unit = reconstruct(artifact.clone()).map_err(|err| {
+                    refusal_error(&Refusal::from_document_error(
+                        &crate::document::DocumentError::from(err),
+                    ))
+                })?;
+                emit_single_unit(&unit).map_err(|r| refusal_error(&r))?
+            } else if let Some((package, units)) =
+                ir.downcast_ref::<(EmitterPackage, Vec<LoadedUnit>)>()
+            {
+                emit_package_source_units(package, units).map_err(|r| refusal_error(&r))?
+            } else if let Some((package, artifacts)) =
+                ir.downcast_ref::<(EmitterPackage, Vec<HirArtifact>)>()
+            {
+                let units = artifacts
+                    .iter()
+                    .cloned()
+                    .map(reconstruct)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| {
+                        refusal_error(&Refusal::from_document_error(
+                            &crate::document::DocumentError::from(err),
+                        ))
+                    })?;
+                emit_package_source_units(package, &units).map_err(|r| refusal_error(&r))?
+            } else {
+                return Err(refusal_error(&Refusal::usage(
+                    "`ts` sealed IR requires `LoadedUnit`, `HirArtifact`, or `(EmitterPackage, Vec<HirArtifact>)`",
+                )));
+            }
+        }
     };
 
     let rendered = match request.options.output_format {
@@ -99,6 +141,40 @@ fn run_build(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError
             let unit = decode_hir_document(doc)
                 .map_err(|err| refusal_error(&Refusal::from_document_error(&err)))?;
             plan_single_unit(&unit).map_err(|r| refusal_error(&r))?
+        }
+        EmitterInput::SealedIr(ir) => {
+            if let Some(unit) = ir.downcast_ref::<LoadedUnit>() {
+                plan_single_unit(unit).map_err(|r| refusal_error(&r))?
+            } else if let Some(artifact) = ir.downcast_ref::<HirArtifact>() {
+                let unit = reconstruct(artifact.clone()).map_err(|err| {
+                    refusal_error(&Refusal::from_document_error(
+                        &crate::document::DocumentError::from(err),
+                    ))
+                })?;
+                plan_single_unit(&unit).map_err(|r| refusal_error(&r))?
+            } else if let Some((package, units)) =
+                ir.downcast_ref::<(EmitterPackage, Vec<LoadedUnit>)>()
+            {
+                plan_package_modules_units(package, units).map_err(|r| refusal_error(&r))?
+            } else if let Some((package, artifacts)) =
+                ir.downcast_ref::<(EmitterPackage, Vec<HirArtifact>)>()
+            {
+                let units = artifacts
+                    .iter()
+                    .cloned()
+                    .map(reconstruct)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| {
+                        refusal_error(&Refusal::from_document_error(
+                            &crate::document::DocumentError::from(err),
+                        ))
+                    })?;
+                plan_package_modules_units(package, &units).map_err(|r| refusal_error(&r))?
+            } else {
+                return Err(refusal_error(&Refusal::usage(
+                    "`ts` sealed IR requires `LoadedUnit`, `HirArtifact`, or `(EmitterPackage, Vec<HirArtifact>)`",
+                )));
+            }
         }
     };
 

@@ -143,6 +143,18 @@ fn load_confined_package(dir: &Path) -> Result<(EmitterPackage, Vec<LoadedUnit>)
 /// Returns a structured [`Refusal`] when loading fails or when multiple modules are present.
 pub fn emit_package_single_stream(dir: &Path) -> Result<String, Refusal> {
     let (package, units) = load_confined_package(dir)?;
+    emit_package_single_stream_units(&package, &units)
+}
+
+/// Emit an already-decoded `EmitterPackage` and its `LoadedUnit`s as a single Python stream.
+///
+/// # Errors
+///
+/// Returns a structured [`Refusal`] when multiple modules are present or emission fails.
+pub fn emit_package_single_stream_units(
+    package: &EmitterPackage,
+    units: &[LoadedUnit],
+) -> Result<String, Refusal> {
     if package.modules.len() > 1 {
         return Err(Refusal::new(
             "target_refusal",
@@ -154,7 +166,7 @@ pub fn emit_package_single_stream(dir: &Path) -> Result<String, Refusal> {
             ),
         ));
     }
-    let entry_idx = find_entry_index(&package)?;
+    let entry_idx = find_entry_index(package)?;
     if let Some(msg) = first_provider_failure(&units[entry_idx].provider_units) {
         return Err(Refusal::new(
             "hir_codec",
@@ -176,12 +188,25 @@ pub fn emit_package_single_stream(dir: &Path) -> Result<String, Refusal> {
 /// source-root sibling modules, provider load failures, or codegen refusals.
 pub fn build_package_files(dir: &Path) -> Result<PackageFilesBundle, Refusal> {
     let (package, units) = load_confined_package(dir)?;
-    let entry_idx = find_entry_index(&package)?;
+    build_package_files_units(&package, &units)
+}
 
-    check_module_file_collisions(&package, entry_idx)?;
-    reject_source_root_modules(&package, entry_idx)?;
+/// Assemble an already-decoded `EmitterPackage` and its `LoadedUnit`s into a `package_files_v1` bundle.
+///
+/// # Errors
+///
+/// Returns a structured [`Refusal`] on missing entry, module path collisions,
+/// source-root sibling modules, provider load failures, or codegen refusals.
+pub fn build_package_files_units(
+    package: &EmitterPackage,
+    units: &[LoadedUnit],
+) -> Result<PackageFilesBundle, Refusal> {
+    let entry_idx = find_entry_index(package)?;
 
-    for unit in &units {
+    check_module_file_collisions(package, entry_idx)?;
+    reject_source_root_modules(package, entry_idx)?;
+
+    for unit in units {
         if let Some(msg) = first_provider_failure(&unit.provider_units) {
             return Err(Refusal::new(
                 "hir_codec",

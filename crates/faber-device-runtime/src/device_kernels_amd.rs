@@ -66,26 +66,117 @@ mod protocol {
     ) -> Result<String, InvokeError> {
         #[cfg(feature = "test-device")]
         if super::replay::active() {
-            return invoke_at(
+            return invoke_at_payload(
                 &super::replay::path(),
                 profile,
-                document,
+                Payload::Document(document),
                 mode,
                 batch_size,
                 metrics,
             );
         }
-        let path = {
-            let _timer = crate::receipt::PhaseTimer::start(&mut metrics.discovery_capability_ns);
-            discover("amd").map_err(InvokeError::MissingPlugin)?
-        };
-        invoke_at(&path, profile, document, mode, batch_size, metrics)
+        let path = resolve_amd_path(metrics)?;
+        invoke_at_payload(
+            &path,
+            profile,
+            Payload::Document(document),
+            mode,
+            batch_size,
+            metrics,
+        )
+    }
+
+    pub(super) fn invoke_programs(
+        profile: &str,
+        programs: &[(radix_kir::Program, radix_kir::Target)],
+        mode: Mode<'_>,
+        metrics: &mut crate::receipt::KirEmitterMetrics,
+    ) -> Result<String, InvokeError> {
+        #[cfg(feature = "test-device")]
+        if super::replay::active() {
+            let document = encode_amd_document(programs, metrics)?;
+            return invoke_at_payload(
+                &super::replay::path(),
+                profile,
+                Payload::Document(document),
+                mode,
+                programs.len(),
+                metrics,
+            );
+        }
+        let path = resolve_amd_path(metrics)?;
+        if faber_emitter_protocol::in_process_emitter(&path).is_some_and(
+            faber_emitter_protocol::faber_emitter_api::InProcessEmitter::supports_sealed_ir,
+        ) {
+            let owned = programs.to_vec();
+            return invoke_at_payload(
+                &path,
+                profile,
+                Payload::Sealed(&owned),
+                mode,
+                programs.len(),
+                metrics,
+            );
+        }
+        let document = encode_amd_document(programs, metrics)?;
+        invoke_at_payload(
+            &path,
+            profile,
+            Payload::Document(document),
+            mode,
+            programs.len(),
+            metrics,
+        )
+    }
+
+    fn resolve_amd_path(
+        metrics: &mut crate::receipt::KirEmitterMetrics,
+    ) -> Result<std::path::PathBuf, InvokeError> {
+        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.discovery_capability_ns);
+        discover("amd").map_err(InvokeError::MissingPlugin)
+    }
+
+    fn encode_amd_document(
+        programs: &[(radix_kir::Program, radix_kir::Target)],
+        metrics: &mut crate::receipt::KirEmitterMetrics,
+    ) -> Result<String, InvokeError> {
+        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
+        let doc = if programs.len() == 1 {
+            radix_kir::program_codec::encode_program(&programs[0].0, &programs[0].1)
+        } else {
+            radix_kir::program_codec::encode_programs(programs)
+        }
+        .map_err(|error| InvokeError::Other(error.to_string()))?;
+        Ok(format!("+++ sexp kir\n{doc}\n"))
+    }
+
+    enum Payload<'a> {
+        Document(String),
+        Sealed(&'a Vec<(radix_kir::Program, radix_kir::Target)>),
     }
 
     pub fn invoke_at(
         path: &Path,
         profile: &str,
         document: String,
+        mode: Mode<'_>,
+        batch_size: usize,
+        metrics: &mut crate::receipt::KirEmitterMetrics,
+    ) -> Result<String, InvokeError> {
+        invoke_at_payload(
+            path,
+            profile,
+            Payload::Document(document),
+            mode,
+            batch_size,
+            metrics,
+        )
+    }
+
+    fn invoke_at_payload(
+        path: &Path,
+        profile: &str,
+        payload: Payload<'_>,
         mode: Mode<'_>,
         batch_size: usize,
         metrics: &mut crate::receipt::KirEmitterMetrics,
@@ -126,9 +217,19 @@ mod protocol {
                 amd_device_libs,
                 ..faber_emitter_protocol::faber_emitter_api::EmitterOptions::default()
             };
-            let request =
-                faber_emitter_protocol::faber_emitter_api::EmitterRequest::emit_document(&document)
-                    .with_options(options);
+            let request = match &payload {
+                Payload::Document(document) => {
+                    faber_emitter_protocol::faber_emitter_api::EmitterRequest::emit_document(
+                        document,
+                    )
+                }
+                Payload::Sealed(programs) => {
+                    faber_emitter_protocol::faber_emitter_api::EmitterRequest::emit_sealed_ir(
+                        *programs,
+                    )
+                }
+            }
+            .with_options(options);
             return match emitter.execute(request) {
                 Ok(payload) => {
                     String::from_utf8(payload.bytes).map_err(|e| InvokeError::Other(e.to_string()))
@@ -160,6 +261,11 @@ mod protocol {
                 }
             };
         }
+        let Payload::Document(document) = payload else {
+            return Err(InvokeError::Other(
+                "external AMD emitter requires text KIR document".to_owned(),
+            ));
+        };
         let mut args = vec!["emit".to_owned()];
         match mode {
             Mode::LlvmJson => {
@@ -406,13 +512,8 @@ pub fn print_llvm_with_metrics(
     metrics: &mut crate::receipt::KirEmitterMetrics,
 ) -> Result<Printed, PrintError> {
     radix_kir::printer::admit(program, target, target.kind, "amd")?;
-    let document = {
-        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
-        let doc = radix_kir::program_codec::encode_program(program, target)
-            .map_err(|error| PrintError::internal(error.to_string(), "amd"))?;
-        format!("+++ sexp kir\n{doc}\n")
-    };
-    let text = protocol::invoke(&target.id.0, document, protocol::Mode::LlvmJson, 1, metrics)
+    let single = [(program.clone(), target.clone())];
+    let text = protocol::invoke_programs(&target.id.0, &single, protocol::Mode::LlvmJson, metrics)
         .map_err(|error| refusal_to_print_error(program, target, error))?;
     let _timer = crate::receipt::PhaseTimer::start(&mut metrics.response_parse_validate_ns);
     let [reply]: [LlvmResponse; 1] = serde_json::from_str(&text).map_err(|error| {
@@ -433,13 +534,8 @@ fn print_binary_with_metrics(
     metrics: &mut crate::receipt::KirEmitterMetrics,
 ) -> Result<Printed, PrintError> {
     radix_kir::printer::admit(program, target, target.kind, "amd")?;
-    let document = {
-        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
-        let doc = radix_kir::program_codec::encode_program(program, target)
-            .map_err(|error| PrintError::internal(error.to_string(), "amd"))?;
-        format!("+++ sexp kir\n{doc}\n")
-    };
-    let text = protocol::invoke(&target.id.0, document, mode, 1, metrics)
+    let single = [(program.clone(), target.clone())];
+    let text = protocol::invoke_programs(&target.id.0, &single, mode, metrics)
         .map_err(|error| refusal_to_print_error(program, target, error))?;
     let _timer = crate::receipt::PhaseTimer::start(&mut metrics.response_parse_validate_ns);
     let [reply]: [HsacoResponse; 1] = serde_json::from_str(&text).map_err(|error| {

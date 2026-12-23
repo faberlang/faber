@@ -3,7 +3,7 @@
 pub mod document;
 pub mod protocol;
 
-use document::{TargetArch, compile_for_target};
+use document::{TargetArch, compile_for_target, compile_program_for_target};
 use isa_aarch64::OptLevel;
 use radix_lir::{EntryKind, Ty};
 use std::fs;
@@ -24,7 +24,24 @@ pub fn build_executable_bytes_for_target(
 ) -> Result<Vec<u8>, String> {
     let (program, compiled) =
         compile_for_target(lir_document, arch, opt).map_err(|e| e.to_string())?;
+    link_compiled_executable(&program, &compiled, arch)
+}
 
+/// Compile and link a standalone native executable from an already-decoded [`radix_lir::Program`].
+pub fn build_executable_bytes_from_program(
+    program: &radix_lir::Program,
+    arch: TargetArch,
+    opt: OptLevel,
+) -> Result<Vec<u8>, String> {
+    let compiled = compile_program_for_target(program, arch, opt).map_err(|e| e.to_string())?;
+    link_compiled_executable(program, &compiled, arch)
+}
+
+fn link_compiled_executable(
+    program: &radix_lir::Program,
+    compiled: &document::CompiledOutput,
+    arch: TargetArch,
+) -> Result<Vec<u8>, String> {
     let dir = tempfile::tempdir().map_err(|e| format!("tempdir: {e}"))?;
     let obj_path = dir.path().join("program.o");
     let shim_path = dir.path().join("shim.c");
