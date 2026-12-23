@@ -12,8 +12,10 @@ Compare matching scalar types, allowing a checked literal at the operand width. 
 support ordering and equality. Booleans and text support equality and inequality.
 Parentheses retain grouping when a comparison occurs inside another
 expression. An unknown operator is a refusal, since substituting target
-arithmetic could change overflow or conversion behavior. A product consumed by remainder uses the exact
-residue helper. Operands of checked stores are evaluated in their lexical
+arithmetic could change overflow or conversion behavior. A product consumed by remainder uses direct
+i64 multiplication only when both operands resolve to parameters whose full declared domains fit.
+Locals are not used as evidence, and loop binders have i64 Blood carriers that need not preserve
+their HIR widths. Other products use the exact residue helper. Operands of checked stores are evaluated in their lexical
 block. An unsupported wide intermediate is refused before output.
 
 +++ faber
@@ -254,6 +256,12 @@ fn operand(sexp.Tree tree, signed node, ExpressionScope ctx) → string ⇥ stri
     return render(tree, node, ctx.items, ctx.params, ctx.locals)
 }
 
+fn bounded_parameter(sexp.Tree tree, signed node, ExpressionScope ctx) → bool ⇥ string {
+    let _ path ← hir.payload(tree, node)
+    let _ id ← hir.identity(tree, hir.child(tree, path, 1), "hir-synthetic")
+    return parameter_exists(tree, ctx.params, id, value_types.expression(tree, node))
+}
+
 fn quotient_or_remainder(sexp.Tree tree, signed body, ExpressionScope ctx, bool stored) → string ⇥ string {
     let _ left ← hir.child(tree, body, 2)
     let _ right ← hir.child(tree, body, 3)
@@ -262,6 +270,13 @@ fn quotient_or_remainder(sexp.Tree tree, signed body, ExpressionScope ctx, bool 
     let _ divisor ← operand(tree, right, ctx)
 
     if op ≡ "mod" and hir.tagged(tree, numerator, "binary", 4) and hir.atom_text(tree, hir.child(tree, numerator, 1)) ≡ "mul" {
+        if arithmetic.bounded_product(tree, left) and bounded_parameter(tree, hir.child(tree, numerator, 2), ctx) and bounded_parameter(tree, hir.child(tree, numerator, 3), ctx) {
+            let _ a ← render(tree, hir.child(tree, numerator, 2), ctx.items, ctx.params, ctx.locals)
+            let _ b ← render(tree, hir.child(tree, numerator, 3), ctx.items, ctx.params, ctx.locals)
+            let _ product ← evaluation.binary("(§).to_i64()"(a), "(§).to_i64()"(b), "i64", "*")
+            return evaluation.call("faber_remainder", [product, divisor], ["i64", "i64"])
+        }
+
         if arithmetic.kind(tree, left) ≢ "i128" then throw "unsupported product width"
 
         let _ a ← operand(tree, hir.child(tree, numerator, 2), ctx)
@@ -463,6 +478,24 @@ describe "Blood scalar references" {
             let list<signed> hidden ← []
             assert (expr.render(tree, value, -1, -1, visible) ⊥ "") ≡ "l_9"
             assert (expr.render(tree, value, -1, -1, hidden) ⊥ "refused") ≡ "refused"
+        }
+        catch err { panic sexp.describe(err) }
+    }
+    test "product proof validates binding types before direct multiplication" {
+        do {
+            let _ doc ← «(artifact (type-table (types (primitive int) (sized-numeric int i32) (sized-numeric int i64))) (parameters (parameter (def hir-synthetic 1) "a" 2 owned #false #false #nil (span 0 1)) (parameter (def hir-synthetic 2) "b" 1 owned #false #false #nil (span 0 1)) (parameter (def hir-synthetic 3) "m" 2 owned #false #false #nil (span 0 1))) (expression 1 (span 0 1) 2 (binary mod (expression 2 (span 0 1) 0 (binary mul (expression 3 (span 0 1) 1 (path (def hir-synthetic 1))) (expression 4 (span 0 1) 1 (path (def hir-synthetic 2))))) (expression 5 (span 0 1) 2 (path (def hir-synthetic 3))))))»
+            let _ tree ← sexp.parse(doc)
+            let _ params ← hir.child(tree, tree.root, 2)
+            let _ value ← hir.child(tree, tree.root, 3)
+            let list<signed> locals ← []
+            assert (expr.render(tree, value, -1, params, locals) ⊥ "refused") ≡ "refused"
+            let _ valid ← sexp.parse(doc.replace(«"a" 2 owned», «"a" 1 owned»))
+            let _ code ← expr.render(valid, hir.child(valid, valid.root, 3), -1, hir.child(valid, valid.root, 2), locals) ⊥ "refused"
+            assert code.contains("(p_1).to_i64()")
+            assert code.contains("operand_a * operand_b")
+            assert code.contains("faber_remainder(")
+            assert ¬ code.contains("faber_mul_mod(")
+            assert (expr.render(valid, hir.child(valid, valid.root, 3), -1, -1, locals) ⊥ "refused") ≡ "refused"
         }
         catch err { panic sexp.describe(err) }
     }

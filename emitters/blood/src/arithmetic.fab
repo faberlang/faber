@@ -9,7 +9,10 @@ an ordinary signed 64-bit cell, a checked Blood operation has the same
 success domain. This argument fails if another operation consumes the
 intermediate. Refuse that tree unless a dedicated lowering covers it.
 
-For a product consumed by remainder, use the exact residue helper. A
+For two resolved fixed-width paths of at most 32 bits, except two unsigned
+32-bit paths, the complete product domain fits in signed 64 bits. The caller
+must verify each path against its declared binding before using this proof.
+Other products consumed by remainder use the exact residue helper. A
 remainder by a small positive constant may be assigned a narrow unsigned
 type by the compiler. The expression can feed a larger addition directly
 when the bound is checked against that constant. This is distinct from
@@ -24,6 +27,36 @@ import from "./scalar"
 @ public
 fn kind(sexp.Tree tree, signed node) → string ⇥ string {
     return widths.classify(tree, hir.child(tree, node, 3))
+}
+
+@ public
+fn bounded_product(sexp.Tree tree, signed node) → bool ⇥ string {
+    let _ result ← kind(tree, node)
+
+    if result ∉ ["exact-int", "i64", "u64"] then return false
+
+    let _ body ← hir.payload(tree, node)
+
+    if ¬ hir.tagged(tree, body, "binary", 4) or hir.atom_text(tree, hir.child(tree, body, 1)) ≢ "mul" {
+        return false
+    }
+
+    let _ left ← hir.child(tree, body, 2)
+    let _ right ← hir.child(tree, body, 3)
+
+    if ¬ hir.tagged(tree, hir.payload(tree, left), "path", 2) or ¬ hir.tagged(tree, hir.payload(tree, right), "path", 2) {
+        return false
+    }
+
+    let _ a ← kind(tree, left)
+    let _ b ← kind(tree, right)
+    let _ supported ← ["i8", "i16", "i32", "u8", "u16", "u32"]
+
+    if result ≡ "u64" and (a.starts_with("i") or b.starts_with("i")) {
+        return false
+    }
+
+    return a ∈ supported and b ∈ supported and ¬ (a ≡ "u32" and b ≡ "u32")
 }
 
 @ public
@@ -138,6 +171,47 @@ fn conversion_fault(sexp.Tree tree, signed item) → bool ⇥ string {
 }
 
 +++ faber test
+import from "norma:sexp"
+import from "./arithmetic" let arithmetic
+
+fn product_is_bounded(string a, string b, string result) → bool {
+    let _ doc ← "(artifact (type-table (types (sized-numeric int §) (sized-numeric int §) §)) (expression 0 (span 0 1) 2 (binary mul (expression 1 (span 0 1) 0 (path (def hir-synthetic 1))) (expression 2 (span 0 1) 1 (path (def hir-synthetic 2))))))"(a, b, result)
+    do {
+        let _ tree ← sexp.parse(doc)
+        return arithmetic.bounded_product(tree, sexp.kid_at(tree, tree.root, 2))
+    }
+    catch err { return false }
+}
+
+test "product proof uses complete operand domains" {
+    assert product_is_bounded("i32", "i32", "(primitive int)")
+    assert product_is_bounded("i32", "u32", "(sized-numeric int i64)")
+    assert product_is_bounded("u32", "u16", "(primitive int)")
+    assert product_is_bounded("u32", "u16", "(sized-numeric int u64)")
+    assert ¬ product_is_bounded("i32", "u16", "(sized-numeric int u64)")
+    assert ¬ product_is_bounded("u32", "u32", "(primitive int)")
+    assert ¬ product_is_bounded("i64", "i32", "(primitive int)")
+    assert ¬ product_is_bounded("i32", "i32", "(sized-numeric int i8)")
+    assert ¬ product_is_bounded("i256", "i32", "(primitive int)")
+}
+
+test "signed and wide products retain divisor-signed remainder" {
+    let i32 a ← -2147483648
+    let i32 b ← 2147483647
+    let i64 wide ← 4000000000
+    assert (a * b) % 1009 ≡ 600
+    assert (a * b) % -1009 ≡ -409
+    assert (a * a) % -1 ≡ 0
+    assert (wide * wide) % 1009 ≡ 213
+}
+
+test "bounded product remainder rejects zero" expect_failure {
+    let i32 a ← 1
+    let i32 b ← 2
+    let i64 divisor ← 0
+    let i64 ? ← (a * b) % divisor
+}
+
 test "i64 store boundaries are exact" {
     let i64 maximum ← 9223372036854775807
     let i64 minimum ← -9223372036854775808

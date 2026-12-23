@@ -7,6 +7,8 @@ The HIR string payload retains Faber escape spellings. Translate only the
 verified escape subset and reject other escaped forms. Blood uses dollar
 interpolation, so every literal dollar is doubled. Preserve UTF-8 text without
 normalization. Views and indexing remain unsupported.
+The first UTF-8 byte is read as an unsigned eight-bit value before checking
+the ASCII control boundary; multibyte leading bytes are therefore retained.
 
 +++ faber
 import from "norma:sexp"
@@ -37,7 +39,7 @@ fn plain(string ch) → string ⇥ string {
 
     if bytes.length() ≡ 0 then throw "unsupported text character"
 
-    if bytes[0] ↦ signed ≺ 32 then throw "unsupported text character"
+    if bytes[0] ↦ u8 ≺ 32 then throw "unsupported text character"
 
     return ch
 }
@@ -107,6 +109,11 @@ fn refuses(string value) → bool {
     catch err { return true }
 }
 
+fn ascii_byte(u8 value) → string {
+    let list<b8> bytes ← [value ↦ b8]
+    return bytes ↦ string ⊥ ""
+}
+
 describe "Blood text literals" {
     test "escapes quotes, dollars and UTF-8 without normalization" {
         assert quoted("") ≡ «""»
@@ -118,6 +125,16 @@ describe "Blood text literals" {
         assert quoted("a\\nb\\tc\\\\d") ≡ «"a\nb\tc\\d"»
         assert refuses("\\q")
         assert refuses("trailing\\")
+    }
+    test "checks the ASCII control boundary after handling whitespace" {
+        assert refuses(ascii_byte(0))
+        assert refuses(ascii_byte(8))
+        assert quoted(ascii_byte(9)) ≡ «"\t"»
+        assert quoted(ascii_byte(10)) ≡ «"\n"»
+        assert quoted(ascii_byte(13)) ≡ «"\r"»
+        assert refuses(ascii_byte(31))
+        assert quoted(ascii_byte(32)) ≡ «" "»
+        assert quoted(ascii_byte(127)) ≡ «"» + ascii_byte(127) + «"»
     }
 }
 

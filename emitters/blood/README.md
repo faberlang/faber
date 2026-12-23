@@ -63,6 +63,18 @@ storing the square in a machine integer. Other unproved wide expression
 trees are refused. Source and target can report different diagnostics on
 a failing operation.
 
+For a product immediately consumed by remainder, the emitter can use direct
+i64 multiplication when both operands are resolved parameters whose full
+declared domains fit: signed or unsigned widths through 32 bits, except two
+u32 operands. It widens both operands before multiplying and retains the
+divisor-signed remainder and zero-divisor trap. For example, the
+[signed endpoint fixture](tests/fixtures/numeric/bounded_product_positive.fab)
+prints `600`; the [u32 by u16 fixture](tests/fixtures/numeric/bounded_unsigned.fab)
+prints `504`. The emitter validates parameter identities and types; it does
+not infer bounds from callers, locals or loop binders. Unproved supported i64
+products use the exact helper; unsupported widths, including a full-domain
+u32 by u32 product, are refused.
+
 ### Ownership boundaries
 
 Faber class bindings can share storage. Assigning one mutable record to
