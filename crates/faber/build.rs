@@ -11,7 +11,7 @@
 //!
 //! It embeds the runtime support sources (`runtime/*`, `crates/radix-abi`)
 //! so an installed binary can materialize a path-dependency root, and the
-//! Norma library (`lib/norma` source, locale packs and manifests) so an
+//! Norma library (`native/norma` source, locale packs and manifests) so an
 //! installed binary resolves `norma:*` without a checkout.
 //!
 //! With the `prebuilt-clif-runtime` feature
@@ -440,13 +440,13 @@ const RUNTIME_ROOTS: &[&str] = &[
     "runtime/rust",
     "crates/radix-abi",
     "crates/faber-leaf",
-    "lib/norma/src",
-    "lib/norma/locale",
+    "native/norma/src",
+    "native/norma/locale",
 ];
 
 /// Repository-relative single files the binary carries (Norma manifests the
 /// library resolver reads).
-const RUNTIME_FILES: &[&str] = &["lib/norma/faber.toml", "lib/norma/cista.toml"];
+const RUNTIME_FILES: &[&str] = &["native/norma/faber.toml", "native/norma/cista.toml"];
 
 /// Write `runtime_embedded.rs`: `EMBEDDED_RUNTIME` (sorted repo-relative path
 /// and `include_bytes!` of the file) and `EMBEDDED_RUNTIME_DIGEST` (FNV-1a 64
@@ -480,7 +480,7 @@ fn embed_runtime(repo_root: &Path, out_dir: &Path) {
             digest = digest.wrapping_mul(0x0000_0100_0000_01b3);
         }
     };
-    // Substitute stamped OUT_DIR copies for tracked lib/norma/src/**/*.fab so
+    // Substitute stamped OUT_DIR copies for tracked native/norma/src/**/*.fab so
     // materialized embedded Norma carries fresh sexp sections; tracked sources
     // in the checkout are never mutated.
     let mut entries: Vec<(String, PathBuf)> = Vec::new();
@@ -491,7 +491,7 @@ fn embed_runtime(repo_root: &Path, out_dir: &Path) {
             .to_str()
             .expect("utf-8 runtime path")
             .replace('\\', "/");
-        if relative.starts_with("lib/norma/src/") && relative.ends_with(".fab") {
+        if relative.starts_with("native/norma/src/") && relative.ends_with(".fab") {
             continue;
         }
         entries.push((relative, file.clone()));
@@ -504,7 +504,10 @@ fn embed_runtime(repo_root: &Path, out_dir: &Path) {
             .strip_prefix(&stamped_norma_src)
             .expect("stamped norma file");
         entries.push((
-            format!("lib/norma/src/{}", rel.to_string_lossy().replace('\\', "/")),
+            format!(
+                "native/norma/src/{}",
+                rel.to_string_lossy().replace('\\', "/")
+            ),
             file,
         ));
     }
@@ -567,16 +570,16 @@ fn embed_runtime(repo_root: &Path, out_dir: &Path) {
     write_if_changed(&target, generated.as_bytes());
 }
 
-/// Precompile `lib/norma/src/**/*.fab` into `OUT_DIR/norma-precompiled/src`
+/// Precompile `native/norma/src/**/*.fab` into `OUT_DIR/norma-precompiled/src`
 /// with fresh policy-neutral `+++ sexp hir` (and eligible `+++ sexp mir`)
 /// sections. Returns the stamped src dir. Never writes tracked sources.
 fn precompile_embedded_norma(repo_root: &Path, out_dir: &Path) -> PathBuf {
-    let norma_root = repo_root.join("lib/norma");
+    let norma_root = repo_root.join("native/norma");
     for watched in [
         norma_root.join("faber.toml"),
         norma_root.join("cista.toml"),
         norma_root.join("src"),
-        repo_root.join("lib/norma/locale"),
+        repo_root.join("native/norma/locale"),
     ] {
         println!("cargo:rerun-if-changed={}", watched.display());
     }
@@ -629,11 +632,11 @@ fn precompile_embedded_norma(repo_root: &Path, out_dir: &Path) -> PathBuf {
     fs::create_dir_all(&out_src)
         .unwrap_or_else(|err| panic!("create {}: {err}", out_src.display()));
     let report = radix_program::norma_precompile::precompile_norma_sources(
-        &repo_root.join("lib"),
+        &repo_root.join("native"),
         &out_src,
         &en_pack,
     )
-    .unwrap_or_else(|err| panic!("precompile embedded lib/norma: {err}"));
+    .unwrap_or_else(|err| panic!("precompile embedded native/norma: {err}"));
     write_if_changed(&norma_stamp_path, norma_stamp.as_bytes());
     println!(
         "cargo:warning=norma precompiled: {} modules, {} with +++ sexp mir",

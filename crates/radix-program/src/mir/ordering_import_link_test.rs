@@ -16,7 +16,7 @@ fn check_case(relative: &str) {
         .unwrap();
     let entry = src.join("main.fab");
     std::fs::write(&entry, format!("+++\nlocale = \"en\"\n+++\n{source}")).unwrap();
-    let config = Config::default().with_library_home(root.join("lib"));
+    let config = Config::default().with_library_home(root.join("native"));
     with_check_lowered_package_mir(
         &config,
         &entry,

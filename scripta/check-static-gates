@@ -65,7 +65,7 @@
 # | check-radix-self-contained        | yes               | member paths, cargo metadata, no outside path in tracked files, crate direction |
 # | check-radix-self-contained-test.py| yes               | fixture tests for the gate rules and allow marker |
 # | check-lock-resolution(-test.py)   | yes               | cargo metadata --locked resolves every tracked Cargo.lock root (no build, ~1 s) |
-# | check-ecosystem-gates             | yes               | in-tree lib/norma/src, grammar/            |
+# | check-ecosystem-gates             | yes               | in-tree native/norma/src, grammar/            |
 # | check-norma-kir-import-closure-test.py | yes          | fixture tests for the KIR import guard |
 # | check-housekeeping --static       | yes               | §7 static housekeeping gates               |
 # | runpod/free_default.py            | yes               | default-stage manifest vs executed scripts |
@@ -274,7 +274,7 @@ gate ./scripta/check-corpus-expected
 # Sidecar fold: the layout, refusals and idempotence of scripta/fold-sidecars, and
 # no `.expected` / `.stdin` / `stdin.txt` sidecar of a Faber program left in the corpus roots.
 gate python3 scripta/fold-sidecars-test.py
-gate python3 scripta/fold-sidecars --check corpus corpus/product lib/norma crates native
+gate python3 scripta/fold-sidecars --check corpus corpus/product crates native
 # Fixture test for the check/target agreement ratchet (scripta/check-target-
 # sweep, a corpus-lane gate that needs a built faber and is run on demand;
 # this companion proves its counting and ratchet mechanics with a stub faber).
@@ -305,7 +305,7 @@ gate python3 scripta/check-toolchain-test-list
 gate python3 scripta/check-fault-registry-test.py
 # The audit covers Norma's I/O faults and the language-owned built-in
 # families (docs/design/built-in-error-codes.md, approved 2026-11-25).
-gate python3 scripta/check-fault-registry.py --faults lib/norma/src/fault.fab --faults runtime/faults.fab
+gate python3 scripta/check-fault-registry.py --faults native/norma/src/fault.fab --faults runtime/faults.fab
 gate python3 scripta/check-diagnostic-registry-test.py
 # Central compiler diagnostic code registry ([EWI]nnnn, docs/design/standardized-diagnostic-codes.md).
 gate python3 scripta/check-diagnostic-registry.py

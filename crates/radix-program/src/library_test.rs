@@ -903,6 +903,21 @@ fn resolve_norma_uses_in_tree_after_embedded_cache_failure() {
     assert!(module.interface_path.exists());
 }
 
+#[test]
+fn in_tree_fallback_resolves_both_norma_spellings_but_not_native_siblings() {
+    let resolver = LibraryResolver::with_optional_home(None);
+    let norma = resolver.resolve("norma:console").unwrap().unwrap();
+    let faber = resolver.resolve("faber:console").unwrap().unwrap();
+    assert_eq!(norma.interface_path, faber.interface_path);
+    assert!(
+        norma
+            .interface_path
+            .ends_with("native/norma/src/console.fab")
+    );
+    assert!(resolver.resolve("radix-target:target").is_err());
+    assert!(resolver.resolve("radix_target:target").is_err());
+}
+
 fn write_en_fab_file(path: &Path, body: &str) {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).expect("create parent");

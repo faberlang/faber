@@ -9,7 +9,7 @@
 //! inputs must serialize that policy change with compilation. Manifest probing reads files and
 //! silently treats read/parse/key failures as no selection, stopping at the nearest manifest.
 //! Embedded fallback can materialize support files in the runtime cache and returns `None` if that
-//! fails or lacks `lib/norma`. No diagnostics or processes are launched here. Package compilation
+//! fails or lacks `native/norma`. No diagnostics or processes are launched here. Package compilation
 //! receives these choices through `default_library_resolver`; standalone module commands can
 //! install the same fallback into the shared setting. Provider identity, manifest availability,
 //! and root selection are independent reports: a `src` fallback can exist without a recognized
@@ -112,7 +112,7 @@ impl LibraryAvailability {
 }
 
 /// Build a resolver from the ambient library home: the configured home (`--library-home` / `[paths]
-/// library_home`), or the embedded `lib/` (holds `norma/`).
+/// library_home`), or the embedded `native/` (holds `norma/`).
 ///
 /// Captures the current optional path; later changes to the shared setting do not update this
 /// resolver. Dependency declarations and package locks are attached by package orchestration,
@@ -292,7 +292,7 @@ fn manifest_paths_library_home(manifest: &Path) -> Option<PathBuf> {
 /// Resolve the ambient provider-parent directory with provenance for doctor/check-library output.
 ///
 /// A configured path wins unchanged, even if missing. Otherwise this may materialize the embedded
-/// runtime cache. `None` means fallback materialization failed or did not yield `lib/norma`. Does
+/// runtime cache. `None` means fallback materialization failed or did not yield `native/norma`. Does
 /// not install the fallback into the shared setting or emit a diagnostic. This checks only the
 /// fallback's directory shape: embedded cache reuse does not revalidate each source file.
 pub fn resolved_library_home() -> Option<ResolvedLibraryHome> {
@@ -382,11 +382,11 @@ pub fn managed_library_home_from(home: Option<&Path>, exe: Option<&Path>) -> Opt
     legacy_libs.is_dir().then_some(legacy_libs)
 }
 
-/// `lib/` under the materialized runtime root, preserving any cache extraction failure.
+/// `native/` under the materialized runtime root, preserving any cache extraction failure.
 fn try_embedded_library_home() -> Result<Option<PathBuf>, EmbeddedCacheError> {
     match try_embedded_runtime_root() {
         Ok(root) => {
-            let embedded = root.join("lib");
+            let embedded = root.join("native");
             Ok(embedded.join("norma").is_dir().then_some(embedded))
         }
         Err(err) => Err(EmbeddedCacheError {
@@ -396,7 +396,7 @@ fn try_embedded_library_home() -> Result<Option<PathBuf>, EmbeddedCacheError> {
     }
 }
 
-/// `lib/` under the materialized runtime root, when it holds a `norma/` provider.
+/// `native/` under the materialized runtime root, when it holds a `norma/` provider.
 fn embedded_library_home() -> Option<PathBuf> {
     try_embedded_library_home().ok().flatten()
 }

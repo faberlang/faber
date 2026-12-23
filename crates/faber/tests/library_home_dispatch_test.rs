@@ -582,7 +582,7 @@ main {
         .find(|path| path.join(".faber-runtime-complete").is_file())
         .expect("completed embedded runtime tree");
     assert!(
-        runtime_root.join("lib/norma/src/console.fab").is_file(),
+        runtime_root.join("native/norma/src/console.fab").is_file(),
         "the command needing Norma must find the embedded library"
     );
 }

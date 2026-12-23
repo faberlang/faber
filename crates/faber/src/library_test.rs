@@ -108,7 +108,7 @@ fn unset_home_records_embedded_provenance() {
 
 #[test]
 fn emit_gate_installs_an_embedded_home_that_serves_norma_text() {
-    // The relocated-binary refusal: with no in-tree `lib/` and no configured
+    // The relocated-binary refusal: with no in-tree `native/norma/` and no configured
     // home, the single-file emit lanes refused `norma:*` imports with PKG001
     // `unknown_library_module`. The dispatch gate must install the embedded
     // home as the configured setting, and that home must hold the refused
@@ -322,7 +322,7 @@ fn reconfigure_library_home_for_input_resolves_each_input_independently() {
     reconfigure_library_home_for_input(&plain_file, true);
     let embedded = embedded_runtime_root()
         .expect("embedded runtime root")
-        .join("lib");
+        .join("native");
     let installed = radix::program::configured_library_home_setting().expect("embedded home");
     assert_eq!(installed, embedded);
     assert_eq!(

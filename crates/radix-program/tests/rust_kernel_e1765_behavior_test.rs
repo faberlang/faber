@@ -32,7 +32,7 @@ fn corpus_root() -> PathBuf {
 }
 
 fn workspace_library_home() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native")
 }
 
 fn extract_stdout_golden(case: &str) -> String {

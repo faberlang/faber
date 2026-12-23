@@ -90,7 +90,7 @@ fn integer_cross_entropy_corpus_executes_on_cpu() {
             .join("main.fab");
         let config = Config::default()
             .with_target(Target::MirClif)
-            .with_library_home(manifest_dir.join("../../lib"));
+            .with_library_home(manifest_dir.join("../../native"));
         let shape = CpuDeviceShape {
             workers: Some(NonZeroU32::MIN),
             partitions: NonZeroU32::MIN,

@@ -800,7 +800,7 @@ host-language emitters install as external plugins.
 | `crates/radix-device-*`, `crates/faber-device-runtime` | Device runtimes | In-process CPU, Apple Metal, NVIDIA CUDA (PTX), AMD, and cluster session dispatch |
 | `crates/faber`, `crates/proba`, `crates/faber-leaf` | `faber` CLI & runtime leaves | `init`, `check`, `build`, `run`, `shell`/`fsh`, `test`, `format`, `convert`, `emit`, `doc`, `explain`, `skill`, `lsp`, `mcp`, `corpus`, `perf`, `targets`, `doctor`, `debug`, `update`, `versions` |
 | `emitters/` | Pure-Faber emitters | In-tree external emitter plugins (`wasm`, `metal`, `wgsl`, `python`, `haskell`, `sexp`, `fortran`, `cobol`, `pascal`, `odin`, `basic`, `evm`, `isa`, `stablehlo`) |
-| `lib/norma` | Standard library | 68 `faber:*` / `norma:*` modules: console, files, processes, time, text, JSON, TOML, crypto, SQLite, HTTP, and more |
+| `native/norma` | Standard library | 68 `faber:*` / `norma:*` modules: console, files, processes, time, text, JSON, TOML, crypto, SQLite, HTTP, and more |
 | `grammar/`, `locale/` | Grammar & locales | Canonical EBNF grammar and 14 bundled reader-locale packs |
 | `corpus/` | Conformance corpus | 9,000+ programs across reference, behavior, product, device, and stdlib suites |
 | [faberlang/proof](https://github.com/faberlang/proof) | Papers & benchmarks | Technical papers, simulations, workloads, stencils, and reproducible benchmarks |

@@ -19,7 +19,7 @@ Primary stylistic authorities:
 - `grammar/sources/source.fg` for legality
 - `crates/radix`
 - `crates/faber/src` for user CLI and package workflow
-- `lib/norma/src` for public `norma:*` style
+- `native/norma/src` for public `norma:*` style
 
 ## General Style
 
@@ -119,13 +119,13 @@ Package-aware work uses:
 - optional `+++` frontmatter on `.fab` files for `locale`, `group`, `sectio`, `[probanda]`, and package-facing metadata
 - `faber init`, `faber build`, `faber check`, `faber run`, `faber test`
 
-Do not invent package manifest keys. Read a working package first, for example `lib/norma/exempla/error-conversio/` (`faber check` on the directory), the fixtures under `corpus/product/`, and `crates/faber/src/package/`.
+Do not invent package manifest keys. Read a working package first, for example `native/norma/exempla/error-conversio/` (`faber check` on the directory), the fixtures under `corpus/product/`, and `crates/faber/src/package/`.
 
 ## Stdlib Style
 
 Collection primitives (en `string`, `signed`, `float`, `list<T>`, `map<K,V>`, `set<T>`; la `textus`, `signatus`, `fractus`, `lista<T>`, `tabula<K,V>`, `copia<T>`) are compiler-owned.
 
-User-facing `norma:*` modules live in `lib/norma/src/` (flat, English-spelled module names: `norma:fs`, `norma:text`, `norma:json`, `norma:console`, `norma:time`; `lib/norma/src/*.fab` is the module list). `norma:console` also exports a callable, failable `print(string)` (`import from "norma:console" let { print }`), distinct from the `print` statement; `print(...)` with no function in scope is `E0508`. Optional libraries live in their own repos and are not universal stdlib. Generated-code runtime types live under `runtime/`.
+User-facing `norma:*` modules live in `native/norma/src/` (flat, English-spelled module names: `norma:fs`, `norma:text`, `norma:json`, `norma:console`, `norma:time`; `native/norma/src/*.fab` is the module list). `norma:console` also exports a callable, failable `print(string)` (`import from "norma:console" let { print }`), distinct from the `print` statement; `print(...)` with no function in scope is `E0508`. Optional libraries live in their own repos and are not universal stdlib. Generated-code runtime types live under `runtime/`.
 
 `norma:crypto` selects SHA-2 algorithms at compile time through `enum DigestAlg { sha256, sha384, sha512 }`: call `crypto.digest<via sha256>(data)` and `crypto.hmac<via sha256>(key, data)` (both share the bare algorithm words and retain `⇥ string` for the 64 MiB input / 1 MiB key bounds checks).
 
@@ -635,7 +635,7 @@ an auto-composed chain. Review severity: `canon-violation` of the
 error-conversion boundary rule in `operators.md`. One row per concrete pair; duplicates report both
 spans, builtin rows cannot be shadowed, the declaring module must own an end
 of the pair, and the body is a pure re-presentation. The live pair is
-exercised by `lib/norma/exempla/error-conversio/` (`faber check` on the directory).
+exercised by `native/norma/exempla/error-conversio/` (`faber check` on the directory).
 
 ## Container walks preserve the bound
 
@@ -794,7 +794,7 @@ return error.message
 - **Why:** The declaration and the application are separate surfaces. A class
   scan can show `<T>` without making it obvious where a concrete type or a
   compile-time size is supplied.
-- **Exemplar:** `lib/norma/src/deque.fab` is a live `class Deque<T>` with `T` fields
+- **Exemplar:** `native/norma/src/deque.fab` is a live `class Deque<T>` with `T` fields
   and methods; `corpus/reference/concept/generic-call-type-args/generic-call-type-args.fab` checks an
   explicit call-site type argument. The compact checked probe for the same
   shape is `class Box<T>` with `Box<tf32[4]>`.
@@ -985,7 +985,7 @@ Evidence ladder, strongest first:
 1. **Documented rules** — the **Hard Rules** section of the parent skill (`SKILL.md`) and `idioms.md`.
 2. **Corpus and library exemplars** — `corpus/` (find a term by its
    frontmatter `explains`) plus named library files cited per entry
-   (`lib/norma/src/…`).
+   (`native/norma/src/…`).
 3. **Library entries** — `patterns.md`, each with a severity and an
    `Evidence:` line.
 

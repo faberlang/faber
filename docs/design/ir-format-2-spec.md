@@ -114,7 +114,7 @@ The following small value-shaped payloads remain positional lists (never keyed r
 
 ## 4. Frozen HIR Record Registry (`[2, 0]`)
 
-`crates/radix-wire` owns the generic keyed-record validator/builder; `crates/radix-hir-fhir` (and its mirror `lib/norma/src/hir/`) owns the HIR record registry below.
+`crates/radix-wire` owns the generic keyed-record validator/builder; `crates/radix-hir-fhir` (and its mirror `native/norma/src/hir/`) owns the HIR record registry below.
 
 ### 4.1 Root sections under `(hir (format 2 0) (requires (...)) ...)`
 

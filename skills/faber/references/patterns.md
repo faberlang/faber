@@ -145,7 +145,7 @@ fn divide(signed a, signed b) → signed ∪ none {
 
 **`norma:*` module paths are flat and use the English module names. The module id is `norma:<leaf>`; the legacy `norma/<leaf>` slash path is not a module and its siblings are not reachable through the facade.**
 
-canon-violation · Evidence: live `lib/norma/src/` module layout (`fs`, `text`, `json`, `console`, `process`, `time`, …); an unknown module name fails with `E1739`
+canon-violation · Evidence: live `native/norma/src/` module layout (`fs`, `text`, `json`, `console`, `process`, `time`, …); an unknown module name fails with `E1739`
 
 ```text
 # ✗ legacy slash path
@@ -353,7 +353,7 @@ fn greet(string name) → string {
 
 **Functions and fields are `snake_case`, types `PascalCase`, module constants SCREAMING_SNAKE. A single-file helper is just another function — no `_` prefix; cross-file helpers live in a public `common` module.**
 
-non-preferred · Evidence: a leading-underscore function name warns (`W0049`) because declarations are private by default and `@ public` is required to export, so the prefix adds nothing (a file's own calls do not care whether a callee is exported); naming regime across `lib/norma/src/text.fab`
+non-preferred · Evidence: a leading-underscore function name warns (`W0049`) because declarations are private by default and `@ public` is required to export, so the prefix adds nothing (a file's own calls do not care whether a callee is exported); naming regime across `native/norma/src/text.fab`
 
 ```text
 # ✗ camelCase function, snake_case type
@@ -369,7 +369,7 @@ fn build_quad_mesh(signed code) → data.ColoredQuadMesh { … }
 fn staged(list<f32> data, list<signed> shape) → tensor.Tensor { … }
 ```
 
-Note: norma's Latin-stem public API names are a documented repo dialect, still snake_case. Norma source currently has no `_`-prefixed helper (`rg 'fn _[a-z]' lib/norma/src` finds none); report any hit as `W0049` residue. One lesson stands: private-only helpers force cross-file duplication — publish one leaf helper instead of copying a private one per file.
+Note: norma's Latin-stem public API names are a documented repo dialect, still snake_case. Norma source currently has no `_`-prefixed helper (`rg 'fn _[a-z]' native/norma/src` finds none); report any hit as `W0049` residue. One lesson stands: private-only helpers force cross-file duplication — publish one leaf helper instead of copying a private one per file.
 
 ## public-export-marker
 
@@ -782,7 +782,7 @@ fn sum_step(list<signed> values) → signed {
 }
 ```
 
-`for ∞ while` stays correct when the index advances by computed (data-dependent) strides or the bound is genuinely open (`lib/norma/src/text.fab` `count`) — that exception is accepted practice, not a violation.
+`for ∞ while` stays correct when the index advances by computed (data-dependent) strides or the bound is genuinely open (`native/norma/src/text.fab` `count`) — that exception is accepted practice, not a violation.
 
 ## two-collection-bound-hoist
 
@@ -812,7 +812,7 @@ A genuinely open predicate (shrinking search, data-dependent stride) stays `for 
 
 **Text surgery states the operation: `s.replace(from, to)`, `s.starts_with(prefix)`, `s.ends_with(suffix)`, `s.slice(a, b)`. A per-character walk that appends to a list, joins, and rebuilds the text is the anti form.**
 
-non-preferred · Evidence: `lib/norma/src/emitter.fab` escapes in one `replace` chain and tests suffixes with `ends_with`; `lib/norma/src/toml/solve.fab` slices UTF-8 byte ranges once per token via `text_range`. A scalar text read returns `string[1]` or `ascii[1]` (same representation as a 1-scalar slice `x[i ‥ i + 1]` / `x.slice(i, i + 1)`); iterating or slicing scalar-by-scalar to rebuild text is slower than `replace` / `starts_with` / `slice`.
+non-preferred · Evidence: `native/norma/src/emitter.fab` escapes in one `replace` chain and tests suffixes with `ends_with`; `native/norma/src/toml/solve.fab` slices UTF-8 byte ranges once per token via `text_range`. A scalar text read returns `string[1]` or `ascii[1]` (same representation as a 1-scalar slice `x[i ‥ i + 1]` / `x.slice(i, i + 1)`); iterating or slicing scalar-by-scalar to rebuild text is slower than `replace` / `starts_with` / `slice`.
 
 ```text
 # ✗ per-character scan and rebuild
@@ -837,7 +837,7 @@ Keep the loop when the body needs position, several lookaheads, or running state
 
 **Inside a loop over a list, index the carrier directly (`xs[i + k]`); do not cut a fresh list window (`xs[i ‥ i + w]`, `xs.slice(i, i + w)`) per iteration. Take the one window you actually need once, outside the loop, or keep one flat carrier and read it by computed offset.**
 
-non-preferred · Evidence: a list slice is a copied value, not a view — borrow-region tests pin list slices apart from tensor views (`crates/radix-semantic/src/passes/borrow_region_test.rs`, `list_slice_is_not_a_tensor_view`); `lib/norma/src/toml/solve.fab` decodes one byte range per token via `text_range` rather than per character. The cost of a per-iteration window is a fresh allocated and copied list every pass, and the compiler cannot turn a copied list window into the direct plain-slice lowering it applies to indexed reads (`skills/faber/references/performance.md`, plain-slice lowering).
+non-preferred · Evidence: a list slice is a copied value, not a view — borrow-region tests pin list slices apart from tensor views (`crates/radix-semantic/src/passes/borrow_region_test.rs`, `list_slice_is_not_a_tensor_view`); `native/norma/src/toml/solve.fab` decodes one byte range per token via `text_range` rather than per character. The cost of a per-iteration window is a fresh allocated and copied list every pass, and the compiler cannot turn a copied list window into the direct plain-slice lowering it applies to indexed reads (`skills/faber/references/performance.md`, plain-slice lowering).
 
 ```text
 # ✗ a fresh copied list window per element
@@ -928,7 +928,7 @@ A file that genuinely deviates (a Latin-locale exemplar inside an `en` package) 
 
 **Split a library into one-concern leaf modules and import the leaf (`provider:area/leaf`, alias = last path segment); broad package maps are thin facades, not the import surface.**
 
-non-preferred · Evidence: Norma style is one concern per import path; `lib/norma/src/http/headers.fab` and siblings
+non-preferred · Evidence: Norma style is one concern per import path; `native/norma/src/http/headers.fab` and siblings
 
 ```text
 # ✗ importing the broad facade and qualifying through it
@@ -946,7 +946,7 @@ Aliasing: `let name` chooses a module's local binding (`import from "triga:graph
 
 **Every library file opens with a `#` charter: what the module is, its public import, what it depends on — and the rationale for real decisions. Content decides length; there is no length norm.**
 
-non-preferred · Evidence: a header that states what the module is, its import and its dependencies orients a reader; length depends on content; `lib/norma/src/http/headers.fab` opens this way
+non-preferred · Evidence: a header that states what the module is, its import and its dependencies orients a reader; length depends on content; `native/norma/src/http/headers.fab` opens this way
 
 ```text
 # ✗ file starts cold
@@ -989,7 +989,7 @@ The inverse is equally a finding: an operation with genuinely distinct failure i
 
 **Strings with argument slots use `§` interpolation — `"… § … § …"(a, b)`; `+` concatenation only for slot-free strings.**
 
-non-preferred · Evidence: `lib/norma/exempla/crypta-sha2/src/main.fab` (`throw "§: byte mismatch at §"(label, i)`)
+non-preferred · Evidence: `native/norma/exempla/crypta-sha2/src/main.fab` (`throw "§: byte mismatch at §"(label, i)`)
 
 ```text
 # ✗ concatenating a slotted message

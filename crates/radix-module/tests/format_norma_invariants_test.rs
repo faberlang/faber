@@ -154,15 +154,15 @@ class Handle {
 #[test]
 fn issue_96_norma_modules_format_cleanly_across_all_styles() {
     let files = [
-        ("lib/norma/src/fs.fab", Some("variant InvalidArgument")),
-        ("lib/norma/src/ir/wire.fab", Some("case List")),
-        ("lib/norma/src/kir.fab", Some("variant Invalid")),
-        ("lib/norma/src/kir/body_decode.fab", Some("case Invalid")),
-        ("lib/norma/src/websocket.fab", Some("variant InvalidArgument")),
-        ("lib/norma/src/fault.fab", None),
-        ("lib/norma/src/machine.fab", None),
-        ("lib/norma/src/db.fab", None),
-        ("lib/norma/src/ir/package.fab", None),
+        ("native/norma/src/fs.fab", Some("variant InvalidArgument")),
+        ("native/norma/src/ir/wire.fab", Some("case List")),
+        ("native/norma/src/kir.fab", Some("variant Invalid")),
+        ("native/norma/src/kir/body_decode.fab", Some("case Invalid")),
+        ("native/norma/src/websocket.fab", Some("variant InvalidArgument")),
+        ("native/norma/src/fault.fab", None),
+        ("native/norma/src/machine.fab", None),
+        ("native/norma/src/db.fab", None),
+        ("native/norma/src/ir/package.fab", None),
     ];
     for (path, expected_bare) in files {
         for style in [

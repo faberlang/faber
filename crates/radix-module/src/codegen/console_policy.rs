@@ -9,7 +9,7 @@ use crate::semantic::deprecated_io::CONSOLE;
 /// `norma:console` (either separator form) and the interface identity agrees.
 ///
 /// EDGE: the same module carries two documented identity shapes
-/// (`lib/norma/locale/*/pack.toml`): `provider = "norma"` on the driver path
+/// (`native/norma/locale/*/pack.toml`): `provider = "norma"` on the driver path
 /// and `provider = "package", package = "norma"` on the package path. A
 /// local sibling module never matches: its path is relative (`./…`), and a
 /// project named `norma` still imports its own `console.fab` by a relative

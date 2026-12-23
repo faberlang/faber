@@ -10,7 +10,7 @@ fn run_deque(body: &str, expected: &[&str]) {
     fs::write(&entry, format!("+++\nlocale = \"en\"\n+++\nimport from \"norma:deque\" let deque\nmain {{\n{body}\n}}\n")).unwrap();
     let config = Config::default()
         .with_target(radix_module::codegen::Target::MirClif)
-        .with_library_home(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib"));
+        .with_library_home(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native"));
     with_interpreted_lowered_package_mir(
         &config,
         &entry,

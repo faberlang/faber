@@ -129,7 +129,7 @@ fn no_corpus_fab_file_has_a_zero_start_range_head() {
 #[test]
 #[ignore = "Norma-wide sweep; run with scripta/norma-sweeps range-word-heads"]
 fn no_norma_fab_file_has_a_zero_start_range_head() {
-    census("lib/norma", 50, false);
+    census("native/norma", 50, false);
 }
 
 /// Lex every `.fab` file under `dir` (relative to the repository root) and fail

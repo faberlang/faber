@@ -10,7 +10,7 @@ command -v "$RG" >/dev/null 2>&1 || {
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-NORMA_SRC="$ROOT/lib/norma/src"
+NORMA_SRC="$ROOT/native/norma/src"
 
 # Primary patterns: code token immediately before inline #.
 PRIMARY_PATTERNS=(
@@ -114,7 +114,7 @@ for raw in sys.stdin:
 
 status=0
 scan_tree "exempla corpus" "$ROOT/corpus" "${PRIMARY_PATTERNS[@]}" || status=1
-scan_tree "lib/norma/src" "$NORMA_SRC" "${PRIMARY_PATTERNS[@]}" || status=1
+scan_tree "native/norma/src" "$NORMA_SRC" "${PRIMARY_PATTERNS[@]}" || status=1
 
 if [[ "$status" -ne 0 ]]; then
     exit 1

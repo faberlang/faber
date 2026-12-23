@@ -1353,7 +1353,7 @@ main {
             )
             .expect("en pack"),
         )
-        .with_library_home(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib"));
+        .with_library_home(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native"));
     let (program, mut lib_cache, captured_reads) = analyze_package_capturing_comptime_reads(
         &cfg,
         &pkg_dir.join("src/main.fab"),

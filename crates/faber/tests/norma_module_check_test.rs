@@ -5,7 +5,7 @@
 //! demand, so a defect that only appears when a module is checked by itself —
 //! like `sorted_map.fab`'s generic empty-map default, whose `{} ∷ map<K, V>`
 //! was rejected as a JSON literal — could ship without any gate noticing.
-//! This test checks each flat `lib/norma/src/*.fab` module alone.
+//! This test checks each flat `native/norma/src/*.fab` module alone.
 //!
 //! A module that only passes `faber check` is not yet proven to execute, so the
 //! Collector `sink.fab` declares is also run: it collects the items it is
@@ -25,7 +25,7 @@ use std::process::{Command, Stdio};
 const KNOWN_FAILING: &[(&str, &str)] = &[];
 
 fn norma_src_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/norma/src")
 }
 
 /// The Collector probe: collect two items through the contract's `sink`, read
@@ -76,13 +76,13 @@ const COLLECTOR_PROBE_STDOUT: &str = concat!(
     "[\"one\", \"two\", \"three\"]\n",
 );
 
-/// Flat `.fab` modules directly under `lib/norma/src`; the per-module
+/// Flat `.fab` modules directly under `native/norma/src`; the per-module
 /// subdirectories (`fs/`, `http/`, `json/`, `net/`, `toml/`) are not visited.
 fn flat_modules(root: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    let entries = fs::read_dir(root).expect("read lib/norma/src");
+    let entries = fs::read_dir(root).expect("read native/norma/src");
     for entry in entries {
-        let path = entry.expect("read lib/norma/src entry").path();
+        let path = entry.expect("read native/norma/src entry").path();
         if !path.is_file() {
             continue;
         }
@@ -294,7 +294,7 @@ fn norma_console_sink_rejects_non_string_item() {
 fn norma_db_clif_refuses_resource_identity_with_or_without_precompiled_norma() {
     let dir = tempfile::tempdir().unwrap();
     let probe = dir.path().join("db.fab");
-    let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native");
     for body in ["main {}", "main { db.open(\":memory:\") ⊥ null }"] {
         fs::write(
             &probe,

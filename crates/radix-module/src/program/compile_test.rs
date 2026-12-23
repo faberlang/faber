@@ -2213,7 +2213,7 @@ main async {
     .expect("write consumer");
     let source = fs::read_to_string(&app).expect("read consumer");
 
-    let library_home = crate::import_resolve::in_tree_library_home().expect("<repo>/lib exists in the tree");
+    let library_home = crate::import_resolve::in_tree_library_home().expect("<repo>/native exists in the tree");
     let _guard = LibraryHomeGuard::set(&library_home);
 
     // (a) the imported fs interface's provider-form `norma:fault` edge must
@@ -2278,7 +2278,7 @@ main {
     .expect("write consumer");
     let source = fs::read_to_string(&app).expect("read consumer");
 
-    let library_home = crate::import_resolve::in_tree_library_home().expect("<repo>/lib exists in the tree");
+    let library_home = crate::import_resolve::in_tree_library_home().expect("<repo>/native exists in the tree");
     let _guard = LibraryHomeGuard::set(&library_home);
 
     let result = crate::services::check_diagnostics_for_source(&app.display().to_string(), &source, false);
@@ -5037,7 +5037,7 @@ incipit {{
 /// real Norma source rather than the synthetic emitter fixture.
 #[test]
 fn norma_json_parser_unbounded_loops_pass_the_python_target_gate() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src/json/solve.fab");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/norma/src/json/solve.fab");
     let result = super::compile_cli_path(&path, false, crate::codegen::Target::HirPython);
     // Reading, import discovery, or an earlier compiler phase can fail before
     // loop admission runs; require emission or a later codegen refusal so the
@@ -5417,8 +5417,8 @@ fn builtin_scalar_math_replacement_corpus_analyzes() {
         "corpus/norma/pure/math-ops/src/main.fab",
         "corpus/norma/pure/math-trig/src/main.fab",
         "corpus/behavior/scalar-math/norma-reduced-angle/main.fab",
-        "lib/norma/exempla/stdlib-nativum/mathesis.fab",
-        "lib/norma/exempla/stdlib-nativum/mathesis-operators.fab",
+        "native/norma/exempla/stdlib-nativum/mathesis.fab",
+        "native/norma/exempla/stdlib-nativum/mathesis-operators.fab",
         "corpus/norma/trap-messages/math-shift-overflow/src/main.fab",
         "corpus/device/a2-flood-stencil/src/main.fab",
         "crates/faber/tests/fixtures/a2-flood-reduced/src/load.fab",
@@ -5516,7 +5516,7 @@ main {
 }
 "#;
     fs::write(&app, source).expect("write consumer");
-    let library_home = crate::import_resolve::in_tree_library_home().expect("<repo>/lib exists");
+    let library_home = crate::import_resolve::in_tree_library_home().expect("<repo>/native exists");
     let _guard = LibraryHomeGuard::set(&library_home);
     let result = crate::services::check_diagnostics_for_source(&app.display().to_string(), source, false);
     assert!(

@@ -46,7 +46,7 @@ fn corpus_case(case: &str) -> (PathBuf, String) {
 }
 
 fn rust_tier_config() -> Config {
-    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native");
     Config::default()
         .with_target(Target::HirFhir)
         .with_locale_pack_loader(LocalePackLoader::new(|locale_id| {
@@ -551,7 +551,7 @@ fn pure_modifier_case_preserves_pure_qualifiers_and_union_callable_narrowing_in_
 
 #[cfg(feature = "mir-clif")]
 fn clif_config() -> Config {
-    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native");
     faber_cli::package::register_clif_runtime();
     Config::default()
         .with_target(Target::MirClif)

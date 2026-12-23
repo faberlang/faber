@@ -7,7 +7,7 @@
 # (rpx-03 / rpx-05 reproducer pattern) turns them green. Do not add a
 # partially-green package. Census of blocked cases:
 #   ./scripta/run-proba-canary --census
-# (default: lib/norma). validation step 3 runs `faber test` (MIR runner
+# (default: native/norma). validation step 3 runs `faber test` (MIR runner
 # exclusive) on listed entries only.
 
 # Minimal package proba boundary (known green under runner), authored in-tree.

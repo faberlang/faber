@@ -17,8 +17,8 @@ ALLOWED_PREFIXES = ("kir/", "json/", "encoding/", "crypto/")
 
 
 def check(root: Path) -> int:
-    source = (root / "lib/norma/src").resolve()
-    example = (root / "lib/norma/exempla/kir-reader/src/main.fab").resolve()
+    source = (root / "native/norma/src").resolve()
+    example = (root / "native/norma/exempla/kir-reader/src/main.fab").resolve()
     pending = [example, source / "kir.fab"]
     seen = set()
     while pending:

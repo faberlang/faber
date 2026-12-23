@@ -145,11 +145,11 @@ def _method_calls(text: str, module: str | None, imports: dict[str, str],
 
 
 def norma_surface(root: Path) -> tuple[dict[str, bool], dict[str, set[str]]]:
-    """Return ``({node: is_public}, {node: nodes it reaches})`` for lib/norma/src.
+    """Return ``({node: is_public}, {node: nodes it reaches})`` for native/norma/src.
 
     Nodes are ``module.fn`` for functions and ``module.Class.method`` for methods.
     """
-    src = root / "lib" / "norma" / "src"
+    src = root / "native" / "norma" / "src"
     public: dict[str, bool] = {}
     bodies: dict[str, list[str]] = {}
     modules: dict[str, tuple[str, dict[str, str]]] = {}

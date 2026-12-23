@@ -13,7 +13,7 @@ const CONSTS: &str =
     "@ public\nconst signed BASE = 5\n\n@ public\nfn seven() → signed { return 7 }\n";
 
 fn library_home() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native")
 }
 
 fn package_config(dir: &Path) -> Config {

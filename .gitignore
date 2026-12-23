@@ -47,7 +47,7 @@ __pycache__/
 **/norma.gen.ts
 
 # Build artifacts
-# lib/norma/
+# native/norma/
 fons/nanus-go/nanus-go
 
 # Rust build files

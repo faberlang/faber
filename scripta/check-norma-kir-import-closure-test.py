@@ -19,8 +19,8 @@ class ClosureTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.source = self.root / "lib/norma/src"
-        self.example = self.root / "lib/norma/exempla/kir-reader/src/main.fab"
+        self.source = self.root / "native/norma/src"
+        self.example = self.root / "native/norma/exempla/kir-reader/src/main.fab"
         self.write(self.example, 'import from "norma:kir" let kir')
         self.write(self.source / "kir.fab", 'import from "norma:json" let json')
         self.write(self.source / "json.fab", "# pure")

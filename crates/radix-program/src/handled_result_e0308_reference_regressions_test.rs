@@ -91,7 +91,7 @@ fn corpus_case(case: &str) -> (PathBuf, String) {
 }
 
 fn rust_tier_config() -> Config {
-    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native");
     Config::default()
         .with_target(Target::HirFhir)
         .with_locale_pack_loader(LocalePackLoader::new(|locale_id| {
@@ -341,9 +341,9 @@ main {
         "catch binding must carry a non-error type"
     );
 
-    // 2. Norma's `lib/norma/src/value.fab` (`find_part`) preserves the same shape.
+    // 2. Norma's `native/norma/src/value.fab` (`find_part`) preserves the same shape.
     let norma_value_path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src/value.fab");
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/norma/src/value.fab");
     let norma_value_src = fs::read_to_string(&norma_value_path)
         .unwrap_or_else(|error| panic!("read {norma_value_path:?}: {error}"));
     let norma_value =

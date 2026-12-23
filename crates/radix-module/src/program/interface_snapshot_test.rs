@@ -389,7 +389,7 @@ functio lege() → textus[8] { redde "abcdefgh" }
 
 #[test]
 fn sorted_map_portable_hir_preserves_generic_defaults_and_policy_sites() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src/sorted_map.fab");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/norma/src/sorted_map.fab");
     let source = std::fs::read_to_string(path).unwrap();
     let english = crate::locale::LocalePack::from_toml_path(crate::locale::workspace_locale_pack_path("en")).unwrap();
     let session = Session::new(Config::default().with_resolved_locale_pack(english));

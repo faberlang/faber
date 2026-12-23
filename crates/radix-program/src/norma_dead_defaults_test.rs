@@ -2,7 +2,7 @@
 //! the interval facts prove in range. Norma must not carry such a default: a
 //! dead default hides a proof the library should rely on, and it can only be
 //! removed safely when the checker itself reports it. This walks every module
-//! in the in-tree `lib/norma/src` tree through the production library-analysis
+//! in the in-tree `native/norma/src` tree through the production library-analysis
 //! path and holds that record at zero.
 
 use std::fs;
@@ -74,7 +74,7 @@ fn line_of(source: &str, offset: u32) -> usize {
 #[test]
 fn norma_holds_no_dead_call_defaults() {
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let source_root = repo_root.join("lib/norma/src");
+    let source_root = repo_root.join("native/norma/src");
     assert!(
         source_root.is_dir(),
         "Norma source tree missing at {}",

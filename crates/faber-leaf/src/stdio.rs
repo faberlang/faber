@@ -13,7 +13,7 @@
 //! them only while no other reader consumes stdin between calls. Both probing and reading may
 //! block. Async-spelled aliases use the same blocking handlers and canonical error route names.
 //! I/O errors return to the caller without diagnostics or rollback; line reads have no size bound.
-//! See [`crate::serve`] for registration and `lib/norma/src/console.fab` for the wrapper that turns
+//! See [`crate::serve`] for registration and `native/norma/src/console.fab` for the wrapper that turns
 //! the EOF probe into optional byte/line results. Direct leaf calls return empty data, not null.
 
 #[cfg(test)]

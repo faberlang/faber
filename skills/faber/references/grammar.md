@@ -492,9 +492,9 @@ in an en file fails and names `from`; an English word in a la record is `E0449`.
 An import without a marker
 does not re-export; `public` is the only marker. Norma module names are the English source names
 (`norma:console`, `norma:text`, `norma:fs`, `norma:json`, `norma:process`, `norma:time`, …; the module list
-is `lib/norma/src/*.fab`); a Latin name such as `norma:consolum` or `norma:chorda` is `E1739`. The `la` pack only projects member names (for example `dic`, `scribe`, `funde` for the en
+is `native/norma/src/*.fab`); a Latin name such as `norma:consolum` or `norma:chorda` is `E1739`. The `la` pack only projects member names (for example `dic`, `scribe`, `funde` for the en
 `write_partial`, `write_file`, `write_bytes`);
-`lib/norma/locale/la/pack.toml` lists them.
+`native/norma/locale/la/pack.toml` lists them.
 
 Selective imports (`let { … }` member list after the import path) bind exported
 members as ordinary immutable locals: the imported file interface supplies the

@@ -973,7 +973,7 @@ fn console_migration_examples_analyze() {
         "corpus/behavior/decimal-constant-join/negated-integer-constant-joins/main.fab",
         "corpus/behavior/decimal-constant-join/ordering-takes-the-decimal-constant/main.fab",
         "corpus/behavior/union-closure/main.fab",
-        "lib/norma/exempla/stdlib-nativum/mathesis.fab",
+        "native/norma/exempla/stdlib-nativum/mathesis.fab",
         "corpus/reference/conformance/anchors/anchors.fab",
         "corpus/reference/conformance/approx-f32-integer-llvm-regression/approx-f32-integer-llvm-regression.fab",
         "corpus/reference/conformance/capture-groups/capture-groups.fab",

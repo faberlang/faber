@@ -8,7 +8,7 @@ or `rg` before relying on it.
 | Path | Contents |
 | ---- | -------- |
 | `crates/` | the Rust workspace (compiler, runner, CLI, support crates) |
-| `lib/norma/` | the Norma standard library: `src/`, `exempla/`, `locale/`, `faber.toml`, `cista.toml` (proof packages live in `corpus/norma/`) |
+| `native/norma/` | the Norma standard library: `src/`, `exempla/`, `locale/`, `faber.toml`, `cista.toml` (proof packages live in `corpus/norma/`) |
 | `locale/` | language reader packs, one directory per locale, each with `pack.toml` |
 | `grammar/` | `sources/` (the editable grammar sources and generated `grammar.jsonl`) plus matrices |
 | `corpus/` | the corpus tree: `reference/` (language exempla), `behavior/`, `device/`, `norma/`, `product/`, etc. — see `corpus/README.md` |
@@ -29,7 +29,7 @@ or `rg` before relying on it.
 | Diagnostic text | `locale/<id>/pack.toml`, `[diagnostics.<CODE>]` |
 | CLI | `crates/faber/src/` (`cli/mod.rs`, `commands/`, `package/`) |
 | Verifier command | `crates/faber/src/commands/corpus.rs` and `commands/corpus/` |
-| Norma | `lib/norma/src/` |
+| Norma | `native/norma/src/` |
 
 ## Compiler first stops
 

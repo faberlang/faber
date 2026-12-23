@@ -46,7 +46,7 @@ main {
 "#,
     )
     .unwrap();
-    let library_home = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let library_home = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native");
     let out =
         run_package_clif_jit(&ClifPackageRequest::entry(&entry).with_library_home(library_home));
     assert_eq!(out.assert_ok(), &["1", "a,b", "a,b"]);
@@ -183,7 +183,7 @@ fn package_mir_norma_kir_launch_links_and_executes() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let out = run_package_clif_jit(
         &ClifPackageRequest::entry(root.join("corpus/norma/kir/launch"))
-            .with_library_home(root.join("lib")),
+            .with_library_home(root.join("native")),
     );
     out.assert_ok();
 }
@@ -193,7 +193,7 @@ fn package_mir_norma_kir_decode_links_and_executes() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let out = run_package_clif_jit(
         &ClifPackageRequest::entry(root.join("corpus/norma/kir/decode"))
-            .with_library_home(root.join("lib")),
+            .with_library_home(root.join("native")),
     );
     out.assert_ok();
 }
@@ -260,7 +260,7 @@ main {{
     )
     .unwrap();
     let out = run_package_clif_jit(
-        &ClifPackageRequest::entry(&entry).with_library_home(root.join("lib")),
+        &ClifPackageRequest::entry(&entry).with_library_home(root.join("native")),
     );
     assert_eq!(out.assert_ok(), &["i4", "dot"]);
 }

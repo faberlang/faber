@@ -5,7 +5,7 @@
 #
 # | Gate                     | Inputs                                      |
 # |--------------------------|---------------------------------------------|
-# | check-norma-ad-canonical | lib/norma/src                               |
+# | check-norma-ad-canonical | native/norma/src                               |
 # | check-norma-kir-import-closure | KIR reader and transitive imports     |
 # | check-ebnf-vocabulary    | grammar/sources/source.fg + in-tree corpus  |
 # | check-grammar            | grammar/sources/ spine                      |
@@ -23,8 +23,8 @@ if [[ $# -gt 0 ]]; then
   exit 2
 fi
 
-if [[ ! -d "$REPO_ROOT/lib/norma/src" ]]; then
-  echo "check-ecosystem-gates FAILED: missing Norma source at $REPO_ROOT/lib/norma/src" >&2
+if [[ ! -d "$REPO_ROOT/native/norma/src" ]]; then
+  echo "check-ecosystem-gates FAILED: missing Norma source at $REPO_ROOT/native/norma/src" >&2
   exit 1
 fi
 if [[ ! -f "$REPO_ROOT/grammar/sources/source.fg" ]]; then

@@ -58,7 +58,7 @@ fn inf_reference_cases_reach_rust_plugin_input() {
             LocalePack::from_toml_path(radix_module::locale::workspace_locale_pack_path(id))
                 .map_err(|e| e.to_string())
         }))
-        .with_library_home(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib"));
+        .with_library_home(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native"));
     let seams = AnalysisSeams {
         locale_loader: locale,
         manifest_validator: manifest,

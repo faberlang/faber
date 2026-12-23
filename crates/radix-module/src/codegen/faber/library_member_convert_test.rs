@@ -17,7 +17,7 @@ fn installed_pack(locale: &str) -> LocalePack {
 }
 
 fn norma_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/norma")
 }
 
 /// Convert `source` (written to `file` so Norma import discovery runs) from `from_locale`

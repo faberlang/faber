@@ -82,7 +82,7 @@ pub mod mir;
 /// Logical module identity derivation and source-name collision diagnostics.
 pub mod modules;
 #[cfg(all(feature = "hir-fhir", feature = "package-mir"))]
-/// Build-time precompilation of `lib/norma` into stamped `+++ sexp hir` / `+++ sexp mir` copies.
+/// Build-time precompilation of `native/norma` into stamped `+++ sexp hir` / `+++ sexp mir` copies.
 pub mod norma_precompile;
 #[cfg(feature = "hir-fhir")]
 /// Package device declaration metadata and canonical MIR sidecar construction.

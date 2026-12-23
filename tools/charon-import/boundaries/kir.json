@@ -430,7 +430,7 @@
   ],
   "format": "charon-import-boundary-v1",
   "package": "norma",
-  "package_path": "lib/norma/src/kir",
+  "package_path": "native/norma/src/kir",
   "provider": "faber_kir",
   "schema_version": 1,
   "source_crates": [

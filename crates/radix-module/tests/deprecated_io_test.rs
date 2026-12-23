@@ -29,7 +29,7 @@ fn assert_failed_write(rewritten: bool) {
     const AFTER: &str = "post\n";
     if let Some(entry) = std::env::var_os(CHILD) {
         faber_cli::package::register_clif_runtime();
-        let library_home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+        let library_home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native");
         let config = Config::default()
             .with_target(Target::MirClif)
             .with_dev_locale_root()
@@ -138,7 +138,7 @@ fn deprecated_io_rewrite_manifestless_bytes() {
         let config = Config::default()
             .with_target(Target::MirClif)
             .with_dev_locale_root()
-            .with_library_home(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib"))
+            .with_library_home(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native"))
             .with_clif_engine(ClifEngine::Jit(radix_module::installed_clif_runtime().unwrap().clone()));
         let result = radix_program::emit::compile_file_clif(
             &config,

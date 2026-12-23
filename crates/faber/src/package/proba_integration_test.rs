@@ -426,7 +426,7 @@ fn norma_src_test_sections_are_discovered_beside_product_sources() {
         .join("norma/src");
     assert!(
         norma_src.is_dir(),
-        "expected in-tree lib/norma/src at {}",
+        "expected in-tree native/norma/src at {}",
         norma_src.display()
     );
     // The 2026-11-04 migration moved the former math.proba cases into the

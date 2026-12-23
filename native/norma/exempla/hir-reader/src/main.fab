@@ -3,7 +3,7 @@ locale = "en"
 
 +++ faber
 # A non-emitter reader for the live schema-169 provider artifact fixture. Run
-# from the repository root with `faber run lib/norma/exempla/hir-reader`.
+# from the repository root with `faber run native/norma/exempla/hir-reader`.
 # The reader decodes the compiler-generated schema-169 fixture directly (without
 # header or field patching) and exposes local, expression, and return statements;
 # path, scalar literals (including authored integer spellings), calls, sink

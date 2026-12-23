@@ -169,7 +169,7 @@ fn plain_and_expanded_package_envelope_with_issue_and_span_render_the_reason() {
         "textus index range bounds are not numerus",
     )
     .with_phase(DiagnosticPhase::Mir)
-    .with_file("lib/norma/src/text.fab")
+    .with_file("native/norma/src/text.fab")
     .with_span(Span { start: 1330, end: 1350 })
     .with_source_line("        out ← out + s[i ‥ i + 1]")
     .with_args(vec![DiagnosticArg::new(
@@ -179,7 +179,7 @@ fn plain_and_expanded_package_envelope_with_issue_and_span_render_the_reason() {
 
     let plain = render_plain(&diagnostic);
     assert!(
-        plain.contains("error[E0470]: lib/norma/src/text.fab:1330: textus index range bounds are not numerus"),
+        plain.contains("error[E0470]: native/norma/src/text.fab:1330: textus index range bounds are not numerus"),
         "{plain}"
     );
 

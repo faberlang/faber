@@ -124,7 +124,7 @@ jobs:
       - name: Check diagnostic prose style across locale packs
         run: python3 scripta/check-diagnostic-prose-style.py --all
       - name: Check fault code registry
-        run: python3 scripta/check-fault-registry.py --faults lib/norma/src/fault.fab --faults runtime/faults.fab
+        run: python3 scripta/check-fault-registry.py --faults native/norma/src/fault.fab --faults runtime/faults.fab
 
   explain-coverage:
     name: Explain Coverage
@@ -174,7 +174,7 @@ jobs:
       - name: Check corpus expected oracles
         run: ./scripta/check-corpus-expected
       - name: Check no stray legacy sidecar files
-        run: python3 scripta/fold-sidecars --check corpus corpus/product lib/norma crates native
+        run: python3 scripta/fold-sidecars --check corpus corpus/product crates native
       - name: Check corpus variant-cell ledger
         run: ./scripta/check-corpus-variant-cells
       - name: Check exempla frontmatter

@@ -1,5 +1,5 @@
 //! CC-U4 complexity census: per-function cyclomatic scores over the two
-//! declared Faber trees — `radix/corpus/` and in-tree `lib/norma/src/` —
+//! declared Faber trees — `radix/corpus/` and in-tree `native/norma/src/` —
 //! using CC-U1's pure scoring function.
 //!
 //! `#[ignore]`d by default: this is a measurement harness, not a regression
@@ -16,8 +16,8 @@
 //!
 //! Postures (delivery.md CC-U4 read_scope):
 //! - `radix/corpus/`: driver single-unit analysis per file.
-//! - `lib/norma/src/`: package-analysis posture — each module is resolved
-//!   through the production `LibraryResolver` (in-tree `lib/` fallback) and
+//! - `native/norma/src/`: package-analysis posture — each module is resolved
+//!   through the production `LibraryResolver` (in-tree `native/` fallback) and
 //!   analyzed in-process through the radix-program library cache (the S8.5
 //!   Norma-graph analysis path), so intra-tree `norma:*` imports resolve
 //!   exactly as a consuming package resolves them. This harness only reads
@@ -269,20 +269,20 @@ fn dev_locale_pack(
     Ok(Some(pack))
 }
 
-/// The in-tree Norma package (`lib/norma/src`) through the production
+/// The in-tree Norma package (`native/norma/src`) through the production
 /// resolver + radix-program library cache: per-module full analysis with
 /// intra-tree `norma:*` imports resolved as a consuming package would.
 fn census_norma_tree() -> TreeCensus {
     const PROVIDER: &str = "norma";
-    let mut census = TreeCensus::new("lib/norma/src");
+    let mut census = TreeCensus::new("native/norma/src");
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let source_root = repo_root.join("lib").join(PROVIDER).join("src");
+    let source_root = repo_root.join("native").join(PROVIDER).join("src");
     assert!(
         source_root.is_dir(),
         "census: {PROVIDER} source tree missing at {}",
         source_root.display()
     );
-    // No explicit home: the resolver falls back to the in-tree `<repo>/lib`.
+    // No explicit home: the resolver falls back to the in-tree `<repo>/native`.
     let resolver = LibraryResolver::with_optional_home(None);
     let mut cache =
         LibraryInterfaceCache::with_config(&Config::default().with_target(Target::HirRust))

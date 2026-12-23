@@ -71,6 +71,54 @@ fn make_library_provider(home: &Path, name: &str, module: &str, body: &[u8]) {
     write_file(&pkg_dir.join("src").join(format!("{module}.fab")), body);
 }
 
+#[test]
+fn in_tree_norma_fallback_ignores_siblings_in_cache_probes_and_inventory() {
+    let dir = TempDir::new().expect("tempdir");
+    let home = dir.path();
+    make_library_provider(home, "radix-target", "target", b"");
+    let roots = vec![super::LibrarySearchRootSnapshot::InTreeHome {
+        root_path: home.to_string_lossy().into_owned(),
+        exists: true,
+        provider_inventory: Default::default(),
+    }];
+    for provider in ["radix-target", "radix_target", "@owner/radix-target"] {
+        let mut absent = BTreeMap::new();
+        let (_, source, _, candidate) =
+            super::locate_library_resolution_with_home(provider, &roots, &mut absent);
+        assert_eq!(source, "unknown");
+        assert!(candidate.is_none());
+        assert!(absent.is_empty());
+        super::record_all_library_absent_slots(provider, &roots, &mut absent);
+        assert!(absent.is_empty());
+    }
+
+    let mut absent = BTreeMap::new();
+    super::record_all_library_absent_slots("norma", &roots, &mut absent);
+    assert_eq!(absent.len(), 1);
+    make_library_provider(home, "norma", "console", b"");
+    let mut absent = BTreeMap::new();
+    let (_, _, _, candidate) =
+        super::locate_library_resolution_with_home("norma", &roots, &mut absent);
+    assert_eq!(candidate, Some(home.join("norma")));
+    assert!(absent.is_empty());
+
+    // Revalidation recaptures roots through the same capture function.
+    let resolver = LibraryResolver::with_optional_home(None);
+    let first = super::capture_search_roots(&resolver);
+    let second = super::capture_search_roots(&resolver);
+    assert_eq!(first, second);
+    let in_tree = first
+        .iter()
+        .find_map(|root| match root {
+            super::LibrarySearchRootSnapshot::InTreeHome {
+                provider_inventory, ..
+            } => Some(provider_inventory),
+            _ => None,
+        })
+        .expect("in-tree fallback");
+    assert_eq!(in_tree, &["norma".to_owned()].into_iter().collect());
+}
+
 fn capture_simple(
     pkg: &PackageInstanceId,
     spec: &PackageSpec,

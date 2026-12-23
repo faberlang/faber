@@ -432,7 +432,7 @@ fn emit_provider_shims(list<string> provider_shims, mut list<string> out) → vo
             out.append("def _norma_process_argv():\n    return list(sys.argv[1:])\n\ndef _norma_process_read_env(name):\n    return os.environ.get(name)\n\ndef _norma_process_cwd():\n    return os.getcwd()\n\ndef _norma_process_chdir(path):\n    try:\n        os.chdir(path)\n    except OSError as _exc:\n        raise _Failure(str(_exc), 66)\n\ndef _norma_process_pid():\n    return os.getpid()\n\ndef _norma_process_exit_process(code):\n    sys.exit(code)\n")
         }
         elif shim ≡ "time" {
-            # Per lib/norma/src/time.fab and crates/faber-leaf/src/clock.rs, monotonic/active return nanoseconds while sleep and duration constants use milliseconds.
+            # Per native/norma/src/time.fab and crates/faber-leaf/src/clock.rs, monotonic/active return nanoseconds while sleep and duration constants use milliseconds.
             out.append("import time as _time\n\ndef _norma_time_monotonic():\n    return _time.monotonic_ns()\n\ndef _norma_time_active():\n    return _time.process_time_ns()\n\ndef _norma_time_sleep(ms):\n    if ms < 0:\n        raise _Failure('sleep duration must be non-negative', 65)\n    _time.sleep(ms / 1000.0)\n\ndef _norma_time_millisecond():\n    return 1\n\ndef _norma_time_second():\n    return 1000\n\ndef _norma_time_minute():\n    return 60000\n\ndef _norma_time_hour():\n    return 3600000\n\ndef _norma_time_day():\n    return 86400000\n")
         }
     }

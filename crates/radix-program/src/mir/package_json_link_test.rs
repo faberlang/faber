@@ -58,7 +58,7 @@ locale = "en"
 }
 
 fn library_home() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native")
 }
 
 #[cfg(all(feature = "mir-clif", feature = "private-tests"))]

@@ -1284,7 +1284,7 @@ test "private reach is refused" {
 #[test]
 fn discarded_console_out_text_warns_with_real_norma_console() {
     let seams = crate::test_support::test_mir_seams();
-    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native");
     let analyze = |label: &str, body: &str| {
         let dir = temp_root(label);
         fs::write(
@@ -1783,7 +1783,7 @@ fn rust_external_preflight_refuses_reference_field_maps_and_family_patterns() {
     let config = Config::default()
         .with_target(radix_module::codegen::Target::HirFhir)
         .with_dev_locale_root()
-        .with_library_home(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib"));
+        .with_library_home(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native"));
     for case in [
         "feature/field-map/identity.fab",
         "keyword/discerne/family-ratio.fab",
@@ -1897,7 +1897,7 @@ main {
 
     let config = Config::default()
         .with_dev_locale_root()
-        .with_library_home(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib"));
+        .with_library_home(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native"));
     let seams = AnalysisSeams {
         resolver_for_package: resolver,
         ..test_seams()

@@ -100,7 +100,7 @@ not check that both ends are unions; treat it as the convention). Each function
 enrolls once in the shared conversion table, the same table the
 compiler-shipped builtin rows use; it is a whole-source mapping seam, not a
 general implicit conversion. A union declaration is pure fields plus variants. Working example:
-`lib/norma/exempla/error-conversio/`.
+`native/norma/exempla/error-conversio/`.
 
 ```fab
 union WireError {

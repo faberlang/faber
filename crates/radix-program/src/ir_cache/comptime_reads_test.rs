@@ -27,7 +27,7 @@ fn sample_pkg() -> PackageInstanceId {
 }
 
 fn library_home() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native")
 }
 
 fn package_config(dir: &Path) -> Config {

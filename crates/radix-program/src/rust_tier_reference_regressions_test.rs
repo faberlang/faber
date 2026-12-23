@@ -35,7 +35,7 @@ fn corpus_case(case: &str) -> (PathBuf, String) {
 /// The corpus configuration for `faber emit -t rust <case>`: the workspace `en` locale pack and
 /// the repository norma library, targeting the HIR tier the plugin decodes.
 fn rust_tier_config() -> Config {
-    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native");
     let english =
         LocalePack::from_toml_path(radix_module::locale::workspace_locale_pack_path("en"))
             .expect("workspace `en` locale pack");

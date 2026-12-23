@@ -274,7 +274,7 @@ pub enum LibrarySearchRootSnapshot {
         /// Sorted inventory of discovered provider directory names under this root.
         provider_inventory: BTreeSet<String>,
     },
-    /// Build-time in-tree `<repo>/lib` fallback directory.
+    /// Build-time in-tree `<repo>/native` Norma fallback directory.
     InTreeHome {
         /// Forward-slash normalized home directory path.
         root_path: String,
@@ -1466,8 +1466,8 @@ pub(super) fn capture_search_roots(resolver: &LibraryResolver) -> Vec<LibrarySea
 
     if let Some(home) = resolver.effective_in_tree_home() {
         let exists = home.is_dir();
-        let provider_inventory = if exists {
-            scan_library_home_inventory(&home, LibraryHomePolicy::Explicit)
+        let provider_inventory = if home.join("norma").is_dir() {
+            BTreeSet::from(["norma".to_owned()])
         } else {
             BTreeSet::new()
         };
@@ -2250,13 +2250,11 @@ fn locate_library_resolution_with_home(
             LibrarySearchRootSnapshot::LibraryHome {
                 policy, root_path, ..
             } => (Path::new(root_path), *policy),
-            LibrarySearchRootSnapshot::NormaFallbackHome { root_path, .. } => {
+            LibrarySearchRootSnapshot::NormaFallbackHome { root_path, .. }
+            | LibrarySearchRootSnapshot::InTreeHome { root_path, .. } => {
                 if provider != "norma" {
                     continue;
                 }
-                (Path::new(root_path), LibraryHomePolicy::Explicit)
-            }
-            LibrarySearchRootSnapshot::InTreeHome { root_path, .. } => {
                 (Path::new(root_path), LibraryHomePolicy::Explicit)
             }
         };
@@ -2299,13 +2297,11 @@ pub(super) fn record_all_library_absent_slots(
             LibrarySearchRootSnapshot::LibraryHome {
                 policy, root_path, ..
             } => (Path::new(root_path), *policy),
-            LibrarySearchRootSnapshot::NormaFallbackHome { root_path, .. } => {
+            LibrarySearchRootSnapshot::NormaFallbackHome { root_path, .. }
+            | LibrarySearchRootSnapshot::InTreeHome { root_path, .. } => {
                 if provider != "norma" {
                     continue;
                 }
-                (Path::new(root_path), LibraryHomePolicy::Explicit)
-            }
-            LibrarySearchRootSnapshot::InTreeHome { root_path, .. } => {
                 (Path::new(root_path), LibraryHomePolicy::Explicit)
             }
         };

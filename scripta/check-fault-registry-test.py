@@ -279,7 +279,7 @@ class CheckFaultRegistry(unittest.TestCase):
         # families of runtime/faults.fab.
         root = GATE.parent.parent
         result = run_gate(
-            faults=[root / "lib/norma/src/fault.fab", root / "runtime/faults.fab"]
+            faults=[root / "native/norma/src/fault.fab", root / "runtime/faults.fab"]
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

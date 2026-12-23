@@ -294,7 +294,7 @@ fn sized_exit_values_are_lowered() {
 
 #[test]
 fn norma_json_unicode_arithmetic_emits_clif() {
-    let source = include_str!("../../../../lib/norma/src/json/solve.fab");
+    let source = include_str!("../../../../native/norma/src/json/solve.fab");
     let start = source.find("fn scalar_to_string(").unwrap();
     let end = source.find("fn parse_number(").unwrap();
     let source = format!("{}\nmain {{ print scalar_to_string(65) }}", &source[start..end]);

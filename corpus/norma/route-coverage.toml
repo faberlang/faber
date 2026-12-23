@@ -23,15 +23,15 @@
 "norma:db.Transaction.prepare" = { path = "crates/faber/tests/fixtures/db2-scopes/main.fab", reason = "DB2 scope fixture exercises this API outside the generated Norma proof corpus." }
 "norma:db.Transaction.rollback" = { path = "crates/faber/tests/fixtures/db2-scopes/main.fab", reason = "DB2 scope fixture exercises this API outside the generated Norma proof corpus." }
 "norma:db.open" = { path = "crates/faber/tests/fixtures/db2-scopes/main.fab", reason = "DB2 scope fixture exercises this API outside the generated Norma proof corpus." }
-"norma:console.ConsoleErr.flush" = { path = "lib/norma/src/console.fab", reason = "The Norma suite has no direct ConsoleErr.flush case." }
-"norma:console.ConsoleErr.sink" = { path = "lib/norma/src/console.fab", reason = "The Norma suite has no direct ConsoleErr.sink case." }
-"norma:console.ConsoleOut.flush" = { path = "lib/norma/src/console.fab", reason = "The Norma suite has no direct ConsoleOut.flush case." }
-"norma:console.ConsoleOut.sink" = { path = "lib/norma/src/console.fab", reason = "The Norma suite has no direct ConsoleOut.sink case." }
-"norma:emitter/cli.read_all_stdin" = { path = "lib/norma/src/emitter/cli.fab", reason = "Thin stdin wrapper exercised by external emitter plugins outside the Norma stdout-oracle suite." }
-"norma:emitter/cli.read_input" = { path = "lib/norma/src/emitter/cli.fab", reason = "Thin file/stdin wrapper exercised by external emitter plugins (emitters/cuda, emitters/metal)." }
-"norma:emitter/cli.read_input_bytes" = { path = "lib/norma/src/emitter/cli.fab", reason = "Thin binary file-read wrapper for external emitter plugins." }
-"norma:emitter/cli.write_output" = { path = "lib/norma/src/emitter/cli.fab", reason = "Thin file/stdout wrapper exercised by external emitter plugins (emitters/cuda, emitters/metal)." }
-"norma:emitter/cli.write_output_bytes" = { path = "lib/norma/src/emitter/cli.fab", reason = "Thin binary file/stdout wrapper for external emitter plugins." }
-"norma:emitter/protocol.write_capabilities" = { path = "lib/norma/src/emitter/protocol.fab", reason = "Thin stdout writer wrapper for plugin capabilities JSON." }
-"norma:emitter/protocol.write_refusal" = { path = "lib/norma/src/emitter/protocol.fab", reason = "Thin stderr writer wrapper exercised by external emitter plugins (emitters/cuda, emitters/metal)." }
-"norma:emitter/protocol.write_refusal_fields" = { path = "lib/norma/src/emitter/protocol.fab", reason = "Thin stderr writer wrapper over write_refusal." }
+"norma:console.ConsoleErr.flush" = { path = "native/norma/src/console.fab", reason = "The Norma suite has no direct ConsoleErr.flush case." }
+"norma:console.ConsoleErr.sink" = { path = "native/norma/src/console.fab", reason = "The Norma suite has no direct ConsoleErr.sink case." }
+"norma:console.ConsoleOut.flush" = { path = "native/norma/src/console.fab", reason = "The Norma suite has no direct ConsoleOut.flush case." }
+"norma:console.ConsoleOut.sink" = { path = "native/norma/src/console.fab", reason = "The Norma suite has no direct ConsoleOut.sink case." }
+"norma:emitter/cli.read_all_stdin" = { path = "native/norma/src/emitter/cli.fab", reason = "Thin stdin wrapper exercised by external emitter plugins outside the Norma stdout-oracle suite." }
+"norma:emitter/cli.read_input" = { path = "native/norma/src/emitter/cli.fab", reason = "Thin file/stdin wrapper exercised by external emitter plugins (emitters/cuda, emitters/metal)." }
+"norma:emitter/cli.read_input_bytes" = { path = "native/norma/src/emitter/cli.fab", reason = "Thin binary file-read wrapper for external emitter plugins." }
+"norma:emitter/cli.write_output" = { path = "native/norma/src/emitter/cli.fab", reason = "Thin file/stdout wrapper exercised by external emitter plugins (emitters/cuda, emitters/metal)." }
+"norma:emitter/cli.write_output_bytes" = { path = "native/norma/src/emitter/cli.fab", reason = "Thin binary file/stdout wrapper for external emitter plugins." }
+"norma:emitter/protocol.write_capabilities" = { path = "native/norma/src/emitter/protocol.fab", reason = "Thin stdout writer wrapper for plugin capabilities JSON." }
+"norma:emitter/protocol.write_refusal" = { path = "native/norma/src/emitter/protocol.fab", reason = "Thin stderr writer wrapper exercised by external emitter plugins (emitters/cuda, emitters/metal)." }
+"norma:emitter/protocol.write_refusal_fields" = { path = "native/norma/src/emitter/protocol.fab", reason = "Thin stderr writer wrapper over write_refusal." }

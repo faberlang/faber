@@ -7,7 +7,7 @@
 # them green (rpx-03 / rpx-05 pattern).
 #
 #   ./scripta/run-proba-canary                 # canary (fail-closed)
-#   ./scripta/run-proba-canary --census [PATH] # JSON worklist (default: lib/norma)
+#   ./scripta/run-proba-canary --census [PATH] # JSON worklist (default: native/norma)
 #   ./scripta/run-proba-canary --census --output FILE [PATH...]
 #
 # List entries and census paths are relative to this repository root (or
@@ -31,7 +31,7 @@ usage() {
 usage: ./scripta/run-proba-canary [--census] [--output FILE] [PATH...]
 
   (default)   run faber test on scripta/proba-canary.list (fail-closed)
-  --census    JSON blocked-census worklist for PATH... (default: lib/norma)
+  --census    JSON blocked-census worklist for PATH... (default: native/norma)
   --output    write census JSON to FILE (also prints to stdout)
 EOF
 }
@@ -170,7 +170,7 @@ package_name() {
 run_census() {
   local paths=(${CENSUS_PATHS[@]+"${CENSUS_PATHS[@]}"})
   if [[ ${#paths[@]} -eq 0 ]]; then
-    paths=("lib/norma")
+    paths=("native/norma")
   fi
 
   local tmpdir

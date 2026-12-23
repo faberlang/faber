@@ -235,7 +235,7 @@ fn run() args args {
 "#,
     )
     .expect("write jobs");
-    let lib_home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let lib_home = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native");
     let out = crate::mir::clif_harness_test::run_package_clif_jit(
         &crate::mir::clif_harness_test::ClifPackageRequest::entry(dir.as_ref())
             .with_library_home(lib_home)

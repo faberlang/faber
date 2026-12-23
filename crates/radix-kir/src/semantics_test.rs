@@ -28,7 +28,7 @@ fn the_kernel_tolerance_is_the_default_tier_envelope() {
 #[test]
 fn the_norma_kernel_module_mirrors_the_exported_tolerance() {
     let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src/kernel.fab");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/norma/src/kernel.fab");
     let source = std::fs::read_to_string(&path)
         .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
     assert_eq!(

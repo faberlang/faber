@@ -1,6 +1,6 @@
 /**
  * Console surface for generated TypeScript: the leaf half of the `consolum`
- * routes that the Norma console module (`lib/norma/src/console.fab`) calls.
+ * routes that the Norma console module (`native/norma/src/console.fab`) calls.
  *
  * The host is detected the way `stdin.ts` detects it: a Node host is reached
  * through `process.stdout` / `process.stderr` / `process.getBuiltinModule`,

@@ -27,7 +27,7 @@ fn corpus_case(case: &str) -> (PathBuf, String) {
 /// consumes, with no retained refusal.
 #[test]
 fn sink_into_reference_cases_emit_the_rust_plugin_hir_document() {
-    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native");
     let english =
         LocalePack::from_toml_path(radix_module::locale::workspace_locale_pack_path("en"))
             .expect("workspace `en` locale pack");

@@ -176,7 +176,7 @@ fn emit_lir_links_norma_console_print_and_format() {
             .unwrap()
             .parent()
             .unwrap()
-            .join("lib")
+            .join("native")
             .join("norma")
             .join("src"),
     );
@@ -1363,7 +1363,7 @@ fn lir_test_config_with_norma() -> radix::module::driver::Config {
             .unwrap()
             .parent()
             .unwrap()
-            .join("lib")
+            .join("native")
             .join("norma")
             .join("src"),
     );
