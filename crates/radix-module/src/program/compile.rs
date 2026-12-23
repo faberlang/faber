@@ -2661,6 +2661,11 @@ pub(crate) fn import_target_locale_pack(
     target_source: &str,
     reader_pack: ReaderPackRef<'_>,
 ) -> Option<crate::locale::LocalePack> {
+    // Bundled Norma source is authored in English, independently of the
+    // importing file's reader. Its manifest is part of the bundle.
+    if target_path.starts_with(crate::driver::EMBEDDED_NORMA_ROOT) {
+        return crate::driver::resolve_frontmatter_locale_pack(&session.config, "en").ok();
+    }
     frontmatter_locale_pack_from_source(&session.config, &target_path.display().to_string(), target_source)
         .ok()
         .flatten()
