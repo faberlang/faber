@@ -1,0 +1,254 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This module turns a LIR payload, document, or typed program and header into
+object bytes or assembly text for the selected architecture. The caller chooses
+the optimization and display tokens. Both paths check requirements and
+validate before projection. No bytes are published on failure. The host owns
+linking and executable output.
+
++++ faber
+# CLI-free object and assembly generation. The caller owns option parsing,
+# output publication and linking.
+
+import from "./aarch64"
+import from "./isa_lir" let lir
+import from "./protocol"
+import from "./x86_64"
+import from "norma:lir/decode" let decoder
+
+fn is_x86_64_arch(string arch) → bool {
+    return arch ∈ ["x86_64-unknown-linux-gnu", "x86_64", "x86-64", "amd64"]
+}
+
+fn is_aarch64_arch(string arch) → bool {
+    return arch ∈ ["aarch64-apple-darwin", "aarch64", "arm64"]
+}
+
+@ public
+fn supports_arch(string arch) → bool {
+    return is_x86_64_arch(arch) or is_aarch64_arch(arch)
+}
+
+@ public
+fn emit_payload(string payload, string arch, bool opt_basic, lir.DisplayTokens tokens) → list<signed> ⇥ string {
+    if is_x86_64_arch(arch) then return x86_64.compile_lir_sexp_to_elf_with_tokens(payload, opt_basic, tokens)
+    if is_aarch64_arch(arch) then return aarch64.compile_lir_sexp_to_macho_with_tokens(payload, opt_basic, tokens)
+    throw "unsupported `--arch` value: " + arch
+}
+
+@ public
+fn emit_program(decoder.DecodedLir decoded, string arch, bool opt_basic, lir.DisplayTokens tokens) → list<signed> ⇥ string {
+    if ¬ supports_arch(arch) then throw "unsupported `--arch` value: " + arch
+    if is_x86_64_arch(arch) then return x86_64.compile_lir_decoded(decoded, opt_basic, tokens)
+    return aarch64.compile_lir_decoded(decoded, opt_basic, tokens)
+}
+
+@ public
+fn emit_assembly_payload(string payload, string arch, bool opt_basic, lir.DisplayTokens tokens) → string ⇥ string {
+    if is_x86_64_arch(arch) then return x86_64.compile_lir_asm(payload, opt_basic, tokens)
+    if is_aarch64_arch(arch) then return aarch64.compile_lir_asm(payload, opt_basic, tokens)
+    throw "unsupported `--arch` value: " + arch
+}
+
+@ public
+fn emit_assembly_document(string document, string arch, bool opt_basic, lir.DisplayTokens tokens) → string ⇥ string {
+    do {
+        let string payload ← protocol.extract_lir_section(document)
+        return emit_assembly_payload(payload, arch, opt_basic, tokens)
+    }
+    catch err {
+        throw err
+    }
+}
+
+@ public
+fn emit_assembly_program(decoder.DecodedLir decoded, string arch, bool opt_basic, lir.DisplayTokens tokens) → string ⇥ string {
+    if ¬ supports_arch(arch) then throw "unsupported `--arch` value: " + arch
+    if is_x86_64_arch(arch) then return x86_64.compile_lir_decoded_asm(decoded, opt_basic, tokens)
+    return aarch64.compile_lir_decoded_asm(decoded, opt_basic, tokens)
+}
+
++++ faber test
+import from "./object" let object
+import from "./isa_lir" let lir
+import from "norma:lir" let codec
+import from "norma:lir/decode" let decoder
+import from "norma:lir/types" let types
+
+fn emit_error(string payload, string arch) → string {
+    do {
+        let _ ? ← object.emit_payload(payload, arch, true, lir.default_display_tokens())
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+fn emit_program_error(decoder.DecodedLir decoded, string arch) → string {
+    do {
+        let _ ? ← object.emit_program(decoded, arch, true, lir.default_display_tokens())
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+fn decode_ok(string payload) → decoder.DecodedLir {
+    do {
+        return codec.decode_with_header(payload)
+    }
+    catch err {
+        panic "decode failed"
+    }
+}
+
+fn emit_ok(string payload, string arch, bool optimized) → list<signed> {
+    do {
+        return object.emit_payload(payload, arch, optimized, lir.default_display_tokens())
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn emit_program_ok(decoder.DecodedLir decoded, string arch, bool optimized) → list<signed> {
+    do {
+        return object.emit_program(decoded, arch, optimized, lir.default_display_tokens())
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn assembly_ok(string payload, string arch, bool optimized) → string {
+    do {
+        return object.emit_assembly_document("+++ sexp lir\n" + payload, arch, optimized, lir.default_display_tokens())
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn assembly_program_ok(decoder.DecodedLir decoded, string arch, bool optimized) → string {
+    do {
+        return object.emit_assembly_program(decoded, arch, optimized, lir.default_display_tokens())
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn assembly_error(string payload, string arch) → string {
+    do {
+        let string ? ← object.emit_assembly_document(payload, arch, true, lir.default_display_tokens())
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+fn assembly_program_error(decoder.DecodedLir decoded, string arch) → string {
+    do {
+        let string ? ← object.emit_assembly_program(decoded, arch, true, lir.default_display_tokens())
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+describe "ISA binary object API" {
+    test "assembly document and typed routes agree" {
+        let string payload ← «(lir (format 1) (requires (int-div-v1)) (name "division") (functions (fn fn0 "sdiv" (sig (cc fast) (params i8 i8) (rets i8)) (block bb0 (params (v0 i8) (v1 i8)) (inst (res (v2 i8)) (int sdiv.floor v0 v1)) (ret v2)))))»
+        let decoder.DecodedLir decoded ← decode_ok(payload)
+        for from ["x86_64", "arm64"] let arch {
+            for from [false, true] let optimized {
+                let string text ← assembly_ok(payload, arch, optimized)
+                assert text.length() ≻ 0
+                assert text ≡ assembly_program_ok(decoded, arch, optimized)
+            }
+        }
+    }
+
+    test "assembly routes refuse invalid programs and architectures" {
+        let string invalid ← «(lir (format 1) (requires ()) (name "bad") (entries (entry main "main" fn99)) (functions))»
+        let decoder.DecodedLir decoded ← decode_ok(invalid)
+        for from ["x86_64", "arm64"] let arch {
+            let string error ← assembly_error(invalid, arch)
+            assert error.length() ≻ 0
+            assert error ≡ assembly_program_error(decoded, arch)
+        }
+        assert assembly_error(invalid, "unknown").contains("unsupported `--arch`")
+        assert assembly_program_error(decoded, "unknown").contains("unsupported `--arch`")
+    }
+    test "emits ELF and Mach-O objects" {
+        let string payload ← «(lir (schema 1) (name "empty") (functions))»
+        let list<signed> elf ← object.emit_payload(payload, "x86_64", false, lir.default_display_tokens()) ⊥ []
+        let list<signed> macho ← object.emit_payload(payload, "arm64", true, lir.default_display_tokens()) ⊥ []
+        assert elf.length() ≻ 4
+        assert elf[0] ≡ 127
+        assert elf[1] ≡ 69
+        assert elf[2] ≡ 76
+        assert elf[3] ≡ 70
+        assert macho.length() ≻ 4
+        assert macho[0] ≡ 207
+        assert macho[1] ≡ 250
+        assert macho[2] ≡ 237
+        assert macho[3] ≡ 254
+    }
+
+    test "refuses unsupported architectures and malformed LIR" {
+        assert emit_error("(lir (schema 1) (name \"empty\"))", "unknown").contains("unsupported `--arch`")
+        assert emit_error("(lir (schema 99) (name \"empty\"))", "x86_64").length() ≻ 0
+        assert emit_error("(lir", "arm64").length() ≻ 0
+    }
+
+    test "typed and document routes produce identical objects" {
+        let string payload ← «(lir (format 1) (requires (int-div-v1)) (name "division") (functions (fn fn0 "sdiv" (sig (cc fast) (params i8 i8) (rets i8)) (block bb0 (params (v0 i8) (v1 i8)) (inst (res (v2 i8)) (int sdiv.floor v0 v1)) (ret v2)))))»
+        let decoder.DecodedLir decoded ← decode_ok(payload)
+        for from ["x86_64", "arm64"] let arch {
+            for from [false, true] let optimized {
+                let list<signed> direct ← emit_program_ok(decoded, arch, optimized)
+                let list<signed> document ← emit_ok(payload, arch, optimized)
+                assert direct.length() ≻ 4
+                assert direct ≡ document
+            }
+        }
+    }
+
+    test "typed and document routes refuse invalid references and features" {
+        let string invalid ← «(lir (format 1) (requires ()) (name "bad") (entries (entry main "main" fn99)) (functions))»
+        let decoder.DecodedLir decoded ← decode_ok(invalid)
+        for from ["x86_64", "arm64"] let arch {
+            let string direct ← emit_program_error(decoded, arch)
+            assert direct.length() ≻ 0
+            assert direct ≡ emit_error(invalid, arch)
+        }
+
+        let string unsupported ← «(lir (format 1) (requires (unknown-v1)) (name "empty") (functions))»
+        let decoder.DecodedLir future ← decode_ok(unsupported)
+        for from ["x86_64", "arm64"] let arch {
+            assert emit_program_error(future, arch) ≡ emit_error(unsupported, arch)
+        }
+    }
+
+    test "typed header checks match malformed document headers" {
+        let decoder.DecodedLir base ← decode_ok(«(lir (format 1) (requires ()) (name "empty") (functions))»)
+        let list<list<string>> tags ← [["int-64-v1", "int-64-v1"], ["int-div-v1", "int-64-v1"], ["bad"]]
+        let list<string> documents ← [«(lir (format 1) (requires (int-64-v1 int-64-v1)) (name "empty") (functions))», «(lir (format 1) (requires (int-div-v1 int-64-v1)) (name "empty") (functions))», «(lir (format 1) (requires (bad)) (name "empty") (functions))»]
+        for range 0 ‥ tags.length() let i {
+            let types.LirHeader header ← types.LirHeader { family ← types.WireFamily.Canonical, version ← 1, requires ← tags[i] }
+            let decoder.DecodedLir input ← decoder.DecodedLir { prog ← base.prog, header ← header }
+            for from ["x86_64", "arm64"] let arch {
+                let string expected ← emit_error(documents[i], arch)
+                assert expected.length() ≻ 0
+                assert emit_program_error(input, arch) ≡ expected
+            }
+        }
+    }
+}

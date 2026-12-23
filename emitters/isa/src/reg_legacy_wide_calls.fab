@@ -1,0 +1,172 @@
++++ toml
+locale = "en"
+
++++ latex explain
+These native regressions call the original wide LIR fixtures with the legacy
+oracle vectors. The constants case checks all six stores; the three operation
+calls include the two-result out-pointer wrapper. Separate process results and
+both optimization modes expose failures in the actual native code.
+
++++ faber
+@ public
+fn constants_main() → string {
+    return «(fn fn45 "main" (sig (cc fast) (params) (rets i32))
+      (slots (slot s0 local (size 96) (align 16)))
+      (block bb0
+        (inst (res (v0 ptr)) (stack.addr s0))
+        (inst (res) (call fn0 v0))
+        (inst (res (v1 i128)) (load i128 v0 +0 natural))
+        (inst (res (v2 i128)) (load i128 v0 +16 natural))
+        (inst (res (v3 i128)) (load i128 v0 +32 natural))
+        (inst (res (v4 i128)) (load i128 v0 +48 natural))
+        (inst (res (v5 i128)) (load i128 v0 +64 natural))
+        (inst (res (v6 i128)) (load i128 v0 +80 natural))
+        (inst (res (v7 i128)) (const (i128 -170141183460469231731687303715884105728)))
+        (inst (res (v8 i128)) (const (i128 +170141183460469231731687303715884105727)))
+        (inst (res (v9 i128)) (const (i128 -1)))
+        (inst (res (v10 i128)) (const (i128 +0)))
+        (inst (res (v11 i128)) (const (i128 +1)))
+        (inst (res (v12 i128)) (const (i128 +18446744073709551616)))
+        (inst (res (v13 i8)) (cmp eq v1 v7))
+        (inst (res (v14 i8)) (cmp eq v2 v8))
+        (inst (res (v15 i8)) (cmp eq v3 v9))
+        (inst (res (v16 i8)) (cmp eq v4 v10))
+        (inst (res (v17 i8)) (cmp eq v5 v11))
+        (inst (res (v18 i8)) (cmp eq v6 v12))
+        (inst (res (v19 i8)) (bit and v13 v14))
+        (inst (res (v20 i8)) (bit and v19 v15))
+        (inst (res (v21 i8)) (bit and v20 v16))
+        (inst (res (v22 i8)) (bit and v21 v17))
+        (inst (res (v23 i8)) (bit and v22 v18))
+        (br v23 (bb1) (bb2)))
+      (block bb1 (inst (res (v24 i32)) (const (i32 +0))) (ret v24))
+      (block bb2 (inst (res (v25 i32)) (const (i32 +1))) (ret v25)))»
+}
+
+@ public
+fn calls_main() → string {
+    return «(fn fn3 "i128_ovf_sat_c" (sig (cc fast) (params i128 i128 ptr ptr) (rets))
+      (block bb0 (params (v0 i128) (v1 i128) (v2 ptr) (v3 ptr))
+        (inst (res (v4 i128) (v5 i8)) (call fn1 v0 v1))
+        (inst (res) (store v2 +0 v4 natural))
+        (inst (res) (store v3 +0 v5 natural))
+        (ret)))
+    (fn fn4 "main" (sig (cc fast) (params) (rets i32))
+      (slots (slot s0 local (size 16) (align 16)) (slot s1 local (size 1) (align 1)))
+      (block bb0
+        (inst (res (v0 i128)) (const (i128 +1512366075204170930202202441626580872)))
+        (inst (res (v1 i128)) (const (i128 -79228162551157825753847955460)))
+        (inst (res (v2 i128)) (call fn0 v0 v1))
+        (inst (res (v3 i128)) (const (i128 +504122025068056976734067480542193624)))
+        (inst (res (v4 i8)) (cmp eq v2 v3))
+        (inst (res (v5 i128)) (const (i128 +170141183460469231731687303715884105722)))
+        (inst (res (v6 i128)) (const (i128 +10)))
+        (inst (res (v7 ptr)) (stack.addr s0))
+        (inst (res (v8 ptr)) (stack.addr s1))
+        (inst (res) (call fn3 v5 v6 v7 v8))
+        (inst (res (v9 i128)) (load i128 v7 +0 natural))
+        (inst (res (v10 i8)) (load i8 v8 +0 natural))
+        (inst (res (v11 i128)) (const (i128 -173)))
+        (inst (res (v12 i8)) (const (i8 +1)))
+        (inst (res (v13 i8)) (cmp eq v9 v11))
+        (inst (res (v14 i8)) (cmp eq v10 v12))
+        (inst (res (v15 i128)) (call fn2 v0 v1))
+        (inst (res (v16 i128)) (const (i128 -1512366075204170930243120437153468800)))
+        (inst (res (v17 i8)) (cmp eq v15 v16))
+        (inst (res (v18 i8)) (bit and v4 v13))
+        (inst (res (v19 i8)) (bit and v18 v14))
+        (inst (res (v20 i8)) (bit and v19 v17))
+        (br v20 (bb1) (bb2)))
+      (block bb1 (inst (res (v21 i32)) (const (i32 +0))) (ret v21))
+      (block bb2 (inst (res (v22 i32)) (const (i32 +1))) (ret v22)))»
+}
+
+@ public
+fn add_main(string fixture, string main, signed id) → string {
+    return fixture.replace("+++ sexp lir\n", "").replace("(entries", «(entries (entry main "main" fn§)»(id)).replace("(functions", "(functions §"(main))
+}
+
++++ faber test
+import from "./reg_legacy_wide_calls" let cases
+import from "./reg_native" let native
+import from "./object"
+import from "./isa_lir" let lir
+import from "./macho"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+fn required(string name) → string {
+    let string found ← process.read_env(name) ↦ string ⊥ ""
+    if found ≡ "" then panic "native wide test requires §"(name)
+    return found
+}
+
+fn same_bytes(list<signed> left, list<signed> right) → bool {
+    if left.length() ≢ right.length() then return false
+    for exclusive left.length() let i {
+        if left[i] ≢ right[i] then return false
+    }
+    return true
+}
+
+fn fixture_payload() → string ⇥ string {
+    let string input ← fs.read_file<string>("emitters/isa/tests/fixtures/i128-ops.lir") ⊥ ""
+    if input ≡ "" then throw "cannot read wide fixture"
+    return input.replace("+++ sexp lir\n", "")
+}
+
+fn wrapped_fixture(string input) → string {
+    let string wrapper ← cases.calls_main().split("(fn fn4")[0]
+    return input.replace("(entries", «(entries (entry export "i128_ovf_sat_c" fn3)»).replace("(functions", "(functions §"(wrapper))
+}
+
+fn check_object(string input, string path, string arch, bool optimized) → void ⇥ string {
+    let string canonical ← input.replace("(schema 1)", "(format 1) (requires (i128-arith-v1 int-64-v1 int-div-v1 mul-ovf-64-v1 multi-return-v1 saturating-arith-v1))")
+    let list<signed> schema_bytes ← object.emit_payload(input, arch, optimized, lir.default_display_tokens())
+    let list<signed> canonical_bytes ← object.emit_payload(canonical, arch, optimized, lir.default_display_tokens())
+    if ¬ same_bytes(schema_bytes, canonical_bytes) then throw "schema/canonical object mismatch for §"(arch)
+    let list<signed> wrapped ← object.emit_payload(wrapped_fixture(input), arch, optimized, lir.default_display_tokens())
+    do { fs.write_bytes(path, macho.to_b8_list(wrapped)) }
+    catch err { throw "cannot write wide object: §"(err) }
+    let value result ← process.capture(["llvm-objdump", "-dr", path]) ⊥ null
+    if value.get(result, "status") ↦ signed ⊥ -1 ≢ 0 then throw "llvm-objdump failed"
+    let string text ← value.get(result, "stdout") ↦ string ⊥ ""
+    let list<string> needles ← when arch ≡ "aarch64-apple-darwin" then ["adds", "adc", "subs", "sbc", "umulh", "madd"] else ["addq", "adcq", "subq", "sbbq", "mulq", "shldq", "shrdq"]
+    for from needles let needle {
+        if ¬ text.contains(needle) then throw "§ missing §"(arch, needle)
+    }
+}
+
+test "legacy wide canonical and wrapped disassembly" only_in "isa_native" {
+    do {
+        let string input ← fixture_payload()
+        let string dir ← fs.create_temp_dir(required("ISA_REG_DIR"), "wide-disasm-")
+        for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+            for from [false, true] let optimized {
+                check_object(input, "§/case.o"(dir), arch, optimized)
+            }
+        }
+    }
+    catch err { panic err }
+}
+
+test "legacy wide constants and fixture calls" only_in "isa_native" {
+    let string arch ← required("ISA_REG_ARCH")
+    let string entry ← required("ISA_REG_ENTRY")
+    let string runtime ← required("ISA_REG_RUNTIME")
+    let string root ← required("ISA_REG_DIR")
+    do {
+        let string edge ← fs.read_file<string>("emitters/isa/tests/fixtures/i128-edge-cases.lir")
+        let string ops ← fs.read_file<string>("emitters/isa/tests/fixtures/i128-ops.lir")
+        let list<string> inputs ← [cases.add_main(edge, cases.constants_main(), 45), cases.add_main(ops, cases.calls_main(), 4)]
+        for from inputs let input {
+            for from [false, true] let optimized {
+                let string dir ← fs.create_temp_dir(root, "wide-calls-")
+                let native.NativeResult result ← native.run_payload(input, arch, optimized, dir, entry, runtime)
+                if ¬ native.matches(result, 0, "", "") then panic "wide native case failed: status §; stdout §; stderr §"(result.status, result.stdout, result.stderr)
+            }
+        }
+    }
+    catch err { panic err }
+}

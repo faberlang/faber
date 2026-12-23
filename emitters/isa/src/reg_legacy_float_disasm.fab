@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The legacy float fixture must select the expected x86 scalar floating point
+instructions and retain its conversion trap relocation in both optimization
+modes. Disassembly is an optional host-tool check, distinct from executing the
+fixture through the native numerical regression.
+
++++ faber
+import from "./reg_legacy_float" let legacy
+import from "./object"
+import from "./isa_lir" let lir
+import from "./macho"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+@ public
+fn check() → void ⇥ string {
+    let value available ← process.capture(["llvm-objdump", "--version"]) ⊥ null
+    if value.get(available, "status") ↦ signed ⊥ -1 ≢ 0 then return
+    let string dir ← fs.create_temp_dir("", "faber-isa-float-disasm-") ⊥ ""
+    if dir ≡ "" then throw "cannot create float disassembly scratch directory"
+    let string document ← legacy.fixture()
+    let string input ← document.slice(13, document.length()) ⊥ ""
+    let list<string> needles ← ["addss", "subss", "mulss", "divss", "addsd", "subsd", "mulsd", "divsd", "ucomiss", "ucomisd", "cvtss2sd", "cvtsd2ss", "cvtsi2ss", "cvtsi2sd", "cvttsd2si", "roundsd", "R_X86_64_PLT32\t__faber_rt_v1_trap_kind_site-0x4"]
+    for from [false, true] let optimized {
+        let list<signed> bytes ← object.emit_payload(input, "x86_64-unknown-linux-gnu", optimized, lir.default_display_tokens())
+        let string path ← "§/float.o"(dir)
+        do { fs.write_bytes(path, macho.to_b8_list(bytes)) }
+        catch err { throw "cannot write float object" }
+        let value result ← process.capture(["llvm-objdump", "-dr", path]) ⊥ null
+        if value.get(result, "status") ↦ signed ⊥ -1 ≢ 0 then throw "float objdump failed"
+        let string text ← value.get(result, "stdout") ↦ string ⊥ ""
+        for from needles let needle {
+            if ¬ text.contains(needle) then throw "float disassembly missing §"(needle)
+        }
+    }
+}
+
++++ faber test
+import from "./reg_legacy_float_disasm" let disasm
+
+test "legacy x86 float instruction and relocation selection" {
+    do { disasm.check() }
+    catch err { panic err }
+}

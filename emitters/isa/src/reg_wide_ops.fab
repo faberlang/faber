@@ -1,0 +1,92 @@
++++ toml
+locale = "en"
+
++++ latex explain
+These fixtures cover the integer and bit-operation families of the wide
+register regression. Emission checks exercise both architectures and both
+optimization modes; native differential execution is a separate requirement.
+
++++ faber
+@ public
+fn binary_payload(string family, string op) → string {
+    mut string result_types ← "(v2 i128)"
+    mut string returns ← "i128"
+    mut string result_values ← "v2"
+    if family ≡ "int.ovf" {
+        result_types ← "(v2 i128) (v3 i8)"
+        returns ← "i128 i8"
+        result_values ← "v2 v3"
+    }
+    if family ≡ "cmp" {
+        result_types ← "(v2 i8)"
+        returns ← "i8"
+    }
+    return «(lir (schema 1) (name "wide") (entries (entry export "f" fn0)) (functions (fn fn0 "f" (sig (cc fast) (params i128 i128) (rets §)) (block bb0 (params (v0 i128) (v1 i128)) (inst (res §) (§ § v0 v1)) (ret §)))))»(returns, result_types, family, op, result_values)
+}
+
+@ public
+fn conversion_payload(string op, string source, string target) → string {
+    return «(lir (schema 1) (name "wide_convert") (entries (entry export "f" fn0)) (functions (fn fn0 "f" (sig (cc fast) (params §) (rets §)) (block bb0 (params (v0 §)) (inst (res (v1 §)) (convert § v0 §)) (ret v1)))))»(source, target, source, target, op, target)
+}
+
+@ public
+fn control_payload() → string {
+    return «(lir (schema 1) (name "wide_control") (functions↵      (fn fn0 "bitnot_128" (sig (cc fast) (params i128) (rets i128))↵        (block bb0 (params (v0 i128)) (inst (res (v1 i128)) (bitnot v0)) (ret v1)))↵      (fn fn1 "sel_128" (sig (cc fast) (params i8 i128 i128) (rets i128))↵        (block bb0 (params (v0 i8) (v1 i128) (v2 i128))↵          (inst (res (v3 i128)) (select v0 v1 v2)) (ret v3)))↵      (fn fn2 "spilled_i128_arg" (sig (cc fast) (params i64 i64 i64 i64 i64 i64 i64 i128 i128) (rets i128))↵        (block bb0 (params (v0 i64) (v1 i64) (v2 i64) (v3 i64) (v4 i64) (v5 i64) (v6 i64) (v7 i128) (v8 i128))↵          (inst (res (v9 i128)) (int add v7 v8)) (ret v9)))↵      (fn fn3 "i128_loop_sum" (sig (cc fast) (params i128 i64) (rets i128))↵        (block bb0 (params (v0 i128) (v1 i64))↵          (inst (res (v2 i128)) (const (i128 +0))) (jmp (bb1 v2 v1)))↵        (block bb1 (params (v3 i128) (v4 i64))↵          (inst (res (v5 i64)) (const (i64 +0)))↵          (inst (res (v6 i8)) (cmp sgt v4 v5)) (br v6 (bb2) (bb3)))↵        (block bb2↵          (inst (res (v7 i128)) (int add v3 v0))↵          (inst (res (v8 i64)) (const (i64 +1)))↵          (inst (res (v9 i64)) (int sub v4 v8)) (jmp (bb1 v7 v9)))↵        (block bb3 (ret v3)))))»
+}
+
+@ public
+fn control_main() → string {
+    let string ending ← "(block bb3 (ret v3)))))"
+    let string appended ← «(block bb3 (ret v3)))↵      (fn fn4 "main" (sig (cc fast) (params) (rets i64))↵        (block bb0↵          (inst (res (v0 i128)) (const (i128 +18446744073709551619)))↵          (inst (res (v1 i128)) (call fn0 v0))↵          (inst (res (v2 i128)) (const (i128 -18446744073709551620)))↵          (inst (res (v3 i8)) (cmp eq v1 v2))↵          (inst (res (v4 i8)) (const (i8 +1)))↵          (inst (res (v5 i128)) (const (i128 +18446744073709551620)))↵          (inst (res (v6 i128)) (call fn1 v4 v0 v5))↵          (inst (res (v7 i8)) (cmp eq v6 v0))↵          (inst (res (v8 i8)) (const (i8 +0)))↵          (inst (res (v9 i128)) (call fn1 v8 v0 v5))↵          (inst (res (v10 i8)) (cmp eq v9 v5))↵          (inst (res (v11 i64)) (const (i64 +1)))↵          (inst (res (v12 i128)) (call fn2 v11 v11 v11 v11 v11 v11 v11 v0 v5))↵          (inst (res (v13 i128)) (const (i128 +36893488147419103239)))↵          (inst (res (v14 i8)) (cmp eq v12 v13))↵          (inst (res (v15 i64)) (const (i64 +10)))↵          (inst (res (v16 i128)) (call fn3 v0 v15))↵          (inst (res (v17 i128)) (const (i128 +184467440737095516190)))↵          (inst (res (v18 i8)) (cmp eq v16 v17))↵          (inst (res (v19 i8)) (bit and v3 v7))↵          (inst (res (v20 i8)) (bit and v19 v10))↵          (inst (res (v21 i8)) (bit and v20 v14))↵          (inst (res (v22 i8)) (bit and v21 v18))↵          (inst (res (v25 i128)) (const (i128 +22685837286468424649968941046919825544)))↵          (inst (res (v26 i128)) (const (i128 -22685837286468424649968941046919825544)))↵          (inst (res (v27 i128)) (call fn1 v4 v25 v26))↵          (inst (res (v28 i128)) (call fn1 v8 v25 v26))↵          (inst (res (v29 i8)) (cmp eq v27 v25))↵          (inst (res (v30 i8)) (cmp eq v28 v26))↵          (inst (res (v31 i8)) (bit and v22 v29))↵          (inst (res (v32 i8)) (bit and v31 v30))↵          (inst (res (v23 i64)) (const (i64 +0)))↵          (inst (res (v24 i64)) (select v32 v23 v11)) (ret v24)))))»
+    let string spill_checks ← «(inst (res (v33 i128)) (const (i128 +1339673755198158349623302689933104920)))↵      (inst (res (v34 i128)) (const (i128 +42785830556641182272611315499609882882)))↵      (inst (res (v35 i128)) (call fn2 v11 v11 v11 v11 v11 v11 v11 v33 v34))↵      (inst (res (v36 i128)) (const (i128 +44125504311839340622234618189542987802)))↵      (inst (res (v37 i8)) (cmp eq v35 v36))↵      (inst (res (v38 i8)) (bit and v32 v37))↵      (inst (res (v23 i64))»
+    return control_payload().replace("(functions", «(entries (entry main "main" fn4)) (functions»).replace(ending, appended).replace("(inst (res (v23 i64))", spill_checks).replace("(select v32 v23 v11)", "(select v38 v23 v11)")
+}
+
++++ faber test
+import from "./reg_wide_ops" let fixtures
+import from "./object"
+import from "./isa_lir" let lir
+
+fn emit_both(string payload) → void {
+    for from ["x86_64", "aarch64"] let arch {
+        for from [false, true] let opt {
+            do {
+                let list<signed> bytes ← object.emit_payload(payload, arch, opt, lir.default_display_tokens())
+                assert bytes.length() ≻ 0
+            }
+            catch err { panic err }
+        }
+    }
+}
+
+test "differential_i128_all_ops_none_and_basic emission matrix" {
+    for from ["add", "sub", "mul", "sdiv.floor", "srem.floor", "udiv", "urem"] let op {
+        emit_both(fixtures.binary_payload("int", op))
+    }
+    for from ["sadd.ovf", "ssub.ovf", "smul.ovf", "uadd.ovf", "usub.ovf", "umul.ovf"] let op {
+        emit_both(fixtures.binary_payload("int.ovf", op))
+    }
+    for from ["sadd.sat", "ssub.sat", "uadd.sat", "usub.sat"] let op {
+        emit_both(fixtures.binary_payload("int.sat", op))
+    }
+    for from ["and", "or", "xor", "shl", "lshr", "ashr"] let op {
+        emit_both(fixtures.binary_payload("bit", op))
+    }
+    for from ["eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge"] let op {
+        emit_both(fixtures.binary_payload("cmp", op))
+    }
+    for from ["sext", "zext"] let op {
+        emit_both(fixtures.conversion_payload(op, "i64", "i128"))
+    }
+    emit_both(fixtures.conversion_payload("trunc", "i128", "i64"))
+    for from ["sitofp", "uitofp"] let op {
+        for from ["f32", "f64"] let target {
+            emit_both(fixtures.conversion_payload(op, "i128", target))
+        }
+    }
+    for from ["half-even", "floor", "ceil", "trunc"] let mode {
+        emit_both(fixtures.conversion_payload("(fptosi §)"(mode), "f64", "i128"))
+    }
+    emit_both(fixtures.conversion_payload("(fptoui half-even)", "f64", "i128"))
+    emit_both(fixtures.control_payload())
+}

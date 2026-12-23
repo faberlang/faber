@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This typed consumer accepts the shared Norma LIR program directly and returns
+the number of functions. It is an isolated bridge probe, not an emitter.
+
++++ faber
+import from "norma:lir/program" let lir
+
+@ public
+fn function_count(lir.Program program) → signed {
+    return program.functions.length()
+}
+
++++ faber test
+import from "norma:lir/program" let lir
+
+test "empty program" {
+    let lir.Program program ← lir.Program { name ← "empty", data ← [], imports ← [], functions ← [], entries ← [] }
+    assert function_count(program) ≡ 0
+}

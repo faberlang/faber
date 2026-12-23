@@ -1,0 +1,61 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The support object places a function pointer in writable Mach-O data through
+an unsigned relocation. Its helpers return the relocated table entry and the
+function address independently. The generated LIR main compares them and calls
+the loaded pointer, so a successful native run checks the linker's relocation.
+
++++ faber
+@ public
+fn pointer_main() → string {
+    return «(lir (schema 1) (name "relocated_pointer")↵      (imports↵        (import imp0 "get_table" (sig (cc c) (params) (rets ptr)))↵        (import imp1 "get_target" (sig (cc c) (params) (rets ptr))))↵      (entries (entry main "main" fn0))↵      (functions (fn fn0 "main" (sig (cc fast) (params) (rets i64))↵        (block bb0↵          (inst (res (v0 ptr)) (call.import imp0))↵          (inst (res (v1 ptr)) (call.import imp1))↵          (inst (res (v2 i8)) (cmp eq v0 v1))↵          (inst (res (v3 i64)) (call.indirect (sig (cc c) (params) (rets i64)) v0))↵          (inst (res (v4 i64)) (const (i64 +37)))↵          (inst (res (v5 i8)) (cmp eq v3 v4))↵          (inst (res (v6 i8)) (bit and v2 v5))↵          (inst (res (v7 i64)) (const (i64 +0)))↵          (inst (res (v8 i64)) (const (i64 +1)))↵          (inst (res (v9 i64)) (select v6 v7 v8))↵          (ret v9)))))»
+}
+
++++ faber test
+import from "./reg_wide_pointer" let fixture
+import from "./reg_native" let native
+import from "./macho"
+import from "norma:fs"
+import from "norma:process"
+
+fn support_object() → list<signed> {
+    let macho.MachOInput input ← macho.MachOInput {
+        text_words ← [0x90000000, 0xf9400000, 0xd65f03c0, 0x90000000, 0x91000000, 0xd65f03c0, 0xd28004a0, 0xd65f03c0],
+        const_data ← [], const_align ← 8, rw_data ← [0, 0, 0, 0, 0, 0, 0, 0], rw_data_align ← 8,
+        bss_size ← 0, bss_align ← 8,
+        defined ← [
+            macho.DefinedSym { name ← "_get_table", section ← macho.SectionKind.Text, offset ← 0, global ← true },
+            macho.DefinedSym { name ← "_get_target", section ← macho.SectionKind.Text, offset ← 12, global ← true },
+            macho.DefinedSym { name ← "_target_fn", section ← macho.SectionKind.Text, offset ← 24, global ← true },
+            macho.DefinedSym { name ← "_fn_table", section ← macho.SectionKind.Data, offset ← 0, global ← true }
+        ],
+        text_relocs ← [
+            macho.TextReloc { offset ← 0, symbol ← "_fn_table", kind ← macho.Arm64RelocKind.Page21 },
+            macho.TextReloc { offset ← 4, symbol ← "_fn_table", kind ← macho.Arm64RelocKind.PageOff12 },
+            macho.TextReloc { offset ← 12, symbol ← "_target_fn", kind ← macho.Arm64RelocKind.Page21 },
+            macho.TextReloc { offset ← 16, symbol ← "_target_fn", kind ← macho.Arm64RelocKind.PageOff12 }
+        ],
+        data_relocs ← [macho.DataReloc { offset ← 0, symbol ← "_target_fn" }]
+    }
+    return macho.emit_arm64_object(input)
+}
+
+test "data_object_pointer_relocations_macho_and_elf64 native Mach-O" only_in "isa_native_macho" {
+    let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+    let string root ← process.read_env("ISA_REG_DIR") coalesce ""
+    assert arch ≡ "aarch64-apple-darwin" and entry.length() ≻ 0 and runtime.length() ≻ 0 and root.length() ≻ 0
+    for from [false, true] let opt {
+        do {
+            let string dir ← fs.create_temp_dir(root, "wide-pointer-")
+            let string support ← dir + "/support.o"
+            fs.write_bytes(support, macho.to_b8_list(support_object()))
+            let native.NativeResult result ← native.run_payload_with(fixture.pointer_main(), arch, opt, dir, entry, runtime, [support])
+            if ¬ native.matches(result, 0, "", "") then panic "pointer relocation failed: § §"(result.status, result.stderr)
+        }
+        catch err { panic err }
+    }
+}

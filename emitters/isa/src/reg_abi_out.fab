@@ -1,0 +1,63 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This fixture exercises hidden out and error pointers beside an arena pointer,
+seven integer arguments, one floating-point argument and two return values.
+The caller reloads the written integer and float and combines them with the
+return value exactly as the ABI regression does.
+
++++ faber
+@ public
+fn hidden_out_param_with_arena_and_err_ptr() → string {
+    return «(lir (schema 1) (name "out_param_abi")↵      (entries (entry export "call_with_out_param" fn1) (entry main "main" fn2))↵      (functions↵        (fn fn0 "fill_out_param"↵          (sig (cc fast) (params ptr ptr ptr i64 i64 i64 i64 i64 i64 i64 f64) (rets i64 i32))↵          (block bb0 (params (v0 ptr) (v1 ptr) (v2 ptr) (v3 i64) (v4 i64) (v5 i64) (v6 i64) (v7 i64) (v8 i64) (v9 i64) (v10 f64))↵            (inst (res (v11 i64)) (int add v3 v4))↵            (inst (res (v12 i64)) (int add v5 v6))↵            (inst (res (v13 i64)) (int add v7 v8))↵            (inst (res (v14 i64)) (int add v11 v12))↵            (inst (res (v15 i64)) (int add v14 v13))↵            (inst (res (v16 i64)) (int add v15 v9))↵            (inst (res) (store v1 0 v16 natural))↵            (inst (res) (store v1 8 v10 natural))↵            (inst (res (v17 i32)) (const (i32 +0)))↵            (inst (res) (store v2 0 v17 natural))↵            (inst (res (v18 i32)) (const (i32 +7)))↵            (ret v16 v18)))↵        (fn fn1 "call_with_out_param"↵          (sig (cc fast) (params ptr) (rets i64 i32))↵          (slots (slot s0 out-param (size 16) (align 8)) (slot s1 local (size 4) (align 4)))↵          (block bb0 (params (v0 ptr))↵            (inst (res (v1 ptr)) (stack.addr s0))↵            (inst (res (v2 ptr)) (stack.addr s1))↵            (inst (res (v3 i64)) (const (i64 +10)))↵            (inst (res (v4 i64)) (const (i64 +20)))↵            (inst (res (v5 i64)) (const (i64 +30)))↵            (inst (res (v6 i64)) (const (i64 +40)))↵            (inst (res (v7 i64)) (const (i64 +50)))↵            (inst (res (v8 i64)) (const (i64 +60)))↵            (inst (res (v9 i64)) (const (i64 +70)))↵            (inst (res (v10 f64)) (const (f64 3.5)))↵            (inst (res (v11 i64) (v12 i32)) (call fn0 v0 v1 v2 v3 v4 v5 v6 v7 v8 v9 v10))↵            (inst (res (v13 i64)) (load i64 v1 0 natural))↵            (inst (res (v14 f64)) (load f64 v1 8 natural))↵            (inst (res (v15 i64)) (convert bitcast v14 i64))↵            (inst (res (v16 i64)) (int add v13 v15))↵            (inst (res (v17 i64)) (int add v16 v11))↵            (ret v17 v12)))↵        (fn fn2 "main"↵          (sig (cc fast) (params ptr) (rets i64))↵          (block bb0 (params (v0 ptr))↵            (inst (res (v1 i64) (v2 i32)) (call fn1 v0))↵            (inst (res (v3 i64)) (const (i64 +4615063718147916336)))↵            (inst (res (v4 i32)) (const (i32 +7)))↵            (inst (res (v5 i8)) (cmp eq v1 v3))↵            (inst (res (v6 i8)) (cmp eq v2 v4))↵            (inst (res (v7 i8)) (bit and v5 v6))↵            (br v7 (bb1) (bb2)))↵          (block bb1 (inst (res (v8 i64)) (const (i64 +0))) (ret v8))↵          (block bb2 (inst (res (v9 i64)) (const (i64 +1))) (ret v9)))))»
+}
+
++++ faber test
+import from "./reg_abi_out" let fixtures
+import from "./object"
+import from "./isa_lir" let lir
+import from "./reg_native" let native
+import from "norma:fs"
+import from "norma:process"
+
+fn emit(string payload, string arch, bool optimized) → list<signed> {
+    do {
+        return object.emit_payload(payload, arch, optimized, lir.default_display_tokens())
+    }
+    catch err {
+        panic err
+    }
+}
+
+fn run_native(string payload, bool optimized) → native.NativeResult {
+    let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+    do {
+        let string dir ← fs.create_temp_dir(process.read_env("ISA_REG_DIR") coalesce "", "faber-isa-abi-")
+        return native.run_payload(payload, arch, optimized, dir, entry, runtime)
+    }
+    catch err {
+        panic err
+    }
+}
+
+test "hidden_out_param_with_arena_and_err_ptr emits for both targets and optimization modes" {
+    let string payload ← fixtures.hidden_out_param_with_arena_and_err_ptr()
+    for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+        for from [false, true] let optimized {
+            let list<signed> bytes ← emit(payload, arch, optimized)
+            assert bytes.length() ≻ 4
+        }
+    }
+}
+
+test "hidden_out_param_with_arena_and_err_ptr executes both optimization modes" only_in "isa_native" {
+    for from [false, true] let optimized {
+        let native.NativeResult result ← run_native(fixtures.hidden_out_param_with_arena_and_err_ptr(), optimized)
+        assert result.status ≡ 0
+        assert result.stdout ≡ ""
+        assert result.stderr ≡ ""
+    }
+}

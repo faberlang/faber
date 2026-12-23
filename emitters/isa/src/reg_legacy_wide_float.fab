@@ -1,0 +1,127 @@
++++ toml
+locale = "en"
+
++++ latex explain
+These native regressions carry the wide integer and floating conversion
+vectors from the ISA compatibility suite. Each generated LIR program checks
+its own result and traps on a mismatch; each expected conversion failure runs
+separately so its exit status and diagnostic can be observed.
+
++++ faber
+@ public
+fn prefix(string name) → string {
+    return «(lir (schema 1) (name "§") (entries (entry main "main" fn0)) (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets)) (slots)»(name)
+}
+
++++ faber test
+import from "./reg_legacy_wide_float" let suite
+import from "./reg_native" let native
+import from "norma:fs"
+import from "norma:process"
+
+fn finish(string blocks, string functions) → string {
+    return blocks + « (block bb99 (ret)) (block bb100 (trap program-logic 1)))» + functions + "))"
+}
+
+fn integer_to_float(string op, string ty, list<string> values, list<string> expected) → string {
+    mut string out ← suite.prefix("wide-to-float")
+    let string ity ← when ty ≡ "f32" then "i32" else "i64"
+    for range 0 ‥ values.length() let i {
+        let signed base ← i * 6 + 1
+        let signed next ← when i + 1 ≡ values.length() then 99 else i + 1
+        let string params ← when i ≡ 0 then "(params (v0 ptr))" else ""
+        out ← out + « (block bb§ § (inst (res (v§ i128)) (const (i128 §))) (inst (res (v§ §)) (call fn1 v§)) (inst (res (v§ §)) (const (§ §))) (inst (res (v§ §)) (convert bitcast v§ §)) (inst (res (v§ §)) (convert bitcast v§ §)) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb100)))»(i, params, base, values[i], base + 1, ty, base, base + 2, ty, ty, expected[i], base + 3, ity, base + 1, ity, base + 4, ity, base + 2, ity, base + 5, base + 3, base + 4, base + 5, next)
+    }
+    let string fn1 ← « (fn fn1 "convert" (sig (cc fast) (params i128) (rets §)) (block bb0 (params (v0 i128)) (inst (res (v1 §)) (convert § v0 §)) (ret v1)))»(ty, ty, op, ty)
+    return finish(out, fn1)
+}
+
+fn float_to_integer(list<string> ty, list<string> value, list<string> op, list<string> expected) → string {
+    mut string out ← suite.prefix("float-to-wide")
+    mut string functions ← ""
+    for range 0 ‥ value.length() let i {
+        let signed base ← i * 4 + 1
+        let signed next ← when i + 1 ≡ value.length() then 99 else i + 1
+        let string params ← when i ≡ 0 then "(params (v0 ptr))" else ""
+        out ← out + « (block bb§ § (inst (res (v§ §)) (const (§ §))) (inst (res (v§ i128)) (call fn§ v§)) (inst (res (v§ i128)) (const (i128 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb100)))»(i, params, base, ty[i], ty[i], value[i], base + 1, i + 1, base, base + 2, expected[i], base + 3, base + 1, base + 2, base + 3, next)
+        functions ← functions + « (fn fn§ "convert§" (sig (cc fast) (params §) (rets i128)) (block bb0 (params (v0 §)) (inst (res (v1 i128)) (convert (§) v0 i128)) (ret v1)))»(i + 1, i + 1, ty[i], ty[i], op[i])
+    }
+    return finish(out, functions)
+}
+
+fn trap_program(string ty, string value, string op) → string {
+    return suite.prefix("float-trap") + « (block bb0 (params (v0 ptr)) (inst (res (v1 §)) (const (§ §))) (inst (res (v2 i128)) (convert (§) v1 i128)) (ret)))))»(ty, ty, value, op)
+}
+
+test "legacy i128 float conversions 55 through 80" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") ↦ string ⊥ ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") ↦ string ⊥ ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") ↦ string ⊥ ""
+    let string root ← process.read_env("ISA_REG_DIR") ↦ string ⊥ ""
+    assert arch ≢ "" and entry ≢ "" and runtime ≢ "" and root ≢ ""
+    let list<string> inputs ← ["+0", "+1", "-1", "+42", "-42", "+18446744073709551616", "-18446744073709551616", "+24197857203266734881846307747534221841", "-170141183460469231731687303715884105728", "+170141183460469231731687303715884105727"]
+    let list<string> signed_expected ← ["0.0", "1.0", "-1.0", "42.0", "-42.0", "18446744073709551616.0", "-18446744073709551616.0", "24197857203266734881846307747534221841.0", "-170141183460469231731687303715884105728.0", "170141183460469231731687303715884105727.0"]
+    let list<string> unsigned64 ← ["0.0", "1.0", "340282366920938463463374607431768211455.0", "42.0", "340282366920938463463374607431768211414.0", "18446744073709551616.0", "340282366920938463444927863358058659840.0", "24197857203266734881846307747534221841.0", "170141183460469231731687303715884105728.0", "170141183460469231731687303715884105727.0"]
+    let list<string> unsigned32 ← ["0.0", "1.0", "+inf.0", "42.0", "+inf.0", "18446744073709551616.0", "+inf.0", "24197857203266734881846307747534221841.0", "170141183460469231731687303715884105728.0", "170141183460469231731687303715884105727.0"]
+    let list<string> tys ← ["f64", "f64", "f64", "f64", "f64", "f64", "f64", "f64", "f64", "f64", "f64", "f64", "f64", "f64", "f32", "f64", "f64", "f64", "f64", "f32"]
+    let list<string> vals ← ["2.5", "3.5", "-2.5", "-3.5", "2.3", "-2.3", "2.3", "-2.3", "2.9", "-2.9", "-0.0", "0.0", "-170141183460469231731687303715884105728.0", "170141183460469212842221372237303250944.0", "-42.5", "-0.0", "-0.4", "340282366920938425684442744474606501888.0", "18446744073709551616.0", "16777216.0"]
+    let list<string> ops ← ["fptosi half-even", "fptosi half-even", "fptosi half-even", "fptosi half-even", "fptosi floor", "fptosi floor", "fptosi ceil", "fptosi ceil", "fptosi trunc", "fptosi trunc", "fptosi trunc", "fptosi trunc", "fptosi trunc", "fptosi trunc", "fptosi half-even", "fptoui half-even", "fptoui half-even", "fptoui trunc", "fptoui ceil", "fptoui half-even"]
+    let list<string> results ← ["+2", "+4", "-2", "-4", "+2", "-3", "+3", "-2", "+2", "-2", "+0", "+0", "-170141183460469231731687303715884105728", "+170141183460469212842221372237303250944", "-42", "+0", "+0", "-37778931862957161709568", "+18446744073709551616", "+16777216"]
+    let list<string> trap_tys ← ["f64", "f64", "f64", "f64", "f64", "f64", "f64", "f64", "f32"]
+    let list<string> trap_vals ← ["+nan.0", "+inf.0", "-inf.0", "170141183460469231731687303715884105728.0", "-170141183460469269510619166673045815296.0", "-0.6", "-0.1", "340282366920938463463374607431768211456.0", "+nan.0"]
+    let list<string> trap_ops ← ["fptosi half-even", "fptosi half-even", "fptosi half-even", "fptosi trunc", "fptosi trunc", "fptoui half-even", "fptoui floor", "fptoui trunc", "fptosi half-even"]
+    # First operands in the original 16-pair differential matrix, including repeats.
+    let list<string> original_inputs ← ["+0", "+1", "-7", "+7", "-7", "+170141183460469231731687303715884105727", "-170141183460469231731687303715884105728", "-170141183460469231731687303715884105728", "-170141183460469231731687303715884105728", "+170141183460469231731687303715884105727", "-1", "+18446744073709551616", "+1512366075204170930202202441626580872", "+18446744073709551617", "+18446744073709551615", "+170141183460469231731687303715884105727"]
+    let list<string> original_signed ← ["0.0", "1.0", "-7.0", "7.0", "-7.0", "170141183460469231731687303715884105727.0", "-170141183460469231731687303715884105728.0", "-170141183460469231731687303715884105728.0", "-170141183460469231731687303715884105728.0", "170141183460469231731687303715884105727.0", "-1.0", "18446744073709551616.0", "1512366075204170930202202441626580872.0", "18446744073709551617.0", "18446744073709551615.0", "170141183460469231731687303715884105727.0"]
+    let list<string> original_unsigned64 ← ["0.0", "1.0", "340282366920938463463374607431768211449.0", "7.0", "340282366920938463463374607431768211449.0", "170141183460469231731687303715884105727.0", "170141183460469231731687303715884105728.0", "170141183460469231731687303715884105728.0", "170141183460469231731687303715884105728.0", "170141183460469231731687303715884105727.0", "340282366920938463463374607431768211455.0", "18446744073709551616.0", "1512366075204170930202202441626580872.0", "18446744073709551617.0", "18446744073709551615.0", "170141183460469231731687303715884105727.0"]
+    let list<string> original_unsigned32 ← ["0.0", "1.0", "+inf.0", "7.0", "+inf.0", "170141183460469231731687303715884105727.0", "170141183460469231731687303715884105728.0", "170141183460469231731687303715884105728.0", "170141183460469231731687303715884105728.0", "170141183460469231731687303715884105727.0", "+inf.0", "18446744073709551616.0", "1512366075204170930202202441626580872.0", "18446744073709551617.0", "18446744073709551615.0", "170141183460469231731687303715884105727.0"]
+    let list<string> original_floats ← ["0.0", "-0.0", "1.5", "-1.5", "2.5", "-2.5", "1e20", "-1e20", "1e35", "-1e35", "1.7e38", "-1.7e38"]
+    let list<string> modes ← ["fptosi half-even", "fptosi floor", "fptosi ceil", "fptosi trunc"]
+    let list<list<string>> expected_modes ← [
+        ["+0", "+0", "+2", "-2", "+2", "-2", "+100000000000000000000", "-100000000000000000000", "+99999999999999996863366107917975552", "-99999999999999996863366107917975552", "+169999999999999998061923293023115935744", "-169999999999999998061923293023115935744"],
+        ["+0", "+0", "+1", "-2", "+2", "-3", "+100000000000000000000", "-100000000000000000000", "+99999999999999996863366107917975552", "-99999999999999996863366107917975552", "+169999999999999998061923293023115935744", "-169999999999999998061923293023115935744"],
+        ["+0", "+0", "+2", "-1", "+3", "-2", "+100000000000000000000", "-100000000000000000000", "+99999999999999996863366107917975552", "-99999999999999996863366107917975552", "+169999999999999998061923293023115935744", "-169999999999999998061923293023115935744"],
+        ["+0", "+0", "+1", "-1", "+2", "-2", "+100000000000000000000", "-100000000000000000000", "+99999999999999996863366107917975552", "-99999999999999996863366107917975552", "+169999999999999998061923293023115935744", "-169999999999999998061923293023115935744"]
+    ]
+    do {
+        for from [false, true] let optimized {
+            let list<string> programs ← [integer_to_float("sitofp", "f64", inputs, signed_expected), integer_to_float("sitofp", "f32", inputs, signed_expected), integer_to_float("uitofp", "f64", inputs, unsigned64), integer_to_float("uitofp", "f32", inputs, unsigned32), float_to_integer(tys, vals, ops, results)]
+            for range 0 ‥ programs.length() let index {
+                let string dir ← fs.create_temp_dir(root, "wide-float-ok-")
+                let native.NativeResult result ← native.run_payload(programs[index], arch, optimized, dir, entry, runtime)
+                if ¬ native.matches(result, 0, "", "") then panic "success matrix § optimized §: status § stdout § stderr §"(index, optimized, result.status, result.stdout, result.stderr)
+            }
+            let list<string> original_programs ← [integer_to_float("sitofp", "f64", original_inputs, original_signed), integer_to_float("sitofp", "f32", original_inputs, original_signed), integer_to_float("uitofp", "f64", original_inputs, original_unsigned64), integer_to_float("uitofp", "f32", original_inputs, original_unsigned32)]
+            for range 0 ‥ original_programs.length() let index {
+                let string dir ← fs.create_temp_dir(root, "wide-float-original-")
+                let native.NativeResult result ← native.run_payload(original_programs[index], arch, optimized, dir, entry, runtime)
+                if ¬ native.matches(result, 0, "", "") then panic "original integer matrix § optimized §: status § stdout § stderr §"(index, optimized, result.status, result.stdout, result.stderr)
+            }
+            for range 0 ‥ modes.length() let mode {
+                mut list<string> input_types ← []
+                mut list<string> input_ops ← []
+                for from original_floats let ? {
+                    input_types.append("f64")
+                    input_ops.append(modes[mode])
+                }
+                let string dir ← fs.create_temp_dir(root, "wide-float-modes-")
+                let native.NativeResult result ← native.run_payload(float_to_integer(input_types, original_floats, input_ops, expected_modes[mode]), arch, optimized, dir, entry, runtime)
+                if ¬ native.matches(result, 0, "", "") then panic "original float mode § optimized §: status § stdout § stderr §"(mode, optimized, result.status, result.stdout, result.stderr)
+            }
+            let list<string> unsigned_vals ← ["0.0", "-0.0", "1.5", "2.5", "1e20", "1e35", "1.7e38"]
+            let list<string> unsigned_results ← ["+0", "+0", "+2", "+2", "+100000000000000000000", "+99999999999999996863366107917975552", "+169999999999999998061923293023115935744"]
+            let list<string> unsigned_tys ← ["f64", "f64", "f64", "f64", "f64", "f64", "f64"]
+            let list<string> unsigned_ops ← ["fptoui half-even", "fptoui half-even", "fptoui half-even", "fptoui half-even", "fptoui half-even", "fptoui half-even", "fptoui half-even"]
+            let string unsigned_dir ← fs.create_temp_dir(root, "wide-float-unsigned-")
+            let native.NativeResult unsigned_result ← native.run_payload(float_to_integer(unsigned_tys, unsigned_vals, unsigned_ops, unsigned_results), arch, optimized, unsigned_dir, entry, runtime)
+            if ¬ native.matches(unsigned_result, 0, "", "") then panic "original unsigned mode optimized §: status § stdout § stderr §"(optimized, unsigned_result.status, unsigned_result.stdout, unsigned_result.stderr)
+            for range 0 ‥ trap_vals.length() let i {
+                let string dir ← fs.create_temp_dir(root, "wide-float-trap-")
+                let native.NativeResult result ← native.run_payload(trap_program(trap_tys[i], trap_vals[i], trap_ops[i]), arch, optimized, dir, entry, runtime)
+                let bool diagnostic ← result.stderr.contains("trap kind=1") or result.stderr.contains("conversion")
+                if result.status ≢ 65 or result.stdout ≢ "" or ¬ diagnostic then panic "trap case § optimized §: status § stdout § stderr §"(72 + i, optimized, result.status, result.stdout, result.stderr)
+            }
+        }
+    }
+    catch err { panic err }
+}

@@ -1,0 +1,63 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Large stack slots preserve stored values at the beginning, midpoint and end,
+zero initialize untouched storage, and maintain alignment across a native call.
+The fixtures cover 8 KiB, 128 KiB and 1 MiB frames.
+
++++ faber
+fn frame(signed id, string name, signed size) → string {
+    let string template ← «(fn fn@ID@ "@NAME@" (sig (cc c) (params i64) (rets i64))↵      (slots (slot s0 local (size @SIZE@) (align 16)))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 ptr)) (stack.addr s0))↵        (inst (res) (store v1 0 v0 natural))↵        (inst (res (v2 i64)) (const (i64 +1234605616436508552)))↵        (inst (res) (store v1 @MID@ v2 natural))↵        (inst (res (v3 i64)) (const (i64 +72623859790382856)))↵        (inst (res) (store v1 @TOP@ v3 natural))↵        (inst (res (v4 i64)) (call.import imp0))↵        (inst (res (v5 i64)) (load i64 v1 0 natural))↵        (inst (res (v6 i64)) (load i64 v1 @MID@ natural))↵        (inst (res (v7 i64)) (load i64 v1 @TOP@ natural))↵        (inst (res (v8 i64)) (load i64 v1 @QUARTER@ natural))↵        (inst (res (v9 i64)) (int add v5 v6))↵        (inst (res (v10 i64)) (int add v9 v7))↵        (inst (res (v11 i64)) (int add v10 v8))↵        (inst (res (v12 i64)) (int add v11 v4))↵        (ret v12)))»
+    return template.replace("@ID@", "§"(id)).replace("@NAME@", name).replace("@SIZE@", "§"(size)).replace("@MID@", "§"(size / 2)).replace("@TOP@", "§"(size - 8)).replace("@QUARTER@", "§"(size / 4))
+}
+
+@ public
+fn large_stack_frames_4kb_64kb_1mib_with_sp_alignment_and_spilled_call() → string {
+    let string prefix ← «(lir (schema 1) (name "large_frames")↵      (imports (import imp0 "check_sp_align" (sig (cc c) (params) (rets i64))))↵      (entries (entry main "main" fn3)) (functions »
+    let string entry ← «(fn fn3 "main" (sig (cc fast) (params ptr) (rets i64))↵      (block bb0 (params (v0 ptr))↵        (inst (res (v1 i64)) (const (i64 +42)))↵        (inst (res (v2 i64)) (call fn0 v1))↵        (inst (res (v3 i64)) (call fn1 v1))↵        (inst (res (v4 i64)) (call fn2 v1))↵        (inst (res (v5 i64)) (const (i64 +1307229476226891451)))↵        (inst (res (v6 i8)) (cmp eq v2 v5))↵        (inst (res (v7 i8)) (cmp eq v3 v5))↵        (inst (res (v8 i8)) (cmp eq v4 v5))↵        (inst (res (v9 i8)) (bit and v6 v7))↵        (inst (res (v10 i8)) (bit and v9 v8))↵        (br v10 (bb1) (bb2)))↵      (block bb1 (inst (res (v11 i64)) (const (i64 +0))) (ret v11))↵      (block bb2 (inst (res (v12 i64)) (const (i64 +1))) (ret v12)))»
+    return "§§§§§))"(prefix, frame(0, "frame_8k", 8192), frame(1, "frame_128k", 131072), frame(2, "frame_1m", 1048576), entry)
+}
+
++++ faber test
+import from "./reg_abi_frames" let fixtures
+import from "./reg_native" let native
+import from "./object"
+import from "./isa_lir" let lir
+import from "norma:fs"
+import from "norma:process"
+
+fn emit(string payload, string arch, bool optimized) → list<signed> {
+    do { return object.emit_payload(payload, arch, optimized, lir.default_display_tokens()) }
+    catch err { panic err }
+}
+
+fn run(string payload, bool optimized) → native.NativeResult {
+    let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+    let string support ← process.read_env("ISA_REG_SUPPORT") coalesce ""
+    do {
+        let string dir ← fs.create_temp_dir(process.read_env("ISA_REG_DIR") coalesce "", "faber-isa-frame-")
+        return native.run_payload_with(payload, arch, optimized, dir, entry, runtime, [support])
+    }
+    catch err { panic err }
+}
+
+test "large_stack_frames_4kb_64kb_1mib_with_sp_alignment_and_spilled_call frame emission" {
+    let string payload ← fixtures.large_stack_frames_4kb_64kb_1mib_with_sp_alignment_and_spilled_call()
+    for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+        for from [false, true] let optimized {
+            assert emit(payload, arch, optimized).length() ≻ 4
+        }
+    }
+}
+
+test "large frames and native stack alignment execute in both modes" only_in "isa_native" {
+    for from [false, true] let optimized {
+        let native.NativeResult result ← run(fixtures.large_stack_frames_4kb_64kb_1mib_with_sp_alignment_and_spilled_call(), optimized)
+        assert result.status ≡ 0
+        assert result.stdout ≡ ""
+        assert result.stderr ≡ ""
+    }
+}

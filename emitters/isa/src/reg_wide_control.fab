@@ -1,0 +1,28 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This native fixture calls the bitwise complement, selection, spilled i128
+arguments and cyclic i128 block-argument functions through the LIR ABI.
+
++++ faber test
+import from "./reg_wide_ops" let fixture
+import from "./reg_native" let native
+import from "norma:process"
+import from "norma:fs"
+
+test "differential_i128_all_ops_none_and_basic spill and loop native" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+    let string root ← process.read_env("ISA_REG_DIR") coalesce ""
+    assert arch.length() ≻ 0 and entry.length() ≻ 0 and runtime.length() ≻ 0 and root.length() ≻ 0
+    for from [false, true] let opt {
+        do {
+            let string dir ← fs.create_temp_dir(root, "wide-control-")
+            let native.NativeResult result ← native.run_payload(fixture.control_main(), arch, opt, dir, entry, runtime)
+            if ¬ native.matches(result, 0, "", "") then panic "wide control mismatch: § §"(result.status, result.stderr)
+        }
+        catch err { panic err }
+    }
+}

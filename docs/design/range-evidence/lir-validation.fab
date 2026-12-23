@@ -1,0 +1,27 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This probe accepts an envelope with a typed LIR program and checks the Norma
+validator. The host bridge supplies a restricted, validated empty program.
+
++++ faber
+import from "norma:lir/decode" let decoder
+import from "norma:lir/validate" let validator
+
+@ public
+fn validation_count(decoder.DecodedLir decoded) → signed {
+    return validator.validate(decoded.prog).length()
+}
+
++++ faber test
+import from "norma:lir/decode" let decoder
+import from "norma:lir/program" let program
+import from "norma:lir/types" let types
+
+test "empty program validates" {
+    let program.Program prog ← program.Program { name ← "empty", data ← [], imports ← [], functions ← [], entries ← [] }
+    let types.LirHeader header ← types.LirHeader { family ← types.WireFamily.Canonical, version ← 1, requires ← [] }
+    let decoder.DecodedLir decoded ← decoder.DecodedLir { header ← header, prog ← prog }
+    assert validation_count(decoded) ≡ 0
+}

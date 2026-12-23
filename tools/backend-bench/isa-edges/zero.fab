@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Exercise the wide remainder division-by-zero trap.
+
++++ faber
+fn remainder(i64 a, i64 b) → i64 {
+    return (a * 1) % b
+}
+main {
+    print remainder(7, 0)
+}

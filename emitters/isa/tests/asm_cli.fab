@@ -1,0 +1,112 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+This opt-in host smoke test runs the selected compiler and ISA plugin from a
+fresh scratch directory. It exercises assembly on both architectures, file
+output, binary and text emission in sequence, and incompatible flag refusals.
+The caller supplies an unbundled LIR-enabled compiler and plugin directory.
+The scratch directory is retained for inspection.
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+class Result {
+    let signed status
+    let list<b8> stdout
+    let string stderr
+}
+
+fn run(list<string> args, map<string, string> env) → Result ⇥ string {
+    do {
+        let value result ← process.capture_with(args, process.CaptureOptions { env ← env, timeout_ms ← 120000, raw ← true })
+        let signed status ↤ (value.get(result, "status")) ⊥ -1
+        let list<b8> output ↤ (value.get(result, "stdout")) ⊥ []
+        let list<b8> errors ↤ (value.get(result, "stderr")) ⊥ []
+        let string stderr ↤ errors ⊥ "invalid stderr"
+        return Result { status ← status, stdout ← output, stderr ← stderr }
+    }
+    catch err {
+        throw "failed to launch compiler: §"(err)
+    }
+}
+
+fn expect_true(bool condition, string message) → void ⇥ string {
+    if ¬ condition then throw message
+}
+
+@ public
+fn expected_artifacts(string arch, list<b8> object, string listing) → bool {
+    if object.length() ≺ 4 or ¬ listing.contains(".text") {
+        return false
+    }
+    if arch ≡ "x86_64" then return object[0] ↦ u8 ≡ 127 and listing.contains(".intel_syntax")
+    if arch ≡ "arm64" then return object[0] ↦ u8 ≡ 207 and ¬ listing.contains(".intel_syntax")
+    return false
+}
+
+fn execute(string cli, string plugin_dir) → void ⇥ string {
+    if ¬ fs.is_regular(cli) then throw "compiler not found: §"(cli)
+    if ¬ fs.is_regular(fs.join([plugin_dir, "faber-emit-isa"])) then throw "ISA plugin not found: §"(plugin_dir)
+    do {
+        let string scratch ← fs.create_temp_dir("", "faber-isa-asm-cli-")
+        let string source ← fs.join([scratch, "sample.fab"])
+        let string output ← fs.join([scratch, "output.s"])
+        fs.write_file(source, "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { }\n")
+        let string path ↤ (process.read_env("PATH")) ⊥ ""
+        mut map<string, string> env ← empty
+        env["PATH"] ← "§:§"(fs.resolve(plugin_dir), path)
+        let string compiler ← fs.resolve(cli)
+        for from ["arm64", "x86_64"] let arch {
+            env["FABER_ISA_ARCH"] ← arch
+            let Result before ← run([compiler, "emit", "-t", "isa", source], env)
+            expect_true(before.status ≡ 0 and before.stdout.length() ≻ 4, "object emission failed: §"(before.stderr))
+            let Result listing ← run([compiler, "emit", "-t", "isa", "--asm", source], env)
+            expect_true(listing.status ≡ 0, "assembly emission failed: §"(listing.stderr))
+            let string text ↤ listing.stdout ⊥ ""
+            expect_true(text.contains(".text"), "assembly output missing .text")
+            let Result file ← run([compiler, "emit", "-t", "isa", "--asm", "-o", output, source], env)
+            expect_true(file.status ≡ 0, "assembly file emission failed: §"(file.stderr))
+            expect_true(fs.read_file<string>(output) ≡ text, "assembly file differs from stdout")
+            let Result after ← run([compiler, "emit", "-t", "isa", source], env)
+            expect_true(after.status ≡ 0 and after.stdout ≡ before.stdout, "object output changed after assembly")
+            expect_true(expected_artifacts(arch, before.stdout, text), "unexpected object or listing for §"(arch))
+        }
+        for from [["--asm", "--cache"], ["--asm", "--library"]] let flags {
+            let Result refused ← run([compiler, "emit", "-t", "isa", flags[0], flags[1], source], env)
+            expect_true(refused.status ≡ 64 and refused.stdout.length() ≡ 0, "incompatible flags were not refused")
+        }
+        let Result other ← run([compiler, "emit", "-t", "rust", "--asm", source], env)
+        expect_true(other.status ≡ 64 and other.stdout.length() ≡ 0, "non-ISA --asm was not refused")
+        console.out ⇇ "ISA host assembly smoke passed; scratch: §\n"(scratch)
+    }
+    catch err {
+        throw "host assembly smoke failed: §"(err)
+    }
+}
+
+main {
+    do {
+        let list<string> args ← process.argv()
+        if args.length() ≢ 2 then throw "usage: fsh emitters/isa/tests/asm_cli.fab FABER_CLI ISA_PLUGIN_DIR"
+        execute(args[0], args[1])
+    }
+    catch err {
+        console.err ⇇ "§\n"(err)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+test "host smoke checks architecture and listing" {
+    assert expected_artifacts("x86_64", |7f 45 4c 46|, ".intel_syntax noprefix\n.text\n")
+    assert expected_artifacts("arm64", |cf fa ed fe|, ".text\n")
+    assert ¬ expected_artifacts("arm64", |7f 45 4c 46|, ".text\n")
+    assert ¬ expected_artifacts("x86_64", |7f 45 4c 46|, ".text\n")
+    assert ¬ expected_artifacts("x86_64", |7f|, ".intel_syntax\n.text\n")
+    assert ¬ expected_artifacts("unknown", |7f 45 4c 46|, ".intel_syntax\n.text\n")
+}

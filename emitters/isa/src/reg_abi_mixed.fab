@@ -1,0 +1,230 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A mixed 24-argument call exceeds both integer and floating-point register
+banks. The weighted bit-pattern checksum exposes misplaced or corrupted values.
+Both the fast two-result convention and the platform C convention are exercised.
+
++++ faber
+class Arguments {
+    let string code
+    let string names
+    let signed next
+}
+
+fn parameter_types() → list<string> {
+    return ["i64", "i32", "i16", "i8", "ptr", "i64", "i32", "i16", "i8", "f64", "f32", "f64", "f32", "f64", "f32", "f64", "f32", "f32", "i16", "f64", "i8", "i32", "ptr", "i64"]
+}
+
+fn samples() → list<string> {
+    return ["+101", "+202", "+4660", "+90", "+268443648", "+606", "+707", "+13398", "+126", "1.25", "2.5", "3.75", "4.125", "5.5", "6.25", "7.875", "8.5", "9.75", "+11085", "10.625", "+60", "+324478056", "+244837814042640", "+72623859790382856"]
+}
+
+fn sample_args(signed start) → Arguments {
+    let list<string> tys ← parameter_types()
+    let list<string> vals ← samples()
+    mut list<string> insts ← []
+    mut list<string> args ← []
+    mut signed next ← start
+    for range 0 ‥ tys.length() let i {
+        let string ty ← tys[i]
+        if ty ≡ "ptr" {
+            insts.append("(inst (res (v§ i64)) (const (i64 §)))"(next, vals[i]))
+            insts.append("(inst (res (v§ ptr)) (convert bitcast v§ ptr))"(next + 1, next))
+            args.append("v§"(next + 1))
+            next ← next + 2
+        }
+        else {
+            insts.append("(inst (res (v§ §)) (const (§ §)))"(next, ty, ty, vals[i]))
+            args.append("v§"(next))
+            next ← next + 1
+        }
+    }
+    return Arguments { code ← insts.join(" "), names ← args.join(" "), next ← next }
+}
+
+fn checksum(signed id, string name, string cc, bool pair) → string {
+    let list<string> tys ← parameter_types()
+    mut list<string> params ← []
+    for range 0 ‥ tys.length() let i {
+        params.append("(v§ §)"(i, tys[i]))
+    }
+    mut list<string> insts ← ["(inst (res (v24 i64)) (const (i64 +0)))"]
+    mut signed next ← 25
+    mut signed acc ← 24
+    for range 0 ‥ tys.length() let i {
+        let string ty ← tys[i]
+        mut signed val ← i
+        if ty ≡ "f32" {
+            insts.append("(inst (res (v§ i32)) (convert bitcast v§ i32))"(next, i))
+            insts.append("(inst (res (v§ i64)) (convert zext v§ i64))"(next + 1, next))
+            val ← next + 1
+            next ← next + 2
+        }
+        elif ty ≡ "f64" or ty ≡ "ptr" {
+            insts.append("(inst (res (v§ i64)) (convert bitcast v§ i64))"(next, i))
+            val ← next
+            next ← next + 1
+        }
+        elif ty ≢ "i64" {
+            insts.append("(inst (res (v§ i64)) (convert zext v§ i64))"(next, i))
+            val ← next
+            next ← next + 1
+        }
+        insts.append("(inst (res (v§ i64)) (const (i64 +§)))"(next, i + 1))
+        insts.append("(inst (res (v§ i64)) (int mul v§ v§))"(next + 1, val, next))
+        insts.append("(inst (res (v§ i64)) (int add v§ v§))"(next + 2, acc, next + 1))
+        acc ← next + 2
+        next ← next + 3
+    }
+    mut string rets ← "i64"
+    mut string term ← "(ret v§)"(acc)
+    if pair {
+        rets ← "i64 i32"
+        insts.append("(inst (res (v§ i32)) (const (i32 +23130)))"(next))
+        term ← "(ret v§ v§)"(acc, next)
+    }
+    return «(fn fn§ "§" (sig (cc §) (params §) (rets §)) (block bb0 (params §) § §))»(id, name, cc, tys.join(" "), rets, params.join(" "), insts.join(" "), term)
+}
+
+fn caller(signed id, string name, string kind) → string {
+    mut signed start ← 0
+    if kind ≡ "indirect" {
+        start ← 1
+    }
+    let Arguments args ← sample_args(start)
+    let string signature ← parameter_types().join(" ")
+    mut string params ← ""
+    mut string block_params ← ""
+    mut string rets ← "i64"
+    mut string results ← "(v§ i64)"(args.next)
+    mut string call ← "(call.import imp0 §)"(args.names)
+    mut string term ← "(ret v§)"(args.next)
+    if kind ≡ "direct" {
+        rets ← "i64 i32"
+        results ← "(v§ i64) (v§ i32)"(args.next, args.next + 1)
+        call ← "(call fn0 §)"(args.names)
+        term ← "(ret v§ v§)"(args.next, args.next + 1)
+    }
+    elif kind ≡ "indirect" {
+        params ← "ptr"
+        block_params ← "(v0 ptr)"
+        call ← "(call.indirect (sig (cc c) (params §) (rets i64)) v0 §)"(signature, args.names)
+    }
+    return «(fn fn§ "§" (sig (cc fast) (params §) (rets §)) (block bb0 (params §) § (inst (res §) §) §))»(id, name, params, rets, block_params, args.code, results, call, term)
+}
+
+fn large_spilled_call() → string {
+    let Arguments args ← sample_args(2)
+    return «(fn fn6 "large_128k_plus_spilled_call" (sig (cc c) (params i64) (rets i64))↵      (slots (slot s0 local (size 131072) (align 16)))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 ptr)) (stack.addr s0))↵        (inst (res) (store v1 131064 v0 natural))↵        §↵        (inst (res (v§ i64)) (call fn1 §))↵        (inst (res (v§ i64)) (load i64 v1 131064 natural))↵        (inst (res (v§ i64)) (int add v§ v§))↵        (ret v§)))»(args.code, args.next, args.names, args.next + 1, args.next + 2, args.next, args.next + 1, args.next + 2)
+}
+
+@ public
+fn x86_64_elf64_sysv_stack_args_and_large_frame_disasm() → string {
+    let Arguments args ← sample_args(0)
+    let string callee ← checksum(0, "sysv_callee", "c", false)
+    let string caller ← «(fn fn1 "sysv_caller" (sig (cc c) (params) (rets i64))↵      (slots (slot s0 local (size 131072) (align 16)))↵      (block bb0 § (inst (res (v§ i64)) (call fn0 §)) (ret v§)))»(args.code, args.next, args.names, args.next)
+    return «(lir (schema 1) (name "sysv_abi_check") (functions § §))»(callee, caller)
+}
+
+@ public
+fn external_callees() → string {
+    return «(lir (schema 1) (name "mixed_external") (entries (entry export "callee_fast" fn0) (entry export "callee_c" fn1)) (functions § §))»(checksum(0, "callee_fast", "fast", true), checksum(1, "callee_c", "c", false))
+}
+
+@ public
+fn differential_mixed_int_fp_stack_args_and_c_interop() → string {
+    let string signature ← parameter_types().join(" ")
+    let string header ← «(lir (schema 1) (name "mixed_24_abi") (imports (import imp0 "c_mixed_checksum" (sig (cc c) (params §) (rets i64))) (import imp1 "get_c_mixed_checksum" (sig (cc c) (params) (rets ptr))) (import imp2 "call_callee_c" (sig (cc c) (params) (rets i64))) (import imp3 "call_callee_fast" (sig (cc c) (params ptr) (rets)))) (entries (entry main "main" fn5) (entry export "callee_fast" fn0) (entry export "callee_c" fn1)) (functions »(signature)
+    let string entry ← «(fn fn5 "main" (sig (cc fast) (params ptr) (rets i64))↵      (slots (slot s0 local (size 16) (align 8)))↵      (block bb0 (params (v0 ptr))↵        (inst (res (v1 i64) (v2 i32)) (call fn2))↵        (inst (res (v3 i64)) (call fn3))↵        (inst (res (v4 ptr)) (func.addr fn1))↵        (inst (res (v5 i64)) (call fn4 v4))↵        (inst (res (v6 i64)) (const (i64 +2200371331212028263)))↵        (inst (res (v7 i32)) (const (i32 +23130)))↵        (inst (res (v8 i8)) (cmp eq v1 v6))↵        (inst (res (v9 i8)) (cmp eq v3 v6))↵        (inst (res (v10 i8)) (cmp eq v5 v6))↵        (inst (res (v11 i8)) (cmp eq v2 v7))↵        (inst (res (v12 i8)) (bit and v8 v9))↵        (inst (res (v13 i8)) (bit and v10 v11))↵        (inst (res (v14 i8)) (bit and v12 v13))↵        (inst (res (v17 i64)) (const (i64 +999)))↵        (inst (res (v18 i64)) (call fn6 v17))↵        (inst (res (v19 i64)) (const (i64 +2200371331212029262)))↵        (inst (res (v20 i8)) (cmp eq v18 v19))↵        (inst (res (v21 i8)) (bit and v14 v20))↵        (inst (res (v22 ptr)) (call.import imp1)) (inst (res (v23 i64)) (call fn4 v22)) (inst (res (v24 i64)) (call.import imp2)) (inst (res (v35 ptr)) (stack.addr s0)) (inst (res) (call.import imp3 v35)) (inst (res (v25 i64)) (load i64 v35 0 natural)) (inst (res (v26 i32)) (load i32 v35 8 natural)) (inst (res (v27 i8)) (cmp eq v23 v6)) (inst (res (v28 i8)) (cmp eq v24 v6)) (inst (res (v29 i8)) (cmp eq v25 v6)) (inst (res (v30 i8)) (cmp eq v26 v7)) (inst (res (v31 i8)) (bit and v27 v28)) (inst (res (v32 i8)) (bit and v29 v30)) (inst (res (v33 i8)) (bit and v31 v32)) (inst (res (v34 i8)) (bit and v21 v33)) (br v34 (bb1) (bb2)))↵      (block bb1 (inst (res (v15 i64)) (const (i64 +0))) (ret v15))↵      (block bb2 (inst (res (v16 i64)) (const (i64 +1))) (ret v16)))»
+    return "§§§§§§§§))"(header, checksum(0, "callee_fast", "fast", true), checksum(1, "callee_c", "c", false), caller(2, "caller_direct", "direct"), caller(3, "caller_import", "import"), caller(4, "caller_indirect", "indirect"), entry, large_spilled_call())
+}
+
++++ faber test
+import from "./reg_abi_mixed" let fixtures
+import from "./object"
+import from "./isa_lir" let lir
+import from "./reg_native" let native
+import from "./macho"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+fn emit(string payload, string arch, bool optimized) → list<signed> {
+    do { return object.emit_payload(payload, arch, optimized, lir.default_display_tokens()) }
+    catch err { panic err }
+}
+
+fn run(string payload, bool optimized) → native.NativeResult {
+    let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+    let string support ← process.read_env("ISA_REG_SUPPORT") coalesce ""
+    let string callers ← process.read_env("ISA_REG_CALLERS") coalesce ""
+    let string parent ← process.read_env("ISA_REG_DIR") coalesce ""
+    do {
+        let string dir ← fs.create_temp_dir(parent, "faber-isa-mixed-")
+        let string exports ← "§/exports.o"(dir)
+        fs.write_bytes(exports, macho.to_b8_list(emit(fixtures.external_callees(), arch, optimized)))
+        return native.run_payload_with(payload, arch, optimized, dir, entry, runtime, [support, callers, exports])
+    }
+    catch err { panic err }
+}
+
+test "differential_mixed_int_fp_stack_args_and_c_interop emits both targets" {
+    let string payload ← fixtures.differential_mixed_int_fp_stack_args_and_c_interop()
+    for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+        for from [false, true] let optimized { assert emit(payload, arch, optimized).length() ≻ 4 }
+    }
+}
+
+test "mixed ABI fast, C import and indirect ISA calls execute" only_in "isa_native" {
+    for from [false, true] let optimized {
+        let native.NativeResult result ← run(fixtures.differential_mixed_int_fp_stack_args_and_c_interop(), optimized)
+        assert result.status ≡ 0
+        assert result.stdout ≡ ""
+        assert result.stderr ≡ ""
+    }
+}
+
+test "x86_64_elf64_sysv_stack_args_and_large_frame_disasm" only_in "isa_native" {
+    let string parent ← process.read_env("ISA_REG_DIR") coalesce ""
+    let string objdump ← process.read_env("ISA_REG_OBJDUMP") coalesce "llvm-objdump"
+    let list<signed> bytes ← emit(fixtures.x86_64_elf64_sysv_stack_args_and_large_frame_disasm(), "x86_64-unknown-linux-gnu", true)
+    assert bytes[0] ≡ 127
+    assert bytes[1] ≡ 69
+    assert bytes[2] ≡ 76
+    assert bytes[3] ≡ 70
+    assert bytes.length() ≺ 4096
+    do {
+        let string dir ← fs.create_temp_dir(parent, "faber-isa-objdump-")
+        let string path ← "§/sysv.o"(dir)
+        fs.write_bytes(path, macho.to_b8_list(bytes))
+        let _ result ← process.capture([objdump, "-d", "-r", path])
+        let signed status ← value.get(result, "status") ↦ signed ⊥ -1
+        let string dis ← value.get(result, "stdout") ↦ string ⊥ ""
+        assert status ≡ 0
+        for from ["0x10(%rbp)", "0x18(%rbp)", "0x20(%rbp)", "0x28(%rbp)", "0x30(%rbp)", "0x38(%rbp)", "0x40(%rbp)", "0x48(%rbp)", "0x50(%rbp)", "0x58(%rbp)"] let offset {
+            assert dis.contains(offset)
+        }
+        for from ["(%rsp)", "0x8(%rsp)", "0x10(%rsp)", "0x18(%rsp)", "0x20(%rsp)", "0x28(%rsp)", "0x30(%rsp)", "0x38(%rsp)", "0x40(%rsp)", "0x48(%rsp)"] let offset {
+            assert dis.contains(offset)
+        }
+        assert dis.contains("movl\t$0x8, %eax")
+        mut bool found ← false
+        for from dis.split("\n") let line {
+            if line.contains("subq\t$0x20") and line.contains("%rsp") {
+                let list<string> parts ← line.split("$0x")
+                assert parts.length() ≡ 2
+                let list<string> immediate ← parts[1].split(",")
+                let i64 count ← immediate[0] ↦ i64 via hex ⊥ -1
+                assert count ≽ 0
+                assert count % 16 ≡ 8
+                found ← true
+            }
+        }
+        assert found
+    }
+    catch err { panic "x86 disassembly failed" }
+}

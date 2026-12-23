@@ -1,15 +1,28 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+Signed wide remainder takes a native-width path only when both loaded
+operands are exact sign extensions of their low 64 bits. The zero check
+precedes this guard. The native remainder is adjusted to the divisor's sign;
+otherwise the existing wide division loop handles the original operands.
+Document and typed LIR inputs pass the common header, validation, and ISA
+projection boundary before sharing the AArch64 object lowering.
+
 +++ faber
 # Pure-Faber direct 32-bit AArch64 Mach-O encoder + scalar lowerer with `--opt=none` baseline
 # and `--opt=basic` (shared LIR optimizer, slot promotion, linear-scan regalloc, csel).
 
-import from "./lir"
+import from "./abi"
+import from "./copies"
+
+import from "./isa_lir" let lir
 
 import from "./macho"
+import from "./asm_arm"
 
 import from "./opt"
+import from "norma:lir/decode" let decoder
 
 const signed SP = 31
 const signed XZR = 31
@@ -43,7 +56,8 @@ const signed COND_LT = 11
 const signed COND_GT = 12
 const signed COND_LE = 13
 
-class Fixup {
+@ public
+class ArmFixup {
     let signed word_idx
 
     # 0 = B26, 1 = CBNZ19_W32, 2 = BCOND19, 3 = CBZ19_W32, 4 = CBNZ19_X64, 5 = CBZ19_X64
@@ -76,10 +90,11 @@ fn try_encode_imm12(signed v) → Imm12 ∪ none {
 
 fn invert_cond(signed cond) → signed ∴ cond ⊻ 1
 
-class FuncEmitter {
+@ public
+class ArmEmitter {
     mut list<signed> words
     mut map<string, signed> labels
-    mut list<Fixup> fixups
+    mut list<ArmFixup> fixups
     mut list<macho.TextReloc> relocs
 
     fn bind(string label) → void {
@@ -358,19 +373,19 @@ class FuncEmitter {
     fn b_label(string label) → void {
         let signed idx ← self.words.length()
         self.emit(0x14000000)
-        self.fixups.append(Fixup { word_idx ← idx, kind ← 0, rt ← 0, label ← label })
+        self.fixups.append(ArmFixup { word_idx ← idx, kind ← 0, rt ← 0, label ← label })
     }
 
     fn cbnz_w32(signed rt, string label) → void {
         let signed idx ← self.words.length()
         self.emit(0x35000000 ∨ (rt ∧ 31))
-        self.fixups.append(Fixup { word_idx ← idx, kind ← 1, rt ← rt, label ← label })
+        self.fixups.append(ArmFixup { word_idx ← idx, kind ← 1, rt ← rt, label ← label })
     }
 
     fn cbz_w32(signed rt, string label) → void {
         let signed idx ← self.words.length()
         self.emit(0x34000000 ∨ (rt ∧ 31))
-        self.fixups.append(Fixup { word_idx ← idx, kind ← 3, rt ← rt, label ← label })
+        self.fixups.append(ArmFixup { word_idx ← idx, kind ← 3, rt ← rt, label ← label })
     }
 
     fn cbnz(signed sf, signed rt, string label) → void {
@@ -381,7 +396,7 @@ class FuncEmitter {
 
         let signed idx ← self.words.length()
         self.emit(0xb5000000 ∨ (rt ∧ 31))
-        self.fixups.append(Fixup { word_idx ← idx, kind ← 4, rt ← rt, label ← label })
+        self.fixups.append(ArmFixup { word_idx ← idx, kind ← 4, rt ← rt, label ← label })
     }
 
     fn cbz(signed sf, signed rt, string label) → void {
@@ -392,13 +407,13 @@ class FuncEmitter {
 
         let signed idx ← self.words.length()
         self.emit(0xb4000000 ∨ (rt ∧ 31))
-        self.fixups.append(Fixup { word_idx ← idx, kind ← 5, rt ← rt, label ← label })
+        self.fixups.append(ArmFixup { word_idx ← idx, kind ← 5, rt ← rt, label ← label })
     }
 
     fn b_cond_label(signed cond, string label) → void {
         let signed idx ← self.words.length()
         self.emit(0x54000000 ∨ (cond ∧ 0xF))
-        self.fixups.append(Fixup { word_idx ← idx, kind ← 2, rt ← cond, label ← label })
+        self.fixups.append(ArmFixup { word_idx ← idx, kind ← 2, rt ← cond, label ← label })
     }
 
     fn bl_symbol(signed base_byte_off, string symbol) → void {
@@ -666,7 +681,7 @@ fn arm_cmp_cond(string op) → signed ⇥ string {
 
 fn arm_cmp_is_signed(string op) → bool ∴ op ≡ "slt" or op ≡ "sle" or op ≡ "sgt" or op ≡ "sge"
 
-fn val_in_reg(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed scratch) → signed {
+fn val_in_reg(mut ArmEmitter fe, opt.AllocPlan plan, string v, signed scratch) → signed {
     if v ∈ plan.slot_load_alias ∴ plan.slot_load_alias[v]
 
     if v ∈ plan.val_reg ∴ plan.val_reg[v]
@@ -681,7 +696,7 @@ fn dest_reg_or(opt.AllocPlan plan, string v, signed scratch) → signed {
     return scratch
 }
 
-fn load_val(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed dst) → void {
+fn load_val(mut ArmEmitter fe, opt.AllocPlan plan, string v, signed dst) → void {
     if v ∈ plan.slot_load_alias {
         let signed sreg ← plan.slot_load_alias[v]
 
@@ -701,7 +716,7 @@ fn load_val(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed dst) → vo
     fe.load_frame_u64(dst, plan.val_stack[v])
 }
 
-fn store_val(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed src) → void {
+fn store_val(mut ArmEmitter fe, opt.AllocPlan plan, string v, signed src) → void {
     if v ∈ plan.val_reg {
         let signed rd ← plan.val_reg[v]
 
@@ -713,7 +728,7 @@ fn store_val(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed src) → v
     fe.store_frame_u64(src, plan.val_stack[v])
 }
 
-fn store_if_spilled(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed src) → void {
+fn store_if_spilled(mut ArmEmitter fe, opt.AllocPlan plan, string v, signed src) → void {
     if ¬ (v ∈ plan.val_reg) then fe.store_frame_u64(src, plan.val_stack[v])
 }
 
@@ -1060,7 +1075,7 @@ fn resolve_jump_target(lir.LirFunc f, map<string, signed> block_idx, bool opt_ba
     return cur
 }
 
-fn emit_cond_branch_with_fallthrough(mut FuncEmitter fe, signed cond, string then_bb, string else_bb, string next_bb) → void {
+fn emit_cond_branch_with_fallthrough(mut ArmEmitter fe, signed cond, string then_bb, string else_bb, string next_bb) → void {
     if then_bb ≡ next_bb and else_bb ≢ next_bb then fe.b_cond_label(invert_cond(cond), "L_" + else_bb)
     else {
         fe.b_cond_label(cond, "L_" + then_bb)
@@ -1087,7 +1102,7 @@ fn coalesced_promoted_store_dst(list<lir.LirInst> insts, signed store_idx, signe
     return -1
 }
 
-fn emit_int_add_sub_mul(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string subop, signed sf, string lhs, string rhs, signed dst) → void ⇥ string {
+fn emit_int_add_sub_mul(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string subop, signed sf, string lhs, string rhs, signed dst) → void ⇥ string {
     let signed r_lhs ← val_in_reg(mut fe, plan, lhs, SCRATCH0)
 
     if (subop ≡ "add" or subop ≡ "sub") and rhs ∈ imm_consts {
@@ -1108,7 +1123,7 @@ fn emit_int_add_sub_mul(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm1
     else then throw "unsupported int op in AArch64: " + subop
 }
 
-fn emit_int_cmp(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string subop, string lhs, string rhs) → signed ⇥ string {
+fn emit_int_cmp(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string subop, string lhs, string rhs) → signed ⇥ string {
     let string ty ← plan.val_types[lhs]
     let signed sf ← when lir.ty_is64(ty) then 1 else 0
     let signed cond ← arm_cmp_cond(subop)
@@ -1159,7 +1174,7 @@ fn emit_int_cmp(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_c
     return cond
 }
 
-fn emit_fused_bin_select(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string ovf_subop, string lhs, string rhs, string res_val, signed flag_cond, string sel_val, string sel_ty, string when_true, string when_false, signed coalesced_dst) → void {
+fn emit_fused_bin_select(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string ovf_subop, string lhs, string rhs, string res_val, signed flag_cond, string sel_val, string sel_ty, string when_true, string when_false, signed coalesced_dst) → void {
     let signed sf ← when lir.ty_is64(sel_ty) then 1 else 0
     let string other_val ← when when_true ≡ res_val then when_false else when_true
     let signed r_lhs ← val_in_reg(mut fe, plan, lhs, SCRATCH0)
@@ -1192,7 +1207,7 @@ fn emit_fused_bin_select(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm
     if coalesced_dst ≺ 0 then store_if_spilled(mut fe, plan, sel_val, r_out)
 }
 
-fn emit_fused_cmp_select(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string cmp_subop, string lhs, string rhs, string sel_val, string sel_ty, string when_true, string when_false, signed coalesced_dst) → void ⇥ string {
+fn emit_fused_cmp_select(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, string cmp_subop, string lhs, string rhs, string sel_val, string sel_ty, string when_true, string when_false, signed coalesced_dst) → void ⇥ string {
     let signed sf ← when lir.ty_is64(sel_ty) then 1 else 0
     let signed cond ← emit_int_cmp(mut fe, plan, imm_consts, cmp_subop, lhs, rhs)
     let signed r_t ← val_in_reg(mut fe, plan, when_true, SCRATCH2)
@@ -1203,7 +1218,7 @@ fn emit_fused_cmp_select(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm
     if coalesced_dst ≺ 0 then store_if_spilled(mut fe, plan, sel_val, r_out)
 }
 
-fn emit_loc_move(mut FuncEmitter fe, signed src, signed dst) → void {
+fn emit_loc_move(mut ArmEmitter fe, signed src, signed dst) → void {
     if src ≡ dst then return
 
     if src ≺ 1024 and dst ≺ 1024 then fe.mov_x64(dst, src)
@@ -1215,7 +1230,7 @@ fn emit_loc_move(mut FuncEmitter fe, signed src, signed dst) → void {
     }
 }
 
-fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> dst_names, list<string> src_names) → void {
+fn emit_block_arg_copies(mut ArmEmitter fe, opt.AllocPlan plan, list<string> dst_names, list<string> src_names) → void {
     let signed n ← src_names.length()
 
     if n ≡ 0 then return
@@ -1309,114 +1324,9 @@ fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ds
         }
     }
 
-    mut list<bool> done ← []
-
-    for range 0 ‥ srcs.length() let k {
-        done.append(false)
+    for from copies.schedule(srcs, dsts, SCRATCH2) let step {
+        emit_loc_move(mut fe, step.src, step.dst)
     }
-
-    for ∞ {
-        mut bool progress ← false
-
-        for range 0 ‥ srcs.length() let i {
-            if done[i] then continue
-
-            let signed d ← dsts[i]
-            mut bool blocked ← false
-
-            for range 0 ‥ srcs.length() let j {
-                if ¬ done[j] and srcs[j] ≡ d {
-                    blocked ← true
-                    break
-                }
-            }
-
-            if ¬ blocked {
-                emit_loc_move(mut fe, srcs[i], d)
-                done[i] ← true
-                progress ← true
-            }
-        }
-
-        if progress then continue
-
-        mut signed cyc ← -1
-
-        for range 0 ‥ srcs.length() let i {
-            if ¬ done[i] {
-                cyc ← i
-                break
-            }
-        }
-
-        if cyc ≺ 0 then break
-
-        let signed saved ← srcs[cyc]
-        emit_loc_move(mut fe, saved, SCRATCH2)
-
-        for range 0 ‥ srcs.length() let j {
-            if ¬ done[j] and srcs[j] ≡ saved then srcs[j] ← SCRATCH2
-        }
-    }
-}
-
-class DarwinArgPlan {
-    mut list<signed> kinds
-    mut list<signed> locs
-    mut signed aligned_stack_bytes
-}
-
-fn compute_darwin_args(list<string> param_tys) → DarwinArgPlan ⇥ string {
-    mut list<signed> kinds ← []
-    mut list<signed> locs ← []
-    mut signed next_gpr ← 0
-    mut signed next_fp ← 0
-    mut signed nsaa ← 0
-
-    for from param_tys let ty {
-        if lir.is_fp_or_vec_ty(ty) {
-            if next_fp ≺ 8 {
-                kinds.append(1)
-                locs.append(next_fp)
-                next_fp ↑
-            }
-            else {
-                let signed sz ← lir.ty_byte_size(ty)
-                let signed off ← lir.align_up(nsaa, sz)
-                kinds.append(2)
-                locs.append(off)
-                nsaa ← off + sz
-            }
-        }
-        elif lir.is_i128_ty(ty) {
-            if next_gpr + 2 ≼ 8 {
-                kinds.append(3)
-                locs.append(next_gpr)
-                next_gpr ← next_gpr + 2
-            }
-            else {
-                next_gpr ← 8
-                let signed off ← lir.align_up(nsaa, 16)
-                kinds.append(2)
-                locs.append(off)
-                nsaa ← off + 16
-            }
-        }
-        elif next_gpr ≺ 8 {
-            kinds.append(0)
-            locs.append(next_gpr)
-            next_gpr ↑
-        }
-        else {
-            let signed sz ← lir.ty_byte_size(ty)
-            let signed off ← lir.align_up(nsaa, sz)
-            kinds.append(2)
-            locs.append(off)
-            nsaa ← off + sz
-        }
-    }
-
-    return DarwinArgPlan { kinds ← kinds, locs ← locs, aligned_stack_bytes ← lir.align_up(nsaa, 16) }
 }
 
 fn max_outgoing_arg_bytes(lir.LirFunc func, map<string, list<string>> fn_param_tys_map) → signed ⇥ string {
@@ -1426,13 +1336,13 @@ fn max_outgoing_arg_bytes(lir.LirFunc func, map<string, list<string>> fn_param_t
         for from blk.insts let inst {
             if inst.op ≡ "call" or inst.op ≡ "call.import" {
                 if inst.a ∈ fn_param_tys_map {
-                    let DarwinArgPlan ap ← compute_darwin_args(fn_param_tys_map[inst.a])
+                    let abi.DarwinArgPlan ap ← abi.compute_darwin_args(fn_param_tys_map[inst.a])
 
                     if ap.aligned_stack_bytes ≻ max_bytes then max_bytes ← ap.aligned_stack_bytes
                 }
             }
             elif inst.op ≡ "call.indirect" {
-                let DarwinArgPlan ap ← compute_darwin_args(inst.call_param_tys)
+                let abi.DarwinArgPlan ap ← abi.compute_darwin_args(inst.call_param_tys)
 
                 if ap.aligned_stack_bytes ≻ max_bytes then max_bytes ← ap.aligned_stack_bytes
             }
@@ -1442,8 +1352,8 @@ fn max_outgoing_arg_bytes(lir.LirFunc func, map<string, list<string>> fn_param_t
     return max_bytes
 }
 
-fn load_call_args_darwin(mut FuncEmitter fe, opt.AllocPlan plan, list<string> call_args, list<string> callee_ptys) → void ⇥ string {
-    let DarwinArgPlan ap ← compute_darwin_args(callee_ptys)
+fn load_call_args_darwin(mut ArmEmitter fe, opt.AllocPlan plan, list<string> call_args, list<string> callee_ptys) → void ⇥ string {
+    let abi.DarwinArgPlan ap ← abi.compute_darwin_args(callee_ptys)
 
     # 1. Write stack-spilled outgoing arguments first (disjoint from arg registers).
     for range 0 ‥ call_args.length() let aidx {
@@ -1485,7 +1395,7 @@ fn load_call_args_darwin(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ca
     }
 }
 
-fn store_call_results_darwin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void {
+fn store_call_results_darwin(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void {
     mut signed next_gpr ← 0
     mut signed next_fp ← 0
 
@@ -1536,7 +1446,7 @@ fn shift_alloc_plan_stack(mut opt.AllocPlan plan, lir.LirFunc func, signed delta
     plan.frame_size ← lir.align_up(plan.frame_size + delta, 16)
 }
 
-fn lower_float_bin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+fn lower_float_bin(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let string ty ← inst.res_tys[0]
 
@@ -1573,7 +1483,7 @@ fn arm_float_cmp_cond(string op) → signed ⇥ string {
     }
 }
 
-fn lower_float_cmp(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+fn lower_float_cmp(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let string ty ← plan.val_types[inst.a]
 
@@ -1591,7 +1501,7 @@ fn lower_float_cmp(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) →
     store_if_spilled(mut fe, plan, rv, dst)
 }
 
-fn emit_trap_call(mut FuncEmitter fe, signed base_byte_off, string kind_name, signed site) → void {
+fn emit_trap_call(mut ArmEmitter fe, signed base_byte_off, string kind_name, signed site) → void {
     fe.mov_imm64(0, 0)
     fe.mov_imm64(1, lir.trap_code(kind_name))
     fe.mov_imm64(2, site)
@@ -1599,22 +1509,22 @@ fn emit_trap_call(mut FuncEmitter fe, signed base_byte_off, string kind_name, si
     fe.brk(1)
 }
 
-fn mask_narrow(mut FuncEmitter fe, string ty, signed r) → void {
+fn mask_narrow(mut ArmEmitter fe, string ty, signed r) → void {
     if ty ≡ "i8" then fe.uxtb(r, r)
     elif ty ≡ "i16" then fe.uxth(r, r)
 }
 
-fn sign_ext_narrow(mut FuncEmitter fe, string ty, signed r) → void {
+fn sign_ext_narrow(mut ArmEmitter fe, string ty, signed r) → void {
     if ty ≡ "i8" then fe.sxtb(r, r)
     elif ty ≡ "i16" then fe.sxth(r, r)
 }
 
-fn zero_ext_narrow(mut FuncEmitter fe, string ty, signed r) → void {
+fn zero_ext_narrow(mut ArmEmitter fe, string ty, signed r) → void {
     if ty ≡ "i8" then fe.uxtb(r, r)
     elif ty ≡ "i16" then fe.uxth(r, r)
 }
 
-fn sign_ext_to_64(mut FuncEmitter fe, string ty, signed r) → void {
+fn sign_ext_to_64(mut ArmEmitter fe, string ty, signed r) → void {
     switch ty {
         case "i8" then fe.sxtb(r, r)
         case "i16" then fe.sxth(r, r)
@@ -1622,7 +1532,7 @@ fn sign_ext_to_64(mut FuncEmitter fe, string ty, signed r) → void {
     }
 }
 
-fn zero_ext_to_64(mut FuncEmitter fe, string ty, signed r) → void {
+fn zero_ext_to_64(mut ArmEmitter fe, string ty, signed r) → void {
     switch ty {
         case "i8" then fe.uxtb(r, r)
         case "i16" then fe.uxth(r, r)
@@ -1630,7 +1540,7 @@ fn zero_ext_to_64(mut FuncEmitter fe, string ty, signed r) → void {
     }
 }
 
-fn lower_int_sat(mut FuncEmitter fe, string subop, string ty) → void ⇥ string {
+fn lower_int_sat(mut ArmEmitter fe, string subop, string ty) → void ⇥ string {
     if ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" {
         if subop ≡ "sadd.sat" or subop ≡ "ssub.sat" {
             mut signed min_v ← -2147483648
@@ -1724,7 +1634,7 @@ fn lower_int_sat(mut FuncEmitter fe, string subop, string ty) → void ⇥ strin
     throw "unsupported int.sat op in AArch64: " + subop + " (" + ty + ")"
 }
 
-fn lower_float_to_int(mut FuncEmitter fe, signed base_byte_off, string src_ty, string dst_ty, string mode, bool signed) → void ⇥ string {
+fn lower_float_to_int(mut ArmEmitter fe, signed base_byte_off, string src_ty, string dst_ty, string mode, bool signed) → void ⇥ string {
     if src_ty ≡ "f32" {
         fe.fmov_from_gpr(false, FP_SCRATCH0, SCRATCH0)
         fe.fcvt_s_to_d(FP_SCRATCH0, FP_SCRATCH0)
@@ -1776,24 +1686,45 @@ fn lower_float_to_int(mut FuncEmitter fe, signed base_byte_off, string src_ty, s
     }
 }
 
-fn load_i128(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed r_lo, signed r_hi) → void {
+fn load_i128(mut ArmEmitter fe, opt.AllocPlan plan, string v, signed r_lo, signed r_hi) → void {
     let signed off ← plan.val_stack[v]
     fe.load_frame_u64(r_lo, off)
     fe.load_frame_u64(r_hi, off + 8)
 }
 
-fn store_i128(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed r_lo, signed r_hi) → void {
+fn store_i128(mut ArmEmitter fe, opt.AllocPlan plan, string v, signed r_lo, signed r_hi) → void {
     let signed off ← plan.val_stack[v]
     fe.store_frame_u64(r_lo, off)
     fe.store_frame_u64(r_hi, off + 8)
 }
 
-fn emit_i128_neg(mut FuncEmitter fe, signed r_lo, signed r_hi) → void {
+fn emit_i128_neg(mut ArmEmitter fe, signed r_lo, signed r_hi) → void {
     fe.subs_reg(1, r_lo, XZR, r_lo)
     fe.sbc_reg(r_hi, XZR, r_hi)
 }
 
-fn lower_i128_div_rem(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void {
+fn emit_guarded_i128_srem(mut ArmEmitter fe, string fallback, string store) → void {
+    # x9:x10 and x11:x12 hold the original dividend and divisor.
+    fe.asr_imm64(16, SCRATCH0, 63)
+    fe.cmp_reg(1, SCRATCH1, 16)
+    fe.b_cond_label(COND_NE, fallback)
+    fe.asr_imm64(16, SCRATCH2, 63)
+    fe.cmp_reg(1, SCRATCH3, 16)
+    fe.b_cond_label(COND_NE, fallback)
+    fe.sdiv(1, 16, SCRATCH0, SCRATCH2)
+    fe.msub(1, 17, 16, SCRATCH2, SCRATCH0)
+    fe.cbz(1, 17, store + "_native_done")
+    fe.eor_reg(1, 16, SCRATCH0, SCRATCH2)
+    fe.cmp_reg(1, 16, XZR)
+    fe.b_cond_label(COND_GE, store + "_native_done")
+    fe.add_reg(1, 17, 17, SCRATCH2)
+    fe.bind(store + "_native_done")
+    fe.mov_x64(SCRATCH0, 17)
+    fe.asr_imm64(SCRATCH1, SCRATCH0, 63)
+    fe.b_label(store)
+}
+
+fn lower_i128_div_rem(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void {
     let string rv ← inst.res_names[0]
     let bool is_signed ← inst.subop ≡ "sdiv.floor" or inst.subop ≡ "srem.floor"
     let bool is_rem ← inst.subop ≡ "urem" or inst.subop ≡ "srem.floor"
@@ -1824,6 +1755,12 @@ fn lower_i128_div_rem(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, 
     fe.cbnz(1, t0, l_nz)
     emit_trap_call(mut fe, base_byte_off, "div-by-zero", 0)
     fe.bind(l_nz)
+
+    if inst.subop ≡ "srem.floor" {
+        let string l_wide ← "Li128rem_wide_§"(seq)
+        emit_guarded_i128_srem(mut fe, l_wide, l_store)
+        fe.bind(l_wide)
+    }
 
     if is_signed {
         fe.and_reg(1, t0, d_lo, d_hi)
@@ -1916,7 +1853,7 @@ fn lower_i128_div_rem(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, 
     store_i128(mut fe, plan, rv, q_lo, q_hi)
 }
 
-fn lower_i128_int_bin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void ⇥ string {
+fn lower_i128_int_bin(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void ⇥ string {
     let string rv ← inst.res_names[0]
 
     switch inst.subop {
@@ -1951,7 +1888,7 @@ fn lower_i128_int_bin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, 
     }
 }
 
-fn lower_i128_ovf(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+fn lower_i128_ovf(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     let string r0 ← inst.res_names[0]
     let string r1 ← inst.res_names[1]
     load_i128(mut fe, plan, inst.a, SCRATCH0, SCRATCH1)
@@ -2067,7 +2004,7 @@ fn lower_i128_ovf(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → 
     }
 }
 
-fn lower_i128_sat(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+fn lower_i128_sat(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let signed seq ← fe.words.length()
     let string l_done ← "Li128sat_done_§"(seq)
@@ -2126,7 +2063,7 @@ fn lower_i128_sat(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → 
     store_i128(mut fe, plan, rv, SCRATCH0, SCRATCH1)
 }
 
-fn lower_i128_bit(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+fn lower_i128_bit(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     let string rv ← inst.res_names[0]
     load_i128(mut fe, plan, inst.a, SCRATCH0, SCRATCH1)
 
@@ -2207,7 +2144,7 @@ fn lower_i128_bit(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → 
     store_i128(mut fe, plan, rv, SCRATCH0, SCRATCH1)
 }
 
-fn lower_i128_cmp(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+fn lower_i128_cmp(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let signed dst ← dest_reg_or(plan, rv, SCRATCH4)
     load_i128(mut fe, plan, inst.a, SCRATCH0, SCRATCH1)
@@ -2276,7 +2213,7 @@ fn lower_i128_cmp(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → 
     store_if_spilled(mut fe, plan, rv, dst)
 }
 
-fn lower_float_to_i128(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off, string mode, bool signed) → void ⇥ string {
+fn lower_float_to_i128(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off, string mode, bool signed) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let string src_ty ← plan.val_types[inst.a]
     load_val(mut fe, plan, inst.a, SCRATCH0)
@@ -2375,7 +2312,7 @@ fn lower_float_to_i128(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst,
     store_i128(mut fe, plan, rv, SCRATCH0, SCRATCH1)
 }
 
-fn lower_i128_to_float(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, bool signed) → void ⇥ string {
+fn lower_i128_to_float(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, bool signed) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let string dst_ty ← inst.ty
 
@@ -2426,7 +2363,7 @@ fn lower_i128_to_float(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst,
     store_val(mut fe, plan, rv, SCRATCH0)
 }
 
-fn lower_convert_inst(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void ⇥ string {
+fn lower_convert_inst(mut ArmEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let string src_ty ← plan.val_types[inst.a]
     let string dst_ty ← inst.ty
@@ -2575,7 +2512,7 @@ fn lower_convert_inst(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, 
     store_val(mut fe, plan, rv, SCRATCH0)
 }
 
-fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, lir.LirInst inst, signed base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
+fn lower_inst(mut ArmEmitter fe, opt.AllocPlan plan, map<string, Imm12> imm_consts, lir.LirInst inst, signed base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
     switch inst.op {
         case "const" {
             let string rv ← inst.res_names[0]
@@ -3293,7 +3230,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
         block_idx[func.blocks[bi].id] ← bi
     }
 
-    mut FuncEmitter fe ← FuncEmitter { words ← [], labels ← {}, fixups ← [], relocs ← [] }
+    mut ArmEmitter fe ← new_arm_emitter()
 
     fe.stp_fp_lr_pre()
     fe.mov_fp_sp()
@@ -3336,7 +3273,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
 
     if entry_bi ≽ 0 {
         let lir.LirBlock eb ← func.blocks[entry_bi]
-        let DarwinArgPlan entry_ap ← compute_darwin_args(func.param_tys)
+        let abi.DarwinArgPlan entry_ap ← abi.compute_darwin_args(func.param_tys)
 
         for range 0 ‥ eb.param_names.length() let pidx {
             let signed k ← entry_ap.kinds[pidx]
@@ -3726,7 +3663,7 @@ const string SET_DISPLAY_TOKENS_SYM = "___faber_clif_v1_set_display_tokens"
 const string RUNTIME_TRAP_SYM = "___faber_clif_v1_trap"
 const string MAIN_EXIT_TRAP_MSG = "main exit code outside 0..255"
 
-fn emit_bytes_to_stack(mut FuncEmitter fe, list<signed> bytes, signed off) → void {
+fn emit_bytes_to_stack(mut ArmEmitter fe, list<signed> bytes, signed off) → void {
     let list<signed> chunks ← lir.pack_u32_le_chunks(bytes)
 
     for range 0 ‥ chunks.length() let ci {
@@ -3735,7 +3672,7 @@ fn emit_bytes_to_stack(mut FuncEmitter fe, list<signed> bytes, signed off) → v
     }
 }
 
-fn emit_token_ptr_len(mut FuncEmitter fe, signed ptr_reg, signed len_reg, signed off, signed byte_len) → void {
+fn emit_token_ptr_len(mut ArmEmitter fe, signed ptr_reg, signed len_reg, signed off, signed byte_len) → void {
     if byte_len ≡ 0 {
         fe.movz(ptr_reg, 0, 0)
         fe.movz(len_reg, 0, 0)
@@ -3793,7 +3730,7 @@ fn emit_entry_adapter(lir.LirFunc main_func, string private_sym, lir.DisplayToke
 
     if frame_size ≽ 16384 then throw "display tokens exceed entry adapter stack frame limit"
 
-    mut FuncEmitter fe ← FuncEmitter { words ← [], labels ← {}, fixups ← [], relocs ← [] }
+    mut ArmEmitter fe ← new_arm_emitter()
 
     fe.stp_fp_lr_pre()
     fe.mov_fp_sp()
@@ -3928,6 +3865,35 @@ fn layout_data_objects(list<lir.LirData> data_objs, mut list<macho.DefinedSym> d
 @ public
 fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.DisplayTokens tokens) → list<signed> ⇥ string {
     mut lir.LirProgram prog ← lir.parse_program_sexp(payload)
+    return compile_projected_program(mut prog, opt_basic, tokens)
+}
+
+@ public
+fn compile_lir_decoded(decoder.DecodedLir input, bool opt_basic, lir.DisplayTokens tokens) → list<signed> ⇥ string {
+    mut lir.LirProgram prog ← lir.convert_program(input)
+    return compile_projected_program(mut prog, opt_basic, tokens)
+}
+
+fn compile_projected_program(mut lir.LirProgram prog, bool opt_basic, lir.DisplayTokens tokens) → list<signed> ⇥ string {
+    let macho.MachOInput obj ← lower_projected_program(mut prog, opt_basic, tokens)
+    return macho.emit_arm64_object(obj)
+}
+
+@ public
+fn compile_lir_asm(string payload, bool opt_basic, lir.DisplayTokens tokens) → string ⇥ string {
+    mut lir.LirProgram prog ← lir.parse_program_sexp(payload)
+    let macho.MachOInput obj ← lower_projected_program(mut prog, opt_basic, tokens)
+    return asm_arm.render(obj)
+}
+
+@ public
+fn compile_lir_decoded_asm(decoder.DecodedLir input, bool opt_basic, lir.DisplayTokens tokens) → string ⇥ string {
+    mut lir.LirProgram prog ← lir.convert_program(input)
+    let macho.MachOInput obj ← lower_projected_program(mut prog, opt_basic, tokens)
+    return asm_arm.render(obj)
+}
+
+fn lower_projected_program(mut lir.LirProgram prog, bool opt_basic, lir.DisplayTokens tokens) → macho.MachOInput ⇥ string {
     let signed main_idx ← lir.find_main_entry_idx(prog)
     let string main_fid ← when main_idx ≽ 0 then prog.entry_fids[main_idx] else ""
     let bool has_main ← main_idx ≽ 0
@@ -4084,8 +4050,108 @@ fn compile_lir_sexp_to_macho_with_tokens(string payload, bool opt_basic, lir.Dis
     }
 
     let macho.MachOInput obj_in ← macho.MachOInput { text_words ← all_words, const_data ← dlayout.const_data, const_align ← dlayout.const_align, rw_data ← dlayout.rw_data, rw_data_align ← dlayout.rw_data_align, bss_size ← dlayout.bss_size, bss_align ← dlayout.bss_align, defined ← defined, text_relocs ← all_relocs, data_relocs ← [] }
-    return macho.emit_arm64_object(obj_in)
+    return obj_in
 }
 
 @ public
 fn compile_lir_sexp_to_macho(string payload, bool opt_basic) → list<signed> ⇥ string ∴ compile_lir_sexp_to_macho_with_tokens(payload, opt_basic, lir.default_display_tokens())
+
+@ public
+fn new_arm_emitter() → ArmEmitter {
+    return ArmEmitter { words ← [], labels ← {}, fixups ← [], relocs ← [] }
+}
+
++++ faber test
+import from "./aarch64" let arm
+
+describe "isa-aarch64 encoder regression" {
+    test "golden_armv8_machine_words" {
+        mut arm.ArmEmitter e ← arm.new_arm_emitter()
+        e.stp_fp_lr_pre()
+        e.mov_fp_sp()
+        e.ldp_fp_lr_post()
+        e.ret()
+        e.blr(16)
+        e.dmb_ish()
+        e.fadd(true, 0, 1, 2)
+        e.fcmp(true, 0, 1)
+        e.frintn(true, 0, 1)
+        e.fcvtzs(1, true, 0, 1)
+        e.add_imm_w(0, 0, 1, 4, false)
+        e.add_imm_w(1, 0, 1, 1, true)
+        e.adds_imm_w(0, 0, 1, 4, false)
+        e.sub_imm_w(0, 0, 1, 4, false)
+        e.cmp_imm(0, 1, 4, false)
+        e.nop()
+        let list<signed> expected ← [0xa9bf7bfd, 0x910003fd, 0xa8c17bfd, 0xd65f03c0, 0xd63f0200, 0xd5033bbf, 0x1e622820, 0x1e612000, 0x1e644020, 0x9e780020, 0x11001020, 0x91400420, 0x31001020, 0x51001020, 0x7100103f, 0xd503201f]
+        assert e.words ≡ expected
+        assert e.fixups.length() ≡ 0
+        assert e.relocs.length() ≡ 0
+    }
+}
+
+
+import from "norma:fs"
+import from "./isa_lir" let lir
+
+fn contains_bytes(list<signed> haystack, list<signed> needle) → bool {
+    if haystack.length() ≺ needle.length() then return false
+    for inclusive haystack.length() - needle.length() let start {
+        mut bool equal ← true
+        for exclusive needle.length() let i {
+            if haystack[start + i] ≢ needle[i] then equal ← false
+        }
+        if equal then return true
+    }
+    return false
+}
+
+describe "guarded wide signed remainder" {
+    test "emits guarded native division and retains the wide loop" {
+        let string input ← «(lir (schema 1) (name "remainder") (entries (entry export "remainder" fn0)) (functions (fn fn0 "remainder" (sig (cc fast) (params i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i128)) (convert sext v0 i128)) (inst (res (v3 i128)) (convert sext v1 i128)) (inst (res (v4 i128)) (int srem.floor v2 v3)) (inst (res (v5 i64)) (convert trunc v4 i64)) (ret v5)))))»
+        do {
+            let list<signed> obj ← compile_lir_sexp_to_macho(input, false)
+            # The byte sequences encode sign-extension guards, native division,
+            # result sign extension, and the fallback's four-register shift.
+            assert contains_bytes(obj, [0x30, 0xfd, 0x7f, 0x93])
+            assert contains_bytes(obj, [0x70, 0xfd, 0x7f, 0x93])
+            assert contains_bytes(obj, [0x30, 0x0d, 0xcb, 0x9a, 0x11, 0xa6, 0x0b, 0x9b])
+            assert contains_bytes(obj, [0x2a, 0xfd, 0x7f, 0x93])
+            assert contains_bytes(obj, [0x29, 0x01, 0x09, 0xab, 0x4a, 0x01, 0x0a, 0xba])
+        }
+        catch err { panic err }
+    }
+}
+
+describe "AArch64 assembly listing" {
+    test "shares lowering with object generation" {
+        let string input ← «(lir (schema 1) (name "sum") (entries (entry export "sum" fn0)) (functions (fn fn0 "sum" (sig (cc fast) (params i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (int add v0 v1)) (ret v2)))))»
+        do {
+            let string asm ← compile_lir_asm(input, false, lir.default_display_tokens())
+            assert asm.contains("_sum:")
+            assert asm.contains("add ")
+            assert asm.contains("ret\n")
+            let list<signed> obj ← compile_lir_sexp_to_macho(input, false)
+            assert obj.length() ≻ 0
+        }
+        catch err { panic err }
+    }
+}
+
+test "assembly fixture instruction coverage" {
+    let list<string> names ← ["i128-ops", "func-addr-globals", "i128-edge-cases", "add-checked", "abi-spilled-mixed", "abi-spilled-int", "abi-large-frames", "fma", "float-ops", "v128", "scalar-int-ops", "call-indirect-matrix", "atomic", "abi-c-interop"]
+    for from names let name {
+        do {
+            mut string path ← "tests/fixtures/§.lir"(name)
+            if ¬ fs.exists(path) then path ← "emitters/isa/" + path
+            let string document ← fs.read_file<string>(path)
+            let string input ← document.slice(13, document.length()) ⊥ ""
+            for from [false, true] let basic {
+                let string listing ← compile_lir_asm(input, basic, lir.default_display_tokens())
+                assert ¬ listing.contains(".long")
+                if name ≡ "func-addr-globals" then assert listing.contains(".zerofill __DATA,__bss,Lfaber_data2,16,3")
+            }
+        }
+        catch err { panic err }
+    }
+}

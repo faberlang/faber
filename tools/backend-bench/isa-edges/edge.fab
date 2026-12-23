@@ -1,0 +1,47 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Exercise signed remainders with narrow and wide products; each printed result
+is checked against an independently calculated expected value.
+
++++ faber
+@ public
+fn remainder(i64 a, i64 b, i64 d) → i64 {
+    return (a * b) % d
+}
+
+@ public
+fn wide_divisor(i64 a, i64 b, i64 d) → i64 {
+    return (a * 1) % (b * d)
+}
+
+main {
+    print remainder(7, 1, 3)
+    print remainder(-7, 1, 3)
+    print remainder(7, 1, -3)
+    print remainder(-7, 1, -3)
+    print remainder(-9223372036854775808, 1, -1)
+    print remainder(-9223372036854775808, 1, 8)
+    print remainder(9223372036854775807, 2, 3)
+    print remainder(-9223372036854775807, 2, -3)
+    print wide_divisor(7, 9223372036854775807, 2)
+    print wide_divisor(-7, -9223372036854775807, 2)
+}
+
++++ faber test
+
+describe "signed remainder probes" {
+    test "narrow and wide products" {
+        assert remainder(7, 1, 3) ≡ 1
+        assert remainder(-7, 1, 3) ≡ 2
+        assert remainder(7, 1, -3) ≡ -2
+        assert remainder(-7, 1, -3) ≡ -1
+        assert remainder(-9223372036854775808, 1, -1) ≡ 0
+        assert remainder(-9223372036854775808, 1, 8) ≡ 0
+        assert remainder(9223372036854775807, 2, 3) ≡ 2
+        assert remainder(-9223372036854775807, 2, -3) ≡ -2
+        assert wide_divisor(7, 9223372036854775807, 2) ≡ 7
+        assert wide_divisor(-7, -9223372036854775807, 2) ≡ -7
+    }
+}

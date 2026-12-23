@@ -1,0 +1,118 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Independent i128 ABI callers}
+The legacy i128 fixture is called through separately compiled ABI-only glue.
+The glue transfers input and output words and calls the original exported
+functions, including the multi-result out-pointer adapter; it contains no test
+assertions. Faber computes the expected values with unbounded arithmetic, and
+the LIR entry compares results and the overflow flag after crossing the C ABI.
+
++++ faber
+import from "./object"
+import from "./macho"
+import from "./isa_lir" let lir
+import from "norma:fs"
+
+@ public
+fn wrap(inf n) → inf {
+    let inf modulus ← 340282366920938463463374607431768211456
+    let inf half ← 170141183460469231731687303715884105728
+    let inf bits ← n % modulus
+    return when bits ≽ half then bits - modulus else bits
+}
+
+@ public
+fn word(inf n) → signed {
+    let inf modulus ← 18446744073709551616
+    let inf half ← 9223372036854775808
+    let inf bits ← n % modulus
+    do {
+        return (when bits ≽ half then bits - modulus else bits) ↦ signed
+    }
+    catch err {
+        panic "word outside signed 64-bit range"
+    }
+}
+
+fn original_results() → list<inf> {
+    let inf modulus ← 340282366920938463463374607431768211456
+    let inf max ← 170141183460469231731687303715884105727
+    let inf a ← 0x0123456789abcdef1122334455667788
+    let inf b ← -0x00000001000000020000000300000004
+    let inf product ← wrap(a * 3)
+    let inf quotient ← product / 3
+    let inf remainder ← product % 3
+    let inf sum ← wrap(quotient + remainder)
+    let inf arith ← wrap((sum % modulus) / 3 + sum % modulus % 3)
+    let inf x ← max - 5
+    let inf y ← 10
+    let inf overflow ← wrap(wrap(x + y) + wrap(x - y) + wrap(x * y) + wrap(x + y) + wrap(x - y) + wrap(x * y) + max + (x - y) + wrap(x + y) + wrap(x - y))
+
+    # For the original positive a and negative b, the selected logical shift
+    # fits in signed 64 bits, so sign- and zero-extension cancel under XOR.
+    let inf bits ← wrap((modulus - 1) ⊻ a ⊻ (a ⇒ 65))
+    return [a, b, x, y, arith, overflow, bits]
+}
+
+@ public
+fn wrapped_fixture(string fixture) → string ⇥ string {
+    let string entry_marker ← «(entry export "i128_bits_cmp_conv" fn2))»
+    let string end_marker ← "        (ret v20)))))"
+    if fixture.split(entry_marker).length() ≢ 2 or fixture.split(end_marker).length() ≢ 2 {
+        throw "legacy i128 fixture markers changed"
+    }
+    let string result ← fixture.replace(entry_marker, «(entry export "i128_bits_cmp_conv" fn2) (entry export "i128_ovf_sat_c" fn3))»).replace(end_marker, «        (ret v20)))↵    (fn fn3 "i128_ovf_sat_c" (sig (cc fast) (params i128 i128 ptr ptr) (rets))↵      (block bb0 (params (v0 i128) (v1 i128) (v2 ptr) (v3 ptr))↵        (inst (res (v4 i128) (v5 i8)) (call fn1 v0 v1))↵        (inst (res) (store v2 +0 v4 natural))↵        (inst (res) (store v3 +0 v5 natural))↵        (ret)))))»)
+    return result.replace("+++ sexp lir\n", "")
+}
+
+@ public
+fn driver(bool corrupt_expected) → string {
+    let list<inf> values ← original_results()
+    let inf base ← 18446744073709551616
+    let signed alo ← word(values[0])
+    let signed ahi ← word(values[0] / base)
+    let signed blo ← word(values[1])
+    let signed bhi ← word((values[1] % 340282366920938463463374607431768211456) / base)
+    let signed xlo ← word(values[2])
+    let signed xhi ← word(values[2] / base)
+    let signed ylo ← word(values[3])
+    let signed yhi ← word(values[3] / base)
+    let inf expected_arith ← when corrupt_expected then values[4] + 1 else values[4]
+    return «(lir (schema 1) (name "legacy_i128_c_callers")↵  (imports↵    (import imp0 "legacy_i128_call_arith" (sig (cc c) (params i64 i64 i64 i64 ptr) (rets)))↵    (import imp1 "legacy_i128_call_overflow" (sig (cc c) (params i64 i64 i64 i64 ptr ptr) (rets)))↵    (import imp2 "legacy_i128_call_bits" (sig (cc c) (params i64 i64 i64 i64 ptr) (rets))))↵  (entries (entry main "main" fn0))↵  (functions (fn fn0 "main" (sig (cc fast) (params) (rets i32))↵    (slots (slot s0 local (size 16) (align 16)) (slot s1 local (size 1) (align 1)))↵    (block bb0↵      (inst (res (v0 ptr)) (stack.addr s0)) (inst (res (v1 ptr)) (stack.addr s1))↵      (inst (res (v2 i64)) (const (i64 §))) (inst (res (v3 i64)) (const (i64 §)))↵      (inst (res (v4 i64)) (const (i64 §))) (inst (res (v5 i64)) (const (i64 §)))↵      (inst (res) (call.import imp0 v2 v3 v4 v5 v0))↵      (inst (res (v6 i128)) (load i128 v0 +0 natural))↵      (inst (res (v7 i128)) (const (i128 §))) (inst (res (v8 i8)) (cmp eq v6 v7))↵      (inst (res (v9 i64)) (const (i64 §))) (inst (res (v10 i64)) (const (i64 §)))↵      (inst (res (v11 i64)) (const (i64 §))) (inst (res (v12 i64)) (const (i64 §)))↵      (inst (res (v13 i8)) (const (i8 -1))) (inst (res) (store v1 +0 v13 natural))↵      (inst (res) (call.import imp1 v9 v10 v11 v12 v0 v1))↵      (inst (res (v14 i128)) (load i128 v0 +0 natural))↵      (inst (res (v15 i128)) (const (i128 §))) (inst (res (v16 i8)) (cmp eq v14 v15))↵      (inst (res (v17 i8)) (load i8 v1 +0 natural)) (inst (res (v18 i8)) (const (i8 +1)))↵      (inst (res (v19 i8)) (cmp eq v17 v18))↵      (inst (res) (call.import imp2 v2 v3 v4 v5 v0))↵      (inst (res (v20 i128)) (load i128 v0 +0 natural))↵      (inst (res (v21 i128)) (const (i128 §))) (inst (res (v22 i8)) (cmp eq v20 v21))↵      (inst (res (v23 i8)) (bit and v8 v16)) (inst (res (v24 i8)) (bit and v19 v22))↵      (inst (res (v25 i8)) (bit and v23 v24)) (br v25 (bb1) (bb2)))↵    (block bb1 (inst (res (v26 i32)) (const (i32 +0))) (ret v26))↵    (block bb2 (inst (res (v27 i32)) (const (i32 +1))) (ret v27)))))»(alo, ahi, blo, bhi, expected_arith, xlo, xhi, ylo, yhi, values[5], values[6])
+}
+
+@ public
+fn fixture_object(string source, string arch, bool optimized) → list<b8> ⇥ string {
+    return macho.to_b8_list(object.emit_payload(wrapped_fixture(source), arch, optimized, lir.default_display_tokens()))
+}
+
++++ faber test
+import from "./reg_legacy_i128_abi" let legacy
+import from "./reg_native" let native
+import from "norma:process"
+import from "norma:fs"
+
+test "independent C callers preserve legacy i128 out parameters" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") ↦ string ⊥ ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") ↦ string ⊥ ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") ↦ string ⊥ ""
+    let string root ← process.read_env("ISA_REG_DIR") ↦ string ⊥ ""
+    let string callers ← process.read_env("ISA_REG_I128_CALLERS") ↦ string ⊥ ""
+    assert arch ≢ "" and entry ≢ "" and runtime ≢ "" and root ≢ "" and callers ≢ ""
+    do {
+        let string source ← fs.read_file<string>("emitters/isa/tests/fixtures/i128-ops.lir")
+        for from [false, true] let optimized {
+            let string dir ← fs.create_temp_dir(root, "legacy-i128-c-abi-")
+            let string fixture ← fs.join([dir, "fixture.o"])
+            fs.write_bytes(fixture, legacy.fixture_object(source, arch, optimized))
+            let native.NativeResult result ← native.run_payload_with(legacy.driver(false), arch, optimized, dir, entry, runtime, [fixture, callers])
+            if result.status ≢ 0 or result.stdout ≢ "" or result.stderr ≢ "" then panic "legacy i128 C ABI failed §: §"(result.status, result.stderr)
+            let string negative_dir ← fs.create_temp_dir(root, "legacy-i128-c-abi-negative-")
+            let native.NativeResult negative ← native.run_payload_with(legacy.driver(true), arch, optimized, negative_dir, entry, runtime, [fixture, callers])
+            if negative.status ≢ 1 or negative.stdout ≢ "" or negative.stderr ≢ "" then panic "legacy i128 C ABI negative control failed §: §"(negative.status, negative.stderr)
+        }
+    }
+    catch err { panic "legacy i128 C ABI setup failed: §"(err) }
+}

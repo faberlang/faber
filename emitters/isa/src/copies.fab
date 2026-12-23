@@ -1,0 +1,83 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Scalar block-argument copies are simultaneous. This scheduler emits a safe
+sequence and uses the target's reserved scratch location to break cycles.
+Callers supply equally sized lists with identity moves removed and a scratch
+location absent from both lists; target lowering reserves that location.
+
++++ faber
+@ public
+class CopyStep {
+    let signed src
+    let signed dst
+}
+
+@ public
+fn schedule(list<signed> sources, list<signed> destinations, signed scratch) → list<CopyStep> {
+    mut list<signed> srcs ← []
+    for from sources let source {
+        srcs.append(source)
+    }
+    mut list<bool> done ← []
+    mut list<CopyStep> steps ← []
+    for range 0 ‥ srcs.length() {
+        done.append(false)
+    }
+    for ∞ {
+        mut bool progress ← false
+        for range 0 ‥ srcs.length() let i {
+            if done[i] then continue
+            let signed d ← destinations[i]
+            mut bool blocked ← false
+            for range 0 ‥ srcs.length() let j {
+                if ¬ done[j] and srcs[j] ≡ d {
+                    blocked ← true
+                    break
+                }
+            }
+            if ¬ blocked {
+                steps.append(CopyStep { src ← srcs[i], dst ← d })
+                done[i] ← true
+                progress ← true
+            }
+        }
+        if progress then continue
+        mut signed cycle ← -1
+        for range 0 ‥ srcs.length() let i {
+            if ¬ done[i] {
+                cycle ← i
+                break
+            }
+        }
+        if cycle ≺ 0 then break
+        let signed saved ← srcs[cycle]
+        steps.append(CopyStep { src ← saved, dst ← scratch })
+        for range 0 ‥ srcs.length() let j {
+            if ¬ done[j] and srcs[j] ≡ saved {
+                srcs[j] ← scratch
+            }
+        }
+    }
+    return steps
+}
+
++++ faber test
+import from "./copies"
+
+describe "isa-core parallel copy regression ports" {
+    test "parallel_copy_breaks_swap_cycle" {
+        let list<copies.CopyStep> steps ← copies.schedule([0, 8], [8, 0], 11)
+        assert steps.length() ≡ 3
+        assert steps[0].src ≡ 0 and steps[0].dst ≡ 11
+        assert steps[1].src ≡ 8 and steps[1].dst ≡ 0
+        assert steps[2].src ≡ 11 and steps[2].dst ≡ 8
+    }
+    test "parallel_copy_orders_chain_without_scratch" {
+        let list<copies.CopyStep> steps ← copies.schedule([0, 8], [8, 16], 11)
+        assert steps.length() ≡ 2
+        assert steps[0].src ≡ 8 and steps[0].dst ≡ 16
+        assert steps[1].src ≡ 0 and steps[1].dst ≡ 8
+    }
+}

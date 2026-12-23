@@ -1,0 +1,54 @@
++++ toml
+locale = "en"
+
++++ latex explain
+These native regressions use pthreads to exercise atomic operations on shared
+memory. The fixture programs report measured values; Faber checks those values
+and the pthread status for both optimization levels.
+
++++ faber
+@ public
+fn pthread_regression_suite() → string ∴ "pthread"
+
++++ faber test
+import from "./reg_native" let native
+import from "norma:fs"
+import from "norma:process"
+
+fn run_native_case(string fixture, string expected) → void {
+    let string arch ← process.read_env("ISA_REG_ARCH") ⁇ ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") ⁇ ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") ⁇ ""
+    let string parent ← process.read_env("ISA_REG_DIR") ⁇ ""
+    do {
+        let string payload ← fs.read_file<string>("emitters/isa/tests/fixtures/native/§"(fixture))
+        for from [false, true] let optimized {
+            let string dir ← fs.create_temp_dir(parent, "pthread-regression-")
+            let native.NativeResult result ← native.run_payload(payload, arch, optimized, dir, entry, runtime)
+            assert result.status ≡ 0
+            assert result.stdout ≡ expected
+            assert result.stderr ≡ ""
+        }
+    }
+    catch err { panic err }
+}
+
+test "native pthread add returns every old value once" only_in "isa_native" {
+    run_native_case("pthread-add.lir", "00000000000000200000000000000000002000000000000001999990000000000000000000000000")
+}
+
+test "native pthread compare exchange retries" only_in "isa_native" {
+    run_native_case("pthread-cas.lir", "00000000000000080000000000000000000000000000000000000000000000000000000000000000")
+}
+
+test "native pthread exchange protects shared counter" only_in "isa_native" {
+    run_native_case("pthread-xchg.lir", "00000000000000080000000000000000000000000000000000000000000000000000000000000000")
+}
+
+test "native pthread acquire release message passing" only_in "isa_native" {
+    run_native_case("pthread-message.lir", "00055191171904050000000000000000000000000000000000000000000000000000000000000000")
+}
+
+test "native pthread seq-cst i64 exchange protects shared counter" only_in "isa_native" {
+    run_native_case("pthread-xchg-seqcst-i64.lir", "00000000000000080000000000000000000000000000000000000000000000000000000000000000")
+}

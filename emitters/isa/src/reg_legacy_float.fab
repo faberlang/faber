@@ -1,0 +1,155 @@
++++ toml
+locale = "en"
+
++++ latex explain
+These native regressions call the actual functions in the float operations LIR
+fixture from a generated main. Each result is checked in LIR, including exact
+floating bit patterns, and a mismatch traps. Conversion failures run separately
+so that the runtime's trap status and diagnostic can be checked independently.
+Both optimization modes exercise the same reference cases.
+
++++ faber
+import from "norma:fs"
+
+@ public
+class Case {
+    let signed func
+    let list<string> types
+    let list<string> args
+    let string result_type
+    let string expected
+}
+
+fn one(signed f, string ty, string a, string result, string expected) → Case ∴ Case { func ← f, types ← [ty], args ← [a], result_type ← result, expected ← expected }
+fn two(signed f, string ty, string a, string b, string result, string expected) → Case ∴ Case { func ← f, types ← [ty, ty], args ← [a, b], result_type ← result, expected ← expected }
+
+@ public
+fn cases() → list<Case> {
+    mut list<Case> c ← []
+    c.append(two(0, "f32", "6.5", "2.0", "f32", "-2.25"))
+    c.append(two(1, "f64", "-3.75", "1.5", "f64", "2.25"))
+    for from [two(2,"f32","1.5","2.5","i32","14"), two(2,"f32","2.5","2.5","i32","41"), two(2,"f32","3.5","2.5","i32","50"), two(2,"f32","-0.0","0.0","i32","41"), two(2,"f32","+nan.0","1.0","i32","2"), two(2,"f32","1.0","+nan.0","i32","2"), two(2,"f32","+nan.0","+nan.0","i32","2"), two(3,"f64","-5.0","2.0","i32","14"), two(3,"f64","0.0","-0.0","i32","41"), two(3,"f64","7.25","2.0","i32","50"), two(3,"f64","+nan.0","0.0","i32","2"), two(3,"f64","0.0","+nan.0","i32","2"), two(3,"f64","+nan.0","+nan.0","i32","2")] let row { c.append(row) }
+    for from [two(4,"f64","2.0","5.5","f64","3.5"), two(4,"f64","4.0","4.0","f64","4.0"), two(4,"f64","9.0","4.0","f64","4.0"), two(4,"f64","+nan.0","4.0","f64","4.0")] let row { c.append(row) }
+    c.append(Case { func ← 5, types ← ["i8", "i16", "i32", "i64"], args ← ["-128", "-32768", "-100000", "-1000000000"], result_type ← "f64", expected ← "-1000132896.0" })
+    c.append(Case { func ← 6, types ← ["i8", "i16", "i32", "i64"], args ← ["-1", "-1", "-1294967296", "1000000000000"], result_type ← "f64", expected ← "1003000065790.0" })
+    for from ["-9223372036854775808", "-9223372036854775807", "-1", "-4611686018427386879"] let val {
+        mut string d ← "9223372036854775808.0"
+        mut string f ← "9223372036854775808.0"
+        if val ≡ "-1" { d ← "18446744073709551616.0"
+            f ← "18446744073709551616.0" }
+        if val ≡ "-4611686018427386879" { d ← "13835058055282165760.0"
+            f ← "13835058055282163712.0" }
+        c.append(one(7,"i64",val,"f64",d))
+        c.append(one(8,"i64",val,"f32",f))
+    }
+    for from [one(9,"i64","-9223372036854775808","f32","-9223372036854775808.0"), one(10,"f32","-12.375","f64","-12.375"), one(11,"f64","3.141592653589793","f32","3.141592653589793"), one(12,"f32","-0.0","i32","-2147483648"), one(13,"f64","-0.0","i64","-9223372036854775808")] let row { c.append(row) }
+    for from [one(18,"f64","2.5","i64","2"), one(18,"f64","3.5","i64","4"), one(18,"f64","-2.5","i64","-2"), one(18,"f64","-3.5","i64","-4"), one(19,"f64","2.3","i64","2"), one(19,"f64","-2.3","i64","-3"), one(20,"f64","2.3","i64","3"), one(20,"f64","-2.3","i64","-2"), one(17,"f64","2.9","i64","2"), one(17,"f64","-2.9","i64","-2"), one(14,"f64","-128.0","i8","-128"), one(14,"f64","127.0","i8","127"), one(15,"f64","-32768.0","i16","-32768"), one(15,"f64","32767.9","i16","32767"), one(16,"f64","-2147483648.0","i32","-2147483648"), one(16,"f64","2147483646.1","i32","2147483647"), one(17,"f64","-9223372036854775808.0","i64","-9223372036854775808"), one(17,"f64","9223372036854774784.0","i64","9223372036854774784"), one(21,"f64","-0.0","i8","0"), one(21,"f64","-0.4","i8","0"), one(21,"f64","255.0","i8","-1"), one(23,"f64","65534.1","i16","-1"), one(24,"f64","4294967295.9","i32","-1"), one(25,"f64","0.0","i64","0"), one(25,"f64","9223372036854775808.0","i64","-9223372036854775808"), one(25,"f64","18446744073709549568.0","i64","-2048"), one(26,"f32","-42.5","i32","-42"), one(27,"f32","16777216.0","i64","16777216")] let row { c.append(row) }
+    return c
+}
+
+@ public
+fn traps() → list<Case> ∴ [one(14,"f64","+nan.0","i8",""), one(14,"f64","+inf.0","i8",""), one(14,"f64","-inf.0","i8",""), one(14,"f64","127.6","i8",""), one(14,"f64","-128.6","i8",""), one(21,"f64","-0.6","i8",""), one(22,"f64","-0.1","i8",""), one(21,"f64","255.6","i8",""), one(17,"f64","9223372036854775808.0","i64",""), one(25,"f64","18446744073709551616.0","i64",""), one(26,"f32","+nan.0","i32","")]
+
+fn arguments(Case row, signed base) → string {
+    mut string out ← ""
+    for range 0 ‥ row.args.length() let i {
+        out ← out + "(inst (res (v§ §)) (const (§ §)))"(base + i, row.types[i], row.types[i], row.args[i])
+    }
+    return out
+}
+
+fn call(Case row, signed base) → string {
+    mut string args ← ""
+    for range 0 ‥ row.args.length() let i { args ← args + " v§"(base + i) }
+    return "(inst (res (v§ §)) (call fn§§))"(base + 4, row.result_type, row.func, args)
+}
+
+@ public
+fn payload(string document, list<Case> rows, bool expect_trap) → string ⇥ string {
+    let list<string> parts ← document.split("(functions")
+    if parts.length() ≢ 2 then throw "float fixture functions missing"
+    let string tail ← parts[1].trim()
+    if tail.length() ≺ 2 then throw "float fixture is truncated"
+    mut string main ← " (fn fn99 \"main\" (sig (cc fast) (params ptr) (rets))"
+    for range 0 ‥ rows.length() let i {
+        let Case row ← rows[i]
+        let signed base ← 1 + i * 10
+        main ← main + " (block bb§"(i)
+        if i ≡ 0 then main ← main + " (params (v0 ptr))"
+        main ← main + arguments(row, base) + call(row, base)
+        if expect_trap { main ← main + " (ret))"
+            continue }
+        let bool is_float ← row.result_type ≡ "f32" or row.result_type ≡ "f64"
+        mut string cmp_ty ← row.result_type
+        if row.result_type ≡ "f32" then cmp_ty ← "i32"
+        if row.result_type ≡ "f64" then cmp_ty ← "i64"
+        main ← main + " (inst (res (v§ §)) (const (§ §)))"(base + 5, row.result_type, row.result_type, row.expected)
+        if is_float {
+            main ← main + " (inst (res (v§ §)) (convert bitcast v§ §))"(base + 6, cmp_ty, base + 4, cmp_ty)
+            main ← main + " (inst (res (v§ §)) (convert bitcast v§ §))"(base + 7, cmp_ty, base + 5, cmp_ty)
+            main ← main + " (inst (res (v§ i8)) (cmp eq v§ v§))"(base + 8, base + 6, base + 7)
+        }
+        else { main ← main + " (inst (res (v§ i8)) (cmp eq v§ v§))"(base + 8, base + 4, base + 5) }
+        main ← main + " (br v§ (bb§) (bb9999)))"(base + 8, i + 1)
+    }
+    if ¬ expect_trap then main ← main + " (block bb§ (ret)) (block bb9999 (trap store-overflow 999))"(rows.length())
+    main ← main + ")"
+    return "(lir (schema 1) (name \"legacy_float\") (entries (entry main \"main\" fn99)) (functions" + (tail.slice(0, tail.length() - 2) ⊥ "") + main + "))"
+}
+
+@ public
+fn fixture() → string ⇥ string {
+    mut string path ← "tests/fixtures/float-ops.lir"
+    if ¬ fs.exists(path) then path ← "emitters/isa/" + path
+    do { return fs.read_file<string>(path) }
+    catch err { throw "cannot read float fixture" }
+}
+
++++ faber test
+import from "./reg_legacy_float" let legacy
+import from "./reg_native" let native
+import from "./object"
+import from "./isa_lir" let lir
+import from "norma:fs"
+import from "norma:process"
+
+test "legacy float generated LIR compiles for both targets and modes" {
+    do {
+        let string document ← legacy.fixture()
+        let string input ← legacy.payload(document, legacy.cases(), false)
+        let string fixture ← document.slice(13, document.length()) ⊥ ""
+        let string canonical ← fixture.replace("(schema 1)", "(format 1) (requires (float-32-v1 float-64-v1 int-64-v1))")
+        for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+            for from [false, true] let optimized {
+                let list<signed> obj ← object.emit_payload(input, arch, optimized, lir.default_display_tokens())
+                assert obj.length() ≻ 0
+                let list<signed> legacy_obj ← object.emit_payload(fixture, arch, optimized, lir.default_display_tokens())
+                let list<signed> canonical_obj ← object.emit_payload(canonical, arch, optimized, lir.default_display_tokens())
+                assert legacy_obj ≡ canonical_obj
+            }
+        }
+    }
+    catch err { panic err }
+}
+
+test "native legacy float results and conversion traps" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") ↦ string ⊥ ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") ↦ string ⊥ ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") ↦ string ⊥ ""
+    let string root ← process.read_env("ISA_REG_DIR") ↦ string ⊥ ""
+    assert arch ≢ "" and entry ≢ "" and runtime ≢ "" and root ≢ ""
+    do {
+        let string document ← legacy.fixture()
+        for from [false, true] let optimized {
+            let string dir ← fs.create_temp_dir(root, "legacy-float-")
+            let native.NativeResult ok ← native.run_payload(legacy.payload(document, legacy.cases(), false), arch, optimized, dir, entry, runtime)
+            assert native.matches(ok, 0, "", "")
+            for from legacy.traps() let row {
+                let string trap_dir ← fs.create_temp_dir(root, "legacy-float-trap-")
+                let native.NativeResult failure ← native.run_payload(legacy.payload(document, [row], true), arch, optimized, trap_dir, entry, runtime)
+                assert native.matches(failure, 65, "", "trap kind=1")
+            }
+        }
+    }
+    catch err { panic err }
+}

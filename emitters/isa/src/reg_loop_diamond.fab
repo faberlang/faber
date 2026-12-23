@@ -1,0 +1,126 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The diamond regressions retain the local-slot control flow that the optimizer
+may convert to selects. The division arm must remain conditional because a
+zero divisor traps; a load before a later store observes the zeroed slot.
+
++++ faber
+@ public
+fn diamond_functions() → string {
+    return «    (fn fn0 "clamp_mod_one_sided" (sig (cc fast) (params i32) (rets i32))↵      (slots (slot s0 local (size 4) (align 4)) (slot s1 local (size 4) (align 4)))↵      (block bb0 (params (v0 i32))↵        (inst (res (v1 ptr)) (stack.addr s0)) (inst (res) (store v1 +0 v0 natural))↵        (inst (res (v2 i32)) (const (i32 1000000)))↵        (inst (res (v3 ptr)) (stack.addr s1)) (inst (res) (store v3 +0 v2 natural))↵        (inst (res (v4 i32)) (load i32 v1 +0 natural))↵        (inst (res (v5 i32)) (load i32 v3 +0 natural))↵        (inst (res (v6 i8)) (cmp uge v4 v5)) (br v6 (bb1) (bb2)))↵      (block bb1↵        (inst (res (v7 ptr)) (stack.addr s0)) (inst (res (v8 i32)) (load i32 v7 +0 natural))↵        (inst (res (v9 ptr)) (stack.addr s1)) (inst (res (v10 i32)) (load i32 v9 +0 natural))↵        (inst (res (v11 i32)) (int sub v8 v10)) (inst (res) (store v7 +0 v11 natural)) (jmp (bb2)))↵      (block bb2 (inst (res (v12 ptr)) (stack.addr s0))↵        (inst (res (v13 i32)) (load i32 v12 +0 natural)) (ret v13)))↵    (fn fn1 "choose_two_sided" (sig (cc fast) (params i32 i32) (rets i32))↵      (slots (slot s0 local (size 4) (align 4)))↵      (block bb0 (params (v0 i32) (v1 i32)) (inst (res (v2 i8)) (cmp slt v0 v1)) (br v2 (bb1) (bb2)))↵      (block bb1 (inst (res (v3 i32)) (const (i32 10))) (inst (res (v4 i32)) (int add v0 v3))↵        (inst (res (v5 ptr)) (stack.addr s0)) (inst (res) (store v5 +0 v4 natural)) (jmp (bb3)))↵      (block bb2 (inst (res (v6 i32)) (const (i32 5))) (inst (res (v7 i32)) (int sub v1 v6))↵        (inst (res (v8 ptr)) (stack.addr s0)) (inst (res) (store v8 +0 v7 natural)) (jmp (bb3)))↵      (block bb3 (inst (res (v9 ptr)) (stack.addr s0)) (inst (res (v10 i32)) (load i32 v9 +0 natural)) (ret v10)))↵    (fn fn2 "safe_div_guarded" (sig (cc fast) (params i32 i32) (rets i32))↵      (slots (slot s0 local (size 4) (align 4)))↵      (block bb0 (params (v0 i32) (v1 i32))↵        (inst (res (v2 i32)) (const (i32 99))) (inst (res (v3 ptr)) (stack.addr s0))↵        (inst (res) (store v3 +0 v2 natural)) (inst (res (v4 i32)) (const (i32 0)))↵        (inst (res (v5 i8)) (cmp ne v1 v4)) (br v5 (bb1) (bb2)))↵      (block bb1 (inst (res (v6 i32)) (int udiv v0 v1)) (inst (res (v7 ptr)) (stack.addr s0))↵        (inst (res) (store v7 +0 v6 natural)) (jmp (bb2)))↵      (block bb2 (inst (res (v8 ptr)) (stack.addr s0)) (inst (res (v9 i32)) (load i32 v8 +0 natural)) (ret v9)))↵    (fn fn3 "read_before_init" (sig (cc fast) (params) (rets i32))↵      (slots (slot s0 local (size 4) (align 4)))↵      (block bb0 (inst (res (v0 ptr)) (stack.addr s0)) (inst (res (v1 i32)) (load i32 v0 +0 natural))↵        (inst (res (v2 i32)) (const (i32 77))) (inst (res) (store v0 +0 v2 natural)) (ret v1)))»
+}
+
+@ public
+fn diamond_payload() → string {
+    return «(lir (schema 1) (name "diamond_select_suite") (functions §))»(diamond_functions())
+}
+
+@ public
+fn diamond_check(signed index, signed fid, signed x, signed y, signed expected, signed arity) → string {
+    let signed base ← 1 + index * 5
+    mut string code ← "(block bb§ (inst (res (v§ i32)) (const (i32 §)))"(index + 1, base, x)
+    if arity ≡ 2 {
+        code ← code + "(inst (res (v§ i32)) (const (i32 §)))"(base + 1, y)
+        code ← code + "(inst (res (v§ i32)) (call fn§ v§ v§))"(base + 2, fid, base, base + 1)
+    }
+    elif arity ≡ 1 {
+        code ← code + "(inst (res (v§ i32)) (call fn§ v§))"(base + 2, fid, base)
+    }
+    else {
+        code ← code + "(inst (res (v§ i32)) (call fn§))"(base + 2, fid)
+    }
+    return code + "(inst (res (v§ i32)) (const (i32 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb99)))"(base + 3, expected, base + 4, base + 2, base + 3, base + 4, index + 2)
+}
+
+@ public
+fn diamond_native_payload() → string {
+    mut string checks ← ""
+    checks ← checks + diamond_check(0, 0, 0, 0, 0, 1)
+    checks ← checks + diamond_check(1, 0, 999999, 0, 999999, 1)
+    checks ← checks + diamond_check(2, 0, 1000000, 0, 0, 1)
+    checks ← checks + diamond_check(3, 0, 1543210, 0, 543210, 1)
+    checks ← checks + diamond_check(4, 0, -1, 0, -1000001, 1)
+    checks ← checks + diamond_check(5, 1, -10, 5, 0, 2)
+    checks ← checks + diamond_check(6, 1, 5, 5, 0, 2)
+    checks ← checks + diamond_check(7, 1, 20, 3, -2, 2)
+    checks ← checks + diamond_check(8, 1, -2147483648, 2147483647, -2147483638, 2)
+    checks ← checks + diamond_check(9, 2, 42, 0, 99, 2)
+    checks ← checks + diamond_check(10, 2, 42, 6, 7, 2)
+    checks ← checks + diamond_check(11, 2, 100, 7, 14, 2)
+    checks ← checks + diamond_check(12, 3, 0, 0, 0, 0)
+    return «(lir (schema 1) (name "diamond_select_suite") (entries (entry main "main" fn4)) (functions § (fn fn4 "main" (sig (cc fast) (params ptr) (rets)) (block bb0 (params (v0 ptr)) (jmp (bb1))) § (block bb14 (ret)) (block bb99 (trap div-by-zero 9)))))»(diamond_functions(), checks)
+}
+
++++ faber test
+import from "./reg_loop_diamond" let fixture
+import from "./isa_lir" let lir
+import from "./opt"
+import from "./object"
+import from "./reg_native" let native
+import from "norma:process"
+import from "norma:fs"
+
+fn has_select(lir.LirFunc f) → bool {
+    for from f.blocks let block {
+        for from block.insts let inst {
+            if inst.op ≡ "select" then return true
+        }
+    }
+    return false
+}
+
+ fn parsed() → lir.LirProgram {
+    do { return lir.parse_program_sexp(fixture.diamond_payload()) }
+    catch err { panic err }
+}
+
+describe "differential_pure_diamond_select_and_trapping_arm_guard" {
+    test "emits the original boundary matrix for both architectures" {
+        let string payload ← fixture.diamond_native_payload()
+        for from ["x86_64", "arm64"] let arch {
+            for from [false, true] let basic {
+                do {
+                    let list<signed> bytes ← object.emit_payload(payload, arch, basic, lir.default_display_tokens())
+                    assert bytes.length() ≻ 0
+                }
+                catch err { panic err }
+            }
+        }
+    }
+
+    test "native diamond boundary matrix" only_in "isa_native" {
+        let string payload ← fixture.diamond_native_payload()
+        let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+        let string dir ← process.read_env("ISA_REG_DIR") coalesce ""
+        let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+        let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+        for from [false, true] let basic {
+            do {
+                let string scratch ← fs.create_temp_dir(dir, "diamond-")
+                let native.NativeResult result ← native.run_payload(payload, arch, basic, scratch, entry, runtime)
+                assert native.matches(result, 0, "", "")
+            }
+            catch err { panic err }
+        }
+    }
+
+    test "converts pure diamonds but preserves the trapping division guard" {
+        mut lir.LirProgram p ← parsed()
+        do {
+            opt.optimize_function_lir(mut p.funcs[0])
+            opt.optimize_function_lir(mut p.funcs[1])
+            opt.optimize_function_lir(mut p.funcs[2])
+        }
+        catch err { panic err }
+        let lir.LirFunc one ← p.funcs[0]
+        let lir.LirFunc two ← p.funcs[1]
+        let lir.LirFunc guarded ← p.funcs[2]
+        assert one.blocks.length() ≡ 1
+        assert has_select(one)
+        assert two.blocks.length() ≡ 1
+        assert has_select(two)
+        assert guarded.blocks.length() ≽ 3
+    }
+}

@@ -1,0 +1,62 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Scalar floating-point instructions are decoded from the exact words emitted by
+the AArch64 encoder. Register width comes from the floating type bit independently
+of the integer width used by conversion instructions.
+
++++ faber
+
+fn fp(signed n, bool wide) → string ∴ when wide then "d§"(n) else "s§"(n)
+fn gp(signed n, bool wide) → string {
+    if n ≡ 31 then return when wide then "xzr" else "wzr"
+    return when wide then "x§"(n) else "w§"(n)
+}
+
+@ public
+fn decode(signed w) → string {
+    let signed rd ← w ∧ 31
+    let signed rn ← (w ⇒ 5) ∧ 31
+    let signed rm ← (w ⇒ 16) ∧ 31
+    let signed ra ← (w ⇒ 10) ∧ 31
+    let bool wide ← w ∧ 0x00400000 ≢ 0
+    let bool xwide ← w ∧ 0x80000000 ≢ 0
+    let signed two ← w ∧ 0xffa0fc00
+    mut string op ← ""
+    if two ≡ 0x1e202800 then op ← "fadd"
+    if two ≡ 0x1e203800 then op ← "fsub"
+    if two ≡ 0x1e200800 then op ← "fmul"
+    if two ≡ 0x1e201800 then op ← "fdiv"
+    if op.length() ≻ 0 then return "§ §, §, §"(op, fp(rd, wide), fp(rn, wide), fp(rm, wide))
+    if w ∧ 0xffa0fc1f ≡ 0x1e202000 then return "fcmp §, §"(fp(rn, wide), fp(rm, wide))
+    if w ∧ 0xffa08000 ≡ 0x1f000000 then return "fmadd §, §, §, §"(fp(rd, wide), fp(rn, wide), fp(rm, wide), fp(ra, wide))
+    let signed one ← w ∧ 0xfffffc00
+    if one ≡ 0x1e22c000 then return "fcvt §, §"(fp(rd, true), fp(rn, false))
+    if one ≡ 0x1e624000 then return "fcvt §, §"(fp(rd, false), fp(rn, true))
+    let signed unary ← w ∧ 0xffbffc00
+    if unary ≡ 0x1e214000 then op ← "fneg"
+    if unary ≡ 0x1e244000 then op ← "frintn"
+    if unary ≡ 0x1e24c000 then op ← "frintp"
+    if unary ≡ 0x1e254000 then op ← "frintm"
+    if unary ≡ 0x1e25c000 then op ← "frintz"
+    if op.length() ≻ 0 then return "§ §, §"(op, fp(rd, wide), fp(rn, wide))
+    let signed conv ← w ∧ 0x7fbffc00
+    if conv ≡ 0x1e220000 then return "scvtf §, §"(fp(rd, wide), gp(rn, xwide))
+    if conv ≡ 0x1e230000 then return "ucvtf §, §"(fp(rd, wide), gp(rn, xwide))
+    if conv ≡ 0x1e380000 then return "fcvtzs §, §"(gp(rd, xwide), fp(rn, wide))
+    if conv ≡ 0x1e390000 then return "fcvtzu §, §"(gp(rd, xwide), fp(rn, wide))
+    if conv ≡ 0x1e270000 then return "fmov §, §"(fp(rd, wide), gp(rn, xwide))
+    if conv ≡ 0x1e260000 then return "fmov §, §"(gp(rd, xwide), fp(rn, wide))
+    return ""
+}
+
++++ faber test
+
+test "floating instruction widths and refusal" {
+    assert decode(0x1e622820) ≡ "fadd d0, d1, d2"
+    assert decode(0x1e222820) ≡ "fadd s0, s1, s2"
+    assert decode(0x9e670020) ≡ "fmov d0, x1"
+    assert decode(0x1e22c020) ≡ "fcvt d0, s1"
+    assert decode(0xd503201f) ≡ ""
+}

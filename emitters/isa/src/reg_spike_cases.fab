@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+
++++ latex explain
+These LIR programs retain the spike's write import, immutable data, checked
+addition, two-return result and overflow site. Their main entries perform the
+checks on the native target using the host runtime entry adapter.
+
++++ faber
+@ public
+fn checked_main(string left, string right) → string {
+    return «(lir (schema 1) (name "add_checked")↵      (entries (entry export "add_checked" fn0) (entry main "main" fn1))↵      (functions↵        (fn fn0 "add_checked" (sig (cc fast) (params ptr i64 i64) (rets i64 i32))↵          (block bb0 (params (v0 ptr) (v1 i64) (v2 i64))↵            (inst (res (v3 i64) (v4 i8)) (int.ovf sadd.ovf v1 v2))↵            (br v4 (bb2) (bb1 v3)))↵          (block bb1 (params (v5 i64)) (inst (res (v6 i32)) (const (i32 +0))) (ret v5 v6))↵          (block bb2 (hint cold) (trap store-overflow 1)))↵        (fn fn1 "main" (sig (cc fast) (params ptr) (rets))↵          (block bb0 (params (v0 ptr))↵            (inst (res (v1 i64)) (const (i64 §)))↵            (inst (res (v2 i64)) (const (i64 §)))↵            (inst (res (v3 i64) (v4 i32)) (call fn0 v0 v1 v2))↵            (inst (res (v5 i64)) (const (i64 +42)))↵            (inst (res (v6 i8)) (cmp eq v3 v5))↵            (br v6 (bb1) (bb3)))↵          (block bb1↵            (inst (res (v7 i32)) (const (i32 +0)))↵            (inst (res (v8 i8)) (cmp eq v4 v7))↵            (br v8 (bb2) (bb3)))↵          (block bb2 (ret))↵          (block bb3 (trap store-overflow 7)))))»(left, right)
+}
+
+@ public
+fn checked_trap_site() → string {
+    return «(lir (schema 1) (name "trap_observer") (imports (import imp0 "exit" (sig (cc c) (params i32) (rets)))) (entries (entry export "__faber_rt_v1_trap_kind_site" fn2)) (functions (fn fn2 "__faber_rt_v1_trap_kind_site" (sig (cc c) (params ptr i32 i32) (rets)) (block bb0 (params (v0 ptr) (v1 i32) (v2 i32)) (inst (res (v3 i32)) (const (i32 +10))) (inst (res (v4 i32)) (int mul v1 v3)) (inst (res (v5 i32)) (int add v4 v2)) (inst (res) (call.import imp0 v5)) (ret)))))»
+}
+
+@ public
+fn hello_main() → string {
+    return «(lir (schema 1) (name "hello_write_add")↵      (data (obj data0 "hello_msg" (align 1) (readonly #true) (bytes 72 101 108 108 111 32 102 114 111 109 32 100 105 114 101 99 116 32 65 65 114 99 104 54 52 32 73 83 65 33 10))↵            (obj data1 "answer_msg" (align 1) (readonly #true) (bytes 115 117 109 61 52 50 10)))↵      (imports (import imp0 "write" (sig (cc c) (params i32 ptr i64) (rets i64))))↵      (entries (entry export "hello_add" fn0) (entry main "main" fn1))↵      (functions↵        (fn fn0 "hello_add" (sig (cc fast) (params i64 i64) (rets i64))↵          (block bb0 (params (v0 i64) (v1 i64))↵            (inst (res (v2 i32)) (const (i32 +1)))↵            (inst (res (v3 ptr)) (data.addr data0))↵            (inst (res (v4 i64)) (const (i64 +31)))↵            (inst (res (v5 i64)) (call.import imp0 v2 v3 v4))↵            (inst (res (v6 i64) (v7 i8)) (int.ovf sadd.ovf v0 v1))↵            (br v7 (bb2) (bb1 v6)))↵          (block bb1 (params (v8 i64)) (ret v8))↵          (block bb2 (hint cold) (trap store-overflow 7)))↵        (fn fn1 "main" (sig (cc fast) (params ptr) (rets))↵          (block bb0 (params (v0 ptr))↵            (inst (res (v1 i64)) (const (i64 +20)))↵            (inst (res (v2 i64)) (const (i64 +22)))↵            (inst (res (v3 i64)) (call fn0 v1 v2))↵            (inst (res (v4 i64)) (const (i64 +42)))↵            (inst (res (v5 i8)) (cmp eq v3 v4))↵            (br v5 (bb1) (bb2)))↵          (block bb1↵            (inst (res (v6 i32)) (const (i32 +1)))↵            (inst (res (v7 ptr)) (data.addr data1))↵            (inst (res (v8 i64)) (const (i64 +7)))↵            (inst (res (v9 i64)) (call.import imp0 v6 v7 v8)) (ret))↵          (block bb2 (trap store-overflow 8)))))»
+}
+
++++ faber test
+
+import from "./reg_spike_cases" let cases
+import from "./object"
+import from "./isa_lir" let lir
+
+describe "spike LIR fixture validation" {
+    test "preserves checked addition and write import across targets" {
+        for from [cases.checked_main("+20", "+22"), cases.checked_main("+9223372036854775807", "+1"), cases.checked_trap_site(), cases.hello_main()] let input {
+            for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+                for from [false, true] let optimized {
+                    do {
+                        let _ bytes ← object.emit_payload(input, arch, optimized, lir.default_display_tokens())
+                        assert bytes.length() ≻ 0
+                    }
+                    catch err { panic err }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,155 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Native regression support emits a validated LIR payload with the selected ISA
+backend, links it with an explicitly supplied existing entry trampoline and
+matching runtime archive, and captures the executable's status and streams.
+The caller owns a unique existing scratch directory per invocation and supplies
+an executable main entry in the payload. Linking and execution failures are
+reported separately; a trap is a program result whose status and diagnostic
+must be checked by the test. This does not call arbitrary exported functions.
+
++++ faber
+import from "./object"
+import from "./isa_lir" let lir
+import from "./macho"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+@ public
+class NativeResult {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+@ public
+fn matches(NativeResult result, signed status, string stdout, string stderr_fragment) → bool {
+    return result.status ≡ status and result.stdout ≡ stdout and result.stderr.contains(stderr_fragment)
+}
+
+@ public
+fn host_matches(string arch, string system, string machine) → bool {
+    if arch ≡ "aarch64-apple-darwin" then return system ≡ "Darwin\n" and machine ≡ "arm64\n"
+    if arch ≡ "x86_64-unknown-linux-gnu" then return system ≡ "Linux\n" and machine ≡ "x86_64\n"
+    return false
+}
+
+fn capture(list<string> args) → NativeResult ⇥ string {
+    do {
+        let _ result ← process.capture(args)
+        return NativeResult { status ↤ (value.get(result, "status")) ⊥ -1, stdout ↤ (value.get(result, "stdout")) ⊥ "", stderr ↤ (value.get(result, "stderr")) ⊥ "" }
+    }
+    catch err {
+        throw "failed to execute §"(args[0])
+    }
+}
+
+@ public
+fn run_payload_tokens(string payload, string arch, bool opt_basic, string dir, string entry_object, string runtime_archive, list<string> support_objects, lir.DisplayTokens tokens) → NativeResult ⇥ string {
+    if ¬ fs.exists(dir) then throw "native regression scratch directory is missing: §"(dir)
+    if ¬ fs.exists(entry_object) then throw "native regression entry trampoline is missing: §"(entry_object)
+    if ¬ fs.exists(runtime_archive) then throw "native regression runtime archive is missing: §"(runtime_archive)
+    if arch ≢ "aarch64-apple-darwin" and arch ≢ "x86_64-unknown-linux-gnu" {
+        throw "unsupported native regression architecture: §"(arch)
+    }
+    let NativeResult machine ← capture(["uname", "-m"])
+    let NativeResult system ← capture(["uname", "-s"])
+    if machine.status ≢ 0 or system.status ≢ 0 {
+        throw "cannot determine host platform"
+    }
+    if ¬ host_matches(arch, system.stdout, machine.stdout) then throw "native regression architecture does not match host platform"
+    let string obj_path ← "§/case.o"(dir)
+    let string exe_path ← "§/case"(dir)
+    let list<signed> bytes ← object.emit_payload(payload, arch, opt_basic, tokens)
+    do {
+        fs.write_bytes(obj_path, macho.to_b8_list(bytes))
+    }
+    catch err {
+        throw "failed to write native regression object: §"(obj_path)
+    }
+    mut list<string> command ← ["cc", entry_object, obj_path]
+    for from support_objects let support {
+        if ¬ fs.exists(support) then throw "native regression support object is missing: §"(support)
+        command.append(support)
+    }
+    command.append(runtime_archive)
+    if arch ≡ "aarch64-apple-darwin" {
+        command.append("-Wl,-dead_strip")
+        command.append("-framework")
+        command.append("Security")
+        command.append("-framework")
+        command.append("CoreFoundation")
+    }
+    else {
+        command.append("-Wl,--gc-sections")
+        command.append("-lm")
+        command.append("-ldl")
+        command.append("-lpthread")
+    }
+    command.append("-o")
+    command.append(exe_path)
+    let NativeResult linked ← capture(command)
+    if linked.status ≢ 0 then throw "native regression linker failed: §"(linked.stderr)
+    return capture([exe_path])
+}
+
+@ public
+fn run_payload_with(string payload, string arch, bool opt_basic, string dir, string entry_object, string runtime_archive, list<string> support_objects) → NativeResult ⇥ string {
+    return run_payload_tokens(payload, arch, opt_basic, dir, entry_object, runtime_archive, support_objects, lir.default_display_tokens())
+}
+
+@ public
+fn run_payload(string payload, string arch, bool opt_basic, string dir, string entry_object, string runtime_archive) → NativeResult ⇥ string {
+    return run_payload_with(payload, arch, opt_basic, dir, entry_object, runtime_archive, [])
+}
+
++++ faber test
+import from "./reg_native" let native
+import from "norma:fs"
+import from "norma:process"
+
+describe "runner result" {
+    test "checks both operating system and processor" {
+        assert native.host_matches("aarch64-apple-darwin", "Darwin\n", "arm64\n")
+        assert native.host_matches("x86_64-unknown-linux-gnu", "Linux\n", "x86_64\n")
+        assert ¬ native.host_matches("x86_64-unknown-linux-gnu", "Darwin\n", "x86_64\n")
+        assert ¬ native.host_matches("aarch64-apple-darwin", "Linux\n", "arm64\n")
+    }
+    test "checks status and output and trap diagnostic" {
+        let native.NativeResult result ← native.NativeResult { status ← 70, stdout ← "", stderr ← "trap: overflow" }
+        assert native.matches(result, 70, "", "overflow")
+        assert ¬ native.matches(result, 0, "", "overflow")
+        assert ¬ native.matches(result, 70, "wrong", "overflow")
+        assert ¬ native.matches(result, 70, "", "division")
+    }
+    test "refuses a missing scratch directory" {
+        mut bool rejected ← false
+        do { let native.NativeResult ? ← native.run_payload("", "aarch64-apple-darwin", false, "", "", "") }
+        catch err { rejected ← true }
+        assert rejected
+    }
+}
+
+test "native runner executes and observes a trap" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") ↦ string ⊥ ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") ↦ string ⊥ ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") ↦ string ⊥ ""
+    let string root ← process.read_env("ISA_REG_DIR") ↦ string ⊥ ""
+    assert arch ≢ "" and entry ≢ "" and runtime ≢ "" and root ≢ ""
+    let string ok ← «(lir (schema 1) (name "ok") (entries (entry main "main" fn0)) (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets)) (slots) (block bb0 (params (v0 ptr)) (ret)))))»
+    let string trap ← «(lir (schema 1) (name "trap") (entries (entry main "main" fn0)) (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets)) (slots) (block bb0 (params (v0 ptr)) (trap div-by-zero 17)))))»
+    do {
+        for from [false, true] let optimized {
+            let string ok_dir ← fs.create_temp_dir(root, "native-ok-")
+            let string trap_dir ← fs.create_temp_dir(root, "native-trap-")
+            let native.NativeResult success ← native.run_payload(ok, arch, optimized, ok_dir, entry, runtime)
+            let native.NativeResult failure ← native.run_payload(trap, arch, optimized, trap_dir, entry, runtime)
+            assert native.matches(success, 0, "", "")
+            assert native.matches(failure, 70, "", "integer division failed")
+        }
+    }
+    catch err { panic err }
+}

@@ -1,0 +1,187 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Native checks for the legacy i128 edge fixture's division and overflow vectors.
+Expected results are calculated with unbounded Faber integers independently of
+ISA lowering. Both optimization modes run each case as a self-checking program.
+
++++ faber
+@ public
+class LegacyPair {
+    let inf left
+    let inf right
+}
+
+@ public
+fn division_vectors() → list<LegacyPair> {
+    let inf min ← -170141183460469231731687303715884105728
+    let inf max ← 170141183460469231731687303715884105727
+    let inf base ← 18446744073709551616
+    return [LegacyPair { left ← -7, right ← 3 }, LegacyPair { left ← 7, right ← -3 },
+        LegacyPair { left ← -7, right ← -3 }, LegacyPair { left ← -6, right ← 3 },
+        LegacyPair { left ← 0, right ← -5 }, LegacyPair { left ← min, right ← -1 },
+        LegacyPair { left ← min, right ← 2 }, LegacyPair { left ← max, right ← 1000000000000000000 },
+        LegacyPair { left ← -1, right ← 3 }, LegacyPair { left ← -1, right ← 10 },
+        LegacyPair { left ← min, right ← base }]
+}
+
+@ public
+fn overflow_vectors() → list<LegacyPair> {
+    let inf min ← -170141183460469231731687303715884105728
+    let inf max ← 170141183460469231731687303715884105727
+    let inf base ← 18446744073709551616
+    let inf low ← 18446744073709551615
+    return [LegacyPair { left ← max, right ← 1 }, LegacyPair { left ← min, right ← -1 },
+        LegacyPair { left ← base, right ← -1 }, LegacyPair { left ← min, right ← 1 },
+        LegacyPair { left ← max, right ← -1 }, LegacyPair { left ← 0, right ← base },
+        LegacyPair { left ← -1, right ← 1 }, LegacyPair { left ← low, right ← 1 },
+        LegacyPair { left ← 0, right ← 1 }, LegacyPair { left ← base, right ← 1 },
+        LegacyPair { left ← min, right ← 0 }, LegacyPair { left ← -9223372036854775808, right ← base },
+        LegacyPair { left ← -9223372036854775808, right ← -base }, LegacyPair { left ← -1, right ← -1 },
+        LegacyPair { left ← max, right ← 2 }, LegacyPair { left ← -2, right ← -3 },
+        LegacyPair { left ← 9223372036854775807, right ← -base }, LegacyPair { left ← base, right ← base },
+        LegacyPair { left ← low, right ← base }, LegacyPair { left ← -1, right ← 2 }]
+}
+
++++ faber test
+import from "./reg_legacy_i128" let legacy
+import from "./reg_wide_overflow" let wide
+import from "./reg_native" let native
+import from "norma:process"
+import from "norma:fs"
+
+fn literal(inf n) → string {
+    if n ≽ 0 then return "+§"(n)
+    return "§"(n)
+}
+
+fn wrapped(inf n) → inf {
+    let inf mod ← 340282366920938463463374607431768211456
+    let inf half ← 170141183460469231731687303715884105728
+    let inf value ← n % mod
+    if value ≽ half then return value - mod
+    return value
+}
+
+fn run_case(string payload, string label) → void ⇥ string {
+    let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+    let string root ← process.read_env("ISA_REG_DIR") coalesce ""
+    if arch ≡ "" or entry ≡ "" or runtime ≡ "" or root ≡ "" then throw "native regression environment is incomplete"
+    for from [false, true] let opt {
+        let string dir ← fs.create_temp_dir(root, "legacy-i128-") ⊥ "cannot create scratch directory"
+        let native.NativeResult result ← native.run_payload(payload, arch, opt, dir, entry, runtime)
+        if ¬ native.matches(result, 0, "", "") then throw "§ opt § failed with status §: §"(label, opt, result.status, result.stderr)
+    }
+}
+
+test "legacy i128 division and remainder vectors" only_in "isa_native" {
+    let inf mod ← 340282366920938463463374607431768211456
+    let inf min ← -170141183460469231731687303715884105728
+    for from ["sdiv.floor", "srem.floor", "udiv", "urem"] let op {
+        for from legacy.division_vectors() let pair {
+            if op ≡ "sdiv.floor" and pair.left ≡ min and pair.right ≡ -1 then continue
+            mut inf result ← 0
+            switch op {
+                case "sdiv.floor" then result ← pair.left / pair.right
+                case "srem.floor" then result ← pair.left % pair.right
+                case "udiv" then result ← wrapped((pair.left % mod) / (pair.right % mod))
+                case "urem" then result ← wrapped((pair.left % mod) % (pair.right % mod))
+                default then panic "unexpected operation"
+            }
+            do { run_case(wide.integer_payload("int", op, literal(pair.left), literal(pair.right), literal(result)), "§ § §"(op, pair.left, pair.right)) }
+            catch err { panic err }
+        }
+    }
+}
+
+test "legacy i128 overflow vectors" only_in "isa_native" {
+    let inf mod ← 340282366920938463463374607431768211456
+    let inf half ← 170141183460469231731687303715884105728
+    for from ["sadd.ovf", "ssub.ovf", "smul.ovf", "uadd.ovf", "usub.ovf", "umul.ovf"] let op {
+        for from legacy.overflow_vectors() let pair {
+            let bool unsigned ← op.starts_with("u")
+            mut inf a ← pair.left
+            mut inf b ← pair.right
+            if unsigned {
+                a ← a % mod
+                b ← b % mod
+            }
+            mut inf result ← a + b
+            if op.contains("sub") then result ← a - b
+            if op.contains("mul") then result ← a * b
+            mut signed flag ← 0
+            if unsigned {
+                if result ≺ 0 or result ≽ mod then flag ← 1
+            }
+            else {
+                if result ≺ -half or result ≽ half then flag ← 1
+            }
+            do { run_case(wide.boundary_payload(op, literal(pair.left), literal(pair.right), literal(wrapped(result)), flag), "§ § §"(op, pair.left, pair.right)) }
+            catch err { panic err }
+        }
+    }
+}
+
+test "legacy i128 saturating vectors" only_in "isa_native" {
+    let inf mod ← 340282366920938463463374607431768211456
+    let inf half ← 170141183460469231731687303715884105728
+    let list<legacy.LegacyPair> pairs ← [legacy.LegacyPair { left ← half - 1, right ← 1 },
+        legacy.LegacyPair { left ← -half, right ← -1 }, legacy.LegacyPair { left ← 100, right ← -40 },
+        legacy.LegacyPair { left ← half - 1, right ← -1 }, legacy.LegacyPair { left ← -half, right ← 1 },
+        legacy.LegacyPair { left ← 100, right ← 40 }, legacy.LegacyPair { left ← -1, right ← 1 },
+        legacy.LegacyPair { left ← 10, right ← 20 }, legacy.LegacyPair { left ← 0, right ← 1 },
+        legacy.LegacyPair { left ← 50, right ← 12 }]
+    for from ["sadd.sat", "ssub.sat", "uadd.sat", "usub.sat"] let op {
+        for from pairs let pair {
+            let bool unsigned ← op.starts_with("u")
+            mut inf a ← pair.left
+            mut inf b ← pair.right
+            if unsigned {
+                a ← a % mod
+                b ← b % mod
+            }
+            mut inf result ← a + b
+            if op.contains("sub") then result ← a - b
+            if unsigned {
+                if result ≺ 0 then result ← 0
+                if result ≽ mod then result ← mod - 1
+            }
+            else {
+                if result ≺ -half then result ← -half
+                if result ≽ half then result ← half - 1
+            }
+            do { run_case(wide.integer_payload("int.sat", op, literal(pair.left), literal(pair.right), literal(wrapped(result))), "§ § §"(op, pair.left, pair.right)) }
+            catch err { panic err }
+        }
+    }
+}
+
+test "legacy i128 division traps" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+    let string root ← process.read_env("ISA_REG_DIR") coalesce ""
+    assert arch ≢ "" and entry ≢ "" and runtime ≢ "" and root ≢ ""
+    for from ["sdiv.floor", "srem.floor", "udiv", "urem"] let op {
+        let string payload ← «(lir (schema 1) (name "legacy_divzero") (entries (entry main "main" fn0)) (functions (fn fn0 "main" (sig (cc fast) (params) (rets i64)) (block bb0 (inst (res (v0 i128)) (const (i128 +7))) (inst (res (v1 i128)) (const (i128 +0))) (inst (res (v2 i128)) (int § v0 v1)) (inst (res (v3 i64)) (convert trunc v2 i64)) (ret v3)))))»(op)
+        for from [false, true] let opt {
+            do {
+                let string dir ← fs.create_temp_dir(root, "legacy-trap-")
+                let native.NativeResult result ← native.run_payload(payload, arch, opt, dir, entry, runtime)
+                if ¬ native.matches(result, 70, "", "integer division failed") then panic "§ opt § trap mismatch: § §"(op, opt, result.status, result.stderr)
+            }
+            catch err { panic err }
+        }
+    }
+    for from [false, true] let opt {
+        do {
+            let string dir ← fs.create_temp_dir(root, "legacy-overflow-trap-")
+            let native.NativeResult result ← native.run_payload(wide.trap_payload("-170141183460469231731687303715884105728", "-1"), arch, opt, dir, entry, runtime)
+            if ¬ native.matches(result, 70, "", "integer overflow") then panic "division overflow trap mismatch: § §"(result.status, result.stderr)
+        }
+        catch err { panic err }
+    }
+}

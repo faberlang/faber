@@ -1,0 +1,159 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Indirect call execution}
+A real LIR entry exercises scalar and vector multi-return indirect calls and a
+table of three PlatformC function pointers. A second route uses independent
+foreign-compiled callbacks for those calls and for 24 mixed arguments with
+spills. The Faber test and generated LIR retain all assertions.
+
++++ faber
+import from "norma:fs"
+import from "./protocol"
+
+@ public
+fn indirect_program() → string ⇥ string {
+    let string doc ← fs.read_file<string>("emitters/isa/tests/fixtures/call-indirect-matrix.lir") ⊥ ""
+    let string payload ← protocol.extract_lir_section(doc)
+    let string helpers ← «    (fn fn4 "add3" (sig (cc c) (params i64) (rets i64)) (block bb0 (params (v0 i64)) (inst (res (v1 i64)) (const (i64 3))) (inst (res (v2 i64)) (int add v0 v1)) (ret v2)))↵    (fn fn5 "mul5" (sig (cc c) (params i64) (rets i64)) (block bb0 (params (v0 i64)) (inst (res (v1 i64)) (const (i64 5))) (inst (res (v2 i64)) (int mul v0 v1)) (ret v2)))↵    (fn fn6 "sub1" (sig (cc c) (params i64) (rets i64)) (block bb0 (params (v0 i64)) (inst (res (v1 i64)) (const (i64 1))) (inst (res (v2 i64)) (int sub v0 v1)) (ret v2)))↵    (fn fn8 "vector_target" (sig (cc fast) (params v128.f32 i32) (rets v128.f32 i32)) (slots (slot s0 local (size 32) (align 16))) (block bb0 (params (v0 v128.f32) (v1 i32))↵      (inst (res (v2 ptr)) (stack.addr s0)) (inst (res) (store v2 0 v0 natural))↵      (inst (res (v3 i32)) (load i32 v2 0 natural)) (inst (res (v4 i32)) (load i32 v2 4 natural))↵      (inst (res (v5 i32)) (load i32 v2 8 natural)) (inst (res (v6 i32)) (load i32 v2 12 natural))↵      (inst (res) (store v2 16 v6 natural)) (inst (res) (store v2 20 v5 natural))↵      (inst (res) (store v2 24 v4 natural)) (inst (res) (store v2 28 v3 natural))↵      (inst (res (v7 v128.f32)) (load v128.f32 v2 16 natural))↵      (inst (res (v8 i32)) (const (i32 100))) (inst (res (v9 i32)) (int add v1 v8)) (ret v7 v9)))↵    (fn fn7 "main" (sig (cc fast) (params) (rets i32)) (slots (slot s0 local (size 96) (align 16))) (block bb0↵      (inst (res (v0 ptr)) (func.addr fn0)) (inst (res (v1 i64)) (const (i64 1000))) (inst (res (v2 i32)) (const (i32 -42)))↵      (inst (res (v3 i64) (v4 i32)) (call fn1 v0 v1 v2))↵      (inst (res (v5 i64)) (const (i64 958))) (inst (res (v6 i32)) (const (i32 -49)))↵      (inst (res (v7 i8)) (cmp eq v3 v5)) (inst (res (v8 i8)) (cmp eq v4 v6))↵      (inst (res (v9 ptr)) (stack.addr s0)) (inst (res (v10 ptr)) (func.addr fn4)) (inst (res (v11 ptr)) (func.addr fn5)) (inst (res (v12 ptr)) (func.addr fn6))↵      (inst (res) (store v9 0 v10 natural)) (inst (res) (store v9 8 v11 natural)) (inst (res) (store v9 16 v12 natural))↵      (inst (res (v13 i64)) (const (i64 3))) (inst (res (v14 i64)) (const (i64 10))) (inst (res (v15 i64)) (call fn3 v9 v13 v14))↵      (inst (res (v16 i64)) (const (i64 64))) (inst (res (v17 i8)) (cmp eq v15 v16))↵      (inst (res (v18 i32)) (const (i32 1065353216))) (inst (res (v19 i32)) (const (i32 1073741824)))↵      (inst (res (v20 i32)) (const (i32 1077936128))) (inst (res (v21 i32)) (const (i32 1082130432)))↵      (inst (res) (store v9 32 v18 natural)) (inst (res) (store v9 36 v19 natural)) (inst (res) (store v9 40 v20 natural)) (inst (res) (store v9 44 v21 natural))↵      (inst (res (v22 v128.f32)) (load v128.f32 v9 32 natural)) (inst (res (v23 ptr)) (func.addr fn8)) (inst (res (v24 i32)) (const (i32 7)))↵      (inst (res (v25 v128.f32) (v26 i32)) (call fn2 v23 v22 v24)) (inst (res) (store v9 48 v25 natural))↵      (inst (res (v27 i32)) (load i32 v9 48 natural)) (inst (res (v28 i32)) (load i32 v9 52 natural))↵      (inst (res (v29 i32)) (load i32 v9 56 natural)) (inst (res (v30 i32)) (load i32 v9 60 natural))↵      (inst (res (v31 i8)) (cmp eq v27 v21)) (inst (res (v32 i8)) (cmp eq v28 v20)) (inst (res (v33 i8)) (cmp eq v29 v19)) (inst (res (v34 i8)) (cmp eq v30 v18))↵      (inst (res (v35 i32)) (const (i32 107))) (inst (res (v36 i8)) (cmp eq v26 v35))↵      (inst (res (v37 i8)) (bit and v7 v8)) (inst (res (v38 i8)) (bit and v37 v17))↵      (inst (res (v39 i8)) (bit and v38 v31)) (inst (res (v40 i8)) (bit and v39 v32))↵      (inst (res (v41 i8)) (bit and v40 v33)) (inst (res (v42 i8)) (bit and v41 v34)) (inst (res (v43 i8)) (bit and v42 v36)) (br v43 (bb1) (bb2)))↵      (block bb1 (inst (res (v44 i32)) (const (i32 0))) (ret v44)) (block bb2 (inst (res (v45 i32)) (const (i32 1))) (ret v45)))»
+    return payload.replace("(entries", «(entries (entry main "main" fn7)»).replace("(functions", "(functions §"(helpers))
+}
+
+fn mixed_types() → list<string> {
+    return ["i64", "i32", "i16", "i8", "ptr", "i64", "i32", "i16", "i8", "f64", "f32", "f64", "f32", "f64", "f32", "f64", "f32", "f32", "i16", "f64", "i8", "i32", "ptr", "i64"]
+}
+
+fn mixed_wrapper(list<string> types) → string {
+    mut list<string> params ← ["(v0 ptr)"]
+    mut list<string> arguments ← []
+    for exclusive types.length() let i {
+        params.append("(v§ §)"(i + 1, types[i]))
+        arguments.append("v§"(i + 1))
+    }
+    return «(fn fn9 "call_ind_c_mixed" (sig (cc c) (params ptr §) (rets i64)) (block bb0 (params §) (inst (res (v30 i64)) (call.indirect (sig (cc c) (params §) (rets i64)) v0 §)) (ret v30)))»(types.join(" "), params.join(" "), types.join(" "), arguments.join(" "))
+}
+
+fn mixed_check(list<string> types) → string {
+    let list<string> values ← ["101", "202", "4660", "90", "268443648", "606", "707", "13398", "126", "1.25", "2.5", "3.75", "4.125", "5.5", "6.25", "7.875", "8.5", "9.75", "11085", "10.625", "60", "324478056", "244837814042640", "72623859790382856"]
+    mut list<string> constants ← []
+    mut list<string> arguments ← []
+    for exclusive types.length() let i {
+        let signed id ← 100 + i * 2
+        let string ty ← when types[i] ≡ "ptr" then "i64" else types[i]
+        constants.append("(inst (res (v§ §)) (const (§ §)))"(id, ty, ty, values[i]))
+        if types[i] ≡ "ptr" {
+            constants.append("(inst (res (v§ ptr)) (convert bitcast v§ ptr))"(id + 1, id))
+            arguments.append("v§"(id + 1))
+        }
+        else {
+            arguments.append("v§"(id))
+        }
+    }
+    return "§ (inst (res (v200 i64)) (call.import imp1 §)) (inst (res (v201 ptr)) (call.import imp0)) (inst (res (v202 i64)) (call fn9 v201 §)) (inst (res (v203 i8)) (cmp eq v200 v202)) (inst (res (v204 i8)) (bit and v43 v203)) (br v204 (bb1) (bb2))"(constants.join(" "), arguments.join(" "), arguments.join(" "))
+}
+
+@ public
+fn indirect_foreign_program(string mode) → string ⇥ string {
+    let list<string> types ← mixed_types()
+    let string imports ← «(imports (import imp0 "m13_mixed_target_ptr" (sig (cc c) (params) (rets ptr))) (import imp1 "c_mixed_checksum" (sig (cc c) (params §) (rets i64))) (import imp2 "m13_vec_target_ptr" (sig (cc c) (params) (rets ptr))) (import imp3 "m13_add3_ptr" (sig (cc c) (params) (rets ptr))) (import imp4 "m13_mul5_ptr" (sig (cc c) (params) (rets ptr))) (import imp5 "m13_sub1_ptr" (sig (cc c) (params) (rets ptr))) (import imp6 "m13_call_vec" (sig (cc c) (params ptr ptr) (rets))))»(types.join(" "))
+    mut string result ← indirect_program().replace("(entries", "§ (entries"(imports)).replace("(functions", "(functions §"(mixed_wrapper(types)))
+    if mode ∈ ["table", "all"] {
+        result ← result.replace("(func.addr fn4)", "(call.import imp3)").replace("(func.addr fn5)", "(call.import imp4)").replace("(func.addr fn6)", "(call.import imp5)")
+        if ¬ result.contains("(call.import imp3)") or ¬ result.contains("(call.import imp4)") or ¬ result.contains("(call.import imp5)") {
+            throw "foreign table callbacks were not installed"
+        }
+    }
+    if mode ∈ ["vector", "all"] {
+        result ← result.replace("(inst (res (v25 v128.f32) (v26 i32)) (call fn2 v23 v22 v24)) (inst (res) (store v9 48 v25 natural))", "(inst (res (v46 i64)) (const (i64 48))) (inst (res (v47 ptr)) (ptr.add v9 v46)) (inst (res (v48 ptr)) (func.addr fn2)) (inst (res) (call.import imp6 v48 v47)) (inst (res (v26 i32)) (load i32 v9 64 natural))")
+        if ¬ result.contains("(call.import imp6 v48 v47)") then throw "foreign vector caller was not installed"
+    }
+    if mode ∈ ["mixed", "all"] {
+        result ← result.replace("(br v43 (bb1) (bb2))", mixed_check(types))
+        if ¬ result.contains("(call fn9 v201 ") then throw "foreign mixed caller was not installed"
+    }
+    return result
+}
+
++++ faber test
+import from "./reg_ops_indirect" let indirect
+import from "./reg_native" let native
+import from "./object"
+import from "./isa_lir" let lir
+import from "norma:fs"
+import from "norma:process"
+
+fn required(string name) → string {
+    let string ∪ none found ← process.read_env(name)
+    if found ⊨ none then panic "native indirect test requires §"(name)
+    let string result ↤ found
+    return result
+}
+
+test "indirect_pair_vector_and_table_objects" {
+    do {
+        let string payload ← indirect.indirect_program()
+        for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+            for from [false, true] let optimized {
+                let list<signed> bytes ← object.emit_payload(payload, arch, optimized, lir.default_display_tokens())
+                assert bytes.length() ≻ 4
+            }
+        }
+    }
+    catch err { panic err }
+}
+
+test "indirect_foreign_matrix_objects" {
+    do {
+        let string payload ← indirect.indirect_foreign_program("all")
+        for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+            for from [false, true] let optimized {
+                let list<signed> bytes ← object.emit_payload(payload, arch, optimized, lir.default_display_tokens())
+                assert bytes.length() ≻ 4
+            }
+        }
+    }
+    catch err { panic err }
+}
+
+describe "native indirect execution" {
+    test "indirect_pair_vector_and_table" only_in "isa_native" {
+        let string arch ← required("ISA_REG_ARCH")
+        let string entry ← required("ISA_REG_ENTRY")
+        let string runtime ← required("ISA_REG_RUNTIME")
+        let string root ← required("ISA_REG_DIR")
+        for from [false, true] let optimized {
+            let string dir ← fs.create_temp_dir(root, "isa-indirect-") ⊥ ""
+            if dir ≡ "" then panic "cannot create native indirect scratch directory"
+            do {
+                let string payload ← indirect.indirect_program()
+                let native.NativeResult result ← native.run_payload(payload, arch, optimized, dir, entry, runtime)
+                assert native.matches(result, 0, "", "")
+            }
+            catch err { panic err }
+        }
+    }
+
+    test "call_indirect_independent_native_matrix" only_in "isa_native" {
+        let string arch ← required("ISA_REG_ARCH")
+        let string entry ← required("ISA_REG_ENTRY")
+        let string runtime ← required("ISA_REG_RUNTIME")
+        let string root ← required("ISA_REG_DIR")
+        let string foreign ← required("ISA_REG_FOREIGN")
+        let string callers ← required("ISA_REG_VECTOR_CALLER")
+        for from ["mixed", "table", "vector", "all"] let mode {
+          for from [false, true] let optimized {
+            let string dir ← fs.create_temp_dir(root, "isa-indirect-foreign-") ⊥ ""
+            if dir ≡ "" then panic "cannot create native indirect scratch directory"
+            do {
+                let string payload ← indirect.indirect_foreign_program(mode)
+                let native.NativeResult result ← native.run_payload_with(payload, arch, optimized, dir, entry, runtime, [foreign, callers])
+                if result.status ≢ 0 then panic "indirect matrix § exited §: §"(mode, result.status, result.stderr)
+                assert result.stdout ≡ ""
+                assert result.stderr ≡ ""
+            }
+            catch err { panic err }
+        }
+        }
+    }
+}

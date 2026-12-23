@@ -1,0 +1,104 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Fused multiply-add regression}
+The input matrix includes single-rounding and overflow discriminators, machine
+epsilon, signed zero, subnormals, ordinary values, infinity and NaN at both
+floating widths. Generated LIR calls the emitted FMA function and the native
+math library independently. Non-NaN results compare bit patterns; NaN results
+are checked as NaN. The discriminator cases additionally require fused and
+unfused results to differ. Both target objects and optimization modes are
+constructed from this same matrix.
+
++++ faber
+fn vectors32() → list<list<string>> {
+    return [["1.000244140625", "1.000244140625", "-1.0"], ["3.4028234663852886e38", "2.0", "-3.4028234663852886e38"], ["1.00000011920928955078125", "1.00000011920928955078125", "-1.0"], ["0.0", "0.0", "-0.0"], ["-0.0", "1.0", "-0.0"], ["1.401298464324817e-45", "2.0", "1.401298464324817e-45"], ["1.5", "-2.5", "4.25"], ["+inf.0", "0.0", "1.0"], ["+nan.0", "1.0", "2.0"]]
+}
+
+fn vectors64() → list<list<string>> {
+    return [["1.000000007450580596923828125", "1.000000007450580596923828125", "-1.0"], ["1.7976931348623157e308", "2.0", "-1.7976931348623157e308"], ["1.0000000000000002220446049250313080847263336181640625", "1.0000000000000002220446049250313080847263336181640625", "-1.0"], ["0.0", "0.0", "-0.0"], ["-0.0", "1.0", "-0.0"], ["4.9406564584124654e-324", "2.0", "4.9406564584124654e-324"], ["-3.125", "7.25", "0.5"], ["+inf.0", "0.0", "1.0"], ["+nan.0", "1.0", "2.0"]]
+}
+
+fn vector_block(signed index, string ty, list<string> values) → string {
+    let signed base ← index * 16
+    let string function ← when ty ≡ "f32" then "fn1" else "fn2"
+    let string reference ← when ty ≡ "f32" then "imp0" else "imp1"
+    let string bits ← when ty ≡ "f32" then "i32" else "i64"
+    mut string comparison ← ""
+    if index % 9 ≽ 7 {
+        comparison ← "(inst (res (v§ i8)) (cmp fne v§ v§))"(base + 7, base + 3, base + 3)
+    }
+    else {
+        comparison ← "(inst (res (v§ §)) (convert bitcast v§ §)) (inst (res (v§ §)) (convert bitcast v§ §)) (inst (res (v§ i8)) (cmp eq v§ v§))"(base + 5, bits, base + 3, bits, base + 6, bits, base + 4, bits, base + 7, base + 5, base + 6)
+    }
+    mut string next ← "bb§"(index + 1)
+    if index % 9 ≺ 2 {
+        next ← "bb§"(100 + index)
+    }
+    let string start ← "(block bb§ (inst (res (v§ §)) (const (§ §))) (inst (res (v§ §)) (const (§ §))) (inst (res (v§ §)) (const (§ §))) (inst (res (v§ §)) (call § v§ v§ v§)) (inst (res (v§ §)) (call.import § v§ v§ v§)) § (br v§ (§) (bb999)))"(index, base, ty, ty, values[0], base + 1, ty, ty, values[1], base + 2, ty, ty, values[2], base + 3, ty, function, base, base + 1, base + 2, base + 4, ty, reference, base, base + 1, base + 2, comparison, base + 7, next)
+    if index % 9 ≽ 2 then return start
+    let string discriminator ← "(block bb§ (inst (res (v§ §)) (float fmul v§ v§)) (inst (res (v§ §)) (float fadd v§ v§)) (inst (res (v§ i8)) (cmp fne v§ v§)) (br v§ (bb§) (bb999)))"(100 + index, base + 8, ty, base, base + 1, base + 9, ty, base + 8, base + 2, base + 10, base + 3, base + 9, base + 10, index + 1)
+    return "§ §"(start, discriminator)
+}
+
+@ public
+fn fma_matrix() → string {
+    mut list<string> blocks ← []
+    let list<list<string>> first ← vectors32()
+    let list<list<string>> second ← vectors64()
+    for exclusive first.length() let i {
+        blocks.append(vector_block(i, "f32", first[i]))
+    }
+    for exclusive second.length() let i {
+        blocks.append(vector_block(i + 9, "f64", second[i]))
+    }
+    return «(lir (schema 1) (name "fma_matrix") (imports (import imp0 "fmaf" (sig (cc c) (params f32 f32 f32) (rets f32))) (import imp1 "fma" (sig (cc c) (params f64 f64 f64) (rets f64)))) (entries (entry main "main" fn0)) (functions (fn fn0 "main" (sig (cc fast) (params) (rets i32)) § (block bb18 (inst (res (v300 i32)) (const (i32 +0))) (ret v300)) (block bb999 (inst (res (v301 i32)) (const (i32 +1))) (ret v301))) (fn fn1 "fma_f32" (sig (cc fast) (params f32 f32 f32) (rets f32)) (block bb0 (params (v0 f32) (v1 f32) (v2 f32)) (inst (res (v3 f32)) (fma v0 v1 v2)) (ret v3))) (fn fn2 "fma_f64" (sig (cc fast) (params f64 f64 f64) (rets f64)) (block bb0 (params (v0 f64) (v1 f64) (v2 f64)) (inst (res (v3 f64)) (fma v0 v1 v2)) (ret v3)))))»(blocks.join(" "))
+}
+
++++ faber test
+import from "./reg_ops_fma" let fma
+import from "./object"
+import from "./isa_lir" let lir
+import from "./reg_native" let native
+import from "norma:fs"
+import from "norma:process"
+
+fn required(string name) → string {
+    let string ∪ none found ← process.read_env(name)
+    if found ⊨ none then panic "native FMA test requires §"(name)
+    let string result ↤ found
+    return result
+}
+
+test "fma_matrix_emits_target_objects" {
+    for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+        for from [false, true] let optimized {
+            do {
+                let list<signed> bytes ← object.emit_payload(fma.fma_matrix(), arch, optimized, lir.default_display_tokens())
+                assert bytes.length() ≻ 4
+            }
+            catch err { panic err }
+        }
+    }
+}
+
+describe "native FMA" {
+test "fma_differential_oracle_and_single_rounding" only_in "isa_native" {
+    let string arch ← required("ISA_REG_ARCH")
+    let string entry ← required("ISA_REG_ENTRY")
+    let string runtime ← required("ISA_REG_RUNTIME")
+    let string root ← required("ISA_REG_DIR")
+    for from [false, true] let optimized {
+        let string dir ← fs.create_temp_dir(root, "isa-fma-") ⊥ ""
+        if dir ≡ "" then panic "cannot create native FMA scratch directory"
+        do {
+            let native.NativeResult result ← native.run_payload(fma.fma_matrix(), arch, optimized, dir, entry, runtime)
+            assert result.status ≡ 0
+            assert result.stdout ≡ ""
+            assert result.stderr ≡ ""
+        }
+        catch err { panic err }
+    }
+}
+}

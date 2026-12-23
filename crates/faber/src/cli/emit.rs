@@ -83,6 +83,10 @@ pub struct EmitArgs {
     #[arg(short = 't', long = "target", default_value = "rust")]
     pub target: String,
 
+    /// Emit ISA assembly text instead of an object file.
+    #[arg(long)]
+    pub asm: bool,
+
     /// KIR target profile whose document `--target kir` emits. Required with
     /// `--target kir`, and refused with every other target.
     #[arg(long = "kir-target", value_enum)]

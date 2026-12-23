@@ -1,0 +1,61 @@
++++ toml
+locale = "en"
+
++++ latex explain
+These differential fixtures exercise the signed flooring division and remainder
+cases from the ISA oracle suite. Each generated LIR program calls the actual
+operation for every original operand pair and compares the result with an
+independently specified mathematical answer. A nonzero main result signals a
+mismatch. The payload is emitted for both architectures and both optimization
+levels; executing its main entry is a separate native-runner responsibility.
+
++++ faber
+@ public
+fn signed_flooring_div_and_rem() → string {
+    let list<list<signed>> cases ← [[7, 3, 2, 1], [-7, 3, -3, 2], [7, -3, -3, -2], [-7, -3, 2, -1], [-6, 3, -2, 0], [6, -3, -2, 0], [0, -5, 0, 0]]
+    mut string blocks ← ""
+    mut signed block_id ← 0
+    mut signed value_id ← 0
+    for from cases let row {
+        for range 0 ‥ 2 let operation {
+            let signed a ← value_id
+            let signed b ← a + 1
+            let signed actual ← a + 2
+            let signed expected ← a + 3
+            let signed equal ← a + 4
+            let signed function_id ← operation
+            let signed answer ← row[2 + operation]
+            blocks ← blocks + "(block bb§ (params) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i64)) (call fn§ v§ v§)) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb99)))"(block_id, a, row[0], b, row[1], actual, function_id, a, b, expected, answer, equal, actual, expected, equal, block_id + 1)
+            value_id ← value_id + 5
+            block_id ← block_id + 1
+        }
+    }
+    blocks ← blocks + "(block bb§ (params) (inst (res (v§ i32)) (const (i32 0))) (ret v§))"(block_id, value_id, value_id)
+    blocks ← blocks + "(block bb99 (params) (inst (res (v§ i32)) (const (i32 1))) (ret v§))"(value_id + 1, value_id + 1)
+    return «(lir (schema 1) (name "flooring") (entries (entry main "main" fn2)) (functions (fn fn0 "fdiv_i64" (sig (cc fast) (params i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (int sdiv.floor v0 v1)) (ret v2))) (fn fn1 "frem_i64" (sig (cc fast) (params i64 i64) (rets i64)) (slots) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64)) (int srem.floor v0 v1)) (ret v2))) (fn fn2 "main" (sig (cc fast) (params) (rets i32)) (slots) §)))»(blocks)
+}
+
++++ faber test
+import from "./reg_diff_arith" let subject
+import from "./object"
+import from "./isa_lir" let lir
+import from "./reg_diff_common" let common
+
+describe "differential_signed_flooring_div_and_rem" {
+    test "emits all seven cases on both targets and optimization levels" {
+        let string payload ← subject.signed_flooring_div_and_rem()
+        for from ["arm64", "x86_64"] let arch {
+            for from [false, true] let optimized {
+                do {
+                    let list<signed> bytes ← object.emit_payload(payload, arch, optimized, lir.default_display_tokens())
+                    assert bytes.length() ≻ 4
+                }
+                catch err { panic err }
+            }
+        }
+    }
+    test "native executes both optimization levels against all seven answers" only_in "isa_native" {
+        do { common.check_native(subject.signed_flooring_div_and_rem(), "flooring") }
+        catch err { panic err }
+    }
+}

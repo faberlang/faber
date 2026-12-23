@@ -1,0 +1,435 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The listing is decoded from the same bytes and relocation records used by the
+object writer, after instruction selection, allocation, and optional lowering
+optimizations. It uses Intel operand order and emits sections, symbol labels,
+branches, and relocation targets. Local branch destinations use text offsets,
+which remain stable across function boundaries and include alignment padding.
+Data bytes and BSS storage follow the object layout and alignment. Unknown
+encodings are rejected rather than presented as misleading instructions.
+
+For a relative branch, if its displacement occupies four bytes beginning at
+position $p$, its destination is $p+4+\operatorname{sext}(d)$. Relocated calls
+and RIP-relative addresses use the object relocation symbol instead of the
+placeholder displacement. The renderer has no external assembler dependency
+and is only invoked by the listing API; ordinary object output shares the
+lowering but does not pay for decoding or formatting.
+
++++ faber
+import from "./elf"
+
+class Instruction {
+    let signed size
+    let string text
+}
+
+fn reg(signed n, bool wide) → string {
+    let list<string> r64 ← ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
+    let list<string> r32 ← ["eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi", "r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d"]
+    return when wide then r64[n] else r32[n]
+}
+
+fn narrow_reg(signed n, bool byte) → string {
+    let list<string> r8 ← ["al", "cl", "dl", "bl", "spl", "bpl", "sil", "dil", "r8b", "r9b", "r10b", "r11b", "r12b", "r13b", "r14b", "r15b"]
+    let list<string> r16 ← ["ax", "cx", "dx", "bx", "sp", "bp", "si", "di", "r8w", "r9w", "r10w", "r11w", "r12w", "r13w", "r14w", "r15w"]
+    return when byte then r8[n] else r16[n]
+}
+
+fn narrow_operand(list<signed> bytes, signed p, signed rex, Operand arg, bool byte) → string {
+    if bytes[p] ⇒ 6 ≡ 3 {
+        let signed n ← (bytes[p] ∧ 7) + (when rex ∧ 1 ≢ 0 then 8 else 0)
+        return narrow_reg(n, byte)
+    }
+    return (when byte then "byte ptr " else "word ptr ") + arg.text
+}
+
+fn number(list<signed> b, signed off, signed size) → signed ⇥ string {
+    if off + size ≻ b.length() then throw "truncated x86 instruction"
+    mut signed v ← 0
+    for range 0 ‥ size let i {
+        mut signed part ← b[off + i]
+        if i ≡ size - 1 and part ≽ 128 then part ← part - 256
+        v ← v ∨ (part ⇐ (8 * i))
+    }
+    return v
+}
+
+fn condition(signed n) → string {
+    let list<string> names ← ["o", "no", "b", "ae", "e", "ne", "be", "a", "s", "ns", "p", "np", "l", "ge", "le", "g"]
+    return names[n]
+}
+
+fn target(signed off) → string ∴ ".L_x86_§"(off)
+
+fn relocation(list<elf.TextReloc> relocs, signed off) → string {
+    for from relocs let r {
+        if r.offset ≡ off ∴ r.symbol
+    }
+    return ""
+}
+
+class Operand {
+    let signed size
+    let string text
+    let signed field
+}
+
+fn operand(list<signed> bytes, signed off, signed rex, bool wide) → Operand ⇥ string {
+    if off ≽ bytes.length() then throw "truncated x86 ModRM"
+    let signed m ← bytes[off]
+    let signed mode ← m ⇒ 6
+    let signed field ← ((m ⇒ 3) ∧ 7) + (when rex ∧ 4 ≢ 0 then 8 else 0)
+    let signed base ← (m ∧ 7) + (when rex ∧ 1 ≢ 0 then 8 else 0)
+    if mode ≡ 3 ∴ Operand { size ← 1, text ← reg(base, wide), field ← field }
+    mut signed len ← 1
+    mut string addr ← reg(base, true)
+    if m ∧ 7 ≡ 4 {
+        if off + len ≽ bytes.length() then throw "truncated x86 SIB"
+        let signed sib ← bytes[off + len]
+        len ↑
+        let signed b ← (sib ∧ 7) + (when rex ∧ 1 ≢ 0 then 8 else 0)
+        let signed ix ← ((sib ⇒ 3) ∧ 7) + (when rex ∧ 2 ≢ 0 then 8 else 0)
+        addr ← reg(b, true)
+        if ix ≢ 4 {
+            let signed scale ← 1 ⇐ (sib ⇒ 6)
+            addr ← addr + " + " + reg(ix, true)
+            if scale ≢ 1 then addr ← addr + " * §"(scale)
+        }
+    }
+    mut signed disp_size ← 0
+    if mode ≡ 1 then disp_size ← 1
+    elif mode ≡ 2 then disp_size ← 4
+    elif mode ≡ 0 and m ∧ 7 ≡ 5 {
+        addr ← "rip"
+        disp_size ← 4
+    }
+    if disp_size ≻ 0 {
+        let signed disp ← number(bytes, off + len, disp_size)
+        len ← len + disp_size
+        if disp ≻ 0 then addr ← addr + " + §"(disp)
+        elif disp ≺ 0 then addr ← addr + " - §"(-disp)
+    }
+    return Operand { size ← len, text ← "[" + addr + "]", field ← field }
+}
+
+fn xmm(signed n) → string ∴ "xmm§"(n)
+
+fn xmm_operand(list<signed> bytes, signed p, signed rex, Operand arg) → string {
+    if bytes[p] ⇒ 6 ≡ 3 ∴ xmm((bytes[p] ∧ 7) + (when rex ∧ 1 ≢ 0 then 8 else 0))
+    return arg.text
+}
+
+fn decode_two(list<signed> bytes, signed start, signed after_opcode, signed rex, signed prefix, bool locked, bool wide) → Instruction ⇥ string {
+    mut signed p ← after_opcode
+    if p ≽ bytes.length() then throw "truncated x86 opcode"
+    let signed op2 ← bytes[p]
+    p ↑
+    if op2 ≡ 0x0B ∴ Instruction { size ← p - start, text ← "ud2" }
+    if op2 ≽ 0x80 and op2 ≼ 0x8F {
+        let signed disp ← number(bytes, p, 4)
+        return Instruction { size ← p + 4 - start, text ← "j" + condition(op2 ∧ 15) + " " + target(p + 4 + disp) }
+    }
+    if op2 ≡ 0x3A {
+        if p ≽ bytes.length() or bytes[p] ≢ 0x0B or prefix ≢ 0x66 then throw "unsupported x86 0F 3A instruction"
+        p ↑
+        let Operand arg ← operand(bytes, p, rex, false)
+        let signed imm ← number(bytes, p + arg.size, 1)
+        return Instruction { size ← p + arg.size + 1 - start, text ← "roundsd §, §, §"(xmm(arg.field), xmm_operand(bytes, p, rex, arg), imm ∧ 255) }
+    }
+    if op2 ∈ [0x58, 0x5C, 0x59, 0x5E, 0x5A, 0x2E, 0x6F, 0x7F, 0x6E, 0x7E, 0x2A, 0x2C] {
+        let Operand arg ← operand(bytes, p, rex, wide)
+        mut string name ← ""
+        if op2 ≡ 0x58 then name ← "add"
+        elif op2 ≡ 0x5C then name ← "sub"
+        elif op2 ≡ 0x59 then name ← "mul"
+        elif op2 ≡ 0x5E then name ← "div"
+        if name.length() ≻ 0 {
+            if prefix ≢ 0xF2 and prefix ≢ 0xF3 then throw "unsupported x86 scalar float prefix"
+            name ← name + (when prefix ≡ 0xF2 then "sd" else "ss")
+            return Instruction { size ← p + arg.size - start, text ← name + " " + xmm(arg.field) + ", " + xmm_operand(bytes, p, rex, arg) }
+        }
+        if op2 ≡ 0x5A {
+            if prefix ≢ 0xF2 and prefix ≢ 0xF3 then throw "unsupported x86 conversion prefix"
+            name ← when prefix ≡ 0xF2 then "cvtsd2ss" else "cvtss2sd"
+            return Instruction { size ← p + arg.size - start, text ← name + " " + xmm(arg.field) + ", " + xmm_operand(bytes, p, rex, arg) }
+        }
+        if op2 ≡ 0x2E {
+            name ← when prefix ≡ 0x66 then "ucomisd" else "ucomiss"
+            return Instruction { size ← p + arg.size - start, text ← name + " " + xmm(arg.field) + ", " + xmm_operand(bytes, p, rex, arg) }
+        }
+        if op2 ≡ 0x6F or op2 ≡ 0x7F {
+            if prefix ≢ 0xF3 then throw "unsupported x86 vector move prefix"
+            let string r ← xmm(arg.field)
+            let string m ← xmm_operand(bytes, p, rex, arg)
+            return Instruction { size ← p + arg.size - start, text ← "movdqu " + (when op2 ≡ 0x6F then r + ", " + m else m + ", " + r) }
+        }
+        if op2 ≡ 0x6E or op2 ≡ 0x7E {
+            if prefix ≢ 0x66 then throw "unsupported x86 float transfer prefix"
+            let string r ← xmm(arg.field)
+            let string m ← arg.text
+            let string mn ← when wide then "movq " else "movd "
+            return Instruction { size ← p + arg.size - start, text ← mn + (when op2 ≡ 0x6E then r + ", " + m else m + ", " + r) }
+        }
+        if op2 ≡ 0x2A {
+            name ← when prefix ≡ 0xF2 then "cvtsi2sd" else "cvtsi2ss"
+            return Instruction { size ← p + arg.size - start, text ← name + " " + xmm(arg.field) + ", " + arg.text }
+        }
+        return Instruction { size ← p + arg.size - start, text ← "cvttsd2si " + reg(arg.field, wide) + ", " + xmm_operand(bytes, p, rex, arg) }
+    }
+    if op2 ∈ [0xC0, 0xC1, 0xB0, 0xB1] {
+        if ¬ locked then throw "unsupported unlocked atomic instruction"
+        let Operand arg ← operand(bytes, p, rex, wide)
+        let bool byte ← op2 ≡ 0xC0 or op2 ≡ 0xB0
+        let string src ← when byte or prefix ≡ 0x66 then narrow_reg(arg.field, byte) else reg(arg.field, wide)
+        let string dst ← when byte or prefix ≡ 0x66 then narrow_operand(bytes, p, rex, arg, byte) else arg.text
+        let string name ← when op2 ≡ 0xC0 or op2 ≡ 0xC1 then "lock xadd " else "lock cmpxchg "
+        return Instruction { size ← p + arg.size - start, text ← name + dst + ", " + src }
+    }
+    if op2 ≡ 0xAE and p ≺ bytes.length() and bytes[p] ≡ 0xF0 ∴ Instruction { size ← p + 1 - start, text ← "mfence" }
+    if op2 ≡ 0x1F {
+        let Operand arg ← operand(bytes, p, rex, wide)
+        return Instruction { size ← p + arg.size - start, text ← (when prefix ≡ 0x66 then "nop word ptr " else "nop dword ptr ") + arg.text }
+    }
+    if op2 ≽ 0x90 and op2 ≼ 0x9F {
+        let Operand arg ← operand(bytes, p, rex, false)
+        return Instruction { size ← p + arg.size - start, text ← "set" + condition(op2 ∧ 15) + " " + narrow_operand(bytes, p, rex, arg, true) }
+    }
+    if op2 ∈ [0xB6, 0xB7, 0xBE, 0xBF] {
+        let Operand arg ← operand(bytes, p, rex, wide)
+        let string name ← when op2 ∈ [0xB6, 0xB7] then "movzx" else "movsx"
+        return Instruction { size ← p + arg.size - start, text ← name + " " + reg(arg.field, wide) + ", " + narrow_operand(bytes, p, rex, arg, op2 ∈ [0xB6, 0xBE]) }
+    }
+    if op2 ≡ 0xAF or (op2 ≽ 0x40 and op2 ≼ 0x4F) {
+        let Operand arg ← operand(bytes, p, rex, wide)
+        let string name ← when op2 ≡ 0xAF then "imul" else "cmov" + condition(op2 ∧ 15)
+        return Instruction { size ← p + arg.size - start, text ← name + " " + reg(arg.field, wide) + ", " + arg.text }
+    }
+    if op2 ≡ 0xA5 or op2 ≡ 0xAD {
+        let Operand arg ← operand(bytes, p, rex, wide)
+        let string name ← when op2 ≡ 0xA5 then "shld" else "shrd"
+        return Instruction { size ← p + arg.size - start, text ← name + " " + arg.text + ", " + reg(arg.field, wide) + ", cl" }
+    }
+    throw "unsupported x86 two-byte opcode §"(op2)
+}
+
+fn decode(list<signed> bytes, signed start, list<elf.TextReloc> relocs) → Instruction ⇥ string {
+    mut signed p ← start
+    mut signed rex ← 0
+    mut signed prefix ← 0
+    mut bool locked ← false
+    if p ≽ bytes.length() then throw "truncated x86 instruction"
+    if bytes[p] ∈ [0x66, 0xF2, 0xF3] {
+        prefix ← bytes[p]
+        p ↑
+    }
+    if p ≺ bytes.length() and bytes[p] ≡ 0xF0 {
+        locked ← true
+        p ↑
+    }
+    if p ≺ bytes.length() and bytes[p] ≽ 0x40 and bytes[p] ≼ 0x4F {
+        rex ← bytes[p] ∧ 15
+        p ↑
+    }
+    if p ≽ bytes.length() then throw "truncated x86 opcode"
+    if bytes[p] ≡ 0xC4 {
+        if p + 5 ≻ bytes.length() then throw "truncated x86 VEX instruction"
+        let signed v1 ← bytes[p + 1]
+        let signed v2 ← bytes[p + 2]
+        if v1 ∧ 31 ≢ 2 or bytes[p + 3] ≢ 0xA9 or v2 ∧ 7 ≢ 1 then throw "unsupported x86 VEX instruction"
+        let signed vex_rex ← (when v1 ∧ 128 ≡ 0 then 4 else 0) ∨ (when v1 ∧ 32 ≡ 0 then 1 else 0)
+        let Operand arg ← operand(bytes, p + 4, vex_rex, false)
+        let signed src ← ((v2 ⇒ 3) ⊻ 15) ∧ 15
+        let string name ← when v2 ∧ 128 ≢ 0 then "vfmadd213sd " else "vfmadd213ss "
+        return Instruction { size ← p + 4 + arg.size - start, text ← name + xmm(arg.field) + ", " + xmm(src) + ", " + xmm_operand(bytes, p + 4, vex_rex, arg) }
+    }
+    let signed op ← bytes[p]
+    p ↑
+    let bool wide ← rex ∧ 8 ≢ 0
+    if op ≽ 0x50 and op ≼ 0x57 ∴ Instruction { size ← p - start, text ← "push " + reg((op ∧ 7) + (when rex ∧ 1 ≢ 0 then 8 else 0), true) }
+    if op ≽ 0x58 and op ≼ 0x5F ∴ Instruction { size ← p - start, text ← "pop " + reg((op ∧ 7) + (when rex ∧ 1 ≢ 0 then 8 else 0), true) }
+    if prefix ≡ 0xF3 and op ≡ 0xA4 ∴ Instruction { size ← p - start, text ← "rep movsb" }
+    if prefix ≡ 0xF3 and op ≡ 0xAA ∴ Instruction { size ← p - start, text ← "rep stosb" }
+    if op ≡ 0xC3 ∴ Instruction { size ← p - start, text ← "ret" }
+    if op ≡ 0x90 ∴ Instruction { size ← p - start, text ← "nop" }
+    if op ≡ 0x99 ∴ Instruction { size ← p - start, text ← when wide then "cqo" else "cdq" }
+    if op ≡ 0xE8 or op ≡ 0xE9 {
+        let signed disp ← number(bytes, p, 4)
+        let string symbol ← relocation(relocs, p)
+        let string dst ← when symbol.length() ≻ 0 then symbol else target(p + 4 + disp)
+        return Instruction { size ← p + 4 - start, text ← (when op ≡ 0xE8 then "call " else "jmp ") + dst }
+    }
+    if op ≽ 0xB8 and op ≼ 0xBF {
+        let signed size ← when wide then 8 else 4
+        let signed value ← number(bytes, p, size)
+        return Instruction { size ← p + size - start, text ← "mov §, §"(reg((op ∧ 7) + (when rex ∧ 1 ≢ 0 then 8 else 0), wide), value) }
+    }
+    if op ≡ 0x0F then return decode_two(bytes, start, p, rex, prefix, locked, wide)
+    if op ≡ 0x88 or op ≡ 0x86 or op ≡ 0x87 {
+        let Operand arg ← operand(bytes, p, rex, wide)
+        let bool byte ← op ≡ 0x88 or op ≡ 0x86
+        let string src ← when byte or prefix ≡ 0x66 then narrow_reg(arg.field, byte) else reg(arg.field, wide)
+        let string dst ← when byte or prefix ≡ 0x66 then narrow_operand(bytes, p, rex, arg, byte) else arg.text
+        return Instruction { size ← p + arg.size - start, text ← (when op ≡ 0x88 then "mov " else "xchg ") + dst + ", " + src }
+    }
+    if op ≡ 0x63 {
+        let Operand arg ← operand(bytes, p, rex, false)
+        return Instruction { size ← p + arg.size - start, text ← "movsxd " + reg(arg.field, true) + ", " + arg.text }
+    }
+    if op ∈ [0x89, 0x8B, 0x8D, 0x01, 0x11, 0x29, 0x19, 0x21, 0x09, 0x31, 0x39, 0x85] {
+        let Operand arg ← operand(bytes, p, rex, wide)
+        mut string name ← ""
+        if op ≡ 0x89 or op ≡ 0x8B then name ← "mov"
+        elif op ≡ 0x8D then name ← "lea"
+        elif op ≡ 0x01 then name ← "add"
+        elif op ≡ 0x11 then name ← "adc"
+        elif op ≡ 0x29 then name ← "sub"
+        elif op ≡ 0x19 then name ← "sbb"
+        elif op ≡ 0x21 then name ← "and"
+        elif op ≡ 0x09 then name ← "or"
+        elif op ≡ 0x31 then name ← "xor"
+        elif op ≡ 0x39 then name ← "cmp"
+        else then name ← "test"
+        let string r ← when prefix ≡ 0x66 then narrow_reg(arg.field, false) else reg(arg.field, wide)
+        let bool reverse ← op ≡ 0x8B or op ≡ 0x8D
+        let string symbol ← when bytes[p] ∧ 0xC7 ≡ 5 then relocation(relocs, p + arg.size - 4) else ""
+        mut string rm ← arg.text
+        if symbol.length() ≻ 0 then rm ← "[rip + " + symbol + "]"
+        elif prefix ≡ 0x66 then rm ← narrow_operand(bytes, p, rex, arg, false)
+        return Instruction { size ← p + arg.size - start, text ← name + " " + (when reverse then r + ", " + rm else rm + ", " + r) }
+    }
+    if op ∈ [0xD3, 0xC1, 0xF7, 0xFF] {
+        let Operand arg ← operand(bytes, p, rex, wide)
+        let signed ext ← (bytes[p] ⇒ 3) ∧ 7
+        p ← p + arg.size
+        if op ≡ 0xFF and ext ≡ 2 ∴ Instruction { size ← p - start, text ← "call " + reg((bytes[p - arg.size] ∧ 7) + (when rex ∧ 1 ≢ 0 then 8 else 0), true) }
+        if op ≡ 0xF7 {
+            let list<string> names ← ["", "", "not", "", "mul", "", "div", "idiv"]
+            if names[ext].length() ≡ 0 then throw "unsupported x86 F7 extension"
+            return Instruction { size ← p - start, text ← names[ext] + " " + arg.text }
+        }
+        let list<string> names ← ["", "", "", "", "shl", "shr", "", "sar"]
+        if names[ext].length() ≡ 0 then throw "unsupported x86 shift extension"
+        if op ≡ 0xD3 ∴ Instruction { size ← p - start, text ← names[ext] + " " + arg.text + ", cl" }
+        let signed imm ← number(bytes, p, 1)
+        return Instruction { size ← p + 1 - start, text ← "§ §, §"(names[ext], arg.text, imm ∧ 255) }
+    }
+    if op ≡ 0x83 or op ≡ 0x81 or op ≡ 0xC7 {
+        let Operand arg ← operand(bytes, p, rex, wide)
+        let signed ext ← (bytes[p] ⇒ 3) ∧ 7
+        p ← p + arg.size
+        let signed width ← when op ≡ 0x83 then 1 else 4
+        let signed imm ← number(bytes, p, width)
+        let list<string> names ← ["add", "or", "adc", "sbb", "and", "sub", "xor", "cmp"]
+        let string name ← when op ≡ 0xC7 then "mov" else names[ext]
+        return Instruction { size ← p + width - start, text ← "§ §, §"(name, arg.text, imm) }
+    }
+    throw "unsupported x86 opcode § at offset §"(op, start)
+}
+
+fn emit_data(list<signed> bytes, elf.SectionKind section, list<elf.DefinedSym> symbols) → string {
+    mut string out ← ""
+    for range 0 ‥ bytes.length() let i {
+        for from symbols let s {
+            if s.section ≡ section and s.offset ≡ i then out ← out + s.name + ":\n"
+        }
+        out ← out + "    .byte §\n"(bytes[i])
+    }
+    for from symbols let s {
+        if s.section ≡ section and s.offset ≡ bytes.length() then out ← out + s.name + ":\n"
+    }
+    return out
+}
+
+@ public
+fn render(elf.ElfInput input) → string ⇥ string {
+    mut string out ← ".intel_syntax noprefix\n.text\n"
+    mut signed off ← 0
+    for ∞ while off ≺ input.text_bytes.length() {
+        for from input.defined let s {
+            if s.section ≡ elf.SectionKind.Text and s.offset ≡ off {
+                if s.global then out ← out + ".globl " + s.name + "\n"
+                out ← out + s.name + ":\n"
+            }
+        }
+        out ← out + target(off) + ":\n"
+        let Instruction ins ← decode(input.text_bytes, off, input.text_relocs)
+        out ← out + "    " + ins.text + "\n"
+        off ← off + ins.size
+    }
+    out ← out + target(off) + ":\n"
+    out ← out + ".section .rodata\n.balign §\n"(input.rodata_align) + emit_data(input.rodata, elf.SectionKind.Rodata, input.defined)
+    out ← out + ".data\n.balign §\n"(input.rw_data_align) + emit_data(input.rw_data, elf.SectionKind.Data, input.defined)
+    out ← out + ".bss\n.balign §\n"(input.bss_align)
+    mut signed bss_off ← 0
+    for from input.defined let s {
+        if s.section ≡ elf.SectionKind.Bss {
+            if s.offset ≻ bss_off then out ← out + "    .zero §\n"(s.offset - bss_off)
+            out ← out + s.name + ":\n    .zero §\n"(s.size)
+            bss_off ← s.offset + s.size
+        }
+    }
+    if input.bss_size ≻ bss_off then out ← out + "    .zero §\n"(input.bss_size - bss_off)
+    return out
+}
+
++++ faber test
+import from "./x86_64"
+import from "./isa_lir" let lir
+import from "./asm_x86"
+import from "./elf"
+
+fn listing(list<signed> text, list<elf.TextReloc> relocs) → string {
+    let elf.ElfInput input ← elf.ElfInput { text_bytes ← text, rodata ← [], rodata_align ← 8, rw_data ← [], rw_data_align ← 8, bss_size ← 0, bss_align ← 8, defined ← [elf.DefinedSym { name ← "example", section ← elf.SectionKind.Text, offset ← 0, size ← text.length(), global ← true }], text_relocs ← relocs, data_relocs ← [] }
+    return asm_x86.render(input) ⊥ "error"
+}
+
+describe "x86 assembly listing" {
+    test "renders registers memory branches and relocation names" {
+        let string s ← listing([0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0, 0, 0, 0, 0xE9, 0, 0, 0, 0, 0xC3], [elf.TextReloc { offset ← 9, symbol ← "external", kind ← elf.X86_64RelocKind.Plt32, addend ← -4 }])
+        assert s.contains(".globl example")
+        assert s.contains("push rbp")
+        assert s.contains("mov rbp, rsp")
+        assert s.contains("sub rsp, 32")
+        assert s.contains("call external")
+        assert s.contains("jmp .L_x86_18")
+        assert s.contains(".L_x86_18:\n    ret")
+    }
+
+    test "renders vector and atomic instructions" {
+        let string s ← listing([0xF2, 0x45, 0x0F, 0x58, 0xC1, 0x66, 0x45, 0x0F, 0x6E, 0xC1, 0xF0, 0x4D, 0x0F, 0xC1, 0x0A, 0x40, 0x0F, 0x94, 0xC7, 0xC3], [])
+        assert s.contains("addsd xmm8, xmm9")
+        assert s.contains("movd xmm8, r9d")
+        assert s.contains("lock xadd [r10], r9")
+        assert s.contains("sete dil")
+    }
+
+    test "renders wide signed immediate and indirect call" {
+        let string s ← listing([0x49, 0xBB, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x41, 0xFF, 0xD3, 0xC3], [])
+        assert s.contains("mov r11, -1")
+        assert s.contains("call r11")
+    }
+
+    test "sizes alignment nops" {
+        let string s ← listing([0x0F, 0x1F, 0x00, 0x66, 0x0F, 0x1F, 0x00, 0xC3], [])
+        assert s.contains("nop dword ptr [rax]")
+        assert s.contains("nop word ptr [rax]")
+    }
+
+    test "renders minimum signed immediate" {
+        let string s ← listing([0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0x80, 0xC3], [])
+        assert s.contains("mov rax, -9223372036854775808")
+    }
+
+    test "lists lowered signed division" {
+        let string payload ← «(lir (format 1) (requires (int-div-v1)) (name "division") (functions (fn fn0 "sdiv" (sig (cc fast) (params i8 i8) (rets i8)) (block bb0 (params (v0 i8) (v1 i8)) (inst (res (v2 i8)) (int sdiv.floor v0 v1)) (ret v2)))))»
+        let string result ← x86_64.compile_lir_asm(payload, false, lir.default_display_tokens()) ⊥ "error"
+        assert result.contains("idiv ")
+        assert result.contains("ret")
+    }
+
+    test "refuses an unknown instruction" {
+        assert listing([0xCC], []) ≡ "error"
+    }
+}

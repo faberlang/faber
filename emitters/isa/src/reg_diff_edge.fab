@@ -1,0 +1,90 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This fixture checks the original unsigned 64-bit and floating conversion
+boundaries, signed and unsigned multiply overflow results and flags, and
+arithmetic versus logical shifts selected by a third argument. Each comparison
+uses explicit expected bits, not the native emitter under test. Conversion of
+unsigned integers to f64 is compared by bitcast to i64. The self-checking LIR
+returns nonzero on disagreement; native tests execute both optimization modes.
+
++++ faber
+import from "./reg_diff_common" let common
+
+@ public
+fn uint_to_float() → string {
+    let list<list<string>> rows ← [["0", "0"], ["42", "4631107791820423168"], ["9223372036854775807", "4890909195324358656"], ["-9223372036854775808", "4890909195324358656"], ["-9223372036854774783", "4890909195324358657"], ["-1", "4895412794951729152"]]
+    return common.unary_i64_checks("u64_to_f64", "i64", "(inst (res (v1 f64)) (convert uitofp v0 f64)) (inst (res (v2 i64)) (convert bitcast v1 i64)) (ret v2)", rows)
+}
+
+@ public
+fn float_to_uint() → string {
+    let list<list<string>> rows ← [["0.0", "0"], ["123456.75", "123456"], ["9223372036854775808.0", "-9223372036854775808"], ["18446744073709549568.0", "-2048"]]
+    return common.unary_i64_checks("f64_to_u64", "f64", "(inst (res (v1 i64)) (convert (fptoui trunc) v0 i64)) (ret v1)", rows)
+}
+
+@ public
+fn multiply_overflow(bool unsigned) → string {
+    let signed lo ← -9223372036854775808
+    let signed hi ← 9223372036854775807
+    let list<list<signed>> rows ← when unsigned then [[6, 7, 42, 0], [hi, 2, -2, 0], [lo, -1, lo, 1], [-1, -1, 1, 1], [4294967296, 4294967296, 0, 1]] else [[6, 7, 42, 0], [hi, 2, -2, 1], [lo, -1, lo, 1], [-1, -1, 1, 0], [4294967296, 4294967296, 0, 1]]
+    let string op ← when unsigned then "umul.ovf" else "smul.ovf"
+    mut string blocks ← ""
+    mut signed index ← 0
+    for from rows let row {
+        let signed v ← index * 9
+        blocks ← blocks + "(block bb§ (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i64) (v§ i8)) (call fn0 v§ v§)) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i8)) (const (i8 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (inst (res (v§ i8)) (cmp eq v§ v§)) (inst (res (v§ i8)) (bit and v§ v§)) (br v§ (bb§) (bb999)))"(index, v, row[0], v + 1, row[1], v + 2, v + 3, v, v + 1, v + 4, row[2], v + 5, row[3], v + 6, v + 2, v + 4, v + 7, v + 3, v + 5, v + 8, v + 6, v + 7, v + 8, index + 1)
+        index ← index + 1
+    }
+    let signed final ← index * 9 + 10
+    blocks ← blocks + "(block bb§ (inst (res (v§ i32)) (const (i32 0))) (ret v§)) (block bb999 (inst (res (v§ i32)) (const (i32 1))) (ret v§))"(index, final, final, final + 1, final + 1)
+    return «(lir (schema 1) (name "mul_overflow") (entries (entry main "main" fn1)) (functions (fn fn0 "subject" (sig (cc fast) (params i64 i64) (rets i64 i8)) (block bb0 (params (v0 i64) (v1 i64)) (inst (res (v2 i64) (v3 i8)) (int.ovf § v0 v1)) (ret v2 v3))) (fn fn1 "main" (sig (cc fast) (params) (rets i32)) §)))»(op, blocks)
+}
+
+@ public
+fn shift_select() → string {
+    let list<list<signed>> rows ← [[-16, 2, 1, -4], [-16, 2, 0, 4611686018427387900], [1024, 3, 1, 128]]
+    mut string blocks ← ""
+    mut signed index ← 0
+    for from rows let row {
+        let signed v ← index * 6
+        blocks ← blocks + "(block bb§ (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i8)) (const (i8 §))) (inst (res (v§ i64)) (call fn0 v§ v§ v§)) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))"(index, v, row[0], v + 1, row[1], v + 2, row[2], v + 3, v, v + 1, v + 2, v + 4, row[3], v + 5, v + 3, v + 4, v + 5, index + 1)
+        index ← index + 1
+    }
+    let signed final ← index * 6
+    blocks ← blocks + "(block bb§ (inst (res (v§ i32)) (const (i32 0))) (ret v§)) (block bb999 (inst (res (v§ i32)) (const (i32 1))) (ret v§))"(index, final, final, final + 1, final + 1)
+    return «(lir (schema 1) (name "shift_select") (entries (entry main "main" fn1)) (functions (fn fn0 "subject" (sig (cc fast) (params i64 i64 i8) (rets i64)) (block bb0 (params (v0 i64) (v1 i64) (v2 i8)) (inst (res (v3 i64)) (bit ashr v0 v1)) (inst (res (v4 i64)) (bit lshr v0 v1)) (inst (res (v5 i64)) (select v2 v3 v4)) (ret v5))) (fn fn1 "main" (sig (cc fast) (params) (rets i32)) §)))»(blocks)
+}
+
++++ faber test
+import from "./reg_diff_edge" let subject
+import from "./reg_diff_common" let common
+import from "./object"
+import from "./isa_lir" let lir
+
+describe "differential_u64_float_conversions_mul_overflow_and_shifts" {
+    test "emits conversion, multiply and shift cases" {
+        for from [subject.uint_to_float(), subject.float_to_uint(), subject.multiply_overflow(false), subject.multiply_overflow(true), subject.shift_select()] let document {
+            for from ["arm64", "x86_64"] let arch {
+                for from [false, true] let optimized {
+                    do {
+                        let list<signed> bytes ← object.emit_payload(document, arch, optimized, lir.default_display_tokens())
+                        assert bytes.length() ≻ 4
+                    }
+                    catch err { panic "§ §: §"(arch, optimized, err) }
+                }
+            }
+        }
+    }
+    test "native executes conversions, overflow flags and shifts" only_in "isa_native" {
+        do {
+            common.check_native(subject.uint_to_float(), "u64-to-f64")
+            common.check_native(subject.float_to_uint(), "f64-to-u64")
+            common.check_native(subject.multiply_overflow(false), "smul-overflow")
+            common.check_native(subject.multiply_overflow(true), "umul-overflow")
+            common.check_native(subject.shift_select(), "shift-select")
+        }
+        catch err { panic err }
+    }
+}

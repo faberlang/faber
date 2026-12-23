@@ -1,0 +1,117 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This fixture covers signed and unsigned saturating add and subtract at every
+8-, 16-, 32-, and 64-bit width. The boundary input pairs match the original
+oracle suite, including the extra 64-bit maximum-minus-one case. For narrow
+widths the expected results are calculated as mathematical integers and then
+encoded as the signed representation of the result bits. The 64-bit rows use
+explicit boundary answers so an unsigned value need not fit a signed carrier.
+Each LIR program calls its operation for every row and returns nonzero on a
+mismatch. Both optimization modes and both object formats are emitted in tests;
+native execution is provided by the separate runner.
+
++++ faber
+import from "./reg_diff_common" let common
+
+fn width_modulus(signed width) → signed {
+    if width ≡ 8 then return 256
+    if width ≡ 16 then return 65536
+    return 4294967296
+}
+
+fn input_pairs(signed width) → list<list<signed>> {
+    if width ≡ 8 then return [[100, 50], [-100, -50], [0, -128], [10, 20], [-1, 5]]
+    if width ≡ 16 then return [[30000, 10000], [-30000, -10000], [0, -32768], [10, 20], [-1, 5]]
+    return [[2147483647, 1], [-2147483648, -1], [0, -2147483648], [10, 20], [-1, 5]]
+}
+
+fn signed_result(string op, signed a, signed b, signed half) → signed {
+    mut signed result ← when op ≡ "sadd.sat" then a + b else a - b
+    if result ≺ -half {
+        result ← -half
+    }
+    if result ≽ half {
+        result ← half - 1
+    }
+    return result
+}
+
+fn unsigned_result(string op, signed a, signed b, signed modulus, signed half) → signed {
+    let signed ua ← when a ≺ 0 then a + modulus else a
+    let signed ub ← when b ≺ 0 then b + modulus else b
+    mut signed result ← when op ≡ "uadd.sat" then ua + ub else ua - ub
+    if result ≺ 0 {
+        result ← 0
+    }
+    if result ≽ modulus {
+        result ← modulus - 1
+    }
+    if result ≽ half {
+        result ← result - modulus
+    }
+    return result
+}
+
+fn narrow_rows(string op, signed width) → list<list<signed>> {
+    let signed modulus ← width_modulus(width)
+    let signed half ← modulus / 2
+    mut list<list<signed>> rows ← []
+    for from input_pairs(width) let pair {
+        let signed a ← pair[0]
+        let signed b ← pair[1]
+        let signed result ← when op ∈ ["sadd.sat", "ssub.sat"] then signed_result(op, a, b, half) else unsigned_result(op, a, b, modulus, half)
+        rows.append([a, b, result])
+    }
+    return rows
+}
+
+fn wide_rows(string op) → list<list<signed>> {
+    let signed lo ← -9223372036854775808
+    let signed hi ← 9223372036854775807
+    if op ≡ "sadd.sat" then return [[hi, 1, hi], [lo, -1, lo], [0, lo, lo], [10, 20, 30], [-1, 5, 4], [hi, -1, hi - 1]]
+    if op ≡ "ssub.sat" then return [[hi, 1, hi - 1], [lo, -1, lo + 1], [0, lo, hi], [10, 20, -10], [-1, 5, -6], [hi, -1, hi]]
+    if op ≡ "uadd.sat" then return [[hi, 1, lo], [lo, -1, -1], [0, lo, lo], [10, 20, 30], [-1, 5, -1], [hi, -1, -1]]
+    return [[hi, 1, hi - 1], [lo, -1, 0], [0, lo, 0], [10, 20, 0], [-1, 5, -6], [hi, -1, 0]]
+}
+
+@ public
+fn payload(string op, signed width) → string {
+    let string ty ← "i§"(width)
+    let list<list<signed>> rows ← when width ≡ 64 then wide_rows(op) else narrow_rows(op, width)
+    return common.binary_checks("saturation", "int.sat", op, ty, rows)
+}
+
++++ faber test
+import from "./reg_diff_sat" let subject
+import from "./object"
+import from "./isa_lir" let lir
+import from "./reg_diff_common" let common
+
+describe "differential_saturating_integer_arithmetic_all_widths" {
+    test "emits all operation and width matrices at both optimization levels" {
+        for from ["sadd.sat", "ssub.sat", "uadd.sat", "usub.sat"] let op {
+            for from [8, 16, 32, 64] let width {
+                let string document ← subject.payload(op, width)
+                for from ["arm64", "x86_64"] let arch {
+                    for from [false, true] let optimized {
+                        do {
+                            let list<signed> bytes ← object.emit_payload(document, arch, optimized, lir.default_display_tokens())
+                            assert bytes.length() ≻ 4
+                        }
+                        catch err { panic "§ § §: §"(op, width, arch, err) }
+                    }
+                }
+            }
+        }
+    }
+    test "native executes every boundary matrix at both optimization levels" only_in "isa_native" {
+        for from ["sadd.sat", "ssub.sat", "uadd.sat", "usub.sat"] let op {
+            for from [8, 16, 32, 64] let width {
+                do { common.check_native(subject.payload(op, width), "sat-§-§"(op, width)) }
+                catch err { panic err }
+            }
+        }
+    }
+}

@@ -1,0 +1,25 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This probe accepts the actual decoded LIR envelope and reports its function count.
+
++++ faber
+import from "norma:lir/decode" let decoder
+
+@ public
+fn function_count(decoder.DecodedLir decoded) → signed {
+    return decoded.prog.functions.length()
+}
+
++++ faber test
+import from "norma:lir/decode" let decoder
+import from "norma:lir/program" let program
+import from "norma:lir/types" let types
+
+test "empty envelope" {
+    let program.Program prog ← program.Program { name ← "empty", data ← [], imports ← [], functions ← [], entries ← [] }
+    let types.LirHeader header ← types.LirHeader { family ← types.WireFamily.Canonical, version ← 1, requires ← [] }
+    let decoder.DecodedLir decoded ← decoder.DecodedLir { header ← header, prog ← prog }
+    assert function_count(decoded) ≡ 0
+}

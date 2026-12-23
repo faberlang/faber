@@ -1,0 +1,161 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Vector execution regression}
+The vector fixture covers unaligned copies and their sentinels, cyclic block
+argument swaps and selection, multi-value returns, spilled vector arguments,
+and a large stack frame. A generated LIR main checks the results in native
+code. Both optimization modes execute the same input cases.
+
++++ faber
+import from "norma:fs"
+import from "./protocol"
+
+fn store_int(mut list<string> out, signed id, string ty, string value, string ptr, signed offset) → void {
+    out.append("(inst (res (v§ §)) (const (§ §))) (inst (res) (store § § v§ natural))"(id, ty, ty, value, ptr, offset, id))
+}
+
+fn check_int(mut list<string> out, mut list<string> checks, signed id, string ty, string expected, string ptr, signed offset) → void {
+    out.append("(inst (res (v§ §)) (load § § § natural)) (inst (res (v§ §)) (const (§ §))) (inst (res (v§ i8)) (cmp eq v§ v§))"(id, ty, ty, ptr, offset, id + 1, ty, ty, expected, id + 2, id, id + 1))
+    checks.append("v§"(id + 2))
+}
+
+fn finish(signed id, list<string> out, list<string> checks) → string {
+    mut list<string> rest ← []
+    mut string accumulator ← checks[0]
+    for range 1 ‥ checks.length() let i {
+        let string result ← "v§"(500 + i)
+        rest.append("(inst (res (§ i8)) (bit and § §))"(result, accumulator, checks[i]))
+        accumulator ← result
+    }
+    return «(fn fn§ "vector_check_§" (sig (cc fast) (params) (rets i8)) (slots (slot s0 local (size 128) (align 16))) (block bb0 § § (ret §)))»(id, id, out.join(" "), rest.join(" "), accumulator)
+}
+
+fn copy_case() → string {
+    mut list<string> out ← ["(inst (res (v0 ptr)) (stack.addr s0))", "(inst (res (v1 i64)) (const (i64 +32)))", "(inst (res (v2 ptr)) (ptr.add v0 v1))"]
+    mut list<string> checks ← []
+    for exclusive 32 let i {
+        let signed value ← (i * 7 + 13) % 256
+        let signed byte ← when value ≻ 127 then value - 256 else value
+        store_int(mut out, 10 + i, "i8", "§"(byte), "v0", i)
+        store_int(mut out, 50 + i, "i8", "-86", "v2", i)
+    }
+    out.append("(inst (res) (call fn0 v0 v2))")
+    check_int(mut out, mut checks, 100, "i8", "-86", "v2", 4)
+    check_int(mut out, mut checks, 103, "i8", "-86", "v2", 21)
+    for exclusive 16 let i {
+        let signed value ← ((i + 3) * 7 + 13) % 256
+        let signed byte ← when value ≻ 127 then value - 256 else value
+        check_int(mut out, mut checks, 110 + 3 * i, "i8", "§"(byte), "v2", i + 5)
+    }
+    return finish(5, out, checks)
+}
+
+fn select_case(signed id, signed cond, signed swaps, list<string> first, list<string> second) → string {
+    mut list<string> out ← ["(inst (res (v0 ptr)) (stack.addr s0))"]
+    mut list<string> checks ← []
+    let list<string> a ← ["10", "-20", "30", "-40"]
+    let list<string> b ← ["100", "200", "300", "400"]
+    for exclusive 4 let i {
+        store_int(mut out, 10 + i, "i32", a[i], "v0", i * 4)
+        store_int(mut out, 20 + i, "i32", b[i], "v0", 16 + i * 4)
+    }
+    out.append("(inst (res (v30 v128.i32)) (load v128.i32 v0 0 natural)) (inst (res (v31 v128.i32)) (load v128.i32 v0 16 natural))")
+    out.append("(inst (res (v32 i8)) (const (i8 §))) (inst (res (v33 i64)) (const (i64 §)))"(cond, swaps))
+    out.append("(inst (res (v34 v128.i32) (v35 v128.i32)) (call fn1 v30 v31 v32 v33)) (inst (res) (store v0 32 v34 natural)) (inst (res) (store v0 48 v35 natural))")
+    for exclusive 4 let i {
+        check_int(mut out, mut checks, 100 + 3 * i, "i32", first[i], "v0", 32 + i * 4)
+        check_int(mut out, mut checks, 120 + 3 * i, "i32", second[i], "v0", 48 + i * 4)
+    }
+    return finish(id, out, checks)
+}
+
+fn large_frame_case() → string {
+    mut list<string> out ← ["(inst (res (v0 ptr)) (stack.addr s0))"]
+    mut list<string> checks ← []
+    store_int(mut out, 1, "i64", "81985529216486895", "v0", 0)
+    store_int(mut out, 2, "i64", "-1147797409030816545", "v0", 8)
+    out.append("(inst (res (v3 v128.i64)) (load v128.i64 v0 0 natural)) (inst (res (v4 v128.i64)) (call fn4 v3)) (inst (res) (store v0 16 v4 natural))")
+    check_int(mut out, mut checks, 100, "i64", "81985529216486895", "v0", 16)
+    check_int(mut out, mut checks, 103, "i64", "-1147797409030816545", "v0", 24)
+    return finish(9, out, checks)
+}
+
+fn spilled_case() → string {
+    mut list<string> out ← ["(inst (res (v0 ptr)) (stack.addr s0))"]
+    mut list<string> checks ← []
+    store_int(mut out, 1, "i64", "0", "v0", 0)
+    store_int(mut out, 2, "i64", "0", "v0", 8)
+    store_int(mut out, 3, "f64", "123.5", "v0", 16)
+    store_int(mut out, 4, "f64", "-456.25", "v0", 24)
+    store_int(mut out, 5, "f64", "789.125", "v0", 32)
+    store_int(mut out, 6, "f64", "-0.0625", "v0", 40)
+    out.append("(inst (res (v7 v128.f64)) (load v128.f64 v0 0 natural)) (inst (res (v8 v128.f32)) (load v128.f32 v0 0 natural)) (inst (res (v9 v128.i64)) (load v128.i64 v0 0 natural)) (inst (res (v10 v128.f64)) (load v128.f64 v0 16 natural)) (inst (res (v11 v128.f64)) (load v128.f64 v0 32 natural))")
+    out.append("(inst (res (v12 i32)) (const (i32 0))) (inst (res (v13 i32)) (const (i32 1)))")
+    out.append("(inst (res (v14 v128.f64)) (call fn3 v7 v7 v8 v9 v12 v7 v7 v7 v7 v10 v11)) (inst (res (v15 v128.f64)) (call fn3 v7 v7 v8 v9 v13 v7 v7 v7 v7 v10 v11)) (inst (res) (store v0 48 v14 natural)) (inst (res) (store v0 64 v15 natural))")
+    for exclusive 4 let i {
+        let signed id ← 100 + i * 3
+        out.append("(inst (res (v§ i64)) (load i64 v0 § natural)) (inst (res (v§ i64)) (load i64 v0 § natural)) (inst (res (v§ i8)) (cmp eq v§ v§))"(id, 16 + i * 8, id + 1, 48 + i * 8, id + 2, id, id + 1))
+        checks.append("v§"(id + 2))
+    }
+    return finish(11, out, checks)
+}
+
+@ public
+fn vector_program() → string ⇥ string {
+    let string doc ← fs.read_file<string>("emitters/isa/tests/fixtures/v128.lir") ⊥ ""
+    let string payload ← protocol.extract_lir_section(doc)
+    let list<string> a ← ["10", "-20", "30", "-40"]
+    let list<string> b ← ["100", "200", "300", "400"]
+    let list<string> cases ← [copy_case(), select_case(6, 1, 3, b, a), select_case(7, 0, 4, b, b), select_case(8, 1, 4, a, b), large_frame_case(), spilled_case()]
+    let string main ← «(fn fn10 "main" (sig (cc fast) (params) (rets i32)) (block bb0 (inst (res (v0 i8)) (call fn5)) (inst (res (v1 i8)) (call fn6)) (inst (res (v2 i8)) (call fn7)) (inst (res (v3 i8)) (call fn8)) (inst (res (v4 i8)) (call fn9)) (inst (res (v11 i8)) (call fn11)) (inst (res (v5 i8)) (bit and v0 v1)) (inst (res (v6 i8)) (bit and v5 v2)) (inst (res (v7 i8)) (bit and v6 v3)) (inst (res (v8 i8)) (bit and v7 v4)) (inst (res (v12 i8)) (bit and v8 v11)) (br v12 (bb1) (bb2))) (block bb1 (inst (res (v9 i32)) (const (i32 0))) (ret v9)) (block bb2 (inst (res (v10 i32)) (const (i32 1))) (ret v10)))»
+    return payload.replace("(entries", «(entries (entry main "main" fn10)»).replace("(functions", "(functions § §"(main, cases.join(" ")))
+}
+
++++ faber test
+import from "./reg_ops_v128" let vectors
+import from "./reg_native" let native
+import from "./object"
+import from "./isa_lir" let lir
+import from "norma:fs"
+import from "norma:process"
+
+fn required(string name) → string {
+    let string ∪ none found ← process.read_env(name)
+    if found ⊨ none then panic "native vector test requires §"(name)
+    let string result ↤ found
+    return result
+}
+
+test "v128_object_paths" {
+    do {
+        let string payload ← vectors.vector_program()
+        for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+            for from [false, true] let optimized {
+                let list<signed> bytes ← object.emit_payload(payload, arch, optimized, lir.default_display_tokens())
+                assert bytes.length() ≻ 4
+            }
+        }
+    }
+    catch err { panic err }
+}
+
+describe "native vector execution" {
+    test "v128_native_execution_all_paths" only_in "isa_native" {
+        let string arch ← required("ISA_REG_ARCH")
+        let string entry ← required("ISA_REG_ENTRY")
+        let string runtime ← required("ISA_REG_RUNTIME")
+        let string root ← required("ISA_REG_DIR")
+        for from [false, true] let optimized {
+            let string dir ← fs.create_temp_dir(root, "isa-vector-") ⊥ ""
+            if dir ≡ "" then panic "cannot create native vector scratch directory"
+            do {
+                let string payload ← vectors.vector_program()
+                let native.NativeResult result ← native.run_payload(payload, arch, optimized, dir, entry, runtime)
+                assert native.matches(result, 0, "", "")
+            }
+            catch err { panic err }
+        }
+    }
+}

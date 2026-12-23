@@ -1,0 +1,64 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This fixture stores and reloads a function pointer while mutating initialized
+and zero-initialized globals. Native tests must call it twice in the same
+process to observe persistent state.
+
++++ faber
+@ public
+fn func_addr_globals() → string {
+    return «(lir (schema 1) (name "func_addr_globals")↵  (data↵    (obj data0 "ro_bias" (align 8) (readonly #true) (bytes 10 0 0 0 0 0 0 0))↵    (obj data1 "rw_counter" (align 8) (readonly #false) (bytes 7 0 0 0 0 0 0 0))↵    (obj data2 "bss_accum" (align 16) (readonly #false) (bytes 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0))↵    (obj data3 "fn_slot" (align 8) (readonly #false) (bytes 0 0 0 0 0 0 0 0)))↵  (entries (entry export "run_func_addr_globals" fn2))↵  (functions↵    (fn fn0 "add_bias" (sig (cc fast) (params i64) (rets i64))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 ptr)) (data.addr data0))↵        (inst (res (v2 i64)) (load i64 v1 +0 natural))↵        (inst (res (v3 i64)) (int add v0 v2)) (ret v3)))↵    (fn fn1 "double_val" (sig (cc fast) (params i64) (rets i64))↵      (block bb0 (params (v0 i64)) (inst (res (v1 i64)) (int add v0 v0)) (ret v1)))↵    (fn fn2 "run_func_addr_globals" (sig (cc fast) (params i64) (rets i64))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 ptr)) (data.addr data1))↵        (inst (res (v2 i64)) (load i64 v1 +0 natural))↵        (inst (res (v3 i64)) (int add v2 v0))↵        (inst (res) (store v1 +0 v3 natural))↵        (inst (res (v4 i64)) (load i64 v1 +0 natural))↵        (inst (res (v5 ptr)) (func.addr fn0))↵        (inst (res (v6 ptr)) (func.addr fn1))↵        (inst (res (v7 ptr)) (data.addr data3))↵        (inst (res) (store v7 +0 v5 natural))↵        (inst (res (v8 ptr)) (load ptr v7 +0 natural))↵        (inst (res (v9 i8)) (cmp ne v8 v6))↵        (inst (res (v10 i8)) (cmp eq v8 v5))↵        (inst (res (v11 i8)) (bit and v9 v10))↵        (inst (res (v12 i64)) (call.indirect (sig (cc fast) (params i64) (rets i64)) v8 v4))↵        (inst (res (v13 i64)) (call.indirect (sig (cc fast) (params i64) (rets i64)) v6 v12))↵        (inst (res (v14 ptr)) (data.addr data2))↵        (inst (res (v15 i64)) (load i64 v14 +0 natural))↵        (inst (res (v16 i64)) (int add v15 v13))↵        (inst (res) (store v14 +0 v16 natural))↵        (inst (res (v17 i64)) (load i64 v14 +0 natural))↵        (inst (res (v18 i64)) (convert zext v11 i64))↵        (inst (res (v19 i64)) (int add v17 v18)) (ret v19)))))»
+}
+
+@ public
+fn globals_main() → string {
+    let string entries ← «(entries (entry export "run_func_addr_globals" fn2))»
+    let string main_entries ← «(entries (entry export "run_func_addr_globals" fn2) (entry main "main" fn3))»
+    let string ending ← "(ret v19)))))"
+    let string main ← «(ret v19)))↵    (fn fn3 "main" (sig (cc fast) (params) (rets i64))↵      (block bb0↵        (inst (res (v0 i64)) (const (i64 +5)))↵        (inst (res (v1 i64)) (call fn2 v0))↵        (inst (res (v2 i64)) (const (i64 +3)))↵        (inst (res (v3 i64)) (call fn2 v2))↵        (inst (res (v4 i64)) (const (i64 +45)))↵        (inst (res (v5 i64)) (const (i64 +95)))↵        (inst (res (v6 i8)) (cmp eq v1 v4))↵        (inst (res (v7 i8)) (cmp eq v3 v5))↵        (inst (res (v8 i8)) (bit and v6 v7))↵        (inst (res (v9 i64)) (const (i64 +0)))↵        (inst (res (v10 i64)) (const (i64 +1)))↵        (inst (res (v11 i64)) (select v8 v9 v10))↵        (ret v11)))))»
+    return func_addr_globals().replace(entries, main_entries).replace(ending, main)
+}
+
++++ faber test
+import from "./reg_wide_globals" let fixture
+import from "./object"
+import from "./isa_lir" let lir
+import from "./reg_native" let native
+import from "./reg_wide_reloc" let relocation
+import from "norma:process"
+import from "norma:fs"
+
+test "func_addr_and_writable_data_bss_macho_and_elf64 emission" {
+    for from [fixture.func_addr_globals(), fixture.globals_main()] let payload {
+      for from ["x86_64", "aarch64"] let arch {
+        for from [false, true] let opt {
+            do {
+                let list<signed> bytes ← object.emit_payload(payload, arch, opt, lir.default_display_tokens())
+                assert bytes.length() ≻ 0
+                if arch ≡ "x86_64" then assert relocation.elf_globals_are_relocated(bytes)
+                if arch ≡ "aarch64" then assert relocation.macho_globals_are_relocated(bytes)
+            }
+            catch err { panic err }
+        }
+      }
+    }
+}
+
+test "func_addr_and_writable_data_bss_macho_and_elf64 native" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+    let string root ← process.read_env("ISA_REG_DIR") coalesce ""
+    assert arch.length() ≻ 0 and entry.length() ≻ 0 and runtime.length() ≻ 0 and root.length() ≻ 0
+    do {
+        let string plain_dir ← fs.create_temp_dir(root, "globals-none-")
+        let string basic_dir ← fs.create_temp_dir(root, "globals-basic-")
+        let native.NativeResult plain ← native.run_payload(fixture.globals_main(), arch, false, plain_dir, entry, runtime)
+        let native.NativeResult basic ← native.run_payload(fixture.globals_main(), arch, true, basic_dir, entry, runtime)
+        assert native.matches(plain, 0, "", "")
+        assert native.matches(basic, 0, "", "")
+    }
+    catch err { panic err }
+}
