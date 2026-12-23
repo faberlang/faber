@@ -1773,6 +1773,17 @@ pub(crate) fn local_alias_bind_type(
     }
 }
 
+/// Unmarked map, set, and tensor aliases clone an owned handle
+/// (`Rc<RefCell<…>>` or tensor handle) instead of borrowing their source place.
+pub(crate) fn local_alias_uses_owned_handle(types: &TypeTable, ty: TypeId) -> bool {
+    let (marker, payload) = types.peel_access_marker(ty);
+    marker != Some(radix_types::AccessMarker::Mut)
+        && matches!(
+            type_from_id(payload, types),
+            Type::Map(_, _) | Type::Set(_) | Type::Tensor(_, _)
+        )
+}
+
 /// An optional container (`lista<T> ∪ nihil` and the other aliasing
 /// containers): an unmarked bind aliases the container place through the
 /// option (al2, advisor ruling 2026-09-30 Q2).
@@ -2182,17 +2193,11 @@ fn generate_local(
         });
     // The root-renamed representation is admitted only for matching payloads
     // and never-rebound places; aliases outside that set retain a carrier.
-    let shared_alias_handle = alias_source.is_some()
+    let owned_alias_handle = alias_source.is_some()
         && !explicit_mut_alias
         && local
             .ty
-            .is_some_and(|ty| matches!(type_from_id(ty, types), Type::Map(_, _) | Type::Set(_)));
-    let tensor_alias_handle = alias_source.is_some()
-        && !explicit_mut_alias
-        && local
-            .ty
-            .is_some_and(|ty| matches!(type_from_id(ty, types), Type::Tensor(_, _)));
-    let owned_alias_handle = tensor_alias_handle || shared_alias_handle;
+            .is_some_and(|ty| local_alias_uses_owned_handle(types, ty));
     // Genuinely unused binding (SCR-09P-04): never read, never assigned. The
     // alias bind itself has no effect for such a local, so it is not emitted;
     // every other elided binding keeps its initializer evaluation (and its

@@ -11,6 +11,82 @@ pub(super) type MutableBorrowedLocalFacts = (
     FxHashMap<DefId, ReboundAliasRefusal>,
 );
 
+/// The first field projected from `expr`'s root binding, if any.
+/// `self.func.bindings[i]` yields `Some(func)`; bare `self` yields `None`.
+fn root_place_field(expr: &HirExpression) -> Option<Symbol> {
+    match &expr.kind {
+        HirExpressionKind::Field(base, field) => match base.kind {
+            HirExpressionKind::Path(_) => Some(*field),
+            _ => root_place_field(base),
+        },
+        HirExpressionKind::Index(base, _) | HirExpressionKind::Deref(base) => {
+            root_place_field(base)
+        }
+        _ => None,
+    }
+}
+
+/// Peel access markers, references, and aliases to reach a concrete struct def.
+fn struct_def_id_of(ty: radix_types::TypeId, types: &TypeTable) -> Option<DefId> {
+    let mut current = types.peel_access_marker(ty).1;
+    loop {
+        match crate::type_shape::type_from_id(current, types) {
+            radix_types::Type::Ref(_, inner) | radix_types::Type::Alias(_, inner) => {
+                current = inner;
+            }
+            radix_types::Type::Struct(def_id) => return Some(def_id),
+            _ => return None,
+        }
+    }
+}
+
+/// Collect every `(struct_def_id, field_symbol)` step along a place expression.
+fn collect_place_owner_fields(
+    expr: &HirExpression,
+    types: &TypeTable,
+    out: &mut Vec<(DefId, Symbol)>,
+) {
+    match &expr.kind {
+        HirExpressionKind::Field(base, field) => {
+            if let Some(struct_def) = base.ty.and_then(|ty| struct_def_id_of(ty, types)) {
+                out.push((struct_def, *field));
+            }
+            collect_place_owner_fields(base, types, out);
+        }
+        HirExpressionKind::Index(base, _)
+        | HirExpressionKind::Deref(base)
+        | HirExpressionKind::NonNull(base, _) => {
+            collect_place_owner_fields(base, types, out);
+        }
+        _ => {}
+    }
+}
+
+/// Record which field of `def_id` was mutably borrowed in `statement_index`.
+/// `None` means the whole root binding was mutably borrowed and overrides any
+/// field-specific entries recorded for the same statement.
+fn record_stmt_borrow_field(
+    by_stmt: &mut FxHashMap<usize, FxHashMap<DefId, Option<FxHashSet<Symbol>>>>,
+    statement_index: usize,
+    def_id: DefId,
+    field: Option<Symbol>,
+) {
+    let entry = by_stmt
+        .entry(statement_index)
+        .or_default()
+        .entry(def_id)
+        .or_insert_with(|| field.map(|_| FxHashSet::default()));
+    match (entry, field) {
+        (Some(fields), Some(field)) => {
+            fields.insert(field);
+        }
+        (slot, None) => {
+            *slot = None;
+        }
+        (None, Some(_)) => {}
+    }
+}
+
 /// Why a rebound alias class cannot share one `Rc<RefCell<…>>` carrier.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum ReboundAliasRefusal {
@@ -41,6 +117,27 @@ pub(super) fn collect_mutable_borrowed_locals(
         path_refs: FxHashMap<DefId, u32>,
         bind_sources: FxHashMap<DefId, DefId>,
         projected_binds: FxHashSet<DefId>,
+        /// First field projected from each projected bind's root binding.
+        projected_root_fields: FxHashMap<DefId, Symbol>,
+        /// Every `(owner_struct, field)` step along each projected bind's init.
+        projected_owner_fields: FxHashMap<DefId, Vec<(DefId, Symbol)>>,
+        /// Currently visited top-level function or struct method.
+        current_callable: Option<DefId>,
+        /// Direct `(owner_struct, field)` mutations performed inside each callable.
+        callable_mutated_fields: FxHashMap<DefId, FxHashSet<(DefId, Symbol)>>,
+        /// Structs passed by `mut` to an opaque/external callee inside each callable.
+        callable_escaped_structs: FxHashMap<DefId, FxHashSet<DefId>>,
+        /// Local functions/methods called directly inside each callable.
+        callable_callees: FxHashMap<DefId, FxHashSet<DefId>>,
+        /// Direct `(owner_struct, field)` mutations performed in each statement.
+        statement_mutated_fields: FxHashMap<usize, FxHashSet<(DefId, Symbol)>>,
+        /// Structs passed by `mut` to an opaque/external callee in each statement.
+        statement_escaped_structs: FxHashMap<usize, FxHashSet<DefId>>,
+        /// Local functions/methods called directly in each statement.
+        statement_callees: FxHashMap<usize, FxHashSet<DefId>>,
+        /// Statement -> root -> mutably borrowed root fields (`None` = whole root).
+        mutable_borrow_fields_by_statement:
+            FxHashMap<usize, FxHashMap<DefId, Option<FxHashSet<Symbol>>>>,
         /// `varia` binds and every method-call receiver root: a `varia` alias
         /// whose receiver may mutate (genus methods) needs its source `mut`.
         varia_binds: FxHashSet<DefId>,
@@ -88,6 +185,22 @@ pub(super) fn collect_mutable_borrowed_locals(
     }
 
     impl radix_hir::visit::HirVisitor for MutableBorrowCollector<'_, '_> {
+        fn visit_item(&mut self, item: &radix_hir::HirItem) {
+            let prev = self.current_callable;
+            if matches!(item.kind, radix_hir::HirItemKind::Function(_)) {
+                self.current_callable = Some(item.def_id);
+            }
+            radix_hir::visit::walk_item(self, item);
+            self.current_callable = prev;
+        }
+
+        fn visit_method(&mut self, method: &radix_hir::HirMethod) {
+            let prev = self.current_callable;
+            self.current_callable = Some(method.def_id);
+            radix_hir::visit::walk_method(self, method);
+            self.current_callable = prev;
+        }
+
         fn visit_expr(&mut self, expr: &HirExpression) {
             if self.closure_depth > 0
                 && let HirExpressionKind::Path(def_id) = &expr.kind
@@ -119,7 +232,7 @@ pub(super) fn collect_mutable_borrowed_locals(
             {
                 // A mutable class binder is an alias of each list element;
                 // the owner must therefore be mutable for `iter_mut()`.
-                self.record_mutable_borrow(source);
+                self.record_mutable_borrow_expr(source, iter);
             }
             // Checked argument markers also cover imported namespace calls,
             // whose MethodCall form has no local/genus parameter metadata.
@@ -130,7 +243,7 @@ pub(super) fn collect_mutable_borrowed_locals(
                     if arg.marker == Some(radix_hir::HirArgMarker::Mut)
                         && let Some(local) = root_place_def_id(&arg.expr)
                     {
-                        self.record_mutable_borrow(local);
+                        self.record_mutable_borrow_expr(local, &arg.expr);
                     }
                 }
             }
@@ -139,11 +252,18 @@ pub(super) fn collect_mutable_borrowed_locals(
                     if let HirExpressionKind::Path(def_id) = callee.kind
                         && let Some(params) = self.codegen.function_params(def_id)
                     {
+                        let local_callee = self.codegen.hir_function(def_id).is_some();
+                        if local_callee {
+                            self.record_local_callee(def_id);
+                        }
                         for (arg, param) in args.iter().zip(params) {
                             if matches!(param.mode, HirParamMode::Mut)
                                 && let Some(local) = root_place_def_id(&arg.expr)
                             {
-                                self.record_mutable_borrow(local);
+                                self.record_mutable_borrow_expr(local, &arg.expr);
+                                if !local_callee {
+                                    self.record_escaped_mut_struct(&arg.expr);
+                                }
                             }
                         }
                     } else if let Some(types) = self.codegen.types
@@ -158,7 +278,8 @@ pub(super) fn collect_mutable_borrowed_locals(
                             if matches!(param.mode, radix_types::SemanticParamMode::MutRef)
                                 && let Some(local) = root_place_def_id(&arg.expr)
                             {
-                                self.record_mutable_borrow(local);
+                                self.record_mutable_borrow_expr(local, &arg.expr);
+                                self.record_escaped_mut_struct(&arg.expr);
                             }
                         }
                     }
@@ -168,7 +289,7 @@ pub(super) fn collect_mutable_borrowed_locals(
                 // spelling — loop binders included (E0384).
                 HirExpressionKind::Assign(target, _) => {
                     if let Some(local) = root_place_def_id(target) {
-                        self.record_mutable_borrow(local);
+                        self.record_mutable_borrow_expr(local, target);
                     }
                     if let HirExpressionKind::Path(local) = target.kind {
                         self.rebound.insert(local);
@@ -183,7 +304,10 @@ pub(super) fn collect_mutable_borrowed_locals(
                             if matches!(param.mode, HirParamMode::Mut)
                                 && let Some(local) = root_place_def_id(&arg.expr)
                             {
-                                self.record_mutable_borrow(local);
+                                self.record_mutable_borrow_expr(local, &arg.expr);
+                                if !self.method_call_is_local(receiver, *method) {
+                                    self.record_escaped_mut_struct(&arg.expr);
+                                }
                             }
                         }
                     }
@@ -216,7 +340,8 @@ pub(super) fn collect_mutable_borrowed_locals(
                                     if matches!(param.mode, HirParamMode::Mut)
                                         && let Some(local) = root_place_def_id(&arg.expr)
                                     {
-                                        self.record_mutable_borrow(local);
+                                        self.record_mutable_borrow_expr(local, &arg.expr);
+                                        self.record_escaped_mut_struct(&arg.expr);
                                     }
                                 }
                             }
@@ -226,24 +351,34 @@ pub(super) fn collect_mutable_borrowed_locals(
                     if let Some(local) = root {
                         self.receivers.insert(local);
                     }
+                    let mut_self = crate::expr::call::generic_receiver_method_mutates(
+                        self.interner.resolve(*method),
+                    ) || self.codegen.types.is_some_and(|types| {
+                        crate::decl::genus_method_takes_mut_self(
+                            self.codegen,
+                            types,
+                            receiver,
+                            *method,
+                        ) || crate::decl::contract_call_takes_mut_self(
+                            self.codegen,
+                            types,
+                            receiver,
+                            *method,
+                        )
+                    });
                     if let Some(local) = root
-                        && (crate::expr::call::generic_receiver_method_mutates(
-                            self.interner.resolve(*method),
-                        ) || self.codegen.types.is_some_and(|types| {
-                            crate::decl::genus_method_takes_mut_self(
-                                self.codegen,
-                                types,
-                                receiver,
-                                *method,
-                            ) || crate::decl::contract_call_takes_mut_self(
-                                self.codegen,
-                                types,
-                                receiver,
-                                *method,
-                            )
-                        }))
+                        && mut_self
                     {
-                        self.record_mutable_borrow(local);
+                        self.record_mutable_borrow_expr(local, receiver);
+                    }
+                    if let Some(method_def) = self.local_method_def(receiver, *method) {
+                        self.record_local_callee(method_def);
+                    } else if mut_self {
+                        // A non-local mutating method on a struct may mutate
+                        // any field of that struct. Built-in container methods
+                        // (`list.append`, etc.) already record their owner
+                        // field chain via `record_mutable_borrow_expr`.
+                        self.record_escaped_mut_struct(receiver);
                     }
                 }
                 HirExpressionKind::Path(def_id) => {
@@ -457,11 +592,22 @@ pub(super) fn collect_mutable_borrowed_locals(
                         }) {
                             self.mutable_alias_binds.insert(local.def_id);
                         }
-                        if matches!(
-                            local.init.as_ref().map(|init| &init.kind),
-                            Some(HirExpressionKind::Field(..) | HirExpressionKind::Index(..))
-                        ) {
+                        if let Some(init) = local.init.as_ref()
+                            && matches!(
+                                &init.kind,
+                                HirExpressionKind::Field(..) | HirExpressionKind::Index(..)
+                            )
+                        {
                             self.projected_binds.insert(local.def_id);
+                            if let Some(field) = root_place_field(init) {
+                                self.projected_root_fields.insert(local.def_id, field);
+                            }
+                            let mut owner_fields = Vec::new();
+                            collect_place_owner_fields(init, types, &mut owner_fields);
+                            if !owner_fields.is_empty() {
+                                self.projected_owner_fields
+                                    .insert(local.def_id, owner_fields);
+                            }
                         }
                         if local.mutable {
                             self.varia_binds.insert(local.def_id);
@@ -482,12 +628,78 @@ pub(super) fn collect_mutable_borrowed_locals(
     }
 
     impl MutableBorrowCollector<'_, '_> {
-        fn record_mutable_borrow(&mut self, def_id: DefId) {
+        fn record_mutable_borrow_expr(&mut self, def_id: DefId, expr: &HirExpression) {
             self.locals.insert(def_id);
             self.mutable_borrows_by_statement
                 .entry(self.statement_index)
                 .or_default()
                 .insert(def_id);
+            record_stmt_borrow_field(
+                &mut self.mutable_borrow_fields_by_statement,
+                self.statement_index,
+                def_id,
+                root_place_field(expr),
+            );
+            if let Some(types) = self.codegen.types {
+                let mut owner_fields = Vec::new();
+                collect_place_owner_fields(expr, types, &mut owner_fields);
+                if !owner_fields.is_empty() {
+                    self.statement_mutated_fields
+                        .entry(self.statement_index)
+                        .or_default()
+                        .extend(owner_fields.iter().copied());
+                    if let Some(callable) = self.current_callable {
+                        self.callable_mutated_fields
+                            .entry(callable)
+                            .or_default()
+                            .extend(owner_fields);
+                    }
+                }
+            }
+        }
+
+        fn record_local_callee(&mut self, callee: DefId) {
+            self.statement_callees
+                .entry(self.statement_index)
+                .or_default()
+                .insert(callee);
+            if let Some(callable) = self.current_callable {
+                self.callable_callees
+                    .entry(callable)
+                    .or_default()
+                    .insert(callee);
+            }
+        }
+
+        fn record_escaped_mut_struct(&mut self, expr: &HirExpression) {
+            if let (Some(types), Some(ty)) = (self.codegen.types, expr.ty)
+                && let Some(struct_def) = struct_def_id_of(ty, types)
+            {
+                self.statement_escaped_structs
+                    .entry(self.statement_index)
+                    .or_default()
+                    .insert(struct_def);
+                if let Some(callable) = self.current_callable {
+                    self.callable_escaped_structs
+                        .entry(callable)
+                        .or_default()
+                        .insert(struct_def);
+                }
+            }
+        }
+
+        fn local_method_def(&self, receiver: &HirExpression, method: Symbol) -> Option<DefId> {
+            let (types, recv_ty) = self.codegen.types.zip(receiver.ty)?;
+            let struct_def = struct_def_id_of(recv_ty, types)?;
+            // `struct_method_defs` only indexes methods declared in this `hir`.
+            self.codegen
+                .struct_method_defs
+                .get(&(struct_def, method))
+                .copied()
+        }
+
+        fn method_call_is_local(&self, receiver: &HirExpression, method: Symbol) -> bool {
+            self.local_method_def(receiver, method).is_some()
         }
 
         fn enter_loop(&mut self) {
@@ -545,6 +757,16 @@ pub(super) fn collect_mutable_borrowed_locals(
         path_refs: FxHashMap::default(),
         bind_sources: FxHashMap::default(),
         projected_binds: FxHashSet::default(),
+        projected_root_fields: FxHashMap::default(),
+        projected_owner_fields: FxHashMap::default(),
+        current_callable: None,
+        callable_mutated_fields: FxHashMap::default(),
+        callable_escaped_structs: FxHashMap::default(),
+        callable_callees: FxHashMap::default(),
+        statement_mutated_fields: FxHashMap::default(),
+        statement_escaped_structs: FxHashMap::default(),
+        statement_callees: FxHashMap::default(),
+        mutable_borrow_fields_by_statement: FxHashMap::default(),
         varia_binds: FxHashSet::default(),
         receivers: FxHashSet::default(),
         genus_binds: FxHashSet::default(),
@@ -825,23 +1047,139 @@ pub(super) fn collect_mutable_borrowed_locals(
             || locals.contains(&local)
             || collector.varia_binds.contains(&local)
     };
+    let alias_uses_owned_handle = |local: DefId| {
+        !collector.mutable_alias_binds.contains(&local)
+            && codegen.types.is_some_and(|types| {
+                collector
+                    .local_types
+                    .get(&local)
+                    .is_some_and(|ty| crate::stmt::local_alias_uses_owned_handle(types, *ty))
+            })
+    };
     for (alias, source) in &collector.bind_sources {
-        if alias_is_mut(*alias, &collector.locals)
-            && let Some(&stmt) = collector.binding_statements.get(alias)
-        {
-            collector
-                .mutable_borrows_by_statement
-                .entry(stmt)
-                .or_default()
-                .insert(*source);
+        if alias_is_mut(*alias, &collector.locals) && !alias_uses_owned_handle(*alias) {
+            if let Some(&stmt) = collector.binding_statements.get(alias) {
+                collector
+                    .mutable_borrows_by_statement
+                    .entry(stmt)
+                    .or_default()
+                    .insert(*source);
+                record_stmt_borrow_field(
+                    &mut collector.mutable_borrow_fields_by_statement,
+                    stmt,
+                    *source,
+                    collector.projected_root_fields.get(alias).copied(),
+                );
+                if let Some(owner_fields) = collector.projected_owner_fields.get(alias) {
+                    collector
+                        .statement_mutated_fields
+                        .entry(stmt)
+                        .or_default()
+                        .extend(owner_fields.iter().copied());
+                }
+            }
         }
     }
-    let unsupported_alias_conflicts = collector
+    // Transitive per-callable mutation summary so a whole-root `&mut self`
+    // call only refuses projected binds whose owner fields that callee (or its
+    // callees) can actually mutate.
+    let mut callable_mutated_fields = collector.callable_mutated_fields;
+    let mut callable_escaped_structs = collector.callable_escaped_structs;
+    loop {
+        let mut changed = false;
+        for (caller, callees) in &collector.callable_callees {
+            let mut add_fields = Vec::new();
+            let mut add_escaped = Vec::new();
+            for callee in callees {
+                if let Some(fields) = callable_mutated_fields.get(callee) {
+                    add_fields.extend(fields.iter().copied());
+                }
+                if let Some(escaped) = callable_escaped_structs.get(callee) {
+                    add_escaped.extend(escaped.iter().copied());
+                }
+            }
+            if !add_fields.is_empty() {
+                let entry = callable_mutated_fields.entry(*caller).or_default();
+                for pair in add_fields {
+                    changed |= entry.insert(pair);
+                }
+            }
+            if !add_escaped.is_empty() {
+                let entry = callable_escaped_structs.entry(*caller).or_default();
+                for def in add_escaped {
+                    changed |= entry.insert(def);
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let can_clone_projected_alias = |local: DefId, conflicting_stmts: &[usize]| -> bool {
+        let Some(types) = codegen.types else {
+            return false;
+        };
+        if collector.contract_alias_binds.contains(&local)
+            || collector.mutable_alias_binds.contains(&local)
+        {
+            return false;
+        }
+        let Some(ty) = collector.local_types.get(&local).copied() else {
+            return false;
+        };
+        let (marker, payload) = types.peel_access_marker(ty);
+        if marker.is_some() {
+            return false;
+        }
+        let cloneable = matches!(
+            crate::type_shape::type_from_id(payload, types),
+            radix_types::Type::Struct(_)
+                | radix_types::Type::Array(_)
+                | radix_types::Type::BoundedArray { .. }
+                | radix_types::Type::RangedArray { .. }
+                | radix_types::Type::Primitive(radix_types::Primitive::String)
+        );
+        if !cloneable {
+            return false;
+        }
+        let Some(owner_fields) = collector.projected_owner_fields.get(&local) else {
+            return false;
+        };
+        conflicting_stmts.iter().all(|stmt| {
+            let stmt_mutated = collector.statement_mutated_fields.get(stmt);
+            let stmt_escaped = collector.statement_escaped_structs.get(stmt);
+            let stmt_callees = collector.statement_callees.get(stmt);
+            owner_fields.iter().all(|(owner, field)| {
+                if stmt_mutated.is_some_and(|set| set.contains(&(*owner, *field)))
+                    || stmt_escaped.is_some_and(|set| set.contains(owner))
+                {
+                    return false;
+                }
+                !stmt_callees.is_some_and(|callees| {
+                    callees.iter().any(|callee| {
+                        callable_mutated_fields
+                            .get(callee)
+                            .is_some_and(|set| set.contains(&(*owner, *field)))
+                            || callable_escaped_structs
+                                .get(callee)
+                                .is_some_and(|set| set.contains(owner))
+                    })
+                })
+            })
+        })
+    };
+    let mut cloned_projected_aliases: FxHashSet<DefId> = FxHashSet::default();
+    let unsupported_alias_conflicts: FxHashSet<DefId> = collector
         .projected_binds
         .iter()
         .filter(|local| aliases.contains_key(local))
         .chain(collector.contract_alias_binds.iter())
         .filter(|local| {
+            // Owned map/set/tensor handles clone an Rc or tensor handle rather
+            // than holding a Rust borrow of their source place.
+            if alias_uses_owned_handle(**local) {
+                return false;
+            }
             let Some(source) = collector.bind_sources.get(local) else {
                 return false;
             };
@@ -862,59 +1200,75 @@ pub(super) fn collect_mutable_borrowed_locals(
                 return false;
             };
             let is_mut_alias = alias_is_mut(**local, &collector.locals);
+            let proj_field = collector.projected_root_fields.get(local).copied();
+            let mut conflicting_stmts = Vec::new();
             // An immutable alias emits `&T`, which coexists with shared reads
-            // of its source and only conflicts with mutable borrows along its
-            // borrow chain. A mutable alias emits `&mut T` and conflicts with
-            // any overlapping source access.
-            let has_conflict = |target: DefId, require_mut_borrow: bool| {
-                collector
-                    .path_occurrences
-                    .get(&target)
-                    .is_some_and(|source_uses| {
-                        source_uses.iter().any(|source_use| {
-                            if source_use.storeback_target
-                                || source_use.statement_index <= *bound_at
-                            {
-                                return false;
+            // of its source and disjoint field mutations on the same root.
+            // It only conflicts with whole-root or overlapping mutable borrows
+            // along its borrow chain. A mutable alias emits `&mut T` and
+            // conflicts with any overlapping source access.
+            let mut collect_conflicts = |target: DefId, require_mut_borrow: bool| {
+                let mut found = false;
+                if let Some(source_uses) = collector.path_occurrences.get(&target) {
+                    for source_use in source_uses {
+                        if source_use.storeback_target || source_use.statement_index <= *bound_at {
+                            continue;
+                        }
+                        if require_mut_borrow {
+                            let Some(mut_borrows) = collector
+                                .mutable_borrows_by_statement
+                                .get(&source_use.statement_index)
+                            else {
+                                continue;
+                            };
+                            if !mut_borrows.contains(&target) {
+                                continue;
                             }
-                            if require_mut_borrow
-                                && !collector
-                                    .mutable_borrows_by_statement
+                            if target == *source
+                                && let Some(pf) = proj_field
+                                && let Some(Some(mutated_fields)) = collector
+                                    .mutable_borrow_fields_by_statement
                                     .get(&source_use.statement_index)
-                                    .is_some_and(|borrowed| borrowed.contains(&target))
+                                    .and_then(|fields| fields.get(&target))
+                                && !mutated_fields.contains(&pf)
                             {
-                                return false;
+                                // Rust split-borrows disjoint struct fields natively.
+                                continue;
                             }
-                            source_use.statement_index < last_alias_use
-                                || alias_uses.iter().any(|alias_use| {
-                                    let same_statement_precedes_alias = source_use.statement_index
-                                        == alias_use.statement_index
-                                        && source_use.order < alias_use.order;
-                                    // A loop that encloses the bind re-executes
-                                    // it each iteration, so the alias borrow ends
-                                    // with the iteration; only a loop entered
-                                    // after the bind stretches the borrow across
-                                    // a source access.
-                                    let shares_enclosing_loop =
-                                        source_use.loop_ids.iter().any(|loop_id| {
-                                            alias_use.loop_ids.contains(loop_id)
-                                                && !bind_loop_ids.contains(loop_id)
-                                        });
-                                    same_statement_precedes_alias || shares_enclosing_loop
-                                })
-                        })
-                    })
+                        }
+                        let overlaps = source_use.statement_index < last_alias_use
+                            || alias_uses.iter().any(|alias_use| {
+                                let same_statement_precedes_alias = source_use.statement_index
+                                    == alias_use.statement_index
+                                    && source_use.order < alias_use.order;
+                                // A loop that encloses the bind re-executes
+                                // it each iteration, so the alias borrow ends
+                                // with the iteration; only a loop entered
+                                // after the bind stretches the borrow across
+                                // a source access.
+                                let shares_enclosing_loop =
+                                    source_use.loop_ids.iter().any(|loop_id| {
+                                        alias_use.loop_ids.contains(loop_id)
+                                            && !bind_loop_ids.contains(loop_id)
+                                    });
+                                same_statement_precedes_alias || shares_enclosing_loop
+                            });
+                        if overlaps {
+                            found = true;
+                            conflicting_stmts.push(source_use.statement_index);
+                        }
+                    }
+                }
+                found
             };
-            if has_conflict(*source, !is_mut_alias) {
-                return true;
-            }
+            let mut conflicts = collect_conflicts(*source, !is_mut_alias);
             if !is_mut_alias {
                 let mut current = *source;
                 for _ in 0..=collector.bind_sources.len() {
                     match collector.bind_sources.get(&current) {
                         Some(&parent) if parent != current => {
-                            if has_conflict(parent, true) {
-                                return true;
+                            if collect_conflicts(parent, true) {
+                                conflicts = true;
                             }
                             current = parent;
                         }
@@ -922,10 +1276,21 @@ pub(super) fn collect_mutable_borrowed_locals(
                     }
                 }
             }
-            false
+            if conflicts
+                && !is_mut_alias
+                && collector.projected_binds.contains(local)
+                && can_clone_projected_alias(**local, &conflicting_stmts)
+            {
+                cloned_projected_aliases.insert(**local);
+                return false;
+            }
+            conflicts
         })
         .copied()
         .collect();
+    for cloned in &cloned_projected_aliases {
+        aliases.remove(cloned);
+    }
     let projected_aliases = collector
         .projected_binds
         .into_iter()
