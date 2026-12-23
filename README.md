@@ -9,7 +9,7 @@
 <p><strong>A programming language designed to be written by language models and read by people — built on uniform mechanical rules and compiling cleanly across CPUs, GPUs, and host languages.</strong></p>
 
 <p>
-  <a href="https://faberlang.github.io/proof/papers/00-introducing-faber.pdf"><img alt="Paper 00: Introducing Faber (PDF)" src="https://img.shields.io/badge/paper-Introducing%20Faber%20(PDF)-1f4e79?style=flat-square" /></a>
+  <a href="https://faberlang.org/papers/00-introducing-faber/"><img alt="Paper 00: Introducing Faber (PDF)" src="https://img.shields.io/badge/paper-Introducing%20Faber%20(PDF)-1f4e79?style=flat-square" /></a>
   <a href="https://github.com/faberlang/faber/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/faberlang/faber/actions/workflows/ci.yml/badge.svg" /></a>
   <a href="https://github.com/faberlang/releases/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/faberlang/releases?style=flat-square&label=release&color=c48a3a" /></a>
   <a href="https://faberlang.org"><img alt="Docs" src="https://img.shields.io/badge/docs-faberlang.org-0284c7?style=flat-square" /></a>
@@ -17,7 +17,7 @@
 </p>
 
 <p>
-  <a href="https://faberlang.github.io/proof/papers/00-introducing-faber.pdf"><strong>Paper 00 (PDF)</strong></a> ·
+  <a href="https://faberlang.org/papers/00-introducing-faber/"><strong>Paper 00</strong></a> ·
   <a href="#what-it-looks-like"><strong>Tour</strong></a> ·
   <a href="https://faberlang.org/examples/"><strong>Examples (14 locales)</strong></a> ·
   <a href="#design-tenets"><strong>Design Tenets</strong></a> ·
@@ -33,7 +33,7 @@
 ---
 
 > [!TIP]
-> **Read the introductory technical paper:** [**Paper 00 — *Introducing Faber: A Post-Keyboard Language for Automated Authorship and Human Review* (PDF)**](https://faberlang.github.io/proof/papers/00-introducing-faber.pdf) · [All technical papers](https://faberlang.github.io/proof/) · [LaTeX source & verified examples](https://github.com/faberlang/proof/tree/main/papers/00-introducing-faber)
+> **Read the introductory technical paper:** [**Paper 00 — *Introducing Faber: A Post-Keyboard Language for Automated Authorship and Human Review* (PDF)**](https://faberlang.org/papers/00-introducing-faber/) · [All technical papers](https://faberlang.org/papers/) · [LaTeX source & verified examples](https://github.com/faberlang/proof/tree/main/papers/00-introducing-faber)
 
 > [!WARNING]
 > **Experimental through version 1.** The language changes constantly, and
