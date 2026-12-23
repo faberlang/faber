@@ -3,6 +3,14 @@
 # local release gate invoke this same command for a target triple; it owns
 # build, verification, packaging, and smoke testing.
 #
+# Usage:
+#   locked-release-build [--stage1-bin <path>] [--generated-emitters-dir <dir>] <target-triple>
+#
+# Optional environment overrides:
+#   FABER_STAGE1_BIN              prebuilt host faber-stage1 binary (skips Stage-1 build)
+#   FABER_GENERATED_EMITTERS_DIR  pre-generated emitters dir (skips Stage-1 build + emit)
+#   FABER_GLIBC_FLOOR             glibc floor for *-linux-gnu builds (default: 2.28)
+#
 # Rust and Cargo are pinned to RUST_TOOLCHAIN_VERSION. Release-only remaps keep
 # checkout and registry paths out of the binary while the rustc wrapper pins
 # CARGO_MANIFEST_DIR before env!() expansion. SOURCE_DATE_EPOCH defaults to the
@@ -10,23 +18,120 @@
 
 set -euo pipefail
 
+CALLER_PWD="$(pwd)"
+resolve_caller_path() {
+  local p="$1"
+  if [[ "$p" == /* ]]; then
+    printf '%s' "$p"
+  elif command -v cygpath >/dev/null 2>&1 && [[ "$p" =~ ^[A-Za-z]:[\\/] ]]; then
+    printf '%s' "$p"
+  else
+    printf '%s/%s' "$CALLER_PWD" "$p"
+  fi
+}
+
+STAGE1_BIN_OVERRIDE="${FABER_STAGE1_BIN:-}"
+PREGENERATED_EMITTERS_DIR="${FABER_GENERATED_EMITTERS_DIR:-}"
+TRIPLE=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    --stage1-bin)
+      [[ $# -ge 2 ]] || { echo "locked-release-build: --stage1-bin requires a path" >&2; exit 2; }
+      STAGE1_BIN_OVERRIDE="$2"
+      shift 2
+      ;;
+    --stage1-bin=*)
+      STAGE1_BIN_OVERRIDE="${1#--stage1-bin=}"
+      shift
+      ;;
+    --generated-emitters-dir)
+      [[ $# -ge 2 ]] || { echo "locked-release-build: --generated-emitters-dir requires a directory" >&2; exit 2; }
+      PREGENERATED_EMITTERS_DIR="$2"
+      shift 2
+      ;;
+    --generated-emitters-dir=*)
+      PREGENERATED_EMITTERS_DIR="${1#--generated-emitters-dir=}"
+      shift
+      ;;
+    --)
+      shift
+      if [[ $# -gt 0 && -z "$TRIPLE" ]]; then
+        TRIPLE="$1"
+        shift
+      fi
+      if [[ $# -gt 0 ]]; then
+        echo "locked-release-build: unexpected extra argument: $1" >&2
+        exit 2
+      fi
+      ;;
+    -*)
+      echo "locked-release-build: unknown option: $1" >&2
+      exit 2
+      ;;
+    *)
+      if [[ -n "$TRIPLE" ]]; then
+        echo "locked-release-build: unexpected extra argument: $1" >&2
+        exit 2
+      fi
+      TRIPLE="$1"
+      shift
+      ;;
+  esac
+done
+
+if [[ -z "$TRIPLE" ]]; then
+  echo "usage: locked-release-build [--stage1-bin <path>] [--generated-emitters-dir <dir>] <target-triple>" >&2
+  exit 2
+fi
+if [[ -n "$STAGE1_BIN_OVERRIDE" ]]; then
+  STAGE1_BIN_OVERRIDE="$(resolve_caller_path "$STAGE1_BIN_OVERRIDE")"
+  if [[ ! -f "$STAGE1_BIN_OVERRIDE" ]]; then
+    echo "locked-release-build: --stage1-bin not found: $STAGE1_BIN_OVERRIDE" >&2
+    exit 2
+  fi
+fi
+if [[ -n "$PREGENERATED_EMITTERS_DIR" ]]; then
+  PREGENERATED_EMITTERS_DIR="$(resolve_caller_path "$PREGENERATED_EMITTERS_DIR")"
+  if [[ ! -d "$PREGENERATED_EMITTERS_DIR" ]]; then
+    echo "locked-release-build: --generated-emitters-dir not found: $PREGENERATED_EMITTERS_DIR" >&2
+    exit 2
+  fi
+fi
+
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 PYTHON="$(command -v python3 || command -v python)"
 
-TRIPLE="${1:?usage: locked-release-build <target-triple>}"
-if [[ -z "$TRIPLE" ]]; then
-  echo "locked-release-build: empty target triple" >&2
+readonly RUST_TOOLCHAIN_VERSION="1.99.1"
+RUST_VERSION="$(rustc --version)"
+CARGO_VERSION="$(cargo --version)"
+if [[ "$RUST_VERSION" != "rustc ${RUST_TOOLCHAIN_VERSION} "* ||
+      "$CARGO_VERSION" != "cargo ${RUST_TOOLCHAIN_VERSION} "* ]]; then
+  echo "locked-release-build: requires Rust/Cargo ${RUST_TOOLCHAIN_VERSION}; found '${RUST_VERSION}' and '${CARGO_VERSION}'" >&2
   exit 2
+fi
+
+HOST_TRIPLE="$(rustc -vV 2>/dev/null | awk '/^host:/ {print $2}' || true)"
+HOST_IS_WINDOWS=false
+if [[ "$HOST_TRIPLE" == *-windows-* ]]; then
+  HOST_IS_WINDOWS=true
 fi
 IS_WINDOWS=false
 if [[ "$TRIPLE" == *-windows-* ]]; then
   IS_WINDOWS=true
 fi
+IS_CROSS=false
+if [[ -n "$HOST_TRIPLE" && "$TRIPLE" != "$HOST_TRIPLE" ]]; then
+  IS_CROSS=true
+fi
 
 # Git Bash prepends /usr/bin (GNU coreutils link.exe) ahead of MSVC's link.exe on PATH.
 # Re-prepend the MSVC Hostx64 tool directory so rustc and CLIF linking invoke MSVC link.exe.
-if [[ "$IS_WINDOWS" == true && -n "${VCToolsInstallDir:-}" ]]; then
+if [[ "$HOST_IS_WINDOWS" == true && "$IS_WINDOWS" == true && -n "${VCToolsInstallDir:-}" ]]; then
   MSVC_BIN="${VCToolsInstallDir}bin/Hostx64/x64"
   if command -v cygpath >/dev/null 2>&1; then
     MSVC_BIN="$(cygpath -u "$MSVC_BIN")"
@@ -38,7 +143,7 @@ fi
 
 to_native_path() {
   local p="$1"
-  if [[ "$IS_WINDOWS" == true ]] && command -v cygpath >/dev/null 2>&1; then
+  if [[ "$HOST_IS_WINDOWS" == true ]] && command -v cygpath >/dev/null 2>&1; then
     cygpath -w "$p"
   else
     printf '%s' "$p"
@@ -47,7 +152,7 @@ to_native_path() {
 
 to_mixed_path() {
   local p="$1"
-  if [[ "$IS_WINDOWS" == true ]] && command -v cygpath >/dev/null 2>&1; then
+  if [[ "$HOST_IS_WINDOWS" == true ]] && command -v cygpath >/dev/null 2>&1; then
     cygpath -m "$p"
   else
     printf '%s' "$p"
@@ -76,14 +181,15 @@ append_windows_remaps() {
   fi
 }
 
-readonly RUST_TOOLCHAIN_VERSION="1.99.1"
-RUST_VERSION="$(rustc --version)"
-CARGO_VERSION="$(cargo --version)"
-if [[ "$RUST_VERSION" != "rustc ${RUST_TOOLCHAIN_VERSION} "* ||
-      "$CARGO_VERSION" != "cargo ${RUST_TOOLCHAIN_VERSION} "* ]]; then
-  echo "locked-release-build: requires Rust/Cargo ${RUST_TOOLCHAIN_VERSION}; found '${RUST_VERSION}' and '${CARGO_VERSION}'" >&2
-  exit 2
-fi
+append_clang_cl_remaps() {
+  local raw="$1"
+  local dest="$2"
+  if [[ "$raw" == *" "* || "$dest" == *" "* ]]; then
+    WINDOWS_CFLAGS+=" \"/clang:-fdebug-prefix-map=${raw}=${dest}\" \"/clang:-ffile-prefix-map=${raw}=${dest}\""
+  else
+    WINDOWS_CFLAGS+=" /clang:-fdebug-prefix-map=${raw}=${dest} /clang:-ffile-prefix-map=${raw}=${dest}"
+  fi
+}
 
 MANIFEST_VERSION="$(awk '
   /^\[package\]/ { in_package=1; next }
@@ -118,11 +224,17 @@ RELEASE_RUSTFLAGS="${RUSTFLAGS:-}"
 RELEASE_RUSTFLAGS+=" --remap-path-prefix=${ROOT}=/faberlang"
 RELEASE_RUSTFLAGS+=" --remap-path-prefix=${CARGO_REGISTRY_ROOT}=/cargo/registry"
 RELEASE_RUSTFLAGS+=" --remap-path-prefix=${CARGO_GIT_ROOT}=/cargo/git"
+HOST_RUSTFLAGS="$RELEASE_RUSTFLAGS"
 WINDOWS_CFLAGS="${CFLAGS:-}"
-if [[ "$IS_WINDOWS" == true ]]; then
+if [[ "$IS_WINDOWS" == true && "$HOST_IS_WINDOWS" == true ]]; then
   append_windows_remaps "$ROOT" "/faberlang"
   append_windows_remaps "$CARGO_REGISTRY_ROOT" "/cargo/registry"
   append_windows_remaps "$CARGO_GIT_ROOT" "/cargo/git"
+  HOST_RUSTFLAGS="$RELEASE_RUSTFLAGS"
+elif [[ "$IS_WINDOWS" == true ]]; then
+  append_clang_cl_remaps "$ROOT" "/faberlang"
+  append_clang_cl_remaps "$CARGO_REGISTRY_ROOT" "/cargo/registry"
+  append_clang_cl_remaps "$CARGO_GIT_ROOT" "/cargo/git"
 fi
 # A self-hosted runner keeps its target dir outside the checkout: build-script OUT_DIR paths (the
 # include!/include_bytes! files, the nested clif-runtime build) live there, so it is remapped too,
@@ -135,14 +247,21 @@ if [[ -n "${CARGO_TARGET_DIR:-}" ]]; then
     "$ROOT"/*) ;;
     *)
       RELEASE_RUSTFLAGS+=" --remap-path-prefix=${CARGO_TARGET_DIR}=/target"
-      if [[ "$IS_WINDOWS" == true ]]; then
+      HOST_RUSTFLAGS+=" --remap-path-prefix=${CARGO_TARGET_DIR}=/target"
+      if [[ "$IS_WINDOWS" == true && "$HOST_IS_WINDOWS" == true ]]; then
         append_windows_remaps "$CARGO_TARGET_DIR" "/target"
+        HOST_RUSTFLAGS="$RELEASE_RUSTFLAGS"
+      elif [[ "$IS_WINDOWS" == true ]]; then
+        append_clang_cl_remaps "$CARGO_TARGET_DIR" "/target"
       fi
       ;;
   esac
 fi
-if [[ "$IS_WINDOWS" == true && -n "${WINDOWS_CFLAGS// /}" ]]; then
+TARGET_CFLAGS_XWIN=""
+if [[ "$IS_WINDOWS" == true && "$HOST_IS_WINDOWS" == true && -n "${WINDOWS_CFLAGS// /}" ]]; then
   export CFLAGS="${WINDOWS_CFLAGS# }"
+elif [[ "$IS_WINDOWS" == true && -n "${WINDOWS_CFLAGS// /}" ]]; then
+  TARGET_CFLAGS_XWIN="${WINDOWS_CFLAGS# }"
 fi
 # Cargo prefers CARGO_ENCODED_RUSTFLAGS over RUSTFLAGS, so a caller that exports it would
 # silently drop both -D warnings and the remaps. Remove it, as the nested clif-runtime build
@@ -159,7 +278,7 @@ cleanup() {
   rm -rf "$SCRATCH"
 }
 trap cleanup EXIT
-if [[ "$IS_WINDOWS" == true ]]; then
+if [[ "$HOST_IS_WINDOWS" == true ]]; then
   # On Windows, Cargo invokes RUSTC_WRAPPER via CreateProcessW (cannot run #!/bin/sh scripts,
   # and .cmd wrappers hit cmd.exe's 8191-char limit). Compile a tiny native wrapper executable.
   RELEASE_RUSTC_WRAPPER="$WRAPPER_DIR/faber-release-rustc-wrapper.exe"
@@ -198,10 +317,14 @@ fi
 # glibc 2.44 made the nightlies and faber-edge refuse to start on Ubuntu). cargo-zigbuild links
 # against the floor's symbols; the triple's suffix is zigbuild's, the output path is the plain triple.
 GLIBC_FLOOR="${FABER_GLIBC_FLOOR:-2.28}"
-ZIG_VERSION=""; ZIGBUILD_VERSION=""
+ZIG_VERSION=""; ZIGBUILD_VERSION=""; XWIN_VERSION=""
 EXE_SUFFIX=""
 if [[ "$IS_WINDOWS" == true ]]; then
   EXE_SUFFIX=".exe"
+fi
+HOST_EXE_SUFFIX=""
+if [[ "$HOST_IS_WINDOWS" == true ]]; then
+  HOST_EXE_SUFFIX=".exe"
 fi
 RELEASE_BIN_DIR="${CARGO_TARGET_DIR:-target}/$TRIPLE/release"
 STAGE1_BINARY="${RELEASE_BIN_DIR}/faber-stage1${EXE_SUFFIX}"
@@ -216,11 +339,33 @@ GENERATED_EMITTERS_DIR="$WRAPPER_DIR/generated-emitters"
 # using the pinned Stage-0 binary from bootstrap.toml.
 "$PYTHON" scripta/generate-native --out "$GENERATED_NATIVE_DIR"
 
-if [[ "$TRIPLE" == *-linux-gnu ]]; then
+# Stage 1: obtain host-runnable generated emitters (reuse dir, reuse Stage-1
+# binary, auto-build host Stage-1 for cross-compiles, or build native Stage-1).
+if [[ -n "$PREGENERATED_EMITTERS_DIR" ]]; then
+  GENERATED_EMITTERS_DIR="$PREGENERATED_EMITTERS_DIR"
+  echo "locked-release-build: reusing pre-generated emitters at $GENERATED_EMITTERS_DIR"
+elif [[ -n "$STAGE1_BIN_OVERRIDE" ]]; then
+  echo "locked-release-build: reusing Stage-1 binary at $STAGE1_BIN_OVERRIDE"
+  "$PYTHON" scripta/generate-fab-emitters \
+    --faber "$STAGE1_BIN_OVERRIDE" \
+    --out "$GENERATED_EMITTERS_DIR"
+elif [[ "$IS_CROSS" == true ]]; then
+  HOST_STAGE1_BINARY="${CARGO_TARGET_DIR:-target}/$HOST_TRIPLE/release/faber-stage1${HOST_EXE_SUFFIX}"
+  echo "locked-release-build: cross-compile ($HOST_TRIPLE -> $TRIPLE); building host faber-stage1"
+  RUSTC="$(command -v rustc)" \
+  RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
+    RUSTFLAGS="$HOST_RUSTFLAGS" \
+    FABER_GENERATED_NATIVE_DIR="$GENERATED_NATIVE_DIR" \
+    cargo build --locked --release -p faber-bundle --bin faber-stage1 \
+      --no-default-features --features emit-rust,prebuilt-clif-runtime \
+      --target "$HOST_TRIPLE"
+  "$PYTHON" scripta/generate-fab-emitters \
+    --faber "$HOST_STAGE1_BINARY" \
+    --out "$GENERATED_EMITTERS_DIR"
+elif [[ "$TRIPLE" == *-linux-gnu ]]; then
   command -v cargo-zigbuild >/dev/null && command -v zig >/dev/null \
     || { echo "locked-release-build: a Linux release needs cargo-zigbuild and zig on PATH (glibc floor $GLIBC_FLOOR)" >&2; exit 1; }
   ZIG_VERSION="$(zig version)"; ZIGBUILD_VERSION="$(cargo-zigbuild --version)"
-  # Stage 1: compile faber_cli + faber-emit-rust and link faber-stage1
   RUSTC="$(command -v rustc)" \
   RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
     RUSTFLAGS="$RELEASE_RUSTFLAGS" \
@@ -231,17 +376,7 @@ if [[ "$TRIPLE" == *-linux-gnu ]]; then
   "$PYTHON" scripta/generate-fab-emitters \
     --faber "$STAGE1_BINARY" \
     --out "$GENERATED_EMITTERS_DIR"
-  # Stage 2: compile remaining emitters + Stage-1 generated emitters reusing libfaber_cli.rlib
-  RUSTC="$(command -v rustc)" \
-  RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
-    RUSTFLAGS="$RELEASE_RUSTFLAGS" \
-    FABER_GENERATED_NATIVE_DIR="$GENERATED_NATIVE_DIR" \
-    FABER_GENERATED_EMITTERS_DIR="$GENERATED_EMITTERS_DIR" \
-    cargo zigbuild --locked --release -p faber-bundle --bin faber-all \
-      --features all-emitters,prebuilt-clif-runtime \
-      --target "$TRIPLE.$GLIBC_FLOOR"
 else
-  # Stage 1: compile faber_cli + faber-emit-rust and link faber-stage1
   RUSTC="$(command -v rustc)" \
   RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
     RUSTFLAGS="$RELEASE_RUSTFLAGS" \
@@ -252,7 +387,47 @@ else
   "$PYTHON" scripta/generate-fab-emitters \
     --faber "$STAGE1_BINARY" \
     --out "$GENERATED_EMITTERS_DIR"
-  # Stage 2: compile remaining emitters + Stage-1 generated emitters reusing libfaber_cli.rlib
+fi
+
+# Stage 2: compile remaining emitters + Stage-1 generated emitters reusing libfaber_cli.rlib
+if [[ "$TRIPLE" == *-linux-gnu ]]; then
+  if [[ -z "$ZIG_VERSION" ]]; then
+    command -v cargo-zigbuild >/dev/null && command -v zig >/dev/null \
+      || { echo "locked-release-build: a Linux release needs cargo-zigbuild and zig on PATH (glibc floor $GLIBC_FLOOR)" >&2; exit 1; }
+    ZIG_VERSION="$(zig version)"; ZIGBUILD_VERSION="$(cargo-zigbuild --version)"
+  fi
+  RUSTC="$(command -v rustc)" \
+  RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
+    RUSTFLAGS="$RELEASE_RUSTFLAGS" \
+    FABER_GENERATED_NATIVE_DIR="$GENERATED_NATIVE_DIR" \
+    FABER_GENERATED_EMITTERS_DIR="$GENERATED_EMITTERS_DIR" \
+    cargo zigbuild --locked --release -p faber-bundle --bin faber-all \
+      --features all-emitters,prebuilt-clif-runtime \
+      --target "$TRIPLE.$GLIBC_FLOOR"
+elif [[ "$IS_WINDOWS" == true && "$HOST_IS_WINDOWS" == false ]]; then
+  command -v cargo-xwin >/dev/null \
+    || { echo "locked-release-build: cross-compiling Windows ($TRIPLE) from $HOST_TRIPLE needs cargo-xwin on PATH" >&2; exit 1; }
+  XWIN_VERSION="$(cargo-xwin --version)"
+  XWIN_ENV=(
+    "RUSTC=$(command -v rustc)"
+    "RUSTC_WRAPPER=$RELEASE_RUSTC_WRAPPER"
+    "RUSTFLAGS=$RELEASE_RUSTFLAGS"
+    "FABER_GENERATED_NATIVE_DIR=$GENERATED_NATIVE_DIR"
+    "FABER_GENERATED_EMITTERS_DIR=$GENERATED_EMITTERS_DIR"
+  )
+  if [[ -n "$TARGET_CFLAGS_XWIN" ]]; then
+    # Pass clang-cl prefix maps via CL instead of CFLAGS or _CL_: cargo-xwin
+    # merges CFLAGS into CFLAGS_<target> without unsetting CFLAGS (breaking
+    # host C builds like ring/zstd-sys), and _CL_ appends after cc-rs's `--`
+    # separator (parsed as filenames). clang-cl prepends CL before `--` while
+    # host compilers ignore it.
+    XWIN_ENV+=("CL=${CL:+${CL} }$TARGET_CFLAGS_XWIN")
+  fi
+  env "${XWIN_ENV[@]}" \
+    cargo xwin build --locked --release -p faber-bundle --bin faber-all \
+      --features all-emitters,prebuilt-clif-runtime \
+      --target "$TRIPLE"
+else
   RUSTC="$(command -v rustc)" \
   RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
     RUSTFLAGS="$RELEASE_RUSTFLAGS" \
@@ -267,22 +442,38 @@ BINARY="${RELEASE_BIN_DIR}/faber-all${EXE_SUFFIX}"  # a self-hosted runner keeps
 
 check_glibc_floor() {
   local bin_path="$1"
-  local need
-  need="$(objdump -T "$bin_path" | { grep -oE 'GLIBC_[0-9]+(\.[0-9]+)*' || true; } | sed 's/GLIBC_//' | sort -V | tail -n 1)"
+  local objdump_bin=""
+  local need=""
+  if command -v objdump >/dev/null 2>&1; then
+    objdump_bin="objdump"
+  elif command -v llvm-objdump >/dev/null 2>&1; then
+    objdump_bin="llvm-objdump"
+  fi
+  if [[ -n "$objdump_bin" ]]; then
+    need="$("$objdump_bin" -T "$bin_path" 2>/dev/null | { grep -oE 'GLIBC_[0-9]+(\.[0-9]+)*' || true; } | sed 's/GLIBC_//' | sort -V | tail -n 1)"
+  fi
+  if [[ -z "$need" && "$objdump_bin" != "llvm-objdump" ]] && command -v llvm-objdump >/dev/null 2>&1; then
+    objdump_bin="llvm-objdump"
+    need="$("$objdump_bin" -T "$bin_path" 2>/dev/null | { grep -oE 'GLIBC_[0-9]+(\.[0-9]+)*' || true; } | sed 's/GLIBC_//' | sort -V | tail -n 1)"
+  fi
   if [[ -z "$need" ]]; then
-    echo "locked-release-build: found no GLIBC_ symbol versions in $bin_path (objdump missing or the binary is not a glibc build); cannot check the floor $GLIBC_FLOOR" >&2; exit 1
+    echo "locked-release-build: found no GLIBC_ symbol versions in $bin_path (objdump/llvm-objdump missing or the binary is not a glibc build); cannot check the floor $GLIBC_FLOOR" >&2; exit 1
   fi
   if [[ "$(printf '%s\n%s\n' "$need" "$GLIBC_FLOOR" | sort -V | tail -n 1)" != "$GLIBC_FLOOR" ]]; then
     echo "locked-release-build: $bin_path needs glibc $need, above the floor $GLIBC_FLOOR" >&2; exit 1
   fi
-  echo "glibc floor ($(basename "$bin_path")): needs $need (floor $GLIBC_FLOOR)"
+  echo "glibc floor ($(basename "$bin_path"), via $objdump_bin): needs $need (floor $GLIBC_FLOOR)"
 }
 
 case "$TRIPLE" in
   *-linux-gnu)
     check_glibc_floor "$BINARY" ;;
 esac
-"$BINARY" --version
+if [[ "$IS_CROSS" == false ]]; then
+  "$BINARY" --version
+else
+  echo "locked-release-build: skipping direct execution of foreign binary ($TRIPLE on $HOST_TRIPLE)"
+fi
 "$ROOT/scripta/scan-release-leakage" "$BINARY"
 
 "$PYTHON" scripta/assemble-dev-kit \
@@ -292,10 +483,15 @@ esac
   --out dist \
   --manifest "$SCRATCH"
 STAGING="dist/dev-kit-${VERSION}-${TRIPLE}"
-"$PYTHON" scripta/verify-dev-kit \
-  --payload "$STAGING" \
-  --version "$VERSION" \
+VERIFY_ARGS=(
+  --payload "$STAGING"
+  --version "$VERSION"
   --manifest "$SCRATCH/release-manifest.yaml"
+)
+if [[ "$IS_CROSS" == true ]]; then
+  VERIFY_ARGS+=(--no-exec)
+fi
+"$PYTHON" scripta/verify-dev-kit "${VERIFY_ARGS[@]}"
 "$PYTHON" scripta/package-archive \
   --staging "$STAGING" \
   --component faber \
@@ -384,11 +580,18 @@ PY
 
 ARCHIVE="dist/faber-v${VERSION}-${TRIPLE}.tar.gz"
 CHECKSUM="${ARCHIVE}.sha256"
-"$PYTHON" scripta/smoke-test-release-archive \
-  --archive "$ARCHIVE" \
-  --version "$VERSION" \
-  --binary-version "$EXPECTED_BINARY_VERSION" \
+SMOKE_ARGS=(
+  --archive "$ARCHIVE"
+  --version "$VERSION"
+  --binary-version "$EXPECTED_BINARY_VERSION"
   --triple "$TRIPLE"
+)
+VERIFICATION_TEXT="dev-kit verification and release archive smoke test passed"
+if [[ "$IS_CROSS" == true ]]; then
+  SMOKE_ARGS+=(--no-exec)
+  VERIFICATION_TEXT="dev-kit verification and cross-host archive structure check passed (target exec smoke deferred)"
+fi
+"$PYTHON" scripta/smoke-test-release-archive "${SMOKE_ARGS[@]}"
 "$PYTHON" - "$ARCHIVE" "$CHECKSUM" <<'PY'
 import hashlib
 import sys
@@ -414,6 +617,8 @@ RELEASE_RUST_VERSION="$RUST_VERSION" \
 RELEASE_CARGO_VERSION="$CARGO_VERSION" \
 RELEASE_ZIG_VERSION="$ZIG_VERSION" \
 RELEASE_ZIGBUILD_VERSION="$ZIGBUILD_VERSION" \
+RELEASE_XWIN_VERSION="$XWIN_VERSION" \
+RELEASE_VERIFICATION="$VERIFICATION_TEXT" \
 RELEASE_GLIBC_FLOOR="$([[ "$TRIPLE" == *-linux-gnu ]] && echo "$GLIBC_FLOOR")" \
 "$PYTHON" - <<'PY'
 import hashlib
@@ -438,12 +643,14 @@ identity = {
         # Linux only: the zig linker and glibc floor the binary was built against.
         **({"zig": os.environ["RELEASE_ZIG_VERSION"], "cargoZigbuild": os.environ["RELEASE_ZIGBUILD_VERSION"],
             "glibcFloor": os.environ["RELEASE_GLIBC_FLOOR"]} if os.environ.get("RELEASE_ZIG_VERSION") else {}),
+        # Cross-compiled Windows only: the cargo-xwin driver used from a non-Windows host.
+        **({"cargoXwin": os.environ["RELEASE_XWIN_VERSION"]} if os.environ.get("RELEASE_XWIN_VERSION") else {}),
     },
     "binarySha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
     "archive": archive.name,
     "archiveSha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
     "checksumFile": checksum.name,
-    "verification": "dev-kit verification and release archive smoke test passed",
+    "verification": os.environ["RELEASE_VERIFICATION"],
 }
 Path(os.environ["RELEASE_IDENTITY"]).write_text(
     json.dumps(identity, indent=2, sort_keys=True) + "\n", encoding="utf-8"

@@ -1,6 +1,7 @@
 use crate::build_env::{
-    AmbientEnv, nested_runtime_env, nested_runtime_env_for_target,
-    release_manifest_is_pinned_for_version, resolve_display_version, sanitize_coff_archive_paths,
+    AmbientEnv, nested_runtime_env, nested_runtime_env_for_host_and_target,
+    nested_runtime_env_for_target, release_manifest_is_pinned_for_version, resolve_display_version,
+    sanitize_coff_archive_paths,
 };
 
 fn ambient(
@@ -250,6 +251,57 @@ fn msvc_nested_runtime_env_uses_d1trimfile_and_skips_posix_and_unc_paths() {
             && !cflags.contains("/d/a/faber")
             && !cflags.contains("\\\\?\\"),
         "non-MSVC flags omitted: {cflags}"
+    );
+}
+
+#[test]
+fn cross_msvc_from_unix_nested_runtime_env_uses_clang_cl_prefix_maps() {
+    let nested = nested_runtime_env_for_host_and_target(
+        &ambient(
+            Some(
+                "--remap-path-prefix=/work/faber=/faberlang\u{1f}--remap-path-prefix=/home/user/.cargo/registry=/cargo/registry\u{1f}--remap-path-prefix=/my repo/faber=/faberlang",
+            ),
+            None,
+            Some("/O2"),
+            None,
+        ),
+        "aarch64-apple-darwin",
+        "x86_64-pc-windows-msvc",
+    );
+    let cflags = &nested
+        .iter()
+        .find(|(key, _)| key == "CFLAGS")
+        .expect("CFLAGS")
+        .1;
+    assert_eq!(
+        cflags, "/O2",
+        "host-visible CFLAGS must not carry /clang: flags: {cflags}"
+    );
+    let target_cflags = &nested
+        .iter()
+        .find(|(key, _)| key == "TARGET_CFLAGS")
+        .expect("TARGET_CFLAGS")
+        .1;
+    assert!(
+        target_cflags.contains("/clang:-fdebug-prefix-map=/work/faber=/faberlang")
+            && target_cflags.contains("/clang:-ffile-prefix-map=/work/faber=/faberlang"),
+        "repo root mapped via /clang: in TARGET_CFLAGS: {target_cflags}"
+    );
+    assert!(
+        target_cflags
+            .contains("/clang:-fdebug-prefix-map=/home/user/.cargo/registry=/cargo/registry")
+            && target_cflags
+                .contains("/clang:-ffile-prefix-map=/home/user/.cargo/registry=/cargo/registry"),
+        "registry root mapped via /clang: in TARGET_CFLAGS: {target_cflags}"
+    );
+    assert!(
+        target_cflags.contains("\"/clang:-fdebug-prefix-map=/my repo/faber=/faberlang\"")
+            && target_cflags.contains("\"/clang:-ffile-prefix-map=/my repo/faber=/faberlang\""),
+        "spaced path quoted with /clang: in TARGET_CFLAGS: {target_cflags}"
+    );
+    assert!(
+        !target_cflags.contains("/d1trimfile:"),
+        "clang-cl cross-compile must not emit /d1trimfile:: {target_cflags}"
     );
 }
 

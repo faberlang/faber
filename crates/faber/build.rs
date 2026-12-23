@@ -351,6 +351,7 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
     let manifest = clif_root.join("Cargo.toml");
     println!("cargo:rerun-if-changed={}", manifest.display());
     let target = env::var("TARGET").expect("TARGET");
+    let host = env::var("HOST").unwrap_or_default();
     let target_dir = out_dir.join("clif-runtime-target");
     let archive_name = if target.contains("-windows-msvc") {
         "faber_rt_clif.lib"
@@ -365,9 +366,10 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
     };
     let mut clif_hasher = Fnv1a64::new();
     clif_hasher.feed_build_script_identity();
+    clif_hasher.feed_len_bytes(host.as_bytes());
     clif_hasher.feed_len_bytes(target.as_bytes());
     let ambient = ambient_env();
-    for (k, v) in build_env::nested_runtime_env_for_target(&ambient, &target) {
+    for (k, v) in build_env::nested_runtime_env_for_host_and_target(&ambient, &host, &target) {
         clif_hasher.feed_len_bytes(k.as_bytes());
         clif_hasher.feed_len_bytes(v.as_bytes());
     }
@@ -403,7 +405,9 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
         // the ambient RUSTFLAGS are removed so nothing else crosses it.
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .envs(build_env::nested_runtime_env_for_target(&ambient, &target))
+        .envs(build_env::nested_runtime_env_for_host_and_target(
+            &ambient, &host, &target,
+        ))
         .status()
         .unwrap_or_else(|err| panic!("run cargo for the clif runtime archive: {err}"));
     assert!(

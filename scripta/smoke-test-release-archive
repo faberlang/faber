@@ -322,6 +322,7 @@ def smoke_archive(
     archive: Path, version: str, triple: str, work: Path,
     library_home: Path | None = None,
     binary_version: str | None = None,
+    no_exec: bool = False,
 ) -> tuple[bool, str, str, str]:
     """Run the artifact-integrity smoke suite. Returns (passes, class, label, detail)."""
     del library_home
@@ -345,6 +346,25 @@ def smoke_archive(
         return False, LAYOUT_CLASS, "install: no faber binary found", ""
     print(f"clean prefix: {prefix}")
     print(f"binary: {binary}")
+
+    if no_exec:
+        expected_name = "faber.exe" if "windows" in triple else "faber"
+        size = binary.stat().st_size
+        mode = binary.stat().st_mode & 0o777
+        name_ok = binary.name == expected_name
+        mode_ok = "windows" in triple or bool(mode & 0o111)
+        label = f"archive binary {expected_name} present, non-empty, and valid mode (exec deferred)"
+        ok = name_ok and size > 0 and mode_ok
+        print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
+        if not ok:
+            return False, LAYOUT_CLASS, label, f"name={binary.name} size={size} mode={oct(mode)}"
+
+        ok, label, detail = layout_check(archive, env, work, triple=triple)
+        print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
+        if not ok:
+            return False, LAYOUT_CLASS, label, detail
+
+        return True, "", "", ""
 
     bare = isolate_bare_binary(binary, work)
     share_beside_bare = bare.parent.parent / "share"
@@ -484,6 +504,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         choices=list(EXPECTED_CLASSES),
         help="negative mode: the archive must be rejected with this class",
     )
+    parser.add_argument(
+        "--no-exec",
+        action="store_true",
+        help="validate archive extraction, binary permissions, and layout without executing a foreign-target binary",
+    )
     args = parser.parse_args(argv)
     if bool(args.archive) == bool(args.download_into):
         parser.error("exactly one of --archive / --download-into is required")
@@ -509,6 +534,7 @@ def main(argv: list[str] | None = None) -> int:
             archive, args.version, args.triple, work,
             library_home=args.library_fixture.resolve() if args.library_fixture else None,
             binary_version=args.binary_version,
+            no_exec=args.no_exec,
         )
     finally:
         shutil.rmtree(work, ignore_errors=True)
