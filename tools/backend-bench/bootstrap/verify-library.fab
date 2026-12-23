@@ -30,23 +30,28 @@ class DiagnosticCounts {
 fn diagnostic_counts(string output) → DiagnosticCounts {
     mut signed errors ← 0
     mut signed warnings ← 0
+
     for from output.split("\n") let line {
         if line.starts_with("error[") or (line.starts_with("error:") and ¬ line.starts_with("error: aborting")) {
             errors ↑
         }
+
         if line.starts_with("warning[") or (line.starts_with("warning:") and ¬ line.contains(" warnings emitted") and ¬ line.contains(" warning emitted")) {
             warnings ↑
         }
     }
+
     return DiagnosticCounts { errors ← errors, warnings ← warnings }
 }
 
 @ public
 fn valid_inputs(list<string> args) → bool {
     if args.length() ≢ 6 then return false
+
     for exclusive 5 let index {
         if ¬ args[index].starts_with("/") then return false
     }
+
     return args[5].length() ≻ 0
 }
 
@@ -58,8 +63,11 @@ fn emit_arguments(list<string> args, string output) → list<string> {
 @ public
 fn dependency_dir_for(string runtime, bool has_deps) → string {
     let string parent ← fs.parent(runtime)
+
     if fs.file_name(parent) ≡ "deps" then return parent
+
     if has_deps then return fs.join([parent, "deps"])
+
     return parent
 }
 
@@ -99,20 +107,29 @@ fn invoke(list<string> command, string prefix) → signed ⇥ string {
 
 fn verify(list<string> args) → signed ⇥ string {
     if ¬ valid_inputs(args) then throw "usage: fsh verify-library.fab STAGE1 PACKAGE PROVIDER_ROOT RUNTIME_RLIB SCRATCH_PARENT CRATE_NAME (first five paths absolute)"
+
     if ¬ fs.is_regular(args[0]) then throw "Stage1 is not a file: §"(args[0])
+
     if ¬ fs.is_directory(args[1]) then throw "package is not a directory: §"(args[1])
+
     if ¬ fs.is_directory(args[2]) then throw "provider root is not a directory: §"(args[2])
+
     if ¬ fs.is_regular(args[3]) then throw "runtime rlib is not a file: §"(args[3])
+
     if ¬ fs.is_directory(args[4]) then throw "scratch parent is not a directory: §"(args[4])
+
     do {
         let string dir ← fs.create_temp_dir(args[4], "verify-library-")
         let string source ← fs.join([dir, "library.rs"])
         console.out ⇇ "scratch: §\n"(dir)
         let signed emit_status ← invoke(emit_arguments(args, source), fs.join([dir, "emit"]))
+
         if emit_status ≢ 0 then return emit_status
+
         if ¬ fs.is_regular(source) or fs.byte_length(source) ≡ 0 {
             throw "Stage1 produced no Rust source"
         }
+
         return invoke(rustc_arguments(args, source, dir), fs.join([dir, "rustc"]))
     }
     catch err {
@@ -123,10 +140,12 @@ fn verify(list<string> args) → signed ⇥ string {
 main {
     do {
         let signed status ← verify(process.argv())
+
         if status ≢ 0 {
             if status ≻ 0 and status ≺ 256 {
                 process.exit_process(status)
             }
+
             process.exit_process(1)
         }
     }

@@ -41,12 +41,14 @@ fn verify() → void {
     assert parse_carrier("vector") ≢ null
     assert parse_carrier("unknown") ≡ null
     let Carrier ∪ none payload ← parse_carrier("vector")
+
     if payload ≢ null {
         match payload {
             case Carrier.I8 then panic "wrong variant"
             case Carrier.Vector let lane then assert lane ≡ 7
         }
     }
+
     assert forward("i8") ≢ null
     assert forward("unknown") ≡ null
     assert lift_call() ≢ null

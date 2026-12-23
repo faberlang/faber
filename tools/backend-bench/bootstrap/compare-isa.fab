@@ -27,10 +27,13 @@ fn comparison_error(signed control_status, signed candidate_status, list<b8> con
     if control_status ≢ 0 or candidate_status ≢ 0 {
         return "emitter refused or failed"
     }
+
     if control.length() ≡ 0 or candidate.length() ≡ 0 {
         return "empty object"
     }
+
     if control ≢ candidate then return "object bytes differ"
+
     return ""
 }
 
@@ -54,6 +57,7 @@ fn capture(list<string> command) → Result ⇥ string {
 fn compare(string fixture, string arch, string opt, string control, string candidate, string destination) → void ⇥ string {
     let Result baseline ← capture([control, "emit", "--arch", arch, "--opt", opt, fixture])
     let Result actual ← capture([candidate, "emit", "--arch", arch, "--opt", opt, fixture])
+
     do {
         fs.write_bytes("§.control.o"(destination), baseline.output)
         fs.write_bytes("§.candidate.o"(destination), actual.output)
@@ -63,33 +67,45 @@ fn compare(string fixture, string arch, string opt, string control, string candi
     catch err {
         throw "cannot save comparison output: §"(destination)
     }
+
     let string error ← comparison_error(baseline.status, actual.status, baseline.output, actual.output)
+
     if error ≢ "" then throw "§: § (control status §, candidate status §); see saved stderr"(destination, error, baseline.status, actual.status)
+
     console.out ⇇ "§ bytes=§ equal=true\n"(destination, actual.output.length())
 }
 
 main {
     let list<string> args ← process.argv()
+
     do {
         if args.length() ≺ 4 then throw "usage: fsh compare.fab CANDIDATE CONTROL FIXTURE_DIR OUTPUT_PARENT [FIXTURE ...]"
+
         if ¬ fs.is_regular(args[0]) or ¬ fs.is_regular(args[1]) or ¬ fs.is_directory(args[2]) or ¬ fs.is_directory(args[3]) {
             throw "missing executable, fixture directory, or output parent"
         }
+
         let string dir ← fs.create_temp_dir(args[3], "isa-compare-")
         console.out ⇇ "comparison: §\n"(dir)
         mut list<string> fixtures ← ["abi-c-interop", "abi-large-frames", "abi-spilled-int", "abi-spilled-mixed", "add-checked", "atomic", "call-indirect-matrix", "float-ops", "fma", "func-addr-globals", "i128-edge-cases", "i128-ops", "scalar-int-ops", "v128"]
+
         if args.length() ≻ 4 {
             fixtures ← []
+
             for exclusive args.length() let i {
                 if i ≽ 4 {
                     fixtures.append(args[i])
                 }
             }
         }
+
         for from fixtures let name {
             if ¬ valid_fixture_name(name) then throw "invalid fixture name: §"(name)
+
             let string fixture ← fs.join([args[2], "§.lir"(name)])
+
             if ¬ fs.is_regular(fixture) then throw "fixture not found: §"(fixture)
+
             for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
                 for from ["none", "basic"] let opt {
                     compare(fixture, arch, opt, args[1], args[0], fs.join([dir, "§-§-§"(name, arch, opt)]))

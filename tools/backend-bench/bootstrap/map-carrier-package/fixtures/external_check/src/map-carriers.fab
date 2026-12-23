@@ -17,6 +17,7 @@ fn make_plan() → model.AllocPlan {
 @ public
 fn field_lookup(model.AllocPlan plan, string key) → signed {
     if key ∈ plan.slot_load_alias then return plan.slot_load_alias[key]
+
     return -1
 }
 
@@ -45,14 +46,18 @@ fn field_contains_after_key_mutation(mut model.AllocPlan plan) → bool {
 @ public
 fn ordinary_lookup(string key) → signed {
     let map<string, signed> values ← { "x": 4 }
+
     if key ∈ values then return values[key]
+
     return -1
 }
 
 @ public
 fn returned_map_lookup(string key) → signed {
     let map<string, signed> values ← model.returned_map()
+
     if key ∈ values then return values[key]
+
     return -1
 }
 

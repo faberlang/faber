@@ -27,9 +27,11 @@ fn append_all(mut Graph graph, signed source, signed destination) → void {
 fn append_and_change(mut Graph graph, signed source, signed destination) → void {
     for exclusive graph.buckets[source].values.length() let index {
         let signed item ← graph.buckets[source].values[index]
+
         if index ≡ 0 {
             graph.buckets[source].values[1] ← 7
         }
+
         graph.buckets[destination].values.append(item)
     }
 }

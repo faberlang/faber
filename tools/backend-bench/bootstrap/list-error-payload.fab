@@ -24,6 +24,7 @@ fn checked(bool fail) → signed ⇥ list<Fault> {
         let list<Fault> errors ← [Fault { code ← 7 }, Fault { code ← 11 }]
         throw errors
     }
+
     return 42
 }
 
@@ -46,6 +47,7 @@ fn verify() → void {
     }
 
     mut bool caught ← false
+
     do {
         let _ ? ← forwarded(true)
     }
@@ -55,21 +57,26 @@ fn verify() → void {
         assert err[1].code ≡ 11
         caught ← true
     }
+
     assert caught
 
     mut bool issue_caught ← false
+
     do {
         let _ ? ← checked_issue()
     }
     catch err {
         assert err.length() ≡ 2
         let Issue issue ← err[1]
+
         match issue {
             case Invalid let code then assert code ≡ 19
             case Missing then panic "wrong issue"
         }
+
         issue_caught ← true
     }
+
     assert issue_caught
 }
 

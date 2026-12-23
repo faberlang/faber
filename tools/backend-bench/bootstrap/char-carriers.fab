@@ -18,37 +18,44 @@ fn text_identity(string value) → string {
 @ public
 fn unicode_walk(string source) → string {
     mut string result ← ""
+
     for from source let ch {
         let string assigned ↤ ch
         let string explicit ← text_identity(ch ↦ string)
         let string implicit ← ch
         result ← result + assigned + explicit + implicit
     }
+
     return result
 }
 
 @ public
 fn ascii_walk(ascii source) → string {
     mut string result ← ""
+
     for from source let ch {
         let string assigned ↤ ch
         let string explicit ← text_identity(ch ↦ string)
         let string implicit ← ch
         result ← result + assigned + explicit + implicit
     }
+
     return result
 }
 
 fn bounded_walk(string[2] source, ascii[2] small) → string {
     mut string result ← ""
+
     for from source let ch {
         let string converted ↤ ch
         result ← result + converted
     }
+
     for from small let ch {
         let string converted ↤ ch
         result ← result + converted
     }
+
     return result
 }
 
@@ -62,33 +69,40 @@ fn bounded_case() → string {
 @ public
 fn borrowed_walk(ref string source) → string {
     mut string result ← ""
+
     for from source let ch {
         let string converted ↤ ch
         result ← result + converted
     }
+
     return result
 }
 
 @ public
 fn borrowed_ascii(ref ascii source) → string {
     mut string result ← ""
+
     for from source let ch {
         let string converted ↤ ch
         result ← result + converted
     }
+
     return result
 }
 
 fn bounded_ref_walk(ref string[2] source, ref ascii[2] small) → string {
     mut string result ← ""
+
     for from source let ch {
         let string converted ↤ ch
         result ← result + converted
     }
+
     for from small let ch {
         let string converted ↤ ch
         result ← result + converted
     }
+
     return result
 }
 

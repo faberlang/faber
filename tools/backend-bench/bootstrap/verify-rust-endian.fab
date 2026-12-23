@@ -42,6 +42,7 @@ fn has_binding(string source, string name, string scalar, string endian) → boo
             return true
         }
     }
+
     return false
 }
 
@@ -51,10 +52,12 @@ fn bindings_ok(string source) → bool {
         if ¬ has_binding(source, "little", scalar, "le") or ¬ has_binding(source, "big", scalar, "be") {
             return false
         }
+
         if ¬ has_binding(source, "ordinary_le", scalar, "le") or ¬ has_binding(source, "ordinary_be", scalar, "be") {
             return false
         }
     }
+
     return has_binding(source, "u_little", "u32", "le") and has_binding(source, "u_big", "u32", "be") and has_binding(source, "u_ordinary_le", "u32", "le") and has_binding(source, "u_ordinary_be", "u32", "be")
 }
 
@@ -63,15 +66,21 @@ fn verify(string compiler, string fixture, string runtime, string target_root) �
     if compiler ≡ "" or fixture ≡ "" or runtime ≡ "" or target_root ≡ "" {
         throw "compiler, fixture, runtime and target directory must be explicit"
     }
+
     if runtime.contains(«"») or runtime.contains("\\") or runtime.contains("\n") {
         throw "runtime path cannot be encoded as a Cargo string"
     }
+
     if ¬ fs.exists(compiler) or ¬ fs.exists(fixture) or ¬ fs.exists(runtime) or ¬ fs.exists(target_root) {
         throw "compiler, fixture, runtime and target directory must exist"
     }
+
     let Captured emitted ← capture([compiler, "emit", "-t", "rust", "--no-ir-cache", fixture])
+
     if emitted.status ≢ 0 then throw "Rust emission failed with status §: §"(emitted.status, emitted.stderr)
+
     if ¬ bindings_ok(emitted.stdout) then throw "emitted Rust is missing an assignment or ordinary conversion with its requested byte order"
+
     do {
         let string work ← fs.create_temp_dir(target_root, "rust-endian-")
         fs.create_dir(work + "/src")
@@ -79,7 +88,9 @@ fn verify(string compiler, string fixture, string runtime, string target_root) �
         let string manifest ← «[package]↵name = "rust-endian-regression"↵version = "0.1.0"↵edition = "2024"↵[workspace]↵[dependencies]↵faber = { package = "faber-rt-rust", path = "§", default-features = false, features = ["leaf"] }↵»(runtime)
         fs.write_file(work + "/Cargo.toml", manifest)
         let Captured run ← capture(["cargo", "run", "--offline", "--quiet", "--manifest-path", work + "/Cargo.toml", "--target-dir", target_root + "/cargo-target"])
+
         if run.status ≢ 0 then throw "generated Rust compilation or byte assertions failed with status §: §"(run.status, run.stderr)
+
         return work
     }
     catch err {
@@ -89,9 +100,11 @@ fn verify(string compiler, string fixture, string runtime, string target_root) �
 
 main {
     let list<string> args ← process.argv()
+
     if args.length() ≢ 4 {
         panic "usage: verify-rust-endian.fab <faber-compiler> <fixture.fab> <faber-rust-runtime-dir> <existing-target-dir>"
     }
+
     do {
         let string work ← verify(args[0], args[1], args[2], args[3])
         console.out ⇇ "Rust endian regression passed: §\n"(work)

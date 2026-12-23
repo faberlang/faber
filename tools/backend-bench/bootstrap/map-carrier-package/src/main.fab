@@ -13,9 +13,11 @@ import from "./map-unrelated" let unrelated
 
 main args args {
     mut _ plan ← cases.make_plan()
+
     if args.length() ≻ 0 and args[0] ≡ "missing" {
         let signed ? ← cases.field_required(plan, "missing")
     }
+
     assert cases.field_lookup(plan, "x") ≡ 7
     assert cases.field_lookup(plan, "missing") ≡ -1
     assert cases.field_mutate(mut plan, "x") ≡ 8

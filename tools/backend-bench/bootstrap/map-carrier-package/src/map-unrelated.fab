@@ -9,7 +9,9 @@ shared carrier decision from a disconnected package component.
 @ public
 fn unrelated(string key) → signed {
     let map<string, signed> values ← { "x": 9 }
+
     if key ∈ values then return values[key]
+
     return -1
 }
 

@@ -16,9 +16,11 @@ fn reverse() → signed {
     mut map<string, signed> alias ← values
     alias[key] ← alias[key] + 1
     mut model.PlainPlan plan ← model.PlainPlan { slots ← { "x": 7 } }
+
     if key ∈ plan.slots {
         plan.slots[key] ← plan.slots[key] + 1
     }
+
     return plan.slots[key] + values[key]
 }
 
