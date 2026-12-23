@@ -1208,8 +1208,9 @@ fn peel_applied_base(mut type_id: TypeId, types: &TypeTable) -> TypeId {
 /// carrier in Rust (causing E0382 on any later read) and therefore needs
 /// `.clone()` when no `representation_plan` row overrides it.
 ///
-/// External/runtime carriers without a compiler-proven `Clone` impl (frame
-/// streams, library runtime types) are left uncloned. Shared-state classes
+/// External/runtime carriers without a compiler-proven `Clone` impl are left
+/// uncloned. A `Sermo` clone shares the conversation and caller lease.
+/// Shared-state classes
 /// (`Rc<RefCell<...>>`) clone only the handle, preserving Faber aliasing
 /// semantics.
 pub(crate) fn path_type_clones_on_transfer(
@@ -1231,7 +1232,7 @@ pub(crate) fn path_type_clones_on_transfer(
     let carrier_id = peel_applied_base(payload, types);
     match type_from_id(carrier_id, types) {
         Type::Struct(def_id) | Type::Enum(def_id) => {
-            !codegen.is_frame_stream_def(def_id) && codegen.library_runtime_type(def_id).is_none()
+            codegen.is_frame_stream_def(def_id) || codegen.library_runtime_type(def_id).is_none()
         }
         Type::Array(_)
         // A bounded list lowers to the owned `ListaN<T, N>` carrier
