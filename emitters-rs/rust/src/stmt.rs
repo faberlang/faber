@@ -199,6 +199,7 @@ pub(crate) fn generate_statements_with_fn_tail(
                     codegen,
                     stmt,
                     &head[..index],
+                    head.get(index + 1),
                     types,
                     writer,
                     policy,
@@ -216,6 +217,7 @@ pub(crate) fn generate_statements_with_fn_tail(
                     codegen,
                     stmt,
                     &head[..index],
+                    head.get(index + 1),
                     types,
                     writer,
                     policy,
@@ -252,6 +254,7 @@ pub(crate) fn generate_statements_with_fn_tail(
             codegen,
             stmt,
             &stmts[..index],
+            stmts.get(index + 1),
             types,
             writer,
             stmt_policy,
@@ -269,12 +272,33 @@ pub(crate) fn generate_stmt_sequence_item(
     codegen: &RustCodegen<'_>,
     stmt: &HirStatement,
     preceding: &[HirStatement],
+    following: Option<&HirStatement>,
     types: &TypeTable,
     writer: &mut CodeWriter,
     policy: ExprEmitPolicy,
     reserve_capacity: bool,
     hygiene: Option<&LocalUseFacts>,
 ) -> Result<(), CodegenError> {
+    if preceding
+        .last()
+        .is_some_and(|previous| evacuated_list_field(previous, stmt, types).is_some())
+    {
+        return Ok(());
+    }
+    if let Some((local, place)) = following.and_then(|next| evacuated_list_field(stmt, next, types))
+    {
+        writer.write("let ");
+        writer.write(&codegen.rust_binding_ident(local.def_id, local.name));
+        writer.write(": ");
+        if let Some(ty) = local.ty {
+            writer.write(&local_type_to_rust(codegen, local, ty, types));
+        }
+        writer.write(" = std::mem::take(");
+        let mut emitter = ExprEmitter::new(codegen, types, writer, policy);
+        crate::expr::write_alias_place_borrow(&mut emitter, place, true)?;
+        emitter.writer.writeln(");");
+        return Ok(());
+    }
     if let Some(fills) = counted_list_fill_candidates(codegen, preceding, stmt, types)
         && let HirStatementKind::Expr(loop_expr) = &stmt.kind
     {
@@ -301,6 +325,56 @@ pub(crate) fn generate_stmt_sequence_item(
         return Ok(());
     }
     generate_stmt_hygienic(codegen, stmt, types, writer, policy, hygiene)
+}
+
+/// An immediate empty-list replacement can transfer the old field storage to
+/// the immutable alias without borrowing the field across its replacement.
+/// Restrict the place to a single field of a named root: evaluating either
+/// occurrence then has no indexing, calls, or other observable effects.
+pub(crate) fn evacuated_list_field<'a>(
+    bind: &'a HirStatement,
+    reset: &HirStatement,
+    types: &TypeTable,
+) -> Option<(&'a HirLocal, &'a HirExpression)> {
+    let HirStatementKind::Local(local) = &bind.kind else {
+        return None;
+    };
+    if local.mutable || local.runtime_provided {
+        return None;
+    }
+    let ty = local.ty?;
+    if types.peel_access_marker(ty).0.is_some()
+        || !matches!(type_from_id(ty, types), Type::Array(_))
+    {
+        return None;
+    }
+    let place = local.init.as_ref()?;
+    let HirExpressionKind::Field(base, field) = &place.kind else {
+        return None;
+    };
+    let HirExpressionKind::Path(root) = base.kind else {
+        return None;
+    };
+    if place.ty != Some(ty) {
+        return None;
+    }
+    let HirStatementKind::Expr(expr) = &reset.kind else {
+        return None;
+    };
+    let HirExpressionKind::Assign(target, value) = &expr.kind else {
+        return None;
+    };
+    let HirExpressionKind::Field(target_base, target_field) = &target.kind else {
+        return None;
+    };
+    if *target_field != *field
+        || !matches!(target_base.kind, HirExpressionKind::Path(id) if id == root)
+        || target.ty != Some(ty)
+        || !matches!(&value.kind, HirExpressionKind::Array(elements) if elements.is_empty())
+    {
+        return None;
+    }
+    Some((local, place))
 }
 
 fn counted_list_fill_candidates<'a>(

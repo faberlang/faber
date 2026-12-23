@@ -231,6 +231,118 @@ fn struct_item(
 }
 
 #[test]
+fn immediate_empty_field_replacement_transfers_the_original_list() {
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let void_ty = types.primitive(Primitive::Void);
+    let list_ty = types.intern(Type::Array(int_ty));
+    let holder = ids.def();
+    let holder_ty = types.intern(Type::Struct(holder));
+    let h = ids.def();
+    let row = ids.def();
+    let holder_name = interner.intern("Holder");
+    let field = interner.intern("items");
+    let h_name = interner.intern("h");
+    let row_name = interner.intern("row");
+    let fun_name = interner.intern("take_items");
+    let place = field_expr(&ids, path_expr(&ids, h, holder_ty), field, list_ty);
+    let bind = local_stmt(&ids, row, row_name, list_ty, place.clone());
+    let reset = assign_stmt(
+        &ids,
+        void_ty,
+        place,
+        expr(&ids, list_ty, HirExpressionKind::Array(vec![])),
+    );
+    let func = simple_func(
+        fun_name,
+        vec![param(h, h_name, holder_ty, HirParamMode::Owned)],
+        list_ty,
+        vec![bind, reset],
+        Some(path_expr(&ids, row, list_ty)),
+    );
+    let mut hir = module_with(vec![
+        struct_item(
+            &ids,
+            holder,
+            holder_name,
+            vec![field_decl(&ids, field, list_ty, true)],
+            vec![],
+        ),
+        HirItem {
+            annotations: Vec::new(),
+            id: ids.hir(),
+            def_id: ids.def(),
+            kind: HirItemKind::Function(Box::new(func)),
+            span: span(),
+        },
+    ]);
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    let output = codegen
+        .generate(&hir, &types, &interner)
+        .expect("adjacent replacement can transfer the list");
+    assert!(
+        output.code.contains("std::mem::take(&mut p_h.items)"),
+        "{}",
+        output.code
+    );
+    assert!(
+        !output.code.contains("p_h.items ="),
+        "the field is reset by take: {}",
+        output.code
+    );
+    let mutable_holder = types.access_marker(radix_types::AccessMarker::Mut, holder_ty);
+    if let HirItemKind::Function(func) = &mut hir.items[1].kind {
+        func.params[0].mode = HirParamMode::Mut;
+        func.params[0].ty = mutable_holder;
+    }
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    let output = codegen
+        .generate(&hir, &types, &interner)
+        .expect("mutable receiver also transfers the list");
+    assert!(output.code.contains("p_h: &mut Holder"), "{}", output.code);
+    assert!(
+        output.code.contains("std::mem::take(&mut (*p_h).items)"),
+        "{}",
+        output.code
+    );
+}
+
+#[test]
+fn evacuation_requires_the_same_field_and_an_empty_replacement() {
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let int_ty = types.primitive(Primitive::Int);
+    let void_ty = types.primitive(Primitive::Void);
+    let list_ty = types.intern(Type::Array(int_ty));
+    let owner = ids.def();
+    let owner_ty = types.intern(Type::Struct(owner));
+    let root = ids.def();
+    let field = interner.intern("items");
+    let other = interner.intern("other");
+    let name = interner.intern("row");
+    let place = field_expr(&ids, path_expr(&ids, root, owner_ty), field, list_ty);
+    let bind = local_stmt(&ids, ids.def(), name, list_ty, place.clone());
+    let empty = expr(&ids, list_ty, HirExpressionKind::Array(vec![]));
+    let other_field = field_expr(&ids, path_expr(&ids, root, owner_ty), other, list_ty);
+    let wrong_field = assign_stmt(&ids, void_ty, other_field, empty);
+    assert!(crate::stmt::evacuated_list_field(&bind, &wrong_field, &types).is_none());
+    let nonempty = expr(
+        &ids,
+        list_ty,
+        HirExpressionKind::Array(vec![radix_hir::HirArrayElement::Expr(expr(
+            &ids,
+            int_ty,
+            HirExpressionKind::Literal(HirLiteral::Int(1)),
+        ))]),
+    );
+    let wrong_value = assign_stmt(&ids, void_ty, place, nonempty);
+    assert!(crate::stmt::evacuated_list_field(&bind, &wrong_value, &types).is_none());
+}
+
+#[test]
 fn disjoint_sibling_field_mutation_keeps_borrowed_projected_alias() {
     let ids = Ids::new();
     let mut interner = Interner::new();

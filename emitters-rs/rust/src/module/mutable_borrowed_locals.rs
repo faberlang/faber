@@ -182,9 +182,23 @@ pub(super) fn collect_mutable_borrowed_locals(
         /// never spans iterations; only loops entered after the bind can
         /// stretch an alias borrow across a source access.
         binding_loop_stacks: FxHashMap<DefId, Vec<usize>>,
+        evacuated_fields: FxHashSet<DefId>,
     }
 
     impl radix_hir::visit::HirVisitor for MutableBorrowCollector<'_, '_> {
+        fn visit_block(&mut self, block: &radix_hir::HirBlock) {
+            if let Some(types) = self.codegen.types {
+                for pair in block.statements.windows(2) {
+                    if let Some((local, _)) =
+                        crate::stmt::evacuated_list_field(&pair[0], &pair[1], types)
+                    {
+                        self.evacuated_fields.insert(local.def_id);
+                    }
+                }
+            }
+            radix_hir::visit::walk_block(self, block);
+        }
+
         fn visit_item(&mut self, item: &radix_hir::HirItem) {
             let prev = self.current_callable;
             if matches!(item.kind, radix_hir::HirItemKind::Function(_)) {
@@ -789,6 +803,7 @@ pub(super) fn collect_mutable_borrowed_locals(
         storeback_target_roots: Vec::new(),
         binding_statements: FxHashMap::default(),
         binding_loop_stacks: FxHashMap::default(),
+        evacuated_fields: FxHashSet::default(),
     };
     radix_hir::visit::HirVisitor::visit_program(&mut collector, hir);
     // An alias initializer admitted by `local_contract_alias_bind` keeps its
@@ -932,6 +947,9 @@ pub(super) fn collect_mutable_borrowed_locals(
     loop {
         let alias_count = aliases.len();
         for (local, source) in &collector.bind_sources {
+            if collector.evacuated_fields.contains(local) {
+                continue;
+            }
             if collector.genus_binds.contains(local)
                 && collector.rebound.contains(local)
                 && !rebound_alias_cells.contains(local)
