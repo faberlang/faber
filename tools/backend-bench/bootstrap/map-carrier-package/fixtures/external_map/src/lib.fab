@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This provider accepts a plain map and exposes no local mutable alias.
+
++++ faber
+@ public
+fn has(map<string, signed> values, string key) → bool {
+    return key ∈ values
+}

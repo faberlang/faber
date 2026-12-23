@@ -1,0 +1,64 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Variant constructors returned or stored in optional enum values produce a
+present value, while absent and already optional values keep their carrier.
+
++++ faber
+union Carrier {
+    I8,
+    Vector {
+        signed lane
+    }
+}
+
+fn parse_carrier(string name) → Carrier ∪ none {
+    switch name {
+        case "i8" then return variant Carrier.I8
+        case "vector" then return variant Carrier.Vector { lane = 7 }
+        default then return null
+    }
+}
+
+fn forward(string name) → Carrier ∪ none {
+    return parse_carrier(name)
+}
+
+fn plain() → Carrier {
+    return variant Carrier.I8
+}
+
+fn lift_call() → Carrier ∪ none {
+    return plain()
+}
+
+@ public
+fn verify() → void {
+    let Carrier ∪ none present ← variant Carrier.I8
+    assert present ≢ null
+    assert parse_carrier("i8") ≢ null
+    assert parse_carrier("vector") ≢ null
+    assert parse_carrier("unknown") ≡ null
+    let Carrier ∪ none payload ← parse_carrier("vector")
+    if payload ≢ null {
+        match payload {
+            case Carrier.I8 then panic "wrong variant"
+            case Carrier.Vector let lane then assert lane ≡ 7
+        }
+    }
+    assert forward("i8") ≢ null
+    assert forward("unknown") ≡ null
+    assert lift_call() ≢ null
+}
+
+main {
+    verify()
+}
+
++++ faber test
+import from "./main" let workload
+
+test "optional enum constructors and forwarding" {
+    workload.verify()
+}

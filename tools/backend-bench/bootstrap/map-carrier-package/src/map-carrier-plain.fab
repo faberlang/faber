@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This owner has no shared map aliases, so its map field uses the ordinary map
+carrier even when imported by a module that needs shared local maps.
+
++++ faber
+@ public
+class PlainPlan {
+    mut map<string, signed> slots
+}
+
++++ faber test
+import from "./map-carrier-plain" let model
+
+test "ordinary map field" {
+    let model.PlainPlan plan ← model.PlainPlan { slots ← { "x": 7 } }
+    let string key ← "x"
+    assert plan.slots[key] ≡ 7
+}

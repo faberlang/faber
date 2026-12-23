@@ -51,6 +51,7 @@ pub mod method_calls;
 pub mod module;
 pub mod needs;
 pub mod ordering;
+mod package_collection_plan;
 mod param_borrow;
 mod policy_plan;
 pub mod prelude;

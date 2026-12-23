@@ -1,0 +1,158 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Scalar and stored text carriers}
+A walk and a scalar index preserve Unicode scalars, including a combining
+mark and an astral character. Widening a scalar to string is checked through
+assignment-directed, explicit, and ordinary assignment forms. Stored bounded
+text and ASCII remain separate controls for the wrapper conversion paths.
+
++++ faber
+import from "norma:console"
+
+fn text_identity(string value) → string {
+    return value
+}
+
+@ public
+fn unicode_walk(string source) → string {
+    mut string result ← ""
+    for from source let ch {
+        let string assigned ↤ ch
+        let string explicit ← text_identity(ch ↦ string)
+        let string implicit ← ch
+        result ← result + assigned + explicit + implicit
+    }
+    return result
+}
+
+@ public
+fn ascii_walk(ascii source) → string {
+    mut string result ← ""
+    for from source let ch {
+        let string assigned ↤ ch
+        let string explicit ← text_identity(ch ↦ string)
+        let string implicit ← ch
+        result ← result + assigned + explicit + implicit
+    }
+    return result
+}
+
+fn bounded_walk(string[2] source, ascii[2] small) → string {
+    mut string result ← ""
+    for from source let ch {
+        let string converted ↤ ch
+        result ← result + converted
+    }
+    for from small let ch {
+        let string converted ↤ ch
+        result ← result + converted
+    }
+    return result
+}
+
+@ public
+fn bounded_case() → string {
+    let string[2] bounded ← "é😀"
+    let ascii[2] small ← 'AZ'
+    return bounded_walk(bounded, small)
+}
+
+@ public
+fn borrowed_walk(ref string source) → string {
+    mut string result ← ""
+    for from source let ch {
+        let string converted ↤ ch
+        result ← result + converted
+    }
+    return result
+}
+
+@ public
+fn borrowed_ascii(ref ascii source) → string {
+    mut string result ← ""
+    for from source let ch {
+        let string converted ↤ ch
+        result ← result + converted
+    }
+    return result
+}
+
+fn bounded_ref_walk(ref string[2] source, ref ascii[2] small) → string {
+    mut string result ← ""
+    for from source let ch {
+        let string converted ↤ ch
+        result ← result + converted
+    }
+    for from small let ch {
+        let string converted ↤ ch
+        result ← result + converted
+    }
+    return result
+}
+
+@ public
+fn bounded_ref_case() → string {
+    let string[2] bounded ← "é😀"
+    let ascii[2] small ← 'AZ'
+    return bounded_ref_walk(ref bounded, ref small)
+}
+
+@ public
+fn scalar_indexes(string source, ascii small) → string {
+    let string from_text ← source[0]
+    let string text_explicit ← text_identity(source[1] ↦ string)
+    let string from_ascii ← small[0]
+    let string ascii_explicit ← text_identity(small[1] ↦ string)
+    return from_text + text_explicit + from_ascii + ascii_explicit
+}
+
+@ public
+fn stored_wrappers() → string {
+    let string[1] unicode ↤ "é" ⊥ "?"
+    let ascii[1] letter ← 'x'
+    let ascii whole ← 'OK'
+    let string a ← text_identity(unicode ↦ string)
+    let string b ← text_identity(letter ↦ string)
+    let string c ← text_identity(whole ↦ string)
+    return a + b + c
+}
+
+main {
+    console.out ⇇ "§\n"(unicode_walk("Aéé😀"))
+    console.out ⇇ "§\n"(ascii_walk('AZ'))
+    console.out ⇇ "§\n"(scalar_indexes("é😀", 'AZ'))
+    console.out ⇇ "§\n"(stored_wrappers())
+    let string source ← "é😀"
+    console.out ⇇ "§\n"(bounded_case())
+    console.out ⇇ "§\n"(borrowed_walk(ref source))
+    let ascii small ← 'AZ'
+    console.out ⇇ "§\n"(borrowed_ascii(ref small))
+    console.out ⇇ "§\n"(bounded_ref_case())
+}
+
++++ faber test
+import from "./char-carriers" let { ascii_walk, borrowed_ascii, borrowed_walk, bounded_case, bounded_ref_case, scalar_indexes, stored_wrappers, unicode_walk }
+
+test "walks Unicode scalar values without normalization" {
+    assert unicode_walk("Aéé😀") ≡ "AAAéééeeé́́😀😀😀"
+}
+
+test "walks ASCII and widens scalar indexes" {
+    assert ascii_walk('AZ') ≡ "AAAZZZ"
+    assert scalar_indexes("é😀", 'AZ') ≡ "é😀AZ"
+}
+
+test "preserves stored bounded and ASCII wrapper conversions" {
+    assert stored_wrappers() ≡ "éxOK"
+}
+
+test "walks bounded and borrowed text" {
+    let string source ← "é😀"
+    assert bounded_case() ≡ "é😀AZ"
+    assert borrowed_walk(ref source) ≡ "é😀"
+    let ascii small ← 'AZ'
+    assert borrowed_ascii(ref small) ≡ "AZ"
+    assert bounded_ref_case() ≡ "é😀AZ"
+}

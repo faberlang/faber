@@ -1,0 +1,123 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+This regression runs the selected Faber compiler's Rust emitter on the scalar
+byte-order fixture, checks each assignment and ordinary conversion, compiles the
+emitted program against the Faber Rust runtime, and executes its byte assertions.
+It requires an explicit compiler, fixture, runtime and existing target directory.
+Run with \texttt{fsh verify-rust-endian.fab <compiler> <fixture> <runtime> <target>};
+the runtime argument must be an absolute path to the Rust runtime directory.
+Cargo runs offline and requires its dependencies to be available locally. The
+co-located integration test uses the corresponding \texttt{FABER\_RUST\_TEST\_*}
+environment variables and is selected with \texttt{--only-in rust\_emitter}.
+
++++ faber
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+import from "norma:console"
+
+class Captured {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+fn capture(list<string> args) → Captured ⇥ string {
+    do {
+        let _ result ← process.capture(args)
+        return Captured { status ↤ (value.get(result, "status")) ⊥ -1, stdout ↤ (value.get(result, "stdout")) ⊥ "", stderr ↤ (value.get(result, "stderr")) ⊥ "" }
+    }
+    catch err {
+        throw "unable to run §"(args[0])
+    }
+}
+
+@ public
+fn has_binding(string source, string name, string scalar, string endian) → bool {
+    for from source.split("\n") let line {
+        if line.contains("let l_§:"(name)) and line.contains("octeti_scalar: §"(scalar)) and line.contains(".to_§_bytes()"(endian)) {
+            return true
+        }
+    }
+    return false
+}
+
+@ public
+fn bindings_ok(string source) → bool {
+    for from ["f32", "f64"] let scalar {
+        if ¬ has_binding(source, "little", scalar, "le") or ¬ has_binding(source, "big", scalar, "be") {
+            return false
+        }
+        if ¬ has_binding(source, "ordinary_le", scalar, "le") or ¬ has_binding(source, "ordinary_be", scalar, "be") {
+            return false
+        }
+    }
+    return has_binding(source, "u_little", "u32", "le") and has_binding(source, "u_big", "u32", "be") and has_binding(source, "u_ordinary_le", "u32", "le") and has_binding(source, "u_ordinary_be", "u32", "be")
+}
+
+@ public
+fn verify(string compiler, string fixture, string runtime, string target_root) → string ⇥ string {
+    if compiler ≡ "" or fixture ≡ "" or runtime ≡ "" or target_root ≡ "" {
+        throw "compiler, fixture, runtime and target directory must be explicit"
+    }
+    if runtime.contains(«"») or runtime.contains("\\") or runtime.contains("\n") {
+        throw "runtime path cannot be encoded as a Cargo string"
+    }
+    if ¬ fs.exists(compiler) or ¬ fs.exists(fixture) or ¬ fs.exists(runtime) or ¬ fs.exists(target_root) {
+        throw "compiler, fixture, runtime and target directory must exist"
+    }
+    let Captured emitted ← capture([compiler, "emit", "-t", "rust", "--no-ir-cache", fixture])
+    if emitted.status ≢ 0 then throw "Rust emission failed with status §: §"(emitted.status, emitted.stderr)
+    if ¬ bindings_ok(emitted.stdout) then throw "emitted Rust is missing an assignment or ordinary conversion with its requested byte order"
+    do {
+        let string work ← fs.create_temp_dir(target_root, "rust-endian-")
+        fs.create_dir(work + "/src")
+        fs.write_file(work + "/src/main.rs", emitted.stdout)
+        let string manifest ← «[package]↵name = "rust-endian-regression"↵version = "0.1.0"↵edition = "2024"↵[workspace]↵[dependencies]↵faber = { package = "faber-rt-rust", path = "§", default-features = false, features = ["leaf"] }↵»(runtime)
+        fs.write_file(work + "/Cargo.toml", manifest)
+        let Captured run ← capture(["cargo", "run", "--offline", "--quiet", "--manifest-path", work + "/Cargo.toml", "--target-dir", target_root + "/cargo-target"])
+        if run.status ≢ 0 then throw "generated Rust compilation or byte assertions failed with status §: §"(run.status, run.stderr)
+        return work
+    }
+    catch err {
+        throw "Rust endian regression failed: §"(err)
+    }
+}
+
+main {
+    let list<string> args ← process.argv()
+    if args.length() ≢ 4 {
+        panic "usage: verify-rust-endian.fab <faber-compiler> <fixture.fab> <faber-rust-runtime-dir> <existing-target-dir>"
+    }
+    do {
+        let string work ← verify(args[0], args[1], args[2], args[3])
+        console.out ⇇ "Rust endian regression passed: §\n"(work)
+    }
+    catch err {
+        panic err
+    }
+}
+
++++ faber test
+import from "./verify-rust-endian" let regression
+import from "norma:process"
+
+test "binding check distinguishes byte order and scalar type" {
+    let string line ← "let l_little: T = { let octeti_scalar: f32 = x; x.to_le_bytes() };"
+    assert regression.has_binding(line, "little", "f32", "le")
+    assert ¬ regression.has_binding(line, "little", "f32", "be")
+    assert ¬ regression.has_binding(line, "little", "u32", "le")
+    assert ¬ regression.bindings_ok(line)
+}
+
+test "Rust emitter scalar endian assignment and ordinary conversions" only_in "rust_emitter" {
+    let string compiler ← process.read_env("FABER_RUST_TEST_COMPILER") coalesce ""
+    let string fixture ← process.read_env("FABER_RUST_TEST_FIXTURE") coalesce ""
+    let string runtime ← process.read_env("FABER_RUST_TEST_RUNTIME") coalesce ""
+    let string target ← process.read_env("FABER_RUST_TEST_TARGET") coalesce ""
+    do { let string ? ← regression.verify(compiler, fixture, runtime, target) }
+    catch err { panic err }
+}

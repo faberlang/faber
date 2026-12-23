@@ -1,0 +1,159 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Unsigned ordering across the sign boundary}
+Ordering compares integer values without reinterpreting the high bit. These
+cases exercise all four ordering operators with unsigned values above and below
+$2^{63}$, mixed signed and unsigned operands, and integer literals.
+
++++ faber
+import from "norma:console"
+
+@ public
+fn less(u64 a, u64 b) → bool {
+    return a ≺ b
+}
+
+@ public
+fn less_equal(u64 a, u64 b) → bool {
+    return a ≼ b
+}
+
+@ public
+fn greater(u64 a, u64 b) → bool {
+    return a ≻ b
+}
+
+@ public
+fn greater_equal(u64 a, u64 b) → bool {
+    return a ≽ b
+}
+
+@ public
+fn mixed(i64 a, u64 b) → bool {
+    return a ≺ b
+}
+
+@ public
+fn mixed_less_equal(i64 a, u64 b) → bool {
+    return a ≼ b
+}
+
+@ public
+fn mixed_greater(i64 a, u64 b) → bool {
+    return a ≻ b
+}
+
+@ public
+fn mixed_greater_equal(i64 a, u64 b) → bool {
+    return a ≽ b
+}
+
+@ public
+fn mixed_reverse(u64 a, i64 b) → bool {
+    return a ≻ b
+}
+
+@ public
+fn reverse_less(u64 a, i64 b) → bool {
+    return a ≺ b
+}
+
+@ public
+fn reverse_less_equal(u64 a, i64 b) → bool {
+    return a ≼ b
+}
+
+@ public
+fn reverse_greater_equal(u64 a, i64 b) → bool {
+    return a ≽ b
+}
+
+@ public
+fn against_literal(u64 value) → bool {
+    return value ≻ 9223372036854775807
+}
+
+@ public
+fn unsigned_widths(u32 a, u64 b) → bool {
+    return a ≺ b
+}
+
+@ public
+fn negative_literal(u64 value) → bool {
+    return value ≻ -1
+}
+
+fn unsigned_checks(u64 lower, u64 higher, u64 maximum) → bool {
+    let bool lower_order ← less(lower, higher) and ¬ less(higher, lower)
+    let bool upper_order ← greater(higher, lower) and ¬ greater(lower, higher)
+    let bool inclusive ← less_equal(higher, higher) and ¬ less_equal(higher, lower) and greater_equal(higher, higher) and ¬ greater_equal(lower, higher)
+    let bool extremes ← greater(maximum, higher) and less(higher, maximum)
+    return lower_order and upper_order and inclusive and extremes
+}
+
+fn mixed_checks(u64 higher, u64 maximum) → bool {
+    let i64 signed_max ← 9223372036854775807
+    let u64 zero ← 0
+    let bool signed_first ← mixed(-1, maximum) and mixed_less_equal(-1, maximum) and ¬ mixed_greater(-1, maximum) and ¬ mixed_greater_equal(-1, maximum) and mixed(signed_max, higher)
+    let bool unsigned_first ← mixed_reverse(higher, signed_max) and ¬ reverse_less(higher, signed_max) and ¬ reverse_less_equal(higher, signed_max) and reverse_greater_equal(higher, signed_max)
+    let bool zero_order ← ¬ reverse_less(zero, -1) and ¬ reverse_less_equal(zero, -1) and mixed_reverse(zero, -1) and reverse_greater_equal(zero, -1)
+    return signed_first and unsigned_first and zero_order
+}
+
+@ public
+fn all_checks() → bool {
+    let u64 lower ← 9223372036854775807
+    let u64 higher ← 9223372036854775808
+    let u64 maximum ← 18446744073709551615
+    let bool literals ← unsigned_widths(4294967295, higher) and negative_literal(maximum) and ¬ against_literal(lower) and against_literal(higher)
+    return unsigned_checks(lower, higher, maximum) and mixed_checks(higher, maximum) and literals
+}
+
+main {
+    let u64 lower ← 9223372036854775807
+    let u64 higher ← 9223372036854775808
+    let u64 maximum ← 18446744073709551615
+    console.out ⇇ "§ § § §\n"(less(lower, higher), less_equal(higher, higher), greater(higher, lower), greater_equal(higher, higher))
+    console.out ⇇ "§ § § §\n"(greater(maximum, higher), less(higher, maximum), mixed(-1, maximum), mixed_reverse(maximum, -1))
+    console.out ⇇ "§ §\n"(against_literal(lower), against_literal(higher))
+    console.out ⇇ "§ § § §\n"(mixed_less_equal(-1, maximum), mixed_greater(-1, maximum), mixed_greater_equal(-1, maximum), unsigned_widths(4294967295, higher))
+    console.out ⇇ "§\n"(negative_literal(maximum))
+    assert all_checks()
+}
+
++++ faber test
+import from "./unsigned-order" let { against_literal, all_checks, greater, greater_equal, less, less_equal, mixed, mixed_greater, mixed_greater_equal, mixed_less_equal, mixed_reverse, negative_literal, unsigned_widths }
+
+test "all orderings preserve the unsigned sign boundary" {
+    let u64 lower ← 9223372036854775807
+    let u64 higher ← 9223372036854775808
+    let u64 maximum ← 18446744073709551615
+    assert less(lower, higher)
+    assert ¬ less(higher, lower)
+    assert less_equal(higher, higher)
+    assert ¬ less_equal(higher, lower)
+    assert greater(higher, lower)
+    assert ¬ greater(lower, higher)
+    assert greater_equal(higher, higher)
+    assert ¬ greater_equal(lower, higher)
+    assert greater(maximum, higher)
+    assert less(higher, maximum)
+}
+
+test "mixed signs and literals use mathematical order" {
+    let u64 lower ← 9223372036854775807
+    let u64 higher ← 9223372036854775808
+    let u64 maximum ← 18446744073709551615
+    assert mixed(-1, maximum)
+    assert mixed_less_equal(-1, maximum)
+    assert ¬ mixed_greater(-1, maximum)
+    assert ¬ mixed_greater_equal(-1, maximum)
+    assert mixed_reverse(maximum, -1)
+    assert unsigned_widths(4294967295, higher)
+    assert negative_literal(maximum)
+    assert ¬ against_literal(lower)
+    assert against_literal(higher)
+    assert all_checks()
+}

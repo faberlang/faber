@@ -1,0 +1,128 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A mutable map parameter preserves map-key membership for both named and
+literal keys. The same cases exercise positive and negative membership, an
+ordinary map parameter, numeric keys, and list membership so code generation
+must choose the operation appropriate to each collection. The mutable parameters
+are intentional even though the membership operations do not modify them. The Rust bootstrap
+regression compiles this file through the emitter and runs its main entry.
+The opt-in rust_codegen test takes explicit MAP_REG_COMPILER, MAP_REG_SOURCE,
+MAP_REG_RLIB, MAP_REG_DEPS, and MAP_REG_DIR paths and invokes rustc directly.
+
++++ faber
+@ public
+fn mutable_membership(mut map<string, signed> entries, string key) → bool {
+    return key ∈ entries and "alpha" ∈ entries and "absent" ∉ entries
+}
+
+@ public
+fn mutable_absence(mut map<string, signed> entries, string key) → bool {
+    return key ∉ entries
+}
+
+@ public
+fn value_membership(map<string, signed> entries, string key) → bool {
+    return key ∈ entries
+}
+
+@ public
+fn reference_membership(ref map<string, signed> entries, string key) → bool {
+    return key ∈ entries and "absent" ∉ entries
+}
+
+@ public
+fn numeric_membership(mut map<signed, signed> entries, signed key) → bool {
+    return key ∈ entries and 7 ∈ entries and 8 ∉ entries
+}
+
+@ public
+fn list_membership(list<signed> values, signed key) → bool {
+    return key ∈ values and 9 ∉ values
+}
+
+main {
+    mut map<string, signed> entries ← { "alpha": 1, "beta": 2 }
+    mut map<signed, signed> numbers ← empty
+    numbers[7] ← 10
+    let list<signed> values ← [2, 4, 6]
+
+    if ¬ mutable_membership(mut entries, "beta") or ¬ mutable_absence(mut entries, "missing") {
+        panic "mutable map membership mismatch"
+    }
+
+    if ¬ value_membership(entries, "alpha") or ¬ reference_membership(ref entries, "beta") or ¬ numeric_membership(mut numbers, 7) or ¬ list_membership(values, 4) {
+        panic "collection membership mismatch"
+    }
+}
+
++++ faber test
+import from "./map-membership" let subject
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+fn required_path(string key) → string {
+    let string path ↤ (process.read_env(key)) ⊥ ""
+
+    if ¬ path.starts_with("/") then panic "§ must be an absolute path"(key)
+
+    return path
+}
+
+fn run_checked(list<string> args) → void {
+    let _ result ← process.capture(args) ⊥ null
+    let signed status ↤ (value.get(result, "status")) ⊥ -1
+    let string stderr ↤ (value.get(result, "stderr")) ⊥ ""
+
+    if status ≢ 0 then panic "§ exited §: §"(args[0], status, stderr)
+}
+
+describe "map membership" {
+    test "mutable map named and literal keys" {
+        mut map<string, signed> entries ← { "alpha": 1, "beta": 2 }
+
+        assert subject.mutable_membership(mut entries, "beta")
+        assert ¬ subject.mutable_membership(mut entries, "missing")
+        assert subject.mutable_absence(mut entries, "missing")
+        assert ¬ subject.mutable_absence(mut entries, "alpha")
+        assert subject.value_membership(entries, "beta")
+        assert ¬ subject.value_membership(entries, "missing")
+        assert subject.reference_membership(ref entries, "alpha")
+        assert ¬ subject.reference_membership(ref entries, "missing")
+    }
+
+    test "numeric maps and lists retain their own membership" {
+        mut map<signed, signed> numbers ← empty
+        numbers[7] ← 10
+        let list<signed> values ← [2, 4, 6]
+
+        assert subject.numeric_membership(mut numbers, 7)
+        assert ¬ subject.numeric_membership(mut numbers, 8)
+        assert subject.list_membership(values, 4)
+        assert ¬ subject.list_membership(values, 9)
+    }
+
+    test "rust emitter compiles and executes map membership" only_in "rust_codegen" {
+        let string compiler ← required_path("MAP_REG_COMPILER")
+        let string source ← required_path("MAP_REG_SOURCE")
+        let string runtime ← required_path("MAP_REG_RLIB")
+        let string deps ← required_path("MAP_REG_DEPS")
+        let string root ← required_path("MAP_REG_DIR")
+        mut string dir ← ""
+
+        do { dir ← fs.create_temp_dir(root, "map-membership-") }
+        catch err { panic "cannot create Rust regression directory" }
+
+        let string generated ← "§/probe.rs"(dir)
+        let string binary ← "§/probe"(dir)
+        run_checked([compiler, "emit", "--target", "rust", source, "-o", generated])
+        let string rust ← fs.read_file<string>(generated) ⊥ ""
+
+        assert rust.contains(".contains_key(")
+        assert rust.contains(".contains(")
+        run_checked(["rustc", "--edition", "2024", generated, "--extern", "faber=§"(runtime), "-L", "dependency=§"(deps), "-o", binary])
+        run_checked([binary])
+    }
+}

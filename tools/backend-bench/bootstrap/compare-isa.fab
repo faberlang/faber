@@ -1,0 +1,124 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+Compare binary object emission from two ISA plugin executables on the same LIR
+fixtures. Each fixture runs with no and basic optimization for AArch64 Mach-O
+and x86-64 ELF. Capture child stdout as raw bytes, save both artifacts and
+stderr, and fail on a refusal, empty output, or any differing byte. A unique
+scratch directory keeps every run's evidence. With no fixture names, use all
+fourteen checked-in fixtures; optional trailing names select a subset.
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+class Result {
+    let signed status
+    let list<b8> output
+    let string stderr
+}
+
+@ public
+fn comparison_error(signed control_status, signed candidate_status, list<b8> control, list<b8> candidate) → string {
+    if control_status ≢ 0 or candidate_status ≢ 0 {
+        return "emitter refused or failed"
+    }
+    if control.length() ≡ 0 or candidate.length() ≡ 0 {
+        return "empty object"
+    }
+    if control ≢ candidate then return "object bytes differ"
+    return ""
+}
+
+@ public
+fn valid_fixture_name(string name) → bool {
+    return name ≢ "" and ¬ name.contains("/") and ¬ name.contains("\\") and ¬ name.contains("..")
+}
+
+fn capture(list<string> command) → Result ⇥ string {
+    do {
+        let value raw ← process.capture_with(command, process.CaptureOptions { raw ← true, timeout_ms ← 120000 })
+        let list<b8> errors ↤ (value.get(raw, "stderr")) ⊥ []
+        let string text ↤ errors ⊥ "invalid UTF-8 in stderr"
+        return Result { status ↤ (value.get(raw, "status")) ⊥ -1, output ↤ (value.get(raw, "stdout")) ⊥ [], stderr ← text }
+    }
+    catch err {
+        throw "cannot execute §"(command[0])
+    }
+}
+
+fn compare(string fixture, string arch, string opt, string control, string candidate, string destination) → void ⇥ string {
+    let Result baseline ← capture([control, "emit", "--arch", arch, "--opt", opt, fixture])
+    let Result actual ← capture([candidate, "emit", "--arch", arch, "--opt", opt, fixture])
+    do {
+        fs.write_bytes("§.control.o"(destination), baseline.output)
+        fs.write_bytes("§.candidate.o"(destination), actual.output)
+        fs.write_file("§.control.stderr"(destination), baseline.stderr)
+        fs.write_file("§.candidate.stderr"(destination), actual.stderr)
+    }
+    catch err {
+        throw "cannot save comparison output: §"(destination)
+    }
+    let string error ← comparison_error(baseline.status, actual.status, baseline.output, actual.output)
+    if error ≢ "" then throw "§: § (control status §, candidate status §); see saved stderr"(destination, error, baseline.status, actual.status)
+    console.out ⇇ "§ bytes=§ equal=true\n"(destination, actual.output.length())
+}
+
+main {
+    let list<string> args ← process.argv()
+    do {
+        if args.length() ≺ 4 then throw "usage: fsh compare.fab CANDIDATE CONTROL FIXTURE_DIR OUTPUT_PARENT [FIXTURE ...]"
+        if ¬ fs.is_regular(args[0]) or ¬ fs.is_regular(args[1]) or ¬ fs.is_directory(args[2]) or ¬ fs.is_directory(args[3]) {
+            throw "missing executable, fixture directory, or output parent"
+        }
+        let string dir ← fs.create_temp_dir(args[3], "isa-compare-")
+        console.out ⇇ "comparison: §\n"(dir)
+        mut list<string> fixtures ← ["abi-c-interop", "abi-large-frames", "abi-spilled-int", "abi-spilled-mixed", "add-checked", "atomic", "call-indirect-matrix", "float-ops", "fma", "func-addr-globals", "i128-edge-cases", "i128-ops", "scalar-int-ops", "v128"]
+        if args.length() ≻ 4 {
+            fixtures ← []
+            for exclusive args.length() let i {
+                if i ≽ 4 {
+                    fixtures.append(args[i])
+                }
+            }
+        }
+        for from fixtures let name {
+            if ¬ valid_fixture_name(name) then throw "invalid fixture name: §"(name)
+            let string fixture ← fs.join([args[2], "§.lir"(name)])
+            if ¬ fs.is_regular(fixture) then throw "fixture not found: §"(fixture)
+            for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+                for from ["none", "basic"] let opt {
+                    compare(fixture, arch, opt, args[1], args[0], fs.join([dir, "§-§-§"(name, arch, opt)]))
+                }
+            }
+        }
+    }
+    catch err {
+        console.err ⇇ "§\n"(err)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "./compare-isa" let subject
+
+describe "ISA object comparison" {
+    test "rejects failures, empty objects and changed bytes" {
+        assert subject.comparison_error(0, 0, |00 ff|, |00 ff|) ≡ ""
+        assert subject.comparison_error(1, 0, |00|, |00|) ≢ ""
+        assert subject.comparison_error(0, 2, |00|, |00|) ≢ ""
+        assert subject.comparison_error(0, 0, [], []) ≢ ""
+        assert subject.comparison_error(0, 0, |00 ff|, |00 fe|) ≢ ""
+    }
+    test "restricts fixture names to one path component" {
+        assert subject.valid_fixture_name("add-checked")
+        assert ¬ subject.valid_fixture_name("")
+        assert ¬ subject.valid_fixture_name("../fixture")
+        assert ¬ subject.valid_fixture_name("nested/fixture")
+        assert ¬ subject.valid_fixture_name("nested\\fixture")
+    }
+}

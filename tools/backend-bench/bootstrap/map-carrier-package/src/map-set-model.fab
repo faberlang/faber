@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A returned set has shared identity with a mutable alias in its owner module.
+
++++ faber
+@ public
+fn returned_set() → set<string> {
+    mut set<string> values ← empty
+    values.add("x")
+    mut set<string> alias ← values
+    alias.add("y")
+    return values
+}
+
+@ public
+fn add_to(mut set<string> values, string key) → void {
+    values.add(key)
+}
+
++++ faber test
+import from "./map-set-model" let model
+
+test "returned set retains alias mutation" {
+    let set<string> values ← model.returned_set()
+    let string key ← "y"
+    assert key ∈ values
+}

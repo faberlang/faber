@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This unrelated module uses an ordinary unaliased map and must not inherit a
+shared carrier decision from a disconnected package component.
+
++++ faber
+@ public
+fn unrelated(string key) → signed {
+    let map<string, signed> values ← { "x": 9 }
+    if key ∈ values then return values[key]
+    return -1
+}
+
++++ faber test
+import from "./map-unrelated" let cases
+
+test "unaliased local map" {
+    assert cases.unrelated("x") ≡ 9
+    assert cases.unrelated("missing") ≡ -1
+}

@@ -1,0 +1,172 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+Verify a Stage1 library emission without rewriting its Rust output. The caller
+provides absolute paths for Stage1, the Faber package, provider root, runtime
+rlib, and scratch parent, followed by the Rust crate name. Stage1 emits directly
+to a fresh scratch file. Rustc then compiles that unchanged file as a library
+against the supplied runtime and its Cargo dependency directory. An rlib in a
+\texttt{deps} directory uses that parent; otherwise a sibling \texttt{deps}
+directory takes precedence over its parent. Both commands run as
+argument vectors. Their stdout, stderr, status, and diagnostic header counts
+are retained in the scratch directory. A refusal or failed compile is a failed
+verification and its original diagnostic is kept.
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+@ public
+class DiagnosticCounts {
+    let signed errors
+    let signed warnings
+}
+
+@ public
+fn diagnostic_counts(string output) → DiagnosticCounts {
+    mut signed errors ← 0
+    mut signed warnings ← 0
+    for from output.split("\n") let line {
+        if line.starts_with("error[") or (line.starts_with("error:") and ¬ line.starts_with("error: aborting")) {
+            errors ↑
+        }
+        if line.starts_with("warning[") or (line.starts_with("warning:") and ¬ line.contains(" warnings emitted") and ¬ line.contains(" warning emitted")) {
+            warnings ↑
+        }
+    }
+    return DiagnosticCounts { errors ← errors, warnings ← warnings }
+}
+
+@ public
+fn valid_inputs(list<string> args) → bool {
+    if args.length() ≢ 6 then return false
+    for exclusive 5 let index {
+        if ¬ args[index].starts_with("/") then return false
+    }
+    return args[5].length() ≻ 0
+}
+
+@ public
+fn emit_arguments(list<string> args, string output) → list<string> {
+    return [args[0], "emit", "--target", "rust", "--library", "--library-home", args[2], "--no-ir-cache", "--output", output, args[1]]
+}
+
+@ public
+fn dependency_dir_for(string runtime, bool has_deps) → string {
+    let string parent ← fs.parent(runtime)
+    if fs.file_name(parent) ≡ "deps" then return parent
+    if has_deps then return fs.join([parent, "deps"])
+    return parent
+}
+
+@ public
+fn rustc_arguments(list<string> args, string source, string dir) → list<string> {
+    let string sibling_deps ← fs.join([fs.parent(args[3]), "deps"])
+    let string deps ← dependency_dir_for(args[3], fs.is_directory(sibling_deps))
+    return ["rustc", "--edition", "2024", "--crate-type", "lib", "--crate-name", args[5], "--extern", "faber=§"(args[3]), "-L", "dependency=§"(deps), "--out-dir", dir, source]
+}
+
+fn write_log(string path, string text) → void ⇥ string {
+    do {
+        fs.write_file(path, text)
+    }
+    catch err {
+        throw "cannot write log §"(path)
+    }
+}
+
+fn invoke(list<string> command, string prefix) → signed ⇥ string {
+    do {
+        let _ result ← process.capture(command)
+        let signed status ↤ (value.get(result, "status")) ⊥ -1
+        let string stdout ↤ (value.get(result, "stdout")) ⊥ ""
+        let string stderr ↤ (value.get(result, "stderr")) ⊥ ""
+        write_log("§.stdout"(prefix), stdout)
+        write_log("§.stderr"(prefix), stderr)
+        let DiagnosticCounts counts ← diagnostic_counts(stderr)
+        write_log("§.status"(prefix), "status §\nerrors §\nwarnings §\n"(status, counts.errors, counts.warnings))
+        console.out ⇇ "§: status §, errors §, warnings §\n"(prefix, status, counts.errors, counts.warnings)
+        return status
+    }
+    catch err {
+        throw "cannot execute or record §: §"(command[0], err)
+    }
+}
+
+fn verify(list<string> args) → signed ⇥ string {
+    if ¬ valid_inputs(args) then throw "usage: fsh verify-library.fab STAGE1 PACKAGE PROVIDER_ROOT RUNTIME_RLIB SCRATCH_PARENT CRATE_NAME (first five paths absolute)"
+    if ¬ fs.is_regular(args[0]) then throw "Stage1 is not a file: §"(args[0])
+    if ¬ fs.is_directory(args[1]) then throw "package is not a directory: §"(args[1])
+    if ¬ fs.is_directory(args[2]) then throw "provider root is not a directory: §"(args[2])
+    if ¬ fs.is_regular(args[3]) then throw "runtime rlib is not a file: §"(args[3])
+    if ¬ fs.is_directory(args[4]) then throw "scratch parent is not a directory: §"(args[4])
+    do {
+        let string dir ← fs.create_temp_dir(args[4], "verify-library-")
+        let string source ← fs.join([dir, "library.rs"])
+        console.out ⇇ "scratch: §\n"(dir)
+        let signed emit_status ← invoke(emit_arguments(args, source), fs.join([dir, "emit"]))
+        if emit_status ≢ 0 then return emit_status
+        if ¬ fs.is_regular(source) or fs.byte_length(source) ≡ 0 {
+            throw "Stage1 produced no Rust source"
+        }
+        return invoke(rustc_arguments(args, source, dir), fs.join([dir, "rustc"]))
+    }
+    catch err {
+        throw "verification failed: §"(err)
+    }
+}
+
+main {
+    do {
+        let signed status ← verify(process.argv())
+        if status ≢ 0 {
+            if status ≻ 0 and status ≺ 256 {
+                process.exit_process(status)
+            }
+            process.exit_process(1)
+        }
+    }
+    catch err {
+        console.err ⇇ "§\n"(err)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "./verify-library" let subject
+
+describe "library verification helpers" {
+    test "finds cargo dependencies for top-level and deps rlibs" {
+        assert subject.dependency_dir_for("/target/debug/libfaber.rlib", true) ≡ "/target/debug/deps"
+        assert subject.dependency_dir_for("/target/debug/deps/libfaber-hash.rlib", false) ≡ "/target/debug/deps"
+        assert subject.dependency_dir_for("/target/debug/deps/libfaber-hash.rlib", true) ≡ "/target/debug/deps"
+        assert subject.dependency_dir_for("/some/runtime/libfaber.rlib", false) ≡ "/some/runtime"
+    }
+    test "preserves paths with spaces in command arguments" {
+        let list<string> args ← ["/stage one", "/package path", "/provider root", "/runtime dir/libfaber.rlib", "/scratch root", "my_crate"]
+        let list<string> emit ← subject.emit_arguments(args, "/scratch root/generated.rs")
+        let list<string> rustc ← subject.rustc_arguments(args, "/scratch root/generated.rs", "/scratch root")
+        assert emit[0] ≡ "/stage one"
+        assert emit[6] ≡ "/provider root"
+        assert emit[9] ≡ "/scratch root/generated.rs"
+        assert emit[10] ≡ "/package path"
+        assert rustc[8] ≡ "faber=/runtime dir/libfaber.rlib"
+        assert rustc[10] ≡ "dependency=/runtime dir"
+        assert rustc[13] ≡ "/scratch root/generated.rs"
+    }
+    test "requires absolute paths and a crate name" {
+        assert subject.valid_inputs(["/stage one", "/package path", "/providers", "/runtime leaf.rlib", "/scratch", "my_crate"])
+        assert ¬ subject.valid_inputs(["relative", "/package", "/providers", "/runtime", "/scratch", "crate"])
+        assert ¬ subject.valid_inputs(["/stage", "/package", "/providers", "/runtime", "/scratch", ""])
+        assert ¬ subject.valid_inputs([])
+    }
+    test "counts diagnostics without counting rustc summaries" {
+        let subject.DiagnosticCounts counts ← subject.diagnostic_counts("error[E1234]: bad\nerror: cannot find crate\nerror: aborting due to 2 previous errors\nwarning[W0001]: test\nwarning: unused value\nwarning: 2 warnings emitted\n")
+        assert counts.errors ≡ 2
+        assert counts.warnings ≡ 2
+    }
+}

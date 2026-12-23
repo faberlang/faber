@@ -1,0 +1,53 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Scalar float byte fidelity}
+Run the same fixed bit patterns through the native Faber runner and generated
+Rust. Both conversion assignment and ordinary conversion must preserve the
+selected byte order for finite values, signed zero, infinities, and NaN payloads.
+The source bytes are the oracle, avoiding floating-point equality for NaNs.
+The u32 control also checks the explicit integer assignment path requested by
+the emitter regression.
+
++++ faber
+main {
+    let _ u_raw ← |78 56 34 12|
+    let u32 u_value ↤ u_raw via le
+    let list<b8, [4]> u_little ↤ u_value via le
+    let list<b8, [4]> u_big ↤ u_value via be
+    let _ u_ordinary_le ← u_value ↦ list<b8, [4]> via le
+    let _ u_ordinary_be ← u_value ↦ list<b8, [4]> via be
+    for range 0 ‥ 4 let i {
+        assert u_little[i] ↦ u8 ≡ u_raw[i] ↦ u8
+        assert u_big[i] ↦ u8 ≡ u_raw[3 - i] ↦ u8
+        assert u_ordinary_le[i] ↦ u8 ≡ u_raw[i] ↦ u8
+        assert u_ordinary_be[i] ↦ u8 ≡ u_raw[3 - i] ↦ u8
+    }
+    for from [|00 00 00 80|, |00 00 c0 3f|, |00 00 80 7f|, |00 00 80 ff|, |01 00 c0 7f|] let raw {
+        let f32 value ↤ raw via le
+        let list<b8, [4]> little ↤ value via le
+        let list<b8, [4]> big ↤ value via be
+        let _ ordinary_le ← value ↦ list<b8, [4]> via le
+        let _ ordinary_be ← value ↦ list<b8, [4]> via be
+        for range 0 ‥ 4 let i {
+            assert little[i] ↦ u8 ≡ raw[i] ↦ u8
+            assert big[i] ↦ u8 ≡ raw[3 - i] ↦ u8
+            assert ordinary_le[i] ↦ u8 ≡ raw[i] ↦ u8
+            assert ordinary_be[i] ↦ u8 ≡ raw[3 - i] ↦ u8
+        }
+    }
+    for from [|00 00 00 00 00 00 00 80|, |00 00 00 00 00 00 f8 3f|, |00 00 00 00 00 00 f0 7f|, |00 00 00 00 00 00 f0 ff|, |01 00 00 00 00 00 f8 7f|] let raw {
+        let f64 value ↤ raw via le
+        let list<b8, [8]> little ↤ value via le
+        let list<b8, [8]> big ↤ value via be
+        let _ ordinary_le ← value ↦ list<b8, [8]> via le
+        let _ ordinary_be ← value ↦ list<b8, [8]> via be
+        for range 0 ‥ 8 let i {
+            assert little[i] ↦ u8 ≡ raw[i] ↦ u8
+            assert big[i] ↦ u8 ≡ raw[7 - i] ↦ u8
+            assert ordinary_le[i] ↦ u8 ≡ raw[i] ↦ u8
+            assert ordinary_be[i] ↦ u8 ≡ raw[7 - i] ↦ u8
+        }
+    }
+}

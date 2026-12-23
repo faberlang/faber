@@ -1,0 +1,13 @@
+[package]
+name = "external-map"
+version = "0.1.0"
+edition = "balbus"
+[library]
+provider = "external_map"
+[paths]
+source = "src"
+[build]
+kind = "lib"
+targets = ["rust"]
+[locale]
+locale = "en"

@@ -250,6 +250,7 @@ fn write_ref_field_place_arg(
     arg: &HirExpression,
     payload_ty: TypeId,
     marker: Option<AccessMarker>,
+    shared_collection_carrier: bool,
 ) -> Result<bool, CodegenError> {
     fn field_chain_off_path(expr: &HirExpression) -> bool {
         match &expr.kind {
@@ -268,7 +269,13 @@ fn write_ref_field_place_arg(
     {
         return Ok(false);
     }
-    emitter.generate_narrowed_use(arg)?;
+    if shared_collection_carrier {
+        // A same-module shared collection parameter lends the Rc carrier, not
+        // the HashMap/HashSet behind a temporary RefCell borrow.
+        super::super::generate_postfix_receiver(emitter, arg)?;
+    } else {
+        emitter.generate_narrowed_use(arg)?;
+    }
     Ok(true)
 }
 
@@ -645,6 +652,9 @@ pub(in crate::expr) fn generate_direct_call_args_with_optional_params(
             } else {
                 write_access_prefix(emitter, marker);
                 let call_arg_ty = call_arg_payload_type(emitter.types, param_ty);
+                let shared_collection_carrier = param.inferred_borrow.is_none()
+                    && emitter.codegen.uses_shared_collection_handles()
+                    && crate::type_shape::type_id_is_shared_collection(call_arg_ty, emitter.types);
                 if let Some(store) =
                     super::super::exact_int::witness_argument_store(emitter, &arg.expr)
                     && emitter.peeled_witness_args.contains(&arg.expr.id)
@@ -654,7 +664,13 @@ pub(in crate::expr) fn generate_direct_call_args_with_optional_params(
                     super::super::exact_int::write_exact(emitter, store.source, false)?;
                 } else if write_mut_place_arg(emitter, &arg.expr, marker)? {
                     // Lent as the place itself, never as a clone.
-                } else if write_ref_field_place_arg(emitter, &arg.expr, call_arg_ty, marker)? {
+                } else if write_ref_field_place_arg(
+                    emitter,
+                    &arg.expr,
+                    call_arg_ty,
+                    marker,
+                    shared_collection_carrier,
+                )? {
                     // A shared borrow of a field chain lends the field itself.
                 } else if write_ref_lazy_const_set_arg(emitter, &arg.expr, marker) {
                     // A shared borrow of a LazyLock set lends `*__faber_const_...` directly.
