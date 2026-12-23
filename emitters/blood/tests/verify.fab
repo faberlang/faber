@@ -180,7 +180,7 @@ fn verify(string faber, string plugin, string blood, string root, string package
     }
 
     positive_group(faber, plugin, blood, root, package, env, [["preview", "empty", ""], ["preview", "branch", "7\n"], ["preview", "branch_else", "7\n"], ["preview", "collision", "42\n"], ["preview", "boundary", "9223372036854775807\n"], ["preview", "minimum", "-9223372036854775808\n"], ["preview", "explicit", "42\n"], ["preview", "boolean", "0\n"], ["preview", "example", "7\n"], ["preview", "sibling", "1\n"], ["preview", "negative", "-9223372036854775808\n"]])
-    positive_group(faber, plugin, blood, root, package, env, [["numeric", "sum", "153\n"], ["numeric", "mod", "1938697415\n"], ["numeric", "squares", "1513\n"], ["numeric", "split", "1513\n"], ["numeric", "width", "1\n"], ["numeric", "quotient", "-4\n"], ["numeric", "wide_remainder", "213\n"], ["numeric", "negative_divisor", "-7\n"]])
+    positive_group(faber, plugin, blood, root, package, env, [["numeric", "sum", "153\n"], ["numeric", "mod", "1938697415\n"], ["numeric", "squares", "1513\n"], ["numeric", "split", "1513\n"], ["numeric", "width", "1\n"], ["numeric", "quotient", "-4\n"], ["numeric", "wide_remainder", "213\n"], ["numeric", "negative_divisor", "-7\n"], ["numeric", "bounded_product", "-409\n"], ["numeric", "bounded_product_positive", "600\n"], ["numeric", "bounded_unsigned", "504\n"]])
     positive_group(faber, plugin, blood, root, package, env, [["conversions", "widen", "-2147483648\n"], ["conversions", "wrap", "251\n"], ["conversions", "saturate", "127\n"], ["conversions", "fallback", "7\n"], ["conversions", "in_range", "-128\n"], ["conversions", "below_signed", "7\n"], ["conversions", "above_unsigned", "7\n"], ["conversions", "negative_unsigned", "7\n"], ["conversions", "saturate_negative", "0\n"], ["conversions", "wrap_upper", "44\n"]])
     positive_group(faber, plugin, blood, root, package, env, [["ranges", "ascending", "7\n"], ["ranges", "inclusive", "7\n"], ["ranges", "descending", "7\n"], ["ranges", "filter", "7\n"], ["ranges", "single", "7\n"], ["ranges", "maximum", "7\n"], ["ranges", "continue", "7\n"], ["ranges", "nested", "7\n"], ["ranges", "while_first", "0\n"], ["ranges", "until_first", "0\n"], ["ranges", "guard_filter", "0\n"], ["ranges", "empty", "0\n"], ["ranges", "break", "0\n"]])
 
@@ -217,7 +217,7 @@ fn verify(string faber, string plugin, string blood, string root, string package
         negative(faber, plugin, root, env, "aggregates", "returned_view")
     }
 
-    for from ["add_overflow", "sub_overflow", "mul_overflow", "zero"] let name {
+    for from ["add_overflow", "sub_overflow", "mul_overflow", "zero", "bounded_product_zero"] let name {
         failing_edge(faber, plugin, blood, root, package, env, name)
     }
 

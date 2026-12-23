@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Policy dispatch bootstrap fixture}
+Two concrete policy witnesses select distinct branches. Rust library generation
+must specialize the called template before emitting it, and preserve both calls.
+Reproduce with \texttt{faber emit tools/backend-bench/bootstrap/policy\_dispatch.fab
+--target rust --library --no-ir-cache}; run the colocated behavior test with
+\texttt{faber test tools/backend-bench/bootstrap/policy\_dispatch.fab}.
+
++++ faber
+fn choose<via P ∈ [sum, max]>(signed value) → signed {
+    match P {
+        case sum then return value
+        case max then return value + 1
+    }
+}
+
+@ public
+fn selected() → signed {
+    return choose<via sum>(7) + choose<via max>(7)
+}
+
++++ faber test
+import from "./policy_dispatch" let { selected }
+
+describe "policy dispatch bootstrap" {
+    test "retains distinct concrete policy witnesses" {
+        assert selected() ≡ 15
+    }
+}
