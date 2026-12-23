@@ -2313,7 +2313,7 @@ pub(in crate::expr) fn generate_sink_into(
         Some(Type::Set(elem_ty)) => {
             emitter.generate_narrowed_use_mut(sink)?;
             emitter.writer.write(".insert(");
-            intrinsics::write_collection_element_as_type(emitter, item, elem_ty)?;
+            intrinsics::write_collection_insert_arg(emitter, item, elem_ty)?;
             emitter.writer.write(")");
             Ok(())
         }

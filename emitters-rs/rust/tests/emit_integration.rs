@@ -50,6 +50,66 @@ fn emit_from_faber(source: &str) -> Option<String> {
 }
 
 #[test]
+fn set_insert_preserves_owned_values_for_later_reads() {
+    let source = r#"+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    mut set<string> names ← empty
+    let string name ← "field"
+    names.add(name)
+    console.out ⇇ "§\n"(name)
+    names ⇇ name
+    console.out ⇇ "§\n"(name)
+    console.out ⇇ "§\n"(names.length())
+    mut set<signed> numbers ← empty
+    let signed n ← 7
+    numbers.add(n)
+    numbers ⇇ n
+    console.out ⇇ "§\n"(n)
+    mut set<string ∪ none> optional_names ← empty
+    let string value ← "optional"
+    optional_names.add(value)
+    optional_names ⇇ value
+    mut map<signed, string ∪ none> values ← empty
+    values.put(1, value)
+    console.out ⇇ "§\n"(value)
+    let string ∪ none maybe ← "present"
+    optional_names.add(maybe)
+    optional_names ⇇ maybe
+    if maybe ≢ null then console.out ⇇ "present\n"
+}
+"#;
+    let Some(hir) = prepare_hir(source) else {
+        return;
+    };
+    let built = faber_emit_rust::build::build_rust_document(&hir)
+        .expect("compile set insertion with later reads");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bin_path = dir.path().join("set-insert");
+    std::fs::write(&bin_path, &built.bytes).expect("write binary");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod binary");
+    }
+    let run = Command::new(&bin_path).output().expect("run binary");
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "field\nfield\n1\n7\noptional\npresent\n"
+    );
+}
+
+#[test]
 fn emits_finite_policy_dispatch_and_forwarding() {
     let Some(code) = emit_from_faber(
         r#"+++ toml
