@@ -61,6 +61,7 @@ fn capabilities_reports_protocol_v1_and_hir_schema() {
     assert_eq!(payload["supports_package"], true);
     assert_eq!(payload["supports_build"], true);
     assert_eq!(payload["distinct_build_verb"], true);
+    assert_eq!(payload["supports_emit_library"], true);
     assert_eq!(payload["library_output_extension"], "rlib");
     assert_eq!(payload["supports_run"], false);
     assert_eq!(payload["input_tiers"], serde_json::json!(["hir"]));

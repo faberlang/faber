@@ -413,9 +413,19 @@ pub fn emit_emitter_package(
             rust_console_sinks(&unit.artifact.resolver, &unit.interner, &unit.artifact.hir);
         let _used_imports = used_import_defs(&unit.artifact.resolved_uses);
 
+        let owned_hir;
+        let module_hir = if is_entry && options.omit_entry && unit.artifact.hir.entry.is_some() {
+            let mut cloned = unit.artifact.hir.clone();
+            cloned.entry = None;
+            owned_hir = cloned;
+            &owned_hir
+        } else {
+            &unit.artifact.hir
+        };
+
         let emitted = crate::generate_with_library_registry_test_selection_and_imports(
             ModuleGenerationRequest {
-                hir: &unit.artifact.hir,
+                hir: module_hir,
                 types: &unit.types,
                 interner: &unit.interner,
                 libraries: &unit.artifact.libraries,

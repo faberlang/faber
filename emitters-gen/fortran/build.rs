@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 const TARGET: &str = "fortran";
@@ -24,40 +24,56 @@ fn main() {
     let generated = if source_path.is_file() {
         let raw = fs::read_to_string(&source_path)
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", source_path.display()));
-        transform_generated(&raw, &source_path)
+        prepare_library(&raw, &source_path)
     } else if explicit_dir.is_some() {
         panic!(
             "missing Stage-1 generated emitter source {}; run `./scripta/generate-fab-emitters {TARGET}` first",
             source_path.display()
         );
     } else {
-        format!(
-            "fn generated_main() {{\n    let _ = faber::stdout::ewrite_raw(\"error: {TARGET} emitter was built without Stage-1 generation; run `./scripta/generate-fab-emitters {TARGET}`\\n\");\n    faber::trap::fail(\"missing Stage-1 generated emitter\");\n}}\n"
-        )
+        missing_stage1_stub()
     };
 
     fs::write(out_dir.join("generated.rs"), generated).expect("write generated.rs");
 }
 
-fn transform_generated(raw: &str, path: &std::path::Path) -> String {
-    let mut out = String::with_capacity(raw.len() + 32);
-    let mut renamed_main = false;
+fn prepare_library(raw: &str, path: &Path) -> String {
+    let mut out = String::with_capacity(raw.len());
     for line in raw.lines() {
         if line.trim_start().starts_with("#![allow(") {
             continue;
         }
-        if line == "fn main() {" && !renamed_main {
-            out.push_str("fn generated_main() {\n");
-            renamed_main = true;
-        } else {
-            out.push_str(line);
-            out.push('\n');
-        }
+        assert!(
+            line != "fn main() {",
+            "generated emitter library {} unexpectedly contained `fn main() {{`; emit with `--library`",
+            path.display()
+        );
+        out.push_str(line);
+        out.push('\n');
     }
-    assert!(
-        renamed_main,
-        "generated emitter {} did not contain top-level `fn main() {{`",
-        path.display()
-    );
     out
+}
+
+fn missing_stage1_stub() -> String {
+    format!(
+        "pub struct DocumentResult {{\n\
+             pub ok: bool,\n\
+             pub status: i64,\n\
+             pub output: String,\n\
+             pub refusal_json: String,\n\
+         }}\n\
+         \n\
+         pub fn capabilities_json() -> String {{\n\
+             String::new()\n\
+         }}\n\
+         \n\
+         pub fn emit_document(_document: String) -> DocumentResult {{\n\
+             DocumentResult {{\n\
+                 ok: false,\n\
+                 status: 69,\n\
+                 output: String::new(),\n\
+                 refusal_json: r#\"{{\"kind\":\"refusal\",\"category\":\"unavailable\",\"issue\":\"missing_stage1_emitter\",\"target\":\"{TARGET}\",\"shape\":\"build\",\"message\":\"{TARGET} emitter was built without Stage-1 generation; run `./scripta/generate-fab-emitters {TARGET}`\"}}\"#.to_string(),\n\
+             }}\n\
+         }}\n"
+    )
 }

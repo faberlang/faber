@@ -4,7 +4,7 @@ locale = "en"
 
 +++ faber
 # =============================================================================
-# faber-emit-wgsl — pure-Faber external emit plugin targeting WGSL
+# faber-emit-wgsl — pure-Faber emitter library & CLI targeting WGSL
 # =============================================================================
 
 import from "norma:console"
@@ -20,6 +20,64 @@ import from "./emit"
 import from "./fast_sexp"
 
 import from "./protocol"
+
+@ public
+class DocumentResult {
+    let bool ok
+    let signed status
+    let string output
+    let string refusal_json
+}
+
+@ public
+fn capabilities_json() → string {
+    return protocol.capabilities_json()
+}
+
+fn emit_parsed(fast_sexp.LoadResult parsed) → DocumentResult {
+    if ¬parsed.ok {
+        if parsed.err_stage ≡ "section" {
+            return DocumentResult {
+                ok ← false,
+                status ← 65,
+                output ← "",
+                refusal_json ← protocol.format_refusal("refusal", "section", "wgsl_section_error", "hir-section", parsed.err_msg)
+            }
+        }
+
+        return DocumentResult {
+            ok ← false,
+            status ← 65,
+            output ← "",
+            refusal_json ← protocol.format_refusal("refusal", "sexp", "wgsl_sexp_error", "hir-sexp", parsed.err_msg)
+        }
+    }
+
+    let sexp.Tree tree ← parsed.tree
+    let emit.EmitOutput res ← emit.emit_hir_tree(tree)
+
+    if ¬res.ok {
+        let string cat ← when res.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
+        return DocumentResult {
+            ok ← false,
+            status ← 2,
+            output ← "",
+            refusal_json ← protocol.format_refusal("refusal", cat, res.err_issue, res.err_shape, res.err_msg)
+        }
+    }
+
+    return DocumentResult {
+        ok ← true,
+        status ← 0,
+        output ← res.code,
+        refusal_json ← ""
+    }
+}
+
+@ public
+fn emit_document(string document) → DocumentResult {
+    return emit_parsed(fast_sexp.parse_document_text(document))
+}
 
 fn load_input(list<string> args) → fast_sexp.LoadResult {
     if args.length() ≽ 2 and args[1] ≢ "-" {
@@ -51,9 +109,9 @@ main {
 
     let string cmd ← args[0]
 
-    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+    if cmd ∈ ["capabilities", "--capabilities"] {
         do {
-            console.write_line(protocol.capabilities_json())
+            console.write_line(capabilities_json())
         }
         catch err {
             let _ ? ← err
@@ -68,30 +126,21 @@ main {
         process.exit_process(64)
     }
 
-    let fast_sexp.LoadResult parsed ← load_input(args)
+    let DocumentResult result ← emit_parsed(load_input(args))
 
-    if ¬parsed.ok {
-        if parsed.err_stage ≡ "section" {
-            protocol.write_refusal("refusal", "section", "wgsl_section_error", "hir-section", parsed.err_msg)
+    if ¬result.ok {
+        do {
+            console.warn_line(result.refusal_json)
         }
-        else {
-            protocol.write_refusal("refusal", "sexp", "wgsl_sexp_error", "hir-sexp", parsed.err_msg)
+        catch err {
+            let _ ? ← err
         }
 
-        process.exit_process(65)
-    }
-
-    let sexp.Tree tree ← parsed.tree
-    let emit.EmitOutput res ← emit.emit_hir_tree(tree)
-
-    if ¬res.ok {
-        let string cat ← when res.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
-        protocol.write_refusal("refusal", cat, res.err_issue, res.err_shape, res.err_msg)
-        process.exit_process(2)
+        process.exit_process(result.status)
     }
 
     do {
-        console.write_partial(res.code)
+        console.write_partial(result.output)
     }
     catch err {
         let _ ? ← err

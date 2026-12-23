@@ -1623,7 +1623,6 @@ fn start_runtime_response(
     inner.runtime_cancellation = Some(cancellation.clone());
     let responses = ResponseSender::new(Arc::clone(shared), cancellation.clone());
     if answer_builtin_echo_inline(inner, &request, &responses)
-        || answer_in_process_inline(inner, &request, &responses, &cancellation)
         || answer_leaf_pure_read_inline(inner, &request, &responses, &cancellation)
     {
         return Some(DeferredRuntimeResponse {
@@ -1682,29 +1681,6 @@ fn answer_builtin_echo_inline(
 /// under the held lock instead of re-locking. Returns `false` (having changed
 /// nothing) when the conversation is not a default-dispatch pure clock read,
 /// so `route_conversation` proceeds unchanged.
-/// Answer console/argv routes inline when an in-process session is active on
-/// the current thread, keeping I/O captured without spawning worker threads.
-fn answer_in_process_inline(
-    inner: &mut SermoInner,
-    request: &SermoRequest,
-    responses: &ResponseSender,
-    cancellation: &Cancellation,
-) -> bool {
-    if static_route(inner).is_some()
-        || is_builtin_route(&request.route)
-        || inner.host_dispatch.is_some()
-        || HOST_DISPATCH.get().is_some()
-        || !crate::in_process::intercepts_route(&request.route)
-    {
-        return false;
-    }
-    inner.answering_tier = Some(AnsweringTier::Host);
-    crate::in_process::serve_inline(request, cancellation, |status, data| {
-        responses.send_held_or_drop(inner, status, data);
-    });
-    true
-}
-
 fn answer_leaf_pure_read_inline(
     inner: &mut SermoInner,
     request: &SermoRequest,
@@ -1972,9 +1948,6 @@ impl HostDispatch for BuiltinRuntimeDispatch {
                 return Ok(());
             };
             let _ = crate::stdout::flush();
-            if crate::in_process::is_active() {
-                crate::in_process::exit(code);
-            }
             std::process::exit(code);
         }
         // Fallback if invoked directly: echo the opener then `Done`.

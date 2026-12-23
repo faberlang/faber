@@ -44,9 +44,6 @@ fn writer() -> MutexGuard<'static, BufWriter<File>> {
 
 /// Write formatted bytes to the shared buffered stdout without a newline.
 pub fn print(arguments: fmt::Arguments<'_>) {
-    if crate::in_process::try_write_stdout_fmt(arguments, false) {
-        return;
-    }
     if let Err(error) = writer().write_fmt(arguments) {
         panic!("failed printing to stdout: {error}");
     }
@@ -54,9 +51,6 @@ pub fn print(arguments: fmt::Arguments<'_>) {
 
 /// Write formatted bytes and a newline to the shared buffered stdout.
 pub fn println(arguments: fmt::Arguments<'_>) {
-    if crate::in_process::try_write_stdout_fmt(arguments, true) {
-        return;
-    }
     let mut output = writer();
     if let Err(error) = output
         .write_fmt(arguments)
@@ -68,9 +62,6 @@ pub fn println(arguments: fmt::Arguments<'_>) {
 
 /// Flush buffered stdout, returning any I/O error to the caller.
 pub fn flush() -> io::Result<()> {
-    if crate::in_process::is_active() {
-        return Ok(());
-    }
     writer().flush()
 }
 
@@ -78,9 +69,6 @@ pub fn flush() -> io::Result<()> {
 /// success only once the bytes reach the descriptor, so a deferred buffer
 /// failure cannot be discovered after the program has continued.
 pub fn write_raw(text: &str) -> io::Result<()> {
-    if crate::in_process::try_write_stdout_bytes(text.as_bytes()) {
-        return Ok(());
-    }
     let mut output = writer();
     output.write_all(text.as_bytes())?;
     output.flush()
@@ -90,9 +78,6 @@ pub fn write_raw(text: &str) -> io::Result<()> {
 /// to preserve stream order (the console `err` sink write), returning any
 /// I/O error to the caller.
 pub fn ewrite_raw(text: &str) -> io::Result<()> {
-    if crate::in_process::try_write_stderr_bytes(text.as_bytes()) {
-        return Ok(());
-    }
     let mut stdout = writer();
     let _ = stdout.flush();
     io::stderr().lock().write_all(text.as_bytes())
@@ -100,9 +85,6 @@ pub fn ewrite_raw(text: &str) -> io::Result<()> {
 
 /// Write formatted bytes to stderr, first flushing stdout to preserve stream order.
 pub fn eprint(arguments: fmt::Arguments<'_>) {
-    if crate::in_process::try_write_stderr_fmt(arguments, false) {
-        return;
-    }
     let mut stdout = writer();
     let _ = stdout.flush();
     if let Err(error) = io::stderr().lock().write_fmt(arguments) {
@@ -112,9 +94,6 @@ pub fn eprint(arguments: fmt::Arguments<'_>) {
 
 /// Write formatted bytes and a newline to stderr, first flushing stdout.
 pub fn eprintln(arguments: fmt::Arguments<'_>) {
-    if crate::in_process::try_write_stderr_fmt(arguments, true) {
-        return;
-    }
     let mut stdout = writer();
     let _ = stdout.flush();
     let mut output = io::stderr().lock();

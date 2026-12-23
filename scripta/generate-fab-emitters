@@ -58,7 +58,7 @@ def emit_one(faber: Path, out_dir: Path, target: str) -> tuple[str, bool, str]:
         return target, False, f"missing emitter package directory: {pkg_dir}"
     t0 = time.monotonic()
     res = subprocess.run(
-        [str(faber), "emit", "--target", "rust", str(pkg_dir)],
+        [str(faber), "emit", "--target", "rust", "--library", str(pkg_dir)],
         capture_output=True,
         text=True,
         encoding="utf-8",
