@@ -3050,8 +3050,9 @@ pub(super) fn conversion_source_needs_clone(
 fn is_numeric_type(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::Primitive(Primitive::Int | Primitive::Float)
-            | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
+        Type::Primitive(
+            Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float
+        ) | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
             | Type::ModularWord(_)
             | Type::RangedInt { .. }
     )

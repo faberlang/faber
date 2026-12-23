@@ -168,6 +168,22 @@ fn assert_matches_record(name: &str, code: &str, run: std::process::Output) {
     );
 }
 
+#[test]
+fn numeric_conversion_source_compiles_and_preserves_text_parsing() {
+    let Some((code, run)) = emit_and_run("numeric-conversion-source.fab") else {
+        return;
+    };
+    assert!(
+        !code.contains("l_value.parse::<"),
+        "integer values must not be parsed as text: {code}"
+    );
+    assert!(
+        code.contains(".parse::<i64>()"),
+        "text must still parse: {code}"
+    );
+    assert_matches_record("numeric-conversion-source.fab", &code, run);
+}
+
 /// A mut loop binder rebound inside a value closure gets a closure-private
 /// `Cell` (E0594 otherwise); a read-only capture of the same binder stays a
 /// plain move copy.
