@@ -787,3 +787,15 @@ fn newer_generation_with_older_timestamp_preserves_cache() {
     };
     assert_eq!(field(memory, "used_bytes"), &Reply::Int(222));
 }
+
+#[test]
+fn capability_route_reports_unavailable_without_provider() {
+    let error = crate::serve("faber:machine/capability", &[])
+        .expect("registered route")
+        .expect_err("missing provider must not fabricate a device");
+    assert_eq!(error.kind(), crate::error::LeafErrorKind::Unavailable);
+    let error = crate::serve("machina:capability", &[Arg::Int(1)])
+        .expect("registered route")
+        .expect_err("arguments must be rejected");
+    assert_eq!(error.kind(), crate::error::LeafErrorKind::InvalidArgument);
+}

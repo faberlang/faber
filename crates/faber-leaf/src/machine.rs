@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 const ROUTE: &str = "machina:specimen";
 
 /// Route names this leaf serves. Must match the `serve` match arms below.
-pub(crate) const ROUTES: &[&str] = &[ROUTE];
+pub(crate) const ROUTES: &[&str] = &[ROUTE, "machina:capability"];
 
 /// Maximum process rows in a rendered snapshot: 64.
 ///
@@ -233,9 +233,41 @@ pub fn is_route(route: &str) -> bool {
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
         "machina:specimen" => sample(args),
+        "machina:capability" => capability(args),
         _ => return None,
     };
     Some(result)
+}
+
+/// Host-supplied point-in-time device report. The host owns discovery and admission;
+/// the leaf does not link to any device backend.
+pub type DeviceProvider = fn() -> Result<Reply, LeafError>;
+
+static DEVICE_PROVIDER: Mutex<Option<DeviceProvider>> = Mutex::new(None);
+
+/// Install or remove the process-wide device capability provider.
+/// The host must coordinate changes with concurrent executions.
+pub fn install_device_provider(provider: Option<DeviceProvider>) {
+    *DEVICE_PROVIDER.lock().unwrap_or_else(|e| e.into_inner()) = provider;
+}
+
+fn capability(args: &[Arg]) -> Result<Reply, LeafError> {
+    const CAPABILITY: &str = "machina:capability";
+    if !args.is_empty() {
+        return Err(LeafError::invalid_argument(
+            CAPABILITY,
+            "expected no arguments",
+        ));
+    }
+    // Copy the function pointer before invoking host code; do not hold the lock across a probe.
+    let provider = *DEVICE_PROVIDER.lock().unwrap_or_else(|e| e.into_inner());
+    match provider {
+        Some(probe) => probe(),
+        None => Err(LeafError::unavailable(
+            CAPABILITY,
+            "device capability provider not installed",
+        )),
+    }
 }
 
 /// Separate cache-only reads from worker reads, then retain timed-out receivers for late success.
