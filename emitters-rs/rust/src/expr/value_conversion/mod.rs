@@ -146,9 +146,11 @@ pub(super) fn try_emit_into_value_conversion(
             } else {
                 emitter.expr(source)?;
             }
+            // Boxing reads each byte into a new value. Borrow the source so a
+            // local remains usable after the conversion.
             emitter
                 .writer
-                .write(".into_iter().map(|__b| __b as i64).collect::<Vec<i64>>())");
+                .write(".iter().map(|&__b| __b as i64).collect::<Vec<i64>>())");
             Ok(true)
         }
         // `inf` boxes exactly: `Valor::Numerus` when it fits `i64`, else
