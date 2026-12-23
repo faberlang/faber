@@ -19,9 +19,12 @@
 //! archive for the target triple and embeds it, so a release `faber`
 //! links native programs without a Rust toolchain.
 
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 // The nested-build env contract is shared with the lib-side unit tests that
@@ -124,9 +127,67 @@ fn emit_embedded_locale_table(locales: &[&str], out_dir: &Path) {
     generated.push_str("}\n");
 
     let target = out_dir.join("embedded_locale_table.rs");
-    fs::write(&target, generated).unwrap_or_else(|err| {
-        panic!("write {}: {err}", target.display());
-    });
+    write_if_changed(&target, generated.as_bytes());
+}
+
+struct Fnv1a64(u64);
+
+impl Fnv1a64 {
+    const fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 ^= u64::from(*byte);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    fn feed_len_bytes(&mut self, bytes: &[u8]) {
+        self.feed(&(bytes.len() as u64).to_le_bytes());
+        self.feed(bytes);
+    }
+
+    fn feed_file_contents(&mut self, path: &Path) {
+        self.feed_len_bytes(path.to_string_lossy().as_bytes());
+        if let Ok(bytes) = fs::read(path) {
+            self.feed_len_bytes(&bytes);
+        } else {
+            self.feed(&[0xff]);
+        }
+    }
+
+    fn feed_build_script_identity(&mut self) {
+        self.feed(b"build-script-v1");
+        if let Ok(exe) = env::current_exe()
+            && let Ok(meta) = fs::metadata(&exe)
+        {
+            self.feed(&meta.len().to_le_bytes());
+            if let Ok(modified) = meta.modified()
+                && let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH)
+            {
+                self.feed(&dur.as_nanos().to_le_bytes());
+            }
+        }
+    }
+
+    fn finish_hex(self) -> String {
+        format!("{:016x}", self.0)
+    }
+}
+
+fn write_if_changed(path: &Path, bytes: &[u8]) {
+    if let Ok(existing) = fs::read(path)
+        && existing == bytes
+    {
+        return;
+    }
+    fs::write(path, bytes).unwrap_or_else(|err| panic!("write {}: {err}", path.display()));
+}
+
+fn stamp_matches(stamp_path: &Path, expected: &str) -> bool {
+    fs::read_to_string(stamp_path).is_ok_and(|stored| stored == expected)
 }
 
 /// Embed the source commit in `FABER_BUILD_COMMIT` for binaries run outside a git checkout.
@@ -274,11 +335,10 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
     if env::var_os("FABER_VERIFY_ONLY").is_some()
         || env::var_os("CARGO_FEATURE_PREBUILT_CLIF_RUNTIME").is_none()
     {
-        fs::write(
+        write_if_changed(
             &generated,
-            "pub(crate) static PREBUILT_CLIF_RUNTIME: Option<(&str, &[u8])> = None;\n",
-        )
-        .unwrap_or_else(|err| panic!("write {}: {err}", generated.display()));
+            b"pub(crate) static PREBUILT_CLIF_RUNTIME: Option<(&str, &[u8])> = None;\n",
+        );
         return;
     }
     let repo_root = repo_root.canonicalize().unwrap_or_else(|err| {
@@ -290,6 +350,45 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
     println!("cargo:rerun-if-changed={}", manifest.display());
     let target = env::var("TARGET").expect("TARGET");
     let target_dir = out_dir.join("clif-runtime-target");
+    let archive_name = if target.contains("-windows-msvc") {
+        "faber_rt_clif.lib"
+    } else {
+        "libfaber_rt_clif.a"
+    };
+    let archive = target_dir.join(&target).join("release").join(archive_name);
+    let embedded_archive = if target.contains("-windows-msvc") {
+        out_dir.join("faber_rt_clif.sanitized.lib")
+    } else {
+        archive.clone()
+    };
+    let mut clif_hasher = Fnv1a64::new();
+    clif_hasher.feed_build_script_identity();
+    clif_hasher.feed_len_bytes(target.as_bytes());
+    let ambient = ambient_env();
+    for (k, v) in build_env::nested_runtime_env_for_target(&ambient, &target) {
+        clif_hasher.feed_len_bytes(k.as_bytes());
+        clif_hasher.feed_len_bytes(v.as_bytes());
+    }
+    let mut clif_files = Vec::new();
+    if clif_root.is_dir() {
+        collect_runtime_files(&clif_root, &mut clif_files);
+    }
+    clif_files.sort();
+    for file in &clif_files {
+        clif_hasher.feed_file_contents(file);
+    }
+    let workspace_lock = repo_root.join("Cargo.lock");
+    if workspace_lock.is_file() {
+        clif_hasher.feed_file_contents(&workspace_lock);
+    }
+    let clif_stamp = clif_hasher.finish_hex();
+    let clif_stamp_path = out_dir.join(".clif-runtime.stamp");
+    if stamp_matches(&clif_stamp_path, &clif_stamp)
+        && embedded_archive.is_file()
+        && generated.is_file()
+    {
+        return;
+    }
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let status = std::process::Command::new(cargo)
         .args(["build", "--release", "--locked", "--manifest-path"])
@@ -301,28 +400,19 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
         // the ambient RUSTFLAGS are removed so nothing else crosses it.
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .envs(build_env::nested_runtime_env_for_target(
-            &ambient_env(),
-            &target,
-        ))
+        .envs(build_env::nested_runtime_env_for_target(&ambient, &target))
         .status()
         .unwrap_or_else(|err| panic!("run cargo for the clif runtime archive: {err}"));
     assert!(
         status.success(),
         "building the clif runtime archive for {target} failed"
     );
-    let archive_name = if target.contains("-windows-msvc") {
-        "faber_rt_clif.lib"
-    } else {
-        "libfaber_rt_clif.a"
-    };
-    let archive = target_dir.join(&target).join("release").join(archive_name);
     assert!(
         archive.is_file(),
         "the clif runtime archive is missing at {}",
         archive.display()
     );
-    let embedded_archive = if target.contains("-windows-msvc") {
+    if target.contains("-windows-msvc") {
         // MSVC `lib.exe` writes full absolute `.o` paths into COFF `//` longnames,
         // and `cl.exe` records `.obj` / source paths in `.debug$S` (`S_OBJNAME`,
         // `S_ENVBLOCK`, string table) and `.file` symbols even without `/Zi`.
@@ -330,21 +420,15 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
         let mut bytes =
             fs::read(&archive).unwrap_or_else(|err| panic!("read {}: {err}", archive.display()));
         build_env::sanitize_coff_archive_paths(&mut bytes);
-        let sanitized = out_dir.join("faber_rt_clif.sanitized.lib");
-        fs::write(&sanitized, &bytes)
-            .unwrap_or_else(|err| panic!("write {}: {err}", sanitized.display()));
-        sanitized
-    } else {
-        archive
-    };
-    fs::write(
-        &generated,
-        format!(
-            "pub(crate) static PREBUILT_CLIF_RUNTIME: Option<(&str, &[u8])> = Some(({target:?}, include_bytes!({:?})));\n",
-            embedded_archive.to_str().expect("utf-8 archive path")
-        ),
-    )
-    .unwrap_or_else(|err| panic!("write {}: {err}", generated.display()));
+        fs::write(&embedded_archive, &bytes)
+            .unwrap_or_else(|err| panic!("write {}: {err}", embedded_archive.display()));
+    }
+    let generated_src = format!(
+        "pub(crate) static PREBUILT_CLIF_RUNTIME: Option<(&str, &[u8])> = Some(({target:?}, include_bytes!({:?})));\n",
+        embedded_archive.to_str().expect("utf-8 archive path")
+    );
+    write_if_changed(&generated, generated_src.as_bytes());
+    write_if_changed(&clif_stamp_path, clif_stamp.as_bytes());
 }
 
 /// Repository-relative roots whose files the binary carries. A root absent
@@ -422,7 +506,6 @@ fn embed_runtime(repo_root: &Path, out_dir: &Path) {
         ));
     }
     entries.sort_by(|a, b| a.0.cmp(&b.0));
-    let mut generated = String::from("static EMBEDDED_RUNTIME: &[(&str, &[u8])] = &[\n");
     for (relative, file) in &entries {
         let bytes = fs::read(file).unwrap_or_else(|err| {
             panic!("read {}: {err}", file.display());
@@ -431,24 +514,50 @@ fn embed_runtime(repo_root: &Path, out_dir: &Path) {
         feed(&[0]);
         feed(&(bytes.len() as u64).to_le_bytes());
         feed(&bytes);
-        writeln!(
-            generated,
-            "    ({relative:?}, include_bytes!({:?})),",
-            file.to_str().expect("utf-8 runtime path")
-        )
-        .expect("write to String");
     }
-    generated.push_str("];\n");
-    writeln!(
-        generated,
-        "const EMBEDDED_RUNTIME_DIGEST: &str = \"{digest:016x}\";"
-    )
-    .expect("write to String");
+    let digest_hex = format!("{digest:016x}");
+    let archive_path = out_dir.join("runtime_archive.bin.gz");
+    let archive_stamp = out_dir.join(".runtime-archive.stamp");
+    if !stamp_matches(&archive_stamp, &digest_hex) || !archive_path.is_file() {
+        let tmp_archive = out_dir.join(".runtime_archive.bin.gz.tmp");
+        let file = fs::File::create(&tmp_archive)
+            .unwrap_or_else(|err| panic!("create {}: {err}", tmp_archive.display()));
+        let mut gz = GzEncoder::new(std::io::BufWriter::new(file), Compression::new(3));
+        let count = u32::try_from(entries.len()).expect("embedded runtime entry count fits u32");
+        gz.write_all(&count.to_le_bytes())
+            .expect("write embedded runtime entry count");
+        for (relative, path) in &entries {
+            let bytes = fs::read(path).unwrap_or_else(|err| {
+                panic!("read {}: {err}", path.display());
+            });
+            let rel_bytes = relative.as_bytes();
+            let rel_len = u32::try_from(rel_bytes.len()).expect("relative path fits u32");
+            gz.write_all(&rel_len.to_le_bytes())
+                .expect("write embedded runtime path len");
+            gz.write_all(rel_bytes)
+                .expect("write embedded runtime path");
+            gz.write_all(&(bytes.len() as u64).to_le_bytes())
+                .expect("write embedded runtime payload len");
+            gz.write_all(&bytes)
+                .expect("write embedded runtime payload");
+        }
+        gz.finish().expect("finish embedded runtime gzip");
+        fs::rename(&tmp_archive, &archive_path).unwrap_or_else(|err| {
+            panic!(
+                "publish {} -> {}: {err}",
+                tmp_archive.display(),
+                archive_path.display()
+            )
+        });
+        write_if_changed(&archive_stamp, digest_hex.as_bytes());
+    }
 
+    let generated = format!(
+        "static EMBEDDED_RUNTIME_ARCHIVE_GZ: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/runtime_archive.bin.gz\"));\n\
+         const EMBEDDED_RUNTIME_DIGEST: &str = \"{digest_hex}\";\n"
+    );
     let target = out_dir.join("runtime_embedded.rs");
-    fs::write(&target, generated).unwrap_or_else(|err| {
-        panic!("write {}: {err}", target.display());
-    });
+    write_if_changed(&target, generated.as_bytes());
 }
 
 /// Precompile `lib/norma/src/**/*.fab` into `OUT_DIR/norma-precompiled/src`
@@ -465,17 +574,47 @@ fn precompile_embedded_norma(repo_root: &Path, out_dir: &Path) -> PathBuf {
         println!("cargo:rerun-if-changed={}", watched.display());
     }
     let src_dir = norma_root.join("src");
+    let mut watched_files = Vec::new();
     if src_dir.is_dir() {
-        let mut watched_files = Vec::new();
         collect_runtime_files(&src_dir, &mut watched_files);
-        for file in watched_files {
+        watched_files.sort();
+        for file in &watched_files {
             println!("cargo:rerun-if-changed={}", file.display());
         }
     }
     let en_pack_path = repo_root.join("locale/en/pack.toml");
+    let mut norma_hasher = Fnv1a64::new();
+    norma_hasher.feed_build_script_identity();
+    norma_hasher.feed_file_contents(&en_pack_path);
+    norma_hasher.feed_file_contents(&norma_root.join("faber.toml"));
+    norma_hasher.feed_file_contents(&norma_root.join("cista.toml"));
+    let mut norma_locale_files = Vec::new();
+    let norma_locale_dir = norma_root.join("locale");
+    if norma_locale_dir.is_dir() {
+        collect_runtime_files(&norma_locale_dir, &mut norma_locale_files);
+        norma_locale_files.sort();
+        for file in &norma_locale_files {
+            norma_hasher.feed_file_contents(file);
+        }
+    }
+    for file in &watched_files {
+        norma_hasher.feed_file_contents(file);
+    }
+    let norma_stamp = norma_hasher.finish_hex();
+    let norma_stamp_path = out_dir.join(".norma-precompiled.stamp");
+    let out_src = out_dir.join("norma-precompiled/src");
+    if stamp_matches(&norma_stamp_path, &norma_stamp)
+        && out_src.is_dir()
+        && fs::read_dir(&out_src)
+            .ok()
+            .and_then(|mut it| it.next())
+            .is_some()
+    {
+        return out_src;
+    }
+
     let en_pack = radix_semantic::locale::LocalePack::from_toml_path(&en_pack_path)
         .unwrap_or_else(|err| panic!("load English pack {}: {err}", en_pack_path.display()));
-    let out_src = out_dir.join("norma-precompiled/src");
     if out_src.exists() {
         fs::remove_dir_all(out_src.parent().expect("norma-precompiled dir"))
             .unwrap_or_else(|err| panic!("clear stamped norma dir: {err}"));
@@ -488,6 +627,7 @@ fn precompile_embedded_norma(repo_root: &Path, out_dir: &Path) -> PathBuf {
         &en_pack,
     )
     .unwrap_or_else(|err| panic!("precompile embedded lib/norma: {err}"));
+    write_if_changed(&norma_stamp_path, norma_stamp.as_bytes());
     println!(
         "cargo:warning=norma precompiled: {} modules, {} with +++ sexp mir",
         report.modules, report.mir_modules
@@ -552,9 +692,7 @@ fn embed_reference(corpus: &Path, out_dir: &Path) {
     .expect("write to String");
 
     let target = out_dir.join("reference_embedded.rs");
-    fs::write(&target, generated).unwrap_or_else(|err| {
-        panic!("write {}: {err}", target.display());
-    });
+    write_if_changed(&target, generated.as_bytes());
 }
 
 /// Write `grammar_embedded.rs`: `EMBEDDED_GRAMMAR_JSONL` from `grammar/sources/grammar.jsonl`.
@@ -568,9 +706,7 @@ fn embed_grammar(grammar_jsonl: &Path, out_dir: &Path) {
         canonical.to_str().expect("utf-8 grammar path")
     );
     let target = out_dir.join("grammar_embedded.rs");
-    fs::write(&target, generated).unwrap_or_else(|err| {
-        panic!("write {}: {err}", target.display());
-    });
+    write_if_changed(&target, generated.as_bytes());
 }
 
 fn collect_explaining_exempla(dir: &Path, files: &mut Vec<PathBuf>) {
@@ -619,6 +755,22 @@ fn compile_pack(locale_root: &Path, artifact_dir: &Path, locale: &str) {
             println!("cargo:rerun-if-changed={}", shard.display());
         }
     }
+    let dest = artifact_dir.join(format!("{locale}.pack.postcard"));
+    let stamp_path = artifact_dir.join(format!(".{locale}.stamp"));
+    let mut pack_hasher = Fnv1a64::new();
+    pack_hasher.feed_build_script_identity();
+    let mut pack_files = Vec::new();
+    if pack_dir.is_dir() {
+        collect_runtime_files(&pack_dir, &mut pack_files);
+        pack_files.sort();
+        for file in &pack_files {
+            pack_hasher.feed_file_contents(file);
+        }
+    }
+    let pack_stamp = pack_hasher.finish_hex();
+    if stamp_matches(&stamp_path, &pack_stamp) && dest.is_file() {
+        return;
+    }
     let pack = radix_semantic::locale::LocalePack::from_toml_path(&src).unwrap_or_else(|err| {
         let details = radix_semantic::locale::format_locale_pack_load_error(&err);
         panic!("reader pack {} failed validation: {details}", src.display());
@@ -626,10 +778,8 @@ fn compile_pack(locale_root: &Path, artifact_dir: &Path, locale: &str) {
     let bytes = postcard::to_allocvec(&pack.to_image()).unwrap_or_else(|err| {
         panic!("serialize pack image {locale}: {err}");
     });
-    let dest = artifact_dir.join(format!("{locale}.pack.postcard"));
-    fs::write(&dest, bytes).unwrap_or_else(|err| {
-        panic!("write {}: {err}", dest.display());
-    });
+    write_if_changed(&dest, &bytes);
+    write_if_changed(&stamp_path, pack_stamp.as_bytes());
 }
 
 /// Sorted `*.toml` diagnostic shards in `shard_dir`, matching the loader's read set.
@@ -680,5 +830,5 @@ fn embed_skills(root: &Path, out_dir: &Path) {
         .expect("write String");
     }
     generated.push_str("];\n");
-    fs::write(out_dir.join("skills_embedded.rs"), generated).expect("write embedded skills");
+    write_if_changed(&out_dir.join("skills_embedded.rs"), generated.as_bytes());
 }

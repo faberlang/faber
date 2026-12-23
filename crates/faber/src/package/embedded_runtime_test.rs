@@ -1,9 +1,23 @@
 use super::*;
+use std::sync::OnceLock;
+
+fn embedded_runtime_entries() -> &'static [(String, Vec<u8>)] {
+    static ENTRIES: OnceLock<Vec<(String, Vec<u8>)>> = OnceLock::new();
+    ENTRIES.get_or_init(|| {
+        let mut out = Vec::new();
+        for_each_embedded_runtime_entry(|relative, bytes| {
+            out.push((relative.to_owned(), bytes.to_vec()));
+            Ok(())
+        })
+        .expect("decode embedded runtime archive");
+        out
+    })
+}
 
 fn has(path: &str) -> bool {
-    EMBEDDED_RUNTIME
+    embedded_runtime_entries()
         .iter()
-        .any(|(relative, _)| *relative == path)
+        .any(|(relative, _)| relative == path)
 }
 
 /// The in-tree Rust runtime manifest. `build.rs` embeds a runtime root only
@@ -20,7 +34,7 @@ fn table_carries_runtime_and_host_abi_manifests() {
     );
     assert!(has("crates/radix-abi/Cargo.toml"));
     assert!(
-        EMBEDDED_RUNTIME
+        embedded_runtime_entries()
             .iter()
             .all(|(relative, _)| !relative.contains("/target/")
                 && !relative.contains("node_modules"))
@@ -94,7 +108,7 @@ fn embedded_root_materializes_once_and_matches_in_tree_sources() {
 /// workspace root (`[workspace]`) may inherit.
 #[test]
 fn embedded_manifests_inherit_nothing_from_the_radix_workspace() {
-    let offenders: Vec<&str> = EMBEDDED_RUNTIME
+    let offenders: Vec<&str> = embedded_runtime_entries()
         .iter()
         .filter(|(relative, _)| relative.ends_with("Cargo.toml"))
         .filter(|(_, bytes)| {
@@ -106,7 +120,7 @@ fn embedded_manifests_inherit_nothing_from_the_radix_workspace() {
             });
             inherits && !own_root
         })
-        .map(|(relative, _)| *relative)
+        .map(|(relative, _)| relative.as_str())
         .collect();
     assert!(
         offenders.is_empty(),
@@ -167,12 +181,12 @@ fn embedded_norma_src_entries_are_the_builds_stamped_copies() {
     stamped_norma_relatives(&stamped_root, &stamped_root, &mut stamped);
     stamped.sort();
 
-    let mut embedded: Vec<String> = EMBEDDED_RUNTIME
+    let mut embedded: Vec<String> = embedded_runtime_entries()
         .iter()
         .filter(|(relative, _)| {
             relative.starts_with("lib/norma/src/") && relative.ends_with(".fab")
         })
-        .map(|(relative, _)| (*relative).to_owned())
+        .map(|(relative, _)| relative.clone())
         .collect();
     embedded.sort();
     assert_eq!(
@@ -182,10 +196,10 @@ fn embedded_norma_src_entries_are_the_builds_stamped_copies() {
 
     let mut mir_entries = 0usize;
     for relative in &embedded {
-        let bytes = EMBEDDED_RUNTIME
+        let bytes = embedded_runtime_entries()
             .iter()
-            .find(|(entry, _)| *entry == relative.as_str())
-            .map(|(_, bytes)| *bytes)
+            .find(|(entry, _)| entry == relative)
+            .map(|(_, bytes)| bytes.as_slice())
             .expect("embedded norma entry");
         let stamped_bytes = fs::read(
             stamped_root.join(
@@ -220,10 +234,10 @@ fn embedded_norma_src_entries_are_the_builds_stamped_copies() {
     for name in ["console.fab", "fault.fab", "sink.fab", "value.fab"] {
         let relative = format!("lib/norma/src/{name}");
         let stamped_bytes = fs::read(stamped_root.join(name)).expect("read stamped norma copy");
-        let bytes = EMBEDDED_RUNTIME
+        let bytes = embedded_runtime_entries()
             .iter()
-            .find(|(entry, _)| *entry == relative.as_str())
-            .map(|(_, bytes)| *bytes)
+            .find(|(entry, _)| entry == &relative)
+            .map(|(_, bytes)| bytes.as_slice())
             .expect("embedded console-closure entry");
         assert!(
             contains_marker(bytes, HIR_STAMP_MARKER),

@@ -16,13 +16,15 @@
 //! Generated relative paths and the selected cache parent are trusted: this is not an archive
 //! extractor for untrusted input, nor does it confine symlinks already present in the cache.
 
+use flate2::read::GzDecoder;
 use std::fmt;
 use std::fs;
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-// `build.rs` supplies EMBEDDED_RUNTIME as path/byte pairs and EMBEDDED_RUNTIME_DIGEST as a key.
+// `build.rs` supplies EMBEDDED_RUNTIME_ARCHIVE_GZ (gzip-compressed framed archive)
+// and EMBEDDED_RUNTIME_DIGEST as the cache key.
 // Generated paths must be relative and remain beneath the extraction root when joined.
 include!(concat!(env!("OUT_DIR"), "/runtime_embedded.rs"));
 
@@ -175,6 +177,48 @@ fn discard_staging(staging: &Path) {
     fs::remove_dir_all(staging).ok();
 }
 
+/// Stream every `(relative_path, payload)` entry out of the compressed embedded runtime archive.
+fn for_each_embedded_runtime_entry(
+    mut visit: impl FnMut(&str, &[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut reader = io::BufReader::new(GzDecoder::new(EMBEDDED_RUNTIME_ARCHIVE_GZ));
+    let mut count_buf = [0u8; 4];
+    reader.read_exact(&mut count_buf)?;
+    let count = u32::from_le_bytes(count_buf);
+    let mut path_buf = Vec::new();
+    let mut payload_buf = Vec::new();
+    for _ in 0..count {
+        let mut path_len_buf = [0u8; 4];
+        reader.read_exact(&mut path_len_buf)?;
+        let path_len = usize::try_from(u32::from_le_bytes(path_len_buf)).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "embedded runtime path length overflow",
+            )
+        })?;
+        path_buf.resize(path_len, 0);
+        reader.read_exact(&mut path_buf)?;
+        let relative = std::str::from_utf8(&path_buf).map_err(|err| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("embedded runtime path is not UTF-8: {err}"),
+            )
+        })?;
+        let mut payload_len_buf = [0u8; 8];
+        reader.read_exact(&mut payload_len_buf)?;
+        let payload_len = usize::try_from(u64::from_le_bytes(payload_len_buf)).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "embedded runtime payload length overflow",
+            )
+        })?;
+        payload_buf.resize(payload_len, 0);
+        reader.read_exact(&mut payload_buf)?;
+        visit(relative, &payload_buf)?;
+    }
+    Ok(())
+}
+
 /// Write trusted generated paths verbatim and add the completion marker last.
 ///
 /// The caller owns this staging directory. Partial writes propagate an I/O error for caller
@@ -182,13 +226,13 @@ fn discard_staging(staging: &Path) {
 /// copied verbatim, and the marker contains the digest text without a newline. File permissions
 /// are left to filesystem defaults and the process umask; executable bits are not restored.
 fn write_table(dir: &Path) -> io::Result<()> {
-    for (relative, bytes) in EMBEDDED_RUNTIME {
+    for_each_embedded_runtime_entry(|relative, bytes| {
         let path = dir.join(relative);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&path, bytes)?;
-    }
+        fs::write(&path, bytes)
+    })?;
     fs::write(dir.join(COMPLETE_MARKER), EMBEDDED_RUNTIME_DIGEST)
 }
 
