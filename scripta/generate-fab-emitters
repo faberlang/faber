@@ -78,6 +78,16 @@ def emit_one(faber: Path, out_dir: Path, target: str) -> tuple[str, bool, str]:
         return target, False, f"exit {res.returncode} ({dt:.1f}s):\n{tail}"
     dest = out_dir / f"{target}.rs"
     content = res.stdout
+    if target == "norma":
+        lines = content.splitlines()
+        has_module = any(line.startswith("pub mod ") and line.rstrip().endswith(" {") for line in lines)
+        has_main = any(line.startswith(("fn main(", "pub fn main(")) for line in lines)
+        has_self_reexport = any(line.lstrip().startswith("pub use faber_gen_norma::") for line in lines)
+        if not has_module or has_main or has_self_reexport:
+            return target, False, (
+                "invalid generated Norma source; expected an exported module, no entry main "
+                "and no external Norma reexports; regenerate with the current faber-stage1"
+            )
     if target in DEFAULT_TARGETS and not any(
         line.lstrip().startswith("pub use faber_gen_norma::")
         for line in content.splitlines()
