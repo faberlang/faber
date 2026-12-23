@@ -632,10 +632,9 @@ fn write_struct_value_expr(
         // here copies the reference and fails E0308 against the `String`
         // field. Const-item struct literals lower to LazyLock runtime
         // initializers, so this promotion is not const-context-limited.
-        let is_str_source = matches!(
-            value.kind,
-            HirExpressionKind::Literal(HirLiteral::String(_))
-        ) || path_value_is_str_const(emitter, value);
+        let is_str_source = super::use_site_ownership(emitter, value)
+            == super::UseSiteOwnership::BorrowedText
+            || path_value_is_str_const(emitter, value);
         if is_str_source {
             super::literal::write_owned_text_suffix(emitter.writer);
             return Ok(());
