@@ -3,8 +3,9 @@
 //! Compiles single-file `+++ sexp hir` documents and multi-module `EmitterPackage`
 //! v1 transport directories into native executables or `.rlib` libraries:
 //! - Runtime-free crates compile directly with `rustc --edition 2021` (zero Cargo overhead).
-//! - Crates referencing `faber::` or `tokio::` generate a standalone Cargo crate
-//!   wired to the resolved `faber` Rust runtime crate and compile via `cargo build`.
+//! - Crates referencing `faber::` or `tokio::` pre-build `faber`/`tokio` once
+//!   into a content-hashed dependency cache and compile directly with parallel
+//!   `rustc --edition 2021 --extern ...` invocations.
 //! - Missing runtimes, unavailable toolchains, and compiler errors fail closed
 //!   with structured [`BuildError`] diagnostics (never silent fallbacks).
 

@@ -24,7 +24,7 @@
 //! Recipe cases reaching emission use disjoint `case_NNNN` directories under
 //! the suite workspace's `<target>/` (`suite_workspace`); each is cleared before use. One optional prepare command runs
 //! first in the shared workspace.
-//! At most four workers collect rows, which are restored to input order. Roundtrip instead runs
+//! Workers (bounded by `corpus_worker_count`) collect rows, which are restored to input order. Roundtrip instead runs
 //! sequentially in process. Stdout receives schema-1 case rows and a summary; the recipe path also
 //! writes a human summary to stderr. A completed run returns zero regardless of its verdicts; an
 //! empty, all-not-applicable or failing summary is still a completed run, and consumers read the
@@ -134,8 +134,8 @@ impl<'a> Paths<'a> {
 /// suite-step timeout; its launch or exit failure fails every applicable case without running it.
 /// No prepare command runs for an entirely inapplicable selection.
 ///
-/// Between one and four workers claim case indices, bounded by available parallelism and case
-/// count. Each owns its case directory; rows are sorted back into input order after joining.
+/// Workers (bounded by `corpus_worker_count`, available parallelism, and case count) claim case
+/// indices. Each owns its case directory; rows are sorted back into input order after joining.
 /// Tested rejections are relabeled before counting. Summary `build` time sums per-case recipe
 /// build durations, not elapsed wall time or product-build time. Every completed summary returns;
 /// verdicts, including failures or an entirely inapplicable selection, are read from its rows.
