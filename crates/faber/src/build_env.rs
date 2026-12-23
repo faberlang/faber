@@ -88,10 +88,34 @@ pub(crate) fn nested_runtime_env(ambient: &AmbientEnv) -> Vec<(String, String)> 
 
 /// Target-aware variant of [`nested_runtime_env`].
 ///
-/// On `*-windows-msvc` targets, MSVC `cl.exe` does not understand GCC/Clang's `-fdebug-prefix-map`
-/// / `-ffile-prefix-map` flags and instead trims source paths with `/d1trimfile:<prefix>`.
+/// On `*-windows-msvc` targets built on a Windows host, MSVC `cl.exe` does not understand
+/// GCC/Clang's `-fdebug-prefix-map` / `-ffile-prefix-map` flags and instead trims source paths
+/// with `/d1trimfile:<prefix>`.
+#[allow(dead_code)] // Exercised directly by unit tests; build.rs uses `nested_runtime_env_for_host_and_target`.
 pub(crate) fn nested_runtime_env_for_target(
     ambient: &AmbientEnv,
+    target: &str,
+) -> Vec<(String, String)> {
+    let host = if target.contains("-windows-msvc") {
+        target
+    } else {
+        ""
+    };
+    nested_runtime_env_for_host_and_target(ambient, host, target)
+}
+
+/// Host- and target-aware variant of [`nested_runtime_env`].
+///
+/// On `*-windows-msvc` targets:
+/// - Native Windows builds (`host` contains `-windows-`) use MSVC `cl.exe`, which trims
+///   Windows-native paths with `/d1trimfile:<prefix>`.
+/// - Cross-compiles from Unix (`host` does not contain `-windows-`) use `clang-cl` via
+///   `cargo-xwin`, which ignores `/d1trimfile:` on POSIX paths and bare `-f*-prefix-map=` flags,
+///   so prefix maps must be passed as `/clang:-fdebug-prefix-map=...` and
+///   `/clang:-ffile-prefix-map=...`.
+pub(crate) fn nested_runtime_env_for_host_and_target(
+    ambient: &AmbientEnv,
+    host: &str,
     target: &str,
 ) -> Vec<(String, String)> {
     let remaps = outer_remap_pairs(ambient);
@@ -99,11 +123,12 @@ pub(crate) fn nested_runtime_env_for_target(
         return Vec::new();
     }
     let is_msvc = target.contains("-windows-msvc");
+    let host_is_windows = host.contains("-windows-");
     let mut encoded_flags = Vec::new();
     let mut maps = String::new();
     for (old, new) in &remaps {
         encoded_flags.push(format!("--remap-path-prefix={old}={new}"));
-        if is_msvc {
+        if is_msvc && host_is_windows {
             // Only forward Windows-native prefixes (not MSYS `/d/...` or `\\?\...` forms) to `cl.exe`.
             if !old.starts_with(r"\\?\") && (old.contains(':') || old.contains('\\')) {
                 if !maps.is_empty() {
@@ -113,6 +138,26 @@ pub(crate) fn nested_runtime_env_for_target(
                     write!(&mut maps, "\"/d1trimfile:{old}\"").ok();
                 } else {
                     write!(&mut maps, "/d1trimfile:{old}").ok();
+                }
+            }
+        } else if is_msvc {
+            // `clang-cl` cross-compiling `*-windows-msvc` from Unix requires `/clang:` forwarding.
+            if !old.starts_with(r"\\?\") {
+                if !maps.is_empty() {
+                    maps.push(' ');
+                }
+                if old.contains(' ') || new.contains(' ') {
+                    write!(
+                        &mut maps,
+                        "\"/clang:-fdebug-prefix-map={old}={new}\" \"/clang:-ffile-prefix-map={old}={new}\""
+                    )
+                    .ok();
+                } else {
+                    write!(
+                        &mut maps,
+                        "/clang:-fdebug-prefix-map={old}={new} /clang:-ffile-prefix-map={old}={new}"
+                    )
+                    .ok();
                 }
             }
         } else {
@@ -135,15 +180,26 @@ pub(crate) fn nested_runtime_env_for_target(
         flags.push_str(&maps);
         flags
     };
+    // When cross-compiling `*-windows-msvc` from Unix with `clang-cl`, never put
+    // `/clang:` flags into global `CFLAGS` (cc-rs merges `CFLAGS` into host C
+    // builds such as `ring`/`zstd-sys` where Apple clang/GCC reject `/clang:`).
+    // `TARGET_CFLAGS` applies strictly to target C compilations.
+    let cflags_value = if is_msvc && !host_is_windows {
+        ambient
+            .cflags
+            .as_deref()
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    } else {
+        with_inherited(ambient.cflags.as_ref())
+    };
     vec![
         (
             "CARGO_ENCODED_RUSTFLAGS".to_string(),
             encoded_flags.join("\u{1f}"),
         ),
-        (
-            "CFLAGS".to_string(),
-            with_inherited(ambient.cflags.as_ref()),
-        ),
+        ("CFLAGS".to_string(), cflags_value),
         (
             "TARGET_CFLAGS".to_string(),
             with_inherited(ambient.target_cflags.as_ref()),

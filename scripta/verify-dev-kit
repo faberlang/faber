@@ -164,53 +164,70 @@ def write_minimal_package(root: Path, *, name: str, reader_locale: str | None, t
     )
 
 
-def positive_checks(prefix: Path, work: Path, version: str, manifest_text: str) -> None:
+def positive_checks(
+    prefix: Path,
+    work: Path,
+    version: str,
+    manifest_text: str,
+    *,
+    no_exec: bool = False,
+) -> None:
     binary = launcher_binary(prefix)
     env = clean_env(work)
 
     print("positive checks:")
 
-    result = run([str(binary), "--version"], env=env, cwd=work)
-    check(
-        "faber --version",
-        result.returncode == 0 and version in result.stdout,
-        detail=f"stdout={result.stdout.strip()!r} stderr={result.stderr.strip()!r}",
-    )
-
-    result = run([str(binary), "explain", "E0503"], env=env, cwd=work)
-    check(
-        "faber explain E0503 (embedded reader pack, en)",
-        result.returncode == 0 and "E0503" in result.stdout,
-        detail=f"stderr={result.stderr.strip()!r}",
-    )
-
-    for locale in EMBEDDED_LOCALES:
-        result = run(
-            [str(binary), "explain", "E0503", "--diagnostics-locale", locale],
-            env=env,
-            cwd=work,
-        )
+    if no_exec:
+        is_windows = binary.name.lower().endswith(".exe")
+        size = binary.stat().st_size if binary.is_file() else 0
+        mode_ok = is_windows or bool(binary.stat().st_mode & 0o111)
         check(
-            f"faber explain E0503 --diagnostics-locale {locale} (embedded)",
+            "launcher binary present and non-empty (exec skipped for cross-target)",
+            binary.is_file() and size > 0 and mode_ok,
+            detail=f"path={binary} size={size} mode={oct(binary.stat().st_mode & 0o777)}",
+        )
+    else:
+        result = run([str(binary), "--version"], env=env, cwd=work)
+        check(
+            "faber --version",
+            result.returncode == 0 and version in result.stdout,
+            detail=f"stdout={result.stdout.strip()!r} stderr={result.stderr.strip()!r}",
+        )
+
+        result = run([str(binary), "explain", "E0503"], env=env, cwd=work)
+        check(
+            "faber explain E0503 (embedded reader pack, en)",
             result.returncode == 0 and "E0503" in result.stdout,
             detail=f"stderr={result.stderr.strip()!r}",
         )
 
-    result = run([str(binary), "explain", "fn"], env=env, cwd=work)
-    check(
-        "faber explain fn (embedded reference)",
-        result.returncode == 0 and "fn" in result.stdout,
-        detail=f"stderr={result.stderr.strip()!r}",
-    )
+        for locale in EMBEDDED_LOCALES:
+            result = run(
+                [str(binary), "explain", "E0503", "--diagnostics-locale", locale],
+                env=env,
+                cwd=work,
+            )
+            check(
+                f"faber explain E0503 --diagnostics-locale {locale} (embedded)",
+                result.returncode == 0 and "E0503" in result.stdout,
+                detail=f"stderr={result.stderr.strip()!r}",
+            )
 
-    la_pkg = work / "packages" / "reader-la"
-    write_minimal_package(la_pkg, name="verify-reader-la", reader_locale="la", target="clif")
-    result = run([str(binary), "check", str(la_pkg)], env=env, cwd=work)
-    check(
-        "[reader] locale = \"la\" package check",
-        result.returncode == 0,
-        detail=f"stderr={result.stderr.strip()!r}",
-    )
+        result = run([str(binary), "explain", "fn"], env=env, cwd=work)
+        check(
+            "faber explain fn (embedded reference)",
+            result.returncode == 0 and "fn" in result.stdout,
+            detail=f"stderr={result.stderr.strip()!r}",
+        )
+
+        la_pkg = work / "packages" / "reader-la"
+        write_minimal_package(la_pkg, name="verify-reader-la", reader_locale="la", target="clif")
+        result = run([str(binary), "check", str(la_pkg)], env=env, cwd=work)
+        check(
+            "[reader] locale = \"la\" package check",
+            result.returncode == 0,
+            detail=f"stderr={result.stderr.strip()!r}",
+        )
 
     launcher_digest = sha256_file(binary)
     expected_launcher = parse_pack_digest(manifest_text, "launcher")
@@ -221,7 +238,7 @@ def positive_checks(prefix: Path, work: Path, version: str, manifest_text: str) 
     )
 
 
-def negative_checks(prefix: Path, work: Path) -> None:
+def negative_checks(prefix: Path, work: Path, *, no_exec: bool = False) -> None:
     print("negative checks:")
     env = clean_env(work)
 
@@ -239,6 +256,9 @@ def negative_checks(prefix: Path, work: Path) -> None:
         tampered_digest != expected_launcher,
         detail=f"manifest={expected_launcher} tampered={tampered_digest}",
     )
+
+    if no_exec:
+        return
 
     # A locale outside the embedded set fails closed with one next action.
     result = run(
@@ -269,6 +289,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--work", type=Path, help="Scratch directory (default: fresh temp dir)")
     parser.add_argument("--keep", action="store_true", help="Keep the scratch directory")
+    parser.add_argument(
+        "--no-exec",
+        action="store_true",
+        help="Validate payload layout and manifest digests without executing the launcher (for cross-target payloads)",
+    )
     return parser.parse_args()
 
 
@@ -311,8 +336,9 @@ def verify(args, payload, manifest_text, work):
     print(f"prefix: {prefix}")
     print(f"work: {work}")
 
-    positive_checks(prefix, work, args.version, manifest_text)
-    negative_checks(prefix, work)
+    no_exec = getattr(args, "no_exec", False)
+    positive_checks(prefix, work, args.version, manifest_text, no_exec=no_exec)
+    negative_checks(prefix, work, no_exec=no_exec)
 
     print()
     if FAILURES:

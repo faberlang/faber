@@ -25,12 +25,15 @@ class CheckReleaseBuildParity(unittest.TestCase):
         recipe = RECIPE.read_text(encoding="utf-8")
         self.assertEqual(PARITY.recipe_build_problems(recipe), [])
         features = "--features all-emitters,prebuilt-clif-runtime"
-        for occurrence, command in ((0, "zigbuild"), (1, "build")):
-            start = recipe.index(features)
-            if occurrence:
-                start = recipe.index(features, start + len(features))
-            broken = recipe[:start] + "--features emit-rust" + recipe[start + len(features):]
-            self.assertTrue(any(f"cargo {command}" in problem for problem in PARITY.recipe_build_problems(broken)))
+        pos = 0
+        for command in ("zigbuild", "xwin build", "build"):
+            start = recipe.index(features, pos)
+            pos = start + len(features)
+            broken = recipe[:start] + "--features emit-rust" + recipe[pos:]
+            self.assertTrue(
+                any(f"cargo {command}" in problem for problem in PARITY.recipe_build_problems(broken)),
+                f"expected parity check to catch broken {command}",
+            )
 
     def test_recipe_does_not_deny_warnings(self):
         recipe = RECIPE.read_text(encoding="utf-8")
