@@ -102,6 +102,7 @@ class WasmEmitter {
     mut bool has_cli_plan
     mut string entry_args_name
     mut list<ecli.CliCmdTarget> cli_cmds
+    mut fc.FragmentCacheConfig fragment_config
 
     fn select_unit(signed uid) → void {
         self.cur_unit ← uid
@@ -285,7 +286,7 @@ class WasmEmitter {
     }
 
     fn emit_all_bodies(signed entry_node) → void {
-        mut fc.FragmentCache cache ← fc.open_fragment_cache()
+        mut fc.FragmentCache cache ← fc.open_fragment_cache_with_config(self.fragment_config)
 
         if cache.enabled {
             self.emit_fn_decls_cached(mut cache)
@@ -302,7 +303,7 @@ class WasmEmitter {
         if self.has_err() then return
 
         for range 0 ‥ self.fn_decls.length() let i {
-            let es.FnDecl fd ← self.fn_decls[i]
+            let es.FnDecl fd ← copy self.fn_decls[i]
 
             if fd.is_exported {
                 self.emit_export_wrapper(fd)
@@ -404,7 +405,8 @@ class WasmEmitter {
             gb.mod.register_cli_imports()
         }
 
-        gb.push_work(0, u0.entry_node, [], [])
+        let signed entry_node ← u0.entry_node
+        gb.push_work(0, entry_node, [], [])
         gb.run_reachability()
         self.sync_from_graph(gb)
 
@@ -412,7 +414,7 @@ class WasmEmitter {
 
         self.pre_register_late_imports()
         eha.assign_final_fn_indices(self.mod, mut self.fn_decls)
-        self.emit_all_bodies(u0.entry_node)
+        self.emit_all_bodies(entry_node)
 
         if self.has_err() then return []
 
@@ -454,7 +456,7 @@ class WasmEmitter {
         mut list<fc.UnitFragSlot> slots ← ectrl.prepare_frag_slots(mut cache, self.units, self.fn_decls, sym_ctx_digest)
 
         for range 0 ‥ self.fn_decls.length() let i {
-            let es.FnDecl fd ← self.fn_decls[i]
+            let es.FnDecl fd ← copy self.fn_decls[i]
             let signed uid ← fd.unit_id
 
             if slots[uid].hit {
@@ -823,13 +825,19 @@ class WasmEmitter {
                 # Keep proven temporary two-integer pairs in two i64 locals (#245),
                 # evaluating constructor operands once in source order.
                 let pe.ElidedPair ep ← st.pair_analysis.admitted[adm_idx]
+                let signed init_expr_0 ← ep.init_expr_0
+                let signed init_slot_0 ← ep.init_slot_0
+                let signed init_expr_1 ← ep.init_expr_1
+                let signed init_slot_1 ← ep.init_slot_1
+                let string field_name_0 ← ep.field_name_0
+                let string field_name_1 ← ep.field_name_1
                 let signed loc0 ← st.alloc_local(-1, binary.VAL_I64)
                 let signed loc1 ← st.alloc_local(-1, binary.VAL_I64)
-                self.emit_expr(mut st, ep.init_expr_0)
-                st.local_set(when ep.init_slot_0 ≡ 0 then loc0 else loc1)
-                self.emit_expr(mut st, ep.init_expr_1)
-                st.local_set(when ep.init_slot_1 ≡ 0 then loc0 else loc1)
-                st.register_elided_pair(def_id, loc0, loc1, ep.field_name_0, ep.field_name_1)
+                self.emit_expr(mut st, init_expr_0)
+                st.local_set(when init_slot_0 ≡ 0 then loc0 else loc1)
+                self.emit_expr(mut st, init_expr_1)
+                st.local_set(when init_slot_1 ≡ 0 then loc0 else loc1)
+                st.register_elided_pair(def_id, loc0, loc1, field_name_0, field_name_1)
                 return
             }
         }
@@ -1352,7 +1360,7 @@ class WasmEmitter {
                 return
             }
 
-            let mb.StructMeta sm ← self.mod.structs[sidx]
+            let mb.StructMeta sm ← copy self.mod.structs[sidx]
             let string fname ← hir.atom_text(self.htree, fks[2])
             self.emit_expr(mut st, fks[1])
             mut es.EmitErr ferr ← es.new_emit_err()
@@ -1610,7 +1618,7 @@ class WasmEmitter {
             return
         }
 
-        let mb.StructMeta sm ← self.mod.structs[src_sidx]
+        let mb.StructMeta sm ← copy self.mod.structs[src_sidx]
         let signed name_def ← when hir.is_nil(self.htree, ks[2]) then -1 else hir.decode_def_id(self.htree, ks[2])
         let signed val_def ← when hir.is_nil(self.htree, ks[4]) then -1 else hir.decode_def_id(self.htree, ks[4])
         let signed src_loc ← st.alloc_local(-1, binary.VAL_I32)
@@ -1660,8 +1668,8 @@ class WasmEmitter {
             return
         }
 
-        let mb.StructMeta src_sm ← self.mod.structs[src_sidx]
-        let mb.StructMeta res_sm ← self.mod.structs[res_sidx]
+        let mb.StructMeta src_sm ← copy self.mod.structs[src_sidx]
+        let mb.StructMeta res_sm ← copy self.mod.structs[res_sidx]
         let signed val_def ← when hir.is_nil(self.htree, ks[2]) then -1 else hir.decode_def_id(self.htree, ks[2])
         let signed name_def ← ectrl.emit_map_fields_name_def(self.htree, ks)
 
@@ -1772,7 +1780,8 @@ class WasmEmitter {
         }
 
         if ev.is_vec_kind(ckind) {
-            let string ekind ← self.type_kind(ev.vec_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, cty))
+            let signed ety ← ev.vec_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, cty)
+            let string ekind ← self.type_kind(ety)
             self.emit_expr(mut st, iks[1])
             self.emit_vec_coords(mut st, ckind, iks[2])
             self.emit_expr(mut st, rhs_expr)
@@ -1781,7 +1790,8 @@ class WasmEmitter {
         }
 
         if eten.is_tensor_kind(ckind) {
-            let string ekind ← self.type_kind(eten.tensor_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, cty))
+            let signed ety ← eten.tensor_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, cty)
+            let string ekind ← self.type_kind(ety)
             self.emit_expr(mut st, iks[1])
             self.emit_tensor_idx_list(mut st, iks[2])
             self.emit_expr(mut st, rhs_expr)
@@ -1823,7 +1833,7 @@ class WasmEmitter {
             return
         }
 
-        let mb.StructMeta sm ← self.mod.structs[sidx]
+        let mb.StructMeta sm ← copy self.mod.structs[sidx]
         let signed slot ← es.find_string_idx(sm.field_names, fname)
 
         if slot ≺ 0 {
@@ -2255,7 +2265,7 @@ class WasmEmitter {
                     return
                 }
 
-                let mb.StructMeta sm ← self.mod.structs[sidx]
+                let mb.StructMeta sm ← copy self.mod.structs[sidx]
                 let string fname ← hir.string_atom_text(self.htree, hir.kid_at(self.htree, ks[2], 1))
                 let signed slot ← es.find_string_idx(sm.field_names, fname)
 
@@ -2299,7 +2309,7 @@ class WasmEmitter {
     }
 
     fn emit_const_decl(mut es.FnState st, signed cidx) → void {
-        let es.ConstDecl cd ← self.const_decls[cidx]
+        let es.ConstDecl cd ← copy self.const_decls[cidx]
         let signed prev_unit ← self.cur_unit
         self.select_unit(cd.unit_id)
         self.emit_expr(mut st, cd.expr_node)
@@ -3180,7 +3190,7 @@ class WasmEmitter {
         let signed local_idx ← eha.find_answer_fn(self.answer_routes, route_name)
 
         if local_idx ≽ 0 {
-            let es.FnDecl fd ← self.fn_decls[local_idx]
+            let es.FnDecl fd ← copy self.fn_decls[local_idx]
 
             if fd.param_types.length() ≡ 1 and opener_node ≽ 0 and ¬hir.is_nil(self.htree, opener_node) {
                 self.emit_direct_answer_opener(mut st, opener_node)
@@ -3387,7 +3397,7 @@ class WasmEmitter {
             return
         }
 
-        let es.FnDecl callee ← self.fn_decls[fi]
+        let es.FnDecl callee ← copy self.fn_decls[fi]
         self.emit_call_args_and_defaults(mut st, callee, args_node)
         ectrl.emit_call_finish(self.units, self.cur_unit, self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, mut self.mod, self.fn_decls[fi], res_ty_id)
     }
@@ -3497,7 +3507,7 @@ class WasmEmitter {
     }
 
     fn emit_variant_call(mut es.FnState st, signed sidx, list<signed> aks) → void {
-        let mb.StructMeta sm ← self.mod.structs[sidx]
+        let mb.StructMeta sm ← copy self.mod.structs[sidx]
         let list<signed> ordered ← ectrl.order_variant_call_args(self.htree, sm, aks)
 
         st.i32_const(sm.genus_id)
@@ -3743,7 +3753,7 @@ class WasmEmitter {
             return
         }
 
-        let es.FnDecl callee ← self.fn_decls[self.struct_methods[sm_idx].fn_decl_idx]
+        let es.FnDecl callee ← copy self.fn_decls[self.struct_methods[sm_idx].fn_decl_idx]
         self.emit_expr(mut st, recv)
         self.emit_struct_method_args(mut st, self.mod.structs[sidx], callee, mname, aks)
         self.emit_call_fn_decl(mut st, callee)
@@ -3761,7 +3771,7 @@ class WasmEmitter {
         }
 
         if impl_fdis.length() ≡ 1 {
-            let es.FnDecl callee ← self.fn_decls[impl_fdis[0]]
+            let es.FnDecl callee ← copy self.fn_decls[impl_fdis[0]]
             self.emit_expr(mut st, recv)
 
             for range 1 ‥ aks.length() let i {
@@ -3777,7 +3787,7 @@ class WasmEmitter {
             return
         }
 
-        let es.FnDecl first ← self.fn_decls[impl_fdis[0]]
+        let es.FnDecl first ← copy self.fn_decls[impl_fdis[0]]
         let signed recv_loc ← st.alloc_local(-1, binary.VAL_I32)
         self.emit_expr(mut st, recv)
         st.local_set(recv_loc)
@@ -3918,7 +3928,7 @@ class WasmEmitter {
     }
 
     fn emit_pending_closure(signed ci) → void {
-        let ec.PendingClosure pc ← self.pending_closures[ci]
+        let ec.PendingClosure pc ← copy self.pending_closures[ci]
         self.select_unit(pc.unit_id)
         self.policy_names ← pc.policy_names
         self.policy_values ← pc.policy_values
@@ -4172,7 +4182,7 @@ class WasmEmitter {
             return
         }
 
-        let es.FnDecl callee ← self.fn_decls[fi]
+        let es.FnDecl callee ← copy self.fn_decls[fi]
         self.emit_call_args_and_defaults(mut st, callee, args_node)
         ectrl.emit_call_finish(self.units, self.cur_unit, self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, mut self.mod, self.fn_decls[fi], res_ty_id)
     }
@@ -4238,7 +4248,8 @@ class WasmEmitter {
             self.emit_expr(mut st, val_node)
         }
         else {
-            self.emit_format_arg_text(mut st, val_node, ed.sink_display_kind(self.htree, self.type_nodes, mut self.resolved_types, vty, vkind))
+            let string dk ← ed.sink_display_kind(self.htree, self.type_nodes, mut self.resolved_types, vty, vkind)
+            self.emit_format_arg_text(mut st, val_node, dk)
         }
 
         if target_name ≡ "err" {
@@ -4649,7 +4660,7 @@ class WasmEmitter {
     }
 
     fn emit_struct_ctor_call(mut es.FnState st, signed sidx, signed fields_node, signed res_ty_id) → void {
-        let mb.StructMeta sm ← self.mod.structs[sidx]
+        let mb.StructMeta sm ← copy self.mod.structs[sidx]
         let list<signed> ordered_exprs ← eso.collect_ascribe_field_exprs(self.htree, sm, fields_node)
         let signed src_expr ← ea.find_struct_spread_source(self.htree, fields_node)
         mut signed src_loc ← -1
@@ -4779,7 +4790,7 @@ class WasmEmitter {
 
         if slot ≺ 0 then return
 
-        let mb.StructMeta sm ← self.mod.structs[sidx]
+        let mb.StructMeta sm ← copy self.mod.structs[sidx]
 
         self.emit_expr(mut st, obj_node)
         st.i32_const(slot)
@@ -4819,7 +4830,7 @@ class WasmEmitter {
         self.emit_expr(mut st, ks[1])
         let signed recv_loc ← eoc.emit_optchain_recv(mut st, self.mod, recv_is_opt, opt_loc, res_is_void)
 
-        let mb.StructMeta sm ← self.mod.structs[sidx]
+        let mb.StructMeta sm ← copy self.mod.structs[sidx]
         let signed fslot ← es.find_string_idx(sm.field_names, mname)
         let signed fn_ty_id ← when fslot ≽ 0 then ectrl.find_struct_fn_ty_id(self.struct_fn_sidx, self.struct_fn_slot, self.struct_fn_ty_id, sidx, fslot) else -1
 
@@ -4838,7 +4849,7 @@ class WasmEmitter {
 
         if fdi ≺ 0 then return
 
-        let es.FnDecl callee ← self.fn_decls[fdi]
+        let es.FnDecl callee ← copy self.fn_decls[fdi]
         let list<signed> aks ← hir.kids_or_empty(self.htree, args_node)
         st.local_get(recv_loc)
         self.emit_struct_method_args(mut st, sm, callee, mname, aks)
@@ -5720,6 +5731,7 @@ fn new_package_emitter(pkg.LoadedPackage loaded) → WasmEmitter {
         in_entry_block ← false,
         has_cli_plan ← false,
         entry_args_name ← "",
-        cli_cmds ← []
+        cli_cmds ← [],
+        fragment_config ← fc.disabled_fragment_config()
     }
 }

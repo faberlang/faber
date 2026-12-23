@@ -10,8 +10,6 @@ locale = "en"
 # HIR keywords statically without allocation, and reusing a single `list<b8>`
 # token buffer keeps peak RSS on medium multi-file packages well under 1 GB.
 
-import from "norma:emitter"
-
 import from "norma:sexp"
 
 class SectionSpan {
@@ -492,7 +490,7 @@ fn handle_marker_line(mut SectionScanState st, string line, signed line_start, s
     st.section_start ← next_pos
 
     if line ≡ "+++ toml" {
-        if st.count ≢ 1 then st.fallback ← true
+        if st.count ≢ 1 then throw "malformed IR section marker"
 
         return
     }
@@ -501,8 +499,7 @@ fn handle_marker_line(mut SectionScanState st, string line, signed line_start, s
         let list<string> words ← line.split(" ")
 
         if words.length() ≺ 3 or ¬ is_valid_ir_tier(words[2]) {
-            st.fallback ← true
-            return
+            throw "malformed IR section marker"
         }
 
         if words[2] ≡ "hir" {
@@ -515,8 +512,6 @@ fn handle_marker_line(mut SectionScanState st, string line, signed line_start, s
 
         return
     }
-
-    st.fallback ← true
 }
 
 fn finish_section_scan(SectionScanState st, ref list<b8> bs, signed n) → SectionSpan ⇥ string {
@@ -582,11 +577,5 @@ fn parse_sexp_range(ref list<b8> bs, signed start, signed end) → sexp.Tree ⇥
 fn parse_hir_tree(string document) → sexp.Tree ⇥ string {
     let ref list<b8> bs ← document.bytes()
     let SectionSpan span ← scan_hir_section(bs)
-
-    if ¬ span.fallback {
-        return parse_sexp_range(bs, span.start, span.end)
-    }
-
-    let string hir_section ← emitter.select_section(document, "hir")
-    return parse_sexp_range(hir_section.bytes(), 0, hir_section.bytes().length())
+    return parse_sexp_range(bs, span.start, span.end)
 }

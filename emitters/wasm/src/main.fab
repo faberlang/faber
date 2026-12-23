@@ -23,9 +23,159 @@ import from "./binary"
 
 import from "./emit"
 
+import from "./fragment_cache" let fc
+
 import from "./package" let pkg
 
 import from "./protocol"
+
+@ public
+class EmitResult {
+    let bool ok
+    let signed status
+    let list<b8> output
+    let string refusal_json
+}
+
+@ public
+fn capabilities_json() → string {
+    return protocol.capabilities_json()
+}
+
+fn refusal_result(signed status, string category, string issue, string shape, string message) → EmitResult {
+    return EmitResult {
+        ok ← false,
+        status ← status,
+        output ← [],
+        refusal_json ← protocol.format_refusal("refusal", category, issue, shape, message)
+    }
+}
+
+fn emit_loaded_package(pkg.LoadedPackage loaded, fc.FragmentCacheConfig frag_cfg) → EmitResult {
+    mut emit.WasmEmitter em ← emit.new_package_emitter(loaded)
+    em.fragment_config ← frag_cfg
+    let list<signed> wasm_bytes ← em.emit_package()
+
+    if em.has_err() {
+        let string cat ← when em.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
+        return refusal_result(2, cat, em.err_issue, em.err_shape, em.err_msg)
+    }
+
+    return EmitResult {
+        ok ← true,
+        status ← 0,
+        output ← binary.to_b8_list(wasm_bytes),
+        refusal_json ← ""
+    }
+}
+
+@ public
+fn emit_document_with_cache(
+    string document,
+    string cache_dir,
+    string stage_dir,
+    signed max_stage_bytes,
+    string stats_file,
+    string temp_suffix
+) → EmitResult {
+    let fc.FragmentCacheConfig frag_cfg ← fc.FragmentCacheConfig {
+        cache_dir ← cache_dir,
+        stage_dir ← stage_dir,
+        max_stage_bytes ← max_stage_bytes,
+        stats_file ← stats_file,
+        temp_suffix ← temp_suffix
+    }
+
+    do {
+        let pkg.LoadedPackage loaded ← pkg.load_single_document(document)
+        return emit_loaded_package(loaded, frag_cfg)
+    }
+    catch err {
+        return refusal_result(65, "unsupported", "wasm_schema_error", "hir", err)
+    }
+}
+
+@ public
+fn emit_document(string document) → EmitResult {
+    return emit_document_with_cache(document, "", "", 0, "", "")
+}
+
+@ public
+fn emit_package_dir_with_cache(
+    string dir,
+    string cache_dir,
+    string stage_dir,
+    signed max_stage_bytes,
+    string stats_file,
+    string temp_suffix
+) → EmitResult {
+    let fc.FragmentCacheConfig frag_cfg ← fc.FragmentCacheConfig {
+        cache_dir ← cache_dir,
+        stage_dir ← stage_dir,
+        max_stage_bytes ← max_stage_bytes,
+        stats_file ← stats_file,
+        temp_suffix ← temp_suffix
+    }
+
+    do {
+        let pkg.LoadedPackage loaded ← pkg.load_package_dir(dir)
+        return emit_loaded_package(loaded, frag_cfg)
+    }
+    catch err {
+        return refusal_result(65, "unsupported", "wasm_package_error", "package", err)
+    }
+}
+
+@ public
+fn emit_package_dir(string dir) → EmitResult {
+    return emit_package_dir_with_cache(dir, "", "", 0, "", "")
+}
+
+fn read_fragment_config_from_env() → fc.FragmentCacheConfig {
+    let string ∪ none dir_opt ← process.read_env("FABER_WASM_FRAGMENT_CACHE_DIR")
+    let string ∪ none stage_opt ← process.read_env("FABER_WASM_FRAGMENT_STAGE_DIR")
+    mut string cache_dir ← ""
+
+    if dir_opt ⊭ none {
+        let string dir ↤ dir_opt
+        cache_dir ← dir
+    }
+
+    mut string stage_dir ← ""
+
+    if stage_opt ⊭ none {
+        let string sd ↤ stage_opt
+        stage_dir ← sd
+    }
+
+    mut signed max_stage_bytes ← 0
+    let string ∪ none cap_opt ← process.read_env("FABER_WASM_FRAGMENT_MAX_STAGE_BYTES")
+
+    if cap_opt ⊭ none {
+        let string raw_cap ↤ cap_opt
+        let signed parsed ↤ raw_cap ⊥ 0
+
+        if parsed ≻ 0 {
+            max_stage_bytes ← parsed
+        }
+    }
+
+    mut string stats_file ← ""
+    let string ∪ none stats_opt ← process.read_env("FABER_WASM_FRAGMENT_STATS_FILE")
+
+    if stats_opt ⊭ none {
+        let string sf ↤ stats_opt
+        stats_file ← sf
+    }
+
+    return fc.FragmentCacheConfig {
+        cache_dir ← cache_dir,
+        stage_dir ← stage_dir,
+        max_stage_bytes ← max_stage_bytes,
+        stats_file ← stats_file,
+        temp_suffix ← "§"(process.pid())
+    }
+}
 
 fn load_input(list<string> args) → pkg.LoadedPackage {
     if args.length() ≽ 2 and args[1] ≢ "-" {
@@ -82,9 +232,9 @@ main {
 
     let string cmd ← args[0]
 
-    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+    if cmd ∈ ["capabilities", "--capabilities"] {
         do {
-            console.write_line(protocol.capabilities_json())
+            console.write_line(capabilities_json())
         }
         catch err {
             let _ ? ← err
@@ -122,17 +272,21 @@ main {
     }
 
     let pkg.LoadedPackage loaded ← load_input(args)
-    let emit.WasmEmitter em ← emit.new_package_emitter(loaded)
-    let list<signed> wasm_bytes ← em.emit_package()
+    let EmitResult result ← emit_loaded_package(loaded, read_fragment_config_from_env())
 
-    if em.has_err() {
-        let string cat ← when em.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
-        protocol.write_refusal("refusal", cat, em.err_issue, em.err_shape, em.err_msg)
-        process.exit_process(2)
+    if ¬result.ok {
+        do {
+            console.warn_line(result.refusal_json)
+        }
+        catch err {
+            let _ ? ← err
+        }
+
+        process.exit_process(result.status)
     }
 
     do {
-        console.write_bytes(binary.to_b8_list(wasm_bytes))
+        console.write_bytes(result.output)
     }
     catch err {
         let _ ? ← err

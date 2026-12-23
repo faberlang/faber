@@ -46,7 +46,7 @@ fn json_escape(string s) → string {
     mut string out ← "\""
 
     for from raw let b {
-        let signed c ← b ↦ signed
+        let signed c ← (b ↦ u8) ↦ signed
 
         if c ≡ 34 {
             out ← out + "\\\""
@@ -290,7 +290,7 @@ fn ensure_cmd_args_param(mut eg.GraphBuilder gb, signed target_uid, signed fn_de
     let signed fi ← gb.find_fn_key(target_uid, fn_def_id, "")
 
     if fi ≽ 0 {
-        let es.FnDecl fd ← gb.fn_decls[fi]
+        let es.FnDecl fd ← copy gb.fn_decls[fi]
         mut bool found ← false
 
         for from fd.param_defs let pd {
@@ -420,7 +420,7 @@ fn emit_cli_struct_ctor(
         return
     }
 
-    let mb.StructMeta sm ← mod.structs[sidx]
+    let mb.StructMeta sm ← copy mod.structs[sidx]
     st.i32_const(sm.genus_id)
 
     for range 0 ‥ sm.field_names.length() let i {

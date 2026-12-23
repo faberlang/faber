@@ -714,6 +714,7 @@ dependencies = [
  "faber-emitter-api",
  "faber-gen-fortran",
  "faber-gen-haskell",
+ "faber-gen-wasm",
  "faber-gen-wgsl",
 ]
 
@@ -1013,6 +1014,14 @@ dependencies = [
 
 [[package]]
 name = "faber-gen-haskell"
+version = "1.42.0"
+dependencies = [
+ "faber-emitter-api",
+ "faber-rt-rust",
+]
+
+[[package]]
+name = "faber-gen-wasm"
 version = "1.42.0"
 dependencies = [
  "faber-emitter-api",

@@ -31,6 +31,7 @@ faber-emit-swift = { path = "../../emitters-rs/swift", optional = true }
 faber-emit-ts = { path = "../../emitters-rs/ts", optional = true }
 faber-gen-fortran = { path = "../../emitters-gen/fortran", optional = true }
 faber-gen-haskell = { path = "../../emitters-gen/haskell", optional = true }
+faber-gen-wasm = { path = "../../emitters-gen/wasm", optional = true }
 faber-gen-wgsl = { path = "../../emitters-gen/wgsl", optional = true }
 
 [features]
@@ -50,6 +51,7 @@ emit-swift = ["dep:faber-emit-swift"]
 emit-ts = ["dep:faber-emit-ts"]
 emit-fortran = ["dep:faber-gen-fortran"]
 emit-haskell = ["dep:faber-gen-haskell"]
+emit-wasm = ["dep:faber-gen-wasm"]
 emit-wgsl = ["dep:faber-gen-wgsl"]
 all-rs-emitters = [
     "emit-amd",
@@ -66,6 +68,7 @@ all-rs-emitters = [
 all-fab-emitters = [
     "emit-fortran",
     "emit-haskell",
+    "emit-wasm",
     "emit-wgsl",
 ]
 all-emitters = ["all-rs-emitters", "all-fab-emitters"]

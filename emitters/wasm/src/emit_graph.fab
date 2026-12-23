@@ -606,13 +606,13 @@ class GraphBuilder {
 
         if self.find_fn_key(target_uid, fn_def_id, pkey) ≽ 0 then return true
 
-        let ug.UnitInfo u ← self.units[target_uid]
+        let ug.UnitInfo u ← copy self.units[target_uid]
 
         for from u.fn_items let ref {
             if ref.def_id ≡ fn_def_id {
                 let signed prev_unit ← self.cur_unit
-                let list<string> saved_names ← self.policy_names
-                let list<string> saved_values ← self.policy_values
+                let list<string> saved_names ← copy self.policy_names
+                let list<string> saved_values ← copy self.policy_values
                 let string saved_key ← self.policy_key
                 self.policy_names ← pnames
                 self.policy_values ← pvals
@@ -637,7 +637,7 @@ class GraphBuilder {
     fn ensure_fn_by_name_policy(signed target_uid, string name, list<string> call_args) → bool {
         if target_uid ≺ 0 then return false
 
-        let ug.UnitInfo u ← self.units[target_uid]
+        let ug.UnitInfo u ← copy self.units[target_uid]
 
         for from u.fn_items let ref {
             if ref.name ≡ name then return self.ensure_fn_in_unit_policy(target_uid, ref.def_id, call_args)
@@ -652,7 +652,7 @@ class GraphBuilder {
         let signed sidx ← self.find_sel_import_idx(uid, def_id)
 
         if sidx ≽ 0 {
-            let ug.UnitImportSel sel ← self.units[uid].sel_imports[sidx]
+            let ug.UnitImportSel sel ← copy self.units[uid].sel_imports[sidx]
             let bool ? ← self.ensure_fn_by_name_policy(sel.target_unit, sel.exported_name, call_args)
         }
     }
@@ -666,7 +666,7 @@ class GraphBuilder {
 
         if self.find_const(target_uid, const_def_id) ≽ 0 then return true
 
-        let ug.UnitInfo u ← self.units[target_uid]
+        let ug.UnitInfo u ← copy self.units[target_uid]
 
         for from u.const_items let ref {
             if ref.def_id ≡ const_def_id {
@@ -686,7 +686,7 @@ class GraphBuilder {
 
         if self.find_const_by_name(target_uid, name) ≽ 0 then return true
 
-        let ug.UnitInfo u ← self.units[target_uid]
+        let ug.UnitInfo u ← copy self.units[target_uid]
 
         for from u.const_items let ref {
             if ref.name ≡ name then return self.ensure_const_in_unit(target_uid, ref.def_id)
@@ -701,7 +701,7 @@ class GraphBuilder {
         let signed sidx ← self.find_sel_import_idx(uid, def_id)
 
         if sidx ≽ 0 {
-            let ug.UnitImportSel sel ← self.units[uid].sel_imports[sidx]
+            let ug.UnitImportSel sel ← copy self.units[uid].sel_imports[sidx]
             let bool ? ← self.ensure_const_by_name(sel.target_unit, sel.exported_name)
         }
     }
@@ -772,7 +772,7 @@ class GraphBuilder {
 
         if self.struct_methods[sm_idx].fn_decl_idx ≽ 0 then return
 
-        let es.StructMethod sm ← self.struct_methods[sm_idx]
+        let es.StructMethod sm ← copy self.struct_methods[sm_idx]
         let signed prev_unit ← self.cur_unit
         self.select_unit(sm.unit_id)
         let list<signed> ks ← hir.kids_or_empty(self.htree, sm.payload_node)
@@ -903,7 +903,7 @@ class GraphBuilder {
             self.mod.register_aggregate_imports()
 
             for range 0 ‥ self.iface_impls.length() let i {
-                let es.StructIfaceImpl imp ← self.iface_impls[i]
+                let es.StructIfaceImpl imp ← copy self.iface_impls[i]
 
                 if imp.iface_unit ≡ self.cur_unit and imp.iface_def_id ≡ iface_def {
                     self.ensure_struct_method(self.find_struct_method_idx(imp.sidx, mname))

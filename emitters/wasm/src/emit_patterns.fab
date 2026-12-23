@@ -381,7 +381,7 @@ fn emit_variant_pattern_cond(
         return
     }
 
-    let mb.StructMeta sm ← mod.structs[sidx]
+    let mb.StructMeta sm ← copy mod.structs[sidx]
     st.local_get(subj_loc)
     st.call(mod.imp_genus_id)
     st.i32_const(sm.genus_id)
@@ -641,7 +641,7 @@ fn emit_variant_pattern_bindings(
 
     if sidx ≺ 0 then return
 
-    let mb.StructMeta sm ← mod.structs[sidx]
+    let mb.StructMeta sm ← copy mod.structs[sidx]
 
     for range 2 ‥ pks.length() let i {
         let signed sub ← pks[i]

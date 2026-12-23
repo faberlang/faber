@@ -92,6 +92,15 @@ class CacheStats {
 }
 
 @ public
+class FragmentCacheConfig {
+    let string cache_dir
+    let string stage_dir
+    let signed max_stage_bytes
+    let string stats_file
+    let string temp_suffix
+}
+
+@ public
 class FragmentCache {
     let bool enabled
     let string cache_dir
@@ -99,6 +108,7 @@ class FragmentCache {
     let signed max_stage_bytes
     mut signed staged_bytes
     let string stats_file
+    let string temp_suffix
     mut CacheStats stats
 }
 
@@ -649,6 +659,47 @@ fn empty_stats(bool enabled) → CacheStats {
 }
 
 @ public
+fn disabled_fragment_config() → FragmentCacheConfig {
+    return FragmentCacheConfig {
+        cache_dir ← "",
+        stage_dir ← "",
+        max_stage_bytes ← 0,
+        stats_file ← "",
+        temp_suffix ← ""
+    }
+}
+
+@ public
+fn open_fragment_cache_with_config(FragmentCacheConfig cfg) → FragmentCache {
+    if cfg.cache_dir.length() ≡ 0 and cfg.stage_dir.length() ≡ 0 {
+        return FragmentCache {
+            enabled ← false,
+            cache_dir ← "",
+            stage_dir ← "",
+            max_stage_bytes ← 0,
+            staged_bytes ← 0,
+            stats_file ← "",
+            temp_suffix ← "",
+            stats ← empty_stats(false)
+        }
+    }
+
+    let string suffix ← when cfg.temp_suffix.length() ≻ 0 then cfg.temp_suffix else "0"
+    let signed max_bytes ← when cfg.max_stage_bytes ≻ 0 then cfg.max_stage_bytes else 0
+
+    return FragmentCache {
+        enabled ← true,
+        cache_dir ← cfg.cache_dir,
+        stage_dir ← cfg.stage_dir,
+        max_stage_bytes ← max_bytes,
+        staged_bytes ← 0,
+        stats_file ← cfg.stats_file,
+        temp_suffix ← suffix,
+        stats ← empty_stats(true)
+    }
+}
+
+@ public
 fn open_fragment_cache() → FragmentCache {
     let string ∪ none dir_opt ← process.read_env("FABER_WASM_FRAGMENT_CACHE_DIR")
     let string ∪ none stage_opt ← process.read_env("FABER_WASM_FRAGMENT_STAGE_DIR")
@@ -668,15 +719,7 @@ fn open_fragment_cache() → FragmentCache {
     }
 
     if cache_dir.length() ≡ 0 and stage_dir.length() ≡ 0 {
-        return FragmentCache {
-            enabled ← false,
-            cache_dir ← "",
-            stage_dir ← "",
-            max_stage_bytes ← 0,
-            staged_bytes ← 0,
-            stats_file ← "",
-            stats ← empty_stats(false)
-        }
+        return open_fragment_cache_with_config(disabled_fragment_config())
     }
 
     mut signed max_stage_bytes ← 0
@@ -699,15 +742,13 @@ fn open_fragment_cache() → FragmentCache {
         stats_file ← sf
     }
 
-    return FragmentCache {
-        enabled ← true,
+    return open_fragment_cache_with_config(FragmentCacheConfig {
         cache_dir ← cache_dir,
         stage_dir ← stage_dir,
         max_stage_bytes ← max_stage_bytes,
-        staged_bytes ← 0,
         stats_file ← stats_file,
-        stats ← empty_stats(true)
-    }
+        temp_suffix ← "§"(process.pid())
+    })
 }
 
 fn fragment_path(string cache_dir, string module_digest) → string {
@@ -922,7 +963,7 @@ fn try_load_module_fragment(
 }
 
 @ public
-fn replay_fn_body(CachedFnBody fb, mb.WasmModule mod) → list<signed> {
+fn replay_fn_body(CachedFnBody fb, mut mb.WasmModule mod) → list<signed> {
     if fb.relocs.length() ≡ 0 then return fb.code
 
     mut list<signed> out ← []
@@ -960,7 +1001,7 @@ fn save_module_fragment(mut FragmentCache cache, ModuleFragment frag) → void {
 
     let list<b8> raw ← binary.to_b8_list(encoded)
     let string dst ← fragment_path(cache.stage_dir, frag.module_digest)
-    let string tmp ← «§.tmp-§»(dst, process.pid())
+    let string tmp ← «§.tmp-§»(dst, cache.temp_suffix)
 
     do {
         fs.write_bytes(tmp, raw)
