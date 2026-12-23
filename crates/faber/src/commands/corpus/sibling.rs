@@ -155,7 +155,7 @@ fn emit_sibling(
     command: &mut Command,
     path: &Path,
     timeout: Duration,
-) -> Result<std::process::Output, super::ChildError> {
+) -> Result<std::process::Output, super::shared::ChildError> {
     if let Some(module) = radix_program::stdlib_bundle::embedded_norma_module(path) {
         let source = qualify_embedded_imports(path, &module.source);
         command.arg("-");
