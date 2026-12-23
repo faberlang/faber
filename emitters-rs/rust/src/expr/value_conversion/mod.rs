@@ -319,8 +319,12 @@ pub(super) fn write_value_boxing_source(
     emitter: &mut ExprEmitter<'_, '_>,
     source: &HirExpression,
 ) -> Result<(), CodegenError> {
+    let planned = super::planned_clone_at(emitter.codegen, source.id)?;
+    if write_bounded_text_for_value(emitter, source)? {
+        return Ok(());
+    }
     emitter.expr(source)?;
-    let clones = match super::planned_clone_at(emitter.codegen, source.id)? {
+    let clones = match planned {
         Some(planned) => planned,
         None => {
             matches!(source.kind, super::HirExpressionKind::Path(_))
@@ -338,6 +342,38 @@ pub(super) fn write_value_boxing_source(
         emitter.writer.write(".clone()");
     }
     Ok(())
+}
+
+/// `Valor` accepts owned text, while bounded text has its own Rust carrier.
+/// Widen only after constructing the bounded value so its capacity is checked.
+pub(super) fn is_bounded_text_for_value(
+    emitter: &ExprEmitter<'_, '_>,
+    source: &HirExpression,
+) -> bool {
+    let Some(mut ty) = super::source_expr_ty(emitter, source) else {
+        return false;
+    };
+    loop {
+        match emitter.types.get(ty) {
+            Type::Alias(_, inner) | Type::Ref(_, inner) => ty = *inner,
+            Type::BoundedString { .. } => return true,
+            _ => return false,
+        }
+    }
+}
+
+pub(super) fn write_bounded_text_for_value(
+    emitter: &mut ExprEmitter<'_, '_>,
+    source: &HirExpression,
+) -> Result<bool, CodegenError> {
+    if !is_bounded_text_for_value(emitter, source) {
+        return Ok(false);
+    }
+    emitter.writer.write("(");
+    emitter.expr_unwrapped(source)?;
+    // Some intrinsics return `String` even when the checked result is bounded.
+    emitter.writer.write(").to_string()");
+    Ok(true)
 }
 
 fn generate_into_value_simple(

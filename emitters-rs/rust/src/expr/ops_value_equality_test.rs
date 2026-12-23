@@ -125,12 +125,20 @@ fn emit_text(op: HirBinOp, bounded: bool, same: bool) -> String {
 
 #[test]
 fn text_value_equality_dispatch_widens_both_carriers() {
-    for (op, symbol) in [(HirBinOp::ApproxEq, "=="), (HirBinOp::ApproxNotEq, "!=")] {
+    for (op, symbol) in [
+        (HirBinOp::Eq, "=="),
+        (HirBinOp::StrictEq, "=="),
+        (HirBinOp::NotEq, "!="),
+        (HirBinOp::StrictNotEq, "!="),
+        (HirBinOp::ApproxEq, "=="),
+        (HirBinOp::ApproxNotEq, "!="),
+        (HirBinOp::Lt, "<"),
+    ] {
         for bounded in [false, true] {
             let code = emit_text(op, bounded, false);
             assert_eq!(code.matches("AsRef::<str>::as_ref").count(), 2, "{code}");
             assert_eq!(
-                code.matches(".to_textus()").count(),
+                code.matches(".to_string()").count(),
                 if bounded { 2 } else { 1 },
                 "{code}"
             );
@@ -156,4 +164,59 @@ fn text_guard_peels_access_but_rejects_optional() {
     };
     assert!(is_cord_text_expr(&expr(marked), &types));
     assert!(!is_cord_text_expr(&expr(optional), &types));
+}
+
+#[test]
+fn value_boxing_widens_bounded_text_after_validation() {
+    let mut types = TypeTable::new();
+    let capacity = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let bounded = types.intern(Type::BoundedString { capacity });
+    let unbounded = types.intern(Type::Primitive(Primitive::String));
+    let alias = types.intern(Type::Alias(radix_hir::DefId(42), bounded));
+    let reference = types.reference(radix_types::SemanticMutability::Immutable, alias);
+    let alias_reference = types.intern(Type::Alias(radix_hir::DefId(43), reference));
+    let mut interner = Interner::new();
+    let text = interner.intern("-");
+    let literal = |ty| HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Literal(HirLiteral::String(text)),
+        ty: Some(ty),
+        span: Span::new(0, 0),
+    };
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        ExprEmitPolicy::new(false, false, false),
+    );
+    assert!(super::super::value_conversion::is_bounded_text_for_value(
+        &emitter,
+        &literal(alias_reference),
+    ));
+    assert!(
+        !super::super::value_conversion::write_bounded_text_for_value(
+            &mut emitter,
+            &literal(unbounded),
+        )
+        .unwrap()
+    );
+    assert!(
+        super::super::value_conversion::write_bounded_text_for_value(
+            &mut emitter,
+            &literal(bounded),
+        )
+        .unwrap()
+    );
+    let code = writer.finish();
+    assert!(code.contains("faber::TextusN::<1>::new("), "{code}");
+    assert!(code.ends_with(".to_string()"), "{code}");
 }

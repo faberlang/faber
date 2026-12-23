@@ -276,7 +276,9 @@ fn binary_emission_shape(
                 ExprEmissionShape::Operator(RANK_SHIFT)
             }
         }
-        Lt | Gt | LtEq | GtEq if is_text_expr(lhs, types) && is_text_expr(rhs, types) => {
+        Eq | NotEq | StrictEq | StrictNotEq | Is | IsNot | Lt | Gt | LtEq | GtEq
+            if is_cord_text_expr(lhs, types) && is_cord_text_expr(rhs, types) =>
+        {
             ExprEmissionShape::Value
         }
         Eq | NotEq | StrictEq | StrictNotEq | Lt | Gt | LtEq | GtEq | Is | IsNot
@@ -1624,8 +1626,17 @@ pub(super) fn generate_binary_expr_with_emitter(
         HirBinOp::Shl | HirBinOp::Shr if binary_result_is_number(result_ty, emitter.types) => {
             generate_wrapping_number_shift_with_emitter(emitter, op, lhs, rhs, result_ty, wrap)?;
         }
-        HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq
-            if is_text_expr(lhs, emitter.types) && is_text_expr(rhs, emitter.types) =>
+        HirBinOp::Eq
+        | HirBinOp::NotEq
+        | HirBinOp::StrictEq
+        | HirBinOp::StrictNotEq
+        | HirBinOp::Is
+        | HirBinOp::IsNot
+        | HirBinOp::Lt
+        | HirBinOp::Gt
+        | HirBinOp::LtEq
+        | HirBinOp::GtEq
+            if is_cord_text_expr(lhs, emitter.types) && is_cord_text_expr(rhs, emitter.types) =>
         {
             generate_text_compare_with_emitter(emitter, op, lhs, rhs, wrap)?;
         }
@@ -3664,7 +3675,9 @@ fn write_text_operand_as_str(
         emitter.expr(expr)?;
     }
     if needs_conversion {
-        emitter.writer.write(".to_textus())");
+        // A bounded expression can be represented by `String` after an
+        // intrinsic such as `slice`. Both carriers display the text payload.
+        emitter.writer.write(".to_string())");
     }
     Ok(())
 }
@@ -5150,15 +5163,6 @@ fn is_cord_text_expr(expr: &HirExpression, types: &TypeTable) -> bool {
     })
 }
 
-fn is_text_expr(expr: &HirExpression, types: &TypeTable) -> bool {
-    expr.ty.is_some_and(|ty| {
-        matches!(
-            type_from_id(ty, types),
-            Type::Primitive(Primitive::String | Primitive::Ascii) | Type::BoundedAscii { .. }
-        )
-    })
-}
-
 fn is_unbounded_text_concat(
     lhs: &HirExpression,
     rhs: &HirExpression,
@@ -5226,6 +5230,11 @@ pub(super) fn generate_expr_as_dynamic_value_with_emitter(
     }
 
     emitter.writer.write("faber::Valor::from(");
+    if super::value_conversion::write_bounded_text_for_value(emitter, expr)? {
+        emitter.writer.write(")");
+        return Ok(());
+    }
+
     emitter.expr_unwrapped(expr)?;
     emitter.writer.write(")");
     Ok(())
@@ -5240,10 +5249,18 @@ pub(super) fn generate_expr_as_value_with_emitter(
         return Ok(());
     }
 
+    // Validate the planned use even when text widening only borrows the source.
+    let planned = super::planned_clone_at(emitter.codegen, expr.id)?;
+    if super::value_conversion::is_bounded_text_for_value(emitter, expr) {
+        emitter.writer.write("faber::Valor::from(");
+        super::value_conversion::write_bounded_text_for_value(emitter, expr)?;
+        emitter.writer.write(")");
+        return Ok(());
+    }
+
     // SCR-07: a decided plan row is authoritative for duplicate-then-own at
     // this boxing site; the value-shape query remains only as the unplanned
     // fallback.
-    let planned = super::planned_clone_at(emitter.codegen, expr.id)?;
     let array_binding = matches!(expr.kind, HirExpressionKind::Path(_))
         && expr_resolved_type(emitter, expr)
             .is_some_and(|ty| matches!(type_from_id(ty, emitter.types), Type::Array(_)));
