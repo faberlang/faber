@@ -41,6 +41,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::Path;
 
+mod external_norma;
+
 /// Compatibility console import specifier synthesized for deprecated `print` / `nota`.
 const CONSOLE_IMPORT: &str = "norma:console";
 /// Resolver-internal namespace name for the deprecated-io console module binding.
@@ -226,6 +228,14 @@ pub fn emit_rust_package_dir_with_options(
     emit_emitter_package(&package, units, options)
 }
 
+pub(crate) fn emit_rust_package_dir_external_norma(
+    dir: &Path,
+    options: &EmitOptions,
+) -> Result<RustOutput, EmitError> {
+    let (package, units) = load_rust_package_dir(dir)?;
+    emit_emitter_package_external_norma(&package, units, options)
+}
+
 /// Load and validate a version 1 external emitter package transport directory
 /// with strict path confinement.
 pub(crate) fn load_rust_package_dir(
@@ -274,6 +284,23 @@ pub fn emit_emitter_package(
     units: Vec<LoadedUnit>,
     options: &EmitOptions,
 ) -> Result<RustOutput, EmitError> {
+    emit_emitter_package_inner(package, units, options, false)
+}
+
+pub(crate) fn emit_emitter_package_external_norma(
+    package: &EmitterPackage,
+    units: Vec<LoadedUnit>,
+    options: &EmitOptions,
+) -> Result<RustOutput, EmitError> {
+    emit_emitter_package_inner(package, units, options, true)
+}
+
+fn emit_emitter_package_inner(
+    package: &EmitterPackage,
+    units: Vec<LoadedUnit>,
+    options: &EmitOptions,
+    external_norma: bool,
+) -> Result<RustOutput, EmitError> {
     package.validate().map_err(DocumentError::Codec)?;
     if package.modules.len() != units.len() {
         return Err(DocumentError::Codec(format!(
@@ -306,6 +333,11 @@ pub fn emit_emitter_package(
     let static_routes = collect_package_static_routes(package, &units);
     let borrow_plans = compute_package_borrow_plans(package, &units, &source_to_index);
     let console_module = compatibility_console_module(package, &units);
+    let external_plan = if external_norma {
+        external_norma::plan(package, &units, console_module.as_deref())?
+    } else {
+        Default::default()
+    };
 
     let mut emitted_tensor_policy_providers = FxHashSet::default();
     let mut module_tree = ModuleNode::default();
@@ -481,6 +513,7 @@ pub fn emit_emitter_package(
         options,
         &mut emitted_tensor_policy_providers,
         &mut module_tree,
+        &external_plan,
     )?;
 
     let entry_code = entry_code.unwrap_or_else(|| LIBRARY_PACKAGE_HARNESS_ENTRY.to_owned());
@@ -848,6 +881,7 @@ fn emit_package_provider_modules(
     options: &EmitOptions,
     emitted_tensor_policy_providers: &mut FxHashSet<String>,
     module_tree: &mut ModuleNode,
+    external_plan: &external_norma::Plan,
 ) -> Result<(), CodegenError> {
     let mut seen_segments: BTreeSet<Vec<String>> = BTreeSet::new();
 
@@ -872,6 +906,7 @@ fn emit_package_provider_modules(
                 emitted_tensor_policy_providers,
                 &mut seen_segments,
                 module_tree,
+                external_plan,
             )?;
         }
     }
@@ -888,6 +923,7 @@ fn emit_carried_provider_recursive(
     emitted_tensor_policy_providers: &mut FxHashSet<String>,
     seen_segments: &mut BTreeSet<Vec<String>>,
     module_tree: &mut ModuleNode,
+    external_plan: &external_norma::Plan,
 ) -> Result<(), CodegenError> {
     // Emit nested carried providers first if they generate Rust modules.
     for (nested_key, entry) in &provider.nested {
@@ -907,7 +943,16 @@ fn emit_carried_provider_recursive(
             emitted_tensor_policy_providers,
             seen_segments,
             module_tree,
+            external_plan,
         )?;
+    }
+
+    if let Some(canonical) = external_plan.get(segments) {
+        module_tree.insert(
+            segments,
+            format!("pub use faber_gen_norma::{}::*;\n", canonical.join("::")),
+        );
+        return Ok(());
     }
 
     if !provider_generates_rust_module(provider) {

@@ -782,6 +782,29 @@ target/release/faber check program.fab
 target/release/faber format program.fab
 ```
 
+The Stage 2 build links one Rust library generated from `native/norma/`.
+The Fortran, Haskell, WASM and WGSL emitters use that shared library.
+From a clean checkout, generate the native bootstrap sources first.
+
+```sh
+./scripta/generate-native
+cargo build --release --locked -p faber-bundle --bin faber-stage1 --no-default-features --features emit-rust
+./scripta/generate-fab-emitters --faber target/release/faber-stage1
+cargo build --release --locked -p faber-bundle --bin faber-all --features all-emitters
+```
+
+The generator writes `norma.rs` and one Rust file per emitter under
+`target/generated-emitters` (or the selected output directory). Explicit
+target selections still generate Norma. To reuse generated files, set
+`FABER_GENERATED_EMITTERS_DIR` to their absolute directory for the Stage-2
+build. Missing files and emitters without external Norma reexports are refused.
+Regenerate after changing Stage 1, Norma, or an emitter. Generation can refuse
+constructs the Rust emitter does not yet support. Successful generation alone
+does not verify the resulting emitters. With no generated files in the default
+directory, development builds use unavailable-emitter stubs.
+This sharing applies to the generated emitters. Rust programs built by
+`faber build` continue to carry their own imported provider code.
+
 The full clean-checkout quick check, the supported test suites, and the
 external emitter plugins are listed in [CONTRIBUTING.md](CONTRIBUTING.md).
 

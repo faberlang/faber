@@ -1009,6 +1009,7 @@ name = "faber-gen-fortran"
 version = "1.42.0"
 dependencies = [
  "faber-emitter-api",
+ "faber-gen-norma",
  "faber-rt-rust",
 ]
 
@@ -1017,6 +1018,14 @@ name = "faber-gen-haskell"
 version = "1.42.0"
 dependencies = [
  "faber-emitter-api",
+ "faber-gen-norma",
+ "faber-rt-rust",
+]
+
+[[package]]
+name = "faber-gen-norma"
+version = "1.42.0"
+dependencies = [
  "faber-rt-rust",
 ]
 
@@ -1025,6 +1034,7 @@ name = "faber-gen-wasm"
 version = "1.42.0"
 dependencies = [
  "faber-emitter-api",
+ "faber-gen-norma",
  "faber-rt-rust",
 ]
 
@@ -1033,6 +1043,7 @@ name = "faber-gen-wgsl"
 version = "1.42.0"
 dependencies = [
  "faber-emitter-api",
+ "faber-gen-norma",
  "faber-rt-rust",
 ]
 
