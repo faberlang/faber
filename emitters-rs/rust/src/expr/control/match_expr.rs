@@ -10,6 +10,7 @@ use super::{
     generate_type_test_pattern, type_from_id, type_test_pattern_is_catchall,
 };
 use crate::type_shape::type_id_is_dynamic_value;
+use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{HirCatch, HirStatementKind};
 
 /// Lowering wraps `elige` `cape` as `Handled` around the whole `discerne`.
@@ -106,7 +107,11 @@ fn write_match_expr(
         && catch.is_none()
         && body_mode == ArmBody::Stored
         && arms.iter().all(|arm| arm_body_terminates(&arm.body));
+    let borrow_scrutinee = match_reuses_enum_path(scrutinees, arms, emitter.types);
     emitter.writer.write("match ");
+    if borrow_scrutinee {
+        emitter.writer.write("&");
+    }
     generate_match_scrutinee_with_emitter(emitter, scrutinees)?;
     emitter.writer.writeln(" {");
     let mut discerne_result = Ok(());
@@ -154,6 +159,12 @@ fn write_match_expr(
             if discerne_result.is_err() {
                 return;
             }
+            let mut borrowed_bindings = Vec::new();
+            if borrow_scrutinee {
+                for pattern in &arm.patterns {
+                    collect_match_bindings(codegen, pattern, &mut borrowed_bindings);
+                }
+            }
             let mut boxed = Vec::new();
             for pattern in &arm.patterns {
                 if discerne_result.is_ok() {
@@ -163,7 +174,8 @@ fn write_match_expr(
             if discerne_result.is_err() {
                 return;
             }
-            if boxed.is_empty()
+            if borrowed_bindings.is_empty()
+                && boxed.is_empty()
                 && value_arms
                 && let Some(value) = sole_redde_value(&arm.body)
             {
@@ -174,7 +186,8 @@ fn write_match_expr(
                     arm_emitter.writer,
                     policy,
                 );
-            } else if boxed.is_empty()
+            } else if borrowed_bindings.is_empty()
+                && boxed.is_empty()
                 && catch.is_none()
                 && body_mode == ArmBody::Stored
                 && let Some(print) = sole_sink_statement(codegen, &arm.body)
@@ -182,7 +195,7 @@ fn write_match_expr(
                 // The arm is a single sink write: it is the arm expression, so no
                 // block (it declares nothing that could shadow an arm binding).
                 discerne_result = arm_emitter.expr(print);
-            } else if boxed.is_empty() {
+            } else if borrowed_bindings.is_empty() && boxed.is_empty() {
                 discerne_result =
                     generate_arm_body_with_cape(&mut arm_emitter, arm, catch, result_ty, body_mode);
             } else {
@@ -191,6 +204,11 @@ fn write_match_expr(
                 arm_emitter.writer.writeln("{");
                 let mut body_result = Ok(());
                 arm_emitter.writer.indented(|writer| {
+                    // Matching by reference keeps the original enum available.
+                    // Faber pattern bindings still denote owned values.
+                    for name in &borrowed_bindings {
+                        writer.writeln(&format!("let {name} = {name}.clone();"));
+                    }
                     for (name, carrier) in &boxed {
                         writer.writeln(&match carrier {
                             crate::recursive_fields::BoxedField::Direct => {
@@ -393,6 +411,105 @@ fn generate_match_scrutinee_with_emitter(
     }
     emitter.writer.write(")");
     Ok(())
+}
+
+/// A by-value Rust pattern can partially move an enum even when the Faber
+/// subject is read again in the arm. Borrow that subject and own the bound
+/// payloads instead. Leave ordinary consuming matches unchanged.
+fn match_reuses_enum_path(
+    scrutinees: &[HirExpression],
+    arms: &[HirMatchArm],
+    types: &TypeTable,
+) -> bool {
+    let [scrutinee] = scrutinees else {
+        return false;
+    };
+    let HirExpressionKind::Path(subject) = scrutinee.kind else {
+        return false;
+    };
+    if !match_scrutinee_is_enum(scrutinees, types)
+        || !arms
+            .iter()
+            .flat_map(|arm| &arm.patterns)
+            .all(borrowable_pattern)
+    {
+        return false;
+    }
+    struct SubjectUse {
+        subject: radix_hir::DefId,
+        found: bool,
+    }
+    impl HirVisitor for SubjectUse {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if matches!(expr.kind, HirExpressionKind::Path(def) if def == self.subject) {
+                self.found = true;
+            } else if !self.found {
+                walk_expr(self, expr);
+            }
+        }
+    }
+    let mut uses = SubjectUse {
+        subject,
+        found: false,
+    };
+    for arm in arms {
+        uses.visit_expr(&arm.body);
+    }
+    uses.found
+}
+
+fn borrowable_pattern(pattern: &HirPattern) -> bool {
+    match pattern {
+        HirPattern::Wildcard
+        | HirPattern::Binding(..)
+        | HirPattern::Literal(..)
+        | HirPattern::NegatedLiteral(..) => true,
+        HirPattern::Alias(_, _, inner) => borrowable_pattern(inner),
+        HirPattern::Variant(_, fields) | HirPattern::Or(fields) => {
+            fields.iter().all(borrowable_pattern)
+        }
+        HirPattern::TypeTest { .. } | HirPattern::Family { .. } => false,
+    }
+}
+
+fn collect_match_bindings(
+    codegen: &RustCodegen<'_>,
+    pattern: &HirPattern,
+    names: &mut Vec<String>,
+) {
+    match pattern {
+        HirPattern::Binding(def, _) | HirPattern::Alias(def, _, _) => {
+            let name = codegen.resolve_def(*def).to_owned();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+            if let HirPattern::Alias(_, _, inner) = pattern {
+                collect_match_bindings(codegen, inner, names);
+            }
+        }
+        HirPattern::Variant(def, fields) => {
+            for field in fields {
+                // Variant field emission binds an alias directly, without
+                // emitting its inner pattern.
+                if let HirPattern::Alias(binding, _, _) = field
+                    && codegen.variant_info(*def).is_some()
+                {
+                    let name = codegen.resolve_def(*binding).to_owned();
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                } else {
+                    collect_match_bindings(codegen, field, names);
+                }
+            }
+        }
+        HirPattern::Or(fields) => {
+            for field in fields {
+                collect_match_bindings(codegen, field, names);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The binding a dynamic `valor` literal arm compares against its guard.

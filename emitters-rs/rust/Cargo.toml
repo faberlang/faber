@@ -54,6 +54,10 @@ name = "option_narrowing"
 path = "tests/option_narrowing.rs"
 
 [[test]]
+name = "match_payload_ownership"
+path = "tests/match_payload_ownership.rs"
+
+[[test]]
 name = "corpus_rust_regression"
 path = "tests/corpus_rust_regression.rs"
 
