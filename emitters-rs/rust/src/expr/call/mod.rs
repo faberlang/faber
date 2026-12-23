@@ -375,6 +375,156 @@ struct MutablePlaceUses {
     places: Vec<DefId>,
 }
 
+fn receiver_place_root(codegen: &RustCodegen<'_>, expr: &HirExpression) -> Option<DefId> {
+    let mut current = expr;
+    loop {
+        match &current.kind {
+            HirExpressionKind::Path(def_id) => return Some(codegen.alias_bind_root(*def_id)),
+            HirExpressionKind::Field(base, _) | HirExpressionKind::Index(base, _) => {
+                current = base;
+            }
+            _ => return None,
+        }
+    }
+}
+
+fn method_call_may_mutate_root(
+    codegen: &RustCodegen<'_>,
+    types: &TypeTable,
+    receiver: &HirExpression,
+    method: Symbol,
+) -> bool {
+    if crate::decl::param_call_verb_mutates(codegen.resolve_symbol(method)) {
+        return true;
+    }
+    if codegen.imported_method_takes_mut_self(receiver, method) {
+        return true;
+    }
+    crate::decl::genus_method_takes_mut_self(codegen, types, receiver, method)
+        || crate::decl::contract_call_takes_mut_self(codegen, types, receiver, method)
+}
+
+struct RootMutBorrowFinder<'a, 'b> {
+    codegen: &'a RustCodegen<'b>,
+    types: &'a TypeTable,
+    root: DefId,
+    found: bool,
+}
+
+impl radix_hir::visit::HirVisitor for RootMutBorrowFinder<'_, '_> {
+    fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
+        if self.found {
+            return;
+        }
+        match &expr.kind {
+            radix_hir::HirExpressionKind::MethodCall(sub_recv, sub_method, _, sub_args, _) => {
+                if receiver_place_root(self.codegen, sub_recv) == Some(self.root)
+                    && method_call_may_mutate_root(self.codegen, self.types, sub_recv, *sub_method)
+                {
+                    self.found = true;
+                    return;
+                }
+                if sub_args.iter().any(|nested| {
+                    matches!(nested.marker, Some(radix_hir::HirArgMarker::Mut))
+                        && receiver_place_root(self.codegen, &nested.expr) == Some(self.root)
+                }) {
+                    self.found = true;
+                    return;
+                }
+            }
+            radix_hir::HirExpressionKind::Call(_, _, sub_args, _) => {
+                if sub_args.iter().any(|nested| {
+                    matches!(nested.marker, Some(radix_hir::HirArgMarker::Mut))
+                        && receiver_place_root(self.codegen, &nested.expr) == Some(self.root)
+                }) {
+                    self.found = true;
+                    return;
+                }
+            }
+            radix_hir::HirExpressionKind::Assign(target, _) => {
+                if receiver_place_root(self.codegen, target) == Some(self.root) {
+                    self.found = true;
+                    return;
+                }
+            }
+            _ => {}
+        }
+        radix_hir::visit::walk_expr(self, expr);
+    }
+}
+
+/// Whether indexing `object` by `index` mutably borrows the same root place
+/// inside `index` (e.g. `self.r#mod.structs[self.mut_idx()]`), causing E0502.
+pub(crate) fn index_conflicts_with_receiver_root(
+    codegen: &RustCodegen<'_>,
+    types: &TypeTable,
+    object: &HirExpression,
+    index: &HirExpression,
+) -> bool {
+    let Some(root) = receiver_place_root(codegen, object) else {
+        return false;
+    };
+    if codegen.imported_namespace_module(root).is_some() {
+        return false;
+    }
+    let mut finder = RootMutBorrowFinder {
+        codegen,
+        types,
+        root,
+        found: false,
+    };
+    radix_hir::visit::HirVisitor::visit_expr(&mut finder, index);
+    finder.found
+}
+
+/// Indices of by-value method-call arguments that mutably borrow the same
+/// root place as the receiver (e.g. `self.foo(self.mut_bar())` or
+/// `self.r#mod.structs.get(self.mut_idx())`), causing Rust E0499/E0502.
+fn hoisted_method_receiver_conflict_args(
+    emitter: &ExprEmitter<'_, '_>,
+    receiver: &HirExpression,
+    _method: Symbol,
+    args: &[HirCallArg],
+) -> Option<Vec<usize>> {
+    if args.is_empty() {
+        return None;
+    }
+    let root = receiver_place_root(emitter.codegen, receiver)?;
+    if emitter.codegen.imported_namespace_module(root).is_some() {
+        return None;
+    }
+    let mut indices = Vec::new();
+    for (index, arg) in args.iter().enumerate() {
+        if matches!(
+            arg.marker,
+            Some(radix_hir::HirArgMarker::Mut | radix_hir::HirArgMarker::Ref)
+        ) {
+            continue;
+        }
+        if matches!(arg.expr.kind, HirExpressionKind::Path(_)) {
+            continue;
+        }
+        if emitter
+            .expr_overrides
+            .iter()
+            .any(|(id, _)| *id == arg.expr.id)
+        {
+            continue;
+        }
+        let mut finder = RootMutBorrowFinder {
+            codegen: emitter.codegen,
+            types: emitter.types,
+            root,
+            found: false,
+        };
+        radix_hir::visit::HirVisitor::visit_expr(&mut finder, &arg.expr);
+        if finder.found {
+            indices.push(index);
+        }
+    }
+    (!indices.is_empty()).then_some(indices)
+}
+
 impl radix_hir::visit::HirVisitor for MutablePlaceUses {
     fn visit_expr(&mut self, expr: &radix_hir::HirExpression) {
         if let radix_hir::HirExpressionKind::Call(_, _, call_args, _) = &expr.kind {
@@ -1644,6 +1794,44 @@ pub(crate) fn generate_method_call_expr(
     result_ty: Option<TypeId>,
 ) -> Result<(), CodegenError> {
     refuse_mut_window_args(emitter, args)?;
+    if let Some(hoist_indices) =
+        hoisted_method_receiver_conflict_args(emitter, receiver, method, args)
+    {
+        emitter.writer.write("{ ");
+        let previous_overrides = emitter.expr_overrides.len();
+        for (slot, index) in hoist_indices.iter().enumerate() {
+            let arg_expr = &args[*index].expr;
+            let temp = format!(
+                "{}_hoisted_recv_{slot}",
+                radix_codegen_shared::hygiene::temp(call_id.0)
+            );
+            emitter.writer.write("let ");
+            emitter.writer.write(&temp);
+            emitter.writer.write(" = ");
+            let emit_res = emitter.expr(arg_expr);
+            if emit_res.is_err() {
+                emitter.expr_overrides.truncate(previous_overrides);
+                return emit_res;
+            }
+            emitter.writer.write("; ");
+            emitter.expr_overrides.push((arg_expr.id, temp));
+        }
+        let emitted = generate_method_call_expr(
+            emitter,
+            call_id,
+            receiver,
+            method,
+            type_args,
+            args,
+            conversion,
+            result_dropped,
+            result_ty,
+        );
+        emitter.expr_overrides.truncate(previous_overrides);
+        emitted?;
+        emitter.writer.write(" }");
+        return Ok(());
+    }
     if !emitter.codegen.shape_call_relations(call_id).is_empty()
         || !emitter.codegen.shape_call_size_bindings(call_id).is_empty()
         || method_has_witness_argument_store(emitter, receiver, method, args)

@@ -20,6 +20,9 @@ mod projected_alias_conflict_test;
 #[cfg(test)]
 #[path = "target_import_test.rs"]
 mod target_import_test;
+#[cfg(test)]
+#[path = "wasm_codegen_fixes_test.rs"]
+mod wasm_codegen_fixes_test;
 
 pub mod codegen_helpers;
 #[cfg(test)]

@@ -3984,6 +3984,9 @@ fn generate_expr_as_type(
     }
 
     if let Some(cast_ty) = numeric_widening_cast_ty(emitter, expr, target_ty) {
+        if big_integer_int::is_inf_type(emitter.types, target_ty) {
+            return big_integer_int::write_owned(emitter, expr);
+        }
         return generate_parenthesized_as_cast(emitter, expr, &cast_ty);
     }
 

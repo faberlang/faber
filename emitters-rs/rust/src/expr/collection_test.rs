@@ -56,6 +56,7 @@ fn imported_generic_string_field_uses_instantiated_type() {
         struct_methods: handroll::FxHashMap::default(),
         failable_method_defs: handroll::FxHashSet::default(),
         async_method_defs: handroll::FxHashSet::default(),
+        mut_self_method_defs: handroll::FxHashSet::default(),
         method_return_types: handroll::FxHashMap::default(),
         method_err_types: handroll::FxHashMap::default(),
         method_params: handroll::FxHashMap::default(),

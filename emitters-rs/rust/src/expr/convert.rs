@@ -594,7 +594,7 @@ fn generate_conversion_routes_unrounded(
     let source_ty = source.ty.map(|ty| {
         let ty = fixed_list_view
             .or(bounded_byte.map(|(_, payload)| payload))
-            .unwrap_or(ty);
+            .unwrap_or_else(|| emitter.types.peel_access_marker(ty).1);
         crate::float_cell::bare_view(emitter.types, ty)
     });
 

@@ -61,10 +61,10 @@ use radix_codegen_shared::runtime_api::{
 use radix_diagnostics::DiagnosticArg;
 use radix_hir::visit::{HirVisitor, walk_expr};
 use radix_hir::{
-    DefId, HirBinOp, HirBlock, HirCallArg, HirConst, HirConversionTarget, HirEnum, HirExpression,
-    HirExpressionKind, HirField, HirFunction, HirInterface, HirInterfaceMethod, HirLiteral,
-    HirMethod, HirParam, HirParamMode, HirReceiver, HirStatement, HirStatementKind, HirStruct,
-    HirTypeAlias, HirTypeParam,
+    DefId, HirArgMarker, HirBinOp, HirBlock, HirCallArg, HirConst, HirConversionTarget, HirEnum,
+    HirExpression, HirExpressionKind, HirField, HirFunction, HirInterface, HirInterfaceMethod,
+    HirLiteral, HirMethod, HirParam, HirParamMode, HirReceiver, HirStatement, HirStatementKind,
+    HirStruct, HirTypeAlias, HirTypeParam,
 };
 use radix_intrinsics::IntrinsicId;
 use radix_lexer::Symbol;
@@ -4215,30 +4215,110 @@ impl HirVisitor for SelfMutationDetector<'_> {
                 self.found = true;
                 return;
             }
-            HirExpressionKind::MethodCall(receiver, method_name, _, _, _)
-                if place_writes_through_self(self.codegen, receiver, self.self_def) =>
-            {
-                let mutates = param_call_verb_mutates(self.codegen.resolve_symbol(*method_name))
-                    || self.siblings.iter().any(|sibling| {
-                        sibling.func.name == *method_name
-                            && (matches!(sibling.receiver, HirReceiver::MutRef)
-                                || method_mutates_self_rec(
-                                    self.codegen,
-                                    sibling.def_id,
-                                    &sibling.func,
-                                    self.self_def,
-                                    self.siblings,
-                                    self.visiting,
-                                ))
-                    });
-                if mutates {
+            HirExpressionKind::Call(callee, _, args, _) => {
+                if self.args_mutate_self(callee, None, args) {
                     self.found = true;
                     return;
+                }
+            }
+            HirExpressionKind::MethodCall(receiver, method_name, _, args, _) => {
+                if self.args_mutate_self(receiver, Some(*method_name), args) {
+                    self.found = true;
+                    return;
+                }
+                if place_writes_through_self(self.codegen, receiver, self.self_def) {
+                    let is_direct_self = matches!(
+                        receiver.kind,
+                        HirExpressionKind::Path(def_id)
+                            if self.codegen.alias_bind_root(def_id) == self.self_def
+                    );
+                    let mutates =
+                        param_call_verb_mutates(self.codegen.resolve_symbol(*method_name))
+                            || if is_direct_self {
+                                self.siblings.iter().any(|sibling| {
+                                    sibling.func.name == *method_name
+                                        && (matches!(sibling.receiver, HirReceiver::MutRef)
+                                            || method_mutates_self_rec(
+                                                self.codegen,
+                                                sibling.def_id,
+                                                &sibling.func,
+                                                self.self_def,
+                                                self.siblings,
+                                                self.visiting,
+                                            ))
+                                })
+                            } else {
+                                self.codegen
+                                    .imported_method_takes_mut_self(receiver, *method_name)
+                                    || self.codegen.types_table().is_some_and(|types| {
+                                        genus_method_takes_mut_self(
+                                            self.codegen,
+                                            types,
+                                            receiver,
+                                            *method_name,
+                                        ) || contract_call_takes_mut_self(
+                                            self.codegen,
+                                            types,
+                                            receiver,
+                                            *method_name,
+                                        )
+                                    })
+                            };
+                    if mutates {
+                        self.found = true;
+                        return;
+                    }
                 }
             }
             _ => {}
         }
         walk_expr(self, expr);
+    }
+}
+
+impl SelfMutationDetector<'_> {
+    fn args_mutate_self(
+        &self,
+        callee_or_receiver: &HirExpression,
+        method: Option<radix_lexer::Symbol>,
+        args: &[HirCallArg],
+    ) -> bool {
+        if args.iter().any(|arg| {
+            arg.marker == Some(HirArgMarker::Mut)
+                && place_writes_through_self(self.codegen, &arg.expr, self.self_def)
+        }) {
+            return true;
+        }
+        let Some(types) = self.codegen.types_table() else {
+            return false;
+        };
+        let param_types: Option<Vec<TypeId>> = match method {
+            Some(method_name) => self
+                .codegen
+                .method_call_params(callee_or_receiver, method_name)
+                .map(|(_, params)| params.iter().map(|param| param.ty).collect()),
+            None => {
+                if let HirExpressionKind::Path(def_id) = callee_or_receiver.kind
+                    && let Some(params) = self.codegen.function_params(def_id)
+                {
+                    Some(params.iter().map(|param| param.ty).collect())
+                } else {
+                    match callee_or_receiver.ty.map(|ty| type_from_id(ty, types)) {
+                        Some(Type::Func(sig)) => {
+                            Some(sig.params.iter().map(|param| param.ty).collect())
+                        }
+                        _ => None,
+                    }
+                }
+            }
+        };
+        let Some(param_types) = param_types else {
+            return false;
+        };
+        args.iter().zip(param_types).any(|(arg, ty)| {
+            matches!(types.peel_access_marker(ty).0, Some(AccessMarker::Mut))
+                && place_writes_through_self(self.codegen, &arg.expr, self.self_def)
+        })
     }
 }
 
@@ -4484,7 +4564,7 @@ fn param_place_root(expr: &HirExpression) -> Option<DefId> {
 /// In-place mutating collection verbs on a parameter receiver. Mirrors
 /// `generic_receiver_method_mutates` (expr/call/mod.rs — SCR-09M-c write
 /// scope, left untouched here); keep the two verb sets in sync.
-fn param_call_verb_mutates(method: &str) -> bool {
+pub(crate) fn param_call_verb_mutates(method: &str) -> bool {
     matches!(
         IntrinsicId::from_canonical_key(method),
         Some(

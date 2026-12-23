@@ -3038,10 +3038,37 @@ fn generate_borrowed_array_for_expr_with_emitter(
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     let item = emitter.codegen.temp_name('i', binding.0);
-    let borrowed_source = matches!(
-        iter.kind,
-        HirExpressionKind::Path(source) if emitter.codegen.loop_binder_is_borrowed(source)
-    );
+    let borrowed_source = match iter.kind {
+        HirExpressionKind::Path(source) => {
+            emitter.codegen.loop_binder_is_borrowed(source)
+                || (emitter.codegen.local_alias_bind_source(source).is_some()
+                    && iter.ty.is_some_and(|ty| {
+                        matches!(
+                            type_from_id(emitter.types.peel_access_marker(ty).1, emitter.types),
+                            Type::Array(_)
+                                | Type::BoundedArray { .. }
+                                | Type::RangedArray { .. }
+                                | Type::Primitive(Primitive::Bytes)
+                        )
+                    }))
+                || emitter
+                    .codegen
+                    .binding_type(source)
+                    .or(iter.ty)
+                    .is_some_and(|ty| {
+                        let (marker, payload) = emitter.types.peel_access_marker(ty);
+                        marker == Some(radix_types::AccessMarker::Ref)
+                            && matches!(
+                                type_from_id(payload, emitter.types),
+                                Type::Array(_)
+                                    | Type::BoundedArray { .. }
+                                    | Type::RangedArray { .. }
+                                    | Type::Primitive(Primitive::Bytes)
+                            )
+                    })
+        }
+        _ => false,
+    };
     let borrow_mut_item = mutable_binder
         && emitter
             .codegen

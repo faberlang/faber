@@ -1060,7 +1060,8 @@ fn generate_out_of_inf(
             generate_store_into_bounded(emitter, source, Policy::Saturating, *width)?;
             Ok(true)
         }
-        Type::Primitive(Primitive::Int) | Type::SizedNumeric(Primitive::Int, _)
+        Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
+        | Type::SizedNumeric(Primitive::Int, _)
             if numerus_integer_width(types, target)
                 .is_some_and(|width| width.integer_range().is_some()) =>
         {
