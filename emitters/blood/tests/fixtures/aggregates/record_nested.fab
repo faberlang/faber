@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
++++ faber
+class Inner { let i64 value }
+class Outer { let Inner inner }
+main {
+    let Outer outer ← Outer { inner ← Inner { value ← 3 } }
+    print outer.inner.value
+}

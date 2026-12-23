@@ -1,0 +1,124 @@
++++ latex explain
+\subsection*{Recognizing standard output}
+A field named \texttt{out} is insufficient evidence for standard output.
+Follow its receiver's definition through the resolver. An explicit binding
+must match the supported \texttt{norma:console} import. The older print form
+instead uses the compiler's dedicated console binding. Reject other objects,
+stderr, ambiguous definitions and extra format arguments.
+
+Evaluate the integer expression once into a typed temporary. Blood can then
+interpolate that value and write one newline via \texttt{std.sys.Stdio}.
+The trailing question mark propagates a write failure to the generated
+entry point. This mapping covers successful integer output. Recovery from
+I/O failure is outside the preview.
+
++++ faber
+# Prove the console binding and single-line format before emitting Stdio.
+import from "norma:sexp"
+import from "./hir"
+
+fn str_is(sexp.Tree tree, signed node, string value) → bool {
+    if node ≺ 0 or node ≽ tree.nodes.length() then return false
+    return sexp.is_string(tree, node) and sexp.text(tree, node) ≡ value
+}
+
+fn def_id(sexp.Tree tree, signed node) → signed {
+    if ¬ hir.tagged(tree, node, "def", 3) then return -1
+    if hir.atom_text(tree, hir.child(tree, node, 1)) ≢ "user" then return -1
+    return hir.parse_int_atom(tree, hir.child(tree, node, 2))
+}
+
+@ public
+fn validate_import(sexp.Tree tree, signed item) → void ⇥ string {
+    if ¬ hir.tagged(tree, item, "item", 6) then throw "unsupported import"
+    hir.validate_span(tree, hir.child(tree, item, 5))
+    let _ annotations ← hir.child(tree, item, 3)
+    if ¬ hir.tagged(tree, annotations, "annotations", 1) then throw "unsupported import"
+    let _ imp ← hir.child(tree, item, 4)
+    if ¬ hir.tagged(tree, imp, "import", 6) then throw "unsupported import"
+    if ¬ str_is(tree, hir.child(tree, imp, 1), "norma:console") then throw "unsupported import"
+    if ¬ hir.tagged(tree, hir.child(tree, imp, 2), "private", 1) then throw "unsupported import"
+    let _ items ← hir.child(tree, imp, 3)
+    if ¬ hir.tagged(tree, items, "items", 2) then throw "unsupported import"
+    let _ entry ← hir.child(tree, items, 1)
+    if ¬ hir.tagged(tree, entry, "import-item", 4) then throw "unsupported import"
+    if def_id(tree, hir.child(tree, entry, 1)) ≺ 0 then throw "unsupported import"
+    if ¬ str_is(tree, hir.child(tree, entry, 2), "console") then throw "unsupported import"
+    if hir.atom_text(tree, hir.child(tree, entry, 3)) ≢ "#nil" then throw "unsupported import"
+    if hir.atom_text(tree, hir.child(tree, imp, 4)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, imp, 5)) ≢ "#nil" then throw "unsupported import"
+}
+
+fn imported_console(sexp.Tree tree, signed id) → bool ⇥ string {
+    let _ module ← hir.find_child_by_tag(tree, tree.root, "module")
+    let _ items ← hir.child(tree, module, 1)
+    for range 1 ‥ sexp.kid_count(tree, items) let i {
+        let _ item ← hir.child(tree, items, i)
+        let _ imp ← hir.child(tree, item, 4)
+        if hir.head_sym(tree, imp) ≢ "import" then continue
+        validate_import(tree, item)
+        let _ entry ← hir.child(tree, hir.child(tree, imp, 3), 1)
+        if def_id(tree, hir.child(tree, entry, 1)) ≡ id then return true
+    }
+    return false
+}
+
+fn valid_origin(sexp.Tree tree, signed id) → bool ⇥ string {
+    let _ resolver ← hir.find_child_by_tag(tree, tree.root, "resolver")
+    let _ bindings ← hir.find_child_by_tag(tree, resolver, "module-bindings")
+    if bindings ≺ 0 then return false
+    mut signed name ← -1
+    for range 1 ‥ sexp.kid_count(tree, bindings) let i {
+        let _ row ← hir.child(tree, bindings, i)
+        if ¬ hir.tagged(tree, row, "row", 3) then throw "invalid module binding"
+        if def_id(tree, hir.child(tree, row, 1)) ≢ id then continue
+        if name ≽ 0 then throw "ambiguous output binding"
+        name ← hir.child(tree, row, 2)
+    }
+    if str_is(tree, name, "norma:console#deprecated-io") then return true
+    return str_is(tree, name, "console") and imported_console(tree, id)
+}
+
+@ public
+fn argument(sexp.Tree tree, signed sink) → signed ⇥ string {
+    if ¬ hir.tagged(tree, sink, "sink-into", 3) then throw "unsupported output"
+    let _ field ← hir.payload(tree, hir.child(tree, sink, 1))
+    if ¬ hir.tagged(tree, field, "field", 3) then throw "unsupported output"
+    if ¬ str_is(tree, hir.child(tree, field, 2), "out") then throw "unsupported output"
+    let _ path ← hir.payload(tree, hir.child(tree, field, 1))
+    if ¬ hir.tagged(tree, path, "path", 2) then throw "unsupported output"
+    let _ id ← def_id(tree, hir.child(tree, path, 1))
+    if id ≺ 0 or ¬ valid_origin(tree, id) then throw "unsupported output"
+    hir.require_primitive(tree, hir.child(tree, sink, 2), "string")
+    let _ format ← hir.payload(tree, hir.child(tree, sink, 2))
+    if ¬ hir.tagged(tree, format, "format-call", 3) then throw "unsupported output"
+    if ¬ str_is(tree, hir.child(tree, format, 1), "§\n") and ¬ str_is(tree, hir.child(tree, format, 1), "§\\n") then throw "unsupported output"
+    let _ args ← hir.child(tree, format, 2)
+    if ¬ hir.tagged(tree, args, "arguments", 2) then throw "unsupported output"
+    let _ value ← hir.child(tree, args, 1)
+    if ¬ hir.tagged(tree, value, "expression", 5) then throw "unsupported output"
+    return value
+}
+
+@ public
+fn line(string value) → string {
+    return «let output_value: i64 = §↵std.sys.Stdio.write_out("${output_value}\n")?↵»(value)
+}
+
++++ faber test
+import from "./output"
+import from "norma:sexp"
+
+describe "Blood console writes" {
+    test "the value is evaluated once before interpolation" {
+        let _ code ← output.line("f_7()")
+        assert code.split("f_7()").length() ≡ 2
+        assert code.contains("std.sys.Stdio.write_out")
+    }
+    test "a field name alone cannot prove the console binding" {
+        do {
+            let _ tree ← sexp.parse(«(sink-into (expression 1 (span 0 2) 0 (field (expression 2 (span 0 1) #nil (path (def user 3))) "out")) #nil)»)
+            assert (output.argument(tree, tree.root) ⊥ -1) ≡ -1
+        }
+        catch err { panic sexp.describe(err) }
+    }
+}

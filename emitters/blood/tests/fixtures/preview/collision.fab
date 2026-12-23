@@ -1,0 +1,6 @@
++++ toml
+locale = "en"
++++ faber
+fn left(i64 value) → i64 { return value }
+fn right(i64 value) → i64 { return value }
+main { print right(left(42)) }

@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A destination cannot hold the exact sum.
+
++++ faber
+import from "norma:console"
+fn compute(i64 left) → i64 { return left + 1 }
+main { let i64 result ← compute(9223372036854775807)
+    console.out ⇇ "§\n"(result) }

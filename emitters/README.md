@@ -11,6 +11,7 @@ Each workspace member lives at top-level `<target>/` with its own `faber.toml`:
 | Directory | Binary | IR Tier | Status |
 | --- | --- | --- | --- |
 | `odin/` | `faber-emit-odin` | `+++ sexp hir` | Implemented |
+| [`blood/`](blood/) | `faber-emit-blood` | `+++ sexp hir` | Preview, scalar subset |
 | `basic/` | `faber-emit-basic` | `+++ sexp hir` + `+++ sexp mir` | Implemented |
 | `evm/` | `faber-emit-evm` | `+++ sexp hir` + `+++ sexp mir` | Implemented |
 | `cobol/` | `faber-emit-cobol` | `+++ sexp hir` | Implemented |

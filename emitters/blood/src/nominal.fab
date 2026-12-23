@@ -1,0 +1,60 @@
++++ latex explain
+\subsection*{Resolving closed alternatives}
+A constructor's spelling is not an identity. Resolve the enum from the
+expected type, then look up the constructor within that declaration.
+Reject duplicates and cross-enum references before emitting a pattern.
+The same lookup supplies the declaration to exhaustive match validation.
+
++++ faber
+import from "norma:sexp"
+import from "./hir"
+
+fn resolve(sexp.Tree tree, signed list_id, string tag, signed slot, string id) → signed ⇥ string {
+    mut signed found ← -1
+    for range 1 ‥ sexp.kid_count(tree, list_id) let i {
+        let _ row ← hir.child(tree, list_id, i)
+        if hir.head_sym(tree, row) ≢ tag then continue
+        let _ def ← hir.child(tree, row, slot)
+        if hir.atom_text(tree, hir.child(tree, def, 1)) ≢ "user" then continue
+        if hir.identity(tree, def, "user") ≢ id then continue
+        if found ≽ 0 then throw "ambiguous declaration"
+        found ← row
+    }
+    if found ≺ 0 then throw "unknown declaration"
+    return found
+}
+
+@ public
+fn union_item(sexp.Tree tree, signed subject, signed items) → signed ⇥ string {
+    let _ entry ← hir.type_entry(tree, hir.child(tree, subject, 3))
+    if ¬ hir.tagged(tree, entry, "enum", 2) then throw "expected closed union"
+    let _ item ← resolve(tree, items, "item", 2, hir.identity(tree, hir.child(tree, entry, 1), "user"))
+    if ¬ hir.tagged(tree, hir.child(tree, item, 4), "enum", 5) then throw "invalid union"
+    return item
+}
+
+@ public
+fn alternative(sexp.Tree tree, signed subject, signed items, signed call) → signed ⇥ string {
+    let _ item ← union_item(tree, subject, items)
+    let _ variants ← hir.child(tree, hir.child(tree, item, 4), 4)
+    let _ path ← hir.payload(tree, hir.child(tree, call, 1))
+    let _ id ← hir.identity(tree, hir.child(tree, path, 1), "user")
+    return resolve(tree, variants, "variant", 1, id)
+}
+
++++ faber test
+import from "norma:sexp"
+import from "./nominal"
+import from "./hir"
+
+describe "Blood union resolution" {
+    test "an unrelated item cannot supply an enum definition" {
+        do {
+            let _ tree ← sexp.parse("(artifact (type-table (types (enum (def user 2)))) (items (item 1 (def user 3) (annotations) (enum))) (expression 0 (span 0 0) 0 (path (def user 9))))")
+            let _ subject ← hir.child(tree, tree.root, 3)
+            let _ items ← hir.child(tree, tree.root, 2)
+            assert (nominal.union_item(tree, subject, items) ⊥ -1) ≡ -1
+        }
+        catch err { panic sexp.describe(err) }
+    }
+}

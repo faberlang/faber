@@ -1,0 +1,62 @@
++++ latex explain
+\subsection*{Integer type classification}
+Fixed-width storage and exact mathematical intermediates are distinct HIR
+categories. Classifying a type does not authorize an operation or a store:
+callers must establish that their lowering preserves its semantics. Unknown
+widths, malformed metadata, and other scalar types are refused.
+
++++ faber
+import from "norma:sexp"
+import from "./hir"
+
+@ public
+fn classify(sexp.Tree tree, signed type_id) → string ⇥ string {
+    let _ entry ← hir.type_entry(tree, type_id)
+    if hir.tagged(tree, entry, "primitive", 2) {
+        let _ name ← hir.atom_text(tree, hir.child(tree, entry, 1))
+        if name ≡ "bool" then return "bool"
+        if name ≡ "int" then return "exact-int"
+        throw "unsupported scalar type"
+    }
+    if hir.head_sym(tree, entry) ∈ ["modular-word", "saturating-word"] then return policy_type(tree, entry)
+    if ¬ hir.tagged(tree, entry, "sized-numeric", 3) then throw "unsupported scalar type"
+    if hir.atom_text(tree, hir.child(tree, entry, 1)) ≢ "int" then throw "unsupported scalar type"
+    let _ width ← hir.child(tree, entry, 2)
+    let _ name ← hir.atom_text(tree, width)
+    if name ∈ ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"] then return name
+    if hir.tagged(tree, width, "signed-bits", 2) and hir.atom_text(tree, hir.child(tree, width, 1)) ≡ "128" then return "i128"
+    if hir.tagged(tree, width, "unsigned-bits", 2) and hir.atom_text(tree, hir.child(tree, width, 1)) ≡ "128" then return "u128"
+    throw "unsupported scalar type"
+}
+
+fn policy_type(sexp.Tree tree, signed entry) → string ⇥ string {
+    let _ name ← hir.atom_text(tree, hir.child(tree, entry, 1))
+    if sexp.kid_count(tree, entry) ≢ 2 or name ∉ ["i8", "i16", "i32", "u8", "u16", "u32"] then throw "unsupported policy width"
+    if hir.head_sym(tree, entry) ≡ "modular-word" then return "wrapping:§"(name)
+    return "saturating:§"(name)
+}
+
++++ faber test
+import from "norma:sexp" let codec
+import from "./widths" let widths
+
+fn parse_types(string source) → codec.Tree {
+    do { return codec.parse(source) }
+    catch err { panic codec.describe(err) }
+}
+
+describe "integer type classification" {
+    test "distinguishes fixed storage and exact intermediates" {
+        let _ tree ← parse_types("(root (type-table (types (sized-numeric int i8) (primitive int) (sized-numeric int (signed-bits 128)))) (refs 0 1 2))")
+        let _ refs ← codec.kid_at(tree, tree.root, 2)
+        assert (widths.classify(tree, codec.kid_at(tree, refs, 1)) ⊥ "error") ≡ "i8"
+        assert (widths.classify(tree, codec.kid_at(tree, refs, 2)) ⊥ "error") ≡ "exact-int"
+        assert (widths.classify(tree, codec.kid_at(tree, refs, 3)) ⊥ "error") ≡ "i128"
+    }
+    test "rejects unknown and contradictory metadata" {
+        let _ tree ← parse_types("(root (type-table (types (sized-numeric int i256) (sized-numeric float i8))) (refs 0 1))")
+        let _ refs ← codec.kid_at(tree, tree.root, 2)
+        assert (widths.classify(tree, codec.kid_at(tree, refs, 1)) ⊥ "refused") ≡ "refused"
+        assert (widths.classify(tree, codec.kid_at(tree, refs, 2)) ⊥ "refused") ≡ "refused"
+    }
+}

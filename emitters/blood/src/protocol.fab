@@ -1,0 +1,91 @@
++++ latex explain
+\subsection*{Plugin negotiation and byte transport}
+The host negotiates protocol version 1, target \texttt{blood}, and one
+HIR document. The plugin returns a single source file. A Blood compiler
+is needed only for downstream checking and execution.
+
+The HIR digest covers the exact bytes of the selected section. Reading lines
+and joining them would lose the distinction between a final newline and
+end of file. Read byte chunks until EOF and decode the complete buffer once,
+so even a multibyte character split across reads survives unchanged.
+Refusal messages originate in the emitter and identify the rejected shape.
+
++++ faber
+# Keep process I/O and JSON diagnostics separate from HIR traversal.
+import from "norma:console"
+
+@ public
+fn capabilities_json() → string {
+    return «{"protocol_version":1,"target":"blood","description":"Blood source emitter","output_extension":"blood","supports_package":false,"supports_build":false,"supports_run":false,"input_tiers":["hir"],"schema_versions":{"hir":169}}»
+}
+
+@ public
+fn read_all_stdin() → string ⇥ string {
+    mut list<b8> bytes ← []
+    for ∞ {
+        mut list<b8> ∪ none chunk ← null
+        do {
+            chunk ← console.read_bytes(65536)
+        }
+        catch err {
+            let _ ? ← err
+            throw "failed to read input"
+        }
+        if chunk ⊨ none then break
+        let list<b8> buf ↤ chunk
+        if buf.length() ≡ 0 then break
+        for from buf let byte {
+            bytes.append(byte)
+        }
+    }
+    let string document ↤ bytes
+    return document
+}
+
+@ public
+fn format_refusal(string kind, string category, string issue, string shape, string message) → string {
+    return «{"kind":§,"category":§,"issue":§,"target":"blood","shape":§,"message":§}»(json_escape(kind), json_escape(category), json_escape(issue), json_escape(shape), json_escape(message))
+}
+
+@ public
+fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
+    let _ line ← format_refusal(kind, category, issue, shape, message)
+
+    do {
+        console.warn_line(line)
+    }
+    catch err {
+        let _ ? ← err
+    }
+}
+
+@ public
+fn json_escape(string s) → string {
+    let _ escaped ← s.replace("\\", "\\\\").replace(«"», «\\"»).replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    return «"§"»(escaped)
+}
+
++++ faber test
+import from "./protocol" let { capabilities_json, format_refusal }
+
+describe "Blood protocol" {
+    test "advertises the supported interface" {
+        let string caps ← capabilities_json()
+        assert caps.contains(«"protocol_version":1»)
+        assert caps.contains(«"target":"blood"»)
+        assert caps.contains(«"output_extension":"blood"»)
+        assert caps.contains(«"input_tiers":["hir"]»)
+        assert caps.contains(«"hir":169»)
+        assert caps.contains(«"supports_package":false»)
+        assert caps.contains(«"supports_build":false»)
+        assert caps.contains(«"supports_run":false»)
+    }
+
+    test "escapes refusal fields" {
+        let string result ← format_refusal("refusal", "unsupported", "blood_test", "hir", "quote \" slash \\ line\n")
+        assert result.contains("\\\"")
+        assert result.contains("\\\\")
+        assert result.contains("\\n")
+        assert result.contains(«"target":"blood"»)
+    }
+}

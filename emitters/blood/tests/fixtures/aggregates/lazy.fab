@@ -1,0 +1,6 @@
++++ toml
+locale = "en"
++++ faber
+fn value() → i64 ∪ none { return 5 }
+fn bad(i64 x) → i64 { return 4 / x }
+main { print value() coalesce bad(0) }

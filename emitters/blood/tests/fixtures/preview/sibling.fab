@@ -1,0 +1,6 @@
++++ toml
+locale = "en"
++++ faber
+fn valid(i64 value) → i64 { return value }
+fn unsupported(i64 value) → i64 { return value + 1 }
+main { print valid(1) }

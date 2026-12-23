@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Division and remainder exercise a negative constant divisor.
+
++++ faber
+import from "norma:console"
+
+fn calculate(i64 value) → i64 { return (value / -5) + (value % -5) }
+main {
+    let i64 value ← calculate(17)
+    console.out ⇇ "§\n"(value)
+}

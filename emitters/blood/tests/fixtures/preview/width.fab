@@ -1,0 +1,2 @@
+fn identity(i32 value) → i32 { return value }
+main { print identity(1) }

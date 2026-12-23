@@ -1,0 +1,9 @@
+fn choose(ref list<signed, size 4> a, ref list<signed, size 4> b, bool flag) → ref list<signed, size 4> {
+    return when flag then a else b
+}
+main {
+    mut list<signed, size 4> a ← [1]
+    mut list<signed, size 4> b ← [2]
+    ref list<signed, size 4> first ← choose(a, b, true)
+    print first[0]
+}

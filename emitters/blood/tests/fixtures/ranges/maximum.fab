@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn f() → i64 {
+    mut i64 result ← 0
+    for range 9223372036854775807 … 9223372036854775807 let index {
+        result ← 7
+    }
+    return result
+}
+
+main {
+    console.out ⇇ "§\n"(f())
+}

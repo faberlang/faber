@@ -1,0 +1,54 @@
++++ latex explain
+\subsection*{Evaluating operands once}
+A checked operation can refer to an input more than once, for example when
+it tests a divisor before division. Bind each operand to a typed Blood local
+in source order before using it in a check or a helper call. The block itself
+is an expression, so its declarations stay inside the chosen branch and
+inside the current iteration. Nested blocks have independent temporary names.
+
+A simple literal or resolved scalar name has no effects. When all arguments
+are simple, keep the original call readable and let its signature supply
+the argument types. Earlier phases restrict user identifiers to generated
+names, so temporary bindings cannot capture them.
+
++++ faber
+# Keep prerequisite statements local to their expression.
+class Value {
+    let string ty
+    let string name
+    let string source
+}
+
+fn binding(Value value) → string {
+    return "let §: § = §; "(value.name, value.ty, value.source)
+}
+
+@ public
+fn binary(string left, string right, string ty, string op) → string {
+    let _ a ← Value { ty = ty, name = "operand_a", source = left }
+    let _ b ← Value { ty = ty, name = "operand_b", source = right }
+    return "{ §§operand_a § operand_b }"(binding(a), binding(b), op)
+}
+
+@ public
+fn call(string name, list<string> values, list<string> types) → string ⇥ string {
+    if values.length() ≢ types.length() then throw "invalid argument plan"
+    mut bool ordered ← false
+    for from values let value {
+        if value.contains("(") or value.contains("{") then ordered ← true
+    }
+    if ¬ ordered then return "§(§)"(name, values.join(", "))
+    mut list<string> setup ← []
+    mut list<string> names ← []
+    for exclusive values.length() let i {
+        let _ arg ← Value { ty = types[i], name = "operand_§"(i), source = values[i] }
+        setup.append(binding(arg))
+        names.append(arg.name)
+    }
+    return "{ §§(§) }"(setup.join(""), name, names.join(", "))
+}
+
++++ faber test
+test "binary operands are bound once in order" {
+    assert binary("left()", "right()", "i64", "+") ≡ "{ let operand_a: i64 = left(); let operand_b: i64 = right(); operand_a + operand_b }"
+}

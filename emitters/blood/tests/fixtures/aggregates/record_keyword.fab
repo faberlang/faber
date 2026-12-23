@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
++++ faber
+class R {
+    mut i64 return
+    let bool type
+}
+main {
+    mut R value ← R { type ← true, return ← 7 }
+    value.return ← 9
+    print value.return
+}

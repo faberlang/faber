@@ -1,0 +1,138 @@
++++ latex explain
+\subsection*{Counted range decoding}
+The loop binding is identified by its HIR definition, not its source name.
+The preview accepts inclusive and half-open ranges, forward and reverse,
+with an implicit unit step or a positive integer literal step. Bounds are
+evaluated once in source order. Dynamic steps are refused.
+
++++ faber
+import from "norma:sexp"
+import from "./hir"
+import from "./widths"
+
+@ public
+class Range {
+    let string id
+    let signed start
+    let signed end
+    let signed body
+    let bool reverse
+    let bool inclusive
+    let string step
+}
+
+class Stride {
+    let bool reverse
+    let string step
+}
+
+fn step_literal(sexp.Tree tree, signed literal) → string ⇥ string {
+    if ¬ hir.tagged(tree, literal, "literal", 2) then throw "unsupported range step"
+    let _ number ← hir.child(tree, literal, 1)
+    if ¬ hir.tagged(tree, number, "int", 2) then throw "unsupported range step"
+    let _ step ← hir.atom_text(tree, hir.child(tree, number, 1))
+    let signed amount ← step ↦ signed ⊥ 0
+    if amount ≼ 0 or "§"(amount) ≢ step then throw "unsupported range step"
+    return step
+}
+
+fn decode_step(sexp.Tree tree, signed range, string direction) → Stride ⇥ string {
+    let _ reverse ← direction ≡ "#true"
+    mut string step ← "1"
+    let _ step_node ← hir.child(tree, range, 3)
+    let _ polarity ← hir.atom_text(tree, hir.child(tree, range, 7))
+    if hir.atom_text(tree, step_node) ≡ "#nil" {
+        if polarity ≢ "absent" then throw "unsupported range step"
+    }
+    else {
+        if widths.classify(tree, hir.child(tree, step_node, 3)) ∉ ["i64", "exact-int"] then throw "unsupported range step"
+        let _ value ← hir.payload(tree, step_node)
+        let _ literal ← value
+        if polarity ≢ "known-positive" then throw "unsupported range step"
+        step ← step_literal(tree, literal)
+    }
+    return Stride { reverse = reverse, step = step }
+}
+
+@ public
+fn decode(sexp.Tree tree, signed operation) → Range ⇥ string {
+    if ¬ hir.tagged(tree, operation, "for", 13) then throw "unsupported loop"
+    if hir.atom_text(tree, hir.child(tree, operation, 1)) ≢ "range" then throw "unsupported loop"
+    if ¬ hir.tagged(tree, hir.child(tree, operation, 2), "bindings", 1) then throw "unsupported loop bindings"
+    if hir.atom_text(tree, hir.child(tree, operation, 3)) ≢ "#nil" then throw "unsupported loop"
+    let _ id ← hir.identity(tree, hir.child(tree, operation, 4), "hir-synthetic")
+    if ¬ sexp.is_string(tree, hir.child(tree, operation, 5)) then throw "invalid loop binding"
+    if hir.parse_int_atom(tree, hir.child(tree, operation, 6)) ≺ 0 then throw "invalid loop binding"
+    if hir.atom_text(tree, hir.child(tree, operation, 8)) ≢ "0" or hir.atom_text(tree, hir.child(tree, operation, 12)) ≢ "#false" then throw "unsupported loop guard"
+    let _ range ← hir.payload(tree, hir.child(tree, operation, 7))
+    if ¬ hir.tagged(tree, range, "range", 8) then throw "unsupported range"
+    let _ implied ← hir.atom_text(tree, hir.child(tree, range, 4))
+    let _ direction ← hir.atom_text(tree, hir.child(tree, range, 5))
+    let _ mode ← hir.atom_text(tree, hir.child(tree, range, 6))
+    if implied ∉ ["#true", "#false"] or direction ∉ ["#true", "#false"] or mode ∉ ["exclusive", "inclusive"] then throw "unsupported range"
+    let _ stride ← decode_step(tree, range, direction)
+    return Range { id = id, start = hir.child(tree, range, 1), end = hir.child(tree, range, 2), body = hir.child(tree, operation, 11), reverse = stride.reverse, inclusive = mode ≡ "inclusive", step = stride.step }
+}
+
++++ faber test
+import from "norma:sexp"
+import from "./hir"
+import from "./ranges" let ranges
+
+fn range_document(string loop_kind, string binder, string range_body) → string {
+    return "(artifact (type-table (types (primitive int))) (for § (bindings) #nil § \"index\" 0 (expression 1 (span 0 0) 0 §) 0 #nil #nil (block) #false))"(loop_kind, binder, range_body)
+}
+
+fn parse_range_tree(string text) → sexp.Tree {
+    do { return sexp.parse(text) }
+    catch err { panic sexp.describe(err) }
+}
+
+fn decode_range_tree(sexp.Tree tree) → ranges.Range {
+    do { return ranges.decode(tree, hir.child(tree, tree.root, 2)) }
+    catch err { panic err }
+}
+
+fn range_rejected(string source) → bool {
+    do {
+        let _ tree ← sexp.parse(source)
+        let _ ? ← ranges.decode(tree, hir.child(tree, tree.root, 2))
+        return false
+    }
+    catch err {
+        let _ ? ← err
+        return true
+    }
+}
+
+describe "counted range decoding" {
+    test "decodes half-open implicit unit ranges" {
+        let _ doc ← range_document("range", "(def hir-synthetic 7)", "(range (expression 2 (span 0 0) 0 (literal (int 0))) (expression 3 (span 0 0) 0 (literal (int 3))) #nil #true #false exclusive absent)")
+        let _ tree ← parse_range_tree(doc)
+        let _ range ← decode_range_tree(tree)
+        assert range.id ≡ "7"
+        assert range.step ≡ "1"
+        assert ¬ range.reverse
+        assert ¬ range.inclusive
+        assert hir.head_sym(tree, range.start) ≡ "expression"
+        assert hir.head_sym(tree, range.end) ≡ "expression"
+    }
+
+    test "decodes reverse inclusive literal stride" {
+        let _ doc ← range_document("range", "(def hir-synthetic 8)", "(range (expression 2 (span 0 0) 0 (literal (int 1))) (expression 3 (span 0 0) 0 (literal (int 6))) (expression 4 (span 0 0) 0 (literal (int 2))) #false #true inclusive known-positive)")
+        let _ tree ← parse_range_tree(doc)
+        let _ range ← decode_range_tree(tree)
+        assert range.id ≡ "8"
+        assert range.step ≡ "2"
+        assert range.reverse
+        assert range.inclusive
+    }
+
+    test "rejects non-range, invalid identity and ambiguous steps" {
+        let _ range ← "(range (expression 2 (span 0 0) 0 (literal (int 0))) (expression 3 (span 0 0) 0 (literal (int 3))) #nil #true #false exclusive absent)"
+        assert range_rejected(range_document("from", "(def hir-synthetic 7)", range))
+        assert range_rejected(range_document("range", "(def hir-synthetic -1)", range))
+        let _ ambiguous ← "(range (expression 2 (span 0 0) 0 (literal (int 0))) (expression 3 (span 0 0) 0 (literal (int 3))) (expression 4 (span 0 0) 0 (literal (int 2))) #false #false exclusive unknown)"
+        assert range_rejected(range_document("range", "(def hir-synthetic 7)", ambiguous))
+    }
+}

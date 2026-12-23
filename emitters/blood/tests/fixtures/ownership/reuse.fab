@@ -1,0 +1,13 @@
+import from "norma:console"
+
+# =============================================================================
+# mutabilitas — own use after move (MU-3)
+# =============================================================================
+# This exemplum intentionally fails to compile.
+
+main {
+    let list<signed> a ← own [1, 2, 3]
+    let list<signed> b ← own a
+    console.out ⇇ "§\n"(a.length())
+    console.out ⇇ "§\n"(b.length())
+}

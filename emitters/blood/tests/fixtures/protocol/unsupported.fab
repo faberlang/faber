@@ -1,0 +1,6 @@
++++ toml
+locale = "en"
+
++++ faber
+fn unsupported(f64 x) → f64 { return x }
+main { print unsupported(1.0) }

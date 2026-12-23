@@ -1,0 +1,2 @@
+import from "norma:console"
+main { console.out ⇇ "answer: §\n"(42) }

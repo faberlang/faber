@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
++++ faber
+fn select_value(i64 a, i64 b) → i64 {
+    mut i64 result ← b
+    if a ≺ b { result ← a } else { result ← b }
+    return result
+}
+main { print select_value(7, 20) }

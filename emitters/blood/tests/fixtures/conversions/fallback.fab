@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+fn convert(i64 x) → i8 { return x ↦ i8 ⊥ 7 }
+main {
+    let i8 value ← convert(128)
+    console.out ⇇ "§\n"(value ↦ i64)
+}

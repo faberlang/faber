@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+main {
+    let i64 answer ← 42
+    console.err ⇇ "§\n"(answer)
+}

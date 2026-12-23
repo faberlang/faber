@@ -3,6 +3,7 @@ members = [
     "isa",
     "odin",
     "basic",
+    "blood",
     "evm",
     "cobol",
     "pascal",

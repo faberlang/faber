@@ -1,0 +1,5 @@
+main {
+    let list<i64> values ← [4, 7]
+    let i64 n ← values.length()
+    print n
+}

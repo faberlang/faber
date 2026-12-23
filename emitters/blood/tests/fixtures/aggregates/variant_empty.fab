@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
++++ faber
+union Value { Empty, Number { i64 n } }
+fn read(Value v) → i64 {
+    match v {
+        case Empty { return 2 }
+        case Number let n { return n }
+    }
+}
+main { print read(variant Empty ∷ Value) }

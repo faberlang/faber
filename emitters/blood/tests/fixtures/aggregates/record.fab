@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
++++ faber
+class Pair {
+    mut i64 left
+    let bool right
+}
+main {
+    mut Pair x ← Pair { right ← true, left ← 7 }
+    x.left ← 9
+    print x.left
+}

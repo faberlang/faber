@@ -1,0 +1,6 @@
+import from "norma:console"
+fn write_value(i64 value) → i64 {
+    console.out ⇇ "§\n"(value)
+    return value
+}
+main { print write_value(1) }

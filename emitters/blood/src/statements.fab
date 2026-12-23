@@ -1,0 +1,304 @@
++++ latex explain
+\subsection*{Block scope and control flow}
+A local becomes visible after its initializer. Child blocks inherit the
+current bindings, but a declaration inside one arm cannot escape into its
+sibling or the enclosing block. Blood locals use \texttt{let} even when
+reassigned. Check the source mutability flag before emitting a write.
+
+An if statement requires a boolean condition. Each arm is lowered separately.
+A helper ends in an explicit return or an exhaustive single-return match. This
+rule can reject a function whose arms both return. The preview does not try
+to reconstruct general control-flow proofs. Console output is limited to
+one direct statement in the entry block. Counted loops evaluate bounds once,
+isolate each binding and stop before an increment would overflow. Bare break
+and continue address the innermost loop; continue performs its advancement.
+
++++ faber
+# Lower checked scalar bindings, assignments, returns and branches.
+import from "norma:sexp"
+import from "./hir"
+import from "./expr"
+import from "./matching"
+import from "./nominal"
+import from "./output"
+import from "./ranges"
+import from "./widths"
+import from "./value_types"
+import from "./bindings"
+
+fn expression_type(sexp.Tree tree, signed node) → string ⇥ string {
+    if ¬ hir.tagged(tree, node, "expression", 5) then throw "unsupported expression"
+    return value_types.expression(tree, node)
+}
+
+class BlockScope {
+    let signed items
+    let signed params
+    let string return_type
+    let string loop_advance
+}
+
+fn sequence(sexp.Tree tree, signed block) → signed ⇥ string {
+    if ¬ hir.tagged(tree, block, "block", 7) then throw "unsupported block"
+    if hir.atom_text(tree, hir.child(tree, block, 2)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, block, 5)) ≢ "#nil" then throw "unsupported block"
+    hir.validate_span(tree, hir.child(tree, block, 3))
+    let _ end ← hir.child(tree, block, 6)
+    if hir.atom_text(tree, end) ≢ "#nil" {
+        if ¬ hir.tagged(tree, end, "end", 3) or hir.parse_int_atom(tree, hir.child(tree, end, 1)) ≺ 0 then throw "invalid block end"
+        hir.validate_span(tree, hir.child(tree, end, 2))
+    }
+    let _ discipline ← hir.child(tree, block, 4)
+    if ¬ hir.tagged(tree, discipline, "discipline", 4) then throw "unsupported discipline"
+    for range 1 ‥ 4 let i {
+        if hir.atom_text(tree, hir.child(tree, discipline, i)) ≢ "#false" then throw "unsupported discipline"
+    }
+    let _ seq ← hir.child(tree, block, 1)
+    if hir.head_sym(tree, seq) ≢ "statements" then throw "unsupported statements"
+    return seq
+}
+
+fn branch(sexp.Tree tree, signed operation, BlockScope ctx, list<signed> locals) → string ⇥ string {
+    if sexp.kid_count(tree, operation) ≢ 5 or hir.atom_text(tree, hir.child(tree, operation, 3)) ≢ "#nil" then throw "unsupported branch"
+    let _ condition ← hir.child(tree, operation, 1)
+    if expression_type(tree, condition) ≢ "bool" then throw "unsupported condition"
+    let _ cond ← expr.render(tree, condition, ctx.items, ctx.params, locals)
+    let _ yes ← body(tree, hir.child(tree, operation, 2), ctx, false, locals)
+    let _ alternate ← hir.child(tree, operation, 4)
+    if hir.atom_text(tree, alternate) ≡ "#nil" then return "if § {\n§}\n"(cond, yes)
+    let _ no ← body(tree, alternate, ctx, false, locals)
+    return "if § {\n§} else {\n§}\n"(cond, yes, no)
+}
+
+fn validate_loop_binding(sexp.Tree tree, string id, signed params, list<signed> locals) → void ⇥ string {
+    for from locals let local {
+        mut signed identity ← hir.child(tree, local, 1)
+        if hir.head_sym(tree, local) ≡ "for" then identity ← hir.child(tree, local, 4)
+        if hir.identity(tree, identity, "hir-synthetic") ≡ id then throw "duplicate loop binding"
+    }
+    if params ≽ 0 {
+        for range 1 ‥ sexp.kid_count(tree, params) let i {
+            let _ param ← hir.child(tree, params, i)
+            if hir.identity(tree, hir.child(tree, param, 1), "hir-synthetic") ≡ id then throw "duplicate loop binding"
+        }
+    }
+}
+
+fn guard_text(sexp.Tree tree, signed operation, BlockScope ctx, list<signed> locals) → string ⇥ string {
+    let _ guard ← hir.child(tree, operation, 9)
+    if hir.atom_text(tree, guard) ≡ "#nil" then return ""
+    if ¬ hir.tagged(tree, guard, "guard", 3) then throw "unsupported loop guard"
+    let _ kind ← hir.atom_text(tree, hir.child(tree, guard, 1))
+    if kind ∉ ["while", "until"] then throw "unsupported loop guard"
+    let _ condition ← hir.child(tree, guard, 2)
+    if expression_type(tree, condition) ≢ "bool" then throw "unsupported loop guard"
+    let _ text ← expr.render(tree, condition, ctx.items, ctx.params, locals)
+    if kind ≡ "while" then return "if !(§) { break }\n"(text)
+    return "if § { break }\n"(text)
+}
+
+fn filter_text(sexp.Tree tree, signed operation, BlockScope ctx, list<signed> locals, string code) → string ⇥ string {
+    let _ filter ← hir.child(tree, operation, 10)
+    if hir.atom_text(tree, filter) ≡ "#nil" then return code
+    if expression_type(tree, filter) ≢ "bool" then throw "unsupported loop filter"
+    let _ condition ← expr.render(tree, filter, ctx.items, ctx.params, locals)
+    return "if § {\n§}\n"(condition, code)
+}
+
+fn indent(string code) → string {
+    mut list<string> lines ← []
+    for from code.split("\n") let line {
+        if line ≢ "" then lines.append("    §\n"(line))
+    }
+    return lines.join("")
+}
+
+fn counted_loop(sexp.Tree tree, signed operation, BlockScope ctx, list<signed> locals) → string ⇥ string {
+    let _ range ← ranges.decode(tree, operation)
+    if widths.classify(tree, hir.child(tree, operation, 6)) ∉ ["i64", "exact-int"] then throw "unsupported loop type"
+    if widths.classify(tree, hir.child(tree, range.start, 3)) ∉ ["i64", "exact-int"] or widths.classify(tree, hir.child(tree, range.end, 3)) ∉ ["i64", "exact-int"] then throw "unsupported range type"
+    validate_loop_binding(tree, range.id, ctx.params, locals)
+    let _ start ← expr.render(tree, range.start, ctx.items, ctx.params, locals)
+    let _ end ← expr.render(tree, range.end, ctx.items, ctx.params, locals)
+    mut list<signed> scoped ← locals[0 ‥ locals.length()]
+    scoped.append(operation)
+    mut string comparison ← ">="
+    if range.inclusive then comparison ← ">"
+    mut string advance ← "if l_§ > 9223372036854775807 - § { break }\nl_§ = l_§ + §\n"(range.id, range.step, range.id, range.id, range.step)
+    if range.reverse {
+        comparison ← "<"
+        advance ← "if l_§ < -9223372036854775808 + § { break }\nl_§ = l_§ - §\n"(range.id, range.step, range.id, range.id, range.step)
+    }
+    let _ inner ← BlockScope { items = ctx.items, params = ctx.params, return_type = ctx.return_type, loop_advance = advance }
+    let _ raw ← body(tree, range.body, inner, false, scoped)
+    let _ code ← filter_text(tree, operation, inner, scoped, raw)
+    let _ guard ← guard_text(tree, operation, inner, scoped)
+    if range.reverse {
+        mut string entry ← "<"
+        mut string initial ← "end_§ - 1"(range.id)
+        if range.inclusive {
+            entry ← "<="
+            initial ← "end_§"(range.id)
+        }
+        let _ loop_body ← indent("if l_§ < start_§ { break }\n§"(range.id, range.id, guard)) + code + indent(advance)
+        let _ wrapped ← "let l_§: i64 = §\nloop {\n§}\n"(range.id, initial, loop_body)
+        return "{\n    let start_§: i64 = §\n    let end_§: i64 = §\n    if start_§ § end_§ {\n§    }\n}\n"(range.id, start, range.id, end, range.id, entry, range.id, indent(indent(wrapped)))
+    }
+    let _ loop_body ← indent("if l_§ § end_§ { break }\n§"(range.id, comparison, range.id, guard)) + code + indent(advance)
+    return "{\n    let l_§: i64 = §\n    let end_§: i64 = §\n    loop {\n§    }\n}\n"(range.id, start, range.id, end, indent(loop_body))
+}
+
+fn match_text(sexp.Tree tree, signed operation, BlockScope ctx, list<signed> locals) → string ⇥ string {
+    if ctx.return_type ≡ "" then throw "match requires helper result"
+    let _ subject ← hir.child(tree, hir.child(tree, operation, 1), 1)
+    let _ item ← nominal.union_item(tree, subject, ctx.items)
+    let _ text ← expr.render(tree, subject, ctx.items, ctx.params, locals)
+    return matching.render(tree, operation, item, text, ctx.return_type)
+}
+
+fn operation_text(sexp.Tree tree, signed item, BlockScope ctx, bool direct_main, list<signed> locals) → string ⇥ string {
+    if ¬ hir.tagged(tree, item, "expr", 2) then throw "unsupported statement"
+    let _ expression ← hir.child(tree, item, 1)
+    let _ operation ← hir.payload(tree, expression)
+    switch hir.head_sym(tree, operation) {
+        case "match" {
+            hir.require_primitive(tree, expression, "never")
+            return match_text(tree, operation, ctx, locals)
+        }
+        case "assign" {
+            if expression_type(tree, expression) ≢ expression_type(tree, hir.child(tree, operation, 1)) then throw "invalid assignment type"
+            return bindings.assignment(tree, operation, ctx.items, ctx.params, locals)
+        }
+        case "if" {
+            hir.require_primitive(tree, expression, "void")
+            return branch(tree, operation, ctx, locals)
+        }
+        case "for" {
+            hir.require_primitive(tree, expression, "void")
+            return counted_loop(tree, operation, ctx, locals)
+        }
+        case "sink-into" {
+            hir.require_primitive(tree, expression, "void")
+            if ¬ direct_main then throw "output outside entry block"
+            let _ arg ← output.argument(tree, operation)
+            if expression_type(tree, arg) ≢ "i64" then throw "expected i64 output"
+            return output.line(expr.render(tree, arg, ctx.items, ctx.params, locals))
+        }
+        default {
+            throw "unsupported statement"
+        }
+    }
+}
+
+fn statement_text(sexp.Tree tree, signed statement, BlockScope ctx, bool direct_main, mut list<signed> locals) → string ⇥ string {
+    if ¬ hir.tagged(tree, statement, "statement", 4) then throw "unsupported statement"
+    if hir.parse_int_atom(tree, hir.child(tree, statement, 1)) ≺ 0 then throw "invalid statement id"
+    hir.validate_span(tree, hir.child(tree, statement, 2))
+    let _ item ← hir.child(tree, statement, 3)
+    switch hir.head_sym(tree, item) {
+        case "local-statement" {
+            let _ line ← bindings.local_text(tree, item, ctx.items, ctx.params, locals)
+            locals.append(hir.child(tree, item, 1))
+            return line
+        }
+        case "break" {
+            if ctx.loop_advance ≡ "" or sexp.kid_count(tree, item) ≢ 1 then throw "unsupported break"
+            return "break\n"
+        }
+        case "continue" {
+            if ctx.loop_advance ≡ "" or sexp.kid_count(tree, item) ≢ 1 then throw "unsupported continue"
+            return ctx.loop_advance + "continue\n"
+        }
+        case "return" {
+            if ctx.return_type ≡ "" or sexp.kid_count(tree, item) ≢ 2 then throw "unsupported return"
+            let _ value ← hir.child(tree, item, 1)
+            if expression_type(tree, value) ≢ ctx.return_type then throw "return type mismatch"
+            return "return §\n"(expr.render(tree, value, ctx.items, ctx.params, locals))
+        }
+        default {
+            return operation_text(tree, item, ctx, direct_main, locals)
+        }
+    }
+}
+
+fn body(sexp.Tree tree, signed block, BlockScope ctx, bool direct_main, list<signed> inherited) → string ⇥ string {
+    let _ seq ← sequence(tree, block)
+    mut list<signed> locals ← inherited[0 ‥ inherited.length()]
+    mut list<string> lines ← []
+    for range 1 ‥ sexp.kid_count(tree, seq) let i {
+        let _ statement ← hir.child(tree, seq, i)
+        let _ code ← statement_text(tree, statement, ctx, direct_main, mut locals)
+        for from code.split("\n") let line {
+            if line ≢ "" then lines.append("    §\n"(line))
+        }
+    }
+    return lines.join("")
+}
+
+@ public
+fn render(sexp.Tree tree, signed block, signed items, signed params, string return_type, bool is_main) → string ⇥ string {
+    let _ seq ← hir.child(tree, block, 1)
+    if ¬ is_main {
+        let _ count ← sexp.kid_count(tree, seq)
+        if count ≺ 2 then throw "missing return"
+        let _ last ← hir.child(tree, seq, count - 1)
+        let _ terminal ← hir.child(tree, last, 3)
+        if hir.head_sym(tree, terminal) ≢ "return" {
+            if ¬ hir.tagged(tree, terminal, "expr", 2) then throw "missing return"
+            if hir.head_sym(tree, hir.payload(tree, hir.child(tree, terminal, 1))) ≢ "match" then throw "missing return"
+        }
+    }
+    let list<signed> locals ← []
+    let _ ctx ← BlockScope { items = items, params = params, return_type = return_type, loop_advance = "" }
+    return body(tree, block, ctx, is_main, locals)
+}
+
+@ public
+fn has_output(sexp.Tree tree, signed block) → bool ⇥ string {
+    mut bool found ← false
+    let _ seq ← hir.child(tree, block, 1)
+    for range 1 ‥ sexp.kid_count(tree, seq) let i {
+        let _ statement ← hir.child(tree, seq, i)
+        let _ item ← hir.child(tree, statement, 3)
+        if hir.head_sym(tree, item) ≡ "expr" {
+            let _ expression ← hir.child(tree, item, 1)
+            if hir.head_sym(tree, hir.child(tree, expression, 4)) ≡ "sink-into" {
+                if found then throw "multiple output statements"
+                found ← true
+            }
+        }
+    }
+    return found
+}
+
++++ faber test
+import from "norma:sexp"
+import from "./hir"
+import from "./statements"
+
+fn parse_statements(string source) → sexp.Tree {
+    do { return sexp.parse(source) }
+    catch err { panic "invalid test HIR" }
+}
+
+fn render_refused(string body) → bool {
+    let _ doc ← "(artifact (type-table (types (primitive int) (sized-numeric int i64) (array 1))) (module (items) (block (statements §) #nil (span 0 1) (discipline #false #false #false) #nil (end 0 (span 0 1))) (annotations) #nil #false))"(body)
+    let _ tree ← parse_statements(doc)
+    let _ module ← hir.find_child_by_tag(tree, tree.root, "module")
+    do {
+        let _ ? ← statements.render(tree, hir.child(tree, module, 2), hir.child(tree, module, 1), -1, "", true)
+        return false
+    } catch err {
+        let _ ? ← err
+        return true
+    }
+}
+
+describe "aggregate statement boundaries" {
+    test "refuses sequence aliases" {
+        assert render_refused("(statement 0 (span 0 1) (local-statement (local (def hir-synthetic 1) \"b\" 2 (expression 0 (span 0 1) 2 (path (def hir-synthetic 0))) #true #false #false #nil none)))")
+    }
+
+    test "refuses whole sequence replacement" {
+        assert render_refused("(statement 0 (span 0 1) (expr (expression 1 (span 0 1) 2 (assign (expression 2 (span 0 1) 2 (path (def hir-synthetic 0))) (expression 3 (span 0 1) 2 (array))))))")
+    }
+}

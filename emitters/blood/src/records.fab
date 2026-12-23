@@ -1,0 +1,276 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Record identities and fields}
+A record type resolves through the HIR type table to one module definition.
+Generated record and field names use validated numeric identities. Initializer
+entries retain source order and must cover the declared scalar fields exactly.
+
+\subsection*{Writes and ownership}
+A field write is admitted only when its resolved field is mutable and the base
+is the matching mutable local. The caller must additionally prove the local is
+live and unaliased: Faber class values may share storage. This module makes no
+claim about partial moves, ownership joins, or nested record fields.
+
++++ faber
+import from "norma:sexp"
+import from "./hir"
+import from "./scalar"
+
+fn record_item(sexp.Tree tree, signed type_ref, signed items) → signed ⇥ string {
+    let _ entry ← hir.type_entry(tree, type_ref)
+    if ¬ hir.tagged(tree, entry, "struct", 2) then throw "unsupported record type"
+    let _ id ← hir.identity(tree, hir.child(tree, entry, 1), "user")
+    mut signed found ← -1
+    for range 1 ‥ sexp.kid_count(tree, items) let i {
+        let _ item ← hir.child(tree, items, i)
+        if hir.head_sym(tree, hir.child(tree, item, 4)) ≢ "struct" then continue
+        if hir.identity(tree, hir.child(tree, item, 2), "user") ≢ id then continue
+        if found ≽ 0 then throw "duplicate record definition"
+        found ← item
+    }
+    if found ≺ 0 then throw "unresolved record definition"
+    return found
+}
+
+fn fields(sexp.Tree tree, signed item) → signed ⇥ string {
+    if ¬ hir.tagged(tree, item, "item", 6) then throw "invalid record item"
+    hir.validate_span(tree, hir.child(tree, item, 5))
+    let _ annotations ← hir.child(tree, item, 3)
+    if ¬ hir.tagged(tree, annotations, "annotations", 1) then throw "unsupported record annotations"
+    let _ record ← hir.child(tree, item, 4)
+    if ¬ hir.tagged(tree, record, "struct", 6) then throw "unsupported record"
+    if ¬ sexp.is_string(tree, hir.child(tree, record, 1)) then throw "invalid record"
+    if ¬ hir.tagged(tree, hir.child(tree, record, 2), "type-params", 1) then throw "unsupported record generics"
+    if ¬ hir.tagged(tree, hir.child(tree, record, 4), "methods", 1) then throw "unsupported record methods"
+    if ¬ hir.tagged(tree, hir.child(tree, record, 5), "implements", 1) then throw "unsupported record interfaces"
+    let _ result ← hir.child(tree, record, 3)
+    if hir.head_sym(tree, result) ≢ "fields" then throw "invalid record fields"
+    return result
+}
+
+fn validate_field(sexp.Tree tree, signed field) → string ⇥ string {
+    if ¬ hir.tagged(tree, field, "field", 9) then throw "invalid record field"
+    hir.validate_span(tree, hir.child(tree, field, 8))
+    let _ id ← hir.identity(tree, hir.child(tree, field, 1), "hir-synthetic")
+    if ¬ sexp.is_string(tree, hir.child(tree, field, 2)) then throw "invalid record field"
+    let _ mode ← hir.atom_text(tree, hir.child(tree, field, 4))
+    if mode ∉ ["let", "mut"] then throw "unsupported field mode"
+    if hir.atom_text(tree, hir.child(tree, field, 5)) ≢ "#false" then throw "unsupported field"
+    if ¬ hir.tagged(tree, hir.child(tree, field, 6), "annotations", 1) then throw "unsupported field annotations"
+    if hir.atom_text(tree, hir.child(tree, field, 7)) ≢ "#nil" then throw "unsupported field default"
+    let _ ty ← scalar.type_name(tree, hir.child(tree, field, 3))
+    let _ ? ← ty
+    return id
+}
+
+@ public
+fn type_name(sexp.Tree tree, signed type_ref, signed items) → string ⇥ string {
+    let _ item ← record_item(tree, type_ref, items)
+    let _ id ← hir.identity(tree, hir.child(tree, item, 2), "user")
+    let _ ignored ← fields(tree, item)
+    let _ ? ← ignored
+    return "R_§"(id)
+}
+
+@ public
+fn declaration(sexp.Tree tree, signed item) → string ⇥ string {
+    let _ id ← hir.identity(tree, hir.child(tree, item, 2), "user")
+    let _ members ← fields(tree, item)
+    mut string result ← "struct R_§ {\n"(id)
+    for range 1 ‥ sexp.kid_count(tree, members) let i {
+        let _ field ← hir.child(tree, members, i)
+        let _ field_id ← validate_field(tree, field)
+        for range 1 ‥ i let j {
+            let _ prior ← hir.child(tree, members, j)
+            if validate_field(tree, prior) ≡ field_id or sexp.text(tree, hir.child(tree, prior, 2)) ≡ sexp.text(tree, hir.child(tree, field, 2)) then throw "duplicate record field"
+        }
+        let _ ty ← scalar.type_name(tree, hir.child(tree, field, 3))
+        result ← "§    f_§: §,\n"(result, field_id, ty)
+    }
+    return "§}\n"(result)
+}
+
+@ public
+fn field_name(sexp.Tree tree, signed type_ref, signed items, string source_name, bool write) → string ⇥ string {
+    let _ item ← record_item(tree, type_ref, items)
+    let _ members ← fields(tree, item)
+    let _ validated ← declaration(tree, item)
+    let _ ? ← validated
+    for range 1 ‥ sexp.kid_count(tree, members) let i {
+        let _ field ← hir.child(tree, members, i)
+        if sexp.text(tree, hir.child(tree, field, 2)) ≢ source_name then continue
+        if write and hir.atom_text(tree, hir.child(tree, field, 4)) ≢ "mut" then throw "immutable record field"
+        return "f_§"(validate_field(tree, field))
+    }
+    throw "unknown record field"
+}
+
+fn find_field(sexp.Tree tree, signed members, string name) → signed ⇥ string {
+    for range 1 ‥ sexp.kid_count(tree, members) let i {
+        let _ field ← hir.child(tree, members, i)
+        if sexp.text(tree, hir.child(tree, field, 2)) ≡ name then return field
+    }
+    throw "unknown record field"
+}
+
+fn entry_name(sexp.Tree tree, signed entry) → string ⇥ string {
+    if ¬ hir.tagged(tree, entry, "object-field", 3) then throw "unsupported record initializer"
+    let _ name ← hir.child(tree, entry, 1)
+    if ¬ hir.tagged(tree, name, "ident", 2) then throw "unsupported record initializer"
+    let _ atom ← hir.child(tree, name, 1)
+    if ¬ sexp.is_string(tree, atom) then throw "invalid record initializer"
+    return sexp.text(tree, atom)
+}
+
+fn initializer_entries(sexp.Tree tree, signed expression, signed items) → signed ⇥ string {
+    if ¬ hir.tagged(tree, expression, "expression", 5) then throw "invalid record initializer"
+    let _ ascribe ← hir.child(tree, expression, 4)
+    if ¬ hir.tagged(tree, ascribe, "ascribe", 4) then throw "unsupported record initializer"
+    let _ item ← record_item(tree, hir.child(tree, expression, 3), items)
+    if record_item(tree, hir.child(tree, ascribe, 2), items) ≢ item then throw "record type mismatch"
+    let _ base ← hir.child(tree, ascribe, 1)
+    if ¬ hir.tagged(tree, base, "expression", 5) then throw "unsupported record initializer"
+    if hir.atom_text(tree, hir.child(tree, base, 3)) ≢ "#nil" then throw "unsupported record initializer"
+    let _ base_tuple ← hir.child(tree, base, 4)
+    if ¬ hir.tagged(tree, base_tuple, "tuple", 3) then throw "unsupported record initializer"
+    if ¬ hir.tagged(tree, hir.child(tree, base_tuple, 1), "elements", 1) then throw "unsupported record update"
+    if hir.atom_text(tree, hir.child(tree, base_tuple, 2)) ≢ "#nil" then throw "unsupported record update"
+    let _ entries ← hir.child(tree, ascribe, 3)
+    if hir.head_sym(tree, entries) ≢ "entries" then throw "invalid record initializer"
+    return entries
+}
+
+@ public
+fn constructor(sexp.Tree tree, signed expression, signed items, list<string> values) → string ⇥ string {
+    let _ entries ← initializer_entries(tree, expression, items)
+    let _ type_ref ← hir.child(tree, expression, 3)
+    let _ item ← record_item(tree, type_ref, items)
+    let _ validated ← declaration(tree, item)
+    let _ ? ← validated
+    let _ members ← fields(tree, item)
+    if sexp.kid_count(tree, entries) ≢ sexp.kid_count(tree, members) then throw "missing record field"
+    if values.length() ≢ sexp.kid_count(tree, entries) - 1 then throw "invalid record values"
+    mut string result ← "§ { "(type_name(tree, type_ref, items))
+    for range 1 ‥ sexp.kid_count(tree, entries) let i {
+        let _ entry ← hir.child(tree, entries, i)
+        let _ name ← entry_name(tree, entry)
+        for range 1 ‥ i let j {
+            if entry_name(tree, hir.child(tree, entries, j)) ≡ name then throw "duplicate record initializer"
+        }
+        let _ field ← find_field(tree, members, name)
+        let _ value ← hir.child(tree, entry, 2)
+        if ¬ hir.tagged(tree, value, "expression", 5) then throw "invalid record value"
+        if scalar.type_name(tree, hir.child(tree, value, 3)) ≢ scalar.type_name(tree, hir.child(tree, field, 3)) then throw "record field type mismatch"
+        if i ≻ 1 then result ← "§, "(result)
+        result ← "§f_§: §"(result, validate_field(tree, field), values[i - 1])
+    }
+    return "§ }"(result)
+}
+
+@ public
+fn field_type(sexp.Tree tree, signed type_ref, signed items, string name) → string ⇥ string {
+    let _ item ← record_item(tree, type_ref, items)
+    let _ checked ← declaration(tree, item)
+    let _ ? ← checked
+    let _ field ← find_field(tree, fields(tree, item), name)
+    return scalar.type_name(tree, hir.child(tree, field, 3))
+}
+
+@ public
+fn field_access(sexp.Tree tree, signed expression, signed items, string base_text, bool write) → string ⇥ string {
+    if ¬ hir.tagged(tree, expression, "expression", 5) then throw "invalid field access"
+    let _ field ← hir.child(tree, expression, 4)
+    if ¬ hir.tagged(tree, field, "field", 3) then throw "invalid field access"
+    let _ base ← hir.child(tree, field, 1)
+    if ¬ hir.tagged(tree, base, "expression", 5) then throw "invalid field access"
+    let _ name_node ← hir.child(tree, field, 2)
+    if ¬ sexp.is_string(tree, name_node) then throw "invalid field access"
+    let _ name ← sexp.text(tree, name_node)
+    let _ type_ref ← hir.child(tree, base, 3)
+    if scalar.type_name(tree, hir.child(tree, expression, 3)) ≢ field_type(tree, type_ref, items, name) then throw "field type mismatch"
+    let _ generated ← field_name(tree, type_ref, items, name, write)
+    return "(§).§"(base_text, generated)
+}
+
+@ public
+fn entries(sexp.Tree tree, signed expression) → list<signed> ⇥ string {
+    if ¬ hir.tagged(tree, expression, "expression", 5) then throw "invalid record initializer"
+    let _ form ← hir.child(tree, expression, 4)
+    if ¬ hir.tagged(tree, form, "ascribe", 4) then throw "unsupported record initializer"
+    let _ list_node ← hir.child(tree, form, 3)
+    if hir.head_sym(tree, list_node) ≢ "entries" then throw "invalid record initializer"
+    mut list<signed> result ← []
+    for range 1 ‥ sexp.kid_count(tree, list_node) let i {
+        let _ entry ← hir.child(tree, list_node, i)
+        let _ ignored ← entry_name(tree, entry)
+        let _ ? ← ignored
+        let _ value ← hir.child(tree, entry, 2)
+        if ¬ hir.tagged(tree, value, "expression", 5) then throw "invalid record initializer"
+        result.append(value)
+    }
+    return result
+}
+
+@ public
+fn write_local(sexp.Tree tree, signed field_expression, signed value_expression, signed local, signed items, string base_text, string value_text) → string ⇥ string {
+    if ¬ hir.tagged(tree, local, "local", 10) then throw "invalid record local"
+    if hir.atom_text(tree, hir.child(tree, local, 5)) ≢ "#true" then throw "immutable record local"
+    if hir.atom_text(tree, hir.child(tree, local, 6)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, local, 7)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, local, 8)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, local, 9)) ≢ "none" then throw "unsupported record local"
+    let _ field ← hir.child(tree, field_expression, 4)
+    if ¬ hir.tagged(tree, field_expression, "expression", 5) or ¬ hir.tagged(tree, field, "field", 3) then throw "invalid field write"
+    let _ base ← hir.child(tree, field, 1)
+    if ¬ hir.tagged(tree, base, "expression", 5) then throw "invalid field write"
+    let _ path ← hir.child(tree, base, 4)
+    if ¬ hir.tagged(tree, path, "path", 2) then throw "unsupported field place"
+    let _ actual ← hir.identity(tree, hir.child(tree, path, 1), "hir-synthetic")
+    let _ expected ← hir.identity(tree, hir.child(tree, local, 1), "hir-synthetic")
+    if actual ≢ expected then throw "unresolved field place"
+    if record_item(tree, hir.child(tree, base, 3), items) ≢ record_item(tree, hir.child(tree, local, 3), items) then throw "record type mismatch"
+    if ¬ hir.tagged(tree, value_expression, "expression", 5) then throw "invalid field value"
+    if scalar.type_name(tree, hir.child(tree, field_expression, 3)) ≢ scalar.type_name(tree, hir.child(tree, value_expression, 3)) then throw "field type mismatch"
+    let _ target ← field_access(tree, field_expression, items, base_text, true)
+    return "§ = §;\n"(target, value_text)
+}
+
++++ faber test
+import from "norma:sexp"
+import from "./hir"
+import from "./records" let records
+
+fn record_document(string field_mode, string entries) → string {
+    return "(artifact (type-table (types (primitive bool) (sized-numeric int i64) (struct (def user 0)))) (items (item 0 (def user 0) (annotations) (struct \"Pair\" (type-params) (fields (field (def hir-synthetic 3) \"left\" 1 § #false (annotations) #nil (span 0 1)) (field (def hir-synthetic 4) \"right\" 0 let #false (annotations) #nil (span 0 1))) (methods) (implements)) (span 0 1))) (expression 1 (span 0 1) 2 (ascribe (expression 2 (span 0 1) #nil (tuple (elements) #nil)) 2 (entries §))))"(field_mode, entries)
+}
+
+fn record_tree(string field_mode, string entries) → sexp.Tree {
+    do { return sexp.parse(record_document(field_mode, entries)) }
+    catch err { panic sexp.describe(err) }
+}
+
+describe "Blood record lowering" {
+    test "emits a validated record and source-ordered fields" {
+        let _ tree ← record_tree("mut", "(object-field (ident \"right\") (expression 3 (span 0 1) 0 (literal (bool #true)))) (object-field (ident \"left\") (expression 4 (span 0 1) 1 (literal (int 7))))")
+        let _ items ← hir.child(tree, tree.root, 2)
+        let _ item ← hir.child(tree, items, 1)
+        let _ expression ← hir.child(tree, tree.root, 3)
+        let _ ref ← hir.child(tree, expression, 3)
+        let _ values ← records.entries(tree, expression) ⊥ []
+        assert values.length() ≡ 2
+        assert (records.type_name(tree, ref, items) ⊥ "refused") ≡ "R_0"
+        assert (records.declaration(tree, item) ⊥ "refused") ≡ "struct R_0 {\n    f_3: i64,\n    f_4: bool,\n}\n"
+        assert (records.constructor(tree, expression, items, ["true", "7"]) ⊥ "refused") ≡ "R_0 { f_4: true, f_3: 7 }"
+        assert (records.field_name(tree, ref, items, "left", true) ⊥ "refused") ≡ "f_3"
+        assert (records.field_type(tree, ref, items, "right") ⊥ "refused") ≡ "bool"
+    }
+
+    test "rejects duplicate entries and writes to immutable fields" {
+        let _ tree ← record_tree("let", "(object-field (ident \"right\") (expression 3 (span 0 1) 0 (literal (bool #true)))) (object-field (ident \"right\") (expression 4 (span 0 1) 0 (literal (bool #false))))")
+        let _ items ← hir.child(tree, tree.root, 2)
+        let _ expression ← hir.child(tree, tree.root, 3)
+        let _ ref ← hir.child(tree, expression, 3)
+        assert (records.constructor(tree, expression, items, ["true", "false"]) ⊥ "refused") ≡ "refused"
+        assert (records.field_name(tree, ref, items, "left", true) ⊥ "refused") ≡ "refused"
+        assert (records.field_name(tree, ref, items, "missing", false) ⊥ "refused") ≡ "refused"
+    }
+}

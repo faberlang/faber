@@ -1,0 +1,21 @@
++++ latex explain
+\subsection*{Exact product remainder}
+The product of two signed machine integers can exceed a signed cell even when
+its remainder fits. Keep residues nonpositive, including the magnitude of the
+minimum integer, and double by modular addition without overflowing. The
+machine remainder traps on a zero divisor. The loop uses at most 63 halving steps.
+
++++ faber
+# Emit the bounded exact product remainder helper only when requested.
+@ public
+fn source() → string {
+    return «priv fn faber_mod_add(x: i64, y: i64, modulus: i64) -> i64 {↵    if x < modulus - y { x - (modulus - y) } else { x + y }↵}↵↵priv fn faber_mul_mod(a: i64, b: i64, m: i64) -> i64 {↵    if m == 1 || m == -1 { return 0 }↵    let modulus: i64 = if m < 0 { m } else { -m }↵    let ar: i64 = a % modulus↵    let br: i64 = b % modulus↵    let x: i64 = if ar > 0 { -ar } else { ar }↵    let y: i64 = if br > 0 { -br } else { br }↵    let result: i64 = 0↵    while y != 0 {↵        if y % 2 != 0 { result = faber_mod_add(result, x, modulus) }↵        y = y / 2↵        if y != 0 { x = faber_mod_add(x, x, modulus) }↵    }↵    if result == 0 { return 0 }↵    let positive: i64 = if (a < 0) == (b < 0) { -result } else { -(modulus - result) }↵    if m < 0 { modulus + positive } else { positive }↵}↵»
+}
+
++++ faber test
+test "wide helper is bounded and guards unit divisors" {
+    let _ text ← source()
+    assert text.contains("priv fn faber_mul_mod(")
+    assert text.contains("while y != 0")
+    assert text.contains("if m == 1 || m == -1 { return 0 }")
+}

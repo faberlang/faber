@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
++++ faber
+fn value() → i64 ∪ none { return null }
+fn read() → i64 {
+    if value() ⊨ none { return 7 }
+    return 8
+}
+main { print read() }

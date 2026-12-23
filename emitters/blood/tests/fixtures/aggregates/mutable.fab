@@ -1,0 +1,5 @@
+fn change(mut i64 x) → i64 { x ← 8
+return x }
+main { mut i64 a ← 3
+let i64 b ← change(mut a)
+print a }

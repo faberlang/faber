@@ -1,0 +1,6 @@
++++ toml
+locale = "en"
++++ faber
+fn value() → bool ∪ none { return false }
+fn result() → i64 { if value() coalesce true { return 1 } return 0 }
+main { print result() }

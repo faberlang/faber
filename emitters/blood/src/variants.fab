@@ -1,0 +1,274 @@
++++ latex explain
+\subsection*{Closed alternatives}
+Each admitted source union becomes a Blood enum. Names use validated definition
+identifiers and field positions, never source text. Declarations accept only
+closed alternatives with scalar fields; match lowering must separately validate
+exhaustiveness and bind payloads within the matching arm.
+
++++ faber
+import from "norma:sexp"
+import from "./hir"
+import from "./scalar"
+
+fn variant_fields(sexp.Tree tree, signed fields) → string ⇥ string {
+    if hir.head_sym(tree, fields) ≢ "fields" then throw "invalid variant fields"
+    let _ count ← sexp.kid_count(tree, fields)
+    if count ≡ 1 then return ""
+    mut list<string> parts ← []
+    mut list<string> names ← []
+    for range 1 ‥ count let i {
+        let _ field ← hir.child(tree, fields, i)
+        if ¬ hir.tagged(tree, field, "variant-field", 4) then throw "invalid variant field"
+        let _ field_name ← hir.child(tree, field, 1)
+        if ¬ sexp.is_string(tree, field_name) then throw "invalid variant field"
+        let _ name ← sexp.text(tree, field_name)
+        if name ∈ names then throw "duplicate variant field"
+        names.append(name)
+        hir.validate_span(tree, hir.child(tree, field, 3))
+        let _ ty ← scalar.type_name(tree, hir.child(tree, field, 2))
+        parts.append("p_§: §"(i - 1, ty))
+    }
+    return " { § }"(parts.join(", "))
+}
+
+fn variant_declaration(sexp.Tree tree, signed alternative) → string ⇥ string {
+    if ¬ hir.tagged(tree, alternative, "variant", 5) then throw "invalid variant"
+    let _ id ← hir.identity(tree, hir.child(tree, alternative, 1), "user")
+    if ¬ sexp.is_string(tree, hir.child(tree, alternative, 2)) then throw "invalid variant"
+    hir.validate_span(tree, hir.child(tree, alternative, 4))
+    let _ fields ← variant_fields(tree, hir.child(tree, alternative, 3))
+    return "V_§§"(id, fields)
+}
+
+@ public
+fn declaration(sexp.Tree tree, signed item) → string ⇥ string {
+    if ¬ hir.tagged(tree, item, "item", 6) then throw "invalid union item"
+    let _ id ← hir.identity(tree, hir.child(tree, item, 2), "user")
+    if ¬ hir.tagged(tree, hir.child(tree, item, 3), "annotations", 1) then throw "unsupported union annotation"
+    let _ union_node ← hir.child(tree, item, 4)
+    if ¬ hir.tagged(tree, union_node, "enum", 5) then throw "unsupported union"
+    if ¬ sexp.is_string(tree, hir.child(tree, union_node, 1)) then throw "invalid union"
+    if ¬ hir.tagged(tree, hir.child(tree, union_node, 2), "type-params", 1) then throw "unsupported union generics"
+    if ¬ hir.tagged(tree, hir.child(tree, union_node, 3), "common-fields", 1) then throw "unsupported union fields"
+    let _ variants ← hir.child(tree, union_node, 4)
+    if hir.head_sym(tree, variants) ≢ "variants" or sexp.kid_count(tree, variants) ≺ 2 then throw "unsupported union variants"
+    mut list<string> parts ← []
+    mut list<string> ids ← []
+    for range 1 ‥ sexp.kid_count(tree, variants) let i {
+        let _ alternative ← hir.child(tree, variants, i)
+        let _ part ← variant_declaration(tree, alternative)
+        let _ variant_id ← hir.identity(tree, hir.child(tree, alternative, 1), "user")
+        if variant_id ∈ ids then throw "duplicate variant"
+        ids.append(variant_id)
+        parts.append(part)
+    }
+    hir.validate_span(tree, hir.child(tree, item, 5))
+    return "enum U_§ { § }\n"(id, parts.join(", "))
+}
+
+@ public
+fn type_name(sexp.Tree tree, signed type_ref, signed items) → string ⇥ string {
+    let _ entry ← hir.type_entry(tree, type_ref)
+    if ¬ hir.tagged(tree, entry, "enum", 2) then throw "unsupported union type"
+    let _ id ← hir.identity(tree, hir.child(tree, entry, 1), "user")
+    mut signed found ← 0
+    for range 1 ‥ sexp.kid_count(tree, items) let i {
+        let _ item ← hir.child(tree, items, i)
+        if hir.head_sym(tree, hir.child(tree, item, 4)) ≡ "enum" {
+            if hir.identity(tree, hir.child(tree, item, 2), "user") ≡ id {
+                let _ decl ← declaration(tree, item)
+                let _ ? ← decl
+                found ← found + 1
+            }
+        }
+    }
+    if found ≢ 1 then throw "unresolved union type"
+    return "U_§"(id)
+}
+
+fn variant_id(sexp.Tree tree, signed alternative) → string ⇥ string {
+    if ¬ hir.tagged(tree, alternative, "variant", 5) then throw "invalid variant"
+    return hir.identity(tree, hir.child(tree, alternative, 1), "user")
+}
+
+fn arm_id(sexp.Tree tree, signed arm) → string ⇥ string {
+    if ¬ hir.tagged(tree, arm, "arm", 4) then throw "invalid match arm"
+    let _ patterns ← hir.child(tree, arm, 1)
+    if ¬ hir.tagged(tree, patterns, "patterns", 2) then throw "unsupported match pattern"
+    let _ pattern ← hir.child(tree, patterns, 1)
+    if hir.head_sym(tree, pattern) ≢ "variant" or sexp.kid_count(tree, pattern) ≺ 2 then throw "unsupported match pattern"
+    hir.validate_span(tree, hir.child(tree, arm, 3))
+    return hir.identity(tree, hir.child(tree, pattern, 1), "user")
+}
+
+fn check_bindings(sexp.Tree tree, signed arm, signed alternative) → void ⇥ string {
+    let _ pattern ← hir.child(tree, hir.child(tree, arm, 1), 1)
+    let _ fields ← hir.child(tree, alternative, 3)
+    if sexp.kid_count(tree, pattern) - 2 ≢ sexp.kid_count(tree, fields) - 1 then throw "unsupported match bindings"
+    mut list<string> binding_ids ← []
+    for range 2 ‥ sexp.kid_count(tree, pattern) let i {
+        let _ binding ← hir.child(tree, pattern, i)
+        if ¬ hir.tagged(tree, binding, "binding", 3) then throw "unsupported match binding"
+        let _ binding_id ← hir.identity(tree, hir.child(tree, binding, 1), "hir-synthetic")
+        if binding_id ∈ binding_ids then throw "duplicate match binding"
+        binding_ids.append(binding_id)
+        let _ field ← hir.child(tree, fields, i - 1)
+        let _ name ← hir.child(tree, binding, 2)
+        if ¬ sexp.is_string(tree, name) then throw "invalid match binding"
+        if sexp.text(tree, name) ≢ sexp.text(tree, hir.child(tree, field, 1)) then throw "unsupported match binding"
+    }
+}
+
+@ public
+fn validate_match(sexp.Tree tree, signed match_node, signed union_item) → void ⇥ string {
+    let _ decl ← declaration(tree, union_item)
+    let _ ? ← decl
+    if ¬ hir.tagged(tree, match_node, "match", 4) then throw "unsupported match"
+    if hir.atom_text(tree, hir.child(tree, match_node, 3)) ≢ "#false" then throw "unsupported match"
+    let _ subjects ← hir.child(tree, match_node, 1)
+    if ¬ hir.tagged(tree, subjects, "subjects", 2) then throw "unsupported match subjects"
+    let _ subject ← hir.child(tree, subjects, 1)
+    let _ type_node ← hir.type_entry(tree, hir.child(tree, subject, 3))
+    if ¬ hir.tagged(tree, type_node, "enum", 2) then throw "invalid match subject"
+    let _ subject_id ← hir.identity(tree, hir.child(tree, type_node, 1), "user")
+    if subject_id ≢ hir.identity(tree, hir.child(tree, union_item, 2), "user") then throw "invalid match subject"
+    let _ alternatives ← hir.child(tree, hir.child(tree, union_item, 4), 4)
+    let _ arms ← hir.child(tree, match_node, 2)
+    if hir.head_sym(tree, arms) ≢ "arms" or sexp.kid_count(tree, arms) ≢ sexp.kid_count(tree, alternatives) then throw "non-exhaustive match"
+    mut list<string> seen ← []
+    for range 1 ‥ sexp.kid_count(tree, arms) let i {
+        let _ arm ← hir.child(tree, arms, i)
+        let _ id ← arm_id(tree, arm)
+        if id ∈ seen then throw "duplicate match arm"
+        seen.append(id)
+        mut bool found ← false
+        for range 1 ‥ sexp.kid_count(tree, alternatives) let j {
+            let _ alternative ← hir.child(tree, alternatives, j)
+            if variant_id(tree, alternative) ≡ id {
+                check_bindings(tree, arm, alternative)
+                found ← true
+            }
+        }
+        if ¬ found then throw "unknown match arm"
+    }
+}
+
+@ public
+fn constructor(sexp.Tree tree, signed call, signed alternative, list<string> values) → string ⇥ string {
+    let _ ignored ← variant_declaration(tree, alternative)
+    let _ ? ← ignored
+    if ¬ hir.tagged(tree, call, "call", 5) then throw "unsupported constructor"
+    let _ callee ← hir.child(tree, call, 1)
+    if ¬ hir.tagged(tree, callee, "expression", 5) or hir.atom_text(tree, hir.child(tree, callee, 3)) ≢ "#nil" then throw "unsupported constructor"
+    let _ path ← hir.child(tree, callee, 4)
+    if ¬ hir.tagged(tree, path, "path", 2) then throw "unsupported constructor"
+    let _ id ← hir.identity(tree, hir.child(tree, path, 1), "user")
+    if id ≢ variant_id(tree, alternative) then throw "invalid constructor"
+    if ¬ hir.tagged(tree, hir.child(tree, call, 2), "types", 1) or hir.atom_text(tree, hir.child(tree, call, 4)) ≢ "#nil" then throw "unsupported constructor"
+    let _ args ← hir.child(tree, call, 3)
+    let _ fields ← hir.child(tree, alternative, 3)
+    if hir.head_sym(tree, args) ≢ "arguments" or sexp.kid_count(tree, args) ≢ sexp.kid_count(tree, fields) then throw "invalid constructor arguments"
+    if values.length() ≢ sexp.kid_count(tree, fields) - 1 then throw "invalid constructor values"
+    if values.length() ≡ 0 then return ".V_§"(id)
+    mut list<string> out ← []
+    for range 1 ‥ sexp.kid_count(tree, args) let i {
+        let _ arg ← hir.child(tree, args, i)
+        let _ field ← hir.child(tree, fields, i)
+        if ¬ hir.tagged(tree, arg, "argument", 6) then throw "invalid constructor argument"
+        let _ name ← hir.child(tree, arg, 1)
+        if ¬ sexp.is_string(tree, name) or sexp.text(tree, name) ≢ sexp.text(tree, hir.child(tree, field, 1)) then throw "unsupported constructor argument"
+        if hir.atom_text(tree, hir.child(tree, arg, 2)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, arg, 3)) ≢ "#nil" then throw "unsupported constructor argument"
+        let _ value ← hir.child(tree, arg, 4)
+        if scalar.type_name(tree, hir.child(tree, value, 3)) ≢ scalar.type_name(tree, hir.child(tree, field, 2)) then throw "invalid constructor argument type"
+        hir.validate_span(tree, hir.child(tree, arg, 5))
+        out.append("p_§: §"(i - 1, values[i - 1]))
+    }
+    return ".V_§ { § }"(id, out.join(", "))
+}
+
+@ public
+fn arm_return(sexp.Tree tree, signed arm, string result_type) → signed ⇥ string {
+    let _ ignored ← arm_id(tree, arm)
+    let _ ? ← ignored
+    let _ expr ← hir.child(tree, arm, 2)
+    if ¬ hir.tagged(tree, expr, "expression", 5) then throw "unsupported match arm"
+    let _ block_expr ← hir.child(tree, expr, 4)
+    if ¬ hir.tagged(tree, block_expr, "block-expr", 2) then throw "unsupported match arm"
+    let _ block ← hir.child(tree, block_expr, 1)
+    if ¬ hir.tagged(tree, block, "block", 7) then throw "unsupported match arm"
+    if hir.atom_text(tree, hir.child(tree, block, 2)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, block, 5)) ≢ "#nil" then throw "unsupported match block"
+    hir.validate_span(tree, hir.child(tree, block, 3))
+    let _ discipline ← hir.child(tree, block, 4)
+    if ¬ hir.tagged(tree, discipline, "discipline", 4) then throw "unsupported match block"
+    for range 1 ‥ 4 let i {
+        if hir.atom_text(tree, hir.child(tree, discipline, i)) ≢ "#false" then throw "unsupported match block"
+    }
+    let _ end ← hir.child(tree, block, 6)
+    if hir.atom_text(tree, end) ≢ "#nil" {
+        if ¬ hir.tagged(tree, end, "end", 3) or hir.parse_int_atom(tree, hir.child(tree, end, 1)) ≺ 0 then throw "invalid match block"
+        hir.validate_span(tree, hir.child(tree, end, 2))
+    }
+    let _ statements ← hir.child(tree, block, 1)
+    if ¬ hir.tagged(tree, statements, "statements", 2) then throw "unsupported match arm"
+    let _ statement ← hir.child(tree, statements, 1)
+    if ¬ hir.tagged(tree, statement, "statement", 4) then throw "unsupported match arm"
+    if hir.parse_int_atom(tree, hir.child(tree, statement, 1)) ≺ 0 then throw "invalid match statement"
+    hir.validate_span(tree, hir.child(tree, statement, 2))
+    let _ ret ← hir.child(tree, statement, 3)
+    if ¬ hir.tagged(tree, ret, "return", 2) then throw "unsupported match arm"
+    let _ value ← hir.child(tree, ret, 1)
+    if scalar.type_name(tree, hir.child(tree, value, 3)) ≢ result_type then throw "invalid match return type"
+    return value
+}
+
+@ public
+fn arm_pattern(sexp.Tree tree, signed arm) → string ⇥ string {
+    let _ id ← arm_id(tree, arm)
+    let _ pattern ← hir.child(tree, hir.child(tree, arm, 1), 1)
+    if sexp.kid_count(tree, pattern) ≡ 2 then return ".V_§"(id)
+    mut list<string> bindings ← []
+    for range 2 ‥ sexp.kid_count(tree, pattern) let i {
+        let _ binding ← hir.child(tree, pattern, i)
+        if ¬ hir.tagged(tree, binding, "binding", 3) then throw "invalid match binding"
+        let _ binding_id ← hir.identity(tree, hir.child(tree, binding, 1), "hir-synthetic")
+        bindings.append("p_§: l_§"(i - 2, binding_id))
+    }
+    return ".V_§ { § }"(id, bindings.join(", "))
+}
+
++++ faber test
+import from "norma:sexp"
+import from "./hir"
+import from "./variants" let variants
+
+fn parse_ok(string text) → sexp.Tree {
+    do { return sexp.parse(text) }
+    catch err { panic sexp.describe(err) }
+}
+
+describe "closed variant declarations" {
+    test "emits safe identities for unit alternatives" {
+        let _ tree ← parse_ok("(item 0 (def user 1) (annotations) (enum \"T\" (type-params) (common-fields) (variants (variant (def user 2) \"A\" (fields) (span 0 1)))) (span 0 1))")
+        do { assert variants.declaration(tree, tree.root) ≡ "enum U_1 { V_2 }\n" }
+        catch err { panic err }
+    }
+
+    test "validates and renders a payload constructor" {
+        let _ tree ← parse_ok("(artifact (type-table (types (sized-numeric int i64))) (variant (def user 2) \"Number\" (fields (variant-field \"n\" 0 (span 0 1))) (span 0 1)) (call (expression 0 (span 0 1) #nil (path (def user 2))) (types) (arguments (argument \"n\" #false #nil (expression 1 (span 0 1) 0 (literal (int 9))) (span 0 1))) #nil))")
+        let _ alternative ← hir.child(tree, tree.root, 2)
+        let _ call_node ← hir.child(tree, tree.root, 3)
+        do { assert variants.constructor(tree, call_node, alternative, ["9"]) ≡ ".V_2 { p_0: 9 }" }
+        catch err { panic err }
+    }
+
+    test "rejects duplicate variant identities" {
+        let _ tree ← parse_ok("(item 0 (def user 1) (annotations) (enum \"T\" (type-params) (common-fields) (variants (variant (def user 2) \"A\" (fields) (span 0 1)) (variant (def user 2) \"B\" (fields) (span 0 1)))) (span 0 1))")
+        mut bool rejected ← false
+        do { let _ ? ← variants.declaration(tree, tree.root) }
+        catch err {
+            let _ ? ← err
+            rejected ← true
+        }
+        assert rejected
+    }
+}

@@ -1,0 +1,150 @@
++++ latex explain
+\subsection*{Optional values}
+An optional value is represented with Blood's \texttt{Option<T>}. The
+constructor discriminant carries presence separately from the payload; no
+payload value is reserved as an absence sentinel. The helpers below inspect
+the complete option type chain, reject cycles and unsupported payloads, and
+produce only fixed syntax. Callers must lower operands and validate their
+lexical scope and type before invoking the output helpers. Extraction requires
+a separately established presence proof.
+
++++ faber
+import from "norma:sexp"
+import from "./hir"
+import from "./scalar"
+
+fn name_at(sexp.Tree tree, signed type_ref, signed depth) → string ⇥ string {
+    if depth ≻ 64 then throw "cyclic optional type"
+    let _ node ← hir.type_entry(tree, type_ref)
+    if hir.tagged(tree, node, "option", 2) {
+        return "Option<§>"(name_at(tree, hir.child(tree, node, 1), depth + 1))
+    }
+    return scalar.type_name(tree, type_ref)
+}
+
+@ public
+fn type_name(sexp.Tree tree, signed type_ref) → string ⇥ string {
+    let _ node ← hir.type_entry(tree, type_ref)
+    if ¬ hir.tagged(tree, node, "option", 2) then throw "unsupported optional type"
+    return name_at(tree, type_ref, 0)
+}
+
+@ public
+fn payload_ref(sexp.Tree tree, signed type_ref) → signed ⇥ string {
+    let _ node ← hir.type_entry(tree, type_ref)
+    if ¬ hir.tagged(tree, node, "option", 2) then throw "unsupported optional type"
+    let _ name ← type_name(tree, type_ref)
+    let _ ? ← name
+    return hir.child(tree, node, 1)
+}
+
+@ public
+fn is_none_type(sexp.Tree tree, signed type_ref) → bool ⇥ string {
+    let _ node ← hir.type_entry(tree, type_ref)
+    return hir.tagged(tree, node, "primitive", 2) and hir.atom_text(tree, hir.child(tree, node, 1)) ≡ "none"
+}
+
+@ public
+fn absent() → string {
+    return ".None"
+}
+
+@ public
+fn present(string value) → string {
+    return ".Some(§)"(value)
+}
+
+@ public
+fn presence(string value, bool absent_test) → string {
+    if absent_test then return "(§ is .None)"(value)
+    return "(§ is .Some(_))"(value)
+}
+
+@ public
+fn defaulted(string value, string fallback) → string {
+    return "(§ ?? §)"(value, fallback)
+}
+
+@ public
+fn literal(sexp.Tree tree, signed expression) → string ⇥ string {
+    if ¬ hir.tagged(tree, expression, "expression", 5) then throw "unsupported optional literal"
+    let _ payload_type ← payload_ref(tree, hir.child(tree, expression, 3))
+    let _ body ← hir.payload(tree, expression)
+    if ¬ hir.tagged(tree, body, "literal", 2) then throw "unsupported optional literal"
+    let _ value ← hir.child(tree, body, 1)
+    if hir.tagged(tree, value, "nil", 1) then return absent()
+    let _ ty ← scalar.type_name(tree, payload_type)
+    if ty ≢ "bool" then return present(scalar.integer_text(tree, body, false, ty))
+    if ¬ hir.tagged(tree, value, "bool", 2) then throw "unsupported optional literal"
+    let _ raw ← hir.atom_text(tree, hir.child(tree, value, 1))
+    switch raw {
+        case "#true" {
+            return present("true")
+        }
+        case "#false" {
+            return present("false")
+        }
+        default {
+            throw "unsupported optional literal"
+        }
+    }
+}
+
++++ faber test
+import from "norma:sexp"
+import from "./hir"
+import from "./optional" let optional
+
+fn parse_ok(string text) → sexp.Tree {
+    do { return sexp.parse(text) }
+    catch err { panic sexp.describe(err) }
+}
+
+describe "optional representation" {
+    test "constructors keep zero and false distinct from absence" {
+        assert optional.present("0") ≡ ".Some(0)"
+        assert optional.present("false") ≡ ".Some(false)"
+        assert optional.absent() ≡ ".None"
+        assert optional.defaulted("x", "fallback()") ≡ "(x ?? fallback())"
+    }
+
+    test "lowers typed false and none literals" {
+        let _ tree ← parse_ok("(artifact (type-table (types (primitive bool) (option 0))) (expression 0 (span 0 1) 1 (literal (bool #false))) (expression 1 (span 0 1) 1 (literal (nil))))")
+        do {
+            assert optional.literal(tree, hir.child(tree, tree.root, 2)) ≡ ".Some(false)"
+            assert optional.literal(tree, hir.child(tree, tree.root, 3)) ≡ ".None"
+        }
+        catch err { panic err }
+    }
+
+    test "retains nested option layers" {
+        let _ tree ← parse_ok("(artifact (type-table (types (primitive bool) (option 0) (option 1))) 2)")
+        let _ reference ← hir.child(tree, tree.root, 2)
+        do { assert optional.type_name(tree, reference) ≡ "Option<Option<bool>>" }
+        catch err { panic err }
+    }
+
+    test "rejects a cyclic optional type" {
+        let _ tree ← parse_ok("(artifact (type-table (types (option 0))) 0)")
+        let _ reference ← hir.child(tree, tree.root, 2)
+        mut bool rejected ← false
+        do { let _ ? ← optional.type_name(tree, reference) }
+        catch err {
+            let _ ? ← err
+            rejected ← true
+        }
+        assert rejected
+    }
+
+    test "rejects a scalar where an optional type is required" {
+        let _ tree ← parse_ok("(artifact (type-table (types (primitive bool))) 0)")
+        let _ reference ← hir.child(tree, tree.root, 2)
+        mut bool rejected ← false
+        do { let _ ? ← optional.type_name(tree, reference) }
+        catch err {
+            let _ ? ← err
+            rejected ← true
+        }
+        assert rejected
+    }
+}

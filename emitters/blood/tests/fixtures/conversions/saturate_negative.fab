@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+fn convert(i64 x) → saturating<u8> { return x ↦ saturating<u8> }
+main {
+    let saturating<u8> value ← convert(-5)
+    console.out ⇇ "§\n"(value ↦ i64)
+}

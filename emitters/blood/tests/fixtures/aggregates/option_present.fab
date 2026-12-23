@@ -1,0 +1,5 @@
++++ toml
+locale = "en"
++++ faber
+fn unwrap(i64 ∪ none value) → i64 { return value coalesce 9 }
+main { print unwrap(5) }

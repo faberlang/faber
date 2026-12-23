@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn f() → i64 {
+    mut i64 result ← 0
+    for exclusive 4 let index {
+        if index ≺ 3 then continue
+        result ← 7
+    }
+    return result
+}
+
+main {
+    console.out ⇇ "§\n"(f())
+}

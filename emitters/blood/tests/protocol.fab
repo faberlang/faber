@@ -1,0 +1,186 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Blood protocol integration}
+Run the host and plugin over real HIR and independently recompute the section
+integrity after mutations, so malformed structures reach validation.
+
++++ faber
+import from "norma:console"
+import from "norma:crypto"
+import from "norma:encoding"
+import from "norma:fs"
+import from "norma:ir/document"
+import from "norma:json"
+import from "norma:process"
+import from "norma:value"
+
+fn invoke(list<string> argv, string root, string input, map<string, string> env) → value ⇥ string {
+    do {
+        return process.capture_with(argv, process.CaptureOptions { cwd ← root, stdin ← input, env ← env, timeout_ms ← 120000 })
+    }
+    catch err {
+        throw "process failed: §"(err)
+    }
+}
+
+fn status(value result) → signed {
+    return value.get(result, "status") ↦ signed ⊥ -1
+}
+
+fn out(value result) → string {
+    return value.get(result, "stdout") ↦ string ⊥ ""
+}
+
+fn errout(value result) → string {
+    return value.get(result, "stderr") ↦ string ⊥ ""
+}
+
+fn checked(value result) → string ⇥ string {
+    if status(result) ≢ 0 then throw "command failed: §"(errout(result))
+    return out(result)
+}
+
+fn refusal(value result, signed expected, string issue) → void ⇥ string {
+    if status(result) ≢ expected or out(result) ≢ "" then throw "unexpected status or output: § §"(status(result), errout(result))
+    let json parsed ← json.parse(errout(result))
+    let value fields ↤ parsed
+    if value.get(fields, "issue") ↦ string ⊥ "" ≢ issue or value.get(fields, "target") ↦ string ⊥ "" ≢ "blood" then throw "invalid diagnostic"
+}
+
+fn hir_body(string hir) → string ⇥ string {
+    let list<b8> bytes ← hir ↦ list<b8>
+    let _ selected ← document.select(bytes, "hir", 67108864, 256)
+    let string body ↤ bytes[selected.start ‥ selected.end]
+    return body
+}
+
+fn redigest(string body) → string ⇥ string {
+    let list<b8> bytes ← body ↦ list<b8>
+    return "+++ sexp hir sha256:§\n§"(encoding.hex(crypto.digest<via sha256>(bytes)), body)
+}
+
+fn mutate(string body, string needle, string replacement) → string ⇥ string {
+    if ¬ body.contains(needle) then throw "mutation anchor missing"
+    return body.replace(needle, replacement)
+}
+
+fn inspect_docs(string faber, string root, string example, map<string, string> env) → void ⇥ string {
+    let _ base ← fs.join([root, "emitters", "blood"])
+    let _ modules ← fs.join([base, "src"])
+    let _ generated ← checked(invoke([faber, "emit", "--target", "blood", example], root, "", env))
+    let _ explanations ← checked(invoke([faber, "explain", "--path", modules, "--json"], root, "", env))
+    do {
+        let _ readme ← fs.read_file<string>(fs.join([base, "README.md"]))
+        let _ source ← fs.read_file<string>(example)
+        if ¬ readme.contains("```faber\n§```"(source)) then throw "README Faber example drift"
+        if ¬ readme.contains("```blood\n§```"(generated)) then throw "README Blood translation drift"
+        for from fs.list_dir(modules) let filename {
+            if ¬ filename.ends_with(".fab") then continue
+            let _ path ← fs.join([modules, filename])
+            let _ code ← fs.read_file<string>(path)
+            if ¬ explanations.contains(filename) then throw "no explanation for §"(filename)
+            if ¬ code.contains("+++ faber test") then throw "no colocated tests for §"(filename)
+        }
+    }
+    catch err {
+        throw "documentation check failed: §"(err)
+    }
+}
+
+fn verify(string faber, string plugin, string root, string scratch) → void ⇥ string {
+    if fs.file_name(plugin) ≢ "faber-emit-blood" then throw "PLUGIN must be named faber-emit-blood"
+    mut map<string, string> env ← empty
+    let string isolated_plugin ← fs.join([scratch, "faber-emit-blood"])
+    do {
+        fs.copy(plugin, isolated_plugin)
+    }
+    catch err {
+        throw "cannot isolate plugin"
+    }
+    env["PATH"] ← scratch
+    let string targets ← checked(invoke([faber, "targets"], root, "", env))
+    if ¬ targets.contains("blood available=yes") then throw "plugin discovery failed"
+    let value caps ← invoke([plugin, "capabilities"], root, "", env)
+    let value caps_alias ← invoke([plugin, "--capabilities"], root, "", env)
+    let string captext ← checked(caps)
+    if captext ≢ checked(caps_alias) then throw "capabilities differ"
+    for from [«"protocol_version":1», «"output_extension":"blood"», «"input_tiers":["hir"]», «"hir":169», «"supports_package":false», «"supports_build":false», «"supports_run":false»] let field {
+        if ¬ captext.contains(field) then throw "missing capability: §"(field)
+    }
+    let json parsed ← json.parse(captext)
+    let value metadata ↤ parsed
+    if value.get(metadata, "target") ↦ string ⊥ "" ≢ "blood" then throw "wrong capability target"
+    let string fixture ← fs.join([root, "emitters", "blood", "tests", "fixtures", "protocol", "unsupported.fab"])
+    let string hir ← checked(invoke([faber, "emit", "--target", "hir", fixture], root, "", env))
+    let string path ← fs.join([scratch, "input.hir"])
+    do {
+        fs.write_file(path, hir)
+    }
+    catch err {
+        throw "cannot write fixture"
+    }
+    let value from_file ← invoke([plugin, "emit", path], root, "", env)
+    let value from_stdin ← invoke([plugin, "emit"], root, hir, env)
+    refusal(from_file, 2, "blood_unsupported")
+    refusal(from_stdin, 2, "blood_unsupported")
+    if errout(from_file) ≢ errout(from_stdin) then throw "file/stdin mismatch"
+    refusal(invoke([plugin, "bad-command"], root, "", env), 64, "blood_usage")
+    for from ["", "not a document"] let bad {
+        refusal(invoke([plugin, "emit"], root, bad, env), 65, "blood_schema_error")
+    }
+    let string body ← hir_body(hir)
+    let string wrong_schema ← redigest(mutate(body, "(header 169 ", "(header 999 "))
+    refusal(invoke([plugin, "emit"], root, wrong_schema, env), 65, "blood_schema_error")
+    let list<b8> body_bytes ← body ↦ list<b8>
+    let string prefix ↤ body_bytes[0 ‥ body_bytes.length() - 2]
+    let string duplicate ← redigest(prefix + " (module) )\n")
+    refusal(invoke([plugin, "emit"], root, duplicate, env), 65, "blood_schema_error")
+    refusal(invoke([plugin, "emit"], root, hir.replace("+++ sexp hir", "+++ sexp mir"), env), 65, "blood_schema_error")
+    let string bad_hash ← "+++ sexp hir sha256:0000000000000000000000000000000000000000000000000000000000000000\n" + body
+    refusal(invoke([plugin, "emit"], root, bad_hash, env), 65, "blood_schema_error")
+    let value host ← invoke([faber, "emit", "--target", "blood", fixture], root, "", env)
+    if status(host) ≡ 0 or out(host) ≢ "" or ¬ errout(host).contains("plugin refusal") then throw "host refusal failed"
+    let string example ← fs.join([root, "emitters", "blood", "tests", "fixtures", "preview", "example.fab"])
+    inspect_docs(faber, root, example, env)
+    let string example_body ← hir_body(checked(invoke([faber, "emit", "--target", "hir", example], root, "", env)))
+    let string expr ← "expression\n                      2\n                      (span 87 88)"
+    let string bad_id ← mutate(example_body, expr, "expression\n                      #nil\n                      (span 87 88)")
+    let string bad_span ← mutate(example_body, expr, "expression\n                      2\n                      (span 88 87)")
+    for from [bad_id, bad_span] let damaged {
+        refusal(invoke([plugin, "emit"], root, redigest(damaged), env), 2, "blood_unsupported")
+    }
+    let string boundary ← fs.join([root, "emitters", "blood", "tests", "fixtures", "preview", "boundary.fab"])
+    let string boundary_body ← hir_body(checked(invoke([faber, "emit", "--target", "hir", boundary], root, "", env)))
+    let string bad_literal ← mutate(boundary_body, "(literal (int 9223372036854775807))", "(literal (int 9223372036854775808))")
+    refusal(invoke([plugin, "emit"], root, redigest(bad_literal), env), 2, "blood_unsupported")
+    let string collision ← fs.join([root, "emitters", "blood", "tests", "fixtures", "preview", "collision.fab"])
+    let string collision_body ← hir_body(checked(invoke([faber, "emit", "--target", "hir", collision], root, "", env)))
+    let _ bad_identity ← mutate(collision_body, «(def hir-synthetic 0)↵              "value"», «(invalid 0)↵              "value"»)
+    refusal(invoke([plugin, "emit"], root, redigest(bad_identity), env), 2, "blood_unsupported")
+}
+
+main {
+    mut string scratch ← ""
+    do {
+        let string faber ← process.read_env("FABER") ↦ string ⊥ ""
+        let string plugin ← process.read_env("PLUGIN") ↦ string ⊥ ""
+        if ¬ faber.starts_with("/") or ¬ plugin.starts_with("/") then throw "FABER and PLUGIN must be absolute paths"
+        let string root ← process.cwd()
+        scratch ← fs.create_temp_dir("", "blood-protocol-")
+        verify(faber, plugin, root, scratch)
+        let map<string, string> cleanup_env ← empty
+        let value cleanup ← invoke(["trash", scratch], root, "", cleanup_env)
+        if status(cleanup) ≢ 0 then throw "cannot dispose scratch directory"
+        scratch ← ""
+        console.out ⇇ "Blood protocol integration passed\n"
+    }
+    catch err {
+        if scratch ≢ "" {
+            process.capture(["trash", scratch]) ⊥ null
+        }
+        console.err ⇇ "Blood protocol integration failed: §\n"(err)
+        process.exit_process(1)
+    }
+}

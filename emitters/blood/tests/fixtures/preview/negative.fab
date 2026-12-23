@@ -1,0 +1,7 @@
+fn choose(bool on) → i64 {
+    if on { return -9223372036854775808 }
+    return -1
+}
+main {
+    print choose(true)
+}

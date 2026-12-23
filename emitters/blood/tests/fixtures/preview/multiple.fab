@@ -1,0 +1,5 @@
+main {
+    let i64 value ← 1
+    print value
+    print value
+}

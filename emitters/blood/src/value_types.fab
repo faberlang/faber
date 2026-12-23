@@ -1,0 +1,86 @@
++++ latex explain
+\subsection*{Value types at the source boundary}
+Scalar storage, optional payloads and nominal declarations have distinct
+resolution rules. A reference needs both its underlying type and the mode
+of the receiving parameter. Only the latter controls how an argument is
+passed. A type spelling alone never authorizes a mutation or a move.
+The exact integer used by a bounded counter has no general storage mapping.
+
++++ faber
+# Resolve a type for a Blood binding. Leave intermediate widths to arithmetic.
+import from "norma:sexp"
+import from "./hir"
+import from "./scalar"
+import from "./optional"
+import from "./records"
+import from "./variants"
+import from "./sequence"
+
+@ public
+fn items(sexp.Tree tree) → signed {
+    return hir.child(tree, hir.find_child_by_tag(tree, tree.root, "module"), 1)
+}
+
+fn reference(sexp.Tree tree, signed entry) → string ⇥ string {
+    if ¬ hir.tagged(tree, entry, "ref", 3) then throw "invalid reference type"
+    let _ mode ← hir.atom_text(tree, hir.child(tree, entry, 1))
+    let _ base ← hir.child(tree, entry, 2)
+    let _ kind ← hir.type_entry(tree, base)
+    if hir.tagged(tree, kind, "primitive", 2) and hir.atom_text(tree, hir.child(tree, kind, 1)) ≡ "string" and mode ∈ ["own", "immutable"] then return "str"
+    if mode ∉ ["mutable", "immutable"] then throw "unsupported reference mode"
+    return scalar.type_name(tree, base)
+}
+
+@ public
+fn name(sexp.Tree tree, signed type_ref) → string ⇥ string {
+    let _ entry ← hir.type_entry(tree, type_ref)
+    switch hir.head_sym(tree, entry) {
+        case "array" {
+            return sequence.type_name(tree, type_ref)
+        }
+        case "struct" {
+            return records.type_name(tree, type_ref, items(tree))
+        }
+        case "enum" {
+            return variants.type_name(tree, type_ref, items(tree))
+        }
+        case "option" {
+            return optional.type_name(tree, type_ref)
+        }
+        case "ref" {
+            return reference(tree, entry)
+        }
+        case "primitive" {
+            if hir.tagged(tree, entry, "primitive", 2) and hir.atom_text(tree, hir.child(tree, entry, 1)) ≡ "string" then return "str"
+        }
+        default {
+            pass
+        }
+    }
+    return scalar.type_name(tree, type_ref)
+}
+
+@ public
+fn expression(sexp.Tree tree, signed node) → string ⇥ string {
+    let _ type_ref ← hir.child(tree, node, 3)
+    let _ entry ← hir.type_entry(tree, type_ref)
+    if hir.tagged(tree, entry, "primitive", 2) and hir.atom_text(tree, hir.child(tree, entry, 1)) ≡ "int" then return "exact-int"
+    return name(tree, type_ref)
+}
+
++++ faber test
+import from "norma:sexp"
+import from "./hir"
+import from "./value_types" let types
+
+describe "Blood binding types" {
+    test "recovers an optional scalar and a mutable reference without admitting an unknown type" {
+        do {
+            let _ tree ← sexp.parse("(artifact (type-table (types (sized-numeric int i64) (option 0) (ref mutable 0))) 1 2 3)")
+            assert (types.name(tree, hir.child(tree, tree.root, 2)) ⊥ "") ≡ "Option<i64>"
+            assert (types.name(tree, hir.child(tree, tree.root, 3)) ⊥ "") ≡ "i64"
+            assert (types.name(tree, hir.child(tree, tree.root, 4)) ⊥ "refused") ≡ "refused"
+        }
+        catch err { panic sexp.describe(err) }
+    }
+}

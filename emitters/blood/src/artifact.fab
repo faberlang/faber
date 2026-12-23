@@ -1,0 +1,137 @@
++++ latex explain
+\subsection*{Checking the HIR envelope}
+Norma selects the HIR section. When a SHA-256 digest is present, verify it
+over the original byte range before parsing. The schema number and wire
+shape identify the positional layout in the compiler's HIR serializer.
+Check the order and cardinality of the top-level fields before resolving
+types or bindings. Tag lookup alone could silently select a duplicate.
+
+Envelope errors describe invalid input. A well-formed CLI program, device
+requirement, or other unsupported execution mode instead fails the preview
+check. These are separate failures so callers can tell whether to regenerate
+the artifact or choose a different target.
+
++++ faber
+# Decode a versioned artifact before inspecting any executable nodes.
+import from "norma:ir/document" let ir_document
+import from "norma:crypto"
+import from "norma:encoding"
+import from "norma:sexp"
+
+import from "./hir"
+
+# Positional layout from radix-hir-fhir's schema 169 envelope.
+# Empty slots are optional CLI and conversation definitions.
+fn validate_header(sexp.Tree tree) → void ⇥ string {
+    let list<string> fields ← ["artifact", "header", "source", "interner", "type-table", "resolved-generic-calls", "tensor-edge-policies", "shape-obligations", "provenance", "kernel-requirements", "discard-exprs", "module", "presentation", "", "resolver", "libraries", "function-facts", "resolved-uses", "lanes", "gpu-builtins", "providers", "contract-roles", "kernel-eligibility", "display-tokens", "", "deprecations", "stamp", "portable-policy", "callable-discipline", "conversion-policy-verdicts", "local-constant-facts"]
+    if ¬ hir.tagged(tree, tree.root, "artifact", fields.length()) then throw "invalid HIR envelope"
+    for range 1 ‥ fields.length() let i {
+        if fields[i] ≢ "" and hir.head_sym(tree, hir.child(tree, tree.root, i)) ≢ fields[i] then throw "invalid HIR field"
+    }
+    let _ header ← hir.child(tree, tree.root, 1)
+    if ¬ hir.tagged(tree, header, "header", 3) then throw "invalid HIR header"
+    if hir.parse_int_atom(tree, hir.child(tree, header, 1)) ≢ 169 then throw "unsupported HIR schema"
+    if hir.atom_text(tree, hir.child(tree, header, 2)) ≢ "8636301201451487047" then throw "unsupported HIR wire shape"
+}
+
+@ public
+fn validate_preview(sexp.Tree tree) → void ⇥ string {
+    if hir.atom_text(tree, hir.child(tree, tree.root, 13)) ≢ "#nil" then throw "unsupported CLI program"
+    if hir.atom_text(tree, hir.child(tree, tree.root, 24)) ≢ "#nil" then throw "unsupported conversation constructor"
+    for from ["kernel-requirements", "lanes", "discard-exprs"] let field {
+        if sexp.kid_count(tree, hir.find_child_by_tag(tree, tree.root, field)) ≢ 1 then throw "unsupported non-scalar metadata"
+    }
+}
+
+fn validate_table(sexp.Tree tree) → void ⇥ string {
+    let _ table ← hir.find_child_by_tag(tree, tree.root, "type-table")
+    let _ fields ← sexp.kids_of(tree, table)
+    let _ matches ← fields.filter(fn (signed id) capture → bool {
+        return hir.head_sym(tree, id) ≡ "types"
+    })
+    if matches.length() ≢ 1 then throw "invalid HIR type table"
+    let _ types ← hir.find_child_by_tag(tree, table, "types")
+    for range 1 ‥ sexp.kid_count(tree, types) let index {
+        let _ entry ← hir.child(tree, types, index)
+        if hir.head_sym(tree, entry) ≡ "" then throw "invalid HIR type"
+    }
+}
+
+fn validate_module(sexp.Tree tree) → void ⇥ string {
+    let _ module ← hir.find_child_by_tag(tree, tree.root, "module")
+    if sexp.kid_count(tree, module) ≢ 6 then throw "invalid HIR module"
+    if hir.head_sym(tree, hir.child(tree, module, 1)) ≢ "items" then throw "invalid HIR module"
+    let _ block ← hir.child(tree, module, 2)
+    if hir.head_sym(tree, block) ≢ "block" and hir.atom_text(tree, block) ≢ "#nil" then throw "invalid HIR module"
+    if hir.head_sym(tree, hir.child(tree, module, 3)) ≢ "annotations" then throw "invalid HIR module"
+}
+
+fn select_hir(list<b8> bytes) → ir_document.Selection ⇥ string {
+    do {
+        return ir_document.select(bytes, "hir", 67108864, 256)
+    }
+    catch err {
+        throw "invalid HIR section"
+    }
+}
+
+fn parse_hir(string section) → sexp.Tree ⇥ string {
+    do {
+        return sexp.parse(section)
+    }
+    catch err {
+        throw "invalid HIR syntax"
+    }
+}
+
+@ public
+fn decode(string document) → sexp.Tree ⇥ string {
+    let list<b8> bytes ← document ↦ list<b8>
+    let _ selected ← select_hir(bytes)
+    let _ body ← bytes[selected.start ‥ selected.end]
+    if selected.digest ≢ "" and encoding.hex(crypto.digest<via sha256>(body)) ≢ selected.digest then throw "HIR digest mismatch"
+    let string section ↤ body
+    let _ tree ← parse_hir(section)
+    validate_header(tree)
+    validate_table(tree)
+    validate_module(tree)
+    return tree
+}
+
++++ faber test
+import from "./artifact" let { decode }
+
+fn decode_error(string document) → string {
+    do {
+        let _ ? ← decode(document)
+        return "accepted"
+    }
+    catch err {
+        return err
+    }
+}
+
+describe "Blood HIR envelope" {
+    test "rejects absent and malformed documents" {
+        assert decode_error("") ≢ "accepted"
+    }
+    test "rejects non-document text" {
+        assert decode_error("not a document") ≢ "accepted"
+    }
+    test "rejects wrong tier" {
+        assert decode_error("+++ sexp mir\n(artifact)\n") ≡ "invalid HIR section"
+    }
+    test "rejects incomplete syntax" {
+        assert decode_error("+++ sexp hir\n(") ≢ "accepted"
+    }
+
+    test "rejects incorrect digest before decoding" {
+        let string doc ← "+++ sexp hir sha256:0000000000000000000000000000000000000000000000000000000000000000\n(artifact)\n"
+        assert decode_error(doc) ≡ "HIR digest mismatch"
+    }
+
+    test "rejects invalid artifact structure" {
+        assert decode_error("+++ sexp hir\n(invalid)\n") ≡ "invalid HIR envelope"
+        assert decode_error("+++ sexp hir\n(artifact (header 999))\n") ≡ "invalid HIR envelope"
+    }
+}

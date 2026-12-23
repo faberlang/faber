@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
++++ faber
+main {
+    mut list<i64> values ← [1, 2]
+    values[0] ← 9
+    print values[0]
+}

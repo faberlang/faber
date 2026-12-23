@@ -1,0 +1,9 @@
++++ toml
+locale = "en"
++++ faber
+fn index(i64 n) → i64 { return n }
+main {
+    let list<i64> values ← [1, 2]
+    let i64 i ← index(0)
+    print values[i]
+}
