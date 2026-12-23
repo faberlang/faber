@@ -1,5 +1,27 @@
 use super::*;
 
+#[test]
+fn carried_builtin_lookup_accepts_authored_faber_spelling() {
+    let mut provider = EmitterProvider {
+        binding: "proto".into(),
+        selective: false,
+        provider: "norma".into(),
+        module: vec!["emitter".into(), "protocol".into()],
+        visibility: "private".into(),
+    };
+    let keys = crate::package::provider_lookup_keys(&provider);
+    assert_eq!(keys[0], "norma:emitter:protocol");
+    assert_eq!(keys[1], "norma:emitter/protocol");
+    assert!(keys.iter().any(|key| key == "faber:emitter/protocol"));
+
+    provider.provider = "other".into();
+    assert!(
+        crate::package::provider_lookup_keys(&provider)
+            .iter()
+            .all(|key| !key.starts_with("faber:"))
+    );
+}
+
 fn mount(output: &[&str], provider: &str, canonical: &[&str]) -> Mount {
     Mount {
         output: output.iter().map(|s| (*s).to_owned()).collect(),
