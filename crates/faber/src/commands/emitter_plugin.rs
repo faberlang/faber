@@ -3400,7 +3400,7 @@ fn external_build_with_options(
             )
         })?;
     let glue = radix::program::wasm_glue::generate_browser_glue(&bytes, name)
-        .map_err(|diag| Failure::unsupported(&diag))?;
+        .map_err(|diag| Failure::coded(&diag))?;
     let path = artifact.with_file_name("browser.mjs");
     if path == artifact {
         return Err(Failure::new(

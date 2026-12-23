@@ -56,15 +56,19 @@ fn aggregate_row(name: &str) -> bool {
         || name.strip_prefix("set_field_i32_").is_some_and(carrier)
 }
 
-// Read the historical module alias from the host declaration so the ABI spelling
-// has a single owner alongside the host, rather than a second language-zone key.
+// Read the allowed browser seam module names from the host declaration so the ABI
+// spelling has a single owner alongside the host, rather than a second list.
 fn browser_module(module: &str) -> bool {
-    module == "tela"
-        || module == "web"
-        || BROWSER_HOST
-            .split_once(r#"if (modName !== ""#)
-            .and_then(|(_, rest)| rest.split_once('"'))
-            .is_some_and(|(alias, _)| module == alias)
+    let Some(line) = BROWSER_HOST
+        .lines()
+        .find(|line| line.trim_start().starts_with("if (modName !== \""))
+    else {
+        return false;
+    };
+    line.split('"')
+        .skip(1)
+        .step_by(2)
+        .any(|allowed| allowed == module)
 }
 
 fn seam_signature(name: &str) -> Option<(&'static [ValType], &'static [ValType])> {
