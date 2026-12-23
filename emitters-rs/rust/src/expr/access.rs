@@ -1188,15 +1188,9 @@ pub(super) fn generate_index_expr_with_emitter(
             Some(Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. })
         )
     {
-        // Plain list: checked get. A nullable source result returns the
-        // `Option` unchanged; non-nullable contexts trap on OOB (not silent
-        // panic/default). Bounded `lista<T, magnitudo N>` shares the `get` contract.
-        let nullable_result = matches!(
-            result_ty.map(|ty| type_from_id(ty, emitter.types)),
-            Some(Type::Option(_))
-        );
-        if !nullable_result
-            && emitter.codegen.range_list_index_is_proven(object, index)
+        // Bracket indexing always checks bounds, even when the element or
+        // destination is nullable. Rust's `get` adds a separate outer Option.
+        if emitter.codegen.range_list_index_is_proven(object, index)
             && let Some(element_ty) = match object_value_ty.as_ref() {
                 Some(
                     Type::Array(element)
@@ -1215,9 +1209,7 @@ pub(super) fn generate_index_expr_with_emitter(
             }
             return Ok(());
         }
-        if !nullable_result {
-            emitter.writer.write(&trap_form::some_open());
-        }
+        emitter.writer.write(&trap_form::some_open());
         if const_list_of_copy_elements(emitter, object, object_ty.as_ref()) {
             // A const list is a `&'static [T]`: read the element in place.
             // Owning it first would copy the whole table for one element.
@@ -1232,11 +1224,9 @@ pub(super) fn generate_index_expr_with_emitter(
             write_usize_cast(emitter, index)?;
         }
         emitter.writer.write(").cloned()");
-        if !nullable_result {
-            emitter
-                .writer
-                .write(&trap_form::some_close(TrapKind::ListIndex));
-        }
+        emitter
+            .writer
+            .write(&trap_form::some_close(TrapKind::ListIndex));
         return Ok(());
     }
 

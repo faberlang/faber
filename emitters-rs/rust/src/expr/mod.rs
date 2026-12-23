@@ -4926,6 +4926,7 @@ pub fn expr_may_already_produce_option(
         }
         HirExpressionKind::Ascribe { target, .. } => type_is_option_or_none(*target, types),
         HirExpressionKind::Call(callee, ..) => match callee.kind {
+            HirExpressionKind::Path(def_id) if codegen.variant_info(def_id).is_some() => false,
             HirExpressionKind::Path(def_id) => codegen
                 .function_return_ty(def_id)
                 .or(expr.ty)
@@ -4972,9 +4973,11 @@ pub fn expr_may_already_produce_option(
                 false
             }
         }
-        HirExpressionKind::Index(_, _)
-        | HirExpressionKind::NonNull(_, _)
-        | HirExpressionKind::If { .. } => {
+        HirExpressionKind::Index(object, index) => {
+            indexed_element_is_optional(codegen, object, index, types)
+                .unwrap_or_else(|| expr.ty.is_some_and(|ty| type_is_option_or_none(ty, types)))
+        }
+        HirExpressionKind::NonNull(_, _) | HirExpressionKind::If { .. } => {
             expr.ty.is_some_and(|ty| type_is_option_or_none(ty, types))
         }
         // `a vel b` stays an `Option` exactly when the fallback already is one
@@ -4991,6 +4994,44 @@ pub fn expr_may_already_produce_option(
             expr: inner,
         } => expr_may_already_produce_option(codegen, inner, types),
         _ => false,
+    }
+}
+
+/// An ordinary index returns the element, not the `Option` used by Rust's
+/// checked lookup. The expression type may be painted by its destination.
+fn indexed_element_is_optional(
+    codegen: &RustCodegen<'_>,
+    object: &HirExpression,
+    index: &HirExpression,
+    types: &TypeTable,
+) -> Option<bool> {
+    if matches!(index.kind, HirExpressionKind::Range { .. })
+        || index
+            .ty
+            .is_some_and(|ty| matches!(type_from_id(ty, types), Type::Range(..)))
+    {
+        return Some(false);
+    }
+    let mut ty = match object.kind {
+        HirExpressionKind::Path(_)
+            if expr_requires_narrowed_option_unwrap(codegen, types, object) =>
+        {
+            object.ty
+        }
+        HirExpressionKind::Path(def) => binding_or_expr_ty(codegen, def, object.ty),
+        _ => object.ty,
+    }?;
+    loop {
+        ty = types.peel_access_marker(ty).1;
+        match type_from_id(ty, types) {
+            Type::Ref(_, inner) | Type::Alias(_, inner) => ty = inner,
+            Type::Array(element)
+            | Type::BoundedArray { element, .. }
+            | Type::RangedArray { element, .. }
+            | Type::Vector(element, _)
+            | Type::Map(_, element) => return Some(type_is_option_or_none(element, types)),
+            _ => return None,
+        }
     }
 }
 
