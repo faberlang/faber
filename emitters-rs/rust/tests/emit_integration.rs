@@ -496,6 +496,61 @@ fn emits_functions_and_entry_over_sexp_hir() {
 }
 
 #[test]
+fn console_sink_methods_preserve_norma_faults() {
+    let Some(code) = emit_from_faber(
+        r#"+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+import from "norma:fault"
+fn send() → void ⇥ fault.IoFault {
+    console.out.sink("out")
+    console.err.flush()
+}
+main {
+    console.out.sink("out")
+    console.out.flush()
+    console.err.sink("err")
+    console.err.flush()
+    do {
+        send()
+    }
+    catch err {
+        assert false panic "unexpected console fault"
+    }
+}
+"#,
+    ) else {
+        return;
+    };
+    assert!(code.contains("ConsoleOut {}).sink("), "{code}");
+    assert!(code.contains("ConsoleErr {}).sink("), "{code}");
+    assert!(code.contains("ConsoleOut {}).flush("), "{code}");
+    assert!(code.contains("ConsoleErr {}).flush("), "{code}");
+    assert!(!code.contains("crate::console::out."), "{code}");
+    assert!(!code.contains("crate::console::err."), "{code}");
+}
+
+#[test]
+fn imported_collector_uses_its_module_path() {
+    let Some(code) = emit_from_faber(
+        r#"+++ toml
+locale = "en"
++++ faber
+import from "norma:sink" let snk
+main {
+    mut snk.Collector collector ← snk.Collector { received = [] }
+    collector.sink("item")
+}
+"#,
+    ) else {
+        return;
+    };
+    assert!(code.contains("crate::sink::Collector {"), "{code}");
+    assert!(!code.contains("= Collector {"), "{code}");
+}
+
+#[test]
 fn emits_classes_fields_and_methods_over_sexp_hir() {
     let Some(code) = emit_from_faber(
         "+++ toml\nlocale = \"en\"\n\n+++ faber\n\

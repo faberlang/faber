@@ -391,6 +391,13 @@ fn emit_emitter_package_inner(
             console_module.as_deref(),
             &mut imported_namespace_info,
         );
+        crate::loaded_adapter::register_norma_sink_types(
+            &unit.artifact.resolver,
+            &unit.interner,
+            &unit.artifact.hir,
+            &unit.provider_units,
+            &mut imported_namespace_info,
+        );
         provider_type_paths::register_provider_type_paths(
             package,
             &unit,
