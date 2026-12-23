@@ -55,6 +55,67 @@ fn namespace_info(
     info
 }
 
+#[test]
+fn imported_namespace_map_signature_forwards_inferred_hasher() {
+    use crate::module::{CallableGenerics, FunctionParamInfo};
+
+    let mut interner = Interner::new();
+    let key = interner.intern("K");
+    let value = interner.intern("V");
+    let policy = interner.intern("Dir");
+    let mut types = TypeTable::new();
+    let key_ty = types.intern(Type::Param(key));
+    let value_ty = types.intern(Type::Param(value));
+    let map_ty = types.map(key_ty, value_ty);
+    let text = types.primitive(Primitive::String);
+    let number = types.primitive(Primitive::Int);
+    let ns_def = DefId(3);
+    let hir = empty_hir();
+    let mut codegen = RustCodegen::new(&hir, &interner);
+    let mut info = namespace_info(ns_def, None);
+    info.exports
+        .insert(ns_def, ["from_map".to_owned()].into_iter().collect());
+    info.function_params.insert(
+        (ns_def, "from_map".to_owned()),
+        vec![FunctionParamInfo {
+            def_id: DefId(10),
+            ty: map_ty,
+            mode: HirParamMode::Owned,
+            inferred_borrow: None,
+            optional: false,
+            default: None,
+            default_literal: None,
+            default_uncarried: false,
+            generics: CallableGenerics {
+                own: std::sync::Arc::from([key, value, policy]),
+                ..CallableGenerics::default()
+            },
+        }],
+    );
+    codegen.set_imported_namespace_info(info);
+    let target = LocalNamespaceCall {
+        namespace_def_id: ns_def,
+        module_path: vec!["sorted_map".to_owned()],
+        surface_path: "from_map".to_owned(),
+        member_path: "from_map".to_owned(),
+        item_def: None,
+        imported_effects: None,
+    };
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        ExprEmitPolicy::new(true, false, false),
+    );
+    write_local_namespace_target(&mut emitter, HirId(1), &target, &[text, number])
+        .expect("namespace call emission");
+    assert_eq!(
+        writer.finish(),
+        "crate::sorted_map::from_map::<String, i64, _>"
+    );
+}
+
 fn failable_effects(types: &TypeTable) -> ImportedNamespaceFunctionEffects {
     ImportedNamespaceFunctionEffects {
         policy_specialized: false,
