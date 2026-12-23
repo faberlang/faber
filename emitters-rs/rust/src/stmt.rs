@@ -2145,7 +2145,9 @@ fn generate_local(
             if expr_returns_ref(codegen, init, types) {
                 writer.write("(*(");
                 generate_target_typed_expr(codegen, init, payload, types, writer, policy)?;
-                writer.writeln(")).clone();");
+                writer.write("))");
+                writer.write(crate::expr::owned_clone_suffix(codegen, init, types));
+                writer.writeln(";");
             } else {
                 generate_target_typed_expr(codegen, init, payload, types, writer, policy)?;
                 writer.writeln(";");
@@ -2353,7 +2355,10 @@ fn generate_local(
             if !crate::expr::write_fixed_list_view_copy(&mut emitter, init)? {
                 emitter.writer.write("(*(");
                 emitter.expr(init)?;
-                emitter.writer.write(")).clone()");
+                emitter.writer.write("))");
+                emitter
+                    .writer
+                    .write(crate::expr::owned_clone_suffix(codegen, init, types));
             }
             emitter.writer.writeln(";");
             return Ok(());
@@ -2362,7 +2367,7 @@ fn generate_local(
         // at the initializer use site; the copy-view/indexed-shape queries
         // remain only as the unplanned fallback.
         let clone_init = local_init_clones_value(codegen, local, init, local.ty, types)?;
-        let clone_suffix = local_init_clone_suffix(local.ty, types);
+        let clone_suffix = local_init_clone_suffix(codegen, init, local.ty, types);
         writer.write(" = ");
         if let Some(ty) = local.ty
             && matches!(type_from_id(ty, types), Type::SizedNumeric(Primitive::Int, width)
@@ -2407,7 +2412,10 @@ fn generate_local(
                 let mut emitter = ExprEmitter::new(codegen, types, writer, policy);
                 emitter.writer.write("Some(");
                 emitter.expr_as_type(init, value_ty)?;
-                emitter.writer.write(".clone())");
+                emitter
+                    .writer
+                    .write(crate::expr::owned_clone_suffix(codegen, init, types));
+                emitter.writer.write(")");
             } else {
                 generate_optional_target_expr(codegen, init, value_ty, types, writer, policy)?;
                 if clone_init {
@@ -2451,7 +2459,7 @@ fn generate_local(
             // U2: a nominal-union binding stores the sealed wrapper; member
             // initializers wrap at the boundary. Clone the member before
             // wrapping so `Wrapper::from(x.clone())` never moves `x`.
-            let wrapped = if clone_init && clone_suffix == ".clone()" {
+            let wrapped = if clone_init && clone_suffix != ".deep_copy()" {
                 let mut emitter = ExprEmitter::new(codegen, types, writer, policy);
                 crate::expr::try_write_nominal_union_value_clone(&mut emitter, init, target_ty)?
             } else {
@@ -2955,7 +2963,9 @@ fn generate_return_value_expr_unchecked(
         let mut emitter = ExprEmitter::new(codegen, types, writer, policy);
         if !crate::expr::write_fixed_list_view_copy(&mut emitter, expr)? {
             emitter.expr(expr)?;
-            emitter.writer.write(".clone()");
+            emitter
+                .writer
+                .write(crate::expr::owned_clone_suffix(codegen, expr, types));
         }
         return Ok(());
     }
@@ -3338,21 +3348,25 @@ fn expr_returns_ref(codegen: &RustCodegen<'_>, expr: &HirExpression, types: &Typ
     false
 }
 
-fn local_init_clone_suffix(declared_ty: Option<TypeId>, types: &TypeTable) -> &'static str {
-    let Some(ty) = declared_ty else {
-        return ".clone()";
-    };
-    if !types.is_copy_view(ty) {
-        return ".clone()";
-    }
-    let mut ty = types.peel_access_marker(ty).1;
-    loop {
-        match type_from_id(ty, types) {
-            Type::Alias(_, inner) => ty = inner,
-            Type::Tensor(_, _) => return ".deep_copy()",
-            _ => return ".clone()",
+fn local_init_clone_suffix(
+    codegen: &RustCodegen<'_>,
+    init: &HirExpression,
+    declared_ty: Option<TypeId>,
+    types: &TypeTable,
+) -> &'static str {
+    if let Some(ty) = declared_ty
+        && types.is_copy_view(ty)
+    {
+        let mut ty = types.peel_access_marker(ty).1;
+        loop {
+            match type_from_id(ty, types) {
+                Type::Alias(_, inner) => ty = inner,
+                Type::Tensor(_, _) => return ".deep_copy()",
+                _ => break,
+            }
         }
     }
+    crate::expr::owned_clone_suffix(codegen, init, types)
 }
 
 fn local_init_clones_value(

@@ -4344,7 +4344,12 @@ pub(super) fn write_assignment_value(
             {
                 emitter.writer.write("Some(");
                 emitter.expr_as_type(value, inner)?;
-                emitter.writer.write(".clone())");
+                emitter.writer.write(super::owned_clone_suffix(
+                    emitter.codegen,
+                    value,
+                    emitter.types,
+                ));
+                emitter.writer.write(")");
                 return Ok(());
             }
             emitter.expr_as_optional_target(value, inner)?;
@@ -4357,7 +4362,11 @@ pub(super) fn write_assignment_value(
         emitter.expr_unwrapped(value)?;
     }
     if clones {
-        emitter.writer.write(".clone()");
+        emitter.writer.write(super::owned_clone_suffix(
+            emitter.codegen,
+            value,
+            emitter.types,
+        ));
     }
     Ok(())
 }
@@ -5269,7 +5278,11 @@ pub(super) fn generate_expr_as_value_with_emitter(
     } else if array_binding && planned.unwrap_or(true) {
         // Clone the source before boxing, rather than cloning the resulting Valor.
         emitter.expr_unwrapped(expr)?;
-        emitter.writer.write(".clone()");
+        emitter.writer.write(super::owned_clone_suffix(
+            emitter.codegen,
+            expr,
+            emitter.types,
+        ));
     } else if text_binding_should_borrow(emitter, expr) {
         // WHY: a `fixum textus` binding used in multiple `forma` params must not
         // move into the first `faber::Valor::from`. Borrow via `.as_str()` so the

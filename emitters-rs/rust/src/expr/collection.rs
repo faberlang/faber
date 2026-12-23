@@ -138,7 +138,11 @@ fn write_array_element_clone(
         None => super::call::call_arg_clones_owned_path(emitter.codegen, elem, emitter.types),
     };
     if clones {
-        emitter.writer.write(".clone()");
+        emitter.writer.write(super::owned_clone_suffix(
+            emitter.codegen,
+            elem,
+            emitter.types,
+        ));
     }
     Ok(())
 }
@@ -590,7 +594,11 @@ fn write_struct_value_expr(
     }
     // Owned non-Copy paths moved into struct fields inside loops must clone.
     if path_value_needs_owned_clone(emitter, value) {
-        emitter.writer.write(".clone()");
+        emitter.writer.write(super::owned_clone_suffix(
+            emitter.codegen,
+            value,
+            emitter.types,
+        ));
     } else if let HirExpressionKind::Path(value_def_id) = value.kind
         && emitter.codegen.self_alias_matches(value_def_id)
         && !emitter
@@ -764,7 +772,11 @@ pub(super) fn generate_tuple_expr(
         // struct-literal fields: `m[[region, 2024]]` must not move `region`
         // out from under its next use (rustc E0382).
         if path_value_needs_owned_clone(emitter, elem) {
-            emitter.writer.write(".clone()");
+            emitter.writer.write(super::owned_clone_suffix(
+                emitter.codegen,
+                elem,
+                emitter.types,
+            ));
         }
     }
     // A one-element tuple needs the trailing comma in Rust or it is a

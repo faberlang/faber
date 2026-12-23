@@ -1803,7 +1803,9 @@ fn generate_expr_with_emitter_inner(
                 if source_expr_is_tensor(emitter, inner) {
                     emitter.writer.write(".deep_copy()");
                 } else {
-                    emitter.writer.write(".clone()");
+                    emitter
+                        .writer
+                        .write(owned_clone_suffix(emitter.codegen, inner, emitter.types));
                 }
             }
         }
@@ -4142,6 +4144,62 @@ fn source_expr_ty(emitter: &ExprEmitter<'_, '_>, expr: &HirExpression) -> Option
     expr.ty
 }
 
+/// Whether `expr` denotes an immutable unbounded byte-slice view (`&[u8]`)
+/// whose owned `Vec<u8>` materialization must use `.to_vec()` rather than
+/// `.clone()`. Bounded byte lists (`list<b8, N>`) stay outside this helper
+/// because their owned carrier is `OctetiN<N>`, not `Vec<u8>`.
+pub(crate) fn is_unbounded_byte_slice_view(
+    codegen: &RustCodegen<'_>,
+    expr: &HirExpression,
+    types: &TypeTable,
+) -> bool {
+    if let HirExpressionKind::Path(def_id) = &expr.kind {
+        let Some(ty) = codegen.binding_type(*def_id).or(expr.ty) else {
+            return false;
+        };
+        let (marker, payload) = types.peel_access_marker(ty);
+        if !crate::types::is_unbounded_byte_slice_payload(payload, types) {
+            return false;
+        }
+        return marker == Some(radix_types::AccessMarker::Ref)
+            || (marker.is_none()
+                && (codegen.param_is_inferred_borrow(*def_id, ty)
+                    || codegen.param_is_inferred_slice_borrow(*def_id, ty)));
+    }
+    if let Some(ty) = expr.ty {
+        let (marker, payload) = types.peel_access_marker(ty);
+        if marker == Some(radix_types::AccessMarker::Ref)
+            && crate::types::is_unbounded_byte_slice_payload(payload, types)
+        {
+            return true;
+        }
+    }
+    if let HirExpressionKind::Call(callee, _, _, _) = &expr.kind
+        && let Some(callee_ty) = callee.ty
+        && let Type::Func(sig) = types.get(callee_ty)
+    {
+        let (marker, payload) = types.peel_access_marker(sig.ret);
+        return marker == Some(radix_types::AccessMarker::Ref)
+            && crate::types::is_unbounded_byte_slice_payload(payload, types);
+    }
+    false
+}
+
+/// The Rust suffix that materializes an owned value from `expr` at a
+/// clone/copy boundary: `.to_vec()` for unbounded byte-slice views (`&[u8]`),
+/// otherwise `.clone()`.
+pub(crate) fn owned_clone_suffix(
+    codegen: &RustCodegen<'_>,
+    expr: &HirExpression,
+    types: &TypeTable,
+) -> &'static str {
+    if is_unbounded_byte_slice_view(codegen, expr, types) {
+        ".to_vec()"
+    } else {
+        ".clone()"
+    }
+}
+
 /// Rebuild an owned fixed-capacity list from an immutable slice at a copy boundary.
 pub(crate) fn write_fixed_list_view_copy(
     emitter: &mut ExprEmitter<'_, '_>,
@@ -4332,7 +4390,10 @@ pub(crate) fn try_write_nominal_union_value_clone(
     emitter.writer.write(&wrapper);
     emitter.writer.write("::from(");
     generate_expr_unwrapped(emitter, expr)?;
-    emitter.writer.write(".clone())");
+    emitter
+        .writer
+        .write(owned_clone_suffix(emitter.codegen, expr, emitter.types));
+    emitter.writer.write(")");
     Ok(true)
 }
 
@@ -4371,7 +4432,9 @@ pub(crate) fn generate_sync_yield_value(
             None => call::call_arg_clones_owned_path(emitter.codegen, value, emitter.types),
         };
         if clones {
-            emitter.writer.write(".clone()");
+            emitter
+                .writer
+                .write(owned_clone_suffix(emitter.codegen, value, emitter.types));
         }
     }
     Ok(())
