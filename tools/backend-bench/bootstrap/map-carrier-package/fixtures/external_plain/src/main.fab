@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
++++ latex explain
+An unshared caller may continue to use the external provider's plain map ABI.
+
++++ faber
+import from "external_map:lib" let external
+
+main {
+    let string key ← "x"
+    let map<string, signed> values ← { "x": 1 }
+    assert external.has(values, key)
+}

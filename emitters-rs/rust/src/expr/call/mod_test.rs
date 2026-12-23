@@ -55,6 +55,67 @@ fn namespace_info(
     info
 }
 
+#[test]
+fn imported_namespace_map_signature_forwards_inferred_hasher() {
+    use crate::module::{CallableGenerics, FunctionParamInfo};
+
+    let mut interner = Interner::new();
+    let key = interner.intern("K");
+    let value = interner.intern("V");
+    let policy = interner.intern("Dir");
+    let mut types = TypeTable::new();
+    let key_ty = types.intern(Type::Param(key));
+    let value_ty = types.intern(Type::Param(value));
+    let map_ty = types.map(key_ty, value_ty);
+    let text = types.primitive(Primitive::String);
+    let number = types.primitive(Primitive::Int);
+    let ns_def = DefId(3);
+    let hir = empty_hir();
+    let mut codegen = RustCodegen::new(&hir, &interner);
+    let mut info = namespace_info(ns_def, None);
+    info.exports
+        .insert(ns_def, ["from_map".to_owned()].into_iter().collect());
+    info.function_params.insert(
+        (ns_def, "from_map".to_owned()),
+        vec![FunctionParamInfo {
+            def_id: DefId(10),
+            ty: map_ty,
+            mode: HirParamMode::Owned,
+            inferred_borrow: None,
+            optional: false,
+            default: None,
+            default_literal: None,
+            default_uncarried: false,
+            generics: CallableGenerics {
+                own: std::sync::Arc::from([key, value, policy]),
+                ..CallableGenerics::default()
+            },
+        }],
+    );
+    codegen.set_imported_namespace_info(info);
+    let target = LocalNamespaceCall {
+        namespace_def_id: ns_def,
+        module_path: vec!["sorted_map".to_owned()],
+        surface_path: "from_map".to_owned(),
+        member_path: "from_map".to_owned(),
+        item_def: None,
+        imported_effects: None,
+    };
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        ExprEmitPolicy::new(true, false, false),
+    );
+    write_local_namespace_target(&mut emitter, HirId(1), &target, &[text, number])
+        .expect("namespace call emission");
+    assert_eq!(
+        writer.finish(),
+        "crate::sorted_map::from_map::<String, i64, _>"
+    );
+}
+
 fn failable_effects(types: &TypeTable) -> ImportedNamespaceFunctionEffects {
     ImportedNamespaceFunctionEffects {
         policy_specialized: false,
@@ -382,6 +443,44 @@ fn imported_sync_call_does_not_await_through_a_local_async_def_id_alias() {
     )
     .expect("namespace call emission");
     assert_eq!(writer.finish(), "crate::auxilium::saluta()");
+}
+
+#[test]
+fn explicit_await_of_imported_async_method_is_emitted_once() {
+    let mut interner = Interner::new();
+    let method = interner.intern("accept_async");
+    let receiver_def = DefId(12);
+    let mut types = TypeTable::new();
+    let receiver_ty = types.intern(Type::Struct(receiver_def));
+    let receiver = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Path(DefId(13)),
+        ty: Some(receiver_ty),
+        span: Span::default(),
+    };
+    let call = HirExpression {
+        id: HirId(2),
+        kind: HirExpressionKind::MethodCall(Box::new(receiver), method, vec![], vec![], None),
+        ty: None,
+        span: Span::default(),
+    };
+    let hir = empty_hir();
+    let mut codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    let mut info = namespace_info(DefId(3), None);
+    info.async_method_defs
+        .insert((receiver_def, "accept_async".to_owned()));
+    codegen.set_imported_namespace_info(info);
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        ExprEmitPolicy::new(true, false, false),
+    );
+    super::super::control::generate_await_expr(&mut emitter, &call).unwrap();
+    let code = writer.finish();
+    assert_eq!(code.matches(".await").count(), 1, "{code}");
+    assert!(code.ends_with(".await"), "{code}");
 }
 
 #[test]

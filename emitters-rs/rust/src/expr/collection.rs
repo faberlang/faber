@@ -635,7 +635,12 @@ fn write_struct_value_expr(
         let is_str_source = matches!(
             value.kind,
             HirExpressionKind::Literal(HirLiteral::String(_))
-        ) || path_value_is_str_const(emitter, value);
+        ) || path_value_is_str_const(emitter, value)
+            || matches!(
+                &value.kind,
+                HirExpressionKind::Field(object, _)
+                    if super::access::imported_namespace_const_is_static_str(emitter, object, value.ty)
+            );
         if is_str_source {
             super::literal::write_owned_text_suffix(emitter.writer);
             return Ok(());

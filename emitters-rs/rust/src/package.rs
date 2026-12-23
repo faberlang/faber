@@ -42,6 +42,7 @@ use std::fs;
 use std::path::Path;
 
 mod external_norma;
+mod provider_type_paths;
 
 /// Compatibility console import specifier synthesized for deprecated `print` / `nota`.
 const CONSOLE_IMPORT: &str = "norma:console";
@@ -332,12 +333,20 @@ fn emit_emitter_package_inner(
 
     let static_routes = collect_package_static_routes(package, &units);
     let borrow_plans = compute_package_borrow_plans(package, &units, &source_to_index);
+    let shared_collections =
+        crate::package_collection_plan::plan(package, &units, &source_to_index)?;
     let console_module = compatibility_console_module(package, &units);
     let external_plan = if external_norma {
         external_norma::plan(package, &units, console_module.as_deref())?
     } else {
         Default::default()
     };
+    let provider_mounts = provider_type_paths::package_provider_mounts(
+        package,
+        &units,
+        console_module.as_deref(),
+        &external_plan,
+    );
 
     let mut emitted_tensor_policy_providers = FxHashSet::default();
     let mut module_tree = ModuleNode::default();
@@ -387,6 +396,13 @@ fn emit_emitter_package_inner(
             &unit.interner,
             &unit.artifact.hir,
             &unit.provider_units,
+            &mut imported_namespace_info,
+        );
+        provider_type_paths::register_provider_type_paths(
+            package,
+            &unit,
+            &bridge,
+            &provider_mounts,
             &mut imported_namespace_info,
         );
         extend_resolver_struct_methods(
@@ -462,7 +478,7 @@ fn emit_emitter_package_inner(
             &unit.artifact.hir
         };
 
-        let emitted = crate::generate_with_library_registry_test_selection_and_imports(
+        let emitted = crate::module::generate_with_package_shared_collections(
             ModuleGenerationRequest {
                 hir: module_hir,
                 types: &unit.types,
@@ -487,6 +503,7 @@ fn emit_emitter_package_inner(
                 display_tokens: Some(unit.display_tokens.clone()),
                 console_sinks,
             },
+            shared_collections[idx],
         )?;
 
         if emitted.code.contains("unresolved_def") {
@@ -572,18 +589,27 @@ fn compatibility_console_module(package: &EmitterPackage, units: &[LoadedUnit]) 
         .find(|name| !occupied(name))
 }
 
+fn provider_lookup_keys(provider: &EmitterProvider) -> Vec<String> {
+    let mut keys = vec![
+        format!("{}:{}", provider.provider, provider.module.join(":")),
+        format!("{}:{}", provider.provider, provider.module.join("/")),
+    ];
+    // The manifest carries the canonical builtin identity, while the carried
+    // unit retains the spelling used by the source import.
+    if provider.provider == "norma" {
+        keys.push(format!("faber:{}", provider.module.join(":")));
+        keys.push(format!("faber:{}", provider.module.join("/")));
+    }
+    keys.push(provider.binding.clone());
+    keys
+}
+
 fn find_carried_provider<'a>(
     provider_units: &'a BTreeMap<String, LoadedProviderEntry>,
     provider: &EmitterProvider,
 ) -> Option<&'a LoadedProvider> {
-    let colon_key = format!("{}:{}", provider.provider, provider.module.join(":"));
-    let slash_key = format!("{}:{}", provider.provider, provider.module.join("/"));
-    for key in [
-        colon_key.as_str(),
-        slash_key.as_str(),
-        provider.binding.as_str(),
-    ] {
-        if let Some(LoadedProviderEntry::Unit(unit)) = provider_units.get(key) {
+    for key in provider_lookup_keys(provider) {
+        if let Some(LoadedProviderEntry::Unit(unit)) = provider_units.get(&key) {
             return Some(unit.as_ref());
         }
     }
@@ -646,9 +672,9 @@ fn register_provider_type_paths(
             path.push_str(segment);
         }
         path.push_str("::");
-        path.push_str(
-            interner.resolve(bridge.namespace_file_canonical_export_name(binding, export.member)),
-        );
+        let member =
+            interner.resolve(bridge.namespace_file_canonical_export_name(binding, export.member));
+        path.push_str(&crate::import_params::rust_nominal_export_path(member));
         if let Some(variants) = variants_by_enum.get(&export.def_id) {
             for variant in variants {
                 let variant_name = interner.resolve(variant.name);
@@ -1083,6 +1109,7 @@ pub(crate) fn rewrite_nested_provider_namespaces_for_keys(
     present_keys: &BTreeSet<String>,
     info: &mut ImportedNamespaceInfo<'_>,
 ) {
+    let mut rewrites = Vec::new();
     for item in &hir.items {
         let HirItemKind::Import(import) = &item.kind else {
             continue;
@@ -1110,11 +1137,23 @@ pub(crate) fn rewrite_nested_provider_namespaces_for_keys(
             if old_prefix == new_prefix {
                 continue;
             }
-            for path in info.type_paths.values_mut() {
-                if let Some(rest) = path.strip_prefix(&old_prefix) {
-                    *path = format!("{new_prefix}{rest}");
-                }
-            }
+            rewrites.push((old_prefix, new_prefix.clone()));
+        }
+    }
+    // Match against each original path only once: a replacement can itself
+    // start with another import's old prefix (e.g. `wire` -> `ir::wire` while
+    // `ir` -> `lir::ir`). Chaining those rewrites changes module ownership.
+    for path in info.type_paths.values_mut() {
+        let replacement = rewrites
+            .iter()
+            .filter_map(|(old, new)| {
+                path.strip_prefix(old.as_str())
+                    .map(|rest| (old.len(), new, rest))
+            })
+            .max_by_key(|(len, _, _)| *len)
+            .map(|(_, new, rest)| format!("{new}{rest}"));
+        if let Some(replacement) = replacement {
+            *path = replacement;
         }
     }
 }

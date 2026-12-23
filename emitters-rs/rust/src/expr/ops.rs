@@ -240,7 +240,13 @@ fn binary_emission_shape(
         {
             ExprEmissionShape::Block
         }
-        Add if is_unbounded_text_concat(lhs, rhs, result_ty, types) => ExprEmissionShape::Value,
+        Add if is_unbounded_text_concat(lhs, rhs, result_ty, types) => {
+            if text_concat_is_long(lhs, rhs, types) {
+                ExprEmissionShape::Block
+            } else {
+                ExprEmissionShape::Value
+            }
+        }
         Add | Sub | Mul => {
             if binary_result_is_modular_word(result_ty, types)
                 || (binary_result_is_number(result_ty, types)
@@ -276,7 +282,9 @@ fn binary_emission_shape(
                 ExprEmissionShape::Operator(RANK_SHIFT)
             }
         }
-        Lt | Gt | LtEq | GtEq if is_text_expr(lhs, types) && is_text_expr(rhs, types) => {
+        Eq | NotEq | StrictEq | StrictNotEq | Is | IsNot | Lt | Gt | LtEq | GtEq
+            if is_cord_text_expr(lhs, types) && is_cord_text_expr(rhs, types) =>
+        {
             ExprEmissionShape::Value
         }
         Eq | NotEq | StrictEq | StrictNotEq | Lt | Gt | LtEq | GtEq | Is | IsNot
@@ -871,9 +879,10 @@ pub(super) fn generate_nil_shape_equality_with_emitter(
 }
 
 fn membership_method_for_type(ty: Option<TypeId>, types: &TypeTable) -> &'static str {
-    match ty.map(|id| type_from_id(id, types)) {
-        Some(Type::Map(_, _)) => "contains_key",
-        _ => "contains",
+    if ty.is_some_and(|id| crate::type_shape::type_id_is_map(id, types)) {
+        "contains_key"
+    } else {
+        "contains"
     }
 }
 
@@ -882,6 +891,21 @@ fn generate_between_expr_with_emitter(
     lhs: &HirExpression,
     rhs: &HirExpression,
 ) -> Result<(), CodegenError> {
+    if emitter.codegen.uses_shared_collection_handles()
+        && matches!(rhs.kind, HirExpressionKind::Field(..))
+        && let Some(Type::Map(key_ty, _)) = rhs.ty.map(|ty| type_from_id(ty, emitter.types))
+    {
+        // The collection is evaluated before the key. Capture its handle
+        // without borrowing the RefCell until key evaluation has completed.
+        emitter.writer.write("({ let __map = (");
+        super::generate_postfix_receiver(emitter, rhs)?;
+        emitter.writer.write(").clone(); let __key = (");
+        emitter.expr_as_type(lhs, key_ty)?;
+        emitter
+            .writer
+            .write(").clone(); let __result = __map.borrow().contains_key(&__key); __result })");
+        return Ok(());
+    }
     emitter.writer.write("(");
     emitter.generate_narrowed_use(rhs)?;
     let membership_method = membership_method_for_type(rhs.ty, emitter.types);
@@ -1458,11 +1482,10 @@ pub(super) fn generate_binary_expr_with_emitter(
                 // Const items cannot construct heap `String` via `format!`.
                 // Literal concatenations fold to one `&'static str`.
                 generate_const_text_concat(emitter, lhs, rhs)?;
+            } else if text_concat_is_long(lhs, rhs, emitter.types) {
+                generate_text_concat(emitter, lhs, rhs)?;
             } else {
-                // nn-uvf-codegen-fix: `format!` operands are value uses, so a
-                // null-check-narrowed binding (Option storage, non-option use
-                // site) must be unwrapped before display formatting; a bare
-                // `Option<String>` operand has no `Display` impl.
+                // Narrowed Option storage must be unwrapped at value-use sites.
                 emitter.writer.write("format!(\"{}{}\", ");
                 emitter.generate_narrowed_owned(lhs)?;
                 emitter.writer.write(", ");
@@ -1624,8 +1647,17 @@ pub(super) fn generate_binary_expr_with_emitter(
         HirBinOp::Shl | HirBinOp::Shr if binary_result_is_number(result_ty, emitter.types) => {
             generate_wrapping_number_shift_with_emitter(emitter, op, lhs, rhs, result_ty, wrap)?;
         }
-        HirBinOp::Lt | HirBinOp::Gt | HirBinOp::LtEq | HirBinOp::GtEq
-            if is_text_expr(lhs, emitter.types) && is_text_expr(rhs, emitter.types) =>
+        HirBinOp::Eq
+        | HirBinOp::NotEq
+        | HirBinOp::StrictEq
+        | HirBinOp::StrictNotEq
+        | HirBinOp::Is
+        | HirBinOp::IsNot
+        | HirBinOp::Lt
+        | HirBinOp::Gt
+        | HirBinOp::LtEq
+        | HirBinOp::GtEq
+            if is_cord_text_expr(lhs, emitter.types) && is_cord_text_expr(rhs, emitter.types) =>
         {
             generate_text_compare_with_emitter(emitter, op, lhs, rhs, wrap)?;
         }
@@ -3062,7 +3094,11 @@ fn generate_fuzzy_numeric_equality_with_emitter(
     } else if wrap {
         emitter.writer.write("(");
     }
+    // The difference may consist entirely of unsuffixed literals. An
+    // associated function fixes its type before Rust resolves `abs`.
     emitter.writer.write("(");
+    emitter.writer.write(rust_width);
+    emitter.writer.write("::abs(");
     write_fuzzy_operand(
         emitter,
         lhs,
@@ -3080,12 +3116,14 @@ fn generate_fuzzy_numeric_equality_with_emitter(
         true,
         lhs_is_numeric_literal,
     )?;
-    emitter.writer.write(").abs() ");
+    emitter.writer.write(") ");
     emitter.writer.write("<=");
     emitter.writer.write(" (");
     emitter.writer.write("1e-9");
     emitter.writer.write(rust_width);
     emitter.writer.write(" * ");
+    emitter.writer.write(rust_width);
+    emitter.writer.write("::abs(");
     write_fuzzy_operand(
         emitter,
         lhs,
@@ -3094,7 +3132,9 @@ fn generate_fuzzy_numeric_equality_with_emitter(
         false,
         rhs_is_numeric_literal,
     )?;
-    emitter.writer.write(".abs().max(");
+    emitter.writer.write(").max(");
+    emitter.writer.write(rust_width);
+    emitter.writer.write("::abs(");
     write_fuzzy_operand(
         emitter,
         rhs,
@@ -3103,7 +3143,7 @@ fn generate_fuzzy_numeric_equality_with_emitter(
         true,
         lhs_is_numeric_literal,
     )?;
-    emitter.writer.write(".abs())");
+    emitter.writer.write("))");
     emitter.writer.write(")");
     if negated || wrap {
         emitter.writer.write(")");
@@ -3249,6 +3289,16 @@ fn numeric_value_equality_join_width(
         lhs.ty
             .and_then(|ty| effective_width(types, ty))
             .unwrap_or(NumericWidth::U32)
+    } else if [lhs, rhs].iter().all(|expr| {
+        expr.ty
+            .and_then(|ty| effective_width(types, ty))
+            .is_some_and(|width| {
+                width.is_unsigned_int() && width.int_bit_width().is_some_and(|bits| bits <= 64)
+            })
+    }) {
+        // Every value in these unsigned domains fits u64. An i64 join would
+        // reinterpret the high bit and reverse ordering across 2^63.
+        NumericWidth::U64
     } else {
         NumericWidth::I64
     }
@@ -3664,7 +3714,9 @@ fn write_text_operand_as_str(
         emitter.expr(expr)?;
     }
     if needs_conversion {
-        emitter.writer.write(".to_textus())");
+        // A bounded expression can be represented by `String` after an
+        // intrinsic such as `slice`. Both carriers display the text payload.
+        emitter.writer.write(".to_string())");
     }
     Ok(())
 }
@@ -4386,6 +4438,7 @@ pub(super) fn generate_conversion_assign_expr_with_emitter(
     target: &HirExpression,
     source: &HirExpression,
     recovery: Option<&HirExpression>,
+    params: &[radix_lexer::Symbol],
 ) -> Result<(), CodegenError> {
     let target_ty = dest_ty.or_else(|| expr_resolved_type(emitter, target));
     let Some(target_ty) = target_ty else {
@@ -4400,7 +4453,7 @@ pub(super) fn generate_conversion_assign_expr_with_emitter(
             emitter,
             source,
             &conversion_target,
-            &[],
+            params,
             recovery,
             Some(target_ty),
         )
@@ -4463,6 +4516,7 @@ pub(super) fn generate_conversion_assign_expr_with_emitter(
         target: inner_target,
         source: inner_source,
         recovery: inner_recovery,
+        params: inner_params,
         ..
     } = &source.kind
     {
@@ -4473,6 +4527,7 @@ pub(super) fn generate_conversion_assign_expr_with_emitter(
             inner_target,
             inner_source,
             inner_recovery.as_deref(),
+            inner_params,
         )?;
         emitter.writer.write("; ");
         write_assignment_place(emitter, target)?;
@@ -4491,7 +4546,7 @@ pub(super) fn generate_conversion_assign_expr_with_emitter(
                 emitter,
                 inner_target,
                 &conversion_target,
-                &[],
+                params,
                 recovery,
                 Some(target_ty),
             )?;
@@ -5150,15 +5205,6 @@ fn is_cord_text_expr(expr: &HirExpression, types: &TypeTable) -> bool {
     })
 }
 
-fn is_text_expr(expr: &HirExpression, types: &TypeTable) -> bool {
-    expr.ty.is_some_and(|ty| {
-        matches!(
-            type_from_id(ty, types),
-            Type::Primitive(Primitive::String | Primitive::Ascii) | Type::BoundedAscii { .. }
-        )
-    })
-}
-
 fn is_unbounded_text_concat(
     lhs: &HirExpression,
     rhs: &HirExpression,
@@ -5169,6 +5215,58 @@ fn is_unbounded_text_concat(
         && is_cord_text_expr(rhs, types)
         && !result_ty
             .is_some_and(|ty| matches!(peeled_type_from_id(ty, types), Type::BoundedString { .. }))
+}
+
+/// Bound the search so checking every short subtree remains inexpensive.
+fn text_concat_is_long(lhs: &HirExpression, rhs: &HirExpression, types: &TypeTable) -> bool {
+    let mut pending = vec![lhs, rhs];
+    let mut count = 0;
+    while let Some(expr) = pending.pop() {
+        if let HirExpressionKind::Binary(HirBinOp::Add, left, right) = &expr.kind
+            && is_unbounded_text_concat(left, right, expr.ty, types)
+        {
+            count += 1;
+            if count >= 15 {
+                return true;
+            }
+            pending.push(right);
+            pending.push(left);
+        }
+    }
+    false
+}
+
+/// Emit concatenation in source order without nesting Rust formatting macros.
+/// Long left-associated strings otherwise exhaust rustc's macro recursion limit.
+fn generate_text_concat(
+    emitter: &mut ExprEmitter<'_, '_>,
+    lhs: &HirExpression,
+    rhs: &HirExpression,
+) -> Result<(), CodegenError> {
+    let mut pending = vec![rhs, lhs];
+    let buffer = emitter.codegen.scratch(Scratch::TextConcat);
+    emitter.writer.write(&format!(
+        "{{ let mut {buffer} = ::std::string::String::new(); "
+    ));
+    while let Some(expr) = pending.pop() {
+        if let HirExpressionKind::Binary(HirBinOp::Add, left, right) = &expr.kind
+            && is_unbounded_text_concat(left, right, expr.ty, emitter.types)
+        {
+            pending.push(right);
+            pending.push(left);
+            continue;
+        }
+        // Format each value before evaluating the next one, as with the
+        // original binary concatenation. Narrowed Option storage must still
+        // be unwrapped at the value-use site.
+        emitter
+            .writer
+            .write(&format!("{buffer}.push_str(&format!(\"{{}}\", "));
+        emitter.generate_narrowed_owned(expr)?;
+        emitter.writer.write(")); ");
+    }
+    emitter.writer.write(&format!("{buffer} }}"));
+    Ok(())
 }
 
 fn generate_const_text_concat(
@@ -5226,6 +5324,11 @@ pub(super) fn generate_expr_as_dynamic_value_with_emitter(
     }
 
     emitter.writer.write("faber::Valor::from(");
+    if super::value_conversion::write_bounded_text_for_value(emitter, expr)? {
+        emitter.writer.write(")");
+        return Ok(());
+    }
+
     emitter.expr_unwrapped(expr)?;
     emitter.writer.write(")");
     Ok(())
@@ -5240,10 +5343,18 @@ pub(super) fn generate_expr_as_value_with_emitter(
         return Ok(());
     }
 
+    // Validate the planned use even when text widening only borrows the source.
+    let planned = super::planned_clone_at(emitter.codegen, expr.id)?;
+    if super::value_conversion::is_bounded_text_for_value(emitter, expr) {
+        emitter.writer.write("faber::Valor::from(");
+        super::value_conversion::write_bounded_text_for_value(emitter, expr)?;
+        emitter.writer.write(")");
+        return Ok(());
+    }
+
     // SCR-07: a decided plan row is authoritative for duplicate-then-own at
     // this boxing site; the value-shape query remains only as the unplanned
     // fallback.
-    let planned = super::planned_clone_at(emitter.codegen, expr.id)?;
     let array_binding = matches!(expr.kind, HirExpressionKind::Path(_))
         && expr_resolved_type(emitter, expr)
             .is_some_and(|ty| matches!(type_from_id(ty, emitter.types), Type::Array(_)));

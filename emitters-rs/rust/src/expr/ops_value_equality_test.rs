@@ -69,6 +69,50 @@ fn same_policy_equality_keeps_its_native_carrier() {
     assert!(code.contains("=="), "{code}");
 }
 
+#[test]
+fn fuzzy_float_literals_use_the_join_width_for_abs() {
+    for (width, spelling) in [(NumericWidth::F32, "f32"), (NumericWidth::F64, "f64")] {
+        let mut types = TypeTable::new();
+        let ty = types.intern(Type::SizedNumeric(Primitive::Float, width));
+        let literal = |id, value| HirExpression {
+            id: HirId(id),
+            kind: HirExpressionKind::Literal(HirLiteral::Float(value)),
+            ty: Some(ty),
+            span: Span::new(0, 0),
+        };
+        let hir = HirModule {
+            items: Vec::new(),
+            entry: None,
+            entry_annotations: Vec::new(),
+            entry_args_name: None,
+            entry_is_async: false,
+        };
+        let interner = Interner::new();
+        let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+        let mut writer = CodeWriter::new();
+        let mut emitter = ExprEmitter::new(
+            &codegen,
+            &types,
+            &mut writer,
+            ExprEmitPolicy::new(false, false, false),
+        );
+        generate_fuzzy_numeric_equality_with_emitter(
+            &mut emitter,
+            HirBinOp::FuzzyEq,
+            &literal(1, 2.0),
+            &literal(2, 1.0),
+            false,
+        )
+        .unwrap();
+        let code = writer.finish();
+        assert_eq!(
+            code.matches(&format!("{spelling}::abs(")).count(),
+            3,
+            "{code}"
+        );
+    }
+}
+
 fn emit_text(op: HirBinOp, bounded: bool, same: bool) -> String {
     let mut types = TypeTable::new();
     let capacity = types.intern_index(radix_types::IndexExpr::Literal(8));
@@ -125,12 +169,20 @@ fn emit_text(op: HirBinOp, bounded: bool, same: bool) -> String {
 
 #[test]
 fn text_value_equality_dispatch_widens_both_carriers() {
-    for (op, symbol) in [(HirBinOp::ApproxEq, "=="), (HirBinOp::ApproxNotEq, "!=")] {
+    for (op, symbol) in [
+        (HirBinOp::Eq, "=="),
+        (HirBinOp::StrictEq, "=="),
+        (HirBinOp::NotEq, "!="),
+        (HirBinOp::StrictNotEq, "!="),
+        (HirBinOp::ApproxEq, "=="),
+        (HirBinOp::ApproxNotEq, "!="),
+        (HirBinOp::Lt, "<"),
+    ] {
         for bounded in [false, true] {
             let code = emit_text(op, bounded, false);
             assert_eq!(code.matches("AsRef::<str>::as_ref").count(), 2, "{code}");
             assert_eq!(
-                code.matches(".to_textus()").count(),
+                code.matches(".to_string()").count(),
                 if bounded { 2 } else { 1 },
                 "{code}"
             );
@@ -156,4 +208,130 @@ fn text_guard_peels_access_but_rejects_optional() {
     };
     assert!(is_cord_text_expr(&expr(marked), &types));
     assert!(!is_cord_text_expr(&expr(optional), &types));
+}
+
+#[test]
+fn value_boxing_widens_bounded_text_after_validation() {
+    let mut types = TypeTable::new();
+    let capacity = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let bounded = types.intern(Type::BoundedString { capacity });
+    let unbounded = types.intern(Type::Primitive(Primitive::String));
+    let alias = types.intern(Type::Alias(radix_hir::DefId(42), bounded));
+    let reference = types.reference(radix_types::SemanticMutability::Immutable, alias);
+    let alias_reference = types.intern(Type::Alias(radix_hir::DefId(43), reference));
+    let mut interner = Interner::new();
+    let text = interner.intern("-");
+    let literal = |ty| HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Literal(HirLiteral::String(text)),
+        ty: Some(ty),
+        span: Span::new(0, 0),
+    };
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        ExprEmitPolicy::new(false, false, false),
+    );
+    assert!(super::super::value_conversion::is_bounded_text_for_value(
+        &emitter,
+        &literal(alias_reference),
+    ));
+    assert!(
+        !super::super::value_conversion::write_bounded_text_for_value(
+            &mut emitter,
+            &literal(unbounded),
+        )
+        .unwrap()
+    );
+    assert!(
+        super::super::value_conversion::write_bounded_text_for_value(
+            &mut emitter,
+            &literal(bounded),
+        )
+        .unwrap()
+    );
+    let code = writer.finish();
+    assert!(code.contains("faber::TextusN::<1>::new("), "{code}");
+    assert!(code.ends_with(".to_string()"), "{code}");
+}
+
+#[test]
+fn long_text_concatenations_are_emitted_without_nested_format_macros() {
+    let types = TypeTable::new();
+    let text = types.primitive(Primitive::String);
+    let mut interner = Interner::new();
+    let symbol = interner.intern("x");
+    let literal = |id| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Literal(HirLiteral::String(symbol)),
+        ty: Some(text),
+        span: Span::new(0, 0),
+    };
+    let mut expr = literal(0);
+    for id in 1..=40 {
+        expr = HirExpression {
+            id: HirId(id),
+            kind: HirExpressionKind::Binary(HirBinOp::Add, Box::new(expr), Box::new(literal(id))),
+            ty: Some(text),
+            span: Span::new(0, 0),
+        };
+    }
+    let HirExpressionKind::Binary(_, lhs, rhs) = &expr.kind else {
+        panic!("expected concatenation");
+    };
+    assert!(text_concat_is_long(lhs, rhs, &types));
+    assert!(!text_concat_is_long(&literal(1), &literal(2), &types));
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    assert!(matches!(
+        binary_emission_shape(HirBinOp::Add, lhs, rhs, Some(text), &codegen, &types),
+        ExprEmissionShape::Block
+    ));
+    assert!(matches!(
+        binary_emission_shape(
+            HirBinOp::Add,
+            &literal(1),
+            &literal(2),
+            Some(text),
+            &codegen,
+            &types,
+        ),
+        ExprEmissionShape::Value
+    ));
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        ExprEmitPolicy::new(false, false, false),
+    );
+    generate_binary_expr_with_emitter(
+        &mut emitter,
+        HirBinOp::Add,
+        lhs,
+        rhs,
+        Some(text),
+        false,
+        None,
+    )
+    .unwrap();
+    let code = writer.finish();
+    assert_eq!(code.matches(".push_str(&format!").count(), 41, "{code}");
+    assert!(!code.contains("format!(\"{}{}\""), "{code}");
 }

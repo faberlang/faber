@@ -1,0 +1,92 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Nominal list error payload}
+A failable function returns normally or throws a list of nominal values. The
+handler checks the list length and both fields, proving the payload survives
+propagation and catch without conversion to text.
+
++++ faber
+class Fault {
+    let signed code
+}
+
+union Issue {
+    Missing,
+    Invalid {
+        signed code
+    }
+}
+
+fn checked(bool fail) → signed ⇥ list<Fault> {
+    if fail {
+        let list<Fault> errors ← [Fault { code ← 7 }, Fault { code ← 11 }]
+        throw errors
+    }
+
+    return 42
+}
+
+fn forwarded(bool fail) → signed ⇥ list<Fault> {
+    return checked(fail)
+}
+
+fn checked_issue() → signed ⇥ list<Issue> {
+    let list<Issue> errors ← [variant Missing, variant Invalid { code ← 19 }]
+    throw errors
+}
+
+@ public
+fn verify() → void {
+    do {
+        assert forwarded(false) ≡ 42
+    }
+    catch err {
+        panic "unexpected error"
+    }
+
+    mut bool caught ← false
+
+    do {
+        let _ ? ← forwarded(true)
+    }
+    catch err {
+        assert err.length() ≡ 2
+        assert err[0].code ≡ 7
+        assert err[1].code ≡ 11
+        caught ← true
+    }
+
+    assert caught
+
+    mut bool issue_caught ← false
+
+    do {
+        let _ ? ← checked_issue()
+    }
+    catch err {
+        assert err.length() ≡ 2
+        let Issue issue ← err[1]
+
+        match issue {
+            case Invalid let code then assert code ≡ 19
+            case Missing then panic "wrong issue"
+        }
+
+        issue_caught ← true
+    }
+
+    assert issue_caught
+}
+
+main {
+    verify()
+}
+
++++ faber test
+import from "./list-error-payload" let probe
+
+test "nominal list errors retain their contents" {
+    probe.verify()
+}

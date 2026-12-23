@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A nested provider reexports a nominal type. Generation must preserve the Rust
+module path in type positions, variant construction and match patterns. Use
+\texttt{--library-home tools/backend-bench/bootstrap/qualified/providers} for
+native tests and Rust library emission. The generated Rust must compile with
+the matching Faber runtime and preserve the test result.
+
++++ faber
+import from "pathcase:facade" let facade
+import from "pathcase:types" let types
+
+@ public
+fn classify(types.Problem err) → signed {
+    match err {
+        case Bad let code then return facade.describe(err) + code
+        case Empty then return 0
+    }
+}
+
+@ public
+fn sample() → signed {
+    let types.Problem value ← variant types.Problem.Bad { code ← 7 }
+    return classify(value)
+}
+
++++ faber test
+import from "./paths" let { sample }
+
+test "qualified nominal uses reexported provider" {
+    assert sample() ≡ 14
+}

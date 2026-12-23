@@ -1,0 +1,91 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This integration case invokes the selected Rust emitter on the sibling package,
+compiles its output against the supplied Rust runtime, and runs both the normal
+and missing-key paths. It also checks that a disconnected map remains unwrapped.
+Select it with \texttt{--only-in rust\_emitter} and provide explicit compiler,
+package, runtime, dependency and target paths through the test environment.
+
++++ faber test
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+class Captured {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+fn run(list<string> args) → Captured ⇥ string {
+    do {
+        let _ result ← process.capture(args)
+        return Captured { status ↤ (value.get(result, "status")) ⊥ -1, stdout ↤ (value.get(result, "stdout")) ⊥ "", stderr ↤ (value.get(result, "stderr")) ⊥ "" }
+    }
+    catch err { throw "unable to run §"(args[0]) }
+}
+
+fn unrelated_is_plain(string source) → bool {
+    mut bool in_function ← false
+    for from source.split("\n") let line {
+        if line.contains("fn unrelated(") then in_function ← true
+        if in_function and line.contains("let l_values:") {
+            return line.contains("std::collections::HashMap<") and ¬ line.contains("RefCell")
+        }
+    }
+    return false
+}
+
+test "Rust emitter preserves package map and set carriers" only_in "rust_emitter" {
+    let string compiler ← process.read_env("FABER_MAP_TEST_COMPILER") coalesce ""
+    let string package ← process.read_env("FABER_MAP_TEST_PACKAGE") coalesce ""
+    let string runtime ← process.read_env("FABER_MAP_TEST_RUNTIME") coalesce ""
+    let string deps ← process.read_env("FABER_MAP_TEST_DEPS") coalesce ""
+    let string target ← process.read_env("FABER_MAP_TEST_TARGET") coalesce ""
+    assert fs.exists(compiler) and fs.exists(package) and fs.exists(runtime) and fs.exists(deps) and fs.exists(target)
+    do {
+        let Captured emitted ← run([compiler, "emit", "-t", "rust", "--no-ir-cache", package])
+        if emitted.status ≢ 0 then panic "emitter failed: §"(emitted.stderr)
+        assert unrelated_is_plain(emitted.stdout)
+        let string dir ← fs.create_temp_dir(target, "map-carrier-")
+        let string src ← dir + "/generated.rs"
+        let string exe ← dir + "/generated"
+        fs.write_file(src, emitted.stdout)
+        let Captured compiled ← run(["rustc", "--crate-name", "map_carrier_fixture", "--edition", "2024", "--extern", "faber=" + runtime, "-L", "dependency=" + deps, "-o", exe, src])
+        if compiled.status ≢ 0 then panic "generated Rust failed: §"(compiled.stderr)
+        let Captured normal ← run([exe])
+        if normal.status ≢ 0 then panic "generated program failed: §"(normal.stderr)
+        let Captured missing ← run([exe, "missing"])
+        assert missing.status ≡ 70
+        assert missing.stderr.contains("map missing key")
+    }
+    catch err { panic err }
+}
+
+test "Rust emitter preserves external provider boundary" only_in "rust_emitter" {
+    let string compiler ← process.read_env("FABER_MAP_TEST_COMPILER") coalesce ""
+    let string package ← process.read_env("FABER_MAP_TEST_PACKAGE") coalesce ""
+    let string runtime ← process.read_env("FABER_MAP_TEST_RUNTIME") coalesce ""
+    let string deps ← process.read_env("FABER_MAP_TEST_DEPS") coalesce ""
+    let string target ← process.read_env("FABER_MAP_TEST_TARGET") coalesce ""
+    assert fs.exists(compiler) and fs.exists(package) and fs.exists(runtime) and fs.exists(deps) and fs.exists(target)
+    let string home ← package + "/fixtures"
+    do {
+        let Captured refused ← run([compiler, "emit", "-t", "rust", "--no-ir-cache", "--library-home", home, home + "/external_check"])
+        assert refused.status ≢ 0
+        assert refused.stderr.contains("rust_external_collection_carrier_unsupported_not_yet")
+        let Captured emitted ← run([compiler, "emit", "-t", "rust", "--no-ir-cache", "--library-home", home, home + "/external_plain"])
+        if emitted.status ≢ 0 then panic "unshared provider emission failed: §"(emitted.stderr)
+        let string dir ← fs.create_temp_dir(target, "map-external-")
+        let string src ← dir + "/generated.rs"
+        let string exe ← dir + "/generated"
+        fs.write_file(src, emitted.stdout)
+        let Captured compiled ← run(["rustc", "--crate-name", "map_external_fixture", "--edition", "2024", "--extern", "faber=" + runtime, "-L", "dependency=" + deps, "-o", exe, src])
+        if compiled.status ≢ 0 then panic "unshared provider Rust failed: §"(compiled.stderr)
+        let Captured result ← run([exe])
+        if result.status ≢ 0 then panic "unshared provider program failed: §"(result.stderr)
+    }
+    catch err { panic err }
+}

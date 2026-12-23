@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The entry passes a sibling function's returned tree to a second sibling
+function. Rust emission must preserve the consumer's nominal identity while
+retaining the sibling's parameter-passing and failure conventions.
+
++++ faber
+import from "./codec"
+
+main {
+    do {
+        let _ tree ← codec.decode("(ok)")
+        codec.validate(tree)
+    }
+    catch err {
+        panic err
+    }
+}
+
++++ faber test
+
+import from "./codec"
+
+describe "entry provider signature" {
+    test "passes a parsed tree between sibling functions" {
+        do {
+            let _ tree ← codec.decode("(ok)")
+            codec.validate(tree)
+        }
+        catch err { panic err }
+    }
+}

@@ -1,0 +1,48 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Qualified LIR provider bootstrap}
+The LIR facade reexports nested nominal types and delegates parsing through the
+wire provider. This fixture uses a qualified nominal in a function signature,
+constructs and matches its variant, and invokes decoding so the generated Rust
+must carry the transitive provider modules. Run the colocated test with
+\texttt{faber test tools/backend-bench/bootstrap/qualified/codec.fab} and emit
+with \texttt{faber emit -t rust --library --no-ir-cache
+ tools/backend-bench/bootstrap/qualified/codec.fab}. Compile the emitted Rust
+against the matching runtime to check its module paths.
+
++++ faber
+import from "norma:lir" let codec
+import from "norma:lir/types" let types
+
+@ public
+fn describe(types.CodecError err) → string {
+    match err {
+        case UnsupportedSchema let version then return "schema §"(version)
+        case _ then return codec.format_codec_error(err)
+    }
+}
+
+@ public
+fn checked_version(signed version) → string {
+    let types.CodecError err ← variant types.CodecError.UnsupportedSchema { version ← version }
+    return describe(err)
+}
+
+@ public
+fn parse_header(string text) → signed ⇥ string {
+    do {
+        let types.LirHeader header ← codec.decode_header(text)
+        return header.version
+    }
+    catch err { throw describe(err) }
+}
+
++++ faber test
+import from "./codec" let { checked_version, parse_header }
+
+test "qualified LIR nominal and transitive decoder" {
+    assert checked_version(7) ≡ "schema 7"
+    assert (parse_header("(lir (schema 1) (name \"x\") (functions))") ⊥ -1) ≡ 1
+}

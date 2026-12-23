@@ -1,0 +1,40 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This package drives map and set values across sibling modules, checks a key
+that mutates the receiver, and keeps a disconnected map component independent.
+
++++ faber
+import from "./map-carriers" let cases
+import from "./map-carriers-reverse" let reverse
+import from "./map-set-consumer" let sets
+import from "./map-unrelated" let unrelated
+
+main args args {
+    mut _ plan ← cases.make_plan()
+
+    if args.length() ≻ 0 and args[0] ≡ "missing" {
+        let signed ? ← cases.field_required(plan, "missing")
+    }
+
+    assert cases.field_lookup(plan, "x") ≡ 7
+    assert cases.field_lookup(plan, "missing") ≡ -1
+    assert cases.field_mutate(mut plan, "x") ≡ 8
+    assert cases.field_lookup_after_key_mutation(mut plan) ≡ 11
+    assert cases.field_contains_after_key_mutation(mut plan)
+    assert cases.field_has_after_key_mutation(mut plan)
+    assert cases.field_lookup(plan, "x") ≡ 11
+    assert cases.returned_map_lookup("x") ≡ 5
+    assert cases.returned_map_lookup("missing") ≡ -1
+    assert cases.map_argument("x") ≡ 5
+    assert cases.membership_order(false) ≡ 12
+    assert cases.membership_order(true) ≡ 12
+    assert cases.ordinary_lookup("x") ≡ 4
+    assert reverse.reverse() ≡ 11
+    assert sets.set_contains("x")
+    assert sets.set_contains("y")
+    assert ¬ sets.set_contains("missing")
+    assert sets.set_argument("x")
+    assert unrelated.unrelated("x") ≡ 9
+}

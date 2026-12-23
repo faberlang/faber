@@ -1735,6 +1735,7 @@ fn generate_expr_with_emitter_inner(
             target,
             source,
             recovery,
+            params,
             ..
         } => {
             // `target ↤ source` — the destination type is the place's resolved
@@ -1746,6 +1747,7 @@ fn generate_expr_with_emitter_inner(
                 target,
                 source,
                 recovery.as_deref(),
+                params,
             )?;
         }
 
@@ -2840,13 +2842,22 @@ fn generate_call_default_expr_with_emitter(
         type_from_id(success_ty, types),
         Type::Primitive(Primitive::Void)
     );
+    // A null default requires an optional result. The call may have been
+    // painted with that destination type even though its Rust return is bare.
+    let null_default = matches!(default.kind, HirExpressionKind::Literal(HirLiteral::Nil))
+        && !types.equals(success_ty, types.primitive(Primitive::Never));
+    let success_is_optional = type_id_is_option(success_ty, types);
 
     emitter.writer.write("match ");
     let previous_err_ty = emitter.codegen.replace_current_err_ty(err_ty);
     let body_result = write_handled_body_result(
         emitter,
         body,
-        &success_rust,
+        if null_default && success_is_optional {
+            "_"
+        } else {
+            &success_rust
+        },
         &err_rust,
         err_ty,
         success_is_unit,
@@ -2859,6 +2870,19 @@ fn generate_call_default_expr_with_emitter(
 
     let ok = radix_codegen_shared::hygiene::FAC_OK;
     let bottom = types.equals(success_ty, types.primitive(Primitive::Never));
+    if null_default {
+        if success_is_optional {
+            // `From` accepts both a bare payload and an already optional value.
+            emitter.writer.write(&format!(
+                " {{ Ok({ok}) => <{success_rust}>::from({ok}), Err(_) => None }}"
+            ));
+        } else {
+            emitter
+                .writer
+                .write(&format!(" {{ Ok({ok}) => Some({ok}), Err(_) => None }}"));
+        }
+        return Ok(());
+    }
     let result_ty = if bottom {
         emitter
             .writer
@@ -2874,6 +2898,10 @@ fn generate_call_default_expr_with_emitter(
     emitter.writer.write(" }");
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "call_default_test.rs"]
+mod call_default_tests;
 
 fn handled_success_rust(emitter: &ExprEmitter<'_, '_>, success_ty: TypeId) -> String {
     if emitter
@@ -4055,40 +4083,41 @@ fn generate_expr_as_type(
         // `format!` stay on the untyped path where `&str` is correct.
         if use_site_ownership(emitter, expr) == UseSiteOwnership::BorrowedText {
             write_owned_text_suffix(emitter.writer);
+        } else if is_scalar_char_carrier(emitter, expr) {
+            emitter.writer.write(".to_string()");
         } else if ascii_source_ty(emitter, expr)
             .is_some_and(|ty| emitter.types.ascii_payload_widens_to_textus(ty))
         {
-            emitter.writer.write(".to_textus()");
-        } else if text_scalar_index_is_ascii_carrier(emitter, expr) {
-            // WHY: `s[i]` of a `textus` is typed `ascii<1>` by semantic but
-            // repainted with the expected `textus` cell type, so the check
-            // above cannot see it; the emitted carrier is still
-            // `faber::Ascii` (`Ascii::from_char`) and widens here.
             emitter.writer.write(".to_textus()");
         }
     }
     Ok(())
 }
 
-/// Whether `expr` is a scalar `textus` index (`s[i]`, not a range window),
-/// which `generate_textus_index_expr` emits as a `faber::Ascii` carrier.
-fn text_scalar_index_is_ascii_carrier(emitter: &ExprEmitter<'_, '_>, expr: &HirExpression) -> bool {
-    let HirExpressionKind::Index(object, index) = &expr.kind else {
-        return false;
-    };
-    !matches!(index.kind, HirExpressionKind::Range { .. })
-        && !index
-            .ty
-            .is_some_and(|ty| matches!(type_from_id(ty, emitter.types), Type::Range(..)))
-        && object.ty.is_some_and(|ty| {
-            // A marked parameter (`own string s`, `copy string s`) carries its
-            // access marker on the type; the payload is the text.
-            let (_, payload) = emitter.types.peel_access_marker(ty);
-            matches!(
-                type_from_id(payload, emitter.types),
-                Type::Primitive(Primitive::String)
-            )
-        })
+/// Scalar text indexes and plain text-loop binders emit Rust `char`, even
+/// though their HIR type is also used by stored bounded text wrappers.
+fn is_scalar_char_carrier(emitter: &ExprEmitter<'_, '_>, expr: &HirExpression) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Index(object, index) => {
+            !matches!(index.kind, HirExpressionKind::Range { .. })
+                && !index
+                    .ty
+                    .is_some_and(|ty| matches!(type_from_id(ty, emitter.types), Type::Range(..)))
+                && object.ty.is_some_and(|ty| {
+                    let (_, payload) = emitter.types.peel_access_marker(ty);
+                    matches!(
+                        type_from_id(payload, emitter.types),
+                        Type::Primitive(Primitive::String | Primitive::Ascii)
+                            | Type::BoundedString { .. }
+                            | Type::BoundedAscii { .. }
+                    )
+                })
+        }
+        HirExpressionKind::Path(def_id) => emitter
+            .codegen
+            .is_scalar_char_binder(*def_id, emitter.types),
+        _ => false,
+    }
 }
 
 /// A JSON object literal ascribed to `tabula<K, V>`: a real map constant, in a

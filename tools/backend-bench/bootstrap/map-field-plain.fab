@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A map field is passed to an unmarked same-module reader without enabling shared
+collection carriers. This control keeps the ordinary borrowed HashMap route
+covered alongside the shared-carrier regression.
+
++++ faber
+class Holder {
+    let map<string, signed> values
+}
+
+fn map_value(map<string, signed> entries) → signed {
+    return entries["alpha"]
+}
+
+@ public
+fn exercise() → bool {
+    let Holder holder ← Holder { values ← { "alpha": 3 } }
+    return map_value(holder.values) ≡ 3
+}
+
+main {
+    if ¬ exercise() {
+        panic "plain map field call mismatch"
+    }
+}
+
++++ faber test
+import from "./map-field-plain" let subject
+
+describe "plain map field call" {
+    test "same-module callee reads an ordinary map" {
+        assert subject.exercise()
+    }
+}

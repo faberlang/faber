@@ -1,6 +1,57 @@
 use super::handled_parse_channel;
 
 #[test]
+fn byte_value_boxing_borrows_the_source() {
+    use super::super::{ExprEmitPolicy, ExprEmitter, generate_conversion_expr_with_emitter};
+    use crate::module::RustCodegen;
+    use radix_codegen_shared::CodeWriter;
+    use radix_hir::{
+        HirConversionTarget, HirExpression, HirExpressionKind, HirId, HirLiteral, HirModule,
+    };
+    use radix_lexer::{Interner, Span};
+    use radix_types::{Primitive, TypeTable};
+
+    let mut interner = Interner::new();
+    let payload = interner.intern("80 ff 00");
+    let mut types = TypeTable::new();
+    let bytes = types.primitive(Primitive::Bytes);
+    let value = types.primitive(Primitive::Value);
+    let module = HirModule {
+        items: vec![],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let codegen = RustCodegen::new_with_types(&module, &interner, &types);
+    let source = HirExpression {
+        id: HirId(0),
+        kind: HirExpressionKind::Literal(HirLiteral::Bytes(payload)),
+        ty: Some(bytes),
+        span: Span::default(),
+    };
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        ExprEmitPolicy::new(false, false, false),
+    );
+    generate_conversion_expr_with_emitter(
+        &mut emitter,
+        &source,
+        &HirConversionTarget::Type(value),
+        &[],
+        None,
+        Some(value),
+    )
+    .expect("byte boxing should emit");
+    let code = writer.finish();
+    assert!(code.contains(".iter().map(|&__b| __b as i64)"), "{code}");
+    assert!(!code.contains(".into_iter()"), "{code}");
+}
+
+#[test]
 fn typed_handled_parse_refuses_without_recovery() {
     let error = handled_parse_channel(false, true, false).unwrap_err();
     assert!(error.args.iter().any(

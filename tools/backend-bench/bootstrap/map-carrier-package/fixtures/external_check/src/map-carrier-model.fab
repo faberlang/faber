@@ -1,0 +1,42 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The model owns a mutable map field. Its local alias requires shared identity;
+consumers in other modules must use the same map carrier representation.
+
++++ faber
+@ public
+class AllocPlan {
+    mut map<string, signed> slot_load_alias
+}
+
+@ public
+fn alias_roundtrip() → signed {
+    mut map<string, signed> values ← { "x": 3 }
+    mut map<string, signed> alias ← values
+    let string key ← "x"
+    alias[key] ← alias[key] + 2
+    return values[key]
+}
+
+@ public
+fn returned_map() → map<string, signed> {
+    mut map<string, signed> values ← { "x": 3 }
+    mut map<string, signed> alias ← values
+    let string key ← "x"
+    alias[key] ← 5
+    return values
+}
+
+@ public
+fn bump_map(mut map<string, signed> values, string key) → void {
+    values[key] ← values[key] + 1
+}
+
++++ faber test
+import from "./map-carrier-model" let model
+
+test "mutable aliases share the map" {
+    assert model.alias_roundtrip() ≡ 5
+}

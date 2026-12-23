@@ -1,0 +1,14 @@
+[package]
+name = "qualified-lir-bootstrap"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "codec.fab"
+
+[build]
+kind = "bin"
+
+[locale]
+locale = "en"

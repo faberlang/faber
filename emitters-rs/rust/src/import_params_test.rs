@@ -1,6 +1,82 @@
 use super::*;
 
 #[test]
+fn qualified_nominal_exports_use_rust_path_separators() {
+    use radix_lexer::Symbol;
+    use radix_types::FuncSig;
+
+    struct QualifiedLookup {
+        member: Symbol,
+    }
+    impl NamespaceImportLookup for QualifiedLookup {
+        fn imported_file_structs_for_namespace(
+            &self,
+            _: Symbol,
+        ) -> Vec<(DefId, Vec<ImportedStructFieldInfo>)> {
+            Vec::new()
+        }
+        fn imported_file_type_exports(&self, _: Symbol) -> Vec<ImportedTypeExport> {
+            vec![ImportedTypeExport {
+                member: self.member,
+                def_id: DefId(42),
+            }]
+        }
+        fn namespace_has_file_interface(&self, _: Symbol) -> bool {
+            true
+        }
+        fn namespace_file_export_names(&self, _: Symbol) -> Vec<Symbol> {
+            vec![self.member]
+        }
+        fn namespace_file_function_exports(&self, _: Symbol) -> Vec<(Symbol, FuncSig)> {
+            Vec::new()
+        }
+    }
+
+    let mut interner = Interner::new();
+    let binding = interner.intern("kir");
+    let lookup = QualifiedLookup {
+        member: interner.intern("program.Program"),
+    };
+    let sibling_hir = HirModule {
+        items: Vec::new(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let sibling_types = TypeTable::new();
+    let sibling = SiblingModuleExports {
+        module_key: "kir".into(),
+        module_path: vec!["kir".into()],
+        hir: &sibling_hir,
+        interner: &interner,
+        types: &sibling_types,
+        failable_defs: None,
+        exports: Vec::new(),
+        producer_binding: None,
+    };
+    let mut paths = FxHashMap::default();
+    let mut variants = FxHashMap::default();
+    collect_sibling_type_paths(
+        &interner,
+        &lookup,
+        binding,
+        &sibling,
+        &mut paths,
+        &mut variants,
+    );
+    assert_eq!(
+        paths.get(&DefId(42)).map(String::as_str),
+        Some("crate::kir::program::Program")
+    );
+    collect_current_module_type_paths(&interner, &lookup, binding, &mut paths, &mut variants);
+    assert_eq!(
+        paths.get(&DefId(42)).map(String::as_str),
+        Some("program::Program")
+    );
+}
+
+#[test]
 fn provider_module_identifier_avoids_safe_spelling_allocation() {
     assert!(matches!(rust_module_ident("triga"), Cow::Borrowed("triga")));
     assert_eq!(rust_module_ident("gpu-host").as_ref(), "gpu_host");

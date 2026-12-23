@@ -99,6 +99,16 @@ pub(in crate::expr) fn write_explicit_type_args(
     type_args: &[TypeId],
     callee: Option<DefId>,
 ) {
+    write_explicit_type_args_with_layout(emitter, call_id, type_args, callee, None);
+}
+
+fn write_explicit_type_args_with_layout(
+    emitter: &mut ExprEmitter<'_, '_>,
+    call_id: radix_hir::HirId,
+    type_args: &[TypeId],
+    callee: Option<DefId>,
+    layout: Option<(usize, usize)>,
+) {
     let (codegen, types) = (emitter.codegen, emitter.types);
     let (resolved, inferred_type_count, explicit) = if let Some((args, type_count)) =
         callee.and_then(|def| codegen.rust_fixed_list_view_call_type_args(def, call_id, types))
@@ -114,8 +124,23 @@ pub(in crate::expr) fn write_explicit_type_args(
     if resolved.is_empty() && explicit.is_empty() {
         return;
     }
-    let (typus_count, hasher_count) = codegen.rust_call_generic_map_layout(callee, types);
-    let typus_count = inferred_type_count.unwrap_or(typus_count);
+    let (typus_count, hasher_count) =
+        layout.unwrap_or_else(|| codegen.rust_call_generic_map_layout(callee, types));
+    // Imported signatures also contain policy parameters, which specialize
+    // the function name and do not occupy Rust type-argument slots.
+    let typus_count = inferred_type_count.unwrap_or_else(|| {
+        if layout.is_some() {
+            explicit
+                .iter()
+                .take_while(|ty| {
+                    !matches!(types.get(**ty), Type::Param(name)
+                        if radix_types::parse_explicit_size(codegen.resolve_symbol(*name)).is_some())
+                })
+                .count()
+        } else {
+            typus_count
+        }
+    });
     let args = resolved.into_iter().chain(
         explicit
             .into_iter()
@@ -1644,7 +1669,18 @@ fn write_local_namespace_target(
                 .call_policy_suffix(call_id, emitter.types, &target.member_path)?;
         emitter.writer.write(&suffix);
     }
-    write_explicit_type_args(emitter, call_id, type_args, target.item_def);
+    // Imported namespace signatures belong to the provider's unit. Its DefId
+    // cannot safely be used to look up the signature in this unit's HIR.
+    let layout = emitter
+        .codegen
+        .imported_namespace_function_params(target.namespace_def_id, &target.member_path)
+        .or_else(|| {
+            emitter
+                .codegen
+                .imported_namespace_function_params(target.namespace_def_id, &target.surface_path)
+        })
+        .map(|params| RustCodegen::imported_call_generic_map_layout(params, emitter.types));
+    write_explicit_type_args_with_layout(emitter, call_id, type_args, target.item_def, layout);
     Ok(())
 }
 

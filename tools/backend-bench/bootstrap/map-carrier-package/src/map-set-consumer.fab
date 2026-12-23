@@ -1,0 +1,31 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The consumer uses a set returned by a sibling module with shared storage.
+
++++ faber
+import from "./map-set-model" let model
+
+@ public
+fn set_contains(string key) → bool {
+    let set<string> values ← model.returned_set()
+    return key ∈ values
+}
+
+@ public
+fn set_argument(string key) → bool {
+    mut set<string> values ← empty
+    model.add_to(mut values, key)
+    return key ∈ values
+}
+
++++ faber test
+import from "./map-set-consumer" let cases
+
+test "returned set preserves alias mutation" {
+    assert cases.set_contains("x")
+    assert cases.set_contains("y")
+    assert ¬ cases.set_contains("missing")
+    assert cases.set_argument("x")
+}

@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The facade publicly reexports the types provider and consumes its nominal.
+
++++ faber
+import from "pathcase:types" public let types
+
+@ public
+fn describe(types.Problem err) → signed {
+    match err {
+        case Bad let code then return code
+        case Empty then return 0
+    }
+}
