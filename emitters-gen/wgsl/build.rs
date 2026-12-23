@@ -21,8 +21,13 @@ fn main() {
     };
     if source_path.is_file() || explicit_dir.is_some() {
         println!("cargo:rerun-if-changed={}", source_path.display());
-    } else if let Some(existing_ancestor) = source_path.ancestors().skip(1).find(|p| p.is_dir()) {
-        println!("cargo:rerun-if-changed={}", existing_ancestor.display());
+    } else if let Some(parent) = source_path.parent() {
+        if !parent.is_dir() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if parent.is_dir() {
+            println!("cargo:rerun-if-changed={}", parent.display());
+        }
     }
 
     let generated = if source_path.is_file() {
