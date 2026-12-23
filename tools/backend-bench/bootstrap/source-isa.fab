@@ -21,9 +21,13 @@ import from "norma:value"
 
 fn trampoline(string source) → string ⇥ string {
     let list<string> pieces ← source.split(«pub const ISA_ENTRY_TRAMPOLINE_C: &str = r#"»)
+
     if pieces.length() ≢ 2 then throw "compiler trampoline marker missing or ambiguous"
+
     let list<string> end ← pieces[1].split(«"#;»)
+
     if end.length() ≺ 2 then throw "compiler trampoline terminator missing"
+
     return end[0]
 }
 
@@ -67,6 +71,7 @@ fn success(Result result, string label) → void ⇥ string {
 
 main {
     let list<string> args ← process.argv()
+
     do {
         if args.length() ≺ 9 then throw "usage: fsh source-isa.fab GENERATED CONTROL STANDALONE SOURCE EXPECTED_FILE RUNTIME ARCH OUTPUT_PARENT LINKER [LINKER_FLAG ...]"
 
@@ -75,6 +80,7 @@ main {
         }
 
         if ¬ fs.is_directory(args[7]) then throw "output parent not found: §"(args[7])
+
         let string dir ← fs.create_temp_dir(args[7], "isa-source-")
         console.out ⇇ "evidence: §\n"(dir)
         let string invalid ← fs.join([dir, "invalid.fab"])
@@ -129,7 +135,9 @@ main {
             }
 
             let list<b8> bytes ← fs.read_bytes(object)
+
             if bytes.length() ≡ 0 then throw "empty object: §"(name)
+
             objects.append(bytes)
             let string executable ← "§.exe"(prefix)
             mut list<string> link ← [args[8], adapter, object, args[5], "-o", executable]
@@ -143,7 +151,9 @@ main {
             let Result linked ← capture(link, "§.link"(prefix))
             success(linked, "link")
             let Result ran ← capture([executable], "§.run"(prefix))
+
             if ¬ execution_ok(ran.status, ran.output, expected) then throw "execution mismatch: §"(name)
+
             let list<b8> executable_bytes ← fs.read_bytes(executable)
             console.out ⇇ "§ object_bytes=§ executable_bytes=§ emit_ns=§ run_ns=§\n"(name, bytes.length(), executable_bytes.length(), emitted.elapsed, ran.elapsed)
         }
