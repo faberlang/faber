@@ -230,7 +230,8 @@ fn async_func_type_with_unsupported_error_rejects() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
     let number = types.primitive(Primitive::Int);
-    let bad_err = types.intern(Type::Array(number));
+    let unsupported_element = types.set(number);
+    let bad_err = types.array(unsupported_element);
     let sig = async_func_sig(&mut types, Some(bad_err));
     let type_id = types.function(sig.clone());
     let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
@@ -241,6 +242,22 @@ fn async_func_type_with_unsupported_error_rejects() {
             .iter()
             .any(|arg| arg.name == "issue" && arg.value == "rust_failable_func_type_unsupported"),
         "unsupported E must carry a structured issue, got {err:?}"
+    );
+}
+
+#[test]
+fn async_func_type_with_list_error_preserves_payload() {
+    let hir = empty_hir();
+    let interner = Interner::new();
+    let mut types = TypeTable::new();
+    let number = types.primitive(Primitive::Int);
+    let errors = types.array(number);
+    let sig = async_func_sig(&mut types, Some(errors));
+    let type_id = types.function(sig.clone());
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    assert_eq!(
+        func_type_to_rust(&codegen, type_id, &sig, &types).expect("list error must emit"),
+        "impl Future<Output = Result<i64, Vec<i64>>>"
     );
 }
 
