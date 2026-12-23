@@ -370,4 +370,60 @@ fn fab_binary_package_emitter_helper_supports_wasm_style_dispatch() {
     )
     .expect_err("build rejected when only emit allowed");
     assert_eq!(rejected_verb.status(), 64);
+
+    let frag_opts = WasmFragmentOptions {
+        cache_dir: Some(PathBuf::from("/tmp/wasm-frag-cache")),
+        stage_dir: Some(PathBuf::from("/tmp/wasm-frag-stage")),
+        max_stage_bytes: 1_048_576,
+        stats_file: Some(PathBuf::from("/tmp/wasm-frag-stats.json")),
+    };
+    let req_with_frags = EmitterRequest::emit_package_dir(pkg_dir).with_options(EmitterOptions {
+        wasm_fragments: Some(frag_opts.clone()),
+        ..EmitterOptions::default()
+    });
+    let frag_out = execute_fab_binary_package_emitter(
+        "wasm",
+        req_with_frags,
+        allowed,
+        |_, _, options| {
+            let received = options
+                .wasm_fragments
+                .as_ref()
+                .expect("wasm_fragments threaded through EmitterOptions");
+            assert_eq!(received, &frag_opts);
+            (true, 0, b"\0asm\x01\0\0\0".to_vec(), String::new())
+        },
+        |r| r,
+    )
+    .expect("fragment options ok");
+    assert_eq!(frag_out.bytes, b"\0asm\x01\0\0\0");
+}
+
+#[test]
+fn runtime_assets_defaults_empty_and_supports_override() {
+    struct AssetEmitter;
+    impl InProcessEmitter for AssetEmitter {
+        fn target(&self) -> &'static str {
+            "asset-test"
+        }
+
+        fn runtime_assets(&self) -> &'static [(&'static str, &'static str)] {
+            &[("host.mjs", "export {};\n")]
+        }
+
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            Ok("{}".to_owned())
+        }
+
+        fn execute(&self, _request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+            Ok(EmitterPayload::bytes(Vec::new()))
+        }
+    }
+
+    assert!(MOCK.runtime_assets().is_empty());
+    let with_assets = AssetEmitter;
+    assert_eq!(
+        with_assets.runtime_assets(),
+        &[("host.mjs", "export {};\n")]
+    );
 }
