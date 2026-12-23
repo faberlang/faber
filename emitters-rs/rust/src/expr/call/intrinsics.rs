@@ -2753,19 +2753,44 @@ pub(super) fn write_collection_element_as_type(
     }
 }
 
-/// Emit a tabula insert key or value, cloning an owned non-Copy Path.
+/// Emit an owned collection insertion argument without moving a named value.
 ///
 /// G3 tokenizer `build_tables`: `per_id.insert(id, token)` then
 /// `vocabulum.insert(token, id)` is rustc E0382 — the first insert moves the
 /// String. Literals and Copy bindings stay uncloned.
-fn write_tabula_insert_arg(
+pub(super) fn write_collection_insert_arg(
     emitter: &mut ExprEmitter<'_, '_>,
     value: &HirExpression,
     ty: TypeId,
 ) -> Result<(), CodegenError> {
+    let clone = tabula_insert_clones_owned_path(emitter, value);
+    if clone
+        && crate::type_shape::type_id_is_option(ty, emitter.types)
+        && !super::super::expr_may_already_produce_option(emitter.codegen, value, emitter.types)
+    {
+        let inner = crate::type_shape::option_inner_or_self(ty, emitter.types);
+        emitter.writer.write("Some(");
+        if !super::super::try_write_nominal_union_value_clone(emitter, value, inner)? {
+            emitter.expr_as_type(value, inner)?;
+            emitter.writer.write(super::super::owned_clone_suffix(
+                emitter.codegen,
+                value,
+                emitter.types,
+            ));
+        }
+        emitter.writer.write(")");
+        return Ok(());
+    }
+    if clone && super::super::try_write_nominal_union_value_clone(emitter, value, ty)? {
+        return Ok(());
+    }
     write_collection_element_as_type(emitter, value, ty)?;
-    if tabula_insert_clones_owned_path(emitter, value) {
-        emitter.writer.write(".clone()");
+    if clone {
+        emitter.writer.write(super::super::owned_clone_suffix(
+            emitter.codegen,
+            value,
+            emitter.types,
+        ));
     }
     Ok(())
 }
@@ -3121,9 +3146,9 @@ fn generate_tabula_method(
             // not rustc E0382 (same class as ER-11's String append clone).
             emitter.generate_narrowed_use_mut(receiver)?;
             emitter.writer.write(".insert(");
-            write_tabula_insert_arg(emitter, &args[0].expr, key_ty)?;
+            write_collection_insert_arg(emitter, &args[0].expr, key_ty)?;
             emitter.writer.write(", ");
-            write_tabula_insert_arg(emitter, &args[1].expr, value_ty)?;
+            write_collection_insert_arg(emitter, &args[1].expr, value_ty)?;
             emitter.writer.write(")");
         }
         MirCollectionOp::Index => {
@@ -4639,7 +4664,7 @@ fn generate_copia_method(
         MirCollectionOp::Append => {
             emitter.generate_narrowed_use_mut(receiver)?;
             emitter.writer.write(".insert(");
-            write_collection_element_as_type(emitter, &args[0].expr, elem_ty)?;
+            write_collection_insert_arg(emitter, &args[0].expr, elem_ty)?;
             emitter.writer.write(")");
         }
         MirCollectionOp::Contains => {
