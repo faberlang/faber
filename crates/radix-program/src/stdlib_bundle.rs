@@ -14,6 +14,7 @@ pub struct StdlibModule {
     pub source: String,
     /// Zstd-compressed postcard of the analyzed HIR, decoded only on import.
     #[cfg(feature = "hir-fhir")]
+    #[serde(deserialize_with = "decode_hir_bytes")]
     pub hir_zstd: Option<Vec<u8>>,
 }
 
@@ -97,7 +98,31 @@ pub fn merge_norma_locale(
     else {
         return Ok(());
     };
-    let fragment = radix_module::locale::LocalePack::from_library_members_str(source)?;
-    pack.merge_library_members_from(&fragment);
+    use radix_module::locale::LocalePack;
+    // A reader may request the same fragment for every module in a package.
+    static FRAGMENTS: OnceLock<BTreeMap<String, OnceLock<LocalePack>>> = OnceLock::new();
+    let slots = FRAGMENTS.get_or_init(|| {
+        stdlib_bundle()
+            .expect("installed bundle")
+            .locales
+            .keys()
+            .map(|id| (id.clone(), OnceLock::new()))
+            .collect()
+    });
+    let slot = &slots[&pack.metadata.id];
+    if slot.get().is_none() {
+        let _ = slot.set(LocalePack::from_library_members_str(source)?);
+    }
+    pack.merge_library_members_from(slot.get().expect("initialized member fragment"));
     Ok(())
+}
+
+// Postcard encodes a byte vector as a length and contiguous payload. Borrow
+// that slice during decoding so startup never visits millions of u8 elements.
+#[cfg(feature = "hir-fhir")]
+fn decode_hir_bytes<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<Vec<u8>>, D::Error> {
+    use serde::Deserialize as _;
+    Ok(Option::<&[u8]>::deserialize(decoder)?.map(<[u8]>::to_vec))
 }

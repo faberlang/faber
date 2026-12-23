@@ -257,3 +257,9 @@ fn write_table(dir: &Path) -> io::Result<()> {
 #[cfg(test)]
 #[path = "embedded_runtime_test.rs"]
 mod tests;
+
+/// Identity of the in-memory provider for persistent compiler caches.
+pub(crate) fn stdlib_digest() -> &'static str {
+    static DIGEST: OnceLock<String> = OnceLock::new();
+    DIGEST.get_or_init(|| handroll::sha256_hex(STDLIB_INTERFACE_GZ))
+}
