@@ -128,6 +128,57 @@ main {
 }
 
 #[test]
+fn nested_byte_conversion_keeps_exact_subtraction() {
+    let source = r#"+++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+fn digits(string text) → signed {
+    mut signed total ← 0
+    for from text ↦ list<b8> let byte {
+        let signed digit ← ((byte ↦ u8) ↦ signed) - 48
+        total ← total + digit
+    }
+    return total
+}
+
+fn narrow(signed value) → signed ⇥ string {
+    let signed result ← ((value ↦ u8) ↦ signed) - 48
+    return result
+}
+
+main {
+    console.out ⇇ "§\n"(digits("09A"))
+    console.out ⇇ "§\n"(narrow(50) ⊥ -999)
+    console.out ⇇ "§\n"(narrow(300) ⊥ -999)
+}
+"#;
+    let Some(hir) = prepare_hir(source) else {
+        return;
+    };
+    let built = faber_emit_rust::build::build_rust_document(&hir)
+        .expect("emit and compile nested byte conversion");
+    let dir = tempfile::tempdir().expect("tempdir for byte conversion");
+    let bin_path = dir.path().join("byte-conversion");
+    std::fs::write(&bin_path, &built.bytes).expect("write binary");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod binary");
+    }
+    let run = Command::new(&bin_path).output().expect("run binary");
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "26\n2\n-999\n");
+}
+
+#[test]
 fn emits_functions_and_entry_over_sexp_hir() {
     let Some(code) = emit_from_faber(
         "+++ toml\nlocale = \"en\"\n\n+++ faber\n\
