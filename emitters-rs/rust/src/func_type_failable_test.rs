@@ -160,10 +160,9 @@ fn failable_func_type_unsupported_err_rejects() {
     let interner = Interner::new();
     let mut types = TypeTable::new();
     let number = types.primitive(Primitive::Int);
-    // U2 made union error payloads legal (sealed wrappers / value carriers),
-    // so the unsupported-E fixture uses an unbounded list payload — still a
-    // category the Rust backend refuses for `Result`'s E slot.
-    let bad_err = types.intern(Type::Array(number));
+    // A list may carry an error, but its element must itself be supported.
+    let unsupported_element = types.set(number);
+    let bad_err = types.array(unsupported_element);
     let sig = FuncSig {
         type_params: Vec::new(),
         params: vec![ParamType {

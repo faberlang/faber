@@ -1566,7 +1566,7 @@ fn is_supported_failable_error_type(ty: &Type, types: &TypeTable) -> bool {
         ),
         Type::SizedNumeric(..) | Type::Struct(_) | Type::Enum(_) => true,
         Type::Alias(_, resolved) => is_supported_failable_error_type(types.get(*resolved), types),
-        Type::Option(inner) | Type::Ref(_, inner) => {
+        Type::Array(inner) | Type::Option(inner) | Type::Ref(_, inner) => {
             is_supported_failable_error_type(types.get(*inner), types)
         }
         // U2: union channels ride the sealed wrapper enum (nominal members)
@@ -1609,7 +1609,9 @@ pub(super) fn error_type_resolves_for_emission(
     types: &TypeTable,
 ) -> bool {
     match types.get(type_id) {
-        Type::Alias(_, resolved) => error_type_resolves_for_emission(codegen, *resolved, types),
+        Type::Alias(_, resolved) | Type::Array(resolved) => {
+            error_type_resolves_for_emission(codegen, *resolved, types)
+        }
         Type::Struct(def_id) | Type::Enum(def_id) => nominal_def_resolves_as_type(codegen, *def_id),
         _ => true,
     }
