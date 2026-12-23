@@ -1,5 +1,8 @@
 # Sealed LIR pilot: decision record for review (#1598)
 
+This is a historical pilot record. For the shipped generated ISA provider, see
+[`emitters-gen/isa/README.md`](../../emitters-gen/isa/README.md).
+
 Status: the operator approved an ISA-first typed LIR pilot with standalone parity. This changes #1456's suggested KIR-first pilot sequence but does not approve a shared representation or cutover. Baseline: commit `143f698fd2b5d07e65c3a28fbdbf1af34e079fec`, Faber 1.42. The generated ISA adapter does not exist at this baseline. #1456 owns the shared decision; #1477 owns the eventual provider cutover. Registry and composition remain in their current owners.
 
 ## Observed boundary and dependency direction

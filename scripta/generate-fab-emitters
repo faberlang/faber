@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_TARGETS: tuple[str, ...] = (
     "fortran",
     "haskell",
+    "isa",
     "wasm",
     "wgsl",
 )

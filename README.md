@@ -783,14 +783,14 @@ target/release/faber format program.fab
 ```
 
 The Stage 2 build links one Rust library generated from `native/norma/`.
-The Fortran, Haskell, WASM and WGSL emitters use that shared library.
+The Fortran, Haskell, ISA, WASM and WGSL emitters use that shared library.
 From a clean checkout, generate the native bootstrap sources first.
 
 ```sh
 ./scripta/generate-native
 cargo build --release --locked -p faber-bundle --bin faber-stage1 --no-default-features --features emit-rust
 ./scripta/generate-fab-emitters --faber target/release/faber-stage1
-cargo build --release --locked -p faber-bundle --bin faber-all --features all-emitters
+cargo build --release --locked -p faber-bundle --bin faber-all --features all-emitters,prebuilt-clif-runtime
 ```
 
 The generator writes `norma.rs` and one Rust file per emitter under
@@ -801,7 +801,9 @@ build. Missing files and emitters without external Norma reexports are refused.
 Regenerate after changing Stage 1, Norma, or an emitter. Generation can refuse
 constructs the Rust emitter does not yet support. Successful generation alone
 does not verify the resulting emitters. With no generated files in the default
-directory, development builds use unavailable-emitter stubs.
+directory, development builds use unavailable-emitter stubs. The ISA provider
+is registered only when its generated source is present, allowing discovery of
+an external ISA plugin otherwise.
 This sharing applies to the generated emitters. Rust programs built by
 `faber build` continue to carry their own imported provider code.
 

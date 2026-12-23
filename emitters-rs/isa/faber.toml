@@ -1,8 +1,0 @@
-[package]
-name = "faber-emit-isa"
-version = "0.1.0"
-edition = "balbus"
-
-[emitter]
-target = "isa"
-binary = "faber-emit-isa"

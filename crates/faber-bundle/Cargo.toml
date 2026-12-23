@@ -23,7 +23,6 @@ faber-emit-amd = { path = "../../emitters-rs/amd", optional = true }
 faber-emit-c = { path = "../../emitters-rs/c", optional = true }
 faber-emit-cuda = { path = "../../emitters-rs/cuda", optional = true }
 faber-emit-go = { path = "../../emitters-rs/go", optional = true }
-faber-emit-isa = { path = "../../emitters-rs/isa", optional = true }
 faber-emit-metal = { path = "../../emitters-rs/metal", optional = true }
 faber-emit-python = { path = "../../emitters-rs/python", optional = true }
 faber-emit-rust = { path = "../../emitters-rs/rust", optional = true }
@@ -31,11 +30,12 @@ faber-emit-swift = { path = "../../emitters-rs/swift", optional = true }
 faber-emit-ts = { path = "../../emitters-rs/ts", optional = true }
 faber-gen-fortran = { path = "../../emitters-gen/fortran", optional = true }
 faber-gen-haskell = { path = "../../emitters-gen/haskell", optional = true }
+faber-gen-isa = { path = "../../emitters-gen/isa", optional = true }
 faber-gen-wasm = { path = "../../emitters-gen/wasm", optional = true }
 faber-gen-wgsl = { path = "../../emitters-gen/wgsl", optional = true }
 
 [features]
-default = ["all-rs-emitters"]
+default = ["all-rs-emitters", "emit-isa"]
 # Forward the prebuilt CLIF archive toggle to `faber` so release and dev builds
 # can match Stage-1 and Stage-2 feature sets identically for `.rlib` reuse.
 prebuilt-clif-runtime = ["faber/prebuilt-clif-runtime"]
@@ -43,7 +43,8 @@ emit-amd = ["dep:faber-emit-amd"]
 emit-c = ["dep:faber-emit-c"]
 emit-cuda = ["dep:faber-emit-cuda"]
 emit-go = ["dep:faber-emit-go"]
-emit-isa = ["dep:faber-emit-isa"]
+emit-isa = ["dep:faber-gen-isa"]
+
 emit-metal = ["dep:faber-emit-metal"]
 emit-python = ["dep:faber-emit-python"]
 emit-rust = ["dep:faber-emit-rust"]
@@ -58,7 +59,6 @@ all-rs-emitters = [
     "emit-c",
     "emit-cuda",
     "emit-go",
-    "emit-isa",
     "emit-metal",
     "emit-python",
     "emit-rust",
@@ -68,6 +68,7 @@ all-rs-emitters = [
 all-fab-emitters = [
     "emit-fortran",
     "emit-haskell",
+    "emit-isa",
     "emit-wasm",
     "emit-wgsl",
 ]

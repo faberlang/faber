@@ -23,7 +23,7 @@ Each workspace member lives at top-level `<target>/` with its own `faber.toml`:
 | [`stablehlo/`](stablehlo/) | `faber-emit-stablehlo` | `+++ sexp air` | Preview, emit only |
 | [`python/`](python/) | `faber-emit-python` | `+++ sexp hir` | Preview, scalar subset |
 | [`sexp/`](sexp/) | `faber-emit-sexp` | `+++ sexp hir` + `+++ sexp mir` | Racket validation subset |
-| [`isa/`](isa/) | `faber-emit-isa` | `+++ sexp lir` | Native object preview |
+| [`isa/`](isa/) | `faber-emit-isa` | `+++ sexp lir` | Native objects; also the source of the [bundled provider](../emitters-gen/isa/README.md) |
 | [`metal/`](metal/) | `faber-emit-metal` | `+++ sexp kir` | Implemented |
 
 ## Building and testing

@@ -37,11 +37,15 @@ faber-emit-isa emit --arch aarch64-apple-darwin --opt basic < target/isa-compari
 otool -tvV target/isa-comparison/mod.o > target/isa-comparison/mod.disasm
 ```
 
-The installed 1.42 bundled Rust provider is in process and advertises its own
+The installed 1.42 bundled Rust provider was in process and advertised its own
 build verb. It is not a separately verified source-built executable. Emission
 success and disassembly do not establish execution correctness or oracle parity;
 those comparisons remain necessary. Provider binary hashes are provenance, not
 portable reproducible-build guarantees.
+
+The current bundled `emit-isa` provider is generated from `emitters/isa`;
+see [`emitters-gen/isa`](../../../emitters-gen/isa/README.md) for its setup.
+The observations below describe the pinned historical comparison.
 
 `hello.fab` isolates the normal native build/run path. On the investigated
 bundled 1.42 route, CLIF prints `hello` and exits 0; ISA build exits 66 with
