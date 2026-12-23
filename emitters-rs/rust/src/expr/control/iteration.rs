@@ -3066,34 +3066,36 @@ fn generate_borrowed_array_for_expr_with_emitter(
     catch: Option<&HirCatch>,
 ) -> Result<(), CodegenError> {
     let item = emitter.codegen.temp_name('i', binding.0);
+    let indexed_alias = matches!(iter.kind, HirExpressionKind::Path(id) if emitter.codegen.indexed_list_alias(id).is_some_and(|plan| plan.snapshot_iteration));
     let borrowed_source = match iter.kind {
         HirExpressionKind::Path(source) => {
-            emitter.codegen.loop_binder_is_borrowed(source)
-                || (emitter.codegen.local_alias_bind_source(source).is_some()
-                    && iter.ty.is_some_and(|ty| {
-                        matches!(
-                            type_from_id(emitter.types.peel_access_marker(ty).1, emitter.types),
-                            Type::Array(_)
-                                | Type::BoundedArray { .. }
-                                | Type::RangedArray { .. }
-                                | Type::Primitive(Primitive::Bytes)
-                        )
-                    }))
-                || emitter
-                    .codegen
-                    .binding_type(source)
-                    .or(iter.ty)
-                    .is_some_and(|ty| {
-                        let (marker, payload) = emitter.types.peel_access_marker(ty);
-                        marker == Some(radix_types::AccessMarker::Ref)
-                            && matches!(
-                                type_from_id(payload, emitter.types),
+            emitter.codegen.indexed_list_alias(source).is_none()
+                && (emitter.codegen.loop_binder_is_borrowed(source)
+                    || (emitter.codegen.local_alias_bind_source(source).is_some()
+                        && iter.ty.is_some_and(|ty| {
+                            matches!(
+                                type_from_id(emitter.types.peel_access_marker(ty).1, emitter.types),
                                 Type::Array(_)
                                     | Type::BoundedArray { .. }
                                     | Type::RangedArray { .. }
                                     | Type::Primitive(Primitive::Bytes)
                             )
-                    })
+                        }))
+                    || emitter
+                        .codegen
+                        .binding_type(source)
+                        .or(iter.ty)
+                        .is_some_and(|ty| {
+                            let (marker, payload) = emitter.types.peel_access_marker(ty);
+                            marker == Some(radix_types::AccessMarker::Ref)
+                                && matches!(
+                                    type_from_id(payload, emitter.types),
+                                    Type::Array(_)
+                                        | Type::BoundedArray { .. }
+                                        | Type::RangedArray { .. }
+                                        | Type::Primitive(Primitive::Bytes)
+                                )
+                        }))
         }
         _ => false,
     };
@@ -3106,7 +3108,8 @@ fn generate_borrowed_array_for_expr_with_emitter(
             iter_source_type(iter, emitter.types),
             Some(Type::Array(_) | Type::BoundedArray { .. } | Type::RangedArray { .. })
         );
-    let borrow_item = walk != ArrayWalk::Owned
+    let borrow_item = !indexed_alias
+        && walk != ArrayWalk::Owned
         && loop_binder_is_read_only_and_non_escaping(
             emitter.codegen,
             emitter.types,
@@ -3137,63 +3140,69 @@ fn generate_borrowed_array_for_expr_with_emitter(
     emitter.writer.write("for ");
     emitter.writer.write(&item);
     emitter.writer.write(" in ");
-    match walk {
-        ArrayWalk::Lista => {
-            emitter.writer.write("(");
-            if let HirExpressionKind::Array(elements) = &iter.kind
-                && !elements.is_empty()
-                && elements.iter().all(|element| {
-                    matches!(
-                        element,
-                        radix_hir::HirArrayElement::Expr(HirExpression {
-                            kind: HirExpressionKind::Literal(HirLiteral::String(_)),
-                            ..
-                        })
-                    )
-                })
-            {
-                // A fresh list of literals is iterated as text values, even
-                // when individual literals carry distinct inferred bounds.
-                super::super::collection::generate_array_expr(
-                    emitter,
-                    iter.id,
-                    iter.ty,
-                    elements,
-                    Some(emitter.types.primitive(Primitive::String)),
-                )?;
-            } else {
-                emitter.expr_unwrapped(iter)?;
-            }
-            emitter.writer.write(").");
-            emitter.writer.write(if borrow_mut_item {
-                "iter_mut()"
-            } else {
-                "iter()"
-            });
-        }
-        ArrayWalk::Slice => {
-            if borrow_mut_item {
+    if indexed_alias {
+        emitter.writer.write("(");
+        emitter.expr_unwrapped(iter)?;
+        emitter.writer.write(").clone()");
+    } else {
+        match walk {
+            ArrayWalk::Lista => {
                 emitter.writer.write("(");
-                emitter.expr_unwrapped(iter)?;
-                emitter.writer.write(").iter_mut()");
-            } else if let Some(def_id) = inferred_slice_parameter_id(emitter, iter) {
-                // The parameter binding is already `&[T]`; its dereferenced
-                // place is an unsized `[T]` and cannot be iterated by value.
-                emitter.writer.write(emitter.codegen.resolve_def(def_id));
-            } else {
-                if borrowed_source {
-                    emitter.writer.write("(");
+                if let HirExpressionKind::Array(elements) = &iter.kind
+                    && !elements.is_empty()
+                    && elements.iter().all(|element| {
+                        matches!(
+                            element,
+                            radix_hir::HirArrayElement::Expr(HirExpression {
+                                kind: HirExpressionKind::Literal(HirLiteral::String(_)),
+                                ..
+                            })
+                        )
+                    })
+                {
+                    // A fresh list of literals is iterated as text values, even
+                    // when individual literals carry distinct inferred bounds.
+                    super::super::collection::generate_array_expr(
+                        emitter,
+                        iter.id,
+                        iter.ty,
+                        elements,
+                        Some(emitter.types.primitive(Primitive::String)),
+                    )?;
                 } else {
-                    emitter.writer.write("&(");
+                    emitter.expr_unwrapped(iter)?;
                 }
+                emitter.writer.write(").");
+                emitter.writer.write(if borrow_mut_item {
+                    "iter_mut()"
+                } else {
+                    "iter()"
+                });
+            }
+            ArrayWalk::Slice => {
+                if borrow_mut_item {
+                    emitter.writer.write("(");
+                    emitter.expr_unwrapped(iter)?;
+                    emitter.writer.write(").iter_mut()");
+                } else if let Some(def_id) = inferred_slice_parameter_id(emitter, iter) {
+                    // The parameter binding is already `&[T]`; its dereferenced
+                    // place is an unsized `[T]` and cannot be iterated by value.
+                    emitter.writer.write(emitter.codegen.resolve_def(def_id));
+                } else {
+                    if borrowed_source {
+                        emitter.writer.write("(");
+                    } else {
+                        emitter.writer.write("&(");
+                    }
+                    emitter.expr_unwrapped(iter)?;
+                    emitter.writer.write(")");
+                }
+            }
+            ArrayWalk::Owned => {
+                emitter.writer.write("(");
                 emitter.expr_unwrapped(iter)?;
                 emitter.writer.write(")");
             }
-        }
-        ArrayWalk::Owned => {
-            emitter.writer.write("(");
-            emitter.expr_unwrapped(iter)?;
-            emitter.writer.write(")");
         }
     }
     emitter.writer.writeln(" {");
@@ -3220,7 +3229,7 @@ fn generate_borrowed_array_for_expr_with_emitter(
         inner_emitter.writer.write(codegen.resolve_def(binding));
         inner_emitter.writer.write(" = ");
         inner_emitter.writer.write(&item);
-        if walk == ArrayWalk::Owned || borrow_item || borrow_mut_item {
+        if indexed_alias || walk == ArrayWalk::Owned || borrow_item || borrow_mut_item {
             inner_emitter.writer.writeln(";");
         } else {
             inner_emitter.writer.writeln(".clone();");

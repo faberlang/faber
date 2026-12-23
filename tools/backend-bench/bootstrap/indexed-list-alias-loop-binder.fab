@@ -1,0 +1,44 @@
++++ toml
+locale = "en"
+
++++ latex explain
+An owner loop binder names the selected class when the runtime indices match.
+Mutation through that binder must remain visible to the indexed list alias,
+including when the owner loop is nested inside iteration over the alias. The
+Rust emitter refuses this case until it can preserve that identity.
+
++++ faber
+class Bucket {
+    mut list<signed> values
+}
+
+fn change(mut list<Bucket> buckets) → signed {
+    let list<signed> selected ← buckets[0].values
+
+    for from selected let item {
+        for from buckets let bucket {
+            bucket.values.append(item)
+        }
+
+        break
+    }
+
+    return selected.length()
+}
+
+@ public
+fn check_change() → void {
+    mut list<Bucket> buckets ← [Bucket { values ← [3] }]
+    assert change(mut buckets) ≡ 2
+}
+
+main {
+    check_change()
+}
+
++++ faber test
+import from "./indexed-list-alias-loop-binder" let subject
+
+test "mutation through a nested owner loop binder remains visible" {
+    subject.check_change()
+}

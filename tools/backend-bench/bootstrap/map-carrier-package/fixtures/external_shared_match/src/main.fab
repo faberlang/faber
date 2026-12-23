@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Both the local mutable alias and the provider require shared map storage.
+The provider call must preserve that shared representation.
+
++++ faber
+import from "external_shared_map:lib" let external
+
+main {
+    mut map<string, signed> values ← { "x": 1 }
+    mut map<string, signed> alias ← values
+    let string key ← "x"
+    alias[key] ← 2
+    assert external.has(values, key)
+}

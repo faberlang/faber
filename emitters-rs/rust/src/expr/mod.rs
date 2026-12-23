@@ -1332,6 +1332,23 @@ fn generate_expr_with_emitter(
     generate_expr_with_emitter_inner(emitter, expr)
 }
 
+pub(crate) fn write_indexed_list_alias(
+    emitter: &mut ExprEmitter<'_, '_>,
+    def_id: DefId,
+) -> Result<(), CodegenError> {
+    let projection = emitter
+        .codegen
+        .indexed_list_alias(def_id)
+        .expect("planned indexed alias");
+    let name = format!("__faber_indexed_alias_{}", def_id.0);
+    emitter.expr_overrides.push((projection.index.id, name));
+    emitter.writer.write("(*(");
+    let result = write_alias_place_borrow(emitter, &projection.init, false);
+    emitter.writer.write("))");
+    emitter.expr_overrides.pop();
+    result
+}
+
 fn generate_expr_with_emitter_inner(
     emitter: &mut ExprEmitter<'_, '_>,
     expr: &HirExpression,
@@ -1364,6 +1381,9 @@ fn generate_expr_with_emitter_inner(
         // inf-wn: the bounded operand keeps its own type; widen it exactly.
         HirExpressionKind::Widen { operand, .. } => big_integer_int::write_owned(emitter, operand)?,
         HirExpressionKind::Path(def_id) => {
+            if emitter.codegen.indexed_list_alias(*def_id).is_some() {
+                return write_indexed_list_alias(emitter, *def_id);
+            }
             // A path emitted here needs the original binding; an active
             // null-check rebinding of it cannot serve this use.
             narrow_shadow::note_violation(emitter.codegen, *def_id, expr);

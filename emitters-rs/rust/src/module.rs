@@ -92,6 +92,8 @@ use analysis::{
 };
 #[path = "module/carried.rs"]
 mod carried;
+#[path = "module/indexed_list_alias.rs"]
+mod indexed_list_alias;
 pub(crate) use carried::CarriedStep;
 #[path = "module/mutable_borrowed_locals.rs"]
 mod mutable_borrowed_locals;
@@ -388,6 +390,8 @@ pub enum ConsoleSink {
 }
 
 pub struct RustCodegen<'a> {
+    indexed_list_aliases: FxHashMap<DefId, indexed_list_alias::Projection>,
+    unsupported_indexed_list_aliases: FxHashSet<DefId>,
     imported_specialized_nominals: FxHashSet<DefId>,
     /// Concrete policy bindings for the function currently being emitted.
     current_policy_bindings: RefCell<Vec<(Symbol, Symbol)>>,
@@ -1077,6 +1081,8 @@ impl<'a> RustCodegen<'a> {
             field_name_policy: RustFieldNamePolicy::Preserve,
             static_route_table: None,
             shape_obligations: crate::shape_boundary::RustShapeObligations::default(),
+            indexed_list_aliases: FxHashMap::default(),
+            unsupported_indexed_list_aliases: FxHashSet::default(),
             tensor_edge_policy_plan: crate::policy_plan::TensorEdgePolicyPlan::default(),
             tensor_edge_policy_callback_identities: FxHashMap::default(),
             resolved_uses: None,
@@ -1105,6 +1111,12 @@ impl<'a> RustCodegen<'a> {
         codegen.json_structs = codegen.collect_json_structs(hir);
         codegen.struct_creo_hooks = codegen.collect_struct_creo_hooks(hir);
         codegen.function_params = codegen.collect_function_params(hir);
+        if let Some(types) = codegen.types {
+            (
+                codegen.indexed_list_aliases,
+                codegen.unsupported_indexed_list_aliases,
+            ) = indexed_list_alias::collect(hir, types, interner);
+        }
         codegen.lazy_const_defs = collect_lazy_const_defs(hir);
         let (
             mutable_borrowed_locals,
@@ -3036,6 +3048,17 @@ impl<'a> RustCodegen<'a> {
             return None;
         }
         self.alias_bind_sources.get(&def_id).copied()
+    }
+
+    pub(super) fn indexed_list_alias(
+        &self,
+        def_id: DefId,
+    ) -> Option<&indexed_list_alias::Projection> {
+        self.indexed_list_aliases.get(&def_id)
+    }
+
+    pub(super) fn unsupported_indexed_list_alias(&self, def_id: DefId) -> bool {
+        self.unsupported_indexed_list_aliases.contains(&def_id)
     }
 
     /// A same-payload, unprojected alias with no rebind emits no carrier: all

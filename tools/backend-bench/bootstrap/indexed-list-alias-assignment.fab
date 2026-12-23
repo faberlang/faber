@@ -1,0 +1,39 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A secondary owner alias escapes through the right side of an assignment. Later
+mutation through the receiving alias is visible to the indexed list alias, so
+the Rust emitter must refuse this unsupported case instead of assuming the
+secondary alias is read-only.
+
++++ faber
+class Bucket {
+    mut list<signed> values
+}
+
+fn change(mut list<Bucket> buckets) → signed {
+    let list<Bucket> other ← buckets
+    let list<signed> selected ← buckets[0].values
+    mut list<Bucket> escaped ← []
+    escaped ← other
+    escaped[0].values.append(7)
+    return selected.length()
+}
+
+@ public
+fn check_change() → void {
+    mut list<Bucket> buckets ← [Bucket { values ← [3] }]
+    assert change(mut buckets) ≡ 2
+}
+
+main {
+    check_change()
+}
+
++++ faber test
+import from "./indexed-list-alias-assignment" let subject
+
+test "an assigned secondary alias can mutate the indexed list" {
+    subject.check_change()
+}

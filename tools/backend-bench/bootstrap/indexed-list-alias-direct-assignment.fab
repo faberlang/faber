@@ -1,0 +1,37 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Assigning the owner directly to another binding lets later mutation through
+that binding affect the indexed list alias. The Rust emitter must refuse this
+unsupported case rather than copy the owner.
+
++++ faber
+class Bucket {
+    mut list<signed> values
+}
+
+fn change(mut list<Bucket> buckets) → signed {
+    mut list<Bucket> other ← [Bucket { values ← [0] }]
+    let list<signed> selected ← buckets[0].values
+    other ← buckets
+    other[0].values.append(7)
+    return selected.length()
+}
+
+@ public
+fn check_change() → void {
+    mut list<Bucket> buckets ← [Bucket { values ← [3] }]
+    assert change(mut buckets) ≡ 2
+}
+
+main {
+    check_change()
+}
+
++++ faber test
+import from "./indexed-list-alias-direct-assignment" let subject
+
+test "a directly assigned owner can mutate the indexed list" {
+    subject.check_change()
+}

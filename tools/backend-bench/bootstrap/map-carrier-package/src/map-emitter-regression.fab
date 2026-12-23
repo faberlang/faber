@@ -76,16 +76,25 @@ test "Rust emitter preserves external provider boundary" only_in "rust_emitter" 
         let Captured refused ← run([compiler, "emit", "-t", "rust", "--no-ir-cache", "--library-home", home, home + "/external_check"])
         assert refused.status ≢ 0
         assert refused.stderr.contains("rust_external_collection_carrier_unsupported_not_yet")
-        let Captured emitted ← run([compiler, "emit", "-t", "rust", "--no-ir-cache", "--library-home", home, home + "/external_plain"])
-        if emitted.status ≢ 0 then panic "unshared provider emission failed: §"(emitted.stderr)
-        let string dir ← fs.create_temp_dir(target, "map-external-")
-        let string src ← dir + "/generated.rs"
-        let string exe ← dir + "/generated"
-        fs.write_file(src, emitted.stdout)
-        let Captured compiled ← run(["rustc", "--crate-name", "map_external_fixture", "--edition", "2024", "--extern", "faber=" + runtime, "-L", "dependency=" + deps, "-o", exe, src])
-        if compiled.status ≢ 0 then panic "unshared provider Rust failed: §"(compiled.stderr)
-        let Captured result ← run([exe])
-        if result.status ≢ 0 then panic "unshared provider program failed: §"(result.stderr)
+        for from ["external_shared", "external_plain_mismatch"] let fixture {
+            let Captured mismatch ← run([compiler, "emit", "-t", "rust", "--no-ir-cache", "--library-home", home, home + "/" + fixture])
+            assert mismatch.status ≢ 0
+            assert mismatch.stderr.contains("rust_external_collection_carrier_unsupported_not_yet")
+            if fixture ≡ "external_shared" then assert mismatch.stderr.contains("caller is shared, provider is plain")
+            if fixture ≡ "external_plain_mismatch" then assert mismatch.stderr.contains("caller is plain, provider is shared")
+        }
+        for from ["external_plain", "external_shared_match"] let fixture {
+            let Captured emitted ← run([compiler, "emit", "-t", "rust", "--no-ir-cache", "--library-home", home, home + "/" + fixture])
+            if emitted.status ≢ 0 then panic "provider emission failed: §"(emitted.stderr)
+            let string dir ← fs.create_temp_dir(target, "map-external-")
+            let string src ← dir + "/generated.rs"
+            let string exe ← dir + "/generated"
+            fs.write_file(src, emitted.stdout)
+            let Captured compiled ← run(["rustc", "--crate-name", "map_external_fixture", "--edition", "2024", "--extern", "faber=" + runtime, "-L", "dependency=" + deps, "-o", exe, src])
+            if compiled.status ≢ 0 then panic "provider Rust failed: §"(compiled.stderr)
+            let Captured result ← run([exe])
+            if result.status ≢ 0 then panic "provider program failed: §"(result.stderr)
+        }
     }
     catch err { panic err }
 }

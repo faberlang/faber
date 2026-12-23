@@ -1,0 +1,256 @@
++++ toml
+locale = "en"
+
++++ latex explain
+An indexed class field remains an alias when another index of the same list is
+mutated. The source and destination can coincide at runtime, so the result must
+observe an append only when both indices select the same field.
+The opt-in Rust integration test requires the compiler, runtime, dependency,
+source-directory, and scratch paths in the \texttt{FABER\_INDEX\_TEST\_*}
+environment variables. It compiles and runs generated code and checks both a
+bind-time bounds trap and a structured refusal.
+
++++ faber
+class Bucket {
+    mut list<signed> values
+}
+
+class Counter {
+    mut signed value
+}
+
+fn next_index(mut Counter counter) → signed {
+    counter.value ← counter.value + 1
+    return 0
+}
+
+fn side_effect_index(mut list<Bucket> buckets, mut Counter counter) → signed {
+    let list<signed> selected ← buckets[next_index(mut counter)].values
+    buckets[0].values.append(8)
+    return selected.length() + counter.value
+}
+
+fn transfer(mut list<Bucket> buckets, signed source, signed destination) → signed {
+    let list<signed> selected ← buckets[source].values
+
+    for from selected let item {
+        buckets[destination].values.append(item)
+        break
+    }
+
+    return selected.length()
+}
+
+fn captured_index(mut list<Bucket> buckets) → signed {
+    mut signed index ← 0
+    let list<signed> selected ← buckets[index].values
+    index ← 1
+    buckets[index].values.append(8)
+    return selected.length()
+}
+
+fn iteration_count(mut list<Bucket> buckets, signed source, signed destination) → signed {
+    let list<signed> selected ← buckets[source].values
+    mut signed count ← 0
+
+    for from selected let item {
+        count ← count + 1
+
+        if count ≡ 1 {
+            buckets[destination].values.append(item)
+        }
+
+        if count ≡ 5 then break
+    }
+
+    return count
+}
+
+fn read_two(list<Bucket> buckets) → signed {
+    let list<signed> first ← buckets[0].values
+    let list<signed> second ← buckets[1].values
+    return first.length() + second.length() + buckets[0].values.length()
+}
+
+fn read_owner_alias(list<Bucket> buckets) → signed {
+    let list<Bucket> other ← buckets
+    let list<signed> selected ← buckets[0].values
+    return selected.length() + other.length()
+}
+
+fn read_owner_projection(list<Bucket> buckets) → signed {
+    let list<Bucket> other ← buckets
+    let list<signed> selected ← buckets[0].values
+    return selected.length() + other[0].values.length()
+}
+
+fn read_owner_contains(list<Bucket> buckets) → signed {
+    let list<signed> selected ← buckets[0].values
+    let bool found ← buckets[0].values.contains(3)
+
+    if found then return selected.length()
+
+    return 0
+}
+
+fn read_owner_loop(list<Bucket> buckets) → signed {
+    let list<signed> selected ← buckets[0].values
+    mut signed total ← 0
+
+    for from buckets let bucket {
+        total ← total + bucket.values.length()
+    }
+
+    return selected.length() + total
+}
+
+fn read_nested_owner_loop(list<Bucket> buckets) → signed {
+    let list<signed> selected ← buckets[0].values
+    mut signed total ← 0
+
+    for from selected {
+        for from buckets let bucket {
+            total ← total + bucket.values.length()
+        }
+    }
+
+    return selected.length() + total
+}
+
+fn read_loop(list<Bucket> buckets) → signed {
+    let list<signed> selected ← buckets[0].values
+    mut signed total ← 0
+
+    for from selected let item {
+        total ← total + item
+    }
+
+    return total
+}
+
+fn outside_alias_lifetime(mut list<Bucket> buckets) → signed {
+    buckets[0].values.reverse()
+    let list<signed> selected ← buckets[0].values
+    let signed length ← selected.length()
+    buckets[0].values.reverse()
+    return length
+}
+
+@ public
+fn check_same() → void {
+    mut list<Bucket> buckets ← [Bucket { values ← [3, 4] }]
+    assert transfer(mut buckets, 0, 0) ≡ 3
+    assert buckets[0].values.length() ≡ 3
+}
+
+@ public
+fn check_different() → void {
+    mut list<Bucket> buckets ← [Bucket { values ← [3, 4] }, Bucket { values ← [9] }]
+    assert transfer(mut buckets, 0, 1) ≡ 2
+    assert buckets[0].values.length() ≡ 2
+    assert buckets[1].values.length() ≡ 2
+}
+
+@ public
+fn check_index_and_iteration() → void {
+    mut list<Bucket> buckets ← [Bucket { values ← [3, 4] }, Bucket { values ← [9] }]
+    assert captured_index(mut buckets) ≡ 2
+    assert iteration_count(mut buckets, 0, 0) ≡ 2
+    assert buckets[0].values.length() ≡ 3
+    mut Counter counter ← Counter { value ← 0 }
+    assert side_effect_index(mut buckets, mut counter) ≡ 5
+    assert counter.value ≡ 1
+}
+
+@ public
+fn check_read_only_aliases() → void {
+    let list<Bucket> buckets ← [Bucket { values ← [3, 4] }, Bucket { values ← [9] }]
+    assert read_two(buckets) ≡ 5
+    assert read_owner_alias(buckets) ≡ 4
+    assert read_owner_projection(buckets) ≡ 4
+    assert read_owner_contains(buckets) ≡ 2
+    assert read_owner_loop(buckets) ≡ 5
+    assert read_nested_owner_loop(buckets) ≡ 8
+    assert read_loop(buckets) ≡ 7
+    mut list<Bucket> mutable_buckets ← [Bucket { values ← [1, 2] }]
+    assert outside_alias_lifetime(mut mutable_buckets) ≡ 2
+}
+
+main {
+    check_same()
+    check_different()
+    check_index_and_iteration()
+    check_read_only_aliases()
+}
+
++++ faber test
+import from "./indexed-list-alias" let subject
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+class Captured {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+fn capture(list<string> args) → Captured ⇥ string {
+    do {
+        let _ result ← process.capture(args)
+        return Captured { status ↤ (value.get(result, "status")) ⊥ -1, stdout ↤ (value.get(result, "stdout")) ⊥ "", stderr ↤ (value.get(result, "stderr")) ⊥ "" }
+    }
+    catch err { throw "unable to run §"(args[0]) }
+}
+
+test "indexed alias observes mutation at the same index" {
+    subject.check_same()
+}
+
+test "indexed alias is unaffected by mutation at another index" {
+    subject.check_different()
+}
+
+test "the source index and iteration length are captured" {
+    subject.check_index_and_iteration()
+}
+
+test "read only aliases and owner reads coexist" {
+    subject.check_read_only_aliases()
+}
+
+test "Rust preserves indexed list alias behavior" only_in "rust_emitter" {
+    let string compiler ← process.read_env("FABER_INDEX_TEST_COMPILER") coalesce ""
+    let string runtime ← process.read_env("FABER_INDEX_TEST_RUNTIME") coalesce ""
+    let string deps ← process.read_env("FABER_INDEX_TEST_DEPS") coalesce ""
+    let string source ← process.read_env("FABER_INDEX_TEST_SOURCE") coalesce ""
+    let string target ← process.read_env("FABER_INDEX_TEST_TARGET") coalesce ""
+    assert fs.exists(compiler) and fs.exists(runtime) and fs.exists(deps) and fs.exists(source) and fs.exists(target)
+    do {
+        let string dir ← fs.create_temp_dir(target, "indexed-alias-")
+        for from ["indexed-list-alias", "indexed-list-alias-bounds"] let name {
+            let string path ← source + "/" + name + ".fab"
+            let Captured emitted ← capture([compiler, "emit", "-t", "rust", "--no-ir-cache", path])
+            if emitted.status ≢ 0 then panic "emitter failed: §"(emitted.stderr)
+            let string rust ← dir + "/" + name + ".rs"
+            let string exe ← dir + "/" + name
+            fs.write_file(rust, emitted.stdout)
+            let Captured compiled ← capture(["rustc", "--crate-name", "indexed_alias", "--edition", "2024", "--extern", "faber=" + runtime, "-L", "dependency=" + deps, "-o", exe, rust])
+            if compiled.status ≢ 0 then panic "generated Rust failed: §"(compiled.stderr)
+            let Captured executed ← capture([exe])
+            if name ≡ "indexed-list-alias" {
+                if executed.status ≢ 0 then panic "generated program failed: §"(executed.stderr)
+            } else {
+                assert executed.status ≢ 0
+                assert ¬ executed.stdout.contains("unreachable")
+                assert executed.stderr.contains("array index out of bounds")
+            }
+        }
+        for from ["indexed-list-alias-refusal", "indexed-list-alias-assignment", "indexed-list-alias-direct-assignment", "indexed-list-alias-loop-binder"] let name {
+            let Captured refused ← capture([compiler, "emit", "-t", "rust", "--no-ir-cache", source + "/" + name + ".fab"])
+            assert refused.status ≢ 0
+            assert refused.stderr.contains("rust_indexed_list_alias_unsupported_not_yet")
+        }
+    }
+    catch err { panic err }
+}
