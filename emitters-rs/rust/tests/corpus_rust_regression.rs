@@ -169,6 +169,22 @@ fn assert_matches_record(name: &str, code: &str, run: std::process::Output) {
 }
 
 #[test]
+fn optional_boundaries_preserve_payload_and_checked_indexing() {
+    let Some((code, run)) = emit_and_run("optional-boundary.fab") else {
+        return;
+    };
+    assert_matches_record("optional-boundary.fab", &code, run);
+}
+
+#[test]
+fn optional_element_index_still_traps_when_out_of_bounds() {
+    let Some((code, run)) = emit_and_run("optional-index-trap.fab") else {
+        return;
+    };
+    assert_matches_record("optional-index-trap.fab", &code, run);
+}
+
+#[test]
 fn numeric_conversion_source_compiles_and_preserves_text_parsing() {
     let Some((code, run)) = emit_and_run("numeric-conversion-source.fab") else {
         return;

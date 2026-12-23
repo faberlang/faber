@@ -1,0 +1,93 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+enum Color { Red, Blue }
+
+fn read_number() → signed ⇥ string {
+    return 19
+}
+
+fn choose(bool missing) → signed ∪ none ⇥ string {
+    let signed ∪ none result ← when missing then null else read_number()
+    return result
+}
+
+fn already_optional() → signed ∪ none {
+    return 11
+}
+
+fn keep_option(bool missing) → signed ∪ none {
+    let signed ∪ none result ← when missing then null else already_optional()
+    return result
+}
+
+fn color(string name) → Color ∪ none {
+    switch name {
+        case "red" then return variant Color.Red
+        case "blue" then return variant Color.Blue
+        default then return null
+    }
+}
+
+fn lookup(map<string, signed> values, string key) → signed ∪ none {
+    if values.has(key) then return values[key]
+
+    return null
+}
+
+main {
+    let list<signed ∪ none> numbers ← [null, 7]
+    let signed ∪ none first ← numbers[0]
+    let signed ∪ none second ← numbers[1]
+    let list<signed> plain ← [5]
+    let signed ∪ none lifted ← plain[0]
+    let signed ∪ none selected ← when false then null else numbers[1]
+    let signed ∪ none selected_plain ← when false then null else plain[0]
+    let list<signed> ∪ none maybe_list ← [4]
+    let map<string, signed> values ← {"a": 8}
+    mut map<string, signed ∪ none> nullable ← empty
+    nullable.put("n", null)
+    nullable.put("v", 13)
+    let string key_none ← "n"
+    let string key_value ← "v"
+    let signed ∪ none map_none ← nullable[key_none]
+    let signed ∪ none map_value ← nullable[key_value]
+    console.out ⇇ "§\n"(first ⊨ none)
+    console.out ⇇ "§\n"(second ⁇ 0)
+    console.out ⇇ "§\n"(lifted ⁇ 0)
+    console.out ⇇ "§\n"(selected ⁇ 0)
+    console.out ⇇ "§\n"(selected_plain ⁇ 0)
+
+    if maybe_list ⊭ none {
+        let signed ∪ none narrowed ← maybe_list[0]
+        console.out ⇇ "§\n"(narrowed ⁇ 0)
+    }
+
+    console.out ⇇ "§\n"(lookup(values, "a") ⁇ 0)
+    console.out ⇇ "§\n"(lookup(values, "b") ⊨ none)
+    console.out ⇇ "§\n"(map_none ⊨ none)
+    console.out ⇇ "§\n"(map_value ⁇ 0)
+    console.out ⇇ "§\n"(keep_option(false) ⁇ 0)
+    console.out ⇇ "§\n"(keep_option(true) ⊨ none)
+    console.out ⇇ "§\n"(color("red") ⊭ none)
+    console.out ⇇ "§\n"(color("other") ⊨ none)
+}
+
++++ text stdout
+true
+7
+5
+7
+5
+4
+8
+true
+true
+13
+11
+true
+true
+true

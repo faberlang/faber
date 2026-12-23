@@ -227,12 +227,10 @@ pub(in crate::expr) fn option_branch_expr_produces_option(
         }
         HirExpressionKind::Call(..)
         | HirExpressionKind::MethodCall(..)
-        | HirExpressionKind::Field(_, _) => expr.ty.is_some_and(|ty| {
-            matches!(
-                type_from_id(ty, types),
-                Type::Option(_) | Type::Primitive(Primitive::None)
-            )
-        }),
+        | HirExpressionKind::Field(_, _)
+        | HirExpressionKind::Index(_, _) => {
+            super::super::expr_may_already_produce_option(codegen, expr, types)
+        }
         HirExpressionKind::Reduction { .. } => {
             super::super::expr_may_already_produce_option(codegen, expr, types)
         }
