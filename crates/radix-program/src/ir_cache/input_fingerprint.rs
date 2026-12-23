@@ -2250,13 +2250,11 @@ fn locate_library_resolution_with_home(
             LibrarySearchRootSnapshot::LibraryHome {
                 policy, root_path, ..
             } => (Path::new(root_path), *policy),
-            LibrarySearchRootSnapshot::NormaFallbackHome { root_path, .. } => {
+            LibrarySearchRootSnapshot::NormaFallbackHome { root_path, .. }
+            | LibrarySearchRootSnapshot::InTreeHome { root_path, .. } => {
                 if provider != "norma" {
                     continue;
                 }
-                (Path::new(root_path), LibraryHomePolicy::Explicit)
-            }
-            LibrarySearchRootSnapshot::InTreeHome { root_path, .. } => {
                 (Path::new(root_path), LibraryHomePolicy::Explicit)
             }
         };
@@ -2299,13 +2297,11 @@ pub(super) fn record_all_library_absent_slots(
             LibrarySearchRootSnapshot::LibraryHome {
                 policy, root_path, ..
             } => (Path::new(root_path), *policy),
-            LibrarySearchRootSnapshot::NormaFallbackHome { root_path, .. } => {
+            LibrarySearchRootSnapshot::NormaFallbackHome { root_path, .. }
+            | LibrarySearchRootSnapshot::InTreeHome { root_path, .. } => {
                 if provider != "norma" {
                     continue;
                 }
-                (Path::new(root_path), LibraryHomePolicy::Explicit)
-            }
-            LibrarySearchRootSnapshot::InTreeHome { root_path, .. } => {
                 (Path::new(root_path), LibraryHomePolicy::Explicit)
             }
         };
