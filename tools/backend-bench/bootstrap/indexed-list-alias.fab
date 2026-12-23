@@ -78,6 +78,43 @@ fn read_owner_alias(list<Bucket> buckets) → signed {
     return selected.length() + other.length()
 }
 
+fn read_owner_projection(list<Bucket> buckets) → signed {
+    let list<Bucket> other ← buckets
+    let list<signed> selected ← buckets[0].values
+    return selected.length() + other[0].values.length()
+}
+
+fn read_owner_contains(list<Bucket> buckets) → signed {
+    let list<signed> selected ← buckets[0].values
+    let bool found ← buckets[0].values.contains(3)
+    if found then return selected.length()
+    return 0
+}
+
+fn read_owner_loop(list<Bucket> buckets) → signed {
+    let list<signed> selected ← buckets[0].values
+    mut signed total ← 0
+
+    for from buckets let bucket {
+        total ← total + bucket.values.length()
+    }
+
+    return selected.length() + total
+}
+
+fn read_nested_owner_loop(list<Bucket> buckets) → signed {
+    let list<signed> selected ← buckets[0].values
+    mut signed total ← 0
+
+    for from selected {
+        for from buckets let bucket {
+            total ← total + bucket.values.length()
+        }
+    }
+
+    return selected.length() + total
+}
+
 fn read_loop(list<Bucket> buckets) → signed {
     let list<signed> selected ← buckets[0].values
     mut signed total ← 0
@@ -128,6 +165,10 @@ fn check_read_only_aliases() → void {
     let list<Bucket> buckets ← [Bucket { values ← [3, 4] }, Bucket { values ← [9] }]
     assert read_two(buckets) ≡ 5
     assert read_owner_alias(buckets) ≡ 4
+    assert read_owner_projection(buckets) ≡ 4
+    assert read_owner_contains(buckets) ≡ 2
+    assert read_owner_loop(buckets) ≡ 5
+    assert read_nested_owner_loop(buckets) ≡ 8
     assert read_loop(buckets) ≡ 7
     mut list<Bucket> mutable_buckets ← [Bucket { values ← [1, 2] }]
     assert outside_alias_lifetime(mut mutable_buckets) ≡ 2
@@ -203,7 +244,7 @@ test "Rust preserves indexed list alias behavior" only_in "rust_emitter" {
                 assert executed.stderr.contains("array index out of bounds")
             }
         }
-        for from ["indexed-list-alias-refusal", "indexed-list-alias-assignment", "indexed-list-alias-direct-assignment"] let name {
+        for from ["indexed-list-alias-refusal", "indexed-list-alias-assignment", "indexed-list-alias-direct-assignment", "indexed-list-alias-loop-binder"] let name {
             let Captured refused ← capture([compiler, "emit", "-t", "rust", "--no-ir-cache", source + "/" + name + ".fab"])
             assert refused.status ≢ 0
             assert refused.stderr.contains("rust_indexed_list_alias_unsupported_not_yet")

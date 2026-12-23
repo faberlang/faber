@@ -33,6 +33,26 @@ fn root(expr: &HirExpression) -> Option<DefId> {
     }
 }
 
+/// A known non-mutating intrinsic with a scalar result cannot expose another
+/// handle to the receiver. Unknown methods remain conservative.
+fn readonly_scalar_method(
+    types: &TypeTable,
+    receiver: &HirExpression,
+    result: &HirExpression,
+    method: &str,
+    arity: usize,
+) -> bool {
+    let Some(receiver_ty) = receiver.ty else {
+        return false;
+    };
+    let Some(result_ty) = result.ty else {
+        return false;
+    };
+    types.is_scalar_for_access_marker(result_ty)
+        && crate::intrinsics::lookup_method_for_type_id(receiver_ty, types, method, arity)
+            .is_some_and(|row| !crate::intrinsics::is_mutating_receiver(row))
+}
+
 pub(super) fn collect(
     hir: &HirModule,
     types: &TypeTable,
@@ -81,9 +101,8 @@ pub(super) fn collect(
         return (FxHashMap::default(), FxHashSet::default());
     }
 
-    // Only a direct, unmarked alias whose every use is a length observation
-    // is known not to mutate or escape the owner. All other acquisitions keep
-    // the persistent escape treatment below, including assignment RHS uses.
+    // Direct unmarked aliases may only be used through scalar observations.
+    // Other uses keep persistent escape treatment, including assignment RHS.
     struct SecondaryAliases<'a> {
         types: &'a TypeTable,
         interner: &'a Interner,
@@ -93,6 +112,27 @@ pub(super) fn collect(
         unsafe_aliases: FxHashSet<DefId>,
         closure_depth: usize,
         collecting: bool,
+    }
+    impl SecondaryAliases<'_> {
+        fn allow_read_place(&mut self, place: &HirExpression) {
+            match &place.kind {
+                HirExpressionKind::Path(id) if self.aliases.contains(id) => {
+                    self.allowed_paths.insert(place.id);
+                }
+                HirExpressionKind::Field(base, _)
+                | HirExpressionKind::Index(base, _)
+                | HirExpressionKind::Deref(base) => self.allow_read_place(base),
+                _ => {}
+            }
+        }
+
+        fn reject_place(&mut self, place: &HirExpression) {
+            if let Some(id) = root(place)
+                && self.aliases.contains(&id)
+            {
+                self.unsafe_aliases.insert(id);
+            }
+        }
     }
     impl HirVisitor for SecondaryAliases<'_> {
         fn visit_local(&mut self, local: &HirLocal) {
@@ -110,17 +150,44 @@ pub(super) fn collect(
             walk_local(self, local);
         }
 
+        fn visit_stmt(&mut self, stmt: &HirStatement) {
+            if !self.collecting
+                && let HirStatementKind::IncDec(op) = &stmt.kind
+            {
+                self.reject_place(&op.target);
+            }
+            walk_stmt(self, stmt);
+        }
+
         fn visit_expr(&mut self, expr: &HirExpression) {
             if !self.collecting {
                 if matches!(expr.kind, HirExpressionKind::Closure(..)) {
                     self.closure_depth += 1;
                 }
-                if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &expr.kind
-                    && matches!(self.interner.resolve(*method), "length" | "longitudo")
-                    && args.is_empty()
-                    && matches!(receiver.kind, HirExpressionKind::Path(id) if self.aliases.contains(&id))
+                if let HirExpressionKind::MethodCall(receiver, method, _, args, _) = &expr.kind {
+                    let name = self.interner.resolve(*method);
+                    if readonly_scalar_method(self.types, receiver, expr, name, args.len()) {
+                        self.allow_read_place(receiver);
+                    } else {
+                        self.reject_place(receiver);
+                    }
+                    for arg in args {
+                        if arg.marker == Some(radix_hir::HirArgMarker::Mut) {
+                            self.reject_place(&arg.expr);
+                        }
+                    }
+                }
+                if let HirExpressionKind::Assign(target, _) = &expr.kind {
+                    self.reject_place(target);
+                }
+                if matches!(
+                    expr.kind,
+                    HirExpressionKind::Field(..) | HirExpressionKind::Index(..)
+                ) && expr
+                    .ty
+                    .is_some_and(|ty| self.types.is_scalar_for_access_marker(ty))
                 {
-                    self.allowed_paths.insert(receiver.id);
+                    self.allow_read_place(expr);
                 }
                 if let HirExpressionKind::Path(id) = expr.kind
                     && self.aliases.contains(&id)
@@ -159,6 +226,8 @@ pub(super) fn collect(
         interner: &'a Interner,
         types: &'a TypeTable,
         owner_roots: FxHashSet<DefId>,
+        /// Element binders retain their owner's identity even in nested loops.
+        binder_owners: FxHashMap<DefId, DefId>,
         readonly_secondary_aliases: FxHashSet<DefId>,
         allowed_alias_paths: FxHashSet<HirId>,
         bad_aliases: FxHashSet<DefId>,
@@ -172,11 +241,42 @@ pub(super) fn collect(
         closure_depth: usize,
     }
     impl Uses<'_> {
+        fn owner(&self, place: &HirExpression) -> Option<DefId> {
+            let id = root(place)?;
+            self.binder_owners
+                .get(&id)
+                .copied()
+                .or_else(|| self.owner_roots.contains(&id).then_some(id))
+        }
+
+        fn class_elements(&self, iter: &HirExpression) -> bool {
+            let Some(ty) = iter.ty else {
+                return false;
+            };
+            let payload = self.types.peel_access_marker(ty).1;
+            let element = match crate::type_shape::type_from_id(payload, self.types) {
+                Type::Array(element)
+                | Type::BoundedArray { element, .. }
+                | Type::RangedArray { element, .. } => element,
+                _ => return false,
+            };
+            matches!(
+                crate::type_shape::type_from_id(element, self.types),
+                Type::Struct(_)
+            )
+        }
+
         fn mutation(&mut self, target: &HirExpression, append_field: Option<Symbol>) {
             if let Some(id) = root(target) {
-                self.owner_mutations.entry(id).or_default().push((
+                let via_binder = self.binder_owners.get(&id).copied();
+                let owner = via_binder.unwrap_or(id);
+                self.owner_mutations.entry(owner).or_default().push((
                     self.order,
-                    append_field,
+                    if via_binder.is_some() {
+                        None
+                    } else {
+                        append_field
+                    },
                     self.loop_depth > 0,
                 ));
             }
@@ -195,7 +295,7 @@ pub(super) fn collect(
                 && !self.readonly_secondary_aliases.contains(&local.def_id)
                 && let Some(init) = &local.init
                 && let Some(ty) = local.ty
-                && root(init).is_some_and(|id| self.owner_roots.contains(&id))
+                && self.owner(init).is_some()
                 && (self.types.binds_by_sharing(ty)
                     || matches!(
                         crate::type_shape::type_from_id(ty, self.types),
@@ -203,7 +303,7 @@ pub(super) fn collect(
                     ))
             {
                 self.mutation(init, None);
-                if let Some(id) = root(init)
+                if let Some(id) = self.owner(init)
                     && let Some((_, _, persistent)) = self
                         .owner_mutations
                         .get_mut(&id)
@@ -222,6 +322,35 @@ pub(super) fn collect(
         }
         fn visit_expr(&mut self, expr: &HirExpression) {
             self.order += 1;
+            let mut installed_binders = Vec::new();
+            match &expr.kind {
+                HirExpressionKind::For {
+                    mode: HirForMode::From,
+                    iter,
+                    binding,
+                    ..
+                } => {
+                    if self.class_elements(iter)
+                        && let Some(owner) = self.owner(iter)
+                    {
+                        self.binder_owners.insert(*binding, owner);
+                        installed_binders.push(*binding);
+                    }
+                }
+                HirExpressionKind::ForLockstep {
+                    sources, bindings, ..
+                } => {
+                    for (iter, (binding, _)) in sources.iter().zip(bindings) {
+                        if self.class_elements(iter)
+                            && let Some(owner) = self.owner(iter)
+                        {
+                            self.binder_owners.insert(*binding, owner);
+                            installed_binders.push(*binding);
+                        }
+                    }
+                }
+                _ => {}
+            }
             let looping = matches!(
                 expr.kind,
                 HirExpressionKind::For { .. }
@@ -243,8 +372,8 @@ pub(super) fn collect(
                     // Storing the owner in another binding can retain an alias
                     // beyond this statement, including when it occurs before
                     // the indexed alias is formed.
-                    if let HirExpressionKind::Path(id) = value.kind
-                        && self.owner_roots.contains(&id)
+                    if let HirExpressionKind::Path(_) = value.kind
+                        && let Some(id) = self.owner(value)
                     {
                         self.owner_mutations
                             .entry(id)
@@ -254,7 +383,9 @@ pub(super) fn collect(
                 }
                 HirExpressionKind::Call(_, _, args, _) => {
                     for arg in args {
-                        if arg.marker == Some(radix_hir::HirArgMarker::Mut) {
+                        if arg.marker == Some(radix_hir::HirArgMarker::Mut)
+                            || matches!(arg.expr.kind, HirExpressionKind::Path(id) if self.binder_owners.contains_key(&id))
+                        {
                             self.mutation(&arg.expr, None);
                         }
                     }
@@ -268,7 +399,9 @@ pub(super) fn collect(
                         self.allowed_alias_paths.insert(receiver.id);
                     }
                     for arg in args {
-                        if arg.marker == Some(radix_hir::HirArgMarker::Mut) {
+                        if arg.marker == Some(radix_hir::HirArgMarker::Mut)
+                            || matches!(arg.expr.kind, HirExpressionKind::Path(id) if self.binder_owners.contains_key(&id))
+                        {
                             self.mutation(&arg.expr, None);
                         }
                     }
@@ -285,7 +418,8 @@ pub(super) fn collect(
                             None
                         };
                         self.mutation(receiver, append_field);
-                    } else if !matches!(name, "length" | "longitudo") {
+                    } else if !readonly_scalar_method(self.types, receiver, expr, name, args.len())
+                    {
                         // An opaque method on an owner projection can mutate
                         // through a class receiver even without an argument marker.
                         self.mutation(receiver, None);
@@ -318,12 +452,16 @@ pub(super) fn collect(
             if self.closure_depth > 0
                 && let HirExpressionKind::Path(id) = expr.kind
             {
+                let owner = self.binder_owners.get(&id).copied().unwrap_or(id);
                 self.owner_mutations
-                    .entry(id)
+                    .entry(owner)
                     .or_default()
                     .push((self.order, None, true));
             }
             walk_expr(self, expr);
+            for binding in installed_binders {
+                self.binder_owners.remove(&binding);
+            }
             if looping {
                 self.loop_depth -= 1;
             }
@@ -337,6 +475,7 @@ pub(super) fn collect(
         interner,
         types,
         owner_roots: candidates.found.values().map(|p| p.root).collect(),
+        binder_owners: FxHashMap::default(),
         readonly_secondary_aliases: secondary.aliases,
         allowed_alias_paths: FxHashSet::default(),
         bad_aliases: FxHashSet::default(),
