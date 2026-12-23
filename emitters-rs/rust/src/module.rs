@@ -551,6 +551,9 @@ pub struct RustCodegen<'a> {
     /// Generated-name → binding type. Built with `binding_types`.
     binding_types_by_name: RefCell<FxHashMap<String, TypeId>>,
 
+    /// Text iteration binders emit Rust `char`, not bounded-text storage.
+    scalar_char_binders: OnceCell<FxHashSet<DefId>>,
+
     /// Active read-region bindings during fast-body/variant emission:
     /// tensor root definition -> (variable, dims, access form).
     read_region_bindings: RefCell<FxHashMap<DefId, ReadRegionBinding>>,
@@ -997,6 +1000,7 @@ impl<'a> RustCodegen<'a> {
             carried_counter: Cell::new(0),
             binding_types: RefCell::new(FxHashMap::default()),
             binding_types_by_name: RefCell::new(FxHashMap::default()),
+            scalar_char_binders: OnceCell::new(),
             local_inits: crate::expr::LocalInits::collect(hir, types),
             read_region_bindings: RefCell::new(FxHashMap::default()),
             read_region_variants: RefCell::new(Vec::new()),
@@ -1442,6 +1446,54 @@ impl<'a> RustCodegen<'a> {
     /// The module's HIR.
     pub(crate) fn hir(&self) -> &'a HirModule {
         self.hir
+    }
+
+    pub(super) fn is_scalar_char_binder(&self, def: DefId, types: &TypeTable) -> bool {
+        self.scalar_char_binders
+            .get_or_init(|| {
+                struct Find<'a> {
+                    types: &'a TypeTable,
+                    binders: FxHashSet<DefId>,
+                }
+                impl radix_hir::visit::HirVisitor for Find<'_> {
+                    fn visit_expr(&mut self, expr: &HirExpression) {
+                        if let HirExpressionKind::For {
+                            mode: radix_hir::HirForMode::From,
+                            binding,
+                            iter,
+                            ..
+                        } = &expr.kind
+                            && iter.ty.is_some_and(|ty| {
+                                let source = crate::type_shape::type_from_id(ty, self.types);
+                                let source = match source {
+                                    Type::Ref(_, inner) => {
+                                        crate::type_shape::type_from_id(inner, self.types)
+                                    }
+                                    other => other,
+                                };
+                                matches!(
+                                    source,
+                                    Type::Primitive(
+                                        radix_types::Primitive::String
+                                            | radix_types::Primitive::Ascii
+                                    ) | Type::BoundedString { .. }
+                                        | Type::BoundedAscii { .. }
+                                )
+                            })
+                        {
+                            self.binders.insert(*binding);
+                        }
+                        radix_hir::visit::walk_expr(self, expr);
+                    }
+                }
+                let mut finder = Find {
+                    types,
+                    binders: FxHashSet::default(),
+                };
+                finder.visit_program(self.hir);
+                finder.binders
+            })
+            .contains(&def)
     }
 
     /// Whether the top-level item owning `def_id` carries an explicit
@@ -2952,6 +3004,16 @@ impl<'a> RustCodegen<'a> {
             alias_needs_shared_storage || has_read_modify_write_map_store(self.hir, types);
         self.shared_collection_handles.set(Some(enabled));
         enabled
+    }
+
+    /// Query the same binding-backed carrier decision used during emission.
+    /// A fresh planning codegen has not yet installed these facts.
+    pub(crate) fn shared_collection_requirement(&self, hir: &HirModule, types: &TypeTable) -> bool {
+        let (binding_types, binding_param_modes) = self.collect_binding_facts(hir, types);
+        self.binding_types.replace(binding_types);
+        self.binding_param_modes.replace(binding_param_modes);
+        self.shared_collection_handles.set(None);
+        self.uses_shared_collection_handles()
     }
 
     /// True when this binding is an explicit `mut` place alias. Its bind
@@ -5421,6 +5483,13 @@ pub struct ModuleGenerationRequest<'a> {
 pub fn generate_with_library_registry_test_selection_and_imports(
     request: ModuleGenerationRequest<'_>,
 ) -> Result<RustOutput, CodegenError> {
+    generate_with_package_shared_collections(request, false)
+}
+
+pub(crate) fn generate_with_package_shared_collections(
+    request: ModuleGenerationRequest<'_>,
+    force_shared_collections: bool,
+) -> Result<RustOutput, CodegenError> {
     let ModuleGenerationRequest {
         hir,
         types,
@@ -5452,6 +5521,9 @@ pub fn generate_with_library_registry_test_selection_and_imports(
         test_selection,
         Some(types),
     );
+    if force_shared_collections {
+        codegen.shared_collection_handles.set(Some(true));
+    }
     if let Some(count) = host_worker_count {
         codegen.set_host_worker_count(count);
     }

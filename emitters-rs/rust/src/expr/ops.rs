@@ -879,9 +879,10 @@ pub(super) fn generate_nil_shape_equality_with_emitter(
 }
 
 fn membership_method_for_type(ty: Option<TypeId>, types: &TypeTable) -> &'static str {
-    match ty.map(|id| type_from_id(id, types)) {
-        Some(Type::Map(_, _)) => "contains_key",
-        _ => "contains",
+    if ty.is_some_and(|id| crate::type_shape::type_id_is_map(id, types)) {
+        "contains_key"
+    } else {
+        "contains"
     }
 }
 
@@ -890,6 +891,21 @@ fn generate_between_expr_with_emitter(
     lhs: &HirExpression,
     rhs: &HirExpression,
 ) -> Result<(), CodegenError> {
+    if emitter.codegen.uses_shared_collection_handles()
+        && matches!(rhs.kind, HirExpressionKind::Field(..))
+        && let Some(Type::Map(key_ty, _)) = rhs.ty.map(|ty| type_from_id(ty, emitter.types))
+    {
+        // The collection is evaluated before the key. Capture its handle
+        // without borrowing the RefCell until key evaluation has completed.
+        emitter.writer.write("({ let __map = (");
+        super::generate_postfix_receiver(emitter, rhs)?;
+        emitter.writer.write(").clone(); let __key = (");
+        emitter.expr_as_type(lhs, key_ty)?;
+        emitter
+            .writer
+            .write(").clone(); let __result = __map.borrow().contains_key(&__key); __result })");
+        return Ok(());
+    }
     emitter.writer.write("(");
     emitter.generate_narrowed_use(rhs)?;
     let membership_method = membership_method_for_type(rhs.ty, emitter.types);
@@ -3273,6 +3289,16 @@ fn numeric_value_equality_join_width(
         lhs.ty
             .and_then(|ty| effective_width(types, ty))
             .unwrap_or(NumericWidth::U32)
+    } else if [lhs, rhs].iter().all(|expr| {
+        expr.ty
+            .and_then(|ty| effective_width(types, ty))
+            .is_some_and(|width| {
+                width.is_unsigned_int() && width.int_bit_width().is_some_and(|bits| bits <= 64)
+            })
+    }) {
+        // Every value in these unsigned domains fits u64. An i64 join would
+        // reinterpret the high bit and reverse ordering across 2^63.
+        NumericWidth::U64
     } else {
         NumericWidth::I64
     }
@@ -4412,6 +4438,7 @@ pub(super) fn generate_conversion_assign_expr_with_emitter(
     target: &HirExpression,
     source: &HirExpression,
     recovery: Option<&HirExpression>,
+    params: &[radix_lexer::Symbol],
 ) -> Result<(), CodegenError> {
     let target_ty = dest_ty.or_else(|| expr_resolved_type(emitter, target));
     let Some(target_ty) = target_ty else {
@@ -4426,7 +4453,7 @@ pub(super) fn generate_conversion_assign_expr_with_emitter(
             emitter,
             source,
             &conversion_target,
-            &[],
+            params,
             recovery,
             Some(target_ty),
         )
@@ -4489,6 +4516,7 @@ pub(super) fn generate_conversion_assign_expr_with_emitter(
         target: inner_target,
         source: inner_source,
         recovery: inner_recovery,
+        params: inner_params,
         ..
     } = &source.kind
     {
@@ -4499,6 +4527,7 @@ pub(super) fn generate_conversion_assign_expr_with_emitter(
             inner_target,
             inner_source,
             inner_recovery.as_deref(),
+            inner_params,
         )?;
         emitter.writer.write("; ");
         write_assignment_place(emitter, target)?;
@@ -4517,7 +4546,7 @@ pub(super) fn generate_conversion_assign_expr_with_emitter(
                 emitter,
                 inner_target,
                 &conversion_target,
-                &[],
+                params,
                 recovery,
                 Some(target_ty),
             )?;

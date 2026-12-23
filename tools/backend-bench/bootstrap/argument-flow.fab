@@ -1,0 +1,65 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Indexed reads across list mutation}
+The loop fixes its initial length but re-reads each source element immediately
+before using it. The destination can be the same list as the source. These
+checks cover disjoint lists, self-append, and a later source element modified
+between iterations, guarding the block-merging implementation's read order.
+
++++ faber
+class Bucket {
+    mut list<signed> values
+}
+
+class Graph {
+    mut list<Bucket> buckets
+}
+
+fn append_all(mut Graph graph, signed source, signed destination) → void {
+    for exclusive graph.buckets[source].values.length() let index {
+        let signed item ← graph.buckets[source].values[index]
+        graph.buckets[destination].values.append(item)
+    }
+}
+
+fn append_and_change(mut Graph graph, signed source, signed destination) → void {
+    for exclusive graph.buckets[source].values.length() let index {
+        let signed item ← graph.buckets[source].values[index]
+
+        if index ≡ 0 {
+            graph.buckets[source].values[1] ← 7
+        }
+
+        graph.buckets[destination].values.append(item)
+    }
+}
+
+@ public
+fn verify() → void {
+    mut Graph graph ← Graph { buckets ← [Bucket { values ← [3, 4] }, Bucket { values ← [9] }] }
+    append_all(mut graph, 0, 1)
+    assert graph.buckets[0].values.length() ≡ 2
+    assert graph.buckets[1].values.length() ≡ 3
+    assert graph.buckets[1].values[1] ≡ 3 and graph.buckets[1].values[2] ≡ 4
+    append_all(mut graph, 0, 0)
+    assert graph.buckets[0].values.length() ≡ 4
+    assert graph.buckets[0].values[2] ≡ 3 and graph.buckets[0].values[3] ≡ 4
+
+    mut Graph changed ← Graph { buckets ← [Bucket { values ← [3, 4] }, Bucket { values ← [] }] }
+    append_and_change(mut changed, 0, 1)
+    assert changed.buckets[1].values.length() ≡ 2
+    assert changed.buckets[1].values[0] ≡ 3 and changed.buckets[1].values[1] ≡ 7
+}
+
+main {
+    verify()
+}
+
++++ faber test
+import from "./argument-flow" let probe
+
+test "indexed iteration preserves length and live later reads" {
+    probe.verify()
+}

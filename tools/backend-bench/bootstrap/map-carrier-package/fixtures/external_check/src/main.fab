@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This program requires shared sibling maps while passing one to an external
+provider. The Rust emitter must refuse rather than silently change that ABI.
+
++++ faber
+import from "./map-carriers" let cases
+
+main {
+    let _ plan ← cases.make_plan()
+    assert cases.external_check(plan, "x")
+}

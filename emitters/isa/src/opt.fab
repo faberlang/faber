@@ -9,6 +9,9 @@ addition rewrite checks loop structure and value bounds before changing a body.
 The rewrite resolves the loop block through its stable index when needed while
 it inspects and updates the surrounding function; this keeps each access tied
 to the same block without retaining an alias across other block accesses.
+Block merging fixes the successor instruction count before walking it and
+copies each current instruction before appending to the predecessor. This keeps
+reads live while avoiding a long-lived borrow across the append.
 
 +++ faber
 # ISA-neutral Schema-1 LIR optimizer, non-escaping StackSlot promotion,
@@ -1084,7 +1087,6 @@ fn merge_single_pred_blocks(mut lir.LirFunc f) → bool {
         if pi ≺ 0 then break
 
         any_changed ← true
-        let list<lir.LirInst> succ_insts ← f.blocks[si].insts
         let string s_top ← f.blocks[si].term_op
         let string s_tcond ← f.blocks[si].term_cond
         let string s_tt1 ← f.blocks[si].term_t1
@@ -1096,8 +1098,9 @@ fn merge_single_pred_blocks(mut lir.LirFunc f) → bool {
         let string s_tkind ← f.blocks[si].term_trap_kind
         let signed s_tsite ← f.blocks[si].term_trap_site
 
-        for from succ_insts let inst {
-            f.blocks[pi].insts.append(lir.clone_inst(inst))
+        for exclusive f.blocks[si].insts.length() let ii {
+            let lir.LirInst inst ← lir.clone_inst(f.blocks[si].insts[ii])
+            f.blocks[pi].insts.append(inst)
         }
 
         f.blocks[pi].term_op ← s_top

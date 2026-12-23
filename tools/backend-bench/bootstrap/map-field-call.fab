@@ -1,0 +1,116 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A same-module function reads a map passed from a class field. A read-modify-write
+on a map enables the shared collection carrier used by the Rust emitter. The
+field call must lend the map carrier expected by the callee, while a local map,
+a scalar field, and a list field retain their own calling conventions. Both the
+Faber tests and the compiled entry check actual results. The opt-in rust_codegen
+test uses explicit FIELD_REG_SOURCE and FIELD_REG_PLAIN_SOURCE paths alongside
+MAP_REG_COMPILER, MAP_REG_RLIB, MAP_REG_DEPS, and MAP_REG_DIR.
+
++++ faber
+class Holder {
+    mut map<string, signed> values
+    let signed number
+    let list<signed> items
+}
+
+class Wrapper {
+    let Holder inner
+}
+
+class PlainHolder {
+    let map<string, signed> values
+    let map<string, signed> ∪ none maybe
+}
+
+fn map_value(map<string, signed> entries) → signed {
+    return entries["alpha"]
+}
+
+fn map_value_ref(ref map<string, signed> entries) → signed {
+    return entries["alpha"]
+}
+
+fn has_optional(map<string, signed> ∪ none entries) → bool {
+    return entries ≢ null
+}
+
+fn scalar_value(signed number) → signed {
+    return number
+}
+
+fn list_length(ref list<signed> items) → signed {
+    return items.length()
+}
+
+@ public
+fn exercise() → bool {
+    mut map<string, signed> values ← { "alpha": 1 }
+    values["alpha"] ← values["alpha"] + 1
+    let Holder holder ← Holder { values ← values, number ← 17, items ← [2, 4] }
+    let Wrapper wrapper ← Wrapper { inner ← holder }
+    let PlainHolder direct ← PlainHolder { values ← values, maybe ← values }
+
+    return map_value(holder.values) ≡ 2 and map_value(wrapper.inner.values) ≡ 2 and map_value(direct.values) ≡ 2 and map_value_ref(ref holder.values) ≡ 2 and has_optional(direct.maybe) and map_value(values) ≡ 2 and scalar_value(holder.number) ≡ 17 and list_length(ref holder.items) ≡ 2
+}
+
+main {
+    if ¬ exercise() {
+        panic "borrowed map field call mismatch"
+    }
+}
+
++++ faber test
+import from "./map-field-call" let subject
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+fn required_path(string key) → string {
+    let string path ↤ (process.read_env(key)) ⊥ ""
+
+    if ¬ path.starts_with("/") then panic "§ must be an absolute path"(key)
+
+    return path
+}
+
+fn run_checked(list<string> args) → void {
+    let _ result ← process.capture(args) ⊥ null
+    let signed status ↤ (value.get(result, "status")) ⊥ -1
+    let string stderr ↤ (value.get(result, "stderr")) ⊥ ""
+
+    if status ≢ 0 then panic "§ exited §: §"(args[0], status, stderr)
+}
+
+fn compile_and_run(string compiler, string source, string runtime, string deps, string root) → void {
+    mut string dir ← ""
+
+    do { dir ← fs.create_temp_dir(root, "map-field-call-") }
+    catch err { panic "cannot create Rust regression directory" }
+
+    let string generated ← "§/probe.rs"(dir)
+    let string binary ← "§/probe"(dir)
+    run_checked([compiler, "emit", "--target", "rust", source, "-o", generated])
+    run_checked(["rustc", "--edition", "2024", generated, "--extern", "faber=§"(runtime), "-L", "dependency=§"(deps), "-o", binary])
+    run_checked([binary])
+}
+
+describe "borrowed map field call" {
+    test "same-module callee sees the original map carrier" {
+        assert subject.exercise()
+    }
+
+    test "rust emitter handles shared and ordinary map fields" only_in "rust_codegen" {
+        let string compiler ← required_path("MAP_REG_COMPILER")
+        let string source ← required_path("FIELD_REG_SOURCE")
+        let string plain ← required_path("FIELD_REG_PLAIN_SOURCE")
+        let string runtime ← required_path("MAP_REG_RLIB")
+        let string deps ← required_path("MAP_REG_DEPS")
+        let string root ← required_path("MAP_REG_DIR")
+        compile_and_run(compiler, source, runtime, deps, root)
+        compile_and_run(compiler, plain, runtime, deps, root)
+    }
+}

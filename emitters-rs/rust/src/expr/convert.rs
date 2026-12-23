@@ -724,6 +724,16 @@ fn generate_conversion_routes_unrounded(
         );
     }
 
+    // Loop binders and scalar text indexes use Rust `char`; a bounded-text
+    // storage slot with the same HIR type instead uses a runtime wrapper.
+    if matches!(target_resolved, Type::Primitive(Primitive::String))
+        && super::is_scalar_char_carrier(emitter, source)
+    {
+        super::generate_postfix_receiver(emitter, source)?;
+        emitter.writer.write(".to_string()");
+        return Ok(());
+    }
+
     // D10.6: `littera` text rows and the `code` hint.
     if let Some(source_resolved) = source_ty
         && character::try_emit_character_conversion(

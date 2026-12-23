@@ -1,0 +1,24 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A consumer reads a map field owned by a module with shared map storage.
+
++++ faber
+import from "./map-carrier-model" let model
+
+@ public
+fn read(model.AllocPlan p, string k) → signed {
+    if k ∈ p.slot_load_alias then return p.slot_load_alias[k]
+
+    return -1
+}
+
++++ faber test
+import from "./map-carriers-read" let cases
+import from "./map-carrier-model" let model
+test "reads present and absent keys" {
+    let model.AllocPlan p ← model.AllocPlan { slot_load_alias ← { "x": 4 } }
+    assert cases.read(p, "x") ≡ 4
+    assert cases.read(p, "missing") ≡ -1
+}

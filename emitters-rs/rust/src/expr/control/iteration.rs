@@ -1877,7 +1877,19 @@ fn generate_for_iter_source_with_emitter(
     // iteration binds `littera` (D10.1): one Rust `char` per Unicode scalar,
     // the same snapshot walk as `s.cursor()`, with no non-ASCII trap.
     if matches!(mode, HirForMode::From) {
-        match iter.ty.map(|ty| type_from_id(ty, emitter.types)) {
+        let iter_ty = iter.ty.map(|ty| type_from_id(ty, emitter.types));
+        let iter_ty = match iter_ty {
+            Some(Type::Ref(_, inner))
+                if matches!(
+                    type_from_id(inner, emitter.types),
+                    Type::Primitive(Primitive::String | Primitive::Ascii)
+                ) =>
+            {
+                Some(type_from_id(inner, emitter.types))
+            }
+            other => other,
+        };
+        match iter_ty {
             Some(Type::Primitive(kind @ (Primitive::String | Primitive::Ascii))) => {
                 let ascii = matches!(kind, Primitive::Ascii);
                 emitter.writer.write("(");
@@ -2749,6 +2761,22 @@ fn generate_scalar_buffer_for_expr_with_emitter(
             ) =>
         {
             ".iter().copied()"
+        }
+        Some(Type::Ref(_, inner))
+            if matches!(
+                type_from_id(inner, emitter.types),
+                Type::BoundedAscii { .. }
+            ) =>
+        {
+            ".as_bytes().iter().map(|b| char::from(*b))"
+        }
+        Some(Type::Ref(_, inner))
+            if matches!(
+                type_from_id(inner, emitter.types),
+                Type::BoundedString { .. }
+            ) =>
+        {
+            ".as_scalars().iter().copied()"
         }
         Some(Type::BoundedBytes { .. }) => ".as_bytes().iter().copied()",
         Some(Type::BoundedAscii { .. }) => ".as_bytes().iter().map(|b| char::from(*b))",

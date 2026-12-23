@@ -1,0 +1,129 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A consumer reads and writes a map field declared in another module whose map
+aliases share identity. A separate local map covers the ordinary carrier path.
+
++++ faber
+import from "./map-carrier-model" let model
+
+class OrderTrace {
+    mut signed value
+}
+
+fn ordered_receiver(mut OrderTrace trace) → model.AllocPlan {
+    trace.value ← trace.value * 10 + 1
+    return model.AllocPlan { slot_load_alias ← { "x": 7 } }
+}
+
+fn ordered_key(mut OrderTrace trace, string key) → string {
+    trace.value ← trace.value * 10 + 2
+    return key
+}
+
+@ public
+fn membership_order(bool negated) → signed {
+    mut OrderTrace trace ← OrderTrace { value ← 0 }
+
+    if negated {
+        if ordered_key(mut trace, "missing") ∉ ordered_receiver(mut trace).slot_load_alias then return trace.value
+    }
+    else {
+        if ordered_key(mut trace, "x") ∈ ordered_receiver(mut trace).slot_load_alias then return trace.value
+    }
+
+    return -1
+}
+
+@ public
+fn make_plan() → model.AllocPlan {
+    return model.AllocPlan { slot_load_alias ← { "x": 7 } }
+}
+
+@ public
+fn field_lookup(model.AllocPlan plan, string key) → signed {
+    if key ∈ plan.slot_load_alias then return plan.slot_load_alias[key]
+
+    return -1
+}
+
+@ public
+fn field_required(model.AllocPlan plan, string key) → signed {
+    return plan.slot_load_alias[key]
+}
+
+@ public
+fn field_mutate(mut model.AllocPlan plan, string key) → signed {
+    plan.slot_load_alias[key] ← plan.slot_load_alias[key] + 1
+    return plan.slot_load_alias[key]
+}
+
+fn changing_key(mut model.AllocPlan plan) → string {
+    let string key ← "x"
+    plan.slot_load_alias[key] ← 11
+    return "x"
+}
+
+@ public
+fn field_lookup_after_key_mutation(mut model.AllocPlan plan) → signed {
+    return plan.slot_load_alias[changing_key(mut plan)]
+}
+
+@ public
+fn field_contains_after_key_mutation(mut model.AllocPlan plan) → bool {
+    return changing_key(mut plan) ∈ plan.slot_load_alias
+}
+
+@ public
+fn field_has_after_key_mutation(mut model.AllocPlan plan) → bool {
+    return plan.slot_load_alias.has(changing_key(mut plan))
+}
+
+@ public
+fn ordinary_lookup(string key) → signed {
+    let map<string, signed> values ← { "x": 4 }
+
+    if key ∈ values then return values[key]
+
+    return -1
+}
+
+@ public
+fn returned_map_lookup(string key) → signed {
+    let map<string, signed> values ← model.returned_map()
+
+    if key ∈ values then return values[key]
+
+    return -1
+}
+
+@ public
+fn map_argument(string key) → signed {
+    mut map<string, signed> values ← { "x": 4 }
+    model.bump_map(mut values, key)
+    return values[key]
+}
+
++++ faber test
+import from "./map-carriers" let cases
+import from "./map-carrier-model" let model
+
+test "map field and shared alias" {
+    mut model.AllocPlan plan ← cases.make_plan()
+    assert cases.field_lookup(plan, "x") ≡ 7
+    assert cases.field_lookup(plan, "missing") ≡ -1
+    assert cases.field_mutate(mut plan, "x") ≡ 8
+    assert cases.field_lookup(plan, "x") ≡ 8
+    assert cases.field_lookup_after_key_mutation(mut plan) ≡ 11
+    assert cases.field_contains_after_key_mutation(mut plan)
+    assert cases.field_has_after_key_mutation(mut plan)
+    assert model.alias_roundtrip() ≡ 5
+    assert cases.ordinary_lookup("x") ≡ 4
+    assert cases.ordinary_lookup("missing") ≡ -1
+    assert cases.returned_map_lookup("x") ≡ 5
+    assert cases.returned_map_lookup("missing") ≡ -1
+    assert cases.map_argument("x") ≡ 5
+    assert cases.membership_order(false) ≡ 12
+    assert cases.membership_order(true) ≡ 12
+}

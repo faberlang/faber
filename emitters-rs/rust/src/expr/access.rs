@@ -1245,6 +1245,44 @@ pub(super) fn generate_index_expr_with_emitter(
 
     // Plain tabula: get + expect traps on missing key (not Index panic alone).
     if let Some(Type::Map(key_ty, _)) = object_ty {
+        if emitter.codegen.uses_shared_collection_handles()
+            && matches!(object.kind, HirExpressionKind::Field(..))
+            && !super::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, object)
+        {
+            // Capture the receiver first, evaluate the key next, and borrow
+            // the map only after key evaluation. The key can mutate the map.
+            emitter.writer.write("({ let __map = (");
+            super::generate_postfix_receiver(emitter, object)?;
+            emitter.writer.write(").clone(); let __key = ");
+            let text_literal = matches!(
+                type_from_id(key_ty, emitter.types),
+                Type::Primitive(Primitive::String)
+            ) && matches!(
+                index.kind,
+                HirExpressionKind::Literal(HirLiteral::String(_))
+            );
+            if text_literal {
+                emitter.expr_as_type(index, key_ty)?;
+            } else {
+                emitter.writer.write("&(");
+                emitter.expr(index)?;
+                emitter.writer.write(")");
+            }
+            emitter.writer.write("; let __value = ");
+            emitter.writer.write(&trap_form::some_open());
+            emitter.writer.write("__map.borrow().get(");
+            if text_literal {
+                emitter.writer.write("&__key");
+            } else {
+                emitter.writer.write("__key");
+            }
+            emitter.writer.write(").cloned()");
+            emitter
+                .writer
+                .write(&trap_form::some_close(TrapKind::LedgerKey));
+            emitter.writer.write("; __value })");
+            return Ok(());
+        }
         emitter.writer.write(&trap_form::some_open());
         emitter.generate_narrowed_use(object)?;
         emitter.writer.write(".get(");

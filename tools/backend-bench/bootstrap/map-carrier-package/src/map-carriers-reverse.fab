@@ -1,0 +1,32 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A shared-map consumer must retain the plain map carrier selected by the
+imported owner. Both a fresh field initializer and read-modify-write are
+checked alongside a local shared alias.
+
++++ faber
+import from "./map-carrier-plain" let model
+
+@ public
+fn reverse() → signed {
+    let string key ← "x"
+    mut map<string, signed> values ← { "x": 2 }
+    mut map<string, signed> alias ← values
+    alias[key] ← alias[key] + 1
+    mut model.PlainPlan plan ← model.PlainPlan { slots ← { "x": 7 } }
+
+    if key ∈ plan.slots {
+        plan.slots[key] ← plan.slots[key] + 1
+    }
+
+    return plan.slots[key] + values[key]
+}
+
++++ faber test
+import from "./map-carriers-reverse" let cases
+
+test "plain imported field in shared consumer" {
+    assert cases.reverse() ≡ 11
+}

@@ -1,0 +1,12 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A public nominal type used through a reexporting provider.
+
++++ faber
+@ public
+union Problem {
+    Bad { signed code },
+    Empty
+}

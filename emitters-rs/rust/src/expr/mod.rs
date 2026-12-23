@@ -1735,6 +1735,7 @@ fn generate_expr_with_emitter_inner(
             target,
             source,
             recovery,
+            params,
             ..
         } => {
             // `target ↤ source` — the destination type is the place's resolved
@@ -1746,6 +1747,7 @@ fn generate_expr_with_emitter_inner(
                 target,
                 source,
                 recovery.as_deref(),
+                params,
             )?;
         }
 
@@ -4055,40 +4057,41 @@ fn generate_expr_as_type(
         // `format!` stay on the untyped path where `&str` is correct.
         if use_site_ownership(emitter, expr) == UseSiteOwnership::BorrowedText {
             write_owned_text_suffix(emitter.writer);
+        } else if is_scalar_char_carrier(emitter, expr) {
+            emitter.writer.write(".to_string()");
         } else if ascii_source_ty(emitter, expr)
             .is_some_and(|ty| emitter.types.ascii_payload_widens_to_textus(ty))
         {
-            emitter.writer.write(".to_textus()");
-        } else if text_scalar_index_is_ascii_carrier(emitter, expr) {
-            // WHY: `s[i]` of a `textus` is typed `ascii<1>` by semantic but
-            // repainted with the expected `textus` cell type, so the check
-            // above cannot see it; the emitted carrier is still
-            // `faber::Ascii` (`Ascii::from_char`) and widens here.
             emitter.writer.write(".to_textus()");
         }
     }
     Ok(())
 }
 
-/// Whether `expr` is a scalar `textus` index (`s[i]`, not a range window),
-/// which `generate_textus_index_expr` emits as a `faber::Ascii` carrier.
-fn text_scalar_index_is_ascii_carrier(emitter: &ExprEmitter<'_, '_>, expr: &HirExpression) -> bool {
-    let HirExpressionKind::Index(object, index) = &expr.kind else {
-        return false;
-    };
-    !matches!(index.kind, HirExpressionKind::Range { .. })
-        && !index
-            .ty
-            .is_some_and(|ty| matches!(type_from_id(ty, emitter.types), Type::Range(..)))
-        && object.ty.is_some_and(|ty| {
-            // A marked parameter (`own string s`, `copy string s`) carries its
-            // access marker on the type; the payload is the text.
-            let (_, payload) = emitter.types.peel_access_marker(ty);
-            matches!(
-                type_from_id(payload, emitter.types),
-                Type::Primitive(Primitive::String)
-            )
-        })
+/// Scalar text indexes and plain text-loop binders emit Rust `char`, even
+/// though their HIR type is also used by stored bounded text wrappers.
+fn is_scalar_char_carrier(emitter: &ExprEmitter<'_, '_>, expr: &HirExpression) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Index(object, index) => {
+            !matches!(index.kind, HirExpressionKind::Range { .. })
+                && !index
+                    .ty
+                    .is_some_and(|ty| matches!(type_from_id(ty, emitter.types), Type::Range(..)))
+                && object.ty.is_some_and(|ty| {
+                    let (_, payload) = emitter.types.peel_access_marker(ty);
+                    matches!(
+                        type_from_id(payload, emitter.types),
+                        Type::Primitive(Primitive::String | Primitive::Ascii)
+                            | Type::BoundedString { .. }
+                            | Type::BoundedAscii { .. }
+                    )
+                })
+        }
+        HirExpressionKind::Path(def_id) => emitter
+            .codegen
+            .is_scalar_char_binder(*def_id, emitter.types),
+        _ => false,
+    }
 }
 
 /// A JSON object literal ascribed to `tabula<K, V>`: a real map constant, in a

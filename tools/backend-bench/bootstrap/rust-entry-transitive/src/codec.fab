@@ -1,0 +1,36 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This sibling exports a producer-owned signature that mentions a nominal type
+from another provider. The importer must use its own resolved type identity.
+
++++ faber
+import from "norma:sexp"
+
+@ public
+fn decode(string doc) → sexp.Tree ⇥ string {
+    do {
+        return sexp.parse(doc)
+    }
+    catch err {
+        throw "bad"
+    }
+}
+
+@ public
+fn validate(sexp.Tree tree) → void ⇥ string {
+    if tree.nodes.length() ≡ 0 then throw "empty"
+}
+
++++ faber test
+
+describe "tree validation" {
+    test "accepts a parsed tree" {
+        do {
+            let _ tree ← decode("(ok)")
+            validate(tree)
+        }
+        catch err { panic err }
+    }
+}
