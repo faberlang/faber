@@ -40,6 +40,8 @@ mod fs_lock;
 pub mod http;
 /// Host snapshots for `machina:specimen`: cached replay or wait-bounded macOS collection.
 pub mod machine;
+/// Host-installed device capability provider and neutral carrier.
+pub mod machine_capability;
 /// Child processes, environment reads, working directory, and program argv for `processus:*`.
 /// Process exit belongs to the host adapter rather than this module's route dispatcher.
 pub mod process;
@@ -192,6 +194,7 @@ pub fn reset_execution_state() {
     fs::reset_readers();
     http::reset_handles();
     machine::reset_previous();
+    machine_capability::reset();
     websocket::reset_handles();
     db::reset_handles();
 }

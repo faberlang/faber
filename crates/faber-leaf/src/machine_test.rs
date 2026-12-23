@@ -787,3 +787,94 @@ fn newer_generation_with_older_timestamp_preserves_cache() {
     };
     assert_eq!(field(memory, "used_bytes"), &Reply::Int(222));
 }
+
+#[test]
+fn capability_provider_and_reset() {
+    use crate::machine_capability::{
+        CapabilityBackend as B, CapabilityDevice, CapabilityReport, install_capability_provider,
+    };
+    let _guard = crate::test_support::handle_table_guard();
+    crate::reset_execution_state();
+    let get = || {
+        crate::serve("faber:machine/capability", &[])
+            .unwrap()
+            .unwrap()
+    };
+    let missing = get();
+    let Reply::Map(fields) = &missing else {
+        panic!("report")
+    };
+    let Reply::List(rows) = field(fields, "backends") else {
+        panic!("backends")
+    };
+    assert_eq!(rows.len(), 4);
+    for row in rows {
+        let Reply::Map(fields) = row else {
+            panic!("backend")
+        };
+        assert_eq!(
+            field(fields, "unavailable"),
+            &Reply::Str("no capability provider installed".into())
+        );
+        assert_eq!(field(fields, "devices"), &Reply::List(vec![]));
+    }
+    install_capability_provider(std::sync::Arc::new(|| CapabilityReport {
+        cpu: B::Unavailable("not registered".into()),
+        metal: B::Unavailable("not registered".into()),
+        cuda: B::Devices(vec![CapabilityDevice {
+            ordinal: 2,
+            device_model: Some("test".into()),
+            unified_memory: false,
+            api_total_bytes: 1024,
+            available_bytes: None,
+            degraded: Some("probe warning".into()),
+            active: None,
+            compute_major: 9,
+            compute_minor: 0,
+            sm_count: 1,
+            max_threads_per_workgroup: 32,
+            workgroup_shared_memory_min_bytes: 1,
+            workgroup_shared_memory_max_bytes: 2,
+            collective_width: 32,
+            dtype_surface: vec!["f32".into()],
+            probe: "fake".into(),
+            tool_versions: "test".into(),
+        }]),
+        amd: B::Unavailable("failed".into()),
+    }));
+    let reply = get();
+    let Reply::Map(fields) = &reply else {
+        panic!("report")
+    };
+    let Reply::List(rows) = field(fields, "backends") else {
+        panic!("backends")
+    };
+    let Reply::Map(cuda) = &rows[2] else {
+        panic!("cuda")
+    };
+    let Reply::List(devices) = field(cuda, "devices") else {
+        panic!("devices")
+    };
+    let Reply::Map(device) = &devices[0] else {
+        panic!("device")
+    };
+    assert_eq!(field(device, "unified_memory"), &Reply::Bool(false));
+    assert_eq!(field(device, "health"), &Reply::Str("degraded".into()));
+    assert_eq!(
+        field(device, "health_reason"),
+        &Reply::Str("probe warning".into())
+    );
+    assert_eq!(field(device, "active"), &Reply::Nil);
+    let Reply::Map(memory) = field(device, "memory") else {
+        panic!("memory")
+    };
+    assert_eq!(field(memory, "available_bytes"), &Reply::Nil);
+    assert_eq!(field(memory, "api_total_bytes"), &Reply::Int(1024));
+    assert!(
+        crate::serve("machina:capability", &[Arg::Int(1)])
+            .unwrap()
+            .is_err()
+    );
+    crate::reset_execution_state();
+    assert_eq!(get(), missing);
+}
