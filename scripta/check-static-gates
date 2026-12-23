@@ -72,9 +72,9 @@
 # | check-open-core-boundary(-test.py)| yes               | crates/ public set vs committed private-reference budget; needs Python 3.11+ |
 # | check-planning-hygiene(-test.py)  | yes               | exported file set vs committed private-planning-citation budget; needs Python 3.11+ |
 # | check-export-module-gates(-test.py) | yes            | exported files never declare a module the export omits; needs Python 3.11+ |
-# | check-fab-crates(-test.py)        | yes               | crates/*-fab invariants: pure std rt-core, crate DAG, header, target-neutrality, public-export parity; needs Python 3.11+ |
-# | check-fab-crates-lower-test.py    | yes (stub faber)  | fixture test for the crates/*-fab MIR lowering gate |
-# | regen-fab-crates-test.py          | yes (stub faber)  | fixture test for the crates/*-fab regeneration & --check helper |
+# | check-fab-crates(-test.py)        | yes               | native/ + crates/*-fab invariants: retired rt-core, faber-rt-rust DAG, Stage-0 wrapper, no .rs under native/, target-neutrality, public-export parity; needs Python 3.11+ |
+# | check-fab-crates-lower-test.py    | yes (stub faber)  | fixture test for the native/<name> MIR lowering gate |
+# | regen-fab-crates-test.py          | yes (stub faber)  | fixture test for the native/<name> regeneration & --check helper |
 # | generate-native-test.py           | yes (stub faber)  | fixture tests for bootstrap.toml and scripta/generate-native; needs Python 3.11+ |
 # | check-handoff-cache-keys(-test.py)| yes               | every saved workflow handoff cache key carries the run attempt and keeps its restore-keys prefix |
 # | test-gpu-label.py                 | yes               | GPU verification labels inspect a rename's current and previous path |
@@ -274,7 +274,7 @@ gate ./scripta/check-corpus-expected
 # Sidecar fold: the layout, refusals and idempotence of scripta/fold-sidecars, and
 # no `.expected` / `.stdin` / `stdin.txt` sidecar of a Faber program left in the corpus roots.
 gate python3 scripta/fold-sidecars-test.py
-gate python3 scripta/fold-sidecars --check corpus corpus/product lib/norma crates
+gate python3 scripta/fold-sidecars --check corpus corpus/product lib/norma crates native
 # Fixture test for the check/target agreement ratchet (scripta/check-target-
 # sweep, a corpus-lane gate that needs a built faber and is run on demand;
 # this companion proves its counting and ratchet mechanics with a stub faber).
@@ -385,13 +385,14 @@ gate "$TOML_PY" scripta/check-planning-hygiene
 # cannot enable hides it, which is how the public mirror stopped compiling
 # (13544). It reads the export's own policy: paths.txt, export_rules.transform
 # and manifest_rewrite.rewrite. Needs Python 3.11+ (tomllib).
-# Faber-authored workspace crates (crates/*-fab) and faber-rt-core invariants:
-# pure std core runtime, strict *-fab dependency DAG, generated crate root header,
-# no target-native imports, and public-export parity. Needs Python 3.11+ (tomllib).
+# Native Faber compiler crates (native/* and crates/*-fab wrappers) invariants:
+# retired faber-rt-core, faber-rt-rust (default-features = false) DAG, Stage-0
+# wrapper build.rs/src/lib.rs, zero checked-in .rs under native/, target-neutrality,
+# and public-export parity. Needs Python 3.11+ (tomllib).
 gate "$TOML_PY" scripta/check-fab-crates-test.py
 gate "$TOML_PY" scripta/check-fab-crates
-# Fixture tests for the compiler-backed crates/*-fab MIR lowering gate and
-# regeneration helper (stub faber / rustfmt; no Cargo build).
+# Fixture tests for the compiler-backed native/<name> MIR lowering gate and
+# regeneration helper (stub faber; no Cargo build).
 gate python3 scripta/check-fab-crates-lower-test.py
 gate python3 scripta/regen-fab-crates-test.py
 # Stage-0 native-crate generator and bootstrap.toml fixture tests (Python 3.11+ tomllib).

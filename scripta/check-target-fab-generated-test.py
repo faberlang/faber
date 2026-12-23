@@ -1,55 +1,85 @@
 #!/usr/bin/env python3
-"""Exercise the target policy regeneration gate without a compiler installation."""
+"""Exercise the native radix-target generation gate without a compiler installation."""
+
+from __future__ import annotations
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
 
 
 class TargetFabGeneratedTest(unittest.TestCase):
-    def test_gate_checks_emission_formatting_and_failures(self):
+    def test_gate_checks_generation_library_mode_and_fixed_point(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "scripta").mkdir()
-            source = Path(__file__).with_name("check-target-fab-generated")
-            shutil.copy(source, root / "scripta/check-target-fab-generated")
-            generated = root / "crates/radix-target-fab/src/lib.rs"
-            generated.parent.mkdir(parents=True)
-            generated.write_text("formatted\n")
+            (root / "native" / "radix-target").mkdir(parents=True)
+            (root / "native" / "radix-target" / "faber.toml").write_text(
+                '[build]\nkind = "lib"\n', encoding="utf-8"
+            )
+            for name in ("check-target-fab-generated", "generate-native"):
+                dst = root / "scripta" / name
+                shutil.copy(ROOT / "scripta" / name, dst)
+                dst.chmod(0o755)
+
             bindir = root / "bin"
             bindir.mkdir()
             faber = bindir / "faber"
-            faber.write_text('''#!/bin/sh
-[ "$*" = "emit --target rust crates/radix-target-fab/fab" ] || exit 9
+            faber.write_text(
+                """#!/bin/sh
+[ "$1" = "emit" ] && [ "$2" = "--target" ] && [ "$3" = "rust" ] && [ "$4" = "--library" ] || exit 9
 [ "${FAIL_EMIT:-0}" = 0 ] || exit 7
-printf '%s\\n' "${EMITTED:-unformatted}"
-''')
-            rustfmt = bindir / "rustfmt"
-            rustfmt.write_text('''#!/bin/sh
-[ "$1" = --edition ] && [ "$2" = 2024 ] || exit 9
-[ "${FAIL_FORMAT:-0}" = 0 ] || exit 8
-if grep -q '^unformatted$' "$3"; then printf 'formatted\\n' > "$3"; fi
-''')
+if [ -n "${COUNTER_FILE:-}" ]; then
+  count=0
+  [ ! -f "$COUNTER_FILE" ] || count="$(cat "$COUNTER_FILE")"
+  count=$((count + 1))
+  printf '%s' "$count" > "$COUNTER_FILE"
+  if [ "$count" -eq 2 ] && [ "${DRIFT_SECOND:-0}" = "1" ]; then
+    printf 'pub fn drifted() {}\\n'
+    exit 0
+  fi
+fi
+printf '%s\\n' "${EMITTED:-pub fn ok() {}}"
+""",
+                encoding="utf-8",
+            )
             faber.chmod(0o755)
-            rustfmt.chmod(0o755)
 
-            def run(**extra):
-                env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "BASH_ENV": "/dev/null", **extra}
-                return subprocess.run([root / "scripta/check-target-fab-generated"],
-                                      env=env, capture_output=True, text=True)
+            def run(**extra: str) -> subprocess.CompletedProcess[str]:
+                env = {
+                    **os.environ,
+                    "PATH": f"{bindir}:{os.environ['PATH']}",
+                    "BASH_ENV": "/dev/null",
+                    **extra,
+                }
+                env.pop("FABER_STAGE0", None)
+                return subprocess.run(
+                    [str(root / "scripta/check-target-fab-generated")],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
 
-            result = run()
-            self.assertEqual(result.returncode, 0, result.stderr)
-            drift = run(EMITTED="different")
-            self.assertNotEqual(drift.returncode, 0)
-            self.assertIn("generated Rust is stale", drift.stderr)
-            generated.write_text("changed checked-in Rust\n")
-            self.assertNotEqual(run().returncode, 0)
-            self.assertNotEqual(run(FAIL_EMIT="1").returncode, 0)
-            self.assertNotEqual(run(FAIL_FORMAT="1").returncode, 0)
+            ok = run()
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+
+            has_main = run(EMITTED="fn main() {}")
+            self.assertNotEqual(has_main.returncode, 0)
+            self.assertIn("fn main() {", has_main.stderr)
+
+            counter = root / "calls"
+            drifted = run(COUNTER_FILE=str(counter), DRIFT_SECOND="1")
+            self.assertNotEqual(drifted.returncode, 0)
+            self.assertIn("drifted", drifted.stdout)
+
+            failed = run(FAIL_EMIT="1")
+            self.assertNotEqual(failed.returncode, 0)
 
 
 if __name__ == "__main__":

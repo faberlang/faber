@@ -243,6 +243,8 @@ def failures() -> list[str]:
         'cargo build --locked --release -p faber-bundle --bin faber-all',
         # Linux release builds link against an old glibc through cargo-zigbuild (2026-11-24).
         'cargo zigbuild --locked --release -p faber-bundle --bin faber-all',
+        "scripta/generate-native",
+        "FABER_GENERATED_NATIVE_DIR",
         "scripta/generate-fab-emitters",
         "all-emitters,prebuilt-clif-runtime",
         'export SOURCE_DATE_EPOCH',

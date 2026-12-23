@@ -3,7 +3,8 @@
 //! Owns [`Target`], canonical and availability spellings, Cargo feature markers, package-route
 //! selectors, and narrow capability predicates. [`Leaf`] owns native effect-family identity;
 //! [`OutputMode`] carries source-emission intent. Target parsing and many policy answers delegate
-//! to the Faber-authored `radix-target-fab` core, which depends on `faber-rt-core`. No HIR/MIR
+//! to the Faber-authored `radix-target-fab` core, which depends on `faber-rt-rust`
+//! (`default-features = false`). No HIR/MIR
 //! nodes, type arenas, interners, diagnostics, or backend implementations enter here.
 //!
 //! Callers supply target values or borrowed words/routes and receive identity data, static tables,

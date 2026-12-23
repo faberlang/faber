@@ -47,8 +47,8 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Native compiler crates wired by default (empty until #1459 adds radix-target).
-DEFAULT_CRATES: tuple[str, ...] = ()
+# Native compiler crates wired by default.
+DEFAULT_CRATES: tuple[str, ...] = ("radix-target",)
 
 SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")

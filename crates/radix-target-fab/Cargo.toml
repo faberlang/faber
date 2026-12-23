@@ -10,4 +10,4 @@ publish = false
 workspace = true
 
 [dependencies]
-faber = { package = "faber-rt-core", path = "../faber-rt-core" }
+faber = { package = "faber-rt-rust", path = "../../emitters-rs/rust/runtime/rust", default-features = false }

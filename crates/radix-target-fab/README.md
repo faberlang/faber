@@ -1,15 +1,14 @@
 # `radix-target-fab`
 
-Faber-authored target and leaf policy core for `radix-target`.
+Thin Stage-0 build wrapper for the Faber-authored `native/radix-target` core used by `radix-target`.
 
-- **Source:** `fab/faber.toml`, `fab/src/leaf.fab`, `fab/src/target.fab`
-- **Generated Rust crate:** `src/lib.rs` (checked in so Cargo builds from a cold checkout without a circular Stage-0 compiler dependency)
-- **Runtime dependency:** zero-dependency `faber-rt-core` (`faber = { package = "faber-rt-core", path = "../faber-rt-core" }`)
+- **Source:** `native/radix-target/faber.toml`, `native/radix-target/src/leaf.fab`, `native/radix-target/src/target.fab`
+- **Generated Rust:** produced outside git at `$FABER_GENERATED_NATIVE_DIR/radix-target.rs` (or `<target-dir>/generated-native/radix-target.rs`) and included from `build.rs` via `OUT_DIR/generated.rs`
+- **Runtime dependency:** `faber-rt-rust` with `default-features = false` (`faber = { package = "faber-rt-rust", path = "../../emitters-rs/rust/runtime/rust", default-features = false }`)
 
-## Regenerating `src/lib.rs`
+## Generating
 
 ```bash
-faber check --lower crates/radix-target-fab/fab
-faber emit --target rust crates/radix-target-fab/fab > crates/radix-target-fab/src/lib.rs
-cargo fmt -p radix-target-fab
+./scripta/generate-native radix-target
+./scripta/generate-native --check radix-target
 ```

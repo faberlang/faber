@@ -87,8 +87,8 @@
       "summary": "admit.fab refuses on_unwind:UndefinedBehavior as nontrivial_unwind on Charon 0.1.343 overflow-checked intrinsic calls, whereas lower_checked_arith.fab, lower_usize_counter.fab, alignment_import.fab, and lower_closure.fab admit it alongside explicit overflow assertions."
     },
     {
-      "id": "faber_rt_core_trap_abort",
-      "summary": "Optional Rust bootstrap verification (faber emit --target rust) requires a temporary harness shim defining trap::abort(&str) because crates/faber-rt-core omits trap::abort."
+      "id": "faber_rt_core_retired",
+      "summary": "crates/faber-rt-core has been retired; optional Rust bootstrap links faber-rt-rust (emitters-rs/rust/runtime/rust, default-features = false), which already exports trap::abort."
     },
     {
       "id": "library_home_sibling_imports",

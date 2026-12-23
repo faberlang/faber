@@ -205,10 +205,16 @@ if [[ "$IS_WINDOWS" == true ]]; then
 fi
 RELEASE_BIN_DIR="${CARGO_TARGET_DIR:-target}/$TRIPLE/release"
 STAGE1_BINARY="${RELEASE_BIN_DIR}/faber-stage1${EXE_SUFFIX}"
-# Keep Stage-1 generated emitters at a deterministic path under WRAPPER_DIR
-# (just like RELEASE_RUSTC_WRAPPER) so warm release caches reuse compiled
-# `emitters-gen/*` crates whenever generated `.rs` contents are unchanged.
+# Keep Stage-0 generated native crates and Stage-1 generated emitters at
+# deterministic paths under WRAPPER_DIR (just like RELEASE_RUSTC_WRAPPER) so
+# warm release caches reuse compiled crates whenever generated `.rs` contents
+# are unchanged.
+GENERATED_NATIVE_DIR="$WRAPPER_DIR/generated-native"
 GENERATED_EMITTERS_DIR="$WRAPPER_DIR/generated-emitters"
+
+# Stage 0: generate self-hosted native compiler crates (e.g. radix-target)
+# using the pinned Stage-0 binary from bootstrap.toml.
+"$PYTHON" scripta/generate-native --out "$GENERATED_NATIVE_DIR"
 
 if [[ "$TRIPLE" == *-linux-gnu ]]; then
   command -v cargo-zigbuild >/dev/null && command -v zig >/dev/null \
@@ -218,6 +224,7 @@ if [[ "$TRIPLE" == *-linux-gnu ]]; then
   RUSTC="$(command -v rustc)" \
   RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
     RUSTFLAGS="$RELEASE_RUSTFLAGS" \
+    FABER_GENERATED_NATIVE_DIR="$GENERATED_NATIVE_DIR" \
     cargo zigbuild --locked --release -p faber-bundle --bin faber-stage1 \
       --no-default-features --features emit-rust,prebuilt-clif-runtime \
       --target "$TRIPLE.$GLIBC_FLOOR"
@@ -228,6 +235,7 @@ if [[ "$TRIPLE" == *-linux-gnu ]]; then
   RUSTC="$(command -v rustc)" \
   RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
     RUSTFLAGS="$RELEASE_RUSTFLAGS" \
+    FABER_GENERATED_NATIVE_DIR="$GENERATED_NATIVE_DIR" \
     FABER_GENERATED_EMITTERS_DIR="$GENERATED_EMITTERS_DIR" \
     cargo zigbuild --locked --release -p faber-bundle --bin faber-all \
       --features all-emitters,prebuilt-clif-runtime \
@@ -237,6 +245,7 @@ else
   RUSTC="$(command -v rustc)" \
   RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
     RUSTFLAGS="$RELEASE_RUSTFLAGS" \
+    FABER_GENERATED_NATIVE_DIR="$GENERATED_NATIVE_DIR" \
     cargo build --locked --release -p faber-bundle --bin faber-stage1 \
       --no-default-features --features emit-rust,prebuilt-clif-runtime \
       --target "$TRIPLE"
@@ -247,6 +256,7 @@ else
   RUSTC="$(command -v rustc)" \
   RUSTC_WRAPPER="$RELEASE_RUSTC_WRAPPER" \
     RUSTFLAGS="$RELEASE_RUSTFLAGS" \
+    FABER_GENERATED_NATIVE_DIR="$GENERATED_NATIVE_DIR" \
     FABER_GENERATED_EMITTERS_DIR="$GENERATED_EMITTERS_DIR" \
     cargo build --locked --release -p faber-bundle --bin faber-all \
       --features all-emitters,prebuilt-clif-runtime \

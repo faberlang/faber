@@ -174,7 +174,7 @@ jobs:
       - name: Check corpus expected oracles
         run: ./scripta/check-corpus-expected
       - name: Check no stray legacy sidecar files
-        run: python3 scripta/fold-sidecars --check corpus corpus/product lib/norma crates
+        run: python3 scripta/fold-sidecars --check corpus corpus/product lib/norma crates native
       - name: Check corpus variant-cell ledger
         run: ./scripta/check-corpus-variant-cells
       - name: Check exempla frontmatter

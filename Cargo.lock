@@ -1050,10 +1050,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "faber-rt-core"
-version = "0.1.0"
-
-[[package]]
 name = "faber-rt-rust"
 version = "0.1.0"
 dependencies = [
@@ -2374,7 +2370,7 @@ dependencies = [
 name = "radix-target-fab"
 version = "0.84.0"
 dependencies = [
- "faber-rt-core",
+ "faber-rt-rust",
 ]
 
 [[package]]
