@@ -639,9 +639,9 @@ fn register_provider_type_paths(
             path.push_str(segment);
         }
         path.push_str("::");
-        path.push_str(
-            interner.resolve(bridge.namespace_file_canonical_export_name(binding, export.member)),
-        );
+        let member =
+            interner.resolve(bridge.namespace_file_canonical_export_name(binding, export.member));
+        path.push_str(&crate::import_params::rust_nominal_export_path(member));
         if let Some(variants) = variants_by_enum.get(&export.def_id) {
             for variant in variants {
                 let variant_name = interner.resolve(variant.name);
