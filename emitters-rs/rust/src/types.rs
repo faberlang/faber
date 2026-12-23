@@ -244,16 +244,34 @@ pub(super) fn reject_symbolic_int_type(
     )
 }
 
+/// Whether `payload` is a byte-list carrier whose immutable `ref` view lowers
+/// to `&[u8]` (allowing zero-copy `.bytes()` views over text as well as
+/// bounded and unbounded byte lists).
+pub(crate) fn is_byte_slice_view_payload(payload: TypeId, types: &TypeTable) -> bool {
+    match resolve_alias_target(types, payload) {
+        Type::BoundedBytes { .. } | Type::Primitive(Primitive::Bytes) => true,
+        Type::Array(element) => matches!(
+            resolve_alias_target(types, *element),
+            Type::Bits(radix_types::BitsWidth::B8)
+        ),
+        _ => false,
+    }
+}
+
 /// Fixed-capacity list views borrow only the initialized elements. `ListaN` and
 /// the byte-specialized `OctetiN` deref to these same slices, so a `ref list<T, N>`
 /// can receive and return `list<b8, N>` storage without rebuilding it.
+/// Unbounded immutable byte-list views (`ref list<b8>`) also lower to `&[u8]`
+/// so zero-copy `text.bytes()` views bind, pass, and return without copying.
 pub(crate) fn bounded_list_view_type(
     codegen: &RustCodegen<'_>,
     payload: TypeId,
     types: &TypeTable,
 ) -> Option<String> {
+    if is_byte_slice_view_payload(payload, types) {
+        return Some("[u8]".to_owned());
+    }
     match resolve_alias_target(types, payload) {
-        Type::BoundedBytes { .. } => Some("[u8]".to_owned()),
         Type::BoundedArray { element, .. } => {
             Some(format!("[{}]", type_to_rust(codegen, *element, types)))
         }

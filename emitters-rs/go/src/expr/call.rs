@@ -2599,6 +2599,15 @@ pub(super) fn try_generate_translated_method_call(
                 writer.write(")");
                 return Ok(true);
             }
+            Some(IntrinsicId::TextBytes) if args.is_empty() => {
+                return Err(CodegenError::not_yet(
+                    "text byte views are not supported on the Go target yet",
+                    vec![radix_diagnostics::DiagnosticArg::new(
+                        "issue",
+                        "text_bytes_view_target_unsupported_not_yet",
+                    )],
+                ));
+            }
             Some(IntrinsicId::Replace) if args.len() == 2 => {
                 writer.write("strings.ReplaceAll(");
                 generate_narrowed_use_expr(codegen, receiver, writer)?;

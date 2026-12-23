@@ -112,6 +112,8 @@ pub(crate) enum Intr {
     TextContains,
     /// `munita`: escape the text for literal use inside a regex pattern.
     TextEscape,
+    /// `prospectus_octetorum`: zero-copy text byte view (not lowered on Python).
+    TextBytesView,
     /// The vector dot product (`productum`): Σ a·b over the lanes.
     Dot {
         f32: bool,
@@ -506,6 +508,7 @@ pub(crate) fn classify(
         (Family::Lista { .. }, IntrinsicId::Argmin, 0) => Intr::ArgMin,
         (Family::Textus, IntrinsicId::Contains, 1) => Intr::TextContains,
         (Family::Textus, IntrinsicId::Escape, 0) => Intr::TextEscape,
+        (Family::Textus, IntrinsicId::TextBytes, 0) => Intr::TextBytesView,
         (Family::Textus, IntrinsicId::StartsWith, 1) => Intr::StartsWith,
         (Family::Textus, IntrinsicId::EndsWith, 1) => Intr::EndsWith,
         (Family::Textus, IntrinsicId::Uppercase, 0) => Intr::Upper,
@@ -742,6 +745,10 @@ pub(crate) fn write(
             writer.write(")");
             Ok(())
         }
+        Intr::TextBytesView => Err(crate::error::not_yet(
+            "text_bytes_view",
+            "text byte views are not supported on the Python target yet",
+        )),
         // The vector dot product: Σ a·b over the lanes, an `f32` slot rounds
         // once at the result like the other scalar `f32` paths.
         Intr::Dot { f32 } => {

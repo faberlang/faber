@@ -3107,6 +3107,7 @@ fn rust_int_bits(spelling: &str) -> Option<u32> {
         "u16" | "i16" => Some(16),
         "u32" | "i32" => Some(32),
         "u64" | "i64" => Some(64),
+        "u128" | "i128" => Some(128),
         _ => None,
     }
 }

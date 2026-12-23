@@ -1484,6 +1484,15 @@ fn try_generate_text_method_call(
             generate_expr(codegen, &args[0].expr, writer)?;
             writer.write(")");
         }
+        Some(IntrinsicId::TextBytes) if args.is_empty() => {
+            return Err(CodegenError::not_yet(
+                "text byte views are not supported on the TypeScript target yet",
+                vec![radix_diagnostics::DiagnosticArg::new(
+                    "issue",
+                    "text_bytes_view_target_unsupported_not_yet",
+                )],
+            ));
+        }
         Some(IntrinsicId::Replace) if args.len() == 2 => {
             generate_expr(codegen, receiver, writer)?;
             writer.write(".replaceAll(");
