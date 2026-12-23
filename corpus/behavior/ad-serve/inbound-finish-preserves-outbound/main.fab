@@ -10,8 +10,7 @@ numbers = "@demo/numbers"
 +++ faber
 import from "norma:console"
 
-@ answer 'numbers:stream'
-fn numbers() generator → signed {
+answer 'numbers:stream' () generator → signed {
     console.out ⇇ "started\n"
     yield 1
     console.out ⇇ "resumed\n"

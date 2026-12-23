@@ -11,8 +11,7 @@ salutatio = "@demo/salutatio"
 +++ faber
 importa ex "norma:console"
 
-@ ad 'salutatio:saluta'
-functio saluta(textus nomen) → textus {
+responsum 'salutatio:saluta' (textus nomen) → textus {
     redde "salve, " + nomen
 }
 

@@ -10,8 +10,7 @@ numbers = "@demo/numbers"
 +++ faber
 import from "norma:console"
 
-@ answer 'numbers:float'
-fn reply(signed value) → float {
+answer 'numbers:float' (signed value) → float {
     return value ↦ float
 }
 

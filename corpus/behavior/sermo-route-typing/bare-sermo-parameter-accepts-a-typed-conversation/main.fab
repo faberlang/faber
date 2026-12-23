@@ -15,8 +15,7 @@ x = "@demo/x"
 importa ex "norma:console"
 
 @ publica
-@ ad 'x:y'
-functio f(textus n) → signatus {
+responsum 'x:y' (textus n) → signatus {
     redde 1
 }
 

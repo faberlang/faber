@@ -11,8 +11,7 @@ lista = "@demo/lista"
 +++ faber
 importa ex "norma:console"
 
-@ ad 'lista:auge'
-functio auge(lista<signatus> xs) → signatus {
+responsum 'lista:auge' (lista<signatus> xs) → signatus {
     varia lista<signatus> local ← exemplum xs
     local.appende(99)
     redde local.longitudo()

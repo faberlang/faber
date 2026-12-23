@@ -47,20 +47,17 @@ importa ex "norma:console"
 # See also: ad, sermo, tuus, fac, cape
 # =============================================================================
 
-@ ad 'numeri:bis'
-functio bis(signatus n) → signatus {
+responsum 'numeri:bis' (signatus n) → signatus {
     redde n * 2
 }
 
-@ ad 'numeri:numera'
-functio numera(signatus n) fiunt → signatus {
+responsum 'numeri:numera' (signatus n) fiunt → signatus {
     itera ante n sit i {
         cede i
     }
 }
 
-@ ad 'numeri:defice'
-functio defice(signatus n) → signatus ⇥ textus {
+responsum 'numeri:defice' (signatus n) → signatus ⇥ textus {
     iace "defecit §"(n)
 }
 

@@ -32,8 +32,7 @@ import from "norma:console"
 # See also: ad, call, iace, cape
 # =============================================================================
 
-@ answer 'm:fail'
-fn fail(signed n) → signed ⇥ string {
+answer 'm:fail' (signed n) → signed ⇥ string {
     throw "bad §"(n)
 }
 

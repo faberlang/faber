@@ -10,8 +10,7 @@ tabula = "@demo/tabula"
 +++ faber
 importa ex "norma:console"
 
-@ ad 'tabula:json'
-functio summa(tabula<textus, signatus> entries) → signatus {
+responsum 'tabula:json' (tabula<textus, signatus> entries) → signatus {
     varia signatus total ← 0
 
     itera ex entries sit value {

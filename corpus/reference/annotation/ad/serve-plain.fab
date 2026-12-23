@@ -38,8 +38,7 @@ importa ex "norma:console"
 # See also: ad, sermo, conversio
 # =============================================================================
 
-@ ad 'salutatio:saluta'
-functio saluta(textus nomen) → textus {
+responsum 'salutatio:saluta' (textus nomen) → textus {
     redde "salve, " + nomen
 }
 

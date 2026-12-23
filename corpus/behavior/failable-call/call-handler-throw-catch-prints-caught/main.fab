@@ -11,8 +11,7 @@ m = "@demo/m"
 +++ faber
 import from "norma:console"
 
-@ answer 'm:fail'
-fn fail(signed n) → signed ⇥ string {
+answer 'm:fail' (signed n) → signed ⇥ string {
     throw "bad §"(n)
 }
 

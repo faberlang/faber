@@ -10,8 +10,7 @@ numeri = "@demo/numeri"
 +++ faber
 importa ex "norma:console"
 
-@ ad 'numeri:fallax'
-functio fallax() fiunt → signatus ⇥ textus {
+responsum 'numeri:fallax' () fiunt → signatus ⇥ textus {
     console.out ⇇ "§\n"("produco")
     cede 3
     iace "defecit generator"

@@ -12,13 +12,11 @@ numeri = "@demo/numeri"
 +++ faber
 importa ex "norma:console"
 
-@ ad 'nota:scribe'
-functio scribe(textus t) → vacuum {
+responsum 'nota:scribe' (textus t) → vacuum {
     console.out ⇇ "§\n"(t)
 }
 
-@ ad 'numeri:tres'
-functio tres() fiunt → signatus {
+responsum 'numeri:tres' () fiunt → signatus {
     cede 1
     cede 2
     cede 3

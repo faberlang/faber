@@ -18,8 +18,7 @@ functio verifica(i32 n) → i32 ⇥ textus {
     redde n
 }
 
-@ ad 'numeri:verifica'
-functio tracta(i32 n) → i32 ⇥ textus {
+responsum 'numeri:verifica' (i32 n) → i32 ⇥ textus {
     redde verifica(n)
 }
 

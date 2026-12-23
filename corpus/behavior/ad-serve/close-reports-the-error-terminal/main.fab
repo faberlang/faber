@@ -14,18 +14,15 @@ importa ex "norma:console"
 # `close` reports the conversation's real terminal: true on a live
 # conversation, the handler's error after a failed one, and a second close of
 # a failed conversation is an error again.
-@ ad 'numeri:bis'
-functio bis(signatus n) → signatus {
+responsum 'numeri:bis' (signatus n) → signatus {
     redde n * 2
 }
 
-@ ad 'numeri:defice'
-functio defice(signatus n) → signatus ⇥ textus {
+responsum 'numeri:defice' (signatus n) → signatus ⇥ textus {
     iace "defecit " + (n ↦ textus)
 }
 
-@ ad 'numeri:cuncti'
-functio cuncti() fiunt → signatus {
+responsum 'numeri:cuncti' () fiunt → signatus {
     itera ∞ sit i donec falsum {
         console.out ⇇ "§\n"("produce §"(i))
         cede i

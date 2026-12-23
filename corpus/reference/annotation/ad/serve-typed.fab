@@ -41,13 +41,11 @@ import from "norma:console"
 # See also: ad, sermo, tuus, conversio
 # =============================================================================
 
-@ answer 'numeri:twice'
-fn twice(signed n) → signed {
+answer 'numeri:twice' (signed n) → signed {
     return n * 2
 }
 
-@ answer 'salutatio:greeting'
-fn greeting() → string {
+answer 'salutatio:greeting' () → string {
     return "salve"
 }
 

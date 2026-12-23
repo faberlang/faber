@@ -14,8 +14,7 @@ numeri = "@demo/numeri"
 +++ faber
 importa ex "norma:console"
 
-@ ad 'numeri:bis'
-functio bis(signatus n) → signatus {
+responsum 'numeri:bis' (signatus n) → signatus {
     redde n * 2
 }
 

@@ -10,8 +10,7 @@ math = "@demo/math"
 +++ faber
 import from "norma:console"
 
-@ answer 'math:scale'
-fn scale(signed n) → signed {
+answer 'math:scale' (signed n) → signed {
     return n * 2
 }
 
