@@ -16,6 +16,7 @@ fn optional_signed(signed ∪ none value) → signed {
     if value ⊭ none {
         return value ↦ signed
     }
+
     return 0
 }
 
