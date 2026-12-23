@@ -1,10 +1,9 @@
-//! In-process `faber-emit-swift` HIR emitter plugin implementation.
+//! In-process `faber-emit-swift` HIR emitter library implementation.
 
-use std::fs;
-use std::io::{self, Read};
-use std::path::Path;
-
-use faber_emitter_api::{InProcessEmitter, PluginOutput};
+use faber_emitter_api::{
+    EmitterError, EmitterInput, EmitterPayload, EmitterRefusal, EmitterRequest, EmitterVerb,
+    InProcessEmitter, OutputFormat,
+};
 use serde::Serialize;
 
 use crate::build::{BuildError, BuildKind, build_swift_document, build_swift_package_dir};
@@ -24,8 +23,19 @@ impl InProcessEmitter for Emitter {
         "swift"
     }
 
-    fn invoke(&self, args: &[String], stdin: &mut dyn Read) -> PluginOutput {
-        run(args, stdin)
+    fn capabilities_json(&self) -> Result<String, EmitterError> {
+        Ok(capabilities_json())
+    }
+
+    fn execute(&self, request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+        match request.verb {
+            EmitterVerb::Emit => run_emit(request),
+            EmitterVerb::Build => run_build(request),
+            EmitterVerb::BuildFiles => Err(refusal_error(
+                &Refusal::usage("`swift` emitter does not support `build-files`"),
+                EXIT_USAGE,
+            )),
+        }
     }
 }
 
@@ -35,256 +45,94 @@ struct JsonEmitOutput {
     code: String,
 }
 
-fn refuse(refusal: &Refusal, code: u8) -> PluginOutput {
-    let mut line = refusal.to_json_line();
-    line.push('\n');
-    PluginOutput::err(i32::from(code), line.into_bytes())
+fn refusal_error(refusal: &Refusal, status: u8) -> EmitterError {
+    EmitterError::Refusal(EmitterRefusal {
+        status,
+        kind: refusal.kind.to_owned(),
+        category: refusal.category.clone(),
+        issue: refusal.issue.clone(),
+        target: refusal.target.to_owned(),
+        shape: refusal.shape.clone(),
+        message: refusal.message.clone(),
+    })
 }
 
-fn emit_error_code(error: &EmitError) -> u8 {
-    match error {
+fn emit_error(error: &EmitError) -> EmitterError {
+    let status = match error {
         EmitError::Document(_) => EXIT_DATA_ERROR,
         EmitError::Codegen(_) => EXIT_TARGET_REFUSAL,
-    }
-}
-
-fn read_input(path: &str, stdin: &mut dyn Read) -> io::Result<String> {
-    if path == "-" {
-        let mut buf = String::new();
-        stdin.read_to_string(&mut buf)?;
-        Ok(buf)
-    } else {
-        fs::read_to_string(path)
-    }
-}
-
-fn finish_text(output: Option<&str>, text: String) -> PluginOutput {
-    match output {
-        Some(path) if path != "-" => match fs::write(path, text) {
-            Ok(()) => PluginOutput::ok(Vec::new()),
-            Err(err) => refuse(
-                &Refusal::io(format!("failed to write output: {err}")),
-                EXIT_IO_ERROR,
-            ),
-        },
-        _ => PluginOutput::ok(text.into_bytes()),
-    }
-}
-
-fn finish_artifact(output: Option<&str>, bytes: Vec<u8>, kind: BuildKind) -> PluginOutput {
-    match output {
-        Some(path) if path != "-" => {
-            if let Err(err) = fs::write(path, &bytes) {
-                return refuse(
-                    &Refusal::io(format!("failed to write artifact: {err}")),
-                    EXIT_IO_ERROR,
-                );
-            }
-            #[cfg(unix)]
-            if kind == BuildKind::Binary {
-                use std::os::unix::fs::PermissionsExt;
-                if let Err(err) = fs::set_permissions(path, fs::Permissions::from_mode(0o755)) {
-                    return refuse(
-                        &Refusal::io(format!("failed to chmod artifact: {err}")),
-                        EXIT_IO_ERROR,
-                    );
-                }
-            }
-            PluginOutput::ok(Vec::new())
-        }
-        _ => PluginOutput::ok(bytes),
-    }
-}
-
-fn run_emit(args: &[String], stdin: &mut dyn Read) -> PluginOutput {
-    let mut input: Option<&str> = None;
-    let mut output: Option<&str> = None;
-    let mut as_json = false;
-    let mut library = false;
-
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "-o" | "--output" => {
-                i += 1;
-                if i >= args.len() {
-                    return refuse(
-                        &Refusal::usage("missing path after `-o` / `--output`"),
-                        EXIT_USAGE,
-                    );
-                }
-                output = Some(&args[i]);
-            }
-            "--json" => as_json = true,
-            "--library" => library = true,
-            arg => {
-                if input.is_some() {
-                    return refuse(
-                        &Refusal::usage(format!("unexpected argument `{arg}`")),
-                        EXIT_USAGE,
-                    );
-                }
-                input = Some(arg);
-            }
-        }
-        i += 1;
-    }
-
-    let options = EmitOptions { library };
-    let input_path = input.unwrap_or("-");
-    let emitted = if input_path != "-" && Path::new(input_path).is_dir() {
-        match emit_swift_package_dir_with_options(Path::new(input_path), &options) {
-            Ok(out) => out,
-            Err(err) => {
-                let (refusal, _) = Refusal::from_emit_error(&err);
-                return refuse(&refusal, emit_error_code(&err));
-            }
-        }
-    } else {
-        let document = match read_input(input_path, stdin) {
-            Ok(text) => text,
-            Err(err) => {
-                return refuse(
-                    &Refusal::io(format!("failed to read `{input_path}`: {err}")),
-                    EXIT_IO_ERROR,
-                );
-            }
-        };
-
-        match emit_swift_document_with_options(&document, &options) {
-            Ok(out) => out,
-            Err(err) => {
-                let (refusal, _) = Refusal::from_emit_error(&err);
-                return refuse(&refusal, emit_error_code(&err));
-            }
-        }
     };
-
-    let rendered = if as_json {
-        let payload = JsonEmitOutput {
-            target: "swift",
-            code: emitted.code,
-        };
-        match serde_json::to_string_pretty(&payload) {
-            Ok(text) => format!("{text}\n"),
-            Err(err) => {
-                return refuse(
-                    &Refusal::io(format!("failed to serialize output: {err}")),
-                    EXIT_IO_ERROR,
-                );
-            }
-        }
-    } else {
-        emitted.code
-    };
-
-    finish_text(output, rendered)
+    let (refusal, _) = Refusal::from_emit_error(error);
+    refusal_error(&refusal, status)
 }
 
-fn refuse_build_error(err: &BuildError) -> PluginOutput {
+fn build_error(err: &BuildError) -> EmitterError {
     match err {
-        BuildError::Emit(emit_err) => {
-            let (refusal, _) = Refusal::from_emit_error(emit_err);
-            refuse(&refusal, emit_error_code(emit_err))
-        }
-        BuildError::RuntimeNotFound(msg) => refuse(
+        BuildError::Emit(emit_err) => emit_error(emit_err),
+        BuildError::RuntimeNotFound(msg) => refusal_error(
             &Refusal::build("swift_runtime_not_found", "runtime", msg),
             EXIT_UNAVAILABLE,
         ),
-        BuildError::ToolchainUnavailable(msg) => refuse(
+        BuildError::ToolchainUnavailable(msg) => refusal_error(
             &Refusal::build("swift_toolchain_unavailable", "toolchain", msg),
             EXIT_UNAVAILABLE,
         ),
-        BuildError::CompileFailed(msg) => refuse(
+        BuildError::CompileFailed(msg) => refusal_error(
             &Refusal::build("swift_compile_failed", "compile", msg),
             EXIT_BUILD_ERROR,
         ),
-        BuildError::Io(msg) => refuse(
+        BuildError::Io(msg) => refusal_error(
             &Refusal::build("swift_build_io_error", "io", msg),
             EXIT_IO_ERROR,
         ),
     }
 }
 
-fn run_build(args: &[String], stdin: &mut dyn Read) -> PluginOutput {
-    let mut input: Option<&str> = None;
-    let mut output: Option<&str> = None;
-
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "-o" | "--output" => {
-                i += 1;
-                if i >= args.len() {
-                    return refuse(
-                        &Refusal::usage("missing path after `-o` / `--output`"),
-                        EXIT_USAGE,
-                    );
-                }
-                output = Some(&args[i]);
-            }
-            arg => {
-                if input.is_some() {
-                    return refuse(
-                        &Refusal::usage(format!("unexpected argument `{arg}`")),
-                        EXIT_USAGE,
-                    );
-                }
-                input = Some(arg);
-            }
-        }
-        i += 1;
+fn run_emit(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+    let options = EmitOptions {
+        library: request.options.library,
+    };
+    let emitted = match request.input {
+        EmitterInput::Document(doc) => emit_swift_document_with_options(doc, &options),
+        EmitterInput::PackageDir(dir) => emit_swift_package_dir_with_options(dir, &options),
     }
+    .map_err(|err| emit_error(&err))?;
 
-    let input_path = input.unwrap_or("-");
-    let built = if input_path != "-" && Path::new(input_path).is_dir() {
-        match build_swift_package_dir(Path::new(input_path)) {
-            Ok(artifact) => artifact,
-            Err(err) => return refuse_build_error(&err),
-        }
-    } else {
-        let document = match read_input(input_path, stdin) {
-            Ok(text) => text,
-            Err(err) => {
-                return refuse(
-                    &Refusal::io(format!("failed to read `{input_path}`: {err}")),
+    let rendered = match request.options.output_format {
+        OutputFormat::Json => {
+            let payload = JsonEmitOutput {
+                target: "swift",
+                code: emitted.code,
+            };
+            let text = serde_json::to_string_pretty(&payload).map_err(|err| {
+                refusal_error(
+                    &Refusal::io(format!("failed to serialize output: {err}")),
                     EXIT_IO_ERROR,
-                );
-            }
-        };
-
-        match build_swift_document(&document) {
-            Ok(artifact) => artifact,
-            Err(err) => return refuse_build_error(&err),
+                )
+            })?;
+            format!("{text}\n")
+        }
+        OutputFormat::Default => emitted.code,
+        other => {
+            return Err(refusal_error(
+                &Refusal::usage(format!("unsupported output format `{other:?}` for `swift`")),
+                EXIT_USAGE,
+            ));
         }
     };
 
-    finish_artifact(output, built.bytes, built.kind)
+    Ok(EmitterPayload::text(rendered))
 }
 
-fn run(args: &[String], stdin: &mut dyn Read) -> PluginOutput {
-    let Some(cmd) = args.first().map(String::as_str) else {
-        return refuse(
-            &Refusal::usage(
-                "usage: faber-emit-swift <capabilities | emit [path|dir|-] [-o path] [--json] [--library] | build [path|dir|-] [-o path]>",
-            ),
-            EXIT_USAGE,
-        );
-    };
-
-    match cmd {
-        "capabilities" | "--capabilities" => {
-            let mut json = capabilities_json();
-            json.push('\n');
-            PluginOutput::ok(json.into_bytes())
-        }
-        "emit" => run_emit(&args[1..], stdin),
-        "build" => run_build(&args[1..], stdin),
-        other => refuse(
-            &Refusal::usage(format!(
-                "unknown subcommand `{other}`; expected `capabilities`, `emit`, or `build`"
-            )),
-            EXIT_USAGE,
-        ),
+fn run_build(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+    let built = match request.input {
+        EmitterInput::Document(doc) => build_swift_document(doc),
+        EmitterInput::PackageDir(dir) => build_swift_package_dir(dir),
     }
+    .map_err(|err| build_error(&err))?;
+
+    Ok(EmitterPayload {
+        bytes: built.bytes,
+        executable: built.kind == BuildKind::Binary,
+    })
 }

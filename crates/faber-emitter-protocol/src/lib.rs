@@ -1687,36 +1687,46 @@ impl Refusal {
 
 /// Run `<plugin> capabilities` and validate the descriptor against the requested target name.
 pub fn capabilities(path: &Path, expected_target: &str) -> Result<Capabilities, Failure> {
-    let (success, status_code, status_label, stdout, stderr) = if let Some(emitter) =
-        in_process_emitter(path)
-    {
-        let output = faber_emitter_api::invoke_bytes(emitter, &["capabilities".to_owned()], &[]);
-        (
-            output.success(),
-            output.status,
-            format!("exit status: {}", output.status),
-            output.stdout,
-            output.stderr,
-        )
-    } else {
-        let output = Command::new(path)
-            .arg("capabilities")
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| {
-                Failure::new(
-                    crate::exit_status::UNAVAILABLE,
-                    format!("cannot run `{} capabilities`: {error}", path.display()),
-                )
-            })?;
-        (
-            output.status.success(),
-            child_failure_status(output.status),
-            output.status.to_string(),
-            output.stdout,
-            output.stderr,
-        )
-    };
+    let (success, status_code, status_label, stdout, stderr) =
+        if let Some(emitter) = in_process_emitter(path) {
+            match emitter.capabilities_json() {
+                Ok(json) => (
+                    true,
+                    0,
+                    "exit status: 0".to_owned(),
+                    json.into_bytes(),
+                    Vec::new(),
+                ),
+                Err(err) => {
+                    let status = i32::from(err.status());
+                    (
+                        false,
+                        status,
+                        format!("exit status: {status}"),
+                        Vec::new(),
+                        err.to_stderr_bytes(),
+                    )
+                }
+            }
+        } else {
+            let output = Command::new(path)
+                .arg("capabilities")
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|error| {
+                    Failure::new(
+                        crate::exit_status::UNAVAILABLE,
+                        format!("cannot run `{} capabilities`: {error}", path.display()),
+                    )
+                })?;
+            (
+                output.status.success(),
+                child_failure_status(output.status),
+                output.status.to_string(),
+                output.stdout,
+                output.stderr,
+            )
+        };
     let refused = render_plugin_stderr(&stderr)
         .map_err(|error| format!("cannot write plugin diagnostics: {error}"))?;
     if !success || refused {

@@ -1,60 +1,42 @@
-use std::{
-    io::Write,
-    process::{Command, Stdio},
+use std::process::Command;
+
+use faber_emitter_api::{
+    EmitterError, EmitterOptions, EmitterPayload, EmitterRequest, InProcessEmitter, OutputFormat,
 };
 
-fn invoke(verb: &str, input: &str) -> std::process::Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-emit-go"))
-        .arg(verb)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    child.wait_with_output().unwrap()
+fn execute(req: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+    faber_emit_go::PLUGIN.execute(req)
 }
 
 #[test]
 fn schema_169_matches_released_go_and_refuses_bad_hir() {
-    let result = invoke("emit", include_str!("fixtures/regex.hir"));
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    assert_eq!(result.stdout, include_bytes!("fixtures/regex-baseline.go"));
-    let invalid = invoke("emit", "+++ sexp hir\n(not-hir)\n");
-    assert!(!invalid.status.success());
+    let result = execute(EmitterRequest::emit_document(include_str!(
+        "fixtures/regex.hir"
+    )))
+    .unwrap();
+    assert_eq!(result.bytes, include_bytes!("fixtures/regex-baseline.go"));
+    let invalid = execute(EmitterRequest::emit_document("+++ sexp hir\n(not-hir)\n")).unwrap_err();
     assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&invalid.stderr).unwrap()["kind"],
+        serde_json::from_slice::<serde_json::Value>(&invalid.to_stderr_bytes()).unwrap()["kind"],
         "refusal"
     );
     let stale = include_str!("fixtures/regex.hir").replacen("(header 169 ", "(header 159 ", 1);
-    let invalid_schema = invoke("emit", &stale);
-    assert!(!invalid_schema.status.success());
+    let invalid_schema = execute(EmitterRequest::emit_document(&stale)).unwrap_err();
     assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&invalid_schema.stderr).unwrap()["category"],
+        serde_json::from_slice::<serde_json::Value>(&invalid_schema.to_stderr_bytes()).unwrap()["category"],
         "hir_codec"
     );
 }
 
 #[test]
 fn build_stdout_produces_a_working_executable() {
-    let result = invoke("build", include_str!("fixtures/regex.hir"));
-    assert!(
-        result.status.success(),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
+    let result = execute(EmitterRequest::build_document(include_str!(
+        "fixtures/regex.hir"
+    )))
+    .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("program");
-    std::fs::write(&binary, result.stdout).unwrap();
+    std::fs::write(&binary, result.bytes).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -72,22 +54,12 @@ fn build_stdout_produces_a_working_executable() {
 #[test]
 fn console_sink_build_matches_baseline_and_corpus_output() {
     let input = include_str!("fixtures/match.hir");
-    let emitted = invoke("emit", input);
-    assert!(
-        emitted.status.success(),
-        "{}",
-        String::from_utf8_lossy(&emitted.stderr)
-    );
-    assert_eq!(emitted.stdout, include_bytes!("fixtures/match-baseline.go"));
-    let built = invoke("build", input);
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let emitted = execute(EmitterRequest::emit_document(input)).unwrap();
+    assert_eq!(emitted.bytes, include_bytes!("fixtures/match-baseline.go"));
+    let built = execute(EmitterRequest::build_document(input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("program");
-    std::fs::write(&binary, built.stdout).unwrap();
+    std::fs::write(&binary, built.bytes).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -120,30 +92,16 @@ fn single_module_package_and_multi_module_refusal() {
         serde_json::to_vec(&manifest).unwrap(),
     )
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_faber-emit-go"))
-        .arg("emit")
-        .arg(dir.path())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(output.stdout, include_bytes!("fixtures/regex-baseline.go"));
+    let output = execute(EmitterRequest::emit_package_dir(dir.path())).unwrap();
+    assert_eq!(output.bytes, include_bytes!("fixtures/regex-baseline.go"));
     let binary = dir.path().join("program");
-    let built = Command::new(env!("CARGO_BIN_EXE_faber-emit-go"))
-        .arg("build")
-        .arg(dir.path())
-        .arg("-o")
-        .arg(&binary)
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let built = execute(EmitterRequest::build_package_dir(dir.path())).unwrap();
+    std::fs::write(&binary, &built.bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     assert!(Command::new(&binary).status().unwrap().success());
     let mut invalid = manifest;
     invalid["modules"][0]["imports"] = serde_json::json!([{"binding":"x","source":"missing.fab"}]);
@@ -152,14 +110,9 @@ fn single_module_package_and_multi_module_refusal() {
         serde_json::to_vec(&invalid).unwrap(),
     )
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_faber-emit-go"))
-        .arg("emit")
-        .arg(dir.path())
-        .output()
-        .unwrap();
-    assert!(!output.status.success());
+    let err = execute(EmitterRequest::emit_package_dir(dir.path())).unwrap_err();
     assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&output.stderr).unwrap()["kind"],
+        serde_json::from_slice::<serde_json::Value>(&err.to_stderr_bytes()).unwrap()["kind"],
         "refusal"
     );
 }
@@ -167,22 +120,12 @@ fn single_module_package_and_multi_module_refusal() {
 #[test]
 fn cli_entry_matches_baseline_and_runs() {
     let input = include_str!("fixtures/cli.hir");
-    let emitted = invoke("emit", input);
-    assert!(
-        emitted.status.success(),
-        "{}",
-        String::from_utf8_lossy(&emitted.stderr)
-    );
-    assert_eq!(emitted.stdout, include_bytes!("fixtures/cli-baseline.go"));
-    let built = invoke("build", input);
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let emitted = execute(EmitterRequest::emit_document(input)).unwrap();
+    assert_eq!(emitted.bytes, include_bytes!("fixtures/cli-baseline.go"));
+    let built = execute(EmitterRequest::build_document(input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("program");
-    std::fs::write(&binary, built.stdout).unwrap();
+    std::fs::write(&binary, built.bytes).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -215,18 +158,13 @@ fn single_module_package_can_build_console_cli() {
     )
     .unwrap();
     let binary = dir.path().join("program");
-    let built = Command::new(env!("CARGO_BIN_EXE_faber-emit-go"))
-        .arg("build")
-        .arg(dir.path())
-        .arg("-o")
-        .arg(&binary)
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let built = execute(EmitterRequest::build_package_dir(dir.path())).unwrap();
+    std::fs::write(&binary, &built.bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let run = Command::new(binary).output().unwrap();
     assert!(run.status.success());
     assert_eq!(run.stdout, b"cli root\n");
@@ -235,25 +173,15 @@ fn single_module_package_can_build_console_cli() {
 #[test]
 fn selective_console_writes_match_baseline_and_run() {
     let input = include_str!("fixtures/selective.hir");
-    let emitted = invoke("emit", input);
-    assert!(
-        emitted.status.success(),
-        "{}",
-        String::from_utf8_lossy(&emitted.stderr)
-    );
+    let emitted = execute(EmitterRequest::emit_document(input)).unwrap();
     assert_eq!(
-        emitted.stdout,
+        emitted.bytes,
         include_bytes!("fixtures/selective-baseline.go")
     );
-    let built = invoke("build", input);
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let built = execute(EmitterRequest::build_document(input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("program");
-    std::fs::write(&binary, built.stdout).unwrap();
+    std::fs::write(&binary, built.bytes).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -267,30 +195,20 @@ fn selective_console_writes_match_baseline_and_run() {
 #[test]
 fn namespace_console_write_keeps_failable_propagation() {
     let input = include_str!("fixtures/namespace.hir");
-    let emitted = invoke("emit", input);
-    assert!(
-        emitted.status.success(),
-        "{}",
-        String::from_utf8_lossy(&emitted.stderr)
-    );
+    let emitted = execute(EmitterRequest::emit_document(input)).unwrap();
     assert_eq!(
-        emitted.stdout,
+        emitted.bytes,
         include_bytes!("fixtures/namespace-baseline.go")
     );
     assert!(
-        String::from_utf8(emitted.stdout)
+        String::from_utf8(emitted.bytes)
             .unwrap()
             .contains("TrapFailUnhandled(err.Error())")
     );
-    let built = invoke("build", input);
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let built = execute(EmitterRequest::build_document(input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("program");
-    std::fs::write(&binary, built.stdout).unwrap();
+    std::fs::write(&binary, built.bytes).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -303,12 +221,8 @@ fn namespace_console_write_keeps_failable_propagation() {
 
 #[test]
 fn capabilities_advertises_go_v1_package_and_build() {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber-emit-go"))
-        .arg("capabilities")
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let caps: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let json = faber_emit_go::PLUGIN.capabilities_json().unwrap();
+    let caps: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(caps["protocol_version"], 1);
     assert_eq!(caps["target"], "go");
     assert_eq!(caps["supports_package"], true);
@@ -322,26 +236,16 @@ fn capabilities_advertises_go_v1_package_and_build() {
 
 #[test]
 fn emit_json_wraps_go_source() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-emit-go"))
-        .args(["emit", "--json"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(include_bytes!("fixtures/regex.hir"))
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let output = execute(
+        EmitterRequest::emit_document(include_str!("fixtures/regex.hir")).with_options(
+            EmitterOptions {
+                output_format: OutputFormat::Json,
+                ..EmitterOptions::default()
+            },
+        ),
+    )
+    .unwrap();
+    let payload: serde_json::Value = serde_json::from_slice(&output.bytes).unwrap();
     assert_eq!(payload["target"], "go");
     assert_eq!(
         payload["code"].as_str().unwrap(),
@@ -354,34 +258,20 @@ fn multi_module_package_emits_builds_and_runs() {
     let pkg_dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pkg_two_file");
 
-    let emitted = Command::new(env!("CARGO_BIN_EXE_faber-emit-go"))
-        .arg("emit")
-        .arg(&pkg_dir)
-        .output()
-        .unwrap();
-    assert!(
-        emitted.status.success(),
-        "emit failed: {}",
-        String::from_utf8_lossy(&emitted.stderr)
-    );
-    let code = String::from_utf8(emitted.stdout).unwrap();
+    let emitted = execute(EmitterRequest::emit_package_dir(&pkg_dir)).unwrap();
+    let code = String::from_utf8(emitted.bytes).unwrap();
     assert!(code.contains("package main"), "{code}");
     assert!(code.contains("var helper = struct"), "{code}");
 
     let dir = tempfile::tempdir().unwrap();
     let binary = dir.path().join("pkg_bin");
-    let built = Command::new(env!("CARGO_BIN_EXE_faber-emit-go"))
-        .arg("build")
-        .arg(&pkg_dir)
-        .arg("-o")
-        .arg(&binary)
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "build failed: {}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let built = execute(EmitterRequest::build_package_dir(&pkg_dir)).unwrap();
+    std::fs::write(&binary, &built.bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let run = Command::new(&binary).output().unwrap();
     assert!(
         run.status.success(),

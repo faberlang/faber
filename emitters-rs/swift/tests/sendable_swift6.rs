@@ -1,6 +1,5 @@
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Output};
 
 fn run_checked(cmd: &mut Command, label: &str) -> Output {
     let output = cmd
@@ -129,26 +128,27 @@ fn assert_consumer_rejected(rt_dir: &Path, lib_dir: &Path, consumer_src: &Path, 
 }
 
 fn emit_single_library(hir: &str) -> String {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-emit-swift"))
-        .args(["emit", "-", "--library"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn faber-emit-swift");
-    child
-        .stdin
-        .take()
-        .expect("stdin")
-        .write_all(hir.as_bytes())
-        .expect("write hir");
-    let output = child.wait_with_output().expect("wait faber-emit-swift");
-    assert!(
-        output.status.success(),
-        "single library emit failed:\n{}",
-        String::from_utf8_lossy(&output.stderr)
+    let req = faber_emitter_api::EmitterRequest::emit_document(hir).with_options(
+        faber_emitter_api::EmitterOptions {
+            library: true,
+            ..faber_emitter_api::EmitterOptions::default()
+        },
     );
-    String::from_utf8(output.stdout).expect("UTF-8 swift")
+    let output = faber_emitter_api::InProcessEmitter::execute(&faber_emit_swift::PLUGIN, req)
+        .unwrap_or_else(|err| panic!("single library emit failed: {err:?}"));
+    String::from_utf8(output.bytes).expect("UTF-8 swift")
+}
+
+fn emit_package_library(pkg_dir: &Path) -> String {
+    let req = faber_emitter_api::EmitterRequest::emit_package_dir(pkg_dir).with_options(
+        faber_emitter_api::EmitterOptions {
+            library: true,
+            ..faber_emitter_api::EmitterOptions::default()
+        },
+    );
+    let output = faber_emitter_api::InProcessEmitter::execute(&faber_emit_swift::PLUGIN, req)
+        .unwrap_or_else(|err| panic!("package library emit failed: {err:?}"));
+    String::from_utf8(output.bytes).expect("UTF-8 package swift")
 }
 
 #[test]
@@ -279,14 +279,7 @@ struct App {
 
     // 2. Package-mode library emission + positive/negative Swift 6 consumers.
     let pkg_fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sendable-package");
-    let pkg_emit = run_checked(
-        Command::new(env!("CARGO_BIN_EXE_faber-emit-swift"))
-            .arg("emit")
-            .arg(&pkg_fixture)
-            .arg("--library"),
-        "package emit --library",
-    );
-    let pkg_code = String::from_utf8(pkg_emit.stdout).expect("UTF-8 package swift");
+    let pkg_code = emit_package_library(&pkg_fixture);
     assert!(pkg_code.contains("public enum Metrics {"), "{pkg_code}");
     assert_eq!(
         pkg_code
@@ -516,14 +509,7 @@ struct App {{
     // 2. Multi-module package library emission for enums and tagged unions.
     let pkg_fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sendable-enum-package");
-    let pkg_emit = run_checked(
-        Command::new(env!("CARGO_BIN_EXE_faber-emit-swift"))
-            .arg("emit")
-            .arg(&pkg_fixture)
-            .arg("--library"),
-        "enum package emit --library",
-    );
-    let pkg_code = String::from_utf8(pkg_emit.stdout).expect("UTF-8 enum package swift");
+    let pkg_code = emit_package_library(&pkg_fixture);
     assert!(pkg_code.contains("public enum Events {"), "{pkg_code}");
     assert!(
         pkg_code.contains("public enum Status: Sendable {"),

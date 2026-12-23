@@ -27,10 +27,6 @@ tempfile = "3"
 name = "faber_emit_swift"
 path = "src/lib.rs"
 
-[[bin]]
-name = "faber-emit-swift"
-path = "src/main.rs"
-
 [[test]]
 name = "plugin_cli"
 path = "tests/plugin_cli.rs"

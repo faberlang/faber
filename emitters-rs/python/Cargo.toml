@@ -29,9 +29,5 @@ tempfile = "3"
 name = "faber_emit_python"
 path = "src/lib.rs"
 
-[[bin]]
-name = "faber-emit-python"
-path = "src/main.rs"
-
 [lints]
 workspace = true

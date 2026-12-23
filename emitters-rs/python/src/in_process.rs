@@ -1,10 +1,9 @@
-//! In-process `faber-emit-python` HIR emitter plugin implementation.
+//! In-process `faber-emit-python` HIR emitter library implementation.
 
-use std::fs;
-use std::io::Read;
-use std::path::Path;
-
-use faber_emitter_api::{InProcessEmitter, PluginOutput};
+use faber_emitter_api::{
+    EmitterError, EmitterInput, EmitterPayload, EmitterRefusal, EmitterRequest, EmitterVerb,
+    InProcessEmitter, OutputFormat,
+};
 
 use crate::document::decode_hir_document;
 use crate::package::{build_package_files, emit_package_single_stream, emit_single_unit};
@@ -21,35 +20,17 @@ impl InProcessEmitter for Emitter {
         "python"
     }
 
-    fn invoke(&self, args: &[String], stdin: &mut dyn Read) -> PluginOutput {
-        run(args, stdin)
+    fn capabilities_json(&self) -> Result<String, EmitterError> {
+        Ok(capabilities_json())
     }
-}
 
-const USAGE: &str = "\
-usage:
-  faber-emit-python capabilities
-  faber-emit-python emit [--json] [-o <path>] [<path-or-package-dir> | -]
-  faber-emit-python build [-o <path>] [<path-or-package-dir> | -]
-  faber-emit-python build-files [-o <path>] <package-dir>";
-
-enum Command {
-    Capabilities,
-    Help,
-    Version,
-    Emit {
-        input: Option<String>,
-        output: Option<String>,
-        json: bool,
-    },
-    Build {
-        input: Option<String>,
-        output: Option<String>,
-    },
-    BuildFiles {
-        input: Option<String>,
-        output: Option<String>,
-    },
+    fn execute(&self, request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+        match request.verb {
+            EmitterVerb::Emit => run_emit(request),
+            EmitterVerb::Build => run_build(request),
+            EmitterVerb::BuildFiles => run_build_files(request),
+        }
+    }
 }
 
 fn refusal_code(refusal: &Refusal) -> u8 {
@@ -62,247 +43,81 @@ fn refusal_code(refusal: &Refusal) -> u8 {
     }
 }
 
-fn refuse(refusal: &Refusal) -> PluginOutput {
-    let mut line = refusal.to_json_line();
-    line.push('\n');
-    PluginOutput::err(i32::from(refusal_code(refusal)), line.into_bytes())
-}
-
-fn parse_args(args: &[String]) -> Result<Command, String> {
-    let Some(first) = args.first().map(String::as_str) else {
-        return Err(USAGE.to_owned());
-    };
-    match first {
-        "capabilities" | "--capabilities" => {
-            if args.len() > 1 {
-                return Err(format!("unexpected arguments after `{first}`\n{USAGE}"));
-            }
-            Ok(Command::Capabilities)
-        }
-        "-h" | "--help" | "help" => Ok(Command::Help),
-        "-V" | "--version" | "version" => Ok(Command::Version),
-        "emit" => parse_emit_args(&args[1..]),
-        "build" => parse_build_args(&args[1..], false),
-        "build-files" => parse_build_args(&args[1..], true),
-        other => Err(format!("unknown subcommand `{other}`\n{USAGE}")),
+fn refusal_error(refusal: &Refusal) -> EmitterError {
+    let status = refusal_code(refusal);
+    if refusal.file.is_some() {
+        return EmitterError::RawRefusalJson {
+            status,
+            json_line: refusal.to_json_line(),
+        };
     }
-}
-
-fn parse_emit_args(rest: &[String]) -> Result<Command, String> {
-    let mut input: Option<String> = None;
-    let mut output: Option<String> = None;
-    let mut json = false;
-    let mut i = 0;
-    while i < rest.len() {
-        match rest[i].as_str() {
-            "--json" => json = true,
-            "-o" | "--output" => {
-                i += 1;
-                let Some(val) = rest.get(i) else {
-                    return Err("expected a path after `-o` / `--output`".to_owned());
-                };
-                if output.replace(val.clone()).is_some() {
-                    return Err("multiple `-o` / `--output` paths provided".to_owned());
-                }
-            }
-            "-h" | "--help" => return Ok(Command::Help),
-            arg if arg.starts_with('-') && arg != "-" => {
-                return Err(format!("unknown option `{arg}`\n{USAGE}"));
-            }
-            path => {
-                if input.replace(path.to_owned()).is_some() {
-                    return Err(format!("unexpected extra input argument `{path}`\n{USAGE}"));
-                }
-            }
-        }
-        i += 1;
-    }
-    Ok(Command::Emit {
-        input,
-        output,
-        json,
+    EmitterError::Refusal(EmitterRefusal {
+        status,
+        kind: refusal.kind.to_owned(),
+        category: refusal.category.clone(),
+        issue: refusal.issue.clone(),
+        target: refusal.target.to_owned(),
+        shape: refusal.shape.clone(),
+        message: refusal.message.clone(),
     })
 }
 
-fn parse_build_args(rest: &[String], build_files: bool) -> Result<Command, String> {
-    let mut input: Option<String> = None;
-    let mut output: Option<String> = None;
-    let mut i = 0;
-    while i < rest.len() {
-        match rest[i].as_str() {
-            "-o" | "--output" => {
-                i += 1;
-                let Some(val) = rest.get(i) else {
-                    return Err("expected a path after `-o` / `--output`".to_owned());
-                };
-                if output.replace(val.clone()).is_some() {
-                    return Err("multiple `-o` / `--output` paths provided".to_owned());
-                }
-            }
-            "-h" | "--help" => return Ok(Command::Help),
-            arg if arg.starts_with('-') && arg != "-" => {
-                return Err(format!("unknown option `{arg}`\n{USAGE}"));
-            }
-            path => {
-                if input.replace(path.to_owned()).is_some() {
-                    return Err(format!("unexpected extra input argument `{path}`\n{USAGE}"));
-                }
-            }
-        }
-        i += 1;
-    }
-    if build_files {
-        Ok(Command::BuildFiles { input, output })
-    } else {
-        Ok(Command::Build { input, output })
-    }
-}
-
-fn read_input_text(input: Option<&str>, stdin: &mut dyn Read) -> Result<String, Refusal> {
+fn emit_single_or_package(input: EmitterInput<'_>) -> Result<String, EmitterError> {
     match input {
-        None | Some("-") => {
-            let mut buf = String::new();
-            stdin
-                .read_to_string(&mut buf)
-                .map_err(|err| Refusal::io(format!("failed to read stdin: {err}")))?;
-            Ok(buf)
+        EmitterInput::PackageDir(dir) => {
+            emit_package_single_stream(dir).map_err(|r| refusal_error(&r))
         }
-        Some(path) => fs::read_to_string(path)
-            .map_err(|err| Refusal::io(format!("failed to read `{path}`: {err}"))),
-    }
-}
-
-fn finish_output(output: Option<&str>, bytes: Vec<u8>, executable: bool) -> PluginOutput {
-    match output {
-        None | Some("-") => PluginOutput::ok(bytes),
-        Some(path) => {
-            if let Some(parent) = Path::new(path).parent()
-                && !parent.as_os_str().is_empty()
-                && let Err(err) = fs::create_dir_all(parent)
-            {
-                return refuse(&Refusal::io(format!(
-                    "failed to create output directory `{}`: {err}",
-                    parent.display()
-                )));
-            }
-            if let Err(err) = fs::write(path, &bytes) {
-                return refuse(&Refusal::io(format!("failed to write `{path}`: {err}")));
-            }
-            #[cfg(unix)]
-            if executable {
-                use std::os::unix::fs::PermissionsExt;
-                if let Err(err) = fs::set_permissions(path, fs::Permissions::from_mode(0o755)) {
-                    return refuse(&Refusal::io(format!("failed to chmod `{path}`: {err}")));
-                }
-            }
-            PluginOutput::ok(Vec::new())
+        EmitterInput::Document(doc) => {
+            let unit = decode_hir_document(doc)
+                .map_err(|err| refusal_error(&Refusal::from_document_error(&err)))?;
+            emit_single_unit(&unit).map_err(|r| refusal_error(&r))
         }
     }
 }
 
-fn emit_single_or_package(input: Option<&str>, stdin: &mut dyn Read) -> Result<String, Refusal> {
-    if let Some(path) = input
-        && path != "-"
-        && Path::new(path).is_dir()
-    {
-        emit_package_single_stream(Path::new(path))
-    } else {
-        let text = read_input_text(input, stdin)?;
-        let unit = decode_hir_document(&text).map_err(|err| Refusal::from_document_error(&err))?;
-        emit_single_unit(&unit)
-    }
-}
-
-fn run_emit(
-    input: Option<&str>,
-    output: Option<&str>,
-    json: bool,
-    stdin: &mut dyn Read,
-) -> PluginOutput {
-    let source = match emit_single_or_package(input, stdin) {
-        Ok(code) => code,
-        Err(refusal) => return refuse(&refusal),
-    };
-
-    let payload = if json {
-        match serde_json::to_string(&serde_json::json!({ "code": source })) {
-            Ok(mut serialized) => {
-                serialized.push('\n');
-                serialized
-            }
-            Err(err) => return refuse(&Refusal::io(format!("failed to serialize json: {err}"))),
+fn run_emit(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+    let source = emit_single_or_package(request.input)?;
+    let rendered = match request.options.output_format {
+        OutputFormat::Json => {
+            let mut serialized = serde_json::to_string(&serde_json::json!({ "code": source }))
+                .map_err(|err| {
+                    refusal_error(&Refusal::io(format!("failed to serialize json: {err}")))
+                })?;
+            serialized.push('\n');
+            serialized
         }
-    } else {
-        source
+        OutputFormat::Default => source,
+        other => {
+            return Err(refusal_error(&Refusal::usage(format!(
+                "unsupported output format `{other:?}` for `python`"
+            ))));
+        }
     };
-
-    finish_output(output, payload.into_bytes(), false)
+    Ok(EmitterPayload::text(rendered))
 }
 
-fn run_build(input: Option<&str>, output: Option<&str>, stdin: &mut dyn Read) -> PluginOutput {
-    let source = match emit_single_or_package(input, stdin) {
-        Ok(code) => code,
-        Err(refusal) => return refuse(&refusal),
-    };
-
+fn run_build(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+    let source = emit_single_or_package(request.input)?;
     let artifact = if source.starts_with("#!") {
         source
     } else {
         format!("#!/usr/bin/env python3\n{source}")
     };
-
-    finish_output(output, artifact.into_bytes(), true)
+    Ok(EmitterPayload::executable(artifact.into_bytes()))
 }
 
-fn run_build_files(input: Option<&str>, output: Option<&str>) -> PluginOutput {
-    let Some(path) = input.filter(|p| *p != "-" && Path::new(p).is_dir()) else {
-        return refuse(&Refusal::usage(
+fn run_build_files(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+    let EmitterInput::PackageDir(dir) = request.input else {
+        return Err(refusal_error(&Refusal::usage(
             "`build-files` requires a package transport directory",
-        ));
+        )));
     };
-
-    let bundle = match build_package_files(Path::new(path)) {
-        Ok(bundle) => bundle,
-        Err(refusal) => return refuse(&refusal),
-    };
-
-    let payload = match serde_json::to_string(&bundle) {
-        Ok(mut serialized) => {
-            serialized.push('\n');
-            serialized
-        }
-        Err(err) => {
-            return refuse(&Refusal::io(format!(
-                "failed to serialize package bundle: {err}"
-            )));
-        }
-    };
-
-    finish_output(output, payload.into_bytes(), false)
-}
-
-fn run(args: &[String], stdin: &mut dyn Read) -> PluginOutput {
-    match parse_args(args) {
-        Ok(Command::Capabilities) => {
-            let mut json = capabilities_json();
-            json.push('\n');
-            PluginOutput::ok(json.into_bytes())
-        }
-        Ok(Command::Help) => PluginOutput::ok(format!("{USAGE}\n").into_bytes()),
-        Ok(Command::Version) => PluginOutput::ok(
-            format!("{} {}\n", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")).into_bytes(),
-        ),
-        Ok(Command::Emit {
-            input,
-            output,
-            json,
-        }) => run_emit(input.as_deref(), output.as_deref(), json, stdin),
-        Ok(Command::Build { input, output }) => {
-            run_build(input.as_deref(), output.as_deref(), stdin)
-        }
-        Ok(Command::BuildFiles { input, output }) => {
-            run_build_files(input.as_deref(), output.as_deref())
-        }
-        Err(msg) => refuse(&Refusal::usage(msg)),
-    }
+    let bundle = build_package_files(dir).map_err(|r| refusal_error(&r))?;
+    let mut serialized = serde_json::to_string(&bundle).map_err(|err| {
+        refusal_error(&Refusal::io(format!(
+            "failed to serialize package bundle: {err}"
+        )))
+    })?;
+    serialized.push('\n');
+    Ok(EmitterPayload::text(serialized))
 }

@@ -1,32 +1,17 @@
-use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
-fn invoke(command: &str, input: &str) -> std::process::Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-emit-swift"))
-        .arg(command)
-        .arg("-")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    child.wait_with_output().unwrap()
+use faber_emitter_api::{
+    EmitterError, EmitterOptions, EmitterPayload, EmitterRequest, InProcessEmitter, OutputFormat,
+};
+
+fn execute(req: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+    faber_emit_swift::PLUGIN.execute(req)
 }
 
 #[test]
 fn capabilities_matches_schema() {
-    let output = Command::new(env!("CARGO_BIN_EXE_faber-emit-swift"))
-        .arg("capabilities")
-        .output()
-        .unwrap();
-    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert!(output.status.success());
+    let json = faber_emit_swift::PLUGIN.capabilities_json().unwrap();
+    let payload: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(payload["target"], "swift");
     assert_eq!(payload["protocol_version"], 1);
     assert_eq!(payload["supports_package"], true);
@@ -43,26 +28,14 @@ fn capabilities_matches_schema() {
 #[test]
 fn emit_json_wraps_swift_source() {
     let input = include_str!("fixtures/record.hir");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-emit-swift"))
-        .args(["emit", "-", "--json"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let payload: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let output = execute(
+        EmitterRequest::emit_document(input).with_options(EmitterOptions {
+            output_format: OutputFormat::Json,
+            ..EmitterOptions::default()
+        }),
+    )
+    .unwrap();
+    let payload: serde_json::Value = serde_json::from_slice(&output.bytes).unwrap();
     assert_eq!(payload["target"], "swift");
     assert!(
         payload["code"].as_str().unwrap().contains("struct Store")
@@ -72,35 +45,24 @@ fn emit_json_wraps_swift_source() {
 
 #[test]
 fn malformed_input_is_structured_refusal() {
-    let output = invoke("emit", "+++ sexp hir\ninvalid\n");
-    assert!(!output.status.success());
-    let payload: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    let err = execute(EmitterRequest::emit_document("+++ sexp hir\ninvalid\n")).unwrap_err();
+    let payload: serde_json::Value = serde_json::from_slice(&err.to_stderr_bytes()).unwrap();
     assert_eq!(payload["kind"], "refusal");
 }
 
 #[test]
 fn emits_and_builds_record_fixture() {
     let input = include_str!("fixtures/record.hir");
-    let output = invoke("emit", input);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let code = String::from_utf8(output.stdout).unwrap();
+    let output = execute(EmitterRequest::emit_document(input)).unwrap();
+    let code = String::from_utf8(output.bytes).unwrap();
     assert!(
         code.contains("struct Store") || code.contains("class Store"),
         "{code}"
     );
-    let built = invoke("build", input);
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let built = execute(EmitterRequest::build_document(input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("program");
-    std::fs::write(&program, built.stdout).unwrap();
+    std::fs::write(&program, built.bytes).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -119,19 +81,10 @@ fn emits_and_builds_record_fixture() {
 fn package_nominal_fixture_builds_and_runs() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/package-nominal");
-    let output = Command::new(env!("CARGO_BIN_EXE_faber-emit-swift"))
-        .arg("build")
-        .arg(path)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = execute(EmitterRequest::build_package_dir(&path)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("program");
-    std::fs::write(&program, output.stdout).unwrap();
+    std::fs::write(&program, output.bytes).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -149,24 +102,14 @@ fn package_nominal_fixture_builds_and_runs() {
 #[test]
 fn selective_clock_aliases_build_and_run() {
     let input = include_str!("fixtures/clock.hir");
-    let emitted = invoke("emit", input);
-    assert!(
-        emitted.status.success(),
-        "{}",
-        String::from_utf8_lossy(&emitted.stderr)
-    );
-    let code = String::from_utf8(emitted.stdout).unwrap();
+    let emitted = execute(EmitterRequest::emit_document(input)).unwrap();
+    let code = String::from_utf8(emitted.bytes).unwrap();
     assert!(code.contains("FaberClock.sleep(1)"));
     assert!(code.contains("FaberClock.sleepAsync(2)"));
-    let built = invoke("build", input);
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let built = execute(EmitterRequest::build_document(input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("program");
-    std::fs::write(&program, built.stdout).unwrap();
+    std::fs::write(&program, built.bytes).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -182,15 +125,13 @@ fn selective_clock_aliases_build_and_run() {
 
 #[test]
 fn cli_default_operand_builds_and_runs() {
-    let built = invoke("build", include_str!("fixtures/cli.hir"));
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let built = execute(EmitterRequest::build_document(include_str!(
+        "fixtures/cli.hir"
+    )))
+    .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("program");
-    std::fs::write(&program, built.stdout).unwrap();
+    std::fs::write(&program, built.bytes).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -207,37 +148,28 @@ fn cli_default_operand_builds_and_runs() {
 
 #[test]
 fn unsupported_carried_provider_refuses_explicitly() {
-    let output = invoke("emit", include_str!("fixtures/provider.hir"));
-    assert!(!output.status.success());
-    let payload: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    let err = execute(EmitterRequest::emit_document(include_str!(
+        "fixtures/provider.hir"
+    )))
+    .unwrap_err();
+    let payload: serde_json::Value = serde_json::from_slice(&err.to_stderr_bytes()).unwrap();
     assert_eq!(
         payload["issue"],
         "swift_carried_provider_unsupported_not_yet"
     );
-    assert!(output.stdout.is_empty());
 }
 
 #[test]
 fn arena_fixture_builds_and_runs() {
     let input = include_str!("fixtures/arena.hir");
-    let emitted = invoke("emit", input);
-    assert!(
-        emitted.status.success(),
-        "{}",
-        String::from_utf8_lossy(&emitted.stderr)
-    );
-    let code = String::from_utf8(emitted.stdout).unwrap();
+    let emitted = execute(EmitterRequest::emit_document(input)).unwrap();
+    let code = String::from_utf8(emitted.bytes).unwrap();
     assert!(code.contains("func sum_range"), "{code}");
     assert!(code.contains("func format_pair"), "{code}");
-    let built = invoke("build", input);
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let built = execute(EmitterRequest::build_document(input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("program");
-    std::fs::write(&program, built.stdout).unwrap();
+    std::fs::write(&program, built.bytes).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -256,36 +188,23 @@ fn arena_fixture_builds_and_runs() {
 fn package_literal_emits_library_and_runs() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/package-literal");
-    let emitted = Command::new(env!("CARGO_BIN_EXE_faber-emit-swift"))
-        .args(["emit"])
-        .arg(&path)
-        .arg("--library")
-        .output()
-        .unwrap();
-    assert!(
-        emitted.status.success(),
-        "{}",
-        String::from_utf8_lossy(&emitted.stderr)
-    );
-    let code = String::from_utf8(emitted.stdout).unwrap();
+    let emitted = execute(
+        EmitterRequest::emit_package_dir(&path).with_options(EmitterOptions {
+            library: true,
+            ..EmitterOptions::default()
+        }),
+    )
+    .unwrap();
+    let code = String::from_utf8(emitted.bytes).unwrap();
     assert!(code.contains("public enum Words"), "{code}");
     assert!(code.contains("public static let LABEL"), "{code}");
     assert!(code.contains("public static func plain()"), "{code}");
     assert!(code.contains("public static func templated("), "{code}");
 
-    let built = Command::new(env!("CARGO_BIN_EXE_faber-emit-swift"))
-        .arg("build")
-        .arg(&path)
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let built = execute(EmitterRequest::build_package_dir(&path)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let program = dir.path().join("program");
-    std::fs::write(&program, built.stdout).unwrap();
+    std::fs::write(&program, built.bytes).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -313,9 +232,9 @@ fn rejects_incompatible_schema_and_shape_hash() {
         1,
     );
     assert_ne!(wrong_schema, input);
-    let out_schema = invoke("emit", &wrong_schema);
-    assert_eq!(out_schema.status.code(), Some(65));
-    let payload: serde_json::Value = serde_json::from_slice(&out_schema.stderr).unwrap();
+    let out_schema = execute(EmitterRequest::emit_document(&wrong_schema)).unwrap_err();
+    assert_eq!(out_schema.status(), 65);
+    let payload: serde_json::Value = serde_json::from_slice(&out_schema.to_stderr_bytes()).unwrap();
     assert_eq!(payload["kind"], "refusal");
     assert_eq!(payload["category"], "hir_codec");
     assert_eq!(payload["issue"], "swift_hir_codec_error");
@@ -334,9 +253,9 @@ fn rejects_incompatible_schema_and_shape_hash() {
         1,
     );
     assert_ne!(wrong_hash, input);
-    let out_hash = invoke("emit", &wrong_hash);
-    assert_eq!(out_hash.status.code(), Some(65));
-    let payload: serde_json::Value = serde_json::from_slice(&out_hash.stderr).unwrap();
+    let out_hash = execute(EmitterRequest::emit_document(&wrong_hash)).unwrap_err();
+    assert_eq!(out_hash.status(), 65);
+    let payload: serde_json::Value = serde_json::from_slice(&out_hash.to_stderr_bytes()).unwrap();
     assert_eq!(payload["kind"], "refusal");
     assert_eq!(payload["category"], "hir_codec");
     assert!(

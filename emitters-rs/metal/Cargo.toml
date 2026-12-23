@@ -27,9 +27,5 @@ tempfile = "3"
 name = "faber_emit_metal"
 path = "src/lib.rs"
 
-[[bin]]
-name = "faber-emit-metal"
-path = "src/main.rs"
-
 [lints]
 workspace = true

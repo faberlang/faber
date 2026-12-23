@@ -325,35 +325,32 @@ fn faber_cli_end_to_end_emit_and_build_hello_add() {
         return;
     }
 
-    let plugin_bin = Path::new(env!("CARGO_BIN_EXE_faber-emit-isa"));
-    let plugin_dir = plugin_bin.parent().expect("plugin parent dir");
-    let orig_path = std::env::var("PATH").unwrap_or_default();
-    let test_path = format!("{}:{orig_path}", plugin_dir.display());
-
     let dir = tempfile::tempdir().expect("tempdir");
     let example_src = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/hello_add.fab");
     let example = dir.path().join("hello_add.fab");
     fs::copy(&example_src, &example).expect("copy hello_add.fab");
-    let obj_out = dir.path().join("hello_add.o");
-    let build_dir = dir.path().join("build");
-    let exe_out = build_dir.join("hello_add");
+    let exe_out = dir.path().join("hello_add");
 
-    // 1. `faber emit --target isa` -> direct host `.o` (Mach-O on macOS, ELF64 on Linux)
-    let emit = Command::new(&faber_bin)
-        .env("PATH", &test_path)
-        .args(["emit", "--target", "isa"])
+    // 1. Emit canonical LIR via installed `faber` and compile directly via `faber_emit_isa::PLUGIN`.
+    let lir = Command::new(&faber_bin)
+        .args(["emit", "--target", "lir"])
         .arg(&example)
-        .arg("-o")
-        .arg(&obj_out)
         .output()
-        .expect("faber emit --target isa");
+        .expect("faber emit --target lir");
     assert!(
-        emit.status.success(),
-        "faber emit --target isa failed:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&emit.stdout),
-        String::from_utf8_lossy(&emit.stderr),
+        lir.status.success(),
+        "faber emit --target lir failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&lir.stdout),
+        String::from_utf8_lossy(&lir.stderr),
     );
-    let obj_bytes = fs::read(&obj_out).expect("read .o");
+    let lir_doc = String::from_utf8(lir.stdout).expect("utf8 lir");
+
+    let emit = faber_emitter_api::InProcessEmitter::execute(
+        &faber_emit_isa::PLUGIN,
+        faber_emitter_api::EmitterRequest::emit_document(&lir_doc),
+    )
+    .expect("in-process isa emit");
+    let obj_bytes = emit.bytes;
     match TargetArch::host_default() {
         TargetArch::AArch64Darwin => {
             assert_eq!(
@@ -367,21 +364,19 @@ fn faber_cli_end_to_end_emit_and_build_hello_add() {
         }
     }
 
-    // 2. `faber build --target isa` -> standalone host native executable (`0o700`)
-    let build = Command::new(&faber_bin)
-        .env("PATH", &test_path)
-        .args(["build", "--target", "isa"])
-        .arg(&example)
-        .arg("-o")
-        .arg(&build_dir)
-        .output()
-        .expect("faber build --target isa");
-    assert!(
-        build.status.success(),
-        "faber build --target isa failed:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr),
-    );
+    // 2. Build standalone host native executable directly via `faber_emit_isa::PLUGIN`.
+    let build = faber_emitter_api::InProcessEmitter::execute(
+        &faber_emit_isa::PLUGIN,
+        faber_emitter_api::EmitterRequest::build_document(&lir_doc),
+    )
+    .expect("in-process isa build");
+    fs::write(&exe_out, &build.bytes).expect("write built binary");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exe_out, fs::Permissions::from_mode(0o755))
+            .expect("chmod built binary");
+    }
 
     // 3. Execute the native binary built from Faber -> MIR -> LIR -> Direct ISA!
     let run = Command::new(&exe_out)

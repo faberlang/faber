@@ -2405,35 +2405,80 @@ fn emit_with_artifact(
             )
             .map(|session| (emitter_sha256.clone(), session))
         });
-    let mut plugin_args: Vec<String> = vec![verb.to_owned()];
-    if let Some(triple) = &host_isa_triple {
-        plugin_args.push("--arch".to_owned());
-        plugin_args.push(triple.clone());
-        plugin_args.push("--opt".to_owned());
-        plugin_args.push(if release { "basic" } else { "none" }.to_owned());
-    }
-    if emit_library && caps.supports_emit_library && build_dir.is_none() {
-        plugin_args.push("--library".to_owned());
-    }
-    if negotiated_test.is_some() {
-        plugin_args.push("--with-tests".to_owned());
-    }
-    if let Some(transport) = &package_transport {
-        plugin_args.push(transport.dir().to_string_lossy().into_owned());
-    }
     let (exit_success, exit_code, status_display, stdout, stderr, write_result) =
         if let Some(emitter) = in_process_emitter(&path) {
             phase_counts::record_plugin_launch();
-            let out = faber_emitter_api::invoke_bytes(emitter, &plugin_args, document.as_bytes());
-            (
-                out.success(),
-                Some(out.status),
-                format!("exit status: {}", out.status),
-                out.stdout,
-                out.stderr,
-                Ok(()),
-            )
+            let emitter_verb = match verb {
+                "emit" => faber_emitter_api::EmitterVerb::Emit,
+                "build" => faber_emitter_api::EmitterVerb::Build,
+                "build-files" => faber_emitter_api::EmitterVerb::BuildFiles,
+                other => {
+                    return Err(Failure::new(
+                        faber_cli::exit_status::USAGE,
+                        format!("unsupported emitter verb `{other}`"),
+                    ));
+                }
+            };
+            let emitter_input = match &package_transport {
+                Some(transport) => faber_emitter_api::EmitterInput::PackageDir(transport.dir()),
+                None => faber_emitter_api::EmitterInput::Document(&document),
+            };
+            let emitter_options = faber_emitter_api::EmitterOptions {
+                library: emit_library && caps.supports_emit_library && build_dir.is_none(),
+                with_tests: negotiated_test.is_some(),
+                arch: host_isa_triple.clone(),
+                opt: host_isa_triple.as_ref().map(|_| {
+                    if release {
+                        faber_emitter_api::OptMode::Basic
+                    } else {
+                        faber_emitter_api::OptMode::None
+                    }
+                }),
+                ..faber_emitter_api::EmitterOptions::default()
+            };
+            let request = faber_emitter_api::EmitterRequest {
+                verb: emitter_verb,
+                input: emitter_input,
+                options: emitter_options,
+            };
+            match emitter.execute(request) {
+                Ok(payload) => (
+                    true,
+                    Some(0),
+                    "exit status: 0".to_owned(),
+                    payload.bytes,
+                    Vec::new(),
+                    Ok(()),
+                ),
+                Err(err) => {
+                    let status = i32::from(err.status());
+                    (
+                        false,
+                        Some(status),
+                        format!("exit status: {status}"),
+                        Vec::new(),
+                        err.to_stderr_bytes(),
+                        Ok(()),
+                    )
+                }
+            }
         } else {
+            let mut plugin_args: Vec<String> = vec![verb.to_owned()];
+            if let Some(triple) = &host_isa_triple {
+                plugin_args.push("--arch".to_owned());
+                plugin_args.push(triple.clone());
+                plugin_args.push("--opt".to_owned());
+                plugin_args.push(if release { "basic" } else { "none" }.to_owned());
+            }
+            if emit_library && caps.supports_emit_library && build_dir.is_none() {
+                plugin_args.push("--library".to_owned());
+            }
+            if negotiated_test.is_some() {
+                plugin_args.push("--with-tests".to_owned());
+            }
+            if let Some(transport) = &package_transport {
+                plugin_args.push(transport.dir().to_string_lossy().into_owned());
+            }
             let mut command = Command::new(&path);
             command.env_remove(phase_counts::ENV_VAR);
             #[cfg(feature = "hir-fhir")]

@@ -164,6 +164,56 @@ mod protocol {
         metrics.emit_processes = metrics.emit_processes.saturating_add(1);
         metrics.record_batch_size(batch_size);
         let _timer = crate::receipt::PhaseTimer::start(&mut metrics.child_invoke_ns);
+        if let Some(emitter) = faber_emitter_protocol::in_process_emitter(path) {
+            let options = match mode {
+                Mode::ProgramJson { taken } => {
+                    faber_emitter_protocol::faber_emitter_api::EmitterOptions {
+                        output_format:
+                            faber_emitter_protocol::faber_emitter_api::OutputFormat::Json,
+                        taken: taken.to_vec(),
+                        ..faber_emitter_protocol::faber_emitter_api::EmitterOptions::default()
+                    }
+                }
+                Mode::ModuleJson => faber_emitter_protocol::faber_emitter_api::EmitterOptions {
+                    output_format:
+                        faber_emitter_protocol::faber_emitter_api::OutputFormat::ModuleJson,
+                    ..faber_emitter_protocol::faber_emitter_api::EmitterOptions::default()
+                },
+            };
+            let request =
+                faber_emitter_protocol::faber_emitter_api::EmitterRequest::emit_document(&document)
+                    .with_options(options);
+            return match emitter.execute(request) {
+                Ok(payload) => {
+                    String::from_utf8(payload.bytes).map_err(|e| InvokeError::Other(e.to_string()))
+                }
+                Err(faber_emitter_protocol::faber_emitter_api::EmitterError::Refusal(r)) => {
+                    Err(InvokeError::Refusal(StructuredRefusal {
+                        category: r.category,
+                        issue: Some(r.issue),
+                        shape: (!r.shape.is_empty()).then_some(r.shape),
+                        message: r.message,
+                    }))
+                }
+                Err(err) => {
+                    let stderr = err.to_stderr_bytes();
+                    let stderr_text = String::from_utf8_lossy(&stderr);
+                    let (refusals, _) = parse_refusals(&stderr_text);
+                    if let Some(refusal) = refusals.into_iter().next() {
+                        return Err(InvokeError::Refusal(StructuredRefusal {
+                            category: refusal.category,
+                            issue: refusal.issue.as_str().map(str::to_owned),
+                            shape: refusal.shape,
+                            message: refusal.message,
+                        }));
+                    }
+                    Err(InvokeError::Other(format!(
+                        "Metal emitter refused KIR (exit status: {}): {stderr_text}",
+                        err.status()
+                    )))
+                }
+            };
+        }
         let mut args = vec!["emit".to_owned()];
         match mode {
             Mode::ProgramJson { taken } => {
@@ -178,46 +228,33 @@ mod protocol {
                 args.push("--json".to_owned());
             }
         }
-        let (success, status_label, stdout, stderr, written) =
-            if let Some(emitter) = faber_emitter_protocol::in_process_emitter(path) {
-                let out = faber_emitter_protocol::faber_emitter_api::invoke_bytes(
-                    emitter,
-                    &args,
-                    document.as_bytes(),
-                );
-                (
-                    out.success(),
-                    format!("exit status: {}", out.status),
-                    out.stdout,
-                    out.stderr,
-                    Ok(()),
-                )
-            } else {
-                let mut cmd = Command::new(path);
-                cmd.args(&args);
-                let mut child = cmd
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .map_err(|e| InvokeError::Other(e.to_string()))?;
-                let mut pipe = child.stdin.take().ok_or_else(|| {
-                    InvokeError::Other("Metal emitter stdin unavailable".to_owned())
-                })?;
-                let writer = std::thread::spawn(move || pipe.write_all(document.as_bytes()));
-                let output = child.wait_with_output();
-                let written = writer.join().map_err(|_| {
-                    InvokeError::Other("Metal emitter stdin writer panicked".to_owned())
-                })?;
-                let output = output.map_err(|e| InvokeError::Other(e.to_string()))?;
-                (
-                    output.status.success(),
-                    output.status.to_string(),
-                    output.stdout,
-                    output.stderr,
-                    written,
-                )
-            };
+        let (success, status_label, stdout, stderr, written) = {
+            let mut cmd = Command::new(path);
+            cmd.args(&args);
+            let mut child = cmd
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| InvokeError::Other(e.to_string()))?;
+            let mut pipe = child
+                .stdin
+                .take()
+                .ok_or_else(|| InvokeError::Other("Metal emitter stdin unavailable".to_owned()))?;
+            let writer = std::thread::spawn(move || pipe.write_all(document.as_bytes()));
+            let output = child.wait_with_output();
+            let written = writer.join().map_err(|_| {
+                InvokeError::Other("Metal emitter stdin writer panicked".to_owned())
+            })?;
+            let output = output.map_err(|e| InvokeError::Other(e.to_string()))?;
+            (
+                output.status.success(),
+                output.status.to_string(),
+                output.stdout,
+                output.stderr,
+                written,
+            )
+        };
         let stderr_text = String::from_utf8_lossy(&stderr);
         let (refusals, _) = parse_refusals(&stderr_text);
         if let Some(refusal) = refusals.into_iter().next() {
