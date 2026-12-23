@@ -36,8 +36,10 @@ impl HostDispatch for AnsweringHost {
 /// Host that reads a clock and completes its reply synchronously from `start`.
 /// Dispatch startup must not hold the conversation lock, or these response
 /// sends deadlock while trying to acquire it.
+#[cfg(feature = "leaf")]
 struct SynchronousClockHost;
 
+#[cfg(feature = "leaf")]
 impl HostDispatch for SynchronousClockHost {
     fn start(
         &self,
@@ -144,6 +146,7 @@ fn first_item(sermo: &mut frame::Sermo) -> Valor {
     frame.data
 }
 
+#[cfg(feature = "leaf")]
 #[test]
 fn synchronous_clock_host_can_send_its_response_without_deadlocking() {
     let mut sermo =

@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 const RUNTIME_MANIFEST: &str = "runtime/rust/Cargo.toml";
-const EMBEDDED_LEAF_LINE: &str = r#"faber-leaf = { path = "../../crates/faber-leaf" }"#;
+const EMBEDDED_LEAF_LINE: &str =
+    r#"faber-leaf = { path = "../../crates/faber-leaf", optional = true }"#;
 
 fn main() {
     let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));

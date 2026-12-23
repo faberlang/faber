@@ -27,6 +27,7 @@ pub mod integer_map;
 pub mod intervallum;
 pub mod json;
 pub mod lane_launch;
+#[cfg(feature = "leaf")]
 pub mod leaf;
 pub mod lista_bounded;
 pub mod lista_range;

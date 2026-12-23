@@ -6,7 +6,9 @@ fn extracts_a_whole_tree_once_and_reuses_it() {
     let runtime = runtime_crate_dir(cache.path()).expect("extract the runtime");
     let manifest = fs::read_to_string(runtime.join("Cargo.toml")).expect("runtime manifest");
     assert!(manifest.contains("name = \"faber\""));
-    assert!(manifest.contains("faber-leaf = { path = \"../../crates/faber-leaf\" }"));
+    assert!(
+        manifest.contains("faber-leaf = { path = \"../../crates/faber-leaf\", optional = true }")
+    );
     assert!(runtime.join("../../crates/faber-leaf/src/lib.rs").is_file());
 
     let marker = runtime.join("../..").join(COMPLETE_MARKER);

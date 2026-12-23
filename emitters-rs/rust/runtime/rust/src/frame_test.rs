@@ -1001,6 +1001,7 @@ fn poll_drop_rejection_observes_one_atomic_terminal() {
     }
 }
 
+#[cfg(feature = "leaf")]
 #[test]
 fn failed_leaf_reply_materializes_structured_fault() {
     const ROUTE: &str = "solum:lege";
@@ -1056,6 +1057,7 @@ fn plain_text_error_frame_has_no_facts() {
     assert_eq!(wire.status, FrameStatus::Error);
     assert_eq!(wire.data, Valor::Textus("plain failure".into()));
 }
+#[cfg(feature = "leaf")]
 #[test]
 fn database_fault_materialization_preserves_provider_facts() {
     use crate::Valor;

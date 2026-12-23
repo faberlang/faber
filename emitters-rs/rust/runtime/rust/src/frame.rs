@@ -224,6 +224,7 @@ pub struct FrameError {
     pub kind: Option<String>,
     /// Failure path carried by a map-shaped error terminal, when present.
     pub path: Option<String>,
+    #[cfg(feature = "leaf")]
     database: Option<Box<faber_leaf::db::DbFault>>,
 }
 
@@ -234,6 +235,7 @@ impl FrameError {
             message: message.into(),
             kind: None,
             path: None,
+            #[cfg(feature = "leaf")]
             database: None,
         }
     }
@@ -249,10 +251,12 @@ impl FrameError {
             message: message.into(),
             kind,
             path,
+            #[cfg(feature = "leaf")]
             database: None,
         }
     }
 
+    #[cfg(feature = "leaf")]
     fn with_database(
         issue: &'static str,
         message: impl Into<String>,
@@ -281,6 +285,7 @@ impl FrameError {
 
     /// Complete database fault facts when the error terminal carried the
     /// canonical DB1 record. Legacy I/O terminals remain kind/path only.
+    #[cfg(feature = "leaf")]
     #[must_use]
     pub fn database_fault(&self) -> Option<&faber_leaf::db::DbFault> {
         self.database.as_deref()
@@ -344,6 +349,7 @@ enum RuntimeDispatch {
     Static(StaticRoute),
     Builtin,
     Host(Arc<dyn HostDispatch>),
+    #[cfg(feature = "leaf")]
     Leaf,
     Reject(DispatchError),
 }
@@ -388,6 +394,7 @@ impl DeferredRuntimeResponse {
             RuntimeDispatch::Host(dispatch) => {
                 dispatch.start(self.request, self.responses.clone(), self.cancellation)
             }
+            #[cfg(feature = "leaf")]
             RuntimeDispatch::Leaf => crate::leaf::LeafDispatch.start(
                 self.request,
                 self.responses.clone(),
@@ -1293,6 +1300,7 @@ fn error_text(data: &Valor) -> String {
     match data {
         Valor::Textus(text) => text.clone(),
         Valor::Tabula(fields) => {
+            #[cfg(feature = "leaf")]
             if let Some(fault) = database_fault_from_fields(fields) {
                 return fault.to_string();
             }
@@ -1622,9 +1630,12 @@ fn start_runtime_response(
     };
     inner.runtime_cancellation = Some(cancellation.clone());
     let responses = ResponseSender::new(Arc::clone(shared), cancellation.clone());
-    if answer_builtin_echo_inline(inner, &request, &responses)
-        || answer_leaf_pure_read_inline(inner, &request, &responses, &cancellation)
-    {
+    #[cfg(feature = "leaf")]
+    let inline_answered = answer_builtin_echo_inline(inner, &request, &responses)
+        || answer_leaf_pure_read_inline(inner, &request, &responses, &cancellation);
+    #[cfg(not(feature = "leaf"))]
+    let inline_answered = answer_builtin_echo_inline(inner, &request, &responses);
+    if inline_answered {
         return Some(DeferredRuntimeResponse {
             request,
             responses,
@@ -1681,6 +1692,7 @@ fn answer_builtin_echo_inline(
 /// under the held lock instead of re-locking. Returns `false` (having changed
 /// nothing) when the conversation is not a default-dispatch pure clock read,
 /// so `route_conversation` proceeds unchanged.
+#[cfg(feature = "leaf")]
 fn answer_leaf_pure_read_inline(
     inner: &mut SermoInner,
     request: &SermoRequest,
@@ -1741,6 +1753,7 @@ fn route_conversation(inner: &mut SermoInner, request: &SermoRequest) -> Runtime
         inner.answering_tier = Some(AnsweringTier::Host);
         return RuntimeDispatch::Host(dispatch);
     }
+    #[cfg(feature = "leaf")]
     if faber_leaf::is_route(&request.route) {
         inner.answering_tier = Some(AnsweringTier::Host);
         return RuntimeDispatch::Leaf;
@@ -2042,20 +2055,23 @@ pub fn now_millis() -> i64 {
 fn terminal_error(frame: &Scrinium) -> Option<FrameError> {
     match frame.status {
         FrameStatus::Error => {
-            let (message, kind, path, database) = error_terminal_facts(&frame.data);
-            Some(match database {
-                Some(fault) => FrameError::with_database(
+            #[cfg(feature = "leaf")]
+            if let Valor::Tabula(fields) = &frame.data
+                && let Some(fault) = database_fault_from_fields(fields)
+            {
+                return Some(FrameError::with_database(
                     "frame_materialization_terminal_error",
-                    message,
+                    fault.to_string(),
                     fault,
-                ),
-                None => FrameError::with_facts(
-                    "frame_materialization_terminal_error",
-                    message,
-                    kind,
-                    path,
-                ),
-            })
+                ));
+            }
+            let (message, kind, path) = error_terminal_facts(&frame.data);
+            Some(FrameError::with_facts(
+                "frame_materialization_terminal_error",
+                message,
+                kind,
+                path,
+            ))
         }
         FrameStatus::Cancel => Some(FrameError::new(
             "frame_materialization_cancelled",
@@ -2071,40 +2087,25 @@ fn terminal_error(frame: &Scrinium) -> Option<FrameError> {
 /// A leaf failure crosses as a map with exactly the crossing facts (`kind`,
 /// `path`); the message is derived from those fields so no platform text,
 /// route or source enters the typed error.
-fn error_terminal_facts(
-    data: &Valor,
-) -> (
-    String,
-    Option<String>,
-    Option<String>,
-    Option<faber_leaf::db::DbFault>,
-) {
+fn error_terminal_facts(data: &Valor) -> (String, Option<String>, Option<String>) {
     match data {
-        Valor::Textus(message) => (message.clone(), None, None, None),
+        Valor::Textus(message) => (message.clone(), None, None),
         Valor::Tabula(fields) => {
-            if let Some(fault) = database_fault_from_fields(fields) {
-                return (
-                    fault.to_string(),
-                    Some(fault.kind.clone()),
-                    fault.source.clone(),
-                    Some(fault),
-                );
-            }
             let kind = map_text_entry(fields, "kind");
             let path = map_text_entry(fields, "path");
             let message = fault_message(kind.as_deref(), path.as_deref())
                 .unwrap_or_else(|| format!("channel materialization terminal error: {data:?}"));
-            (message, kind, path, None)
+            (message, kind, path)
         }
         other => (
             format!("channel materialization terminal error: {other:?}"),
-            None,
             None,
             None,
         ),
     }
 }
 
+#[cfg(feature = "leaf")]
 fn database_fault_from_fields(fields: &BTreeMap<String, Valor>) -> Option<faber_leaf::db::DbFault> {
     let kind = map_text_entry(fields, "kind")?;
     let operation = map_text_entry(fields, "operation")?;
@@ -2142,6 +2143,7 @@ fn map_text_entry(fields: &BTreeMap<String, Valor>, key: &str) -> Option<String>
     }
 }
 
+#[cfg(feature = "leaf")]
 fn map_int_entry(fields: &BTreeMap<String, Valor>, key: &str) -> Option<i64> {
     match fields.get(key) {
         Some(Valor::Numerus(value)) => Some(*value),
