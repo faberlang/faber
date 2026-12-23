@@ -13,7 +13,7 @@ import from "norma:console"
 
 main {
     let signed value ← 1
-    let signed width ← 64
+    let u8 width ← 64
     let i64 shifted ← value ⇐ width
     console.out ⇇ "§\n"(shifted)
 }
