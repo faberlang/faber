@@ -114,6 +114,10 @@ impl RustCodegen<'_> {
             }
         }
         if members.is_empty() {
+            self.record_deferred_error(radix_codegen_shared::CodegenError::not_yet(
+                "specialized nominal has no policy arguments",
+                vec![],
+            ));
             String::new()
         } else {
             self.policy_suffix(&members)
@@ -143,6 +147,16 @@ impl RustCodegen<'_> {
             }
             _ => None,
         };
+        if ty.is_some_and(|ty| matches!(types.get(ty), radix_types::Type::Struct(id) if *id == def))
+        {
+            let strukt = self.heritage().struct_item(def).ok_or_else(|| {
+                radix_codegen_shared::CodegenError::not_yet(
+                    "bare imported nominal has no policy declaration",
+                    vec![],
+                )
+            })?;
+            return self.bound_nominal_policy_suffix(&strukt.type_params);
+        }
         ty.and_then(suffix_for).ok_or_else(|| {
             radix_codegen_shared::CodegenError::not_yet(
                 format!(
@@ -152,6 +166,36 @@ impl RustCodegen<'_> {
                 vec![],
             )
         })
+    }
+
+    pub(crate) fn bound_nominal_policy_suffix(
+        &self,
+        params: &[radix_hir::HirTypeParam],
+    ) -> Result<String, radix_codegen_shared::CodegenError> {
+        use radix_syntax::GenericParamKind;
+        let mut members = Vec::new();
+        for param in params
+            .iter()
+            .filter(|param| param.kind == GenericParamKind::Policy)
+        {
+            let member = self.policy_binding(param.name).ok_or_else(|| {
+                radix_codegen_shared::CodegenError::not_yet(
+                    format!(
+                        "nominal policy parameter `{}` has no concrete binding",
+                        self.resolve_symbol(param.name)
+                    ),
+                    vec![],
+                )
+            })?;
+            members.push(member);
+        }
+        if members.is_empty() {
+            return Err(radix_codegen_shared::CodegenError::not_yet(
+                "specialized nominal has no policy parameters",
+                vec![],
+            ));
+        }
+        Ok(self.policy_suffix(&members))
     }
 
     pub(crate) fn call_policy_suffix(
@@ -200,3 +244,7 @@ impl RustCodegen<'_> {
         Ok(self.policy_suffix(&members))
     }
 }
+
+#[cfg(test)]
+#[path = "policy_specialization_test.rs"]
+mod tests;

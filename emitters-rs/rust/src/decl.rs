@@ -2310,16 +2310,13 @@ pub fn generate_struct(
     Ok(())
 }
 
-fn struct_declaration_name(codegen: &RustCodegen<'_>, s: &HirStruct) -> String {
+pub(crate) fn struct_declaration_name(codegen: &RustCodegen<'_>, s: &HirStruct) -> String {
     let mut name = codegen.rust_ident(s.name).into_owned();
     if crate::module::has_finite_policies(&s.type_params) {
-        let members: Vec<_> = s
-            .type_params
-            .iter()
-            .filter(|param| param.kind == GenericParamKind::Policy)
-            .filter_map(|param| codegen.policy_binding(param.name))
-            .collect();
-        name.push_str(&codegen.policy_suffix(&members));
+        match codegen.bound_nominal_policy_suffix(&s.type_params) {
+            Ok(suffix) => name.push_str(&suffix),
+            Err(error) => codegen.record_deferred_error(error),
+        }
     }
     name
 }

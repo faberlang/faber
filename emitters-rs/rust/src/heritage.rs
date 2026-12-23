@@ -195,17 +195,48 @@ fn generate_trait_impls(
             continue;
         }
 
-        for contract in codegen.heritage().implemented_contracts(def_id) {
-            write_impl_trait_for_struct(codegen, def_id, strukt, contract, types, writer)?;
+        let has_policy = strukt
+            .type_params
+            .iter()
+            .any(|param| param.kind == radix_syntax::GenericParamKind::Policy);
+        if has_policy
+            && !crate::module::has_finite_policies(&strukt.type_params)
+            && (!codegen.heritage().implemented_contracts(def_id).is_empty()
+                || snapshot_name_registry(codegen.composed_trait_registry())
+                    .iter()
+                    .any(|(members, _)| composed_covers(codegen, types, def_id, members)))
+        {
+            return Err(CodegenError::not_yet(
+                format!(
+                    "heritage for `{}` requires finite policy specialization",
+                    codegen.resolve_def(def_id)
+                ),
+                vec![],
+            ));
         }
 
-        // ∩ composed traits: implement wherever the declared contracts cover
-        // every constituent.
-        let composed = snapshot_name_registry(codegen.composed_trait_registry());
-        for (members, name) in composed {
-            if composed_covers(codegen, types, def_id, &members) {
-                write_impl_composed_for_struct(codegen, def_id, strukt, &name, writer);
-            }
+        let instances = if crate::module::has_finite_policies(&strukt.type_params) {
+            crate::module::policy_instances(&strukt.type_params)?
+        } else {
+            vec![Vec::new()]
+        };
+        for bindings in instances {
+            let previous = codegen.replace_policy_bindings(bindings);
+            let result = (|| {
+                for contract in codegen.heritage().implemented_contracts(def_id) {
+                    write_impl_trait_for_struct(codegen, def_id, strukt, contract, types, writer)?;
+                }
+                // Implement composed traits wherever the declared contracts
+                // cover every constituent.
+                for (members, name) in snapshot_name_registry(codegen.composed_trait_registry()) {
+                    if composed_covers(codegen, types, def_id, &members) {
+                        write_impl_composed_for_struct(codegen, def_id, strukt, &name, writer);
+                    }
+                }
+                Ok(())
+            })();
+            codegen.replace_policy_bindings(previous);
+            result?;
         }
     }
     Ok(())
@@ -310,7 +341,7 @@ fn write_impl_trait_for_struct(
         writer.write(">");
     }
     writer.write(" for ");
-    writer.write(codegen.resolve_def(struct_def));
+    writer.write(&crate::decl::struct_declaration_name(codegen, strukt));
     write_type_params(codegen, strukt, writer);
     writer.writeln(" {");
     let mut result = Ok(());
@@ -341,7 +372,7 @@ fn write_impl_trait_for_struct(
 
 fn write_impl_composed_for_struct(
     codegen: &RustCodegen<'_>,
-    struct_def: DefId,
+    _struct_def: DefId,
     strukt: &HirStruct,
     trait_name: &str,
     writer: &mut CodeWriter,
@@ -352,20 +383,24 @@ fn write_impl_composed_for_struct(
     write_type_params(codegen, strukt, writer);
     writer.write(" ");
     writer.write(trait_name);
-    write_type_params(codegen, strukt, writer);
     writer.write(" for ");
-    writer.write(codegen.resolve_def(struct_def));
+    writer.write(&crate::decl::struct_declaration_name(codegen, strukt));
     write_type_params(codegen, strukt, writer);
     writer.writeln(" { }");
     writer.newline();
 }
 
 fn write_type_params(codegen: &RustCodegen<'_>, strukt: &HirStruct, writer: &mut CodeWriter) {
-    if strukt.type_params.is_empty() {
+    let params: Vec<_> = strukt
+        .type_params
+        .iter()
+        .filter(|param| param.kind != radix_syntax::GenericParamKind::Policy)
+        .collect();
+    if params.is_empty() {
         return;
     }
     writer.write("<");
-    for (idx, param) in strukt.type_params.iter().enumerate() {
+    for (idx, param) in params.iter().enumerate() {
         if idx > 0 {
             writer.write(", ");
         }
