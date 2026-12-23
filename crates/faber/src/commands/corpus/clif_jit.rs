@@ -57,10 +57,7 @@ pub(super) fn execute(
     let mut failed = 0;
     // Each child owns its compiler/runtime state. Limit resource contention without letting
     // completion order determine the JSON-lines order consumed by reporting tools.
-    let workers = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(4)
-        .min(cases.len().max(1));
+    let workers = super::corpus_worker_count(cases.len());
     let next = AtomicUsize::new(0);
     let mut rows = Vec::with_capacity(cases.len());
     std::thread::scope(|scope| {

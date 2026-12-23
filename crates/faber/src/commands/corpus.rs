@@ -18,6 +18,24 @@
 
 pub(super) mod shared;
 
+/// Worker count for parallel corpus execution.
+///
+/// Honors `FABER_CORPUS_WORKERS` when set to a positive integer; otherwise scales
+/// with host logical CPUs (up to 16) rather than capping multi-core machines at 4.
+fn corpus_worker_count(case_count: usize) -> usize {
+    const DEFAULT_MAX_WORKERS: usize = 16;
+    let limit = std::env::var("FABER_CORPUS_WORKERS")
+        .ok()
+        .and_then(|raw| raw.trim().parse::<usize>().ok())
+        .filter(|&n| n >= 1)
+        .unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map_or(1, usize::from)
+                .min(DEFAULT_MAX_WORKERS)
+        });
+    limit.min(case_count.max(1))
+}
+
 /// WHY: both Rust corpus lanes (`--target canonical`, `--target rust`) drive the external
 /// `faber-emit-rust` plugin and build against the private Rust runtime sources. The public
 /// export omits their executors and that runtime, so the `corpus-rust` feature gates them.

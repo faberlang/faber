@@ -15,12 +15,14 @@ use crate::needs::collect_rust_needs;
 use crate::package::{emit_emitter_package, load_rust_package_dir};
 use radix_hir::{HirItemKind, HirModule};
 use radix_hir_fhir::loaded::{LoadedProviderEntry, LoadedUnit};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fmt::{self, Write as _};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, OnceLock};
 
 /// Artifact kind produced by `faber-emit-rust build`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -448,6 +450,370 @@ fn compile_standalone_rustc(code: &str, plan: &BuildPlan) -> Result<Vec<u8>, Bui
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CachedRustDeps {
+    deps_dir: PathBuf,
+    faber_rlib: Option<PathBuf>,
+    tokio_rlib: Option<PathBuf>,
+    linked_libs: Vec<String>,
+    linked_paths: Vec<String>,
+}
+
+impl CachedRustDeps {
+    fn is_valid(&self, needs_faber: bool, needs_tokio: bool) -> bool {
+        if !self.deps_dir.is_dir() {
+            return false;
+        }
+        if needs_faber && !self.faber_rlib.as_ref().is_some_and(|p| p.is_file()) {
+            return false;
+        }
+        if needs_tokio && !self.tokio_rlib.as_ref().is_some_and(|p| p.is_file()) {
+            return false;
+        }
+        true
+    }
+}
+
+fn rustc_version_signature() -> Result<&'static str, BuildError> {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    if let Some(version) = VERSION.get() {
+        return Ok(version.as_str());
+    }
+    let output = Command::new("rustc")
+        .arg("-vV")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|err| {
+            BuildError::ToolchainUnavailable(format!("failed to invoke `rustc -vV`: {err}"))
+        })?;
+    if !output.status.success() {
+        return Err(BuildError::ToolchainUnavailable(format!(
+            "`rustc -vV` failed ({})",
+            output.status
+        )));
+    }
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    let _ = VERSION.set(text);
+    Ok(VERSION.get().map_or("", String::as_str))
+}
+
+fn hash_tree_into(hasher: &mut handroll::sha256::Sha256, root: &Path) -> Result<(), BuildError> {
+    let mut files = Vec::new();
+    collect_hashable_files(root, root, &mut files)?;
+    files.sort();
+    for (rel, full) in files {
+        hasher.update(rel.as_bytes());
+        hasher.update(b"\0");
+        let bytes = fs::read(&full).map_err(|err| {
+            BuildError::Io(format!(
+                "failed to hash runtime file `{}`: {err}",
+                full.display()
+            ))
+        })?;
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(&bytes);
+        hasher.update(b"\0");
+    }
+    Ok(())
+}
+
+fn collect_hashable_files(
+    root: &Path,
+    dir: &Path,
+    out: &mut Vec<(String, PathBuf)>,
+) -> Result<(), BuildError> {
+    let entries = fs::read_dir(dir).map_err(|err| {
+        BuildError::Io(format!(
+            "failed to read runtime directory `{}`: {err}",
+            dir.display()
+        ))
+    })?;
+    for entry in entries {
+        let entry = entry.map_err(|err| {
+            BuildError::Io(format!(
+                "failed to read directory entry in `{}`: {err}",
+                dir.display()
+            ))
+        })?;
+        let path = entry.path();
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str == "target" || name_str.starts_with('.') {
+            continue;
+        }
+        let file_type = entry.file_type().map_err(|err| {
+            BuildError::Io(format!("failed to inspect `{}`: {err}", path.display()))
+        })?;
+        if file_type.is_dir() {
+            collect_hashable_files(root, &path, out)?;
+        } else if file_type.is_file() {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((rel, path));
+        }
+    }
+    Ok(())
+}
+
+fn compute_deps_cache_key(
+    runtime_path: Option<&Path>,
+    needs_regex: bool,
+    needs_tokio: bool,
+) -> Result<String, BuildError> {
+    let mut hasher = handroll::sha256::Sha256::new();
+    hasher.update(b"faber-emit-rust-deps-v1\0");
+    hasher.update(rustc_version_signature()?.as_bytes());
+    hasher.update(b"\0");
+    hasher.update([u8::from(needs_regex), u8::from(needs_tokio)]);
+    if let Some(rt) = runtime_path {
+        hasher.update(rt.to_string_lossy().as_bytes());
+        hasher.update(b"\0");
+        hash_tree_into(&mut hasher, rt)?;
+        // Also hash sibling `faber-leaf` crate if present in extracted/workspace layout.
+        if let Ok(manifest) = fs::read_to_string(rt.join("Cargo.toml")) {
+            for line in manifest.lines() {
+                if let Some(rest) = line.split("path = \"").nth(1)
+                    && let Some(rel) = rest.split('"').next()
+                {
+                    let dep_dir = rt.join(rel);
+                    if dep_dir.is_dir() {
+                        hash_tree_into(&mut hasher, &dep_dir)?;
+                    }
+                }
+            }
+        }
+    }
+    let hex = hasher.finalize_hex();
+    Ok(hex[..24].to_owned())
+}
+
+fn read_cached_deps_file(
+    ready_path: &Path,
+    needs_faber: bool,
+    needs_tokio: bool,
+) -> Option<CachedRustDeps> {
+    let bytes = fs::read(ready_path).ok()?;
+    let deps: CachedRustDeps = serde_json::from_slice(&bytes).ok()?;
+    deps.is_valid(needs_faber, needs_tokio).then_some(deps)
+}
+
+fn ensure_cached_deps(
+    runtime_path: Option<&Path>,
+    plan: &BuildPlan,
+    target_dir: &Path,
+) -> Result<CachedRustDeps, BuildError> {
+    let key = compute_deps_cache_key(runtime_path, plan.needs_regex, plan.needs_tokio)?;
+    let slot_dir = target_dir.join(format!("rustc-deps-{key}"));
+    let ready_path = slot_dir.join("ready.json");
+
+    // 1. In-process cache fast path (zero disk reads, zero locks).
+    static MEM_CACHE: OnceLock<Mutex<BTreeMap<PathBuf, CachedRustDeps>>> = OnceLock::new();
+    let mem = MEM_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+    if let Ok(guard) = mem.lock()
+        && let Some(cached) = guard.get(&slot_dir)
+        && cached.is_valid(plan.needs_faber, plan.needs_tokio)
+    {
+        return Ok(cached.clone());
+    }
+
+    // 2. Lock-free on-disk cache fast path (zero Cargo invocations, fully parallel).
+    if let Some(cached) = read_cached_deps_file(&ready_path, plan.needs_faber, plan.needs_tokio) {
+        if let Ok(mut guard) = mem.lock() {
+            guard.insert(slot_dir, cached.clone());
+        }
+        return Ok(cached);
+    }
+
+    // 3. Cold path: build dependencies once under a per-slot file lock.
+    fs::create_dir_all(&slot_dir).map_err(|err| {
+        BuildError::Io(format!(
+            "failed to create Rust deps cache directory `{}`: {err}",
+            slot_dir.display()
+        ))
+    })?;
+    let lock_path = target_dir.join(format!("rustc-deps-{key}.lock"));
+    let lock_file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|err| {
+            BuildError::Io(format!(
+                "failed to open Rust deps cache lock `{}`: {err}",
+                lock_path.display()
+            ))
+        })?;
+    lock_file.lock().map_err(|err| {
+        BuildError::Io(format!(
+            "failed to lock Rust deps cache `{}`: {err}",
+            lock_path.display()
+        ))
+    })?;
+
+    if let Some(cached) = read_cached_deps_file(&ready_path, plan.needs_faber, plan.needs_tokio) {
+        if let Ok(mut guard) = mem.lock() {
+            guard.insert(slot_dir, cached.clone());
+        }
+        return Ok(cached);
+    }
+
+    let staging = tempfile::tempdir()
+        .map_err(|err| BuildError::Io(format!("failed to create staging directory: {err}")))?;
+    let src_dir = staging.path().join("src");
+    fs::create_dir_all(&src_dir).map_err(|err| {
+        BuildError::Io(format!(
+            "failed to create staged src directory `{}`: {err}",
+            src_dir.display()
+        ))
+    })?;
+    fs::write(src_dir.join("lib.rs"), "pub fn _faber_deps_stub() {}\n")
+        .map_err(|err| BuildError::Io(format!("failed to write staged deps stub lib.rs: {err}")))?;
+
+    let stub_plan = BuildPlan {
+        crate_name: "faber_deps_stub".to_owned(),
+        version: "0.1.0".to_owned(),
+        kind: BuildKind::Library,
+        needs_faber: plan.needs_faber,
+        needs_regex: plan.needs_regex,
+        needs_tokio: plan.needs_tokio,
+    };
+    let manifest_path = staging.path().join("Cargo.toml");
+    fs::write(&manifest_path, render_cargo_toml(&stub_plan, runtime_path)).map_err(|err| {
+        BuildError::Io(format!(
+            "failed to write staged Cargo.toml `{}`: {err}",
+            manifest_path.display()
+        ))
+    })?;
+
+    let cargo_target = slot_dir.join("target");
+    let output = Command::new("cargo")
+        .args(["build", "--message-format=json", "--manifest-path"])
+        .arg(&manifest_path)
+        .arg("--target-dir")
+        .arg(&cargo_target)
+        .env_remove("RUSTFLAGS")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|err| {
+            BuildError::ToolchainUnavailable(format!("failed to invoke `cargo`: {err}"))
+        })?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(BuildError::CompileFailed(format!(
+            "`cargo build` (runtime deps) failed ({}): {}",
+            output.status,
+            compact_compiler_output(&stderr)
+        )));
+    }
+
+    let mut faber_rlib: Option<PathBuf> = None;
+    let mut tokio_rlib: Option<PathBuf> = None;
+    let mut linked_libs = Vec::new();
+    let mut linked_paths = Vec::new();
+    let mut seen_libs = BTreeSet::new();
+    let mut seen_paths = BTreeSet::new();
+
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        match value.get("reason").and_then(serde_json::Value::as_str) {
+            Some("compiler-artifact") => {
+                let target_name = value
+                    .get("target")
+                    .and_then(|t| t.get("name"))
+                    .and_then(serde_json::Value::as_str);
+                let filenames = value.get("filenames").and_then(serde_json::Value::as_array);
+                if let (Some(name), Some(files)) = (target_name, filenames) {
+                    let rlib = files
+                        .iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .find(|p| {
+                            Path::new(p)
+                                .extension()
+                                .is_some_and(|ext| ext.eq_ignore_ascii_case("rlib"))
+                        })
+                        .map(PathBuf::from);
+                    if name == "faber" && rlib.is_some() {
+                        faber_rlib = rlib;
+                    } else if name == "tokio" && rlib.is_some() {
+                        tokio_rlib = rlib;
+                    }
+                }
+            }
+            Some("build-script-executed") => {
+                if let Some(libs) = value
+                    .get("linked_libs")
+                    .and_then(serde_json::Value::as_array)
+                {
+                    for lib in libs.iter().filter_map(serde_json::Value::as_str) {
+                        if !lib.is_empty() && seen_libs.insert(lib.to_owned()) {
+                            linked_libs.push(lib.to_owned());
+                        }
+                    }
+                }
+                if let Some(paths) = value
+                    .get("linked_paths")
+                    .and_then(serde_json::Value::as_array)
+                {
+                    for path in paths.iter().filter_map(serde_json::Value::as_str) {
+                        if !path.is_empty() && seen_paths.insert(path.to_owned()) {
+                            linked_paths.push(path.to_owned());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let cached = CachedRustDeps {
+        deps_dir: cargo_target.join("debug").join("deps"),
+        faber_rlib,
+        tokio_rlib,
+        linked_libs,
+        linked_paths,
+    };
+    if !cached.is_valid(plan.needs_faber, plan.needs_tokio) {
+        return Err(BuildError::CompileFailed(
+            "failed to locate compiled `faber` runtime `.rlib` artifacts after `cargo build`"
+                .to_owned(),
+        ));
+    }
+
+    let tmp_ready = slot_dir.join(format!("ready.json.tmp.{}", std::process::id()));
+    let json = serde_json::to_vec_pretty(&cached)
+        .map_err(|err| BuildError::Io(format!("failed to serialize deps cache: {err}")))?;
+    fs::write(&tmp_ready, json).map_err(|err| {
+        BuildError::Io(format!(
+            "failed to write deps cache `{}`: {err}",
+            tmp_ready.display()
+        ))
+    })?;
+    fs::rename(&tmp_ready, &ready_path).map_err(|err| {
+        BuildError::Io(format!(
+            "failed to publish deps cache `{}`: {err}",
+            ready_path.display()
+        ))
+    })?;
+
+    if let Ok(mut guard) = mem.lock() {
+        guard.insert(slot_dir, cached.clone());
+    }
+    drop(lock_file);
+    Ok(cached)
+}
+
 fn compile_with_cargo(
     code: &str,
     plan: &BuildPlan,
@@ -473,44 +839,22 @@ fn compile_with_cargo(
         ))
     })?;
 
-    // Serialize staging writes, cargo build, and artifact read per shared target
-    // directory so concurrent invocations sharing the dependency cache cannot
-    // reuse another invocation's cached binary or overwrite each other's artifact.
-    let lock_path = target_dir.join(".faber-emit-rust.lock");
-    let lock_file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&lock_path)
-        .map_err(|err| {
-            BuildError::Io(format!(
-                "failed to open Cargo target lock `{}`: {err}",
-                lock_path.display()
-            ))
-        })?;
-    lock_file.lock().map_err(|err| {
-        BuildError::Io(format!(
-            "failed to lock Cargo target directory `{}`: {err}",
-            lock_path.display()
-        ))
-    })?;
+    let deps = ensure_cached_deps(runtime_path.as_deref(), plan, &target_dir)?;
+    compile_with_cached_rustc(code, plan, &deps)
+}
 
+fn compile_with_cached_rustc(
+    code: &str,
+    plan: &BuildPlan,
+    deps: &CachedRustDeps,
+) -> Result<Vec<u8>, BuildError> {
     let staging = tempfile::tempdir()
         .map_err(|err| BuildError::Io(format!("failed to create staging directory: {err}")))?;
-    let src_dir = staging.path().join("src");
-    fs::create_dir_all(&src_dir).map_err(|err| {
-        BuildError::Io(format!(
-            "failed to create staged src directory `{}`: {err}",
-            src_dir.display()
-        ))
-    })?;
-
     let root_file = match plan.kind {
         BuildKind::Binary => "main.rs",
         BuildKind::Library => "lib.rs",
     };
-    let source_path = src_dir.join(root_file);
+    let source_path = staging.path().join(root_file);
     fs::write(&source_path, code).map_err(|err| {
         BuildError::Io(format!(
             "failed to write staged Rust source `{}`: {err}",
@@ -518,37 +862,50 @@ fn compile_with_cargo(
         ))
     })?;
 
-    let cargo_toml = render_cargo_toml(plan, runtime_path.as_deref());
-    let manifest_path = staging.path().join("Cargo.toml");
-    fs::write(&manifest_path, cargo_toml).map_err(|err| {
-        BuildError::Io(format!(
-            "failed to write staged Cargo.toml `{}`: {err}",
-            manifest_path.display()
-        ))
-    })?;
-
-    let artifact_path = match plan.kind {
-        BuildKind::Binary => target_dir
-            .join("debug")
-            .join(binary_filename(&plan.crate_name)),
-        BuildKind::Library => target_dir
-            .join("debug")
-            .join(format!("lib{}.rlib", plan.crate_name)),
+    let artifact_name = match plan.kind {
+        BuildKind::Binary => binary_filename(&plan.crate_name),
+        BuildKind::Library => format!("lib{}.rlib", plan.crate_name),
     };
-    // Clear any prior build's top-level artifact and staged-crate fingerprint
-    // while holding the target lock so Cargo always recompiles this invocation's
-    // generated crate while keeping dependency artifacts cached.
-    let _ = fs::remove_file(&artifact_path);
-    invalidate_staged_crate_fingerprint(&target_dir, &plan.crate_name);
+    let artifact_path = staging.path().join(&artifact_name);
+    let crate_type = match plan.kind {
+        BuildKind::Binary => "bin",
+        BuildKind::Library => "rlib",
+    };
 
-    let mut command = Command::new("cargo");
+    let mut command = Command::new("rustc");
     command
-        .arg("build")
-        .arg("--quiet")
-        .arg("--manifest-path")
-        .arg(&manifest_path)
-        .arg("--target-dir")
-        .arg(&target_dir)
+        .args([
+            "--edition",
+            "2021",
+            "--crate-type",
+            crate_type,
+            "--crate-name",
+            &plan.crate_name,
+        ])
+        .arg("-L")
+        .arg(format!("dependency={}", deps.deps_dir.display()));
+    if let Some(faber_rlib) = &deps.faber_rlib {
+        command
+            .arg("--extern")
+            .arg(format!("faber={}", faber_rlib.display()));
+    }
+    if plan.needs_tokio
+        && let Some(tokio_rlib) = &deps.tokio_rlib
+    {
+        command
+            .arg("--extern")
+            .arg(format!("tokio={}", tokio_rlib.display()));
+    }
+    for path in &deps.linked_paths {
+        command.arg("-L").arg(path);
+    }
+    for lib in &deps.linked_libs {
+        command.arg("-l").arg(lib);
+    }
+    command
+        .arg("-o")
+        .arg(&artifact_path)
+        .arg(&source_path)
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .stdin(Stdio::null())
@@ -556,43 +913,24 @@ fn compile_with_cargo(
         .stderr(Stdio::piped());
 
     let output = command.output().map_err(|err| {
-        BuildError::ToolchainUnavailable(format!("failed to invoke `cargo`: {err}"))
+        BuildError::ToolchainUnavailable(format!("failed to invoke `rustc`: {err}"))
     })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(BuildError::CompileFailed(format!(
-            "`cargo build` failed ({}): {}",
+            "`rustc` failed ({}): {}",
             output.status,
             compact_compiler_output(&stderr)
         )));
     }
 
-    let bytes = fs::read(&artifact_path).map_err(|err| {
+    fs::read(&artifact_path).map_err(|err| {
         BuildError::Io(format!(
-            "failed to read built Cargo artifact `{}`: {err}",
+            "failed to read compiled artifact `{}`: {err}",
             artifact_path.display()
         ))
-    })?;
-    drop(lock_file);
-    Ok(bytes)
-}
-
-fn invalidate_staged_crate_fingerprint(target_dir: &Path, crate_name: &str) {
-    if matches!(crate_name, "faber" | "tokio") {
-        return;
-    }
-    let fingerprint_dir = target_dir.join("debug").join(".fingerprint");
-    let Ok(entries) = fs::read_dir(&fingerprint_dir) else {
-        return;
-    };
-    let prefix = format!("{crate_name}-");
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name.to_str().is_some_and(|s| s.starts_with(&prefix)) {
-            let _ = fs::remove_dir_all(entry.path());
-        }
-    }
+    })
 }
 
 fn render_cargo_toml(plan: &BuildPlan, runtime_path: Option<&Path>) -> String {
