@@ -374,3 +374,13 @@ fn retired_while_forms_are_parse_errors_and_guards_remain() {
         );
     }
 }
+
+#[test]
+fn parses_single_statement_fac_body() {
+    let result = parse_ok_la("fac ergo tacet");
+    let program = result.program.as_ref().expect("program");
+    let StmtKind::Do(fac) = &program.statements[0].kind else {
+        panic!("expected fac statement");
+    };
+    assert_eq!(fac.body.statements.len(), 1);
+}

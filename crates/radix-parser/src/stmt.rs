@@ -1109,7 +1109,15 @@ impl Parser {
             }
             self.eat_keyword_ident(word);
         }
-        let body = self.parse_block()?;
+        let body = match self.parse_then_body()? {
+            IfBody::Block(body) => body,
+            IfBody::Then(stmt) => BlockStmt {
+                span: stmt.span,
+                statements: vec![*stmt],
+                end_trivia: Vec::new(),
+                opener_comment: None,
+            },
+        };
         let catch = self.try_parse_catch_stmt()?;
 
         Ok(DoStmt {
