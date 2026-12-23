@@ -2345,16 +2345,47 @@ fn generate_expr_with_emitter_inner(
                 )],
             });
         }
-        // The driver replaces every `praefixum` initializer with its build-time
-        // value (D8.5); one here means the build had no MIR runner.
-        HirExpressionKind::PolicyDispatch { .. } | HirExpressionKind::PolicyTest { .. } => {
-            return Err(CodegenError::not_yet(
-                "compile-time policy dispatch reached codegen unspecialized",
-                vec![radix_diagnostics::DiagnosticArg::new(
-                    "issue",
-                    "policy_dispatch_unspecialized",
-                )],
-            ));
+        HirExpressionKind::PolicyDispatch { param, arms, .. } => {
+            let member = emitter.codegen.policy_binding(*param).ok_or_else(|| {
+                CodegenError::not_yet(
+                    "compile-time policy dispatch has no Rust binding",
+                    vec![radix_diagnostics::DiagnosticArg::new(
+                        "issue",
+                        "policy_dispatch_unspecialized",
+                    )],
+                )
+            })?;
+            let arm = arms
+                .iter()
+                .find(|arm| arm.pattern.matches_member(member))
+                .ok_or_else(|| {
+                    CodegenError::not_yet(
+                        "compile-time policy dispatch has no matching arm",
+                        vec![],
+                    )
+                })?;
+            emitter.expr(&arm.body)?;
+        }
+        HirExpressionKind::PolicyTest {
+            param,
+            member,
+            negated,
+            ..
+        } => {
+            let actual = emitter.codegen.policy_binding(*param).ok_or_else(|| {
+                CodegenError::not_yet(
+                    "compile-time policy test has no Rust binding",
+                    vec![radix_diagnostics::DiagnosticArg::new(
+                        "issue",
+                        "policy_dispatch_unspecialized",
+                    )],
+                )
+            })?;
+            emitter.writer.write(if (actual == *member) != *negated {
+                "true"
+            } else {
+                "false"
+            });
         }
         HirExpressionKind::Comptime(_) => {
             return Err(CodegenError {

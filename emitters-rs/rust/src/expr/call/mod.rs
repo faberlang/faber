@@ -686,6 +686,22 @@ fn write_call_target(
         };
         emitter.codegen.set_callee_position(false);
         callee_emit?;
+        let specialized = if let Some(def) = callee_def {
+            emitter
+                .codegen
+                .hir_function(def)
+                .is_some_and(crate::module::is_policy_specialized)
+        } else {
+            false
+        };
+        if specialized {
+            let suffix = emitter.codegen.call_policy_suffix(
+                call_id,
+                emitter.types,
+                callee_def.map_or("<unknown>", |def| emitter.codegen.resolve_def(def)),
+            )?;
+            emitter.writer.write(&suffix);
+        }
         if parenthesize_function_value {
             emitter.writer.write(")");
         }
@@ -1608,6 +1624,16 @@ fn write_local_namespace_target(
         emitter.writer.write("::");
         emitter.writer.write(segment);
     }
+    if target
+        .imported_effects
+        .is_some_and(|effects| effects.policy_specialized)
+    {
+        let suffix =
+            emitter
+                .codegen
+                .call_policy_suffix(call_id, emitter.types, &target.member_path)?;
+        emitter.writer.write(&suffix);
+    }
     write_explicit_type_args(emitter, call_id, type_args, target.item_def);
     Ok(())
 }
@@ -1738,6 +1764,16 @@ fn try_generate_library_reexport_namespace_call(
     for segment in child_method.split('.') {
         emitter.writer.write("::");
         emitter.writer.write(segment);
+    }
+    if emitter
+        .codegen
+        .imported_namespace_function_effects(parent_def_id, member_path)
+        .is_some_and(|effects| effects.policy_specialized)
+    {
+        let suffix = emitter
+            .codegen
+            .call_policy_suffix(call_id, emitter.types, child_method)?;
+        emitter.writer.write(&suffix);
     }
     let item_def = emitter
         .codegen
@@ -1941,6 +1977,13 @@ pub(crate) fn generate_method_call_expr(
                 emitter.writer.write(runtime_path);
             } else {
                 emitter.writer.write(method_name);
+            }
+            if imported_effects.is_some_and(|effects| effects.policy_specialized) {
+                let suffix =
+                    emitter
+                        .codegen
+                        .call_policy_suffix(call_id, emitter.types, method_name)?;
+                emitter.writer.write(&suffix);
             }
             write_explicit_type_args(emitter, call_id, type_args, library_item_def);
             emitter.writer.write("(");

@@ -800,6 +800,7 @@ fn extend_provider_namespaces_for_unit(
                 info.function_effects.insert(
                     (namespace_def_id, name.clone()),
                     ImportedNamespaceFunctionEffects {
+                        policy_specialized: crate::module::is_policy_specialized(func),
                         is_failable: failable_names.contains(&name)
                             || function_contains_direct_ad(func),
                         is_async: func.is_async,

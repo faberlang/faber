@@ -50,6 +50,84 @@ fn emit_from_faber(source: &str) -> Option<String> {
 }
 
 #[test]
+fn emits_finite_policy_dispatch_and_forwarding() {
+    let Some(code) = emit_from_faber(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+enum Direction {
+    up,
+    down
+}
+
+fn adjust<via Dir ∈ Direction>(signed x) → signed {
+    match Dir {
+        case up then return x + 1
+        case down then return x - 1
+    }
+}
+
+fn forward<via Dir ∈ Direction>(signed x) → signed {
+    return adjust<via Dir>(x)
+}
+
+main {
+    let signed a ← forward<via up>(1)
+    let signed b ← forward<via down>(2)
+}
+"#,
+    ) else {
+        return;
+    };
+    assert!(code.contains("fn adjust__faber_policy_7570("), "{code}");
+    assert!(code.contains("fn adjust__faber_policy_646f776e("), "{code}");
+    for member in ["7570", "646f776e"] {
+        let call = format!("adjust__faber_policy_{member}(p_x)");
+        assert!(code.lines().any(|line| line.trim() == call), "{code}");
+        let call = format!("forward__faber_policy_{member}(");
+        assert!(
+            code.lines()
+                .any(|line| !line.contains("fn ") && line.contains(&call)),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn policy_specialized_generator_wrapper_forwards_to_matching_lazy_item() {
+    let Some(code) = emit_from_faber(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+enum Direction {
+    up,
+    down
+}
+
+fn values<via Dir ∈ Direction>(signed x) generator → signed {
+    yield x
+}
+
+main {
+    for from values<via up>(1) let value {
+        let signed ? ← value
+    }
+}
+"#,
+    ) else {
+        return;
+    };
+    for member in ["7570", "646f776e"] {
+        let name = format!("values__faber_policy_{member}");
+        assert!(code.contains(&format!("fn {name}__faber_lazy(")), "{code}");
+        assert!(code.contains(&format!("fn {name}(")), "{code}");
+        assert!(code.contains(&format!("{name}__faber_lazy(p_x)")), "{code}");
+    }
+}
+
+#[test]
 fn emits_functions_and_entry_over_sexp_hir() {
     let Some(code) = emit_from_faber(
         "+++ toml\nlocale = \"en\"\n\n+++ faber\n\

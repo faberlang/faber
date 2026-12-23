@@ -95,8 +95,10 @@ mod carried;
 pub(crate) use carried::CarriedStep;
 #[path = "module/mutable_borrowed_locals.rs"]
 mod mutable_borrowed_locals;
+mod policy_specialization;
 pub(crate) use mutable_borrowed_locals::ReboundAliasRefusal;
 use mutable_borrowed_locals::collect_mutable_borrowed_locals;
+pub(crate) use policy_specialization::is_policy_specialized;
 #[path = "module/entry.rs"]
 mod entry;
 pub(super) use entry::for_each_hir_function;
@@ -384,6 +386,8 @@ pub enum ConsoleSink {
 }
 
 pub struct RustCodegen<'a> {
+    /// Concrete policy bindings for the function currently being emitted.
+    current_policy_bindings: RefCell<Vec<(Symbol, Symbol)>>,
     /// Canonical names for symbols and definitions visible to generated Rust.
     names: NameCatalog<'a>,
 
@@ -969,6 +973,7 @@ impl<'a> RustCodegen<'a> {
             cursor_lifetime: Cell::new("'static"),
             current_generator_yield_ty: Cell::new(None),
             current_async_stream_generator: Cell::new(false),
+            current_policy_bindings: RefCell::new(Vec::new()),
             current_shape_function: RefCell::new(None),
             word_policy_params: FxHashMap::default(),
             imported_word_policy_params: FxHashMap::default(),
