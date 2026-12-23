@@ -793,6 +793,7 @@ pub use routes::{build_package_mir_artifact, check_package_scena_route};
 /// Interpreted CLI binding callback, implemented in `routes`.
 pub use routes::{
     with_interpreted_bound_package_mir, with_interpreted_bound_package_mir_with_timing,
+    with_prepared_host_package_mir_with_timing,
 };
 
 #[cfg(all(test, feature = "mir-clif", feature = "private-tests"))]

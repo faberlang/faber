@@ -114,6 +114,32 @@ pub fn with_interpreted_bound_package_mir_with_timing<R, H: Host + ?Sized>(
     })
 }
 
+/// Prepare a package directly for in-process host CLIF-JIT execution without
+/// cloning or re-validating the lowered MIR program or snapshotting its type table.
+///
+/// Lends the already-validated [`super::LoweredMirUnit`] and [`super::PreparedPackageMir`]
+/// (including non-error analysis diagnostics, CLI exit status, and phase timings) directly
+/// to `run`.
+///
+/// # Errors
+/// Returns analysis, CLI-planning, linking, lowering, validation, or callback diagnostics.
+pub fn with_prepared_host_package_mir_with_timing<R, H: Host + ?Sized>(
+    config: &Config,
+    input: &Path,
+    host: &mut H,
+    seams: &MirSeams,
+    run: impl for<'a> FnOnce(
+        &super::PreparedPackageMir<'a>,
+        &super::LoweredMirUnit<'a>,
+        &mut H,
+    ) -> Result<R, Vec<Diagnostic>>,
+) -> Result<R, Vec<Diagnostic>> {
+    let argumenta = host_argumenta(input, host)?;
+    with_prepared_package_mir(config, input, &argumenta, seams, |prepared, lowered| {
+        run(prepared, lowered, host)
+    })
+}
+
 /// Prepare a source package and write its scena metadata under `target/faber-mir/image.toml`.
 ///
 /// Uses immediate CLI planning with `argumenta`. Creates the artifact directory and replaces any

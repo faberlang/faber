@@ -19,6 +19,7 @@ fn route_selection_timing_reaches_host_stats() {
             selection: radix::program::mir::DeviceSelection::Cpu,
             shape: crate::package::mir::CpuDeviceShape::default(),
             package_prep: false,
+            no_package: false,
             stats: true,
             route_timing: &route_timing,
         },
@@ -144,6 +145,7 @@ main { print 0 }
                 note: false,
                 banner: super::EngineBanner::Show,
                 pre_exec_cleanup: None,
+                allow_direct_host: false,
             },
             &entry,
             &[],
@@ -167,6 +169,7 @@ main { print 0 }
                     note: false,
                     banner: super::EngineBanner::Show,
                     pre_exec_cleanup: None,
+                    allow_direct_host: true,
                 },
                 &entry,
                 &[]
@@ -183,6 +186,7 @@ main { print 0 }
                 note: false,
                 banner: super::EngineBanner::Show,
                 pre_exec_cleanup: None,
+                allow_direct_host: false,
             },
             &entry,
             &[]
