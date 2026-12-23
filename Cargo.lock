@@ -678,6 +678,7 @@ dependencies = [
  "radix-mir-fmir",
  "radix-mir-lower",
  "radix-mir-values",
+ "radix-module",
  "radix-parser",
  "radix-program",
  "radix-runtime-contract",

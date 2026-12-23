@@ -2057,22 +2057,7 @@ locale = "en"
     fs::write(source_dir.join("main.fab"), &package_formatted)
         .expect("save canonical package source");
 
-    // The previous successful invocation materialized this process's embedded home. Removing
-    // only norma:text must make every formatting mode fail, proving checkout fallback is absent.
-    let runtime_parent = cache.join("faber");
-    let runtime = fs::read_dir(&runtime_parent)
-        .expect("embedded runtime cache")
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| path.join("native/norma/src/text.fab").is_file())
-        .expect("materialized embedded norma home");
-    let module = runtime.join("native/norma/src/text.fab");
-    let module_source = fs::read_to_string(&module).expect("read embedded text module");
-    fs::remove_file(&module).expect("remove embedded text module");
-    let in_tree_module =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/norma/src/text.fab");
-    let in_tree_source = fs::read_to_string(&in_tree_module).expect("read in-tree text module");
-    fs::remove_file(&in_tree_module).expect("temporarily hide in-tree text module");
+    // The bundle must work with an empty cache and no configured library home.
     let single_before = fs::read(&single).expect("snapshot single source");
     let package_entry = source_dir.join("main.fab");
     let package_before = fs::read(&package_entry).expect("snapshot package source");
@@ -2126,16 +2111,12 @@ locale = "en"
             &package_before,
         ),
     ] {
-        let failed = run_isolated(cwd, &args);
-        let stderr = String::from_utf8_lossy(&failed.stderr);
-        let diagnostic_id = stderr
-            .lines()
-            .find_map(|line| line.strip_prefix("error[")?.split(']').next());
-        let expected_code = DiagnosticId::UnknownLibraryModule.code();
+        let output = run_isolated(cwd, &args);
         assert!(
-            !failed.status.success() && diagnostic_id == Some(expected_code),
-            "{} should reject missing norma:text with {expected_code}, got: {stderr}",
-            args.join(" ")
+            output.status.success(),
+            "{} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr)
         );
         assert_eq!(
             fs::read(input).expect("read untouched input"),
@@ -2144,8 +2125,6 @@ locale = "en"
             args.join(" ")
         );
     }
-    fs::write(&module, module_source).expect("restore embedded text module");
-    fs::write(&in_tree_module, in_tree_source).expect("restore in-tree text module");
 
     for args in [
         vec!["format"],

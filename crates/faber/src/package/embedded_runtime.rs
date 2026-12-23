@@ -1,4 +1,6 @@
-//! Materialize embedded support sources as a repository-shaped cache tree.
+//! Embedded standard-library interfaces and materialized runtime support sources.
+//!
+//! Norma is decoded once into memory. It is never extracted into the runtime cache.
 //!
 //! `build.rs` supplies a sorted table of repository-relative paths and bytes, plus a content
 //! digest. Its configured roots include target runtimes, their ABI/native-leaf support, and
@@ -21,7 +23,23 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+static STDLIB_INTERFACE_GZ: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/stdlib_interface.postcard.gz"));
+
+/// Decode the build-matched Norma interface bundle once per process.
+pub(crate) fn stdlib_bundle() -> &'static radix_program::stdlib_bundle::StdlibBundle {
+    static BUNDLE: OnceLock<radix_program::stdlib_bundle::StdlibBundle> = OnceLock::new();
+    BUNDLE.get_or_init(|| {
+        let mut bytes = Vec::new();
+        GzDecoder::new(STDLIB_INTERFACE_GZ)
+            .read_to_end(&mut bytes)
+            .expect("decode embedded Norma gzip");
+        postcard::from_bytes(&bytes).expect("decode embedded Norma interface")
+    })
+}
 
 // `build.rs` supplies EMBEDDED_RUNTIME_ARCHIVE_GZ (gzip-compressed framed archive)
 // and EMBEDDED_RUNTIME_DIGEST as the cache key.

@@ -9,10 +9,7 @@
 //! It embeds the `faber explain` reference: every corpus exemplum whose
 //! frontmatter declares `explains = [...]`, plus `legacy-redirects.toml`.
 //!
-//! It embeds the runtime support sources (`runtime/*`, `crates/radix-abi`)
-//! so an installed binary can materialize a path-dependency root, and the
-//! Norma library (`native/norma` source, locale packs and manifests) so an
-//! installed binary resolves `norma:*` without a checkout.
+//! It embeds runtime support sources and a compressed in-memory Norma interface bundle.
 //!
 //! With the `prebuilt-clif-runtime` feature
 //! (release builds) it also builds the `clif` runtime
@@ -39,6 +36,8 @@ mod corpus_frontmatter;
 mod corpus_index;
 #[path = "build_support/corpus_policy.rs"]
 mod corpus_policy;
+#[path = "build_support/stdlib_bundle.rs"]
+mod stdlib_bundle;
 
 fn main() {
     // Windows defaults to a 1 MiB main-thread stack (vs 8 MiB on macOS/Linux),
@@ -87,6 +86,7 @@ fn run_build() {
         &out_dir,
     );
     corpus_embed::embed_corpus(&manifest_dir.join("../.."), &out_dir, &locale_ids);
+    stdlib_bundle::generate(&manifest_dir.join("../.."), &out_dir);
     embed_runtime(&manifest_dir.join("../.."), &out_dir);
     embed_clif_runtime_archive(&manifest_dir.join("../.."), &out_dir);
     let build_commit = emit_build_commit(&manifest_dir.join("../.."));
@@ -436,17 +436,11 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
 
 /// Repository-relative roots whose files the binary carries. A root absent
 /// from the tree (a checkout without the target runtimes) is not embedded.
-const RUNTIME_ROOTS: &[&str] = &[
-    "runtime/rust",
-    "crates/radix-abi",
-    "crates/faber-leaf",
-    "native/norma/src",
-    "native/norma/locale",
-];
+const RUNTIME_ROOTS: &[&str] = &["runtime/rust", "crates/radix-abi", "crates/faber-leaf"];
 
 /// Repository-relative single files the binary carries (Norma manifests the
 /// library resolver reads).
-const RUNTIME_FILES: &[&str] = &["native/norma/faber.toml", "native/norma/cista.toml"];
+const RUNTIME_FILES: &[&str] = &[];
 
 /// Write `runtime_embedded.rs`: `EMBEDDED_RUNTIME` (sorted repo-relative path
 /// and `include_bytes!` of the file) and `EMBEDDED_RUNTIME_DIGEST` (FNV-1a 64
@@ -455,7 +449,6 @@ fn embed_runtime(repo_root: &Path, out_dir: &Path) {
     let repo_root = repo_root.canonicalize().unwrap_or_else(|err| {
         panic!("repository root {}: {err}", repo_root.display());
     });
-    let stamped_norma_src = precompile_embedded_norma(&repo_root, out_dir);
     let mut files = Vec::new();
     for root in RUNTIME_ROOTS {
         let dir = repo_root.join(root);
@@ -480,9 +473,6 @@ fn embed_runtime(repo_root: &Path, out_dir: &Path) {
             digest = digest.wrapping_mul(0x0000_0100_0000_01b3);
         }
     };
-    // Substitute stamped OUT_DIR copies for tracked native/norma/src/**/*.fab so
-    // materialized embedded Norma carries fresh sexp sections; tracked sources
-    // in the checkout are never mutated.
     let mut entries: Vec<(String, PathBuf)> = Vec::new();
     for file in &files {
         let relative = file
@@ -491,25 +481,7 @@ fn embed_runtime(repo_root: &Path, out_dir: &Path) {
             .to_str()
             .expect("utf-8 runtime path")
             .replace('\\', "/");
-        if relative.starts_with("native/norma/src/") && relative.ends_with(".fab") {
-            continue;
-        }
         entries.push((relative, file.clone()));
-    }
-    let mut stamped_files = Vec::new();
-    collect_runtime_files(&stamped_norma_src, &mut stamped_files);
-    stamped_files.sort();
-    for file in stamped_files {
-        let rel = file
-            .strip_prefix(&stamped_norma_src)
-            .expect("stamped norma file");
-        entries.push((
-            format!(
-                "native/norma/src/{}",
-                rel.to_string_lossy().replace('\\', "/")
-            ),
-            file,
-        ));
     }
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     for (relative, file) in &entries {
@@ -568,81 +540,6 @@ fn embed_runtime(repo_root: &Path, out_dir: &Path) {
     );
     let target = out_dir.join("runtime_embedded.rs");
     write_if_changed(&target, generated.as_bytes());
-}
-
-/// Precompile `native/norma/src/**/*.fab` into `OUT_DIR/norma-precompiled/src`
-/// with fresh policy-neutral `+++ sexp hir` (and eligible `+++ sexp mir`)
-/// sections. Returns the stamped src dir. Never writes tracked sources.
-fn precompile_embedded_norma(repo_root: &Path, out_dir: &Path) -> PathBuf {
-    let norma_root = repo_root.join("native/norma");
-    for watched in [
-        norma_root.join("faber.toml"),
-        norma_root.join("cista.toml"),
-        norma_root.join("src"),
-        repo_root.join("native/norma/locale"),
-    ] {
-        println!("cargo:rerun-if-changed={}", watched.display());
-    }
-    let src_dir = norma_root.join("src");
-    let mut watched_files = Vec::new();
-    if src_dir.is_dir() {
-        collect_runtime_files(&src_dir, &mut watched_files);
-        watched_files.sort();
-        for file in &watched_files {
-            println!("cargo:rerun-if-changed={}", file.display());
-        }
-    }
-    let en_pack_path = repo_root.join("locale/en/pack.toml");
-    let mut norma_hasher = Fnv1a64::new();
-    norma_hasher.feed_build_script_identity();
-    norma_hasher.feed_file_contents(&en_pack_path);
-    norma_hasher.feed_file_contents(&norma_root.join("faber.toml"));
-    norma_hasher.feed_file_contents(&norma_root.join("cista.toml"));
-    let mut norma_locale_files = Vec::new();
-    let norma_locale_dir = norma_root.join("locale");
-    if norma_locale_dir.is_dir() {
-        collect_runtime_files(&norma_locale_dir, &mut norma_locale_files);
-        norma_locale_files.sort();
-        for file in &norma_locale_files {
-            norma_hasher.feed_file_contents(file);
-        }
-    }
-    for file in &watched_files {
-        norma_hasher.feed_file_contents(file);
-    }
-    let norma_stamp = norma_hasher.finish_hex();
-    let norma_stamp_path = out_dir.join(".norma-precompiled.stamp");
-    let out_src = out_dir.join("norma-precompiled/src");
-    if stamp_matches(&norma_stamp_path, &norma_stamp)
-        && out_src.is_dir()
-        && fs::read_dir(&out_src)
-            .ok()
-            .and_then(|mut it| it.next())
-            .is_some()
-    {
-        return out_src;
-    }
-
-    let en_pack = radix_semantic::locale::LocalePack::from_toml_path(&en_pack_path)
-        .unwrap_or_else(|err| panic!("load English pack {}: {err}", en_pack_path.display()));
-    if out_src.exists() {
-        fs::remove_dir_all(out_src.parent().expect("norma-precompiled dir"))
-            .unwrap_or_else(|err| panic!("clear stamped norma dir: {err}"));
-    }
-    fs::create_dir_all(&out_src)
-        .unwrap_or_else(|err| panic!("create {}: {err}", out_src.display()));
-    let report = radix_program::norma_precompile::precompile_norma_sources(
-        &repo_root.join("native"),
-        &out_src,
-        &en_pack,
-    )
-    .unwrap_or_else(|err| panic!("precompile embedded native/norma: {err}"));
-    write_if_changed(&norma_stamp_path, norma_stamp.as_bytes());
-    println!(
-        "cargo:warning=norma precompiled: {} modules, {} with +++ sexp mir",
-        report.modules, report.mir_modules
-    );
-    out_src
 }
 
 fn collect_runtime_files(dir: &Path, files: &mut Vec<PathBuf>) {

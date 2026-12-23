@@ -303,6 +303,11 @@ fn load_locale_pack_and_edition_for_input(
     input: &Path,
     cli_locale: Option<&str>,
 ) -> Result<(Option<LocalePack>, Option<radix::diagnostics::Edition>), Box<Diagnostic>> {
+    // Embedded Norma modules have virtual paths and use the English reader surface.
+    if input.starts_with("<faber-embedded-stdlib>") {
+        let locale = cli_locale.unwrap_or(DEFAULT_CODE_LOCALE);
+        return Ok((Some(embedded_conversion_locale_pack(locale)?), None));
+    }
     let spec = discover_package(input)?;
     // Preserve discovery's manifest-backed distinction: a vanished validated
     // manifest is an error, not permission to silently change locale policy.

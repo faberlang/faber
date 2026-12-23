@@ -1,5 +1,4 @@
 use super::*;
-use crate::package::embedded_runtime::embedded_runtime_root;
 use std::sync::{Mutex, MutexGuard};
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -50,7 +49,8 @@ fn embedded_library_home_holds_norma_when_home_unset() {
     let _guard = env_guard();
     let home = default_library_home();
     assert!(home.is_some());
-    assert!(home.unwrap().join("norma/src/fs.fab").is_file());
+    assert_eq!(home.unwrap(), PathBuf::from("<faber-embedded-stdlib>"));
+    assert!(stdlib_bundle().modules.contains_key("fs"));
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn unset_home_records_embedded_provenance() {
     let _guard = env_guard();
     let resolved = resolved_library_home().expect("embedded home");
     assert_eq!(resolved.source, LibraryHomeSource::Embedded);
-    assert!(resolved.path.join("norma/src/fs.fab").is_file());
+    assert!(stdlib_bundle().modules.contains_key("fs"));
 }
 
 #[test]
@@ -128,10 +128,7 @@ fn emit_gate_installs_an_embedded_home_that_serves_norma_text() {
         Some(embedded.path.clone()),
         "the gate configures embedded Norma as the secondary home"
     );
-    assert!(
-        installed.join("norma/src/text.fab").is_file(),
-        "the installed home must hold the norma:text module"
-    );
+    assert!(stdlib_bundle().modules.contains_key("text"));
 }
 
 #[test]
@@ -320,9 +317,7 @@ fn reconfigure_library_home_for_input_resolves_each_input_independently() {
     // With the embedded fallback (format is a gated command) the same file
     // resolves the embedded Norma home, the setting a single-input run gets.
     reconfigure_library_home_for_input(&plain_file, true);
-    let embedded = embedded_runtime_root()
-        .expect("embedded runtime root")
-        .join("native");
+    let embedded = PathBuf::from("<faber-embedded-stdlib>");
     let installed = radix::program::configured_library_home_setting().expect("embedded home");
     assert_eq!(installed, embedded);
     assert_eq!(
@@ -330,7 +325,7 @@ fn reconfigure_library_home_for_input_resolves_each_input_independently() {
         Some(embedded.clone()),
         "each input installs the Norma-only secondary home"
     );
-    assert!(installed.join("norma/src/fs.fab").is_file());
+    assert!(stdlib_bundle().modules.contains_key("fs"));
 }
 
 #[test]
