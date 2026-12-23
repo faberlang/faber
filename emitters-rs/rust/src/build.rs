@@ -1277,3 +1277,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "build_cache_test.rs"]
+mod build_cache_test;

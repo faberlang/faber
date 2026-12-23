@@ -296,3 +296,7 @@ fn target(cmd: &mut Command) {
     cmd.args(["-target", "x86_64-apple-macos15.0"]);
     let _ = cmd;
 }
+
+#[cfg(test)]
+#[path = "build_cache_test.rs"]
+mod build_cache_test;
