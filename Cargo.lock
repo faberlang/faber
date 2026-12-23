@@ -722,6 +722,7 @@ dependencies = [
 name = "faber-device-runtime"
 version = "1.38.0"
 dependencies = [
+ "faber-leaf",
  "faber-emitter-protocol",
  "handroll",
  "postcard",

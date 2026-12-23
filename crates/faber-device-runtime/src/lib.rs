@@ -13,6 +13,9 @@ pub use radix_device_cuda;
 #[cfg(target_os = "macos")]
 pub use radix_device_metal;
 
+/// Translation of discovery and admission facts into a neutral capability provider.
+pub mod capability_provider;
+
 /// Explicit cluster configuration, worker service, and package execution over opened workers.
 pub mod cluster;
 /// Device program orchestration, image compilation, KIR printing, and session dispatch.
