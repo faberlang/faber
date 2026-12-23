@@ -29,6 +29,23 @@ pub fn embed_corpus(repo_root: &Path, out_dir: &Path, known_locales: &[&str]) {
         panic!("corpus {}: {err}", corpus_root.display());
     });
 
+    for suite in PUBLIC_CORPUS_SUITES {
+        let suite_dir = corpus_root.join(suite);
+        if suite_dir.is_dir() {
+            println!("cargo:rerun-if-changed={}", suite_dir.display());
+        }
+    }
+
+    let corpus_stamp = compute_corpus_stamp(repo_root, &corpus_root, known_locales);
+    let stamp_path = out_dir.join(".corpus.stamp");
+    if crate::stamp_matches(&stamp_path, &corpus_stamp)
+        && out_dir.join("corpus_index.postcard").is_file()
+        && out_dir.join("corpus_archive.postcard.gz").is_file()
+        && out_dir.join("corpus_embedded.rs").is_file()
+    {
+        return;
+    }
+
     let mut collector = CorpusCollector {
         corpus_root: &corpus_root,
         policy: &policy,
@@ -44,7 +61,6 @@ pub fn embed_corpus(repo_root: &Path, out_dir: &Path, known_locales: &[&str]) {
         if !suite_dir.is_dir() {
             continue;
         }
-        println!("cargo:rerun-if-changed={}", suite_dir.display());
         collector.collect_dir(&suite_dir, suite);
     }
 
@@ -63,6 +79,58 @@ pub fn embed_corpus(repo_root: &Path, out_dir: &Path, known_locales: &[&str]) {
 
     collector.entries.sort_by(|a, b| a.id.cmp(&b.id));
     write_corpus_artifacts(out_dir, &collector.entries, collector.archived_files);
+    crate::write_if_changed(&stamp_path, corpus_stamp.as_bytes());
+}
+
+fn compute_corpus_stamp(repo_root: &Path, corpus_root: &Path, known_locales: &[&str]) -> String {
+    let mut hasher = crate::Fnv1a64::new();
+    hasher.feed_build_script_identity();
+    for locale in known_locales {
+        hasher.feed_len_bytes(locale.as_bytes());
+    }
+    hasher.feed_file_contents(&repo_root.join("grammar/sources/grammar.jsonl"));
+    hasher.feed_file_contents(&repo_root.join("corpus/public-policy.toml"));
+    let mut paths = Vec::new();
+    for suite in PUBLIC_CORPUS_SUITES {
+        let suite_dir = corpus_root.join(suite);
+        if suite_dir.is_dir() {
+            collect_corpus_meta_paths(&suite_dir, &mut paths);
+        }
+    }
+    paths.sort();
+    for path in paths {
+        let rel = path
+            .strip_prefix(corpus_root)
+            .unwrap_or(&path)
+            .to_string_lossy();
+        hasher.feed_len_bytes(rel.as_bytes());
+        if let Ok(meta) = fs::metadata(&path) {
+            hasher.feed(&meta.len().to_le_bytes());
+            if let Ok(modified) = meta.modified()
+                && let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH)
+            {
+                hasher.feed(&dur.as_nanos().to_le_bytes());
+            }
+        }
+    }
+    hasher.finish_hex()
+}
+
+fn collect_corpus_meta_paths(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if path.is_dir() {
+            if !matches!(name, "target" | "node_modules" | ".git") {
+                collect_corpus_meta_paths(&path, out);
+            }
+        } else if path.is_file() {
+            out.push(path);
+        }
+    }
 }
 
 fn write_corpus_artifacts(

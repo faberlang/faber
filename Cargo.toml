@@ -188,9 +188,18 @@ too_many_lines = "allow"
 debug = "line-tables-only"
 codegen-units = 256
 
+# Optimize build scripts (`crates/faber/build.rs` precompiles 92 Norma modules,
+# validates 8 locale packs, and compresses embedded archives) so cold builds
+# do not run compiler passes at opt-level 0.
+[profile.dev.build-override]
+opt-level = 1
+
 [profile.test]
 debug = "line-tables-only"
 codegen-units = 256
+
+[profile.test.build-override]
+opt-level = 1
 
 # The compile pipeline and Cranelift JIT driver are CPU-bound in large
 # programs: at opt-level 0 the `session_dispatch` hardware tests spend their

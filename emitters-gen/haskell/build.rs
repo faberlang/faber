@@ -19,7 +19,16 @@ fn main() {
             .join("../../target/generated-emitters")
             .join(format!("{TARGET}.rs")),
     };
-    println!("cargo:rerun-if-changed={}", source_path.display());
+    if source_path.is_file() || explicit_dir.is_some() {
+        println!("cargo:rerun-if-changed={}", source_path.display());
+    } else if let Some(parent) = source_path.parent() {
+        if !parent.is_dir() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if parent.is_dir() {
+            println!("cargo:rerun-if-changed={}", parent.display());
+        }
+    }
 
     let generated = if source_path.is_file() {
         let raw = fs::read_to_string(&source_path)
@@ -34,7 +43,10 @@ fn main() {
         missing_stage1_stub()
     };
 
-    fs::write(out_dir.join("generated.rs"), generated).expect("write generated.rs");
+    let dest = out_dir.join("generated.rs");
+    if fs::read_to_string(&dest).ok().as_deref() != Some(generated.as_str()) {
+        fs::write(&dest, generated).expect("write generated.rs");
+    }
 }
 
 fn prepare_library(raw: &str, path: &Path) -> String {

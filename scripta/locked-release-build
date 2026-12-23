@@ -205,7 +205,10 @@ if [[ "$IS_WINDOWS" == true ]]; then
 fi
 RELEASE_BIN_DIR="${CARGO_TARGET_DIR:-target}/$TRIPLE/release"
 STAGE1_BINARY="${RELEASE_BIN_DIR}/faber-stage1${EXE_SUFFIX}"
-GENERATED_EMITTERS_DIR="$SCRATCH/generated-emitters"
+# Keep Stage-1 generated emitters at a deterministic path under WRAPPER_DIR
+# (just like RELEASE_RUSTC_WRAPPER) so warm release caches reuse compiled
+# `emitters-gen/*` crates whenever generated `.rs` contents are unchanged.
+GENERATED_EMITTERS_DIR="$WRAPPER_DIR/generated-emitters"
 
 if [[ "$TRIPLE" == *-linux-gnu ]]; then
   command -v cargo-zigbuild >/dev/null && command -v zig >/dev/null \
