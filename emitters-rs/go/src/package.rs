@@ -259,7 +259,15 @@ fn load_confined_package(
 
 /// Emit a validated `EmitterPackage` directory into its `main.go` entry plus sibling `.go` files.
 pub fn emit_package_plan(dir: &Path) -> Result<EmittedGoPackage, EmitError> {
-    let (package, mut units) = load_confined_package(dir)?;
+    let (package, units) = load_confined_package(dir)?;
+    emit_package_plan_units(&package, units)
+}
+
+/// Emit an already-decoded `EmitterPackage` and its `LoadedUnit`s into `main.go` plus sibling `.go` files.
+pub fn emit_package_plan_units(
+    package: &EmitterPackage,
+    mut units: Vec<radix_hir_fhir::loaded::LoadedUnit>,
+) -> Result<EmittedGoPackage, EmitError> {
     let entry_source = package.entry.as_deref().ok_or_else(|| {
         DocumentError::Codec("Go entryless library package assembly is not implemented".into())
     })?;
@@ -384,6 +392,17 @@ pub fn emit_package_plan(dir: &Path) -> Result<EmittedGoPackage, EmitError> {
 /// Emit a validated `EmitterPackage` directory folded into one single-stream Go file.
 pub fn emit_package(dir: &Path) -> Result<GoOutput, EmitError> {
     let plan = emit_package_plan(dir)?;
+    let code = merge_package_modules(&plan.entry_code, &plan.modules)
+        .map_err(|e| DocumentError::Codec(e.to_string()))?;
+    Ok(GoOutput { code })
+}
+
+/// Emit an already-decoded `EmitterPackage` and its `LoadedUnit`s folded into one single-stream Go file.
+pub fn emit_package_units(
+    package: &EmitterPackage,
+    units: Vec<radix_hir_fhir::loaded::LoadedUnit>,
+) -> Result<GoOutput, EmitError> {
+    let plan = emit_package_plan_units(package, units)?;
     let code = merge_package_modules(&plan.entry_code, &plan.modules)
         .map_err(|e| DocumentError::Codec(e.to_string()))?;
     Ok(GoOutput { code })

@@ -136,6 +136,18 @@ fn load_confined_package(dir: &Path) -> Result<(EmitterPackage, Vec<LoadedUnit>)
 /// top-level declaration merging fails.
 pub fn emit_package_source(dir: &Path) -> Result<String, Refusal> {
     let (package, units) = load_confined_package(dir)?;
+    emit_package_source_units(&package, &units)
+}
+
+/// Emit an already-decoded `EmitterPackage` and its `LoadedUnit`s as a folded TypeScript stream.
+///
+/// # Errors
+///
+/// Returns a structured [`Refusal`] when admission, emission, or declaration merging fails.
+pub fn emit_package_source_units(
+    package: &EmitterPackage,
+    units: &[LoadedUnit],
+) -> Result<String, Refusal> {
     if package.modules.len() == 1
         && package.entry.as_deref() == Some(package.modules[0].source.as_str())
         && package.modules[0].imports.is_empty()
@@ -163,7 +175,7 @@ pub fn emit_package_source(dir: &Path) -> Result<String, Refusal> {
             )
         })?;
 
-    for unit in &units {
+    for unit in units {
         if let Some(msg) = first_provider_failure(&unit.provider_units) {
             return Err(Refusal::new(
                 "hir_codec",
@@ -174,7 +186,7 @@ pub fn emit_package_source(dir: &Path) -> Result<String, Refusal> {
         }
     }
 
-    let order = dependency_postorder(&package, entry_idx);
+    let order = dependency_postorder(package, entry_idx);
     let entry_code = emit_unit_source(&units[entry_idx], None, false)?;
     let mut siblings = Vec::new();
     for idx in order {
@@ -192,7 +204,7 @@ pub fn emit_package_source(dir: &Path) -> Result<String, Refusal> {
         siblings.push((label, raw));
     }
 
-    let internal_specifiers = collect_internal_specifiers(&package, &units);
+    let internal_specifiers = collect_internal_specifiers(package, units);
     merge_package_modules(&entry_code, &siblings, &internal_specifiers).map_err(|err| {
         Refusal::new(
             "target_refusal",
@@ -215,6 +227,18 @@ pub fn emit_package_source(dir: &Path) -> Result<String, Refusal> {
 /// or emission fails.
 pub fn plan_package_modules(dir: &Path) -> Result<PlannedTsBuild, Refusal> {
     let (package, units) = load_confined_package(dir)?;
+    plan_package_modules_units(&package, &units)
+}
+
+/// Plan an already-decoded `EmitterPackage` and its `LoadedUnit`s into virtual ESM modules.
+///
+/// # Errors
+///
+/// Returns a structured [`Refusal`] when admission or emission fails.
+pub fn plan_package_modules_units(
+    package: &EmitterPackage,
+    units: &[LoadedUnit],
+) -> Result<PlannedTsBuild, Refusal> {
     let Some(entry_source) = package.entry.as_deref() else {
         return Err(Refusal::new(
             "section",
@@ -236,7 +260,7 @@ pub fn plan_package_modules(dir: &Path) -> Result<PlannedTsBuild, Refusal> {
             )
         })?;
 
-    for unit in &units {
+    for unit in units {
         if let Some(msg) = first_provider_failure(&unit.provider_units) {
             return Err(Refusal::new(
                 "hir_codec",
@@ -252,14 +276,14 @@ pub fn plan_package_modules(dir: &Path) -> Result<PlannedTsBuild, Refusal> {
         .any(|unit| has_external_carried_providers(&unit.provider_units));
     let mut modules = BTreeMap::new();
     if carry {
-        for unit in &units {
+        for unit in units {
             collect_provider_modules(&unit.provider_units, &mut modules)?;
         }
     }
 
-    let common_root = common_source_root(&package);
+    let common_root = common_source_root(package);
     let mut entry_url = None;
-    let order = dependency_postorder(&package, entry_idx);
+    let order = dependency_postorder(package, entry_idx);
 
     for idx in order {
         let module = &package.modules[idx];

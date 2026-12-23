@@ -4,9 +4,13 @@ use faber_emitter_api::{
     EmitterError, EmitterInput, EmitterPayload, EmitterRefusal, EmitterRequest, EmitterVerb,
     InProcessEmitter, OutputFormat,
 };
+use radix_hir_fhir::HirArtifact;
+use radix_hir_fhir::emitter_package::EmitterPackage;
+use radix_hir_fhir::loaded::{LoadedUnit, reconstruct};
 use serde::Serialize;
 
 use crate::document::{EmitError, emit_go_document};
+use crate::loaded_adapter::{EmitOptions, emit_loaded_unit};
 use crate::protocol::{
     EXIT_BUILD_ERROR, EXIT_DATA_ERROR, EXIT_IO_ERROR, EXIT_TARGET_REFUSAL, EXIT_USAGE, Refusal,
     capabilities_json,
@@ -18,6 +22,10 @@ pub struct Emitter;
 impl InProcessEmitter for Emitter {
     fn target(&self) -> &'static str {
         "go"
+    }
+
+    fn supports_sealed_ir(&self) -> bool {
+        true
     }
 
     fn capabilities_json(&self) -> Result<String, EmitterError> {
@@ -67,6 +75,32 @@ fn run_emit(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError>
     let emitted = match request.input {
         EmitterInput::Document(doc) => emit_go_document(doc),
         EmitterInput::PackageDir(dir) => crate::package::emit_package(dir),
+        EmitterInput::SealedIr(ir) => {
+            if let Some(unit) = ir.downcast_ref::<LoadedUnit>() {
+                emit_loaded_unit(unit, &EmitOptions::default()).map_err(EmitError::from)
+            } else if let Some(artifact) = ir.downcast_ref::<HirArtifact>() {
+                reconstruct(artifact.clone())
+                    .map_err(|err| EmitError::Document(crate::document::DocumentError::from(err)))
+                    .and_then(|unit| emit_loaded_unit(&unit, &EmitOptions::default()).map_err(EmitError::from))
+            } else if let Some((package, artifacts)) =
+                ir.downcast_ref::<(EmitterPackage, Vec<HirArtifact>)>()
+            {
+                artifacts
+                    .iter()
+                    .cloned()
+                    .map(reconstruct)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| EmitError::Document(crate::document::DocumentError::from(err)))
+                    .and_then(|units| crate::package::emit_package_units(package, units))
+            } else {
+                return Err(refusal_error(
+                    &Refusal::usage(
+                        "`go` sealed IR requires `LoadedUnit`, `HirArtifact`, or `(EmitterPackage, Vec<HirArtifact>)`",
+                    ),
+                    EXIT_USAGE,
+                ));
+            }
+        }
     }
     .map_err(|err| emit_error(&err))?;
 
@@ -115,6 +149,60 @@ fn run_build(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError
                     EXIT_BUILD_ERROR,
                 )
             })?
+        }
+        EmitterInput::SealedIr(ir) => {
+            if let Some(unit) = ir.downcast_ref::<LoadedUnit>() {
+                let emitted = emit_loaded_unit(unit, &EmitOptions::default())
+                    .map_err(|err| emit_error(&EmitError::from(err)))?;
+                crate::build::build(&emitted.code).map_err(|e| {
+                    refusal_error(
+                        &Refusal::build("go_build_failed", "build", e),
+                        EXIT_BUILD_ERROR,
+                    )
+                })?
+            } else if let Some(artifact) = ir.downcast_ref::<HirArtifact>() {
+                let unit = reconstruct(artifact.clone()).map_err(|err| {
+                    emit_error(&EmitError::Document(crate::document::DocumentError::from(
+                        err,
+                    )))
+                })?;
+                let emitted = emit_loaded_unit(&unit, &EmitOptions::default())
+                    .map_err(|err| emit_error(&EmitError::from(err)))?;
+                crate::build::build(&emitted.code).map_err(|e| {
+                    refusal_error(
+                        &Refusal::build("go_build_failed", "build", e),
+                        EXIT_BUILD_ERROR,
+                    )
+                })?
+            } else if let Some((package, artifacts)) =
+                ir.downcast_ref::<(EmitterPackage, Vec<HirArtifact>)>()
+            {
+                let units = artifacts
+                    .iter()
+                    .cloned()
+                    .map(reconstruct)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| {
+                        emit_error(&EmitError::Document(crate::document::DocumentError::from(
+                            err,
+                        )))
+                    })?;
+                let plan = crate::package::emit_package_plan_units(package, units)
+                    .map_err(|err| emit_error(&err))?;
+                crate::build::build_modules(&plan.entry_code, &plan.modules).map_err(|e| {
+                    refusal_error(
+                        &Refusal::build("go_build_failed", "build", e),
+                        EXIT_BUILD_ERROR,
+                    )
+                })?
+            } else {
+                return Err(refusal_error(
+                    &Refusal::usage(
+                        "`go` sealed IR requires `LoadedUnit`, `HirArtifact`, or `(EmitterPackage, Vec<HirArtifact>)`",
+                    ),
+                    EXIT_USAGE,
+                ));
+            }
         }
     };
 

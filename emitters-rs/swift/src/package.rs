@@ -25,6 +25,14 @@ pub fn emit_swift_package_dir_with_options(
     let package: EmitterPackage =
         serde_json::from_str(&text).map_err(|e| DocumentError::Codec(e.to_string()))?;
     let units = load_units(&package, read).map_err(DocumentError::Codec)?;
+    emit_swift_package_units_with_options(&package, &units, options)
+}
+
+pub fn emit_swift_package_units_with_options(
+    package: &EmitterPackage,
+    units: &[radix_hir_fhir::loaded::LoadedUnit],
+    options: &EmitOptions,
+) -> Result<SwiftOutput, EmitError> {
     let entry = package
         .entry
         .as_ref()

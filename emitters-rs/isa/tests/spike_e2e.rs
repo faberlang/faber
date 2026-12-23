@@ -395,3 +395,33 @@ fn faber_cli_end_to_end_emit_and_build_hello_add() {
     };
     assert_eq!(stdout, expected);
 }
+
+#[test]
+fn sealed_ir_matches_document_byte_for_byte() {
+    use faber_emitter_api::{EmitterOptions, EmitterRequest, InProcessEmitter};
+
+    assert!(faber_emit_isa::PLUGIN.supports_sealed_ir());
+    let program = radix_lir::sexp::decode_with_header(SCHEMA_1_ADD_CHECKED)
+        .expect("decode fixture")
+        .program;
+    let fenced = format!("+++ sexp lir\n{SCHEMA_1_ADD_CHECKED}\n");
+
+    for arch in ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] {
+        let opts = EmitterOptions {
+            arch: Some(arch.to_owned()),
+            ..EmitterOptions::default()
+        };
+        let doc_out = faber_emit_isa::PLUGIN
+            .execute(EmitterRequest::emit_document(&fenced).with_options(opts.clone()))
+            .expect("document emit");
+        let sealed_out = faber_emit_isa::PLUGIN
+            .execute(EmitterRequest::emit_sealed_ir(&program).with_options(opts))
+            .expect("sealed emit");
+        assert_eq!(sealed_out.bytes, doc_out.bytes, "mismatch for arch {arch}");
+    }
+
+    let bad = faber_emit_isa::PLUGIN
+        .execute(EmitterRequest::emit_sealed_ir(&42u32))
+        .expect_err("wrong sealed IR type must refuse");
+    assert_eq!(bad.status(), 64);
+}

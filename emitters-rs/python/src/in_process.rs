@@ -4,9 +4,15 @@ use faber_emitter_api::{
     EmitterError, EmitterInput, EmitterPayload, EmitterRefusal, EmitterRequest, EmitterVerb,
     InProcessEmitter, OutputFormat,
 };
+use radix_hir_fhir::HirArtifact;
+use radix_hir_fhir::emitter_package::EmitterPackage;
+use radix_hir_fhir::loaded::{LoadedUnit, reconstruct};
 
 use crate::document::decode_hir_document;
-use crate::package::{build_package_files, emit_package_single_stream, emit_single_unit};
+use crate::package::{
+    build_package_files, build_package_files_units, emit_package_single_stream,
+    emit_package_single_stream_units, emit_single_unit,
+};
 use crate::protocol::{
     EXIT_BUILD_ERROR, EXIT_DATA_ERROR, EXIT_IO_ERROR, EXIT_TARGET_REFUSAL, EXIT_USAGE, Refusal,
     capabilities_json,
@@ -18,6 +24,10 @@ pub struct Emitter;
 impl InProcessEmitter for Emitter {
     fn target(&self) -> &'static str {
         "python"
+    }
+
+    fn supports_sealed_ir(&self) -> bool {
+        true
     }
 
     fn capabilities_json(&self) -> Result<String, EmitterError> {
@@ -72,6 +82,40 @@ fn emit_single_or_package(input: EmitterInput<'_>) -> Result<String, EmitterErro
                 .map_err(|err| refusal_error(&Refusal::from_document_error(&err)))?;
             emit_single_unit(&unit).map_err(|r| refusal_error(&r))
         }
+        EmitterInput::SealedIr(ir) => {
+            if let Some(unit) = ir.downcast_ref::<LoadedUnit>() {
+                emit_single_unit(unit).map_err(|r| refusal_error(&r))
+            } else if let Some(artifact) = ir.downcast_ref::<HirArtifact>() {
+                let unit = reconstruct(artifact.clone()).map_err(|err| {
+                    refusal_error(&Refusal::from_document_error(
+                        &crate::document::DocumentError::from(err),
+                    ))
+                })?;
+                emit_single_unit(&unit).map_err(|r| refusal_error(&r))
+            } else if let Some((package, units)) =
+                ir.downcast_ref::<(EmitterPackage, Vec<LoadedUnit>)>()
+            {
+                emit_package_single_stream_units(package, units).map_err(|r| refusal_error(&r))
+            } else if let Some((package, artifacts)) =
+                ir.downcast_ref::<(EmitterPackage, Vec<HirArtifact>)>()
+            {
+                let units = artifacts
+                    .iter()
+                    .cloned()
+                    .map(reconstruct)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| {
+                        refusal_error(&Refusal::from_document_error(
+                            &crate::document::DocumentError::from(err),
+                        ))
+                    })?;
+                emit_package_single_stream_units(package, &units).map_err(|r| refusal_error(&r))
+            } else {
+                Err(refusal_error(&Refusal::usage(
+                    "`python` sealed IR requires `LoadedUnit`, `HirArtifact`, or `(EmitterPackage, Vec<HirArtifact>)`",
+                )))
+            }
+        }
     }
 }
 
@@ -107,12 +151,37 @@ fn run_build(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError
 }
 
 fn run_build_files(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
-    let EmitterInput::PackageDir(dir) = request.input else {
-        return Err(refusal_error(&Refusal::usage(
-            "`build-files` requires a package transport directory",
-        )));
+    let bundle = match request.input {
+        EmitterInput::PackageDir(dir) => build_package_files(dir).map_err(|r| refusal_error(&r))?,
+        EmitterInput::SealedIr(ir) => {
+            if let Some((package, units)) = ir.downcast_ref::<(EmitterPackage, Vec<LoadedUnit>)>() {
+                build_package_files_units(package, units).map_err(|r| refusal_error(&r))?
+            } else if let Some((package, artifacts)) =
+                ir.downcast_ref::<(EmitterPackage, Vec<HirArtifact>)>()
+            {
+                let units = artifacts
+                    .iter()
+                    .cloned()
+                    .map(reconstruct)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| {
+                        refusal_error(&Refusal::from_document_error(
+                            &crate::document::DocumentError::from(err),
+                        ))
+                    })?;
+                build_package_files_units(package, &units).map_err(|r| refusal_error(&r))?
+            } else {
+                return Err(refusal_error(&Refusal::usage(
+                    "`python build-files` sealed IR requires `(EmitterPackage, Vec<HirArtifact>)`",
+                )));
+            }
+        }
+        EmitterInput::Document(_) => {
+            return Err(refusal_error(&Refusal::usage(
+                "`build-files` requires a package input",
+            )));
+        }
     };
-    let bundle = build_package_files(dir).map_err(|r| refusal_error(&r))?;
     let mut serialized = serde_json::to_string(&bundle).map_err(|err| {
         refusal_error(&Refusal::io(format!(
             "failed to serialize package bundle: {err}"

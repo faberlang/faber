@@ -183,11 +183,21 @@ pub fn compile_to_aarch64_with_opt(
     opt: OptLevel,
 ) -> Result<(Program, isa_aarch64::CompiledProgram, Vec<u8>), DocumentError> {
     let program = decode_and_validate_for_target(input, TargetArch::AArch64Darwin)?;
-    let validated = radix_lir::validate(&program)
+    let (compiled, obj_bytes) = compile_program_to_aarch64_with_opt(&program, opt)?;
+    Ok((program, compiled, obj_bytes))
+}
+
+/// Compile an already-decoded [`Program`] for AArch64 at the specified [`OptLevel`].
+pub fn compile_program_to_aarch64_with_opt(
+    program: &Program,
+    opt: OptLevel,
+) -> Result<(isa_aarch64::CompiledProgram, Vec<u8>), DocumentError> {
+    validate_program_for_target(program, TargetArch::AArch64Darwin)?;
+    let validated = radix_lir::validate(program)
         .map_err(|errs| DocumentError::Validation(format!("{errs:?}")))?;
     let compiled = isa_aarch64::compile_program_with_opt(&validated, opt)?;
     let obj_bytes = emit_arm64_object(&compiled.macho);
-    Ok((program, compiled, obj_bytes))
+    Ok((compiled, obj_bytes))
 }
 
 /// Compile a `+++ sexp lir` document into x86-64 machine code + ELF64 `.o` bytes (default opt).
@@ -203,7 +213,17 @@ pub fn compile_to_x86_64_with_opt(
     opt: OptLevel,
 ) -> Result<(Program, isa_x86_64::CompiledProgram, Vec<u8>), DocumentError> {
     let program = decode_and_validate_for_target(input, TargetArch::X86_64Linux)?;
-    let validated = radix_lir::validate(&program)
+    let (compiled, obj_bytes) = compile_program_to_x86_64_with_opt(&program, opt)?;
+    Ok((program, compiled, obj_bytes))
+}
+
+/// Compile an already-decoded [`Program`] for x86-64 Linux at the specified [`OptLevel`].
+pub fn compile_program_to_x86_64_with_opt(
+    program: &Program,
+    opt: OptLevel,
+) -> Result<(isa_x86_64::CompiledProgram, Vec<u8>), DocumentError> {
+    validate_program_for_target(program, TargetArch::X86_64Linux)?;
+    let validated = radix_lir::validate(program)
         .map_err(|errs| DocumentError::Validation(format!("{errs:?}")))?;
     let x86_opt = match opt {
         OptLevel::None => isa_x86_64::OptLevel::None,
@@ -211,7 +231,16 @@ pub fn compile_to_x86_64_with_opt(
     };
     let compiled = isa_x86_64::compile_program_with_opt(&validated, x86_opt)?;
     let obj_bytes = emit_x86_64_object(&compiled.elf);
-    Ok((program, compiled, obj_bytes))
+    Ok((compiled, obj_bytes))
+}
+
+fn validate_program_for_target(program: &Program, arch: TargetArch) -> Result<(), DocumentError> {
+    let target = arch.lir_target();
+    let report = radix_lir::capability::report(program, &target);
+    if !report.is_supported() {
+        return Err(DocumentError::Capability(format!("{report:?}")));
+    }
+    Ok(())
 }
 
 /// Compile a `+++ sexp lir` document for any supported [`TargetArch`].
@@ -220,30 +249,35 @@ pub fn compile_for_target(
     arch: TargetArch,
     opt: OptLevel,
 ) -> Result<(Program, CompiledOutput), DocumentError> {
+    let program = decode_and_validate_for_target(input, arch)?;
+    let compiled = compile_program_for_target(&program, arch, opt)?;
+    Ok((program, compiled))
+}
+
+/// Compile an already-decoded [`Program`] for any supported [`TargetArch`].
+pub fn compile_program_for_target(
+    program: &Program,
+    arch: TargetArch,
+    opt: OptLevel,
+) -> Result<CompiledOutput, DocumentError> {
     match arch {
         TargetArch::AArch64Darwin => {
-            let (program, compiled, obj_bytes) = compile_to_aarch64_with_opt(input, opt)?;
-            Ok((
-                program,
-                CompiledOutput {
-                    arch,
-                    asm: compiled.asm,
-                    obj_bytes,
-                    func_symbols: compiled.func_symbols,
-                },
-            ))
+            let (compiled, obj_bytes) = compile_program_to_aarch64_with_opt(program, opt)?;
+            Ok(CompiledOutput {
+                arch,
+                asm: compiled.asm,
+                obj_bytes,
+                func_symbols: compiled.func_symbols,
+            })
         }
         TargetArch::X86_64Linux => {
-            let (program, compiled, obj_bytes) = compile_to_x86_64_with_opt(input, opt)?;
-            Ok((
-                program,
-                CompiledOutput {
-                    arch,
-                    asm: compiled.asm,
-                    obj_bytes,
-                    func_symbols: compiled.func_symbols,
-                },
-            ))
+            let (compiled, obj_bytes) = compile_program_to_x86_64_with_opt(program, opt)?;
+            Ok(CompiledOutput {
+                arch,
+                asm: compiled.asm,
+                obj_bytes,
+                func_symbols: compiled.func_symbols,
+            })
         }
     }
 }

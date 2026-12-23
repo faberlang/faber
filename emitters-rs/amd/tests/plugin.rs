@@ -208,3 +208,34 @@ fn hsaco_json_flag_combination_is_accepted_and_invalid_combos_refused() {
     .unwrap_err();
     assert_eq!(bad_kir.status(), 65);
 }
+
+#[test]
+fn sealed_ir_matches_document_byte_for_byte() {
+    assert!(faber_emit_amd::PLUGIN.supports_sealed_ir());
+    let (doc, program, target) = fixture();
+    let batch = vec![(program, target)];
+
+    for options in [
+        EmitterOptions::default(),
+        EmitterOptions {
+            amd_mode: Some(AmdOutputMode::Direct),
+            ..EmitterOptions::default()
+        },
+        EmitterOptions {
+            amd_mode: Some(AmdOutputMode::Direct),
+            output_format: OutputFormat::Json,
+            ..EmitterOptions::default()
+        },
+    ] {
+        let doc_out = run_emit(&doc, options.clone()).expect("document emit");
+        let sealed_out = faber_emit_amd::PLUGIN
+            .execute(EmitterRequest::emit_sealed_ir(&batch).with_options(options))
+            .expect("sealed emit");
+        assert_eq!(sealed_out.bytes, doc_out.bytes);
+    }
+
+    let bad = faber_emit_amd::PLUGIN
+        .execute(EmitterRequest::emit_sealed_ir(&42u32))
+        .expect_err("wrong sealed IR type must refuse");
+    assert_eq!(bad.status(), 64);
+}

@@ -4,9 +4,11 @@ use faber_emitter_api::{
     AmdOutputMode, EmitterError, EmitterInput, EmitterPayload, EmitterRefusal, EmitterRequest,
     EmitterVerb, InProcessEmitter, OutputFormat,
 };
+use radix_kir::{Program, Target};
 
 use crate::document::{
-    DirectProgram, EmitError, emit_amd_document, emit_direct_document, emit_llvm_module,
+    DirectProgram, EmitError, decode_kir_document, emit_amd_programs, emit_direct_programs,
+    emit_llvm_programs,
 };
 use crate::protocol::{
     EXIT_DATA_ERROR, EXIT_IO_ERROR, EXIT_TARGET_REFUSAL, EXIT_USAGE, Refusal, capabilities_json,
@@ -18,6 +20,10 @@ pub struct Emitter;
 impl InProcessEmitter for Emitter {
     fn target(&self) -> &'static str {
         "amd"
+    }
+
+    fn supports_sealed_ir(&self) -> bool {
+        true
     }
 
     fn capabilities_json(&self) -> Result<String, EmitterError> {
@@ -39,12 +45,6 @@ impl InProcessEmitter for Emitter {
                 EXIT_USAGE,
             ));
         }
-        let EmitterInput::Document(document) = request.input else {
-            return Err(refusal_error(
-                &Refusal::usage("`amd` emitter accepts single-document input only"),
-                EXIT_USAGE,
-            ));
-        };
 
         let mode = request.options.amd_mode.unwrap_or(AmdOutputMode::Llvm);
         let show_kir = request.options.output_format == OutputFormat::Kir;
@@ -68,8 +68,33 @@ impl InProcessEmitter for Emitter {
             ));
         }
 
+        let owned: Vec<(Program, Target)>;
+        let decoded: &[(Program, Target)] = match request.input {
+            EmitterInput::Document(document) => {
+                owned = decode_kir_document(document)
+                    .map_err(|err| emit_error(&EmitError::Document(err)))?;
+                &owned
+            }
+            EmitterInput::SealedIr(ir) => {
+                ir.downcast_ref::<Vec<(Program, Target)>>().ok_or_else(|| {
+                    refusal_error(
+                        &Refusal::usage(
+                            "`amd` sealed IR requires `Vec<(radix_kir::Program, radix_kir::Target)>`",
+                        ),
+                        EXIT_USAGE,
+                    )
+                })?
+            }
+            EmitterInput::PackageDir(_) => {
+                return Err(refusal_error(
+                    &Refusal::usage("`amd` emitter accepts document or sealed KIR input only"),
+                    EXIT_USAGE,
+                ));
+            }
+        };
+
         if mode == AmdOutputMode::Hsaco && as_json {
-            let programs = emit_amd_document(document).map_err(|err| emit_error(&err))?;
+            let programs = emit_amd_programs(decoded).map_err(|err| emit_error(&err))?;
             let mut compiled = Vec::with_capacity(programs.len());
             for program in programs {
                 let arch = program
@@ -108,8 +133,7 @@ impl InProcessEmitter for Emitter {
 
         let bytes = match mode {
             AmdOutputMode::Direct => {
-                let mut programs =
-                    emit_direct_document(document).map_err(|err| emit_error(&err))?;
+                let mut programs = emit_direct_programs(decoded).map_err(|err| emit_error(&err))?;
                 if as_json {
                     serde_json::to_vec_pretty(&programs).map_err(|err| {
                         refusal_error(
@@ -129,7 +153,7 @@ impl InProcessEmitter for Emitter {
                 }
             }
             AmdOutputMode::Llvm if as_json => {
-                let programs = emit_amd_document(document).map_err(|err| emit_error(&err))?;
+                let programs = emit_amd_programs(decoded).map_err(|err| emit_error(&err))?;
                 serde_json::to_vec_pretty(&programs).map_err(|err| {
                     refusal_error(
                         &Refusal::io(format!("failed to serialize output: {err}")),
@@ -137,11 +161,11 @@ impl InProcessEmitter for Emitter {
                     )
                 })?
             }
-            AmdOutputMode::Llvm => emit_llvm_module(document, show_kir)
+            AmdOutputMode::Llvm => emit_llvm_programs(decoded, show_kir)
                 .map_err(|err| emit_error(&err))?
                 .into_bytes(),
             AmdOutputMode::Hsaco => {
-                let llvm = emit_llvm_module(document, false).map_err(|err| emit_error(&err))?;
+                let llvm = emit_llvm_programs(decoded, false).map_err(|err| emit_error(&err))?;
                 crate::amd::compile_amdgpu_to_code_object(&llvm, "gfx942", device_libs).map_err(
                     |err| {
                         refusal_error(

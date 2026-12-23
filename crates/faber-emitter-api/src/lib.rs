@@ -8,6 +8,7 @@
 //! capability query, emit, build, and GPU kernel compilation dispatches directly
 //! in-process through typed requests and responses.
 
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -94,20 +95,29 @@ pub struct EmitterOptions {
 }
 
 /// Input payload passed to an in-process emitter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub enum EmitterInput<'a> {
     /// Single `+++ sexp <tier>` text document.
     Document(&'a str),
     /// On-disk `EmitterPackage` v1 transport directory (`package.json` + per-module files).
     PackageDir(&'a Path),
+    /// Sealed in-memory IR payload for zero-serialization in-process dispatch.
+    ///
+    /// Callers pass a reference to the tier's sealed IR value (e.g.
+    /// `&Vec<(radix_kir::Program, radix_kir::Target)>`, `&radix_lir::Program`,
+    /// `&radix_hir_fhir::loaded::LoadedUnit`, or
+    /// `&(radix_hir_fhir::emitter_package::EmitterPackage, Vec<radix_hir_fhir::loaded::LoadedUnit>)`).
+    /// Emitters sharing that IR crate downcast via `Any::downcast_ref` without
+    /// stringifying to `+++ sexp` and re-parsing.
+    SealedIr(&'a dyn Any),
 }
 
 /// Complete typed request for one in-process emitter call.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct EmitterRequest<'a> {
     /// Requested verb (`emit`, `build`, or `build-files`).
     pub verb: EmitterVerb,
-    /// Single document or package directory input.
+    /// Single document, package directory, or sealed in-memory IR input.
     pub input: EmitterInput<'a>,
     /// Typed invocation options.
     pub options: EmitterOptions,
@@ -150,6 +160,26 @@ impl<'a> EmitterRequest<'a> {
         Self {
             verb: EmitterVerb::Build,
             input: EmitterInput::PackageDir(dir),
+            options: EmitterOptions::default(),
+        }
+    }
+
+    /// Construct an `emit` request for a sealed in-memory IR value with default options.
+    #[must_use]
+    pub fn emit_sealed_ir(ir: &'a dyn Any) -> Self {
+        Self {
+            verb: EmitterVerb::Emit,
+            input: EmitterInput::SealedIr(ir),
+            options: EmitterOptions::default(),
+        }
+    }
+
+    /// Construct a `build` request for a sealed in-memory IR value with default options.
+    #[must_use]
+    pub fn build_sealed_ir(ir: &'a dyn Any) -> Self {
+        Self {
+            verb: EmitterVerb::Build,
+            input: EmitterInput::SealedIr(ir),
             options: EmitterOptions::default(),
         }
     }
@@ -323,6 +353,11 @@ impl EmitterError {
 pub trait InProcessEmitter: Send + Sync + 'static {
     /// Canonical external target name (e.g. `"rust"`, `"ts"`, `"metal"`, `"cuda"`, `"fortran"`).
     fn target(&self) -> &'static str;
+
+    /// Whether this emitter supports zero-copy [`EmitterInput::SealedIr`] inputs.
+    fn supports_sealed_ir(&self) -> bool {
+        false
+    }
 
     /// Return the versioned capabilities JSON descriptor for this target.
     ///

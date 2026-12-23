@@ -268,3 +268,29 @@ fn build_and_run_discarded_none_and_empty_list_bindings() {
     );
     assert_eq!(String::from_utf8_lossy(&run.stdout), "ok\n");
 }
+
+#[test]
+fn sealed_ir_matches_document_byte_for_byte() {
+    assert!(faber_emit_rust::PLUGIN.supports_sealed_ir());
+    let bad = execute(EmitterRequest::emit_sealed_ir(&42u32)).expect_err("wrong type");
+    assert_eq!(bad.status(), 64);
+
+    let Some(faber) = find_faber_bin() else {
+        eprintln!("skipping sealed-IR parity test: no `faber` binary found");
+        return;
+    };
+    let source = "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"norma:console\"\nfn add(signed a, signed b) → signed {\n    return a + b\n}\nmain {\n    console.out ⇇ \"§\\n\"(add(2, 3))\n}\n";
+    let hir = prepare_hir(&faber, source);
+    let (_, payload) = hir.split_once("+++ sexp hir").expect("hir fence");
+    let (_, body) = payload.split_once('\n').expect("hir newline");
+    let artifact = radix_hir_fhir::decode_sexp(body).expect("decode hir");
+    let unit = radix_hir_fhir::loaded::reconstruct(artifact.clone()).expect("reconstruct");
+
+    let doc_out = execute(EmitterRequest::emit_document(&hir)).expect("document emit");
+    let artifact_out =
+        execute(EmitterRequest::emit_sealed_ir(&artifact)).expect("sealed artifact emit");
+    let unit_out = execute(EmitterRequest::emit_sealed_ir(&unit)).expect("sealed unit emit");
+
+    assert_eq!(artifact_out.bytes, doc_out.bytes);
+    assert_eq!(unit_out.bytes, doc_out.bytes);
+}

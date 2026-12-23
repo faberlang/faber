@@ -46,7 +46,7 @@ mod protocol {
         json: bool,
         batch_size: usize,
         metrics: &mut crate::receipt::KirEmitterMetrics,
-        session: Option<&mut crate::emitter_session::EmitterSession>,
+        mut session: Option<&mut crate::emitter_session::EmitterSession>,
     ) -> Result<String, RawInvokeError> {
         #[cfg(feature = "test-device")]
         if super::replay::active() {
@@ -54,28 +54,78 @@ mod protocol {
                 &super::replay::path(),
                 true,
                 profile,
-                document,
+                Payload::Document(document),
                 json,
                 batch_size,
                 metrics,
                 session,
             );
         }
-        let path = {
-            let _timer = crate::receipt::PhaseTimer::start(&mut metrics.discovery_capability_ns);
-            match discover("cuda") {
-                Ok(path) => path,
-                Err(error) => {
-                    if let Some(session) = session {
-                        session.invalidate(crate::emitter_session::EmitterBackend::Cuda);
-                    }
-                    return Err(RawInvokeError::Capability(error));
-                }
-            }
-        };
+        let path = resolve_cuda_path(metrics, session.as_deref_mut())?;
         invoke_at_inner(
-            &path, false, profile, document, json, batch_size, metrics, session,
+            &path,
+            false,
+            profile,
+            Payload::Document(document),
+            json,
+            batch_size,
+            metrics,
+            session,
         )
+    }
+
+    pub(super) fn try_invoke_sealed_programs(
+        profile: &str,
+        programs: &[(radix_kir::Program, radix_kir::Target)],
+        json: bool,
+        metrics: &mut crate::receipt::KirEmitterMetrics,
+        mut session: Option<&mut crate::emitter_session::EmitterSession>,
+    ) -> Option<Result<String, RawInvokeError>> {
+        #[cfg(feature = "test-device")]
+        if super::replay::active() {
+            return None;
+        }
+        let path = match resolve_cuda_path(metrics, session.as_deref_mut()) {
+            Ok(path) => path,
+            Err(err) => return Some(Err(err)),
+        };
+        if !faber_emitter_protocol::in_process_emitter(&path).is_some_and(
+            faber_emitter_protocol::faber_emitter_api::InProcessEmitter::supports_sealed_ir,
+        ) {
+            return None;
+        }
+        let owned = programs.to_vec();
+        Some(invoke_at_inner(
+            &path,
+            false,
+            profile,
+            Payload::Sealed(&owned),
+            json,
+            programs.len(),
+            metrics,
+            session,
+        ))
+    }
+
+    fn resolve_cuda_path(
+        metrics: &mut crate::receipt::KirEmitterMetrics,
+        session: Option<&mut crate::emitter_session::EmitterSession>,
+    ) -> Result<std::path::PathBuf, RawInvokeError> {
+        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.discovery_capability_ns);
+        match discover("cuda") {
+            Ok(path) => Ok(path),
+            Err(error) => {
+                if let Some(session) = session {
+                    session.invalidate(crate::emitter_session::EmitterBackend::Cuda);
+                }
+                Err(RawInvokeError::Capability(error))
+            }
+        }
+    }
+
+    enum Payload<'a> {
+        Document(String),
+        Sealed(&'a Vec<(radix_kir::Program, radix_kir::Target)>),
     }
 
     pub fn invoke_at(
@@ -87,7 +137,14 @@ mod protocol {
         metrics: &mut crate::receipt::KirEmitterMetrics,
     ) -> Result<String, String> {
         invoke_at_inner(
-            path, false, profile, document, json, batch_size, metrics, None,
+            path,
+            false,
+            profile,
+            Payload::Document(document),
+            json,
+            batch_size,
+            metrics,
+            None,
         )
         .map_err(RawInvokeError::into_message)
     }
@@ -105,7 +162,7 @@ mod protocol {
             path,
             false,
             profile,
-            document,
+            Payload::Document(document),
             json,
             batch_size,
             metrics,
@@ -119,7 +176,7 @@ mod protocol {
         path: &Path,
         replay: bool,
         profile: &str,
-        document: String,
+        payload: Payload<'_>,
         json: bool,
         batch_size: usize,
         metrics: &mut crate::receipt::KirEmitterMetrics,
@@ -149,66 +206,80 @@ mod protocol {
         metrics.emit_processes = metrics.emit_processes.saturating_add(1);
         metrics.record_batch_size(batch_size);
         let _timer = crate::receipt::PhaseTimer::start(&mut metrics.child_invoke_ns);
-        let (success, status_label, stdout, stderr, written) = if let Some(emitter) =
-            faber_emitter_protocol::in_process_emitter(path)
-        {
-            let options = faber_emitter_protocol::faber_emitter_api::EmitterOptions {
-                output_format: if json {
-                    faber_emitter_protocol::faber_emitter_api::OutputFormat::Json
-                } else {
-                    faber_emitter_protocol::faber_emitter_api::OutputFormat::Default
-                },
-                ..faber_emitter_protocol::faber_emitter_api::EmitterOptions::default()
+        let (success, status_label, stdout, stderr, written) =
+            if let Some(emitter) = faber_emitter_protocol::in_process_emitter(path) {
+                let options = faber_emitter_protocol::faber_emitter_api::EmitterOptions {
+                    output_format: if json {
+                        faber_emitter_protocol::faber_emitter_api::OutputFormat::Json
+                    } else {
+                        faber_emitter_protocol::faber_emitter_api::OutputFormat::Default
+                    },
+                    ..faber_emitter_protocol::faber_emitter_api::EmitterOptions::default()
+                };
+                let request = match &payload {
+                    Payload::Document(document) => {
+                        faber_emitter_protocol::faber_emitter_api::EmitterRequest::emit_document(
+                            document,
+                        )
+                    }
+                    Payload::Sealed(programs) => {
+                        faber_emitter_protocol::faber_emitter_api::EmitterRequest::emit_sealed_ir(
+                            *programs,
+                        )
+                    }
+                }
+                .with_options(options);
+                match emitter.execute(request) {
+                    Ok(payload) => (
+                        true,
+                        "exit status: 0".to_owned(),
+                        payload.bytes,
+                        Vec::new(),
+                        Ok(()),
+                    ),
+                    Err(err) => (
+                        false,
+                        format!("exit status: {}", err.status()),
+                        Vec::new(),
+                        err.to_stderr_bytes(),
+                        Ok(()),
+                    ),
+                }
+            } else {
+                let Payload::Document(document) = payload else {
+                    return Err(RawInvokeError::Capability(
+                        "external CUDA emitter requires text KIR document".into(),
+                    ));
+                };
+                let mut args = vec!["emit".to_owned()];
+                if json {
+                    args.push("--json".to_owned());
+                }
+                let mut cmd = Command::new(path);
+                cmd.args(&args);
+                let mut child = cmd
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .map_err(|e| RawInvokeError::Capability(e.to_string()))?;
+                let mut pipe = child.stdin.take().ok_or_else(|| {
+                    RawInvokeError::Capability("CUDA emitter stdin unavailable".into())
+                })?;
+                let writer = std::thread::spawn(move || pipe.write_all(document.as_bytes()));
+                let output = child.wait_with_output();
+                let written = writer.join().map_err(|_| {
+                    RawInvokeError::Capability("CUDA emitter stdin writer panicked".into())
+                })?;
+                let output = output.map_err(|e| RawInvokeError::Capability(e.to_string()))?;
+                (
+                    output.status.success(),
+                    output.status.to_string(),
+                    output.stdout,
+                    output.stderr,
+                    written,
+                )
             };
-            let request =
-                faber_emitter_protocol::faber_emitter_api::EmitterRequest::emit_document(&document)
-                    .with_options(options);
-            match emitter.execute(request) {
-                Ok(payload) => (
-                    true,
-                    "exit status: 0".to_owned(),
-                    payload.bytes,
-                    Vec::new(),
-                    Ok(()),
-                ),
-                Err(err) => (
-                    false,
-                    format!("exit status: {}", err.status()),
-                    Vec::new(),
-                    err.to_stderr_bytes(),
-                    Ok(()),
-                ),
-            }
-        } else {
-            let mut args = vec!["emit".to_owned()];
-            if json {
-                args.push("--json".to_owned());
-            }
-            let mut cmd = Command::new(path);
-            cmd.args(&args);
-            let mut child = cmd
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(|e| RawInvokeError::Capability(e.to_string()))?;
-            let mut pipe = child.stdin.take().ok_or_else(|| {
-                RawInvokeError::Capability("CUDA emitter stdin unavailable".into())
-            })?;
-            let writer = std::thread::spawn(move || pipe.write_all(document.as_bytes()));
-            let output = child.wait_with_output();
-            let written = writer.join().map_err(|_| {
-                RawInvokeError::Capability("CUDA emitter stdin writer panicked".into())
-            })?;
-            let output = output.map_err(|e| RawInvokeError::Capability(e.to_string()))?;
-            (
-                output.status.success(),
-                output.status.to_string(),
-                output.stdout,
-                output.stderr,
-                written,
-            )
-        };
         let refused = render_plugin_stderr(&stderr)
             .map_err(|e| RawInvokeError::InvalidResponse(e.to_string()))?;
         if refused || !success {
@@ -239,12 +310,17 @@ pub fn module_with_metrics(
     target: &Target,
     metrics: &mut crate::receipt::KirEmitterMetrics,
 ) -> Result<String, String> {
+    let items = programs
+        .iter()
+        .map(|p| (p.clone(), target.clone()))
+        .collect::<Vec<_>>();
+    if let Some(result) =
+        protocol::try_invoke_sealed_programs(&target.id.0, &items, false, metrics, None)
+    {
+        return result.map_err(protocol::RawInvokeError::into_message);
+    }
     let document = {
         let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
-        let items = programs
-            .iter()
-            .map(|p| (p.clone(), target.clone()))
-            .collect::<Vec<_>>();
         let doc = radix_kir::program_codec::encode_programs(&items).map_err(|e| e.to_string())?;
         format!("+++ sexp kir\n{doc}\n")
     };
@@ -586,40 +662,50 @@ pub(crate) fn print_batch_with_session(
             "CUDA emit batch mixes incompatible target ids".into(),
         ));
     }
-    let document = {
-        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
-        let doc = if programs.len() == 1 {
-            radix_kir::program_codec::encode_program(&programs[0].0, &programs[0].1)
-        } else {
-            radix_kir::program_codec::encode_programs(programs)
-        }
-        .map_err(|e| BatchError::Codec(e.to_string()))?;
-        let framed = format!("+++ sexp kir\n{doc}\n");
-        let (nodes, children) = sexp_counts(&doc);
-        if framed.len() > limits.max_bytes
-            || nodes > limits.max_nodes
-            || children > limits.max_children
-        {
-            return Err(BatchError::LimitExceeded(format!(
-                "CUDA emit batch exceeds wire limits (bytes={}/{}, nodes={}/{}, children={}/{})",
-                framed.len(),
-                limits.max_bytes,
-                nodes,
-                limits.max_nodes,
-                children,
-                limits.max_children
-            )));
-        }
-        framed
-    };
-    let text = protocol::invoke_raw(
+    let text = if let Some(result) = protocol::try_invoke_sealed_programs(
         &first_target.id.0,
-        document,
+        programs,
         true,
-        programs.len(),
         metrics,
         Some(session),
-    )?;
+    ) {
+        result?
+    } else {
+        let document = {
+            let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
+            let doc = if programs.len() == 1 {
+                radix_kir::program_codec::encode_program(&programs[0].0, &programs[0].1)
+            } else {
+                radix_kir::program_codec::encode_programs(programs)
+            }
+            .map_err(|e| BatchError::Codec(e.to_string()))?;
+            let framed = format!("+++ sexp kir\n{doc}\n");
+            let (nodes, children) = sexp_counts(&doc);
+            if framed.len() > limits.max_bytes
+                || nodes > limits.max_nodes
+                || children > limits.max_children
+            {
+                return Err(BatchError::LimitExceeded(format!(
+                    "CUDA emit batch exceeds wire limits (bytes={}/{}, nodes={}/{}, children={}/{})",
+                    framed.len(),
+                    limits.max_bytes,
+                    nodes,
+                    limits.max_nodes,
+                    children,
+                    limits.max_children
+                )));
+            }
+            framed
+        };
+        protocol::invoke_raw(
+            &first_target.id.0,
+            document,
+            true,
+            programs.len(),
+            metrics,
+            Some(session),
+        )?
+    };
     let _timer = crate::receipt::PhaseTimer::start(&mut metrics.response_parse_validate_ns);
     let replies: Vec<Response> = serde_json::from_str(&text).map_err(|e| {
         BatchError::InvalidResponse(format!("invalid CUDA emitter dispatch response: {e}"))
@@ -665,15 +751,26 @@ fn print_inner(
     program: &Program,
     target: &Target,
     metrics: &mut crate::receipt::KirEmitterMetrics,
-    session: Option<&mut crate::emitter_session::EmitterSession>,
+    mut session: Option<&mut crate::emitter_session::EmitterSession>,
 ) -> Result<Printed, String> {
-    let document = {
-        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
-        let doc =
-            radix_kir::program_codec::encode_program(program, target).map_err(|e| e.to_string())?;
-        format!("+++ sexp kir\n{doc}\n")
+    let single = [(program.clone(), target.clone())];
+    let text = if let Some(result) = protocol::try_invoke_sealed_programs(
+        &target.id.0,
+        &single,
+        true,
+        metrics,
+        session.as_deref_mut(),
+    ) {
+        result.map_err(protocol::RawInvokeError::into_message)?
+    } else {
+        let document = {
+            let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
+            let doc = radix_kir::program_codec::encode_program(program, target)
+                .map_err(|e| e.to_string())?;
+            format!("+++ sexp kir\n{doc}\n")
+        };
+        protocol::invoke(&target.id.0, document, true, 1, metrics, session)?
     };
-    let text = protocol::invoke(&target.id.0, document, true, 1, metrics, session)?;
     let _timer = crate::receipt::PhaseTimer::start(&mut metrics.response_parse_validate_ns);
     let [reply]: [Response; 1] = serde_json::from_str(&text)
         .map_err(|e| format!("invalid CUDA emitter dispatch response: {e}"))?;

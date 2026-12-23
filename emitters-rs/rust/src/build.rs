@@ -121,13 +121,25 @@ pub fn build_rust_document_with_options(
     options: &BuildOptions,
 ) -> Result<BuiltArtifact, BuildError> {
     let unit = decode_hir_document(input).map_err(EmitError::from)?;
+    build_rust_loaded_unit_with_options(&unit, options)
+}
+
+/// Compile an already-decoded [`LoadedUnit`] into a Rust binary or `.rlib`.
+///
+/// # Errors
+///
+/// Returns `BuildError` on codegen, runtime, toolchain, compilation, or I/O failure.
+pub fn build_rust_loaded_unit_with_options(
+    unit: &LoadedUnit,
+    options: &BuildOptions,
+) -> Result<BuiltArtifact, BuildError> {
     let kind = if unit.artifact.hir.entry.is_some() {
         BuildKind::Binary
     } else {
         BuildKind::Library
     };
-    let (hir_regex, hir_tokio) = collect_unit_build_needs(&unit);
-    let emitted = emit_loaded_unit(&unit, &options.emit).map_err(EmitError::from)?;
+    let (hir_regex, hir_tokio) = collect_unit_build_needs(unit);
+    let emitted = emit_loaded_unit(unit, &options.emit).map_err(EmitError::from)?;
     let plan = finalize_plan(
         options.crate_name.as_deref().unwrap_or("faber_program"),
         "0.1.0",
@@ -168,6 +180,19 @@ pub fn build_rust_package_dir_with_options(
     options: &BuildOptions,
 ) -> Result<BuiltArtifact, BuildError> {
     let (package, units) = load_rust_package_dir(dir).map_err(EmitError::from)?;
+    build_rust_emitter_package_with_options(&package, units, options)
+}
+
+/// Assemble and compile an already-decoded `EmitterPackage` and its [`LoadedUnit`]s.
+///
+/// # Errors
+///
+/// Returns `BuildError` on codegen, runtime, toolchain, compilation, or I/O failure.
+pub fn build_rust_emitter_package_with_options(
+    package: &radix_hir_fhir::emitter_package::EmitterPackage,
+    units: Vec<LoadedUnit>,
+    options: &BuildOptions,
+) -> Result<BuiltArtifact, BuildError> {
     let manifest_meta = parse_manifest_build_meta(package.manifest.as_deref());
     let kind = if package.entry.is_none() || manifest_meta.build_kind.as_deref() == Some("lib") {
         BuildKind::Library
@@ -183,7 +208,7 @@ pub fn build_rust_package_dir_with_options(
         hir_tokio |= t;
     }
 
-    let emitted = emit_emitter_package(&package, units, &options.emit)?;
+    let emitted = emit_emitter_package(package, units, &options.emit)?;
     let raw_name = options
         .crate_name
         .as_deref()

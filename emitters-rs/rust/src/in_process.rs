@@ -4,12 +4,19 @@ use faber_emitter_api::{
     EmitterError, EmitterInput, EmitterPayload, EmitterRefusal, EmitterRequest, EmitterVerb,
     InProcessEmitter, OutputFormat,
 };
+use radix_hir_fhir::HirArtifact;
+use radix_hir_fhir::emitter_package::EmitterPackage;
+use radix_hir_fhir::loaded::{LoadedUnit, reconstruct};
 use serde::Serialize;
 
-use crate::build::{BuildError, BuildKind, build_rust_document, build_rust_package_dir};
+use crate::build::{
+    BuildError, BuildKind, BuildOptions, build_rust_document,
+    build_rust_emitter_package_with_options, build_rust_loaded_unit_with_options,
+    build_rust_package_dir,
+};
 use crate::document::{EmitError, emit_rust_document_with_options};
-use crate::loaded_adapter::EmitOptions;
-use crate::package::emit_rust_package_dir_with_options;
+use crate::loaded_adapter::{EmitOptions, emit_loaded_unit};
+use crate::package::{emit_emitter_package, emit_rust_package_dir_with_options};
 use crate::protocol::{
     EXIT_BUILD_ERROR, EXIT_DATA_ERROR, EXIT_IO_ERROR, EXIT_TARGET_REFUSAL, EXIT_UNAVAILABLE,
     EXIT_USAGE, Refusal, capabilities_json,
@@ -21,6 +28,10 @@ pub struct Emitter;
 impl InProcessEmitter for Emitter {
     fn target(&self) -> &'static str {
         "rust"
+    }
+
+    fn supports_sealed_ir(&self) -> bool {
+        true
     }
 
     fn capabilities_json(&self) -> Result<String, EmitterError> {
@@ -96,6 +107,32 @@ fn run_emit(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError>
     let emitted = match request.input {
         EmitterInput::Document(doc) => emit_rust_document_with_options(doc, &options),
         EmitterInput::PackageDir(dir) => emit_rust_package_dir_with_options(dir, &options),
+        EmitterInput::SealedIr(ir) => {
+            if let Some(unit) = ir.downcast_ref::<LoadedUnit>() {
+                emit_loaded_unit(unit, &options).map_err(EmitError::from)
+            } else if let Some(artifact) = ir.downcast_ref::<HirArtifact>() {
+                reconstruct(artifact.clone())
+                    .map_err(|err| EmitError::Document(crate::document::DocumentError::from(err)))
+                    .and_then(|unit| emit_loaded_unit(&unit, &options).map_err(EmitError::from))
+            } else if let Some((package, artifacts)) =
+                ir.downcast_ref::<(EmitterPackage, Vec<HirArtifact>)>()
+            {
+                artifacts
+                    .iter()
+                    .cloned()
+                    .map(reconstruct)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| EmitError::Document(crate::document::DocumentError::from(err)))
+                    .and_then(|units| emit_emitter_package(package, units, &options))
+            } else {
+                return Err(refusal_error(
+                    &Refusal::usage(
+                        "`rust` sealed IR requires `LoadedUnit`, `HirArtifact`, or `(EmitterPackage, Vec<HirArtifact>)`",
+                    ),
+                    EXIT_USAGE,
+                ));
+            }
+        }
     }
     .map_err(|err| emit_error(&err))?;
 
@@ -129,6 +166,48 @@ fn run_build(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError
     let built = match request.input {
         EmitterInput::Document(doc) => build_rust_document(doc),
         EmitterInput::PackageDir(dir) => build_rust_package_dir(dir),
+        EmitterInput::SealedIr(ir) => {
+            if let Some(unit) = ir.downcast_ref::<LoadedUnit>() {
+                build_rust_loaded_unit_with_options(unit, &BuildOptions::default())
+            } else if let Some(artifact) = ir.downcast_ref::<HirArtifact>() {
+                reconstruct(artifact.clone())
+                    .map_err(|err| {
+                        BuildError::Emit(EmitError::Document(crate::document::DocumentError::from(
+                            err,
+                        )))
+                    })
+                    .and_then(|unit| {
+                        build_rust_loaded_unit_with_options(&unit, &BuildOptions::default())
+                    })
+            } else if let Some((package, artifacts)) =
+                ir.downcast_ref::<(EmitterPackage, Vec<HirArtifact>)>()
+            {
+                artifacts
+                    .iter()
+                    .cloned()
+                    .map(reconstruct)
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|err| {
+                        BuildError::Emit(EmitError::Document(crate::document::DocumentError::from(
+                            err,
+                        )))
+                    })
+                    .and_then(|units| {
+                        build_rust_emitter_package_with_options(
+                            package,
+                            units,
+                            &BuildOptions::default(),
+                        )
+                    })
+            } else {
+                return Err(refusal_error(
+                    &Refusal::usage(
+                        "`rust` sealed IR requires `LoadedUnit`, `HirArtifact`, or `(EmitterPackage, Vec<HirArtifact>)`",
+                    ),
+                    EXIT_USAGE,
+                ));
+            }
+        }
     }
     .map_err(|err| build_error(&err))?;
 

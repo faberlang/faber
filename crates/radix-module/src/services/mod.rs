@@ -91,27 +91,31 @@ pub use portable_air::{
 /// independent read-only verification, and source-mode debug payload services.
 #[cfg(feature = "hir-fhir")]
 pub use portable_hir::{
-    PortableHirOutput, PortableHirVerifyFailure, PreparedPortableHirBfabDocument, PreparedPortableHirPackageDocument,
-    PreparedPortableHirPackageWithWireDigests, adapt_decoded_hir_host_floats, adapt_portable_hir_document_host_floats,
-    debug_portable_hir_payload, emit_executable_canonical_hir_document, emit_executable_format2_hir_document,
-    emit_executable_hir_document, emit_portable_hir_document, emit_portable_hir_document_with_host_float_widen,
-    encode_canonical_hir_package_document, encode_portable_hir_document, encode_portable_hir_package_document,
-    encode_portable_hir_package_document_compact, encode_portable_hir_package_document_with_omitted_providers,
+    PortableHirOutput, PortableHirVerifyFailure, PreparedPortableHirArtifact, PreparedPortableHirBfabDocument,
+    PreparedPortableHirPackageDocument, PreparedPortableHirPackageWithWireDigests, adapt_decoded_hir_host_floats,
+    adapt_portable_hir_document_host_floats, debug_portable_hir_payload, emit_executable_canonical_hir_document,
+    emit_executable_format2_hir_document, emit_executable_hir_document, emit_portable_hir_document,
+    emit_portable_hir_document_with_host_float_widen, encode_canonical_hir_package_document,
+    encode_portable_hir_document, encode_portable_hir_package_document, encode_portable_hir_package_document_compact,
+    encode_portable_hir_package_document_with_omitted_providers,
     encode_portable_hir_package_document_with_omitted_providers_compact, prepare_canonical_hir_package_bfab,
-    prepare_canonical_hir_package_document, prepare_portable_hir_package_bfab, prepare_portable_hir_package_document,
+    prepare_canonical_hir_package_document, prepare_executable_hir_artifact, prepare_portable_hir_package_artifact,
+    prepare_portable_hir_package_bfab, prepare_portable_hir_package_document,
     prepare_portable_hir_package_document_compact, prepare_portable_hir_package_document_with_omitted_providers,
     prepare_portable_hir_package_document_with_omitted_providers_compact,
     prepare_portable_hir_package_document_with_wire_digests, refresh_portable_hir_cache,
     try_emit_executable_canonical_hir_document, try_emit_executable_format2_hir_document,
-    try_emit_executable_hir_document, validate_analyzed_for_portable_hir, verify_portable_hir_cache,
+    try_emit_executable_hir_document, try_prepare_executable_hir_artifact, validate_analyzed_for_portable_hir,
+    verify_portable_hir_cache,
 };
 /// Schema-1 LIR document emission and stamped `--cache` refresh. Available with `lir`.
 #[cfg(feature = "lir")]
 pub use portable_lir::{
-    PORTABLE_LIR_LAYOUT_VERSION, PortableLirError, PortableLirOutput, PortableLirProfile, emit_portable_lir_document,
-    emit_portable_lir_document_with_diagnostics, emit_portable_lir_document_with_format,
-    lower_validated_mir_to_lir_document, lower_validated_mir_to_lir_document_with_format,
-    lower_validated_mir_to_lir_document_with_options, portable_lir_freshness_stamp,
+    PORTABLE_LIR_LAYOUT_VERSION, PortableLirError, PortableLirOutput, PortableLirProfile, PortableLirProgramOutput,
+    emit_portable_lir_document, emit_portable_lir_document_with_diagnostics, emit_portable_lir_document_with_format,
+    emit_portable_lir_program_with_diagnostics, lower_validated_mir_to_lir_document,
+    lower_validated_mir_to_lir_document_with_format, lower_validated_mir_to_lir_document_with_options,
+    lower_validated_mir_to_lir_program_with_options, portable_lir_freshness_stamp,
     portable_lir_freshness_stamp_for_profile, refresh_portable_lir_cache, take_lir_section_cache_hits,
 };
 /// Optional GPU reflection JSON projection; requires `mir-core` and an enabled Metal/WGSL output.

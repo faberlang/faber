@@ -255,8 +255,17 @@ pub(crate) fn configure_codegen<'a>(
 /// Returns `EmitError` if the document cannot be decoded or fails C admission/codegen.
 pub fn emit_c_document(input: &str) -> Result<crate::COutput, EmitError> {
     let unit = decode_hir_document(input)?;
-    let hir = check_c_admission(&unit)?;
-    let mut emitter = configure_codegen(&hir, &unit);
+    emit_c_loaded_unit(&unit)
+}
+
+/// Emit an already-decoded [`LoadedUnit`] using the C backend.
+///
+/// # Errors
+///
+/// Returns `EmitError` if the unit fails C admission or codegen.
+pub fn emit_c_loaded_unit(unit: &LoadedUnit) -> Result<crate::COutput, EmitError> {
+    let hir = check_c_admission(unit)?;
+    let mut emitter = configure_codegen(&hir, unit);
     if let Some(cli) = &unit.cli_program {
         let command_def = |command: &radix_codegen_shared::cli_ir::CliCommand| {
             hir.items.iter().find_map(|item| match &item.kind {

@@ -204,7 +204,20 @@ pub fn decode_kir_document(input: &str) -> Result<Vec<(Program, Target)>, Docume
 /// Returns [`EmitError`] if decoding fails, the document does not contain exactly one program,
 /// or the LLVM printer refuses the program.
 pub fn emit_llvm_module(input: &str, include_kir: bool) -> Result<String, EmitError> {
-    let programs = emit_amd_document(input)?;
+    let programs = decode_kir_document(input)?;
+    emit_llvm_programs(&programs, include_kir)
+}
+
+/// Print LLVM IR for already-decoded KIR programs.
+///
+/// # Errors
+///
+/// Returns [`EmitError`] if the slice does not contain exactly one program or printing fails.
+pub fn emit_llvm_programs(
+    decoded: &[(Program, Target)],
+    include_kir: bool,
+) -> Result<String, EmitError> {
+    let programs = emit_amd_programs(decoded)?;
     if programs.len() != 1 {
         return Err(EmitError::Document(DocumentError::Codec(
             "LLVM text output requires exactly one program; use --json for multiple programs"
@@ -232,11 +245,21 @@ pub fn emit_llvm_module(input: &str, include_kir: bool) -> Result<String, EmitEr
 /// Returns [`EmitError`] if decoding fails, a target descriptor differs from `amdgcn-gfx942`,
 /// or the LLVM printer refuses any program.
 pub fn emit_amd_document(input: &str) -> Result<Vec<EmittedProgram>, EmitError> {
+    let decoded = decode_kir_document(input)?;
+    emit_amd_programs(&decoded)
+}
+
+/// Print already-decoded AMD KIR programs to LLVM IR, preserving dispatch metadata.
+///
+/// # Errors
+///
+/// Returns [`EmitError`] if a target descriptor differs from `amdgcn-gfx942` or printing fails.
+pub fn emit_amd_programs(decoded: &[(Program, Target)]) -> Result<Vec<EmittedProgram>, EmitError> {
     let mut emitted = Vec::new();
-    for (program, target) in decode_kir_document(input)? {
-        if target != Target::amdgcn_gfx942() {
+    for (program, target) in decoded {
+        if target != &Target::amdgcn_gfx942() {
             return Err(EmitError::Print {
-                program: program.name,
+                program: program.name.clone(),
                 error: PrintError::unsupported(
                     "target descriptor differs from amdgcn-gfx942",
                     "amd",
@@ -244,17 +267,16 @@ pub fn emit_amd_document(input: &str) -> Result<Vec<EmittedProgram>, EmitError> 
             });
         }
         let output = LlvmPrinter::amdgcn_gfx942()
-            .print(&program, &target)
+            .print(program, target)
             .map_err(|error| EmitError::Print {
                 program: program.name.clone(),
                 error,
             })?;
-        let dispatch = radix_kir::DispatchRecord::new(&program, &output).map_err(|error| {
-            EmitError::Print {
+        let dispatch =
+            radix_kir::DispatchRecord::new(program, &output).map_err(|error| EmitError::Print {
                 program: program.name.clone(),
                 error: PrintError::internal(error.to_string(), "amd"),
-            }
-        })?;
+            })?;
         let llvm_ir = match output.artifact {
             Artifact::Text(text) => text,
             Artifact::Bytes(_) => {
@@ -266,14 +288,14 @@ pub fn emit_amd_document(input: &str) -> Result<Vec<EmittedProgram>, EmitError> 
         };
         emitted.push(EmittedProgram {
             name: program.name.clone(),
-            target_id: target.id.0,
+            target_id: target.id.0.clone(),
             llvm_ir,
             dispatch,
             entries: output.stages.iter().map(|s| s.entry.clone()).collect(),
             stages: output.stages,
             extent_map: output.extent_map,
             scratch: output.scratch,
-            kir_dump: radix_kir::dump::dump(&program),
+            kir_dump: radix_kir::dump::dump(program),
         });
     }
     Ok(emitted)
@@ -295,11 +317,23 @@ pub struct DirectProgram {
 /// Returns [`EmitError`] if decoding fails, a target descriptor differs from `amdgcn-gfx942`,
 /// or the direct `gfx942` printer refuses any program.
 pub fn emit_direct_document(input: &str) -> Result<Vec<DirectProgram>, EmitError> {
+    let decoded = decode_kir_document(input)?;
+    emit_direct_programs(&decoded)
+}
+
+/// Produce direct `gfx942` code objects from already-decoded KIR programs.
+///
+/// # Errors
+///
+/// Returns [`EmitError`] if a target descriptor differs from `amdgcn-gfx942` or printing fails.
+pub fn emit_direct_programs(
+    decoded: &[(Program, Target)],
+) -> Result<Vec<DirectProgram>, EmitError> {
     let mut result = Vec::new();
-    for (program, target) in decode_kir_document(input)? {
-        if target != Target::amdgcn_gfx942() {
+    for (program, target) in decoded {
+        if target != &Target::amdgcn_gfx942() {
             return Err(EmitError::Print {
-                program: program.name,
+                program: program.name.clone(),
                 error: PrintError::unsupported(
                     "target descriptor differs from amdgcn-gfx942",
                     "amd",
@@ -307,29 +341,28 @@ pub fn emit_direct_document(input: &str) -> Result<Vec<DirectProgram>, EmitError
             });
         }
         let output = radix_amd_gfx942::AmdDirectPrinter::gfx942()
-            .print(&program, &target)
+            .print(program, target)
             .map_err(|error| EmitError::Print {
                 program: program.name.clone(),
                 error,
             })?;
-        let dispatch = radix_kir::DispatchRecord::new(&program, &output).map_err(|error| {
-            EmitError::Print {
+        let dispatch =
+            radix_kir::DispatchRecord::new(program, &output).map_err(|error| EmitError::Print {
                 program: program.name.clone(),
                 error: PrintError::internal(error.to_string(), "amd"),
-            }
-        })?;
+            })?;
         let hsaco = match output.artifact {
             Artifact::Bytes(bytes) => bytes,
             Artifact::Text(_) => {
                 return Err(EmitError::Print {
-                    program: program.name,
+                    program: program.name.clone(),
                     error: PrintError::internal("direct printer returned text", "amd"),
                 });
             }
         };
         result.push(DirectProgram {
-            name: program.name,
-            target_id: target.id.0,
+            name: program.name.clone(),
+            target_id: target.id.0.clone(),
             hsaco,
             dispatch,
         });

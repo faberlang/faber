@@ -62,7 +62,7 @@ mod protocol {
         mode: Mode<'_>,
         batch_size: usize,
         metrics: &mut crate::receipt::KirEmitterMetrics,
-        session: Option<&mut crate::emitter_session::EmitterSession>,
+        mut session: Option<&mut crate::emitter_session::EmitterSession>,
     ) -> Result<String, InvokeError> {
         #[cfg(feature = "test-device")]
         if super::replay::active() {
@@ -70,28 +70,109 @@ mod protocol {
                 &super::replay::path(),
                 true,
                 profile,
-                document,
+                Payload::Document(document),
                 mode,
                 batch_size,
                 metrics,
                 session,
             );
         }
-        let path = {
-            let _timer = crate::receipt::PhaseTimer::start(&mut metrics.discovery_capability_ns);
-            match discover("metal") {
-                Ok(path) => path,
-                Err(error) => {
-                    if let Some(session) = session {
-                        session.invalidate(crate::emitter_session::EmitterBackend::Metal);
-                    }
-                    return Err(InvokeError::MissingPlugin(error));
-                }
-            }
-        };
+        let path = resolve_metal_path(metrics, session.as_deref_mut())?;
         invoke_at_inner(
-            &path, false, profile, document, mode, batch_size, metrics, session,
+            &path,
+            false,
+            profile,
+            Payload::Document(document),
+            mode,
+            batch_size,
+            metrics,
+            session,
         )
+    }
+
+    pub(super) fn invoke_programs(
+        profile: &str,
+        programs: &[(radix_kir::Program, radix_kir::Target)],
+        mode: Mode<'_>,
+        metrics: &mut crate::receipt::KirEmitterMetrics,
+        mut session: Option<&mut crate::emitter_session::EmitterSession>,
+    ) -> Result<String, InvokeError> {
+        #[cfg(feature = "test-device")]
+        if super::replay::active() {
+            let document = encode_metal_document(programs, metrics)?;
+            return invoke_at_inner(
+                &super::replay::path(),
+                true,
+                profile,
+                Payload::Document(document),
+                mode,
+                programs.len(),
+                metrics,
+                session,
+            );
+        }
+        let path = resolve_metal_path(metrics, session.as_deref_mut())?;
+        if faber_emitter_protocol::in_process_emitter(&path).is_some_and(
+            faber_emitter_protocol::faber_emitter_api::InProcessEmitter::supports_sealed_ir,
+        ) {
+            let owned = programs.to_vec();
+            return invoke_at_inner(
+                &path,
+                false,
+                profile,
+                Payload::Sealed(&owned),
+                mode,
+                programs.len(),
+                metrics,
+                session,
+            );
+        }
+        let document = encode_metal_document(programs, metrics)?;
+        invoke_at_inner(
+            &path,
+            false,
+            profile,
+            Payload::Document(document),
+            mode,
+            programs.len(),
+            metrics,
+            session,
+        )
+    }
+
+    fn resolve_metal_path(
+        metrics: &mut crate::receipt::KirEmitterMetrics,
+        session: Option<&mut crate::emitter_session::EmitterSession>,
+    ) -> Result<std::path::PathBuf, InvokeError> {
+        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.discovery_capability_ns);
+        match discover("metal") {
+            Ok(path) => Ok(path),
+            Err(error) => {
+                if let Some(session) = session {
+                    session.invalidate(crate::emitter_session::EmitterBackend::Metal);
+                }
+                Err(InvokeError::MissingPlugin(error))
+            }
+        }
+    }
+
+    fn encode_metal_document(
+        programs: &[(radix_kir::Program, radix_kir::Target)],
+        metrics: &mut crate::receipt::KirEmitterMetrics,
+    ) -> Result<String, InvokeError> {
+        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
+        let doc = if programs.len() == 1 {
+            radix_kir::program_codec::encode_program(&programs[0].0, &programs[0].1)
+        } else {
+            radix_kir::program_codec::encode_programs(programs)
+        }
+        .map_err(|error| InvokeError::Other(error.to_string()))?;
+        Ok(format!("+++ sexp kir\n{doc}\n"))
+    }
+
+    enum Payload<'a> {
+        Document(String),
+        Sealed(&'a Vec<(radix_kir::Program, radix_kir::Target)>),
     }
 
     pub fn invoke_at(
@@ -103,7 +184,14 @@ mod protocol {
         metrics: &mut crate::receipt::KirEmitterMetrics,
     ) -> Result<String, InvokeError> {
         invoke_at_inner(
-            path, false, profile, document, mode, batch_size, metrics, None,
+            path,
+            false,
+            profile,
+            Payload::Document(document),
+            mode,
+            batch_size,
+            metrics,
+            None,
         )
     }
 
@@ -120,7 +208,7 @@ mod protocol {
             path,
             false,
             profile,
-            document,
+            Payload::Document(document),
             mode,
             batch_size,
             metrics,
@@ -133,7 +221,7 @@ mod protocol {
         path: &Path,
         replay: bool,
         profile: &str,
-        document: String,
+        payload: Payload<'_>,
         mode: Mode<'_>,
         batch_size: usize,
         metrics: &mut crate::receipt::KirEmitterMetrics,
@@ -180,9 +268,19 @@ mod protocol {
                     ..faber_emitter_protocol::faber_emitter_api::EmitterOptions::default()
                 },
             };
-            let request =
-                faber_emitter_protocol::faber_emitter_api::EmitterRequest::emit_document(&document)
-                    .with_options(options);
+            let request = match &payload {
+                Payload::Document(document) => {
+                    faber_emitter_protocol::faber_emitter_api::EmitterRequest::emit_document(
+                        document,
+                    )
+                }
+                Payload::Sealed(programs) => {
+                    faber_emitter_protocol::faber_emitter_api::EmitterRequest::emit_sealed_ir(
+                        *programs,
+                    )
+                }
+            }
+            .with_options(options);
             return match emitter.execute(request) {
                 Ok(payload) => {
                     String::from_utf8(payload.bytes).map_err(|e| InvokeError::Other(e.to_string()))
@@ -214,6 +312,11 @@ mod protocol {
                 }
             };
         }
+        let Payload::Document(document) = payload else {
+            return Err(InvokeError::Other(
+                "external Metal emitter requires text KIR document".to_owned(),
+            ));
+        };
         let mut args = vec!["emit".to_owned()];
         match mode {
             Mode::ProgramJson { taken } => {
@@ -551,17 +654,11 @@ fn print_with_taken_inner(
     session: Option<&mut crate::emitter_session::EmitterSession>,
 ) -> Result<Printed, PrintError> {
     radix_kir::printer::admit(program, target, TargetKind::Metal, "metal")?;
-    let document = {
-        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
-        let doc = radix_kir::program_codec::encode_program(program, target)
-            .map_err(|error| PrintError::internal(error.to_string(), "metal"))?;
-        format!("+++ sexp kir\n{doc}\n")
-    };
-    let text = protocol::invoke(
+    let single = [(program.clone(), target.clone())];
+    let text = protocol::invoke_programs(
         &target.id.0,
-        document,
+        &single,
         protocol::Mode::ProgramJson { taken },
-        1,
         metrics,
         session,
     )
@@ -628,17 +725,10 @@ fn emit_module_inner(
             ));
         }
     }
-    let document = {
-        let _timer = crate::receipt::PhaseTimer::start(&mut metrics.input_serialize_ns);
-        let doc = radix_kir::program_codec::encode_programs(items)
-            .map_err(|error| PrintError::internal(error.to_string(), "metal"))?;
-        format!("+++ sexp kir\n{doc}\n")
-    };
-    let text = protocol::invoke(
+    let text = protocol::invoke_programs(
         &first_target.id.0,
-        document,
+        items,
         protocol::Mode::ModuleJson,
-        items.len(),
         metrics,
         session,
     )

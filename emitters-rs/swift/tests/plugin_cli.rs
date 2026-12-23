@@ -263,3 +263,24 @@ fn rejects_incompatible_schema_and_shape_hash() {
         "{payload}"
     );
 }
+
+#[test]
+fn sealed_ir_matches_document_byte_for_byte() {
+    assert!(faber_emit_swift::PLUGIN.supports_sealed_ir());
+    let doc = include_str!("fixtures/arena.hir");
+    let (_, payload) = doc.split_once("+++ sexp hir").expect("hir fence");
+    let (_, body) = payload.split_once('\n').expect("hir newline");
+    let artifact = radix_hir_fhir::decode_sexp(body).expect("decode hir");
+    let unit = radix_hir_fhir::loaded::reconstruct(artifact.clone()).expect("reconstruct");
+
+    let doc_out = execute(EmitterRequest::emit_document(doc)).expect("document emit");
+    let artifact_out =
+        execute(EmitterRequest::emit_sealed_ir(&artifact)).expect("sealed artifact emit");
+    let unit_out = execute(EmitterRequest::emit_sealed_ir(&unit)).expect("sealed unit emit");
+
+    assert_eq!(artifact_out.bytes, doc_out.bytes);
+    assert_eq!(unit_out.bytes, doc_out.bytes);
+
+    let bad = execute(EmitterRequest::emit_sealed_ir(&42u32)).expect_err("wrong type");
+    assert_eq!(bad.status(), 64);
+}

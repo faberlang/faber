@@ -27,6 +27,16 @@ pub struct PortableHirOutput {
     pub diagnostics: Vec<Diagnostic>,
 }
 
+/// Validated executable [`radix_hir_fhir::HirArtifact`] plus any non-error
+/// diagnostics for stderr, prepared without S-expression serialization.
+#[derive(Debug, Clone)]
+pub struct PreparedPortableHirArtifact {
+    /// Validated HIR artifact snapshot ready for in-process sealed-IR emitters.
+    pub artifact: radix_hir_fhir::HirArtifact,
+    /// Non-error diagnostics (such as warnings) retained from analysis.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
 /// Encoded package HIR `.fab` document paired with the [`radix_hir_fhir::HirArtifact`]
 /// serialized into it.
 #[derive(Debug, Clone)]
@@ -300,6 +310,105 @@ fn format2_deferred_initializer_diagnostic(name: &str) -> Diagnostic {
     )
     .with_phase(DiagnosticPhase::Tool)
     .with_file(name.to_owned())
+}
+
+/// Prepare executable HIR as an in-memory [`radix_hir_fhir::HirArtifact`]
+/// without S-expression serialization, for in-process sealed-IR emitters.
+///
+/// # Errors
+/// Returns analysis, initializer evaluation, validation, or adaptation diagnostics.
+pub fn prepare_executable_hir_artifact(
+    config: &Config,
+    name: &str,
+    source: &str,
+    host_float_widen: bool,
+) -> Result<PreparedPortableHirArtifact, Vec<Diagnostic>> {
+    let (prepared, _) = prepare_executable_hir_artifact_inner(config, name, source, host_float_widen, false)?;
+    Ok(prepared.expect("non-deferred preparation always yields an artifact"))
+}
+
+/// Sealed-IR counterpart to [`try_emit_executable_hir_document`].
+///
+/// Returns `Ok(None)` when deferred cross-module compile-time initializers
+/// require package linking.
+///
+/// # Errors
+/// Returns analysis, initializer evaluation, validation, or adaptation diagnostics.
+pub fn try_prepare_executable_hir_artifact(
+    config: &Config,
+    name: &str,
+    source: &str,
+    host_float_widen: bool,
+) -> Result<Option<PreparedPortableHirArtifact>, Vec<Diagnostic>> {
+    let (prepared, deferred) = prepare_executable_hir_artifact_inner(config, name, source, host_float_widen, true)?;
+    Ok((!deferred).then(|| prepared.expect("non-deferred preparation always yields an artifact")))
+}
+
+/// Build and validate a [`radix_hir_fhir::HirArtifact`] for a package-analyzed
+/// module without S-expression serialization.
+///
+/// # Errors
+/// Returns diagnostics if the analyzed module, carried provider, validation, or
+/// host-float adaptation fails.
+pub fn prepare_portable_hir_package_artifact(
+    name: &str,
+    unit: &AnalyzedModule,
+    config: &Config,
+    host_float_widen: bool,
+) -> Result<radix_hir_fhir::HirArtifact, Vec<Diagnostic>> {
+    validate_analyzed_for_portable_hir(name, unit)?;
+    let relative_path = portable_relative_path(name);
+    let mut artifact = crate::hir::serialize::from_analyzed(unit, "", &relative_path);
+    artifact.analysis_stamp = 0;
+    radix_hir_fhir::validate_hir_artifact(&artifact).map_err(|error| {
+        vec![
+            Diagnostic::error(format!("failed to validate canonical portable HIR: {error}"))
+                .with_phase(DiagnosticPhase::Tool)
+                .with_file(name.to_owned()),
+        ]
+    })?;
+    if host_float_widen {
+        artifact = adapt_validated_hir_host_floats_with_roots(artifact, config, &unit.graphics_stage_roots)?;
+    }
+    Ok(artifact)
+}
+
+fn prepare_executable_hir_artifact_inner(
+    config: &Config,
+    name: &str,
+    source: &str,
+    host_float_widen: bool,
+    defer_imported: bool,
+) -> Result<(Option<PreparedPortableHirArtifact>, bool), Vec<Diagnostic>> {
+    let peeled = peel_raw_source(name, source).map_err(|error| vec![source_load_diagnostic(name, &error)])?;
+    let mut eval_config = config.clone().with_target(Target::HirFhir);
+    if defer_imported {
+        eval_config = eval_config.with_defer_imported_praefixum();
+    }
+    let session = Session::new(eval_config.clone());
+    let (mut unit, contract) = analyze_prepared_program_with_contract(&session, name, source, false)?;
+    validate_analyzed_for_portable_hir(name, &unit)?;
+    crate::driver::evaluate_praefixum_for_importers(&mut unit, &eval_config, name, source)?;
+    if defer_imported && unit_or_providers_have_pending_comptime(&unit) {
+        return Ok((None, true));
+    }
+    let content_hash = portable_hir_content_hash(&peeled, &unit, &contract);
+    let mut artifact = crate::hir::serialize::from_analyzed(&unit, &content_hash, &portable_relative_path(name));
+    artifact.analysis_stamp = 0;
+    radix_hir_fhir::validate_hir_artifact(&artifact).map_err(|error| {
+        vec![
+            Diagnostic::error(format!("failed to validate canonical portable HIR: {error}"))
+                .with_phase(DiagnosticPhase::Tool)
+                .with_file(name.to_owned()),
+        ]
+    })?;
+    if host_float_widen {
+        artifact = adapt_validated_hir_host_floats_with_roots(artifact, config, &unit.graphics_stage_roots)?;
+    }
+    Ok((
+        Some(PreparedPortableHirArtifact { artifact, diagnostics: unit.diagnostics }),
+        false,
+    ))
 }
 
 fn emit_executable_hir_inner(

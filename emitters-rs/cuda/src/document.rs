@@ -205,13 +205,25 @@ pub fn decode_kir_document(input: &str) -> Result<Vec<(Program, Target)>, Docume
 /// or the PTX printer refuses a program.
 pub fn emit_ptx_module(input: &str, include_kir: bool) -> Result<String, EmitError> {
     let decoded = decode_kir_document(input)?;
+    emit_ptx_programs(&decoded, include_kir)
+}
+
+/// Print one loadable PTX module from already-decoded KIR programs.
+///
+/// # Errors
+///
+/// Returns [`EmitError`] if a target descriptor differs from `nvptx-sm80` or the PTX printer refuses a program.
+pub fn emit_ptx_programs(
+    decoded: &[(Program, Target)],
+    include_kir: bool,
+) -> Result<String, EmitError> {
     let target = Target::nvptx_sm80();
     let mut programs = Vec::with_capacity(decoded.len());
     let mut text = String::new();
     for (program, descriptor) in decoded {
-        if descriptor != target {
+        if descriptor != &target {
             return Err(EmitError::Print {
-                program: program.name,
+                program: program.name.clone(),
                 error: PrintError::unsupported("target descriptor differs from nvptx-sm80", "ptx"),
             });
         }
@@ -219,13 +231,13 @@ pub fn emit_ptx_module(input: &str, include_kir: bool) -> Result<String, EmitErr
             text.push_str("// === KIR (");
             text.push_str(&program.name);
             text.push_str(") ===\n");
-            for line in radix_kir::dump::dump(&program).lines() {
+            for line in radix_kir::dump::dump(program).lines() {
                 text.push_str("// ");
                 text.push_str(line);
                 text.push('\n');
             }
         }
-        programs.push(program);
+        programs.push(program.clone());
     }
     let module = PtxPrinter::nvptx()
         .print_text_module(&programs, &target)
@@ -244,21 +256,31 @@ pub fn emit_ptx_module(input: &str, include_kir: bool) -> Result<String, EmitErr
 /// Returns [`EmitError`] if decoding fails or the PTX printer refuses any program.
 pub fn emit_cuda_document(input: &str) -> Result<Vec<EmittedProgram>, EmitError> {
     let programs = decode_kir_document(input)?;
+    emit_cuda_programs(&programs)
+}
+
+/// Emit NVIDIA PTX for already-decoded KIR programs.
+///
+/// # Errors
+///
+/// Returns [`EmitError`] if the PTX printer refuses any program.
+pub fn emit_cuda_programs(
+    programs: &[(Program, Target)],
+) -> Result<Vec<EmittedProgram>, EmitError> {
     let printer = PtxPrinter::nvptx();
     let mut emitted = Vec::with_capacity(programs.len());
     for (program, target) in programs {
         let output = printer
-            .print(&program, &target)
+            .print(program, target)
             .map_err(|error| EmitError::Print {
                 program: program.name.clone(),
                 error,
             })?;
-        let dispatch = radix_kir::DispatchRecord::new(&program, &output).map_err(|error| {
-            EmitError::Print {
+        let dispatch =
+            radix_kir::DispatchRecord::new(program, &output).map_err(|error| EmitError::Print {
                 program: program.name.clone(),
                 error: PrintError::internal(error.to_string(), "ptx"),
-            }
-        })?;
+            })?;
         let ptx = match output.artifact {
             Artifact::Text(text) => text,
             Artifact::Bytes(_) => {
@@ -269,10 +291,10 @@ pub fn emit_cuda_document(input: &str) -> Result<Vec<EmittedProgram>, EmitError>
             }
         };
         let entries = output.stages.iter().map(|s| s.entry.clone()).collect();
-        let kir_dump = radix_kir::dump::dump(&program);
+        let kir_dump = radix_kir::dump::dump(program);
         emitted.push(EmittedProgram {
-            name: program.name,
-            target_id: target.id.0,
+            name: program.name.clone(),
+            target_id: target.id.0.clone(),
             ptx,
             dispatch,
             stages: output.stages,
