@@ -1196,6 +1196,9 @@ pub(super) fn write_map_lookup_key_arg(
         type_from_id(key_ty, emitter.types),
         Type::Primitive(Primitive::String)
     ) {
+        if crate::expr::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, arg) {
+            return crate::expr::write_alias_place_borrow(emitter, arg, false);
+        }
         if !matches!(arg.kind, HirExpressionKind::Literal(HirLiteral::String(_))) {
             emitter.writer.write("&");
         }
