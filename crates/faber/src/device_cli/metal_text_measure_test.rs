@@ -135,7 +135,7 @@ fn metal_text_deterministic_kernels_disables_fp_contraction() {
     let _metal_emitter = faber_device_runtime::device_kernels_metal::replay::enter();
     let dir = test_temp_dir("metal_text_deterministic");
     let entry = package_entry(dir.path());
-    let target = Target::from_spelling("metal-text").expect("metal-text target");
+    let target = Target::from_spelling("metal").expect("metal target");
     let (bounded_config, _) =
         config_with_locale(target, &entry, None, None).expect("build metal-text config");
     let bounded =

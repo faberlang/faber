@@ -472,7 +472,7 @@ fn cli_parses_emit_wgsl_text_target() {
 fn cli_parses_emit_external_target_names() {
     for (name, expected) in [
         ("faber", FaberCliTarget::HirFaber),
-        ("metal-text", FaberCliTarget::MirMetal),
+        ("metal", FaberCliTarget::MirMetal),
         ("mir", FaberCliTarget::MirDocument),
         ("air", FaberCliTarget::AirDocument),
         ("lir", FaberCliTarget::LirDocument),

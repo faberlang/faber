@@ -222,7 +222,7 @@ pub fn cmd_emit_ptx(args: &EmitArgs, diagnostic_policy: &radix::module::driver::
     }
 }
 
-/// Emit Metal shader source for a source file or package (`faber emit --target metal-text`).
+/// Emit Metal shader source for a source file or package (`faber emit --target metal`).
 pub fn cmd_emit_metal_text(
     args: &EmitArgs,
     diagnostic_policy: &radix::module::driver::DiagnosticPolicy,
@@ -384,7 +384,7 @@ pub fn cmd_emit_metal_text(
     }
 }
 
-/// Build Metal shader output for a package (`faber build --target metal-text`).
+/// Build Metal shader output for a package (`faber build --target metal`).
 pub fn cmd_build_metal_text(args: &BuildArgs) {
     validate_diagnostic_args(&args.diagnostics);
     let input_path = package::absolutize_path(Path::new(&args.input));
@@ -413,7 +413,7 @@ pub fn cmd_build_metal_text(args: &BuildArgs) {
             package::report_diagnostics_and_exit_mode(
                 &diagnostics,
                 locale_pack.as_ref(),
-                "metal-text package build failed",
+                "metal package build failed",
                 args.diagnostics.diagnostic_mode(),
             );
         }
@@ -437,7 +437,7 @@ pub fn cmd_build_metal_text(args: &BuildArgs) {
     crate::postprocess::write_text_artifact(&out_file, &code);
 }
 
-/// Check a package with `--device` advice and/or `--target metal-text`.
+/// Check a package with `--device` advice and/or `--target metal`.
 pub fn cmd_check_device(args: CheckArgs) {
     validate_diagnostic_args(&args.diagnostics);
     let diagnostic_policy = args.diagnostics.diagnostic_policy();
@@ -535,7 +535,7 @@ fn check_metal_text_refusal(
         package::report_diagnostics_and_exit_mode(
             &diagnostics,
             locale_pack,
-            "metal-text package check failed",
+            "metal package check failed",
             command.diagnostic_mode,
         );
     }

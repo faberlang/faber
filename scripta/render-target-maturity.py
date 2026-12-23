@@ -228,7 +228,7 @@ def render(results: Path) -> str:
         ("Cranelift", "`clif`, `clif-jit`", "native objects with no external toolchain, or in-memory code for `faber run`",
          f"preview: {suite('clif')}", "public"),
         ("**GPU kernels** (kernel functions only)",),
-        ("Metal", "`metal-text`", "Metal Shading Language", "kernel programs only", "official binary"),
+        ("Metal", "`metal`", "Metal Shading Language", "kernel programs only", "official binary"),
         ("WGSL", "`wgsl-text`", "WebGPU compute shaders", "kernel programs only", "official binary"),
         ("CUDA", "(`--device cuda`)", "PTX printed from KIR at run time (no LLVM or external compiler)",
          "kernel programs only: `faber run --device cuda` runs whole-tensor and lane-form kernels on "

@@ -376,50 +376,47 @@ fn metal_text_row_reports_build_run_package_without_emit_only_note() {
     let rows = target_rows(&compiled_features()).expect("every CLI target maps to a faber feature");
     let metal = rows
         .iter()
-        .find(|r| r.name == "metal-text")
-        .expect("missing metal-text row");
-    assert!(
-        metal.available,
-        "metal-text must be available under mir-metal"
-    );
+        .find(|r| r.name == "metal")
+        .expect("missing metal row");
+    assert!(metal.available, "metal must be available under mir-metal");
     assert!(
         metal.capabilities.check
             && metal.capabilities.build
             && metal.capabilities.run
             && metal.capabilities.package,
-        "metal-text must claim check/build/run/package:\n{}",
+        "metal must claim check/build/run/package:\n{}",
         metal.render()
     );
     assert!(
         metal
             .render()
-            .starts_with("metal-text available=yes check=yes build=yes run=yes package=yes "),
-        "unexpected rendered metal-text row:\n{}",
+            .starts_with("metal available=yes check=yes build=yes run=yes package=yes "),
+        "unexpected rendered metal row:\n{}",
         metal.render()
     );
     assert!(
         metal
             .capabilities
             .note
-            .contains("faber build --target metal-text")
+            .contains("faber build --target metal")
             && metal.capabilities.note.contains("faber run --device metal")
             && !metal.capabilities.note.contains("emit-only"),
-        "metal-text note must describe build/emit and device run without claiming emit-only:\n{}",
+        "metal note must describe build/emit and device run without claiming emit-only:\n{}",
         metal.render()
     );
 
     let masked = target_rows(&BTreeSet::new()).expect("target rows");
     let metal_masked = masked
         .iter()
-        .find(|r| r.name == "metal-text")
-        .expect("missing masked metal-text row");
+        .find(|r| r.name == "metal")
+        .expect("missing masked metal row");
     assert!(!metal_masked.available);
     assert!(
         metal_masked.capabilities.check
             && !metal_masked.capabilities.build
             && !metal_masked.capabilities.run
             && !metal_masked.capabilities.package,
-        "metal-text must mask build/run/package when unavailable:\n{}",
+        "metal must mask build/run/package when unavailable:\n{}",
         metal_masked.render()
     );
 }

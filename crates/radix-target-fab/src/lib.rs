@@ -274,7 +274,7 @@ pub mod target {
             Target::MirWasm => "wasm-text".to_string(),
             Target::MirClif => "clif".to_string(),
             Target::MirAmd => "amd".to_string(),
-            Target::MirMetal => "metal-text".to_string(),
+            Target::MirMetal => "metal".to_string(),
             Target::MirScena => "scena".to_string(),
         }
     }
@@ -296,7 +296,7 @@ pub mod target {
                 "wat".to_string(),
             ],
             Target::MirClif => vec!["clif".to_string(), "cranelift".to_string()],
-            Target::MirMetal => vec!["metal".to_string(), "metal-text".to_string()],
+            Target::MirMetal => vec!["metal".to_string()],
             Target::MirAmd => vec!["amd".to_string()],
             Target::MirScena => vec!["scena".to_string()],
         }

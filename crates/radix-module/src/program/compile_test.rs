@@ -4777,13 +4777,13 @@ fn provider_carriage_keeps_unexported_generic_kernel_fail_closed() {
 #[test]
 fn load_library_annotation_bindings_scopes_to_active_target_and_preserves_stage_in_agnostic_mode() {
     let (_temp, root) = temp_dir("library-annotation-bindings-target-scope");
-    // `metal-text` sorts before `rust` and binds `Vertex` to a stage; `rust`
-    // sorts after `metal-text` and binds `Vertex` to a non-stage marker.
+    // `metal` sorts before `rust` and binds `Vertex` to a stage; `rust`
+    // sorts after `metal` and binds `Vertex` to a non-stage marker.
     fs::write(
         root.join("faber.toml"),
         "[package]\nname = \"triga\"\n[library]\nprovider = \"triga\"\n\
-         [paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"metal-text\", \"rust\"]\n\
-         [target.metal-text]\nbindings = \"metal-bindings.toml\"\n\
+         [paths]\nsource = \"src\"\n[build]\nkind = \"lib\"\ntargets = [\"metal\", \"rust\"]\n\
+         [target.metal]\nbindings = \"metal-bindings.toml\"\n\
          [target.rust]\nbindings = \"rust-bindings.toml\"\n",
     )
     .expect("write manifest");
@@ -4800,12 +4800,12 @@ fn load_library_annotation_bindings_scopes_to_active_target_and_preserves_stage_
 
     let roots = std::collections::BTreeSet::from([root.clone()]);
 
-    // Active target `metal-text` sees only its `vertex` stage binding.
-    let metal = super::load_library_annotation_bindings(&roots, Some("metal-text"));
+    // Active target `metal` sees only its `vertex` stage binding.
+    let metal = super::load_library_annotation_bindings(&roots, Some("metal"));
     assert_eq!(
         metal.get("triga:shader.Vertex"),
         Some(&std::collections::BTreeSet::from(["vertex".to_owned()])),
-        "active target metal-text must retain its stage role: {metal:?}"
+        "active target metal must retain its stage role: {metal:?}"
     );
 
     // Active target `rust` sees only its non-stage `marker` binding, never `vertex`.
@@ -4813,7 +4813,7 @@ fn load_library_annotation_bindings_scopes_to_active_target_and_preserves_stage_
     assert_eq!(
         rust.get("triga:shader.Vertex"),
         Some(&std::collections::BTreeSet::from(["marker".to_owned()])),
-        "active target rust must not inherit metal-text stage role: {rust:?}"
+        "active target rust must not inherit metal stage role: {rust:?}"
     );
 
     // Unconfigured target returns empty (no leakage from other targets).
@@ -4824,7 +4824,7 @@ fn load_library_annotation_bindings_scopes_to_active_target_and_preserves_stage_
     );
 
     // Target-agnostic checking unions both spellings so `rust` sorting after
-    // `metal-text` never overwrites `vertex`.
+    // `metal` never overwrites `vertex`.
     let agnostic = super::load_library_annotation_bindings(&roots, None);
     assert_eq!(
         agnostic.get("triga:shader.Vertex"),

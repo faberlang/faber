@@ -1,7 +1,7 @@
 # EBNF Target Support Matrix
 
 **Rendered** by `scripta/render-matrices.py` from `corpus/reference/measurement/compat/*.json` — **do not hand-edit**.
-**Measurement**: in-process, no external toolchains. The `faber` column is measured from this repository's own backend by `crates/radix/examples/compat_measure.rs`, and `scripta/check-compat-json-freshness` regenerates it and fails on any difference from the committed JSON. The other columns (`rust`, `go`, `ts`, `wasm-text`, `wasm`, `metal-text`, `wgsl-text`, `sexp-struct`, `sexp`) are measured in the private development repository, which builds their backends; this repository holds that committed output and cannot recompute it.
+**Measurement**: in-process, no external toolchains. The `faber` column is measured from this repository's own backend by `crates/radix/examples/compat_measure.rs`, and `scripta/check-compat-json-freshness` regenerates it and fails on any difference from the committed JSON. The other columns (`rust`, `go`, `ts`, `wasm-text`, `wasm`, `metal`, `wgsl-text`, `sexp-struct`, `sexp`) are measured in the private development repository, which builds their backends; this repository holds that committed output and cannot recompute it.
 **Join**: exempla front matter (`term`, `explains`) → terms. The corpus is the exempla this repository ships.
 
 This is the **official generated** grammar×target support matrix. It reports
@@ -44,7 +44,7 @@ pages of the documentation site.
 |---|---|---|---|
 | wasm-text | 523 | 642 | 81% |
 | wasm | 523 | 642 | 81% |
-| metal-text | 10 | 642 | 2% |
+| metal | 10 | 642 | 2% |
 | wgsl-text | 5 | 642 | 1% |
 | sexp-struct | 594 | 642 | 93% |
 | sexp | 587 | 642 | 91% |
@@ -234,7 +234,7 @@ pages of the documentation site.
 
 ### keyword
 
-| term | wasm-text | wasm | metal-text | wgsl-text | sexp-struct | sexp |
+| term | wasm-text | wasm | metal | wgsl-text | sexp-struct | sexp |
 |---|---|---|---|---|---|---|
 | <a id="ab"></a>`ab` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ |
 | <a id="ad"></a>`ad` | ◐ | ◐ | ✕ | ✕ | ✓ | ✓ |
@@ -353,7 +353,7 @@ pages of the documentation site.
 
 ### operator-group
 
-| term | wasm-text | wasm | metal-text | wgsl-text | sexp-struct | sexp |
+| term | wasm-text | wasm | metal | wgsl-text | sexp-struct | sexp |
 |---|---|---|---|---|---|---|
 | <a id=""></a>`!` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ |
 | <a id=""></a>`!(` | ✓ | ✓ | ✕ | ✕ | ✓ | ✓ |

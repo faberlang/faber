@@ -43,7 +43,7 @@ HIR_TARGETS = ["rust", "go", "ts", "faber"]
 MIR_TARGETS = [
     "wasm-text",
     "wasm",
-    "metal-text",
+    "metal",
     "wgsl-text",
     "sexp-struct",
     "sexp",

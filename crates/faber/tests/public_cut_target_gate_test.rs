@@ -83,7 +83,7 @@ fn emit_python_prompts_for_external_emitter() {
 
 #[test]
 fn emit_metal_text_is_gated() {
-    assert_target_gated(&["emit", "-t", "metal-text"]);
+    assert_target_gated(&["emit", "-t", "metal"]);
 }
 
 #[test]

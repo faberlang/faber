@@ -135,7 +135,7 @@ kind = "bin"
         .expect("metal-text output must produce GPU reflection JSON");
     let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid GPU reflection JSON");
     assert_eq!(parsed["schema_version"], 1);
-    assert_eq!(parsed["target"], "metal-text");
+    assert_eq!(parsed["target"], "metal");
     let kernels = parsed["kernels"].as_array().expect("kernels array");
     assert!(!kernels.is_empty(), "expected reflected kernels: {json}");
     assert!(

@@ -18,7 +18,7 @@ fn universe_spelling(target: Target) -> &'static str {
         Target::MirWasm => "wasm-text",
         Target::MirClif => "clif",
         Target::MirAmd => "amd",
-        Target::MirMetal => "metal-text",
+        Target::MirMetal => "metal",
         Target::MirScena => "scena",
     }
 }
@@ -43,7 +43,7 @@ fn all_is_exactly_the_variant_set() {
         "wasm-text",
         "clif",
         "amd",
-        "metal-text",
+        "metal",
         "scena",
     ]
     .into();
@@ -175,7 +175,7 @@ fn wrapping_kernel_integers_are_metal_only() {
     }
 }
 
-/// The merged-consumer package compile is the metal-text route only: the
+/// The merged-consumer package compile is the metal route only: the
 /// package planner has an artifact plan for every other package target.
 #[test]
 fn merged_consumer_package_compile_is_metal_text_only() {
@@ -311,7 +311,7 @@ fn import_words_name_source_languages_only() {
     assert_eq!(Target::from_import_word("rs"), Some(Target::HirRust));
     assert_eq!(Target::from_import_word("go"), Some(Target::HirGo));
     // Not languages whose modules an import can name.
-    for word in ["faber", "fhir", "stepper", "wasm-text", "metal-text"] {
+    for word in ["faber", "fhir", "stepper", "wasm-text", "metal"] {
         assert_eq!(Target::from_import_word(word), None, "{word}");
     }
     assert_eq!(Target::nearest_import_word("pyton"), Some("python"));
@@ -382,7 +382,7 @@ fn mir_backed_classification_covers_target_domain() {
     for &target in Target::ALL {
         let expected = matches!(
             universe_spelling(target),
-            "stepper" | "wasm-text" | "clif" | "amd" | "metal-text" | "scena"
+            "stepper" | "wasm-text" | "clif" | "amd" | "metal" | "scena"
         );
         assert_eq!(target.is_mir_backed(), expected, "{target:?}");
     }

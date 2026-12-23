@@ -98,7 +98,7 @@ pub enum Target {
     /// capability, and kernel-requirement tables that index device backends.
     MirAmd,
 
-    /// Metal Shading Language target identity (`metal` / `metal-text`).
+    /// Metal Shading Language target identity (`metal`).
     ///
     /// KIR-to-MSL emission lives in the canonical in-tree pure-Faber external
     /// emitter plugin `emitters/metal/` (`faber-emit-metal`), discovered via
@@ -190,7 +190,7 @@ impl Target {
             Target::MirWasm => "wasm-text",
             Target::MirClif => "clif",
             Target::MirAmd => "amd",
-            Target::MirMetal => "metal-text",
+            Target::MirMetal => "metal",
             Target::MirScena => "scena",
         }
     }
@@ -378,7 +378,7 @@ impl Target {
             Target::HirFhir => &["fhir"],
             Target::MirWasm => &["wasm", "wasm-text", "wat"],
             Target::MirClif => &["clif", "cranelift"],
-            Target::MirMetal => &["metal", "metal-text"],
+            Target::MirMetal => &["metal"],
             Target::MirAmd => &["amd"],
             Target::MirScena => &["scena"],
         }
@@ -469,7 +469,7 @@ impl Target {
 
     /// Whether package checking must use the merged-consumer compilation route.
     ///
-    /// True only for Metal: the generic artifact planner has no `metal-text` plan, and its
+    /// True only for Metal: the generic artifact planner has no `metal` plan, and its
     /// package route merges imported concrete device registrations before emission. Product
     /// checks use this selector to follow the builder's route. False does not imply that a
     /// target has a supported generic package plan; runner artifacts have another selector.
