@@ -17,8 +17,11 @@ import from "norma:value"
 @ public
 fn expected(string workload) → string ⇥ string {
     if workload ≡ "sum" then return "199999990000017"
+
     if workload ≡ "mod" then return "1138010821"
+
     if workload ∈ ["squares", "residue", "split"] then return "10080003809"
+
     throw "unknown workload: §"(workload)
 }
 
@@ -28,19 +31,24 @@ fn sample(string executable, string answer, signed round) → void ⇥ string {
     let signed elapsed ← time.monotonic() - start
     let signed status ↤ (value.get(child, "status")) ⊥ -1
     let string output ↤ (value.get(child, "stdout")) ⊥ ""
+
     if status ≢ 0 or output ≢ "§\n"(answer) {
         throw "mismatch: § status § output §"(executable, status, output)
     }
+
     console.out ⇇ "§\t§\t§\t§\n"(round, executable, elapsed, answer)
 }
 
 main {
     let list<string> args ← process.argv()
+
     do {
         if args.length() ≺ 3 then throw "usage: fsh measure.fab WORKLOAD EXECUTABLE EXECUTABLE [EXECUTABLE ...]"
+
         let string answer ← expected(args[0])
         let signed count ← args.length() - 1
         console.out ⇇ "round\texecutable\telapsed_ns\tanswer\n"
+
         for exclusive 6 let round {
             for exclusive count let index {
                 sample(args[1 + (index + round) % count], answer, round)

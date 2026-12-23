@@ -18,7 +18,9 @@ import from "norma:fs"
 @ public
 fn disassembler_args(string kind, string binary) → list<string> ⇥ string {
     if kind ≡ "otool" then return ["otool", "-tvV", binary]
+
     if kind ≡ "objdump" then return ["objdump", "-d", binary]
+
     throw "unsupported disassembler: §"(kind)
 }
 
@@ -27,7 +29,9 @@ fn run(list<string> command) → string ⇥ string {
     let signed status ↤ (value.get(result, "status")) ⊥ -1
     let string stdout ↤ (value.get(result, "stdout")) ⊥ ""
     let string stderr ↤ (value.get(result, "stderr")) ⊥ ""
+
     if status ≢ 0 then throw "command § failed with status §: §"(command[0], status, stderr)
+
     return stdout
 }
 
@@ -37,8 +41,10 @@ fn digest(string path) → string ⇥ string {
 
 main {
     let list<string> args ← process.argv()
+
     do {
         if args.length() ≺ 5 then throw "usage: fsh capture.fab OUTPUT_PREFIX LABEL COMPILER otool|objdump EXECUTABLE [FILE ...]"
+
         let string prefix ← args[0]
         let string compiler ← args[2]
         let string binary ← args[4]
@@ -49,14 +55,18 @@ main {
         report ← "§\nrepository revision:\n§"(report, run(["git", "rev-parse", "HEAD"]))
         report ← "§\nrepository status:\n§"(report, run(["git", "status", "--short"]))
         report ← report + "\nfiles (bytes and sha256):\n"
+
         for exclusive args.length() let index {
             if index ≽ 4 {
                 let string path ← args[index]
                 let signed size ← fs.byte_length(path) ⊥ -1
+
                 if size ≺ 0 then throw "cannot stat §"(path)
+
                 report ← report + "§ bytes §\n"(size, path) + digest(path)
             }
         }
+
         let string disassembly ← run(disassembler_args(args[3], binary))
         fs.write_file("§.disassembly"(prefix), disassembly)
         fs.write_file("§.metadata"(prefix), report)

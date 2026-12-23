@@ -12,29 +12,35 @@ including a value that returns to range through cancellation.
 @ public
 fn combined(i64 seed, i64 count) → i64 {
     mut i64 state ← seed
+
     for exclusive count let index {
         state ← state + (index * index) % 1009
     }
+
     return state
 }
 
 @ public
 fn residue_first(i64 seed, i64 count) → i64 {
     mut i64 state ← seed
+
     for exclusive count let index {
         let i64 residue ← (index * index) % 1009
         state ← state + residue
     }
+
     return state
 }
 
 @ public
 fn square_first(i64 seed, i64 count) → i64 {
     mut i64 state ← seed
+
     for exclusive count let index {
         let i64 square ← index * index
         state ← state + square % 1009
     }
+
     return state
 }
 
