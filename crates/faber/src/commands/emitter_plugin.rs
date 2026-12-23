@@ -2594,6 +2594,17 @@ fn emit_with_artifact(
                     faber_emitter_api::EmitterInput::Document(&document)
                 }
             };
+            #[cfg(feature = "hir-fhir")]
+            let wasm_fragments = wasm_fragment_session.as_ref().map(|(_, session)| {
+                faber_emitter_api::WasmFragmentOptions {
+                    cache_dir: Some(session.read_dir().to_path_buf()),
+                    stage_dir: Some(session.stage_dir().to_path_buf()),
+                    max_stage_bytes: session.max_stage_bytes(),
+                    stats_file: None,
+                }
+            });
+            #[cfg(not(feature = "hir-fhir"))]
+            let wasm_fragments = None;
             let emitter_options = faber_emitter_api::EmitterOptions {
                 library: emit_library && caps.supports_emit_library && build_dir.is_none(),
                 with_tests: negotiated_test.is_some(),
@@ -2605,6 +2616,7 @@ fn emit_with_artifact(
                         faber_emitter_api::OptMode::None
                     }
                 }),
+                wasm_fragments,
                 ..faber_emitter_api::EmitterOptions::default()
             };
             let request = faber_emitter_api::EmitterRequest {

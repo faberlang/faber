@@ -29,6 +29,8 @@ fn main() {
     faber_emitter_api::register(&faber_gen_fortran::PLUGIN);
     #[cfg(feature = "emit-haskell")]
     faber_emitter_api::register(&faber_gen_haskell::PLUGIN);
+    #[cfg(feature = "emit-wasm")]
+    faber_emitter_api::register(&faber_gen_wasm::PLUGIN);
     #[cfg(feature = "emit-wgsl")]
     faber_emitter_api::register(&faber_gen_wgsl::PLUGIN);
     faber_cli::run_cli();

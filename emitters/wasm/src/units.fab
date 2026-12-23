@@ -481,12 +481,12 @@ fn resolve_import_target(list<UnitInfo> units, UnitInfo u, string raw_path, stri
 
 fn resolve_unit_imports(list<UnitInfo> units, mut UnitInfo u, mut GraphError gerr) → void {
     for range 0 ‥ u.ns_imports.length() let i {
-        let UnitImportNs ns ← u.ns_imports[i]
+        let UnitImportNs ns ← copy u.ns_imports[i]
         u.ns_imports[i].target_unit ← resolve_import_target(units, u, ns.raw_path, ns.binding_name, mut gerr)
     }
 
     for range 0 ‥ u.sel_imports.length() let i {
-        let UnitImportSel sel ← u.sel_imports[i]
+        let UnitImportSel sel ← copy u.sel_imports[i]
         u.sel_imports[i].target_unit ← resolve_import_target(units, u, sel.raw_path, sel.raw_path, mut gerr)
     }
 }
@@ -746,12 +746,16 @@ fn build_unit_graph(pkg.LoadedPackage loaded) → UnitGraph {
 
     # Resolve cross-unit import edges and struct aliases once all units are registered.
     for range 0 ‥ units.length() let i {
-        resolve_unit_imports(units, mut units[i], mut gerr)
+        mut UnitInfo u ← copy units[i]
+        resolve_unit_imports(units, mut u, mut gerr)
+        units[i] ← u
     }
 
     for range 0 ‥ units.length() let i {
         let sexp.Tree htree ← trees[units[i].tree_idx]
-        index_unit_struct_aliases(htree, units, mut units[i], mut gerr)
+        mut UnitInfo u ← copy units[i]
+        index_unit_struct_aliases(htree, units, mut u, mut gerr)
+        units[i] ← u
     }
 
     return UnitGraph { trees ← trees, units ← units, err_issue ← gerr.issue, err_shape ← gerr.shape, err_msg ← gerr.msg }

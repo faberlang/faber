@@ -489,7 +489,7 @@ fn register_aliased_struct(
     signed uid,
     signed local_def_id
 ) → signed {
-    let ug.UnitInfo u ← units[uid]
+    let ug.UnitInfo u ← copy units[uid]
 
     for range 0 ‥ u.struct_aliases.length() let ai {
         let ug.UnitStructAlias al ← u.struct_aliases[ai]
@@ -621,7 +621,7 @@ fn register_aliased_enum(
     signed uid,
     signed enum_def_id
 ) → void {
-    let ug.UnitInfo u ← units[uid]
+    let ug.UnitInfo u ← copy units[uid]
     let sexp.Tree htree ← trees[u.tree_idx]
 
     for from u.enum_aliases let al {

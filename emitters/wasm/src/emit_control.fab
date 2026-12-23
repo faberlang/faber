@@ -1401,7 +1401,7 @@ fn replay_cached_fn(
     let signed fi ← slots[uid].cursor
     slots[uid].cursor ← fi + 1
     let fc.CachedFnBody fb ← slots[uid].frag.funcs[fi]
-    let list<signed> code ← fc.replay_fn_body(fb, mod)
+    let list<signed> code ← fc.replay_fn_body(fb, mut mod)
     let signed ? ← mod.add_func(fb.type_idx, fb.extra_locals, code)
     cache.stats.skipped_funcs ← cache.stats.skipped_funcs + 1
 }

@@ -164,7 +164,7 @@ fn assign_final_fn_indices(mb.WasmModule mod, mut list<es.FnDecl> fn_decls) → 
     let signed base_idx ← mod.imports.length()
 
     for range 0 ‥ fn_decls.length() let i {
-        let es.FnDecl fd ← fn_decls[i]
+        let es.FnDecl fd ← copy fn_decls[i]
         fn_decls[i] ← es.FnDecl {
             policy_names ← fd.policy_names,
             policy_values ← fd.policy_values,

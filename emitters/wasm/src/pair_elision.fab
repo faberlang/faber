@@ -1360,7 +1360,7 @@ class PairAnalyzer {
 
     fn finalize() → PairAnalysis {
         mut list<ElidedPair> admitted ← []
-        mut list<PairRejection> rejected ← self.rejections
+        mut list<PairRejection> rejected ← copy self.rejections
 
         for from self.candidates let c {
             if self.has_unknown_node {

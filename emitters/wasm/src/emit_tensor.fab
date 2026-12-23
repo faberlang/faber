@@ -1266,7 +1266,8 @@ fn emit_tensor_idx_slot_finish(
     list<signed> slocs,
     list<bool> srngs
 ) → void {
-    st.local_get(emit_tensor_index_coords_to_list(mut st, mod, slocs, srngs))
+    let signed spec_loc ← emit_tensor_index_coords_to_list(mut st, mod, slocs, srngs)
+    st.local_get(spec_loc)
 }
 
 @ public

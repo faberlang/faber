@@ -372,7 +372,7 @@ fn emit_schema_registrations(
     if mod.imp_schema_register ≺ 0 then return
 
     for range 0 ‥ mod.structs.length() let si {
-        let mb.StructMeta sm ← mod.structs[si]
+        let mb.StructMeta sm ← copy mod.structs[si]
 
         if sm.field_ty_ids.length() ≢ sm.field_names.length() then continue
 

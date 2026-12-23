@@ -73,6 +73,19 @@ pub enum OutputFormat {
     ModuleJson,
 }
 
+/// Optional L3 `.fwlf` fragment-cache configuration for in-process Wasm emission.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WasmFragmentOptions {
+    /// Read-only shared fragment lookup directory (`wasm-fragments/<emitter_sha256>/`).
+    pub cache_dir: Option<PathBuf>,
+    /// Private per-invocation staging directory for newly lowered `.fwlf` fragments.
+    pub stage_dir: Option<PathBuf>,
+    /// Maximum staged bytes accepted in this invocation (`0` means unbounded).
+    pub max_stage_bytes: u64,
+    /// Optional path to write JSON fragment-cache statistics.
+    pub stats_file: Option<PathBuf>,
+}
+
 /// Typed options controlling an emitter invocation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EmitterOptions {
@@ -92,6 +105,8 @@ pub struct EmitterOptions {
     pub amd_mode: Option<AmdOutputMode>,
     /// Optional ROCm device library directory for AMD HSACO linking (`--amd-device-libs`).
     pub amd_device_libs: Option<PathBuf>,
+    /// Optional L3 `.fwlf` fragment-cache directories for in-process Wasm emission.
+    pub wasm_fragments: Option<WasmFragmentOptions>,
 }
 
 /// Input payload passed to an in-process emitter.
@@ -358,6 +373,11 @@ pub trait InProcessEmitter: Send + Sync + 'static {
     /// Whether this emitter supports zero-copy [`EmitterInput::SealedIr`] inputs.
     fn supports_sealed_ir(&self) -> bool {
         false
+    }
+
+    /// Optional embedded host-runtime assets (`(filename, contents)`) paired with emitted artifacts.
+    fn runtime_assets(&self) -> &'static [(&'static str, &'static str)] {
+        &[]
     }
 
     /// Return the versioned capabilities JSON descriptor for this target.
