@@ -42,6 +42,8 @@ pub enum BuildKind {
 pub struct BuildOptions {
     /// Underlying HIR-to-Rust emission options.
     pub emit: EmitOptions,
+    /// The compiler resolved the bundled Norma sources for this package.
+    pub builtin_norma: bool,
     /// Optional Cargo/rustc crate name override.
     pub crate_name: Option<String>,
     /// Optional explicit `faber` Rust runtime crate path override.
@@ -216,7 +218,7 @@ pub fn build_rust_emitter_package_with_options(
         hir_tokio |= t;
     }
 
-    let emitted = if embedded_norma::available() {
+    let emitted = if options.builtin_norma && embedded_norma::available() {
         emit_emitter_package_external_norma(package, units, &options.emit)?
     } else {
         emit_emitter_package(package, units, &options.emit)?
@@ -1312,6 +1314,16 @@ mod tests {
         assert!(old.is_dir());
         drop(concurrent);
         drop(active);
+        // A subprocess being spawned by another test can briefly inherit a
+        // file lock until exec closes its descriptor. Pruning is best effort.
+        for _ in 0..100 {
+            if !old.exists() {
+                break;
+            }
+            let lease = cache_lease(root.path(), &live).unwrap();
+            drop(lease);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         let _lease = cache_lease(root.path(), &live).unwrap();
         assert!(!old.exists());
         assert!(live.join("ready.json").is_file());
