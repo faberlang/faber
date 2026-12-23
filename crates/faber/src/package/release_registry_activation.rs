@@ -1198,6 +1198,19 @@ pub(super) fn sync_installed_packages_with_target(
         }
         if receipt.role == PackageRole::Emitter
             && let Some(target) = receipt.target.as_deref()
+            && receipt.package == format!("@faberlang/faber-emit-{target}")
+            && compat.in_process_emitters.contains(target)
+        {
+            reports.push(PackageSyncReport {
+                package: receipt.package,
+                status: PackageSyncStatus::BuiltIn {
+                    target: target.to_owned(),
+                },
+            });
+            continue;
+        }
+        if receipt.role == PackageRole::Emitter
+            && let Some(target) = receipt.target.as_deref()
             && has_bundled_toolchain_emitter(activation, target)
         {
             reports.push(PackageSyncReport {

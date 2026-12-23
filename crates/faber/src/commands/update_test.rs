@@ -1368,6 +1368,8 @@ fn parse_with_emitters_normalizes_short_scoped_all_and_rejects_invalid() {
 #[cfg(unix)]
 mod phase3_sync_tests {
     use super::*;
+    use faber_cli::package::release_registry::InstallOptions;
+    use std::collections::BTreeSet;
 
     const TEST_TRIPLE: &str = "aarch64-apple-darwin";
 
@@ -1802,6 +1804,57 @@ mod phase3_sync_tests {
             PathBuf::from(
                 faber_cli::package::toolchain::emitter_store_relative_target("rust", "1.0.0")
             )
+        );
+    }
+
+    #[test]
+    fn staged_builtin_emitter_is_reported_without_registry_fetches() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let binary = temp.path().join("faber");
+        fs::write(&binary, "#!/bin/sh\nprintf '%s' '{\"schema_versions\":{\"hir\":169,\"mir\":2},\"in_process_emitters\":[\"wasm\"]}'\n").unwrap();
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+        let compat = probe_binary_compatibility(&binary, &Version::new(1, 43, 0)).unwrap();
+        assert!(compat.in_process_emitters.contains("wasm"));
+        let home = temp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let options = InstallOptions {
+            force: false,
+            host_triple: Some(TEST_TRIPLE),
+            base_url: None,
+        };
+        let mut transport = OfflineTransport::new();
+        let mut reports = Vec::new();
+        let mut warnings = Vec::new();
+        install_requested_emitters(
+            &home,
+            &home,
+            &compat,
+            &options,
+            &parse_with_emitters("wasm").unwrap(),
+            &BTreeSet::new(),
+            &mut transport,
+            &|_, _| panic!("must not probe"),
+            &mut reports,
+            &mut warnings,
+        );
+        assert!(transport.fetches.is_empty());
+        assert!(warnings.is_empty());
+        assert_eq!(
+            reports,
+            vec![PackageSyncReport {
+                package: "@faberlang/faber-emit-wasm".into(),
+                status: PackageSyncStatus::BuiltIn {
+                    target: "wasm".into()
+                }
+            }]
+        );
+        fs::write(&binary, fake_faber_script("1.36.0", 158)).unwrap();
+        assert!(
+            probe_binary_compatibility(&binary, &Version::new(1, 36, 0))
+                .unwrap()
+                .in_process_emitters
+                .is_empty()
         );
     }
 

@@ -629,6 +629,12 @@ pub(super) fn print_sync_outcome(outcome: &super::PostUpdateSyncOutcome) {
                     report.package
                 );
             }
+            release_registry::PackageSyncStatus::BuiltIn { target } => {
+                println!(
+                    "  package:  {} built into faber (`{target}`); legacy package can be removed with `faber library remove {}`",
+                    report.package, report.package
+                );
+            }
             release_registry::PackageSyncStatus::Failed { .. } => {}
         }
     }

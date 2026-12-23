@@ -505,6 +505,11 @@ fn rendered_targets_json_reports_version_protocol_and_schema_versions() {
         parsed["protocol_version"],
         faber_cli::package::release_registry::PROTOCOL_VERSION
     );
+    let expected: std::collections::BTreeSet<_> =
+        faber_emitter_protocol::faber_emitter_api::registered_targets()
+            .into_iter()
+            .collect();
+    assert_eq!(parsed["in_process_emitters"], serde_json::json!(expected));
     let schemas = &parsed["schema_versions"];
     if radix::services::air_validation::AVAILABLE {
         assert_eq!(schemas["air"], radix::services::air_validation::SCHEMA);

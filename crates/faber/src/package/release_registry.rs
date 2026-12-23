@@ -244,6 +244,8 @@ pub struct FaberCompatibility {
     /// Expected IR wire schema versions when known; `None` degrades to version/protocol matching
     /// for legacy tiers, but leaves AIR compatibility unconfirmed.
     pub schemas: Option<FaberSchemas>,
+    /// Targets linked into the active compiler.
+    pub in_process_emitters: std::collections::BTreeSet<String>,
 }
 
 impl FaberCompatibility {
@@ -268,6 +270,10 @@ impl FaberCompatibility {
         Ok(Self {
             version,
             protocol_version: PROTOCOL_VERSION,
+            in_process_emitters: faber_emitter_protocol::faber_emitter_api::registered_targets()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
             schemas: Some(FaberSchemas {
                 hir: radix_hir_fhir::SCHEMA_VERSION,
                 mir,
@@ -293,6 +299,7 @@ impl FaberCompatibility {
         Self {
             version,
             protocol_version: PROTOCOL_VERSION,
+            in_process_emitters: Default::default(),
             schemas: Some(FaberSchemas {
                 hir: hir_schema,
                 mir: mir_schema,
@@ -303,6 +310,13 @@ impl FaberCompatibility {
                 air_available: None,
             }),
         }
+    }
+
+    /// Set the targets linked into the active compiler.
+    #[must_use]
+    pub fn with_in_process_emitters(mut self, targets: impl IntoIterator<Item = String>) -> Self {
+        self.in_process_emitters = targets.into_iter().collect();
+        self
     }
 
     /// Set the expected LIR wire schema version when known.
@@ -335,6 +349,7 @@ impl FaberCompatibility {
         Self {
             version,
             protocol_version: PROTOCOL_VERSION,
+            in_process_emitters: Default::default(),
             schemas: None,
         }
     }
@@ -896,6 +911,8 @@ pub enum PackageSyncStatus {
     Updated { from: String, to: String },
     /// Downloaded, verified, and activated a newly requested package (e.g. `--with-emitters`).
     Installed { version: String },
+    /// The official emitter is linked into the compiler.
+    BuiltIn { target: String },
     /// Skipped because a local development link is active for this target.
     SkippedDevLink { target: String },
     /// Could not resolve or activate a compatible release; previous installation kept intact.
