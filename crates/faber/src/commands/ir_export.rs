@@ -670,12 +670,17 @@ mod imp {
                     format!("failed to resolve external provider `{specifier}`: {error:?}")
                 })?
                 .ok_or_else(|| format!("external provider `{specifier}` could not be resolved"))?;
-            let lib_source = fs::read_to_string(&resolved.interface_path).map_err(|error| {
-                format!(
-                    "failed to read external provider `{specifier}` at `{}`: {error}",
-                    resolved.interface_path.display()
-                )
-            })?;
+            let lib_source =
+                match radix_program::stdlib_bundle::embedded_norma_module(&resolved.interface_path)
+                {
+                    Some(module) => module.source.clone(),
+                    None => fs::read_to_string(&resolved.interface_path).map_err(|error| {
+                        format!(
+                            "failed to read external provider `{specifier}` at `{}`: {error}",
+                            resolved.interface_path.display()
+                        )
+                    })?,
+                };
             let prepared_lib =
                 prepare_program_module(&resolved.interface_path, &lib_source, session).map_err(
                     |diagnostic| {

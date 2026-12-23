@@ -380,3 +380,12 @@ fn python_sibling_staging_handles_stdlib_prefix_and_shared_error() {
             .contains("from _faber_error import FaberError")
     );
 }
+
+#[test]
+fn bundled_sibling_imports_are_qualified_for_stdin() {
+    faber_cli::library::install_stdlib_bundle();
+    let path = Path::new(radix::module::driver::EMBEDDED_NORMA_ROOT).join("json.fab");
+    let source = "import from \"./value\" let value\n";
+    let qualified = super::qualify_embedded_imports(&path, source);
+    assert_eq!(qualified, "import from \"norma:value\" let value\n");
+}

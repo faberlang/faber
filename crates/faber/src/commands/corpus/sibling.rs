@@ -7,6 +7,7 @@
 //! not assemble general Faber packages or alter product build semantics.
 
 use super::run_bounded;
+use super::shared::run_bounded_with_input;
 use radix::module::syntax::StmtKind;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
@@ -58,7 +59,9 @@ pub(super) fn stage_rust_modules(
         let imports = source_imports(&source_path, &raw_source)?;
         for import in imports {
             // Ignore Norma imports already inlined (or unused) before probing an explicit home.
-            if let Some(module) = import.strip_prefix("norma:")
+            if let Some(module) = import
+                .strip_prefix("norma:")
+                .or_else(|| import.strip_prefix("faber:"))
                 && let Some(stem) = Path::new(module).file_stem().and_then(|stem| stem.to_str())
             {
                 let name = stem.replace('-', "_");
@@ -90,25 +93,22 @@ pub(super) fn stage_rust_modules(
                 }
                 continue;
             }
-            if !imported_path.is_file() {
+            if !imported_path.is_file()
+                && radix_program::stdlib_bundle::embedded_norma_module(&imported_path).is_none()
+            {
                 return Err(format!(
                     "imported Rust module source does not exist: {}",
                     imported_path.display()
                 ));
             }
-            let imported_source = fs::read_to_string(&imported_path).map_err(|error| {
-                format!(
-                    "cannot read imported module {}: {error}",
-                    imported_path.display()
-                )
-            })?;
+            let imported_source = read_imported_source(&imported_path)?;
             let mut command = Command::new(faber);
             command.args(["emit", "-t", "rust"]);
-            command.arg(&imported_path).current_dir(working_dir);
+            command.current_dir(working_dir);
             if let Some(home) = library_home {
                 command.arg("--library-home").arg(home);
             }
-            let output = run_bounded(&mut command, Stdio::null(), timeout)
+            let output = emit_sibling(&mut command, &imported_path, timeout)
                 .map_err(|error| error.describe("Rust sibling emit"))?;
             if !output.status.success() {
                 return Err(format!(
@@ -140,6 +140,54 @@ pub(super) fn stage_rust_modules(
         .collect())
 }
 
+/// Read the selected source while preserving explicit checkout precedence.
+fn read_imported_source(path: &Path) -> Result<String, String> {
+    if let Some(module) = radix_program::stdlib_bundle::embedded_norma_module(path) {
+        return Ok(module.source.clone());
+    }
+    fs::read_to_string(path)
+        .map_err(|error| format!("cannot read imported module {}: {error}", path.display()))
+}
+
+/// Emit a bundled source through stdin, qualifying its relative imports so
+/// they retain the virtual library context in the child process.
+fn emit_sibling(
+    command: &mut Command,
+    path: &Path,
+    timeout: Duration,
+) -> Result<std::process::Output, super::ChildError> {
+    if let Some(module) = radix_program::stdlib_bundle::embedded_norma_module(path) {
+        let source = qualify_embedded_imports(path, &module.source);
+        command.arg("-");
+        return run_bounded_with_input(command, Stdio::piped(), Some(&source), timeout);
+    }
+    command.arg(path);
+    run_bounded(command, Stdio::null(), timeout)
+}
+
+fn qualify_embedded_imports(path: &Path, source: &str) -> String {
+    let mut result = source.to_owned();
+    let Ok(imports) = source_imports(path, source) else {
+        return result;
+    };
+    for import in imports {
+        if !import.starts_with("./") && !import.starts_with("../") {
+            continue;
+        }
+        let Some(parent) = path.parent() else {
+            continue;
+        };
+        let target = radix_program::paths::normalize_path(&parent.join(&import));
+        let Ok(relative) = target.strip_prefix(radix::module::driver::EMBEDDED_NORMA_ROOT) else {
+            continue;
+        };
+        let name = relative.with_extension("");
+        let Some(name) = name.to_str() else { continue };
+        result = result.replace(&format!("\"{import}\""), &format!("\"norma:{name}\""));
+    }
+    result
+}
+
 /// Parse direct file-backed imports from one Faber source document.
 fn source_imports(source_path: &Path, raw_source: &str) -> Result<Vec<String>, String> {
     let name = source_path.display().to_string();
@@ -159,14 +207,19 @@ fn source_imports(source_path: &Path, raw_source: &str) -> Result<Vec<String>, S
                 .and_then(toml::Value::as_str)
                 .map(str::to_owned)
         });
-    let pack = super::package::load_locale_pack_for_input(source_path, locale.as_deref())
-        .map_err(|error| {
-            format!(
-                "cannot load reader locale for {}: {error:?}",
-                source_path.display()
-            )
-        })?
-        .ok_or_else(|| format!("no reader locale resolved for {}", source_path.display()))?;
+    let pack = if radix_program::stdlib_bundle::embedded_norma_module(source_path).is_some() {
+        faber_cli::package::embedded_conversion_locale_pack("en")
+            .map_err(|error| format!("cannot load English reader: {error:?}"))?
+    } else {
+        super::package::load_locale_pack_for_input(source_path, locale.as_deref())
+            .map_err(|error| {
+                format!(
+                    "cannot load reader locale for {}: {error:?}",
+                    source_path.display()
+                )
+            })?
+            .ok_or_else(|| format!("no reader locale resolved for {}", source_path.display()))?
+    };
     let lexed = radix::module::lexer::lex_with_locale_pack(peeled.body, &pack);
     let parsed = radix::module::parser::parse(lexed);
     let program = parsed
@@ -195,6 +248,7 @@ fn resolve_module(
     specifier: &str,
     library_home: Option<&Path>,
 ) -> Result<Option<(String, PathBuf)>, String> {
+    faber_cli::library::install_stdlib_bundle();
     resolve_module_with_fallback(
         importing_path,
         specifier,
@@ -211,7 +265,10 @@ fn resolve_module_with_fallback(
     library_home: Option<&Path>,
     norma_fallback: Option<&Path>,
 ) -> Result<Option<(String, PathBuf)>, String> {
-    let (path, base) = if let Some(relative) = specifier.strip_prefix("./") {
+    let (path, base) = if let Some(relative) = specifier
+        .strip_prefix("./")
+        .or_else(|| specifier.strip_prefix("../").map(|_| specifier))
+    {
         (
             PathBuf::from(relative),
             importing_path
@@ -219,7 +276,7 @@ fn resolve_module_with_fallback(
                 .unwrap_or_else(|| Path::new("."))
                 .to_path_buf(),
         )
-    } else if specifier.starts_with("norma:") {
+    } else if specifier.starts_with("norma:") || specifier.starts_with("faber:") {
         let resolved = radix::program::library::LibraryResolver::with_optional_home(
             library_home.map(Path::to_path_buf),
         )
@@ -234,6 +291,9 @@ fn resolve_module_with_fallback(
     let mut source = base.join(path);
     if source.extension().is_none() {
         source.set_extension("fab");
+    }
+    if importing_path.starts_with(radix::module::driver::EMBEDDED_NORMA_ROOT) {
+        source = radix_program::paths::normalize_path(&source);
     }
     let Some(stem) = source.file_stem().and_then(|stem| stem.to_str()) else {
         return Err(format!(
@@ -302,11 +362,11 @@ pub(super) fn stage_python_modules(
             if format {
                 command.arg("--format");
             }
-            command.arg(imported_path).current_dir(working_dir);
+            command.current_dir(working_dir);
             if let Some(home) = library_home {
                 command.arg("--library-home").arg(home);
             }
-            let output = run_bounded(&mut command, Stdio::null(), timeout)
+            let output = emit_sibling(&mut command, imported_path, timeout)
                 .map_err(|error| error.describe("Python sibling emit"))?;
             if !output.status.success() {
                 let diagnostics = String::from_utf8_lossy(&output.stderr).trim().to_owned();
@@ -375,19 +435,16 @@ where
                 }
                 continue;
             }
-            if !imported_path.is_file() {
+            if !imported_path.is_file()
+                && radix_program::stdlib_bundle::embedded_norma_module(&imported_path).is_none()
+            {
                 return Err(format!(
                     "imported Python module source does not exist: {}",
                     imported_path.display()
                 )
                 .into());
             }
-            let imported_source = fs::read_to_string(&imported_path).map_err(|error| {
-                format!(
-                    "cannot read imported module {}: {error}",
-                    imported_path.display()
-                )
-            })?;
+            let imported_source = read_imported_source(&imported_path)?;
             let emitted = emit(&imported_path)?;
             let relative = module_path.replace('.', "/") + ".py";
             let destination = working_dir.join(&relative);
@@ -455,7 +512,10 @@ fn share_faber_error(
 fn referenced_python_module_path(specifier: &str, emitted_python: &str) -> Option<String> {
     let (specifier, prefix) = if let Some(relative) = specifier.strip_prefix("./") {
         (relative, None)
-    } else if let Some(module) = specifier.strip_prefix("norma:") {
+    } else if let Some(module) = specifier
+        .strip_prefix("norma:")
+        .or_else(|| specifier.strip_prefix("faber:"))
+    {
         (module, Some("norma"))
     } else {
         return None;

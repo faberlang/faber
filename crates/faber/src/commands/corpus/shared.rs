@@ -113,6 +113,16 @@ pub(in crate::commands) fn run_bounded(
     stdin: Stdio,
     limit: Duration,
 ) -> Result<Output, ChildError> {
+    run_bounded_with_input(command, stdin, None, limit)
+}
+
+/// Run a bounded child, optionally supplying source on its standard input.
+pub(in crate::commands) fn run_bounded_with_input(
+    command: &mut Command,
+    stdin: Stdio,
+    input: Option<&str>,
+    limit: Duration,
+) -> Result<Output, ChildError> {
     command
         .stdin(stdin)
         .stdout(Stdio::piped())
@@ -120,6 +130,15 @@ pub(in crate::commands) fn run_bounded(
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(command, 0);
     let mut child = command.spawn().map_err(ChildError::Io)?;
+    if let Some(source) = input
+        && let Some(mut pipe) = child.stdin.take()
+    {
+        let source = source.to_owned();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = pipe.write_all(source.as_bytes());
+        });
+    }
     let (drained, receiver) = mpsc::channel();
     drain(child.stdout.take(), 0, drained.clone());
     drain(child.stderr.take(), 1, drained);

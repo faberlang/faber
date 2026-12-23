@@ -494,8 +494,12 @@ fn norma_index(
             }
             Ok(None) => continue,
         };
-        let source = std::fs::read_to_string(&module.interface_path)
-            .map_err(|err| vec![Diagnostic::io_error(&module.interface_path, &err)])?;
+        let source =
+            match radix_program::stdlib_bundle::embedded_norma_module(&module.interface_path) {
+                Some(module) => module.source.clone(),
+                None => std::fs::read_to_string(&module.interface_path)
+                    .map_err(|err| vec![Diagnostic::io_error(&module.interface_path, &err)])?,
+            };
         // The leading program comment is the module header when there is no region doc.
         let body = radix::module::driver::split_frontmatter(&source)
             .map(|split| split.body)
@@ -549,23 +553,34 @@ pub(crate) fn document_input_with_config(
     input: &Path,
     config: &radix::module::driver::Config,
 ) -> Result<(Vec<DocFile>, Vec<Diagnostic>), Vec<Diagnostic>> {
-    let (input, display_override) = if input.exists() {
-        (faber_cli::package::absolutize_path(input), None)
-    } else if let Some(resolved) = resolve_norma_input(input, config) {
-        match resolved {
-            Ok((path, display)) => (path, Some(display)),
-            Err(diagnostics) => return Err(diagnostics),
-        }
-    } else {
-        let input = faber_cli::package::absolutize_path(input);
-        return Err(vec![Diagnostic::io_error(
-            &input,
-            &std::io::Error::from(std::io::ErrorKind::NotFound),
-        )]);
-    };
+    let (input, display_override) =
+        if radix_program::stdlib_bundle::embedded_norma_module(input).is_some() {
+            (input.to_path_buf(), None)
+        } else if input.exists() {
+            (faber_cli::package::absolutize_path(input), None)
+        } else if let Some(resolved) = resolve_norma_input(input, config) {
+            match resolved {
+                Ok((path, display)) => (path, Some(display)),
+                Err(diagnostics) => return Err(diagnostics),
+            }
+        } else {
+            let input = faber_cli::package::absolutize_path(input);
+            return Err(vec![Diagnostic::io_error(
+                &input,
+                &std::io::Error::from(std::io::ErrorKind::NotFound),
+            )]);
+        };
     let is_package = input.is_dir() || input.file_name().is_some_and(|name| name == "faber.toml");
-    let spec = faber_cli::package::discover_package(&input);
+    let embedded = radix_program::stdlib_bundle::embedded_norma_module(&input).is_some();
+    let spec = if embedded {
+        None
+    } else {
+        Some(faber_cli::package::discover_package(&input))
+    };
     let (spec, paths) = if is_package {
+        let Some(spec) = spec else {
+            return Err(Vec::new());
+        };
         let spec = spec.map_err(|diagnostic| vec![*diagnostic])?;
         let mut paths =
             radix::program::source_files::package_source_files(&spec.source_root, false)?;
@@ -574,7 +589,7 @@ pub(crate) fn document_input_with_config(
     } else {
         // A lone file still borrows its package's manifest (locale default,
         // bodyless library functions) when one is discoverable.
-        (spec.ok(), vec![input.clone()])
+        (spec.and_then(Result::ok), vec![input.clone()])
     };
     let (manifest, manifest_policy) = match spec.as_ref().filter(|spec| spec.manifest_backed) {
         Some(spec) => {
@@ -605,15 +620,29 @@ pub(crate) fn document_input_with_config(
     // Keep one diagnostic collection across files so a later parse error cannot publish a
     // misleading partial package API. Successful extractions are discarded if any file fails.
     for path in &paths {
-        let Some(loaded) = radix::program::source_files::load_package_source(
-            path,
-            manifest.as_ref(),
-            config,
-            faber_cli::package::load_locale_pack_for_input,
-            &mut diagnostics,
-        ) else {
-            continue;
+        let loaded = if let Some(module) = radix_program::stdlib_bundle::embedded_norma_module(path)
+        {
+            let pack = faber_cli::package::embedded_conversion_locale_pack("en")
+                .map_err(|diagnostic| vec![*diagnostic])?;
+            let embedded_config = config.clone().with_resolved_locale_pack(pack);
+            radix_program::source_files::load_package_source_text(
+                path,
+                module.source.clone(),
+                None,
+                &embedded_config,
+                faber_cli::package::load_locale_pack_for_input,
+                &mut diagnostics,
+            )
+        } else {
+            radix::program::source_files::load_package_source(
+                path,
+                manifest.as_ref(),
+                config,
+                faber_cli::package::load_locale_pack_for_input,
+                &mut diagnostics,
+            )
         };
+        let Some(loaded) = loaded else { continue };
         let display = display_override.clone().unwrap_or_else(|| {
             display_root
                 .as_deref()

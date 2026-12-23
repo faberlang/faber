@@ -345,6 +345,28 @@ pub fn load_package_source(
         }
     };
 
+    load_package_source_text(
+        path,
+        raw_source,
+        manifest,
+        config,
+        locale_loader,
+        diagnostics,
+    )
+}
+
+/// Parse a source document already supplied by the caller.
+///
+/// # Errors
+/// Parse and locale diagnostics are appended to `diagnostics` on failure.
+pub fn load_package_source_text(
+    path: &Path,
+    raw_source: String,
+    manifest: Option<&FaberManifest>,
+    config: &Config,
+    locale_loader: LocaleLoader,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<LoadedPackageSource> {
     let display_name = path.display().to_string();
     let peeled = match peel_raw_source(&display_name, &raw_source) {
         Ok(peeled) => peeled,
