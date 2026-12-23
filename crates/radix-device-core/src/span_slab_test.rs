@@ -71,6 +71,15 @@ impl DeviceRuntime for SlabToy {
         Ok(())
     }
 
+    fn open_partitions(&mut self, partitions: &[VirtualDevice]) -> HostResult<()> {
+        let first = partitions
+            .first()
+            .ok_or_else(|| HostError::invalid_args("no partitions"))?;
+        self.open_partition(first)?;
+        self.budget_bytes = partitions.iter().map(|p| p.budget().bytes()).sum();
+        Ok(())
+    }
+
     fn compile(&mut self, _source: &ModuleSource) -> HostResult<ModuleId> {
         Ok(ModuleId::new(1))
     }
@@ -417,23 +426,6 @@ fn capabilities() -> DeviceCapabilities {
     }
 }
 
-/// `count` partitions, each on its own device, each with `budget` bytes.
-fn partitions(count: u64, budget: u64) -> Vec<VirtualDevice> {
-    (0..count)
-        .map(|index| {
-            VirtualDevice::implicit_local(
-                VirtualDevicePartitionId::new(index + 1),
-                DeviceClass::Cpu,
-                DeviceBinding::Physical(PhysicalDeviceId::cpu(format!("toy-{index}"))),
-                capabilities(),
-                MemoryBudget::new(budget),
-                SafePhysicalLimit::new(budget),
-            )
-            .expect("admitted")
-        })
-        .collect()
-}
-
 /// An open spanning runtime over `count` toy children of `budget` bytes each,
 /// its module, and the log of every child call.
 fn open_slab(count: u64, budget: u64) -> (SpanningRuntime, ModuleId, Log) {
@@ -443,6 +435,13 @@ fn open_slab(count: u64, budget: u64) -> (SpanningRuntime, ModuleId, Log) {
 fn open_slab_with_sync_failure(
     count: u64,
     budget: u64,
+    fail_sync_child: Option<u32>,
+) -> (SpanningRuntime, ModuleId, Log) {
+    open_slab_budgets(&vec![budget; count as usize], fail_sync_child)
+}
+
+fn open_slab_budgets(
+    budgets: &[u64],
     fail_sync_child: Option<u32>,
 ) -> (SpanningRuntime, ModuleId, Log) {
     let log: Log = Arc::new(Mutex::new(Vec::new()));
@@ -464,9 +463,22 @@ fn open_slab_with_sync_failure(
     }))
     .expect("first child");
     runtime.discover().expect("discover");
-    runtime
-        .open_partitions(&partitions(count, budget))
-        .expect("open");
+    let parts: Vec<_> = budgets
+        .iter()
+        .enumerate()
+        .map(|(i, budget)| {
+            VirtualDevice::implicit_local(
+                VirtualDevicePartitionId::new(i as u64 + 1),
+                DeviceClass::Cpu,
+                DeviceBinding::Physical(PhysicalDeviceId::cpu(format!("toy-{i}"))),
+                capabilities(),
+                MemoryBudget::new(*budget),
+                SafePhysicalLimit::new(*budget),
+            )
+            .expect("admitted")
+        })
+        .collect();
+    runtime.open_partitions(&parts).expect("open");
     let module = runtime
         .compile(&ModuleSource::new(
             "toy",
@@ -2959,4 +2971,84 @@ fn later_child_allocation_refusal_rolls_back_earlier_children() {
     assert_eq!(allocated(&runtime), [16, 16, 16]);
     runtime.release(buffer).expect("release");
     assert_eq!(allocated(&runtime), [0, 0, 0]);
+}
+
+#[test]
+fn asymmetric_budgets_compare_replica_owned_and_shared_allocations() {
+    const SMALL: u64 = 64;
+    let layout = rows_of(4, 8, 0);
+    let data = pattern(BIG);
+    // The same logical working set: one immutable input and two small buffers.
+    let (mut replica, _, _) = open_slab_budgets(&[2000, 1500], None);
+    for _ in 0..2 {
+        replica.alloc(SMALL).unwrap();
+    }
+    let err = replica.alloc_laid_out(BIG, &Layout::replica()).unwrap_err();
+    assert_eq!(err.code, E_DEVICE_OUT_OF_MEMORY);
+    assert!(err.has_arg("partition", "1"), "{err:?}");
+    assert_eq!(allocated(&replica), [128, 128]);
+
+    let (mut owned, _, _) = open_slab_budgets(&[2000, 1500], None);
+    for _ in 0..2 {
+        owned.alloc(SMALL).unwrap();
+    }
+    let input = owned.alloc_laid_out(BIG, &layout).unwrap();
+    owned.write(input.clone(), 0, &data).unwrap();
+    assert_eq!(owned.read(input, 0, BIG).unwrap(), data);
+    assert_eq!(allocated(&owned), [896, 896]);
+    let stats = owned.stats();
+    assert_eq!(stats.peak_allocated_bytes, 1792);
+    let cap = stats.span.unwrap().capacity.unwrap();
+    assert_eq!((cap.sum_budget, cap.min_budget), (3500, 1500));
+    assert_eq!((cap.slab_bytes, cap.replicated_bytes), (BIG, 128));
+    assert_eq!(cap.peak_per_partition, [896, 896]);
+    let bad = owned.alloc_laid_out(BIG - 1, &layout).unwrap_err();
+    assert!(bad.has_arg("refusal", "slab_len_not_whole_rows"), "{bad:?}");
+    assert_eq!(allocated(&owned), [896, 896]);
+
+    // Shared mode has one allocation owner and therefore one physical copy,
+    // even though it exposes two virtual partition budgets.
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let child = SlabToy {
+        log,
+        index: 0,
+        partition: None,
+        budget_bytes: 0,
+        allocated_bytes: 0,
+        peak_bytes: 0,
+        buffers: BTreeMap::new(),
+        next: 0,
+        fail_sync: false,
+    };
+    let mut shared = SpanningRuntime::shared(Box::new(child));
+    shared.discover().unwrap();
+    let parts: Vec<_> = [2000, 1500]
+        .into_iter()
+        .enumerate()
+        .map(|(i, budget)| {
+            VirtualDevice::implicit_local(
+                VirtualDevicePartitionId::new(i as u64 + 1),
+                DeviceClass::Cpu,
+                DeviceBinding::Physical(PhysicalDeviceId::cpu("shared")),
+                capabilities(),
+                MemoryBudget::new(budget),
+                SafePhysicalLimit::new(3500),
+            )
+            .unwrap()
+        })
+        .collect();
+    shared.open_partitions(&parts).unwrap();
+    for _ in 0..2 {
+        shared.alloc(SMALL).unwrap();
+    }
+    let input = shared.alloc_laid_out(BIG, &layout).unwrap();
+    shared.write(input.clone(), 0, &data).unwrap();
+    assert_eq!(shared.read(input, 0, BIG).unwrap(), data);
+    let stats = shared.stats();
+    assert_eq!(stats.allocated_bytes, BIG + 128);
+    assert_eq!(stats.peak_allocated_bytes, BIG + 128);
+    assert!(
+        stats.span.unwrap().capacity.is_none(),
+        "shared owner reports its physical peak directly"
+    );
 }
