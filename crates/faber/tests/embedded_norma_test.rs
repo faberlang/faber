@@ -16,8 +16,11 @@ import from "norma:json" let json
 import from "norma:fs" let fs
 
 main {
-    let string encoded ← json.stringify(42 ↦ json)
-    norma_console.out ⇇ "§\n"(encoded)
+    do {
+        let string encoded ← json.stringify(json.parse("{}"))
+        norma_console.out ⇇ "§\n"(encoded)
+    }
+    catch err { panic err }
     faber_console.out ⇇ "done\n"
 }
 "#,
@@ -40,7 +43,7 @@ main {
             String::from_utf8_lossy(&output.stderr)
         );
         if command == "run" {
-            assert_eq!(String::from_utf8_lossy(&output.stdout), "42\ndone\n");
+            assert_eq!(String::from_utf8_lossy(&output.stdout), "{}\ndone\n");
         }
     }
     let runtime_cache = cache.join("faber");
