@@ -613,6 +613,62 @@ fn generate_function_inner(
     writer: &mut CodeWriter,
     context: FunctionEmitContext<'_>,
 ) -> Result<(), CodegenError> {
+    let policies: Vec<_> = func
+        .type_params
+        .iter()
+        .filter(|param| param.kind == GenericParamKind::Policy)
+        .collect();
+    if !crate::module::is_policy_specialized(func) || context.receiver.is_some() {
+        return generate_function_body(codegen, def_id, func, types, writer, context);
+    }
+    let mut instances = vec![Vec::new()];
+    for param in policies {
+        let members = match &param.domain {
+            Some(
+                radix_hir::HirTypeParamDomain::Named { members, .. }
+                | radix_hir::HirTypeParamDomain::Members(members),
+            ) if !members.is_empty() => members,
+            _ => {
+                return Err(CodegenError::not_yet(
+                    "Rust policy specialization requires a finite domain",
+                    vec![],
+                ));
+            }
+        };
+        if instances.len().saturating_mul(members.len()) > 256 {
+            return Err(CodegenError::not_yet(
+                "Rust policy specialization exceeds 256 instances",
+                vec![],
+            ));
+        }
+        instances = instances
+            .into_iter()
+            .flat_map(|bindings| {
+                members.iter().map(move |&member| {
+                    let mut next = bindings.clone();
+                    next.push((param.name, member));
+                    next
+                })
+            })
+            .collect();
+    }
+    for bindings in instances {
+        let previous = codegen.replace_policy_bindings(bindings);
+        let result = generate_function_body(codegen, def_id, func, types, writer, context);
+        codegen.replace_policy_bindings(previous);
+        result?;
+    }
+    Ok(())
+}
+
+fn generate_function_body(
+    codegen: &RustCodegen<'_>,
+    def_id: DefId,
+    func: &HirFunction,
+    types: &TypeTable,
+    writer: &mut CodeWriter,
+    context: FunctionEmitContext<'_>,
+) -> Result<(), CodegenError> {
     reject_unsupported_planned_borrow_boundary(codegen, def_id)?;
     let bounded_return_origin =
         bounded_return_origin(codegen, def_id, func, types, context.receiver.is_some())?;
@@ -652,7 +708,7 @@ fn generate_function_inner(
                 &[GeneratorVariant::Inline]
             };
         for &generator_variant in variants {
-            generate_function_inner(
+            generate_function_body(
                 codegen,
                 def_id,
                 func,
@@ -701,6 +757,15 @@ fn generate_function_inner(
         writer.write(&format!("proba_{}", def_id.0));
     } else {
         writer.write(&codegen.rust_ident(func.name));
+        if crate::module::is_policy_specialized(func) && context.receiver.is_none() {
+            let members: Vec<_> = func
+                .type_params
+                .iter()
+                .filter(|param| param.kind == GenericParamKind::Policy)
+                .filter_map(|param| codegen.policy_binding(param.name))
+                .collect();
+            writer.write(&codegen.policy_suffix(&members));
+        }
         if context.generator_variant == GeneratorVariant::Lazy {
             writer.write("__faber_lazy");
         }

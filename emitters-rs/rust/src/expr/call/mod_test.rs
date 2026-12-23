@@ -56,6 +56,7 @@ fn namespace_info(
 
 fn failable_effects(types: &TypeTable) -> ImportedNamespaceFunctionEffects {
     ImportedNamespaceFunctionEffects {
+        policy_specialized: false,
         is_failable: true,
         is_async: false,
         err_ty: Some(types.primitive(Primitive::String)),
@@ -349,6 +350,7 @@ fn imported_sync_call_does_not_await_through_a_local_async_def_id_alias() {
     codegen.set_imported_namespace_info(namespace_info(
         ns_def,
         Some(ImportedNamespaceFunctionEffects {
+            policy_specialized: false,
             is_failable: false,
             is_async: false,
             err_ty: None,

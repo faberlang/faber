@@ -21,6 +21,33 @@ pub(in crate::expr) fn generate_if_expr_with_emitter(
     result_ty: Option<TypeId>,
 ) -> Result<(), CodegenError> {
     let option_shaped = if_result_is_option(result_ty, emitter.types);
+    if let radix_hir::HirExpressionKind::PolicyTest {
+        param,
+        member,
+        negated,
+        ..
+    } = &cond.kind
+    {
+        let actual = emitter.codegen.policy_binding(*param).ok_or_else(|| {
+            CodegenError::not_yet("compile-time policy test has no Rust binding", vec![])
+        })?;
+        let selected = if (actual == *member) != *negated {
+            Some(then)
+        } else {
+            else_
+        };
+        if let Some(block) = selected {
+            return generate_if_branch_block_with_emitter(
+                emitter,
+                block,
+                then_catch.filter(|_| (actual == *member) != *negated),
+                option_shaped,
+                result_ty,
+            );
+        }
+        emitter.writer.write("()");
+        return Ok(());
+    }
 
     // A plain `x != nihil` test is emitted as the pattern `if let Some(x) = &x`
     // so the narrowed reads in the then-branch need no `.unwrap()`.

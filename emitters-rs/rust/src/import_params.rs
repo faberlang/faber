@@ -96,6 +96,7 @@ pub struct ImportedEnumVariantInfo {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ImportedNamespaceFunctionEffects {
+    pub policy_specialized: bool,
     pub is_failable: bool,
     pub is_async: bool,
     pub err_ty: Option<TypeId>,
@@ -743,6 +744,7 @@ fn record_selective_value_facts<'a>(
             &FxHashMap::default(),
         );
         let effects = ImportedNamespaceFunctionEffects {
+            policy_specialized: crate::module::is_policy_specialized(func),
             is_failable: func.err_ty.is_some(),
             is_async: func.is_async,
             err_ty: interface_errs.get(&exported).copied().or_else(|| {
@@ -811,6 +813,7 @@ fn collect_namespace_function_params<'a>(
         effects.insert(
             (namespace_def_id, name),
             ImportedNamespaceFunctionEffects {
+                policy_specialized: crate::module::is_policy_specialized(func),
                 is_failable: func.err_ty.is_some(),
                 is_async: func.is_async,
                 err_ty,
@@ -1135,6 +1138,7 @@ pub fn build_file_import_namespaces(
                     })
                     .collect::<Vec<_>>();
                 let effects = ImportedNamespaceFunctionEffects {
+                    policy_specialized: false,
                     is_failable: sig.err.is_some(),
                     is_async: sig.is_async,
                     err_ty: sig.err,
