@@ -1437,3 +1437,122 @@ fn multi_child_stats_sum_live_modules_and_clear_single_child_encoder_timings() {
         "stale child-0 last_encoder_gpu_start_us must be cleared on multi-child spans"
     );
 }
+
+/// A small frozen base (64 bytes) and changing adapter (64 bytes). The mock
+/// kernel supplies a deterministic single-worker control; it does not model training.
+#[test]
+fn frozen_base_placement_receipts_match_single_worker() {
+    use crate::runtime::LayoutKind;
+
+    fn run(count: usize, base_layout: Layout) -> (Vec<u8>, Vec<u8>) {
+        let (mut rt, module, _) = open_cluster(count, 2, DeviceClass::Backend(DeviceBackend::Cuda));
+        let base = rt.alloc_laid_out(64, &base_layout).expect("base");
+        let adapter = rt.alloc(64).expect("adapter");
+        let original: Vec<u8> = (1u32..=16).flat_map(u32::to_le_bytes).collect();
+        rt.write(base.clone(), 0, &original).expect("base init");
+        rt.write(adapter.clone(), 0, &[0; 64])
+            .expect("adapter init");
+        let range = [0u8; 8];
+        rt.launch_spanned(
+            module,
+            "fill_lane",
+            &[
+                Arg::Buffer {
+                    id: adapter.id,
+                    offset_bytes: 0,
+                    span_bytes: 64,
+                },
+                Arg::Bytes(&range),
+            ],
+            LaunchGeometry::new([1, 1, 1], [16, 1, 1]),
+            &LaunchSpan::Split {
+                lane_range_arg: InlineWord {
+                    argument: 1,
+                    offset_bytes: 0,
+                },
+                lanes: 16,
+                own_writes: vec![UnitWrite {
+                    argument: 0,
+                    base_bytes: 0,
+                    bytes_per_unit: 4,
+                    extent: UnitExtent::Whole,
+                }],
+                min_nonzero_u32: Vec::new(),
+                fault_records: Vec::new(),
+                slab_bindings: Vec::new(),
+            },
+        )
+        .expect("adapter update");
+        let span = rt.stats().span.expect("span receipt");
+        let check = |id, layout, shares: Vec<u64>| {
+            let rows: Vec<_> = span.placement.iter().filter(|p| p.buffer == id).collect();
+            assert_eq!(rows.len(), 1, "missing or duplicate placement");
+            assert_eq!(rows[0].bytes, 64);
+            assert_eq!(rows[0].layout, layout);
+            assert_eq!(rows[0].shares, shares);
+        };
+        let owned = matches!(base_layout, Layout::Slab(_));
+        check(
+            base.id,
+            if owned {
+                LayoutKind::Slab
+            } else {
+                LayoutKind::Replica
+            },
+            if owned {
+                vec![64 / count as u64; count]
+            } else {
+                vec![64; count]
+            },
+        );
+        check(adapter.id, LayoutKind::Replica, vec![64; count]);
+        let cap = span.capacity.as_ref().expect("capacity receipt");
+        assert_eq!(cap.slab_bytes, if owned { 64 } else { 0 });
+        assert_eq!(cap.replicated_bytes, if owned { 64 } else { 128 });
+        if count == 4 {
+            assert_eq!(span.peer_bytes, 64);
+            assert_eq!(span.cluster_peer_bytes, 128);
+            assert_eq!(span.host_staged_bytes, 0);
+            assert_eq!(span.moved_bytes, 192);
+            for source in 0..4 {
+                let links: Vec<_> = span
+                    .links
+                    .iter()
+                    .filter(|l| l.from == source && l.transfers > 0)
+                    .collect();
+                assert_eq!(links.len(), 3);
+                assert_eq!(links.iter().map(|l| l.bytes).sum::<u64>(), 48);
+            }
+            for child in 0..4 {
+                assert_eq!(
+                    rt.read_child(child, adapter.id, 0, 64).expect("replica"),
+                    (0u32..16)
+                        .flat_map(|i| (i * 5 + 3).to_le_bytes())
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+        let base_after = rt.read(base, 0, 64).expect("base read");
+        let adapter_after = rt.read(adapter, 0, 64).expect("adapter read");
+        assert_eq!(base_after, original);
+        assert_ne!(adapter_after, vec![0; 64]);
+        (base_after, adapter_after)
+    }
+    // Single-worker scalar reference for the mock fill kernel.
+    let control = (
+        (1u32..=16).flat_map(u32::to_le_bytes).collect(),
+        (0u32..16).flat_map(|i| (i * 5 + 3).to_le_bytes()).collect(),
+    );
+    assert_eq!(run(4, Layout::replica()), control);
+    assert_eq!(
+        run(
+            4,
+            Layout::Slab(SlabSpec {
+                row_bytes: 4,
+                align_rows: 1,
+                halo_bytes: 0
+            })
+        ),
+        control
+    );
+}
