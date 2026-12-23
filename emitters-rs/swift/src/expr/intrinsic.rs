@@ -302,6 +302,18 @@ pub(super) fn try_generate_receiver_intrinsic(
         });
         return Ok(true);
     }
+    if matches!(
+        entry.mir_kind,
+        radix_intrinsics::IntrinsicMirKind::TextBytesView
+    ) {
+        return Err(CodegenError::not_yet(
+            "text byte views are not supported on the Swift target yet",
+            vec![DiagnosticArg::new(
+                "issue",
+                "text_bytes_view_target_unsupported_not_yet",
+            )],
+        ));
+    }
     let Some(op) = mir_collection_op(entry) else {
         if family == Family::Float
             && matches!(

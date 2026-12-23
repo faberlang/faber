@@ -2072,7 +2072,7 @@ fn generate_local(
             ));
         }
         if marker == Some(radix_types::AccessMarker::Ref)
-            && (matches!(type_from_id(payload, types), Type::BoundedBytes { .. })
+            && (crate::types::is_byte_slice_view_payload(payload, types)
                 && !matches!(init.kind, HirExpressionKind::Path(_))
                 || types.is_bounded_buffer(ty)
                     && matches!(

@@ -222,6 +222,10 @@ fn same_width_policy_word_to_bits_casts_and_narrower_stays_refused() {
         "((__faber_unresolved_def) as u64)"
     );
     assert_eq!(
+        word_to_bits(W::UnsignedBits(128), BitsWidth::Width(128)).expect("128-bit word converts"),
+        "((__faber_unresolved_def) as u128)"
+    );
+    assert_eq!(
         word_to_bits(W::U64, BitsWidth::B8),
         Err("bits_conversion_unsupported_on_target_not_yet".to_owned())
     );

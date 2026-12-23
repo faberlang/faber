@@ -2845,6 +2845,11 @@ fn generate_text_method(
     if is_checked_list_slice(entry, args) {
         return generate_checked_list_slice(emitter, receiver, args, Some(bounded));
     }
+    if matches!(entry.mir_kind, IntrinsicMirKind::TextBytesView) {
+        emitter.generate_narrowed_use(receiver)?;
+        emitter.writer.write(".as_bytes()");
+        return Ok(true);
+    }
     let Some(op) = intrinsics::mir_collection_op(entry) else {
         return Ok(false);
     };

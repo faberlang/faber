@@ -546,21 +546,22 @@ fn bounded_return_origin(
     types: &TypeTable,
     has_receiver: bool,
 ) -> Result<Option<Vec<DefId>>, CodegenError> {
-    if !func
-        .ret_ty
-        .is_some_and(|ty| types.is_ref_view(ty) && types.is_bounded_buffer(ty))
-        || func
-            .params
-            .iter()
-            .filter(|param| {
-                matches!(
-                    types.peel_access_marker(param.ty).0,
-                    Some(AccessMarker::Ref | AccessMarker::Mut)
-                ) || codegen.param_is_inferred_borrow(param.def_id, param.ty)
-            })
-            .count()
-            + usize::from(has_receiver)
-            <= 1
+    if !func.ret_ty.is_some_and(|ty| {
+        types.is_ref_view(ty)
+            && (types.is_bounded_buffer(ty)
+                || crate::types::is_byte_slice_view_payload(types.peel_access_marker(ty).1, types))
+    }) || func
+        .params
+        .iter()
+        .filter(|param| {
+            matches!(
+                types.peel_access_marker(param.ty).0,
+                Some(AccessMarker::Ref | AccessMarker::Mut)
+            ) || codegen.param_is_inferred_borrow(param.def_id, param.ty)
+        })
+        .count()
+        + usize::from(has_receiver)
+        <= 1
     {
         return Ok(None);
     }
