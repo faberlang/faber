@@ -1,5 +1,9 @@
 use super::*;
 
+#[cfg(test)]
+#[path = "mutable_borrowed_locals_test.rs"]
+mod tests;
+
 pub(super) type MutableBorrowedLocalFacts = (
     FxHashSet<DefId>,
     FxHashMap<DefId, DefId>,
@@ -365,21 +369,26 @@ pub(super) fn collect_mutable_borrowed_locals(
                     if let Some(local) = root {
                         self.receivers.insert(local);
                     }
+                    // Imported genus methods have no local HIR declaration.
+                    // Use the same receiver fact as method emission.
                     let mut_self = crate::expr::call::generic_receiver_method_mutates(
                         self.interner.resolve(*method),
-                    ) || self.codegen.types.is_some_and(|types| {
-                        crate::decl::genus_method_takes_mut_self(
-                            self.codegen,
-                            types,
-                            receiver,
-                            *method,
-                        ) || crate::decl::contract_call_takes_mut_self(
-                            self.codegen,
-                            types,
-                            receiver,
-                            *method,
-                        )
-                    });
+                    ) || self
+                        .codegen
+                        .imported_method_takes_mut_self(receiver, *method)
+                        || self.codegen.types.is_some_and(|types| {
+                            crate::decl::genus_method_takes_mut_self(
+                                self.codegen,
+                                types,
+                                receiver,
+                                *method,
+                            ) || crate::decl::contract_call_takes_mut_self(
+                                self.codegen,
+                                types,
+                                receiver,
+                                *method,
+                            )
+                        });
                     if let Some(local) = root
                         && mut_self
                     {
