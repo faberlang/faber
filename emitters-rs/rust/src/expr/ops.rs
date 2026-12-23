@@ -3939,7 +3939,7 @@ pub(super) fn generate_assign_expr_with_emitter(
                 index,
                 key_ty,
                 value.id,
-                |emitter| emitter.expr_as_type(value, value_ty),
+                |emitter| super::call::write_collection_insert_arg(emitter, value, value_ty),
             );
         }
         // WHY: tensor bracket assignment (`grid[idx] ← v`) is the FATAL index

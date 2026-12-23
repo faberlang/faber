@@ -46,6 +46,7 @@ pub(super) use args::generate_direct_call_args_with_optional_params;
 pub(crate) use args::path_value_clones_on_transfer;
 pub(in crate::expr) use intrinsics::ieee_extremum_body;
 pub(super) use intrinsics::tabula_insert_clones_owned_path;
+pub(super) use intrinsics::write_collection_insert_arg;
 pub(crate) use intrinsics::write_list_i64_arg;
 pub(crate) use intrinsics::write_shape_dimension_i64;
 pub(crate) use intrinsics::write_shape_dimension_i64_with;
