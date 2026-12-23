@@ -107,7 +107,7 @@ fn write_match_expr(
         && catch.is_none()
         && body_mode == ArmBody::Stored
         && arms.iter().all(|arm| arm_body_terminates(&arm.body));
-    let borrow_scrutinee = match_reuses_enum_path(scrutinees, arms, emitter.types);
+    let borrow_scrutinee = match_reuses_enum_path(scrutinees, arms, catch, emitter.types);
     emitter.writer.write("match ");
     if borrow_scrutinee {
         emitter.writer.write("&");
@@ -419,6 +419,7 @@ fn generate_match_scrutinee_with_emitter(
 fn match_reuses_enum_path(
     scrutinees: &[HirExpression],
     arms: &[HirMatchArm],
+    catch: Option<&HirCatch>,
     types: &TypeTable,
 ) -> bool {
     let [scrutinee] = scrutinees else {
@@ -443,6 +444,34 @@ fn match_reuses_enum_path(
         fn visit_expr(&mut self, expr: &HirExpression) {
             if matches!(expr.kind, HirExpressionKind::Path(def) if def == self.subject) {
                 self.found = true;
+            } else if let HirExpressionKind::Assign(target, value) = &expr.kind {
+                // Rebinding the whole subject does not read its old value.
+                if !matches!(target.kind, HirExpressionKind::Path(_)) {
+                    self.visit_expr(target);
+                }
+                self.visit_expr(value);
+            } else if let HirExpressionKind::ConversionAssign {
+                target,
+                source,
+                recovery,
+                ..
+            } = &expr.kind
+            {
+                if !matches!(target.kind, HirExpressionKind::Path(_)) {
+                    self.visit_expr(target);
+                }
+                self.visit_expr(source);
+                if let Some(recovery) = recovery {
+                    self.visit_expr(recovery);
+                }
+            } else if let HirExpressionKind::ShapedConversionAssign(assignment) = &expr.kind {
+                if !matches!(assignment.target.kind, HirExpressionKind::Path(_)) {
+                    self.visit_expr(&assignment.target);
+                }
+                self.visit_expr(&assignment.source);
+                if let Some(recovery) = &assignment.recovery {
+                    self.visit_expr(recovery);
+                }
             } else if !self.found {
                 walk_expr(self, expr);
             }
@@ -454,6 +483,9 @@ fn match_reuses_enum_path(
     };
     for arm in arms {
         uses.visit_expr(&arm.body);
+    }
+    if let Some(catch) = catch {
+        uses.visit_cape(catch);
     }
     uses.found
 }

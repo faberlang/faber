@@ -45,9 +45,37 @@ fn pretty(Node node) → string {
         case _ then return compact(node)
     }
 }
+fn replace(Node node) → signed {
+    mut Node local ← node
+    match local {
+        case List let items {
+            local ← variant Atom { text ← "new" }
+            return items.length()
+        }
+        case _ then return 0
+    }
+}
+fn via_catch(Node node) → string {
+    do {
+        match node {
+            case List let items {
+                if items.length() ≡ 0 then throw "empty"
+                return "ok"
+            }
+            case _ then return "other"
+        }
+    }
+    catch err {
+        let _ ? ← err
+        return compact(node)
+    }
+}
 main {
     assert pretty(variant List { items ← ["a", "b"] }) ≡ "2ab"
     assert pretty(variant Atom { text ← "x" }) ≡ "x"
+    assert replace(variant List { items ← ["a", "b"] }) ≡ 2
+    assert via_catch(variant List { items ← [] }) ≡ "0"
+    assert via_catch(variant List { items ← ["a"] }) ≡ "ok"
 }
 "#,
     )
@@ -66,6 +94,19 @@ main {
     let code = emit_rust_document(&hir).expect("emit Rust").code;
     let binary = build_rust_document(&hir).expect("build emitted Rust");
     assert!(code.contains("match &p_node"), "{code}");
+    let replace = code
+        .split("fn replace(")
+        .nth(1)
+        .expect("replace function")
+        .split("fn via_catch(")
+        .next()
+        .expect("replace body");
+    assert!(!replace.contains("match &"), "{replace}");
+    let via_catch = code
+        .split("fn via_catch(")
+        .nth(1)
+        .expect("handler function");
+    assert!(via_catch.contains("match &p_node"), "{via_catch}");
     let path = dir.path().join("match_payload");
     std::fs::write(&path, binary.bytes).expect("write binary");
     #[cfg(unix)]
