@@ -824,7 +824,7 @@ pub(super) fn generate_scribe_expr_with_emitter(
     Ok(())
 }
 
-/// True when `arg` is a `Path` to an option-storing parameter. Rust storage is
+/// True when `arg` is a narrowed `Path` with option-shaped storage. Rust parameter storage is
 /// `Option<&mut T>` (`in`), `Option<&T>` (`de`), or `Option<T>` (owned) for
 /// `sponte` optional params; nullable-TYPE params (non-`sponte`, declared
 /// `Option<T>`) store `&mut Option<T>` (`in`) / `&Option<T>` (`de`) /
@@ -837,13 +837,10 @@ pub(super) fn generate_scribe_expr_with_emitter(
 /// `Option<T>` type for nullable-TYPE params), applied via
 /// `narrowed_use_requires_option_unwrap` so the display arms stay aligned
 /// with the other narrowed-use seams instead of duplicating the check.
-fn option_storing_param(arg: &HirExpression, emitter: &ExprEmitter<'_, '_>) -> Option<DefId> {
+fn option_storing_binding(arg: &HirExpression, emitter: &ExprEmitter<'_, '_>) -> Option<DefId> {
     let HirExpressionKind::Path(def_id) = &arg.kind else {
         return None;
     };
-    if !emitter.codegen.binding_is_parameter(*def_id) {
-        return None;
-    }
     narrowed_use_requires_option_unwrap(emitter, arg).then_some(*def_id)
 }
 
@@ -857,7 +854,7 @@ fn borrowed_param_mode(codegen: &RustCodegen<'_>, def_id: DefId) -> bool {
     )
 }
 
-/// Emit the receiver for a format/display argument. Option-storing parameters
+/// Emit the receiver for a format/display argument. Option-storing bindings
 /// unwrap to the inner value — a `&mut T` reborrow for optional `in` storage
 /// (`Option<&mut T>`) and nullable-type `in` storage (`&mut Option<T>`), a
 /// clone unwrap for `de`/owned storage (see
@@ -871,7 +868,7 @@ fn write_format_arg_receiver(
     arg: &HirExpression,
     deref_borrowed: bool,
 ) -> Result<(), CodegenError> {
-    let Some(def_id) = option_storing_param(arg, emitter) else {
+    let Some(def_id) = option_storing_binding(arg, emitter) else {
         emitter.expr(arg)?;
         return Ok(());
     };
@@ -1158,8 +1155,8 @@ fn generate_format_arg_expr(
             emitter.writer.write(").clone())");
             write_token_call_close(emitter)?;
         }
-        None if option_storing_param(arg, emitter).is_some() => {
-            // Option-storing params keep their non-null core as the HIR
+        None if option_storing_binding(arg, emitter).is_some() => {
+            // Option-storing bindings keep their non-null core as the HIR
             // type, so a non-display interpolation reaches this arm with
             // `Option<&mut T>` / `Option<&T>` / `Option<T>` storage. Optional
             // `in` storage (`Option<&mut T>`) has no `Clone` bound; the

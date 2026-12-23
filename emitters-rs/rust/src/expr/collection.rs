@@ -498,6 +498,16 @@ fn write_struct_value_expr(
     value: &HirExpression,
     struct_ty: Option<TypeId>,
 ) -> Result<(), CodegenError> {
+    if emitter
+        .codegen
+        .struct_field_info(def_id, name)
+        .is_some_and(|field| {
+            !type_id_is_option(field.ty, emitter.types)
+                && super::narrowed_use_requires_option_unwrap(emitter, value)
+        })
+    {
+        return emitter.generate_narrowed_use(value);
+    }
     if let HirExpressionKind::Literal(HirLiteral::Int(value)) = value.kind
         && struct_field_value_is_float(emitter.codegen, def_id, name, emitter.types)
     {
