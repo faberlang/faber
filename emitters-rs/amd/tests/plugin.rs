@@ -1,9 +1,11 @@
+use faber_emitter_api::{
+    AmdOutputMode, EmitterError, EmitterOptions, EmitterPayload, EmitterRequest, InProcessEmitter,
+    OutputFormat,
+};
 use radix_kir::build::{KernelBuilder, ProgramBuilder, expr};
 use radix_kir::param::Access;
 use radix_kir::printer::Printer;
 use radix_kir::{KernelTier, Launch, ScalarType, Size, Target};
-use std::io::Write;
-use std::process::{Command, Stdio};
 
 fn fixture() -> (String, radix_kir::Program, Target) {
     let target = Target::amdgcn_gfx942();
@@ -22,21 +24,8 @@ fn fixture() -> (String, radix_kir::Program, Target) {
     (doc, program, target)
 }
 
-fn run(args: &[&str], input: &str) -> std::process::Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-emit-amd"))
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    child.wait_with_output().unwrap()
+fn run_emit(input: &str, options: EmitterOptions) -> Result<EmitterPayload, EmitterError> {
+    faber_emit_amd::PLUGIN.execute(EmitterRequest::emit_document(input).with_options(options))
 }
 
 #[test]
@@ -48,33 +37,37 @@ fn llvm_and_direct_cli_match_snapshot_printers() {
     let direct = radix_amd_gfx942::AmdDirectPrinter::gfx942()
         .print(&program, &target)
         .unwrap();
-    let output = run(&["emit"], &doc);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = run_emit(&doc, EmitterOptions::default()).unwrap();
     assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.bytes).unwrap(),
         llvm.artifact.text().unwrap()
     );
-    let output = run(&["emit", "--direct"], &doc);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = run_emit(
+        &doc,
+        EmitterOptions {
+            amd_mode: Some(AmdOutputMode::Direct),
+            ..EmitterOptions::default()
+        },
+    )
+    .unwrap();
     let radix_kir::Artifact::Bytes(expected) = direct.artifact else {
         panic!("expected bytes")
     };
-    assert_eq!(output.stdout, expected);
-    assert!(output.stdout.starts_with(b"\x7fELF"));
+    assert_eq!(output.bytes, expected);
+    assert!(output.bytes.starts_with(b"\x7fELF"));
     let llvm_record = radix_kir::DispatchRecord::new(&program, &llvm).unwrap();
     let direct = faber_emit_amd::document::emit_direct_document(&doc).unwrap();
     assert_eq!(direct[0].dispatch, llvm_record);
-    let output = run(&["emit", "--direct", "--json"], &doc);
-    assert!(output.status.success());
-    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let output = run_emit(
+        &doc,
+        EmitterOptions {
+            amd_mode: Some(AmdOutputMode::Direct),
+            output_format: OutputFormat::Json,
+            ..EmitterOptions::default()
+        },
+    )
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&output.bytes).unwrap();
     assert_eq!(json[0]["hsaco"], serde_json::to_value(&expected).unwrap());
     assert_eq!(
         json[0]["dispatch"],
@@ -84,18 +77,16 @@ fn llvm_and_direct_cli_match_snapshot_printers() {
 
 #[test]
 fn malformed_input_refuses_with_no_output() {
-    let output = run(&["emit"], "+++ sexp kir\n(kir bad)");
-    assert_eq!(output.status.code(), Some(65));
-    assert_eq!(output.stdout, Vec::<u8>::new());
-    let refusal: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    let err = run_emit("+++ sexp kir\n(kir bad)", EmitterOptions::default()).unwrap_err();
+    assert_eq!(err.status(), 65);
+    let refusal: serde_json::Value = serde_json::from_slice(&err.to_stderr_bytes()).unwrap();
     assert_eq!(refusal["target"], "amd");
 }
 
 #[test]
 fn capabilities_describe_snapshot_profile() {
-    let output = run(&["capabilities"], "");
-    assert!(output.status.success());
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let json = faber_emit_amd::PLUGIN.capabilities_json().unwrap();
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(value["target"], "amd");
     assert_eq!(value["kir_target"], "amdgcn-gfx942");
     assert_eq!(
@@ -112,16 +103,16 @@ fn multiple_programs_require_json_for_artifacts() {
         (program, target),
     ])
     .unwrap();
-    let refused = run(&["emit"], &doc);
-    assert!(!refused.status.success());
-    assert_eq!(refused.stdout, Vec::<u8>::new());
-    let output = run(&["emit", "--json"], &doc);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(run_emit(&doc, EmitterOptions::default()).is_err());
+    let output = run_emit(
+        &doc,
+        EmitterOptions {
+            output_format: OutputFormat::Json,
+            ..EmitterOptions::default()
+        },
+    )
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&output.bytes).unwrap();
     assert_eq!(json.as_array().unwrap().len(), 2);
     assert!(
         json[0]["llvm_ir"]
@@ -146,10 +137,17 @@ fn direct_mode_refusals_report_not_yet_category_and_feature() {
         Launch::linear(Size::lit(64), Size::lit(1)),
     );
     let doc = radix_kir::program_codec::encode_program(&pb.build(), &target).unwrap();
-    let output = run(&["emit", "--direct", "--json"], &doc);
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    let refusal: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    let err = run_emit(
+        &doc,
+        EmitterOptions {
+            amd_mode: Some(AmdOutputMode::Direct),
+            output_format: OutputFormat::Json,
+            ..EmitterOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.status(), 2);
+    let refusal: serde_json::Value = serde_json::from_slice(&err.to_stderr_bytes()).unwrap();
     assert_eq!(refusal["kind"], "target_refusal");
     assert_eq!(refusal["category"], "not_yet");
     assert_eq!(refusal["target"], "amd");
@@ -168,10 +166,17 @@ fn direct_mode_refusals_report_not_yet_category_and_feature() {
         Launch::linear(Size::lit(64), Size::lit(1)),
     );
     let doc = radix_kir::program_codec::encode_program(&pb.build(), &target).unwrap();
-    let output = run(&["emit", "--direct", "--json"], &doc);
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    let refusal: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    let err = run_emit(
+        &doc,
+        EmitterOptions {
+            amd_mode: Some(AmdOutputMode::Direct),
+            output_format: OutputFormat::Json,
+            ..EmitterOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.status(), 2);
+    let refusal: serde_json::Value = serde_json::from_slice(&err.to_stderr_bytes()).unwrap();
     assert_eq!(refusal["kind"], "target_refusal");
     assert_eq!(refusal["category"], "not_yet");
     let shape = refusal["shape"].as_str().unwrap();
@@ -181,10 +186,25 @@ fn direct_mode_refusals_report_not_yet_category_and_feature() {
 
 #[test]
 fn hsaco_json_flag_combination_is_accepted_and_invalid_combos_refused() {
-    let invalid = run(&["emit", "--hsaco", "--direct"], "+++ sexp kir\n(kir bad)");
-    assert_eq!(invalid.status.code(), Some(64));
+    let invalid = run_emit(
+        "+++ sexp kir\n(kir bad)",
+        EmitterOptions {
+            amd_mode: Some(AmdOutputMode::Hsaco),
+            output_format: OutputFormat::Kir,
+            ..EmitterOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(invalid.status(), 64);
 
-    let bad_kir = run(&["emit", "--hsaco", "--json"], "+++ sexp kir\n(kir bad)");
-    assert_eq!(bad_kir.status.code(), Some(65));
-    assert!(bad_kir.stdout.is_empty());
+    let bad_kir = run_emit(
+        "+++ sexp kir\n(kir bad)",
+        EmitterOptions {
+            amd_mode: Some(AmdOutputMode::Hsaco),
+            output_format: OutputFormat::Json,
+            ..EmitterOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(bad_kir.status(), 65);
 }

@@ -149,50 +149,66 @@ mod protocol {
         metrics.emit_processes = metrics.emit_processes.saturating_add(1);
         metrics.record_batch_size(batch_size);
         let _timer = crate::receipt::PhaseTimer::start(&mut metrics.child_invoke_ns);
-        let mut args = vec!["emit".to_owned()];
-        if json {
-            args.push("--json".to_owned());
-        }
-        let (success, status_label, stdout, stderr, written) =
-            if let Some(emitter) = faber_emitter_protocol::in_process_emitter(path) {
-                let out = faber_emitter_protocol::faber_emitter_api::invoke_bytes(
-                    emitter,
-                    &args,
-                    document.as_bytes(),
-                );
-                (
-                    out.success(),
-                    format!("exit status: {}", out.status),
-                    out.stdout,
-                    out.stderr,
-                    Ok(()),
-                )
-            } else {
-                let mut cmd = Command::new(path);
-                cmd.args(&args);
-                let mut child = cmd
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .map_err(|e| RawInvokeError::Capability(e.to_string()))?;
-                let mut pipe = child.stdin.take().ok_or_else(|| {
-                    RawInvokeError::Capability("CUDA emitter stdin unavailable".into())
-                })?;
-                let writer = std::thread::spawn(move || pipe.write_all(document.as_bytes()));
-                let output = child.wait_with_output();
-                let written = writer.join().map_err(|_| {
-                    RawInvokeError::Capability("CUDA emitter stdin writer panicked".into())
-                })?;
-                let output = output.map_err(|e| RawInvokeError::Capability(e.to_string()))?;
-                (
-                    output.status.success(),
-                    output.status.to_string(),
-                    output.stdout,
-                    output.stderr,
-                    written,
-                )
+        let (success, status_label, stdout, stderr, written) = if let Some(emitter) =
+            faber_emitter_protocol::in_process_emitter(path)
+        {
+            let options = faber_emitter_protocol::faber_emitter_api::EmitterOptions {
+                output_format: if json {
+                    faber_emitter_protocol::faber_emitter_api::OutputFormat::Json
+                } else {
+                    faber_emitter_protocol::faber_emitter_api::OutputFormat::Default
+                },
+                ..faber_emitter_protocol::faber_emitter_api::EmitterOptions::default()
             };
+            let request =
+                faber_emitter_protocol::faber_emitter_api::EmitterRequest::emit_document(&document)
+                    .with_options(options);
+            match emitter.execute(request) {
+                Ok(payload) => (
+                    true,
+                    "exit status: 0".to_owned(),
+                    payload.bytes,
+                    Vec::new(),
+                    Ok(()),
+                ),
+                Err(err) => (
+                    false,
+                    format!("exit status: {}", err.status()),
+                    Vec::new(),
+                    err.to_stderr_bytes(),
+                    Ok(()),
+                ),
+            }
+        } else {
+            let mut args = vec!["emit".to_owned()];
+            if json {
+                args.push("--json".to_owned());
+            }
+            let mut cmd = Command::new(path);
+            cmd.args(&args);
+            let mut child = cmd
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .map_err(|e| RawInvokeError::Capability(e.to_string()))?;
+            let mut pipe = child.stdin.take().ok_or_else(|| {
+                RawInvokeError::Capability("CUDA emitter stdin unavailable".into())
+            })?;
+            let writer = std::thread::spawn(move || pipe.write_all(document.as_bytes()));
+            let output = child.wait_with_output();
+            let written = writer.join().map_err(|_| {
+                RawInvokeError::Capability("CUDA emitter stdin writer panicked".into())
+            })?;
+            let output = output.map_err(|e| RawInvokeError::Capability(e.to_string()))?;
+            (
+                output.status.success(),
+                output.status.to_string(),
+                output.stdout,
+                output.stderr,
+                written,
+            )
+        };
         let refused = render_plugin_stderr(&stderr)
             .map_err(|e| RawInvokeError::InvalidResponse(e.to_string()))?;
         if refused || !success {

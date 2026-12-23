@@ -29,10 +29,6 @@ tempfile = "3"
 name = "faber_emit_c"
 path = "src/lib.rs"
 
-[[bin]]
-name = "faber-emit-c"
-path = "src/main.rs"
-
 [features]
 private-tests = []
 

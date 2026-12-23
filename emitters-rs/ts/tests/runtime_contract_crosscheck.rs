@@ -1,31 +1,16 @@
 //! Cross-check `faber-emit-ts` emitted runtime helpers and embedded `@faber/runtime`
 //! against `radix-runtime-contract`.
 
-use std::io::Write;
-use std::process::{Command, Stdio};
+use faber_emitter_api::{EmitterRequest, InProcessEmitter};
 
 #[test]
 fn emitted_ts_carries_every_registered_fault_code() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-emit-ts"))
-        .arg("emit")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn faber-emit-ts");
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(include_bytes!("portable/float-param.hir"))
-        .unwrap();
-    let out = child.wait_with_output().expect("wait faber-emit-ts");
-    assert!(
-        out.status.success(),
-        "emit failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let emitted = String::from_utf8(out.stdout).expect("utf-8 output");
+    let out = faber_emit_ts::PLUGIN
+        .execute(EmitterRequest::emit_document(include_str!(
+            "portable/float-param.hir"
+        )))
+        .expect("emit faber-emit-ts");
+    let emitted = String::from_utf8(out.bytes).expect("utf-8 output");
 
     let mut missing = Vec::new();
     for entry in radix_runtime_contract::fault_codes::FAULT_CODES {

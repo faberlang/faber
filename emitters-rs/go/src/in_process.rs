@@ -1,10 +1,9 @@
-//! In-process `faber-emit-go` HIR emitter plugin implementation.
+//! In-process `faber-emit-go` HIR emitter library implementation.
 
-use std::fs;
-use std::io::{self, Read};
-use std::path::Path;
-
-use faber_emitter_api::{InProcessEmitter, PluginOutput};
+use faber_emitter_api::{
+    EmitterError, EmitterInput, EmitterPayload, EmitterRefusal, EmitterRequest, EmitterVerb,
+    InProcessEmitter, OutputFormat,
+};
 use serde::Serialize;
 
 use crate::document::{EmitError, emit_go_document};
@@ -21,8 +20,19 @@ impl InProcessEmitter for Emitter {
         "go"
     }
 
-    fn invoke(&self, args: &[String], stdin: &mut dyn Read) -> PluginOutput {
-        run(args, stdin)
+    fn capabilities_json(&self) -> Result<String, EmitterError> {
+        Ok(capabilities_json())
+    }
+
+    fn execute(&self, request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+        match request.verb {
+            EmitterVerb::Emit => run_emit(request),
+            EmitterVerb::Build => run_build(request),
+            EmitterVerb::BuildFiles => Err(refusal_error(
+                &Refusal::usage("`go` emitter does not support `build-files`"),
+                EXIT_USAGE,
+            )),
+        }
     }
 }
 
@@ -32,218 +42,81 @@ struct JsonEmitOutput {
     code: String,
 }
 
-fn refuse(refusal: &Refusal, code: u8) -> PluginOutput {
-    let mut line = refusal.to_json_line();
-    line.push('\n');
-    PluginOutput::err(i32::from(code), line.into_bytes())
+fn refusal_error(refusal: &Refusal, status: u8) -> EmitterError {
+    EmitterError::Refusal(EmitterRefusal {
+        status,
+        kind: refusal.kind.to_owned(),
+        category: refusal.category.clone(),
+        issue: refusal.issue.clone(),
+        target: refusal.target.to_owned(),
+        shape: refusal.shape.clone(),
+        message: refusal.message.clone(),
+    })
 }
 
-fn emit_error_code(error: &EmitError) -> u8 {
-    match error {
+fn emit_error(error: &EmitError) -> EmitterError {
+    let status = match error {
         EmitError::Document(_) => EXIT_DATA_ERROR,
         EmitError::Codegen(_) => EXIT_TARGET_REFUSAL,
-    }
-}
-
-fn read_input(path: &str, stdin: &mut dyn Read) -> io::Result<String> {
-    if path == "-" {
-        let mut buf = String::new();
-        stdin.read_to_string(&mut buf)?;
-        Ok(buf)
-    } else {
-        fs::read_to_string(path)
-    }
-}
-
-fn finish_text(output: Option<&str>, text: String) -> PluginOutput {
-    match output {
-        Some(path) if path != "-" => match fs::write(path, text) {
-            Ok(()) => PluginOutput::ok(Vec::new()),
-            Err(err) => refuse(
-                &Refusal::io(format!("failed to write output: {err}")),
-                EXIT_IO_ERROR,
-            ),
-        },
-        _ => PluginOutput::ok(text.into_bytes()),
-    }
-}
-
-fn run_emit(args: &[String], stdin: &mut dyn Read) -> PluginOutput {
-    let mut input: Option<&str> = None;
-    let mut output: Option<&str> = None;
-    let mut as_json = false;
-
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "-o" | "--output" => {
-                i += 1;
-                if i >= args.len() {
-                    return refuse(
-                        &Refusal::usage("missing path after `-o` / `--output`"),
-                        EXIT_USAGE,
-                    );
-                }
-                output = Some(&args[i]);
-            }
-            "--json" => as_json = true,
-            arg => {
-                if input.is_some() {
-                    return refuse(
-                        &Refusal::usage(format!("unexpected argument `{arg}`")),
-                        EXIT_USAGE,
-                    );
-                }
-                input = Some(arg);
-            }
-        }
-        i += 1;
-    }
-
-    let input_path = input.unwrap_or("-");
-    let emitted = if input_path != "-" && Path::new(input_path).is_dir() {
-        crate::package::emit_package(Path::new(input_path))
-    } else {
-        match read_input(input_path, stdin) {
-            Ok(text) => emit_go_document(&text),
-            Err(err) => {
-                return refuse(
-                    &Refusal::io(format!("failed to read `{input_path}`: {err}")),
-                    EXIT_IO_ERROR,
-                );
-            }
-        }
     };
-    let emitted = match emitted {
-        Ok(out) => out,
-        Err(err) => {
-            let (refusal, _) = Refusal::from_emit_error(&err);
-            return refuse(&refusal, emit_error_code(&err));
-        }
-    };
+    let (refusal, _) = Refusal::from_emit_error(error);
+    refusal_error(&refusal, status)
+}
 
-    let rendered = if as_json {
-        let payload = JsonEmitOutput {
-            target: "go",
-            code: emitted.code,
-        };
-        match serde_json::to_string_pretty(&payload) {
-            Ok(text) => format!("{text}\n"),
-            Err(err) => {
-                return refuse(
+fn run_emit(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+    let emitted = match request.input {
+        EmitterInput::Document(doc) => emit_go_document(doc),
+        EmitterInput::PackageDir(dir) => crate::package::emit_package(dir),
+    }
+    .map_err(|err| emit_error(&err))?;
+
+    let rendered = match request.options.output_format {
+        OutputFormat::Json => {
+            let payload = JsonEmitOutput {
+                target: "go",
+                code: emitted.code,
+            };
+            let text = serde_json::to_string_pretty(&payload).map_err(|err| {
+                refusal_error(
                     &Refusal::io(format!("failed to serialize output: {err}")),
                     EXIT_IO_ERROR,
-                );
-            }
+                )
+            })?;
+            format!("{text}\n")
         }
-    } else {
-        emitted.code
-    };
-
-    finish_text(output, rendered)
-}
-
-fn run_build(args: &[String], stdin: &mut dyn Read) -> PluginOutput {
-    let mut input = "-";
-    let mut output = None;
-    let mut seen_input = false;
-    let mut iter = args.iter();
-    while let Some(arg) = iter.next() {
-        if arg == "-o" || arg == "--output" {
-            let Some(path) = iter.next() else {
-                return refuse(&Refusal::usage("missing output path"), EXIT_USAGE);
-            };
-            output = Some(path.as_str());
-        } else if !seen_input {
-            input = arg;
-            seen_input = true;
-        } else {
-            return refuse(
-                &Refusal::usage(format!("unexpected argument `{arg}`")),
+        OutputFormat::Default => emitted.code,
+        other => {
+            return Err(refusal_error(
+                &Refusal::usage(format!("unsupported output format `{other:?}` for `go`")),
                 EXIT_USAGE,
-            );
-        }
-    }
-    let bytes = if input != "-" && Path::new(input).is_dir() {
-        let plan = match crate::package::emit_package_plan(Path::new(input)) {
-            Ok(plan) => plan,
-            Err(e) => {
-                let (refusal, _) = Refusal::from_emit_error(&e);
-                return refuse(&refusal, emit_error_code(&e));
-            }
-        };
-        match crate::build::build_modules(&plan.entry_code, &plan.modules) {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                return refuse(
-                    &Refusal::build("go_build_failed", "build", e),
-                    EXIT_BUILD_ERROR,
-                );
-            }
-        }
-    } else {
-        let text = match read_input(input, stdin) {
-            Ok(text) => text,
-            Err(e) => return refuse(&Refusal::io(e.to_string()), EXIT_IO_ERROR),
-        };
-        let emitted = match emit_go_document(&text) {
-            Ok(out) => out,
-            Err(e) => {
-                let (refusal, _) = Refusal::from_emit_error(&e);
-                return refuse(&refusal, emit_error_code(&e));
-            }
-        };
-        match crate::build::build(&emitted.code) {
-            Ok(bytes) => bytes,
-            Err(e) => {
-                return refuse(
-                    &Refusal::build("go_build_failed", "build", e),
-                    EXIT_BUILD_ERROR,
-                );
-            }
+            ));
         }
     };
-    match output {
-        Some(path) if path != "-" => {
-            if let Err(e) = fs::write(path, &bytes) {
-                return refuse(&Refusal::io(e.to_string()), EXIT_IO_ERROR);
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                if let Err(e) = fs::set_permissions(path, fs::Permissions::from_mode(0o755)) {
-                    return refuse(&Refusal::io(e.to_string()), EXIT_IO_ERROR);
-                }
-            }
-            PluginOutput::ok(Vec::new())
-        }
-        _ => PluginOutput::ok(bytes),
-    }
+
+    Ok(EmitterPayload::text(rendered))
 }
 
-fn run(args: &[String], stdin: &mut dyn Read) -> PluginOutput {
-    let Some(cmd) = args.first().map(String::as_str) else {
-        return refuse(
-            &Refusal::usage(
-                "usage: faber-emit-go <capabilities | emit [path|dir|-] [-o path] [--json] | build [path|dir|-] [-o path]>",
-            ),
-            EXIT_USAGE,
-        );
+fn run_build(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+    let bytes = match request.input {
+        EmitterInput::PackageDir(dir) => {
+            let plan = crate::package::emit_package_plan(dir).map_err(|err| emit_error(&err))?;
+            crate::build::build_modules(&plan.entry_code, &plan.modules).map_err(|e| {
+                refusal_error(
+                    &Refusal::build("go_build_failed", "build", e),
+                    EXIT_BUILD_ERROR,
+                )
+            })?
+        }
+        EmitterInput::Document(doc) => {
+            let emitted = emit_go_document(doc).map_err(|err| emit_error(&err))?;
+            crate::build::build(&emitted.code).map_err(|e| {
+                refusal_error(
+                    &Refusal::build("go_build_failed", "build", e),
+                    EXIT_BUILD_ERROR,
+                )
+            })?
+        }
     };
 
-    match cmd {
-        "capabilities" | "--capabilities" => {
-            let mut json = capabilities_json();
-            json.push('\n');
-            PluginOutput::ok(json.into_bytes())
-        }
-        "emit" => run_emit(&args[1..], stdin),
-        "build" => run_build(&args[1..], stdin),
-        other => refuse(
-            &Refusal::usage(format!(
-                "unknown subcommand `{other}`; expected `capabilities`, `emit`, or `build`"
-            )),
-            EXIT_USAGE,
-        ),
-    }
+    Ok(EmitterPayload::executable(bytes))
 }

@@ -433,24 +433,15 @@ fn builds_and_runs_uninitialized_mut_locals_of_generated_types() {
     );
 
     let dir = tempfile::tempdir().expect("tempdir for issue-18 build");
-    let hir_path = dir.path().join("issue18.hir");
     let bin_path = dir.path().join("issue18-bin");
-    std::fs::write(&hir_path, &hir).expect("write HIR");
-
-    let build = Command::new(env!("CARGO_BIN_EXE_faber-emit-rust"))
-        .args(["build"])
-        .arg(&hir_path)
-        .args(["-o"])
-        .arg(&bin_path)
-        .output()
-        .expect("run faber-emit-rust build");
-    assert!(
-        build.status.success(),
-        "faber-emit-rust build failed ({}):\nstdout: {}\nstderr: {}",
-        build.status,
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
+    let built = faber_emit_rust::build::build_rust_document(&hir).expect("build issue-18 binary");
+    std::fs::write(&bin_path, &built.bytes).expect("write built binary");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod built binary");
+    }
 
     let run = Command::new(&bin_path)
         .output()
@@ -500,25 +491,9 @@ fn keeps_runtime_free_uninitialized_locals_on_default() {
     );
     assert!(!emitted.code.contains("faber::"), "{}", emitted.code);
 
-    let dir = tempfile::tempdir().expect("tempdir for runtime-free build");
-    let hir_path = dir.path().join("runtime-free.hir");
-    let out_path = dir.path().join("libruntime_free.rlib");
-    std::fs::write(&hir_path, &hir).expect("write HIR");
-
-    let build = Command::new(env!("CARGO_BIN_EXE_faber-emit-rust"))
-        .args(["build"])
-        .arg(&hir_path)
-        .args(["-o"])
-        .arg(&out_path)
-        .output()
-        .expect("run faber-emit-rust build");
-    assert!(
-        build.status.success(),
-        "runtime-free build failed ({}):\nstdout: {}\nstderr: {}",
-        build.status,
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
+    let built =
+        faber_emit_rust::build::build_rust_document(&hir).expect("runtime-free build succeeds");
+    assert!(!built.bytes.is_empty());
 }
 
 #[test]
@@ -606,23 +581,15 @@ fn lowers_and_runs_typed_handled_character_conversion() {
     assert!(out.code.contains("ConversioFault::Failed"), "{}", out.code);
 
     let dir = tempfile::tempdir().expect("tempdir for build");
-    let hir_path = dir.path().join("case.hir");
     let bin_path = dir.path().join("case-bin");
-    std::fs::write(&hir_path, &hir).expect("write HIR");
-    let stdin = std::fs::File::open(&hir_path).expect("open HIR");
-    let build = Command::new(env!("CARGO_BIN_EXE_faber-emit-rust"))
-        .args(["build", "-o"])
-        .arg(&bin_path)
-        .stdin(stdin)
-        .output()
-        .expect("run faber-emit-rust build");
-    assert!(
-        build.status.success(),
-        "faber-emit-rust build failed ({}): {}\n{}",
-        build.status,
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
+    let built = faber_emit_rust::build::build_rust_document(&hir).expect("build case binary");
+    std::fs::write(&bin_path, &built.bytes).expect("write built binary");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod built binary");
+    }
     let run = Command::new(&bin_path)
         .output()
         .expect("run compiled binary");
@@ -2060,24 +2027,15 @@ main args argv {
     );
 
     let dir = tempfile::tempdir().expect("tempdir for issue-25 build");
-    let hir_path = dir.path().join("issue25.hir");
     let bin_path = dir.path().join("issue25-bin");
-    std::fs::write(&hir_path, &hir).expect("write HIR");
-
-    let build = Command::new(env!("CARGO_BIN_EXE_faber-emit-rust"))
-        .args(["build"])
-        .arg(&hir_path)
-        .args(["-o"])
-        .arg(&bin_path)
-        .output()
-        .expect("run faber-emit-rust build");
-    assert!(
-        build.status.success(),
-        "faber-emit-rust build failed ({}):\nstdout: {}\nstderr: {}",
-        build.status,
-        String::from_utf8_lossy(&build.stdout),
-        String::from_utf8_lossy(&build.stderr)
-    );
+    let built = faber_emit_rust::build::build_rust_document(&hir).expect("build issue-25 binary");
+    std::fs::write(&bin_path, &built.bytes).expect("write built binary");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod built binary");
+    }
 
     let ok_run = Command::new(&bin_path)
         .arg("ok")

@@ -1,29 +1,18 @@
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
-fn invoke(args: &[&str], input: &str) -> std::process::Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_faber-emit-c"))
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    child.wait_with_output().unwrap()
+use faber_emitter_api::{
+    EmitterError, EmitterOptions, EmitterPayload, EmitterRequest, InProcessEmitter, OutputFormat,
+};
+
+fn execute(req: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+    faber_emit_c::PLUGIN.execute(req)
 }
 
 #[test]
 fn capabilities_report_hir_contract() {
-    let out = invoke(&["capabilities"], "");
-    assert!(out.status.success());
-    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let json = faber_emit_c::PLUGIN.capabilities_json().unwrap();
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(v["target"], "c");
     assert_eq!(v["schema_versions"]["hir"], radix_hir_fhir::SCHEMA_VERSION);
     assert_eq!(v["supports_package"], true);
@@ -34,42 +23,35 @@ fn capabilities_report_hir_contract() {
 
 #[test]
 fn malformed_hir_is_a_structured_refusal() {
-    let out = invoke(&["emit"], "+++ sexp hir\n(bad)\n");
-    assert_eq!(out.status.code(), Some(65));
-    let v: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    let err = execute(EmitterRequest::emit_document("+++ sexp hir\n(bad)\n")).unwrap_err();
+    assert_eq!(err.status(), 65);
+    let v: serde_json::Value = serde_json::from_slice(&err.to_stderr_bytes()).unwrap();
     assert_eq!(v["kind"], "refusal");
 }
 
 #[test]
 fn c_edges_refuses_synthetic_console_import() {
-    let out = invoke(&["emit"], include_str!("fixtures/c_edges.hir"));
-    assert_eq!(out.status.code(), Some(2));
-    let v: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    let err = execute(EmitterRequest::emit_document(include_str!(
+        "fixtures/c_edges.hir"
+    )))
+    .unwrap_err();
+    assert_eq!(err.status(), 2);
+    let v: serde_json::Value = serde_json::from_slice(&err.to_stderr_bytes()).unwrap();
     assert_eq!(v["kind"], "refusal");
 }
 
 #[test]
 fn empty_program_matches_baseline_and_builds() {
     let input = include_str!("fixtures/empty.hir");
-    let emit = invoke(&["emit"], input);
-    assert!(
-        emit.status.success(),
-        "{}",
-        String::from_utf8_lossy(&emit.stderr)
-    );
+    let emit = execute(EmitterRequest::emit_document(input)).unwrap();
     assert_eq!(
-        String::from_utf8(emit.stdout).unwrap(),
+        String::from_utf8(emit.bytes).unwrap(),
         "int main(void) {\n    return 0;\n}\n"
     );
-    let built = invoke(&["build"], input);
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let built = execute(EmitterRequest::build_document(input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("program");
-    std::fs::write(&path, built.stdout).unwrap();
+    std::fs::write(&path, built.bytes).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -83,22 +65,12 @@ fn empty_program_matches_baseline_and_builds() {
 #[test]
 fn arithmetic_matches_previous_emitter_and_runs() {
     let input = include_str!("fixtures/arithmetic.hir");
-    let emit = invoke(&["emit"], input);
-    assert!(
-        emit.status.success(),
-        "{}",
-        String::from_utf8_lossy(&emit.stderr)
-    );
-    assert_eq!(emit.stdout, include_bytes!("fixtures/arithmetic.c"));
-    let built = invoke(&["build"], input);
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let emit = execute(EmitterRequest::emit_document(input)).unwrap();
+    assert_eq!(emit.bytes, include_bytes!("fixtures/arithmetic.c"));
+    let built = execute(EmitterRequest::build_document(input)).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("program");
-    std::fs::write(&path, built.stdout).unwrap();
+    std::fs::write(&path, built.bytes).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -109,13 +81,16 @@ fn arithmetic_matches_previous_emitter_and_runs() {
 
 #[test]
 fn emit_json_wraps_c_source() {
-    let out = invoke(&["emit", "--json"], include_str!("fixtures/empty.hir"));
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let value: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let out = execute(
+        EmitterRequest::emit_document(include_str!("fixtures/empty.hir")).with_options(
+            EmitterOptions {
+                output_format: OutputFormat::Json,
+                ..EmitterOptions::default()
+            },
+        ),
+    )
+    .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&out.bytes).unwrap();
     assert_eq!(value["target"], "c");
     assert_eq!(value["code"], "int main(void) {\n    return 0;\n}\n");
 }
@@ -123,32 +98,21 @@ fn emit_json_wraps_c_source() {
 #[test]
 fn multi_module_package_emits_builds_and_runs() {
     let pkg_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pkg_two_file");
-    let pkg_str = pkg_dir.to_str().unwrap();
 
-    let emit = Command::new(env!("CARGO_BIN_EXE_faber-emit-c"))
-        .args(["emit", pkg_str])
-        .output()
-        .unwrap();
-    assert!(
-        emit.status.success(),
-        "{}",
-        String::from_utf8_lossy(&emit.stderr)
-    );
-    let code = String::from_utf8(emit.stdout).unwrap();
+    let emit = execute(EmitterRequest::emit_package_dir(&pkg_dir)).unwrap();
+    let code = String::from_utf8(emit.bytes).unwrap();
     assert!(code.contains("/* === main.c === */"), "{code}");
     assert!(code.contains("/* === math.c === */"), "{code}");
 
     let out_dir = tempfile::tempdir().unwrap();
     let binary = out_dir.path().join("twomod");
-    let built = Command::new(env!("CARGO_BIN_EXE_faber-emit-c"))
-        .args(["build", pkg_str, "-o", binary.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(
-        built.status.success(),
-        "{}",
-        String::from_utf8_lossy(&built.stderr)
-    );
+    let built = execute(EmitterRequest::build_package_dir(&pkg_dir)).unwrap();
+    std::fs::write(&binary, &built.bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let run = Command::new(&binary).output().unwrap();
     assert!(
         run.status.success(),

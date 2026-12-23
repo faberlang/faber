@@ -34,10 +34,6 @@ tempfile = "3"
 name = "faber_emit_cuda"
 path = "src/lib.rs"
 
-[[bin]]
-name = "faber-emit-cuda"
-path = "src/main.rs"
-
 [[test]]
 name = "integration"
 path = "tests/main.rs"

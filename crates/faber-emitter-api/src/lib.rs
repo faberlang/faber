@@ -1,66 +1,407 @@
-//! Zero-dependency in-process emitter plugin trait and process-wide registry.
+//! Zero-dependency typed in-process emitter library trait and process-wide registry.
 //!
 //! WHY: Keeps the dependency DAG completely inverted between the `faber` library
 //! (`faber_cli` / `faber-device-runtime`) and individual emitter libraries
-//! (`emitters-rs/*` and future compiled pure-Faber emitters). Neither side depends on
-//! the other; a thin composition binary links any arbitrary subset of emitter crates,
-//! registers them here before entering `faber_cli::run_cli()`, and every emit/build/GPU
-//! call dispatches directly in-process with zero subprocess spawn.
+//! (`emitters-rs/*` and Stage-1-generated `emitters-gen/*`). Neither side depends on
+//! the other; a thin composition binary (`faber-bundle`) links any subset of emitter
+//! crates, registers them here before entering `faber_cli::run_cli()`, and every
+//! capability query, emit, build, and GPU kernel compilation dispatches directly
+//! in-process through typed requests and responses.
 
 use std::collections::BTreeMap;
-use std::io::{self, Read, Write};
-use std::process::ExitCode;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::{OnceLock, PoisonError, RwLock};
 
-/// Result of one in-process emitter plugin invocation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PluginOutput {
-    /// Process-equivalent exit status (`0` on success).
-    pub status: i32,
-    /// Captured standard output bytes.
-    pub stdout: Vec<u8>,
-    /// Captured standard error bytes (including structured JSON refusal records).
-    pub stderr: Vec<u8>,
+/// Operation requested of an in-process emitter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmitterVerb {
+    /// Emit target source or object bytes without invoking an external toolchain.
+    Emit,
+    /// Emit and compile/assemble a runnable or linkable artifact.
+    Build,
+    /// Emit a multi-file package bundle JSON payload (`package_files_v1`).
+    BuildFiles,
 }
 
-impl PluginOutput {
-    /// Construct a successful output with the given `stdout` bytes.
-    pub fn ok(stdout: Vec<u8>) -> Self {
+impl EmitterVerb {
+    /// Canonical verb spelling used in diagnostics and external CLI parity.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Emit => "emit",
+            Self::Build => "build",
+            Self::BuildFiles => "build-files",
+        }
+    }
+}
+
+/// Optimization level for direct native ISA backends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptMode {
+    /// No optimization passes (`--opt none`).
+    None,
+    /// Default basic optimization passes (`--opt basic`).
+    Basic,
+}
+
+/// Output artifact mode for AMD GPU KIR emission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AmdOutputMode {
+    /// LLVM IR (`.ll`) output (default).
+    Llvm,
+    /// Direct gfx942 ISA assembly/lowering (`--direct`).
+    Direct,
+    /// Linked HSACO code object (`--hsaco`).
+    Hsaco,
+}
+
+/// Output encoding requested from an emitter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OutputFormat {
+    /// Target's default output (source text or binary artifact).
+    #[default]
+    Default,
+    /// Structured JSON envelope (`--json`).
+    Json,
+    /// Disassembly / text assembly output (`--asm`, ISA target).
+    Asm,
+    /// Pretty-printed KIR diagnostic dump (`--kir`, GPU targets).
+    Kir,
+    /// Combined single-module JSON descriptor (`--module --json`, Metal target).
+    ModuleJson,
+}
+
+/// Typed options controlling an emitter invocation.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EmitterOptions {
+    /// Emit a library artifact without an executable entry point (`--library`).
+    pub library: bool,
+    /// Include package test units (`--with-tests`).
+    pub with_tests: bool,
+    /// Requested output encoding.
+    pub output_format: OutputFormat,
+    /// Target architecture triple for ISA backends (`--arch`).
+    pub arch: Option<String>,
+    /// Optimization level for ISA backends (`--opt`).
+    pub opt: Option<OptMode>,
+    /// Selected kernel entry names for Metal module specialization (`--taken`).
+    pub taken: Vec<String>,
+    /// AMD GPU lowering mode (`--direct` / `--hsaco`).
+    pub amd_mode: Option<AmdOutputMode>,
+    /// Optional ROCm device library directory for AMD HSACO linking (`--amd-device-libs`).
+    pub amd_device_libs: Option<PathBuf>,
+}
+
+/// Input payload passed to an in-process emitter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmitterInput<'a> {
+    /// Single `+++ sexp <tier>` text document.
+    Document(&'a str),
+    /// On-disk `EmitterPackage` v1 transport directory (`package.json` + per-module files).
+    PackageDir(&'a Path),
+}
+
+/// Complete typed request for one in-process emitter call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmitterRequest<'a> {
+    /// Requested verb (`emit`, `build`, or `build-files`).
+    pub verb: EmitterVerb,
+    /// Single document or package directory input.
+    pub input: EmitterInput<'a>,
+    /// Typed invocation options.
+    pub options: EmitterOptions,
+}
+
+impl<'a> EmitterRequest<'a> {
+    /// Construct an `emit` request for a single document with default options.
+    #[must_use]
+    pub fn emit_document(document: &'a str) -> Self {
         Self {
-            status: 0,
-            stdout,
-            stderr: Vec::new(),
+            verb: EmitterVerb::Emit,
+            input: EmitterInput::Document(document),
+            options: EmitterOptions::default(),
         }
     }
 
-    /// Construct a failure output with the given exit `status` and `stderr` bytes.
-    pub fn err(status: i32, stderr: Vec<u8>) -> Self {
+    /// Construct a `build` request for a single document with default options.
+    #[must_use]
+    pub fn build_document(document: &'a str) -> Self {
         Self {
+            verb: EmitterVerb::Build,
+            input: EmitterInput::Document(document),
+            options: EmitterOptions::default(),
+        }
+    }
+
+    /// Construct an `emit` request for a package transport directory with default options.
+    #[must_use]
+    pub fn emit_package_dir(dir: &'a Path) -> Self {
+        Self {
+            verb: EmitterVerb::Emit,
+            input: EmitterInput::PackageDir(dir),
+            options: EmitterOptions::default(),
+        }
+    }
+
+    /// Construct a `build` request for a package transport directory with default options.
+    #[must_use]
+    pub fn build_package_dir(dir: &'a Path) -> Self {
+        Self {
+            verb: EmitterVerb::Build,
+            input: EmitterInput::PackageDir(dir),
+            options: EmitterOptions::default(),
+        }
+    }
+
+    /// Attach explicit invocation options.
+    #[must_use]
+    pub fn with_options(mut self, options: EmitterOptions) -> Self {
+        self.options = options;
+        self
+    }
+}
+
+/// Successful output produced by an in-process emitter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmitterPayload {
+    /// Emitted text or compiled artifact bytes.
+    pub bytes: Vec<u8>,
+    /// Whether the artifact represents an executable binary.
+    pub executable: bool,
+}
+
+impl EmitterPayload {
+    /// Construct a non-executable payload from UTF-8 text.
+    #[must_use]
+    pub fn text(text: String) -> Self {
+        Self {
+            bytes: text.into_bytes(),
+            executable: false,
+        }
+    }
+
+    /// Construct a non-executable payload from raw bytes.
+    #[must_use]
+    pub fn bytes(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            executable: false,
+        }
+    }
+
+    /// Construct an executable binary payload from raw bytes.
+    #[must_use]
+    pub fn executable(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            executable: true,
+        }
+    }
+}
+
+/// Structured refusal returned by an in-process emitter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmitterRefusal {
+    /// Process-equivalent exit status (`2` for target refusal, `64` usage, `65` data, `66` I/O, `69` unavailable, `70` build).
+    pub status: u8,
+    /// Protocol refusal kind (typically `"refusal"`).
+    pub kind: String,
+    /// Refusal category (`"not_yet"`, `"unsupported"`, `"target_refusal"`, `"section"`, `"build"`, `"usage"`, `"io"`, ...).
+    pub category: String,
+    /// Machine-readable issue code.
+    pub issue: String,
+    /// Canonical target name.
+    pub target: String,
+    /// Construct or stage shape tag.
+    pub shape: String,
+    /// Human-readable refusal message.
+    pub message: String,
+}
+
+impl EmitterRefusal {
+    /// Render as a single-line protocol JSON refusal record.
+    #[must_use]
+    pub fn to_json_line(&self) -> String {
+        let mut out = String::with_capacity(128 + self.message.len());
+        let _ = write!(
+            out,
+            "{{\"kind\":\"{}\",\"category\":\"{}\",\"issue\":\"{}\",\"target\":\"{}\",\"shape\":\"{}\",\"message\":\"{}\"}}",
+            escape_json(&self.kind),
+            escape_json(&self.category),
+            escape_json(&self.issue),
+            escape_json(&self.target),
+            escape_json(&self.shape),
+            escape_json(&self.message),
+        );
+        out
+    }
+}
+
+/// Failure returned by an in-process emitter call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EmitterError {
+    /// Structured refusal with typed fields (no JSON round-trip needed in-process).
+    Refusal(EmitterRefusal),
+    /// Pre-serialized single-line JSON refusal (used by pure-Faber generated emitters).
+    RawRefusalJson {
+        /// Process-equivalent exit status.
+        status: u8,
+        /// Single-line JSON refusal record without trailing newline.
+        json_line: String,
+    },
+    /// Unstructured error message (e.g. unexpected runtime trap).
+    Message {
+        /// Process-equivalent exit status.
+        status: u8,
+        /// Human-readable error message.
+        message: String,
+    },
+}
+
+impl EmitterError {
+    /// Construct a structured `"refusal"` error.
+    #[must_use]
+    pub fn refusal(
+        status: u8,
+        target: impl Into<String>,
+        category: impl Into<String>,
+        issue: impl Into<String>,
+        shape: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::Refusal(EmitterRefusal {
             status,
-            stdout: Vec::new(),
-            stderr,
+            kind: "refusal".to_owned(),
+            category: category.into(),
+            issue: issue.into(),
+            target: target.into(),
+            shape: shape.into(),
+            message: message.into(),
+        })
+    }
+
+    /// Construct a structured `"usage"` refusal (status `64`).
+    #[must_use]
+    pub fn usage(target: &str, message: impl Into<String>) -> Self {
+        Self::refusal(
+            64,
+            target,
+            "usage",
+            format!("{target}_usage_error"),
+            "cli",
+            message,
+        )
+    }
+
+    /// Process-equivalent exit status for this failure.
+    #[must_use]
+    pub fn status(&self) -> u8 {
+        match self {
+            Self::Refusal(r) => r.status,
+            Self::RawRefusalJson { status, .. } | Self::Message { status, .. } => *status,
         }
     }
 
-    /// Whether the invocation succeeded (`status == 0`).
-    pub fn success(&self) -> bool {
-        self.status == 0
+    /// Render this failure as protocol stderr bytes (newline-terminated JSON refusal or message).
+    #[must_use]
+    pub fn to_stderr_bytes(&self) -> Vec<u8> {
+        let mut line = match self {
+            Self::Refusal(r) => r.to_json_line(),
+            Self::RawRefusalJson { json_line, .. } => json_line.clone(),
+            Self::Message { message, .. } => message.clone(),
+        };
+        if !line.ends_with('\n') {
+            line.push('\n');
+        }
+        line.into_bytes()
     }
 }
 
 /// One emitter library that can be linked into any Faber binary composition and
-/// invoked directly in-process using the canonical plugin CLI protocol.
+/// invoked directly in-process via typed requests.
 pub trait InProcessEmitter: Send + Sync + 'static {
-    /// Canonical external target name (e.g. `"rust"`, `"ts"`, `"metal"`, `"cuda"`).
+    /// Canonical external target name (e.g. `"rust"`, `"ts"`, `"metal"`, `"cuda"`, `"fortran"`).
     fn target(&self) -> &'static str;
 
-    /// Invoke the emitter with CLI-equivalent arguments (e.g. `["capabilities"]`,
-    /// `["emit", "-"]`, `["build", "-o", "..."]`) and a readable stdin stream.
+    /// Return the versioned capabilities JSON descriptor for this target.
     ///
-    /// Implementations must read from `stdin` lazily (only when the command actually
-    /// consumes `-` / stdin), so standalone CLI invocations like `capabilities` or
-    /// file-path `emit` never block on an interactive TTY.
-    fn invoke(&self, args: &[String], stdin: &mut dyn Read) -> PluginOutput;
+    /// # Errors
+    ///
+    /// Returns an [`EmitterError`] if the emitter cannot serve capabilities (for example,
+    /// a Stage-2 placeholder built without Stage-1 code generation).
+    fn capabilities_json(&self) -> Result<String, EmitterError>;
+
+    /// Execute one typed `emit`, `build`, or `build-files` request.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`EmitterError`] on unsupported verbs/options, malformed IR input,
+    /// target refusals, or build failures.
+    fn execute(&self, request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError>;
+}
+
+/// Shared adapter for Stage-1-generated pure-Faber document emitters (`emitters-gen/*`).
+///
+/// Validates that the request is a single-document `emit`, invokes the generated
+/// `emit_document` function inside `catch_unwind`, and maps its result fields directly
+/// to [`EmitterPayload`] or [`EmitterError`].
+///
+/// # Errors
+///
+/// Returns an [`EmitterError`] on unsupported verbs/inputs, emitter refusals, or runtime traps.
+pub fn execute_fab_document_emitter<R, F, U>(
+    target: &'static str,
+    request: EmitterRequest<'_>,
+    emit_doc: F,
+    unpack: U,
+) -> Result<EmitterPayload, EmitterError>
+where
+    F: FnOnce(String) -> R,
+    U: FnOnce(R) -> (bool, i64, String, String),
+{
+    if request.verb != EmitterVerb::Emit {
+        return Err(EmitterError::usage(
+            target,
+            format!(
+                "`{target}` emitter supports only `emit`, not `{}`",
+                request.verb.as_str()
+            ),
+        ));
+    }
+    let EmitterInput::Document(document) = request.input else {
+        return Err(EmitterError::usage(
+            target,
+            format!("`{target}` emitter accepts single-document input only"),
+        ));
+    };
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        emit_doc(document.to_owned())
+    })) {
+        Ok(result) => {
+            let (ok, status, output, refusal_json) = unpack(result);
+            if ok {
+                Ok(EmitterPayload::text(output))
+            } else {
+                let code = u8::try_from(status).unwrap_or(1);
+                Err(EmitterError::RawRefusalJson {
+                    status: code,
+                    json_line: refusal_json,
+                })
+            }
+        }
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "runtime trap".to_owned());
+            Err(EmitterError::Message {
+                status: 1,
+                message: format!("internal {target} emitter trap: {message}"),
+            })
+        }
+    }
 }
 
 static REGISTRY: OnceLock<RwLock<BTreeMap<&'static str, &'static dyn InProcessEmitter>>> =
@@ -79,38 +420,35 @@ pub fn register(emitter: &'static dyn InProcessEmitter) {
 }
 
 /// Look up a registered in-process emitter by canonical target name.
+#[must_use]
 pub fn get(target: &str) -> Option<&'static dyn InProcessEmitter> {
     let map = registry().read().unwrap_or_else(PoisonError::into_inner);
     map.get(target).copied()
 }
 
 /// Return all registered in-process target names in sorted order.
+#[must_use]
 pub fn registered_targets() -> Vec<&'static str> {
     let map = registry().read().unwrap_or_else(PoisonError::into_inner);
     map.keys().copied().collect()
 }
 
-/// Invoke an in-process emitter with an in-memory `stdin` byte slice.
-pub fn invoke_bytes(emitter: &dyn InProcessEmitter, args: &[String], stdin: &[u8]) -> PluginOutput {
-    let mut cursor = io::Cursor::new(stdin);
-    emitter.invoke(args, &mut cursor)
-}
-
-/// Standard `main()` body for a standalone `faber-emit-<target>` executable backed
-/// by an [`InProcessEmitter`] implementation.
-pub fn run_standalone(emitter: &dyn InProcessEmitter) -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let stdin = io::stdin();
-    let mut locked = stdin.lock();
-    let output = emitter.invoke(&args, &mut locked);
-    if !output.stdout.is_empty() && io::stdout().write_all(&output.stdout).is_err() {
-        return ExitCode::from(74);
+fn escape_json(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            c => out.push(c),
+        }
     }
-    if !output.stderr.is_empty() {
-        drop(io::stderr().write_all(&output.stderr));
-    }
-    let code = u8::try_from(output.status).unwrap_or(1);
-    ExitCode::from(code)
+    out
 }
 
 #[cfg(test)]
