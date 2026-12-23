@@ -3,7 +3,7 @@ locale = "en"
 
 [case.expect]
 exit = 70
-stderr_contains = "integer overflow"
+stderr_contains = "18446744073709551616 does not fit in `u64`"
 
 [case.targets.c]
 diagnostics = ["E1765"]
@@ -13,8 +13,10 @@ import from "norma:console"
 
 main {
     let signed value ← 1
-    let signed width ← 64
-    console.out ⇇ "§\n"( value ⇐ width)
+    let u8 width ← 64
+    mut u64 shifted ← 0
+    shifted ← value ⇐ width
+    console.out ⇇ "§\n"(shifted)
 }
 
 +++ text stdout
