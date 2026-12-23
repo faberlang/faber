@@ -22,6 +22,64 @@ import from "./program"
 
 import from "./protocol"
 
+@ public
+class DocumentResult {
+    let bool ok
+    let signed status
+    let string output
+    let string refusal_json
+}
+
+@ public
+fn capabilities_json() → string {
+    return protocol.capabilities_json()
+}
+
+fn emit_parsed(fast_sexp.LoadResult parsed) → DocumentResult {
+    if ¬parsed.ok {
+        if parsed.err_stage ≡ "section" {
+            return DocumentResult {
+                ok ← false,
+                status ← 65,
+                output ← "",
+                refusal_json ← protocol.format_refusal("refusal", "section", "pascal_section_error", "hir-section", parsed.err_msg)
+            }
+        }
+
+        return DocumentResult {
+            ok ← false,
+            status ← 65,
+            output ← "",
+            refusal_json ← protocol.format_refusal("refusal", "sexp", "pascal_sexp_error", "hir-sexp", parsed.err_msg)
+        }
+    }
+
+    let sexp.Tree tree ← parsed.tree
+    let program.EmitOutput res ← program.emit_hir_tree(tree)
+
+    if ¬res.ok {
+        let string cat ← when res.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
+        return DocumentResult {
+            ok ← false,
+            status ← 2,
+            output ← "",
+            refusal_json ← protocol.format_refusal("refusal", cat, res.err_issue, res.err_shape, res.err_msg)
+        }
+    }
+
+    return DocumentResult {
+        ok ← true,
+        status ← 0,
+        output ← res.code,
+        refusal_json ← ""
+    }
+}
+
+@ public
+fn emit_document(string document) → DocumentResult {
+    return emit_parsed(fast_sexp.parse_document_text(document))
+}
+
 fn load_input(list<string> args) → fast_sexp.LoadResult {
     if args.length() ≽ 2 and args[1] ≢ "-" {
         let string path ← args[1]
@@ -71,28 +129,21 @@ main {
 
     let fast_sexp.LoadResult parsed ← load_input(args)
 
-    if ¬parsed.ok {
-        if parsed.err_stage ≡ "section" {
-            protocol.write_refusal("refusal", "section", "pascal_section_error", "hir-section", parsed.err_msg)
-        }
-        else {
-            protocol.write_refusal("refusal", "sexp", "pascal_sexp_error", "hir-sexp", parsed.err_msg)
-        }
-
-        process.exit_process(65)
-    }
-
-    let sexp.Tree tree ← parsed.tree
-    let program.EmitOutput res ← program.emit_hir_tree(tree)
+    let DocumentResult res ← emit_parsed(parsed)
 
     if ¬res.ok {
-        let string cat ← when res.err_issue.ends_with("_not_yet") then "not_yet" else "unsupported"
-        protocol.write_refusal("refusal", cat, res.err_issue, res.err_shape, res.err_msg)
-        process.exit_process(2)
+        do {
+            console.warn_line(res.refusal_json)
+        }
+        catch err {
+            let _ ? ← err
+        }
+
+        process.exit_process(res.status)
     }
 
     do {
-        console.write_partial(res.code)
+        console.write_partial(res.output)
     }
     catch err {
         let _ ? ← err
