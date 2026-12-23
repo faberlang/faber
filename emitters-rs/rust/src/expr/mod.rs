@@ -772,7 +772,7 @@ pub(super) fn binding_declared_option(
 ) -> bool {
     codegen.binding_type(def_id).is_some_and(|ty| {
         let (_, payload) = types.peel_access_marker(ty);
-        matches!(type_from_id(payload, types), Type::Option(_))
+        type_id_is_option(payload, types)
     })
 }
 

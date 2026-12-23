@@ -5,6 +5,67 @@ use radix_hir::{HirArrayElement, HirId, HirModule};
 use radix_lexer::{Interner, Span};
 use radix_types::{IndexExpr, Primitive, TypeTable};
 
+#[test]
+fn non_null_projection_checks_nullable_union_storage() {
+    use crate::expr::ExprEmitter;
+    use radix_hir::{DefId, HirItem, HirItemKind, HirNonNullKind, HirStruct};
+    use radix_types::Type;
+
+    let mut interner = Interner::new();
+    let name = interner.intern("bb0");
+    let field = interner.intern("terminator");
+    let mut types = TypeTable::new();
+    let record = types.intern(Type::Struct(DefId(10)));
+    let none = types.primitive(Primitive::None);
+    let nullable = types.intern(Type::Union(vec![record, none]));
+    let span = Span::default();
+    let hir = HirModule {
+        items: vec![HirItem {
+            id: HirId(1),
+            def_id: DefId(20),
+            annotations: vec![],
+            kind: HirItemKind::Struct(HirStruct {
+                name,
+                type_params: vec![],
+                fields: vec![],
+                methods: vec![],
+                implements: vec![],
+            }),
+            span,
+        }],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    let source = HirExpression {
+        id: HirId(2),
+        kind: HirExpressionKind::Path(DefId(20)),
+        ty: Some(record),
+        span,
+    };
+    for (storage, needs_unwrap) in [(nullable, true), (record, false)] {
+        codegen.replace_binding_type(DefId(20), storage);
+        let mut writer = CodeWriter::new();
+        let mut emitter = ExprEmitter::new(
+            &codegen,
+            &types,
+            &mut writer,
+            ExprEmitPolicy::new(false, false, false),
+        );
+        super::option::generate_non_null_expr_with_emitter(
+            &mut emitter,
+            &source,
+            &HirNonNullKind::Member(field),
+        )
+        .expect("non-null projection emits");
+        let code = writer.finish();
+        assert_eq!(code.contains(".unwrap()"), needs_unwrap, "{code}");
+        assert!(code.ends_with(".terminator"), "{code}");
+    }
+}
+
 fn emit_vector_slice(
     start: u64,
     end: u64,
