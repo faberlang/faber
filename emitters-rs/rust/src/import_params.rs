@@ -31,6 +31,8 @@ pub struct SiblingModuleExports<'a> {
     pub hir: &'a HirModule,
     pub interner: &'a Interner,
     pub types: &'a TypeTable,
+    /// Provider-owned effect facts used to emit the sibling's Rust signatures.
+    pub failable_defs: Option<&'a FxHashSet<DefId>>,
     pub exports: Vec<String>,
     /// Namespace binding the importing module uses for this sibling. Set for
     /// transitive local-import leaves (MRL-4), where the consumer has no HIR
@@ -745,7 +747,10 @@ fn record_selective_value_facts<'a>(
         );
         let effects = ImportedNamespaceFunctionEffects {
             policy_specialized: crate::module::is_policy_specialized(func),
-            is_failable: func.err_ty.is_some(),
+            is_failable: func.err_ty.is_some()
+                || sibling
+                    .failable_defs
+                    .is_some_and(|defs| defs.contains(&item.def_id)),
             is_async: func.is_async,
             err_ty: interface_errs.get(&exported).copied().or_else(|| {
                 func.err_ty.map(|ty| {
@@ -814,7 +819,10 @@ fn collect_namespace_function_params<'a>(
             (namespace_def_id, name),
             ImportedNamespaceFunctionEffects {
                 policy_specialized: crate::module::is_policy_specialized(func),
-                is_failable: func.err_ty.is_some(),
+                is_failable: func.err_ty.is_some()
+                    || sibling
+                        .failable_defs
+                        .is_some_and(|defs| defs.contains(&item.def_id)),
                 is_async: func.is_async,
                 err_ty,
             },

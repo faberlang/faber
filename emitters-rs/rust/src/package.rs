@@ -1127,6 +1127,7 @@ fn build_siblings_for_unit<'a>(
                 hir: &target_unit.artifact.hir,
                 interner: &target_unit.interner,
                 types: &target_unit.types,
+                failable_defs: Some(&target_unit.failable_facts.failable),
                 exports: exported_names_for_unit(target_unit),
                 producer_binding: None,
             });
@@ -1157,6 +1158,7 @@ fn build_siblings_for_unit<'a>(
                     hir: &target_unit.artifact.hir,
                     interner: &target_unit.interner,
                     types: &target_unit.types,
+                    failable_defs: Some(&target_unit.failable_facts.failable),
                     exports: exported_names_for_unit(target_unit),
                     producer_binding: Some(edge.binding.clone()),
                 });
