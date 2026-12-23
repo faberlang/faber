@@ -508,7 +508,10 @@ pub(super) fn generate_await_expr(
                 matches!(callee.kind, HirExpressionKind::Path(def_id) if emitter.codegen.is_async_def(def_id))
             }
             HirExpressionKind::MethodCall(receiver, method, _, _, _) => {
-                emitter.codegen.is_async_method_call(receiver, *method)
+                // Imported instance methods are awaited using receiver-qualified
+                // metadata. Namespace calls use the separate async lookup.
+                emitter.codegen.is_awaited_method_call(receiver, *method)
+                    || emitter.codegen.is_async_method_call(receiver, *method)
             }
             _ => false,
         };

@@ -446,6 +446,44 @@ fn imported_sync_call_does_not_await_through_a_local_async_def_id_alias() {
 }
 
 #[test]
+fn explicit_await_of_imported_async_method_is_emitted_once() {
+    let mut interner = Interner::new();
+    let method = interner.intern("accept_async");
+    let receiver_def = DefId(12);
+    let mut types = TypeTable::new();
+    let receiver_ty = types.intern(Type::Struct(receiver_def));
+    let receiver = HirExpression {
+        id: HirId(1),
+        kind: HirExpressionKind::Path(DefId(13)),
+        ty: Some(receiver_ty),
+        span: Span::default(),
+    };
+    let call = HirExpression {
+        id: HirId(2),
+        kind: HirExpressionKind::MethodCall(Box::new(receiver), method, vec![], vec![], None),
+        ty: None,
+        span: Span::default(),
+    };
+    let hir = empty_hir();
+    let mut codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    let mut info = namespace_info(DefId(3), None);
+    info.async_method_defs
+        .insert((receiver_def, "accept_async".to_owned()));
+    codegen.set_imported_namespace_info(info);
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        ExprEmitPolicy::new(true, false, false),
+    );
+    super::super::control::generate_await_expr(&mut emitter, &call).unwrap();
+    let code = writer.finish();
+    assert_eq!(code.matches(".await").count(), 1, "{code}");
+    assert!(code.ends_with(".await"), "{code}");
+}
+
+#[test]
 fn local_sync_def_is_not_failable_through_a_library_def_id_alias() {
     let mut interner = Interner::new();
     let ns_def = DefId(3);
