@@ -1,38 +1,43 @@
 #!/usr/bin/env python3
-"""Regenerate (or verify freshness of) checked-in Rust output for `crates/*-fab`.
+"""Regenerate (or verify freshness of) Stage-0 Rust output for `native/<name>`.
 
-For each selected `crates/<name>-fab` crate, this helper:
-1. Runs `<faber> check --lower crates/<name>-fab/fab`
-2. Runs `<faber> emit --target rust crates/<name>-fab/fab` into a temporary file
-3. Formats the emitted Rust with `rustfmt --edition 2024`
-4. Either overwrites `crates/<name>-fab/src/lib.rs` (default) or diffs it in
-   `--check` mode without modifying the working tree.
+For each selected native crate (backing `crates/<name>-fab`), this helper:
+1. Runs `<faber> check --lower native/<name>`
+2. Delegates emission, atomic write-if-changed, or `--check` verification to
+   `scripta/generate-native` targeting `<out>/<name>.rs`
+   (default: `<target-dir>/generated-native/<name>.rs`).
+
+No checked-in `.rs` files are written under `crates/*-fab/` or `native/`.
 
 Usage:
-  scripta/regen-fab-crates [--check] [--faber <path>] [--rustfmt <path>] [CRATE ...]
+  scripta/regen-fab-crates [--check] [--faber <path>] [--out <dir>] [CRATE ...]
 
 Examples:
   ./scripta/regen-fab-crates
+  ./scripta/regen-fab-crates radix-target
   ./scripta/regen-fab-crates radix-target-fab
   ./scripta/regen-fab-crates --check
 
-Exit codes: 0 clean/updated, 1 check drift or emit/format error, 2 usage/setup error.
+Exit codes: 0 clean/updated, 1 check drift or lowering/emit error, 2 usage/setup error.
 """
 
 from __future__ import annotations
 
 import argparse
-import difflib
+import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 
 def resolve_faber(explicit: Path | None) -> Path | None:
     if explicit is not None:
         return explicit if explicit.is_file() else None
+    env_stage0 = os.environ.get("FABER_STAGE0")
+    if env_stage0:
+        candidate = Path(env_stage0)
+        return candidate if candidate.is_file() else None
     on_path = shutil.which("faber")
     if on_path:
         return Path(on_path)
@@ -42,104 +47,56 @@ def resolve_faber(explicit: Path | None) -> Path | None:
     return None
 
 
-def resolve_rustfmt(explicit: Path | None) -> Path | None:
-    if explicit is not None:
-        return explicit if explicit.is_file() else None
-    on_path = shutil.which("rustfmt")
-    return Path(on_path) if on_path else None
-
-
-def discover_fab_crates(root: Path) -> list[Path]:
+def discover_native_crates(root: Path) -> list[str]:
     crates_dir = root / "crates"
     if not crates_dir.is_dir():
         raise FileNotFoundError(f"missing crates directory: {crates_dir}")
-    return sorted(
-        p for p in crates_dir.iterdir() if p.is_dir() and p.name.endswith("-fab")
-    )
+    return [
+        p.name.removesuffix("-fab")
+        for p in sorted(crates_dir.iterdir())
+        if p.is_dir() and p.name.endswith("-fab")
+    ]
 
 
-def select_crates(all_crates: list[Path], requested: list[str]) -> list[Path]:
+def select_crates(all_crates: list[str], requested: list[str]) -> list[str]:
     if not requested:
         return all_crates
-    by_name = {p.name: p for p in all_crates}
-    selected: list[Path] = []
+    known = set(all_crates)
+    selected: list[str] = []
     seen: set[str] = set()
     for name in requested:
-        normalized = name.rstrip("/").split("/")[-1]
-        if normalized not in by_name:
-            available = ", ".join(sorted(by_name)) or "(none)"
+        normalized = name.rstrip("/").split("/")[-1].removesuffix("-fab")
+        if normalized not in known:
+            available = ", ".join(sorted(known)) or "(none)"
             raise KeyError(
-                f"unknown *-fab crate {name!r}; available: {available}"
+                f"unknown native crate {name!r}; available: {available}"
             )
         if normalized not in seen:
             seen.add(normalized)
-            selected.append(by_name[normalized])
+            selected.append(normalized)
     return selected
-
-
-def emit_and_format(
-    faber: Path,
-    rustfmt: Path,
-    fab_dir: Path,
-    tmp_dir: Path,
-    crate_name: str,
-) -> tuple[str | None, str | None]:
-    check_proc = subprocess.run(
-        [str(faber), "check", "--lower", str(fab_dir)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if check_proc.returncode != 0:
-        detail = (check_proc.stderr or check_proc.stdout).strip()
-        return None, f"`faber check --lower` failed (exit {check_proc.returncode}): {detail}"
-
-    emit_proc = subprocess.run(
-        [str(faber), "emit", "--target", "rust", str(fab_dir)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if emit_proc.returncode != 0:
-        detail = (emit_proc.stderr or emit_proc.stdout).strip()
-        return None, f"`faber emit --target rust` failed (exit {emit_proc.returncode}): {detail}"
-
-    staged = tmp_dir / f"{crate_name}.rs"
-    staged.write_text(emit_proc.stdout, encoding="utf-8")
-
-    fmt_proc = subprocess.run(
-        [str(rustfmt), "--edition", "2024", str(staged)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if fmt_proc.returncode != 0:
-        detail = (fmt_proc.stderr or fmt_proc.stdout).strip()
-        return None, f"`rustfmt --edition 2024` failed (exit {fmt_proc.returncode}): {detail}"
-
-    return staged.read_text(encoding="utf-8"), None
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
-        description="Regenerate or check generated Rust sources for crates/*-fab."
+        description="Regenerate or check Stage-0 generated Rust for native compiler crates."
     )
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Verify checked-in src/lib.rs matches freshly emitted output without writing.",
+        help="Verify generated <out>/<name>.rs matches freshly emitted output without writing.",
     )
     parser.add_argument(
         "--faber",
         type=Path,
         default=None,
-        help="Path to the faber compiler binary (defaults to PATH or ~/.faber/bin/faber).",
+        help="Path to the Stage-0 faber compiler binary (defaults to $FABER_STAGE0, PATH, or ~/.faber/bin/faber).",
     )
     parser.add_argument(
-        "--rustfmt",
+        "--out",
         type=Path,
         default=None,
-        help="Path to the rustfmt binary (defaults to PATH).",
+        help="Output directory for generated <name>.rs files (default: <target-dir>/generated-native).",
     )
     parser.add_argument(
         "--root",
@@ -150,7 +107,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "crates",
         nargs="*",
-        help="Optional subset of *-fab crate names to process (defaults to all crates/*-fab).",
+        help="Optional subset of native crate names (accepts <name> or <name>-fab).",
     )
     args = parser.parse_args(argv)
 
@@ -162,17 +119,9 @@ def main(argv: list[str]) -> int:
         )
         return 2
 
-    rustfmt = resolve_rustfmt(args.rustfmt)
-    if rustfmt is None:
-        print(
-            "regen-fab-crates: could not locate rustfmt binary (pass --rustfmt <path>)",
-            file=sys.stderr,
-        )
-        return 2
-
     root = args.root.resolve()
     try:
-        all_crates = discover_fab_crates(root)
+        all_crates = discover_native_crates(root)
         selected = select_crates(all_crates, args.crates)
     except (OSError, KeyError) as exc:
         print(f"regen-fab-crates: {exc}", file=sys.stderr)
@@ -182,45 +131,53 @@ def main(argv: list[str]) -> int:
         print("regen-fab-crates: no crates/*-fab directories found", file=sys.stderr)
         return 2
 
+    generate_script = Path(__file__).resolve().parent / "generate-native"
+    if not generate_script.is_file():
+        generate_script = root / "scripta" / "generate-native"
+    if not generate_script.is_file():
+        print(f"regen-fab-crates: missing {generate_script}", file=sys.stderr)
+        return 2
+
+    default_out = Path(os.environ.get("CARGO_TARGET_DIR") or (root / "target")) / "generated-native"
+    out_dir = (args.out or default_out).resolve()
+
     failures = 0
-    with tempfile.TemporaryDirectory(prefix="regen-fab-crates-") as tmp:
-        tmp_dir = Path(tmp)
-        for crate_dir in selected:
-            crate_name = crate_dir.name
-            fab_dir = crate_dir / "fab"
-            lib_rs = crate_dir / "src" / "lib.rs"
-            rel_lib = lib_rs.relative_to(root).as_posix()
+    lowered: list[str] = []
+    for crate_name in selected:
+        pkg_dir = root / "native" / crate_name
+        check_proc = subprocess.run(
+            [str(faber), "check", "--lower", str(pkg_dir)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if check_proc.returncode != 0:
+            failures += 1
+            detail = (check_proc.stderr or check_proc.stdout).strip()
+            print(
+                f"FAIL  {crate_name}: `faber check --lower` failed (exit {check_proc.returncode}): {detail}",
+                file=sys.stderr,
+            )
+            continue
+        lowered.append(crate_name)
 
-            rendered, error = emit_and_format(faber, rustfmt, fab_dir, tmp_dir, crate_name)
-            if error is not None or rendered is None:
-                failures += 1
-                print(f"FAIL  {crate_name}: {error}", file=sys.stderr)
-                continue
-
-            existing = lib_rs.read_text(encoding="utf-8") if lib_rs.is_file() else None
-            if args.check:
-                if existing == rendered:
-                    print(f"ok    {rel_lib}")
-                else:
-                    failures += 1
-                    print(
-                        f"FAIL  {rel_lib}: generated Rust is stale; run ./scripta/regen-fab-crates {crate_name}",
-                        file=sys.stderr,
-                    )
-                    diff = difflib.unified_diff(
-                        (existing or "").splitlines(keepends=True),
-                        rendered.splitlines(keepends=True),
-                        fromfile=f"a/{rel_lib}",
-                        tofile=f"b/{rel_lib}",
-                    )
-                    sys.stderr.writelines(diff)
-            else:
-                if existing == rendered:
-                    print(f"unchanged {rel_lib}")
-                else:
-                    lib_rs.parent.mkdir(parents=True, exist_ok=True)
-                    lib_rs.write_text(rendered, encoding="utf-8")
-                    print(f"updated   {rel_lib}")
+    if lowered:
+        cmd = [
+            sys.executable,
+            str(generate_script),
+            "--root",
+            str(root),
+            "--stage0",
+            str(faber),
+            "--out",
+            str(out_dir),
+        ]
+        if args.check:
+            cmd.append("--check")
+        cmd.extend(lowered)
+        gen_proc = subprocess.run(cmd, check=False)
+        if gen_proc.returncode != 0:
+            failures += 1
 
     return 1 if failures else 0
 

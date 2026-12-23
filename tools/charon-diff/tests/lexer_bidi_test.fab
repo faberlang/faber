@@ -9,7 +9,7 @@ locale = "en"
 # and exercises the SAME generated function across ALL 1,112,064 valid Unicode scalars
 # (`0..=0xD7FF` union `0xE000..=0x10FFFF`) on:
 #   - Path A: Native CLIF consumer (`faber build --target clif`)
-#   - Path B: Rust bootstrap path (`faber emit --target rust` compiled against `crates/faber-rt-core`)
+#   - Path B: Rust bootstrap path (`faber emit --target rust` compiled against `emitters-rs/rust/runtime/rust`)
 # Both paths are checked against the live Rust `is_trojan_bidi_control` from `crates/radix-lexer/src/scan.rs`
 # AND an independent expected-membership oracle (`U+202A..=U+202E` union `U+2066..=U+2069`, exactly 9 values).
 # Finally, a shifted-endpoint negative control (`8238` -> `8239`) verifies mismatch detection fails non-zero.
@@ -350,16 +350,11 @@ fn run_rust_bootstrap(string faber_bin, string cargo_bin, string repo_root, stri
         throw "faber emit --target rust failed (exit §): §§"(emitted.status, emitted.stderr, emitted.stdout)
     }
 
-    let string rt_dir ← fs.join([repo_root, "crates", "faber-rt-core"])
-    let string shim_dir ← fs.join([work_dir, "faber-rt-shim"])
-    let string shim_src ← fs.join([shim_dir, "src"])
-    make_dir(shim_src)
-    write_text(fs.join([shim_dir, "Cargo.toml"]), «[package]↵name = "faber-rt-shim"↵version = "0.1.0"↵edition = "2024"↵↵[dependencies]↵faber-rt-core = { path = "§" }↵»(rt_dir))
-    write_text(fs.join([shim_src, "lib.rs"]), «pub use faber_rt_core::{FaberZero, Trap, exact};↵↵pub mod trap {↵    pub use faber_rt_core::trap::*;↵    // Temporary shim in disposable test harness: `crates/faber-rt-core` omits `trap::abort(&str)`.↵    #[cold]↵    pub fn abort(msg: &str) -> ! {↵        eprintln!("faber runtime trap: {msg}");↵        std::process::abort()↵    }↵}↵»)
+    let string rt_dir ← fs.join([repo_root, "emitters-rs", "rust", "runtime", "rust"])
     let string boot_dir ← fs.join([work_dir, "rust-bootstrap"])
     let string boot_src ← fs.join([boot_dir, "src"])
     make_dir(boot_src)
-    let string cargo_toml ← «[package]↵name = "bidi-rust-bootstrap"↵version = "0.1.0"↵edition = "2024"↵↵[dependencies]↵faber = { package = "faber-rt-shim", path = "§" }↵»(shim_dir)
+    let string cargo_toml ← «[package]↵name = "bidi-rust-bootstrap"↵version = "0.1.0"↵edition = "2024"↵↵[dependencies]↵faber = { package = "faber-rt-rust", path = "§", default-features = false }↵»(rt_dir)
     write_text(fs.join([boot_dir, "Cargo.toml"]), cargo_toml)
     write_text(fs.join([boot_src, "lib.rs"]), emitted.stdout)
     write_text(fs.join([boot_src, "main.rs"]), «fn scalar_adapter(c: char) -> u32 {↵    c as u32↵}↵↵fn main() {↵    let _ = faber::Trap::ListaIndex;↵    let mut checked: u32 = 0;↵    let mut accepted: Vec<String> = Vec::new();↵    for c in ('\0'..='\u{D7FF}').chain('\u{E000}'..='\u{10FFFF}') {↵        checked += 1;↵        if bidi_rust_bootstrap::generated::is_trojan_bidi_control(scalar_adapter(c)) {↵            accepted.push((c as u32).to_string());↵        }↵    }↵    println!("checked={}", checked);↵    println!("accepted={}", accepted.join(","));↵}↵»)

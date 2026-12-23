@@ -163,23 +163,60 @@ class GenerateNativeTest(unittest.TestCase):
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("invalid sha256", res.stderr)
 
+    def test_default_crates_includes_radix_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_crate(root, "radix-target")
+            out = root / "out"
+            stub = root / "faber"
+            make_stub_faber(stub, "printf 'pub fn target() {}\\n'\n")
+            res = self.run_gen(
+                "--root",
+                str(root),
+                "--stage0",
+                str(stub),
+                "--out",
+                str(out),
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("radix-target", res.stdout)
+            self.assertEqual((out / "radix-target.rs").read_text(encoding="utf-8"), "pub fn target() {}\n")
+
     def test_empty_crate_list_exits_zero_without_download(self) -> None:
+        import importlib.machinery
+        import importlib.util
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+
+        loader = importlib.machinery.SourceFileLoader("generate_native_mod", str(GENERATE))
+        spec = importlib.util.spec_from_loader("generate_native_mod", loader)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mod
+        spec.loader.exec_module(mod)
+        self.assertEqual(mod.DEFAULT_CRATES, ("radix-target",))
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cache = root / "cache"
             missing_bootstrap = root / "nonexistent-bootstrap.toml"
-            res = self.run_gen(
-                "--root",
-                str(root),
-                "--bootstrap",
-                str(missing_bootstrap),
-                "--cache-dir",
-                str(cache),
-                "--download-base-url",
-                "file:///does-not-exist",
-            )
-            self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertIn("nothing to do", res.stdout)
+            buf = io.StringIO()
+            with patch.object(mod, "DEFAULT_CRATES", ()), redirect_stdout(buf):
+                rc = mod.main(
+                    [
+                        "--root",
+                        str(root),
+                        "--bootstrap",
+                        str(missing_bootstrap),
+                        "--cache-dir",
+                        str(cache),
+                        "--download-base-url",
+                        "file:///does-not-exist",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            self.assertIn("nothing to do", buf.getvalue())
             self.assertFalse(cache.exists())
 
     def test_stage0_resolution_order_and_errors(self) -> None:

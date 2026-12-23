@@ -105,7 +105,7 @@ Measured from [`fixtures/charon/scale/measurements.json`](../../fixtures/charon/
 - **Pointer width:** Explicit `32`-bit vs `64`-bit `usize`/`isize` verified against provenance (`pointer_width_mismatch`); all committed fixtures target 64-bit `aarch64-apple-darwin` (`usize → u64`).
 - **Overflow checks:** Fixtures are extracted with `-C overflow-checks=yes` (`overflow_checks = true`). Mismatches against provenance are refused (`overflow_mode_mismatch`).
 - **Primary target (`clif`):** Native execution uses `faber build --target clif` (zero Rust/Charon dependency at build or run time).
-- **Optional Rust bootstrap (`faber emit --target rust`):** Tested on `lexer` Path B; requires `rustc` and a temporary harness shim defining `trap::abort(&str)` because `crates/faber-rt-core` omits it.
+- **Optional Rust bootstrap (`faber emit --target rust`):** Tested on `lexer` Path B; requires `rustc` and links `faber-rt-rust` (`default-features = false`), which exports `trap::abort`.
 
 ## Treatment of Traps
 
@@ -118,7 +118,7 @@ Measured from [`fixtures/charon/scale/measurements.json`](../../fixtures/charon/
 
 1. **Unified `main.fab` translate dispatch:** `tools/charon-import/src/main.fab` currently dispatches `translate`/`import` only through `admit.default_scalar_policy()` and `lower_calls`. Specialized importers (`calendar_import.fab`, `hamming_import.fab`, `lexer_import.fab`, `alignment_import.fab`, `lower_closure.fab`, `elide_temps.fab`, `inventory.fab`, `revision_diff.fab`) are not yet routed through a single CLI flag surface.
 2. **`admit.fab` `on_unwind:UndefinedBehavior` alignment:** `admit.fab` refuses `on_unwind:UndefinedBehavior` as `nontrivial_unwind` on Charon `0.1.343` overflow-checked intrinsic calls, while `lower_checked_arith.fab`, `lower_usize_counter.fab`, `alignment_import.fab`, and `lower_closure.fab` accept it when paired with explicit overflow assertions.
-3. **`crates/faber-rt-core` `trap::abort` export:** Optional Rust bootstrap (`faber emit --target rust`) still needs a temporary test-harness shim defining `trap::abort(&str)`.
+3. **`faber-rt-rust` (`default-features = false`) bootstrap:** `crates/faber-rt-core` is retired; optional Rust bootstrap links `emitters-rs/rust/runtime/rust` directly (`trap::abort` is already exported).
 4. **`library_home` intra-package sibling imports (`E0470`):** Multi-file generated packages (such as `strsim-hamming` with `src/adts.fab` + `src/generated.fab` + `src/adapters/chars_cursor_adapter.fab`) are staged under `src/<pkg>/` in `hamming_validation_test.fab` rather than resolved purely through `[paths] library_home`.
 5. **Private helper naming / aliasing warnings (`W0027`):** Ongoing cleanup across generated multi-module packages to keep emitted code warning-free under `faber check --lower`.
 6. **Importer memory amplification (`~500×`):** `fsh` / `norma:json` inspection hits `~2.3 GiB` RSS on a `4.7 MiB` LLBC file, keeping emitter-sized outputs (`230–350 MiB`) above the default `64 MiB` `--max-bytes` intake cap.

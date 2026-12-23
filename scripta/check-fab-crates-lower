@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Stage-2 gate: verify every `crates/*-fab/fab` package lowers cleanly to MIR.
+"""Stage-2 gate: verify every `native/<name>` package backing `crates/*-fab` lowers cleanly to MIR.
 
-Runs `<faber> check --lower crates/<name>/fab` for every `crates/*-fab`
+Runs `<faber> check --lower native/<name>` for every `crates/<name>-fab`
 directory in the workspace. Because MIR lowering lives inside the `faber`
 binary itself, this gate requires no external emitter plugin and stays green
 even on PRs that bump the HIR wire schema.
@@ -23,18 +23,21 @@ import sys
 from pathlib import Path
 
 
-def discover_fab_crates(root: Path) -> list[Path]:
+def discover_native_packages(root: Path) -> list[Path]:
     crates_dir = root / "crates"
     if not crates_dir.is_dir():
         raise FileNotFoundError(f"missing crates directory: {crates_dir}")
-    return sorted(
-        p for p in crates_dir.iterdir() if p.is_dir() and p.name.endswith("-fab")
-    )
+    native_dir = root / "native"
+    return [
+        native_dir / p.name.removesuffix("-fab")
+        for p in sorted(crates_dir.iterdir())
+        if p.is_dir() and p.name.endswith("-fab")
+    ]
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
-        description="Verify every crates/*-fab/fab package passes `faber check --lower`."
+        description="Verify every native/<name> package for crates/*-fab passes `faber check --lower`."
     )
     parser.add_argument(
         "--faber",
@@ -57,20 +60,19 @@ def main(argv: list[str]) -> int:
 
     root = args.root.resolve()
     try:
-        crates = discover_fab_crates(root)
+        packages = discover_native_packages(root)
     except OSError as exc:
         print(f"check-fab-crates-lower: {exc}", file=sys.stderr)
         return 2
 
-    if not crates:
+    if not packages:
         print("check-fab-crates-lower: no crates/*-fab directories found", file=sys.stderr)
         return 2
 
     failures = 0
-    for crate_dir in crates:
-        fab_dir = crate_dir / "fab"
-        manifest = fab_dir / "faber.toml"
-        rel = fab_dir.relative_to(root).as_posix()
+    for pkg_dir in packages:
+        manifest = pkg_dir / "faber.toml"
+        rel = pkg_dir.relative_to(root).as_posix()
         if not manifest.is_file():
             print(
                 f"FAIL  {rel}: missing {manifest.relative_to(root).as_posix()}",
@@ -80,7 +82,7 @@ def main(argv: list[str]) -> int:
             continue
 
         proc = subprocess.run(
-            [str(faber), "check", "--lower", str(fab_dir)],
+            [str(faber), "check", "--lower", str(pkg_dir)],
             capture_output=True,
             text=True,
             check=False,
@@ -97,12 +99,12 @@ def main(argv: list[str]) -> int:
 
     if failures:
         print(
-            f"check-fab-crates-lower: {failures} of {len(crates)} crate(s) failed MIR lowering",
+            f"check-fab-crates-lower: {failures} of {len(packages)} crate(s) failed MIR lowering",
             file=sys.stderr,
         )
         return 1
 
-    print(f"check-fab-crates-lower: ok ({len(crates)} *-fab crate(s) lowered cleanly)")
+    print(f"check-fab-crates-lower: ok ({len(packages)} native crate(s) lowered cleanly)")
     return 0
 
 

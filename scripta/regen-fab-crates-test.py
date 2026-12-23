@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fixture tests for scripta/regen-fab-crates using stub faber and rustfmt binaries."""
+"""Fixture tests for scripta/regen-fab-crates using a stub faber binary."""
 
 from __future__ import annotations
 
@@ -20,17 +20,12 @@ def make_exec(path: Path, body: str) -> None:
     path.chmod(0o755)
 
 
-def make_fixture(root: Path) -> tuple[Path, Path]:
-    for name, body in (
-        ("alpha-fab", "// Generated library package crate root\npub fn alpha() {}\n"),
-        ("beta-fab", "// Generated library package crate root\npub fn beta() {}\n"),
-    ):
-        fab_dir = root / "crates" / name / "fab"
-        fab_dir.mkdir(parents=True, exist_ok=True)
-        (fab_dir / "faber.toml").write_text('[build]\nkind = "lib"\n', encoding="utf-8")
-        lib_rs = root / "crates" / name / "src" / "lib.rs"
-        lib_rs.parent.mkdir(parents=True, exist_ok=True)
-        lib_rs.write_text(body, encoding="utf-8")
+def make_fixture(root: Path) -> Path:
+    for name in ("alpha", "beta"):
+        (root / "crates" / f"{name}-fab").mkdir(parents=True, exist_ok=True)
+        native_dir = root / "native" / name
+        native_dir.mkdir(parents=True, exist_ok=True)
+        (native_dir / "faber.toml").write_text('[build]\nkind = "lib"\n', encoding="utf-8")
 
     faber = root / "bin" / "faber"
     make_exec(
@@ -40,11 +35,11 @@ if [ "$1" = "check" ] && [ "$2" = "--lower" ]; then
   [ "${FAIL_CHECK:-0}" = "0" ] || { echo "lower failed" >&2; exit 1; }
   exit 0
 fi
-if [ "$1" = "emit" ] && [ "$2" = "--target" ] && [ "$3" = "rust" ]; then
+if [ "$1" = "emit" ] && [ "$2" = "--target" ] && [ "$3" = "rust" ] && [ "$4" = "--library" ]; then
   [ "${FAIL_EMIT:-0}" = "0" ] || { echo "emit failed" >&2; exit 1; }
-  case "$4" in
-    */alpha-fab/fab) printf '%s\\n' "${ALPHA_OUT:-UNFORMATTED_ALPHA}" ;;
-    */beta-fab/fab)  printf '%s\\n' "${BETA_OUT:-UNFORMATTED_BETA}" ;;
+  case "$5" in
+    */native/alpha) printf '%s\\n' "${ALPHA_OUT:-pub fn alpha() {}}" ;;
+    */native/beta)  printf '%s\\n' "${BETA_OUT:-pub fn beta() {}}" ;;
     *) exit 9 ;;
   esac
   exit 0
@@ -52,26 +47,17 @@ fi
 exit 9
 """,
     )
-
-    rustfmt = root / "bin" / "rustfmt"
-    make_exec(
-        rustfmt,
-        """\
-[ "$1" = "--edition" ] && [ "$2" = "2024" ] || exit 9
-[ "${FAIL_FMT:-0}" = "0" ] || { echo "fmt failed" >&2; exit 1; }
-if grep -q '^UNFORMATTED_ALPHA$' "$3"; then
-  printf '// Generated library package crate root\\npub fn alpha() {}\\n' > "$3"
-elif grep -q '^UNFORMATTED_BETA$' "$3"; then
-  printf '// Generated library package crate root\\npub fn beta() {}\\n' > "$3"
-fi
-""",
-    )
-    return faber, rustfmt
+    return faber
 
 
 class RegenFabCratesTest(unittest.TestCase):
     def run_regen(
-        self, root: Path, faber: Path, rustfmt: Path, *extra_args: str, env_overrides: dict[str, str] | None = None
+        self,
+        root: Path,
+        faber: Path,
+        out_dir: Path,
+        *extra_args: str,
+        env_overrides: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         env = {**os.environ, **(env_overrides or {})}
         return subprocess.run(
@@ -80,8 +66,8 @@ class RegenFabCratesTest(unittest.TestCase):
                 str(REGEN),
                 "--faber",
                 str(faber),
-                "--rustfmt",
-                str(rustfmt),
+                "--out",
+                str(out_dir),
                 "--root",
                 str(root),
                 *extra_args,
@@ -92,65 +78,67 @@ class RegenFabCratesTest(unittest.TestCase):
             check=False,
         )
 
-    def test_check_passes_when_fresh_and_fails_when_stale(self) -> None:
+    def test_write_and_check_via_generate_native(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            faber, rustfmt = make_fixture(root)
+            faber = make_fixture(root)
+            out_dir = root / "out"
 
-            ok = self.run_regen(root, faber, rustfmt, "--check")
+            gen = self.run_regen(root, faber, out_dir)
+            self.assertEqual(gen.returncode, 0, gen.stderr)
+            self.assertEqual((out_dir / "alpha.rs").read_text(encoding="utf-8"), "pub fn alpha() {}\n")
+            self.assertEqual((out_dir / "beta.rs").read_text(encoding="utf-8"), "pub fn beta() {}\n")
+            # Zero checked-in .rs files written under crates/*-fab or native/.
+            self.assertEqual(list((root / "crates").rglob("*.rs")), [])
+            self.assertEqual(list((root / "native").rglob("*.rs")), [])
+
+            ok = self.run_regen(root, faber, out_dir, "--check")
             self.assertEqual(ok.returncode, 0, ok.stderr)
-            self.assertIn("ok    crates/alpha-fab/src/lib.rs", ok.stdout)
-            self.assertIn("ok    crates/beta-fab/src/lib.rs", ok.stdout)
 
             stale = self.run_regen(
                 root,
                 faber,
-                rustfmt,
+                out_dir,
                 "--check",
                 env_overrides={"ALPHA_OUT": "pub fn drifted() {}"},
             )
             self.assertEqual(stale.returncode, 1)
-            self.assertIn("generated Rust is stale", stale.stderr)
-            self.assertIn("+pub fn drifted() {}", stale.stderr)
-            # --check must not modify checked-in source.
-            self.assertIn(
-                "pub fn alpha()",
-                (root / "crates" / "alpha-fab" / "src" / "lib.rs").read_text(encoding="utf-8"),
-            )
+            self.assertIn("drifted", stale.stdout)
+            self.assertEqual((out_dir / "alpha.rs").read_text(encoding="utf-8"), "pub fn alpha() {}\n")
 
-    def test_write_mode_updates_selected_crate_and_preserves_on_error(self) -> None:
+    def test_accepts_fab_suffix_and_preserves_on_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            faber, rustfmt = make_fixture(root)
-            alpha_lib = root / "crates" / "alpha-fab" / "src" / "lib.rs"
-            beta_lib = root / "crates" / "beta-fab" / "src" / "lib.rs"
-            alpha_lib.write_text("stale\n", encoding="utf-8")
-            beta_lib.write_text("stale\n", encoding="utf-8")
+            faber = make_fixture(root)
+            out_dir = root / "out"
+            alpha_rs = out_dir / "alpha.rs"
+            beta_rs = out_dir / "beta.rs"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            alpha_rs.write_text("stale\n", encoding="utf-8")
+            beta_rs.write_text("stale\n", encoding="utf-8")
 
-            updated = self.run_regen(root, faber, rustfmt, "alpha-fab")
+            updated = self.run_regen(root, faber, out_dir, "alpha-fab")
             self.assertEqual(updated.returncode, 0, updated.stderr)
-            self.assertIn("updated   crates/alpha-fab/src/lib.rs", updated.stdout)
-            self.assertIn("pub fn alpha()", alpha_lib.read_text(encoding="utf-8"))
-            self.assertEqual(beta_lib.read_text(encoding="utf-8"), "stale\n")
+            self.assertEqual(alpha_rs.read_text(encoding="utf-8"), "pub fn alpha() {}\n")
+            self.assertEqual(beta_rs.read_text(encoding="utf-8"), "stale\n")
 
             failed = self.run_regen(
                 root,
                 faber,
-                rustfmt,
-                "alpha-fab",
+                out_dir,
+                "alpha",
                 env_overrides={"FAIL_EMIT": "1"},
             )
             self.assertEqual(failed.returncode, 1)
-            # Existing lib.rs must not be clobbered on failed emit.
-            self.assertIn("pub fn alpha()", alpha_lib.read_text(encoding="utf-8"))
+            self.assertEqual(alpha_rs.read_text(encoding="utf-8"), "pub fn alpha() {}\n")
 
     def test_unknown_crate_exits_2(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            faber, rustfmt = make_fixture(root)
-            res = self.run_regen(root, faber, rustfmt, "no-such-fab")
+            faber = make_fixture(root)
+            res = self.run_regen(root, faber, root / "out", "no-such-fab")
             self.assertEqual(res.returncode, 2)
-            self.assertIn("unknown *-fab crate", res.stderr)
+            self.assertIn("unknown native crate", res.stderr)
 
 
 if __name__ == "__main__":

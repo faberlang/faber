@@ -1,28 +1,34 @@
 #!/usr/bin/env python3
-"""Stage-1 gate: enforce architectural invariants for Faber-authored workspace crates.
+"""Stage-1 gate: enforce architectural invariants for native Faber compiler crates.
 
-Workspace crates migrated via the incremental Rust-to-Faber staircase live under
-`crates/*-fab/` alongside the zero-dependency core runtime `crates/faber-rt-core/`.
+Self-hosted Faber compiler crates live under `native/<name>/` and are built
+via thin Stage-0 Rust wrapper crates under `crates/<name>-fab/` using
+`scripta/generate-native` and `faber-rt-rust` (`default-features = false`).
+The legacy `crates/faber-rt-core/` crate is retired.
+
 This gate enforces five structural invariants (pure stdlib, no Cargo builds):
 
-1. Zero-dependency core runtime: `crates/faber-rt-core/Cargo.toml` may not
-   declare any normal or build dependencies (pure `std`).
+1. Retired `faber-rt-core`: `crates/faber-rt-core/` must not exist.
 2. Strict `crates/*-fab` dependency DAG: every `crates/*-fab/Cargo.toml` may
-   depend only on `faber-rt-core` and other `crates/*-fab` workspace crates via
-   local `path` dependencies, with no `build-dependencies`, `version`, `git`,
-   `registry`, or `workspace` dependency entries.
-3. Package layout and generated-file provenance: every `crates/*-fab/` directory
-   must contain `fab/faber.toml` (`[build] kind = "lib"`), at least one `.fab`
-   source file under `fab/src/`, and a `src/lib.rs` whose first non-empty line
-   begins with the emitted library crate header
+   depend only on `faber-rt-rust` (`emitters-rs/rust/runtime/rust`, with
+   `default-features = false` and without the `leaf` feature) and other
+   `crates/*-fab` workspace crates via local `path` dependencies, with no
+   `build-dependencies`, `version`, `git`, `registry`, or `workspace` keys.
+3. Wrapper layout and zero checked-in generated Rust: every `crates/<name>-fab/`
+   must NOT contain legacy `crates/<name>-fab/fab/`, must have a matching
+   `native/<name>/` package (`faber.toml` with `[build] kind = "lib"` and at
+   least one `.fab` file under `native/<name>/src/`), must have `build.rs`, and
+   its `src/lib.rs` must contain `include!(concat!(env!("OUT_DIR"), "/generated.rs"))`
+   and must NOT contain checked-in generated Rust
    (`// Generated library package crate root`).
-4. Target-neutrality: `.fab` sources under `crates/*-fab/fab/` may not contain
+4. `native/` invariants: `.fab` sources under `native/` may not contain
    target-native imports (`import <target> "..."` / `importa <target> "..."`),
-   keeping migrated compiler crates eligible for MIR/Cranelift self-hosting.
+   and there must be zero checked-in `.rs` files anywhere under `native/`.
 5. Public-export parity: whenever a crate listed in
    `scripta/export-public/manifest_rewrite.py`'s `PUBLIC_CRATES` depends on
-   `faber-rt-core` or a `crates/*-fab` crate, that dependency must also be
-   listed in `PUBLIC_CRATES` and kept by `scripta/export-public/paths.txt`.
+   a `crates/<name>-fab` crate, that dependency must also be listed in
+   `PUBLIC_CRATES` and `Cargo.toml`, `build.rs`, `src/lib.rs`, and
+   `native/<name>/faber.toml` must be kept by `scripta/export-public/paths.txt`.
 
 Usage:
   scripta/check-fab-crates [--root <radix-root>]
@@ -48,9 +54,12 @@ if sys.version_info < (3, 11):
 import tomllib
 from pathlib import Path
 
-GENERATED_HEADER_PREFIX = "// Generated library package crate root"
+LEGACY_GENERATED_HEADER = "// Generated library package crate root"
+REQUIRED_INCLUDE = 'include!(concat!(env!("OUT_DIR"), "/generated.rs"))'
 FORBIDDEN_DEP_KEYS = ("version", "git", "registry", "workspace")
 UNTARGETED_IMPORT_WORDS = frozenset({"from", "ex"})
+RT_RUST_RELPATH = Path("emitters-rs") / "rust" / "runtime" / "rust"
+RT_RUST_PACKAGE = "faber-rt-rust"
 
 # Mask comments and string bodies so target-import scanning ignores comments and
 # string literals while preserving line numbers.
@@ -107,40 +116,28 @@ def iter_dep_tables(doc: dict, *, include_dev: bool = False) -> list[tuple[str, 
     return tables
 
 
-def check_rt_core(root: Path, violations: list[str]) -> None:
+def check_rt_core_retired(root: Path, violations: list[str]) -> None:
     rt_dir = root / "crates" / "faber-rt-core"
-    if not rt_dir.is_dir():
-        return
-
-    manifest = rt_dir / "Cargo.toml"
-    if not manifest.is_file():
-        violations.append("crates/faber-rt-core/Cargo.toml: missing manifest")
-        return
-
-    try:
-        doc = load_toml(manifest)
-    except tomllib.TOMLDecodeError as exc:
-        violations.append(f"crates/faber-rt-core/Cargo.toml: invalid TOML ({exc})")
-        return
-
-    for table_label, table in iter_dep_tables(doc, include_dev=False):
-        if table:
-            names = ", ".join(sorted(table.keys()))
-            violations.append(
-                f"crates/faber-rt-core/Cargo.toml: [{table_label}] must be empty "
-                f"(pure std invariant); found: {names}"
-            )
+    if rt_dir.exists():
+        violations.append(
+            "crates/faber-rt-core: retired crate must not exist "
+            "(use faber-rt-rust with default-features = false)"
+        )
 
 
 def check_fab_crate(
     root: Path,
     crates_root: Path,
+    native_root: Path,
+    rt_rust_root: Path,
     crate_dir: Path,
     all_fab_crates: set[str],
     violations: list[str],
 ) -> None:
     crate_name = crate_dir.name
+    native_name = crate_name.removesuffix("-fab")
     rel_crate = f"crates/{crate_name}"
+    rel_native = f"native/{native_name}"
     manifest = crate_dir / "Cargo.toml"
 
     if not manifest.is_file():
@@ -174,7 +171,7 @@ def check_fab_crate(
                     if not isinstance(spec, dict) or not isinstance(spec.get("path"), str):
                         violations.append(
                             f"{rel_crate}/Cargo.toml: [{table_label}].{dep_key} must be a local "
-                            "path dependency on faber-rt-core or another crates/*-fab crate"
+                            f"path dependency on {RT_RUST_PACKAGE} or another crates/*-fab crate"
                         )
                         continue
 
@@ -187,10 +184,32 @@ def check_fab_crate(
                         continue
 
                     resolved = (crate_dir / spec["path"]).resolve()
+                    expected_pkg = spec.get("package", dep_key)
+
+                    if resolved == rt_rust_root:
+                        if expected_pkg != RT_RUST_PACKAGE:
+                            violations.append(
+                                f"{rel_crate}/Cargo.toml: [{table_label}].{dep_key} expects "
+                                f"package {expected_pkg!r}, expected {RT_RUST_PACKAGE!r}"
+                            )
+                        if spec.get("default-features") is not False:
+                            violations.append(
+                                f"{rel_crate}/Cargo.toml: [{table_label}].{dep_key} must set "
+                                "default-features = false for faber-rt-rust"
+                            )
+                        features = spec.get("features")
+                        if isinstance(features, list) and "leaf" in features:
+                            violations.append(
+                                f"{rel_crate}/Cargo.toml: [{table_label}].{dep_key} must not "
+                                "enable the 'leaf' feature on faber-rt-rust"
+                            )
+                        continue
+
                     if resolved.parent != crates_root:
                         violations.append(
                             f"{rel_crate}/Cargo.toml: [{table_label}].{dep_key} path "
-                            f"{spec['path']!r} escapes crates/"
+                            f"{spec['path']!r} must point to {RT_RUST_RELPATH.as_posix()} "
+                            "or another crates/*-fab crate"
                         )
                         continue
 
@@ -201,10 +220,10 @@ def check_fab_crate(
                         )
                         continue
 
-                    if target_dir != "faber-rt-core" and target_dir not in all_fab_crates:
+                    if target_dir not in all_fab_crates:
                         violations.append(
                             f"{rel_crate}/Cargo.toml: [{table_label}].{dep_key} points to "
-                            f"crates/{target_dir}, which is neither faber-rt-core nor a crates/*-fab crate"
+                            f"crates/{target_dir}, which is neither {RT_RUST_PACKAGE} nor a crates/*-fab crate"
                         )
                         continue
 
@@ -225,7 +244,6 @@ def check_fab_crate(
                         )
                         continue
 
-                    expected_pkg = spec.get("package", dep_key)
                     actual_pkg = (target_doc.get("package") or {}).get("name")
                     if actual_pkg != expected_pkg:
                         violations.append(
@@ -233,59 +251,84 @@ def check_fab_crate(
                             f"{expected_pkg!r}, but crates/{target_dir}/Cargo.toml defines {actual_pkg!r}"
                         )
 
-    # Package layout: fab/faber.toml + fab/src/**/*.fab + generated src/lib.rs header
-    fab_manifest = crate_dir / "fab" / "faber.toml"
+    # Forbid legacy crates/<name>-fab/fab/ directory.
+    legacy_fab_dir = crate_dir / "fab"
+    if legacy_fab_dir.exists():
+        violations.append(
+            f"{rel_crate}/fab: legacy Faber source directory must move to {rel_native}/"
+        )
+
+    # Matching native/<name>/ package layout: faber.toml ([build].kind == "lib") + src/**/*.fab.
+    native_dir = native_root / native_name
+    fab_manifest = native_dir / "faber.toml"
     if not fab_manifest.is_file():
-        violations.append(f"{rel_crate}/fab/faber.toml: missing Faber package manifest")
+        violations.append(f"{rel_native}/faber.toml: missing Faber package manifest")
     else:
         try:
             fab_doc = load_toml(fab_manifest)
         except tomllib.TOMLDecodeError as exc:
-            violations.append(f"{rel_crate}/fab/faber.toml: invalid TOML ({exc})")
+            violations.append(f"{rel_native}/faber.toml: invalid TOML ({exc})")
         else:
             build_kind = (fab_doc.get("build") or {}).get("kind")
             if build_kind != "lib":
                 violations.append(
-                    f"{rel_crate}/fab/faber.toml: [build].kind must be 'lib' (got {build_kind!r})"
+                    f"{rel_native}/faber.toml: [build].kind must be 'lib' (got {build_kind!r})"
                 )
 
-    fab_src_dir = crate_dir / "fab" / "src"
+    fab_src_dir = native_dir / "src"
     fab_sources = sorted(fab_src_dir.rglob("*.fab")) if fab_src_dir.is_dir() else []
     if not fab_sources:
-        violations.append(f"{rel_crate}/fab/src: expected at least one .fab source file")
+        violations.append(f"{rel_native}/src: expected at least one .fab source file")
+
+    # Wrapper files: build.rs + thin src/lib.rs with OUT_DIR include and no checked-in generated header.
+    build_rs = crate_dir / "build.rs"
+    if not build_rs.is_file():
+        violations.append(f"{rel_crate}/build.rs: missing Stage-0 wrapper build script")
 
     lib_rs = crate_dir / "src" / "lib.rs"
     if not lib_rs.is_file():
-        violations.append(f"{rel_crate}/src/lib.rs: missing generated library crate root")
+        violations.append(f"{rel_crate}/src/lib.rs: missing Stage-0 wrapper crate root")
     else:
         lib_text = lib_rs.read_text(encoding="utf-8")
-        first_non_empty = next(
-            (line.strip() for line in lib_text.splitlines() if line.strip()),
-            "",
-        )
-        if not first_non_empty.startswith(GENERATED_HEADER_PREFIX):
+        if LEGACY_GENERATED_HEADER in lib_text:
             violations.append(
-                f"{rel_crate}/src/lib.rs: first non-empty line must start with "
-                f"{GENERATED_HEADER_PREFIX!r} (got {first_non_empty!r})"
+                f"{rel_crate}/src/lib.rs: contains checked-in generated Rust header "
+                f"({LEGACY_GENERATED_HEADER!r}); generate via scripta/generate-native instead"
+            )
+        if REQUIRED_INCLUDE not in lib_text:
+            violations.append(
+                f"{rel_crate}/src/lib.rs: must include OUT_DIR/generated.rs via {REQUIRED_INCLUDE}"
             )
 
-    # Target-neutrality: forbid target-native imports in crates/*-fab/fab/**/*.fab
-    fab_dir = crate_dir / "fab"
-    if fab_dir.is_dir():
-        for fab_file in sorted(fab_dir.rglob("*.fab")):
-            masked = mask_fab_comments(fab_file.read_text(encoding="utf-8"))
-            rel_file = fab_file.relative_to(root).as_posix()
-            for lineno, line in enumerate(masked.splitlines(), start=1):
-                match = TARGET_IMPORT_LINE.match(line)
-                if match is None:
-                    continue
-                word = match.group(1)
-                if word in UNTARGETED_IMPORT_WORDS:
-                    continue
-                violations.append(
-                    f"{rel_file}:{lineno}: target-native import `{word}` is forbidden in "
-                    "crates/*-fab (keep migrated compiler crates target-neutral)"
-                )
+
+def check_native_dir(root: Path, native_root: Path, violations: list[str]) -> None:
+    if not native_root.is_dir():
+        return
+
+    for rs_file in sorted(native_root.rglob("*.rs")):
+        if rs_file.is_file():
+            rel_file = rs_file.relative_to(root).as_posix()
+            violations.append(
+                f"{rel_file}: checked-in .rs file is forbidden under native/ "
+                "(generate Rust into target/generated-native via scripta/generate-native)"
+            )
+
+    for fab_file in sorted(native_root.rglob("*.fab")):
+        if not fab_file.is_file():
+            continue
+        masked = mask_fab_comments(fab_file.read_text(encoding="utf-8"))
+        rel_file = fab_file.relative_to(root).as_posix()
+        for lineno, line in enumerate(masked.splitlines(), start=1):
+            match = TARGET_IMPORT_LINE.match(line)
+            if match is None:
+                continue
+            word = match.group(1)
+            if word in UNTARGETED_IMPORT_WORDS:
+                continue
+            violations.append(
+                f"{rel_file}:{lineno}: target-native import `{word}` is forbidden in "
+                "native/ (keep self-hosted compiler crates target-neutral)"
+            )
 
 
 def parse_public_crates(manifest_rewrite_path: Path) -> frozenset[str]:
@@ -334,7 +377,8 @@ def check_public_export_parity(root: Path, crates_root: Path, violations: list[s
     if root.resolve() == Path(__file__).resolve().parent.parent and (root / "Cargo.toml").is_file():
         members = load_toml(root / "Cargo.toml")["workspace"]["members"]
         public_crates = {Path(m).name for m in members if m.startswith("crates/")}
-        def kept(rel):
+
+        def kept(rel: str) -> bool:
             return (root / rel).is_file()
     else:
         if not manifest_rewrite_path.is_file():
@@ -365,7 +409,7 @@ def check_public_export_parity(root: Path, crates_root: Path, violations: list[s
                 if resolved.parent != crates_root:
                     continue
                 dep_dir = resolved.name
-                if dep_dir != "faber-rt-core" and not dep_dir.endswith("-fab"):
+                if not dep_dir.endswith("-fab"):
                     continue
 
                 if dep_dir not in public_crates and ("public_crates", dep_dir) not in reported_missing:
@@ -376,9 +420,13 @@ def check_public_export_parity(root: Path, crates_root: Path, violations: list[s
                         f"but `{dep_dir}` is missing from PUBLIC_CRATES"
                     )
 
-                required_paths = [f"crates/{dep_dir}/Cargo.toml", f"crates/{dep_dir}/src/lib.rs"]
-                if dep_dir.endswith("-fab"):
-                    required_paths.append(f"crates/{dep_dir}/fab/faber.toml")
+                native_name = dep_dir.removesuffix("-fab")
+                required_paths = [
+                    f"crates/{dep_dir}/Cargo.toml",
+                    f"crates/{dep_dir}/build.rs",
+                    f"crates/{dep_dir}/src/lib.rs",
+                    f"native/{native_name}/faber.toml",
+                ]
 
                 for rel_path in required_paths:
                     if not kept(rel_path) and ("paths", rel_path) not in reported_missing:
@@ -395,22 +443,34 @@ def check_repo(root: Path) -> list[str]:
     if not crates_root.is_dir():
         raise FileNotFoundError(f"missing crates directory: {crates_root}")
 
+    native_root = (root / "native").resolve()
+    rt_rust_root = (root / RT_RUST_RELPATH).resolve()
+
     fab_crate_dirs = sorted(
         p for p in crates_root.iterdir() if p.is_dir() and p.name.endswith("-fab")
     )
     all_fab_crates = {p.name for p in fab_crate_dirs}
 
     violations: list[str] = []
-    check_rt_core(root, violations)
+    check_rt_core_retired(root, violations)
     for crate_dir in fab_crate_dirs:
-        check_fab_crate(root, crates_root, crate_dir, all_fab_crates, violations)
+        check_fab_crate(
+            root,
+            crates_root,
+            native_root,
+            rt_rust_root,
+            crate_dir,
+            all_fab_crates,
+            violations,
+        )
+    check_native_dir(root, native_root, violations)
     check_public_export_parity(root, crates_root, violations)
     return violations
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
-        description="Verify structural invariants for Faber-authored workspace crates."
+        description="Verify structural invariants for native Faber compiler crates."
     )
     parser.add_argument(
         "--root",
