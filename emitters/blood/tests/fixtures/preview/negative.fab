@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A true condition returns the signed minimum before the final negative literal.
+
++++ faber
+import from "norma:console"
+
+fn choose(bool on) → i64 {
+    if on then return -9223372036854775808
+
+    return -1
+}
+
+main {
+    console.out ⇇ "§\n"(choose(true))
+}

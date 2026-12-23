@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Reject a computed index even when its runtime value happens to be in bounds.
+
++++ faber
+import from "norma:console"
+
+fn index(i64 n) → i64 {
+    return n
+}
+
+main {
+    let list<i64> values ← [1, 2]
+    let i64 i ← index(0)
+    console.out ⇇ "§\n"(values[i])
+}

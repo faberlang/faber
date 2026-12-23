@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A negative integer cannot be stored in an ordinary unsigned byte.
+
++++ faber
+import from "norma:console"
+
+fn convert(i64 x) → u8 {
+    return x ↦ u8 ⊥ 7
+}
+
+main {
+    let u8 value ← convert(-1)
+    console.out ⇇ "§\n"(value ↦ i64)
+}

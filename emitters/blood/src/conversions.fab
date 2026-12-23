@@ -1,0 +1,139 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Integer conversions}
+An explicit conversion is emitted only when the entire source domain fits in
+its destination. For a signed 64-bit source, conversions to destinations up
+to 32 bits additionally support a lazy recovery, wrapping, or saturation.
+Other narrowing routes remain refused. The operand appears once.
+
++++ faber
+import from "norma:sexp"
+import from "./hir"
+import from "./widths"
+import from "./policy"
+
+fn rank(string ty) → signed {
+    if ty ∈ ["i8", "u8"] then return 1
+
+    if ty ∈ ["i16", "u16"] then return 2
+
+    if ty ∈ ["i32", "u32"] then return 3
+
+    if ty ∈ ["i64", "u64"] then return 4
+
+    return 0
+}
+
+fn widening(string from, string to, string operand) → string ⇥ string {
+    let _ source_rank ← rank(from)
+    let _ dest_rank ← rank(to)
+
+    if source_rank ≡ 0 or dest_rank ≡ 0 {
+        throw "unsupported conversion type"
+    }
+
+    if from ≡ to then return operand
+
+    if from.starts_with("i") and to.starts_with("i") and source_rank ≺ dest_rank {
+        return "(§).to_§()"(operand, to)
+    }
+
+    if from.starts_with("u") and to.starts_with("u") and source_rank ≺ dest_rank {
+        return "(§).to_§()"(operand, to)
+    }
+
+    if from.starts_with("u") and to.starts_with("i") and source_rank ≺ dest_rank {
+        return "(§).to_§()"(operand, to)
+    }
+
+    throw "unsupported narrowing conversion"
+}
+
+fn choose(string from_type, string target, string operand, string fallback, bool has_recovery) → string ⇥ string {
+    mut string from ← from_type
+
+    if from.starts_with("wrapping:") or from.starts_with("saturating:") {
+        from ← from.split(":")[1]
+    }
+
+    if target.starts_with("wrapping:") or target.starts_with("saturating:") {
+        if has_recovery or from ≢ "i64" {
+            throw "unsupported conversion policy"
+        }
+
+        let _ parts ← target.split(":")
+        mut string mode ← "wrap"
+
+        if parts[0] ≡ "saturating" {
+            mode ← "saturate"
+        }
+
+        return policy.convert(operand, parts[1], mode, "")
+    }
+
+    if has_recovery {
+        if from ≢ "i64" then throw "unsupported conversion recovery"
+
+        return policy.convert(operand, target, "fallback", fallback)
+    }
+
+    return widening(from, target, operand)
+}
+
+@ public
+fn render(sexp.Tree tree, signed node, string operand, string fallback) → string ⇥ string {
+    if ¬ hir.tagged(tree, node, "conversion", 7) then throw "unsupported conversion"
+
+    let _ source ← hir.child(tree, node, 1)
+
+    if ¬ hir.tagged(tree, source, "expression", 5) then throw "unsupported conversion"
+
+    if ¬ hir.tagged(tree, hir.child(tree, node, 3), "parameters", 1) then throw "unsupported conversion parameters"
+
+    if hir.atom_text(tree, hir.child(tree, node, 5)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, node, 6)) ≢ "#nil" {
+        throw "unsupported conversion route"
+    }
+
+    let _ recovery ← hir.child(tree, node, 4)
+    let _ has_recovery ← hir.atom_text(tree, recovery) ≢ "#nil"
+
+    if has_recovery and fallback ≡ "" {
+        throw "missing conversion fallback"
+    }
+
+    let _ from ← widths.classify(tree, hir.child(tree, source, 3))
+    let _ target ← widths.classify(tree, hir.child(tree, node, 2))
+    return choose(from, target, operand, fallback, has_recovery)
+}
+
++++ faber test
+import from "norma:sexp" let codec
+import from "./conversions" let conversions
+
+fn parse_conversion(string source) → codec.Tree {
+    do { return codec.parse(source) }
+    catch err { panic codec.describe(err) }
+}
+
+describe "conversion validation" {
+    test "widens a signed integer without narrowing" {
+        let _ tree ← parse_conversion("(root (type-table (types (sized-numeric int i8) (sized-numeric int i16))) (conversion (expression 0 (span 0 1) 0 (literal (int 1))) 1 (parameters) #nil #nil #nil))")
+        let _ node ← codec.kid_at(tree, tree.root, 2)
+        assert (conversions.render(tree, node, "x", "") ⊥ "error") ≡ "(x).to_i16()"
+    }
+    test "refuses a narrowing conversion without recovery" {
+        let _ tree ← parse_conversion("(root (type-table (types (sized-numeric int i16) (sized-numeric int i8))) (conversion (expression 0 (span 0 1) 0 (literal (int 1))) 1 (parameters) #nil #nil #nil))")
+        let _ node ← codec.kid_at(tree, tree.root, 2)
+        assert (conversions.render(tree, node, "x", "") ⊥ "refused") ≡ "refused"
+    }
+    test "rejects malformed conversion nodes" {
+        let _ tree ← parse_conversion("(conversion)")
+        assert (conversions.render(tree, tree.root, "x", "") ⊥ "refused") ≡ "refused"
+    }
+    test "rejects unsupported parameters before reading types" {
+        let _ tree ← parse_conversion("(conversion (expression 0 (span 0 1) 0 (literal (int 1))) 0 (parameters bad) #nil #nil #nil)")
+        assert (conversions.render(tree, tree.root, "x", "") ⊥ "refused") ≡ "refused"
+    }
+}

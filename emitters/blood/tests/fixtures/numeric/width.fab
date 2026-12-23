@@ -1,0 +1,22 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This checks an i32 helper through a comparison and an i64 output.
+
++++ faber
+import from "norma:console"
+
+fn identity(i32 value) → i32 {
+    return value
+}
+
+main {
+    mut i64 result ← 0
+
+    if identity(1) ≡ 1 {
+        result ← 1
+    }
+
+    console.out ⇇ "§\n"(result)
+}

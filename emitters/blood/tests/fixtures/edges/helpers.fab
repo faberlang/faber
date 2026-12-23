@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Exercise all signed integer helpers in one emitted program.
+
++++ faber
+import from "norma:console"
+
+fn reduced(i64 value) → i64 {
+    return (value * value) % 1009
+}
+
+fn calculate(i64 value) → i64 {
+    return value / -5 + value % -5
+}
+
+main {
+    let i64 first ← reduced(4000000000)
+    let i64 second ← calculate(17)
+    let i64 result ← first + second
+    console.out ⇇ "§\n"(result)
+}

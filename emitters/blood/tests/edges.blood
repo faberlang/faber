@@ -1,0 +1,24 @@
+namespace trial
+
+test "wide product signs and extrema" {
+    assert faber_mul_mod(4000000000, 4000000000, 1009) == 213
+    assert faber_mul_mod(-4000000000, 4000000000, 1009) == 796
+    assert faber_mul_mod(4000000000, -4000000000, -1009) == -213
+    assert faber_mul_mod(-4000000000, -4000000000, -1009) == -796
+    assert faber_mul_mod(-9223372036854775808, -1, -1) == 0
+    assert faber_mul_mod(-9223372036854775808, -9223372036854775808, -9223372036854775808) == 0
+    assert faber_mul_mod(-9223372036854775808, 1, 9223372036854775807) == 9223372036854775806
+    assert faber_mul_mod(9223372036854775807, 9223372036854775807, -9223372036854775808) == -9223372036854775807
+    assert faber_mul_mod(0, -9223372036854775808, 1009) == 0
+}
+test "signed division and remainder matrix" {
+    assert faber_quotient(7, 3) == 2
+    assert faber_quotient(-7, 3) == -3
+    assert faber_quotient(7, -3) == -3
+    assert faber_quotient(-7, -3) == 2
+    assert faber_remainder(7, 3) == 1
+    assert faber_remainder(-7, 3) == 2
+    assert faber_remainder(7, -3) == -2
+    assert faber_remainder(-7, -3) == -1
+    assert faber_remainder(-9223372036854775808, -1) == 0
+}

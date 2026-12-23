@@ -1,0 +1,148 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Owned text literals}
+The HIR string payload retains Faber escape spellings. Translate only the
+verified escape subset and reject other escaped forms. Blood uses dollar
+interpolation, so every literal dollar is doubled. Preserve UTF-8 text without
+normalization. Views and indexing remain unsupported.
+
++++ faber
+import from "norma:sexp"
+import from "./hir"
+
+fn escaped(string ch) → string ⇥ string {
+    if ("nrt\\" + «"»).contains(ch) then return "\\" + ch
+
+    if "»`".contains(ch) then return ch
+
+    throw "unsupported text escape"
+}
+
+fn plain(string ch) → string ⇥ string {
+    if ch ≡ "$" then return "$$"
+
+    if ch ≡ «"» then return "\\" + «"»
+
+    if "\n↵".contains(ch) then return "\\n"
+
+    if ch ≡ "\r" then return "\\r"
+
+    if ch ≡ "\t" then return "\\t"
+
+    if ch ≡ "\\" then throw "unsupported text escape"
+
+    let list<b8> bytes ↤ ch
+
+    if bytes.length() ≡ 0 then throw "unsupported text character"
+
+    if bytes[0] ↦ signed ≺ 32 then throw "unsupported text character"
+
+    return ch
+}
+
+@ public
+fn quote_raw(string raw) → string ⇥ string {
+    mut list<string> pieces ← [«"»]
+    mut bool pending ← false
+
+    for from raw let char {
+        let string ch ↤ char
+
+        if pending {
+            pieces.append(escaped(ch))
+            pending ← false
+        }
+        elif ch ≡ "\\" {
+            pending ← true
+        }
+        else {
+            pieces.append(plain(ch))
+        }
+    }
+
+    if pending then throw "unsupported text escape"
+
+    pieces.append(«"»)
+    return pieces.join("")
+}
+
+@ public
+fn literal(sexp.Tree tree, signed expr) → string ⇥ string {
+    hir.require_primitive(tree, expr, "string")
+    let signed payload ← hir.payload(tree, expr)
+
+    if ¬ hir.tagged(tree, payload, "literal", 2) then throw "unsupported text literal"
+
+    let signed value ← hir.child(tree, payload, 1)
+
+    if ¬ hir.tagged(tree, value, "string", 2) then throw "unsupported text literal"
+
+    let signed atom ← hir.child(tree, value, 1)
+
+    if atom ≺ 0 or atom ≽ tree.nodes.length() {
+        throw "unsupported text literal"
+    }
+
+    if ¬ sexp.is_string(tree, atom) then throw "unsupported text literal"
+
+    return quote_raw(sexp.text(tree, atom))
+}
+
++++ faber test
+import from "./blood_text" let blood_text
+import from "norma:sexp"
+
+fn quoted(string value) → string {
+    do { return blood_text.quote_raw(value) }
+    catch err { panic err }
+}
+
+fn refuses(string value) → bool {
+    do {
+        let _ ? ← blood_text.quote_raw(value)
+        return false
+    }
+    catch err { return true }
+}
+
+describe "Blood text literals" {
+    test "escapes quotes, dollars and UTF-8 without normalization" {
+        assert quoted("") ≡ «""»
+        assert quoted(«"») ≡ «"» + "\\" + «"» + «"»
+        assert quoted("${value} $$") ≡ «"$${value} $$$$"»
+        assert quoted("café é") ≡ «"café é"»
+    }
+    test "preserves supported Faber escapes and refuses unknown ones" {
+        assert quoted("a\\nb\\tc\\\\d") ≡ «"a\nb\tc\\d"»
+        assert refuses("\\q")
+        assert refuses("trailing\\")
+    }
+}
+
+fn decoded_literal(string doc) → string {
+    do {
+        let _ tree ← sexp.parse(doc)
+        return blood_text.literal(tree, sexp.kid_at(tree, tree.root, 2))
+    }
+    catch err { panic "invalid text test fixture" }
+}
+
+fn rejects_literal(string doc) → bool {
+    do {
+        let _ tree ← sexp.parse(doc)
+        let _ ? ← blood_text.literal(tree, sexp.kid_at(tree, tree.root, 2))
+        return false
+    }
+    catch err { return true }
+}
+
+describe "Blood text HIR" {
+    test "checks the literal payload and primitive type" {
+        assert decoded_literal(«(artifact (type-table (types (primitive string))) (expression 0 (span 0 1) 0 (literal (string ""))))») ≡ «""»
+        assert decoded_literal(«(artifact (type-table (types (primitive string))) (expression 0 (span 0 1) 0 (literal (string "café"))))») ≡ «"café"»
+        assert rejects_literal(«(artifact (type-table (types (primitive bool))) (expression 0 (span 0 1) 0 (literal (string "x"))))»)
+        assert rejects_literal("(artifact (type-table (types (primitive string))) (expression 0 (span 0 1) 0 (literal (string x))))")
+    }
+}

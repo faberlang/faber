@@ -1,0 +1,17 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Signed division is exercised with a negative dividend.
+
++++ faber
+import from "norma:console"
+
+fn divide(i64 left, i64 right) → i64 {
+    return left / right
+}
+
+main {
+    let i64 value ← divide(-17, 5)
+    console.out ⇇ "§\n"(value)
+}

@@ -1,0 +1,176 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Function signatures and binding identity}
+A source spelling may be a Blood keyword or recur in a nested scope.
+The renderer uses the resolved definition kind and numeric ID. It writes
+\texttt{f\_} for a function and \texttt{p\_} for a parameter. A corresponding
+\texttt{l\_} prefix identifies local bindings in statements.
+
+Each signature has an explicit result. Ordinary supported value parameters
+are read at call boundaries. A single mutable i64 or owned text parameter
+uses the corresponding Blood access mode. Calls must independently verify
+the actual place or literal, evaluation order, and absence of aliasing.
+
++++ faber
+# Validate the synchronous scalar calling convention.
+import from "norma:sexp"
+import from "./hir"
+import from "./value_types"
+import from "./ownership"
+
+fn validate_function(sexp.Tree tree, signed function) → void ⇥ string {
+    let _ generics ← hir.child(tree, function, 2)
+
+    if ¬ hir.tagged(tree, generics, "type-params", 1) then throw "unsupported generics"
+
+    if hir.atom_text(tree, hir.child(tree, function, 4)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, function, 6)) ≢ "#nil" {
+        throw "unsupported function"
+    }
+
+    if hir.atom_text(tree, hir.child(tree, function, 8)) ≢ "sync-finite" or hir.atom_text(tree, hir.child(tree, function, 10)) ≢ "#nil" {
+        throw "unsupported function"
+    }
+
+    let _ flags ← hir.child(tree, function, 9)
+
+    if ¬ hir.tagged(tree, flags, "flags", 11) then throw "unsupported flags"
+
+    for range 1 ‥ 11 let i {
+        if hir.atom_text(tree, hir.child(tree, flags, i)) ≢ "#false" then throw "unsupported flags"
+    }
+}
+
+fn validate_parameter(sexp.Tree tree, signed param) → string ⇥ string {
+    if ¬ hir.tagged(tree, param, "parameter", 9) then throw "unsupported parameter"
+
+    let _ name ← hir.child(tree, param, 2)
+
+    if name ≺ 0 or name ≽ tree.nodes.length() {
+        throw "invalid parameter"
+    }
+
+    if ¬ sexp.is_string(tree, name) then throw "invalid parameter"
+
+    hir.validate_span(tree, hir.child(tree, param, 8))
+
+    if hir.atom_text(tree, hir.child(tree, param, 5)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, param, 6)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, param, 7)) ≢ "#nil" {
+        throw "unsupported parameter"
+    }
+
+    return hir.identity(tree, hir.child(tree, param, 1), "hir-synthetic")
+}
+
+fn parameter_prefix(sexp.Tree tree, signed param, signed count, string ty) → string ⇥ string {
+    let _ mode ← hir.atom_text(tree, hir.child(tree, param, 4))
+    let _ entry ← hir.type_entry(tree, hir.child(tree, param, 3))
+
+    if mode ≡ "owned" and hir.head_sym(tree, entry) ≢ "ref" {
+        if hir.head_sym(tree, entry) ∉ ["primitive", "sized-numeric", "modular-word", "saturating-word", "option", "enum"] then throw "unsupported parameter type"
+
+        return ""
+    }
+
+    if count ≢ 1 then throw "unsupported ownership parameter count"
+
+    let _ ownership_mode ← ownership.parameter_mode(tree, param)
+
+    if ownership_mode ≡ "mut" and ty ≡ "i64" {
+        return "mut "
+    }
+
+    if ownership_mode ≡ "move" and ty ≡ "str" {
+        return "move "
+    }
+
+    throw "unsupported ownership parameter"
+}
+
+fn render_params(sexp.Tree tree, signed params) → string ⇥ string {
+    if hir.head_sym(tree, params) ≢ "parameters" then throw "unsupported parameters"
+
+    mut string result ← ""
+
+    for range 1 ‥ sexp.kid_count(tree, params) let i {
+        let _ param ← hir.child(tree, params, i)
+        let _ pid ← validate_parameter(tree, param)
+
+        for range 1 ‥ i let previous {
+            let _ earlier ← hir.child(tree, params, previous)
+            let _ prior ← hir.identity(tree, hir.child(tree, earlier, 1), "hir-synthetic")
+
+            if prior ≡ pid then throw "duplicate parameter"
+        }
+
+        if i ≻ 1 {
+            result ← "§, "(result)
+        }
+
+        let _ ty ← value_types.name(tree, hir.child(tree, param, 3))
+        let _ prefix ← parameter_prefix(tree, param, sexp.kid_count(tree, params) - 1, ty)
+        result ← "§§p_§: §"(result, prefix, pid, ty)
+    }
+
+    return result
+}
+
+@ public
+fn signature(sexp.Tree tree, signed item) → string ⇥ string {
+    if ¬ hir.tagged(tree, item, "item", 6) then throw "unsupported item"
+
+    if hir.parse_int_atom(tree, hir.child(tree, item, 1)) ≺ 0 then throw "invalid item"
+
+    hir.validate_span(tree, hir.child(tree, item, 5))
+    let _ id ← hir.identity(tree, hir.child(tree, item, 2), "user")
+    let _ annotations ← hir.child(tree, item, 3)
+
+    if ¬ hir.tagged(tree, annotations, "annotations", 1) then throw "unsupported annotations"
+
+    let _ function ← hir.child(tree, item, 4)
+
+    if ¬ hir.tagged(tree, function, "function", 11) then throw "unsupported function"
+
+    if ¬ sexp.is_string(tree, hir.child(tree, function, 1)) then throw "invalid function"
+
+    validate_function(tree, function)
+    let _ params ← hir.child(tree, function, 3)
+    let _ rendered ← render_params(tree, params)
+    let _ result_entry ← hir.type_entry(tree, hir.child(tree, function, 5))
+
+    if hir.head_sym(tree, result_entry) ∉ ["primitive", "sized-numeric", "modular-word", "saturating-word", "option", "enum"] then throw "unsupported return type"
+
+    let _ return_type ← value_types.name(tree, hir.child(tree, function, 5))
+
+    if return_type ≡ "str" then throw "unproved text return origin"
+
+    return "fn f_§(§) -> §"(id, rendered, return_type)
+}
+
++++ faber test
+import from "norma:sexp" let codec
+import from "./functions" let functions
+
+fn fixture(string param, string types) → codec.Tree {
+    let string source ← "(artifact (type-table (types §)) (item 0 (def user 1) (annotations) (function \"f\" (type-params) (parameters §) #nil 0 #nil (block) sync-finite (flags #false #false #false #false #false #false #false #false #false #false) #nil) (span 0 1)))"(types, param)
+    do { return codec.parse(source) }
+    catch err { panic codec.describe(err) }
+}
+
+fn rendered(codec.Tree tree) → string {
+    return functions.signature(tree, codec.kid_at(tree, tree.root, 2)) ⊥ "refused"
+}
+
+describe "function access modes" {
+    test "renders a mutable scalar and consuming text" {
+        let _ mutable ← fixture("(parameter (def hir-synthetic 3) \"n\" 1 mut #false #false #nil (span 0 1))", "(sized-numeric int i64) (ref mutable 0)")
+        let _ owned ← fixture("(parameter (def hir-synthetic 4) \"s\" 2 owned #false #false #nil (span 0 1))", "(sized-numeric int i64) (primitive string) (ref own 1)")
+        assert rendered(mutable) ≡ "fn f_1(mut p_3: i64) -> i64"
+        assert rendered(owned) ≡ "fn f_1(move p_4: str) -> i64"
+    }
+
+    test "refuses conflicting parameter modes" {
+        let _ bad ← fixture("(parameter (def hir-synthetic 3) \"n\" 1 owned #false #false #nil (span 0 1))", "(sized-numeric int i64) (ref mutable 0)")
+        assert rendered(bad) ≡ "refused"
+    }
+}

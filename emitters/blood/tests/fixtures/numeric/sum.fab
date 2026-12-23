@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Add the zero-based loop index to a running sum initialized to seventeen.
+
++++ faber
+import from "norma:console"
+
+fn stepper(i64 seed, i64 count) → i64 {
+    mut i64 state ← seed
+
+    for exclusive count let index {
+        state ← state + index
+    }
+
+    return state
+}
+
+main {
+    let i64 result ← stepper(17, 17)
+    console.out ⇇ "§\n"(result)
+}

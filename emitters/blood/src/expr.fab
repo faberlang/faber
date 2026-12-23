@@ -1,0 +1,469 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Expressions and direct calls}
+A reference must resolve to exactly one visible binding of the expected
+type. Parameters and locals have separate target prefixes. Nested calls
+resolve their own function definitions and validate positional arguments
+against the declared parameters in source order.
+
+Compare matching scalar types, allowing a checked literal at the operand width. Integers
+support ordering and equality. Booleans and text support equality and inequality.
+Parentheses retain grouping when a comparison occurs inside another
+expression. An unknown operator is a refusal, since substituting target
+arithmetic could change overflow or conversion behavior. A product consumed by remainder uses the exact
+residue helper. Operands of checked stores are evaluated in their lexical
+block. An unsupported wide intermediate is refused before output.
+
++++ faber
+# Resolve references, comparison operators and typed call arguments.
+import from "norma:sexp"
+import from "./hir"
+import from "./scalar"
+import from "./widths"
+import from "./evaluation"
+import from "./blood_text"
+import from "./optional"
+import from "./variants"
+import from "./records"
+import from "./nominal"
+import from "./sequence"
+import from "./sequence_access"
+import from "./value_types"
+import from "./ownership"
+import from "./arithmetic"
+import from "./conversions"
+
+fn parameter_exists(sexp.Tree tree, signed params, string id, string ty) → bool ⇥ string {
+    if params ≺ 0 then return false
+
+    mut bool found ← false
+
+    for range 1 ‥ sexp.kid_count(tree, params) let i {
+        let _ p ← hir.child(tree, params, i)
+
+        if hir.identity(tree, hir.child(tree, p, 1), "hir-synthetic") ≡ id {
+            if found or value_types.name(tree, hir.child(tree, p, 3)) ≢ ty {
+                throw "invalid path type"
+            }
+
+            found ← true
+        }
+    }
+
+    return found
+}
+
+fn path_value(sexp.Tree tree, signed body, string ty, signed params, list<signed> locals) → string ⇥ string {
+    if ¬ hir.tagged(tree, body, "path", 2) then throw "unsupported path"
+
+    let _ id ← hir.identity(tree, hir.child(tree, body, 1), "hir-synthetic")
+    mut string result ← ""
+    mut signed matches ← 0
+    let _ found ← parameter_exists(tree, params, id, ty)
+
+    if found {
+        result ← "p_" + id
+        matches ← matches + 1
+    }
+
+    for from locals let p {
+        mut signed id_slot ← 1
+        mut signed type_slot ← 3
+
+        if hir.head_sym(tree, p) ≡ "for" {
+            id_slot ← 4
+            type_slot ← 6
+        }
+
+        if hir.identity(tree, hir.child(tree, p, id_slot), "hir-synthetic") ≡ id {
+            let _ local_type ← when id_slot ≡ 4 then widths.classify(tree, hir.child(tree, p, type_slot)) else value_types.name(tree, hir.child(tree, p, type_slot))
+
+            if local_type ≢ ty then throw "invalid path type"
+
+            result ← "l_" + id
+            matches ← matches + 1
+        }
+    }
+
+    if matches ≢ 1 then throw "unresolved path"
+
+    return result
+}
+
+fn comparison_symbol(string op) → string ⇥ string {
+    switch op {
+        case "eq" then return "=="
+        case "ne" then return "!="
+        case "lt" then return "<"
+        case "le" then return "<="
+        case "gt" then return ">"
+        case "ge" then return ">="
+        default then throw "unsupported comparison"
+    }
+}
+
+fn comparison(sexp.Tree tree, signed body, string ty, signed items, signed params, list<signed> locals) → string ⇥ string {
+    if ¬ hir.tagged(tree, body, "binary", 4) or ty ≢ "bool" {
+        throw "unsupported comparison"
+    }
+
+    let _ op ← hir.atom_text(tree, hir.child(tree, body, 1))
+    let _ symbol ← comparison_symbol(op)
+    let _ left ← hir.child(tree, body, 2)
+    let _ right ← hir.child(tree, body, 3)
+    let _ operand ← value_types.expression(tree, left)
+    let _ right_ty ← value_types.expression(tree, right)
+
+    if operand ≢ right_ty and operand ∉ ["i64", "exact-int"] and right_ty ≡ "exact-int" {
+        let _ literal ← scalar.integer_text(tree, hir.payload(tree, right), false, operand)
+        return "(§ § §)"(render(tree, left, items, params, locals), symbol, literal)
+    }
+
+    if operand ≢ right_ty and ¬ (operand ∈ ["i64", "exact-int"] and right_ty ∈ ["i64", "exact-int"]) {
+        throw "invalid comparison"
+    }
+
+    if operand ∉ ["bool", "str", "exact-int", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"] then throw "unsupported comparison type"
+
+    if operand ∈ ["bool", "str"] and op ∉ ["eq", "ne"] {
+        throw "unsupported comparison"
+    }
+
+    return "(§ § §)"(render(tree, left, items, params, locals), symbol, render(tree, right, items, params, locals))
+}
+
+fn find_target(sexp.Tree tree, signed items, string id) → signed ⇥ string {
+    mut signed matches ← 0
+    mut signed target ← -1
+
+    for range 1 ‥ sexp.kid_count(tree, items) let i {
+        let _ item ← hir.child(tree, items, i)
+
+        if hir.head_sym(tree, hir.child(tree, item, 4)) ≡ "function" {
+            if hir.identity(tree, hir.child(tree, item, 2), "user") ≡ id {
+                target ← hir.child(tree, item, 4)
+                matches ← matches + 1
+            }
+        }
+    }
+
+    if matches ≢ 1 then throw "unresolved call"
+
+    return target
+}
+
+fn access_call(sexp.Tree tree, string id, signed expected, signed args, list<signed> locals) → string ⇥ string {
+    let _ mode ← ownership.single_argument(tree, expected, args)
+    let _ value ← hir.child(tree, hir.child(tree, args, 1), 4)
+
+    if mode ≡ "mut " then return "f_§(mut §)"(id, ownership.mutable_local(tree, value, locals))
+
+    if mode ≢ "move " then throw "unsupported access"
+
+    ownership.owned_text_literal(tree, value)
+    return "f_§(§)"(id, blood_text.literal(tree, value))
+}
+
+fn call_value(sexp.Tree tree, signed body, string ty, signed items, signed params, list<signed> locals) → string ⇥ string {
+    if ¬ hir.tagged(tree, body, "call", 5) then throw "unsupported call"
+
+    let _ callee ← hir.child(tree, body, 1)
+
+    if ¬ hir.tagged(tree, callee, "expression", 5) or hir.atom_text(tree, hir.child(tree, callee, 3)) ≢ "#nil" {
+        throw "unsupported call"
+    }
+
+    let _ path ← hir.payload(tree, callee)
+
+    if ¬ hir.tagged(tree, path, "path", 2) then throw "unsupported call"
+
+    let _ id ← hir.identity(tree, hir.child(tree, path, 1), "user")
+
+    if ¬ hir.tagged(tree, hir.child(tree, body, 2), "types", 1) or hir.atom_text(tree, hir.child(tree, body, 4)) ≢ "#nil" {
+        throw "unsupported call"
+    }
+
+    let _ args ← hir.child(tree, body, 3)
+
+    if hir.head_sym(tree, args) ≢ "arguments" then throw "unsupported call"
+
+    let _ target ← find_target(tree, items, id)
+
+    if value_types.name(tree, hir.child(tree, target, 5)) ≢ ty then throw "invalid call type"
+
+    let _ expected ← hir.child(tree, target, 3)
+
+    if sexp.kid_count(tree, expected) ≢ sexp.kid_count(tree, args) then throw "invalid call arguments"
+
+    if sexp.kid_count(tree, expected) ≡ 2 {
+        let _ parameter ← hir.child(tree, expected, 1)
+        let _ entry ← hir.type_entry(tree, hir.child(tree, parameter, 3))
+
+        if hir.head_sym(tree, entry) ≡ "ref" then return access_call(tree, id, expected, args, locals)
+    }
+
+    mut list<string> arguments ← []
+    mut list<string> types ← []
+
+    for range 1 ‥ sexp.kid_count(tree, args) let i {
+        let _ arg ← hir.child(tree, args, i)
+
+        if ¬ hir.tagged(tree, arg, "argument", 6) then throw "unsupported call argument"
+
+        if hir.atom_text(tree, hir.child(tree, arg, 1)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, arg, 2)) ≢ "#false" or hir.atom_text(tree, hir.child(tree, arg, 3)) ≢ "#nil" {
+            throw "unsupported call argument"
+        }
+
+        hir.validate_span(tree, hir.child(tree, arg, 5))
+        let _ value ← hir.child(tree, arg, 4)
+        let _ param ← hir.child(tree, expected, i)
+
+        if value_types.name(tree, hir.child(tree, value, 3)) ≢ value_types.name(tree, hir.child(tree, param, 3)) then throw "invalid call argument"
+
+        types.append(value_types.name(tree, hir.child(tree, param, 3)))
+        arguments.append(render(tree, value, items, params, locals))
+    }
+
+    return evaluation.call("f_§"(id), arguments, types)
+}
+
+class ExpressionScope {
+    let signed items
+    let signed params
+    let list<signed> locals
+}
+
+fn operand(sexp.Tree tree, signed node, ExpressionScope ctx) → string ⇥ string {
+    let _ ty ← arithmetic.kind(tree, node)
+    let _ body ← hir.payload(tree, node)
+
+    if hir.tagged(tree, body, "binary", 4) {
+        if hir.atom_text(tree, hir.child(tree, body, 1)) ∉ ["mod", "div"] then throw "unproved wide intermediate"
+
+        if ty ∉ ["exact-int", "i64", "i128"] and ¬ arithmetic.bounded_remainder(tree, node) {
+            throw "unsupported remainder bound"
+        }
+
+        return quotient_or_remainder(tree, body, ctx, false)
+    }
+
+    if ty ∉ ["exact-int", "i64"] then throw "unsupported arithmetic operand"
+
+    return render(tree, node, ctx.items, ctx.params, ctx.locals)
+}
+
+fn quotient_or_remainder(sexp.Tree tree, signed body, ExpressionScope ctx, bool stored) → string ⇥ string {
+    let _ left ← hir.child(tree, body, 2)
+    let _ right ← hir.child(tree, body, 3)
+    let _ op ← hir.atom_text(tree, hir.child(tree, body, 1))
+    let _ numerator ← hir.payload(tree, left)
+    let _ divisor ← operand(tree, right, ctx)
+
+    if op ≡ "mod" and hir.tagged(tree, numerator, "binary", 4) and hir.atom_text(tree, hir.child(tree, numerator, 1)) ≡ "mul" {
+        if arithmetic.kind(tree, left) ≢ "i128" then throw "unsupported product width"
+
+        let _ a ← operand(tree, hir.child(tree, numerator, 2), ctx)
+        let _ b ← operand(tree, hir.child(tree, numerator, 3), ctx)
+        return evaluation.call("faber_mul_mod", [a, b, divisor], ["i64", "i64", "i64"])
+    }
+
+    if op ≡ "div" and ¬ stored {
+        let signed constant ↤ divisor ⊥ 0
+
+        if constant ≡ 0 or constant ≡ -1 {
+            throw "unproved intermediate quotient"
+        }
+    }
+
+    let _ name ← when op ≡ "div" then "faber_quotient" else "faber_remainder"
+    return evaluation.call(name, [operand(tree, left, ctx), divisor], ["i64", "i64"])
+}
+
+fn stored_operation(sexp.Tree tree, signed body, ExpressionScope ctx) → string ⇥ string {
+    if ¬ hir.tagged(tree, body, "binary", 4) then throw "unsupported arithmetic"
+
+    let _ op ← hir.atom_text(tree, hir.child(tree, body, 1))
+
+    if op ∈ ["div", "mod"] then return quotient_or_remainder(tree, body, ctx, true)
+
+    let _ left ← operand(tree, hir.child(tree, body, 2), ctx)
+    let _ right ← operand(tree, hir.child(tree, body, 3), ctx)
+
+    switch op {
+        case "add" then return evaluation.binary(left, right, "i64", "+")
+        case "sub" then return evaluation.binary(left, right, "i64", "-")
+        case "mul" then return evaluation.binary(left, right, "i64", "*")
+        default then throw "unsupported arithmetic"
+    }
+}
+
+fn convert(sexp.Tree tree, signed node, signed body, ExpressionScope ctx) → string ⇥ string {
+    if ¬ hir.tagged(tree, body, "conversion", 7) then throw "invalid conversion"
+
+    let _ source ← hir.child(tree, body, 1)
+
+    if hir.atom_text(tree, hir.child(tree, node, 3)) ≢ hir.atom_text(tree, hir.child(tree, body, 2)) then throw "invalid destination"
+
+    if hir.atom_text(tree, hir.child(tree, body, 6)) ≡ "#nil" {
+        let _ recovery ← hir.child(tree, body, 4)
+        mut string fallback ← ""
+
+        if hir.atom_text(tree, recovery) ≢ "#nil" {
+            if arithmetic.kind(tree, recovery) ≢ arithmetic.kind(tree, node) then throw "invalid recovery type"
+
+            fallback ← render(tree, recovery, ctx.items, ctx.params, ctx.locals)
+        }
+
+        return conversions.render(tree, body, render(tree, source, ctx.items, ctx.params, ctx.locals), fallback)
+    }
+
+    arithmetic.validate_store(tree, node)
+
+    if arithmetic.kind(tree, source) ∉ ["i128", "exact-int"] then throw "unsupported intermediate"
+
+    return stored_operation(tree, hir.payload(tree, source), ctx)
+}
+
+fn construct(sexp.Tree tree, signed node, signed body, ExpressionScope ctx) → string ⇥ string {
+    if ¬ hir.tagged(tree, body, "ascribe", 4) then throw "unsupported constructor"
+
+    let _ ty ← value_types.expression(tree, node)
+    mut list<string> values ← []
+
+    if ty.starts_with("R_") {
+        for from records.entries(tree, node) let value {
+            values.append(render(tree, value, ctx.items, ctx.params, ctx.locals))
+        }
+
+        return records.constructor(tree, node, ctx.items, values)
+    }
+
+    if ¬ ty.starts_with("U_") or hir.atom_text(tree, hir.child(tree, body, 3)) ≢ "#nil" {
+        throw "unsupported ascription"
+    }
+
+    if value_types.name(tree, hir.child(tree, body, 2)) ≢ ty then throw "ascription type mismatch"
+
+    let _ inner ← hir.child(tree, body, 1)
+
+    if value_types.expression(tree, inner) ≢ ty then throw "constructor type mismatch"
+
+    let _ call ← hir.payload(tree, inner)
+    let _ alternative ← nominal.alternative(tree, node, ctx.items, call)
+    let _ args ← hir.child(tree, call, 3)
+
+    for range 1 ‥ sexp.kid_count(tree, args) let i {
+        let _ value ← hir.child(tree, hir.child(tree, args, i), 4)
+        values.append(render(tree, value, ctx.items, ctx.params, ctx.locals))
+    }
+
+    return variants.constructor(tree, call, alternative, values)
+}
+
+fn coalesce_value(sexp.Tree tree, signed node, signed body, ExpressionScope ctx) → string ⇥ string {
+    let _ left ← hir.child(tree, body, 2)
+    let _ right ← hir.child(tree, body, 3)
+    let _ inner ← optional.payload_ref(tree, hir.child(tree, left, 3))
+    let _ ty ← value_types.name(tree, inner)
+
+    if value_types.expression(tree, node) ≢ ty or value_types.expression(tree, right) ≢ ty {
+        throw "invalid optional default"
+    }
+
+    let _ value ← render(tree, left, ctx.items, ctx.params, ctx.locals)
+    let _ fallback ← render(tree, right, ctx.items, ctx.params, ctx.locals)
+    return optional.defaulted(value, fallback)
+}
+
+fn binary_value(sexp.Tree tree, signed node, signed body, ExpressionScope ctx) → string ⇥ string {
+    if ¬ hir.tagged(tree, body, "binary", 4) then throw "unsupported binary expression"
+
+    if hir.atom_text(tree, hir.child(tree, body, 1)) ≡ "coalesce" then return coalesce_value(tree, node, body, ctx)
+
+    let _ ty ← arithmetic.kind(tree, node)
+
+    if ty ≡ "i64" then return stored_operation(tree, body, ctx)
+
+    return comparison(tree, body, ty, ctx.items, ctx.params, ctx.locals)
+}
+
+fn literal_value(sexp.Tree tree, signed node) → string ⇥ string {
+    let _ ty ← value_types.expression(tree, node)
+
+    if ty ≡ "str" then return blood_text.literal(tree, node)
+
+    if ty.starts_with("Option<") then return optional.literal(tree, node)
+
+    return arithmetic.literal(tree, node, ty)
+}
+
+fn check_presence(sexp.Tree tree, signed node, signed body, ExpressionScope ctx) → string ⇥ string {
+    if ¬ hir.tagged(tree, body, "type-check", 4) then throw "unsupported presence check"
+
+    if value_types.expression(tree, node) ≢ "bool" then throw "expected boolean presence result"
+
+    let _ flag ← hir.atom_text(tree, hir.child(tree, body, 1))
+    let _ subject ← hir.child(tree, body, 2)
+
+    if flag ∉ ["#true", "#false"] or ¬ optional.is_none_type(tree, hir.child(tree, body, 3)) {
+        throw "unsupported presence check"
+    }
+
+    let _ ? ← optional.payload_ref(tree, hir.child(tree, subject, 3))
+    return optional.presence(render(tree, subject, ctx.items, ctx.params, ctx.locals), flag ≡ "#true")
+}
+
+fn aggregate_value(sexp.Tree tree, signed node, signed body, ExpressionScope ctx) → string ⇥ string {
+    switch hir.head_sym(tree, body) {
+        case "type-check" then return check_presence(tree, node, body, ctx)
+        case "ascribe" then return construct(tree, node, body, ctx)
+        case "array" then return sequence.literal(tree, node)
+        case "method-call" then return sequence_access.length(tree, node, ctx.locals)
+        case "index" then return sequence_access.read(tree, node, ctx.locals)
+        case "field" {
+            let _ base ← hir.child(tree, body, 1)
+            let _ receiver ← render(tree, base, ctx.items, ctx.params, ctx.locals)
+            return records.field_access(tree, node, ctx.items, receiver, false)
+        }
+        default then throw "unsupported expression"
+    }
+}
+
+@ public
+fn render(sexp.Tree tree, signed node, signed items, signed params, list<signed> locals) → string ⇥ string {
+    let _ body ← hir.payload(tree, node)
+    let _ tag ← hir.head_sym(tree, body)
+
+    if tag ∈ ["literal", "unary"] then return literal_value(tree, node)
+
+    let _ ctx ← ExpressionScope { items = items, params = params, locals = locals }
+
+    switch tag {
+        case "path" then return path_value(tree, body, value_types.expression(tree, node), params, locals)
+        case "binary" then return binary_value(tree, node, body, ctx)
+        case "conversion" then return convert(tree, node, body, ctx)
+        case "call" then return call_value(tree, body, value_types.expression(tree, node), items, params, locals)
+        default then return aggregate_value(tree, node, body, ctx)
+    }
+}
+
++++ faber test
+import from "./expr"
+import from "./hir"
+import from "norma:sexp"
+
+describe "Blood scalar references" {
+    test "a name cannot escape its block" {
+        do {
+            let _ tree ← sexp.parse(«(artifact (type-table (types (sized-numeric int i64))) (local (def hir-synthetic 9) "name" 0 #nil #false #false #false #nil none) (expression 1 (span 0 0) 0 (path (def hir-synthetic 9))))»)
+            let _ value ← hir.child(tree, tree.root, 3)
+            let list<signed> visible ← [hir.child(tree, tree.root, 2)]
+            let list<signed> hidden ← []
+            assert (expr.render(tree, value, -1, -1, visible) ⊥ "") ≡ "l_9"
+            assert (expr.render(tree, value, -1, -1, hidden) ⊥ "refused") ≡ "refused"
+        }
+        catch err { panic sexp.describe(err) }
+    }
+}

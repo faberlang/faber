@@ -1,0 +1,135 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Assembling a single Blood module}
+The Faber entry block is separate from the item list in HIR. Each helper
+becomes a private function in namespace \texttt{trial}. The entry block
+becomes \texttt{pub fn main()}. The test package selects \texttt{trial.main}.
+
+Inspect the whole item list, including helpers that the entry point does
+not call. A duplicate definition or unsupported sibling invalidates the
+entire result. Only a main block that writes a line needs the Stdio service
+and the IoError failure clause. Imported console bindings require their own
+origin check in \texttt{output.fab}.
+
++++ faber
+# Combine declarations and an entry point only after validating every item.
+import from "norma:sexp"
+import from "./hir"
+import from "./functions"
+import from "./statements"
+import from "./output"
+import from "./wide"
+import from "./records"
+import from "./variants"
+import from "./value_types"
+import from "./division"
+import from "./arithmetic"
+
+fn render_function(sexp.Tree tree, signed items, signed item, signed i) → string ⇥ string {
+    let _ function ← hir.child(tree, item, 4)
+    let _ signature ← functions.signature(tree, item)
+    let _ id ← hir.identity(tree, hir.child(tree, item, 2), "user")
+
+    for range 1 ‥ i let j {
+        let _ prior ← hir.child(tree, items, j)
+
+        if hir.head_sym(tree, hir.child(tree, prior, 4)) ≡ "function" {
+            let _ prior_id ← hir.identity(tree, hir.child(tree, prior, 2), "user")
+
+            if prior_id ≡ id then throw "duplicate function"
+        }
+    }
+
+    let _ params ← hir.child(tree, function, 3)
+    let _ return_type ← value_types.name(tree, hir.child(tree, function, 5))
+    let _ body ← statements.render(tree, hir.child(tree, function, 7), items, params, return_type, false)
+    return "§ {\n§}\n\n"(signature, body)
+}
+
+fn program_body(sexp.Tree tree) → string ⇥ string {
+    let _ module ← hir.find_child_by_tag(tree, tree.root, "module")
+    let _ items ← hir.child(tree, module, 1)
+
+    if hir.head_sym(tree, items) ≢ "items" then throw "unsupported module items"
+
+    let _ block ← hir.child(tree, module, 2)
+
+    if hir.head_sym(tree, block) ≢ "block" then throw "missing entry"
+
+    let _ annotations ← hir.child(tree, module, 3)
+
+    if ¬ hir.tagged(tree, annotations, "annotations", 1) then throw "unsupported annotations"
+
+    if hir.atom_text(tree, hir.child(tree, module, 4)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, module, 5)) ≢ "#false" {
+        throw "unsupported module"
+    }
+
+    mut string result ← ""
+    mut signed imports ← 0
+
+    for range 1 ‥ sexp.kid_count(tree, items) let i {
+        let _ item ← hir.child(tree, items, i)
+
+        if hir.head_sym(tree, item) ≢ "item" then throw "unsupported item"
+
+        let _ function ← hir.child(tree, item, 4)
+
+        if arithmetic.conversion_fault(tree, item) then continue
+
+        let _ category ← hir.head_sym(tree, function)
+
+        if category ≡ "struct" {
+            result ← "§§\n"(result, records.declaration(tree, item))
+        }
+        elif category ≡ "enum" {
+            result ← "§§\n"(result, variants.declaration(tree, item))
+        }
+        elif category ≡ "import" {
+            output.validate_import(tree, item)
+            imports ← imports + 1
+
+            if imports ≻ 1 then throw "duplicate import"
+        }
+        else {
+            result ← "§§"(result, render_function(tree, items, item, i))
+        }
+    }
+
+    let _ main_body ← statements.render(tree, block, items, -1, "", true)
+
+    if statements.has_output(tree, block) then return "§pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {\n§}\n"(result, main_body)
+
+    return "§pub fn main() {\n§}\n"(result, main_body)
+}
+
+@ public
+fn generate(sexp.Tree tree) → string ⇥ string {
+    let _ program ← program_body(tree)
+    let _ signed_division ← division.definitions(program)
+    let _ product ← when program.contains("faber_mul_mod(") then wide.source() else ""
+    return "namespace trial\n\n§§§"(signed_division, product, program)
+}
+
++++ faber test
+import from "./lower"
+import from "norma:sexp"
+
+describe "Blood module assembly" {
+    test "an empty entry needs no services or arithmetic helpers" {
+        do {
+            let _ tree ← sexp.parse("(artifact (module (items) (block (statements) #nil (span 0 0) (discipline #false #false #false) #nil (end 0 (span 0 0))) (annotations) #nil #false))")
+            let _ program ← lower.generate(tree) ⊥ ""
+            assert program ≡ "namespace trial\n\npub fn main() {\n}\n"
+        }
+        catch err { panic sexp.describe(err) }
+    }
+    test "an absent entry never becomes an empty program" {
+        do {
+            let _ tree ← sexp.parse("(artifact (module (items) #nil (annotations) #nil #false))")
+            assert (lower.generate(tree) ⊥ "refused") ≡ "refused"
+        }
+        catch err { panic sexp.describe(err) }
+    }
+}

@@ -1,0 +1,15 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This negative fixture must fail with E1528. The first list binding is used after ownership has moved.
+
++++ faber
+import from "norma:console"
+
+main {
+    let list<signed> a ← own [1, 2, 3]
+    let list<signed> b ← own a
+    console.out ⇇ "§\n"(a.length())
+    console.out ⇇ "§\n"(b.length())
+}

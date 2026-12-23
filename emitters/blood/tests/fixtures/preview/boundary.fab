@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Pass the signed 64-bit maximum through an identity function.
+
++++ faber
+import from "norma:console"
+
+fn identity(i64 value) → i64 {
+    return value
+}
+
+main {
+    console.out ⇇ "§\n"(identity(9223372036854775807))
+}

@@ -1,0 +1,124 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Matching closed alternatives}
+Each match evaluates its subject once, in a Blood \texttt{match} expression.
+Arms are emitted in source order after checking that they cover exactly the
+closed alternatives. Payload bindings exist only in their arm. This preview
+accepts a single scalar return per arm, whose value is either a scalar literal
+or a bound payload. Other bodies are refused.
+
++++ faber
+import from "norma:sexp"
+import from "./hir"
+import from "./scalar"
+import from "./variants"
+
+fn find_alternative(sexp.Tree tree, signed item, signed arm) → signed ⇥ string {
+    let _ alternatives ← hir.child(tree, hir.child(tree, item, 4), 4)
+    let _ pattern ← hir.child(tree, hir.child(tree, arm, 1), 1)
+    let _ id ← hir.identity(tree, hir.child(tree, pattern, 1), "user")
+
+    for range 1 ‥ sexp.kid_count(tree, alternatives) let i {
+        let _ alternative ← hir.child(tree, alternatives, i)
+
+        if hir.identity(tree, hir.child(tree, alternative, 1), "user") ≡ id then return alternative
+    }
+
+    throw "unknown match alternative"
+}
+
+fn bound_value(sexp.Tree tree, signed arm, signed alternative, signed value, string result_type) → string ⇥ string {
+    let _ path ← hir.payload(tree, value)
+
+    if ¬ hir.tagged(tree, path, "path", 2) then throw "unsupported match result"
+
+    let _ id ← hir.identity(tree, hir.child(tree, path, 1), "hir-synthetic")
+    let _ pattern ← hir.child(tree, hir.child(tree, arm, 1), 1)
+    let _ fields ← hir.child(tree, alternative, 3)
+
+    for range 2 ‥ sexp.kid_count(tree, pattern) let i {
+        let _ binding ← hir.child(tree, pattern, i)
+
+        if hir.identity(tree, hir.child(tree, binding, 1), "hir-synthetic") ≡ id {
+            let _ field ← hir.child(tree, fields, i - 1)
+
+            if scalar.type_name(tree, hir.child(tree, field, 2)) ≢ result_type then throw "invalid match result"
+
+            return "l_§"(id)
+        }
+    }
+
+    throw "unbound match result"
+}
+
+fn result_value(sexp.Tree tree, signed arm, signed alternative, string result_type) → string ⇥ string {
+    let _ value ← variants.arm_return(tree, arm, result_type)
+    let _ payload ← hir.payload(tree, value)
+
+    if hir.head_sym(tree, payload) ∈ ["literal", "unary"] then return scalar.literal(tree, value)
+
+    return bound_value(tree, arm, alternative, value, result_type)
+}
+
+@ public
+fn render(sexp.Tree tree, signed match_node, signed item, string subject, string result_type) → string ⇥ string {
+    variants.validate_match(tree, match_node, item)
+    let _ arms ← hir.child(tree, match_node, 2)
+    mut list<string> rendered ← []
+
+    for range 1 ‥ sexp.kid_count(tree, arms) let i {
+        let _ arm ← hir.child(tree, arms, i)
+        let _ alternative ← find_alternative(tree, item, arm)
+        let _ pattern ← variants.arm_pattern(tree, arm)
+        let _ value ← result_value(tree, arm, alternative, result_type)
+        rendered.append("§ => { return §; }"(pattern, value))
+    }
+
+    return "match § { § }\n"(subject, rendered.join(", "))
+}
+
++++ faber test
+import from "norma:sexp"
+import from "./matching" let matching
+import from "./hir"
+
+fn parse_ok(string text) → sexp.Tree {
+    do { return sexp.parse(text) }
+    catch err { panic sexp.describe(err) }
+}
+
+describe "closed match validation" {
+    test "emits an exhaustive single-return arm" {
+        let _ tree ← parse_ok("(artifact (type-table (types (sized-numeric int i64) (enum (def user 1)))) (item 0 (def user 1) (annotations) (enum \"T\" (type-params) (common-fields) (variants (variant (def user 2) \"A\" (fields) (span 0 1)))) (span 0 1)) (match (subjects (expression 0 (span 0 1) 1 (path (def hir-synthetic 0)))) (arms (arm (patterns (variant (def user 2))) (expression 1 (span 0 1) 0 (block-expr (block (statements (statement 2 (span 0 1) (return (expression 3 (span 0 1) 0 (literal (int 7)))))) #nil (span 0 1) (discipline #false #false #false) #nil (end 0 (span 0 1))))) (span 0 1))) #false))")
+        let _ item ← hir.child(tree, tree.root, 2)
+        let _ match_node ← hir.child(tree, tree.root, 3)
+        do { assert matching.render(tree, match_node, item, "v", "i64") ≡ "match v { .V_2 => { return 7; } }\n" }
+        catch err { panic err }
+    }
+
+    test "rejects an unknown alternative" {
+        let _ tree ← parse_ok("(artifact (type-table (types (sized-numeric int i64) (enum (def user 1)))) (item 0 (def user 1) (annotations) (enum \"T\" (type-params) (common-fields) (variants (variant (def user 2) \"A\" (fields) (span 0 1)))) (span 0 1)) (match (subjects (expression 0 (span 0 1) 1 (path (def hir-synthetic 0)))) (arms (arm (patterns (variant (def user 999))) (expression 1 (span 0 1) 0 (block-expr (block (statements (statement 2 (span 0 1) (return (expression 3 (span 0 1) 0 (literal (int 7)))))) #nil (span 0 1) (discipline #false #false #false) #nil (end 0 (span 0 1))))) (span 0 1))) #false))")
+        let _ item ← hir.child(tree, tree.root, 2)
+        let _ match_node ← hir.child(tree, tree.root, 3)
+        mut bool rejected ← false
+        do { let _ ? ← matching.render(tree, match_node, item, "v", "i64") }
+        catch err {
+            let _ ? ← err
+            rejected ← true
+        }
+        assert rejected
+    }
+
+    test "rejects an invalid match node" {
+        let _ tree ← parse_ok("(invalid)")
+        mut bool rejected ← false
+        do { let _ ? ← matching.render(tree, tree.root, tree.root, "v", "i64") }
+        catch err {
+            let _ ? ← err
+            rejected ← true
+        }
+        assert rejected
+    }
+}

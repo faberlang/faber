@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Read the caller’s local after a mutable call. The write must be visible even when the return value is unused.
+
++++ faber
+import from "norma:console"
+
+fn change(mut i64 x) → i64 {
+    x ← 8
+    return x
+}
+
+main {
+    mut i64 a ← 3
+    let i64 b ← change(mut a)
+    console.out ⇇ "§\n"(a)
+}

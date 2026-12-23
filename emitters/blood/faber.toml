@@ -1,0 +1,19 @@
+[package]
+name = "faber-emit-blood"
+version = "0.1.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+target = "clif"
+
+[locale]
+locale = "en"
+
+[emitter]
+target = "blood"
+entry = "src/main.fab"

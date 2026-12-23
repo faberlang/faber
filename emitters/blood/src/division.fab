@@ -1,0 +1,63 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Signed division and remainder}
+Blood truncates signed division towards zero. Faber rounds the quotient
+down and gives a nonzero remainder the divisor's sign. Correct both results
+when the operands have opposite signs and the division is inexact.
+
+Division by zero and an unrepresentable quotient fail in either runtime.
+The remainder of the minimum integer divided by negative one is zero.
+Handle it before Blood's machine remainder can trap. This mapping preserves
+success versus failure, not runtime-specific diagnostics or recovery.
+
++++ faber
+# Emit each helper once for the generated calls that require it.
+@ public
+fn definitions(string program) → string {
+    mut string source ← ""
+
+    if program.contains("faber_quotient(") {
+        source ← «priv fn faber_quotient(a: i64, b: i64) -> i64 {↵    let q = a / b↵    let r = a % b↵    if r != 0 && ((a < 0) != (b < 0)) { return q - 1 }↵    return q↵}↵»
+    }
+
+    if program.contains("faber_remainder(") {
+        source ← source + «priv fn faber_remainder(a: i64, b: i64) -> i64 {↵    if b == -1 { return 0 }↵    let r = a % b↵    if r != 0 && ((a < 0) != (b < 0)) { return r + b }↵    return r↵}↵»
+    }
+
+    return source
+}
+
++++ faber test
+test "division helpers are emitted only on demand" {
+    assert definitions("ordinary") ≡ ""
+    let _ quotient ← definitions("faber_quotient(a, b)")
+    assert quotient.contains("priv fn faber_quotient(")
+    assert ¬ quotient.contains("priv fn faber_remainder(")
+    let _ remainder ← definitions("faber_remainder(a, b)")
+    assert remainder.contains("priv fn faber_remainder(")
+    assert remainder.contains("if b == -1 { return 0 }")
+    assert ¬ remainder.contains("priv fn faber_quotient(")
+}
+
+test "signed quotient and remainder follow divisor" {
+    let i64 positive ← 7
+    let i64 negative ← -7
+    assert positive / 3 ≡ 2
+    assert negative / 3 ≡ -3
+    assert positive / -3 ≡ -3
+    assert negative / -3 ≡ 2
+    assert positive % 3 ≡ 1
+    assert negative % 3 ≡ 2
+    assert positive % -3 ≡ -2
+    assert negative % -3 ≡ -1
+    let i64 minimum ← -9223372036854775808
+    assert minimum % -1 ≡ 0
+}
+
+test "division by zero fails" expect_failure {
+    let i64 divisor ← 0
+    let i64 quotient ← 1 / divisor
+    assert quotient ≡ 0
+}

@@ -1,0 +1,23 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Reject a stride supplied by a binding instead of a supported literal.
+
++++ faber
+import from "norma:console"
+
+fn f() → i64 {
+    mut i64 result ← 0
+    let i64 stride ← 2
+
+    for exclusive 4 step stride let index {
+        result ← 7
+    }
+
+    return result
+}
+
+main {
+    console.out ⇇ "§\n"(f())
+}

@@ -1,0 +1,13 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The error stream must not be translated into standard output.
+
++++ faber
+import from "norma:console"
+
+main {
+    let i64 answer ← 42
+    console.err ⇇ "§\n"(answer)
+}

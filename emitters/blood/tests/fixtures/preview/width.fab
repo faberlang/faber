@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The output contract requires a signed 64-bit value. Reject this narrower result.
+
++++ faber
+import from "norma:console"
+
+fn identity(i32 value) → i32 {
+    return value
+}
+
+main {
+    console.out ⇇ "§\n"(identity(1))
+}

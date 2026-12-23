@@ -1,0 +1,153 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Accessing the S-expression arena}
+An arena node ID, a definition index, and a type reference are three
+different numbers. The first addresses a node in Norma's tree. A definition
+index is meaningful only within its definition kind. A type reference is
+zero-based, while child zero of the types list holds its tag. Thus reference
+$i$ selects child $i+1$ after a bounds check.
+
+Missing children use $-1$. Symbol readers return the empty string for an
+invalid ID, list, string or quoted symbol. A quoted name that looks like a
+control flag must never enable that flag. Check a node's tag and arity before
+interpreting its fields.
+
++++ faber
+# Centralize checked node access for all lowering modules.
+import from "norma:sexp"
+
+@ public
+fn child(sexp.Tree tree, signed id, signed index) → signed {
+    return sexp.kid_at(tree, id, index)
+}
+
+@ public
+fn head_sym(sexp.Tree tree, signed id) → string {
+    let _ head ← child(tree, id, 0)
+
+    if head ≺ 0 or head ≽ tree.nodes.length() {
+        return ""
+    }
+
+    if ¬ sexp.is_symbol(tree, head) or tree.quoted_symbols.has(head) {
+        return ""
+    }
+
+    return sexp.text(tree, head)
+}
+
+@ public
+fn tagged(sexp.Tree tree, signed node, string tag, signed count) → bool {
+    return head_sym(tree, node) ≡ tag and sexp.kid_count(tree, node) ≡ count
+}
+
+@ public
+fn find_child_by_tag(sexp.Tree tree, signed id, string tag) → signed {
+    for range 1 ‥ sexp.kid_count(tree, id) let index {
+        let _ item ← child(tree, id, index)
+
+        if head_sym(tree, item) ≡ tag then return item
+    }
+
+    return -1
+}
+
+@ public
+fn atom_text(sexp.Tree tree, signed id) → string {
+    if id ≺ 0 or id ≽ tree.nodes.length() {
+        return ""
+    }
+
+    if ¬ sexp.is_symbol(tree, id) or tree.quoted_symbols.has(id) {
+        return ""
+    }
+
+    return sexp.text(tree, id)
+}
+
+@ public
+fn parse_int_atom(sexp.Tree tree, signed id) → signed {
+    let _ raw ← atom_text(tree, id)
+    let signed value ↤ raw ⊥ -1
+
+    if value ≺ 0 or "§"(value) ≢ raw {
+        return -1
+    }
+
+    return value
+}
+
+@ public
+fn type_entry(sexp.Tree tree, signed reference) → signed ⇥ string {
+    let _ index ← parse_int_atom(tree, reference)
+    let _ table ← find_child_by_tag(tree, tree.root, "type-table")
+    let _ types ← find_child_by_tag(tree, table, "types")
+
+    if index ≺ 0 or index ≽ sexp.kid_count(tree, types) - 1 {
+        throw "unknown type reference"
+    }
+
+    return child(tree, types, index + 1)
+}
+
+@ public
+fn validate_span(sexp.Tree tree, signed span) → void ⇥ string {
+    if ¬ tagged(tree, span, "span", 3) then throw "invalid source span"
+
+    let _ start ← parse_int_atom(tree, child(tree, span, 1))
+    let _ end ← parse_int_atom(tree, child(tree, span, 2))
+
+    if start ≺ 0 or end ≺ start {
+        throw "invalid source span"
+    }
+}
+
+@ public
+fn payload(sexp.Tree tree, signed node) → signed ⇥ string {
+    if ¬ tagged(tree, node, "expression", 5) then throw "invalid expression"
+
+    if parse_int_atom(tree, child(tree, node, 1)) ≺ 0 then throw "invalid expression id"
+
+    validate_span(tree, child(tree, node, 2))
+    return child(tree, node, 4)
+}
+
+@ public
+fn require_primitive(sexp.Tree tree, signed expression, string name) → void ⇥ string {
+    let _ entry ← type_entry(tree, child(tree, expression, 3))
+
+    if ¬ tagged(tree, entry, "primitive", 2) or atom_text(tree, child(tree, entry, 1)) ≢ name {
+        throw "invalid primitive type"
+    }
+}
+
+@ public
+fn identity(sexp.Tree tree, signed def, string kind) → string ⇥ string {
+    if ¬ tagged(tree, def, "def", 3) then throw "invalid definition"
+
+    if atom_text(tree, child(tree, def, 1)) ≢ kind then throw "unsupported definition"
+
+    let _ index ← parse_int_atom(tree, child(tree, def, 2))
+
+    if index ≺ 0 then throw "invalid definition"
+
+    return index ↦ string
+}
+
++++ faber test
+import from "./hir" let nodes
+import from "norma:sexp"
+
+describe "Blood HIR identities" {
+    test "distinguishes a numeric index from quoted text" {
+        do {
+            let _ tree ← sexp.parse(«(def user 7)»)
+            assert nodes.identity(tree, tree.root, "user") ≡ "7"
+            let _ quoted ← sexp.parse(«(def user "7")»)
+            assert nodes.parse_int_atom(quoted, nodes.child(quoted, quoted.root, 2)) ≡ -1
+        }
+        catch err { panic "expected canonical definition" }
+    }
+}

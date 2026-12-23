@@ -1,0 +1,8 @@
++++ toml
+locale = "en"
+
++++ latex explain
+An empty entry point needs no console service and produces no output.
+
++++ faber
+main {}

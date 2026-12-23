@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
++++ latex explain
+A second binding shares the record. Refuse a translation that would silently copy it.
+
++++ faber
+import from "norma:console"
+
+class Pair {
+    mut i64 left
+}
+
+main {
+    mut Pair a ← Pair { left ← 1 }
+    mut Pair b ← a
+    b.left ← 9
+    console.out ⇇ "§\n"(a.left)
+}

@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Interpolation markers and doubled dollar signs must reach the comparison as literal text.
+
++++ faber
+import from "norma:console"
+
+fn same(string value) → i64 {
+    if value ≡ "${value} $$" then return 1
+
+    return 0
+}
+
+main {
+    console.out ⇇ "§\n"(same("${value} $$"))
+}

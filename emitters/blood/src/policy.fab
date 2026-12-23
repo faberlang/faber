@@ -1,0 +1,70 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Checked and policy conversions}
+For a signed 64-bit source and an integer destination up to 32 bits, the
+bounds fit in a signed 64-bit comparison. The operand is bound once; a
+recovery expression is evaluated only when the value is outside the bounds.
+Saturation selects a bound, while wrapping uses Blood's low-bit conversion.
+Other source and destination widths remain refused.
+
++++ faber
+fn lower(string ty) → string ⇥ string {
+    switch ty {
+        case "i8" then return "-128"
+        case "i16" then return "-32768"
+        case "i32" then return "-2147483648"
+        case "u8" then return "0"
+        case "u16" then return "0"
+        case "u32" then return "0"
+        default then throw "unsupported conversion bounds"
+    }
+}
+
+fn upper(string ty) → string ⇥ string {
+    switch ty {
+        case "i8" then return "127"
+        case "i16" then return "32767"
+        case "i32" then return "2147483647"
+        case "u8" then return "255"
+        case "u16" then return "65535"
+        case "u32" then return "4294967295"
+        default then throw "unsupported conversion bounds"
+    }
+}
+
+@ public
+fn convert(string operand, string ty, string mode, string fallback) → string ⇥ string {
+    let _ lo ← lower(ty)
+    let _ hi ← upper(ty)
+
+    if mode ≡ "wrap" then return "(§).to_§()"(operand, ty)
+
+    if mode ≡ "saturate" then return "{ let conversion_value: i64 = §; if conversion_value < §i64 { §§ } else { if conversion_value > §i64 { §§ } else { conversion_value.to_§() } } }"(operand, lo, lo, ty, hi, hi, ty, ty)
+
+    if mode ≡ "fallback" and fallback ≢ "" {
+        return "{ let conversion_value: i64 = §; if conversion_value < §i64 || conversion_value > §i64 { § } else { conversion_value.to_§() } }"(operand, lo, hi, fallback, ty)
+    }
+
+    throw "unsupported conversion policy"
+}
+
++++ faber test
+import from "./policy" let policy
+
+describe "integer conversion policies" {
+    test "wrapping emits a low-bit conversion" {
+        assert (policy.convert("x", "u8", "wrap", "") ⊥ "error") ≡ "(x).to_u8()"
+    }
+    test "fallback checks both bounds and uses the supplied recovery" {
+        let _ code ← policy.convert("x", "i8", "fallback", "recover()") ⊥ "error"
+        assert code.contains("< -128i64")
+        assert code.contains("> 127i64")
+        assert code.contains("recover()")
+    }
+    test "unknown widths and missing recovery are refused" {
+        assert (policy.convert("x", "u64", "wrap", "") ⊥ "refused") ≡ "refused"
+        assert (policy.convert("x", "i8", "fallback", "") ⊥ "refused") ≡ "refused"
+    }
+}

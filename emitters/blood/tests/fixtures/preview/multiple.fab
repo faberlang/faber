@@ -1,0 +1,14 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Reject two output statements in the same entry block.
+
++++ faber
+import from "norma:console"
+
+main {
+    let i64 value ← 1
+    console.out ⇇ "§\n"(value)
+    console.out ⇇ "§\n"(value)
+}

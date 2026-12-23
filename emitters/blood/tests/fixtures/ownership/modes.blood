@@ -1,0 +1,12 @@
+namespace trial
+fn read(x: i64) -> i64 { x }
+fn change(mut x: i64) { x = 8 }
+fn take(move x: str) -> str { move x }
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let n: i64 = 3
+    std.sys.Stdio.write_out("${read(n)}\n")?
+    change(mut n)
+    std.sys.Stdio.write_out("${n}\n")?
+    let text = take(move "ok")
+    std.sys.Stdio.write_out("${text}\n")?
+}
