@@ -1,0 +1,24 @@
+# Stage-0 compiler bootstrap pin for `scripta/generate-native`.
+#
+# `faber-v1.41.0` predates #1419 (in-process `faber-emit-rust --library`), so
+# this pins the verified `faber-edge` release containing that commit for all
+# three host platforms. Switch `release` to the immutable `faber-v1.42.0` tag
+# once it is published.
+
+[stage0]
+repo = "faberlang/releases"
+release = "faber-edge"
+version = "1.42.0"
+commit = "ff5e57e0947cab893052ade09e45e78109beb7d0"
+
+[stage0.targets."aarch64-apple-darwin"]
+archive = "faber-v1.42.0-aarch64-apple-darwin.tar.gz"
+sha256 = "a39ac59534fc92daa90cc534cddda7ce32b18ffa9b89ef3403d193e4a000ccac"
+
+[stage0.targets."x86_64-unknown-linux-gnu"]
+archive = "faber-v1.42.0-x86_64-unknown-linux-gnu.tar.gz"
+sha256 = "b23d6e656f0ebef623f6653e67a6e12298e30ac4bd33d450e32a08d3ee061029"
+
+[stage0.targets."x86_64-pc-windows-msvc"]
+archive = "faber-v1.42.0-x86_64-pc-windows-msvc.tar.gz"
+sha256 = "f0dd6e752a8c294016333e64b45bd124f27edb613aca431203aa95ecf3634988"

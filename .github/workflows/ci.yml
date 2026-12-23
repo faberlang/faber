@@ -239,7 +239,7 @@ jobs:
             exit 0
           fi
           if gh api --paginate "repos/${{ github.repository }}/pulls/${PR_NUMBER}/files" --jq '.[].filename' \
-             | grep -Eq '^(scripta/|\.github/|grammar/sources/|README\.md$|docs/language-snapshot\.md$|skills/faber/|corpus/behavior/getting-started-readme/)'; then
+             | grep -Eq '^(scripta/|\.github/|bootstrap\.toml$|grammar/sources/|README\.md$|docs/language-snapshot\.md$|skills/faber/|corpus/behavior/getting-started-readme/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -297,6 +297,7 @@ jobs:
             "python3 scripta/check-fab-crates-test.py"
             "python3 scripta/check-fab-crates-lower-test.py"
             "python3 scripta/regen-fab-crates-test.py"
+            "python3 scripta/generate-native-test.py"
             "python3 scripta/audit-explain-coverage-test.py"
             "python3 scripta/test-emission-parity-test.py"
             "./scripta/check-housekeeping --static"
