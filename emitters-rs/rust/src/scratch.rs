@@ -116,6 +116,8 @@ pub(crate) enum Scratch {
     ReduceRangeSuccessor,
     /// `reducta`: the ruled walk's admission predicate parameter.
     ReduceRangeVisit,
+    /// Accumulated text while emitting a long concatenation.
+    TextConcat,
 }
 
 impl Scratch {
@@ -168,6 +170,7 @@ impl Scratch {
             Self::ReduceRangeCursor => ('x', 43),
             Self::ReduceRangeSuccessor => ('x', 44),
             Self::ReduceRangeVisit => ('x', 45),
+            Self::TextConcat => ('x', 46),
         }
     }
 }

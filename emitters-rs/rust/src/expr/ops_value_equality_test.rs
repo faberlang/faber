@@ -264,3 +264,74 @@ fn value_boxing_widens_bounded_text_after_validation() {
     assert!(code.contains("faber::TextusN::<1>::new("), "{code}");
     assert!(code.ends_with(".to_string()"), "{code}");
 }
+
+#[test]
+fn long_text_concatenations_are_emitted_without_nested_format_macros() {
+    let types = TypeTable::new();
+    let text = types.primitive(Primitive::String);
+    let mut interner = Interner::new();
+    let symbol = interner.intern("x");
+    let literal = |id| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Literal(HirLiteral::String(symbol)),
+        ty: Some(text),
+        span: Span::new(0, 0),
+    };
+    let mut expr = literal(0);
+    for id in 1..=40 {
+        expr = HirExpression {
+            id: HirId(id),
+            kind: HirExpressionKind::Binary(HirBinOp::Add, Box::new(expr), Box::new(literal(id))),
+            ty: Some(text),
+            span: Span::new(0, 0),
+        };
+    }
+    let HirExpressionKind::Binary(_, lhs, rhs) = &expr.kind else {
+        panic!("expected concatenation");
+    };
+    assert!(text_concat_is_long(lhs, rhs, &types));
+    assert!(!text_concat_is_long(&literal(1), &literal(2), &types));
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    assert!(matches!(
+        binary_emission_shape(HirBinOp::Add, lhs, rhs, Some(text), &codegen, &types),
+        ExprEmissionShape::Block
+    ));
+    assert!(matches!(
+        binary_emission_shape(
+            HirBinOp::Add,
+            &literal(1),
+            &literal(2),
+            Some(text),
+            &codegen,
+            &types,
+        ),
+        ExprEmissionShape::Value
+    ));
+    let mut writer = CodeWriter::new();
+    let mut emitter = ExprEmitter::new(
+        &codegen,
+        &types,
+        &mut writer,
+        ExprEmitPolicy::new(false, false, false),
+    );
+    generate_binary_expr_with_emitter(
+        &mut emitter,
+        HirBinOp::Add,
+        lhs,
+        rhs,
+        Some(text),
+        false,
+        None,
+    )
+    .unwrap();
+    let code = writer.finish();
+    assert_eq!(code.matches(".push_str(&format!").count(), 41, "{code}");
+    assert!(!code.contains("format!(\"{}{}\""), "{code}");
+}

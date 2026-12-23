@@ -2,7 +2,7 @@ use crate::scratch::Scratch;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-const ALL_ROLES: [Scratch; 13] = [
+const ALL_ROLES: [Scratch; 14] = [
     Scratch::Slot,
     Scratch::Yield,
     Scratch::Request,
@@ -16,6 +16,7 @@ const ALL_ROLES: [Scratch; 13] = [
     Scratch::UnionMember,
     Scratch::UnionValue,
     Scratch::SharedField,
+    Scratch::TextConcat,
 ];
 
 #[test]

@@ -240,7 +240,13 @@ fn binary_emission_shape(
         {
             ExprEmissionShape::Block
         }
-        Add if is_unbounded_text_concat(lhs, rhs, result_ty, types) => ExprEmissionShape::Value,
+        Add if is_unbounded_text_concat(lhs, rhs, result_ty, types) => {
+            if text_concat_is_long(lhs, rhs, types) {
+                ExprEmissionShape::Block
+            } else {
+                ExprEmissionShape::Value
+            }
+        }
         Add | Sub | Mul => {
             if binary_result_is_modular_word(result_ty, types)
                 || (binary_result_is_number(result_ty, types)
@@ -1460,11 +1466,10 @@ pub(super) fn generate_binary_expr_with_emitter(
                 // Const items cannot construct heap `String` via `format!`.
                 // Literal concatenations fold to one `&'static str`.
                 generate_const_text_concat(emitter, lhs, rhs)?;
+            } else if text_concat_is_long(lhs, rhs, emitter.types) {
+                generate_text_concat(emitter, lhs, rhs)?;
             } else {
-                // nn-uvf-codegen-fix: `format!` operands are value uses, so a
-                // null-check-narrowed binding (Option storage, non-option use
-                // site) must be unwrapped before display formatting; a bare
-                // `Option<String>` operand has no `Display` impl.
+                // Narrowed Option storage must be unwrapped at value-use sites.
                 emitter.writer.write("format!(\"{}{}\", ");
                 emitter.generate_narrowed_owned(lhs)?;
                 emitter.writer.write(", ");
@@ -5181,6 +5186,58 @@ fn is_unbounded_text_concat(
         && is_cord_text_expr(rhs, types)
         && !result_ty
             .is_some_and(|ty| matches!(peeled_type_from_id(ty, types), Type::BoundedString { .. }))
+}
+
+/// Bound the search so checking every short subtree remains inexpensive.
+fn text_concat_is_long(lhs: &HirExpression, rhs: &HirExpression, types: &TypeTable) -> bool {
+    let mut pending = vec![lhs, rhs];
+    let mut count = 0;
+    while let Some(expr) = pending.pop() {
+        if let HirExpressionKind::Binary(HirBinOp::Add, left, right) = &expr.kind
+            && is_unbounded_text_concat(left, right, expr.ty, types)
+        {
+            count += 1;
+            if count >= 15 {
+                return true;
+            }
+            pending.push(right);
+            pending.push(left);
+        }
+    }
+    false
+}
+
+/// Emit concatenation in source order without nesting Rust formatting macros.
+/// Long left-associated strings otherwise exhaust rustc's macro recursion limit.
+fn generate_text_concat(
+    emitter: &mut ExprEmitter<'_, '_>,
+    lhs: &HirExpression,
+    rhs: &HirExpression,
+) -> Result<(), CodegenError> {
+    let mut pending = vec![rhs, lhs];
+    let buffer = emitter.codegen.scratch(Scratch::TextConcat);
+    emitter.writer.write(&format!(
+        "{{ let mut {buffer} = ::std::string::String::new(); "
+    ));
+    while let Some(expr) = pending.pop() {
+        if let HirExpressionKind::Binary(HirBinOp::Add, left, right) = &expr.kind
+            && is_unbounded_text_concat(left, right, expr.ty, emitter.types)
+        {
+            pending.push(right);
+            pending.push(left);
+            continue;
+        }
+        // Format each value before evaluating the next one, as with the
+        // original binary concatenation. Narrowed Option storage must still
+        // be unwrapped at the value-use site.
+        emitter
+            .writer
+            .write(&format!("{buffer}.push_str(&format!(\"{{}}\", "));
+        emitter.generate_narrowed_owned(expr)?;
+        emitter.writer.write(")); ");
+    }
+    emitter.writer.write(&format!("{buffer} }}"));
+    Ok(())
 }
 
 fn generate_const_text_concat(
