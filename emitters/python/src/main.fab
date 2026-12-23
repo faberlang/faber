@@ -6,159 +6,8 @@ locale = "en"
 import from "norma:console"
 import from "norma:fs"
 import from "norma:process"
-import from "norma:ir/package" let package
-import from "norma:ir/package_fs" let package_fs
-import from "norma:value"
-import from "./state"
-import from "./decl"
-import from "./support"
 import from "./protocol"
-import from "./layout"
-
-fn read_file(string path) → string ⇥ string {
-    do {
-        return fs.read_file<string>(path)
-    }
-    catch err {
-        throw "cannot read input"
-    }
-}
-
-fn read_unit(string root, package.DocumentHandle handle) → string ⇥ string {
-    do {
-        let _ data ← package_fs.read(root, handle, 67108864)
-        let string text ↤ data
-        return text
-    }
-    catch err {
-        throw "cannot read package document"
-    }
-}
-
-fn import_table(list<value> edges, map<string, string> owners, string entry) → map<string, string> ⇥ string {
-    mut map<string, string> imports ← {}
-
-    for from edges let edge {
-        let _ binding ← value.require_string(edge, "binding")
-        let _ source ← value.require_string(edge, "source")
-
-        if imports.has(binding) or source ≡ entry or ¬ owners.has(source) then throw "invalid module binding"
-
-        imports[binding] ← owners[source]
-    }
-
-    return imports
-}
-
-fn package_script(string root, bool split_files) → string ⇥ string {
-    let _ wire ← read_file(root + "/package.json")
-    mut list<string> sources ← []
-    mut list<package.DocumentHandle> documents ← []
-    mut list<list<value>> imports_by_module ← []
-    mut list<list<string>> identities ← []
-    mut map<string, string> module_keys ← {}
-    mut string entry ← ""
-
-    do {
-        let _ limits ← package.Limits { bytes = 16777216, modules = 4096, imports = 65536, providers = 65536 }
-        let _ graph ← package.decode(wire, limits)
-        entry ← package.entry(graph) ↦ string ⊥ ""
-
-        if package.device(graph).length() ≢ 0 then throw "unsupported device document"
-
-        for from package.modules(graph) let row {
-            let _ segments ← package.module_segments(row)
-            identities.append(segments)
-            module_keys[package.module_source(row)] ← state.module_key(segments)
-            sources.append(package.module_source(row))
-            documents.append(package.module_document(row))
-            imports_by_module.append(package.module_imports(row))
-        }
-    }
-    catch err {
-        throw "invalid or unsupported package metadata"
-    }
-
-    # The producer supplies each binding's source identity. Publish its exports
-    # only after that module and all of its dependencies have been translated.
-    mut map<string, string> owners ← {}
-    mut map<string, string> exports ← {}
-    mut list<string> libraries ← []
-    mut signed start ← -1
-
-    for range 0 ‥ sources.length() let i {
-        if sources[i] ≡ entry then start ← i
-    }
-
-    if start ≺ 0 then throw "missing package entry"
-
-    mut list<string> files ← []
-    mut map<string, string> names ← {}
-    let _ separate ← split_files and sources.length() ≻ 1
-
-    if separate {
-        let _ shared ← support.prelude() + "\nFaberError = _Failure\n__all__ = [k for k in globals() if not k.startswith('__')]\n"
-        files.append(layout.artifact("_faber_error.py", shared))
-        names ← layout.module_names(sources, identities, start)
-    }
-
-    for ∞ {
-        let _ previous ← libraries.length()
-
-        if previous + 1 ≡ sources.length() then break
-
-        for range 0 ‥ sources.length() let i {
-            if i ≡ start or owners.has(sources[i]) then continue
-
-            mut bool ready ← true
-
-            for from imports_by_module[i] let edge {
-                if ¬ owners.has(value.require_string(edge, "source")) {
-                    ready ← false
-                    break
-                }
-            }
-
-            if ¬ ready then continue
-
-            let _ imports ← import_table(imports_by_module[i], owners, entry)
-            let _ prefix ← "m§_"(i)
-            let _ unit_text ← read_unit(root, documents[i])
-            let _ body ← decl.translate(unit_text, prefix, imports, mut exports, "", false, true)
-            libraries.append(body)
-
-            if separate {
-                let _ path ← layout.filename(names[sources[i]], sources[i])
-                files.append(layout.artifact(path, layout.dependencies(imports_by_module[i], names) + body))
-            }
-
-            owners[sources[i]] ← prefix
-        }
-
-        if previous ≡ libraries.length() then throw "cyclic or unresolved module dependency"
-    }
-
-    let _ imports ← import_table(imports_by_module[start], owners, entry)
-
-    # A command route prefix may differ from the owner or its import alias.
-    # Restrict command resolution to modules directly imported by the entry.
-    for from imports_by_module[start] let edge {
-        let _ source ← value.require_string(edge, "source")
-        let _ key ← module_keys[source]
-
-        if exports.has(key) and exports[key] ≢ owners[source] then throw "ambiguous command module"
-
-        exports[key] ← owners[source]
-    }
-
-    let _ preface ← when separate then layout.dependencies(imports_by_module[start], names) else libraries.join("\n")
-    let _ script ← decl.translate(read_unit(root, documents[start]), "", imports, mut exports, preface, separate, true)
-
-    if ¬ split_files then return script
-
-    files.append(layout.artifact("main.py", script))
-    return «{"entry":"main.py","files":[§]}»(files.join(","))
-}
+import from "./api"
 
 main {
     let _ args ← process.argv()
@@ -177,19 +26,18 @@ main {
 
         if args.length() ≡ 2 and args[1] ≢ "-" {
             if fs.is_directory(args[1]) {
-                console.write_partial(package_script(args[1], args[0] ≡ "build-files"))
+                console.write_partial(api.package_script(args[1], args[0] ≡ "build-files"))
                 process.exit_process(0)
             }
 
-            doc ← read_file(args[1])
+            doc ← api.read_file(args[1])
         }
         else {
             doc ← protocol.read_all_stdin()
         }
 
-        mut map<string, string> exports ← {}
         let _ require_entry ← args[0] ≢ "emit"
-        console.write_partial(decl.translate(doc, "", {}, mut exports, "", false, require_entry))
+        console.write_partial(api.document(doc, require_entry))
     }
     catch err {
         protocol.write_refusal("refusal", "unsupported", "python_unsupported", "hir", "§"(err))
