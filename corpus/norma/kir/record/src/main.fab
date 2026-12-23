@@ -31,6 +31,26 @@ fn decode_one(string prog) → program.Program {
     catch err { panic "failed to decode test KIR program" }
 }
 
+fn accepts_number(string number) → bool {
+    let string program ← «(object ("n" (number §)))»(number)
+
+    do {
+        let list<kir.Envelope> envelopes ← kir.decode(wrap_program(program) ↦ list<b8>, limits())
+        return envelopes.length() ≡ 1
+    }
+    catch err {
+        return false
+    }
+}
+
+fn test_tagged_numbers() → void {
+    assert accepts_number("0")
+    assert accepts_number("-12")
+    assert accepts_number("1.25e2")
+    assert ¬ accepts_number("01")
+    assert ¬ accepts_number("1e9999")
+}
+
 fn assert_valid_json(string text) → void {
     do { let json ? ← json_codec.parse(text) }
     catch err { panic "emitted DispatchRecord is not valid JSON" }
@@ -144,6 +164,7 @@ fn test_json_escaping_and_errors() → void {
 }
 
 main {
+    test_tagged_numbers()
     test_all_binding_sources()
     test_all_spans_and_predicates()
     test_json_escaping_and_errors()
