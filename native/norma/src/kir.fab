@@ -151,7 +151,9 @@ fn tagged_number(sexp.Tree tree, signed id, signed max_atom) → void ⇥ wire.W
     let string number ← wire.json_number(tree, wire.child(tree, id, 1), max_atom)
 
     do {
-        let json ? ← json_codec.parse(number)
+        # Validate the numeric range inside an object for runtimes whose JSON
+        # carrier requires an object root. The token syntax was checked above.
+        let json ? ← json_codec.parse(«{"number":§}»(number))
     }
     catch err {
         throw variant Invalid { reason ← "number out of range", node ← id }
@@ -345,4 +347,24 @@ fn check(list<DecodedProgram> input, body.Limits limits) → list<CheckedProgram
     }
 
     return result
+}
+
++++ faber test
+fn accepts_number(string source) → bool {
+    do {
+        let sexp.Tree tree ← sexp.parse(source)
+        tagged_number(tree, tree.root, 128)
+        return true
+    }
+    catch err { return false }
+}
+
+describe "KIR tagged numbers" {
+    test "accepts finite JSON numbers and rejects invalid or nonfinite numbers" {
+        assert accepts_number("(number 0)")
+        assert accepts_number("(number -12)")
+        assert accepts_number("(number 1.25e2)")
+        assert ¬ accepts_number("(number 01)")
+        assert ¬ accepts_number("(number 1e9999)")
+    }
 }
