@@ -235,7 +235,7 @@ fn reple_fills_a_standard_layout_in_place_and_through_view_strides() {
     assert_eq!(alias.planata().unwrap(), vec![7.5, 7.5, 7.5, 7.5]);
 
     // The view covers ordinals 0, 2, 4 of the parent; odd slots stay put.
-    let mut parent =
+    let parent =
         Tensor::structa(vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0], &[6]).expect("shape matches data");
     let mut strided = parent.sectio_strided(0, 6, 2).expect("valid slice");
     strided.reple(0.0).expect("strided fill");
@@ -247,8 +247,7 @@ fn reple_fills_a_standard_layout_in_place_and_through_view_strides() {
 
 #[test]
 fn reple_on_a_truncated_slice_view_writes_only_the_view() {
-    let mut parent =
-        Tensor::structa(vec![1.0f32, 2.0, 3.0, 4.0], &[4]).expect("shape matches data");
+    let parent = Tensor::structa(vec![1.0f32, 2.0, 3.0, 4.0], &[4]).expect("shape matches data");
     // Row-major from zero, yet only the first half of the shared buffer.
     let mut slice = parent.sectio(0, 2).expect("valid slice");
     slice.reple(9.0).expect("slice fill");

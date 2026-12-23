@@ -24,7 +24,8 @@ name = "faber"
 path = "src/lib.rs"
 
 [features]
-default = ["regex"]
+default = ["regex", "leaf"]
+leaf = ["dep:faber-leaf"]
 regex = ["dep:regex", "dep:regex-syntax"]
 test-support = []
 tokio = ["dep:tokio"]
@@ -33,7 +34,7 @@ tokio = ["dep:tokio"]
 # The same `faberlang/faber` revision as the emitter's own dependencies. `build.rs`
 # embeds that checkout's copy and turns this line into a path, so a generated
 # program never clones the compiler repository.
-faber-leaf = { path = "../../../../crates/faber-leaf" }
+faber-leaf = { path = "../../../../crates/faber-leaf", optional = true }
 libm = "0.2"
 regex = { version = "1", optional = true }
 regex-syntax = { version = "0.8", optional = true }

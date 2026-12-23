@@ -8,5 +8,5 @@ homepage = "https://faberlang.org"
 repository = "https://github.com/faberlang/faber"
 
 [dependencies]
-faber = { package = "faber-rt-rust", path = "../../emitters-rs/rust/runtime/rust", default-features = false }
+faber = { package = "faber-rt-rust", path = "../../emitters-rs/rust/runtime/rust", default-features = false, features = ["leaf"] }
 faber-emitter-api = { path = "../../crates/faber-emitter-api" }

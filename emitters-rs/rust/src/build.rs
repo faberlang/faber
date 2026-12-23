@@ -99,6 +99,7 @@ struct BuildPlan {
     version: String,
     kind: BuildKind,
     needs_faber: bool,
+    needs_leaf: bool,
     needs_regex: bool,
     needs_tokio: bool,
 }
@@ -289,6 +290,7 @@ fn finalize_plan(
     let code_tokio = source_references_crate(code, "tokio");
     let needs_tokio = hir_tokio || code_tokio;
     let needs_regex = hir_regex || code.contains("faber::regex");
+    let needs_leaf = code.contains("faber::leaf") || code.contains("faber::frame");
     // Only pull in the Cargo runtime crate if generated source actually references
     // `faber::`/`tokio::` or if HIR analysis requires runtime regex/tokio support.
     let needs_faber = code_faber || needs_regex || needs_tokio;
@@ -303,6 +305,7 @@ fn finalize_plan(
         version,
         kind,
         needs_faber,
+        needs_leaf,
         needs_regex,
         needs_tokio,
     }
@@ -563,6 +566,7 @@ fn collect_hashable_files(
 
 fn compute_deps_cache_key(
     runtime_path: Option<&Path>,
+    needs_leaf: bool,
     needs_regex: bool,
     needs_tokio: bool,
 ) -> Result<String, BuildError> {
@@ -570,7 +574,11 @@ fn compute_deps_cache_key(
     hasher.update(b"faber-emit-rust-deps-v1\0");
     hasher.update(rustc_version_signature()?.as_bytes());
     hasher.update(b"\0");
-    hasher.update([u8::from(needs_regex), u8::from(needs_tokio)]);
+    hasher.update([
+        u8::from(needs_leaf),
+        u8::from(needs_regex),
+        u8::from(needs_tokio),
+    ]);
     if let Some(rt) = runtime_path {
         hasher.update(rt.to_string_lossy().as_bytes());
         hasher.update(b"\0");
@@ -608,7 +616,12 @@ fn ensure_cached_deps(
     plan: &BuildPlan,
     target_dir: &Path,
 ) -> Result<CachedRustDeps, BuildError> {
-    let key = compute_deps_cache_key(runtime_path, plan.needs_regex, plan.needs_tokio)?;
+    let key = compute_deps_cache_key(
+        runtime_path,
+        plan.needs_leaf,
+        plan.needs_regex,
+        plan.needs_tokio,
+    )?;
     let slot_dir = target_dir.join(format!("rustc-deps-{key}"));
     let ready_path = slot_dir.join("ready.json");
 
@@ -681,6 +694,7 @@ fn ensure_cached_deps(
         version: "0.1.0".to_owned(),
         kind: BuildKind::Library,
         needs_faber: plan.needs_faber,
+        needs_leaf: plan.needs_leaf,
         needs_regex: plan.needs_regex,
         needs_tokio: plan.needs_tokio,
     };
@@ -938,6 +952,9 @@ fn render_cargo_toml(plan: &BuildPlan, runtime_path: Option<&Path>) -> String {
     let mut deps = String::new();
     if let Some(runtime_path) = runtime_path {
         let mut features = Vec::new();
+        if plan.needs_leaf {
+            features.push("\"leaf\"");
+        }
         if plan.needs_regex {
             features.push("\"regex\"");
         }
@@ -1202,12 +1219,15 @@ mod tests {
             version: "1.0.0".to_owned(),
             kind: BuildKind::Binary,
             needs_faber: true,
+            needs_leaf: true,
             needs_regex: true,
             needs_tokio: true,
         };
         let toml = render_cargo_toml(&bin_plan, Some(runtime));
         assert!(toml.contains("name = \"demo\""));
-        assert!(toml.contains("default-features = false, features = [\"regex\", \"tokio\"]"));
+        assert!(
+            toml.contains("default-features = false, features = [\"leaf\", \"regex\", \"tokio\"]")
+        );
         assert!(toml.contains("tokio = { version = \"1\""));
         assert!(!toml.contains("[lib]"));
 
@@ -1216,6 +1236,7 @@ mod tests {
             version: "0.1.0".to_owned(),
             kind: BuildKind::Library,
             needs_faber: true,
+            needs_leaf: false,
             needs_regex: false,
             needs_tokio: false,
         };
@@ -1231,6 +1252,7 @@ mod tests {
             version: "0.1.0".to_owned(),
             kind: BuildKind::Binary,
             needs_faber: false,
+            needs_leaf: false,
             needs_regex: false,
             needs_tokio: false,
         };
@@ -1243,6 +1265,7 @@ mod tests {
             version: "0.1.0".to_owned(),
             kind: BuildKind::Library,
             needs_faber: false,
+            needs_leaf: false,
             needs_regex: false,
             needs_tokio: false,
         };
