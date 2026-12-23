@@ -145,6 +145,83 @@ fn emit_module(hir: &HirModule, types: &TypeTable, interner: &Interner) -> Strin
 }
 
 #[test]
+fn local_nominal_identity_wins_over_imported_name_fallback() {
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let name = interner.intern("Reader");
+    let function_name = interner.intern("Function");
+    let local_def = ids.def();
+    let imported_def = ids.def();
+    let function_def = ids.def();
+    let variant_def = ids.def();
+    let local = HirItem {
+        annotations: Vec::new(),
+        id: ids.hir(),
+        def_id: local_def,
+        kind: HirItemKind::Struct(HirStruct {
+            name,
+            type_params: Vec::new(),
+            fields: Vec::new(),
+            methods: Vec::new(),
+            implements: Vec::new(),
+        }),
+        span: span(),
+    };
+    let local_function = HirItem {
+        annotations: Vec::new(),
+        id: ids.hir(),
+        def_id: function_def,
+        kind: HirItemKind::Struct(HirStruct {
+            name: function_name,
+            type_params: Vec::new(),
+            fields: Vec::new(),
+            methods: Vec::new(),
+            implements: Vec::new(),
+        }),
+        span: span(),
+    };
+    let hir = module(vec![local, local_function]);
+    let types = TypeTable::new();
+    let mut codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    let mut info = ImportedNamespaceInfo {
+        modules: FxHashMap::default(),
+        function_params: FxHashMap::default(),
+        word_policy_params: FxHashMap::default(),
+        function_effects: FxHashMap::default(),
+        exports: FxHashMap::default(),
+        type_paths: FxHashMap::default(),
+        canonical_members: FxHashMap::default(),
+        struct_fields: FxHashMap::default(),
+        struct_methods: FxHashMap::default(),
+        failable_method_defs: FxHashSet::default(),
+        async_method_defs: FxHashSet::default(),
+        mut_self_method_defs: FxHashSet::default(),
+        method_return_types: FxHashMap::default(),
+        method_err_types: FxHashMap::default(),
+        method_params: FxHashMap::default(),
+        interface_methods: FxHashMap::default(),
+        enum_variants: FxHashMap::default(),
+    };
+    info.type_paths
+        .insert(imported_def, "crate::fs::Reader".to_owned());
+    info.type_paths.insert(
+        variant_def,
+        "crate::hir::types::TypeNode::Function".to_owned(),
+    );
+    codegen.set_imported_namespace_info(info);
+    assert_eq!(codegen.rust_type_path_for_def(local_def), "Reader");
+    assert_eq!(
+        codegen.rust_type_path_for_def(imported_def),
+        "crate::fs::Reader"
+    );
+    assert_eq!(codegen.rust_type_path_for_def(function_def), "Function");
+    assert_eq!(
+        codegen.rust_type_path_for_def(variant_def),
+        "crate::hir::types::TypeNode::Function"
+    );
+}
+
+#[test]
 fn method_passing_mut_self_field_infers_mut_self_and_hoists_nested_call() {
     let ids = Ids::new();
     let mut interner = Interner::new();
