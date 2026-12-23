@@ -3276,6 +3276,13 @@ impl<'a> RustCodegen<'a> {
         let Some(params) = callee.and_then(|def_id| self.function_params(def_id)) else {
             return (0, 0);
         };
+        Self::imported_call_generic_map_layout(params, types)
+    }
+
+    pub(super) fn imported_call_generic_map_layout(
+        params: &[FunctionParamInfo<'_>],
+        types: &TypeTable,
+    ) -> (usize, usize) {
         let Some(generics) = params.first().map(|param| &param.generics) else {
             return (0, 0);
         };
