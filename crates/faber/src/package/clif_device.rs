@@ -588,12 +588,6 @@ fn run_bound_plain_host(
     if let Some(refusal) = constant_status_refusal(input, validated, interner, exit_code) {
         return HostJitOutcome::HostDeclined(vec![refusal]);
     }
-    if matches!(route, HostRoute::Default { .. }) && has_no_entry(validated, interner) {
-        return HostJitOutcome::Failed(vec![radix::program::mir::mir_diag(
-            input,
-            radix_mir::names::NO_ENTRY_FUNCTION,
-        )]);
-    }
     let program =
         match radix_mir_clif::emit_jit(validated, interner, &faber_rt_clif::runtime_symbols()) {
             Ok(program) => program,
@@ -1976,3 +1970,7 @@ mod packed_residency_test;
 #[cfg(test)]
 #[path = "clif_device/test_support.rs"]
 pub(crate) mod test_support;
+
+#[cfg(test)]
+#[path = "clif_device/direct_host_test.rs"]
+mod direct_host_test;

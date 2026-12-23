@@ -328,9 +328,56 @@ fn existing_pch_header(include_dir: &Path, header_path: &Path) -> Option<PathBuf
     }
 }
 
-fn ensure_cached_c_runtime(compiler: &Path) -> Result<CachedCRuntime, BuildError> {
+fn c_runtime_mem_cache() -> &'static Mutex<HashMap<PathBuf, CachedCRuntime>> {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, CachedCRuntime>>> = OnceLock::new();
-    let map = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn invalidate_cached_c_pch(compiler: &Path, include_dir: &Path) {
+    for ext in ["pch", "gch"] {
+        drop(fs::remove_file(include_dir.join(format!("faber.h.{ext}"))));
+    }
+    if let Some(slot_dir) = include_dir.parent() {
+        drop(fs::remove_file(slot_dir.join(".pch-ready")));
+    }
+    if let Ok(mut guard) = c_runtime_mem_cache().lock() {
+        guard.remove(compiler);
+    }
+}
+
+fn compile_c_with_optional_pch(
+    compiler: &Path,
+    cached: &CachedCRuntime,
+    use_pch: bool,
+    build_cmd: impl Fn(Option<&Path>) -> Command,
+) -> Result<std::process::Output, BuildError> {
+    let pch = use_pch.then_some(cached.pch_header.as_deref()).flatten();
+    let out = build_cmd(pch).output().map_err(|err| match err.kind() {
+        io::ErrorKind::NotFound => {
+            BuildError::ToolchainUnavailable(format!("compiler `{}` not found", compiler.display()))
+        }
+        _ => BuildError::CompileFailed(err.to_string()),
+    })?;
+    if out.status.success() || pch.is_none() {
+        return Ok(out);
+    }
+    // Retry once without `-include <pch_header>`. Only invalidate the cache
+    // slot when the retry succeeds so ordinary C syntax errors still fail
+    // closed without discarding a valid precompiled header.
+    let retry = build_cmd(None).output().map_err(|err| match err.kind() {
+        io::ErrorKind::NotFound => {
+            BuildError::ToolchainUnavailable(format!("compiler `{}` not found", compiler.display()))
+        }
+        _ => BuildError::CompileFailed(err.to_string()),
+    })?;
+    if retry.status.success() {
+        invalidate_cached_c_pch(compiler, &cached.include_dir);
+    }
+    Ok(retry)
+}
+
+fn ensure_cached_c_runtime(compiler: &Path) -> Result<CachedCRuntime, BuildError> {
+    let map = c_runtime_mem_cache();
     if let Ok(guard) = map.lock()
         && let Some(hit) = guard.get(compiler)
         && hit.include_dir.join("faber.h").is_file()
@@ -447,29 +494,19 @@ fn compile_and_link_units(units: &[CPackageUnitSource]) -> Result<BuiltArtifact,
     if units.len() == 1 {
         let source_path = src_dir.join(&units[0].file);
         fs::write(&source_path, &units[0].code).map_err(|err| BuildError::Io(err.to_string()))?;
-        let mut cmd = Command::new(&compiler);
-        cmd.arg("-O0")
-            .arg("-pthread")
-            .arg("-I")
-            .arg(&cached.include_dir);
-        if let Some(pch_header) = &cached.pch_header
-            && units[0].code.contains("#include \"faber.h\"")
-        {
-            cmd.arg("-include").arg(pch_header);
-        }
-        let out = cmd
-            .arg(&source_path)
-            .arg("-lm")
-            .arg("-o")
-            .arg(&executable)
-            .output()
-            .map_err(|err| match err.kind() {
-                io::ErrorKind::NotFound => BuildError::ToolchainUnavailable(format!(
-                    "compiler `{}` not found",
-                    compiler.display()
-                )),
-                _ => BuildError::CompileFailed(err.to_string()),
-            })?;
+        let use_pch = cached.pch_header.is_some() && units[0].code.contains("#include \"faber.h\"");
+        let out = compile_c_with_optional_pch(&compiler, &cached, use_pch, |pch_header| {
+            let mut cmd = Command::new(&compiler);
+            cmd.arg("-O0")
+                .arg("-pthread")
+                .arg("-I")
+                .arg(&cached.include_dir);
+            if let Some(pch_header) = pch_header {
+                cmd.arg("-include").arg(pch_header);
+            }
+            cmd.arg(&source_path).arg("-lm").arg("-o").arg(&executable);
+            cmd
+        })?;
         if !out.status.success() {
             return Err(BuildError::CompileFailed(
                 String::from_utf8_lossy(&out.stderr).trim_end().to_owned(),
@@ -498,21 +535,20 @@ fn compile_and_link_units(units: &[CPackageUnitSource]) -> Result<BuiltArtifact,
                 let compiler = &compiler;
                 let cached = &cached;
                 handles.push(scope.spawn(move || {
-                    let mut cmd = Command::new(compiler);
-                    cmd.arg("-pthread")
-                        .arg("-O0")
-                        .arg("-c")
-                        .arg("-I")
-                        .arg(&cached.include_dir);
-                    if *use_pch && let Some(pch_header) = &cached.pch_header {
-                        cmd.arg("-include").arg(pch_header);
-                    }
-                    let out = cmd
-                        .arg(source_path)
-                        .arg("-o")
-                        .arg(object_path)
-                        .output()
-                        .map_err(|err| BuildError::CompileFailed(err.to_string()))?;
+                    let out =
+                        compile_c_with_optional_pch(compiler, cached, *use_pch, |pch_header| {
+                            let mut cmd = Command::new(compiler);
+                            cmd.arg("-pthread")
+                                .arg("-O0")
+                                .arg("-c")
+                                .arg("-I")
+                                .arg(&cached.include_dir);
+                            if let Some(pch_header) = pch_header {
+                                cmd.arg("-include").arg(pch_header);
+                            }
+                            cmd.arg(source_path).arg("-o").arg(object_path);
+                            cmd
+                        })?;
                     if !out.status.success() {
                         return Err(BuildError::CompileFailed(
                             String::from_utf8_lossy(&out.stderr).trim_end().to_owned(),

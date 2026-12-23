@@ -93,8 +93,18 @@ fn ensure_cached_go_runtime() -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
+fn strip_windows_verbatim_prefix(raw: &str) -> String {
+    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!("//{rest}")
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        raw.to_owned()
+    }
+}
+
 fn format_go_mod_replace_path(path: &std::path::Path) -> String {
-    let raw = path.to_string_lossy().replace('\\', "/");
+    let raw = strip_windows_verbatim_prefix(&path.to_string_lossy()).replace('\\', "/");
     let escaped = raw.replace('"', "\\\"");
     format!("\"{escaped}\"")
 }
