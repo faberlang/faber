@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The product exceeds the signed 32-bit destination even though it fits the
+widened mathematical carrier. Execution must report a store overflow.
+
++++ faber
+fn narrow(i32 a, i32 b) → i32 {
+    return a * b
+}
+
+main {
+    let i32 result ← narrow(46341, 46341)
+    assert result ≡ 0
+}

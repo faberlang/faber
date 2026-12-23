@@ -1,0 +1,76 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+Time an explicit command without a shell. Save its stdout, stderr and a receipt
+under the supplied prefix. This measures elapsed process time including startup;
+for emission use an uncached emit command and retain the resulting artifact.
+
++++ faber
+import from "norma:process"
+import from "norma:console"
+import from "norma:time"
+import from "norma:value"
+import from "norma:fs"
+
+@ public
+fn command_args(list<string> args) → list<string> {
+    mut list<string> command ← []
+
+    for exclusive args.length() let index {
+        if index ≻ 0 {
+            command.append(args[index])
+        }
+    }
+
+    return command
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    do {
+        if args.length() ≺ 2 then throw "usage: fsh command.fab OUTPUT_PREFIX COMMAND [ARG ...]"
+
+        let string prefix ← args[0]
+        let list<string> command ← command_args(args)
+        let _ start ← time.monotonic()
+        let _ result ← process.capture(command) ⊥ null
+        let signed elapsed ← time.monotonic() - start
+        let signed status ↤ (value.get(result, "status")) ⊥ -1
+        let string stdout ↤ (value.get(result, "stdout")) ⊥ ""
+        let string stderr ↤ (value.get(result, "stderr")) ⊥ ""
+        fs.write_file("§.stdout"(prefix), stdout)
+        fs.write_file("§.stderr"(prefix), stderr)
+        mut string receipt ← "elapsed_ns: §\nstatus: §\nargv (one per line):\n"(elapsed, status)
+
+        for from command let arg {
+            receipt ← "§§\n"(receipt, arg)
+        }
+
+        fs.write_file("§.receipt"(prefix), receipt)
+
+        if status ≢ 0 then throw "command failed with status §; see §.stderr"(status, prefix)
+
+        console.out ⇇ "§"(receipt)
+    }
+    catch err {
+        console.err ⇇ "§\n"(err)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "./command" let subject
+
+describe "command arguments" {
+    test "drops only the output prefix" {
+        let list<string> command ← subject.command_args(["out", "faber", "emit", "a b"])
+        assert command.length() ≡ 3
+        assert command[0] ≡ "faber"
+        assert command[1] ≡ "emit"
+        assert command[2] ≡ "a b"
+        assert subject.command_args(["out"]).length() ≡ 0
+    }
+}

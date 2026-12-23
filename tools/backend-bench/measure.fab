@@ -1,0 +1,84 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+Run one discarded warmup and five recorded rounds. Rotate executable order in
+successive rounds to reduce order bias. Time is monotonic elapsed process time,
+including startup; it is not CPU time. Every output must match the oracle.
+Arguments are a workload name followed by two or more executable paths.
+
++++ faber
+import from "norma:process"
+import from "norma:console"
+import from "norma:time"
+import from "norma:value"
+
+@ public
+fn expected(string workload) → string ⇥ string {
+    if workload ≡ "sum" then return "199999990000017"
+
+    if workload ≡ "mod" then return "1138010821"
+
+    if workload ∈ ["squares", "residue", "split"] then return "10080003809"
+
+    throw "unknown workload: §"(workload)
+}
+
+fn sample(string executable, string answer, signed round) → void ⇥ string {
+    let _ start ← time.monotonic()
+    let _ child ← process.capture([executable]) ⊥ null
+    let signed elapsed ← time.monotonic() - start
+    let signed status ↤ (value.get(child, "status")) ⊥ -1
+    let string output ↤ (value.get(child, "stdout")) ⊥ ""
+
+    if status ≢ 0 or output ≢ "§\n"(answer) {
+        throw "mismatch: § status § output §"(executable, status, output)
+    }
+
+    console.out ⇇ "§\t§\t§\t§\n"(round, executable, elapsed, answer)
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    do {
+        if args.length() ≺ 3 then throw "usage: fsh measure.fab WORKLOAD EXECUTABLE EXECUTABLE [EXECUTABLE ...]"
+
+        let string answer ← expected(args[0])
+        let signed count ← args.length() - 1
+        console.out ⇇ "round\texecutable\telapsed_ns\tanswer\n"
+
+        for exclusive 6 let round {
+            for exclusive count let index {
+                sample(args[1 + (index + round) % count], answer, round)
+            }
+        }
+    }
+    catch err {
+        console.err ⇇ "§\n"(err)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "./measure" let subject
+
+
+describe "expected answers" {
+    test "recognizes each workload" {
+        do {
+            assert subject.expected("sum") ≡ "199999990000017"
+            assert subject.expected("mod") ≡ "1138010821"
+            assert subject.expected("squares") ≡ subject.expected("residue")
+            assert subject.expected("residue") ≡ subject.expected("split")
+        }
+        catch err { panic err }
+    }
+    test "rejects unknown workloads" {
+        mut bool rejected ← false
+        do { let string ? ← subject.expected("unknown") }
+        catch err { rejected ← true }
+        assert rejected
+    }
+}

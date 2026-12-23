@@ -1,0 +1,100 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+Independent arithmetic for the fixed benchmark inputs. The sum uses the
+triangular-number formula. Squared residues use the period 1009 and sum one
+period, then the remaining prefix. The recurrence uses exponentiation by
+squaring, with binary repeated addition for modular multiplication. All
+intermediate values fit i64.
+
++++ faber
+import from "norma:console"
+import from "norma:process"
+
+fn add_mod(i64 a, i64 b, i64 modulus) → i64 {
+    return (a + b) % modulus
+}
+
+@ public
+fn multiply_mod(i64 a, i64 b, i64 modulus) → i64 {
+    mut i64 result ← 0
+    mut i64 factor ← a
+    mut i64 bits ← b
+
+    for ∞ while bits ≻ 0 {
+        if bits % 2 ≡ 1 {
+            result ← add_mod(result, factor, modulus)
+        }
+
+        factor ← add_mod(factor, factor, modulus)
+        bits ← bits / 2
+    }
+
+    return result
+}
+
+@ public
+fn recurrence(i64 seed, i64 count) → i64 {
+    mut i64 state ← seed
+    mut i64 factor ← 48271
+    mut i64 remaining ← count
+
+    for ∞ while remaining ≻ 0 {
+        if remaining % 2 ≡ 1 {
+            state ← multiply_mod(state, factor, 2147483647)
+        }
+
+        factor ← multiply_mod(factor, factor, 2147483647)
+        remaining ← remaining / 2
+    }
+
+    return state
+}
+
+@ public
+fn square_sum(i64 seed, i64 count) → i64 {
+    mut i64 period ← 0
+    mut i64 prefix ← 0
+    let i64 remaining ← count % 1009
+
+    for exclusive 1009 let index {
+        let i64 term ← (index * index) % 1009
+        period ← period + term
+
+        if index ≺ remaining {
+            prefix ← prefix + term
+        }
+    }
+
+    return seed + count / 1009 * period + prefix
+}
+
+main {
+    let i64 count ← 20000000
+    let i64 sum ← 17 + count * (count - 1) / 2
+    let i64 squares ← square_sum(17, count)
+    let i64 mod ← recurrence(17, count)
+
+    do {
+        console.out ⇇ "sum §\nmod §\nsquares §\n"(sum, mod, squares)
+    }
+    catch err {
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "./oracle" let subject
+
+
+describe "independent arithmetic" {
+    test "small values" {
+        assert subject.multiply_mod(17, 48271, 2147483647) ≡ 820607
+        assert subject.recurrence(17, 0) ≡ 17
+        assert subject.recurrence(17, 1) ≡ 820607
+        assert subject.square_sum(17, 10) ≡ 302
+        assert subject.square_sum(17, 0) ≡ 17
+    }
+}
