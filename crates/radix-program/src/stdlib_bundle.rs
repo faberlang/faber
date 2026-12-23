@@ -36,7 +36,7 @@ pub struct StdlibBundle {
 }
 
 static STDLIB: OnceLock<&'static StdlibBundle> = OnceLock::new();
-pub(crate) const VIRTUAL_ROOT: &str = "<faber-embedded-stdlib>/norma/src";
+pub(crate) const VIRTUAL_ROOT: &str = radix_module::driver::EMBEDDED_NORMA_ROOT;
 
 /// Install the process-wide bundle before compiling. Subsequent calls retain
 /// the first bundle, so all resolver and cache identities remain stable.
@@ -55,6 +55,26 @@ pub fn virtual_norma_path(module_path: &[String]) -> PathBuf {
         .with_extension("fab")
 }
 
+/// Copy bundled sources into the driver's in-memory overlay for single-file tools.
+///
+/// Existing overlays can be extended with this map before constructing a session.
+pub fn stdlib_source_overlay() -> &'static BTreeMap<PathBuf, String> {
+    static SOURCES: OnceLock<BTreeMap<PathBuf, String>> = OnceLock::new();
+    SOURCES.get_or_init(|| {
+        let Some(bundle) = stdlib_bundle() else {
+            return BTreeMap::new();
+        };
+        bundle
+            .modules
+            .iter()
+            .map(|(key, module)| {
+                let segments = key.split('/').map(str::to_owned).collect::<Vec<_>>();
+                (virtual_norma_path(&segments), module.source.clone())
+            })
+            .collect()
+    })
+}
+
 /// Return a bundled module only for a matching virtual source path.
 pub fn embedded_norma_module(path: &Path) -> Option<&'static StdlibModule> {
     let relative = path.strip_prefix(VIRTUAL_ROOT).ok()?;
@@ -70,7 +90,7 @@ pub fn embedded_norma_module(path: &Path) -> Option<&'static StdlibModule> {
 ///
 /// # Errors
 /// Returns an error if the bundled fragment is invalid.
-pub(crate) fn merge_norma_locale(
+pub fn merge_norma_locale(
     pack: &mut radix_module::locale::LocalePack,
 ) -> Result<(), radix_module::locale::LocalePackLoadError> {
     let Some(source) = stdlib_bundle().and_then(|bundle| bundle.locales.get(&pack.metadata.id))

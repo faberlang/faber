@@ -131,10 +131,11 @@ pub use qualify::{
 pub use radix_codegen_shared::FormatStyle;
 /// Kernel-lowering posture owned by `radix_types`.
 pub use radix_types::KernelLowering;
+pub(crate) use session::lexical_normalize_overlay_path;
 pub use session::{
     CapLevel, Config, CrossModuleNumericSpecializePolicy, DeviceMode, DiagnosticLevel, DiagnosticPolicy,
-    DiagnosticRule, DiagnosticSelector, HostWorkerCount, LocalePackLoader, ProviderDiagnosticSummary, Session,
-    SessionMemos, is_known_diagnostic_selector, resolve_diagnostic_entry,
+    DiagnosticRule, DiagnosticSelector, EMBEDDED_NORMA_ROOT, HostWorkerCount, LocalePackLoader,
+    ProviderDiagnosticSummary, Session, SessionMemos, is_known_diagnostic_selector, resolve_diagnostic_entry,
 };
 pub use source::{
     PeeledSource, SourceFile, SourceIrSectionRange, SourceLoadError, SourceSectionRange, peel_raw_source,

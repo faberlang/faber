@@ -347,6 +347,19 @@ fn contain_relative_import(
     import_path: &str,
     target: PathBuf,
 ) -> Result<PathBuf, ImportResolveError> {
+    // Bundled sources have no filesystem root to canonicalize. Their overlay
+    // is authoritative only within the reserved virtual Norma root.
+    let virtual_root = Path::new(crate::driver::EMBEDDED_NORMA_ROOT);
+    if from_file.starts_with(virtual_root) {
+        let normalized = crate::driver::lexical_normalize_overlay_path(&target);
+        if normalized.starts_with(virtual_root) && session.config.overlay_source_for(&normalized).is_some() {
+            return Ok(normalized);
+        }
+        return Err(ImportResolveError {
+            message: format!("relative import '{import_path}' resolves outside bundled Norma"),
+            issue: "import_resolve_escape",
+        });
+    }
     let root = session
         .config
         .import_base_override
@@ -510,6 +523,9 @@ fn absolute_path(path: &Path) -> PathBuf {
 /// `find_package_root_with_session` to avoid repeated probes.
 #[must_use]
 pub fn find_package_root(from_file: &Path) -> Option<PathBuf> {
+    if from_file.starts_with(crate::driver::EMBEDDED_NORMA_ROOT) {
+        return None;
+    }
     let start = from_file.parent()?.to_path_buf();
     walk_up_to_manifest(&start)
 }
@@ -526,6 +542,9 @@ pub fn find_package_root(from_file: &Path) -> Option<PathBuf> {
 /// Panics if the session's package-root cell already has an incompatible active borrow.
 #[must_use]
 pub fn find_package_root_with_session(session: &Session, from_file: &Path) -> Option<PathBuf> {
+    if from_file.starts_with(crate::driver::EMBEDDED_NORMA_ROOT) {
+        return None;
+    }
     let start = from_file.parent()?.to_path_buf();
     let mut cache = session.memos.package_roots.borrow_mut();
     if let Some(hit) = cache.get(&start) {
@@ -742,6 +761,12 @@ fn resolve_library_provider_import(session: &Session, provider: &str, module_pat
             if provider_repo.is_dir() {
                 return resolve_provider_module(&provider_repo, module_path);
             }
+        }
+        let embedded = Path::new(crate::driver::EMBEDDED_NORMA_ROOT).join(module_path);
+        if is_safe_provider_module_path(module_path)
+            && let Some(path) = resolve_fab_file_with_overlay(&session.config, &embedded)
+        {
+            return Some(path);
         }
         return in_tree_library_home()
             .map(|home| home.join("norma"))
