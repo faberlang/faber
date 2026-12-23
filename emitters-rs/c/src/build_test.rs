@@ -23,3 +23,78 @@ fn cached_c_runtime_reuses_headers_and_pch_across_builds() {
             .expect("compile minimal faber.h program");
     assert!(!built.bytes.is_empty());
 }
+
+#[test]
+fn stale_c_pch_is_invalidated_and_compilation_recovers() {
+    const PROBE: &str = "FABER_STALE_C_PCH_PROBE";
+    if std::env::var_os(PROBE).is_some() {
+        let Ok(compiler) = find_compiler() else {
+            return;
+        };
+        let cached = ensure_cached_c_runtime(&compiler).expect("cold C runtime cache");
+        let Some(pch_header) = cached.pch_header else {
+            return;
+        };
+        let pch_path = if pch_header.with_extension("h.pch").is_file() {
+            pch_header.with_extension("h.pch")
+        } else {
+            pch_header.with_extension("h.gch")
+        };
+        let ready_marker = cached
+            .include_dir
+            .parent()
+            .expect("cache slot dir")
+            .join(".pch-ready");
+        assert!(ready_marker.is_file(), "expected ready marker before fault");
+        fs::write(&pch_path, b"not a valid precompiled header\0")
+            .expect("corrupt cached PCH artifact");
+
+        // Real C errors must still fail closed even when the PCH is corrupt.
+        let err = compile_single_c_unit(
+            "#include \"faber.h\"\nint main(void) { return missing_ident; }\n".to_owned(),
+        )
+        .expect_err("syntax error must fail closed");
+        assert!(matches!(err, BuildError::CompileFailed(_)), "{err:?}");
+
+        // Valid C compilation must recover by retrying without the stale PCH
+        // and invalidating both the corrupt artifact and ready marker.
+        let built = compile_single_c_unit(
+            "#include \"faber.h\"\nint main(void) { return 0; }\n".to_owned(),
+        )
+        .expect("compile should recover from corrupt PCH");
+        assert!(!built.bytes.is_empty());
+        assert!(
+            !pch_path.is_file(),
+            "stale PCH {} should be removed after recovery",
+            pch_path.display()
+        );
+        assert!(
+            !ready_marker.is_file(),
+            "ready marker {} should be removed after recovery",
+            ready_marker.display()
+        );
+
+        let rebuilt = ensure_cached_c_runtime(&compiler).expect("rebuild C runtime cache");
+        assert_eq!(rebuilt.include_dir, cached.include_dir);
+        return;
+    }
+
+    let cache_dir = tempfile::tempdir().expect("temp FABER_CACHE_DIR");
+    let output = Command::new(std::env::current_exe().expect("test executable"))
+        .args([
+            "--exact",
+            "build::tests::stale_c_pch_is_invalidated_and_compilation_recovers",
+            "--nocapture",
+        ])
+        .env(PROBE, "1")
+        .env("FABER_CACHE_DIR", cache_dir.path())
+        .output()
+        .expect("spawn stale PCH recovery probe");
+    assert!(
+        output.status.success(),
+        "probe failed ({}): stdout={} stderr={}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

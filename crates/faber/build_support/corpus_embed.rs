@@ -89,7 +89,7 @@ fn compute_corpus_stamp(repo_root: &Path, corpus_root: &Path, known_locales: &[&
         hasher.feed_len_bytes(locale.as_bytes());
     }
     hasher.feed_file_contents(&repo_root.join("grammar/sources/grammar.jsonl"));
-    hasher.feed_file_contents(&repo_root.join("corpus/public-policy.toml"));
+    hasher.feed_file_contents(&repo_root.join("scripta/export-public/paths.txt"));
     let mut paths = Vec::new();
     for suite in PUBLIC_CORPUS_SUITES {
         let suite_dir = corpus_root.join(suite);

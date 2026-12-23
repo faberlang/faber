@@ -139,7 +139,7 @@ fn swiftc_version_signature() -> Result<&'static str, BuildError> {
         ));
     }
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let _ = VERSION.set(text);
+    drop(VERSION.set(text));
     Ok(VERSION.get().map_or("", String::as_str))
 }
 
@@ -190,7 +190,7 @@ fn ensure_cached_swift_runtime() -> Result<PathBuf, BuildError> {
     let cache_root = faber_cache_dir().join("swift-runtime");
     let runtime_dir = cache_root.join(key);
     if runtime_cache_ready(&runtime_dir) {
-        let _ = CACHED_DIR.set(runtime_dir.clone());
+        drop(CACHED_DIR.set(runtime_dir.clone()));
         return Ok(runtime_dir);
     }
 
@@ -208,7 +208,7 @@ fn ensure_cached_swift_runtime() -> Result<PathBuf, BuildError> {
         .map_err(|e| BuildError::Io(e.to_string()))?;
 
     if runtime_cache_ready(&runtime_dir) {
-        let _ = CACHED_DIR.set(runtime_dir.clone());
+        drop(CACHED_DIR.set(runtime_dir.clone()));
         return Ok(runtime_dir);
     }
 
@@ -246,7 +246,7 @@ fn ensure_cached_swift_runtime() -> Result<PathBuf, BuildError> {
         .map_err(|e| BuildError::Io(e.to_string()))?;
     drop(lock_file);
 
-    let _ = CACHED_DIR.set(runtime_dir.clone());
+    drop(CACHED_DIR.set(runtime_dir.clone()));
     Ok(runtime_dir)
 }
 

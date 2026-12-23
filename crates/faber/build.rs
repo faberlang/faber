@@ -515,9 +515,13 @@ fn embed_runtime(repo_root: &Path, out_dir: &Path) {
         feed(&bytes);
     }
     let digest_hex = format!("{digest:016x}");
+    let mut archive_stamp_hasher = Fnv1a64::new();
+    archive_stamp_hasher.feed_build_script_identity();
+    archive_stamp_hasher.feed_len_bytes(digest_hex.as_bytes());
+    let archive_stamp_hex = archive_stamp_hasher.finish_hex();
     let archive_path = out_dir.join("runtime_archive.bin.gz");
     let archive_stamp = out_dir.join(".runtime-archive.stamp");
-    if !stamp_matches(&archive_stamp, &digest_hex) || !archive_path.is_file() {
+    if !stamp_matches(&archive_stamp, &archive_stamp_hex) || !archive_path.is_file() {
         let tmp_archive = out_dir.join(".runtime_archive.bin.gz.tmp");
         let file = fs::File::create(&tmp_archive)
             .unwrap_or_else(|err| panic!("create {}: {err}", tmp_archive.display()));
@@ -548,7 +552,7 @@ fn embed_runtime(repo_root: &Path, out_dir: &Path) {
                 archive_path.display()
             )
         });
-        write_if_changed(&archive_stamp, digest_hex.as_bytes());
+        write_if_changed(&archive_stamp, archive_stamp_hex.as_bytes());
     }
 
     let generated = format!(
