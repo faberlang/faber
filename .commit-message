@@ -1,4 +1,3 @@
-Add raw byte streaming to the HTTP client
+Prune stale emitter cache slots
 
-Expose bounded binary reads without UTF-8 decoding and prove them over a
-loopback exchange with a corpus case.
+Reclaim old cache entries while protecting active compiler invocations.
