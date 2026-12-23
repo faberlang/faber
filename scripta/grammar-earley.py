@@ -11,7 +11,7 @@ every reader locale.
 The comparison is accept/reject agreement with the Rust parser (`faber parse`)
 over three input families:
 
-* corpus  — `corpus`, `lib/norma/exempla` (`.fab` files);
+* corpus  — `corpus`, `native/norma/exempla` (`.fab` files);
 * gen     — programs generated from the grammar (fixed seed and budget):
             the grammar allows them, does the parser?
 * fuzz    — token mutations of agreeing corpus files: does the parser accept
@@ -516,7 +516,7 @@ class Faber:
 # INPUTS
 # =============================================================================
 
-CORPUS_ROOTS = ("corpus", "lib/norma/exempla")
+CORPUS_ROOTS = ("corpus", "native/norma/exempla")
 SKIP_DIRS = {"target", "node_modules", ".git"}
 FM_LOCALE_RE = re.compile(rb"^locale\s*=", re.M)
 

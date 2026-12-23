@@ -2064,12 +2064,13 @@ locale = "en"
         .expect("embedded runtime cache")
         .flatten()
         .map(|entry| entry.path())
-        .find(|path| path.join("lib/norma/src/text.fab").is_file())
+        .find(|path| path.join("native/norma/src/text.fab").is_file())
         .expect("materialized embedded norma home");
-    let module = runtime.join("lib/norma/src/text.fab");
+    let module = runtime.join("native/norma/src/text.fab");
     let module_source = fs::read_to_string(&module).expect("read embedded text module");
     fs::remove_file(&module).expect("remove embedded text module");
-    let in_tree_module = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src/text.fab");
+    let in_tree_module =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/norma/src/text.fab");
     let in_tree_source = fs::read_to_string(&in_tree_module).expect("read in-tree text module");
     fs::remove_file(&in_tree_module).expect("temporarily hide in-tree text module");
     let single_before = fs::read(&single).expect("snapshot single source");

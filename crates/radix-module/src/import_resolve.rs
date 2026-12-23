@@ -169,8 +169,8 @@ impl fmt::Display for ImportResolveError {
 /// values are joined to the nearest ancestor containing `faber.toml`. For provider imports
 /// (`<provider>:<module>`), if `from_file` lives inside a package whose manifest declares
 /// `[library] provider = "<provider>"`, that package's own source root is authoritative and does
-/// not fall back to another home. Otherwise provider roots come from the configured home then
-/// the in-tree fallback; `norma:*` also searches its dedicated fallback between those homes. The
+/// not fall back to another home. Otherwise provider roots come from the configured home.
+/// `norma:*` also searches its dedicated fallback and then in-tree Norma. The
 /// first located provider shadows later homes even if its requested module is missing. Relative
 /// forms must start with `.`; bare source-root forms are handled separately by the program layer.
 ///
@@ -665,9 +665,7 @@ fn resolve_scoped_library_provider_import(
             return None;
         }
     }
-    in_tree_library_home()
-        .and_then(|home| find_scoped_repo_explicit(&home, owner, pkg, canonical))
-        .and_then(|repo| resolve_provider_module(&repo, module_path))
+    None
 }
 
 /// Managed store probe: strictly `<home>/@<owner>/<pkg>`.
@@ -746,7 +744,8 @@ fn resolve_library_provider_import(session: &Session, provider: &str, module_pat
             }
         }
         return in_tree_library_home()
-            .and_then(|home| provider_repo_for_segment(&home, provider))
+            .map(|home| home.join("norma"))
+            .filter(|repo| repo.is_dir())
             .and_then(|repo| resolve_provider_module(&repo, module_path));
     }
 
@@ -755,9 +754,7 @@ fn resolve_library_provider_import(session: &Session, provider: &str, module_pat
     {
         return resolve_provider_module(&provider_repo, module_path);
     }
-    let provider_repo = library_homes()
-        .iter()
-        .find_map(|home| provider_repo_for_segment(home, provider))?;
+    let provider_repo = configured_library_home().and_then(|home| provider_repo_for_segment(&home, provider))?;
     resolve_provider_module(&provider_repo, module_path)
 }
 
@@ -916,14 +913,14 @@ fn provider_name_from_manifest(toml_source: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Probe `<build-time crate directory>/../../lib` as the in-tree library fallback.
+/// Probe `<build-time crate directory>/../../native` as the in-tree Norma fallback.
 ///
 /// Returns the noncanonical path only when it is currently a directory; `None` also covers
 /// metadata failure. This uses the compiler's build-time manifest directory, not the caller's
 /// working directory or installed executable location. No manifest or library contents are read.
 #[must_use]
 pub fn in_tree_library_home() -> Option<PathBuf> {
-    let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native");
     home.is_dir().then_some(home)
 }
 
@@ -945,7 +942,7 @@ fn configured_library_home() -> Option<PathBuf> {
     configured_library_home_setting().filter(|home| home.is_dir())
 }
 
-/// Build the ordered search homes: usable configured override, then in-tree fallback.
+/// Build the ordered display homes: usable configured override, then in-tree Norma fallback.
 /// Identical path spellings are deduplicated, but equivalent symlink spellings are not.
 /// Empty means neither home is visible; no provider manifests are read by this helper.
 fn library_homes() -> Vec<PathBuf> {
@@ -963,9 +960,8 @@ fn library_homes() -> Vec<PathBuf> {
 
 /// Return the first currently usable library home, or `None` if neither search home exists.
 ///
-/// Prefers a configured directory, then the build-time in-tree fallback. This is a display/default
-/// choice, not proof that any provider or module exists there; provider lookup can use a later
-/// home when the first lacks that provider. Paths are returned without canonicalization.
+/// Prefers a configured directory, then the build-time in-tree Norma fallback. This is a display
+/// choice, not proof that any provider or module exists there. Paths are not canonicalized.
 #[must_use]
 pub fn library_home() -> Option<PathBuf> {
     library_homes().into_iter().next()

@@ -3,7 +3,7 @@
 # ladder).
 #
 # Each sweep walks corpus/ (or a subtree of it) and checks every file it finds.
-# Nothing here reads outside corpus/: sweeps over lib/norma are
+# Nothing here reads outside corpus/: sweeps over native/norma are
 # scripta/norma-sweeps.
 #
 # Usage:

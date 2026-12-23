@@ -390,7 +390,7 @@
   ],
   "format": "charon-import-boundary-v1",
   "package": "faber-hir",
-  "package_path": "lib/norma/src/hir",
+  "package_path": "native/norma/src/hir",
   "provider": "faber",
   "schema_version": 1,
   "source_crates": [

@@ -1,6 +1,6 @@
 //! `faber check` over the in-tree Norma exemplar packages.
 //!
-//! WHY: the packages under `lib/norma/exempla/` are the only
+//! WHY: the packages under `native/norma/exempla/` are the only
 //! package-shaped consumers of several Norma modules (`norma:crypto`,
 //! `norma:process`, `norma:http/*`). Nothing else compiled them, so a module
 //! rename left three of them importing names that no longer exist
@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 const REQUIRED_PACKAGES: [&str; 3] = ["crypta-sha2", "http/client-io", "http/server-io"];
 
 fn examples_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/exempla")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/norma/exempla")
 }
 
 /// Directories holding a `faber.toml`, at most two levels below `root`

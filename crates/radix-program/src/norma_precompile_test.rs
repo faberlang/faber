@@ -36,7 +36,7 @@ fn tracked_norma_bytes(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         }
     }
     let mut out = Vec::new();
-    walk(&root.join("lib/norma/src"), &mut out);
+    walk(&root.join("native/norma/src"), &mut out);
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
 }
@@ -51,17 +51,17 @@ pub(crate) fn stage_stamped_norma_home(
     let out_src = norma_root.join("src");
     fs::create_dir_all(&out_src).expect("create stamped norma src dir");
     fs::copy(
-        root.join("lib/norma/faber.toml"),
+        root.join("native/norma/faber.toml"),
         norma_root.join("faber.toml"),
     )
     .expect("copy norma faber.toml");
     fs::copy(
-        root.join("lib/norma/cista.toml"),
+        root.join("native/norma/cista.toml"),
         norma_root.join("cista.toml"),
     )
     .expect("copy norma cista.toml");
-    let report = precompile_norma_sources(&root.join("lib"), &out_src, &en_pack)
-        .expect("precompile lib/norma");
+    let report = precompile_norma_sources(&root.join("native"), &out_src, &en_pack)
+        .expect("precompile native/norma");
     (lib_home, report)
 }
 
@@ -127,7 +127,7 @@ fn norma_precompile_stamps_hir_and_mir_and_hits_both_caches() {
     assert_eq!(
         tracked_norma_bytes(&root),
         tracked_before,
-        "precompiling must leave tracked lib/norma/src byte-identical"
+        "precompiling must leave tracked native/norma/src byte-identical"
     );
 
     assert!(
@@ -149,12 +149,12 @@ fn norma_precompile_stamps_hir_and_mir_and_hits_both_caches() {
         ("sink.fab", true),
         ("value.fab", true),
     ] {
-        let in_tree = fs::read_to_string(root.join("lib/norma/src").join(rel))
+        let in_tree = fs::read_to_string(root.join("native/norma/src").join(rel))
             .expect("read in-tree norma module");
         let in_tree_split = split_frontmatter(&in_tree).expect("split in-tree frontmatter");
         assert!(
             in_tree_split.hir_section().is_none() && in_tree_split.mir_section().is_none(),
-            "in-tree lib/norma/src/{rel} must remain unstamped"
+            "in-tree native/norma/src/{rel} must remain unstamped"
         );
 
         let stamped = fs::read_to_string(lib_home.join("norma/src").join(rel))
@@ -281,7 +281,7 @@ fn norma_precompile_console_output_matches_cache_paths() {
     let fixture = crate::test_support::test_temp_dir("norma-precompile-output");
     let entry = write_console_entry_package(fixture.as_ref());
     let lib_home = if mode == "fresh" {
-        root.join("lib")
+        root.join("native")
     } else {
         stage_stamped_norma_home(fixture.as_ref(), &root).0
     };
@@ -358,7 +358,7 @@ fn sorted_map_precompiled_and_source_interfaces_agree() {
         item.params.clone()
     };
     let _ = take_hir_section_cache_hits();
-    let source = params(&root.join("lib"));
+    let source = params(&root.join("native"));
     assert_eq!(take_hir_section_cache_hits(), 0);
     let stamped = params(&stamped_home);
     assert!(
@@ -402,7 +402,7 @@ fn norma_csv_streaming_reader_jit() {
     let entry = root.join("corpus/norma/fs/csv-streaming-reader/src/main.fab");
     faber_cli::package::register_clif_runtime();
     let config = Config::default()
-        .with_library_home(root.join("lib"))
+        .with_library_home(root.join("native"))
         .with_host_kernels()
         .with_target(radix_module::Target::MirClif)
         .with_clif_engine(radix_module::ClifEngine::Jit(

@@ -18,7 +18,7 @@ locale/*/pack.toml ──► radix-lexer ──║ radix-parser ║──► rad
 ```
 
 1. **Latin Zone (Canonical Interlingua & Lexical Grammar):**
-   - `locale/*/pack.toml` keys (`[keywords]`, `[types]`, `[intrinsics]`) and library canonical export keys (`lib/norma/locale/`) remain Latin, with documented exceptions for universal mathematical, ML, and industry terms (`sin`, `matmul`, `relu`, `tensor`, `matrix`, `scan`, `json`, `ascii`).
+   - `locale/*/pack.toml` keys (`[keywords]`, `[types]`, `[intrinsics]`) and library canonical export keys (`native/norma/locale/`) remain Latin, with documented exceptions for universal mathematical, ML, and industry terms (`sin`, `matmul`, `relu`, `tensor`, `matrix`, `scan`, `json`, `ascii`).
    - `radix-lexer` (`keywords.rs`, `TokenKind`, `KeywordId`) owns the canonical Latin keyword and token registry.
    - `radix-semantic::locale` (`LocalePack`) owns the bidirectional projection tables (`surface <-> canonical Latin key`).
    - Static surface spec tables and projection methods (`radix-types/src/types.rs`, `radix-intrinsics/src/registry.rs`, `radix-semantic/src/builtins/faults.rs`) and diagnostic catalog arg keys (`radix-semantic/src/catalog*.rs`) are intended boundary locations for canonical Latin string keys. The scanner counts these files separately by role; a role is not proof that every literal is a justified boundary.
@@ -90,7 +90,7 @@ locale/*/pack.toml ──► radix-lexer ──║ radix-parser ║──► rad
 ## R6. The boundary: surface to identity
 
 1. Surface spelling becomes typed identity in the Latin Zone and Entry Wall only:
-   - reader packs (`locale/<lang>/pack.toml`, `lib/norma/locale/<lang>/pack.toml`),
+   - reader packs (`locale/<lang>/pack.toml`, `native/norma/locale/<lang>/pack.toml`),
    - the lexical keyword registry (`crates/radix-lexer/src/keywords.rs`),
    - the locale projection layer (`crates/radix-semantic/src/locale.rs`), and
    - static surface spec tables (`crates/radix-types/src/types.rs`, `crates/radix-intrinsics/src/registry.rs`, `crates/radix-semantic/src/builtins/faults.rs`).

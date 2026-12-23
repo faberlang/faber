@@ -77,7 +77,7 @@
 #                                                hand list); declared content
 #                                                gate
 #                                                check-norma-ad-canonical
-#                                                reads lib/norma/src (content)
+#                                                reads native/norma/src (content)
 #   2 lint                   no                  in-tree compiler set only
 #                                                (one clippy --lib over
 #                                                STAGE2_LINT_CRATES = all

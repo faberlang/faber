@@ -7,7 +7,7 @@
 //! outside this module.
 //!
 //! Resolution prefers caller-supplied locked roots, refuses declared-but-unlocked dependencies,
-//! then searches the configured home, an optional Norma-only fallback, and the source tree's `lib`.
+//! then searches the configured home, an optional Norma-only fallback, and in-tree Norma.
 //! Roots are not discovered from package-manager stores. A resolved path proves neither readable
 //! source nor successful analysis: the cache performs those later checks. Non-provider imports
 //! return `Ok(None)` so local resolution can handle them.
@@ -193,7 +193,7 @@ pub enum LibraryResolveError {
     },
 
     /// Provider lookup found no directory and no explicit home was supplied to label the
-    /// failure, even if the in-tree fallback home exists but lacks this provider.
+    /// failure, even if the in-tree Norma fallback exists.
     LibraryHomeMissing {
         /// Original import specifier from source.
         specifier: String,
@@ -269,10 +269,10 @@ pub enum LibraryHomeKind {
 ///
 /// Locked map entries win unconditionally, even for undeclared providers or `norma`. A declared
 /// provider without a lock entry fails rather than falling back. Providers search the configured
-/// home, the optional `norma`-only fallback, then the in-tree `lib`. A provider found in the
-/// first matching home wins; an invalid installation or missing module does not retry later
-/// homes. Undeclared providers may resolve from any searched home; dependency declarations are
-/// not an allowlist for installed layouts.
+/// home. `norma` also searches its optional fallback and then in-tree `native/norma`. Scoped
+/// providers search only the configured home. A provider found in the first matching home wins;
+/// an invalid installation or missing module does not retry later homes. Dependency declarations
+/// are not an allowlist for installed layouts.
 ///
 /// The product owns lock validation and resolving configured roots. This resolver does not read
 /// a lockfile or environment variables, fetch packages, or cache lookup results. Its answers also
@@ -301,7 +301,7 @@ pub struct LibraryResolver {
 impl LibraryResolver {
     /// Build a resolver with a preferred library home and empty dependency/lock maps.
     ///
-    /// The in-tree home remains a fallback; every provider found in either home is eligible.
+    /// The in-tree Norma package remains a fallback for `norma` imports.
     /// Construction neither probes nor normalizes the supplied path. Use
     /// [`Self::with_package_lock`] to replace the empty maps.
     pub fn new(library_home: impl Into<PathBuf>) -> Self {
@@ -398,7 +398,7 @@ impl LibraryResolver {
         &self.aliases
     }
 
-    /// Active in-tree library fallback home, honoring test overrides.
+    /// Active in-tree Norma fallback home, honoring test overrides.
     #[must_use]
     pub(crate) fn effective_in_tree_home(&self) -> Option<PathBuf> {
         #[cfg(test)]
@@ -580,7 +580,7 @@ impl LibraryResolver {
         }
 
         // Search the preferred home, the configured Norma-only fallback, then the in-tree
-        // `<repo>/lib`, even when embedded extraction failed.
+        // `<repo>/native/norma`, even when embedded extraction failed.
         let in_tree_home = in_tree_library_home();
         #[cfg(test)]
         let in_tree_home = if self.omit_in_tree_home {
@@ -595,9 +595,8 @@ impl LibraryResolver {
                     .and_then(|home| find_scoped_repo_managed(home, owner, pkg))
             } else {
                 self.library_home
-                    .iter()
-                    .chain(in_tree_home.iter())
-                    .find_map(|home| find_scoped_repo_explicit(home, owner, pkg, provider))
+                    .as_ref()
+                    .and_then(|home| find_scoped_repo_explicit(home, owner, pkg, provider))
             }
         } else {
             let norma_fallback_home = if provider == "norma" {
@@ -608,7 +607,7 @@ impl LibraryResolver {
             self.library_home
                 .iter()
                 .chain(norma_fallback_home)
-                .chain(in_tree_home.iter())
+                .chain(in_tree_home.iter().filter(|_| provider == "norma"))
                 .map(|home| home.join(provider))
                 .find(|repo| repo.is_dir())
         };
@@ -821,11 +820,11 @@ fn validate_library_specifier(
     Ok(())
 }
 
-/// Source-tree `lib` fallback, anchored to the manifest directory recorded at compiler build
+/// Source-tree Norma fallback, anchored to the manifest directory recorded at compiler build
 /// time rather than process CWD. Returns `None` when that directory no longer exists on disk.
 /// The path is neither canonicalized nor an installed/embedded library lookup.
 fn in_tree_library_home() -> Option<PathBuf> {
-    let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native");
     home.is_dir().then_some(home)
 }
 

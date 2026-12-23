@@ -7,7 +7,7 @@
 //!
 //! Keep [`ValidationError`] variants and canonical boundary predicates (such as
 //! `is_valid_section_name`) in parity with the Faber reference validator in
-//! `lib/norma/src/lir/validate.fab`.
+//! `native/norma/src/lir/validate.fab`.
 
 use crate::ir::{
     AtomicOp, BlockId, ConvertOp, DataId, FuncId, ImportId, Inst, Op, SlotId, Term, ValId,

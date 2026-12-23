@@ -8,7 +8,7 @@ fn native_cli_default_build_dispatches_fixture() {
     let config = Config::default()
         .with_target(Target::MirClif)
         .with_dev_locale_root()
-        .with_library_home(root.join("lib"));
+        .with_library_home(root.join("native"));
     let seams = crate::test_support::test_mir_seams();
     if let Ok(args) = std::env::var(CHILD) {
         faber_cli::package::register_clif_runtime();
@@ -107,7 +107,7 @@ fn native_cli_object_refuses_unsupported_surface_and_builds_ordinary_program() {
     let config = Config::default()
         .with_target(Target::MirClif)
         .with_dev_locale_root()
-        .with_library_home(root.join("lib"));
+        .with_library_home(root.join("native"));
     let seams = crate::test_support::test_mir_seams();
     std::fs::write(
         &file,
@@ -154,7 +154,7 @@ main args args {}
     let config = Config::default()
         .with_target(Target::MirClif)
         .with_dev_locale_root()
-        .with_library_home(root.join("lib"));
+        .with_library_home(root.join("native"));
     let result =
         crate::emit::compile_package_clif(&config, &file, &crate::test_support::test_mir_seams());
     let Some(radix_module::Output::ClifObject(object)) = result.output else {
@@ -193,7 +193,7 @@ main args args {}
     let config = Config::default()
         .with_target(Target::MirClif)
         .with_dev_locale_root()
-        .with_library_home(root.join("lib"));
+        .with_library_home(root.join("native"));
     let result =
         crate::emit::compile_package_clif(&config, &file, &crate::test_support::test_mir_seams());
     let Some(radix_module::Output::ClifObject(object)) = result.output else {

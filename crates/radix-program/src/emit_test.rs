@@ -285,7 +285,7 @@ fn clif_package_compile_retains_discarded_pure_expression_warnings() {
         "+++ toml\nlocale = \"en\"\n\n+++ faber\nimport from \"norma:console\"\n\nmain {\n    console.out \"hi\"\n    console.out ⇇ \"sink\\n\"\n    console.print(\"print\")\n}\n",
     )
     .expect("write entry");
-    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native");
     let seams = crate::test_support::test_mir_seams();
     let config = Config::default()
         .with_target(Target::MirClif)

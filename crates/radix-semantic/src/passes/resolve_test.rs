@@ -4251,7 +4251,7 @@ fn english_conversation_reference_cases_analyze_clean() {
 #[test]
 fn latin_norma_console_sink_identity_rows() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../lib/norma/locale/la/pack.toml");
+        .join("../../native/norma/locale/la/pack.toml");
     let pack = crate::locale::LocalePack::from_library_members_path(path)
         .expect("Latin Norma member fragment");
     for (provider, package) in [("norma", None), ("package", Some("norma"))] {

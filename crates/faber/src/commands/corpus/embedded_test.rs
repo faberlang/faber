@@ -104,7 +104,7 @@ fn render_entry_source_converts_multi_norma_entries_to_latin_and_german() {
 }
 
 /// Prove `cmd_show` succeeds when invoked from an arbitrary directory outside any
-/// repo checkout (no on-disk `lib/norma`) and even if a stale library home was
+/// repo checkout (no on-disk `native/norma`) and even if a stale library home was
 /// previously configured.
 #[test]
 fn cmd_show_converts_norma_console_entry_from_non_repo_cwd_without_on_disk_norma() {

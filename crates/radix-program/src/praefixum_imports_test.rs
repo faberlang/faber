@@ -14,12 +14,12 @@ use std::path::{Path, PathBuf};
 
 const EFFECT: &str = "scribe";
 
-/// In-tree library home `<repo>/lib` (holds `norma/`).
+/// In-tree library home `<repo>/native` (holds `norma/`).
 fn library_home() -> PathBuf {
-    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native");
     assert!(
         home.join("norma/src").is_dir(),
-        "expected lib/norma/src under {}",
+        "expected native/norma/src under {}",
         home.display()
     );
     home

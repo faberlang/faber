@@ -274,7 +274,7 @@ pub enum LibrarySearchRootSnapshot {
         /// Sorted inventory of discovered provider directory names under this root.
         provider_inventory: BTreeSet<String>,
     },
-    /// Build-time in-tree `<repo>/lib` fallback directory.
+    /// Build-time in-tree `<repo>/native` Norma fallback directory.
     InTreeHome {
         /// Forward-slash normalized home directory path.
         root_path: String,
@@ -1466,8 +1466,8 @@ pub(super) fn capture_search_roots(resolver: &LibraryResolver) -> Vec<LibrarySea
 
     if let Some(home) = resolver.effective_in_tree_home() {
         let exists = home.is_dir();
-        let provider_inventory = if exists {
-            scan_library_home_inventory(&home, LibraryHomePolicy::Explicit)
+        let provider_inventory = if home.join("norma").is_dir() {
+            BTreeSet::from(["norma".to_owned()])
         } else {
             BTreeSet::new()
         };

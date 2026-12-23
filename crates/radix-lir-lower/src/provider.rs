@@ -89,7 +89,7 @@ fn resolve_leaf_route(
         _ => return None,
     };
     let (verb, append_newline) = match (family, op) {
-        // Console (`lib/norma/src/console.fab`)
+        // Console (`native/norma/src/console.fab`)
         (LeafFamily::Console, "print" | "write_line") => ("dic", true),
         (LeafFamily::Console, "write_line_async") => ("dicet", true),
         (LeafFamily::Console, "write_partial") => ("dic", false),
@@ -108,7 +108,7 @@ fn resolve_leaf_route(
         (LeafFamily::Console, "tty_size") => ("metire", false),
         (LeafFamily::Console, "tty_raw") => ("raw", false),
         (LeafFamily::Console, "tty_key") => ("key", false),
-        // Filesystem (`lib/norma/src/fs.fab`)
+        // Filesystem (`native/norma/src/fs.fab`)
         (LeafFamily::Fs, "read_file" | "read_file_async") => ("lege", false),
         (LeafFamily::Fs, "read_bytes" | "read_bytes_async") => ("hauri", false),
         (LeafFamily::Fs, "read_range") => ("partem", false),
@@ -138,7 +138,7 @@ fn resolve_leaf_route(
         (LeafFamily::Fs, "temp_dir") => ("temporarium", false),
         (LeafFamily::Fs, "create_temp_dir") => ("crea_temporarium", false),
         (LeafFamily::Fs, "digest_file") => ("digere", false),
-        // Process (`lib/norma/src/process.fab`)
+        // Process (`native/norma/src/process.fab`)
         (LeafFamily::Process, "argv") => ("argumenta", false),
         (LeafFamily::Process, "script_path") => ("scriptum", false),
         (LeafFamily::Process, "exec") => ("exsequi", false),
@@ -152,23 +152,23 @@ fn resolve_leaf_route(
         (LeafFamily::Process, "detach") => ("dimitte", false),
         (LeafFamily::Process, "capture") => ("captura", false),
         (LeafFamily::Process, "exit_process") => ("exi", false),
-        // Time (`lib/norma/src/time.fab`)
+        // Time (`native/norma/src/time.fab`)
         (LeafFamily::Time, "now") => ("nunc", false),
         (LeafFamily::Time, "monotonic") => ("monotonicum", false),
         (LeafFamily::Time, "active") => ("activum", false),
         (LeafFamily::Time, "sleep" | "sleep_async") => ("dormiet", false),
-        // Random (`lib/norma/src/random.fab`)
+        // Random (`native/norma/src/random.fab`)
         (LeafFamily::Random, "random_float") => ("fractum", false),
         (LeafFamily::Random, "random_int") => ("sortire", false),
         (LeafFamily::Random, "random_bytes") => ("octetos", false),
         (LeafFamily::Random, "uuid") => ("uuid", false),
         (LeafFamily::Random, "seed") => ("semina", false),
-        // Net (`lib/norma/src/net.fab`)
+        // Net (`native/norma/src/net.fab`)
         (LeafFamily::Net, "listen") => ("ausculta", false),
         (LeafFamily::Net, "listen_async") => ("auscultabit", false),
         (LeafFamily::Net, "connect") => ("necte", false),
         (LeafFamily::Net, "connect_async") => ("nectet", false),
-        // Database (`lib/norma/src/db.fab`)
+        // Database (`native/norma/src/db.fab`)
         (LeafFamily::Db, "execute") => ("execute", false),
         (LeafFamily::Db, "next") => ("next", false),
         (LeafFamily::Db, "commit") => ("commit", false),

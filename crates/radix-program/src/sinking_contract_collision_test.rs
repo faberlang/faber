@@ -41,7 +41,7 @@ fn error_diagnostics(label: &str, source: &str) -> Vec<Diagnostic> {
     fs::write(dir.join("main.fab"), source).expect("write entry");
     let config = Config::default()
         .with_target((seams.executed_lane_target)(&Config::default(), &dir).unwrap())
-        .with_library_home(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib"));
+        .with_library_home(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native"));
     let diagnostics = match analyze_package(&config, &dir, &seams.analysis) {
         Ok(program) => program
             .diagnostics

@@ -23,7 +23,7 @@ fn repo_root() -> PathBuf {
 }
 
 fn library_home() -> PathBuf {
-    repo_root().join("lib")
+    repo_root().join("native")
 }
 
 /// The `+++ faber` section of a corpus case file, without the corpus-only sections.

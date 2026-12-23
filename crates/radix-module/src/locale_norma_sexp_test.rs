@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 #[test]
 fn norma_sexp_resolves_both_provider_identities() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/norma");
     let identities = [
         InterfaceLibraryIdentity { provider: "norma".into(), package: None, module_path: vec!["sexp".into()] },
         InterfaceLibraryIdentity {
@@ -47,7 +47,7 @@ fn locale_norma_fs_lock_imports_resolve_in_both_locales() {
     )));
     let temp = crate::test_support::test_temp_dir("norma-lock-locales");
     let path = temp.path().join("main.fab");
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/norma");
     let identity = InterfaceLibraryIdentity {
         provider: "norma".into(),
         package: None,

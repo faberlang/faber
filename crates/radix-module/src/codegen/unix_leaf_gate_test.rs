@@ -16,7 +16,7 @@ impl Drop for LibraryHomeGuard {
 }
 
 fn compile_with_host(target: Target, host: HostEnvironment, source: &str) -> crate::CompileResult {
-    let home = crate::import_resolve::in_tree_library_home().expect("<repo>/lib exists in the tree");
+    let home = crate::import_resolve::in_tree_library_home().expect("<repo>/native exists in the tree");
     let _guard = LibraryHomeGuard(crate::import_resolve::library_home_test_support::set_thread_library_home(Some(
         home,
     )));

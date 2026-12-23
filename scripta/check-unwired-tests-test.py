@@ -112,7 +112,7 @@ class CheckUnwiredTests(unittest.TestCase):
         root = self.repo(
             {
                 "crates/demo/tests/no_decl_test.rs": "#[test]\nfn t() {}\n",
-                "lib/norma/src/orphan_test.rs": "#[test]\nfn t() {}\n",
+                "native/norma/src/orphan_test.rs": "#[test]\nfn t() {}\n",
             }
         )
         result = run(root)

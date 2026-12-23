@@ -1,4 +1,4 @@
-//! Build-time precompilation of `lib/norma/src/**/*.fab` into stamped copies.
+//! Build-time precompilation of `native/norma/src/**/*.fab` into stamped copies.
 //!
 //! Each Norma source module is analyzed through [`LibraryInterfaceCache`] under a policy-neutral
 //! configuration and written into a caller-supplied output directory with a fresh

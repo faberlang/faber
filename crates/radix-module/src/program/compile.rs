@@ -892,7 +892,7 @@ pub struct PreparedProgramModule {
     /// [`crate::driver::ModuleCompileRequest`]. Recursive lookups can omit an edge still in
     /// progress.
     pub provider_units: crate::driver::ProviderUnitView,
-    /// Deduplicated roots of directly resolved library packages (such as `lib/norma`),
+    /// Deduplicated roots of directly resolved library packages (such as `native/norma`),
     /// used to merge target-locale `[[library_members]]` fragments during conversion/re-emission.
     pub library_package_roots: BTreeSet<PathBuf>,
 }

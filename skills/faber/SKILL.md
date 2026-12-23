@@ -688,7 +688,7 @@ diagnostics with the real file line when frontmatter is present.
 3. Read at least one nearby exemplar under `corpus/reference/` (find it by its
    frontmatter `explains`), including its frontmatter locale, and mirror its
    keyword order and spelling.
-4. For `norma:*`, inspect `lib/norma/src/`; for any other library, inspect that
+4. For `norma:*`, inspect `native/norma/src/`; for any other library, inspect that
    library's own `src/` in the checkout you have.
 5. Verify with the compiler (`faber check`) whenever legality matters.
 6. Only then answer, review, or generate.
@@ -700,7 +700,7 @@ In order:
 1. `grammar/sources/source.fg` (+ `prose.en.md`) — normative formal grammar and accompanying prose
 2. `corpus/reference/` — reference programs
 3. `crates/faber/` — CLI behavior (`--help` is live truth)
-4. `lib/norma/src/` — Norma library APIs
+4. `native/norma/src/` — Norma library APIs
 5. `faber targets` — target/package/run capability; kernels/device launch are out of scope for WASM / browser-native Faber compute for now, and WGSL is a separate track. The wasm plugin refuses them as `wasm_unsupported_kernel` (historically `mir_wasm_kernel_*`); these refusals are permanent for this product.
 
 Archived or retired sources are never evidence that a construct exists.

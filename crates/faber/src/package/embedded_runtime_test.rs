@@ -64,29 +64,29 @@ fn embedded_root_materializes_once_and_matches_in_tree_sources() {
 
     // Norma travels with the binary: a relocated root (a temp cache, no
     // checkout) carries the locale packs and manifests the library resolver
-    // reads, byte-identical to the build tree, plus `lib/norma/src` modules
+    // reads, byte-identical to the build tree, plus `native/norma/src` modules
     // as the stamped copies `build.rs` precompiled for this build (the
     // tracked sources are never embedded or mutated).
     assert!(root.starts_with(cache.path()));
     for norma in ["faber.toml", "cista.toml", "locale/en/pack.toml"] {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../lib/norma")
+            .join("../../native/norma")
             .join(norma);
         assert_eq!(
-            fs::read(root.join("lib/norma").join(norma)).expect("extracted norma"),
+            fs::read(root.join("native/norma").join(norma)).expect("extracted norma"),
             fs::read(source).expect("in-tree norma"),
-            "lib/norma/{norma}"
+            "native/norma/{norma}"
         );
     }
-    let extracted_fs = fs::read(root.join("lib/norma/src/fs.fab")).expect("extracted norma");
+    let extracted_fs = fs::read(root.join("native/norma/src/fs.fab")).expect("extracted norma");
     assert_eq!(
         extracted_fs,
         fs::read(stamped_norma_src().join("fs.fab")).expect("stamped norma copy"),
-        "lib/norma/src/fs.fab must materialize from the build's stamped copy"
+        "native/norma/src/fs.fab must materialize from the build's stamped copy"
     );
     assert!(
         contains_marker(&extracted_fs, HIR_STAMP_MARKER),
-        "materialized lib/norma/src/fs.fab must carry a stamped +++ sexp hir section"
+        "materialized native/norma/src/fs.fab must carry a stamped +++ sexp hir section"
     );
 
     let marker = root.join(COMPLETE_MARKER);
@@ -140,7 +140,7 @@ fn contains_marker(bytes: &[u8], marker: &[u8]) -> bool {
 }
 
 /// The directory where `build.rs::precompile_embedded_norma` wrote the stamped
-/// copies of `lib/norma/src` for this exact compilation: `env!("OUT_DIR")` in
+/// copies of `native/norma/src` for this exact compilation: `env!("OUT_DIR")` in
 /// the lib test target is the same directory the build script ran with.
 fn stamped_norma_src() -> PathBuf {
     Path::new(env!("OUT_DIR"))
@@ -148,7 +148,7 @@ fn stamped_norma_src() -> PathBuf {
         .join("src")
 }
 
-/// Collect `lib/norma/src`-relative table paths of every stamped `.fab` copy.
+/// Collect `native/norma/src`-relative table paths of every stamped `.fab` copy.
 fn stamped_norma_relatives(dir: &Path, root: &Path, out: &mut Vec<String>) {
     for entry in fs::read_dir(dir).expect("read stamped norma src") {
         let path = entry.expect("read stamped norma entry").path();
@@ -160,14 +160,14 @@ fn stamped_norma_relatives(dir: &Path, root: &Path, out: &mut Vec<String>) {
                 .expect("stamped copy under norma src")
                 .to_string_lossy()
                 .replace('\\', "/");
-            out.push(format!("lib/norma/src/{relative}"));
+            out.push(format!("native/norma/src/{relative}"));
         }
     }
 }
 
 /// `build.rs` substitutes stamped OUT_DIR copies for the tracked
-/// `lib/norma/src/**/*.fab` sources when it builds `EMBEDDED_RUNTIME`: the
-/// embedded `lib/norma/src` set is exactly the build's precompiled set, each
+/// `native/norma/src/**/*.fab` sources when it builds `EMBEDDED_RUNTIME`: the
+/// embedded `native/norma/src` set is exactly the build's precompiled set, each
 /// entry is byte-identical to the copy the build wrote for this compilation,
 /// and every entry carries the stamped `+++ sexp hir sha256:` marker the
 /// tracked sources never have. Embedding the unstamped tracked bytes, or
@@ -184,14 +184,14 @@ fn embedded_norma_src_entries_are_the_builds_stamped_copies() {
     let mut embedded: Vec<String> = embedded_runtime_entries()
         .iter()
         .filter(|(relative, _)| {
-            relative.starts_with("lib/norma/src/") && relative.ends_with(".fab")
+            relative.starts_with("native/norma/src/") && relative.ends_with(".fab")
         })
         .map(|(relative, _)| relative.clone())
         .collect();
     embedded.sort();
     assert_eq!(
         embedded, stamped,
-        "embedded lib/norma/src set must be exactly the build's stamped set"
+        "embedded native/norma/src set must be exactly the build's stamped set"
     );
 
     let mut mir_entries = 0usize;
@@ -204,7 +204,7 @@ fn embedded_norma_src_entries_are_the_builds_stamped_copies() {
         let stamped_bytes = fs::read(
             stamped_root.join(
                 relative
-                    .strip_prefix("lib/norma/src/")
+                    .strip_prefix("native/norma/src/")
                     .expect("norma src prefix"),
             ),
         )
@@ -232,7 +232,7 @@ fn embedded_norma_src_entries_are_the_builds_stamped_copies() {
     // presence derives from the build's own stamped copy — the plain-host
     // rule keeps console HIR-only today while fault/sink/value carry mir.
     for name in ["console.fab", "fault.fab", "sink.fab", "value.fab"] {
-        let relative = format!("lib/norma/src/{name}");
+        let relative = format!("native/norma/src/{name}");
         let stamped_bytes = fs::read(stamped_root.join(name)).expect("read stamped norma copy");
         let bytes = embedded_runtime_entries()
             .iter()

@@ -81,7 +81,7 @@ fn declared_tokens(header: &str) -> Vec<String> {
 #[test]
 fn reference_rejection_cases_refuse_with_their_declared_diagnostic() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/");
-    let home = Some(std::path::PathBuf::from(format!("{}/../../lib", env!("CARGO_MANIFEST_DIR"))));
+    let home = Some(std::path::PathBuf::from(format!("{}/../../native", env!("CARGO_MANIFEST_DIR"))));
     let previous = crate::import_resolve::library_home_test_support::set_thread_library_home(home);
     let mut mismatches = Vec::new();
     for case in CASES {
@@ -117,7 +117,7 @@ fn reference_rejection_cases_refuse_with_their_declared_diagnostic() {
 #[test]
 fn reference_executable_cases_analyze_cleanly() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../corpus/");
-    let home = Some(std::path::PathBuf::from(format!("{}/../../lib", env!("CARGO_MANIFEST_DIR"))));
+    let home = Some(std::path::PathBuf::from(format!("{}/../../native", env!("CARGO_MANIFEST_DIR"))));
     let previous = crate::import_resolve::library_home_test_support::set_thread_library_home(home);
     let mut failures = Vec::new();
     for case in EXECUTABLE_CASES {
@@ -156,7 +156,7 @@ fn go_json_and_output_word_cases_refuse_with_pinned_diagnostics() {
         ("keyword-as-ident/print-stmt-parameter.fab", "E0507"),
     ];
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/reference/reject");
-    let home = Some(std::path::PathBuf::from(format!("{}/../../lib", env!("CARGO_MANIFEST_DIR"))));
+    let home = Some(std::path::PathBuf::from(format!("{}/../../native", env!("CARGO_MANIFEST_DIR"))));
     let previous = crate::import_resolve::library_home_test_support::set_thread_library_home(home);
     let mut failures = Vec::new();
     for (case, expected) in cases {

@@ -2936,7 +2936,7 @@ struct NormaDigestSurfaceEntry {
 /// Load the fixture as one spelling per locale, refusing a repeated locale.
 ///
 /// The fixture is data independent of the pack rows it asserts against: a
-/// locale's own `lib/norma/locale/<id>/pack.toml` row cannot supply both sides
+/// locale's own `native/norma/locale/<id>/pack.toml` row cannot supply both sides
 /// of the assertion. Registering a new reader pack adds one entry here.
 fn load_norma_digest_surfaces() -> BTreeMap<String, String> {
     let path = norma_digest_surface_path();
@@ -2966,7 +2966,7 @@ fn load_norma_digest_surfaces() -> BTreeMap<String, String> {
 /// keep no `crypto` row for it.
 #[test]
 fn locale_pack_completeness_norma_digest_file_rows_name_fs_in_every_pack() {
-    let norma_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma");
+    let norma_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/norma");
     let fs_identities = [
         InterfaceLibraryIdentity { provider: "norma".to_owned(), package: None, module_path: vec!["fs".to_owned()] },
         InterfaceLibraryIdentity {
@@ -3064,7 +3064,7 @@ fn normalize_type_table_shape(types: &crate::semantic::TypeTable, interner: &cra
         .collect()
 }
 
-/// Every translated Norma locale fragment (`lib/norma/locale/<id>/pack.toml`)
+/// Every translated Norma locale fragment (`native/norma/locale/<id>/pack.toml`)
 /// triggers strict library projection for any module identity it mentions.
 /// Verify three structural invariants across all translated packs:
 /// 1. Every `provider = "norma"` row has an exact `provider = "package", package = "norma"` twin.
@@ -3074,8 +3074,8 @@ fn normalize_type_table_shape(types: &crate::semantic::TypeTable, interner: &cra
 ///    pack produces zero `W0027` (`FileInterfaceExportSkipped`) skips.
 #[test]
 fn locale_pack_completeness_translated_norma_library_members_integrity() {
-    let norma_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma");
-    let library_home = crate::import_resolve::in_tree_library_home().expect("<repo>/lib exists in the tree");
+    let norma_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/norma");
+    let library_home = crate::import_resolve::in_tree_library_home().expect("<repo>/native exists in the tree");
     struct LibraryHomeGuard(Option<PathBuf>);
     impl Drop for LibraryHomeGuard {
         fn drop(&mut self) {
@@ -3119,7 +3119,7 @@ fn locale_pack_completeness_translated_norma_library_members_integrity() {
         let fragment = load_library_locale_pack(&norma_root, locale)
             .unwrap_or_else(|err| panic!("load norma fragment for {locale}: {err:?}"))
             .unwrap_or_else(|| {
-                panic!("installed translated locale {locale} must ship lib/norma/locale/{locale}/pack.toml")
+                panic!("installed translated locale {locale} must ship native/norma/locale/{locale}/pack.toml")
             });
 
         // 1. Provider parity and 2. Owner-type closure across every declared module identity.
@@ -3147,7 +3147,7 @@ fn locale_pack_completeness_translated_norma_library_members_integrity() {
             for owner in method_owners {
                 assert!(
                     declared_types.contains(owner),
-                    "lib/norma/locale/{locale}/pack.toml declares methods for owner `{owner}` on {identity:?} \
+                    "native/norma/locale/{locale}/pack.toml declares methods for owner `{owner}` on {identity:?} \
                      without declaring a top-level `kind = \"type\"` row for `{owner}`"
                 );
             }
@@ -3157,7 +3157,7 @@ fn locale_pack_completeness_translated_norma_library_members_integrity() {
             let pkg_rows = providers.get(&("package".to_owned(), Some("norma".to_owned())));
             assert_eq!(
                 norma_rows, pkg_rows,
-                "lib/norma/locale/{locale}/pack.toml module {module_path:?} must keep identical rows for \
+                "native/norma/locale/{locale}/pack.toml module {module_path:?} must keep identical rows for \
                  provider=\"norma\" and provider=\"package\" (package=\"norma\")"
             );
         }
@@ -3184,7 +3184,7 @@ fn locale_pack_completeness_translated_norma_library_members_integrity() {
         }
         assert!(
             all_skipped.is_empty(),
-            "lib/norma/locale/{locale}/pack.toml skipped declared Norma exports under strict projection (W0027): \
+            "native/norma/locale/{locale}/pack.toml skipped declared Norma exports under strict projection (W0027): \
              {all_skipped:#?}"
         );
 
@@ -3202,7 +3202,7 @@ fn locale_pack_completeness_translated_norma_library_members_integrity() {
                     fragment
                         .library_member_surface(identity, None, InterfaceMemberKind::Function, canonical)
                         .is_some(),
-                    "lib/norma/locale/{locale}/pack.toml missing norma:fs function `{canonical}` for {identity:?}"
+                    "native/norma/locale/{locale}/pack.toml missing norma:fs function `{canonical}` for {identity:?}"
                 );
             }
         }
@@ -3211,7 +3211,7 @@ fn locale_pack_completeness_translated_norma_library_members_integrity() {
 
 #[test]
 fn translated_norma_fs_append_bytes_is_projected_for_both_providers() {
-    let norma_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma");
+    let norma_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/norma");
     for locale in crate::locale::installed_locale_registry().translated_ids() {
         let fragment = load_library_locale_pack(&norma_root, locale)
             .expect("load Norma fragment")
@@ -3237,7 +3237,7 @@ fn translated_norma_fs_append_bytes_is_projected_for_both_providers() {
 /// (no dropped `Sink<string>` conformance or missing type-table entries).
 #[test]
 fn locale_pack_completeness_all_locales_compile_norma_console_sink_identically() {
-    let library_home = crate::import_resolve::in_tree_library_home().expect("<repo>/lib exists in the tree");
+    let library_home = crate::import_resolve::in_tree_library_home().expect("<repo>/native exists in the tree");
     struct LibraryHomeGuard(Option<PathBuf>);
     impl Drop for LibraryHomeGuard {
         fn drop(&mut self) {

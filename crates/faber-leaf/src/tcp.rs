@@ -19,7 +19,7 @@
 //! Web PKI roots and send no client certificate; listeners read PEM credentials and request no
 //! client certificate either. There is no application framing, half-close route, or async
 //! scheduler. See [`crate::serve`] for registration and [`crate::reset_execution_state`] for
-//! cleanup. Norma's `lib/norma/src/net/connection.fab` wrapper maps empty bytes to EOF; HTTP and
+//! cleanup. Norma's `native/norma/src/net/connection.fab` wrapper maps empty bytes to EOF; HTTP and
 //! WebSocket own separate tables and framing. TLS setup can install a process-wide crypto provider.
 
 #[cfg(test)]

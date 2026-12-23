@@ -735,7 +735,7 @@ fn mounted_commands_retain_global_bindings_and_implicit_console_in_portable_hir(
     .expect("command");
     let config = Config::default()
         .with_target(radix_module::codegen::Target::HirFhir)
-        .with_library_home(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib"));
+        .with_library_home(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native"));
     let package = analyze_package(
         &config,
         dir,

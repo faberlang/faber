@@ -94,7 +94,7 @@ fn skip_diagnostics(diagnostics: &[Diagnostic]) -> Vec<&Diagnostic> {
 }
 
 fn analyze_package_diagnostics(dir: &Path) -> Vec<Diagnostic> {
-    let library_home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let library_home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native");
     let config = Config::default().with_library_home(library_home);
     match analyze_package(&config, dir, &test_analysis_seams()) {
         Ok(program) => program.diagnostics,
@@ -422,7 +422,7 @@ main {{
         );
         fs::write(src.join("main.fab"), main).expect("write main.fab");
 
-        let library_home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+        let library_home = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native");
         let config = Config::default().with_library_home(library_home);
         let program = analyze_package(&config, package, &test_analysis_seams())
             .unwrap_or_else(|diagnostics| panic!("{label}: {diagnostics:?}"));

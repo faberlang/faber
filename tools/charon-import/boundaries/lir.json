@@ -2,7 +2,7 @@
   "schema_version": 1,
   "format": "charon-import-boundary-v1",
   "package": "norma-lir",
-  "package_path": "lib/norma/src/lir",
+  "package_path": "native/norma/src/lir",
   "provider": "norma",
   "source_crates": [
     "radix-lir"

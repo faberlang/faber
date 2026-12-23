@@ -525,11 +525,11 @@ fn common_clears_norma_w0033_concat_chains() {
         .expect("repo root")
         .to_path_buf();
     let files = [
-        "lib/norma/src/csv.fab",
-        "lib/norma/src/sexp.fab",
-        "lib/norma/src/emitter.fab",
-        "lib/norma/src/http/sse.fab",
-        "lib/norma/src/ir/package.fab",
+        "native/norma/src/csv.fab",
+        "native/norma/src/sexp.fab",
+        "native/norma/src/emitter.fab",
+        "native/norma/src/http/sse.fab",
+        "native/norma/src/ir/package.fab",
     ];
     let pack = LocalePack::from_toml_path(workspace_locale_pack_path("en")).expect("load locale pack");
     for rel in files {

@@ -19,7 +19,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 cd "$REPO_ROOT"
 
-ROOT="$REPO_ROOT/lib/norma/src"
+ROOT="$REPO_ROOT/native/norma/src"
 status=0
 
 if [[ ! -d "$ROOT" ]]; then

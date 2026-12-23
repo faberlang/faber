@@ -7,7 +7,7 @@
 # An entry for a locale that is not installed is stale and fails too.
 #
 # Each `surface` must stay byte-equal to the `module_path = ["fs"]` row with
-# `canonical = "digest_file"` in lib/norma/locale/<locale>/pack.toml.
+# `canonical = "digest_file"` in native/norma/locale/<locale>/pack.toml.
 
 surface = [
     { locale = "ar", surface = "بصمة_الملف" },

@@ -24,7 +24,7 @@ The identity machinery already exists and is unused at this seam:
 - `crates/radix-runtime-contract/src/fault_codes.rs` holds the flat `ERRnnn`
   registry: one row per declared `(family, variant)` pair, allocation in
   creation order, numbers fixed forever, retired numbers never reused. Today
-  it covers the fifteen `IoFault` variants of `lib/norma/src/fault.fab`
+  it covers the fifteen `IoFault` variants of `native/norma/src/fault.fab`
   (ERR001-ERR015).
 - `scripta/check-fault-registry.py` is the stage-1 gate that keeps the
   registry in exact correspondence with declared `.fab` fault unions: every
@@ -74,7 +74,7 @@ they are fatal and uncatchable, so no program can ever match their identity;
 their sentence remains their whole surface.
 
 Where the unions are declared: not in Norma. `IoFault` lives in
-`lib/norma/src/fault.fab` because Norma owns the I/O crossing; built-in
+`native/norma/src/fault.fab` because Norma owns the I/O crossing; built-in
 failures are language-owned. Ruled: the fault source ships with the
 embedded runtime support as `runtime/faults.fab`, is added to the registry
 gate's `--faults` list so the same stage-1 audit covers both files, and

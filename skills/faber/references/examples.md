@@ -35,7 +35,7 @@ Format goldens (`*.fab` with `*.format.expected`):
 Package fixtures live in `corpus/product/`; there is no `faber/corpus/` home
 for them.
 
-Norma exempla live in `lib/norma/exempla/`; libraries outside this repo keep
+Norma exempla live in `native/norma/exempla/`; libraries outside this repo keep
 their own exempla beside their source. Run `faber check` on one before
 trusting it; library modules get renamed.
 

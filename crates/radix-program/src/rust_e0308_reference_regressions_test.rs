@@ -87,7 +87,7 @@ fn corpus_case(case: &str) -> (PathBuf, String) {
 /// Configuration for preparing the portable HIR document beside the workspace library and locale
 /// packs so each case's own `locale` frontmatter (`en` or `la`) selects its surface pack.
 fn rust_tier_config() -> Config {
-    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native");
     Config::default()
         .with_target(Target::HirFhir)
         .with_locale_pack_loader(LocalePackLoader::new(|locale_id| {

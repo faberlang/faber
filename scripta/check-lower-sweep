@@ -11,10 +11,10 @@ does not lower:
   - every single-file exemplar under `corpus/reference/**/*.fab`
   - every package under `corpus/product/` (a directory with `faber.toml`) and
     every loose `.fab` file in a `corpus/product/` directory without one
-  - every Norma module under `lib/norma/src/**/*.fab` (a library has no
+  - every Norma module under `native/norma/src/**/*.fab` (a library has no
     entry unit, so each module is lowered on its own, which is also what
-    `faber check --lower lib/norma` does), and its exempla under
-    `lib/norma/exempla/**/*.fab`
+    `faber check --lower native/norma` does), and its exempla under
+    `native/norma/exempla/**/*.fab`
 
 An input that fails plain semantic analysis (a negative exemplar) is not this
 gate's business and is counted as skipped.
@@ -57,7 +57,7 @@ def inputs(root: Path) -> list[Path]:
     for fab in sorted(product.rglob("*.fab")):
         if not any(pkg in fab.parents for pkg in packages):
             found.append(fab)
-    norma = root / "lib" / "norma"
+    norma = root / "native" / "norma"
     found.extend(sorted((norma / "src").rglob("*.fab")))
     found.extend(sorted((norma / "exempla").rglob("*.fab")))
     return found

@@ -30,14 +30,14 @@ in `emitters/metal/` (`faber-emit-metal`); see Pipeline below.
 
 | Task | Skill | Home |
 | ---- | ----- | ---- |
-| Write, check or translate `.fab` source | `faber` | `corpus/`, `lib/norma/` |
+| Write, check or translate `.fab` source | `faber` | `corpus/`, `native/norma/` |
 | Lexer, parser, syntax tree, diagnostics | here | `crates/radix-lexer`, `radix-parser`, `radix-syntax`, `radix-diagnostics` |
 | Semantic analysis, typecheck, HIR lowering | here | `crates/radix-semantic`, `radix-types`, `radix-hir` |
 | MIR, Cranelift execution, portable images | here | `crates/radix-mir*` |
 | `faber` CLI and package workflow | here | `crates/faber/` |
 | Grammar text | here | `grammar/sources/` |
-| Norma standard library | here | `lib/norma/{src,exempla,locale}/`; proof packages `corpus/norma/` |
-| Locale packs | here | `locale/<id>/pack.toml`, `lib/norma/locale/` |
+| Norma standard library | here | `native/norma/{src,exempla,locale}/`; proof packages `corpus/norma/` |
+| Locale packs | here | `locale/<id>/pack.toml`, `native/norma/locale/` |
 | Corpus and corpus suites | here | `corpus/<suite>/` (each with its `corpus.toml`) |
 
 ## Build and run
@@ -91,7 +91,7 @@ rewrites every match to the letter `n` in the output, so `unwrap_or` looks like
 
 The binary embeds the locale packs, the `faber explain` reference (corpus
 exempla whose frontmatter lists `explains`), the runtime support sources,
-Norma (`lib/norma/src`, `lib/norma/locale`, manifests), and the `skills/release/`
+Norma (`native/norma/src`, `native/norma/locale`, manifests), and the `skills/release/`
 tree (the user-facing release skills). After editing any of
 those, rebuild `faber` before judging behavior.
 
@@ -239,8 +239,8 @@ Check live support with `faber targets` (and an installed
     translate per-locale with each pack's `locale/<id>/reader-locale.md` in
     context, update `grammar/sources/glossary.<id>.toml` when keywords change,
     and verify zero debt with `./scripta/check-locale-sweep`.
-  Library member rows live beside the library (`lib/norma/locale/{en,la}`).
-- Norma is `lib/norma/src/`, with exempla in `lib/norma/exempla/`; its proof
+  Library member rows live beside the library (`native/norma/locale/{en,la}`).
+- Norma is `native/norma/src/`, with exempla in `native/norma/exempla/`; its proof
   packages are test programs and live in `corpus/norma/`. Imports are flat
   `norma:*` modules with English names in every locale (`norma:fs`, `norma:console`, `norma:json`, …), resolved from the
   library embedded in the `faber` binary, so no sibling checkout or library-home
@@ -251,7 +251,7 @@ Check live support with `faber targets` (and an installed
 - Library method names follow one stem per operation: the form of the stem, not
   an English suffix such as `Async` or `Stream`, carries time, flow and
   ownership. Do not invent a second root for the same operation; mirror the
-  neighbouring members in `lib/norma/src/`.
+  neighbouring members in `native/norma/src/`.
 
 ## Reader-locale contract
 

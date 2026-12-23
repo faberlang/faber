@@ -27,7 +27,7 @@ def route_visibility_test() -> int:
     module = load_checker()
     with tempfile.TemporaryDirectory(prefix="corpus-suite-routes-") as directory:
         root = Path(directory) / "radix"
-        source = root / "lib/norma/src/resource.fab"
+        source = root / "native/norma/src/resource.fab"
         source.parent.mkdir(parents=True)
         source.write_text(
             "@ public\n"
@@ -58,7 +58,7 @@ def route_coverage_test() -> int:
     module = load_checker()
     with tempfile.TemporaryDirectory(prefix="corpus-suite-routes-") as directory:
         root = Path(directory) / "radix"
-        source = root / "lib" / "norma" / "src" / "leaf.fab"
+        source = root / "native" / "norma" / "src" / "leaf.fab"
         source.parent.mkdir(parents=True)
         source.write_text(
             "@ public\n"
@@ -70,7 +70,7 @@ def route_coverage_test() -> int:
             "@ public\n"
             "fn delta(x: int) → int { return x }\n"
         )
-        facade = root / "lib" / "norma" / "src" / "facade.fab"
+        facade = root / "native" / "norma" / "src" / "facade.fab"
         facade.write_text(
             'import from "norma:leaf" public let leaf\n'
             '@ public\n'
@@ -135,7 +135,7 @@ def receiver_attribution_test() -> int:
     module = load_checker()
     with tempfile.TemporaryDirectory(prefix="norma-receiver-") as directory:
         root = Path(directory)
-        src = root / "lib/norma/src"
+        src = root / "native/norma/src"
         src.mkdir(parents=True)
         (src / "console.fab").write_text("@ public\nclass ConsoleOut {\n    fn flush() → void { return }\n}\n")
         (src / "sink.fab").write_text("@ public\nclass Collector {\n    fn flush() → void { return }\n}\n@ public\nfn via(Collector c) → void {\n    c.flush()\n}\n")
@@ -172,7 +172,7 @@ def exception_path_test() -> int:
     module = load_checker()
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        source = root / "lib/norma/src/leaf.fab"
+        source = root / "native/norma/src/leaf.fab"
         source.parent.mkdir(parents=True)
         source.write_text("@ public\nfn alpha() → int { return 1 }\n")
         record = root / module.NORMA_ROUTE_RECORD
@@ -181,9 +181,9 @@ def exception_path_test() -> int:
             record.write_text('[not-applicable]\n"norma:leaf.alpha" = { reason = "fixture", path = "' + path + '" }\n')
         write("missing/file.fab")
         assert any("nonexistent repository path" in p for p in module.norma_route_coverage(root)[1])
-        write("lib/norma/src/leaf.fab")
+        write("native/norma/src/leaf.fab")
         assert not module.norma_route_coverage(root)[1]
-        write("lib/norma/src")
+        write("native/norma/src")
         assert not module.norma_route_coverage(root)[1]
         write("../outside")
         assert any("nonexistent repository path" in p for p in module.norma_route_coverage(root)[1])
@@ -229,7 +229,7 @@ def kir_import_closure_test() -> int:
                     raise AssertionError(f"forbidden import {name} in {path}")
         return seen
 
-    reached = closure(ROOT / "lib/norma/src")
+    reached = closure(ROOT / "native/norma/src")
     assert {"kir", "kir/body", "kir/program", "ir/wire", "sexp"} <= reached
     with tempfile.TemporaryDirectory() as directory:
         src = Path(directory)

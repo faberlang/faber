@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import sys
 
-root = Path(__file__).resolve().parent.parent / "lib/norma/src"
+root = Path(__file__).resolve().parent.parent / "native/norma/src"
 forbidden = {"mir", "kir", "air", "lir", "emitter", "console", "process"}
 imports = re.compile(r'^\s*import\s+from\s+"([^"]+)"', re.MULTILINE)
 pending = [root / "hir.fab", *sorted((root / "hir").glob("*.fab"))]

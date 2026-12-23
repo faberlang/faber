@@ -2,7 +2,7 @@
 # Norma-wide sweeps (opt-in; not part of `cargo test` or the ./scripta/test
 # ladder).
 #
-# Each sweep walks the standard library under lib/norma/ and checks every file
+# Each sweep walks the standard library under native/norma/ and checks every file
 # or package it finds. Sweeps over corpus/ (including corpus/norma-integration)
 # are scripta/corpus-sweeps.
 #
@@ -29,11 +29,11 @@ SWEEPS=(
 
 describe() {
   case "$1" in
-    modules) echo "every lib/norma/src module passes faber check on its own" ;;
-    examples) echo "every lib/norma/exempla package passes faber check" ;;
-    regex-literal-census) echo "no lib/norma .fab file lexes an inline regex literal" ;;
-    range-word-heads) echo "no lib/norma file keeps a zero-start range head" ;;
-    borrow-region-coverage) echo "borrow-region facts cover every lib/norma/src unit" ;;
+    modules) echo "every native/norma/src module passes faber check on its own" ;;
+    examples) echo "every native/norma/exempla package passes faber check" ;;
+    regex-literal-census) echo "no native/norma .fab file lexes an inline regex literal" ;;
+    range-word-heads) echo "no native/norma file keeps a zero-start range head" ;;
+    borrow-region-coverage) echo "borrow-region facts cover every native/norma/src unit" ;;
     *) return 1 ;;
   esac
 }

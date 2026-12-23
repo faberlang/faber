@@ -45,7 +45,7 @@ fn no_corpus_fab_file_lexes_an_inline_regex_literal() {
 #[test]
 #[ignore = "Norma-wide sweep; run with scripta/norma-sweeps regex-literal-census"]
 fn no_norma_fab_file_lexes_an_inline_regex_literal() {
-    census("lib/norma", 50);
+    census("native/norma", 50);
 }
 
 /// Lex every `.fab` file under `dir` (relative to the repository root) and

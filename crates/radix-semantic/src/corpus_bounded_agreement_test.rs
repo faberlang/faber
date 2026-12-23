@@ -286,7 +286,7 @@ fn bounded_sweep_selects_bracket_capacities_and_transitional_neighbors() {
 fn executable_corpus_and_norma_agree_with_bounded_analysis() {
     let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut cases = Vec::new();
-    for root in ["corpus", "lib/norma"] {
+    for root in ["corpus", "native/norma"] {
         collect_cases(&base.join(root), &mut cases);
     }
     cases.sort();
@@ -315,7 +315,7 @@ fn executable_corpus_and_norma_agree_with_bounded_analysis() {
                 .to_string_lossy()
                 .starts_with("bounded")
         });
-        if !rel.starts_with("lib/norma") && !bounded_suite && !mentions_bounded_buffer(&source) {
+        if !rel.starts_with("native/norma") && !bounded_suite && !mentions_bounded_buffer(&source) {
             continue;
         }
         swept += 1;

@@ -475,13 +475,13 @@ fn configured_library_home_ignores_environment_variable() {
     assert!(configured_library_home_setting().is_none());
 }
 
-// ── U6b: `norma:*` resolves from the in-tree `lib/` ──────────────────────────
+// ── U6b: `norma:*` resolves from the in-tree `native/` ───────────────────────
 
 #[test]
-fn norma_resolves_from_in_tree_lib_when_no_home_configured() {
+fn norma_resolves_from_in_tree_native_when_no_home_configured() {
     // No thread-local override on a fresh test thread; the process env var is
-    // not set by the suite. `norma:time` must come from `<repo>/lib/norma/src`.
-    let in_tree = in_tree_library_home().expect("<repo>/lib exists in the tree");
+    // not set by the suite. `norma:time` must come from `<repo>/native/norma/src`.
+    let in_tree = in_tree_library_home().expect("<repo>/native exists in the tree");
     let resolved = resolve_namespace_import(&fresh_session(), Path::new("test.fab"), "norma:time", None)
         .expect("norma:time resolves with no home configured");
     let expected_root = in_tree.join("norma/src");
@@ -492,6 +492,9 @@ fn norma_resolves_from_in_tree_lib_when_no_home_configured() {
         expected_root.display()
     );
     assert!(resolved.is_file());
+    let alias = resolve_namespace_import(&fresh_session(), Path::new("test.fab"), "faber:time", None)
+        .expect("faber:time resolves with no home configured");
+    assert_eq!(resolved, alias);
 }
 
 #[test]
@@ -507,14 +510,22 @@ fn norma_resolves_from_tree_when_configured_home_lacks_it() {
 
     let norma = resolve_namespace_import(&fresh_session(), Path::new("test.fab"), "norma:time", None);
     let fake = resolve_namespace_import(&fresh_session(), Path::new("test.fab"), "fakeprov:thing", None);
+    let sibling = resolve_namespace_import(&fresh_session(), Path::new("test.fab"), "radix-target:target", None);
+    let sibling_provider =
+        resolve_namespace_import(&fresh_session(), Path::new("test.fab"), "radix_target:target", None);
 
     library_home_test_support::set_thread_library_home(previous);
 
-    let in_tree = in_tree_library_home().expect("<repo>/lib exists in the tree");
-    let norma = norma.expect("norma:time resolves from the in-tree lib");
+    let in_tree = in_tree_library_home().expect("<repo>/native exists in the tree");
+    let norma = norma.expect("norma:time resolves from in-tree native/norma");
     assert!(norma.starts_with(in_tree.join("norma/src")), "{}", norma.display());
     let fake = fake.expect("fakeprov:thing resolves from the configured home");
     assert!(fake.starts_with(dir.path()), "{}", fake.display());
+    assert!(sibling.is_err(), "native siblings must not be discovered as providers");
+    assert!(
+        sibling_provider.is_err(),
+        "native sibling manifest providers must not be discovered"
+    );
 }
 
 #[test]

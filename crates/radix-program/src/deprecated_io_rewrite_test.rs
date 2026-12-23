@@ -60,7 +60,7 @@ const MIGRATED_CONSOLE_CASES: &[&str] = &[
 #[test]
 fn migrated_console_output_case_has_no_legacy_io_warning() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let config = Config::default().with_library_home(root.join("lib"));
+    let config = Config::default().with_library_home(root.join("native"));
     for case in MIGRATED_CONSOLE_CASES {
         let entry = root.join("corpus").join(case);
         let package = analyze_package(&config, &entry, &test_analysis_seams())
@@ -81,7 +81,7 @@ fn migrated_console_cases_keep_jit_streams() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
     if let Ok(case) = std::env::var("FABER_MIGRATED_CONSOLE_CASE") {
         let entry = root.join(&case);
-        let config = clif_config().with_library_home(root.join("../lib"));
+        let config = clif_config().with_library_home(root.join("../native"));
         run_clif_package(&config, &entry);
         return;
     }
@@ -388,7 +388,7 @@ fn deprecated_io_rewrite_standalone_clif_object_links_console() {
     let config = Config::default()
         .with_target(Target::MirClif)
         .with_dev_locale_root()
-        .with_library_home(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib"));
+        .with_library_home(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native"));
     let result = faber_cli::package::standalone_linked_compile_result(&config, &entry).unwrap();
     let Some(radix_module::Output::ClifObject(object)) = result.output else {
         panic!("single-file Clif object emission: {:?}", result.diagnostics);
@@ -434,7 +434,7 @@ main args args exit args.code {
     let object_config = Config::default()
         .with_target(Target::MirClif)
         .with_dev_locale_root()
-        .with_library_home(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib"));
+        .with_library_home(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native"));
     let result =
         faber_cli::package::standalone_linked_compile_result(&object_config, &entry).unwrap();
     let Some(radix_module::Output::ClifObject(object)) = result.output else {
@@ -628,7 +628,7 @@ fn deprecated_io_rewrite_console_dependencies_are_demand_driven_and_cycle_safe()
     let norma = home.join("norma/src");
     fs::create_dir_all(&norma).unwrap();
     let workspace_norma =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/norma/src");
     for name in ["console.fab", "fault.fab", "sink.fab", "value.fab"] {
         fs::copy(workspace_norma.join(name), norma.join(name)).unwrap();
     }
@@ -763,6 +763,6 @@ fn crypto_digest_catch_corpus_jit() {
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let entry = root.join("corpus/behavior/crypto-digest/a-digest-inside-a-catch-block-returns-the-hash-bytes/main.fab");
-    let config = clif_config().with_library_home(root.join("lib"));
+    let config = clif_config().with_library_home(root.join("native"));
     run_clif_package(&config, &entry);
 }

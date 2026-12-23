@@ -48,7 +48,7 @@ fn write_file(path: &Path, contents: &str) {
 }
 
 fn in_tree_lib_home() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native")
 }
 
 fn make_library_provider(home: &Path, name: &str, version: &str, module: &str, body: &str) {

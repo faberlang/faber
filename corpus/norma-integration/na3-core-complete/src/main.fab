@@ -3,7 +3,7 @@ locale = "en"
 
 +++ faber
 # NA3: live core surfaces on one program. Zero @ unstable remains in
-# lib/norma (Q2 delete). Async posture is callable syntax, not a stub.
+# native/norma (Q2 delete). Async posture is callable syntax, not a stub.
 
 import from "norma:text"
 

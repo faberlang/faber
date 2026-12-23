@@ -17,7 +17,10 @@ fn norma_type_identities_match_reader_packs() {
             .unwrap()
             .parent()
             .unwrap();
-        let fragment_path = root.join("lib/norma/locale").join(locale).join("pack.toml");
+        let fragment_path = root
+            .join("native/norma/locale")
+            .join(locale)
+            .join("pack.toml");
         let reader = LocalePack::from_toml_path(reader_path).unwrap();
         let fragment = LocalePack::from_library_members_path(fragment_path).unwrap();
         for key in ["ratio", "complexus", "rationalis"] {

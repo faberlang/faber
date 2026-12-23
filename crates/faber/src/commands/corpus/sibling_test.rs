@@ -51,7 +51,7 @@ fn resolves_relative_siblings_and_norma_sources() -> Result<(), Box<dyn std::err
     let (name, path) =
         resolve_module(entry, "norma:console", None)?.ok_or("a built-in module resolves")?;
     assert_eq!(name, "console");
-    assert!(path.ends_with("lib/norma/src/console.fab"));
+    assert!(path.ends_with("native/norma/src/console.fab"));
     Ok(())
 }
 
@@ -112,7 +112,7 @@ fn source_policy_sibling_norma_prefers_explicit_home_and_retains_fallback() {
     let (_, fallback) = resolve_module(entry, "norma:console", Some(empty.path()))
         .unwrap()
         .unwrap();
-    assert!(fallback.ends_with("lib/norma/src/console.fab"));
+    assert!(fallback.ends_with("native/norma/src/console.fab"));
     let (_, local) = resolve_module(entry, "./local", Some(home.path()))
         .unwrap()
         .unwrap();

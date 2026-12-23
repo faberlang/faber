@@ -1849,7 +1849,7 @@ fn cli_parses_library_check_subcommand() {
 fn emit_installs_the_embedded_library_fallback_for_every_target() {
     // The single-file emit lanes (go, ts, python, c, clif) resolve
     // imports through the standalone module resolver; on a released or
-    // relocated binary that resolver has no in-tree `lib/` to fall back to, so
+    // relocated binary that resolver has no in-tree `native/norma/` to fall back to, so
     // dispatch must install the embedded Norma home for Emit exactly as it
     // already does for Format. A missing gate refused `norma:*` single-file
     // emits with PKG001 `unknown_library_module` while the package-routed
@@ -1881,7 +1881,7 @@ fn emit_installs_the_embedded_library_fallback_for_every_target() {
 fn test_and_verify_install_the_embedded_library_fallback() {
     // The single-file `test` lane lowers the input through the
     // standalone module resolver; on a released or relocated binary with no
-    // in-tree `lib/` they refused `norma:*` imports with PKG001
+    // in-tree `native/norma/` they refused `norma:*` imports with PKG001
     // `unknown_library_module` while `run`, `check`, `doc` and `cost` passed.
     // Dispatch must install the embedded Norma home for them exactly as it
     // already does for Emit and Format.

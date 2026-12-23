@@ -107,7 +107,7 @@ toml = "1.1.2"
 # first runtime use of its locale.
 radix-semantic = { path = "../radix-semantic" }
 # Build-time Norma precompilation stamps `+++ sexp hir`/`+++ sexp mir` into
-# OUT_DIR copies of lib/norma/src (tracked sources stay unstamped). Minimal
+# OUT_DIR copies of native/norma/src (tracked sources stay unstamped). Minimal
 # features keep host build deps free of mir-clif/device/interpreter.
 radix-program = { path = "../radix-program", default-features = false, features = ["hir-fhir", "package-mir"] }
 

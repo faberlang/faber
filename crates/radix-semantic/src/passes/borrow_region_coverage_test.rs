@@ -2,7 +2,7 @@
 //! sources contain.
 //!
 //! The assignment's measured surface is `corpus/`, `corpus/product/` and
-//! `lib/norma/src/`. For every source unit that lowers to typed HIR the
+//! `native/norma/src/`. For every source unit that lowers to typed HIR the
 //! region engine (`borrow_region::analyze_with_interner`) must produce
 //! facts, and every statement site must carry a CFG location — otherwise
 //! `borrow.rs` silently falls back to the block-scope approximation for the
@@ -192,7 +192,7 @@ fn region_facts_cover_corpus_and_product() {
 #[test]
 #[ignore = "Norma-wide sweep; run with scripta/norma-sweeps borrow-region-coverage"]
 fn region_facts_cover_norma() {
-    measure_coverage(&[source_root("lib/norma", "lib/norma/src")]);
+    measure_coverage(&[source_root("native/norma", "native/norma/src")]);
 }
 
 /// Measure every `.fab` unit under each root, report per root, and fail on any

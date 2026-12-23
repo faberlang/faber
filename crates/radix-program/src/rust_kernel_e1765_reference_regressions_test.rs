@@ -40,7 +40,7 @@ fn corpus_case(case: &str) -> (PathBuf, String) {
 }
 
 fn rust_tier_config() -> Config {
-    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib");
+    let library_home = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native");
     Config::default()
         .with_target(Target::HirFhir)
         .with_locale_pack_loader(LocalePackLoader::new(|locale_id| {

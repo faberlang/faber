@@ -295,7 +295,7 @@ fn text_render_lists_signature_and_doc() {
 #[test]
 fn norma_process_capture_documents_its_result_fields() {
     let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/norma/src/process.fab");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/norma/src/process.fab");
     let files = super::document_input(&path).expect("document norma:process");
     let file = files.first().expect("one documented file");
     let capture = item(file, "capture");
@@ -322,12 +322,12 @@ fn norma_process_capture_documents_its_result_fields() {
     );
 }
 
-/// Use the binary's embedded runtime `lib/` as an explicit home so these tests do
+/// Use the binary's embedded runtime `native/` as an explicit home so these tests do
 /// not race the process-wide library-home setting used by other module tests.
 fn embedded_home_config() -> radix::module::driver::Config {
     let home = faber_cli::package::embedded_runtime_root()
         .expect("embedded runtime root")
-        .join("lib");
+        .join("native");
     radix::module::driver::Config::default().with_library_home(home)
 }
 

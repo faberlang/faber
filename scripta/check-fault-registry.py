@@ -5,7 +5,7 @@ The fault registry is `crates/radix-runtime-contract/src/fault_codes.rs`: one
 `FaultCode { code: "ERRnnn", family: "...", variant: "..." },` entry per line
 inside `pub const FAULT_CODES`, plus `pub const RETIRED_CODES: &[&str]` for
 codes whose variant was removed. The declared variants live in the fault files
-(`lib/norma/src/fault.fab`) as `union <Name>Fault { Variant { payload }, ... }`
+(`native/norma/src/fault.fab`) as `union <Name>Fault { Variant { payload }, ... }`
 declarations; `#` comment lines are stripped before parsing. The built-in
 families of `runtime/faults.fab` are read too, via the second `--faults`
 argument the stage-1 gate passes (see the header there).
@@ -33,7 +33,7 @@ Usage:
                                   [--faults <other_fault.fab>]
 
 `--registry` defaults to crates/radix-runtime-contract/src/fault_codes.rs and
-`--faults` defaults to lib/norma/src/fault.fab, both relative to the
+`--faults` defaults to native/norma/src/fault.fab, both relative to the
 repository root (the script's parent directory). Both flags accept fixture
 paths; `--faults` is repeatable so a fixture can split its declarations
 across files.
@@ -236,7 +236,7 @@ def parse_args(argv: list[str]) -> tuple[Path, list[Path], list[Path], list[Path
     if registry is None:
         registry = root / "crates/radix-runtime-contract/src/fault_codes.rs"
     if not faults:
-        faults = [root / "lib/norma/src/fault.fab"]
+        faults = [root / "native/norma/src/fault.fab"]
     syntax_only_packs: list[Path] = []
     if not packs:
         with (root / "locale" / "registry.toml").open("rb") as fh:

@@ -64,12 +64,12 @@ Subcommands:
         - locale/<id>/reader-locale.md
         - locale/<id>/exemplars/salve-munde.<id>.fab
         - locale/identical-to-en/<id>.toml
-        - lib/norma/locale/<id>/pack.toml
+        - native/norma/locale/<id>/pack.toml
         - corpus/product/reader-locale/<id>/faber.toml
       With `--staged`, writes the starter under `locale/staging/<id>/` only
       (`pack.toml` without diagnostic rows, `reader-locale.md`, the exemplar,
       and an empty `diagnostics/` directory) and leaves `locale/registry.toml`,
-      `locale/identical-to-en/`, `lib/norma/locale/`, and the corpus alone.
+      `locale/identical-to-en/`, `native/norma/locale/`, and the corpus alone.
 
   report [<id> ... | --all] [--root <dir>]
       Prints a compact per-pack table of surface counts, underscore counts,
@@ -1050,10 +1050,10 @@ REQUIRED_NORMA_SINK_MEMBERS: tuple[tuple[str | None, str, str], ...] = (
 
 
 def validate_norma_library_fragment(root: Path, locale_id: str) -> list[str]:
-    """Validate `lib/norma/locale/<id>/pack.toml` integrity under strict projection."""
+    """Validate `native/norma/locale/<id>/pack.toml` integrity under strict projection."""
     if locale_id in ("en", "la"):
         return []
-    fragment_path = root / "lib" / "norma" / "locale" / locale_id / "pack.toml"
+    fragment_path = root / "native" / "norma" / "locale" / locale_id / "pack.toml"
     if not fragment_path.is_file():
         return []
 
@@ -1086,7 +1086,7 @@ def validate_norma_library_fragment(root: Path, locale_id: str) -> list[str]:
         for owner in owners:
             if (None, "type", owner) not in members:
                 errors.append(
-                    f"[lib/norma/locale/{locale_id}] {scope_label} maps methods on owner {owner!r} "
+                    f"[native/norma/locale/{locale_id}] {scope_label} maps methods on owner {owner!r} "
                     f"without declaring kind = 'type', canonical = {owner!r}"
                 )
         if mod == ("sink",):
@@ -1095,7 +1095,7 @@ def validate_norma_library_fragment(root: Path, locale_id: str) -> list[str]:
                     req_owner, req_kind, req_name = req
                     qual = f"{req_owner}.{req_name}" if req_owner else req_name
                     errors.append(
-                        f"[lib/norma/locale/{locale_id}] {scope_label} missing required norma:sink "
+                        f"[native/norma/locale/{locale_id}] {scope_label} missing required norma:sink "
                         f"{req_kind} row `{qual}`"
                     )
 
@@ -1105,7 +1105,7 @@ def validate_norma_library_fragment(root: Path, locale_id: str) -> list[str]:
         pkg_rows = pair_map.get(("package", "norma"), set())
         if norma_rows != pkg_rows:
             errors.append(
-                f"[lib/norma/locale/{locale_id}] norma:{mod_name} provider parity mismatch "
+                f"[native/norma/locale/{locale_id}] norma:{mod_name} provider parity mismatch "
                 f"(norma={len(norma_rows)}, package:norma={len(pkg_rows)})"
             )
 
@@ -1171,7 +1171,7 @@ def scaffold_locale(
     """Create the starter files for a new reader locale.
 
     Registered (`locale/<id>/`): the `pack.toml`, `reader-locale.md`, the exemplar,
-    `locale/identical-to-en/<id>.toml`, `lib/norma/locale/<id>/pack.toml` and
+    `locale/identical-to-en/<id>.toml`, `native/norma/locale/<id>/pack.toml` and
     the reader-locale corpus package. Staged (`locale/staging/<id>/`): only
     the `pack.toml` (without diagnostic rows), `reader-locale.md`, the exemplar
     its `[llm]` names, and an empty `diagnostics/` directory; nothing registered
@@ -1224,7 +1224,7 @@ def scaffold_locale(
     )
 
     write_if_needed(
-        root / "lib" / "norma" / "locale" / locale_id / "pack.toml",
+        root / "native" / "norma" / "locale" / locale_id / "pack.toml",
         f"# Library-owned member fragment for the `{locale_id}` reader surface.\n"
         f"# Not a reader keyword pack — only [pack] + [[library_members]].\n\n"
         f"[pack]\n"

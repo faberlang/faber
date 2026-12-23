@@ -48,7 +48,7 @@ python3 scripta/locale-pack-tool.py validate --all --strict-parity --strict-intr
 
 echo "==> check-fault-registry.py --all-locales"
 python3 scripta/check-fault-registry.py --all-locales \
-  --faults lib/norma/src/fault.fab \
+  --faults native/norma/src/fault.fab \
   --faults runtime/faults.fab
 
 echo "==> check-grammar --all-locales"

@@ -19,7 +19,7 @@
 //! the split path interpolates its request target into HTTP without checking for CR/LF. Errors
 //! become [`LeafError`], never compiler diagnostics; [`crate::serve`] owns registration and
 //! [`crate::reset_execution_state`] coordinates resets.
-//! The `lib/norma/src/websocket.fab` wrapper reads `text`/`done`; raw binary replies also carry
+//! The `native/norma/src/websocket.fab` wrapper reads `text`/`done`; raw binary replies also carry
 //! `bytes`. TLS setup can read PEM roots and install a process-wide crypto provider.
 
 #[cfg(test)]

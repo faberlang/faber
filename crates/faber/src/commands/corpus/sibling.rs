@@ -26,7 +26,7 @@ pub(super) struct StagedModule {
 /// Emit the source modules referenced by one generated Rust entry module.
 ///
 /// Local imports resolve beside their importing Faber file. The repository's built-in
-/// `norma:<module>` imports resolve under `lib/norma/src`; other provider schemes remain owned
+/// `norma:<module>` imports resolve under `native/norma/src`; other provider schemes remain owned
 /// by their existing product/runtime integration. Only modules actually named as `crate::...`
 /// by generated Rust are staged. Dependencies of those modules are visited recursively and
 /// deduplicated by Rust module name.
@@ -265,7 +265,7 @@ impl From<String> for PythonStageError {
 ///
 /// A single-stream `faber emit -t python` writes the entry's `import` statements
 /// but only the entry file. Local siblings resolve beside their importer; the
-/// repository's `norma:<module>` imports resolve under `lib/norma/src` and stage
+/// repository's `norma:<module>` imports resolve under `native/norma/src` and stage
 /// as the `norma` package the emitted imports name. Only imports the emitted
 /// Python actually spells (`import <dotted>`/`from <dotted> import`) stage: the
 /// single-file emitter inlines the small `norma:` bridges and drops unused

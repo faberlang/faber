@@ -299,7 +299,7 @@ diagnostic prose independently from its code surface.
 
 The live loader is `crates/radix-semantic/src/locale.rs`. Installed source packs
 are TOML files under `locale/<id>/pack.toml`. Library member rows live in
-`<lib>/locale/<id>/pack.toml` (for example `lib/norma/locale/la/pack.toml`).
+`<lib>/locale/<id>/pack.toml` (for example `native/norma/locale/la/pack.toml`).
 
 ### `[pack]`
 
@@ -357,7 +357,7 @@ table and keeps canonical registry names elsewhere.
 ### `[[library_members]]`
 
 Library API translation is identity-scoped, not a global lexer alias. Example
-row from the Latin Norma pack (`lib/norma/locale/la/pack.toml`):
+row from the Latin Norma pack (`native/norma/locale/la/pack.toml`):
 
 ```toml
 [[library_members]]

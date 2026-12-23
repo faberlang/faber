@@ -11,8 +11,9 @@ fn with_source<R>(source: &str, locale: &str, run: impl FnOnce(&ClifPackageReque
     let dir = crate::test_support::test_temp_dir("console-pipeline");
     let entry = dir.join("main.fab");
     std::fs::write(&entry, source).unwrap();
-    let mut request = ClifPackageRequest::entry(entry)
-        .with_library_home(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib"));
+    let mut request = ClifPackageRequest::entry(entry).with_library_home(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native"),
+    );
     match locale {
         "la" => request = request.with_latin_locale(),
         "en" => (),

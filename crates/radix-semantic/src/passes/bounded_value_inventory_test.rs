@@ -4,7 +4,7 @@
 //! construction field, container read, field return, or closure capture from
 //! a named place is refused (SEM067). This sweep drives the real analyzer
 //! (clif-jit default target) over every `+++ faber` code section under
-//! `corpus/` and `lib/norma/` whose text mentions a bounded-buffer type
+//! `corpus/` and `native/norma/` whose text mentions a bounded-buffer type
 //! spelling, using each file's declared locale. Accept-surface sources must
 //! raise none of the acquisition issues; reject fixtures that declare a
 //! `SEM067:issue` must raise exactly those issues, with their declared
@@ -163,7 +163,7 @@ fn collect_fab_files(dir: &Path, found: &mut Vec<PathBuf>) {
 fn sweep_sources(root: &Path) -> Vec<(String, String)> {
     let mut files = Vec::new();
     collect_fab_files(&root.join("corpus"), &mut files);
-    collect_fab_files(&root.join("lib/norma"), &mut files);
+    collect_fab_files(&root.join("native/norma"), &mut files);
     files.sort();
     files
         .into_iter()

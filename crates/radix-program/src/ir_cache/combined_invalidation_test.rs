@@ -89,7 +89,7 @@ fn la_pack() -> LocalePack {
 }
 
 fn library_home() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../lib")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native")
 }
 
 fn clif_config(locale: LocalePack) -> Config {

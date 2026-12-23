@@ -230,7 +230,7 @@ class LocalePackToolTests(unittest.TestCase):
         self.assertIn("locale/de/reader-locale.md", rels)
         self.assertIn("locale/de/exemplars/salve-munde.de.fab", rels)
         self.assertIn("locale/identical-to-en/de.toml", rels)
-        self.assertIn("lib/norma/locale/de/pack.toml", rels)
+        self.assertIn("native/norma/locale/de/pack.toml", rels)
         self.assertIn("corpus/product/reader-locale/de/faber.toml", rels)
         # Freshly scaffolded pack immediately loads and passes default validation.
         en_pack = TOOL.load_pack(root, "en")
@@ -351,7 +351,7 @@ class LocalePackToolTests(unittest.TestCase):
         self.assertEqual(errors, [])
 
         # Omitting Sink/Collector type rows while declaring Sink methods must fail.
-        norma_pack = root / "lib" / "norma" / "locale" / "de" / "pack.toml"
+        norma_pack = root / "native" / "norma" / "locale" / "de" / "pack.toml"
         norma_pack.write_text(
             '[pack]\nid = "de"\nschema_version = 2\n\n'
             '[[library_members]]\nprovider = "norma"\nmodule_path = ["sink"]\nowner = "Sink"\nkind = "method"\ncanonical = "sink"\nsurface = "einspeisen"\n\n'

@@ -45,7 +45,7 @@ pub(crate) fn test_analysis_seams() -> AnalysisSeams {
             let root = config
                 .library_home
                 .clone()
-                .unwrap_or_else(|| workspace_root().join("lib"));
+                .unwrap_or_else(|| workspace_root().join("native"));
             Ok(LibraryResolver::new(root))
         },
     }
