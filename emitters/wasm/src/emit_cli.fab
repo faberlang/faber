@@ -343,7 +343,9 @@ fn ensure_cmd_args_param(mut eg.GraphBuilder gb, signed target_uid, signed fn_de
 fn collect_cli_commands(mut eg.GraphBuilder gb) → list<CliCmdTarget> {
     mut list<CliCmdTarget> out ← []
     let ug.UnitInfo u0 ← gb.units[0]
-    let sexp.Tree htree ← gb.trees[u0.tree_idx]
+    # The graph builder is mutated while collecting commands. Keep the entry
+    # tree available independently of that borrow.
+    let sexp.Tree htree ← copy gb.trees[u0.tree_idx]
     let signed cli_node ← find_cli_node(htree, u0)
 
     if cli_node ≺ 0 then return out
