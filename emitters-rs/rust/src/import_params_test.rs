@@ -98,6 +98,7 @@ fn build_local_import_function_params_maps_bound_def_to_sibling_params() {
             hir: &sibling_hir,
             interner: &sibling_interner,
             types: &sibling_types,
+            failable_defs: None,
             exports: vec!["saluta".to_owned()],
             producer_binding: None,
         }],
@@ -289,6 +290,7 @@ fn build_local_import_namespaces_populates_function_effects() {
             hir: &sibling_hir,
             interner: &sibling_interner,
             types: &sibling_types,
+            failable_defs: None,
             exports: vec!["saluta".to_owned(), "vale".to_owned()],
             producer_binding: None,
         }],
@@ -318,6 +320,30 @@ fn build_local_import_namespaces_populates_function_effects() {
         "plain sibling must not be marked failable"
     );
     assert!(!vale.is_async, "plain sibling must not be marked async");
+    assert_eq!(vale.err_ty, None);
+
+    // The provider can emit a Result even without a declared error channel,
+    // for example for an unrecovered host route. Use the same function facts
+    // that determine the provider's emitted signature.
+    let failable_defs = FxHashSet::from_iter([DefId(3)]);
+    let info = build_local_import_namespaces(
+        &entry_hir,
+        &entry_interner,
+        &mut entry_types,
+        &EmptyLookup,
+        &[SiblingModuleExports {
+            module_key: "auxilium".to_owned(),
+            module_path: vec!["auxilium".to_owned()],
+            hir: &sibling_hir,
+            interner: &sibling_interner,
+            types: &sibling_types,
+            failable_defs: Some(&failable_defs),
+            exports: vec!["saluta".to_owned(), "vale".to_owned()],
+            producer_binding: None,
+        }],
+    );
+    let vale = &info.function_effects[&(DefId(12), "vale".to_owned())];
+    assert!(vale.is_failable);
     assert_eq!(vale.err_ty, None);
 }
 
@@ -469,6 +495,7 @@ fn function_effects_err_ty_remaps_nominal_def_to_importer_local_def() {
             hir: &sibling_hir,
             interner: &sibling_interner,
             types: &sibling_types,
+            failable_defs: None,
             exports: vec!["saluta".to_owned()],
             producer_binding: None,
         }],
@@ -633,6 +660,7 @@ fn function_effects_err_ty_prefers_file_interface_for_third_module_error() {
             hir: &sibling_hir,
             interner: &sibling_interner,
             types: &sibling_types,
+            failable_defs: None,
             exports: vec!["exec".to_owned()],
             producer_binding: None,
         }],
@@ -1024,6 +1052,7 @@ fn selective_bindings_are_value_locals_not_namespaces() {
             hir: &sibling_hir,
             interner: &sibling_interner,
             types: &sibling_types,
+            failable_defs: None,
             exports: vec!["saluta".to_owned(), "vale".to_owned()],
             producer_binding: None,
         }],
@@ -1295,6 +1324,7 @@ fn local_import_function_params_carry_vel_default() {
             hir: &sibling_hir,
             interner: &sibling_interner,
             types: &sibling_types,
+            failable_defs: None,
             exports: vec!["plus".to_owned()],
             producer_binding: None,
         }],
@@ -1325,6 +1355,7 @@ fn namespace_import_function_params_carry_vel_default() {
             hir: &sibling_hir,
             interner: &sibling_interner,
             types: &sibling_types,
+            failable_defs: None,
             exports: vec!["plus".to_owned()],
             producer_binding: None,
         }],
@@ -1358,6 +1389,7 @@ fn selective_import_function_params_carry_vel_default() {
             hir: &sibling_hir,
             interner: &sibling_interner,
             types: &sibling_types,
+            failable_defs: None,
             exports: vec!["plus".to_owned()],
             producer_binding: None,
         }],
@@ -1497,6 +1529,7 @@ fn imported_tag_params<'entry>(
             hir: sibling_hir,
             interner: sibling_interner,
             types: sibling_types,
+            failable_defs: None,
             exports: vec!["tag".to_owned()],
             producer_binding: None,
         }],

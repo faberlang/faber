@@ -1221,6 +1221,15 @@ pub(super) fn failable_path_call(
     if emitter.codegen.is_sync_generator_def(def_id) {
         return (false, None);
     }
+    // Selective imports have caller-owned binding identities; their provider
+    // effect row, not a provider DefId in this module's arena, owns the ABI.
+    if emitter.codegen.can_resolve_def(def_id)
+        && let Some(effects) = emitter
+            .codegen
+            .imported_namespace_function_effects(def_id, emitter.codegen.resolve_def(def_id))
+    {
+        return (effects.is_failable, effects.err_ty);
+    }
     if emitter.codegen.is_failable_def(def_id) {
         return (true, emitter.codegen.function_err_ty(def_id));
     }

@@ -50,6 +50,144 @@ fn emit_from_faber(source: &str) -> Option<String> {
 }
 
 #[test]
+fn package_implicit_route_results_follow_provider_signatures() {
+    let Some(faber) = find_faber_bin() else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("package directory");
+    let src = dir.path().join("src");
+    std::fs::create_dir(&src).expect("source directory");
+    std::fs::write(
+        dir.path().join("faber.toml"),
+        r#"[package]
+name = "result-probe"
+version = "0.1.0"
+edition = "balbus"
+[library]
+provider = "result_probe"
+[paths]
+source = "src"
+[build]
+kind = "lib"
+targets = ["rust"]
+[locale]
+locale = "en"
+"#,
+    )
+    .expect("manifest");
+    std::fs::write(
+        src.join("provider.fab"),
+        r#"+++ toml
+locale = "en"
++++ faber
+@ public
+class Client { let signed handle = 0 }
+@ public
+fn argv() → list<string> { return call 'processus:argumenta' ↦ list<string> }
+@ public
+fn read_line() → string ∪ none { return call 'consolum:lege' ↦ string }
+@ public
+fn session() → Client {
+    let list<value> args ← []
+    let signed handle ↤ call 'http:agent' (args)
+    return Client { handle ← handle }
+}
+@ public
+fn plain() → signed { return 7 }
+"#,
+    )
+    .expect("provider");
+    std::fs::write(
+        src.join("facade.fab"),
+        r#"+++ toml
+locale = "en"
++++ faber
+import from "./provider"
+@ public
+fn argv() → list<string> { return provider.argv() }
+@ public
+fn read_line() → string ∪ none { return provider.read_line() }
+@ public
+fn session() → provider.Client { return provider.session() }
+@ public
+fn plain() → signed { return provider.plain() }
+"#,
+    )
+    .expect("facade");
+    std::fs::write(
+        src.join("select.fab"),
+        r#"+++ toml
+locale = "en"
++++ faber
+import from "./provider" let { argv as arguments, plain }
+@ public
+fn args() → list<string> { return arguments() }
+@ public
+fn number() → signed { return plain() }
+"#,
+    )
+    .expect("selective importer");
+    let transport = dir.path().join("transport");
+    std::fs::create_dir(&transport).expect("transport directory");
+    for name in ["provider", "facade", "select"] {
+        let output = Command::new(&faber)
+            .args(["emit", "--target", "hir"])
+            .arg(src.join(format!("{name}.fab")))
+            .output()
+            .expect("emit HIR");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let hir = String::from_utf8(output.stdout).expect("UTF-8 HIR");
+        let body = faber_emit_rust::select_hir_section(&hir).expect("HIR section");
+        std::fs::write(
+            transport.join(format!("{name}.fab")),
+            format!("+++ sexp hir\n{body}"),
+        )
+        .expect("transport document");
+    }
+    let manifest = serde_json::json!({
+        "version": 1,
+        "manifest": "[package]\nname = \"result-probe\"\nversion = \"0.1.0\"\n[build]\nkind = \"lib\"\n",
+        "entry": null,
+        "modules": [
+            {"source": "src/provider.fab", "segments": ["provider"], "document": "provider.fab", "imports": [], "providers": []},
+            {"source": "src/facade.fab", "segments": ["facade"], "document": "facade.fab", "imports": [{"binding": "./provider", "source": "src/provider.fab"}], "providers": []},
+            {"source": "src/select.fab", "segments": ["select"], "document": "select.fab", "imports": [{"binding": "./provider", "source": "src/provider.fab"}], "providers": []}
+        ],
+        "device": null
+    });
+    std::fs::write(
+        transport.join("package.json"),
+        serde_json::to_vec(&manifest).expect("package JSON"),
+    )
+    .expect("transport package");
+    let built = faber_emit_rust::build::build_rust_package_dir(&transport)
+        .expect("emit and compile package with this emitter");
+    let code = built.code;
+    for call in [
+        "crate::provider::argv()",
+        "crate::provider::read_line()",
+        "crate::provider::session()",
+        "arguments()",
+    ] {
+        assert!(
+            code.contains(&format!("faber::trap::fail_result({call})")),
+            "{code}"
+        );
+    }
+    assert!(code.contains("crate::provider::plain()"), "{code}");
+    assert!(
+        !code.contains("fail_result(crate::provider::plain())"),
+        "{code}"
+    );
+    assert!(!code.contains("fail_result(plain())"), "{code}");
+    assert!(!built.bytes.is_empty());
+}
+
+#[test]
 fn set_insert_preserves_owned_values_for_later_reads() {
     let source = r#"+++ toml
 locale = "en"
