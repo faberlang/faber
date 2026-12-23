@@ -1138,7 +1138,10 @@ pub fn build_file_import_namespaces(
                     })
                     .collect::<Vec<_>>();
                 let effects = ImportedNamespaceFunctionEffects {
-                    policy_specialized: false,
+                    policy_specialized: !sig.type_params.is_empty()
+                        && sig.type_params.iter().all(|param| {
+                            param.sort == GenericParamSort::Policy && param.domain.is_some()
+                        }),
                     is_failable: sig.err.is_some(),
                     is_async: sig.is_async,
                     err_ty: sig.err,

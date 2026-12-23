@@ -95,6 +95,39 @@ main {
 }
 
 #[test]
+fn policy_specialized_generator_wrapper_forwards_to_matching_lazy_item() {
+    let Some(code) = emit_from_faber(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+enum Direction {
+    up,
+    down
+}
+
+fn values<via Dir ∈ Direction>(signed x) generator → signed {
+    yield x
+}
+
+main {
+    for from values<via up>(1) let value {
+        let signed ? ← value
+    }
+}
+"#,
+    ) else {
+        return;
+    };
+    for member in ["7570", "646f776e"] {
+        let name = format!("values__faber_policy_{member}");
+        assert!(code.contains(&format!("fn {name}__faber_lazy(")), "{code}");
+        assert!(code.contains(&format!("fn {name}(")), "{code}");
+        assert!(code.contains(&format!("{name}__faber_lazy(p_x)")), "{code}");
+    }
+}
+
+#[test]
 fn emits_functions_and_entry_over_sexp_hir() {
     let Some(code) = emit_from_faber(
         "+++ toml\nlocale = \"en\"\n\n+++ faber\n\

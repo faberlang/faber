@@ -1765,6 +1765,16 @@ fn try_generate_library_reexport_namespace_call(
         emitter.writer.write("::");
         emitter.writer.write(segment);
     }
+    if emitter
+        .codegen
+        .imported_namespace_function_effects(parent_def_id, member_path)
+        .is_some_and(|effects| effects.policy_specialized)
+    {
+        let suffix = emitter
+            .codegen
+            .call_policy_suffix(call_id, emitter.types, child_method)?;
+        emitter.writer.write(&suffix);
+    }
     let item_def = emitter
         .codegen
         .library_item_def_id(parent_def_id, member_path);
@@ -1967,6 +1977,13 @@ pub(crate) fn generate_method_call_expr(
                 emitter.writer.write(runtime_path);
             } else {
                 emitter.writer.write(method_name);
+            }
+            if imported_effects.is_some_and(|effects| effects.policy_specialized) {
+                let suffix =
+                    emitter
+                        .codegen
+                        .call_policy_suffix(call_id, emitter.types, method_name)?;
+                emitter.writer.write(&suffix);
             }
             write_explicit_type_args(emitter, call_id, type_args, library_item_def);
             emitter.writer.write("(");

@@ -661,6 +661,24 @@ fn generate_function_inner(
     Ok(())
 }
 
+fn generated_function_name(
+    codegen: &RustCodegen<'_>,
+    func: &HirFunction,
+    has_receiver: bool,
+) -> String {
+    let mut name = codegen.rust_ident(func.name).into_owned();
+    if crate::module::is_policy_specialized(func) && !has_receiver {
+        let members: Vec<_> = func
+            .type_params
+            .iter()
+            .filter(|param| param.kind == GenericParamKind::Policy)
+            .filter_map(|param| codegen.policy_binding(param.name))
+            .collect();
+        name.push_str(&codegen.policy_suffix(&members));
+    }
+    name
+}
+
 fn generate_function_body(
     codegen: &RustCodegen<'_>,
     def_id: DefId,
@@ -756,16 +774,11 @@ fn generate_function_body(
     if is_test {
         writer.write(&format!("proba_{}", def_id.0));
     } else {
-        writer.write(&codegen.rust_ident(func.name));
-        if crate::module::is_policy_specialized(func) && context.receiver.is_none() {
-            let members: Vec<_> = func
-                .type_params
-                .iter()
-                .filter(|param| param.kind == GenericParamKind::Policy)
-                .filter_map(|param| codegen.policy_binding(param.name))
-                .collect();
-            writer.write(&codegen.policy_suffix(&members));
-        }
+        writer.write(&generated_function_name(
+            codegen,
+            func,
+            context.receiver.is_some(),
+        ));
         if context.generator_variant == GeneratorVariant::Lazy {
             writer.write("__faber_lazy");
         }
@@ -924,11 +937,13 @@ fn generate_function_body(
         } else if context.generator_variant == GeneratorVariant::Eager {
             // The wrapper forwards to the lazy half; on a method that half is
             // reached through the same receiver the signature declares.
-            let mut call = if context.receiver.is_some() {
-                format!("self.{}__faber_lazy", codegen.rust_ident(func.name))
+            let name = generated_function_name(codegen, func, context.receiver.is_some());
+            let receiver = if context.receiver.is_some() {
+                "self."
             } else {
-                format!("{}__faber_lazy", codegen.rust_ident(func.name))
+                ""
             };
+            let mut call = format!("{receiver}{name}__faber_lazy");
             // Forward every emitted generic slot, including slots that cannot
             // be inferred from the value arguments alone.
             let mut generic_args: Vec<String> = HirTypeParam::typus_params(&func.type_params)
