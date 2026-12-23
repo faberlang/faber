@@ -54,6 +54,7 @@ pub(super) fn generate_block_with_emitter_as_type(
                     inner_emitter.codegen,
                     stmt,
                     &block.statements[..index],
+                    block.statements.get(index + 1),
                     inner_emitter.types,
                     inner_emitter.writer,
                     policy,
