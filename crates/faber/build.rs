@@ -332,6 +332,7 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
     // Cargo runs this script for checks too. Recreate the output when a warm
     // target directory switches between verification and packaging.
     println!("cargo:rerun-if-env-changed=FABER_VERIFY_ONLY");
+    let clif_stamp_path = out_dir.join(".clif-runtime.stamp");
     if env::var_os("FABER_VERIFY_ONLY").is_some()
         || env::var_os("CARGO_FEATURE_PREBUILT_CLIF_RUNTIME").is_none()
     {
@@ -339,6 +340,7 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
             &generated,
             b"pub(crate) static PREBUILT_CLIF_RUNTIME: Option<(&str, &[u8])> = None;\n",
         );
+        write_if_changed(&clif_stamp_path, b"none");
         return;
     }
     let repo_root = repo_root.canonicalize().unwrap_or_else(|err| {
@@ -382,11 +384,12 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
         clif_hasher.feed_file_contents(&workspace_lock);
     }
     let clif_stamp = clif_hasher.finish_hex();
-    let clif_stamp_path = out_dir.join(".clif-runtime.stamp");
-    if stamp_matches(&clif_stamp_path, &clif_stamp)
-        && embedded_archive.is_file()
-        && generated.is_file()
-    {
+    let generated_src = format!(
+        "pub(crate) static PREBUILT_CLIF_RUNTIME: Option<(&str, &[u8])> = Some(({target:?}, include_bytes!({:?})));\n",
+        embedded_archive.to_str().expect("utf-8 archive path")
+    );
+    if stamp_matches(&clif_stamp_path, &clif_stamp) && embedded_archive.is_file() {
+        write_if_changed(&generated, generated_src.as_bytes());
         return;
     }
     let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
@@ -423,10 +426,6 @@ fn embed_clif_runtime_archive(repo_root: &Path, out_dir: &Path) {
         fs::write(&embedded_archive, &bytes)
             .unwrap_or_else(|err| panic!("write {}: {err}", embedded_archive.display()));
     }
-    let generated_src = format!(
-        "pub(crate) static PREBUILT_CLIF_RUNTIME: Option<(&str, &[u8])> = Some(({target:?}, include_bytes!({:?})));\n",
-        embedded_archive.to_str().expect("utf-8 archive path")
-    );
     write_if_changed(&generated, generated_src.as_bytes());
     write_if_changed(&clif_stamp_path, clif_stamp.as_bytes());
 }
