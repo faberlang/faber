@@ -75,6 +75,7 @@
 # | check-fab-crates(-test.py)        | yes               | crates/*-fab invariants: pure std rt-core, crate DAG, header, target-neutrality, public-export parity; needs Python 3.11+ |
 # | check-fab-crates-lower-test.py    | yes (stub faber)  | fixture test for the crates/*-fab MIR lowering gate |
 # | regen-fab-crates-test.py          | yes (stub faber)  | fixture test for the crates/*-fab regeneration & --check helper |
+# | generate-native-test.py           | yes (stub faber)  | fixture tests for bootstrap.toml and scripta/generate-native; needs Python 3.11+ |
 # | check-handoff-cache-keys(-test.py)| yes               | every saved workflow handoff cache key carries the run attempt and keeps its restore-keys prefix |
 # | test-gpu-label.py                 | yes               | GPU verification labels inspect a rename's current and previous path |
 #
@@ -393,6 +394,8 @@ gate "$TOML_PY" scripta/check-fab-crates
 # regeneration helper (stub faber / rustfmt; no Cargo build).
 gate python3 scripta/check-fab-crates-lower-test.py
 gate python3 scripta/regen-fab-crates-test.py
+# Stage-0 native-crate generator and bootstrap.toml fixture tests (Python 3.11+ tomllib).
+gate "$TOML_PY" scripta/generate-native-test.py
 # Explain coverage: every active lexer keyword and EBNF glyph resolves through
 # corpus `explains`/`aliases` or legacy redirects, with one owner per term.
 # Reads in-tree inputs only; needs Python 3.11+ (tomllib).

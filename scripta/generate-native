@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+"""Stage-0 generator: emit native compiler crates (`native/<crate>`) to Rust.
+
+Mirrors `scripta/generate-fab-emitters` for self-hosted `native/` compiler
+crates. Resolves a pinned Stage-0 `faber` binary (with in-process
+`faber-emit-rust --library`) in strict priority order:
+
+  1. `--stage0 <path>`
+  2. `FABER_STAGE0` environment variable
+  3. Verified cached binary under `<cache-dir>/stage0/<id>/bin/faber[.exe]`
+     (downloaded from `bootstrap.toml` on cache miss and SHA-256 verified
+     before extraction)
+
+Normal mode only overwrites `<out>/<crate>.rs` when emitted bytes change so
+Cargo mtimes and fingerprints stay warm. `--check` verifies byte-for-byte
+agreement without creating or modifying files.
+
+Usage:
+  scripta/generate-native [--stage0 <path>] [--out <dir>] [--check] [CRATE ...]
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import dataclasses
+import difflib
+import hashlib
+import os
+import platform
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path, PurePosixPath
+
+if sys.version_info < (3, 11):
+    print("generate-native: Python 3.11 or newer is required", file=sys.stderr)
+    raise SystemExit(2)
+
+import tomllib
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Native compiler crates wired by default (empty until #1459 adds radix-target).
+DEFAULT_CRATES: tuple[str, ...] = ()
+
+SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+COMMIT_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+ARCHIVE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+CRATE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+@dataclasses.dataclass(frozen=True)
+class BootstrapTarget:
+    triple: str
+    archive: str
+    sha256: str
+
+
+@dataclasses.dataclass(frozen=True)
+class BootstrapPin:
+    repo: str
+    release: str
+    version: str
+    commit: str
+    targets: dict[str, BootstrapTarget]
+
+    def cache_id(self, triple: str) -> str:
+        target = self.targets[triple]
+        return f"{self.version}-{self.commit[:12].lower()}-{target.sha256[:12]}-{triple}"
+
+
+def binary_relpath(triple: str) -> str:
+    return "bin/faber.exe" if "windows" in triple else "bin/faber"
+
+
+def detect_host_triple() -> str:
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+    if system == "darwin" and machine in ("arm64", "aarch64"):
+        return "aarch64-apple-darwin"
+    if system == "linux" and machine in ("x86_64", "amd64"):
+        return "x86_64-unknown-linux-gnu"
+    if system == "windows" and machine in ("amd64", "x86_64"):
+        return "x86_64-pc-windows-msvc"
+    raise SystemExit(
+        f"generate-native: unsupported host platform ({platform.system()} / {platform.machine()}); "
+        "pass --triple explicitly"
+    )
+
+
+def _require_nonempty_str(table: dict[str, object], key: str, context: str) -> str:
+    val = table.get(key)
+    if not isinstance(val, str) or not val.strip():
+        raise SystemExit(f"generate-native: {context}: missing or invalid string field {key!r}")
+    return val.strip()
+
+
+def load_bootstrap(path: Path) -> BootstrapPin:
+    if not path.is_file():
+        raise SystemExit(f"generate-native: bootstrap manifest not found: {path}")
+    try:
+        raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as err:
+        raise SystemExit(f"generate-native: failed to parse {path}: {err}") from err
+
+    stage0 = raw.get("stage0")
+    if not isinstance(stage0, dict):
+        raise SystemExit(f"generate-native: {path}: missing [stage0] table")
+
+    repo = _require_nonempty_str(stage0, "repo", str(path))
+    release = _require_nonempty_str(stage0, "release", str(path))
+    version = _require_nonempty_str(stage0, "version", str(path))
+    commit = _require_nonempty_str(stage0, "commit", str(path))
+    if not COMMIT_RE.fullmatch(commit):
+        raise SystemExit(f"generate-native: {path}: invalid commit hash {commit!r}")
+
+    raw_targets = stage0.get("targets")
+    if not isinstance(raw_targets, dict) or not raw_targets:
+        raise SystemExit(f"generate-native: {path}: missing or empty [stage0.targets] table")
+
+    targets: dict[str, BootstrapTarget] = {}
+    for triple, entry in raw_targets.items():
+        if not isinstance(triple, str) or not triple.strip() or not isinstance(entry, dict):
+            raise SystemExit(f"generate-native: {path}: invalid target entry {triple!r}")
+        archive = _require_nonempty_str(entry, "archive", f"{path} [stage0.targets.{triple}]")
+        if not ARCHIVE_NAME_RE.fullmatch(archive) or archive in (".", ".."):
+            raise SystemExit(
+                f"generate-native: {path}: invalid archive filename {archive!r} for {triple}"
+            )
+        sha256 = _require_nonempty_str(entry, "sha256", f"{path} [stage0.targets.{triple}]").lower()
+        if not SHA256_RE.fullmatch(sha256):
+            raise SystemExit(
+                f"generate-native: {path}: invalid sha256 digest {sha256!r} for {triple}"
+            )
+        targets[triple] = BootstrapTarget(triple=triple, archive=archive, sha256=sha256)
+
+    return BootstrapPin(
+        repo=repo,
+        release=release,
+        version=version,
+        commit=commit.lower(),
+        targets=targets,
+    )
+
+
+def _safe_member_path(name: str) -> PurePosixPath:
+    if "\\" in name:
+        raise SystemExit(f"generate-native: unsafe tar member path: {name!r}")
+    if name.startswith("/"):
+        raise SystemExit(f"generate-native: absolute tar member path: {name!r}")
+    parts = [part for part in PurePosixPath(name).parts if part not in ("", ".")]
+    if any(part == ".." for part in parts):
+        raise SystemExit(f"generate-native: tar path traversal detected: {name!r}")
+    return PurePosixPath(*parts) if parts else PurePosixPath(".")
+
+
+def _download_archive(url: str, dest: Path) -> str:
+    digest = hashlib.sha256()
+    try:
+        with urllib.request.urlopen(url) as resp, dest.open("wb") as handle:
+            while True:
+                chunk = resp.read(1 << 20)
+                if not chunk:
+                    break
+                digest.update(chunk)
+                handle.write(chunk)
+    except (urllib.error.URLError, OSError) as err:
+        dest.unlink(missing_ok=True)
+        raise SystemExit(f"generate-native: failed to download {url}: {err}") from err
+    return digest.hexdigest()
+
+
+def _extract_binary(archive_path: Path, expected_rel: str, dest_bin: Path) -> None:
+    expected = PurePosixPath(expected_rel)
+    dest_bin.parent.mkdir(parents=True, exist_ok=True)
+    tmp_bin: Path | None = None
+    try:
+        with tarfile.open(archive_path, "r:*") as tf:
+            matched: tarfile.TarInfo | None = None
+            for member in tf.getmembers():
+                normalized = _safe_member_path(member.name)
+                if normalized == expected:
+                    if matched is not None:
+                        raise SystemExit(
+                            f"generate-native: duplicate {expected_rel!r} entry in archive"
+                        )
+                    matched = member
+            if matched is None:
+                raise SystemExit(
+                    f"generate-native: archive {archive_path.name} missing {expected_rel}"
+                )
+            if not matched.isfile():
+                raise SystemExit(
+                    f"generate-native: archive entry {expected_rel} is not a regular file"
+                )
+            src = tf.extractfile(matched)
+            if src is None:
+                raise SystemExit(
+                    f"generate-native: could not read {expected_rel} from {archive_path.name}"
+                )
+            fd, raw_tmp = tempfile.mkstemp(prefix=".faber-stage0-", dir=dest_bin.parent)
+            tmp_bin = Path(raw_tmp)
+            with src, os.fdopen(fd, "wb") as handle:
+                while True:
+                    chunk = src.read(1 << 20)
+                    if not chunk:
+                        break
+                    handle.write(chunk)
+        tmp_bin.chmod(0o755)
+        os.replace(tmp_bin, dest_bin)
+        tmp_bin = None
+    except (tarfile.TarError, OSError) as err:
+        raise SystemExit(f"generate-native: failed to extract {archive_path.name}: {err}") from err
+    finally:
+        if tmp_bin is not None:
+            tmp_bin.unlink(missing_ok=True)
+
+
+def _download_and_cache(
+    pin: BootstrapPin,
+    triple: str,
+    cache_dir: Path,
+    download_base_url: str | None,
+) -> Path:
+    if triple not in pin.targets:
+        available = ", ".join(sorted(pin.targets))
+        raise SystemExit(
+            f"generate-native: triple {triple!r} not in bootstrap.toml (available: {available})"
+        )
+    target = pin.targets[triple]
+    rel_bin = binary_relpath(triple)
+    dest_bin = cache_dir / "stage0" / pin.cache_id(triple) / rel_bin
+    if dest_bin.is_file():
+        return dest_bin
+
+    if download_base_url is not None:
+        base = download_base_url.rstrip("/")
+        url = f"{base}/{urllib.parse.quote(target.archive)}"
+    else:
+        url = (
+            f"https://github.com/{pin.repo}/releases/download/"
+            f"{urllib.parse.quote(pin.release)}/{urllib.parse.quote(target.archive)}"
+        )
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".download-stage0-", dir=cache_dir) as tmp_dir:
+        tmp_archive = Path(tmp_dir) / target.archive
+        try:
+            print(f"generate-native: downloading Stage-0 from {url}", flush=True)
+            actual_sha256 = _download_archive(url, tmp_archive)
+            if actual_sha256 != target.sha256:
+                tmp_archive.unlink(missing_ok=True)
+                raise SystemExit(
+                    f"generate-native: SHA-256 mismatch for {target.archive}: "
+                    f"expected {target.sha256}, got {actual_sha256}"
+                )
+            _extract_binary(tmp_archive, rel_bin, dest_bin)
+        finally:
+            tmp_archive.unlink(missing_ok=True)
+    return dest_bin
+
+
+def resolve_stage0(
+    *,
+    explicit: Path | None,
+    bootstrap_path: Path,
+    cache_dir: Path,
+    triple: str | None,
+    download_base_url: str | None,
+) -> Path:
+    if explicit is not None:
+        resolved = explicit.resolve()
+        if not resolved.is_file():
+            raise SystemExit(f"generate-native: --stage0 not found: {resolved}")
+        return resolved
+
+    env_stage0 = os.environ.get("FABER_STAGE0")
+    if env_stage0 is not None and env_stage0 != "":
+        resolved = Path(env_stage0).resolve()
+        if not resolved.is_file():
+            raise SystemExit(f"generate-native: FABER_STAGE0 not found: {resolved}")
+        return resolved
+
+    pin = load_bootstrap(bootstrap_path)
+    selected_triple = triple or detect_host_triple()
+    return _download_and_cache(pin, selected_triple, cache_dir.resolve(), download_base_url)
+
+
+def _format_diff(existing: bytes, expected: bytes, dest: Path) -> str:
+    old_lines = existing.decode("utf-8", errors="replace").splitlines(keepends=True)
+    new_lines = expected.decode("utf-8", errors="replace").splitlines(keepends=True)
+    diff = list(
+        difflib.unified_diff(
+            old_lines,
+            new_lines,
+            fromfile=f"{dest} (on disk)",
+            tofile=f"{dest} (emitted)",
+        )
+    )
+    if len(diff) > 60:
+        diff = diff[:60] + ["... (diff truncated)\n"]
+    return "".join(diff).rstrip("\n")
+
+
+def _write_atomic(dest: Path, content: bytes) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Path | None = None
+    try:
+        fd, raw_tmp = tempfile.mkstemp(prefix=f".{dest.name}.", dir=dest.parent)
+        tmp_path = Path(raw_tmp)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content)
+        os.replace(tmp_path, dest)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
+def emit_one(
+    stage0: Path,
+    root: Path,
+    out_dir: Path,
+    crate: str,
+    *,
+    check: bool,
+) -> tuple[str, bool, str]:
+    if not CRATE_NAME_RE.fullmatch(crate) or crate in (".", ".."):
+        return crate, False, f"invalid crate name: {crate!r}"
+    pkg_dir = root / "native" / crate
+    if not pkg_dir.is_dir():
+        return crate, False, f"missing native crate directory: {pkg_dir}"
+
+    t0 = time.monotonic()
+    res = subprocess.run(
+        [str(stage0), "emit", "--target", "rust", "--library", str(pkg_dir)],
+        capture_output=True,
+        check=False,
+    )
+    dt = time.monotonic() - t0
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout).decode("utf-8", errors="replace").strip()
+        tail = "\n".join(detail.splitlines()[-15:])
+        return crate, False, f"exit {res.returncode} ({dt:.1f}s):\n{tail}"
+
+    content = res.stdout
+    dest = out_dir / f"{crate}.rs"
+    line_count = content.count(b"\n") + (1 if content and not content.endswith(b"\n") else 0)
+
+    if check:
+        if not dest.is_file():
+            return crate, False, f"missing generated file: {dest}"
+        existing = dest.read_bytes()
+        if existing == content:
+            return crate, True, f"ok {len(content)} bytes ({line_count} lines) in {dt:.1f}s"
+        diff = _format_diff(existing, content, dest)
+        return crate, False, f"generated Rust drifted: {dest}\n{diff}"
+
+    unchanged = dest.is_file() and dest.read_bytes() == content
+    if not unchanged:
+        _write_atomic(dest, content)
+    state = "unchanged" if unchanged else "wrote"
+    return crate, True, f"{state} {len(content)} bytes ({line_count} lines) in {dt:.1f}s"
+
+
+def _default_cache_dir() -> Path:
+    env_cache = os.environ.get("FABER_STAGE0_CACHE_DIR")
+    if env_cache:
+        return Path(env_cache)
+    return Path.home() / ".cache" / "faber"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--stage0", type=Path, default=None, help="Path to Stage-0 faber binary")
+    parser.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=None,
+        help="Cache directory for downloaded Stage-0 binaries (default: $FABER_STAGE0_CACHE_DIR or ~/.cache/faber)",
+    )
+    parser.add_argument(
+        "--download-base-url",
+        default=None,
+        help="Override release download base URL (for offline or file:// testing)",
+    )
+    parser.add_argument(
+        "--triple",
+        default=None,
+        help="Host target triple override (default: auto-detected host triple)",
+    )
+    parser.add_argument(
+        "--bootstrap",
+        type=Path,
+        default=None,
+        help="Path to bootstrap.toml (default: <root>/bootstrap.toml)",
+    )
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=None,
+        help="Repository root directory (default: checkout root)",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Output directory for generated <crate>.rs files (default: <target-dir>/generated-native)",
+    )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=min(6, os.cpu_count() or 2),
+        help="Parallel crate invocations",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Verify <out>/<crate>.rs matches emitted output without writing files",
+    )
+    parser.add_argument(
+        "crates",
+        nargs="*",
+        help="Native crate names under native/ (default: DEFAULT_CRATES)",
+    )
+    return parser
+
+
+def main(argv: list[str]) -> int:
+    args = build_parser().parse_args(argv)
+    crates = tuple(args.crates) if args.crates else DEFAULT_CRATES
+    if not crates:
+        print("generate-native: no native crates configured; nothing to do", flush=True)
+        return 0
+
+    root = (args.root or ROOT).resolve()
+    bootstrap_path = (args.bootstrap or (root / "bootstrap.toml")).resolve()
+    cache_dir = args.cache_dir or _default_cache_dir()
+    stage0 = resolve_stage0(
+        explicit=args.stage0,
+        bootstrap_path=bootstrap_path,
+        cache_dir=cache_dir,
+        triple=args.triple,
+        download_base_url=args.download_base_url,
+    )
+
+    default_out = Path(os.environ.get("CARGO_TARGET_DIR") or (root / "target")) / "generated-native"
+    out_dir = (args.out or default_out).resolve()
+    if not args.check:
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+    mode = "check" if args.check else "generate"
+    print(
+        f"generate-native: {mode} using {stage0} -> {out_dir} ({len(crates)} crate(s))",
+        flush=True,
+    )
+    failed = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        futures = [
+            pool.submit(emit_one, stage0, root, out_dir, crate, check=args.check)
+            for crate in crates
+        ]
+        for fut in futures:
+            crate, ok, msg = fut.result()
+            tag = "ok  " if ok else "FAIL"
+            print(f"  {tag} {crate:16s} {msg}", flush=True)
+            if not ok:
+                failed += 1
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
