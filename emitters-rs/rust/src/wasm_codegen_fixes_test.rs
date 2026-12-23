@@ -184,6 +184,7 @@ fn local_nominal_identity_wins_over_imported_name_fallback() {
     let types = TypeTable::new();
     let mut codegen = RustCodegen::new_with_types(&hir, &interner, &types);
     let mut info = ImportedNamespaceInfo {
+        specialized_nominals: FxHashSet::default(),
         modules: FxHashMap::default(),
         function_params: FxHashMap::default(),
         word_policy_params: FxHashMap::default(),
