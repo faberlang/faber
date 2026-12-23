@@ -248,8 +248,7 @@ fn acquire_logical_reads2<'a, A: Clone + Default, B: Clone + Default>(
         };
     Ok((
         first_read.unwrap_or_else(|| LogicalRead::Owned(first_snapshot.expect("snapshot slot"))),
-        second_read
-            .unwrap_or_else(|| LogicalRead::Owned(second_snapshot.expect("snapshot slot"))),
+        second_read.unwrap_or_else(|| LogicalRead::Owned(second_snapshot.expect("snapshot slot"))),
     ))
 }
 
@@ -260,14 +259,7 @@ fn acquire_logical_reads3<'a, A: Clone + Default, B: Clone + Default, C: Clone +
     first: &'a Tensor<A>,
     second: &'a Tensor<B>,
     third: &'a Tensor<C>,
-) -> Result<
-    (
-        LogicalRead<'a, A>,
-        LogicalRead<'a, B>,
-        LogicalRead<'a, C>,
-    ),
-    &'static str,
-> {
+) -> Result<(LogicalRead<'a, A>, LogicalRead<'a, B>, LogicalRead<'a, C>), &'static str> {
     let mut first_snapshot = None;
     let mut second_snapshot = None;
     let mut third_snapshot = None;
@@ -350,15 +342,23 @@ impl<T> Tensor<T> {
     /// backing store is invalid, or any write index is out of bounds.
     #[doc(hidden)]
     pub fn apply_lane_writes(&mut self, writes: impl IntoIterator<Item = (usize, T)>) {
-        assert!(self.offset == 0 && self.logical_view.is_none()
-            && self.strides == row_major_strides(&self.shape),
-            "lane launch destination is not dense row-major storage");
+        assert!(
+            self.offset == 0
+                && self.logical_view.is_none()
+                && self.strides == row_major_strides(&self.shape),
+            "lane launch destination is not dense row-major storage"
+        );
         let count = checked_element_count_usize(&self.shape)
             .expect("lane launch destination shape overflows");
         let mut data = tensor_data(&self.data);
-        assert!(data.len() >= count, "lane launch destination storage is short");
+        assert!(
+            data.len() >= count,
+            "lane launch destination storage is short"
+        );
         for (index, value) in writes {
-            let slot = data.get_mut(index).expect("lane write index is outside destination");
+            let slot = data
+                .get_mut(index)
+                .expect("lane write index is outside destination");
             *slot = value;
         }
     }
@@ -3341,7 +3341,11 @@ impl Tensor<f32> {
     pub fn neg(&self) -> Result<Tensor<f32>, &'static str> {
         let read = self.logical_read()?;
         Ok(Tensor::from_contiguous(
-            read.as_slice().iter().copied().map(|value| -value).collect(),
+            read.as_slice()
+                .iter()
+                .copied()
+                .map(|value| -value)
+                .collect(),
             self.shape.clone(),
         ))
     }

@@ -90,13 +90,15 @@ members = [
     "emitters-rs/metal",
     "emitters-rs/python",
     "emitters-rs/rust",
+    "emitters-rs/rust/runtime/rust",
     "emitters-rs/swift",
     "emitters-rs/ts",
+    # Stage-2 generated Rust libraries compiled from pure-Faber `emitters/*`.
+    "emitters-gen/fortran",
+    "emitters-gen/haskell",
+    "emitters-gen/wgsl",
 ]
-exclude = [
-    # Standalone workspace for generated-Rust runtime carriers (package name `faber`).
-    "emitters-rs/rust/runtime/rust",
-]
+exclude = []
 resolver = "2"
 
 # Default members are the Cranelift path, not the whole workspace. Derive the

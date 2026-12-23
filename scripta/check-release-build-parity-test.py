@@ -24,7 +24,7 @@ class CheckReleaseBuildParity(unittest.TestCase):
     def test_each_target_build_keeps_release_features(self):
         recipe = RECIPE.read_text(encoding="utf-8")
         self.assertEqual(PARITY.recipe_build_problems(recipe), [])
-        features = "--features prebuilt-clif-runtime"
+        features = "--features all-emitters,prebuilt-clif-runtime"
         for occurrence, command in ((0, "zigbuild"), (1, "build")):
             start = recipe.index(features)
             if occurrence:
@@ -73,6 +73,8 @@ class CheckReleaseBuildParity(unittest.TestCase):
                 "triple=\nprev=\n"
                 'for arg in "$@"; do [ "$prev" = --target ] && triple="$arg"; prev="$arg"; done\n'
                 'mkdir -p "$CARGO_TARGET_DIR/$triple/release"\n'
+                'printf \'#!/bin/sh\\necho "faber fake"\\n\' > "$CARGO_TARGET_DIR/$triple/release/faber-stage1"\n'
+                'chmod +x "$CARGO_TARGET_DIR/$triple/release/faber-stage1"\n'
                 'printf \'#!/bin/sh\\necho "faber fake"\\n\' > "$CARGO_TARGET_DIR/$triple/release/faber-all"\n'
                 'chmod +x "$CARGO_TARGET_DIR/$triple/release/faber-all"\n'
                 "exit 0\n",

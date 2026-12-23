@@ -65,7 +65,7 @@ def recipe_build_problems(recipe: str) -> list[str]:
         )
         if not match:
             problems.append(f"{RECIPE.name}: missing release cargo {command}")
-        elif "--features prebuilt-clif-runtime" not in match.group():
+        elif "--features all-emitters,prebuilt-clif-runtime" not in match.group():
             problems.append(f"{RECIPE.name}: cargo {command} must use the release features")
     return problems
 
@@ -243,7 +243,8 @@ def failures() -> list[str]:
         'cargo build --locked --release -p faber-bundle --bin faber-all',
         # Linux release builds link against an old glibc through cargo-zigbuild (2026-11-24).
         'cargo zigbuild --locked --release -p faber-bundle --bin faber-all',
-        "prebuilt-clif-runtime",
+        "scripta/generate-fab-emitters",
+        "all-emitters,prebuilt-clif-runtime",
         'export SOURCE_DATE_EPOCH',
         "scripta/scan-release-leakage",
         "scripta/assemble-dev-kit",

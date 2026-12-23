@@ -6,7 +6,10 @@ use faber::Ascii;
 fn as_bytes_borrows_initialized_prefixes_without_copy() {
     let empty = Ascii::new("");
     assert_eq!(empty.as_bytes(), b"");
-    assert_eq!(empty.as_bytes().as_ptr(), empty.as_ref().as_bytes().as_ptr());
+    assert_eq!(
+        empty.as_bytes().as_ptr(),
+        empty.as_ref().as_bytes().as_ptr()
+    );
 
     let inline = Ascii::new("hello");
     assert_eq!(inline.as_bytes(), b"hello");

@@ -95,7 +95,14 @@ pub fn run_host<T, F>(
     {
         let chunks = HOST_FORCED_CHUNKS.load(std::sync::atomic::Ordering::Relaxed);
         if chunks != 0 {
-            run_host_inner(lanes, workers, min_parallel_lanes, output, &chunk_fn, Some(chunks));
+            run_host_inner(
+                lanes,
+                workers,
+                min_parallel_lanes,
+                output,
+                &chunk_fn,
+                Some(chunks),
+            );
             return;
         }
     }
@@ -419,7 +426,9 @@ pub enum TensorLaneLaunchError<T, E> {
         error: E,
         writes: Vec<Vec<TensorWrite<T>>>,
     },
-    Overlap { message: String },
+    Overlap {
+        message: String,
+    },
 }
 
 /// Parallel lane access over launch-start snapshots. Stores are appended to
@@ -440,7 +449,13 @@ impl<'a, T: Clone> LaneAccess<'a, T> {
         writes: &'a mut Vec<TensorWrite<T>>,
         buffer: u64,
     ) -> Self {
-        Self { source, destination, shape, writes, buffer }
+        Self {
+            source,
+            destination,
+            shape,
+            writes,
+            buffer,
+        }
     }
 
     #[must_use]
@@ -484,7 +499,9 @@ impl<'a, T: Clone> LaneAccess<'a, T> {
     pub fn source_get_lane_offset(&self, indices: &[i64], offset: i64) -> T {
         let mut adjusted = indices.to_vec();
         let coordinate = adjusted.first_mut().expect("lane rank is nonzero");
-        *coordinate = coordinate.checked_add(offset).expect("lane offset overflow");
+        *coordinate = coordinate
+            .checked_add(offset)
+            .expect("lane offset overflow");
         self.source_get_lane(&adjusted)
     }
 
@@ -497,19 +514,30 @@ impl<'a, T: Clone> LaneAccess<'a, T> {
     pub fn source_get_lane_axis_offset(&self, indices: &[i64], axis: usize, offset: i64) -> T {
         let mut adjusted = indices.to_vec();
         let coordinate = adjusted.get_mut(axis).expect("lane axis is in range");
-        *coordinate = coordinate.checked_add(offset).expect("lane offset overflow");
+        *coordinate = coordinate
+            .checked_add(offset)
+            .expect("lane offset overflow");
         self.source_get_lane(&adjusted)
     }
 }
 
 fn typed_lane_offset(indices: &[i64], shape: &[usize]) -> usize {
-    assert_eq!(indices.len(), shape.len(), "tensor lane index rank mismatch");
-    indices.iter().zip(shape).fold(0_usize, |offset, (&index, &extent)| {
-        let index = usize::try_from(index).expect("tensor lane index is negative");
-        assert!(index < extent, "tensor lane index outside the launch shape");
-        offset.checked_mul(extent).and_then(|base| base.checked_add(index))
-            .expect("tensor lane offset overflow")
-    })
+    assert_eq!(
+        indices.len(),
+        shape.len(),
+        "tensor lane index rank mismatch"
+    );
+    indices
+        .iter()
+        .zip(shape)
+        .fold(0_usize, |offset, (&index, &extent)| {
+            let index = usize::try_from(index).expect("tensor lane index is negative");
+            assert!(index < extent, "tensor lane index outside the launch shape");
+            offset
+                .checked_mul(extent)
+                .and_then(|base| base.checked_add(index))
+                .expect("tensor lane offset overflow")
+        })
 }
 
 /// Run typed lane bodies with the same contiguous chunk and prefix-fault rules
@@ -540,31 +568,70 @@ where
         return Ok(Vec::new());
     }
     let pool = lane_pool(workers);
-    let mut chunks = pool.install(|| ranges.par_iter().map(|range| {
-        let mut writes = Vec::with_capacity(range.len());
-        for lane in range.clone() {
-            if let TensorLaneResult::Fault { error } = body(lane, snapshot, &mut writes) {
-                return ChunkResult { writes, fault: Some((lane, error)) };
-            }
-        }
-        ChunkResult { writes, fault: None }
-    }).collect::<Vec<_>>());
+    let mut chunks = pool.install(|| {
+        ranges
+            .par_iter()
+            .map(|range| {
+                let mut writes = Vec::with_capacity(range.len());
+                for lane in range.clone() {
+                    if let TensorLaneResult::Fault { error } = body(lane, snapshot, &mut writes) {
+                        return ChunkResult {
+                            writes,
+                            fault: Some((lane, error)),
+                        };
+                    }
+                }
+                ChunkResult {
+                    writes,
+                    fault: None,
+                }
+            })
+            .collect::<Vec<_>>()
+    });
 
     if let Some(fault_chunk) = chunks.iter().position(|chunk| chunk.fault.is_some()) {
-        let (lane, error) = chunks[fault_chunk].fault.take().expect("fault chunk exists");
-        let writes = chunks.into_iter().take(fault_chunk + 1).map(|chunk| chunk.writes).collect();
-        return Err(TensorLaneLaunchError::Fault { lane, error, writes });
+        let (lane, error) = chunks[fault_chunk]
+            .fault
+            .take()
+            .expect("fault chunk exists");
+        let writes = chunks
+            .into_iter()
+            .take(fault_chunk + 1)
+            .map(|chunk| chunk.writes)
+            .collect();
+        return Err(TensorLaneLaunchError::Fault {
+            lane,
+            error,
+            writes,
+        });
     }
-    let writes = chunks.into_iter().map(|chunk| chunk.writes).collect::<Vec<_>>();
+    let writes = chunks
+        .into_iter()
+        .map(|chunk| chunk.writes)
+        .collect::<Vec<_>>();
     let size = std::mem::size_of::<T>();
-    let spans = writes.iter().map(|chunk| chunk.iter().map(|write| {
-        let start = write.index.saturating_mul(size);
-        ByteSpan { buffer: write.buffer, start, end: start.saturating_add(size) }
-    }).collect::<Vec<_>>()).collect::<Vec<_>>();
+    let spans = writes
+        .iter()
+        .map(|chunk| {
+            chunk
+                .iter()
+                .map(|write| {
+                    let start = write.index.saturating_mul(size);
+                    ByteSpan {
+                        buffer: write.buffer,
+                        start,
+                        end: start.saturating_add(size),
+                    }
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
     if let Some((buffer, start, end, first, second)) = find_overlap(&spans) {
-        return Err(TensorLaneLaunchError::Overlap { message: format!(
-            "buffer {buffer}: chunks {first} and {second} both write bytes {start}..{end} (lanes must write disjoint ranges)"
-        ) });
+        return Err(TensorLaneLaunchError::Overlap {
+            message: format!(
+                "buffer {buffer}: chunks {first} and {second} both write bytes {start}..{end} (lanes must write disjoint ranges)"
+            ),
+        });
     }
     Ok(writes)
 }
@@ -590,7 +657,9 @@ fn byte_span(write: &LaneWrite) -> ByteSpan {
 pub(super) fn lane_pool(workers: usize) -> Arc<rayon::ThreadPool> {
     let workers = workers.max(1);
     let pools = LANE_POOLS.get_or_init(|| Mutex::new(BTreeMap::new()));
-    let mut pools = pools.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut pools = pools
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(pool) = pools.get(&workers) {
         return Arc::clone(pool);
     }

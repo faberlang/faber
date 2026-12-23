@@ -29,6 +29,9 @@ faber-emit-python = { path = "../../emitters-rs/python", optional = true }
 faber-emit-rust = { path = "../../emitters-rs/rust", optional = true }
 faber-emit-swift = { path = "../../emitters-rs/swift", optional = true }
 faber-emit-ts = { path = "../../emitters-rs/ts", optional = true }
+faber-gen-fortran = { path = "../../emitters-gen/fortran", optional = true }
+faber-gen-haskell = { path = "../../emitters-gen/haskell", optional = true }
+faber-gen-wgsl = { path = "../../emitters-gen/wgsl", optional = true }
 
 [features]
 default = ["all-rs-emitters"]
@@ -45,6 +48,9 @@ emit-python = ["dep:faber-emit-python"]
 emit-rust = ["dep:faber-emit-rust"]
 emit-swift = ["dep:faber-emit-swift"]
 emit-ts = ["dep:faber-emit-ts"]
+emit-fortran = ["dep:faber-gen-fortran"]
+emit-haskell = ["dep:faber-gen-haskell"]
+emit-wgsl = ["dep:faber-gen-wgsl"]
 all-rs-emitters = [
     "emit-amd",
     "emit-c",
@@ -57,6 +63,12 @@ all-rs-emitters = [
     "emit-swift",
     "emit-ts",
 ]
+all-fab-emitters = [
+    "emit-fortran",
+    "emit-haskell",
+    "emit-wgsl",
+]
+all-emitters = ["all-rs-emitters", "all-fab-emitters"]
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }

@@ -224,6 +224,9 @@ impl Trap {
 /// process except inside an [`isolated`] scope. A library or test never calls
 /// it.
 pub fn exit_on_trap() {
+    if ISOLATED.with(|depth| depth.get() > 0) {
+        return;
+    }
     EXIT_ON_TRAP.store(true, Ordering::Relaxed);
 }
 

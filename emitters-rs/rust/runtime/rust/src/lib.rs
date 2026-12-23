@@ -21,6 +21,7 @@ pub mod format;
 pub mod frame;
 pub mod r#gen;
 pub mod heap;
+pub mod in_process;
 pub mod inf;
 pub mod instans;
 pub mod integer_map;
@@ -91,6 +92,10 @@ pub use textus_bounded::{TextusN, TextusNOverflow};
 pub use trap::Trap;
 pub use valor::{FromValor, Tabula, Valor};
 pub use zero::FaberZero;
+
+#[cfg(test)]
+#[path = "in_process_test.rs"]
+mod in_process_test;
 
 #[cfg(test)]
 #[path = "tensor_packed_test.rs"]

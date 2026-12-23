@@ -63,23 +63,32 @@ fn main() {
     write(&out_dir.join("runtime_embedded.rs"), &table);
 }
 
-/// The runtime's manifest with `faber-leaf` pointed at the embedded tree layout.
+/// The runtime's manifest with `name = "faber"`, standalone `[workspace]`, and
+/// `faber-leaf` pointed at the embedded tree layout.
 fn path_dependency_manifest(root: &Path) -> String {
     let runtime = fs::read_to_string(root.join(RUNTIME_MANIFEST))
         .unwrap_or_else(|err| panic!("read {RUNTIME_MANIFEST}: {err}"));
-    let mut replaced = false;
-    let mut out = String::with_capacity(runtime.len());
+    let mut replaced_leaf = false;
+    let mut replaced_name = false;
+    let mut out = String::with_capacity(runtime.len() + 32);
     for line in runtime.lines() {
-        if line.starts_with("faber-leaf = ") {
+        if line == r#"name = "faber-rt-rust""# && !replaced_name {
+            out.push_str("name = \"faber\"\n");
+            replaced_name = true;
+        } else if line.starts_with("faber-leaf = ") {
             out.push_str(EMBEDDED_LEAF_LINE);
-            replaced = true;
+            out.push('\n');
+            replaced_leaf = true;
         } else {
             out.push_str(line);
+            out.push('\n');
         }
-        out.push('\n');
+    }
+    if !out.contains("\n[workspace]\n") {
+        out.push_str("\n[workspace]\n");
     }
     assert!(
-        replaced,
+        replaced_leaf,
         "{RUNTIME_MANIFEST} must declare a `faber-leaf = ...` dependency"
     );
     out

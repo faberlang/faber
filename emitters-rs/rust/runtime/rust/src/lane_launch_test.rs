@@ -91,7 +91,10 @@ fn host_lane_probe_dispatch_resumes_lowest_global_panic() {
         });
     }))
     .expect_err("dispatched chunks panic");
-    assert_eq!(panic.downcast_ref::<&str>(), Some(&"lowest-dispatched-panic"));
+    assert_eq!(
+        panic.downcast_ref::<&str>(),
+        Some(&"lowest-dispatched-panic")
+    );
 }
 
 #[test]
@@ -270,8 +273,10 @@ fn lane_launch_typed_overlap_uses_byte_offsets() {
         });
         lane_launch::TensorLaneResult::<()>::Complete
     });
-    assert!(matches!(result, Err(lane_launch::TensorLaneLaunchError::Overlap { message })
-        if message == "buffer 9: chunks 0 and 1 both write bytes 0..4 (lanes must write disjoint ranges)"));
+    assert!(
+        matches!(result, Err(lane_launch::TensorLaneLaunchError::Overlap { message })
+        if message == "buffer 9: chunks 0 and 1 both write bytes 0..4 (lanes must write disjoint ranges)")
+    );
 }
 
 #[test]
@@ -317,14 +322,23 @@ fn lane_launch_results_match_at_all_worker_counts() {
                 bytes: vec![snapshot[lane].wrapping_add(snapshot[(lane + lanes - 1) % lanes])],
             })
             .collect::<Vec<_>>();
-        assert_eq!(output, expected, "snapshot values at worker count {workers}");
+        assert_eq!(
+            output, expected,
+            "snapshot values at worker count {workers}"
+        );
         // Publishing each write immediately and reading the previous live lane
         // would cascade, unlike the launch-start snapshot above.
         let mut live = snapshot.clone();
         for lane in 0..lanes {
             live[lane] = live[lane].wrapping_add(live[(lane + lanes - 1) % lanes]);
         }
-        assert_ne!(output.iter().map(|write| write.bytes[0]).collect::<Vec<_>>(), live);
+        assert_ne!(
+            output
+                .iter()
+                .map(|write| write.bytes[0])
+                .collect::<Vec<_>>(),
+            live
+        );
         if let Some(reference) = &reference {
             assert_eq!(&output, reference, "worker count {workers}");
         } else {
@@ -345,28 +359,30 @@ fn lane_launch_typed_destination_neighbour_reads_use_the_launch_start_snapshot()
         .collect::<Vec<_>>();
     let mut reference = None;
     for workers in 1..=16 {
-        let chunks = lane_launch::run_typed(lanes, workers, &initial, |lane, launch_start, writes| {
-            let shape = [lanes];
-            {
-                let mut access = lane_launch::LaneAccess::new(
-                    launch_start,
-                    launch_start,
-                    &shape,
-                    writes,
-                    1u64,
-                );
-                let value = access.destination_get_lane(&[i64::try_from(lane).expect("lane fits")]);
-                let neighbour = (lane + 1) % lanes;
-                let next = access
-                    .destination_get_lane(&[i64::try_from(neighbour).expect("lane fits")]);
-                access.destination_set_lane(
-                    &[i64::try_from(lane).expect("lane fits")],
-                    value + next,
-                );
-            }
-            lane_launch::TensorLaneResult::<()>::Complete
-        })
-        .expect("disjoint writes succeed");
+        let chunks =
+            lane_launch::run_typed(lanes, workers, &initial, |lane, launch_start, writes| {
+                let shape = [lanes];
+                {
+                    let mut access = lane_launch::LaneAccess::new(
+                        launch_start,
+                        launch_start,
+                        &shape,
+                        writes,
+                        1u64,
+                    );
+                    let value =
+                        access.destination_get_lane(&[i64::try_from(lane).expect("lane fits")]);
+                    let neighbour = (lane + 1) % lanes;
+                    let next = access
+                        .destination_get_lane(&[i64::try_from(neighbour).expect("lane fits")]);
+                    access.destination_set_lane(
+                        &[i64::try_from(lane).expect("lane fits")],
+                        value + next,
+                    );
+                }
+                lane_launch::TensorLaneResult::<()>::Complete
+            })
+            .expect("disjoint writes succeed");
         let published = chunks
             .into_iter()
             .flatten()
@@ -386,7 +402,10 @@ fn lane_launch_typed_destination_neighbour_reads_use_the_launch_start_snapshot()
             live[lane] = live[lane] + live[(lane + 1) % lanes];
         }
         assert_ne!(
-            published.iter().map(|(_, value)| *value).collect::<Vec<_>>(),
+            published
+                .iter()
+                .map(|(_, value)| *value)
+                .collect::<Vec<_>>(),
             live
         );
         if let Some(reference) = &reference {

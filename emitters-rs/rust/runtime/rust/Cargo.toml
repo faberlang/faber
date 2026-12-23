@@ -1,17 +1,15 @@
 [package]
-name = "faber"
+name = "faber-rt-rust"
 version = "0.1.0"
 edition = "2024"
 description = "Faber language runtime types for generated Rust"
 license = "MIT OR Apache-2.0"
 
-# Public generated-Rust carriers, embedded in the `faber-emit-rust` plugin. Package name and
-# lib target are both `faber`, so generated `use faber::…` and the dependency
-# key stay aligned.
-#
-# This package is a standalone workspace root, so it builds and tests apart from
-# the emitter.
-[workspace]
+# Public generated-Rust carriers, embedded in the `faber-emit-rust` plugin and linked directly
+# into the root workspace for in-process pure-Faber emitters (`faber-emit-fab`). Package name is
+# `faber-rt-rust` in the root workspace to avoid colliding with `crates/faber`, while `[lib] name`
+# remains `faber` and `emitters-rs/rust/build.rs` rewrites the embedded manifest back to
+# `name = "faber"` + `[workspace]` for standalone external projects.
 
 [lints.clippy]
 pedantic = "deny"

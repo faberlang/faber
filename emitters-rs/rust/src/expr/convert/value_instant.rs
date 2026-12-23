@@ -301,8 +301,11 @@ fn value_scalar_extract_plan(
     match target_ty {
         Type::Primitive(Primitive::None) => Some(("()", "value to none conversion failed", None)),
         Type::Primitive(Primitive::Bool) => Some(("bool", "value to bool conversion failed", None)),
-        Type::Primitive(Primitive::Int) => {
+        Type::Primitive(Primitive::Int | Primitive::Signed) => {
             Some(("i64", "value to integer conversion failed", None))
+        }
+        Type::Primitive(Primitive::Unsigned) => {
+            Some(("u64", "value to integer conversion failed", None))
         }
         Type::Primitive(Primitive::Float) => {
             Some(("f64", "value to float conversion failed", None))

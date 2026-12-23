@@ -95,7 +95,7 @@ fn send_reply(responses: &ResponseSender, reply: Reply) -> Result<(), DispatchEr
 /// (which locks the sermo per frame through `ResponseSender::send`) and the
 /// inline pure-read path (which pushes under the held sermo lock), so both
 /// paths carry one reply encoding and cannot drift apart.
-fn deliver_reply(reply: Reply, mut send: impl FnMut(FrameStatus, Valor)) {
+pub(crate) fn deliver_reply(reply: Reply, mut send: impl FnMut(FrameStatus, Valor)) {
     let terminal = FrameStatus::Done;
     match reply {
         Reply::Unit => send(terminal, Valor::Nihil),
@@ -356,13 +356,17 @@ impl DbCleanup {
                     && !cleanup_refused(&error)
                 {
                     close_database_handle(connection);
-                    crate::stdout::eprintln(format_args!("database cancellation cleanup failed: {error}"));
+                    crate::stdout::eprintln(format_args!(
+                        "database cancellation cleanup failed: {error}"
+                    ));
                 }
             }),
         );
         if let Err(error) = result {
             close_database_handle(connection);
-            crate::stdout::eprintln(format_args!("database cancellation cleanup failed: {error}"));
+            crate::stdout::eprintln(format_args!(
+                "database cancellation cleanup failed: {error}"
+            ));
         }
     }
 }
@@ -431,7 +435,9 @@ fn close_database_handle(handle: i64) {
             .database_fault()
             .is_some_and(|fault| fault.kind == "Closed")
     {
-        crate::stdout::eprintln(format_args!("database cancellation cleanup failed: {error}"));
+        crate::stdout::eprintln(format_args!(
+            "database cancellation cleanup failed: {error}"
+        ));
     }
 }
 
@@ -503,7 +509,7 @@ fn db_tagged_blob(fields: &crate::Tabula) -> Result<Arg, String> {
     Ok(Arg::Bytes(bytes))
 }
 
-fn opener_args(opener: &Valor) -> Vec<Arg> {
+pub(crate) fn opener_args(opener: &Valor) -> Vec<Arg> {
     match opener {
         Valor::Lista(items) => items.iter().filter_map(valor_to_arg).collect(),
         Valor::Nihil => Vec::new(),

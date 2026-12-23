@@ -712,6 +712,9 @@ dependencies = [
  "faber-emit-swift",
  "faber-emit-ts",
  "faber-emitter-api",
+ "faber-gen-fortran",
+ "faber-gen-haskell",
+ "faber-gen-wgsl",
 ]
 
 [[package]]
@@ -996,6 +999,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "faber-gen-fortran"
+version = "1.42.0"
+dependencies = [
+ "faber-emitter-api",
+ "faber-rt-rust",
+]
+
+[[package]]
+name = "faber-gen-haskell"
+version = "1.42.0"
+dependencies = [
+ "faber-emitter-api",
+ "faber-rt-rust",
+]
+
+[[package]]
+name = "faber-gen-wgsl"
+version = "1.42.0"
+dependencies = [
+ "faber-emitter-api",
+ "faber-rt-rust",
+]
+
+[[package]]
 name = "faber-host-clif"
 version = "0.84.0"
 dependencies = [
@@ -1025,6 +1052,18 @@ dependencies = [
 [[package]]
 name = "faber-rt-core"
 version = "0.1.0"
+
+[[package]]
+name = "faber-rt-rust"
+version = "0.1.0"
+dependencies = [
+ "faber-leaf",
+ "libm",
+ "rayon",
+ "regex",
+ "regex-syntax",
+ "tokio",
+]
 
 [[package]]
 name = "fallible-iterator"
@@ -1559,6 +1598,12 @@ dependencies = [
  "base64",
  "serde_core",
 ]
+
+[[package]]
+name = "pin-project-lite"
+version = "0.2.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
@@ -2947,6 +2992,15 @@ name = "tinyvec"
 version = "1.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
+name = "tokio"
+version = "1.55.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
+dependencies = [
+ "pin-project-lite",
+]
 
 [[package]]
 name = "toml"

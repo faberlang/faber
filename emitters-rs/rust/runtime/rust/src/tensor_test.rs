@@ -1,18 +1,17 @@
 use super::{
     ERR_BROADCAST_SHAPE, ERR_CRUX_ENTROPIA_EMPTY_TENSOR, ERR_CRUX_ENTROPIA_NON_FINITE_INPUT,
-    ERR_CRUX_ENTROPIA_SHAPE_MISMATCH, ERR_CRUX_ENTROPIA_TARGET_NON_FINITE,
-    ERR_CRUX_ENTROPIA_TARGET_RANGE, ERR_CRUX_ENTROPIA_RANK, ERR_DIVIDE_NON_FINITE_INPUT,
-    ERR_DIVIDE_NON_FINITE_RESULT,
+    ERR_CRUX_ENTROPIA_RANK, ERR_CRUX_ENTROPIA_SHAPE_MISMATCH, ERR_CRUX_ENTROPIA_TARGET_NON_FINITE,
+    ERR_CRUX_ENTROPIA_TARGET_RANGE, ERR_DIVIDE_NON_FINITE_INPUT, ERR_DIVIDE_NON_FINITE_RESULT,
     ERR_DIVIDE_ZERO_DENOMINATOR, ERR_ELEMENT_COUNT_OVERFLOW, ERR_EXP_NON_FINITE_INPUT,
-    ERR_EXP_OVERFLOW, ERR_FORMA_LAYOUT_NOT_VIEWABLE, ERR_GELU_NON_FINITE_INPUT,
-    ERR_INDEX_OUT_OF_BOUNDS, ERR_INVALID_SLICE_RANGE, ERR_LOG_NON_FINITE_INPUT,
-    ERR_LOG_NON_POSITIVE_INPUT, ERR_LAYERNORM_AXIS_OUT_OF_RANGE,
-    ERR_LAYERNORM_BETA_NON_FINITE, ERR_LAYERNORM_BETA_SHAPE_MISMATCH, ERR_LAYERNORM_EMPTY_TENSOR,
-    ERR_LAYERNORM_EPSILON_INVALID, ERR_LAYERNORM_GAMMA_NON_FINITE,
-    ERR_LAYERNORM_GAMMA_SHAPE_MISMATCH, ERR_LAYERNORM_NON_FINITE_INPUT,
-    ERR_LAYERNORM_RANK_TOO_HIGH, ERR_MATMUL_ARGUMENT_RANK, ERR_MATMUL_BATCH_DIMENSION,
+    ERR_EXP_OVERFLOW, ERR_FORMA_LAYOUT_NOT_VIEWABLE, ERR_GATHER_ID_RANGE, ERR_GATHER_RECEIVER_RANK,
+    ERR_GELU_NON_FINITE_INPUT, ERR_INDEX_OUT_OF_BOUNDS, ERR_INVALID_SLICE_RANGE,
+    ERR_LAYERNORM_AXIS_OUT_OF_RANGE, ERR_LAYERNORM_BETA_NON_FINITE,
+    ERR_LAYERNORM_BETA_SHAPE_MISMATCH, ERR_LAYERNORM_EMPTY_TENSOR, ERR_LAYERNORM_EPSILON_INVALID,
+    ERR_LAYERNORM_GAMMA_NON_FINITE, ERR_LAYERNORM_GAMMA_SHAPE_MISMATCH,
+    ERR_LAYERNORM_NON_FINITE_INPUT, ERR_LAYERNORM_RANK_TOO_HIGH, ERR_LOG_NON_FINITE_INPUT,
+    ERR_LOG_NON_POSITIVE_INPUT, ERR_MATMUL_ARGUMENT_RANK, ERR_MATMUL_BATCH_DIMENSION,
     ERR_MATMUL_INNER_DIMENSION, ERR_MATMUL_RECEIVER_RANK, ERR_NEGATIVE_INDEX, ERR_NEGATIVE_SLICE,
-    ERR_GATHER_ID_RANGE, ERR_GATHER_RECEIVER_RANK, ERR_PERMUTE_AXIS_OUT_OF_RANGE, ERR_PERMUTE_DUPLICATE_AXIS, ERR_PERMUTE_NEGATIVE_AXIS,
+    ERR_PERMUTE_AXIS_OUT_OF_RANGE, ERR_PERMUTE_DUPLICATE_AXIS, ERR_PERMUTE_NEGATIVE_AXIS,
     ERR_PERMUTE_RANK, ERR_RELU_NON_FINITE_INPUT, ERR_SECTIO_INVALID_SLICE_BOUNDS,
     ERR_SOFTMAX_EMPTY_TENSOR, ERR_SOFTMAX_NON_FINITE_INPUT, ERR_SOFTMAX_RANK,
     ERR_SQRT_NEGATIVE_INPUT, ERR_SQRT_NON_FINITE_INPUT, ERR_TENSOR_COALESCE_REQUIRES_OPTIONAL,
@@ -3487,8 +3486,16 @@ fn crux_entropia_combines_tails_below_f32_range() {
     assert_eq!(logits.crux_entropia(&targets).unwrap(), expected);
 
     // A masked row contributes nothing, but remains in the batch divisor.
-    let logits = Tensor::structa(vec![0.0_f32, -104.0, -104.0, -104.0, -104.0].repeat(2), &[2, 5]).unwrap();
-    let targets = Tensor::structa(vec![1.0_f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], &[2, 5]).unwrap();
+    let logits = Tensor::structa(
+        vec![0.0_f32, -104.0, -104.0, -104.0, -104.0].repeat(2),
+        &[2, 5],
+    )
+    .unwrap();
+    let targets = Tensor::structa(
+        vec![1.0_f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        &[2, 5],
+    )
+    .unwrap();
     let expected = ((4.0 * (-104.0_f64).exp()).ln_1p() / 2.0) as f32;
     assert_eq!(expected.to_bits(), 1);
     assert_eq!(logits.crux_entropia(&targets).unwrap(), expected);
@@ -3513,8 +3520,12 @@ fn crux_entropia_batch_mean_avoids_overflow() {
     let logits = Tensor::structa(
         vec![f32::MAX, -f32::MAX, f32::MAX, f32::MAX, -f32::MAX, f32::MAX],
         &[2, 3],
-    ).unwrap();
-    for targets in [vec![0.5, 0.5, 0.0, 0.5, 0.5, 0.0], vec![0.0, 1.0, 0.0, 1.0, 0.0, 0.0]] {
+    )
+    .unwrap();
+    for targets in [
+        vec![0.5, 0.5, 0.0, 0.5, 0.5, 0.0],
+        vec![0.0, 1.0, 0.0, 1.0, 0.0, 0.0],
+    ] {
         let targets = Tensor::structa(targets, &[2, 3]).unwrap();
         assert_eq!(logits.crux_entropia(&targets).unwrap(), f32::MAX);
     }
@@ -3911,10 +3922,7 @@ fn accipe_checked_reads_in_range_and_reports_the_text_error_otherwise() {
     let mut tensor = Tensor::<f32>::crea(&[3], 0.0).unwrap();
     tensor.index_set(&[1], 7.5);
     assert_eq!(tensor.accipe_checked(&[1]), Ok(Some(7.5)));
-    assert_eq!(
-        tensor.accipe_checked(&[3]),
-        Err("tensor get invalid index")
-    );
+    assert_eq!(tensor.accipe_checked(&[3]), Err("tensor get invalid index"));
     assert_eq!(
         tensor.accipe_checked(&[-1]),
         Err("tensor get invalid index")
@@ -4558,8 +4566,8 @@ fn write_values_from_an_overlapping_transpose_snapshots_before_writing() {
 fn write_values_into_a_strided_destination_from_a_view_source() {
     // Snapshot path (strided view source) into a strided destination: offsets
     // are validated before the first write and the backing holds the strides.
-    let source_backing = Tensor::structa(vec![1.0_f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], &[8])
-        .unwrap();
+    let source_backing =
+        Tensor::structa(vec![1.0_f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], &[8]).unwrap();
     let source = source_backing.sectio_strided(0, 8, 2).unwrap();
     let dest_backing = Tensor::structa(vec![0.0_f32; 8], &[8]).unwrap();
     let mut dest = dest_backing.sectio_strided(0, 8, 2).unwrap();
@@ -4726,7 +4734,9 @@ fn read_view_operand(base: &Tensor<f32>, name: &str) -> Tensor<f32> {
         "standard" => base.clone(),
         "transpose" => base.transpose_rank2().unwrap(),
         // Truncated section: the first half of axis zero, an offset view.
-        "section" => base.sectio(0, i64::try_from(base.shape[0]).expect("rows") / 2).unwrap(),
+        "section" => base
+            .sectio(0, i64::try_from(base.shape[0]).expect("rows") / 2)
+            .unwrap(),
         "shifted-edge" => base
             .shift(&[0, 1])
             .unwrap()
@@ -4751,23 +4761,55 @@ fn gather_write_and_lifts_agree_on_logical_view_values() {
         let mut dest = Tensor::structa(vec![0.0_f32; expected.len()], &shape).unwrap();
         dest.write_values(&source).unwrap();
         assert_eq!(dest.planata().unwrap(), expected, "write {view}");
-        let converted = source.convert_elements(f64::from).unwrap().planata().unwrap();
-        assert_eq!(converted, expected.iter().copied().map(f64::from).collect::<Vec<_>>(), "convert {view}");
-        for result in [source.lift_with(&other, |a, b| a + b), other.lift_with(&source, |a, b| a + b)] {
-            assert_eq!(result.unwrap().planata().unwrap(), expected.iter().map(|v| v + 10.0).collect::<Vec<_>>(), "lift {view}");
+        let converted = source
+            .convert_elements(f64::from)
+            .unwrap()
+            .planata()
+            .unwrap();
+        assert_eq!(
+            converted,
+            expected.iter().copied().map(f64::from).collect::<Vec<_>>(),
+            "convert {view}"
+        );
+        for result in [
+            source.lift_with(&other, |a, b| a + b),
+            other.lift_with(&source, |a, b| a + b),
+        ] {
+            assert_eq!(
+                result.unwrap().planata().unwrap(),
+                expected.iter().map(|v| v + 10.0).collect::<Vec<_>>(),
+                "lift {view}"
+            );
         }
         for result in [
             source.lift_with3(&other, &other, |a, b, c| a + b + c),
             other.lift_with3(&source, &other, |a, b, c| a + b + c),
             other.lift_with3(&other, &source, |a, b, c| a + b + c),
         ] {
-            assert_eq!(result.unwrap().planata().unwrap(), expected.iter().map(|v| v + 20.0).collect::<Vec<_>>(), "lift3 {view}");
+            assert_eq!(
+                result.unwrap().planata().unwrap(),
+                expected.iter().map(|v| v + 20.0).collect::<Vec<_>>(),
+                "lift3 {view}"
+            );
         }
         let width = usize::try_from(shape[1]).unwrap();
         let rows = usize::try_from(shape[0]).unwrap();
-        let picked = source.gather(&[i64::try_from(rows - 1).unwrap(), 0]).unwrap();
-        assert_eq!(picked.planata().unwrap(), [expected[(rows - 1) * width..].to_vec(), expected[..width].to_vec()].concat(), "gather {view}");
-        assert_eq!(source.gather(&[i64::try_from(rows).unwrap()]).unwrap_err(), ERR_GATHER_ID_RANGE);
+        let picked = source
+            .gather(&[i64::try_from(rows - 1).unwrap(), 0])
+            .unwrap();
+        assert_eq!(
+            picked.planata().unwrap(),
+            [
+                expected[(rows - 1) * width..].to_vec(),
+                expected[..width].to_vec()
+            ]
+            .concat(),
+            "gather {view}"
+        );
+        assert_eq!(
+            source.gather(&[i64::try_from(rows).unwrap()]).unwrap_err(),
+            ERR_GATHER_ID_RANGE
+        );
     }
 }
 
@@ -4777,11 +4819,23 @@ fn logical_view_operations_reject_unresolved_edges_in_each_operand() {
     let unresolved = base.shift(&[0, 1]).unwrap();
     let other = Tensor::structa(vec![10.0_f32; 6], &[2, 3]).unwrap();
     let mut destination = Tensor::structa(vec![0.0_f32; 6], &[2, 3]).unwrap();
-    assert_eq!(destination.write_values(&unresolved).unwrap_err(), ERR_TENSOR_EDGE_UNRESOLVED_READ);
+    assert_eq!(
+        destination.write_values(&unresolved).unwrap_err(),
+        ERR_TENSOR_EDGE_UNRESOLVED_READ
+    );
     assert_eq!(destination.planata().unwrap(), vec![0.0; 6]);
-    assert_eq!(unresolved.gather(&[0]).unwrap_err(), ERR_TENSOR_EDGE_UNRESOLVED_READ);
-    assert_eq!(unresolved.convert_elements(f64::from).unwrap_err(), ERR_TENSOR_EDGE_UNRESOLVED_READ);
-    for result in [unresolved.lift_with(&other, |a, b| a + b), other.lift_with(&unresolved, |a, b| a + b)] {
+    assert_eq!(
+        unresolved.gather(&[0]).unwrap_err(),
+        ERR_TENSOR_EDGE_UNRESOLVED_READ
+    );
+    assert_eq!(
+        unresolved.convert_elements(f64::from).unwrap_err(),
+        ERR_TENSOR_EDGE_UNRESOLVED_READ
+    );
+    for result in [
+        unresolved.lift_with(&other, |a, b| a + b),
+        other.lift_with(&unresolved, |a, b| a + b),
+    ] {
         assert_eq!(result.unwrap_err(), ERR_TENSOR_EDGE_UNRESOLVED_READ);
     }
     for result in [
@@ -4792,8 +4846,18 @@ fn logical_view_operations_reject_unresolved_edges_in_each_operand() {
         assert_eq!(result.unwrap_err(), ERR_TENSOR_EDGE_UNRESOLVED_READ);
     }
     let wrong_shape = Tensor::structa(vec![0.0_f32; 3], &[1, 3]).unwrap();
-    assert_eq!(unresolved.lift_with(&wrong_shape, |a, b| a + b).unwrap_err(), ERR_BROADCAST_SHAPE);
-    assert_eq!(unresolved.lift_with3(&other, &wrong_shape, |a, b, c| a + b + c).unwrap_err(), ERR_BROADCAST_SHAPE);
+    assert_eq!(
+        unresolved
+            .lift_with(&wrong_shape, |a, b| a + b)
+            .unwrap_err(),
+        ERR_BROADCAST_SHAPE
+    );
+    assert_eq!(
+        unresolved
+            .lift_with3(&other, &wrong_shape, |a, b, c| a + b + c)
+            .unwrap_err(),
+        ERR_BROADCAST_SHAPE
+    );
 }
 
 fn softmax_reference(values: &[f32], width: usize) -> Vec<f32> {
@@ -4883,11 +4947,9 @@ fn migrated_unary_reads_match_their_formulas_across_all_operand_layouts() {
         ("exp", &|t: &Tensor<f32>| t.exp(), &f32::exp),
         ("log", &|t: &Tensor<f32>| t.log(), &f32::ln),
         ("scala", &|t: &Tensor<f32>| t.scala(3.0), &|v: f32| v * 3.0),
-        (
-            "reciproca",
-            &|t: &Tensor<f32>| t.reciproca(),
-            &|v: f32| 1.0 / v,
-        ),
+        ("reciproca", &|t: &Tensor<f32>| t.reciproca(), &|v: f32| {
+            1.0 / v
+        }),
     ];
     for (name, op, formula) in cases {
         for view in READ_VIEWS {
@@ -4900,7 +4962,11 @@ fn migrated_unary_reads_match_their_formulas_across_all_operand_layouts() {
                 .map(formula)
                 .collect();
             let got = op(&operand).unwrap();
-            assert_eq!(got.magnitudines(), operand.magnitudines(), "{name} shape on {view}");
+            assert_eq!(
+                got.magnitudines(),
+                operand.magnitudines(),
+                "{name} shape on {view}"
+            );
             assert_eq!(got.planata().unwrap(), expected, "{name} result on {view}");
         }
         let unresolved = base.shift(&[0, 1]).unwrap();
@@ -4933,11 +4999,9 @@ fn migrated_unary_reads_skip_the_staging_copy_on_standard_layout() {
         ("exp", &|t: &Tensor<f32>| t.exp(), &f32::exp),
         ("log", &|t: &Tensor<f32>| t.log(), &f32::ln),
         ("scala", &|t: &Tensor<f32>| t.scala(3.0), &|v: f32| v * 3.0),
-        (
-            "reciproca",
-            &|t: &Tensor<f32>| t.reciproca(),
-            &|v: f32| 1.0 / v,
-        ),
+        ("reciproca", &|t: &Tensor<f32>| t.reciproca(), &|v: f32| {
+            1.0 / v
+        }),
     ];
     for (name, op, formula) in cases {
         reset_planata_calls_on_this_thread();
@@ -4956,13 +5020,10 @@ fn migrated_unary_reads_skip_the_staging_copy_on_standard_layout() {
 fn migrated_unary_domain_error_identities_survive_view_reads() {
     // A transposed operand carrying each domain violation still reports the
     // operation's own error, in the identity the staging copy produced.
-    let nan = Tensor::structa(
-        vec![f32::NAN, 2.0, 3.0, 4.0, 5.0, 6.0],
-        &[2, 3],
-    )
-    .unwrap()
-    .transpose_rank2()
-    .unwrap();
+    let nan = Tensor::structa(vec![f32::NAN, 2.0, 3.0, 4.0, 5.0, 6.0], &[2, 3])
+        .unwrap()
+        .transpose_rank2()
+        .unwrap();
     assert_eq!(nan.relu().unwrap_err(), ERR_RELU_NON_FINITE_INPUT);
     assert_eq!(nan.gelu().unwrap_err(), ERR_GELU_NON_FINITE_INPUT);
     assert_eq!(nan.exp().unwrap_err(), ERR_EXP_NON_FINITE_INPUT);
@@ -5004,7 +5065,11 @@ fn migrated_domain_errors_cover_each_read_view() {
         (Tensor::softmax, f32::INFINITY, ERR_SOFTMAX_NON_FINITE_INPUT),
         (Tensor::reciproca, f32::NAN, ERR_DIVIDE_NON_FINITE_INPUT),
         (Tensor::reciproca, 0.0, ERR_DIVIDE_ZERO_DENOMINATOR),
-        (Tensor::reciproca, f32::MIN_POSITIVE / 4.0, ERR_DIVIDE_NON_FINITE_RESULT),
+        (
+            Tensor::reciproca,
+            f32::MIN_POSITIVE / 4.0,
+            ERR_DIVIDE_NON_FINITE_RESULT,
+        ),
     ];
     for &(op, bad, expected) in cases {
         let base = Tensor::structa(vec![bad, 1.0, 1.0, 1.0, 1.0, 1.0], &[2, 3]).unwrap();
@@ -5013,7 +5078,10 @@ fn migrated_domain_errors_cover_each_read_view() {
             assert_eq!(op(&operand).unwrap_err(), expected, "{view}, input {bad}");
         }
         let unresolved = base.shift(&[0, 1]).unwrap();
-        assert_eq!(op(&unresolved).unwrap_err(), ERR_TENSOR_EDGE_UNRESOLVED_READ);
+        assert_eq!(
+            op(&unresolved).unwrap_err(),
+            ERR_TENSOR_EDGE_UNRESOLVED_READ
+        );
     }
 }
 
@@ -5023,10 +5091,18 @@ fn migrated_error_precedence_survives_view_reads() {
     let targets = Tensor::structa(vec![0.5_f32; 6], &[2, 3]).unwrap();
     for view in READ_VIEWS {
         let operand = read_view_operand(&mixed, view);
-        assert_eq!(operand.exp().unwrap_err(), ERR_EXP_NON_FINITE_INPUT, "{view}");
+        assert_eq!(
+            operand.exp().unwrap_err(),
+            ERR_EXP_NON_FINITE_INPUT,
+            "{view}"
+        );
         let unresolved_targets = targets.shift(&[0, 1]).unwrap();
         // Both reads precede value validation, even when logits contain NaN.
-        assert_eq!(operand.crux_entropia(&unresolved_targets).unwrap_err(), ERR_TENSOR_EDGE_UNRESOLVED_READ, "{view}");
+        assert_eq!(
+            operand.crux_entropia(&unresolved_targets).unwrap_err(),
+            ERR_TENSOR_EDGE_UNRESOLVED_READ,
+            "{view}"
+        );
     }
 }
 
@@ -5036,7 +5112,11 @@ fn crux_entropia_domain_errors_cover_each_read_view() {
     for view in READ_VIEWS {
         let good = read_view_operand(&valid, view);
         let wrong_shape = Tensor::structa(vec![0.5_f32; 2], &[2]).unwrap();
-        assert_eq!(good.crux_entropia(&wrong_shape).unwrap_err(), ERR_CRUX_ENTROPIA_SHAPE_MISMATCH, "{view}");
+        assert_eq!(
+            good.crux_entropia(&wrong_shape).unwrap_err(),
+            ERR_CRUX_ENTROPIA_SHAPE_MISMATCH,
+            "{view}"
+        );
         for (bad, expected, bad_logits) in [
             (f32::NAN, ERR_CRUX_ENTROPIA_NON_FINITE_INPUT, true),
             (f32::INFINITY, ERR_CRUX_ENTROPIA_TARGET_NON_FINITE, false),
@@ -5128,16 +5208,8 @@ fn summa_and_media_read_standard_layouts_without_the_staging_copy() {
 
 #[test]
 fn crux_entropia_reads_both_operands_without_competing_guards() {
-    let logits_base = Tensor::structa(
-        vec![1.0_f32, 2.0, 3.0, 1.0, 1.0, 3.0],
-        &[2, 3],
-    )
-    .unwrap();
-    let targets_base = Tensor::structa(
-        vec![1.0_f32, 0.0, 0.0, 0.0, 0.5, 0.5],
-        &[2, 3],
-    )
-    .unwrap();
+    let logits_base = Tensor::structa(vec![1.0_f32, 2.0, 3.0, 1.0, 1.0, 3.0], &[2, 3]).unwrap();
+    let targets_base = Tensor::structa(vec![1.0_f32, 0.0, 0.0, 0.0, 0.5, 0.5], &[2, 3]).unwrap();
     let logits_image = [1.0_f32, 2.0, 3.0, 1.0, 1.0, 3.0];
     let targets_image = [1.0_f32, 0.0, 0.0, 0.0, 0.5, 0.5];
     let expected = crux_reference(&logits_image, &targets_image, 3, 2);
@@ -5233,11 +5305,7 @@ fn crux_entropia_reads_both_operands_without_competing_guards() {
 #[test]
 fn rope_reads_the_table_through_the_shared_logical_read() {
     let input = Tensor::structa(vec![1.0_f32, 2.0, 3.0, 4.0, 5.0, 6.0], &[1, 6]).unwrap();
-    let table = Tensor::structa(
-        vec![0.0_f32, 0.0, 1.0, 0.0, 0.0, 1.0],
-        &[1, 2, 3],
-    )
-    .unwrap();
+    let table = Tensor::structa(vec![0.0_f32, 0.0, 1.0, 0.0, 0.0, 1.0], &[1, 2, 3]).unwrap();
     let expected = rope_reference(
         &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
         &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
@@ -5262,13 +5330,19 @@ fn rope_reads_the_table_through_the_shared_logical_read() {
     let table_transposed = transposed_backing.transpose_rank2().unwrap();
     assert_eq!(table_transposed.magnitudines(), vec![1, 2, 3]);
     assert_eq!(
-        input.rope(7, 4, &table_transposed).unwrap().planata().unwrap(),
+        input
+            .rope(7, 4, &table_transposed)
+            .unwrap()
+            .planata()
+            .unwrap(),
         expected
     );
 
     // A truncated section table is a view of the same rows.
     let table_backing = Tensor::structa(
-        vec![0.0_f32, 0.0, 1.0, 0.0, 0.0, 1.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0],
+        vec![
+            0.0_f32, 0.0, 1.0, 0.0, 0.0, 1.0, 9.0, 9.0, 9.0, 9.0, 9.0, 9.0,
+        ],
         &[2, 2, 3],
     )
     .unwrap();
@@ -5336,9 +5410,9 @@ impl SummaCarrier for ReentrantSum {
         let storage = REENTRANT_STORAGE
             .with(|slot| slot.borrow().clone())
             .expect("re-entry storage registered");
-        let guard = storage.try_lock().expect(
-            "summa must not hold a tensor guard across the SummaCarrier callback",
-        );
+        let guard = storage
+            .try_lock()
+            .expect("summa must not hold a tensor guard across the SummaCarrier callback");
         assert_eq!(guard.len(), 2, "the fold sees the snapshotted storage");
         drop(guard);
         Self(values.fold(0.0_f32, |total, value| total + value.0))
@@ -5369,7 +5443,9 @@ fn mutate_logits_from_target(_: &[i64], value: f32) -> f32 {
     CRUX_MUTATION.with(|slot| {
         let slot = slot.borrow();
         let (storage, replacement) = slot.as_ref().unwrap();
-        storage.try_lock().expect("logits guard held across target callback")[0] = *replacement;
+        storage
+            .try_lock()
+            .expect("logits guard held across target callback")[0] = *replacement;
     });
     value
 }

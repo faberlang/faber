@@ -27,10 +27,7 @@ const FIXED: &[(Trap, &str)] = &[
     (Trap::TabulaKey, "map missing key"),
     (Trap::Nonnull, "unwrap of none"),
     (Trap::RangeStep, "range step must be positive"),
-    (
-        Trap::Lockstep,
-        "iteration sources must have equal length",
-    ),
+    (Trap::Lockstep, "iteration sources must have equal length"),
     (Trap::ListaLength, "list elementwise length mismatch"),
     (Trap::Capacity, "bounded list literal exceeds capacity"),
     (Trap::FailableCall, "failable call failed"),
