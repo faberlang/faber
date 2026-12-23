@@ -1,9 +1,17 @@
-use std::path::Path;
+use std::io::Read;
 use std::process::Command;
 
 use faber_emitter_api::{
     EmitterError, EmitterOptions, EmitterPayload, EmitterRequest, InProcessEmitter, OutputFormat,
 };
+
+fn read_gz(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    flate2::read::GzDecoder::new(bytes)
+        .read_to_string(&mut out)
+        .expect("decompress gzip fixture");
+    out
+}
 
 fn execute(req: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
     faber_emit_c::PLUGIN.execute(req)
@@ -31,10 +39,8 @@ fn malformed_hir_is_a_structured_refusal() {
 
 #[test]
 fn c_edges_refuses_synthetic_console_import() {
-    let err = execute(EmitterRequest::emit_document(include_str!(
-        "fixtures/c_edges.hir"
-    )))
-    .unwrap_err();
+    let doc = read_gz(include_bytes!("fixtures/c_edges.hir.gz"));
+    let err = execute(EmitterRequest::emit_document(&doc)).unwrap_err();
     assert_eq!(err.status(), 2);
     let v: serde_json::Value = serde_json::from_slice(&err.to_stderr_bytes()).unwrap();
     assert_eq!(v["kind"], "refusal");
@@ -97,7 +103,8 @@ fn emit_json_wraps_c_source() {
 
 #[test]
 fn multi_module_package_emits_builds_and_runs() {
-    let pkg_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pkg_two_file");
+    let pkg_dir =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pkg_two_file");
 
     let emit = execute(EmitterRequest::emit_package_dir(&pkg_dir)).unwrap();
     let code = String::from_utf8(emit.bytes).unwrap();

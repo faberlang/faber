@@ -1,14 +1,18 @@
 //! Cross-check `faber-emit-ts` emitted runtime helpers and embedded `@faber/runtime`
 //! against `radix-runtime-contract`.
 
+use std::io::Read;
+
 use faber_emitter_api::{EmitterRequest, InProcessEmitter};
 
 #[test]
 fn emitted_ts_carries_every_registered_fault_code() {
+    let mut fixture = String::new();
+    flate2::read::GzDecoder::new(include_bytes!("portable/float-param.hir.gz").as_slice())
+        .read_to_string(&mut fixture)
+        .expect("decompress gzip fixture");
     let out = faber_emit_ts::PLUGIN
-        .execute(EmitterRequest::emit_document(include_str!(
-            "portable/float-param.hir"
-        )))
+        .execute(EmitterRequest::emit_document(&fixture))
         .expect("emit faber-emit-ts");
     let emitted = String::from_utf8(out.bytes).expect("utf-8 output");
 

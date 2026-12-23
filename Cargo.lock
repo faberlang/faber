@@ -801,6 +801,7 @@ name = "faber-emit-c"
 version = "1.42.0"
 dependencies = [
  "faber-emitter-api",
+ "flate2",
  "handroll",
  "radix-codegen-shared",
  "radix-diagnostics",
@@ -843,6 +844,7 @@ name = "faber-emit-go"
 version = "1.42.0"
 dependencies = [
  "faber-emitter-api",
+ "flate2",
  "handroll",
  "radix-codegen-shared",
  "radix-diagnostics",
@@ -899,6 +901,7 @@ name = "faber-emit-python"
 version = "1.42.0"
 dependencies = [
  "faber-emitter-api",
+ "flate2",
  "handroll",
  "radix-codegen-shared",
  "radix-diagnostics",
@@ -942,6 +945,7 @@ name = "faber-emit-swift"
 version = "1.42.0"
 dependencies = [
  "faber-emitter-api",
+ "flate2",
  "handroll",
  "radix-codegen-shared",
  "radix-diagnostics",
@@ -963,6 +967,7 @@ name = "faber-emit-ts"
 version = "1.42.0"
 dependencies = [
  "faber-emitter-api",
+ "flate2",
  "handroll",
  "radix-codegen-shared",
  "radix-diagnostics",

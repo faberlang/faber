@@ -1,9 +1,39 @@
-use std::io::Write;
+use std::io::{Read, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use faber_emitter_api::{
     EmitterError, EmitterOptions, EmitterPayload, EmitterRequest, InProcessEmitter, OutputFormat,
 };
+
+fn read_gz(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    flate2::read::GzDecoder::new(bytes)
+        .read_to_string(&mut out)
+        .expect("decompress gzip fixture");
+    out
+}
+
+fn materialize_package_dir(src: &Path) -> tempfile::TempDir {
+    let dst = tempfile::tempdir().expect("create temp package dir");
+    for entry in std::fs::read_dir(src).expect("read fixture package dir") {
+        let entry = entry.expect("read fixture entry");
+        let name = entry.file_name();
+        let path = entry.path();
+        let name_str = name.to_string_lossy();
+        if let Some(stem) = name_str.strip_suffix(".gz") {
+            let compressed = std::fs::read(&path).expect("read compressed fixture");
+            let mut bytes = Vec::new();
+            flate2::read::GzDecoder::new(compressed.as_slice())
+                .read_to_end(&mut bytes)
+                .expect("decompress fixture file");
+            std::fs::write(dst.path().join(stem), bytes).expect("write decompressed fixture");
+        } else {
+            std::fs::copy(&path, dst.path().join(&name)).expect("copy fixture file");
+        }
+    }
+    dst
+}
 
 fn execute(req: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
     faber_emit_ts::PLUGIN.execute(req)
@@ -93,10 +123,8 @@ fn single_unit_package_emits_same_source_as_document() {
 fn build_real_hir_executes_with_embedded_runtime() {
     let dir = tempfile::tempdir().unwrap();
     let artifact = dir.path().join("float-param.mjs");
-    let out = execute(EmitterRequest::build_document(include_str!(
-        "portable/float-param.hir"
-    )))
-    .unwrap();
+    let fixture = read_gz(include_bytes!("portable/float-param.hir.gz"));
+    let out = execute(EmitterRequest::build_document(&fixture)).unwrap();
     std::fs::write(&artifact, &out.bytes).unwrap();
     let execution = Command::new("node").arg(&artifact).output().unwrap();
     assert!(
@@ -112,10 +140,8 @@ fn build_real_hir_executes_with_embedded_runtime() {
 fn console_alias_stdin_stdout_and_stderr_survive_build() {
     let dir = tempfile::tempdir().unwrap();
     let artifact = dir.path().join("console-io.mjs");
-    let built = execute(EmitterRequest::build_document(include_str!(
-        "portable/console-io.hir"
-    )))
-    .unwrap();
+    let fixture = read_gz(include_bytes!("portable/console-io.hir.gz"));
+    let built = execute(EmitterRequest::build_document(&fixture)).unwrap();
     std::fs::write(&artifact, &built.bytes).unwrap();
     let mut child = Command::new("node")
         .arg(&artifact)
@@ -142,17 +168,19 @@ fn console_alias_stdin_stdout_and_stderr_survive_build() {
 
 #[test]
 fn multi_module_package_emits_builds_and_runs() {
-    let pkg_dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/portable/pkg_two_file");
+    let pkg_tmp = materialize_package_dir(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/portable/pkg_two_file"),
+    );
+    let pkg_dir = pkg_tmp.path();
 
-    let emitted = execute(EmitterRequest::emit_package_dir(&pkg_dir)).unwrap();
+    let emitted = execute(EmitterRequest::emit_package_dir(pkg_dir)).unwrap();
     let ts_code = String::from_utf8(emitted.bytes).unwrap();
     assert!(ts_code.contains("function sum_two"));
     assert!(ts_code.contains("function greet"));
 
     let out_dir = tempfile::tempdir().unwrap();
     let artifact = out_dir.path().join("demo.mjs");
-    let built = execute(EmitterRequest::build_package_dir(&pkg_dir)).unwrap();
+    let built = execute(EmitterRequest::build_package_dir(pkg_dir)).unwrap();
     std::fs::write(&artifact, &built.bytes).unwrap();
 
     let run = Command::new("node").arg(&artifact).output().unwrap();
@@ -168,13 +196,13 @@ fn multi_module_package_emits_builds_and_runs() {
 #[test]
 fn sealed_ir_matches_document_byte_for_byte() {
     assert!(faber_emit_ts::PLUGIN.supports_sealed_ir());
-    let doc = include_str!("portable/float-param.hir");
+    let doc = read_gz(include_bytes!("portable/float-param.hir.gz"));
     let (_, payload) = doc.split_once("+++ sexp hir").expect("hir fence");
     let (_, body) = payload.split_once('\n').expect("hir newline");
     let artifact = radix_hir_fhir::decode_sexp(body).expect("decode hir");
     let unit = radix_hir_fhir::loaded::reconstruct(artifact.clone()).expect("reconstruct");
 
-    let doc_out = execute(EmitterRequest::emit_document(doc)).expect("document emit");
+    let doc_out = execute(EmitterRequest::emit_document(&doc)).expect("document emit");
     let artifact_out =
         execute(EmitterRequest::emit_sealed_ir(&artifact)).expect("sealed artifact emit");
     let unit_out = execute(EmitterRequest::emit_sealed_ir(&unit)).expect("sealed unit emit");
