@@ -8,8 +8,8 @@
 //! Configuration functions change a process-wide compiler setting; callers selecting different
 //! inputs must serialize that policy change with compilation. Manifest probing reads files and
 //! silently treats read/parse/key failures as no selection, stopping at the nearest manifest.
-//! Embedded fallback can materialize support files in the runtime cache and returns `None` if that
-//! fails or lacks `native/norma`. No diagnostics or processes are launched here. Package compilation
+//! The embedded provider uses virtual source paths backed by the in-memory bundle.
+//! No diagnostics or processes are launched here. Package compilation
 //! receives these choices through `default_library_resolver`; standalone module commands can
 //! install the same fallback into the shared setting. Provider identity, manifest availability,
 //! and root selection are independent reports: a `src` fallback can exist without a recognized
@@ -143,8 +143,7 @@ pub(crate) fn default_library_resolver() -> LibraryResolver {
     }
 }
 
-/// Add the product's embedded Norma as a provider-specific secondary home, or record its cache
-/// extraction failure so `E1755` names the cache directory and I/O error.
+/// Add the virtual Norma home as a provider-specific fallback.
 pub(crate) fn with_embedded_norma_fallback(resolver: LibraryResolver) -> LibraryResolver {
     match try_embedded_library_home() {
         Ok(home) => resolver.with_norma_fallback_home(home),

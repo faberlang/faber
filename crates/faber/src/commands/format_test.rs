@@ -2057,7 +2057,17 @@ locale = "en"
     fs::write(source_dir.join("main.fab"), &package_formatted)
         .expect("save canonical package source");
 
-    // The bundle must work with an empty cache and no configured library home.
+    // A missing virtual module must still fail without mutating either input.
+    fs::write(
+        &single,
+        single_formatted.replace("norma:text", "norma:missing_text_module"),
+    )
+    .unwrap();
+    fs::write(
+        source_dir.join("main.fab"),
+        package_formatted.replace("norma:text", "norma:missing_text_module"),
+    )
+    .unwrap();
     let single_before = fs::read(&single).expect("snapshot single source");
     let package_entry = source_dir.join("main.fab");
     let package_before = fs::read(&package_entry).expect("snapshot package source");
@@ -2111,12 +2121,16 @@ locale = "en"
             &package_before,
         ),
     ] {
-        let output = run_isolated(cwd, &args);
+        let failed = run_isolated(cwd, &args);
+        let stderr = String::from_utf8_lossy(&failed.stderr);
+        let diagnostic_id = stderr
+            .lines()
+            .find_map(|line| line.strip_prefix("error[")?.split(']').next());
+        let expected_code = DiagnosticId::UnknownLibraryModule.code();
         assert!(
-            output.status.success(),
-            "{} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr)
+            !failed.status.success() && diagnostic_id == Some(expected_code),
+            "{} should reject missing norma:missing_text_module with {expected_code}, got: {stderr}",
+            args.join(" ")
         );
         assert_eq!(
             fs::read(input).expect("read untouched input"),
@@ -2125,6 +2139,8 @@ locale = "en"
             args.join(" ")
         );
     }
+    fs::write(&single, single_formatted).unwrap();
+    fs::write(&package_entry, package_formatted).unwrap();
 
     for args in [
         vec!["format"],

@@ -3,8 +3,8 @@
 //! Norma is decoded once into memory. It is never extracted into the runtime cache.
 //!
 //! `build.rs` supplies a sorted table of repository-relative paths and bytes, plus a content
-//! digest. Its configured roots include target runtimes, their ABI/native-leaf support, and
-//! Norma sources, locales, and manifests; absent optional roots are not embedded. This module
+//! digest. Its configured roots include target runtimes and their ABI/native-leaf support.
+//! Absent optional roots are not embedded. This module
 //! extracts that trusted table, while `runtime_sources.rs`, target builders, and `library.rs`
 //! decide which paths they require. It does not compile sources or launch tools.
 //!
