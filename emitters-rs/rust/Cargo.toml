@@ -46,6 +46,10 @@ name = "emit_integration"
 path = "tests/emit_integration.rs"
 
 [[test]]
+name = "sermo_transfer"
+path = "tests/sermo_transfer.rs"
+
+[[test]]
 name = "option_narrowing"
 path = "tests/option_narrowing.rs"
 
