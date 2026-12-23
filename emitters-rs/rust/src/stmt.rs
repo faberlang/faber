@@ -1582,6 +1582,7 @@ fn generate_dead_store_if_proven(
             target,
             source,
             recovery,
+            params,
             ..
         } if matches!(target.kind, HirExpressionKind::Path(_)) => {
             let Some(target_ty) = expr.ty.or(target.ty) else {
@@ -1608,7 +1609,7 @@ fn generate_dead_store_if_proven(
                 &mut emitter,
                 source,
                 &conversion_target,
-                &[],
+                params,
                 recovery.as_deref(),
                 Some(target_ty),
             )?;
@@ -2426,6 +2427,7 @@ fn generate_local(
             target,
             source,
             recovery,
+            params,
             ..
         } = &init.kind
             && matches!(&target.kind, HirExpressionKind::Path(def) if *def == local.def_id)
@@ -2443,7 +2445,7 @@ fn generate_local(
                 &mut emitter,
                 source,
                 &conversion_target,
-                &[],
+                params,
                 recovery.as_deref(),
                 Some(target_ty),
             )?;

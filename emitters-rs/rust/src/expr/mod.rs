@@ -1730,6 +1730,7 @@ fn generate_expr_with_emitter_inner(
             target,
             source,
             recovery,
+            params,
             ..
         } => {
             // `target ↤ source` — the destination type is the place's resolved
@@ -1741,6 +1742,7 @@ fn generate_expr_with_emitter_inner(
                 target,
                 source,
                 recovery.as_deref(),
+                params,
             )?;
         }
 

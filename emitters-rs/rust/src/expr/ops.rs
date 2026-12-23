@@ -4386,6 +4386,7 @@ pub(super) fn generate_conversion_assign_expr_with_emitter(
     target: &HirExpression,
     source: &HirExpression,
     recovery: Option<&HirExpression>,
+    params: &[radix_lexer::Symbol],
 ) -> Result<(), CodegenError> {
     let target_ty = dest_ty.or_else(|| expr_resolved_type(emitter, target));
     let Some(target_ty) = target_ty else {
@@ -4400,7 +4401,7 @@ pub(super) fn generate_conversion_assign_expr_with_emitter(
             emitter,
             source,
             &conversion_target,
-            &[],
+            params,
             recovery,
             Some(target_ty),
         )
@@ -4463,6 +4464,7 @@ pub(super) fn generate_conversion_assign_expr_with_emitter(
         target: inner_target,
         source: inner_source,
         recovery: inner_recovery,
+        params: inner_params,
         ..
     } = &source.kind
     {
@@ -4473,6 +4475,7 @@ pub(super) fn generate_conversion_assign_expr_with_emitter(
             inner_target,
             inner_source,
             inner_recovery.as_deref(),
+            inner_params,
         )?;
         emitter.writer.write("; ");
         write_assignment_place(emitter, target)?;
@@ -4491,7 +4494,7 @@ pub(super) fn generate_conversion_assign_expr_with_emitter(
                 emitter,
                 inner_target,
                 &conversion_target,
-                &[],
+                params,
                 recovery,
                 Some(target_ty),
             )?;

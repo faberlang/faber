@@ -1,0 +1,18 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "norma:console"
+
+main {
+    let u32 value ← 0x01020304
+    let list<b8, [4]> little ↤ value via le
+    mut list<b8, [4]> big ↤ value via le
+    big ↤ value via be
+    let u8 a ↤ little[0]
+    let u8 b ↤ big[0]
+    console.out ⇇ "§ §\n"(a ↦ string, b ↦ string)
+}
+
++++ text stdout
+4 1
