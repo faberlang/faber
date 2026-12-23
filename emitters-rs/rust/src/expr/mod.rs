@@ -4612,31 +4612,6 @@ pub(super) fn use_site_ownership(
     }
 }
 
-/// ER-11 / F12: clone a loop-carried owned `textus` Path so `push` does
-/// not move the binding. Const-name borrows adapt via
-/// [`UseSiteOwnership::BorrowedTextus`] instead; they are not cloned here.
-pub(super) fn owned_text_move_needs_clone(
-    emitter: &ExprEmitter<'_, '_>,
-    expr: &HirExpression,
-) -> bool {
-    let HirExpressionKind::Path(def_id) = &expr.kind else {
-        return false;
-    };
-    if use_site_ownership(emitter, expr) != UseSiteOwnership::AlreadyOwned {
-        return false;
-    }
-    let Some(mut ty) = emitter.codegen.binding_type(*def_id).or(expr.ty) else {
-        return false;
-    };
-    loop {
-        match type_from_id(ty, emitter.types) {
-            Type::Primitive(Primitive::String) => return true,
-            Type::Alias(_, resolved) => ty = resolved,
-            _ => return false,
-        }
-    }
-}
-
 /// Adapt a `&'static [T]` const list to the owned `Vec` the Faber `lista`
 /// type uses outside const items.
 fn write_const_list_owned_suffix(emitter: &mut ExprEmitter<'_, '_>, ty: Option<TypeId>) {

@@ -46,6 +46,10 @@ name = "emit_integration"
 path = "tests/emit_integration.rs"
 
 [[test]]
+name = "list_append_ownership"
+path = "tests/list_append_ownership.rs"
+
+[[test]]
 name = "sermo_transfer"
 path = "tests/sermo_transfer.rs"
 

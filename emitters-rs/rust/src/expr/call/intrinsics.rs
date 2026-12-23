@@ -1395,7 +1395,7 @@ fn generate_queue_stack_method(
                     super::super::conversion_outcome::begin_handled_conversion_match(emitter, None);
                 emitter.generate_narrowed_use_mut(receiver)?;
                 emitter.writer.write(".appende(");
-                write_list_append_element(emitter, &args[0].expr, elem_ty)?;
+                write_list_append_arg(emitter, &args[0], elem_ty)?;
                 emitter.writer.write(")");
                 super::super::conversion_outcome::write_result_conversion_outcome_at(
                     emitter,
@@ -1407,7 +1407,7 @@ fn generate_queue_stack_method(
             } else {
                 emitter.generate_narrowed_use_mut(receiver)?;
                 emitter.writer.write(".appende(");
-                write_list_append_element(emitter, &args[0].expr, elem_ty)?;
+                write_list_append_arg(emitter, &args[0], elem_ty)?;
                 emitter.writer.write(")");
             }
         }
@@ -2102,7 +2102,7 @@ fn generate_list_method(
                     emitter.writer.write("faber::lista_range::push(&mut ");
                     emitter.generate_narrowed_use_mut(receiver)?;
                     emitter.writer.write(", ");
-                    write_list_append_element(emitter, &args[0].expr, elem_ty)?;
+                    write_list_append_arg(emitter, &args[0], elem_ty)?;
                     emitter.writer.write(&format!(", {max})"));
                     write_tensor_result_outcome(emitter, mark, RANGED_PUSH_MESSAGE)?;
                 } else if bounded {
@@ -2117,7 +2117,7 @@ fn generate_list_method(
                     if bounded_list {
                         emitter.generate_narrowed_use_mut(receiver)?;
                         emitter.writer.write(".push(");
-                        write_list_append_element(emitter, &args[0].expr, elem_ty)?;
+                        write_list_append_arg(emitter, &args[0], elem_ty)?;
                         emitter.writer.write(")");
                         write_tensor_result_outcome(
                             emitter,
@@ -2127,7 +2127,7 @@ fn generate_list_method(
                     } else {
                         emitter.generate_narrowed_use_mut(receiver)?;
                         emitter.writer.write(".appende(");
-                        write_list_append_element(emitter, &args[0].expr, elem_ty)?;
+                        write_list_append_arg(emitter, &args[0], elem_ty)?;
                         emitter.writer.write(")");
                         super::super::conversion_outcome::write_result_conversion_outcome_at(
                             emitter,
@@ -2140,7 +2140,7 @@ fn generate_list_method(
                 } else {
                     emitter.generate_narrowed_use_mut(receiver)?;
                     emitter.writer.write(".push(");
-                    write_list_append_element(emitter, &args[0].expr, elem_ty)?;
+                    write_list_append_arg(emitter, &args[0], elem_ty)?;
                     emitter.writer.write(")");
                 }
             }
@@ -2243,7 +2243,7 @@ fn generate_list_method(
                 emitter.writer.write(".clone(); ");
                 emitter.writer.write(&temp);
                 emitter.writer.write(".push(");
-                write_list_append_element(emitter, &args[0].expr, elem_ty)?;
+                write_list_append_arg(emitter, &args[0], elem_ty)?;
                 emitter.writer.write("); ");
                 emitter.writer.write(&temp);
                 emitter.writer.write(" }");
@@ -2718,21 +2718,32 @@ fn generate_list_method(
     Ok(true)
 }
 
-/// Emit a list append element, cloning a loop-carried owned `textus` path.
-///
-/// ER-11 / F12: `novum.push(cohaesum)` inside a `while` is rustc E0382 — the
-/// binding is moved on the first iteration. Clone only the traced owned-String
-/// path shape; literals and Copy elements stay uncloned.
+fn write_list_append_arg(
+    emitter: &mut ExprEmitter<'_, '_>,
+    arg: &HirCallArg,
+    elem_ty: TypeId,
+) -> Result<(), CodegenError> {
+    if matches!(arg.marker, Some(radix_hir::HirArgMarker::Own)) {
+        return write_collection_element_as_type(emitter, &arg.expr, elem_ty);
+    }
+    write_list_append_element(emitter, &arg.expr, elem_ty)
+}
+
+/// Preserve named owned values across appends, including loop iterations.
 pub(super) fn write_list_append_element(
     emitter: &mut ExprEmitter<'_, '_>,
     value: &HirExpression,
     elem_ty: TypeId,
 ) -> Result<(), CodegenError> {
-    write_collection_element_as_type(emitter, value, elem_ty)?;
-    if super::super::owned_text_move_needs_clone(emitter, value) {
-        emitter.writer.write(".clone()");
+    if super::super::use_site_ownership(emitter, value)
+        != super::super::UseSiteOwnership::AlreadyOwned
+        || value.ty.is_some_and(|ty| {
+            super::super::collection::type_is_trivially_copy_for_move(ty, emitter.types)
+        })
+    {
+        return write_collection_element_as_type(emitter, value, elem_ty);
     }
-    Ok(())
+    write_collection_insert_arg(emitter, value, elem_ty)
 }
 
 /// Emit a value stored into a collection whose element (or map value) type is
@@ -2758,7 +2769,7 @@ pub(super) fn write_collection_element_as_type(
 /// G3 tokenizer `build_tables`: `per_id.insert(id, token)` then
 /// `vocabulum.insert(token, id)` is rustc E0382 — the first insert moves the
 /// String. Literals and Copy bindings stay uncloned.
-pub(super) fn write_collection_insert_arg(
+pub(in crate::expr) fn write_collection_insert_arg(
     emitter: &mut ExprEmitter<'_, '_>,
     value: &HirExpression,
     ty: TypeId,
@@ -2807,6 +2818,8 @@ pub(in crate::expr) fn tabula_insert_clones_owned_path(
         .binding_type(*def_id)
         .or(value.ty)
         .is_some_and(|ty| {
+            // `type_from_id` follows the entire alias chain before this
+            // ownership decision, including aliases of Copy types.
             matches!(
                 type_from_id(ty, emitter.types),
                 Type::Array(_)
