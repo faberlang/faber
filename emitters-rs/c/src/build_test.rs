@@ -2,6 +2,26 @@ use super::*;
 
 #[test]
 fn cached_c_runtime_reuses_headers_and_pch_across_builds() {
+    const PROBE: &str = "FABER_C_CACHE_TEST_PROBE";
+    if std::env::var_os(PROBE).is_none() {
+        let cache = tempfile::tempdir().expect("temporary cache");
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "build::tests::cached_c_runtime_reuses_headers_and_pch_across_builds",
+                "--nocapture",
+            ])
+            .env(PROBE, "1")
+            .env("FABER_CACHE_DIR", cache.path())
+            .output()
+            .expect("spawn cache test");
+        assert!(
+            output.status.success(),
+            "probe failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     let Ok(compiler) = find_compiler() else {
         return;
     };

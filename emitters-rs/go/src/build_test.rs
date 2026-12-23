@@ -2,6 +2,26 @@ use super::*;
 
 #[test]
 fn cached_go_runtime_reuses_stable_dir_and_builds() {
+    const PROBE: &str = "FABER_GO_CACHE_TEST_PROBE";
+    if std::env::var_os(PROBE).is_none() {
+        let cache = tempfile::tempdir().expect("temporary cache");
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "build::tests::cached_go_runtime_reuses_stable_dir_and_builds",
+                "--nocapture",
+            ])
+            .env(PROBE, "1")
+            .env("FABER_CACHE_DIR", cache.path())
+            .output()
+            .expect("spawn cache test");
+        assert!(
+            output.status.success(),
+            "probe failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     let first = ensure_cached_go_runtime().expect("cold Go runtime cache");
     let second = ensure_cached_go_runtime().expect("warm Go runtime cache");
     assert_eq!(first, second);
