@@ -1006,12 +1006,14 @@ pub(super) fn generate_call_arg_expr(
         }
         if type_id_is_dynamic_value(target_ty, emitter.types) && clones_owned_path {
             emitter.writer.write("faber::Valor::from(");
-            emitter.expr_unwrapped(arg)?;
-            emitter.writer.write(crate::expr::owned_clone_suffix(
-                emitter.codegen,
-                arg,
-                emitter.types,
-            ));
+            if !super::super::value_conversion::write_bounded_text_for_value(emitter, arg)? {
+                emitter.expr_unwrapped(arg)?;
+                emitter.writer.write(crate::expr::owned_clone_suffix(
+                    emitter.codegen,
+                    arg,
+                    emitter.types,
+                ));
+            }
             emitter.writer.write(")");
             return Ok(());
         }
