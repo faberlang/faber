@@ -707,6 +707,10 @@ pub(super) fn generate_non_null_expr_with_emitter(
         emitter
             .writer
             .write(&trap_form::some_close(TrapKind::Nonnull));
+    } else if super::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, object) {
+        // A narrowed HIR path can still have Option storage. The assertion
+        // projects the payload after checking that storage.
+        emitter.generate_narrowed_use(object)?;
     } else {
         emitter.expr(object)?;
     }
