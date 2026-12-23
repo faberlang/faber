@@ -16,7 +16,9 @@ import from "norma:value"
 
 fn required(string name) → string ⇥ string {
     let string path ← process.read_env(name) ↦ string ⊥ ""
+
     if ¬ path.starts_with("/") or ¬ fs.is_regular(path) then throw "§ must name an absolute executable path"(name)
+
     return path
 }
 
@@ -43,6 +45,7 @@ fn errout(value result) → string {
 
 fn checked(value result, string label) → string ⇥ string {
     if status(result) ≢ 0 then throw "§ failed (status §): §"(label, status(result), errout(result))
+
     return out(result)
 }
 
@@ -50,20 +53,27 @@ fn positive(string faber, string plugin, string blood, string root, string packa
     let string source ← fs.join([root, "emitters", "blood", "tests", "fixtures", dir, "§.fab"(name)])
     let string generated ← checked(invoke([faber, "emit", "--target", "blood", source], root, "", env), "host emit")
     let string repeat ← checked(invoke([faber, "emit", "--target", "blood", source], root, "", env), "repeated host emit")
+
     if generated ≢ repeat then throw "nondeterministic host output: §"(name)
+
     let string hir ← checked(invoke([faber, "emit", "--target", "hir", source], root, "", env), "HIR emit")
     let string direct ← checked(invoke([plugin, "emit"], root, hir, env), "plugin emit")
+
     if direct ≢ generated then throw "host/direct output differs: §"(name)
+
     do {
         fs.write_file(fs.join([package, "main.blood"]), generated)
     }
     catch err {
         throw "cannot write Blood source: §"(err)
     }
+
     checked(invoke([blood, "check"], package, "", env), "Blood check")
     let string actual ← checked(invoke([blood, "run"], package, "", env), "Blood run")
     let string reference ← checked(invoke([faber, "run", "--target", "clif-jit", source], root, "", env), "CLIF run")
+
     if actual ≢ expected or reference ≢ expected then throw "output mismatch: §"(name)
+
     console.out ⇇ "PASS §/§\n"(dir, name)
 }
 
@@ -72,18 +82,23 @@ fn negative(string faber, string plugin, string root, map<string, string> env, s
     let string hir ← checked(invoke([faber, "emit", "--target", "hir", source], root, "", env), "HIR emit")
     let value result ← invoke([plugin, "emit"], root, hir, env)
     let value repeat ← invoke([plugin, "emit"], root, hir, env)
+
     if status(result) ≢ 2 or out(result) ≢ "" or status(repeat) ≢ 2 or out(repeat) ≢ "" or errout(result) ≢ errout(repeat) then throw "refusal failed: §"(name)
+
     let json diagnostic ← json.parse(errout(result))
     let value fields ↤ diagnostic
     let string issue ← value.get(fields, "issue") ↦ string ⊥ ""
     let string target ← value.get(fields, "target") ↦ string ⊥ ""
+
     if issue ≢ "blood_unsupported" or target ≢ "blood" then throw "invalid refusal: §"(name)
+
     console.out ⇇ "PASS refusal §/§\n"(dir, name)
 }
 
 fn edge_tests(string faber, string blood, string root, string package, map<string, string> env) → void ⇥ string {
     let string fixture ← fs.join([root, "emitters", "blood", "tests", "fixtures", "edges", "helpers.fab"])
     let string source ← checked(invoke([faber, "emit", "--target", "blood", fixture], root, "", env), "edge helper emit")
+
     do {
         let string assertions ← fs.read_file<string>(fs.join([root, "emitters", "blood", "tests", "edges.blood"]))
         fs.write_file(fs.join([package, "main.blood"]), source)
@@ -92,6 +107,7 @@ fn edge_tests(string faber, string blood, string root, string package, map<strin
     catch err {
         throw "cannot prepare edge tests: §"(err)
     }
+
     checked(invoke([blood, "test"], package, "", env), "Blood edge tests")
     console.out ⇇ "PASS Blood helper edge tests\n"
 }
@@ -100,24 +116,31 @@ fn failing_edge(string faber, string plugin, string blood, string root, string p
     let string fixture ← fs.join([root, "emitters", "blood", "tests", "fixtures", "edges", "§.fab"(name)])
     let string hir ← checked(invoke([faber, "emit", "--target", "hir", fixture], root, "", env), "edge HIR")
     let value result ← invoke([plugin, "emit"], root, hir, env)
+
     if status(result) ≡ 2 {
         if out(result) ≢ "" then throw "edge refusal emitted output: §"(name)
+
         let json diagnostic ← json.parse(errout(result))
         let value fields ↤ diagnostic
+
         if value.get(fields, "issue") ↦ string ⊥ "" ≢ "blood_unsupported" then throw "invalid edge refusal: §"(name)
     }
     else {
         let string source ← checked(result, "edge emit")
+
         do {
             fs.write_file(fs.join([package, "main.blood"]), source)
         }
         catch err {
             throw "cannot write edge source: §"(err)
         }
+
         checked(invoke([blood, "check"], package, "", env), "edge Blood check")
         let value execution ← invoke([blood, "run"], package, "", env)
+
         if status(execution) ≡ 0 or out(execution) ≢ "" then throw "edge unexpectedly succeeded: §"(name)
     }
+
     console.out ⇇ "PASS failing edge §\n"(name)
 }
 
@@ -129,45 +152,62 @@ fn positive_group(string faber, string plugin, string blood, string root, string
 
 fn verify(string faber, string plugin, string blood, string root, string package) → void ⇥ string {
     if fs.file_name(plugin) ≢ "faber-emit-blood" then throw "PLUGIN must be named faber-emit-blood for host discovery"
+
     let string path ← process.read_env("PATH") ↦ string ⊥ ""
     mut map<string, string> env ← empty
     env["PATH"] ← "§:§"(fs.parent(plugin), path)
     let string version ← checked(invoke([blood, "-V"], root, "", env), "Blood version")
+
     if ¬ version.starts_with("blood 0.0.19 ") then throw "expected Blood 0.0.19: §"(version)
+
     let string suite ← process.read_env("BLOOD_SUITE") ↦ string ⊥ ""
+
     do {
         fs.write_file(fs.join([package, "package.blood"]), «Package {↵    name: "trial"↵    version: "0.1.0"↵    entry: "trial.main"↵}↵»)
     }
     catch err {
         throw "cannot write Blood package: §"(err)
     }
+
     positive_group(faber, plugin, blood, root, package, env, [["preview", "empty", ""], ["preview", "branch", "7\n"], ["preview", "branch_else", "7\n"], ["preview", "collision", "42\n"], ["preview", "boundary", "9223372036854775807\n"], ["preview", "minimum", "-9223372036854775808\n"], ["preview", "explicit", "42\n"], ["preview", "boolean", "0\n"], ["preview", "example", "7\n"], ["preview", "sibling", "1\n"], ["preview", "negative", "-9223372036854775808\n"]])
     positive_group(faber, plugin, blood, root, package, env, [["numeric", "sum", "153\n"], ["numeric", "mod", "1938697415\n"], ["numeric", "squares", "1513\n"], ["numeric", "split", "1513\n"], ["numeric", "width", "1\n"], ["numeric", "quotient", "-4\n"], ["numeric", "wide_remainder", "213\n"], ["numeric", "negative_divisor", "-7\n"]])
     positive_group(faber, plugin, blood, root, package, env, [["conversions", "widen", "-2147483648\n"], ["conversions", "wrap", "251\n"], ["conversions", "saturate", "127\n"], ["conversions", "fallback", "7\n"], ["conversions", "in_range", "-128\n"], ["conversions", "below_signed", "7\n"], ["conversions", "above_unsigned", "7\n"], ["conversions", "negative_unsigned", "7\n"], ["conversions", "saturate_negative", "0\n"], ["conversions", "wrap_upper", "44\n"]])
     positive_group(faber, plugin, blood, root, package, env, [["ranges", "ascending", "7\n"], ["ranges", "inclusive", "7\n"], ["ranges", "descending", "7\n"], ["ranges", "filter", "7\n"], ["ranges", "single", "7\n"], ["ranges", "maximum", "7\n"], ["ranges", "continue", "7\n"], ["ranges", "nested", "7\n"], ["ranges", "while_first", "0\n"], ["ranges", "until_first", "0\n"], ["ranges", "guard_filter", "0\n"], ["ranges", "empty", "0\n"], ["ranges", "break", "0\n"]])
+
     if suite ≢ "phase2" then positive_group(faber, plugin, blood, root, package, env, [["aggregates", "record", "9\n"], ["aggregates", "record_keyword", "9\n"], ["aggregates", "list", "9\n"], ["aggregates", "string", "1\n"], ["aggregates", "option_present", "5\n"], ["aggregates", "option_absent", "9\n"]])
+
     if suite ≢ "phase2" then positive_group(faber, plugin, blood, root, package, env, [["aggregates", "variant", "9\n"], ["aggregates", "variant_empty", "2\n"], ["aggregates", "text_dollars", "1\n"], ["aggregates", "text_empty", "1\n"], ["aggregates", "text_quotes", "1\n"], ["aggregates", "text_unicode", "1\n"]])
+
     if suite ≢ "phase2" then positive_group(faber, plugin, blood, root, package, env, [["aggregates", "mutable", "8\n"], ["aggregates", "consume", "1\n"], ["aggregates", "presence", "7\n"], ["aggregates", "present_zero", "0\n"], ["aggregates", "present_false", "0\n"], ["aggregates", "lazy", "5\n"]])
+
     if suite ≢ "phase2" then positive_group(faber, plugin, blood, root, package, env, [["aggregates", "length", "2\n"]])
+
     let list<list<string>> refusals ← [["preview", "stderr"], ["preview", "format"], ["preview", "multiple"], ["preview", "effects"], ["numeric", "unsupported_sibling"], ["ranges", "dynamic"], ["aggregates", "alias"], ["aggregates", "unknown_index"], ["aggregates", "record_branch_alias"], ["aggregates", "record_nested"]]
+
     for from refusals let case_item {
         if suite ≡ "phase2" and case_item[0] ≡ "aggregates" then continue
+
         negative(faber, plugin, root, env, case_item[0], case_item[1])
     }
+
     negative(faber, plugin, root, env, "preview", "width")
+
     if suite ≢ "phase2" {
         negative(faber, plugin, root, env, "aggregates", "sliced_copy")
         negative(faber, plugin, root, env, "aggregates", "returned_view")
     }
+
     for from ["add_overflow", "sub_overflow", "mul_overflow", "zero"] let name {
         failing_edge(faber, plugin, blood, root, package, env, name)
     }
+
     negative(faber, plugin, root, env, "edges", "cancellation")
     edge_tests(faber, blood, root, package, env)
 }
 
 main {
     mut string package ← ""
+
     do {
         let string faber ← required("FABER")
         let string plugin ← required("PLUGIN")
@@ -177,7 +217,9 @@ main {
         verify(faber, plugin, blood, root, package)
         let map<string, string> empty_env ← empty
         let value cleanup ← invoke(["trash", package], root, "", empty_env)
+
         if status(cleanup) ≢ 0 then throw "cannot dispose temporary package"
+
         package ← ""
         console.out ⇇ "Blood integration verification passed\n"
     }
@@ -185,6 +227,7 @@ main {
         if package ≢ "" {
             process.capture(["trash", package]) ⊥ null
         }
+
         console.err ⇇ "Blood integration verification failed: §\n"(err)
         process.exit_process(1)
     }

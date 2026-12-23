@@ -22,8 +22,10 @@ fn capabilities_json() → string {
 @ public
 fn read_all_stdin() → string ⇥ string {
     mut list<b8> bytes ← []
+
     for ∞ {
         mut list<b8> ∪ none chunk ← null
+
         do {
             chunk ← console.read_bytes(65536)
         }
@@ -31,13 +33,18 @@ fn read_all_stdin() → string ⇥ string {
             let _ ? ← err
             throw "failed to read input"
         }
+
         if chunk ⊨ none then break
+
         let list<b8> buf ↤ chunk
+
         if buf.length() ≡ 0 then break
+
         for from buf let byte {
             bytes.append(byte)
         }
     }
+
     let string document ↤ bytes
     return document
 }

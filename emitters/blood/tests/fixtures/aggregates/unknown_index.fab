@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 fn index(i64 n) → i64 { return n }
 main {

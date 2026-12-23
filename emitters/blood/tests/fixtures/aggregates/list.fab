@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 main {
     mut list<i64> values ← [1, 2]

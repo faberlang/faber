@@ -23,17 +23,22 @@ fn items(sexp.Tree tree) → signed {
 
 fn reference(sexp.Tree tree, signed entry) → string ⇥ string {
     if ¬ hir.tagged(tree, entry, "ref", 3) then throw "invalid reference type"
+
     let _ mode ← hir.atom_text(tree, hir.child(tree, entry, 1))
     let _ base ← hir.child(tree, entry, 2)
     let _ kind ← hir.type_entry(tree, base)
+
     if hir.tagged(tree, kind, "primitive", 2) and hir.atom_text(tree, hir.child(tree, kind, 1)) ≡ "string" and mode ∈ ["own", "immutable"] then return "str"
+
     if mode ∉ ["mutable", "immutable"] then throw "unsupported reference mode"
+
     return scalar.type_name(tree, base)
 }
 
 @ public
 fn name(sexp.Tree tree, signed type_ref) → string ⇥ string {
     let _ entry ← hir.type_entry(tree, type_ref)
+
     switch hir.head_sym(tree, entry) {
         case "array" {
             return sequence.type_name(tree, type_ref)
@@ -57,6 +62,7 @@ fn name(sexp.Tree tree, signed type_ref) → string ⇥ string {
             pass
         }
     }
+
     return scalar.type_name(tree, type_ref)
 }
 
@@ -64,7 +70,9 @@ fn name(sexp.Tree tree, signed type_ref) → string ⇥ string {
 fn expression(sexp.Tree tree, signed node) → string ⇥ string {
     let _ type_ref ← hir.child(tree, node, 3)
     let _ entry ← hir.type_entry(tree, type_ref)
+
     if hir.tagged(tree, entry, "primitive", 2) and hir.atom_text(tree, hir.child(tree, entry, 1)) ≡ "int" then return "exact-int"
+
     return name(tree, type_ref)
 }
 

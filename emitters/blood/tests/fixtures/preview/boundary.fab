@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 fn identity(i64 value) → i64 { return value }
 main { print identity(9223372036854775807) }

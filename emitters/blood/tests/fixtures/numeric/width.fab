@@ -10,8 +10,10 @@ import from "norma:console"
 fn identity(i32 value) → i32 { return value }
 main {
     mut i64 result ← 0
+
     if identity(1) ≡ 1 {
         result ← 1
     }
+
     console.out ⇇ "§\n"(result)
 }

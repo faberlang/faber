@@ -2,9 +2,11 @@ import from "norma:console"
 
 fn smaller(i64 a, i64 b) → i64 {
     mut i64 result ← b
+
     if a ≺ b {
         result ← a
     }
+
     return result
 }
 

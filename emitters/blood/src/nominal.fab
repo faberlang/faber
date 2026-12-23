@@ -11,25 +11,38 @@ import from "./hir"
 
 fn resolve(sexp.Tree tree, signed list_id, string tag, signed slot, string id) → signed ⇥ string {
     mut signed found ← -1
+
     for range 1 ‥ sexp.kid_count(tree, list_id) let i {
         let _ row ← hir.child(tree, list_id, i)
+
         if hir.head_sym(tree, row) ≢ tag then continue
+
         let _ def ← hir.child(tree, row, slot)
+
         if hir.atom_text(tree, hir.child(tree, def, 1)) ≢ "user" then continue
+
         if hir.identity(tree, def, "user") ≢ id then continue
+
         if found ≽ 0 then throw "ambiguous declaration"
+
         found ← row
     }
+
     if found ≺ 0 then throw "unknown declaration"
+
     return found
 }
 
 @ public
 fn union_item(sexp.Tree tree, signed subject, signed items) → signed ⇥ string {
     let _ entry ← hir.type_entry(tree, hir.child(tree, subject, 3))
+
     if ¬ hir.tagged(tree, entry, "enum", 2) then throw "expected closed union"
+
     let _ item ← resolve(tree, items, "item", 2, hir.identity(tree, hir.child(tree, entry, 1), "user"))
+
     if ¬ hir.tagged(tree, hir.child(tree, item, 4), "enum", 5) then throw "invalid union"
+
     return item
 }
 

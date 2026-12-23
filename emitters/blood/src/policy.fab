@@ -63,13 +63,17 @@ fn upper(string ty) → string ⇥ string {
 fn convert(string operand, string ty, string mode, string fallback) → string ⇥ string {
     let _ lo ← lower(ty)
     let _ hi ← upper(ty)
+
     if mode ≡ "wrap" then return "(§).to_§()"(operand, ty)
+
     if mode ≡ "saturate" {
         return "{ let conversion_value: i64 = §; if conversion_value < §i64 { §§ } else { if conversion_value > §i64 { §§ } else { conversion_value.to_§() } } }"(operand, lo, lo, ty, hi, hi, ty, ty)
     }
+
     if mode ≡ "fallback" and fallback ≢ "" {
         return "{ let conversion_value: i64 = §; if conversion_value < §i64 || conversion_value > §i64 { § } else { conversion_value.to_§() } }"(operand, lo, hi, fallback, ty)
     }
+
     throw "unsupported conversion policy"
 }
 

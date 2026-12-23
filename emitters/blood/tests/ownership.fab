@@ -17,12 +17,14 @@ fn run(list<string> args, string cwd, string diagnostic) → string ⇥ string {
     let signed status ← value.get(result, "status") ↦ signed ⊥ -1
     let string errors ← value.get(result, "stderr") ↦ string ⊥ ""
     let string output ← value.get(result, "stdout") ↦ string ⊥ ""
+
     if diagnostic ≡ "" {
         if status ≢ 0 then throw "probe failed: §"(errors)
     }
     elif status ≡ 0 or ¬ (errors + output).contains(diagnostic) {
         throw "expected §, received §"(diagnostic, errors)
     }
+
     return output
 }
 
@@ -33,19 +35,25 @@ fn check_target(string compiler, string scratch, string source, string diagnosti
     catch err {
         throw "cannot stage test: §"(err)
     }
+
     let _ ? ← run([compiler, "check"], scratch, diagnostic)
 }
 
 fn probes(string faber, string blood, string scratch) → void ⇥ string {
     let _ fixtures ← fs.join([process.cwd(), "emitters", "blood", "tests", "fixtures", "ownership"])
     let _ reference ← run([faber, "run", "-t", "clif-jit", "modes.fab"], fixtures, "")
+
     if reference ≢ "3\n8\nok\n" then throw "unexpected CLIF output"
+
     let _ ? ← run([faber, "check", "reuse.fab"], fixtures, "E1528")
+
     do {
         fs.write_file(fs.join([scratch, "package.blood"]), «Package {↵    name: "trial"↵    version: "0.1.0"↵    entry: "trial.main"↵}↵»)
         let _ source ← fs.read_file<string>(fs.join([fixtures, "modes.blood"]))
         check_target(blood, scratch, source, "")
+
         if run([blood, "run"], scratch, "") ≢ reference then throw "ownership outputs differ"
+
         check_target(blood, scratch, source.replace("change(mut n)", "change(n)"), "convention_mismatch")
         check_target(blood, scratch, source.replace("needs { std.sys.Stdio } ", ""), "service_wiring")
         check_target(blood, scratch, fs.read_file<string>(fs.join([fixtures, "reuse.blood"])), "use_after_move")
@@ -58,10 +66,13 @@ fn probes(string faber, string blood, string scratch) → void ⇥ string {
 
 main {
     mut string scratch ← ""
+
     do {
         let string faber ← process.read_env("FABER") ↦ string ⊥ ""
         let string blood ← process.read_env("BLOOD") ↦ string ⊥ ""
+
         if ¬ faber.starts_with("/") or ¬ blood.starts_with("/") then throw "set absolute FABER and BLOOD paths"
+
         scratch ← fs.create_temp_dir("", "blood-ownership-")
         probes(faber, blood, scratch)
         let _ ? ← run(["trash", scratch], process.cwd(), "")
@@ -72,6 +83,7 @@ main {
         if scratch ≢ "" {
             process.capture(["trash", scratch]) ⊥ null
         }
+
         console.err ⇇ "§\n"(err)
         process.exit_process(1)
     }

@@ -1,8 +1,10 @@
 +++ toml
 locale = "en"
+
 +++ faber
 fn same(string value) → i64 {
     if value ≡ "${value} $$" { return 1 }
+
     return 0
 }
 main { print same("${value} $$") }

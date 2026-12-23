@@ -16,21 +16,32 @@ import from "./sequence"
 
 fn local_for(sexp.Tree tree, signed receiver, list<signed> locals) → signed ⇥ string {
     let _ path ← hir.payload(tree, receiver)
+
     if ¬ hir.tagged(tree, path, "path", 2) then throw "unsupported sequence receiver"
+
     let _ id ← hir.identity(tree, hir.child(tree, path, 1), "hir-synthetic")
     mut signed found ← -1
+
     for from locals let local {
         if hir.head_sym(tree, local) ≢ "local" then continue
+
         if hir.identity(tree, hir.child(tree, local, 1), "hir-synthetic") ≡ id {
             if found ≽ 0 then throw "duplicate local"
+
             found ← local
         }
     }
+
     if found ≺ 0 then throw "unknown sequence local"
+
     let _ expected ← sequence.element_type(tree, hir.child(tree, found, 3))
+
     if sequence.element_type(tree, hir.child(tree, receiver, 3)) ≢ expected then throw "sequence type mismatch"
+
     let _ initial ← hir.child(tree, found, 4)
+
     if sequence.element_type(tree, hir.child(tree, initial, 3)) ≢ expected then throw "sequence type mismatch"
+
     let _ ? ← sequence.elements(tree, initial)
     return found
 }
@@ -38,24 +49,38 @@ fn local_for(sexp.Tree tree, signed receiver, list<signed> locals) → signed �
 fn index_value(sexp.Tree tree, signed expression) → signed ⇥ string {
     hir.require_primitive(tree, expression, "int")
     let _ literal ← hir.payload(tree, expression)
+
     if ¬ hir.tagged(tree, literal, "literal", 2) then throw "unsupported sequence index"
+
     let _ integer ← hir.child(tree, literal, 1)
+
     if ¬ hir.tagged(tree, integer, "int", 2) then throw "unsupported sequence index"
+
     let _ value ← hir.parse_int_atom(tree, hir.child(tree, integer, 1))
+
     if value ≺ 0 then throw "unsupported sequence index"
+
     return value
 }
 
 fn resolve(sexp.Tree tree, signed expression, list<signed> locals, bool writing) → string ⇥ string {
     let _ index ← hir.payload(tree, expression)
+
     if ¬ hir.tagged(tree, index, "index", 3) then throw "unsupported sequence access"
+
     let _ local ← local_for(tree, hir.child(tree, index, 1), locals)
+
     if writing and hir.atom_text(tree, hir.child(tree, local, 5)) ≢ "#true" then throw "immutable sequence"
+
     let _ element ← sequence.element_type(tree, hir.child(tree, local, 3))
+
     if scalar.type_name(tree, hir.child(tree, expression, 3)) ≢ element then throw "sequence element type mismatch"
+
     let _ offset ← index_value(tree, hir.child(tree, index, 2))
     let _ values ← sequence.elements(tree, hir.child(tree, local, 4))
+
     if offset ≽ values.length() then throw "unproved sequence index"
+
     let _ id ← hir.identity(tree, hir.child(tree, local, 1), "hir-synthetic")
     return "l_§[§]"(id, offset)
 }
@@ -70,20 +95,30 @@ fn write(sexp.Tree tree, signed index_expression, list<signed> locals, signed va
     let _ target ← resolve(tree, index_expression, locals, true)
     let _ target_type ← scalar.type_name(tree, hir.child(tree, index_expression, 3))
     let _ ? ← hir.payload(tree, value_expression)
+
     if scalar.type_name(tree, hir.child(tree, value_expression, 3)) ≢ target_type then throw "sequence value type mismatch"
+
     return "§ = §\n"(target, rendered_value)
 }
 
 @ public
 fn length(sexp.Tree tree, signed expression, list<signed> locals) → string ⇥ string {
     if scalar.type_name(tree, hir.child(tree, expression, 3)) ≢ "i64" then throw "unsupported length result"
+
     let _ call ← hir.payload(tree, expression)
+
     if ¬ hir.tagged(tree, call, "method-call", 6) then throw "unsupported sequence length"
+
     let _ method ← hir.child(tree, call, 2)
+
     if ¬ sexp.is_string(tree, method) or sexp.text(tree, method) ≢ "longitudo" then throw "unsupported sequence length"
+
     if ¬ hir.tagged(tree, hir.child(tree, call, 3), "types", 1) then throw "unsupported sequence length"
+
     if ¬ hir.tagged(tree, hir.child(tree, call, 4), "arguments", 1) then throw "unsupported sequence length"
+
     if hir.atom_text(tree, hir.child(tree, call, 5)) ≢ "#nil" then throw "unsupported sequence length"
+
     let _ local ← local_for(tree, hir.child(tree, call, 1), locals)
     let _ count ← sequence.elements(tree, hir.child(tree, local, 4)).length()
     return "§"(count)

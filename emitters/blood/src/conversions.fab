@@ -13,50 +13,75 @@ import from "./policy"
 
 fn rank(string ty) → signed {
     if ty ∈ ["i8", "u8"] then return 1
+
     if ty ∈ ["i16", "u16"] then return 2
+
     if ty ∈ ["i32", "u32"] then return 3
+
     if ty ∈ ["i64", "u64"] then return 4
+
     return 0
 }
 
 fn widening(string from, string to, string operand) → string ⇥ string {
     let _ source_rank ← rank(from)
     let _ dest_rank ← rank(to)
+
     if source_rank ≡ 0 or dest_rank ≡ 0 then throw "unsupported conversion type"
+
     if from ≡ to then return operand
+
     if from.starts_with("i") and to.starts_with("i") and source_rank ≺ dest_rank then return "(§).to_§()"(operand, to)
+
     if from.starts_with("u") and to.starts_with("u") and source_rank ≺ dest_rank then return "(§).to_§()"(operand, to)
+
     if from.starts_with("u") and to.starts_with("i") and source_rank ≺ dest_rank then return "(§).to_§()"(operand, to)
+
     throw "unsupported narrowing conversion"
 }
 
 fn choose(string from_type, string target, string operand, string fallback, bool has_recovery) → string ⇥ string {
     mut string from ← from_type
+
     if from.starts_with("wrapping:") or from.starts_with("saturating:") then from ← from.split(":")[1]
+
     if target.starts_with("wrapping:") or target.starts_with("saturating:") {
         if has_recovery or from ≢ "i64" then throw "unsupported conversion policy"
+
         let _ parts ← target.split(":")
         mut string mode ← "wrap"
+
         if parts[0] ≡ "saturating" then mode ← "saturate"
+
         return policy.convert(operand, parts[1], mode, "")
     }
+
     if has_recovery {
         if from ≢ "i64" then throw "unsupported conversion recovery"
+
         return policy.convert(operand, target, "fallback", fallback)
     }
+
     return widening(from, target, operand)
 }
 
 @ public
 fn render(sexp.Tree tree, signed node, string operand, string fallback) → string ⇥ string {
     if ¬ hir.tagged(tree, node, "conversion", 7) then throw "unsupported conversion"
+
     let _ source ← hir.child(tree, node, 1)
+
     if ¬ hir.tagged(tree, source, "expression", 5) then throw "unsupported conversion"
+
     if ¬ hir.tagged(tree, hir.child(tree, node, 3), "parameters", 1) then throw "unsupported conversion parameters"
+
     if hir.atom_text(tree, hir.child(tree, node, 5)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, node, 6)) ≢ "#nil" then throw "unsupported conversion route"
+
     let _ recovery ← hir.child(tree, node, 4)
     let _ has_recovery ← hir.atom_text(tree, recovery) ≢ "#nil"
+
     if has_recovery and fallback ≡ "" then throw "missing conversion fallback"
+
     let _ from ← widths.classify(tree, hir.child(tree, source, 3))
     let _ target ← widths.classify(tree, hir.child(tree, node, 2))
     return choose(from, target, operand, fallback, has_recovery)

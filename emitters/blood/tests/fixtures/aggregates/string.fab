@@ -1,11 +1,15 @@
 +++ toml
 locale = "en"
+
 +++ faber
 main {
     let string a ← «café "hello" $value»
     let string b ← «café "hello" $value»
     mut i64 result ← 0
+
     if a ≡ b { result ← 1 }
+
     if a ≡ «café "hello" $other» { result ← 2 }
+
     print result
 }

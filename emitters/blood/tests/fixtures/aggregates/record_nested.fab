@@ -1,5 +1,6 @@
 +++ toml
 locale = "en"
+
 +++ faber
 class Inner { let i64 value }
 class Outer { let Inner inner }

@@ -1,7 +1,9 @@
 fn same(bool a, bool b) → bool { return a ≡ b }
 fn number(bool flag) → i64 {
     mut i64 value ← 0
+
     if flag { value ← 1 }
+
     return value
 }
 main { print number(same(true, false)) }

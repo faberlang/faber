@@ -15,24 +15,31 @@ import from "./scalar"
 
 fn name_at(sexp.Tree tree, signed type_ref, signed depth) → string ⇥ string {
     if depth ≻ 64 then throw "cyclic optional type"
+
     let _ node ← hir.type_entry(tree, type_ref)
+
     if hir.tagged(tree, node, "option", 2) {
         return "Option<§>"(name_at(tree, hir.child(tree, node, 1), depth + 1))
     }
+
     return scalar.type_name(tree, type_ref)
 }
 
 @ public
 fn type_name(sexp.Tree tree, signed type_ref) → string ⇥ string {
     let _ node ← hir.type_entry(tree, type_ref)
+
     if ¬ hir.tagged(tree, node, "option", 2) then throw "unsupported optional type"
+
     return name_at(tree, type_ref, 0)
 }
 
 @ public
 fn payload_ref(sexp.Tree tree, signed type_ref) → signed ⇥ string {
     let _ node ← hir.type_entry(tree, type_ref)
+
     if ¬ hir.tagged(tree, node, "option", 2) then throw "unsupported optional type"
+
     let _ name ← type_name(tree, type_ref)
     let _ ? ← name
     return hir.child(tree, node, 1)
@@ -57,6 +64,7 @@ fn present(string value) → string {
 @ public
 fn presence(string value, bool absent_test) → string {
     if absent_test then return "(§ is .None)"(value)
+
     return "(§ is .Some(_))"(value)
 }
 
@@ -68,15 +76,24 @@ fn defaulted(string value, string fallback) → string {
 @ public
 fn literal(sexp.Tree tree, signed expression) → string ⇥ string {
     if ¬ hir.tagged(tree, expression, "expression", 5) then throw "unsupported optional literal"
+
     let _ payload_type ← payload_ref(tree, hir.child(tree, expression, 3))
     let _ body ← hir.payload(tree, expression)
+
     if ¬ hir.tagged(tree, body, "literal", 2) then throw "unsupported optional literal"
+
     let _ value ← hir.child(tree, body, 1)
+
     if hir.tagged(tree, value, "nil", 1) then return absent()
+
     let _ ty ← scalar.type_name(tree, payload_type)
+
     if ty ≢ "bool" then return present(scalar.integer_text(tree, body, false, ty))
+
     if ¬ hir.tagged(tree, value, "bool", 2) then throw "unsupported optional literal"
+
     let _ raw ← hir.atom_text(tree, hir.child(tree, value, 1))
+
     switch raw {
         case "#true" {
             return present("true")

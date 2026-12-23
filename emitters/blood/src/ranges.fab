@@ -28,11 +28,16 @@ class Stride {
 
 fn step_literal(sexp.Tree tree, signed literal) → string ⇥ string {
     if ¬ hir.tagged(tree, literal, "literal", 2) then throw "unsupported range step"
+
     let _ number ← hir.child(tree, literal, 1)
+
     if ¬ hir.tagged(tree, number, "int", 2) then throw "unsupported range step"
+
     let _ step ← hir.atom_text(tree, hir.child(tree, number, 1))
     let signed amount ← step ↦ signed ⊥ 0
+
     if amount ≼ 0 or "§"(amount) ≢ step then throw "unsupported range step"
+
     return step
 }
 
@@ -41,35 +46,52 @@ fn decode_step(sexp.Tree tree, signed range, string direction) → Stride ⇥ st
     mut string step ← "1"
     let _ step_node ← hir.child(tree, range, 3)
     let _ polarity ← hir.atom_text(tree, hir.child(tree, range, 7))
+
     if hir.atom_text(tree, step_node) ≡ "#nil" {
         if polarity ≢ "absent" then throw "unsupported range step"
     }
     else {
         if widths.classify(tree, hir.child(tree, step_node, 3)) ∉ ["i64", "exact-int"] then throw "unsupported range step"
+
         let _ value ← hir.payload(tree, step_node)
         let _ literal ← value
+
         if polarity ≢ "known-positive" then throw "unsupported range step"
+
         step ← step_literal(tree, literal)
     }
+
     return Stride { reverse = reverse, step = step }
 }
 
 @ public
 fn decode(sexp.Tree tree, signed operation) → Range ⇥ string {
     if ¬ hir.tagged(tree, operation, "for", 13) then throw "unsupported loop"
+
     if hir.atom_text(tree, hir.child(tree, operation, 1)) ≢ "range" then throw "unsupported loop"
+
     if ¬ hir.tagged(tree, hir.child(tree, operation, 2), "bindings", 1) then throw "unsupported loop bindings"
+
     if hir.atom_text(tree, hir.child(tree, operation, 3)) ≢ "#nil" then throw "unsupported loop"
+
     let _ id ← hir.identity(tree, hir.child(tree, operation, 4), "hir-synthetic")
+
     if ¬ sexp.is_string(tree, hir.child(tree, operation, 5)) then throw "invalid loop binding"
+
     if hir.parse_int_atom(tree, hir.child(tree, operation, 6)) ≺ 0 then throw "invalid loop binding"
+
     if hir.atom_text(tree, hir.child(tree, operation, 8)) ≢ "0" or hir.atom_text(tree, hir.child(tree, operation, 12)) ≢ "#false" then throw "unsupported loop guard"
+
     let _ range ← hir.payload(tree, hir.child(tree, operation, 7))
+
     if ¬ hir.tagged(tree, range, "range", 8) then throw "unsupported range"
+
     let _ implied ← hir.atom_text(tree, hir.child(tree, range, 4))
     let _ direction ← hir.atom_text(tree, hir.child(tree, range, 5))
     let _ mode ← hir.atom_text(tree, hir.child(tree, range, 6))
+
     if implied ∉ ["#true", "#false"] or direction ∉ ["#true", "#false"] or mode ∉ ["exclusive", "inclusive"] then throw "unsupported range"
+
     let _ stride ← decode_step(tree, range, direction)
     return Range { id = id, start = hir.child(tree, range, 1), end = hir.child(tree, range, 2), body = hir.child(tree, operation, 11), reverse = stride.reverse, inclusive = mode ≡ "inclusive", step = stride.step }
 }

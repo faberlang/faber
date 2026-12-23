@@ -9,10 +9,12 @@ import from "norma:console"
 
 fn stepper(i64 seed, i64 count) → i64 {
     mut i64 state ← seed
+
     for exclusive count let index {
         let i64 square ← index * index
         state ← state + square % 1009
     }
+
     return state
 }
 main {

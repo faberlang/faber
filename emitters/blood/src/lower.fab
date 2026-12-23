@@ -28,13 +28,17 @@ fn render_function(sexp.Tree tree, signed items, signed item, signed i) → stri
     let _ function ← hir.child(tree, item, 4)
     let _ signature ← functions.signature(tree, item)
     let _ id ← hir.identity(tree, hir.child(tree, item, 2), "user")
+
     for range 1 ‥ i let j {
         let _ prior ← hir.child(tree, items, j)
+
         if hir.head_sym(tree, hir.child(tree, prior, 4)) ≡ "function" {
             let _ prior_id ← hir.identity(tree, hir.child(tree, prior, 2), "user")
+
             if prior_id ≡ id then throw "duplicate function"
         }
     }
+
     let _ params ← hir.child(tree, function, 3)
     let _ return_type ← value_types.name(tree, hir.child(tree, function, 5))
     let _ body ← statements.render(tree, hir.child(tree, function, 7), items, params, return_type, false)
@@ -44,20 +48,33 @@ fn render_function(sexp.Tree tree, signed items, signed item, signed i) → stri
 fn program_body(sexp.Tree tree) → string ⇥ string {
     let _ module ← hir.find_child_by_tag(tree, tree.root, "module")
     let _ items ← hir.child(tree, module, 1)
+
     if hir.head_sym(tree, items) ≢ "items" then throw "unsupported module items"
+
     let _ block ← hir.child(tree, module, 2)
+
     if hir.head_sym(tree, block) ≢ "block" then throw "missing entry"
+
     let _ annotations ← hir.child(tree, module, 3)
+
     if ¬ hir.tagged(tree, annotations, "annotations", 1) then throw "unsupported annotations"
+
     if hir.atom_text(tree, hir.child(tree, module, 4)) ≢ "#nil" or hir.atom_text(tree, hir.child(tree, module, 5)) ≢ "#false" then throw "unsupported module"
+
     mut string result ← ""
     mut signed imports ← 0
+
     for range 1 ‥ sexp.kid_count(tree, items) let i {
         let _ item ← hir.child(tree, items, i)
+
         if hir.head_sym(tree, item) ≢ "item" then throw "unsupported item"
+
         let _ function ← hir.child(tree, item, 4)
+
         if arithmetic.conversion_fault(tree, item) then continue
+
         let _ category ← hir.head_sym(tree, function)
+
         if category ≡ "struct" {
             result ← "§§\n"(result, records.declaration(tree, item))
         }
@@ -67,14 +84,18 @@ fn program_body(sexp.Tree tree) → string ⇥ string {
         elif category ≡ "import" {
             output.validate_import(tree, item)
             imports ← imports + 1
+
             if imports ≻ 1 then throw "duplicate import"
         }
         else {
             result ← "§§"(result, render_function(tree, items, item, i))
         }
     }
+
     let _ main_body ← statements.render(tree, block, items, -1, "", true)
+
     if statements.has_output(tree, block) then return "§pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {\n§}\n"(result, main_body)
+
     return "§pub fn main() {\n§}\n"(result, main_body)
 }
 

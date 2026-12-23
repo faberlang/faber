@@ -6,9 +6,11 @@ import from "norma:console"
 
 fn f() → i64 {
     mut i64 result ← 0
+
     for reverse 1 ‥ 6 step 2 let index {
         if index ≡ 1 then result ← 7
     }
+
     return result
 }
 

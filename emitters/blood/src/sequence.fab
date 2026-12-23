@@ -15,9 +15,13 @@ import from "./scalar"
 @ public
 fn element_type(sexp.Tree tree, signed type_ref) → string ⇥ string {
     let _ entry ← hir.type_entry(tree, type_ref)
+
     if ¬ hir.tagged(tree, entry, "array", 2) then throw "unsupported sequence type"
+
     let _ element ← scalar.type_name(tree, hir.child(tree, entry, 1))
+
     if element ∉ ["i64", "bool"] then throw "unsupported sequence element"
+
     return element
 }
 
@@ -30,26 +34,36 @@ fn type_name(sexp.Tree tree, signed type_ref) → string ⇥ string {
 fn elements(sexp.Tree tree, signed expression) → list<signed> ⇥ string {
     let _ ty ← element_type(tree, hir.child(tree, expression, 3))
     let _ body ← hir.payload(tree, expression)
+
     if hir.head_sym(tree, body) ≢ "array" then throw "unsupported sequence literal"
+
     mut list<signed> result ← []
+
     for range 1 ‥ sexp.kid_count(tree, body) let i {
         let _ wrapper ← hir.child(tree, body, i)
+
         if ¬ hir.tagged(tree, wrapper, "element", 2) then throw "unsupported sequence literal"
+
         let _ value ← hir.child(tree, wrapper, 1)
+
         if scalar.type_name(tree, hir.child(tree, value, 3)) ≢ ty then throw "sequence element type mismatch"
+
         let _ ? ← hir.payload(tree, value)
         let _ ? ← scalar.literal(tree, value)
         result.append(value)
     }
+
     return result
 }
 
 @ public
 fn literal(sexp.Tree tree, signed expression) → string ⇥ string {
     mut list<string> rendered ← []
+
     for from elements(tree, expression) let value {
         rendered.append(scalar.literal(tree, value))
     }
+
     return "[§]"(rendered.join(", "))
 }
 

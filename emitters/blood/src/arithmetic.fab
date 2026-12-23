@@ -26,28 +26,44 @@ fn kind(sexp.Tree tree, signed node) → string ⇥ string {
 @ public
 fn exact_literal(sexp.Tree tree, signed node) → string ⇥ string {
     if kind(tree, node) ≢ "exact-int" then throw "expected exact integer"
+
     let _ body ← hir.payload(tree, node)
+
     if ¬ hir.tagged(tree, body, "literal", 2) then throw "unsupported exact expression"
+
     let _ value ← hir.child(tree, body, 1)
+
     if ¬ hir.tagged(tree, value, "int", 2) then throw "unsupported exact literal"
+
     let _ parsed ← hir.parse_int_atom(tree, hir.child(tree, value, 1))
+
     if parsed ≺ 0 then throw "exact literal outside i64"
+
     return "§"(parsed)
 }
 
 @ public
 fn validate_store(sexp.Tree tree, signed node) → void ⇥ string {
     let _ body ← hir.payload(tree, node)
+
     if ¬ hir.tagged(tree, body, "conversion", 7) then throw "unsupported conversion"
+
     if kind(tree, node) ≢ "i64" or hir.child(tree, body, 2) ≺ 0 then throw "unsupported destination"
+
     if widths.classify(tree, hir.child(tree, body, 2)) ≢ "i64" then throw "destination mismatch"
+
     if ¬ hir.tagged(tree, hir.child(tree, body, 3), "parameters", 1) then throw "conversion parameters"
+
     for range 4 ‥ 6 let i {
         if hir.atom_text(tree, hir.child(tree, body, i)) ≢ "#nil" then throw "unsupported conversion policy"
     }
+
     let _ store ← hir.child(tree, body, 6)
+
     if ¬ hir.tagged(tree, store, "store", 5) then throw "expected integer store"
+
     if hir.atom_text(tree, hir.child(tree, store, 1)) ∉ ["declaration", "assignment", "return"] then throw "unsupported store site"
+
     for range 3 ‥ 5 let i {
         if hir.atom_text(tree, hir.child(tree, store, i)) ≢ "#nil" then throw "unsupported store policy"
     }
@@ -56,11 +72,16 @@ fn validate_store(sexp.Tree tree, signed node) → void ⇥ string {
 @ public
 fn bounded_remainder(sexp.Tree tree, signed node) → bool ⇥ string {
     let _ body ← hir.payload(tree, node)
+
     if ¬ hir.tagged(tree, body, "binary", 4) or hir.atom_text(tree, hir.child(tree, body, 1)) ≢ "mod" then return false
+
     let _ bound ← literal(tree, hir.child(tree, body, 3), "exact-int")
     let signed n ← bound ↦ signed ⊥ 0
+
     if n ≺ 0 then return kind(tree, node) ∈ ["i8", "i16", "i32"] and n ≽ -128
+
     if n ≡ 0 then return false
+
     switch kind(tree, node) {
         case "u8" {
             return n ≼ 256
@@ -80,10 +101,13 @@ fn bounded_remainder(sexp.Tree tree, signed node) → bool ⇥ string {
 @ public
 fn literal(sexp.Tree tree, signed node, string ty) → string ⇥ string {
     if ty ≢ "exact-int" then return scalar.literal(tree, node)
+
     let _ body ← hir.payload(tree, node)
+
     if hir.tagged(tree, body, "unary", 3) and hir.atom_text(tree, hir.child(tree, body, 1)) ≡ "neg" {
         return "-§"(exact_literal(tree, hir.child(tree, body, 2)))
     }
+
     return exact_literal(tree, node)
 }
 
@@ -92,13 +116,21 @@ fn literal(sexp.Tree tree, signed node, string ty) → string ⇥ string {
 @ public
 fn conversion_fault(sexp.Tree tree, signed item) → bool ⇥ string {
     let _ def ← hir.child(tree, item, 2)
+
     if hir.atom_text(tree, hir.child(tree, def, 1)) ≢ "builtin" then return false
+
     if ¬ hir.tagged(tree, def, "def", 3) or hir.parse_int_atom(tree, hir.child(tree, def, 2)) ≢ 21 then throw "unsupported builtin"
+
     let _ decl ← hir.child(tree, item, 4)
+
     if ¬ hir.tagged(tree, decl, "enum", 5) then throw "invalid conversion fault"
+
     let _ name ← hir.child(tree, decl, 1)
+
     if ¬ sexp.is_string(tree, name) or sexp.text(tree, name) ≢ "ConversioFault" then throw "unknown builtin enum"
+
     if ¬ hir.tagged(tree, hir.child(tree, decl, 4), "variants", 3) then throw "invalid conversion fault variants"
+
     return true
 }
 

@@ -1,5 +1,6 @@
 fn accept(own string label) → i64 {
     if label ≡ "hello" { return 1 }
+
     return 0
 }
 main { print accept(own "hello") }

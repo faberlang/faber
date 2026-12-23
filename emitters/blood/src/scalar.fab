@@ -20,28 +20,36 @@ import from "./widths"
 @ public
 fn type_name(sexp.Tree tree, signed type_id) → string ⇥ string {
     let _ name ← widths.classify(tree, type_id)
+
     if name ∈ ["bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"] then return name
+
     if name.contains(":") then return name.split(":")[1]
+
     throw "unsupported scalar type"
 }
 
 fn integer_limit(string ty, bool negative) → string ⇥ string {
     mut string limit ← "0"
+
     switch ty {
         case "i8" {
             limit ← "127"
+
             if negative then limit ← "128"
         }
         case "i16" {
             limit ← "32767"
+
             if negative then limit ← "32768"
         }
         case "i32" {
             limit ← "2147483647"
+
             if negative then limit ← "2147483648"
         }
         case "i64" {
             limit ← "9223372036854775807"
+
             if negative then limit ← "9223372036854775808"
         }
         case "u8" {
@@ -60,66 +68,103 @@ fn integer_limit(string ty, bool negative) → string ⇥ string {
             throw "unsupported literal"
         }
     }
+
     return limit
 }
 
 @ public
 fn integer_text(sexp.Tree tree, signed node, bool negative, string ty) → string ⇥ string {
     if ¬ hir.tagged(tree, node, "literal", 2) then throw "unsupported literal"
+
     let _ value ← hir.child(tree, node, 1)
+
     if ¬ hir.tagged(tree, value, "int", 2) then throw "unsupported literal"
+
     let _ raw ← hir.atom_text(tree, hir.child(tree, value, 1))
+
     if raw.length() ≡ 0 then throw "unsupported literal"
+
     for from raw let ch {
         if ¬ "0123456789".contains(ch ↦ string) then throw "unsupported literal"
     }
+
     if raw.length() ≻ 1 and raw.starts_with("0") then throw "unsupported literal"
+
     let unsigned parsed ← raw ↦ unsigned ⊥ 0
+
     if parsed ≡ 0 and raw ≢ "0" then throw "unsupported literal"
+
     let _ limit ← integer_limit(ty, negative)
+
     if negative and ty.starts_with("u") then throw "unsupported literal"
+
     let unsigned maximum ← limit ↦ unsigned ⊥ 0
+
     if parsed ≻ maximum then throw "unsupported literal"
+
     if negative and raw ≢ "0" then return "-" + raw
+
     return raw
 }
 
 fn negative_literal(sexp.Tree tree, signed node, string ty) → string ⇥ string {
     if hir.atom_text(tree, hir.child(tree, node, 1)) ≢ "neg" then throw "unsupported literal"
+
     let _ inner ← hir.child(tree, node, 2)
+
     if ¬ hir.tagged(tree, inner, "expression", 5) then throw "unsupported literal"
+
     let _ entry ← hir.type_entry(tree, hir.child(tree, inner, 3))
+
     if ¬ hir.tagged(tree, entry, "sized-numeric", 3) then throw "unsupported literal"
+
     if hir.atom_text(tree, hir.child(tree, entry, 1)) ≢ "int" then throw "unsupported literal"
+
     let _ width ← hir.atom_text(tree, hir.child(tree, entry, 2))
+
     if width ∉ ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"] then throw "unsupported literal"
+
     if width ≢ ty and ¬ (ty ≡ "i64" and width ≡ "u64") then throw "unsupported literal"
+
     if width.starts_with("u") {
         let _ ? ← integer_text(tree, hir.payload(tree, inner), false, width)
     }
     else {
         let _ ? ← integer_text(tree, hir.payload(tree, inner), true, width)
     }
+
     let _ result ← integer_text(tree, hir.payload(tree, inner), true, ty)
+
     if width ≡ "i64" and result ≡ "-9223372036854775808" then throw "unsupported literal"
+
     return result
 }
 
 @ public
 fn literal(sexp.Tree tree, signed expr_id) → string ⇥ string {
     if ¬ hir.tagged(tree, expr_id, "expression", 5) then throw "unsupported literal"
+
     let _ ty ← type_name(tree, hir.child(tree, expr_id, 3))
     let _ node ← hir.child(tree, expr_id, 4)
+
     if ty ≢ "bool" {
         if hir.head_sym(tree, node) ≡ "unary" and sexp.kid_count(tree, node) ≡ 3 then return negative_literal(tree, node, ty)
+
         return integer_text(tree, node, false, ty)
     }
+
     if ¬ hir.tagged(tree, node, "literal", 2) then throw "unsupported literal"
+
     let _ value ← hir.child(tree, node, 1)
+
     if ¬ hir.tagged(tree, value, "bool", 2) then throw "unsupported literal"
+
     let _ raw ← hir.atom_text(tree, hir.child(tree, value, 1))
+
     if raw ≡ "#true" then return "true"
+
     if raw ≡ "#false" then return "false"
+
     throw "unsupported literal"
 }
 

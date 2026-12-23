@@ -33,18 +33,24 @@ fn binary(string left, string right, string ty, string op) → string {
 @ public
 fn call(string name, list<string> values, list<string> types) → string ⇥ string {
     if values.length() ≢ types.length() then throw "invalid argument plan"
+
     mut bool ordered ← false
+
     for from values let value {
         if value.contains("(") or value.contains("{") then ordered ← true
     }
+
     if ¬ ordered then return "§(§)"(name, values.join(", "))
+
     mut list<string> setup ← []
     mut list<string> names ← []
+
     for exclusive values.length() let i {
         let _ arg ← Value { ty = types[i], name = "operand_§"(i), source = values[i] }
         setup.append(binding(arg))
         names.append(arg.name)
     }
+
     return "{ §§(§) }"(setup.join(""), name, names.join(", "))
 }
 

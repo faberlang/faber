@@ -22,6 +22,7 @@ import from "./lower"
 
 main {
     let list<string> args ← process.argv()
+
     if args.length() ≡ 1 and args[0] ∈ ["capabilities", "--capabilities"] {
         do {
             console.write_line(protocol.capabilities_json())
@@ -30,13 +31,17 @@ main {
             let _ ? ← err
             process.exit_process(1)
         }
+
         process.exit_process(0)
     }
+
     if args.length() ≺ 1 or args.length() ≻ 2 or args[0] ≢ "emit" {
         protocol.write_refusal("refusal", "unsupported", "blood_usage", "command", "invalid command")
         process.exit_process(64)
     }
+
     mut string document ← ""
+
     if args.length() ≡ 2 and args[1] ≢ "-" {
         do {
             document ← fs.read_file<string>(args[1])
@@ -57,11 +62,14 @@ main {
             process.exit_process(65)
         }
     }
+
     do {
         let _ tree ← artifact.decode(document)
+
         do {
             artifact.validate_preview(tree)
             let _ source ← lower.generate(tree)
+
             do {
                 console.write_partial(source)
             }
