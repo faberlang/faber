@@ -86,3 +86,90 @@ fn imported_generic_string_field_uses_instantiated_type() {
     let code = writer.finish();
     assert_eq!(code, "\"text\".to_string()");
 }
+
+#[test]
+fn imported_text_constant_is_owned_in_struct_field() {
+    let mut interner = Interner::new();
+    let types = TypeTable::new();
+    let text = types.primitive(Primitive::String);
+    let field = interner.intern("kind");
+    let member = interner.intern("UNIT_KIND_MODULE");
+    let literal = interner.intern("module");
+    let namespace = DefId(900);
+    let owner = DefId(901);
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let mut codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    codegen.set_imported_namespace_info(crate::import_params::ImportedNamespaceInfo {
+        specialized_nominals: Default::default(),
+        word_policy_params: Default::default(),
+        modules: [(namespace, vec!["test_plan".to_owned()])]
+            .into_iter()
+            .collect(),
+        function_params: Default::default(),
+        function_effects: Default::default(),
+        exports: Default::default(),
+        type_paths: Default::default(),
+        canonical_members: Default::default(),
+        struct_fields: [(
+            owner,
+            vec![crate::import_params::ImportedStructFieldInfo {
+                name: field,
+                ty: text,
+                optional: false,
+                type_params: Vec::new(),
+                init: None,
+            }],
+        )]
+        .into_iter()
+        .collect(),
+        struct_methods: Default::default(),
+        failable_method_defs: Default::default(),
+        async_method_defs: Default::default(),
+        mut_self_method_defs: Default::default(),
+        method_return_types: Default::default(),
+        method_err_types: Default::default(),
+        method_params: Default::default(),
+        interface_methods: Default::default(),
+        enum_variants: Default::default(),
+    });
+    let value = HirExpression {
+        id: HirId(2),
+        kind: HirExpressionKind::Field(
+            Box::new(HirExpression {
+                id: HirId(1),
+                kind: HirExpressionKind::Path(namespace),
+                ty: None,
+                span: Span::default(),
+            }),
+            member,
+        ),
+        ty: Some(text),
+        span: Span::default(),
+    };
+    let literal_value = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Literal(HirLiteral::String(literal)),
+        ty: Some(text),
+        span: Span::default(),
+    };
+    for in_const_item in [false, true] {
+        for (source, expected) in [
+            (&value, "crate::test_plan::UNIT_KIND_MODULE.to_string()"),
+            (&literal_value, "\"module\".to_string()"),
+        ] {
+            let mut writer = CodeWriter::new();
+            let policy = super::super::ExprEmitPolicy::new(false, false, false)
+                .with_const_item(in_const_item);
+            let mut emitter = ExprEmitter::new(&codegen, &types, &mut writer, policy);
+            write_struct_value_expr(&mut emitter, owner, field, source, None)
+                .expect("text field emits");
+            assert_eq!(writer.finish(), expected, "in_const_item={in_const_item}");
+        }
+    }
+}
