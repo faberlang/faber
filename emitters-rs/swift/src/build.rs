@@ -1,7 +1,8 @@
 use crate::document::{EmitError, emit_swift_document};
 use crate::package::emit_swift_package_dir;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 #[derive(Debug)]
 pub enum BuildError {
@@ -106,12 +107,116 @@ pub fn build_swift_package_units(
     .code;
     build(code)
 }
-fn build(code: String) -> Result<Artifact, BuildError> {
-    let dir = tempfile::tempdir().map_err(|e| BuildError::Io(e.to_string()))?;
-    let root = dir.path();
-    let mut files = Vec::new();
+fn faber_cache_dir() -> PathBuf {
+    let nonempty = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    if let Some(dir) = nonempty("XDG_CACHE_HOME") {
+        return PathBuf::from(dir).join("faber");
+    }
+    if let Some(home) = nonempty("HOME") {
+        return PathBuf::from(home).join(".cache").join("faber");
+    }
+    std::env::temp_dir().join("faber")
+}
+
+fn swiftc_version_signature() -> Result<&'static str, BuildError> {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    if let Some(v) = VERSION.get() {
+        return Ok(v.as_str());
+    }
+    let out = Command::new("swiftc")
+        .arg("--version")
+        .output()
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                BuildError::ToolchainUnavailable(e.to_string())
+            } else {
+                BuildError::Io(e.to_string())
+            }
+        })?;
+    if !out.status.success() {
+        return Err(BuildError::ToolchainUnavailable(
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        ));
+    }
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let _ = VERSION.set(text);
+    Ok(VERSION.get().map_or("", String::as_str))
+}
+
+fn swift_target_label() -> &'static str {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        "arm64-apple-macos15.0"
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        "x86_64-apple-macos15.0"
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "host"
+    }
+}
+
+fn runtime_cache_ready(dir: &Path) -> bool {
+    dir.join(".ready").is_file()
+        && dir.join("libFaberRuntime.a").is_file()
+        && dir.join("FaberRuntime.swiftmodule").is_file()
+}
+
+fn ensure_cached_swift_runtime() -> Result<PathBuf, BuildError> {
+    static CACHED_DIR: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(dir) = CACHED_DIR.get()
+        && runtime_cache_ready(dir)
+    {
+        return Ok(dir.clone());
+    }
+
+    let mut hasher = handroll::sha256::Sha256::new();
+    hasher.update(b"faber-swift-runtime-v1\0");
+    hasher.update(swiftc_version_signature()?.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(swift_target_label().as_bytes());
+    hasher.update(b"\0");
     for (name, contents) in RUNTIME {
-        let path = root.join(name);
+        hasher.update(name.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(contents.as_bytes());
+        hasher.update(b"\0");
+    }
+    let digest = hasher.finalize_hex();
+    let key = &digest[..24];
+
+    let cache_root = faber_cache_dir().join("swift-runtime");
+    let runtime_dir = cache_root.join(key);
+    if runtime_cache_ready(&runtime_dir) {
+        let _ = CACHED_DIR.set(runtime_dir.clone());
+        return Ok(runtime_dir);
+    }
+
+    std::fs::create_dir_all(&cache_root).map_err(|e| BuildError::Io(e.to_string()))?;
+    let lock_path = cache_root.join(format!("{key}.lock"));
+    let lock_file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .map_err(|e| BuildError::Io(e.to_string()))?;
+    lock_file
+        .lock()
+        .map_err(|e| BuildError::Io(e.to_string()))?;
+
+    if runtime_cache_ready(&runtime_dir) {
+        let _ = CACHED_DIR.set(runtime_dir.clone());
+        return Ok(runtime_dir);
+    }
+
+    let staging = tempfile::tempdir_in(&cache_root).map_err(|e| BuildError::Io(e.to_string()))?;
+    let stage = staging.path();
+    let mut files = Vec::with_capacity(RUNTIME.len());
+    for (name, contents) in RUNTIME {
+        let path = stage.join(name);
         std::fs::write(&path, contents).map_err(|e| BuildError::Io(e.to_string()))?;
         files.push(path);
     }
@@ -124,11 +229,31 @@ fn build(code: String) -> Result<Artifact, BuildError> {
         "-emit-module",
         "-emit-module-path",
     ])
-    .arg(root.join("FaberRuntime.swiftmodule"))
+    .arg(stage.join("FaberRuntime.swiftmodule"))
     .args(["-static", "-emit-library", "-o"])
-    .arg(root.join("libFaberRuntime.a"))
+    .arg(stage.join("libFaberRuntime.a"))
     .args(&files);
     run(&mut cmd)?;
+
+    std::fs::create_dir_all(&runtime_dir).map_err(|e| BuildError::Io(e.to_string()))?;
+    for artifact in ["FaberRuntime.swiftmodule", "libFaberRuntime.a"] {
+        std::fs::rename(stage.join(artifact), runtime_dir.join(artifact))
+            .map_err(|e| BuildError::Io(e.to_string()))?;
+    }
+    let tmp_ready = runtime_dir.join(format!(".ready.tmp.{}", std::process::id()));
+    std::fs::write(&tmp_ready, key).map_err(|e| BuildError::Io(e.to_string()))?;
+    std::fs::rename(&tmp_ready, runtime_dir.join(".ready"))
+        .map_err(|e| BuildError::Io(e.to_string()))?;
+    drop(lock_file);
+
+    let _ = CACHED_DIR.set(runtime_dir.clone());
+    Ok(runtime_dir)
+}
+
+fn build(code: String) -> Result<Artifact, BuildError> {
+    let runtime_dir = ensure_cached_swift_runtime()?;
+    let dir = tempfile::tempdir().map_err(|e| BuildError::Io(e.to_string()))?;
+    let root = dir.path();
     let source = root.join("program.swift");
     std::fs::write(&source, code).map_err(|e| BuildError::Io(e.to_string()))?;
     let artifact = root.join("program");
@@ -138,9 +263,9 @@ fn build(code: String) -> Result<Artifact, BuildError> {
         .arg("-o")
         .arg(&artifact)
         .arg("-I")
-        .arg(root)
+        .arg(&runtime_dir)
         .arg("-L")
-        .arg(root)
+        .arg(&runtime_dir)
         .arg("-lFaberRuntime");
     run(&mut cmd)?;
     Ok(Artifact {

@@ -221,10 +221,7 @@ pub(super) fn execute(
     let mut not_applicable = 0;
     let mut failed = 0;
     let mut build_ms = 0.0;
-    let workers = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(4)
-        .min(cases.len().max(1));
+    let workers = super::corpus_worker_count(cases.len());
     let next = AtomicUsize::new(0);
     let mut output_rows = Vec::with_capacity(cases.len());
     std::thread::scope(|scope| {

@@ -199,10 +199,6 @@ fn build_timeout_report(elapsed: Duration, cap: Duration, cases: usize) -> Value
     })
 }
 
-/// Maximum concurrent corpus binaries. A small fixed cap improves wall time
-/// without letting a large suite overwhelm a loaded host.
-const MAX_CONCURRENT_RUNS: usize = 4;
-
 /// Emit each applicable case, stage cases needing later phases as workspace members, then judge
 /// the shared Cargo build and any per-case runs from their process results.
 ///
@@ -712,10 +708,7 @@ fn run_ready_cases(jobs: &[RunJob<'_>], rows: &mut [Option<Value>]) {
     if jobs.is_empty() {
         return;
     }
-    let workers = std::thread::available_parallelism()
-        .map_or(1, std::num::NonZeroUsize::get)
-        .min(MAX_CONCURRENT_RUNS)
-        .min(jobs.len());
+    let workers = super::corpus_worker_count(jobs.len());
     let next = AtomicUsize::new(0);
     let (sender, receiver) = mpsc::channel();
     std::thread::scope(|scope| {
