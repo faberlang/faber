@@ -4703,7 +4703,7 @@ fn write_pre_eval_index(
         emitter.writer.write(temp);
         Ok(())
     } else {
-        emitter.expr_unwrapped(index)
+        emitter.generate_narrowed_use(index)
     }
 }
 
@@ -4822,6 +4822,10 @@ pub(super) fn write_shared_alias_place(
 ) -> Result<(), CodegenError> {
     match &place.kind {
         HirExpressionKind::Field(object, field) => {
+            let narrowed = super::access::field_is_narrowed(emitter, object, *field, place.ty);
+            if narrowed {
+                emitter.writer.write("(*");
+            }
             let shared = super::access::field_is_shared(emitter, object, *field);
             if shared {
                 emitter.writer.write("(*");
@@ -4833,6 +4837,9 @@ pub(super) fn write_shared_alias_place(
                 .write(&emitter.codegen.rust_field_ident(*field));
             if shared {
                 emitter.writer.write(".borrow())");
+            }
+            if narrowed {
+                emitter.writer.write(".as_ref().unwrap())");
             }
             Ok(())
         }

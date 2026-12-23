@@ -37,6 +37,11 @@ pub(super) fn write_usize_cast(
     emitter: &mut ExprEmitter<'_, '_>,
     operand: &HirExpression,
 ) -> Result<(), CodegenError> {
+    if super::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, operand) {
+        emitter.generate_narrowed_use(operand)?;
+        emitter.writer.write(" as usize");
+        return Ok(());
+    }
     if matches!(operand.kind, HirExpressionKind::Literal(HirLiteral::Int(_))) {
         // Probe the real bytes: only a bare decimal literal becomes `Nusize`
         // (an inf-typed or u64-suffixed literal keeps the cast).
@@ -296,14 +301,7 @@ pub(super) fn generate_field_expr_with_emitter(
     // A field's use-site type is refined by a null guard, while the Rust
     // field still stores Option<T>. Only unwrap when its declared payload
     // matches the non-optional HIR use-site type.
-    let narrowed_field = owned
-        && result_ty.is_some_and(|result| {
-            field_access_object_type(emitter, object)
-                .and_then(|ty| struct_def_id_of(ty, emitter.types))
-                .and_then(|def| emitter.codegen.struct_field_info(def, field))
-                .and_then(|info| crate::type_shape::optional_value_type(info.ty, emitter.types))
-                .is_some_and(|inner| emitter.types.equals(inner, result))
-        });
+    let narrowed_field = field_is_narrowed(emitter, object, field, result_ty);
     let shared = field_is_shared(emitter, object, field);
     if shared && owned {
         emitter.writer.write("(*");
@@ -346,9 +344,33 @@ pub(super) fn generate_field_expr_with_emitter(
         }
     }
     if narrowed_field {
-        emitter.writer.write(".unwrap()");
+        emitter.writer.write(if owned {
+            ".unwrap()"
+        } else {
+            ".as_ref().unwrap()"
+        });
     }
     Ok(())
+}
+
+/// The use-site type proves an optional field was refined to its payload.
+pub(super) fn field_is_narrowed(
+    emitter: &ExprEmitter<'_, '_>,
+    object: &HirExpression,
+    field: Symbol,
+    result_ty: Option<TypeId>,
+) -> bool {
+    result_ty.is_some_and(|result| {
+        field_access_object_type(emitter, object)
+            .and_then(|ty| struct_def_id_of(ty, emitter.types))
+            .and_then(|def| emitter.codegen.struct_field_info(def, field))
+            .and_then(|info| crate::type_shape::optional_value_type(info.ty, emitter.types))
+            .is_some_and(|inner| {
+                emitter
+                    .types
+                    .equals(inner, emitter.types.peel_access_marker(result).1)
+            })
+    })
 }
 
 /// Emit a checked borrow of a genus stored in a list when `object` is that
