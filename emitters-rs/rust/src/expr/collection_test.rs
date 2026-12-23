@@ -94,6 +94,7 @@ fn imported_text_constant_is_owned_in_struct_field() {
     let text = types.primitive(Primitive::String);
     let field = interner.intern("kind");
     let member = interner.intern("UNIT_KIND_MODULE");
+    let literal = interner.intern("module");
     let namespace = DefId(900);
     let owner = DefId(901);
     let hir = HirModule {
@@ -151,17 +152,24 @@ fn imported_text_constant_is_owned_in_struct_field() {
         ty: Some(text),
         span: Span::default(),
     };
-    let mut writer = CodeWriter::new();
-    let mut emitter = ExprEmitter::new(
-        &codegen,
-        &types,
-        &mut writer,
-        super::super::ExprEmitPolicy::new(false, false, false),
-    );
-    write_struct_value_expr(&mut emitter, owner, field, &value, None)
-        .expect("imported text field emits");
-    assert_eq!(
-        writer.finish(),
-        "crate::test_plan::UNIT_KIND_MODULE.to_string()"
-    );
+    let literal_value = HirExpression {
+        id: HirId(3),
+        kind: HirExpressionKind::Literal(HirLiteral::String(literal)),
+        ty: Some(text),
+        span: Span::default(),
+    };
+    for in_const_item in [false, true] {
+        for (source, expected) in [
+            (&value, "crate::test_plan::UNIT_KIND_MODULE.to_string()"),
+            (&literal_value, "\"module\".to_string()"),
+        ] {
+            let mut writer = CodeWriter::new();
+            let policy = super::super::ExprEmitPolicy::new(false, false, false)
+                .with_const_item(in_const_item);
+            let mut emitter = ExprEmitter::new(&codegen, &types, &mut writer, policy);
+            write_struct_value_expr(&mut emitter, owner, field, source, None)
+                .expect("text field emits");
+            assert_eq!(writer.finish(), expected, "in_const_item={in_const_item}");
+        }
+    }
 }
