@@ -1359,10 +1359,14 @@ fn run_and_judge(
             command_recipe.push(threads.to_string());
         }
         command_recipe.extend(file_output.args(case));
+        // Package programs can read files beside their manifest or in sibling
+        // directories. Keep build products in the case workspace while running
+        // linked programs from the same directory as the runner lane.
+        let run_dir = if *package_linked { &case.dir } else { case_dir };
         let run = run_command_with_error(
             &command_recipe,
             &paths,
-            case_dir,
+            run_dir,
             case.stdin.as_ref(),
             case.timeout,
         );
@@ -1432,7 +1436,7 @@ fn run_and_judge(
                         .unwrap_or_default()
                 ));
                 row["thread_count"] = json!(threads);
-                row["command"] = json!({"argv":argv,"cwd":case_dir});
+                row["command"] = json!({"argv":argv,"cwd":run_dir});
                 row["exit"] = json!(output.status.code());
                 return;
             }
@@ -1442,7 +1446,8 @@ fn run_and_judge(
     row["timing_ms"]["run"] = json!(ms(running));
     let (first_threads, argv, output, file_output, first_emit_stderr) = &runs[0];
     let mut failure_threads = *first_threads;
-    row["command"] = json!({"argv":argv,"cwd":case_dir});
+    let run_dir = if *package_linked { &case.dir } else { case_dir };
+    row["command"] = json!({"argv":argv,"cwd":run_dir});
     row["exit"] = json!(output.status.code());
     let comparing = Instant::now();
     let (mut status, mut reason, mut refusal) = judge_run_phase(case, output, first_emit_stderr);
