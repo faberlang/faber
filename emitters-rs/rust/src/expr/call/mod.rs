@@ -1840,6 +1840,62 @@ pub(crate) fn generate_method_call_expr(
     result_ty: Option<TypeId>,
 ) -> Result<(), CodegenError> {
     refuse_mut_window_args(emitter, args)?;
+    if let Some(kind) = emitter.codegen.console_sink(receiver) {
+        let name = emitter.codegen.resolve_symbol(method);
+        if !matches!((name, args), ("sink", [_]) | ("flush", [])) {
+            return Err(CodegenError {
+                message: format!("unsupported console sink method `{name}`"),
+                args: Vec::new(),
+            });
+        }
+        let module = match &receiver.kind {
+            HirExpressionKind::Field(object, _) => match object.kind {
+                HirExpressionKind::Path(module) => module,
+                _ => {
+                    return Err(CodegenError {
+                        message: "console sink is not a namespace field".to_owned(),
+                        args: Vec::new(),
+                    });
+                }
+            },
+            _ => {
+                return Err(CodegenError {
+                    message: "console sink is not a namespace field".to_owned(),
+                    args: Vec::new(),
+                });
+            }
+        };
+        let module_path = emitter
+            .codegen
+            .imported_namespace_module(module)
+            .ok_or_else(|| CodegenError {
+                message: "console sink has no emitted provider module".to_owned(),
+                args: Vec::new(),
+            })?
+            .join("::");
+        let callee_err = emitter.codegen.method_call_err_ty(receiver, method);
+        let outcome = begin_failable_call(emitter, true, callee_err, result_ty);
+        // Use the concrete provider type so the call retains Norma's IoFault
+        // channel. SinkInto still uses the native raw-write fast path.
+        emitter.writer.write("(crate::");
+        emitter.writer.write(&module_path);
+        emitter.writer.write(match kind {
+            crate::ConsoleSink::Out => "::ConsoleOut {}).",
+            crate::ConsoleSink::Err => "::ConsoleErr {}).",
+        });
+        emitter.writer.write(name);
+        emitter.writer.write("(");
+        if let [item] = args {
+            if let Some(ty) = item.expr.ty {
+                emitter.expr_as_type(&item.expr, ty)?;
+            } else {
+                emitter.expr(&item.expr)?;
+            }
+        }
+        emitter.writer.write(")");
+        finish_failable_call(emitter, outcome, callee_err, conversion)?;
+        return Ok(());
+    }
     if let Some(hoist_indices) =
         hoisted_method_receiver_conflict_args(emitter, receiver, method, args)
     {

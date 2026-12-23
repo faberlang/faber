@@ -666,16 +666,81 @@ pub(crate) fn file_namespaces(
     let bridge = ResolverSnapshotBridge::new(resolver, interner, hir, provider_units);
     let mut info = build_file_import_namespaces(hir, interner, &bridge);
     extend_resolver_struct_methods(resolver, interner, &mut info);
-    if let Some(binding) = interner.lookup("norma:sink") {
-        for export in bridge.imported_file_type_exports(binding) {
-            let name = bridge.namespace_file_canonical_export_name(binding, export.member);
-            info.type_paths.insert(
-                export.def_id,
-                format!("crate::sink::{}", interner.resolve(name)),
+    register_norma_sink_types(resolver, interner, hir, provider_units, &mut info);
+    info
+}
+
+/// Sink is also installed as an implicit provider. Its interface uses the
+/// provider path as its key, even when the source imports it under an alias.
+pub(crate) fn register_norma_sink_types(
+    resolver: &ResolverSnapshot,
+    interner: &Interner,
+    hir: &HirModule,
+    provider_units: &BTreeMap<String, LoadedProviderEntry>,
+    info: &mut ImportedNamespaceInfo<'_>,
+) {
+    let provider =
+        ["norma:sink", "faber:sink"]
+            .iter()
+            .find_map(|path| match provider_units.get(*path) {
+                Some(LoadedProviderEntry::Unit(provider)) => Some(provider),
+                _ => None,
+            });
+    let bridge = ResolverSnapshotBridge::new(resolver, interner, hir, provider_units);
+    let explicit_bindings = hir
+        .items
+        .iter()
+        .filter_map(|item| {
+            let HirItemKind::Import(import) = &item.kind else {
+                return None;
+            };
+            matches!(interner.resolve(import.path), "norma:sink" | "faber:sink").then_some(import)
+        })
+        .flat_map(|import| {
+            import
+                .items
+                .iter()
+                .map(|item| item.alias.unwrap_or(item.name))
+        });
+    for binding in explicit_bindings
+        .chain(interner.lookup("norma:sink"))
+        .chain(interner.lookup("faber:sink"))
+    {
+        let Some((_, iface)) = resolver
+            .file_interfaces
+            .iter()
+            .find(|(name, _)| *name == binding)
+        else {
+            continue;
+        };
+        for (member, export) in &iface.exports {
+            let def_id = match export {
+                FileExportSnapshot::Struct { def_id, .. }
+                | FileExportSnapshot::Enum { def_id, .. }
+                | FileExportSnapshot::Type {
+                    def_id: Some(def_id),
+                    ..
+                } => *def_id,
+                FileExportSnapshot::Function(_) | FileExportSnapshot::Type { def_id: None, .. } => {
+                    continue;
+                }
+            };
+            let name = ResolverSnapshotBridge::canonical_name(iface, *member);
+            info.type_paths
+                .insert(def_id, format!("crate::sink::{}", interner.resolve(name)));
+        }
+        if let Some(provider) = provider {
+            crate::import_params::collect_sibling_mut_self_methods(
+                interner,
+                &bridge,
+                binding,
+                &provider.artifact.hir,
+                &provider.interner,
+                &provider.types,
+                &mut info.mut_self_method_defs,
             );
         }
     }
-    info
 }
 
 pub(crate) fn imported_tensor_edge_policy_callback_identities(
@@ -746,7 +811,18 @@ pub(crate) fn rust_console_sinks(
 
     impl HirVisitor for Reads<'_> {
         fn visit_expr(&mut self, expr: &HirExpression) {
-            if let HirExpressionKind::SinkInto { sink, .. } = &expr.kind
+            let sink = match &expr.kind {
+                HirExpressionKind::SinkInto { sink, .. } => Some(sink.as_ref()),
+                HirExpressionKind::MethodCall(receiver, method, _, args, _)
+                    if matches!(self.interner.resolve(*method), "sink" | "flush")
+                        && (args.len() == 1 && self.interner.resolve(*method) == "sink"
+                            || args.is_empty() && self.interner.resolve(*method) == "flush") =>
+                {
+                    Some(receiver.as_ref())
+                }
+                _ => None,
+            };
+            if let Some(sink) = sink
                 && let HirExpressionKind::Field(object, member) = &sink.kind
                 && let HirExpressionKind::Path(module) = &object.kind
                 && let Some(&(_, namespace_sym)) = self
@@ -813,6 +889,8 @@ fn sink_only_modules(
                 self.visit_expr(item);
                 return;
             }
+            // Method calls use the concrete Norma type and need the
+            // provider module, unlike the native SinkInto fast path.
             if let HirExpressionKind::Path(module) = expr.kind {
                 self.candidates.remove(&module);
             }
