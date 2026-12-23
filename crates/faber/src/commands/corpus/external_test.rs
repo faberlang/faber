@@ -2046,6 +2046,70 @@ fn select_emit_route_detects_package_directory_input() {
     assert!(!route.thread_sweep);
 }
 
+#[cfg(unix)]
+#[test]
+fn linked_package_runs_with_package_and_sibling_fixtures() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().expect("temporary suite");
+    let package = root.path().join("package");
+    let sibling = root.path().join("fixtures");
+    fs::create_dir_all(&package).expect("package directory");
+    fs::create_dir_all(&sibling).expect("fixture directory");
+    fs::write(package.join("faber.toml"), "[package]\n").expect("package manifest");
+    fs::write(sibling.join("sample.kir"), "fixture").expect("sibling fixture");
+
+    let faber = root.path().join("fake-faber");
+    fs::write(
+        &faber,
+        r#"#!/bin/sh
+cat > program <<'EOF'
+#!/bin/sh
+test -f faber.toml && test "$(cat ../fixtures/sample.kir)" = fixture || exit 1
+echo ready
+EOF
+chmod +x program
+printf '%s/program\n' "$PWD"
+"#,
+    )
+    .expect("stand-in builder");
+    fs::set_permissions(&faber, fs::Permissions::from_mode(0o755)).expect("executable builder");
+
+    let mut test_case = case(Outcome::Pass, None);
+    test_case.dir = package.clone();
+    test_case.input = package.clone();
+    test_case.expect = Some(Expected {
+        exit: 0,
+        exit_nonzero: false,
+        stdout: Some(Fixture::text("ready\n")),
+        stderr: None,
+        stdout_contains: None,
+        stderr_contains: Vec::new(),
+        check_only: false,
+    });
+    let mut recipe = external_recipe();
+    recipe.run = vec!["{artifact}".to_owned()];
+    let workspace = root.path().join("workspace");
+    let mut build_ms = 0.0;
+    let row = super::run_case(
+        &test_case,
+        0,
+        "rust",
+        "external",
+        &recipe,
+        &faber,
+        root.path(),
+        &workspace,
+        std::time::Instant::now(),
+        &mut build_ms,
+        None,
+    );
+    assert_eq!(row["status"], "pass", "{row}");
+    assert_eq!(row["command"]["cwd"], serde_json::json!(package));
+    assert!(workspace.join("case_0000/program").is_file());
+    assert!(!package.join("program").exists());
+}
+
 #[test]
 fn go_import_reference_cases_route_through_package_build() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
