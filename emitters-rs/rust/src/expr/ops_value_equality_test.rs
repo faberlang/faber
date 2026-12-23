@@ -211,6 +211,70 @@ fn text_guard_peels_access_but_rejects_optional() {
 }
 
 #[test]
+fn negation_wraps_text_comparisons() {
+    let mut types = TypeTable::new();
+    let capacity = types.intern_index(radix_types::IndexExpr::Literal(1));
+    let bounded = types.intern(Type::BoundedString { capacity });
+    let text_ty = types.intern(Type::Primitive(Primitive::String));
+    let bool_ty = types.intern(Type::Primitive(Primitive::Bool));
+    let mut interner = Interner::new();
+    let symbol = interner.intern("1");
+    let literal = |id, ty| HirExpression {
+        id: HirId(id),
+        kind: HirExpressionKind::Literal(HirLiteral::String(symbol)),
+        ty: Some(ty),
+        span: Span::new(0, 0),
+    };
+    let hir = HirModule {
+        items: Vec::new(),
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    for op in [
+        HirBinOp::Eq,
+        HirBinOp::StrictEq,
+        HirBinOp::ApproxEq,
+        HirBinOp::Lt,
+    ] {
+        let comparison = HirExpression {
+            id: HirId(3),
+            kind: HirExpressionKind::Binary(
+                op,
+                Box::new(literal(1, text_ty)),
+                Box::new(literal(2, bounded)),
+            ),
+            ty: Some(bool_ty),
+            span: Span::new(0, 0),
+        };
+        assert!(matches!(
+            expr_emission_shape(&comparison, &types, &codegen),
+            ExprEmissionShape::Operator(RANK_COMPARISON)
+        ));
+        let mut writer = CodeWriter::new();
+        let mut emitter = ExprEmitter::new(
+            &codegen,
+            &types,
+            &mut writer,
+            ExprEmitPolicy::new(false, false, false),
+        );
+        generate_unary_expr_with_emitter(
+            &mut emitter,
+            HirUnOp::Not,
+            &comparison,
+            Some(bool_ty),
+            false,
+        )
+        .unwrap();
+        let code = writer.finish();
+        assert!(code.starts_with("!("), "{code}");
+        assert!(code.ends_with(')'), "{code}");
+    }
+}
+
+#[test]
 fn value_boxing_widens_bounded_text_after_validation() {
     let mut types = TypeTable::new();
     let capacity = types.intern_index(radix_types::IndexExpr::Literal(1));
