@@ -69,6 +69,50 @@ fn same_policy_equality_keeps_its_native_carrier() {
     assert!(code.contains("=="), "{code}");
 }
 
+#[test]
+fn fuzzy_float_literals_use_the_join_width_for_abs() {
+    for (width, spelling) in [(NumericWidth::F32, "f32"), (NumericWidth::F64, "f64")] {
+        let mut types = TypeTable::new();
+        let ty = types.intern(Type::SizedNumeric(Primitive::Float, width));
+        let literal = |id, value| HirExpression {
+            id: HirId(id),
+            kind: HirExpressionKind::Literal(HirLiteral::Float(value)),
+            ty: Some(ty),
+            span: Span::new(0, 0),
+        };
+        let hir = HirModule {
+            items: Vec::new(),
+            entry: None,
+            entry_annotations: Vec::new(),
+            entry_args_name: None,
+            entry_is_async: false,
+        };
+        let interner = Interner::new();
+        let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+        let mut writer = CodeWriter::new();
+        let mut emitter = ExprEmitter::new(
+            &codegen,
+            &types,
+            &mut writer,
+            ExprEmitPolicy::new(false, false, false),
+        );
+        generate_fuzzy_numeric_equality_with_emitter(
+            &mut emitter,
+            HirBinOp::FuzzyEq,
+            &literal(1, 2.0),
+            &literal(2, 1.0),
+            false,
+        )
+        .unwrap();
+        let code = writer.finish();
+        assert_eq!(
+            code.matches(&format!("{spelling}::abs(")).count(),
+            3,
+            "{code}"
+        );
+    }
+}
+
 fn emit_text(op: HirBinOp, bounded: bool, same: bool) -> String {
     let mut types = TypeTable::new();
     let capacity = types.intern_index(radix_types::IndexExpr::Literal(8));
