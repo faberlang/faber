@@ -3737,6 +3737,25 @@ fn generate_expr_as_type(
         emitter.writer.write(replacement);
         return Ok(());
     }
+    // A literal's inferred bound describes the literal, not its destination.
+    // Emit directly as unbounded text when that is the requested carrier.
+    if matches!(
+        type_from_id(target_ty, emitter.types),
+        Type::Primitive(Primitive::String)
+    ) && let HirExpressionKind::Literal(lit @ HirLiteral::String(_)) = &expr.kind
+    {
+        generate_literal_with_type(
+            emitter.codegen,
+            lit,
+            Some(target_ty),
+            Some(emitter.types),
+            emitter.writer,
+        )?;
+        if !emitter.policy.in_const_item {
+            write_owned_text_suffix(emitter.writer);
+        }
+        return Ok(());
+    }
     if type_id_is_dynamic_value(target_ty, emitter.types) {
         return generate_expr_as_dynamic_value_with_emitter(emitter, expr);
     }
@@ -4358,6 +4377,14 @@ fn const_use_shape(
     }
     match expr.ty.map(|ty| type_from_id(ty, emitter.types)) {
         Some(Type::Primitive(Primitive::String)) => ConstUseShape::ConstText,
+        Some(Type::Option(inner))
+            if matches!(
+                type_from_id(inner, emitter.types),
+                Type::Primitive(Primitive::String)
+            ) =>
+        {
+            ConstUseShape::ConstText
+        }
         Some(Type::Array(_) | Type::Primitive(Primitive::Bytes)) => ConstUseShape::ConstList,
         _ => ConstUseShape::NotConst,
     }
