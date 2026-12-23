@@ -356,13 +356,17 @@ impl DbCleanup {
                     && !cleanup_refused(&error)
                 {
                     close_database_handle(connection);
-                    crate::stdout::eprintln(format_args!("database cancellation cleanup failed: {error}"));
+                    crate::stdout::eprintln(format_args!(
+                        "database cancellation cleanup failed: {error}"
+                    ));
                 }
             }),
         );
         if let Err(error) = result {
             close_database_handle(connection);
-            crate::stdout::eprintln(format_args!("database cancellation cleanup failed: {error}"));
+            crate::stdout::eprintln(format_args!(
+                "database cancellation cleanup failed: {error}"
+            ));
         }
     }
 }
@@ -431,7 +435,9 @@ fn close_database_handle(handle: i64) {
             .database_fault()
             .is_some_and(|fault| fault.kind == "Closed")
     {
-        crate::stdout::eprintln(format_args!("database cancellation cleanup failed: {error}"));
+        crate::stdout::eprintln(format_args!(
+            "database cancellation cleanup failed: {error}"
+        ));
     }
 }
 

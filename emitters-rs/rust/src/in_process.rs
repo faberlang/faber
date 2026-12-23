@@ -8,8 +8,9 @@ use faber_emitter_api::{InProcessEmitter, PluginOutput};
 use serde::Serialize;
 
 use crate::build::{BuildError, BuildKind, build_rust_document, build_rust_package_dir};
-use crate::document::{EmitError, emit_rust_document};
-use crate::package::emit_rust_package_dir;
+use crate::document::{EmitError, emit_rust_document_with_options};
+use crate::loaded_adapter::EmitOptions;
+use crate::package::emit_rust_package_dir_with_options;
 use crate::protocol::{
     EXIT_BUILD_ERROR, EXIT_DATA_ERROR, EXIT_IO_ERROR, EXIT_TARGET_REFUSAL, EXIT_UNAVAILABLE,
     EXIT_USAGE, Refusal, capabilities_json,
@@ -99,6 +100,7 @@ fn run_emit(args: &[String], stdin: &mut dyn Read) -> PluginOutput {
     let mut input: Option<&str> = None;
     let mut output: Option<&str> = None;
     let mut as_json = false;
+    let mut emit_library = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -114,6 +116,7 @@ fn run_emit(args: &[String], stdin: &mut dyn Read) -> PluginOutput {
                 output = Some(&args[i]);
             }
             "--json" => as_json = true,
+            "--library" => emit_library = true,
             arg => {
                 if input.is_some() {
                     return refuse(
@@ -127,9 +130,14 @@ fn run_emit(args: &[String], stdin: &mut dyn Read) -> PluginOutput {
         i += 1;
     }
 
+    let options = EmitOptions {
+        omit_entry: emit_library,
+        ..EmitOptions::default()
+    };
+
     let input_path = input.unwrap_or("-");
     let emitted = if input_path != "-" && Path::new(input_path).is_dir() {
-        match emit_rust_package_dir(Path::new(input_path)) {
+        match emit_rust_package_dir_with_options(Path::new(input_path), &options) {
             Ok(out) => out,
             Err(err) => {
                 let (refusal, _) = Refusal::from_emit_error(&err);
@@ -147,7 +155,7 @@ fn run_emit(args: &[String], stdin: &mut dyn Read) -> PluginOutput {
             }
         };
 
-        match emit_rust_document(&document) {
+        match emit_rust_document_with_options(&document, &options) {
             Ok(out) => out,
             Err(err) => {
                 let (refusal, _) = Refusal::from_emit_error(&err);

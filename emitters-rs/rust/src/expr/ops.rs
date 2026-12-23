@@ -5036,11 +5036,7 @@ fn generate_map_insert_with_value(
     write_value: impl FnOnce(&mut ExprEmitter<'_, '_>) -> Result<(), CodegenError>,
 ) -> Result<(), CodegenError> {
     if !emitter.codegen.uses_shared_collection_handles() {
-        if super::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, object) {
-            emitter.generate_narrowed_use(object)?;
-        } else {
-            emitter.expr(object)?;
-        }
+        emitter.generate_narrowed_use_mut(object)?;
         emitter.writer.write(".insert(");
         emitter.expr_as_type(index, key_ty)?;
         if super::call::tabula_insert_clones_owned_path(emitter, index) {

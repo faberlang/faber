@@ -943,15 +943,13 @@ fn coercere_intervallum_intersects_half_open_and_max_bounds() {
 #[test]
 #[should_panic(expected = "interval clamp produced an empty interval")]
 fn coercere_intervallum_disjoint_traps() {
-    let _ = Intervallum::exclusive(0_i64, 5)
-        .coercere_intervallum(&Intervallum::exclusive(5, 10));
+    let _ = Intervallum::exclusive(0_i64, 5).coercere_intervallum(&Intervallum::exclusive(5, 10));
 }
 
 #[test]
 #[should_panic(expected = "interval clamp produced an empty interval")]
 fn coercere_intervallum_empty_source_traps() {
-    let _ = Intervallum::exclusive(5_i64, 5)
-        .coercere_intervallum(&Intervallum::inclusive(0, 10));
+    let _ = Intervallum::exclusive(5_i64, 5).coercere_intervallum(&Intervallum::inclusive(0, 10));
 }
 
 #[test]

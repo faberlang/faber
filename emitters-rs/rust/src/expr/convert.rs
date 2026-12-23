@@ -1916,6 +1916,11 @@ fn generate_unspecialized_conversion_target(
             generate_parse_expr(emitter, source, &target_text, target, recovery, None)
         }
         Type::Array(_) | Type::Primitive(Primitive::Bytes) => {
+            if let HirExpressionKind::Path(def_id) = &source.kind
+                && super::narrowed_option_storage_for(emitter.codegen, emitter.types, *def_id)
+            {
+                return emitter.expr_as_type(source, target);
+            }
             generate_ascription_expr(emitter, source.id, source, target, None)
         }
         Type::Vector(elem, width) => {

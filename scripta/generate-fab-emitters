@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Stage-1 generator: emit pure-Faber emitters (`emitters/<target>`) to Rust.
+
+Runs a Stage-1 `faber` binary (typically `target/<profile>/faber-stage1`, which
+links `faber_cli` + `faber-emit-rust`) against each selected pure-Faber emitter
+package and writes `<out>/<target>.rs` for Stage-2 compilation into
+`faber-bundle` (`faber-all`).
+
+Only overwrites `<out>/<target>.rs` when content actually changes so Cargo
+fingerprints stay warm across incremental Stage-2 builds.
+
+Usage:
+  scripta/generate-fab-emitters [--faber <path>] [--out <dir>] [TARGET ...]
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Pure-Faber emitters wired into `emitters-gen/*` and `faber-bundle`.
+DEFAULT_TARGETS: tuple[str, ...] = (
+    "fortran",
+    "haskell",
+    "wgsl",
+)
+
+
+def resolve_faber(explicit: Path | None) -> Path:
+    if explicit is not None:
+        resolved = explicit.resolve()
+        if not resolved.is_file():
+            raise SystemExit(f"generate-fab-emitters: --faber not found: {resolved}")
+        return resolved
+    target_dir = Path(os.environ.get("CARGO_TARGET_DIR") or (ROOT / "target"))
+    exe_suffix = ".exe" if sys.platform == "win32" else ""
+    for profile in ("release", "debug"):
+        cand = target_dir / profile / f"faber-stage1{exe_suffix}"
+        if cand.is_file():
+            return cand
+    raise SystemExit(
+        "generate-fab-emitters: could not locate faber-stage1; "
+        "build it first (`cargo build -p faber-bundle --bin faber-stage1 "
+        "--no-default-features --features emit-rust`) or pass --faber <path>"
+    )
+
+
+def emit_one(faber: Path, out_dir: Path, target: str) -> tuple[str, bool, str]:
+    pkg_dir = ROOT / "emitters" / target
+    if not pkg_dir.is_dir():
+        return target, False, f"missing emitter package directory: {pkg_dir}"
+    t0 = time.monotonic()
+    res = subprocess.run(
+        [str(faber), "emit", "--target", "rust", "--library", str(pkg_dir)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    dt = time.monotonic() - t0
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout).strip()
+        tail = "\n".join(detail.splitlines()[-15:])
+        return target, False, f"exit {res.returncode} ({dt:.1f}s):\n{tail}"
+    dest = out_dir / f"{target}.rs"
+    content = res.stdout
+    unchanged = dest.is_file() and dest.read_text(encoding="utf-8") == content
+    if not unchanged:
+        dest.write_text(content, encoding="utf-8")
+    state = "unchanged" if unchanged else "wrote"
+    return target, True, f"{state} {len(content)} bytes ({len(content.splitlines())} lines) in {dt:.1f}s"
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--faber", type=Path, default=None, help="Path to Stage-1 faber binary")
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Output directory for generated <target>.rs files (default: <target-dir>/generated-emitters)",
+    )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=min(6, os.cpu_count() or 2),
+        help="Parallel emitter invocations",
+    )
+    parser.add_argument("targets", nargs="*", help="Target names (default: all wired pure-Faber emitters)")
+    args = parser.parse_args(argv)
+
+    faber = resolve_faber(args.faber)
+    default_out = Path(os.environ.get("CARGO_TARGET_DIR") or (ROOT / "target")) / "generated-emitters"
+    out_dir = (args.out or default_out).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    targets = tuple(args.targets) if args.targets else DEFAULT_TARGETS
+
+    print(f"generate-fab-emitters: using {faber} -> {out_dir} ({len(targets)} target(s))", flush=True)
+    failed = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        futures = [pool.submit(emit_one, faber, out_dir, t) for t in targets]
+        for fut in futures:
+            target, ok, msg = fut.result()
+            tag = "ok  " if ok else "FAIL"
+            print(f"  {tag} {target:10s} {msg}", flush=True)
+            if not ok:
+                failed += 1
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

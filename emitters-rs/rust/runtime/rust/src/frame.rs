@@ -2629,7 +2629,8 @@ where
 /// multiple content frames, or a content frame whose payload does not match
 /// the target type or precision.
 pub fn sermo_materialize_instans(sermo: &mut Sermo, precision: InstansPraecisio) -> Instans {
-    try_sermo_materialize_instans(sermo, precision).expect("channel to instant materialization failed")
+    try_sermo_materialize_instans(sermo, precision)
+        .expect("channel to instant materialization failed")
 }
 
 /// Materialize an `Instans` from the stream.

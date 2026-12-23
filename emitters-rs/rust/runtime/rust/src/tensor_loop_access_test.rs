@@ -15,19 +15,22 @@ const ERR_LANE_INDEX_OUTSIDE_SHAPE: &str = crate::tensor_loop_access::ERR_LANE_I
 
 #[test]
 fn split_rank_two_returns_shape_truncated_row_slices_and_writes_land() {
-    let source = Tensor::structa(vec![3_i32, 5, 8, 13, 21, 34], &[2, 3])
-        .expect("source shape");
+    let source = Tensor::structa(vec![3_i32, 5, 8, 13, 21, 34], &[2, 3]).expect("source shape");
     let mut destination = Tensor::structa(vec![0_i32; 6], &[2, 3]).expect("destination shape");
-    assert!(TensorLoopAccess::try_with(&source, &mut destination, |access| {
-        let (src, dst, w) = access.split_rank_two();
-        assert_eq!(w, 3);
-        assert_eq!(src, &[3, 5, 8, 13, 21, 34]);
-        // Row slices index as `&src[row * w..][..w]`; a store through the
-        // destination slice lands in the underlying tensor.
-        let down = &src[1 * w..][..w];
-        let out = &mut dst[0 * w..][..w];
-        out[2] = down[1];
-    }));
+    assert!(TensorLoopAccess::try_with(
+        &source,
+        &mut destination,
+        |access| {
+            let (src, dst, w) = access.split_rank_two();
+            assert_eq!(w, 3);
+            assert_eq!(src, &[3, 5, 8, 13, 21, 34]);
+            // Row slices index as `&src[row * w..][..w]`; a store through the
+            // destination slice lands in the underlying tensor.
+            let down = &src[1 * w..][..w];
+            let out = &mut dst[0 * w..][..w];
+            out[2] = down[1];
+        }
+    ));
     assert_eq!(
         destination.planata().expect("dense result"),
         vec![0, 0, 21, 0, 0, 0]
@@ -38,20 +41,24 @@ fn split_rank_two_returns_shape_truncated_row_slices_and_writes_land() {
 fn split_rank_two_panics_with_the_lane_fault_outside_rank_two() {
     let source = Tensor::structa(vec![3_i32, 5, 8, 13], &[4]).expect("source shape");
     let mut destination = Tensor::structa(vec![1_i32; 4], &[4]).expect("destination shape");
-    assert!(TensorLoopAccess::try_with(&source, &mut destination, |access| {
-        let fault = catch_unwind(AssertUnwindSafe(|| {
-            let _ = access.split_rank_two();
-        }))
-        .expect_err("rank one must panic");
-        let message = if let Some(text) = fault.downcast_ref::<String>() {
-            text.clone()
-        } else if let Some(text) = fault.downcast_ref::<&str>() {
-            (*text).to_owned()
-        } else {
-            panic!("panic carries text");
-        };
-        assert_eq!(message, ERR_LANE_INDEX_OUTSIDE_SHAPE);
-    }));
+    assert!(TensorLoopAccess::try_with(
+        &source,
+        &mut destination,
+        |access| {
+            let fault = catch_unwind(AssertUnwindSafe(|| {
+                let _ = access.split_rank_two();
+            }))
+            .expect_err("rank one must panic");
+            let message = if let Some(text) = fault.downcast_ref::<String>() {
+                text.clone()
+            } else if let Some(text) = fault.downcast_ref::<&str>() {
+                (*text).to_owned()
+            } else {
+                panic!("panic carries text");
+            };
+            assert_eq!(message, ERR_LANE_INDEX_OUTSIDE_SHAPE);
+        }
+    ));
 }
 
 #[test]
@@ -1105,8 +1112,13 @@ fn dense_read_at_checked_traps_with_the_index_get_fault_text() {
         (&[2_i64, 0][..], &[true, false][..]),
         (&[0_i64, 3][..], &[false, true][..]),
     ] {
-        let fault = catch_unwind(AssertUnwindSafe(|| read.at_checked(indices, &[2, 3], unproven)))
-            .expect_err("an out-of-shape read faults");
-        assert_eq!(panic_message(fault.as_ref()), Some(ERR_ACCIPE_INVALID_INDEX));
+        let fault = catch_unwind(AssertUnwindSafe(|| {
+            read.at_checked(indices, &[2, 3], unproven)
+        }))
+        .expect_err("an out-of-shape read faults");
+        assert_eq!(
+            panic_message(fault.as_ref()),
+            Some(ERR_ACCIPE_INVALID_INDEX)
+        );
     }
 }

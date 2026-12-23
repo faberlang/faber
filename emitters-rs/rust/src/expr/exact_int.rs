@@ -2276,7 +2276,9 @@ pub(super) fn generate_exact_unary(
         && let HirExpressionKind::Literal(HirLiteral::Int(n)) = &operand.kind
         && let Some((lo, _)) = width.integer_range()
         && lo < 0
-        && i128::from(*n) <= -lo
+        && u128::try_from(*n)
+            .ok()
+            .is_some_and(|n| n <= lo.unsigned_abs())
     {
         emitter.writer.write(&format!(
             "-{n}_{}",

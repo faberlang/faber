@@ -185,7 +185,10 @@ impl<const N: usize> WideProduct<N> {
         assert!(M >= N, "wide integer narrowing is not widening");
         let mut limbs = [0; M];
         limbs[..N].copy_from_slice(&self.limbs);
-        WideProduct { limbs, negative: self.negative }
+        WideProduct {
+            limbs,
+            negative: self.negative,
+        }
     }
 
     /// Compare exact signed magnitudes without narrowing either value.
@@ -198,7 +201,11 @@ impl<const N: usize> WideProduct<N> {
             (false, true) => core::cmp::Ordering::Greater,
             (negative, _) => {
                 let magnitude = self.limbs.iter().rev().cmp(rhs.limbs.iter().rev());
-                if negative { magnitude.reverse() } else { magnitude }
+                if negative {
+                    magnitude.reverse()
+                } else {
+                    magnitude
+                }
             }
         }
     }
@@ -218,7 +225,10 @@ impl<const N: usize> WideProduct<N> {
         for (dst, src) in limbs.iter_mut().zip(self.limbs) {
             *dst = src;
         }
-        WideProduct { limbs, negative: self.negative && (high != 0 || lower_nonzero) }
+        WideProduct {
+            limbs,
+            negative: self.negative && (high != 0 || lower_nonzero),
+        }
     }
 
     /// Store in an unsigned 256-bit local without discarding high limbs.
@@ -228,14 +238,22 @@ impl<const N: usize> WideProduct<N> {
         let nonzero = self.limbs.iter().any(|&limb| limb != 0);
         if self.negative && nonzero || self.limbs.iter().skip(4).any(|&limb| limb != 0) {
             crate::exact::store_failure_named(
-                self, self.negative && nonzero, "u256", true, at, inferred,
+                self,
+                self.negative && nonzero,
+                "u256",
+                true,
+                at,
+                inferred,
             )
         }
         let mut limbs = [0_u64; 4];
         for (dst, src) in limbs.iter_mut().zip(self.limbs) {
             *dst = src;
         }
-        WideProduct { limbs, negative: false }
+        WideProduct {
+            limbs,
+            negative: false,
+        }
     }
 
     /// Store in a signed 512-bit local without discarding high limbs.
@@ -460,7 +478,10 @@ impl<const N: usize> WideProduct<N> {
         let mut limbs = [0_u64; N];
         limbs[0] = value as u64;
         limbs[1] = (value >> 64) as u64;
-        self.add_wide(Self { limbs, negative: false })
+        self.add_wide(Self {
+            limbs,
+            negative: false,
+        })
     }
 
     /// Add a native value without narrowing the fixed-limb intermediate.
@@ -621,9 +642,15 @@ impl<const N: usize> WideProduct<N> {
             || (bits != 0 && self.limbs[words] & ((1_u64 << bits) - 1) != 0);
         for i in 0..N {
             let source = i + words;
-            self.limbs[i] = if source >= N { 0 } else {
+            self.limbs[i] = if source >= N {
+                0
+            } else {
                 (self.limbs[source] >> bits)
-                    | if bits != 0 && source + 1 < N { self.limbs[source + 1] << (64 - bits) } else { 0 }
+                    | if bits != 0 && source + 1 < N {
+                        self.limbs[source + 1] << (64 - bits)
+                    } else {
+                        0
+                    }
             };
         }
         if self.negative && discarded {

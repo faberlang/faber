@@ -587,7 +587,11 @@ impl TensorPacked {
                 Some(axis) => {
                     let (stride, base) = source_axes[*axis];
                     (
-                        if self.shape[*axis] == dims[target] { stride } else { 0 },
+                        if self.shape[*axis] == dims[target] {
+                            stride
+                        } else {
+                            0
+                        },
                         base,
                     )
                 }
@@ -676,12 +680,7 @@ impl TensorPacked {
     /// the forma layout fault when a rank-1 tensor is sliced anywhere but
     /// its whole axis (axis 0 is the inner axis there, so any partial or
     /// strided slice changes the row layout).
-    pub fn sectio_strided(
-        &self,
-        start: i64,
-        end: i64,
-        step: i64,
-    ) -> Result<Self, &'static str> {
+    pub fn sectio_strided(&self, start: i64, end: i64, step: i64) -> Result<Self, &'static str> {
         if step <= 0 {
             return Err(ERR_SECTIO_INVALID_SLICE_BOUNDS);
         }
@@ -707,9 +706,7 @@ impl TensorPacked {
         let (mut axes, constant_rows) = self.composed_axes();
         if let Some(&(stride, base)) = axes.first() {
             axes[0] = (
-                stride
-                    .checked_mul(step)
-                    .ok_or(ERR_ELEMENT_COUNT_OVERFLOW)?,
+                stride.checked_mul(step).ok_or(ERR_ELEMENT_COUNT_OVERFLOW)?,
                 base.checked_add(
                     start
                         .checked_mul(stride)
@@ -808,7 +805,11 @@ impl TensorPacked {
                 source_axes[axis]
             };
             let start_rows = base
-                .checked_add(start.checked_mul(stride).ok_or(ERR_ELEMENT_COUNT_OVERFLOW)?)
+                .checked_add(
+                    start
+                        .checked_mul(stride)
+                        .ok_or(ERR_ELEMENT_COUNT_OVERFLOW)?,
+                )
                 .ok_or(ERR_ELEMENT_COUNT_OVERFLOW)?;
             if !keeps[axis] {
                 constant_rows = constant_rows
@@ -900,7 +901,10 @@ impl TensorPacked {
             let words = &data[base_row * row_words..(base_row + 1) * row_words];
             for column in 0..inner {
                 values.push(T::from_exact(unpack_at_words(
-                    words, column, self.bits, T::SIGNED,
+                    words,
+                    column,
+                    self.bits,
+                    T::SIGNED,
                 )));
             }
         }
@@ -1051,7 +1055,9 @@ impl TensorPacked {
     }
 
     fn lock_words(&self) -> Result<MutexGuard<'_, Vec<u32>>, &'static str> {
-        self.words.lock().map_err(|PoisonError { .. }| ERR_WORDS_LOCKED)
+        self.words
+            .lock()
+            .map_err(|PoisonError { .. }| ERR_WORDS_LOCKED)
     }
 
     fn source_row(&self, row: usize) -> usize {

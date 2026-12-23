@@ -93,16 +93,8 @@ impl Hasher for IntegerHasher {
     #[inline]
     fn write_u128(&mut self, value: u128) {
         let bytes = value.to_le_bytes();
-        let low = u64::from_le_bytes(
-            bytes[..8]
-                .try_into()
-                .expect("u128 has a low 64-bit half"),
-        );
-        let high = u64::from_le_bytes(
-            bytes[8..]
-                .try_into()
-                .expect("u128 has a high 64-bit half"),
-        );
+        let low = u64::from_le_bytes(bytes[..8].try_into().expect("u128 has a low 64-bit half"));
+        let high = u64::from_le_bytes(bytes[8..].try_into().expect("u128 has a high 64-bit half"));
         self.write_word(low);
         self.write_word(high);
     }

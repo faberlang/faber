@@ -1,0 +1,12 @@
+[package]
+name = "faber-gen-wgsl"
+version = "1.42.0"
+edition = "2024"
+description = "Stage-2 in-process Rust emitter library generated from emitters/wgsl"
+license = "MIT OR Apache-2.0"
+homepage = "https://faberlang.org"
+repository = "https://github.com/faberlang/faber"
+
+[dependencies]
+faber = { package = "faber-rt-rust", path = "../../emitters-rs/rust/runtime/rust", default-features = false }
+faber-emitter-api = { path = "../../crates/faber-emitter-api" }

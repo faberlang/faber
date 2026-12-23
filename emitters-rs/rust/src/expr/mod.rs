@@ -3214,7 +3214,14 @@ fn write_handled_body_result(
         .with_handled_result_label(HANDLED_RESULT_LABEL, handled_err_ty)
         .with_enclosing_fn_failable(emitter.policy.enclosing_fn_failable)
         .with_loop_break_label(loop_break_label);
-    let ascription = bare.then_some((success_rust, err_rust));
+    let err_ascription = if handled_body_has_direct_err_producer(codegen, body, types)
+        && !handled_err_ty.is_some_and(|ty| matches!(type_from_id(ty, types), Type::Union(_)))
+    {
+        "_"
+    } else {
+        err_rust
+    };
+    let ascription = bare.then_some((success_rust, err_ascription));
 
     if bare {
         emitter.writer.write(&format!("'{HANDLED_RESULT_LABEL}: "));
@@ -3313,6 +3320,78 @@ fn write_handled_body_result(
 }
 
 /// The body completed without a `redde`: leave the handled `match` entirely.
+fn handled_body_has_direct_err_producer(
+    codegen: &RustCodegen<'_>,
+    body: &HirBlock,
+    types: &TypeTable,
+) -> bool {
+    handled_body_callee_err_ty(codegen, body, types).is_some()
+        || handled_block_contains_fallible_conversion(body)
+}
+
+fn handled_block_contains_fallible_conversion(block: &HirBlock) -> bool {
+    block
+        .statements
+        .iter()
+        .any(handled_stmt_contains_fallible_conversion)
+        || block
+            .expr
+            .as_deref()
+            .is_some_and(handled_expr_contains_fallible_conversion)
+}
+
+fn handled_stmt_contains_fallible_conversion(stmt: &HirStatement) -> bool {
+    match &stmt.kind {
+        HirStatementKind::Expr(expr) | HirStatementKind::Return(Some(expr)) => {
+            handled_expr_contains_fallible_conversion(expr)
+        }
+        HirStatementKind::Local(local) => local
+            .init
+            .as_ref()
+            .is_some_and(handled_expr_contains_fallible_conversion),
+        HirStatementKind::Guard(custodi) => custodi
+            .clauses
+            .iter()
+            .any(|clause| handled_block_contains_fallible_conversion(&clause.body)),
+        _ => false,
+    }
+}
+
+fn handled_expr_contains_fallible_conversion(expr: &HirExpression) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Conversion { recovery: None, .. }
+        | HirExpressionKind::ConversionAssign { recovery: None, .. } => true,
+        HirExpressionKind::Assign(_, value) => handled_expr_contains_fallible_conversion(value),
+        HirExpressionKind::Block(block) => handled_block_contains_fallible_conversion(block),
+        HirExpressionKind::If {
+            cond,
+            then_block,
+            else_block,
+            ..
+        } => {
+            handled_expr_contains_fallible_conversion(cond)
+                || handled_block_contains_fallible_conversion(then_block)
+                || else_block
+                    .as_ref()
+                    .is_some_and(handled_block_contains_fallible_conversion)
+        }
+        HirExpressionKind::Call(callee, _, args, _) => {
+            handled_expr_contains_fallible_conversion(callee)
+                || args
+                    .iter()
+                    .any(|arg| handled_expr_contains_fallible_conversion(&arg.expr))
+        }
+        HirExpressionKind::MethodCall(recv, _, _, args, _) => {
+            handled_expr_contains_fallible_conversion(recv)
+                || args
+                    .iter()
+                    .any(|arg| handled_expr_contains_fallible_conversion(&arg.expr))
+        }
+        HirExpressionKind::Handled { .. } => false,
+        _ => false,
+    }
+}
+
 fn write_handled_fall_through(writer: &mut CodeWriter) {
     writer.writeln(&format!("break '{HANDLED_FALL_THROUGH_LABEL};"));
 }
@@ -4588,8 +4667,9 @@ pub(super) fn shared_collection_duplicate(
 fn is_numeric_rust_carrier(ty: TypeId, types: &TypeTable) -> bool {
     matches!(
         type_from_id(ty, types),
-        Type::Primitive(Primitive::Int | Primitive::Float)
-            | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
+        Type::Primitive(
+            Primitive::Int | Primitive::Signed | Primitive::Unsigned | Primitive::Float,
+        ) | Type::SizedNumeric(Primitive::Int | Primitive::Float, _)
             | Type::ModularWord(_)
             | Type::SaturatingWord(_)
             | Type::RangedInt { .. }
@@ -4710,6 +4790,10 @@ pub fn expr_may_already_produce_option(
             ..
         } if type_is_option_or_none(*target, types) => {
             expr_may_already_produce_option(codegen, source, types)
+        }
+        HirExpressionKind::CallDefault { default, .. } => {
+            expr.ty.is_some_and(|ty| type_is_option_or_none(ty, types))
+                || expr_may_already_produce_option(codegen, default, types)
         }
         HirExpressionKind::Ascribe { target, .. } => type_is_option_or_none(*target, types),
         HirExpressionKind::Call(callee, ..) => match callee.kind {

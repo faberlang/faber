@@ -43,6 +43,8 @@ pub struct EmitOptions {
     pub field_name_policy: RustFieldNamePolicy,
     /// Optional test selection filter (`None` emits all or default tests).
     pub test_selection: Option<TestSelection>,
+    /// Emit as a library crate, omitting any `main` entry point.
+    pub omit_entry: bool,
 }
 
 /// Emit Rust source from a decoded and validated `LoadedUnit`.
@@ -60,7 +62,15 @@ pub fn emit_loaded_unit(
     unit: &LoadedUnit,
     options: &EmitOptions,
 ) -> Result<RustOutput, CodegenError> {
-    let hir = &unit.artifact.hir;
+    let owned_hir;
+    let hir = if options.omit_entry && unit.artifact.hir.entry.is_some() {
+        let mut cloned = unit.artifact.hir.clone();
+        cloned.entry = None;
+        owned_hir = cloned;
+        &owned_hir
+    } else {
+        &unit.artifact.hir
+    };
     radix_codegen_shared::reject_hir_errors(hir)?;
     reject_rust_unsupported_types(&unit.types)?;
 

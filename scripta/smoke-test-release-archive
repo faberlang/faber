@@ -403,10 +403,25 @@ def smoke_archive(
     if not ok:
         return False, CODEGEN_CLASS, label, stderr_detail(res)
 
-    label = "in-process emitters: faber targets lists all 10 in-process emitters"
+    label = "in-process emitters: faber targets lists all 13 in-process emitters"
     res = run([str(bare), "targets"], env, work)
     ok = res.returncode == 0 and all(
-        t in res.stdout for t in ("rust", "ts", "go", "swift", "python", "c", "metal", "cuda", "amd", "isa")
+        t in res.stdout
+        for t in (
+            "rust",
+            "ts",
+            "go",
+            "swift",
+            "python",
+            "c",
+            "metal",
+            "cuda",
+            "amd",
+            "isa",
+            "fortran",
+            "haskell",
+            "wgsl",
+        )
     )
     print(f"  [{'PASS' if ok else 'FAIL'}] {label}")
     if not ok:

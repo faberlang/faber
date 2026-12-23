@@ -6,8 +6,9 @@ fn push_reports_the_stable_capacity_text_and_preserves_prefix() {
     let mut lista = ListaN::<i64, 1>::empty();
     lista.push(1).unwrap();
 
-    let error =
-        lista.push(2).expect_err("second element must exceed lista<i64, magnitudo 1>");
+    let error = lista
+        .push(2)
+        .expect_err("second element must exceed lista<i64, magnitudo 1>");
     assert_eq!(error, PUSH_PAST_CAPACITY);
     assert_eq!(lista.as_slice(), &[1]);
 }

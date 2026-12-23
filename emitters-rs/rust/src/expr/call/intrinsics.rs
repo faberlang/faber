@@ -249,7 +249,13 @@ pub(super) fn try_generate_intrinsic_method_call(
         }
         Type::Primitive(Primitive::Regex) => generate_regex_method(emitter, receiver, entry, args),
         Type::Primitive(Primitive::Match) => generate_match_method(emitter, receiver, entry, args),
-        Type::Primitive(primitive @ (Primitive::Int | Primitive::Float | Primitive::Decimal)) => {
+        Type::Primitive(
+            primitive @ (Primitive::Int
+            | Primitive::Signed
+            | Primitive::Unsigned
+            | Primitive::Float
+            | Primitive::Decimal),
+        ) => {
             let target_ty = emitter.types.primitive(primitive);
             generate_numeric_method(
                 emitter,

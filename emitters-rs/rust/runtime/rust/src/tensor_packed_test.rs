@@ -26,14 +26,8 @@ fn zeros_and_index_round_trip_small_widths() {
     assert_eq!(t.index_get::<u8>(&[0, 1]), 42);
     assert_eq!(t.index_get::<u8>(&[1, 7]), 63);
     assert_eq!(t.index_get::<u8>(&[0, 0]), 0);
-    assert_eq!(
-        t.accipe::<u8>(&[1, 7]).unwrap(),
-        Some(63u8)
-    );
-    assert_eq!(
-        t.accipe_checked::<u8>(&[1, 7]).unwrap(),
-        Some(63u8)
-    );
+    assert_eq!(t.accipe::<u8>(&[1, 7]).unwrap(), Some(63u8));
+    assert_eq!(t.accipe_checked::<u8>(&[1, 7]).unwrap(), Some(63u8));
 }
 
 #[test]
@@ -61,7 +55,10 @@ fn wide_widths_pack_and_unpack_across_word_boundaries() {
     t.index_set::<u64>(&[0, 0], u64::from(u32::MAX) | (1u64 << 62));
     t.index_set::<u64>(&[0, 1], (1u64 << 62) | 1);
     t.index_set::<u64>(&[1, 2], 9_223_372_036_854_775_807);
-    assert_eq!(t.index_get::<u64>(&[0, 0]), u64::from(u32::MAX) | (1u64 << 62));
+    assert_eq!(
+        t.index_get::<u64>(&[0, 0]),
+        u64::from(u32::MAX) | (1u64 << 62)
+    );
     assert_eq!(t.index_get::<u64>(&[0, 1]), (1u64 << 62) | 1);
     assert_eq!(t.index_get::<u64>(&[1, 2]), 9_223_372_036_854_775_807);
     assert_eq!(t.index_get::<u64>(&[1, 0]), 0);
@@ -72,7 +69,10 @@ fn wide_widths_pack_and_unpack_across_word_boundaries() {
         mid.index_set::<u64>(&[column as i64], (1u64 << 33) | column);
     }
     for column in 0..4u64 {
-        assert_eq!(mid.index_get::<u64>(&[column as i64]), (1u64 << 33) | column);
+        assert_eq!(
+            mid.index_get::<u64>(&[column as i64]),
+            (1u64 << 33) | column
+        );
     }
 }
 
@@ -82,7 +82,10 @@ fn from_flat_builds_rows_and_trailing_padding_stays_zero() {
     let t = TensorPacked::from_flat(6, &data, &[2, 8]).unwrap();
     let words = t.to_words().unwrap();
     // Row 0: bits 0..48 all ones; the pad bits 48..63 of word 1 are zero.
-    assert_eq!(words, vec![0xFFFF_FFFF, 0x0000_FFFF, 0xFFFF_FFFF, 0x0000_FFFF]);
+    assert_eq!(
+        words,
+        vec![0xFFFF_FFFF, 0x0000_FFFF, 0xFFFF_FFFF, 0x0000_FFFF]
+    );
     assert_eq!(t.index_get::<u8>(&[1, 7]), 63);
 }
 
@@ -92,7 +95,10 @@ fn from_words_masks_row_padding_bits() {
     let t = TensorPacked::from_words(words, 6, false, &[2, 8]).unwrap();
     let exported = t.to_words().unwrap();
     // The dirty pad bits of each row's last word are zeroed on construction.
-    assert_eq!(exported, vec![0xFFFF_FFFF, 0x0000_FFFF, 0xFFFF_FFFF, 0x0000_FFFF]);
+    assert_eq!(
+        exported,
+        vec![0xFFFF_FFFF, 0x0000_FFFF, 0xFFFF_FFFF, 0x0000_FFFF]
+    );
     assert!(TensorPacked::from_words(vec![0; 3], 6, false, &[2, 8]).is_err());
 }
 
@@ -122,10 +128,7 @@ fn planata_flattens_in_row_major_order() {
             t.index_set::<u8>(&[row, column], (row * 3 + column) as u8 + 1);
         }
     }
-    assert_eq!(
-        t.planata::<u8>().unwrap(),
-        vec![1, 2, 3, 4, 5, 6]
-    );
+    assert_eq!(t.planata::<u8>().unwrap(), vec![1, 2, 3, 4, 5, 6]);
 }
 
 #[test]
@@ -201,11 +204,15 @@ fn sectio_nd_refuses_partial_inner_axis_slices() {
     let error = src
         .sectio_nd_strided(&[0, 0], &[2, 4], &[1, 1], &[true, true], &[false, false])
         .unwrap_err();
-    assert_eq!(error, crate::contract::tensor::ERR_FORMA_LAYOUT_NOT_VIEWABLE);
+    assert_eq!(
+        error,
+        crate::contract::tensor::ERR_FORMA_LAYOUT_NOT_VIEWABLE
+    );
     // A rank disagreement refuses by name.
-    assert!(src
-        .sectio_nd_strided(&[0], &[2], &[1], &[true], &[false])
-        .is_err());
+    assert!(
+        src.sectio_nd_strided(&[0], &[2], &[1], &[true], &[false])
+            .is_err()
+    );
 }
 
 #[test]
@@ -265,7 +272,10 @@ fn ponde_overwrites_replace_the_old_bits() {
     wide.index_set::<u64>(&[0, 1], 0);
     assert_eq!(wide.planata::<u64>().unwrap(), vec![5, 0, 41, 42]);
     wide.index_set::<u64>(&[0, 2], (1 << 39) + 3);
-    assert_eq!(wide.planata::<u64>().unwrap(), vec![5, 0, (1 << 39) + 3, 42]);
+    assert_eq!(
+        wide.planata::<u64>().unwrap(),
+        vec![5, 0, (1 << 39) + 3, 42]
+    );
     assert_eq!(wide.index_get::<u64>(&[0, 2]), (1 << 39) + 3);
     // A second overwrite of the same wide cell replaces it.
     wide.index_set::<u64>(&[0, 2], 9);
@@ -288,7 +298,10 @@ fn sectio_maps_outer_axes_by_row_major_strides() {
     for i in 0..3i64 {
         for j in 0..2i64 {
             for k in 0..8i64 {
-                assert_eq!(v.index_get::<u8>(&[i, j, k]), t.index_get::<u8>(&[1 + i, j, k]));
+                assert_eq!(
+                    v.index_get::<u8>(&[i, j, k]),
+                    t.index_get::<u8>(&[1 + i, j, k])
+                );
             }
         }
     }
@@ -299,7 +312,10 @@ fn sectio_maps_outer_axes_by_row_major_strides() {
     for i in 0..2i64 {
         for j in 0..2i64 {
             for k in 0..8i64 {
-                assert_eq!(s.index_get::<u8>(&[i, j, k]), t.index_get::<u8>(&[1 + 2 * i, j, k]));
+                assert_eq!(
+                    s.index_get::<u8>(&[i, j, k]),
+                    t.index_get::<u8>(&[1 + 2 * i, j, k])
+                );
             }
         }
     }
@@ -311,7 +327,10 @@ fn sectio_maps_outer_axes_by_row_major_strides() {
     for b in 0..3i64 {
         for c in 0..2i64 {
             for d in 0..4i64 {
-                assert_eq!(v4.index_get::<u8>(&[0, b, c, d]), t4.index_get::<u8>(&[1, b, c, d]));
+                assert_eq!(
+                    v4.index_get::<u8>(&[0, b, c, d]),
+                    t4.index_get::<u8>(&[1, b, c, d])
+                );
             }
         }
     }
@@ -343,7 +362,13 @@ fn sectio_nd_drops_axes_like_the_dense_carrier() {
     // A dropped non-leading outer axis fixes its start as a constant row
     // offset instead of being silently ignored.
     let v = t
-        .sectio_nd_strided(&[0, 1, 0], &[2, 2, 8], &[1, 1, 1], &[true, false, true], &[false, false, false])
+        .sectio_nd_strided(
+            &[0, 1, 0],
+            &[2, 2, 8],
+            &[1, 1, 1],
+            &[true, false, true],
+            &[false, false, false],
+        )
         .unwrap();
     assert_eq!(v.magnitudines(), vec![2, 8]);
     for i in 0..2i64 {
@@ -361,7 +386,10 @@ fn sectio_nd_drops_axes_like_the_dense_carrier() {
     assert_eq!(inc.magnitudines(), vec![2, 8]);
     for i in 0..2i64 {
         for k in 0..8i64 {
-            assert_eq!(inc.index_get::<u8>(&[i, k]), t2.index_get::<u8>(&[1 + i, k]));
+            assert_eq!(
+                inc.index_get::<u8>(&[i, k]),
+                t2.index_get::<u8>(&[1 + i, k])
+            );
         }
     }
     // A dropped axis 0 leaves rank 1 like the dense carrier, not a
@@ -382,12 +410,24 @@ fn sectio_nd_drops_axes_like_the_dense_carrier() {
     let strided_err = t2
         .sectio_nd_strided(&[0, 0], &[4, 8], &[1, 2], &[true, true], &[false, false])
         .unwrap_err();
-    assert_eq!(strided_err, crate::contract::tensor::ERR_FORMA_LAYOUT_NOT_VIEWABLE);
+    assert_eq!(
+        strided_err,
+        crate::contract::tensor::ERR_FORMA_LAYOUT_NOT_VIEWABLE
+    );
     // A kept non-leading outer axis stays refused, as before.
     let kept_err = t
-        .sectio_nd_strided(&[0, 0, 0], &[2, 2, 8], &[1, 1, 1], &[true, true, true], &[false, false, false])
+        .sectio_nd_strided(
+            &[0, 0, 0],
+            &[2, 2, 8],
+            &[1, 1, 1],
+            &[true, true, true],
+            &[false, false, false],
+        )
         .unwrap_err();
-    assert_eq!(kept_err, crate::contract::tensor::ERR_FORMA_LAYOUT_NOT_VIEWABLE);
+    assert_eq!(
+        kept_err,
+        crate::contract::tensor::ERR_FORMA_LAYOUT_NOT_VIEWABLE
+    );
 }
 
 #[test]
@@ -417,12 +457,9 @@ fn from_flat_and_hole_solvers_accept_zero_inner_extents() {
     let zero_rows = TensorPacked::from_flat::<u8>(6, &[], &[0, 5]).unwrap();
     assert_eq!(zero_rows.element_count(), 0);
     // A hole on the inner axis is solved from the element count.
-    let holed = TensorPacked::from_flat_with_holes::<u8>(
-        6,
-        &[1, 2, 3, 4, 5, 6, 7, 8],
-        &[Some(2), None],
-    )
-    .unwrap();
+    let holed =
+        TensorPacked::from_flat_with_holes::<u8>(6, &[1, 2, 3, 4, 5, 6, 7, 8], &[Some(2), None])
+            .unwrap();
     assert_eq!(holed.magnitudines(), vec![2, 4]);
     assert_eq!(holed.planata::<u8>().unwrap(), vec![1, 2, 3, 4, 5, 6, 7, 8]);
     // An inner hole with no elements resolves to a zero extent.
@@ -537,8 +574,7 @@ fn dense_sum_exact_folds_signed_and_unsigned_widths_exactly() {
     assert_eq!(signed.dense_sum_exact(), Ok(0));
     assert_eq!(signed.summa_exacta(), Ok(0));
     // Unsigned widths fold into the ether above i64::MAX.
-    let unsigned =
-        TensorPacked::from_flat::<u64>(64, &[u64::MAX, 0, 0, 0], &[2, 2]).unwrap();
+    let unsigned = TensorPacked::from_flat::<u64>(64, &[u64::MAX, 0, 0, 0], &[2, 2]).unwrap();
     assert_eq!(unsigned.dense_sum_exact(), Ok(i128::from(u64::MAX)));
     // The empty tensor sums to zero.
     let empty = TensorPacked::zeros(8, &[0, 3]).unwrap();

@@ -17,7 +17,9 @@ pub struct Paginae<const N: usize> {
 
 impl<const N: usize> Paginae<N> {
     fn layout() -> Layout {
-        let byte_len = N.checked_mul(PAGE_BYTES).expect("pages byte length overflow");
+        let byte_len = N
+            .checked_mul(PAGE_BYTES)
+            .expect("pages byte length overflow");
         assert!(byte_len > 0, "pages count must be at least 1");
         Layout::from_size_align(byte_len, PAGE_BYTES).expect("valid 4 KiB page layout")
     }

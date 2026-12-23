@@ -37,15 +37,31 @@ fn child_many_lines() {
 #[test]
 fn many_lines_are_byte_identical_after_normal_exit() {
     let output = run_child("child_many_lines", "many-lines");
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let start = output.stdout.windows(12).position(|w| w == b"BUFFER-BEGIN").expect("begin marker") + 13;
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let start = output
+        .stdout
+        .windows(12)
+        .position(|w| w == b"BUFFER-BEGIN")
+        .expect("begin marker")
+        + 13;
     let tail = &output.stdout[start..];
-    let end = tail.windows(10).position(|w| w == b"BUFFER-END").expect("end marker");
+    let end = tail
+        .windows(10)
+        .position(|w| w == b"BUFFER-END")
+        .expect("end marker");
     let mut expected = Vec::with_capacity(2_000_000);
     for line in 0..166_000 {
         writeln!(expected, "line-{line}").expect("write expected bytes");
     }
-    assert_eq!(&tail[..end], expected.as_slice(), "generated-style lines retain identical bytes");
+    assert_eq!(
+        &tail[..end],
+        expected.as_slice(),
+        "generated-style lines retain identical bytes"
+    );
 }
 
 #[test]
@@ -69,7 +85,12 @@ fn stderr_flush_preserves_order_when_both_streams_share_a_file() {
     let file = File::create(&output_path).expect("create merged output");
     let stderr = file.try_clone().expect("clone merged output handle");
     let status = Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", "child_interleaved_streams", "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            "child_interleaved_streams",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env(CHILD, "interleaved")
         .stdout(Stdio::from(file))
         .stderr(Stdio::from(stderr))
@@ -79,9 +100,15 @@ fn stderr_flush_preserves_order_when_both_streams_share_a_file() {
     let bytes = fs::read(&output_path).expect("read merged output");
     fs::remove_file(output_path).ok();
     let positions = ["ORDER-OUT-1", "ORDER-ERR-2", "ORDER-OUT-3"].map(|needle| {
-        bytes.windows(needle.len()).position(|window| window == needle.as_bytes()).expect(needle)
+        bytes
+            .windows(needle.len())
+            .position(|window| window == needle.as_bytes())
+            .expect(needle)
     });
-    assert!(positions[0] < positions[1] && positions[1] < positions[2], "{positions:?}: {bytes:?}");
+    assert!(
+        positions[0] < positions[1] && positions[1] < positions[2],
+        "{positions:?}: {bytes:?}"
+    );
 }
 
 #[test]
@@ -107,7 +134,12 @@ fn trap_flushes_every_printed_line_before_its_message_and_keeps_exit_code() {
     let file = File::create(&output_path).expect("create merged trap output");
     let stderr = file.try_clone().expect("clone merged trap output handle");
     let status = Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", "child_print_then_trap", "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            "child_print_then_trap",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env(CHILD, "trap")
         .stdout(Stdio::from(file))
         .stderr(Stdio::from(stderr))
@@ -138,14 +170,21 @@ fn child_prompt_before_stdin_read() {
     stdout::print(format_args!("PROMPT>"));
     stdout::flush().expect("make prompt visible before input");
     let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer).expect("read answer");
+    std::io::stdin()
+        .read_line(&mut answer)
+        .expect("read answer");
     stdout::println(format_args!("ANSWER:{}", answer.trim_end()));
 }
 
 #[test]
 fn prompt_is_visible_before_stdin_is_supplied() {
     let mut child = Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", "child_prompt_before_stdin_read", "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            "child_prompt_before_stdin_read",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env(CHILD, "prompt")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -163,10 +202,18 @@ fn prompt_is_visible_before_stdin_is_supplied() {
         }
     }
     assert!(observed.ends_with(b"PROMPT>"), "{observed:?}");
-    child.stdin.take().expect("child stdin").write_all(b"hello\n").expect("send answer");
+    child
+        .stdin
+        .take()
+        .expect("child stdin")
+        .write_all(b"hello\n")
+        .expect("send answer");
     let mut rest = Vec::new();
     output.read_to_end(&mut rest).expect("read child result");
     let status = child.wait().expect("wait for prompt child");
     assert!(status.success(), "{}", String::from_utf8_lossy(&rest));
-    assert!(rest.windows(12).any(|window| window == b"ANSWER:hello"), "{rest:?}");
+    assert!(
+        rest.windows(12).any(|window| window == b"ANSWER:hello"),
+        "{rest:?}"
+    );
 }
