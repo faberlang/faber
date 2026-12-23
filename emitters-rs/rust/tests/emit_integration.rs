@@ -2178,3 +2178,63 @@ main args argv {
         );
     }
 }
+
+#[test]
+fn string_to_bytes_preserves_reused_strings_and_temporary_ownership() {
+    let Some(hir) = prepare_hir(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+fn keep(string input) → string {
+    let list<b8> raw ← input ↦ list<b8>
+    assert (raw ↦ string ⊥ "") ≡ "hé"
+    return input
+}
+main {
+    let string text ← "hé"
+    let list<b8> raw ← text ↦ list<b8>
+    let list<b8> temp ← "hi"() ↦ list<b8>
+    assert (raw ↦ string ⊥ "") ≡ "hé"
+    assert (temp ↦ string ⊥ "") ≡ "hi"
+    assert text ≡ "hé"
+    assert keep(text) ≡ "hé"
+}
+"#,
+    ) else {
+        return;
+    };
+    let emitted = emit_rust_document(&hir).expect("emit Rust");
+    assert!(
+        emitted.code.contains("p_input.as_bytes().to_vec()"),
+        "{}",
+        emitted.code
+    );
+    assert!(
+        emitted.code.contains("l_text.as_bytes().to_vec()"),
+        "{}",
+        emitted.code
+    );
+    assert!(
+        emitted.code.contains("\"hi\".to_owned().into_bytes()"),
+        "{}",
+        emitted.code
+    );
+
+    let built = faber_emit_rust::build::build_rust_document(&hir).expect("build emitted Rust");
+    let dir = tempfile::tempdir().expect("tempdir for binary");
+    let bin_path = dir.path().join("string-to-bytes");
+    std::fs::write(&bin_path, &built.bytes).expect("write binary");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin_path, std::fs::Permissions::from_mode(0o755))
+            .expect("chmod binary");
+    }
+    let output = Command::new(&bin_path).output().expect("run binary");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
