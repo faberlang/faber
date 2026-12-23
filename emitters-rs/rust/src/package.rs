@@ -789,6 +789,12 @@ fn extend_provider_namespaces_for_unit(
             }
         }
         if let Some(carried) = carried {
+            // The installed file interface already expresses transitive
+            // nominal errors in the consumer's type table. Remapping only
+            // the provider's own declarations cannot resolve a third
+            // module's error type and can alias an unrelated consumer def.
+            let interface_errors =
+                crate::import_params::file_interface_error_types(bridge, interner, binding_sym);
             let nominal_defs = collect_sibling_nominal_def_map(
                 interner,
                 bridge,
@@ -851,15 +857,17 @@ fn extend_provider_namespaces_for_unit(
                         is_failable: failable_names.contains(&name)
                             || function_contains_direct_ad(func),
                         is_async: func.is_async,
-                        err_ty: func.err_ty.map(|ty| {
-                            remap_type_id_with_nominal_defs(
-                                ty,
-                                &carried.types,
-                                entry_types,
-                                &nominal_defs,
-                                &carried.interner,
-                                interner,
-                            )
+                        err_ty: provider_error_type(&interface_errors, &name, || {
+                            func.err_ty.map(|ty| {
+                                remap_type_id_with_nominal_defs(
+                                    ty,
+                                    &carried.types,
+                                    entry_types,
+                                    &nominal_defs,
+                                    &carried.interner,
+                                    interner,
+                                )
+                            })
                         }),
                     },
                 );
@@ -867,6 +875,15 @@ fn extend_provider_namespaces_for_unit(
         }
         register_provider_type_paths(binding_sym, &module_segments, interner, bridge, info);
     }
+}
+
+/// Prefer the consumer's installed interface over a provider-local remap.
+pub(crate) fn provider_error_type(
+    interface_errors: &FxHashMap<String, radix_types::TypeId>,
+    name: &str,
+    remap: impl FnOnce() -> Option<radix_types::TypeId>,
+) -> Option<radix_types::TypeId> {
+    interface_errors.get(name).copied().or_else(remap)
 }
 
 fn provider_generates_rust_module(provider: &LoadedProvider) -> bool {

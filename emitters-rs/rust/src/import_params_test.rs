@@ -725,6 +725,26 @@ fn function_effects_err_ty_prefers_file_interface_for_third_module_error() {
         },
     };
 
+    // The provider's error is imported from a third module. Its raw DefId
+    // cannot be remapped using the provider's own declarations. Exercise
+    // the same interface-first selection used for carried package providers.
+    let interface_errors = file_interface_error_types(&resolver, &entry_interner, import_path);
+    let remap_provider_error = |types: &mut TypeTable| {
+        remap_type_id_with_nominal_defs(
+            raw_fault,
+            &sibling_types,
+            types,
+            &FxHashMap::default(),
+            &sibling_interner,
+            &entry_interner,
+        )
+    };
+    let provider_local = remap_provider_error(&mut entry_types);
+    assert_ne!(provider_local, entry_fault);
+    let selected =
+        crate::package::provider_error_type(&interface_errors, "exec", || Some(provider_local));
+    assert_eq!(selected, Some(entry_fault));
+
     let info = build_local_import_namespaces(
         &entry_hir,
         &entry_interner,
