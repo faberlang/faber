@@ -303,6 +303,7 @@ pub fn cmd_run_clif_jit_with_script_path(
             selection,
             shape,
             package_prep,
+            no_package: routing.no_package,
             stats: stats_reporter.is_some(),
             route_timing: &route_timing,
         },
@@ -403,7 +404,7 @@ pub fn cmd_run_clif_jit_with_script_path(
 
 /// Apply advisory suppression at the source, before execution, not to captured program output.
 /// Warning promotion is enforced by the run preflight; compile refusals are reported separately.
-fn print_accepted_diagnostics(
+pub(super) fn print_accepted_diagnostics(
     mut diagnostics: Vec<Diagnostic>,
     policy: &DiagnosticPolicy,
     mode: radix::services::DiagnosticMode,
@@ -772,6 +773,7 @@ fn run_default_engine_with_staged(
                 note,
                 banner,
                 pre_exec_cleanup: cleanup.clone(),
+                allow_direct_host: !kernel_routing.stats && remap_display.is_none(),
             },
             effective_input,
             program_args,
@@ -906,6 +908,8 @@ enum KernelEntry<'a> {
         diagnostic_mode: radix::services::DiagnosticMode,
         /// The entry declares an `@ cli` surface the JIT must bind.
         package_prep: bool,
+        /// `--no-package` isolated staging needs caller-owned path remapping.
+        no_package: bool,
         /// Refuse bridge routes that cannot report host cold-start phases.
         stats: bool,
         /// Preparation clocks from route selection, if it reaches validated MIR.
@@ -921,6 +925,8 @@ enum KernelEntry<'a> {
         banner: EngineBanner,
         /// Optional staged temporary backing released before executing the JIT image.
         pre_exec_cleanup: Option<PreExecCleanup>,
+        /// Whether kernel-free, tensor-free programs may JIT-compile and run directly in one pass.
+        allow_direct_host: bool,
     },
 }
 
@@ -945,6 +951,7 @@ fn try_kernel_route(
                 analysis,
                 diagnostic_mode,
                 package_prep,
+                no_package,
                 stats,
                 route_timing,
                 ..
@@ -958,6 +965,7 @@ fn try_kernel_route(
                     program_args,
                     diagnostic_mode,
                     package_prep,
+                    no_package,
                     stats,
                     route_timing,
                 );
@@ -976,6 +984,7 @@ fn try_kernel_route(
                 note,
                 banner,
                 pre_exec_cleanup,
+                allow_direct_host,
             } => match run_clif_jit_host_only(
                 routing.config,
                 input,
@@ -985,6 +994,7 @@ fn try_kernel_route(
                     banner,
                     pre_exec_cleanup,
                     rendering: routing.rendering,
+                    allow_direct_host,
                 },
                 routing.package_prep.is_some(),
             ) {
@@ -1080,6 +1090,13 @@ pub fn run_image_with_script_path(
     script_path: Option<&Path>,
 ) -> ! {
     run_image_with_entry_policy(image, program_args, script_path, true)
+}
+
+/// Hand a plain host JIT image to the runtime, enforcing an explicit entry function
+/// and taking any staged script path for `norma:process.script_path()`.
+pub(super) fn run_host_image(image: &radix::module::ClifJitOutput, program_args: &[String]) -> ! {
+    let script_path = PENDING_SCRIPT_PATH.with(|slot| slot.borrow_mut().take());
+    run_image_with_entry_policy(image, program_args, script_path.as_deref(), true)
 }
 
 /// Hand a device-route image to the runtime; explicit device programs may intentionally be

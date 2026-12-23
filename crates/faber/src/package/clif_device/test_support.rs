@@ -190,13 +190,16 @@ fn clif_jit_test_child_runner() {
         mode: radix::services::DiagnosticMode::Normal,
         pack: None,
     };
+    let diagnostic_policy = radix::module::DiagnosticPolicy::default();
     let outcome = run_clif_jit_host_only(
         &config,
         &request.input,
         &request.args,
         HostRoute::Explicit {
             rendering: &rendering,
+            diagnostic_policy: &diagnostic_policy,
             stats: false,
+            no_package: false,
             route_timing: &route_timing,
         },
         true,

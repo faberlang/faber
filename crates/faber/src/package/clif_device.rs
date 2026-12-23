@@ -56,7 +56,9 @@ use radix_runtime_contract::tensor::{
 #[cfg(test)]
 mod store_trap_test;
 
-use super::clif_jit::{FailureRendering, run_device_image};
+use super::clif_jit::{
+    FailureRendering, print_accepted_diagnostics, run_device_image, run_host_image,
+};
 use super::clif_registry::{RootStack, Tensor, TensorRegistry};
 
 #[path = "clif_tensor_rows.rs"]
@@ -124,6 +126,8 @@ pub(super) enum HostRoute<'a> {
     /// `--target clif-jit`: a claimed failure prints and exits; kernel programs require a plugin.
     Explicit {
         rendering: &'a FailureRendering,
+        diagnostic_policy: &'a radix::module::driver::DiagnosticPolicy,
+        no_package: bool,
         stats: bool,
         route_timing: &'a std::cell::Cell<Option<radix::program::mir::MirPreparationTiming>>,
     },
@@ -134,6 +138,7 @@ pub(super) enum HostRoute<'a> {
         banner: super::clif_jit::EngineBanner,
         pre_exec_cleanup: Option<super::clif_jit::PreExecCleanup>,
         rendering: &'a FailureRendering,
+        allow_direct_host: bool,
     },
 }
 
@@ -141,6 +146,17 @@ impl HostRoute<'_> {
     fn rendering(&self) -> &FailureRendering {
         match self {
             Self::Explicit { rendering, .. } | Self::Default { rendering, .. } => rendering,
+        }
+    }
+
+    fn allow_direct_host(&self) -> bool {
+        match self {
+            Self::Explicit {
+                stats, no_package, ..
+            } => !stats && !no_package,
+            Self::Default {
+                allow_direct_host, ..
+            } => *allow_direct_host,
         }
     }
 
@@ -183,6 +199,7 @@ pub(super) fn run_host_package_explicit(
     program_args: &[String],
     diagnostic_mode: radix::services::DiagnosticMode,
     package_prep: bool,
+    no_package: bool,
     stats: bool,
     route_timing: &std::cell::Cell<Option<radix::program::mir::MirPreparationTiming>>,
 ) -> bool {
@@ -199,6 +216,8 @@ pub(super) fn run_host_package_explicit(
         program_args,
         HostRoute::Explicit {
             rendering: &rendering,
+            diagnostic_policy: &config.diagnostic_policy,
+            no_package,
             stats,
             route_timing,
         },
@@ -246,14 +265,16 @@ pub(super) fn run_clif_jit_host_only(
     let input_path = crate::package::absolutize_path(input);
     let mut host = radix_mir_values::StdioHost::with_argumenta(program_args.to_vec());
     let args = program_args.to_vec();
-    let outcome = radix::program::mir::with_interpreted_bound_package_mir_with_timing(
+    let outcome = radix::program::mir::with_prepared_host_package_mir_with_timing(
         config,
         &input_path,
         &mut host,
         &crate::package::mir::faber_mir_seams(),
-        |lowered, validated, exit_code, _host, preparation_timing| {
+        |prepared, lowered, _host| {
+            let validated = &lowered.validated;
+            let interner = &lowered.interner;
             if let HostRoute::Explicit { route_timing, .. } = &route {
-                route_timing.set(Some(preparation_timing));
+                route_timing.set(Some(prepared.timing));
             }
             let has_kernels = crate::package::mir::lowered_declares_kernels(lowered)
                 && has_reachable_kernels(validated, lowered);
@@ -271,13 +292,25 @@ pub(super) fn run_clif_jit_host_only(
             }
             let host_tensors = has_host_tensors(validated);
             if !package_prep && !host_tensors {
-                return Ok(HostJitOutcome::KernelFree);
+                if !route.allow_direct_host() {
+                    return Ok(HostJitOutcome::KernelFree);
+                }
+                return Ok(run_bound_plain_host(
+                    &input_path,
+                    validated,
+                    interner,
+                    &prepared.analysis_diagnostics,
+                    prepared.cli_exit_code,
+                    &args,
+                    &route,
+                ));
             }
             if host_tensors {
                 return Ok(run_bound_host_tensors(
                     &input_path,
                     validated,
-                    exit_code,
+                    interner,
+                    prepared.cli_exit_code,
                     &args,
                     &route,
                 ));
@@ -285,7 +318,8 @@ pub(super) fn run_clif_jit_host_only(
             Ok(run_bound_cli_host(
                 &input_path,
                 validated,
-                exit_code,
+                interner,
+                prepared.cli_exit_code,
                 &args,
                 &route,
             ))
@@ -434,9 +468,11 @@ pub fn has_reachable_kernels(
     validated: &radix_mir::ValidatedMir<'_>,
     lowered: &radix::module::mir::LoweredMirUnit<'_>,
 ) -> bool {
-    let Some(interner) = validated.validation().interner.as_interner() else {
-        return true;
-    };
+    let interner = validated
+        .validation()
+        .interner
+        .as_interner()
+        .unwrap_or(&lowered.interner);
     let types = validated.validation().types.as_table();
     let names = radix_mir::names::MirNames::new(validated.program(), types, interner);
     let Some(entry) = names.explicit_entry_function() else {
@@ -537,20 +573,77 @@ pub fn has_no_entry(
     .is_none()
 }
 
-/// Compile and run a kernel-free tensor program against the host tensor bridge.
-fn run_bound_host_tensors(
+/// Compile and run a kernel-free, tensor-free host program directly from its
+/// already-validated MIR in one pass, avoiding a second package analysis and
+/// second MIR lowering.
+fn run_bound_plain_host(
     input: &Path,
     validated: &radix_mir::ValidatedMir<'_>,
+    interner: &radix::module::lexer::Interner,
+    analysis_diagnostics: &[Diagnostic],
     exit_code: Option<i32>,
     args: &[String],
     route: &HostRoute<'_>,
 ) -> HostJitOutcome {
-    let Some(interner) = validated.validation().interner.as_interner() else {
+    if let Some(refusal) = constant_status_refusal(input, validated, interner, exit_code) {
+        return HostJitOutcome::HostDeclined(vec![refusal]);
+    }
+    if matches!(route, HostRoute::Default { .. }) && has_no_entry(validated, interner) {
         return HostJitOutcome::Failed(vec![radix::program::mir::mir_diag(
             input,
-            "host tensor run requires interner context",
+            radix_mir::names::NO_ENTRY_FUNCTION,
         )]);
-    };
+    }
+    let program =
+        match radix_mir_clif::emit_jit(validated, interner, &faber_rt_clif::runtime_symbols()) {
+            Ok(program) => program,
+            Err(error) => {
+                return HostJitOutcome::HostDeclined(vec![clif_refusal_diagnostic(input, &error)]);
+            }
+        };
+    let image = radix::module::ClifJitOutput { program };
+    if matches!(
+        route,
+        HostRoute::Explicit { .. }
+            | HostRoute::Default {
+                banner: super::clif_jit::EngineBanner::Show,
+                ..
+            }
+    ) {
+        eprintln!("engine: clif-jit");
+    }
+    if let HostRoute::Explicit {
+        rendering,
+        diagnostic_policy,
+        ..
+    } = route
+    {
+        print_accepted_diagnostics(
+            analysis_diagnostics.to_vec(),
+            diagnostic_policy,
+            rendering.mode,
+            rendering.pack.as_ref(),
+        );
+    }
+    if let HostRoute::Default {
+        debug_note: true, ..
+    } = route
+    {
+        eprintln!("debug: engine: clif-jit (default)");
+    }
+    route.release_staged_cleanup();
+    run_host_image(&image, args)
+}
+
+/// Compile and run a kernel-free tensor program against the host tensor bridge.
+fn run_bound_host_tensors(
+    input: &Path,
+    validated: &radix_mir::ValidatedMir<'_>,
+    interner: &radix::module::lexer::Interner,
+    exit_code: Option<i32>,
+    args: &[String],
+    route: &HostRoute<'_>,
+) -> HostJitOutcome {
     if let Some(refusal) = constant_status_refusal(input, validated, interner, exit_code) {
         return HostJitOutcome::HostDeclined(vec![refusal]);
     }
@@ -604,16 +697,11 @@ fn run_bound_host_tensors(
 fn run_bound_cli_host(
     input: &Path,
     validated: &radix_mir::ValidatedMir<'_>,
+    interner: &radix::module::lexer::Interner,
     exit_code: Option<i32>,
     args: &[String],
     route: &HostRoute<'_>,
 ) -> HostJitOutcome {
-    let Some(interner) = validated.validation().interner.as_interner() else {
-        return HostJitOutcome::Failed(vec![radix::program::mir::mir_diag(
-            input,
-            "host run requires interner context",
-        )]);
-    };
     if let Some(refusal) = constant_status_refusal(input, validated, interner, exit_code) {
         return HostJitOutcome::HostDeclined(vec![refusal]);
     }
