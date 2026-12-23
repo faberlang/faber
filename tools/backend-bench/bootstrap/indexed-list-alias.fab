@@ -32,10 +32,12 @@ fn side_effect_index(mut list<Bucket> buckets, mut Counter counter) → signed {
 
 fn transfer(mut list<Bucket> buckets, signed source, signed destination) → signed {
     let list<signed> selected ← buckets[source].values
+
     for from selected let item {
         buckets[destination].values.append(item)
         break
     }
+
     return selected.length()
 }
 
@@ -50,13 +52,17 @@ fn captured_index(mut list<Bucket> buckets) → signed {
 fn iteration_count(mut list<Bucket> buckets, signed source, signed destination) → signed {
     let list<signed> selected ← buckets[source].values
     mut signed count ← 0
+
     for from selected let item {
         count ← count + 1
+
         if count ≡ 1 {
             buckets[destination].values.append(item)
         }
+
         if count ≡ 5 then break
     }
+
     return count
 }
 
@@ -75,9 +81,11 @@ fn read_owner_alias(list<Bucket> buckets) → signed {
 fn read_loop(list<Bucket> buckets) → signed {
     let list<signed> selected ← buckets[0].values
     mut signed total ← 0
+
     for from selected let item {
         total ← total + item
     }
+
     return total
 }
 
