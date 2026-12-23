@@ -46,6 +46,10 @@ name = "emit_integration"
 path = "tests/emit_integration.rs"
 
 [[test]]
+name = "option_narrowing"
+path = "tests/option_narrowing.rs"
+
+[[test]]
 name = "corpus_rust_regression"
 path = "tests/corpus_rust_regression.rs"
 
