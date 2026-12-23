@@ -4630,8 +4630,43 @@ impl<'a> RustCodegen<'a> {
     ) -> (FxHashMap<DefId, TypeId>, FxHashMap<DefId, HirParamMode>) {
         struct BindingFactCollector<'a> {
             types: &'a TypeTable,
+            variants: &'a FxHashMap<DefId, VariantInfo>,
             bindings: FxHashMap<DefId, TypeId>,
             param_modes: FxHashMap<DefId, HirParamMode>,
+        }
+
+        impl BindingFactCollector<'_> {
+            fn pattern(&mut self, pattern: &radix_hir::HirPattern, ty: Option<TypeId>) {
+                use radix_hir::HirPattern;
+                match pattern {
+                    HirPattern::Binding(def, _) => {
+                        if let Some(ty) = ty {
+                            self.bindings.insert(*def, ty);
+                        }
+                    }
+                    HirPattern::Alias(def, _, inner) => {
+                        if let Some(ty) = ty {
+                            self.bindings.insert(*def, ty);
+                        }
+                        self.pattern(inner, ty);
+                    }
+                    HirPattern::Variant(def, fields) => {
+                        if let Some(field_types) =
+                            self.variants.get(def).map(|v| v.field_types.clone())
+                        {
+                            for (field, field_ty) in fields.iter().zip(field_types) {
+                                self.pattern(field, Some(field_ty));
+                            }
+                        }
+                    }
+                    HirPattern::Or(alternatives) => {
+                        for alternative in alternatives {
+                            self.pattern(alternative, ty);
+                        }
+                    }
+                    _ => {}
+                }
+            }
         }
 
         impl radix_hir::visit::HirVisitor for BindingFactCollector<'_> {
@@ -4659,6 +4694,13 @@ impl<'a> RustCodegen<'a> {
             }
 
             fn visit_expr(&mut self, expr: &HirExpression) {
+                if let radix_hir::HirExpressionKind::Match { arms, .. } = &expr.kind {
+                    for arm in arms {
+                        for pattern in &arm.patterns {
+                            self.pattern(pattern, None);
+                        }
+                    }
+                }
                 if let radix_hir::HirExpressionKind::CarriedReduce {
                     carry: (def_id, _),
                     state_ty: Some(state_ty),
@@ -4700,6 +4742,7 @@ impl<'a> RustCodegen<'a> {
 
         let mut collector = BindingFactCollector {
             types,
+            variants: &self.variant_info,
             bindings: FxHashMap::default(),
             param_modes: FxHashMap::default(),
         };

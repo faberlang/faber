@@ -294,6 +294,17 @@ pub(super) fn generate_field_expr_with_emitter(
         return generate_boxed_field_load(emitter, object, field, boxed, owned, use_hir_id);
     }
 
+    // A field's use-site type is refined by a null guard, while the Rust
+    // field still stores Option<T>. Only unwrap when its declared payload
+    // matches the non-optional HIR use-site type.
+    let narrowed_field = owned
+        && result_ty.is_some_and(|result| {
+            field_access_object_type(emitter, object)
+                .and_then(|ty| struct_def_id_of(ty, emitter.types))
+                .and_then(|def| emitter.codegen.struct_field_info(def, field))
+                .and_then(|info| crate::type_shape::optional_value_type(info.ty, emitter.types))
+                .is_some_and(|inner| emitter.types.equals(inner, result))
+        });
     let shared = field_is_shared(emitter, object, field);
     if shared && owned {
         emitter.writer.write("(*");
@@ -305,6 +316,9 @@ pub(super) fn generate_field_expr_with_emitter(
         emitter.writer.write(".borrow())");
         if field_load_needs_clone(emitter, object, field) {
             emitter.writer.write(".clone()");
+        }
+        if narrowed_field {
+            emitter.writer.write(".unwrap()");
         }
         return Ok(());
     }
@@ -324,13 +338,16 @@ pub(super) fn generate_field_expr_with_emitter(
     // SCR-07: the plan decides duplicate-then-own at this use site when
     // attached; the struct-shape query remains only as the unplanned fallback.
     if owned {
-        let clones = match super::planned_clone_at(emitter.codegen, use_hir_id)? {
+        let planned_clones = match super::planned_clone_at(emitter.codegen, use_hir_id)? {
             Some(planned) => planned,
             None => field_load_needs_clone(emitter, object, field),
         };
-        if clones {
+        if planned_clones || (narrowed_field && field_load_needs_clone(emitter, object, field)) {
             emitter.writer.write(".clone()");
         }
+    }
+    if narrowed_field {
+        emitter.writer.write(".unwrap()");
     }
     Ok(())
 }
