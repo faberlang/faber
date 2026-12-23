@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage-1 generator: emit pure-Faber emitters (`emitters/<target>`) to Rust.
+"""Stage-1 generator: emit Norma and pure-Faber emitters to Rust.
 
 Runs a Stage-1 `faber` binary (typically `target/<profile>/faber-stage1`, which
 links `faber_cli` + `faber-emit-rust`) against each selected pure-Faber emitter
@@ -54,9 +54,14 @@ def resolve_faber(explicit: Path | None) -> Path:
 
 
 def emit_one(faber: Path, out_dir: Path, target: str) -> tuple[str, bool, str]:
-    pkg_dir = ROOT / "emitters" / target
+    pkg_dir = ROOT / "native" / "norma" if target == "norma" else ROOT / "emitters" / target
     if not pkg_dir.is_dir():
-        return target, False, f"missing emitter package directory: {pkg_dir}"
+        return target, False, f"missing package directory: {pkg_dir}"
+    emit_env = os.environ.copy()
+    if target == "norma":
+        emit_env.pop("FABER_STAGE1_EXTERNAL_NORMA", None)
+    else:
+        emit_env["FABER_STAGE1_EXTERNAL_NORMA"] = "1"
     t0 = time.monotonic()
     res = subprocess.run(
         [str(faber), "emit", "--target", "rust", "--library", str(pkg_dir)],
@@ -64,6 +69,7 @@ def emit_one(faber: Path, out_dir: Path, target: str) -> tuple[str, bool, str]:
         text=True,
         encoding="utf-8",
         check=False,
+        env=emit_env,
     )
     dt = time.monotonic() - t0
     if res.returncode != 0:
@@ -72,6 +78,14 @@ def emit_one(faber: Path, out_dir: Path, target: str) -> tuple[str, bool, str]:
         return target, False, f"exit {res.returncode} ({dt:.1f}s):\n{tail}"
     dest = out_dir / f"{target}.rs"
     content = res.stdout
+    if target in DEFAULT_TARGETS and not any(
+        line.lstrip().startswith("pub use faber_gen_norma::")
+        for line in content.splitlines()
+    ):
+        return target, False, (
+            "generated source does not reference faber_gen_norma; "
+            "rebuild faber-stage1 with external Norma support and regenerate"
+        )
     unchanged = dest.is_file() and dest.read_text(encoding="utf-8") == content
     if not unchanged:
         dest.write_text(content, encoding="utf-8")
@@ -101,7 +115,8 @@ def main(argv: list[str]) -> int:
     default_out = Path(os.environ.get("CARGO_TARGET_DIR") or (ROOT / "target")) / "generated-emitters"
     out_dir = (args.out or default_out).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    targets = tuple(args.targets) if args.targets else DEFAULT_TARGETS
+    selected = args.targets if args.targets else DEFAULT_TARGETS
+    targets = tuple(dict.fromkeys(("norma", *selected)))
 
     print(f"generate-fab-emitters: using {faber} -> {out_dir} ({len(targets)} target(s))", flush=True)
     failed = 0

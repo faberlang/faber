@@ -5,6 +5,11 @@
 //! `faber-all` reusing the exact compiled `.rlib`s without recompiling `faber_cli` or `radix-*`.
 
 fn main() {
-    faber_emitter_api::register(&faber_emit_rust::PLUGIN);
+    if std::env::var_os("FABER_STAGE1_EXTERNAL_NORMA").as_deref() == Some(std::ffi::OsStr::new("1"))
+    {
+        faber_emitter_api::register(&faber_emit_rust::STAGE1_EXTERNAL_NORMA_PLUGIN);
+    } else {
+        faber_emitter_api::register(&faber_emit_rust::PLUGIN);
+    }
     faber_cli::run_cli();
 }

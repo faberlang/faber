@@ -16,7 +16,10 @@ use crate::build::{
 };
 use crate::document::{EmitError, emit_rust_document_with_options};
 use crate::loaded_adapter::{EmitOptions, emit_loaded_unit};
-use crate::package::{emit_emitter_package, emit_rust_package_dir_with_options};
+use crate::package::{
+    emit_emitter_package, emit_emitter_package_external_norma,
+    emit_rust_package_dir_external_norma, emit_rust_package_dir_with_options,
+};
 use crate::protocol::{
     EXIT_BUILD_ERROR, EXIT_DATA_ERROR, EXIT_IO_ERROR, EXIT_TARGET_REFUSAL, EXIT_UNAVAILABLE,
     EXIT_USAGE, Refusal, capabilities_json,
@@ -40,12 +43,35 @@ impl InProcessEmitter for Emitter {
 
     fn execute(&self, request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
         match request.verb {
-            EmitterVerb::Emit => run_emit(request),
+            EmitterVerb::Emit => run_emit(request, false),
             EmitterVerb::Build => run_build(request),
             EmitterVerb::BuildFiles => Err(refusal_error(
                 &Refusal::usage("`rust` emitter does not support `build-files`"),
                 EXIT_USAGE,
             )),
+        }
+    }
+}
+
+/// Explicit Stage-1-only configuration. Normal emitter entrypoints never read
+/// process environment or substitute provider modules.
+#[doc(hidden)]
+pub struct Stage1ExternalNormaEmitter;
+
+impl InProcessEmitter for Stage1ExternalNormaEmitter {
+    fn target(&self) -> &'static str {
+        "rust"
+    }
+    fn supports_sealed_ir(&self) -> bool {
+        true
+    }
+    fn capabilities_json(&self) -> Result<String, EmitterError> {
+        Ok(capabilities_json())
+    }
+    fn execute(&self, request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+        match request.verb {
+            EmitterVerb::Emit => run_emit(request, true),
+            _ => Emitter.execute(request),
         }
     }
 }
@@ -99,13 +125,17 @@ fn build_error(err: &BuildError) -> EmitterError {
     }
 }
 
-fn run_emit(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+fn run_emit(
+    request: EmitterRequest<'_>,
+    external_norma: bool,
+) -> Result<EmitterPayload, EmitterError> {
     let options = EmitOptions {
         omit_entry: request.options.library,
         ..EmitOptions::default()
     };
     let emitted = match request.input {
         EmitterInput::Document(doc) => emit_rust_document_with_options(doc, &options),
+        EmitterInput::PackageDir(dir) if external_norma => emit_rust_package_dir_external_norma(dir, &options),
         EmitterInput::PackageDir(dir) => emit_rust_package_dir_with_options(dir, &options),
         EmitterInput::SealedIr(ir) => {
             if let Some(unit) = ir.downcast_ref::<LoadedUnit>() {
@@ -123,7 +153,11 @@ fn run_emit(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError>
                     .map(reconstruct)
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(|err| EmitError::Document(crate::document::DocumentError::from(err)))
-                    .and_then(|units| emit_emitter_package(package, units, &options))
+                    .and_then(|units| if external_norma {
+                        emit_emitter_package_external_norma(package, units, &options)
+                    } else {
+                        emit_emitter_package(package, units, &options)
+                    })
             } else {
                 return Err(refusal_error(
                     &Refusal::usage(
