@@ -1,0 +1,212 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Direct C ABI wide calls}
+The original edge fixture is reached from independently compiled C ABI-only
+adapters. Faber selects the cases and generates LIR assertions; the adapters
+only marshal words and invoke the actual exports. The cases cover the distinct
+binary, comparison, float, multi-argument spill, swap, and pointer-output ABI
+shapes. Arithmetic edge vectors already checked by the LIR-origin tests are not
+duplicated exhaustively here.
+
++++ faber
+import from "./reg_legacy_i128_abi" let core
+
+@ public
+class DirectCase {
+    let string name
+    let string payload
+}
+
+fn words(inf n) → list<signed> {
+    let inf modulus ← 340282366920938463463374607431768211456
+    let inf base ← 18446744073709551616
+    return [core.word(n), core.word((n % modulus) / base)]
+}
+
+fn program(string name, string signature, string slots, string body) → string {
+    return «(lir (schema 1) (name "§")↵      (imports (import imp0 §)) (entries (entry main "main" fn0))↵      (functions (fn fn0 "main" (sig (cc fast) (params) (rets i32)) §↵        (block bb0 § (br v90 (bb1) (bb2)))↵        (block bb1 (inst (res (v91 i32)) (const (i32 +0))) (ret v91))↵        (block bb2 (inst (res (v92 i32)) (const (i32 +1))) (ret v92)))))»(name, signature, slots, body)
+}
+
+fn binary(signed op, inf a, inf b, inf expected) → DirectCase {
+    let list<signed> aw ← words(a)
+    let list<signed> bw ← words(b)
+    let string body ← «(inst (res (v0 ptr)) (stack.addr s0))↵      (inst (res (v1 i32)) (const (i32 §)))↵      (inst (res (v2 i64)) (const (i64 §))) (inst (res (v3 i64)) (const (i64 §)))↵      (inst (res (v4 i64)) (const (i64 §))) (inst (res (v5 i64)) (const (i64 §)))↵      (inst (res) (call.import imp0 v1 v2 v3 v4 v5 v0))↵      (inst (res (v6 i128)) (load i128 v0 +0 natural))↵      (inst (res (v7 i128)) (const (i128 §))) (inst (res (v90 i8)) (cmp eq v6 v7))»(op, aw[0], aw[1], bw[0], bw[1], core.wrap(expected))
+    return DirectCase { name ← "binary-§"(op), payload ← program("binary", «"legacy_i128_edge_binary" (sig (cc c) (params i32 i64 i64 i64 i64 ptr) (rets))», "(slots (slot s0 local (size 16) (align 16)))", body) }
+}
+
+fn swap(inf a, inf b, signed count) → DirectCase {
+    let list<signed> aw ← words(a)
+    let list<signed> bw ← words(b)
+    let inf expected ← when count % 2 ≡ 0 then a else b
+    let string body ← «(inst (res (v0 ptr)) (stack.addr s0))↵      (inst (res (v1 i64)) (const (i64 §))) (inst (res (v2 i64)) (const (i64 §)))↵      (inst (res (v3 i64)) (const (i64 §))) (inst (res (v4 i64)) (const (i64 §)))↵      (inst (res (v5 i64)) (const (i64 §))) (inst (res) (call.import imp0 v1 v2 v3 v4 v5 v0))↵      (inst (res (v6 i128)) (load i128 v0 +0 natural))↵      (inst (res (v7 i128)) (const (i128 §))) (inst (res (v90 i8)) (cmp eq v6 v7))»(aw[0], aw[1], bw[0], bw[1], count, expected)
+    return DirectCase { name ← "swap-§"(count), payload ← program("swap", «"legacy_i128_edge_swap" (sig (cc c) (params i64 i64 i64 i64 i64 ptr) (rets))», "(slots (slot s0 local (size 16) (align 16)))", body) }
+}
+
+fn compare(inf a, inf b, signed mask) → DirectCase {
+    let list<signed> aw ← words(a)
+    let list<signed> bw ← words(b)
+    let string body ← «(inst (res (v1 i64)) (const (i64 §))) (inst (res (v2 i64)) (const (i64 §)))↵      (inst (res (v3 i64)) (const (i64 §))) (inst (res (v4 i64)) (const (i64 §)))↵      (inst (res (v5 i32)) (call.import imp0 v1 v2 v3 v4))↵      (inst (res (v6 i32)) (const (i32 §))) (inst (res (v90 i8)) (cmp eq v5 v6))»(aw[0], aw[1], bw[0], bw[1], mask)
+    return DirectCase { name ← "comparison", payload ← program("comparison", «"legacy_i128_edge_cmp" (sig (cc c) (params i64 i64 i64 i64) (rets i32))», "", body) }
+}
+
+fn to_float(signed op, inf input, inf expected_bits) → DirectCase {
+    let list<signed> w ← words(input)
+    let string body ← «(inst (res (v0 i32)) (const (i32 §)))↵      (inst (res (v1 i64)) (const (i64 §))) (inst (res (v2 i64)) (const (i64 §)))↵      (inst (res (v3 i64)) (call.import imp0 v0 v1 v2))↵      (inst (res (v4 i64)) (const (i64 §))) (inst (res (v90 i8)) (cmp eq v3 v4))»(op, w[0], w[1], core.word(expected_bits))
+    return DirectCase { name ← "to-float-§"(op), payload ← program("to_float", «"legacy_i128_edge_to_float" (sig (cc c) (params i32 i64 i64) (rets i64))», "", body) }
+}
+
+fn from_float(signed op, inf bits, inf expected) → DirectCase {
+    let string body ← «(inst (res (v0 ptr)) (stack.addr s0)) (inst (res (v1 i32)) (const (i32 §)))↵      (inst (res (v2 i64)) (const (i64 §))) (inst (res) (call.import imp0 v1 v2 v0))↵      (inst (res (v3 i128)) (load i128 v0 +0 natural))↵      (inst (res (v4 i128)) (const (i128 §))) (inst (res (v90 i8)) (cmp eq v3 v4))»(op, core.word(bits), expected)
+    return DirectCase { name ← "from-float-§"(op), payload ← program("from_float", «"legacy_i128_edge_from_float" (sig (cc c) (params i32 i64 ptr) (rets))», "(slots (slot s0 local (size 16) (align 16)))", body) }
+}
+
+fn spilled() → DirectCase {
+    let inf base ← 18446744073709551616
+    let list<inf> args ← [base + 1, -(2 * base - 2), 3 * base + 3, -(4 * base - 4), 5 * base + 5]
+    let inf expected ← 11 + args[0] * 2 + args[1] * 3 + args[2] * 4 + args[3] * 5 + args[4] * 6 - 77
+    mut string body ← "(inst (res (v0 ptr)) (stack.addr s0)) (inst (res (v1 ptr)) (stack.addr s1)) (inst (res (v2 ptr)) (stack.addr s2)) "
+
+    for range 0 ‥ args.length() let i {
+        body ← body + "(inst (res (v§ i128)) (const (i128 §))) (inst (res) (store v0 +§ v§ natural)) "(10 + i, args[i], i * 16, 10 + i)
+    }
+
+    body ← body + «(inst (res (v20 i64)) (const (i64 +11))) (inst (res (v21 i64)) (const (i64 -77)))↵      (inst (res) (call.import imp0 v20 v0 v21 v1 v2))↵      (inst (res (v22 i128)) (load i128 v1 +0 natural)) (inst (res (v23 i128)) (load i128 v2 +0 natural))↵      (inst (res (v24 i128)) (const (i128 §)))↵      (inst (res (v25 i8)) (cmp eq v22 v24)) (inst (res (v26 i8)) (cmp eq v23 v24))↵      (inst (res (v90 i8)) (bit and v25 v26))»(expected)
+    return DirectCase { name ← "spilled", payload ← program("spilled", «"legacy_i128_edge_spilled" (sig (cc c) (params i64 ptr i64 ptr ptr) (rets))», "(slots (slot s0 local (size 80) (align 16)) (slot s1 local (size 16) (align 16)) (slot s2 local (size 16) (align 16)))", body) }
+}
+
+fn wide_outputs(string name, string signature, string call, list<inf> expected, signed only) → DirectCase {
+    mut string body ← "(inst (res (v0 ptr)) (stack.addr s0)) " + call
+    mut signed previous ← -1
+
+    for range 0 ‥ expected.length() let i {
+        if only ≽ 0 and i ≢ only {
+            continue
+        }
+
+        let signed actual ← 10 + i * 4
+        let signed wanted ← actual + 1
+        let signed equal ← actual + 2
+        let signed both ← actual + 3
+        body ← body + " (inst (res (v§ i128)) (load i128 v0 +§ natural)) (inst (res (v§ i128)) (const (i128 §))) (inst (res (v§ i8)) (cmp eq v§ v§))"(actual, i * 16, wanted, core.wrap(expected[i]), equal, actual, wanted)
+
+        if previous ≽ 0 {
+            body ← body + " (inst (res (v§ i8)) (bit and v§ v§))"(both, previous, equal)
+            previous ← both
+        }
+        else {
+            previous ← equal
+        }
+    }
+
+    body ← body + " (inst (res (v90 i8)) (bit and v§ v§))"(previous, previous)
+    return DirectCase { name ← name, payload ← program(name, signature, "(slots (slot s0 local (size 96) (align 16)))", body) }
+}
+
+fn constants() → DirectCase {
+    return wide_outputs("constants", «"legacy_i128_edge_constants" (sig (cc c) (params ptr) (rets))», " (inst (res) (call.import imp0 v0))", [-170141183460469231731687303715884105728, 170141183460469231731687303715884105727, -1, 0, 1, 18446744073709551616], -1)
+}
+
+fn extend(bool unsigned, signed only) → DirectCase {
+    let signed mode ← when unsigned then 1 else 0
+    let inf high ← 18364758544493064720
+    let list<inf> values ← when unsigned then [254, 65244, 4275878552, high] else [-42, -1000, -100000, -1000000000000]
+    let string call ← " (inst (res (v1 i32)) (const (i32 §))) (inst (res (v2 i64)) (const (i64 §))) (inst (res (v3 i64)) (const (i64 §))) (inst (res (v4 i64)) (const (i64 §))) (inst (res (v5 i64)) (const (i64 §))) (inst (res) (call.import imp0 v1 v2 v3 v4 v5 v0))"(mode, core.word(values[0]), core.word(values[1]), core.word(values[2]), core.word(values[3]))
+    return wide_outputs("extend-§-§"(mode, only), «"legacy_i128_edge_extend" (sig (cc c) (params i32 i64 i64 i64 i64 ptr) (rets))», call, values, only)
+}
+
+fn truncate() → DirectCase {
+    let list<signed> w ← words(0xdeadbeefcafebabe0123456789abcdef)
+    let string body ← «(inst (res (v0 i64)) (const (i64 §))) (inst (res (v1 i64)) (const (i64 §)))↵      (inst (res (v2 ptr)) (stack.addr s0)) (inst (res (v3 ptr)) (stack.addr s1))↵      (inst (res (v4 ptr)) (stack.addr s2)) (inst (res (v5 ptr)) (stack.addr s3))↵      (inst (res) (call.import imp0 v0 v1 v2 v3 v4 v5))↵      (inst (res (v6 i8)) (load i8 v2 +0 natural)) (inst (res (v7 i8)) (const (i8 -17))) (inst (res (v8 i8)) (cmp eq v6 v7))↵      (inst (res (v9 i16)) (load i16 v3 +0 natural)) (inst (res (v10 i16)) (const (i16 -12817))) (inst (res (v11 i8)) (cmp eq v9 v10))↵      (inst (res (v12 i32)) (load i32 v4 +0 natural)) (inst (res (v13 i32)) (const (i32 -1985229329))) (inst (res (v14 i8)) (cmp eq v12 v13))↵      (inst (res (v15 i64)) (load i64 v5 +0 natural)) (inst (res (v16 i64)) (const (i64 +81985529216486895))) (inst (res (v17 i8)) (cmp eq v15 v16))↵      (inst (res (v18 i8)) (bit and v8 v11)) (inst (res (v19 i8)) (bit and v14 v17)) (inst (res (v90 i8)) (bit and v18 v19))»(w[0], w[1])
+    return DirectCase { name ← "truncate", payload ← program("truncate", «"legacy_i128_edge_truncate" (sig (cc c) (params i64 i64 ptr ptr ptr ptr) (rets))», "(slots (slot s0 local (size 1) (align 1)) (slot s1 local (size 2) (align 2)) (slot s2 local (size 4) (align 4)) (slot s3 local (size 8) (align 8)))", body) }
+}
+
+@ public
+fn cases() → list<DirectCase> {
+    let inf modulus ← 340282366920938463463374607431768211456
+    let inf min ← -170141183460469231731687303715884105728
+    let inf base ← 18446744073709551616
+    mut list<DirectCase> rows ← [binary(0, -7, 3, -3), binary(1, -7, 3, 2), binary(0, 7, -3, -3), binary(1, 7, -3, -2), binary(2, -1, 3, (modulus - 1) / 3), binary(3, -1, 10, (modulus - 1) % 10), binary(0, min, 2, min / 2)]
+    let inf pattern ← 0x8123456789abcdeffedcba9876543211 - modulus
+
+    for from [0, 1, 63, 64, 65, 127, 128, 129, -1] let count {
+        let signed shift ← count % 128
+        rows.append(binary(4, pattern, count, core.wrap((pattern % modulus) ⇐ shift)))
+        rows.append(binary(5, pattern, count, (pattern % modulus) ⇒ shift))
+        rows.append(binary(6, pattern, count, pattern ⇒ shift))
+    }
+
+    for from [0, 1, 5, 6] let count {
+        rows.append(swap(base + 1, 3 * base + 3, count))
+    }
+
+    # Equal, signed-less/unsigned-greater and signed-greater/unsigned-less.
+    rows.append(compare(0, 0, 681))
+    rows.append(compare(-1, 0, 782))
+    rows.append(compare(0, -1, 242))
+    rows.append(to_float(0, 42, 0x4045000000000000))
+    rows.append(to_float(1, 42, 0x42280000))
+    rows.append(to_float(2, base, 0x43f0000000000000))
+    rows.append(to_float(3, base, 0x5f800000))
+    rows.append(from_float(0, 0x4004000000000000, 2))
+    rows.append(from_float(1, 0xc002666666666666, -3))
+    rows.append(from_float(2, 0xc002666666666666, -2))
+    rows.append(from_float(3, 0xc007333333333333, -2))
+    rows.append(from_float(4, 0xc22a0000, -42))
+    rows.append(from_float(5, 0xbfd999999999999a, 0))
+    rows.append(from_float(6, 0x4002666666666666, 2))
+    rows.append(from_float(7, 0x4002666666666666, 3))
+    rows.append(from_float(8, 0x4007333333333333, 2))
+    rows.append(from_float(9, 0x4b800000, 16777216))
+    rows.append(spilled())
+    rows.append(constants())
+
+    for range 0 ‥ 4 let i {
+        rows.append(extend(false, i))
+        rows.append(extend(true, i))
+    }
+
+    rows.append(truncate())
+    return rows
+}
+
++++ faber test
+import from "./reg_legacy_i128_direct_abi" let direct
+import from "./reg_native" let native
+import from "./object"
+import from "./macho"
+import from "./isa_lir" let lir
+import from "norma:process"
+import from "norma:fs"
+
+test "legacy direct i128 C ABI call shapes" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") ↦ string ⊥ ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") ↦ string ⊥ ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") ↦ string ⊥ ""
+    let string root ← process.read_env("ISA_REG_DIR") ↦ string ⊥ ""
+    let string callers ← process.read_env("ISA_REG_I128_EDGE_CALLERS") ↦ string ⊥ ""
+    assert arch ≢ "" and entry ≢ "" and runtime ≢ "" and root ≢ "" and callers ≢ ""
+    do {
+        let string source ← fs.read_file<string>("emitters/isa/tests/fixtures/i128-edge-cases.lir")
+        let string payload ← source.replace("+++ sexp lir\n", "")
+        let list<direct.DirectCase> rows ← direct.cases()
+        assert rows.length() ≡ 66
+        for from [false, true] let optimized {
+            let string fixture_dir ← fs.create_temp_dir(root, "legacy-i128-direct-fixture-")
+            let string fixture ← fs.join([fixture_dir, "fixture.o"])
+            fs.write_bytes(fixture, macho.to_b8_list(object.emit_payload(payload, arch, optimized, lir.default_display_tokens())))
+            for from rows let row {
+                let string dir ← fs.create_temp_dir(root, "legacy-i128-direct-")
+                let native.NativeResult result ← native.run_payload_with(row.payload, arch, optimized, dir, entry, runtime, [fixture, callers])
+                if result.status ≢ 0 or result.stdout ≢ "" or result.stderr ≢ "" then panic "legacy direct i128 C ABI § failed: § §"(row.name, result.status, result.stderr)
+            }
+            let string bad ← rows[0].payload.replace("(const (i128 -3))", "(const (i128 -2))")
+            assert bad ≢ rows[0].payload
+            let string negative_dir ← fs.create_temp_dir(root, "legacy-i128-direct-negative-")
+            let native.NativeResult negative ← native.run_payload_with(bad, arch, optimized, negative_dir, entry, runtime, [fixture, callers])
+            if negative.status ≢ 1 or negative.stdout ≢ "" or negative.stderr ≢ "" then panic "legacy direct i128 negative control failed: § §"(negative.status, negative.stderr)
+        }
+    }
+    catch err { panic "legacy direct i128 C ABI setup failed: §"(err) }
+}

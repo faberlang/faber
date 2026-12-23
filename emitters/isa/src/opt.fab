@@ -1,11 +1,20 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{LIR optimization and allocation}
+This module optimizes the shared LIR before allocating registers and stack
+slots. Slot promotion requires non-escaping storage, and the bounded modular
+addition rewrite checks loop structure and value bounds before changing a body.
+The rewrite resolves the loop block through its stable index when needed while
+it inspects and updates the surrounding function; this keeps each access tied
+to the same block without retaining an alias across other block accesses.
+
 +++ faber
 # ISA-neutral Schema-1 LIR optimizer, non-escaping StackSlot promotion,
 # and loop-aware linear-scan SSA register allocator (pure-Faber port of `isa-core`).
 
-import from "./lir"
+import from "./isa_lir" let lir
 
 @ public
 class AllocPlan {
@@ -1804,10 +1813,9 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
             }
         }
 
-        let lir.LirBlock blk ← f.blocks[loop_idx]
         mut bool block_safe ← true
 
-        for from blk.insts let inst {
+        for from f.blocks[loop_idx].insts let inst {
             for from inst.res_names let rv {
                 if rv ∈ val_use_blocks {
                     let map<string, bool> ubs ← val_use_blocks[rv]
@@ -1835,14 +1843,14 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
 
         if ¬ block_safe then continue
 
-        let map<string, ModAddInfo> bma ← detect_mod_adds_in_block(blk, const_i32)
+        let map<string, ModAddInfo> bma ← detect_mod_adds_in_block(f.blocks[loop_idx], const_i32)
         mut list<signed> step_idxs ← []
         mut list<string> step_sels ← []
         mut signed common_m ← 0
         mut bool steps_ok ← true
 
-        for range 0 ‥ blk.insts.length() let idx {
-            let lir.LirInst inst ← blk.insts[idx]
+        for range 0 ‥ f.blocks[loop_idx].insts.length() let idx {
+            let lir.LirInst inst ← f.blocks[loop_idx].insts[idx]
 
             if inst.res_names.length() ≡ 1 and inst.res_names[0] ∈ bma {
                 let string sv ← inst.res_names[0]
@@ -1873,7 +1881,7 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
         # Only accept loads defined INSIDE `loop_id`.
         mut map<string, string> loop_load_of_slot ← {}
 
-        for from blk.insts let inst {
+        for from f.blocks[loop_idx].insts let inst {
             if inst.op ≡ "load" and inst.disp ≡ 0 and inst.ty ≡ "i32" and ¬ inst.volatile and inst.a ∈ stack_addr_vals {
                 let string s ← stack_addr_vals[inst.a]
 
@@ -1958,8 +1966,8 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
         mut map<string, signed> ss_cnt ← {}
         mut bool shape_ok ← true
 
-        for range 0 ‥ blk.insts.length() let idx {
-            let lir.LirInst inst ← blk.insts[idx]
+        for range 0 ‥ f.blocks[loop_idx].insts.length() let idx {
+            let lir.LirInst inst ← f.blocks[loop_idx].insts[idx]
 
             if inst.op ≡ "load" and inst.a ∈ stack_addr_vals {
                 let string s ← stack_addr_vals[inst.a]
@@ -2020,8 +2028,8 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
 
         mut bool unrelated_use ← false
 
-        for range 0 ‥ blk.insts.length() let idx {
-            let lir.LirInst inst ← blk.insts[idx]
+        for range 0 ‥ f.blocks[loop_idx].insts.length() let idx {
+            let lir.LirInst inst ← f.blocks[loop_idx].insts[idx]
             mut bool is_managed ← contains_int(final_store_idxs, idx)
 
             for from inst.res_names let rv {
@@ -2035,7 +2043,7 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
             }
         }
 
-        for from lir.term_used_vals(blk) let u {
+        for from lir.term_used_vals(f.blocks[loop_idx]) let u {
             if u ∈ managed_vals then unrelated_use ← true
         }
 
@@ -2194,7 +2202,7 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
         mut list<lir.LirInst> new_loop ← []
         mut bool emitted ← false
 
-        for range 0 ‥ blk.insts.length() let idx {
+        for range 0 ‥ f.blocks[loop_idx].insts.length() let idx {
             if idx ≡ first_step_idx and ¬ emitted {
                 emitted ← true
 
@@ -2315,7 +2323,7 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
                 }
             }
 
-            let lir.LirInst inst ← blk.insts[idx]
+            let lir.LirInst inst ← f.blocks[loop_idx].insts[idx]
             mut bool drop ← contains_int(init_load_idxs, idx) or contains_int(final_store_idxs, idx)
 
             for from inst.res_names let rv {
@@ -2333,7 +2341,7 @@ fn rewrite_bounded_mod_add_loops(mut lir.LirFunc f, mut map<string, string> val_
             }
         }
 
-        for from lir.term_used_vals(blk) let u {
+        for from lir.term_used_vals(f.blocks[loop_idx]) let u {
             used_in[u] ← true
         }
 

@@ -1,0 +1,228 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{ISA listing verification}
+Run from the repository root with five arguments: the reference plugin, the
+candidate plugin, an existing scratch directory, clang, and llvm-objdump.
+For every checked-in LIR fixture, target, and optimization mode this compares
+binary output byte for byte, assembles the candidate listing, and compares
+instruction counts against independent disassembly of the candidate object.
+The count and assembler checks detect omitted instructions and malformed
+operands; they do not prove semantic equality of every instruction.
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+class Result {
+    let signed status
+    let list<b8> stdout
+    let string stderr
+}
+
+fn capture(list<string> argv) → Result {
+    do {
+        let value result ← process.capture_with(argv, process.CaptureOptions { timeout_ms ← 120000, raw ← true })
+        let list<b8> errors ← value.get(result, "stderr") ↦ list<b8> ⊥ []
+        return Result { status ← value.get(result, "status") ↦ signed ⊥ -1, stdout ← value.get(result, "stdout") ↦ list<b8> ⊥ [], stderr ← errors ↦ string ⊥ "invalid UTF-8" }
+    }
+    catch err { panic "subprocess failed: §"(err) }
+}
+
+@ public
+fn same_bytes(list<b8> a, list<b8> b) → bool {
+    if a.length() ≢ b.length() then return false
+
+    for range 0 ‥ a.length() let i {
+        if (a[i] ↦ u8) ≢ (b[i] ↦ u8) then return false
+    }
+
+    return true
+}
+
+@ public
+fn listing_count(string text) → signed {
+    mut signed count ← 0
+
+    for from text.split("\n") let line {
+        if line.starts_with("    ") and ¬ line.starts_with("    .") and ¬ line.contains(":") {
+            count ↑
+        }
+    }
+
+    return count
+}
+
+@ public
+fn disassembly_count(string text) → signed {
+    mut signed count ← 0
+
+    for from text.split("\n") let line {
+        if line.starts_with(" ") and line.contains(":") and line.contains("\t") and ¬ line.ends_with("\tlock") {
+            count ↑
+        }
+    }
+
+    return count
+}
+
+@ public
+fn raw_in_text(string text) → bool {
+    mut bool code ← false
+
+    for from text.split("\n") let line {
+        if line ≡ ".text" then code ← true
+        elif line.starts_with(".section") or line ∈ [".data", ".bss"] then code ← false
+        elif code and (line.starts_with("    .byte") or line.starts_with("    .long") or line.starts_with("    .inst")) then return true
+    }
+
+    return false
+}
+
+@ public
+fn disassembly_mnemonics(string text) → string {
+    mut list<string> names ← []
+
+    for from text.split("\n") let line {
+        if ¬ line.starts_with(" ") or ¬ line.contains(":") or ¬ line.contains("\t") then continue
+
+        let list<string> fields ← line.split("\t")
+
+        if fields.length() ≺ 2 or fields[1] ≡ "lock" then continue
+
+        if fields[1] ≡ "movabsq" then names.append("movq")
+        else then names.append(fields[1])
+    }
+
+    return names.join("\n")
+}
+
+fn failure(string label, string message) → signed {
+    console.err ⇇ "FAIL §: §\n"(label, message)
+    return 1
+}
+
+fn check_disassembly(string objdump, string binary_path, string obj_path, string label, signed instructions, bool assembled) → signed {
+    let Result dump ← capture([objdump, "-d", binary_path])
+    let string disassembly ← dump.stdout ↦ string ⊥ ""
+    let signed actual ← disassembly_count(disassembly)
+    mut signed failures ← 0
+
+    if dump.status ≢ 0 or actual ≢ instructions or disassembly.contains("<unknown>") {
+        failures ← failures + failure(label, "instruction count listing § object §; objdump §"(instructions, actual, dump.stderr))
+    }
+
+    if assembled {
+        let Result assembled_dump ← capture([objdump, "-d", obj_path])
+        let string assembled_text ← assembled_dump.stdout ↦ string ⊥ ""
+
+        if assembled_dump.status ≢ 0 or disassembly_mnemonics(disassembly) ≢ disassembly_mnemonics(assembled_text) {
+            failures ← failures + failure(label, "assembled listing mnemonics differ from object")
+        }
+    }
+
+    return failures
+}
+
+fn check_case(string reference, string candidate, string scratch, string clang, string objdump, string fixture, string arch, string opt) → signed {
+    let string label ← "§ § §"(fixture, arch, opt)
+    let Result baseline ← capture([reference, "emit", "--arch", arch, "--opt", opt, fixture])
+    let Result binary ← capture([candidate, "emit", "--arch", arch, "--opt", opt, fixture])
+    mut signed failures ← 0
+
+    if baseline.status ≢ 0 or binary.status ≢ 0 {
+        failures ← failures + failure(label, "binary emit: reference §, candidate § §"(baseline.status, binary.status, binary.stderr))
+    }
+    elif ¬ same_bytes(baseline.stdout, binary.stdout) {
+        failures ← failures + failure(label, "binary differs from reference")
+    }
+
+    let Result listing ← capture([candidate, "emit", "--asm", "--arch", arch, "--opt", opt, fixture])
+
+    if listing.status ≢ 0 {
+        return failures + failure(label, "listing emit: §"(listing.stderr))
+    }
+
+    let string text ← listing.stdout ↦ string ⊥ ""
+    let signed instructions ← listing_count(text)
+
+    if instructions ≡ 0 or raw_in_text(text) {
+        failures ← failures + failure(label, "empty listing or raw instruction directive")
+    }
+
+    let string asm_path ← fs.join([scratch, "listing.s"])
+    let string obj_path ← fs.join([scratch, "listing.o"])
+    let string binary_path ← fs.join([scratch, "candidate.o"])
+
+    do {
+        fs.write_file(asm_path, text)
+        fs.write_bytes(binary_path, binary.stdout)
+    }
+    catch err { return failures + failure(label, "write: §"(err)) }
+
+    let Result assembled ← capture([clang, "-target", arch, "-c", asm_path, "-o", obj_path])
+
+    if assembled.status ≢ 0 {
+        failures ← failures + failure(label, "assembler: §"(assembled.stderr))
+    }
+
+    if binary.status ≡ 0 {
+        failures ← failures + check_disassembly(objdump, binary_path, obj_path, label, instructions, assembled.status ≡ 0)
+    }
+
+    if failures ≡ 0 then console.out ⇇ "PASS §\n"(label)
+
+    return failures
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≢ 5 {
+        console.warn_line("usage: fsh emitters/isa/tests/listings.fab <reference> <candidate> <scratch-dir> <clang> <llvm-objdump>")
+        process.exit_process(64)
+    }
+
+    mut signed failures ← 0
+    mut signed cases ← 0
+
+    do {
+        let string directory ← "emitters/isa/tests/fixtures"
+
+        for from fs.list_dir(directory) let name {
+            if name.ends_with(".lir") {
+                for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+                    for from ["none", "basic"] let opt {
+                        failures ← failures + check_case(args[0], args[1], args[2], args[3], args[4], fs.join([directory, name]), arch, opt)
+                        cases ↑
+                    }
+                }
+            }
+        }
+    }
+    catch err { panic "fixture discovery failed: §"(err) }
+
+    if cases ≢ 56 then failures ← failures + failure("fixtures", "expected 56 cases, got §"(cases))
+
+    console.write_line("§ cases, § failures"(cases, failures))
+
+    if failures ≻ 0 then process.exit_process(1)
+}
+
++++ faber test
+test "listing verifier helpers" {
+assert same_bytes(|00 ff|, |00 ff|)
+assert ¬ same_bytes(|00 ff|, |00 fe|)
+assert ¬ same_bytes(|00|, |00 ff|)
+assert listing_count(".text\nL_0:\n    add x0, x1, x2\n    ret\n") ≡ 2
+assert disassembly_count("0000 <f>:\n       0: 00 00\tadd x0, x1, x2\n       4: 00 00\tret\n") ≡ 2
+assert raw_in_text(".text\n    .long 0\n")
+assert ¬ raw_in_text(".text\n    ret\n.data\n    .byte 0\n")
+assert disassembly_mnemonics("       0: 00\tadd\tx0, x1\n       4: 00\tret\n") ≡ "add\nret"
+assert disassembly_count("       0: f0\tlock\n       1: 00\txaddl\t%eax, (%r10)\n") ≡ 1
+assert disassembly_mnemonics("       0: f0\tlock\n       1: 00\tmovabsq\t%rax\n") ≡ "movq"
+}

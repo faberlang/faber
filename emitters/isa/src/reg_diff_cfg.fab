@@ -1,0 +1,61 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This fixture preserves the cyclic block argument and switch dispatch, indirect
+call, memory copy and zero, and sequentially consistent fence cases from the
+ISA differential oracle. Its entry calls each function with the original inputs
+and compares with independently calculated results. An internal platform-call
+triple function supplies the indirect target without a separate C harness.
+Both architectures and both optimization levels emit the complete program;
+native execution of the entry checks its results.
+
++++ faber
+@ public
+fn payload() → string {
+    let string functions ← «    (fn fn0 "dispatch" (sig (cc fast) (params i32 i64) (rets i64))↵      (block bb0 (params (v0 i32) (v1 i64))↵        (inst (res (v2 i64)) (const (i64 0)))↵        (inst (res (v3 i64)) (const (i64 1)))↵        (inst (res (v4 i64)) (const (i64 10)))↵        (inst (res (v5 i64)) (const (i64 20)))↵        (switch v0 (cases (0 (bb1 v1 v2 v3)) (1 (bb3 v1 v4 v5))) (bb5)))↵      (block bb1 (params (v10 i64) (v11 i64) (v12 i64))↵        (inst (res (v13 i64)) (const (i64 0)))↵        (inst (res (v14 i8)) (cmp eq v10 v13))↵        (br v14 (bb2 v11) (bb6)))↵      (block bb6 (inst (res (v15 i64)) (const (i64 1)))↵        (inst (res (v16 i64)) (int sub v10 v15))↵        (inst (res (v17 i64)) (int add v11 v12))↵        (jmp (bb1 v16 v12 v17)))↵      (block bb2 (params (v20 i64)) (ret v20))↵      (block bb3 (params (v30 i64) (v31 i64) (v32 i64))↵        (inst (res (v33 i64)) (const (i64 0)))↵        (inst (res (v34 i8)) (cmp eq v30 v33))↵        (br v34 (bb2 v31) (bb4)))↵      (block bb4 (inst (res (v35 i64)) (const (i64 1)))↵        (inst (res (v36 i64)) (int sub v30 v35))↵        (jmp (bb3 v36 v32 v31)))↵      (block bb5 (inst (res (v40 i64)) (const (i64 -99))) (ret v40)))↵    (fn fn1 "indirect_call" (sig (cc fast) (params ptr i64) (rets i64))↵      (block bb0 (params (v0 ptr) (v1 i64))↵        (inst (res (v2 i64)) (call.indirect (sig (cc c) (params i64) (rets i64)) v0 v1)) (ret v2)))↵    (fn fn2 "mem_roundtrip" (sig (cc fast) (params i64) (rets i64))↵      (slots (slot s0 local (size 8) (align 8)) (slot s1 local (size 8) (align 8)))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 ptr)) (stack.addr s0)) (inst (res (v2 ptr)) (stack.addr s1))↵        (inst (res) (store v1 0 v0 natural)) (inst (res (v3 i64)) (const (i64 8)))↵        (inst (res) (memcpy v2 v1 v3)) (inst (res) (memzero v1 v3)) (inst (res) (fence seq-cst))↵        (inst (res (v4 i64)) (load i64 v1 0 natural))↵        (inst (res (v5 i64)) (load i64 v2 0 natural))↵        (inst (res (v6 i64)) (int add v4 v5)) (ret v6)))↵    (fn fn3 "triple" (sig (cc c) (params i64) (rets i64))↵      (block bb0 (params (v0 i64)) (inst (res (v1 i64)) (const (i64 3)))↵        (inst (res (v2 i64)) (int mul v0 v1)) (ret v2)))»
+    let list<list<signed>> cases ← [[0, 10, 55], [0, 0, 0], [1, 0, 10], [1, 1, 20], [1, 5, 20], [1, 6, 10], [42, 0, -99]]
+    mut string blocks ← ""
+    mut signed next_val ← 0
+    mut signed block_id ← 0
+
+    for from cases let row {
+        blocks ← blocks + "(block bb§ (inst (res (v§ i32)) (const (i32 §))) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i64)) (call fn0 v§ v§)) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb99)))"(block_id, next_val, row[0], next_val + 1, row[1], next_val + 2, next_val, next_val + 1, next_val + 3, row[2], next_val + 4, next_val + 2, next_val + 3, next_val + 4, block_id + 1)
+        next_val ← next_val + 5
+        block_id ← block_id + 1
+    }
+
+    blocks ← blocks + "(block bb§ (inst (res (v§ i64)) (const (i64 1311768467463790320))) (inst (res (v§ i64)) (call fn2 v§)) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb99)))"(block_id, next_val, next_val + 1, next_val, next_val + 2, next_val, next_val + 1, next_val + 2, block_id + 1)
+    next_val ← next_val + 3
+    block_id ← block_id + 1
+    blocks ← blocks + "(block bb§ (inst (res (v§ ptr)) (func.addr fn3)) (inst (res (v§ i64)) (const (i64 14))) (inst (res (v§ i64)) (call fn1 v§ v§)) (inst (res (v§ i64)) (const (i64 42))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb99)))"(block_id, next_val, next_val + 1, next_val + 2, next_val, next_val + 1, next_val + 3, next_val + 4, next_val + 2, next_val + 3, next_val + 4, block_id + 1)
+    next_val ← next_val + 5
+    block_id ← block_id + 1
+    blocks ← blocks + "(block bb§ (inst (res (v§ i32)) (const (i32 0))) (ret v§)) (block bb99 (inst (res (v§ i32)) (const (i32 1))) (ret v§))"(block_id, next_val, next_val, next_val + 1, next_val + 1)
+    return «(lir (schema 1) (name "cfg_suite") (entries (entry main "main" fn4)) (functions § (fn fn4 "main" (sig (cc fast) (params) (rets i32)) §)))»(functions, blocks)
+}
+
++++ faber test
+import from "./reg_diff_cfg" let subject
+import from "./object"
+import from "./isa_lir" let lir
+import from "./reg_diff_common" let common
+
+describe "differential_loop_cyclic_block_args_switch_call_indirect_and_memops" {
+    test "emits the complete control flow and memory fixture" {
+        let string document ← subject.payload()
+        for from ["arm64", "x86_64"] let arch {
+            for from [false, true] let optimized {
+                do {
+                    let list<signed> bytes ← object.emit_payload(document, arch, optimized, lir.default_display_tokens())
+                    assert bytes.length() ≻ 4
+                }
+                catch err { panic "§ §: §"(arch, optimized, err) }
+            }
+        }
+    }
+    test "native executes the original cases at both optimization levels" only_in "isa_native" {
+        do { common.check_native(subject.payload(), "cfg") }
+        catch err { panic err }
+    }
+}

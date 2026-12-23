@@ -2,6 +2,11 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+The ISA plugin reads a LIR document, selects the requested architecture,
+and writes object bytes or assembly text. It reports section, usage, and compilation
+errors through the plugin protocol. Linking remains the host's responsibility.
+
 +++ faber
 # Pure-Faber external emitter plugin targeting direct AArch64 Mach-O & x86-64 ELF64 `.o` over `+++ sexp lir`.
 
@@ -11,15 +16,13 @@ import from "norma:fs"
 
 import from "norma:process"
 
-import from "./aarch64"
-
-import from "./lir"
+import from "./isa_lir" let lir
 
 import from "./macho"
 
-import from "./protocol"
+import from "./object"
 
-import from "./x86_64"
+import from "./protocol"
 
 fn detect_default_arch() → string {
     let string ∪ none env_arch ← process.read_env("FABER_ISA_ARCH")
@@ -27,20 +30,18 @@ fn detect_default_arch() → string {
     if env_arch ⊨ string {
         let string val ↤ env_arch
 
-        if val.length() ≻ 0 ∴ val
+        if val.length() ≻ 0 then return val
     }
 
-    if fs.exists("/proc/version") ∴ "x86_64-unknown-linux-gnu"
+    if fs.exists("/proc/version") then return "x86_64-unknown-linux-gnu"
 
     return "aarch64-apple-darwin"
 }
 
-fn is_x86_64_arch(string arch) → bool ∴ arch ≡ "x86_64-unknown-linux-gnu" or arch ≡ "x86_64" or arch ≡ "x86-64" or arch ≡ "amd64"
-
-fn is_aarch64_arch(string arch) → bool ∴ arch ≡ "aarch64-apple-darwin" or arch ≡ "aarch64" or arch ≡ "arm64"
-
 fn read_input_path(string path) → string {
-    if path.length() ≡ 0 or path ≡ "-" ∴ protocol.read_all_stdin()
+    if path.length() ≡ 0 or path ≡ "-" {
+        return protocol.read_all_stdin()
+    }
 
     do {
         return fs.read_file<string>(path)
@@ -56,13 +57,13 @@ main {
     let list<string> args ← process.argv()
 
     if args.length() ≺ 1 {
-        console.warn_line("usage: faber-emit-isa <capabilities | emit [--arch <triple>] [--opt <none|basic>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] [path|-]>")
+        console.warn_line("usage: faber-emit-isa <capabilities | emit [--asm] [--arch <triple>] [--opt <none|basic>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] [path|-]>")
         process.exit_process(64)
     }
 
     let string cmd ← args[0]
 
-    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+    if cmd ∈ ["capabilities", "--capabilities"] {
         do {
             console.write_line(protocol.capabilities_json())
         }
@@ -75,12 +76,13 @@ main {
     }
 
     if cmd ≢ "emit" {
-        console.warn_line("usage: faber-emit-isa <capabilities | emit [--arch <triple>] [--opt <none|basic>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] [path|-]>")
+        console.warn_line("usage: faber-emit-isa <capabilities | emit [--asm] [--arch <triple>] [--opt <none|basic>] [--token-true <s>] [--token-false <s>] [--token-none <s>] [--token-tuple <s>] [path|-]>")
         process.exit_process(64)
     }
 
     mut string arch ← detect_default_arch()
     mut bool opt_basic ← true
+    mut bool assembly ← false
     mut string tok_true ← "true"
     mut string tok_false ← "false"
     mut string tok_none ← "none"
@@ -91,7 +93,11 @@ main {
     for ∞ while i ≺ args.length() {
         let string arg ← args[i]
 
-        if arg ≡ "--arch" {
+        if arg ≡ "--asm" {
+            assembly ← true
+            i ↑
+        }
+        elif arg ≡ "--arch" {
             if i + 1 ≽ args.length() {
                 protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "`--arch` requires a target triple")
                 process.exit_process(64)
@@ -112,8 +118,12 @@ main {
 
             let string oval ← args[i + 1]
 
-            if oval ≡ "none" then opt_basic ← false
-            elif oval ≡ "basic" then opt_basic ← true
+            if oval ≡ "none" {
+                opt_basic ← false
+            }
+            elif oval ≡ "basic" {
+                opt_basic ← true
+            }
             else {
                 protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "unsupported `--opt` value: " + oval)
                 process.exit_process(64)
@@ -124,8 +134,12 @@ main {
         elif arg.starts_with("--opt=") {
             let string oval ← arg.slice(6, arg.length()) ⊥ ""
 
-            if oval ≡ "none" then opt_basic ← false
-            elif oval ≡ "basic" then opt_basic ← true
+            if oval ≡ "none" {
+                opt_basic ← false
+            }
+            elif oval ≡ "basic" {
+                opt_basic ← true
+            }
             else {
                 protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "unsupported `--opt` value: " + oval)
                 process.exit_process(64)
@@ -195,7 +209,7 @@ main {
         }
     }
 
-    if ¬ is_x86_64_arch(arch) and ¬ is_aarch64_arch(arch) {
+    if ¬ object.supports_arch(arch) {
         protocol.write_refusal("usage", "usage", "isa_usage_error", "cli", "unsupported `--arch` value: " + arch)
         process.exit_process(64)
     }
@@ -212,11 +226,33 @@ main {
     }
 
     let lir.DisplayTokens tokens ← lir.DisplayTokens { true_tok ← tok_true, false_tok ← tok_false, none_tok ← tok_none, tuple_tok ← tok_tuple }
+
+    if assembly {
+        mut string listing ← ""
+
+        do {
+            listing ← object.emit_assembly_payload(lir_payload, arch, opt_basic, tokens)
+        }
+        catch err {
+            protocol.write_refusal("refusal", "not_yet", "isa_unsupported_lir", "lir", err)
+            process.exit_process(2)
+        }
+
+        do {
+            console.write_partial(listing)
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(1)
+        }
+
+        process.exit_process(0)
+    }
+
     mut list<signed> obj_bytes ← []
 
     do {
-        if is_x86_64_arch(arch) then obj_bytes ← x86_64.compile_lir_sexp_to_elf_with_tokens(lir_payload, opt_basic, tokens)
-        else then obj_bytes ← aarch64.compile_lir_sexp_to_macho_with_tokens(lir_payload, opt_basic, tokens)
+        obj_bytes ← object.emit_payload(lir_payload, arch, opt_basic, tokens)
     }
     catch err {
         protocol.write_refusal("refusal", "not_yet", "isa_unsupported_lir", "lir", err)

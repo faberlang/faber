@@ -1,11 +1,28 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{Shared LIR projection}
+The ISA emitter projects decoded Schema-1 LIR into a mutable representation
+shared by its target encoders. The codec validates the decoded program before
+projection; this adapter also rejects unsupported authored section placement
+and checks the header requirements. Target-specific admissibility remains the
+responsibility of the consuming encoder.
+
+Floating constants must preserve their bit patterns when converted to immediate
+values. Infinities and NaN spellings are handled explicitly, including NaN
+payloads. The numeric conversion selects little-endian order before assembling
+bytes, preserving finite values and signed zero independently of host byte order.
+Document input is decoded with bounds and its header is checked before the
+shared typed path validates and projects the program. Typed input supplies its
+header and follows the same validation, feature checks, and projection.
+
 +++ faber
 # Shared mutable Schema-1 LIR IR and `norma:lir` adapter for the pure-Faber direct-ISA emitter.
 
 import from "norma:lir" let lir_codec
 import from "norma:lir/decode" let decoder
+import from "norma:lir/encode" let encoder
 import from "norma:lir/ir" let ir
 import from "norma:lir/program" let program
 import from "norma:lir/types" let types
@@ -1158,11 +1175,32 @@ fn supports_canonical_feature(string tag) → bool {
 
 fn check_canonical_requires(types.LirHeader header) → void ⇥ string {
     match header.family {
-        case Legacy then return
+        case Legacy {
+            if header.version ≢ types.SCHEMA_VERSION then throw "unsupported LIR schema version § (expected 1)"(header.version)
+
+            if header.requires.length() ≻ 0 then throw "legacy LIR header cannot carry required features"
+
+            return
+        }
         case Canonical {
+            if header.version ≢ types.CANONICAL_FORMAT_VERSION then throw "unsupported LIR format version § (expected 1)"(header.version)
+
             mut list<string> missing ← []
+            mut string ∪ none previous ← null
 
             for from header.requires let tag {
+                if ¬ decoder.valid_feature_tag(tag) then throw "invalid feature tag `§`"(tag)
+
+                if previous ≢ null {
+                    let string p ← previous coalesce ""
+
+                    if p ≡ tag then throw "duplicate feature tag `§` in `requires`"(tag)
+
+                    if p ≻ tag then throw "unsorted feature tag `§` in `requires` (must follow `§`)"(tag, p)
+                }
+
+                previous ← tag
+
                 if ¬ supports_canonical_feature(tag) then missing.append(tag)
             }
 
@@ -1187,11 +1225,20 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
         throw format_codec_error(err)
     }
 
-    check_canonical_requires(header)
+    return convert_program(decoder.DecodedLir { prog ← decoded, header ← header })
+}
 
+@ public
+fn convert_program(decoder.DecodedLir input) → LirProgram ⇥ string {
+    check_canonical_requires(input.header)
+    let program.Program decoded ← input.prog
     let list<validator.ValidationError> errs ← lir_codec.validate(decoded)
 
     if errs.length() ≻ 0 then throw lir_codec.format_error(errs[0])
+
+    # A typed caller cannot suppress a feature by omitting it from its header.
+    let types.LirHeader derived ← types.LirHeader { family ← types.WireFamily.Canonical, version ← types.CANONICAL_FORMAT_VERSION, requires ← encoder.required_feature_tags(decoded) }
+    check_canonical_requires(derived)
 
     # Enforce authored data-object section placement (fail closed per #902).
     mut list<LirData> data_objs ← []
@@ -1229,4 +1276,41 @@ fn parse_program_sexp(string payload) → LirProgram ⇥ string {
     }
 
     return LirProgram { data ← data_objs, imports ← imports, funcs ← funcs, entry_names ← entry_names, entry_fids ← entry_fids, entry_kinds ← entry_kinds }
+}
+
++++ faber test
+describe "scalar float byte conversions" {
+    test "preserves f32 bit patterns in both byte orders" {
+        for from [|00 00 00 80|, |00 00 c0 3f|, |00 00 80 7f|, |00 00 80 ff|, |01 00 c0 7f|] let raw {
+            let f32 value ← raw ↦ f32 via le
+            let list<b8, [4]> little ↤ value via le
+            let list<b8, [4]> big ↤ value via be
+            assert (little ↦ list<b8>) ≡ raw
+            let list<b8, [4]> ordinary_le ← value ↦ list<b8, [4]> via le
+            let list<b8, [4]> ordinary_be ← value ↦ list<b8, [4]> via be
+            for range 0 ‥ 4 let i {
+                assert (little[i] ↦ u8) ≡ (raw[i] ↦ u8)
+                assert (big[i] ↦ u8) ≡ (raw[3 - i] ↦ u8)
+                assert (ordinary_le[i] ↦ u8) ≡ (raw[i] ↦ u8)
+                assert (ordinary_be[i] ↦ u8) ≡ (raw[3 - i] ↦ u8)
+            }
+        }
+    }
+
+    test "preserves f64 bit patterns in both byte orders" {
+        for from [|00 00 00 00 00 00 00 80|, |00 00 00 00 00 00 f8 3f|, |00 00 00 00 00 00 f0 7f|, |00 00 00 00 00 00 f0 ff|, |01 00 00 00 00 00 f8 7f|] let raw {
+            let f64 value ← raw ↦ f64 via le
+            let list<b8, [8]> little ↤ value via le
+            let list<b8, [8]> big ↤ value via be
+            assert (little ↦ list<b8>) ≡ raw
+            let list<b8, [8]> ordinary_le ← value ↦ list<b8, [8]> via le
+            let list<b8, [8]> ordinary_be ← value ↦ list<b8, [8]> via be
+            for range 0 ‥ 8 let i {
+                assert (little[i] ↦ u8) ≡ (raw[i] ↦ u8)
+                assert (big[i] ↦ u8) ≡ (raw[7 - i] ↦ u8)
+                assert (ordinary_le[i] ↦ u8) ≡ (raw[i] ↦ u8)
+                assert (ordinary_be[i] ↦ u8) ≡ (raw[7 - i] ↦ u8)
+            }
+        }
+    }
 }

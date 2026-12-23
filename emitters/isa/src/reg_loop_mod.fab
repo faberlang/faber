@@ -1,0 +1,353 @@
++++ toml
+locale = "en"
+
++++ latex explain
+These loops test the bounded modular-add rewrite and its proof guards. The
+three Fibonacci-shaped loops differ only in initial bounds and modulus; the
+range sum exercises the induction variable near the unsigned 32-bit limit.
+The final function passes a promoted slot load as a block argument.
+
++++ faber
+import from "./reg_loop_diamond" let diamond
+
+@ public
+fn mod_loop(signed id, string name, signed a, signed b, signed modulus) → string {
+    return «(fn fn§ "§" (sig (cc fast) (params i32) (rets i32))↵      (slots (slot s0 local (size 4) (align 4)) (slot s1 local (size 4) (align 4))↵             (slot s2 local (size 4) (align 4)) (slot s3 local (size 4) (align 4)))↵      (block bb0 (params (v0 i32))↵        (inst (res (v1 i32)) (const (i32 §))) (inst (res (v2 ptr)) (stack.addr s0)) (inst (res) (store v2 +0 v1 natural))↵        (inst (res (v3 i32)) (const (i32 §))) (inst (res (v4 ptr)) (stack.addr s1)) (inst (res) (store v4 +0 v3 natural))↵        (inst (res (v5 i32)) (const (i32 0))) (inst (res (v6 ptr)) (stack.addr s2)) (inst (res) (store v6 +0 v5 natural)) (jmp (bb1)))↵      (block bb1 (inst (res (v7 ptr)) (stack.addr s2)) (inst (res (v8 i32)) (load i32 v7 +0 natural))↵        (inst (res (v9 i8)) (cmp ult v8 v0)) (br v9 (bb2) (bb5)))↵      (block bb2 (inst (res (v10 ptr)) (stack.addr s0)) (inst (res (v11 i32)) (load i32 v10 +0 natural))↵        (inst (res (v12 ptr)) (stack.addr s1)) (inst (res (v13 i32)) (load i32 v12 +0 natural))↵        (inst (res (v14 i32)) (int add v11 v13)) (inst (res (v15 ptr)) (stack.addr s3)) (inst (res) (store v15 +0 v14 natural))↵        (inst (res (v16 i32)) (const (i32 §))) (inst (res (v17 i8)) (cmp uge v14 v16)) (br v17 (bb3) (bb4)))↵      (block bb3 (inst (res (v18 ptr)) (stack.addr s3)) (inst (res (v19 i32)) (load i32 v18 +0 natural))↵        (inst (res (v20 i32)) (const (i32 §))) (inst (res (v21 i32)) (int sub v19 v20)) (inst (res) (store v18 +0 v21 natural)) (jmp (bb4)))↵      (block bb4 (inst (res (v22 ptr)) (stack.addr s1)) (inst (res (v23 i32)) (load i32 v22 +0 natural))↵        (inst (res (v24 ptr)) (stack.addr s0)) (inst (res) (store v24 +0 v23 natural))↵        (inst (res (v25 ptr)) (stack.addr s3)) (inst (res (v26 i32)) (load i32 v25 +0 natural)) (inst (res) (store v22 +0 v26 natural))↵        (inst (res (v27 ptr)) (stack.addr s2)) (inst (res (v28 i32)) (load i32 v27 +0 natural))↵        (inst (res (v29 i32)) (const (i32 1))) (inst (res (v30 i32)) (int add v28 v29)) (inst (res) (store v27 +0 v30 natural)) (jmp (bb1)))↵      (block bb5 (inst (res (v31 ptr)) (stack.addr s0)) (inst (res (v32 i32)) (load i32 v31 +0 natural)) (ret v32)))»(id, name, a, b, modulus, modulus)
+}
+
+@ public
+fn loop_functions() → string {
+    return mod_loop(0, "fib_bounded", 0, 1, 1000000) + mod_loop(1, "fib_unbounded_init", 1500000, 1, 1000000) + mod_loop(2, "fib_large_mod", 2147483646, 2147483647, -2147483647) + «    (fn fn3 "sum_range" (sig (cc fast) (params i32 i32) (rets i32))↵      (slots (slot s0 local (size 4) (align 4)) (slot s1 local (size 4) (align 4)))↵      (block bb0 (params (v0 i32) (v1 i32))↵        (inst (res (v2 ptr)) (stack.addr s0)) (inst (res) (store v2 +0 v0 natural))↵        (inst (res (v3 i32)) (const (i32 0))) (inst (res (v4 ptr)) (stack.addr s1)) (inst (res) (store v4 +0 v3 natural)) (jmp (bb1)))↵      (block bb1 (inst (res (v5 ptr)) (stack.addr s0)) (inst (res (v6 i32)) (load i32 v5 +0 natural))↵        (inst (res (v7 i8)) (cmp ult v6 v1)) (br v7 (bb2) (bb3)))↵      (block bb2 (inst (res (v8 ptr)) (stack.addr s0)) (inst (res (v9 i32)) (load i32 v8 +0 natural))↵        (inst (res (v10 ptr)) (stack.addr s1)) (inst (res (v11 i32)) (load i32 v10 +0 natural))↵        (inst (res (v12 i32)) (int add v11 v9)) (inst (res) (store v10 +0 v12 natural))↵        (inst (res (v13 i32)) (const (i32 1))) (inst (res (v14 i32)) (int add v9 v13)) (inst (res) (store v8 +0 v14 natural)) (jmp (bb1)))↵      (block bb3 (inst (res (v15 ptr)) (stack.addr s1)) (inst (res (v16 i32)) (load i32 v15 +0 natural)) (ret v16)))↵    (fn fn4 "aliased_load_block_arg" (sig (cc fast) (params i32) (rets i32))↵      (slots (slot s0 local (size 4) (align 4)))↵      (block bb0 (params (v0 i32)) (inst (res (v1 ptr)) (stack.addr s0)) (inst (res) (store v1 +0 v0 natural))↵        (inst (res (v2 i32)) (const (i32 0))) (inst (res (v3 i8)) (cmp sgt v0 v2)) (br v3 (bb1) (bb2)))↵      (block bb1 (inst (res (v4 ptr)) (stack.addr s0)) (inst (res (v5 i32)) (const (i32 10))) (inst (res) (store v4 +0 v5 natural)) (jmp (bb2)))↵      (block bb2 (inst (res (v6 ptr)) (stack.addr s0)) (inst (res (v7 i32)) (load i32 v6 +0 natural)) (jmp (bb3 v7)))↵      (block bb3 (params (v8 i32)) (ret v8)))»
+}
+
+@ public
+fn loop_payload() → string {
+    return «(lir (schema 1) (name "loop_mod_add_suite") (functions §))»(loop_functions())
+}
+
+fn signed32(signed n) → signed {
+    let signed value ← n ∧ 0xffffffff
+
+    if value ≽ 2147483648 then return value - 4294967296
+
+    return value
+}
+
+fn fib_expected(signed a0, signed b0, signed modulus, signed n) → signed {
+    mut signed a ← a0
+    mut signed b ← b0
+
+    for exclusive n {
+        mut signed next ← (a + b) ∧ 0xffffffff
+
+        if next ≽ modulus then next ← next - modulus
+
+        a ← b
+        b ← next
+    }
+
+    return signed32(a)
+}
+
+fn sum_expected(signed start, signed end) → signed {
+    if start ≽ end then return 0
+
+    mut signed sum ← 0
+
+    for range start ‥ end let i {
+        sum ← (sum + i) ∧ 0xffffffff
+    }
+
+    return signed32(sum)
+}
+
+@ public
+fn loop_native_payload() → string {
+    let list<signed> starts ← [0, 1500000, 2147483646]
+    let list<signed> seconds ← [1, 1, 2147483647]
+    let list<signed> moduli ← [1000000, 1000000, 2147483649]
+    mut signed index ← 0
+    mut string checks ← ""
+
+    for exclusive 3 let fid {
+        for from [0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 30] let n {
+            checks ← checks + diamond.diamond_check(index, fid, n, 0, fib_expected(starts[fid], seconds[fid], moduli[fid], n), 1)
+            index ↑
+        }
+    }
+
+    let list<signed> froms ← [0, 5, 0, 0, 0, 0, 10, 4294967288, 4294967292, 4294967291]
+    let list<signed> tos ← [0, 3, 1, 3, 4, 9, 25, 4294967295, 4294967295, 4294967295]
+
+    for exclusive 10 let i {
+        checks ← checks + diamond.diamond_check(index, 3, signed32(froms[i]), signed32(tos[i]), sum_expected(froms[i], tos[i]), 2)
+        index ↑
+    }
+
+    for from [-5, 0, 7] let x {
+        checks ← checks + diamond.diamond_check(index, 4, x, 0, when x ≻ 0 then 10 else x, 1)
+        index ↑
+    }
+
+    return «(lir (schema 1) (name "loop_mod_add_suite") (entries (entry main "main" fn5)) (functions § (fn fn5 "main" (sig (cc fast) (params ptr) (rets)) (block bb0 (params (v0 ptr)) (jmp (bb1))) § (block bb50 (ret)) (block bb99 (trap div-by-zero 9)))))»(loop_functions(), checks)
+}
+
++++ faber test
+import from "./reg_loop_mod" let fixture
+import from "./reg_loop_diamond" let diamond_case
+import from "./isa_lir" let lir
+import from "./opt"
+import from "./object"
+import from "./reg_native" let native
+import from "norma:process"
+import from "norma:fs"
+
+fn parsed() → lir.LirProgram {
+    do { return lir.parse_program_sexp(fixture.loop_payload()) }
+    catch err { panic err }
+}
+
+fn has_uadd_ovf(lir.LirFunc f) → bool {
+    for from f.blocks let block {
+        for from block.insts let inst {
+            if inst.op ≡ "int.ovf" and inst.subop ≡ "uadd.ovf" then return true
+        }
+    }
+    return false
+}
+
+# The optimizer uses a projected LIR representation. This verifier is scoped
+# to the operations in these regression fixtures and rejects unknown forms.
+class Defs {
+    let map<string, string> types
+    let map<string, signed> blocks
+    let map<string, signed> positions
+}
+
+fn reachable_without(lir.LirFunc f, signed target, signed excluded) → bool {
+    if excluded ≡ 0 then return false
+    mut list<bool> seen ← []
+    for from f.blocks { seen.append(false) }
+    seen[0] ← true
+    mut bool changed ← true
+    for ∞ {
+        if ¬ changed then break
+        changed ← false
+        for exclusive f.blocks.length() let i {
+            if seen[i] {
+                let lir.LirBlock b ← f.blocks[i]
+                mut list<string> targets ← []
+                if b.term_op ≡ "jmp" or b.term_op ≡ "br" then targets.append(b.term_t1)
+                if b.term_op ≡ "br" then targets.append(b.term_t2)
+                for from targets let target_id {
+                    let signed next ← lir.find_block_idx(f, target_id)
+                    if next ≽ 0 and next ≢ excluded and ¬ seen[next] {
+                        seen[next] ← true
+                        changed ← true
+                    }
+                }
+            }
+        }
+    }
+    return seen[target]
+}
+
+fn valid_use(lir.LirFunc f, Defs defs, string name, string expected, signed block, signed position) → bool {
+    if ¬ (name ∈ defs.types) then return false
+    if expected ≢ "" and defs.types[name] ≢ expected then return false
+    let signed origin ← defs.blocks[name]
+    if origin ≡ block then return defs.positions[name] ≺ position
+    return ¬ reachable_without(f, block, origin)
+}
+
+fn valid_edge(lir.LirFunc f, Defs defs, string target, list<string> args, signed block, signed position) → bool {
+    let signed dest ← lir.find_block_idx(f, target)
+    if dest ≺ 0 then return false
+    let lir.LirBlock b ← f.blocks[dest]
+    if args.length() ≢ b.param_names.length() then return false
+    for exclusive args.length() let i {
+        if ¬ valid_use(f, defs, args[i], b.param_tys[i], block, position) then return false
+    }
+    return true
+}
+
+fn valid_inst(lir.LirFunc f, Defs defs, lir.LirInst inst, signed block, signed pos) → bool {
+    let signed count ← inst.res_names.length()
+    if inst.op ≡ "const" {
+        return count ≡ 1 and inst.subop ∈ ["i8", "i32"] and inst.res_tys[0] ≡ inst.subop
+    }
+    if inst.op ≡ "stack.addr" {
+        if count ≢ 1 or inst.res_tys[0] ≢ "ptr" then return false
+        for from f.slots let slot { if slot.id ≡ inst.a then return true }
+        return false
+    }
+    if inst.op ≡ "load" {
+        return count ≡ 1 and inst.ty ≡ "i32" and inst.res_tys[0] ≡ inst.ty and inst.disp ≡ 0 and ¬ inst.volatile and valid_use(f, defs, inst.a, "ptr", block, pos)
+    }
+    if inst.op ≡ "store" {
+        return count ≡ 0 and inst.disp ≡ 0 and ¬ inst.volatile and valid_use(f, defs, inst.a, "ptr", block, pos) and valid_use(f, defs, inst.b, "i32", block, pos)
+    }
+    if inst.op ≡ "int" or inst.op ≡ "bit" or inst.op ≡ "cmp" or inst.op ≡ "int.ovf" {
+        if inst.op ≡ "int" and ¬ (inst.subop ∈ ["add", "sub", "udiv"]) then return false
+        if inst.op ≡ "bit" and inst.subop ≢ "and" then return false
+        if inst.op ≡ "cmp" and ¬ (inst.subop ∈ ["eq", "ne", "slt", "sgt", "ult", "uge"]) then return false
+        if inst.op ≡ "int.ovf" and inst.subop ≢ "uadd.ovf" then return false
+        if ¬ valid_use(f, defs, inst.a, "i32", block, pos) or ¬ valid_use(f, defs, inst.b, "i32", block, pos) then return false
+        if inst.op ≡ "int.ovf" then return count ≡ 2 and inst.res_tys[0] ≡ "i32" and inst.res_tys[1] ≡ "i8"
+        if inst.op ≡ "cmp" then return count ≡ 1 and inst.res_tys[0] ≡ "i8"
+        return count ≡ 1 and inst.res_tys[0] ≡ "i32"
+    }
+    if inst.op ≡ "select" {
+        return count ≡ 1 and inst.res_tys[0] ≡ "i32" and valid_use(f, defs, inst.a, "i8", block, pos) and valid_use(f, defs, inst.b, "i32", block, pos) and valid_use(f, defs, inst.c, "i32", block, pos)
+    }
+    return false
+}
+
+fn valid_projected(lir.LirFunc f) → bool {
+    if f.blocks.length() ≡ 0 or f.blocks[0].id ≢ "bb0" then return false
+    if f.blocks[0].param_tys ≢ f.param_tys then return false
+    mut map<string, bool> blocks ← {}
+    mut map<string, bool> slots ← {}
+    mut map<string, string> types ← {}
+    mut map<string, signed> owners ← {}
+    mut map<string, signed> positions ← {}
+    for from f.slots let slot {
+        if slot.id ∈ slots or slot.kind ≢ "local" or slot.size ≢ 4 or slot.align ≢ 4 then return false
+        slots[slot.id] ← true
+    }
+    for exclusive f.blocks.length() let bi {
+        let lir.LirBlock b ← f.blocks[bi]
+        if b.id ∈ blocks or b.param_names.length() ≢ b.param_tys.length() then return false
+        blocks[b.id] ← true
+        for exclusive b.param_names.length() let j {
+            let string name ← b.param_names[j]
+            if name ∈ types then return false
+            types[name] ← b.param_tys[j]
+            owners[name] ← bi
+            positions[name] ← -1
+        }
+        for exclusive b.insts.length() let j {
+            let lir.LirInst inst ← b.insts[j]
+            if inst.res_names.length() ≢ inst.res_tys.length() then return false
+            for exclusive inst.res_names.length() let k {
+                let string name ← inst.res_names[k]
+                if name ∈ types then return false
+                types[name] ← inst.res_tys[k]
+                owners[name] ← bi
+                positions[name] ← j
+            }
+        }
+    }
+    let Defs defs ← Defs { types ← types, blocks ← owners, positions ← positions }
+    for exclusive f.blocks.length() let bi {
+        let lir.LirBlock b ← f.blocks[bi]
+        if ¬ reachable_without(f, bi, -1) then return false
+        let signed end ← b.insts.length()
+        for exclusive end let j { if ¬ valid_inst(f, defs, b.insts[j], bi, j) then return false }
+        if b.term_op ≡ "jmp" {
+            if ¬ valid_edge(f, defs, b.term_t1, b.term_a1, bi, end) then return false
+        }
+        elif b.term_op ≡ "br" {
+            if ¬ valid_use(f, defs, b.term_cond, "i8", bi, end) then return false
+            if ¬ valid_edge(f, defs, b.term_t1, b.term_a1, bi, end) or ¬ valid_edge(f, defs, b.term_t2, b.term_a2, bi, end) then return false
+        }
+        elif b.term_op ≡ "ret" {
+            if b.term_vals.length() ≢ f.ret_tys.length() then return false
+            for exclusive b.term_vals.length() let j {
+                if ¬ valid_use(f, defs, b.term_vals[j], f.ret_tys[j], bi, end) then return false
+            }
+        }
+        else { return false }
+    }
+    return true
+}
+
+describe "differential_loop_rotation_unrolling_and_bounded_mod_add_guards" {
+    test "optimized fixture graphs satisfy the projected LIR subset" {
+        mut lir.LirProgram p ← parsed()
+        do {
+            for exclusive p.funcs.length() let i { opt.optimize_function_lir(mut p.funcs[i]) }
+        }
+        catch err { panic err }
+        for from p.funcs let f { assert valid_projected(f) }
+        do { p ← lir.parse_program_sexp(diamond_case.diamond_payload()) }
+        catch err { panic err }
+        do {
+            for exclusive p.funcs.length() let i { opt.optimize_function_lir(mut p.funcs[i]) }
+        }
+        catch err { panic err }
+        for from p.funcs let f { assert valid_projected(f) }
+    }
+
+    test "projected verifier rejects malformed references types and dominance" {
+        mut lir.LirProgram p ← parsed()
+        assert valid_projected(p.funcs[0])
+        p.funcs[0].blocks[0].term_t1 ← "missing"
+        assert ¬ valid_projected(p.funcs[0])
+        p ← parsed()
+        p.funcs[0].blocks[0].term_a1.append("v0")
+        assert ¬ valid_projected(p.funcs[0])
+        p ← parsed()
+        p.funcs[0].blocks[0].insts[0].res_tys[0] ← "i8"
+        assert ¬ valid_projected(p.funcs[0])
+        p ← parsed()
+        p.funcs[0].blocks[0].insts[1].op ← "unknown"
+        assert ¬ valid_projected(p.funcs[0])
+        p ← parsed()
+        p.funcs[0].blocks[0].insts[2].b ← "missing"
+        assert ¬ valid_projected(p.funcs[0])
+        p ← parsed()
+        p.funcs[0].blocks[0].insts[2].b ← "v3"
+        assert ¬ valid_projected(p.funcs[0])
+        p ← parsed()
+        p.funcs[0].blocks[0].insts[1].res_names[0] ← p.funcs[0].blocks[0].insts[0].res_names[0]
+        assert ¬ valid_projected(p.funcs[0])
+        do { p ← lir.parse_program_sexp(diamond_case.diamond_payload()) }
+        catch err { panic err }
+        assert valid_projected(p.funcs[1])
+        p.funcs[1].blocks[3].term_vals[0] ← "v4"
+        assert ¬ valid_projected(p.funcs[1])
+    }
+
+    test "emits the original loop matrix for both architectures" {
+        let string payload ← fixture.loop_native_payload()
+        for from ["x86_64", "arm64"] let arch {
+            for from [false, true] let basic {
+                do {
+                    let list<signed> bytes ← object.emit_payload(payload, arch, basic, lir.default_display_tokens())
+                    assert bytes.length() ≻ 0
+                }
+                catch err { panic err }
+            }
+        }
+    }
+
+    test "native loop boundary matrix" only_in "isa_native" {
+        let string payload ← fixture.loop_native_payload()
+        let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+        let string dir ← process.read_env("ISA_REG_DIR") coalesce ""
+        let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+        let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+        for from [false, true] let basic {
+            do {
+                let string scratch ← fs.create_temp_dir(dir, "loops-")
+                let native.NativeResult result ← native.run_payload(payload, arch, basic, scratch, entry, runtime)
+                assert native.matches(result, 0, "", "")
+            }
+            catch err { panic err }
+        }
+    }
+
+    test "requires bounded initial values and a small modulus for the modular-add rewrite" {
+        mut lir.LirProgram p ← parsed()
+        do {
+            opt.optimize_function_lir(mut p.funcs[0])
+            opt.optimize_function_lir(mut p.funcs[1])
+            opt.optimize_function_lir(mut p.funcs[2])
+        }
+        catch err { panic err }
+        assert has_uadd_ovf(p.funcs[0])
+        assert ¬ has_uadd_ovf(p.funcs[1])
+        assert ¬ has_uadd_ovf(p.funcs[2])
+    }
+}

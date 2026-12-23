@@ -1,0 +1,135 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Authored section placement cannot be discarded by an object emitter. These
+cases exercise function and data section refusals on both supported object
+formats before native entry-adapter execution is considered.
+
++++ faber
+@ public
+fn section_function() → string {
+    return «(lir (schema 1) (name "sec_fn") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section ".ramfunc") (block bb0 (ret)))))»
+}
+
+@ public
+fn section_data() → string {
+    return «(lir (schema 1) (name "sec_fn") (data (obj data0 "d" (align 1) (readonly #true) (section ".isr_vector") (bytes 0))) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))))»
+}
+
+@ public
+fn entry_program(signed result) → string {
+    let string template ← «(lir (schema 1) (name "entry_test")↵      (entries (entry main "main" fn0))↵      (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets i64))↵        (block bb0 (params (v0 ptr))↵          (inst (res (v1 i64)) (const (i64 @RESULT@)))↵          (ret v1)))))»
+
+    if result ≽ 0 then return template.replace("@RESULT@", "+§"(result))
+
+    return template.replace("@RESULT@", "§"(result))
+}
+
+@ public
+fn token_program() → string {
+    return «(lir (schema 1) (name "entry_tokens")↵      (imports↵        (import imp0 "observed_true_length" (sig (cc c) (params) (rets i64)))↵        (import imp1 "observed_false_length" (sig (cc c) (params) (rets i64)))↵        (import imp2 "observed_none_length" (sig (cc c) (params) (rets i64)))↵        (import imp3 "observed_tuple_length" (sig (cc c) (params) (rets i64))))↵      (entries (entry main "main" fn0))↵      (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets i64))↵        (block bb0 (params (v0 ptr))↵          (inst (res (v1 i64)) (call.import imp0))↵          (inst (res (v2 i64)) (call.import imp1))↵          (inst (res (v3 i64)) (call.import imp2))↵          (inst (res (v4 i64)) (call.import imp3))↵          (inst (res (v5 i64)) (const (i64 +4)))↵          (inst (res (v6 i64)) (const (i64 +5)))↵          (inst (res (v7 i8)) (cmp eq v1 v5))↵          (inst (res (v8 i8)) (cmp eq v2 v6))↵          (inst (res (v9 i8)) (cmp eq v3 v5))↵          (inst (res (v10 i8)) (cmp eq v4 v6))↵          (inst (res (v11 i8)) (bit and v7 v8))↵          (inst (res (v12 i8)) (bit and v9 v10))↵          (inst (res (v13 i8)) (bit and v11 v12))↵          (br v13 (bb1) (bb2)))↵        (block bb1 (inst (res (v14 i64)) (const (i64 +0))) (ret v14))↵        (block bb2 (inst (res (v15 i64)) (const (i64 +1))) (ret v15)))))»
+}
+
++++ faber test
+import from "./reg_abi_sections" let fixtures
+import from "./object"
+import from "./isa_lir" let lir
+import from "./reg_native" let native
+import from "./macho"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+fn refusal(string payload, string arch) → string {
+    do {
+        let _ ? ← object.emit_payload(payload, arch, true, lir.default_display_tokens())
+        return ""
+    }
+    catch err {
+        return err
+    }
+}
+
+fn run_entry(signed result, bool optimized) → native.NativeResult {
+    let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+    let string parent ← process.read_env("ISA_REG_DIR") coalesce ""
+    do {
+        let string dir ← fs.create_temp_dir(parent, "faber-isa-entry-")
+        return native.run_payload(fixtures.entry_program(result), arch, optimized, dir, entry, runtime)
+    }
+    catch err { panic err }
+}
+
+describe "section_refusal_and_entry_adapter_contracts" {
+    test "authored function and data sections refuse on both targets" {
+        for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+            let string function_error ← refusal(fixtures.section_function(), arch)
+            assert function_error.contains("section")
+            assert function_error.contains(".ramfunc")
+            let string data_error ← refusal(fixtures.section_data(), arch)
+            assert data_error.contains("section")
+            assert data_error.contains(".isr_vector")
+        }
+    }
+
+    test "entry adapter returns supported codes and traps invalid codes" only_in "isa_native" {
+        for from [false, true] let optimized {
+            for from [0, 42, 255, -1, 256] let code {
+                let native.NativeResult result ← run_entry(code, optimized)
+                if code ≺ 0 or code ≻ 255 {
+                    assert result.status ≡ 70
+                    assert result.stderr.contains("main exit code outside 0..255")
+                }
+                else {
+                    assert result.status ≡ code
+                    assert result.stdout ≡ ""
+                    assert result.stderr ≡ ""
+                }
+            }
+        }
+    }
+
+    test "entry object exports adapter but no platform main" only_in "isa_native" {
+        let string parent ← process.read_env("ISA_REG_DIR") coalesce ""
+        let string nm ← process.read_env("ISA_REG_NM") coalesce "llvm-nm"
+        for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+            do {
+                let string dir ← fs.create_temp_dir(parent, "faber-isa-entry-symbol-")
+                let string path ← "§/entry.o"(dir)
+                let list<signed> bytes ← object.emit_payload(fixtures.entry_program(42), arch, true, lir.default_display_tokens())
+                fs.write_bytes(path, macho.to_b8_list(bytes))
+                let _ output ← process.capture([nm, "-g", path])
+                let signed status ← value.get(output, "status") ↦ signed ⊥ -1
+                let string symbols ← value.get(output, "stdout") ↦ string ⊥ ""
+                assert status ≡ 0
+                assert symbols.contains("__faber_program_entry_v1")
+                for from symbols.split("\n") let line {
+                    assert ¬ line.ends_with(" T _main")
+                    assert ¬ line.ends_with(" T main")
+                }
+            }
+            catch err { panic err }
+        }
+    }
+
+    test "entry adapter installs all display tokens" only_in "isa_native" {
+        let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+        let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+        let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+        let string parent ← process.read_env("ISA_REG_DIR") coalesce ""
+        let string tokens ← process.read_env("ISA_REG_TOKENS") coalesce ""
+        for from [false, true] let optimized {
+            do {
+                let string dir ← fs.create_temp_dir(parent, "faber-isa-tokens-")
+                let native.NativeResult result ← native.run_payload_with(fixtures.token_program(), arch, optimized, dir, entry, runtime, [tokens])
+                assert result.status ≡ 0
+                assert result.stdout ≡ ""
+                assert result.stderr ≡ ""
+            }
+            catch err { panic err }
+        }
+    }
+}

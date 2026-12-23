@@ -1,0 +1,29 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This isolates the optional union return used by the Norma LIR type parser.
+It checks both a unit variant and the absent case.
+
++++ faber
+@ public
+union Carrier {
+    I8,
+    Vector {
+        signed lane
+    }
+}
+
+@ public
+fn parse_carrier(string name) → Carrier ∪ none {
+    switch name {
+        case "i8" then return variant Carrier.I8
+        default then return null
+    }
+}
+
++++ faber test
+test "recognized and unknown names" {
+    assert parse_carrier("i8") ≢ null
+    assert parse_carrier("unknown") ≡ null
+}

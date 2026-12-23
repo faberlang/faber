@@ -1,0 +1,70 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Native entry regressions}
+Entry fixtures are shared with object inspection through the Faber fixture
+producer. The native test runs each representable exit status with and without
+optimization, checking both status and diagnostics. The controlled-arena case
+needs a separate observer because the production trampoline supplies its own
+arena.
+
++++ faber
+import from "norma:process"
+import from "norma:json"
+import from "norma:value"
+
+@ public
+fn load_cases() → list<value> ⇥ string {
+    do {
+        let value result ← process.capture(["fsh", "emitters/isa/tests/entry_cases.fab"])
+        let signed status ↤ (value.get(result, "status")) ⊥ -1
+        let string output ↤ (value.get(result, "stdout")) ⊥ ""
+        let string error ↤ (value.get(result, "stderr")) ⊥ ""
+
+        if status ≢ 0 then throw "entry fixture producer failed: §"(error)
+
+        let json doc ← json.parse(output)
+        let value root ↤ doc
+        return root ↦ list<value>
+    }
+    catch err {
+        throw "cannot load entry cases: §"(err)
+    }
+}
+
++++ faber test
+import from "./reg_entry_native" let cases
+import from "./reg_native" let native
+import from "norma:process"
+import from "norma:value"
+import from "norma:fs"
+
+test "native entry return and name contracts" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") ↦ string ⊥ ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") ↦ string ⊥ ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") ↦ string ⊥ ""
+    let string root ← process.read_env("ISA_REG_DIR") ↦ string ⊥ ""
+    assert arch ≢ "" and entry ≢ "" and runtime ≢ "" and root ≢ ""
+    do {
+        let list<value> records ← cases.load_cases()
+        assert records.length() ≡ 13
+        for from records let record {
+            let string name ← value.get(record, "name") ↦ string ⊥ ""
+            let string payload ← value.get(record, "payload") ↦ string ⊥ ""
+            let signed status ← value.get(record, "status") ↦ signed ⊥ -1
+            let string error ← value.get(record, "error") ↦ string ⊥ ""
+            # The original case injects the exact arena value 73; the production
+            # trampoline supplies a real arena, so a dedicated observer owns it.
+            if name ≡ "arena_threaded_to_body" then continue
+            for from [false, true] let optimized {
+                let string dir ← fs.create_temp_dir(root, "entry-§-"(name))
+                let native.NativeResult result ← native.run_payload(payload.replace("+++ sexp lir\n", ""), arch, optimized, dir, entry, runtime)
+                if result.status ≢ status then panic "entry § status §, expected §: §"(name, result.status, status, result.stderr)
+                if result.stdout ≢ "" then panic "entry § wrote stdout: §"(name, result.stdout)
+                if result.stderr.trim() ≢ error then panic "entry § stderr §, expected §"(name, result.stderr, error)
+            }
+        }
+    }
+    catch err { panic "native entry test failed: §"(err) }
+}

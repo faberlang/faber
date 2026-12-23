@@ -1,0 +1,196 @@
++++ toml
+locale = "en"
+
++++ latex explain
+These planners assign machine-level argument locations for Darwin AArch64 and
+SysV AMD64. The target lowerers consume the resulting register and stack plan.
+
++++ faber
+import from "./isa_lir" let lir
+
+@ public
+class DarwinArgPlan {
+    mut list<signed> kinds
+    mut list<signed> locs
+    mut signed fp_reg_count
+    mut signed stack_bytes
+    mut signed aligned_stack_bytes
+}
+
+@ public
+fn compute_darwin_args(list<string> param_tys) → DarwinArgPlan ⇥ string {
+    mut list<signed> kinds ← []
+    mut list<signed> locs ← []
+    mut signed next_gpr ← 0
+    mut signed next_fp ← 0
+    mut signed nsaa ← 0
+
+    for from param_tys let ty {
+        if lir.is_fp_or_vec_ty(ty) {
+            if next_fp ≺ 8 {
+                kinds.append(1)
+                locs.append(next_fp)
+                next_fp ↑
+            }
+            else {
+                let signed sz ← lir.ty_byte_size(ty)
+                let signed off ← lir.align_up(nsaa, sz)
+                kinds.append(2)
+                locs.append(off)
+                nsaa ← off + sz
+            }
+        }
+        elif lir.is_i128_ty(ty) {
+            if next_gpr + 2 ≼ 8 {
+                kinds.append(3)
+                locs.append(next_gpr)
+                next_gpr ← next_gpr + 2
+            }
+            else {
+                next_gpr ← 8
+                let signed off ← lir.align_up(nsaa, 16)
+                kinds.append(2)
+                locs.append(off)
+                nsaa ← off + 16
+            }
+        }
+        elif next_gpr ≺ 8 {
+            kinds.append(0)
+            locs.append(next_gpr)
+            next_gpr ↑
+        }
+        else {
+            let signed sz ← lir.ty_byte_size(ty)
+            let signed off ← lir.align_up(nsaa, sz)
+            kinds.append(2)
+            locs.append(off)
+            nsaa ← off + sz
+        }
+    }
+
+    return DarwinArgPlan { kinds ← kinds, locs ← locs, fp_reg_count ← next_fp, stack_bytes ← nsaa, aligned_stack_bytes ← lir.align_up(nsaa, 16) }
+}
+
+@ public
+class SysvArgPlan {
+    mut list<signed> kinds
+    mut list<signed> locs
+    mut signed fp_reg_count
+    mut signed stack_bytes
+    mut signed aligned_stack_bytes
+}
+
+@ public
+fn compute_sysv_args(list<string> param_tys) → SysvArgPlan {
+    mut list<signed> kinds ← []
+    mut list<signed> locs ← []
+    mut signed next_gpr ← 0
+    mut signed next_fp ← 0
+    mut signed nsaa ← 0
+
+    for from param_tys let ty {
+        if lir.is_fp_or_vec_ty(ty) {
+            if next_fp ≺ 8 {
+                kinds.append(1)
+                locs.append(next_fp)
+                next_fp ↑
+            }
+            elif lir.is_v128_ty(ty) {
+                let signed off ← lir.align_up(nsaa, 16)
+                kinds.append(2)
+                locs.append(off)
+                nsaa ← off + 16
+            }
+            else {
+                kinds.append(2)
+                locs.append(nsaa)
+                nsaa ← nsaa + 8
+            }
+        }
+        elif lir.is_i128_ty(ty) {
+            if next_gpr + 2 ≼ 6 {
+                kinds.append(3)
+                locs.append(next_gpr)
+                next_gpr ← next_gpr + 2
+            }
+            else {
+                let signed off ← lir.align_up(nsaa, 16)
+                kinds.append(2)
+                locs.append(off)
+                nsaa ← off + 16
+            }
+        }
+        elif next_gpr ≺ 6 {
+            kinds.append(0)
+            locs.append(next_gpr)
+            next_gpr ↑
+        }
+        else {
+            kinds.append(2)
+            locs.append(nsaa)
+            nsaa ← nsaa + 8
+        }
+    }
+
+    return SysvArgPlan { kinds ← kinds, locs ← locs, fp_reg_count ← next_fp, stack_bytes ← nsaa, aligned_stack_bytes ← lir.align_up(nsaa, 16) }
+}
+
++++ faber test
+import from "./abi"
+
+describe "isa-core ABI regression ports" {
+    test "darwin_aapcs64_packs_spilled_args_tightly" {
+        let list<string> params ← ["i64", "i64", "i64", "i64", "i64", "i64", "i64", "i64", "i8", "f64", "f64", "f64", "f64", "f64", "f64", "f64", "f64", "f32", "i16", "f64", "i8", "i32", "ptr"]
+        do {
+            let abi.DarwinArgPlan p ← abi.compute_darwin_args(params)
+            assert p.fp_reg_count ≡ 8
+            let list<signed> kinds ← [0, 0, 0, 0, 0, 0, 0, 0, 2, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2]
+            let list<signed> locs ← [0, 1, 2, 3, 4, 5, 6, 7, 0, 0, 1, 2, 3, 4, 5, 6, 7, 4, 8, 16, 24, 28, 32]
+            assert p.kinds ≡ kinds and p.locs ≡ locs
+            assert p.kinds[8] ≡ 2 and p.locs[8] ≡ 0
+            assert p.kinds[17] ≡ 2 and p.locs[17] ≡ 4
+            assert p.kinds[18] ≡ 2 and p.locs[18] ≡ 8
+            assert p.kinds[19] ≡ 2 and p.locs[19] ≡ 16
+            assert p.kinds[20] ≡ 2 and p.locs[20] ≡ 24
+            assert p.kinds[21] ≡ 2 and p.locs[21] ≡ 28
+            assert p.kinds[22] ≡ 2 and p.locs[22] ≡ 32
+            assert p.stack_bytes ≡ 40 and p.aligned_stack_bytes ≡ 48
+        }
+        catch err { panic err }
+    }
+
+    test "sysv_amd64_uses_eightbyte_stack_slots" {
+        let list<string> params ← ["i64", "i64", "i64", "i64", "i64", "i64", "i8", "f64", "f64", "f64", "f64", "f64", "f64", "f64", "f64", "f32", "i16", "ptr"]
+        let abi.SysvArgPlan p ← abi.compute_sysv_args(params)
+        assert p.fp_reg_count ≡ 8
+        let list<signed> kinds ← [0, 0, 0, 0, 0, 0, 2, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2]
+        let list<signed> locs ← [0, 1, 2, 3, 4, 5, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 16, 24]
+        assert p.kinds ≡ kinds and p.locs ≡ locs
+        assert p.kinds[6] ≡ 2 and p.locs[6] ≡ 0
+        assert p.kinds[15] ≡ 2 and p.locs[15] ≡ 8
+        assert p.kinds[16] ≡ 2 and p.locs[16] ≡ 16
+        assert p.kinds[17] ≡ 2 and p.locs[17] ≡ 24
+        assert p.stack_bytes ≡ 32 and p.aligned_stack_bytes ≡ 32
+    }
+
+    test "v128_shares_fp_regs_and_spills_16b_aligned" {
+        let list<string> darwin ← ["f64", "f32", "v128.i32", "v128.i32", "v128.i32", "v128.i32", "v128.i32", "v128.i32", "i8", "v128.i32", "i64"]
+        do {
+            let abi.DarwinArgPlan p ← abi.compute_darwin_args(darwin)
+            assert p.fp_reg_count ≡ 8
+            assert p.kinds[2] ≡ 1 and p.locs[2] ≡ 2
+            assert p.kinds[7] ≡ 1 and p.locs[7] ≡ 7
+            assert p.kinds[8] ≡ 0 and p.locs[8] ≡ 0
+            assert p.kinds[9] ≡ 2 and p.locs[9] ≡ 0
+            assert p.kinds[10] ≡ 0 and p.locs[10] ≡ 1
+            assert p.stack_bytes ≡ 16 and p.aligned_stack_bytes ≡ 16
+        }
+        catch err { panic err }
+        let list<string> sysv ← ["i64", "i64", "i64", "i64", "i64", "i64", "i8", "f64", "f32", "v128.i32", "v128.i32", "v128.i32", "v128.i32", "v128.i32", "v128.i32", "v128.i32"]
+        let abi.SysvArgPlan q ← abi.compute_sysv_args(sysv)
+        assert q.fp_reg_count ≡ 8
+        assert q.kinds[6] ≡ 2 and q.locs[6] ≡ 0
+        assert q.kinds[15] ≡ 2 and q.locs[15] ≡ 16
+        assert q.stack_bytes ≡ 32 and q.aligned_stack_bytes ≡ 32
+    }
+}

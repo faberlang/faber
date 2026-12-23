@@ -1,0 +1,73 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Regression fixtures for the direct ISA spike preserve the checked-add LIR,
+its overflow trap site, typed versus document emission, and both object formats.
+The object writer case retains its real sections, symbol, and relocation.
+
++++ faber
+@ public
+fn add_checked() → string {
+    return «(lir (schema 1) (name "add_checked")↵      (entries (entry export "add_checked" fn0))↵      (functions (fn fn0 "add_checked"↵        (sig (cc fast) (params ptr i64 i64) (rets i64 i32))↵        (block bb0 (params (v0 ptr) (v1 i64) (v2 i64))↵          (inst (res (v3 i64) (v4 i8)) (int.ovf sadd.ovf v1 v2))↵          (br v4 (bb2) (bb1 v3)))↵        (block bb1 (params (v5 i64))↵          (inst (res (v6 i32)) (const (i32 +0))) (ret v5 v6))↵        (block bb2 (hint cold) (trap store-overflow 1)))))»
+}
+
++++ faber test
+
+import from "./reg_spike" let spike
+import from "./object"
+import from "./isa_lir" let lir
+import from "./elf"
+import from "norma:lir" let codec
+
+fn emit(string payload, string arch, bool optimized) → list<signed> {
+    do { return object.emit_payload(payload, arch, optimized, lir.default_display_tokens()) }
+    catch err { panic err }
+}
+
+fn little_u16(list<signed> bytes, signed at) → signed {
+    return bytes[at] + bytes[at + 1] * 256
+}
+
+describe "ISA spike regressions" {
+    test "cross_target_emits_both_macho_and_elf64_objects" {
+        let list<signed> macho ← emit(spike.add_checked(), "aarch64-apple-darwin", true)
+        let list<signed> elf_bytes ← emit(spike.add_checked(), "x86_64-unknown-linux-gnu", true)
+        assert macho.length() ≻ 4
+        assert macho[0] ≡ 207 and macho[1] ≡ 250 and macho[2] ≡ 237 and macho[3] ≡ 254
+        assert elf_bytes.length() ≻ 4
+        assert elf_bytes[0] ≡ 127 and elf_bytes[1] ≡ 69 and elf_bytes[2] ≡ 76 and elf_bytes[3] ≡ 70
+    }
+
+    test "sealed_ir_matches_document_byte_for_byte" {
+        do {
+            let _ decoded ← codec.decode_with_header(spike.add_checked())
+            for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+                for from [false, true] let optimized {
+                    let _ document ← object.emit_payload(spike.add_checked(), arch, optimized, lir.default_display_tokens())
+                    let _ typed ← object.emit_program(decoded, arch, optimized, lir.default_display_tokens())
+                    assert typed ≡ document
+                }
+            }
+        }
+        catch err { panic err }
+    }
+
+    test "emits_valid_elf64_header_and_sections" {
+        let elf.ElfInput input ← elf.ElfInput {
+            text_bytes ← [0xb8, 42, 0, 0, 0, 0xc3], rodata ← [104, 101, 108, 108, 111, 0], rodata_align ← 8,
+            rw_data ← [], rw_data_align ← 8, bss_size ← 0, bss_align ← 8,
+            defined ← [elf.DefinedSym { name ← ".Lmsg", section ← elf.SectionKind.Rodata, offset ← 0, size ← 6, global ← false },
+                       elf.DefinedSym { name ← "answer", section ← elf.SectionKind.Text, offset ← 0, size ← 6, global ← true }],
+            text_relocs ← [elf.TextReloc { offset ← 1, symbol ← "external_fn", kind ← elf.X86_64RelocKind.Plt32, addend ← -4 }],
+            data_relocs ← []
+        }
+        let _ bytes ← elf.emit_x86_64_object(input)
+        assert bytes[0] ≡ 127 and bytes[1] ≡ 69 and bytes[2] ≡ 76 and bytes[3] ≡ 70
+        assert bytes[4] ≡ 2
+        assert bytes[5] ≡ 1
+        assert little_u16(bytes, 16) ≡ 1
+        assert little_u16(bytes, 18) ≡ 62
+        assert little_u16(bytes, 60) ≡ 8
+    }
+}

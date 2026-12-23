@@ -1,0 +1,187 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Native spike regressions run the checked-add and data-relocation programs
+through the host-owned linker. The caller supplies matching runtime and entry
+artifacts. The original CLI example is silent; a separate printing program
+checks actual output instead of the retired link shim's banner.
+
++++ faber
+import from "norma:process"
+
+@ public
+fn required_env(string key) → string {
+    let string path ↤ (process.read_env(key)) ⊥ ""
+
+    if path.length() ≡ 0 {
+        panic "missing required environment variable §"(key)
+    }
+
+    return path
+}
+
+@ public
+class CheckedAddOracle {
+    let bool trapped
+    let i128 result
+    let signed kind
+    let signed site
+}
+
+@ public
+fn checked_add_oracle(i64 a, i64 b) → CheckedAddOracle {
+    let i128 sum ← a + b
+
+    if sum ≻ 9223372036854775807 or sum ≺ -9223372036854775808 {
+        return CheckedAddOracle { trapped ← true, result ← 0, kind ← 3, site ← 1 }
+    }
+
+    return CheckedAddOracle { trapped ← false, result ← sum, kind ← 0, site ← 0 }
+}
+
++++ faber test
+
+import from "./reg_native" let native
+import from "./reg_spike_cases" let cases
+import from "./reg_spike_native" let spike
+import from "./object"
+import from "./isa_lir" let lir
+import from "./macho"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+fn run(string input, bool optimized) → native.NativeResult {
+    do {
+        let string dir ← fs.create_temp_dir(spike.required_env("ISA_REG_DIR"), "spike-")
+        return native.run_payload(input, spike.required_env("ISA_REG_ARCH"), optimized, dir, spike.required_env("ISA_REG_ENTRY"), spike.required_env("ISA_REG_RUNTIME"))
+    }
+    catch err { panic err }
+}
+
+fn observe_trap(bool optimized) → native.NativeResult {
+    do {
+        let string dir ← fs.create_temp_dir(spike.required_env("ISA_REG_DIR"), "spike-trap-")
+        let string arch ← spike.required_env("ISA_REG_ARCH")
+        let string observer ← "§/observer.o"(dir)
+        let _ bytes ← object.emit_payload(cases.checked_trap_site(), arch, optimized, lir.default_display_tokens())
+        fs.write_bytes(observer, macho.to_b8_list(bytes))
+        return native.run_payload_with(cases.checked_main("+9223372036854775807", "+1"), arch, optimized, dir, spike.required_env("ISA_REG_ENTRY"), spike.required_env("ISA_REG_RUNTIME"), [observer])
+    }
+    catch err { panic err }
+}
+
+fn compile_lir(string source) → string {
+    do {
+        let _ result ← process.capture([spike.required_env("ISA_REG_CLI"), "emit", "--target", "lir", source])
+        let signed status ↤ (value.get(result, "status")) ⊥ -1
+        let string output ↤ (value.get(result, "stdout")) ⊥ ""
+        let string errors ↤ (value.get(result, "stderr")) ⊥ ""
+        if status ≢ 0 then panic "faber emit failed: §"(errors)
+        if ¬ output.starts_with("+++ sexp lir\n") then panic "faber did not emit a LIR document"
+        return output.slice(13, output.length()) ⊥ ""
+    }
+    catch err { panic "could not execute faber" }
+}
+
+fn run_cli(list<string> args) → native.NativeResult {
+    do {
+        let string old_path ↤ (process.read_env("PATH")) ⊥ ""
+        let string plugin_path ← spike.required_env("ISA_REG_PLUGIN_DIR") + ":" + old_path
+        mut map<string, string> overrides ← {}
+        overrides["PATH"] ← plugin_path
+        let process.CaptureOptions options ← process.CaptureOptions { env ← overrides }
+        let _ result ← process.capture_with(args, options)
+        return native.NativeResult { status ↤ (value.get(result, "status")) ⊥ -1, stdout ↤ (value.get(result, "stdout")) ⊥ "", stderr ↤ (value.get(result, "stderr")) ⊥ "" }
+    }
+    catch err { panic "could not execute CLI" }
+}
+
+fn check_cli_program(string source, string dir, string name, string expected) → void {
+    let string cli ← spike.required_env("ISA_REG_CLI")
+    let string object_path ← "§/§.o"(dir, name)
+    let native.NativeResult emitted ← run_cli([cli, "emit", "-t", "isa", source, "-o", object_path])
+    if emitted.status ≢ 0 then panic "CLI emit failed: §"(emitted.stderr)
+    do {
+        let _ bytes ← fs.read_bytes(object_path)
+        assert bytes.length() ≻ 4
+        if spike.required_env("ISA_REG_ARCH") ≡ "aarch64-apple-darwin" {
+            assert bytes[0] ≡ 207 and bytes[1] ≡ 250 and bytes[2] ≡ 237 and bytes[3] ≡ 254
+        }
+        else {
+            assert bytes[0] ≡ 127 and bytes[1] ≡ 69 and bytes[2] ≡ 76 and bytes[3] ≡ 70
+        }
+        let string output_dir ← "§/§-out"(dir, name)
+        fs.create_dir(output_dir)
+        let native.NativeResult built ← run_cli([cli, "build", "-t", "isa", source, "-o", output_dir])
+        if built.status ≢ 0 then panic "CLI build failed: §"(built.stderr)
+        let native.NativeResult executed ← run_cli(["§/§"(output_dir, name)])
+        assert executed.status ≡ 0
+        assert executed.stdout ≡ expected
+        assert executed.stderr ≡ ""
+    }
+    catch err { panic "CLI artifact access failed" }
+}
+
+describe "ISA spike native regressions" {
+    test "direct_macho_hello_world_and_add_via_data_reloc_and_write_import" only_in "isa_native" {
+        for from [false, true] let optimized {
+            let native.NativeResult result ← run(cases.hello_main(), optimized)
+            assert result.status ≡ 0
+            assert result.stdout ≡ "Hello from direct AArch64 ISA!\nsum=42\n"
+            assert result.stderr ≡ ""
+        }
+    }
+
+    test "differential_oracle_parity_on_schema_1_add_checked_and_overflow_trap" only_in "isa_native" {
+        # This independent arithmetic oracle covers these inputs; it is not
+        # the full LIR interpreter used by the original Rust test.
+        let spike.CheckedAddOracle good_expected ← spike.checked_add_oracle(20, 22)
+        let spike.CheckedAddOracle overflow_expected ← spike.checked_add_oracle(9223372036854775807, 1)
+        assert ¬ good_expected.trapped
+        assert good_expected.result ≡ 42
+        assert overflow_expected.trapped
+        assert overflow_expected.kind ≡ 3
+        assert overflow_expected.site ≡ 1
+        for from [false, true] let optimized {
+            let native.NativeResult good ← run(cases.checked_main("+20", "+22"), optimized)
+            assert good.status ≡ 0
+            assert good.stdout ≡ ""
+            assert good.stderr ≡ ""
+            let native.NativeResult overflow ← run(cases.checked_main("+9223372036854775807", "+1"), optimized)
+            assert overflow.status ≡ 70
+            assert overflow.stdout ≡ ""
+            assert overflow.stderr.contains("integer overflow")
+            # A LIR-defined trap observer returns 10 * kind + site via exit.
+            let native.NativeResult observed ← observe_trap(optimized)
+            assert observed.status ≡ overflow_expected.kind * 10 + overflow_expected.site
+            assert observed.stdout ≡ ""
+            assert observed.stderr ≡ ""
+        }
+    }
+
+    test "faber_cli_end_to_end_emit_and_build_hello_add" only_in "isa_native" {
+        do {
+            let string dir ← fs.create_temp_dir(spike.required_env("ISA_REG_DIR"), "spike-cli-")
+            let string source ← "§/hello_add.fab"(dir)
+            let string original ← fs.read_file<string>("emitters-rs/isa/examples/hello_add.fab")
+            fs.write_file(source, original)
+            let string silent_lir ← compile_lir(source)
+            let native.NativeResult silent ← run(silent_lir, true)
+            assert silent.status ≡ 0
+            assert silent.stdout ≡ ""
+            assert silent.stderr ≡ ""
+            let string printing ← "§/printing.fab"(dir)
+            fs.write_file(printing, "+++ toml\nlocale = \"en\"\n\n+++ faber\nmain { print 42 }\n")
+            let string printing_lir ← compile_lir(printing)
+            let native.NativeResult output ← run(printing_lir, true)
+            assert output.status ≡ 0
+            assert output.stdout ≡ "42\n"
+            assert output.stderr ≡ ""
+            check_cli_program(source, dir, "hello_add", "")
+            check_cli_program(printing, dir, "printing", "42\n")
+        }
+        catch err { panic "CLI regression setup failed" }
+    }
+}

@@ -1,16 +1,25 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+Document and typed LIR inputs pass the common header, validation, and ISA
+projection boundary before sharing the x86-64 object lowering.
+
 +++ faber
 # Pure-Faber direct x86-64 SysV AMD64 encoder + scalar lowerer with `--opt=none` baseline
 # and `--opt=basic` (slot promotion, linear-scan regalloc, imm32 folding, lea, loop alignment,
 # branch/select/ovf fusion, and promoted-slot store coalescing).
 
-import from "./elf"
+import from "./abi"
+import from "./copies"
 
-import from "./lir"
+import from "./elf"
+import from "./asm_x86"
+
+import from "./isa_lir" let lir
 
 import from "./opt"
+import from "norma:lir/decode" let decoder
 
 const signed RAX = 0
 const signed RCX = 1
@@ -70,15 +79,17 @@ fn sign_ext32(signed v) → signed {
     return low
 }
 
-class Fixup {
+@ public
+class X86Fixup {
     let signed patch_off
     let string label
 }
 
-class FuncEmitter {
+@ public
+class X86Emitter {
     mut list<signed> bytes
     mut map<string, signed> labels
-    mut list<Fixup> fixups
+    mut list<X86Fixup> fixups
     mut list<elf.TextReloc> relocs
 
     fn bind(string label) → void {
@@ -657,7 +668,7 @@ class FuncEmitter {
         self.emit_b(0xE9)
         let signed off ← self.bytes.length()
         self.emit_u32(0)
-        self.fixups.append(Fixup { patch_off ← off, label ← label })
+        self.fixups.append(X86Fixup { patch_off ← off, label ← label })
     }
 
     fn jcc_label(signed cond, string label) → void {
@@ -665,7 +676,7 @@ class FuncEmitter {
         self.emit_b(0x80 + (cond ∧ 0xF))
         let signed off ← self.bytes.length()
         self.emit_u32(0)
-        self.fixups.append(Fixup { patch_off ← off, label ← label })
+        self.fixups.append(X86Fixup { patch_off ← off, label ← label })
     }
 
     fn call_symbol(signed base_byte_off, string symbol) → void {
@@ -968,7 +979,7 @@ fn cmp_cond_code(string op) → signed ⇥ string {
 
 fn cmp_is_signed(string op) → bool ∴ op ≡ "slt" or op ≡ "sle" or op ≡ "sgt" or op ≡ "sge"
 
-fn val_in_reg(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed scratch) → signed {
+fn val_in_reg(mut X86Emitter fe, opt.AllocPlan plan, string v, signed scratch) → signed {
     if v ∈ plan.slot_load_alias ∴ plan.slot_load_alias[v]
 
     if v ∈ plan.val_reg ∴ plan.val_reg[v]
@@ -983,7 +994,7 @@ fn dest_reg_or(opt.AllocPlan plan, string v, signed scratch) → signed {
     return scratch
 }
 
-fn load_val(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed dst) → void {
+fn load_val(mut X86Emitter fe, opt.AllocPlan plan, string v, signed dst) → void {
     if v ∈ plan.slot_load_alias {
         let signed sreg ← plan.slot_load_alias[v]
 
@@ -1003,7 +1014,7 @@ fn load_val(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed dst) → vo
     fe.load_mem(8, dst, RSP, plan.val_stack[v])
 }
 
-fn store_val(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed src) → void {
+fn store_val(mut X86Emitter fe, opt.AllocPlan plan, string v, signed src) → void {
     if v ∈ plan.val_reg {
         let signed rd ← plan.val_reg[v]
 
@@ -1015,31 +1026,31 @@ fn store_val(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed src) → v
     fe.store_mem(8, RSP, plan.val_stack[v], src)
 }
 
-fn store_if_spilled(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed src) → void {
+fn store_if_spilled(mut X86Emitter fe, opt.AllocPlan plan, string v, signed src) → void {
     if ¬ (v ∈ plan.val_reg) then fe.store_mem(8, RSP, plan.val_stack[v], src)
 }
 
-fn mask_narrow(mut FuncEmitter fe, string ty, signed r) → void {
+fn mask_narrow(mut X86Emitter fe, string ty, signed r) → void {
     if ty ≡ "i8" then fe.movzx_b(r, r)
     elif ty ≡ "i16" then fe.movzx_w(r, r)
 }
 
-fn mask_narrow_shift(mut FuncEmitter fe, string ty, signed r) → void {
+fn mask_narrow_shift(mut X86Emitter fe, string ty, signed r) → void {
     if ty ≡ "i8" then fe.and_imm8(false, r, 7)
     elif ty ≡ "i16" then fe.and_imm8(false, r, 15)
 }
 
-fn sign_ext_narrow(mut FuncEmitter fe, string ty, signed r) → void {
+fn sign_ext_narrow(mut X86Emitter fe, string ty, signed r) → void {
     if ty ≡ "i8" then fe.movsx_b(r, r)
     elif ty ≡ "i16" then fe.movsx_w(r, r)
 }
 
-fn zero_ext_narrow(mut FuncEmitter fe, string ty, signed r) → void {
+fn zero_ext_narrow(mut X86Emitter fe, string ty, signed r) → void {
     if ty ≡ "i8" then fe.movzx_b(r, r)
     elif ty ≡ "i16" then fe.movzx_w(r, r)
 }
 
-fn sign_ext_to_64(mut FuncEmitter fe, string ty, signed r) → void {
+fn sign_ext_to_64(mut X86Emitter fe, string ty, signed r) → void {
     switch ty {
         case "i8" then fe.movsx_b(r, r)
         case "i16" then fe.movsx_w(r, r)
@@ -1047,7 +1058,7 @@ fn sign_ext_to_64(mut FuncEmitter fe, string ty, signed r) → void {
     }
 }
 
-fn zero_ext_to_64(mut FuncEmitter fe, string ty, signed r) → void {
+fn zero_ext_to_64(mut X86Emitter fe, string ty, signed r) → void {
     switch ty {
         case "i8" then fe.movzx_b(r, r)
         case "i16" then fe.movzx_w(r, r)
@@ -1055,7 +1066,7 @@ fn zero_ext_to_64(mut FuncEmitter fe, string ty, signed r) → void {
     }
 }
 
-fn emit_trap_call(mut FuncEmitter fe, signed base_byte_off, string kind_name, signed site) → void {
+fn emit_trap_call(mut X86Emitter fe, signed base_byte_off, string kind_name, signed site) → void {
     fe.mov_imm64(RDI, 0)
     fe.mov_imm64(RSI, lir.trap_code(kind_name))
     fe.mov_imm64(RDX, site)
@@ -1294,7 +1305,7 @@ fn allocate_x86_64(lir.LirFunc f, list<signed> block_order, map<string, bool> el
     return opt.allocate_optimized(f, block_order, reg_pool, callee_saved, 3, elided_vals, true)
 }
 
-fn emit_int_cmp(mut FuncEmitter fe, opt.AllocPlan plan, map<string, signed> imm_consts, string cmp_op, string lhs, string rhs) → signed ⇥ string {
+fn emit_int_cmp(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_consts, string cmp_op, string lhs, string rhs) → signed ⇥ string {
     let string ty ← plan.val_types[lhs]
     let bool is64 ← lir.ty_is64(ty)
     let signed cond ← cmp_cond_code(cmp_op)
@@ -1330,7 +1341,7 @@ fn emit_int_cmp(mut FuncEmitter fe, opt.AllocPlan plan, map<string, signed> imm_
     return cond
 }
 
-fn emit_cond_branch_fallthrough(mut FuncEmitter fe, signed cond, string then_bb, string else_bb, string next_bb) → void {
+fn emit_cond_branch_fallthrough(mut X86Emitter fe, signed cond, string then_bb, string else_bb, string next_bb) → void {
     if then_bb ≡ next_bb and else_bb ≢ next_bb then fe.jcc_label(invert_cond(cond), ".L_" + else_bb)
     else {
         fe.jcc_label(cond, ".L_" + then_bb)
@@ -1339,7 +1350,7 @@ fn emit_cond_branch_fallthrough(mut FuncEmitter fe, signed cond, string then_bb,
     }
 }
 
-fn emit_fused_bin_select(mut FuncEmitter fe, opt.AllocPlan plan, map<string, signed> imm_consts, string ovf_op, string lhs, string rhs, string res_val, signed flag_cond, string sel_val, string ty, string when_true, string when_false, signed coalesced_dst) → void {
+fn emit_fused_bin_select(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_consts, string ovf_op, string lhs, string rhs, string res_val, signed flag_cond, string sel_val, string ty, string when_true, string when_false, signed coalesced_dst) → void {
     let bool is64 ← lir.ty_is64(ty)
     let string other_val ← when when_true ≡ res_val then when_false else when_true
     let signed move_other_cond ← when when_true ≡ res_val then invert_cond(flag_cond) else flag_cond
@@ -1398,7 +1409,7 @@ fn emit_fused_bin_select(mut FuncEmitter fe, opt.AllocPlan plan, map<string, sig
     else then store_val(mut fe, plan, sel_val, r_dst)
 }
 
-fn emit_fused_cmp_select(mut FuncEmitter fe, opt.AllocPlan plan, map<string, signed> imm_consts, string cmp_op, string lhs, string rhs, string sel_val, string ty, string when_true, string when_false) → void ⇥ string {
+fn emit_fused_cmp_select(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_consts, string cmp_op, string lhs, string rhs, string sel_val, string ty, string when_true, string when_false) → void ⇥ string {
     let bool is64 ← lir.ty_is64(ty)
     let signed cond ← emit_int_cmp(mut fe, plan, imm_consts, cmp_op, lhs, rhs)
     let signed r_true ← val_in_reg(mut fe, plan, when_true, SCRATCH1)
@@ -1422,7 +1433,7 @@ fn emit_fused_cmp_select(mut FuncEmitter fe, opt.AllocPlan plan, map<string, sig
     }
 }
 
-fn try_emit_coalesced_int_bin(mut FuncEmitter fe, opt.AllocPlan plan, map<string, signed> imm_consts, string subop, string ty, string lhs, string rhs, signed dst) → bool {
+fn try_emit_coalesced_int_bin(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_consts, string subop, string ty, string lhs, string rhs, signed dst) → bool {
     let bool is64 ← lir.ty_is64(ty)
 
     if rhs ∈ imm_consts {
@@ -1467,7 +1478,7 @@ fn try_emit_coalesced_int_bin(mut FuncEmitter fe, opt.AllocPlan plan, map<string
     return true
 }
 
-fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> dst_names, list<string> src_names) → void {
+fn emit_block_arg_copies(mut X86Emitter fe, opt.AllocPlan plan, list<string> dst_names, list<string> src_names) → void {
     let signed n ← src_names.length()
 
     if n ≡ 0 then return
@@ -1562,59 +1573,12 @@ fn emit_block_arg_copies(mut FuncEmitter fe, opt.AllocPlan plan, list<string> ds
         }
     }
 
-    mut list<bool> done ← []
-
-    for range 0 ‥ srcs.length() let k {
-        done.append(false)
-    }
-
-    for ∞ {
-        mut bool progress ← false
-
-        for range 0 ‥ srcs.length() let i {
-            if done[i] then continue
-
-            let signed d ← dsts[i]
-            mut bool blocked ← false
-
-            for range 0 ‥ srcs.length() let j {
-                if ¬ done[j] and srcs[j] ≡ d {
-                    blocked ← true
-                    break
-                }
-            }
-
-            if ¬ blocked {
-                emit_loc_move(mut fe, srcs[i], d)
-                done[i] ← true
-                progress ← true
-            }
-        }
-
-        if progress then continue
-
-        # Break any remaining cycle using SCRATCH2.
-        mut signed cyc ← -1
-
-        for range 0 ‥ srcs.length() let i {
-            if ¬ done[i] {
-                cyc ← i
-                break
-            }
-        }
-
-        if cyc ≺ 0 then break
-
-        let signed saved_src ← srcs[cyc]
-        emit_loc_move(mut fe, saved_src, SCRATCH2)
-
-        for range 0 ‥ srcs.length() let j {
-            if ¬ done[j] and srcs[j] ≡ saved_src then srcs[j] ← SCRATCH2
-        }
+    for from copies.schedule(srcs, dsts, SCRATCH2) let step {
+        emit_loc_move(mut fe, step.src, step.dst)
     }
 }
 
-fn emit_loc_move(mut FuncEmitter fe, signed src, signed dst) → void {
+fn emit_loc_move(mut X86Emitter fe, signed src, signed dst) → void {
     if src ≡ dst then return
 
     if src ≺ 1024 and dst ≺ 1024 then fe.mov_reg(true, dst, src)
@@ -1626,67 +1590,6 @@ fn emit_loc_move(mut FuncEmitter fe, signed src, signed dst) → void {
     }
 }
 
-class SysvArgPlan {
-    mut list<signed> kinds
-    mut list<signed> locs
-    mut signed fp_reg_count
-    mut signed aligned_stack_bytes
-}
-
-fn compute_sysv_args(list<string> param_tys) → SysvArgPlan {
-    mut list<signed> kinds ← []
-    mut list<signed> locs ← []
-    mut signed next_gpr ← 0
-    mut signed next_fp ← 0
-    mut signed nsaa ← 0
-
-    for from param_tys let ty {
-        if lir.is_fp_or_vec_ty(ty) {
-            if next_fp ≺ 8 {
-                kinds.append(1)
-                locs.append(next_fp)
-                next_fp ↑
-            }
-            elif lir.is_v128_ty(ty) {
-                let signed off ← lir.align_up(nsaa, 16)
-                kinds.append(2)
-                locs.append(off)
-                nsaa ← off + 16
-            }
-            else {
-                kinds.append(2)
-                locs.append(nsaa)
-                nsaa ← nsaa + 8
-            }
-        }
-        elif lir.is_i128_ty(ty) {
-            if next_gpr + 2 ≼ 6 {
-                kinds.append(3)
-                locs.append(next_gpr)
-                next_gpr ← next_gpr + 2
-            }
-            else {
-                let signed off ← lir.align_up(nsaa, 16)
-                kinds.append(2)
-                locs.append(off)
-                nsaa ← off + 16
-            }
-        }
-        elif next_gpr ≺ 6 {
-            kinds.append(0)
-            locs.append(next_gpr)
-            next_gpr ↑
-        }
-        else {
-            kinds.append(2)
-            locs.append(nsaa)
-            nsaa ← nsaa + 8
-        }
-    }
-
-    return SysvArgPlan { kinds ← kinds, locs ← locs, fp_reg_count ← next_fp, aligned_stack_bytes ← lir.align_up(nsaa, 16) }
-}
-
 fn max_outgoing_arg_bytes(lir.LirFunc func, map<string, list<string>> fn_param_tys_map) → signed {
     mut signed max_bytes ← 0
 
@@ -1694,13 +1597,13 @@ fn max_outgoing_arg_bytes(lir.LirFunc func, map<string, list<string>> fn_param_t
         for from blk.insts let inst {
             if inst.op ≡ "call" or inst.op ≡ "call.import" {
                 if inst.a ∈ fn_param_tys_map {
-                    let SysvArgPlan ap ← compute_sysv_args(fn_param_tys_map[inst.a])
+                    let abi.SysvArgPlan ap ← abi.compute_sysv_args(fn_param_tys_map[inst.a])
 
                     if ap.aligned_stack_bytes ≻ max_bytes then max_bytes ← ap.aligned_stack_bytes
                 }
             }
             elif inst.op ≡ "call.indirect" {
-                let SysvArgPlan ap ← compute_sysv_args(inst.call_param_tys)
+                let abi.SysvArgPlan ap ← abi.compute_sysv_args(inst.call_param_tys)
 
                 if ap.aligned_stack_bytes ≻ max_bytes then max_bytes ← ap.aligned_stack_bytes
             }
@@ -1710,8 +1613,8 @@ fn max_outgoing_arg_bytes(lir.LirFunc func, map<string, list<string>> fn_param_t
     return max_bytes
 }
 
-fn load_call_args_sysv(mut FuncEmitter fe, opt.AllocPlan plan, list<string> call_args, list<string> callee_ptys) → signed ⇥ string {
-    let SysvArgPlan ap ← compute_sysv_args(callee_ptys)
+fn load_call_args_sysv(mut X86Emitter fe, opt.AllocPlan plan, list<string> call_args, list<string> callee_ptys) → signed ⇥ string {
+    let abi.SysvArgPlan ap ← abi.compute_sysv_args(callee_ptys)
 
     # 1. Write stack-spilled outgoing arguments first in 8-byte slots at [rsp + offset].
     #    Use only SCRATCH0 (RAX) and SCRATCH1 (R10) so R11 (indirect callee) and arg regs stay intact.
@@ -1771,7 +1674,7 @@ fn load_call_args_sysv(mut FuncEmitter fe, opt.AllocPlan plan, list<string> call
 # Internal `cc fast` return placement: results beyond two GPRs (for example
 # `(rets i128 i128)` -> RAX/RDX/RCX/R8) are not C-ABI compatible; see
 # sysv_ret_reg and README.md.
-fn store_call_results_sysv(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+fn store_call_results_sysv(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     mut signed next_gpr ← 0
     mut signed next_fp ← 0
 
@@ -1825,7 +1728,7 @@ fn shift_alloc_plan_stack(mut opt.AllocPlan plan, lir.LirFunc func, signed delta
     plan.frame_size ← lir.align_up(plan.frame_size + delta, 16)
 }
 
-fn lower_float_bin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+fn lower_float_bin(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let string ty ← inst.res_tys[0]
 
@@ -1850,7 +1753,7 @@ fn lower_float_bin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) →
     store_if_spilled(mut fe, plan, rv, dst)
 }
 
-fn lower_float_cmp(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+fn lower_float_cmp(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let string ty ← plan.val_types[inst.a]
 
@@ -1913,7 +1816,7 @@ fn x86_round_imm(string mode) → signed ⇥ string {
     }
 }
 
-fn lower_float_to_int(mut FuncEmitter fe, signed base_byte_off, string src_ty, string dst_ty, string mode, bool signed) → void ⇥ string {
+fn lower_float_to_int(mut X86Emitter fe, signed base_byte_off, string src_ty, string dst_ty, string mode, bool signed) → void ⇥ string {
     if src_ty ≡ "f32" {
         fe.mov_gpr_to_xmm(false, FP_SCRATCH0, SCRATCH0)
         fe.cvtss2sd(FP_SCRATCH0, FP_SCRATCH0)
@@ -1977,26 +1880,26 @@ fn lower_float_to_int(mut FuncEmitter fe, signed base_byte_off, string src_ty, s
     if dst_ty ≡ "i32" then fe.mov_reg(false, SCRATCH0, SCRATCH0)
 }
 
-fn load_i128(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed r_lo, signed r_hi) → void {
+fn load_i128(mut X86Emitter fe, opt.AllocPlan plan, string v, signed r_lo, signed r_hi) → void {
     let signed off ← plan.val_stack[v]
     fe.load_mem(8, r_lo, RSP, off)
     fe.load_mem(8, r_hi, RSP, off + 8)
 }
 
-fn store_i128(mut FuncEmitter fe, opt.AllocPlan plan, string v, signed r_lo, signed r_hi) → void {
+fn store_i128(mut X86Emitter fe, opt.AllocPlan plan, string v, signed r_lo, signed r_hi) → void {
     let signed off ← plan.val_stack[v]
     fe.store_mem(8, RSP, off, r_lo)
     fe.store_mem(8, RSP, off + 8, r_hi)
 }
 
-fn emit_i128_neg(mut FuncEmitter fe, signed r_lo, signed r_hi) → void {
+fn emit_i128_neg(mut X86Emitter fe, signed r_lo, signed r_hi) → void {
     fe.not_reg(true, r_lo)
     fe.not_reg(true, r_hi)
     fe.add_imm(true, r_lo, 1)
     fe.adc_imm8(true, r_hi, 0)
 }
 
-fn emit_u64_to_f64_xmm(mut FuncEmitter fe, signed src_gpr, signed dst_xmm, signed tmp_gpr) → void {
+fn emit_u64_to_f64_xmm(mut X86Emitter fe, signed src_gpr, signed dst_xmm, signed tmp_gpr) → void {
     let signed seq ← fe.bytes.length()
     let string l_high ← ".Lu64f_hi_§"(seq)
     let string l_done ← ".Lu64f_done_§"(seq)
@@ -2014,7 +1917,7 @@ fn emit_u64_to_f64_xmm(mut FuncEmitter fe, signed src_gpr, signed dst_xmm, signe
     fe.bind(l_done)
 }
 
-fn lower_i128_div_rem(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void {
+fn lower_i128_div_rem(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void {
     let string rv ← inst.res_names[0]
     let bool is_signed ← inst.subop ≡ "sdiv.floor" or inst.subop ≡ "srem.floor"
     let bool is_rem ← inst.subop ≡ "urem" or inst.subop ≡ "srem.floor"
@@ -2149,7 +2052,7 @@ fn lower_i128_div_rem(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, 
     store_i128(mut fe, plan, rv, q_lo, q_hi)
 }
 
-fn lower_i128_int_bin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void ⇥ string {
+fn lower_i128_int_bin(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void ⇥ string {
     let string rv ← inst.res_names[0]
 
     switch inst.subop {
@@ -2186,7 +2089,7 @@ fn lower_i128_int_bin(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, 
     }
 }
 
-fn lower_i128_ovf(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+fn lower_i128_ovf(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     let string r0 ← inst.res_names[0]
     let string r1 ← inst.res_names[1]
 
@@ -2329,7 +2232,7 @@ fn lower_i128_ovf(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → 
     }
 }
 
-fn lower_i128_sat(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+fn lower_i128_sat(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let signed seq ← fe.bytes.length()
     let string l_done ← ".Li128sat_done_§"(seq)
@@ -2388,7 +2291,7 @@ fn lower_i128_sat(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → 
     store_i128(mut fe, plan, rv, RAX, RDX)
 }
 
-fn lower_i128_bit(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+fn lower_i128_bit(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     let string rv ← inst.res_names[0]
     load_i128(mut fe, plan, inst.a, RAX, RDX)
 
@@ -2462,7 +2365,7 @@ fn lower_i128_bit(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → 
     store_i128(mut fe, plan, rv, RAX, RDX)
 }
 
-fn lower_i128_cmp(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
+fn lower_i128_cmp(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let signed dst ← dest_reg_or(plan, rv, R10)
     load_i128(mut fe, plan, inst.a, RAX, RDX)
@@ -2533,7 +2436,7 @@ fn lower_i128_cmp(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst) → 
     store_if_spilled(mut fe, plan, rv, dst)
 }
 
-fn lower_float_to_i128(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off, string mode, bool signed) → void ⇥ string {
+fn lower_float_to_i128(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off, string mode, bool signed) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let string src_ty ← plan.val_types[inst.a]
     load_val(mut fe, plan, inst.a, RAX)
@@ -2638,7 +2541,7 @@ fn lower_float_to_i128(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst,
     store_i128(mut fe, plan, rv, RAX, RDX)
 }
 
-fn lower_i128_to_float(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, bool signed) → void ⇥ string {
+fn lower_i128_to_float(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst, bool signed) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let string dst_ty ← inst.ty
 
@@ -2698,7 +2601,7 @@ fn lower_i128_to_float(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst,
     store_val(mut fe, plan, rv, RAX)
 }
 
-fn lower_convert_inst(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void ⇥ string {
+fn lower_convert_inst(mut X86Emitter fe, opt.AllocPlan plan, lir.LirInst inst, signed base_byte_off) → void ⇥ string {
     let string rv ← inst.res_names[0]
     let string src_ty ← plan.val_types[inst.a]
     let string dst_ty ← inst.ty
@@ -2866,7 +2769,7 @@ fn lower_convert_inst(mut FuncEmitter fe, opt.AllocPlan plan, lir.LirInst inst, 
     store_val(mut fe, plan, rv, SCRATCH0)
 }
 
-fn lower_int_sat(mut FuncEmitter fe, string subop, string ty) → void ⇥ string {
+fn lower_int_sat(mut X86Emitter fe, string subop, string ty) → void ⇥ string {
     if ty ≡ "i8" or ty ≡ "i16" or ty ≡ "i32" {
         if subop ≡ "sadd.sat" or subop ≡ "ssub.sat" {
             mut signed min_v ← -2147483648
@@ -2962,7 +2865,7 @@ fn lower_int_sat(mut FuncEmitter fe, string subop, string ty) → void ⇥ strin
     throw "unsupported int.sat op in x86-64: " + subop + " (" + ty + ")"
 }
 
-fn lower_inst(mut FuncEmitter fe, opt.AllocPlan plan, map<string, signed> imm_consts, lir.LirInst inst, signed base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
+fn lower_inst(mut X86Emitter fe, opt.AllocPlan plan, map<string, signed> imm_consts, lir.LirInst inst, signed base_byte_off, map<string, string> fn_sym_map, map<string, string> data_sym_map, map<string, list<string>> fn_param_tys_map) → void ⇥ string {
     switch inst.op {
         case "const" {
             let string rv ← inst.res_names[0]
@@ -3649,7 +3552,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
     let signed outgoing_arg_bytes ← max_outgoing_arg_bytes(func, fn_param_tys_map)
     shift_alloc_plan_stack(mut plan, func, outgoing_arg_bytes)
 
-    mut FuncEmitter fe ← FuncEmitter { bytes ← [], labels ← {}, fixups ← [], relocs ← [] }
+    mut X86Emitter fe ← new_x86_emitter()
 
     # SysV AMD64 prologue (maintain 16-byte stack alignment).
     fe.push(RBP)
@@ -3704,7 +3607,7 @@ fn lower_function(mut lir.LirFunc func, bool opt_basic, signed base_byte_off, ma
 
     if entry_bi ≽ 0 {
         let lir.LirBlock eb ← func.blocks[entry_bi]
-        let SysvArgPlan entry_ap ← compute_sysv_args(func.param_tys)
+        let abi.SysvArgPlan entry_ap ← abi.compute_sysv_args(func.param_tys)
 
         for range 0 ‥ eb.param_names.length() let pidx {
             let string pn ← eb.param_names[pidx]
@@ -4105,7 +4008,7 @@ const string SET_DISPLAY_TOKENS_SYM = "__faber_clif_v1_set_display_tokens"
 const string RUNTIME_TRAP_SYM = "__faber_clif_v1_trap"
 const string MAIN_EXIT_TRAP_MSG = "main exit code outside 0..255"
 
-fn emit_bytes_to_stack(mut FuncEmitter fe, list<signed> bytes, signed off) → void {
+fn emit_bytes_to_stack(mut X86Emitter fe, list<signed> bytes, signed off) → void {
     let list<signed> chunks ← lir.pack_u32_le_chunks(bytes)
 
     for range 0 ‥ chunks.length() let ci {
@@ -4114,7 +4017,7 @@ fn emit_bytes_to_stack(mut FuncEmitter fe, list<signed> bytes, signed off) → v
     }
 }
 
-fn load_token_ptr(mut FuncEmitter fe, signed reg, signed off, signed byte_len) → void {
+fn load_token_ptr(mut X86Emitter fe, signed reg, signed off, signed byte_len) → void {
     if byte_len ≡ 0 then fe.xor_reg32(reg, reg)
     else then fe.lea_mem(reg, RSP, off)
 }
@@ -4164,7 +4067,7 @@ fn emit_entry_adapter(lir.LirFunc main_func, string private_sym, lir.DisplayToke
 
     let signed frame_size ← lir.align_up(cursor, 16)
 
-    mut FuncEmitter fe ← FuncEmitter { bytes ← [], labels ← {}, fixups ← [], relocs ← [] }
+    mut X86Emitter fe ← new_x86_emitter()
 
     # Prologue: push rbp, rbx, r12 (3 pushes + return addr = 32 bytes -> 16-byte aligned).
     fe.push(RBP)
@@ -4310,6 +4213,35 @@ fn layout_data_objects(list<lir.LirData> data_objs, mut list<elf.DefinedSym> def
 @ public
 fn compile_lir_sexp_to_elf_with_tokens(string payload, bool opt_basic, lir.DisplayTokens tokens) → list<signed> ⇥ string {
     mut lir.LirProgram prog ← lir.parse_program_sexp(payload)
+    return compile_projected_program(mut prog, opt_basic, tokens)
+}
+
+@ public
+fn compile_lir_decoded(decoder.DecodedLir input, bool opt_basic, lir.DisplayTokens tokens) → list<signed> ⇥ string {
+    mut lir.LirProgram prog ← lir.convert_program(input)
+    return compile_projected_program(mut prog, opt_basic, tokens)
+}
+
+@ public
+fn compile_lir_asm(string payload, bool opt_basic, lir.DisplayTokens tokens) → string ⇥ string {
+    mut lir.LirProgram prog ← lir.parse_program_sexp(payload)
+    let elf.ElfInput input ← lower_projected_program(mut prog, opt_basic, tokens)
+    return asm_x86.render(input)
+}
+
+@ public
+fn compile_lir_decoded_asm(decoder.DecodedLir input, bool opt_basic, lir.DisplayTokens tokens) → string ⇥ string {
+    mut lir.LirProgram prog ← lir.convert_program(input)
+    let elf.ElfInput lowered ← lower_projected_program(mut prog, opt_basic, tokens)
+    return asm_x86.render(lowered)
+}
+
+fn compile_projected_program(mut lir.LirProgram prog, bool opt_basic, lir.DisplayTokens tokens) → list<signed> ⇥ string {
+    let elf.ElfInput input ← lower_projected_program(mut prog, opt_basic, tokens)
+    return elf.emit_x86_64_object(input)
+}
+
+fn lower_projected_program(mut lir.LirProgram prog, bool opt_basic, lir.DisplayTokens tokens) → elf.ElfInput ⇥ string {
     let signed main_idx ← lir.find_main_entry_idx(prog)
     let string main_fid ← when main_idx ≽ 0 then prog.entry_fids[main_idx] else ""
     let bool has_main ← main_idx ≽ 0
@@ -4477,8 +4409,61 @@ fn compile_lir_sexp_to_elf_with_tokens(string payload, bool opt_basic, lir.Displ
     }
 
     let elf.ElfInput obj_in ← elf.ElfInput { text_bytes ← all_bytes, rodata ← dlayout.rodata, rodata_align ← dlayout.rodata_align, rw_data ← dlayout.rw_data, rw_data_align ← dlayout.rw_data_align, bss_size ← dlayout.bss_size, bss_align ← dlayout.bss_align, defined ← defined, text_relocs ← all_relocs, data_relocs ← [] }
-    return elf.emit_x86_64_object(obj_in)
+    return obj_in
 }
 
 @ public
 fn compile_lir_sexp_to_elf(string payload, bool opt_basic) → list<signed> ⇥ string ∴ compile_lir_sexp_to_elf_with_tokens(payload, opt_basic, lir.default_display_tokens())
+
+@ public
+fn new_x86_emitter() → X86Emitter {
+    return X86Emitter { bytes ← [], labels ← {}, fixups ← [], relocs ← [] }
+}
+
++++ faber test
+import from "./x86_64" let x86
+
+describe "isa-x86_64 encoder regressions" {
+    test "encodes_prologue_epilogue_and_rsp_sib" {
+        mut x86.X86Emitter e ← x86.new_x86_emitter()
+        e.push(5)
+        e.mov_reg(true, 5, 4)
+        e.sub_rsp_imm(32)
+        e.store_mem(8, 4, 0, 7)
+        e.load_mem(8, 0, 4, 0)
+        e.add_rsp_imm(32)
+        e.pop(5)
+        e.ret()
+        let list<signed> expected ← [0x55, 0x48, 0x89, 0xe5, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0x3c, 0x24, 0x48, 0x8b, 0x04, 0x24, 0x48, 0x83, 0xc4, 0x20, 0x5d, 0xc3]
+        assert e.bytes ≡ expected
+        assert e.fixups.length() ≡ 0
+        assert e.relocs.length() ≡ 0
+    }
+    test "encodes_8bit_rex_for_sil_and_dil" {
+        mut x86.X86Emitter e ← x86.new_x86_emitter()
+        e.setcc(4, 7)
+        e.movzx_b(0, 7)
+        let list<signed> expected ← [0x40, 0x0f, 0x94, 0xc7, 0x40, 0x0f, 0xb6, 0xc7]
+        assert e.bytes ≡ expected
+        assert e.fixups.length() ≡ 0
+    }
+    test "encodes_imm8_and_imm32_alu_and_cmp" {
+        mut x86.X86Emitter e ← x86.new_x86_emitter()
+        e.add_imm(false, 12, 1)
+        e.sub_imm(false, 6, 1000000)
+        e.cmp_imm(false, 6, 1000000)
+        let list<signed> expected ← [0x41, 0x83, 0xc4, 0x01, 0x81, 0xee, 0x40, 0x42, 0x0f, 0x00, 0x81, 0xfe, 0x40, 0x42, 0x0f, 0x00]
+        assert e.bytes ≡ expected
+        assert e.fixups.length() ≡ 0
+    }
+    test "encodes_lea_add_reg_and_imm_special_regs" {
+        mut x86.X86Emitter e ← x86.new_x86_emitter()
+        e.lea_add_reg(false, 6, 0, 2)
+        e.lea_add_reg(false, 10, 13, 12)
+        e.lea_add_reg(false, 0, 13, 13)
+        e.lea_add_imm(false, 0, 8, -1000000)
+        let list<signed> expected ← [0x8d, 0x34, 0x10, 0x47, 0x8d, 0x14, 0x2c, 0x43, 0x8d, 0x44, 0x2d, 0x00, 0x41, 0x8d, 0x80, 0xc0, 0xbd, 0xf0, 0xff]
+        assert e.bytes ≡ expected
+        assert e.fixups.length() ≡ 0
+    }
+}

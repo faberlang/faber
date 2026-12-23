@@ -1,0 +1,265 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The listing renders the same patched instruction words, symbol definitions and
+relocations used by the Mach-O writer. Branch destinations use labels derived
+from byte offsets. An unknown instruction is preserved as a word directive, so
+that incomplete mnemonic coverage never invents an instruction or loses bits.
+
++++ faber
+import from "./macho"
+import from "./asm_arm_float"
+import from "./asm_arm_atomic"
+import from "./asm_arm_integer"
+
+fn reg(signed n, bool wide, bool stack) → string {
+    if n ≡ 31 {
+        if stack then return when wide then "sp" else "wsp"
+
+        return when wide then "xzr" else "wzr"
+    }
+
+    return when wide then "x§"(n) else "w§"(n)
+}
+
+fn cond(signed n) → string {
+    let list<string> names ← ["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al", "nv"]
+    return names[n ∧ 15]
+}
+
+fn displacement(signed n, signed bits) → signed {
+    let signed sign ← 1 ⇐ (bits - 1)
+    return when n ∧ sign ≢ 0 then n - (1 ⇐ bits) else n
+}
+
+fn target(signed offset, signed imm, signed bits) → string ∴ "L_§"(offset + displacement(imm, bits) * 4)
+
+@ public
+fn instruction(signed w, signed off, string symbol, signed reloc) → string {
+    let signed rd ← w ∧ 31
+    let signed rn ← (w ⇒ 5) ∧ 31
+    let signed rm ← (w ⇒ 16) ∧ 31
+    let bool wide ← (w ∧ 0x80000000) ≢ 0
+
+    if reloc ≡ 1 then return "bl §"(symbol)
+
+    if reloc ≡ 2 then return "adrp §, §@PAGE"(reg(rd, true, false), symbol)
+
+    if reloc ≡ 3 then return "add §, §, §@PAGEOFF"(reg(rd, true, true), reg(rn, true, true), symbol)
+
+    if w ≡ 0xd65f03c0 then return "ret"
+
+    if w ≡ 0xd503201f then return "nop"
+
+    if w ≡ 0xa9bf7bfd then return "stp x29, x30, [sp, #-16]!"
+
+    if w ≡ 0xa8c17bfd then return "ldp x29, x30, [sp], #16"
+
+    if w ∧ 0xfc000000 ≡ 0x14000000 then return "b §"(target(off, w ∧ 0x3ffffff, 26))
+
+    if w ∧ 0xff000010 ≡ 0x54000000 then return "b.§ §"(cond(w ∧ 15), target(off, (w ⇒ 5) ∧ 0x7ffff, 19))
+
+    if w ∧ 0x7e000000 ≡ 0x34000000 {
+        let string op ← when w ∧ 0x01000000 ≢ 0 then "cbnz" else "cbz"
+        return "§ §, §"(op, reg(rd, wide, false), target(off, (w ⇒ 5) ∧ 0x7ffff, 19))
+    }
+
+    if w ∧ 0xfffffc1f ≡ 0xd63f0000 then return "blr §"(reg(rn, true, false))
+
+    if w ∧ 0xffe0001f ≡ 0xd4200000 then return "brk #§"((w ⇒ 5) ∧ 0xffff)
+
+    if w ∧ 0x1f000000 ≡ 0x11000000 {
+        let bool sub ← w ∧ 0x40000000 ≢ 0
+        let bool flags ← w ∧ 0x20000000 ≢ 0
+        mut string op ← when sub then "sub" else "add"
+
+        if flags then op ← op + "s"
+
+        let signed imm ← ((w ⇒ 10) ∧ 0xfff) * (when w ∧ 0x400000 ≢ 0 then 4096 else 1)
+        return "§ §, §, #§"(op, reg(rd, wide, ¬ flags), reg(rn, wide, true), imm)
+    }
+
+    if w ∧ 0x1f200000 ≡ 0x0b000000 {
+        let bool sub ← w ∧ 0x40000000 ≢ 0
+        let bool flags ← w ∧ 0x20000000 ≢ 0
+        mut string op ← when sub then "sub" else "add"
+
+        if flags then op ← op + "s"
+
+        return "§ §, §, §"(op, reg(rd, wide, false), reg(rn, wide, false), reg(rm, wide, false))
+    }
+
+    if w ∧ 0x1f800000 ≡ 0x12800000 {
+        let signed opc ← (w ⇒ 29) ∧ 3
+        mut string op ← "movn"
+
+        if opc ≡ 2 then op ← "movz"
+
+        if opc ≡ 3 then op ← "movk"
+
+        return "§ §, #§, lsl #§"(op, reg(rd, wide, false), (w ⇒ 5) ∧ 0xffff, ((w ⇒ 21) ∧ 3) * 16)
+    }
+
+    if w ∧ 0x3f000000 ≡ 0x39000000 {
+        let signed size ← (w ⇒ 30) ∧ 3
+        let bool load ← w ∧ 0x00400000 ≢ 0
+        mut string op ← when load then "ldr" else "str"
+
+        if size ≡ 0 then op ← op + "b"
+
+        if size ≡ 1 then op ← op + "h"
+
+        let signed imm ← ((w ⇒ 10) ∧ 0xfff) * (1 ⇐ size)
+        return "§ §, [§, #§]"(op, reg(rd, size ≡ 3, false), reg(rn, true, true), imm)
+    }
+
+    if w ∧ 0x1f200000 ≡ 0x0a000000 {
+        let signed opc ← (w ⇒ 29) ∧ 3
+        let list<string> ops ← ["and", "orr", "eor", "ands"]
+        return "§ §, §, §"(ops[opc], reg(rd, wide, false), reg(rn, wide, false), reg(rm, wide, false))
+    }
+
+    if w ∧ 0x7fe0fc00 ≡ 0x1b007c00 then return "mul §, §, §"(reg(rd, wide, false), reg(rn, wide, false), reg(rm, wide, false))
+
+    if w ∧ 0x7fe0fc00 ≡ 0x1ac00c00 then return "sdiv §, §, §"(reg(rd, wide, false), reg(rn, wide, false), reg(rm, wide, false))
+
+    if w ∧ 0x7fe0fc00 ≡ 0x1ac00800 then return "udiv §, §, §"(reg(rd, wide, false), reg(rn, wide, false), reg(rm, wide, false))
+
+    let string f ← asm_arm_float.decode(w)
+
+    if f.length() ≻ 0 then return f
+
+    let string a ← asm_arm_atomic.decode(w)
+
+    if a.length() ≻ 0 then return a
+
+    let string i ← asm_arm_integer.decode(w)
+
+    if i.length() ≻ 0 then return i
+
+    return ".long §"(w)
+}
+
+fn align_log2(signed align) → signed {
+    mut signed n ← 3
+
+    for ∞ while (1 ⇐ n) ≺ align { n ↑ }
+
+    return n
+}
+
+fn section_data(string heading, list<signed> data, signed align, macho.SectionKind kind, list<macho.DefinedSym> symbols) → string {
+    mut bool has_symbol ← false
+
+    for from symbols let sym {
+        if sym.section ≡ kind then has_symbol ← true
+    }
+
+    if data.length() ≡ 0 and ¬ has_symbol then return ""
+
+    mut string out ← heading + "\n.p2align §\n"(align_log2(align))
+
+    for range 0 ‥ data.length() let i {
+        for from symbols let sym {
+            if sym.section ≡ kind and sym.offset ≡ i then out ← out + sym.name + ":\n"
+        }
+
+        out ← out + "    .byte §\n"(data[i])
+    }
+
+    for from symbols let sym {
+        if sym.section ≡ kind and sym.offset ≡ data.length() then out ← out + sym.name + ":\n"
+    }
+
+    return out
+}
+
+fn bss_data(macho.MachOInput obj) → string {
+    mut string out ← ""
+    mut bool first ← true
+
+    for range 0 ‥ obj.defined.length() let idx {
+        let macho.DefinedSym sym ← obj.defined[idx]
+
+        if sym.section ≢ macho.SectionKind.Bss then continue
+
+        mut signed end ← obj.bss_size
+
+        for from obj.defined let other {
+            if other.section ≡ macho.SectionKind.Bss and other.offset ≻ sym.offset and other.offset ≺ end then end ← other.offset
+        }
+
+        for range idx + 1 ‥ obj.defined.length() let j {
+            let macho.DefinedSym other ← obj.defined[j]
+
+            if other.section ≡ macho.SectionKind.Bss and other.offset ≡ sym.offset then end ← sym.offset
+        }
+
+        let signed align ← when first then align_log2(obj.bss_align) else 0
+        out ← out + ".zerofill __DATA,__bss,§,§,§\n"(sym.name, end - sym.offset, align)
+        first ← false
+    }
+
+    return out
+}
+
+@ public
+fn render(macho.MachOInput obj) → string {
+    mut string out ← ".text\n"
+
+    for range 0 ‥ obj.text_words.length() let i {
+        let signed off ← i * 4
+
+        for from obj.defined let sym {
+            if sym.section ≡ macho.SectionKind.Text and sym.offset ≡ off {
+                if sym.global then out ← out + ".globl §\n"(sym.name)
+
+                out ← out + sym.name + ":\n"
+            }
+        }
+
+        out ← out + "L_§:\n"(off)
+        mut string symbol ← ""
+        mut signed reloc ← 0
+
+        for from obj.text_relocs let r {
+            if r.offset ≡ off {
+                symbol ← r.symbol
+
+                if r.kind ≡ macho.Arm64RelocKind.Branch26 then reloc ← 1
+
+                if r.kind ≡ macho.Arm64RelocKind.Page21 then reloc ← 2
+
+                if r.kind ≡ macho.Arm64RelocKind.PageOff12 then reloc ← 3
+            }
+        }
+
+        out ← out + "    " + instruction(obj.text_words[i], off, symbol, reloc) + "\n"
+    }
+
+    let signed text_end ← obj.text_words.length() * 4
+
+    for from obj.defined let sym {
+        if sym.section ≡ macho.SectionKind.Text and sym.offset ≡ text_end {
+            if sym.global then out ← out + ".globl §\n"(sym.name)
+
+            out ← out + sym.name + ":\n"
+        }
+    }
+
+    out ← out + "L_§:\n"(text_end)
+    out ← out + section_data(".section __TEXT,__const", obj.const_data, obj.const_align, macho.SectionKind.Const, obj.defined)
+    out ← out + section_data(".data", obj.rw_data, obj.rw_data_align, macho.SectionKind.Data, obj.defined)
+    out ← out + bss_data(obj)
+    return out
+}
+
++++ faber test
+
+test "arm instruction and relocation listing" {
+    assert instruction(0x910003fd, 0, "", 0) ≡ "add x29, sp, #0"
+    assert instruction(0x14000002, 4, "", 0) ≡ "b L_12"
+    assert instruction(0x97ffffff, 0, "_callee", 1) ≡ "bl _callee"
+    assert instruction(0xd503201f, 0, "", 0) ≡ "nop"
+}

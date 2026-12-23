@@ -1,6 +1,13 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+The protocol advertises relocatable object output and leaves executable linking
+to the host. The explicit assembly option changes an individual emit response;
+it does not change the default artifact described by the capability descriptor.
+Document extraction accepts a bare LIR expression or exactly one LIR section.
+Failures are reported as structured JSON on the diagnostic stream.
+
 +++ faber
 # Plugin protocol helpers for pure-Faber `faber-emit-isa`:
 # capabilities descriptor, stdin reading, `+++ sexp lir` extraction, and JSON refusals.

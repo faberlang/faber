@@ -1,0 +1,93 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Instruction selection in ELF objects}
+Compile representative FMA, atomic, vector and indirect-call LIR programs for
+x86-64 in both optimization modes. Inspect the generated ELF objects using
+\texttt{llvm-objdump}; the requested instruction mnemonics are evidence about
+selection, not native execution or numerical behavior.
+
++++ faber
+import from "./reg_ops_atomic" let atomics
+import from "./object"
+import from "./isa_lir" let lir
+import from "./macho"
+import from "./protocol"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+fn mixed_indirect() → string {
+    let list<string> types ← ["i64", "i32", "i16", "i8", "ptr", "i64", "i32", "i16", "i8", "f64", "f32", "f64", "f32", "f64", "f32", "f64", "f32", "f32", "i16", "f64", "i8", "i32", "ptr", "i64"]
+    mut list<string> params ← ["(v0 ptr)"]
+    mut list<string> arguments ← []
+
+    for exclusive types.length() let i {
+        params.append("(v§ §)"(i + 1, types[i]))
+        arguments.append("v§"(i + 1))
+    }
+
+    return «(fn fn4 "call_ind_c_mixed" (sig (cc c) (params ptr §) (rets i64)) (block bb0 (params §) (inst (res (v30 i64)) (call.indirect (sig (cc c) (params §) (rets i64)) v0 §)) (ret v30)))»(types.join(" "), params.join(" "), types.join(" "), arguments.join(" "))
+}
+
+fn fixture(string name) → string ⇥ string {
+    let string doc ← fs.read_file<string>("emitters/isa/tests/fixtures/§.lir"(name)) ⊥ ""
+    let string payload ← protocol.extract_lir_section(doc)
+
+    if name ≡ "call-indirect-matrix" then return payload.replace("(ret v7)))))", "(ret v7))) §))"(mixed_indirect()))
+
+    return payload
+}
+
+fn disassemble(string payload, string path, bool optimized) → string ⇥ string {
+    let list<signed> bytes ← object.emit_payload(payload, "x86_64-unknown-linux-gnu", optimized, lir.default_display_tokens())
+
+    do {
+        fs.write_bytes(path, macho.to_b8_list(bytes))
+    }
+    catch err {
+        throw "cannot write ELF object"
+    }
+
+    let value result ← process.capture(["llvm-objdump", "-dr", path]) ⊥ null
+
+    if value.get(result, "status") ↦ signed ⊥ -1 ≢ 0 then throw "objdump failed"
+
+    return value.get(result, "stdout") ↦ string ⊥ ""
+}
+
+@ public
+fn check_x86_disassembly(string root) → void ⇥ string {
+    let string dir ← fs.create_temp_dir(root, "faber-isa-m1-3b-") ⊥ ""
+
+    if dir ≡ "" then throw "cannot create temporary directory"
+
+    let list<string> names ← ["fma", "atomic", "v128", "call-indirect-matrix"]
+    let list<list<string>> needles ← [["vfmadd213ss", "vfmadd213sd"], ["lock", "xaddb", "xaddw", "xaddl", "xaddq", "xchgb", "xchgw", "xchgl", "xchgq", "cmpxchgb", "cmpxchgw", "cmpxchgl", "cmpxchgq", "mfence"], ["movdqu"], ["callq\t*%r11"]]
+
+    for exclusive names.length() let i {
+        let string input ← when names[i] ≡ "atomic" then atomics.atomic_matrix() else fixture(names[i])
+
+        for from [false, true] let optimized {
+            let string text ← disassemble(input, "§/§.o"(dir, names[i]), optimized)
+
+            for from needles[i] let needle {
+                if ¬ text.contains(needle) then throw "§ missing §"(names[i], needle)
+            }
+        }
+    }
+}
+
++++ faber test
+import from "./reg_ops_disasm" let disasm
+import from "norma:process"
+
+describe "native object disassembly" {
+    test "x86_64_elf64_fma_atomic_v128_and_call_indirect_disasm" only_in "isa_native" {
+        let string root ← process.read_env("ISA_REG_DIR") coalesce ""
+        if root ≡ "" then panic "ISA_REG_DIR is required"
+        do { disasm.check_x86_disassembly(root) }
+        catch err { panic err }
+    }
+}

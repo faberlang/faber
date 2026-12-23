@@ -1,0 +1,156 @@
++++ toml
+locale = "en"
+
++++ latex explain
+These programs preserve the floating addition, six NaN comparison predicates,
+and the original four-rounding-mode conversion matrix for signed 32-bit,
+unsigned 32-bit, and signed 8-bit destinations. Each finite result is compared
+to a separately specified integer. NaN, infinities, negative unsigned results,
+and out-of-range signed 8-bit values must report conversion failure. The LIR
+main entries return zero only when their comparisons agree; tests emit both
+architectures at both optimization levels and execute the host architecture.
+
++++ faber
+import from "./reg_diff_common" let common
+
+@ public
+fn addition() → string {
+    return «(lir (schema 1) (name "float_add") (entries (entry main "main" fn1)) (functions↵      (fn fn0 "add" (sig (cc fast) (params f64 f64) (rets f64))↵        (block bb0 (params (v0 f64) (v1 f64)) (inst (res (v2 f64)) (float fadd v0 v1)) (ret v2)))↵      (fn fn1 "main" (sig (cc fast) (params) (rets i32))↵        (block bb0 (inst (res (v0 f64)) (const (f64 1.5))) (inst (res (v1 f64)) (const (f64 2.25)))↵          (inst (res (v2 f64)) (call fn0 v0 v1)) (inst (res (v3 f64)) (const (f64 3.75)))↵          (inst (res (v4 i8)) (cmp feq v2 v3)) (br v4 (bb1) (bb2)))↵        (block bb1 (inst (res (v5 i32)) (const (i32 0))) (ret v5))↵        (block bb2 (inst (res (v6 i32)) (const (i32 1))) (ret v6)))))»
+}
+
+fn cmp_answers(string op) → list<signed> {
+    if op ≡ "feq" then return [0, 1, 1, 0, 0, 0]
+
+    if op ≡ "fne" then return [1, 0, 0, 1, 1, 1]
+
+    if op ≡ "flt" then return [1, 0, 0, 0, 0, 0]
+
+    if op ≡ "fle" then return [1, 1, 1, 0, 0, 0]
+
+    if op ≡ "fgt" then return [0, 0, 0, 0, 0, 0]
+
+    return [0, 1, 1, 0, 0, 0]
+}
+
+@ public
+fn comparisons(string op) → string {
+    let list<list<string>> pairs ← [["1.0", "2.0"], ["2.0", "2.0"], ["-0.0", "0.0"], ["+nan.0", "1.0"], ["1.0", "+nan.0"], ["+nan.0", "+nan.0"]]
+    let list<signed> answers ← cmp_answers(op)
+    mut string blocks ← ""
+
+    for range 0 ‥ pairs.length() let i {
+        let signed v ← i * 5
+        blocks ← blocks + "(block bb§ (inst (res (v§ f64)) (const (f64 §))) (inst (res (v§ f64)) (const (f64 §))) (inst (res (v§ i8)) (call fn0 v§ v§)) (inst (res (v§ i8)) (const (i8 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))"(i, v, pairs[i][0], v + 1, pairs[i][1], v + 2, v, v + 1, v + 3, answers[i], v + 4, v + 2, v + 3, v + 4, i + 1)
+    }
+
+    blocks ← blocks + "(block bb6 (inst (res (v30 i32)) (const (i32 0))) (ret v30)) (block bb999 (inst (res (v31 i32)) (const (i32 1))) (ret v31))"
+    return «(lir (schema 1) (name "float_cmp") (entries (entry main "main" fn1)) (functions (fn fn0 "compare" (sig (cc fast) (params f64 f64) (rets i8)) (block bb0 (params (v0 f64) (v1 f64)) (inst (res (v2 i8)) (cmp § v0 v1)) (ret v2))) (fn fn1 "main" (sig (cc fast) (params) (rets i32)) §)))»(op, blocks)
+}
+
+@ public
+fn conversion_traps(string dest, signed index) → bool {
+    return index ≽ 7 or (dest ≡ "u32" and index ∈ [2, 3, 6]) or (dest ≡ "s8" and index ≡ 5)
+}
+
+fn rounded(string mode, signed index) → signed {
+    if index ≡ 4 then return 127
+
+    if index ≡ 5 then return 200
+
+    if index ≡ 6 then return -1
+
+    if mode ≡ "half-even" then return [2, 4, -2, -4][index]
+
+    if mode ≡ "floor" then return [2, 3, -3, -4][index]
+
+    if mode ≡ "ceil" then return [3, 4, -2, -3][index]
+
+    return [2, 3, -2, -3][index]
+}
+
+fn conversion_rows(string mode, string dest, signed only_index) → list<list<string>> {
+    let list<string> inputs ← ["2.5", "3.5", "-2.5", "-3.5", "127.0", "200.0", "-1.0", "+nan.0", "+inf.0", "-inf.0"]
+    mut list<list<string>> rows ← []
+
+    for range 0 ‥ inputs.length() let i {
+        if only_index ≽ 0 and i ≢ only_index {
+            continue
+        }
+
+        if only_index ≺ 0 and conversion_traps(dest, i) {
+            continue
+        }
+
+        let signed expected ← when i ≺ 7 then rounded(mode, i) else 0
+        rows.append([inputs[i], "§"(expected)])
+    }
+
+    return rows
+}
+
+@ public
+fn conversion(string mode, string dest, signed only_index) → string {
+    let string ty ← when dest ≡ "s8" then "i8" else "i32"
+    let string op ← when dest ≡ "u32" then "fptoui" else "fptosi"
+    let string extension ← when dest ≡ "u32" then "zext" else "sext"
+    let list<list<string>> rows ← conversion_rows(mode, dest, only_index)
+    let string operation ← "(inst (res (v1 §)) (convert (§ §) v0 §)) (inst (res (v2 i64)) (convert § v1 i64)) (ret v2)"(ty, op, mode, ty, extension)
+    return common.unary_i64_checks("float_conversion", "f64", operation, rows)
+}
+
++++ faber test
+import from "./reg_diff_float" let subject
+import from "./reg_diff_common" let common
+import from "./object"
+import from "./isa_lir" let lir
+
+fn emit_case(string document) → void {
+    for from ["arm64", "x86_64"] let arch {
+        for from [false, true] let optimized {
+            do {
+                let list<signed> bytes ← object.emit_payload(document, arch, optimized, lir.default_display_tokens())
+                assert bytes.length() ≻ 4
+            }
+            catch err { panic "§ §: §"(arch, optimized, err) }
+        }
+    }
+}
+
+describe "differential_float_ops_nan_cmp_and_rounding_traps" {
+    test "emits float addition and all NaN comparisons" {
+        emit_case(subject.addition())
+        for from ["feq", "fne", "flt", "fle", "fgt", "fge"] let op { emit_case(subject.comparisons(op)) }
+    }
+    test "emits all conversion and trap matrices" {
+        for from ["half-even", "floor", "ceil", "trunc"] let mode {
+            for from ["s32", "u32", "s8"] let dest {
+                emit_case(subject.conversion(mode, dest, -1))
+                for range 0 ‥ 10 let i {
+                    if subject.conversion_traps(dest, i) then emit_case(subject.conversion(mode, dest, i))
+                }
+            }
+        }
+    }
+    test "native executes float addition and NaN comparisons" only_in "isa_native" {
+        do {
+            common.check_native(subject.addition(), "float-add")
+            for from ["feq", "fne", "flt", "fle", "fgt", "fge"] let op { common.check_native(subject.comparisons(op), "float-§"(op)) }
+        }
+        catch err { panic err }
+    }
+    test "native executes all conversion and trap matrices" only_in "isa_native" timeout 300 {
+        do {
+            for from ["half-even", "floor", "ceil", "trunc"] let mode {
+                for from ["s32", "u32", "s8"] let dest {
+                    common.check_native(subject.conversion(mode, dest, -1), "conversion-§-§"(mode, dest))
+                    for range 0 ‥ 10 let i {
+                        if subject.conversion_traps(dest, i) {
+                            common.expect_native(subject.conversion(mode, dest, i), "conversion-§-§-§"(mode, dest, i), 65, "trap kind=1 site=0")
+                        }
+                    }
+                }
+            }
+        }
+        catch err { panic err }
+    }
+}

@@ -1,0 +1,350 @@
++++ toml
+locale = "en"
+
++++ latex explain
+These native regressions compare wide integer results and overflow flags with
+unbounded Faber arithmetic, and check the specified division traps. The
+original floating-point vectors are exercised by the separate
+\texttt{reg\_legacy\_wide\_float.fab} suite, which compares raw bits through
+separate typed function calls. The mathematical model here does not invoke
+the Rust LIR oracle used by the reference suite.
+
++++ faber
+@ public
+fn boundary_payload(string op, string lhs, string rhs, string expected, signed flag) → string {
+    return «(lir (schema 1) (name "wide_overflow")↵      (entries (entry main "main" fn0))↵      (functions (fn fn0 "main" (sig (cc fast) (params) (rets i64))↵        (slots (slot s0 local (size 16) (align 16)))↵        (block bb0↵          (inst (res (v0 i128)) (const (i128 §)))↵          (inst (res (v1 i128)) (const (i128 §)))↵          (inst (res (v12 ptr)) (stack.addr s0))↵          (inst (res (v3 i8)) (call fn1 v0 v1 v12))↵          (inst (res (v2 i128)) (load i128 v12 +0 natural))↵          (inst (res (v4 i128)) (const (i128 §)))↵          (inst (res (v5 i8)) (const (i8 §)))↵          (inst (res (v6 i8)) (cmp eq v2 v4))↵          (inst (res (v7 i8)) (cmp eq v3 v5))↵          (inst (res (v8 i8)) (bit and v6 v7))↵          (inst (res (v9 i64)) (const (i64 +0)))↵          (inst (res (v10 i64)) (const (i64 +1)))↵          (inst (res (v11 i64)) (select v8 v9 v10))↵          (ret v11)))↵        (fn fn1 "checked" (sig (cc fast) (params i128 i128 ptr) (rets i8))↵          (block bb0 (params (v0 i128) (v1 i128) (v4 ptr))↵            (inst (res (v2 i128) (v3 i8)) (int.ovf § v0 v1))↵            (inst (res) (store v4 +0 v2 natural))↵            (ret v3)))))»(lhs, rhs, expected, flag, op)
+}
+
+@ public
+fn trap_payload(string lhs, string rhs) → string {
+    return «(lir (schema 1) (name "wide_trap")↵      (entries (entry main "main" fn0))↵      (functions (fn fn0 "main" (sig (cc fast) (params) (rets i64))↵        (block bb0↵          (inst (res (v0 i128)) (const (i128 §)))↵          (inst (res (v1 i128)) (const (i128 §)))↵          (inst (res (v2 i128)) (int sdiv.floor v0 v1))↵          (inst (res (v3 i64)) (convert trunc v2 i64))↵          (ret v3)))))»(lhs, rhs)
+}
+
+@ public
+fn integer_payload(string family, string op, string lhs, string rhs, string expected) → string {
+    let string result_ty ← when family ≡ "cmp" then "i8" else "i128"
+    return «(lir (schema 1) (name "wide_integer")↵      (entries (entry main "main" fn0))↵      (functions (fn fn0 "main" (sig (cc fast) (params) (rets i64))↵        (block bb0↵          (inst (res (v0 i128)) (const (i128 §)))↵          (inst (res (v1 i128)) (const (i128 §)))↵          (inst (res (v2 §)) (call fn1 v0 v1))↵          (inst (res (v3 §)) (const (§ §)))↵          (inst (res (v4 i8)) (cmp eq v2 v3))↵          (inst (res (v5 i64)) (const (i64 +0)))↵          (inst (res (v6 i64)) (const (i64 +1)))↵          (inst (res (v7 i64)) (select v4 v5 v6))↵          (ret v7)))↵        (fn fn1 "checked" (sig (cc fast) (params i128 i128) (rets §))↵          (block bb0 (params (v0 i128) (v1 i128))↵            (inst (res (v2 §)) (§ § v0 v1)) (ret v2)))))»(lhs, rhs, result_ty, result_ty, result_ty, expected, result_ty, result_ty, family, op)
+}
+
+@ public
+fn unary_payload(string source, string target, string instruction, string input, string expected) → string {
+    return «(lir (schema 1) (name "wide_unary") (entries (entry main "main" fn0))↵      (functions↵        (fn fn0 "main" (sig (cc fast) (params) (rets i64)) (block bb0↵          (inst (res (v0 §)) (const (§ §)))↵          (inst (res (v1 §)) (call fn1 v0))↵          (inst (res (v2 §)) (const (§ §)))↵          (inst (res (v3 i8)) (cmp eq v1 v2))↵          (inst (res (v4 i64)) (const (i64 +0)))↵          (inst (res (v5 i64)) (const (i64 +1)))↵          (inst (res (v6 i64)) (select v3 v4 v5)) (ret v6)))↵        (fn fn1 "checked" (sig (cc fast) (params §) (rets §))↵          (block bb0 (params (v0 §)) (inst (res (v1 §)) (§)) (ret v1)))))»(source, source, input, target, target, target, expected, source, target, source, target, instruction)
+}
+
++++ faber test
+import from "./reg_wide_overflow" let fixture
+import from "./reg_native" let native
+import from "norma:process"
+import from "norma:fs"
+
+fn check_native(string arch, string root, string entry, string runtime, string op, string lhs, string rhs, string expected, signed flag, bool opt) → void ⇥ string {
+    let string dir ← fs.create_temp_dir(root, "wide-ovf-") ⊥ "cannot create native regression directory"
+    let native.NativeResult result ← native.run_payload(fixture.boundary_payload(op, lhs, rhs, expected, flag), arch, opt, dir, entry, runtime)
+    if ¬ native.matches(result, 0, "", "") then throw "overflow result mismatch for §, opt §, status §: §"(op, opt, result.status, result.stderr)
+}
+
+class Pair {
+    let inf x
+    let inf y
+}
+
+class Expected {
+    let inf value
+    let signed flag
+}
+
+fn signed_literal(inf value) → string {
+    if value ≽ 0 then return "+§"(value)
+    return "§"(value)
+}
+
+fn wrap_i128(inf value) → inf {
+    let inf modulus ← 340282366920938463463374607431768211456
+    let inf half ← 170141183460469231731687303715884105728
+    let inf bits ← value % modulus
+    if bits ≽ half then return bits - modulus
+    return bits
+}
+
+fn arithmetic_expected(string op, inf x, inf y) → inf {
+    let inf modulus ← 340282366920938463463374607431768211456
+    switch op {
+        case "add" then return wrap_i128(x + y)
+        case "sub" then return wrap_i128(x - y)
+        case "mul" then return wrap_i128(x * y)
+        case "sdiv.floor" then return x / y
+        case "srem.floor" then return x % y
+        case "udiv" then return wrap_i128((x % modulus) / (y % modulus))
+        case "urem" then return wrap_i128((x % modulus) % (y % modulus))
+        default then panic "unknown integer op §"(op)
+    }
+}
+
+fn regression_pairs() → list<Pair> {
+    let inf max ← 170141183460469231731687303715884105727
+    let inf min ← -170141183460469231731687303715884105728
+    let inf base ← 18446744073709551616
+    let inf low ← 18446744073709551615
+    return [
+        Pair { x ← 0, y ← 1 }, Pair { x ← 1, y ← 1 }, Pair { x ← -7, y ← 2 },
+        Pair { x ← 7, y ← -2 }, Pair { x ← -7, y ← -2 }, Pair { x ← max, y ← 1 },
+        Pair { x ← min, y ← 1 }, Pair { x ← min, y ← -1 }, Pair { x ← min, y ← min },
+        Pair { x ← max, y ← max }, Pair { x ← -1, y ← -1 }, Pair { x ← base, y ← base },
+        Pair { x ← 0x0123456789abcdef1122334455667788, y ← -0x00000001000000020000000300000004 },
+        Pair { x ← 0x00000000000000010000000000000001, y ← max },
+        Pair { x ← low, y ← low }, Pair { x ← max, y ← min }
+    ]
+}
+
+fn saturation_expected(string op, inf x, inf y) → inf {
+    let inf modulus ← 340282366920938463463374607431768211456
+    let inf half ← 170141183460469231731687303715884105728
+    let bool unsigned ← op.starts_with("u")
+    mut inf a ← x
+    mut inf b ← y
+    if unsigned {
+        a ← x % modulus
+        b ← y % modulus
+    }
+    mut inf value ← a + b
+    if op.contains("sub") then value ← a - b
+    if unsigned {
+        if value ≺ 0 then return 0
+        if value ≽ modulus then return -1
+        return wrap_i128(value)
+    }
+    if value ≺ -half then return -half
+    if value ≽ half then return half - 1
+    return value
+}
+
+fn bit_expected(string op, inf x, inf y) → inf {
+    let inf modulus ← 340282366920938463463374607431768211456
+    let inf a ← x % modulus
+    let inf b ← y % modulus
+    switch op {
+        case "and" then return wrap_i128(a ∧ b)
+        case "or" then return wrap_i128(a ∨ b)
+        case "xor" then return wrap_i128(a ⊻ b)
+        default {
+            let signed shift ← (y % 128) ↦ signed ⊥ 0
+            switch op {
+                case "shl" then return wrap_i128(a ⇐ shift)
+                case "lshr" then return wrap_i128(a ⇒ shift)
+                case "ashr" then return wrap_i128(x ⇒ shift)
+                default then panic "unknown bit op §"(op)
+            }
+        }
+    }
+}
+
+fn comparison_expected(string op, inf x, inf y) → signed {
+    let inf modulus ← 340282366920938463463374607431768211456
+    let inf a ← when op.starts_with("u") then x % modulus else x
+    let inf b ← when op.starts_with("u") then y % modulus else y
+    mut bool result ← false
+    switch op {
+        case "eq" { result ← a ≡ b }
+        case "ne" { result ← a ≢ b }
+        case "slt", "ult" { result ← a ≺ b }
+        case "sle", "ule" { result ← a ≼ b }
+        case "sgt", "ugt" { result ← a ≻ b }
+        case "sge", "uge" { result ← a ≽ b }
+        default then panic "unknown comparison §"(op)
+    }
+    if result then return 1
+    return 0
+}
+
+class NativeConfig {
+    let string arch
+    let string entry
+    let string runtime
+    let string root
+}
+
+fn native_config() → NativeConfig {
+    let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+    let string root ← process.read_env("ISA_REG_DIR") coalesce ""
+    assert arch.length() ≻ 0 and entry.length() ≻ 0 and runtime.length() ≻ 0 and root.length() ≻ 0
+    return NativeConfig { arch ← arch, entry ← entry, runtime ← runtime, root ← root }
+}
+
+fn check_integer(NativeConfig config, string family, string op, Pair pair, inf expected) → void ⇥ string {
+    let string payload ← fixture.integer_payload(family, op, signed_literal(pair.x), signed_literal(pair.y), signed_literal(expected))
+    for from [false, true] let opt {
+        let string dir ← fs.create_temp_dir(config.root, "wide-native-") ⊥ "cannot create regression directory"
+        let native.NativeResult result ← native.run_payload(payload, config.arch, opt, dir, config.entry, config.runtime)
+        if ¬ native.matches(result, 0, "", "") then throw "mismatch § § § §, opt §, status §: §"(family, op, pair.x, pair.y, opt, result.status, result.stderr)
+    }
+}
+
+test "differential_i128_all_ops_none_and_basic saturation native" only_in "isa_native" {
+    let NativeConfig config ← native_config()
+    for from ["sadd.sat", "ssub.sat", "uadd.sat", "usub.sat"] let op {
+        for from regression_pairs() let pair {
+            do { check_integer(config, "int.sat", op, pair, saturation_expected(op, pair.x, pair.y)) }
+            catch err { panic err }
+        }
+    }
+}
+
+test "differential_i128_all_ops_none_and_basic bitwise and shifts native" only_in "isa_native" {
+    let NativeConfig config ← native_config()
+    for from ["and", "or", "xor"] let op {
+        for from regression_pairs() let pair {
+            do { check_integer(config, "bit", op, pair, bit_expected(op, pair.x, pair.y)) }
+            catch err { panic err }
+        }
+    }
+    let inf modulus ← 340282366920938463463374607431768211456
+    let inf x ← 0xfedcba98765432100123456789abcdef - modulus
+    for from ["and", "or", "xor", "shl", "lshr", "ashr"] let op {
+        for from [0, 1, 7, 63, 64, 65, 127, 128, 129, -1] let count {
+            let Pair pair ← Pair { x ← x, y ← count }
+            do { check_integer(config, "bit", op, pair, bit_expected(op, pair.x, pair.y)) }
+            catch err { panic err }
+        }
+    }
+}
+
+test "differential_i128_all_ops_none_and_basic comparisons native" only_in "isa_native" {
+    let NativeConfig config ← native_config()
+    for from ["eq", "ne", "slt", "sle", "sgt", "sge", "ult", "ule", "ugt", "uge"] let op {
+        for from regression_pairs() let pair {
+            let inf expected ← comparison_expected(op, pair.x, pair.y)
+            do { check_integer(config, "cmp", op, pair, expected) }
+            catch err { panic err }
+        }
+    }
+}
+
+fn check_unary(NativeConfig config, string source, string target, string instruction, inf input, inf expected) → void ⇥ string {
+    let string payload ← fixture.unary_payload(source, target, instruction, signed_literal(input), signed_literal(expected))
+    for from [false, true] let opt {
+        let string dir ← fs.create_temp_dir(config.root, "wide-unary-") ⊥ "cannot create regression directory"
+        let native.NativeResult result ← native.run_payload(payload, config.arch, opt, dir, config.entry, config.runtime)
+        if ¬ native.matches(result, 0, "", "") then throw "unary mismatch § §, opt §, status §: §"(instruction, input, opt, result.status, result.stderr)
+    }
+}
+
+test "differential_i128_all_ops_none_and_basic unary integer conversions native" only_in "isa_native" {
+    let NativeConfig config ← native_config()
+    let inf modulus ← 18446744073709551616
+    let inf half ← 9223372036854775808
+    let list<inf> ints ← [0, 1, -1, -9223372036854775808, 9223372036854775807]
+    for from ints let value {
+        do {
+            check_unary(config, "i64", "i128", "convert sext v0 i128", value, value)
+            check_unary(config, "i64", "i128", "convert zext v0 i128", value, value % modulus)
+        }
+        catch err { panic err }
+    }
+    for from regression_pairs() let pair {
+        mut inf low ← pair.x % modulus
+        if low ≽ half then low ← low - modulus
+        do {
+            check_unary(config, "i128", "i64", "convert trunc v0 i64", pair.x, low)
+            check_unary(config, "i128", "i128", "bitnot v0", pair.x, -pair.x - 1)
+        }
+        catch err { panic err }
+    }
+}
+
+test "differential_i128_all_ops_none_and_basic integer native" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+    let string root ← process.read_env("ISA_REG_DIR") coalesce ""
+    assert arch.length() ≻ 0 and entry.length() ≻ 0 and runtime.length() ≻ 0 and root.length() ≻ 0
+    let inf min ← -170141183460469231731687303715884105728
+    for from ["add", "sub", "mul", "sdiv.floor", "srem.floor", "udiv", "urem"] let op {
+        for from regression_pairs() let pair {
+            if op ≡ "sdiv.floor" and pair.x ≡ min and pair.y ≡ -1 then continue
+            let inf expected ← arithmetic_expected(op, pair.x, pair.y)
+            let string payload ← fixture.integer_payload("int", op, signed_literal(pair.x), signed_literal(pair.y), signed_literal(expected))
+            for from [false, true] let opt {
+                do {
+                    let string dir ← fs.create_temp_dir(root, "wide-int-")
+                    let native.NativeResult result ← native.run_payload(payload, arch, opt, dir, entry, runtime)
+                    if ¬ native.matches(result, 0, "", "") then panic "integer mismatch § § §, opt §, status §: §"(op, pair.x, pair.y, opt, result.status, result.stderr)
+                }
+                catch err { panic err }
+            }
+        }
+    }
+}
+
+fn exact_overflow(string op, inf x, inf y) → Expected {
+    let inf modulus ← 340282366920938463463374607431768211456
+    let inf half ← 170141183460469231731687303715884105728
+    let bool unsigned ← op.starts_with("u")
+    mut inf a ← x
+    mut inf b ← y
+    if unsigned {
+        a ← x % modulus
+        b ← y % modulus
+    }
+    mut inf value ← a + b
+    if op.contains("sub") then value ← a - b
+    if op.contains("mul") then value ← a * b
+    mut signed flag ← 0
+    if unsigned {
+        if value ≺ 0 or value ≽ modulus then flag ← 1
+    }
+    else {
+        if value ≺ -half or value ≽ half then flag ← 1
+    }
+    mut inf wrapped ← value % modulus
+    if wrapped ≽ half then wrapped ← wrapped - modulus
+    return Expected { value ← wrapped, flag ← flag }
+}
+
+test "differential_i128_ovf_and_traps_via_public_fixtures overflow matrix" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+    let string root ← process.read_env("ISA_REG_DIR") coalesce ""
+    assert arch.length() ≻ 0 and entry.length() ≻ 0 and runtime.length() ≻ 0 and root.length() ≻ 0
+    let inf max ← 170141183460469231731687303715884105727
+    let inf min ← -170141183460469231731687303715884105728
+    let inf base ← 18446744073709551616
+    let inf low ← 18446744073709551615
+    let list<Pair> pairs ← [
+        Pair { x ← 0, y ← 0 }, Pair { x ← max, y ← 1 }, Pair { x ← min, y ← -1 },
+        Pair { x ← min, y ← 1 }, Pair { x ← min, y ← min }, Pair { x ← max, y ← 2 },
+        Pair { x ← -1, y ← 1 }, Pair { x ← base, y ← base }, Pair { x ← low, y ← low },
+        Pair { x ← base, y ← -1 }
+    ]
+    for from ["sadd.ovf", "ssub.ovf", "smul.ovf", "uadd.ovf", "usub.ovf", "umul.ovf"] let op {
+        for from pairs let pair {
+            let Expected expected ← exact_overflow(op, pair.x, pair.y)
+            for from [false, true] let opt {
+                do { check_native(arch, root, entry, runtime, op, signed_literal(pair.x), signed_literal(pair.y), signed_literal(expected.value), expected.flag, opt) }
+                catch err { panic err }
+            }
+        }
+    }
+}
+
+test "differential_i128_ovf_and_traps_via_public_fixtures division traps" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+    let string root ← process.read_env("ISA_REG_DIR") coalesce ""
+    assert arch.length() ≻ 0 and entry.length() ≻ 0 and runtime.length() ≻ 0 and root.length() ≻ 0
+    let list<string> payloads ← [fixture.trap_payload("+5", "+0"), fixture.trap_payload("-170141183460469231731687303715884105728", "-1")]
+    let list<string> messages ← ["integer division failed", "integer overflow"]
+    for exclusive payloads.length() let i {
+        for from [false, true] let opt {
+            do {
+                let string dir ← fs.create_temp_dir(root, "wide-trap-")
+                let native.NativeResult result ← native.run_payload(payloads[i], arch, opt, dir, entry, runtime)
+                if ¬ native.matches(result, 70, "", messages[i]) then panic "wrong division trap: status §, stderr §"(result.status, result.stderr)
+            }
+            catch err { panic err }
+        }
+    }
+}

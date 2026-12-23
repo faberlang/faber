@@ -1,0 +1,247 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Build a self-checking LIR document for a binary scalar instruction. The tested
+instruction remains a separately called function, preserving parameter passing.
+Each row contains two input bit patterns and an independently supplied expected
+result. Main returns one on the first mismatch and zero when every row agrees.
+The caller chooses the instruction, operand width, and cases. Native checks
+require ISA_REG_ARCH, ISA_REG_ENTRY, ISA_REG_RUNTIME, and ISA_REG_DIR. They
+create a separate temporary directory for each case and optimization mode and
+compare the process status, output, and expected diagnostic.
+
++++ faber
+import from "./reg_native" let native
+import from "norma:fs"
+import from "norma:process"
+
+fn required_env(string key) → string ⇥ string {
+    let string value ↤ (process.read_env(key)) ⊥ ""
+
+    if value.length() ≡ 0 then throw "missing native regression environment: §"(key)
+
+    return value
+}
+
+@ public
+fn expect_native(string payload, string case_name, signed status, string diagnostic) → void ⇥ string {
+    let string arch ← required_env("ISA_REG_ARCH")
+    let string entry ← required_env("ISA_REG_ENTRY")
+    let string runtime ← required_env("ISA_REG_RUNTIME")
+    let string root ← required_env("ISA_REG_DIR")
+
+    for from [false, true] let optimized {
+        mut string dir ← ""
+
+        do {
+            dir ← fs.create_temp_dir(root, "§-§-"(case_name, optimized))
+        }
+        catch err {
+            throw "cannot create native regression scratch directory"
+        }
+
+        let native.NativeResult result ← native.run_payload(payload, arch, optimized, dir, entry, runtime)
+
+        if result.status ≢ status or result.stdout ≢ "" or ¬ result.stderr.contains(diagnostic) {
+            throw "native case § (optimized §) failed: status §, stdout §, stderr §"(case_name, optimized, result.status, result.stdout, result.stderr)
+        }
+    }
+}
+
+@ public
+fn check_native(string payload, string case_name) → void ⇥ string {
+    expect_native(payload, case_name, 0, "")
+}
+
+@ public
+fn binary_checks(string name, string family, string op, string ty, list<list<signed>> rows) → string {
+    mut string blocks ← ""
+    mut signed block_id ← 0
+    mut signed value_id ← 0
+    let signed failure_block ← rows.length() + 1
+
+    for from rows let row {
+        let signed a ← value_id
+        let signed b ← a + 1
+        let signed actual ← a + 2
+        let signed expected ← a + 3
+        let signed equal ← a + 4
+        blocks ← blocks + "(block bb§ (params) (inst (res (v§ §)) (const (§ §))) (inst (res (v§ §)) (const (§ §))) (inst (res (v§ §)) (call fn0 v§ v§)) (inst (res (v§ §)) (const (§ §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb§)))"(block_id, a, ty, ty, row[0], b, ty, ty, row[1], actual, ty, a, b, expected, ty, ty, row[2], equal, actual, expected, equal, block_id + 1, failure_block)
+        value_id ← value_id + 5
+        block_id ← block_id + 1
+    }
+
+    blocks ← blocks + "(block bb§ (params) (inst (res (v§ i32)) (const (i32 0))) (ret v§))"(block_id, value_id, value_id)
+    blocks ← blocks + "(block bb§ (params) (inst (res (v§ i32)) (const (i32 1))) (ret v§))"(failure_block, value_id + 1, value_id + 1)
+    let string prefix ← «(lir (schema 1) (name "§") (entries (entry main "main" fn1)) (functions (fn fn0 "subject" (sig (cc fast) (params § §) (rets §)) (slots) (block bb0 (params (v0 §) (v1 §)) (inst (res (v2 §)) (§ § v0 v1)) (ret v2))) (fn fn1 "main" (sig (cc fast) (params) (rets i32)) (slots) »(name, ty, ty, ty, ty, ty, ty, family, op)
+    return "§§)))"(prefix, blocks)
+}
+
+@ public
+fn unary_i64_checks(string name, string source_ty, string operation, list<list<string>> rows) → string {
+    mut string blocks ← ""
+    mut signed index ← 0
+    let signed failure_block ← rows.length() + 1
+
+    for from rows let row {
+        let signed v ← index * 4
+        blocks ← blocks + "(block bb§ (inst (res (v§ §)) (const (§ §))) (inst (res (v§ i64)) (call fn0 v§)) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb§)))"(index, v, source_ty, source_ty, row[0], v + 1, v, v + 2, row[1], v + 3, v + 1, v + 2, v + 3, index + 1, failure_block)
+        index ← index + 1
+    }
+
+    let signed result ← index * 4
+    blocks ← blocks + "(block bb§ (inst (res (v§ i32)) (const (i32 0))) (ret v§)) (block bb§ (inst (res (v§ i32)) (const (i32 1))) (ret v§))"(index, result, result, failure_block, result + 1, result + 1)
+    return «(lir (schema 1) (name "§") (entries (entry main "main" fn1)) (functions (fn fn0 "subject" (sig (cc fast) (params §) (rets i64)) (block bb0 (params (v0 §)) §)) (fn fn1 "main" (sig (cc fast) (params) (rets i32)) §)))»(name, source_ty, source_ty, operation, blocks)
+}
+
++++ faber test
+import from "./reg_diff_common" let subject
+import from "norma:lir" let codec
+import from "norma:lir/ir" let ir
+import from "norma:lir/program" let program
+
+fn decode_fixture(string text) → program.Program {
+    do {
+        return codec.decode(text)
+    }
+    catch err {
+        panic "generated LIR did not decode"
+    }
+}
+
+fn assert_branch(ir.Block block, signed condition, signed success, signed failure) → void {
+    match block.term {
+        case Branch let cond, then_bb, then_args, else_bb, else_args {
+            assert cond ≡ condition
+            assert then_bb ≡ success
+            assert else_bb ≡ failure
+            assert then_args.length() ≡ 0
+            assert else_args.length() ≡ 0
+        }
+        case _ { panic "expected a comparison branch" }
+    }
+}
+
+fn assert_i8_constant(ir.Inst inst, signed expected) → void {
+    match inst.op {
+        case ir.Op.Const let constant {
+            match constant {
+                case ir.Constant.I8 let value { assert value ≡ expected }
+                case _ { panic "expected an i8 constant" }
+            }
+        }
+        case _ { panic "expected a constant instruction" }
+    }
+}
+
+fn assert_i64_constant(ir.Inst inst, signed expected) → void {
+    match inst.op {
+        case ir.Op.Const let constant {
+            match constant {
+                case ir.Constant.I64 let value { assert value ≡ expected }
+                case _ { panic "expected an i64 constant" }
+            }
+        }
+        case _ { panic "expected a constant instruction" }
+    }
+}
+
+describe "differential fixture builders" {
+    test "binary fixture preserves signed boundaries and chains comparisons" {
+        let string text ← subject.binary_checks("edges", "int.sat", "sadd.sat", "i8", [[127, 1, 127], [-128, -1, -128]])
+        let program.Program fixture ← decode_fixture(text)
+        assert codec.validate(fixture).length() ≡ 0
+        assert fixture.functions.length() ≡ 2
+        let program.Function main ← fixture.functions[1]
+        assert main.blocks.length() ≡ 4
+        assert_i8_constant(main.blocks[0].insts[0], 127)
+        assert_i8_constant(main.blocks[0].insts[1], 1)
+        assert_i8_constant(main.blocks[0].insts[3], 127)
+        assert_i8_constant(main.blocks[1].insts[0], -128)
+        assert_i8_constant(main.blocks[1].insts[1], -1)
+        assert_i8_constant(main.blocks[1].insts[3], -128)
+        assert_branch(main.blocks[0], 4, 1, 3)
+        assert_branch(main.blocks[1], 9, 2, 3)
+    }
+
+    test "empty binary fixture returns success without a comparison" {
+        let program.Program fixture ← decode_fixture(subject.binary_checks("empty", "int", "add", "i64", []))
+        assert codec.validate(fixture).length() ≡ 0
+        let program.Function main ← fixture.functions[1]
+        assert main.blocks.length() ≡ 2
+        assert main.blocks[0].id ≡ 0
+        let ir.Term term ← main.blocks[0].term
+        match term {
+            case Return let vals {
+                assert vals.length() ≡ 1
+                assert vals[0] ≡ 0
+            }
+            case _ { panic "empty fixture must return" }
+        }
+    }
+
+    test "unary fixture preserves f64 inputs and both expected integers" {
+        let string op ← "(inst (res (v1 i64)) (convert (fptosi trunc) v0 i64)) (ret v1)"
+        let program.Program fixture ← decode_fixture(subject.unary_i64_checks("unary", "f64", op, [["-3.5", "-3"], ["127.0", "127"]]))
+        assert codec.validate(fixture).length() ≡ 0
+        let program.Function main ← fixture.functions[1]
+        assert main.blocks.length() ≡ 4
+        assert_branch(main.blocks[0], 3, 1, 3)
+        assert_branch(main.blocks[1], 7, 2, 3)
+        let ir.Op input ← main.blocks[0].insts[0].op
+        match input {
+            case ir.Op.Const let constant {
+                match constant {
+                    case ir.Constant.F64 let raw { assert raw ≡ "-3.5" }
+                    case _ { panic "expected f64 input" }
+                }
+            }
+            case _ { panic "expected a constant instruction" }
+        }
+        assert_i64_constant(main.blocks[1].insts[2], 127)
+    }
+
+    test "unary fixture retains full signed i64 boundaries" {
+        let list<list<string>> rows ← [["-9223372036854775808", "-9223372036854775808"], ["9223372036854775807", "9223372036854775807"]]
+        let program.Program fixture ← decode_fixture(subject.unary_i64_checks("bounds", "i64", "(ret v0)", rows))
+        assert codec.validate(fixture).length() ≡ 0
+        let program.Function main ← fixture.functions[1]
+        assert_i64_constant(main.blocks[0].insts[0], -9223372036854775808)
+        assert_i64_constant(main.blocks[0].insts[2], -9223372036854775808)
+        assert_i64_constant(main.blocks[1].insts[0], 9223372036854775807)
+        assert_i64_constant(main.blocks[1].insts[2], 9223372036854775807)
+        assert_branch(main.blocks[0], 3, 1, 3)
+        assert_branch(main.blocks[1], 7, 2, 3)
+    }
+
+    test "empty unary fixture returns success without a comparison" {
+        let program.Program fixture ← decode_fixture(subject.unary_i64_checks("empty_unary", "i64", "(ret v0)", []))
+        assert codec.validate(fixture).length() ≡ 0
+        let program.Function main ← fixture.functions[1]
+        assert main.blocks.length() ≡ 2
+        let ir.Term term ← main.blocks[0].term
+        match term {
+            case Return let vals {
+                assert vals.length() ≡ 1
+                assert vals[0] ≡ 0
+            }
+            case _ { panic "empty fixture must return" }
+        }
+    }
+
+    test "large fixture reserves a distinct failure block" {
+        mut list<list<signed>> binary_rows ← []
+        mut list<list<string>> unary_rows ← []
+        for exclusive 999 {
+            binary_rows.append([0, 0, 0])
+            unary_rows.append(["0", "0"])
+        }
+        let string binary ← subject.binary_checks("large_binary", "int", "add", "i64", binary_rows)
+        let string unary ← subject.unary_i64_checks("large_unary", "i64", "(ret v0)", unary_rows)
+        assert binary.contains("(br v4994 (bb999) (bb1000))")
+        assert unary.contains("(br v3995 (bb999) (bb1000))")
+        assert binary.contains("(block bb1000 (params)")
+        assert unary.contains("(block bb1000 ")
+    }
+}

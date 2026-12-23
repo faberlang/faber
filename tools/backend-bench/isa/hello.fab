@@ -1,0 +1,11 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This minimal program exercises the host runtime and its entry adapter when a
+native ISA object is linked into an executable.
+
++++ faber
+main {
+    print "hello"
+}

@@ -1,0 +1,76 @@
++++ toml
+locale = "en"
+
++++ latex explain
+These public schema-one fixtures exercise function addresses, globals, i128
+arithmetic, overflow, saturation, bit operations, comparisons, and conversions.
+The object-emission test does not replace native or independent oracle checks.
+
++++ faber
+@ public
+fn globals_fixture() → string {
+    return «(lir (schema 1) (name "func_addr_globals")↵  (data↵    (obj data0 "ro_bias" (align 8) (readonly #true) (bytes 10 0 0 0 0 0 0 0))↵    (obj data1 "rw_counter" (align 8) (readonly #false) (bytes 7 0 0 0 0 0 0 0))↵    (obj data2 "bss_accum" (align 8) (readonly #false) (bytes 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))↵  (entries↵    (entry export "run_func_addr_globals" fn2))↵  (functions↵    (fn fn0 "add_bias"↵      (sig (cc fast) (params i64) (rets i64))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 ptr)) (data.addr data0))↵        (inst (res (v2 i64)) (load i64 v1 +0 natural))↵        (inst (res (v3 i64)) (int add v0 v2))↵        (ret v3)))↵    (fn fn1 "double_val"↵      (sig (cc fast) (params i64) (rets i64))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 i64)) (int add v0 v0))↵        (ret v1)))↵    (fn fn2 "run_func_addr_globals"↵      (sig (cc fast) (params i64) (rets i64))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 ptr)) (data.addr data1))↵        (inst (res (v2 i64)) (load i64 v1 +0 natural))↵        (inst (res (v3 i64)) (int add v2 v0))↵        (inst (res) (store v1 +0 v3 natural))↵        (inst (res (v4 i64)) (load i64 v1 +0 natural))↵        (inst (res (v5 ptr)) (func.addr fn0))↵        (inst (res (v6 ptr)) (func.addr fn1))↵        (inst (res (v7 i64)) (const (i64 +0)))↵        (inst (res (v8 i8)) (cmp ne v5 v6))↵        (inst (res (v9 i8)) (cmp eq v5 v5))↵        (inst (res (v10 i8)) (bit and v8 v9))↵        (inst (res (v11 i64)) (call.indirect (sig (cc fast) (params i64) (rets i64)) v5 v4))↵        (inst (res (v12 i64)) (call.indirect (sig (cc fast) (params i64) (rets i64)) v6 v11))↵        (inst (res (v13 ptr)) (data.addr data2))↵        (inst (res (v14 i64)) (load i64 v13 +0 natural))↵        (inst (res (v15 i64)) (int add v14 v12))↵        (inst (res) (store v13 +0 v15 natural))↵        (inst (res (v16 i64)) (load i64 v13 +0 natural))↵        (inst (res (v17 i64)) (convert zext v10 i64))↵        (inst (res (v18 i64)) (int add v16 v17))↵        (inst (res (v19 i64)) (int add v18 v7))↵        (ret v19)))))»
+}
+
+@ public
+fn i128_fixture() → string {
+    return «(lir (schema 1) (name "i128_ops")↵  (entries↵    (entry export "i128_arith" fn0)↵    (entry export "i128_ovf_sat" fn1)↵    (entry export "i128_bits_cmp_conv" fn2))↵  (functions↵    (fn fn0 "i128_arith"↵      (sig (cc fast) (params i128 i128) (rets i128))↵      (slots↵        (slot s0 local (size 16) (align 16)))↵      (block bb0 (params (v0 i128) (v1 i128))↵        (inst (res (v2 ptr)) (stack.addr s0))↵        (inst (res (v3 i128)) (int add v0 v1))↵        (inst (res) (store v2 +0 v3 natural))↵        (inst (res (v4 i128)) (load i128 v2 +0 natural))↵        (inst (res (v5 i128)) (int sub v4 v1))↵        (inst (res (v6 i128)) (const (i128 +3)))↵        (inst (res (v7 i128)) (int mul v5 v6))↵        (inst (res (v8 i128)) (int sdiv.floor v7 v6))↵        (inst (res (v9 i128)) (int srem.floor v7 v6))↵        (inst (res (v10 i128)) (int add v8 v9))↵        (inst (res (v11 i128)) (int udiv v10 v6))↵        (inst (res (v12 i128)) (int urem v10 v6))↵        (inst (res (v13 i128)) (int add v11 v12))↵        (ret v13)))↵    (fn fn1 "i128_ovf_sat"↵      (sig (cc fast) (params i128 i128) (rets i128 i8))↵      (block bb0 (params (v0 i128) (v1 i128))↵        (inst (res (v2 i128) (v3 i8)) (int.ovf sadd.ovf v0 v1))↵        (inst (res (v4 i128) (v5 i8)) (int.ovf ssub.ovf v0 v1))↵        (inst (res (v6 i128) (v7 i8)) (int.ovf smul.ovf v0 v1))↵        (inst (res (v8 i128) (v9 i8)) (int.ovf uadd.ovf v0 v1))↵        (inst (res (v10 i128) (v11 i8)) (int.ovf usub.ovf v0 v1))↵        (inst (res (v12 i128) (v13 i8)) (int.ovf umul.ovf v0 v1))↵        (inst (res (v14 i128)) (int.sat sadd.sat v0 v1))↵        (inst (res (v15 i128)) (int.sat ssub.sat v0 v1))↵        (inst (res (v16 i128)) (int.sat uadd.sat v0 v1))↵        (inst (res (v17 i128)) (int.sat usub.sat v0 v1))↵        (inst (res (v18 i128)) (int add v2 v4))↵        (inst (res (v19 i128)) (int add v18 v6))↵        (inst (res (v20 i128)) (int add v19 v8))↵        (inst (res (v21 i128)) (int add v20 v10))↵        (inst (res (v22 i128)) (int add v21 v12))↵        (inst (res (v23 i128)) (int add v22 v14))↵        (inst (res (v24 i128)) (int add v23 v15))↵        (inst (res (v25 i128)) (int add v24 v16))↵        (inst (res (v26 i128)) (int add v25 v17))↵        (inst (res (v27 i8)) (bit or v3 v5))↵        (inst (res (v28 i8)) (bit or v27 v7))↵        (inst (res (v29 i8)) (bit or v28 v9))↵        (inst (res (v30 i8)) (bit or v29 v11))↵        (inst (res (v31 i8)) (bit or v30 v13))↵        (ret v26 v31)))↵    (fn fn2 "i128_bits_cmp_conv"↵      (sig (cc fast) (params i128 i128) (rets i128))↵      (block bb0 (params (v0 i128) (v1 i128))↵        (inst (res (v2 i128)) (const (i128 +65)))↵        (inst (res (v3 i128)) (bit and v0 v1))↵        (inst (res (v4 i128)) (bit or v0 v1))↵        (inst (res (v5 i128)) (bit xor v0 v1))↵        (inst (res (v6 i128)) (bitnot v0))↵        (inst (res (v7 i128)) (bit shl v0 v2))↵        (inst (res (v8 i128)) (bit lshr v1 v2))↵        (inst (res (v9 i128)) (bit ashr v0 v2))↵        (inst (res (v10 i8)) (cmp slt v0 v1))↵        (inst (res (v11 i128)) (select v10 v7 v8))↵        (inst (res (v12 i64)) (convert trunc v11 i64))↵        (inst (res (v13 i128)) (convert sext v12 i128))↵        (inst (res (v14 i128)) (convert zext v12 i128))↵        (inst (res (v15 i128)) (bit xor v3 v4))↵        (inst (res (v16 i128)) (bit xor v15 v5))↵        (inst (res (v17 i128)) (bit xor v16 v6))↵        (inst (res (v18 i128)) (bit xor v17 v9))↵        (inst (res (v19 i128)) (bit xor v18 v13))↵        (inst (res (v20 i128)) (bit xor v19 v14))↵        (ret v20)))))»
+}
+
+@ public
+fn i128_fixture_main(string lhs, string rhs, string expected_arith, string expected_bits) → string {
+    let string ending ← "(ret v20)))))"
+    let string appended ← «(ret v20)))↵      (fn fn3 "main" (sig (cc fast) (params) (rets i64)) (block bb0↵        (inst (res (v0 i128)) (const (i128 §)))↵        (inst (res (v1 i128)) (const (i128 §)))↵        (inst (res (v2 i128)) (call fn0 v0 v1))↵        (inst (res (v3 i128)) (call fn2 v0 v1))↵        (inst (res (v4 i128)) (const (i128 §)))↵        (inst (res (v5 i128)) (const (i128 §)))↵        (inst (res (v6 i8)) (cmp eq v2 v4))↵        (inst (res (v7 i8)) (cmp eq v3 v5))↵        (inst (res (v8 i8)) (bit and v6 v7))↵        (inst (res (v9 i64)) (const (i64 +0)))↵        (inst (res (v10 i64)) (const (i64 +1)))↵        (inst (res (v11 i64)) (select v8 v9 v10)) (ret v11)))))»(lhs, rhs, expected_arith, expected_bits)
+    return i128_fixture().replace("(entries", «(entries (entry main "main" fn3)»).replace(ending, appended)
+}
+
+@ public
+fn globals_fixture_main() → string {
+    let string appended ← «(ret v19)))↵      (fn fn3 "main" (sig (cc fast) (params) (rets i64)) (block bb0↵        (inst (res (v0 i64)) (const (i64 +5)))↵        (inst (res (v1 i64)) (call fn2 v0))↵        (inst (res (v2 i64)) (const (i64 +45)))↵        (inst (res (v3 i8)) (cmp eq v1 v2))↵        (inst (res (v4 i64)) (const (i64 +0)))↵        (inst (res (v5 i64)) (const (i64 +1)))↵        (inst (res (v6 i64)) (select v3 v4 v5)) (ret v6)))))»
+    return globals_fixture().replace("(entries", «(entries (entry main "main" fn3)»).replace("(ret v19)))))", appended)
+}
+
++++ faber test
+import from "./reg_wide_fixtures" let fixtures
+import from "./object"
+import from "./isa_lir" let lir
+import from "./reg_native" let native
+import from "norma:process"
+import from "norma:fs"
+
+test "differential_i128_ovf_and_traps_via_public_fixtures emission" {
+    for from [fixtures.globals_fixture(), fixtures.i128_fixture()] let payload {
+        for from ["x86_64", "aarch64"] let arch {
+            for from [false, true] let opt {
+                do {
+                    let list<signed> bytes ← object.emit_payload(payload, arch, opt, lir.default_display_tokens())
+                    assert bytes.length() ≻ 0
+                }
+                catch err { panic err }
+            }
+        }
+    }
+}
+
+test "differential_i128_ovf_and_traps_via_public_fixtures native arithmetic" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") coalesce ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") coalesce ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") coalesce ""
+    let string root ← process.read_env("ISA_REG_DIR") coalesce ""
+    assert arch.length() ≻ 0 and entry.length() ≻ 0 and runtime.length() ≻ 0 and root.length() ≻ 0
+    let inf a ← 0x0123456789abcdef1122334455667788
+    let inf b ← -0x00000001000000020000000300000004
+    let inf arith ← a / 3 + a % 3
+    let inf bits ← (∼a) ⊻ (a ⇒ 65)
+    let string wide ← fixtures.i128_fixture_main("+§"(a), "§"(b), "+§"(arith), "§"(bits))
+    for from [fixtures.globals_fixture_main(), wide] let payload {
+        for from [false, true] let opt {
+            do {
+                let string dir ← fs.create_temp_dir(root, "wide-fixture-")
+                let native.NativeResult result ← native.run_payload(payload, arch, opt, dir, entry, runtime)
+                if ¬ native.matches(result, 0, "", "") then panic "public fixture mismatch: § §"(result.status, result.stderr)
+            }
+            catch err { panic err }
+        }
+    }
+}

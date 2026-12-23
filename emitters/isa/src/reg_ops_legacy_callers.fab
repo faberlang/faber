@@ -1,0 +1,105 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Legacy foreign caller boundaries}
+The legacy vector and scalar-pair fixtures are invoked through C ABI-only
+adapters, with all test inputs and checks retained in generated LIR. The
+vector checks cover the same byte copy and sentinels, odd and even swaps,
+spilled arguments, and large frame. The scalar pair uses the original input
+and verifies both return values. The adapters only marshal values and call the
+generated entry points; they contain no assertions or test control.
+
++++ faber
+import from "./reg_ops_v128" let vector
+import from "./reg_ops_indirect" let indirect
+
+fn replace_required(string source, string before, string after, signed expected) → string ⇥ string {
+    if source.split(before).length() - 1 ≢ expected then throw "legacy caller source shape changed"
+
+    return source.replace(before, after)
+}
+
+@ public
+fn vector_callers() → string ⇥ string {
+    mut string payload ← vector.vector_program()
+    let string imports ← «(imports (import imp0 "legacy_copy" (sig (cc c) (params ptr ptr ptr) (rets))) (import imp1 "legacy_select" (sig (cc c) (params ptr ptr ptr i8 i64 ptr) (rets))) (import imp2 "legacy_spill" (sig (cc c) (params ptr ptr ptr ptr i32 ptr) (rets))) (import imp3 "legacy_frame" (sig (cc c) (params ptr ptr ptr) (rets))))»
+    payload ← replace_required(payload, "(entries", "§ (entries"(imports), 1)
+    payload ← replace_required(payload, "(inst (res) (call fn0 v0 v2))", "(inst (res (v900 ptr)) (func.addr fn0)) (inst (res) (call.import imp0 v900 v0 v2))", 1)
+    payload ← replace_required(payload, "(inst (res (v34 v128.i32) (v35 v128.i32)) (call fn1 v30 v31 v32 v33)) (inst (res) (store v0 32 v34 natural)) (inst (res) (store v0 48 v35 natural))", "(inst (res (v900 ptr)) (func.addr fn1)) (inst (res (v901 i64)) (const (i64 16))) (inst (res (v902 ptr)) (ptr.add v0 v901)) (inst (res (v903 i64)) (const (i64 32))) (inst (res (v904 ptr)) (ptr.add v0 v903)) (inst (res) (call.import imp1 v900 v0 v902 v32 v33 v904))", 3)
+    payload ← replace_required(payload, "(inst (res (v3 v128.i64)) (load v128.i64 v0 0 natural)) (inst (res (v4 v128.i64)) (call fn4 v3)) (inst (res) (store v0 16 v4 natural))", "(inst (res (v900 ptr)) (func.addr fn4)) (inst (res (v901 i64)) (const (i64 16))) (inst (res (v902 ptr)) (ptr.add v0 v901)) (inst (res) (call.import imp3 v900 v0 v902))", 1)
+    payload ← replace_required(payload, "(inst (res (v14 v128.f64)) (call fn3 v7 v7 v8 v9 v12 v7 v7 v7 v7 v10 v11)) (inst (res (v15 v128.f64)) (call fn3 v7 v7 v8 v9 v13 v7 v7 v7 v7 v10 v11)) (inst (res) (store v0 48 v14 natural)) (inst (res) (store v0 64 v15 natural))", "(inst (res (v900 ptr)) (func.addr fn3)) (inst (res (v901 i64)) (const (i64 16))) (inst (res (v902 ptr)) (ptr.add v0 v901)) (inst (res (v903 i64)) (const (i64 32))) (inst (res (v904 ptr)) (ptr.add v0 v903)) (inst (res (v905 i64)) (const (i64 48))) (inst (res (v906 ptr)) (ptr.add v0 v905)) (inst (res (v907 i64)) (const (i64 64))) (inst (res (v908 ptr)) (ptr.add v0 v907)) (inst (res) (call.import imp2 v900 v0 v902 v904 v12 v906)) (inst (res) (call.import imp2 v900 v0 v902 v904 v13 v908))", 1)
+    return payload
+}
+
+@ public
+fn pair_caller() → string ⇥ string {
+    mut string payload ← indirect.indirect_program()
+    payload ← replace_required(payload, "(entries", «(imports (import imp0 "legacy_pair" (sig (cc c) (params ptr ptr i64 i32 ptr) (rets)))) (entries», 1)
+    payload ← replace_required(payload, "(inst (res (v3 i64) (v4 i32)) (call fn1 v0 v1 v2))", "(inst (res (v90 ptr)) (func.addr fn1)) (inst (res (v91 ptr)) (stack.addr s0)) (inst (res (v92 i64)) (const (i64 64))) (inst (res (v93 ptr)) (ptr.add v91 v92)) (inst (res) (call.import imp0 v90 v0 v1 v2 v93)) (inst (res (v3 i64)) (load i64 v93 0 natural)) (inst (res (v4 i32)) (load i32 v93 8 natural))", 1)
+    return payload
+}
+
++++ faber test
+import from "./reg_ops_legacy_callers" let callers
+import from "./object"
+import from "./isa_lir" let lir
+import from "./reg_native" let native
+import from "norma:fs"
+import from "norma:process"
+
+fn required(string name) → string {
+    let string result ← process.read_env(name) coalesce ""
+    if result ≡ "" then panic "legacy caller test requires §"(name)
+    return result
+}
+
+fn check_objects(string payload) → void {
+    do {
+        for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+            for from [false, true] let optimized {
+                let list<signed> bytes ← object.emit_payload(payload, arch, optimized, lir.default_display_tokens())
+                assert bytes.length() ≻ 4
+            }
+        }
+    }
+    catch err { panic err }
+}
+
+fn check_native(string payload) → void {
+    let string arch ← required("ISA_REG_ARCH")
+    let string entry ← required("ISA_REG_ENTRY")
+    let string runtime ← required("ISA_REG_RUNTIME")
+    let string root ← required("ISA_REG_DIR")
+    let string helper ← required("ISA_REG_LEGACY_CALLERS")
+    for from [false, true] let optimized {
+        let string dir ← fs.create_temp_dir(root, "isa-legacy-callers-") ⊥ ""
+        if dir ≡ "" then panic "cannot create legacy caller scratch directory"
+        do {
+            let native.NativeResult result ← native.run_payload_with(payload, arch, optimized, dir, entry, runtime, [helper])
+            if result.status ≢ 0 then panic "legacy caller exited §: §"(result.status, result.stderr)
+            assert result.stdout ≡ ""
+            assert result.stderr ≡ ""
+        }
+        catch err { panic err }
+    }
+}
+
+test "legacy_foreign_callers_emit_both_target_objects" {
+    do {
+        check_objects(callers.vector_callers())
+        check_objects(callers.pair_caller())
+    }
+    catch err { panic err }
+}
+
+describe "native legacy foreign callers" {
+    test "v128_legacy_c_caller_all_paths" only_in "isa_native" {
+        do { check_native(callers.vector_callers()) }
+        catch err { panic err }
+    }
+    test "scalar_pair_legacy_c_caller" only_in "isa_native" {
+        do { check_native(callers.pair_caller()) }
+        catch err { panic err }
+    }
+}

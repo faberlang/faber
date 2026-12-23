@@ -1,0 +1,61 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Available capability checks}
+The plugin advertises LIR feature names and accepts two object architectures.
+This checks those advertisements, generates real objects for the FMA,
+atomic, vector and indirect-call programs on both architectures and refuses
+Wasm as an ISA object target. The Rust per-program LIR capability report and
+its Wasm feature-level verdict have no corresponding Faber API here; an
+unsupported architecture refusal does not establish that report's result.
+
++++ faber
+import from "./object"
+import from "./isa_lir" let lir
+import from "./protocol"
+import from "./reg_ops_atomic" let atomic
+import from "./reg_ops_fma" let fma
+import from "./reg_ops_v128" let vector
+import from "./reg_ops_indirect" let indirect
+
+@ public
+fn verify_targets() → void ⇥ string {
+    let string advertised ← protocol.capabilities_json()
+
+    for from ["atomics-v1", "float-32-v1", "float-64-v1", "fma-v1", "func-addr-v1", "multi-return-v1", "simd-128-v1"] let feature {
+        if ¬ advertised.contains(«"§"»(feature)) then throw "missing advertised feature §"(feature)
+    }
+
+    let list<string> programs ← [fma.fma_matrix(), atomic.atomic_matrix(), vector.vector_program(), indirect.indirect_foreign_program("all")]
+
+    for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+        if ¬ object.supports_arch(arch) then throw "missing architecture §"(arch)
+
+        for from programs let program {
+            let list<signed> bytes ← object.emit_payload(program, arch, true, lir.default_display_tokens())
+
+            if bytes.length() ≼ 4 then throw "empty object for §"(arch)
+        }
+    }
+
+    if object.supports_arch("wasm32") then throw "unexpected wasm object target"
+
+    for from programs let program {
+        do {
+            let _ ? ← object.emit_payload(program, "wasm32", true, lir.default_display_tokens())
+            throw "wasm object target accepted"
+        }
+        catch err {
+            if ¬ err.contains("unsupported `--arch`") then throw err
+        }
+    }
+}
+
++++ faber test
+import from "./reg_ops_capability" let caps
+
+test "isa_feature_advertisements_and_unsupported_wasm_target" {
+    do { caps.verify_targets() }
+    catch err { panic err }
+}

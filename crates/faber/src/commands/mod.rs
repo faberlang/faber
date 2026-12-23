@@ -879,6 +879,10 @@ fn dispatch(command: Command) {
         Command::Debug(args) => dispatch_debug_command(args.command),
         Command::Ir(args) => ir_export::cmd_ir(&args),
         Command::Emit(args) => {
+            if args.asm && args.target != "isa" {
+                eprintln!("error: `--asm` requires `--target isa`");
+                exit_status::exit_usage();
+            }
             let ir_cache_mode = Some(package::ir_cache_control::resolve_cache_mode(
                 args.no_ir_cache,
             ));

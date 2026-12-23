@@ -1,0 +1,64 @@
++++ toml
+locale = "en"
+
++++ latex explain
+These fixtures preserve the original edge cases for signed remainder and
+division at the minimum integer and negative one, unsigned division by zero,
+and an eight-bit shift whose count equals the width. The successful cases
+compare returned bits; the two failing programs must report distinct overflow
+and division diagnostics. Tests emit both architectures and run both native
+optimization levels when supplied the native regression environment.
+
++++ faber
+import from "./reg_diff_common" let common
+
+@ public
+fn remainder() → string {
+    return common.binary_checks("srem_min_neg1", "int", "srem.floor", "i64", [[-9223372036854775808, -1, 0]])
+}
+
+@ public
+fn division_overflow() → string {
+    return common.binary_checks("sdiv_min_neg1", "int", "sdiv.floor", "i64", [[-9223372036854775808, -1, 0]])
+}
+
+@ public
+fn division_zero() → string {
+    return common.binary_checks("udiv_zero", "int", "udiv", "i64", [[42, 0, 0]])
+}
+
+@ public
+fn narrow_shift() → string {
+    return common.binary_checks("shl_i8", "bit", "shl", "i8", [[1, 8, 1]])
+}
+
++++ faber test
+import from "./reg_diff_traps" let subject
+import from "./reg_diff_common" let common
+import from "./object"
+import from "./isa_lir" let lir
+
+describe "differential_div_traps_srem_min_neg1_and_narrow_shift_mask" {
+    test "emits all trap and shift cases on both targets and optimization levels" {
+        for from [subject.remainder(), subject.division_overflow(), subject.division_zero(), subject.narrow_shift()] let document {
+            for from ["arm64", "x86_64"] let arch {
+                for from [false, true] let optimized {
+                    do {
+                        let list<signed> bytes ← object.emit_payload(document, arch, optimized, lir.default_display_tokens())
+                        assert bytes.length() ≻ 4
+                    }
+                    catch err { panic err }
+                }
+            }
+        }
+    }
+    test "native executes exact return values and distinct trap diagnostics" only_in "isa_native" {
+        do {
+            common.check_native(subject.remainder(), "srem-min-neg1")
+            common.check_native(subject.narrow_shift(), "narrow-shift")
+            common.expect_native(subject.division_overflow(), "sdiv-overflow", 70, "error[ERR033]: integer overflow")
+            common.expect_native(subject.division_zero(), "udiv-zero", 70, "error[ERR032]: integer division failed")
+        }
+        catch err { panic err }
+    }
+}

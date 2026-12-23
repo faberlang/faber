@@ -1,0 +1,288 @@
++++ toml
+locale = "en"
+
++++ latex explain
+These regressions read the original scalar-int-ops LIR fixture, preserving its
+real function bodies and ABI. Generated entry blocks call those functions and
+compare returned bit patterns against independently specified expected values.
+Each check branches to a nonzero exit on mismatch. The same fixture is emitted
+for both architectures and both optimization settings, and canonical headers
+are compared with the legacy header. Native runs use the shared runner with a
+separate temporary directory per optimization setting.
+
++++ faber
+fn fixture_marker() → bool {
+    return true
+}
+
++++ faber test
+import from "./object"
+import from "./macho"
+import from "./isa_lir" let lir
+import from "./protocol"
+import from "./reg_native" let native
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+fn fixture() → string ⇥ string {
+    let string raw ← fs.read_file<string>("emitters/isa/tests/fixtures/scalar-int-ops.lir") ⊥ ""
+    return protocol.extract_lir_section(raw)
+}
+
+fn payload(string main_body) → string ⇥ string {
+    let string raw ← fixture()
+    let string prefix ← raw.slice(0, raw.length() - 2)
+    let string with_entry ← prefix.replace("(functions", "(entries (entry main \"main\" fn66)) (functions")
+    return with_entry + " (fn fn66 \"main\" (sig (cc fast) (params) (rets i32)) " + main_body + ") ))"
+}
+
+fn unary_checks(list<list<string>> rows) → string ⇥ string {
+    mut string blocks ← ""
+    mut signed i ← 0
+    for from rows let r {
+        let signed v ← i * 4
+        blocks ← blocks + "(block bb§ (inst (res (v§ §)) (const (§ §))) (inst (res (v§ §)) (call fn§ v§)) (inst (res (v§ §)) (const (§ §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))"(i, v, r[1], r[1], r[2], v + 1, r[3], r[0], v, v + 2, r[3], r[3], r[4], v + 3, v + 1, v + 2, v + 3, i + 1)
+        i ↑
+    }
+    let signed v ← i * 4
+    blocks ← blocks + "(block bb§ (inst (res (v§ i32)) (const (i32 0))) (ret v§)) (block bb999 (inst (res (v§ i32)) (const (i32 1))) (ret v§))"(i, v, v, v + 1, v + 1)
+    return payload(blocks)
+}
+
+fn binary_checks(list<list<string>> rows) → string ⇥ string {
+    mut string blocks ← ""
+    mut signed i ← 0
+    for from rows let r {
+        let signed v ← i * 5
+        blocks ← blocks + "(block bb§ (inst (res (v§ §)) (const (§ §))) (inst (res (v§ §)) (const (§ §))) (inst (res (v§ §)) (call fn§ v§ v§)) (inst (res (v§ §)) (const (§ §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))"(i, v, r[1], r[1], r[2], v + 1, r[1], r[1], r[3], v + 2, r[1], r[0], v, v + 1, v + 3, r[1], r[1], r[4], v + 4, v + 2, v + 3, v + 4, i + 1)
+        i ↑
+    }
+    let signed v ← i * 5
+    blocks ← blocks + "(block bb§ (inst (res (v§ i32)) (const (i32 0))) (ret v§)) (block bb999 (inst (res (v§ i32)) (const (i32 1))) (ret v§))"(i, v, v, v + 1, v + 1)
+    return payload(blocks)
+}
+
+fn overflow_checks(list<list<string>> rows) → string ⇥ string {
+    mut string blocks ← ""
+    mut signed i ← 0
+    for from rows let r {
+        let signed v ← i * 9
+        blocks ← blocks + "(block bb§ (inst (res (v§ §)) (const (§ §))) (inst (res (v§ §)) (const (§ §))) (inst (res (v§ §) (v§ i8)) (call fn§ v§ v§)) (inst (res (v§ §)) (const (§ §))) (inst (res (v§ i8)) (const (i8 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (inst (res (v§ i8)) (cmp eq v§ v§)) (inst (res (v§ i8)) (bit and v§ v§)) (br v§ (bb§) (bb999)))"(i, v, r[1], r[1], r[2], v + 1, r[1], r[1], r[3], v + 2, r[1], v + 3, r[0], v, v + 1, v + 4, r[1], r[1], r[4], v + 5, r[5], v + 6, v + 2, v + 4, v + 7, v + 3, v + 5, v + 8, v + 6, v + 7, v + 8, i + 1)
+        i ↑
+    }
+    let signed v ← i * 9
+    blocks ← blocks + "(block bb§ (inst (res (v§ i32)) (const (i32 0))) (ret v§)) (block bb999 (inst (res (v§ i32)) (const (i32 1))) (ret v§))"(i, v, v, v + 1, v + 1)
+    return payload(blocks)
+}
+
+fn float_checks(list<list<string>> rows) → string ⇥ string {
+    mut string blocks ← ""
+    mut signed i ← 0
+    for from rows let r {
+        let signed v ← i * 4
+        blocks ← blocks + "(block bb§ (inst (res (v§ §)) (call fn§)) (inst (res (v§ §)) (convert bitcast v§ §)) (inst (res (v§ §)) (const (§ §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))"(i, v, r[1], r[0], v + 1, r[2], v, r[2], v + 2, r[2], r[2], r[3], v + 3, v + 1, v + 2, v + 3, i + 1)
+        i ↑
+    }
+    let signed v ← i * 4
+    blocks ← blocks + "(block bb§ (inst (res (v§ i32)) (const (i32 0))) (ret v§)) (block bb999 (inst (res (v§ i32)) (const (i32 1))) (ret v§))"(i, v, v, v + 1, v + 1)
+    return payload(blocks)
+}
+
+fn cfg_checks() → string ⇥ string {
+    mut string blocks ← ""
+    mut signed i ← 0
+    for from [["100", "0", "300", "400", "927"], ["100", "200", "300", "400", "1127"], ["0", "200", "300", "400", "0"]] let r {
+        let signed v ← i * 7
+        blocks ← blocks + "(block bb§ (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i64)) (call fn65 v§ v§ v§ v§)) (inst (res (v§ i64)) (const (i64 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))"(i, v, r[0], v + 1, r[1], v + 2, r[2], v + 3, r[3], v + 4, v, v + 1, v + 2, v + 3, v + 5, r[4], v + 6, v + 4, v + 5, v + 6, i + 1)
+        i ↑
+    }
+    return payload(blocks + "(block bb3 (inst (res (v21 i32)) (const (i32 0))) (ret v21)) (block bb999 (inst (res (v22 i32)) (const (i32 1))) (ret v22))")
+}
+
+fn byte_assert(signed block, signed value, signed offset, signed expected) → string {
+    return "(inst (res (v§ i8)) (load i8 v1 § natural)) (inst (res (v§ i8)) (const (i8 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999))) (block bb§ "(value, offset, value + 1, expected, value + 2, value, value + 1, value + 2, block + 1, block + 1)
+}
+
+fn memory_checks() → string ⇥ string {
+    mut string code ← "(slots (slot s0 local (size 80) (align 16)) (slot s1 local (size 80) (align 16))) (block bb0 (inst (res (v0 ptr)) (stack.addr s0)) (inst (res (v1 ptr)) (stack.addr s1))"
+    mut signed v ← 2
+    for range 0 ‥ 80 let i {
+        let signed src ← 0xA0 + i % 53 - 256
+        code ← code + "(inst (res (v§ i8)) (const (i8 §))) (inst (res) (store v0 § v§ natural))"(v, src, i, v)
+        v ↑
+        code ← code + "(inst (res (v§ i8)) (const (i8 85))) (inst (res) (store v1 § v§ natural))"(v, i, v)
+        v ↑
+    }
+    let signed four ← v
+    code ← code + "(inst (res (v§ i64)) (const (i64 4))) (inst (res (v§ ptr)) (ptr.add v0 v§)) (inst (res (v§ ptr)) (ptr.add v1 v§))"(v, v + 1, v, v + 2, v)
+    v ← v + 3
+    code ← code + "(inst (res (v§ i64)) (const (i64 0))) (inst (res) (call fn50 v§ v§ v§))"(v, four + 2, four + 1, v)
+    v ↑
+    mut signed block ← 0
+    code ← code + byte_assert(block, v, 4, 85)
+    block ↑
+    v ← v + 3
+    code ← code + "(inst (res (v§ i64)) (const (i64 13))) (inst (res) (call fn50 v§ v§ v§))"(v, four + 2, four + 1, v)
+    v ↑
+    for range 3 … 17 let i {
+        let signed expected ← when i ≡ 3 or i ≡ 17 then 85 else 0xA0 + i % 53 - 256
+        code ← code + byte_assert(block, v, i, expected)
+        block ↑
+        v ← v + 3
+    }
+    let signed twenty ← v
+    code ← code + "(inst (res (v§ i64)) (const (i64 20))) (inst (res (v§ ptr)) (ptr.add v0 v§)) (inst (res (v§ ptr)) (ptr.add v1 v§)) (inst (res (v§ i32)) (const (i32 48))) (inst (res) (call fn51 v§ v§ v§))"(v, v + 1, v, v + 2, v, v + 3, v + 2, v + 1, v + 3)
+    v ← twenty + 4
+    for range 19 … 68 let i {
+        let signed expected ← when i ≡ 19 or i ≡ 68 then 85 else 0xA0 + i % 53 - 256
+        code ← code + byte_assert(block, v, i, expected)
+        block ↑
+        v ← v + 3
+    }
+    let signed eight ← v
+    code ← code + "(inst (res (v§ i64)) (const (i64 8))) (inst (res (v§ ptr)) (ptr.add v1 v§)) (inst (res (v§ i64)) (const (i64 0))) (inst (res) (call fn52 v§ v§))"(v, v + 1, v, v + 2, v + 1, v + 2)
+    v ← v + 3
+    code ← code + byte_assert(block, v, 8, 0xA0 + 8 - 256)
+    block ↑
+    v ← v + 3
+    code ← code + "(inst (res (v§ i64)) (const (i64 25))) (inst (res) (call fn52 v§ v§))"(v, eight + 1, v)
+    v ↑
+    for range 7 … 33 let i {
+        let signed expected ← when i ≡ 7 or i ≡ 33 then 0xA0 + i % 53 - 256 else 0
+        code ← code + byte_assert(block, v, i, expected)
+        block ↑
+        v ← v + 3
+    }
+    code ← code + "(inst (res (v§ i32)) (const (i32 0))) (ret v§)) (block bb999 (inst (res (v§ i32)) (const (i32 1))) (ret v§))"(v, v, v + 1, v + 1)
+    return payload(code)
+}
+
+fn run(string program, string name) → void ⇥ string {
+    let string arch ↤ (process.read_env("ISA_REG_ARCH")) ⊥ ""
+    let string entry ↤ (process.read_env("ISA_REG_ENTRY")) ⊥ ""
+    let string runtime ↤ (process.read_env("ISA_REG_RUNTIME")) ⊥ ""
+    let string root ↤ (process.read_env("ISA_REG_DIR")) ⊥ ""
+    if arch ≡ "" or entry ≡ "" or runtime ≡ "" or root ≡ "" then throw "native regression environment is missing"
+    for from [false, true] let optimized {
+        let string dir ← fs.create_temp_dir(root, "legacy-scalar-") ⊥ ""
+        let native.NativeResult result ← native.run_payload(program, arch, optimized, dir, entry, runtime)
+        if result.status ≢ 0 or result.stdout ≢ "" or result.stderr ≢ "" then throw "§ optimized=§: status § stdout § stderr §"(name, optimized, result.status, result.stdout, result.stderr)
+    }
+}
+
+fn emit(string program, string arch, bool optimized) → list<signed> ⇥ string {
+    return object.emit_payload(program, arch, optimized, lir.default_display_tokens())
+}
+
+describe "legacy scalar fixture" {
+    test "legacy and canonical payloads emit identical objects for both architectures" {
+        let string raw ← fixture() ⊥ ""
+        let string canonical ← raw.replace("(schema 1)", "(format 1) (requires (float-32-v1 float-64-v1 int-64-v1 int-div-v1 mul-ovf-64-v1 multi-return-v1 saturating-arith-v1))")
+        for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+            for from [false, true] let optimized {
+                let list<signed> a ← emit(raw, arch, optimized) ⊥ []
+                let list<signed> b ← emit(canonical, arch, optimized) ⊥ []
+                assert a.length() ≻ 0 and a.length() ≡ b.length()
+                for range 0 ‥ a.length() let i { assert a[i] ≡ b[i] }
+            }
+        }
+    }
+}
+
+test "legacy scalar division and saturation results" only_in "isa_native" {
+    let list<list<string>> rows ← [
+        ["0", "i8", "-7", "3", "-3"], ["1", "i8", "-7", "3", "2"], ["0", "i8", "7", "-3", "-3"], ["1", "i8", "7", "-3", "-2"], ["0", "i8", "-7", "-3", "2"], ["1", "i8", "-7", "-3", "-1"], ["0", "i8", "-6", "3", "-2"], ["1", "i8", "-6", "3", "0"], ["1", "i8", "-128", "-1", "0"],
+        ["2", "i16", "-7", "3", "-3"], ["3", "i16", "-7", "3", "2"], ["3", "i16", "-32768", "-1", "0"],
+        ["4", "i32", "-7", "3", "-3"], ["5", "i32", "-7", "3", "2"], ["4", "i32", "7", "-3", "-3"], ["5", "i32", "7", "-3", "-2"], ["4", "i32", "-7", "-3", "2"], ["5", "i32", "-7", "-3", "-1"], ["5", "i32", "-2147483648", "-1", "0"],
+        ["6", "i64", "-7", "3", "-3"], ["7", "i64", "-7", "3", "2"], ["6", "i64", "7", "-3", "-3"], ["7", "i64", "7", "-3", "-2"], ["6", "i64", "-7", "-3", "2"], ["7", "i64", "-7", "-3", "-1"], ["6", "i64", "0", "-3", "0"], ["7", "i64", "0", "-3", "0"], ["7", "i64", "-9223372036854775808", "-1", "0"],
+        ["8", "i8", "-1", "2", "127"], ["9", "i8", "-1", "2", "1"], ["10", "i16", "-1", "3", "21845"], ["11", "i16", "-1", "4", "3"], ["12", "i32", "-1", "3", "1431655765"], ["13", "i32", "-1", "10", "5"], ["14", "i64", "-1", "3", "6148914691236517205"], ["15", "i64", "-9223372036854775807", "2", "1"],
+        ["32", "i8", "100", "50", "127"], ["32", "i8", "-100", "-50", "-128"], ["33", "i8", "-100", "50", "-128"], ["33", "i8", "100", "-50", "127"], ["34", "i8", "-56", "100", "-1"], ["35", "i8", "10", "50", "0"], ["35", "i8", "50", "10", "40"],
+        ["36", "i16", "30000", "10000", "32767"], ["37", "i16", "-30000", "10000", "-32768"], ["38", "i16", "-5536", "10000", "-1"], ["39", "i16", "5", "100", "0"],
+        ["40", "i32", "2147483647", "10", "2147483647"], ["40", "i32", "-2147483648", "-10", "-2147483648"], ["41", "i32", "2147483647", "-10", "2147483647"], ["41", "i32", "-2147483648", "10", "-2147483648"], ["42", "i32", "-1", "1", "-1"], ["43", "i32", "0", "1", "0"],
+        ["44", "i64", "9223372036854775807", "1", "9223372036854775807"], ["44", "i64", "-9223372036854775808", "-1", "-9223372036854775808"], ["44", "i64", "100", "-40", "60"], ["45", "i64", "9223372036854775807", "-1", "9223372036854775807"], ["45", "i64", "-9223372036854775808", "1", "-9223372036854775808"], ["45", "i64", "100", "40", "60"], ["46", "i64", "-1", "1", "-1"], ["46", "i64", "10", "20", "30"], ["47", "i64", "0", "1", "0"], ["47", "i64", "50", "12", "38"],
+        ["48", "i64", "-5", "3", "13"], ["48", "i64", "0", "3", "777"], ["48", "i64", "42", "7", "27"], ["48", "i64", "5000000000", "5", "35"], ["48", "i64", "12345", "1", "100"]
+    ]
+    do { run(binary_checks(rows), "division saturation switches") }
+    catch err { panic err }
+}
+
+test "legacy scalar narrow switches" only_in "isa_native" {
+    do { run(unary_checks([["49", "i8", "-1", "i32", "11"], ["49", "i8", "-128", "i32", "22"], ["49", "i8", "127", "i32", "33"], ["49", "i8", "0", "i32", "44"], ["53", "i64", "1311768467463790320", "i64", "1311768467463790320"]]), "switch and fences") }
+    catch err { panic err }
+}
+
+test "legacy scalar overflow result and flag pairs" only_in "isa_native" {
+    let list<list<string>> rows ← [
+        ["16", "i32", "1000", "-2000", "-2000000", "0"], ["16", "i32", "-2147483648", "-1", "-2147483648", "1"], ["17", "i32", "65536", "65536", "0", "1"], ["17", "i32", "65535", "65536", "-65536", "0"],
+        ["18", "i64", "1000000000", "-2000000000", "-2000000000000000000", "0"], ["18", "i64", "-9223372036854775808", "-1", "-9223372036854775808", "1"], ["18", "i64", "9223372036854775807", "2", "-2", "1"], ["19", "i64", "4294967296", "4294967296", "0", "1"], ["19", "i64", "4294967295", "4294967296", "-4294967296", "0"],
+        ["20", "i8", "127", "1", "-128", "1"], ["20", "i8", "50", "70", "120", "0"], ["21", "i8", "-128", "1", "127", "1"], ["22", "i8", "20", "10", "-56", "1"], ["23", "i8", "-1", "1", "0", "1"], ["24", "i8", "0", "1", "-1", "1"], ["25", "i8", "-56", "2", "-112", "1"],
+        ["26", "i16", "32767", "1", "-32768", "1"], ["27", "i16", "-32768", "1", "32767", "1"], ["28", "i16", "300", "200", "-5536", "1"], ["29", "i16", "-1", "1", "0", "1"], ["30", "i16", "0", "1", "-1", "1"], ["31", "i16", "-1", "-1", "1", "1"]
+    ]
+    do { run(overflow_checks(rows), "overflow result and flags") }
+    catch err { panic err }
+}
+
+test "legacy scalar division traps" only_in "isa_native" {
+    let list<list<string>> rows ← [["0", "i8", "-128", "-1", "integer overflow"], ["0", "i8", "7", "0", "integer division failed"], ["1", "i8", "7", "0", "integer division failed"], ["2", "i16", "-32768", "-1", "integer overflow"], ["4", "i32", "-2147483648", "-1", "integer overflow"], ["4", "i32", "1", "0", "integer division failed"], ["6", "i64", "-9223372036854775808", "-1", "integer overflow"], ["6", "i64", "1", "0", "integer division failed"], ["7", "i64", "1", "0", "integer division failed"], ["14", "i64", "42", "0", "integer division failed"], ["13", "i32", "42", "0", "integer division failed"]]
+    let string arch ↤ (process.read_env("ISA_REG_ARCH")) ⊥ ""
+    let string entry ↤ (process.read_env("ISA_REG_ENTRY")) ⊥ ""
+    let string runtime ↤ (process.read_env("ISA_REG_RUNTIME")) ⊥ ""
+    let string root ↤ (process.read_env("ISA_REG_DIR")) ⊥ ""
+    assert arch ≢ "" and entry ≢ "" and runtime ≢ "" and root ≢ ""
+    for from rows let r {
+        let string body ← "(block bb0 (inst (res (v0 §)) (const (§ §))) (inst (res (v1 §)) (const (§ §))) (inst (res (v2 §)) (call fn§ v0 v1)) (inst (res (v3 i32)) (const (i32 0))) (ret v3))"(r[1], r[1], r[2], r[1], r[1], r[3], r[1], r[0])
+        do {
+            let string program ← payload(body)
+            for from [false, true] let optimized {
+                let string dir ← fs.create_temp_dir(root, "legacy-trap-")
+                let native.NativeResult result ← native.run_payload(program, arch, optimized, dir, entry, runtime)
+                if result.status ≢ 70 or result.stdout ≢ "" or ¬ result.stderr.contains(r[4]) then panic "fn§ optimized=§ status § stderr §"(r[0], optimized, result.status, result.stderr)
+            }
+        }
+        catch err { panic err }
+    }
+}
+
+test "legacy float constants and live-in control flow" only_in "isa_native" {
+    let list<list<string>> rows ← [["54", "f64", "i64", "9218868437227405312"], ["55", "f64", "i64", "-4503599627370496"], ["56", "f64", "i64", "9221120237041090851"], ["57", "f32", "i32", "-8388608"], ["58", "f32", "i32", "2143289344"], ["59", "f64", "i64", "-4616189618054758400"], ["60", "f64", "i64", "-4610560118520545280"], ["61", "f64", "i64", "-9223372036854775808"], ["62", "f64", "i64", "-2251799813684138"], ["63", "f32", "i32", "-4194304"]]
+    do {
+        run(float_checks(rows), "float constants")
+        run(cfg_checks(), "out-of-order CFG")
+    }
+    catch err { panic err }
+}
+
+test "legacy scalar memory copy and zero boundaries" only_in "isa_native" {
+    do { run(memory_checks(), "memory copy and zero") }
+    catch err { panic err }
+}
+
+test "legacy scalar disassembly instruction matrix" only_in "isa_native" {
+    let string root ↤ (process.read_env("ISA_REG_DIR")) ⊥ ""
+    assert root ≢ ""
+    do {
+        let _ found ← process.capture(["which", "llvm-objdump"])
+        let signed found_status ↤ (value.get(found, "status")) ⊥ -1
+        if found_status ≡ 0 {
+        let string raw ← fixture()
+        for from ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"] let arch {
+            for from [false, true] let optimized {
+                let string dir ← fs.create_temp_dir(root, "legacy-objdump-")
+                let string path ← dir + "/fixture.o"
+                let list<signed> bytes ← emit(raw, arch, optimized)
+                fs.write_bytes(path, macho.to_b8_list(bytes))
+                let _ result ← process.capture(["llvm-objdump", "-dr", path])
+                let signed status ↤ (value.get(result, "status")) ⊥ -1
+                let string out ↤ (value.get(result, "stdout")) ⊥ ""
+                assert status ≡ 0
+                let list<string> needles ← when arch ≡ "aarch64-apple-darwin" then ["sdiv", "udiv", "msub", "smulh", "umulh", "dmb\tishld", "dmb\tish\n", "ARM64_RELOC_BRANCH26\t___faber_rt_v1_trap_kind_site"] else ["idiv", "div", "mul", "cqto", "cltd", "rep", "movsb", "stosb", "mfence", "R_X86_64_PLT32\t__faber_rt_v1_trap_kind_site-0x4"]
+                for from needles let needle {
+                    if ¬ out.contains(needle) then panic "missing disassembly § on § optimized=§"(needle, arch, optimized)
+                }
+            }
+        }
+        }
+    }
+    catch err { panic "legacy disassembly check failed" }
+}

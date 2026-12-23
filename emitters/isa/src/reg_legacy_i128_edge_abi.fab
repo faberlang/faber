@@ -1,0 +1,113 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Legacy wide overflow out parameters}
+The edge fixture exports six overflow operations through out pointers. A
+separately compiled C ABI-only adapter invokes those exact exports; Faber
+constructs the original boundary vectors and independently computes both the
+wrapped value and overflow flag using unbounded arithmetic. LIR checks the
+returned bytes and flag, including a deliberately incorrect expected result.
+
++++ faber
+import from "./reg_legacy_i128_abi" let core
+
+@ public
+class Edge {
+    let signed op
+    let inf a
+    let inf b
+}
+
+@ public
+fn vectors() → list<Edge> {
+    let inf max ← 170141183460469231731687303715884105727
+    let inf min ← -170141183460469231731687303715884105728
+    let inf base ← 18446744073709551616
+    let inf low ← 18446744073709551615
+    return [Edge { op ← 0, a ← max, b ← 1 }, Edge { op ← 0, a ← min, b ← -1 }, Edge { op ← 0, a ← base, b ← -1 }, Edge { op ← 1, a ← min, b ← 1 }, Edge { op ← 1, a ← max, b ← -1 }, Edge { op ← 1, a ← 0, b ← base }, Edge { op ← 3, a ← -1, b ← 1 }, Edge { op ← 3, a ← low, b ← 1 }, Edge { op ← 4, a ← 0, b ← 1 }, Edge { op ← 4, a ← base, b ← 1 }, Edge { op ← 2, a ← min, b ← -1 }, Edge { op ← 2, a ← min, b ← 1 }, Edge { op ← 2, a ← min, b ← 0 }, Edge { op ← 2, a ← -9223372036854775808, b ← base }, Edge { op ← 2, a ← -9223372036854775808, b ← -base }, Edge { op ← 2, a ← -1, b ← -1 }, Edge { op ← 2, a ← max, b ← 2 }, Edge { op ← 2, a ← -2, b ← -3 }, Edge { op ← 2, a ← 9223372036854775807, b ← -base }, Edge { op ← 5, a ← base, b ← base }, Edge { op ← 5, a ← low, b ← base }, Edge { op ← 5, a ← -1, b ← 1 }, Edge { op ← 5, a ← -1, b ← 2 }]
+}
+
+fn exact(Edge row) → inf {
+    let inf modulus ← 340282366920938463463374607431768211456
+    let inf a ← when row.op ≽ 3 then row.a % modulus else row.a
+    let inf b ← when row.op ≽ 3 then row.b % modulus else row.b
+
+    if row.op ≡ 0 or row.op ≡ 3 {
+        return a + b
+    }
+
+    if row.op ≡ 1 or row.op ≡ 4 {
+        return a - b
+    }
+
+    return a * b
+}
+
+fn overflow(Edge row, inf n) → signed {
+    if row.op ≽ 3 {
+        if n ≺ 0 or n ≽ 340282366920938463463374607431768211456 {
+            return 1
+        }
+
+        return 0
+    }
+
+    if n ≺ -170141183460469231731687303715884105728 or n ≻ 170141183460469231731687303715884105727 {
+        return 1
+    }
+
+    return 0
+}
+
+@ public
+fn driver(Edge row, bool corrupt_expected) → string {
+    let inf modulus ← 340282366920938463463374607431768211456
+    let inf base ← 18446744073709551616
+    let signed alo ← core.word(row.a)
+    let signed ahi ← core.word((row.a % modulus) / base)
+    let signed blo ← core.word(row.b)
+    let signed bhi ← core.word((row.b % modulus) / base)
+    let inf computed ← exact(row)
+    let inf expected ← when corrupt_expected then core.wrap(computed + 1) else core.wrap(computed)
+    let signed flag ← overflow(row, computed)
+    return «(lir (schema 1) (name "legacy_i128_edge_c_callers")↵  (imports (import imp0 "legacy_i128_edge_overflow" (sig (cc c) (params i32 i64 i64 i64 i64 ptr ptr) (rets))))↵  (entries (entry main "main" fn0))↵  (functions (fn fn0 "main" (sig (cc fast) (params) (rets i32))↵    (slots (slot s0 local (size 16) (align 16)) (slot s1 local (size 1) (align 1)))↵    (block bb0↵      (inst (res (v0 ptr)) (stack.addr s0)) (inst (res (v1 ptr)) (stack.addr s1))↵      (inst (res (v2 i32)) (const (i32 §)))↵      (inst (res (v3 i64)) (const (i64 §))) (inst (res (v4 i64)) (const (i64 §)))↵      (inst (res (v5 i64)) (const (i64 §))) (inst (res (v6 i64)) (const (i64 §)))↵      (inst (res (v7 i8)) (const (i8 -1))) (inst (res) (store v1 +0 v7 natural))↵      (inst (res) (call.import imp0 v2 v3 v4 v5 v6 v0 v1))↵      (inst (res (v8 i128)) (load i128 v0 +0 natural))↵      (inst (res (v9 i128)) (const (i128 §))) (inst (res (v10 i8)) (cmp eq v8 v9))↵      (inst (res (v11 i8)) (load i8 v1 +0 natural)) (inst (res (v12 i8)) (const (i8 §)))↵      (inst (res (v13 i8)) (cmp eq v11 v12)) (inst (res (v14 i8)) (bit and v10 v13))↵      (br v14 (bb1) (bb2)))↵    (block bb1 (inst (res (v15 i32)) (const (i32 +0))) (ret v15))↵    (block bb2 (inst (res (v16 i32)) (const (i32 +1))) (ret v16)))))»(row.op, alo, ahi, blo, bhi, expected, flag)
+}
+
++++ faber test
+import from "./reg_legacy_i128_edge_abi" let edge
+import from "./reg_native" let native
+import from "./object"
+import from "./macho"
+import from "./isa_lir" let lir
+import from "norma:process"
+import from "norma:fs"
+
+test "legacy C callers preserve all overflow out-parameter vectors" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") ↦ string ⊥ ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") ↦ string ⊥ ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") ↦ string ⊥ ""
+    let string root ← process.read_env("ISA_REG_DIR") ↦ string ⊥ ""
+    let string callers ← process.read_env("ISA_REG_I128_EDGE_CALLERS") ↦ string ⊥ ""
+    assert arch ≢ "" and entry ≢ "" and runtime ≢ "" and root ≢ "" and callers ≢ ""
+    do {
+        let string source ← fs.read_file<string>("emitters/isa/tests/fixtures/i128-edge-cases.lir")
+        let string payload ← source.replace("+++ sexp lir\n", "")
+        let list<edge.Edge> rows ← edge.vectors()
+        assert rows.length() ≡ 23
+        for from [false, true] let optimized {
+            let string fixture_dir ← fs.create_temp_dir(root, "legacy-i128-edge-fixture-")
+            let string fixture ← fs.join([fixture_dir, "fixture.o"])
+            fs.write_bytes(fixture, macho.to_b8_list(object.emit_payload(payload, arch, optimized, lir.default_display_tokens())))
+            for from rows let row {
+                let string dir ← fs.create_temp_dir(root, "legacy-i128-edge-")
+                let native.NativeResult result ← native.run_payload_with(edge.driver(row, false), arch, optimized, dir, entry, runtime, [fixture, callers])
+                if result.status ≢ 0 or result.stdout ≢ "" or result.stderr ≢ "" then panic "legacy i128 edge C ABI op § failed: § §"(row.op, result.status, result.stderr)
+            }
+            let string negative_dir ← fs.create_temp_dir(root, "legacy-i128-edge-negative-")
+            let native.NativeResult negative ← native.run_payload_with(edge.driver(rows[0], true), arch, optimized, negative_dir, entry, runtime, [fixture, callers])
+            if negative.status ≢ 1 or negative.stdout ≢ "" or negative.stderr ≢ "" then panic "legacy i128 edge negative control failed: § §"(negative.status, negative.stderr)
+        }
+    }
+    catch err { panic "legacy i128 edge C ABI setup failed: §"(err) }
+}

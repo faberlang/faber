@@ -588,6 +588,7 @@ pub(crate) fn emit(
             cache: false,
             package,
             emit_library,
+            asm: false,
             library_home,
             rational: preflight.rational,
             preflight_package: preflight.package,
@@ -620,6 +621,7 @@ fn emit_with_tests(
     library_home: Option<&Path>,
     package: bool,
     emit_library: bool,
+    asm: bool,
     with_tests: bool,
     locale: Option<&str>,
     cache_mode: Option<radix::program::ir_cache::CacheControlMode>,
@@ -627,6 +629,7 @@ fn emit_with_tests(
     let canonical = canonical_external_target(target);
     let air_library = emit_library && canonical == "stablehlo" && !package;
     let retain_package = should_retain_preflight_package(canonical, input, stdin, package);
+    let cache_mode = if asm { None } else { cache_mode };
     let deferred_preflight = match cache_mode {
         Some(radix::program::ir_cache::CacheControlMode::Enabled)
             if super::ir_cache_driver::is_v1_route_candidate(
@@ -676,6 +679,7 @@ fn emit_with_tests(
             cache: false,
             package,
             emit_library,
+            asm,
             library_home,
             rational: preflight.rational,
             preflight_package: preflight.package,
@@ -741,6 +745,7 @@ pub(crate) fn emit_cache(
             cache: true,
             package: false,
             emit_library: false,
+            asm: false,
             library_home,
             rational: preflight.rational,
             preflight_package: None,
@@ -775,6 +780,7 @@ pub(crate) fn emit_cache_with(
             cache: true,
             package: false,
             emit_library: false,
+            asm: false,
             library_home: None,
             rational: None,
             preflight_package: None,
@@ -802,6 +808,7 @@ struct EmitRequest<'a> {
     cache: bool,
     package: bool,
     emit_library: bool,
+    asm: bool,
     library_home: Option<&'a Path>,
     rational: Option<radix_codegen_shared::CodegenError>,
     preflight_package: Option<super::emitter_package::AnalyzedPreflightPackage>,
@@ -1040,6 +1047,7 @@ pub(crate) fn emit_with_requirements(
             cache: false,
             package: false,
             emit_library: false,
+            asm: false,
             library_home: None,
             rational: None,
             preflight_package: None,
@@ -1085,6 +1093,7 @@ fn emit_with_mode_checked(
             cache: false,
             package,
             emit_library: false,
+            asm: false,
             library_home,
             rational,
             preflight_package: None,
@@ -1545,6 +1554,7 @@ fn emit_with_artifact(
         cache,
         package,
         emit_library,
+        asm,
         library_home,
         rational,
         preflight_package,
@@ -1558,6 +1568,12 @@ fn emit_with_artifact(
         destination,
     } = request;
     let target = canonical_external_target(target);
+    if asm && (target != "isa" || build_dir.is_some() || cache || with_tests) {
+        return Err(Failure::new(
+            faber_cli::exit_status::USAGE,
+            "--asm requires ISA emission to stdout or a file",
+        ));
+    }
     let path = discover(target)
         .map_err(|message| Failure::new(faber_cli::exit_status::UNAVAILABLE, message))?;
     phase_counts::record_plugin_capability_probe();
@@ -2606,6 +2622,11 @@ fn emit_with_artifact(
             #[cfg(not(feature = "hir-fhir"))]
             let wasm_fragments = None;
             let emitter_options = faber_emitter_api::EmitterOptions {
+                output_format: if asm {
+                    faber_emitter_api::OutputFormat::Asm
+                } else {
+                    faber_emitter_api::OutputFormat::Default
+                },
                 library: emit_library && caps.supports_emit_library && build_dir.is_none(),
                 with_tests: negotiated_test.is_some(),
                 arch: host_isa_triple.clone(),
@@ -2647,6 +2668,9 @@ fn emit_with_artifact(
             }
         } else {
             let mut plugin_args: Vec<String> = vec![verb.to_owned()];
+            if asm {
+                plugin_args.push("--asm".to_owned());
+            }
             if let Some(triple) = &host_isa_triple {
                 plugin_args.push("--arch".to_owned());
                 plugin_args.push(triple.clone());
@@ -3083,6 +3107,9 @@ pub(crate) fn dispatch_emit(
         canonical_external_target(target),
     );
     validate::validate_emit_args(target, args);
+    if args.asm && (args.cache || args.out_dir.is_some() || args.with_tests || args.emit_library) {
+        refuse("`--asm` requires ISA emission to stdout or a file");
+    }
     let input = args.input.first().map(String::as_str).unwrap_or("-");
     let package = args.routing.package
         || Path::new(input).is_dir()
@@ -3157,6 +3184,7 @@ pub(crate) fn dispatch_emit(
         args.library.library_home.as_deref(),
         package,
         args.emit_library,
+        args.asm,
         args.with_tests,
         args.source.locale.as_deref(),
         cache_mode,
@@ -3355,6 +3383,7 @@ fn external_build_with_options(
             cache: false,
             package,
             emit_library: false,
+            asm: false,
             library_home,
             rational: preflight.rational,
             preflight_package: preflight.package,

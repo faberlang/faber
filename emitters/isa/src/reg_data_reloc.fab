@@ -1,0 +1,170 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Data relocation fixtures}
+The object writers must preserve relocations from writable data to both a local
+read-only object and a function. These matching Mach-O and ELF fixtures also
+include BSS storage. The verifier inspects section and relocation records;
+native execution checks the relocated values separately.
+
++++ faber
+import from "norma:fs"
+import from "norma:process"
+import from "./macho"
+import from "./elf"
+
+@ public
+fn macho_bytes() → list<b8> {
+    let list<signed> arm_words ← [0xd28009a0, 0xd65f03c0]
+    let list<signed> ro_bytes ← [0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11]
+    let list<signed> rw_bytes ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let list<macho.DefinedSym> syms ← [
+        macho.DefinedSym { name ← "_ret77", section ← macho.SectionKind.Text, offset ← 0, global ← true },
+        macho.DefinedSym { name ← "Lfaber_ro_val", section ← macho.SectionKind.Const, offset ← 0, global ← false },
+        macho.DefinedSym { name ← "_ptr_table", section ← macho.SectionKind.Data, offset ← 0, global ← true },
+        macho.DefinedSym { name ← "_bss_slot", section ← macho.SectionKind.Bss, offset ← 0, global ← true }
+    ]
+    let list<macho.DataReloc> relocs ← [macho.DataReloc { offset ← 0, symbol ← "Lfaber_ro_val" }, macho.DataReloc { offset ← 8, symbol ← "_ret77" }]
+    let macho.MachOInput input ← macho.MachOInput { text_words ← arm_words, const_data ← ro_bytes, const_align ← 16, rw_data ← rw_bytes, rw_data_align ← 16, bss_size ← 16, bss_align ← 16, defined ← syms, text_relocs ← [], data_relocs ← relocs }
+    return macho.to_b8_list(macho.emit_arm64_object(input))
+}
+
+@ public
+fn elf_bytes() → list<b8> {
+    let list<signed> code ← [0xb8, 0x4d, 0x00, 0x00, 0x00, 0xc3]
+    let list<signed> ro_bytes ← [0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11]
+    let list<signed> rw_bytes ← [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let list<elf.DefinedSym> syms ← [
+        elf.DefinedSym { name ← "ret77", section ← elf.SectionKind.Text, offset ← 0, size ← 6, global ← true },
+        elf.DefinedSym { name ← ".Lfaber_ro_val", section ← elf.SectionKind.Rodata, offset ← 0, size ← 8, global ← false },
+        elf.DefinedSym { name ← "ptr_table", section ← elf.SectionKind.Data, offset ← 0, size ← 16, global ← true },
+        elf.DefinedSym { name ← "bss_slot", section ← elf.SectionKind.Bss, offset ← 0, size ← 16, global ← true }
+    ]
+    let list<elf.TextReloc> relocs ← [elf.TextReloc { offset ← 0, symbol ← ".Lfaber_ro_val", kind ← elf.X86_64RelocKind.Abs64, addend ← 0 }, elf.TextReloc { offset ← 8, symbol ← "ret77", kind ← elf.X86_64RelocKind.Abs64, addend ← 0 }]
+    let elf.ElfInput input ← elf.ElfInput { text_bytes ← code, rodata ← ro_bytes, rodata_align ← 16, rw_data ← rw_bytes, rw_data_align ← 16, bss_size ← 16, bss_align ← 16, defined ← syms, text_relocs ← [], data_relocs ← relocs }
+    return macho.to_b8_list(elf.emit_x86_64_object(input))
+}
+
+@ public
+fn accessor_bytes(bool apple) → list<b8> {
+    if apple {
+        # adrp/add address pairs and ret; the linker resolves the symbols.
+        let list<signed> words ← [0x90000000, 0x91000000, 0xd65f03c0, 0x90000000, 0x91000000, 0xd65f03c0]
+        let list<macho.DefinedSym> syms ← [macho.DefinedSym { name ← "_get_ptr_table", section ← macho.SectionKind.Text, offset ← 0, global ← true }, macho.DefinedSym { name ← "_get_bss_slot", section ← macho.SectionKind.Text, offset ← 12, global ← true }]
+        let list<macho.TextReloc> relocs ← [macho.TextReloc { offset ← 0, symbol ← "_ptr_table", kind ← macho.Arm64RelocKind.Page21 }, macho.TextReloc { offset ← 4, symbol ← "_ptr_table", kind ← macho.Arm64RelocKind.PageOff12 }, macho.TextReloc { offset ← 12, symbol ← "_bss_slot", kind ← macho.Arm64RelocKind.Page21 }, macho.TextReloc { offset ← 16, symbol ← "_bss_slot", kind ← macho.Arm64RelocKind.PageOff12 }]
+        let macho.MachOInput input ← macho.MachOInput { text_words ← words, const_data ← [], const_align ← 1, rw_data ← [], rw_data_align ← 1, bss_size ← 0, bss_align ← 1, defined ← syms, text_relocs ← relocs, data_relocs ← [] }
+        return macho.to_b8_list(macho.emit_arm64_object(input))
+    }
+
+    # Two RIP-relative LEA instructions and returns; each displacement has a
+    # PC-relative relocation to the corresponding data symbol.
+    let list<signed> code ← [0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3, 0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3]
+    let list<elf.DefinedSym> syms ← [elf.DefinedSym { name ← "get_ptr_table", section ← elf.SectionKind.Text, offset ← 0, size ← 8, global ← true }, elf.DefinedSym { name ← "get_bss_slot", section ← elf.SectionKind.Text, offset ← 8, size ← 8, global ← true }]
+    let list<elf.TextReloc> relocs ← [elf.TextReloc { offset ← 3, symbol ← "ptr_table", kind ← elf.X86_64RelocKind.Pc32, addend ← -4 }, elf.TextReloc { offset ← 11, symbol ← "bss_slot", kind ← elf.X86_64RelocKind.Pc32, addend ← -4 }]
+    let elf.ElfInput input ← elf.ElfInput { text_bytes ← code, rodata ← [], rodata_align ← 1, rw_data ← [], rw_data_align ← 1, bss_size ← 0, bss_align ← 1, defined ← syms, text_relocs ← relocs, data_relocs ← [] }
+    return macho.to_b8_list(elf.emit_x86_64_object(input))
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.length() ≢ 2 and args.length() ≢ 4 then panic "usage: fsh reg_data_reloc.fab MACHO ELF [MACHO_ACCESSOR ELF_ACCESSOR]"
+
+    do {
+        fs.write_bytes(args[0], macho_bytes())
+        fs.write_bytes(args[1], elf_bytes())
+
+        if args.length() ≡ 4 {
+            fs.write_bytes(args[2], accessor_bytes(true))
+            fs.write_bytes(args[3], accessor_bytes(false))
+        }
+    }
+    catch err { panic "cannot write relocation objects" }
+}
+
++++ faber test
+import from "./reg_data_reloc" let fixtures
+import from "./reg_native" let native
+import from "norma:process"
+import from "norma:fs"
+
+describe "data relocation fixture" {
+    test "produces both object formats" {
+        let list<b8> mach ← fixtures.macho_bytes()
+        let list<b8> elf ← fixtures.elf_bytes()
+        assert mach.length() ≻ 4 and elf.length() ≻ 4
+        assert (mach[0] ↦ u8) ≡ 0xcf and (mach[1] ↦ u8) ≡ 0xfa
+        assert (elf[0] ↦ u8) ≡ 0x7f and (elf[1] ↦ u8) ≡ 0x45
+    }
+}
+
+test "data relocations and bss execute correctly" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") ↦ string ⊥ ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") ↦ string ⊥ ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") ↦ string ⊥ ""
+    let string root ← process.read_env("ISA_REG_DIR") ↦ string ⊥ ""
+    assert arch ≢ "" and entry ≢ "" and runtime ≢ "" and root ≢ ""
+    let string driver ← «(lir (schema 1) (name "data_reloc_check")
+      (imports (import imp0 "get_ptr_table" (sig (cc c) (params) (rets ptr)))
+               (import imp1 "get_bss_slot" (sig (cc c) (params) (rets ptr))))
+      (entries (entry main "main" fn0))
+      (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets i32))
+        (block bb0 (params (v0 ptr))
+          (inst (res (v1 ptr)) (call.import imp0))
+          (inst (res (v2 ptr)) (call.import imp1))
+          (inst (res (v3 ptr)) (load ptr v1 +0 natural))
+          (inst (res (v4 ptr)) (load ptr v1 +8 natural))
+          (inst (res (v5 i64)) (convert bitcast v1 i64))
+          (inst (res (v6 i64)) (convert bitcast v2 i64))
+          (inst (res (v7 i64)) (convert bitcast v3 i64))
+          (inst (res (v8 i64)) (const (i64 +15)))
+          (inst (res (v9 i64)) (bit and v5 v8))
+          (inst (res (v10 i64)) (bit and v6 v8))
+          (inst (res (v11 i64)) (bit and v7 v8))
+          (inst (res (v12 i64)) (const (i64 +0)))
+          (inst (res (v13 i8)) (cmp eq v9 v12))
+          (inst (res (v14 i8)) (cmp eq v10 v12))
+          (inst (res (v15 i8)) (cmp eq v11 v12))
+          (inst (res (v16 i64)) (load i64 v3 +0 natural))
+          (inst (res (v17 i64)) (const (i64 +1234605616436508552)))
+          (inst (res (v18 i8)) (cmp eq v16 v17))
+          (inst (res (v19 i64)) (call.indirect (sig (cc c) (params) (rets i64)) v4))
+          (inst (res (v20 i64)) (const (i64 +77)))
+          (inst (res (v21 i8)) (cmp eq v19 v20))
+          (inst (res (v22 i64)) (load i64 v2 +0 natural))
+          (inst (res (v23 i64)) (load i64 v2 +8 natural))
+          (inst (res (v24 i8)) (cmp eq v22 v12))
+          (inst (res (v25 i8)) (cmp eq v23 v12))
+          (inst (res (v26 i64)) (const (i64 +999)))
+          (inst (res) (store v2 +0 v26 natural))
+          (inst (res (v27 i64)) (load i64 v2 +0 natural))
+          (inst (res (v28 i8)) (cmp eq v27 v26))
+          (inst (res (v29 i8)) (bit and v13 v14))
+          (inst (res (v30 i8)) (bit and v15 v18))
+          (inst (res (v31 i8)) (bit and v21 v24))
+          (inst (res (v32 i8)) (bit and v25 v28))
+          (inst (res (v33 i8)) (bit and v29 v30))
+          (inst (res (v34 i8)) (bit and v31 v32))
+          (inst (res (v35 i8)) (bit and v33 v34))
+          (br v35 (bb1) (bb2)))
+        (block bb1 (inst (res (v36 i32)) (const (i32 +0))) (ret v36))
+        (block bb2 (inst (res (v37 i32)) (const (i32 +1))) (ret v37)))))»
+    do {
+        for from [false, true] let optimized {
+            let string dir ← fs.create_temp_dir(root, "data-reloc-")
+            let string data ← fs.join([dir, "data.o"])
+            let string accessors ← fs.join([dir, "accessors.o"])
+            let bool apple ← arch ≡ "aarch64-apple-darwin"
+            fs.write_bytes(data, when apple then fixtures.macho_bytes() else fixtures.elf_bytes())
+            fs.write_bytes(accessors, fixtures.accessor_bytes(apple))
+            let native.NativeResult result ← native.run_payload_with(driver, arch, optimized, dir, entry, runtime, [data, accessors])
+            if result.status ≢ 0 or result.stdout ≢ "" or result.stderr ≢ "" then panic "data relocation native result §: §"(result.status, result.stderr)
+            let string bad_dir ← fs.create_temp_dir(root, "data-reloc-negative-")
+            let string bad ← driver.replace("+1234605616436508552", "+1234605616436508553")
+            let native.NativeResult negative ← native.run_payload_with(bad, arch, optimized, bad_dir, entry, runtime, [data, accessors])
+            if negative.status ≢ 1 or negative.stdout ≢ "" or negative.stderr ≢ "" then panic "data relocation negative control §: §"(negative.status, negative.stderr)
+        }
+    }
+    catch err { panic "data relocation check failed: §"(err) }
+}

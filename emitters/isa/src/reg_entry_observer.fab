@@ -1,0 +1,146 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Native entry observer}
+The legacy entry contract requires a controlled arena pointer and exact display
+token slices. This test emits a child ISA object, renames only its public entry
+and display-token import, and links it with a second LIR-generated observer.
+The observer checks the pointer, each length, and every token byte before the
+wrapper accepts the child's return code. The ordinary compiler trampoline
+starts the wrapper; no test-specific C entry point is needed.
+
++++ faber
+import from "./object"
+import from "./macho"
+import from "./isa_lir" let lir
+import from "./reg_native" let native
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+class Guards {
+    mut signed block
+    mut signed val
+    mut string text
+}
+
+fn guard_eq(mut Guards guards, signed input, string ty, signed expected) → void {
+    let signed c ← guards.val
+    let signed test ← c + 1
+    guards.val ← guards.val + 2
+    guards.text ← guards.text + "(block bb§ (inst (res (v§ §)) (const (§ §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))\n"(guards.block, c, ty, ty, expected, test, input, c, test, guards.block + 1)
+    guards.block ↑
+}
+
+fn guard_pointer(mut Guards guards, signed input, bool null_expected) → void {
+    let signed raw ← guards.val
+    let signed zero ← raw + 1
+    let signed test ← raw + 2
+    guards.val ← guards.val + 3
+    let string op ← when null_expected then "eq" else "ne"
+    guards.text ← guards.text + "(block bb§ (inst (res (v§ i64)) (convert bitcast v§ i64)) (inst (res (v§ i64)) (const (i64 +0))) (inst (res (v§ i8)) (cmp § v§ v§)) (br v§ (bb§) (bb999)))\n"(guards.block, raw, input, zero, test, op, raw, zero, test, guards.block + 1)
+    guards.block ↑
+}
+
+fn guard_byte(mut Guards guards, signed pointer, signed offset, signed expected) → void {
+    let signed actual ← guards.val
+    let signed wanted ← actual + 1
+    let signed test ← actual + 2
+    guards.val ← guards.val + 3
+    guards.text ← guards.text + "(block bb§ (inst (res (v§ i8)) (load i8 v§ +§ natural)) (inst (res (v§ i8)) (const (i8 §))) (inst (res (v§ i8)) (cmp eq v§ v§)) (br v§ (bb§) (bb999)))\n"(guards.block, actual, pointer, offset, wanted, expected, test, actual, wanted, test, guards.block + 1)
+    guards.block ↑
+}
+
+@ public
+fn wrapper(list<string> tokens) → string {
+    mut Guards guards ← Guards { block ← 1, val ← 10, text ← "" }
+    guard_eq(mut guards, 9, "i64", 73)
+
+    for range 0 ‥ 4 let i {
+        let string token ← tokens[i]
+        let list<b8> bytes ↤ token
+        let signed pointer ← 1 + i * 2
+        guard_eq(mut guards, pointer + 1, "i64", bytes.length())
+        guard_pointer(mut guards, pointer, bytes.length() ≡ 0)
+
+        for range 0 ‥ bytes.length() let j {
+            let signed byte ↤ bytes[j] ↦ u8
+            let signed expected ← when byte ≻ 127 then byte - 256 else byte
+            guard_byte(mut guards, pointer, j, expected)
+        }
+    }
+
+    let string success ← "(block bb§ (inst (res (v§ ptr)) (data.addr data0)) (inst (res (v§ i64)) (const (i64 +1))) (inst (res) (store v§ +0 v§ natural)) (ret)) (block bb999 (ret))"(guards.block, guards.val, guards.val + 1, guards.val, guards.val + 1)
+    return «(lir (schema 1) (name "entry_observer")↵  (data (obj data0 "observed" (align 8) (readonly #false) (bytes 0 0 0 0 0 0 0 0)))↵  (entries (entry export "observe" fn0) (entry export "read_observed" fn1))↵  (functions↵    (fn fn0 "observe" (sig (cc c) (params ptr ptr i64 ptr i64 ptr i64 ptr i64) (rets))↵      (block bb0 (params (v0 ptr) (v1 ptr) (v2 i64) (v3 ptr) (v4 i64) (v5 ptr) (v6 i64) (v7 ptr) (v8 i64))↵        (inst (res (v9 i64)) (convert bitcast v0 i64)) (jmp (bb1)))↵      § §)↵    (fn fn1 "read_observed" (sig (cc c) (params) (rets i64))↵      (block bb0 (inst (res (v0 ptr)) (data.addr data0)) (inst (res (v1 i64)) (load i64 v0 +0 natural)) (ret v1)))))»(guards.text, success)
+}
+
+fn driver(signed expected_return) → string {
+    return «(lir (schema 1) (name "entry_observer_driver")↵  (imports (import imp0 "probe_entry" (sig (cc c) (params ptr) (rets i32)))↵           (import imp1 "read_observed" (sig (cc c) (params) (rets i64))))↵  (entries (entry main "main" fn0))↵  (functions↵    (fn fn0 "main" (sig (cc fast) (params ptr) (rets i32))↵      (block bb0 (params (v0 ptr))↵        (inst (res (v1 i64)) (const (i64 +73)))↵        (inst (res (v2 ptr)) (convert bitcast v1 ptr))↵        (inst (res (v3 i32)) (call.import imp0 v2))↵        (inst (res (v4 i32)) (const (i32 §)))↵        (inst (res (v5 i8)) (cmp eq v3 v4))↵        (inst (res (v7 i64)) (call.import imp1))↵        (inst (res (v8 i64)) (const (i64 +1)))↵        (inst (res (v9 i8)) (cmp eq v7 v8))↵        (inst (res (v10 i8)) (bit and v5 v9))↵        (br v10 (bb1) (bb2)))↵      (block bb1 (inst (res (v11 i32)) (const (i32 +0))) (ret v11))↵      (block bb2 (inst (res (v12 i32)) (const (i32 +1))) (ret v12)))))»(expected_return)
+}
+
+@ public
+fn run(string child, list<string> expected_tokens, lir.DisplayTokens tokens, signed expected_return, string arch, bool optimized, string dir, string entry, string runtime) → native.NativeResult ⇥ string {
+    let string raw_path ← fs.join([dir, "child.o"])
+    let string renamed_path ← fs.join([dir, "child-renamed.o"])
+    let string observer_path ← fs.join([dir, "observer.o"])
+    let list<signed> bytes ← object.emit_payload(child, arch, optimized, tokens)
+    let list<signed> observer_bytes ← object.emit_payload(wrapper(expected_tokens), arch, optimized, lir.default_display_tokens())
+
+    do {
+        fs.write_bytes(raw_path, macho.to_b8_list(bytes))
+        fs.write_bytes(observer_path, macho.to_b8_list(observer_bytes))
+    }
+    catch err {
+        throw "cannot write entry observer child"
+    }
+
+    let string prefix ← when arch ≡ "aarch64-apple-darwin" then "_" else ""
+    let list<string> args ← ["llvm-objcopy", "--redefine-sym=§__faber_program_entry_v1=§probe_entry"(prefix, prefix), "--redefine-sym=§__faber_clif_v1_set_display_tokens=§observe"(prefix, prefix), raw_path, renamed_path]
+
+    do {
+        let value result ← process.capture(args)
+        let signed status ↤ (value.get(result, "status")) ⊥ -1
+
+        if status ≢ 0 then throw "cannot rename entry observer symbols: §"(value.get(result, "stderr") ↦ string ⊥ "")
+    }
+    catch err {
+        throw "entry observer objcopy failed: §"(err)
+    }
+
+    return native.run_payload_with(driver(expected_return), arch, optimized, dir, entry, runtime, [renamed_path, observer_path])
+}
+
++++ faber test
+import from "./reg_entry_observer" let observer
+import from "./reg_native" let native
+import from "./isa_lir" let lir
+import from "norma:process"
+import from "norma:fs"
+
+test "controlled arena and display token slices" only_in "isa_native" {
+    let string arch ← process.read_env("ISA_REG_ARCH") ↦ string ⊥ ""
+    let string entry ← process.read_env("ISA_REG_ENTRY") ↦ string ⊥ ""
+    let string runtime ← process.read_env("ISA_REG_RUNTIME") ↦ string ⊥ ""
+    let string root ← process.read_env("ISA_REG_DIR") ↦ string ⊥ ""
+    assert arch ≢ "" and entry ≢ "" and runtime ≢ "" and root ≢ ""
+    let string arena ← «(lir (schema 1) (name "arena") (entries (entry main "main" fn0)) (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets i64)) (block bb0 (params (v0 ptr)) (inst (res (v1 i64)) (convert bitcast v0 i64)) (ret v1)))))»
+    let string token ← «(lir (schema 1) (name "tokens") (entries (entry main "main" fn0)) (functions (fn fn0 "main" (sig (cc fast) (params ptr) (rets i64)) (block bb0 (params (v0 ptr)) (inst (res (v1 i64)) (const (i64 +19))) (ret v1)))))»
+    let list<lir.DisplayTokens> cases ← [lir.default_display_tokens(), lir.DisplayTokens { true_tok ← "verum", false_tok ← "falsum", none_tok ← "nihil", tuple_tok ← "iuncta" }, lir.DisplayTokens { true_tok ← "真", false_tok ← "仮", none_tok ← "無", tuple_tok ← "組" }, lir.DisplayTokens { true_tok ← "", false_tok ← "f", none_tok ← "n", tuple_tok ← "t" }]
+    do {
+        for from [false, true] let optimized {
+            let string arena_dir ← fs.create_temp_dir(root, "entry-arena-")
+            let native.NativeResult arena_result ← observer.run(arena, ["true", "false", "none", "tuple"], cases[0], 73, arch, optimized, arena_dir, entry, runtime)
+            if arena_result.status ≢ 0 or arena_result.stdout ≢ "" or arena_result.stderr ≢ "" then panic "arena observer failed: § §"(arena_result.status, arena_result.stderr)
+            for from cases let tokens {
+                let string dir ← fs.create_temp_dir(root, "entry-tokens-")
+                let native.NativeResult result ← observer.run(token, [tokens.true_tok, tokens.false_tok, tokens.none_tok, tokens.tuple_tok], tokens, 19, arch, optimized, dir, entry, runtime)
+                if result.status ≢ 0 or result.stdout ≢ "" or result.stderr ≢ "" then panic "token observer failed: § §"(result.status, result.stderr)
+            }
+            let string bad_dir ← fs.create_temp_dir(root, "entry-observer-negative-")
+            let native.NativeResult bad ← observer.run(token, ["wrong", "false", "none", "tuple"], cases[0], 19, arch, optimized, bad_dir, entry, runtime)
+            if bad.status ≢ 1 or bad.stdout ≢ "" or bad.stderr ≢ "" then panic "observer negative control failed: § §"(bad.status, bad.stderr)
+        }
+    }
+    catch err { panic "entry observer failed: §"(err) }
+}
