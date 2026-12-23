@@ -2,8 +2,6 @@ version = 1
 cases_dir = "."
 embedded_only = true
 
-[targets.rust]
-
 [targets.clif]
 emit = "clif"
 extension = "o"

@@ -5,6 +5,8 @@ this directory is the suite that runs them (`corpus.toml`, `cases_dir = "."`).
 Each package directory is one case; its id is its path here
 (`clock/clock-routes`). Targets are chosen per invocation; the recipe tables in
 `corpus.toml` override the harness defaults for this suite.
+The Rust target uses the standard product recipe, which builds each package
+through `faber build -t rust`.
 
 Cases are embedded-only. They build against the Norma library and the runtime
 carried by the `faber` binary itself, so `FABER_LIBRARY_HOME` and
