@@ -33,6 +33,7 @@ fn decode_one(string prog) → program.Program {
 
 fn accepts_number(string number) → bool {
     let string program ← «(object ("n" (number §)))»(number)
+
     do {
         let list<kir.Envelope> envelopes ← kir.decode(wrap_program(program) ↦ list<b8>, limits())
         return envelopes.length() ≡ 1
