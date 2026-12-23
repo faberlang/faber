@@ -19,6 +19,12 @@ locale = "en"
 
 +++ faber
 class Item { let string name }
+type Label = string
+type AliasLabel = Label
+type ItemAlias = Item
+type AliasItem = ItemAlias
+type Number = signed
+type AliasNumber = Number
 main {
     let Item current ← Item { name ← "hello" }
     mut list<Item> items ← []
@@ -35,6 +41,25 @@ main {
     let signed n ← 3
     numbers.append(n)
     assert n ≡ 3
+    let AliasLabel text ← "alias"
+    mut list<AliasLabel> texts ← []
+    texts.append(text)
+    texts.append(text)
+    assert text ≡ "alias"
+    let AliasItem aliased ← Item { name ← "record" }
+    mut list<AliasItem> aliases ← []
+    aliases.append(aliased)
+    aliases.append(aliased)
+    mut map<AliasLabel, AliasItem> aliases_by_name ← empty
+    aliases_by_name[text] ← aliased
+    assert aliased.name ≡ "record"
+    assert text ≡ "alias"
+    let AliasItem moved ← Item { name ← "moved" }
+    aliases.append(own moved)
+    let AliasNumber number ← 7
+    mut list<AliasNumber> alias_numbers ← []
+    alias_numbers.append(number)
+    assert number ≡ 7
 }
 "#,
     )
@@ -55,6 +80,18 @@ main {
     assert!(code.contains(".push(l_consumed)"), "{code}");
     assert!(code.contains(", l_current.clone())"), "{code}");
     assert!(code.contains(".push(l_n)"), "{code}");
+    assert_eq!(code.matches(".push(l_text.clone())").count(), 2, "{code}");
+    assert_eq!(
+        code.matches(".push(l_aliased.clone())").count(),
+        2,
+        "{code}"
+    );
+    assert!(code.contains(".push(l_number)"), "{code}");
+    assert!(
+        code.contains(".insert(l_text.clone(), l_aliased.clone())"),
+        "{code}"
+    );
+    assert!(code.contains(".push(l_moved)"), "{code}");
     let binary = build_rust_document(&hir).expect("build emitted Rust");
     let path = dir.path().join("append");
     std::fs::write(&path, binary.bytes).expect("write binary");

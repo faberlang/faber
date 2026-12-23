@@ -2818,6 +2818,8 @@ pub(in crate::expr) fn tabula_insert_clones_owned_path(
         .binding_type(*def_id)
         .or(value.ty)
         .is_some_and(|ty| {
+            // `type_from_id` follows the entire alias chain before this
+            // ownership decision, including aliases of Copy types.
             matches!(
                 type_from_id(ty, emitter.types),
                 Type::Array(_)
