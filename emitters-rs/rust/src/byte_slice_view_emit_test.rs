@@ -1,0 +1,481 @@
+//! Emit pins for materializing owned `Vec<u8>` values from immutable
+//! byte-slice views (`ref list<b8>` / `ref bytes` and inferred-borrow
+//! `list<b8>` parameters, lowered to `&[u8]`).
+
+use crate::module::RustCodegen;
+use radix_codegen_shared::Codegen;
+use radix_hir::{
+    DefId, HirArgMarker, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirFunction,
+    HirId, HirItem, HirItemKind, HirLocal, HirLocalSize, HirModule, HirParam, HirParamMode,
+    HirStatement, HirStatementKind,
+};
+use radix_lexer::{Interner, Span};
+use radix_syntax::{CallablePosture, DoDiscipline};
+use radix_types::{
+    BitsWidth, FuncSig, ParamType, Primitive, SemanticMutability, SemanticParamMode, TypeId,
+    TypeTable,
+};
+use std::cell::Cell;
+
+struct Ids {
+    next: Cell<u32>,
+}
+
+impl Ids {
+    fn new() -> Self {
+        Self { next: Cell::new(1) }
+    }
+
+    fn hir(&self) -> HirId {
+        let id = self.next.get();
+        self.next.set(id + 1);
+        HirId(id)
+    }
+
+    fn def(&self) -> DefId {
+        let id = self.next.get();
+        self.next.set(id + 1);
+        DefId(id)
+    }
+}
+
+fn span() -> Span {
+    Span::new(0, 0)
+}
+
+fn expr(ids: &Ids, kind: HirExpressionKind, ty: TypeId) -> HirExpression {
+    HirExpression {
+        id: ids.hir(),
+        kind,
+        ty: Some(ty),
+        span: span(),
+    }
+}
+
+fn call_arg(arg_expr: HirExpression) -> HirCallArg {
+    HirCallArg {
+        name: None,
+        expr: arg_expr,
+        spread: false,
+        marker: None,
+        span: span(),
+    }
+}
+
+fn emit_module(module: &HirModule, types: &TypeTable, interner: &Interner) -> String {
+    let codegen = RustCodegen::new_with_types(module, interner, types);
+    codegen
+        .generate(module, types, interner)
+        .expect("emit Rust module")
+        .code
+}
+
+fn param(def_id: DefId, name: radix_lexer::Symbol, ty: TypeId, mode: HirParamMode) -> HirParam {
+    HirParam {
+        def_id,
+        name,
+        ty,
+        optional: false,
+        sponte: false,
+        mode,
+        default: None,
+        span: span(),
+    }
+}
+
+fn block(statements: Vec<HirStatement>, tail: Option<HirExpression>) -> HirBlock {
+    HirBlock {
+        statements,
+        expr: tail.map(Box::new),
+        span: span(),
+        discipline: DoDiscipline::default(),
+        breakable: None,
+        end: None,
+    }
+}
+
+fn func_item(
+    ids: &Ids,
+    def_id: DefId,
+    name: radix_lexer::Symbol,
+    params: Vec<HirParam>,
+    ret_ty: TypeId,
+    body: HirBlock,
+) -> HirItem {
+    HirItem {
+        annotations: Vec::new(),
+        id: ids.hir(),
+        def_id,
+        kind: HirItemKind::Function(Box::new(HirFunction {
+            name,
+            type_params: Vec::new(),
+            params,
+            cli_args: None,
+            ret_ty: Some(ret_ty),
+            err_ty: None,
+            body: Some(body),
+            posture: CallablePosture::default(),
+            is_async: false,
+            is_generator: false,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static: false,
+            is_arena: false,
+            is_kernel: false,
+            test: None,
+            field_walk_template: false,
+            field_walk_instance: false,
+        })),
+        span: span(),
+    }
+}
+
+fn func_sig(param_ty: TypeId, mode: SemanticParamMode, ret: TypeId) -> FuncSig {
+    FuncSig {
+        type_params: Vec::new(),
+        params: vec![ParamType {
+            ty: param_ty,
+            mode,
+            optional: false,
+            sponte: false,
+        }],
+        ret,
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+    }
+}
+
+fn sink_item(
+    ids: &Ids,
+    interner: &mut Interner,
+    list_b8: TypeId,
+    sink_def: DefId,
+    sink_name: radix_lexer::Symbol,
+) -> HirItem {
+    let sink_param_def = ids.def();
+    let sink_param_name = interner.intern("data");
+    func_item(
+        ids,
+        sink_def,
+        sink_name,
+        vec![param(
+            sink_param_def,
+            sink_param_name,
+            list_b8,
+            HirParamMode::Owned,
+        )],
+        list_b8,
+        block(
+            Vec::new(),
+            Some(expr(ids, HirExpressionKind::Path(sink_param_def), list_b8)),
+        ),
+    )
+}
+
+#[test]
+fn ref_list_b8_passed_assigned_and_returned_uses_to_vec() {
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let b8 = types.bits(BitsWidth::B8);
+    let list_b8 = types.array(b8);
+    let ref_list_b8 = types.reference(SemanticMutability::Immutable, list_b8);
+    let void_ty = types.primitive(Primitive::Void);
+
+    let sink_def = ids.def();
+    let sink_name = interner.intern("sink");
+    let sink_fn_ty = types.function(func_sig(list_b8, SemanticParamMode::Owned, list_b8));
+
+    // fn pass_ref(ref list<b8> view) -> list<b8> { return sink(view) }
+    let pass_ref_def = ids.def();
+    let pass_ref_name = interner.intern("pass_ref");
+    let view_def = ids.def();
+    let view_name = interner.intern("view");
+    let pass_ref_item = func_item(
+        &ids,
+        pass_ref_def,
+        pass_ref_name,
+        vec![param(view_def, view_name, ref_list_b8, HirParamMode::Ref)],
+        list_b8,
+        block(
+            Vec::new(),
+            Some(expr(
+                &ids,
+                HirExpressionKind::Call(
+                    Box::new(expr(&ids, HirExpressionKind::Path(sink_def), sink_fn_ty)),
+                    Vec::new(),
+                    vec![call_arg(expr(
+                        &ids,
+                        HirExpressionKind::Path(view_def),
+                        ref_list_b8,
+                    ))],
+                    None,
+                ),
+                list_b8,
+            )),
+        ),
+    );
+
+    // fn assign_ref(ref list<b8> view) -> list<b8> {
+    //     let copy list<b8> copied = copy view;
+    //     mut list<b8> out = [];
+    //     out = view;
+    //     return out
+    // }
+    let assign_ref_def = ids.def();
+    let assign_ref_name = interner.intern("assign_ref");
+    let assign_view_def = ids.def();
+    let assign_view_name = interner.intern("view");
+    let copied_def = ids.def();
+    let copied_name = interner.intern("copied");
+    let out_def = ids.def();
+    let out_name = interner.intern("out");
+    let assign_ref_item = func_item(
+        &ids,
+        assign_ref_def,
+        assign_ref_name,
+        vec![param(
+            assign_view_def,
+            assign_view_name,
+            ref_list_b8,
+            HirParamMode::Ref,
+        )],
+        list_b8,
+        block(
+            vec![
+                HirStatement {
+                    id: ids.hir(),
+                    kind: HirStatementKind::Local(HirLocal {
+                        def_id: copied_def,
+                        name: copied_name,
+                        ty: Some(list_b8),
+                        init: Some(expr(
+                            &ids,
+                            HirExpressionKind::Marked {
+                                marker: HirArgMarker::Copy,
+                                expr: Box::new(expr(
+                                    &ids,
+                                    HirExpressionKind::Path(assign_view_def),
+                                    ref_list_b8,
+                                )),
+                            },
+                            list_b8,
+                        )),
+                        mutable: false,
+                        is_await: false,
+                        runtime_provided: false,
+                        await_store: None,
+                        size: HirLocalSize::None,
+                    }),
+                    span: span(),
+                },
+                HirStatement {
+                    id: ids.hir(),
+                    kind: HirStatementKind::Local(HirLocal {
+                        def_id: out_def,
+                        name: out_name,
+                        ty: Some(list_b8),
+                        init: Some(expr(&ids, HirExpressionKind::Array(Vec::new()), list_b8)),
+                        mutable: true,
+                        is_await: false,
+                        runtime_provided: false,
+                        await_store: None,
+                        size: HirLocalSize::None,
+                    }),
+                    span: span(),
+                },
+                HirStatement {
+                    id: ids.hir(),
+                    kind: HirStatementKind::Expr(expr(
+                        &ids,
+                        HirExpressionKind::Assign(
+                            Box::new(expr(&ids, HirExpressionKind::Path(out_def), list_b8)),
+                            Box::new(expr(
+                                &ids,
+                                HirExpressionKind::Path(assign_view_def),
+                                ref_list_b8,
+                            )),
+                        ),
+                        void_ty,
+                    )),
+                    span: span(),
+                },
+            ],
+            Some(expr(&ids, HirExpressionKind::Path(out_def), list_b8)),
+        ),
+    );
+
+    // fn return_ref(ref list<b8> view) -> list<b8> { return view }
+    let return_ref_def = ids.def();
+    let return_ref_name = interner.intern("return_ref");
+    let return_view_def = ids.def();
+    let return_view_name = interner.intern("view");
+    let return_ref_item = func_item(
+        &ids,
+        return_ref_def,
+        return_ref_name,
+        vec![param(
+            return_view_def,
+            return_view_name,
+            ref_list_b8,
+            HirParamMode::Ref,
+        )],
+        list_b8,
+        block(
+            vec![HirStatement {
+                id: ids.hir(),
+                kind: HirStatementKind::Return(Some(expr(
+                    &ids,
+                    HirExpressionKind::Path(return_view_def),
+                    ref_list_b8,
+                ))),
+                span: span(),
+            }],
+            None,
+        ),
+    );
+
+    // fn from_ref_call(ref list<b8> src) -> list<b8> {
+    //     let list<b8> owned = get_view(src);
+    //     return owned
+    // }
+    let get_view_def = ids.def();
+    let get_view_name = interner.intern("get_view");
+    let get_view_fn_ty = types.function(func_sig(ref_list_b8, SemanticParamMode::Ref, ref_list_b8));
+    let gv_param_def = ids.def();
+    let gv_param_name = interner.intern("src");
+    let get_view_item = func_item(
+        &ids,
+        get_view_def,
+        get_view_name,
+        vec![param(
+            gv_param_def,
+            gv_param_name,
+            ref_list_b8,
+            HirParamMode::Ref,
+        )],
+        ref_list_b8,
+        block(
+            vec![HirStatement {
+                id: ids.hir(),
+                kind: HirStatementKind::Return(Some(expr(
+                    &ids,
+                    HirExpressionKind::Path(gv_param_def),
+                    ref_list_b8,
+                ))),
+                span: span(),
+            }],
+            None,
+        ),
+    );
+
+    let from_call_def = ids.def();
+    let from_call_name = interner.intern("from_ref_call");
+    let fc_param_def = ids.def();
+    let fc_param_name = interner.intern("src");
+    let owned_def = ids.def();
+    let owned_name = interner.intern("owned");
+    let from_call_item = func_item(
+        &ids,
+        from_call_def,
+        from_call_name,
+        vec![param(
+            fc_param_def,
+            fc_param_name,
+            ref_list_b8,
+            HirParamMode::Ref,
+        )],
+        list_b8,
+        block(
+            vec![HirStatement {
+                id: ids.hir(),
+                kind: HirStatementKind::Local(HirLocal {
+                    def_id: owned_def,
+                    name: owned_name,
+                    ty: Some(list_b8),
+                    init: Some(expr(
+                        &ids,
+                        HirExpressionKind::Call(
+                            Box::new(expr(
+                                &ids,
+                                HirExpressionKind::Path(get_view_def),
+                                get_view_fn_ty,
+                            )),
+                            Vec::new(),
+                            vec![call_arg(expr(
+                                &ids,
+                                HirExpressionKind::Path(fc_param_def),
+                                ref_list_b8,
+                            ))],
+                            None,
+                        ),
+                        ref_list_b8,
+                    )),
+                    mutable: false,
+                    is_await: false,
+                    runtime_provided: false,
+                    await_store: None,
+                    size: HirLocalSize::None,
+                }),
+                span: span(),
+            }],
+            Some(expr(&ids, HirExpressionKind::Path(owned_def), list_b8)),
+        ),
+    );
+
+    let module = HirModule {
+        items: vec![
+            sink_item(&ids, &mut interner, list_b8, sink_def, sink_name),
+            pass_ref_item,
+            assign_ref_item,
+            return_ref_item,
+            get_view_item,
+            from_call_item,
+        ],
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+
+    let rust = emit_module(&module, &types, &interner);
+
+    assert!(
+        rust.contains("fn pass_ref(p_view: &[u8]) -> Vec<u8>"),
+        "expected &[u8] signature for pass_ref:\n{rust}"
+    );
+    assert!(
+        rust.contains("sink((*p_view).to_vec())"),
+        "expected .to_vec() when passing ref list<b8> to owned list<b8>:\n{rust}"
+    );
+    assert!(
+        rust.contains(": Vec<u8> = (*p_view).to_vec();"),
+        "expected .to_vec() when copying ref list<b8> into owned list<b8>:\n{rust}"
+    );
+    assert!(
+        rust.contains("l_out = (*p_view).to_vec();"),
+        "expected .to_vec() when assigning ref list<b8> to owned list<b8>:\n{rust}"
+    );
+    assert!(
+        rust.contains("fn return_ref(p_view: &[u8]) -> Vec<u8> {\n    (*p_view).to_vec()\n}"),
+        "expected .to_vec() when returning ref list<b8> as owned list<b8>:\n{rust}"
+    );
+    assert!(
+        rust.contains("fn get_view(p_src: &[u8]) -> &[u8] {\n    &*p_src\n}"),
+        "expected &*p_src when returning ref list<b8> as ref list<b8>:\n{rust}"
+    );
+    assert!(
+        rust.contains("(*(get_view(&(*p_src)))).to_vec()"),
+        "expected .to_vec() when initializing owned list<b8> from call returning ref list<b8>:\n{rust}"
+    );
+    assert!(
+        !rust.contains("(*p_view).clone()") && !rust.contains("(*p_src).clone()"),
+        "must not emit .clone() on dereferenced &[u8] slice:\n{rust}"
+    );
+}

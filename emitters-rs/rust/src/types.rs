@@ -244,18 +244,28 @@ pub(super) fn reject_symbolic_int_type(
     )
 }
 
-/// Whether `payload` is a byte-list carrier whose immutable `ref` view lowers
-/// to `&[u8]` (allowing zero-copy `.bytes()` views over text as well as
-/// bounded and unbounded byte lists).
-pub(crate) fn is_byte_slice_view_payload(payload: TypeId, types: &TypeTable) -> bool {
+/// Whether `payload` is an unbounded byte-list carrier (`list<b8>` / `bytes`)
+/// whose immutable `ref` view lowers to `&[u8]` and materializes to `Vec<u8>`
+/// via `.to_vec()`.
+pub(crate) fn is_unbounded_byte_slice_payload(payload: TypeId, types: &TypeTable) -> bool {
     match resolve_alias_target(types, payload) {
-        Type::BoundedBytes { .. } | Type::Primitive(Primitive::Bytes) => true,
+        Type::Primitive(Primitive::Bytes) => true,
         Type::Array(element) => matches!(
             resolve_alias_target(types, *element),
             Type::Bits(radix_types::BitsWidth::B8)
         ),
         _ => false,
     }
+}
+
+/// Whether `payload` is a byte-list carrier whose immutable `ref` view lowers
+/// to `&[u8]` (allowing zero-copy `.bytes()` views over text as well as
+/// bounded and unbounded byte lists).
+pub(crate) fn is_byte_slice_view_payload(payload: TypeId, types: &TypeTable) -> bool {
+    matches!(
+        resolve_alias_target(types, payload),
+        Type::BoundedBytes { .. }
+    ) || is_unbounded_byte_slice_payload(payload, types)
 }
 
 /// Fixed-capacity list views borrow only the initialized elements. `ListaN` and

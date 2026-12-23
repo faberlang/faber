@@ -943,7 +943,11 @@ pub(super) fn generate_call_arg_expr(
                 emitter.writer.write("Some(");
                 emitter.expr_as_type(arg, inner)?;
                 if clones_owned_path {
-                    emitter.writer.write(".clone()");
+                    emitter.writer.write(crate::expr::owned_clone_suffix(
+                        emitter.codegen,
+                        arg,
+                        emitter.types,
+                    ));
                 }
                 emitter.writer.write(")");
             }
@@ -981,7 +985,12 @@ pub(super) fn generate_call_arg_expr(
         if type_id_is_dynamic_value(target_ty, emitter.types) && clones_owned_path {
             emitter.writer.write("faber::Valor::from(");
             emitter.expr_unwrapped(arg)?;
-            emitter.writer.write(".clone())");
+            emitter.writer.write(crate::expr::owned_clone_suffix(
+                emitter.codegen,
+                arg,
+                emitter.types,
+            ));
+            emitter.writer.write(")");
             return Ok(());
         }
         if clones_owned_path
@@ -994,7 +1003,11 @@ pub(super) fn generate_call_arg_expr(
         emitter.expr_unwrapped(arg)?;
     }
     if clones_owned_path {
-        emitter.writer.write(".clone()");
+        emitter.writer.write(crate::expr::owned_clone_suffix(
+            emitter.codegen,
+            arg,
+            emitter.types,
+        ));
     }
     Ok(())
 }
