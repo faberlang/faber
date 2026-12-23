@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 const ROUTE: &str = "machina:specimen";
 
 /// Route names this leaf serves. Must match the `serve` match arms below.
-pub(crate) const ROUTES: &[&str] = &[ROUTE];
+pub(crate) const ROUTES: &[&str] = &[ROUTE, "machina:capability"];
 
 /// Maximum process rows in a rendered snapshot: 64.
 ///
@@ -233,6 +233,7 @@ pub fn is_route(route: &str) -> bool {
 pub fn serve(route: &str, args: &[Arg]) -> Option<Result<Reply, LeafError>> {
     let result = match route {
         "machina:specimen" => sample(args),
+        "machina:capability" => crate::machine_capability::serve(args),
         _ => return None,
     };
     Some(result)
