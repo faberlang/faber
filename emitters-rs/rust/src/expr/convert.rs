@@ -1282,20 +1282,16 @@ fn generate_conversion_routes_unrounded(
             Some(Type::Primitive(Primitive::String | Primitive::Ascii)),
             Type::Primitive(Primitive::Regex),
         ) => generate_regex_conversion_expr(emitter, source, recovery),
-        // WHY: `textus ↦ octeti` is UTF-8 encode. `String` is already UTF-8
-        // in Rust, so `.into_bytes()` is lossless and needs no recovery path.
-        // A literal source is a `&str` receiver, where `.into_bytes()` does not
-        // resolve (E0599); encode it via `as_bytes().to_vec()` instead.
+        // WHY: UTF-8 encoding must not consume a source place that may be
+        // used again. A no-argument format call emits a fresh owned String,
+        // so that particular temporary can transfer its allocation.
         // Pairs with `octeti ↦ textus` below; see DEFER-029.
         (Some(Type::Primitive(Primitive::String)), Type::Primitive(Primitive::Bytes)) => {
             emitter.expr(source)?;
-            if matches!(
-                source.kind,
-                HirExpressionKind::Literal(HirLiteral::String(_))
-            ) {
-                emitter.writer.write(".as_bytes().to_vec()");
-            } else {
+            if matches!(&source.kind, HirExpressionKind::FormatCall(_, args) if args.is_empty()) {
                 emitter.writer.write(".into_bytes()");
+            } else {
+                emitter.writer.write(".as_bytes().to_vec()");
             }
             Ok(())
         }
