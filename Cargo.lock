@@ -695,6 +695,7 @@ dependencies = [
  "toml",
  "unicode-ident",
  "zip",
+ "zstd",
 ]
 
 [[package]]

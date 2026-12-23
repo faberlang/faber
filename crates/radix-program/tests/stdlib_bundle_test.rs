@@ -11,7 +11,7 @@ fn bundled_norma_resolves_both_spellings_and_relative_imports_without_files() {
     let module = |source: &str| StdlibModule {
         source: source.to_owned(),
         #[cfg(feature = "hir-fhir")]
-        hir: None,
+        hir_zstd: None,
     };
     let bundle = Box::leak(Box::new(StdlibBundle {
         modules: BTreeMap::from([

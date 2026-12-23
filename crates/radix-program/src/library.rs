@@ -2700,12 +2700,12 @@ fn analyze_cached_library_interface_body(
             if let Some(embedded) =
                 crate::stdlib_bundle::embedded_norma_module(&import.module.interface_path)
             {
-                return embedded.hir.as_ref().and_then(|artifact| {
+                return embedded.decode_hir().and_then(|artifact| {
                     let hash = handroll::sha256_hex(embedded.source.as_bytes());
                     if artifact.source_identity.content_hash != hash {
                         return None;
                     }
-                    radix_module::hir::artifact::load_package_unit_artifact(artifact.clone()).ok()
+                    radix_module::hir::artifact::load_package_unit_artifact(artifact).ok()
                 });
             }
             load_bundle_library_unit(&import.module, &contract, library_cache, reader)

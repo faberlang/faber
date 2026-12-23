@@ -12,9 +12,18 @@ use std::sync::OnceLock;
 pub struct StdlibModule {
     /// Original source, retained for diagnostics and source targets.
     pub source: String,
-    /// Analyzed interface and template bodies, when available.
+    /// Zstd-compressed postcard of the analyzed HIR, decoded only on import.
     #[cfg(feature = "hir-fhir")]
-    pub hir: Option<radix_hir_fhir::HirArtifact>,
+    pub hir_zstd: Option<Vec<u8>>,
+}
+
+impl StdlibModule {
+    /// Decode the build-matched HIR on demand. Invalid data is treated as a cache miss.
+    #[cfg(feature = "hir-fhir")]
+    pub fn decode_hir(&self) -> Option<radix_hir_fhir::HirArtifact> {
+        let bytes = zstd::stream::decode_all(self.hir_zstd.as_deref()?).ok()?;
+        postcard::from_bytes(&bytes).ok()
+    }
 }
 
 /// Build-matched standard library modules keyed by slash-separated module path.

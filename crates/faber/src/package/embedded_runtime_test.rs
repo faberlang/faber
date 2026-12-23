@@ -112,7 +112,7 @@ fn embedded_norma_bundle_contains_interfaces_sources_and_locales() {
     for name in ["console", "json", "fs"] {
         let module = bundle.modules.get(name).expect("embedded Norma module");
         assert!(!module.source.is_empty());
-        assert!(module.hir.is_some());
+        assert!(module.decode_hir().is_some());
     }
     assert!(bundle.locales.contains_key("la"));
     assert!(

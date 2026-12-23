@@ -26,7 +26,7 @@ use radix::program::library::{EmbeddedCacheError, LibraryHomeKind, LibraryResolv
 
 use crate::package::embedded_runtime::stdlib_bundle;
 
-fn install_stdlib_bundle() {
+pub(crate) fn install_stdlib_bundle() {
     radix_program::stdlib_bundle::set_stdlib_bundle(stdlib_bundle());
 }
 

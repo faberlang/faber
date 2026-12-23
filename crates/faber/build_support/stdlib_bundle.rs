@@ -120,13 +120,18 @@ pub(super) fn generate(repo: &Path, out: &Path) {
             &hash,
             &format!("src/{relative}"),
         );
-        modules.insert(
-            name.to_owned(),
-            StdlibModule {
-                source,
-                hir: Some(hir),
-            },
+        let hir_bytes = postcard::to_allocvec(&hir).expect("serialize Norma HIR");
+        let hir_zstd =
+            zstd::stream::encode_all(hir_bytes.as_slice(), 3).expect("compress Norma HIR");
+        let module = StdlibModule {
+            source,
+            hir_zstd: Some(hir_zstd),
+        };
+        assert!(
+            module.decode_hir().is_some(),
+            "decode Norma HIR for {specifier}"
         );
+        modules.insert(name.to_owned(), module);
     }
     let mut locales = std::collections::BTreeMap::new();
     for entry in fs::read_dir(norma.join("locale")).expect("read Norma locales") {
