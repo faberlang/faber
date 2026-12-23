@@ -5170,9 +5170,9 @@ fn generate_scalar_atan2(
     Ok(())
 }
 
-/// Emit a float receiver for a Rust method call. A bare float literal has no
-/// concrete type for a method call (E0689), so it is cast to the receiver's
-/// own width; any other receiver is emitted as is.
+/// Emit a float receiver for a Rust method call. Literal arithmetic can have
+/// an ambiguous Rust float type even when its Faber type is known (E0689).
+/// A typed binding also constrains the arithmetic's intermediate operations.
 pub(super) fn write_float_method_receiver(
     emitter: &mut ExprEmitter<'_, '_>,
     receiver: &HirExpression,
@@ -5195,18 +5195,35 @@ pub(super) fn write_float_method_receiver(
             ..
         } => Some("f32"),
         _ => None,
-    }
-    .filter(|_| is_float_literal(receiver));
-    if width.is_some() {
-        emitter.writer.write("(");
-    }
-    emitter.generate_narrowed_use(receiver)?;
-    if let Some(width) = width {
-        emitter.writer.write(" as ");
-        emitter.writer.write(width);
-        emitter.writer.write(")");
+    };
+    match width {
+        Some(width) if is_float_literal(receiver) => {
+            emitter.writer.write("(");
+            emitter.generate_narrowed_use(receiver)?;
+            emitter.writer.write(" as ");
+            emitter.writer.write(width);
+            emitter.writer.write(")");
+        }
+        Some(width) if is_float_arithmetic(receiver) => {
+            let value = emitter.codegen.scratch(crate::scratch::Scratch::Value);
+            emitter
+                .writer
+                .write(&format!("({{ let {value}: {width} = "));
+            emitter.generate_narrowed_use(receiver)?;
+            emitter.writer.write(&format!("; {value} }})"));
+        }
+        _ => emitter.generate_narrowed_use(receiver)?,
     }
     Ok(())
+}
+
+/// Whether a receiver contains arithmetic whose Rust float type may be inferred.
+fn is_float_arithmetic(expr: &HirExpression) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Binary(..) => true,
+        HirExpressionKind::Unary(_, inner) => is_float_arithmetic(inner),
+        _ => false,
+    }
 }
 
 /// Whether `expr` is a float literal, possibly negated.
@@ -5226,3 +5243,7 @@ fn is_float_literal(expr: &HirExpression) -> bool {
 #[cfg(test)]
 #[path = "position_order_test.rs"]
 mod position_order_test;
+
+#[cfg(test)]
+#[path = "float_receiver_test.rs"]
+mod float_receiver_test;

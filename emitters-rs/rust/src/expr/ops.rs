@@ -3073,7 +3073,11 @@ fn generate_fuzzy_numeric_equality_with_emitter(
     } else if wrap {
         emitter.writer.write("(");
     }
+    // The difference may consist entirely of unsuffixed literals. An
+    // associated function fixes its type before Rust resolves `abs`.
     emitter.writer.write("(");
+    emitter.writer.write(rust_width);
+    emitter.writer.write("::abs(");
     write_fuzzy_operand(
         emitter,
         lhs,
@@ -3091,12 +3095,14 @@ fn generate_fuzzy_numeric_equality_with_emitter(
         true,
         lhs_is_numeric_literal,
     )?;
-    emitter.writer.write(").abs() ");
+    emitter.writer.write(") ");
     emitter.writer.write("<=");
     emitter.writer.write(" (");
     emitter.writer.write("1e-9");
     emitter.writer.write(rust_width);
     emitter.writer.write(" * ");
+    emitter.writer.write(rust_width);
+    emitter.writer.write("::abs(");
     write_fuzzy_operand(
         emitter,
         lhs,
@@ -3105,7 +3111,9 @@ fn generate_fuzzy_numeric_equality_with_emitter(
         false,
         rhs_is_numeric_literal,
     )?;
-    emitter.writer.write(".abs().max(");
+    emitter.writer.write(").max(");
+    emitter.writer.write(rust_width);
+    emitter.writer.write("::abs(");
     write_fuzzy_operand(
         emitter,
         rhs,
@@ -3114,7 +3122,7 @@ fn generate_fuzzy_numeric_equality_with_emitter(
         true,
         lhs_is_numeric_literal,
     )?;
-    emitter.writer.write(".abs())");
+    emitter.writer.write("))");
     emitter.writer.write(")");
     if negated || wrap {
         emitter.writer.write(")");
