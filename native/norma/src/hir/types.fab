@@ -1044,7 +1044,7 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
 
 @ public
 fn resolve_alias(Tables tables, envelope.TypeId id) → envelope.TypeId ⇥ envelope.HirError {
-    mut envelope.TypeId current ← id
+    mut envelope.TypeId current ← copy id
 
     for range 0 ‥ tables.type_count {
         let TypeNode value ← type_of(tables, current)

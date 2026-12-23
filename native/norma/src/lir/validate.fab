@@ -1069,7 +1069,7 @@ fn validate_function(program.Function func, map<signed, program.Function> funcs,
                 let _ ? ← frame_marks.remove_last()
 
                 for ∞ while undo_log.length() ≻ mark {
-                    let UndoEntry entry ← undo_log[undo_log.length() - 1]
+                    let UndoEntry entry ← copy undo_log[undo_log.length() - 1]
                     let _ ? ← undo_log.remove_last()
 
                     if entry.had_prev {
