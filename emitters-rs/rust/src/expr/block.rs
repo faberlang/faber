@@ -89,7 +89,26 @@ fn write_block_tail_expr(
     tail_target_ty: Option<TypeId>,
 ) -> Result<(), CodegenError> {
     if let Some(target_ty) = tail_target_ty {
-        emitter.expr_as_type(expr, target_ty)
+        let should_clone = matches!(expr.kind, super::HirExpressionKind::Path(_))
+            && !matches!(
+                super::type_from_id(target_ty, emitter.types),
+                super::Type::Primitive(super::Primitive::None)
+            )
+            && !super::expr_requires_narrowed_option_unwrap(emitter.codegen, emitter.types, expr)
+            && super::use_site_ownership(emitter, expr) != super::UseSiteOwnership::BorrowedText
+            && match super::planned_clone_at(emitter.codegen, expr.id)? {
+                Some(planned) => planned,
+                None => super::path_value_clones_on_transfer(emitter.codegen, expr, emitter.types),
+            };
+        emitter.expr_as_type(expr, target_ty)?;
+        if should_clone {
+            emitter.writer.write(super::owned_clone_suffix(
+                emitter.codegen,
+                expr,
+                emitter.types,
+            ));
+        }
+        Ok(())
     } else {
         emitter.expr(expr)
     }

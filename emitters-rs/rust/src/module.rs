@@ -677,6 +677,7 @@ pub struct RustCodegen<'a> {
     /// Receiver-qualified imported methods that declare an alternate-exit channel.
     imported_failable_method_defs: FxHashSet<(DefId, String)>,
     imported_async_method_defs: FxHashSet<(DefId, String)>,
+    imported_mut_self_method_defs: FxHashSet<(DefId, String)>,
 
     /// Return types for imported methods, keyed by importer-local receiver and name.
     imported_method_return_types: FxHashMap<(DefId, String), TypeId>,
@@ -1022,6 +1023,7 @@ impl<'a> RustCodegen<'a> {
             imported_interface_methods: FxHashMap::default(),
             imported_failable_method_defs: FxHashSet::default(),
             imported_async_method_defs: FxHashSet::default(),
+            imported_mut_self_method_defs: FxHashSet::default(),
             imported_method_return_types: FxHashMap::default(),
             imported_method_err_types: FxHashMap::default(),
             imported_method_params: FxHashMap::default(),
@@ -2232,6 +2234,19 @@ impl<'a> RustCodegen<'a> {
         }
         self.imported_method_key(receiver, method)
             .is_some_and(|key| self.imported_async_method_defs.contains(&key))
+    }
+
+    pub(crate) fn imported_method_takes_mut_self(
+        &self,
+        receiver: &HirExpression,
+        method: Symbol,
+    ) -> bool {
+        self.imported_method_key(receiver, method)
+            .is_some_and(|key| self.imported_mut_self_method_defs.contains(&key))
+    }
+
+    pub(crate) fn types_table(&self) -> Option<&'a TypeTable> {
+        self.types
     }
 
     pub(super) fn is_async_method_call(&self, receiver: &HirExpression, method: Symbol) -> bool {
@@ -3505,6 +3520,7 @@ impl<'a> RustCodegen<'a> {
         self.imported_interface_methods = info.interface_methods;
         self.imported_failable_method_defs = info.failable_method_defs;
         self.imported_async_method_defs = info.async_method_defs;
+        self.imported_mut_self_method_defs = info.mut_self_method_defs;
         self.imported_method_return_types = info.method_return_types;
         self.imported_method_err_types = info.method_err_types;
         self.imported_method_params = info.method_params;

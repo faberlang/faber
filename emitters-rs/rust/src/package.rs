@@ -11,8 +11,8 @@ use crate::ad_serve::{self, StaticRouteEntry};
 use crate::document::{DocumentError, EmitError};
 use crate::import_params::{
     ImportedEnumVariantInfo, ImportedNamespaceFunctionEffects, NamespaceImportLookup,
-    collect_sibling_nominal_def_map, collect_sibling_struct_methods, remap_function_param_info,
-    remap_type_id_with_nominal_defs,
+    collect_sibling_mut_self_methods, collect_sibling_nominal_def_map,
+    collect_sibling_struct_methods, remap_function_param_info, remap_type_id_with_nominal_defs,
 };
 use crate::loaded_adapter::{
     EmitOptions, ResolverSnapshotBridge, enrich_provider_contract_roles,
@@ -712,6 +712,15 @@ fn extend_provider_namespaces_for_unit(
                         &mut info.method_err_types,
                         &mut info.method_params,
                     );
+                    collect_sibling_mut_self_methods(
+                        interner,
+                        bridge,
+                        binding_sym,
+                        &carried.artifact.hir,
+                        &carried.interner,
+                        &carried.types,
+                        &mut info.mut_self_method_defs,
+                    );
                 }
             }
             continue;
@@ -760,6 +769,15 @@ fn extend_provider_namespaces_for_unit(
                 &mut info.method_return_types,
                 &mut info.method_err_types,
                 &mut info.method_params,
+            );
+            collect_sibling_mut_self_methods(
+                interner,
+                bridge,
+                binding_sym,
+                &carried.artifact.hir,
+                &carried.interner,
+                &carried.types,
+                &mut info.mut_self_method_defs,
             );
             let failable_names =
                 crate::provider_failable_export_names(&carried.artifact.hir, &carried.interner);
@@ -870,13 +888,7 @@ fn emit_carried_provider_recursive(
         let LoadedProviderEntry::Unit(nested) = entry else {
             continue;
         };
-        let nested_segments: Vec<String> = nested_key
-            .split_once(':')
-            .map_or(nested_key.as_str(), |(_, rest)| rest)
-            .split([':', '/'])
-            .filter(|part| !part.is_empty())
-            .map(|part| part.replace('-', "_"))
-            .collect();
+        let nested_segments = nested_provider_module_segments(nested_key);
         if nested_segments.is_empty() || !seen_segments.insert(nested_segments.clone()) {
             continue;
         }
@@ -898,11 +910,17 @@ fn emit_carried_provider_recursive(
 
     let hir = &provider.artifact.hir;
     let types = enrich_provider_contract_roles(provider);
-    let namespace_info = file_namespaces(
+    let mut namespace_info = file_namespaces(
         &provider.artifact.resolver,
         &provider.interner,
         hir,
         &provider.nested,
+    );
+    rewrite_nested_provider_namespaces(
+        hir,
+        &provider.interner,
+        &provider.nested,
+        &mut namespace_info,
     );
     let callback_identities = imported_tensor_edge_policy_callback_identities(
         &provider.artifact.resolver,
@@ -971,6 +989,76 @@ fn emit_carried_provider_recursive(
 
     module_tree.insert(segments, module_out.code);
     Ok(())
+}
+
+fn nested_provider_module_segments(nested_key: &str) -> Vec<String> {
+    nested_key
+        .split_once(':')
+        .map_or(nested_key, |(_, rest)| rest)
+        .split([':', '/'])
+        .filter(|part| !part.is_empty())
+        .map(|part| part.replace('-', "_"))
+        .collect()
+}
+
+/// Align nested provider import paths with the `pub mod` tree built by
+/// `emit_carried_provider_recursive` (e.g. `norma:json/solve` imported as
+/// `parser` resolves to `crate::json::solve`, not `crate::parser`).
+fn rewrite_nested_provider_namespaces(
+    hir: &radix_hir::HirModule,
+    interner: &radix_lexer::Interner,
+    nested: &BTreeMap<String, LoadedProviderEntry>,
+    info: &mut ImportedNamespaceInfo<'_>,
+) {
+    let present: BTreeSet<String> = nested
+        .iter()
+        .filter_map(|(key, entry)| {
+            matches!(entry, LoadedProviderEntry::Unit(_)).then(|| key.clone())
+        })
+        .collect();
+    rewrite_nested_provider_namespaces_for_keys(hir, interner, &present, info);
+}
+
+pub(crate) fn rewrite_nested_provider_namespaces_for_keys(
+    hir: &radix_hir::HirModule,
+    interner: &radix_lexer::Interner,
+    present_keys: &BTreeSet<String>,
+    info: &mut ImportedNamespaceInfo<'_>,
+) {
+    for item in &hir.items {
+        let HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        if import.selective {
+            continue;
+        }
+        let import_path = interner.resolve(import.path);
+        if !present_keys.contains(import_path) {
+            continue;
+        }
+        let nested_segments = nested_provider_module_segments(import_path);
+        if nested_segments.is_empty() {
+            continue;
+        }
+        let new_prefix = format!("crate::{}::", nested_segments.join("::"));
+        for import_item in &import.items {
+            let Some(old_segments) = info
+                .modules
+                .insert(import_item.def_id, nested_segments.clone())
+            else {
+                continue;
+            };
+            let old_prefix = format!("crate::{}::", old_segments.join("::"));
+            if old_prefix == new_prefix {
+                continue;
+            }
+            for path in info.type_paths.values_mut() {
+                if let Some(rest) = path.strip_prefix(&old_prefix) {
+                    *path = format!("{new_prefix}{rest}");
+                }
+            }
+        }
+    }
 }
 
 fn exported_names_for_unit(unit: &LoadedUnit) -> Vec<String> {

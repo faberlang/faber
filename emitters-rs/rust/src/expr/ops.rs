@@ -3191,7 +3191,7 @@ fn numeric_value_comparison_operands(
         expr.ty.is_some_and(|ty| {
             matches!(
                 type_from_id(ty, types),
-                Type::Primitive(Primitive::Int)
+                Type::Primitive(Primitive::Int | Primitive::Signed | Primitive::Unsigned)
                     | Type::SizedNumeric(Primitive::Int, _)
                     | Type::ModularWord(_)
                     | Type::SaturatingWord(_)
@@ -4783,6 +4783,34 @@ pub(crate) fn write_alias_place_borrow(
     if mutable {
         emitter.writer.write("&mut ");
         return write_assignment_place(emitter, source);
+    }
+    if !mutable
+        && let HirExpressionKind::Index(object, index) = &source.kind
+        && !emitter.expr_overrides.iter().any(|(id, _)| *id == index.id)
+        && super::call::index_conflicts_with_receiver_root(
+            emitter.codegen,
+            emitter.types,
+            object,
+            index,
+        )
+    {
+        let temp = format!(
+            "{}_hoisted_idx",
+            radix_codegen_shared::hygiene::temp(source.id.0)
+        );
+        emitter.writer.write("{ let ");
+        emitter.writer.write(&temp);
+        emitter.writer.write(" = ");
+        emitter.expr(index)?;
+        emitter.writer.write("; ");
+        let prev = emitter.expr_overrides.len();
+        emitter.expr_overrides.push((index.id, temp));
+        emitter.writer.write("&");
+        let res = write_shared_alias_place(emitter, source);
+        emitter.expr_overrides.truncate(prev);
+        res?;
+        emitter.writer.write(" }");
+        return Ok(());
     }
     emitter.writer.write("&");
     write_shared_alias_place(emitter, source)

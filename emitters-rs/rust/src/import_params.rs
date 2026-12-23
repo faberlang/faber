@@ -8,7 +8,7 @@
 // Concrete Fx hash types are the leaf contract at this seam.
 // Long emitters stay single-scan by design.
 #![allow(clippy::implicit_hasher, clippy::too_many_lines)]
-use crate::module::{CallableGenerics, FunctionParamInfo, ImportedDefaultLiteral};
+use crate::module::{CallableGenerics, FunctionParamInfo, ImportedDefaultLiteral, RustCodegen};
 use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::names::NameCatalog;
 use radix_hir::{
@@ -57,6 +57,8 @@ pub struct ImportedNamespaceInfo<'a> {
     pub failable_method_defs: FxHashSet<(DefId, String)>,
     /// Receiver-qualified imported methods that are `fiet` (their call is awaited).
     pub async_method_defs: FxHashSet<(DefId, String)>,
+    /// Receiver-qualified imported methods emitted with `&mut self`.
+    pub mut_self_method_defs: FxHashSet<(DefId, String)>,
     /// Return types for imported methods, keyed by importer-local receiver and name.
     pub method_return_types: FxHashMap<(DefId, String), TypeId>,
     /// Declared `⇥` for imported methods, remapped into the importer's `TypeTable`.
@@ -299,6 +301,7 @@ pub fn build_local_import_namespaces<'entry>(
     let mut struct_methods = FxHashMap::default();
     let mut failable_method_defs = FxHashSet::default();
     let mut async_method_defs = FxHashSet::default();
+    let mut mut_self_method_defs = FxHashSet::default();
     let mut method_return_types = FxHashMap::default();
     let mut method_err_types = FxHashMap::default();
     let mut method_params = FxHashMap::default();
@@ -351,6 +354,15 @@ pub fn build_local_import_namespaces<'entry>(
                     &mut method_return_types,
                     &mut method_err_types,
                     &mut method_params,
+                );
+                collect_sibling_mut_self_methods(
+                    entry_interner,
+                    resolver,
+                    import.path,
+                    sibling.hir,
+                    sibling.interner,
+                    sibling.types,
+                    &mut mut_self_method_defs,
                 );
             } else {
                 collect_current_module_type_paths(
@@ -459,6 +471,15 @@ pub fn build_local_import_namespaces<'entry>(
                 &mut method_err_types,
                 &mut method_params,
             );
+            collect_sibling_mut_self_methods(
+                entry_interner,
+                resolver,
+                binding,
+                sibling.hir,
+                sibling.interner,
+                sibling.types,
+                &mut mut_self_method_defs,
+            );
         }
     }
 
@@ -478,6 +499,7 @@ pub fn build_local_import_namespaces<'entry>(
         struct_methods,
         failable_method_defs,
         async_method_defs,
+        mut_self_method_defs,
         method_return_types,
         method_err_types,
         method_params,
@@ -825,6 +847,45 @@ fn file_interface_error_types(
     errs
 }
 
+/// Record sibling genus methods emitted with `&mut self`, keyed by importer-local
+/// receiver `DefId` and canonical method name.
+pub fn collect_sibling_mut_self_methods(
+    entry_interner: &Interner,
+    resolver: &impl NamespaceImportLookup,
+    binding: radix_lexer::Symbol,
+    sibling_hir: &HirModule,
+    sibling_interner: &Interner,
+    sibling_types: &TypeTable,
+    mut_self_method_defs: &mut FxHashSet<(DefId, String)>,
+) {
+    let type_exports = resolver.imported_file_type_exports(binding);
+    let sibling_codegen = RustCodegen::new_with_types(sibling_hir, sibling_interner, sibling_types);
+    let mut sibling_structs_by_name = FxHashMap::default();
+    for item in &sibling_hir.items {
+        let HirItemKind::Struct(strukt) = &item.kind else {
+            continue;
+        };
+        let name = sibling_interner.resolve(strukt.name);
+        sibling_structs_by_name.insert(name.to_owned(), (item.def_id, strukt));
+    }
+    for export in type_exports {
+        let canonical = resolver.namespace_file_canonical_export_name(binding, export.member);
+        let name = entry_interner.resolve(canonical);
+        let Some(&(struct_def, strukt)) = sibling_structs_by_name.get(name) else {
+            continue;
+        };
+        let siblings: Vec<_> = strukt.methods.iter().collect();
+        for method in &strukt.methods {
+            if crate::decl::trait_method_receiver(&sibling_codegen, struct_def, method, &siblings)
+                == "&mut self"
+            {
+                let method_name = sibling_interner.resolve(method.func.name).to_owned();
+                mut_self_method_defs.insert((export.def_id, method_name));
+            }
+        }
+    }
+}
+
 pub fn collect_sibling_struct_methods(
     entry_interner: &Interner,
     resolver: &impl NamespaceImportLookup,
@@ -1113,6 +1174,7 @@ pub fn build_file_import_namespaces(
         struct_methods: FxHashMap::default(),
         failable_method_defs: FxHashSet::default(),
         async_method_defs: FxHashSet::default(),
+        mut_self_method_defs: FxHashSet::default(),
         method_return_types: FxHashMap::default(),
         method_err_types: FxHashMap::default(),
         method_params: FxHashMap::default(),

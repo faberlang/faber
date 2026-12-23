@@ -36,6 +36,7 @@ fn namespace_info(
         struct_methods: FxHashMap::default(),
         failable_method_defs: FxHashSet::default(),
         async_method_defs: FxHashSet::default(),
+        mut_self_method_defs: FxHashSet::default(),
         method_return_types: FxHashMap::default(),
         method_err_types: FxHashMap::default(),
         method_params: FxHashMap::default(),
