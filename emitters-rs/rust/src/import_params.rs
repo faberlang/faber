@@ -874,7 +874,7 @@ fn collect_namespace_function_params<'a>(
 /// def. The file interface carries the same signature already expressed in the
 /// importer's type table, so it is the authority for the error type when the
 /// namespace has one.
-fn file_interface_error_types(
+pub(crate) fn file_interface_error_types(
     resolver: &impl NamespaceImportLookup,
     entry_interner: &Interner,
     namespace: radix_lexer::Symbol,
