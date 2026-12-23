@@ -32,7 +32,7 @@ fn read_all_stdin() → string {
 
 @ public
 fn write_refusal(string kind, string category, string issue, string shape, string message) → void {
-    let string line ← «{"kind":§,"category":§,"issue":§,"target":"sexp","shape":§,"message":§}»(json_escape(kind), json_escape(category), json_escape(issue), json_escape(shape), json_escape(message))
+    let string line ← format_refusal(kind, category, issue, shape, message)
 
     do {
         console.warn_line(line)
@@ -40,6 +40,11 @@ fn write_refusal(string kind, string category, string issue, string shape, strin
     catch err {
         let _ ? ← err
     }
+}
+
+@ public
+fn format_refusal(string kind, string category, string issue, string shape, string message) → string {
+    return «{"kind":§,"category":§,"issue":§,"target":"sexp","shape":§,"message":§}»(json_escape(kind), json_escape(category), json_escape(issue), json_escape(shape), json_escape(message))
 }
 
 fn json_escape(string s) → string {

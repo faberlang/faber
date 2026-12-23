@@ -1401,6 +1401,40 @@ fn translate(string input, bool package_mode) → string ⇥ string {
     return output.join("\n")
 }
 
+@ public
+class EmitResult {
+    let bool ok
+    let signed status
+    let string output
+    let string refusal_json
+}
+
+@ public
+fn capabilities_json() → string {
+    return protocol.capabilities_json()
+}
+
+fn emit_input(string input, bool package_mode) → EmitResult {
+    do {
+        return EmitResult { ok ← true, status ← 0, output ← translate(input, package_mode), refusal_json ← "" }
+    }
+    catch err {
+        let _ message ← "§"(err)
+        let _ issue ← when message.starts_with("sexp_cli_") then message else "sexp_unsupported"
+        return EmitResult { ok ← false, status ← 2, output ← "", refusal_json ← protocol.format_refusal("refusal", "unsupported", issue, "mir", message) }
+    }
+}
+
+@ public
+fn emit_document(string document) → EmitResult {
+    return emit_input(document, false)
+}
+
+@ public
+fn emit_package_dir(string dir) → EmitResult {
+    return emit_input(dir, true)
+}
+
 main {
     let _ args ← process.argv()
 
