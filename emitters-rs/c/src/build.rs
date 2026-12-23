@@ -373,7 +373,7 @@ fn ensure_cached_c_runtime(compiler: &Path) -> Result<CachedCRuntime, BuildError
                 .map_err(|err| BuildError::Io(err.to_string()))?;
         }
         if fs::rename(&stage_dir, &slot_dir).is_err() {
-            let _ = fs::remove_dir_all(&stage_dir);
+            drop(fs::remove_dir_all(&stage_dir));
             if !header_path.is_file() {
                 fs::create_dir_all(&include_dir).map_err(|err| BuildError::Io(err.to_string()))?;
                 for (name, content) in RUNTIME {
@@ -411,18 +411,18 @@ fn ensure_cached_c_runtime(compiler: &Path) -> Result<CachedCRuntime, BuildError
                 .is_ok_and(|out| out.status.success() && tmp_pch.is_file());
             if ok {
                 if fs::rename(&tmp_pch, &pch_path).is_err() {
-                    let _ = fs::remove_file(&tmp_pch);
+                    drop(fs::remove_file(&tmp_pch));
                 }
                 pch_path.is_file().then_some(header_path)
             } else {
-                let _ = fs::remove_file(&tmp_pch);
+                drop(fs::remove_file(&tmp_pch));
                 None
             }
         }
     } else {
         None
     };
-    let _ = fs::write(&ready_marker, b"v2\n");
+    drop(fs::write(&ready_marker, b"v2\n"));
 
     let cached = CachedCRuntime {
         include_dir,
@@ -566,31 +566,5 @@ fn compile_and_link_units(units: &[CPackageUnitSource]) -> Result<BuiltArtifact,
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cached_c_runtime_reuses_headers_and_pch_across_builds() {
-        let Ok(compiler) = find_compiler() else {
-            return;
-        };
-        let first = ensure_cached_c_runtime(&compiler).expect("cold C runtime cache");
-        assert!(first.include_dir.join("faber.h").is_file());
-        let second = ensure_cached_c_runtime(&compiler).expect("warm C runtime cache");
-        assert_eq!(first.include_dir, second.include_dir);
-        assert_eq!(first.pch_header, second.pch_header);
-        if let Some(pch_header) = &second.pch_header {
-            assert!(
-                pch_header.with_extension("h.pch").is_file()
-                    || pch_header.with_extension("h.gch").is_file(),
-                "expected precompiled header artifact next to {}",
-                pch_header.display()
-            );
-        }
-        let built = compile_single_c_unit(
-            "#include \"faber.h\"\nint main(void) { return 0; }\n".to_owned(),
-        )
-        .expect("compile minimal faber.h program");
-        assert!(!built.bytes.is_empty());
-    }
-}
+#[path = "build_test.rs"]
+mod tests;

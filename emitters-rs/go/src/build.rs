@@ -74,7 +74,7 @@ fn ensure_cached_go_runtime() -> Result<PathBuf, String> {
             fs::write(stage_dir.join(name), contents).map_err(|e| e.to_string())?;
         }
         if fs::rename(&stage_dir, &final_dir).is_err() {
-            let _ = fs::remove_dir_all(&stage_dir);
+            drop(fs::remove_dir_all(&stage_dir));
             if !final_dir.join("go.mod").is_file() {
                 fs::create_dir_all(&final_dir).map_err(|e| e.to_string())?;
                 for (name, contents) in crate::runtime_files::FILES {
@@ -132,21 +132,5 @@ pub fn build_modules(entry_code: &str, modules: &[(String, String)]) -> Result<V
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cached_go_runtime_reuses_stable_dir_and_builds() {
-        let first = ensure_cached_go_runtime().expect("cold Go runtime cache");
-        let second = ensure_cached_go_runtime().expect("warm Go runtime cache");
-        assert_eq!(first, second);
-        assert!(first.join("go.mod").is_file());
-        if Command::new("go").arg("version").output().is_err() {
-            return;
-        }
-        let bytes =
-            build("package main\nimport \"faber/rt\"\nfunc main() { _ = rt.DisplayVerum(true) }\n")
-                .expect("build minimal Go program against cached faber/rt");
-        assert!(!bytes.is_empty());
-    }
-}
+#[path = "build_test.rs"]
+mod tests;
