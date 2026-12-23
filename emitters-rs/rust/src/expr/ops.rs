@@ -5510,3 +5510,7 @@ mod wrapping_checked_fallback_test;
 #[cfg(test)]
 #[path = "ops_value_equality_test.rs"]
 mod ops_value_equality_test;
+
+#[cfg(test)]
+#[path = "conversion_assign_test.rs"]
+mod conversion_assign_test;
