@@ -249,7 +249,13 @@ fn generate_ascription_struct_expr(
             nested.writer.write("let mut ");
             nested.writer.write(&temp);
             nested.writer.write(" = ");
-            result = generate_ascription_struct_literal_expr(&mut nested, target, def_id, entries);
+            result = generate_ascription_struct_literal_expr(
+                &mut nested,
+                expr_id,
+                target,
+                def_id,
+                entries,
+            );
             if result.is_err() {
                 return;
             }
@@ -264,20 +270,28 @@ fn generate_ascription_struct_expr(
         return Ok(());
     }
 
-    generate_ascription_struct_literal_expr(emitter, target, def_id, entries)
+    generate_ascription_struct_literal_expr(emitter, expr_id, target, def_id, entries)
 }
 
 fn generate_ascription_struct_literal_expr(
     emitter: &mut ExprEmitter<'_, '_>,
+    expr_id: HirId,
     target: TypeId,
     def_id: DefId,
     entries: &[HirObjectField],
 ) -> Result<(), CodegenError> {
     // Entry-backed struct construction mirrors `generate_struct_expr` so
     // defaulted and optional fields do not diverge under `verte`.
-    emitter
-        .writer
-        .write(&struct_literal_path(emitter.codegen, target, emitter.types));
+    let literal_target = if matches!(type_from_id(target, emitter.types), Type::Struct(_))
+        && emitter.expected_ty.is_some_and(|(id, ty)| id == expr_id && matches!(type_from_id(ty, emitter.types),
+            Type::Applied(base, _) if matches!(type_from_id(base, emitter.types), Type::Struct(id) if id == def_id)))
+    {
+        emitter.expected_ty.map_or(target, |(_, ty)| ty)
+    } else {
+        target
+    };
+    let path = struct_literal_path(emitter.codegen, literal_target, emitter.types)?;
+    emitter.writer.write(&path);
     emitter.writer.writeln(" {");
     let mut struct_result = Ok(());
     let provided = entries
@@ -395,10 +409,19 @@ fn struct_literal_path(
     codegen: &crate::RustCodegen<'_>,
     target: TypeId,
     types: &TypeTable,
-) -> String {
-    match type_from_id(target, types) {
+) -> Result<String, CodegenError> {
+    Ok(match type_from_id(target, types) {
+        Type::Struct(def) if codegen.specialized_nominal(def) => {
+            let mut name = type_to_rust(codegen, target, types);
+            name.push_str(&codegen.nominal_policy_suffix(def, Some(target), types)?);
+            name
+        }
         Type::Applied(base, args) if matches!(type_from_id(base, types), Type::Struct(_)) => {
-            let base_str = type_to_rust(codegen, base, types);
+            let mut base_str = type_to_rust(codegen, base, types);
+            if matches!(type_from_id(base, types), Type::Struct(def) if codegen.specialized_nominal(def))
+            {
+                base_str.push_str(&codegen.applied_policy_suffix(&args));
+            }
             // U5: constructor literals obey the same def-emitted size-param
             // policy as use sites — the filter is single-sourced in decl.rs.
             let args = crate::decl::applied_args_to_rust(codegen, base, &args, types);
@@ -409,7 +432,7 @@ fn struct_literal_path(
             }
         }
         _ => type_to_rust(codegen, target, types),
-    }
+    })
 }
 
 fn generate_ascription_record_expr(

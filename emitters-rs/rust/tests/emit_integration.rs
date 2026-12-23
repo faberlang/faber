@@ -155,6 +155,101 @@ main {
 }
 
 #[test]
+fn emits_generic_nominal_and_function_direction_specializations() {
+    let Some(code) = emit_from_faber(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+class Ordered<T, via Dir ∈ [asc, desc] = asc> {
+    mut list<T> items = []
+
+    fn add(T x) → void {
+        self.items.append(x)
+        self.items.sort<via Dir>()
+    }
+}
+
+fn make<T, via Dir ∈ [asc, desc]>(list<T> xs) → Ordered<T, via Dir> {
+    return Ordered { items ← xs }
+}
+"#,
+    ) else {
+        return;
+    };
+    assert!(
+        code.contains("struct Ordered__faber_policy_617363<T>"),
+        "{code}"
+    );
+    assert!(
+        code.contains("struct Ordered__faber_policy_64657363<T>"),
+        "{code}"
+    );
+    assert!(code.contains("fn make__faber_policy_617363"), "{code}");
+    assert!(code.contains("fn make__faber_policy_64657363"), "{code}");
+    assert!(code.contains(".sort()"), "{code}");
+    assert!(code.contains(".sort_by(|a, b| b.cmp(a))"), "{code}");
+}
+
+#[test]
+fn emits_policy_specialized_ascriptions_and_contract_impls() {
+    let Some(code) = emit_from_faber(
+        r#"+++ toml
+locale = "en"
+
++++ faber
+interface Measured {
+    fn count() → signed
+}
+
+interface Named {
+    fn label() → signed
+}
+
+class Ordered<T, via Dir ∈ [asc, desc] = asc> implements Measured, Named {
+    let list<T> items
+
+    fn count() → signed {
+        return self.items.length()
+    }
+
+    fn label() → signed {
+        return 1
+    }
+}
+
+fn make<T, via Dir ∈ [asc, desc]>(list<T> xs) → Ordered<T, via Dir> {
+    return Ordered { items ← xs }
+}
+
+fn count_both(Measured ∩ Named item) → signed {
+    return 0
+}
+"#,
+    ) else {
+        return;
+    };
+    for member in ["617363", "64657363"] {
+        let name = format!("Ordered__faber_policy_{member}");
+        assert!(
+            code.contains(&format!("impl<T> Measured for {name}<T>")),
+            "{code}"
+        );
+        assert!(
+            code.contains(&format!("impl<T> Named for {name}<T>")),
+            "{code}"
+        );
+        assert!(
+            code.lines()
+                .any(|line| line.contains("impl<T> __I_")
+                    && line.contains(&format!(" for {name}<T>"))),
+            "{code}"
+        );
+        assert!(code.contains(&format!("{name}::<T> {{")), "{code}");
+    }
+}
+
+#[test]
 fn policy_specialized_generator_wrapper_forwards_to_matching_lazy_item() {
     let Some(code) = emit_from_faber(
         r#"+++ toml

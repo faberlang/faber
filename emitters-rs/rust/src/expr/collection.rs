@@ -292,7 +292,7 @@ pub(super) fn generate_struct_expr(
             nested.writer.write("let mut ");
             nested.writer.write(&temp);
             nested.writer.write(" = ");
-            result = generate_struct_literal_expr(&mut nested, expr_ty, def_id, fields);
+            result = generate_struct_literal_expr(&mut nested, expr_id, expr_ty, def_id, fields);
             if result.is_err() {
                 return;
             }
@@ -307,11 +307,12 @@ pub(super) fn generate_struct_expr(
         return Ok(());
     }
 
-    generate_struct_literal_expr(emitter, expr_ty, def_id, fields)
+    generate_struct_literal_expr(emitter, expr_id, expr_ty, def_id, fields)
 }
 
 fn generate_struct_literal_expr(
     emitter: &mut ExprEmitter<'_, '_>,
+    expr_id: HirId,
     struct_ty: Option<TypeId>,
     def_id: DefId,
     fields: &[(Symbol, HirExpression)],
@@ -319,6 +320,24 @@ fn generate_struct_literal_expr(
     emitter
         .writer
         .write(&emitter.codegen.rust_type_path_for_def(def_id));
+    let expected = emitter
+        .expected_ty
+        .filter(|(id, _)| *id == expr_id)
+        .map(|(_, ty)| ty);
+    let suffix = emitter.codegen.nominal_policy_suffix(
+        def_id,
+        struct_ty
+            .and_then(|ty| {
+                if matches!(emitter.types.get(ty), Type::Applied(..)) {
+                    Some(ty)
+                } else {
+                    expected
+                }
+            })
+            .or(expected),
+        emitter.types,
+    )?;
+    emitter.writer.write(&suffix);
     emitter.writer.writeln(" {");
     let mut struct_result = Ok(());
     let provided: FxHashSet<Symbol> = fields.iter().map(|(n, _)| *n).collect();
@@ -498,6 +517,26 @@ fn write_struct_value_expr(
     value: &HirExpression,
     struct_ty: Option<TypeId>,
 ) -> Result<(), CodegenError> {
+    // A generic map parameter may carry a caller-selected hasher, while a
+    // nominal field stores the standard map carrier. Rebuild the owned map
+    // using the field's hasher rather than transferring the foreign carrier.
+    if emitter.codegen.specialized_nominal(def_id)
+        && emitter
+            .codegen
+            .struct_field_info(def_id, name)
+            .is_some_and(|field| matches!(type_from_id(field.ty, emitter.types), Type::Map(..)))
+        && let Some(ty) = value.ty
+        && let Type::Map(key, _) = type_from_id(ty, emitter.types)
+        && emitter.codegen.generic_map_hasher(key).is_some()
+    {
+        if super::narrowed_use_requires_option_unwrap(emitter, value) {
+            emitter.generate_narrowed_use(value)?;
+        } else {
+            emitter.expr(value)?;
+        }
+        emitter.writer.write(".clone().into_iter().collect()");
+        return Ok(());
+    }
     if emitter
         .codegen
         .struct_field_info(def_id, name)

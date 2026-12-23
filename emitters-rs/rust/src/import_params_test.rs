@@ -1643,6 +1643,7 @@ fn emit_imported_tag_call_with_type_args(
         entry_is_async: false,
     };
     let mut info = crate::ImportedNamespaceInfo {
+        specialized_nominals: Default::default(),
         word_policy_params: Default::default(),
         modules: FxHashMap::default(),
         function_params: FxHashMap::default(),
@@ -1857,6 +1858,7 @@ fn imported_namespace_mut_argument_marks_local_binding_mut() {
         entry_is_async: false,
     };
     let mut info = crate::ImportedNamespaceInfo {
+        specialized_nominals: Default::default(),
         word_policy_params: Default::default(),
         modules: FxHashMap::default(),
         function_params: FxHashMap::default(),

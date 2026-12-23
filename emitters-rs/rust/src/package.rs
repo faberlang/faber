@@ -754,6 +754,11 @@ fn extend_provider_namespaces_for_unit(
                 &carried.artifact.hir,
                 &carried.interner,
             );
+            info.specialized_nominals
+                .extend(crate::import_params::specialized_sibling_nominals(
+                    &carried.artifact.hir,
+                    &nominal_defs,
+                ));
             collect_sibling_struct_methods(
                 interner,
                 bridge,

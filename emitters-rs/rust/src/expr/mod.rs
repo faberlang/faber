@@ -315,6 +315,7 @@ pub(crate) fn write_tensor_shape_boundary_failure_if(
 }
 
 pub(super) struct ExprEmitter<'a, 'cg> {
+    pub(super) expected_ty: Option<(radix_hir::HirId, TypeId)>,
     pub(super) codegen: &'a RustCodegen<'cg>,
     pub(super) types: &'a TypeTable,
     pub(super) writer: &'a mut CodeWriter,
@@ -341,6 +342,7 @@ impl<'a, 'cg> ExprEmitter<'a, 'cg> {
         policy: ExprEmitPolicy,
     ) -> Self {
         Self {
+            expected_ty: None,
             codegen,
             types,
             writer,
@@ -399,7 +401,10 @@ impl<'a, 'cg> ExprEmitter<'a, 'cg> {
         expr: &HirExpression,
         target_ty: TypeId,
     ) -> Result<(), CodegenError> {
-        generate_expr_as_type(self, expr, target_ty)
+        let previous = self.expected_ty.replace((expr.id, target_ty));
+        let result = generate_expr_as_type(self, expr, target_ty);
+        self.expected_ty = previous;
+        result
     }
 
     /// Write the `.await` suffix of an async call.

@@ -28,6 +28,16 @@ pub(super) fn resolve_list_sort_descending(
     resolve_list_direction(emitter, call_id, type_args, false)
 }
 
+fn direction_keyword(word: &str) -> Option<radix_lexer::KeywordId> {
+    use radix_lexer::KeywordId::{Ascendens, Descendens};
+    radix_lexer::KeywordId::from_canonical_key(word)
+        .filter(|key| matches!(key, Ascendens | Descendens))
+        .or_else(|| {
+            radix_lexer::lookup_foreign_keyword_surfaces(word)
+                .find(|key| matches!(key, Ascendens | Descendens))
+        })
+}
+
 /// Resolve a list direction policy with an explicit default, for `topk`
 /// (descending) and `argsort` (ascending).
 pub(super) fn resolve_list_direction(
@@ -41,7 +51,7 @@ pub(super) fn resolve_list_direction(
             && let Some(word) =
                 radix_types::parse_explicit_policy(emitter.codegen.resolve_symbol(symbol))
         {
-            match radix_lexer::KeywordId::from_canonical_key(word) {
+            match direction_keyword(word) {
                 Some(radix_lexer::KeywordId::Ascendens) => return Ok(false),
                 Some(radix_lexer::KeywordId::Descendens) => return Ok(true),
                 _ => {}
@@ -54,10 +64,20 @@ pub(super) fn resolve_list_direction(
         call_id,
     )
     .and_then(|row| row.policy_argument(emitter.codegen.interner(), "direction"));
+    let policy = match policy {
+        Some(radix_types::GenericPolicyArg::Param(name)) => {
+            Some(radix_types::GenericPolicyArg::Policy(
+                emitter.codegen.policy_binding(name).ok_or_else(|| {
+                    CodegenError::not_yet("Rust list sort direction policy is not concrete", vec![])
+                })?,
+            ))
+        }
+        other => other,
+    };
     match policy {
         None if type_args.is_empty() => Ok(descending_default),
         Some(radix_types::GenericPolicyArg::Policy(word)) => {
-            match radix_lexer::KeywordId::from_canonical_key(emitter.codegen.resolve_symbol(word)) {
+            match direction_keyword(emitter.codegen.resolve_symbol(word)) {
                 Some(radix_lexer::KeywordId::Ascendens) => Ok(false),
                 Some(radix_lexer::KeywordId::Descendens) => Ok(true),
                 _ => Err(CodegenError {
