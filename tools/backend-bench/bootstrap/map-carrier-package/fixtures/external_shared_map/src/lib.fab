@@ -1,0 +1,16 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The local mutable alias requires shared collection storage for this provider,
+including its public map parameter.
+
++++ faber
+@ public
+fn has(map<string, signed> values, string key) → bool {
+    mut map<string, signed> local ← { "a": 1 }
+    mut map<string, signed> alias ← local
+    let string local_key ← "a"
+    alias[local_key] ← 2
+    return key ∈ values and local[local_key] ≡ 2
+}

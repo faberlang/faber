@@ -100,13 +100,25 @@ Blood output requires the additional toolchain and checks in
 `emitters/blood/tests/README.md`.
 
 For collection carriers, `map-carrier-package` includes sibling-module and
-external-provider fixtures. Its `rust_emitter` tests check the supported plain
-external-provider path and the explicit refusal of a shared collection crossing
-that boundary. The refusal is intentional coverage, not evidence that shared
-external-provider identity works. Configure the five `FABER_MAP_TEST_*` paths in
+external-provider fixtures. Its `rust_emitter` tests compile and run matching
+plain and shared provider carriers and check explicit refusal for mismatched
+carriers in both directions. Configure the five `FABER_MAP_TEST_*` paths in
 `src/map-emitter-regression.fab` and select `--only-in rust_emitter` to run those
 integration tests. Other focused Faber fixtures in this directory cover map
 membership and fields, character carriers, argument flow, and byte order.
+
+The indexed-list alias fixture checks equal and different runtime indices,
+index evaluation, iteration, bounds trapping, and the unsupported mutation
+refusal through both CLIF and emitted Rust. Its Rust integration test requires
+the same Stage1 and leaf runtime paths:
+
+```sh
+FABER_INDEX_TEST_COMPILER="$STAGE1" \
+FABER_INDEX_TEST_RUNTIME="$RUNTIME" FABER_INDEX_TEST_DEPS="$DEPS" \
+FABER_INDEX_TEST_SOURCE="$PWD/tools/backend-bench/bootstrap" \
+FABER_INDEX_TEST_TARGET="$WORK" \
+  faber test tools/backend-bench/bootstrap/indexed-list-alias.fab --only-in rust_emitter
+```
 
 ```sh
 FABER_MAP_TEST_COMPILER="$STAGE1" \

@@ -1,0 +1,34 @@
++++ toml
+locale = "en"
+
++++ latex explain
+Replacing an element while observing the selected list is outside the Rust
+projection plan. The emitter must refuse rather than emit a stale snapshot.
+
++++ faber
+class Bucket {
+    mut list<signed> values
+}
+
+fn change(mut list<Bucket> buckets, signed source, signed destination) → signed {
+    let list<signed> selected ← buckets[source].values
+    buckets[destination].values[0] ← 7
+    return selected[0]
+}
+
+@ public
+fn check_change() → void {
+    mut list<Bucket> buckets ← [Bucket { values ← [3] }]
+    assert change(mut buckets, 0, 0) ≡ 7
+}
+
+main {
+    check_change()
+}
+
++++ faber test
+import from "./indexed-list-alias-refusal" let subject
+
+test "an element mutation is visible through the indexed alias" {
+    subject.check_change()
+}

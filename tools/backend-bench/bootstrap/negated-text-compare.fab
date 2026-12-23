@@ -1,0 +1,45 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Negated text comparisons}
+Negation applies to the complete text comparison, including when either operand
+is a call or the comparison appears in a larger Boolean expression.
+
++++ faber
+import from "norma:console"
+
+fn identity(string value) → string {
+    return value
+}
+
+@ public
+fn compare(string left, string right) → bool {
+    return ¬ (identity(left) ≡ right)
+}
+
+@ public
+fn ordered(string left, string right) → bool {
+    return ¬ (left ≺ identity(right))
+}
+
+@ public
+fn combined(string left, string right) → bool {
+    return ¬ (left ≡ right) and ¬ (left ≻ right)
+}
+
+main {
+    console.out ⇇ "§ § §\n"(compare("a", "b"), ordered("b", "a"), combined("a", "b"))
+}
+
++++ faber test
+import from "./negated-text-compare" let { combined, compare, ordered }
+
+test "negation covers equality and ordering" {
+    assert compare("a", "b")
+    assert ¬ compare("a", "a")
+    assert ordered("b", "a")
+    assert ¬ ordered("a", "b")
+    assert combined("a", "b")
+    assert ¬ combined("b", "a")
+}

@@ -604,7 +604,7 @@ fn provider_lookup_keys(provider: &EmitterProvider) -> Vec<String> {
     keys
 }
 
-fn find_carried_provider<'a>(
+pub(crate) fn find_carried_provider<'a>(
     provider_units: &'a BTreeMap<String, LoadedProviderEntry>,
     provider: &EmitterProvider,
 ) -> Option<&'a LoadedProvider> {

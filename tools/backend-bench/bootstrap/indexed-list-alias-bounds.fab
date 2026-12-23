@@ -1,0 +1,26 @@
++++ toml
+locale = "en"
+
++++ latex explain
+The invalid index must trap at the binding before the following output or
+append is evaluated.
+
++++ faber
+import from "norma:console"
+
+class Bucket {
+    mut list<signed> values
+}
+
+fn invalid(mut list<Bucket> buckets) → signed {
+    let list<signed> selected ← buckets[1].values
+    console.out ⇇ "unreachable\n"
+    buckets[0].values.append(9)
+    return selected.length()
+}
+
+main {
+    mut list<Bucket> buckets ← [Bucket { values ← [3] }]
+    let signed result ← invalid(mut buckets)
+    assert result ≡ 1
+}

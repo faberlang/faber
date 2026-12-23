@@ -143,11 +143,7 @@ pub(crate) fn plan(
                 .shared_collection_requirement(&unit.artifact.hir, &unit.types)
         })
         .collect();
-    if !shared.iter().any(|needed| *needed) {
-        return Ok(shared);
-    }
-    let initial = shared.clone();
-    let mut external_boundary = vec![false; units.len()];
+    let mut external_boundaries = Vec::new();
     let mut edges = Vec::new();
     for (idx, module) in package.modules.iter().enumerate() {
         let unit = &units[idx];
@@ -173,8 +169,8 @@ pub(crate) fn plan(
                 .and_then(|edge| by_source.get(edge.source.as_str()))
                 .copied()
             else {
-                // Provider code is outside this closed sibling plan. Do not
-                // change an importer across a live external collection edge.
+                // Provider code is emitted separately and chooses its own
+                // carrier, so compare the actual decisions after propagation.
                 let mut owners = FxHashSet::default();
                 let mut namespaces = vec![import.path];
                 namespaces.extend(
@@ -201,7 +197,28 @@ pub(crate) fn plan(
                     found: false,
                 };
                 visitor.visit_program(&unit.artifact.hir);
-                external_boundary[idx] |= visitor.found;
+                if visitor.found {
+                    let mut providers = module.providers.iter().filter(|provider| {
+                        import.items.iter().any(|entry| {
+                            unit.interner.resolve(entry.alias.unwrap_or(entry.name))
+                                == provider.binding
+                        })
+                    });
+                    let provider = providers.next().filter(|_| providers.next().is_none());
+                    let provider_shared = provider
+                        .and_then(|spec| {
+                            crate::package::find_carried_provider(&unit.provider_units, spec)
+                        })
+                        .map(|provider| {
+                            let hir = provider
+                                .artifact
+                                .hir
+                                .without_unavailable_declarations(&provider.interner);
+                            RustCodegen::new_with_types(&hir, &provider.interner, &provider.types)
+                                .shared_collection_requirement(&hir, &provider.types)
+                        });
+                    external_boundaries.push((idx, path.to_owned(), provider_shared));
+                }
                 continue;
             };
             if producer_idx == idx {
@@ -264,12 +281,18 @@ pub(crate) fn plan(
             }
         }
         if !changed {
-            for (idx, forced) in shared.iter().copied().enumerate() {
-                if forced && !initial[idx] && external_boundary[idx] {
+            for (idx, path, provider_shared) in &external_boundaries {
+                if *provider_shared != Some(shared[*idx]) {
+                    let caller = if shared[*idx] { "shared" } else { "plain" };
+                    let provider = match provider_shared {
+                        Some(true) => "shared",
+                        Some(false) => "plain",
+                        None => "unknown",
+                    };
                     return Err(CodegenError::not_yet(
                         format!(
-                            "cannot change shared collection carriers across an external provider boundary in `{}`",
-                            package.modules[idx].source
+                            "cannot prove compatible collection carriers in `{}` importing `{path}`: caller is {caller}, provider is {provider}",
+                            package.modules[*idx].source
                         ),
                         vec![radix_diagnostics::DiagnosticArg::new(
                             "issue",

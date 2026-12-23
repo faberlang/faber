@@ -2036,6 +2036,27 @@ fn generate_local(
         // binding and stay skipped here.
         return Ok(());
     }
+    if let Some(projection) = codegen.indexed_list_alias(local.def_id) {
+        let mut emitter = ExprEmitter::new(codegen, types, writer, policy);
+        emitter
+            .writer
+            .write(&format!("let __faber_indexed_alias_{} = ", local.def_id.0));
+        emitter.expr(&projection.index)?;
+        emitter.writer.writeln(";");
+        emitter.writer.write("let _ = &(");
+        crate::expr::write_indexed_list_alias(&mut emitter, local.def_id)?;
+        emitter.writer.writeln(");");
+        return Ok(());
+    }
+    if codegen.unsupported_indexed_list_alias(local.def_id) {
+        return Err(CodegenError::not_yet(
+            "Rust target cannot preserve this indexed list alias across overlapping owner access",
+            vec![DiagnosticArg::new(
+                "issue",
+                "rust_indexed_list_alias_unsupported",
+            )],
+        ));
+    }
     if codegen.unsupported_alias_conflict(local.def_id) {
         let contract = local
             .ty
