@@ -21,24 +21,24 @@
 //! no file I/O, process launch, argument acquisition, or diagnostic rendering.
 
 use super::cli_values::{CliCommandRecordPlan, plan_cli_command_records_check};
+pub(super) use super::nominal_remap::{
+    SharedNominalKey, VariantRemaps, build_nominal_remap, build_variant_remap,
+    declared_nominal_defs, exported_nominal_names, record_shared_nominals, record_shared_variants,
+    source_nominal_names,
+};
 use super::{
-    AnalyzedProgram, AnalyzedProgramNode, BTreeSet, CliCommand, CliDefault, CliDispatchPlan,
-    CliEntryRecords, CliMode, CliOperand, CliOption, CliPackagePlan, CliPlanningMode, CliProgram,
+    AnalyzedProgram, AnalyzedProgramNode, CliCommand, CliDefault, CliDispatchPlan, CliEntryRecords,
+    CliMode, CliOperand, CliOption, CliPackagePlan, CliPlanningMode, CliProgram,
     CliRecordFieldsByType, CliRecordTypeRewrite, DefId, Diagnostic, HashMap, HirItemKind,
-    HirStatementKind, IndexExpr, InterfaceLibraryIdentity, InterfaceNominalKind, Interner,
-    MirConstant, MirOperand, MirRuntimeRecordField, MirRuntimeRecordValue, MissingOperandPolicy,
-    ModuleId, NativeCliDispatch, PlannedCliOperand, PlannedCliOption, Resolver, Symbol, SymbolKind,
-    Type, TypeId, TypeTable, cli_default_value, cli_operand_consumes_many,
-    cli_operand_record_fields, cli_option_is_nullable, cli_option_value, cli_record_type,
-    command_has_unsupported_options, command_in_unit, command_unit_id,
+    HirStatementKind, IndexExpr, Interner, MirConstant, MirOperand, MirRuntimeRecordField,
+    MirRuntimeRecordValue, MissingOperandPolicy, ModuleId, NativeCliDispatch, PlannedCliOperand,
+    PlannedCliOption, Symbol, Type, TypeId, TypeTable, cli_default_value,
+    cli_operand_consumes_many, cli_operand_record_fields, cli_option_is_nullable, cli_option_value,
+    cli_record_type, command_has_unsupported_options, command_in_unit, command_unit_id,
     has_unsupported_package_mir_operands, is_package_mir_supported_option, matching_cli_command,
     not_yet_cli_diagnostic, package_mir_cli_exit_code, plan_cli_command_records,
     push_cli_option_default_diagnostic,
 };
-use radix_module::driver::AnalyzedModule;
-use radix_module::file_interface::{FileExportKind, FileInterface};
-use radix_module::hir::HirModule;
-use std::collections::HashSet;
 
 #[cfg(test)]
 #[path = "cli_usage_test.rs"]
@@ -47,26 +47,6 @@ mod usage_tests;
 #[cfg(all(test, feature = "mir-clif", feature = "private-tests"))]
 #[path = "cli_plan_test.rs"]
 mod tests;
-
-/// Collect nominal export names for the source-module identity fallback.
-///
-/// Only struct, enum, and interface exports participate; aliases, functions, and constants do not.
-/// The sorted, deduplicated names do not themselves prove that an export is declared in this file:
-/// callers combine them with the resolver's per-nominal home identity.
-pub(super) fn exported_nominal_names(interface: &FileInterface) -> BTreeSet<String> {
-    interface
-        .exports
-        .values()
-        .filter_map(|export| match &export.kind {
-            FileExportKind::Struct(_) | FileExportKind::Enum(_) | FileExportKind::Interface(_) => {
-                Some(export.name.clone())
-            }
-            FileExportKind::Function(_)
-            | FileExportKind::TypeAlias(_)
-            | FileExportKind::Const(..) => None,
-        })
-        .collect()
-}
 
 /// The help or version text requested of the entry's `@ cli` program, if any.
 ///
@@ -1355,12 +1335,12 @@ pub(super) struct NominalImportContext<'a> {
     /// Source nominal/variant `DefId` → merged destination, so interned nominal types
     /// carry the same `DefId` as remapped aggregates and projections.
     pub def_remap: &'a HashMap<DefId, DefId>,
-    /// Source nominal `DefId` → (kind, export name). Intern falls back to
-    /// `shared_nominals` so leftover unions unify by name instead of minting
-    /// a colliding `Type::Enum(source-local DefId)`.
-    pub source_names: &'a HashMap<DefId, (InterfaceNominalKind, String)>,
-    /// Previously interned sibling/library nominals keyed by (kind, name).
-    pub shared_nominals: &'a HashMap<(InterfaceNominalKind, String), TypeId>,
+    /// Source nominal `DefId` → module-qualified (home identity, kind, export name).
+    /// Intern falls back to `shared_nominals` so leftover unions unify within the same
+    /// home module instead of minting a colliding `Type::Enum(source-local DefId)`.
+    pub source_names: &'a HashMap<DefId, SharedNominalKey>,
+    /// Previously interned sibling/library nominals keyed by (home identity, kind, name).
+    pub shared_nominals: &'a HashMap<SharedNominalKey, TypeId>,
     /// Source param symbol → merged-interner symbol. Param symbols are
     /// interner-local; without the by-name re-intern a generic size literal
     /// (`Param("2")`) lands as the merged interner's unrelated symbol and
@@ -1452,387 +1432,6 @@ pub(super) fn intern_record_field_symbols(
         }
     }
     map
-}
-
-/// Build source nominal `DefId` to entry `TypeId` mappings before source lowering.
-///
-/// Inputs must describe one source analysis; `source_identity == None` means no module identity is
-/// available. Resolver-owned home identities take precedence over the source identity, which is
-/// used only for names in `source_exports`. Lookup tries the canonical imported key, the name
-/// fallback, then `shared_nominals`. Missing source symbols and unmatched unknown-module nominals
-/// are omitted, leaving later importing to use its definition remap or unchanged-definition
-/// fallback. The entry interner is cloned for lookup, so neither analysis is mutated.
-///
-/// # Errors
-/// Returns a message if all lookups fail for a nominal whose home identity the entry resolver
-/// knows. `lower` turns this into a `package_mir_nominal_identity_unknown` diagnostic. A successful
-/// map may be partial; it does not prove that every nominal resolved by a canonical key.
-///
-/// `source_declared` names the nominals the source module declares itself (see
-/// [`declared_nominal_defs`]). One of those that the module does not export is private to it: no
-/// other module can name it, so it never maps by name to a same-named nominal elsewhere and keeps
-/// its own identity. An empty set leaves every nominal eligible for the name fallbacks.
-pub(super) fn build_nominal_remap(
-    source_types: &TypeTable,
-    source_interner: &Interner,
-    source_resolver: &Resolver,
-    source_identity: Option<&InterfaceLibraryIdentity>,
-    source_exports: &BTreeSet<String>,
-    source_declared: &HashSet<DefId>,
-    entry: &AnalyzedModule,
-    shared_nominals: &HashMap<(InterfaceNominalKind, String), TypeId>,
-) -> Result<HashMap<DefId, TypeId>, String> {
-    let mut map = HashMap::new();
-    let mut target_interner = entry.interner.clone();
-    for index in 0..source_types.type_count() {
-        let type_index = u32::try_from(index).unwrap_or(u32::MAX);
-        let kind = match source_types.get(TypeId(type_index)) {
-            Type::Struct(def_id) => Some((*def_id, InterfaceNominalKind::Struct)),
-            Type::Enum(def_id) => Some((*def_id, InterfaceNominalKind::Enum)),
-            Type::Interface(def_id) => Some((*def_id, InterfaceNominalKind::Interface)),
-            _ => None,
-        };
-        let Some((def_id, kind)) = kind else {
-            continue;
-        };
-        if map.contains_key(&def_id) {
-            continue;
-        }
-        let Some(symbol) = source_resolver.get_symbol(def_id) else {
-            continue;
-        };
-        let name_text = source_interner.resolve(symbol.name);
-        if source_declared.contains(&def_id) && !source_exports.contains(name_text) {
-            continue;
-        }
-        let name = target_interner.intern(name_text);
-        let home_identity = source_resolver.nominal_module_identity(def_id).or_else(|| {
-            source_exports
-                .contains(name_text)
-                .then(|| source_identity.cloned())
-                .flatten()
-        });
-        if let Some(entry_ty) = entry
-            .resolver
-            .imported_nominal_type_by_identity(kind, home_identity.as_ref(), name)
-            .or_else(|| fallback_entry_nominal_type(entry, kind, name, name_text))
-            .or_else(|| shared_nominals.get(&(kind, name_text.to_owned())).copied())
-        {
-            map.insert(def_id, entry_ty);
-        } else if home_identity
-            .as_ref()
-            .is_some_and(|identity| entry.resolver.canonical_identity_known(identity))
-        {
-            return Err(format!(
-                "identity-bearing nominal `{name_text}` (kind {kind:?}) from module `{}` is not known to the entry analysis; it must not retain a source-local identity",
-                home_identity
-                    .as_ref()
-                    .map(InterfaceLibraryIdentity::display_key)
-                    .unwrap_or_default(),
-            ));
-        }
-    }
-    Ok(map)
-}
-
-/// Build source-to-entry enum-variant `DefId` mappings through their parent enums.
-///
-/// Resolve each parent by module identity and export name, then by the nominal name/shared
-/// fallback; resolve its child in the entry resolver by variant name. A parent that only the
-/// shared-nominal fallback knows has no resolver children, so its child resolves through
-/// `shared_variants` instead (see [`record_shared_variants`]), keeping one destination per
-/// `(enum, variant)` spelling across every unit that interns that enum. Source symbols and resolver
-/// must agree, and shared type IDs must belong to `entry.types`. Missing symbols or unmatched enums
-/// with unknown home identities are omitted. Lookups clone the entry interner and do not mutate
-/// either analysis.
-///
-/// # Errors
-/// Returns a message when a known home identity cannot resolve the parent enum or its named child.
-/// `lower` reports it as `package_mir_variant_identity_unknown`; success may still be a partial
-/// map.
-///
-/// The second map carries each resolved parent enum's source `DefId` to the entry's. An enum that
-/// the source analysis never interned as a type has no `nominal_map` entry, yet its variants'
-/// parent metadata still has to land on the entry's enum. The third map carries each source
-/// variant's parent and `(enum spelling, variant spelling)` for the shared-variant record.
-pub(super) fn build_variant_remap(
-    source_interner: &Interner,
-    source_resolver: &Resolver,
-    source_identity: Option<&InterfaceLibraryIdentity>,
-    source_exports: &BTreeSet<String>,
-    entry: &AnalyzedModule,
-    shared_nominals: &HashMap<(InterfaceNominalKind, String), TypeId>,
-    shared_variants: &HashMap<((InterfaceNominalKind, String), String), DefId>,
-) -> Result<VariantRemaps, String> {
-    let mut remaps = VariantRemaps::default();
-    let mut target_interner = entry.interner.clone();
-    for (variant_def, enum_def) in source_resolver.variant_parents_all() {
-        let Some(variant_symbol) = source_resolver.get_symbol(variant_def) else {
-            continue;
-        };
-        let Some(enum_symbol) = source_resolver.get_symbol(enum_def) else {
-            continue;
-        };
-        let enum_name_text = source_interner.resolve(enum_symbol.name);
-        let variant_name_text = source_interner.resolve(variant_symbol.name);
-        remaps.names.insert(
-            variant_def,
-            (
-                enum_def,
-                enum_name_text.to_owned(),
-                variant_name_text.to_owned(),
-            ),
-        );
-        let enum_name = target_interner.intern(enum_name_text);
-        let enum_home = source_resolver
-            .nominal_module_identity(enum_def)
-            .or_else(|| {
-                source_exports
-                    .contains(enum_name_text)
-                    .then(|| source_identity.cloned())
-                    .flatten()
-            });
-        let identity_known = enum_home
-            .as_ref()
-            .is_some_and(|identity| entry.resolver.canonical_identity_known(identity));
-        // `true` only when the shared-nominal fallback supplied the parent: such a parent
-        // has no resolver children, so the child comes from the shared-variant record.
-        let (entry_enum_def, shared_parent) = match entry
-            .resolver
-            .imported_nominal_def_id(InterfaceNominalKind::Enum, enum_home.as_ref(), enum_name)
-            .or_else(|| {
-                fallback_entry_nominal_type(
-                    entry,
-                    InterfaceNominalKind::Enum,
-                    enum_name,
-                    enum_name_text,
-                )
-                .and_then(|ty| match entry.types.get(ty) {
-                    Type::Enum(def) => Some(*def),
-                    _ => None,
-                })
-            }) {
-            Some(def) => (def, false),
-            None => {
-                let Some(def) = shared_nominals
-                    .get(&(InterfaceNominalKind::Enum, enum_name_text.to_owned()))
-                    .copied()
-                    .and_then(|ty| match entry.types.get(ty) {
-                        Type::Enum(def) => Some(*def),
-                        _ => None,
-                    })
-                else {
-                    if identity_known {
-                        return Err(format!(
-                            "identity-bearing enum `{enum_name_text}` (module `{}`) is not known to the entry analysis; variant `{variant_name_text}` must not retain a source-local identity",
-                            enum_home
-                                .as_ref()
-                                .map(InterfaceLibraryIdentity::display_key)
-                                .unwrap_or_default(),
-                        ));
-                    }
-                    continue;
-                };
-                (def, true)
-            }
-        };
-        let variant_name = target_interner.intern(variant_name_text);
-        let entry_variant_def = entry
-            .resolver
-            .variant_child(entry_enum_def, variant_name)
-            .or_else(|| {
-                shared_parent
-                    .then(|| {
-                        shared_variants
-                            .get(&(
-                                (InterfaceNominalKind::Enum, enum_name_text.to_owned()),
-                                variant_name_text.to_owned(),
-                            ))
-                            .copied()
-                    })
-                    .flatten()
-            });
-        if let Some(entry_variant_def) = entry_variant_def {
-            remaps.variants.insert(variant_def, entry_variant_def);
-            remaps.enums.insert(enum_def, entry_enum_def);
-        } else if identity_known {
-            return Err(format!(
-                "identity-bearing enum `{enum_name_text}` variant `{variant_name_text}` is not resolvable in the consumer analysis; it must not retain a source-local identity",
-            ));
-        }
-    }
-    Ok(remaps)
-}
-
-/// The variant remap tables one source unit contributes to a package link.
-#[derive(Default)]
-pub(super) struct VariantRemaps {
-    /// Source variant definition to destination; unmapped variants are absent.
-    pub variants: HashMap<DefId, DefId>,
-    /// Source enum definition to destination, for every parent that resolved.
-    pub enums: HashMap<DefId, DefId>,
-    /// Source variant definition to its parent and `(enum spelling, variant spelling)`.
-    pub names: HashMap<DefId, (DefId, String, String)>,
-}
-
-/// Remember destination variant identities by `(enum, variant)` spelling for later source units.
-///
-/// `source_names` and `names` describe the same source, and `variant_remap` is that unit's
-/// completed remap: every destination is already final. Only variants whose parent enum is a
-/// recordable shared nominal are kept, so a private enum never shares its variants by name.
-/// Existing entries win, mirroring [`record_shared_nominals`].
-pub(super) fn record_shared_variants(
-    source_names: &HashMap<DefId, (InterfaceNominalKind, String)>,
-    names: &HashMap<DefId, (DefId, String, String)>,
-    variant_remap: &HashMap<DefId, DefId>,
-    shared: &mut HashMap<((InterfaceNominalKind, String), String), DefId>,
-) {
-    for (variant_def, (enum_def, enum_name, variant_name)) in names {
-        if !source_names.contains_key(enum_def) {
-            continue;
-        }
-        let Some(dest) = variant_remap.get(variant_def) else {
-            continue;
-        };
-        shared
-            .entry((
-                (InterfaceNominalKind::Enum, enum_name.clone()),
-                variant_name.clone(),
-            ))
-            .or_insert(*dest);
-    }
-}
-
-/// The struct, enum and interface definitions a module declares itself, read from its HIR.
-///
-/// Imported nominals are absent: they have no item in the importing module's HIR.
-pub(super) fn declared_nominal_defs(hir: &HirModule) -> HashSet<DefId> {
-    hir.items
-        .iter()
-        .filter(|item| {
-            matches!(
-                item.kind,
-                HirItemKind::Struct(_) | HirItemKind::Enum(_) | HirItemKind::Interface(_)
-            )
-        })
-        .map(|item| item.def_id)
-        .collect()
-}
-
-/// Find a target nominal when nested field/error types lack a directly imported module identity.
-///
-/// `name` is a lookup symbol from the entry interner or its extended lookup clone; `name_text` is
-/// used for the type-table scan. Prefer an unambiguous name-keyed imported nominal, otherwise
-/// accept exactly one same-kind type-table entry whose resolver symbol has that text. `None` means
-/// absent or ambiguous, not a canonical match.
-fn fallback_entry_nominal_type(
-    entry: &AnalyzedModule,
-    kind: InterfaceNominalKind,
-    name: Symbol,
-    name_text: &str,
-) -> Option<TypeId> {
-    if !entry
-        .resolver
-        .imported_nominal_type_is_ambiguous(kind, name)
-        && let Some(ty) = entry.resolver.imported_nominal_type(kind, name)
-    {
-        return Some(ty);
-    }
-    let expected = match kind {
-        InterfaceNominalKind::Struct => SymbolKind::Struct,
-        InterfaceNominalKind::Enum => SymbolKind::Enum,
-        InterfaceNominalKind::Interface => SymbolKind::Interface,
-    };
-    let mut found = None;
-    for index in 0..entry.types.type_count() {
-        let ty = TypeId(u32::try_from(index).unwrap_or(u32::MAX));
-        let def_id = match (kind, entry.types.get(ty)) {
-            (InterfaceNominalKind::Struct, Type::Struct(def_id))
-            | (InterfaceNominalKind::Enum, Type::Enum(def_id))
-            | (InterfaceNominalKind::Interface, Type::Interface(def_id)) => *def_id,
-            _ => continue,
-        };
-        let Some(symbol) = entry.resolver.get_symbol(def_id) else {
-            continue;
-        };
-        if symbol.kind != expected {
-            continue;
-        }
-        if entry.interner.resolve(symbol.name) != name_text {
-            continue;
-        }
-        if found.is_some_and(|existing| existing != ty) {
-            return None;
-        }
-        found = Some(ty);
-    }
-    found
-}
-
-/// Remember imported nominal types by kind and name for later source analyses.
-///
-/// `source_names` and `source_types` describe the same source; rewrite destinations belong to the
-/// shared target table. Only nominals with both a name and a rewrite are recorded. Existing entries
-/// win, so this is a first-import fallback rather than a module-qualified identity check.
-pub(super) fn record_shared_nominals(
-    source_names: &HashMap<DefId, (InterfaceNominalKind, String)>,
-    source_types: &TypeTable,
-    type_rewrites: &[(TypeId, TypeId)],
-    shared: &mut HashMap<(InterfaceNominalKind, String), TypeId>,
-) {
-    for index in 0..source_types.type_count() {
-        let source_ty = TypeId(u32::try_from(index).unwrap_or(u32::MAX));
-        let def_id = match source_types.get(source_ty) {
-            Type::Struct(def_id) | Type::Enum(def_id) | Type::Interface(def_id) => *def_id,
-            _ => continue,
-        };
-        let Some((kind, name)) = source_names.get(&def_id) else {
-            continue;
-        };
-        let Some((_, entry_ty)) = type_rewrites.iter().find(|(from, _)| *from == source_ty) else {
-            continue;
-        };
-        shared.entry((*kind, name.clone())).or_insert(*entry_ty);
-    }
-}
-
-/// Collect source nominal definitions with their type kind and resolver-owned name for lookup.
-///
-/// All three inputs must belong to one analysis. Only struct, enum, and interface rows participate;
-/// rows without resolver symbols are skipped. The first row for each definition wins, and an
-/// empty map means no named nominal rows were found. Neither arena is mutated.
-///
-/// A nominal the module declares (`source_declared`) and does not export (`source_exports`) is
-/// left out: it is private to the module, so it must never unify by name with a shared nominal
-/// from another module, nor be recorded as one.
-pub(super) fn source_nominal_names(
-    source_types: &TypeTable,
-    source_interner: &Interner,
-    source_resolver: &Resolver,
-    source_declared: &HashSet<DefId>,
-    source_exports: &BTreeSet<String>,
-) -> HashMap<DefId, (InterfaceNominalKind, String)> {
-    let mut names = HashMap::new();
-    for index in 0..source_types.type_count() {
-        let ty = TypeId(u32::try_from(index).unwrap_or(u32::MAX));
-        let (kind, def_id) = match source_types.get(ty) {
-            Type::Struct(def_id) => (InterfaceNominalKind::Struct, *def_id),
-            Type::Enum(def_id) => (InterfaceNominalKind::Enum, *def_id),
-            Type::Interface(def_id) => (InterfaceNominalKind::Interface, *def_id),
-            _ => continue,
-        };
-        let Some(symbol) = source_resolver.get_symbol(def_id) else {
-            continue;
-        };
-        let name = source_interner.resolve(symbol.name);
-        if source_declared.contains(&def_id) && !source_exports.contains(name) {
-            continue;
-        }
-        names
-            .entry(def_id)
-            .or_insert_with(|| (kind, name.to_owned()));
-    }
-    names
 }
 
 /// Rebuild a source type in the target arena, memoizing each completed source type import.
@@ -2215,8 +1814,8 @@ fn import_nominal_by_canonical_key(
     if let Some(mapped) = ctx.nominal_map.get(&def_id).copied() {
         return Some(mapped);
     }
-    let (kind, name) = ctx.source_names.get(&def_id)?;
-    ctx.shared_nominals.get(&(*kind, name.clone())).copied()
+    let key = ctx.source_names.get(&def_id)?;
+    ctx.shared_nominals.get(key).copied()
 }
 
 /// Import a shape/index term without a parameter-symbol remapping context.

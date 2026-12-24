@@ -9,9 +9,9 @@
 //! each caller unit's type/symbol/definition namespaces.
 
 use crate::mir::cli_plan::{
-    NominalImportContext, build_nominal_remap, declared_nominal_defs, exported_nominal_names,
-    import_semantic_type_with_nominal, intern_param_symbols, intern_record_field_symbols,
-    source_nominal_names,
+    NominalImportContext, SharedNominalKey, build_nominal_remap, declared_nominal_defs,
+    exported_nominal_names, import_semantic_type_with_nominal, intern_param_symbols,
+    intern_record_field_symbols, source_nominal_names,
 };
 use crate::mir::{
     AnalyzedProgramNode, BTreeMap, DefId, HashMap, HashSet, HirId, LibraryInterfaceCache,
@@ -291,6 +291,7 @@ pub(in crate::mir) fn materialize_for_caller(
             &provider.analysis.types,
             &provider.analysis.interner,
             &provider.analysis.resolver,
+            provider.file_interface.identity.as_ref(),
             &source_declared,
             &source_exports,
         );
@@ -489,9 +490,7 @@ impl HirVisitor for AirCalleeRefCollector {
     }
 }
 
-fn caller_shared_nominals(
-    caller: &AnalyzedModule,
-) -> HashMap<(InterfaceNominalKind, String), TypeId> {
+fn caller_shared_nominals(caller: &AnalyzedModule) -> HashMap<SharedNominalKey, TypeId> {
     let mut names_by_def = HashMap::new();
     for item in &caller.hir.items {
         let (kind, name_sym) = match &item.kind {
@@ -522,7 +521,8 @@ fn caller_shared_nominals(
         if let Some((item_kind, name)) = names_by_def.get(&def_id)
             && *item_kind == kind
         {
-            map.entry((kind, name.clone())).or_insert(ty);
+            map.entry((caller.module_identity.clone(), kind, name.clone()))
+                .or_insert(ty);
         }
     }
     map
@@ -575,8 +575,8 @@ struct RehomeAirVisitor<'a> {
     reverse_caller_sources: &'a HashMap<DefId, DefId>,
     nominal_map: &'a HashMap<DefId, TypeId>,
     def_remap: &'a HashMap<DefId, DefId>,
-    source_names: &'a HashMap<DefId, (InterfaceNominalKind, String)>,
-    shared_nominals: &'a HashMap<(InterfaceNominalKind, String), TypeId>,
+    source_names: &'a HashMap<DefId, SharedNominalKey>,
+    shared_nominals: &'a HashMap<SharedNominalKey, TypeId>,
     param_symbols: &'a HashMap<Symbol, Symbol>,
     record_field_symbols: &'a HashMap<Symbol, Symbol>,
     type_cache: &'a mut HashMap<TypeId, TypeId>,
