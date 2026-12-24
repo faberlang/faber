@@ -947,6 +947,7 @@ fn prepare_package_mir<R>(
             config.device_mode.infers_local_kernel_helpers(),
             false,
             host_mir_cache,
+            config.wasm32_answer_roots,
         )?
     else {
         return Err(vec![crate::package_diagnostic_error(

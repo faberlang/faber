@@ -1176,7 +1176,14 @@ mod imp {
         library_home: Option<&Path>,
         explicit_locale: Option<&str>,
         canonical: bool,
+        wasm32: bool,
     ) -> Result<radix_lir::Program, super::super::emitter_plugin::Failure> {
+        if wasm32 && input == "-" && stdin.is_none() {
+            return Err(super::super::emitter_plugin::Failure::new(
+                exit_status::DATA_ERROR,
+                "wasm32 LIR preparation requires captured stdin",
+            ));
+        }
         super::super::configure_embedded_library_fallback_if_needed(true);
         let default_policy = DiagnosticPolicy::default();
         let path = (input != "-" && stdin.is_none()).then(|| Path::new(input));
@@ -1194,6 +1201,7 @@ mod imp {
         let mut config = package::product_locale_base()
             .with_target(radix::module::codegen::Target::MirClif)
             .with_diagnostic_policy(effective_policy);
+        config.wasm32_answer_roots = wasm32;
         if let Some(home) = library_home {
             config = config.with_library_home(package::absolutize_path(home));
         }
@@ -1218,7 +1226,7 @@ mod imp {
                     || file_path
                         .file_name()
                         .is_some_and(|name| name == "faber.toml");
-                let use_portable_cache = if !is_package_input && !canonical {
+                let use_portable_cache = if !wasm32 && !is_package_input && !canonical {
                     match std::fs::read_to_string(file_path) {
                         Ok(source) if has_stamped_lir_cache(&source) => Some(source),
                         _ => None,
@@ -1279,11 +1287,19 @@ mod imp {
                         &abs_path,
                         |lowered, native_help, diagnostics| {
                             retained_warnings = render_lir_diagnostics(diagnostics, pack.as_ref());
-                            radix::services::lower_validated_mir_to_lir_program_with_options(
-                                &lowered.validated,
-                                native_help,
-                                true,
-                            )
+                            if wasm32 {
+                                radix::services::lower_wasm32_lir_program_with_options(
+                                    &lowered.validated,
+                                    native_help,
+                                    true,
+                                )
+                            } else {
+                                radix::services::lower_validated_mir_to_lir_program_with_options(
+                                    &lowered.validated,
+                                    native_help,
+                                    true,
+                                )
+                            }
                         },
                     ) {
                         Ok(Ok(program)) => Ok((program, retained_warnings)),
@@ -1308,21 +1324,28 @@ mod imp {
                     &config,
                     explicit_locale,
                 );
-                radix::services::emit_portable_lir_program_with_diagnostics(
-                    "<stdin>", source, config, canonical,
-                )
-                .map(|out| {
-                    (
-                        out.program,
-                        render_lir_diagnostics(&out.diagnostics, pack.as_ref()),
+                let emitted = if wasm32 {
+                    radix::services::emit_wasm32_lir_program_with_diagnostics(
+                        "<stdin>", source, config, canonical,
                     )
-                })
-                .map_err(|error| match error {
-                    radix::services::PortableLirError::Diagnostics(diagnostics) => {
-                        render_lir_diagnostics(&diagnostics, pack.as_ref())
-                    }
-                    radix::services::PortableLirError::Messages(messages) => messages,
-                })
+                } else {
+                    radix::services::emit_portable_lir_program_with_diagnostics(
+                        "<stdin>", source, config, canonical,
+                    )
+                };
+                emitted
+                    .map(|out| {
+                        (
+                            out.program,
+                            render_lir_diagnostics(&out.diagnostics, pack.as_ref()),
+                        )
+                    })
+                    .map_err(|error| match error {
+                        radix::services::PortableLirError::Diagnostics(diagnostics) => {
+                            render_lir_diagnostics(&diagnostics, pack.as_ref())
+                        }
+                        radix::services::PortableLirError::Messages(messages) => messages,
+                    })
             };
 
         match result {
@@ -1331,6 +1354,12 @@ mod imp {
                     eprintln!("{warning}");
                 }
                 Ok(program)
+            }
+            Err(messages) if wasm32 && !messages.is_empty() => {
+                Err(super::super::emitter_plugin::Failure::new(
+                    exit_status::DATA_ERROR,
+                    messages.join("\n"),
+                ))
             }
             Err(messages) => {
                 for message in messages {

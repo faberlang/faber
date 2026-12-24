@@ -100,6 +100,7 @@ struct EntryPrologue<'a> {
 fn compute_reachable_functions(
     program: &radix_mir::MirProgram,
     root: MirFunctionId,
+    host_roots: impl IntoIterator<Item = MirFunctionId>,
     def_index: &HashMap<DefId, Vec<MirFunctionId>>,
     handler_targets: &HashMap<String, MirFunctionId>,
     interner: Option<&radix_lexer::Interner>,
@@ -169,6 +170,7 @@ fn compute_reachable_functions(
         program.functions.iter().map(|f| (f.id, f)).collect();
     let mut seen = HashSet::new();
     let mut work = vec![root];
+    work.extend(host_roots);
     while let Some(id) = work.pop() {
         if !seen.insert(id) {
             continue;
@@ -620,6 +622,42 @@ pub fn lower_program_with_options(
     mir: &ValidatedMir<'_>,
     options: LowerOptions<'_>,
 ) -> Result<Program, LowerError> {
+    lower_with_entry_roots(mir, options, false)
+}
+
+mod wasm32_answer;
+
+fn wasm32_text_boundary(repr: &ValueRepr, reply: bool) -> bool {
+    match repr {
+        ValueRepr::Handle(layout::HandleKind::Text) => true,
+        ValueRepr::Void | ValueRepr::Nil => reply,
+        ValueRepr::Scalar(info) => match info.policy {
+            ScalarPolicy::Bool => reply,
+            ScalarPolicy::Float => info.ty == Ty::F64,
+            ScalarPolicy::TrappingSigned => info.ty == Ty::I64 && info.bit_width == 64,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// Preserve host-callable Sermo roots for the wasm32 consumer. The dispatcher
+/// uses ordinary LIR functions, data, calls and exports, without a new schema.
+///
+/// # Errors
+/// Refuses unresolved routes and unsupported handler ABIs before publication.
+pub fn lower_wasm32_program_with_options(
+    mir: &ValidatedMir<'_>,
+    options: LowerOptions<'_>,
+) -> Result<Program, LowerError> {
+    lower_with_entry_roots(mir, options, true)
+}
+
+fn lower_with_entry_roots(
+    mir: &ValidatedMir<'_>,
+    options: LowerOptions<'_>,
+    wasm32: bool,
+) -> Result<Program, LowerError> {
     let config = options.config;
     let mir_ctx = mir.validation();
     let types = mir_ctx.types.as_table();
@@ -636,12 +674,21 @@ pub fn lower_program_with_options(
     }
     let (handler_targets, handler_routes) =
         resolve_ad_handler_targets(&mir_ctx.ad_routes, &def_index);
+    let host_answers = wasm32 && !handler_routes.is_empty();
+    let answer_defs: HashSet<_> = handler_targets.values().copied().collect();
+    if host_answers && handler_routes.len() != handler_targets.len() {
+        return Err(refuse(
+            "wasm32-unresolved-answer",
+            "missing or ambiguous answer definition",
+        ));
+    }
     let explicit_main = runtime::find_explicit_main(mir.program(), types);
     let reachable = if options.prune_unreachable {
         explicit_main.map(|main_id| {
             compute_reachable_functions(
                 mir.program(),
                 main_id,
+                handler_targets.values().copied().filter(|_| host_answers),
                 &def_index,
                 &handler_targets,
                 interner,
@@ -804,9 +851,11 @@ pub fn lower_program_with_options(
             .get(&func.id)
             .cloned()
             .unwrap_or_else(|| func_name(func, interner));
-        let entry_prologue = if Some(func.id) == explicit_main && config.thread_arena {
+        let is_main = Some(func.id) == explicit_main;
+        let is_answer = host_answers && answer_defs.contains(&func.id);
+        let entry_prologue = if (is_main || is_answer) && config.thread_arena {
             let display_tokens = mir_ctx.display_tokens.for_function(func.id);
-            let cli_help = options.cli_help;
+            let cli_help = options.cli_help.filter(|_| is_main);
             if display_tokens.is_some() || cli_help.is_some() {
                 Some(EntryPrologue {
                     display_tokens,
@@ -860,7 +909,7 @@ pub fn lower_program_with_options(
 
     let entries = runtime::collect_entries(mir.program(), explicit_main, &fn_map, &fn_names);
 
-    let program = Program {
+    let mut program = Program {
         name: "faber_lir".to_owned(),
         data: data.into_vec(),
         imports: imports.into_vec(),
@@ -868,6 +917,32 @@ pub fn lower_program_with_options(
         entries,
     };
 
+    if host_answers {
+        let mut routes = Vec::with_capacity(handler_targets.len());
+        for (route, target) in &handler_targets {
+            let sig = &fn_map[target];
+            if sig.param_reprs.len() > 1
+                || !sig
+                    .param_reprs
+                    .iter()
+                    .all(|p| wasm32_text_boundary(p, false))
+                || !wasm32_text_boundary(&sig.ret_repr, true)
+                || sig.err_repr.is_some()
+                || sig.is_generator
+                || sig.param_by_ref.contains(&true)
+            {
+                return Err(refuse("wasm32-answer-signature", route));
+            }
+            routes.push((route.clone(), sig.lir_id));
+            if let Some(alias) = mir_ctx.wasm_route_aliases.get(route)
+                && alias != route
+            {
+                routes.push((alias.clone(), sig.lir_id));
+            }
+        }
+        routes.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        wasm32_answer::append_dispatcher(&mut program, &routes)?;
+    }
     validate(&program).map_err(LowerError::Validation)?;
     Ok(program)
 }

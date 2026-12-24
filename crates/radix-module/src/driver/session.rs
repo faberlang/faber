@@ -656,6 +656,8 @@ pub struct Config {
     /// Skip AIR op fusion on routes that perform AIR transformation.
     /// Defaults to `false`; this flag does not itself enable AIR or select an output target.
     pub no_fuse: bool,
+    /// Retain linked answer handlers for the wasm32 external entry consumer.
+    pub wasm32_answer_roots: bool,
 
     /// How `@ kernel` functions lower for the in-process run routes. `Device`
     /// (the default) keeps the device-translatable form; `Host` lowers
@@ -854,6 +856,7 @@ impl Default for Config {
             output_mode: OutputMode::Application,
             module_name: None,
             no_fuse: false,
+            wasm32_answer_roots: false,
             kernel_lowering: KernelLowering::Device,
             device_mode: DeviceMode::Explicit,
             import_path_templates: None,

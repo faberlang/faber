@@ -29,3 +29,36 @@ faber test --library-home native emitters/wasm32/src/binary.fab
 faber test --library-home native emitters/wasm32/src/pipeline.fab
 faber run --library-home native emitters/wasm32/tests/verify.fab
 ```
+
+## Sermo host entries
+
+For `-t wasm32`, the CLI retains externally reachable answer handlers and
+generates the dispatcher as ordinary LIR. Both sealed and document inputs use
+the same lowering. The standard LIR schema and the other targets stay unchanged.
+Use a compiler with the new lowering and a matching wasm32 provider. A generic
+`-t lir` dump can omit these host roots.
+
+The Wasm entry is `__faber_answer(i32, i32) -> i32`. The two arguments are host
+text handles for the route and opener. The result is a text handle, including
+an empty string for a void reply, or -1 when the route is unknown. Both
+authored and canonical route names dispatch to the same function. The module
+exports memory for the existing `faber_rt_v1` text imports. The zero-argument
+`main` and `incipit` exports share one wrapper when a main function exists.
+
+The Sermo stack planner accepts synchronous text calls and a restricted set of
+handler bodies. It checks local and call indices, stack widths, branch targets
+and return shapes before binary encoding. The existing host throws on an
+unavailable outbound route. Exceptions propagate to the host. There is no
+streaming channel runtime or host exception recovery in this path. General
+aggregate payloads, generators and failable handlers remain unsupported.
+Passing a signature check alone does not establish that every operation in the
+body is supported.
+
+Run the host regression from the repository root with an installed provider.
+
+```sh
+out=$(mktemp -d)
+faber emit -t wasm32 "$PWD/emitters/wasm32/tests/sermo/package" > "$out/routes.wasm"
+wasm-tools validate "$out/routes.wasm"
+node emitters/wasm32/tests/sermo/host.mjs "$out/routes.wasm"
+```

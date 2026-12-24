@@ -1,0 +1,21 @@
++++ toml
+locale = "en"
+
++++ faber
+import from "./kit"
+
+answer 'demo:echo' (string payload) → string {
+    return payload
+}
+
+answer 'demo:forward' (string payload) → string {
+    return call 'demo:echo' (payload) ↦ string ⊥ ""
+}
+
+answer 'demo:host' (string payload) external → string
+
+answer 'demo:outbound' (string payload) → string {
+    return call 'demo:host' (payload) ↦ string ⊥ ""
+}
+
+main {}

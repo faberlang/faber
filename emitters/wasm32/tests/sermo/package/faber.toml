@@ -1,0 +1,8 @@
+[package]
+name = "routes"
+edition = "balbus"
+[paths]
+source = "."
+entry = "main.fab"
+[routes]
+demo = "@example/events"

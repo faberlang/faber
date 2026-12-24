@@ -206,6 +206,7 @@ pub(in crate::mir) fn lower_package_units_with_mode<'a>(
         infer_kernel_helpers,
         portable,
         None,
+        false,
     )
 }
 
@@ -222,6 +223,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
     infer_kernel_helpers: bool,
     portable: bool,
     host_mir_cache: Option<&crate::ir_cache::HostMirCacheContext<'_>>,
+    wasm32_answer_roots: bool,
 ) -> Result<PackageUnitOutput<'a>, Vec<Diagnostic>> {
     /// Sibling MIR staged until the entry has finished allocating its merged arenas.
     struct PendingUnit<'a> {
@@ -1297,6 +1299,9 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
         }
     }
     reachable_seed.extend(air_import_plan.reachable_library_defs.iter().copied());
+    if wasm32_answer_roots {
+        reachable_seed.extend(extra_validation.ad_routes.values().copied());
+    }
     prune_unreachable_library_functions(&mut library_parts, &mut reachable_seed);
     let Some(entry) = package.nodes.get_mut(entry_id) else {
         return Err(vec![crate::package_diagnostic_error(

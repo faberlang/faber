@@ -437,6 +437,9 @@ pub struct MirValidationContext<'a> {
     /// The MIR runner uses this for in-process dispatch. Lowering assumes semantic route
     /// legality and uniqueness checks have passed; an empty map registers no handlers.
     pub ad_routes: FxHashMap<String, DefId>,
+    /// Exact authored spelling for each canonical route, for wasm32 export lowering only.
+    /// This transient side table is not serialized into portable MIR.
+    pub wasm_route_aliases: FxHashMap<String, String>,
 }
 
 impl<'a> MirValidationContext<'a> {
@@ -497,6 +500,7 @@ impl<'a> MirValidationContext<'a> {
             scalar_value_domains: FxHashMap::default(),
             closure_environments: FxHashMap::default(),
             ad_routes: FxHashMap::default(),
+            wasm_route_aliases: FxHashMap::default(),
         }
     }
 
@@ -596,6 +600,9 @@ impl<'a> MirValidationContext<'a> {
             .clone_from(&self.closure_environments);
         context.ad_routes.clone_from(&self.ad_routes);
         context
+            .wasm_route_aliases
+            .clone_from(&self.wasm_route_aliases);
+        context
     }
 
     /// Move metadata onto a replacement arena owned through a fresh `Rc`, rebuilding layouts.
@@ -645,6 +652,7 @@ impl<'a> MirValidationContext<'a> {
             scalar_value_domains,
             closure_environments,
             ad_routes,
+            wasm_route_aliases,
             ..
         } = self;
         let layouts = MirLayoutTable::from_types(&types);
@@ -684,6 +692,7 @@ impl<'a> MirValidationContext<'a> {
             scalar_value_domains,
             closure_environments,
             ad_routes,
+            wasm_route_aliases,
         }
     }
 
