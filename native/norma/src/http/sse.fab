@@ -62,7 +62,7 @@ fn parse(string wire) → list<Event> ⇥ string {
     let signed n ← bytes.length()
     mut signed i ← 0
 
-    if n ≽ 3 and byte_at(bytes, 0) ≡ 239 and byte_at(bytes, 1) ≡ 187 and byte_at(bytes, 2) ≡ 191 then i ← 3
+    if wire.starts_with("\u{feff}") then i ← 3
 
     mut list<Event> events ← []
     mut string last_id ← ""
@@ -161,8 +161,7 @@ fn data_lines(string data) → list<string> {
 
 # Strip line endings from fields that must occupy a single wire line.
 fn single_line(string value) → string {
-    let list<string> lines ← data_lines(value)
-    return lines.join("")
+    return value.replace("\r\n", "").replace("\r", "").replace("\n", "")
 }
 
 fn line_end(list<b8> bytes, signed start) → signed {
@@ -207,31 +206,13 @@ fn colon_at(list<b8> bytes, signed start, signed end) → signed {
 }
 
 fn has_nul_range(list<b8> bytes, signed start, signed end) → bool {
-    mut signed i ← start
-
-    for ∞ while i ≺ end {
-        if byte_at(bytes, i) ≡ 0 then return true
-
-        i ↑
-    }
-
-    return false
+    return (bytes.slice(start, end) ⊥ empty).contains(0 ∷ b8)
 }
 
 fn is_digits_range(list<b8> bytes, signed start, signed end) → bool {
     if end ≼ start then return false
 
-    mut signed i ← start
-
-    for ∞ while i ≺ end {
-        let signed b ← byte_at(bytes, i)
-
-        if b ≺ 48 or b ≻ 57 then return false
-
-        i ↑
-    }
-
-    return true
+    return (bytes.slice(start, end) ⊥ empty).all(fn (b8 b) ∴ (b ↦ u8) ↦ signed ∈ 48 … 57)
 }
 
 fn finish_event(string name, list<string> data_parts, string id, string retry, string last_id, bool has_data, bool has_id) → Event ∪ none {
