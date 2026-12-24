@@ -110,12 +110,11 @@ use crate::partition::VirtualDevice;
 use crate::range_set::RangeSet;
 use crate::runtime::{
     Arg, AsyncReadback, BUFFER_BINDING_ALIGNMENT_BYTES, BindingWriteRange, BufferWindow,
-    DeviceRuntime, EntryGpuStats, FAULT_RECORD_BYTES, InlineWord, LaunchGeometry, LaunchId,
-    LaunchSpan, LaunchWindow, Layout, MappedRegion, ModuleCacheKey, ModuleId, ModuleSource,
-    PartitionBinding, PartitionOperation, PeerCopyStats, PeerEndpoint, PeerLinkClass, PeerSource,
-    RuntimeStats, ShareLaunch, SlabBinding, SlabReadWindow, SlabSpec, SpanCapacity, SpanEntryStats,
-    SpanFallback, SpanLinkStats, SpanPlacement, SpanStats, SpanSyncKind, StreamEvent, UnitExtent,
-    UnitWrite,
+    DeviceRuntime, FAULT_RECORD_BYTES, InlineWord, LaunchGeometry, LaunchId, LaunchSpan,
+    LaunchWindow, Layout, MappedRegion, ModuleCacheKey, ModuleId, ModuleSource, PartitionBinding,
+    PartitionOperation, PeerCopyStats, PeerEndpoint, PeerLinkClass, PeerSource, RuntimeStats,
+    ShareLaunch, SlabBinding, SlabReadWindow, SlabSpec, SpanCapacity, SpanEntryStats, SpanFallback,
+    SpanLinkStats, SpanPlacement, SpanStats, SpanSyncKind, StreamEvent, UnitExtent, UnitWrite,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -3745,33 +3744,9 @@ fn merge_peer(a: PeerCopyStats, b: PeerCopyStats) -> PeerCopyStats {
     }
 }
 
-/// Add `other`'s per-entry GPU attribution into `into`, by entry name.
-///
-/// Sums nanosecond totals across partitions before deriving microseconds so
-/// per-partition sub-microsecond truncation does not drift.
-fn merge_entry_gpu(into: &mut Vec<EntryGpuStats>, other: Vec<EntryGpuStats>) {
-    for entry in other {
-        match into.iter_mut().find(|known| known.entry == entry.entry) {
-            Some(known) => {
-                known.launches = known.launches.saturating_add(entry.launches);
-                known.timed_launches = known.timed_launches.saturating_add(entry.timed_launches);
-                let known_ns = if known.gpu_ns > 0 {
-                    known.gpu_ns
-                } else {
-                    known.gpu_us.saturating_mul(1_000)
-                };
-                let other_ns = if entry.gpu_ns > 0 {
-                    entry.gpu_ns
-                } else {
-                    entry.gpu_us.saturating_mul(1_000)
-                };
-                known.gpu_ns = known_ns.saturating_add(other_ns);
-                known.gpu_us = known.gpu_ns / 1_000;
-            }
-            None => into.push(entry),
-        }
-    }
-}
+#[path = "span_entry_gpu.rs"]
+mod span_entry_gpu;
+use span_entry_gpu::merge_entry_gpu;
 
 impl DeviceRuntime for SpanningRuntime {
     fn class(&self) -> DeviceClass {
@@ -4554,6 +4529,10 @@ impl DeviceRuntime for SpanningRuntime {
         if self.children.len() == 1 && !self.prebuilt_children {
             return stats;
         }
+        let mut entry_index = std::collections::HashMap::new();
+        for (i, entry) in stats.entry_gpu.iter().enumerate() {
+            entry_index.entry(entry.entry.clone()).or_insert(i);
+        }
         for child in &self.children[1..] {
             let other = child.stats();
             peaks.push(other.peak_allocated_bytes);
@@ -4607,7 +4586,7 @@ impl DeviceRuntime for SpanningRuntime {
             if stats.gpu_sample_launch_capacity != other.gpu_sample_launch_capacity {
                 stats.gpu_sample_launch_capacity = None;
             }
-            merge_entry_gpu(&mut stats.entry_gpu, other.entry_gpu);
+            merge_entry_gpu(&mut stats.entry_gpu, &mut entry_index, other.entry_gpu);
             stats.peer = merge_peer(stats.peer, other.peer);
         }
         // Multiple partitions do not share a common per-step event-time
