@@ -1,0 +1,333 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:isa/dump deterministic internal text snapshots.
+import from "norma:console"
+import from "norma:isa/dump"
+import from "norma:isa/ir"
+import from "norma:isa/legalize"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:lir/types"
+
+fn mk_param(signed val, ir.ScalarTy ty, signed f, signed b) → ir.FuncParam {
+    return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }
+}
+
+fn mk_inst(signed id, signed result, ir.ScalarTy ty, ir.ScalarOp op, ir.Origin orig) → ir.Inst {
+    return ir.Inst { id ← id, result ← result, ty ← ty, op ← op, origin ← orig }
+}
+
+fn must_verify(ir.Func f) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "expected valid fixture: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn make_diamond_func(ir.ScalarTy ty, signed step) → ir.Func {
+    let ir.Origin o0 ← ir.origin(0, 0, 0, step)
+    let ir.Inst cmp ← mk_inst(0, 2, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SLt, lhs ← 0, rhs ← 1 }, o0)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [cmp], term ← variant ir.Term.Branch { cond ← 2, then_edge ← ir.Edge { id ← 0, target ← 1, args ← [] }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← [] } }, term_origin ← ir.origin(0, 0, 1, step) }
+    let ir.Inst add ← mk_inst(1, 3, ty, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, ir.origin(0, 1, 0, step))
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [add], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [3] } }, term_origin ← ir.origin(0, 1, 1, step) }
+    let ir.Inst sub ← mk_inst(2, 4, ty, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 0, rhs ← 1 }, ir.origin(0, 2, 0, step))
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Cold, params ← [], insts ← [sub], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 3, args ← [4] } }, term_origin ← ir.origin(0, 2, 1, step) }
+    let ir.BlockParam bp ← ir.BlockParam { val ← 5, ty ← ty, origin ← ir.origin(0, 3, -1, step) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [bp], insts ← [], term ← variant ir.Term.Return { values ← [5] }, term_origin ← ir.origin(0, 3, 0, step) }
+    return ir.Func { id ← 0, name ← "diamond", revision ← 1, params ← [mk_param(0, ty, 0, 0), mk_param(1, ty, 0, 0)], rets ← [ty], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+}
+
+fn make_swap_loop_func() → ir.Func {
+    let ir.Inst c0 ← mk_inst(10, 3, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, ir.origin(1, 0, 0, 0))
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [c0], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 10, target ← 1, args ← [0, 1, 3] } }, term_origin ← ir.origin(1, 0, 1, 0) }
+    let ir.BlockParam pa ← ir.BlockParam { val ← 4, ty ← ir.ScalarTy.I8, origin ← ir.origin(1, 1, -1, 0) }
+    let ir.BlockParam pb ← ir.BlockParam { val ← 5, ty ← ir.ScalarTy.I8, origin ← ir.origin(1, 1, -1, 0) }
+    let ir.BlockParam pi ← ir.BlockParam { val ← 6, ty ← ir.ScalarTy.I32, origin ← ir.origin(1, 1, -1, 0) }
+    let ir.Inst cond ← mk_inst(11, 7, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SLt, lhs ← 6, rhs ← 2 }, ir.origin(1, 1, 0, 0))
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [pa, pb, pi], insts ← [cond], term ← variant ir.Term.Branch { cond ← 7, then_edge ← ir.Edge { id ← 11, target ← 2, args ← [] }, else_edge ← ir.Edge { id ← 12, target ← 3, args ← [] } }, term_origin ← ir.origin(1, 1, 1, 0) }
+    let ir.Inst sum ← mk_inst(12, 8, ir.ScalarTy.I8, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 4, rhs ← 5 }, ir.origin(1, 2, 0, 0))
+    let ir.Inst c1 ← mk_inst(13, 9, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, ir.origin(1, 2, 1, 0))
+    let ir.Inst next_i ← mk_inst(14, 10, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 6, rhs ← 9 }, ir.origin(1, 2, 2, 0))
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [sum, c1, next_i], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 13, target ← 1, args ← [5, 8, 10] } }, term_origin ← ir.origin(1, 2, 3, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [4] }, term_origin ← ir.origin(1, 3, 0, 0) }
+    return ir.Func { id ← 1, name ← "swap_loop", revision ← 1, params ← [mk_param(0, ir.ScalarTy.I8, 1, 0), mk_param(1, ir.ScalarTy.I8, 1, 0), mk_param(2, ir.ScalarTy.I32, 1, 0)], rets ← [ir.ScalarTy.I8], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+}
+
+fn make_with_unreachable(ir.Func base, bool reversed_dead) → ir.Func {
+    let ir.Block d8 ← ir.Block { id ← 8, hint ← ir.BlockHint.Cold, params ← [], insts ← [], term ← variant ir.Term.Trap { kind ← types.TrapKind.DivisionByZero, code ← 7 }, term_origin ← ir.origin(9, 8, 0, 0) }
+    let ir.Block d10 ← ir.Block { id ← 10, hint ← ir.BlockHint.Cold, params ← [], insts ← [], term ← variant ir.Term.Trap { kind ← types.TrapKind.ProgramLogic, code ← 1 }, term_origin ← ir.origin(9, 10, 0, 0) }
+    let ir.Block b0 ← base.blocks[0]
+    let ir.Block b1 ← base.blocks[1]
+    let ir.Block b2 ← base.blocks[2]
+    let ir.Block b3 ← base.blocks[3]
+
+    if reversed_dead then return ir.Func { blocks ← [b3, d10, b2, d8, b1, b0] } from base
+
+    return ir.Func { blocks ← [b0, b1, b2, b3, d8, d10] } from base
+}
+
+fn profile_with_features(profile.TargetProfile base, list<profile.Feature> features) → profile.TargetProfile {
+    return profile.TargetProfile { features ← features } from base
+}
+
+fn make_div_func() → ir.Func {
+    let ir.Inst div8 ← mk_inst(20, 2, ir.ScalarTy.I8, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SDivFloor, lhs ← 0, rhs ← 1 }, ir.origin(2, 0, 0, 0))
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [div8], term ← variant ir.Term.Return { values ← [2] }, term_origin ← ir.origin(2, 0, 1, 0) }
+    return ir.Func { id ← 2, name ← "div_i8", revision ← 1, params ← [mk_param(0, ir.ScalarTy.I8, 2, 0), mk_param(1, ir.ScalarTy.I8, 2, 0)], rets ← [ir.ScalarTy.I8], entry_block ← 0, blocks ← [b0] }
+}
+
+fn make_mixed_ops_func() → ir.Func {
+    let ir.Origin o ← ir.origin(3, 0, 0, 0)
+    let ir.Inst bx ← mk_inst(0, 3, ir.ScalarTy.I32, variant ir.ScalarOp.BitBin { op ← ir.BitOp.Xor, lhs ← 0, rhs ← 1 }, o)
+    let ir.Inst sel ← mk_inst(1, 4, ir.ScalarTy.I32, variant ir.ScalarOp.Select { cond ← 2, then_val ← 3, else_val ← 1 }, ir.origin(3, 0, 1, 0))
+    let ir.Inst cp ← mk_inst(2, 5, ir.ScalarTy.I32, variant ir.ScalarOp.Copy { src ← 4 }, ir.origin(3, 0, 2, 0))
+    let ir.Inst cv ← mk_inst(3, 6, ir.ScalarTy.I64, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.SExt, src ← 5, dst_ty ← ir.ScalarTy.I64 }, ir.origin(3, 0, 3, 0))
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [bx, sel, cp, cv], term ← variant ir.Term.Return { values ← [6] }, term_origin ← ir.origin(3, 0, 4, 0) }
+    return ir.Func { id ← 3, name ← "mixed", revision ← 1, params ← [mk_param(0, ir.ScalarTy.I32, 3, 0), mk_param(1, ir.ScalarTy.I32, 3, 0), mk_param(2, ir.ScalarTy.I8, 3, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
+}
+
+fn reverse_features(list<profile.Feature> xs) → list<profile.Feature> {
+    mut list<profile.Feature> out ← copy xs
+    out.reverse()
+    return out
+}
+
+fn check_determinism_and_sorting() → void {
+    let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile mac_rev ← profile_with_features(mac, reverse_features(mac.features))
+    let string p1 ← dump.dump_profile(mac)
+    assert p1 ≡ dump.dump_profile(mac)
+    assert p1 ≡ dump.dump_profile(mac_rev)
+    let ir.Func d ← make_diamond_func(ir.ScalarTy.I64, 0)
+    let ir.Func d_dead_a ← make_with_unreachable(d, false)
+    let ir.Func d_dead_b ← make_with_unreachable(d, true)
+    assert dump.dump_func(d) ≡ dump.dump_func(d)
+    assert dump.dump_func(d_dead_a) ≡ dump.dump_func(d_dead_b)
+    let ir.Func s ← make_swap_loop_func()
+    let ir.Module m1 ← ir.Module { name ← "pair", revision ← 1, functions ← [d, s], exports ← [ir.ExportEntry { name ← "alpha", func_id ← 0 }, ir.ExportEntry { name ← "zeta", func_id ← 1 }] }
+    let ir.Module m2 ← ir.Module { name ← "pair", revision ← 1, functions ← [s, d], exports ← [ir.ExportEntry { name ← "zeta", func_id ← 1 }, ir.ExportEntry { name ← "alpha", func_id ← 0 }] }
+    assert dump.dump_module(m1) ≡ dump.dump_module(m2)
+    let legalize.LegalizedFunc lf1 ← legalize.legalize_func(mac, must_verify(d))
+    let legalize.LegalizedFunc lf2 ← legalize.legalize_func(mac_rev, must_verify(d))
+    assert dump.dump_legalized_func(mac, lf1) ≡ dump.dump_legalized_func(mac_rev, lf2)
+}
+
+fn check_legalize_order_invariance() → void {
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let ir.Func div_f ← make_div_func()
+    let ir.Origin o0 ← ir.origin(2, 0, 0, 0)
+    let ir.Origin o1 ← ir.origin(2, 0, 0, 1)
+    let legalize.OpRecord d0 ← legalize.OpRecord { inst_id ← 20, origin ← o0, decision ← variant legalize.Decision.Direct }
+    let legalize.OpRecord d1 ← legalize.OpRecord { inst_id ← 20, origin ← o1, decision ← variant legalize.Decision.Expand { rule ← "r" } }
+    let legalize.OpRecord d2 ← legalize.OpRecord { inst_id ← 5, origin ← o0, decision ← variant legalize.Decision.Direct }
+    let legalize.RuntimeRequirement r0 ← legalize.RuntimeRequirement { inst_id ← 20, origin ← o0, symbol ← "__b", reason ← "second" }
+    let legalize.RuntimeRequirement r1 ← legalize.RuntimeRequirement { inst_id ← 4, origin ← o0, symbol ← "__a", reason ← "first" }
+    let legalize.LegalizeError e0 ← legalize.LegalizeError { func_id ← 2, block_id ← 0, inst_id ← 20, origin ← o0, kind ← "refused-op", message ← "m2" }
+    let legalize.LegalizeError e1 ← legalize.LegalizeError { func_id ← 2, block_id ← 0, inst_id ← 2, origin ← o0, kind ← "refused-op", message ← "m1" }
+    let legalize.LegalizedFunc lf_a ← legalize.LegalizedFunc { func ← div_f, target_id ← wasm.id, source_revision ← 1, decisions ← [d0, d1, d2], requirements ← [r0, r1], refusals ← [e0, e1] }
+    let legalize.LegalizedFunc lf_b ← legalize.LegalizedFunc { func ← div_f, target_id ← wasm.id, source_revision ← 1, decisions ← [d1, d2, d0], requirements ← [r1, r0], refusals ← [e1, e0] }
+    assert dump.dump_legalized_func(wasm, lf_a) ≡ dump.dump_legalized_func(wasm, lf_b)
+    let legalize.RuntimeRequirement r_changed ← legalize.RuntimeRequirement { inst_id ← 4, origin ← o0, symbol ← "__other", reason ← "first" }
+    let legalize.LegalizedFunc lf_c ← legalize.LegalizedFunc { func ← div_f, target_id ← wasm.id, source_revision ← 1, decisions ← [d0, d1, d2], requirements ← [r0, r_changed], refusals ← [e0, e1] }
+    assert dump.dump_legalized_func(wasm, lf_a) ≢ dump.dump_legalized_func(wasm, lf_c)
+}
+
+fn check_sensitivity_and_escaping() → void {
+    assert dump.DUMP_VERSION ≡ 1
+    let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let ir.Func d64 ← make_diamond_func(ir.ScalarTy.I64, 0)
+    let ir.Func d32 ← make_diamond_func(ir.ScalarTy.I32, 0)
+    let ir.Func d64_s3 ← make_diamond_func(ir.ScalarTy.I64, 3)
+    assert dump.dump_func(d64) ≢ dump.dump_func(d32)
+    assert dump.dump_func(d64) ≢ dump.dump_func(d64_s3)
+    assert dump.dump_profile(mac) ≢ dump.dump_profile(wasm)
+    let legalize.LegalizedFunc lf_mac ← legalize.legalize_func(mac, must_verify(d64))
+    let legalize.LegalizedFunc lf_wasm ← legalize.legalize_func(wasm, must_verify(d64))
+    assert dump.dump_legalized_func(mac, lf_mac) ≢ dump.dump_legalized_func(wasm, lf_wasm)
+    let ir.Func mixed ← make_mixed_ops_func()
+    let string mixed_dump ← dump.dump_func(mixed)
+    assert mixed_dump.contains("bitbin.xor")
+    assert mixed_dump.contains("select v2 v3 v1")
+    assert mixed_dump.contains("copy v4")
+    assert mixed_dump.contains("convert.sext v5 -> i64")
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Trap { kind ← types.TrapKind.ProgramLogic, code ← 0 }, term_origin ← ir.origin(4, 0, 0, 0) }
+    let ir.Func esc ← ir.Func { id ← 4, name ← "a\"b\\c\nd\te", revision ← 1, params ← [], rets ← [], entry_block ← 0, blocks ← [b0] }
+    let string esc_dump ← dump.dump_func(esc)
+    assert esc_dump.contains(«"a\"b\\c\nd\te"»)
+    let profile.TargetProfile no_i64 ← profile_with_features(mac, [profile.Feature.IntDiv])
+    let legalize.LegalizedFunc lf_ref ← legalize.legalize_func(no_i64, must_verify(d64))
+    assert dump.dump_legalized_func(no_i64, lf_ref).contains("refusals 2")
+}
+
+main {
+    check_determinism_and_sorting()
+    check_legalize_order_invariance()
+    check_sensitivity_and_escaping()
+    let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let ir.Func d ← make_diamond_func(ir.ScalarTy.I64, 0)
+    let ir.Func s ← make_swap_loop_func()
+    let ir.Func div_f ← make_div_func()
+    let legalize.LegalizedFunc d_mac ← legalize.legalize_func(mac, must_verify(d))
+    let legalize.LegalizedFunc d_wasm ← legalize.legalize_func(wasm, must_verify(d))
+    let legalize.LegalizedFunc s_mac ← legalize.legalize_func(mac, must_verify(s))
+    let legalize.LegalizedFunc s_wasm ← legalize.legalize_func(wasm, must_verify(s))
+    assert dump.dump_legalized_func(mac, d_mac).contains(«legalized target="aarch64-apple-darwin"»)
+    assert dump.dump_legalized_func(wasm, d_wasm).contains(«legalized target="wasm32"»)
+    assert dump.dump_legalized_func(mac, s_mac).contains("i12 @1:2:0+0 direct")
+    assert dump.dump_legalized_func(wasm, s_wasm).contains(«i12 @1:2:0+0 expand rule="widen-narrow-int-to-i32"»)
+    let ir.Module m ← ir.Module { name ← "scalar_samples", revision ← 1, functions ← [s, d], exports ← [ir.ExportEntry { name ← "swap_loop", func_id ← 1 }, ir.ExportEntry { name ← "diamond", func_id ← 0 }] }
+    console.out ⇇ "§\n\n"(dump.dump_module(m))
+    console.out ⇇ "§\n\n"(dump.dump_legalized_func(mac, d_mac))
+    console.out ⇇ "§\n\n"(dump.dump_legalized_func(wasm, s_wasm))
+    console.out ⇇ "§\n"(dump.dump_legalized_func(wasm, legalize.legalize_func(wasm, must_verify(div_f))))
+}
+
++++ faber test
+import from "norma:isa/dump" let dump
+import from "norma:isa/ir" let ir
+import from "norma:isa/legalize" let legalize
+import from "norma:isa/profile" let profile
+import from "norma:isa/validate" let validate
+
+describe "norma:isa/dump" {
+    test "profile dump sorts features canonically" {
+        let profile.TargetProfile wasm ← profile.wasm32()
+        let _ rev ← profile.TargetProfile { features ← [profile.Feature.MultiReturn, profile.Feature.Float64, profile.Feature.Float32, profile.Feature.IntDiv, profile.Feature.Int64] } from wasm
+        assert dump.DUMP_VERSION ≡ 1
+        assert dump.dump_profile(wasm) ≡ dump.dump_profile(rev)
+        assert dump.dump_profile(wasm).contains("features=[float-32-v1 float-64-v1 int-64-v1 int-div-v1 multi-return-v1]")
+    }
+
+    test "func dump is invariant to block insertion order" {
+        let ir.Origin o ← ir.origin(7, 0, 0, 0)
+        let ir.Inst c ← ir.Inst { id ← 0, result ← 1, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I8 { value ← 1 } }, origin ← o }
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [c], term ← variant ir.Term.Branch { cond ← 1, then_edge ← ir.Edge { id ← 0, target ← 1, args ← [] }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← [] } }, term_origin ← o }
+        let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [] }, term_origin ← o }
+        let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Cold, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [] }, term_origin ← o }
+        let ir.Func f1 ← ir.Func { id ← 7, name ← "cfg", revision ← 1, params ← [], rets ← [], entry_block ← 0, blocks ← [b0, b1, b2] }
+        let ir.Func f2 ← ir.Func { id ← 7, name ← "cfg", revision ← 1, params ← [], rets ← [], entry_block ← 0, blocks ← [b2, b0, b1] }
+        assert dump.dump_func(f1) ≡ dump.dump_func(f2)
+    }
+
+    test "module and legalized dumps are versioned and sensitive to width and target" {
+        let ir.Origin o ← ir.origin(8, 0, 0, 0)
+        let ir.Inst add8 ← ir.Inst { id ← 0, result ← 2, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, origin ← o }
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [add8], term ← variant ir.Term.Return { values ← [2] }, term_origin ← o }
+        let ir.Func f8 ← ir.Func { id ← 8, name ← "add", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I8, origin ← o }, ir.FuncParam { val ← 1, ty ← ir.ScalarTy.I8, origin ← o }], rets ← [ir.ScalarTy.I8], entry_block ← 0, blocks ← [b0] }
+        let ir.Module m ← ir.Module { name ← "m", revision ← 1, functions ← [f8], exports ← [ir.ExportEntry { name ← "add", func_id ← 8 }] }
+        assert dump.dump_module(m).starts_with("isa-dump v1\n")
+
+        do {
+            let validate.VerifiedFunc vf ← validate.verify_func_proof(f8)
+            let legalize.LegalizedFunc mac_lf ← legalize.legalize_func(profile.aarch64_apple_darwin(), vf)
+            let legalize.LegalizedFunc wasm_lf ← legalize.legalize_func(profile.wasm32(), vf)
+            assert dump.dump_legalized_func(profile.aarch64_apple_darwin(), mac_lf) ≢ dump.dump_legalized_func(profile.wasm32(), wasm_lf)
+            assert dump.dump_legalized_func(profile.wasm32(), wasm_lf).contains("expand rule=\"widen-narrow-int-to-i32\"")
+        }
+        catch errs {
+            assert false
+        }
+    }
+}
+
++++ text stdout
+isa-dump v1
+module "scalar_samples" rev=1 funcs=2 exports=2
+func fn0 "diamond" rev=1 entry=bb0 params=[v0:i64@0:0:-1+0 v1:i64@0:0:-1+0] rets=[i64]
+  block bb0 hint=normal params=[]
+    i0 v2:i8 = cmp.slt v0 v1 @0:0:0+0
+    term branch v2 then e0->bb1() else e1->bb2() @0:0:1+0
+  block bb1 hint=normal params=[]
+    i1 v3:i64 = intbin.add v0 v1 @0:1:0+0
+    term jump e2->bb3(v3) @0:1:1+0
+  block bb2 hint=cold params=[]
+    i2 v4:i64 = intbin.sub v0 v1 @0:2:0+0
+    term jump e3->bb3(v4) @0:2:1+0
+  block bb3 hint=normal params=[v5:i64@0:3:-1+0]
+    term return [v5] @0:3:0+0
+func fn1 "swap_loop" rev=1 entry=bb0 params=[v0:i8@1:0:-1+0 v1:i8@1:0:-1+0 v2:i32@1:0:-1+0] rets=[i8]
+  block bb0 hint=normal params=[]
+    i10 v3:i32 = const i32:0 @1:0:0+0
+    term jump e10->bb1(v0 v1 v3) @1:0:1+0
+  block bb1 hint=normal params=[v4:i8@1:1:-1+0 v5:i8@1:1:-1+0 v6:i32@1:1:-1+0]
+    i11 v7:i8 = cmp.slt v6 v2 @1:1:0+0
+    term branch v7 then e11->bb2() else e12->bb3() @1:1:1+0
+  block bb2 hint=normal params=[]
+    i12 v8:i8 = intbin.add v4 v5 @1:2:0+0
+    i13 v9:i32 = const i32:1 @1:2:1+0
+    i14 v10:i32 = intbin.add v6 v9 @1:2:2+0
+    term jump e13->bb1(v5 v8 v10) @1:2:3+0
+  block bb3 hint=normal params=[]
+    term return [v4] @1:3:0+0
+export "diamond" -> fn0
+export "swap_loop" -> fn1
+
+isa-dump v1
+profile "aarch64-apple-darwin" arch=aarch64 exec=register abi=darwin-aapcs64 container=mach-o host=darwin ptr_bytes=8 endian=little stack_align=16 red_zone_bytes=128 simd_bytes=16 max_fast_returns=2 has_select=true features=[atomics-v1 float-32-v1 float-64-v1 fma-v1 func-addr-v1 i128-arith-v1 int-64-v1 int-div-v1 mul-ovf-64-v1 multi-return-v1 saturating-arith-v1 simd-128-v1]
+legalized target="aarch64-apple-darwin" source_revision=1
+func fn0 "diamond" rev=1 entry=bb0 params=[v0:i64@0:0:-1+0 v1:i64@0:0:-1+0] rets=[i64]
+  block bb0 hint=normal params=[]
+    i0 v2:i8 = cmp.slt v0 v1 @0:0:0+0
+    term branch v2 then e0->bb1() else e1->bb2() @0:0:1+0
+  block bb1 hint=normal params=[]
+    i1 v3:i64 = intbin.add v0 v1 @0:1:0+0
+    term jump e2->bb3(v3) @0:1:1+0
+  block bb2 hint=cold params=[]
+    i2 v4:i64 = intbin.sub v0 v1 @0:2:0+0
+    term jump e3->bb3(v4) @0:2:1+0
+  block bb3 hint=normal params=[v5:i64@0:3:-1+0]
+    term return [v5] @0:3:0+0
+decisions 3
+  i0 @0:0:0+0 direct
+  i1 @0:1:0+0 direct
+  i2 @0:2:0+0 direct
+requirements 0
+refusals 0
+
+isa-dump v1
+profile "wasm32" arch=wasm32 exec=stack abi=wasm32-mvp container=wasm host=freestanding ptr_bytes=4 endian=little stack_align=16 red_zone_bytes=0 simd_bytes=16 max_fast_returns=2 has_select=true features=[float-32-v1 float-64-v1 int-64-v1 int-div-v1 multi-return-v1]
+legalized target="wasm32" source_revision=1
+func fn1 "swap_loop" rev=2 entry=bb0 params=[v0:i8@1:0:-1+0 v1:i8@1:0:-1+0 v2:i32@1:0:-1+0] rets=[i8]
+  block bb0 hint=normal params=[]
+    i10 v3:i32 = const i32:0 @1:0:0+0
+    term jump e10->bb1(v0 v1 v3) @1:0:1+0
+  block bb1 hint=normal params=[v4:i8@1:1:-1+0 v5:i8@1:1:-1+0 v6:i32@1:1:-1+0]
+    i11 v7:i8 = cmp.slt v6 v2 @1:1:0+0
+    term branch v7 then e11->bb2() else e12->bb3() @1:1:1+0
+  block bb2 hint=normal params=[]
+    i15 v11:i32 = convert.zext v4 -> i32 @1:2:0+1
+    i16 v12:i32 = convert.zext v5 -> i32 @1:2:0+2
+    i17 v13:i32 = intbin.add v11 v12 @1:2:0+3
+    i18 v8:i8 = convert.trunc v13 -> i8 @1:2:0+4
+    i13 v9:i32 = const i32:1 @1:2:1+0
+    i14 v10:i32 = intbin.add v6 v9 @1:2:2+0
+    term jump e13->bb1(v5 v8 v10) @1:2:3+0
+  block bb3 hint=normal params=[]
+    term return [v4] @1:3:0+0
+decisions 5
+  i10 @1:0:0+0 direct
+  i11 @1:1:0+0 direct
+  i12 @1:2:0+0 expand rule="widen-narrow-int-to-i32"
+  i13 @1:2:1+0 direct
+  i14 @1:2:2+0 direct
+requirements 0
+refusals 0
+
+isa-dump v1
+profile "wasm32" arch=wasm32 exec=stack abi=wasm32-mvp container=wasm host=freestanding ptr_bytes=4 endian=little stack_align=16 red_zone_bytes=0 simd_bytes=16 max_fast_returns=2 has_select=true features=[float-32-v1 float-64-v1 int-64-v1 int-div-v1 multi-return-v1]
+legalized target="wasm32" source_revision=1
+func fn2 "div_i8" rev=1 entry=bb0 params=[v0:i8@2:0:-1+0 v1:i8@2:0:-1+0] rets=[i8]
+  block bb0 hint=normal params=[]
+    i20 v2:i8 = intbin.sdiv_floor v0 v1 @2:0:0+0
+    term return [v2] @2:0:1+0
+decisions 1
+  i20 @2:0:0+0 runtime-required symbol="__faber_isa_div_narrow_i8" reason="stack profile requires explicit narrow integer division helper"
+requirements 1
+  i20 @2:0:0+0 symbol="__faber_isa_div_narrow_i8" reason="stack profile requires explicit narrow integer division helper"
+refusals 0
