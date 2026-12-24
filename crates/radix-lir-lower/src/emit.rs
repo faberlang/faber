@@ -891,6 +891,7 @@ impl FnLowerer<'_> {
         &mut self,
         destination: &Option<MirPlace>,
         call: &MirRuntimeCall,
+        previous: Option<&radix_mir::MirStatement>,
         cursor: &mut BlockCursor,
         completed: &mut Vec<Block>,
     ) -> Result<(), LowerError> {
@@ -918,7 +919,7 @@ impl FnLowerer<'_> {
                 self.lower_channel_open(destination, &call.args, cursor, completed)
             }
             MirIntrinsic::ChannelSetOpener => {
-                self.lower_channel_set_opener(&call.args, cursor, completed)
+                self.lower_channel_set_opener(&call.args, previous, cursor, completed)
             }
             MirIntrinsic::Channel(op) => {
                 self.lower_channel_op_dest(destination, op, &call.args, cursor, completed)

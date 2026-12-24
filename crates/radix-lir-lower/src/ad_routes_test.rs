@@ -410,7 +410,14 @@ fn ad_route_handler_opener_payload_repr_is_explicit() {
         span: span(),
     };
 
-    let mut lower_fixture = |payload: Option<MirType>| {
+    enum Payload {
+        Text,
+        BoxedText,
+        BoxedInt,
+        Missing,
+    }
+    let mut lower_fixture = |payload: Payload| {
+        let mut temps = vec![];
         let mut locals = vec![local(0, channel_ty)];
         let mut statements = vec![stmt(MirStatementKind::RuntimeCall {
             destination: Some(place(0)),
@@ -421,18 +428,24 @@ fn ad_route_handler_opener_payload_repr_is_explicit() {
             },
         })];
         let payload_op = match payload {
-            Some(ty) if ty == text_ty => {
-                MirOperand::Constant(MirConstant::String(interner.intern("hello")))
-            }
-            Some(ty) if ty == value_ty => {
-                // This is an actual non-text payload: an integer boxed as `valor`, not text
-                // relabeled as a value handle. The handler still requires `string`.
-                locals.push(local(1, value_ty));
+            Payload::Text => MirOperand::Constant(MirConstant::String(interner.intern("hello"))),
+            Payload::BoxedInt | Payload::BoxedText => {
+                let (source_ty, literal) = if matches!(payload, Payload::BoxedInt) {
+                    (int_ty, MirConstant::Int(42))
+                } else {
+                    (text_ty, MirConstant::String(interner.intern("hello")))
+                };
+                let temp = radix_mir::MirTempId(0);
+                temps.push(radix_mir::MirTemp {
+                    id: temp,
+                    ty: value_ty,
+                    span: span(),
+                });
                 statements.push(stmt(MirStatementKind::RuntimeCall {
-                    destination: Some(place(1)),
+                    destination: Some(MirPlace::temp(temp)),
                     call: MirRuntimeCall {
                         intrinsic: MirIntrinsic::Convert(radix_mir::MirConversion {
-                            source_ty: int_ty,
+                            source_ty,
                             target_ty: value_ty,
                             flavor: radix_mir::MirConversionFlavor::Runtime,
                             recovery: None,
@@ -441,13 +454,13 @@ fn ad_route_handler_opener_payload_repr_is_explicit() {
                             struct_defaults: vec![],
                             store: None,
                         }),
-                        args: vec![MirOperand::Constant(MirConstant::Int(42))],
+                        args: vec![MirOperand::Constant(literal)],
                         return_ty: value_ty,
                     },
                 }));
-                MirOperand::Place(place(1))
+                MirOperand::Temp(temp)
             }
-            None => {
+            Payload::Missing => {
                 // The missing-payload case intentionally has no ChannelSetOpener. It reaches
                 // materialization while the local route is still pending.
                 locals.push(local(1, text_ty));
@@ -503,7 +516,6 @@ fn ad_route_handler_opener_payload_repr_is_explicit() {
                     },
                 );
             }
-            _ => unreachable!(),
         };
         statements.push(stmt(MirStatementKind::RuntimeCall {
             destination: None,
@@ -523,7 +535,7 @@ fn ad_route_handler_opener_payload_repr_is_explicit() {
                 name: Some(main_name),
                 params: vec![],
                 locals,
-                temps: vec![],
+                temps,
                 blocks: vec![MirBlock {
                     id: MirBlockId(0),
                     statements,
@@ -564,41 +576,42 @@ fn ad_route_handler_opener_payload_repr_is_explicit() {
         lower_program_with_config(&validated, LowerConfig { thread_arena: true })
     }
 
-    let valid = lower_fixture(Some(text_ty)).expect("text opener matches text parameter");
-    let checked = validate(&valid).expect("valid text opener LIR");
+    for payload in [Payload::Text, Payload::BoxedText] {
+        let valid = lower_fixture(payload).expect("text opener matches text parameter");
+        let checked = validate(&valid).expect("valid text opener LIR");
 
-    struct FixtureHost {
-        calls: Vec<String>,
-    }
-    impl RuntimeHost for FixtureHost {
-        fn call_import(
-            &mut self,
-            import: &Import,
-            _args: &[Scalar],
-            _mem: &mut OracleMemory,
-        ) -> Result<Option<Scalar>, TrapKind> {
-            self.calls.push(import.name.clone());
-            match import.name.as_str() {
-                radix_abi::SYMBOL_SERMO_OPEN_HANDLER => Ok(Some(Scalar::Ptr(0x100))),
-                radix_abi::SYMBOL_VALOR_TEXT => Ok(Some(Scalar::Ptr(0x200))),
-                radix_abi::SYMBOL_SERMO_SET_HANDLER_REPLY => Ok(None),
-                other => panic!("unexpected fixture import {other}"),
+        struct FixtureHost {
+            calls: Vec<String>,
+        }
+        impl RuntimeHost for FixtureHost {
+            fn call_import(
+                &mut self,
+                import: &Import,
+                _args: &[Scalar],
+                _mem: &mut OracleMemory,
+            ) -> Result<Option<Scalar>, TrapKind> {
+                self.calls.push(import.name.clone());
+                match import.name.as_str() {
+                    radix_abi::SYMBOL_SERMO_OPEN_HANDLER => Ok(Some(Scalar::Ptr(0x100))),
+                    radix_abi::SYMBOL_VALOR_TEXT => Ok(Some(Scalar::Ptr(0x200))),
+                    radix_abi::SYMBOL_SERMO_SET_HANDLER_REPLY => Ok(None),
+                    other => panic!("unexpected fixture import {other}"),
+                }
             }
         }
+        let mut host = FixtureHost { calls: vec![] };
+        let outcome = run(&checked, FuncId(1), &[Scalar::Ptr(0x300)], &mut host)
+            .expect("valid opener runtime");
+        assert_eq!(outcome, Outcome::Returned(vec![]));
+        assert!(
+            host.calls
+                .iter()
+                .any(|name| name == radix_abi::SYMBOL_SERMO_SET_HANDLER_REPLY),
+            "valid text payload must reach the handler reply runtime"
+        );
     }
-    let mut host = FixtureHost { calls: vec![] };
-    let outcome =
-        run(&checked, FuncId(1), &[Scalar::Ptr(0x300)], &mut host).expect("valid opener runtime");
-    assert_eq!(outcome, Outcome::Returned(vec![]));
-    assert!(
-        host.calls
-            .iter()
-            .any(|name| name == radix_abi::SYMBOL_SERMO_SET_HANDLER_REPLY),
-        "valid text payload must reach the handler reply runtime"
-    );
-
     let invalid =
-        lower_fixture(Some(value_ty)).expect_err("value opener must not be guessed as text");
+        lower_fixture(Payload::BoxedInt).expect_err("value opener must not be guessed as text");
     assert!(
         matches!(
             invalid,
@@ -610,7 +623,7 @@ fn ad_route_handler_opener_payload_repr_is_explicit() {
         "argument 0 mismatch must remain explicit: {invalid:?}"
     );
 
-    let absent = lower_fixture(None).expect_err("missing opener must remain pending");
+    let absent = lower_fixture(Payload::Missing).expect_err("missing opener must remain pending");
     assert!(
         matches!(
             absent,

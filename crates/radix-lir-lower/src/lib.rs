@@ -3531,7 +3531,16 @@ fn lower_function(
                     }
                 }
                 MirStatementKind::RuntimeCall { destination, call } => {
-                    lowerer.lower_runtime(destination, call, &mut cursor, &mut completed_blocks)?;
+                    let previous = stmt_idx
+                        .checked_sub(2)
+                        .and_then(|previous_idx| mir_block.statements.get(previous_idx));
+                    lowerer.lower_runtime(
+                        destination,
+                        call,
+                        previous,
+                        &mut cursor,
+                        &mut completed_blocks,
+                    )?;
                 }
                 MirStatementKind::Construct {
                     destination,
