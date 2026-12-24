@@ -614,10 +614,10 @@ fn populate_unit_console_module_bindings(sexp.Tree htree, mut ug.UnitInfo u) →
 @ public
 fn populate_console_defs(list<sexp.Tree> trees, mut list<ug.UnitInfo> units) → void {
     for range 0 ‥ units.length() let i {
-        let sexp.Tree htree ← trees[units[i].tree_idx]
-        populate_unit_console_imports(htree, mut units[i])
-        populate_unit_console_libraries(htree, mut units[i])
-        populate_unit_console_module_bindings(htree, mut units[i])
+        let signed tree_idx ← units[i].tree_idx
+        populate_unit_console_imports(trees[tree_idx], mut units[i])
+        populate_unit_console_libraries(trees[tree_idx], mut units[i])
+        populate_unit_console_module_bindings(trees[tree_idx], mut units[i])
     }
 }
 

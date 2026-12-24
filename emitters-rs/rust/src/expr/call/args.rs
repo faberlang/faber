@@ -631,6 +631,25 @@ pub(in crate::expr) fn generate_direct_call_args_with_optional_params(
                 generate_inferred_optional_borrow_arg(emitter, &arg.expr, inner_ty)?;
             } else if optional_slot {
                 generate_optional_call_arg(emitter, &arg.expr, param_ty)?;
+            } else if marker == Some(AccessMarker::Ref)
+                && matches!(arg.expr.kind, HirExpressionKind::Index(..))
+                && matches!(type_from_id(arg_ty, emitter.types), Type::Struct(_))
+                && !indexed_argument_overlaps_mutation(emitter.codegen, &arg.expr, args)
+                && !emitter
+                    .expr_overrides
+                    .iter()
+                    .any(|(id, _)| *id == arg.expr.id)
+                && !args[idx + 1..].iter().any(|later| {
+                    super::index_conflicts_with_receiver_root(
+                        emitter.codegen,
+                        emitter.types,
+                        &arg.expr,
+                        &later.expr,
+                    )
+                })
+                && super::super::access::write_indexed_list_element_borrow(emitter, &arg.expr)?
+            {
+                // The checked list projection already returns a reference.
             } else if write_bounded_ref_arg(emitter, &arg.expr, param_ty, marker)? {
                 // The selected place or returned borrow already supplies `&T`.
             } else if write_dyn_reference_arg(emitter, &arg.expr, param_ty, Some(param.def_id))? {
@@ -1338,4 +1357,24 @@ pub(in crate::expr) fn call_arg_clones_owned_path(
         return !type_is_trivially_copy_call_arg(payload, types);
     }
     path_value_clones_on_transfer(codegen, arg, types)
+}
+
+/// A mutable argument can invalidate a loan from the same list. Different
+/// first fields of a receiver are disjoint (e.g. trees and type caches).
+fn indexed_argument_overlaps_mutation(
+    codegen: &RustCodegen<'_>,
+    arg: &HirExpression,
+    args: &[HirCallArg],
+) -> bool {
+    let Some(root) = super::receiver_place_root(codegen, arg) else {
+        return true;
+    };
+    args.iter().any(|other| {
+        matches!(other.marker, Some(radix_hir::HirArgMarker::Mut))
+            && super::receiver_place_root(codegen, &other.expr) == Some(root)
+            && !matches!(
+                (crate::module::root_place_field(arg), crate::module::root_place_field(&other.expr)),
+                (Some(left), Some(right)) if left != right
+            )
+    })
 }

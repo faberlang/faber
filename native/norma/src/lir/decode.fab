@@ -53,7 +53,7 @@ fn parse_tree(list<b8> raw, types.LirLimits limits) → sexp.Tree ⇥ types.Code
     }
 }
 
-fn w_arity(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
+fn w_arity(ref sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
     do {
         return wire.arity(tree, id)
     }
@@ -63,7 +63,7 @@ fn w_arity(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecErro
     }
 }
 
-fn w_child(sexp.Tree tree, signed id, signed index, string ctx) → signed ⇥ types.CodecError {
+fn w_child(ref sexp.Tree tree, signed id, signed index, string ctx) → signed ⇥ types.CodecError {
     do {
         return wire.child(tree, id, index)
     }
@@ -73,7 +73,7 @@ fn w_child(sexp.Tree tree, signed id, signed index, string ctx) → signed ⇥ t
     }
 }
 
-fn w_atom_kind(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
+fn w_atom_kind(ref sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
     do {
         return wire.hir_atom_kind(tree, id, MAX_ATOM_CHARS)
     }
@@ -83,7 +83,7 @@ fn w_atom_kind(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.Codec
     }
 }
 
-fn expect_sym(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
+fn expect_sym(ref sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
     let signed kind ← w_atom_kind(tree, id, ctx)
 
     if kind ≢ 0 then throw malformed("expected symbol for " + ctx)
@@ -97,7 +97,7 @@ fn expect_sym(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecE
     }
 }
 
-fn try_sym(sexp.Tree tree, signed id) → string {
+fn try_sym(ref sexp.Tree tree, signed id) → string {
     do {
         let signed kind ← wire.hir_atom_kind(tree, id, MAX_ATOM_CHARS)
 
@@ -111,7 +111,7 @@ fn try_sym(sexp.Tree tree, signed id) → string {
     }
 }
 
-fn expect_str(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
+fn expect_str(ref sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
     do {
         return wire.string_atom(tree, id)
     }
@@ -179,7 +179,7 @@ fn parse_decimal_i64(string text, string ctx) → signed ⇥ types.CodecError {
     return acc
 }
 
-fn expect_u32(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
+fn expect_u32(ref sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
     let signed kind ← w_atom_kind(tree, id, ctx)
 
     if kind ≢ 2 then throw malformed("expected uint for " + ctx)
@@ -198,7 +198,7 @@ fn expect_u32(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecE
     }
 }
 
-fn expect_i64(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
+fn expect_i64(ref sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
     let signed kind ← w_atom_kind(tree, id, ctx)
 
     if kind ≢ 1 and kind ≢ 2 then throw malformed("expected integer for " + ctx)
@@ -213,7 +213,7 @@ fn expect_i64(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecE
     }
 }
 
-fn expect_i128_str(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
+fn expect_i128_str(ref sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
     let signed kind ← w_atom_kind(tree, id, ctx)
 
     if kind ≢ 1 and kind ≢ 2 then throw malformed("expected integer for " + ctx)
@@ -261,7 +261,7 @@ fn canonical_i128(string text) → string {
     return mag
 }
 
-fn expect_bool(sexp.Tree tree, signed id, string ctx) → bool ⇥ types.CodecError {
+fn expect_bool(ref sexp.Tree tree, signed id, string ctx) → bool ⇥ types.CodecError {
     let signed kind ← w_atom_kind(tree, id, ctx)
 
     if kind ≢ 3 then throw malformed("malformed " + ctx)
@@ -276,7 +276,7 @@ fn expect_bool(sexp.Tree tree, signed id, string ctx) → bool ⇥ types.CodecEr
     }
 }
 
-fn is_nil(sexp.Tree tree, signed id) → bool {
+fn is_nil(ref sexp.Tree tree, signed id) → bool {
     do {
         return wire.hir_atom_kind(tree, id, MAX_ATOM_CHARS) ≡ 5
     }
@@ -286,7 +286,7 @@ fn is_nil(sexp.Tree tree, signed id) → bool {
     }
 }
 
-fn expect_float_raw(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
+fn expect_float_raw(ref sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
     let signed kind ← w_atom_kind(tree, id, ctx)
 
     if kind ≢ 6 then throw malformed("expected " + ctx)
@@ -316,7 +316,7 @@ fn expect_float_raw(sexp.Tree tree, signed id, string ctx) → string ⇥ types.
     return text
 }
 
-fn parse_prefixed_id(sexp.Tree tree, signed id, string prefix) → signed ⇥ types.CodecError {
+fn parse_prefixed_id(ref sexp.Tree tree, signed id, string prefix) → signed ⇥ types.CodecError {
     let string s ← expect_sym(tree, id, prefix)
 
     if ¬ s.starts_with(prefix) then throw malformed("expected `§<n>`, got `§`"(prefix, s))
@@ -341,7 +341,7 @@ fn parse_prefixed_id(sexp.Tree tree, signed id, string prefix) → signed ⇥ ty
     return value
 }
 
-fn parse_ty_node(sexp.Tree tree, signed id) → types.Ty ⇥ types.CodecError {
+fn parse_ty_node(ref sexp.Tree tree, signed id) → types.Ty ⇥ types.CodecError {
     let string name ← expect_sym(tree, id, "type")
     let types.Ty ∪ none ty ← types.parse_ty(name)
 
@@ -350,7 +350,7 @@ fn parse_ty_node(sexp.Tree tree, signed id) → types.Ty ⇥ types.CodecError {
     return ty
 }
 
-fn parse_sig(sexp.Tree tree, signed id) → types.Sig ⇥ types.CodecError {
+fn parse_sig(ref sexp.Tree tree, signed id) → types.Sig ⇥ types.CodecError {
     let signed n ← w_arity(tree, id, "sig")
 
     if n ≢ 4 or try_sym(tree, w_child(tree, id, 0, "sig")) ≢ "sig" then throw malformed("malformed sig")
@@ -389,7 +389,7 @@ fn parse_sig(sexp.Tree tree, signed id) → types.Sig ⇥ types.CodecError {
     return types.Sig { params ← params, rets ← rets, cc ← cc }
 }
 
-fn parse_align(sexp.Tree tree, signed id) → types.AlignFact ⇥ types.CodecError {
+fn parse_align(ref sexp.Tree tree, signed id) → types.AlignFact ⇥ types.CodecError {
     if sexp.is_list(tree, id) {
         let signed n ← w_arity(tree, id, "align")
 
@@ -409,7 +409,7 @@ fn parse_align(sexp.Tree tree, signed id) → types.AlignFact ⇥ types.CodecErr
     throw malformed("malformed align")
 }
 
-fn parse_mem_flags(sexp.Tree tree, signed id) → types.MemFlags ⇥ types.CodecError {
+fn parse_mem_flags(ref sexp.Tree tree, signed id) → types.MemFlags ⇥ types.CodecError {
     if sexp.is_list(tree, id) {
         let signed n ← w_arity(tree, id, "mem flags")
 
@@ -421,7 +421,7 @@ fn parse_mem_flags(sexp.Tree tree, signed id) → types.MemFlags ⇥ types.Codec
     return types.MemFlags { align ← parse_align(tree, id), volatile ← false }
 }
 
-fn parse_constant(sexp.Tree tree, signed id) → ir.Constant ⇥ types.CodecError {
+fn parse_constant(ref sexp.Tree tree, signed id) → ir.Constant ⇥ types.CodecError {
     let signed n ← w_arity(tree, id, "const")
 
     if n ≡ 0 then throw malformed("empty const")
@@ -489,7 +489,7 @@ fn parse_constant(sexp.Tree tree, signed id) → ir.Constant ⇥ types.CodecErro
     }
 }
 
-fn parse_convert_op(sexp.Tree tree, signed id) → ir.ConvertOp ⇥ types.CodecError {
+fn parse_convert_op(ref sexp.Tree tree, signed id) → ir.ConvertOp ⇥ types.CodecError {
     if sexp.is_list(tree, id) {
         let signed n ← w_arity(tree, id, "convert op")
 
@@ -528,7 +528,7 @@ class Edge {
     let list<signed> args
 }
 
-fn parse_edge(sexp.Tree tree, signed id) → Edge ⇥ types.CodecError {
+fn parse_edge(ref sexp.Tree tree, signed id) → Edge ⇥ types.CodecError {
     let signed n ← w_arity(tree, id, "edge")
 
     if n ≡ 0 then throw malformed("empty edge")
@@ -543,7 +543,7 @@ fn parse_edge(sexp.Tree tree, signed id) → Edge ⇥ types.CodecError {
     return Edge { target ← target, args ← args }
 }
 
-fn parse_val_list(sexp.Tree tree, signed parent, signed start, signed count) → list<signed> ⇥ types.CodecError {
+fn parse_val_list(ref sexp.Tree tree, signed parent, signed start, signed count) → list<signed> ⇥ types.CodecError {
     mut list<signed> vals ← []
 
     for range start ‥ count let i {
@@ -553,7 +553,7 @@ fn parse_val_list(sexp.Tree tree, signed parent, signed start, signed count) →
     return vals
 }
 
-fn parse_op_arith(sexp.Tree tree, signed id, string tag, signed n) → ir.Op ⇥ types.CodecError {
+fn parse_op_arith(ref sexp.Tree tree, signed id, string tag, signed n) → ir.Op ⇥ types.CodecError {
     if n ≢ 4 then throw malformed("malformed op `§`"(tag))
 
     switch tag {
@@ -609,7 +609,7 @@ fn parse_op_arith(sexp.Tree tree, signed id, string tag, signed n) → ir.Op ⇥
     }
 }
 
-fn parse_op(sexp.Tree tree, signed id) → ir.Op ⇥ types.CodecError {
+fn parse_op(ref sexp.Tree tree, signed id) → ir.Op ⇥ types.CodecError {
     let signed n ← w_arity(tree, id, "op")
 
     if n ≡ 0 then throw malformed("empty op")
@@ -751,7 +751,7 @@ fn parse_op(sexp.Tree tree, signed id) → ir.Op ⇥ types.CodecError {
     }
 }
 
-fn parse_term(sexp.Tree tree, signed id) → ir.Term ⇥ types.CodecError {
+fn parse_term(ref sexp.Tree tree, signed id) → ir.Term ⇥ types.CodecError {
     let signed n ← w_arity(tree, id, "term")
 
     if n ≡ 0 then throw malformed("empty term")
@@ -817,13 +817,13 @@ fn parse_term(sexp.Tree tree, signed id) → ir.Term ⇥ types.CodecError {
     }
 }
 
-fn parse_val_pair(sexp.Tree tree, signed id, string ctx) → ir.ValBinding ⇥ types.CodecError {
+fn parse_val_pair(ref sexp.Tree tree, signed id, string ctx) → ir.ValBinding ⇥ types.CodecError {
     if w_arity(tree, id, ctx) ≢ 2 then throw malformed("malformed " + ctx)
 
     return ir.ValBinding { val ← parse_prefixed_id(tree, w_child(tree, id, 0, ctx), "v"), ty ← parse_ty_node(tree, w_child(tree, id, 1, ctx)) }
 }
 
-fn parse_block(sexp.Tree tree, signed id) → ir.Block ⇥ types.CodecError {
+fn parse_block(ref sexp.Tree tree, signed id) → ir.Block ⇥ types.CodecError {
     let signed n ← w_arity(tree, id, "block")
 
     if n ≺ 3 or try_sym(tree, w_child(tree, id, 0, "block")) ≢ "block" then throw malformed("malformed block")
@@ -889,7 +889,7 @@ fn parse_block(sexp.Tree tree, signed id) → ir.Block ⇥ types.CodecError {
     return ir.Block { id ← bid, hint ← hint, params ← params, insts ← insts, term ← term }
 }
 
-fn parse_function(sexp.Tree tree, signed id) → program.Function ⇥ types.CodecError {
+fn parse_function(ref sexp.Tree tree, signed id) → program.Function ⇥ types.CodecError {
     let signed n ← w_arity(tree, id, "fn")
 
     if n ≺ 4 or try_sym(tree, w_child(tree, id, 0, "fn")) ≢ "fn" then throw malformed("malformed fn")
@@ -952,7 +952,7 @@ fn parse_function(sexp.Tree tree, signed id) → program.Function ⇥ types.Code
     return program.Function { id ← fid, name ← fname, sig ← sig, section ← section, slots ← slots, blocks ← blocks }
 }
 
-fn parse_data_section(sexp.Tree tree, signed field_id, signed fn_count) → list<program.DataObject> ⇥ types.CodecError {
+fn parse_data_section(ref sexp.Tree tree, signed field_id, signed fn_count) → list<program.DataObject> ⇥ types.CodecError {
     mut list<program.DataObject> out ← []
 
     for range 1 ‥ fn_count let i {
@@ -1090,7 +1090,7 @@ fn compare_ascii_bytes(string a, string b) → signed {
     return 0
 }
 
-fn parse_requires_field(sexp.Tree tree, signed node_id) → list<string> ⇥ types.CodecError {
+fn parse_requires_field(ref sexp.Tree tree, signed node_id) → list<string> ⇥ types.CodecError {
     if ¬ sexp.is_list(tree, node_id) then throw malformed("expected `(requires (<tag> ...))`")
 
     let signed ar ← w_arity(tree, node_id, "requires")

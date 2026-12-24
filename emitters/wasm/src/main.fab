@@ -19,6 +19,8 @@ import from "norma:fs"
 
 import from "norma:process"
 
+import from "norma:sexp"
+
 import from "./binary"
 
 import from "./emit"
@@ -51,8 +53,8 @@ fn refusal_result(signed status, string category, string issue, string shape, st
     }
 }
 
-fn emit_loaded_package(pkg.LoadedPackage loaded, fc.FragmentCacheConfig frag_cfg) → EmitResult {
-    mut emit.WasmEmitter em ← emit.new_package_emitter(loaded)
+fn emit_loaded_package(mut emit.WasmEmitter em, pkg.LoadedPackage loaded, fc.FragmentCacheConfig frag_cfg) → EmitResult {
+    em.index_package(loaded)
     em.fragment_config ← frag_cfg
     let list<signed> wasm_bytes ← em.emit_package()
 
@@ -87,8 +89,9 @@ fn emit_document_with_cache(
     }
 
     do {
-        let pkg.LoadedPackage loaded ← pkg.load_single_document(document)
-        return emit_loaded_package(loaded, frag_cfg)
+        mut emit.WasmEmitter em ← emit.new_package_emitter()
+        let pkg.LoadedPackage loaded ← pkg.load_single_document(document, mut em.trees)
+        return emit_loaded_package(mut em, loaded, frag_cfg)
     }
     catch err {
         return refusal_result(65, "unsupported", "wasm_schema_error", "hir", err)
@@ -118,8 +121,9 @@ fn emit_package_dir_with_cache(
     }
 
     do {
-        let pkg.LoadedPackage loaded ← pkg.load_package_dir(dir)
-        return emit_loaded_package(loaded, frag_cfg)
+        mut emit.WasmEmitter em ← emit.new_package_emitter()
+        let pkg.LoadedPackage loaded ← pkg.load_package_dir(dir, mut em.trees)
+        return emit_loaded_package(mut em, loaded, frag_cfg)
     }
     catch err {
         return refusal_result(65, "unsupported", "wasm_package_error", "package", err)
@@ -177,13 +181,13 @@ fn read_fragment_config_from_env() → fc.FragmentCacheConfig {
     }
 }
 
-fn load_input(list<string> args) → pkg.LoadedPackage {
+fn load_input(list<string> args, mut list<sexp.Tree> trees) → pkg.LoadedPackage {
     if args.length() ≽ 2 and args[1] ≢ "-" {
         let string path ← args[1]
 
         if fs.is_directory(path) {
             do {
-                return pkg.load_package_dir(path)
+                return pkg.load_package_dir(path, mut trees)
             }
             catch err {
                 protocol.write_refusal("refusal", "unsupported", "wasm_package_error", "package", err)
@@ -203,7 +207,7 @@ fn load_input(list<string> args) → pkg.LoadedPackage {
         }
 
         do {
-            return pkg.load_single_document(document)
+            return pkg.load_single_document(document, mut trees)
         }
         catch err {
             protocol.write_refusal("refusal", "unsupported", "wasm_schema_error", "hir", err)
@@ -214,7 +218,7 @@ fn load_input(list<string> args) → pkg.LoadedPackage {
     let string document ← protocol.read_all_stdin()
 
     do {
-        return pkg.load_single_document(document)
+        return pkg.load_single_document(document, mut trees)
     }
     catch err {
         protocol.write_refusal("refusal", "unsupported", "wasm_schema_error", "hir", err)
@@ -245,8 +249,9 @@ main {
     }
 
     if cmd ≡ "analyze-pairs" {
-        let pkg.LoadedPackage loaded ← load_input(args)
-        let emit.WasmEmitter em ← emit.new_package_emitter(loaded)
+        mut emit.WasmEmitter em ← emit.new_package_emitter()
+        let pkg.LoadedPackage loaded ← load_input(args, mut em.trees)
+        em.index_package(loaded)
         let string report ← em.analyze_all_pairs_json()
 
         if em.has_err() {
@@ -271,8 +276,9 @@ main {
         process.exit_process(64)
     }
 
-    let pkg.LoadedPackage loaded ← load_input(args)
-    let EmitResult result ← emit_loaded_package(loaded, read_fragment_config_from_env())
+    mut emit.WasmEmitter em ← emit.new_package_emitter()
+    let pkg.LoadedPackage loaded ← load_input(args, mut em.trees)
+    let EmitResult result ← emit_loaded_package(mut em, loaded, read_fragment_config_from_env())
 
     if ¬result.ok {
         do {

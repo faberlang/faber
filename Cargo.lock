@@ -999,8 +999,6 @@ dependencies = [
  "faber-emitter-api",
  "faber-gen-norma",
  "faber-rt-rust",
- "proc-macro2",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -1010,8 +1008,6 @@ dependencies = [
  "faber-emitter-api",
  "faber-gen-norma",
  "faber-rt-rust",
- "proc-macro2",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -1021,9 +1017,7 @@ dependencies = [
  "faber-emitter-api",
  "faber-gen-norma",
  "faber-rt-rust",
- "proc-macro2",
  "radix-lir",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -1032,8 +1026,6 @@ version = "1.42.0"
 dependencies = [
  "faber-rt-rust",
  "handroll",
- "proc-macro2",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -1043,8 +1035,6 @@ dependencies = [
  "faber-emitter-api",
  "faber-gen-norma",
  "faber-rt-rust",
- "proc-macro2",
- "syn 2.0.119",
  "wasm-encoder",
  "wasmparser 0.261.0",
  "wat",
@@ -1057,8 +1047,6 @@ dependencies = [
  "faber-emitter-api",
  "faber-gen-norma",
  "faber-rt-rust",
- "proc-macro2",
- "syn 2.0.119",
 ]
 
 [[package]]

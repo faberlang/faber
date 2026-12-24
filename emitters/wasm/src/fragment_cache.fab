@@ -636,8 +636,7 @@ fn compute_sym_ctx_digest(
         h.mix_str(cd.name)
 
         if cd.unit_id ≽ 0 and cd.unit_id ≺ units.length() {
-            let sexp.Tree ctree ← trees[units[cd.unit_id].tree_idx]
-            hash_sexp_subtree(mut h, ctree, cd.expr_node)
+            hash_sexp_subtree(mut h, trees[units[cd.unit_id].tree_idx], cd.expr_node)
         }
     }
 

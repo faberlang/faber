@@ -1003,12 +1003,12 @@ fn resolve_callee_policy_key_in(
 ) → string {
     if target_uid ≺ 0 or payload ≺ 0 then return ""
 
-    let sexp.Tree ctree ← trees[units[target_uid].tree_idx]
-    let list<string> pnames ← epol.policy_param_names(ctree, payload)
+    let signed target_idx ← units[target_uid].tree_idx
+    let list<string> pnames ← epol.policy_param_names(trees[target_idx], payload)
 
     if pnames.length() ≡ 0 then return ""
 
-    let list<string> pvals ← epol.merge_call_policy(ctree, payload, call_args)
+    let list<string> pvals ← epol.merge_call_policy(trees[target_idx], payload, call_args)
     return epol.encode_policy_key(pnames, pvals)
 }
 

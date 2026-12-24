@@ -97,6 +97,7 @@ mod indexed_list_alias;
 pub(crate) use carried::CarriedStep;
 #[path = "module/mutable_borrowed_locals.rs"]
 mod mutable_borrowed_locals;
+pub(crate) use mutable_borrowed_locals::root_place_field;
 mod policy_specialization;
 pub(crate) use mutable_borrowed_locals::ReboundAliasRefusal;
 use mutable_borrowed_locals::collect_mutable_borrowed_locals;

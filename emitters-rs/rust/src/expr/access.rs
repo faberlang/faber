@@ -377,7 +377,7 @@ pub(super) fn field_is_narrowed(
 /// Emit a checked borrow of a genus stored in a list when `object` is that
 /// list's indexed element. The caller appends the projected field, avoiding
 /// materializing (and cloning) the complete genus value.
-fn write_indexed_list_element_borrow(
+pub(super) fn write_indexed_list_element_borrow(
     emitter: &mut ExprEmitter<'_, '_>,
     object: &HirExpression,
 ) -> Result<bool, CodegenError> {

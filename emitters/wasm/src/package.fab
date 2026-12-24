@@ -30,7 +30,6 @@ class PackageEdge {
 @ public
 class PackageUnit {
     let string source
-    let sexp.Tree tree
     let bool is_entry
     let list<PackageEdge> local_edges
     let string module_digest
@@ -38,6 +37,7 @@ class PackageUnit {
 
 @ public
 class LoadedPackage {
+    # Unit i describes tree i in the arena filled by the same load.
     let list<PackageUnit> units
     let signed entry_idx
 }
@@ -78,8 +78,7 @@ fn validate_hir_artifact_tree(sexp.Tree htree) → sexp.Tree ⇥ string {
 
 @ public
 fn parse_hir_document(string document) → sexp.Tree ⇥ string {
-    let sexp.Tree htree ← hir_parse.parse_hir_tree(document)
-    return validate_hir_artifact_tree(htree)
+    return validate_hir_artifact_tree(hir_parse.parse_hir_tree(document))
 }
 
 @ public
@@ -125,14 +124,13 @@ fn parse_hir_bfab_document(list<b8> raw) → sexp.Tree ⇥ string {
         throw "invalid BFAB hir section (§): §"(err.kind, err.message)
     }
 
-    let sexp.Tree htree ← bfab_hir.decode_hir_tree(container.bytes, sec, limits)
-    return validate_hir_artifact_tree(htree)
+    return validate_hir_artifact_tree(bfab_hir.decode_hir_tree(container.bytes, sec, limits))
 }
 
 @ public
-fn load_single_document(string document) → LoadedPackage ⇥ string {
-    let sexp.Tree htree ← parse_hir_document(document)
-    let PackageUnit unit ← PackageUnit { source ← "", tree ← htree, is_entry ← true, local_edges ← [], module_digest ← "" }
+fn load_single_document(string document, mut list<sexp.Tree> trees) → LoadedPackage ⇥ string {
+    trees.append(parse_hir_document(document))
+    let PackageUnit unit ← PackageUnit { source ← "", is_entry ← true, local_edges ← [], module_digest ← "" }
     return LoadedPackage { units ← [unit], entry_idx ← 0 }
 }
 
@@ -260,7 +258,7 @@ fn parse_hir_encoding(value data) → bool ⇥ string {
     return true
 }
 
-fn load_module_row(string dir, value row, string entry, bool use_bfab) → PackageUnit ⇥ string {
+fn load_module_row(string dir, value row, string entry, bool use_bfab, mut list<sexp.Tree> trees) → PackageUnit ⇥ string {
     let value src_val ← value.get(row, "source")
     let value doc_val ← value.get(row, "document")
 
@@ -276,20 +274,19 @@ fn load_module_row(string dir, value row, string entry, bool use_bfab) → Packa
     }
 
     let string doc_path ← fs.join([dir, doc_name])
-    mut sexp.Tree htree ← sexp.Tree { nodes ← [], kids ← [], root ← -1 }
 
     if use_bfab or doc_name.ends_with(".bfab") {
         let list<b8> raw_bytes ← read_binary_file(doc_path)
-        htree ← parse_hir_bfab_document(raw_bytes)
+        trees.append(parse_hir_bfab_document(raw_bytes))
     }
     else {
         let string raw_doc ← read_text_file(doc_path)
-        htree ← parse_hir_document(raw_doc)
+        trees.append(parse_hir_document(raw_doc))
     }
 
     let list<PackageEdge> edges ← parse_local_edges(value.get(row, "imports"))
     let string module_digest ← parse_module_digest(value.get(row, "module_digest"))
-    return PackageUnit { source ← source, tree ← htree, is_entry ← source ≡ entry, local_edges ← edges, module_digest ← module_digest }
+    return PackageUnit { source ← source, is_entry ← source ≡ entry, local_edges ← edges, module_digest ← module_digest }
 }
 
 fn validate_package_header(value data) → string ⇥ string {
@@ -313,7 +310,7 @@ fn validate_package_header(value data) → string ⇥ string {
 }
 
 @ public
-fn load_package_dir(string dir) → LoadedPackage ⇥ string {
+fn load_package_dir(string dir, mut list<sexp.Tree> trees) → LoadedPackage ⇥ string {
     let string meta_path ← fs.join([dir, "package.json"])
     let string wire ← read_text_file(meta_path)
     let json doc ← json.parse(wire)
@@ -329,7 +326,7 @@ fn load_package_dir(string dir) → LoadedPackage ⇥ string {
     mut signed entry_idx ← -1
 
     for from rows let row {
-        let PackageUnit unit ← load_module_row(dir, row, entry, use_bfab)
+        let PackageUnit unit ← load_module_row(dir, row, entry, use_bfab, mut trees)
 
         if unit.is_entry {
             if entry_idx ≽ 0 then throw "duplicate entry module in package.json"

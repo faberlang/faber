@@ -88,7 +88,6 @@ class UnitInfo {
 
 @ public
 class UnitGraph {
-    let list<sexp.Tree> trees
     let list<UnitInfo> units
     let string err_issue
     let string err_shape
@@ -687,14 +686,9 @@ fn index_unit_struct_aliases(sexp.Tree htree, list<UnitInfo> units, mut UnitInfo
 }
 
 @ public
-fn build_unit_graph(pkg.LoadedPackage loaded) → UnitGraph {
-    mut list<sexp.Tree> trees ← []
+fn build_unit_graph(pkg.LoadedPackage loaded, ref list<sexp.Tree> trees) → UnitGraph {
     mut list<UnitInfo> units ← []
     mut GraphError gerr ← GraphError { issue ← "", shape ← "", msg ← "" }
-
-    for from loaded.units let pu {
-        trees.append(pu.tree)
-    }
 
     # Unit 0 is always the entry module.
     let pkg.PackageUnit entry_pu ← loaded.units[loaded.entry_idx]
@@ -758,5 +752,5 @@ fn build_unit_graph(pkg.LoadedPackage loaded) → UnitGraph {
         units[i] ← u
     }
 
-    return UnitGraph { trees ← trees, units ← units, err_issue ← gerr.issue, err_shape ← gerr.shape, err_msg ← gerr.msg }
+    return UnitGraph { units ← units, err_issue ← gerr.issue, err_shape ← gerr.shape, err_msg ← gerr.msg }
 }

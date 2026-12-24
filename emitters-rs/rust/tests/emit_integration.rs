@@ -2721,3 +2721,46 @@ main {
     );
     assert!(code.contains("inspect(&self.values, "), "{code}");
 }
+
+#[test]
+fn indexed_record_borrow_checks_the_index_and_snapshots_before_list_mutation() {
+    let Some(code) = emit_from_faber(
+        r#"+++ toml
+locale = "en"
++++ faber
+class Row {
+    let signed value
+}
+fn read(ref Row row) → signed { return row.value }
+fn fetch(list<Row> rows, signed idx) → signed {
+    return read(rows[idx])
+}
+fn append_row(Row row, mut list<Row> rows) {
+    rows.append(Row { value ← row.value })
+}
+fn duplicate(mut list<Row> rows) {
+    append_row(rows[0], mut rows)
+}
+main {}
+"#,
+    ) else {
+        return;
+    };
+    let read = code
+        .lines()
+        .find(|line| line.trim_start().starts_with("read("))
+        .unwrap();
+    assert!(
+        read.contains(".get(p_idx as usize)") && read.contains("ListaIndex"),
+        "{read}"
+    );
+    assert!(!read.contains("clone"), "{read}");
+    let write = code
+        .lines()
+        .find(|line| line.trim_start().starts_with("append_row("))
+        .unwrap();
+    assert!(
+        write.contains(".cloned()") && write.contains("&mut (*p_rows)"),
+        "{write}"
+    );
+}

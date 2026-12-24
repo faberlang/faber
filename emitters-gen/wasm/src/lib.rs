@@ -164,5 +164,5 @@ impl faber_emitter_api::InProcessEmitter for Emitter {
 }
 
 #[cfg(all(test, faber_generated_wasm))]
-#[path = "shared_records_test.rs"]
-mod shared_records_test;
+#[path = "borrowed_inputs_test.rs"]
+mod borrowed_inputs_test;
