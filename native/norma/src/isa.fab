@@ -3,12 +3,13 @@ locale = "en"
 
 +++ faber
 # Virtual ISA schema-1 facade: scalar CFG construction, target profiles,
-# identity validation, and deterministic traversal helpers.
+# verification, and deterministic traversal helpers.
 #
 # Public import: import from "norma:isa" let isa
-# Depends on: norma:isa/ir, norma:isa/profile
+# Depends on: norma:isa/ir, norma:isa/profile, norma:isa/validate
 import from "norma:isa/ir" public let ir
 import from "norma:isa/profile" public let profile
+import from "norma:isa/validate" public let validate
 
 @ public
 const signed SCHEMA_VERSION = 1
@@ -26,4 +27,14 @@ fn find_func(ir.Module m, signed id) → ir.Func ∪ none {
 @ public
 fn profile_by_id(string id) → profile.TargetProfile ∪ none {
     return profile.by_id(id)
+}
+
+@ public
+fn verify_func(ir.Func f) → list<validate.VerifyError> {
+    return validate.verify_func(f)
+}
+
+@ public
+fn verify_module(ir.Module m) → list<validate.VerifyError> {
+    return validate.verify_module(m)
 }
