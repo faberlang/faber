@@ -1006,6 +1006,27 @@ fn sync_for_faber_updates_online_rolls_back_offline_and_skips_dev_links() {
         PathBuf::from("faber-emit-rust-1.0.0")
     );
 
+    // A staged compiler with an in-process emitter needs no registry or binary probe.
+    let built_in = compat_36
+        .clone()
+        .with_in_process_emitters(["rust".to_owned()]);
+    let mut no_fetch = MemoryTransport::new();
+    let reports =
+        sync_installed_packages_for_faber(&home, &built_in, &options, &mut no_fetch, &|_, _| {
+            panic!("must not probe")
+        })
+        .expect("offline built-in sync");
+    assert!(no_fetch.requests.is_empty());
+    assert_eq!(
+        reports,
+        vec![PackageSyncReport {
+            package: "@faberlang/faber-emit-rust".to_owned(),
+            status: PackageSyncStatus::BuiltIn {
+                target: "rust".to_owned()
+            },
+        }]
+    );
+
     // 4. Adding a development link causes sync to skip that target cleanly.
     fs::create_dir_all(home.join("development-links")).expect("dev dir");
     let dev_bin = dir.path().join("dev-rust");
@@ -1013,8 +1034,8 @@ fn sync_for_faber_updates_online_rolls_back_offline_and_skips_dev_links() {
     std::os::unix::fs::symlink(&dev_bin, home.join("development-links/faber-emit-rust"))
         .expect("dev link");
     let skipped_reports =
-        sync_installed_packages_for_faber(&home, &compat_36, &options, &mut live, &|b, t| {
-            verify_emitter_capabilities(b, t, &compat_36)
+        sync_installed_packages_for_faber(&home, &built_in, &options, &mut live, &|b, t| {
+            verify_emitter_capabilities(b, t, &built_in)
         })
         .expect("sync with dev link");
     assert_eq!(

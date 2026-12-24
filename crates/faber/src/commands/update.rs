@@ -2726,7 +2726,7 @@ pub(crate) fn resolve_target_compatibility(
 }
 
 /// Run `<binary> targets --json` and parse compiler version/schema metadata when supported.
-fn probe_binary_compatibility(
+pub(super) fn probe_binary_compatibility(
     binary: &Path,
     expected_version: &Version,
 ) -> Option<FaberCompatibility> {
@@ -2752,6 +2752,8 @@ fn probe_binary_compatibility(
         #[serde(default)]
         protocol_version: Option<u32>,
         schema_versions: ProbedSchemaVersions,
+        #[serde(default)]
+        in_process_emitters: Vec<String>,
     }
 
     let output = Command::new(binary)
@@ -2774,6 +2776,7 @@ fn probe_binary_compatibility(
         package_mir,
         probed.schema_versions.kir,
     )
+    .with_in_process_emitters(probed.in_process_emitters)
     .with_lir_schema(probed.schema_versions.lir)
     .with_air(
         probed
@@ -2913,7 +2916,7 @@ fn sync_packages_after_activation(
 
 /// Install any emitters requested via `--with-emitters` that were not already synced.
 #[allow(clippy::too_many_arguments)]
-fn install_requested_emitters(
+pub(super) fn install_requested_emitters(
     home: &Path,
     toolchain_dir: &Path,
     compat: &FaberCompatibility,
@@ -2947,6 +2950,19 @@ fn install_requested_emitters(
             reports.push(PackageSyncReport {
                 package: canonical,
                 status: PackageSyncStatus::SkippedDevLink {
+                    target: target.to_owned(),
+                },
+            });
+            continue;
+        }
+        if spec.owner == "faberlang"
+            && spec.version.is_none()
+            && let Some(target) = spec.package.strip_prefix("faber-emit-")
+            && compat.in_process_emitters.contains(target)
+        {
+            reports.push(PackageSyncReport {
+                package: canonical,
+                status: PackageSyncStatus::BuiltIn {
                     target: target.to_owned(),
                 },
             });

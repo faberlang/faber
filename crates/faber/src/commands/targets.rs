@@ -47,6 +47,7 @@ struct TargetsJson {
     protocol_version: u32,
     schema_versions: TargetsSchemaVersionsJson,
     targets: Vec<TargetRowJson>,
+    in_process_emitters: Vec<String>,
 }
 
 /// Compiler IR wire schema versions reported by `faber targets --json`.
@@ -318,6 +319,7 @@ pub(crate) fn rendered_targets_json() -> Result<String, String> {
             lir: schemas.lir,
         },
         targets,
+        in_process_emitters: compat.in_process_emitters.into_iter().collect(),
     };
     serde_json::to_string(&payload)
         .map_err(|err| format!("cannot serialize targets JSON report: {err}"))
