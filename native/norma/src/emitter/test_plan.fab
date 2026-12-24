@@ -514,20 +514,14 @@ fn plan_modifiers(CaseInput test_case, string source, string item, PlanOptions o
             case Future let ? {}
             case Tag let ? {}
             case Timeout let value {
-                if value ≻ 0 {
-                    timeout_secs ← value
-                }
-                else {
-                    return variant Refused { refusal = case_refusal(opts.target, "invalid_modifier", "invalid_timeout", item, "§§"(TIMEOUT_INVALID_PREFIX, value), source, test_case.span) }
-                }
+                if value ≼ 0 then return variant Refused { refusal = case_refusal(opts.target, "invalid_modifier", "invalid_timeout", item, "§§"(TIMEOUT_INVALID_PREFIX, value), source, test_case.span) }
+
+                timeout_secs ← value
             }
             case Repeat let count {
-                if count ≻ 0 {
-                    repeats ← count
-                }
-                else {
-                    return variant Refused { refusal = case_refusal(opts.target, "invalid_modifier", "invalid_repeat", item, "§§"(REPEAT_INVALID_PREFIX, count), source, test_case.span) }
-                }
+                if count ≼ 0 then return variant Refused { refusal = case_refusal(opts.target, "invalid_modifier", "invalid_repeat", item, "§§"(REPEAT_INVALID_PREFIX, count), source, test_case.span) }
+
+                repeats ← count
             }
             case Flaky let ? then return variant Refused { refusal = case_refusal(opts.target, "unsupported", "flaky_unsupported", item, FLAKY_REFUSAL_REASON, source, test_case.span) }
             case Measure then return variant Refused { refusal = case_refusal(opts.target, "unsupported", "measure_unsupported", item, MEASURE_REFUSAL_REASON, source, test_case.span) }
