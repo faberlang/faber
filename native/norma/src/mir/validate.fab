@@ -479,56 +479,64 @@ fn check_graph_cycles(list<list<signed>> edges, string kind, mut list<Validation
     let signed n ← edges.length()
     mut list<signed> state ← []
 
-    for exclusive n let ? {
+    for exclusive n {
         state.append(0)
     }
 
     for exclusive n let root {
         if state[root] ≢ 0 then continue
 
-        state[root] ← 1
-        mut list<signed> stack_node ← [root]
-        mut list<signed> stack_next ← [0]
-
-        for ∞ while stack_node.length() ≻ 0 {
-            let signed top ← stack_node.length() - 1
-            let signed node ← stack_node[top]
-            let signed next ← stack_next[top]
-
-            if next ≡ edges[node].length() {
-                state[node] ← 2
-                let _ ? ← stack_node.remove_last()
-                let _ ? ← stack_next.remove_last()
-                continue
-            }
-
-            stack_next[top] ← next + 1
-            let signed target ← edges[node][next]
-
-            if target ∉ 0 … (n - 1) then continue
-
-            if state[target] ≡ 0 {
-                state[target] ← 1
-                stack_node.append(target)
-                stack_next.append(0)
-            }
-            elif state[target] ≡ 1 {
-                errs.append(variant ValidationError.ArenaCycle { kind ← kind })
-                return
-            }
-        }
+        if graph_root_has_cycle(edges, root, mut state, kind, mut errs) then return
     }
 }
 
-fn validate_arena_tables(arena.ArenaDocument doc, mut list<ValidationError> errs) → void {
-    let ArenaBounds bounds ← arena_bounds(doc)
+fn graph_root_has_cycle(list<list<signed>> edges, signed root, mut list<signed> state, string kind, mut list<ValidationError> errs) → bool {
+    let signed n ← edges.length()
+    state[root] ← 1
+    mut list<signed> stack_node ← [root]
+    mut list<signed> stack_next ← [0]
+
+    for ∞ while stack_node.length() ≻ 0 {
+        let signed top ← stack_node.length() - 1
+        let signed node ← stack_node[top]
+        let signed next ← stack_next[top]
+
+        if next ≡ edges[node].length() {
+            state[node] ← 2
+            let _ ? ← stack_node.remove_last()
+            let _ ? ← stack_next.remove_last()
+            continue
+        }
+
+        stack_next[top] ← next + 1
+        let signed target ← edges[node][next]
+
+        if target ∉ 0 … n - 1 then continue
+
+        if state[target] ≡ 0 {
+            state[target] ← 1
+            stack_node.append(target)
+            stack_next.append(0)
+        }
+        elif state[target] ≡ 1 {
+            errs.append(variant ArenaCycle { kind ← kind })
+            return true
+        }
+    }
+
+    return false
+}
+
+fn validate_type_arena(arena.ArenaDocument doc, ArenaBounds bounds, mut list<ValidationError> errs) → list<list<signed>> {
     mut list<list<signed>> type_edges ← []
 
     for from doc.types.types let entry {
         type_edges.append(entry.type_refs)
 
         for from entry.type_refs let target {
-            if target ∉ 0 … (bounds.type_count - 1) then errs.append(variant ValidationError.InvalidTypeRef { kind ← "type arena " + entry.tag, id ← target, count ← bounds.type_count })
+            if target ∉ 0 … bounds.type_count - 1 {
+                errs.append(variant InvalidTypeRef { kind ← "type arena " + entry.tag, id ← target, count ← bounds.type_count })
+            }
         }
 
         for from entry.index_refs let target {
@@ -540,6 +548,10 @@ fn validate_arena_tables(arena.ArenaDocument doc, mut list<ValidationError> errs
         }
     }
 
+    return type_edges
+}
+
+fn validate_index_arena(arena.ArenaDocument doc, ArenaBounds bounds, mut list<ValidationError> errs) → list<list<signed>> {
     mut list<list<signed>> index_edges ← []
 
     for from doc.types.indices let entry {
@@ -554,6 +566,10 @@ fn validate_arena_tables(arena.ArenaDocument doc, mut list<ValidationError> errs
         }
     }
 
+    return index_edges
+}
+
+fn validate_arena_indices(arena.ArenaDocument doc, ArenaBounds bounds, mut list<ValidationError> errs) → void {
     if doc.types.unspecified_shape ≢ null {
         let signed us ← doc.types.unspecified_shape
         check_index_id(bounds, us, "unspecified_shape", mut errs)
@@ -562,28 +578,39 @@ fn validate_arena_tables(arena.ArenaDocument doc, mut list<ValidationError> errs
     for from doc.types.assoc_size_indices let idx_id {
         check_index_id(bounds, idx_id, "assoc_size_value_indices", mut errs)
     }
+}
 
-    check_graph_cycles(type_edges, "type", mut errs)
-    check_graph_cycles(index_edges, "index", mut errs)
-
+fn validate_arena_layouts(arena.ArenaDocument doc, ArenaBounds bounds, mut list<ValidationError> errs) → void {
     for from doc.layouts.by_type let entry {
-        if entry.type_id ∉ 0 … (bounds.type_count - 1) then errs.append(variant ValidationError.InvalidTypeRef { kind ← "layout by_type", id ← entry.type_id, count ← bounds.type_count })
+        if entry.type_id ∉ 0 … bounds.type_count - 1 {
+            errs.append(variant InvalidTypeRef { kind ← "layout by_type", id ← entry.type_id, count ← bounds.type_count })
+        }
 
-        if entry.layout_id ∉ 0 … (bounds.layout_count - 1) then errs.append(variant ValidationError.InvalidLayoutRef { kind ← "layout by_type", id ← entry.layout_id, count ← bounds.layout_count })
+        if entry.layout_id ∉ 0 … bounds.layout_count - 1 {
+            errs.append(variant InvalidLayoutRef { kind ← "layout by_type", id ← entry.layout_id, count ← bounds.layout_count })
+        }
     }
 
     for from doc.layouts.kinds let entry {
         for from entry.type_refs let target {
-            if target ∉ 0 … (bounds.type_count - 1) then errs.append(variant ValidationError.InvalidTypeRef { kind ← "layout " + entry.tag, id ← target, count ← bounds.type_count })
+            if target ∉ 0 … bounds.type_count - 1 {
+                errs.append(variant InvalidTypeRef { kind ← "layout " + entry.tag, id ← target, count ← bounds.type_count })
+            }
         }
     }
+}
 
+fn validate_display_tokens(arena.ArenaDocument doc, mut list<ValidationError> errs) → void {
     let signed dt_count ← doc.metadata.display_tokens.length()
 
     for from doc.metadata.display_by_function let fd {
-        if fd.tokens_id ∉ 0 … (dt_count - 1) then errs.append(variant ValidationError.IncoherentMetadata { reason ← "display_by_function tokens id § out of range (count §)"(fd.tokens_id, dt_count) })
+        if fd.tokens_id ∉ 0 … dt_count - 1 {
+            errs.append(variant IncoherentMetadata { reason ← "display_by_function tokens id § out of range (count §)"(fd.tokens_id, dt_count) })
+        }
     }
+}
 
+fn validate_variant_parents(arena.ArenaDocument doc, mut list<ValidationError> errs) → void {
     mut map<signed, signed> vp_map ← empty
 
     for from doc.metadata.variant_parents let vp {
@@ -595,16 +622,20 @@ fn validate_arena_tables(arena.ArenaDocument doc, mut list<ValidationError> errs
     for from doc.metadata.enum_variants let ev {
         for from ev.variants let v {
             if seen_variants.has(v) {
-                errs.append(variant ValidationError.IncoherentMetadata { reason ← "duplicate enum variant §"(v) })
+                errs.append(variant IncoherentMetadata { reason ← "duplicate enum variant §"(v) })
             }
             else {
                 seen_variants.add(v)
             }
 
-            if ¬ vp_map.has(v) or vp_map[v] ≢ ev.parent then errs.append(variant ValidationError.IncoherentMetadata { reason ← "incoherent variant parent for §"(v) })
+            if ¬ vp_map.has(v) or vp_map[v] ≢ ev.parent {
+                errs.append(variant IncoherentMetadata { reason ← "incoherent variant parent for §"(v) })
+            }
         }
     }
+}
 
+fn validate_metadata_refs(arena.ArenaDocument doc, ArenaBounds bounds, mut list<ValidationError> errs) → void {
     for from doc.metadata.type_refs let tr {
         check_type_ref(bounds, tr, "metadata", mut errs)
     }
@@ -616,7 +647,9 @@ fn validate_arena_tables(arena.ArenaDocument doc, mut list<ValidationError> errs
     for from doc.metadata.symbol_refs let sym {
         check_symbol_id(bounds, sym, "metadata", mut errs)
     }
+}
 
+fn validate_closure_environments(arena.ArenaDocument doc, ArenaBounds bounds, mut list<ValidationError> errs) → void {
     for from doc.metadata.closure_environments let ce {
         check_type_ref(bounds, ce.value_ty, "closure env value_ty", mut errs)
 
@@ -628,6 +661,21 @@ fn validate_arena_tables(arena.ArenaDocument doc, mut list<ValidationError> errs
             check_symbol_id(bounds, cs, "closure capture name", mut errs)
         }
     }
+}
+
+fn validate_arena_tables(arena.ArenaDocument doc, mut list<ValidationError> errs) → void {
+    let ArenaBounds bounds ← arena_bounds(doc)
+
+    let list<list<signed>> type_edges ← validate_type_arena(doc, bounds, mut errs)
+    let list<list<signed>> index_edges ← validate_index_arena(doc, bounds, mut errs)
+    validate_arena_indices(doc, bounds, mut errs)
+    check_graph_cycles(type_edges, "type", mut errs)
+    check_graph_cycles(index_edges, "index", mut errs)
+    validate_arena_layouts(doc, bounds, mut errs)
+    validate_display_tokens(doc, mut errs)
+    validate_variant_parents(doc, mut errs)
+    validate_metadata_refs(doc, bounds, mut errs)
+    validate_closure_environments(doc, bounds, mut errs)
 }
 
 fn validate_program_inner(ir.MirProgram program, ArenaBounds bounds, mut list<ValidationError> errs) → void {
