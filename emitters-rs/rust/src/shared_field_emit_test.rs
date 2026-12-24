@@ -120,3 +120,148 @@ fn planned_row_decides_shared_field_enum_derives() {
 }
 
 // ── D2.8 (pr3): an all-unit enum prints `Type.Member`, no braces ────────────
+
+#[test]
+fn imported_nominal_equality_derives() {
+    use crate::import_params::{
+        ImportedEnumVariantInfo, ImportedNamespaceInfo, ImportedStructFieldInfo,
+    };
+    use radix_hir::{HirField, HirStruct};
+
+    let mut interner = Interner::new();
+    let carrier = interner.intern("Carrier");
+    let field = interner.intern("values");
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let imported_struct = DefId(8001);
+    let imported_enum = DefId(8002);
+    let variant = DefId(8003);
+    let struct_ty = types.intern(Type::Struct(imported_struct));
+    let enum_ty = types.intern(Type::Enum(imported_enum));
+    let list = types.array(struct_ty);
+    let hir = HirModule {
+        items: vec![HirItem {
+            annotations: vec![],
+            id: HirId(1),
+            def_id: DefId(8004),
+            span: span(),
+            kind: HirItemKind::Struct(HirStruct {
+                name: carrier,
+                type_params: vec![],
+                methods: vec![],
+                implements: vec![],
+                fields: vec![HirField {
+                    def_id: DefId(8005),
+                    name: field,
+                    ty: list,
+                    modifier: None,
+                    sponte: false,
+                    annotations: vec![],
+                    init: None,
+                    span: span(),
+                }],
+            }),
+        }],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let mut codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    codegen.set_imported_namespace_info(ImportedNamespaceInfo {
+        specialized_nominals: Default::default(),
+        modules: Default::default(),
+        function_params: Default::default(),
+        word_policy_params: Default::default(),
+        function_effects: Default::default(),
+        exports: Default::default(),
+        type_paths: [
+            (imported_struct, "Imported".to_owned()),
+            (imported_enum, "Choice".to_owned()),
+            (variant, "Choice::A".to_owned()),
+        ]
+        .into_iter()
+        .collect(),
+        canonical_members: Default::default(),
+        struct_fields: [(
+            imported_struct,
+            vec![ImportedStructFieldInfo {
+                name: field,
+                ty: enum_ty,
+                optional: false,
+                shared: false,
+                type_params: vec![],
+                init: None,
+            }],
+        )]
+        .into_iter()
+        .collect(),
+        struct_methods: Default::default(),
+        failable_method_defs: Default::default(),
+        async_method_defs: Default::default(),
+        mut_self_method_defs: Default::default(),
+        method_return_types: Default::default(),
+        method_err_types: Default::default(),
+        method_params: Default::default(),
+        interface_methods: Default::default(),
+        enum_variants: [(
+            variant,
+            ImportedEnumVariantInfo {
+                enum_def: imported_enum,
+                fields: vec![field],
+                field_types: vec![int],
+                commune_fields: vec![],
+                payload_unresolved: false,
+            },
+        )]
+        .into_iter()
+        .collect(),
+    });
+    let code = codegen.generate(&hir, &types, &interner).unwrap().code;
+    let before = code
+        .split("pub struct Carrier")
+        .next()
+        .expect("carrier declaration");
+    assert!(
+        before.lines().last().unwrap().contains("PartialEq"),
+        "{code}"
+    );
+    let declaration = code
+        .split("#[derive(Clone, PartialEq)]")
+        .nth(1)
+        .unwrap()
+        .split("impl faber::FaberZero")
+        .next()
+        .unwrap();
+    let harness = format!(
+        r#"
+        #[derive(Clone, PartialEq)] enum Choice {{ A(i64) }}
+        #[derive(Clone, PartialEq)] struct Imported {{ value: Choice }}
+        #[derive(Clone, PartialEq)] {declaration}
+        fn main() {{
+            let make = |n| Carrier {{ values: vec![Imported {{ value: Choice::A(n) }}] }};
+            assert!(make(1) == make(1));
+            assert!(make(1) != make(2));
+        }}
+    "#
+    );
+    let dir = std::env::temp_dir().join(format!("faber-equality-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("main.rs");
+    let binary = dir.join("test");
+    std::fs::write(&source, harness).unwrap();
+    let output = std::process::Command::new("rustc")
+        .arg(&source)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let output = std::process::Command::new(&binary).output().unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(output.status.success());
+}

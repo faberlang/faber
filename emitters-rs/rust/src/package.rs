@@ -706,6 +706,7 @@ fn register_provider_type_paths(
                 info.enum_variants.insert(
                     variant.variant_def,
                     ImportedEnumVariantInfo {
+                        payload_unresolved: variant.payload_unresolved,
                         enum_def: export.def_id,
                         fields: variant
                             .commune_fields

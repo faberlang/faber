@@ -485,6 +485,7 @@ impl NamespaceImportLookup for ResolverSnapshotBridge<'_> {
                     fields
                         .iter()
                         .map(|field| ImportedStructFieldInfo {
+                            shared: field.modifier == Some(radix_syntax::FieldModifier::Mut),
                             name: field.name,
                             ty: field.ty,
                             optional: field.optional,
@@ -539,6 +540,7 @@ impl NamespaceImportLookup for ResolverSnapshotBridge<'_> {
                     let commune_fields: Vec<ImportedStructFieldInfo> = shared_fields
                         .iter()
                         .map(|field| ImportedStructFieldInfo {
+                            shared: field.modifier == Some(radix_syntax::FieldModifier::Mut),
                             name: field.name,
                             ty: field.ty,
                             optional: false,
@@ -548,6 +550,7 @@ impl NamespaceImportLookup for ResolverSnapshotBridge<'_> {
                         .collect();
                     Some(variants.iter().map(move |variant| {
                         ImportedEnumVariantExport {
+                            payload_unresolved: variant.payload_unresolved,
                             enum_def: *enum_def,
                             variant_def: variant.def_id,
                             name: variant.name,
@@ -555,6 +558,8 @@ impl NamespaceImportLookup for ResolverSnapshotBridge<'_> {
                                 .fields
                                 .iter()
                                 .map(|field| ImportedStructFieldInfo {
+                                    shared: field.modifier
+                                        == Some(radix_syntax::FieldModifier::Mut),
                                     name: field.name,
                                     ty: field.ty,
                                     optional: field.optional,

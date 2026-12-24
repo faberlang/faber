@@ -45,6 +45,7 @@ fn imported_generic_string_field_uses_instantiated_type() {
         struct_fields: [(
             struct_def,
             vec![crate::import_params::ImportedStructFieldInfo {
+                shared: false,
                 name: field_name,
                 ty: parameter_ty,
                 optional: false,
@@ -119,6 +120,7 @@ fn imported_text_constant_is_owned_in_struct_field() {
         struct_fields: [(
             owner,
             vec![crate::import_params::ImportedStructFieldInfo {
+                shared: false,
                 name: field,
                 ty: text,
                 optional: false,

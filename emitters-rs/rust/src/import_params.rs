@@ -109,6 +109,7 @@ pub(crate) fn specialized_sibling_nominals(
 /// Emit facts for one imported enum/union variant.
 #[derive(Clone, Debug)]
 pub struct ImportedEnumVariantInfo {
+    pub payload_unresolved: bool,
     pub enum_def: DefId,
     pub fields: Vec<radix_lexer::Symbol>,
     pub field_types: Vec<TypeId>,
@@ -125,6 +126,7 @@ pub struct ImportedNamespaceFunctionEffects {
 
 #[derive(Debug, Clone)]
 pub struct ImportedStructFieldInfo {
+    pub shared: bool,
     pub name: radix_lexer::Symbol,
     pub ty: TypeId,
     pub optional: bool,
@@ -208,6 +210,7 @@ pub struct ImportedTypeExport {
 /// One imported enum/union variant, keyed for rust emit by the consumer `DefId`.
 #[derive(Debug, Clone)]
 pub struct ImportedEnumVariantExport {
+    pub payload_unresolved: bool,
     pub enum_def: DefId,
     pub variant_def: DefId,
     pub name: radix_lexer::Symbol,
@@ -725,6 +728,7 @@ fn record_imported_enum_variants(
         enum_variants.insert(
             variant.variant_def,
             ImportedEnumVariantInfo {
+                payload_unresolved: variant.payload_unresolved,
                 enum_def,
                 fields: variant
                     .commune_fields

@@ -154,6 +154,7 @@ struct TestSelectionState {
 
 #[derive(Clone)]
 pub(super) struct VariantInfo {
+    pub(super) payload_unresolved: bool,
     pub(super) enum_def: DefId,
     pub(super) variant_def: DefId,
     pub(super) fields: Vec<Symbol>,
@@ -3647,6 +3648,7 @@ impl<'a> RustCodegen<'a> {
             self.variant_info.entry(def_id).or_insert(VariantInfo {
                 enum_def: variant.enum_def,
                 variant_def: def_id,
+                payload_unresolved: variant.payload_unresolved,
                 fields: variant.fields,
                 field_types: variant.field_types,
             });
@@ -3661,7 +3663,7 @@ impl<'a> RustCodegen<'a> {
                             name: field.name,
                             ty: field.ty,
                             sponte: field.optional,
-                            shared: false,
+                            shared: field.shared,
                             type_params: field.type_params,
                             init: field.init.map(Cow::Owned),
                             annotations: &[],
@@ -4725,6 +4727,7 @@ impl<'a> RustCodegen<'a> {
                     VariantInfo {
                         enum_def: item.def_id,
                         variant_def: variant.def_id,
+                        payload_unresolved: false,
                         fields: fields.iter().map(|field| field.name).collect(),
                         field_types: fields.iter().map(|field| field.ty).collect(),
                     },
@@ -4896,6 +4899,10 @@ impl<'a> RustCodegen<'a> {
                 Type::Option(_)
             )
         })
+    }
+
+    pub(super) fn has_struct_fields(&self, def_id: DefId) -> bool {
+        self.struct_fields.contains_key(&def_id)
     }
 
     pub(super) fn struct_instance_fields(&self, def_id: DefId) -> Vec<StructFieldInfo<'a>> {
