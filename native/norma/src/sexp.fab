@@ -802,107 +802,137 @@ class Parser {
 
             let signed c ← byte_at(self.bytes, self.pos)
 
-            if c ≡ quote {
-                self.pos ↑
-                self.char_pos ↑
-                mut string text ← ""
+            if c ≡ quote then return self.finish_wire_quote(quote, out)
 
-                do {
-                    text ↤ out
-                }
-                catch err {
-                    throw self.fail("invalid UTF-8")
-                }
-
-                let signed id ← self.nodes.length()
-
-                if quote ≡ 124 {
-                    self.nodes.append(variant Symbol { text = text })
-                    self.quoted_symbols.put(id, true)
-                }
-                else {
-                    self.nodes.append(variant Str { text = text })
-                }
-
-                return id
+            if c ≺ 32 or (self.profile ≡ 1 and c ≡ 127) {
+                throw self.fail("control character in quoted atom")
             }
 
-            if c ≺ 32 or (self.profile ≡ 1 and c ≡ 127) then throw self.fail("control character in quoted atom")
-
-            if c ≢ 92 {
-                if self.pos - start ≽ self.limits.atom_bytes then throw self.fail("atom limit exceeded")
-
-                out.append(self.bytes[self.pos])
-                self.pos ↑
-
-                if c ≺ 128 or c ≽ 192 then self.char_pos ↑
+            if c ≡ 92 {
+                self.wire_escape(quote, start, mut out)
             }
             else {
-                self.pos ↑
-                self.char_pos ↑
-
-                if self.pos ≽ self.bytes.length() then throw self.fail("unterminated escape")
-
-                let signed e ← byte_at(self.bytes, self.pos)
-                self.pos ↑
-                self.char_pos ↑
-                mut signed scalar ← -1
-
-                if e ≡ quote or e ≡ 92 {
-                    scalar ← e
-                }
-                elif e ≡ 110 {
-                    scalar ← 10
-                }
-                elif e ≡ 114 {
-                    scalar ← 13
-                }
-                elif e ≡ 116 {
-                    scalar ← 9
-                }
-                elif self.profile ≡ 2 and e ≡ 47 {
-                    scalar ← 47
-                }
-                elif self.profile ≡ 2 and e ≡ 98 {
-                    scalar ← 8
-                }
-                elif self.profile ≡ 2 and e ≡ 102 {
-                    scalar ← 12
-                }
-                elif self.profile ≡ 1 and e ≡ 120 {
-                    scalar ← self.hex_digits(2)
-                }
-                elif self.profile ≡ 2 and e ≡ 117 {
-                    scalar ← self.hex_digits(4)
-
-                    if scalar ≽ 55296 and scalar ≼ 56319 {
-                        if self.bytes.length() - self.pos ≺ 2 then throw self.fail("missing low surrogate")
-
-                        if byte_at(self.bytes, self.pos) ≢ 92 or byte_at(self.bytes, self.pos + 1) ≢ 117 then throw self.fail("missing low surrogate")
-
-                        self.pos ← self.pos + 2
-                        self.char_pos ← self.char_pos + 2
-                        let signed low ← self.hex_digits(4)
-
-                        if low ≺ 56320 or low ≻ 57343 then throw self.fail("invalid low surrogate")
-
-                        scalar ← 65536 + (scalar - 55296) * 1024 + low - 56320
-                    }
-                    elif scalar ≽ 56320 and scalar ≼ 57343 {
-                        throw self.fail("unexpected low surrogate")
-                    }
-                }
-                else {
-                    throw self.fail("unknown escape")
-                }
-
-                if self.pos - start ≻ self.limits.atom_bytes then throw self.fail("atom limit exceeded")
-
-                self.append_scalar(mut out, scalar)
+                self.wire_plain_byte(start, c, mut out)
             }
         }
 
         throw self.fail("unterminated quoted atom")
+    }
+
+    fn wire_plain_byte(signed start, signed c, mut list<b8> out) → void ⇥ SexpError {
+        if self.pos - start ≽ self.limits.atom_bytes then throw self.fail("atom limit exceeded")
+
+        out.append(self.bytes[self.pos])
+        self.pos ↑
+
+        if c ≺ 128 or c ≽ 192 {
+            self.char_pos ↑
+        }
+    }
+
+    fn finish_wire_quote(signed quote, list<b8> out) → signed ⇥ SexpError {
+        self.pos ↑
+        self.char_pos ↑
+        mut string text ← ""
+
+        do {
+            text ↤ out
+        }
+        catch err {
+            throw self.fail("invalid UTF-8")
+        }
+
+        let signed id ← self.nodes.length()
+
+        if quote ≡ 124 {
+            self.nodes.append(variant Symbol { text = text })
+            self.quoted_symbols.put(id, true)
+        }
+        else {
+            self.nodes.append(variant Str { text = text })
+        }
+
+        return id
+    }
+
+    fn wire_escape(signed quote, signed start, mut list<b8> out) → void ⇥ SexpError {
+        self.pos ↑
+        self.char_pos ↑
+
+        if self.pos ≽ self.bytes.length() then throw self.fail("unterminated escape")
+
+        let signed e ← byte_at(self.bytes, self.pos)
+        self.pos ↑
+        self.char_pos ↑
+        let signed scalar ← self.wire_escape_scalar(quote, e)
+
+        if self.pos - start ≻ self.limits.atom_bytes then throw self.fail("atom limit exceeded")
+
+        self.append_scalar(mut out, scalar)
+    }
+
+    fn wire_escape_scalar(signed quote, signed e) → signed ⇥ SexpError {
+        if e ≡ quote or e ≡ 92 {
+            return e
+        }
+
+        if e ≡ 110 then return 10
+
+        if e ≡ 114 then return 13
+
+        if e ≡ 116 then return 9
+
+        if self.profile ≡ 2 then return self.wire_json_escape(e)
+
+        if self.profile ≡ 1 and e ≡ 120 {
+            return self.hex_digits(2)
+        }
+
+        throw self.fail("unknown escape")
+    }
+
+    fn wire_json_escape(signed e) → signed ⇥ SexpError {
+        if e ≡ 47 then return 47
+
+        if e ≡ 98 then return 8
+
+        if e ≡ 102 then return 12
+
+        if e ≡ 117 then return self.wire_unicode_escape()
+
+        throw self.fail("unknown escape")
+    }
+
+    fn wire_unicode_escape() → signed ⇥ SexpError {
+        let signed scalar ← self.hex_digits(4)
+
+        if scalar ≽ 55296 and scalar ≼ 56319 {
+            return self.wire_low_surrogate(scalar)
+        }
+
+        if scalar ≽ 56320 and scalar ≼ 57343 {
+            throw self.fail("unexpected low surrogate")
+        }
+
+        return scalar
+    }
+
+    fn wire_low_surrogate(signed scalar) → signed ⇥ SexpError {
+        if self.bytes.length() - self.pos ≺ 2 then throw self.fail("missing low surrogate")
+
+        if byte_at(self.bytes, self.pos) ≢ 92 or byte_at(self.bytes, self.pos + 1) ≢ 117 {
+            throw self.fail("missing low surrogate")
+        }
+
+        self.pos ← self.pos + 2
+        self.char_pos ← self.char_pos + 2
+        let signed low ← self.hex_digits(4)
+
+        if low ≺ 56320 or low ≻ 57343 {
+            throw self.fail("invalid low surrogate")
+        }
+
+        return 65536 + (scalar - 55296) * 1024 + low - 56320
     }
 
     fn hex_digits(signed count) → signed ⇥ SexpError {
@@ -1046,7 +1076,7 @@ class Parser {
         for ∞ while pos ≺ size {
             let signed c ← byte_at(self.bytes, pos)
 
-            if (self.profile ≢ 2 and is_delimiter_byte(c)) or (self.profile ≡ 1 and c ≡ 124) or (self.profile ≡ 2 and (c ≡ 40 or c ≡ 41 or c ≡ 34 or c ≡ 59 or c ≡ 32 or (c ≽ 9 and c ≼ 13))) then break
+            if self.symbol_delimiter(c) then break
 
             if self.profile ≡ 1 and (c ≺ 32 or c ≡ 127) {
                 self.pos ← pos
@@ -1062,7 +1092,9 @@ class Parser {
                 throw self.fail("atom limit exceeded")
             }
 
-            if c ≺ 128 or c ≽ 192 then char_pos ↑
+            if c ≺ 128 or c ≽ 192 {
+                char_pos ↑
+            }
         }
 
         self.pos ← pos
@@ -1070,14 +1102,32 @@ class Parser {
 
         if pos ≡ start then throw self.fail("expected a form")
 
-        let signed word_len ← pos - start
+        self.validate_symbol(start, pos)
+        let string word ← self.symbol_text(start, pos)
+        let signed id ← self.nodes.length()
+        self.nodes.append(variant Symbol { text = word })
+        return id
+    }
 
-        if self.profile ≡ 1 then self.check_hir_integer(start, pos)
+    fn symbol_delimiter(signed c) → bool {
+        if self.profile ≡ 2 then return c ≡ 40 or c ≡ 41 or c ≡ 34 or c ≡ 59 or c ≡ 32 or (c ≽ 9 and c ≼ 13)
 
-        if self.profile ≡ 0 and word_len ≽ 3 {
-            if byte_at(self.bytes, start) ≡ 43 and byte_at(self.bytes, start + 1) ≡ 43 and byte_at(self.bytes, start + 2) ≡ 43 then throw self.fail("symbol must not start with the '+++' section marker")
+        return is_delimiter_byte(c) or (self.profile ≡ 1 and c ≡ 124)
+    }
+
+    fn validate_symbol(signed start, signed pos) → void ⇥ SexpError {
+        if self.profile ≡ 1 {
+            self.check_hir_integer(start, pos)
         }
 
+        if self.profile ≡ 0 and pos - start ≽ 3 {
+            if byte_at(self.bytes, start) ≡ 43 and byte_at(self.bytes, start + 1) ≡ 43 and byte_at(self.bytes, start + 2) ≡ 43 {
+                throw self.fail("symbol must not start with the '+++' section marker")
+            }
+        }
+    }
+
+    fn symbol_text(signed start, signed pos) → string ⇥ SexpError {
         mut string word ← ""
 
         if self.bounded {
@@ -1092,9 +1142,7 @@ class Parser {
             word ↤ self.bytes[start ‥ pos] ⊥ ""
         }
 
-        let signed id ← self.nodes.length()
-        self.nodes.append(variant Symbol { text = word })
-        return id
+        return word
     }
 
     # One-form finisher: the parsed form is the root.
@@ -1289,6 +1337,49 @@ describe "sexp parsing" {
         }
         catch err {
             panic codec.describe(err)
+        }
+    }
+}
+
+describe "wire profile parsing" {
+    test "decodes wire escapes and preserves symbol ordering" {
+        let codec.Limits limits ← codec.Limits { bytes = 100, nodes = 10, children = 10, atom_bytes = 50, depth = 10 }
+        do {
+            let codec.Tree hir ← codec.parse_profile("(abc |x\\x41|)" ↦ list<b8>, limits, 1)
+            assert codec.text(hir, 0) ≡ "abc"
+            assert codec.text(hir, 1) ≡ "xA"
+            let codec.Tree kir ← codec.parse_profile("(abc \"\\uD83D\\uDE00\\n\")" ↦ list<b8>, limits, 2)
+            assert codec.text(kir, 0) ≡ "abc"
+            assert codec.text(kir, 1) ≡ "😀\n"
+        }
+        catch err { panic codec.describe(err) }
+    }
+
+    test "rejects malformed wire escapes at their offsets" {
+        let codec.Limits limits ← codec.Limits { bytes = 100, nodes = 10, children = 10, atom_bytes = 50, depth = 10 }
+        do {
+            codec.parse_profile("\"\\uD800\\u0041\"" ↦ list<b8>, limits, 2)
+            assert false
+        }
+        catch err {
+            match err {
+                case Syntax let line, column, offset, reason {
+                    assert line ≡ 1 and column ≡ 14 and offset ≡ 13
+                    assert reason ≡ "invalid low surrogate"
+                }
+            }
+        }
+        do {
+            codec.parse_profile("|abc\\q|" ↦ list<b8>, limits, 1)
+            assert false
+        }
+        catch err {
+            match err {
+                case Syntax let line, column, offset, reason {
+                    assert line ≡ 1 and column ≡ 7 and offset ≡ 6
+                    assert reason ≡ "unknown escape"
+                }
+            }
         }
     }
 }
