@@ -659,3 +659,7 @@ fn unsupported(issue: &'static str) -> CodegenError {
         args: vec![radix_diagnostics::DiagnosticArg::new("issue", issue)],
     }
 }
+
+#[cfg(test)]
+#[path = "bytes_tensor_test.rs"]
+mod tests;
