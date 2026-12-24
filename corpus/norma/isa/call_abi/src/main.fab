@@ -1,0 +1,696 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:isa/call_abi covering Darwin arm64, Linux arm64,
+# Linux x86-64 SysV, and Win64 ABI layouts, reference parity with
+# emitters/isa/src/abi.fab, register exhaustion, live-across-call clobber
+# protection, and fail-closed verification retaining ir.format_origin.
+import from "norma:console"
+import from "norma:isa/call_abi"
+import from "norma:isa/calls"
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/reg_validate"
+import from "norma:isa/validate"
+import from "norma:lir/types"
+
+const signed PROF_REV = 1
+
+class TestBundle {
+    let ir.Module module
+    let ir.Func func
+    let calls.VerifiedCallPlan vcalls
+    let reg_validate.VerifiedRegPlan vregs
+    let frame.VerifiedFramePlan vframe
+    let call_abi.NativeCallAbiPlan plan
+}
+
+fn mk_param(signed val, ir.ScalarTy ty, signed f, signed b) → ir.FuncParam {
+    return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }
+}
+
+fn mk_inst(signed id, signed res, ir.ScalarTy ty, ir.ScalarOp op, ir.Origin orig) → ir.Inst {
+    return ir.Inst { id ← id, result ← res, ty ← ty, op ← op, origin ← orig }
+}
+
+fn mk_gpr(signed id, string name, bool cs, bool res) → reg_plan.PhysReg {
+    return reg_plan.PhysReg { id ← id, reg_class ← reg_plan.RegClass.Gpr, name ← name, callee_saved ← cs, reserved ← res }
+}
+
+fn must_verify_func(ir.Func f) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "expected valid func: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn must_verify_calls(calls.CallPlan cp, ir.Module m, ir.Func f, profile.TargetProfile p) → calls.VerifiedCallPlan {
+    do {
+        return calls.verify_call_plan_proof(cp, m, f, p, empty)
+    }
+    catch errs {
+        panic "expected valid call plan: §"(calls.format_call_error(errs[0]))
+    }
+}
+
+fn must_reg_plan(ir.Func f, profile.TargetProfile p, list<reg_plan.FixedConstraint> constraints) → reg_plan.RegPlan {
+    do {
+        return reg_plan.plan_func_regs_with_constraints(must_verify_func(f), p, PROF_REV, reg_plan.AllocMode.Optimized, constraints)
+    }
+    catch errs {
+        panic "expected reg plan: §"(reg_plan.format_error(errs[0]))
+    }
+}
+
+fn must_verify_regs(reg_plan.RegPlan rp, ir.Func f, profile.TargetProfile p) → reg_validate.VerifiedRegPlan {
+    do {
+        return reg_validate.verify_reg_plan_proof(rp, f, p, PROF_REV)
+    }
+    catch errs {
+        panic "expected verified reg plan: §"(reg_validate.format_error(errs[0]))
+    }
+}
+
+fn must_build_frame(ir.Func f, reg_plan.RegPlan rp, signed outgoing, profile.TargetProfile p) → frame.FramePlan {
+    do {
+        return frame.build_frame_plan(f, rp, null, outgoing, p, PROF_REV)
+    }
+    catch errs {
+        panic "expected frame plan: §"(frame.format_frame_error(errs[0]))
+    }
+}
+
+fn must_verify_frame(frame.FramePlan fp, ir.Func f, reg_plan.RegPlan rp, profile.TargetProfile p) → frame.VerifiedFramePlan {
+    do {
+        return frame.verify_frame_plan_proof(fp, f, rp, null, p, PROF_REV)
+    }
+    catch errs {
+        panic "expected verified frame plan: §"(frame.format_frame_error(errs[0]))
+    }
+}
+
+fn must_clobbers(profile.TargetProfile p) → list<reg_plan.PhysReg> {
+    do {
+        return call_abi.caller_saved_gprs_for_profile(p)
+    }
+    catch err {
+        panic "expected caller-saved regs: §"(call_abi.format_call_abi_error(err))
+    }
+}
+
+fn must_layout(list<call_abi.AbiArgTy> params, list<call_abi.AbiArgTy> rets, types.CallConv cc, profile.TargetProfile p, ir.Origin orig) → call_abi.CallSignatureLayout {
+    do {
+        return call_abi.assign_call_layout(params, rets, cc, p, orig)
+    }
+    catch err {
+        panic "expected call layout: §"(call_abi.format_call_abi_error(err))
+    }
+}
+
+fn must_verify_abi(TestBundle b, profile.TargetProfile p) → call_abi.VerifiedNativeCallAbiPlan {
+    do {
+        return call_abi.verify_native_call_abi_plan_proof(b.plan, b.vcalls, b.vregs, b.vframe, b.func, p, PROF_REV)
+    }
+    catch errs {
+        panic "expected verified call abi plan: §"(call_abi.format_call_abi_error(errs[0]))
+    }
+}
+
+fn has_error(list<call_abi.CallAbiError> errors, call_abi.CallAbiErrorKind expected, string expected_origin) → bool {
+    let string exp_name ← call_abi.call_abi_error_kind_name(expected)
+    mut bool matched ← false
+
+    for from errors let err {
+        let string formatted ← call_abi.format_call_abi_error(err)
+        assert formatted.contains("[§]"(call_abi.call_abi_error_kind_name(err.kind)))
+
+        if err.kind ≡ expected and formatted.contains("origin(§)"(expected_origin)) {
+            matched ← true
+        }
+
+        if call_abi.call_abi_error_kind_name(err.kind) ≡ exp_name and expected_origin.is_empty() {
+            matched ← true
+        }
+    }
+
+    return matched
+}
+
+fn assert_abi_fails(call_abi.NativeCallAbiPlan plan, calls.VerifiedCallPlan vcalls, reg_validate.VerifiedRegPlan vregs, frame.VerifiedFramePlan vframe, ir.Func func, profile.TargetProfile p, signed prof_rev, call_abi.CallAbiErrorKind expected, string expected_origin) → void {
+    let list<call_abi.CallAbiError> errs ← call_abi.verify_native_call_abi_plan(plan, vcalls, vregs, vframe, func, p, prof_rev)
+    assert has_error(errs, expected, expected_origin)
+
+    do {
+        let call_abi.VerifiedNativeCallAbiPlan ? ← call_abi.verify_native_call_abi_plan_proof(plan, vcalls, vregs, vframe, func, p, prof_rev)
+        panic "expected verify_native_call_abi_plan_proof to fail with §"(call_abi.call_abi_error_kind_name(expected))
+    }
+    catch proof_errs {
+        assert has_error(proof_errs, expected, expected_origin)
+    }
+}
+
+fn is_stack_loc(call_abi.AbiLocation loc, signed off, signed sz, signed al) → bool {
+    match loc {
+        case call_abi.AbiLocation.Stack let o, s, a then return o ≡ off and s ≡ sz and a ≡ al
+        case _ then return false
+    }
+}
+
+fn is_gpr_loc(call_abi.AbiLocation loc, string name) → bool {
+    match loc {
+        case call_abi.AbiLocation.Gpr let r then return r.name ≡ name
+        case _ then return false
+    }
+}
+
+fn is_fp_loc(call_abi.AbiLocation loc, signed idx, string name) → bool {
+    match loc {
+        case call_abi.AbiLocation.Fp let i, n then return i ≡ idx and n ≡ name
+        case _ then return false
+    }
+}
+
+fn is_out_ptr_loc(call_abi.AbiLocation loc, string name) → bool {
+    match loc {
+        case call_abi.AbiLocation.HiddenOutPtr let r then return r.name ≡ name
+        case _ then return false
+    }
+}
+
+fn make_callee(signed id, string name, list<ir.ScalarTy> param_tys, list<ir.ScalarTy> rets) → ir.Func {
+    mut list<ir.FuncParam> params ← empty
+
+    for from param_tys at [i] let ty {
+        params.append(mk_param(i, ty, id, 0))
+    }
+
+    mut list<ir.Inst> insts ← empty
+    mut list<signed> ret_vals ← empty
+
+    for from rets at [i] let ty {
+        if i ≺ param_tys.length() and param_tys[i] ≡ ty {
+            ret_vals.append(i)
+        }
+        else {
+            let signed rv ← param_tys.length() + i
+            insts.append(mk_inst(i, rv, ty, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, ir.origin(id, 0, i, 0)))
+            ret_vals.append(rv)
+        }
+    }
+
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← ret_vals }, term_origin ← ir.origin(id, 0, -1, 0) }
+    return ir.Func { id ← id, name ← name, revision ← 1, params ← params, rets ← rets, entry_block ← 0, blocks ← [b0] }
+}
+
+# Caller with 12 simultaneously live i64 values so register pressure spills on
+# both AArch64 (10 allocatable GPRs) and x86-64 SysV (5 allocatable GPRs).
+# Value v0 is live from entry through the final return, spanning call_pos.
+fn make_caller_func(signed id) → ir.Func {
+    let list<ir.FuncParam> params ← [mk_param(0, ir.ScalarTy.I64, id, 0)]
+    mut list<ir.Inst> insts ← empty
+    mut signed next_val ← 1
+    mut signed next_inst ← 0
+    mut list<signed> live_vals ← empty
+
+    for exclusive 12 let k {
+        let signed v ← next_val
+        next_val ↑
+        insts.append(mk_inst(next_inst, v, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← k + 10 } }, ir.origin(id, 0, next_inst, 0)))
+        next_inst ↑
+        live_vals.append(v)
+    }
+
+    mut signed acc ← 0
+
+    for from live_vals let lv {
+        let signed out_v ← next_val
+        next_val ↑
+        insts.append(mk_inst(next_inst, out_v, ir.ScalarTy.I64, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← acc, rhs ← lv }, ir.origin(id, 0, next_inst, 0)))
+        next_inst ↑
+        acc ← out_v
+    }
+
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← insts, term ← variant ir.Term.Return { values ← [acc] }, term_origin ← ir.origin(id, 0, -1, 0) }
+    return ir.Func { id ← id, name ← "caller", revision ← 1, params ← params, rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
+}
+
+fn build_bundle(profile.TargetProfile p, list<ir.ScalarTy> callee_params, list<ir.ScalarTy> callee_rets, types.CallConv cc, list<reg_plan.FixedConstraint> constraints) → TestBundle {
+    let ir.Func callee ← make_callee(1, "callee", callee_params, callee_rets)
+    let ir.Func caller ← make_caller_func(0)
+    let ir.Module m ← ir.Module { name ← "call_abi_mod", revision ← 1, functions ← [caller, callee], exports ← empty }
+    let ir.Origin site_orig ← ir.origin(0, 0, 12, 2)
+    mut list<signed> arg_vals ← empty
+
+    for exclusive callee_params.length() let i {
+        arg_vals.append(i)
+    }
+
+    mut list<signed> res_vals ← empty
+
+    for exclusive callee_rets.length() let i {
+        res_vals.append(100 + i)
+    }
+
+    let calls.CallSig sig ← calls.CallSig { params ← callee_params, rets ← callee_rets, cc ← cc }
+    let calls.CallSite cs ← calls.CallSite { id ← 10, block_id ← 0, kind ← calls.CallKind.Direct, target_id ← 1, callee_val ← -1, sig ← sig, arg_vals ← arg_vals, arg_tys ← callee_params, result_vals ← res_vals, result_tys ← callee_rets, effects ← [calls.CallEffect.Pure], origin ← site_orig }
+    let calls.CallPlan cp ← calls.CallPlan { func_id ← caller.id, func_revision ← caller.revision, imports ← empty, sites ← [cs] }
+    let calls.VerifiedCallPlan vcalls ← must_verify_calls(cp, m, caller, p)
+    let reg_plan.RegPlan rp ← must_reg_plan(caller, p, constraints)
+    let reg_validate.VerifiedRegPlan vregs ← must_verify_regs(rp, caller, p)
+    let list<call_abi.AbiArgTy> arg_tys ← callee_params.map(fn (ir.ScalarTy ty) capture ∴ call_abi.abi_arg_ty_from_scalar(ty))
+    let list<call_abi.AbiArgTy> ret_tys ← callee_rets.map(fn (ir.ScalarTy ty) capture ∴ call_abi.abi_arg_ty_from_scalar(ty))
+
+    let call_abi.CallSignatureLayout layout ← must_layout(arg_tys, ret_tys, cc, p, site_orig)
+    let frame.FramePlan fp ← must_build_frame(caller, rp, layout.outgoing_stack_aligned_bytes, p)
+    let frame.VerifiedFramePlan vframe ← must_verify_frame(fp, caller, rp, p)
+    let list<reg_plan.PhysReg> clobbers ← must_clobbers(p)
+    let call_abi.NativeCallSiteAbi site ← call_abi.NativeCallSiteAbi { call_site_id ← 10, call_pos ← 12, cc ← cc, arg_types ← arg_tys, ret_types ← ret_tys, arg_locs ← layout.arg_locs, ret_locs ← layout.ret_locs, clobbered_gprs ← clobbers, outgoing_stack_bytes ← layout.outgoing_stack_aligned_bytes, call_stack_align ← p.stack_align, origin ← site_orig }
+    let list<reg_plan.PhysReg> saved ← copy rp.callee_saved_used
+    let call_abi.NativeCallAbiPlan plan ← call_abi.NativeCallAbiPlan { func_id ← caller.id, func_revision ← caller.revision, target_id ← p.id, profile_revision ← PROF_REV, saved_regs ← saved, sites ← [site] }
+    return TestBundle { module ← m, func ← caller, vcalls ← vcalls, vregs ← vregs, vframe ← vframe, plan ← plan }
+}
+
+fn check_labels() → void {
+    assert call_abi.abi_arg_ty_name(call_abi.AbiArgTy.I8) ≡ "i8"
+    assert call_abi.abi_arg_ty_name(call_abi.AbiArgTy.I16) ≡ "i16"
+    assert call_abi.abi_arg_ty_name(call_abi.AbiArgTy.I32) ≡ "i32"
+    assert call_abi.abi_arg_ty_name(call_abi.AbiArgTy.I64) ≡ "i64"
+    assert call_abi.abi_arg_ty_name(call_abi.AbiArgTy.F32) ≡ "f32"
+    assert call_abi.abi_arg_ty_name(call_abi.AbiArgTy.F64) ≡ "f64"
+    assert call_abi.abi_arg_ty_name(call_abi.AbiArgTy.V128) ≡ "v128"
+    assert call_abi.abi_arg_ty_bytes(call_abi.AbiArgTy.I8) ≡ 1
+    assert call_abi.abi_arg_ty_bytes(call_abi.AbiArgTy.I16) ≡ 2
+    assert call_abi.abi_arg_ty_bytes(call_abi.AbiArgTy.I32) ≡ 4
+    assert call_abi.abi_arg_ty_bytes(call_abi.AbiArgTy.I64) ≡ 8
+    assert call_abi.abi_arg_ty_bytes(call_abi.AbiArgTy.F32) ≡ 4
+    assert call_abi.abi_arg_ty_bytes(call_abi.AbiArgTy.F64) ≡ 8
+    assert call_abi.abi_arg_ty_bytes(call_abi.AbiArgTy.V128) ≡ 16
+    assert call_abi.abi_arg_ty_from_scalar(ir.ScalarTy.I8) ≡ call_abi.AbiArgTy.I8
+    assert call_abi.abi_arg_ty_from_scalar(ir.ScalarTy.I16) ≡ call_abi.AbiArgTy.I16
+    assert call_abi.abi_arg_ty_from_scalar(ir.ScalarTy.I32) ≡ call_abi.AbiArgTy.I32
+    assert call_abi.abi_arg_ty_from_scalar(ir.ScalarTy.I64) ≡ call_abi.AbiArgTy.I64
+    assert call_abi.call_abi_error_kind_name(call_abi.CallAbiErrorKind.StackProfileForbidden) ≡ "stack-profile-forbidden"
+    assert call_abi.call_abi_error_kind_name(call_abi.CallAbiErrorKind.InvalidProfile) ≡ "invalid-profile"
+    assert call_abi.call_abi_error_kind_name(call_abi.CallAbiErrorKind.StaleRevision) ≡ "stale-revision"
+    assert call_abi.call_abi_error_kind_name(call_abi.CallAbiErrorKind.MissingCallSite) ≡ "missing-call-site"
+    assert call_abi.call_abi_error_kind_name(call_abi.CallAbiErrorKind.UnknownCallSite) ≡ "unknown-call-site"
+    assert call_abi.call_abi_error_kind_name(call_abi.CallAbiErrorKind.InvalidCallPos) ≡ "invalid-call-pos"
+    assert call_abi.call_abi_error_kind_name(call_abi.CallAbiErrorKind.InvalidArgLocation) ≡ "invalid-arg-location"
+    assert call_abi.call_abi_error_kind_name(call_abi.CallAbiErrorKind.InvalidReturnLocation) ≡ "invalid-return-location"
+    assert call_abi.call_abi_error_kind_name(call_abi.CallAbiErrorKind.ClobberMismatch) ≡ "clobber-mismatch"
+    assert call_abi.call_abi_error_kind_name(call_abi.CallAbiErrorKind.LiveAcrossCallClobbered) ≡ "live-across-call-clobbered"
+    assert call_abi.call_abi_error_kind_name(call_abi.CallAbiErrorKind.InvalidSavedRegister) ≡ "invalid-saved-register"
+    assert call_abi.call_abi_error_kind_name(call_abi.CallAbiErrorKind.MissingSavedRegister) ≡ "missing-saved-register"
+    assert call_abi.call_abi_error_kind_name(call_abi.CallAbiErrorKind.CallAlignmentViolation) ≡ "call-alignment-violation"
+    assert call_abi.call_abi_error_kind_name(call_abi.CallAbiErrorKind.OutgoingStackTooSmall) ≡ "outgoing-stack-too-small"
+}
+
+# Mirrors emitters/isa/src/abi.fab::darwin_aapcs64_packs_spilled_args_tightly
+fn check_darwin_reference_layout() → void {
+    let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+    let list<call_abi.AbiArgTy> params ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I8, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F32, call_abi.AbiArgTy.I16, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.I8, call_abi.AbiArgTy.I32, call_abi.AbiArgTy.I64]
+    let call_abi.CallSignatureLayout p ← must_layout(params, [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.F64], types.CallConv.FaberFast, darwin, ir.origin(0, 0, 0, 0))
+    assert p.hidden_out_ptr ⊨ none
+    assert is_gpr_loc(p.arg_locs[0], "x0")
+    assert is_gpr_loc(p.arg_locs[7], "x7")
+    assert is_stack_loc(p.arg_locs[8], 0, 1, 1)
+    assert is_fp_loc(p.arg_locs[9], 0, "v0")
+    assert is_fp_loc(p.arg_locs[16], 7, "v7")
+    assert is_stack_loc(p.arg_locs[17], 4, 4, 4)
+    assert is_stack_loc(p.arg_locs[18], 8, 2, 2)
+    assert is_stack_loc(p.arg_locs[19], 16, 8, 8)
+    assert is_stack_loc(p.arg_locs[20], 24, 1, 1)
+    assert is_stack_loc(p.arg_locs[21], 28, 4, 4)
+    assert is_stack_loc(p.arg_locs[22], 32, 8, 8)
+    assert p.outgoing_stack_raw_bytes ≡ 40
+    assert p.outgoing_stack_aligned_bytes ≡ 48
+    assert is_gpr_loc(p.ret_locs[0], "x0")
+    assert is_fp_loc(p.ret_locs[1], 0, "v0")
+
+    # Hidden out-ptr on Darwin uses x8 and does NOT consume x0..x7.
+    let call_abi.CallSignatureLayout out_p ← must_layout(params, [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], types.CallConv.PlatformC, darwin, ir.origin(0, 0, 1, 0))
+    assert out_p.hidden_out_ptr ⊭ none
+    assert out_p.hidden_out_ptr.name ≡ "x8"
+    assert is_gpr_loc(out_p.arg_locs[0], "x0")
+    assert is_gpr_loc(out_p.arg_locs[7], "x7")
+    assert is_stack_loc(out_p.arg_locs[8], 0, 1, 1)
+    assert out_p.outgoing_stack_raw_bytes ≡ 40
+    assert out_p.outgoing_stack_aligned_bytes ≡ 48
+    assert out_p.ret_locs.length() ≡ 1
+    assert is_out_ptr_loc(out_p.ret_locs[0], "x8")
+}
+
+# Mirrors emitters/isa/src/abi.fab::sysv_amd64_uses_eightbyte_stack_slots
+fn check_sysv_reference_layout() → void {
+    let profile.TargetProfile sysv ← profile.x86_64_unknown_linux_gnu()
+    let list<call_abi.AbiArgTy> params ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I8, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F32, call_abi.AbiArgTy.I16, call_abi.AbiArgTy.I64]
+    let call_abi.CallSignatureLayout p ← must_layout(params, [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I32], types.CallConv.FaberFast, sysv, ir.origin(0, 0, 0, 0))
+    assert p.hidden_out_ptr ⊨ none
+    assert is_gpr_loc(p.arg_locs[0], "rdi")
+    assert is_gpr_loc(p.arg_locs[5], "r9")
+    assert is_stack_loc(p.arg_locs[6], 0, 8, 8)
+    assert is_fp_loc(p.arg_locs[7], 0, "xmm0")
+    assert is_fp_loc(p.arg_locs[14], 7, "xmm7")
+    assert is_stack_loc(p.arg_locs[15], 8, 8, 8)
+    assert is_stack_loc(p.arg_locs[16], 16, 8, 8)
+    assert is_stack_loc(p.arg_locs[17], 24, 8, 8)
+    assert p.outgoing_stack_raw_bytes ≡ 32
+    assert p.outgoing_stack_aligned_bytes ≡ 32
+    assert is_gpr_loc(p.ret_locs[0], "rax")
+    assert is_gpr_loc(p.ret_locs[1], "rdx")
+
+    # Hidden out-ptr on SysV uses rdi and CONSUMES the first int arg slot!
+    let list<call_abi.AbiArgTy> mixed23 ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I8, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F32, call_abi.AbiArgTy.I16, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.I8, call_abi.AbiArgTy.I32, call_abi.AbiArgTy.I64]
+    let call_abi.CallSignatureLayout out_p ← must_layout(mixed23, [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], types.CallConv.PlatformC, sysv, ir.origin(0, 0, 1, 0))
+    assert out_p.hidden_out_ptr ⊭ none
+    assert out_p.hidden_out_ptr.name ≡ "rdi"
+    assert is_gpr_loc(out_p.arg_locs[0], "rsi")
+    assert is_gpr_loc(out_p.arg_locs[4], "r9")
+    assert is_stack_loc(out_p.arg_locs[5], 0, 8, 8)
+    assert is_out_ptr_loc(out_p.ret_locs[0], "rdi")
+}
+
+# Mirrors emitters/isa/src/abi.fab::v128_shares_fp_regs_and_spills_16b_aligned
+fn check_v128_and_secondary_abis() → void {
+    let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile sysv ← profile.x86_64_unknown_linux_gnu()
+    let profile.TargetProfile linux_arm ← profile.aarch64_unknown_linux_gnu()
+    let profile.TargetProfile win64 ← profile.x86_64_pc_windows_msvc()
+    let list<call_abi.AbiArgTy> d_params ← [call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F32, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.I8, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.I64]
+    let call_abi.CallSignatureLayout dp ← must_layout(d_params, [call_abi.AbiArgTy.F32, call_abi.AbiArgTy.V128], types.CallConv.FaberFast, darwin, ir.origin(0, 0, 0, 0))
+    assert is_fp_loc(dp.arg_locs[2], 2, "v2")
+    assert is_fp_loc(dp.arg_locs[7], 7, "v7")
+    assert is_gpr_loc(dp.arg_locs[8], "x0")
+    assert is_stack_loc(dp.arg_locs[9], 0, 16, 16)
+    assert is_gpr_loc(dp.arg_locs[10], "x1")
+    assert dp.outgoing_stack_raw_bytes ≡ 16
+    assert dp.outgoing_stack_aligned_bytes ≡ 16
+    assert is_fp_loc(dp.ret_locs[0], 0, "v0")
+    assert is_fp_loc(dp.ret_locs[1], 1, "v1")
+    let list<call_abi.AbiArgTy> s_params ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I8, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F32, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128]
+    let call_abi.CallSignatureLayout sp ← must_layout(s_params, [call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F32], types.CallConv.FaberFast, sysv, ir.origin(0, 0, 0, 0))
+    assert is_stack_loc(sp.arg_locs[6], 0, 8, 8)
+    assert is_stack_loc(sp.arg_locs[15], 16, 16, 16)
+    assert sp.outgoing_stack_raw_bytes ≡ 32
+    assert sp.outgoing_stack_aligned_bytes ≡ 32
+    assert is_fp_loc(sp.ret_locs[0], 0, "xmm0")
+    assert is_fp_loc(sp.ret_locs[1], 1, "xmm1")
+
+    # Darwin excludes reserved x18 (18 regs); Linux AArch64 includes x18 (19 regs).
+    let list<reg_plan.PhysReg> d_clobbers ← must_clobbers(darwin)
+    let list<reg_plan.PhysReg> l_clobbers ← must_clobbers(linux_arm)
+    assert d_clobbers.length() ≡ 18
+    assert l_clobbers.length() ≡ 19
+    assert must_clobbers(sysv).length() ≡ 9
+    assert must_clobbers(win64).length() ≡ 7
+
+    # Win64 uses positional slots + 32-byte shadow space; out-ptr consumes rcx.
+    let call_abi.CallSignatureLayout wp ← must_layout([call_abi.AbiArgTy.I64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.I32, call_abi.AbiArgTy.V128], [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], types.CallConv.PlatformC, win64, ir.origin(0, 0, 0, 0))
+    assert wp.hidden_out_ptr ⊭ none
+    assert wp.hidden_out_ptr.name ≡ "rcx"
+    assert is_gpr_loc(wp.arg_locs[0], "rdx")
+    assert is_fp_loc(wp.arg_locs[1], 2, "xmm2")
+    assert is_gpr_loc(wp.arg_locs[2], "r9")
+    assert is_stack_loc(wp.arg_locs[3], 32, 16, 16)
+    assert wp.outgoing_stack_aligned_bytes ≡ 48
+    assert is_out_ptr_loc(wp.ret_locs[0], "rcx")
+}
+
+fn check_valid_native_bundles() → void {
+    let list<ir.ScalarTy> exhausted_params ← [ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I8, ir.ScalarTy.I16]
+
+    for from [profile.aarch64_apple_darwin(), profile.x86_64_unknown_linux_gnu()] let p {
+        let TestBundle b ← build_bundle(p, exhausted_params, [ir.ScalarTy.I64, ir.ScalarTy.I32], types.CallConv.FaberFast, empty)
+        assert ¬ b.vregs.plan.spill_requests.is_empty()
+        mut bool saw_spilled_across_call ← false
+
+        for from b.vregs.plan.assignments let a {
+            match a.location {
+                case reg_plan.ValueLocation.Spill let ?, ?, ? {
+                    if a.range.start_pos ≺ 12 and a.range.end_pos ≻ 12 {
+                        saw_spilled_across_call ← true
+                    }
+                }
+                case reg_plan.ValueLocation.Reg let ? {}
+            }
+        }
+
+        assert saw_spilled_across_call
+        let call_abi.VerifiedNativeCallAbiPlan proof ← must_verify_abi(b, p)
+        assert call_abi.is_verified_call_abi_proof_current(proof, b.func, p, PROF_REV)
+        assert ¬ call_abi.is_verified_call_abi_proof_current(proof, ir.bump_func_revision(b.func), p, PROF_REV)
+        assert ¬ call_abi.is_verified_call_abi_proof_current(proof, b.func, p, PROF_REV + 1)
+    }
+}
+
+fn check_corruptions_for_target(profile.TargetProfile p, reg_plan.PhysReg caller_saved_reg, reg_plan.PhysReg reserved_reg, string expected_orig) → void {
+    let list<ir.ScalarTy> exhausted_params ← [ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I64, ir.ScalarTy.I8, ir.ScalarTy.I16]
+    let TestBundle b ← build_bundle(p, exhausted_params, [ir.ScalarTy.I64, ir.ScalarTy.I32], types.CallConv.FaberFast, empty)
+    let call_abi.NativeCallSiteAbi good ← b.plan.sites[0]
+    let ir.Origin entry_orig ← ir.origin(b.func.id, b.func.entry_block, -1, 0)
+    let string entry_orig_str ← ir.format_origin(entry_orig)
+
+    # 1. Corrupted argument location
+    mut list<call_abi.AbiLocation> bad_args ← copy good.arg_locs
+    bad_args[8] ← variant call_abi.AbiLocation.Stack { offset_bytes ← 7, byte_size ← 1, align_bytes ← 1 }
+    let call_abi.NativeCallAbiPlan p_bad_arg ← call_abi.NativeCallAbiPlan { sites ← [call_abi.NativeCallSiteAbi { arg_locs ← bad_args } from good] } from b.plan
+    assert_abi_fails(p_bad_arg, b.vcalls, b.vregs, b.vframe, b.func, p, PROF_REV, call_abi.CallAbiErrorKind.InvalidArgLocation, expected_orig)
+
+    # 2. Corrupted return location
+    mut list<call_abi.AbiLocation> bad_rets ← copy good.ret_locs
+    bad_rets[0] ← variant call_abi.AbiLocation.Gpr { reg ← caller_saved_reg }
+    bad_rets[1] ← variant call_abi.AbiLocation.Fp { index ← 0, name ← "bad" }
+    let call_abi.NativeCallAbiPlan p_bad_ret ← call_abi.NativeCallAbiPlan { sites ← [call_abi.NativeCallSiteAbi { ret_locs ← bad_rets } from good] } from b.plan
+    assert_abi_fails(p_bad_ret, b.vcalls, b.vregs, b.vframe, b.func, p, PROF_REV, call_abi.CallAbiErrorKind.InvalidReturnLocation, expected_orig)
+
+    # 3. Clobber mismatch (drop first reg + smuggle reserved reg)
+    mut list<reg_plan.PhysReg> bad_clob ← good.clobbered_gprs.filter(fn (reg_plan.PhysReg r) capture ∴ r.id ≢ caller_saved_reg.id)
+    bad_clob.append(reserved_reg)
+    let call_abi.NativeCallAbiPlan p_bad_clob ← call_abi.NativeCallAbiPlan { sites ← [call_abi.NativeCallSiteAbi { clobbered_gprs ← bad_clob } from good] } from b.plan
+    assert_abi_fails(p_bad_clob, b.vcalls, b.vregs, b.vframe, b.func, p, PROF_REV, call_abi.CallAbiErrorKind.ClobberMismatch, expected_orig)
+
+    # 4. Invalid saved register (caller-saved / reserved) + missing saved register
+    let call_abi.NativeCallAbiPlan p_bad_saved ← call_abi.NativeCallAbiPlan { saved_regs ← [caller_saved_reg, reserved_reg] } from b.plan
+    assert_abi_fails(p_bad_saved, b.vcalls, b.vregs, b.vframe, b.func, p, PROF_REV, call_abi.CallAbiErrorKind.InvalidSavedRegister, entry_orig_str)
+    let call_abi.NativeCallAbiPlan p_miss_saved ← call_abi.NativeCallAbiPlan { saved_regs ← empty } from b.plan
+    assert_abi_fails(p_miss_saved, b.vcalls, b.vregs, b.vframe, b.func, p, PROF_REV, call_abi.CallAbiErrorKind.MissingSavedRegister, entry_orig_str)
+
+    # 5. Live-across-call value pinned to caller-saved register must fail closed!
+    let reg_plan.FixedConstraint pin ← reg_plan.FixedConstraint { val ← 0, pos ← 12, reg ← caller_saved_reg, origin ← ir.origin(0, 0, -1, 0) }
+    let TestBundle live_bad ← build_bundle(p, exhausted_params, [ir.ScalarTy.I64, ir.ScalarTy.I32], types.CallConv.FaberFast, [pin])
+    assert_abi_fails(live_bad.plan, live_bad.vcalls, live_bad.vregs, live_bad.vframe, live_bad.func, p, PROF_REV, call_abi.CallAbiErrorKind.LiveAcrossCallClobbered, expected_orig)
+
+    # 6. Call alignment violation (site align + frame total align) and outgoing stack too small
+    let call_abi.NativeCallAbiPlan p_bad_align ← call_abi.NativeCallAbiPlan { sites ← [call_abi.NativeCallSiteAbi { call_stack_align ← 8 } from good] } from b.plan
+    assert_abi_fails(p_bad_align, b.vcalls, b.vregs, b.vframe, b.func, p, PROF_REV, call_abi.CallAbiErrorKind.CallAlignmentViolation, expected_orig)
+    let frame.VerifiedFramePlan unaligned_vframe ← frame.VerifiedFramePlan { plan ← frame.FramePlan { total_frame_bytes ← b.vframe.plan.total_frame_bytes + 8 } from b.vframe.plan } from b.vframe
+    assert_abi_fails(b.plan, b.vcalls, b.vregs, unaligned_vframe, b.func, p, PROF_REV, call_abi.CallAbiErrorKind.CallAlignmentViolation, expected_orig)
+    let call_abi.NativeCallAbiPlan p_small_out ← call_abi.NativeCallAbiPlan { sites ← [call_abi.NativeCallSiteAbi { outgoing_stack_bytes ← 0 } from good] } from b.plan
+    assert_abi_fails(p_small_out, b.vcalls, b.vregs, b.vframe, b.func, p, PROF_REV, call_abi.CallAbiErrorKind.OutgoingStackTooSmall, expected_orig)
+    let frame.VerifiedFramePlan small_vframe ← frame.VerifiedFramePlan { plan ← frame.FramePlan { outgoing_args_bytes ← 0 } from b.vframe.plan } from b.vframe
+    assert_abi_fails(b.plan, b.vcalls, b.vregs, small_vframe, b.func, p, PROF_REV, call_abi.CallAbiErrorKind.OutgoingStackTooSmall, expected_orig)
+    let list<frame.FrameSlot> no_out_slots ← b.vframe.plan.slots.filter(fn (frame.FrameSlot s) capture ∴ s.kind ≢ frame.FrameSlotKind.OutgoingArgs)
+    let frame.VerifiedFramePlan no_out_vframe ← frame.VerifiedFramePlan { plan ← frame.FramePlan { slots ← no_out_slots } from b.vframe.plan } from b.vframe
+    assert_abi_fails(b.plan, b.vcalls, b.vregs, no_out_vframe, b.func, p, PROF_REV, call_abi.CallAbiErrorKind.OutgoingStackTooSmall, expected_orig)
+
+    # 6b. Frame callee-saved region too small
+    let list<frame.FrameSlot> no_cs_slots ← b.vframe.plan.slots.filter(fn (frame.FrameSlot s) capture ∴ s.kind ≢ frame.FrameSlotKind.CalleeSaved)
+    let frame.VerifiedFramePlan no_cs_vframe ← frame.VerifiedFramePlan { plan ← frame.FramePlan { saved_regs_bytes ← 0, slots ← no_cs_slots } from b.vframe.plan } from b.vframe
+    assert_abi_fails(b.plan, b.vcalls, b.vregs, no_cs_vframe, b.func, p, PROF_REV, call_abi.CallAbiErrorKind.MissingSavedRegister, entry_orig_str)
+
+    # 7. Missing call site, unknown call site, invalid call_pos
+    let call_abi.NativeCallAbiPlan p_miss_site ← call_abi.NativeCallAbiPlan { sites ← empty } from b.plan
+    assert_abi_fails(p_miss_site, b.vcalls, b.vregs, b.vframe, b.func, p, PROF_REV, call_abi.CallAbiErrorKind.MissingCallSite, expected_orig)
+    let call_abi.NativeCallSiteAbi extra_site ← call_abi.NativeCallSiteAbi { call_site_id ← 99 } from good
+    let call_abi.NativeCallAbiPlan p_unk_site ← call_abi.NativeCallAbiPlan { sites ← [good, extra_site] } from b.plan
+    assert_abi_fails(p_unk_site, b.vcalls, b.vregs, b.vframe, b.func, p, PROF_REV, call_abi.CallAbiErrorKind.UnknownCallSite, expected_orig)
+    let call_abi.NativeCallAbiPlan p_bad_pos ← call_abi.NativeCallAbiPlan { sites ← [call_abi.NativeCallSiteAbi { call_pos ← 999 } from good] } from b.plan
+    assert_abi_fails(p_bad_pos, b.vcalls, b.vregs, b.vframe, b.func, p, PROF_REV, call_abi.CallAbiErrorKind.InvalidCallPos, expected_orig)
+
+    # 8. Stale revision
+    assert_abi_fails(b.plan, b.vcalls, b.vregs, b.vframe, ir.bump_func_revision(b.func), p, PROF_REV, call_abi.CallAbiErrorKind.StaleRevision, ir.format_origin(ir.origin(b.func.id, b.func.entry_block, -1, 0)))
+}
+
+fn check_stack_and_invalid_profiles() → void {
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+
+    do {
+        let _ ? ← call_abi.caller_saved_gprs_for_profile(wasm)
+        panic "expected StackProfileForbidden for wasm32 caller_saved_gprs_for_profile"
+    }
+    catch err {
+        assert err.kind ≡ call_abi.CallAbiErrorKind.StackProfileForbidden
+    }
+
+    do {
+        let _ ? ← call_abi.assign_call_layout([call_abi.AbiArgTy.I64], [call_abi.AbiArgTy.I64], types.CallConv.FaberFast, wasm, ir.origin(0, 0, 0, 0))
+        panic "expected StackProfileForbidden for wasm32 assign_call_layout"
+    }
+    catch err {
+        assert err.kind ≡ call_abi.CallAbiErrorKind.StackProfileForbidden
+        assert call_abi.format_call_abi_error(err).contains("origin(0:0:0+0)")
+    }
+
+    let TestBundle b ← build_bundle(darwin, [ir.ScalarTy.I64], [ir.ScalarTy.I64], types.CallConv.FaberFast, empty)
+    assert_abi_fails(b.plan, b.vcalls, b.vregs, b.vframe, b.func, wasm, PROF_REV, call_abi.CallAbiErrorKind.StackProfileForbidden, ir.format_origin(ir.origin(0, 0, -1, 0)))
+    let profile.TargetProfile bad_prof ← profile.TargetProfile { stack_align ← 12 } from darwin
+    assert_abi_fails(b.plan, b.vcalls, b.vregs, b.vframe, b.func, bad_prof, PROF_REV, call_abi.CallAbiErrorKind.InvalidProfile, ir.format_origin(ir.origin(0, 0, -1, 0)))
+}
+
+main {
+    check_labels()
+    check_darwin_reference_layout()
+    check_sysv_reference_layout()
+    check_v128_and_secondary_abis()
+    check_valid_native_bundles()
+    let string orig ← ir.format_origin(ir.origin(0, 0, 12, 2))
+    check_corruptions_for_target(profile.aarch64_apple_darwin(), mk_gpr(0, "x0", false, false), mk_gpr(18, "x18", false, true), orig)
+    check_corruptions_for_target(profile.x86_64_unknown_linux_gnu(), mk_gpr(0, "rax", false, false), mk_gpr(4, "rsp", false, true), orig)
+    check_stack_and_invalid_profiles()
+    console.out ⇇ "call_abi ok\n"
+}
+
++++ faber test
+import from "norma:isa/call_abi"
+import from "norma:isa/calls"
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/reg_validate"
+import from "norma:isa/validate"
+import from "norma:lir/types"
+
+describe "norma:isa/call_abi proof suite" {
+    test "darwin_aapcs64_packs_spilled_args_tightly and uses x8 hidden out-ptr" {
+        let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+        let list<call_abi.AbiArgTy> params ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I8, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F32, call_abi.AbiArgTy.I16, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.I8, call_abi.AbiArgTy.I32, call_abi.AbiArgTy.I64]
+
+        do {
+            let call_abi.CallSignatureLayout layout ← call_abi.assign_call_layout(params, [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.F64], types.CallConv.FaberFast, darwin, ir.origin(0, 0, 0, 0))
+            assert layout.outgoing_stack_raw_bytes ≡ 40
+            assert layout.outgoing_stack_aligned_bytes ≡ 48
+            assert layout.hidden_out_ptr ⊨ none
+            let call_abi.CallSignatureLayout out_layout ← call_abi.assign_call_layout(params, [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], types.CallConv.PlatformC, darwin, ir.origin(0, 0, 1, 0))
+            assert out_layout.hidden_out_ptr ⊭ none
+            assert out_layout.hidden_out_ptr.name ≡ "x8"
+            assert out_layout.outgoing_stack_raw_bytes ≡ 40
+            assert out_layout.outgoing_stack_aligned_bytes ≡ 48
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "sysv_amd64_uses_eightbyte_stack_slots and consumes rdi for hidden out-ptr" {
+        let profile.TargetProfile sysv ← profile.x86_64_unknown_linux_gnu()
+        let list<call_abi.AbiArgTy> params ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I8, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F32, call_abi.AbiArgTy.I16, call_abi.AbiArgTy.I64]
+
+        do {
+            let call_abi.CallSignatureLayout layout ← call_abi.assign_call_layout(params, [call_abi.AbiArgTy.I64], types.CallConv.PlatformC, sysv, ir.origin(0, 0, 0, 0))
+            assert layout.outgoing_stack_raw_bytes ≡ 32
+            assert layout.outgoing_stack_aligned_bytes ≡ 32
+            assert layout.hidden_out_ptr ⊨ none
+            let call_abi.CallSignatureLayout out_layout ← call_abi.assign_call_layout(params, [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64], types.CallConv.PlatformC, sysv, ir.origin(0, 0, 1, 0))
+            assert out_layout.hidden_out_ptr ⊭ none
+            assert out_layout.hidden_out_ptr.name ≡ "rdi"
+            assert out_layout.outgoing_stack_raw_bytes ≡ 40
+            assert out_layout.outgoing_stack_aligned_bytes ≡ 48
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "v128_shares_fp_regs_and_spills_16b_aligned" {
+        let list<call_abi.AbiArgTy> d_params ← [call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F32, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.I8, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.I64]
+        let list<call_abi.AbiArgTy> s_params ← [call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I64, call_abi.AbiArgTy.I8, call_abi.AbiArgTy.F64, call_abi.AbiArgTy.F32, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128, call_abi.AbiArgTy.V128]
+
+        do {
+            let call_abi.CallSignatureLayout dp ← call_abi.assign_call_layout(d_params, [call_abi.AbiArgTy.V128], types.CallConv.PlatformC, profile.aarch64_apple_darwin(), ir.origin(0, 0, 0, 0))
+            assert dp.outgoing_stack_raw_bytes ≡ 16
+            assert dp.outgoing_stack_aligned_bytes ≡ 16
+            let call_abi.CallSignatureLayout sp ← call_abi.assign_call_layout(s_params, [call_abi.AbiArgTy.V128], types.CallConv.PlatformC, profile.x86_64_unknown_linux_gnu(), ir.origin(0, 0, 0, 0))
+            assert sp.outgoing_stack_raw_bytes ≡ 32
+            assert sp.outgoing_stack_aligned_bytes ≡ 32
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "darwin excludes x18 from clobbers while linux arm64 includes it" {
+        do {
+            let list<reg_plan.PhysReg> d ← call_abi.caller_saved_gprs_for_profile(profile.aarch64_apple_darwin())
+            let list<reg_plan.PhysReg> l ← call_abi.caller_saved_gprs_for_profile(profile.aarch64_unknown_linux_gnu())
+            assert d.length() ≡ 18
+            assert l.length() ≡ 19
+
+            for from d let r {
+                assert r.id ≢ 18
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "wasm32 stack profile is forbidden" {
+        do {
+            let _ ? ← call_abi.caller_saved_gprs_for_profile(profile.wasm32())
+            assert false
+        }
+        catch err {
+            assert err.kind ≡ call_abi.CallAbiErrorKind.StackProfileForbidden
+        }
+    }
+
+    test "live value across call in caller-saved register fails closed" {
+        let ir.Origin orig ← ir.origin(0, 0, 0, 0)
+        let ir.FuncParam p0 ← ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← orig }
+        let ir.Inst i0 ← ir.Inst { id ← 0, result ← 1, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } }, origin ← orig }
+        let ir.Inst i1 ← ir.Inst { id ← 1, result ← 2, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 2 } }, origin ← orig }
+        let ir.Inst i2 ← ir.Inst { id ← 2, result ← 3, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 }, origin ← orig }
+        let ir.Inst i3 ← ir.Inst { id ← 3, result ← 4, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 3, rhs ← 2 }, origin ← orig }
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← [i0, i1, i2, i3], term ← variant ir.Term.Return { values ← [4] }, term_origin ← orig }
+        let ir.Func caller ← ir.Func { id ← 0, name ← "caller", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0] }
+        let ir.Func callee ← ir.Func { id ← 1, name ← "callee", revision ← 1, params ← [p0], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Return { values ← [0] }, term_origin ← orig }] }
+        let ir.Module m ← ir.Module { name ← "m", revision ← 1, functions ← [caller, callee], exports ← empty }
+        let calls.CallSig sig ← calls.CallSig { params ← [ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.FaberFast }
+        let calls.CallSite cs ← calls.CallSite { id ← 7, block_id ← 0, kind ← calls.CallKind.Direct, target_id ← 1, callee_val ← -1, sig ← sig, arg_vals ← [0], arg_tys ← [ir.ScalarTy.I64], result_vals ← [10], result_tys ← [ir.ScalarTy.I64], effects ← [calls.CallEffect.Pure], origin ← ir.origin(0, 0, 2, 1) }
+        let calls.CallPlan cp ← calls.CallPlan { func_id ← 0, func_revision ← 1, imports ← empty, sites ← [cs] }
+        let profile.TargetProfile darwin ← profile.aarch64_apple_darwin()
+        let reg_plan.PhysReg x0 ← reg_plan.PhysReg { id ← 0, reg_class ← reg_plan.RegClass.Gpr, name ← "x0", callee_saved ← false, reserved ← false }
+        let reg_plan.FixedConstraint pin ← reg_plan.FixedConstraint { val ← 0, pos ← 2, reg ← x0, origin ← orig }
+
+        do {
+            let validate.VerifiedFunc vf ← validate.verify_func_proof(caller)
+            let calls.VerifiedCallPlan vcalls ← calls.verify_call_plan_proof(cp, m, caller, darwin, empty)
+            let reg_plan.RegPlan rp ← reg_plan.plan_func_regs_with_constraints(vf, darwin, 1, reg_plan.AllocMode.Optimized, [pin])
+            let reg_validate.VerifiedRegPlan vregs ← reg_validate.verify_reg_plan_proof(rp, caller, darwin, 1)
+            let frame.FramePlan fp ← frame.build_frame_plan(caller, rp, null, 0, darwin, 1)
+            let frame.VerifiedFramePlan vframe ← frame.verify_frame_plan_proof(fp, caller, rp, null, darwin, 1)
+            let call_abi.CallSignatureLayout layout ← call_abi.assign_call_layout([call_abi.AbiArgTy.I64], [call_abi.AbiArgTy.I64], types.CallConv.FaberFast, darwin, ir.origin(0, 0, 2, 1))
+            let list<reg_plan.PhysReg> clobbers ← call_abi.caller_saved_gprs_for_profile(darwin)
+            let call_abi.NativeCallSiteAbi site ← call_abi.NativeCallSiteAbi { call_site_id ← 7, call_pos ← 2, cc ← types.CallConv.FaberFast, arg_types ← [call_abi.AbiArgTy.I64], ret_types ← [call_abi.AbiArgTy.I64], arg_locs ← layout.arg_locs, ret_locs ← layout.ret_locs, clobbered_gprs ← clobbers, outgoing_stack_bytes ← layout.outgoing_stack_aligned_bytes, call_stack_align ← 16, origin ← ir.origin(0, 0, 2, 1) }
+            let list<reg_plan.PhysReg> saved ← copy rp.callee_saved_used
+            let call_abi.NativeCallAbiPlan plan ← call_abi.NativeCallAbiPlan { func_id ← 0, func_revision ← 1, target_id ← darwin.id, profile_revision ← 1, saved_regs ← saved, sites ← [site] }
+            let list<call_abi.CallAbiError> errs ← call_abi.verify_native_call_abi_plan(plan, vcalls, vregs, vframe, caller, darwin, 1)
+            assert errs.length() ≻ 0
+            assert errs[0].kind ≡ call_abi.CallAbiErrorKind.LiveAcrossCallClobbered
+            assert call_abi.format_call_abi_error(errs[0]).contains("origin(0:0:2+1)")
+        }
+        catch err {
+            assert false
+        }
+    }
+}
+
++++ text stdout
+call_abi ok

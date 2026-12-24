@@ -1,0 +1,838 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/call\_abi} defines native ABI call argument, return,
+caller-saved clobber, callee-saved register, outgoing stack argument, and call
+alignment rules, together with an independent fail-closed verifier
+(\texttt{verify\_native\_call\_abi\_plan}) and proof wrapper
+(\texttt{VerifiedNativeCallAbiPlan}). It complements
+\texttt{norma:isa/calls}, \texttt{norma:isa/reg\_validate}, and
+\texttt{norma:isa/frame} without altering them.
+
+\subsection*{Supported ABIs and Register Rules}
+\begin{itemize}
+  \item \textbf{Stack profiles forbidden:} \texttt{ExecModel.Stack} targets
+        (including \texttt{wasm32}) are immediately rejected with
+        \texttt{CallAbiErrorKind.StackProfileForbidden}.
+  \item \textbf{Darwin AArch64 (\texttt{DarwinAapcs64}):} 8 integer argument
+        registers (\texttt{x0}--\texttt{x7}), 8 FP/vector argument registers
+        (\texttt{v0}--\texttt{v7}), tightly packed naturally aligned stack
+        arguments (\texttt{V128} 16-byte aligned), returns in
+        \texttt{x0}/\texttt{x1} and \texttt{v0}/\texttt{v1} with hidden out
+        pointer in \texttt{x8} (does not consume an integer argument slot),
+        caller-saved clobbers \texttt{x0}--\texttt{x17} (excluding Darwin
+        reserved \texttt{x18}), and callee-saved \texttt{x19}--\texttt{x28}.
+  \item \textbf{Linux AArch64 (\texttt{LinuxAapcs64}):} matches Darwin AArch64
+        argument, return, and hidden out-pointer rules, with \texttt{x18}
+        included in caller-saved clobbers because it is not reserved on Linux
+        in \texttt{norma:isa/reg\_plan}.
+  \item \textbf{Linux x86-64 (\texttt{SysVAmd64}):} 6 integer argument registers
+        (\texttt{rdi}, \texttt{rsi}, \texttt{rdx}, \texttt{rcx}, \texttt{r8},
+        \texttt{r9}), 8 FP/vector argument registers
+        (\texttt{xmm0}--\texttt{xmm7}), 8-byte stack slots (16-byte aligned for
+        \texttt{V128}), returns in \texttt{rax}/\texttt{rdx} and
+        \texttt{xmm0}/\texttt{xmm1} with hidden out pointer in \texttt{rdi}
+        (consuming the first integer argument slot), caller-saved clobbers
+        \texttt{rax}, \texttt{rcx}, \texttt{rdx}, \texttt{rsi}, \texttt{rdi},
+        \texttt{r8}--\texttt{r11}, and callee-saved \texttt{rbx},
+        \texttt{r12}--\texttt{r15}.
+  \item \textbf{Windows x86-64 (\texttt{Win64}):} 4 positional register
+        argument slots (\texttt{rcx}/\texttt{rdx}/\texttt{r8}/\texttt{r9} or
+        \texttt{xmm0}--\texttt{xmm3}), 32-byte shadow space, 8-byte stack slots
+        (16-byte aligned for \texttt{V128}), returns in
+        \texttt{rax}/\texttt{rdx} and \texttt{xmm0}/\texttt{xmm1} with hidden
+        out pointer in \texttt{rcx} (consuming slot 0), caller-saved clobbers
+        \texttt{rax}, \texttt{rcx}, \texttt{rdx}, \texttt{r8}--\texttt{r11},
+        and callee-saved \texttt{rbx}, \texttt{rsi}, \texttt{rdi},
+        \texttt{r12}--\texttt{r15}.
+\end{itemize}
+
+\subsection*{Verification Checks and Proof Boundary}
+\texttt{verify\_native\_call\_abi\_plan} independently validates profile axes,
+proof currency across \texttt{calls.VerifiedCallPlan},
+\texttt{reg\_validate.VerifiedRegPlan}, \texttt{frame.VerifiedFramePlan}, and
+\texttt{NativeCallAbiPlan}; exact call-site coverage and in-bounds
+\texttt{call\_pos}; signature-derived argument and return locations; exact
+caller-saved clobber lists; live-across-call protection (no value live strictly
+across \texttt{call\_pos} may occupy a caller-saved or unsaved register);
+callee-saved register validity and frame-region coverage; and call stack
+alignment plus outgoing argument space. All diagnostics preserve
+\texttt{ir.format\_origin}. \texttt{verify\_native\_call\_abi\_plan\_proof}
+fails closed on any error and returns \texttt{VerifiedNativeCallAbiPlan},
+rechecked with \texttt{is\_verified\_call\_abi\_proof\_current}.
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Pointer and wide integer classification:} pointer arguments
+        share the \texttt{AbiArgTy.I64} class on 64-bit native targets;
+        \texttt{i128} register pairing and aggregate struct classification are
+        deferred to a later slice.
+  \item \textbf{Win64 \texttt{V128} by-reference ABI:} \texttt{Win64} places
+        overflowed \texttt{V128} values directly on 16-byte-aligned stack slots
+        rather than indirecting through caller-allocated pointers.
+  \item \textbf{FP/vector caller-saved tracking:} \texttt{NativeCallSiteAbi}
+        and \texttt{reg\_plan} currently track GPR assignments and clobbers;
+        FP/vector live-across-call register allocation lives in a separate
+        slice.
+\end{itemize}
+
++++ faber
+# Native call ABI location assignment and independent call/clobber verifier.
+#
+# Public import: import from "norma:isa/call_abi"
+# Depends on: norma:isa/{ir,profile,calls,reg_plan,reg_validate,frame}, norma:lir/types
+import from "norma:isa/calls"
+import from "norma:isa/frame"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/reg_plan"
+import from "norma:isa/reg_validate"
+import from "norma:lir/types"
+
+@ public
+enum AbiArgTy {
+    I8,
+    I16,
+    I32,
+    I64,
+    F32,
+    F64,
+    V128
+}
+
+@ public
+union AbiLocation {
+    Gpr {
+        reg_plan.PhysReg reg
+    },
+    Fp {
+        signed index
+        string name
+    },
+    Stack {
+        signed offset_bytes
+        signed byte_size
+        signed align_bytes
+    },
+    HiddenOutPtr {
+        reg_plan.PhysReg reg
+    }
+}
+
+@ public
+class CallSignatureLayout {
+    let list<AbiLocation> arg_locs
+    let list<AbiLocation> ret_locs
+    let signed outgoing_stack_raw_bytes
+    let signed outgoing_stack_aligned_bytes
+    let reg_plan.PhysReg ∪ none hidden_out_ptr
+}
+
+@ public
+class NativeCallSiteAbi {
+    let signed call_site_id
+    let signed call_pos
+    let types.CallConv cc
+    let list<AbiArgTy> arg_types
+    let list<AbiArgTy> ret_types
+    let list<AbiLocation> arg_locs
+    let list<AbiLocation> ret_locs
+    let list<reg_plan.PhysReg> clobbered_gprs
+    let signed outgoing_stack_bytes
+    let signed call_stack_align
+    let ir.Origin origin
+}
+
+@ public
+class NativeCallAbiPlan {
+    let signed func_id
+    let signed func_revision
+    let string target_id
+    let signed profile_revision
+    let list<reg_plan.PhysReg> saved_regs
+    let list<NativeCallSiteAbi> sites
+}
+
+@ public
+class VerifiedNativeCallAbiPlan {
+    let NativeCallAbiPlan plan
+    let signed verified_func_id
+    let signed verified_func_revision
+    let string verified_target_id
+    let signed verified_profile_revision
+}
+
+@ public
+enum CallAbiErrorKind {
+    StackProfileForbidden,
+    InvalidProfile,
+    StaleRevision,
+    MissingCallSite,
+    UnknownCallSite,
+    InvalidCallPos,
+    InvalidArgLocation,
+    InvalidReturnLocation,
+    ClobberMismatch,
+    LiveAcrossCallClobbered,
+    InvalidSavedRegister,
+    MissingSavedRegister,
+    CallAlignmentViolation,
+    OutgoingStackTooSmall
+}
+
+@ public
+class CallAbiError {
+    let CallAbiErrorKind kind
+    let signed func_id
+    let signed site_id
+    let ir.Origin origin
+    let string message
+}
+
+class ArgCursor {
+    mut list<AbiLocation> locs
+    mut signed next_gpr
+    mut signed next_fp
+    mut signed stack_bytes
+}
+
+@ public
+fn abi_arg_ty_name(AbiArgTy ty) → string {
+    match ty {
+        case AbiArgTy.I8 then return "i8"
+        case AbiArgTy.I16 then return "i16"
+        case AbiArgTy.I32 then return "i32"
+        case AbiArgTy.I64 then return "i64"
+        case AbiArgTy.F32 then return "f32"
+        case AbiArgTy.F64 then return "f64"
+        case AbiArgTy.V128 then return "v128"
+    }
+}
+
+@ public
+fn abi_arg_ty_bytes(AbiArgTy ty) → signed {
+    match ty {
+        case AbiArgTy.I8 then return 1
+        case AbiArgTy.I16 then return 2
+        case AbiArgTy.I32 then return 4
+        case AbiArgTy.I64 then return 8
+        case AbiArgTy.F32 then return 4
+        case AbiArgTy.F64 then return 8
+        case AbiArgTy.V128 then return 16
+    }
+}
+
+@ public
+fn abi_arg_ty_from_scalar(ir.ScalarTy ty) → AbiArgTy {
+    match ty {
+        case ir.ScalarTy.I8 then return AbiArgTy.I8
+        case ir.ScalarTy.I16 then return AbiArgTy.I16
+        case ir.ScalarTy.I32 then return AbiArgTy.I32
+        case ir.ScalarTy.I64 then return AbiArgTy.I64
+    }
+}
+
+@ public
+fn call_abi_error_kind_name(CallAbiErrorKind kind) → string {
+    match kind {
+        case CallAbiErrorKind.StackProfileForbidden then return "stack-profile-forbidden"
+        case CallAbiErrorKind.InvalidProfile then return "invalid-profile"
+        case CallAbiErrorKind.StaleRevision then return "stale-revision"
+        case CallAbiErrorKind.MissingCallSite then return "missing-call-site"
+        case CallAbiErrorKind.UnknownCallSite then return "unknown-call-site"
+        case CallAbiErrorKind.InvalidCallPos then return "invalid-call-pos"
+        case CallAbiErrorKind.InvalidArgLocation then return "invalid-arg-location"
+        case CallAbiErrorKind.InvalidReturnLocation then return "invalid-return-location"
+        case CallAbiErrorKind.ClobberMismatch then return "clobber-mismatch"
+        case CallAbiErrorKind.LiveAcrossCallClobbered then return "live-across-call-clobbered"
+        case CallAbiErrorKind.InvalidSavedRegister then return "invalid-saved-register"
+        case CallAbiErrorKind.MissingSavedRegister then return "missing-saved-register"
+        case CallAbiErrorKind.CallAlignmentViolation then return "call-alignment-violation"
+        case CallAbiErrorKind.OutgoingStackTooSmall then return "outgoing-stack-too-small"
+    }
+}
+
+@ public
+fn format_call_abi_error(CallAbiError err) → string {
+    return "call abi error [§{kind}] fn§{func} site§{site} origin(§{orig}): §{msg}"(kind: call_abi_error_kind_name(err.kind), func: err.func_id, site: err.site_id, orig: ir.format_origin(err.origin), msg: err.message)
+}
+
+fn make_error(CallAbiErrorKind kind, signed func_id, signed site_id, ir.Origin orig, string message) → CallAbiError {
+    return CallAbiError { kind ← kind, func_id ← func_id, site_id ← site_id, origin ← orig, message ← message }
+}
+
+fn emit(mut list<CallAbiError> errors, CallAbiErrorKind kind, signed func_id, signed site_id, ir.Origin orig, string message) → void {
+    errors.append(make_error(kind, func_id, site_id, orig, message))
+}
+
+fn align_up(signed value, signed align) → signed {
+    if align ≼ 1 then return value
+
+    let signed rem ← value % align
+    return when rem ≡ 0 then value else value + (align - rem)
+}
+
+fn gpr(signed id, string name) → reg_plan.PhysReg {
+    return reg_plan.PhysReg { id ← id, reg_class ← reg_plan.RegClass.Gpr, name ← name, callee_saved ← false, reserved ← false }
+}
+
+fn fp_reg(profile.Arch arch, signed index) → AbiLocation {
+    let string prefix ← when arch ≡ profile.Arch.AArch64 then "v" else "xmm"
+    return variant AbiLocation.Fp { index ← index, name ← "§{p}§{i}"(p: prefix, i: index) }
+}
+
+fn is_fp_or_vec(AbiArgTy ty) → bool {
+    return ty ∈ [AbiArgTy.F32, AbiArgTy.F64, AbiArgTy.V128]
+}
+
+fn entry_origin(ir.Func func) → ir.Origin {
+    return ir.origin(func.id, func.entry_block, -1, 0)
+}
+
+fn same_phys_reg(reg_plan.PhysReg a, reg_plan.PhysReg b) → bool {
+    return a.reg_class ≡ b.reg_class and a.id ≡ b.id
+}
+
+fn reg_in_list(list<reg_plan.PhysReg> regs, reg_plan.PhysReg target) → bool {
+    for from regs let r {
+        if same_phys_reg(r, target) then return true
+    }
+
+    return false
+}
+
+fn validate_native_profile(profile.TargetProfile p, signed func_id, signed site_id, ir.Origin orig) → void ⇥ CallAbiError {
+    reject profile.is_stack(p) or p.arch ≡ profile.Arch.Wasm32 throw make_error(CallAbiErrorKind.StackProfileForbidden, func_id, site_id, orig, "stack profile `§` is forbidden in native call ABI"(p.id))
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+    require perrs.is_empty() throw make_error(CallAbiErrorKind.InvalidProfile, func_id, site_id, orig, profile.format_profile_error(perrs[0]))
+    require profile.is_register(p) throw make_error(CallAbiErrorKind.InvalidProfile, func_id, site_id, orig, "target `§` does not use a register execution model"(p.id))
+}
+
+fn aarch64_int_arg_regs() → list<reg_plan.PhysReg> {
+    return [gpr(0, "x0"), gpr(1, "x1"), gpr(2, "x2"), gpr(3, "x3"), gpr(4, "x4"), gpr(5, "x5"), gpr(6, "x6"), gpr(7, "x7")]
+}
+
+fn sysv_int_arg_regs() → list<reg_plan.PhysReg> {
+    return [gpr(7, "rdi"), gpr(6, "rsi"), gpr(2, "rdx"), gpr(1, "rcx"), gpr(8, "r8"), gpr(9, "r9")]
+}
+
+fn win64_int_arg_regs() → list<reg_plan.PhysReg> {
+    return [gpr(1, "rcx"), gpr(2, "rdx"), gpr(8, "r8"), gpr(9, "r9")]
+}
+
+fn aarch64_caller_saved(bool include_x18) → list<reg_plan.PhysReg> {
+    mut list<reg_plan.PhysReg> out ← aarch64_int_arg_regs()
+    out.extend([gpr(8, "x8"), gpr(9, "x9"), gpr(10, "x10"), gpr(11, "x11"), gpr(12, "x12"), gpr(13, "x13"), gpr(14, "x14"), gpr(15, "x15"), gpr(16, "x16"), gpr(17, "x17")])
+
+    if include_x18 {
+        out.append(gpr(18, "x18"))
+    }
+
+    return out
+}
+
+fn sysv_caller_saved() → list<reg_plan.PhysReg> {
+    return [gpr(0, "rax"), gpr(1, "rcx"), gpr(2, "rdx"), gpr(6, "rsi"), gpr(7, "rdi"), gpr(8, "r8"), gpr(9, "r9"), gpr(10, "r10"), gpr(11, "r11")]
+}
+
+fn win64_caller_saved() → list<reg_plan.PhysReg> {
+    return [gpr(0, "rax"), gpr(1, "rcx"), gpr(2, "rdx"), gpr(8, "r8"), gpr(9, "r9"), gpr(10, "r10"), gpr(11, "r11")]
+}
+
+@ public
+fn caller_saved_gprs_for_profile(profile.TargetProfile p) → list<reg_plan.PhysReg> ⇥ CallAbiError {
+    validate_native_profile(p, -1, -1, ir.origin(-1, -1, -1, 0))
+
+    match p.abi {
+        case profile.Abi.DarwinAapcs64 then return aarch64_caller_saved(false)
+        case profile.Abi.LinuxAapcs64 then return aarch64_caller_saved(true)
+        case profile.Abi.SysVAmd64 then return sysv_caller_saved()
+        case profile.Abi.Win64 then return win64_caller_saved()
+        case profile.Abi.Wasm32Mvp then throw make_error(CallAbiErrorKind.StackProfileForbidden, -1, -1, ir.origin(-1, -1, -1, 0), "wasm32 ABI is forbidden in native call ABI")
+    }
+}
+
+fn hidden_out_ptr_reg(profile.Abi abi) → reg_plan.PhysReg {
+    match abi {
+        case profile.Abi.DarwinAapcs64 then return gpr(8, "x8")
+        case profile.Abi.LinuxAapcs64 then return gpr(8, "x8")
+        case profile.Abi.SysVAmd64 then return gpr(7, "rdi")
+        case profile.Abi.Win64 then return gpr(1, "rcx")
+        case profile.Abi.Wasm32Mvp then return gpr(0, "none")
+    }
+}
+
+fn int_ret_regs(profile.Abi abi) → list<reg_plan.PhysReg> {
+    match abi {
+        case profile.Abi.DarwinAapcs64 then return [gpr(0, "x0"), gpr(1, "x1")]
+        case profile.Abi.LinuxAapcs64 then return [gpr(0, "x0"), gpr(1, "x1")]
+        case profile.Abi.SysVAmd64 then return [gpr(0, "rax"), gpr(2, "rdx")]
+        case profile.Abi.Win64 then return [gpr(0, "rax"), gpr(2, "rdx")]
+        case profile.Abi.Wasm32Mvp then return empty
+    }
+}
+
+fn abi_consumes_int_slot_for_out_ptr(profile.Abi abi) → bool {
+    return abi ∈ [profile.Abi.SysVAmd64, profile.Abi.Win64]
+}
+
+fn assign_aapcs64_arg(AbiArgTy ty, list<reg_plan.PhysReg> gprs, mut ArgCursor cur) → void {
+    if is_fp_or_vec(ty) {
+        if cur.next_fp ≺ 8 {
+            cur.locs.append(fp_reg(profile.Arch.AArch64, cur.next_fp))
+            cur.next_fp ↑
+            return
+        }
+    }
+    elif cur.next_gpr ≺ gprs.length() {
+        cur.locs.append(variant AbiLocation.Gpr { reg ← gprs[cur.next_gpr] })
+        cur.next_gpr ↑
+        return
+    }
+
+    let signed sz ← abi_arg_ty_bytes(ty)
+    let signed off ← align_up(cur.stack_bytes, sz)
+    cur.locs.append(variant AbiLocation.Stack { offset_bytes ← off, byte_size ← sz, align_bytes ← sz })
+    cur.stack_bytes ← off + sz
+}
+
+fn assign_sysv_arg(AbiArgTy ty, list<reg_plan.PhysReg> gprs, mut ArgCursor cur) → void {
+    if is_fp_or_vec(ty) {
+        if cur.next_fp ≺ 8 {
+            cur.locs.append(fp_reg(profile.Arch.X86_64, cur.next_fp))
+            cur.next_fp ↑
+            return
+        }
+    }
+    elif cur.next_gpr ≺ gprs.length() {
+        cur.locs.append(variant AbiLocation.Gpr { reg ← gprs[cur.next_gpr] })
+        cur.next_gpr ↑
+        return
+    }
+
+    if ty ≡ AbiArgTy.V128 {
+        let signed off ← align_up(cur.stack_bytes, 16)
+        cur.locs.append(variant AbiLocation.Stack { offset_bytes ← off, byte_size ← 16, align_bytes ← 16 })
+        cur.stack_bytes ← off + 16
+        return
+    }
+
+    let signed off ← cur.stack_bytes
+    cur.locs.append(variant AbiLocation.Stack { offset_bytes ← off, byte_size ← 8, align_bytes ← 8 })
+    cur.stack_bytes ← off + 8
+}
+
+fn assign_win64_arg(AbiArgTy ty, list<reg_plan.PhysReg> gprs, mut ArgCursor cur) → void {
+    let signed slot ← cur.next_gpr
+
+    if slot ≺ 4 {
+        if is_fp_or_vec(ty) {
+            cur.locs.append(fp_reg(profile.Arch.X86_64, slot))
+        }
+        else {
+            cur.locs.append(variant AbiLocation.Gpr { reg ← gprs[slot] })
+        }
+
+        cur.next_gpr ↑
+        cur.next_fp ↑
+        return
+    }
+
+    if ty ≡ AbiArgTy.V128 {
+        let signed off ← align_up(cur.stack_bytes, 16)
+        cur.locs.append(variant AbiLocation.Stack { offset_bytes ← off, byte_size ← 16, align_bytes ← 16 })
+        cur.stack_bytes ← off + 16
+        return
+    }
+
+    let signed off ← cur.stack_bytes
+    cur.locs.append(variant AbiLocation.Stack { offset_bytes ← off, byte_size ← 8, align_bytes ← 8 })
+    cur.stack_bytes ← off + 8
+}
+
+fn assign_one_param(profile.Abi abi, AbiArgTy ty, list<reg_plan.PhysReg> gprs, mut ArgCursor cur) → void {
+    match abi {
+        case profile.Abi.DarwinAapcs64 then assign_aapcs64_arg(ty, gprs, mut cur)
+        case profile.Abi.LinuxAapcs64 then assign_aapcs64_arg(ty, gprs, mut cur)
+        case profile.Abi.SysVAmd64 then assign_sysv_arg(ty, gprs, mut cur)
+        case profile.Abi.Win64 then assign_win64_arg(ty, gprs, mut cur)
+        case profile.Abi.Wasm32Mvp {}
+    }
+}
+
+fn int_arg_regs_for_abi(profile.Abi abi) → list<reg_plan.PhysReg> {
+    match abi {
+        case profile.Abi.DarwinAapcs64 then return aarch64_int_arg_regs()
+        case profile.Abi.LinuxAapcs64 then return aarch64_int_arg_regs()
+        case profile.Abi.SysVAmd64 then return sysv_int_arg_regs()
+        case profile.Abi.Win64 then return win64_int_arg_regs()
+        case profile.Abi.Wasm32Mvp then return empty
+    }
+}
+
+fn assign_params(list<AbiArgTy> params, profile.TargetProfile p, bool has_out_ptr) → ArgCursor {
+    let bool consume_slot ← has_out_ptr and abi_consumes_int_slot_for_out_ptr(p.abi)
+    let signed start_gpr ← when consume_slot then 1 else 0
+    let signed start_fp ← when consume_slot and p.abi ≡ profile.Abi.Win64 then 1 else 0
+    let signed start_stack ← when p.abi ≡ profile.Abi.Win64 then 32 else 0
+    let list<reg_plan.PhysReg> gprs ← int_arg_regs_for_abi(p.abi)
+    mut ArgCursor cur ← ArgCursor { locs ← empty, next_gpr ← start_gpr, next_fp ← start_fp, stack_bytes ← start_stack }
+
+    for from params let ty {
+        assign_one_param(p.abi, ty, gprs, mut cur)
+    }
+
+    return cur
+}
+
+fn assign_direct_returns(list<AbiArgTy> rets, profile.TargetProfile p) → list<AbiLocation> {
+    let list<reg_plan.PhysReg> gprs ← int_ret_regs(p.abi)
+    mut list<AbiLocation> out ← empty
+    mut signed next_gpr ← 0
+    mut signed next_fp ← 0
+
+    for from rets let ty {
+        if is_fp_or_vec(ty) {
+            out.append(fp_reg(p.arch, next_fp))
+            next_fp ↑
+        }
+        else {
+            out.append(variant AbiLocation.Gpr { reg ← gprs[next_gpr] })
+            next_gpr ↑
+        }
+    }
+
+    return out
+}
+
+@ public
+fn assign_call_layout(list<AbiArgTy> params, list<AbiArgTy> rets, types.CallConv cc, profile.TargetProfile p, ir.Origin orig) → CallSignatureLayout ⇥ CallAbiError {
+    validate_native_profile(p, orig.lir_func, -1, orig)
+    let signed max_rets ← types.cc_max_returns(cc)
+    let bool use_out_ptr ← rets.length() ≻ max_rets
+    let reg_plan.PhysReg ∪ none out_ptr ← when use_out_ptr then hidden_out_ptr_reg(p.abi) else null
+    let ArgCursor cur ← assign_params(params, p, use_out_ptr)
+    let list<AbiLocation> ret_locs ← when use_out_ptr then [variant AbiLocation.HiddenOutPtr { reg ← hidden_out_ptr_reg(p.abi) }] else assign_direct_returns(rets, p)
+    let signed aligned ← align_up(cur.stack_bytes, p.stack_align)
+    return CallSignatureLayout { arg_locs ← cur.locs, ret_locs ← ret_locs, outgoing_stack_raw_bytes ← cur.stack_bytes, outgoing_stack_aligned_bytes ← aligned, hidden_out_ptr ← out_ptr }
+}
+
+fn callee_saved_region_bytes(profile.TargetProfile p, signed count) → signed {
+    if count ≼ 0 then return 0
+
+    if p.arch ≡ profile.Arch.AArch64 then return (count + 1) / 2 * 16
+
+    return count * 8
+}
+
+fn map_scalar_tys(list<ir.ScalarTy> tys) → list<AbiArgTy> {
+    return tys.map(fn (ir.ScalarTy ty) capture ∴ abi_arg_ty_from_scalar(ty))
+}
+
+fn check_boundary_revisions(NativeCallAbiPlan plan, calls.VerifiedCallPlan vcalls, reg_validate.VerifiedRegPlan vregs, frame.VerifiedFramePlan vframe, ir.Func func, profile.TargetProfile p, signed profile_revision, mut list<CallAbiError> errors) → void {
+    let ir.Origin orig ← entry_origin(func)
+
+    if ¬ calls.is_call_plan_proof_current(vcalls, func) {
+        emit(mut errors, CallAbiErrorKind.StaleRevision, func.id, -1, orig, "verified call plan is stale for fn§{f} rev §{r}"(f: func.id, r: func.revision))
+    }
+
+    if ¬ reg_validate.is_verified_reg_plan_current(vregs, func, p, profile_revision) {
+        emit(mut errors, CallAbiErrorKind.StaleRevision, func.id, -1, orig, "verified register plan is stale for fn§{f} rev §{r} target `§{t}` rev §{pr}"(f: func.id, r: func.revision, t: p.id, pr: profile_revision))
+    }
+
+    if ¬ frame.is_verified_frame_plan_current(vframe, func, p, profile_revision) {
+        emit(mut errors, CallAbiErrorKind.StaleRevision, func.id, -1, orig, "verified frame plan is stale for fn§{f} rev §{r} target `§{t}` rev §{pr}"(f: func.id, r: func.revision, t: p.id, pr: profile_revision))
+    }
+
+    if plan.func_id ≢ func.id or plan.func_revision ≢ func.revision or plan.target_id ≢ p.id or plan.profile_revision ≢ profile_revision {
+        emit(mut errors, CallAbiErrorKind.StaleRevision, func.id, -1, orig, "call ABI plan for fn§{pf} rev §{pr} target `§{pt}` rev §{pv} does not match fn§{f} rev §{r} target `§{t}` rev §{v}"(pf: plan.func_id, pr: plan.func_revision, pt: plan.target_id, pv: plan.profile_revision, f: func.id, r: func.revision, t: p.id, v: profile_revision))
+    }
+}
+
+fn validate_verify_boundary(NativeCallAbiPlan plan, calls.VerifiedCallPlan vcalls, reg_validate.VerifiedRegPlan vregs, frame.VerifiedFramePlan vframe, ir.Func func, profile.TargetProfile p, signed profile_revision, mut list<CallAbiError> errors) → reg_plan.TargetRegBank ∪ none {
+    let ir.Origin orig ← entry_origin(func)
+
+    do {
+        validate_native_profile(p, func.id, -1, orig)
+    }
+    catch err {
+        errors.append(err)
+        return null
+    }
+
+    mut reg_plan.TargetRegBank ∪ none bank ← null
+
+    do {
+        bank ← reg_plan.reg_bank_for_profile(p)
+    }
+    catch err {
+        let CallAbiErrorKind kind ← when err.kind ≡ reg_plan.RegPlanErrorKind.StackProfileForbidden then CallAbiErrorKind.StackProfileForbidden else CallAbiErrorKind.InvalidProfile
+        emit(mut errors, kind, func.id, -1, orig, reg_plan.format_error(err))
+        return null
+    }
+
+    let signed before ← errors.length()
+    check_boundary_revisions(plan, vcalls, vregs, vframe, func, p, profile_revision, mut errors)
+
+    if errors.length() ≻ before then return null
+
+    return bank
+}
+
+fn frame_slot_bytes_by_kind(frame.VerifiedFramePlan vframe, frame.FrameSlotKind kind) → signed {
+    mut signed total ← 0
+
+    for from vframe.plan.slots let slot {
+        if slot.kind ≡ kind {
+            total ← total + slot.size_bytes
+        }
+    }
+
+    return total
+}
+
+fn check_frame_saved_region(NativeCallAbiPlan plan, frame.VerifiedFramePlan vframe, ir.Func func, profile.TargetProfile p, ir.Origin orig, mut list<CallAbiError> errors) → void {
+    let signed need_bytes ← callee_saved_region_bytes(p, plan.saved_regs.length())
+    let signed frame_cs_bytes ← frame_slot_bytes_by_kind(vframe, frame.FrameSlotKind.CalleeSaved)
+
+    if need_bytes ≻ 0 and (frame_cs_bytes ≺ need_bytes or vframe.plan.saved_regs_bytes ≺ need_bytes) {
+        let signed covered ← frame_cs_bytes ⊓ vframe.plan.saved_regs_bytes
+        emit(mut errors, CallAbiErrorKind.MissingSavedRegister, func.id, -1, orig, "frame callee-saved region covers §{got} bytes, need at least §{want} for §{cnt} saved register(s)"(got: covered, want: need_bytes, cnt: plan.saved_regs.length()))
+    }
+}
+
+fn check_saved_regs(NativeCallAbiPlan plan, reg_plan.TargetRegBank bank, reg_validate.VerifiedRegPlan vregs, frame.VerifiedFramePlan vframe, ir.Func func, profile.TargetProfile p, mut list<CallAbiError> errors) → void {
+    let ir.Origin orig ← entry_origin(func)
+    mut list<reg_plan.PhysReg> seen ← empty
+
+    for from plan.saved_regs let sr {
+        if reg_plan.is_reserved_reg(bank, sr) or sr.reserved {
+            emit(mut errors, CallAbiErrorKind.InvalidSavedRegister, func.id, -1, orig, "reserved register `§` cannot be saved as a callee-saved GPR"(sr.name))
+            continue
+        }
+
+        if sr ∉ bank.callee_saved_regs {
+            emit(mut errors, CallAbiErrorKind.InvalidSavedRegister, func.id, -1, orig, "register `§` is not a valid callee-saved GPR for target `§`"(sr.name, p.id))
+            continue
+        }
+
+        if reg_in_list(seen, sr) {
+            emit(mut errors, CallAbiErrorKind.InvalidSavedRegister, func.id, -1, orig, "duplicate saved register `§`"(sr.name))
+            continue
+        }
+
+        seen.append(sr)
+    }
+
+    for from vregs.plan.callee_saved_used let used {
+        if ¬ reg_in_list(plan.saved_regs, used) {
+            emit(mut errors, CallAbiErrorKind.MissingSavedRegister, func.id, -1, orig, "callee-saved register `§` used by reg plan is missing from saved_regs"(used.name))
+        }
+    }
+
+    check_frame_saved_region(plan, vframe, func, p, orig, mut errors)
+}
+
+fn check_clobber_list(signed func_id, NativeCallSiteAbi site, list<reg_plan.PhysReg> expected, reg_plan.TargetRegBank bank, mut list<CallAbiError> errors) → void {
+    mut list<reg_plan.PhysReg> seen ← empty
+
+    for from site.clobbered_gprs let reg {
+        if reg_plan.is_reserved_reg(bank, reg) or reg.reserved {
+            emit(mut errors, CallAbiErrorKind.ClobberMismatch, func_id, site.call_site_id, site.origin, "clobbered register list contains reserved register `§`"(reg.name))
+            continue
+        }
+
+        if reg ∉ expected {
+            emit(mut errors, CallAbiErrorKind.ClobberMismatch, func_id, site.call_site_id, site.origin, "unexpected register `§` in clobbered_gprs"(reg.name))
+            continue
+        }
+
+        if reg_in_list(seen, reg) {
+            emit(mut errors, CallAbiErrorKind.ClobberMismatch, func_id, site.call_site_id, site.origin, "duplicate register `§` in clobbered_gprs"(reg.name))
+            continue
+        }
+
+        seen.append(reg)
+    }
+
+    for from expected let exp {
+        if ¬ reg_in_list(seen, exp) {
+            emit(mut errors, CallAbiErrorKind.ClobberMismatch, func_id, site.call_site_id, site.origin, "missing caller-saved clobber register `§`"(exp.name))
+        }
+    }
+}
+
+fn check_live_across_call(signed func_id, NativeCallSiteAbi site, NativeCallAbiPlan plan, reg_plan.TargetRegBank bank, reg_validate.VerifiedRegPlan vregs, list<reg_plan.PhysReg> expected_clobbers, mut list<CallAbiError> errors) → void {
+    for from vregs.plan.assignments let a {
+        if a.range.start_pos ≽ site.call_pos or a.range.end_pos ≼ site.call_pos {
+            continue
+        }
+
+        match a.location {
+            case reg_plan.ValueLocation.Spill let ?, ?, ? {}
+            case reg_plan.ValueLocation.Reg let reg {
+                let bool is_clobbered ← reg_in_list(site.clobbered_gprs, reg) or reg_in_list(expected_clobbers, reg)
+                let bool is_valid_cs ← reg ∈ bank.callee_saved_regs
+
+                if is_clobbered or ¬ is_valid_cs {
+                    emit(mut errors, CallAbiErrorKind.LiveAcrossCallClobbered, func_id, site.call_site_id, site.origin, "value v§{val} (origin §{aorig}) live across call at pos §{pos} resides in clobbered/non-callee-saved register `§{reg}`"(val: a.val, aorig: ir.format_origin(a.origin), pos: site.call_pos, reg: reg.name))
+                }
+                elif ¬ reg_in_list(plan.saved_regs, reg) {
+                    emit(mut errors, CallAbiErrorKind.MissingSavedRegister, func_id, site.call_site_id, site.origin, "value v§{val} live across call uses callee-saved register `§{reg}` absent from saved_regs"(val: a.val, reg: reg.name))
+                }
+            }
+        }
+    }
+}
+
+fn check_site_sig_consistency(signed func_id, NativeCallSiteAbi site, calls.CallSite cs, mut list<CallAbiError> errors) → void {
+    let calls.CallSig ∪ none sig ← cs.sig
+
+    if sig ⊨ none {
+        emit(mut errors, CallAbiErrorKind.InvalidArgLocation, func_id, site.call_site_id, site.origin, "verified call site § is missing signature"(site.call_site_id))
+        return
+    }
+
+    if site.cc ≢ sig.cc {
+        emit(mut errors, CallAbiErrorKind.InvalidArgLocation, func_id, site.call_site_id, site.origin, "call site cc `§{got}` does not match verified call plan cc `§{want}`"(got: types.cc_name(site.cc), want: types.cc_name(sig.cc)))
+    }
+
+    if site.arg_types ≢ map_scalar_tys(sig.params) {
+        emit(mut errors, CallAbiErrorKind.InvalidArgLocation, func_id, site.call_site_id, site.origin, "call site arg_types do not match verified call plan signature")
+    }
+
+    if site.ret_types ≢ map_scalar_tys(sig.rets) {
+        emit(mut errors, CallAbiErrorKind.InvalidReturnLocation, func_id, site.call_site_id, site.origin, "call site ret_types do not match verified call plan signature")
+    }
+}
+
+fn check_site_stack_and_align(signed func_id, NativeCallSiteAbi site, CallSignatureLayout expected, frame.VerifiedFramePlan vframe, profile.TargetProfile p, mut list<CallAbiError> errors) → void {
+    if site.call_stack_align ≢ p.stack_align or ¬ profile.is_power_of_two(site.call_stack_align) {
+        emit(mut errors, CallAbiErrorKind.CallAlignmentViolation, func_id, site.call_site_id, site.origin, "call_stack_align §{got} does not match target stack alignment §{want}"(got: site.call_stack_align, want: p.stack_align))
+    }
+
+    if profile.is_power_of_two(p.stack_align) and vframe.plan.total_frame_bytes % p.stack_align ≢ 0 {
+        emit(mut errors, CallAbiErrorKind.CallAlignmentViolation, func_id, site.call_site_id, site.origin, "frame total_frame_bytes §{got} is not aligned to §{want} bytes at call site"(got: vframe.plan.total_frame_bytes, want: p.stack_align))
+    }
+
+    if site.outgoing_stack_bytes ≺ expected.outgoing_stack_aligned_bytes {
+        emit(mut errors, CallAbiErrorKind.OutgoingStackTooSmall, func_id, site.call_site_id, site.origin, "site outgoing_stack_bytes §{got} is smaller than required aligned §{want}"(got: site.outgoing_stack_bytes, want: expected.outgoing_stack_aligned_bytes))
+    }
+    elif profile.is_power_of_two(p.stack_align) and site.outgoing_stack_bytes % p.stack_align ≢ 0 {
+        emit(mut errors, CallAbiErrorKind.CallAlignmentViolation, func_id, site.call_site_id, site.origin, "site outgoing_stack_bytes §{got} is not aligned to §{want} bytes"(got: site.outgoing_stack_bytes, want: p.stack_align))
+    }
+
+    let signed need ← site.outgoing_stack_bytes ⊔ expected.outgoing_stack_aligned_bytes
+    let signed frame_out_slot_bytes ← frame_slot_bytes_by_kind(vframe, frame.FrameSlotKind.OutgoingArgs)
+
+    if vframe.plan.outgoing_args_bytes ≺ need or (need ≻ 0 and frame_out_slot_bytes ≺ need) {
+        let signed covered ← vframe.plan.outgoing_args_bytes ⊓ frame_out_slot_bytes
+        emit(mut errors, CallAbiErrorKind.OutgoingStackTooSmall, func_id, site.call_site_id, site.origin, "frame outgoing_args region covers §{got} bytes, smaller than required §{want}"(got: covered, want: need))
+    }
+}
+
+fn try_assign_layout(NativeCallSiteAbi site, profile.TargetProfile p, mut list<CallAbiError> errors) → CallSignatureLayout ∪ none {
+    do {
+        return assign_call_layout(site.arg_types, site.ret_types, site.cc, p, site.origin)
+    }
+    catch err {
+        errors.append(err)
+        return null
+    }
+}
+
+fn check_one_site(NativeCallSiteAbi site, calls.CallSite cs, NativeCallAbiPlan plan, reg_plan.TargetRegBank bank, reg_validate.VerifiedRegPlan vregs, frame.VerifiedFramePlan vframe, ir.Func func, profile.TargetProfile p, list<reg_plan.PhysReg> expected_clobbers, mut list<CallAbiError> errors) → void {
+    if site.call_pos ≺ 0 or site.call_pos ≽ vregs.plan.program_points {
+        emit(mut errors, CallAbiErrorKind.InvalidCallPos, func.id, site.call_site_id, site.origin, "call_pos §{pos} out of bounds [0‥§{lim})"(pos: site.call_pos, lim: vregs.plan.program_points))
+    }
+
+    check_site_sig_consistency(func.id, site, cs, mut errors)
+    let CallSignatureLayout ∪ none layout ← try_assign_layout(site, p, mut errors)
+
+    if layout ⊨ none then return
+
+    if site.arg_locs ≢ layout.arg_locs {
+        emit(mut errors, CallAbiErrorKind.InvalidArgLocation, func.id, site.call_site_id, site.origin, "argument locations do not match ABI layout for target `§`"(p.id))
+    }
+
+    if site.ret_locs ≢ layout.ret_locs {
+        emit(mut errors, CallAbiErrorKind.InvalidReturnLocation, func.id, site.call_site_id, site.origin, "return locations do not match ABI layout for target `§`"(p.id))
+    }
+
+    check_clobber_list(func.id, site, expected_clobbers, bank, mut errors)
+    check_live_across_call(func.id, site, plan, bank, vregs, expected_clobbers, mut errors)
+    check_site_stack_and_align(func.id, site, layout, vframe, p, mut errors)
+}
+
+fn check_all_sites(NativeCallAbiPlan plan, calls.VerifiedCallPlan vcalls, reg_plan.TargetRegBank bank, reg_validate.VerifiedRegPlan vregs, frame.VerifiedFramePlan vframe, ir.Func func, profile.TargetProfile p, mut list<CallAbiError> errors) → void {
+    mut list<reg_plan.PhysReg> expected_clobbers ← empty
+
+    do {
+        expected_clobbers ← caller_saved_gprs_for_profile(p)
+    }
+    catch err {
+        errors.append(err)
+        return
+    }
+
+    mut map<signed, calls.CallSite> call_by_id ← empty
+
+    for from vcalls.plan.sites let cs {
+        call_by_id[cs.id] ← cs
+    }
+
+    mut map<signed, bool> seen_ids ← empty
+
+    for from plan.sites let site {
+        if seen_ids.has(site.call_site_id) {
+            emit(mut errors, CallAbiErrorKind.UnknownCallSite, func.id, site.call_site_id, site.origin, "duplicate call ABI entry for call site §"(site.call_site_id))
+            continue
+        }
+
+        seen_ids[site.call_site_id] ← true
+        let calls.CallSite ∪ none cs ← call_by_id.get(site.call_site_id)
+
+        if cs ⊨ none {
+            emit(mut errors, CallAbiErrorKind.UnknownCallSite, func.id, site.call_site_id, site.origin, "call site § is absent from verified call plan"(site.call_site_id))
+            continue
+        }
+
+        check_one_site(site, cs, plan, bank, vregs, vframe, func, p, expected_clobbers, mut errors)
+    }
+
+    for from vcalls.plan.sites let cs {
+        if ¬ seen_ids.has(cs.id) {
+            emit(mut errors, CallAbiErrorKind.MissingCallSite, func.id, cs.id, cs.origin, "verified call site § is missing from native call ABI plan"(cs.id))
+        }
+    }
+}
+
+@ public
+fn verify_native_call_abi_plan(NativeCallAbiPlan plan, calls.VerifiedCallPlan vcalls, reg_validate.VerifiedRegPlan vregs, frame.VerifiedFramePlan vframe, ir.Func func, profile.TargetProfile p, signed profile_revision) → list<CallAbiError> {
+    mut list<CallAbiError> errors ← empty
+    let reg_plan.TargetRegBank ∪ none bank ← validate_verify_boundary(plan, vcalls, vregs, vframe, func, p, profile_revision, mut errors)
+
+    if bank ⊨ none then return errors
+
+    check_saved_regs(plan, bank, vregs, vframe, func, p, mut errors)
+    check_all_sites(plan, vcalls, bank, vregs, vframe, func, p, mut errors)
+    return errors
+}
+
+@ public
+fn verify_native_call_abi_plan_proof(NativeCallAbiPlan plan, calls.VerifiedCallPlan vcalls, reg_validate.VerifiedRegPlan vregs, frame.VerifiedFramePlan vframe, ir.Func func, profile.TargetProfile p, signed profile_revision) → VerifiedNativeCallAbiPlan ⇥ list<CallAbiError> {
+    let list<CallAbiError> errors ← verify_native_call_abi_plan(plan, vcalls, vregs, vframe, func, p, profile_revision)
+    require errors.is_empty() throw errors
+    return VerifiedNativeCallAbiPlan { plan ← plan, verified_func_id ← func.id, verified_func_revision ← func.revision, verified_target_id ← p.id, verified_profile_revision ← profile_revision }
+}
+
+@ public
+fn is_verified_call_abi_proof_current(VerifiedNativeCallAbiPlan proof, ir.Func func, profile.TargetProfile p, signed profile_revision) → bool {
+    if proof.verified_func_id ≢ func.id or proof.verified_func_revision ≢ func.revision {
+        return false
+    }
+
+    return proof.verified_target_id ≡ p.id and proof.verified_profile_revision ≡ profile_revision
+}
