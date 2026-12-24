@@ -223,13 +223,11 @@ fn infer_borrowed_params_with_scope(
     value_uses.visit_program(hir);
     let as_value = value_uses.as_value;
     let mut namespaces = FxHashSet::default();
-    if scope == Scope::Bootstrap {
-        for item in &hir.items {
-            if let HirItemKind::Import(import) = &item.kind
-                && !import.selective
-            {
-                namespaces.extend(import.items.iter().map(|binding| binding.def_id));
-            }
+    for item in &hir.items {
+        if let HirItemKind::Import(import) = &item.kind
+            && !import.selective
+        {
+            namespaces.extend(import.items.iter().map(|binding| binding.def_id));
         }
     }
     for (def_id, func) in kernel_candidates {
@@ -673,3 +671,7 @@ fn index_is_range(index: &HirExpression, types: &TypeTable) -> bool {
             .ty
             .is_some_and(|ty| matches!(type_from_id(ty, types), Type::Range(..)))
 }
+
+#[cfg(test)]
+#[path = "param_borrow_test.rs"]
+mod param_borrow_tests;
