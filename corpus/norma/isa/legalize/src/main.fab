@@ -139,6 +139,11 @@ fn check_expand_case(profile.TargetProfile wasm, signed id, ir.ScalarTy ty, ir.I
     let legalize.LegalizedFunc lf ← legalize.legalize_func(wasm, must_verify(src))
     assert legalize.is_legalized_current(lf, wasm, src)
     assert ¬ legalize.is_legalized_current(lf, wasm, ir.bump_func_revision(src))
+    assert ¬ legalize.is_legalized_current(lf, wasm, ir.Func { id ← id + 100 } from src)
+    assert ¬ legalize.is_legalized_current(lf, wasm, ir.Func { name ← "other" } from src)
+    assert ¬ legalize.is_legalized_current(lf, profile.TargetProfile { features ← [] } from wasm, src)
+    assert ¬ legalize.is_legalized_current(lf, profile.TargetProfile { has_select ← false } from wasm, src)
+    assert ¬ legalize.is_legalized_current(lf, profile.TargetProfile { exec_model ← profile.ExecModel.Register } from wasm, src)
     assert ¬ legalize.is_legalized_current(lf, profile.aarch64_apple_darwin(), src)
     assert lf.refusals.length() ≡ 0
     assert lf.requirements.length() ≡ 0
@@ -293,6 +298,8 @@ fn check_invalid_profile() → void {
     let ir.Func src ← make_bin_func(40, ir.ScalarTy.I32, ir.IntBinOp.Add, 0)
     let legalize.LegalizedFunc lf ← legalize.legalize_func(bad, must_verify(src))
     assert lf.refusals.length() ≻ 0
+    assert legalize.is_legalized_current(lf, bad, src)
+    assert ¬ legalize.is_legalized_current(lf, profile.TargetProfile { features ← [profile.Feature.Int64] } from bad, src)
     assert_error_formatted(lf.refusals[0], "invalid-profile", 40, 0, -1)
     assert legalize.check_encoding_ready(lf).length() ≡ lf.refusals.length()
 }
