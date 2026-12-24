@@ -1,0 +1,839 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/reg\_validate} is the independent fail-closed verifier for
+\texttt{norma:isa/reg\_plan} register allocation plans. It checks a
+\texttt{reg\_plan.RegPlan} against its source \texttt{ir.Func} and
+\texttt{profile.TargetProfile} before lowering or machine-code encoding,
+producing a revision-bound \texttt{VerifiedRegPlan} proof token consumed by
+downstream ABI and frame planners.
+
+\subsection*{Verification Checks}
+\begin{itemize}
+  \item \textbf{Profile and revision boundary:} rejects
+        \texttt{ExecModel.Stack} profiles (including \texttt{wasm32}) with
+        \texttt{StackProfileForbidden}, invalid profiles with
+        \texttt{InvalidProfile}, stale graph/profile revisions or target
+        mismatches with \texttt{StaleRevision}, and unverified IR graphs with
+        \texttt{UnverifiedGraph}.
+  \item \textbf{Independent backward liveness:} recomputes block-level
+        \texttt{live\_in}/\texttt{live\_out} dataflow intervals directly from
+        \texttt{ir.Func} in \texttt{ir.rpo\_block\_ids} order (including loop
+        backedge extensions). Verifies every declared \texttt{LiveRange} in
+        \texttt{plan.live\_ranges} and \texttt{assignment.range} covers the
+        true live interval (\texttt{LiveRangeMismatch}), rejects duplicate or
+        missing live-range entries, and confirms every reachable SSA value has
+        exactly one assignment (\texttt{MissingAssignment},
+        \texttt{DuplicateAssignment}, \texttt{UnknownValue}).
+  \item \textbf{Register class and bank invariants:} checks
+        \texttt{assignment.reg\_class}, \texttt{range.reg\_class}, and assigned
+        \texttt{PhysReg.reg\_class} against the value class
+        (\texttt{RegClassMismatch}), confirms \texttt{plan.reserved\_regs}
+        matches \texttt{bank.reserved\_regs} and rejects any assignment to a
+        reserved register (\texttt{ReservedRegViolation}, including
+        \texttt{sp}, \texttt{x29}/\texttt{x30}, Darwin \texttt{x18}, and
+        \texttt{rsp}/\texttt{rbp}), and validates physical register IDs for the
+        target bank (\texttt{InvalidPhysReg}).
+  \item \textbf{Fixed operand constraints:} confirms every
+        \texttt{FixedConstraint} references a reachable value at an in-bounds
+        program point within its true live range with matching register class,
+        non-reserved valid physical register, no conflicting simultaneous
+        constraints, and a matching assigned \texttt{PhysReg}
+        (\texttt{FixedConstraintViolation}).
+  \item \textbf{True-interval interference and legal reuse:} checks all pairs
+        of register-assigned values against the independently recomputed true
+        live intervals so forged or shrunk ranges cannot hide aliasing
+        (\texttt{LiveOverlapConflict}). Reusing a physical register across
+        strictly disjoint lifetimes is permitted.
+  \item \textbf{Spills and callee-saved tracking:} requires every
+        \texttt{ValueLocation.Spill} to match a unique \texttt{SpillRequest}
+        with agreeing \texttt{val}, \texttt{slot\_index}, \texttt{ty},
+        \texttt{byte\_size} $\ge$ \texttt{ir.scalar\_ty\_bytes(ty)}, and
+        power-of-two \texttt{align\_bytes} (\texttt{InvalidSpill}), rejects
+        orphan or duplicate spill requests, and verifies every assigned
+        callee-saved register is recorded in \texttt{plan.callee\_saved\_used}
+        (\texttt{MissingCalleeSaved}).
+  \item \textbf{Fail-closed proof wrapper:} \texttt{verify\_reg\_plan\_proof}
+        returns \texttt{VerifiedRegPlan} only when zero errors are found, and
+        \texttt{is\_verified\_reg\_plan\_current} rechecks graph revision,
+        target ID, and profile revision. Diagnostics retain \texttt{ir.Origin}
+        formatted via \texttt{ir.format\_origin}.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Scalar GPR slice only:} checks \texttt{ir.ScalarTy} values
+        mapped to \texttt{RegClass.Gpr}. Floating-point, SIMD, and
+        \texttt{i128} pairing rules are validated by their respective slices.
+  \item \textbf{Conservative range widening:} declared live ranges that strictly
+        cover the true interval while staying within
+        \texttt{[0, program\_points - 1]} are accepted; shrunk, inverted,
+        out-of-bounds, or type-mismatched ranges are rejected.
+  \item \textbf{Frame layout deferred:} spill slot byte offsets, total frame
+        size, stack alignment, and prologue/epilogue callee-saved save/restore
+        sequences are validated by downstream frame/ABI planners rather than
+        here.
+  \item \textbf{No structural mutation guards:} proof currency relies on
+        \texttt{ir.bump\_func\_revision} and callers passing the active profile
+        revision to \texttt{is\_verified\_reg\_plan\_current}.
+\end{itemize}
+
++++ faber
+# Independent fail-closed verifier for scalar ISA live ranges and physical
+# register allocation plans (norma:isa/reg_plan).
+#
+# Public import: import from "norma:isa/reg_validate"
+# Depends on: norma:isa/{ir,profile,validate,reg_plan}
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/reg_plan"
+
+@ public
+enum RegVerifyErrorKind {
+    StackProfileForbidden,
+    InvalidProfile,
+    StaleRevision,
+    UnverifiedGraph,
+    UnknownValue,
+    MissingAssignment,
+    DuplicateAssignment,
+    LiveRangeMismatch,
+    RegClassMismatch,
+    InvalidPhysReg,
+    ReservedRegViolation,
+    FixedConstraintViolation,
+    LiveOverlapConflict,
+    InvalidSpill,
+    MissingCalleeSaved
+}
+
+@ public
+class RegVerifyError {
+    let RegVerifyErrorKind kind
+    let signed func_id
+    let signed block_id
+    let signed inst_id
+    let ir.Origin origin
+    let string message
+}
+
+@ public
+class VerifiedRegPlan {
+    let reg_plan.RegPlan plan
+    let signed verified_graph_revision
+    let string verified_target_id
+    let signed verified_profile_revision
+}
+
+class BlockTimeline {
+    let list<signed> rpo
+    let map<signed, signed> ord_idx
+    let list<signed> blk_start
+    let list<signed> blk_end
+    let list<map<signed, bool>> blk_use
+    let list<map<signed, bool>> blk_def
+    let list<reg_plan.LiveRange> raw_ranges
+    let signed program_points
+}
+
+class TrueLiveness {
+    let list<reg_plan.LiveRange> ranges
+    let map<signed, reg_plan.LiveRange> by_val
+    let signed program_points
+}
+
+@ public
+fn error_kind_name(RegVerifyErrorKind kind) → string {
+    match kind {
+        case RegVerifyErrorKind.StackProfileForbidden then return "stack-profile-forbidden"
+        case RegVerifyErrorKind.InvalidProfile then return "invalid-profile"
+        case RegVerifyErrorKind.StaleRevision then return "stale-revision"
+        case RegVerifyErrorKind.UnverifiedGraph then return "unverified-graph"
+        case RegVerifyErrorKind.UnknownValue then return "unknown-value"
+        case RegVerifyErrorKind.MissingAssignment then return "missing-assignment"
+        case RegVerifyErrorKind.DuplicateAssignment then return "duplicate-assignment"
+        case RegVerifyErrorKind.LiveRangeMismatch then return "live-range-mismatch"
+        case RegVerifyErrorKind.RegClassMismatch then return "reg-class-mismatch"
+        case RegVerifyErrorKind.InvalidPhysReg then return "invalid-phys-reg"
+        case RegVerifyErrorKind.ReservedRegViolation then return "reserved-reg-violation"
+        case RegVerifyErrorKind.FixedConstraintViolation then return "fixed-constraint-violation"
+        case RegVerifyErrorKind.LiveOverlapConflict then return "live-overlap-conflict"
+        case RegVerifyErrorKind.InvalidSpill then return "invalid-spill"
+        case RegVerifyErrorKind.MissingCalleeSaved then return "missing-callee-saved"
+    }
+}
+
+@ public
+fn format_error(RegVerifyError err) → string {
+    return "reg verify error [§{kind}] fn§{func} bb§{block} inst§{inst} origin(§{orig}): §{msg}"(kind: error_kind_name(err.kind), func: err.func_id, block: err.block_id, inst: err.inst_id, orig: ir.format_origin(err.origin), msg: err.message)
+}
+
+fn emit(mut list<RegVerifyError> errors, RegVerifyErrorKind kind, signed func_id, signed block_id, signed inst_id, ir.Origin orig, string message) → void {
+    errors.append(RegVerifyError { kind ← kind, func_id ← func_id, block_id ← block_id, inst_id ← inst_id, origin ← orig, message ← message })
+}
+
+fn same_phys_reg(reg_plan.PhysReg a, reg_plan.PhysReg b) → bool {
+    return a.reg_class ≡ b.reg_class and a.id ≡ b.id
+}
+
+fn reg_in_list(list<reg_plan.PhysReg> regs, reg_plan.PhysReg target) → bool {
+    for from regs let r {
+        if same_phys_reg(r, target) then return true
+    }
+
+    return false
+}
+
+fn phys_reg_id_valid(reg_plan.TargetRegBank bank, reg_plan.PhysReg reg) → bool {
+    if reg.reg_class ≢ reg_plan.RegClass.Gpr or reg.id ≺ 0 {
+        return false
+    }
+
+    match bank.arch {
+        case profile.Arch.AArch64 then return reg.id ≼ 30
+        case profile.Arch.X86_64 then return reg.id ≼ 15
+        case profile.Arch.Wasm32 then return false
+    }
+}
+
+fn record_def(signed val, ir.ScalarTy ty, signed def_block, ir.Origin orig, signed pos, mut map<signed, signed> idx_by_val, mut list<reg_plan.LiveRange> ranges) → void {
+    let signed ∪ none existing ← idx_by_val.get(val)
+
+    if existing ⊨ none {
+        idx_by_val[val] ← ranges.length()
+        ranges.append(reg_plan.LiveRange { val ← val, ty ← ty, reg_class ← reg_plan.RegClass.Gpr, start_pos ← pos, end_pos ← pos, def_block ← def_block, origin ← orig })
+        return
+    }
+
+    let reg_plan.LiveRange prev ← copy ranges[existing]
+    ranges[existing] ← reg_plan.LiveRange { start_pos ← prev.start_pos ⊓ pos, end_pos ← prev.end_pos ⊔ pos } from prev
+}
+
+fn record_use(signed val, signed pos, map<signed, signed> idx_by_val, mut list<reg_plan.LiveRange> ranges, map<signed, bool> def_set, mut map<signed, bool> use_set) → void {
+    let signed ∪ none existing ← idx_by_val.get(val)
+
+    if existing ⊭ none {
+        let reg_plan.LiveRange prev ← copy ranges[existing]
+        ranges[existing] ← reg_plan.LiveRange { start_pos ← prev.start_pos ⊓ pos, end_pos ← prev.end_pos ⊔ pos } from prev
+    }
+
+    if ¬ def_set.has(val) {
+        use_set[val] ← true
+    }
+}
+
+fn scan_block_timeline(ir.Block b, signed start_pos, mut map<signed, signed> idx_by_val, mut list<reg_plan.LiveRange> ranges, mut map<signed, bool> def_set, mut map<signed, bool> use_set) → signed {
+    mut signed pos ← start_pos
+
+    for from b.params let bp {
+        record_def(bp.val, bp.ty, b.id, bp.origin, pos, mut idx_by_val, mut ranges)
+        def_set[bp.val] ← true
+    }
+
+    pos ↑
+
+    for from b.insts let inst {
+        for from ir.inst_used_vals(inst) let u {
+            record_use(u, pos, idx_by_val, mut ranges, def_set, mut use_set)
+        }
+
+        record_def(inst.result, inst.ty, b.id, inst.origin, pos, mut idx_by_val, mut ranges)
+        def_set[inst.result] ← true
+        pos ↑
+    }
+
+    for from ir.term_used_vals(b.term) let u {
+        record_use(u, pos, idx_by_val, mut ranges, def_set, mut use_set)
+    }
+
+    return pos
+}
+
+fn build_block_timeline(ir.Func f) → BlockTimeline {
+    let list<signed> rpo ← ir.rpo_block_ids(f)
+    mut map<signed, signed> ord_idx ← empty
+    mut list<signed> blk_start ← empty
+    mut list<signed> blk_end ← empty
+    mut list<map<signed, bool>> blk_use ← empty
+    mut list<map<signed, bool>> blk_def ← empty
+    mut map<signed, signed> idx_by_val ← empty
+    mut list<reg_plan.LiveRange> ranges ← empty
+    mut signed pos ← 0
+
+    for from f.params let p {
+        record_def(p.val, p.ty, f.entry_block, p.origin, pos, mut idx_by_val, mut ranges)
+    }
+
+    for from rpo at [oi] let bid {
+        ord_idx[bid] ← oi
+        blk_start.append(pos)
+        mut map<signed, bool> d_set ← empty
+        mut map<signed, bool> u_set ← empty
+        let ir.Block ∪ none b ← ir.find_block(f, bid)
+
+        if b ⊭ none {
+            pos ← scan_block_timeline(b, pos, mut idx_by_val, mut ranges, mut d_set, mut u_set)
+        }
+
+        blk_end.append(pos)
+        blk_def.append(d_set)
+        blk_use.append(u_set)
+        pos ↑
+    }
+
+    return BlockTimeline { rpo ← rpo, ord_idx ← ord_idx, blk_start ← blk_start, blk_end ← blk_end, blk_use ← blk_use, blk_def ← blk_def, raw_ranges ← ranges, program_points ← pos }
+}
+
+fn propagate_block_liveness(list<signed> succs, map<signed, bool> d_set, list<map<signed, bool>> live_in, mut map<signed, bool> in_s, mut map<signed, bool> out_s) → bool {
+    mut bool changed ← false
+
+    for from succs let si {
+        for from live_in[si].keys() let v {
+            if ¬ out_s.has(v) {
+                out_s[v] ← true
+                changed ← true
+            }
+
+            if ¬ d_set.has(v) and ¬ in_s.has(v) {
+                in_s[v] ← true
+                changed ← true
+            }
+        }
+    }
+
+    return changed
+}
+
+fn extend_val_point(signed val, signed pt, map<signed, signed> idx_by_val, mut list<reg_plan.LiveRange> ranges) → void {
+    let signed ∪ none idx ← idx_by_val.get(val)
+
+    if idx ⊨ none then return
+
+    let reg_plan.LiveRange prev ← copy ranges[idx]
+    ranges[idx] ← reg_plan.LiveRange { start_pos ← prev.start_pos ⊓ pt, end_pos ← prev.end_pos ⊔ pt } from prev
+}
+
+fn build_succ_indices(ir.Func f, BlockTimeline tl) → list<list<signed>> {
+    mut list<list<signed>> succs ← empty
+
+    for from tl.rpo let bid {
+        mut list<signed> out ← empty
+        let ir.Block ∪ none b ← ir.find_block(f, bid)
+
+        if b ⊭ none {
+            for from ir.term_edges(b.term) let e {
+                let signed ∪ none si ← tl.ord_idx.get(e.target)
+
+                if si ⊭ none {
+                    out.append(si)
+                }
+            }
+        }
+
+        succs.append(out)
+    }
+
+    return succs
+}
+
+fn init_live_in(BlockTimeline tl) → list<map<signed, bool>> {
+    mut list<map<signed, bool>> live_in ← empty
+
+    for from tl.blk_use let u_set {
+        mut map<signed, bool> init_in ← empty
+
+        for from u_set.keys() let v {
+            init_in[v] ← true
+        }
+
+        live_in.append(init_in)
+    }
+
+    return live_in
+}
+
+fn init_live_out(signed nblocks) → list<map<signed, bool>> {
+    mut list<map<signed, bool>> live_out ← empty
+
+    for exclusive nblocks {
+        live_out.append(empty)
+    }
+
+    return live_out
+}
+
+fn extend_ranges_from_liveness(BlockTimeline tl, list<map<signed, bool>> live_in, list<map<signed, bool>> live_out) → list<reg_plan.LiveRange> {
+    mut list<reg_plan.LiveRange> ranges ← copy tl.raw_ranges
+    mut map<signed, signed> idx_by_val ← empty
+
+    for from ranges at [i] let lr {
+        idx_by_val[lr.val] ← i
+    }
+
+    for exclusive tl.rpo.length() let oi {
+        for from live_in[oi].keys() let v {
+            extend_val_point(v, tl.blk_start[oi], idx_by_val, mut ranges)
+        }
+
+        for from live_out[oi].keys() let v {
+            extend_val_point(v, tl.blk_end[oi], idx_by_val, mut ranges)
+        }
+    }
+
+    return ranges
+}
+
+fn compute_true_liveness(ir.Func f) → TrueLiveness {
+    let BlockTimeline tl ← build_block_timeline(f)
+    let signed nblocks ← tl.rpo.length()
+    let list<list<signed>> blk_succs ← build_succ_indices(f, tl)
+    mut list<map<signed, bool>> live_in ← init_live_in(tl)
+    mut list<map<signed, bool>> live_out ← init_live_out(nblocks)
+
+    for ∞ {
+        mut bool changed ← false
+
+        for reverse 0 ‥ nblocks let oi {
+            mut map<signed, bool> in_s ← live_in[oi]
+            mut map<signed, bool> out_s ← live_out[oi]
+
+            if propagate_block_liveness(blk_succs[oi], tl.blk_def[oi], live_in, mut in_s, mut out_s) {
+                live_in[oi] ← in_s
+                live_out[oi] ← out_s
+                changed ← true
+            }
+        }
+
+        if ¬ changed then break
+    }
+
+    let list<reg_plan.LiveRange> ranges ← extend_ranges_from_liveness(tl, live_in, live_out)
+    mut map<signed, reg_plan.LiveRange> by_val ← empty
+
+    for from ranges let lr {
+        by_val[lr.val] ← lr
+    }
+
+    return TrueLiveness { ranges ← ranges, by_val ← by_val, program_points ← tl.program_points }
+}
+
+fn range_covers(reg_plan.LiveRange declared, reg_plan.LiveRange truth, signed program_points) → bool {
+    if declared.start_pos ≺ 0 or declared.start_pos ≻ declared.end_pos {
+        return false
+    }
+
+    if declared.end_pos ≽ program_points then return false
+
+    return declared.start_pos ≼ truth.start_pos and declared.end_pos ≽ truth.end_pos
+}
+
+fn validate_boundary(reg_plan.RegPlan plan, ir.Func f, profile.TargetProfile p, signed profile_revision, mut list<RegVerifyError> errors) → reg_plan.TargetRegBank ∪ none {
+    let ir.Origin entry_orig ← ir.origin(f.id, f.entry_block, -1, 0)
+
+    if profile.is_stack(p) {
+        emit(mut errors, RegVerifyErrorKind.StackProfileForbidden, f.id, f.entry_block, -1, entry_orig, "stack profile `§` is forbidden in register verification"(p.id))
+        return null
+    }
+
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+
+    if ¬ perrs.is_empty() {
+        for from perrs let pe {
+            emit(mut errors, RegVerifyErrorKind.InvalidProfile, f.id, f.entry_block, -1, entry_orig, profile.format_profile_error(pe))
+        }
+
+        return null
+    }
+
+    let reg_plan.TargetRegBank ∪ none bank ← bank_for_verify(f, p, entry_orig, mut errors)
+
+    if bank ⊨ none then return null
+
+    if ¬ reg_plan.is_reg_plan_current(plan, f, p, profile_revision) {
+        emit(mut errors, RegVerifyErrorKind.StaleRevision, f.id, f.entry_block, -1, entry_orig, stale_revision_msg(plan, f, p, profile_revision))
+        return null
+    }
+
+    let list<validate.VerifyError> verrs ← validate.verify_func(f)
+
+    if ¬ verrs.is_empty() {
+        for from verrs let ve {
+            emit(mut errors, RegVerifyErrorKind.UnverifiedGraph, ve.func_id, ve.block_id, ve.inst_id, ve.origin, validate.format_error(ve))
+        }
+
+        return null
+    }
+
+    return bank
+}
+
+fn bank_for_verify(ir.Func f, profile.TargetProfile p, ir.Origin entry_orig, mut list<RegVerifyError> errors) → reg_plan.TargetRegBank ∪ none {
+    do {
+        return reg_plan.reg_bank_for_profile(p)
+    }
+    catch err {
+        let RegVerifyErrorKind kind ← when err.kind ≡ reg_plan.RegPlanErrorKind.StackProfileForbidden then RegVerifyErrorKind.StackProfileForbidden else RegVerifyErrorKind.InvalidProfile
+        emit(mut errors, kind, f.id, f.entry_block, -1, entry_orig, reg_plan.format_error(err))
+        return null
+    }
+}
+
+fn stale_revision_msg(reg_plan.RegPlan plan, ir.Func f, profile.TargetProfile p, signed profile_revision) → string {
+    if plan.func_id ≢ f.id then return "plan func_id §{got} does not match function id §{want}"(got: plan.func_id, want: f.id)
+
+    if plan.graph_revision ≢ f.revision then return "plan graph_revision §{got} does not match function revision §{want}"(got: plan.graph_revision, want: f.revision)
+
+    if plan.target_id ≢ p.id then return "plan target_id `§{got}` does not match profile id `§{want}`"(got: plan.target_id, want: p.id)
+
+    return "plan profile_revision §{got} does not match expected profile revision §{want}"(got: plan.profile_revision, want: profile_revision)
+}
+
+fn check_reserved_pool(ir.Func f, reg_plan.TargetRegBank bank, reg_plan.RegPlan plan, mut list<RegVerifyError> errors) → void {
+    let ir.Origin entry_orig ← ir.origin(f.id, f.entry_block, -1, 0)
+
+    for from bank.reserved_regs let br {
+        if ¬ reg_in_list(plan.reserved_regs, br) {
+            emit(mut errors, RegVerifyErrorKind.ReservedRegViolation, f.id, f.entry_block, -1, entry_orig, "plan.reserved_regs is missing target reserved register `§`"(br.name))
+        }
+    }
+
+    for from plan.reserved_regs let pr {
+        if ¬ reg_in_list(bank.reserved_regs, pr) {
+            emit(mut errors, RegVerifyErrorKind.ReservedRegViolation, f.id, f.entry_block, -1, entry_orig, "plan.reserved_regs contains unexpected register `§` for target §"(pr.name, bank.target_id))
+        }
+    }
+
+    if plan.reserved_regs.length() ≢ bank.reserved_regs.length() {
+        emit(mut errors, RegVerifyErrorKind.ReservedRegViolation, f.id, f.entry_block, -1, entry_orig, "plan.reserved_regs length §{got} does not match target bank length §{want}"(got: plan.reserved_regs.length(), want: bank.reserved_regs.length()))
+    }
+}
+
+fn check_declared_range(signed func_id, reg_plan.LiveRange lr, reg_plan.LiveRange truth, signed program_points, string label, mut list<RegVerifyError> errors) → void {
+    if lr.reg_class ≢ truth.reg_class {
+        emit(mut errors, RegVerifyErrorKind.RegClassMismatch, func_id, truth.def_block, -1, lr.origin, "§{label} class §{got} does not match value v§{val} class §{want}"(label: label, got: reg_plan.reg_class_name(lr.reg_class), val: truth.val, want: reg_plan.reg_class_name(truth.reg_class)))
+    }
+
+    if lr.val ≢ truth.val {
+        emit(mut errors, RegVerifyErrorKind.LiveRangeMismatch, func_id, truth.def_block, -1, lr.origin, "§{label} references v§{got} instead of v§{want}"(label: label, got: lr.val, want: truth.val))
+    }
+
+    if lr.ty ≢ truth.ty {
+        emit(mut errors, RegVerifyErrorKind.LiveRangeMismatch, func_id, truth.def_block, -1, lr.origin, "§{label} type §{got} does not match v§{val} type §{want}"(label: label, got: ir.scalar_ty_name(lr.ty), val: truth.val, want: ir.scalar_ty_name(truth.ty)))
+    }
+
+    if ¬ range_covers(lr, truth, program_points) {
+        emit(mut errors, RegVerifyErrorKind.LiveRangeMismatch, func_id, truth.def_block, -1, lr.origin, "§{label} [§{dlo}‥§{dhi}] does not cover true live range [§{tlo}‥§{thi}] for v§{val}"(label: label, dlo: lr.start_pos, dhi: lr.end_pos, tlo: truth.start_pos, thi: truth.end_pos, val: truth.val))
+    }
+}
+
+fn check_plan_live_ranges(ir.Func f, reg_plan.RegPlan plan, TrueLiveness truth, mut list<RegVerifyError> errors) → void {
+    let ir.Origin entry_orig ← ir.origin(f.id, f.entry_block, -1, 0)
+
+    if plan.program_points ≺ truth.program_points {
+        emit(mut errors, RegVerifyErrorKind.LiveRangeMismatch, f.id, f.entry_block, -1, entry_orig, "plan program_points §{got} is smaller than true count §{want}"(got: plan.program_points, want: truth.program_points))
+    }
+
+    mut map<signed, bool> seen ← empty
+
+    for from plan.live_ranges let lr {
+        let reg_plan.LiveRange ∪ none tlr ← truth.by_val.get(lr.val)
+
+        if tlr ⊨ none {
+            emit(mut errors, RegVerifyErrorKind.UnknownValue, f.id, lr.def_block, -1, lr.origin, "plan.live_ranges references unknown or unreachable value v§"(lr.val))
+            continue
+        }
+
+        if seen.has(lr.val) {
+            emit(mut errors, RegVerifyErrorKind.LiveRangeMismatch, f.id, tlr.def_block, -1, lr.origin, "duplicate live range entry for v§"(lr.val))
+            continue
+        }
+
+        seen[lr.val] ← true
+        check_declared_range(f.id, lr, tlr, truth.program_points, "plan.live_ranges", mut errors)
+    }
+
+    for from truth.ranges let tlr {
+        if ¬ seen.has(tlr.val) {
+            emit(mut errors, RegVerifyErrorKind.LiveRangeMismatch, f.id, tlr.def_block, -1, tlr.origin, "missing live range entry for reachable value v§"(tlr.val))
+        }
+    }
+}
+
+fn check_assigned_phys_reg(signed func_id, reg_plan.TargetRegBank bank, reg_plan.RegPlan plan, reg_plan.LiveRange tlr, reg_plan.RegAssignment a, reg_plan.PhysReg reg, mut list<RegVerifyError> errors) → void {
+    if reg.reg_class ≢ tlr.reg_class {
+        emit(mut errors, RegVerifyErrorKind.RegClassMismatch, func_id, tlr.def_block, -1, a.origin, "assigned register `§{name}` class §{got} does not match value v§{val} class §{want}"(name: reg.name, got: reg_plan.reg_class_name(reg.reg_class), val: a.val, want: reg_plan.reg_class_name(tlr.reg_class)))
+    }
+
+    if reg_plan.is_reserved_reg(bank, reg) or reg.reserved {
+        emit(mut errors, RegVerifyErrorKind.ReservedRegViolation, func_id, tlr.def_block, -1, a.origin, "value v§{val} assigned to reserved register `§{reg}`"(val: a.val, reg: reg.name))
+        return
+    }
+
+    if reg.reg_class ≡ reg_plan.RegClass.Gpr and ¬ phys_reg_id_valid(bank, reg) {
+        emit(mut errors, RegVerifyErrorKind.InvalidPhysReg, func_id, tlr.def_block, -1, a.origin, "value v§{val} assigned invalid physical register `§{reg}` (id §{id}) for target §{tid}"(val: a.val, reg: reg.name, id: reg.id, tid: bank.target_id))
+        return
+    }
+
+    if reg_in_list(bank.callee_saved_regs, reg) and ¬ reg_in_list(plan.callee_saved_used, reg) {
+        emit(mut errors, RegVerifyErrorKind.MissingCalleeSaved, func_id, tlr.def_block, -1, a.origin, "callee-saved register `§{reg}` used by v§{val} is missing from plan.callee_saved_used"(reg: reg.name, val: a.val))
+    }
+}
+
+fn check_assignments(ir.Func f, reg_plan.TargetRegBank bank, reg_plan.RegPlan plan, TrueLiveness truth, mut list<RegVerifyError> errors) → map<signed, reg_plan.RegAssignment> {
+    mut map<signed, reg_plan.RegAssignment> by_val ← empty
+
+    for from plan.assignments let a {
+        let reg_plan.LiveRange ∪ none tlr ← truth.by_val.get(a.val)
+
+        if tlr ⊨ none {
+            emit(mut errors, RegVerifyErrorKind.UnknownValue, f.id, a.range.def_block, -1, a.origin, "assignment references unknown or unreachable value v§"(a.val))
+            continue
+        }
+
+        if by_val.has(a.val) {
+            emit(mut errors, RegVerifyErrorKind.DuplicateAssignment, f.id, tlr.def_block, -1, a.origin, "duplicate assignment for value v§"(a.val))
+            continue
+        }
+
+        by_val[a.val] ← a
+
+        if a.reg_class ≢ tlr.reg_class {
+            emit(mut errors, RegVerifyErrorKind.RegClassMismatch, f.id, tlr.def_block, -1, a.origin, "assignment class §{got} does not match value v§{val} class §{want}"(got: reg_plan.reg_class_name(a.reg_class), val: a.val, want: reg_plan.reg_class_name(tlr.reg_class)))
+        }
+
+        if a.ty ≢ tlr.ty {
+            emit(mut errors, RegVerifyErrorKind.LiveRangeMismatch, f.id, tlr.def_block, -1, a.origin, "assignment type §{got} does not match value v§{val} type §{want}"(got: ir.scalar_ty_name(a.ty), val: a.val, want: ir.scalar_ty_name(tlr.ty)))
+        }
+
+        check_declared_range(f.id, a.range, tlr, truth.program_points, "assignment.range", mut errors)
+
+        match a.location {
+            case reg_plan.ValueLocation.Reg let reg then check_assigned_phys_reg(f.id, bank, plan, tlr, a, reg, mut errors)
+            case reg_plan.ValueLocation.Spill let ?, ?, ? {}
+        }
+    }
+
+    for from truth.ranges let tlr {
+        if ¬ by_val.has(tlr.val) {
+            emit(mut errors, RegVerifyErrorKind.MissingAssignment, f.id, tlr.def_block, -1, tlr.origin, "missing assignment for reachable value v§"(tlr.val))
+        }
+    }
+
+    return by_val
+}
+
+fn check_one_constraint(signed func_id, reg_plan.TargetRegBank bank, TrueLiveness truth, map<signed, reg_plan.RegAssignment> assign_by_val, reg_plan.FixedConstraint c, mut list<RegVerifyError> errors) → void {
+    let reg_plan.LiveRange ∪ none tlr ← truth.by_val.get(c.val)
+
+    if tlr ⊨ none {
+        emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, -1, -1, c.origin, "fixed constraint references unknown or unreachable value v§"(c.val))
+        return
+    }
+
+    if c.pos ≺ 0 or c.pos ≽ truth.program_points or c.pos ≺ tlr.start_pos or c.pos ≻ tlr.end_pos {
+        emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "fixed constraint pos §{pos} out of true live range [§{lo}‥§{hi}] for v§{val}"(pos: c.pos, lo: tlr.start_pos, hi: tlr.end_pos, val: c.val))
+    }
+
+    if c.reg.reg_class ≢ tlr.reg_class {
+        emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "fixed constraint reg class §{got} does not match value v§{val} class §{want}"(got: reg_plan.reg_class_name(c.reg.reg_class), val: c.val, want: reg_plan.reg_class_name(tlr.reg_class)))
+    }
+
+    if reg_plan.is_reserved_reg(bank, c.reg) or c.reg.reserved {
+        emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "fixed constraint cannot target reserved register `§`"(c.reg.name))
+    }
+    elif ¬ phys_reg_id_valid(bank, c.reg) {
+        emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "fixed constraint register `§{name}` (id §{id}) invalid for target §{tid}"(name: c.reg.name, id: c.reg.id, tid: bank.target_id))
+    }
+
+    let reg_plan.RegAssignment ∪ none a ← assign_by_val.get(c.val)
+
+    if a ⊨ none then return
+
+    match a.location {
+        case reg_plan.ValueLocation.Reg let assigned {
+            if ¬ same_phys_reg(assigned, c.reg) {
+                emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "value v§{val} assigned `§{got}` but fixed constraint requires `§{want}`"(val: c.val, got: assigned.name, want: c.reg.name))
+            }
+        }
+        case reg_plan.ValueLocation.Spill let ?, ?, ? then emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, tlr.def_block, -1, c.origin, "value v§{val} was spilled but fixed constraint requires `§{want}`"(val: c.val, want: c.reg.name))
+    }
+}
+
+fn check_constraint_pair(signed func_id, TrueLiveness truth, reg_plan.FixedConstraint a, reg_plan.FixedConstraint b, mut list<RegVerifyError> errors) → void {
+    if a.val ≡ b.val {
+        if ¬ same_phys_reg(a.reg, b.reg) {
+            emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, -1, -1, b.origin, "conflicting fixed constraints for v§{val}: `§{r1}` vs `§{r2}`"(val: b.val, r1: a.reg.name, r2: b.reg.name))
+        }
+
+        return
+    }
+
+    if ¬ same_phys_reg(a.reg, b.reg) then return
+
+    let reg_plan.LiveRange ∪ none la ← truth.by_val.get(a.val)
+    let reg_plan.LiveRange ∪ none lb ← truth.by_val.get(b.val)
+
+    if la ⊭ none and lb ⊭ none and reg_plan.live_ranges_overlap(la, lb) {
+        emit(mut errors, RegVerifyErrorKind.FixedConstraintViolation, func_id, lb.def_block, -1, b.origin, "overlapping fixed constraints for v§{v1} and v§{v2} both require `§{reg}`"(v1: a.val, v2: b.val, reg: b.reg.name))
+    }
+}
+
+fn check_fixed_constraints(signed func_id, reg_plan.TargetRegBank bank, reg_plan.RegPlan plan, TrueLiveness truth, map<signed, reg_plan.RegAssignment> assign_by_val, mut list<RegVerifyError> errors) → void {
+    for from plan.fixed_constraints let c {
+        check_one_constraint(func_id, bank, truth, assign_by_val, c, mut errors)
+    }
+
+    for exclusive plan.fixed_constraints.length() let i {
+        for range i + 1 ‥ plan.fixed_constraints.length() let j {
+            check_constraint_pair(func_id, truth, plan.fixed_constraints[i], plan.fixed_constraints[j], mut errors)
+        }
+    }
+}
+
+fn check_assignment_pair(signed func_id, TrueLiveness truth, reg_plan.RegAssignment ai, reg_plan.RegAssignment aj, mut list<RegVerifyError> errors) → void {
+    if ai.val ≡ aj.val then return
+
+    let reg_plan.PhysReg ∪ none ri ← assigned_phys_reg(ai)
+    let reg_plan.PhysReg ∪ none rj ← assigned_phys_reg(aj)
+
+    if ri ⊨ none or rj ⊨ none {
+        return
+    }
+
+    if ¬ same_phys_reg(ri, rj) then return
+
+    let reg_plan.LiveRange ∪ none ta ← truth.by_val.get(ai.val)
+    let reg_plan.LiveRange ∪ none tb ← truth.by_val.get(aj.val)
+
+    if ta ⊭ none and tb ⊭ none and reg_plan.live_ranges_overlap(ta, tb) {
+        emit(mut errors, RegVerifyErrorKind.LiveOverlapConflict, func_id, tb.def_block, -1, aj.origin, "live values v§{v1} [§{lo1}‥§{hi1}] and v§{v2} [§{lo2}‥§{hi2}] both assigned `§{reg}`"(v1: ai.val, lo1: ta.start_pos, hi1: ta.end_pos, v2: aj.val, lo2: tb.start_pos, hi2: tb.end_pos, reg: rj.name))
+    }
+}
+
+fn assigned_phys_reg(reg_plan.RegAssignment a) → reg_plan.PhysReg ∪ none {
+    match a.location {
+        case reg_plan.ValueLocation.Reg let reg then return reg
+        case reg_plan.ValueLocation.Spill let ?, ?, ? then return null
+    }
+}
+
+fn check_interference(signed func_id, reg_plan.RegPlan plan, TrueLiveness truth, mut list<RegVerifyError> errors) → void {
+    for exclusive plan.assignments.length() let i {
+        for range i + 1 ‥ plan.assignments.length() let j {
+            check_assignment_pair(func_id, truth, plan.assignments[i], plan.assignments[j], mut errors)
+        }
+    }
+}
+
+fn index_spill_requests(signed func_id, reg_plan.RegPlan plan, TrueLiveness truth, map<signed, reg_plan.RegAssignment> assign_by_val, mut list<RegVerifyError> errors) → map<signed, reg_plan.SpillRequest> {
+    mut map<signed, reg_plan.SpillRequest> req_by_val ← empty
+    mut map<signed, bool> seen_slots ← empty
+
+    for from plan.spill_requests let req {
+        if req.slot_index ≺ 0 or seen_slots.has(req.slot_index) {
+            emit(mut errors, RegVerifyErrorKind.InvalidSpill, func_id, -1, -1, req.origin, "invalid or duplicate spill slot index §{slot} for v§{val}"(slot: req.slot_index, val: req.val))
+        }
+        else {
+            seen_slots[req.slot_index] ← true
+        }
+
+        if req_by_val.has(req.val) {
+            emit(mut errors, RegVerifyErrorKind.InvalidSpill, func_id, -1, -1, req.origin, "duplicate spill request for v§"(req.val))
+            continue
+        }
+
+        req_by_val[req.val] ← req
+        check_one_spill_request(func_id, truth, assign_by_val, req, mut errors)
+    }
+
+    return req_by_val
+}
+
+fn check_one_spill_request(signed func_id, TrueLiveness truth, map<signed, reg_plan.RegAssignment> assign_by_val, reg_plan.SpillRequest req, mut list<RegVerifyError> errors) → void {
+    let reg_plan.LiveRange ∪ none tlr ← truth.by_val.get(req.val)
+
+    if tlr ⊨ none {
+        emit(mut errors, RegVerifyErrorKind.InvalidSpill, func_id, -1, -1, req.origin, "spill request references unknown or unreachable value v§"(req.val))
+        return
+    }
+
+    let signed min_bytes ← ir.scalar_ty_bytes(tlr.ty)
+
+    if req.ty ≢ tlr.ty or req.byte_size ≺ min_bytes or req.align_bytes ≺ min_bytes or ¬ profile.is_power_of_two(req.align_bytes) {
+        emit(mut errors, RegVerifyErrorKind.InvalidSpill, func_id, tlr.def_block, -1, req.origin, "invalid spill request layout for v§{val}: ty=§{ty}, bytes=§{bytes} (min §{min}), align=§{align}"(val: req.val, ty: ir.scalar_ty_name(req.ty), bytes: req.byte_size, min: min_bytes, align: req.align_bytes))
+    }
+
+    let reg_plan.RegAssignment ∪ none a ← assign_by_val.get(req.val)
+
+    if a ⊨ none or assigned_phys_reg(a) ⊭ none {
+        emit(mut errors, RegVerifyErrorKind.InvalidSpill, func_id, tlr.def_block, -1, req.origin, "spill request for v§ has no matching spill assignment"(req.val))
+    }
+}
+
+fn check_one_spill_assignment(signed func_id, reg_plan.LiveRange tlr, reg_plan.RegAssignment a, signed slot_index, signed byte_size, signed align_bytes, map<signed, reg_plan.SpillRequest> req_by_val, mut list<RegVerifyError> errors) → void {
+    let signed min_bytes ← ir.scalar_ty_bytes(tlr.ty)
+
+    if slot_index ≺ 0 or byte_size ≺ min_bytes or align_bytes ≺ min_bytes or ¬ profile.is_power_of_two(align_bytes) {
+        emit(mut errors, RegVerifyErrorKind.InvalidSpill, func_id, tlr.def_block, -1, a.origin, "invalid spill location for v§{val}: slot=§{slot}, bytes=§{bytes} (min §{min}), align=§{align}"(val: a.val, slot: slot_index, bytes: byte_size, min: min_bytes, align: align_bytes))
+    }
+
+    let reg_plan.SpillRequest ∪ none req ← req_by_val.get(a.val)
+
+    if req ⊨ none {
+        emit(mut errors, RegVerifyErrorKind.InvalidSpill, func_id, tlr.def_block, -1, a.origin, "spilled value v§ is missing a SpillRequest"(a.val))
+    }
+    elif req.slot_index ≢ slot_index or req.byte_size ≢ byte_size or req.align_bytes ≢ align_bytes {
+        emit(mut errors, RegVerifyErrorKind.InvalidSpill, func_id, tlr.def_block, -1, a.origin, "spill location for v§{val} does not match SpillRequest"(val: a.val))
+    }
+}
+
+fn check_spills(signed func_id, reg_plan.RegPlan plan, TrueLiveness truth, map<signed, reg_plan.RegAssignment> assign_by_val, mut list<RegVerifyError> errors) → void {
+    let map<signed, reg_plan.SpillRequest> req_by_val ← index_spill_requests(func_id, plan, truth, assign_by_val, mut errors)
+
+    for from plan.assignments let a {
+        let reg_plan.LiveRange ∪ none tlr ← truth.by_val.get(a.val)
+
+        if tlr ⊨ none then continue
+
+        match a.location {
+            case reg_plan.ValueLocation.Reg let ? {}
+            case reg_plan.ValueLocation.Spill let slot_index, byte_size, align_bytes then check_one_spill_assignment(func_id, tlr, a, slot_index, byte_size, align_bytes, req_by_val, mut errors)
+        }
+    }
+}
+
+@ public
+fn verify_reg_plan(reg_plan.RegPlan plan, ir.Func f, profile.TargetProfile p, signed profile_revision) → list<RegVerifyError> {
+    mut list<RegVerifyError> errors ← empty
+    let reg_plan.TargetRegBank ∪ none bank ← validate_boundary(plan, f, p, profile_revision, mut errors)
+
+    if bank ⊨ none then return errors
+
+    let TrueLiveness truth ← compute_true_liveness(f)
+    check_reserved_pool(f, bank, plan, mut errors)
+    check_plan_live_ranges(f, plan, truth, mut errors)
+    let map<signed, reg_plan.RegAssignment> assign_by_val ← check_assignments(f, bank, plan, truth, mut errors)
+    check_fixed_constraints(f.id, bank, plan, truth, assign_by_val, mut errors)
+    check_interference(f.id, plan, truth, mut errors)
+    check_spills(f.id, plan, truth, assign_by_val, mut errors)
+    return errors
+}
+
+@ public
+fn verify_reg_plan_proof(reg_plan.RegPlan plan, ir.Func f, profile.TargetProfile p, signed profile_revision) → VerifiedRegPlan ⇥ list<RegVerifyError> {
+    let list<RegVerifyError> errors ← verify_reg_plan(plan, f, p, profile_revision)
+    require errors.is_empty() throw errors
+    return VerifiedRegPlan { plan ← plan, verified_graph_revision ← f.revision, verified_target_id ← p.id, verified_profile_revision ← profile_revision }
+}
+
+@ public
+fn is_verified_reg_plan_current(VerifiedRegPlan proof, ir.Func current, profile.TargetProfile p, signed profile_revision) → bool {
+    if ¬ reg_plan.is_reg_plan_current(proof.plan, current, p, profile_revision) then return false
+
+    if proof.verified_graph_revision ≢ current.revision then return false
+
+    return proof.verified_target_id ≡ p.id and proof.verified_profile_revision ≡ profile_revision
+}
