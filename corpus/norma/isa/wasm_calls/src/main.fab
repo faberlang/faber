@@ -1,0 +1,361 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:isa/wasm_calls covering wasm32 call-plan lowering,
+# multi-result conventions, closure environments, function-table identities,
+# dynamic call_indirect trap expectations, and stale/native rejections.
+import from "norma:isa/calls"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_plan"
+import from "norma:isa/stack_validate"
+import from "norma:isa/validate"
+import from "norma:isa/wasm_calls"
+import from "norma:lir/types"
+
+fn mk_param(signed val, ir.ScalarTy ty, signed f, signed b) → ir.FuncParam {
+    return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }
+}
+
+fn mk_func(signed id, string name, signed rev, list<ir.FuncParam> params, list<ir.ScalarTy> rets) → ir.Func {
+    let ir.Origin orig ← ir.origin(id, 0, -1, 0)
+    let ir.Inst c ← ir.Inst { id ← 0, result ← 10, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 7 } }, origin ← orig }
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [c], term ← variant ir.Term.Return { values ← [10] }, term_origin ← orig }
+    return ir.Func { id ← id, name ← name, revision ← rev, params ← params, rets ← rets, entry_block ← 0, blocks ← [b0] }
+}
+
+fn mk_caller_func(signed id, string name, signed rev) → ir.Func {
+    let ir.Origin orig ← ir.origin(id, 0, -1, 0)
+    let ir.Inst c ← ir.Inst { id ← 0, result ← 10, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, origin ← orig }
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [c], term ← variant ir.Term.Return { values ← [10] }, term_origin ← orig }
+    return ir.Func { id ← id, name ← name, revision ← rev, params ← [mk_param(0, ir.ScalarTy.I64, id, 0), mk_param(1, ir.ScalarTy.I32, id, 0)], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0] }
+}
+
+fn mk_fixture_module() → ir.Module {
+    let ir.Func caller ← mk_caller_func(1, "caller", 2)
+    let ir.Func direct_fn ← mk_func(2, "add_pair", 1, [mk_param(0, ir.ScalarTy.I64, 2, 0), mk_param(1, ir.ScalarTy.I32, 2, 0)], [ir.ScalarTy.I64])
+    let ir.Func closure_mr ← mk_func(3, "closure_pair", 1, [mk_param(0, ir.ScalarTy.I32, 3, 0), mk_param(1, ir.ScalarTy.I32, 3, 0)], [ir.ScalarTy.I64, ir.ScalarTy.I32])
+    let ir.Func closure_out ← mk_func(4, "closure_out_pair", 1, [mk_param(0, ir.ScalarTy.I64, 4, 0), mk_param(1, ir.ScalarTy.I32, 4, 0)], [ir.ScalarTy.I64, ir.ScalarTy.I32])
+    return ir.Module { name ← "wasm_calls_proof", revision ← 1, functions ← [caller, direct_fn, closure_mr, closure_out], exports ← [] }
+}
+
+fn profile_without_multireturn() → profile.TargetProfile {
+    let _ base ← profile.wasm32()
+    return profile.TargetProfile { id ← "wasm32-no-mr", features ← [profile.Feature.Int64, profile.Feature.IntDiv, profile.Feature.Float32, profile.Feature.Float64] } from base
+}
+
+fn profile_without_int64() → profile.TargetProfile {
+    let _ base ← profile.wasm32()
+    return profile.TargetProfile { id ← "wasm32-no-i64", features ← [profile.Feature.IntDiv, profile.Feature.MultiReturn] } from base
+}
+
+fn invalid_wasm_profile() → profile.TargetProfile {
+    let _ base ← profile.wasm32()
+    return profile.TargetProfile { id ← "wasm32-bad", ptr_bytes ← 8 } from base
+}
+
+fn mk_sig(list<ir.ScalarTy> params, list<ir.ScalarTy> rets, types.CallConv cc) → calls.CallSig {
+    return calls.CallSig { params ← params, rets ← rets, cc ← cc }
+}
+
+fn mk_verified_stack_plan(ir.Func f, profile.TargetProfile p, signed prof_rev) → stack_validate.VerifiedFuncStackPlan {
+    do {
+        let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+        let stack_plan.FuncStackPlan sp ← stack_plan.plan_func(vf, p, prof_rev)
+        return stack_validate.verify_func_stack_plan_proof(sp, f, p, prof_rev)
+    }
+    catch err {
+        panic "expected valid stack plan proof"
+    }
+}
+
+fn mk_verified_call_plan(ir.Module m, ir.Func f, profile.TargetProfile p) → calls.VerifiedCallPlan {
+    let calls.CallSig direct_sig ← mk_sig([ir.ScalarTy.I64, ir.ScalarTy.I32], [ir.ScalarTy.I64], types.CallConv.FaberFast)
+    let calls.CallSig rt_sig ← mk_sig([ir.ScalarTy.I64], [ir.ScalarTy.I64], types.CallConv.PlatformC)
+    let calls.CallSig mr_sig ← mk_sig([ir.ScalarTy.I32], [ir.ScalarTy.I64, ir.ScalarTy.I32], types.CallConv.FaberFast)
+    let calls.CallSig out_sig ← mk_sig([ir.ScalarTy.I32], [ir.ScalarTy.I64, ir.ScalarTy.I32], types.CallConv.FaberFast)
+    let calls.RuntimeImportDecl rt ← calls.RuntimeImportDecl { symbol ← calls.SymbolIdentity { id ← 50, canonical_symbol ← "__faber_rt_alloc_v1", display_name ← "arena.alloc" }, namespace ← "faber.rt", sig ← rt_sig, needs_arena ← true, effects ← [calls.CallEffect.HostEffect], origin ← ir.origin(1, 0, 50, 0) }
+    let calls.RuntimeBinding bind ← calls.RuntimeBinding { namespace ← "faber.rt", canonical_symbol ← "__faber_rt_alloc_v1", sig ← rt_sig, provides_arena ← true }
+    let calls.CallSite s1 ← calls.CallSite { id ← 10, block_id ← 0, kind ← calls.CallKind.Direct, target_id ← 2, callee_val ← -1, sig ← direct_sig, arg_vals ← [0, 1], arg_tys ← [ir.ScalarTy.I64, ir.ScalarTy.I32], result_vals ← [2], result_tys ← [ir.ScalarTy.I64], effects ← [calls.CallEffect.Pure], origin ← ir.origin(1, 0, 10, 0) }
+    let calls.CallSite s2 ← calls.CallSite { id ← 11, block_id ← 0, kind ← calls.CallKind.RuntimeImport, target_id ← 50, callee_val ← -1, sig ← rt_sig, arg_vals ← [0], arg_tys ← [ir.ScalarTy.I64], result_vals ← [3], result_tys ← [ir.ScalarTy.I64], effects ← [calls.CallEffect.HostEffect], origin ← ir.origin(1, 0, 11, 0) }
+    let calls.CallSite s3 ← calls.CallSite { id ← 12, block_id ← 0, kind ← calls.CallKind.Indirect, target_id ← -1, callee_val ← 4, sig ← mr_sig, arg_vals ← [1], arg_tys ← [ir.ScalarTy.I32], result_vals ← [5, 6], result_tys ← [ir.ScalarTy.I64, ir.ScalarTy.I32], effects ← [calls.CallEffect.MayTrap], origin ← ir.origin(1, 0, 12, 0) }
+    let calls.CallSite s4 ← calls.CallSite { id ← 13, block_id ← 0, kind ← calls.CallKind.Indirect, target_id ← -1, callee_val ← 7, sig ← out_sig, arg_vals ← [1], arg_tys ← [ir.ScalarTy.I32], result_vals ← [8, 9], result_tys ← [ir.ScalarTy.I64, ir.ScalarTy.I32], effects ← [calls.CallEffect.MayTrap], origin ← ir.origin(1, 0, 13, 0) }
+    let calls.CallPlan plan ← calls.CallPlan { func_id ← f.id, func_revision ← f.revision, imports ← [rt], sites ← [s1, s2, s3, s4] }
+
+    do {
+        return calls.verify_call_plan_proof(plan, m, f, p, [bind])
+    }
+    catch errs {
+        panic "expected valid call plan proof: §"(calls.format_call_error(errs[0]))
+    }
+}
+
+fn mk_valid_wasm_plan(ir.Func f, profile.TargetProfile p, signed prof_rev) → wasm_calls.WasmCallPlan {
+    let wasm_calls.WasmFuncType t0 ← wasm_calls.WasmFuncType { type_index ← 0, param_tys ← [stack_plan.WasmValTy.I64, stack_plan.WasmValTy.I32], result_tys ← [stack_plan.WasmValTy.I64] }
+    let wasm_calls.WasmFuncType t1 ← wasm_calls.WasmFuncType { type_index ← 1, param_tys ← [stack_plan.WasmValTy.I64], result_tys ← [stack_plan.WasmValTy.I64] }
+    let wasm_calls.WasmFuncType t2 ← wasm_calls.WasmFuncType { type_index ← 2, param_tys ← [stack_plan.WasmValTy.I32, stack_plan.WasmValTy.I32], result_tys ← [stack_plan.WasmValTy.I64, stack_plan.WasmValTy.I32] }
+    let wasm_calls.WasmFuncType t3 ← wasm_calls.WasmFuncType { type_index ← 3, param_tys ← [stack_plan.WasmValTy.I64, stack_plan.WasmValTy.I32, stack_plan.WasmValTy.I32], result_tys ← empty }
+    let wasm_calls.WasmTableEntry e0 ← wasm_calls.WasmTableEntry { slot_index ← 0, func_id ← 3, type_index ← 2, origin ← ir.origin(1, 0, 20, 0) }
+    let wasm_calls.WasmTableEntry e1 ← wasm_calls.WasmTableEntry { slot_index ← 1, func_id ← 4, type_index ← 3, origin ← ir.origin(1, 0, 21, 0) }
+    let wasm_calls.WasmFuncTable tbl ← wasm_calls.WasmFuncTable { table_id ← 0, name ← "__indirect_function_table", min_size ← 4, max_size ← 16, entries ← [e0, e1] }
+    let wasm_calls.ClosureEnvSpec env_lin ← wasm_calls.ClosureEnvSpec { env_ty ← stack_plan.WasmValTy.I32, param_index ← 0, is_opaque_handle ← false }
+    let wasm_calls.ClosureEnvSpec env_op ← wasm_calls.ClosureEnvSpec { env_ty ← stack_plan.WasmValTy.I64, param_index ← 0, is_opaque_handle ← true }
+    let wasm_calls.IndirectTrapExpectation traps ← wasm_calls.strict_indirect_trap_expectation()
+    let wasm_calls.WasmCallSite w1 ← wasm_calls.WasmCallSite { id ← 100, isa_call_site_id ← 10, kind ← calls.CallKind.Direct, type_index ← 0, table_id ← null, callee_func_id ← 2, closure_env ← null, multi_result_mode ← wasm_calls.MultiResultMode.SingleOrVoid, param_tys ← [stack_plan.WasmValTy.I64, stack_plan.WasmValTy.I32], result_tys ← [stack_plan.WasmValTy.I64], trap_expectation ← null, origin ← ir.origin(1, 0, 10, 0) }
+    let wasm_calls.WasmCallSite w2 ← wasm_calls.WasmCallSite { id ← 101, isa_call_site_id ← 11, kind ← calls.CallKind.RuntimeImport, type_index ← 1, table_id ← null, callee_func_id ← null, closure_env ← null, multi_result_mode ← wasm_calls.MultiResultMode.SingleOrVoid, param_tys ← [stack_plan.WasmValTy.I64], result_tys ← [stack_plan.WasmValTy.I64], trap_expectation ← null, origin ← ir.origin(1, 0, 11, 0) }
+    let wasm_calls.WasmCallSite w3 ← wasm_calls.WasmCallSite { id ← 102, isa_call_site_id ← 12, kind ← calls.CallKind.Indirect, type_index ← 2, table_id ← 0, callee_func_id ← null, closure_env ← env_lin, multi_result_mode ← wasm_calls.MultiResultMode.DirectMultiValue, param_tys ← [stack_plan.WasmValTy.I32, stack_plan.WasmValTy.I32], result_tys ← [stack_plan.WasmValTy.I64, stack_plan.WasmValTy.I32], trap_expectation ← traps, origin ← ir.origin(1, 0, 12, 0) }
+    let wasm_calls.WasmCallSite w4 ← wasm_calls.WasmCallSite { id ← 103, isa_call_site_id ← 13, kind ← calls.CallKind.Indirect, type_index ← 3, table_id ← 0, callee_func_id ← null, closure_env ← env_op, multi_result_mode ← wasm_calls.MultiResultMode.OutParamPointer, param_tys ← [stack_plan.WasmValTy.I64, stack_plan.WasmValTy.I32, stack_plan.WasmValTy.I32], result_tys ← empty, trap_expectation ← traps, origin ← ir.origin(1, 0, 13, 0) }
+    return wasm_calls.WasmCallPlan { func_id ← f.id, func_revision ← f.revision, target_id ← p.id, profile_revision ← prof_rev, func_types ← [t0, t1, t2, t3], tables ← [tbl], sites ← [w1, w2, w3, w4] }
+}
+
+fn assert_has_error(wasm_calls.WasmCallPlan plan, calls.VerifiedCallPlan cp, stack_validate.VerifiedFuncStackPlan sp, ir.Module m, ir.Func f, profile.TargetProfile p, signed prof_rev, wasm_calls.WasmCallErrorKind want, string origin_sub) → void {
+    let list<wasm_calls.WasmCallError> errs ← wasm_calls.verify_wasm_call_plan(plan, cp, sp, m, f, p, prof_rev)
+    mut bool matched ← false
+
+    for from errs let e {
+        let string msg ← wasm_calls.format_error(e)
+
+        if e.kind ≡ want and msg.contains("[§]"(wasm_calls.error_kind_name(want))) and msg.contains(origin_sub) {
+            matched ← true
+        }
+    }
+
+    if ¬ matched {
+        let string first ← when errs.is_empty() then "no errors" else wasm_calls.format_error(errs[0])
+        panic "expected § with origin §, got: §"(wasm_calls.error_kind_name(want), origin_sub, first)
+    }
+
+    do {
+        let wasm_calls.VerifiedWasmCallPlan ? ← wasm_calls.verify_wasm_call_plan_proof(plan, cp, sp, m, f, p, prof_rev)
+        panic "expected proof wrapper to fail closed"
+    }
+    catch perrs {
+        assert ¬ perrs.is_empty()
+    }
+}
+
+fn replace_site(wasm_calls.WasmCallPlan plan, signed idx, wasm_calls.WasmCallSite next_site) → wasm_calls.WasmCallPlan {
+    mut list<wasm_calls.WasmCallSite> next ← copy plan.sites
+    next[idx] ← next_site
+    return wasm_calls.WasmCallPlan { sites ← next } from plan
+}
+
+fn assert_lower_err(calls.CallSig sig, profile.TargetProfile p, wasm_calls.MultiResultMode mode, wasm_calls.ClosureEnvSpec ∪ none env, ir.Origin orig, wasm_calls.WasmCallErrorKind want) → void {
+    do {
+        let wasm_calls.WasmFuncType ? ← wasm_calls.lower_call_sig_to_wasm(sig, p, mode, env, orig)
+        panic "expected lower_call_sig_to_wasm to throw §"(wasm_calls.error_kind_name(want))
+    }
+    catch err {
+        assert err.kind ≡ want
+        assert wasm_calls.format_error(err).contains(ir.format_origin(orig))
+    }
+}
+
+fn check_valid_lowering_and_plan() → void {
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let ir.Module m ← mk_fixture_module()
+    let ir.Func f ← m.functions[0]
+    let calls.CallSig pair_sig ← mk_sig([ir.ScalarTy.I32], [ir.ScalarTy.I64, ir.ScalarTy.I32], types.CallConv.FaberFast)
+    let calls.CallSig triple_sig ← mk_sig([ir.ScalarTy.I32], [ir.ScalarTy.I64, ir.ScalarTy.I32, ir.ScalarTy.I32], types.CallConv.FaberFast)
+    let wasm_calls.ClosureEnvSpec env_lin ← wasm_calls.ClosureEnvSpec { env_ty ← stack_plan.WasmValTy.I32, param_index ← 0, is_opaque_handle ← false }
+    let wasm_calls.ClosureEnvSpec env_op ← wasm_calls.ClosureEnvSpec { env_ty ← stack_plan.WasmValTy.I64, param_index ← 0, is_opaque_handle ← true }
+    let ir.Origin orig ← ir.origin(1, 0, 77, 0)
+    let list<stack_plan.WasmValTy> two_i32 ← [stack_plan.WasmValTy.I32, stack_plan.WasmValTy.I32]
+    let list<stack_plan.WasmValTy> i64_two_i32 ← [stack_plan.WasmValTy.I64, stack_plan.WasmValTy.I32, stack_plan.WasmValTy.I32]
+    let list<stack_plan.WasmValTy> i64_i32 ← [stack_plan.WasmValTy.I64, stack_plan.WasmValTy.I32]
+
+    do {
+        let wasm_calls.WasmFuncType ft_mr ← wasm_calls.lower_call_sig_to_wasm(pair_sig, wasm, wasm_calls.MultiResultMode.DirectMultiValue, env_lin, orig)
+        assert ft_mr.param_tys ≡ two_i32
+        assert ft_mr.result_tys ≡ i64_i32
+        let wasm_calls.WasmFuncType ft_out ← wasm_calls.lower_call_sig_to_wasm(pair_sig, profile_without_multireturn(), wasm_calls.MultiResultMode.OutParamPointer, null, orig)
+        assert ft_out.param_tys ≡ two_i32
+        assert ft_out.result_tys.is_empty()
+        let wasm_calls.WasmFuncType ft_triple ← wasm_calls.lower_call_sig_to_wasm(triple_sig, wasm, wasm_calls.MultiResultMode.OutParamPointer, env_op, orig)
+        assert ft_triple.param_tys ≡ i64_two_i32
+        assert ft_triple.result_tys.is_empty()
+    }
+    catch err {
+        panic "unexpected lowering error: §"(wasm_calls.format_error(err))
+    }
+
+    let calls.VerifiedCallPlan cp ← mk_verified_call_plan(m, f, wasm)
+    let stack_validate.VerifiedFuncStackPlan sp ← mk_verified_stack_plan(f, wasm, 1)
+    let wasm_calls.WasmCallPlan plan ← mk_valid_wasm_plan(f, wasm, 1)
+    assert wasm_calls.verify_wasm_call_plan(plan, cp, sp, m, f, wasm, 1).is_empty()
+
+    do {
+        let wasm_calls.VerifiedWasmCallPlan proof ← wasm_calls.verify_wasm_call_plan_proof(plan, cp, sp, m, f, wasm, 1)
+        assert wasm_calls.is_verified_wasm_call_plan_current(proof, f, wasm, 1)
+        assert ¬ wasm_calls.is_verified_wasm_call_plan_current(proof, ir.bump_func_revision(f), wasm, 1)
+        assert ¬ wasm_calls.is_verified_wasm_call_plan_current(proof, f, profile.aarch64_apple_darwin(), 1)
+        assert ¬ wasm_calls.is_verified_wasm_call_plan_current(proof, f, wasm, 2)
+    }
+    catch errs {
+        panic "expected proof success: §"(wasm_calls.format_error(errs[0]))
+    }
+}
+
+fn check_lowering_rejections() → void {
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let ir.Origin orig ← ir.origin(1, 0, 88, 0)
+    let calls.CallSig pair_sig ← mk_sig([ir.ScalarTy.I32], [ir.ScalarTy.I64, ir.ScalarTy.I32], types.CallConv.FaberFast)
+    let calls.CallSig triple_sig ← mk_sig([ir.ScalarTy.I32], [ir.ScalarTy.I64, ir.ScalarTy.I32, ir.ScalarTy.I32], types.CallConv.FaberFast)
+    let calls.CallSig c_multi ← mk_sig([ir.ScalarTy.I32], [ir.ScalarTy.I64, ir.ScalarTy.I32], types.CallConv.PlatformC)
+    let wasm_calls.ClosureEnvSpec bad_opaque ← wasm_calls.ClosureEnvSpec { env_ty ← stack_plan.WasmValTy.I32, param_index ← 0, is_opaque_handle ← true }
+    let wasm_calls.ClosureEnvSpec bad_linear ← wasm_calls.ClosureEnvSpec { env_ty ← stack_plan.WasmValTy.I64, param_index ← 0, is_opaque_handle ← false }
+    let wasm_calls.ClosureEnvSpec bad_idx ← wasm_calls.ClosureEnvSpec { env_ty ← stack_plan.WasmValTy.I32, param_index ← 5, is_opaque_handle ← false }
+    assert_lower_err(pair_sig, profile.aarch64_apple_darwin(), wasm_calls.MultiResultMode.DirectMultiValue, null, orig, wasm_calls.WasmCallErrorKind.NonStackProfile)
+    assert_lower_err(pair_sig, invalid_wasm_profile(), wasm_calls.MultiResultMode.DirectMultiValue, null, orig, wasm_calls.WasmCallErrorKind.InvalidProfile)
+    assert_lower_err(pair_sig, profile_without_int64(), wasm_calls.MultiResultMode.DirectMultiValue, null, orig, wasm_calls.WasmCallErrorKind.UnsupportedType)
+    assert_lower_err(pair_sig, wasm, wasm_calls.MultiResultMode.SingleOrVoid, null, orig, wasm_calls.WasmCallErrorKind.MultiResultViolation)
+    assert_lower_err(pair_sig, profile_without_multireturn(), wasm_calls.MultiResultMode.DirectMultiValue, null, orig, wasm_calls.WasmCallErrorKind.MultiResultViolation)
+    assert_lower_err(triple_sig, wasm, wasm_calls.MultiResultMode.DirectMultiValue, null, orig, wasm_calls.WasmCallErrorKind.MultiResultViolation)
+    assert_lower_err(c_multi, wasm, wasm_calls.MultiResultMode.DirectMultiValue, null, orig, wasm_calls.WasmCallErrorKind.MultiResultViolation)
+    assert_lower_err(pair_sig, wasm, wasm_calls.MultiResultMode.DirectMultiValue, bad_opaque, orig, wasm_calls.WasmCallErrorKind.ClosureEnvMismatch)
+    assert_lower_err(pair_sig, wasm, wasm_calls.MultiResultMode.DirectMultiValue, bad_linear, orig, wasm_calls.WasmCallErrorKind.ClosureEnvMismatch)
+    assert_lower_err(pair_sig, wasm, wasm_calls.MultiResultMode.DirectMultiValue, bad_idx, orig, wasm_calls.WasmCallErrorKind.ClosureEnvMismatch)
+}
+
+fn check_table_and_id_rejections() → void {
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let ir.Module m ← mk_fixture_module()
+    let ir.Func f ← m.functions[0]
+    let calls.VerifiedCallPlan cp ← mk_verified_call_plan(m, f, wasm)
+    let stack_validate.VerifiedFuncStackPlan sp ← mk_verified_stack_plan(f, wasm, 1)
+    let wasm_calls.WasmCallPlan base ← mk_valid_wasm_plan(f, wasm, 1)
+    let wasm_calls.WasmCallPlan bad_tbl_id ← replace_site(base, 2, wasm_calls.WasmCallSite { table_id ← 9 } from base.sites[2])
+    assert_has_error(bad_tbl_id, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.UnknownTable, "origin(1:0:12+0)")
+    let wasm_calls.WasmFuncTable orig_tbl ← base.tables[0]
+    let wasm_calls.WasmFuncTable wrong_entry_ty ← wasm_calls.WasmFuncTable { entries ← [wasm_calls.WasmTableEntry { type_index ← 0 } from orig_tbl.entries[0], orig_tbl.entries[1]] } from orig_tbl
+    assert_has_error(wasm_calls.WasmCallPlan { tables ← [wrong_entry_ty] } from base, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.TableIdentityMismatch, "origin(1:0:20+0)")
+    let wasm_calls.WasmFuncTable oob_slot ← wasm_calls.WasmFuncTable { entries ← [wasm_calls.WasmTableEntry { slot_index ← 4 } from orig_tbl.entries[0], orig_tbl.entries[1]] } from orig_tbl
+    assert_has_error(wasm_calls.WasmCallPlan { tables ← [oob_slot] } from base, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.TableIdentityMismatch, "origin(1:0:20+0)")
+    let wasm_calls.WasmFuncTable dup_slot ← wasm_calls.WasmFuncTable { entries ← [orig_tbl.entries[0], wasm_calls.WasmTableEntry { slot_index ← 0 } from orig_tbl.entries[1]] } from orig_tbl
+    assert_has_error(wasm_calls.WasmCallPlan { tables ← [dup_slot] } from base, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.TableIdentityMismatch, "origin(1:0:21+0)")
+    let wasm_calls.WasmFuncTable missing_fn ← wasm_calls.WasmFuncTable { entries ← [wasm_calls.WasmTableEntry { func_id ← 999 } from orig_tbl.entries[0], orig_tbl.entries[1]] } from orig_tbl
+    assert_has_error(wasm_calls.WasmCallPlan { tables ← [missing_fn] } from base, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.TableIdentityMismatch, "origin(1:0:20+0)")
+    let wasm_calls.WasmCallPlan dup_type ← wasm_calls.WasmCallPlan { func_types ← [base.func_types[0], base.func_types[0], base.func_types[1], base.func_types[2], base.func_types[3]] } from base
+    assert_has_error(dup_type, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.DuplicateId, "origin(1:0:-1+0)")
+    let wasm_calls.WasmCallPlan unk_type ← replace_site(base, 0, wasm_calls.WasmCallSite { type_index ← 99 } from base.sites[0])
+    assert_has_error(unk_type, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.UnknownTypeIndex, "origin(1:0:10+0)")
+}
+
+fn check_sig_env_trap_and_stale_rejections() → void {
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let ir.Module m ← mk_fixture_module()
+    let ir.Func f ← m.functions[0]
+    let calls.VerifiedCallPlan cp ← mk_verified_call_plan(m, f, wasm)
+    let stack_validate.VerifiedFuncStackPlan sp ← mk_verified_stack_plan(f, wasm, 1)
+    let wasm_calls.WasmCallPlan base ← mk_valid_wasm_plan(f, wasm, 1)
+    let wasm_calls.WasmCallPlan swapped_params ← replace_site(base, 0, wasm_calls.WasmCallSite { param_tys ← [stack_plan.WasmValTy.I32, stack_plan.WasmValTy.I64] } from base.sites[0])
+    assert_has_error(swapped_params, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.SignatureMismatch, "origin(1:0:10+0)")
+    let wasm_calls.WasmCallPlan swapped_res ← replace_site(base, 2, wasm_calls.WasmCallSite { result_tys ← [stack_plan.WasmValTy.I32, stack_plan.WasmValTy.I64] } from base.sites[2])
+    assert_has_error(swapped_res, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.ResultOrderMismatch, "origin(1:0:12+0)")
+    let wasm_calls.WasmCallPlan missing_env ← replace_site(base, 2, wasm_calls.WasmCallSite { param_tys ← [stack_plan.WasmValTy.I32] } from base.sites[2])
+    assert_has_error(missing_env, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.ClosureEnvMismatch, "origin(1:0:12+0)")
+    let wasm_calls.WasmCallPlan bad_env_ty ← replace_site(base, 2, wasm_calls.WasmCallSite { param_tys ← [stack_plan.WasmValTy.I64, stack_plan.WasmValTy.I32] } from base.sites[2])
+    assert_has_error(bad_env_ty, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.ClosureEnvMismatch, "origin(1:0:12+0)")
+    let wasm_calls.WasmCallPlan bad_out_ret ← replace_site(base, 3, wasm_calls.WasmCallSite { result_tys ← [stack_plan.WasmValTy.I32] } from base.sites[3])
+    assert_has_error(bad_out_ret, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.MultiResultViolation, "origin(1:0:13+0)")
+    let wasm_calls.IndirectTrapExpectation strict ← wasm_calls.strict_indirect_trap_expectation()
+    let wasm_calls.WasmCallPlan weak_oob ← replace_site(base, 2, wasm_calls.WasmCallSite { trap_expectation ← wasm_calls.IndirectTrapExpectation { trap_on_oob_index ← false } from strict } from base.sites[2])
+    assert_has_error(weak_oob, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.TrapExpectationViolation, "origin(1:0:12+0)")
+    let wasm_calls.WasmCallPlan weak_null ← replace_site(base, 2, wasm_calls.WasmCallSite { trap_expectation ← wasm_calls.IndirectTrapExpectation { trap_on_null_elem ← false } from strict } from base.sites[2])
+    assert_has_error(weak_null, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.TrapExpectationViolation, "origin(1:0:12+0)")
+    let wasm_calls.WasmCallPlan weak_sig ← replace_site(base, 2, wasm_calls.WasmCallSite { trap_expectation ← wasm_calls.IndirectTrapExpectation { trap_on_sig_mismatch ← false } from strict } from base.sites[2])
+    assert_has_error(weak_sig, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.TrapExpectationViolation, "origin(1:0:12+0)")
+    let wasm_calls.WasmCallPlan stale ← wasm_calls.WasmCallPlan { func_revision ← f.revision + 1 } from base
+    assert_has_error(stale, cp, sp, m, f, wasm, 1, wasm_calls.WasmCallErrorKind.StaleRevision, "origin(1:0:-1+0)")
+    assert_has_error(base, cp, sp, m, f, profile.aarch64_apple_darwin(), 1, wasm_calls.WasmCallErrorKind.NonStackProfile, "origin(1:0:-1+0)")
+    assert_has_error(base, cp, sp, m, f, profile.x86_64_unknown_linux_gnu(), 1, wasm_calls.WasmCallErrorKind.NonStackProfile, "origin(1:0:-1+0)")
+    assert_has_error(base, cp, sp, m, f, invalid_wasm_profile(), 1, wasm_calls.WasmCallErrorKind.InvalidProfile, "origin(1:0:-1+0)")
+    assert_has_error(base, cp, sp, m, f, profile_without_multireturn(), 1, wasm_calls.WasmCallErrorKind.MultiResultViolation, "origin(1:0:12+0)")
+}
+
+fn check_names_and_formatting() → void {
+    assert wasm_calls.multi_result_mode_name(wasm_calls.MultiResultMode.SingleOrVoid) ≡ "single-or-void"
+    assert wasm_calls.multi_result_mode_name(wasm_calls.MultiResultMode.DirectMultiValue) ≡ "direct-multi-value"
+    assert wasm_calls.multi_result_mode_name(wasm_calls.MultiResultMode.OutParamPointer) ≡ "out-param-pointer"
+    assert wasm_calls.error_kind_name(wasm_calls.WasmCallErrorKind.TrapExpectationViolation) ≡ "trap-expectation-violation"
+    assert wasm_calls.error_kind_name(wasm_calls.WasmCallErrorKind.ResultOrderMismatch) ≡ "result-order-mismatch"
+    assert wasm_calls.error_kind_name(wasm_calls.WasmCallErrorKind.ClosureEnvMismatch) ≡ "closure-env-mismatch"
+    let wasm_calls.WasmCallError err ← wasm_calls.WasmCallError { kind ← wasm_calls.WasmCallErrorKind.TableIdentityMismatch, func_id ← 1, site_id ← 12, origin ← ir.origin(1, 0, 12, 2), message ← "bad slot" }
+    assert wasm_calls.format_error(err) ≡ "wasm call error [table-identity-mismatch] fn1 site12 origin(1:0:12+2): bad slot"
+}
+
+main {
+    check_valid_lowering_and_plan()
+    check_lowering_rejections()
+    check_table_and_id_rejections()
+    check_sig_env_trap_and_stale_rejections()
+    check_names_and_formatting()
+}
+
++++ faber test
+import from "norma:isa/calls"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_plan"
+import from "norma:isa/stack_validate"
+import from "norma:isa/validate"
+import from "norma:isa/wasm_calls"
+import from "norma:lir/types"
+
+describe "norma:isa/wasm_calls" {
+    test "lowers direct multi-value and out-param-pointer signatures with closure env" {
+        let profile.TargetProfile wasm ← profile.wasm32()
+        let calls.CallSig sig ← calls.CallSig { params ← [ir.ScalarTy.I32], rets ← [ir.ScalarTy.I64, ir.ScalarTy.I32], cc ← types.CallConv.FaberFast }
+        let wasm_calls.ClosureEnvSpec env ← wasm_calls.ClosureEnvSpec { env_ty ← stack_plan.WasmValTy.I32, param_index ← 0, is_opaque_handle ← false }
+        let ir.Origin orig ← ir.origin(1, 0, 5, 0)
+
+        let list<stack_plan.WasmValTy> two_i32 ← [stack_plan.WasmValTy.I32, stack_plan.WasmValTy.I32]
+        let list<stack_plan.WasmValTy> three_i32 ← [stack_plan.WasmValTy.I32, stack_plan.WasmValTy.I32, stack_plan.WasmValTy.I32]
+        let list<stack_plan.WasmValTy> i64_i32 ← [stack_plan.WasmValTy.I64, stack_plan.WasmValTy.I32]
+
+        do {
+            let wasm_calls.WasmFuncType direct_ft ← wasm_calls.lower_call_sig_to_wasm(sig, wasm, wasm_calls.MultiResultMode.DirectMultiValue, env, orig)
+            assert direct_ft.param_tys ≡ two_i32
+            assert direct_ft.result_tys ≡ i64_i32
+            let wasm_calls.WasmFuncType out_ft ← wasm_calls.lower_call_sig_to_wasm(sig, wasm, wasm_calls.MultiResultMode.OutParamPointer, env, orig)
+            assert out_ft.param_tys ≡ three_i32
+            assert out_ft.result_tys.is_empty()
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "strict trap expectation requires all three call_indirect traps" {
+        let wasm_calls.IndirectTrapExpectation te ← wasm_calls.strict_indirect_trap_expectation()
+        assert te.trap_on_oob_index
+        assert te.trap_on_null_elem
+        assert te.trap_on_sig_mismatch
+    }
+
+    test "rejects stale revision and native profile with formatted origin" {
+        let ir.Origin orig ← ir.origin(1, 0, 0, 0)
+        let ir.Inst c ← ir.Inst { id ← 0, result ← 0, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, origin ← orig }
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [c], term ← variant ir.Term.Return { values ← [0] }, term_origin ← orig }
+        let ir.Func f ← ir.Func { id ← 1, name ← "f", revision ← 1, params ← [], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0] }
+        let ir.Module m ← ir.Module { name ← "m", revision ← 1, functions ← [f], exports ← [] }
+        let calls.CallPlan cp_raw ← calls.CallPlan { func_id ← 1, func_revision ← 1, imports ← empty, sites ← empty }
+        let wasm_calls.WasmCallPlan wp ← wasm_calls.WasmCallPlan { func_id ← 1, func_revision ← 9, target_id ← "wasm32", profile_revision ← 1, func_types ← empty, tables ← empty, sites ← empty }
+
+        do {
+            let calls.VerifiedCallPlan cp ← calls.verify_call_plan_proof(cp_raw, m, f, profile.wasm32(), empty)
+            let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+            let stack_plan.FuncStackPlan sp_raw ← stack_plan.plan_func(vf, profile.wasm32(), 1)
+            let stack_validate.VerifiedFuncStackPlan sp ← stack_validate.verify_func_stack_plan_proof(sp_raw, f, profile.wasm32(), 1)
+            let list<wasm_calls.WasmCallError> errs ← wasm_calls.verify_wasm_call_plan(wp, cp, sp, m, f, profile.aarch64_apple_darwin(), 1)
+            assert ¬ errs.is_empty()
+            assert wasm_calls.format_error(errs[0]).contains("origin(1:0:-1+0)")
+        }
+        catch err {
+            assert false
+        }
+    }
+}
+
++++ text stdout
