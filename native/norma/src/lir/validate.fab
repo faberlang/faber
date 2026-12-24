@@ -1472,3 +1472,79 @@ fn validate_proof(program.Program prog) → ValidatedLir ⇥ list<ValidationErro
 
     return ValidatedLir { program ← prog }
 }
+
++++ faber test
+import from "./decode" let decoder
+import from "./program" let program
+import from "./validate" let validator
+
+fn has_err(string doc, string expected) → bool {
+    do {
+        let program.Program p ← decoder.decode(doc)
+        let list<validator.ValidationError> errs ← validator.validate(p)
+
+        for from errs let e {
+            if validator.error_name(e) ≡ expected then return true
+        }
+
+        return false
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
+
+fn is_valid_doc(string doc) → bool {
+    do {
+        let program.Program p ← decoder.decode(doc)
+        return validator.validate(p).length() ≡ 0
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
+
+describe "LIR validator schema-1 invariants" {
+    test "section name validation on data and functions" {
+        let string ht ← "#true"
+        let list<string> valid ← [".isr_vector", ".ramfunc", ".rodata", "__DATA,__const", ".rdata$zzz"]
+
+        for from valid let sec {
+            let string ddoc ← «(lir (schema 1) (name "s") (data (obj data0 "d" (align 4) (readonly §) (section "§") (bytes 0))))»(ht, sec)
+            let string fdoc ← «(lir (schema 1) (name "s") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section "§") (block bb0 (ret)))))»(sec)
+            assert is_valid_doc(ddoc)
+            assert is_valid_doc(fdoc)
+        }
+
+        let list<string> invalid ← ["", " ", "\\t", ".a b", ".a\\nb", ".a\\n", ".a\\x00b", ".a\\x7fb", ".séct"]
+
+        for from invalid let sec {
+            let string ddoc ← «(lir (schema 1) (name "s") (data (obj data0 "d" (align 4) (readonly §) (section "§") (bytes 0))))»(ht, sec)
+            let string fdoc ← «(lir (schema 1) (name "s") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (section "§") (block bb0 (ret)))))»(sec)
+            assert has_err(ddoc, "invalid-section")
+            assert has_err(fdoc, "invalid-section")
+        }
+
+        let program.Program raw_lf ← program.Program { name ← "s", data ← [program.DataObject { id ← 0, name ← "d", align ← 1, readonly ← true, section ← ".a\n", bytes ← [] }], imports ← [], functions ← [], entries ← [] }
+        assert validator.validate(raw_lf).length() ≡ 1
+        assert validator.error_name(validator.validate(raw_lf)[0]) ≡ "invalid-section"
+
+        let program.Program raw_nul ← program.Program { name ← "s", data ← [program.DataObject { id ← 0, name ← "d", align ← 1, readonly ← true, section ← ".a\u{0}b", bytes ← [] }], imports ← [], functions ← [], entries ← [] }
+        assert validator.validate(raw_nul).length() ≡ 1
+        assert validator.error_name(validator.validate(raw_nul)[0]) ≡ "invalid-section"
+    }
+
+    test "alignment, CallConv, Switch, and Atomic validation" {
+        let string hn ← "#nil"
+        assert has_err(«(lir (schema 1) (name "a") (functions (fn fn0 "f" (sig (cc fast) (params ptr) (rets i32)) (block bb0 (params (v0 ptr)) (inst (res (v1 i32)) (load i32 v0 +0 (bytes 0))) (ret v1)))))», "invalid-mem-align")
+        assert has_err(«(lir (schema 1) (name "a") (functions (fn fn0 "f" (sig (cc fast) (params ptr) (rets i32)) (block bb0 (params (v0 ptr)) (inst (res (v1 i32)) (load i32 v0 +0 (volatile (bytes 3)))) (ret v1)))))», "invalid-mem-align")
+        assert has_err(«(lir (schema 1) (name "a") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (slots (slot s0 local (size 8) (align 0))) (block bb0 (ret)))))», "invalid-slot-align")
+        assert has_err(«(lir (schema 1) (name "c") (functions (fn fn0 "f" (sig (cc c) (params) (rets i32 i32)) (block bb0 (unreachable)))))», "too-many-returns")
+        assert has_err(«(lir (schema 1) (name "sw") (functions (fn fn0 "f" (sig (cc fast) (params f64) (rets)) (block bb0 (params (v0 f64)) (switch v0 (cases) (bb0 v0))))))», "type-mismatch")
+        assert has_err(«(lir (schema 1) (name "sw") (functions (fn fn0 "f" (sig (cc fast) (params i32) (rets)) (block bb0 (params (v0 i32)) (switch v0 (cases (+0 (bb1))) (bb1))) (block bb1 (params (v1 i32)) (ret)))))», "block-arg-mismatch")
+        assert has_err(«(lir (schema 1) (name "at") (functions (fn fn0 "f" (sig (cc fast) (params ptr f32) (rets f32)) (block bb0 (params (v0 ptr) (v1 f32)) (inst (res (v2 f32)) (atomic cmpxchg seq-cst v0 v1 v1)) (ret v2)))))», "type-mismatch")
+        assert has_err(«(lir (schema 1) (name "at") (functions (fn fn0 "f" (sig (cc fast) (params ptr) (rets i64)) (block bb0 (params (v0 ptr)) (inst (res (v1 i64)) (atomic load relaxed v0 v0 §)) (ret v1)))))»(hn), "type-mismatch")
+    }
+}

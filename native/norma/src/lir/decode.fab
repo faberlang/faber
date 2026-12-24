@@ -1469,6 +1469,12 @@ fn decode(string text) → program.Program ⇥ types.CodecError {
 
 +++ faber test
 import from "./decode" let decoder
+import from "./encode" let encoder
+import from "./ir" let ir
+import from "./program" let program
+import from "./types" let types
+import from "./validate" let validator
+
 fn accepts(string op, string term) → bool {
     let string doc ← «(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (inst (res (v0 i64)) §) §))))»(op, term)
 
@@ -1477,8 +1483,55 @@ fn accepts(string op, string term) → bool {
         return true
     }
     catch err {
-        let _ ignored ← err
+        let _ ? ← err
         return false
+    }
+}
+
+fn accepts_const(string ty, string lit) → bool {
+    let string doc ← «(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (inst (res (v0 §)) (const (§ §))) (ret)))))»(ty, ty, lit)
+
+    do {
+        let program.Program p ← decoder.decode(doc)
+        return validator.validate(p).length() ≡ 0
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
+
+fn roundtrip_valid(string doc) → program.Program {
+    do {
+        let program.Program p ← decoder.decode(doc)
+        assert validator.validate(p).length() ≡ 0
+        let string printed ← encoder.encode(p)
+        let program.Program again ← decoder.decode(printed)
+        assert encoder.encode(again) ≡ printed
+        let string compact ← encoder.encode_compact(p)
+        assert encoder.encode(decoder.decode(compact)) ≡ printed
+        return again
+    }
+    catch err {
+        panic "LIR roundtrip failed: " + types.format_codec_error(err)
+    }
+}
+
+fn roundtrip_canonical(string doc) → decoder.DecodedLir {
+    do {
+        let decoder.DecodedLir dec ← decoder.decode_with_header(doc)
+        assert dec.header.family ≡ types.WireFamily.Canonical
+        assert dec.header.version ≡ 1
+        assert validator.validate(dec.prog).length() ≡ 0
+        let string printed ← encoder.encode_canonical(dec.prog)
+        assert encoder.encode_canonical(decoder.decode(printed)) ≡ printed
+        let string compact ← encoder.encode_canonical_compact(dec.prog)
+        assert decoder.decode_header(compact).family ≡ types.WireFamily.Canonical
+        assert encoder.encode_canonical(decoder.decode(compact)) ≡ printed
+        return dec
+    }
+    catch err {
+        panic "canonical LIR roundtrip failed: " + types.format_codec_error(err)
     }
 }
 
@@ -1487,12 +1540,221 @@ describe "LIR decoder boundaries" {
         assert accepts("(const (i64 +9223372036854775807))", "(ret)")
         assert accepts("(const (i64 -9223372036854775808))", "(ret)")
         assert accepts("(const (i64 +00000000000000000001))", "(ret)")
-        assert ¬accepts("(const (i64 +9223372036854775808))", "(ret)")
-        assert ¬accepts("(const (i64 -9223372036854775809))", "(ret)")
-        assert ¬accepts("(const (i64 +12x))", "(ret)")
-        assert ¬accepts("(unknown v0)", "(ret)")
-        assert ¬accepts("(load)", "(ret)")
-        assert ¬accepts("(const (i64 +0))", "(unknown)")
-        assert ¬accepts("(const (i64 +0))", "(jmp)")
+        assert ¬ accepts("(const (i64 +9223372036854775808))", "(ret)")
+        assert ¬ accepts("(const (i64 -9223372036854775809))", "(ret)")
+        assert ¬ accepts("(const (i64 +12x))", "(ret)")
+        assert ¬ accepts("(unknown v0)", "(ret)")
+        assert ¬ accepts("(load)", "(ret)")
+        assert ¬ accepts("(const (i64 +0))", "(unknown)")
+        assert ¬ accepts("(const (i64 +0))", "(jmp)")
+    }
+
+    test "I128, F32, F64, and integer constant edge literals" {
+        assert accepts_const("i8", "-128")
+        assert accepts_const("i8", "+127")
+        assert ¬ accepts_const("i8", "-129")
+        assert ¬ accepts_const("i8", "+128")
+        assert accepts_const("i16", "-32768")
+        assert accepts_const("i16", "+32767")
+        assert ¬ accepts_const("i16", "+32768")
+        assert accepts_const("i32", "-2147483648")
+        assert accepts_const("i32", "+2147483647")
+        assert ¬ accepts_const("i32", "+2147483648")
+        assert accepts_const("i128", "170141183460469231731687303715884105727")
+        assert accepts_const("i128", "+170141183460469231731687303715884105727")
+        assert accepts_const("i128", "-170141183460469231731687303715884105728")
+        assert accepts_const("i128", "18446744073709551615")
+        assert accepts_const("i128", "18446744073709551616")
+        assert accepts_const("i128", "-0")
+        assert accepts_const("i128", "0")
+        assert ¬ accepts_const("i128", "170141183460469231731687303715884105728")
+        assert ¬ accepts_const("i128", "-170141183460469231731687303715884105729")
+        assert accepts_const("f32", "-0.0")
+        assert accepts_const("f32", "+inf.0")
+        assert accepts_const("f32", "-inf.0")
+        assert accepts_const("f32", "+nan.0")
+        assert accepts_const("f32", "+nan.0x7ff8000000000001")
+        assert accepts_const("f32", "3.4028235e38")
+        assert ¬ accepts_const("f32", "1.0e309")
+        assert ¬ accepts_const("f32", "+nan.0x7ff0000000000000")
+        assert accepts_const("f64", "-0.0")
+        assert accepts_const("f64", "+inf.0")
+        assert accepts_const("f64", "-inf.0")
+        assert accepts_const("f64", "+nan.0")
+        assert accepts_const("f64", "+nan.0x7ff8000000000001")
+        assert accepts_const("f64", "+nan.0xfff8000000000001")
+        assert accepts_const("f64", "1.7976931348623157e308")
+        assert accepts_const("f64", "5e-324")
+        assert accepts_const("f64", "1.")
+        assert accepts_const("f64", "1e+2")
+        assert ¬ accepts_const("f64", "1.0e309")
+        assert ¬ accepts_const("f64", "1")
+        assert ¬ accepts_const("f64", "nan")
+    }
+
+    test "schema-1 full field round-trip (sections, MemFlags, V128, atomics, rounding, switch, entries, traps)" {
+        let string ht ← "#true"
+        let string hf ← "#false"
+        let string hn ← "#nil"
+        let string doc ← «(lir (schema 1) (name "llvm_audit")
+  (data
+    (obj data0 "ro_vec" (align 16) (readonly §) (section ".isr_vector") (bytes 0 127 128 255))
+    (obj data1 "rw_plain" (align 8) (readonly §) (bytes)))
+  (imports
+    (import imp0 "faber_rt_v1_trap" (sig (cc c) (params ptr) (rets))))
+  (entries
+    (entry main "main" fn0)
+    (entry test "test" fn0)
+    (entry export "exp" fn1))
+  (functions
+    (fn fn0 "all_ops"
+      (sig (cc fast) (params i8 i16 i32 i64 i128 f32 f64 ptr v128.i8 v128.i16 v128.i32 v128.i64 v128.f32 v128.f64) (rets i64 i8))
+      (section ".ramfunc")
+      (slots
+        (slot s0 local (size 16) (align 16))
+        (slot s1 out-param (size 8) (align 8)))
+      (block bb0
+        (params (v0 i8) (v1 i16) (v2 i32) (v3 i64) (v4 i128) (v5 f32) (v6 f64) (v7 ptr)
+                (v8 v128.i8) (v9 v128.i16) (v10 v128.i32) (v11 v128.i64) (v12 v128.f32) (v13 v128.f64))
+        (inst (res (v14 i8)) (const (i8 -128)))
+        (inst (res (v15 i16)) (const (i16 +32767)))
+        (inst (res (v16 i32)) (const (i32 -2147483648)))
+        (inst (res (v17 i64)) (const (i64 +9223372036854775807)))
+        (inst (res (v18 i128)) (const (i128 -170141183460469231731687303715884105728)))
+        (inst (res (v19 f32)) (const (f32 -0.0)))
+        (inst (res (v20 f64)) (const (f64 +nan.0xfff8000000000001)))
+        (inst (res (v21 ptr)) (const (null-ptr)))
+        (inst (res (v22 i32)) (int add v2 v16))
+        (inst (res (v23 i32) (v24 i8)) (int.ovf sadd.ovf v2 v16))
+        (inst (res (v25 i32)) (int.sat uadd.sat v2 v16))
+        (inst (res (v26 f64)) (float fadd v6 v20))
+        (inst (res (v27 f64)) (fma v6 v20 v26))
+        (inst (res (v28 i32)) (bit xor v2 v16))
+        (inst (res (v29 i32)) (bitnot v2))
+        (inst (res (v30 i8)) (cmp slt v2 v16))
+        (inst (res (v31 i32)) (select v30 v2 v16))
+        (inst (res (v32 i32)) (convert (fptosi half-even) v6 i32))
+        (inst (res (v33 i32)) (convert (fptosi floor) v6 i32))
+        (inst (res (v34 i32)) (convert (fptosi ceil) v6 i32))
+        (inst (res (v35 i32)) (convert (fptosi trunc) v6 i32))
+        (inst (res (v36 i64)) (convert (fptoui half-even) v5 i64))
+        (inst (res (v37 i64)) (convert (fptoui floor) v5 i64))
+        (inst (res (v38 i64)) (convert (fptoui ceil) v5 i64))
+        (inst (res (v39 i64)) (convert (fptoui trunc) v5 i64))
+        (inst (res (v40 ptr)) (stack.addr s0))
+        (inst (res (v41 ptr)) (data.addr data0))
+        (inst (res (v42 ptr)) (func.addr fn1))
+        (inst (res (v43 ptr)) (ptr.add v40 v17))
+        (inst (res (v44 v128.i8)) (load v128.i8 v40 -2147483648 unaligned))
+        (inst (res (v45 v128.i16)) (load v128.i16 v40 +0 natural))
+        (inst (res (v46 v128.i32)) (load v128.i32 v40 +2147483647 (bytes 16)))
+        (inst (res (v47 v128.i64)) (load v128.i64 v40 +0 (volatile unaligned)))
+        (inst (res (v48 v128.f32)) (load v128.f32 v40 +0 (volatile natural)))
+        (inst (res (v49 v128.f64)) (load v128.f64 v40 +0 (volatile (bytes 16))))
+        (inst (res) (store v40 +0 v44 (volatile (bytes 16))))
+        (inst (res) (fence relaxed))
+        (inst (res) (fence acquire))
+        (inst (res) (fence release))
+        (inst (res) (fence acq-rel))
+        (inst (res) (fence seq-cst))
+        (inst (res) (memcpy v40 v41 v17))
+        (inst (res) (memzero v40 v17))
+        (inst (res (v50 i64)) (call fn1 v3))
+        (inst (res) (call.import imp0 v40))
+        (inst (res (v51 i64)) (call.indirect (sig (cc c) (params i64) (rets i64)) v42 v50))
+        (inst (res (v52 i64)) (atomic load relaxed v40 § §))
+        (inst (res) (atomic store release v40 v52 §))
+        (inst (res (v53 i64)) (atomic add acquire v40 v52 §))
+        (inst (res (v54 i64)) (atomic xchg acq-rel v40 v53 §))
+        (inst (res (v55 i64)) (atomic cmpxchg seq-cst v40 v54 v53))
+        (switch v55 (cases (-9223372036854775808 (bb1 v55)) (+0 (bb2 v55)) (+9223372036854775807 (bb3))) (bb4 v55)))
+      (block bb1 (params (v56 i64)) (jmp (bb4 v56)))
+      (block bb2 (hint cold) (params (v57 i64)) (inst (res (v58 i8)) (const (i8 +0))) (ret v57 v58))
+      (block bb3 (hint cold) (trap store-overflow 7))
+      (block bb4 (params (v59 i64)) (inst (res (v60 i8)) (const (i8 +1))) (ret v59 v60)))
+    (fn fn1 "c_leaf"
+      (sig (cc c) (params i64) (rets i64))
+      (block bb0 (params (v0 i64)) (ret v0)))))»(ht, hf, hn, hn, hn, hn, hn)
+        let program.Program p ← roundtrip_valid(doc)
+        assert (p.data[0].section ⁇ "") ≡ ".isr_vector"
+        assert p.data[0].readonly
+        assert p.data[0].align ≡ 16
+        assert p.data[0].bytes.length() ≡ 4
+        assert p.data[1].section ≡ null
+        assert ¬ p.data[1].readonly
+        assert (p.functions[0].section ⁇ "") ≡ ".ramfunc"
+        assert p.functions[0].slots[0].kind ≡ program.SlotKind.Local
+        assert p.functions[0].slots[1].kind ≡ program.SlotKind.OutParam
+        assert p.functions[0].blocks[2].hint ≡ ir.BlockHint.Cold
+        assert p.entries[0].kind ≡ program.EntryKind.Main
+        assert p.entries[1].kind ≡ program.EntryKind.Test
+        assert p.entries[2].kind ≡ program.EntryKind.Export
+        assert p.functions[0].sig.cc ≡ types.CallConv.FaberFast
+        assert p.functions[1].sig.cc ≡ types.CallConv.PlatformC
+    }
+
+    test "canonical (format 1) (requires (...)) round-trip with all 12 feature tags" {
+        let string hn ← "#nil"
+        let string doc ← «(lir (format 1)
+  (requires (atomics-v1 float-32-v1 float-64-v1 fma-v1 func-addr-v1 i128-arith-v1 int-64-v1 int-div-v1 mul-ovf-64-v1 multi-return-v1 saturating-arith-v1 simd-128-v1))
+  (name "canon_all")
+  (functions
+    (fn fn0 "f"
+      (sig (cc fast) (params ptr v128.f64) (rets i64 i8))
+      (section ".ramfunc")
+      (block bb0
+        (params (v0 ptr) (v1 v128.f64))
+        (inst (res (v2 i64)) (const (i64 +1)))
+        (inst (res (v3 i64) (v4 i8)) (int.ovf smul.ovf v2 v2))
+        (inst (res (v5 i64)) (int.sat sadd.sat v2 v2))
+        (inst (res (v6 i64)) (int sdiv.floor v2 v2))
+        (inst (res (v7 f32)) (const (f32 1.0)))
+        (inst (res (v8 f64)) (const (f64 2.0)))
+        (inst (res (v9 f64)) (fma v8 v8 v8))
+        (inst (res (v10 ptr)) (func.addr fn0))
+        (inst (res (v11 i128)) (const (i128 170141183460469231731687303715884105727)))
+        (inst (res (v12 i64)) (atomic load seq-cst v0 § §))
+        (ret v12 v4)))))»(hn, hn)
+        let decoder.DecodedLir dec ← roundtrip_canonical(doc)
+        assert dec.header.requires.length() ≡ 12
+        assert encoder.required_feature_tags(dec.prog) ≡ dec.header.requires
+        assert encoder.format_section_canonical(dec.prog).starts_with("+++ sexp lir\n")
+
+        do {
+            let types.LirHeader hdr ← decoder.decode_header(doc)
+            assert hdr.family ≡ types.WireFamily.Canonical
+            assert hdr.requires.length() ≡ 12
+            let decoder.DecodedLir bounded ← decoder.decode_bounded_with_header(doc ↦ list<b8>, types.default_limits())
+            assert bounded.header.requires.length() ≡ 12
+        }
+        catch err {
+            panic "canonical header decode failed: " + types.format_codec_error(err)
+        }
+    }
+
+    test "all 6 TrapKind terminators round-trip" {
+        let list<string> traps ← ["program-logic", "store-overflow", "div-by-zero", "index-oob", "conversion-failed", "unhandled-error"]
+
+        for from traps let t {
+            let string doc ← «(lir (schema 1) (name "t") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (hint cold) (trap § 42)))))»(t)
+            let program.Program p ← roundtrip_valid(doc)
+            assert p.functions[0].blocks[0].hint ≡ ir.BlockHint.Cold
+        }
+    }
+
+    test "all 5 AtomicOp x all 5 Ordering combinations round-trip" {
+        let list<string> ords ← ["relaxed", "acquire", "release", "acq-rel", "seq-cst"]
+        let string hn ← "#nil"
+
+        for from ords let ord {
+            let string doc ← «(lir (schema 1) (name "atom") (functions (fn fn0 "f" (sig (cc fast) (params ptr i64) (rets i64)) (block bb0 (params (v0 ptr) (v1 i64)) (inst (res (v2 i64)) (atomic load § v0 § §)) (inst (res) (atomic store § v0 v1 §)) (inst (res (v3 i64)) (atomic add § v0 v2 §)) (inst (res (v4 i64)) (atomic xchg § v0 v3 §)) (inst (res (v5 i64)) (atomic cmpxchg § v0 v4 v3)) (ret v5)))))»(ord, hn, hn, ord, hn, ord, hn, ord, hn, ord)
+            let program.Program p ← roundtrip_valid(doc)
+            assert p.functions[0].blocks[0].insts.length() ≡ 5
+        }
+    }
+
+    test "load and store reject out-of-range i32 offsets" {
+        assert ¬ accepts("(load i32 v0 -2147483649 natural)", "(ret)")
+        assert ¬ accepts("(load i32 v0 +2147483648 natural)", "(ret)")
     }
 }
