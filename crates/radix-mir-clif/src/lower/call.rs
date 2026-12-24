@@ -252,9 +252,7 @@ impl ModuleState<'_> {
         let function = self
             .input
             .program
-            .functions
-            .iter()
-            .find(|function| function.id == id)
+            .indexed_function(&self.function_index, id)
             .ok_or_else(|| Decline::new("unknown callee"))?;
         let signature = self.signature_for(function)?;
         let binding = self.input.structs.clif_bindings.get(&id);
@@ -469,9 +467,7 @@ impl FunctionLower<'_, '_> {
             .state
             .input
             .program
-            .functions
-            .iter()
-            .find(|function| function.id == id)
+            .indexed_function(&self.state.function_index, id)
             .ok_or_else(|| Decline::new("unknown callee"))?;
         if function.error_ty.is_some() {
             return Err(Decline::new("failable call outside a try"));
