@@ -113,6 +113,7 @@ class WasmEmitter {
         self.err_issue ← graph.err_issue
         self.err_shape ← graph.err_shape
         self.err_msg ← graph.err_msg
+
         if ¬self.has_err() then self.select_unit(0)
     }
 
