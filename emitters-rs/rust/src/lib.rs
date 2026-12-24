@@ -192,3 +192,6 @@ pub const NORMA_INPUTS: &str = env!("FABER_NORMA_INPUTS");
 /// Stage 1 can regenerate a stale local artifact, but Stage 2 must not use it.
 #[doc(hidden)]
 pub const STALE_NORMA: bool = option_env!("FABER_STALE_NORMA").is_some();
+
+#[cfg(test)]
+mod loop_owned_arg_test;

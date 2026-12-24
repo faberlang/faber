@@ -3213,6 +3213,20 @@ fn generate_borrowed_array_for_expr_with_emitter(
     let previous_borrowed = emitter
         .codegen
         .replace_loop_binder_borrowed(binding, borrow_item || borrow_mut_item);
+    let movable_arg = if catch.is_none()
+        && !indexed_alias
+        && walk != ArrayWalk::Owned
+        && !borrow_item
+        && !borrow_mut_item
+        && !mutable_binder
+    {
+        single_loop_binder_call_arg(binding, block)
+    } else {
+        None
+    };
+    if let Some(id) = movable_arg {
+        codegen.movable_loop_args.borrow_mut().insert(id);
+    }
     if rebind {
         codegen.mutable_item_binders.borrow_mut().insert(binding);
     }
@@ -3236,6 +3250,9 @@ fn generate_borrowed_array_for_expr_with_emitter(
         }
         emit_iteration_body(&mut inner_emitter, block, catch, policy, &mut block_result);
     });
+    if let Some(id) = movable_arg {
+        codegen.movable_loop_args.borrow_mut().remove(&id);
+    }
     if rebind {
         emitter
             .codegen
@@ -3249,6 +3266,42 @@ fn generate_borrowed_array_for_expr_with_emitter(
     block_result?;
     emitter.writer.write("}");
     Ok(())
+}
+
+// Restrict the move to a direct, once-per-iteration call statement. A call
+// nested in another loop or closure could consume the same local repeatedly.
+fn single_loop_binder_call_arg(binding: DefId, block: &HirBlock) -> Option<radix_hir::HirId> {
+    struct Uses {
+        binding: DefId,
+        count: usize,
+    }
+    impl radix_hir::visit::HirVisitor for Uses {
+        fn visit_expr(&mut self, expr: &HirExpression) {
+            if matches!(expr.kind, HirExpressionKind::Path(id) if id == self.binding) {
+                self.count += 1;
+            }
+            radix_hir::visit::walk_expr(self, expr);
+        }
+    }
+    let mut uses = Uses { binding, count: 0 };
+    radix_hir::visit::HirVisitor::visit_block(&mut uses, block);
+    if uses.count != 1 {
+        return None;
+    }
+    block.statements.iter().find_map(|stmt| {
+        let HirStatementKind::Expr(HirExpression {
+            kind: HirExpressionKind::Call(_, _, args, _),
+            ..
+        }) = &stmt.kind
+        else {
+            return None;
+        };
+        args.iter().find_map(|arg| {
+            (arg.marker.is_none()
+                && matches!(arg.expr.kind, HirExpressionKind::Path(id) if id == binding))
+            .then_some(arg.expr.id)
+        })
+    })
 }
 
 /// Borrow a list element only when the loop body uses its binder through
