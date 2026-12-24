@@ -1,0 +1,317 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:isa/wide constraints, verification, lowering, and inf semantics.
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/wide"
+import from "norma:lir/types"
+
+fn i128_min() → inf {
+    return -170141183460469231731687303715884105728
+}
+
+fn i128_max() → inf {
+    return 170141183460469231731687303715884105727
+}
+
+fn target_profiles() → list<profile.TargetProfile> {
+    return [profile.aarch64_apple_darwin(), profile.aarch64_unknown_linux_gnu(), profile.x86_64_unknown_linux_gnu(), profile.x86_64_pc_windows_msvc(), profile.wasm32()]
+}
+
+fn all_wide_ops() → list<wide.WideOp> {
+    return [variant wide.WideOp.Const { value ← 18446744073709551619 }, variant wide.WideOp.Int { op ← ir.IntBinOp.Add }, variant wide.WideOp.Int { op ← ir.IntBinOp.Sub }, variant wide.WideOp.Int { op ← ir.IntBinOp.Mul }, variant wide.WideOp.Int { op ← ir.IntBinOp.SDivFloor }, variant wide.WideOp.Int { op ← ir.IntBinOp.SRemFloor }, variant wide.WideOp.Int { op ← ir.IntBinOp.UDiv }, variant wide.WideOp.Int { op ← ir.IntBinOp.URem }, variant wide.WideOp.IntOvf { op ← wide.WideOvfOp.SAdd }, variant wide.WideOp.IntOvf { op ← wide.WideOvfOp.SSub }, variant wide.WideOp.IntOvf { op ← wide.WideOvfOp.SMul }, variant wide.WideOp.IntOvf { op ← wide.WideOvfOp.UAdd }, variant wide.WideOp.IntOvf { op ← wide.WideOvfOp.USub }, variant wide.WideOp.IntOvf { op ← wide.WideOvfOp.UMul }, variant wide.WideOp.IntSat { op ← wide.WideSatOp.SAdd }, variant wide.WideOp.IntSat { op ← wide.WideSatOp.SSub }, variant wide.WideOp.IntSat { op ← wide.WideSatOp.UAdd }, variant wide.WideOp.IntSat { op ← wide.WideSatOp.USub }, variant wide.WideOp.Bit { op ← ir.BitOp.And }, variant wide.WideOp.Bit { op ← ir.BitOp.Or }, variant wide.WideOp.Bit { op ← ir.BitOp.Xor }, variant wide.WideOp.Bit { op ← ir.BitOp.Shl }, variant wide.WideOp.Bit { op ← ir.BitOp.LShr }, variant wide.WideOp.Bit { op ← ir.BitOp.AShr }, variant wide.WideOp.BitNot, variant wide.WideOp.Cmp { op ← ir.CmpOp.Eq }, variant wide.WideOp.Cmp { op ← ir.CmpOp.Ne }, variant wide.WideOp.Cmp { op ← ir.CmpOp.SLt }, variant wide.WideOp.Cmp { op ← ir.CmpOp.SLe }, variant wide.WideOp.Cmp { op ← ir.CmpOp.SGt }, variant wide.WideOp.Cmp { op ← ir.CmpOp.SGe }, variant wide.WideOp.Cmp { op ← ir.CmpOp.ULt }, variant wide.WideOp.Cmp { op ← ir.CmpOp.ULe }, variant wide.WideOp.Cmp { op ← ir.CmpOp.UGt }, variant wide.WideOp.Cmp { op ← ir.CmpOp.UGe }, variant wide.WideOp.Convert { op ← wide.WideConvertOp.SExt, src_ty ← variant types.Ty.I64, dst_ty ← variant types.Ty.I128, rounding ← null }, variant wide.WideOp.Convert { op ← wide.WideConvertOp.ZExt, src_ty ← variant types.Ty.I64, dst_ty ← variant types.Ty.I128, rounding ← null }, variant wide.WideOp.Convert { op ← wide.WideConvertOp.Trunc, src_ty ← variant types.Ty.I128, dst_ty ← variant types.Ty.I64, rounding ← null }, variant wide.WideOp.Convert { op ← wide.WideConvertOp.SiToFp, src_ty ← variant types.Ty.I128, dst_ty ← variant types.Ty.F32, rounding ← null }, variant wide.WideOp.Convert { op ← wide.WideConvertOp.SiToFp, src_ty ← variant types.Ty.I128, dst_ty ← variant types.Ty.F64, rounding ← null }, variant wide.WideOp.Convert { op ← wide.WideConvertOp.UiToFp, src_ty ← variant types.Ty.I128, dst_ty ← variant types.Ty.F32, rounding ← null }, variant wide.WideOp.Convert { op ← wide.WideConvertOp.UiToFp, src_ty ← variant types.Ty.I128, dst_ty ← variant types.Ty.F64, rounding ← null }, variant wide.WideOp.Convert { op ← wide.WideConvertOp.FpToSi, src_ty ← variant types.Ty.F64, dst_ty ← variant types.Ty.I128, rounding ← types.RoundingMode.HalfEven }, variant wide.WideOp.Convert { op ← wide.WideConvertOp.FpToSi, src_ty ← variant types.Ty.F64, dst_ty ← variant types.Ty.I128, rounding ← types.RoundingMode.Floor }, variant wide.WideOp.Convert { op ← wide.WideConvertOp.FpToSi, src_ty ← variant types.Ty.F64, dst_ty ← variant types.Ty.I128, rounding ← types.RoundingMode.Ceil }, variant wide.WideOp.Convert { op ← wide.WideConvertOp.FpToSi, src_ty ← variant types.Ty.F64, dst_ty ← variant types.Ty.I128, rounding ← types.RoundingMode.Trunc }, variant wide.WideOp.Convert { op ← wide.WideConvertOp.FpToUi, src_ty ← variant types.Ty.F64, dst_ty ← variant types.Ty.I128, rounding ← types.RoundingMode.HalfEven }, variant wide.WideOp.Select, variant wide.WideOp.LoopArg, variant wide.WideOp.SpillArg { prior_scalar_args ← 7 }]
+}
+
+fn rounding_for_op(wide.WideOp op) → types.RoundingMode ∪ none {
+    match op {
+        case wide.WideOp.Convert let ?, ?, ?, rounding then return rounding
+        case _ then return null
+    }
+}
+
+fn assert_has_error(list<wide.WideError> errs, wide.WideErrorKind want_kind, signed want_cid, ir.Origin want_orig) → void {
+    mut bool found ← false
+
+    for from errs let err {
+        if err.kind ≡ want_kind {
+            assert err.constraint_id ≡ want_cid
+            let string formatted ← wide.format_wide_error(err)
+            assert formatted.contains("[§]"(wide.wide_error_kind_name(want_kind)))
+            assert formatted.contains("c§"(want_cid))
+            assert formatted.contains("origin(§)"(ir.format_origin(want_orig)))
+            found ← true
+        }
+    }
+
+    assert found
+}
+
+fn check_valid_matrix() → void {
+    let list<wide.WideOp> ops ← all_wide_ops()
+
+    for from target_profiles() let prof {
+        for from ops at [i] let op {
+            let ir.Origin orig ← ir.origin(1, 0, i, 0)
+            let wide.WideConstraint c ← wide.build_constraint(i, orig, prof, op, rounding_for_op(op))
+            assert wide.verify_wide_constraint(c, prof).is_empty()
+
+            do {
+                let wide.VerifiedWideConstraint proof ← wide.verify_wide_constraint_proof(c, prof)
+                assert proof.profile_id ≡ prof.id
+                let string mode ← wide.lowering_mode_name(proof.lowering_mode)
+                assert mode ∈ ["native-pair", "stack-pair", "runtime-helper"]
+            }
+            catch errs {
+                assert errs.length() ≺ 0
+            }
+        }
+    }
+
+    assert wide.op_name(variant wide.WideOp.IntOvf { op ← wide.WideOvfOp.SAdd }) ≡ "sadd.ovf"
+    assert wide.ovf_op_name(wide.WideOvfOp.UMul) ≡ "umul.ovf"
+    assert wide.sat_op_name(wide.WideSatOp.SSub) ≡ "ssub.sat"
+    assert wide.convert_op_name(wide.WideConvertOp.FpToSi) ≡ "fptosi"
+    assert wide.signedness_name(wide.op_signedness(variant wide.WideOp.Bit { op ← ir.BitOp.AShr })) ≡ "signed"
+    assert wide.carry_mode_name(wide.op_carry_mode(variant wide.WideOp.Int { op ← ir.IntBinOp.Add })) ≡ "add-carry"
+    assert wide.op_trap_rules(variant wide.WideOp.Int { op ← ir.IntBinOp.SDivFloor }).length() ≡ 2
+    assert wide.op_trap_rules(variant wide.WideOp.Int { op ← ir.IntBinOp.SRemFloor }).length() ≡ 1
+    assert wide.op_needs_out_slot(profile.aarch64_apple_darwin(), variant wide.WideOp.IntOvf { op ← wide.WideOvfOp.SAdd })
+    assert wide.op_needs_out_slot(profile.wasm32(), variant wide.WideOp.IntOvf { op ← wide.WideOvfOp.UAdd })
+    assert ¬ wide.op_needs_out_slot(profile.wasm32(), variant wide.WideOp.Int { op ← ir.IntBinOp.Add })
+}
+
+fn check_lowering_matrix() → void {
+    let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile linux_x64 ← profile.x86_64_unknown_linux_gnu()
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let wide.WideOp add_op ← variant wide.WideOp.Int { op ← ir.IntBinOp.Add }
+    let wide.WideOp div_op ← variant wide.WideOp.Int { op ← ir.IntBinOp.SDivFloor }
+    let wide.WideOp mul_ovf ← variant wide.WideOp.IntOvf { op ← wide.WideOvfOp.SMul }
+    let wide.WideOp sitofp_op ← variant wide.WideOp.Convert { op ← wide.WideConvertOp.SiToFp, src_ty ← variant types.Ty.I128, dst_ty ← variant types.Ty.F64, rounding ← null }
+    let wide.WideOp sel_op ← variant wide.WideOp.Select
+    assert wide.classify_wide_op(mac, add_op) ≡ wide.WideLoweringMode.NativePair
+    assert wide.classify_wide_op(linux_x64, add_op) ≡ wide.WideLoweringMode.NativePair
+    assert wide.classify_wide_op(wasm, add_op) ≡ wide.WideLoweringMode.StackPair
+    assert wide.classify_wide_op(mac, div_op) ≡ wide.WideLoweringMode.RuntimeHelper
+    assert wide.classify_wide_op(wasm, div_op) ≡ wide.WideLoweringMode.RuntimeHelper
+    assert wide.classify_wide_op(mac, sitofp_op) ≡ wide.WideLoweringMode.RuntimeHelper
+    assert wide.classify_wide_op(wasm, sitofp_op) ≡ wide.WideLoweringMode.RuntimeHelper
+    let profile.TargetProfile no_mul_ovf ← profile.TargetProfile { id ← "no-mul-ovf", features ← [profile.Feature.Int64, profile.Feature.I128Arith] } from mac
+    assert wide.classify_wide_op(no_mul_ovf, mul_ovf) ≡ wide.WideLoweringMode.RuntimeHelper
+    let profile.TargetProfile no_i64 ← profile.TargetProfile { id ← "no-i64", features ← [] } from mac
+    assert wide.classify_wide_op(no_i64, add_op) ≡ wide.WideLoweringMode.Refused
+    let profile.TargetProfile no_sel ← profile.TargetProfile { id ← "no-sel", has_select ← false } from mac
+    assert wide.classify_wide_op(no_sel, sel_op) ≡ wide.WideLoweringMode.Refused
+    let profile.TargetProfile no_fp ← profile.TargetProfile { id ← "no-fp", features ← [profile.Feature.Int64] } from mac
+    assert wide.classify_wide_op(no_fp, sitofp_op) ≡ wide.WideLoweringMode.Refused
+    let ir.Origin orig ← ir.origin(2, 0, 0, 0)
+    let wide.WideConstraint refused_c ← wide.build_constraint(60, orig, no_fp, sitofp_op, null)
+    assert_has_error(wide.verify_wide_constraint(refused_c, no_fp), wide.WideErrorKind.UnsupportedTargetFeature, 60, orig)
+    mut bool proof_rejected ← false
+
+    do {
+        let _ unused ← wide.verify_wide_constraint_proof(refused_c, no_fp)
+        assert unused.profile_id ≡ ""
+    }
+    catch errs {
+        proof_rejected ← ¬ errs.is_empty()
+    }
+
+    assert proof_rejected
+}
+
+fn check_reject_swapped_and_truncated() → void {
+    let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+    let ir.Origin orig ← ir.origin(7, 2, 11, 3)
+    let wide.WideConstraint base ← wide.build_constraint(42, orig, mac, variant wide.WideOp.Int { op ← ir.IntBinOp.Add }, null)
+    let wide.WideValueSpec swapped_spec ← wide.WideValueSpec { order ← wide.limb_order_for(profile.Endian.Big), limbs ← wide.expected_limbs(profile.Endian.Big) } from wide.i128_spec(mac, wide.Signedness.Signless)
+    let wide.WideConstraint swapped ← wide.WideConstraint { wide_result ← swapped_spec } from base
+    assert_has_error(wide.verify_wide_constraint(swapped, mac), wide.WideErrorKind.LimbOrderMismatch, 42, orig)
+    let wide.WideConstraint no_carry ← wide.WideConstraint { carry_connected ← false } from base
+    assert_has_error(wide.verify_wide_constraint(no_carry, mac), wide.WideErrorKind.MissingCarryChain, 42, orig)
+    let wide.WideValueSpec trunc_spec ← wide.WideValueSpec { total_bits ← 64, limb_bits ← 32 } from wide.i128_spec(mac, wide.Signedness.Signless)
+    let wide.WideConstraint truncated ← wide.WideConstraint { wide_result ← trunc_spec } from base
+    assert_has_error(wide.verify_wide_constraint(truncated, mac), wide.WideErrorKind.TruncatedWidth, 42, orig)
+    let wide.WideValueSpec one_limb ← wide.WideValueSpec { limbs ← [wide.LimbRole.Low] } from wide.i128_spec(mac, wide.Signedness.Signless)
+    let wide.WideConstraint bad_limbs ← wide.WideConstraint { wide_result ← one_limb } from base
+    assert_has_error(wide.verify_wide_constraint(bad_limbs, mac), wide.WideErrorKind.InvalidLimbCount, 42, orig)
+    let wide.WideConstraint bad_carry_bit ← wide.WideConstraint { carry_connected ← true } from wide.build_constraint(43, orig, mac, variant wide.WideOp.BitNot, null)
+    assert_has_error(wide.verify_wide_constraint(bad_carry_bit, mac), wide.WideErrorKind.UnexpectedCarryFlag, 43, orig)
+}
+
+fn check_reject_flags_traps_and_converts() → void {
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let ir.Origin orig ← ir.origin(9, 1, 4, 2)
+    let wide.WideConstraint ovf_c ← wide.build_constraint(50, orig, wasm, variant wide.WideOp.IntOvf { op ← wide.WideOvfOp.SAdd }, null)
+    assert_has_error(wide.verify_wide_constraint(wide.WideConstraint { overflow_flag_ty ← null } from ovf_c, wasm), wide.WideErrorKind.MissingOverflowFlag, 50, orig)
+    let wide.WideConstraint sat_c ← wide.build_constraint(51, orig, wasm, variant wide.WideOp.IntSat { op ← wide.WideSatOp.UAdd }, null)
+    assert_has_error(wide.verify_wide_constraint(wide.WideConstraint { saturating ← false } from sat_c, wasm), wide.WideErrorKind.SaturationMismatch, 51, orig)
+    assert_has_error(wide.verify_wide_constraint(wide.WideConstraint { overflow_flag_ty ← variant types.Ty.I8 } from sat_c, wasm), wide.WideErrorKind.UnexpectedOverflowFlag, 51, orig)
+    let wide.WideConstraint div_c ← wide.build_constraint(52, orig, wasm, variant wide.WideOp.Int { op ← ir.IntBinOp.SDivFloor }, null)
+    assert_has_error(wide.verify_wide_constraint(wide.WideConstraint { trap_rules ← [] } from div_c, wasm), wide.WideErrorKind.MissingTrapRule, 52, orig)
+    assert_has_error(wide.verify_wide_constraint(wide.WideConstraint { signedness ← wide.Signedness.Unsigned } from div_c, wasm), wide.WideErrorKind.SignednessMismatch, 52, orig)
+    let wide.WideConstraint fptosi_c ← wide.build_constraint(53, orig, wasm, variant wide.WideOp.Convert { op ← wide.WideConvertOp.FpToSi, src_ty ← variant types.Ty.F64, dst_ty ← variant types.Ty.I128, rounding ← null }, null)
+    assert_has_error(wide.verify_wide_constraint(fptosi_c, wasm), wide.WideErrorKind.MissingRoundingMode, 53, orig)
+    let wide.WideConstraint round_mismatch ← wide.build_constraint(58, orig, wasm, variant wide.WideOp.Convert { op ← wide.WideConvertOp.FpToSi, src_ty ← variant types.Ty.F64, dst_ty ← variant types.Ty.I128, rounding ← types.RoundingMode.Floor }, types.RoundingMode.Ceil)
+    assert_has_error(wide.verify_wide_constraint(round_mismatch, wasm), wide.WideErrorKind.MissingRoundingMode, 58, orig)
+    let wide.WideConstraint bad_spec_sign ← wide.WideConstraint { wide_result ← wide.i128_spec(wasm, wide.Signedness.Unsigned) } from div_c
+    assert_has_error(wide.verify_wide_constraint(bad_spec_sign, wasm), wide.WideErrorKind.SignednessMismatch, 52, orig)
+    let wide.WideConstraint bad_conv ← wide.build_constraint(54, orig, wasm, variant wide.WideOp.Convert { op ← wide.WideConvertOp.SExt, src_ty ← variant types.Ty.I128, dst_ty ← variant types.Ty.I128, rounding ← null }, null)
+    assert_has_error(wide.verify_wide_constraint(bad_conv, wasm), wide.WideErrorKind.InvalidConvertShape, 54, orig)
+    let wide.WideConstraint cmp_c ← wide.build_constraint(55, orig, wasm, variant wide.WideOp.Cmp { op ← ir.CmpOp.SLt }, null)
+    assert_has_error(wide.verify_wide_constraint(wide.WideConstraint { scalar_result_ty ← variant types.Ty.I64 } from cmp_c, wasm), wide.WideErrorKind.InvalidResultShape, 55, orig)
+    let ir.Origin bad_orig ← ir.origin(-1, 0, 0, 0)
+    assert_has_error(wide.verify_wide_constraint(wide.build_constraint(56, bad_orig, wasm, variant wide.WideOp.Select, null), wasm), wide.WideErrorKind.InvalidOrigin, 56, bad_orig)
+    let profile.TargetProfile bad_prof ← profile.TargetProfile { exec_model ← profile.ExecModel.Register } from wasm
+    assert_has_error(wide.verify_wide_constraint(wide.build_constraint(57, orig, bad_prof, variant wide.WideOp.Select, null), bad_prof), wide.WideErrorKind.InvalidProfile, 57, orig)
+}
+
+fn check_limbs_and_control_vectors() → void {
+    let ir.Origin orig ← ir.origin(3, 0, 0, 0)
+    let list<inf> samples ← [0, 1, -1, 18446744073709551615, 18446744073709551616, -18446744073709551620, i128_max(), i128_min(), 0x0123456789abcdef1122334455667788]
+
+    for from samples let val {
+        let list<inf> le ← wide.split_i128_limbs(val, profile.Endian.Little)
+        let list<inf> be ← wide.split_i128_limbs(val, profile.Endian.Big)
+        assert le[0] ≡ be[1]
+        assert le[1] ≡ be[0]
+
+        do {
+            assert wide.join_i128_limbs(le, profile.Endian.Little, orig) ≡ val
+            assert wide.join_i128_limbs(be, profile.Endian.Big, orig) ≡ val
+        }
+        catch err {
+            panic wide.format_wide_error(err)
+        }
+    }
+
+    do {
+        let _ ? ← wide.join_i128_limbs([1], profile.Endian.Little, orig)
+        assert false
+    }
+    catch err {
+        assert err.kind ≡ wide.WideErrorKind.InvalidLimbCount
+        assert wide.format_wide_error(err).contains("origin(3:0:0+0)")
+    }
+
+    do {
+        let _ ? ← wide.join_i128_limbs([-1, 0], profile.Endian.Little, orig)
+        assert false
+    }
+    catch err {
+        assert err.kind ≡ wide.WideErrorKind.TruncatedWidth
+    }
+
+    let inf v0 ← 18446744073709551619
+    let inf v5 ← 18446744073709551620
+    assert wide.eval_wide_bitnot(v0) ≡ -18446744073709551620
+    assert wide.eval_wide_int(ir.IntBinOp.Add, v0, v5).value ≡ 36893488147419103239
+    assert wide.eval_wide_int(ir.IntBinOp.Add, 1339673755198158349623302689933104920, 42785830556641182272611315499609882882).value ≡ 44125504311839340622234618189542987802
+    mut inf acc ← 0
+
+    for exclusive 10 {
+        acc ← wide.eval_wide_int(ir.IntBinOp.Add, acc, v0).value
+    }
+
+    assert acc ≡ 184467440737095516190
+}
+
+fn check_overflow_sat_and_trap_semantics() → void {
+    let inf max ← i128_max()
+    let inf min ← i128_min()
+    let wide.WideEvalResult base_add ← wide.eval_wide_int(ir.IntBinOp.Add, max, 1)
+    let wide.WideEvalResult ovf_add ← wide.eval_wide_ovf(wide.WideOvfOp.SAdd, max, 1)
+    let wide.WideEvalResult sat_add ← wide.eval_wide_sat(wide.WideSatOp.SAdd, max, 1)
+    assert base_add.value ≡ min and base_add.overflow_flag ≡ 0 and base_add.trap ⊨ none
+    assert ovf_add.value ≡ min and ovf_add.overflow_flag ≡ 1 and ovf_add.trap ⊨ none
+    assert sat_add.value ≡ max and sat_add.overflow_flag ≡ 0 and sat_add.trap ⊨ none
+    let wide.WideEvalResult uovf_sub ← wide.eval_wide_ovf(wide.WideOvfOp.USub, 0, 1)
+    let wide.WideEvalResult usat_sub ← wide.eval_wide_sat(wide.WideSatOp.USub, 0, 1)
+    assert uovf_sub.value ≡ -1 and uovf_sub.overflow_flag ≡ 1
+    assert usat_sub.value ≡ 0 and usat_sub.overflow_flag ≡ 0
+    let wide.WideEvalResult div_zero ← wide.eval_wide_int(ir.IntBinOp.SDivFloor, 5, 0)
+    let wide.WideEvalResult div_min ← wide.eval_wide_int(ir.IntBinOp.SDivFloor, min, -1)
+    let wide.WideEvalResult rem_min ← wide.eval_wide_int(ir.IntBinOp.SRemFloor, min, -1)
+    let wide.WideEvalResult udiv_zero ← wide.eval_wide_int(ir.IntBinOp.UDiv, 5, 0)
+    let wide.WideEvalResult smul_ovf ← wide.eval_wide_ovf(wide.WideOvfOp.SMul, min, -1)
+    assert div_zero.trap ⊭ none and div_zero.trap ≡ wide.TrapCondition.DivByZero
+    assert div_min.trap ⊭ none and div_min.trap ≡ wide.TrapCondition.SignedMinDivNegOne
+    assert rem_min.trap ⊨ none and rem_min.value ≡ 0
+    assert udiv_zero.trap ⊭ none and udiv_zero.trap ≡ wide.TrapCondition.DivByZero
+    assert smul_ovf.trap ⊨ none and smul_ovf.overflow_flag ≡ 1 and smul_ovf.value ≡ min
+    assert wide.eval_wide_bit(ir.BitOp.Shl, 1, 64) ≡ 18446744073709551616
+    assert wide.eval_wide_bit(ir.BitOp.LShr, 18446744073709551616, 64) ≡ 1
+    assert wide.eval_wide_bit(ir.BitOp.AShr, -2, 1) ≡ -1
+    assert wide.eval_wide_cmp(ir.CmpOp.SLt, -1, 1) ≡ 1
+    assert wide.eval_wide_cmp(ir.CmpOp.ULt, -1, 1) ≡ 0
+}
+
+main {
+    check_valid_matrix()
+    check_lowering_matrix()
+    check_reject_swapped_and_truncated()
+    check_reject_flags_traps_and_converts()
+    check_limbs_and_control_vectors()
+    check_overflow_sat_and_trap_semantics()
+}
+
++++ faber test
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/wide"
+import from "norma:lir/types"
+
+describe "norma:isa/wide" {
+    test "accepts add, ovf, sat, cmp, and convert constraints on native and wasm32" {
+        let ir.Origin orig ← ir.origin(1, 0, 0, 0)
+        let list<profile.TargetProfile> profiles ← [profile.aarch64_apple_darwin(), profile.x86_64_unknown_linux_gnu(), profile.wasm32()]
+        let list<wide.WideOp> ops ← [variant wide.WideOp.Int { op ← ir.IntBinOp.Add }, variant wide.WideOp.IntOvf { op ← wide.WideOvfOp.SAdd }, variant wide.WideOp.IntSat { op ← wide.WideSatOp.UAdd }, variant wide.WideOp.Cmp { op ← ir.CmpOp.ULt }, variant wide.WideOp.Convert { op ← wide.WideConvertOp.FpToSi, src_ty ← variant types.Ty.F64, dst_ty ← variant types.Ty.I128, rounding ← types.RoundingMode.HalfEven }]
+
+        for from profiles let prof {
+            for from ops let op {
+                mut types.RoundingMode ∪ none mode ← null
+
+                match op {
+                    case wide.WideOp.Convert let ?, ?, ?, r { mode ← r }
+                    case _ {}
+                }
+
+                let wide.WideConstraint c ← wide.build_constraint(0, orig, prof, op, mode)
+                assert wide.verify_wide_constraint(c, prof).is_empty()
+            }
+        }
+    }
+
+    test "rejects swapped limb order, missing carry, and truncated width with origin" {
+        let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+        let ir.Origin orig ← ir.origin(4, 2, 9, 1)
+        let wide.WideConstraint base ← wide.build_constraint(7, orig, mac, variant wide.WideOp.Int { op ← ir.IntBinOp.Sub }, null)
+        let wide.WideValueSpec swapped ← wide.WideValueSpec { order ← wide.limb_order_for(profile.Endian.Big), limbs ← wide.expected_limbs(profile.Endian.Big) } from wide.i128_spec(mac, wide.Signedness.Signless)
+        let list<wide.WideError> e1 ← wide.verify_wide_constraint(wide.WideConstraint { wide_result ← swapped } from base, mac)
+        assert e1.length() ≡ 1
+        assert e1[0].kind ≡ wide.WideErrorKind.LimbOrderMismatch
+        assert wide.format_wide_error(e1[0]).contains("origin(4:2:9+1)")
+        let list<wide.WideError> e2 ← wide.verify_wide_constraint(wide.WideConstraint { carry_connected ← false } from base, mac)
+        assert e2.length() ≡ 1
+        assert e2[0].kind ≡ wide.WideErrorKind.MissingCarryChain
+        let wide.WideValueSpec trunc ← wide.WideValueSpec { total_bits ← 64, limb_bits ← 32 } from wide.i128_spec(mac, wide.Signedness.Signless)
+        let list<wide.WideError> e3 ← wide.verify_wide_constraint(wide.WideConstraint { wide_result ← trunc } from base, mac)
+        assert e3.length() ≡ 1
+        assert e3[0].kind ≡ wide.WideErrorKind.TruncatedWidth
+    }
+
+    test "contrasts traps, checked overflow, and saturation" {
+        let inf max ← 170141183460469231731687303715884105727
+        let inf min ← -170141183460469231731687303715884105728
+        let wide.WideEvalResult r_zero ← wide.eval_wide_int(ir.IntBinOp.SDivFloor, 1, 0)
+        let wide.WideEvalResult r_min ← wide.eval_wide_int(ir.IntBinOp.SDivFloor, min, -1)
+        assert r_zero.trap ⊭ none and r_zero.trap ≡ wide.TrapCondition.DivByZero
+        assert r_min.trap ⊭ none and r_min.trap ≡ wide.TrapCondition.SignedMinDivNegOne
+        assert wide.eval_wide_ovf(wide.WideOvfOp.SAdd, max, 1).overflow_flag ≡ 1
+        assert wide.eval_wide_sat(wide.WideSatOp.SAdd, max, 1).value ≡ max
+    }
+}
+
++++ text stdout
