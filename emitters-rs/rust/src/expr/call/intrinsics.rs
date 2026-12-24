@@ -3705,16 +3705,24 @@ fn generate_numeric_method(
                 ));
                 emitter.writer.write(" }");
             }
-            MirCollectionOp::Minimum => {
-                emitter.generate_narrowed_use(receiver)?;
-                emitter.writer.write(".min(");
-                emitter.expr_as_type(&args[0].expr, target_ty)?;
-                emitter.writer.write(")");
-            }
-            MirCollectionOp::Maximum => {
-                emitter.generate_narrowed_use(receiver)?;
-                emitter.writer.write(".max(");
-                emitter.expr_as_type(&args[0].expr, target_ty)?;
+            op @ (MirCollectionOp::Minimum | MirCollectionOp::Maximum) => {
+                if super::super::exact_int::comparison_is_exact(emitter, receiver, &args[0].expr) {
+                    super::super::exact_int::write_exact(emitter, receiver, true)?;
+                    emitter.writer.write(if op == MirCollectionOp::Minimum {
+                        ".min("
+                    } else {
+                        ".max("
+                    });
+                    super::super::exact_int::write_exact(emitter, &args[0].expr, false)?;
+                } else {
+                    emitter.generate_narrowed_use(receiver)?;
+                    emitter.writer.write(if op == MirCollectionOp::Minimum {
+                        ".min("
+                    } else {
+                        ".max("
+                    });
+                    emitter.expr_as_type(&args[0].expr, target_ty)?;
+                }
                 emitter.writer.write(")");
             }
             op @ (MirCollectionOp::Round

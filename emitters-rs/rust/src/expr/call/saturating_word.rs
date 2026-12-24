@@ -53,13 +53,22 @@ pub(super) fn generate_saturating_word_numeric_method(
             }
         }
         MirCollectionOp::Minimum | MirCollectionOp::Maximum => {
-            write_saturating_word_carrier_receiver(emitter, receiver, carrier)?;
+            let exact = super::super::exact_int::is_exact_computation(emitter, &args[0].expr);
+            if exact {
+                super::super::exact_int::write_exact(emitter, receiver, true)?;
+            } else {
+                write_saturating_word_carrier_receiver(emitter, receiver, carrier)?;
+            }
             emitter.writer.write(if op == MirCollectionOp::Minimum {
                 ".min("
             } else {
                 ".max("
             });
-            write_saturating_word_carrier_arg(emitter, &args[0].expr, target_ty, carrier)?;
+            if exact {
+                super::super::exact_int::write_exact(emitter, &args[0].expr, false)?;
+            } else {
+                write_saturating_word_carrier_arg(emitter, &args[0].expr, target_ty, carrier)?;
+            }
             emitter.writer.write(")");
         }
         _ => return Ok(false),
