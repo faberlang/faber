@@ -82,6 +82,16 @@ fn rejects(string wire) → bool {
     }
 }
 
+fn parse_error(string wire) → string {
+    do {
+        parse(wire)
+        return "no error"
+    }
+    catch err {
+        return err
+    }
+}
+
 fn parse_valid(string wire) → json {
     do {
         return parse(wire)
@@ -195,6 +205,17 @@ describe "JSON parsing" {
         assert (root.get("bmp") ↦ string) ≡ "λ"
         assert (root.get("pair") ↦ string) ≡ "𝄞"
         assert (root.get("raw") ↦ string) ≡ "λ"
+    }
+
+    test "handles string escape boundaries" {
+        assert stringify(parse_valid(«"a\n\u03BBz"»)) ≡ «"a\nλz"»
+        assert stringify(parse_valid(«{"a\u0062":"ok"}»)) ≡ «{"ab":"ok"}»
+        assert parse_error("\"abc") ≡ "unterminated JSON string"
+        assert parse_error("\"abc\\") ≡ "unterminated JSON escape"
+        assert parse_error(«"\x"») ≡ "invalid JSON escape at position 1"
+        assert parse_error(«"\u12») ≡ "truncated Unicode escape at position 1"
+        assert parse_error(«"\uD800"») ≡ "missing low surrogate at position 1"
+        assert parse_error("\"a\nb\"") ≡ "unescaped control character at position 2"
     }
 
     test "preserves null and empty collections" {
