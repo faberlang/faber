@@ -2622,6 +2622,9 @@ fn emit_with_artifact(
             #[cfg(not(feature = "hir-fhir"))]
             let wasm_fragments = None;
             let emitter_options = faber_emitter_api::EmitterOptions {
+                builtin_norma: target == "rust"
+                    && verb == "build"
+                    && crate::library::uses_builtin_norma(library_home, Path::new(input)),
                 output_format: if asm {
                     faber_emitter_api::OutputFormat::Asm
                 } else {

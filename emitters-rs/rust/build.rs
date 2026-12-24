@@ -9,6 +9,9 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+#[path = "../../emitters-gen/validate_generated.rs"]
+mod validate_generated;
+
 const RUNTIME_MANIFEST: &str = "runtime/rust/Cargo.toml";
 const EMBEDDED_LEAF_LINE: &str =
     r#"faber-leaf = { path = "../../crates/faber-leaf", optional = true }"#;
@@ -62,6 +65,65 @@ fn main() {
     )
     .expect("write to String");
     write(&out_dir.join("runtime_embedded.rs"), &table);
+    embed_norma(&root, &out_dir);
+}
+
+/// Embed the Stage-1 Norma library when building the product. A standalone
+/// emitter can still be built before Stage 1 has generated the library.
+fn embed_norma(root: &Path, out_dir: &Path) {
+    println!("cargo:rerun-if-env-changed=FABER_GENERATED_EMITTERS_DIR");
+    println!("cargo:rerun-if-env-changed=CARGO_TARGET_DIR");
+    println!("cargo:rerun-if-changed=../../emitters-gen/validate_generated.rs");
+    let explicit = env::var_os("FABER_GENERATED_EMITTERS_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let generated_dir = explicit.clone().unwrap_or_else(|| {
+        env::var_os("CARGO_TARGET_DIR")
+            .map_or_else(
+                || root.join("../../target"),
+                |dir| root.join("../..").join(dir),
+            )
+            .join("generated-emitters")
+    });
+    let source = generated_dir.join("norma.rs");
+    if source.is_file() || explicit.is_some() {
+        println!("cargo:rerun-if-changed={}", source.display());
+    } else if generated_dir.is_dir() {
+        println!("cargo:rerun-if-changed={}", generated_dir.display());
+    } else {
+        // Track just the generated directory, not the entire Cargo target tree.
+        let _ = fs::create_dir_all(&generated_dir);
+        println!("cargo:rerun-if-changed={}", generated_dir.display());
+    }
+    if !source.is_file() {
+        assert!(
+            explicit.is_none(),
+            "missing generated Norma source {}",
+            source.display()
+        );
+        write(
+            &out_dir.join("norma_embedded.rs"),
+            "const EMBEDDED_NORMA: Option<&str> = None;\n",
+        );
+        return;
+    }
+    let raw = fs::read_to_string(&source)
+        .unwrap_or_else(|err| panic!("read {}: {err}", source.display()));
+    assert!(
+        validate_generated::valid_norma_library(&raw),
+        "invalid generated Norma source {}; regenerate with faber-stage1",
+        source.display()
+    );
+    let prepared: String = raw
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("#![allow("))
+        .flat_map(|line| [line, "\n"])
+        .collect();
+    write(&out_dir.join("norma.rs"), &prepared);
+    write(
+        &out_dir.join("norma_embedded.rs"),
+        "const EMBEDDED_NORMA: Option<&str> = Some(include_str!(concat!(env!(\"OUT_DIR\"), \"/norma.rs\")));\n",
+    );
 }
 
 /// The runtime's manifest with `name = "faber"`, standalone `[workspace]`, and

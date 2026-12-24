@@ -30,6 +30,7 @@ pub mod codegen_helpers;
 mod codegen_helpers_test;
 pub mod decl;
 mod display_tokens;
+mod embedded_norma;
 mod embedded_runtime;
 mod error_delivery;
 pub mod expr;

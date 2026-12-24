@@ -10,10 +10,13 @@
 //!   with structured [`BuildError`] diagnostics (never silent fallbacks).
 
 use crate::document::{EmitError, decode_hir_document};
+use crate::embedded_norma;
 use crate::embedded_runtime::runtime_crate_dir;
 use crate::loaded_adapter::{EmitOptions, emit_loaded_unit};
 use crate::needs::collect_rust_needs;
-use crate::package::{emit_emitter_package, load_rust_package_dir};
+use crate::package::{
+    emit_emitter_package, emit_emitter_package_external_norma, load_rust_package_dir,
+};
 use radix_hir::{HirItemKind, HirModule};
 use radix_hir_fhir::loaded::{LoadedProviderEntry, LoadedUnit};
 use serde::{Deserialize, Serialize};
@@ -39,6 +42,8 @@ pub enum BuildKind {
 pub struct BuildOptions {
     /// Underlying HIR-to-Rust emission options.
     pub emit: EmitOptions,
+    /// The compiler resolved the bundled Norma sources for this package.
+    pub builtin_norma: bool,
     /// Optional Cargo/rustc crate name override.
     pub crate_name: Option<String>,
     /// Optional explicit `faber` Rust runtime crate path override.
@@ -99,6 +104,7 @@ struct BuildPlan {
     version: String,
     kind: BuildKind,
     needs_faber: bool,
+    needs_norma: bool,
     needs_leaf: bool,
     needs_regex: bool,
     needs_tokio: bool,
@@ -212,7 +218,11 @@ pub fn build_rust_emitter_package_with_options(
         hir_tokio |= t;
     }
 
-    let emitted = emit_emitter_package(package, units, &options.emit)?;
+    let emitted = if options.builtin_norma && embedded_norma::available() {
+        emit_emitter_package_external_norma(package, units, &options.emit)?
+    } else {
+        emit_emitter_package(package, units, &options.emit)?
+    };
     let raw_name = options
         .crate_name
         .as_deref()
@@ -287,14 +297,17 @@ fn finalize_plan(
     code: &str,
 ) -> BuildPlan {
     let code_faber = source_references_crate(code, "faber");
+    let needs_norma = source_references_crate(code, "faber_gen_norma");
     let code_tokio = source_references_crate(code, "tokio");
     let needs_tokio = hir_tokio || code_tokio;
     let needs_regex = hir_regex || code.contains("faber::regex");
-    let needs_leaf = code.contains("faber::leaf") || code.contains("faber::frame");
-    // Only pull in the Cargo runtime crate if generated source actually references
-    // `faber::`/`tokio::` or if HIR analysis requires runtime regex/tokio support.
-    let needs_faber = code_faber || needs_regex || needs_tokio;
-    let crate_name = sanitize_crate_name(raw_name, needs_faber);
+    let needs_leaf = needs_norma || code.contains("faber::leaf") || code.contains("faber::frame");
+    // Norma and the generated program must link the same runtime instance.
+    let needs_faber = code_faber || needs_regex || needs_tokio || needs_norma;
+    let mut crate_name = sanitize_crate_name(raw_name, needs_faber);
+    if needs_norma && crate_name == "faber_gen_norma" {
+        crate_name = "faber_artifact".to_owned();
+    }
     let version = if version.trim().is_empty() {
         "0.1.0".to_owned()
     } else {
@@ -305,6 +318,7 @@ fn finalize_plan(
         version,
         kind,
         needs_faber,
+        needs_norma,
         needs_leaf,
         needs_regex,
         needs_tokio,
@@ -458,20 +472,25 @@ fn compile_standalone_rustc(code: &str, plan: &BuildPlan) -> Result<Vec<u8>, Bui
 struct CachedRustDeps {
     deps_dir: PathBuf,
     faber_rlib: Option<PathBuf>,
+    #[serde(default)]
+    norma_rlib: Option<PathBuf>,
     tokio_rlib: Option<PathBuf>,
     linked_libs: Vec<String>,
     linked_paths: Vec<String>,
 }
 
 impl CachedRustDeps {
-    fn is_valid(&self, needs_faber: bool, needs_tokio: bool) -> bool {
+    fn is_valid(&self, plan: &BuildPlan) -> bool {
         if !self.deps_dir.is_dir() {
             return false;
         }
-        if needs_faber && !self.faber_rlib.as_ref().is_some_and(|p| p.is_file()) {
+        if plan.needs_faber && !self.faber_rlib.as_ref().is_some_and(|p| p.is_file()) {
             return false;
         }
-        if needs_tokio && !self.tokio_rlib.as_ref().is_some_and(|p| p.is_file()) {
+        if plan.needs_norma && !self.norma_rlib.as_ref().is_some_and(|p| p.is_file()) {
+            return false;
+        }
+        if plan.needs_tokio && !self.tokio_rlib.as_ref().is_some_and(|p| p.is_file()) {
             return false;
         }
         true
@@ -566,12 +585,13 @@ fn collect_hashable_files(
 
 fn compute_deps_cache_key(
     runtime_path: Option<&Path>,
+    norma_path: Option<&Path>,
     needs_leaf: bool,
     needs_regex: bool,
     needs_tokio: bool,
 ) -> Result<String, BuildError> {
     let mut hasher = handroll::sha256::Sha256::new();
-    hasher.update(b"faber-emit-rust-deps-v1\0");
+    hasher.update(b"faber-emit-rust-deps-v2\0");
     hasher.update(rustc_version_signature()?.as_bytes());
     hasher.update(b"\0");
     hasher.update([
@@ -597,18 +617,18 @@ fn compute_deps_cache_key(
             }
         }
     }
+    if let Some(norma) = norma_path {
+        hasher.update(b"norma\0");
+        hash_tree_into(&mut hasher, norma)?;
+    }
     let hex = hasher.finalize_hex();
     Ok(hex[..24].to_owned())
 }
 
-fn read_cached_deps_file(
-    ready_path: &Path,
-    needs_faber: bool,
-    needs_tokio: bool,
-) -> Option<CachedRustDeps> {
+fn read_cached_deps_file(ready_path: &Path, plan: &BuildPlan) -> Option<CachedRustDeps> {
     let bytes = fs::read(ready_path).ok()?;
     let deps: CachedRustDeps = serde_json::from_slice(&bytes).ok()?;
-    deps.is_valid(needs_faber, needs_tokio).then_some(deps)
+    deps.is_valid(plan).then_some(deps)
 }
 
 // A shared lease covers the entire compiler invocation. Pruning is best effort and
@@ -661,11 +681,13 @@ fn prune_cache(root: &Path, live: &Path) {
 
 fn ensure_cached_deps(
     runtime_path: Option<&Path>,
+    norma_path: Option<&Path>,
     plan: &BuildPlan,
     target_dir: &Path,
 ) -> Result<(CachedRustDeps, fs::File), BuildError> {
     let key = compute_deps_cache_key(
         runtime_path,
+        norma_path,
         plan.needs_leaf,
         plan.needs_regex,
         plan.needs_tokio,
@@ -679,13 +701,13 @@ fn ensure_cached_deps(
     let mem = MEM_CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
     if let Ok(guard) = mem.lock()
         && let Some(cached) = guard.get(&slot_dir)
-        && cached.is_valid(plan.needs_faber, plan.needs_tokio)
+        && cached.is_valid(plan)
     {
         return Ok((cached.clone(), lease));
     }
 
     // 2. On-disk cache fast path (zero Cargo invocations).
-    if let Some(cached) = read_cached_deps_file(&ready_path, plan.needs_faber, plan.needs_tokio) {
+    if let Some(cached) = read_cached_deps_file(&ready_path, plan) {
         if let Ok(mut guard) = mem.lock() {
             guard.insert(slot_dir, cached.clone());
         }
@@ -719,7 +741,7 @@ fn ensure_cached_deps(
         ))
     })?;
 
-    if let Some(cached) = read_cached_deps_file(&ready_path, plan.needs_faber, plan.needs_tokio) {
+    if let Some(cached) = read_cached_deps_file(&ready_path, plan) {
         if let Ok(mut guard) = mem.lock() {
             guard.insert(slot_dir, cached.clone());
         }
@@ -743,12 +765,20 @@ fn ensure_cached_deps(
         version: "0.1.0".to_owned(),
         kind: BuildKind::Library,
         needs_faber: plan.needs_faber,
+        needs_norma: plan.needs_norma,
         needs_leaf: plan.needs_leaf,
         needs_regex: plan.needs_regex,
         needs_tokio: plan.needs_tokio,
     };
     let manifest_path = staging.path().join("Cargo.toml");
-    fs::write(&manifest_path, render_cargo_toml(&stub_plan, runtime_path)).map_err(|err| {
+    let staged_norma = norma_path
+        .map(|path| stage_norma_crate(path, staging.path(), runtime_path))
+        .transpose()?;
+    fs::write(
+        &manifest_path,
+        render_cargo_toml(&stub_plan, runtime_path, staged_norma.as_deref()),
+    )
+    .map_err(|err| {
         BuildError::Io(format!(
             "failed to write staged Cargo.toml `{}`: {err}",
             manifest_path.display()
@@ -781,6 +811,7 @@ fn ensure_cached_deps(
     }
 
     let mut faber_rlib: Option<PathBuf> = None;
+    let mut norma_rlib: Option<PathBuf> = None;
     let mut tokio_rlib: Option<PathBuf> = None;
     let mut linked_libs = Vec::new();
     let mut linked_paths = Vec::new();
@@ -810,6 +841,8 @@ fn ensure_cached_deps(
                         .map(PathBuf::from);
                     if name == "faber" && rlib.is_some() {
                         faber_rlib = rlib;
+                    } else if name == "faber_gen_norma" && rlib.is_some() {
+                        norma_rlib = rlib;
                     } else if name == "tokio" && rlib.is_some() {
                         tokio_rlib = rlib;
                     }
@@ -844,13 +877,14 @@ fn ensure_cached_deps(
     let cached = CachedRustDeps {
         deps_dir: cargo_target.join("debug").join("deps"),
         faber_rlib,
+        norma_rlib,
         tokio_rlib,
         linked_libs,
         linked_paths,
     };
-    if !cached.is_valid(plan.needs_faber, plan.needs_tokio) {
+    if !cached.is_valid(plan) {
         return Err(BuildError::CompileFailed(
-            "failed to locate compiled `faber` runtime `.rlib` artifacts after `cargo build`"
+            "failed to locate required runtime or Norma `.rlib` artifacts after `cargo build`"
                 .to_owned(),
         ));
     }
@@ -878,6 +912,30 @@ fn ensure_cached_deps(
     Ok((cached, lease))
 }
 
+// The generated library shares the exact runtime crate used by the program.
+// Staging its manifest lets Cargo resolve that dependency in the same build.
+fn stage_norma_crate(
+    source: &Path,
+    staging: &Path,
+    runtime_path: Option<&Path>,
+) -> Result<PathBuf, BuildError> {
+    let runtime = runtime_path.ok_or_else(|| {
+        BuildError::RuntimeNotFound("the generated Norma library requires the Rust runtime".into())
+    })?;
+    let dir = staging.join("norma");
+    fs::create_dir_all(dir.join("src"))
+        .map_err(|err| BuildError::Io(format!("failed to stage Norma source: {err}")))?;
+    fs::copy(source.join("src/lib.rs"), dir.join("src/lib.rs"))
+        .map_err(|err| BuildError::Io(format!("failed to copy Norma source: {err}")))?;
+    let manifest = format!(
+        "[package]\nname = \"faber-gen-norma\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nfaber = {{ package = \"faber\", path = {}, default-features = false, features = [\"leaf\"] }}\n",
+        toml_string(&runtime.display().to_string()),
+    );
+    fs::write(dir.join("Cargo.toml"), manifest)
+        .map_err(|err| BuildError::Io(format!("failed to write Norma manifest: {err}")))?;
+    Ok(dir)
+}
+
 fn compile_with_cargo(
     code: &str,
     plan: &BuildPlan,
@@ -888,6 +946,17 @@ fn compile_with_cargo(
             Some(path) => validate_explicit_runtime_path(path)?,
             None => resolve_faber_runtime_path()?,
         })
+    } else {
+        None
+    };
+    let norma_path = if plan.needs_norma {
+        Some(
+            embedded_norma::norma_crate_dir(&faber_cache_dir())
+                .map_err(|err| BuildError::Io(format!("failed to extract Norma source: {err}")))?
+                .ok_or_else(|| {
+                    BuildError::RuntimeNotFound("generated Norma source is unavailable".into())
+                })?,
+        )
     } else {
         None
     };
@@ -903,7 +972,12 @@ fn compile_with_cargo(
         ))
     })?;
 
-    let (deps, _lease) = ensure_cached_deps(runtime_path.as_deref(), plan, &target_dir)?;
+    let (deps, _lease) = ensure_cached_deps(
+        runtime_path.as_deref(),
+        norma_path.as_deref(),
+        plan,
+        &target_dir,
+    )?;
     compile_with_cached_rustc(code, plan, &deps)
 }
 
@@ -953,6 +1027,13 @@ fn compile_with_cached_rustc(
             .arg("--extern")
             .arg(format!("faber={}", faber_rlib.display()));
     }
+    if plan.needs_norma
+        && let Some(norma_rlib) = &deps.norma_rlib
+    {
+        command
+            .arg("--extern")
+            .arg(format!("faber_gen_norma={}", norma_rlib.display()));
+    }
     if plan.needs_tokio
         && let Some(tokio_rlib) = &deps.tokio_rlib
     {
@@ -997,7 +1078,11 @@ fn compile_with_cached_rustc(
     })
 }
 
-fn render_cargo_toml(plan: &BuildPlan, runtime_path: Option<&Path>) -> String {
+fn render_cargo_toml(
+    plan: &BuildPlan,
+    runtime_path: Option<&Path>,
+    norma_path: Option<&Path>,
+) -> String {
     let mut deps = String::new();
     if let Some(runtime_path) = runtime_path {
         let mut features = Vec::new();
@@ -1023,6 +1108,13 @@ fn render_cargo_toml(plan: &BuildPlan, runtime_path: Option<&Path>) -> String {
     }
     if plan.needs_tokio {
         deps.push_str("tokio = { version = \"1\", features = [\"rt\", \"net\", \"time\"] }\n");
+    }
+    if let Some(norma_path) = norma_path {
+        let _ = writeln!(
+            deps,
+            "faber-gen-norma = {{ path = {} }}",
+            toml_string(&norma_path.display().to_string()),
+        );
     }
 
     let lib_section = if plan.kind == BuildKind::Library {
@@ -1187,6 +1279,10 @@ fn default_cargo_target_dir() -> PathBuf {
 }
 
 #[cfg(test)]
+#[path = "build_cache_test.rs"]
+mod cache_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1218,6 +1314,16 @@ mod tests {
         assert!(old.is_dir());
         drop(concurrent);
         drop(active);
+        // A subprocess being spawned by another test can briefly inherit a
+        // file lock until exec closes its descriptor. Pruning is best effort.
+        for _ in 0..100 {
+            if !old.exists() {
+                break;
+            }
+            let lease = cache_lease(root.path(), &live).unwrap();
+            drop(lease);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         let _lease = cache_lease(root.path(), &live).unwrap();
         assert!(!old.exists());
         assert!(live.join("ready.json").is_file());
@@ -1301,11 +1407,12 @@ mod tests {
             version: "1.0.0".to_owned(),
             kind: BuildKind::Binary,
             needs_faber: true,
+            needs_norma: false,
             needs_leaf: true,
             needs_regex: true,
             needs_tokio: true,
         };
-        let toml = render_cargo_toml(&bin_plan, Some(runtime));
+        let toml = render_cargo_toml(&bin_plan, Some(runtime), None);
         assert!(toml.contains("name = \"demo\""));
         assert!(
             toml.contains("default-features = false, features = [\"leaf\", \"regex\", \"tokio\"]")
@@ -1318,11 +1425,12 @@ mod tests {
             version: "0.1.0".to_owned(),
             kind: BuildKind::Library,
             needs_faber: true,
+            needs_norma: false,
             needs_leaf: false,
             needs_regex: false,
             needs_tokio: false,
         };
-        let lib_toml = render_cargo_toml(&lib_plan, Some(runtime));
+        let lib_toml = render_cargo_toml(&lib_plan, Some(runtime), None);
         assert!(lib_toml.contains("[lib]\nname = \"kit\"\ncrate-type = [\"rlib\"]"));
         assert!(lib_toml.contains("default-features = false }"));
     }
@@ -1334,6 +1442,7 @@ mod tests {
             version: "0.1.0".to_owned(),
             kind: BuildKind::Binary,
             needs_faber: false,
+            needs_norma: false,
             needs_leaf: false,
             needs_regex: false,
             needs_tokio: false,
@@ -1347,6 +1456,7 @@ mod tests {
             version: "0.1.0".to_owned(),
             kind: BuildKind::Library,
             needs_faber: false,
+            needs_norma: false,
             needs_leaf: false,
             needs_regex: false,
             needs_tokio: false,

@@ -10,9 +10,9 @@ use radix_hir_fhir::loaded::{LoadedUnit, reconstruct};
 use serde::Serialize;
 
 use crate::build::{
-    BuildError, BuildKind, BuildOptions, build_rust_document,
+    BuildError, BuildKind, BuildOptions, build_rust_document_with_options,
     build_rust_emitter_package_with_options, build_rust_loaded_unit_with_options,
-    build_rust_package_dir,
+    build_rust_package_dir_with_options,
 };
 use crate::document::{EmitError, emit_rust_document_with_options};
 use crate::loaded_adapter::{EmitOptions, emit_loaded_unit};
@@ -197,12 +197,16 @@ fn run_emit(
 }
 
 fn run_build(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+    let options = BuildOptions {
+        builtin_norma: request.options.builtin_norma,
+        ..BuildOptions::default()
+    };
     let built = match request.input {
-        EmitterInput::Document(doc) => build_rust_document(doc),
-        EmitterInput::PackageDir(dir) => build_rust_package_dir(dir),
+        EmitterInput::Document(doc) => build_rust_document_with_options(doc, &options),
+        EmitterInput::PackageDir(dir) => build_rust_package_dir_with_options(dir, &options),
         EmitterInput::SealedIr(ir) => {
             if let Some(unit) = ir.downcast_ref::<LoadedUnit>() {
-                build_rust_loaded_unit_with_options(unit, &BuildOptions::default())
+                build_rust_loaded_unit_with_options(unit, &options)
             } else if let Some(artifact) = ir.downcast_ref::<HirArtifact>() {
                 reconstruct(artifact.clone())
                     .map_err(|err| {
@@ -211,7 +215,7 @@ fn run_build(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError
                         )))
                     })
                     .and_then(|unit| {
-                        build_rust_loaded_unit_with_options(&unit, &BuildOptions::default())
+                        build_rust_loaded_unit_with_options(&unit, &options)
                     })
             } else if let Some((package, artifacts)) =
                 ir.downcast_ref::<(EmitterPackage, Vec<HirArtifact>)>()
@@ -230,7 +234,7 @@ fn run_build(request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError
                         build_rust_emitter_package_with_options(
                             package,
                             units,
-                            &BuildOptions::default(),
+                            &options,
                         )
                     })
             } else {

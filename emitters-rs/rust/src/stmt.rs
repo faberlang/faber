@@ -2037,10 +2037,9 @@ fn generate_local(
         return Ok(());
     }
     if let Some(projection) = codegen.indexed_list_alias(local.def_id) {
+        let index = codegen.temp_name('w', local.def_id.0);
         let mut emitter = ExprEmitter::new(codegen, types, writer, policy);
-        emitter
-            .writer
-            .write(&format!("let __faber_indexed_alias_{} = ", local.def_id.0));
+        emitter.writer.write(&format!("let {index} = "));
         emitter.expr(&projection.index)?;
         emitter.writer.writeln(";");
         emitter.writer.write("let _ = &(");
