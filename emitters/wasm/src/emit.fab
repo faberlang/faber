@@ -898,7 +898,9 @@ class WasmEmitter {
             }
 
             ectrl.emit_f32_round_once_if_needed(self.htree, self.type_nodes, mut self.resolved_types, mut st, ty_id)
-            ev.emit_vec_copy_if_needed(mut st, self.mod, self.type_kind(ty_id))
+            # Resolve the type before lending the module to avoid a snapshot across cache updates.
+            let string local_kind ← self.type_kind(ty_id)
+            ev.emit_vec_copy_if_needed(mut st, self.mod, local_kind)
             st.local_set(lidx)
             ectrl.emit_local_copy_if_copyable(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, mut st, self.mod, ty_id, lidx, true)
         }
@@ -1979,7 +1981,9 @@ class WasmEmitter {
 
                 if mks.length() ≽ 3 {
                     self.emit_expr(mut st, mks[2])
-                    eet.emit_marked_expr_tail(self.htree, mut st, self.mod, hir.atom_text(self.htree, mks[1]), self.type_kind(self.expr_type(mks[2])))
+                    let string mark ← hir.atom_text(self.htree, mks[1])
+                    let string marked_kind ← self.type_kind(self.expr_type(mks[2]))
+                    eet.emit_marked_expr_tail(self.htree, mut st, self.mod, mark, marked_kind)
                 }
             }
             case "ref" {
@@ -2076,7 +2080,9 @@ class WasmEmitter {
 
         let signed ety ← self.expr_type(ks[1])
         self.emit_expr(mut st, ks[1])
-        eso.emit_throw_tail(mut st, self.mod, self.type_kind(ety), self.wasm_val_type(ety))
+        let string thrown_kind ← self.type_kind(ety)
+        let signed thrown_type ← self.wasm_val_type(ety)
+        eso.emit_throw_tail(mut st, self.mod, thrown_kind, thrown_type)
     }
 
     fn emit_handled(mut es.FnState st, signed handled_node) → void {
@@ -2093,7 +2099,8 @@ class WasmEmitter {
         self.emit_block(mut st, try_block)
         let signed err_def ← hir.decode_def_id(self.htree, cks[1])
         let signed err_ty ← hir.parse_int_atom(self.htree, cks[3])
-        el.emit_handled_catch_open(mut st, self.mod, err_def, err_ty, self.wasm_val_type(err_ty))
+        let signed catch_type ← self.wasm_val_type(err_ty)
+        el.emit_handled_catch_open(mut st, self.mod, err_def, err_ty, catch_type)
         self.emit_block(mut st, cks[4])
         st.ctrl_depth ← st.ctrl_depth - 1
         st.op(binary.OP_END)
@@ -2442,7 +2449,8 @@ class WasmEmitter {
             }
 
             self.emit_expr(mut st, ks[2])
-            eso.emit_unary_tail(mut st, self.mod, op, ek, when op ≡ "bit-not" then self.word_width(ty_id) else 0)
+            let signed bit_width ← when op ≡ "bit-not" then self.word_width(ty_id) else 0
+            eso.emit_unary_tail(mut st, self.mod, op, ek, bit_width)
 
             if op ≡ "neg" and ek ≡ "int" {
                 let signed mw ← self.word_width(ty_id)
@@ -2911,7 +2919,8 @@ class WasmEmitter {
             obj_loc ← st.alloc_local(-1, binary.VAL_I32)
             self.emit_expr(mut st, fks[1])
 
-            ectrl.emit_conv_assign_field_prep(mut st, self.mod, self.type_kind(rot) ≡ "option", obj_loc)
+            let bool optional_obj ← self.type_kind(rot) ≡ "option"
+            ectrl.emit_conv_assign_field_prep(mut st, self.mod, optional_obj, obj_loc)
         }
         elif lk ≡ "index" {
             let list<signed> iks ← hir.kids_or_empty(self.htree, lb)
@@ -3663,7 +3672,8 @@ class WasmEmitter {
             if (mname ≡ "appende" or mname ≡ "append") and aks.length() ≽ 2 {
                 let signed ety ← eet.container_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, recv_ty)
                 self.emit_arg_value(mut st, aks[1])
-                eet.emit_qstack_push_tail(mut st, self.mod, when ety ≺ 0 then "int" else self.type_kind(ety))
+                let string push_kind ← when ety ≺ 0 then "int" else self.type_kind(ety)
+                eet.emit_qstack_push_tail(mut st, self.mod, push_kind)
                 return
             }
 
@@ -3679,7 +3689,8 @@ class WasmEmitter {
             if (mname ≡ "inice" or mname ≡ "push") and aks.length() ≽ 2 {
                 let signed ety ← eet.container_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, recv_ty)
                 self.emit_arg_value(mut st, aks[1])
-                eet.emit_heap_push_tail(mut st, self.mod, when ety ≺ 0 then "int" else self.type_kind(ety))
+                let string push_kind ← when ety ≺ 0 then "int" else self.type_kind(ety)
+                eet.emit_heap_push_tail(mut st, self.mod, push_kind)
                 return
             }
 
@@ -4229,7 +4240,8 @@ class WasmEmitter {
                 let signed ety ← eet.container_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, tgt_ty)
                 self.emit_expr(mut st, sks[1])
                 self.emit_expr(mut st, sks[2])
-                eet.emit_heap_push_tail(mut st, self.mod, when ety ≺ 0 then "int" else self.type_kind(ety))
+                let string push_kind ← when ety ≺ 0 then "int" else self.type_kind(ety)
+                eet.emit_heap_push_tail(mut st, self.mod, push_kind)
                 return
             }
         }
@@ -4431,7 +4443,8 @@ class WasmEmitter {
 
     fn emit_array_method_call(mut es.FnState st, string mname, string ekind, signed res_ty, signed argc, string policy) → void {
         mut es.EmitErr err ← es.new_emit_err()
-        ecol.emit_array_method_call(mut st, self.mod, mut err, mname, ekind, self.type_kind(res_ty) ≡ "option", argc, policy)
+        let bool optional_result ← self.type_kind(res_ty) ≡ "option"
+        ecol.emit_array_method_call(mut st, self.mod, mut err, mname, ekind, optional_result, argc, policy)
         self.sync_err(err)
     }
 
@@ -5466,7 +5479,8 @@ class WasmEmitter {
             self.emit_tensor_idx_list(mut st, idx_expr)
             let signed iloc ← st.alloc_local(-1, binary.VAL_I32)
             st.local_set(iloc)
-            eten.emit_tensor_index_get_from_locs(mut st, self.mod, tloc, iloc, self.type_kind(res_ty))
+            let string result_kind ← self.type_kind(res_ty)
+            eten.emit_tensor_index_get_from_locs(mut st, self.mod, tloc, iloc, result_kind)
             return
         }
 

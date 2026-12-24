@@ -2950,12 +2950,21 @@ impl<'a> RustCodegen<'a> {
     }
 
     /// Compute this producer module's private-function ABI for package assembly.
-    /// Importers must receive the same plan; standalone libraries must not use it.
+    /// Importers must receive the same plan. Public library exports keep their ABI.
     pub fn infer_package_borrow_plan(&self, types: &TypeTable) -> ParamBorrowPlan {
+        self.package_borrow_plan_for(types, false)
+    }
+
+    pub(crate) fn package_borrow_plan_for(
+        &self,
+        types: &TypeTable,
+        bootstrap: bool,
+    ) -> ParamBorrowPlan {
         let (binding_types, modes) = self.collect_binding_facts(self.hir, types);
         self.binding_types.replace(binding_types);
         self.binding_param_modes.replace(modes);
-        let inferred = crate::param_borrow::infer_package_borrowed_params(self, self.hir, types);
+        let inferred =
+            crate::param_borrow::infer_package_borrowed_params(self, self.hir, types, bootstrap);
         ParamBorrowPlan::from_inferred(self.hir, self.names.interner(), &inferred)
     }
 

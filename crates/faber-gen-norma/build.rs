@@ -1,3 +1,5 @@
+#[path = "../../emitters-gen/shared_records.rs"]
+mod shared_records;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
@@ -9,6 +11,7 @@ mod validate_generated;
 fn main() {
     println!("cargo:rerun-if-env-changed=FABER_GENERATED_EMITTERS_DIR");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../../emitters-gen/shared_records.rs");
     println!("cargo:rerun-if-changed=../../emitters-gen/validate_generated.rs");
     let manifest_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
@@ -71,5 +74,5 @@ fn prepare_library(raw: &str, path: &Path) -> String {
         out.push_str(line);
         out.push('\n');
     }
-    out
+    shared_records::prepare(out)
 }

@@ -2637,3 +2637,87 @@ main {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn entryless_library_borrows_private_inputs_and_preserves_exports() {
+    let Some(hir) = prepare_hir(
+        r#"+++ toml
+locale = "en"
++++ faber
+fn at(list<b8> bytes, signed i) → b8 { return bytes[i] }
+fn contains_id(map<signed, bool> ids, signed i) → bool { return ids.has(i) }
+@ public
+fn read(list<b8> bytes, map<signed, bool> ids) → b8 {
+    if contains_id(ids, 0) then return at(bytes, 0)
+    return at(bytes, 1)
+}
+"#,
+    ) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let body = faber_emit_rust::select_hir_section(&hir).unwrap();
+    std::fs::write(
+        dir.path().join("probe.fab"),
+        format!("+++ sexp hir\n{body}"),
+    )
+    .unwrap();
+    let package = serde_json::json!({
+        "version": 1,
+        "manifest": "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n[build]\nkind = \"lib\"\n",
+        "entry": null,
+        "modules": [
+            {"source": "src/probe.fab", "segments": ["probe"], "document": "probe.fab", "imports": [], "providers": []}
+        ],
+        "device": null
+    });
+    std::fs::write(dir.path().join("package.json"), package.to_string()).unwrap();
+    let code = emit_rust_package_dir(dir.path()).unwrap().code;
+    for expected in [
+        "fn at(p_bytes: &[u8]",
+        "fn contains_id(p_ids: &std::collections::HashMap",
+        "pub fn read(p_bytes: Vec<u8>, p_ids: std::collections::HashMap",
+        "at(&p_bytes,",
+        "contains_id(&p_ids,",
+    ] {
+        assert!(code.contains(expected), "missing {expected} in {code}");
+    }
+}
+
+#[test]
+fn inferred_borrow_snapshots_a_field_before_owner_mutation() {
+    let Some(code) = emit_from_faber(
+        r#"+++ toml
+locale = "en"
++++ faber
+fn inspect(list<signed> xs, signed delta) → signed {
+    return xs[0] + delta
+}
+class Counter {
+    mut list<signed> values
+    fn change() → signed {
+        self.values[0] ← 20
+        return 1
+    }
+    fn read() → signed {
+        return inspect(self.values, self.change())
+    }
+    fn stable() → signed {
+        return inspect(self.values, 1)
+    }
+}
+main {
+    mut _ c ← Counter { values ← [5] }
+    let signed ? ← c.read()
+    let signed ? ← c.stable()
+}
+"#,
+    ) else {
+        return;
+    };
+    assert!(
+        code.contains("inspect(&self.values.clone(), self.change())"),
+        "{code}"
+    );
+    assert!(code.contains("inspect(&self.values, "), "{code}");
+}

@@ -122,7 +122,7 @@ fn opt_target_code_in(
 }
 
 @ public
-fn resolve_struct_idx(mb.WasmModule mod, list<ug.UnitInfo> units, signed uid, signed local_def_id) → signed {
+fn resolve_struct_idx(ref mb.WasmModule mod, list<ug.UnitInfo> units, signed uid, signed local_def_id) → signed {
     if local_def_id ≡ -1 then return -1
 
     let signed direct ← mod.find_struct(uid, local_def_id)
@@ -193,7 +193,7 @@ fn collect_struct(
     if existing ≽ 0 then return existing
 
     let signed tree_idx ← units[uid].tree_idx
-    let list<signed> tnodes ← units[uid].type_nodes
+    let list<signed> tnodes ← copy units[uid].type_nodes
     let sexp.Tree htree ← trees[tree_idx]
     mut list<signed> rtypes ← copy units[uid].resolved_types
     mut list<string> tkinds ← copy units[uid].type_kinds
@@ -294,7 +294,7 @@ fn collect_interface_struct(
     signed fields_node
 ) → signed {
     let signed tree_idx ← units[uid].tree_idx
-    let list<signed> tnodes ← units[uid].type_nodes
+    let list<signed> tnodes ← copy units[uid].type_nodes
     let sexp.Tree htree ← trees[tree_idx]
     mut list<signed> rtypes ← copy units[uid].resolved_types
     mut list<string> tkinds ← copy units[uid].type_kinds
@@ -370,7 +370,7 @@ fn collect_enum_variant(
     signed vnode
 ) → void {
     let signed tree_idx ← units[uid].tree_idx
-    let list<signed> tnodes ← units[uid].type_nodes
+    let list<signed> tnodes ← copy units[uid].type_nodes
     let sexp.Tree htree ← trees[tree_idx]
     mut list<signed> rtypes ← copy units[uid].resolved_types
     mut list<string> tkinds ← copy units[uid].type_kinds

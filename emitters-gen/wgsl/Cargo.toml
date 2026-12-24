@@ -11,3 +11,7 @@ repository = "https://github.com/faberlang/faber"
 faber = { package = "faber-rt-rust", path = "../../emitters-rs/rust/runtime/rust", default-features = false, features = ["leaf"] }
 faber-emitter-api = { path = "../../crates/faber-emitter-api" }
 faber-gen-norma = { path = "../../crates/faber-gen-norma" }
+
+[build-dependencies]
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }

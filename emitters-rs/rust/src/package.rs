@@ -229,12 +229,12 @@ pub fn emit_rust_package_dir_with_options(
     emit_emitter_package(&package, units, options)
 }
 
-pub(crate) fn emit_rust_package_dir_external_norma(
+pub(crate) fn emit_bootstrap_package_dir(
     dir: &Path,
     options: &EmitOptions,
 ) -> Result<RustOutput, EmitError> {
     let (package, units) = load_rust_package_dir(dir)?;
-    emit_emitter_package_external_norma(&package, units, options)
+    emit_bootstrap_package(&package, units, options)
 }
 
 /// Load and validate a version 1 external emitter package transport directory
@@ -285,7 +285,7 @@ pub fn emit_emitter_package(
     units: Vec<LoadedUnit>,
     options: &EmitOptions,
 ) -> Result<RustOutput, EmitError> {
-    emit_emitter_package_inner(package, units, options, false)
+    emit_emitter_package_inner(package, units, options, PackageMode::Inline)
 }
 
 pub(crate) fn emit_emitter_package_external_norma(
@@ -293,14 +293,30 @@ pub(crate) fn emit_emitter_package_external_norma(
     units: Vec<LoadedUnit>,
     options: &EmitOptions,
 ) -> Result<RustOutput, EmitError> {
-    emit_emitter_package_inner(package, units, options, true)
+    emit_emitter_package_inner(package, units, options, PackageMode::ExternalNorma)
+}
+
+pub(crate) fn emit_bootstrap_package(
+    package: &EmitterPackage,
+    units: Vec<LoadedUnit>,
+    options: &EmitOptions,
+) -> Result<RustOutput, EmitError> {
+    emit_emitter_package_inner(package, units, options, PackageMode::Bootstrap)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PackageMode {
+    Inline,
+    ExternalNorma,
+    /// Only stage 1 owns both the generated library and its bundle adapter.
+    Bootstrap,
 }
 
 fn emit_emitter_package_inner(
     package: &EmitterPackage,
     units: Vec<LoadedUnit>,
     options: &EmitOptions,
-    external_norma: bool,
+    mode: PackageMode,
 ) -> Result<RustOutput, EmitError> {
     package.validate().map_err(DocumentError::Codec)?;
     if package.modules.len() != units.len() {
@@ -332,11 +348,16 @@ fn emit_emitter_package_inner(
         .collect();
 
     let static_routes = collect_package_static_routes(package, &units);
-    let borrow_plans = compute_package_borrow_plans(package, &units, &source_to_index);
+    let borrow_plans = compute_package_borrow_plans(
+        package,
+        &units,
+        &source_to_index,
+        mode == PackageMode::Bootstrap,
+    );
     let shared_collections =
         crate::package_collection_plan::plan(package, &units, &source_to_index)?;
     let console_module = compatibility_console_module(package, &units);
-    let external_plan = if external_norma {
+    let external_plan = if mode != PackageMode::Inline {
         external_norma::plan(package, &units, console_module.as_deref())?
     } else {
         Default::default()
@@ -1314,10 +1335,8 @@ fn compute_package_borrow_plans(
     package: &EmitterPackage,
     units: &[LoadedUnit],
     source_to_index: &FxHashMap<&str, usize>,
+    bootstrap: bool,
 ) -> BTreeMap<Vec<String>, ParamBorrowPlan> {
-    if package.entry.is_none() {
-        return BTreeMap::new();
-    }
     let mut plans: BTreeMap<Vec<String>, ParamBorrowPlan> = package
         .modules
         .iter()
@@ -1333,7 +1352,7 @@ fn compute_package_borrow_plans(
             );
             (
                 module.segments.clone(),
-                codegen.infer_package_borrow_plan(&unit.types),
+                codegen.package_borrow_plan_for(&unit.types, bootstrap),
             )
         })
         .collect();

@@ -1,3 +1,5 @@
+#[path = "../shared_records.rs"]
+mod shared_records;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
@@ -9,6 +11,7 @@ const TARGET: &str = "haskell";
 fn main() {
     println!("cargo:rerun-if-env-changed=FABER_GENERATED_EMITTERS_DIR");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../shared_records.rs");
     println!("cargo:rerun-if-changed=../validate_generated.rs");
 
     let manifest_dir =
@@ -72,7 +75,7 @@ fn prepare_library(raw: &str, path: &Path) -> String {
         out.push_str(line);
         out.push('\n');
     }
-    out
+    shared_records::prepare(out)
 }
 
 fn missing_stage1_stub() -> String {

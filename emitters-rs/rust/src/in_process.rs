@@ -17,8 +17,8 @@ use crate::build::{
 use crate::document::{EmitError, emit_rust_document_with_options};
 use crate::loaded_adapter::{EmitOptions, emit_loaded_unit};
 use crate::package::{
-    emit_emitter_package, emit_emitter_package_external_norma,
-    emit_rust_package_dir_external_norma, emit_rust_package_dir_with_options,
+    emit_bootstrap_package, emit_bootstrap_package_dir, emit_emitter_package,
+    emit_rust_package_dir_with_options,
 };
 use crate::protocol::{
     EXIT_BUILD_ERROR, EXIT_DATA_ERROR, EXIT_IO_ERROR, EXIT_TARGET_REFUSAL, EXIT_UNAVAILABLE,
@@ -135,7 +135,7 @@ fn run_emit(
     };
     let emitted = match request.input {
         EmitterInput::Document(doc) => emit_rust_document_with_options(doc, &options),
-        EmitterInput::PackageDir(dir) if external_norma => emit_rust_package_dir_external_norma(dir, &options),
+        EmitterInput::PackageDir(dir) if external_norma => emit_bootstrap_package_dir(dir, &options),
         EmitterInput::PackageDir(dir) => emit_rust_package_dir_with_options(dir, &options),
         EmitterInput::SealedIr(ir) => {
             if let Some(unit) = ir.downcast_ref::<LoadedUnit>() {
@@ -154,7 +154,7 @@ fn run_emit(
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(|err| EmitError::Document(crate::document::DocumentError::from(err)))
                     .and_then(|units| if external_norma {
-                        emit_emitter_package_external_norma(package, units, &options)
+                        emit_bootstrap_package(package, units, &options)
                     } else {
                         emit_emitter_package(package, units, &options)
                     })

@@ -12,3 +12,5 @@ faber = { package = "faber-rt-rust", path = "../../emitters-rs/rust/runtime/rust
 
 [build-dependencies]
 handroll = { path = "../handroll" }
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }

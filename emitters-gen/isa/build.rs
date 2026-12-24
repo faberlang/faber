@@ -1,3 +1,5 @@
+#[path = "../shared_records.rs"]
+mod shared_records;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
@@ -10,6 +12,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(faber_generated_isa)");
     println!("cargo:rerun-if-env-changed=FABER_GENERATED_EMITTERS_DIR");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../shared_records.rs");
     println!("cargo:rerun-if-changed=../validate_generated.rs");
 
     let manifest_dir =
@@ -74,5 +77,5 @@ fn prepare_library(raw: &str, path: &Path) -> String {
         out.push_str(line);
         out.push('\n');
     }
-    out
+    shared_records::prepare(out)
 }
