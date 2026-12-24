@@ -4057,6 +4057,21 @@ fn validate_tree(sexp.Tree tree, OwnerId owner, Limits limits, bool folded) → 
     return Envelope { tree = tree, owner = owner, spans_folded = folded, wire_family = info.wire_family, format_version = info.format_version, requires = info.requires }
 }
 
+fn parse_unfolded_hir(list<b8> bytes, Limits limits) → sexp.Tree ⇥ HirError {
+    do {
+        return wire.parse_hir(bytes, limits.wire)
+    }
+    catch err {
+        match err {
+            case Syntax let line, column, offset, reason {
+                if reason ≡ "byte limit exceeded" or reason ≡ "node limit exceeded" or reason ≡ "child limit exceeded" or reason ≡ "atom limit exceeded" or reason ≡ "depth limit exceeded" or reason ≡ "negative resource limit" or reason ≡ "depth limit exceeds reader maximum" then throw variant LimitExceeded { reason = reason }
+
+                throw variant Malformed { reason = reason, node = offset }
+            }
+        }
+    }
+}
+
 @ public
 fn decode_with_options(list<b8> bytes, OwnerId owner, Limits limits, ParseOptions options) → Envelope ⇥ HirError {
     mut signed start ← 0
@@ -4078,20 +4093,7 @@ fn decode_with_options(list<b8> bytes, OwnerId owner, Limits limits, ParseOption
         return validate_tree(tree, owner, limits, true)
     }
 
-    mut sexp.Tree tree ← sexp.Tree { nodes = [], kids = [], root = 0 }
-
-    do {
-        tree ← wire.parse_hir(bytes[start ‥ end], limits.wire)
-    }
-    catch err {
-        match err {
-            case Syntax let line, column, offset, reason {
-                if reason ≡ "byte limit exceeded" or reason ≡ "node limit exceeded" or reason ≡ "child limit exceeded" or reason ≡ "atom limit exceeded" or reason ≡ "depth limit exceeded" or reason ≡ "negative resource limit" or reason ≡ "depth limit exceeds reader maximum" then throw variant LimitExceeded { reason = reason }
-
-                throw variant Malformed { reason = reason, node = offset }
-            }
-        }
-    }
+    let sexp.Tree tree ← parse_unfolded_hir(bytes[start ‥ end], limits)
 
     return validate_tree(tree, owner, limits, false)
 }
