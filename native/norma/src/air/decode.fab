@@ -1974,6 +1974,26 @@ fn decode_expr(sexp.Tree tree, signed id, signed fn_source, list<types.OriginEnt
     throw unsupported("unknown expression head: " + head)
 }
 
+fn decode_block_binding(sexp.Tree tree, signed item, signed i_arity, signed fn_source, list<types.OriginEntry> origins, mut FnBuilder builder) → signed ⇥ types.CodecError {
+    if i_arity ≢ 6 then throw malformed("bind expects vN, ty, origin, span, and one expression")
+
+    let signed val_id ← decode_handle_v(tree, w_child(tree, item, 1, "bind value"), "bind value")
+    let signed ty_field ← w_child(tree, item, 2, "bind ty")
+
+    if w_bare_sym(tree, w_child(tree, ty_field, 0, "bind ty"), "bind ty") ≢ "ty" then throw malformed("type field head must be ty")
+
+    let signed ty_id ← decode_named_type_handle(tree, ty_field, "ty")
+    let signed orig_field ← w_child(tree, item, 3, "bind origin")
+
+    if w_bare_sym(tree, w_child(tree, orig_field, 0, "bind origin"), "bind origin") ≢ "origin" then throw malformed("origin head must be origin")
+
+    let signed orig_id ← decode_named_origin_handle(tree, orig_field, "origin")
+    let types.Span bspan ← decode_named_span(tree, w_child(tree, item, 4, "bind span"), "bind span")
+    let types.OriginRole role ← origin_role_checked(origins, orig_id, fn_source, bspan)
+    let signed expr_id ← decode_expr(tree, w_child(tree, item, 5, "bind expr"), fn_source, origins, mut builder)
+    return builder.add_binding(ir.AirBinding { value ← val_id, expr ← expr_id, ty ← ty_id, span ← bspan, origin ← orig_id, role ← role })
+}
+
 fn decode_block(sexp.Tree tree, signed id, signed fn_source, list<types.OriginEntry> origins, mut FnBuilder builder) → signed ⇥ types.CodecError {
     let signed n ← w_arity(tree, id, "block")
 
@@ -1996,23 +2016,7 @@ fn decode_block(sexp.Tree tree, signed id, signed fn_source, list<types.OriginEn
         if tag ≡ "bind" {
             if result ≢ null then throw malformed("bind after result")
 
-            if i_arity ≢ 6 then throw malformed("bind expects vN, ty, origin, span, and one expression")
-
-            let signed val_id ← decode_handle_v(tree, w_child(tree, item, 1, "bind value"), "bind value")
-            let signed ty_field ← w_child(tree, item, 2, "bind ty")
-
-            if w_bare_sym(tree, w_child(tree, ty_field, 0, "bind ty"), "bind ty") ≢ "ty" then throw malformed("type field head must be ty")
-
-            let signed ty_id ← decode_named_type_handle(tree, ty_field, "ty")
-            let signed orig_field ← w_child(tree, item, 3, "bind origin")
-
-            if w_bare_sym(tree, w_child(tree, orig_field, 0, "bind origin"), "bind origin") ≢ "origin" then throw malformed("origin head must be origin")
-
-            let signed orig_id ← decode_named_origin_handle(tree, orig_field, "origin")
-            let types.Span bspan ← decode_named_span(tree, w_child(tree, item, 4, "bind span"), "bind span")
-            let types.OriginRole role ← origin_role_checked(origins, orig_id, fn_source, bspan)
-            let signed expr_id ← decode_expr(tree, w_child(tree, item, 5, "bind expr"), fn_source, origins, mut builder)
-            bindings.append(builder.add_binding(ir.AirBinding { value ← val_id, expr ← expr_id, ty ← ty_id, span ← bspan, origin ← orig_id, role ← role }))
+            bindings.append(decode_block_binding(tree, item, i_arity, fn_source, origins, mut builder))
         }
         elif tag ≡ "result" {
             if result ≢ null then throw malformed("duplicate block result")
@@ -2025,6 +2029,48 @@ fn decode_block(sexp.Tree tree, signed id, signed fn_source, list<types.OriginEn
     }
 
     return builder.add_block(ir.AirBlock { bindings ← bindings, result ← result, span ← span })
+}
+
+fn decode_param_mode(sexp.Tree tree, signed f_id, signed f_arity) → types.ParamMode ⇥ types.CodecError {
+    if f_arity ≢ 2 then throw malformed("mode expects one symbol")
+
+    let string mword ← w_bare_sym(tree, w_child(tree, f_id, 1, "param mode"), "param mode")
+    let types.ParamMode ∪ none parsed ← types.parse_param_mode(mword)
+
+    if parsed ≡ null then throw malformed("unknown param mode " + mword)
+
+    return parsed
+}
+
+fn decode_param_field(sexp.Tree tree, signed f_id, signed f_arity, string tag, mut signed source, mut string ∪ none name, mut signed ty, mut types.ParamMode ∪ none mode, mut types.Span ∪ none span) ⇥ types.CodecError {
+    if tag ≡ "source" {
+        if source ≽ 0 then throw malformed("duplicate param source")
+
+        source ← decode_named_def(tree, f_id, "param source")
+    }
+    elif tag ≡ "name" {
+        if name ≢ null then throw malformed("duplicate param name")
+
+        name ← decode_named_str(tree, f_id, "param name")
+    }
+    elif tag ≡ "ty" {
+        if ty ≽ 0 then throw malformed("duplicate param ty")
+
+        ty ← decode_named_type_handle(tree, f_id, "param ty")
+    }
+    elif tag ≡ "mode" {
+        if mode ≢ null then throw malformed("duplicate param mode")
+
+        mode ← decode_param_mode(tree, f_id, f_arity)
+    }
+    elif tag ≡ "span" {
+        if span ≢ null then throw malformed("duplicate param span")
+
+        span ← decode_named_span(tree, f_id, "param span")
+    }
+    else {
+        throw malformed("unknown param field " + tag)
+    }
 }
 
 fn decode_param(sexp.Tree tree, signed id) → ir.AirParam ⇥ types.CodecError {
@@ -2047,41 +2093,7 @@ fn decode_param(sexp.Tree tree, signed id) → ir.AirParam ⇥ types.CodecError 
 
         let string tag ← w_bare_sym(tree, w_child(tree, f_id, 0, "param field"), "param field")
 
-        if tag ≡ "source" {
-            if source ≽ 0 then throw malformed("duplicate param source")
-
-            source ← decode_named_def(tree, f_id, "param source")
-        }
-        elif tag ≡ "name" {
-            if name ≢ null then throw malformed("duplicate param name")
-
-            name ← decode_named_str(tree, f_id, "param name")
-        }
-        elif tag ≡ "ty" {
-            if ty ≽ 0 then throw malformed("duplicate param ty")
-
-            ty ← decode_named_type_handle(tree, f_id, "param ty")
-        }
-        elif tag ≡ "mode" {
-            if mode ≢ null then throw malformed("duplicate param mode")
-
-            if f_arity ≢ 2 then throw malformed("mode expects one symbol")
-
-            let string mword ← w_bare_sym(tree, w_child(tree, f_id, 1, "param mode"), "param mode")
-            let types.ParamMode ∪ none parsed ← types.parse_param_mode(mword)
-
-            if parsed ≡ null then throw malformed("unknown param mode " + mword)
-
-            mode ← parsed
-        }
-        elif tag ≡ "span" {
-            if span ≢ null then throw malformed("duplicate param span")
-
-            span ← decode_named_span(tree, f_id, "param span")
-        }
-        else {
-            throw malformed("unknown param field " + tag)
-        }
+        decode_param_field(tree, f_id, f_arity, tag, mut source, mut name, mut ty, mut mode, mut span)
     }
 
     if source ≺ 0 then throw malformed("missing param source")
