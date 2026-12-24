@@ -1,0 +1,225 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:isa/calls typed call signatures, symbol identity,
+# calling convention checks, and runtime import binding verification.
+import from "norma:isa/calls"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:lir/types"
+
+fn mk_param(signed val, ir.ScalarTy ty, signed f, signed b) → ir.FuncParam {
+    return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }
+}
+
+fn mk_func(signed id, string name, signed rev, list<ir.FuncParam> params, list<ir.ScalarTy> rets) → ir.Func {
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Trap { kind ← types.TrapKind.ProgramLogic, code ← 0 }, term_origin ← ir.origin(id, 0, -1, 0) }
+    return ir.Func { id ← id, name ← name, revision ← rev, params ← params, rets ← rets, entry_block ← 0, blocks ← [b0] }
+}
+
+fn mk_fixture_module() → ir.Module {
+    let ir.Func caller ← mk_func(1, "caller", 3, [mk_param(0, ir.ScalarTy.I64, 1, 0), mk_param(1, ir.ScalarTy.I32, 1, 0)], [ir.ScalarTy.I64])
+    let ir.Func callee ← mk_func(2, "add_pair", 1, [mk_param(0, ir.ScalarTy.I64, 2, 0), mk_param(1, ir.ScalarTy.I32, 2, 0)], [ir.ScalarTy.I64])
+    return ir.Module { name ← "calls_proof", revision ← 1, functions ← [caller, callee], exports ← [] }
+}
+
+fn mk_sig(list<ir.ScalarTy> params, list<ir.ScalarTy> rets, types.CallConv cc) → calls.CallSig {
+    return calls.CallSig { params ← params, rets ← rets, cc ← cc }
+}
+
+fn mk_import(signed id, string ns, string canonical, string display, calls.CallSig sig, bool needs_arena, ir.Origin orig) → calls.RuntimeImportDecl {
+    let calls.SymbolIdentity sym ← calls.SymbolIdentity { id ← id, canonical_symbol ← canonical, display_name ← display }
+    return calls.RuntimeImportDecl { symbol ← sym, namespace ← ns, sig ← sig, needs_arena ← needs_arena, effects ← [calls.CallEffect.HostEffect, calls.CallEffect.WritesMemory], origin ← orig }
+}
+
+fn mk_direct_site(signed id, signed target_id, calls.CallSig ∪ none sig, list<signed> arg_vals, list<ir.ScalarTy> arg_tys, list<signed> res_vals, list<ir.ScalarTy> res_tys) → calls.CallSite {
+    return calls.CallSite { id ← id, block_id ← 0, kind ← calls.CallKind.Direct, target_id ← target_id, callee_val ← -1, sig ← sig, arg_vals ← arg_vals, arg_tys ← arg_tys, result_vals ← res_vals, result_tys ← res_tys, effects ← [calls.CallEffect.Pure], origin ← ir.origin(1, 0, id, 0) }
+}
+
+fn mk_indirect_site(signed id, signed callee_val, calls.CallSig ∪ none sig, list<signed> arg_vals, list<ir.ScalarTy> arg_tys, list<signed> res_vals, list<ir.ScalarTy> res_tys) → calls.CallSite {
+    return calls.CallSite { id ← id, block_id ← 0, kind ← calls.CallKind.Indirect, target_id ← -1, callee_val ← callee_val, sig ← sig, arg_vals ← arg_vals, arg_tys ← arg_tys, result_vals ← res_vals, result_tys ← res_tys, effects ← [calls.CallEffect.ReadsMemory, calls.CallEffect.MayTrap], origin ← ir.origin(1, 0, id, 0) }
+}
+
+fn mk_import_site(signed id, signed sym_id, calls.CallSig ∪ none sig, list<signed> arg_vals, list<ir.ScalarTy> arg_tys, list<signed> res_vals, list<ir.ScalarTy> res_tys) → calls.CallSite {
+    return calls.CallSite { id ← id, block_id ← 0, kind ← calls.CallKind.RuntimeImport, target_id ← sym_id, callee_val ← -1, sig ← sig, arg_vals ← arg_vals, arg_tys ← arg_tys, result_vals ← res_vals, result_tys ← res_tys, effects ← [calls.CallEffect.HostEffect], origin ← ir.origin(1, 0, id, 0) }
+}
+
+fn has_kind(list<calls.CallError> errs, calls.CallErrorKind kind) → bool {
+    for from errs let e {
+        if e.kind ≡ kind then return true
+    }
+
+    return false
+}
+
+fn assert_error_shape(calls.CallError err, calls.CallErrorKind kind) → void {
+    let string tag ← calls.call_error_kind_name(kind)
+    let string msg ← calls.format_call_error(err)
+    assert msg.contains("[§]"(tag))
+    assert msg.contains("fn§"(err.func_id))
+    assert msg.contains("site§"(err.site_id))
+    assert msg.contains("origin(§:§:§+§)"(err.origin.lir_func, err.origin.lir_block, err.origin.lir_inst, err.origin.derived_step))
+}
+
+fn profile_without_multireturn() → profile.TargetProfile {
+    let _ base ← profile.aarch64_apple_darwin()
+    return profile.TargetProfile { id ← "no-mr", features ← [profile.Feature.Int64, profile.Feature.IntDiv] } from base
+}
+
+fn check_valid_plan() → void {
+    let ir.Module m ← mk_fixture_module()
+    let ir.Func f ← m.functions[0]
+    let calls.CallSig fast_sig ← mk_sig([ir.ScalarTy.I64, ir.ScalarTy.I32], [ir.ScalarTy.I64], types.CallConv.FaberFast)
+    let calls.CallSig rt_sig ← mk_sig([ir.ScalarTy.I64], [ir.ScalarTy.I64], types.CallConv.PlatformC)
+    let calls.CallSig ind_sig ← mk_sig([ir.ScalarTy.I32], [ir.ScalarTy.I64, ir.ScalarTy.I32], types.CallConv.FaberFast)
+    let ir.Origin rt_orig ← ir.origin(1, 0, 99, 0)
+    let calls.RuntimeImportDecl rt ← mk_import(50, "faber.rt", "__faber_rt_alloc_v1", "arena.alloc", rt_sig, true, rt_orig)
+    let calls.RuntimeBinding bind ← calls.RuntimeBinding { namespace ← "faber.rt", canonical_symbol ← "__faber_rt_alloc_v1", sig ← rt_sig, provides_arena ← true }
+    assert calls.sig_matches(fast_sig, fast_sig)
+    assert ¬ calls.sig_matches(fast_sig, rt_sig)
+    assert calls.binding_satisfies_import(rt, bind)
+    assert rt.symbol.canonical_symbol ≢ rt.symbol.display_name
+    let calls.CallSite s1 ← mk_direct_site(10, 2, fast_sig, [0, 1], [ir.ScalarTy.I64, ir.ScalarTy.I32], [2], [ir.ScalarTy.I64])
+    let calls.CallSite s2 ← mk_indirect_site(11, 5, ind_sig, [1], [ir.ScalarTy.I32], [3, 4], [ir.ScalarTy.I64, ir.ScalarTy.I32])
+    let calls.CallSite s3 ← mk_import_site(12, 50, rt_sig, [0], [ir.ScalarTy.I64], [6], [ir.ScalarTy.I64])
+    let calls.CallPlan plan ← calls.CallPlan { func_id ← f.id, func_revision ← f.revision, imports ← [rt], sites ← [s1, s2, s3] }
+    assert calls.verify_call_plan(plan, m, f, profile.aarch64_apple_darwin(), [bind]).length() ≡ 0
+    assert calls.verify_call_plan(plan, m, f, profile.wasm32(), [bind]).length() ≡ 0
+    mut bool proof_ok ← false
+
+    do {
+        let calls.VerifiedCallPlan proof ← calls.verify_call_plan_proof(plan, m, f, profile.aarch64_apple_darwin(), [bind])
+        assert calls.is_call_plan_proof_current(proof, f)
+        let ir.Func bumped ← ir.bump_func_revision(f)
+        assert ¬ calls.is_call_plan_proof_current(proof, bumped)
+        proof_ok ← true
+    }
+    catch errs {
+        assert errs.length() ≺ 0
+    }
+
+    assert proof_ok
+}
+
+fn check_missing_and_incompatible() → void {
+    let ir.Module m ← mk_fixture_module()
+    let ir.Func f ← m.functions[0]
+    let calls.CallSig fast_sig ← mk_sig([ir.ScalarTy.I64, ir.ScalarTy.I32], [ir.ScalarTy.I64], types.CallConv.FaberFast)
+    let calls.CallSite missing ← mk_direct_site(1, 2, null, [0, 1], [ir.ScalarTy.I64, ir.ScalarTy.I32], [2], [ir.ScalarTy.I64])
+    let calls.CallSite bad_params ← mk_direct_site(2, 2, fast_sig, [0, 1], [ir.ScalarTy.I32, ir.ScalarTy.I32], [2], [ir.ScalarTy.I64])
+    let calls.CallSite bad_res ← mk_direct_site(3, 2, fast_sig, [0, 1], [ir.ScalarTy.I64, ir.ScalarTy.I32], [2], [ir.ScalarTy.I32])
+    let calls.CallSig wrong_target_sig ← mk_sig([ir.ScalarTy.I64], [ir.ScalarTy.I32], types.CallConv.FaberFast)
+    let calls.CallSite bad_target_sig ← mk_direct_site(4, 2, wrong_target_sig, [0], [ir.ScalarTy.I64], [2], [ir.ScalarTy.I32])
+    let calls.CallPlan plan ← calls.CallPlan { func_id ← f.id, func_revision ← f.revision, imports ← [], sites ← [missing, bad_params, bad_res, bad_target_sig] }
+    let list<calls.CallError> errs ← calls.verify_call_plan(plan, m, f, profile.aarch64_apple_darwin(), [])
+    assert has_kind(errs, calls.CallErrorKind.MissingSignature)
+    assert has_kind(errs, calls.CallErrorKind.IncompatibleParams)
+    assert has_kind(errs, calls.CallErrorKind.IncompatibleResults)
+    assert_error_shape(errs[0], calls.CallErrorKind.MissingSignature)
+}
+
+fn check_runtime_binding_failures() → void {
+    let ir.Module m ← mk_fixture_module()
+    let ir.Func f ← m.functions[0]
+    let calls.CallSig rt_sig ← mk_sig([ir.ScalarTy.I64], [ir.ScalarTy.I64], types.CallConv.PlatformC)
+    let calls.CallSig wrong_arity ← mk_sig([ir.ScalarTy.I64, ir.ScalarTy.I32], [ir.ScalarTy.I64], types.CallConv.PlatformC)
+    let calls.RuntimeImportDecl rt ← mk_import(50, "faber.rt", "__faber_rt_alloc_v1", "arena.alloc", rt_sig, true, ir.origin(1, 0, 77, 2))
+    let calls.RuntimeBinding no_arena ← calls.RuntimeBinding { namespace ← "faber.rt", canonical_symbol ← "__faber_rt_alloc_v1", sig ← rt_sig, provides_arena ← false }
+    let calls.RuntimeBinding bad_arity ← calls.RuntimeBinding { namespace ← "faber.rt", canonical_symbol ← "__faber_rt_alloc_v1", sig ← wrong_arity, provides_arena ← true }
+    assert ¬ calls.binding_satisfies_import(rt, no_arena)
+    assert ¬ calls.binding_satisfies_import(rt, bad_arity)
+    let calls.CallSite s ← mk_import_site(20, 50, rt_sig, [0], [ir.ScalarTy.I64], [6], [ir.ScalarTy.I64])
+    let calls.CallPlan plan ← calls.CallPlan { func_id ← f.id, func_revision ← f.revision, imports ← [rt], sites ← [s] }
+    let list<calls.CallError> unresolved ← calls.verify_call_plan(plan, m, f, profile.aarch64_apple_darwin(), [])
+    assert has_kind(unresolved, calls.CallErrorKind.UnresolvedRuntimeBinding)
+    assert unresolved[0].origin.lir_inst ≡ 77
+    assert unresolved[0].origin.derived_step ≡ 2
+    assert_error_shape(unresolved[0], calls.CallErrorKind.UnresolvedRuntimeBinding)
+    mut bool rejected_unresolved ← false
+
+    do {
+        let _ unused ← calls.verify_call_plan_proof(plan, m, f, profile.aarch64_apple_darwin(), [])
+        assert unused.verified_func_id ≺ 0
+    }
+    catch errs {
+        rejected_unresolved ← has_kind(errs, calls.CallErrorKind.UnresolvedRuntimeBinding)
+    }
+
+    assert rejected_unresolved
+    let list<calls.CallError> mismatch_arena ← calls.verify_call_plan(plan, m, f, profile.aarch64_apple_darwin(), [no_arena])
+    assert has_kind(mismatch_arena, calls.CallErrorKind.RuntimeBindingMismatch)
+    assert_error_shape(mismatch_arena[0], calls.CallErrorKind.RuntimeBindingMismatch)
+    let list<calls.CallError> mismatch_arity ← calls.verify_call_plan(plan, m, f, profile.aarch64_apple_darwin(), [bad_arity])
+    assert has_kind(mismatch_arity, calls.CallErrorKind.RuntimeBindingMismatch)
+}
+
+fn check_targets_ids_and_revision() → void {
+    let ir.Module m ← mk_fixture_module()
+    let ir.Func f ← m.functions[0]
+    let calls.CallSig fast_sig ← mk_sig([ir.ScalarTy.I64, ir.ScalarTy.I32], [ir.ScalarTy.I64], types.CallConv.FaberFast)
+    let calls.CallSig multi_sig ← mk_sig([ir.ScalarTy.I32], [ir.ScalarTy.I64, ir.ScalarTy.I32], types.CallConv.FaberFast)
+    let calls.CallSig c_multi ← mk_sig([ir.ScalarTy.I32], [ir.ScalarTy.I64, ir.ScalarTy.I32], types.CallConv.PlatformC)
+    let calls.RuntimeImportDecl rt1 ← mk_import(50, "rt", "sym", "sym", fast_sig, false, ir.origin(1, 0, 1, 0))
+    let calls.RuntimeImportDecl rt_dup ← mk_import(50, "rt", "sym2", "sym2", fast_sig, false, ir.origin(1, 0, 2, 0))
+    let calls.CallSite unk_direct ← mk_direct_site(1, 999, fast_sig, [0, 1], [ir.ScalarTy.I64, ir.ScalarTy.I32], [2], [ir.ScalarTy.I64])
+    let calls.CallSite unk_imp ← mk_import_site(2, 888, fast_sig, [0, 1], [ir.ScalarTy.I64, ir.ScalarTy.I32], [3], [ir.ScalarTy.I64])
+    let calls.CallSite dup_site ← mk_direct_site(1, 2, fast_sig, [0, 1], [ir.ScalarTy.I64, ir.ScalarTy.I32], [4], [ir.ScalarTy.I64])
+    let calls.CallSite neg_callee ← mk_indirect_site(3, -1, multi_sig, [1], [ir.ScalarTy.I32], [5, 6], [ir.ScalarTy.I64, ir.ScalarTy.I32])
+    let calls.CallSite bad_ind_c ← mk_indirect_site(4, 7, c_multi, [1], [ir.ScalarTy.I32], [8, 9], [ir.ScalarTy.I64, ir.ScalarTy.I32])
+    let calls.CallPlan plan ← calls.CallPlan { func_id ← f.id, func_revision ← f.revision - 1, imports ← [rt1, rt_dup], sites ← [unk_direct, unk_imp, dup_site, neg_callee, bad_ind_c] }
+    let list<calls.CallError> errs ← calls.verify_call_plan(plan, m, f, profile_without_multireturn(), [])
+    assert has_kind(errs, calls.CallErrorKind.StaleRevision)
+    assert has_kind(errs, calls.CallErrorKind.DuplicateId)
+    assert has_kind(errs, calls.CallErrorKind.UnknownTarget)
+    assert has_kind(errs, calls.CallErrorKind.InvalidCallee)
+    assert has_kind(errs, calls.CallErrorKind.UnsupportedMultiReturn)
+    assert has_kind(errs, calls.CallErrorKind.UnsupportedIndirectCall)
+}
+
+main {
+    check_valid_plan()
+    check_missing_and_incompatible()
+    check_runtime_binding_failures()
+    check_targets_ids_and_revision()
+}
+
++++ faber test
+import from "norma:isa/calls" let calls
+import from "norma:isa/ir" let ir
+import from "norma:isa/profile" let profile
+import from "norma:lir/types" let types
+
+describe "norma:isa/calls" {
+    test "sig_matches checks cc, params, and results" {
+        let calls.CallSig a ← calls.CallSig { params ← [ir.ScalarTy.I64, ir.ScalarTy.I32], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.FaberFast }
+        let calls.CallSig b ← calls.CallSig { params ← [ir.ScalarTy.I64, ir.ScalarTy.I32], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.FaberFast }
+        let calls.CallSig c ← calls.CallSig { params ← [ir.ScalarTy.I64, ir.ScalarTy.I32], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.PlatformC }
+        let calls.CallSig d ← calls.CallSig { params ← [ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.FaberFast }
+        assert calls.sig_matches(a, b)
+        assert ¬ calls.sig_matches(a, c)
+        assert ¬ calls.sig_matches(a, d)
+    }
+
+    test "runtime binding rejects name-only match without arena or matching sig" {
+        let calls.CallSig sig ← calls.CallSig { params ← [ir.ScalarTy.I64], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.PlatformC }
+        let calls.CallSig other ← calls.CallSig { params ← [ir.ScalarTy.I32], rets ← [ir.ScalarTy.I64], cc ← types.CallConv.PlatformC }
+        let calls.RuntimeImportDecl decl ← calls.RuntimeImportDecl { symbol ← calls.SymbolIdentity { id ← 7, canonical_symbol ← "__rt_op", display_name ← "rt.op" }, namespace ← "rt", sig ← sig, needs_arena ← true, effects ← [calls.CallEffect.HostEffect], origin ← ir.origin(1, 0, 5, 0) }
+        let calls.RuntimeBinding ok ← calls.RuntimeBinding { namespace ← "rt", canonical_symbol ← "__rt_op", sig ← sig, provides_arena ← true }
+        let calls.RuntimeBinding no_arena ← calls.RuntimeBinding { namespace ← "rt", canonical_symbol ← "__rt_op", sig ← sig, provides_arena ← false }
+        let calls.RuntimeBinding wrong_sig ← calls.RuntimeBinding { namespace ← "rt", canonical_symbol ← "__rt_op", sig ← other, provides_arena ← true }
+        let calls.RuntimeBinding wrong_ns ← calls.RuntimeBinding { namespace ← "other", canonical_symbol ← "__rt_op", sig ← sig, provides_arena ← true }
+        assert calls.binding_satisfies_import(decl, ok)
+        assert ¬ calls.binding_satisfies_import(decl, no_arena)
+        assert ¬ calls.binding_satisfies_import(decl, wrong_sig)
+        assert ¬ calls.binding_satisfies_import(decl, wrong_ns)
+    }
+
+    test "error kind names and formatting preserve origin" {
+        let calls.CallError err ← calls.CallError { kind ← calls.CallErrorKind.RuntimeBindingMismatch, func_id ← 4, site_id ← 9, origin ← ir.origin(4, 1, 12, 3), message ← "arena mismatch" }
+        assert calls.call_error_kind_name(err.kind) ≡ "runtime-binding-mismatch"
+        assert calls.format_call_error(err) ≡ "call error [runtime-binding-mismatch] fn4 site9 origin(4:1:12+3): arena mismatch"
+    }
+}
+
++++ text stdout

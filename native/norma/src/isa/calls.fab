@@ -1,0 +1,440 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/calls} defines typed call sites, calling conventions,
+canonical/display symbol identity, runtime import declarations, and runtime
+binding verification for virtual ISA plans (\texttt{CallPlan},
+\texttt{verify\_call\_plan}, \texttt{VerifiedCallPlan},
+\texttt{verify\_call\_plan\_proof}, \texttt{is\_call\_plan\_proof\_current}).
+It reuses \texttt{norma:lir/types.CallConv} and \texttt{cc\_max\_returns} so
+calling-convention semantics stay single-sourced with LIR.
+
+\subsection*{Verification Rules}
+\begin{itemize}
+  \item \textbf{Fail-closed proof boundary:} downstream writers accept
+        \texttt{VerifiedCallPlan}, which is only produced by
+        \texttt{verify\_call\_plan\_proof} when \texttt{verify\_call\_plan}
+        returns zero errors; \texttt{is\_call\_plan\_proof\_current} rejects
+        proofs whose function ID or revision has drifted.
+  \item \textbf{Revision and ID hygiene:} verifies that \texttt{CallPlan}
+        matches the target \texttt{ir.Func} ID and revision and that runtime
+        import symbol IDs and call-site IDs are unique.
+  \item \textbf{Explicit signatures:} every \texttt{CallSite} must carry an
+        explicit \texttt{CallSig}; untyped or missing signatures fail closed
+        with \texttt{MissingSignature}. Argument and result value lists must
+        match their type lists and the declared signature.
+  \item \textbf{Calling convention and profile limits:} checks return counts
+        against \texttt{types.cc\_max\_returns} and requires
+        \texttt{profile.Feature.MultiReturn} for multi-return sites.
+  \item \textbf{Direct, indirect, and runtime-import targets:} direct calls
+        must match a module function's exact parameter and return types;
+        indirect calls require a non-negative callee SSA value ID and a
+        supported signature; runtime imports must match a declared
+        \texttt{RuntimeImportDecl} and be satisfied by a
+        \texttt{RuntimeBinding} matching namespace, canonical symbol, arena
+        contract, and full \texttt{CallSig} (never name-only matching).
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Target-neutral call contract only:} this module does not assign
+        physical ABI argument/return registers, stack argument offsets,
+        caller-saved clobber sets, or Wasm indirect function table indices;
+        those live in the native call-location and Wasm call-plan modules.
+  \item \textbf{Scalar signatures only:} \texttt{CallSig} uses
+        \texttt{ir.ScalarTy} parameters and results; aggregate/float/SIMD ABI
+        classification is layered separately.
+  \item \textbf{SSA value existence not cross-checked here:} argument, result,
+        and callee value IDs are checked for arity/non-negativity here rather
+        than dominance against \texttt{ir.Func}.
+\end{itemize}
+
++++ faber
+# Typed call sites, calling conventions, symbol identity, and runtime import
+# binding verification for virtual ISA plans.
+#
+# Public import: import from "norma:isa/calls"
+# Depends on: norma:isa/ir, norma:isa/profile, norma:lir/types
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:lir/types"
+
+@ public
+enum CallKind {
+    Direct,
+    Indirect,
+    RuntimeImport
+}
+
+@ public
+enum CallEffect {
+    Pure,
+    ReadsMemory,
+    WritesMemory,
+    MayTrap,
+    HostEffect
+}
+
+@ public
+class CallSig {
+    let list<ir.ScalarTy> params
+    let list<ir.ScalarTy> rets
+    let types.CallConv cc
+}
+
+@ public
+class SymbolIdentity {
+    let signed id
+    let string canonical_symbol
+    let string display_name
+}
+
+@ public
+class RuntimeImportDecl {
+    let SymbolIdentity symbol
+    let string namespace
+    let CallSig sig
+    let bool needs_arena
+    let list<CallEffect> effects
+    let ir.Origin origin
+}
+
+@ public
+class RuntimeBinding {
+    let string namespace
+    let string canonical_symbol
+    let CallSig sig
+    let bool provides_arena
+}
+
+@ public
+class CallSite {
+    let signed id
+    let signed block_id
+    let CallKind kind
+    let signed target_id
+    let signed callee_val
+    let CallSig ∪ none sig
+    let list<signed> arg_vals
+    let list<ir.ScalarTy> arg_tys
+    let list<signed> result_vals
+    let list<ir.ScalarTy> result_tys
+    let list<CallEffect> effects
+    let ir.Origin origin
+}
+
+@ public
+class CallPlan {
+    let signed func_id
+    let signed func_revision
+    let list<RuntimeImportDecl> imports
+    let list<CallSite> sites
+}
+
+@ public
+class VerifiedCallPlan {
+    let CallPlan plan
+    let signed verified_func_id
+    let signed verified_revision
+}
+
+@ public
+enum CallErrorKind {
+    MissingSignature,
+    IncompatibleParams,
+    IncompatibleResults,
+    UnknownTarget,
+    DuplicateId,
+    InvalidCallee,
+    UnsupportedMultiReturn,
+    UnsupportedIndirectCall,
+    UnresolvedRuntimeBinding,
+    RuntimeBindingMismatch,
+    StaleRevision
+}
+
+@ public
+class CallError {
+    let CallErrorKind kind
+    let signed func_id
+    let signed site_id
+    let ir.Origin origin
+    let string message
+}
+
+@ public
+fn call_error_kind_name(CallErrorKind kind) → string {
+    match kind {
+        case CallErrorKind.MissingSignature then return "missing-signature"
+        case CallErrorKind.IncompatibleParams then return "incompatible-params"
+        case CallErrorKind.IncompatibleResults then return "incompatible-results"
+        case CallErrorKind.UnknownTarget then return "unknown-target"
+        case CallErrorKind.DuplicateId then return "duplicate-id"
+        case CallErrorKind.InvalidCallee then return "invalid-callee"
+        case CallErrorKind.UnsupportedMultiReturn then return "unsupported-multi-return"
+        case CallErrorKind.UnsupportedIndirectCall then return "unsupported-indirect-call"
+        case CallErrorKind.UnresolvedRuntimeBinding then return "unresolved-runtime-binding"
+        case CallErrorKind.RuntimeBindingMismatch then return "runtime-binding-mismatch"
+        case CallErrorKind.StaleRevision then return "stale-revision"
+    }
+}
+
+@ public
+fn format_call_error(CallError err) → string {
+    return "call error [§{kind}] fn§{func} site§{site} origin(§{orig}): §{msg}"(kind: call_error_kind_name(err.kind), func: err.func_id, site: err.site_id, orig: ir.format_origin(err.origin), msg: err.message)
+}
+
+fn emit(mut list<CallError> errors, CallErrorKind kind, signed func_id, signed site_id, ir.Origin origin, string message) → void {
+    errors.append(CallError { kind ← kind, func_id ← func_id, site_id ← site_id, origin ← origin, message ← message })
+}
+
+@ public
+fn sig_matches(CallSig a, CallSig b) → bool {
+    return a.cc ≡ b.cc and a.params ≡ b.params and a.rets ≡ b.rets
+}
+
+@ public
+fn binding_satisfies_import(RuntimeImportDecl decl, RuntimeBinding binding) → bool {
+    if decl.namespace ≢ binding.namespace then return false
+
+    if decl.symbol.canonical_symbol ≢ binding.canonical_symbol then return false
+
+    if decl.needs_arena ≢ binding.provides_arena then return false
+
+    return sig_matches(decl.sig, binding.sig)
+}
+
+fn func_param_tys(ir.Func f) → list<ir.ScalarTy> {
+    return f.params.map(fn (ir.FuncParam p) capture ∴ p.ty)
+}
+
+fn find_import_decl(list<RuntimeImportDecl> imports, signed symbol_id) → RuntimeImportDecl ∪ none {
+    for from imports let decl {
+        if decl.symbol.id ≡ symbol_id then return decl
+    }
+
+    return null
+}
+
+fn check_plan_revision(CallPlan plan, ir.Func f, mut list<CallError> errors) → void {
+    let ir.Origin orig ← ir.origin(f.id, f.entry_block, -1, 0)
+
+    if plan.func_id ≢ f.id {
+        emit(mut errors, CallErrorKind.StaleRevision, f.id, -1, orig, "call plan func_id §{plan} does not match function §{func}"(plan: plan.func_id, func: f.id))
+    }
+
+    if plan.func_revision ≢ f.revision {
+        emit(mut errors, CallErrorKind.StaleRevision, f.id, -1, orig, "call plan revision §{plan} is stale for function revision §{func}"(plan: plan.func_revision, func: f.revision))
+    }
+}
+
+fn check_unique_imports(signed func_id, list<RuntimeImportDecl> imports, mut list<CallError> errors) → void {
+    mut map<signed, bool> seen ← empty
+
+    for from imports let decl {
+        if seen.has(decl.symbol.id) {
+            emit(mut errors, CallErrorKind.DuplicateId, func_id, decl.symbol.id, decl.origin, "duplicate runtime import symbol id §"(decl.symbol.id))
+        }
+        else {
+            seen[decl.symbol.id] ← true
+        }
+    }
+}
+
+fn check_unique_sites(signed func_id, list<CallSite> sites, mut list<CallError> errors) → void {
+    mut map<signed, bool> seen ← empty
+
+    for from sites let site {
+        if seen.has(site.id) {
+            emit(mut errors, CallErrorKind.DuplicateId, func_id, site.id, site.origin, "duplicate call site id §"(site.id))
+        }
+        else {
+            seen[site.id] ← true
+        }
+    }
+}
+
+fn check_arg_types(signed func_id, CallSite site, list<ir.ScalarTy> expected, mut list<CallError> errors) → void {
+    let list<ir.ScalarTy> arg_tys ← site.arg_tys
+
+    if site.arg_vals.length() ≢ arg_tys.length() {
+        emit(mut errors, CallErrorKind.IncompatibleParams, func_id, site.id, site.origin, "call has §{vals} arg values but §{tys} arg types"(vals: site.arg_vals.length(), tys: arg_tys.length()))
+        return
+    }
+
+    if arg_tys.length() ≢ expected.length() {
+        emit(mut errors, CallErrorKind.IncompatibleParams, func_id, site.id, site.origin, "expected §{want} argument(s), got §{got}"(want: expected.length(), got: arg_tys.length()))
+        return
+    }
+
+    for from arg_tys with expected at [i] let got with want {
+        if got ≢ want {
+            emit(mut errors, CallErrorKind.IncompatibleParams, func_id, site.id, site.origin, "arg §{index} type mismatch: expected §{want}, got §{got}"(index: i, want: ir.scalar_ty_name(want), got: ir.scalar_ty_name(got)))
+        }
+    }
+}
+
+fn check_result_types(signed func_id, CallSite site, list<ir.ScalarTy> expected, mut list<CallError> errors) → void {
+    let list<ir.ScalarTy> result_tys ← site.result_tys
+
+    if site.result_vals.length() ≢ result_tys.length() {
+        emit(mut errors, CallErrorKind.IncompatibleResults, func_id, site.id, site.origin, "call has §{vals} result values but §{tys} result types"(vals: site.result_vals.length(), tys: result_tys.length()))
+        return
+    }
+
+    if result_tys.length() ≢ expected.length() {
+        emit(mut errors, CallErrorKind.IncompatibleResults, func_id, site.id, site.origin, "expected §{want} result(s), got §{got}"(want: expected.length(), got: result_tys.length()))
+        return
+    }
+
+    for from result_tys with expected at [i] let got with want {
+        if got ≢ want {
+            emit(mut errors, CallErrorKind.IncompatibleResults, func_id, site.id, site.origin, "result §{index} type mismatch: expected §{want}, got §{got}"(index: i, want: ir.scalar_ty_name(want), got: ir.scalar_ty_name(got)))
+        }
+    }
+}
+
+fn check_multi_return(signed func_id, CallSite site, CallSig sig, profile.TargetProfile p, mut list<CallError> errors) → void {
+    let signed ret_count ← sig.rets.length()
+    let signed cc_max ← types.cc_max_returns(sig.cc)
+
+    if ret_count ≻ cc_max {
+        emit(mut errors, CallErrorKind.UnsupportedMultiReturn, func_id, site.id, site.origin, "calling convention §{cc} allows at most §{max} return(s), got §{got}"(cc: types.cc_name(sig.cc), max: cc_max, got: ret_count))
+        return
+    }
+
+    if ret_count ≻ 1 and ¬ profile.supports(p, profile.Feature.MultiReturn) {
+        emit(mut errors, CallErrorKind.UnsupportedMultiReturn, func_id, site.id, site.origin, "target `§{target}` lacks multi-return support for §{count} returns"(target: p.id, count: ret_count))
+    }
+}
+
+fn check_direct_site(signed func_id, CallSite site, CallSig sig, ir.Module m, mut list<CallError> errors) → void {
+    let ir.Func ∪ none target ← ir.find_func(m, site.target_id)
+
+    if target ⊨ none {
+        emit(mut errors, CallErrorKind.UnknownTarget, func_id, site.id, site.origin, "unknown direct call target function id §"(site.target_id))
+        return
+    }
+
+    if sig.params ≢ func_param_tys(target) {
+        emit(mut errors, CallErrorKind.IncompatibleParams, func_id, site.id, site.origin, "direct call signature params do not match function `§`"(target.name))
+    }
+
+    if sig.rets ≢ target.rets {
+        emit(mut errors, CallErrorKind.IncompatibleResults, func_id, site.id, site.origin, "direct call signature results do not match function `§`"(target.name))
+    }
+}
+
+fn check_indirect_site(signed func_id, CallSite site, CallSig sig, profile.TargetProfile p, mut list<CallError> errors) → void {
+    if site.callee_val ≺ 0 {
+        emit(mut errors, CallErrorKind.InvalidCallee, func_id, site.id, site.origin, "indirect call requires non-negative callee value id, got §"(site.callee_val))
+    }
+
+    let bool bad_c_multi ← sig.cc ≡ types.CallConv.PlatformC and sig.rets.length() ≻ 1
+    let bool exceeds_fast ← sig.rets.length() ≻ p.max_fast_returns
+
+    if bad_c_multi or exceeds_fast {
+        emit(mut errors, CallErrorKind.UnsupportedIndirectCall, func_id, site.id, site.origin, "indirect call signature unsupported for §{cc} on target `§{target}`"(cc: types.cc_name(sig.cc), target: p.id))
+    }
+}
+
+fn check_decl_sig_match(signed func_id, CallSite site, CallSig sig, RuntimeImportDecl decl, mut list<CallError> errors) → void {
+    if sig.params ≢ decl.sig.params {
+        emit(mut errors, CallErrorKind.IncompatibleParams, func_id, site.id, site.origin, "import call params do not match declared import `§{ns}:§{sym}`"(ns: decl.namespace, sym: decl.symbol.canonical_symbol))
+    }
+
+    if sig.rets ≢ decl.sig.rets {
+        emit(mut errors, CallErrorKind.IncompatibleResults, func_id, site.id, site.origin, "import call results do not match declared import `§{ns}:§{sym}`"(ns: decl.namespace, sym: decl.symbol.canonical_symbol))
+    }
+
+    if sig.cc ≢ decl.sig.cc {
+        emit(mut errors, CallErrorKind.RuntimeBindingMismatch, func_id, site.id, decl.origin, "import call cc `§{got}` does not match declared cc `§{want}` for `§{ns}:§{sym}`"(got: types.cc_name(sig.cc), want: types.cc_name(decl.sig.cc), ns: decl.namespace, sym: decl.symbol.canonical_symbol))
+    }
+}
+
+fn binding_mismatch_reason(RuntimeImportDecl decl, RuntimeBinding b) → string {
+    if decl.needs_arena ≢ b.provides_arena then return "arena requirement mismatch (needs=§{needs}, provides=§{provides})"(needs: decl.needs_arena, provides: b.provides_arena)
+
+    return "signature mismatch (cc/params/results differ)"
+}
+
+fn check_runtime_binding(signed func_id, RuntimeImportDecl decl, list<RuntimeBinding> bindings, mut list<CallError> errors) → void {
+    mut bool saw_name ← false
+    mut string last_reason ← ""
+
+    for from bindings let b {
+        if b.namespace ≡ decl.namespace and b.canonical_symbol ≡ decl.symbol.canonical_symbol {
+            saw_name ← true
+
+            if binding_satisfies_import(decl, b) then return
+
+            last_reason ← binding_mismatch_reason(decl, b)
+        }
+    }
+
+    if saw_name {
+        emit(mut errors, CallErrorKind.RuntimeBindingMismatch, func_id, decl.symbol.id, decl.origin, "runtime binding for `§{ns}:§{sym}` incompatible: §{reason}"(ns: decl.namespace, sym: decl.symbol.canonical_symbol, reason: last_reason))
+        return
+    }
+
+    emit(mut errors, CallErrorKind.UnresolvedRuntimeBinding, func_id, decl.symbol.id, decl.origin, "unresolved runtime binding for `§{ns}:§{sym}`"(ns: decl.namespace, sym: decl.symbol.canonical_symbol))
+}
+
+fn check_import_site(signed func_id, CallSite site, CallSig sig, CallPlan plan, list<RuntimeBinding> bindings, mut list<CallError> errors) → void {
+    let RuntimeImportDecl ∪ none decl ← find_import_decl(plan.imports, site.target_id)
+
+    if decl ⊨ none {
+        emit(mut errors, CallErrorKind.UnknownTarget, func_id, site.id, site.origin, "unknown runtime import symbol id §"(site.target_id))
+        return
+    }
+
+    check_decl_sig_match(func_id, site, sig, decl, mut errors)
+    check_runtime_binding(func_id, decl, bindings, mut errors)
+}
+
+fn verify_site(CallSite site, CallPlan plan, ir.Module m, ir.Func f, profile.TargetProfile p, list<RuntimeBinding> bindings, mut list<CallError> errors) → void {
+    let CallSig ∪ none sig ← site.sig
+
+    if sig ⊨ none {
+        emit(mut errors, CallErrorKind.MissingSignature, f.id, site.id, site.origin, "call site § is missing explicit typed signature"(site.id))
+        return
+    }
+
+    check_arg_types(f.id, site, sig.params, mut errors)
+    check_result_types(f.id, site, sig.rets, mut errors)
+    check_multi_return(f.id, site, sig, p, mut errors)
+
+    match site.kind {
+        case CallKind.Direct then check_direct_site(f.id, site, sig, m, mut errors)
+        case CallKind.Indirect then check_indirect_site(f.id, site, sig, p, mut errors)
+        case CallKind.RuntimeImport then check_import_site(f.id, site, sig, plan, bindings, mut errors)
+    }
+}
+
+@ public
+fn verify_call_plan(CallPlan plan, ir.Module m, ir.Func f, profile.TargetProfile p, list<RuntimeBinding> bindings) → list<CallError> {
+    mut list<CallError> errors ← empty
+    check_plan_revision(plan, f, mut errors)
+    check_unique_imports(f.id, plan.imports, mut errors)
+    check_unique_sites(f.id, plan.sites, mut errors)
+
+    for from plan.sites let site {
+        verify_site(site, plan, m, f, p, bindings, mut errors)
+    }
+
+    return errors
+}
+
+@ public
+fn verify_call_plan_proof(CallPlan plan, ir.Module m, ir.Func f, profile.TargetProfile p, list<RuntimeBinding> bindings) → VerifiedCallPlan ⇥ list<CallError> {
+    let list<CallError> errors ← verify_call_plan(plan, m, f, p, bindings)
+    require errors.is_empty() throw errors
+    return VerifiedCallPlan { plan ← plan, verified_func_id ← f.id, verified_revision ← f.revision }
+}
+
+@ public
+fn is_call_plan_proof_current(VerifiedCallPlan proof, ir.Func current) → bool {
+    return proof.verified_func_id ≡ current.id and proof.verified_revision ≡ current.revision
+}
