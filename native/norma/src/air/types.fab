@@ -243,13 +243,7 @@ fn origin_role_name(OriginRole role) → string {
 
 @ public
 fn is_float_width(string marker) → bool {
-    switch marker {
-        case "f16" then return true
-        case "bf16" then return true
-        case "f32" then return true
-        case "f64" then return true
-        default then return false
-    }
+    return marker ∈ ["f16", "bf16", "f32", "f64"]
 }
 
 @ public
@@ -259,19 +253,7 @@ fn is_decimal_width(string marker) → bool {
 
 @ public
 fn is_int_width(string marker) → bool {
-    switch marker {
-        case "i8" then return true
-        case "i16" then return true
-        case "i32" then return true
-        case "i64" then return true
-        case "i128" then return true
-        case "u8" then return true
-        case "u16" then return true
-        case "u32" then return true
-        case "u64" then return true
-        case "u128" then return true
-        default then return false
-    }
+    return marker ∈ ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"]
 }
 
 @ public
@@ -281,15 +263,9 @@ fn is_valid_width(string marker) → bool {
 
 @ public
 fn hex_to_f64(string hex16) → f64 ⇥ CodecError {
-    if hex16.length() ≢ 16 then throw variant Malformed { reason ← "float bits must be 16 uppercase hex digits" }
+    let regex hex_digits ← regex /^[0-9A-F]{16}$/
 
-    let list<b8> octets ↤ hex16
-
-    for exclusive 16 let i {
-        let signed c ↤ octets[i] ↦ u8
-
-        if ¬ ((c ≽ 48 and c ≼ 57) or (c ≽ 65 and c ≼ 70)) then throw variant Malformed { reason ← "float bits must be 16 uppercase hex digits" }
-    }
+    if ¬ hex_digits.matches(hex16) then throw variant Malformed { reason ← "float bits must be 16 uppercase hex digits" }
 
     let u64 bits
 
@@ -307,73 +283,8 @@ fn hex_to_f64(string hex16) → f64 ⇥ CodecError {
 
 @ public
 fn is_valid_exact_dec(string text) → bool {
-    let list<b8> bytes ↤ text
-    let signed n ← bytes.length()
-
-    if n ≡ 0 then return false
-
-    mut signed i ← 0
-
-    if (bytes[i] ↦ u8) ↦ signed ≡ 45 {
-        i ↑
-
-        if i ≡ n then return false
-    }
-
-    let signed start_digits ← i
-
-    for ∞ while i ≺ n {
-        let signed c ↤ bytes[i] ↦ u8
-
-        if c ≺ 48 or c ≻ 57 then break
-
-        i ↑
-    }
-
-    if i ≡ start_digits then return false
-
-    if i ≺ n and (bytes[i] ↦ u8) ↦ signed ≡ 46 {
-        i ↑
-        let signed frac_start ← i
-
-        for ∞ while i ≺ n {
-            let signed c ↤ bytes[i] ↦ u8
-
-            if c ≺ 48 or c ≻ 57 then break
-
-            i ↑
-        }
-
-        if i ≡ frac_start then return false
-    }
-
-    if i ≺ n {
-        let signed e_ch ↤ bytes[i] ↦ u8
-
-        if e_ch ≡ 101 or e_ch ≡ 69 {
-            i ↑
-
-            if i ≺ n {
-                let signed sign_ch ↤ bytes[i] ↦ u8
-
-                if sign_ch ≡ 43 or sign_ch ≡ 45 then i ↑
-            }
-
-            let signed exp_start ← i
-
-            for ∞ while i ≺ n {
-                let signed c ↤ bytes[i] ↦ u8
-
-                if c ≺ 48 or c ≻ 57 then break
-
-                i ↑
-            }
-
-            if i ≡ exp_start then return false
-        }
-    }
-
-    return i ≡ n
+    let regex exact_dec ← regex /^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/
+    return exact_dec.matches(text)
 }
 
 @ public

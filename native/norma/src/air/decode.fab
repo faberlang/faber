@@ -14,22 +14,11 @@ const signed U8_MAX = 255
 const signed U32_MAX = 4294967295
 const signed MAX_ATOM_CHARS = 65536
 const string U64_MAX_TEXT = "18446744073709551615"
-const string I64_MAX_TEXT = "9223372036854775807"
-const string I64_MIN_MAG_TEXT = "9223372036854775808"
 const string I128_MAX_TEXT = "170141183460469231731687303715884105727"
 const string I128_MIN_MAG_TEXT = "170141183460469231731687303715884105728"
 
 fn is_syntax_limit(string reason) → bool {
-    switch reason {
-        case "byte limit exceeded" then return true
-        case "node limit exceeded" then return true
-        case "child limit exceeded" then return true
-        case "atom limit exceeded" then return true
-        case "depth limit exceeded" then return true
-        case "negative resource limit" then return true
-        case "depth limit exceeds reader maximum" then return true
-        default then return false
-    }
+    return ["byte limit exceeded", "node limit exceeded", "child limit exceeded", "atom limit exceeded", "depth limit exceeded", "negative resource limit", "depth limit exceeds reader maximum"].contains(reason)
 }
 
 fn malformed(string reason) → types.CodecError {
@@ -115,23 +104,9 @@ fn w_str(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError 
 
 fn w_int_text(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
     let string s ← w_bare_sym(tree, id, ctx)
-    let list<b8> bytes ↤ s
-    let signed n ← bytes.length()
+    let regex int_digits ← regex /^[+-]?[0-9]+$/
 
-    if n ≡ 0 then throw malformed("expected integer for " + ctx)
-
-    mut signed start ← 0
-    let signed first ↤ bytes[0] ↦ u8
-
-    if first ≡ 43 or first ≡ 45 then start ← 1
-
-    if start ≡ n then throw malformed("expected integer for " + ctx)
-
-    for range start ‥ n let i {
-        let signed c ↤ bytes[i] ↦ u8
-
-        if c ≺ 48 or c ≻ 57 then throw malformed("expected integer for " + ctx)
-    }
+    if ¬ int_digits.matches(s) then throw malformed("expected integer for " + ctx)
 
     return s
 }
@@ -149,14 +124,6 @@ fn strip_leading_zeros(string digits) → string {
     return trimmed
 }
 
-fn mag_lte(string mag, string bound) → bool {
-    if mag.length() ≺ bound.length() then return true
-
-    if mag.length() ≻ bound.length() then return false
-
-    return mag ≼ bound
-}
-
 fn w_uint_text(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
     let string s ← w_int_text(tree, id, ctx)
     let list<b8> bytes ↤ s
@@ -165,8 +132,15 @@ fn w_uint_text(sexp.Tree tree, signed id, string ctx) → string ⇥ types.Codec
     if first ≡ 43 or first ≡ 45 then throw malformed("expected unsigned integer for " + ctx)
 
     let string mag ← strip_leading_zeros(s)
+    mut u64 bound ← 0
 
-    if ¬ mag_lte(mag, U64_MAX_TEXT) then throw malformed("unsigned integer out of u64 range for " + ctx)
+    do {
+        bound ↤ mag
+    }
+    catch err {
+        let _ ? ← err
+        throw malformed("unsigned integer out of u64 range for " + ctx)
+    }
 
     return mag
 }
@@ -183,8 +157,15 @@ fn w_u64_nonneg_text(sexp.Tree tree, signed id, string ctx) → string ⇥ types
     if first ≡ 43 then digits ← s[1 ‥ s.length()]
 
     let string mag ← strip_leading_zeros(digits)
+    mut u64 bound ← 0
 
-    if ¬ mag_lte(mag, U64_MAX_TEXT) then throw malformed("integer out of u64 range for " + ctx)
+    do {
+        bound ↤ mag
+    }
+    catch err {
+        let _ ? ← err
+        throw malformed("integer out of u64 range for " + ctx)
+    }
 
     return mag
 }
@@ -199,71 +180,35 @@ fn w_i128_text(sexp.Tree tree, signed id, string ctx) → string ⇥ types.Codec
     if first ≡ 43 or first ≡ 45 then digits ← s[1 ‥ s.length()]
 
     let string mag ← strip_leading_zeros(digits)
+    mut i128 bound ← 0
 
     if neg {
-        if ¬ mag_lte(mag, I128_MIN_MAG_TEXT) then throw malformed("integer out of i128 range for " + ctx)
+        do {
+            bound ↤ "-" + mag
+        }
+        catch err {
+            let _ ? ← err
+            throw malformed("integer out of i128 range for " + ctx)
+        }
 
         if mag ≡ "0" then return "0"
 
         return "-" + mag
     }
 
-    if ¬ mag_lte(mag, I128_MAX_TEXT) then throw malformed("integer out of i128 range for " + ctx)
+    do {
+        bound ↤ mag
+    }
+    catch err {
+        let _ ? ← err
+        throw malformed("integer out of i128 range for " + ctx)
+    }
 
     return mag
 }
 
-fn i128_cmp(string a, string b) → signed {
-    let bool an ← a.starts_with("-")
-    let bool bn ← b.starts_with("-")
-
-    if an and ¬ bn then return -1
-
-    if ¬ an and bn then return 1
-
-    if an and bn {
-        let string am ← a[1 ‥ a.length()]
-        let string bm ← b[1 ‥ b.length()]
-
-        if am.length() ≺ bm.length() then return 1
-
-        if am.length() ≻ bm.length() then return -1
-
-        if am ≺ bm then return 1
-
-        if am ≻ bm then return -1
-
-        return 0
-    }
-
-    if a.length() ≺ b.length() then return -1
-
-    if a.length() ≻ b.length() then return 1
-
-    if a ≺ b then return -1
-
-    if a ≻ b then return 1
-
-    return 0
-}
-
 fn parse_i64_checked(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
     let string s ← w_int_text(tree, id, ctx)
-    let list<b8> bytes ↤ s
-    let signed first ↤ bytes[0] ↦ u8
-    let bool neg ← first ≡ 45
-    mut string digits ← s
-
-    if first ≡ 43 or first ≡ 45 then digits ← s[1 ‥ s.length()]
-
-    let string mag ← strip_leading_zeros(digits)
-
-    if neg {
-        if ¬ mag_lte(mag, I64_MIN_MAG_TEXT) then throw malformed("integer out of i64 range for " + ctx)
-    }
-    elif ¬ mag_lte(mag, I64_MAX_TEXT) {
-        throw malformed("integer out of i64 range for " + ctx)
-    }
 
     do {
         let signed value ↤ s
@@ -271,14 +216,14 @@ fn parse_i64_checked(sexp.Tree tree, signed id, string ctx) → signed ⇥ types
     }
     catch err {
         let _ ? ← err
-        throw malformed("invalid integer for " + ctx)
+        throw malformed("integer out of i64 range for " + ctx)
     }
 }
 
 fn parse_u32_checked(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
     let signed v ← parse_i64_checked(tree, id, ctx)
 
-    if v ≺ 0 or v ≻ U32_MAX then throw malformed("integer out of u32 range for " + ctx)
+    if v ∉ 0 … U32_MAX then throw malformed("integer out of u32 range for " + ctx)
 
     return v
 }
@@ -286,7 +231,7 @@ fn parse_u32_checked(sexp.Tree tree, signed id, string ctx) → signed ⇥ types
 fn parse_u8_checked(sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
     let signed v ← parse_i64_checked(tree, id, ctx)
 
-    if v ≺ 0 or v ≻ U8_MAX then throw malformed("axis exceeds u8 for " + ctx)
+    if v ∉ 0 … U8_MAX then throw malformed("axis exceeds u8 for " + ctx)
 
     return v
 }
@@ -300,23 +245,19 @@ fn decode_prefixed_handle(sexp.Tree tree, signed id, signed prefix_byte, string 
 
     if n ≻ 2 and (bytes[1] ↦ u8) ↦ signed ≡ 48 then throw malformed("invalid AIR handle " + name + " for " + ctx)
 
-    for range 1 ‥ n let i {
-        let signed c ↤ bytes[i] ↦ u8
-
-        if c ≺ 48 or c ≻ 57 then throw malformed("invalid AIR handle " + name + " for " + ctx)
-    }
-
     let string digits ← name[1 ‥ n]
+    let regex handle_digits ← regex /^[0-9]+$/
 
-    if ¬ mag_lte(digits, "4294967295") then throw malformed("AIR handle overflow " + name)
+    if ¬ handle_digits.matches(digits) then throw malformed("invalid AIR handle " + name + " for " + ctx)
 
     do {
-        let signed v ↤ digits
+        let u32 bounded ↤ digits
+        let signed v ↤ bounded
         return v
     }
     catch err {
         let _ ? ← err
-        throw malformed("invalid AIR handle " + name + " for " + ctx)
+        throw malformed("AIR handle overflow " + name)
     }
 }
 
@@ -442,11 +383,14 @@ fn decode_named_bool(sexp.Tree tree, signed field_id, string ctx) → bool ⇥ t
 
     let string word ← w_bare_sym(tree, w_child(tree, field_id, 1, ctx), ctx)
 
-    if word ≡ "true" then return true
-
-    if word ≡ "false" then return false
-
-    throw malformed(ctx + " expects true or false")
+    do {
+        let bool value ↤ word
+        return value
+    }
+    catch err {
+        let _ ? ← err
+        throw malformed(ctx + " expects true or false")
+    }
 }
 
 fn decode_named_str(sexp.Tree tree, signed field_id, string ctx) → string ⇥ types.CodecError {
@@ -582,23 +526,23 @@ fn canonicalize_ranged_float_endpoint(types.FloatEndpoint ep, bool is_low) → t
             return variant types.FloatEndpoint.PosInf
         }
         case Bits let hex {
-            if hex ≡ "7FF0000000000000" {
+            let f64 val ← types.hex_to_f64(hex)
+
+            if val.nan() then throw malformed("NaN float endpoints are rejected")
+
+            if val ≡ ∞ {
                 if is_low then throw malformed("pos_inf is only valid as a high endpoint")
 
                 return variant types.FloatEndpoint.PosInf
             }
 
-            if hex ≡ "FFF0000000000000" {
+            if val ≡ -∞ {
                 if ¬ is_low then throw malformed("neg_inf is only valid as a low endpoint")
 
                 return variant types.FloatEndpoint.NegInf
             }
 
-            let f64 val ← types.hex_to_f64(hex)
-
-            if val.nan() then throw malformed("NaN float endpoints are rejected")
-
-            if hex ≡ "8000000000000000" then return variant types.FloatEndpoint.Bits { hex ← "0000000000000000" }
+            if val ≡ 0.0 and val.sign() ≺ 0.0 then return variant types.FloatEndpoint.Bits { hex ← "0000000000000000" }
 
             return variant types.FloatEndpoint.Bits { hex ← hex }
         }
@@ -642,9 +586,25 @@ fn decode_type_payload(sexp.Tree tree, signed id) → types.AirType ⇥ types.Co
         let string hi ← w_i128_text(tree, w_child(tree, id, 4, "ranged-int hi"), "ranged-int hi")
         let list<string> bounds ← int_width_bounds(width)
 
-        if i128_cmp(lo, hi) ≻ 0 then throw malformed("ranged-int range is empty")
+        # lo/hi are canonical i128-range texts from w_i128_text and the bounds
+        # are fixed width constants, so these parses cannot fault. The upper
+        # bound is positive for every width and the u128 bound exceeds i128, so
+        # the upper check compares in u128: a negative hi is below every upper
+        # bound, and a non-negative hi converts to u128 exactly.
+        let i128 lo_val ↤ lo ⊥ 0
+        let i128 hi_val ↤ hi ⊥ 0
+        let i128 lo_bound ↤ bounds[0] ⊥ 0
 
-        if i128_cmp(lo, bounds[0]) ≺ 0 or i128_cmp(hi, bounds[1]) ≻ 0 then throw malformed("ranged-int bounds outside width")
+        if lo_val ≻ hi_val then throw malformed("ranged-int range is empty")
+
+        if lo_val ≺ lo_bound then throw malformed("ranged-int bounds outside width")
+
+        if hi_val ≽ 0 {
+            let u128 hi_nat ↤ hi_val ⊥ 0
+            let u128 hi_bound ↤ bounds[1] ⊥ 0
+
+            if hi_nat ≻ hi_bound then throw malformed("ranged-int bounds outside width")
+        }
 
         return variant types.AirType.RangedInt { width ← width, policy ← policy, lo ← lo, hi ← hi }
     }
@@ -901,7 +861,7 @@ fn decode_companions_section(sexp.Tree tree, signed sec_id) → list<types.Compa
 }
 
 fn origin_role_checked(list<types.OriginEntry> origins, signed handle, signed source, types.Span span) → types.OriginRole ⇥ types.CodecError {
-    if handle ≺ 0 or handle ≽ origins.length() then throw dangling("origin o§"(handle))
+    if handle ∉ 0 … origins.length() - 1 then throw dangling("origin o§"(handle))
 
     let types.OriginEntry entry ← origins[handle]
 
@@ -1045,11 +1005,14 @@ fn decode_literal(sexp.Tree tree, signed id) → ir.AirLiteral ⇥ types.CodecEr
 
         let string word ← w_bare_sym(tree, w_child(tree, id, 1, "bool"), "bool")
 
-        if word ≡ "true" then return variant ir.AirLiteral.Bool { value ← true }
-
-        if word ≡ "false" then return variant ir.AirLiteral.Bool { value ← false }
-
-        throw malformed("bool expects true or false")
+        do {
+            let bool value ↤ word
+            return variant ir.AirLiteral.Bool { value ← value }
+        }
+        catch err {
+            let _ ? ← err
+            throw malformed("bool expects true or false")
+        }
     }
 
     if head ≡ "nil" {
@@ -1276,10 +1239,10 @@ fn decode_tensor_op(sexp.Tree tree, string op_sym, list<signed> attrs) → ir.Te
                 axes.append(axis)
             }
 
-            if axes.length() ≡ 0 or axes.length() ≻ 255 then throw malformed("permute axes must be a nonempty bijection of length <= 255")
+            if axes.length() ∉ 1 … 255 then throw malformed("permute axes must be a nonempty bijection of length <= 255")
 
             for from axes let axis {
-                if axis ≺ 0 or axis ≽ axes.length() or seen.has(axis) then throw malformed("permute axes must be a nonempty bijection of length <= 255")
+                if axis ∉ 0 … axes.length() - 1 or seen.has(axis) then throw malformed("permute axes must be a nonempty bijection of length <= 255")
 
                 seen.add(axis)
             }
