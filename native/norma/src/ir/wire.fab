@@ -17,7 +17,7 @@ union WireError {
 # The node id in every traversal error identifies the arena path endpoint;
 # callers can retain their sequence of checked child indices as a path.
 @ public
-fn node(sexp.Tree tree, signed id) → sexp.SexpNode ⇥ WireError {
+fn node(ref sexp.Tree tree, signed id) → sexp.SexpNode ⇥ WireError {
     if id ≺ 0 or id ≽ tree.nodes.length() then throw variant Invalid { reason = "node out of range", node = id }
 
     return tree.nodes[id]
@@ -25,7 +25,7 @@ fn node(sexp.Tree tree, signed id) → sexp.SexpNode ⇥ WireError {
 
 # Validate a list window without adding attacker-controlled integers.
 @ public
-fn arity(sexp.Tree tree, signed id) → signed ⇥ WireError {
+fn arity(ref sexp.Tree tree, signed id) → signed ⇥ WireError {
     let sexp.SexpNode current ← node(tree, id)
 
     match current {
@@ -41,7 +41,7 @@ fn arity(sexp.Tree tree, signed id) → signed ⇥ WireError {
 }
 
 @ public
-fn child(sexp.Tree tree, signed id, signed index) → signed ⇥ WireError {
+fn child(ref sexp.Tree tree, signed id, signed index) → signed ⇥ WireError {
     let signed count ← arity(tree, id)
 
     if index ≺ 0 or index ≽ count then throw variant Invalid { reason = "child out of range", node = id }
@@ -59,7 +59,7 @@ fn child(sexp.Tree tree, signed id, signed index) → signed ⇥ WireError {
 }
 
 @ public
-fn symbol(sexp.Tree tree, signed id) → string ⇥ WireError {
+fn symbol(ref sexp.Tree tree, signed id) → string ⇥ WireError {
     let sexp.SexpNode current ← node(tree, id)
 
     match current {
@@ -69,7 +69,7 @@ fn symbol(sexp.Tree tree, signed id) → string ⇥ WireError {
 }
 
 @ public
-fn string_atom(sexp.Tree tree, signed id) → string ⇥ WireError {
+fn string_atom(ref sexp.Tree tree, signed id) → string ⇥ WireError {
     let sexp.SexpNode current ← node(tree, id)
 
     match current {
@@ -79,12 +79,12 @@ fn string_atom(sexp.Tree tree, signed id) → string ⇥ WireError {
 }
 
 @ public
-fn expect_arity(sexp.Tree tree, signed id, signed expected) → void ⇥ WireError {
+fn expect_arity(ref sexp.Tree tree, signed id, signed expected) → void ⇥ WireError {
     if expected ≺ 0 or arity(tree, id) ≢ expected then throw variant Invalid { reason = "wrong arity", node = id }
 }
 
 @ public
-fn expect_tag(sexp.Tree tree, signed id, string expected) → void ⇥ WireError {
+fn expect_tag(ref sexp.Tree tree, signed id, string expected) → void ⇥ WireError {
     let signed head ← child(tree, id, 0)
 
     if symbol(tree, head) ≢ expected then throw variant Invalid { reason = "wrong tag", node = id }
@@ -93,7 +93,7 @@ fn expect_tag(sexp.Tree tree, signed id, string expected) → void ⇥ WireError
 # Fields are two-element lists whose first child is a symbol. Duplicate keys
 # are rejected even when the duplicate is not the requested field.
 @ public
-fn field(sexp.Tree tree, signed id, string name, signed max_fields) → signed ⇥ WireError {
+fn field(ref sexp.Tree tree, signed id, string name, signed max_fields) → signed ⇥ WireError {
     let signed n ← arity(tree, id)
 
     if max_fields ≺ 0 or n ≻ max_fields then throw variant Invalid { reason = "field limit exceeded", node = id }
@@ -151,7 +151,7 @@ fn parse_mir(list<b8> raw, sexp.Limits limits) → sexp.Tree ⇥ sexp.SexpError 
 
 # Read fields with string keys (the KIR object-entry representation).
 @ public
-fn string_field(sexp.Tree tree, signed id, signed start, string name, signed max_fields) → signed ⇥ WireError {
+fn string_field(ref sexp.Tree tree, signed id, signed start, string name, signed max_fields) → signed ⇥ WireError {
     let signed n ← arity(tree, id)
 
     if start ≺ 0 or start ≻ n or max_fields ≺ 0 or n - start ≻ max_fields then throw variant Invalid { reason = "field limit exceeded", node = id }
@@ -182,12 +182,12 @@ fn string_field(sexp.Tree tree, signed id, signed start, string name, signed max
 # The default cap bounds allocation for caller-constructed trees; callers that
 # admit longer leading-zero spellings can supply an explicit cap instead.
 @ public
-fn integer(sexp.Tree tree, signed id, bool signed) → string ⇥ WireError {
+fn integer(ref sexp.Tree tree, signed id, bool signed) → string ⇥ WireError {
     return integer_bounded(tree, id, signed, 40)
 }
 
 @ public
-fn integer_bounded(sexp.Tree tree, signed id, bool signed, signed max_chars) → string ⇥ WireError {
+fn integer_bounded(ref sexp.Tree tree, signed id, bool signed, signed max_chars) → string ⇥ WireError {
     let string text ← symbol(tree, id)
 
     if tree.quoted_symbols.has(id) then throw variant Invalid { reason = "expected integer atom", node = id }
@@ -250,7 +250,7 @@ fn decimal_integer(list<b8> bytes, string text, signed id, bool signed) → stri
 # Returns 0 for symbols, 1 for signed integers, 2 for unsigned integers,
 # 3 for booleans, 4 for short booleans, 5 for nil and 6 for float shapes.
 @ public
-fn hir_atom_kind(sexp.Tree tree, signed id, signed max_chars) → signed ⇥ WireError {
+fn hir_atom_kind(ref sexp.Tree tree, signed id, signed max_chars) → signed ⇥ WireError {
     let string text ← symbol(tree, id)
 
     if max_chars ≺ 0 or text.length() ≻ max_chars then throw variant Invalid { reason = "atom too long", node = id }
@@ -398,7 +398,7 @@ fn hir_float_shape(list<b8> bytes, string text) → bool {
 # Decimal strings in KIR carry wide integer literals independently of the
 # host numeric range. Return the original spelling after syntax validation.
 @ public
-fn decimal_string(sexp.Tree tree, signed id, signed max_chars) → string ⇥ WireError {
+fn decimal_string(ref sexp.Tree tree, signed id, signed max_chars) → string ⇥ WireError {
     let string text ← string_atom(tree, id)
 
     if max_chars ≺ 0 or text.length() ≻ max_chars then throw variant Invalid { reason = "decimal too long", node = id }
@@ -425,7 +425,7 @@ fn decimal_string(sexp.Tree tree, signed id, signed max_chars) → string ⇥ Wi
 }
 
 @ public
-fn signed_decimal_string(sexp.Tree tree, signed id) → string ⇥ WireError {
+fn signed_decimal_string(ref sexp.Tree tree, signed id) → string ⇥ WireError {
     let string text ← decimal_string(tree, id, 40)
     let list<b8> bytes ↤ text
     let signed first ↤ bytes[0] ↦ u8
@@ -443,7 +443,7 @@ fn signed_decimal_string(sexp.Tree tree, signed id) → string ⇥ WireError {
 # also imposes serde JSON number range limits; callers must enforce those and
 # any field-specific range. No spelling goes through a host float here.
 @ public
-fn json_number(sexp.Tree tree, signed id, signed max_chars) → string ⇥ WireError {
+fn json_number(ref sexp.Tree tree, signed id, signed max_chars) → string ⇥ WireError {
     let string text ← symbol(tree, id)
 
     if tree.quoted_symbols.has(id) then throw variant Invalid { reason = "expected JSON number", node = id }
@@ -518,7 +518,7 @@ fn json_number(sexp.Tree tree, signed id, signed max_chars) → string ⇥ WireE
 
 # JSON number token used for unsigned KIR bit patterns.
 @ public
-fn unsigned_bits(sexp.Tree tree, signed id) → string ⇥ WireError {
+fn unsigned_bits(ref sexp.Tree tree, signed id) → string ⇥ WireError {
     let string text ← integer(tree, id, false)
     let list<b8> bytes ↤ text
 
@@ -529,7 +529,7 @@ fn unsigned_bits(sexp.Tree tree, signed id) → string ⇥ WireError {
 
 # The bits remain an unsigned decimal atom, never converted through float.
 @ public
-fn float_bits(sexp.Tree tree, signed id) → string ⇥ WireError {
+fn float_bits(ref sexp.Tree tree, signed id) → string ⇥ WireError {
     expect_arity(tree, id, 2)
     expect_tag(tree, id, "f64-bits")
     return integer(tree, child(tree, id, 1), false)

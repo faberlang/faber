@@ -2,19 +2,21 @@
 //! to cloning the entire arena on each read.
 use super::{emit_state, module_builder, sexp, units};
 use faber::FaberZero;
-use std::sync::Arc;
 
 #[test]
-fn shared_records_detach_on_write() {
+fn norma_accessors_borrow_the_arena_and_explicit_clones_are_independent() {
     let tree = sexp::parse("(hello world)".into()).expect("parse fixture");
     let mut other = tree.clone();
-    assert!(Arc::ptr_eq(&tree.0, &other.0));
-    assert_eq!(sexp::kid_count(other.clone(), other.root), 2);
-    let first = sexp::kid_at(other.clone(), other.root, 0);
+    let nodes = tree.nodes.as_ptr();
+    let kids = tree.kids.as_ptr();
+    assert_eq!(sexp::kid_count(&other, other.root), 2);
+    let first = sexp::kid_at(&other, other.root, 0);
     other.root = first;
-    assert!(!Arc::ptr_eq(&tree.0, &other.0));
-    assert_eq!(sexp::text(other, first), "hello");
-    assert_eq!(sexp::kid_count(tree.clone(), tree.root), 2);
+    assert_ne!(tree.root, other.root);
+    assert_eq!(tree.nodes.as_ptr(), nodes);
+    assert_eq!(tree.kids.as_ptr(), kids);
+    assert_eq!(sexp::text(&other, first), "hello");
+    assert_eq!(sexp::kid_count(&tree, tree.root), 2);
 }
 
 #[test]

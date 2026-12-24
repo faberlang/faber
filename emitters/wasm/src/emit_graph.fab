@@ -26,10 +26,10 @@ import from "./units" let ug
 
 @ public
 class GraphBuilder {
-    let list<sexp.Tree> trees
     mut list<ug.UnitInfo> units
     mut signed cur_unit
-    mut sexp.Tree htree
+    # Select by index so switching units never copies the HIR arena.
+    mut signed tree_idx
     mut list<signed> type_nodes
     mut list<signed> resolved_types
     mut list<string> type_kinds
@@ -57,14 +57,14 @@ class GraphBuilder {
     fn select_unit(signed uid) → void {
         self.cur_unit ← uid
         let ug.UnitInfo info ← self.units[uid]
-        self.htree ← self.trees[info.tree_idx]
+        self.tree_idx ← info.tree_idx
         self.type_nodes ← info.type_nodes
         self.resolved_types ← info.resolved_types
         self.type_kinds ← info.type_kinds
     }
 
-    fn push_work(signed uid, signed node, list<string> names, list<string> values) → void {
-        if node ≽ 0 and ¬hir.is_nil(self.trees[self.units[uid].tree_idx], node) {
+    fn push_work(ref list<sexp.Tree> trees, signed uid, signed node, list<string> names, list<string> values) → void {
+        if node ≽ 0 and ¬hir.is_nil(trees[self.units[uid].tree_idx], node) {
             self.wl_units.append(uid)
             self.wl_nodes.append(node)
             self.wl_names.append(epol.encode_csv(names))
@@ -76,28 +76,28 @@ class GraphBuilder {
         return self.err.has_err()
     }
 
-    fn resolve_type_node(signed ty_id) → signed {
-        return et.resolve_type_node(self.htree, self.type_nodes, mut self.resolved_types, ty_id)
+    fn resolve_type_node(ref list<sexp.Tree> trees, signed ty_id) → signed {
+        return et.resolve_type_node(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, ty_id)
     }
 
-    fn unwrap_ref_ty_id(signed ty_id) → signed {
-        return et.unwrap_ref_ty_id(self.htree, self.type_nodes, mut self.resolved_types, ty_id)
+    fn unwrap_ref_ty_id(ref list<sexp.Tree> trees, signed ty_id) → signed {
+        return et.unwrap_ref_ty_id(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, ty_id)
     }
 
-    fn wide_width(signed ty_id) → signed {
-        return et.wide_width(self.htree, self.type_nodes, mut self.resolved_types, ty_id)
+    fn wide_width(ref list<sexp.Tree> trees, signed ty_id) → signed {
+        return et.wide_width(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, ty_id)
     }
 
-    fn word_width(signed ty_id) → signed {
-        return et.word_width(self.htree, self.type_nodes, mut self.resolved_types, ty_id)
+    fn word_width(ref list<sexp.Tree> trees, signed ty_id) → signed {
+        return et.word_width(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, ty_id)
     }
 
-    fn type_kind(signed ty_id) → string {
-        return et.type_kind(self.htree, self.type_nodes, mut self.resolved_types, mut self.type_kinds, ty_id)
+    fn type_kind(ref list<sexp.Tree> trees, signed ty_id) → string {
+        return et.type_kind(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, mut self.type_kinds, ty_id)
     }
 
-    fn wasm_val_type(signed ty_id) → signed {
-        return et.wasm_val_type_of_kind(self.type_kind(ty_id))
+    fn wasm_val_type(ref list<sexp.Tree> trees, signed ty_id) → signed {
+        return et.wasm_val_type_of_kind(self.type_kind(trees, ty_id))
     }
 
     fn refuse_unsupported_kind(string k, string shape) → bool {
@@ -109,10 +109,10 @@ class GraphBuilder {
         return false
     }
 
-    fn refuse_applied_type(signed ty_id, string shape) → bool {
-        let signed nid ← self.resolve_type_node(self.unwrap_ref_ty_id(ty_id))
+    fn refuse_applied_type(ref list<sexp.Tree> trees, signed ty_id, string shape) → bool {
+        let signed nid ← self.resolve_type_node(trees, self.unwrap_ref_ty_id(trees, ty_id))
 
-        if nid ≽ 0 and hir.head_sym(self.htree, nid) ≡ "applied" {
+        if nid ≽ 0 and hir.head_sym(trees[self.tree_idx], nid) ≡ "applied" {
             self.err.set_err("wasm_unsupported_generic_not_yet", shape, «generic type instantiation is not supported yet: §»(shape))
             return true
         }
@@ -120,20 +120,20 @@ class GraphBuilder {
         return false
     }
 
-    fn struct_def_of_type(signed ty_id) → signed {
-        return et.struct_def_of_type(self.htree, self.type_nodes, mut self.resolved_types, ty_id)
+    fn struct_def_of_type(ref list<sexp.Tree> trees, signed ty_id) → signed {
+        return et.struct_def_of_type(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, ty_id)
     }
 
-    fn array_elem_type(signed ty_id) → signed {
-        return et.array_elem_type(self.htree, self.type_nodes, mut self.resolved_types, ty_id)
+    fn array_elem_type(ref list<sexp.Tree> trees, signed ty_id) → signed {
+        return et.array_elem_type(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, ty_id)
     }
 
-    fn iface_def_of_type(signed ty_id) → signed {
-        let signed nid ← self.resolve_type_node(self.unwrap_ref_ty_id(ty_id))
+    fn iface_def_of_type(ref list<sexp.Tree> trees, signed ty_id) → signed {
+        let signed nid ← self.resolve_type_node(trees, self.unwrap_ref_ty_id(trees, ty_id))
 
-        if nid ≺ 0 or hir.head_sym(self.htree, nid) ≢ "interface" or hir.kid_count(self.htree, nid) ≺ 2 then return -1
+        if nid ≺ 0 or hir.head_sym(trees[self.tree_idx], nid) ≢ "interface" or hir.kid_count(trees[self.tree_idx], nid) ≺ 2 then return -1
 
-        return hir.decode_def_id(self.htree, hir.kid_at(self.htree, nid, 1))
+        return hir.decode_def_id(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], nid, 1))
     }
 
     fn resolve_struct_idx(signed uid, signed local_def_id) → signed {
@@ -204,9 +204,9 @@ class GraphBuilder {
         return -1
     }
 
-    fn ensure_type_structs(signed ty_id) → void {
+    fn ensure_type_structs(ref list<sexp.Tree> trees, signed ty_id) → void {
         ea.ensure_type_structs(
-            self.trees,
+            trees,
             mut self.units,
             mut self.mod,
             mut self.enum_units,
@@ -220,13 +220,13 @@ class GraphBuilder {
         )
     }
 
-    fn sync_struct_methods() → void {
+    fn sync_struct_methods(ref list<sexp.Tree> trees) → void {
         if self.indexed_structs_len ≽ self.mod.structs.length() then return
 
         for range self.indexed_structs_len ‥ self.mod.structs.length() let sidx {
             let mb.StructMeta sm ← self.mod.structs[sidx]
             let ug.UnitInfo u ← self.units[sm.unit_id]
-            let sexp.Tree stree ← self.trees[u.tree_idx]
+            let sexp.Tree stree ← trees[u.tree_idx]
             mut signed payload ← -1
 
             for from u.struct_items let ref {
@@ -286,9 +286,9 @@ class GraphBuilder {
         self.indexed_structs_len ← self.mod.structs.length()
     }
 
-    fn collect_struct(signed uid, signed def_id, signed payload) → signed {
+    fn collect_struct(ref list<sexp.Tree> trees, signed uid, signed def_id, signed payload) → signed {
         let signed sidx ← ea.collect_struct(
-            self.trees,
+            trees,
             mut self.units,
             mut self.mod,
             mut self.enum_units,
@@ -301,13 +301,13 @@ class GraphBuilder {
             def_id,
             payload
         )
-        self.sync_struct_methods()
+        self.sync_struct_methods(trees)
         return sidx
     }
 
-    fn collect_enum(signed uid, signed enum_def_id, signed payload) → void {
+    fn collect_enum(ref list<sexp.Tree> trees, signed uid, signed enum_def_id, signed payload) → void {
         ea.collect_enum(
-            self.trees,
+            trees,
             mut self.units,
             mut self.mod,
             mut self.enum_units,
@@ -322,8 +322,8 @@ class GraphBuilder {
         )
     }
 
-    fn collect_constant(signed uid, signed def_id, string name, signed payload) → void {
-        let list<signed> ks ← hir.kids_or_empty(self.htree, payload)
+    fn collect_constant(ref list<sexp.Tree> trees, signed uid, signed def_id, string name, signed payload) → void {
+        let list<signed> ks ← hir.kids_or_empty(trees[self.tree_idx], payload)
 
         if ks.length() ≺ 4 then return
 
@@ -335,67 +335,67 @@ class GraphBuilder {
             name ← name,
             expr_node ← ks[3]
         })
-        self.push_work(uid, ks[3], [], [])
+        self.push_work(trees, uid, ks[3], [], [])
     }
 
-    fn collect_function(signed def_id, signed payload, bool is_exported) → void {
-        let list<signed> ks ← hir.kids_or_empty(self.htree, payload)
+    fn collect_function(ref list<sexp.Tree> trees, signed def_id, signed payload, bool is_exported) → void {
+        let list<signed> ks ← hir.kids_or_empty(trees[self.tree_idx], payload)
 
         if ks.length() ≺ 9 {
             self.err.set_err("wasm_malformed_function", "function", "malformed function node in HIR")
             return
         }
 
-        let string name ← hir.atom_text(self.htree, ks[1])
+        let string name ← hir.atom_text(trees[self.tree_idx], ks[1])
         # Function flags in ks[9] include `is_arena` (index 10 / Rust flags[9]);
         # managed Wasm targets accept `arena` as a verified scoping no-op.
-        let string disc ← hir.atom_text(self.htree, ks[8])
+        let string disc ← hir.atom_text(trees[self.tree_idx], ks[8])
 
         if disc.starts_with("async") {
             self.err.set_err("wasm_unsupported_async_not_yet", "async-function", «async function '§' is not supported by faber-emit-wasm»(name))
             return
         }
 
-        let list<signed> pks ← hir.kids_or_empty(self.htree, ks[3])
+        let list<signed> pks ← hir.kids_or_empty(trees[self.tree_idx], ks[3])
         mut list<signed> pdefs ← []
         mut list<signed> ptypes ← []
         mut list<signed> pty_ids ← []
 
         for range 1 ‥ pks.length() let i {
-            let list<signed> pk ← hir.kids_or_empty(self.htree, pks[i])
+            let list<signed> pk ← hir.kids_or_empty(trees[self.tree_idx], pks[i])
 
             if pk.length() ≺ 4 then continue
 
-            let signed pty_id ← hir.parse_int_atom(self.htree, pk[3])
+            let signed pty_id ← hir.parse_int_atom(trees[self.tree_idx], pk[3])
 
-            if self.refuse_unsupported_kind(self.type_kind(pty_id), «param ty §»(pty_id)) then return
+            if self.refuse_unsupported_kind(self.type_kind(trees, pty_id), «param ty §»(pty_id)) then return
 
-            if self.type_kind(pty_id) ≡ "fn" then self.mod.register_closure_imports()
+            if self.type_kind(trees, pty_id) ≡ "fn" then self.mod.register_closure_imports()
 
-            if self.mod.imp_text_bytes ≺ 0 and eha.is_unsigned_64_bits_type(self.htree, self.type_nodes, mut self.resolved_types, pty_id) {
+            if self.mod.imp_text_bytes ≺ 0 and eha.is_unsigned_64_bits_type(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, pty_id) {
                 self.mod.register_word_imports()
             }
 
-            self.ensure_type_structs(pty_id)
-            pdefs.append(hir.decode_def_id(self.htree, pk[1]))
-            ptypes.append(self.wasm_val_type(pty_id))
+            self.ensure_type_structs(trees, pty_id)
+            pdefs.append(hir.decode_def_id(trees[self.tree_idx], pk[1]))
+            ptypes.append(self.wasm_val_type(trees, pty_id))
             pty_ids.append(pty_id)
         }
 
-        let signed ret_ty_id ← hir.parse_int_atom(self.htree, ks[5])
-        let string ret_kind ← self.type_kind(ret_ty_id)
-        let bool is_failable ← ¬hir.is_nil(self.htree, ks[6])
+        let signed ret_ty_id ← hir.parse_int_atom(trees[self.tree_idx], ks[5])
+        let string ret_kind ← self.type_kind(trees, ret_ty_id)
+        let bool is_failable ← ¬hir.is_nil(trees[self.tree_idx], ks[6])
 
         if self.refuse_unsupported_kind(ret_kind, «return ty §»(ret_ty_id)) then return
 
         if ret_kind ≡ "fn" then self.mod.register_closure_imports()
 
-        if self.mod.imp_text_bytes ≺ 0 and eha.is_unsigned_64_bits_type(self.htree, self.type_nodes, mut self.resolved_types, ret_ty_id) {
+        if self.mod.imp_text_bytes ≺ 0 and eha.is_unsigned_64_bits_type(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, ret_ty_id) {
             self.mod.register_word_imports()
         }
 
-        self.ensure_type_structs(ret_ty_id)
-        let signed ret_wty ← self.wasm_val_type(ret_ty_id)
+        self.ensure_type_structs(trees, ret_ty_id)
+        let signed ret_wty ← self.wasm_val_type(trees, ret_ty_id)
         mut list<signed> results ← []
 
         if ret_wty ≢ 0 {
@@ -422,124 +422,124 @@ class GraphBuilder {
             wasm_fn_idx ← -1,
             is_exported ← is_exported and self.policy_key ≡ ""
         })
-        self.push_work(self.cur_unit, ks[7], self.policy_names, self.policy_values)
+        self.push_work(trees, self.cur_unit, ks[7], self.policy_names, self.policy_values)
     }
 
-    fn collect_function_item(signed def_id, signed annots, signed payload, bool is_exported) → void {
-        let list<signed> fks ← hir.kids_or_empty(self.htree, payload)
+    fn collect_function_item(ref list<sexp.Tree> trees, signed def_id, signed annots, signed payload, bool is_exported) → void {
+        let list<signed> fks ← hir.kids_or_empty(trees[self.tree_idx], payload)
 
         # Skip bodiless external host route contracts (`answer '...' (...) external → ...`):
         # calls to those routes lower to host `__faber_rt_v1_route_call_*` imports.
-        if fks.length() ≽ 8 and hir.is_nil(self.htree, fks[7]) then return
+        if fks.length() ≽ 8 and hir.is_nil(trees[self.tree_idx], fks[7]) then return
 
         let signed fn_idx ← self.fn_decls.length()
-        self.collect_function(def_id, payload, is_exported)
-        let string answer_route ← eha.extract_ad_route(self.htree, annots)
-        let string canonical_route ← eha.extract_ad_canonical_route(self.htree, annots)
+        self.collect_function(trees, def_id, payload, is_exported)
+        let string answer_route ← eha.extract_ad_route(trees[self.tree_idx], annots)
+        let string canonical_route ← eha.extract_ad_canonical_route(trees[self.tree_idx], annots)
 
         if answer_route.length() ≻ 0 and fn_idx ≺ self.fn_decls.length() {
             self.answer_routes.append(es.AnswerRoute { route ← answer_route, canonical_route ← canonical_route, fn_decl_idx ← fn_idx })
         }
     }
 
-    fn is_unsupported_generic_ty(signed ty_id) → bool {
-        let string k ← self.type_kind(ty_id)
+    fn is_unsupported_generic_ty(ref list<sexp.Tree> trees, signed ty_id) → bool {
+        let string k ← self.type_kind(trees, ty_id)
 
         if k ≡ "unsupported" then return true
 
         if k ≡ "option" {
-            let signed inner ← et.option_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, ty_id)
+            let signed inner ← et.option_elem_ty(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, ty_id)
 
-            if inner ≽ 0 then return self.is_unsupported_generic_ty(inner)
+            if inner ≽ 0 then return self.is_unsupported_generic_ty(trees, inner)
         }
 
         return false
     }
 
-    fn fn_has_unsupported_generic_sig(signed uid, signed payload) → bool {
+    fn fn_has_unsupported_generic_sig(ref list<sexp.Tree> trees, signed uid, signed payload) → bool {
         let signed prev_unit ← self.cur_unit
         self.select_unit(uid)
 
-        if ¬epol.has_non_policy_type_params(self.htree, payload) {
+        if ¬epol.has_non_policy_type_params(trees[self.tree_idx], payload) {
             self.select_unit(prev_unit)
             return false
         }
 
-        let list<signed> ks ← hir.kids_or_empty(self.htree, payload)
+        let list<signed> ks ← hir.kids_or_empty(trees[self.tree_idx], payload)
 
         if ks.length() ≺ 6 {
             self.select_unit(prev_unit)
             return true
         }
 
-        let list<signed> pks ← hir.kids_or_empty(self.htree, ks[3])
+        let list<signed> pks ← hir.kids_or_empty(trees[self.tree_idx], ks[3])
 
         for range 1 ‥ pks.length() let i {
-            let list<signed> pk ← hir.kids_or_empty(self.htree, pks[i])
+            let list<signed> pk ← hir.kids_or_empty(trees[self.tree_idx], pks[i])
 
             if pk.length() ≺ 4 then continue
 
-            if self.is_unsupported_generic_ty(hir.parse_int_atom(self.htree, pk[3])) {
+            if self.is_unsupported_generic_ty(trees, hir.parse_int_atom(trees[self.tree_idx], pk[3])) {
                 self.select_unit(prev_unit)
                 return true
             }
         }
 
-        let signed ret_ty_id ← hir.parse_int_atom(self.htree, ks[5])
-        let bool bad ← self.is_unsupported_generic_ty(ret_ty_id)
+        let signed ret_ty_id ← hir.parse_int_atom(trees[self.tree_idx], ks[5])
+        let bool bad ← self.is_unsupported_generic_ty(trees, ret_ty_id)
         self.select_unit(prev_unit)
         return bad
     }
 
-    fn is_skipped_builtin_item(signed def_node, string kind) → bool {
-        if ¬hir.is_builtin_def(self.htree, def_node) then return false
+    fn is_skipped_builtin_item(ref list<sexp.Tree> trees, signed def_node, string kind) → bool {
+        if ¬hir.is_builtin_def(trees[self.tree_idx], def_node) then return false
 
         return kind ≡ "enum" or kind ≡ "struct"
     }
 
-    fn collect_items(signed items_node) → void {
-        let list<signed> iks ← hir.kids_or_empty(self.htree, items_node)
+    fn collect_items(ref list<sexp.Tree> trees, signed items_node) → void {
+        let list<signed> iks ← hir.kids_or_empty(trees[self.tree_idx], items_node)
 
         for range 1 ‥ iks.length() let i {
             let signed item ← iks[i]
-            let list<signed> ks ← hir.kids_or_empty(self.htree, item)
+            let list<signed> ks ← hir.kids_or_empty(trees[self.tree_idx], item)
 
             if ks.length() ≺ 5 then continue
 
-            let signed def_id ← hir.decode_def_id(self.htree, ks[2])
+            let signed def_id ← hir.decode_def_id(trees[self.tree_idx], ks[2])
             let signed annots ← ks[3]
             let signed payload ← ks[4]
-            let string kind ← hir.head_sym(self.htree, payload)
+            let string kind ← hir.head_sym(trees[self.tree_idx], payload)
 
-            if eha.has_annotation(self.htree, annots, "kernel") {
+            if eha.has_annotation(trees[self.tree_idx], annots, "kernel") {
                 self.err.set_err("wasm_unsupported_kernel", "kernel", "GPU @ kernel items are not supported by faber-emit-wasm")
                 return
             }
 
-            if self.is_skipped_builtin_item(ks[2], kind) then continue
+            if self.is_skipped_builtin_item(trees, ks[2], kind) then continue
 
             if kind ≡ "import" or kind ≡ "interface" or kind ≡ "type-alias" or kind ≡ "schema" {
                 continue
             }
             elif kind ≡ "constant" {
-                let list<signed> pks ← hir.kids_or_empty(self.htree, payload)
-                let string cname ← when pks.length() ≽ 2 then hir.string_atom_text(self.htree, pks[1]) else ""
-                self.collect_constant(self.cur_unit, def_id, cname, payload)
+                let list<signed> pks ← hir.kids_or_empty(trees[self.tree_idx], payload)
+                let string cname ← when pks.length() ≽ 2 then hir.string_atom_text(trees[self.tree_idx], pks[1]) else ""
+                self.collect_constant(trees, self.cur_unit, def_id, cname, payload)
             }
             elif kind ≡ "struct" {
-                if ¬epol.has_non_policy_type_params(self.htree, payload) {
+                if ¬epol.has_non_policy_type_params(trees[self.tree_idx], payload) {
                     self.mod.register_aggregate_imports()
-                    let signed ? ← self.collect_struct(self.cur_unit, def_id, payload)
+                    let signed ? ← self.collect_struct(trees, self.cur_unit, def_id, payload)
                 }
             }
             elif kind ≡ "enum" {
-                if ¬epol.has_non_policy_type_params(self.htree, payload) {
-                    self.collect_enum(self.cur_unit, def_id, payload)
+                if ¬epol.has_non_policy_type_params(trees[self.tree_idx], payload) {
+                    self.collect_enum(trees, self.cur_unit, def_id, payload)
                 }
             }
             elif kind ≡ "function" {
-                if epol.policy_param_names(self.htree, payload).length() ≡ 0 and ¬self.fn_has_unsupported_generic_sig(self.cur_unit, payload) {
-                    self.collect_function_item(def_id, annots, payload, true)
+                if epol.policy_param_names(trees[self.tree_idx], payload).length() ≡ 0 and ¬self.fn_has_unsupported_generic_sig(trees, self.cur_unit, payload) {
+                    self.collect_function_item(trees, def_id, annots, payload, true)
                 }
             }
             else {
@@ -552,56 +552,55 @@ class GraphBuilder {
 
         for from self.fn_decls let fd {
             if fd.unit_id ≡ self.cur_unit {
-                self.check_applied_in_subtree(fd.body_node)
+                self.check_applied_in_subtree(trees, fd.body_node)
 
                 if self.has_err() then return
             }
         }
 
-        self.check_applied_in_subtree(self.units[self.cur_unit].entry_node)
+        self.check_applied_in_subtree(trees, self.units[self.cur_unit].entry_node)
     }
 
-    fn check_applied_in_subtree(signed nid) → void {
-        if self.has_err() or nid ≺ 0 or ¬sexp.is_list(self.htree, nid) then return
+    fn check_applied_in_subtree(ref list<sexp.Tree> trees, signed nid) → void {
+        if self.has_err() or nid ≺ 0 or ¬sexp.is_list(trees[self.tree_idx], nid) then return
 
-        let string tag ← hir.head_sym(self.htree, nid)
+        let string tag ← hir.head_sym(trees[self.tree_idx], nid)
 
         if es.is_skipped_scan_tag(tag) or tag ≡ "policy-test" then return
 
-        let signed kn ← hir.kid_count(self.htree, nid)
+        let signed kn ← hir.kid_count(trees[self.tree_idx], nid)
 
         if (tag ≡ "expression" or tag ≡ "local") and kn ≽ 5 {
-            let signed ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 3))
+            let signed ty ← hir.parse_int_atom(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], nid, 3))
 
-            if self.refuse_applied_type(ty, «§ ty §»(tag, ty)) then return
+            if self.refuse_applied_type(trees, ty, «§ ty §»(tag, ty)) then return
 
-            self.check_applied_in_subtree(hir.kid_at(self.htree, nid, 4))
+            self.check_applied_in_subtree(trees, hir.kid_at(trees[self.tree_idx], nid, 4))
             return
         }
 
         for range 1 ‥ kn let i {
-            self.check_applied_in_subtree(hir.kid_at(self.htree, nid, i))
+            self.check_applied_in_subtree(trees, hir.kid_at(trees[self.tree_idx], nid, i))
 
             if self.has_err() then return
         }
     }
 
-    fn ensure_fn_in_unit_policy(signed target_uid, signed fn_def_id, list<string> call_args) → bool {
+    fn ensure_fn_in_unit_policy(ref list<sexp.Tree> trees, signed target_uid, signed fn_def_id, list<string> call_args) → bool {
         if target_uid ≺ 0 then return false
 
         let signed payload ← self.find_fn_payload(target_uid, fn_def_id)
 
         if payload ≺ 0 then return false
 
-        let sexp.Tree ctree ← self.trees[self.units[target_uid].tree_idx]
-
-        if self.fn_has_unsupported_generic_sig(target_uid, payload) {
+        if self.fn_has_unsupported_generic_sig(trees, target_uid, payload) {
             self.err.set_err("wasm_unsupported_generic_not_yet", "generic", "generic function instantiation is not supported yet")
             return false
         }
 
-        let list<string> pnames ← epol.policy_param_names(ctree, payload)
-        let list<string> pvals ← when pnames.length() ≻ 0 then epol.merge_call_policy(ctree, payload, call_args) else []
+        let signed target_idx ← self.units[target_uid].tree_idx
+        let list<string> pnames ← epol.policy_param_names(trees[target_idx], payload)
+        let list<string> pvals ← when pnames.length() ≻ 0 then epol.merge_call_policy(trees[target_idx], payload, call_args) else []
         let string pkey ← epol.encode_policy_key(pnames, pvals)
 
         if self.find_fn_key(target_uid, fn_def_id, pkey) ≽ 0 then return true
@@ -618,7 +617,7 @@ class GraphBuilder {
                 self.policy_values ← pvals
                 self.policy_key ← pkey
                 self.select_unit(target_uid)
-                self.collect_function_item(ref.def_id, ref.annots_node, ref.payload_node, target_uid ≡ 0)
+                self.collect_function_item(trees, ref.def_id, ref.annots_node, ref.payload_node, target_uid ≡ 0)
                 self.select_unit(prev_unit)
                 self.policy_names ← saved_names
                 self.policy_values ← saved_values
@@ -630,38 +629,38 @@ class GraphBuilder {
         return false
     }
 
-    fn ensure_fn_in_unit(signed target_uid, signed fn_def_id) → bool {
-        return self.ensure_fn_in_unit_policy(target_uid, fn_def_id, [])
+    fn ensure_fn_in_unit(ref list<sexp.Tree> trees, signed target_uid, signed fn_def_id) → bool {
+        return self.ensure_fn_in_unit_policy(trees, target_uid, fn_def_id, [])
     }
 
-    fn ensure_fn_by_name_policy(signed target_uid, string name, list<string> call_args) → bool {
+    fn ensure_fn_by_name_policy(ref list<sexp.Tree> trees, signed target_uid, string name, list<string> call_args) → bool {
         if target_uid ≺ 0 then return false
 
         let ug.UnitInfo u ← copy self.units[target_uid]
 
         for from u.fn_items let ref {
-            if ref.name ≡ name then return self.ensure_fn_in_unit_policy(target_uid, ref.def_id, call_args)
+            if ref.name ≡ name then return self.ensure_fn_in_unit_policy(trees, target_uid, ref.def_id, call_args)
         }
 
         return false
     }
 
-    fn ensure_fn_by_local_or_sel_policy(signed uid, signed def_id, list<string> call_args) → void {
-        if self.ensure_fn_in_unit_policy(uid, def_id, call_args) then return
+    fn ensure_fn_by_local_or_sel_policy(ref list<sexp.Tree> trees, signed uid, signed def_id, list<string> call_args) → void {
+        if self.ensure_fn_in_unit_policy(trees, uid, def_id, call_args) then return
 
         let signed sidx ← self.find_sel_import_idx(uid, def_id)
 
         if sidx ≽ 0 {
             let ug.UnitImportSel sel ← copy self.units[uid].sel_imports[sidx]
-            let bool ? ← self.ensure_fn_by_name_policy(sel.target_unit, sel.exported_name, call_args)
+            let bool ? ← self.ensure_fn_by_name_policy(trees, sel.target_unit, sel.exported_name, call_args)
         }
     }
 
-    fn ensure_fn_by_local_or_sel(signed uid, signed def_id) → void {
-        self.ensure_fn_by_local_or_sel_policy(uid, def_id, [])
+    fn ensure_fn_by_local_or_sel(ref list<sexp.Tree> trees, signed uid, signed def_id) → void {
+        self.ensure_fn_by_local_or_sel_policy(trees, uid, def_id, [])
     }
 
-    fn ensure_const_in_unit(signed target_uid, signed const_def_id) → bool {
+    fn ensure_const_in_unit(ref list<sexp.Tree> trees, signed target_uid, signed const_def_id) → bool {
         if target_uid ≺ 0 then return false
 
         if self.find_const(target_uid, const_def_id) ≽ 0 then return true
@@ -672,7 +671,7 @@ class GraphBuilder {
             if ref.def_id ≡ const_def_id {
                 let signed prev_unit ← self.cur_unit
                 self.select_unit(target_uid)
-                self.collect_constant(target_uid, ref.def_id, ref.name, ref.payload_node)
+                self.collect_constant(trees, target_uid, ref.def_id, ref.name, ref.payload_node)
                 self.select_unit(prev_unit)
                 return true
             }
@@ -681,7 +680,7 @@ class GraphBuilder {
         return false
     }
 
-    fn ensure_const_by_name(signed target_uid, string name) → bool {
+    fn ensure_const_by_name(ref list<sexp.Tree> trees, signed target_uid, string name) → bool {
         if target_uid ≺ 0 then return false
 
         if self.find_const_by_name(target_uid, name) ≽ 0 then return true
@@ -689,34 +688,34 @@ class GraphBuilder {
         let ug.UnitInfo u ← copy self.units[target_uid]
 
         for from u.const_items let ref {
-            if ref.name ≡ name then return self.ensure_const_in_unit(target_uid, ref.def_id)
+            if ref.name ≡ name then return self.ensure_const_in_unit(trees, target_uid, ref.def_id)
         }
 
         return false
     }
 
-    fn ensure_const_by_local_or_sel(signed uid, signed def_id) → void {
-        if self.ensure_const_in_unit(uid, def_id) then return
+    fn ensure_const_by_local_or_sel(ref list<sexp.Tree> trees, signed uid, signed def_id) → void {
+        if self.ensure_const_in_unit(trees, uid, def_id) then return
 
         let signed sidx ← self.find_sel_import_idx(uid, def_id)
 
         if sidx ≽ 0 {
             let ug.UnitImportSel sel ← copy self.units[uid].sel_imports[sidx]
-            let bool ? ← self.ensure_const_by_name(sel.target_unit, sel.exported_name)
+            let bool ? ← self.ensure_const_by_name(trees, sel.target_unit, sel.exported_name)
         }
     }
 
-    fn collect_local_answer_handlers() → void {
+    fn collect_local_answer_handlers(ref list<sexp.Tree> trees) → void {
         for range 1 ‥ self.units.length() let uid {
             if ¬self.units[uid].is_local_module then continue
 
             self.select_unit(uid)
 
             for from self.units[uid].fn_items let ref {
-                let string route ← eha.extract_ad_route(self.htree, ref.annots_node)
+                let string route ← eha.extract_ad_route(trees[self.tree_idx], ref.annots_node)
 
                 if route.length() ≻ 0 {
-                    let bool ? ← self.ensure_fn_in_unit(uid, ref.def_id)
+                    let bool ? ← self.ensure_fn_in_unit(trees, uid, ref.def_id)
 
                     if self.has_err() then return
                 }
@@ -724,7 +723,7 @@ class GraphBuilder {
         }
     }
 
-    fn run_reachability() → void {
+    fn run_reachability(ref list<sexp.Tree> trees) → void {
         mut signed wi ← 0
 
         for ∞ while wi ≺ self.wl_nodes.length() {
@@ -737,24 +736,24 @@ class GraphBuilder {
             self.policy_key ← epol.encode_policy_key(self.policy_names, self.policy_values)
             wi ← wi + 1
             self.select_unit(uid)
-            self.scan_reachable(node)
+            self.scan_reachable(trees, node)
         }
     }
 
-    fn scan_children_of(signed nid) → void {
-        let signed kn ← hir.kid_count(self.htree, nid)
+    fn scan_children_of(ref list<sexp.Tree> trees, signed nid) → void {
+        let signed kn ← hir.kid_count(trees[self.tree_idx], nid)
 
         for range 1 ‥ kn let i {
-            self.scan_reachable(hir.kid_at(self.htree, nid, i))
+            self.scan_reachable(trees, hir.kid_at(trees[self.tree_idx], nid, i))
         }
     }
 
-    fn call_policy_args(signed types_node) → list<string> {
-        return epol.extract_call_policy_args(self.htree, self.type_nodes, types_node, self.policy_names, self.policy_values)
+    fn call_policy_args(ref list<sexp.Tree> trees, signed types_node) → list<string> {
+        return epol.extract_call_policy_args(trees[self.tree_idx], self.type_nodes, types_node, self.policy_names, self.policy_values)
     }
 
-    fn policy_arm(signed node) → signed {
-        let signed arm ← epol.select_policy_arm(self.htree, node, self.policy_names, self.policy_values)
+    fn policy_arm(ref list<sexp.Tree> trees, signed node) → signed {
+        let signed arm ← epol.select_policy_arm(trees[self.tree_idx], node, self.policy_names, self.policy_values)
 
         if arm ≺ 0 {
             self.err.set_err("wasm_unsupported_policy_not_yet", self.policy_key, "unresolved policy dispatch")
@@ -763,11 +762,11 @@ class GraphBuilder {
         return arm
     }
 
-    fn eval_policy_cond(signed expr_node) → signed {
-        return epol.eval_policy_predicate(self.htree, expr_node, self.policy_names, self.policy_values)
+    fn eval_policy_cond(ref list<sexp.Tree> trees, signed expr_node) → signed {
+        return epol.eval_policy_predicate(trees[self.tree_idx], expr_node, self.policy_names, self.policy_values)
     }
 
-    fn ensure_struct_method(signed sm_idx) → void {
+    fn ensure_struct_method(ref list<sexp.Tree> trees, signed sm_idx) → void {
         if sm_idx ≺ 0 or sm_idx ≽ self.struct_methods.length() then return
 
         if self.struct_methods[sm_idx].fn_decl_idx ≽ 0 then return
@@ -775,7 +774,7 @@ class GraphBuilder {
         let es.StructMethod sm ← copy self.struct_methods[sm_idx]
         let signed prev_unit ← self.cur_unit
         self.select_unit(sm.unit_id)
-        let list<signed> ks ← hir.kids_or_empty(self.htree, sm.payload_node)
+        let list<signed> ks ← hir.kids_or_empty(trees[self.tree_idx], sm.payload_node)
 
         if ks.length() ≺ 9 {
             self.select_unit(prev_unit)
@@ -785,7 +784,7 @@ class GraphBuilder {
 
         # Function flags in ks[9] include `is_arena` (index 10 / Rust flags[9]);
         # managed Wasm targets accept `arena` as a verified scoping no-op.
-        let string disc ← hir.atom_text(self.htree, ks[8])
+        let string disc ← hir.atom_text(trees[self.tree_idx], ks[8])
 
         if disc.starts_with("async") {
             self.select_unit(prev_unit)
@@ -793,13 +792,13 @@ class GraphBuilder {
             return
         }
 
-        if self.fn_has_unsupported_generic_sig(sm.unit_id, sm.payload_node) {
+        if self.fn_has_unsupported_generic_sig(trees, sm.unit_id, sm.payload_node) {
             self.select_unit(prev_unit)
             self.err.set_err("wasm_unsupported_generic_not_yet", sm.name, «generic method '§' is not supported yet»(sm.name))
             return
         }
 
-        if epol.policy_param_names(self.htree, sm.payload_node).length() ≻ 0 {
+        if epol.policy_param_names(trees[self.tree_idx], sm.payload_node).length() ≻ 0 {
             self.select_unit(prev_unit)
             self.err.set_err("wasm_unsupported_policy_not_yet", sm.name, «policy-generic method '§' is not supported yet»(sm.name))
             return
@@ -808,45 +807,45 @@ class GraphBuilder {
         mut list<signed> pdefs ← [sm.struct_def_id]
         mut list<signed> ptypes ← [binary.VAL_I32]
         mut list<signed> pty_ids ← [-1]
-        let list<signed> pks ← hir.kids_or_empty(self.htree, ks[3])
+        let list<signed> pks ← hir.kids_or_empty(trees[self.tree_idx], ks[3])
 
         for range 1 ‥ pks.length() let i {
-            let list<signed> pk ← hir.kids_or_empty(self.htree, pks[i])
+            let list<signed> pk ← hir.kids_or_empty(trees[self.tree_idx], pks[i])
 
             if pk.length() ≺ 4 then continue
 
-            let signed pty_id ← hir.parse_int_atom(self.htree, pk[3])
+            let signed pty_id ← hir.parse_int_atom(trees[self.tree_idx], pk[3])
 
-            if self.refuse_unsupported_kind(self.type_kind(pty_id), «param ty §»(pty_id)) {
+            if self.refuse_unsupported_kind(self.type_kind(trees, pty_id), «param ty §»(pty_id)) {
                 self.select_unit(prev_unit)
                 return
             }
 
-            if self.mod.imp_text_bytes ≺ 0 and eha.is_unsigned_64_bits_type(self.htree, self.type_nodes, mut self.resolved_types, pty_id) {
+            if self.mod.imp_text_bytes ≺ 0 and eha.is_unsigned_64_bits_type(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, pty_id) {
                 self.mod.register_word_imports()
             }
 
-            self.ensure_type_structs(pty_id)
-            pdefs.append(hir.decode_def_id(self.htree, pk[1]))
-            ptypes.append(self.wasm_val_type(pty_id))
+            self.ensure_type_structs(trees, pty_id)
+            pdefs.append(hir.decode_def_id(trees[self.tree_idx], pk[1]))
+            ptypes.append(self.wasm_val_type(trees, pty_id))
             pty_ids.append(pty_id)
         }
 
-        let signed ret_ty_id ← hir.parse_int_atom(self.htree, ks[5])
-        let string ret_kind ← self.type_kind(ret_ty_id)
-        let bool is_failable ← ¬hir.is_nil(self.htree, ks[6])
+        let signed ret_ty_id ← hir.parse_int_atom(trees[self.tree_idx], ks[5])
+        let string ret_kind ← self.type_kind(trees, ret_ty_id)
+        let bool is_failable ← ¬hir.is_nil(trees[self.tree_idx], ks[6])
 
         if self.refuse_unsupported_kind(ret_kind, «return ty §»(ret_ty_id)) {
             self.select_unit(prev_unit)
             return
         }
 
-        if self.mod.imp_text_bytes ≺ 0 and eha.is_unsigned_64_bits_type(self.htree, self.type_nodes, mut self.resolved_types, ret_ty_id) {
+        if self.mod.imp_text_bytes ≺ 0 and eha.is_unsigned_64_bits_type(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, ret_ty_id) {
             self.mod.register_word_imports()
         }
 
-        self.ensure_type_structs(ret_ty_id)
-        let signed ret_wty ← self.wasm_val_type(ret_ty_id)
+        self.ensure_type_structs(trees, ret_ty_id)
+        let signed ret_wty ← self.wasm_val_type(trees, ret_ty_id)
         mut list<signed> results ← []
 
         if ret_wty ≢ 0 {
@@ -875,28 +874,28 @@ class GraphBuilder {
             is_exported ← false
         })
         self.struct_methods[sm_idx].fn_decl_idx ← fn_idx
-        self.push_work(sm.unit_id, ks[7], [], [])
+        self.push_work(trees, sm.unit_id, ks[7], [], [])
         self.select_unit(prev_unit)
     }
 
-    fn scan_struct_or_iface_method(signed recv_expr, string mname) → void {
-        self.sync_struct_methods()
+    fn scan_struct_or_iface_method(ref list<sexp.Tree> trees, signed recv_expr, string mname) → void {
+        self.sync_struct_methods(trees)
 
-        if hir.kid_count(self.htree, recv_expr) ≺ 4 then return
+        if hir.kid_count(trees[self.tree_idx], recv_expr) ≺ 4 then return
 
-        let signed raw_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, recv_expr, 3))
-        let signed recv_ty ← when self.type_kind(raw_ty) ≡ "option" then et.option_elem_ty(self.htree, self.type_nodes, mut self.resolved_types, raw_ty) else raw_ty
-        let string rkind ← self.type_kind(recv_ty)
+        let signed raw_ty ← hir.parse_int_atom(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], recv_expr, 3))
+        let signed recv_ty ← when self.type_kind(trees, raw_ty) ≡ "option" then et.option_elem_ty(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, raw_ty) else raw_ty
+        let string rkind ← self.type_kind(trees, recv_ty)
 
         if rkind ≡ "struct" {
-            let signed sidx ← self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(recv_ty))
+            let signed sidx ← self.resolve_struct_idx(self.cur_unit, self.struct_def_of_type(trees, recv_ty))
 
             if sidx ≽ 0 {
-                self.ensure_struct_method(self.find_struct_method_idx(sidx, mname))
+                self.ensure_struct_method(trees, self.find_struct_method_idx(sidx, mname))
             }
         }
         elif rkind ≡ "interface" {
-            let signed iface_def ← self.iface_def_of_type(recv_ty)
+            let signed iface_def ← self.iface_def_of_type(trees, recv_ty)
 
             if iface_def ≺ 0 then return
 
@@ -906,30 +905,30 @@ class GraphBuilder {
                 let es.StructIfaceImpl imp ← copy self.iface_impls[i]
 
                 if imp.iface_unit ≡ self.cur_unit and imp.iface_def_id ≡ iface_def {
-                    self.ensure_struct_method(self.find_struct_method_idx(imp.sidx, mname))
+                    self.ensure_struct_method(trees, self.find_struct_method_idx(imp.sidx, mname))
                 }
             }
         }
     }
 
-    fn scan_reachable(signed nid) → void {
-        if self.has_err() or nid ≺ 0 or ¬sexp.is_list(self.htree, nid) then return
+    fn scan_reachable(ref list<sexp.Tree> trees, signed nid) → void {
+        if self.has_err() or nid ≺ 0 or ¬sexp.is_list(trees[self.tree_idx], nid) then return
 
-        let string tag ← hir.head_sym(self.htree, nid)
+        let string tag ← hir.head_sym(trees[self.tree_idx], nid)
 
         if es.is_skipped_scan_tag(tag) then return
 
-        let signed kn ← hir.kid_count(self.htree, nid)
+        let signed kn ← hir.kid_count(trees[self.tree_idx], nid)
 
         switch tag {
-            case "policy-dispatch" { self.scan_reachable(self.policy_arm(nid)) }
+            case "policy-dispatch" { self.scan_reachable(trees, self.policy_arm(trees, nid)) }
             case "policy-test" { return }
             case "if" {
                 if kn ≽ 3 {
-                    let signed pred ← self.eval_policy_cond(hir.kid_at(self.htree, nid, 1))
+                    let signed pred ← self.eval_policy_cond(trees, hir.kid_at(trees[self.tree_idx], nid, 1))
 
-                    if pred ≡ 1 and (kn ≺ 5 or hir.is_nil(self.htree, hir.kid_at(self.htree, nid, 3))) {
-                        self.scan_reachable(hir.kid_at(self.htree, nid, 2))
+                    if pred ≡ 1 and (kn ≺ 5 or hir.is_nil(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], nid, 3))) {
+                        self.scan_reachable(trees, hir.kid_at(trees[self.tree_idx], nid, 2))
                         return
                     }
 
@@ -937,191 +936,191 @@ class GraphBuilder {
                         mut signed else_node ← -1
 
                         if kn ≽ 5 {
-                            else_node ← hir.kid_at(self.htree, nid, 4)
+                            else_node ← hir.kid_at(trees[self.tree_idx], nid, 4)
                         }
                         elif kn ≽ 4 {
-                            else_node ← hir.kid_at(self.htree, nid, 3)
+                            else_node ← hir.kid_at(trees[self.tree_idx], nid, 3)
                         }
 
-                        if else_node ≽ 0 and ¬hir.is_nil(self.htree, else_node) {
-                            self.scan_reachable(else_node)
+                        if else_node ≽ 0 and ¬hir.is_nil(trees[self.tree_idx], else_node) {
+                            self.scan_reachable(trees, else_node)
                         }
 
                         return
                     }
                 }
 
-                self.scan_children_of(nid)
+                self.scan_children_of(trees, nid)
             }
             case "expression", "local" {
                 if kn ≽ 5 {
-                    let signed ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 3))
+                    let signed ty ← hir.parse_int_atom(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], nid, 3))
 
-                    if self.refuse_applied_type(ty, «§ ty §»(tag, ty)) then return
+                    if self.refuse_applied_type(trees, ty, «§ ty §»(tag, ty)) then return
 
-                    self.ensure_type_structs(ty)
+                    self.ensure_type_structs(trees, ty)
 
-                    if self.type_kind(ty) ≡ "fn" {
+                    if self.type_kind(trees, ty) ≡ "fn" {
                         self.mod.register_closure_imports()
 
                         if tag ≡ "expression" {
-                            let signed body ← hir.kid_at(self.htree, nid, 4)
+                            let signed body ← hir.kid_at(trees[self.tree_idx], nid, 4)
 
-                            if hir.head_sym(self.htree, body) ≡ "path" and hir.kid_count(self.htree, body) ≽ 2 {
-                                self.ensure_fn_by_local_or_sel(self.cur_unit, hir.decode_def_id(self.htree, hir.kid_at(self.htree, body, 1)))
+                            if hir.head_sym(trees[self.tree_idx], body) ≡ "path" and hir.kid_count(trees[self.tree_idx], body) ≽ 2 {
+                                self.ensure_fn_by_local_or_sel(trees, self.cur_unit, hir.decode_def_id(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], body, 1)))
                             }
                         }
                     }
 
                     if self.mod.imp_text_bytes ≺ 0 {
-                        let list<signed> sat_s ← et.saturating_word_spec(self.htree, self.type_nodes, mut self.resolved_types, ty)
+                        let list<signed> sat_s ← et.saturating_word_spec(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, ty)
 
-                        if self.word_width(ty) ≻ 0 or self.wide_width(ty) ≻ 0 or sat_s[0] ≻ 0 or eha.is_unsigned_64_bits_type(self.htree, self.type_nodes, mut self.resolved_types, ty) or et.is_bounded_bytes(self.htree, self.type_nodes, mut self.resolved_types, ty) or self.word_width(self.array_elem_type(ty)) ≡ 8 {
+                        if self.word_width(trees, ty) ≻ 0 or self.wide_width(trees, ty) ≻ 0 or sat_s[0] ≻ 0 or eha.is_unsigned_64_bits_type(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, ty) or et.is_bounded_bytes(trees[self.tree_idx], self.type_nodes, mut self.resolved_types, ty) or self.word_width(trees, self.array_elem_type(trees, ty)) ≡ 8 {
                             self.mod.register_word_imports()
                         }
                     }
 
-                    self.scan_reachable(hir.kid_at(self.htree, nid, 4))
+                    self.scan_reachable(trees, hir.kid_at(trees[self.tree_idx], nid, 4))
                 }
             }
             case "closure" {
                 self.mod.register_closure_imports()
 
                 if kn ≽ 3 {
-                    self.ensure_type_structs(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2)))
+                    self.ensure_type_structs(trees, hir.parse_int_atom(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], nid, 2)))
                 }
 
-                self.scan_children_of(nid)
+                self.scan_children_of(trees, nid)
             }
             case "ascribe" {
                 if kn ≽ 4 {
-                    self.ensure_type_structs(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2)))
-                    self.scan_reachable(hir.kid_at(self.htree, nid, 3))
+                    self.ensure_type_structs(trees, hir.parse_int_atom(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], nid, 2)))
+                    self.scan_reachable(trees, hir.kid_at(trees[self.tree_idx], nid, 3))
                 }
             }
             case "conversion" {
                 if kn ≽ 3 {
-                    let signed dst_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2))
-                    self.ensure_type_structs(dst_ty)
+                    let signed dst_ty ← hir.parse_int_atom(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], nid, 2))
+                    self.ensure_type_structs(trees, dst_ty)
 
-                    if self.mod.imp_text_bytes ≺ 0 and self.type_kind(dst_ty) ≡ "array" {
+                    if self.mod.imp_text_bytes ≺ 0 and self.type_kind(trees, dst_ty) ≡ "array" {
                         self.mod.register_word_imports()
                     }
                 }
 
-                self.scan_children_of(nid)
+                self.scan_children_of(trees, nid)
             }
             case "conversion-assign" {
                 if kn ≽ 2 {
-                    let signed lhs ← hir.kid_at(self.htree, nid, 1)
+                    let signed lhs ← hir.kid_at(trees[self.tree_idx], nid, 1)
 
-                    if hir.kid_count(self.htree, lhs) ≽ 4 {
-                        let signed dst_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, lhs, 3))
-                        self.ensure_type_structs(dst_ty)
+                    if hir.kid_count(trees[self.tree_idx], lhs) ≽ 4 {
+                        let signed dst_ty ← hir.parse_int_atom(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], lhs, 3))
+                        self.ensure_type_structs(trees, dst_ty)
 
-                        if self.mod.imp_text_bytes ≺ 0 and self.type_kind(dst_ty) ≡ "array" {
+                        if self.mod.imp_text_bytes ≺ 0 and self.type_kind(trees, dst_ty) ≡ "array" {
                             self.mod.register_word_imports()
                         }
                     }
                 }
 
-                self.scan_children_of(nid)
+                self.scan_children_of(trees, nid)
             }
             case "type-check" {
                 if kn ≽ 4 {
-                    self.ensure_type_structs(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 3)))
-                    self.scan_reachable(hir.kid_at(self.htree, nid, 2))
+                    self.ensure_type_structs(trees, hir.parse_int_atom(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], nid, 3)))
+                    self.scan_reachable(trees, hir.kid_at(trees[self.tree_idx], nid, 2))
                 }
             }
             case "call" {
                 if kn ≽ 4 {
-                    let list<string> cargs ← self.call_policy_args(hir.kid_at(self.htree, nid, 2))
-                    self.scan_call_target(hir.kid_at(self.htree, nid, 1), cargs)
-                    self.scan_reachable(hir.kid_at(self.htree, nid, 3))
+                    let list<string> cargs ← self.call_policy_args(trees, hir.kid_at(trees[self.tree_idx], nid, 2))
+                    self.scan_call_target(trees, hir.kid_at(trees[self.tree_idx], nid, 1), cargs)
+                    self.scan_reachable(trees, hir.kid_at(trees[self.tree_idx], nid, 3))
                 }
             }
             case "method-call" {
                 if kn ≽ 5 {
-                    let list<string> cargs ← self.call_policy_args(hir.kid_at(self.htree, nid, 3))
-                    let string method ← hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 2))
+                    let list<string> cargs ← self.call_policy_args(trees, hir.kid_at(trees[self.tree_idx], nid, 3))
+                    let string method ← hir.atom_text(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], nid, 2))
 
                     if method ≡ "accipe" or method ≡ "get" or method ≡ "extende" or method ≡ "extend" or method ≡ "prospectus_octetorum" or method ≡ "bytes" or method ≡ "octeti" then self.mod.register_word_imports()
 
-                    let signed recv ← hir.kid_at(self.htree, nid, 1)
-                    self.scan_ns_method_target(recv, method, cargs)
-                    self.scan_struct_or_iface_method(recv, method)
-                    self.scan_reachable(recv)
-                    self.scan_reachable(hir.kid_at(self.htree, nid, 4))
+                    let signed recv ← hir.kid_at(trees[self.tree_idx], nid, 1)
+                    self.scan_ns_method_target(trees, recv, method, cargs)
+                    self.scan_struct_or_iface_method(trees, recv, method)
+                    self.scan_reachable(trees, recv)
+                    self.scan_reachable(trees, hir.kid_at(trees[self.tree_idx], nid, 4))
                 }
             }
             case "field" {
                 if kn ≽ 3 {
-                    let signed recv ← hir.kid_at(self.htree, nid, 1)
-                    self.scan_ns_field_target(recv, hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 2)))
-                    self.scan_reachable(recv)
+                    let signed recv ← hir.kid_at(trees[self.tree_idx], nid, 1)
+                    self.scan_ns_field_target(trees, recv, hir.atom_text(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], nid, 2)))
+                    self.scan_reachable(trees, recv)
                 }
             }
             case "path" {
                 if kn ≽ 2 {
-                    self.ensure_const_by_local_or_sel(self.cur_unit, hir.decode_def_id(self.htree, hir.kid_at(self.htree, nid, 1)))
+                    self.ensure_const_by_local_or_sel(trees, self.cur_unit, hir.decode_def_id(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], nid, 1)))
                 }
             }
-            default { self.scan_children_of(nid) }
+            default { self.scan_children_of(trees, nid) }
         }
     }
 
-    fn scan_call_target(signed callee_expr, list<string> call_args) → void {
-        if hir.kid_count(self.htree, callee_expr) ≺ 5 then return
+    fn scan_call_target(ref list<sexp.Tree> trees, signed callee_expr, list<string> call_args) → void {
+        if hir.kid_count(trees[self.tree_idx], callee_expr) ≺ 5 then return
 
-        let signed body ← hir.kid_at(self.htree, callee_expr, 4)
+        let signed body ← hir.kid_at(trees[self.tree_idx], callee_expr, 4)
 
-        if hir.head_sym(self.htree, body) ≡ "optional-chain" {
-            let list<signed> ks ← hir.kids_or_empty(self.htree, body)
+        if hir.head_sym(trees[self.tree_idx], body) ≡ "optional-chain" {
+            let list<signed> ks ← hir.kids_or_empty(trees[self.tree_idx], body)
 
-            if ks.length() ≽ 3 and hir.head_sym(self.htree, ks[2]) ≡ "member" and hir.kid_count(self.htree, ks[2]) ≽ 2 {
-                let string mname ← hir.string_atom_text(self.htree, hir.kid_at(self.htree, ks[2], 1))
-                self.scan_struct_or_iface_method(ks[1], mname)
+            if ks.length() ≽ 3 and hir.head_sym(trees[self.tree_idx], ks[2]) ≡ "member" and hir.kid_count(trees[self.tree_idx], ks[2]) ≽ 2 {
+                let string mname ← hir.string_atom_text(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], ks[2], 1))
+                self.scan_struct_or_iface_method(trees, ks[1], mname)
             }
 
             if ks.length() ≽ 2 {
-                self.scan_reachable(ks[1])
+                self.scan_reachable(trees, ks[1])
             }
 
             return
         }
 
-        if hir.head_sym(self.htree, body) ≢ "path" or hir.kid_count(self.htree, body) ≺ 2 then return
+        if hir.head_sym(trees[self.tree_idx], body) ≢ "path" or hir.kid_count(trees[self.tree_idx], body) ≺ 2 then return
 
-        self.ensure_fn_by_local_or_sel_policy(self.cur_unit, hir.decode_def_id(self.htree, hir.kid_at(self.htree, body, 1)), call_args)
+        self.ensure_fn_by_local_or_sel_policy(trees, self.cur_unit, hir.decode_def_id(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], body, 1)), call_args)
     }
 
-    fn scan_ns_method_target(signed recv_expr, string mname, list<string> call_args) → void {
-        if hir.kid_count(self.htree, recv_expr) ≺ 5 then return
+    fn scan_ns_method_target(ref list<sexp.Tree> trees, signed recv_expr, string mname, list<string> call_args) → void {
+        if hir.kid_count(trees[self.tree_idx], recv_expr) ≺ 5 then return
 
-        let signed body ← hir.kid_at(self.htree, recv_expr, 4)
+        let signed body ← hir.kid_at(trees[self.tree_idx], recv_expr, 4)
 
-        if hir.head_sym(self.htree, body) ≢ "path" or hir.kid_count(self.htree, body) ≺ 2 then return
+        if hir.head_sym(trees[self.tree_idx], body) ≢ "path" or hir.kid_count(trees[self.tree_idx], body) ≺ 2 then return
 
-        let signed rdef ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, body, 1))
+        let signed rdef ← hir.decode_def_id(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], body, 1))
         let signed target_uid ← self.find_ns_target(self.cur_unit, rdef)
 
         if target_uid ≽ 0 {
-            let bool ? ← self.ensure_fn_by_name_policy(target_uid, mname, call_args)
+            let bool ? ← self.ensure_fn_by_name_policy(trees, target_uid, mname, call_args)
         }
     }
 
-    fn scan_ns_field_target(signed recv_expr, string fname) → void {
-        if hir.kid_count(self.htree, recv_expr) ≺ 5 then return
+    fn scan_ns_field_target(ref list<sexp.Tree> trees, signed recv_expr, string fname) → void {
+        if hir.kid_count(trees[self.tree_idx], recv_expr) ≺ 5 then return
 
-        let signed body ← hir.kid_at(self.htree, recv_expr, 4)
+        let signed body ← hir.kid_at(trees[self.tree_idx], recv_expr, 4)
 
-        if hir.head_sym(self.htree, body) ≢ "path" or hir.kid_count(self.htree, body) ≺ 2 then return
+        if hir.head_sym(trees[self.tree_idx], body) ≢ "path" or hir.kid_count(trees[self.tree_idx], body) ≺ 2 then return
 
-        let signed rdef ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, body, 1))
+        let signed rdef ← hir.decode_def_id(trees[self.tree_idx], hir.kid_at(trees[self.tree_idx], body, 1))
         let signed target_uid ← self.find_ns_target(self.cur_unit, rdef)
 
         if target_uid ≽ 0 {
-            let bool ? ← self.ensure_const_by_name(target_uid, fname)
+            let bool ? ← self.ensure_const_by_name(trees, target_uid, fname)
         }
     }
 }
@@ -1136,10 +1135,9 @@ fn new_graph_builder(
     eha.populate_console_defs(trees, mut all_units)
     let ug.UnitInfo u0 ← all_units[0]
     return GraphBuilder {
-        trees ← trees,
         units ← all_units,
         cur_unit ← 0,
-        htree ← trees[u0.tree_idx],
+        tree_idx ← u0.tree_idx,
         type_nodes ← u0.type_nodes,
         resolved_types ← u0.resolved_types,
         type_kinds ← u0.type_kinds,

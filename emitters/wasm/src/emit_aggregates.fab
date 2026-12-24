@@ -923,17 +923,16 @@ fn find_struct_field_node(list<sexp.Tree> trees, list<ug.UnitInfo> units, signed
     for from u.struct_items let ref {
         if ref.def_id ≢ def_id then continue
 
-        let sexp.Tree htree ← trees[u.tree_idx]
-        let list<signed> ks ← hir.kids_or_empty(htree, ref.payload_node)
+        let list<signed> ks ← hir.kids_or_empty(trees[u.tree_idx], ref.payload_node)
 
         if ks.length() ≺ 4 then return -1
 
-        let list<signed> fks ← hir.kids_or_empty(htree, ks[3])
+        let list<signed> fks ← hir.kids_or_empty(trees[u.tree_idx], ks[3])
 
         for range 1 ‥ fks.length() let i {
-            let list<signed> fk ← hir.kids_or_empty(htree, fks[i])
+            let list<signed> fk ← hir.kids_or_empty(trees[u.tree_idx], fks[i])
 
-            if fk.length() ≽ 4 and hir.atom_text(htree, fk[2]) ≡ fname then return fks[i]
+            if fk.length() ≽ 4 and hir.atom_text(trees[u.tree_idx], fk[2]) ≡ fname then return fks[i]
         }
 
         return -1
@@ -972,23 +971,22 @@ fn find_fn_param_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units, si
     if uid ≺ 0 or uid ≽ units.length() or param_idx ≺ 0 then return -1
 
     let ug.UnitInfo u ← units[uid]
-    let sexp.Tree htree ← trees[u.tree_idx]
 
     for from u.fn_items let ref {
         if ref.def_id ≢ def_id then continue
 
-        let list<signed> ks ← hir.kids_or_empty(htree, ref.payload_node)
+        let list<signed> ks ← hir.kids_or_empty(trees[u.tree_idx], ref.payload_node)
 
         if ks.length() ≺ 4 then return -1
 
-        let list<signed> pks ← hir.kids_or_empty(htree, ks[3])
+        let list<signed> pks ← hir.kids_or_empty(trees[u.tree_idx], ks[3])
         let signed slot ← param_idx + 1
 
         if slot ≽ pks.length() then return -1
 
-        let list<signed> pk ← hir.kids_or_empty(htree, pks[slot])
+        let list<signed> pk ← hir.kids_or_empty(trees[u.tree_idx], pks[slot])
 
-        if pk.length() ≽ 8 and ¬hir.is_nil(htree, pk[7]) then return pk[7]
+        if pk.length() ≽ 8 and ¬hir.is_nil(trees[u.tree_idx], pk[7]) then return pk[7]
 
         return -1
     }
@@ -1001,30 +999,29 @@ fn find_method_param_default_expr(list<sexp.Tree> trees, list<ug.UnitInfo> units
     if uid ≺ 0 or uid ≽ units.length() or param_idx ≺ 0 then return -1
 
     let ug.UnitInfo u ← units[uid]
-    let sexp.Tree htree ← trees[u.tree_idx]
 
     for from u.struct_items let ref {
         if ref.def_id ≢ struct_def_id then continue
 
-        let list<signed> ks ← hir.kids_or_empty(htree, ref.payload_node)
+        let list<signed> ks ← hir.kids_or_empty(trees[u.tree_idx], ref.payload_node)
 
         if ks.length() ≺ 5 then return -1
 
-        let list<signed> mks ← hir.kids_or_empty(htree, ks[4])
+        let list<signed> mks ← hir.kids_or_empty(trees[u.tree_idx], ks[4])
 
         for range 1 ‥ mks.length() let mi {
-            let list<signed> mk ← hir.kids_or_empty(htree, mks[mi])
+            let list<signed> mk ← hir.kids_or_empty(trees[u.tree_idx], mks[mi])
 
-            if mk.length() ≺ 5 or hir.string_atom_text(htree, mk[2]) ≢ mname then continue
+            if mk.length() ≺ 5 or hir.string_atom_text(trees[u.tree_idx], mk[2]) ≢ mname then continue
 
-            let list<signed> pks ← hir.kids_or_empty(htree, mk[3])
+            let list<signed> pks ← hir.kids_or_empty(trees[u.tree_idx], mk[3])
             let signed slot ← param_idx + 1
 
             if slot ≽ pks.length() then return -1
 
-            let list<signed> pk ← hir.kids_or_empty(htree, pks[slot])
+            let list<signed> pk ← hir.kids_or_empty(trees[u.tree_idx], pks[slot])
 
-            if pk.length() ≽ 8 and ¬hir.is_nil(htree, pk[7]) then return pk[7]
+            if pk.length() ≽ 8 and ¬hir.is_nil(trees[u.tree_idx], pk[7]) then return pk[7]
 
             return -1
         }
@@ -1063,11 +1060,10 @@ fn pre_register_late_imports(
 
     for range 0 ‥ units.length() let ui {
         let ug.UnitInfo u ← units[ui]
-        let sexp.Tree t ← trees[u.tree_idx]
 
         if ¬need_closure {
             for from u.type_nodes let tn {
-                if hir.head_sym(t, tn) ≡ "func" {
+                if hir.head_sym(trees[u.tree_idx], tn) ≡ "func" {
                     need_closure ← true
                     break
                 }
@@ -1075,12 +1071,12 @@ fn pre_register_late_imports(
         }
 
         if ¬need_word {
-            if tree_contains_head(t, u.items_node, "spread") or tree_contains_head(t, u.entry_node, "spread") {
+            if tree_contains_head(trees[u.tree_idx], u.items_node, "spread") or tree_contains_head(trees[u.tree_idx], u.entry_node, "spread") {
                 need_word ← true
             }
             else {
                 for from u.type_nodes let tn {
-                    let string th ← hir.head_sym(t, tn)
+                    let string th ← hir.head_sym(trees[u.tree_idx], tn)
 
                     if th ≡ "bounded-array" or th ≡ "bounded-bytes" {
                         need_word ← true

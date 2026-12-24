@@ -168,11 +168,10 @@ fn type_kind_in_unit(
 ) → string {
     if uid ≺ 0 or uid ≽ units.length() then return "void"
 
-    let sexp.Tree htree ← trees[units[uid].tree_idx]
     let list<signed> tns ← units[uid].type_nodes
     mut list<signed> rts ← copy units[uid].resolved_types
     mut list<string> tks ← copy units[uid].type_kinds
-    return et.type_kind(htree, tns, mut rts, mut tks, ty_id)
+    return et.type_kind(trees[units[uid].tree_idx], tns, mut rts, mut tks, ty_id)
 }
 
 @ public
@@ -243,8 +242,7 @@ fn find_struct_idx_for_type(
 ) → signed {
     if uid ≺ 0 or uid ≽ units.length() then return -1
 
-    let sexp.Tree htree ← trees[units[uid].tree_idx]
-    let signed sdef ← et.struct_def_of_type(htree, units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
+    let signed sdef ← et.struct_def_of_type(trees[units[uid].tree_idx], units[uid].type_nodes, mut units[uid].resolved_types, ty_id)
 
     if sdef ≡ -1 then return -1
 

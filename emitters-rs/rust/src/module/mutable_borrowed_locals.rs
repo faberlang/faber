@@ -17,7 +17,7 @@ pub(super) type MutableBorrowedLocalFacts = (
 
 /// The first field projected from `expr`'s root binding, if any.
 /// `self.func.bindings[i]` yields `Some(func)`; bare `self` yields `None`.
-fn root_place_field(expr: &HirExpression) -> Option<Symbol> {
+pub(crate) fn root_place_field(expr: &HirExpression) -> Option<Symbol> {
     match &expr.kind {
         HirExpressionKind::Field(base, field) => match base.kind {
             HirExpressionKind::Path(_) => Some(*field),

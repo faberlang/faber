@@ -84,13 +84,13 @@ class Tree {
 # The node stored at id. Ids come from the reader; an out-of-range id is a
 # corrupt tree, not malformed input.
 @ public
-fn node(Tree tree, signed id) → SexpNode {
+fn node(ref Tree tree, signed id) → SexpNode {
     return tree.nodes[id]
 }
 
 # Node kind probe: 0 list, 1 symbol, 2 string. Dispatch floor for the
 # predicates below.
-fn atom_kind(Tree tree, signed id) → signed {
+fn atom_kind(ref Tree tree, signed id) → signed {
     let SexpNode current ← node(tree, id)
 
     match current {
@@ -102,7 +102,7 @@ fn atom_kind(Tree tree, signed id) → signed {
 
 # Item count of a List node; 0 for an atom.
 @ public
-fn count(Tree tree, signed id) → signed {
+fn count(ref Tree tree, signed id) → signed {
     let SexpNode current ← node(tree, id)
 
     match current {
@@ -113,7 +113,7 @@ fn count(Tree tree, signed id) → signed {
 
 # The child ids of a List node, in order; empty for an atom.
 @ public
-fn kids_of(Tree tree, signed id) → list<signed> {
+fn kids_of(ref Tree tree, signed id) → list<signed> {
     let SexpNode current ← node(tree, id)
 
     match current {
@@ -124,7 +124,7 @@ fn kids_of(Tree tree, signed id) → list<signed> {
 
 # Zero-allocation child count of a List node; 0 for an atom or out-of-range id.
 @ public
-fn kid_count(Tree tree, signed id) → signed {
+fn kid_count(ref Tree tree, signed id) → signed {
     if id ≺ 0 or id ≽ tree.nodes.length() then return 0
 
     let SexpNode current ← tree.nodes[id]
@@ -137,7 +137,7 @@ fn kid_count(Tree tree, signed id) → signed {
 
 # Zero-allocation indexed child id of a List node; -1 for an atom or out-of-range index.
 @ public
-fn kid_at(Tree tree, signed id, signed idx) → signed {
+fn kid_at(ref Tree tree, signed id, signed idx) → signed {
     if id ≺ 0 or id ≽ tree.nodes.length() or idx ≺ 0 then return -1
 
     let SexpNode current ← tree.nodes[id]
@@ -154,7 +154,7 @@ fn kid_at(Tree tree, signed id, signed idx) → signed {
 
 # Decoded text of a Symbol or Str node; refuses a List.
 @ public
-fn text(Tree tree, signed id) → string {
+fn text(ref Tree tree, signed id) → string {
     let SexpNode current ← node(tree, id)
 
     match current {
@@ -166,17 +166,17 @@ fn text(Tree tree, signed id) → string {
 
 # Node-kind predicates, for callers that prefer probes over match.
 @ public
-fn is_list(Tree tree, signed id) → bool {
+fn is_list(ref Tree tree, signed id) → bool {
     return atom_kind(tree, id) ≡ 0
 }
 
 @ public
-fn is_symbol(Tree tree, signed id) → bool {
+fn is_symbol(ref Tree tree, signed id) → bool {
     return atom_kind(tree, id) ≡ 1
 }
 
 @ public
-fn is_string(Tree tree, signed id) → bool {
+fn is_string(ref Tree tree, signed id) → bool {
     return atom_kind(tree, id) ≡ 2
 }
 

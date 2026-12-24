@@ -271,8 +271,8 @@ fn resolve_command_unit(sexp.Tree htree, list<ug.UnitInfo> units, signed mod_pat
     return -1
 }
 
-fn ensure_cmd_args_param(mut eg.GraphBuilder gb, signed target_uid, signed fn_def_id, signed payload_node) → list<signed> {
-    let sexp.Tree ftree ← gb.trees[gb.units[target_uid].tree_idx]
+fn ensure_cmd_args_param(mut eg.GraphBuilder gb, ref list<sexp.Tree> trees, signed target_uid, signed fn_def_id, signed payload_node) → list<signed> {
+    let sexp.Tree ftree ← trees[gb.units[target_uid].tree_idx]
     let list<signed> fks ← hir.kids_or_empty(ftree, payload_node)
 
     if fks.length() ≺ 5 or hir.is_nil(ftree, fks[4]) then return [-1, 0]
@@ -285,7 +285,7 @@ fn ensure_cmd_args_param(mut eg.GraphBuilder gb, signed target_uid, signed fn_de
     let signed args_ty_id ← hir.parse_int_atom(ftree, hir.kid_at(ftree, args_param, 3))
     let signed prev_unit ← gb.cur_unit
     gb.select_unit(target_uid)
-    gb.ensure_type_structs(args_ty_id)
+    gb.ensure_type_structs(trees, args_ty_id)
     gb.select_unit(prev_unit)
     let signed fi ← gb.find_fn_key(target_uid, fn_def_id, "")
 
@@ -340,12 +340,10 @@ fn ensure_cmd_args_param(mut eg.GraphBuilder gb, signed target_uid, signed fn_de
 }
 
 @ public
-fn collect_cli_commands(mut eg.GraphBuilder gb) → list<CliCmdTarget> {
+fn collect_cli_commands(mut eg.GraphBuilder gb, ref list<sexp.Tree> trees) → list<CliCmdTarget> {
     mut list<CliCmdTarget> out ← []
     let ug.UnitInfo u0 ← gb.units[0]
-    # The graph builder is mutated while collecting commands. Keep the entry
-    # tree available independently of that borrow.
-    let sexp.Tree htree ← copy gb.trees[u0.tree_idx]
+    let sexp.Tree htree ← trees[u0.tree_idx]
     let signed cli_node ← find_cli_node(htree, u0)
 
     if cli_node ≺ 0 then return out
@@ -382,11 +380,11 @@ fn collect_cli_commands(mut eg.GraphBuilder gb) → list<CliCmdTarget> {
 
         if fn_def_id ≺ 0 then continue
 
-        let bool ? ← gb.ensure_fn_in_unit(target_uid, fn_def_id)
+        let bool ? ← gb.ensure_fn_in_unit(trees, target_uid, fn_def_id)
 
         if gb.has_err() then return out
 
-        let list<signed> args_info ← ensure_cmd_args_param(mut gb, target_uid, fn_def_id, payload_node)
+        let list<signed> args_info ← ensure_cmd_args_param(mut gb, trees, target_uid, fn_def_id, payload_node)
         let signed fi ← gb.find_fn_key(target_uid, fn_def_id, "")
         out.append(CliCmdTarget {
             spec_idx ← cur_spec_idx,
@@ -556,7 +554,7 @@ fn emit_entry_preamble(
 
 @ public
 fn analyze_all_pairs_json(
-    list<sexp.Tree> trees,
+    ref list<sexp.Tree> trees,
     list<ug.UnitInfo> units,
     mut mb.WasmModule mod,
     mut es.EmitErr err
@@ -570,7 +568,7 @@ fn analyze_all_pairs_json(
 
     mod.register_core_imports()
     mut eg.GraphBuilder gb ← eg.new_graph_builder(trees, units, mod)
-    gb.collect_items(u0.items_node)
+    gb.collect_items(trees, u0.items_node)
 
     if gb.has_err() {
         err ← gb.err

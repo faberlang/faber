@@ -564,14 +564,13 @@ fn param_needs_copy_clone(
     if pidx ≺ 0 or pidx ≽ callee.param_ty_ids.length() then return false
 
     let ug.UnitInfo cu ← units[callee.unit_id]
-    let sexp.Tree ct ← trees[cu.tree_idx]
     mut list<signed> rtypes ← copy cu.resolved_types
     mut list<string> tkinds ← copy cu.type_kinds
     let signed pty ← callee.param_ty_ids[pidx]
 
-    if ¬arg_has_copy and ¬is_copy_ref_param(ct, cu.type_nodes, mut rtypes, pty) then return false
+    if ¬arg_has_copy and ¬is_copy_ref_param(trees[cu.tree_idx], cu.type_nodes, mut rtypes, pty) then return false
 
-    return eet.is_copyable_kind(et.type_kind(ct, cu.type_nodes, mut rtypes, mut tkinds, pty))
+    return eet.is_copyable_kind(et.type_kind(trees[cu.tree_idx], cu.type_nodes, mut rtypes, mut tkinds, pty))
 }
 
 @ public

@@ -141,8 +141,8 @@ class StructPairInfo {
     let string reject_reason
 }
 
+# Keep the arena on the caller. Each function analysis borrows it for its walk.
 class PairAnalyzer {
-    let sexp.Tree htree
     let list<signed> type_nodes
     let signed unit_id
     let signed items_node
@@ -235,31 +235,31 @@ class PairAnalyzer {
         }
     }
 
-    fn resolve_plain_alias_node(signed ty_id) → signed {
-        return hir.resolve_alias_node(self.htree, self.type_nodes, ty_id)
+    fn resolve_plain_alias_node(ref sexp.Tree htree, signed ty_id) → signed {
+        return hir.resolve_alias_node(htree, self.type_nodes, ty_id)
     }
 
     # Strictly plain `int` only: rejects `sized-numeric` (i32/u8/i64/i128/f64),
     # `bits` (b8), `modular-word`, `inf`, `bool`, `string`, `option`, `ref`,
     # `union`, containers, and nested structs.
-    fn is_plain_int_type(signed ty_id) → bool {
-        let signed nid ← self.resolve_plain_alias_node(ty_id)
+    fn is_plain_int_type(ref sexp.Tree htree, signed ty_id) → bool {
+        let signed nid ← self.resolve_plain_alias_node(htree, ty_id)
 
         if nid ≺ 0 then return false
 
-        return hir.head_sym(self.htree, nid) ≡ "primitive" and hir.kid_count(self.htree, nid) ≡ 2 and hir.atom_text(self.htree, hir.kid_at(self.htree, nid, 1)) ∈ ["int", "signed"]
+        return hir.head_sym(htree, nid) ≡ "primitive" and hir.kid_count(htree, nid) ≡ 2 and hir.atom_text(htree, hir.kid_at(htree, nid, 1)) ∈ ["int", "signed"]
     }
 
     # Resolve a type ID to a struct DefId following `alias` only (rejects `ref`,
     # `option`, `union`, `enum`, etc.).
-    fn direct_struct_def_of_type(signed ty_id) → signed {
-        let signed nid ← self.resolve_plain_alias_node(ty_id)
+    fn direct_struct_def_of_type(ref sexp.Tree htree, signed ty_id) → signed {
+        let signed nid ← self.resolve_plain_alias_node(htree, ty_id)
 
         if nid ≺ 0 then return -1
 
-        if hir.head_sym(self.htree, nid) ≢ "struct" or hir.kid_count(self.htree, nid) ≺ 2 then return -1
+        if hir.head_sym(htree, nid) ≢ "struct" or hir.kid_count(htree, nid) ≺ 2 then return -1
 
-        return hir.decode_def_id(self.htree, hir.kid_at(self.htree, nid, 1))
+        return hir.decode_def_id(htree, hir.kid_at(htree, nid, 1))
     }
 
     fn find_struct_meta(signed struct_def_id) → signed {
@@ -274,19 +274,19 @@ class PairAnalyzer {
 
     # Look up a plain top-level `(struct ...)` item in the current unit's HIR.
     # Union variants come from `(enum ...)` items and are never returned here.
-    fn find_plain_struct_payload(signed struct_def_id) → signed {
+    fn find_plain_struct_payload(ref sexp.Tree htree, signed struct_def_id) → signed {
         if self.items_node ≺ 0 then return -1
 
-        let list<signed> iks ← hir.kids_or_empty(self.htree, self.items_node)
+        let list<signed> iks ← hir.kids_or_empty(htree, self.items_node)
 
         for range 1 ‥ iks.length() let i {
-            let list<signed> ks ← hir.kids_or_empty(self.htree, iks[i])
+            let list<signed> ks ← hir.kids_or_empty(htree, iks[i])
 
             if ks.length() ≺ 5 then continue
 
-            let signed def_id ← hir.decode_def_id(self.htree, ks[2])
+            let signed def_id ← hir.decode_def_id(htree, ks[2])
 
-            if def_id ≡ struct_def_id and hir.head_sym(self.htree, ks[4]) ≡ "struct" then return ks[4]
+            if def_id ≡ struct_def_id and hir.head_sym(htree, ks[4]) ≡ "struct" then return ks[4]
         }
 
         return -1
@@ -304,33 +304,33 @@ class PairAnalyzer {
         }
     }
 
-    fn check_pair_struct(signed struct_def_id) → StructPairInfo {
-        let signed payload ← self.find_plain_struct_payload(struct_def_id)
+    fn check_pair_struct(ref sexp.Tree htree, signed struct_def_id) → StructPairInfo {
+        let signed payload ← self.find_plain_struct_payload(htree, struct_def_id)
 
         if payload ≺ 0 then return self.bad_struct_info(struct_def_id, "", "not_plain_struct")
 
-        let list<signed> ks ← hir.kids_or_empty(self.htree, payload)
+        let list<signed> ks ← hir.kids_or_empty(htree, payload)
 
         if ks.length() ≺ 4 then return self.bad_struct_info(struct_def_id, "", "malformed_struct")
 
-        let string sname ← hir.atom_text(self.htree, ks[1])
+        let string sname ← hir.atom_text(htree, ks[1])
 
-        if hir.kid_count(self.htree, ks[2]) ≢ 1 then return self.bad_struct_info(struct_def_id, sname, "generic_struct")
+        if hir.kid_count(htree, ks[2]) ≢ 1 then return self.bad_struct_info(struct_def_id, sname, "generic_struct")
 
-        let list<signed> fks ← hir.kids_or_empty(self.htree, ks[3])
+        let list<signed> fks ← hir.kids_or_empty(htree, ks[3])
 
         if fks.length() ≢ 3 then return self.bad_struct_info(struct_def_id, sname, "not_two_fields")
 
         mut list<string> fnames ← []
 
         for range 1 ‥ 3 let i {
-            let list<signed> fk ← hir.kids_or_empty(self.htree, fks[i])
+            let list<signed> fk ← hir.kids_or_empty(htree, fks[i])
 
-            if fk.length() ≺ 6 or hir.head_sym(self.htree, fks[i]) ≢ "field" {
+            if fk.length() ≺ 6 or hir.head_sym(htree, fks[i]) ≢ "field" {
                 return self.bad_struct_info(struct_def_id, sname, "malformed_field")
             }
 
-            let string fmod ← hir.atom_text(self.htree, fk[4])
+            let string fmod ← hir.atom_text(htree, fk[4])
 
             if fmod ≡ "mut" then return self.bad_struct_info(struct_def_id, sname, "mutable_field")
 
@@ -338,13 +338,13 @@ class PairAnalyzer {
 
             if fmod ≢ "let" then return self.bad_struct_info(struct_def_id, sname, "non_immutable_field")
 
-            if hir.parse_bool_atom(self.htree, fk[5]) then return self.bad_struct_info(struct_def_id, sname, "non_plain_field")
+            if hir.parse_bool_atom(htree, fk[5]) then return self.bad_struct_info(struct_def_id, sname, "non_plain_field")
 
-            let signed fty_id ← hir.parse_int_atom(self.htree, fk[3])
+            let signed fty_id ← hir.parse_int_atom(htree, fk[3])
 
-            if ¬self.is_plain_int_type(fty_id) then return self.bad_struct_info(struct_def_id, sname, "non_int_field")
+            if ¬self.is_plain_int_type(htree, fty_id) then return self.bad_struct_info(struct_def_id, sname, "non_int_field")
 
-            fnames.append(hir.atom_text(self.htree, fk[2]))
+            fnames.append(hir.atom_text(htree, fk[2]))
         }
 
         if fnames[0] ≡ fnames[1] then return self.bad_struct_info(struct_def_id, sname, "duplicate_field_name")
@@ -382,82 +382,82 @@ class PairAnalyzer {
         }
     }
 
-    fn is_empty_tuple_expr(signed expr_node) → bool {
-        if hir.kid_count(self.htree, expr_node) ≺ 5 then return false
+    fn is_empty_tuple_expr(ref sexp.Tree htree, signed expr_node) → bool {
+        if hir.kid_count(htree, expr_node) ≺ 5 then return false
 
-        let signed body ← hir.kid_at(self.htree, expr_node, 4)
+        let signed body ← hir.kid_at(htree, expr_node, 4)
 
-        if hir.head_sym(self.htree, body) ≢ "tuple" or hir.kid_count(self.htree, body) ≺ 3 then return false
+        if hir.head_sym(htree, body) ≢ "tuple" or hir.kid_count(htree, body) ≺ 3 then return false
 
-        let signed elems ← hir.kid_at(self.htree, body, 1)
-        return hir.head_sym(self.htree, elems) ≡ "elements" and hir.kid_count(self.htree, elems) ≡ 1 and hir.is_nil(self.htree, hir.kid_at(self.htree, body, 2))
+        let signed elems ← hir.kid_at(htree, body, 1)
+        return hir.head_sym(htree, elems) ≡ "elements" and hir.kid_count(htree, elems) ≡ 1 and hir.is_nil(htree, hir.kid_at(htree, body, 2))
     }
 
     # Check whether an initializer sub-expression contains recovery, match,
     # closure, or unknown HIR constructs (fail closed).
-    fn expr_contains_uncertainty(signed expr_node) → string {
-        if hir.is_nil(self.htree, expr_node) or hir.kid_count(self.htree, expr_node) ≺ 5 then return ""
+    fn expr_contains_uncertainty(ref sexp.Tree htree, signed expr_node) → string {
+        if hir.is_nil(htree, expr_node) or hir.kid_count(htree, expr_node) ≺ 5 then return ""
 
-        let signed body ← hir.kid_at(self.htree, expr_node, 4)
-        let string kind ← hir.head_sym(self.htree, body)
-        let list<signed> ks ← hir.kids_or_empty(self.htree, body)
+        let signed body ← hir.kid_at(htree, expr_node, 4)
+        let string kind ← hir.head_sym(htree, body)
+        let list<signed> ks ← hir.kids_or_empty(htree, body)
 
         switch kind {
             case "literal", "path", "empty" { return "" }
             case "binary" {
                 if ks.length() ≺ 4 then return "unknown_hir_node:binary"
 
-                let string r0 ← self.expr_contains_uncertainty(ks[2])
+                let string r0 ← self.expr_contains_uncertainty(htree, ks[2])
 
                 if r0.length() ≻ 0 then return r0
 
-                return self.expr_contains_uncertainty(ks[3])
+                return self.expr_contains_uncertainty(htree, ks[3])
             }
             case "unary" {
                 if ks.length() ≺ 3 then return "unknown_hir_node:unary"
 
-                return self.expr_contains_uncertainty(ks[2])
+                return self.expr_contains_uncertainty(htree, ks[2])
             }
             case "field" {
                 if ks.length() ≺ 3 then return "unknown_hir_node:field"
 
-                return self.expr_contains_uncertainty(ks[1])
+                return self.expr_contains_uncertainty(htree, ks[1])
             }
             case "index" {
                 if ks.length() ≺ 3 then return "unknown_hir_node:index"
 
-                let string r0 ← self.expr_contains_uncertainty(ks[1])
+                let string r0 ← self.expr_contains_uncertainty(htree, ks[1])
 
                 if r0.length() ≻ 0 then return r0
 
-                return self.expr_contains_uncertainty(ks[2])
+                return self.expr_contains_uncertainty(htree, ks[2])
             }
             case "conversion" {
                 if ks.length() ≺ 2 then return "unknown_hir_node:conversion"
 
-                if ks.length() ≽ 5 and ¬hir.is_nil(self.htree, ks[4]) then return "recovery_uncertainty"
+                if ks.length() ≽ 5 and ¬hir.is_nil(htree, ks[4]) then return "recovery_uncertainty"
 
-                return self.expr_contains_uncertainty(ks[1])
+                return self.expr_contains_uncertainty(htree, ks[1])
             }
             case "conversion-assign" {
                 if ks.length() ≺ 3 then return "unknown_hir_node:conversion-assign"
 
-                return self.expr_contains_uncertainty(ks[2])
+                return self.expr_contains_uncertainty(htree, ks[2])
             }
             case "call" {
                 if ks.length() ≺ 4 then return "unknown_hir_node:call"
 
-                let string rc ← self.expr_contains_uncertainty(ks[1])
+                let string rc ← self.expr_contains_uncertainty(htree, ks[1])
 
                 if rc.length() ≻ 0 then return rc
 
-                let list<signed> aks ← hir.kids_or_empty(self.htree, ks[3])
+                let list<signed> aks ← hir.kids_or_empty(htree, ks[3])
 
                 for range 1 ‥ aks.length() let i {
-                    let list<signed> ag ← hir.kids_or_empty(self.htree, aks[i])
+                    let list<signed> ag ← hir.kids_or_empty(htree, aks[i])
 
                     if ag.length() ≽ 5 {
-                        let string ra ← self.expr_contains_uncertainty(ag[4])
+                        let string ra ← self.expr_contains_uncertainty(htree, ag[4])
 
                         if ra.length() ≻ 0 then return ra
                     }
@@ -468,17 +468,17 @@ class PairAnalyzer {
             case "method-call" {
                 if ks.length() ≺ 5 then return "unknown_hir_node:method-call"
 
-                let string rr ← self.expr_contains_uncertainty(ks[1])
+                let string rr ← self.expr_contains_uncertainty(htree, ks[1])
 
                 if rr.length() ≻ 0 then return rr
 
-                let list<signed> aks ← hir.kids_or_empty(self.htree, ks[4])
+                let list<signed> aks ← hir.kids_or_empty(htree, ks[4])
 
                 for range 1 ‥ aks.length() let i {
-                    let list<signed> ag ← hir.kids_or_empty(self.htree, aks[i])
+                    let list<signed> ag ← hir.kids_or_empty(htree, aks[i])
 
                     if ag.length() ≽ 5 {
-                        let string ra ← self.expr_contains_uncertainty(ag[4])
+                        let string ra ← self.expr_contains_uncertainty(htree, ag[4])
 
                         if ra.length() ≻ 0 then return ra
                     }
@@ -489,11 +489,11 @@ class PairAnalyzer {
             case "if" {
                 if ks.length() ≺ 3 then return "unknown_hir_node:if"
 
-                let string rc ← self.expr_contains_uncertainty(ks[1])
+                let string rc ← self.expr_contains_uncertainty(htree, ks[1])
 
                 if rc.length() ≻ 0 then return rc
 
-                let string rt ← self.block_contains_uncertainty(ks[2])
+                let string rt ← self.block_contains_uncertainty(htree, ks[2])
 
                 if rt.length() ≻ 0 then return rt
 
@@ -506,12 +506,12 @@ class PairAnalyzer {
                     else_node ← ks[3]
                 }
 
-                if else_node ≽ 0 and ¬hir.is_nil(self.htree, else_node) {
-                    if hir.head_sym(self.htree, else_node) ≡ "block" {
-                        return self.block_contains_uncertainty(else_node)
+                if else_node ≽ 0 and ¬hir.is_nil(htree, else_node) {
+                    if hir.head_sym(htree, else_node) ≡ "block" {
+                        return self.block_contains_uncertainty(htree, else_node)
                     }
 
-                    return self.expr_contains_uncertainty(else_node)
+                    return self.expr_contains_uncertainty(htree, else_node)
                 }
 
                 return ""
@@ -522,32 +522,32 @@ class PairAnalyzer {
             case "non-null" {
                 if ks.length() ≺ 2 then return "unknown_hir_node:non-null"
 
-                return self.expr_contains_uncertainty(ks[1])
+                return self.expr_contains_uncertainty(htree, ks[1])
             }
             case "route" { return "route_uncertainty" }
             default { return «unknown_hir_node:§»(kind) }
         }
     }
 
-    fn block_contains_uncertainty(signed block_node) → string {
-        if hir.is_nil(self.htree, block_node) then return ""
+    fn block_contains_uncertainty(ref sexp.Tree htree, signed block_node) → string {
+        if hir.is_nil(htree, block_node) then return ""
 
-        let signed bn ← hir.kid_count(self.htree, block_node)
+        let signed bn ← hir.kid_count(htree, block_node)
 
         if bn ≺ 2 then return ""
 
-        let signed stmts_node ← hir.kid_at(self.htree, block_node, 1)
-        let signed sn ← hir.kid_count(self.htree, stmts_node)
+        let signed stmts_node ← hir.kid_at(htree, block_node, 1)
+        let signed sn ← hir.kid_count(htree, stmts_node)
 
         for range 1 ‥ sn let i {
-            let signed st_node ← hir.kid_at(self.htree, stmts_node, i)
+            let signed st_node ← hir.kid_at(htree, stmts_node, i)
 
-            if hir.kid_count(self.htree, st_node) ≺ 4 then continue
+            if hir.kid_count(htree, st_node) ≺ 4 then continue
 
-            let signed payload ← hir.kid_at(self.htree, st_node, 3)
+            let signed payload ← hir.kid_at(htree, st_node, 3)
 
-            if hir.head_sym(self.htree, payload) ≡ "expr" and hir.kid_count(self.htree, payload) ≽ 2 {
-                let string r ← self.expr_contains_uncertainty(hir.kid_at(self.htree, payload, 1))
+            if hir.head_sym(htree, payload) ≡ "expr" and hir.kid_count(htree, payload) ≽ 2 {
+                let string r ← self.expr_contains_uncertainty(htree, hir.kid_at(htree, payload, 1))
 
                 if r.length() ≻ 0 then return r
             }
@@ -557,9 +557,9 @@ class PairAnalyzer {
         }
 
         if bn ≽ 3 {
-            let signed tail ← hir.kid_at(self.htree, block_node, 2)
+            let signed tail ← hir.kid_at(htree, block_node, 2)
 
-            if ¬hir.is_nil(self.htree, tail) then return self.expr_contains_uncertainty(tail)
+            if ¬hir.is_nil(htree, tail) then return self.expr_contains_uncertainty(htree, tail)
         }
 
         return ""
@@ -567,31 +567,31 @@ class PairAnalyzer {
 
     # Resolve a type ID through `ref` and `alias` only for rejection labeling
     # (never used for admission — admission strictly uses `direct_struct_def_of_type`).
-    fn wrapped_struct_def_of_type(signed ty_id) → signed {
-        let signed nid ← self.resolve_plain_alias_node(ty_id)
+    fn wrapped_struct_def_of_type(ref sexp.Tree htree, signed ty_id) → signed {
+        let signed nid ← self.resolve_plain_alias_node(htree, ty_id)
 
         if nid ≺ 0 then return -1
 
-        if hir.head_sym(self.htree, nid) ≡ "ref" and hir.kid_count(self.htree, nid) ≽ 3 {
-            return self.wrapped_struct_def_of_type(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, nid, 2)))
+        if hir.head_sym(htree, nid) ≡ "ref" and hir.kid_count(htree, nid) ≽ 3 {
+            return self.wrapped_struct_def_of_type(htree, hir.parse_int_atom(htree, hir.kid_at(htree, nid, 2)))
         }
 
-        if hir.head_sym(self.htree, nid) ≢ "struct" or hir.kid_count(self.htree, nid) ≺ 2 then return -1
+        if hir.head_sym(htree, nid) ≢ "struct" or hir.kid_count(htree, nid) ≺ 2 then return -1
 
-        return hir.decode_def_id(self.htree, hir.kid_at(self.htree, nid, 1))
+        return hir.decode_def_id(htree, hir.kid_at(htree, nid, 1))
     }
 
-    fn handle_local_stmt(signed stmt_node, signed local_node) → void {
-        if hir.kid_count(self.htree, local_node) ≺ 5 then return
+    fn handle_local_stmt(ref sexp.Tree htree, signed stmt_node, signed local_node) → void {
+        if hir.kid_count(htree, local_node) ≺ 5 then return
 
-        let signed def_id ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, local_node, 1))
-        let string bname ← hir.atom_text(self.htree, hir.kid_at(self.htree, local_node, 2))
-        let signed local_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, local_node, 3))
-        let signed init_expr ← hir.kid_at(self.htree, local_node, 4)
+        let signed def_id ← hir.decode_def_id(htree, hir.kid_at(htree, local_node, 1))
+        let string bname ← hir.atom_text(htree, hir.kid_at(htree, local_node, 2))
+        let signed local_ty ← hir.parse_int_atom(htree, hir.kid_at(htree, local_node, 3))
+        let signed init_expr ← hir.kid_at(htree, local_node, 4)
 
         let bool def_unique ← self.record_def(def_id)
-        let signed local_sdef ← self.direct_struct_def_of_type(local_ty)
-        let signed wrapped_sdef ← when local_sdef ≽ 0 then local_sdef else self.wrapped_struct_def_of_type(local_ty)
+        let signed local_sdef ← self.direct_struct_def_of_type(htree, local_ty)
+        let signed wrapped_sdef ← when local_sdef ≽ 0 then local_sdef else self.wrapped_struct_def_of_type(htree, local_ty)
         let bool is_struct_candidate ← local_sdef ≽ 0
         let bool is_any_struct_local ← wrapped_sdef ≽ 0
         mut string tracked_sname ← ""
@@ -612,19 +612,19 @@ class PairAnalyzer {
             self.record_rejection(def_id, bname, tracked_sname, "non_plain_struct_binding")
         }
         elif is_struct_candidate {
-            if hir.kid_count(self.htree, local_node) ≺ 10 {
+            if hir.kid_count(htree, local_node) ≺ 10 {
                 self.record_rejection(def_id, bname, tracked_sname, "unexpected_local_shape")
             }
             elif ¬def_unique {
                 self.record_rejection(def_id, bname, tracked_sname, "duplicate_def_id")
             }
-            elif hir.parse_bool_atom(self.htree, hir.kid_at(self.htree, local_node, 5)) {
+            elif hir.parse_bool_atom(htree, hir.kid_at(htree, local_node, 5)) {
                 self.record_rejection(def_id, bname, tracked_sname, "mutable_binding")
             }
-            elif hir.parse_bool_atom(self.htree, hir.kid_at(self.htree, local_node, 6)) or hir.parse_bool_atom(self.htree, hir.kid_at(self.htree, local_node, 7)) {
+            elif hir.parse_bool_atom(htree, hir.kid_at(htree, local_node, 6)) or hir.parse_bool_atom(htree, hir.kid_at(htree, local_node, 7)) {
                 self.record_rejection(def_id, bname, tracked_sname, "non_plain_binding")
             }
-            elif ¬hir.is_nil(self.htree, hir.kid_at(self.htree, local_node, 8)) or hir.atom_text(self.htree, hir.kid_at(self.htree, local_node, 9)) ≢ "none" {
+            elif ¬hir.is_nil(htree, hir.kid_at(htree, local_node, 8)) or hir.atom_text(htree, hir.kid_at(htree, local_node, 9)) ≢ "none" {
                 self.record_rejection(def_id, bname, tracked_sname, "non_plain_binding")
             }
             elif self.recovery_depth ≻ 0 {
@@ -636,54 +636,54 @@ class PairAnalyzer {
             elif self.closure_depth ≻ 0 {
                 self.record_rejection(def_id, bname, tracked_sname, "capture")
             }
-            elif hir.is_nil(self.htree, init_expr) or hir.kid_count(self.htree, init_expr) ≺ 5 {
+            elif hir.is_nil(htree, init_expr) or hir.kid_count(htree, init_expr) ≺ 5 {
                 self.record_rejection(def_id, bname, tracked_sname, "uninitialized_or_malformed")
             }
             else {
-                let StructPairInfo sinfo ← self.check_pair_struct(local_sdef)
+                let StructPairInfo sinfo ← self.check_pair_struct(htree, local_sdef)
 
                 if ¬sinfo.ok {
                     self.record_rejection(def_id, bname, when sinfo.struct_name.length() ≻ 0 then sinfo.struct_name else tracked_sname, sinfo.reject_reason)
                 }
                 else {
-                    let signed init_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, init_expr, 3))
-                    let signed init_body ← hir.kid_at(self.htree, init_expr, 4)
+                    let signed init_ty ← hir.parse_int_atom(htree, hir.kid_at(htree, init_expr, 3))
+                    let signed init_body ← hir.kid_at(htree, init_expr, 4)
 
-                    if self.direct_struct_def_of_type(init_ty) ≢ local_sdef {
+                    if self.direct_struct_def_of_type(htree, init_ty) ≢ local_sdef {
                         self.record_rejection(def_id, bname, sinfo.struct_name, "type_mismatch")
                     }
-                    elif hir.head_sym(self.htree, init_body) ≢ "ascribe" or hir.kid_count(self.htree, init_body) ≺ 4 {
+                    elif hir.head_sym(htree, init_body) ≢ "ascribe" or hir.kid_count(htree, init_body) ≺ 4 {
                         self.record_rejection(def_id, bname, sinfo.struct_name, "non_ctor_init")
                     }
                     else {
-                        let signed asc_base ← hir.kid_at(self.htree, init_body, 1)
-                        let signed asc_ty ← hir.parse_int_atom(self.htree, hir.kid_at(self.htree, init_body, 2))
-                        let signed entries ← hir.kid_at(self.htree, init_body, 3)
+                        let signed asc_base ← hir.kid_at(htree, init_body, 1)
+                        let signed asc_ty ← hir.parse_int_atom(htree, hir.kid_at(htree, init_body, 2))
+                        let signed entries ← hir.kid_at(htree, init_body, 3)
 
-                        if ¬self.is_empty_tuple_expr(asc_base) {
+                        if ¬self.is_empty_tuple_expr(htree, asc_base) {
                             self.record_rejection(def_id, bname, sinfo.struct_name, "update_or_nonempty_base")
                         }
-                        elif self.direct_struct_def_of_type(asc_ty) ≢ local_sdef {
+                        elif self.direct_struct_def_of_type(htree, asc_ty) ≢ local_sdef {
                             self.record_rejection(def_id, bname, sinfo.struct_name, "type_mismatch")
                         }
-                        elif hir.head_sym(self.htree, entries) ≢ "entries" or hir.kid_count(self.htree, entries) ≢ 3 {
+                        elif hir.head_sym(htree, entries) ≢ "entries" or hir.kid_count(htree, entries) ≢ 3 {
                             self.record_rejection(def_id, bname, sinfo.struct_name, "wrong_init_field_count")
                         }
                         else {
-                            let signed e0 ← hir.kid_at(self.htree, entries, 1)
-                            let signed e1 ← hir.kid_at(self.htree, entries, 2)
-                            let list<signed> ek0 ← hir.kids_or_empty(self.htree, e0)
-                            let list<signed> ek1 ← hir.kids_or_empty(self.htree, e1)
+                            let signed e0 ← hir.kid_at(htree, entries, 1)
+                            let signed e1 ← hir.kid_at(htree, entries, 2)
+                            let list<signed> ek0 ← hir.kids_or_empty(htree, e0)
+                            let list<signed> ek1 ← hir.kids_or_empty(htree, e1)
 
-                            if ek0.length() ≢ 3 or ek1.length() ≢ 3 or hir.head_sym(self.htree, e0) ≢ "object-field" or hir.head_sym(self.htree, e1) ≢ "object-field" {
+                            if ek0.length() ≢ 3 or ek1.length() ≢ 3 or hir.head_sym(htree, e0) ≢ "object-field" or hir.head_sym(htree, e1) ≢ "object-field" {
                                 self.record_rejection(def_id, bname, sinfo.struct_name, "malformed_init_field")
                             }
-                            elif hir.head_sym(self.htree, ek0[1]) ≢ "ident" or hir.kid_count(self.htree, ek0[1]) ≺ 2 or hir.head_sym(self.htree, ek1[1]) ≢ "ident" or hir.kid_count(self.htree, ek1[1]) ≺ 2 {
+                            elif hir.head_sym(htree, ek0[1]) ≢ "ident" or hir.kid_count(htree, ek0[1]) ≺ 2 or hir.head_sym(htree, ek1[1]) ≢ "ident" or hir.kid_count(htree, ek1[1]) ≺ 2 {
                                 self.record_rejection(def_id, bname, sinfo.struct_name, "spread_or_non_ident_field")
                             }
                             else {
-                                let string field_n0 ← hir.atom_text(self.htree, hir.kid_at(self.htree, ek0[1], 1))
-                                let string field_n1 ← hir.atom_text(self.htree, hir.kid_at(self.htree, ek1[1], 1))
+                                let string field_n0 ← hir.atom_text(htree, hir.kid_at(htree, ek0[1], 1))
+                                let string field_n1 ← hir.atom_text(htree, hir.kid_at(htree, ek1[1], 1))
                                 let signed val0 ← ek0[2]
                                 let signed val1 ← ek1[2]
                                 mut signed slot0 ← -1
@@ -707,15 +707,15 @@ class PairAnalyzer {
                                 if slot0 ≺ 0 or slot1 ≺ 0 or slot0 ≡ slot1 {
                                     self.record_rejection(def_id, bname, sinfo.struct_name, "duplicate_or_unknown_init_field")
                                 }
-                                elif hir.is_nil(self.htree, val0) or hir.kid_count(self.htree, val0) ≺ 5 or hir.is_nil(self.htree, val1) or hir.kid_count(self.htree, val1) ≺ 5 {
+                                elif hir.is_nil(htree, val0) or hir.kid_count(htree, val0) ≺ 5 or hir.is_nil(htree, val1) or hir.kid_count(htree, val1) ≺ 5 {
                                     self.record_rejection(def_id, bname, sinfo.struct_name, "malformed_init_expr")
                                 }
-                                elif ¬self.is_plain_int_type(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, val0, 3))) or ¬self.is_plain_int_type(hir.parse_int_atom(self.htree, hir.kid_at(self.htree, val1, 3))) {
+                                elif ¬self.is_plain_int_type(htree, hir.parse_int_atom(htree, hir.kid_at(htree, val0, 3))) or ¬self.is_plain_int_type(htree, hir.parse_int_atom(htree, hir.kid_at(htree, val1, 3))) {
                                     self.record_rejection(def_id, bname, sinfo.struct_name, "non_int_init_expr")
                                 }
                                 else {
-                                    let string u0 ← self.expr_contains_uncertainty(val0)
-                                    let string u1 ← self.expr_contains_uncertainty(val1)
+                                    let string u0 ← self.expr_contains_uncertainty(htree, val0)
+                                    let string u1 ← self.expr_contains_uncertainty(htree, val1)
                                     let string u ← when u0.length() ≻ 0 then u0 else u1
 
                                     if u.length() ≻ 0 {
@@ -742,8 +742,8 @@ class PairAnalyzer {
                                             read_count ← 0,
                                             reject_reason ← ""
                                         })
-                                        self.walk_expr(val0, "init_operand", false)
-                                        self.walk_expr(val1, "init_operand", false)
+                                        self.walk_expr(htree, val0, "init_operand", false)
+                                        self.walk_expr(htree, val1, "init_operand", false)
                                         walked_init ← true
                                     }
                                 }
@@ -754,16 +754,16 @@ class PairAnalyzer {
             }
         }
 
-        if ¬walked_init and ¬hir.is_nil(self.htree, init_expr) {
+        if ¬walked_init and ¬hir.is_nil(htree, init_expr) {
             let string init_ctx ← when is_any_struct_local then "alias" else "init"
-            self.walk_expr(init_expr, init_ctx, false)
+            self.walk_expr(htree, init_expr, init_ctx, false)
         }
     }
 
-    fn walk_block(signed block_node, string tail_ctx) → void {
-        if hir.is_nil(self.htree, block_node) then return
+    fn walk_block(ref sexp.Tree htree, signed block_node, string tail_ctx) → void {
+        if hir.is_nil(htree, block_node) then return
 
-        let signed bn ← hir.kid_count(self.htree, block_node)
+        let signed bn ← hir.kid_count(htree, block_node)
 
         if bn ≺ 2 then return
 
@@ -771,18 +771,18 @@ class PairAnalyzer {
         self.next_scope_id ← self.next_scope_id + 1
         self.active_scopes.append(sid)
 
-        let signed stmts_node ← hir.kid_at(self.htree, block_node, 1)
-        let signed sn ← hir.kid_count(self.htree, stmts_node)
+        let signed stmts_node ← hir.kid_at(htree, block_node, 1)
+        let signed sn ← hir.kid_count(htree, stmts_node)
 
         for range 1 ‥ sn let i {
-            self.walk_stmt(hir.kid_at(self.htree, stmts_node, i))
+            self.walk_stmt(htree, hir.kid_at(htree, stmts_node, i))
         }
 
         if bn ≽ 3 {
-            let signed tail ← hir.kid_at(self.htree, block_node, 2)
+            let signed tail ← hir.kid_at(htree, block_node, 2)
 
-            if ¬hir.is_nil(self.htree, tail) {
-                self.walk_expr(tail, tail_ctx, false)
+            if ¬hir.is_nil(htree, tail) {
+                self.walk_expr(htree, tail, tail_ctx, false)
             }
         }
 
@@ -801,24 +801,24 @@ class PairAnalyzer {
         self.active_scopes ← next
     }
 
-    fn walk_stmt(signed stmt_node) → void {
-        if hir.kid_count(self.htree, stmt_node) ≺ 4 then return
+    fn walk_stmt(ref sexp.Tree htree, signed stmt_node) → void {
+        if hir.kid_count(htree, stmt_node) ≺ 4 then return
 
-        let signed payload ← hir.kid_at(self.htree, stmt_node, 3)
-        let string kind ← hir.head_sym(self.htree, payload)
-        let signed pn ← hir.kid_count(self.htree, payload)
+        let signed payload ← hir.kid_at(htree, stmt_node, 3)
+        let string kind ← hir.head_sym(htree, payload)
+        let signed pn ← hir.kid_count(htree, payload)
 
         if kind ≡ "local-statement" and pn ≽ 2 {
-            self.handle_local_stmt(stmt_node, hir.kid_at(self.htree, payload, 1))
+            self.handle_local_stmt(htree, stmt_node, hir.kid_at(htree, payload, 1))
             return
         }
 
         if kind ≡ "return" {
             if pn ≽ 2 {
-                let signed val ← hir.kid_at(self.htree, payload, 1)
+                let signed val ← hir.kid_at(htree, payload, 1)
 
-                if ¬hir.is_nil(self.htree, val) {
-                    self.walk_expr(val, "return", false)
+                if ¬hir.is_nil(htree, val) {
+                    self.walk_expr(htree, val, "return", false)
                 }
             }
 
@@ -828,85 +828,85 @@ class PairAnalyzer {
         if kind ≡ "break" or kind ≡ "continue" then return
 
         if kind ≡ "inc-dec" and pn ≽ 3 {
-            self.walk_expr(hir.kid_at(self.htree, payload, 1), "field_mutation", true)
+            self.walk_expr(htree, hir.kid_at(htree, payload, 1), "field_mutation", true)
             return
         }
 
         if kind ≡ "expr" and pn ≽ 2 {
-            self.walk_expr(hir.kid_at(self.htree, payload, 1), "bare_use", false)
+            self.walk_expr(htree, hir.kid_at(htree, payload, 1), "bare_use", false)
             return
         }
 
         self.mark_unknown(kind)
     }
 
-    fn walk_pattern_defs(signed pat) → void {
-        let string pkind ← hir.head_sym(self.htree, pat)
-        let list<signed> pks ← hir.kids_or_empty(self.htree, pat)
+    fn walk_pattern_defs(ref sexp.Tree htree, signed pat) → void {
+        let string pkind ← hir.head_sym(htree, pat)
+        let list<signed> pks ← hir.kids_or_empty(htree, pat)
 
         switch pkind {
             case "wildcard", "literal", "type-test" { return }
             case "binding" {
                 if pks.length() ≽ 2 {
-                    let bool ? ← self.record_def(hir.decode_def_id(self.htree, pks[1]))
+                    let bool ? ← self.record_def(hir.decode_def_id(htree, pks[1]))
                 }
             }
             case "or" {
                 for range 1 ‥ pks.length() let i {
-                    self.walk_pattern_defs(pks[i])
+                    self.walk_pattern_defs(htree, pks[i])
                 }
             }
             case "variant" {
                 for range 2 ‥ pks.length() let i {
-                    self.walk_pattern_defs(pks[i])
+                    self.walk_pattern_defs(htree, pks[i])
                 }
             }
             default { self.mark_unknown(«pattern:§»(pkind)) }
         }
     }
 
-    fn walk_for_binding_defs(signed bindings_node) → void {
-        let list<signed> bks ← hir.kids_or_empty(self.htree, bindings_node)
+    fn walk_for_binding_defs(ref sexp.Tree htree, signed bindings_node) → void {
+        let list<signed> bks ← hir.kids_or_empty(htree, bindings_node)
 
         for range 1 ‥ bks.length() let i {
-            let list<signed> bk ← hir.kids_or_empty(self.htree, bks[i])
+            let list<signed> bk ← hir.kids_or_empty(htree, bks[i])
 
             if bk.length() ≽ 2 {
-                let bool ? ← self.record_def(hir.decode_def_id(self.htree, bk[1]))
+                let bool ? ← self.record_def(hir.decode_def_id(htree, bk[1]))
             }
         }
     }
 
-    fn walk_arguments(signed args_node, string ctx) → void {
-        let list<signed> aks ← hir.kids_or_empty(self.htree, args_node)
+    fn walk_arguments(ref sexp.Tree htree, signed args_node, string ctx) → void {
+        let list<signed> aks ← hir.kids_or_empty(htree, args_node)
 
         for range 1 ‥ aks.length() let i {
-            let list<signed> ag ← hir.kids_or_empty(self.htree, aks[i])
+            let list<signed> ag ← hir.kids_or_empty(htree, aks[i])
 
             if ag.length() ≽ 5 {
-                self.walk_expr(ag[4], ctx, false)
+                self.walk_expr(htree, ag[4], ctx, false)
             }
         }
     }
 
-    fn walk_expr(signed expr_node, string ctx, bool in_write_lhs) → void {
-        if hir.is_nil(self.htree, expr_node) then return
+    fn walk_expr(ref sexp.Tree htree, signed expr_node, string ctx, bool in_write_lhs) → void {
+        if hir.is_nil(htree, expr_node) then return
 
-        if hir.kid_count(self.htree, expr_node) ≺ 5 {
+        if hir.kid_count(htree, expr_node) ≺ 5 {
             self.mark_unknown("malformed_expr")
             return
         }
 
-        let signed body ← hir.kid_at(self.htree, expr_node, 4)
-        let string kind ← hir.head_sym(self.htree, body)
-        let list<signed> ks ← hir.kids_or_empty(self.htree, body)
+        let signed body ← hir.kid_at(htree, expr_node, 4)
+        let string kind ← hir.head_sym(htree, body)
+        let list<signed> ks ← hir.kids_or_empty(htree, body)
 
         switch kind {
             case "literal", "empty" { return }
             case "path" {
                 if ks.length() ≺ 2 then return
 
-                let signed def_id ← hir.decode_def_id(self.htree, ks[1])
+                let signed def_id ← hir.decode_def_id(htree, ks[1])
                 let signed cidx ← self.find_candidate(def_id)
 
                 if cidx ≽ 0 {
@@ -929,18 +929,18 @@ class PairAnalyzer {
                 }
 
                 let signed obj_node ← ks[1]
-                let string fname ← hir.atom_text(self.htree, ks[2])
+                let string fname ← hir.atom_text(htree, ks[2])
 
                 if in_write_lhs {
-                    self.walk_expr(obj_node, "field_mutation", false)
+                    self.walk_expr(htree, obj_node, "field_mutation", false)
                     return
                 }
 
-                if hir.kid_count(self.htree, obj_node) ≽ 5 {
-                    let signed obj_body ← hir.kid_at(self.htree, obj_node, 4)
+                if hir.kid_count(htree, obj_node) ≽ 5 {
+                    let signed obj_body ← hir.kid_at(htree, obj_node, 4)
 
-                    if hir.head_sym(self.htree, obj_body) ≡ "path" and hir.kid_count(self.htree, obj_body) ≽ 2 {
-                        let signed def_id ← hir.decode_def_id(self.htree, hir.kid_at(self.htree, obj_body, 1))
+                    if hir.head_sym(htree, obj_body) ≡ "path" and hir.kid_count(htree, obj_body) ≽ 2 {
+                        let signed def_id ← hir.decode_def_id(htree, hir.kid_at(htree, obj_body, 1))
                         let signed cidx ← self.find_candidate(def_id)
 
                         if cidx ≽ 0 {
@@ -965,7 +965,7 @@ class PairAnalyzer {
                     }
                 }
 
-                self.walk_expr(obj_node, "field_base", false)
+                self.walk_expr(htree, obj_node, "field_base", false)
             }
             case "binary" {
                 if ks.length() ≺ 4 {
@@ -973,8 +973,8 @@ class PairAnalyzer {
                     return
                 }
 
-                self.walk_expr(ks[2], "binary", false)
-                self.walk_expr(ks[3], "binary", false)
+                self.walk_expr(htree, ks[2], "binary", false)
+                self.walk_expr(htree, ks[3], "binary", false)
             }
             case "unary" {
                 if ks.length() ≺ 3 {
@@ -982,7 +982,7 @@ class PairAnalyzer {
                     return
                 }
 
-                self.walk_expr(ks[2], "unary", false)
+                self.walk_expr(htree, ks[2], "unary", false)
             }
             case "assign" {
                 if ks.length() ≺ 3 {
@@ -990,8 +990,8 @@ class PairAnalyzer {
                     return
                 }
 
-                self.walk_expr(ks[1], "reassign", true)
-                self.walk_expr(ks[2], "alias", false)
+                self.walk_expr(htree, ks[1], "reassign", true)
+                self.walk_expr(htree, ks[2], "alias", false)
             }
             case "call" {
                 if ks.length() ≺ 4 {
@@ -999,8 +999,8 @@ class PairAnalyzer {
                     return
                 }
 
-                self.walk_expr(ks[1], "call_target", false)
-                self.walk_arguments(ks[3], "call_arg")
+                self.walk_expr(htree, ks[1], "call_target", false)
+                self.walk_arguments(htree, ks[3], "call_arg")
             }
             case "method-call" {
                 if ks.length() ≺ 5 {
@@ -1008,8 +1008,8 @@ class PairAnalyzer {
                     return
                 }
 
-                self.walk_expr(ks[1], "method_receiver", false)
-                self.walk_arguments(ks[4], "call_arg")
+                self.walk_expr(htree, ks[1], "method_receiver", false)
+                self.walk_arguments(htree, ks[4], "call_arg")
             }
             case "format-call" {
                 if ks.length() ≺ 3 {
@@ -1017,10 +1017,10 @@ class PairAnalyzer {
                     return
                 }
 
-                let list<signed> aks ← hir.kids_or_empty(self.htree, ks[2])
+                let list<signed> aks ← hir.kids_or_empty(htree, ks[2])
 
                 for range 1 ‥ aks.length() let i {
-                    self.walk_expr(aks[i], "display", false)
+                    self.walk_expr(htree, aks[i], "display", false)
                 }
             }
             case "sink-into" {
@@ -1029,21 +1029,21 @@ class PairAnalyzer {
                     return
                 }
 
-                self.walk_expr(ks[1], "display", false)
-                self.walk_expr(ks[2], "display", false)
+                self.walk_expr(htree, ks[1], "display", false)
+                self.walk_expr(htree, ks[2], "display", false)
             }
             case "assert" {
                 if ks.length() ≽ 2 {
-                    self.walk_expr(ks[1], "assert", false)
+                    self.walk_expr(htree, ks[1], "assert", false)
                 }
 
-                if ks.length() ≽ 3 and ¬hir.is_nil(self.htree, ks[2]) {
-                    self.walk_expr(ks[2], "display", false)
+                if ks.length() ≽ 3 and ¬hir.is_nil(htree, ks[2]) {
+                    self.walk_expr(htree, ks[2], "display", false)
                 }
             }
             case "non-null" {
                 if ks.length() ≽ 2 {
-                    self.walk_expr(ks[1], "non_null", false)
+                    self.walk_expr(htree, ks[1], "non_null", false)
                 }
             }
             case "marked" {
@@ -1052,11 +1052,11 @@ class PairAnalyzer {
                     return
                 }
 
-                self.walk_expr(ks[2], ctx, in_write_lhs)
+                self.walk_expr(htree, ks[2], ctx, in_write_lhs)
             }
             case "panic" {
                 if ks.length() ≽ 2 {
-                    self.walk_expr(ks[1], "display", false)
+                    self.walk_expr(htree, ks[1], "display", false)
                 }
             }
             case "ascribe" {
@@ -1065,45 +1065,45 @@ class PairAnalyzer {
                     return
                 }
 
-                self.walk_expr(ks[1], "container", false)
+                self.walk_expr(htree, ks[1], "container", false)
                 let signed entries ← ks[3]
 
-                if ¬hir.is_nil(self.htree, entries) {
-                    let list<signed> eks ← hir.kids_or_empty(self.htree, entries)
+                if ¬hir.is_nil(htree, entries) {
+                    let list<signed> eks ← hir.kids_or_empty(htree, entries)
 
                     for range 1 ‥ eks.length() let i {
-                        let list<signed> ofk ← hir.kids_or_empty(self.htree, eks[i])
+                        let list<signed> ofk ← hir.kids_or_empty(htree, eks[i])
 
-                        if ofk.length() ≽ 2 and hir.head_sym(self.htree, ofk[1]) ≡ "spread" and hir.kid_count(self.htree, ofk[1]) ≽ 2 {
-                            self.walk_expr(hir.kid_at(self.htree, ofk[1], 1), "container", false)
+                        if ofk.length() ≽ 2 and hir.head_sym(htree, ofk[1]) ≡ "spread" and hir.kid_count(htree, ofk[1]) ≽ 2 {
+                            self.walk_expr(htree, hir.kid_at(htree, ofk[1], 1), "container", false)
                         }
 
-                        if ofk.length() ≽ 3 and ¬hir.is_nil(self.htree, ofk[2]) {
-                            self.walk_expr(ofk[2], "container", false)
+                        if ofk.length() ≽ 3 and ¬hir.is_nil(htree, ofk[2]) {
+                            self.walk_expr(htree, ofk[2], "container", false)
                         }
                     }
                 }
             }
             case "optional-chain" {
                 if ks.length() ≽ 2 {
-                    self.walk_expr(ks[1], "optional_chain", false)
+                    self.walk_expr(htree, ks[1], "optional_chain", false)
                 }
             }
             case "array" {
                 for range 1 ‥ ks.length() let i {
-                    let list<signed> elk ← hir.kids_or_empty(self.htree, ks[i])
+                    let list<signed> elk ← hir.kids_or_empty(htree, ks[i])
 
                     if elk.length() ≽ 2 {
-                        self.walk_expr(elk[1], "container", false)
+                        self.walk_expr(htree, elk[1], "container", false)
                     }
                 }
             }
             case "tuple" {
                 if ks.length() ≽ 2 {
-                    let list<signed> elks ← hir.kids_or_empty(self.htree, ks[1])
+                    let list<signed> elks ← hir.kids_or_empty(htree, ks[1])
 
                     for range 1 ‥ elks.length() let i {
-                        self.walk_expr(elks[i], "container", false)
+                        self.walk_expr(htree, elks[i], "container", false)
                     }
                 }
             }
@@ -1113,8 +1113,8 @@ class PairAnalyzer {
                     return
                 }
 
-                self.walk_expr(ks[1], "index_base", false)
-                self.walk_expr(ks[2], "index_key", false)
+                self.walk_expr(htree, ks[1], "index_base", false)
+                self.walk_expr(htree, ks[2], "index_key", false)
             }
             case "conversion-assign" {
                 if ks.length() ≺ 3 {
@@ -1122,7 +1122,7 @@ class PairAnalyzer {
                     return
                 }
 
-                self.walk_expr(ks[2], "conversion", false)
+                self.walk_expr(htree, ks[2], "conversion", false)
             }
             case "conversion" {
                 if ks.length() ≺ 2 {
@@ -1130,13 +1130,13 @@ class PairAnalyzer {
                     return
                 }
 
-                let bool has_fb ← ks.length() ≽ 5 and ¬hir.is_nil(self.htree, ks[4])
+                let bool has_fb ← ks.length() ≽ 5 and ¬hir.is_nil(htree, ks[4])
 
                 if has_fb {
                     self.mark_active_scope_recovery()
                     self.recovery_depth ← self.recovery_depth + 1
-                    self.walk_expr(ks[1], "recovery_uncertainty", false)
-                    self.walk_expr(ks[4], "recovery_uncertainty", false)
+                    self.walk_expr(htree, ks[1], "recovery_uncertainty", false)
+                    self.walk_expr(htree, ks[4], "recovery_uncertainty", false)
                     self.recovery_depth ← self.recovery_depth - 1
                     return
                 }
@@ -1144,15 +1144,15 @@ class PairAnalyzer {
                 let signed src_expr ← ks[1]
                 mut string src_ctx ← "conversion"
 
-                if hir.kid_count(self.htree, src_expr) ≽ 5 and hir.head_sym(self.htree, hir.kid_at(self.htree, src_expr, 4)) ≡ "route" {
+                if hir.kid_count(htree, src_expr) ≽ 5 and hir.head_sym(htree, hir.kid_at(htree, src_expr, 4)) ≡ "route" {
                     src_ctx ← "route_arg"
                 }
 
-                self.walk_expr(src_expr, src_ctx, false)
+                self.walk_expr(htree, src_expr, src_ctx, false)
             }
             case "route" {
-                if ks.length() ≽ 3 and ¬hir.is_nil(self.htree, ks[2]) {
-                    self.walk_expr(ks[2], "route_arg", false)
+                if ks.length() ≽ 3 and ¬hir.is_nil(htree, ks[2]) {
+                    self.walk_expr(htree, ks[2], "route_arg", false)
                 }
             }
             case "if" {
@@ -1161,8 +1161,8 @@ class PairAnalyzer {
                     return
                 }
 
-                self.walk_expr(ks[1], "condition", false)
-                self.walk_block(ks[2], "conditional_escape")
+                self.walk_expr(htree, ks[1], "condition", false)
+                self.walk_block(htree, ks[2], "conditional_escape")
                 mut signed else_node ← -1
 
                 if ks.length() ≽ 5 {
@@ -1172,19 +1172,19 @@ class PairAnalyzer {
                     else_node ← ks[3]
                 }
 
-                if else_node ≽ 0 and ¬hir.is_nil(self.htree, else_node) {
-                    if hir.head_sym(self.htree, else_node) ≡ "block" {
-                        self.walk_block(else_node, "conditional_escape")
+                if else_node ≽ 0 and ¬hir.is_nil(htree, else_node) {
+                    if hir.head_sym(htree, else_node) ≡ "block" {
+                        self.walk_block(htree, else_node, "conditional_escape")
                     }
                     else {
-                        self.walk_expr(else_node, "conditional_escape", false)
+                        self.walk_expr(htree, else_node, "conditional_escape", false)
                     }
                 }
             }
-            case "block" { self.walk_block(body, "conditional_escape") }
+            case "block" { self.walk_block(htree, body, "conditional_escape") }
             case "block-expr" {
                 if ks.length() ≽ 2 {
-                    self.walk_block(ks[1], "conditional_escape")
+                    self.walk_block(htree, ks[1], "conditional_escape")
                 }
             }
             case "while" {
@@ -1193,8 +1193,8 @@ class PairAnalyzer {
                     return
                 }
 
-                self.walk_expr(ks[1], "condition", false)
-                self.walk_block(ks[2], "bare_use")
+                self.walk_expr(htree, ks[1], "condition", false)
+                self.walk_block(htree, ks[2], "bare_use")
             }
             case "for" {
                 if ks.length() ≺ 12 {
@@ -1202,39 +1202,39 @@ class PairAnalyzer {
                     return
                 }
 
-                let string mode ← hir.atom_text(self.htree, ks[1])
+                let string mode ← hir.atom_text(htree, ks[1])
 
                 if mode ≢ "range" and mode ≢ "from" {
                     self.mark_unknown(«for:§»(mode))
                     return
                 }
 
-                self.walk_for_binding_defs(ks[2])
-                let bool ? ← self.record_def(hir.decode_def_id(self.htree, ks[4]))
+                self.walk_for_binding_defs(htree, ks[2])
+                let bool ? ← self.record_def(hir.decode_def_id(htree, ks[4]))
                 let string iter_ctx ← when mode ≡ "from" then "container" else "range"
-                self.walk_expr(ks[7], iter_ctx, false)
+                self.walk_expr(htree, ks[7], iter_ctx, false)
 
-                if ¬hir.is_nil(self.htree, ks[9]) and hir.head_sym(self.htree, ks[9]) ≡ "guard" and hir.kid_count(self.htree, ks[9]) ≽ 3 {
-                    self.walk_expr(hir.kid_at(self.htree, ks[9], 2), "condition", false)
+                if ¬hir.is_nil(htree, ks[9]) and hir.head_sym(htree, ks[9]) ≡ "guard" and hir.kid_count(htree, ks[9]) ≽ 3 {
+                    self.walk_expr(htree, hir.kid_at(htree, ks[9], 2), "condition", false)
                 }
 
-                if ¬hir.is_nil(self.htree, ks[10]) {
-                    self.walk_expr(ks[10], "condition", false)
+                if ¬hir.is_nil(htree, ks[10]) {
+                    self.walk_expr(htree, ks[10], "condition", false)
                 }
 
-                self.walk_block(ks[11], "bare_use")
+                self.walk_block(htree, ks[11], "bare_use")
             }
             case "range" {
                 if ks.length() ≽ 2 {
-                    self.walk_expr(ks[1], "range", false)
+                    self.walk_expr(htree, ks[1], "range", false)
                 }
 
                 if ks.length() ≽ 3 {
-                    self.walk_expr(ks[2], "range", false)
+                    self.walk_expr(htree, ks[2], "range", false)
                 }
 
-                if ks.length() ≽ 4 and ¬hir.is_nil(self.htree, ks[3]) {
-                    self.walk_expr(ks[3], "range", false)
+                if ks.length() ≽ 4 and ¬hir.is_nil(htree, ks[3]) {
+                    self.walk_expr(htree, ks[3], "range", false)
                 }
             }
             case "match" {
@@ -1243,27 +1243,27 @@ class PairAnalyzer {
                     return
                 }
 
-                let list<signed> subjs ← hir.kids_or_empty(self.htree, ks[1])
+                let list<signed> subjs ← hir.kids_or_empty(htree, ks[1])
 
                 for range 1 ‥ subjs.length() let i {
-                    self.walk_expr(subjs[i], "match_subject", false)
+                    self.walk_expr(htree, subjs[i], "match_subject", false)
                 }
 
                 self.match_depth ← self.match_depth + 1
-                let list<signed> arms ← hir.kids_or_empty(self.htree, ks[2])
+                let list<signed> arms ← hir.kids_or_empty(htree, ks[2])
 
                 for range 1 ‥ arms.length() let i {
-                    let list<signed> aks ← hir.kids_or_empty(self.htree, arms[i])
+                    let list<signed> aks ← hir.kids_or_empty(htree, arms[i])
 
                     if aks.length() ≺ 3 then continue
 
-                    let list<signed> pats ← hir.kids_or_empty(self.htree, aks[1])
+                    let list<signed> pats ← hir.kids_or_empty(htree, aks[1])
 
                     for range 1 ‥ pats.length() let j {
-                        self.walk_pattern_defs(pats[j])
+                        self.walk_pattern_defs(htree, pats[j])
                     }
 
-                    self.walk_expr(aks[2], "match_uncertainty", false)
+                    self.walk_expr(htree, aks[2], "match_uncertainty", false)
                 }
 
                 self.match_depth ← self.match_depth - 1
@@ -1276,12 +1276,12 @@ class PairAnalyzer {
 
                 self.mark_active_scope_recovery()
                 self.recovery_depth ← self.recovery_depth + 1
-                self.walk_block(ks[1], "recovery_uncertainty")
-                let list<signed> cks ← hir.kids_or_empty(self.htree, ks[2])
+                self.walk_block(htree, ks[1], "recovery_uncertainty")
+                let list<signed> cks ← hir.kids_or_empty(htree, ks[2])
 
                 if cks.length() ≽ 5 {
-                    let bool ? ← self.record_def(hir.decode_def_id(self.htree, cks[1]))
-                    self.walk_block(cks[4], "recovery_uncertainty")
+                    let bool ? ← self.record_def(hir.decode_def_id(htree, cks[1]))
+                    self.walk_block(htree, cks[4], "recovery_uncertainty")
                 }
 
                 self.recovery_depth ← self.recovery_depth - 1
@@ -1294,15 +1294,15 @@ class PairAnalyzer {
 
                 self.mark_active_scope_recovery()
                 self.recovery_depth ← self.recovery_depth + 1
-                self.walk_block(ks[1], "recovery_uncertainty")
-                self.walk_expr(ks[2], "recovery_uncertainty", false)
+                self.walk_block(htree, ks[1], "recovery_uncertainty")
+                self.walk_expr(htree, ks[2], "recovery_uncertainty", false)
                 self.recovery_depth ← self.recovery_depth - 1
             }
             case "throw" {
                 self.mark_active_scope_recovery()
 
                 if ks.length() ≽ 2 {
-                    self.walk_expr(ks[1], "recovery_uncertainty", false)
+                    self.walk_expr(htree, ks[1], "recovery_uncertainty", false)
                 }
             }
             case "closure" {
@@ -1312,30 +1312,30 @@ class PairAnalyzer {
                 }
 
                 self.closure_depth ← self.closure_depth + 1
-                let list<signed> pks ← hir.kids_or_empty(self.htree, ks[1])
+                let list<signed> pks ← hir.kids_or_empty(htree, ks[1])
 
                 for range 1 ‥ pks.length() let i {
-                    let list<signed> pk ← hir.kids_or_empty(self.htree, pks[i])
+                    let list<signed> pk ← hir.kids_or_empty(htree, pks[i])
 
                     if pk.length() ≽ 2 {
-                        let bool ? ← self.record_def(hir.decode_def_id(self.htree, pk[1]))
+                        let bool ? ← self.record_def(hir.decode_def_id(htree, pk[1]))
                     }
                 }
 
                 let signed cbody ← ks[4]
 
-                if hir.head_sym(self.htree, cbody) ≡ "block" {
-                    self.walk_block(cbody, "capture")
+                if hir.head_sym(htree, cbody) ≡ "block" {
+                    self.walk_block(htree, cbody, "capture")
                 }
                 else {
-                    self.walk_expr(cbody, "capture", false)
+                    self.walk_expr(htree, cbody, "capture", false)
                 }
 
                 self.closure_depth ← self.closure_depth - 1
             }
             case "spread" {
                 if ks.length() ≽ 2 {
-                    self.walk_expr(ks[1], "container", false)
+                    self.walk_expr(htree, ks[1], "container", false)
                 }
             }
             case "policy-dispatch" {
@@ -1344,13 +1344,13 @@ class PairAnalyzer {
                     return
                 }
 
-                let list<signed> arms ← hir.kids_or_empty(self.htree, ks[3])
+                let list<signed> arms ← hir.kids_or_empty(htree, ks[3])
 
                 for range 1 ‥ arms.length() let i {
-                    let list<signed> aks ← hir.kids_or_empty(self.htree, arms[i])
+                    let list<signed> aks ← hir.kids_or_empty(htree, arms[i])
 
                     if aks.length() ≽ 4 {
-                        self.walk_expr(aks[3], "bare_use", false)
+                        self.walk_expr(htree, aks[3], "bare_use", false)
                     }
                 }
             }
@@ -1411,7 +1411,7 @@ class PairAnalyzer {
 # existing `StructMeta` host-backed struct handling.
 @ public
 fn analyze_function_pairs(
-    sexp.Tree htree,
+    ref sexp.Tree htree,
     list<signed> type_nodes,
     signed unit_id,
     signed items_node,
@@ -1420,7 +1420,6 @@ fn analyze_function_pairs(
     signed body_node
 ) → PairAnalysis {
     mut PairAnalyzer a ← PairAnalyzer {
-        htree ← htree,
         type_nodes ← type_nodes,
         unit_id ← unit_id,
         items_node ← items_node,
@@ -1441,6 +1440,6 @@ fn analyze_function_pairs(
         let bool ? ← a.record_def(pdef)
     }
 
-    a.walk_block(body_node, "return")
+    a.walk_block(htree, body_node, "return")
     return a.finalize()
 }
