@@ -236,6 +236,41 @@ fn pure_diamond_sexp() → string {
     return «(lir (schema 1) (name "pure_diamond")↵  (entries (entry export "pure_diamond" fn0))↵  (functions↵    (fn fn0 "pure_diamond" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (const (i64 +0)))↵        (inst (res (v3 i8)) (cmp sgt v0 v2))↵        (br v3 (bb1) (bb2)))↵      (block bb1↵        (inst (res (v4 i64)) (int add v0 v1))↵        (jmp (bb3 v4)))↵      (block bb2↵        (inst (res (v5 i64)) (int sub v0 v1))↵        (jmp (bb3 v5)))↵      (block bb3 (params (v6 i64))↵        (ret v6)))))»
 }
 
+fn multi_diamond_sexp() → string {
+    return «(lir (schema 1) (name "multi") (entries (entry export "multi" fn0))
+  (functions (fn fn0 "multi" (sig (cc fast) (params i64 i64) (rets i64 i64))
+    (block bb0 (params (v0 i64) (v1 i64))
+      (inst (res (v2 i64)) (const (i64 +0)))
+      (inst (res (v3 i8)) (cmp sgt v0 v2))
+      (br v3 (bb1) (bb2)))
+    (block bb1
+      (inst (res (v4 i64)) (int add v0 v1))
+      (inst (res (v5 i64)) (int sub v0 v1))
+      (jmp (bb3 v4 v5)))
+    (block bb2
+      (inst (res (v6 i64)) (int sub v1 v0))
+      (inst (res (v7 i64)) (int add v1 v1))
+      (jmp (bb3 v6 v7)))
+    (block bb3 (params (v8 i64) (v9 i64)) (ret v8 v9)))))»
+}
+
+fn chained_diamond_sexp() → string {
+    return «(lir (schema 1) (name "chain") (entries (entry export "chain" fn0))
+  (functions (fn fn0 "chain" (sig (cc fast) (params i64 i64) (rets i64))
+    (block bb0 (params (v0 i64) (v1 i64))
+      (inst (res (v2 i64)) (const (i64 +0)))
+      (inst (res (v3 i8)) (cmp sgt v0 v2))
+      (br v3 (bb1) (bb2)))
+    (block bb1 (jmp (bb3 v0)))
+    (block bb2 (jmp (bb3 v1)))
+    (block bb3 (params (v4 i64))
+      (inst (res (v5 i8)) (cmp sgt v4 v2))
+      (br v5 (bb4) (bb5)))
+    (block bb4 (inst (res (v6 i64)) (int add v4 v1)) (jmp (bb6 v6)))
+    (block bb5 (inst (res (v7 i64)) (int sub v4 v1)) (jmp (bb6 v7)))
+    (block bb6 (params (v8 i64)) (ret v8)))))»
+}
+
 fn guarded_div_sexp() → string {
     return «(lir (schema 1) (name "guarded_div")↵  (entries (entry export "guarded_div" fn0))↵  (functions↵    (fn fn0 "guarded_div" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (const (i64 +0)))↵        (inst (res (v3 i8)) (cmp ne v1 v2))↵        (br v3 (bb1) (bb2)))↵      (block bb1↵        (inst (res (v4 i64)) (int sdiv.floor v0 v1))↵        (jmp (bb3 v4)))↵      (block bb2↵        (inst (res (v5 i64)) (const (i64 +0)))↵        (jmp (bb3 v5)))↵      (block bb3 (params (v6 i64))↵        (ret v6)))))»
 }
@@ -332,6 +367,64 @@ fn check_pure_diamond_for(profile.TargetProfile p) → void {
     assert_returned(eval_func(on.verified.func, [-5, 3]), -8)
 }
 
+fn assert_returned_pair(EvalResult res, signed first, signed second) → void {
+    match res {
+        case EvalResult.Returned let values {
+            assert values.length() ≡ 2
+            assert values[0] ≡ first
+            assert values[1] ≡ second
+        }
+        case EvalResult.Trapped let ?, ? then assert false
+    }
+}
+
+fn check_multi_and_chained_for(profile.TargetProfile p) → void {
+    let validate.VerifiedFunc multi ← must_lower_func(multi_diamond_sexp(), p)
+    let effects.SelectResult m ← effects.if_convert_diamonds(multi, p, true)
+    assert m.changed
+    assert m.verified.func.blocks.length() ≡ 1
+    assert m.traces.length() ≡ 1
+    assert effects.select_decision_name(m.traces[0].decision) ≡ "converted"
+    mut signed selects ← 0
+
+    for from m.verified.func.blocks[0].insts let inst {
+        match inst.op {
+            case ir.ScalarOp.Select let cond, then_val, else_val {
+                assert cond ≡ 3
+
+                if inst.result ≡ 8 {
+                    assert then_val ≡ 4
+                    assert else_val ≡ 6
+                } else {
+                    assert inst.result ≡ 9
+                    assert then_val ≡ 5
+                    assert else_val ≡ 7
+                }
+
+                selects ← selects + 1
+            }
+            case _ {}
+        }
+    }
+
+    assert selects ≡ 2
+    assert_returned_pair(eval_func(multi.func, [5, 3]), 8, 2)
+    assert_returned_pair(eval_func(multi.func, [-5, 3]), 8, 6)
+    assert_returned_pair(eval_func(m.verified.func, [5, 3]), 8, 2)
+    assert_returned_pair(eval_func(m.verified.func, [-5, 3]), 8, 6)
+    let validate.VerifiedFunc chain ← must_lower_func(chained_diamond_sexp(), p)
+    let effects.SelectResult c ← effects.if_convert_diamonds(chain, p, true)
+    assert c.changed
+    assert c.verified.func.blocks.length() ≡ 1
+    assert c.traces.length() ≡ 2
+    assert effects.select_decision_name(c.traces[0].decision) ≡ "converted"
+    assert effects.select_decision_name(c.traces[1].decision) ≡ "converted"
+    assert_returned(eval_func(chain.func, [5, 3]), 8)
+    assert_returned(eval_func(chain.func, [-5, -3]), 0)
+    assert_returned(eval_func(c.verified.func, [5, 3]), 8)
+    assert_returned(eval_func(c.verified.func, [-5, -3]), 0)
+}
+
 fn check_trapping_diamond_for(profile.TargetProfile p) → void {
     let validate.VerifiedFunc vf ← must_lower_func(guarded_div_sexp(), p)
     assert effects.func_has_trapping_ops(vf.func)
@@ -396,6 +489,8 @@ main {
     check_effect_summaries()
     check_pure_diamond_for(profile.aarch64_apple_darwin())
     check_pure_diamond_for(profile.wasm32())
+    check_multi_and_chained_for(profile.aarch64_apple_darwin())
+    check_multi_and_chained_for(profile.wasm32())
     check_trapping_diamond_for(profile.aarch64_apple_darwin())
     check_trapping_diamond_for(profile.wasm32())
     check_unsupported_profile_and_non_diamonds()
