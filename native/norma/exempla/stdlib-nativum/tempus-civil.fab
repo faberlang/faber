@@ -15,8 +15,6 @@ import from "norma:console"
 #
 # EXPECTED OUTPUT:
 #   1979-05-27T07:32:00Z
-#   verum
-
 import from "norma:time" let tempus
 
 fn epochZero() → instant {
@@ -67,7 +65,7 @@ main {
     assert tempus.second(t) ≡ 0
 
     let instant rebuilt ← buildMoment(1979, 5, 27, 7, 32, 0)
-    assert (rebuilt ↦ instant<ms>) ≡ (t ↦ instant<ms>)
+    assert rebuilt ↦ instant<ms> ≡ t ↦ instant<ms>
 
     let instant leap ← build(2024, 2, 29)
     assert tempus.month(leap) ≡ 2

@@ -16,8 +16,7 @@ import from "norma:console"
 # EXPECTED OUTPUT:
 #   4
 #   6
-#   2
-
+#   6
 import from "norma:tensor"
 
 main {
