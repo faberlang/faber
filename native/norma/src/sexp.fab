@@ -459,11 +459,8 @@ fn render_list(Tree tree, signed id, signed depth, mut list<string> out) → voi
 
 # Whether every child id in the window is an atom.
 fn all_atoms(Tree tree, signed first, signed n) → bool {
-    for from tree.kids[first ‥ first + n] let child {
-        if atom_kind(tree, child) ≡ 0 then return false
-    }
-
-    return true
+    let list<signed> window ← tree.kids[first ‥ first + n]
+    return window.all(fn (signed id) capture ∴ ¬ is_list(tree, id))
 }
 
 # Two-space indent for one nesting level.
@@ -495,12 +492,7 @@ fn byte_at(list<b8> data, signed i) → signed {
 }
 
 fn append_bytes_range(mut list<b8> out, list<b8> src, signed start, signed end) → void {
-    mut signed i ← start
-
-    for ∞ while i ≺ end {
-        out.append(src[i])
-        i ↑
-    }
+    out.extend(src[start ‥ end])
 }
 
 # Byte-oriented scan state over the UTF-8 document. Every byte step is O(1);
@@ -656,11 +648,7 @@ class Parser {
 
         let signed at ← self.kids.length()
         let signed n ← self.scratch_len - base
-
-        for range base ‥ self.scratch_len let i {
-            self.kids.append(self.scratch[i])
-        }
-
+        self.kids.extend(self.scratch[base ‥ self.scratch_len])
         self.scratch_len ← base
         let signed id ← self.nodes.length()
         self.nodes.append(variant List { first = at, count = n })
@@ -1092,11 +1080,7 @@ class Parser {
     # kids in order at stable ids.
     fn finish_all() → Tree {
         let signed first ← self.kids.length()
-
-        for from self.form_ids let id {
-            self.kids.append(id)
-        }
-
+        self.kids.extend(self.form_ids)
         let signed root ← self.nodes.length()
         self.nodes.append(variant List { first = first, count = self.form_ids.length() })
         return Tree { nodes = self.nodes, kids = self.kids, root = root }
