@@ -39,12 +39,48 @@ use radix_lir::{
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBlockId, MirCallee,
     MirCaptureMode, MirClosureCallee, MirClosureEnvironment, MirClosureEnvironmentId,
-    MirClosureValue, MirConstant, MirFunction, MirFunctionId, MirLocalId, MirOperand, MirPlace,
-    MirPlaceBase, MirProjection, MirStatementKind, MirTempId, MirTerminatorKind, MirType,
-    MirValidationContext, MirValueKind,
+    MirClosureValue, MirConstant, MirFunction, MirFunctionId, MirLocalId, MirNamedOperand,
+    MirOperand, MirPlace, MirPlaceBase, MirProjection, MirStatementKind, MirTempId,
+    MirTerminatorKind, MirType, MirValidationContext, MirValueKind,
 };
 use radix_types::{Type, TypeId, TypeTable};
 use std::collections::{HashMap, HashSet};
+
+/// Index supplied operands once, retaining the first occurrence of each name.
+struct CaptureFields<'a> {
+    supplied: &'a [MirNamedOperand],
+    indices: HashMap<radix_lexer::Symbol, usize>,
+    #[cfg(test)]
+    work: std::cell::Cell<usize>,
+}
+
+impl<'a> CaptureFields<'a> {
+    fn new(supplied: &'a [MirNamedOperand]) -> Self {
+        let mut indices = HashMap::with_capacity(supplied.len());
+        for (index, item) in supplied.iter().enumerate() {
+            indices.entry(item.name).or_insert(index);
+        }
+        Self {
+            supplied,
+            indices,
+            #[cfg(test)]
+            work: std::cell::Cell::new(supplied.len()),
+        }
+    }
+
+    fn get(
+        &self,
+        name: radix_lexer::Symbol,
+        context: &str,
+    ) -> Result<&'a MirNamedOperand, LowerError> {
+        #[cfg(test)]
+        self.work.set(self.work.get() + 1);
+        self.indices
+            .get(&name)
+            .map(|&index| &self.supplied[index])
+            .ok_or_else(|| refuse("closure-capture-missing", context))
+    }
+}
 
 /// Size of the arena-allocated closure object `[code_ptr: Ptr, env_ptr: Ptr]`.
 const CLOSURE_OBJ_SIZE: u32 = 16;
@@ -833,10 +869,9 @@ impl FnLowerer<'_> {
         };
         let layout = compute_env_layout(env, self.mir_ctx, self.channel_handles, &self.name)?;
         let env_ptr = self.emit_arena_alloc(&mut cursor.insts, layout.size.max(1), layout.align);
+        let supplied = CaptureFields::new(supplied);
         for (capture, field) in env.captures.iter().zip(&layout.fields) {
-            let Some(item) = supplied.iter().find(|item| item.name == capture.name) else {
-                return Err(refuse("closure-capture-missing", &self.name));
-            };
+            let item = supplied.get(capture.name, &self.name)?;
             if capture.mode == MirCaptureMode::Shared {
                 let cell_ptr = self.lower_raw_handle(
                     &item.value,
