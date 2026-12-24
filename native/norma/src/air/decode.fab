@@ -535,6 +535,28 @@ fn decode_float_endpoint(sexp.Tree tree, signed id) → types.FloatEndpoint ⇥ 
     }
 }
 
+fn canonicalize_finite_float_endpoint(string hex, bool is_low) → types.FloatEndpoint ⇥ types.CodecError {
+    let f64 val ← types.hex_to_f64(hex)
+
+    if val.nan() then throw malformed("NaN float endpoints are rejected")
+
+    if val ≡ ∞ {
+        if is_low then throw malformed("pos_inf is only valid as a high endpoint")
+
+        return variant types.FloatEndpoint.PosInf
+    }
+
+    if val ≡ -∞ {
+        if ¬ is_low then throw malformed("neg_inf is only valid as a low endpoint")
+
+        return variant types.FloatEndpoint.NegInf
+    }
+
+    if val ≡ 0.0 and val.sign() ≺ 0.0 then return variant types.FloatEndpoint.Bits { hex ← "0000000000000000" }
+
+    return variant types.FloatEndpoint.Bits { hex ← hex }
+}
+
 fn canonicalize_ranged_float_endpoint(types.FloatEndpoint ep, bool is_low) → types.FloatEndpoint ⇥ types.CodecError {
     match ep {
         case types.FloatEndpoint.NegInf {
@@ -547,27 +569,7 @@ fn canonicalize_ranged_float_endpoint(types.FloatEndpoint ep, bool is_low) → t
 
             return variant types.FloatEndpoint.PosInf
         }
-        case Bits let hex {
-            let f64 val ← types.hex_to_f64(hex)
-
-            if val.nan() then throw malformed("NaN float endpoints are rejected")
-
-            if val ≡ ∞ {
-                if is_low then throw malformed("pos_inf is only valid as a high endpoint")
-
-                return variant types.FloatEndpoint.PosInf
-            }
-
-            if val ≡ -∞ {
-                if ¬ is_low then throw malformed("neg_inf is only valid as a low endpoint")
-
-                return variant types.FloatEndpoint.NegInf
-            }
-
-            if val ≡ 0.0 and val.sign() ≺ 0.0 then return variant types.FloatEndpoint.Bits { hex ← "0000000000000000" }
-
-            return variant types.FloatEndpoint.Bits { hex ← hex }
-        }
+        case Bits let hex then return canonicalize_finite_float_endpoint(hex, is_low)
     }
 }
 
@@ -577,6 +579,144 @@ fn endpoint_f64(types.FloatEndpoint ep) → f64 ⇥ types.CodecError {
         case types.FloatEndpoint.PosInf then return ∞
         case Bits let hex then return types.hex_to_f64(hex)
     }
+}
+
+fn decode_type_payload_ranged_int(sexp.Tree tree, signed id, signed n) → types.AirType ⇥ types.CodecError {
+    if n ≢ 5 then throw malformed("ranged-int expects WIDTH POLICY lo hi")
+
+    let string width ← w_bare_sym(tree, w_child(tree, id, 1, "ranged-int width"), "ranged-int width")
+
+    if width ≡ "inf" then throw unsupported("unbounded integer width inf")
+
+    if ¬ types.is_int_width(width) then throw malformed("ranged-int width must be an integer width")
+
+    let string pol_word ← w_bare_sym(tree, w_child(tree, id, 2, "int policy"), "int policy")
+    let types.IntPolicy ∪ none policy ← types.parse_int_policy(pol_word)
+
+    if policy ≡ null then throw malformed("unknown int policy " + pol_word)
+
+    let string lo ← w_i128_text(tree, w_child(tree, id, 3, "ranged-int lo"), "ranged-int lo")
+    let string hi ← w_i128_text(tree, w_child(tree, id, 4, "ranged-int hi"), "ranged-int hi")
+    let list<string> bounds ← int_width_bounds(width)
+
+    # lo/hi are canonical i128-range texts from w_i128_text and the bounds
+    # are fixed width constants, so these parses cannot fault. The upper
+    # bound is positive for every width and the u128 bound exceeds i128, so
+    # the upper check compares in u128: a negative hi is below every upper
+    # bound, and a non-negative hi converts to u128 exactly.
+    let i128 lo_val ↤ lo ⊥ 0
+    let i128 hi_val ↤ hi ⊥ 0
+    let i128 lo_bound ↤ bounds[0] ⊥ 0
+
+    if lo_val ≻ hi_val then throw malformed("ranged-int range is empty")
+
+    if lo_val ≺ lo_bound then throw malformed("ranged-int bounds outside width")
+
+    if hi_val ≽ 0 {
+        let u128 hi_nat ↤ hi_val ⊥ 0
+        let u128 hi_bound ↤ bounds[1] ⊥ 0
+
+        if hi_nat ≻ hi_bound then throw malformed("ranged-int bounds outside width")
+    }
+
+    return variant types.AirType.RangedInt { width ← width, policy ← policy, lo ← lo, hi ← hi }
+}
+
+fn decode_type_payload_policy_float(sexp.Tree tree, signed id, signed n) → types.AirType ⇥ types.CodecError {
+    if n ≢ 3 then throw malformed("policy-float expects WIDTH POLICY")
+
+    let string width ← w_bare_sym(tree, w_child(tree, id, 1, "policy-float width"), "policy-float width")
+
+    if ¬ types.is_float_width(width) then throw malformed("policy-float width must be a float width")
+
+    let string pol_word ← w_bare_sym(tree, w_child(tree, id, 2, "float policy"), "float policy")
+    let types.FloatPolicy ∪ none policy ← types.parse_float_policy(pol_word)
+
+    if pol_word ≡ "wrapping" then throw malformed("wrapping is not a float policy")
+
+    if policy ≡ null then throw malformed("unknown float policy " + pol_word)
+
+    return variant types.AirType.PolicyFloat { width ← width, policy ← policy }
+}
+
+fn decode_type_payload_ranged_float(sexp.Tree tree, signed id, signed n) → types.AirType ⇥ types.CodecError {
+    if n ≢ 6 then throw malformed("ranged-float expects WIDTH POLICY LO HI POSTURE")
+
+    let string width ← w_bare_sym(tree, w_child(tree, id, 1, "ranged-float width"), "ranged-float width")
+
+    if ¬ types.is_float_width(width) then throw malformed("ranged-float width must be a float width")
+
+    let string pol_word ← w_bare_sym(tree, w_child(tree, id, 2, "float policy"), "float policy")
+    let types.FloatPolicy ∪ none policy ← types.parse_float_policy(pol_word)
+
+    if pol_word ≡ "wrapping" then throw malformed("wrapping is not a float policy")
+
+    if policy ≡ null then throw malformed("unknown float policy " + pol_word)
+
+    let types.FloatEndpoint raw_lo ← decode_float_endpoint(tree, w_child(tree, id, 3, "ranged-float lo"))
+    let types.FloatEndpoint raw_hi ← decode_float_endpoint(tree, w_child(tree, id, 4, "ranged-float hi"))
+    let string posture ← w_bare_sym(tree, w_child(tree, id, 5, "posture"), "posture")
+    mut bool inclusive ← true
+
+    if posture ≡ "exclusive" then inclusive ← false
+    elif posture ≢ "inclusive" then throw malformed("posture must be inclusive or exclusive")
+
+    let types.FloatEndpoint lo ← canonicalize_ranged_float_endpoint(raw_lo, true)
+    let types.FloatEndpoint hi ← canonicalize_ranged_float_endpoint(raw_hi, false)
+    let f64 lo_f ← endpoint_f64(lo)
+    let f64 hi_f ← endpoint_f64(hi)
+
+    if lo_f ≻ hi_f or (¬ inclusive and lo_f ≡ hi_f) then throw malformed("ranged-float bounds rejected")
+
+    return variant types.AirType.RangedFloat { width ← width, policy ← policy, lo ← lo, hi ← hi, inclusive ← inclusive }
+}
+
+fn decode_type_payload_tensor(sexp.Tree tree, signed id, signed n) → types.AirType ⇥ types.CodecError {
+    if n ≢ 3 then throw malformed("tensor expects ELEMENT DIMS")
+
+    let signed elem_id ← w_child(tree, id, 1, "tensor element")
+    let types.TypeElement elem ← decode_type_element(tree, elem_id)
+    let signed dims_id ← w_child(tree, id, 2, "tensor dims")
+    let signed d_count ← w_arity(tree, dims_id, "tensor dims")
+    mut list<string> dims ← []
+
+    for exclusive d_count let i {
+        dims.append(w_uint_text(tree, w_child(tree, dims_id, i, "tensor dim"), "tensor dim"))
+    }
+
+    return variant types.AirType.Tensor { element ← elem, dims ← dims }
+}
+
+fn decode_type_payload_tuple(sexp.Tree tree, signed id, signed n) → types.AirType ⇥ types.CodecError {
+    mut list<signed> members ← []
+
+    for range 1 ‥ n let i {
+        members.append(decode_handle_t(tree, w_child(tree, id, i, "tuple member"), "tuple member"))
+    }
+
+    return variant types.AirType.Tuple { members ← members }
+}
+
+fn decode_type_payload_record(sexp.Tree tree, signed id, signed n) → types.AirType ⇥ types.CodecError {
+    mut list<types.RecordFieldType> fields ← []
+    mut set<string> seen ← empty
+
+    for range 1 ‥ n let i {
+        let signed pair_id ← w_child(tree, id, i, "record field")
+        let signed p_arity ← w_arity(tree, pair_id, "record field")
+
+        if p_arity ≢ 2 then throw malformed("record field must be (\"name\" tN)")
+
+        let string fname ← w_str(tree, w_child(tree, pair_id, 0, "record field name"), "record field name")
+
+        if seen.has(fname) then throw malformed("duplicate record field " + fname)
+
+        seen.add(fname)
+        let signed fty ← decode_handle_t(tree, w_child(tree, pair_id, 1, "record field type"), "record field type")
+        fields.append(types.RecordFieldType { name ← fname, ty ← fty })
+    }
+
+    return variant types.AirType.Record { fields ← fields }
 }
 
 fn decode_type_payload(sexp.Tree tree, signed id) → types.AirType ⇥ types.CodecError {
@@ -590,143 +730,17 @@ fn decode_type_payload(sexp.Tree tree, signed id) → types.AirType ⇥ types.Co
 
     if head ≡ "bool" and n ≡ 1 then return variant types.AirType.Bool
 
-    if head ≡ "ranged-int" {
-        if n ≢ 5 then throw malformed("ranged-int expects WIDTH POLICY lo hi")
+    if head ≡ "ranged-int" then return decode_type_payload_ranged_int(tree, id, n)
 
-        let string width ← w_bare_sym(tree, w_child(tree, id, 1, "ranged-int width"), "ranged-int width")
+    if head ≡ "policy-float" then return decode_type_payload_policy_float(tree, id, n)
 
-        if width ≡ "inf" then throw unsupported("unbounded integer width inf")
+    if head ≡ "ranged-float" then return decode_type_payload_ranged_float(tree, id, n)
 
-        if ¬ types.is_int_width(width) then throw malformed("ranged-int width must be an integer width")
+    if head ≡ "tensor" then return decode_type_payload_tensor(tree, id, n)
 
-        let string pol_word ← w_bare_sym(tree, w_child(tree, id, 2, "int policy"), "int policy")
-        let types.IntPolicy ∪ none policy ← types.parse_int_policy(pol_word)
+    if head ≡ "tuple" then return decode_type_payload_tuple(tree, id, n)
 
-        if policy ≡ null then throw malformed("unknown int policy " + pol_word)
-
-        let string lo ← w_i128_text(tree, w_child(tree, id, 3, "ranged-int lo"), "ranged-int lo")
-        let string hi ← w_i128_text(tree, w_child(tree, id, 4, "ranged-int hi"), "ranged-int hi")
-        let list<string> bounds ← int_width_bounds(width)
-
-        # lo/hi are canonical i128-range texts from w_i128_text and the bounds
-        # are fixed width constants, so these parses cannot fault. The upper
-        # bound is positive for every width and the u128 bound exceeds i128, so
-        # the upper check compares in u128: a negative hi is below every upper
-        # bound, and a non-negative hi converts to u128 exactly.
-        let i128 lo_val ↤ lo ⊥ 0
-        let i128 hi_val ↤ hi ⊥ 0
-        let i128 lo_bound ↤ bounds[0] ⊥ 0
-
-        if lo_val ≻ hi_val then throw malformed("ranged-int range is empty")
-
-        if lo_val ≺ lo_bound then throw malformed("ranged-int bounds outside width")
-
-        if hi_val ≽ 0 {
-            let u128 hi_nat ↤ hi_val ⊥ 0
-            let u128 hi_bound ↤ bounds[1] ⊥ 0
-
-            if hi_nat ≻ hi_bound then throw malformed("ranged-int bounds outside width")
-        }
-
-        return variant types.AirType.RangedInt { width ← width, policy ← policy, lo ← lo, hi ← hi }
-    }
-
-    if head ≡ "policy-float" {
-        if n ≢ 3 then throw malformed("policy-float expects WIDTH POLICY")
-
-        let string width ← w_bare_sym(tree, w_child(tree, id, 1, "policy-float width"), "policy-float width")
-
-        if ¬ types.is_float_width(width) then throw malformed("policy-float width must be a float width")
-
-        let string pol_word ← w_bare_sym(tree, w_child(tree, id, 2, "float policy"), "float policy")
-        let types.FloatPolicy ∪ none policy ← types.parse_float_policy(pol_word)
-
-        if pol_word ≡ "wrapping" then throw malformed("wrapping is not a float policy")
-
-        if policy ≡ null then throw malformed("unknown float policy " + pol_word)
-
-        return variant types.AirType.PolicyFloat { width ← width, policy ← policy }
-    }
-
-    if head ≡ "ranged-float" {
-        if n ≢ 6 then throw malformed("ranged-float expects WIDTH POLICY LO HI POSTURE")
-
-        let string width ← w_bare_sym(tree, w_child(tree, id, 1, "ranged-float width"), "ranged-float width")
-
-        if ¬ types.is_float_width(width) then throw malformed("ranged-float width must be a float width")
-
-        let string pol_word ← w_bare_sym(tree, w_child(tree, id, 2, "float policy"), "float policy")
-        let types.FloatPolicy ∪ none policy ← types.parse_float_policy(pol_word)
-
-        if pol_word ≡ "wrapping" then throw malformed("wrapping is not a float policy")
-
-        if policy ≡ null then throw malformed("unknown float policy " + pol_word)
-
-        let types.FloatEndpoint raw_lo ← decode_float_endpoint(tree, w_child(tree, id, 3, "ranged-float lo"))
-        let types.FloatEndpoint raw_hi ← decode_float_endpoint(tree, w_child(tree, id, 4, "ranged-float hi"))
-        let string posture ← w_bare_sym(tree, w_child(tree, id, 5, "posture"), "posture")
-        mut bool inclusive ← true
-
-        if posture ≡ "exclusive" then inclusive ← false
-        elif posture ≢ "inclusive" then throw malformed("posture must be inclusive or exclusive")
-
-        let types.FloatEndpoint lo ← canonicalize_ranged_float_endpoint(raw_lo, true)
-        let types.FloatEndpoint hi ← canonicalize_ranged_float_endpoint(raw_hi, false)
-        let f64 lo_f ← endpoint_f64(lo)
-        let f64 hi_f ← endpoint_f64(hi)
-
-        if lo_f ≻ hi_f or (¬ inclusive and lo_f ≡ hi_f) then throw malformed("ranged-float bounds rejected")
-
-        return variant types.AirType.RangedFloat { width ← width, policy ← policy, lo ← lo, hi ← hi, inclusive ← inclusive }
-    }
-
-    if head ≡ "tensor" {
-        if n ≢ 3 then throw malformed("tensor expects ELEMENT DIMS")
-
-        let signed elem_id ← w_child(tree, id, 1, "tensor element")
-        let types.TypeElement elem ← decode_type_element(tree, elem_id)
-        let signed dims_id ← w_child(tree, id, 2, "tensor dims")
-        let signed d_count ← w_arity(tree, dims_id, "tensor dims")
-        mut list<string> dims ← []
-
-        for exclusive d_count let i {
-            dims.append(w_uint_text(tree, w_child(tree, dims_id, i, "tensor dim"), "tensor dim"))
-        }
-
-        return variant types.AirType.Tensor { element ← elem, dims ← dims }
-    }
-
-    if head ≡ "tuple" {
-        mut list<signed> members ← []
-
-        for range 1 ‥ n let i {
-            members.append(decode_handle_t(tree, w_child(tree, id, i, "tuple member"), "tuple member"))
-        }
-
-        return variant types.AirType.Tuple { members ← members }
-    }
-
-    if head ≡ "record" {
-        mut list<types.RecordFieldType> fields ← []
-        mut set<string> seen ← empty
-
-        for range 1 ‥ n let i {
-            let signed pair_id ← w_child(tree, id, i, "record field")
-            let signed p_arity ← w_arity(tree, pair_id, "record field")
-
-            if p_arity ≢ 2 then throw malformed("record field must be (\"name\" tN)")
-
-            let string fname ← w_str(tree, w_child(tree, pair_id, 0, "record field name"), "record field name")
-
-            if seen.has(fname) then throw malformed("duplicate record field " + fname)
-
-            seen.add(fname)
-            let signed fty ← decode_handle_t(tree, w_child(tree, pair_id, 1, "record field type"), "record field type")
-            fields.append(types.RecordFieldType { name ← fname, ty ← fty })
-        }
-
-        return variant types.AirType.Record { fields ← fields }
-    }
+    if head ≡ "record" then return decode_type_payload_record(tree, id, n)
 
     if n ≡ 1 {
         if head ≡ "inf" then throw unsupported("unbounded integer width inf")
@@ -943,6 +957,99 @@ fn decode_bin_op(sexp.Tree tree, signed id) → ir.BinOp ⇥ types.CodecError {
     }
 }
 
+fn decode_literal_int(sexp.Tree tree, signed id, signed n) → ir.AirLiteral ⇥ types.CodecError {
+    if n ≢ 2 then throw malformed("int expects one integer")
+
+    return variant ir.AirLiteral.Int { value ← parse_i64_checked(tree, w_child(tree, id, 1, "int"), "int literal") }
+}
+
+fn decode_literal_float(sexp.Tree tree, signed id, signed n) → ir.AirLiteral ⇥ types.CodecError {
+    if n ≢ 2 then throw malformed("float expects (bits hex-literal)")
+
+    let string hex16 ← decode_bits_payload(tree, w_child(tree, id, 1, "float bits"), "float bits")
+    return variant ir.AirLiteral.Float { hex ← hex16 }
+}
+
+fn decode_literal_exact_dec(sexp.Tree tree, signed id, signed n) → ir.AirLiteral ⇥ types.CodecError {
+    if n ≢ 2 then throw malformed("exact_dec expects one string")
+
+    let string text ← w_str(tree, w_child(tree, id, 1, "exact_dec"), "exact_dec")
+
+    if ¬ types.is_valid_exact_dec(text) then throw malformed("exact_dec text outside the v1 decimal grammar")
+
+    return variant ir.AirLiteral.ExactDec { text ← text }
+}
+
+fn decode_literal_sym_const(sexp.Tree tree, signed id, signed n) → ir.AirLiteral ⇥ types.CodecError {
+    if n ≢ 2 then throw malformed("sym_const expects one symbol name")
+
+    let string name ← w_bare_sym(tree, w_child(tree, id, 1, "sym_const"), "sym_const")
+    let ir.SymConst ∪ none sym ← ir.parse_sym_const(name)
+
+    if sym ≡ null then throw malformed("unknown sym_const " + name)
+
+    return variant ir.AirLiteral.SymConst { value ← sym }
+}
+
+fn decode_literal_string(sexp.Tree tree, signed id, signed n) → ir.AirLiteral ⇥ types.CodecError {
+    if n ≢ 2 then throw malformed("string expects one string")
+
+    return variant ir.AirLiteral.StringLit { text ← w_str(tree, w_child(tree, id, 1, "string"), "string") }
+}
+
+fn decode_literal_ascii(sexp.Tree tree, signed id, signed n) → ir.AirLiteral ⇥ types.CodecError {
+    if n ≢ 2 then throw malformed("ascii expects one string")
+
+    return variant ir.AirLiteral.AsciiLit { text ← w_str(tree, w_child(tree, id, 1, "ascii"), "ascii") }
+}
+
+fn decode_literal_bytes(sexp.Tree tree, signed id, signed n) → ir.AirLiteral ⇥ types.CodecError {
+    if n ≢ 2 then throw malformed("bytes expects one string")
+
+    return variant ir.AirLiteral.BytesLit { text ← w_str(tree, w_child(tree, id, 1, "bytes"), "bytes") }
+}
+
+fn decode_literal_regex(sexp.Tree tree, signed id, signed n) → ir.AirLiteral ⇥ types.CodecError {
+    if n ≢ 2 and n ≢ 3 then throw malformed("regex expects a pattern and optional flags")
+
+    let string pattern ← w_str(tree, w_child(tree, id, 1, "regex"), "regex")
+    mut string ∪ none flags ← null
+
+    if n ≡ 3 {
+        let signed flags_id ← w_child(tree, id, 2, "regex flags")
+        let signed f_arity ← w_arity(tree, flags_id, "regex flags")
+
+        if f_arity ≢ 2 then throw malformed("regex flags expects (flags \"...\")")
+
+        if w_bare_sym(tree, w_child(tree, flags_id, 0, "regex flags"), "regex flags") ≢ "flags" then throw malformed("regex flags expects (flags \"...\")")
+
+        flags ← w_str(tree, w_child(tree, flags_id, 1, "regex flags"), "regex flags")
+    }
+
+    return variant ir.AirLiteral.Regex { pattern ← pattern, flags ← flags }
+}
+
+fn decode_literal_bool(sexp.Tree tree, signed id, signed n) → ir.AirLiteral ⇥ types.CodecError {
+    if n ≢ 2 then throw malformed("bool expects true or false")
+
+    let string word ← w_bare_sym(tree, w_child(tree, id, 1, "bool"), "bool")
+
+    do {
+        let bool value ↤ word
+        return variant ir.AirLiteral.Bool { value ← value }
+    }
+    catch err {
+        let _ ? ← err
+        throw malformed("bool expects true or false")
+    }
+}
+
+fn decode_literal_nil(sexp.Tree tree, signed id, signed n) → ir.AirLiteral ⇥ types.CodecError {
+    if n ≢ 1 then throw malformed("nil takes no operands")
+
+    return variant ir.AirLiteral.Nil
+}
+
 fn decode_literal(sexp.Tree tree, signed id) → ir.AirLiteral ⇥ types.CodecError {
     let signed n ← w_arity(tree, id, "literal atom")
 
@@ -950,98 +1057,25 @@ fn decode_literal(sexp.Tree tree, signed id) → ir.AirLiteral ⇥ types.CodecEr
 
     let string head ← w_bare_sym(tree, w_child(tree, id, 0, "literal atom"), "literal atom")
 
-    if head ≡ "int" {
-        if n ≢ 2 then throw malformed("int expects one integer")
+    if head ≡ "int" then return decode_literal_int(tree, id, n)
 
-        return variant ir.AirLiteral.Int { value ← parse_i64_checked(tree, w_child(tree, id, 1, "int"), "int literal") }
-    }
+    if head ≡ "float" then return decode_literal_float(tree, id, n)
 
-    if head ≡ "float" {
-        if n ≢ 2 then throw malformed("float expects (bits hex-literal)")
+    if head ≡ "exact_dec" then return decode_literal_exact_dec(tree, id, n)
 
-        let string hex16 ← decode_bits_payload(tree, w_child(tree, id, 1, "float bits"), "float bits")
-        return variant ir.AirLiteral.Float { hex ← hex16 }
-    }
+    if head ≡ "sym_const" then return decode_literal_sym_const(tree, id, n)
 
-    if head ≡ "exact_dec" {
-        if n ≢ 2 then throw malformed("exact_dec expects one string")
+    if head ≡ "string" then return decode_literal_string(tree, id, n)
 
-        let string text ← w_str(tree, w_child(tree, id, 1, "exact_dec"), "exact_dec")
+    if head ≡ "ascii" then return decode_literal_ascii(tree, id, n)
 
-        if ¬ types.is_valid_exact_dec(text) then throw malformed("exact_dec text outside the v1 decimal grammar")
+    if head ≡ "bytes" then return decode_literal_bytes(tree, id, n)
 
-        return variant ir.AirLiteral.ExactDec { text ← text }
-    }
+    if head ≡ "regex" then return decode_literal_regex(tree, id, n)
 
-    if head ≡ "sym_const" {
-        if n ≢ 2 then throw malformed("sym_const expects one symbol name")
+    if head ≡ "bool" then return decode_literal_bool(tree, id, n)
 
-        let string name ← w_bare_sym(tree, w_child(tree, id, 1, "sym_const"), "sym_const")
-        let ir.SymConst ∪ none sym ← ir.parse_sym_const(name)
-
-        if sym ≡ null then throw malformed("unknown sym_const " + name)
-
-        return variant ir.AirLiteral.SymConst { value ← sym }
-    }
-
-    if head ≡ "string" {
-        if n ≢ 2 then throw malformed("string expects one string")
-
-        return variant ir.AirLiteral.StringLit { text ← w_str(tree, w_child(tree, id, 1, "string"), "string") }
-    }
-
-    if head ≡ "ascii" {
-        if n ≢ 2 then throw malformed("ascii expects one string")
-
-        return variant ir.AirLiteral.AsciiLit { text ← w_str(tree, w_child(tree, id, 1, "ascii"), "ascii") }
-    }
-
-    if head ≡ "bytes" {
-        if n ≢ 2 then throw malformed("bytes expects one string")
-
-        return variant ir.AirLiteral.BytesLit { text ← w_str(tree, w_child(tree, id, 1, "bytes"), "bytes") }
-    }
-
-    if head ≡ "regex" {
-        if n ≢ 2 and n ≢ 3 then throw malformed("regex expects a pattern and optional flags")
-
-        let string pattern ← w_str(tree, w_child(tree, id, 1, "regex"), "regex")
-        mut string ∪ none flags ← null
-
-        if n ≡ 3 {
-            let signed flags_id ← w_child(tree, id, 2, "regex flags")
-            let signed f_arity ← w_arity(tree, flags_id, "regex flags")
-
-            if f_arity ≢ 2 then throw malformed("regex flags expects (flags \"...\")")
-
-            if w_bare_sym(tree, w_child(tree, flags_id, 0, "regex flags"), "regex flags") ≢ "flags" then throw malformed("regex flags expects (flags \"...\")")
-
-            flags ← w_str(tree, w_child(tree, flags_id, 1, "regex flags"), "regex flags")
-        }
-
-        return variant ir.AirLiteral.Regex { pattern ← pattern, flags ← flags }
-    }
-
-    if head ≡ "bool" {
-        if n ≢ 2 then throw malformed("bool expects true or false")
-
-        let string word ← w_bare_sym(tree, w_child(tree, id, 1, "bool"), "bool")
-
-        do {
-            let bool value ↤ word
-            return variant ir.AirLiteral.Bool { value ← value }
-        }
-        catch err {
-            let _ ? ← err
-            throw malformed("bool expects true or false")
-        }
-    }
-
-    if head ≡ "nil" {
-        if n ≢ 1 then throw malformed("nil takes no operands")
-
-        return variant ir.AirLiteral.Nil
-    }
+    if head ≡ "nil" then return decode_literal_nil(tree, id, n)
 
     throw unsupported("unknown literal head: " + head)
 }
@@ -2169,4 +2203,124 @@ fn decode_bounded(list<b8> raw, types.AirLimits limits) → ir.AirDocument ⇥ t
     let list<ir.AirFunction> functions ← decode_functions_section(tree, sections[2], origin_table)
     let list<types.CompanionLink> companions ← decode_companions_section(tree, sections[3])
     return ir.AirDocument { types ← type_table, origins ← origin_table, functions ← functions, companions ← companions }
+}
+
++++ faber test
+import from "./decode" let decoder
+import from "./types" let types
+
+fn document(string payload) → string {
+    return "(air (schema 1) (types (t0 §)) (origins) (functions) (companions))"(payload)
+}
+
+fn expect_error(string payload, string channel, string message) {
+    do {
+        let _ ? ← decoder.decode(document(payload))
+        assert false
+    }
+    catch err {
+        assert types.codec_error_name(err) ≡ channel
+        assert types.format_codec_error(err) ≡ message
+    }
+}
+
+describe "air/decode/types" {
+    test "record tuple and tensor payloads" {
+        do {
+            let _ ? ← decoder.decode(document("(record (\"x\" t0))"))
+            let _ ? ← decoder.decode(document("(tuple t0 t0)"))
+            let _ ? ← decoder.decode(document("(tensor f32 (2 3))"))
+        }
+        catch err {
+            panic types.format_codec_error(err)
+        }
+        expect_error("(record (\"x\" t0) (\"x\" t0))", "malformed", "duplicate record field x")
+        expect_error("(tensor mystery (2))", "malformed", "unknown tensor element mystery")
+        expect_error("(mystery)", "unsupported", "unsupported AIR: unknown type head: mystery")
+    }
+    test "float endpoint failures" {
+        expect_error("(ranged-float f64 trapping pos_inf pos_inf inclusive)", "malformed", "pos_inf is only valid as a high endpoint")
+        expect_error("(ranged-float f64 trapping neg_inf neg_inf inclusive)", "malformed", "neg_inf is only valid as a low endpoint")
+        expect_error("(ranged-float f64 trapping (bits |#x7FF8000000000000|) pos_inf inclusive)", "malformed", "NaN float endpoints are rejected")
+    }
+}
+
+describe "air/decode/endpoints" {
+    test "canonical zero and infinities" {
+        do {
+            let _ doc ← decoder.decode(document("(ranged-float f64 trapping (bits |#x8000000000000000|) pos_inf inclusive)"))
+            let _ ty ← doc.types[0]
+            match ty {
+                case types.AirType.RangedFloat let ?, ?, lo, hi, ? {
+                    match lo {
+                        case types.FloatEndpoint.Bits let hex then assert hex ≡ "0000000000000000"
+                        case _ then assert false
+                    }
+                    match hi {
+                        case types.FloatEndpoint.PosInf then assert true
+                        case _ then assert false
+                    }
+                }
+                case _ then assert false
+            }
+            let _ infinities ← decoder.decode(document("(ranged-float f64 trapping (bits |#xFFF0000000000000|) (bits |#x7FF0000000000000|) inclusive)"))
+            let _ infinity_type ← infinities.types[0]
+            match infinity_type {
+                case types.AirType.RangedFloat let ?, ?, low, high, ? {
+                    match low {
+                        case types.FloatEndpoint.NegInf then assert true
+                        case _ then assert false
+                    }
+                    match high {
+                        case types.FloatEndpoint.PosInf then assert true
+                        case _ then assert false
+                    }
+                }
+                case _ then assert false
+            }
+        }
+        catch err {
+            panic types.format_codec_error(err)
+        }
+    }
+}
+
+fn literal_document(string literal) → string {
+    return «(air (schema 1)
+      (types (t0 (exact)))
+      (origins (o0 (def 1) (span 0 1) (role primal)))
+      (functions (fn f0 (name "f") (source (def 1)) (origin o0) (span 0 1)
+        (device false) (params) (ret t0)
+        (body (block (span 0 1)
+          (bind v0 (ty t0) (origin o0) (span 0 1) (literal §))
+          (result v0)))))
+      (companions))»(literal)
+}
+
+fn expect_literal_error(string literal, string message) {
+    do {
+        let _ ? ← decoder.decode(literal_document(literal))
+        assert false
+    }
+    catch err {
+        assert types.codec_error_name(err) ≡ "malformed"
+        assert types.format_codec_error(err) ≡ message
+    }
+}
+
+describe "air/decode/literal" {
+    test "literal success and failures" {
+        do {
+            let _ ? ← decoder.decode(literal_document("(int 9223372036854775807)"))
+            let _ ? ← decoder.decode(literal_document("(bool true)"))
+            let _ ? ← decoder.decode(literal_document("(nil)"))
+            let _ ? ← decoder.decode(literal_document("(regex \"a\" (flags \"i\"))"))
+        }
+        catch err {
+            panic types.format_codec_error(err)
+        }
+        expect_literal_error("(bool maybe)", "bool expects true or false")
+        expect_literal_error("(nil true)", "nil takes no operands")
+        expect_literal_error("(exact_dec \"1.\")", "exact_dec text outside the v1 decimal grammar")
+    }
 }
