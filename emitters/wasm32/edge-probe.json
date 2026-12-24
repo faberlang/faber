@@ -1,0 +1,5 @@
+{
+  "tier": "preview",
+  "source": "main { }\n",
+  "contains": "\u0000asm"
+}

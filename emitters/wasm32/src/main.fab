@@ -1,0 +1,112 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/wasm32/src/main.fab} is the external plugin CLI entry point
+for the greenfield \texttt{wasm32} ISA-family emitter
+(\texttt{faber-emit-wasm32}). It implements the standard \texttt{capabilities}
+and \texttt{emit} plugin verbs over canonical \texttt{+++ sexp lir} input and
+writes packed WebAssembly 1.0 binary modules via \texttt{./binary}.
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Stage 4a scaffold:} this initial entry point wires the plugin
+        protocol handshake and emits a valid minimal WebAssembly module from
+        \texttt{./binary}; full \texttt{norma:isa} stack-plan lowering and
+        instruction encoding connect in follow-up slice \texttt{\#1929}.
+\end{itemize}
+
++++ faber
+# Greenfield wasm32 external emitter plugin entry point (scaffold + binary writer).
+import from "norma:console"
+import from "norma:emitter/cli"
+import from "norma:emitter/protocol"
+import from "norma:fs"
+import from "norma:process"
+import from "./binary"
+
+fn capabilities_json() → string {
+    return «{↵  "protocol_version": 1,↵  "target": "wasm32",↵  "description": "Pure-Faber wasm32 emitter plugin over norma:isa and +++ sexp lir",↵  "output_extension": "wasm",↵  "supports_package": false,↵  "supports_rational": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": [↵    {↵      "tier": "lir",↵      "schema_version": 1,↵      "formats": [1],↵      "features": [↵        "int-64-v1",↵        "int-div-v1",↵        "multi-return-v1"↵      ]↵    }↵  ]↵}»
+}
+
+fn write_output(string output_path, list<b8> bytes) → void {
+    if output_path.is_empty() {
+        do {
+            console.write_bytes(bytes)
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(protocol.EXIT_IO_ERROR)
+        }
+
+        return
+    }
+
+    do {
+        fs.write_bytes(output_path, bytes)
+    }
+    catch err {
+        let _ ? ← err
+        process.exit_process(protocol.EXIT_CANT_CREATE)
+    }
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    if args.is_empty() {
+        console.warn_line(cli.usage_text("faber-emit-wasm32"))
+        process.exit_process(protocol.EXIT_USAGE)
+    }
+
+    let string cmd ← args[0]
+
+    if cmd ∈ ["capabilities", "--capabilities"] {
+        do {
+            console.write_line(capabilities_json())
+        }
+        catch err {
+            let _ ? ← err
+            process.exit_process(protocol.EXIT_IO_ERROR)
+        }
+
+        process.exit_process(protocol.EXIT_OK)
+    }
+
+    if cmd ≢ "emit" {
+        console.warn_line(cli.usage_text("faber-emit-wasm32"))
+        process.exit_process(protocol.EXIT_USAGE)
+    }
+
+    mut string output_path ← ""
+    mut signed i ← 1
+
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+
+        if arg ∈ ["-o", "--output"] and i + 1 ≺ args.length() {
+            output_path ← args[i + 1]
+            i ← i + 2
+        }
+        elif arg.starts_with("--output=") {
+            output_path ← arg.slice(9, arg.length()) ⊥ ""
+            i ↑
+        }
+        else {
+            i ↑
+        }
+    }
+
+    do {
+        let list<b8> wasm ← binary.assemble_module(binary.empty_module())
+        write_output(output_path, wasm)
+    }
+    catch err {
+        console.warn_line(binary.format_binary_error(err))
+        process.exit_process(protocol.EXIT_SOFTWARE)
+    }
+
+    process.exit_process(protocol.EXIT_OK)
+}

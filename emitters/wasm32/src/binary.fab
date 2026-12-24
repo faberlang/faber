@@ -1,0 +1,1268 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/wasm32/src/binary.fab} is the packed WebAssembly 1.0 binary
+encoder for the greenfield \texttt{wasm32} ISA-family emitter. It writes raw
+\texttt{list<b8>} byte streams directly without intermediate integer arrays or
+text-to-binary external tools.
+
+\subsection*{Encoding Primitives and Sections}
+\begin{itemize}
+  \item \textbf{LEB128 integers:} \texttt{write\_u32\_leb} (exact range
+        $[0, 2^{32}-1]$), \texttt{write\_u64\_leb} (non-negative 64-bit
+        unsigned), \texttt{write\_i32\_leb} (exact 32-bit signed range
+        $[-2^{31}, 2^{31}-1]$ with optional 32-bit two's-complement bit
+        normalization via \texttt{write\_i32\_bits\_leb}), and
+        \texttt{write\_i64\_leb} (full $[-2^{63}, 2^{63}-1]$ including
+        \texttt{i64::MIN}). Out-of-range inputs fail closed via \texttt{BinaryError}.
+  \item \textbf{Vectors and sections:} \texttt{write\_name} encodes UTF-8 names
+        via \texttt{string} $\mapsto$ \texttt{list<b8>}; \texttt{write\_section}
+        frames section IDs and ULEB128 payload byte lengths (single- and
+        multi-byte); \texttt{assemble\_module} emits the 8-byte header
+        (\texttt{\textbackslash 0asm} + version 1) followed only by non-empty
+        canonical sections in spec order (Type, Import, Function, Table, Memory,
+        Global, Export, Element, Code, Data).
+  \item \textbf{Structured control, locals, memory, and globals:}
+        \texttt{write\_blocktype} supports void (\texttt{0x40}), single value
+        types, and multi-value type indices; \texttt{compress\_locals} and
+        \texttt{write\_grouped\_locals} run-length encode consecutive identical
+        local types; \texttt{write\_br\_table} emits the target label vector and
+        default depth; \texttt{write\_memarg} emits alignment log2 and offset;
+        \texttt{write\_global\_section} emits mutable/immutable typed globals
+        with constant initializer expressions.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Binary framing only:} this module encodes bytes, sections, and
+        WebAssembly opcodes; semantic validation of stack heights, region
+        signatures, and target capabilities is owned by
+        \texttt{norma:isa/stack\_plan} and \texttt{norma:isa/stack\_validate}.
+  \item \textbf{Custom and Start sections:} custom sections and the start
+        section are omitted from \texttt{WasmModule} until host/debug metadata
+        slices need them.
+\end{itemize}
+
++++ faber
+# Packed WebAssembly 1.0 binary section, LEB128, and instruction encoder.
+#
+# Self-contained over built-ins (`list<b8>`, `string.bytes()`).
+
+# =============================================================================
+# VALUE TYPES & BLOCK TYPES
+# =============================================================================
+@ public
+const signed VAL_I32 = 0x7F
+
+@ public
+const signed VAL_I64 = 0x7E
+
+@ public
+const signed VAL_F32 = 0x7D
+
+@ public
+const signed VAL_F64 = 0x7C
+
+@ public
+const signed VAL_V128 = 0x7B
+
+@ public
+const signed VAL_FUNCREF = 0x70
+
+@ public
+const signed BLOCK_VOID = 0x40
+
+@ public
+const signed FUNC_TYPE_TAG = 0x60
+
+# =============================================================================
+# SECTION IDS
+# =============================================================================
+@ public
+const signed SEC_TYPE = 1
+
+@ public
+const signed SEC_IMPORT = 2
+
+@ public
+const signed SEC_FUNCTION = 3
+
+@ public
+const signed SEC_TABLE = 4
+
+@ public
+const signed SEC_MEMORY = 5
+
+@ public
+const signed SEC_GLOBAL = 6
+
+@ public
+const signed SEC_EXPORT = 7
+
+@ public
+const signed SEC_ELEMENT = 9
+
+@ public
+const signed SEC_CODE = 10
+
+@ public
+const signed SEC_DATA = 11
+
+# =============================================================================
+# EXPORT / IMPORT DESCRIPTOR KINDS & LIMITS
+# =============================================================================
+@ public
+const signed KIND_FUNC = 0x00
+
+@ public
+const signed KIND_TABLE = 0x01
+
+@ public
+const signed KIND_MEM = 0x02
+
+@ public
+const signed KIND_GLOBAL = 0x03
+
+@ public
+const signed LIMITS_MIN_ONLY = 0x00
+
+@ public
+const signed LIMITS_MIN_MAX = 0x01
+
+# =============================================================================
+# CONTROL & VARIABLE OPCODES
+# =============================================================================
+@ public
+const signed OP_UNREACHABLE = 0x00
+
+@ public
+const signed OP_NOP = 0x01
+
+@ public
+const signed OP_BLOCK = 0x02
+
+@ public
+const signed OP_LOOP = 0x03
+
+@ public
+const signed OP_IF = 0x04
+
+@ public
+const signed OP_ELSE = 0x05
+
+@ public
+const signed OP_END = 0x0B
+
+@ public
+const signed OP_BR = 0x0C
+
+@ public
+const signed OP_BR_IF = 0x0D
+
+@ public
+const signed OP_BR_TABLE = 0x0E
+
+@ public
+const signed OP_RETURN = 0x0F
+
+@ public
+const signed OP_CALL = 0x10
+
+@ public
+const signed OP_CALL_INDIRECT = 0x11
+
+@ public
+const signed OP_DROP = 0x1A
+
+@ public
+const signed OP_SELECT = 0x1B
+
+@ public
+const signed OP_LOCAL_GET = 0x20
+
+@ public
+const signed OP_LOCAL_SET = 0x21
+
+@ public
+const signed OP_LOCAL_TEE = 0x22
+
+@ public
+const signed OP_GLOBAL_GET = 0x23
+
+@ public
+const signed OP_GLOBAL_SET = 0x24
+
+# =============================================================================
+# MEMORY OPCODES
+# =============================================================================
+@ public
+const signed OP_I32_LOAD = 0x28
+
+@ public
+const signed OP_I64_LOAD = 0x29
+
+@ public
+const signed OP_I32_LOAD8_S = 0x2C
+
+@ public
+const signed OP_I32_LOAD8_U = 0x2D
+
+@ public
+const signed OP_I32_LOAD16_S = 0x2E
+
+@ public
+const signed OP_I32_LOAD16_U = 0x2F
+
+@ public
+const signed OP_I64_LOAD8_S = 0x30
+
+@ public
+const signed OP_I64_LOAD8_U = 0x31
+
+@ public
+const signed OP_I64_LOAD16_S = 0x32
+
+@ public
+const signed OP_I64_LOAD16_U = 0x33
+
+@ public
+const signed OP_I64_LOAD32_S = 0x34
+
+@ public
+const signed OP_I64_LOAD32_U = 0x35
+
+@ public
+const signed OP_I32_STORE = 0x36
+
+@ public
+const signed OP_I64_STORE = 0x37
+
+@ public
+const signed OP_I32_STORE8 = 0x3A
+
+@ public
+const signed OP_I32_STORE16 = 0x3B
+
+@ public
+const signed OP_I64_STORE8 = 0x3C
+
+@ public
+const signed OP_I64_STORE16 = 0x3D
+
+@ public
+const signed OP_I64_STORE32 = 0x3E
+
+@ public
+const signed OP_MEMORY_SIZE = 0x3F
+
+@ public
+const signed OP_MEMORY_GROW = 0x40
+
+# =============================================================================
+# CONSTANTS, COMPARISONS, ARITHMETIC, BITWISE, AND CONVERSIONS
+# =============================================================================
+@ public
+const signed OP_I32_CONST = 0x41
+
+@ public
+const signed OP_I64_CONST = 0x42
+
+@ public
+const signed OP_F32_CONST = 0x43
+
+@ public
+const signed OP_F64_CONST = 0x44
+
+@ public
+const signed OP_I32_EQZ = 0x45
+
+@ public
+const signed OP_I32_EQ = 0x46
+
+@ public
+const signed OP_I32_NE = 0x47
+
+@ public
+const signed OP_I32_LT_S = 0x48
+
+@ public
+const signed OP_I32_LT_U = 0x49
+
+@ public
+const signed OP_I32_GT_S = 0x4A
+
+@ public
+const signed OP_I32_GT_U = 0x4B
+
+@ public
+const signed OP_I32_LE_S = 0x4C
+
+@ public
+const signed OP_I32_LE_U = 0x4D
+
+@ public
+const signed OP_I32_GE_S = 0x4E
+
+@ public
+const signed OP_I32_GE_U = 0x4F
+
+@ public
+const signed OP_I64_EQZ = 0x50
+
+@ public
+const signed OP_I64_EQ = 0x51
+
+@ public
+const signed OP_I64_NE = 0x52
+
+@ public
+const signed OP_I64_LT_S = 0x53
+
+@ public
+const signed OP_I64_LT_U = 0x54
+
+@ public
+const signed OP_I64_GT_S = 0x55
+
+@ public
+const signed OP_I64_GT_U = 0x56
+
+@ public
+const signed OP_I64_LE_S = 0x57
+
+@ public
+const signed OP_I64_LE_U = 0x58
+
+@ public
+const signed OP_I64_GE_S = 0x59
+
+@ public
+const signed OP_I64_GE_U = 0x5A
+
+@ public
+const signed OP_I32_CLZ = 0x67
+
+@ public
+const signed OP_I32_CTZ = 0x68
+
+@ public
+const signed OP_I32_POPCNT = 0x69
+
+@ public
+const signed OP_I32_ADD = 0x6A
+
+@ public
+const signed OP_I32_SUB = 0x6B
+
+@ public
+const signed OP_I32_MUL = 0x6C
+
+@ public
+const signed OP_I32_DIV_S = 0x6D
+
+@ public
+const signed OP_I32_DIV_U = 0x6E
+
+@ public
+const signed OP_I32_REM_S = 0x6F
+
+@ public
+const signed OP_I32_REM_U = 0x70
+
+@ public
+const signed OP_I32_AND = 0x71
+
+@ public
+const signed OP_I32_OR = 0x72
+
+@ public
+const signed OP_I32_XOR = 0x73
+
+@ public
+const signed OP_I32_SHL = 0x74
+
+@ public
+const signed OP_I32_SHR_S = 0x75
+
+@ public
+const signed OP_I32_SHR_U = 0x76
+
+@ public
+const signed OP_I32_ROTL = 0x77
+
+@ public
+const signed OP_I32_ROTR = 0x78
+
+@ public
+const signed OP_I64_CLZ = 0x79
+
+@ public
+const signed OP_I64_CTZ = 0x7A
+
+@ public
+const signed OP_I64_POPCNT = 0x7B
+
+@ public
+const signed OP_I64_ADD = 0x7C
+
+@ public
+const signed OP_I64_SUB = 0x7D
+
+@ public
+const signed OP_I64_MUL = 0x7E
+
+@ public
+const signed OP_I64_DIV_S = 0x7F
+
+@ public
+const signed OP_I64_DIV_U = 0x80
+
+@ public
+const signed OP_I64_REM_S = 0x81
+
+@ public
+const signed OP_I64_REM_U = 0x82
+
+@ public
+const signed OP_I64_AND = 0x83
+
+@ public
+const signed OP_I64_OR = 0x84
+
+@ public
+const signed OP_I64_XOR = 0x85
+
+@ public
+const signed OP_I64_SHL = 0x86
+
+@ public
+const signed OP_I64_SHR_S = 0x87
+
+@ public
+const signed OP_I64_SHR_U = 0x88
+
+@ public
+const signed OP_I64_ROTL = 0x89
+
+@ public
+const signed OP_I64_ROTR = 0x8A
+
+@ public
+const signed OP_I32_WRAP_I64 = 0xA7
+
+@ public
+const signed OP_I64_EXTEND_I32_S = 0xAC
+
+@ public
+const signed OP_I64_EXTEND_I32_U = 0xAD
+
+@ public
+const signed OP_I32_EXTEND8_S = 0xC0
+
+@ public
+const signed OP_I32_EXTEND16_S = 0xC1
+
+@ public
+const signed OP_I64_EXTEND8_S = 0xC2
+
+@ public
+const signed OP_I64_EXTEND16_S = 0xC3
+
+@ public
+const signed OP_I64_EXTEND32_S = 0xC4
+
+const signed U32_MAX = 4294967295
+const signed I32_MIN = -2147483648
+const signed I32_MAX = 2147483647
+
+# =============================================================================
+# TYPES
+# =============================================================================
+@ public
+class BinaryError {
+    let string kind
+    let string message
+}
+
+@ public
+class ByteBuf {
+    mut list<b8> bytes = empty
+}
+
+@ public
+class LocalGroup {
+    let signed count
+    let signed val_ty
+}
+
+@ public
+union BlockType {
+    Void,
+    Val {
+        signed val_ty
+    },
+    TypeIndex {
+        signed index
+    }
+}
+
+@ public
+class FuncType {
+    let list<signed> params
+    let list<signed> results
+}
+
+@ public
+class Limits {
+    let signed min
+    let signed ∪ none max
+}
+
+@ public
+union ImportDesc {
+    Func {
+        signed type_index
+    },
+    Table {
+        signed elem_ty
+        Limits limits
+    },
+    Memory {
+        Limits limits
+    },
+    Global {
+        signed val_ty
+        bool mutable
+    }
+}
+
+@ public
+class ImportDef {
+    let string module_name
+    let string field_name
+    let ImportDesc desc
+}
+
+@ public
+class TableDef {
+    let signed elem_ty
+    let Limits limits
+}
+
+@ public
+class MemoryDef {
+    let Limits limits
+}
+
+@ public
+class GlobalDef {
+    let signed val_ty
+    let bool mutable
+    let list<b8> init_expr
+}
+
+@ public
+class ExportDef {
+    let string name
+    let signed kind
+    let signed index
+}
+
+@ public
+class ElemSegment {
+    let signed table_index
+    let list<b8> offset_expr
+    let list<signed> func_indices
+}
+
+@ public
+class CodeBody {
+    let list<signed> local_tys
+    let list<b8> body
+}
+
+@ public
+class DataSegment {
+    let signed memory_index
+    let list<b8> offset_expr
+    let list<b8> data
+}
+
+@ public
+class WasmModule {
+    let list<FuncType> types
+    let list<ImportDef> imports
+    let list<signed> func_type_indices
+    let list<TableDef> tables
+    let list<MemoryDef> memories
+    let list<GlobalDef> globals
+    let list<ExportDef> exports
+    let list<ElemSegment> elements
+    let list<CodeBody> codes
+    let list<DataSegment> data_segments
+}
+
+# =============================================================================
+# PRIMITIVE BYTE & LEB128 WRITERS
+# =============================================================================
+@ public
+fn format_binary_error(BinaryError err) → string {
+    return "wasm binary error [§{k}]: §{m}"(k: err.kind, m: err.message)
+}
+
+fn bin_err(string kind, string message) → BinaryError {
+    return BinaryError { kind ← kind, message ← message }
+}
+
+@ public
+fn new_buf() → ByteBuf {
+    return ByteBuf { bytes ← empty }
+}
+
+@ public
+fn byte_of(signed value) → b8 {
+    let u8 u ↤ value ∧ 0xFF ⊥ 0
+    return u ↦ b8
+}
+
+@ public
+fn write_byte(mut ByteBuf buf, signed value) → void {
+    buf.bytes.append(byte_of(value))
+}
+
+@ public
+fn write_bytes(mut ByteBuf buf, list<b8> data) → void {
+    buf.bytes.extend(data)
+}
+
+@ public
+fn write_u32_leb(mut ByteBuf buf, signed value) → void ⇥ BinaryError {
+    require value ≽ 0 and value ≼ U32_MAX throw bin_err("u32-range", "u32 LEB128 value § out of [0‥2^32)"(value))
+    mut signed v ← value
+
+    for ∞ {
+        mut signed b ← v ∧ 0x7F
+        v ← v ⇒ 7
+
+        if v ≢ 0 {
+            b ← b ∨ 0x80
+        }
+
+        write_byte(mut buf, b)
+
+        if v ≡ 0 then break
+    }
+}
+
+@ public
+fn write_u64_leb(mut ByteBuf buf, signed value) → void ⇥ BinaryError {
+    require value ≽ 0 throw bin_err("u64-range", "u64 LEB128 value § must be non-negative"(value))
+    mut signed v ← value
+
+    for ∞ {
+        mut signed b ← v ∧ 0x7F
+        v ← v ⇒ 7
+
+        if v ≢ 0 {
+            b ← b ∨ 0x80
+        }
+
+        write_byte(mut buf, b)
+
+        if v ≡ 0 then break
+    }
+}
+
+@ public
+fn write_i64_leb(mut ByteBuf buf, signed value) → void {
+    mut signed v ← value
+
+    for ∞ {
+        mut signed b ← v ∧ 0x7F
+        v ← v ⇒ 7
+        let bool sign_bit ← b ∧ 0x40 ≢ 0
+        let bool done ← (v ≡ 0 and ¬ sign_bit) or (v ≡ -1 and sign_bit)
+
+        if ¬ done {
+            b ← b ∨ 0x80
+        }
+
+        write_byte(mut buf, b)
+
+        if done then break
+    }
+}
+
+@ public
+fn write_i32_leb(mut ByteBuf buf, signed value) → void ⇥ BinaryError {
+    require value ≽ I32_MIN and value ≼ I32_MAX throw bin_err("i32-range", "i32 LEB128 value § out of [-2^31‥2^31)"(value))
+    write_i64_leb(mut buf, value)
+}
+
+# Normalizes any 32-bit pattern in [-2^31, 2^32 - 1] to signed 32-bit SLEB128.
+@ public
+fn write_i32_bits_leb(mut ByteBuf buf, signed value) → void ⇥ BinaryError {
+    require value ≽ I32_MIN and value ≼ U32_MAX throw bin_err("i32-bits-range", "i32 bit value § out of [-2^31‥2^32)"(value))
+    let signed masked ← value ∧ U32_MAX
+    let signed signed32 ← when masked ≽ 2147483648 then masked - 4294967296 else masked
+    write_i64_leb(mut buf, signed32)
+}
+
+@ public
+fn write_name(mut ByteBuf buf, string text) → void ⇥ BinaryError {
+    let list<b8> utf8 ↤ text
+    write_u32_leb(mut buf, utf8.length())
+    write_bytes(mut buf, utf8)
+}
+
+@ public
+fn write_limits(mut ByteBuf buf, Limits lim) → void ⇥ BinaryError {
+    let signed ∪ none max_v ← lim.max
+
+    if max_v ⊨ none {
+        write_byte(mut buf, LIMITS_MIN_ONLY)
+        write_u32_leb(mut buf, lim.min)
+        return
+    }
+
+    require max_v ≽ lim.min throw bin_err("invalid-limits", "limits max § < min §"(max_v, lim.min))
+    write_byte(mut buf, LIMITS_MIN_MAX)
+    write_u32_leb(mut buf, lim.min)
+    write_u32_leb(mut buf, max_v)
+}
+
+# =============================================================================
+# INSTRUCTION & STRUCTURED CONTROL WRITERS
+# =============================================================================
+@ public
+fn write_blocktype(mut ByteBuf buf, BlockType bt) → void ⇥ BinaryError {
+    match bt {
+        case BlockType.Void then write_byte(mut buf, BLOCK_VOID)
+        case BlockType.Val let val_ty then write_byte(mut buf, val_ty)
+        case BlockType.TypeIndex let index {
+            require index ≽ 0 and index ≼ I32_MAX throw bin_err("type-index", "blocktype index § out of range"(index))
+            write_i64_leb(mut buf, index)
+        }
+    }
+}
+
+@ public
+fn write_memarg(mut ByteBuf buf, signed align_log2, signed offset) → void ⇥ BinaryError {
+    require align_log2 ≽ 0 and align_log2 ≼ 31 throw bin_err("memarg-align", "memarg align_log2 § out of [0‥32)"(align_log2))
+    write_u32_leb(mut buf, align_log2)
+    write_u32_leb(mut buf, offset)
+}
+
+@ public
+fn write_br_table(mut ByteBuf buf, list<signed> labels, signed default_label) → void ⇥ BinaryError {
+    write_byte(mut buf, OP_BR_TABLE)
+    write_u32_leb(mut buf, labels.length())
+
+    for from labels let depth {
+        write_u32_leb(mut buf, depth)
+    }
+
+    write_u32_leb(mut buf, default_label)
+}
+
+@ public
+fn write_i32_const(mut ByteBuf buf, signed value) → void ⇥ BinaryError {
+    write_byte(mut buf, OP_I32_CONST)
+    write_i32_bits_leb(mut buf, value)
+}
+
+@ public
+fn write_i64_const(mut ByteBuf buf, signed value) → void {
+    write_byte(mut buf, OP_I64_CONST)
+    write_i64_leb(mut buf, value)
+}
+
+@ public
+fn write_local_get(mut ByteBuf buf, signed index) → void ⇥ BinaryError {
+    write_byte(mut buf, OP_LOCAL_GET)
+    write_u32_leb(mut buf, index)
+}
+
+@ public
+fn write_local_set(mut ByteBuf buf, signed index) → void ⇥ BinaryError {
+    write_byte(mut buf, OP_LOCAL_SET)
+    write_u32_leb(mut buf, index)
+}
+
+@ public
+fn write_local_tee(mut ByteBuf buf, signed index) → void ⇥ BinaryError {
+    write_byte(mut buf, OP_LOCAL_TEE)
+    write_u32_leb(mut buf, index)
+}
+
+@ public
+fn write_global_get(mut ByteBuf buf, signed index) → void ⇥ BinaryError {
+    write_byte(mut buf, OP_GLOBAL_GET)
+    write_u32_leb(mut buf, index)
+}
+
+@ public
+fn write_global_set(mut ByteBuf buf, signed index) → void ⇥ BinaryError {
+    write_byte(mut buf, OP_GLOBAL_SET)
+    write_u32_leb(mut buf, index)
+}
+
+@ public
+fn write_br(mut ByteBuf buf, signed depth) → void ⇥ BinaryError {
+    write_byte(mut buf, OP_BR)
+    write_u32_leb(mut buf, depth)
+}
+
+@ public
+fn write_br_if(mut ByteBuf buf, signed depth) → void ⇥ BinaryError {
+    write_byte(mut buf, OP_BR_IF)
+    write_u32_leb(mut buf, depth)
+}
+
+@ public
+fn write_call(mut ByteBuf buf, signed func_index) → void ⇥ BinaryError {
+    write_byte(mut buf, OP_CALL)
+    write_u32_leb(mut buf, func_index)
+}
+
+@ public
+fn write_call_indirect(mut ByteBuf buf, signed type_index, signed table_index) → void ⇥ BinaryError {
+    write_byte(mut buf, OP_CALL_INDIRECT)
+    write_u32_leb(mut buf, type_index)
+    write_u32_leb(mut buf, table_index)
+}
+
+# =============================================================================
+# GROUPED LOCALS & SECTION FRAMING
+# =============================================================================
+@ public
+fn compress_locals(list<signed> local_tys) → list<LocalGroup> {
+    mut list<LocalGroup> groups ← empty
+
+    if local_tys.is_empty() then return groups
+
+    mut signed cur_ty ← local_tys[0]
+    mut signed cur_count ← 1
+
+    for range 1 ‥ local_tys.length() let i {
+        let signed ty ← local_tys[i]
+
+        if ty ≡ cur_ty {
+            cur_count ↑
+        }
+        else {
+            groups.append(LocalGroup { count ← cur_count, val_ty ← cur_ty })
+            cur_ty ← ty
+            cur_count ← 1
+        }
+    }
+
+    groups.append(LocalGroup { count ← cur_count, val_ty ← cur_ty })
+    return groups
+}
+
+@ public
+fn write_grouped_locals(mut ByteBuf buf, list<signed> local_tys) → void ⇥ BinaryError {
+    let list<LocalGroup> groups ← compress_locals(local_tys)
+    write_u32_leb(mut buf, groups.length())
+
+    for from groups let g {
+        write_u32_leb(mut buf, g.count)
+        write_byte(mut buf, g.val_ty)
+    }
+}
+
+@ public
+fn write_header(mut ByteBuf buf) → void {
+    for from [0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00] let b {
+        write_byte(mut buf, b)
+    }
+}
+
+@ public
+fn write_section(mut ByteBuf buf, signed section_id, list<b8> payload) → void ⇥ BinaryError {
+    require section_id ≽ 0 and section_id ≼ 12 throw bin_err("section-id", "invalid Wasm section id §"(section_id))
+    write_byte(mut buf, section_id)
+    write_u32_leb(mut buf, payload.length())
+    write_bytes(mut buf, payload)
+}
+
+@ public
+fn write_type_section(mut ByteBuf buf, list<FuncType> types) → void ⇥ BinaryError {
+    if types.is_empty() then return
+
+    mut ByteBuf sec ← new_buf()
+    write_u32_leb(mut sec, types.length())
+
+    for from types let ft {
+        write_byte(mut sec, FUNC_TYPE_TAG)
+        write_u32_leb(mut sec, ft.params.length())
+
+        for from ft.params let p {
+            write_byte(mut sec, p)
+        }
+
+        write_u32_leb(mut sec, ft.results.length())
+
+        for from ft.results let r {
+            write_byte(mut sec, r)
+        }
+    }
+
+    write_section(mut buf, SEC_TYPE, sec.bytes)
+}
+
+fn write_import_desc(mut ByteBuf sec, ImportDesc desc) → void ⇥ BinaryError {
+    match desc {
+        case ImportDesc.Func let type_index {
+            write_byte(mut sec, KIND_FUNC)
+            write_u32_leb(mut sec, type_index)
+        }
+        case ImportDesc.Table let elem_ty, limits {
+            write_byte(mut sec, KIND_TABLE)
+            write_byte(mut sec, elem_ty)
+            write_limits(mut sec, limits)
+        }
+        case ImportDesc.Memory let limits {
+            write_byte(mut sec, KIND_MEM)
+            write_limits(mut sec, limits)
+        }
+        case ImportDesc.Global let val_ty, mutable {
+            write_byte(mut sec, KIND_GLOBAL)
+            write_byte(mut sec, val_ty)
+            write_byte(mut sec, when mutable then 1 else 0)
+        }
+    }
+}
+
+@ public
+fn write_import_section(mut ByteBuf buf, list<ImportDef> imports) → void ⇥ BinaryError {
+    if imports.is_empty() then return
+
+    mut ByteBuf sec ← new_buf()
+    write_u32_leb(mut sec, imports.length())
+
+    for from imports let imp {
+        write_name(mut sec, imp.module_name)
+        write_name(mut sec, imp.field_name)
+        write_import_desc(mut sec, imp.desc)
+    }
+
+    write_section(mut buf, SEC_IMPORT, sec.bytes)
+}
+
+@ public
+fn write_function_section(mut ByteBuf buf, list<signed> type_indices) → void ⇥ BinaryError {
+    if type_indices.is_empty() then return
+
+    mut ByteBuf sec ← new_buf()
+    write_u32_leb(mut sec, type_indices.length())
+
+    for from type_indices let tidx {
+        write_u32_leb(mut sec, tidx)
+    }
+
+    write_section(mut buf, SEC_FUNCTION, sec.bytes)
+}
+
+@ public
+fn write_table_section(mut ByteBuf buf, list<TableDef> tables) → void ⇥ BinaryError {
+    if tables.is_empty() then return
+
+    mut ByteBuf sec ← new_buf()
+    write_u32_leb(mut sec, tables.length())
+
+    for from tables let t {
+        write_byte(mut sec, t.elem_ty)
+        write_limits(mut sec, t.limits)
+    }
+
+    write_section(mut buf, SEC_TABLE, sec.bytes)
+}
+
+@ public
+fn write_memory_section(mut ByteBuf buf, list<MemoryDef> memories) → void ⇥ BinaryError {
+    if memories.is_empty() then return
+
+    mut ByteBuf sec ← new_buf()
+    write_u32_leb(mut sec, memories.length())
+
+    for from memories let m {
+        write_limits(mut sec, m.limits)
+    }
+
+    write_section(mut buf, SEC_MEMORY, sec.bytes)
+}
+
+@ public
+fn write_global_section(mut ByteBuf buf, list<GlobalDef> globals) → void ⇥ BinaryError {
+    if globals.is_empty() then return
+
+    mut ByteBuf sec ← new_buf()
+    write_u32_leb(mut sec, globals.length())
+
+    for from globals let g {
+        write_byte(mut sec, g.val_ty)
+        write_byte(mut sec, when g.mutable then 1 else 0)
+        write_bytes(mut sec, g.init_expr)
+        write_byte(mut sec, OP_END)
+    }
+
+    write_section(mut buf, SEC_GLOBAL, sec.bytes)
+}
+
+@ public
+fn write_export_section(mut ByteBuf buf, list<ExportDef> exports) → void ⇥ BinaryError {
+    if exports.is_empty() then return
+
+    mut ByteBuf sec ← new_buf()
+    write_u32_leb(mut sec, exports.length())
+
+    for from exports let ex {
+        write_name(mut sec, ex.name)
+        write_byte(mut sec, ex.kind)
+        write_u32_leb(mut sec, ex.index)
+    }
+
+    write_section(mut buf, SEC_EXPORT, sec.bytes)
+}
+
+@ public
+fn write_element_section(mut ByteBuf buf, list<ElemSegment> elements) → void ⇥ BinaryError {
+    if elements.is_empty() then return
+
+    mut ByteBuf sec ← new_buf()
+    write_u32_leb(mut sec, elements.length())
+
+    for from elements let elem {
+        write_u32_leb(mut sec, elem.table_index)
+        write_bytes(mut sec, elem.offset_expr)
+        write_byte(mut sec, OP_END)
+        write_u32_leb(mut sec, elem.func_indices.length())
+
+        for from elem.func_indices let fidx {
+            write_u32_leb(mut sec, fidx)
+        }
+    }
+
+    write_section(mut buf, SEC_ELEMENT, sec.bytes)
+}
+
+@ public
+fn write_code_section(mut ByteBuf buf, list<CodeBody> codes) → void ⇥ BinaryError {
+    if codes.is_empty() then return
+
+    mut ByteBuf sec ← new_buf()
+    write_u32_leb(mut sec, codes.length())
+
+    for from codes let c {
+        mut ByteBuf func_buf ← new_buf()
+        write_grouped_locals(mut func_buf, c.local_tys)
+        write_bytes(mut func_buf, c.body)
+        write_byte(mut func_buf, OP_END)
+        write_u32_leb(mut sec, func_buf.bytes.length())
+        write_bytes(mut sec, func_buf.bytes)
+    }
+
+    write_section(mut buf, SEC_CODE, sec.bytes)
+}
+
+@ public
+fn write_data_section(mut ByteBuf buf, list<DataSegment> segments) → void ⇥ BinaryError {
+    if segments.is_empty() then return
+
+    mut ByteBuf sec ← new_buf()
+    write_u32_leb(mut sec, segments.length())
+
+    for from segments let seg {
+        write_u32_leb(mut sec, seg.memory_index)
+        write_bytes(mut sec, seg.offset_expr)
+        write_byte(mut sec, OP_END)
+        write_u32_leb(mut sec, seg.data.length())
+        write_bytes(mut sec, seg.data)
+    }
+
+    write_section(mut buf, SEC_DATA, sec.bytes)
+}
+
+@ public
+fn empty_module() → WasmModule {
+    return WasmModule { types ← empty, imports ← empty, func_type_indices ← empty, tables ← empty, memories ← empty, globals ← empty, exports ← empty, elements ← empty, codes ← empty, data_segments ← empty }
+}
+
+@ public
+fn assemble_module(WasmModule m) → list<b8> ⇥ BinaryError {
+    require m.func_type_indices.length() ≡ m.codes.length() throw bin_err("code-count", "function section count § does not match code section count §"(m.func_type_indices.length(), m.codes.length()))
+    mut ByteBuf out ← new_buf()
+    write_header(mut out)
+    write_type_section(mut out, m.types)
+    write_import_section(mut out, m.imports)
+    write_function_section(mut out, m.func_type_indices)
+    write_table_section(mut out, m.tables)
+    write_memory_section(mut out, m.memories)
+    write_global_section(mut out, m.globals)
+    write_export_section(mut out, m.exports)
+    write_element_section(mut out, m.elements)
+    write_code_section(mut out, m.codes)
+    write_data_section(mut out, m.data_segments)
+    return out.bytes
+}
+
++++ faber test
+import from "./binary"
+
+fn expect_bytes(list<b8> actual, list<signed> expected) → void {
+    assert actual.length() ≡ expected.length()
+
+    for from actual with expected let a with e {
+        assert a ≡ binary.byte_of(e)
+    }
+}
+
+describe "wasm32 packed binary encoder" {
+    test "u32 LEB128 covers 0, 127, 128, 16384, and u32 max" {
+        do {
+            mut binary.ByteBuf b0 ← binary.new_buf()
+            binary.write_u32_leb(mut b0, 0)
+            expect_bytes(b0.bytes, [0x00])
+            mut binary.ByteBuf b127 ← binary.new_buf()
+            binary.write_u32_leb(mut b127, 127)
+            expect_bytes(b127.bytes, [0x7F])
+            mut binary.ByteBuf b128 ← binary.new_buf()
+            binary.write_u32_leb(mut b128, 128)
+            expect_bytes(b128.bytes, [0x80, 0x01])
+            mut binary.ByteBuf b16384 ← binary.new_buf()
+            binary.write_u32_leb(mut b16384, 16384)
+            expect_bytes(b16384.bytes, [0x80, 0x80, 0x01])
+            mut binary.ByteBuf bmax ← binary.new_buf()
+            binary.write_u32_leb(mut bmax, 4294967295)
+            expect_bytes(bmax.bytes, [0xFF, 0xFF, 0xFF, 0xFF, 0x0F])
+        }
+        catch err {
+            assert false
+        }
+
+        do {
+            mut binary.ByteBuf bad ← binary.new_buf()
+            binary.write_u32_leb(mut bad, -1)
+            assert false
+        }
+        catch err {
+            assert err.kind ≡ "u32-range"
+        }
+    }
+
+    test "signed LEB128 covers boundaries including -64, -65, i32 min/max, and i64 min/max" {
+        do {
+            mut binary.ByteBuf b0 ← binary.new_buf()
+            binary.write_i32_leb(mut b0, 0)
+            expect_bytes(b0.bytes, [0x00])
+            mut binary.ByteBuf b63 ← binary.new_buf()
+            binary.write_i32_leb(mut b63, 63)
+            expect_bytes(b63.bytes, [0x3F])
+            mut binary.ByteBuf b64 ← binary.new_buf()
+            binary.write_i32_leb(mut b64, 64)
+            expect_bytes(b64.bytes, [0xC0, 0x00])
+            mut binary.ByteBuf bm1 ← binary.new_buf()
+            binary.write_i32_leb(mut bm1, -1)
+            expect_bytes(bm1.bytes, [0x7F])
+            mut binary.ByteBuf bm64 ← binary.new_buf()
+            binary.write_i32_leb(mut bm64, -64)
+            expect_bytes(bm64.bytes, [0x40])
+            mut binary.ByteBuf bm65 ← binary.new_buf()
+            binary.write_i32_leb(mut bm65, -65)
+            expect_bytes(bm65.bytes, [0xBF, 0x7F])
+            mut binary.ByteBuf b127 ← binary.new_buf()
+            binary.write_i32_leb(mut b127, 127)
+            expect_bytes(b127.bytes, [0xFF, 0x00])
+            mut binary.ByteBuf b128 ← binary.new_buf()
+            binary.write_i32_leb(mut b128, 128)
+            expect_bytes(b128.bytes, [0x80, 0x01])
+            mut binary.ByteBuf bm128 ← binary.new_buf()
+            binary.write_i32_leb(mut bm128, -128)
+            expect_bytes(bm128.bytes, [0x80, 0x7F])
+            mut binary.ByteBuf bi32min ← binary.new_buf()
+            binary.write_i32_leb(mut bi32min, -2147483648)
+            expect_bytes(bi32min.bytes, [0x80, 0x80, 0x80, 0x80, 0x78])
+            mut binary.ByteBuf bi32max ← binary.new_buf()
+            binary.write_i32_leb(mut bi32max, 2147483647)
+            expect_bytes(bi32max.bytes, [0xFF, 0xFF, 0xFF, 0xFF, 0x07])
+            mut binary.ByteBuf bbits ← binary.new_buf()
+            binary.write_i32_bits_leb(mut bbits, 4294967295)
+            expect_bytes(bbits.bytes, [0x7F])
+        }
+        catch err {
+            assert false
+        }
+
+        mut binary.ByteBuf bi64min ← binary.new_buf()
+        binary.write_i64_leb(mut bi64min, -9223372036854775807 - 1)
+        expect_bytes(bi64min.bytes, [0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7F])
+        mut binary.ByteBuf bi64max ← binary.new_buf()
+        binary.write_i64_leb(mut bi64max, 9223372036854775807)
+        expect_bytes(bi64max.bytes, [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00])
+    }
+
+    test "grouped locals, zero counts, memargs, globals, br_table, and multi-byte section lengths" {
+        do {
+            mut binary.ByteBuf empty_loc ← binary.new_buf()
+            binary.write_grouped_locals(mut empty_loc, empty)
+            expect_bytes(empty_loc.bytes, [0x00])
+            mut binary.ByteBuf grouped ← binary.new_buf()
+            binary.write_grouped_locals(mut grouped, [binary.VAL_I32, binary.VAL_I32, binary.VAL_I64, binary.VAL_I32])
+            expect_bytes(grouped.bytes, [0x03, 0x02, 0x7F, 0x01, 0x7E, 0x01, 0x7F])
+            mut binary.ByteBuf ma ← binary.new_buf()
+            binary.write_memarg(mut ma, 2, 128)
+            expect_bytes(ma.bytes, [0x02, 0x80, 0x01])
+            mut binary.ByteBuf bt ← binary.new_buf()
+            binary.write_br_table(mut bt, [0, 1, 2], 3)
+            expect_bytes(bt.bytes, [0x0E, 0x03, 0x00, 0x01, 0x02, 0x03])
+            mut binary.ByteBuf bt0 ← binary.new_buf()
+            binary.write_br_table(mut bt0, empty, 0)
+            expect_bytes(bt0.bytes, [0x0E, 0x00, 0x00])
+            mut binary.ByteBuf big_payload ← binary.new_buf()
+
+            for exclusive 130 {
+                binary.write_byte(mut big_payload, binary.OP_NOP)
+            }
+
+            mut binary.ByteBuf sec ← binary.new_buf()
+            binary.write_section(mut sec, binary.SEC_CODE, big_payload.bytes)
+            assert sec.bytes.length() ≡ 133
+            assert sec.bytes[0] ≡ binary.byte_of(binary.SEC_CODE)
+            assert sec.bytes[1] ≡ binary.byte_of(0x82)
+            assert sec.bytes[2] ≡ binary.byte_of(0x01)
+            mut binary.ByteBuf ginit ← binary.new_buf()
+            binary.write_i32_const(mut ginit, 65536)
+            mut binary.ByteBuf gsec ← binary.new_buf()
+            binary.write_global_section(mut gsec, [binary.GlobalDef { val_ty ← binary.VAL_I32, mutable ← true, init_expr ← ginit.bytes }])
+            expect_bytes(gsec.bytes, [0x06, 0x08, 0x01, 0x7F, 0x01, 0x41, 0x80, 0x80, 0x04, 0x0B])
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "assembles minimal empty and exported add modules" {
+        do {
+            let list<b8> empty_wasm ← binary.assemble_module(binary.empty_module())
+            expect_bytes(empty_wasm, [0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00])
+            mut binary.ByteBuf body ← binary.new_buf()
+            binary.write_local_get(mut body, 0)
+            binary.write_local_get(mut body, 1)
+            binary.write_byte(mut body, binary.OP_I32_ADD)
+            let binary.WasmModule mod_add ← binary.WasmModule { types ← [binary.FuncType { params ← [binary.VAL_I32, binary.VAL_I32], results ← [binary.VAL_I32] }], func_type_indices ← [0], exports ← [binary.ExportDef { name ← "add", kind ← binary.KIND_FUNC, index ← 0 }], codes ← [binary.CodeBody { local_tys ← empty, body ← body.bytes }] } from binary.empty_module()
+            let list<b8> wasm ← binary.assemble_module(mod_add)
+            assert wasm.length() ≡ 41
+            assert wasm[0] ≡ binary.byte_of(0x00)
+            assert wasm[1] ≡ binary.byte_of(0x61)
+            assert wasm[2] ≡ binary.byte_of(0x73)
+            assert wasm[3] ≡ binary.byte_of(0x6D)
+        }
+        catch err {
+            assert false
+        }
+    }
+}
