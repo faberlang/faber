@@ -93,14 +93,11 @@ fn Sigma1_32(wrapping<u32> x) → wrapping<u32> {
 
 @ private
 fn word32(list<u8> buf, signed off) → wrapping<u32> {
-    mut wrapping<u32> w ↤ buf[off]
-    w ← w ⇐ 8
-    w ← w ∨ (buf[off + 1] ↦ wrapping<u32>)
-    w ← w ⇐ 8
-    w ← w ∨ (buf[off + 2] ↦ wrapping<u32>)
-    w ← w ⇐ 8
-    w ← w ∨ (buf[off + 3] ↦ wrapping<u32>)
-    return w
+    # Offsets are always in bounds at the call sites (schedule32), so the
+    # slice fallback is unreachable.
+    let list<b8> bytes ↤ buf.slice(off, off + 4) ⊥ []
+    let u32 w ↤ bytes via be
+    return w ↦ wrapping<u32>
 }
 
 @ private
@@ -431,7 +428,9 @@ fn hmac<via Alg ∈ DigestAlg>(list<b8> key, list<b8> data) → list<b8> ⇥ str
     # `copy` makes an independently mutable working key for the block branch.
     mut list<b8> k ← copy key
 
-    if k.length() ≻ block then k ← digest_unchecked<via Alg>(k)
+    if k.length() ≻ block {
+        k ← digest_unchecked<via Alg>(k)
+    }
 
     let list<b8> inner ← digest_unchecked<via Alg>(concat_bytes(xor_pad(k, block, 54), data))
     return digest_unchecked<via Alg>(concat_bytes(xor_pad(k, block, 92), inner))
@@ -449,7 +448,9 @@ fn xor_pad(list<b8> key, signed block, signed mask) → list<b8> {
     for exclusive block let i {
         mut signed b ← 0
 
-        if i ≺ key.length() then b ← byte_int(key, i)
+        if i ≺ key.length() {
+            b ← byte_int(key, i)
+        }
 
         out.append((b ⊻ mask) ↦ u8 ⊥ 0)
     }
@@ -651,12 +652,7 @@ fn fe_sqn(list<signed> a, signed n) → list<signed> {
 fn fe_eq(list<signed> a, list<signed> b) → bool {
     let list<signed> ca ← fe_canonical(a)
     let list<signed> cb ← fe_canonical(b)
-
-    for exclusive 16 let i {
-        if ca[i] ≢ cb[i] then return false
-    }
-
-    return true
+    return ca ≡ cb
 }
 
 @ private
@@ -723,9 +719,13 @@ fn point_decode(list<b8> src, signed offset) → EdPoint ∪ none {
 
     x ← fe_canonical(x)
 
-    if fe_is_zero(x) and x_sign ≡ 1 then return null
+    if fe_is_zero(x) and x_sign ≡ 1 {
+        return null
+    }
 
-    if x[0] % 2 ≢ x_sign then x ← fe_canonical(fe_neg(x))
+    if x[0] % 2 ≢ x_sign {
+        x ← fe_canonical(fe_neg(x))
+    }
 
     return EdPoint { x ← x, y ← y, z ← fe_one(), t ← fe_mul(x, y) }
 }
@@ -820,7 +820,9 @@ fn scalar_mod_l(list<b8> hash64) → list<signed> {
         let signed bit ← (b ⇒ (bit_idx % 8)) ∧ 1
         acc ← limbs_shl1_add(acc, bit)
 
-        if limbs_gte(acc, l) then acc ← limbs_sub(acc, l)
+        if limbs_gte(acc, l) {
+            acc ← limbs_sub(acc, l)
+        }
     }
 
     return acc
@@ -840,7 +842,9 @@ fn point_eq(EdPoint p, EdPoint q) → bool {
 # large order, as the uncofactored verification equation checks it directly.
 @ public
 fn verify_ed25519(list<b8> public_key, list<b8> message, list<b8> signature) → bool {
-    if public_key.length() ≢ 32 or signature.length() ≢ 64 then return false
+    if public_key.length() ≢ 32 or signature.length() ≢ 64 {
+        return false
+    }
 
     if message.length() ≻ 67108800 then return false
 
