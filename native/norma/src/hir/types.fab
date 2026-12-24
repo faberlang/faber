@@ -379,24 +379,23 @@ fn decode_at(envelope.Envelope artifact, signed interner, signed table) → Tabl
         wire.expect_tag(tree, types, "types")
         let signed next_var_node ← wire.child(tree, wire.child(tree, table, 1), 1)
         let string next_var_raw ← wire.integer(tree, next_var_node, false)
-        mut signed next_index_var ← 0
 
-        for from next_var_raw ↦ list<b8> let byte {
-            let signed digit ← ((byte ↦ u8) ↦ signed) - 48
-            next_index_var ← next_index_var * 10 + digit
-        }
+        # wire.integer guarantees digits-only text, so the sentinel is exact;
+        # the old unguarded accumulate trapped on magnitudes above i64.
+        let signed next_index_var ↤ next_var_raw ⊥ -1
+
+        if next_index_var ≺ 0 then throw variant Invalid { reason = "integer out of range", node = next_var_node }
 
         let signed unspec_node ← wire.child(tree, wire.child(tree, table, 2), 1)
         mut signed unspecified_shape ← -1
 
         if ¬ is_nil_node(tree, unspec_node) {
             let string unspec_raw ← wire.integer(tree, unspec_node, false)
-            unspecified_shape ← 0
+            let signed parsed_unspec ↤ unspec_raw ⊥ -1
 
-            for from unspec_raw ↦ list<b8> let byte {
-                let signed digit ← ((byte ↦ u8) ↦ signed) - 48
-                unspecified_shape ← unspecified_shape * 10 + digit
-            }
+            if parsed_unspec ≺ 0 then throw variant Invalid { reason = "integer out of range", node = unspec_node }
+
+            unspecified_shape ← parsed_unspec
         }
 
         let string authored_bits ← wire.integer(tree, wire.child(tree, wire.child(tree, table, 3), 1), false)
@@ -449,6 +448,9 @@ fn is_nil_node(sexp.Tree tree, signed node) → bool {
 }
 
 # Parse an arena offset without overflow, bounding it against the arena size.
+# wire.integer guarantees digits-only text, so the sentinel is exact: the
+# conversion faults only beyond i64, where the old bounded accumulate threw
+# the same InvalidReference.
 fn target_index_kind(sexp.Tree tree, signed node, signed count, string message) → signed ⇥ envelope.HirError {
     mut string raw ← ""
 
@@ -461,20 +463,9 @@ fn target_index_kind(sexp.Tree tree, signed node, signed count, string message) 
         }
     }
 
-    let list<b8> bytes ↤ raw
-    mut signed value ← 0
+    let signed value ↤ raw ⊥ -1
 
-    for range 0 ‥ bytes.length() let i {
-        let signed digit ← ((bytes[i] ↦ u8) ↦ signed) - 48
-
-        if value ≻ count / 10 or (value ≡ count / 10 and digit ≻ count % 10) then throw variant InvalidReference { reason = message }
-
-        value ← value * 10 + digit
-
-        if value ≻ count then throw variant InvalidReference { reason = message }
-    }
-
-    if value ≽ count then throw variant InvalidReference { reason = message }
+    if value ≺ 0 or value ≽ count then throw variant InvalidReference { reason = message }
 
     return value
 }
@@ -495,15 +486,13 @@ fn type_ref(Tables tables, signed node) → envelope.TypeId ⇥ envelope.HirErro
 
 fn parse_uint_int(sexp.Tree tree, signed node) → signed ⇥ envelope.HirError {
     let string raw ← uint_text(tree, node)
-    mut signed value ← 0
 
-    for from raw ↦ list<b8> let byte {
-        let signed digit ← ((byte ↦ u8) ↦ signed) - 48
+    # uint_text already guarantees digits-only text, so the sentinel is
+    # exact: the conversion faults beyond i64, and the explicit u32 bound
+    # is what the old accumulate guard checked digit by digit.
+    let signed value ↤ raw ⊥ -1
 
-        if value ≻ 429496729 or (value ≡ 429496729 and digit ≻ 5) then throw variant Malformed { reason = "integer out of range", node = node }
-
-        value ← value * 10 + digit
-    }
+    if value ≺ 0 or value ≻ 4294967295 then throw variant Malformed { reason = "integer out of range", node = node }
 
     return value
 }
@@ -626,12 +615,12 @@ fn decode_runtime_extent(Tables tables, signed node) → RuntimeExtent ⇥ envel
         return RuntimeExtent { kind = rtag, has_binding = true, binding = envelope.decode_def(tree, child(tree, node, 1), owner), target_index = -1, fields = [], axis = -1 }
     }
 
-    if rtag ≡ "scalar-parameter" or rtag ≡ "scalar-expression" {
+    if rtag ∈ ["scalar-parameter", "scalar-expression"] {
         shape(tree, node, rtag, 2)
         return RuntimeExtent { kind = rtag, has_binding = false, binding = empty_def, target_index = parse_uint_int(tree, child(tree, node, 1)), fields = [], axis = -1 }
     }
 
-    if rtag ≡ "tensor-binding-axis" or rtag ≡ "tensor-binding-element-axis" {
+    if rtag ∈ ["tensor-binding-axis", "tensor-binding-element-axis"] {
         shape(tree, node, rtag, 3)
         return RuntimeExtent { kind = rtag, has_binding = true, binding = envelope.decode_def(tree, child(tree, node, 1), owner), target_index = -1, fields = [], axis = parse_uint_int(tree, child(tree, node, 2)) }
     }
@@ -641,12 +630,12 @@ fn decode_runtime_extent(Tables tables, signed node) → RuntimeExtent ⇥ envel
         return RuntimeExtent { kind = rtag, has_binding = true, binding = envelope.decode_def(tree, child(tree, node, 1), owner), target_index = -1, fields = decode_field_list(tree, child(tree, node, 2)), axis = parse_uint_int(tree, child(tree, node, 3)) }
     }
 
-    if rtag ≡ "expression-axis" or rtag ≡ "call-argument-axis" or rtag ≡ "call-argument-element-axis" or rtag ≡ "function-parameter-axis" or rtag ≡ "function-parameter-element-axis" {
+    if rtag ∈ ["expression-axis", "call-argument-axis", "call-argument-element-axis", "function-parameter-axis", "function-parameter-element-axis"] {
         shape(tree, node, rtag, 3)
         return RuntimeExtent { kind = rtag, has_binding = false, binding = empty_def, target_index = parse_uint_int(tree, child(tree, node, 1)), fields = [], axis = parse_uint_int(tree, child(tree, node, 2)) }
     }
 
-    if rtag ≡ "expression-field-axis" or rtag ≡ "call-argument-field-axis" or rtag ≡ "function-parameter-field-axis" {
+    if rtag ∈ ["expression-field-axis", "call-argument-field-axis", "function-parameter-field-axis"] {
         shape(tree, node, rtag, 4)
         return RuntimeExtent { kind = rtag, has_binding = false, binding = empty_def, target_index = parse_uint_int(tree, child(tree, node, 1)), fields = decode_field_list(tree, child(tree, node, 2)), axis = parse_uint_int(tree, child(tree, node, 3)) }
     }
@@ -806,7 +795,7 @@ fn decode_policy_arg(sexp.Tree tree, signed node) → AppliedPolicyArg ⇥ envel
     let string ptag ← tag_at(tree, child(tree, node, 0))
     shape(tree, node, ptag, 2)
 
-    if ptag ≡ "policy" or ptag ≡ "param" {
+    if ptag ∈ ["policy", "param"] {
         return AppliedPolicyArg { kind = ptag, name = str_at(tree, child(tree, node, 1)), infer_var = -1 }
     }
 
@@ -843,7 +832,7 @@ fn function_type(Tables tables, signed node) → TypeNode ⇥ envelope.HirError 
         let signed index ← target_index(tree, child(tree, param, 1), tables.type_count)
         let string mode ← tag_at(tree, child(tree, param, 2))
 
-        if mode ≢ "owned" and mode ≢ "ref" and mode ≢ "mut-ref" and mode ≢ "move" then throw variant Malformed { reason = "invalid parameter mode", node = param }
+        if mode ∉ ["owned", "ref", "mut-ref", "move"] then throw variant Malformed { reason = "invalid parameter mode", node = param }
 
         params.append(Parameter { ty = envelope.TypeId { owner = owner, index = index }, mode = mode, is_optional = boolean(tree, child(tree, param, 3)), is_sponte = boolean(tree, child(tree, param, 4)) })
     }
@@ -884,11 +873,11 @@ fn type_of(Tables tables, envelope.TypeId id) → TypeNode ⇥ envelope.HirError
 
     if tag ≡ "sized-instant" then return variant Scalar { kind = tag, detail = tag_at(tree, child(tree, node, 1)), width_node = -1, node = node }
 
-    if tag ≡ "bits" or tag ≡ "modular-word" or tag ≡ "saturating-word" then return variant Scalar { kind = tag, detail = "", width_node = child(tree, node, 1), node = node }
+    if tag ∈ ["bits", "modular-word", "saturating-word"] then return variant Scalar { kind = tag, detail = "", width_node = child(tree, node, 1), node = node }
 
-    if tag ≡ "sized-numeric" or tag ≡ "policy-float" or tag ≡ "ranged-int" or tag ≡ "witness-ranged-int" or tag ≡ "ranged-float" then return variant Scalar { kind = tag, detail = tag_at(tree, child(tree, node, 1)), width_node = child(tree, node, 2), node = node }
+    if tag ∈ ["sized-numeric", "policy-float", "ranged-int", "witness-ranged-int", "ranged-float"] then return variant Scalar { kind = tag, detail = tag_at(tree, child(tree, node, 1)), width_node = child(tree, node, 2), node = node }
 
-    if tag ≡ "struct" or tag ≡ "enum" or tag ≡ "interface" then return variant Nominal { kind = tag, definition = envelope.decode_def(tree, child(tree, node, 1), owner) }
+    if tag ∈ ["struct", "enum", "interface"] then return variant Nominal { kind = tag, definition = envelope.decode_def(tree, child(tree, node, 1), owner) }
 
     if tag ≡ "alias" {
         let envelope.DefId definition ← envelope.decode_def(tree, child(tree, node, 1), owner)

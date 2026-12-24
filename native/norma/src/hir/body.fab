@@ -198,9 +198,9 @@ fn expect_short_bool(sexp.Tree tree, signed node) → bool ⇥ envelope.HirError
         case Symbol let text {
             if tree.quoted_symbols.has(node) then throw variant Malformed { reason = "expected boolean", node = node }
 
-            if text ≡ "#true" or text ≡ "#t" then return true
+            if text ∈ ["#true", "#t"] then return true
 
-            if text ≡ "#false" or text ≡ "#f" then return false
+            if text ∈ ["#false", "#f"] then return false
         }
         case _ { }
     }
@@ -220,15 +220,12 @@ fn unsigned(sexp.Tree tree, signed node) → signed ⇥ envelope.HirError {
         }
     }
 
-    mut signed value ← 0
+    # wire.integer already guarantees digits-only text, so the sentinel is
+    # exact: the conversion faults beyond i64, and the explicit u32 bound
+    # is what the old accumulate guard checked digit by digit.
+    let signed value ↤ raw ⊥ -1
 
-    for from raw ↦ list<b8> let byte {
-        let signed digit ← ((byte ↦ u8) ↦ signed) - 48
-
-        if value ≻ 429496729 or (value ≡ 429496729 and digit ≻ 5) then throw variant Malformed { reason = "integer out of range", node = node }
-
-        value ← value * 10 + digit
-    }
+    if value ≺ 0 or value ≻ 4294967295 then throw variant Malformed { reason = "integer out of range", node = node }
 
     return value
 }
@@ -245,21 +242,13 @@ fn unsigned_u64(sexp.Tree tree, signed node) → string ⇥ envelope.HirError {
         }
     }
 
-    let list<b8> bytes ↤ raw
-    mut signed start ← 0
-
-    for ∞ while start ≺ bytes.length() and (bytes[start] ↦ u8) ↦ signed ≡ 48 {
-        start ↑
+    # wire.integer already bounds the magnitude to u64; the conversion is a
+    # parse-and-discard re-check with this function's original typed error.
+    do {
+        let u64 ? ← raw ↦ u64
     }
-
-    let signed digits ← bytes.length() - start
-
-    if digits ≻ 20 then throw variant Malformed { reason = "u64 out of range", node = node }
-
-    if digits ≡ 20 {
-        let string magnitude ↤ bytes[start ‥ bytes.length()] ⊥ ""
-
-        if magnitude ≻ "18446744073709551615" then throw variant Malformed { reason = "u64 out of range", node = node }
+    catch err {
+        throw variant Malformed { reason = "u64 out of range", node = node }
     }
 
     return raw
@@ -359,7 +348,7 @@ fn validate_store(types.Tables tables, signed node) → void ⇥ envelope.HirErr
     shape(tree, node, "store", 5)
     let string kind ← tag(tree, child(tree, node, 1))
 
-    if kind ≢ "declaration" and kind ≢ "assignment" and kind ≢ "argument" and kind ≢ "parameter-default" and kind ≢ "return" and kind ≢ "yield" and kind ≢ "throw" and kind ≢ "field" and kind ≢ "element" and kind ≢ "tuple-position" and kind ≢ "conversion-default" and kind ≢ "await-binding" then throw variant Malformed { reason = "invalid store kind", node = node }
+    if kind ∉ ["declaration", "assignment", "argument", "parameter-default", "return", "yield", "throw", "field", "element", "tuple-position", "conversion-default", "await-binding"] then throw variant Malformed { reason = "invalid store kind", node = node }
 
     let signed slot ← child(tree, node, 2)
 
@@ -379,7 +368,7 @@ fn validate_numeric_width(sexp.Tree tree, signed node) → void ⇥ envelope.Hir
 
     match current {
         case Symbol let text {
-            if text ≢ "i8" and text ≢ "i16" and text ≢ "i32" and text ≢ "i64" and text ≢ "u8" and text ≢ "u16" and text ≢ "u32" and text ≢ "u64" and text ≢ "f16" and text ≢ "bf16" and text ≢ "f32" and text ≢ "f64" and text ≢ "d64" and text ≢ "inf" then throw variant Malformed { reason = "invalid numeric width", node = node }
+            if text ∉ ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f16", "bf16", "f32", "f64", "d64", "inf"] then throw variant Malformed { reason = "invalid numeric width", node = node }
         }
         case List let ?, ? {
             if arity(tree, node) ≺ 2 then throw variant Malformed { reason = "invalid numeric width", node = node }
@@ -491,7 +480,7 @@ fn decode_literal_info(types.Tables tables, signed literal) → LiteralInfo ⇥ 
         shape(tree, literal, detail, 2)
         literal_value ← string_atom(tree, child(tree, literal, 1))
     }
-    elif detail ≡ "infinity" or detail ≡ "nan" or detail ≡ "nil" {
+    elif detail ∈ ["infinity", "nan", "nil"] {
         shape(tree, literal, detail, 1)
     }
     elif detail ≡ "float" {
@@ -509,7 +498,7 @@ fn decode_literal_info(types.Tables tables, signed literal) → LiteralInfo ⇥ 
         literal_spelling ← symbol_index(tables, child(tree, literal, 2))
         shape(tree, child(tree, literal, 3), "pi", 1)
     }
-    elif detail ≡ "string" or detail ≡ "ascii" or detail ≡ "bytes" {
+    elif detail ∈ ["string", "ascii", "bytes"] {
         shape(tree, literal, detail, 2)
         let signed sym_node ← child(tree, literal, 1)
         symbol_index(tables, sym_node)
@@ -542,15 +531,15 @@ fn decode_literal_info(types.Tables tables, signed literal) → LiteralInfo ⇥ 
 }
 
 fn is_valid_bin_op(string op) → bool {
-    return op ≡ "add" or op ≡ "sub" or op ≡ "mul" or op ≡ "div" or op ≡ "true-div" or op ≡ "mod" or op ≡ "dot" or op ≡ "cross" or op ≡ "tensor-product" or op ≡ "hadamard" or op ≡ "hadamard-div" or op ≡ "eq" or op ≡ "not-eq" or op ≡ "approx-eq" or op ≡ "approx-not-eq" or op ≡ "fuzzy-eq" or op ≡ "fuzzy-not-eq" or op ≡ "strict-eq" or op ≡ "strict-not-eq" or op ≡ "lt" or op ≡ "gt" or op ≡ "lt-eq" or op ≡ "gt-eq" or op ≡ "and" or op ≡ "or" or op ≡ "coalesce" or op ≡ "bit-and" or op ≡ "bit-or" or op ≡ "bit-xor" or op ≡ "shl" or op ≡ "shr" or op ≡ "is" or op ≡ "is-not" or op ≡ "in-range" or op ≡ "between" or op ≡ "not-in-range" or op ≡ "not-between"
+    return op ∈ ["add", "sub", "mul", "div", "true-div", "mod", "dot", "cross", "tensor-product", "hadamard", "hadamard-div", "eq", "not-eq", "approx-eq", "approx-not-eq", "fuzzy-eq", "fuzzy-not-eq", "strict-eq", "strict-not-eq", "lt", "gt", "lt-eq", "gt-eq", "and", "or", "coalesce", "bit-and", "bit-or", "bit-xor", "shl", "shr", "is", "is-not", "in-range", "between", "not-in-range", "not-between"]
 }
 
 fn is_valid_unary_op(string op) → bool {
-    return op ≡ "neg" or op ≡ "not" or op ≡ "bit-not"
+    return op ∈ ["neg", "not", "bit-not"]
 }
 
 fn is_valid_marker(string marker) → bool {
-    return marker ≡ "ref" or marker ≡ "mut" or marker ≡ "own" or marker ≡ "copy" or marker ≡ "axis"
+    return marker ∈ ["ref", "mut", "own", "copy", "axis"]
 }
 
 fn validate_thread(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
@@ -559,7 +548,7 @@ fn validate_thread(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
     shape(tree, node, "thread", 3)
     let string mode ← tag(tree, child(tree, node, 1))
 
-    if mode ≢ "lane" and mode ≢ "group" then throw variant Malformed { reason = "invalid thread mode", node = node }
+    if mode ∉ ["lane", "group"] then throw variant Malformed { reason = "invalid thread mode", node = node }
 
     unsigned(tree, child(tree, node, 2))
 }
@@ -567,7 +556,7 @@ fn validate_thread(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
 fn validate_thread_directive(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
     let string word ← tag(tree, node)
 
-    if word ≢ "lane" and word ≢ "ordered" then throw variant Malformed { reason = "invalid collective thread directive", node = node }
+    if word ∉ ["lane", "ordered"] then throw variant Malformed { reason = "invalid collective thread directive", node = node }
 }
 
 fn validate_reduction_op(types.Tables tables, signed node) → void ⇥ envelope.HirError {
@@ -578,7 +567,7 @@ fn validate_reduction_op(types.Tables tables, signed node) → void ⇥ envelope
         shape(tree, node, otag, 2)
         symbol_index(tables, child(tree, node, 1))
     }
-    elif otag ≡ "sum" or otag ≡ "product" or otag ≡ "max" or otag ≡ "min" or otag ≡ "argmax" or otag ≡ "argmin" or otag ≡ "all" or otag ≡ "any" or otag ≡ "count" or otag ≡ "first" {
+    elif otag ∈ ["sum", "product", "max", "min", "argmax", "argmin", "all", "any", "count", "first"] {
         shape(tree, node, otag, 1)
     }
     else {
@@ -594,7 +583,7 @@ fn validate_direction(types.Tables tables, signed node) → void ⇥ envelope.Hi
         shape(tree, node, dtag, 2)
         symbol_index(tables, child(tree, node, 1))
     }
-    elif dtag ≡ "ascending" or dtag ≡ "descending" {
+    elif dtag ∈ ["ascending", "descending"] {
         shape(tree, node, dtag, 1)
     }
     else {
@@ -718,7 +707,7 @@ fn decode_pattern_at(types.Tables tables, signed node, signed depth) → Pattern
         shape(tree, node, ptag, 4)
         let string family ← tag(tree, child(tree, node, 1))
 
-        if family ≢ "record" and family ≢ "tensor" then throw variant Malformed { reason = "invalid pattern family", node = node }
+        if family ∉ ["record", "tensor"] then throw variant Malformed { reason = "invalid pattern family", node = node }
 
         let signed bind_node ← child(tree, node, 2)
         mut bool has_binding ← false
@@ -807,19 +796,19 @@ fn decode_statement_node(types.Tables tables, signed statement) → Statement �
 
         let string size_kind ← tag(tree, child(tree, value, 9))
 
-        if size_kind ≢ "none" and size_kind ≢ "runtime" and size_kind ≢ "static" then throw variant Malformed { reason = "invalid local size", node = value }
+        if size_kind ∉ ["none", "runtime", "static"] then throw variant Malformed { reason = "invalid local size", node = value }
     }
-    elif kind ≡ "expr" or kind ≡ "reduce-next" {
+    elif kind ∈ ["expr", "reduce-next"] {
         shape(tree, payload, kind, 2)
         expression ← child(tree, payload, 1)
     }
-    elif kind ≡ "return" or kind ≡ "return-thread" {
+    elif kind ∈ ["return", "return-thread"] {
         shape(tree, payload, kind, 2)
         let signed value ← child(tree, payload, 1)
 
         if ¬ nil(tree, value) then expression ← value
     }
-    elif kind ≡ "reduce-stop" or kind ≡ "unsupported-reduce-stop" or kind ≡ "break" or kind ≡ "continue" or kind ≡ "pass" {
+    elif kind ∈ ["reduce-stop", "unsupported-reduce-stop", "break", "continue", "pass"] {
         shape(tree, payload, kind, 1)
     }
     elif kind ≡ "inc-dec" {
@@ -827,7 +816,7 @@ fn decode_statement_node(types.Tables tables, signed statement) → Statement �
         expression ← child(tree, payload, 1)
         let string op ← tag(tree, child(tree, payload, 2))
 
-        if op ≢ "inc" and op ≢ "dec" then throw variant Malformed { reason = "invalid inc-dec op", node = payload }
+        if op ∉ ["inc", "dec"] then throw variant Malformed { reason = "invalid inc-dec op", node = payload }
     }
     elif kind ≡ "guard" {
         for range 1 ‥ arity(tree, payload) let i {
@@ -874,7 +863,7 @@ fn decode_block(types.Tables tables, signed node) → Block ⇥ envelope.HirErro
     if ¬ nil(tree, breakable) {
         let string bkind ← tag(tree, breakable)
 
-        if bkind ≢ "do" and bkind ≢ "all" and bkind ≢ "batch" and bkind ≢ "device" and bkind ≢ "eligible" then throw variant Malformed { reason = "invalid breakable kind", node = breakable }
+        if bkind ∉ ["do", "all", "batch", "device", "eligible"] then throw variant Malformed { reason = "invalid breakable kind", node = breakable }
     }
 
     let signed end_node ← child(tree, node, 6)
@@ -899,27 +888,16 @@ fn referenced_def(types.Tables tables, signed node) → envelope.DefId ⇥ envel
 
 fn conversion_member_value(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
     let string raw ← signed_i128(tree, node)
-    let list<b8> bytes ↤ raw
-    mut signed start ← 0
-    mut bool negative ← false
-    let signed first ↤ bytes[0] ↦ u8
 
-    if first ≡ 43 or first ≡ 45 {
-        start ← 1
-        negative ← first ≡ 45
+    # signed_i128 guarantees digits with an optional sign; the conversion
+    # faults exactly on values outside the i64 range, which the old
+    # digit-count and magnitude comparison caught.
+    do {
+        let i64 ? ← raw ↦ i64
     }
-
-    for ∞ while start ≺ bytes.length() and (bytes[start] ↦ u8) ↦ signed ≡ 48 {
-        start ↑
+    catch err {
+        throw variant Malformed { reason = "conversion member value out of range", node = node }
     }
-
-    let signed digits ← bytes.length() - start
-    let string magnitude ↤ bytes[start ‥ bytes.length()] ⊥ ""
-    mut string limit ← "9223372036854775807"
-
-    if negative then limit ← "9223372036854775808"
-
-    if digits ≻ 19 or (digits ≡ 19 and magnitude ≻ limit) then throw variant Malformed { reason = "conversion member value out of range", node = node }
 }
 
 fn validate_conversion_route(types.Tables tables, signed node) → void ⇥ envelope.HirError {
@@ -936,7 +914,7 @@ fn validate_conversion_route(types.Tables tables, signed node) → void ⇥ enve
         let signed row ← child(tree, node, 1)
         let string row_kind ← tag(tree, child(tree, row, 0))
 
-        if row_kind ≢ "to-int" and row_kind ≢ "from-int" and row_kind ≢ "to-string" then throw variant Malformed { reason = "invalid conversion row", node = row }
+        if row_kind ∉ ["to-int", "from-int", "to-string"] then throw variant Malformed { reason = "invalid conversion row", node = row }
 
         shape(tree, row, row_kind, 1)
         let signed members ← child(tree, node, 2)
@@ -1022,7 +1000,7 @@ fn append_parameter(types.Tables tables, signed param_node, mut list<signed> chi
     validate_type_id(tables, child(tree, param_node, 3), "parameter type outside table")
     let string mode ← tag(tree, child(tree, param_node, 4))
 
-    if mode ≢ "owned" and mode ≢ "ref" and mode ≢ "mut" and mode ≢ "from" and mode ≢ "axis" then throw variant Malformed { reason = "invalid parameter mode", node = param_node }
+    if mode ∉ ["owned", "ref", "mut", "from", "axis"] then throw variant Malformed { reason = "invalid parameter mode", node = param_node }
 
     expect_bool(tree, child(tree, param_node, 5))
     expect_bool(tree, child(tree, param_node, 6))
@@ -1041,7 +1019,7 @@ fn append_guard(types.Tables tables, signed guard_node, mut list<signed> childre
     shape(tree, guard_node, "guard", 3)
     let string polarity ← tag(tree, child(tree, guard_node, 1))
 
-    if polarity ≢ "while" and polarity ≢ "until" then throw variant Malformed { reason = "invalid guard polarity", node = guard_node }
+    if polarity ∉ ["while", "until"] then throw variant Malformed { reason = "invalid guard polarity", node = guard_node }
 
     children.append(child(tree, guard_node, 2))
 }
@@ -1077,11 +1055,11 @@ fn append_object_field(types.Tables tables, signed node, mut list<signed> childr
     let signed key ← child(tree, node, 1)
     let string ktag ← tag(tree, child(tree, key, 0))
 
-    if ktag ≡ "ident" or ktag ≡ "string" {
+    if ktag ∈ ["ident", "string"] {
         shape(tree, key, ktag, 2)
         symbol_index(tables, child(tree, key, 1))
     }
-    elif ktag ≡ "computed" or ktag ≡ "spread" {
+    elif ktag ∈ ["computed", "spread"] {
         shape(tree, key, ktag, 2)
         children.append(child(tree, key, 1))
     }
@@ -1124,7 +1102,7 @@ fn decode_optional_chain_or_non_null(types.Tables tables, signed payload, string
 fn validate_range_kind(sexp.Tree tree, signed node) → string ⇥ envelope.HirError {
     let string kind ← tag(tree, node)
 
-    if kind ≢ "inclusive" and kind ≢ "exclusive" then throw variant Malformed { reason = "invalid range kind", node = node }
+    if kind ∉ ["inclusive", "exclusive"] then throw variant Malformed { reason = "invalid range kind", node = node }
 
     return kind
 }
@@ -1132,7 +1110,7 @@ fn validate_range_kind(sexp.Tree tree, signed node) → string ⇥ envelope.HirE
 fn validate_range_step_fact(sexp.Tree tree, signed node) → void ⇥ envelope.HirError {
     let string fact ← tag(tree, node)
 
-    if fact ≢ "absent" and fact ≢ "known-positive" and fact ≢ "known-nonpositive" and fact ≢ "unknown" then throw variant Malformed { reason = "invalid range step fact", node = node }
+    if fact ∉ ["absent", "known-positive", "known-nonpositive", "unknown"] then throw variant Malformed { reason = "invalid range step fact", node = node }
 }
 
 @ public
@@ -1173,7 +1151,7 @@ fn decode_expression(types.Tables tables, signed node) → Expression ⇥ envelo
         literal_value ← info.value
         literal_spelling ← info.spelling
     }
-    elif kind ≡ "empty" or kind ≡ "read-all" {
+    elif kind ∈ ["empty", "read-all"] {
         shape(tree, payload, kind, 1)
     }
     elif kind ≡ "embed" {
@@ -1229,15 +1207,15 @@ fn decode_expression(types.Tables tables, signed node) → Expression ⇥ envelo
         symbol_index(tables, field)
         detail ← string_atom(tree, field)
     }
-    elif kind ≡ "index" or kind ≡ "assign" or kind ≡ "copy-into" or kind ≡ "sink-into" {
+    elif kind ∈ ["index", "assign", "copy-into", "sink-into"] {
         shape(tree, payload, kind, 3)
         children.append(child(tree, payload, 1))
         children.append(child(tree, payload, 2))
     }
-    elif kind ≡ "optional-chain" or kind ≡ "non-null" {
+    elif kind ∈ ["optional-chain", "non-null"] {
         detail ← decode_optional_chain_or_non_null(tables, payload, kind, mut children)
     }
-    elif kind ≡ "block-expr" or kind ≡ "trap" {
+    elif kind ∈ ["block-expr", "trap"] {
         shape(tree, payload, kind, 2)
         blocks.append(child(tree, payload, 1))
     }
@@ -1316,7 +1294,7 @@ fn decode_expression(types.Tables tables, signed node) → Expression ⇥ envelo
         shape(tree, payload, kind, 13)
         detail ← tag(tree, child(tree, payload, 1))
 
-        if detail ≢ "from" and detail ≢ "ref" and detail ≢ "range" then throw variant Malformed { reason = "invalid iteration mode", node = payload }
+        if detail ∉ ["from", "ref", "range"] then throw variant Malformed { reason = "invalid iteration mode", node = payload }
 
         validate_bindings(tables, child(tree, payload, 2))
         validate_thread(tree, child(tree, payload, 3))
@@ -1440,7 +1418,7 @@ fn decode_expression(types.Tables tables, signed node) → Expression ⇥ envelo
             let signed elem ← child(tree, payload, i)
             let string etag ← tag(tree, child(tree, elem, 0))
 
-            if etag ≡ "element" or etag ≡ "spread" {
+            if etag ∈ ["element", "spread"] {
                 shape(tree, elem, etag, 2)
                 children.append(child(tree, elem, 1))
             }
@@ -1497,7 +1475,7 @@ fn decode_expression(types.Tables tables, signed node) → Expression ⇥ envelo
             children.append(child(tree, args, i))
         }
     }
-    elif kind ≡ "compile-time" or kind ≡ "panic" or kind ≡ "throw" or kind ≡ "legacy-suspend" or kind ≡ "return-await" or kind ≡ "await" or kind ≡ "yield" or kind ≡ "deref" {
+    elif kind ∈ ["compile-time", "panic", "throw", "legacy-suspend", "return-await", "await", "yield", "deref"] {
         shape(tree, payload, kind, 2)
         children.append(child(tree, payload, 1))
     }
@@ -1584,7 +1562,7 @@ fn decode_expression(types.Tables tables, signed node) → Expression ⇥ envelo
         shape(tree, payload, kind, 3)
         detail ← tag(tree, child(tree, payload, 1))
 
-        if detail ≢ "shared" and detail ≢ "mutable" then throw variant Malformed { reason = "invalid reference kind", node = payload }
+        if detail ∉ ["shared", "mutable"] then throw variant Malformed { reason = "invalid reference kind", node = payload }
 
         children.append(child(tree, payload, 2))
     }
@@ -1679,7 +1657,7 @@ fn decode_expression(types.Tables tables, signed node) → Expression ⇥ envelo
         validate_reduction_op(tables, child(tree, payload, 1))
         detail ← tag(tree, child(tree, payload, 2))
 
-        if detail ≢ "inclusive" and detail ≢ "exclusive" then throw variant Malformed { reason = "invalid scan total", node = payload }
+        if detail ∉ ["inclusive", "exclusive"] then throw variant Malformed { reason = "invalid scan total", node = payload }
 
         children.append(child(tree, payload, 3))
         validate_bindings(tables, child(tree, payload, 4))
@@ -1695,7 +1673,7 @@ fn decode_expression(types.Tables tables, signed node) → Expression ⇥ envelo
         validate_direction(tables, child(tree, payload, 1))
         detail ← tag(tree, child(tree, payload, 2))
 
-        if detail ≢ "values" and detail ≢ "keys" then throw variant Malformed { reason = "invalid sort source", node = payload }
+        if detail ∉ ["values", "keys"] then throw variant Malformed { reason = "invalid sort source", node = payload }
 
         children.append(child(tree, payload, 3))
         let signed bind ← child(tree, payload, 4)
@@ -1712,18 +1690,18 @@ fn decode_expression(types.Tables tables, signed node) → Expression ⇥ envelo
         shape(tree, payload, kind, 6)
         detail ← tag(tree, child(tree, payload, 1))
 
-        if detail ≢ "below" and detail ≢ "beloweq" and detail ≢ "above" and detail ≢ "aboveeq" then throw variant Malformed { reason = "invalid shaped comparison operator", node = payload }
+        if detail ∉ ["below", "beloweq", "above", "aboveeq"] then throw variant Malformed { reason = "invalid shaped comparison operator", node = payload }
 
         let string family ← tag(tree, child(tree, payload, 2))
 
-        if family ≢ "vector" and family ≢ "matrix" and family ≢ "tensor" then throw variant Malformed { reason = "invalid shaped comparison family", node = payload }
+        if family ∉ ["vector", "matrix", "tensor"] then throw variant Malformed { reason = "invalid shaped comparison family", node = payload }
 
         conversion_target ← validate_type_id(tables, child(tree, payload, 3), "shaped comparison type outside table")
         validate_index_id(tables, child(tree, payload, 4), "shaped comparison index outside table")
         let signed operands ← child(tree, payload, 5)
         let string broadcast ← tag(tree, child(tree, operands, 0))
 
-        if broadcast ≢ "shapes" and broadcast ≢ "shape_scalar" and broadcast ≢ "scalar_shape" then throw variant Malformed { reason = "invalid shaped comparison broadcast mode", node = operands }
+        if broadcast ∉ ["shapes", "shape_scalar", "scalar_shape"] then throw variant Malformed { reason = "invalid shaped comparison broadcast mode", node = operands }
 
         shape(tree, operands, broadcast, 3)
         children.append(child(tree, operands, 1))
@@ -1754,7 +1732,7 @@ fn decode_expression(types.Tables tables, signed node) → Expression ⇥ envelo
         shape(tree, payload, kind, 3)
         detail ← tag(tree, child(tree, payload, 1))
 
-        if detail ≢ "print" and detail ≢ "debug" and detail ≢ "warn" and detail ≢ "write" then throw variant Malformed { reason = "invalid output kind", node = payload }
+        if detail ∉ ["print", "debug", "warn", "write"] then throw variant Malformed { reason = "invalid output kind", node = payload }
 
         let signed args ← child(tree, payload, 2)
         shape(tree, args, "arguments", -1)
