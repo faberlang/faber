@@ -773,6 +773,19 @@ fn write_i32_const(mut ByteBuf buf, signed value) → void ⇥ BinaryError {
     write_i32_bits_leb(mut buf, value)
 }
 
+# With the base address already on the stack, materialize the signed LIR
+# offset before the access. The subsequent memarg must use offset zero:
+# WebAssembly's memarg addition does not wrap at 32 bits, but i32.add does.
+@ public
+fn write_wrapping_address_offset(mut ByteBuf buf, signed offset) → void ⇥ BinaryError {
+    require offset ≽ -2147483648 and offset ≼ 2147483647 throw bin_err("address-offset", "address offset § out of i32 range"(offset))
+
+    if offset ≡ 0 then return
+
+    write_i32_const(mut buf, offset)
+    write_byte(mut buf, OP_I32_ADD)
+}
+
 @ public
 fn write_i64_const(mut ByteBuf buf, signed value) → void {
     write_byte(mut buf, OP_I64_CONST)
@@ -1203,6 +1216,27 @@ describe "wasm32 packed binary encoder" {
         mut binary.ByteBuf bi64max ← binary.new_buf()
         binary.write_i64_leb(mut bi64max, 9223372036854775807)
         expect_bytes(bi64max.bytes, [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00])
+    }
+
+    test "wrapping memory address offsets use i32 addition" {
+        do {
+            mut binary.ByteBuf zero ← binary.new_buf()
+            binary.write_wrapping_address_offset(mut zero, 0)
+            assert zero.bytes.is_empty()
+            mut binary.ByteBuf negative ← binary.new_buf()
+            binary.write_wrapping_address_offset(mut negative, -1)
+            expect_bytes(negative.bytes, [0x41, 0x7F, 0x6A])
+            mut binary.ByteBuf carry ← binary.new_buf()
+            binary.write_wrapping_address_offset(mut carry, 1)
+            expect_bytes(carry.bytes, [0x41, 0x01, 0x6A])
+        }
+        catch err { assert false }
+        do {
+            mut binary.ByteBuf bad ← binary.new_buf()
+            binary.write_wrapping_address_offset(mut bad, 2147483648)
+            assert false
+        }
+        catch err { assert err.kind ≡ "address-offset" }
     }
 
     test "grouped locals, zero counts, memargs, globals, br_table, and multi-byte section lengths" {

@@ -1,0 +1,134 @@
++++ toml
+locale = "en"
+
++++ faber
+# Encodes one verified memory-plan operation. Stack operands are already
+# materialized: a load has its address on top; a store has address then value.
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_validate"
+import from "norma:isa/wasm_memory"
+import from "./binary"
+
+fn opcode(wasm_memory.MemoryOpKind kind, ir.ScalarTy ty) → signed {
+    if kind ≡ wasm_memory.MemoryOpKind.Load {
+        match ty {
+            case ir.ScalarTy.I8 then return binary.OP_I32_LOAD8_U
+            case ir.ScalarTy.I16 then return binary.OP_I32_LOAD16_U
+            case ir.ScalarTy.I32 then return binary.OP_I32_LOAD
+            case ir.ScalarTy.I64 then return binary.OP_I64_LOAD
+        }
+    }
+
+    match ty {
+        case ir.ScalarTy.I8 then return binary.OP_I32_STORE8
+        case ir.ScalarTy.I16 then return binary.OP_I32_STORE16
+        case ir.ScalarTy.I32 then return binary.OP_I32_STORE
+        case ir.ScalarTy.I64 then return binary.OP_I64_STORE
+    }
+}
+
+fn alignment_log2(signed alignment) → signed {
+    if alignment ≽ 8 then return 3
+
+    if alignment ≽ 4 then return 2
+
+    if alignment ≽ 2 then return 1
+
+    return 0
+}
+
+fn write_operation(mut binary.ByteBuf buf, wasm_memory.MemoryOpPlan op, signed scratch_local) → void ⇥ binary.BinaryError {
+    if op.kind ≡ wasm_memory.MemoryOpKind.Store and op.offset_bytes ≢ 0 {
+        require scratch_local ≽ 0 throw binary.BinaryError { kind ← "scratch-local", message ← "store requires a width-matched scratch local" }
+        binary.write_local_set(mut buf, scratch_local)
+    }
+
+    binary.write_wrapping_address_offset(mut buf, op.offset_bytes)
+
+    if op.kind ≡ wasm_memory.MemoryOpKind.Store and op.offset_bytes ≢ 0 {
+        binary.write_local_get(mut buf, scratch_local)
+    }
+
+    binary.write_byte(mut buf, opcode(op.kind, op.ty))
+    binary.write_memarg(mut buf, alignment_log2(op.align_bytes), 0)
+}
+
+# A proof is rechecked against the supplied function and stack proof before
+# use; operation correspondence does not establish LIR/SSA provenance.
+@ public
+fn encode_memory_ops(wasm_memory.VerifiedWasmMemoryPlan proof, stack_validate.VerifiedFuncStackPlan stack_proof, ir.Func func, profile.TargetProfile target, signed profile_revision, list<wasm_memory.MemoryOpPlan> ops, signed scratch_i32, signed scratch_i64) → list<list<b8>> ⇥ string {
+    require stack_validate.is_verified_func_plan_current(stack_proof, func, target, profile_revision) throw "stale stack proof"
+    require stack_validate.verify_func_stack_plan(stack_proof.plan, func, target, profile_revision).is_empty() throw "invalid stack proof"
+    require wasm_memory.is_verified_wasm_memory_plan_current(proof, stack_proof, func, target, profile_revision) throw "stale memory proof"
+    require wasm_memory.verify_wasm_memory_plan(proof.plan, stack_proof, func, target, profile_revision).is_empty() throw "invalid memory proof"
+    let map<signed, wasm_memory.WasmMemAccess> accesses ← wasm_memory.index_verified_accesses(proof)
+    mut list<list<b8>> chunks ← empty
+
+    for from ops let op {
+        require wasm_memory.verify_memory_op_plan(accesses, op).is_empty() throw "memory operation does not match proof"
+        mut binary.ByteBuf buf ← binary.new_buf()
+        let signed scratch ← when op.ty ≡ ir.ScalarTy.I64 then scratch_i64 else scratch_i32
+
+        do {
+            write_operation(mut buf, op, scratch)
+        }
+        catch err {
+            throw binary.format_binary_error(err)
+        }
+
+        chunks.append(buf.bytes)
+    }
+
+    return chunks
+}
+
++++ faber test
+import from "./memory_encode"
+import from "./binary"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_plan"
+import from "norma:isa/stack_validate"
+import from "norma:isa/validate"
+import from "norma:isa/wasm_memory"
+
+fn expect_bytes(list<b8> actual, list<signed> expected) → void {
+    assert actual.length() ≡ expected.length()
+
+    for from expected at [i] let value {
+        assert actual[i] ≡ binary.byte_of(value)
+    }
+}
+
+describe "verified wasm memory encoding" {
+    test "encodes loads and stores and rejects mismatched metadata" {
+        let ir.Origin orig ← ir.origin(2, 0, 0, 0)
+        let ir.Block block ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [] }, term_origin ← orig }
+        let ir.Func func ← ir.Func { id ← 2, name ← "f", revision ← 1, params ← [], rets ← [], entry_block ← 0, blocks ← [block] }
+        let profile.TargetProfile target ← profile.wasm32()
+        let wasm_memory.WasmMemoryConfig cfg ← wasm_memory.WasmMemoryConfig { initial_pages ← 1, max_pages ← 1, null_guard_bytes ← 0, data_base ← 0, data_limit ← 0, shadow_stack_base ← 0, shadow_stack_size ← 0, stack_pointer_global ← 0 }
+        let wasm_memory.WasmMemAccess load ← wasm_memory.WasmMemAccess { id ← 0, storage_access_id ← null, addr_class ← wasm_memory.AddrClass.LinearAddr32, narrow_check ← wasm_memory.NarrowCheck.Direct32, sample_addr ← 10, offset_bytes ← 1, width_bytes ← 1, align_bytes ← 1, is_store ← false, origin ← orig }
+        let wasm_memory.WasmMemAccess store ← wasm_memory.WasmMemAccess { id ← 1, is_store ← true } from load
+        let wasm_memory.WasmMemoryPlan plan ← wasm_memory.WasmMemoryPlan { module_name ← "m", graph_revision ← 1, profile_revision ← 1, target_id ← target.id, config ← cfg, data_segments ← [], shadow_frames ← [], accesses ← [load, store], storage_plan ← null }
+        let wasm_memory.MemoryOpPlan op ← wasm_memory.MemoryOpPlan { access_id ← 0, origin ← orig, kind ← wasm_memory.MemoryOpKind.Load, ty ← ir.ScalarTy.I8, address_val ← 0, value_val ← 1, offset_bytes ← 1, align_bytes ← 1 }
+
+        do {
+            let validate.VerifiedFunc vf ← validate.verify_func_proof(func)
+            let stack_plan.FuncStackPlan sp ← stack_plan.plan_func(vf, target, 1)
+            let stack_validate.VerifiedFuncStackPlan stack_proof ← stack_validate.verify_func_stack_plan_proof(sp, func, target, 1)
+            let wasm_memory.VerifiedWasmMemoryPlan proof ← wasm_memory.verify_wasm_memory_plan_proof(plan, stack_proof, func, target, 1)
+            let wasm_memory.MemoryOpPlan sop ← wasm_memory.MemoryOpPlan { access_id ← 1, kind ← wasm_memory.MemoryOpKind.Store } from op
+            let list<list<b8>> chunks ← memory_encode.encode_memory_ops(proof, stack_proof, func, target, 1, [op, sop], 3, 4)
+            expect_bytes(chunks[0], [0x41, 1, 0x6A, 0x2D, 0, 0])
+            expect_bytes(chunks[1], [0x21, 3, 0x41, 1, 0x6A, 0x20, 3, 0x3A, 0, 0])
+
+            do {
+                let list<list<b8>> ? ← memory_encode.encode_memory_ops(proof, stack_proof, func, target, 1, [wasm_memory.MemoryOpPlan { ty ← ir.ScalarTy.I32 } from op], 3, 4)
+                assert false
+            }
+            catch err { assert err ≡ "memory operation does not match proof" }
+        }
+        catch err { assert false }
+    }
+}

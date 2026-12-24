@@ -213,6 +213,66 @@ class VerifiedWasmMemoryPlan {
     let signed verified_max_bytes
 }
 
+# This binding checks metadata against a verified sampled access. It does not
+# prove SSA provenance or establish runtime bounds, alignment, or permissions.
+@ public
+enum MemoryOpKind {
+    Load,
+    Store
+}
+
+@ public
+class MemoryOpPlan {
+    let signed access_id
+    let ir.Origin origin
+    let MemoryOpKind kind
+    let ir.ScalarTy ty
+    let signed address_val
+    let signed value_val
+    let signed offset_bytes
+    let signed align_bytes
+}
+
+@ public
+fn verify_memory_op_plan(map<signed, WasmMemAccess> accesses, MemoryOpPlan op) → list<WasmMemError> {
+    mut list<WasmMemError> errors ← empty
+    let WasmMemAccess ∪ none acc ← accesses.get(op.access_id)
+
+    if acc ⊨ none {
+        emit(mut errors, WasmMemErrorKind.InvalidConfig, op.origin.lir_func, op.access_id, op.origin, "memory operation references unknown access")
+        return errors
+    }
+
+    if op.origin.lir_func ≢ acc.origin.lir_func or op.origin.lir_block ≢ acc.origin.lir_block or op.origin.lir_inst ≢ acc.origin.lir_inst or op.origin.derived_step ≢ acc.origin.derived_step {
+        emit(mut errors, WasmMemErrorKind.MissingOrigin, op.origin.lir_func, op.access_id, op.origin, "memory operation origin differs from access")
+    }
+
+    if op.address_val ≺ 0 or op.value_val ≺ 0 {
+        emit(mut errors, WasmMemErrorKind.InvalidConfig, op.origin.lir_func, op.access_id, op.origin, "invalid memory operation identity")
+    }
+
+    if (op.kind ≡ MemoryOpKind.Store) ≢ acc.is_store or ir.scalar_ty_bytes(op.ty) ≢ acc.width_bytes or op.offset_bytes ≢ acc.offset_bytes or op.align_bytes ≢ acc.align_bytes {
+        emit(mut errors, WasmMemErrorKind.StorageViolation, op.origin.lir_func, op.access_id, op.origin, "memory operation metadata differs from access")
+    }
+
+    if op.align_bytes ≻ ir.scalar_ty_bytes(op.ty) {
+        emit(mut errors, WasmMemErrorKind.InvalidAlignment, op.origin.lir_func, op.access_id, op.origin, "memory operation alignment exceeds its width")
+    }
+
+    return errors
+}
+
+@ public
+fn index_verified_accesses(VerifiedWasmMemoryPlan proof) → map<signed, WasmMemAccess> {
+    mut map<signed, WasmMemAccess> accesses ← empty
+
+    for from proof.plan.accesses let acc {
+        accesses[acc.id] ← acc
+    }
+
+    return accesses
+}
+
 @ public
 fn addr_class_name(AddrClass cls) → string {
     match cls {
@@ -290,9 +350,7 @@ fn spans_overlap(signed a_start, signed a_end, signed b_start, signed b_end) →
 }
 
 fn safe_init_bytes(WasmMemoryConfig cfg) → signed {
-    if cfg.initial_pages ∉ 0 … MAX_WASM32_PAGES {
-        return -1
-    }
+    if cfg.initial_pages ∉ 0 … MAX_WASM32_PAGES then return -1
 
     return cfg.initial_pages * WASM_PAGE_BYTES
 }
@@ -676,8 +734,8 @@ fn check_access_storage_link(signed func_id, WasmMemAccess acc, bool has_storage
 }
 
 fn check_access_span(signed func_id, WasmMemAccess acc, WasmMemoryConfig cfg, signed init_bytes, list<WasmDataSegment> valid_segs, mut list<WasmMemError> errors) → void {
-    if acc.offset_bytes ≺ 0 {
-        emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, acc.id, acc.origin, "access offset cannot be negative, got §"(acc.offset_bytes))
+    if acc.offset_bytes ≺ -2147483648 or acc.offset_bytes ≻ 2147483647 {
+        emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, acc.id, acc.origin, "access offset must fit signed i32, got §"(acc.offset_bytes))
         return
     }
 
@@ -685,12 +743,9 @@ fn check_access_span(signed func_id, WasmMemAccess acc, WasmMemoryConfig cfg, si
         return
     }
 
-    if ¬ span_fits(acc.sample_addr, acc.offset_bytes, init_bytes) {
-        emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, acc.id, acc.origin, "access address §{addr} + offset §{off} overflows memory limit §{mem}"(addr: acc.sample_addr, off: acc.offset_bytes, mem: init_bytes))
-        return
-    }
-
-    let signed eff ← acc.sample_addr + acc.offset_bytes
+    # WHY: The LIR oracle wraps the effective address to 32 bits before the
+    # access, while the accessed byte span itself must still fit memory.
+    let signed eff ← (acc.sample_addr + acc.offset_bytes + WASM32_MAX_BYTES) % WASM32_MAX_BYTES
 
     if ¬ span_fits(eff, acc.width_bytes, init_bytes) {
         emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, acc.id, acc.origin, "access [§{eff}+§{w}] exceeds wasm32 memory limit §{mem}"(eff: eff, w: acc.width_bytes, mem: init_bytes))
