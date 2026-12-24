@@ -132,38 +132,35 @@ fn parse_extensions(list<b8> data, signed start, signed end) → void ⇥ string
 
         i ← skip_bws(data, i + 1, end)
 
-        if i ≽ end or ¬ is_tchar(byte_at(data, i)) then throw "norma:http/chunked.decode: illegal extension"
-
-        i ↑
-
-        for ∞ while i ≺ end and is_tchar(byte_at(data, i)) {
-            i ↑
-        }
-
-        i ← skip_bws(data, i, end)
+        i ← skip_bws(data, parse_extension_token(data, i, end), end)
 
         if i ≺ end and byte_at(data, i) ≡ 61 {
             i ← skip_bws(data, i + 1, end)
-
-            if i ≽ end then throw "norma:http/chunked.decode: illegal extension"
-
-            if byte_at(data, i) ≡ 34 {
-                i ← parse_quoted(data, i + 1, end)
-            }
-            elif is_tchar(byte_at(data, i)) {
-                i ↑
-
-                for ∞ while i ≺ end and is_tchar(byte_at(data, i)) {
-                    i ↑
-                }
-            }
-            else {
-                throw "norma:http/chunked.decode: illegal extension"
-            }
-
-            i ← skip_bws(data, i, end)
+            i ← skip_bws(data, parse_extension_value(data, i, end), end)
         }
     }
+}
+
+fn parse_extension_token(list<b8> data, signed start, signed end) → signed ⇥ string {
+    if start ≽ end or ¬ is_tchar(byte_at(data, start)) {
+        throw "norma:http/chunked.decode: illegal extension"
+    }
+
+    mut signed i ← start + 1
+
+    for ∞ while i ≺ end and is_tchar(byte_at(data, i)) {
+        i ↑
+    }
+
+    return i
+}
+
+fn parse_extension_value(list<b8> data, signed start, signed end) → signed ⇥ string {
+    if start ≽ end then throw "norma:http/chunked.decode: illegal extension"
+
+    if byte_at(data, start) ≡ 34 then return parse_quoted(data, start + 1, end)
+
+    return parse_extension_token(data, start, end)
 }
 
 fn parse_quoted(list<b8> data, signed start, signed end) → signed ⇥ string {
@@ -322,6 +319,14 @@ describe "chunked" {
     test "parse quoted extension" {
         let list<b8> got ← must_decode(|35 3b 78 3d 22 61 5c 22 62 22 0d 0a 68 65 6c 6c 6f 0d 0a 30 0d 0a 0d 0a|)
         assert bytes_eq(got, |68 65 6c 6c 6f|)
+    }
+
+    test "parse multiple extensions at line boundaries" {
+        let list<b8> got ← must_decode("1 ; a = token ; b = \"x;y\" ; c \t\r\nz\r\n0;end=\"\"\r\n\r\n" ↦ list<b8>)
+        assert bytes_eq(got, |7a|)
+        assert decode_msg("0;name=@\r\n\r\n" ↦ list<b8>) ≡ "norma:http/chunked.decode: illegal extension"
+        assert decode_msg("0;name=\"x\\\r\n\r\n" ↦ list<b8>) ≡ "norma:http/chunked.decode: illegal extension"
+        assert decode_msg("0;name=value next\r\n\r\n" ↦ list<b8>) ≡ "norma:http/chunked.decode: illegal extension"
     }
 
     test "parse trailers after last-chunk" {
