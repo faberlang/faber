@@ -99,7 +99,8 @@ enum CopyErrorKind {
     MissingScratch,
     InvalidLocation,
     ModelLocationMismatch,
-    SemanticMismatch
+    SemanticMismatch,
+    UnexpectedLocation
 }
 
 @ public
@@ -138,6 +139,7 @@ fn copy_error_kind_name(CopyErrorKind kind) → string {
         case CopyErrorKind.InvalidLocation then return "invalid-location"
         case CopyErrorKind.ModelLocationMismatch then return "model-location-mismatch"
         case CopyErrorKind.SemanticMismatch then return "semantic-mismatch"
+        case CopyErrorKind.UnexpectedLocation then return "unexpected-location"
     }
 }
 
@@ -405,6 +407,28 @@ fn verify_edge_copy_plan(EdgeCopyPlan plan, list<ParallelCopy> transfers, profil
 
     for from plan.steps let step {
         validate_plan_step(plan.edge_id, step, plan.scratch, p, mut errors)
+        mut bool source_allowed ← false
+        mut bool destination_allowed ← false
+        let Location ∪ none scratch ← plan.scratch
+
+        if scratch ⊭ none {
+            source_allowed ← loc_slot_eq(step.src, scratch)
+            destination_allowed ← loc_slot_eq(step.dst, scratch)
+        }
+
+        for from transfers let t {
+            if loc_slot_eq(step.src, t.src) then source_allowed ← true
+
+            if loc_slot_eq(step.dst, t.dst) then destination_allowed ← true
+        }
+
+        if ¬ source_allowed {
+            errors.append(make_error(CopyErrorKind.UnexpectedLocation, plan.edge_id, step.origin, "unexpected step source §"(format_loc(step.src))))
+        }
+
+        if ¬ destination_allowed {
+            errors.append(make_error(CopyErrorKind.UnexpectedLocation, plan.edge_id, step.origin, "unexpected step destination §"(format_loc(step.dst))))
+        }
     }
 
     if ¬ errors.is_empty() then return errors
