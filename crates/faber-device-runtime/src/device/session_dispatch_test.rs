@@ -24,6 +24,8 @@ mod empty_encoding_test;
 mod empty_grouped_test;
 #[path = "session_dispatch_empty_shared_gemv_test.rs"]
 mod empty_shared_gemv_test;
+#[path = "session_dispatch_lifecycle_test.rs"]
+mod lifecycle_test;
 
 const KA: MirFunctionId = MirFunctionId(1);
 const KB: MirFunctionId = MirFunctionId(2);
