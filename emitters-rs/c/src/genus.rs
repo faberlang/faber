@@ -27,7 +27,7 @@ use crate::expr::{Operand, Value};
 use crate::helpers::{Helper, ListOp};
 use crate::names::Namer;
 use crate::ty::{Elem, Inner, Ty, classify, returns};
-use handroll::FxHashSet;
+use handroll::{FxHashMap, FxHashSet};
 use radix_codegen_shared::CodegenError;
 use radix_hir::{DefId, HirExpression, HirStruct};
 use radix_lexer::Symbol;
@@ -867,12 +867,16 @@ impl Emitter<'_> {
             self.support.need(Helper::Arena);
             format!("{c_name} *{target} = faber_alloc(faber_a, sizeof *{target}); ")
         };
+        let mut field_index = FxHashMap::default();
+        for field in &fields {
+            field_index.entry(field.name.as_str()).or_insert(field);
+        }
         let mut effect = false;
         let mut assigned = FxHashSet::default();
         for (symbol, value) in given {
-            let name = self.names.resolve_symbol(*symbol).to_owned();
+            let name = self.names.resolve_symbol(*symbol);
             let value: &HirExpression = value;
-            let Some(field) = fields.iter().find(|field| field.name == name) else {
+            let Some(field) = field_index.get(name) else {
                 return Err(unsupported(
                     "construction of a field the genus does not declare",
                 ));
@@ -880,10 +884,10 @@ impl Emitter<'_> {
             let operand = self.field_value(value, field.ty)?;
             effect |= operand.effect;
             write!(body, "{target}->{} = {}; ", field.c_name, operand.text).ok();
-            assigned.insert(name);
+            assigned.insert(field.name.as_str());
         }
         for field in &fields {
-            if assigned.contains(&field.name) {
+            if assigned.contains(field.name.as_str()) {
                 continue;
             }
             if base.is_some() {
@@ -903,7 +907,9 @@ impl Emitter<'_> {
         }
         if let Some(base) = base {
             let base_operand = self.expr(base)?;
-            let has_omissions = fields.iter().any(|field| !assigned.contains(&field.name));
+            let has_omissions = fields
+                .iter()
+                .any(|field| !assigned.contains(field.name.as_str()));
             effect |= base_operand.effect;
             if !has_omissions {
                 write!(body, "(void)({}); ", base_operand.text).ok();
@@ -916,7 +922,7 @@ impl Emitter<'_> {
                 let mut assignments = String::new();
                 let mut sizes = String::new();
                 for field in &fields {
-                    if assigned.contains(&field.name) {
+                    if assigned.contains(field.name.as_str()) {
                         continue;
                     }
                     let lhs = format!("{target}->{}", field.c_name);
@@ -953,7 +959,7 @@ impl Emitter<'_> {
                 let copies_before = self.copies.len();
                 let mut assignments = String::new();
                 for field in &fields {
-                    if assigned.contains(&field.name) {
+                    if assigned.contains(field.name.as_str()) {
                         continue;
                     }
                     let read = format!("{base_target}->{}", field.c_name);
@@ -1450,3 +1456,7 @@ impl Emitter<'_> {
         self.show(&operand)
     }
 }
+
+#[cfg(test)]
+#[path = "genus_construct_test.rs"]
+mod genus_construct_test;
