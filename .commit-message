@@ -1,3 +1,1 @@
-Simplify HIR numeric width and literal decoding
-
-Extract focused validators while preserving wire decoding behavior.
+Refactor HIR envelope type validation
