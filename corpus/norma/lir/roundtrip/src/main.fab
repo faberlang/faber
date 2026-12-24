@@ -232,6 +232,10 @@ main {
     (fn fn1 "leaf" (sig (cc c) (params i32) (rets i32))
       (block bb0 (params (v0 i32)) (ret v0)))))»(ht, hf, hn, hn, hn, hn, hn)
     let program.Program p ← assert_decodes_valid(full)
+    let string call_bytes ← lir.encode_compact(p)
+    assert call_bytes.contains("(call fn1 v2)")
+    assert call_bytes.contains("(call.import imp0 v93)")
+    assert call_bytes.contains("(call.indirect (sig (cc c) (params i32) (rets i32)) v93 v98)")
     assert p.data.length() ≡ 2
     assert p.imports.length() ≡ 1
     assert p.entries.length() ≡ 3
@@ -249,6 +253,17 @@ main {
     assert program.find_block(f0, 99) ≡ null
 
     # 4. Envelope accepts reordered sections and omitted (functions).
+    do {
+        let string escaped ← «(lir (schema 1) (name "a\n\r\t\\\"\x01\x7fé漢😀"))»
+        let program.Program escaped_prog ← lir.decode(escaped)
+        assert lir.encode_compact(escaped_prog).contains(«(name "a\n\r\t\\\"\x01\x7fé漢😀")»)
+        let program.Program empty_prog ← lir.decode(«(lir (schema 1) (name ""))»)
+        assert lir.encode_compact(empty_prog).contains(«(name "")»)
+    }
+    catch err {
+        panic "escaped name roundtrip failed"
+    }
+
     assert_decodes_valid(«(lir (schema 1) (name "empty"))»)
     assert_decodes_valid(«(lir (schema 1) (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (ret)))) (name "reordered"))»)
 
