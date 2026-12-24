@@ -3326,379 +3326,437 @@ fn kernel_report_rows(sexp.Tree tree, signed rep, bool folded) → void ⇥ wire
     kernel_body_rows(tree, rep, 4, folded)
 }
 
+fn structural_statement_value(sexp.Tree tree, signed kind, string tag) → void ⇥ wire.WireError {
+    wire.expect_arity(tree, kind, 2)
+    let signed value ← wire.child(tree, kind, 1)
+
+    if tag ≡ "local-statement" {
+        wire.expect_tag(tree, value, "local")
+    }
+    elif (tag ≢ "return" and tag ≢ "return-thread") or ¬ is_nil(tree, value) {
+        wire.expect_tag(tree, value, "expression")
+        wire.expect_arity(tree, value, 5)
+    }
+}
+
+fn structural_statement(sexp.Tree tree, signed statements, signed i, bool folded) → void ⇥ wire.WireError {
+    let signed statement ← wire.child(tree, statements, i)
+    wire.integer(tree, wire.child(tree, statement, 1), false)
+    tagged_span(tree, statement, 2, folded)
+    let signed kind ← wire.child(tree, statement, 3)
+    let string tag ← wire.symbol(tree, wire.child(tree, kind, 0))
+
+    if tag ≡ "local-statement" or tag ≡ "expr" or tag ≡ "return" or tag ≡ "return-thread" or tag ≡ "reduce-next" {
+        structural_statement_value(tree, kind, tag)
+    }
+    elif tag ≡ "reduce-stop" or tag ≡ "unsupported-reduce-stop" or tag ≡ "break" or tag ≡ "continue" or tag ≡ "pass" {
+        wire.expect_arity(tree, kind, 1)
+    }
+    elif tag ≡ "inc-dec" {
+        wire.expect_arity(tree, kind, 3)
+    }
+    elif tag ≡ "guard" {
+        rows(tree, statement, 3, "clause", 4)
+    }
+    else {
+        throw variant Invalid { reason = "invalid statement kind", node = kind }
+    }
+}
+
+fn structural_entry_tail(sexp.Tree tree, signed entry, bool folded) → void ⇥ wire.WireError {
+    let signed result ← wire.child(tree, entry, 2)
+
+    if ¬ is_nil(tree, result) {
+        wire.expect_tag(tree, result, "expression")
+        wire.expect_arity(tree, result, 5)
+    }
+
+    tagged_span(tree, entry, 3, folded)
+    tagged(tree, entry, 4, "discipline", 4)
+    let signed discipline ← wire.child(tree, entry, 4)
+
+    for range 1 ‥ 4 let i {
+        cli_bool(tree, wire.child(tree, discipline, i))
+    }
+
+    let signed breakable ← wire.child(tree, entry, 5)
+
+    if ¬ is_nil(tree, breakable) {
+        let string kind ← wire.symbol(tree, breakable)
+
+        if kind ≢ "do" and kind ≢ "all" and kind ≢ "batch" and kind ≢ "device" and kind ≢ "eligible" {
+            throw variant Invalid { reason = "invalid breakable kind", node = breakable }
+        }
+    }
+
+    let signed block_end ← wire.child(tree, entry, 6)
+
+    if ¬ is_nil(tree, block_end) {
+        wire.expect_tag(tree, block_end, "end")
+        wire.expect_arity(tree, block_end, 3)
+        wire.integer(tree, wire.child(tree, block_end, 1), false)
+        tagged_span(tree, block_end, 2, folded)
+    }
+}
+
+fn structural_entry(sexp.Tree tree, signed entry, bool folded) → void ⇥ wire.WireError {
+    if ¬ is_nil(tree, entry) {
+        wire.expect_tag(tree, entry, "block")
+        wire.expect_arity(tree, entry, 7)
+        tagged(tree, entry, 1, "statements", -1)
+        rows(tree, entry, 1, "statement", 4)
+        let signed statements ← wire.child(tree, entry, 1)
+
+        for range 1 ‥ wire.arity(tree, statements) let i {
+            structural_statement(tree, statements, i, folded)
+        }
+
+        structural_entry_tail(tree, entry, folded)
+    }
+}
+
+fn structural_source(sexp.Tree tree, signed root, signed off, bool folded) → void ⇥ wire.WireError {
+    tagged(tree, root, 2 + off, "source", 3)
+    let signed source ← wire.child(tree, root, 2 + off)
+    wire.string_atom(tree, wire.child(tree, source, 1))
+    wire.string_atom(tree, wire.child(tree, source, 2))
+    tagged(tree, root, 3 + off, "interner", -1)
+    let signed interner ← wire.child(tree, root, 3 + off)
+
+    for range 1 ‥ wire.arity(tree, interner) let i {
+        wire.string_atom(tree, wire.child(tree, interner, i))
+    }
+
+    validate_type_table(tree, wire.child(tree, root, 4 + off))
+
+    tagged(tree, root, 5 + off, "resolved-generic-calls", -1)
+    rows(tree, root, 5 + off, "call", 5)
+    generic_calls(tree, root, folded, off)
+    tagged(tree, root, 6 + off, "tensor-edge-policies", 11)
+    let signed edges ← wire.child(tree, root, 6 + off)
+    tagged(tree, edges, 1, "calls", -1)
+    tagged(tree, edges, 2, "shifted-expressions", -1)
+    tagged(tree, edges, 3, "shifted-view-expressions", -1)
+    tagged(tree, edges, 4, "shifted-bindings", -1)
+    tagged(tree, edges, 5, "shifted-view-bindings", -1)
+    tagged(tree, edges, 6, "checked-call-contexts", -1)
+    tagged(tree, edges, 7, "function-requirements", -1)
+    tagged(tree, edges, 8, "provider-impls", -1)
+    tagged(tree, edges, 9, "ordering-comparisons", -1)
+    tagged(tree, edges, 10, "word-routes", -1)
+    rows(tree, edges, 1, "call", 3)
+    integer_rows(tree, edges, 2)
+    definition_rows(tree, edges, 4)
+    rows(tree, edges, 3, "view", 3)
+    rows(tree, edges, 5, "view", 3)
+    rows(tree, edges, 6, "context-at", 3)
+    rows(tree, edges, 7, "function", 3)
+    rows(tree, edges, 8, "provider", 5)
+    rows(tree, edges, 9, "comparison", 3)
+    rows(tree, edges, 10, "route", 4)
+    edge_rows(tree, edges)
+    shape_obligations(tree, root, 7 + off, folded)
+    tagged(tree, root, 8 + off, "provenance", -1)
+    rows(tree, root, 8 + off, "function", 5)
+    provenance_rows(tree, root, off)
+}
+
+fn structural_kernels(sexp.Tree tree, signed root, signed off, bool folded, bool canonical) → void ⇥ wire.WireError {
+    tagged(tree, root, 9 + off, "kernel-requirements", -1)
+    rows(tree, root, 9 + off, "kernel", 5)
+    let signed kernels ← wire.child(tree, root, 9 + off)
+
+    for range 1 ‥ wire.arity(tree, kernels) let i {
+        let signed kernel ← wire.child(tree, kernels, i)
+        def_shape(tree, wire.child(tree, kernel, 1))
+        wire.string_atom(tree, wire.child(tree, kernel, 2))
+        let signed body_node ← wire.child(tree, kernel, 3)
+        let string body_tag ← wire.symbol(tree, wire.child(tree, body_node, 0))
+
+        if body_tag ≡ "facts" {
+            kernel_facts_rows(tree, body_node, folded)
+        }
+        elif body_tag ≡ "reports" {
+            if canonical then throw variant Invalid { reason = "canonical HIR format 1 rejects legacy per-target kernel reports", node = body_node }
+
+            rows(tree, kernel, 3, "report", 9)
+
+            for range 1 ‥ wire.arity(tree, body_node) let j {
+                kernel_report_rows(tree, wire.child(tree, body_node, j), folded)
+            }
+        }
+        else {
+            throw variant Invalid { reason = "expected facts or reports node", node = body_node }
+        }
+
+        tagged(tree, kernel, 4, "carried", -1)
+        integer_rows(tree, kernel, 4)
+    }
+}
+
+fn structural_module(sexp.Tree tree, signed root, signed off, bool folded) → void ⇥ wire.WireError {
+    tagged(tree, root, 10 + off, "discard-exprs", -1)
+    integer_rows(tree, root, 10 + off)
+    tagged(tree, root, 11 + off, "module", 6)
+    let signed module ← wire.child(tree, root, 11 + off)
+    tagged(tree, module, 1, "items", -1)
+    tagged(tree, module, 3, "annotations", -1)
+    module_rows(tree, module, folded)
+    let signed entry ← wire.child(tree, module, 2)
+
+    structural_entry(tree, entry, folded)
+
+    optional_text(tree, wire.child(tree, module, 4))
+    cli_bool(tree, wire.child(tree, module, 5))
+}
+
+fn structural_presentation(sexp.Tree tree, signed root, signed off, bool folded) → void ⇥ wire.WireError {
+    tagged(tree, root, 12 + off, "presentation", 9)
+    let signed presentation ← wire.child(tree, root, 12 + off)
+    tagged(tree, presentation, 1, "trivia", 7)
+    let signed trivia ← wire.child(tree, presentation, 1)
+    tagged(tree, trivia, 1, "owners", -1)
+    tagged(tree, trivia, 2, "attachments", -1)
+    tagged(tree, trivia, 3, "block-ends", -1)
+    tagged(tree, trivia, 4, "program-end", 3)
+    rows(tree, trivia, 1, "owner", 4)
+    rows(tree, trivia, 2, "attachment", 3)
+    rows(tree, trivia, 3, "block-end", 3)
+    trivia_rows(tree, trivia, folded)
+    let signed entry_form ← wire.child(tree, trivia, 5)
+    let sexp.SexpNode entry_node ← wire.node(tree, entry_form)
+
+    match entry_node {
+        case Symbol let name {
+            if name ≢ "implicit" then throw variant Invalid { reason = "invalid entry form", node = entry_form }
+        }
+        case _ {
+            wire.expect_tag(tree, entry_form, "explicit")
+            wire.expect_arity(tree, entry_form, 2)
+            let signed anchor ← wire.child(tree, entry_form, 1)
+
+            if ¬ is_nil(tree, anchor) {
+                wire.integer(tree, anchor, false)
+            }
+        }
+    }
+
+    let signed region ← wire.child(tree, trivia, 6)
+
+    if ¬ is_nil(tree, region) {
+        wire.expect_tag(tree, region, "region")
+        wire.expect_arity(tree, region, 5)
+        wire.string_atom(tree, wire.child(tree, region, 1))
+        tagged_span(tree, region, 2, folded)
+        let signed anchor ← wire.child(tree, region, 3)
+
+        if ¬ is_nil(tree, anchor) {
+            wire.integer(tree, anchor, false)
+        }
+
+        text_list(tree, wire.child(tree, region, 4), "doc")
+    }
+
+    tagged(tree, presentation, 2, "exprs", 3)
+    tagged(tree, presentation, 3, "loops", 5)
+    tagged(tree, presentation, 4, "bindings", 4)
+    tagged(tree, presentation, 5, "decls", 4)
+    tagged(tree, presentation, 6, "authored-types", -1)
+    tagged(tree, presentation, 7, "reduction-preludes", -1)
+    tagged(tree, presentation, 8, "test-hooks", -1)
+    let signed exprs ← wire.child(tree, presentation, 2)
+    tagged(tree, exprs, 1, "marks", -1)
+    tagged(tree, exprs, 2, "payloads", -1)
+    rows(tree, exprs, 1, "mark", 3)
+    presentation_marks(tree, exprs)
+    presentation_payloads(tree, exprs)
+    let signed loops ← wire.child(tree, presentation, 3)
+    tagged(tree, loops, 1, "conv-binders", -1)
+    tagged(tree, loops, 2, "axis-sugar", -1)
+    tagged(tree, loops, 3, "scan-conversions", -1)
+    tagged(tree, loops, 4, "range-coords", -1)
+    rows(tree, loops, 1, "conv-binder", 4)
+    rows(tree, loops, 2, "axis-sugar", 4)
+    rows(tree, loops, 3, "scan-conversion", 3)
+    rows(tree, loops, 4, "range-coord", 5)
+    presentation_loops(tree, loops)
+    let signed bindings ← wire.child(tree, presentation, 4)
+    tagged(tree, bindings, 1, "discards", -1)
+    tagged(tree, bindings, 2, "destructures", -1)
+    tagged(tree, bindings, 3, "modifiers", -1)
+    rows(tree, bindings, 1, "discard", 5)
+    rows(tree, bindings, 2, "destructure", 6)
+    rows(tree, bindings, 3, "modifier", 3)
+    presentation_bindings(tree, bindings)
+    let signed decls ← wire.child(tree, presentation, 5)
+    tagged(tree, decls, 1, "dmarks", -1)
+    tagged(tree, decls, 2, "ordered-enums", -1)
+    tagged(tree, decls, 3, "variant-paths", -1)
+    rows(tree, decls, 1, "dmark", 3)
+    rows(tree, decls, 2, "ordered-enum", 3)
+    rows(tree, decls, 3, "variant-path", 3)
+    rows(tree, presentation, 6, "authored", 3)
+    rows(tree, presentation, 7, "prelude", 3)
+    rows(tree, presentation, 8, "hook", 6)
+    presentation_decls(tree, decls, presentation, folded)
+}
+
+fn structural_resolver(sexp.Tree tree, signed root, signed off, bool folded, bool canonical) → void ⇥ wire.WireError {
+    tagged(tree, root, 14 + off, "resolver", 9)
+    let signed resolver ← wire.child(tree, root, 14 + off)
+    tagged(tree, resolver, 1, "namespace-exports", -1)
+    tagged(tree, resolver, 2, "file-interfaces", -1)
+    tagged(tree, resolver, 3, "symbols", -1)
+    tagged(tree, resolver, 4, "imported-nominal-types", -1)
+    tagged(tree, resolver, 5, "ambiguous-nominal-types", -1)
+    tagged(tree, resolver, 6, "conversions", -1)
+    tagged(tree, resolver, 7, "module-bindings", -1)
+    tagged(tree, resolver, 8, "shader-roles", -1)
+    rows(tree, resolver, 1, "row", 3)
+    rows(tree, resolver, 2, "row", 3)
+    text_list(tree, wire.child(tree, resolver, 3), "symbols")
+    rows(tree, resolver, 4, "row", 4)
+    rows(tree, resolver, 5, "row", 3)
+    rows(tree, resolver, 6, "conv", 6)
+    rows(tree, resolver, 7, "row", 3)
+    rows(tree, resolver, 8, "row", 3)
+    resolver_rows(tree, resolver, folded)
+    tagged(tree, root, 15 + off, "libraries", 5)
+    let signed libraries ← wire.child(tree, root, 15 + off)
+    tagged(tree, libraries, 1, "bindings", -1)
+    tagged(tree, libraries, 2, "items", -1)
+    tagged(tree, libraries, 3, "exports", -1)
+    tagged(tree, libraries, 4, "reexports", -1)
+
+    if canonical {
+        rows(tree, libraries, 1, "binding", 4)
+        rows(tree, libraries, 2, "item", 8)
+    }
+    else {
+        rows(tree, libraries, 1, "binding", 6)
+        rows(tree, libraries, 2, "item", 10)
+    }
+
+    rows(tree, libraries, 3, "export", 3)
+    rows(tree, libraries, 4, "reexport", 4)
+    library_rows(tree, libraries, canonical)
+}
+
+fn structural_facts(sexp.Tree tree, signed root, signed off, bool folded) → void ⇥ wire.WireError {
+    tagged(tree, root, 16 + off, "function-facts", 3)
+    let signed facts ← wire.child(tree, root, 16 + off)
+    tagged(tree, facts, 1, "entries", -1)
+    rows(tree, facts, 1, "entry", 3)
+    fact_table(tree, facts)
+    tagged(tree, root, 17 + off, "resolved-uses", -1)
+    rows(tree, root, 17 + off, "use", 5)
+    resolved_uses(tree, root, off)
+    tagged(tree, root, 18 + off, "lanes", -1)
+    rows(tree, root, 18 + off, "lane", 4)
+    lane_rows(tree, root, off)
+    tagged(tree, root, 19 + off, "gpu-builtins", -1)
+    rows(tree, root, 19 + off, "builtin", 3)
+    gpu_builtin_rows(tree, root, off)
+    tagged(tree, root, 20 + off, "providers", -1)
+    rows(tree, root, 20 + off, "provider", 3)
+    provider_rows(tree, wire.child(tree, root, 20 + off), folded)
+    tagged(tree, root, 21 + off, "contract-roles", 6)
+    let signed roles ← wire.child(tree, root, 21 + off)
+    tagged(tree, roles, 1, "ordering", 2)
+    tagged(tree, roles, 2, "ordering-bindings", -1)
+    tagged(tree, roles, 3, "closing", 2)
+    tagged(tree, roles, 4, "sinking", 2)
+    tagged(tree, roles, 5, "sinking-bindings", -1)
+    optional_def(tree, wire.child(tree, wire.child(tree, roles, 1), 1))
+    optional_def(tree, wire.child(tree, wire.child(tree, roles, 3), 1))
+    optional_def(tree, wire.child(tree, wire.child(tree, roles, 4), 1))
+    definition_rows(tree, roles, 2)
+    definition_rows(tree, roles, 5)
+    tagged(tree, root, 22 + off, "kernel-eligibility", -1)
+    rows(tree, root, 22 + off, "elig", 5)
+    kernel_eligibility_rows(tree, root, folded, off)
+    tagged(tree, root, 23 + off, "display-tokens", 5)
+    let signed tokens ← wire.child(tree, root, 23 + off)
+
+    for range 1 ‥ 5 let i {
+        wire.string_atom(tree, wire.child(tree, tokens, i))
+    }
+}
+
+fn structural_tail(sexp.Tree tree, signed root, signed off) → void ⇥ wire.WireError {
+    tagged(tree, root, 25 + off, "deprecations", 5)
+    let signed deprecations ← wire.child(tree, root, 25 + off)
+    tagged(tree, deprecations, 1, "module", 2)
+    tagged(tree, deprecations, 2, "policies", -1)
+    tagged(tree, deprecations, 3, "definitions", -1)
+    tagged(tree, deprecations, 4, "members", -1)
+    rows(tree, deprecations, 2, "policy", 3)
+    rows(tree, deprecations, 3, "def-deprecation", 3)
+    rows(tree, deprecations, 4, "member-deprecation", 4)
+    deprecation_rows(tree, deprecations)
+    tagged(tree, root, 26 + off, "stamp", 2)
+    wire.integer(tree, wire.child(tree, wire.child(tree, root, 26 + off), 1), false)
+    tagged(tree, root, 27 + off, "portable-policy", 2)
+    wire.string_atom(tree, wire.child(tree, wire.child(tree, root, 27 + off), 1))
+    tagged(tree, root, 28 + off, "callable-discipline", -1)
+    rows(tree, root, 28 + off, "row", 6)
+    tagged(tree, root, 29 + off, "conversion-policy-verdicts", -1)
+    rows(tree, root, 29 + off, "verdict", 3)
+    discipline_rows(tree, root, off)
+    tagged(tree, root, 30 + off, "local-constant-facts", -1)
+    rows(tree, root, 30 + off, "fact", 5)
+    let signed constants ← wire.child(tree, root, 30 + off)
+
+    for range 1 ‥ wire.arity(tree, constants) let i {
+        let signed fact ← wire.child(tree, constants, i)
+        def_shape(tree, wire.child(tree, fact, 1))
+        def_shape(tree, wire.child(tree, fact, 2))
+        tagged(tree, fact, 3, "dependencies", -1)
+        definition_rows(tree, fact, 3)
+        cli_bool(tree, wire.child(tree, fact, 4))
+    }
+}
+
+fn structural_arity(sexp.Tree tree, signed root, bool canonical) → void ⇥ wire.WireError {
+    if canonical {
+        let signed root_arity ← wire.arity(tree, root)
+
+        if root_arity ≢ 32 and root_arity ≢ 33 {
+            throw variant Invalid { reason = "unexpected canonical hir section count", node = root }
+        }
+    }
+    else {
+        wire.expect_arity(tree, root, 31)
+    }
+}
+
 fn structural(sexp.Tree tree, OwnerId owner, bool folded, bool canonical) → void ⇥ HirError {
     let signed root ← tree.root
     mut signed off ← 0
 
-    if canonical then off ← 1
+    if canonical {
+        off ← 1
+    }
 
     mut signed cli ← 0
     mut signed constructor ← 0
 
     do {
-        if canonical {
-            let signed root_arity ← wire.arity(tree, root)
+        structural_arity(tree, root, canonical)
 
-            if root_arity ≢ 32 and root_arity ≢ 33 then throw variant Invalid { reason = "unexpected canonical hir section count", node = root }
-        }
-        else {
-            wire.expect_arity(tree, root, 31)
-        }
-
-        tagged(tree, root, 2 + off, "source", 3)
-        let signed source ← wire.child(tree, root, 2 + off)
-        wire.string_atom(tree, wire.child(tree, source, 1))
-        wire.string_atom(tree, wire.child(tree, source, 2))
-        tagged(tree, root, 3 + off, "interner", -1)
-        let signed interner ← wire.child(tree, root, 3 + off)
-
-        for range 1 ‥ wire.arity(tree, interner) let i {
-            wire.string_atom(tree, wire.child(tree, interner, i))
-        }
-
-        validate_type_table(tree, wire.child(tree, root, 4 + off))
-
-        tagged(tree, root, 5 + off, "resolved-generic-calls", -1)
-        rows(tree, root, 5 + off, "call", 5)
-        generic_calls(tree, root, folded, off)
-        tagged(tree, root, 6 + off, "tensor-edge-policies", 11)
-        let signed edges ← wire.child(tree, root, 6 + off)
-        tagged(tree, edges, 1, "calls", -1)
-        tagged(tree, edges, 2, "shifted-expressions", -1)
-        tagged(tree, edges, 3, "shifted-view-expressions", -1)
-        tagged(tree, edges, 4, "shifted-bindings", -1)
-        tagged(tree, edges, 5, "shifted-view-bindings", -1)
-        tagged(tree, edges, 6, "checked-call-contexts", -1)
-        tagged(tree, edges, 7, "function-requirements", -1)
-        tagged(tree, edges, 8, "provider-impls", -1)
-        tagged(tree, edges, 9, "ordering-comparisons", -1)
-        tagged(tree, edges, 10, "word-routes", -1)
-        rows(tree, edges, 1, "call", 3)
-        integer_rows(tree, edges, 2)
-        definition_rows(tree, edges, 4)
-        rows(tree, edges, 3, "view", 3)
-        rows(tree, edges, 5, "view", 3)
-        rows(tree, edges, 6, "context-at", 3)
-        rows(tree, edges, 7, "function", 3)
-        rows(tree, edges, 8, "provider", 5)
-        rows(tree, edges, 9, "comparison", 3)
-        rows(tree, edges, 10, "route", 4)
-        edge_rows(tree, edges)
-        shape_obligations(tree, root, 7 + off, folded)
-        tagged(tree, root, 8 + off, "provenance", -1)
-        rows(tree, root, 8 + off, "function", 5)
-        provenance_rows(tree, root, off)
-        tagged(tree, root, 9 + off, "kernel-requirements", -1)
-        rows(tree, root, 9 + off, "kernel", 5)
-        let signed kernels ← wire.child(tree, root, 9 + off)
-
-        for range 1 ‥ wire.arity(tree, kernels) let i {
-            let signed kernel ← wire.child(tree, kernels, i)
-            def_shape(tree, wire.child(tree, kernel, 1))
-            wire.string_atom(tree, wire.child(tree, kernel, 2))
-            let signed body_node ← wire.child(tree, kernel, 3)
-            let string body_tag ← wire.symbol(tree, wire.child(tree, body_node, 0))
-
-            if body_tag ≡ "facts" {
-                kernel_facts_rows(tree, body_node, folded)
-            }
-            elif body_tag ≡ "reports" {
-                if canonical then throw variant Invalid { reason = "canonical HIR format 1 rejects legacy per-target kernel reports", node = body_node }
-
-                rows(tree, kernel, 3, "report", 9)
-
-                for range 1 ‥ wire.arity(tree, body_node) let j {
-                    kernel_report_rows(tree, wire.child(tree, body_node, j), folded)
-                }
-            }
-            else {
-                throw variant Invalid { reason = "expected facts or reports node", node = body_node }
-            }
-
-            tagged(tree, kernel, 4, "carried", -1)
-            integer_rows(tree, kernel, 4)
-        }
-
-        tagged(tree, root, 10 + off, "discard-exprs", -1)
-        integer_rows(tree, root, 10 + off)
-        tagged(tree, root, 11 + off, "module", 6)
-        let signed module ← wire.child(tree, root, 11 + off)
-        tagged(tree, module, 1, "items", -1)
-        tagged(tree, module, 3, "annotations", -1)
-        module_rows(tree, module, folded)
-        let signed entry ← wire.child(tree, module, 2)
-
-        if ¬ is_nil(tree, entry) {
-            wire.expect_tag(tree, entry, "block")
-            wire.expect_arity(tree, entry, 7)
-            tagged(tree, entry, 1, "statements", -1)
-            rows(tree, entry, 1, "statement", 4)
-            let signed statements ← wire.child(tree, entry, 1)
-
-            for range 1 ‥ wire.arity(tree, statements) let i {
-                let signed statement ← wire.child(tree, statements, i)
-                wire.integer(tree, wire.child(tree, statement, 1), false)
-                tagged_span(tree, statement, 2, folded)
-                let signed kind ← wire.child(tree, statement, 3)
-                let string tag ← wire.symbol(tree, wire.child(tree, kind, 0))
-
-                if tag ≡ "local-statement" or tag ≡ "expr" or tag ≡ "return" or tag ≡ "return-thread" or tag ≡ "reduce-next" {
-                    wire.expect_arity(tree, kind, 2)
-                    let signed value ← wire.child(tree, kind, 1)
-
-                    if tag ≡ "local-statement" {
-                        wire.expect_tag(tree, value, "local")
-                    }
-                    elif (tag ≢ "return" and tag ≢ "return-thread") or ¬ is_nil(tree, value) {
-                        wire.expect_tag(tree, value, "expression")
-                        wire.expect_arity(tree, value, 5)
-                    }
-                }
-                elif tag ≡ "reduce-stop" or tag ≡ "unsupported-reduce-stop" or tag ≡ "break" or tag ≡ "continue" or tag ≡ "pass" {
-                    wire.expect_arity(tree, kind, 1)
-                }
-                elif tag ≡ "inc-dec" {
-                    wire.expect_arity(tree, kind, 3)
-                }
-                elif tag ≡ "guard" {
-                    rows(tree, statement, 3, "clause", 4)
-                }
-                else {
-                    throw variant Invalid { reason = "invalid statement kind", node = kind }
-                }
-            }
-
-            let signed result ← wire.child(tree, entry, 2)
-
-            if ¬ is_nil(tree, result) {
-                wire.expect_tag(tree, result, "expression")
-                wire.expect_arity(tree, result, 5)
-            }
-
-            tagged_span(tree, entry, 3, folded)
-            tagged(tree, entry, 4, "discipline", 4)
-            let signed discipline ← wire.child(tree, entry, 4)
-
-            for range 1 ‥ 4 let i {
-                cli_bool(tree, wire.child(tree, discipline, i))
-            }
-
-            let signed breakable ← wire.child(tree, entry, 5)
-
-            if ¬ is_nil(tree, breakable) {
-                let string kind ← wire.symbol(tree, breakable)
-
-                if kind ≢ "do" and kind ≢ "all" and kind ≢ "batch" and kind ≢ "device" and kind ≢ "eligible" then throw variant Invalid { reason = "invalid breakable kind", node = breakable }
-            }
-
-            let signed block_end ← wire.child(tree, entry, 6)
-
-            if ¬ is_nil(tree, block_end) {
-                wire.expect_tag(tree, block_end, "end")
-                wire.expect_arity(tree, block_end, 3)
-                wire.integer(tree, wire.child(tree, block_end, 1), false)
-                tagged_span(tree, block_end, 2, folded)
-            }
-        }
-
-        optional_text(tree, wire.child(tree, module, 4))
-        cli_bool(tree, wire.child(tree, module, 5))
-        tagged(tree, root, 12 + off, "presentation", 9)
-        let signed presentation ← wire.child(tree, root, 12 + off)
-        tagged(tree, presentation, 1, "trivia", 7)
-        let signed trivia ← wire.child(tree, presentation, 1)
-        tagged(tree, trivia, 1, "owners", -1)
-        tagged(tree, trivia, 2, "attachments", -1)
-        tagged(tree, trivia, 3, "block-ends", -1)
-        tagged(tree, trivia, 4, "program-end", 3)
-        rows(tree, trivia, 1, "owner", 4)
-        rows(tree, trivia, 2, "attachment", 3)
-        rows(tree, trivia, 3, "block-end", 3)
-        trivia_rows(tree, trivia, folded)
-        let signed entry_form ← wire.child(tree, trivia, 5)
-        let sexp.SexpNode entry_node ← wire.node(tree, entry_form)
-
-        match entry_node {
-            case Symbol let name {
-                if name ≢ "implicit" then throw variant Invalid { reason = "invalid entry form", node = entry_form }
-            }
-            case _ {
-                wire.expect_tag(tree, entry_form, "explicit")
-                wire.expect_arity(tree, entry_form, 2)
-                let signed anchor ← wire.child(tree, entry_form, 1)
-
-                if ¬ is_nil(tree, anchor) then wire.integer(tree, anchor, false)
-            }
-        }
-
-        let signed region ← wire.child(tree, trivia, 6)
-
-        if ¬ is_nil(tree, region) {
-            wire.expect_tag(tree, region, "region")
-            wire.expect_arity(tree, region, 5)
-            wire.string_atom(tree, wire.child(tree, region, 1))
-            tagged_span(tree, region, 2, folded)
-            let signed anchor ← wire.child(tree, region, 3)
-
-            if ¬ is_nil(tree, anchor) then wire.integer(tree, anchor, false)
-
-            text_list(tree, wire.child(tree, region, 4), "doc")
-        }
-
-        tagged(tree, presentation, 2, "exprs", 3)
-        tagged(tree, presentation, 3, "loops", 5)
-        tagged(tree, presentation, 4, "bindings", 4)
-        tagged(tree, presentation, 5, "decls", 4)
-        tagged(tree, presentation, 6, "authored-types", -1)
-        tagged(tree, presentation, 7, "reduction-preludes", -1)
-        tagged(tree, presentation, 8, "test-hooks", -1)
-        let signed exprs ← wire.child(tree, presentation, 2)
-        tagged(tree, exprs, 1, "marks", -1)
-        tagged(tree, exprs, 2, "payloads", -1)
-        rows(tree, exprs, 1, "mark", 3)
-        presentation_marks(tree, exprs)
-        presentation_payloads(tree, exprs)
-        let signed loops ← wire.child(tree, presentation, 3)
-        tagged(tree, loops, 1, "conv-binders", -1)
-        tagged(tree, loops, 2, "axis-sugar", -1)
-        tagged(tree, loops, 3, "scan-conversions", -1)
-        tagged(tree, loops, 4, "range-coords", -1)
-        rows(tree, loops, 1, "conv-binder", 4)
-        rows(tree, loops, 2, "axis-sugar", 4)
-        rows(tree, loops, 3, "scan-conversion", 3)
-        rows(tree, loops, 4, "range-coord", 5)
-        presentation_loops(tree, loops)
-        let signed bindings ← wire.child(tree, presentation, 4)
-        tagged(tree, bindings, 1, "discards", -1)
-        tagged(tree, bindings, 2, "destructures", -1)
-        tagged(tree, bindings, 3, "modifiers", -1)
-        rows(tree, bindings, 1, "discard", 5)
-        rows(tree, bindings, 2, "destructure", 6)
-        rows(tree, bindings, 3, "modifier", 3)
-        presentation_bindings(tree, bindings)
-        let signed decls ← wire.child(tree, presentation, 5)
-        tagged(tree, decls, 1, "dmarks", -1)
-        tagged(tree, decls, 2, "ordered-enums", -1)
-        tagged(tree, decls, 3, "variant-paths", -1)
-        rows(tree, decls, 1, "dmark", 3)
-        rows(tree, decls, 2, "ordered-enum", 3)
-        rows(tree, decls, 3, "variant-path", 3)
-        rows(tree, presentation, 6, "authored", 3)
-        rows(tree, presentation, 7, "prelude", 3)
-        rows(tree, presentation, 8, "hook", 6)
-        presentation_decls(tree, decls, presentation, folded)
+        structural_source(tree, root, off, folded)
+        structural_kernels(tree, root, off, folded, canonical)
+        structural_module(tree, root, off, folded)
+        structural_presentation(tree, root, off, folded)
         cli ← wire.child(tree, root, 13 + off)
-        tagged(tree, root, 14 + off, "resolver", 9)
-        let signed resolver ← wire.child(tree, root, 14 + off)
-        tagged(tree, resolver, 1, "namespace-exports", -1)
-        tagged(tree, resolver, 2, "file-interfaces", -1)
-        tagged(tree, resolver, 3, "symbols", -1)
-        tagged(tree, resolver, 4, "imported-nominal-types", -1)
-        tagged(tree, resolver, 5, "ambiguous-nominal-types", -1)
-        tagged(tree, resolver, 6, "conversions", -1)
-        tagged(tree, resolver, 7, "module-bindings", -1)
-        tagged(tree, resolver, 8, "shader-roles", -1)
-        rows(tree, resolver, 1, "row", 3)
-        rows(tree, resolver, 2, "row", 3)
-        text_list(tree, wire.child(tree, resolver, 3), "symbols")
-        rows(tree, resolver, 4, "row", 4)
-        rows(tree, resolver, 5, "row", 3)
-        rows(tree, resolver, 6, "conv", 6)
-        rows(tree, resolver, 7, "row", 3)
-        rows(tree, resolver, 8, "row", 3)
-        resolver_rows(tree, resolver, folded)
-        tagged(tree, root, 15 + off, "libraries", 5)
-        let signed libraries ← wire.child(tree, root, 15 + off)
-        tagged(tree, libraries, 1, "bindings", -1)
-        tagged(tree, libraries, 2, "items", -1)
-        tagged(tree, libraries, 3, "exports", -1)
-        tagged(tree, libraries, 4, "reexports", -1)
-
-        if canonical {
-            rows(tree, libraries, 1, "binding", 4)
-            rows(tree, libraries, 2, "item", 8)
-        }
-        else {
-            rows(tree, libraries, 1, "binding", 6)
-            rows(tree, libraries, 2, "item", 10)
-        }
-
-        rows(tree, libraries, 3, "export", 3)
-        rows(tree, libraries, 4, "reexport", 4)
-        library_rows(tree, libraries, canonical)
-        tagged(tree, root, 16 + off, "function-facts", 3)
-        let signed facts ← wire.child(tree, root, 16 + off)
-        tagged(tree, facts, 1, "entries", -1)
-        rows(tree, facts, 1, "entry", 3)
-        fact_table(tree, facts)
-        tagged(tree, root, 17 + off, "resolved-uses", -1)
-        rows(tree, root, 17 + off, "use", 5)
-        resolved_uses(tree, root, off)
-        tagged(tree, root, 18 + off, "lanes", -1)
-        rows(tree, root, 18 + off, "lane", 4)
-        lane_rows(tree, root, off)
-        tagged(tree, root, 19 + off, "gpu-builtins", -1)
-        rows(tree, root, 19 + off, "builtin", 3)
-        gpu_builtin_rows(tree, root, off)
-        tagged(tree, root, 20 + off, "providers", -1)
-        rows(tree, root, 20 + off, "provider", 3)
-        provider_rows(tree, wire.child(tree, root, 20 + off), folded)
-        tagged(tree, root, 21 + off, "contract-roles", 6)
-        let signed roles ← wire.child(tree, root, 21 + off)
-        tagged(tree, roles, 1, "ordering", 2)
-        tagged(tree, roles, 2, "ordering-bindings", -1)
-        tagged(tree, roles, 3, "closing", 2)
-        tagged(tree, roles, 4, "sinking", 2)
-        tagged(tree, roles, 5, "sinking-bindings", -1)
-        optional_def(tree, wire.child(tree, wire.child(tree, roles, 1), 1))
-        optional_def(tree, wire.child(tree, wire.child(tree, roles, 3), 1))
-        optional_def(tree, wire.child(tree, wire.child(tree, roles, 4), 1))
-        definition_rows(tree, roles, 2)
-        definition_rows(tree, roles, 5)
-        tagged(tree, root, 22 + off, "kernel-eligibility", -1)
-        rows(tree, root, 22 + off, "elig", 5)
-        kernel_eligibility_rows(tree, root, folded, off)
-        tagged(tree, root, 23 + off, "display-tokens", 5)
-        let signed tokens ← wire.child(tree, root, 23 + off)
-
-        for range 1 ‥ 5 let i {
-            wire.string_atom(tree, wire.child(tree, tokens, i))
-        }
-
+        structural_resolver(tree, root, off, folded, canonical)
+        structural_facts(tree, root, off, folded)
         constructor ← wire.child(tree, root, 24 + off)
-        tagged(tree, root, 25 + off, "deprecations", 5)
-        let signed deprecations ← wire.child(tree, root, 25 + off)
-        tagged(tree, deprecations, 1, "module", 2)
-        tagged(tree, deprecations, 2, "policies", -1)
-        tagged(tree, deprecations, 3, "definitions", -1)
-        tagged(tree, deprecations, 4, "members", -1)
-        rows(tree, deprecations, 2, "policy", 3)
-        rows(tree, deprecations, 3, "def-deprecation", 3)
-        rows(tree, deprecations, 4, "member-deprecation", 4)
-        deprecation_rows(tree, deprecations)
-        tagged(tree, root, 26 + off, "stamp", 2)
-        wire.integer(tree, wire.child(tree, wire.child(tree, root, 26 + off), 1), false)
-        tagged(tree, root, 27 + off, "portable-policy", 2)
-        wire.string_atom(tree, wire.child(tree, wire.child(tree, root, 27 + off), 1))
-        tagged(tree, root, 28 + off, "callable-discipline", -1)
-        rows(tree, root, 28 + off, "row", 6)
-        tagged(tree, root, 29 + off, "conversion-policy-verdicts", -1)
-        rows(tree, root, 29 + off, "verdict", 3)
-        discipline_rows(tree, root, off)
-        tagged(tree, root, 30 + off, "local-constant-facts", -1)
-        rows(tree, root, 30 + off, "fact", 5)
-        let signed constants ← wire.child(tree, root, 30 + off)
+        structural_tail(tree, root, off)
 
-        for range 1 ‥ wire.arity(tree, constants) let i {
-            let signed fact ← wire.child(tree, constants, i)
-            def_shape(tree, wire.child(tree, fact, 1))
-            def_shape(tree, wire.child(tree, fact, 2))
-            tagged(tree, fact, 3, "dependencies", -1)
-            definition_rows(tree, fact, 3)
-            cli_bool(tree, wire.child(tree, fact, 4))
+        if ¬ is_nil(tree, cli) {
+            cli_program(tree, cli)
         }
-
-        if ¬ is_nil(tree, cli) then cli_program(tree, cli)
     }
     catch err {
         match err {
@@ -3706,7 +3764,9 @@ fn structural(sexp.Tree tree, OwnerId owner, bool folded, bool canonical) → vo
         }
     }
 
-    if ¬ is_nil(tree, constructor) then decode_def(tree, constructor, owner)
+    if ¬ is_nil(tree, constructor) {
+        decode_def(tree, constructor, owner)
+    }
 }
 
 # Zero-copy CLIF byte-view HIR S-expression parser with optional span-folding.
@@ -4273,6 +4333,13 @@ fn result(string source) → string {
 }
 
 describe "envelope validator boundaries" {
+    test "structural validation preserves failure reasons" {
+        let string fixture ← hir_fixture()
+        assert result(fixture) ≡ "ok"
+        assert result(fixture.replace("            expr\n", "            unknown-statement\n")) ≡ "invalid statement kind"
+        assert result(fixture.replace("(discipline " + "#false " + "#false " + "#false)\n      " + "#nil", "(discipline " + "#false " + "#false " + "#false)\n      bogus")) ≡ "invalid breakable kind"
+    }
+
     test "type table and gpu builtin validation" {
         let string fixture ← hir_fixture()
         assert result(fixture) ≡ "ok"
