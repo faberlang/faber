@@ -82,3 +82,7 @@ path = "tests/loop_option_narrowing.rs"
 [[test]]
 name = "header_method_ownership"
 path = "tests/header_method_ownership.rs"
+
+[[test]]
+name = "field_iteration_snapshot"
+path = "tests/field_iteration_snapshot.rs"
