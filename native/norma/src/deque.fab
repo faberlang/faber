@@ -79,17 +79,9 @@ class Deque<T> {
         # Rebalance by moving the back half of head into tail in reverse order
         # so alternating pop_front/pop_back stays amortized O(1).
         let signed move_count ← (n + 1) / 2
-        mut list<T> next_tail ← []
-
-        for exclusive move_count let k {
-            next_tail.append(self.head[move_count - 1 - k])
-        }
-
-        mut list<T> next_head ← []
-
-        for exclusive n - move_count let k {
-            next_head.append(self.head[move_count + k])
-        }
+        mut list<T> next_tail ← self.head.slice(0, move_count) ⊥ []
+        next_tail.reverse()
+        mut list<T> next_head ← self.head.slice(move_count, n) ⊥ []
 
         self.head ← next_head
         self.tail ← next_tail
@@ -108,17 +100,9 @@ class Deque<T> {
         # Rebalance by moving the front half of tail into head in reverse order
         # so alternating pop_front/pop_back stays amortized O(1).
         let signed move_count ← (n + 1) / 2
-        mut list<T> next_head ← []
-
-        for exclusive move_count let k {
-            next_head.append(self.tail[move_count - 1 - k])
-        }
-
-        mut list<T> next_tail ← []
-
-        for exclusive n - move_count let k {
-            next_tail.append(self.tail[move_count + k])
-        }
+        mut list<T> next_head ← self.tail.slice(0, move_count) ⊥ []
+        next_head.reverse()
+        mut list<T> next_tail ← self.tail.slice(move_count, n) ⊥ []
 
         self.head ← next_head
         self.tail ← next_tail
@@ -152,16 +136,9 @@ class Deque<T> {
 
     # Head-to-tail copy; does not consume the queue.
     fn to_list() → list<T> {
-        mut list<T> out ← []
-
-        # head is stored reversed (its tail is the queue head), so walk it
-        # tail-first to emit in head order.
-        let signed n ← self.head.length()
-
-        for exclusive n let k {
-            out.append(self.head[n - 1 - k])
-        }
-
+        # head is stored reversed (its tail is the queue head), so a reversed
+        # copy of it emits in head order.
+        mut list<T> out ← self.head.invert()
         out.extend(self.tail)
         return out
     }
