@@ -3893,6 +3893,103 @@ fn fp_fold_span(mut FoldParser p, list<b8> bs) → signed ⇥ HirError {
     return list_id
 }
 
+fn fp_parse_hex_escape(mut FoldParser p, list<b8> bs) → signed ⇥ HirError {
+    if p.end - p.pos ≺ 2 then throw variant Malformed { reason = "short hex escape", node = p.pos }
+
+    # The guard keeps the built-in hex parse exact: `via hex`
+    # admits sign prefixes this escape format never accepts.
+    let signed hb ← fp_byte(bs, p.pos)
+    let signed lb ← fp_byte(bs, p.pos + 1)
+
+    if ¬ fp_is_hex(hb) or ¬ fp_is_hex(lb) then throw variant Malformed { reason = "invalid hex escape", node = -1 }
+
+    mut u32 parsed_hex ← 0
+
+    do {
+        let string[1] hi_ch ↤ hb via code
+        let string[1] lo_ch ↤ lb via code
+        let string hex_pair ← hi_ch + lo_ch
+
+        parsed_hex ↤ hex_pair via hex
+    }
+    catch err {
+        throw variant Malformed { reason = "invalid hex escape", node = -1 }
+    }
+
+    p.pos ← p.pos + 2
+    let signed scalar ↤ parsed_hex
+    return scalar
+}
+
+fn fp_parse_escape(mut FoldParser p, list<b8> bs, signed quote, signed start) → void ⇥ HirError {
+    p.pos ↑
+
+    if p.pos ≽ p.end then throw variant Malformed { reason = "unterminated escape", node = p.pos }
+
+    let signed e ← fp_byte(bs, p.pos)
+    p.pos ↑
+    mut signed scalar ← -1
+
+    if e ≡ quote or e ≡ 92 {
+        scalar ← e
+    }
+    elif e ≡ 110 {
+        scalar ← 10
+    }
+    elif e ≡ 114 {
+        scalar ← 13
+    }
+    elif e ≡ 116 {
+        scalar ← 9
+    }
+    elif e ≡ 120 {
+        scalar ← fp_parse_hex_escape(mut p, bs)
+    }
+    else {
+        throw variant Malformed { reason = "unknown escape", node = p.pos }
+    }
+
+    if p.pos - start ≻ p.max_atom_bytes then throw variant LimitExceeded { reason = "atom limit exceeded" }
+
+    mut string[1] ch ← " "
+    mut list<b8> encoded ← []
+
+    do {
+        ch ↤ scalar via code
+        let string wide ← ch
+        encoded ← wide ↦ list<b8>
+    }
+    catch err {
+        throw variant Malformed { reason = "invalid escape", node = p.pos }
+    }
+
+    p.tok_buf.extend(encoded)
+}
+
+fn fp_finish_quoted(mut FoldParser p, signed quote, signed start) → signed ⇥ HirError {
+    p.pos ↑
+    mut string text ← ""
+
+    do {
+        text ↤ p.tok_buf
+    }
+    catch err {
+        throw variant Malformed { reason = "invalid UTF-8", node = start }
+    }
+
+    let signed id ← p.nodes.length()
+
+    if quote ≡ 124 {
+        p.nodes.append(variant Symbol { text = text })
+        p.quoted_symbols.put(id, true)
+    }
+    else {
+        p.nodes.append(variant Str { text = text })
+    }
+
+    return id
+}
+
 fn fp_parse_quoted(mut FoldParser p, list<b8> bs, signed quote) → signed ⇥ HirError {
     let signed start ← p.pos + 1
     p.pos ← start
@@ -3904,27 +4001,7 @@ fn fp_parse_quoted(mut FoldParser p, list<b8> bs, signed quote) → signed ⇥ H
         let signed c ← fp_byte(bs, p.pos)
 
         if c ≡ quote {
-            p.pos ↑
-            mut string text ← ""
-
-            do {
-                text ↤ p.tok_buf
-            }
-            catch err {
-                throw variant Malformed { reason = "invalid UTF-8", node = start }
-            }
-
-            let signed id ← p.nodes.length()
-
-            if quote ≡ 124 {
-                p.nodes.append(variant Symbol { text = text })
-                p.quoted_symbols.put(id, true)
-            }
-            else {
-                p.nodes.append(variant Str { text = text })
-            }
-
-            return id
+            return fp_finish_quoted(mut p, quote, start)
         }
 
         if c ≺ 32 or c ≡ 127 then throw variant Malformed { reason = "control character in quoted atom", node = p.pos }
@@ -3936,71 +4013,7 @@ fn fp_parse_quoted(mut FoldParser p, list<b8> bs, signed quote) → signed ⇥ H
             p.pos ↑
         }
         else {
-            p.pos ↑
-
-            if p.pos ≽ p.end then throw variant Malformed { reason = "unterminated escape", node = p.pos }
-
-            let signed e ← fp_byte(bs, p.pos)
-            p.pos ↑
-            mut signed scalar ← -1
-
-            if e ≡ quote or e ≡ 92 {
-                scalar ← e
-            }
-            elif e ≡ 110 {
-                scalar ← 10
-            }
-            elif e ≡ 114 {
-                scalar ← 13
-            }
-            elif e ≡ 116 {
-                scalar ← 9
-            }
-            elif e ≡ 120 {
-                if p.end - p.pos ≺ 2 then throw variant Malformed { reason = "short hex escape", node = p.pos }
-
-                # The guard keeps the built-in hex parse exact: `via hex`
-                # admits sign prefixes this escape format never accepts.
-                let signed hb ← fp_byte(bs, p.pos)
-                let signed lb ← fp_byte(bs, p.pos + 1)
-
-                if ¬ fp_is_hex(hb) or ¬ fp_is_hex(lb) then throw variant Malformed { reason = "invalid hex escape", node = -1 }
-
-                mut u32 parsed_hex ← 0
-
-                do {
-                    let string[1] hi_ch ↤ hb via code
-                    let string[1] lo_ch ↤ lb via code
-                    let string hex_pair ← hi_ch + lo_ch
-
-                    parsed_hex ↤ hex_pair via hex
-                }
-                catch err {
-                    throw variant Malformed { reason = "invalid hex escape", node = -1 }
-                }
-
-                p.pos ← p.pos + 2
-                scalar ↤ parsed_hex
-            }
-            else {
-                throw variant Malformed { reason = "unknown escape", node = p.pos }
-            }
-
-            if p.pos - start ≻ p.max_atom_bytes then throw variant LimitExceeded { reason = "atom limit exceeded" }
-
-            mut string[1] ch ← " "
-            mut list<b8> encoded ← []
-
-            do {
-                ch ↤ scalar via code
-                let string wide ← ch
-                encoded ← wide ↦ list<b8>
-            }
-            catch err {
-                throw variant Malformed { reason = "invalid escape", node = p.pos }
-            }
-
-            p.tok_buf.extend(encoded)
+            fp_parse_escape(mut p, bs, quote, start)
         }
     }
 
@@ -4038,6 +4051,63 @@ fn fp_parse_symbol(mut FoldParser p, list<b8> bs) → signed ⇥ HirError {
     return id
 }
 
+fn fp_parse_list_children(mut FoldParser p, list<b8> bs, signed depth) → void ⇥ HirError {
+    for ∞ while true {
+        fp_skip_space(mut p, bs)
+
+        if p.pos ≽ p.end then throw variant Malformed { reason = "unterminated list", node = p.pos }
+
+        if fp_byte(bs, p.pos) ≡ 41 {
+            p.pos ↑
+            break
+        }
+
+        if p.pending_children ≽ p.max_children then throw variant LimitExceeded { reason = "child limit exceeded" }
+
+        p.pending_children ↑
+        let signed child ← fp_parse_form(mut p, bs, depth + 1)
+
+        if p.scratch_len ≺ p.scratch.length() {
+            p.scratch[p.scratch_len] ← child
+        }
+        else {
+            p.scratch.append(child)
+        }
+
+        p.scratch_len ↑
+    }
+}
+
+fn fp_parse_list(mut FoldParser p, list<b8> bs, signed depth) → signed ⇥ HirError {
+    if depth ≻ p.max_depth then throw variant LimitExceeded { reason = "depth limit exceeded" }
+
+    if depth ≻ sexp.max_depth() then throw variant LimitExceeded { reason = "depth limit exceeds reader maximum" }
+
+    p.pos ↑
+    fp_skip_space(mut p, bs)
+
+    if p.fold_spans and depth ≻ 1 and fp_starts_span_head(bs, p.pos, p.end) then return fp_fold_span(mut p, bs)
+
+    let signed base ← p.scratch_len
+
+    fp_parse_list_children(mut p, bs, depth)
+
+    if p.pending_nodes ≽ p.max_nodes then throw variant LimitExceeded { reason = "node limit exceeded" }
+
+    p.pending_nodes ↑
+    let signed first ← p.kids.length()
+    let signed count ← p.scratch_len - base
+
+    for range base ‥ p.scratch_len let i {
+        p.kids.append(p.scratch[i])
+    }
+
+    p.scratch_len ← base
+    let signed id ← p.nodes.length()
+    p.nodes.append(variant List { first = first, count = count })
+    return id
+}
+
 fn fp_parse_form(mut FoldParser p, list<b8> bs, signed depth) → signed ⇥ HirError {
     fp_skip_space(mut p, bs)
 
@@ -4046,56 +4116,7 @@ fn fp_parse_form(mut FoldParser p, list<b8> bs, signed depth) → signed ⇥ Hir
     let signed c ← fp_byte(bs, p.pos)
 
     if c ≡ 40 {
-        if depth ≻ p.max_depth then throw variant LimitExceeded { reason = "depth limit exceeded" }
-
-        if depth ≻ sexp.max_depth() then throw variant LimitExceeded { reason = "depth limit exceeds reader maximum" }
-
-        p.pos ↑
-        fp_skip_space(mut p, bs)
-
-        if p.fold_spans and depth ≻ 1 and fp_starts_span_head(bs, p.pos, p.end) then return fp_fold_span(mut p, bs)
-
-        let signed base ← p.scratch_len
-
-        for ∞ while true {
-            fp_skip_space(mut p, bs)
-
-            if p.pos ≽ p.end then throw variant Malformed { reason = "unterminated list", node = p.pos }
-
-            if fp_byte(bs, p.pos) ≡ 41 {
-                p.pos ↑
-                break
-            }
-
-            if p.pending_children ≽ p.max_children then throw variant LimitExceeded { reason = "child limit exceeded" }
-
-            p.pending_children ↑
-            let signed child ← fp_parse_form(mut p, bs, depth + 1)
-
-            if p.scratch_len ≺ p.scratch.length() {
-                p.scratch[p.scratch_len] ← child
-            }
-            else {
-                p.scratch.append(child)
-            }
-
-            p.scratch_len ↑
-        }
-
-        if p.pending_nodes ≽ p.max_nodes then throw variant LimitExceeded { reason = "node limit exceeded" }
-
-        p.pending_nodes ↑
-        let signed first ← p.kids.length()
-        let signed count ← p.scratch_len - base
-
-        for range base ‥ p.scratch_len let i {
-            p.kids.append(p.scratch[i])
-        }
-
-        p.scratch_len ← base
-        let signed id ← p.nodes.length()
-        p.nodes.append(variant List { first = first, count = count })
-        return id
+        return fp_parse_list(mut p, bs, depth)
     }
 
     if c ≡ 41 then throw variant Malformed { reason = "unexpected ')'", node = p.pos }

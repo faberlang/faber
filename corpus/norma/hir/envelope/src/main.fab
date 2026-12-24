@@ -1580,6 +1580,35 @@ fn folded_outcome(string source, envelope.Limits budget) → string {
     }
 }
 
+fn folded_reason(string source, envelope.Limits budget) → string {
+    do {
+        hir.decode_text_folded(source, envelope.OwnerId { value = 60 }, budget)
+        return "ok"
+    }
+    catch err {
+        match err {
+            case Malformed let reason, node { return reason }
+            case LimitExceeded let reason { return reason }
+            case _ { return "other" }
+        }
+    }
+}
+
+fn folded_reader_test(string fixture, envelope.Limits budget) → void {
+    let string original ← «"Salve, Munde!"»
+    assert folded_outcome(fixture, budget) ≡ "ok"
+    assert folded_outcome(fixture.replace(original, «"Salve, Munde\x21"»), budget) ≡ "ok"
+    assert folded_outcome(fixture.replace(original, «"Salve, Munde!\\"»), budget) ≡ "ok"
+    assert folded_reason(fixture.replace(original, «"\q"»), budget) ≡ "unknown escape"
+    assert folded_reason(fixture.replace(original, «"\xGG"»), budget) ≡ "invalid hex escape"
+    assert folded_reason("(\"\\x", budget) ≡ "short hex escape"
+    assert folded_reason("(\"\\", budget) ≡ "unterminated escape"
+    assert folded_reason("(\"abc", budget) ≡ "unterminated quoted atom"
+    assert folded_reason(")", budget) ≡ "unexpected ')'"
+    let sexp.Limits tiny ← sexp.Limits { bytes = 16384, nodes = 3, children = 4096, atom_bytes = 4096, depth = 128 }
+    assert folded_reason(fixture, envelope.Limits { wire = tiny, sections = 10 }) ≡ "node limit exceeded"
+}
+
 # Verifies low-RSS span-folding shrinks the parsed node arena while still
 # validating spans inline and supporting module decoding.
 fn span_folding_test(string fixture, envelope.Limits budget) → void ⇥ envelope.HirError {
@@ -1764,6 +1793,7 @@ fn test_metadata_decode_tests(string fixture, envelope.Limits budget) → void �
 main {
     let string fixture ← hir_fixture()
     let envelope.Limits budget ← limits()
+    folded_reader_test(fixture, budget)
 
     do { test_metadata_decode_tests(fixture, budget) }
     catch err {
