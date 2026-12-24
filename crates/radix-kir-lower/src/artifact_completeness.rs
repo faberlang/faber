@@ -21,10 +21,12 @@
 //! on a device, files written, diagnostics published, or processes launched. Packet
 //! adaptation remains with the caller, avoiding a dependency on the FMIR codec.
 
-use crate::boundary_abi::{HostDeviceCall, MemberKernel, RegionArgumentLayout, region_launch_ids};
+use crate::boundary_abi::{HostDeviceCall, MemberKernel, RegionArgumentLayout};
+use crate::device_program::{KernelUnit, LaunchId};
 use crate::host_partition::{HostPartition, PartitionRecord};
 use radix_mir::MirFunctionId;
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 /// Owned preparation data for one region, without device handles or emitted code.
@@ -262,6 +264,50 @@ impl fmt::Display for CompletenessError {
 
 impl std::error::Error for CompletenessError {}
 
+struct PreparationIndex<'a> {
+    kernels: HashMap<MirFunctionId, &'a KernelUnit>,
+    launches: HashMap<MirFunctionId, Vec<LaunchId>>,
+    results: HashMap<LaunchId, usize>,
+}
+
+impl<'a> PreparationIndex<'a> {
+    fn new(partition: &'a HostPartition) -> Self {
+        let mut kernels = HashMap::new();
+        for unit in &partition.device_program.kernels {
+            kernels.entry(unit.function).or_insert(unit);
+        }
+        let mut launches: HashMap<_, Vec<_>> = HashMap::new();
+        for launch in &partition.device_program.launches {
+            if let Some(unit) = partition.device_program.kernels.get(launch.kernel_index) {
+                launches.entry(unit.function).or_default().push(launch.id);
+            }
+        }
+        let mut results = HashMap::new();
+        for result in &partition.device_program.results {
+            *results.entry(result.produced_by).or_insert(0usize) += 1;
+        }
+        Self {
+            kernels,
+            launches,
+            results,
+        }
+    }
+
+    fn observations(&self, members: &[MirFunctionId]) -> u32 {
+        let ids: HashSet<_> = members
+            .iter()
+            .filter_map(|id| self.launches.get(id))
+            .flatten()
+            .copied()
+            .collect();
+        let count: usize = ids
+            .iter()
+            .map(|id| self.results.get(id).copied().unwrap_or(0))
+            .sum();
+        u32::try_from(count).unwrap_or(u32::MAX)
+    }
+}
+
 /// Project the boundary call at zero-based `index` into an owned preparation bundle.
 ///
 /// `partition` must already have coherent member IDs, resource versions, and launch
@@ -286,6 +332,14 @@ pub fn derive_region_preparation_facts(
     partition: &HostPartition,
     index: usize,
 ) -> Result<RegionPreparationFacts, CompletenessError> {
+    derive_with_index(partition, index, &PreparationIndex::new(partition))
+}
+
+fn derive_with_index(
+    partition: &HostPartition,
+    index: usize,
+    lookup: &PreparationIndex<'_>,
+) -> Result<RegionPreparationFacts, CompletenessError> {
     let region = u32::try_from(index + 1).unwrap_or(u32::MAX);
     let call = partition
         .boundary_calls
@@ -296,11 +350,9 @@ pub fn derive_region_preparation_facts(
     let mut dimensions = Vec::new();
     let mut dispatch_extent = 0;
     for (position, &kernel) in call.region.kernels.iter().enumerate() {
-        let unit = partition
-            .device_program
+        let unit = lookup
             .kernels
-            .iter()
-            .find(|unit| unit.function == kernel)
+            .get(&kernel)
             .ok_or(CompletenessError::AbsentMemberEntry { region, kernel })?;
         members.push(MemberKernel {
             kernel,
@@ -341,7 +393,7 @@ pub fn derive_region_preparation_facts(
             dispatch_extent = unit.launch.workgroup_count.x * u64::from(unit.launch.workgroup.x);
         }
     }
-    let declared_observations = declared_observations_for(partition, &call.region.kernels);
+    let declared_observations = lookup.observations(&call.region.kernels);
     Ok(RegionPreparationFacts {
         region,
         argument_layout: RegionArgumentLayout { dispatch_extent },
@@ -383,28 +435,48 @@ pub fn check_preparation_completeness(
     calls: &[HostDeviceCall],
     packet: &ArtifactPacketFacts,
 ) -> Result<Vec<RegionPreparationFacts>, CompletenessError> {
+    let lookup = PreparationIndex::new(partition);
+    let mut regions = HashMap::new();
+    for row in &record.regions {
+        regions.entry(row.region).or_insert(row);
+    }
+    let callsites: HashSet<_> = record.callsites.iter().map(|row| row.region).collect();
+    let mut call_rows = HashMap::new();
+    for row in calls {
+        call_rows.entry(row.region).or_insert(row);
+    }
+    let mut symbols = HashMap::new();
+    for row in &packet.entrypoint_symbols {
+        symbols.entry(row.entry.as_str()).or_insert(row);
+    }
+    let mut reflections = HashMap::new();
+    for row in &packet.reflected_kernels {
+        reflections.entry(row.entry.as_str()).or_insert_with(|| {
+            row.resources
+                .iter()
+                .map(|r| r.binding)
+                .collect::<HashSet<_>>()
+        });
+    }
     let mut bundles = Vec::with_capacity(partition.boundary_calls.len());
     for (index, call) in partition.boundary_calls.iter().enumerate() {
         let region = u32::try_from(index + 1).unwrap_or(u32::MAX);
-        let bundle = derive_region_preparation_facts(partition, index)?;
+        let bundle = derive_with_index(partition, index, &lookup)?;
 
         // Compare independent recorded membership before trusting packet entry
         // facts; a well-formed packet for another partition is not sufficient.
-        let record_region = record
-            .regions
-            .iter()
-            .find(|row| row.region == region)
+        let record_region = regions
+            .get(&region)
             .ok_or(CompletenessError::AbsentRegionRecord { region })?;
         if record_region.member_kernels != call.region.kernels {
             return Err(CompletenessError::RegionRecordMismatch { region });
         }
-        if !record.callsites.iter().any(|row| row.region == region) {
+        if !callsites.contains(&region) {
             return Err(CompletenessError::AbsentCallsite { region });
         }
 
-        let call_row = calls
-            .iter()
-            .find(|row| row.region == region)
+        let call_row = call_rows
+            .get(&region)
             .ok_or(CompletenessError::AbsentHostDeviceCall { region })?;
         if call_row.members != bundle.members {
             return Err(CompletenessError::HostDeviceCallMismatch {
@@ -421,15 +493,13 @@ pub fn check_preparation_completeness(
         }
 
         for member in &bundle.members {
-            let symbol = packet
-                .entrypoint_symbols
-                .iter()
-                .find(|row| row.entry == member.entry)
-                .ok_or_else(|| CompletenessError::AbsentPacketEntrypointSymbol {
+            let symbol = symbols.get(member.entry.as_str()).ok_or_else(|| {
+                CompletenessError::AbsentPacketEntrypointSymbol {
                     region,
                     kernel: member.kernel,
                     entry: member.entry.clone(),
-                })?;
+                }
+            })?;
             if symbol.symbol.is_empty() {
                 return Err(CompletenessError::AbsentPacketEntrypointSymbol {
                     region,
@@ -437,31 +507,22 @@ pub fn check_preparation_completeness(
                     entry: member.entry.clone(),
                 });
             }
-            let reflected = packet
-                .reflected_kernels
-                .iter()
-                .find(|row| row.entry == member.entry)
-                .ok_or_else(|| CompletenessError::AbsentPacketReflectionRow {
+            let reflected = reflections.get(member.entry.as_str()).ok_or_else(|| {
+                CompletenessError::AbsentPacketReflectionRow {
                     region,
                     kernel: member.kernel,
                     entry: member.entry.clone(),
-                })?;
+                }
+            })?;
             // This is intentionally a coverage test, not vector equality. The
             // adapter exposes no group/type information and names are descriptive.
             // One reflected number can satisfy repeated declarations; this cannot
             // establish binding uniqueness or distinguish groups sharing a number.
-            let declared_bindings: Vec<u32> = bundle
+            if !lookup.kernels[&member.kernel]
                 .resources
                 .iter()
-                .filter(|resource| resource.kernel == member.kernel)
-                .map(|resource| resource.binding)
-                .collect();
-            if !declared_bindings.iter().all(|binding| {
-                reflected
-                    .resources
-                    .iter()
-                    .any(|row| row.binding == *binding)
-            }) {
+                .all(|resource| reflected.contains(&resource.binding.binding))
+            {
                 return Err(CompletenessError::PacketReflectionMismatch {
                     region,
                     kernel: member.kernel,
@@ -472,23 +533,6 @@ pub fn check_preparation_completeness(
         bundles.push(bundle);
     }
     Ok(bundles)
-}
-
-/// Count declared readbacks produced by any launch of a member kernel.
-///
-/// Count result rows, not kernels or unique buffers: several observations may refer
-/// to one launch. All program launches with a member function participate, not only
-/// a dynamically selected host callsite. Invalid launch kernel indexes are skipped
-/// by `region_launch_ids`; the result count saturates to `u32::MAX` rather than truncating.
-fn declared_observations_for(partition: &HostPartition, member_kernels: &[MirFunctionId]) -> u32 {
-    let launch_ids = region_launch_ids(partition, member_kernels);
-    let count = partition
-        .device_program
-        .results
-        .iter()
-        .filter(|result| launch_ids.contains(&result.produced_by))
-        .count();
-    u32::try_from(count).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]

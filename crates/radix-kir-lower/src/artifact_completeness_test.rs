@@ -536,3 +536,104 @@ fn execution_descriptor_hash_is_a_distinct_typed_domain_never_fnv() {
         "the domain tag alone is not the descriptor"
     );
 }
+
+#[test]
+fn indexed_regions_preserve_first_rows_and_error_precedence() {
+    for n in [16, 32] {
+        let mut types = TypeTable::new();
+        let mut interner = Interner::new();
+        let (mut partition, mut record) = derive_vertical(&mut types, &mut interner);
+        let base_call = partition.boundary_calls[0].clone();
+        let base_unit = partition.device_program.kernels[0].clone();
+        let base_region = record.regions[0].clone();
+        let base_site = record.callsites[0].clone();
+        partition.boundary_calls.clear();
+        partition.device_program.kernels.clear();
+        record.regions.clear();
+        record.callsites.clear();
+        for i in 0..n {
+            let id = MirFunctionId(1000 + i);
+            let mut unit = base_unit.clone();
+            unit.function = id;
+            unit.entry = format!("entry_{i}");
+            partition.device_program.kernels.push(unit);
+            let mut call = base_call.clone();
+            call.region.kernels = vec![id];
+            partition.boundary_calls.push(call);
+            let mut row = base_region.clone();
+            row.region = i + 1;
+            row.member_kernels = vec![id];
+            record.regions.push(row);
+            let mut site = base_site.clone();
+            site.region = i + 1;
+            record.callsites.push(site);
+        }
+        // Duplicate kernel identities must retain the first unit.
+        let mut duplicate = partition.device_program.kernels[0].clone();
+        duplicate.entry = "later_duplicate".into();
+        partition.device_program.kernels.push(duplicate);
+        if let Some(launch) = partition.device_program.launches.first().copied() {
+            partition.device_program.launches.push(launch);
+        }
+        let mut calls = derive_host_device_calls(&partition, &record);
+        let mut packet = packet_facts_for(&partition);
+        let expected: Vec<_> = (0..n as usize)
+            .map(|i| derive_region_preparation_facts(&partition, i).unwrap())
+            .collect();
+        for (i, bundle) in expected.iter().enumerate() {
+            let ids = crate::boundary_abi::region_launch_ids(
+                &partition,
+                &partition.boundary_calls[i].region.kernels,
+            );
+            let count = partition
+                .device_program
+                .results
+                .iter()
+                .filter(|r| ids.contains(&r.produced_by))
+                .count();
+            assert_eq!(
+                bundle.declared_observations,
+                u32::try_from(count).unwrap_or(u32::MAX)
+            );
+        }
+        record.regions.push({
+            let mut row = record.regions[0].clone();
+            row.member_kernels.clear();
+            row
+        });
+        calls.push({
+            let mut row = calls[0].clone();
+            row.members.clear();
+            row
+        });
+        packet.entrypoint_symbols.push(EntrypointSymbolFact {
+            entry: packet.entrypoint_symbols[0].entry.clone(),
+            symbol: String::new(),
+        });
+        packet.reflected_kernels.push(ReflectedKernelFact {
+            entry: packet.reflected_kernels[0].entry.clone(),
+            resources: vec![],
+        });
+        assert_eq!(
+            check_preparation_completeness(&partition, &record, &calls, &packet),
+            Ok(expected)
+        );
+        packet.entrypoint_symbols[0].symbol.clear();
+        record.regions[0].member_kernels.clear();
+        assert_eq!(
+            check_preparation_completeness(&partition, &record, &calls, &packet),
+            Err(CompletenessError::RegionRecordMismatch { region: 1 })
+        );
+        partition.boundary_calls[0]
+            .region
+            .kernels
+            .push(MirFunctionId(999999));
+        assert_eq!(
+            check_preparation_completeness(&partition, &record, &calls, &packet),
+            Err(CompletenessError::AbsentMemberEntry {
+                region: 1,
+                kernel: MirFunctionId(999999)
+            })
+        );
+    }
+}
