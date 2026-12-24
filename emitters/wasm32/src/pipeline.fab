@@ -246,11 +246,14 @@ fn compile_bytes(string document, bool enable_select_opt) → list<b8> ⇥ Pipel
     let program.Program prog ← decode_lir(extract_lir_sexp(document))
     let bool serves ← prog.entries.any(fn (program.Entry e) capture ∴ e.name ≡ "__faber_answer")
     let bool calls ← prog.imports.any(fn (program.Import item) capture ∴ item.name.starts_with("__faber_rt_v1_sermo_open"))
+
     if ¬ serves and ¬ calls {
         return compile_scalar(prog, enable_select_opt).wasm_bytes
     }
+
     let validator.ValidatedLir valid ← validate_lir(prog)
     let plan_ir.VerifiedPlan plan ← lower_sermo(valid)
+
     do {
         return sermo_encode.encode(plan)
     }

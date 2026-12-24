@@ -22,11 +22,13 @@ class State {
 
 fn base_height(State st) → signed {
     if st.frames.length() ≡ 0 then return 0
+
     return st.frames[st.frames.length() - 1].base
 }
 
 fn clear_frame(mut State st) → void {
     let signed base ← base_height(st)
+
     for ∞ while st.stack.length() ≻ base { let _ ? ← st.stack.remove_last() }
 }
 
@@ -38,7 +40,9 @@ fn pop(mut State st, plan_ir.Width want) → void ⇥ string {
 
 fn local_type(plan_ir.Body body, signed index) → plan_ir.Width ⇥ string {
     require index ≽ 0 throw "negative local index"
+
     if index ≺ body.sig.params.length() then return body.sig.params[index]
+
     let signed i ← index - body.sig.params.length()
     require i ≺ body.locals.length() throw "local index out of bounds"
     return body.locals[i]
@@ -46,7 +50,9 @@ fn local_type(plan_ir.Body body, signed index) → plan_ir.Width ⇥ string {
 
 fn call_sig(plan_ir.VerifiedPlan plan, signed index) → plan_ir.Signature ⇥ string {
     require index ≽ 0 throw "negative call index"
+
     if index ≺ plan.imports.length() then return plan.imports[index].sig
+
     let signed i ← index - plan.imports.length()
     require i ≺ plan.functions.length() throw "call index out of bounds"
     return plan.functions[i].sig
@@ -54,23 +60,28 @@ fn call_sig(plan_ir.VerifiedPlan plan, signed index) → plan_ir.Signature ⇥ s
 
 fn check_call(mut State st, signed index) → void ⇥ string {
     let plan_ir.Signature sig ← call_sig(st.plan, index)
+
     for reverse 0 ‥ sig.params.length() let i {
         pop(mut st, sig.params[i])
     }
+
     for from sig.results let ty { st.stack.append(ty) }
 }
 
 fn check_return(mut State st) → void ⇥ string {
     require st.stack.length() ≡ st.body.sig.results.length() throw "return stack height mismatch"
+
     for from st.body.sig.results at [i] let ty {
         require st.stack[i] ≡ ty throw "return stack type mismatch"
     }
+
     clear_frame(mut st)
     st.terminated ← true
 }
 
 fn open_frame(mut State st, bool is_loop) → void ⇥ string {
     if ¬ is_loop then pop(mut st, plan_ir.Width.I32)
+
     st.frames.append(Frame { is_loop ← is_loop, base ← st.stack.length(), seen_else ← false })
 }
 
@@ -90,6 +101,7 @@ fn check_end(mut State st) → void ⇥ string {
         st.finished ← true
         return
     }
+
     let Frame frame ← st.frames[st.frames.length() - 1]
     let _ ? ← st.frames.remove_last()
     require st.stack.length() ≡ frame.base throw "control stack height mismatch"
@@ -129,6 +141,7 @@ fn numeric(mut State st, plan_ir.Step step) → void ⇥ string {
 
 fn instruction(mut State st, plan_ir.Step step) → void ⇥ string {
     require ¬ st.finished throw "instruction after function end"
+
     if st.terminated {
         match step {
             case Else { }
@@ -136,6 +149,7 @@ fn instruction(mut State st, plan_ir.Step step) → void ⇥ string {
             case _ then throw "instruction after terminating instruction"
         }
     }
+
     match step {
         case Get let index { st.stack.append(local_type(st.body, index)) }
         case Set let index {
@@ -164,19 +178,23 @@ fn instruction(mut State st, plan_ir.Step step) → void ⇥ string {
 
 fn check_body(plan_ir.VerifiedPlan plan, plan_ir.Body body) → void ⇥ string {
     mut State st ← State { plan ← plan, body ← body }
+
     for from body.steps let step { instruction(mut st, step) }
+
     require st.finished throw "missing final end"
 }
 
 @ public
 fn check(plan_ir.VerifiedPlan plan) → void ⇥ string {
     mut set<string> names ← empty
+
     for from plan.exports let item {
         require item.name ≢ "memory" throw "memory export conflict"
         require item.name ∉ names throw "duplicate export name"
         require item.index ≽ 0 and item.index ≺ plan.imports.length() + plan.functions.length() throw "export index out of bounds"
         names.add(item.name)
     }
+
     for from plan.functions let body { check_body(plan, body) }
 }
 
