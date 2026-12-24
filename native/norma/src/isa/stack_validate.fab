@@ -662,9 +662,10 @@ fn sim_else(mut SimState st, stack_plan.StackInst si, signed rid) → void {
     check_effect(mut st, si, frame.result_tys, frame.param_tys, false)
     pop_types(mut st, si, frame.result_tys)
     check_frame_height_exact(mut st, si, frame, "else")
+    let list<stack_plan.WasmValTy> param_tys ← copy frame.param_tys
     st.frames[top].unreachable ← false
     st.frames[top].seen_else ← true
-    push_types(mut st, frame.param_tys)
+    push_types(mut st, param_tys)
 }
 
 fn check_region_end_rules(mut SimState st, stack_plan.StackInst si, CtrlFrame frame, signed rid) → void {
