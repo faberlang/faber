@@ -180,6 +180,49 @@ fn classify_inst(profile.TargetProfile p, ir.Inst inst) → Decision {
     }
 }
 
+@ public
+fn classify_inst_typed(profile.TargetProfile p, ir.Inst inst, map<signed, ir.ScalarTy> types) → Decision {
+    if ¬ profile.supports(p, profile.Feature.Int64) {
+        for from ir.inst_used_vals(inst) let val {
+            if types.has(val) and types[val] ≡ ir.ScalarTy.I64 {
+                return variant Refuse { reason ← "target lacks 64-bit integer support", missing_feature ← profile.Feature.Int64 }
+            }
+        }
+    }
+
+    return classify_inst(p, inst)
+}
+
+fn value_types(ir.Func f) → map<signed, ir.ScalarTy> {
+    mut map<signed, ir.ScalarTy> types ← empty
+
+    for from f.params let param { types[param.val] ← param.ty }
+
+    for from f.blocks let b {
+        for from b.params let param { types[param.val] ← param.ty }
+
+        for from b.insts let inst { types[inst.result] ← inst.ty }
+    }
+
+    return types
+}
+
+fn refuse_i64_params(ir.Func f, mut LegalizeState st) → void {
+    for from f.params let param {
+        if param.ty ≡ ir.ScalarTy.I64 {
+            st.refusals.append(LegalizeError { func_id ← f.id, block_id ← f.entry_block, inst_id ← -1, origin ← param.origin, kind ← "refused-op", message ← "target lacks 64-bit integer support (missing feature int-64)" })
+        }
+    }
+
+    for from f.blocks let b {
+        for from b.params let param {
+            if param.ty ≡ ir.ScalarTy.I64 {
+                st.refusals.append(LegalizeError { func_id ← f.id, block_id ← b.id, inst_id ← -1, origin ← param.origin, kind ← "refused-op", message ← "target lacks 64-bit integer support (missing feature int-64)" })
+            }
+        }
+    }
+}
+
 fn scan_block_max_ids(ir.Block b, mut LegalizeState st) → void {
     for from b.params let bp {
         st.next_val_id ← st.next_val_id ⊔ (bp.val + 1)
@@ -250,8 +293,8 @@ fn apply_expand(ir.Inst inst, signed func_id, signed block_id, string rule, mut 
     st.refusals.append(LegalizeError { func_id ← func_id, block_id ← block_id, inst_id ← inst.id, origin ← inst.origin, kind ← "refused-op", message ← "unsupported expansion rule `§`"(rule) })
 }
 
-fn legalize_inst(profile.TargetProfile p, signed func_id, signed block_id, ir.Inst inst, mut LegalizeState st, mut list<ir.Inst> out) → void {
-    let Decision dec ← classify_inst(p, inst)
+fn legalize_inst(profile.TargetProfile p, signed func_id, signed block_id, ir.Inst inst, map<signed, ir.ScalarTy> types, mut LegalizeState st, mut list<ir.Inst> out) → void {
+    let Decision dec ← classify_inst_typed(p, inst, types)
     st.decisions.append(OpRecord { inst_id ← inst.id, origin ← inst.origin, decision ← dec })
 
     match dec {
@@ -268,11 +311,11 @@ fn legalize_inst(profile.TargetProfile p, signed func_id, signed block_id, ir.In
     }
 }
 
-fn legalize_block(profile.TargetProfile p, signed func_id, ir.Block b, mut LegalizeState st) → ir.Block {
+fn legalize_block(profile.TargetProfile p, signed func_id, ir.Block b, map<signed, ir.ScalarTy> types, mut LegalizeState st) → ir.Block {
     mut list<ir.Inst> new_insts ← empty
 
     for from b.insts let inst {
-        legalize_inst(p, func_id, b.id, inst, mut st, mut new_insts)
+        legalize_inst(p, func_id, b.id, inst, types, mut st, mut new_insts)
     }
 
     return ir.Block { insts ← new_insts } from b
@@ -310,10 +353,14 @@ fn legalize_func(profile.TargetProfile p, validate.VerifiedFunc vf) → Legalize
     if ¬ perrs.is_empty() then return LegalizedFunc { func ← f, target_id ← p.id, source_revision ← f.revision, decisions ← empty, requirements ← empty, refusals ← invalid_profile_errors(f, perrs) }
 
     mut LegalizeState st ← init_state(f)
+    let map<signed, ir.ScalarTy> types ← value_types(f)
+
+    if ¬ profile.supports(p, profile.Feature.Int64) then refuse_i64_params(f, mut st)
+
     mut list<ir.Block> new_blocks ← empty
 
     for from f.blocks let b {
-        new_blocks.append(legalize_block(p, f.id, b, mut st))
+        new_blocks.append(legalize_block(p, f.id, b, types, mut st))
     }
 
     let ir.Func out_func ← finalize_func(f, new_blocks, st.expanded, mut st.refusals)

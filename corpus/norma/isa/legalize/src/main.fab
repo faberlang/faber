@@ -238,11 +238,30 @@ fn check_refusal_i64() → void {
     let ir.Func src ← make_bin_func(30, ir.ScalarTy.I64, ir.IntBinOp.Add, 0)
     let legalize.LegalizedFunc lf ← legalize.legalize_func(no_i64, must_verify(src))
     assert legalize.decision_name(lf.decisions[0].decision) ≡ "refuse"
-    assert lf.refusals.length() ≡ 1
-    assert_error_formatted(lf.refusals[0], "refused-op", 30, 0, 10)
-    assert legalize.check_encoding_ready(lf).length() ≡ 1
+    assert lf.refusals.length() ≡ 3
+    assert_error_formatted(lf.refusals[2], "refused-op", 30, 0, 10)
+    assert legalize.check_encoding_ready(lf).length() ≡ 3
     let ir.Inst conv64 ← mk_inst(11, 2, ir.ScalarTy.I32, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.SExt, src ← 0, dst_ty ← ir.ScalarTy.I64 }, ir.origin(30, 0, 8, 0))
     assert legalize.decision_name(legalize.classify_inst(no_i64, conv64)) ≡ "refuse"
+    let ir.Inst cmp ← mk_inst(0, 1, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.Eq, lhs ← 0, rhs ← 0 }, ir.origin(50, 0, 0, 0))
+    let ir.Inst trunc ← mk_inst(1, 2, ir.ScalarTy.I32, variant ir.ScalarOp.Convert { op ← ir.ConvertOp.Trunc, src ← 0, dst_ty ← ir.ScalarTy.I32 }, ir.origin(50, 0, 1, 0))
+    let ir.Func operands ← mk_single_block_func(50, "i64_operands", [mk_param(0, ir.ScalarTy.I64, 50, 0)], [ir.ScalarTy.I8, ir.ScalarTy.I32], [cmp, trunc], [1, 2])
+    let legalize.LegalizedFunc operand_lf ← legalize.legalize_func(no_i64, must_verify(operands))
+    assert legalize.decision_name(operand_lf.decisions[0].decision) ≡ "refuse"
+    assert legalize.decision_name(operand_lf.decisions[1].decision) ≡ "refuse"
+    let list<legalize.LegalizeError> ready ← legalize.check_encoding_ready(operand_lf)
+    assert ready.length() ≡ 3
+    assert_error_formatted(ready[1], "refused-op", 50, 0, 0)
+    assert_error_formatted(ready[2], "refused-op", 50, 0, 1)
+    let ir.Func unused ← mk_single_block_func(51, "unused_i64", [mk_param(0, ir.ScalarTy.I64, 51, 0)], [], [], [])
+    assert legalize.check_encoding_ready(legalize.legalize_func(no_i64, must_verify(unused))).length() ≡ 1
+    let ir.Block entry ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 0, target ← 1, args ← [0] } }, term_origin ← ir.origin(52, 0, -1, 0) }
+    let ir.Block next ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [ir.BlockParam { val ← 1, ty ← ir.ScalarTy.I64, origin ← ir.origin(52, 1, -1, 0) }], insts ← [], term ← variant ir.Term.Return { values ← [] }, term_origin ← ir.origin(52, 1, -1, 0) }
+    let ir.Func block_param ← ir.Func { id ← 52, name ← "block_i64", revision ← 1, params ← [mk_param(0, ir.ScalarTy.I64, 52, 0)], rets ← [], entry_block ← 0, blocks ← [entry, next] }
+    let list<legalize.LegalizeError> block_ready ← legalize.check_encoding_ready(legalize.legalize_func(no_i64, must_verify(block_param)))
+    assert block_ready.length() ≡ 2
+    assert_error_formatted(block_ready[1], "refused-op", 52, 1, -1)
+    assert legalize.check_encoding_ready(legalize.legalize_func(profile.aarch64_apple_darwin(), must_verify(block_param))).length() ≡ 0
 }
 
 fn check_refusal_div_and_select() → void {
