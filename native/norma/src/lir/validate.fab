@@ -176,8 +176,17 @@ fn is_power_of_two(signed n) → bool {
 
 # Authored linker-section names must be non-empty printable non-whitespace ASCII (0x21..=0x7E).
 fn is_valid_section_name(string name) → bool {
-    let regex printable ← _ /^[!-~]+$/
-    return printable.matches(name)
+    # Norma sources carry no inline regex literals (regex-literal-census
+    # sweep), so the static pattern is built through the text conversion;
+    # a constant pattern cannot fail, and the catch path is unreachable.
+    do {
+        let regex printable ↤ "^[!-~]+$"
+
+        return printable.matches(name)
+    }
+    catch err {
+        return false
+    }
 }
 
 fn term_successors(ir.Term term) → list<signed> {
