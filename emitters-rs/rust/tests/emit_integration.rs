@@ -2764,3 +2764,37 @@ main {}
         "{write}"
     );
 }
+
+#[test]
+fn integer_extrema_compare_exact_arithmetic_before_store() {
+    let source = r#"+++ toml
+locale = "en"
++++ faber
+import from "norma:console"
+fn maximum(signed a, signed b) → signed { return a ⊔ (b + 1) }
+fn minimum(signed a, signed b) → signed { return a ⊓ (b + 1) }
+fn sat_max(saturating<i64> a, signed b) → saturating<i64> { return a ⊔ (b + 1) }
+main {
+    console.out ⇇ "§\n"(sat_max(0, 9223372036854775807))
+    console.out ⇇ "§ §\n"(maximum(-5, -3), minimum(-5, -3))
+    console.out ⇇ "§\n"(minimum(0, 9223372036854775807))
+    console.out ⇇ "§\n"(maximum(0, 9223372036854775807))
+}
+"#;
+    let hir = prepare_hir(source).expect("faber is required for this regression");
+    let built = faber_emit_rust::build::build_rust_document(&hir).expect("compile emitted Rust");
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("case");
+    std::fs::write(&bin, built.bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let output = Command::new(bin).output().unwrap();
+    assert!(!output.status.success(), "overflow must trap");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "9223372036854775807\n-2 -5\n0\n"
+    );
+}
