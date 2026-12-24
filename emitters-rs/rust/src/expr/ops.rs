@@ -4236,7 +4236,7 @@ pub(super) fn generate_assign_expr_with_emitter(
         let temp = emitter.codegen.temp_name('i', index.id.0);
         emitter.writer.write(&format!("{{ let {temp} = "));
         if !super::access::try_write_wide_list_index(emitter, index)? {
-            emitter.expr_unwrapped(index)?;
+            write_index_value(emitter, index)?;
         }
         emitter.writer.write("; ");
         write_assignment_place_with_temps(emitter, target, &[(index.id, temp)])?;
@@ -4776,6 +4776,21 @@ fn write_pre_eval_index(
     if let Some((_, temp)) = temps.iter().find(|(id, _)| *id == index.id) {
         emitter.writer.write(temp);
         Ok(())
+    } else {
+        write_index_value(emitter, index)
+    }
+}
+
+/// Emit an index value for a list place. A null-check-narrowed optional
+/// binding keeps its `.unwrap()` suffix (`generate_narrowed_use`); every
+/// other selector uses the value-read path, so a cell-backed scalar index
+/// derefs its borrow (`(*x.borrow()) as usize`, not `(x.borrow()) as usize`).
+fn write_index_value(
+    emitter: &mut ExprEmitter<'_, '_>,
+    index: &HirExpression,
+) -> Result<(), CodegenError> {
+    if super::narrowed_use_requires_option_unwrap(emitter, index) {
+        emitter.generate_narrowed_use(index)
     } else {
         emitter.expr_unwrapped(index)
     }

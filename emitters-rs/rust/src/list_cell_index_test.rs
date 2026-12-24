@@ -140,3 +140,106 @@ fn main() {{
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn narrowed_optional_list_index_emits_unwrap_before_cast() {
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let int = types.primitive(Primitive::Int);
+    let void = types.primitive(Primitive::Void);
+    let list = types.intern(Type::Array(int));
+    let list_of_lists = types.intern(Type::Array(list));
+    let n = ids.def();
+    let xs = ids.def();
+    let rows = ids.def();
+    let n_name = interner.intern("n");
+    let xs_name = interner.intern("xs");
+    let rows_name = interner.intern("rows");
+    let fun = interner.intern("demo");
+    let mut n_param = param(n, n_name, int, HirParamMode::Owned);
+    n_param.optional = true;
+    let local = |def, name, ty, init| HirStatement {
+        id: ids.hir(),
+        kind: HirStatementKind::Local(HirLocal {
+            def_id: def,
+            name,
+            ty: Some(ty),
+            init: Some(init),
+            mutable: true,
+            is_await: false,
+            runtime_provided: false,
+            await_store: None,
+            size: HirLocalSize::None,
+        }),
+        span: span(),
+    };
+    let narrowed_index = || path_expr(&ids, n, int);
+    let statements = vec![
+        local(
+            xs,
+            xs_name,
+            list,
+            expr(&ids, list, HirExpressionKind::Array(vec![])),
+        ),
+        assign_stmt(
+            &ids,
+            void,
+            index_expr(&ids, path_expr(&ids, xs, list), narrowed_index(), int),
+            expr(&ids, int, HirExpressionKind::Literal(HirLiteral::Int(42))),
+        ),
+        local(
+            rows,
+            rows_name,
+            list_of_lists,
+            expr(&ids, list_of_lists, HirExpressionKind::Array(vec![])),
+        ),
+        assign_stmt(
+            &ids,
+            void,
+            index_expr(
+                &ids,
+                index_expr(
+                    &ids,
+                    path_expr(&ids, rows, list_of_lists),
+                    narrowed_index(),
+                    list,
+                ),
+                expr(&ids, int, HirExpressionKind::Literal(HirLiteral::Int(0))),
+                int,
+            ),
+            expr(&ids, int, HirExpressionKind::Literal(HirLiteral::Int(7))),
+        ),
+    ];
+    let hir = module_with(vec![HirItem {
+        annotations: vec![],
+        id: ids.hir(),
+        def_id: ids.def(),
+        kind: HirItemKind::Function(Box::new(simple_func(
+            fun,
+            vec![n_param],
+            void,
+            statements,
+            None,
+        ))),
+        span: span(),
+    }]);
+    let codegen = RustCodegen::new_with_types(&hir, &interner, &types);
+    let code = codegen.generate(&hir, &types, &interner).unwrap().code;
+    let casts: Vec<_> = code
+        .lines()
+        .filter(|line| line.contains("as usize"))
+        .collect();
+    assert_eq!(casts.len(), 2, "{code}");
+    for cast in &casts {
+        assert_eq!(
+            cast.matches(".unwrap()").count(),
+            1,
+            "narrowed index must unwrap before the usize cast: {cast}\n{code}"
+        );
+        assert!(
+            cast.find(".unwrap()").unwrap() < cast.find("as usize").unwrap(),
+            "{cast}\n{code}"
+        );
+    }
+}
