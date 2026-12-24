@@ -296,11 +296,7 @@ fn same_phys_reg(reg_plan.PhysReg a, reg_plan.PhysReg b) → bool {
 }
 
 fn reg_in_list(list<reg_plan.PhysReg> regs, reg_plan.PhysReg target) → bool {
-    for from regs let r {
-        if same_phys_reg(r, target) then return true
-    }
-
-    return false
+    return regs.any(fn (reg_plan.PhysReg r) capture ∴ same_phys_reg(r, target))
 }
 
 fn validate_native_profile(profile.TargetProfile p, signed func_id, signed site_id, ir.Origin orig) → void ⇥ CallAbiError {
@@ -582,15 +578,7 @@ fn validate_verify_boundary(NativeCallAbiPlan plan, calls.VerifiedCallPlan vcall
 }
 
 fn frame_slot_bytes_by_kind(frame.VerifiedFramePlan vframe, frame.FrameSlotKind kind) → signed {
-    mut signed total ← 0
-
-    for from vframe.plan.slots let slot {
-        if slot.kind ≡ kind {
-            total ← total + slot.size_bytes
-        }
-    }
-
-    return total
+    return vframe.plan.slots.filter(fn (frame.FrameSlot slot) capture ∴ slot.kind ≡ kind).map(fn (frame.FrameSlot slot) capture ∴ slot.size_bytes).sum()
 }
 
 fn check_frame_saved_region(NativeCallAbiPlan plan, frame.VerifiedFramePlan vframe, ir.Func func, profile.TargetProfile p, ir.Origin orig, mut list<CallAbiError> errors) → void {
@@ -744,7 +732,7 @@ fn try_assign_layout(NativeCallSiteAbi site, profile.TargetProfile p, mut list<C
 }
 
 fn check_one_site(NativeCallSiteAbi site, calls.CallSite cs, NativeCallAbiPlan plan, reg_plan.TargetRegBank bank, reg_validate.VerifiedRegPlan vregs, frame.VerifiedFramePlan vframe, ir.Func func, profile.TargetProfile p, list<reg_plan.PhysReg> expected_clobbers, mut list<CallAbiError> errors) → void {
-    if site.call_pos ≺ 0 or site.call_pos ≽ vregs.plan.program_points {
+    if site.call_pos ∉ 0 … vregs.plan.program_points - 1 {
         emit(mut errors, CallAbiErrorKind.InvalidCallPos, func.id, site.call_site_id, site.origin, "call_pos §{pos} out of bounds [0‥§{lim})"(pos: site.call_pos, lim: vregs.plan.program_points))
     }
 
@@ -783,7 +771,7 @@ fn check_all_sites(NativeCallAbiPlan plan, calls.VerifiedCallPlan vcalls, reg_pl
         call_by_id[cs.id] ← cs
     }
 
-    mut map<signed, bool> seen_ids ← empty
+    mut set<signed> seen_ids ← empty
 
     for from plan.sites let site {
         if seen_ids.has(site.call_site_id) {
@@ -791,7 +779,7 @@ fn check_all_sites(NativeCallAbiPlan plan, calls.VerifiedCallPlan vcalls, reg_pl
             continue
         }
 
-        seen_ids[site.call_site_id] ← true
+        seen_ids.add(site.call_site_id)
         let calls.CallSite ∪ none cs ← call_by_id.get(site.call_site_id)
 
         if cs ⊨ none {

@@ -772,13 +772,7 @@ fn check_carry_and_flags(WideConstraint c, mut list<WideError> errors) → void 
 }
 
 fn trap_rule_present(TrapRule want, list<TrapRule> rules) → bool {
-    for from rules let got {
-        if got.condition ≡ want.condition and got.kind ≡ want.kind and got.exit_code ≡ want.exit_code {
-            return true
-        }
-    }
-
-    return false
+    return rules.any(fn (TrapRule got) capture ∴ got.condition ≡ want.condition and got.kind ≡ want.kind and got.exit_code ≡ want.exit_code)
 }
 
 fn check_traps(WideConstraint c, mut list<WideError> errors) → void {

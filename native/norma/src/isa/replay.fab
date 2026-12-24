@@ -242,7 +242,7 @@ fn read_until_stops(mut LineCursor c, list<signed> stops) → string ⇥ ReplayE
 }
 
 fn is_ascii_digit(signed b) → bool {
-    return b ≽ 48 and b ≼ 57
+    return b ∈ 48 … 57
 }
 
 fn parse_strict_signed(string token, signed line_no) → signed ⇥ ReplayError {

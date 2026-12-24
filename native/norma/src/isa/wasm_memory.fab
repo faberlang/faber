@@ -272,7 +272,7 @@ fn is_valid_width(signed w) → bool {
 }
 
 fn has_high_bits(signed raw_addr) → bool {
-    return raw_addr ≺ 0 or raw_addr ≽ WASM32_MAX_BYTES
+    return raw_addr ∉ 0 … WASM32_MAX_BYTES - 1
 }
 
 fn span_fits(signed base, signed size, signed limit) → bool {
@@ -290,7 +290,7 @@ fn spans_overlap(signed a_start, signed a_end, signed b_start, signed b_end) →
 }
 
 fn safe_init_bytes(WasmMemoryConfig cfg) → signed {
-    if cfg.initial_pages ≺ 0 or cfg.initial_pages ≻ MAX_WASM32_PAGES {
+    if cfg.initial_pages ∉ 0 … MAX_WASM32_PAGES {
         return -1
     }
 
@@ -385,7 +385,7 @@ fn check_config_overlaps(signed func_id, WasmMemoryConfig cfg, signed shadow_end
 fn check_config_regions(signed func_id, WasmMemoryConfig cfg, signed init_bytes, profile.TargetProfile p, ir.Origin orig, mut list<WasmMemError> errors) → void {
     if init_bytes ≺ 0 then return
 
-    if cfg.null_guard_bytes ≺ 0 or cfg.null_guard_bytes ≻ init_bytes {
+    if cfg.null_guard_bytes ∉ 0 … init_bytes {
         emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, -1, orig, "null guard §{ng} exceeds initial memory §{mem}"(ng: cfg.null_guard_bytes, mem: init_bytes))
     }
 
@@ -463,7 +463,7 @@ fn check_segment_overlaps(signed func_id, list<WasmDataSegment> valid_segs, mut 
     }
 }
 
-fn check_single_segment(signed func_id, WasmDataSegment seg, WasmMemoryConfig cfg, signed init_bytes, mut map<signed, bool> seen, mut list<WasmMemError> errors) → bool {
+fn check_single_segment(signed func_id, WasmDataSegment seg, WasmMemoryConfig cfg, signed init_bytes, mut set<signed> seen, mut list<WasmMemError> errors) → bool {
     if seg.id ≺ 0 or seg.symbol.is_empty() {
         emit(mut errors, WasmMemErrorKind.InvalidConfig, func_id, seg.id, seg.origin, "data segment requires non-negative id and non-empty symbol")
     }
@@ -471,7 +471,7 @@ fn check_single_segment(signed func_id, WasmDataSegment seg, WasmMemoryConfig cf
         emit(mut errors, WasmMemErrorKind.DuplicateId, func_id, seg.id, seg.origin, "duplicate data segment id §"(seg.id))
     }
     else {
-        seen[seg.id] ← true
+        seen.add(seg.id)
     }
 
     if ¬ has_valid_origin(seg.origin) {
@@ -489,7 +489,7 @@ fn check_single_segment(signed func_id, WasmDataSegment seg, WasmMemoryConfig cf
 }
 
 fn check_data_segments(signed func_id, list<WasmDataSegment> segments, WasmMemoryConfig cfg, signed init_bytes, mut list<WasmMemError> errors) → list<WasmDataSegment> {
-    mut map<signed, bool> seen ← empty
+    mut set<signed> seen ← empty
     mut list<WasmDataSegment> valid_segs ← empty
 
     for from segments let seg {
@@ -570,7 +570,7 @@ fn check_frame_slot_overlaps(signed func_id, list<ShadowFrameSlot> valid_slots, 
     }
 }
 
-fn check_single_frame_slot(signed func_id, ShadowFramePlan frame, ShadowFrameSlot slot, bool has_storage, map<signed, storage.StackSlotDecl> storage_slots, mut map<signed, bool> seen, mut list<WasmMemError> errors) → bool {
+fn check_single_frame_slot(signed func_id, ShadowFramePlan frame, ShadowFrameSlot slot, bool has_storage, map<signed, storage.StackSlotDecl> storage_slots, mut set<signed> seen, mut list<WasmMemError> errors) → bool {
     if slot.slot_id ≺ 0 {
         emit(mut errors, WasmMemErrorKind.InvalidConfig, func_id, slot.slot_id, slot.origin, "negative shadow frame slot id §"(slot.slot_id))
     }
@@ -578,7 +578,7 @@ fn check_single_frame_slot(signed func_id, ShadowFramePlan frame, ShadowFrameSlo
         emit(mut errors, WasmMemErrorKind.DuplicateId, func_id, slot.slot_id, slot.origin, "duplicate shadow frame slot id §"(slot.slot_id))
     }
     else {
-        seen[slot.slot_id] ← true
+        seen.add(slot.slot_id)
     }
 
     if ¬ has_valid_origin(slot.origin) {
@@ -627,7 +627,7 @@ fn check_frame_header(ShadowFramePlan frame, ir.Func func, WasmMemoryConfig cfg,
 
 fn check_shadow_frame(ShadowFramePlan frame, ir.Func func, WasmMemoryConfig cfg, profile.TargetProfile p, bool has_storage, map<signed, storage.StackSlotDecl> storage_slots, mut list<WasmMemError> errors) → void {
     check_frame_header(frame, func, cfg, p, mut errors)
-    mut map<signed, bool> seen ← empty
+    mut set<signed> seen ← empty
     mut list<ShadowFrameSlot> valid_slots ← empty
 
     for from frame.slots let slot {
@@ -716,7 +716,7 @@ fn check_access_span(signed func_id, WasmMemAccess acc, WasmMemoryConfig cfg, si
     }
 }
 
-fn check_single_access(signed func_id, WasmMemAccess acc, WasmMemoryConfig cfg, signed init_bytes, list<WasmDataSegment> valid_segs, bool has_storage, map<signed, storage.MemAccess> storage_accesses, mut map<signed, bool> seen, mut list<WasmMemError> errors) → void {
+fn check_single_access(signed func_id, WasmMemAccess acc, WasmMemoryConfig cfg, signed init_bytes, list<WasmDataSegment> valid_segs, bool has_storage, map<signed, storage.MemAccess> storage_accesses, mut set<signed> seen, mut list<WasmMemError> errors) → void {
     if acc.id ≺ 0 {
         emit(mut errors, WasmMemErrorKind.InvalidConfig, func_id, acc.id, acc.origin, "negative wasm memory access id §"(acc.id))
     }
@@ -724,7 +724,7 @@ fn check_single_access(signed func_id, WasmMemAccess acc, WasmMemoryConfig cfg, 
         emit(mut errors, WasmMemErrorKind.DuplicateId, func_id, acc.id, acc.origin, "duplicate wasm memory access id §"(acc.id))
     }
     else {
-        seen[acc.id] ← true
+        seen.add(acc.id)
     }
 
     if ¬ has_valid_origin(acc.origin) {
@@ -767,7 +767,7 @@ fn verify_wasm_memory_plan(WasmMemoryPlan plan, stack_validate.VerifiedFuncStack
         check_shadow_frame(frame, func, plan.config, p, has_storage, storage_slots, mut errors)
     }
 
-    mut map<signed, bool> seen_accesses ← empty
+    mut set<signed> seen_accesses ← empty
 
     for from plan.accesses let acc {
         check_single_access(func.id, acc, plan.config, init_bytes, valid_segs, has_storage, storage_accesses, mut seen_accesses, mut errors)
