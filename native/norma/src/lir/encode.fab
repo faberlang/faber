@@ -165,8 +165,17 @@ fn is_special_float(string text) → bool {
 }
 
 fn is_numeric_shape(string text) → bool {
-    let regex numeric ← _ /^[+-]?[0-9]+(\.[0-9]*)?([eE][+-]?[0-9]+)?$/
-    return numeric.matches(text)
+    # Norma sources carry no inline regex literals (regex-literal-census
+    # sweep), so the static pattern is built through the text conversion;
+    # a constant pattern cannot fail, and the catch path is unreachable.
+    do {
+        let regex numeric ↤ "^[+-]?[0-9]+(\\.[0-9]*)?([eE][+-]?[0-9]+)?$"
+
+        return numeric.matches(text)
+    }
+    catch err {
+        return false
+    }
 }
 
 fn is_bare_symbol(string text) → bool {
