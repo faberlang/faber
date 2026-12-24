@@ -235,6 +235,56 @@ impl<'a> LineIndex<'a> {
     }
 }
 
+/// Reuses the previous UTF-16 prefix when querying offsets in order.
+pub(crate) struct Utf16Cursor<'i, 'a> {
+    index: &'i LineIndex<'a>,
+    line: usize,
+    byte: usize,
+    column: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static UTF16_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl<'i, 'a> Utf16Cursor<'i, 'a> {
+    pub(crate) fn new(index: &'i LineIndex<'a>) -> Self {
+        Self {
+            index,
+            line: 0,
+            byte: 0,
+            column: 0,
+        }
+    }
+
+    pub(crate) fn position(&mut self, offset: usize) -> Utf16Position {
+        let index = self.index;
+        let clamped = nearest_char_boundary(index.source, offset.min(index.source.len()));
+        let line = match index.line_starts.binary_search(&clamped) {
+            Ok(exact) => exact,
+            Err(insert) => insert.saturating_sub(1),
+        };
+        let (start, end) = index.line_content_bounds(line).expect("indexed line");
+        let effective = clamped.min(end);
+        if line != self.line || effective < self.byte {
+            self.line = line;
+            self.byte = start;
+            self.column = 0;
+        }
+        for ch in index.source[self.byte..effective].chars() {
+            #[cfg(test)]
+            UTF16_VISITS.with(|visits| visits.set(visits.get() + 1));
+            self.column += ch.len_utf16();
+        }
+        self.byte = effective;
+        Utf16Position {
+            line: u32::try_from(line).unwrap_or(u32::MAX),
+            character: u32::try_from(self.column).unwrap_or(u32::MAX),
+        }
+    }
+}
+
 /// Map a body-relative compiler [`Span`] into a raw-document [`TextSpan`].
 #[must_use]
 pub fn body_span_to_raw(coords: Option<BodyCoordinates>, span: Span) -> TextSpan {
