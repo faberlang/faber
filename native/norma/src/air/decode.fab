@@ -1707,6 +1707,197 @@ fn decode_pattern(sexp.Tree tree, signed id, mut FnBuilder builder) → signed �
     throw malformed("unknown pattern head: " + head)
 }
 
+fn decode_expr_if(sexp.Tree tree, signed id, signed n, signed fn_source, list<types.OriginEntry> origins, mut FnBuilder builder) → signed ⇥ types.CodecError {
+    if n ≢ 3 and n ≢ 4 then throw malformed("if expects cond and one or two blocks")
+
+    let signed cond ← decode_handle_v(tree, w_child(tree, id, 1, "if cond"), "if cond")
+    let signed then_blk ← decode_block(tree, w_child(tree, id, 2, "if then"), fn_source, origins, mut builder)
+    mut signed ∪ none else_blk ← null
+
+    if n ≡ 4 then else_blk ← decode_block(tree, w_child(tree, id, 3, "if else"), fn_source, origins, mut builder)
+
+    return builder.add_expr(variant ir.AirExpr.If { cond ← cond, then_block ← then_blk, else_block ← else_blk })
+}
+
+fn decode_expr_match(sexp.Tree tree, signed id, signed n, signed fn_source, list<types.OriginEntry> origins, mut FnBuilder builder) → signed ⇥ types.CodecError {
+    if n ≺ 2 then throw malformed("match expects scrutinees and zero or more arms")
+
+    let signed sc_id ← w_child(tree, id, 1, "scrutinees")
+    let signed sc_n ← w_arity(tree, sc_id, "scrutinees")
+
+    if sc_n ≺ 1 or w_bare_sym(tree, w_child(tree, sc_id, 0, "scrutinees"), "scrutinees") ≢ "scrutinees" then throw malformed("scrutinees head must be scrutinees")
+
+    mut list<signed> scrutinees ← []
+
+    for range 1 ‥ sc_n let i {
+        scrutinees.append(decode_handle_v(tree, w_child(tree, sc_id, i, "scrutinee"), "scrutinee"))
+    }
+
+    mut list<signed> arms ← []
+
+    for range 2 ‥ n let i {
+        let signed arm_id ← w_child(tree, id, i, "arm")
+        let signed a_n ← w_arity(tree, arm_id, "arm")
+
+        if a_n ≢ 4 or w_bare_sym(tree, w_child(tree, arm_id, 0, "arm"), "arm") ≢ "arm" then throw malformed("arm expects span, patterns, and body block")
+
+        let types.Span span ← decode_named_span(tree, w_child(tree, arm_id, 1, "arm span"), "arm span")
+        let signed pats_id ← w_child(tree, arm_id, 2, "patterns")
+        let signed pats_n ← w_arity(tree, pats_id, "patterns")
+
+        if pats_n ≺ 1 or w_bare_sym(tree, w_child(tree, pats_id, 0, "patterns"), "patterns") ≢ "patterns" then throw malformed("patterns head must be patterns")
+
+        mut list<signed> pats ← []
+
+        for range 1 ‥ pats_n let j {
+            pats.append(decode_pattern(tree, w_child(tree, pats_id, j, "pattern"), mut builder))
+        }
+
+        let signed body_blk ← decode_block(tree, w_child(tree, arm_id, 3, "arm body"), fn_source, origins, mut builder)
+        arms.append(builder.add_arm(ir.AirMatchArm { patterns ← pats, body ← body_blk, span ← span }))
+    }
+
+    return builder.add_expr(variant ir.AirExpr.Match { scrutinees ← scrutinees, arms ← arms })
+}
+
+fn decode_expr_range(sexp.Tree tree, signed id, signed n, mut FnBuilder builder) → signed ⇥ types.CodecError {
+    if n ≢ 3 and n ≢ 4 then throw malformed("range expects two or three values")
+
+    let signed start ← decode_handle_v(tree, w_child(tree, id, 1, "range start"), "range start")
+    let signed end ← decode_handle_v(tree, w_child(tree, id, 2, "range end"), "range end")
+    mut signed ∪ none step ← null
+
+    if n ≡ 4 then step ← decode_handle_v(tree, w_child(tree, id, 3, "range step"), "range step")
+
+    return builder.add_expr(variant ir.AirExpr.Range { start ← start, end ← end, step ← step })
+}
+
+fn decode_expr_materialize(sexp.Tree tree, signed id, signed n, mut FnBuilder builder) → signed ⇥ types.CodecError {
+    if n ≢ 3 then throw malformed("materialize expects WIDTH and one value")
+
+    let string width ← w_bare_sym(tree, w_child(tree, id, 1, "materialize width"), "materialize width")
+
+    if width ≡ "inf" then throw unsupported("unbounded integer width inf")
+
+    if ¬ (types.is_float_width(width) or types.is_decimal_width(width)) then throw malformed("materialize width must be a float or decimal storage width")
+
+    let signed value ← decode_handle_v(tree, w_child(tree, id, 2, "materialize value"), "materialize value")
+    return builder.add_expr(variant ir.AirExpr.Materialize { width ← width, value ← value })
+}
+
+fn decode_expr_array(sexp.Tree tree, signed id, signed n, mut FnBuilder builder) → signed ⇥ types.CodecError {
+    mut list<signed> values ← []
+
+    for range 1 ‥ n let i {
+        values.append(decode_handle_v(tree, w_child(tree, id, i, "array"), "array"))
+    }
+
+    return builder.add_expr(variant ir.AirExpr.Array { values ← values })
+}
+
+fn decode_expr_tuple(sexp.Tree tree, signed id, signed n, mut FnBuilder builder) → signed ⇥ types.CodecError {
+    mut list<signed> values ← []
+
+    for range 1 ‥ n let i {
+        values.append(decode_handle_v(tree, w_child(tree, id, i, "tuple"), "tuple"))
+    }
+
+    return builder.add_expr(variant ir.AirExpr.Tuple { values ← values })
+}
+
+fn decode_expr_call(sexp.Tree tree, signed id, signed n, mut FnBuilder builder) → signed ⇥ types.CodecError {
+    if n ≺ 2 then throw malformed("call expects (def D) and zero or more values")
+
+    let signed callee ← decode_def_form(tree, w_child(tree, id, 1, "call"), "call")
+    mut list<signed> args ← []
+
+    for range 2 ‥ n let i {
+        args.append(decode_handle_v(tree, w_child(tree, id, i, "call arg"), "call arg"))
+    }
+
+    return builder.add_expr(variant ir.AirExpr.Call { callee ← callee, args ← args })
+}
+
+fn decode_expr_tensor(sexp.Tree tree, signed id, signed n, mut FnBuilder builder) → signed ⇥ types.CodecError {
+    if n ≺ 2 then throw malformed("tensor expects OP and optional args/attrs")
+
+    let string op_sym ← w_bare_sym(tree, w_child(tree, id, 1, "tensor op"), "tensor op")
+    mut list<signed> args ← []
+    mut list<signed> attrs ← []
+    mut bool seen_attr ← false
+
+    for range 2 ‥ n let i {
+        let signed item ← w_child(tree, id, i, "tensor item")
+
+        if is_handle_v(tree, item) {
+            if seen_attr then throw malformed("tensor value args must precede attributes")
+
+            args.append(decode_handle_v(tree, item, "tensor arg"))
+            continue
+        }
+
+        seen_attr ← true
+        attrs.append(item)
+    }
+
+    let ir.TensorOp op ← decode_tensor_op(tree, op_sym, attrs)
+    let signed ∪ none fixed ← ir.tensor_op_fixed_arity(op)
+
+    if fixed ≢ null and args.length() ≢ fixed then throw malformed("tensor op " + op_sym + " expects § value args, found §"(fixed, args.length()))
+
+    return builder.add_expr(variant ir.AirExpr.TensorOp { op ← op, args ← args })
+}
+
+fn decode_expr_shape_size(sexp.Tree tree, signed id, signed n, mut FnBuilder builder) → signed ⇥ types.CodecError {
+    if n ≢ 2 and n ≢ 3 then throw malformed("shape-size expects iN and optional (axis K)")
+
+    let signed shape ← decode_handle_i(tree, w_child(tree, id, 1, "shape-size"), "shape-size")
+    mut signed ∪ none axis ← null
+
+    if n ≡ 3 {
+        let signed ax_id ← w_child(tree, id, 2, "shape-size axis")
+
+        if w_arity(tree, ax_id, "shape-size axis") ≢ 2 or w_bare_sym(tree, w_child(tree, ax_id, 0, "shape-size axis"), "shape-size axis") ≢ "axis" then throw malformed("shape-size optional field must be (axis K)")
+
+        axis ← decode_named_i64(tree, ax_id, "shape-size axis")
+    }
+
+    return builder.add_expr(variant ir.AirExpr.ShapeSize { shape ← shape, axis ← axis })
+}
+
+fn decode_expr_unary(sexp.Tree tree, signed id, signed n, mut FnBuilder builder) → signed ⇥ types.CodecError {
+    if n ≢ 3 then throw malformed("unary expects OP and one value")
+
+    let ir.UnOp op ← decode_un_op(tree, w_child(tree, id, 1, "unary op"))
+    let signed operand ← decode_handle_v(tree, w_child(tree, id, 2, "unary operand"), "unary operand")
+    return builder.add_expr(variant ir.AirExpr.Unary { op ← op, operand ← operand })
+}
+
+fn decode_expr_binary(sexp.Tree tree, signed id, signed n, mut FnBuilder builder) → signed ⇥ types.CodecError {
+    if n ≢ 4 then throw malformed("binary expects OP and two values")
+
+    let ir.BinOp op ← decode_bin_op(tree, w_child(tree, id, 1, "binary op"))
+    let signed lhs ← decode_handle_v(tree, w_child(tree, id, 2, "binary lhs"), "binary lhs")
+    let signed rhs ← decode_handle_v(tree, w_child(tree, id, 3, "binary rhs"), "binary rhs")
+    return builder.add_expr(variant ir.AirExpr.Binary { op ← op, lhs ← lhs, rhs ← rhs })
+}
+
+fn decode_expr_field_proj(sexp.Tree tree, signed id, signed n, mut FnBuilder builder) → signed ⇥ types.CodecError {
+    if n ≢ 3 then throw malformed("field-proj expects a value and a field key")
+
+    let signed obj ← decode_handle_v(tree, w_child(tree, id, 1, "field-proj"), "field-proj")
+    let ir.FieldKey key ← decode_field_key(tree, w_child(tree, id, 2, "field-proj"))
+    return builder.add_expr(variant ir.AirExpr.Field { object ← obj, key ← key })
+}
+
+fn decode_expr_index(sexp.Tree tree, signed id, signed n, mut FnBuilder builder) → signed ⇥ types.CodecError {
+    if n ≢ 3 then throw malformed("index expects object and index values")
+
+    let signed obj ← decode_handle_v(tree, w_child(tree, id, 1, "index object"), "index object")
+    let signed idx ← decode_handle_v(tree, w_child(tree, id, 2, "index"), "index")
+    return builder.add_expr(variant ir.AirExpr.Index { object ← obj, index ← idx })
+}
+
 fn decode_expr(sexp.Tree tree, signed id, signed fn_source, list<types.OriginEntry> origins, mut FnBuilder builder) → signed ⇥ types.CodecError {
     let signed n ← w_arity(tree, id, "expression")
 
@@ -1719,58 +1910,9 @@ fn decode_expr(sexp.Tree tree, signed id, signed fn_source, list<types.OriginEnt
         return builder.add_expr(variant ir.AirExpr.Block { block ← blk })
     }
 
-    if head ≡ "if" {
-        if n ≢ 3 and n ≢ 4 then throw malformed("if expects cond and one or two blocks")
+    if head ≡ "if" then return decode_expr_if(tree, id, n, fn_source, origins, mut builder)
 
-        let signed cond ← decode_handle_v(tree, w_child(tree, id, 1, "if cond"), "if cond")
-        let signed then_blk ← decode_block(tree, w_child(tree, id, 2, "if then"), fn_source, origins, mut builder)
-        mut signed ∪ none else_blk ← null
-
-        if n ≡ 4 then else_blk ← decode_block(tree, w_child(tree, id, 3, "if else"), fn_source, origins, mut builder)
-
-        return builder.add_expr(variant ir.AirExpr.If { cond ← cond, then_block ← then_blk, else_block ← else_blk })
-    }
-
-    if head ≡ "match" {
-        if n ≺ 2 then throw malformed("match expects scrutinees and zero or more arms")
-
-        let signed sc_id ← w_child(tree, id, 1, "scrutinees")
-        let signed sc_n ← w_arity(tree, sc_id, "scrutinees")
-
-        if sc_n ≺ 1 or w_bare_sym(tree, w_child(tree, sc_id, 0, "scrutinees"), "scrutinees") ≢ "scrutinees" then throw malformed("scrutinees head must be scrutinees")
-
-        mut list<signed> scrutinees ← []
-
-        for range 1 ‥ sc_n let i {
-            scrutinees.append(decode_handle_v(tree, w_child(tree, sc_id, i, "scrutinee"), "scrutinee"))
-        }
-
-        mut list<signed> arms ← []
-
-        for range 2 ‥ n let i {
-            let signed arm_id ← w_child(tree, id, i, "arm")
-            let signed a_n ← w_arity(tree, arm_id, "arm")
-
-            if a_n ≢ 4 or w_bare_sym(tree, w_child(tree, arm_id, 0, "arm"), "arm") ≢ "arm" then throw malformed("arm expects span, patterns, and body block")
-
-            let types.Span span ← decode_named_span(tree, w_child(tree, arm_id, 1, "arm span"), "arm span")
-            let signed pats_id ← w_child(tree, arm_id, 2, "patterns")
-            let signed pats_n ← w_arity(tree, pats_id, "patterns")
-
-            if pats_n ≺ 1 or w_bare_sym(tree, w_child(tree, pats_id, 0, "patterns"), "patterns") ≢ "patterns" then throw malformed("patterns head must be patterns")
-
-            mut list<signed> pats ← []
-
-            for range 1 ‥ pats_n let j {
-                pats.append(decode_pattern(tree, w_child(tree, pats_id, j, "pattern"), mut builder))
-            }
-
-            let signed body_blk ← decode_block(tree, w_child(tree, arm_id, 3, "arm body"), fn_source, origins, mut builder)
-            arms.append(builder.add_arm(ir.AirMatchArm { patterns ← pats, body ← body_blk, span ← span }))
-        }
-
-        return builder.add_expr(variant ir.AirExpr.Match { scrutinees ← scrutinees, arms ← arms })
-    }
+    if head ≡ "match" then return decode_expr_match(tree, id, n, fn_source, origins, mut builder)
 
     if head ≡ "copy" {
         if n ≢ 2 then throw malformed("copy expects one value")
@@ -1790,83 +1932,21 @@ fn decode_expr(sexp.Tree tree, signed id, signed fn_source, list<types.OriginEnt
         return builder.add_expr(variant ir.AirExpr.Literal { literal ← decode_literal(tree, w_child(tree, id, 1, "literal")) })
     }
 
-    if head ≡ "unary" {
-        if n ≢ 3 then throw malformed("unary expects OP and one value")
+    if head ≡ "unary" then return decode_expr_unary(tree, id, n, mut builder)
 
-        let ir.UnOp op ← decode_un_op(tree, w_child(tree, id, 1, "unary op"))
-        let signed operand ← decode_handle_v(tree, w_child(tree, id, 2, "unary operand"), "unary operand")
-        return builder.add_expr(variant ir.AirExpr.Unary { op ← op, operand ← operand })
-    }
+    if head ≡ "binary" then return decode_expr_binary(tree, id, n, mut builder)
 
-    if head ≡ "binary" {
-        if n ≢ 4 then throw malformed("binary expects OP and two values")
+    if head ≡ "field-proj" then return decode_expr_field_proj(tree, id, n, mut builder)
 
-        let ir.BinOp op ← decode_bin_op(tree, w_child(tree, id, 1, "binary op"))
-        let signed lhs ← decode_handle_v(tree, w_child(tree, id, 2, "binary lhs"), "binary lhs")
-        let signed rhs ← decode_handle_v(tree, w_child(tree, id, 3, "binary rhs"), "binary rhs")
-        return builder.add_expr(variant ir.AirExpr.Binary { op ← op, lhs ← lhs, rhs ← rhs })
-    }
+    if head ≡ "index" then return decode_expr_index(tree, id, n, mut builder)
 
-    if head ≡ "field-proj" {
-        if n ≢ 3 then throw malformed("field-proj expects a value and a field key")
+    if head ≡ "range" then return decode_expr_range(tree, id, n, mut builder)
 
-        let signed obj ← decode_handle_v(tree, w_child(tree, id, 1, "field-proj"), "field-proj")
-        let ir.FieldKey key ← decode_field_key(tree, w_child(tree, id, 2, "field-proj"))
-        return builder.add_expr(variant ir.AirExpr.Field { object ← obj, key ← key })
-    }
+    if head ≡ "materialize" then return decode_expr_materialize(tree, id, n, mut builder)
 
-    if head ≡ "index" {
-        if n ≢ 3 then throw malformed("index expects object and index values")
+    if head ≡ "array" then return decode_expr_array(tree, id, n, mut builder)
 
-        let signed obj ← decode_handle_v(tree, w_child(tree, id, 1, "index object"), "index object")
-        let signed idx ← decode_handle_v(tree, w_child(tree, id, 2, "index"), "index")
-        return builder.add_expr(variant ir.AirExpr.Index { object ← obj, index ← idx })
-    }
-
-    if head ≡ "range" {
-        if n ≢ 3 and n ≢ 4 then throw malformed("range expects two or three values")
-
-        let signed start ← decode_handle_v(tree, w_child(tree, id, 1, "range start"), "range start")
-        let signed end ← decode_handle_v(tree, w_child(tree, id, 2, "range end"), "range end")
-        mut signed ∪ none step ← null
-
-        if n ≡ 4 then step ← decode_handle_v(tree, w_child(tree, id, 3, "range step"), "range step")
-
-        return builder.add_expr(variant ir.AirExpr.Range { start ← start, end ← end, step ← step })
-    }
-
-    if head ≡ "materialize" {
-        if n ≢ 3 then throw malformed("materialize expects WIDTH and one value")
-
-        let string width ← w_bare_sym(tree, w_child(tree, id, 1, "materialize width"), "materialize width")
-
-        if width ≡ "inf" then throw unsupported("unbounded integer width inf")
-
-        if ¬ (types.is_float_width(width) or types.is_decimal_width(width)) then throw malformed("materialize width must be a float or decimal storage width")
-
-        let signed value ← decode_handle_v(tree, w_child(tree, id, 2, "materialize value"), "materialize value")
-        return builder.add_expr(variant ir.AirExpr.Materialize { width ← width, value ← value })
-    }
-
-    if head ≡ "array" {
-        mut list<signed> values ← []
-
-        for range 1 ‥ n let i {
-            values.append(decode_handle_v(tree, w_child(tree, id, i, "array"), "array"))
-        }
-
-        return builder.add_expr(variant ir.AirExpr.Array { values ← values })
-    }
-
-    if head ≡ "tuple" {
-        mut list<signed> values ← []
-
-        for range 1 ‥ n let i {
-            values.append(decode_handle_v(tree, w_child(tree, id, i, "tuple"), "tuple"))
-        }
-
-        return builder.add_expr(variant ir.AirExpr.Tuple { values ← values })
-    }
+    if head ≡ "tuple" then return decode_expr_tuple(tree, id, n, mut builder)
 
     if head ≡ "record" {
         if n ≢ 2 then throw malformed("record expects a field list")
@@ -1881,69 +1961,15 @@ fn decode_expr(sexp.Tree tree, signed id, signed fn_source, list<types.OriginEnt
         return builder.add_expr(variant ir.AirExpr.Struct { def_id ← def_id, fields ← decode_struct_fields(tree, w_child(tree, id, 2, "struct")) })
     }
 
-    if head ≡ "call" {
-        if n ≺ 2 then throw malformed("call expects (def D) and zero or more values")
+    if head ≡ "call" then return decode_expr_call(tree, id, n, mut builder)
 
-        let signed callee ← decode_def_form(tree, w_child(tree, id, 1, "call"), "call")
-        mut list<signed> args ← []
-
-        for range 2 ‥ n let i {
-            args.append(decode_handle_v(tree, w_child(tree, id, i, "call arg"), "call arg"))
-        }
-
-        return builder.add_expr(variant ir.AirExpr.Call { callee ← callee, args ← args })
-    }
-
-    if head ≡ "tensor" {
-        if n ≺ 2 then throw malformed("tensor expects OP and optional args/attrs")
-
-        let string op_sym ← w_bare_sym(tree, w_child(tree, id, 1, "tensor op"), "tensor op")
-        mut list<signed> args ← []
-        mut list<signed> attrs ← []
-        mut bool seen_attr ← false
-
-        for range 2 ‥ n let i {
-            let signed item ← w_child(tree, id, i, "tensor item")
-
-            if is_handle_v(tree, item) {
-                if seen_attr then throw malformed("tensor value args must precede attributes")
-
-                args.append(decode_handle_v(tree, item, "tensor arg"))
-                continue
-            }
-
-            seen_attr ← true
-            attrs.append(item)
-        }
-
-        let ir.TensorOp op ← decode_tensor_op(tree, op_sym, attrs)
-        let signed ∪ none fixed ← ir.tensor_op_fixed_arity(op)
-
-        if fixed ≢ null and args.length() ≢ fixed then throw malformed("tensor op " + op_sym + " expects § value args, found §"(fixed, args.length()))
-
-        return builder.add_expr(variant ir.AirExpr.TensorOp { op ← op, args ← args })
-    }
+    if head ≡ "tensor" then return decode_expr_tensor(tree, id, n, mut builder)
 
     if head ≡ "scaled-contraction" then return builder.add_expr(decode_scaled_contraction(tree, id))
 
     if head ≡ "routed-contraction" then return builder.add_expr(decode_routed_contraction(tree, id))
 
-    if head ≡ "shape-size" {
-        if n ≢ 2 and n ≢ 3 then throw malformed("shape-size expects iN and optional (axis K)")
-
-        let signed shape ← decode_handle_i(tree, w_child(tree, id, 1, "shape-size"), "shape-size")
-        mut signed ∪ none axis ← null
-
-        if n ≡ 3 {
-            let signed ax_id ← w_child(tree, id, 2, "shape-size axis")
-
-            if w_arity(tree, ax_id, "shape-size axis") ≢ 2 or w_bare_sym(tree, w_child(tree, ax_id, 0, "shape-size axis"), "shape-size axis") ≢ "axis" then throw malformed("shape-size optional field must be (axis K)")
-
-            axis ← decode_named_i64(tree, ax_id, "shape-size axis")
-        }
-
-        return builder.add_expr(variant ir.AirExpr.ShapeSize { shape ← shape, axis ← axis })
-    }
+    if head ≡ "shape-size" then return decode_expr_shape_size(tree, id, n, mut builder)
 
     throw unsupported("unknown expression head: " + head)
 }
