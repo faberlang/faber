@@ -2457,6 +2457,9 @@ impl HirVisitorMut for FreshRemap<'_> {
 
 /// Retarget only statements following a successful splice to the last accumulator versions.
 fn remap_acc_paths_in_stmts(stmts: &mut [HirStatement], acc_final: &FxHashMap<DefId, DefId>) {
+    if acc_final.is_empty() {
+        return;
+    }
     let mut visitor = AccRemap { acc_final };
     for stmt in stmts {
         walk_stmt_mut(&mut visitor, stmt);
@@ -2465,6 +2468,9 @@ fn remap_acc_paths_in_stmts(stmts: &mut [HirStatement], acc_final: &FxHashMap<De
 
 /// Retarget a following tail expression without allocating new nodes or changing its types.
 fn remap_acc_paths_in_expr(expr: &mut HirExpression, acc_final: &FxHashMap<DefId, DefId>) {
+    if acc_final.is_empty() {
+        return;
+    }
     let mut visitor = AccRemap { acc_final };
     visitor.visit_expr_mut(expr);
 }
@@ -2473,12 +2479,19 @@ fn remap_acc_paths_in_expr(expr: &mut HirExpression, acc_final: &FxHashMap<DefId
 ///
 /// The shared walker reaches both reads and assignment targets. It does not distinguish lvalues:
 /// subsequent accumulator updates must follow the same version that later reads observe.
+#[cfg(test)]
+std::thread_local! {
+    pub(super) static ACC_REMAP_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 struct AccRemap<'a> {
     acc_final: &'a FxHashMap<DefId, DefId>,
 }
 
 impl HirVisitorMut for AccRemap<'_> {
     fn visit_expr_mut(&mut self, expr: &mut HirExpression) {
+        #[cfg(test)]
+        ACC_REMAP_VISITS.with(|count| count.set(count.get() + 1));
         if let HirExpressionKind::Path(def) = &mut expr.kind
             && let Some(mapped) = self.acc_final.get(def)
         {
