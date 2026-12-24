@@ -4833,6 +4833,9 @@ impl<'a> RustCodegen<'a> {
                     }
                     for (coordinate, _) in coordinates {
                         if let Some(ty) = binding_use_type(*coordinate, body) {
+                            // A use in an optional store can inherit the destination's
+                            // type, but coordinate carriers are always plain integers.
+                            let ty = self.types.nullable_inner(ty).unwrap_or(ty);
                             self.bindings.insert(*coordinate, ty);
                         }
                     }
