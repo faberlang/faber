@@ -622,37 +622,41 @@ fn identity_key(list<string> parts) → string {
     return encoded.join("")
 }
 
+# State 1 is inside a string; state 2 follows an unconsumed backslash.
+fn quoted_state(signed state, signed b) → signed {
+    if state ≡ 2 then return 1
+
+    if b ≡ 92 then return 2
+
+    if b ≡ 34 then return 0
+
+    return 1
+}
+
 # The JSON parser is recursive. Bound nesting before invoking it, ignoring
 # delimiters inside strings; malformed syntax is left to the JSON parser.
 fn check_depth(list<b8> bytes) → void ⇥ PackageError {
     mut signed depth ← 0
-    mut bool quoted ← false
-    mut bool escaped ← false
+    mut signed state ← 0
 
     for from bytes let raw {
         let signed b ↤ raw ↦ u8
 
-        if quoted {
-            if escaped {
-                escaped ← false
-            }
-            elif b ≡ 92 {
-                escaped ← true
-            }
-            elif b ≡ 34 {
-                quoted ← false
-            }
+        if state ≢ 0 {
+            state ← quoted_state(state, b)
         }
         elif b ≡ 34 {
-            quoted ← true
+            state ← 1
         }
-        elif b ≡ 91 or b ≡ 123 {
+        elif b ∈ [91, 123] {
             depth ↑
 
             if depth ≻ 128 then throw variant Limit { resource = "depth" }
         }
         elif b ≡ 93 or b ≡ 125 {
-            if depth ≻ 0 then depth ↓
+            if depth ≻ 0 {
+                depth ↓
+            }
         }
     }
 }

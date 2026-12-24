@@ -103,6 +103,16 @@ main {
     }
 
     assert error_kind(deep, limits) ≡ "depth"
+    mut string boundary ← ""
+
+    for exclusive 128 let ? {
+        boundary ← boundary + "["
+    }
+
+    assert error_kind(boundary, limits) ≡ "invalid"
+    assert error_kind("]" + boundary, limits) ≡ "invalid"
+    assert error_kind("\"\\\"" + deep + "\"", limits) ≡ "invalid"
+    assert error_kind("\"\\\\\"" + deep, limits) ≡ "depth"
     assert check("{\"version\":1,\"manifest\":\"[[[[\",\"entry\":null,\"device\":null,\"modules\":[]}", limits)
     let string duplicate_import ← "{\"source\":\"b.fab\",\"segments\":[\"b\"],\"document\":\"b.ir\",\"imports\":[{\"binding\":\"a\",\"source\":\"a.fab\"},{\"binding\":\"a\",\"source\":\"a.fab\"}],\"providers\":[]}"
     let string invalid_provider ← "{\"source\":\"b.fab\",\"segments\":[\"b\"],\"document\":\"b.ir\",\"imports\":[],\"providers\":[{\"binding\":\"p\",\"selective\":false,\"provider\":\"p\",\"module\":[\"m\"],\"visibility\":\"unknown\"}]}"
