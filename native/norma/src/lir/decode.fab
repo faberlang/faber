@@ -113,6 +113,36 @@ fn expect_str(ref sexp.Tree tree, signed id, string ctx) → string ⇥ types.Co
     }
 }
 
+fn validate_decimal_digits(list<b8> bytes, signed start, signed n, string ctx) → void ⇥ types.CodecError {
+    for range start ‥ n let i {
+        let signed c ↤ bytes[i] ↦ u8
+
+        if c ∉ 48 … 57 then throw malformed("invalid integer for " + ctx)
+    }
+}
+
+fn decimal_is_min(signed digits, string mag, bool negative, string ctx) → bool ⇥ types.CodecError {
+    let string i64_max ← "9223372036854775807"
+    let string i64_min ← "9223372036854775808"
+
+    if negative {
+        if digits ≻ 19 or (digits ≡ 19 and mag ≻ i64_min) {
+            throw malformed("integer out of range for " + ctx)
+        }
+
+        if digits ≡ 19 and mag ≡ i64_min {
+            return true
+        }
+    }
+    else {
+        if digits ≻ 19 or (digits ≡ 19 and mag ≻ i64_max) {
+            throw malformed("integer out of range for " + ctx)
+        }
+    }
+
+    return false
+}
+
 fn parse_decimal_i64(string text, string ctx) → signed ⇥ types.CodecError {
     let list<b8> bytes ↤ text
     let signed n ← bytes.length()
@@ -136,28 +166,15 @@ fn parse_decimal_i64(string text, string ctx) → signed ⇥ types.CodecError {
         sig ↑
     }
 
-    for range start ‥ n let i {
-        let signed c ↤ bytes[i] ↦ u8
-
-        if c ∉ 48 … 57 then throw malformed("invalid integer for " + ctx)
-    }
+    validate_decimal_digits(bytes, start, n, ctx)
 
     let signed digits ← n - sig
 
     if digits ≡ 0 then return 0
 
     let string mag ↤ bytes[sig ‥ n] ⊥ ""
-    let string i64_max ← "9223372036854775807"
-    let string i64_min ← "9223372036854775808"
 
-    if negative {
-        if digits ≻ 19 or (digits ≡ 19 and mag ≻ i64_min) then throw malformed("integer out of range for " + ctx)
-
-        if digits ≡ 19 and mag ≡ i64_min then return -9223372036854775807 - 1
-    }
-    else {
-        if digits ≻ 19 or (digits ≡ 19 and mag ≻ i64_max) then throw malformed("integer out of range for " + ctx)
-    }
+    if decimal_is_min(digits, mag, negative, ctx) then return -9223372036854775807 - 1
 
     mut signed acc ← 0
 
@@ -601,65 +618,58 @@ fn parse_op_arith(ref sexp.Tree tree, signed id, string tag, signed n) → ir.Op
     }
 }
 
-fn parse_op(ref sexp.Tree tree, signed id) → ir.Op ⇥ types.CodecError {
-    let signed n ← w_arity(tree, id, "op")
-
-    if n ≡ 0 then throw malformed("empty op")
-
-    let string tag ← expect_sym(tree, w_child(tree, id, 0, "op"), "op")
-
+fn parse_op_atomic(ref sexp.Tree tree, signed id, string tag, signed n) → ir.Op ⇥ types.CodecError {
     switch tag {
-        case "const" {
-            if n ≢ 2 then throw malformed("malformed op `const`")
+        case "atomic" {
+            if n ≢ 6 then throw malformed("malformed op `atomic`")
 
-            return variant Const { value ← parse_constant(tree, w_child(tree, id, 1, "const")) }
-        }
-        case "int" then return parse_op_arith(tree, id, tag, n)
-        case "int.ovf" then return parse_op_arith(tree, id, tag, n)
-        case "int.sat" then return parse_op_arith(tree, id, tag, n)
-        case "float" then return parse_op_arith(tree, id, tag, n)
-        case "bit" then return parse_op_arith(tree, id, tag, n)
-        case "cmp" then return parse_op_arith(tree, id, tag, n)
-        case "fma" {
-            if n ≢ 4 then throw malformed("malformed op `fma`")
+            let string aname ← expect_sym(tree, w_child(tree, id, 1, "atomic op"), "atomic op")
+            let ir.AtomicOp ∪ none aop ← ir.parse_atomic(aname)
 
-            return variant Fma { a ← parse_prefixed_id(tree, w_child(tree, id, 1, "fma a"), "v"), b ← parse_prefixed_id(tree, w_child(tree, id, 2, "fma b"), "v"), c ← parse_prefixed_id(tree, w_child(tree, id, 3, "fma c"), "v") }
-        }
-        case "bitnot" {
-            if n ≢ 2 then throw malformed("malformed op `bitnot`")
+            if aop ≡ null then throw malformed("unknown atomic `§`"(aname))
 
-            return variant BitNot { val ← parse_prefixed_id(tree, w_child(tree, id, 1, "bitnot"), "v") }
-        }
-        case "select" {
-            if n ≢ 4 then throw malformed("malformed op `select`")
+            let string oname ← expect_sym(tree, w_child(tree, id, 2, "ordering"), "ordering")
+            let ir.Ordering ∪ none ord ← ir.parse_ordering(oname)
 
-            return variant Select { cond ← parse_prefixed_id(tree, w_child(tree, id, 1, "cond"), "v"), when_true ← parse_prefixed_id(tree, w_child(tree, id, 2, "then"), "v"), when_false ← parse_prefixed_id(tree, w_child(tree, id, 3, "else"), "v") }
-        }
-        case "convert" {
-            if n ≢ 4 then throw malformed("malformed op `convert`")
+            if ord ≡ null then throw malformed("unknown ordering `§`"(oname))
 
-            return variant Convert { op ← parse_convert_op(tree, w_child(tree, id, 1, "convert op")), src ← parse_prefixed_id(tree, w_child(tree, id, 2, "src"), "v"), dst ← parse_ty_node(tree, w_child(tree, id, 3, "dst")) }
+            let signed addr ← parse_prefixed_id(tree, w_child(tree, id, 3, "addr"), "v")
+            let signed val_node ← w_child(tree, id, 4, "val")
+            let signed exp_node ← w_child(tree, id, 5, "expected")
+            let signed ∪ none val ← when is_nil(tree, val_node) then null else parse_prefixed_id(tree, val_node, "v")
+            let signed ∪ none expected ← when is_nil(tree, exp_node) then null else parse_prefixed_id(tree, exp_node, "v")
+            return variant Atomic { op ← aop, addr ← addr, val ← val, expected ← expected, ordering ← ord }
         }
-        case "stack.addr" {
-            if n ≢ 2 then throw malformed("malformed op `stack.addr`")
+        default then throw malformed("malformed op `§`"(tag))
+    }
+}
 
-            return variant StackAddr { slot ← parse_prefixed_id(tree, w_child(tree, id, 1, "slot"), "s") }
-        }
-        case "data.addr" {
-            if n ≢ 2 then throw malformed("malformed op `data.addr`")
+fn parse_op_call(ref sexp.Tree tree, signed id, string tag, signed n) → ir.Op ⇥ types.CodecError {
+    switch tag {
+        case "call" {
+            if n ≺ 2 then throw malformed("malformed op `call`")
 
-            return variant DataAddr { data ← parse_prefixed_id(tree, w_child(tree, id, 1, "data"), "data") }
+            return variant Call { func ← parse_prefixed_id(tree, w_child(tree, id, 1, "fn"), "fn"), args ← parse_val_list(tree, id, 2, n) }
         }
-        case "func.addr" {
-            if n ≢ 2 then throw malformed("malformed op `func.addr`")
+        case "call.import" {
+            if n ≺ 2 then throw malformed("malformed op `call.import`")
 
-            return variant FuncAddr { func ← parse_prefixed_id(tree, w_child(tree, id, 1, "fn"), "fn") }
+            return variant CallImport { import_id ← parse_prefixed_id(tree, w_child(tree, id, 1, "imp"), "imp"), args ← parse_val_list(tree, id, 2, n) }
         }
-        case "ptr.add" {
-            if n ≢ 3 then throw malformed("malformed op `ptr.add`")
+        case "call.indirect" {
+            if n ≺ 3 then throw malformed("malformed op `call.indirect`")
 
-            return variant PtrAdd { base ← parse_prefixed_id(tree, w_child(tree, id, 1, "base"), "v"), offset ← parse_prefixed_id(tree, w_child(tree, id, 2, "offset"), "v") }
+            let types.Sig sig ← parse_sig(tree, w_child(tree, id, 1, "sig"))
+            let signed callee ← parse_prefixed_id(tree, w_child(tree, id, 2, "callee"), "v")
+            let list<signed> args ← parse_val_list(tree, id, 3, n)
+            return variant CallIndirect { callee ← callee, sig ← sig, args ← args }
         }
+        default then throw malformed("malformed op `§`"(tag))
+    }
+}
+
+fn parse_op_mem(ref sexp.Tree tree, signed id, string tag, signed n) → ir.Op ⇥ types.CodecError {
+    switch tag {
         case "load" {
             if n ≢ 5 then throw malformed("malformed op `load`")
 
@@ -701,46 +711,121 @@ fn parse_op(ref sexp.Tree tree, signed id) → ir.Op ⇥ types.CodecError {
 
             return variant MemZero { dst ← parse_prefixed_id(tree, w_child(tree, id, 1, "dst"), "v"), len ← parse_prefixed_id(tree, w_child(tree, id, 2, "len"), "v") }
         }
-        case "call" {
-            if n ≺ 2 then throw malformed("malformed op `call`")
+        default then throw malformed("malformed op `§`"(tag))
+    }
+}
 
-            return variant Call { func ← parse_prefixed_id(tree, w_child(tree, id, 1, "fn"), "fn"), args ← parse_val_list(tree, id, 2, n) }
+fn parse_op_simple(ref sexp.Tree tree, signed id, string tag, signed n) → ir.Op ⇥ types.CodecError {
+    switch tag {
+        case "fma" {
+            if n ≢ 4 then throw malformed("malformed op `fma`")
+
+            return variant Fma { a ← parse_prefixed_id(tree, w_child(tree, id, 1, "fma a"), "v"), b ← parse_prefixed_id(tree, w_child(tree, id, 2, "fma b"), "v"), c ← parse_prefixed_id(tree, w_child(tree, id, 3, "fma c"), "v") }
         }
-        case "call.import" {
-            if n ≺ 2 then throw malformed("malformed op `call.import`")
+        case "bitnot" {
+            if n ≢ 2 then throw malformed("malformed op `bitnot`")
 
-            return variant CallImport { import_id ← parse_prefixed_id(tree, w_child(tree, id, 1, "imp"), "imp"), args ← parse_val_list(tree, id, 2, n) }
+            return variant BitNot { val ← parse_prefixed_id(tree, w_child(tree, id, 1, "bitnot"), "v") }
         }
-        case "call.indirect" {
-            if n ≺ 3 then throw malformed("malformed op `call.indirect`")
+        case "select" {
+            if n ≢ 4 then throw malformed("malformed op `select`")
 
-            let types.Sig sig ← parse_sig(tree, w_child(tree, id, 1, "sig"))
-            let signed callee ← parse_prefixed_id(tree, w_child(tree, id, 2, "callee"), "v")
-            let list<signed> args ← parse_val_list(tree, id, 3, n)
-            return variant CallIndirect { callee ← callee, sig ← sig, args ← args }
+            return variant Select { cond ← parse_prefixed_id(tree, w_child(tree, id, 1, "cond"), "v"), when_true ← parse_prefixed_id(tree, w_child(tree, id, 2, "then"), "v"), when_false ← parse_prefixed_id(tree, w_child(tree, id, 3, "else"), "v") }
         }
-        case "atomic" {
-            if n ≢ 6 then throw malformed("malformed op `atomic`")
+        case "convert" {
+            if n ≢ 4 then throw malformed("malformed op `convert`")
 
-            let string aname ← expect_sym(tree, w_child(tree, id, 1, "atomic op"), "atomic op")
-            let ir.AtomicOp ∪ none aop ← ir.parse_atomic(aname)
+            return variant Convert { op ← parse_convert_op(tree, w_child(tree, id, 1, "convert op")), src ← parse_prefixed_id(tree, w_child(tree, id, 2, "src"), "v"), dst ← parse_ty_node(tree, w_child(tree, id, 3, "dst")) }
+        }
+        case "stack.addr" {
+            if n ≢ 2 then throw malformed("malformed op `stack.addr`")
 
-            if aop ≡ null then throw malformed("unknown atomic `§`"(aname))
+            return variant StackAddr { slot ← parse_prefixed_id(tree, w_child(tree, id, 1, "slot"), "s") }
+        }
+        case "data.addr" {
+            if n ≢ 2 then throw malformed("malformed op `data.addr`")
 
-            let string oname ← expect_sym(tree, w_child(tree, id, 2, "ordering"), "ordering")
-            let ir.Ordering ∪ none ord ← ir.parse_ordering(oname)
+            return variant DataAddr { data ← parse_prefixed_id(tree, w_child(tree, id, 1, "data"), "data") }
+        }
+        case "func.addr" {
+            if n ≢ 2 then throw malformed("malformed op `func.addr`")
 
-            if ord ≡ null then throw malformed("unknown ordering `§`"(oname))
+            return variant FuncAddr { func ← parse_prefixed_id(tree, w_child(tree, id, 1, "fn"), "fn") }
+        }
+        case "ptr.add" {
+            if n ≢ 3 then throw malformed("malformed op `ptr.add`")
 
-            let signed addr ← parse_prefixed_id(tree, w_child(tree, id, 3, "addr"), "v")
-            let signed val_node ← w_child(tree, id, 4, "val")
-            let signed exp_node ← w_child(tree, id, 5, "expected")
-            let signed ∪ none val ← when is_nil(tree, val_node) then null else parse_prefixed_id(tree, val_node, "v")
-            let signed ∪ none expected ← when is_nil(tree, exp_node) then null else parse_prefixed_id(tree, exp_node, "v")
-            return variant Atomic { op ← aop, addr ← addr, val ← val, expected ← expected, ordering ← ord }
+            return variant PtrAdd { base ← parse_prefixed_id(tree, w_child(tree, id, 1, "base"), "v"), offset ← parse_prefixed_id(tree, w_child(tree, id, 2, "offset"), "v") }
         }
         default then throw malformed("malformed op `§`"(tag))
     }
+}
+
+fn parse_op(ref sexp.Tree tree, signed id) → ir.Op ⇥ types.CodecError {
+    let signed n ← w_arity(tree, id, "op")
+
+    if n ≡ 0 then throw malformed("empty op")
+
+    let string tag ← expect_sym(tree, w_child(tree, id, 0, "op"), "op")
+
+    switch tag {
+        case "const" {
+            if n ≢ 2 then throw malformed("malformed op `const`")
+
+            return variant Const { value ← parse_constant(tree, w_child(tree, id, 1, "const")) }
+        }
+        case "int" then return parse_op_arith(tree, id, tag, n)
+        case "int.ovf" then return parse_op_arith(tree, id, tag, n)
+        case "int.sat" then return parse_op_arith(tree, id, tag, n)
+        case "float" then return parse_op_arith(tree, id, tag, n)
+        case "bit" then return parse_op_arith(tree, id, tag, n)
+        case "cmp" then return parse_op_arith(tree, id, tag, n)
+        case "fma" then return parse_op_simple(tree, id, tag, n)
+        case "bitnot" then return parse_op_simple(tree, id, tag, n)
+        case "select" then return parse_op_simple(tree, id, tag, n)
+        case "convert" then return parse_op_simple(tree, id, tag, n)
+        case "stack.addr" then return parse_op_simple(tree, id, tag, n)
+        case "data.addr" then return parse_op_simple(tree, id, tag, n)
+        case "func.addr" then return parse_op_simple(tree, id, tag, n)
+        case "ptr.add" then return parse_op_simple(tree, id, tag, n)
+        case "load" then return parse_op_mem(tree, id, tag, n)
+        case "store" then return parse_op_mem(tree, id, tag, n)
+        case "fence" then return parse_op_mem(tree, id, tag, n)
+        case "memcpy" then return parse_op_mem(tree, id, tag, n)
+        case "memzero" then return parse_op_mem(tree, id, tag, n)
+        case "call" then return parse_op_call(tree, id, tag, n)
+        case "call.import" then return parse_op_call(tree, id, tag, n)
+        case "call.indirect" then return parse_op_call(tree, id, tag, n)
+        case "atomic" then return parse_op_atomic(tree, id, tag, n)
+        default then throw malformed("malformed op `§`"(tag))
+    }
+}
+
+fn parse_term_switch(ref sexp.Tree tree, signed id, signed n) → ir.Term ⇥ types.CodecError {
+    if n ≢ 4 then throw malformed("malformed term `switch`")
+
+    let signed val ← parse_prefixed_id(tree, w_child(tree, id, 1, "switch val"), "v")
+    let signed cases_node ← w_child(tree, id, 2, "cases")
+    let signed cn ← w_arity(tree, cases_node, "cases")
+
+    if cn ≺ 1 or try_sym(tree, w_child(tree, cases_node, 0, "cases")) ≢ "cases" {
+        throw malformed("malformed switch cases")
+    }
+
+    mut list<ir.SwitchCase> cases ← []
+
+    for range 1 ‥ cn let i {
+        let signed pair ← w_child(tree, cases_node, i, "case")
+
+        if w_arity(tree, pair, "case") ≢ 2 then throw malformed("malformed switch case")
+
+        let signed cval ← expect_i64(tree, w_child(tree, pair, 0, "case value"), "case value")
+        let Edge cedge ← parse_edge(tree, w_child(tree, pair, 1, "case edge"))
+        cases.append(ir.SwitchCase { value ← cval, target ← cedge.target, args ← cedge.args })
+    }
+
+    let Edge d_edge ← parse_edge(tree, w_child(tree, id, 3, "default edge"))
+    return variant Switch { val ← val, cases ← cases, default_bb ← d_edge.target, default_args ← d_edge.args }
 }
 
 fn parse_term(ref sexp.Tree tree, signed id) → ir.Term ⇥ types.CodecError {
@@ -765,30 +850,7 @@ fn parse_term(ref sexp.Tree tree, signed id) → ir.Term ⇥ types.CodecError {
             let Edge e_edge ← parse_edge(tree, w_child(tree, id, 3, "else edge"))
             return variant Branch { cond ← cond, then_bb ← t_edge.target, then_args ← t_edge.args, else_bb ← e_edge.target, else_args ← e_edge.args }
         }
-        case "switch" {
-            if n ≢ 4 then throw malformed("malformed term `switch`")
-
-            let signed val ← parse_prefixed_id(tree, w_child(tree, id, 1, "switch val"), "v")
-            let signed cases_node ← w_child(tree, id, 2, "cases")
-            let signed cn ← w_arity(tree, cases_node, "cases")
-
-            if cn ≺ 1 or try_sym(tree, w_child(tree, cases_node, 0, "cases")) ≢ "cases" then throw malformed("malformed switch cases")
-
-            mut list<ir.SwitchCase> cases ← []
-
-            for range 1 ‥ cn let i {
-                let signed pair ← w_child(tree, cases_node, i, "case")
-
-                if w_arity(tree, pair, "case") ≢ 2 then throw malformed("malformed switch case")
-
-                let signed cval ← expect_i64(tree, w_child(tree, pair, 0, "case value"), "case value")
-                let Edge cedge ← parse_edge(tree, w_child(tree, pair, 1, "case edge"))
-                cases.append(ir.SwitchCase { value ← cval, target ← cedge.target, args ← cedge.args })
-            }
-
-            let Edge d_edge ← parse_edge(tree, w_child(tree, id, 3, "default edge"))
-            return variant Switch { val ← val, cases ← cases, default_bb ← d_edge.target, default_args ← d_edge.args }
-        }
+        case "switch" then return parse_term_switch(tree, id, n)
         case "ret" then return variant Return { vals ← parse_val_list(tree, id, 1, n) }
         case "trap" {
             if n ≢ 3 then throw malformed("malformed term `trap`")
@@ -1311,4 +1373,34 @@ fn decode_bounded(list<b8> raw, types.LirLimits limits) → program.Program ⇥ 
 @ public
 fn decode(string text) → program.Program ⇥ types.CodecError {
     return decode_bounded(text ↦ list<b8>, types.default_limits())
+}
+
++++ faber test
+import from "./decode" let decoder
+fn accepts(string op, string term) → bool {
+    let string doc ← «(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) (block bb0 (inst (res (v0 i64)) §) §))))»(op, term)
+
+    do {
+        decoder.decode(doc)
+        return true
+    }
+    catch err {
+        let _ ignored ← err
+        return false
+    }
+}
+
+describe "LIR decoder boundaries" {
+    test "integer boundaries and malformed operations" {
+        assert accepts("(const (i64 +9223372036854775807))", "(ret)")
+        assert accepts("(const (i64 -9223372036854775808))", "(ret)")
+        assert accepts("(const (i64 +00000000000000000001))", "(ret)")
+        assert ¬accepts("(const (i64 +9223372036854775808))", "(ret)")
+        assert ¬accepts("(const (i64 -9223372036854775809))", "(ret)")
+        assert ¬accepts("(const (i64 +12x))", "(ret)")
+        assert ¬accepts("(unknown v0)", "(ret)")
+        assert ¬accepts("(load)", "(ret)")
+        assert ¬accepts("(const (i64 +0))", "(unknown)")
+        assert ¬accepts("(const (i64 +0))", "(jmp)")
+    }
 }
