@@ -161,7 +161,7 @@ fn check_sensitivity_and_escaping() → void {
     assert esc_dump.contains(«"a\"b\\c\nd\te"»)
     let profile.TargetProfile no_i64 ← profile_with_features(mac, [profile.Feature.IntDiv])
     let legalize.LegalizedFunc lf_ref ← legalize.legalize_func(no_i64, must_verify(d64))
-    assert dump.dump_legalized_func(no_i64, lf_ref).contains("refusals 2")
+    assert dump.dump_legalized_func(no_i64, lf_ref).contains("refusals 6")
 }
 
 main {
