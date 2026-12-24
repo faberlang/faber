@@ -4972,6 +4972,18 @@ pub fn expr_may_already_produce_option(
             HirExpressionKind::Path(def_id) if codegen.variant_info(def_id).is_some() => false,
             HirExpressionKind::Path(def_id) => codegen
                 .function_return_ty(def_id)
+                .or_else(|| {
+                    codegen
+                        .can_resolve_def(def_id)
+                        .then(|| {
+                            codegen.imported_namespace_function_effects(
+                                def_id,
+                                codegen.resolve_def(def_id),
+                            )
+                        })
+                        .flatten()
+                        .and_then(|effects| effects.ret_ty)
+                })
                 .or(expr.ty)
                 .is_some_and(|ty| type_is_option_or_none(ty, types)),
             _ => expr.ty.is_some_and(|ty| type_is_option_or_none(ty, types)),
@@ -4986,8 +4998,7 @@ pub fn expr_may_already_produce_option(
         HirExpressionKind::NonNull(object, HirNonNullKind::Member(field)) => {
             field_access_already_option(codegen, object, *field, types)
         }
-        // MethodCall: prefer the method's *declared* return type when the
-        // genus method is in this unit. Expected-type paint can mark a bare
+        // MethodCall: prefer the method or namespace function's declared return type. Expected-type paint can mark a bare
         // `T` call as `Option<T>` when the enclosing function is optional.
         //
         // When lookup fails:
@@ -4996,7 +5007,26 @@ pub fn expr_may_already_produce_option(
         // - value receiver (`projection.multiplicata`) cross-unit
         //   → force wrap; paint makes expr.ty look optional for bare-T methods
         HirExpressionKind::MethodCall(receiver, method, ..) => {
-            if let Some(return_ty) = codegen.method_call_return_ty(receiver, *method) {
+            let namespace_return = if let HirExpressionKind::Path(receiver_def) = receiver.kind {
+                codegen
+                    .imported_namespace_identity(receiver_def, codegen.resolve_symbol(*method))
+                    .and_then(|namespace| {
+                        let name = codegen.resolve_symbol(*method);
+                        let canonical = codegen.imported_member_canonical(namespace, name);
+                        codegen
+                            .imported_namespace_function_effects(namespace, canonical)
+                            .or_else(|| {
+                                codegen.imported_namespace_function_effects(namespace, name)
+                            })
+                            .and_then(|effects| effects.ret_ty)
+                    })
+            } else {
+                None
+            };
+            if let Some(return_ty) = codegen
+                .method_call_return_ty(receiver, *method)
+                .or(namespace_return)
+            {
                 type_is_option_or_none(return_ty, types)
             } else if intrinsic_method_returns_option(codegen, receiver, *method, expr, types)
                 || directional_view_method_returns_option(codegen, receiver, *method, types)

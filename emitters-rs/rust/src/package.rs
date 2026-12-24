@@ -902,6 +902,16 @@ fn extend_provider_namespaces_for_unit(
                         is_failable: failable_names.contains(&name)
                             || function_contains_direct_ad(func),
                         is_async: func.is_async,
+                        ret_ty: func.ret_ty.map(|ty| {
+                            remap_type_id_with_nominal_defs(
+                                ty,
+                                &carried.types,
+                                entry_types,
+                                &nominal_defs,
+                                &carried.interner,
+                                interner,
+                            )
+                        }),
                         err_ty: provider_error_type(&interface_errors, &name, || {
                             func.err_ty.map(|ty| {
                                 remap_type_id_with_nominal_defs(

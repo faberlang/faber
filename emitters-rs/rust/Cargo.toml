@@ -90,3 +90,7 @@ path = "tests/field_iteration_snapshot.rs"
 [[test]]
 name = "optional_coordinate"
 path = "tests/optional_coordinate.rs"
+
+[[test]]
+name = "handled_optional"
+path = "tests/handled_optional.rs"

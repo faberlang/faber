@@ -121,6 +121,7 @@ pub struct ImportedNamespaceFunctionEffects {
     pub is_failable: bool,
     pub is_async: bool,
     pub err_ty: Option<TypeId>,
+    pub ret_ty: Option<TypeId>,
 }
 
 #[derive(Debug, Clone)]
@@ -787,6 +788,16 @@ fn record_selective_value_facts<'a>(
                     .failable_defs
                     .is_some_and(|defs| defs.contains(&item.def_id)),
             is_async: func.is_async,
+            ret_ty: func.ret_ty.map(|ty| {
+                remap_type_id_with_nominal_defs(
+                    ty,
+                    sibling.types,
+                    entry_types,
+                    &FxHashMap::default(),
+                    sibling.interner,
+                    entry_interner,
+                )
+            }),
             err_ty: interface_errs.get(&exported).copied().or_else(|| {
                 func.err_ty.map(|ty| {
                     remap_type_id_with_nominal_defs(
@@ -859,6 +870,16 @@ fn collect_namespace_function_params<'a>(
                         .failable_defs
                         .is_some_and(|defs| defs.contains(&item.def_id)),
                 is_async: func.is_async,
+                ret_ty: func.ret_ty.map(|ty| {
+                    remap_type_id_with_nominal_defs(
+                        ty,
+                        sibling.types,
+                        entry_types,
+                        nominal_defs,
+                        sibling.interner,
+                        entry_interner,
+                    )
+                }),
                 err_ty,
             },
         );
@@ -1211,6 +1232,7 @@ pub fn build_file_import_namespaces(
                     is_failable: sig.err.is_some(),
                     is_async: sig.is_async,
                     err_ty: sig.err,
+                    ret_ty: Some(sig.ret),
                 };
                 // HIR records canonical library export names, so key the
                 // metadata under the canonical spelling as well as the
