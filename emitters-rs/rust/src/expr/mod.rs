@@ -4105,9 +4105,13 @@ fn generate_expr_as_type(
             write_owned_text_suffix(emitter.writer);
         } else if is_scalar_char_carrier(emitter, expr) {
             emitter.writer.write(".to_string()");
-        } else if ascii_source_ty(emitter, expr)
-            .is_some_and(|ty| emitter.types.ascii_payload_widens_to_textus(ty))
-        {
+        } else if ascii_source_ty(emitter, expr).is_some_and(|ty| {
+            let (_, payload) = emitter.types.peel_access_marker(ty);
+            matches!(
+                type_from_id(payload, emitter.types),
+                Type::BoundedString { .. }
+            ) || emitter.types.ascii_payload_widens_to_textus(ty)
+        }) {
             emitter.writer.write(".to_textus()");
         }
     }

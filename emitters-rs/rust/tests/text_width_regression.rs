@@ -66,3 +66,62 @@ main {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn bounded_text_widens_without_consuming_source() {
+    let faber = std::env::var_os("FABER")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".faber/bin/faber")
+        });
+    let dir = tempfile::tempdir().expect("temporary source");
+    let input = dir.path().join("bounded.fab");
+    std::fs::write(
+        &input,
+        r#"+++ toml
+locale = "en"
+
++++ faber
+fn widen(string[1] ch) → string {
+    let string wide ← ch
+    let string again ← ch
+    assert wide ≡ again
+    return wide
+}
+main {
+    let string[1] ascii ← "a"
+    let string[1] unicode ← "é"
+    assert widen(ascii) ≡ "a"
+    assert widen(unicode) ≡ "é"
+}
+"#,
+    )
+    .expect("write fixture");
+    let output = Command::new(faber)
+        .args(["emit", "--target", "hir"])
+        .arg(input)
+        .output()
+        .expect("emit HIR");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let hir = String::from_utf8(output.stdout).expect("UTF-8 HIR");
+    let code = emit_rust_document(&hir).expect("emit Rust").code;
+    let binary = build_rust_document(&hir)
+        .unwrap_or_else(|err| panic!("build emitted Rust: {err:?}\n{code}"));
+    let path = dir.path().join("bounded");
+    std::fs::write(&path, binary.bytes).expect("write binary");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+    let output = Command::new(path).output().expect("run binary");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
