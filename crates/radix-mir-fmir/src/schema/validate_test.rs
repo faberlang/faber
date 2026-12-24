@@ -674,3 +674,52 @@ fn permute_wire_refused_without_kir_validation() {
     let error = validate_wire_permute_facts(&wire).unwrap_err();
     assert!(error.to_string().contains("requiring KIR validation"));
 }
+
+#[test]
+fn graph_index_preserves_admission_and_error_order() {
+    use super::super::wire::WireDependencyEdge;
+    let edge = |producer, consumer| WireDependencyEdge {
+        producer,
+        consumer,
+        buffer: 0,
+        version: 0,
+    };
+    for n in [1000, 2000] {
+        let mut wire = reduced_projection_fixture();
+        wire.launches = (1..=n)
+            .map(|id| WireLaunchUnit {
+                id,
+                kernel_index: 0,
+            })
+            .collect();
+        wire.dependencies = (1..n).map(|id| edge(id, id + 1)).collect();
+        let launches: Vec<_> = (1..=n).collect();
+        assert!(validate_wire_graph(&wire, &launches).is_ok());
+        wire.dependencies.push(edge(1, 3)); // diamond
+        assert!(validate_wire_graph(&wire, &launches).is_ok());
+        wire.dependencies.push(edge(1, 2));
+        wire.dependencies.push(edge(n, n + 1));
+        assert!(
+            format!("{}", validate_wire_graph(&wire, &launches).unwrap_err())
+                .contains("dependency edge 1 → 2 is declared more than once")
+        );
+        wire.dependencies.pop();
+        wire.dependencies.pop();
+        wire.dependencies.push(edge(n, n + 1));
+        assert!(
+            format!("{}", validate_wire_graph(&wire, &launches).unwrap_err())
+                .contains("consumer launch")
+        );
+        wire.dependencies.pop();
+        wire.dependencies.push(edge(n, 2));
+        assert!(
+            format!("{}", validate_wire_graph(&wire, &launches).unwrap_err())
+                .contains("cycle through launch 1")
+        );
+        wire.dependencies.clear();
+        assert!(
+            format!("{}", validate_wire_graph(&wire, &launches).unwrap_err())
+                .contains("launch 2 produces a value but is not reachable")
+        );
+    }
+}
