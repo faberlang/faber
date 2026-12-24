@@ -479,3 +479,148 @@ fn ref_list_b8_passed_assigned_and_returned_uses_to_vec() {
         "must not emit .clone() on dereferenced &[u8] slice:\n{rust}"
     );
 }
+
+#[test]
+fn local_byte_window_in_loop_borrows_but_effectful_bound_snapshots() {
+    use radix_hir::{HirBinOp, HirLiteral, HirRangeKind, HirRangeStepFact};
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let b8 = types.bits(BitsWidth::B8);
+    let bytes = types.array(b8);
+    let int = types.primitive(Primitive::Int);
+    let void = types.primitive(Primitive::Void);
+    let name = interner.intern("probe");
+    let def = ids.def();
+    let buffer = ids.def();
+    let buffer_name = interner.intern("bytes");
+    let i = ids.def();
+    let i_name = interner.intern("i");
+    let literal = |n| expr(&ids, HirExpressionKind::Literal(HirLiteral::Int(n)), int);
+    let range = |start: HirExpression, end: HirExpression| HirExpression {
+        id: ids.hir(),
+        kind: HirExpressionKind::Range {
+            start: Box::new(start),
+            end: Box::new(end),
+            step: None,
+            implied_start: false,
+            descending: false,
+            kind: HirRangeKind::Exclusive,
+            step_fact: HirRangeStepFact::Absent,
+        },
+        ty: None,
+        span: span(),
+    };
+    let window = |end| {
+        expr(
+            &ids,
+            HirExpressionKind::Index(
+                Box::new(expr(&ids, HirExpressionKind::Path(buffer), bytes)),
+                Box::new(range(expr(&ids, HirExpressionKind::Path(i), int), end)),
+            ),
+            bytes,
+        )
+    };
+    let end = expr(
+        &ids,
+        HirExpressionKind::Binary(
+            HirBinOp::Add,
+            Box::new(expr(&ids, HirExpressionKind::Path(i), int)),
+            Box::new(literal(1)),
+        ),
+        int,
+    );
+    let bound_def = ids.def();
+    let bound_name = interner.intern("bound");
+    let bound_ty = types.function(FuncSig {
+        params: vec![],
+        ..func_sig(int, SemanticParamMode::Owned, int)
+    });
+    let effectful_end = expr(
+        &ids,
+        HirExpressionKind::Call(
+            Box::new(expr(&ids, HirExpressionKind::Path(bound_def), bound_ty)),
+            vec![],
+            vec![],
+            None,
+        ),
+        int,
+    );
+    let loop_expr = expr(
+        &ids,
+        HirExpressionKind::ForRange {
+            ranges: vec![range(literal(0), literal(2))],
+            bindings: vec![(i, i_name)],
+            body: block(
+                vec![
+                    HirStatement {
+                        id: ids.hir(),
+                        kind: HirStatementKind::Expr(window(end)),
+                        span: span(),
+                    },
+                    HirStatement {
+                        id: ids.hir(),
+                        kind: HirStatementKind::Expr(window(effectful_end)),
+                        span: span(),
+                    },
+                ],
+                None,
+            ),
+            mutable: false,
+        },
+        void,
+    );
+    let item = func_item(
+        &ids,
+        def,
+        name,
+        vec![],
+        bytes,
+        block(
+            vec![
+                HirStatement {
+                    id: ids.hir(),
+                    kind: HirStatementKind::Local(HirLocal {
+                        def_id: buffer,
+                        name: buffer_name,
+                        ty: Some(bytes),
+                        init: Some(expr(&ids, HirExpressionKind::Array(vec![]), bytes)),
+                        mutable: false,
+                        is_await: false,
+                        runtime_provided: false,
+                        await_store: None,
+                        size: HirLocalSize::None,
+                    }),
+                    span: span(),
+                },
+                HirStatement {
+                    id: ids.hir(),
+                    kind: HirStatementKind::Expr(loop_expr),
+                    span: span(),
+                },
+            ],
+            Some(expr(&ids, HirExpressionKind::Path(buffer), bytes)),
+        ),
+    );
+    let module = HirModule {
+        items: vec![
+            func_item(
+                &ids,
+                bound_def,
+                bound_name,
+                vec![],
+                int,
+                block(vec![], Some(literal(1))),
+            ),
+            item,
+        ],
+        entry: None,
+        entry_annotations: vec![],
+        entry_args_name: None,
+        entry_is_async: false,
+    };
+    let rust = emit_module(&module, &types, &interner);
+    assert!(rust.contains("= &(l_bytes)"), "{rust}");
+    assert_eq!(rust.matches("l_bytes.clone()").count(), 1, "{rust}");
+    assert!(rust.contains(".to_vec()"), "{rust}");
+}

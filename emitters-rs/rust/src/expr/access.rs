@@ -2173,7 +2173,17 @@ fn generate_bytes_range_from_bounds(
     let e = emitter.codegen.temp_name('e', 2);
     let d = emitter.codegen.temp_name('d', 2);
     emitter.writer.write(&format!("({{ let {t} = "));
-    write_bytes_slice_receiver_bind(emitter, object)?;
+    if safe_local_byte_receiver(emitter, object)
+        && harmless_window_expr(start)
+        && harmless_window_expr(end)
+        && step.is_none_or(harmless_window_expr)
+    {
+        emitter.writer.write("&(");
+        emitter.generate_narrowed_use(object)?;
+        emitter.writer.write(")");
+    } else {
+        write_bytes_slice_receiver_bind(emitter, object)?;
+    }
     emitter.writer.write(&format!("; let {s} = "));
     write_checked_window_bounds(emitter, start, end, kind, &s, &e, step, &d)?;
     emitter.writer.write(&format!(
@@ -2206,7 +2216,13 @@ fn generate_bytes_range_from_range_value(
     let s = emitter.codegen.temp_name('s', 3);
     let e = emitter.codegen.temp_name('e', 3);
     emitter.writer.write(&format!("({{ let {t} = "));
-    write_bytes_slice_receiver_bind(emitter, object)?;
+    if safe_local_byte_receiver(emitter, object) && harmless_window_expr(index) {
+        emitter.writer.write("&(");
+        emitter.generate_narrowed_use(object)?;
+        emitter.writer.write(")");
+    } else {
+        write_bytes_slice_receiver_bind(emitter, object)?;
+    }
     emitter.writer.write(&format!("; let {r} = "));
     emitter.expr(index)?;
     write_range_value_window_bounds(emitter, &r, &s, &e)?;
@@ -2215,6 +2231,40 @@ fn generate_bytes_range_from_range_value(
         check = trap_form::require(&format!("{s} <= {e} && {e} <= {t}.len() as u128"), trap)
     ));
     Ok(())
+}
+
+// Only simple, side-effect-free bounds can run while the receiver is borrowed.
+// Calls and projections deliberately fall back to the snapshot copy.
+fn harmless_window_expr(expr: &HirExpression) -> bool {
+    match &expr.kind {
+        HirExpressionKind::Literal(_) | HirExpressionKind::Path(_) => true,
+        HirExpressionKind::Unary(_, inner) => harmless_window_expr(inner),
+        HirExpressionKind::Binary(_, left, right) => {
+            harmless_window_expr(left) && harmless_window_expr(right)
+        }
+        _ => false,
+    }
+}
+
+fn safe_local_byte_receiver(emitter: &ExprEmitter<'_, '_>, object: &HirExpression) -> bool {
+    let HirExpressionKind::Path(def) = object.kind else {
+        return false;
+    };
+    if emitter.codegen.binding_is_parameter(def)
+        || emitter.codegen.local_requires_mutable_binding(def)
+        || emitter.codegen.local_alias_bind_source(def).is_some()
+        || emitter.codegen.alias_emits_as_root(def).is_some()
+        || emitter.codegen.shared_capture(def).is_some()
+        || emitter.codegen.indexed_list_alias(def).is_some()
+        || emitter.codegen.unsupported_indexed_list_alias(def)
+    {
+        return false;
+    }
+    emitter.codegen.binding_type(def).is_some_and(|ty| {
+        matches!(type_from_id(ty, emitter.types), Type::Primitive(Primitive::Bytes))
+            || matches!(type_from_id(ty, emitter.types), Type::Array(element)
+                if matches!(type_from_id(element, emitter.types), Type::Bits(radix_types::BitsWidth::B8)))
+    })
 }
 
 /// Both slice desugars bind the receiver to a hygiene temp (`let t = buf;`),
