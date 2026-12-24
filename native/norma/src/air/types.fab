@@ -11,6 +11,9 @@ import from "norma:sexp"
 @ public
 const signed SCHEMA_VERSION = 1
 
+const list<string> FLOAT_WIDTH_MARKERS = ["f16", "bf16", "f32", "f64"]
+const list<string> INT_WIDTH_MARKERS = ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"]
+
 @ public
 class AirLimits {
     let sexp.Limits wire
@@ -243,7 +246,7 @@ fn origin_role_name(OriginRole role) → string {
 
 @ public
 fn is_float_width(string marker) → bool {
-    return marker ∈ ["f16", "bf16", "f32", "f64"]
+    return FLOAT_WIDTH_MARKERS.contains(marker)
 }
 
 @ public
@@ -253,7 +256,7 @@ fn is_decimal_width(string marker) → bool {
 
 @ public
 fn is_int_width(string marker) → bool {
-    return marker ∈ ["i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128"]
+    return INT_WIDTH_MARKERS.contains(marker)
 }
 
 @ public
