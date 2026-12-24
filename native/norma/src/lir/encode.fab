@@ -485,90 +485,84 @@ fn note_ty_feature(types.Ty ty, mut FeatureFlags flags) → void {
     }
 }
 
-@ public
-fn required_feature_tags(program.Program prog) → list<string> {
-    mut FeatureFlags flags ← FeatureFlags { atomics ← false, f32 ← false, f64 ← false, fma ← false, func_addr ← false, i128 ← false, i64 ← false, int_div ← false, mul_ovf_64 ← false, multi_return ← false, sat ← false, v128 ← false }
-
-    for from prog.imports let imp {
-        for from imp.sig.params let ty {
-            note_ty_feature(ty, mut flags)
-        }
-
-        for from imp.sig.rets let ty {
-            note_ty_feature(ty, mut flags)
-        }
+fn note_signature_features(types.Sig sig, mut FeatureFlags flags) → void {
+    for from sig.params let ty {
+        note_ty_feature(ty, mut flags)
     }
 
-    for from prog.functions let func {
-        if func.sig.rets.length() ≻ 1 then flags.multi_return ← true
+    for from sig.rets let ty {
+        note_ty_feature(ty, mut flags)
+    }
+}
 
-        for from func.sig.params let ty {
-            note_ty_feature(ty, mut flags)
-        }
+fn note_call_feature(types.Sig sig, mut FeatureFlags flags) → void {
+    if sig.rets.length() ≻ 1 then flags.multi_return ← true
 
-        for from func.sig.rets let ty {
-            note_ty_feature(ty, mut flags)
-        }
+    note_signature_features(sig, mut flags)
+}
 
-        for from func.blocks let block {
-            for from block.params let p {
-                note_ty_feature(p.ty, mut flags)
-            }
+fn note_overflow_feature(ir.IntOvfOp op, ir.Inst inst, mut FeatureFlags flags) → void {
+    let bool is_mul ← op ≡ ir.IntOvfOp.SMulOvf or op ≡ ir.IntOvfOp.UMulOvf
 
-            for from block.insts let inst {
-                for from inst.results let r {
-                    note_ty_feature(r.ty, mut flags)
-                }
+    if is_mul and inst.results.length() ≻ 0 {
+        let types.Ty rty ← inst.results[0].ty
 
-                match inst.op {
-                    case IntBin let op, ?, ? {
-                        match op {
-                            case SDivFloor then flags.int_div ← true
-                            case SRemFloor then flags.int_div ← true
-                            case UDiv then flags.int_div ← true
-                            case URem then flags.int_div ← true
-                            case _ then pass
-                        }
-                    }
-                    case Fma let ?, ?, ? then flags.fma ← true
-                    case IntBinOvf let op, ?, ? {
-                        let bool is_mul ← op ≡ ir.IntOvfOp.SMulOvf or op ≡ ir.IntOvfOp.UMulOvf
-
-                        if is_mul and inst.results.length() ≻ 0 {
-                            let types.Ty rty ← inst.results[0].ty
-
-                            match rty {
-                                case types.Ty.I64 then flags.mul_ovf_64 ← true
-                                case types.Ty.I128 then flags.mul_ovf_64 ← true
-                                case _ then pass
-                            }
-                        }
-                    }
-                    case IntBinSat let ?, ?, ? then flags.sat ← true
-                    case CallIndirect let ?, sig, ? {
-                        if sig.rets.length() ≻ 1 then flags.multi_return ← true
-
-                        for from sig.params let ty {
-                            note_ty_feature(ty, mut flags)
-                        }
-
-                        for from sig.rets let ty {
-                            note_ty_feature(ty, mut flags)
-                        }
-                    }
-                    case Atomic let ?, ?, ?, ?, ? then flags.atomics ← true
-                    case FuncAddr let ? then flags.func_addr ← true
-                    case ir.Op.Load let ?, ?, ty, ? then note_ty_feature(ty, mut flags)
-                    case Convert let ?, ?, dst then note_ty_feature(dst, mut flags)
-                    case _ then pass
-                }
-            }
+        match rty {
+            case types.Ty.I64 then flags.mul_ovf_64 ← true
+            case types.Ty.I128 then flags.mul_ovf_64 ← true
+            case _ then pass
         }
     }
+}
 
-    # Emit in strictly ascending ASCII/UTF-8 byte order.
-    mut list<string> tags ← []
+fn note_inst_features(ir.Inst inst, mut FeatureFlags flags) → void {
+    for from inst.results let r {
+        note_ty_feature(r.ty, mut flags)
+    }
 
+    match inst.op {
+        case IntBin let op, ?, ? {
+            match op {
+                case SDivFloor then flags.int_div ← true
+                case SRemFloor then flags.int_div ← true
+                case UDiv then flags.int_div ← true
+                case URem then flags.int_div ← true
+                case _ then pass
+            }
+        }
+        case Fma let ?, ?, ? then flags.fma ← true
+        case IntBinOvf let op, ?, ? then note_overflow_feature(op, inst, mut flags)
+        case IntBinSat let ?, ?, ? then flags.sat ← true
+        case CallIndirect let ?, sig, ? then note_call_feature(sig, mut flags)
+        case Atomic let ?, ?, ?, ?, ? then flags.atomics ← true
+        case FuncAddr let ? then flags.func_addr ← true
+        case ir.Op.Load let ?, ?, ty, ? then note_ty_feature(ty, mut flags)
+        case Convert let ?, ?, dst then note_ty_feature(dst, mut flags)
+        case _ then pass
+    }
+}
+
+fn note_block_features(ir.Block block, mut FeatureFlags flags) → void {
+    for from block.params let p {
+        note_ty_feature(p.ty, mut flags)
+    }
+
+    for from block.insts let inst {
+        note_inst_features(inst, mut flags)
+    }
+}
+
+fn note_function_features(program.Function func, mut FeatureFlags flags) → void {
+    if func.sig.rets.length() ≻ 1 then flags.multi_return ← true
+
+    note_signature_features(func.sig, mut flags)
+
+    for from func.blocks let block {
+        note_block_features(block, mut flags)
+    }
+}
+
+fn append_first_feature_tags(FeatureFlags flags, mut list<string> tags) → void {
     if flags.atomics then tags.append("atomics-v1")
 
     if flags.f32 then tags.append("float-32-v1")
@@ -580,7 +574,9 @@ fn required_feature_tags(program.Program prog) → list<string> {
     if flags.func_addr then tags.append("func-addr-v1")
 
     if flags.i128 then tags.append("i128-arith-v1")
+}
 
+fn append_last_feature_tags(FeatureFlags flags, mut list<string> tags) → void {
     if flags.i64 then tags.append("int-64-v1")
 
     if flags.int_div then tags.append("int-div-v1")
@@ -592,19 +588,28 @@ fn required_feature_tags(program.Program prog) → list<string> {
     if flags.sat then tags.append("saturating-arith-v1")
 
     if flags.v128 then tags.append("simd-128-v1")
+}
 
+@ public
+fn required_feature_tags(program.Program prog) → list<string> {
+    mut FeatureFlags flags ← FeatureFlags { atomics ← false, f32 ← false, f64 ← false, fma ← false, func_addr ← false, i128 ← false, i64 ← false, int_div ← false, mul_ovf_64 ← false, multi_return ← false, sat ← false, v128 ← false }
+
+    for from prog.imports let imp {
+        note_signature_features(imp.sig, mut flags)
+    }
+
+    for from prog.functions let func {
+        note_function_features(func, mut flags)
+    }
+
+    # Emit in strictly ascending ASCII/UTF-8 byte order.
+    mut list<string> tags ← []
+    append_first_feature_tags(flags, mut tags)
+    append_last_feature_tags(flags, mut tags)
     return tags
 }
 
-fn build_program_node_with_header(program.Program prog, list<Node> header) → Node {
-    mut list<Node> top ← [sym("lir")]
-
-    for from header let h {
-        top.append(h)
-    }
-
-    top.append(list_node([sym("name"), str_node(prog.name)]))
-
+fn append_program_data(program.Program prog, mut list<Node> top) → void {
     if prog.data.length() ≻ 0 {
         mut list<Node> items ← [sym("data")]
 
@@ -626,6 +631,18 @@ fn build_program_node_with_header(program.Program prog, list<Node> header) → N
 
         top.append(list_node(items))
     }
+}
+
+fn build_program_node_with_header(program.Program prog, list<Node> header) → Node {
+    mut list<Node> top ← [sym("lir")]
+
+    for from header let h {
+        top.append(h)
+    }
+
+    top.append(list_node([sym("name"), str_node(prog.name)]))
+
+    append_program_data(prog, mut top)
 
     if prog.imports.length() ≻ 0 {
         mut list<Node> items ← [sym("imports")]

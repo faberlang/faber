@@ -310,6 +310,18 @@ main {
         let decoder.DecodedLir dec_p ← lir.decode_with_header(plain_src)
         assert lir.required_feature_tags(dec_p.prog).length() ≡ 0
         assert lir.encode_canonical(dec_p.prog).contains("(requires ())")
+        # Import signatures contribute types, but multiple import returns alone do not
+        # request multi-return (unlike functions and indirect calls).
+        let string imports_src ← «(lir (schema 1) (name "imports") (imports (import imp0 "external" (sig (cc fast) (params f64 i128) (rets f32 i64)))) (functions))»
+        let program.Program imports_prog ← lir.decode(imports_src)
+        let list<string> import_tags ← lir.required_feature_tags(imports_prog)
+        assert import_tags.length() ≡ 4
+        assert import_tags[0] ≡ "float-32-v1"
+        assert import_tags[1] ≡ "float-64-v1"
+        assert import_tags[2] ≡ "i128-arith-v1"
+        assert import_tags[3] ≡ "int-64-v1"
+        let string imports_canon ← lir.encode_canonical(imports_prog)
+        assert lir.encode_canonical(lir.decode(imports_canon)) ≡ imports_canon
         let string compact_c ← lir.encode_canonical_compact(g)
         assert lir.decode_header(compact_c).family ≡ types.WireFamily.Canonical
         assert lir.format_section_canonical(g).starts_with("+++ sexp lir\n")
