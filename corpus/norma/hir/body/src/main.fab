@@ -412,10 +412,10 @@ fn test_live_fixtures() → void ⇥ envelope.HirError {
 }
 
 fn test_width_and_literal_boundaries() → void ⇥ envelope.HirError {
-    let list<string> widths ← ["(signed-bits 3)", "(unsigned-bits 3)", "(float-bits #t 4 3)", "(decimal-bits 32 4)", "(signed-bits 8)", "(decimal-bits 65 0)", "(unknown-bits 3)", "(signed-bits 3 4)"]
+    let list<string> widths ← ["(signed-bits 3)", "(unsigned-bits 3)", "(float-bits " + "#t 4 3)", "(decimal-bits 32 4)", "(signed-bits 8)", "(decimal-bits 65 0)", "(unknown-bits 3)", "(signed-bits 3 4)"]
 
     for range 0 ‥ widths.length() let i {
-        let string scan ← "(scan (sum) inclusive " + int_expr(82, 1) + " (bindings (binding (def user 35) \"x\")) #nil (group-domain (integer-range -5 +5) (integer-width " + widths[i] + ")) (ascending) ordered (binding (def user 36) \"x\") " + empty_block() + ")"
+        let string scan ← "(scan (sum) inclusive " + int_expr(82, 1) + " (bindings (binding (def user 35) \"x\")) " + "#nil (group-domain (integer-range -5 +5) (integer-width " + widths[i] + ")) (ascending) ordered (binding (def user 36) \"x\") " + empty_block() + ")"
         let string src ← wrap_artifact("\"x\"", stmt_node(1, "(expr " + expr_node(2, "1", scan) + ")"), "#nil")
         let module.Unit unit ← load_unit(src, false)
         let body.Block blk ← hir.decode_block(unit.tables, unit.entry_body)
