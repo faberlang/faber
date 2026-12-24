@@ -1,0 +1,334 @@
++++ toml
+locale = "en"
+
++++ faber
+# Profile-driven legalization for verified virtual ISA scalar functions.
+#
+# Classifies instructions as direct, expanded, runtime-required, or refused
+# while preserving source origins and gating encoding on unresolved items.
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+
+@ public
+union Decision {
+    Direct,
+    Expand {
+        string rule
+    },
+    RuntimeRequired {
+        string symbol
+        string reason
+    },
+    Refuse {
+        string reason
+        profile.Feature ∪ none missing_feature
+    }
+}
+
+@ public
+class OpRecord {
+    let signed inst_id
+    let ir.Origin origin
+    let Decision decision
+}
+
+@ public
+class RuntimeRequirement {
+    let signed inst_id
+    let ir.Origin origin
+    let string symbol
+    let string reason
+}
+
+@ public
+class LegalizeError {
+    let signed func_id
+    let signed block_id
+    let signed inst_id
+    let ir.Origin origin
+    let string kind
+    let string message
+}
+
+@ public
+class LegalizedFunc {
+    let ir.Func func
+    let string target_id
+    let signed source_revision
+    let list<OpRecord> decisions
+    let list<RuntimeRequirement> requirements
+    let list<LegalizeError> refusals
+}
+
+class LegalizeState {
+    mut signed next_inst_id = 0
+    mut signed next_val_id = 0
+    mut bool expanded = false
+    mut list<OpRecord> decisions = []
+    mut list<RuntimeRequirement> requirements = []
+    mut list<LegalizeError> refusals = []
+}
+
+@ public
+fn decision_name(Decision d) → string {
+    match d {
+        case Direct then return "direct"
+        case Expand let ? then return "expand"
+        case RuntimeRequired let ?, ? then return "runtime-required"
+        case Refuse let ?, ? then return "refuse"
+    }
+}
+
+fn is_narrow_int(ir.ScalarTy ty) → bool {
+    return ty ∈ [ir.ScalarTy.I8, ir.ScalarTy.I16]
+}
+
+fn is_div_op(ir.IntBinOp op) → bool {
+    return op ∈ [ir.IntBinOp.SDivFloor, ir.IntBinOp.SRemFloor, ir.IntBinOp.UDiv, ir.IntBinOp.URem]
+}
+
+fn is_widenable_op(ir.IntBinOp op) → bool {
+    return op ∈ [ir.IntBinOp.Add, ir.IntBinOp.Sub, ir.IntBinOp.Mul]
+}
+
+fn uses_i64(ir.Inst inst) → bool {
+    if inst.ty ≡ ir.ScalarTy.I64 then return true
+
+    match inst.op {
+        case ir.ScalarOp.Convert let ?, ?, dst_ty then return dst_ty ≡ ir.ScalarTy.I64
+        case ir.ScalarOp.Const let ? then return false
+        case ir.ScalarOp.IntBin let ?, ?, ? then return false
+        case ir.ScalarOp.BitBin let ?, ?, ? then return false
+        case ir.ScalarOp.Cmp let ?, ?, ? then return false
+        case ir.ScalarOp.Select let ?, ?, ? then return false
+        case ir.ScalarOp.Copy let ? then return false
+    }
+}
+
+fn classify_int_bin(profile.TargetProfile p, ir.ScalarTy ty, ir.IntBinOp op) → Decision {
+    if is_div_op(op) {
+        if ¬ profile.supports(p, profile.Feature.IntDiv) then return variant Refuse { reason ← "target lacks integer division support", missing_feature ← profile.Feature.IntDiv }
+
+        if profile.is_stack(p) and is_narrow_int(ty) {
+            return variant RuntimeRequired { symbol ← "__faber_isa_div_narrow_" + ir.scalar_ty_name(ty), reason ← "stack profile requires explicit narrow integer division helper" }
+        }
+
+        return variant Direct
+    }
+
+    if is_widenable_op(op) and profile.is_stack(p) and is_narrow_int(ty) {
+        return variant Expand { rule ← "widen-narrow-int-to-i32" }
+    }
+
+    return variant Direct
+}
+
+@ public
+fn classify_inst(profile.TargetProfile p, ir.Inst inst) → Decision {
+    if uses_i64(inst) and ¬ profile.supports(p, profile.Feature.Int64) {
+        return variant Refuse { reason ← "target lacks 64-bit integer support", missing_feature ← profile.Feature.Int64 }
+    }
+
+    match inst.op {
+        case ir.ScalarOp.Select let ?, ?, ? {
+            if ¬ p.has_select then return variant Refuse { reason ← "target profile does not support select", missing_feature ← null }
+
+            return variant Direct
+        }
+        case ir.ScalarOp.IntBin let op, ?, ? then return classify_int_bin(p, inst.ty, op)
+        case ir.ScalarOp.Const let ? then return variant Direct
+        case ir.ScalarOp.BitBin let ?, ?, ? then return variant Direct
+        case ir.ScalarOp.Cmp let ?, ?, ? then return variant Direct
+        case ir.ScalarOp.Copy let ? then return variant Direct
+        case ir.ScalarOp.Convert let ?, ?, ? then return variant Direct
+    }
+}
+
+fn max_signed(signed a, signed b) → signed {
+    if a ≻ b then return a
+
+    return b
+}
+
+fn scan_block_max_ids(ir.Block b, mut LegalizeState st) → void {
+    for from b.params let bp {
+        st.next_val_id ← max_signed(st.next_val_id, bp.val + 1)
+    }
+
+    for from b.insts let inst {
+        st.next_inst_id ← max_signed(st.next_inst_id, inst.id + 1)
+        st.next_val_id ← max_signed(st.next_val_id, inst.result + 1)
+    }
+}
+
+fn init_state(ir.Func f) → LegalizeState {
+    mut LegalizeState st ← LegalizeState {}
+
+    for from f.params let fp {
+        st.next_val_id ← max_signed(st.next_val_id, fp.val + 1)
+    }
+
+    for from f.blocks let b {
+        scan_block_max_ids(b, mut st)
+    }
+
+    return st
+}
+
+fn fresh_inst_id(mut LegalizeState st) → signed {
+    let signed id ← st.next_inst_id
+    st.next_inst_id ← id + 1
+    return id
+}
+
+fn fresh_val_id(mut LegalizeState st) → signed {
+    let signed id ← st.next_val_id
+    st.next_val_id ← id + 1
+    return id
+}
+
+fn expand_narrow_intbin(ir.Inst inst, ir.IntBinOp op, signed lhs, signed rhs, mut LegalizeState st, mut list<ir.Inst> out) → void {
+    let signed base_step ← inst.origin.derived_step
+    let signed lhs_w ← fresh_val_id(mut st)
+    let signed rhs_w ← fresh_val_id(mut st)
+    let signed res_w ← fresh_val_id(mut st)
+    out.append(ir.Inst { id ← fresh_inst_id(mut st), result ← lhs_w, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Convert { op ← ir.ConvertOp.ZExt, src ← lhs, dst_ty ← ir.ScalarTy.I32 }, origin ← ir.derive_origin(inst.origin, base_step + 1) })
+    out.append(ir.Inst { id ← fresh_inst_id(mut st), result ← rhs_w, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Convert { op ← ir.ConvertOp.ZExt, src ← rhs, dst_ty ← ir.ScalarTy.I32 }, origin ← ir.derive_origin(inst.origin, base_step + 2) })
+    out.append(ir.Inst { id ← fresh_inst_id(mut st), result ← res_w, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.IntBin { op ← op, lhs ← lhs_w, rhs ← rhs_w }, origin ← ir.derive_origin(inst.origin, base_step + 3) })
+    out.append(ir.Inst { id ← fresh_inst_id(mut st), result ← inst.result, ty ← inst.ty, op ← variant ir.ScalarOp.Convert { op ← ir.ConvertOp.Trunc, src ← res_w, dst_ty ← inst.ty }, origin ← ir.derive_origin(inst.origin, base_step + 4) })
+    st.expanded ← true
+}
+
+fn format_refusal_message(string reason, profile.Feature ∪ none missing_feature) → string {
+    if missing_feature ≢ null then return "§ (missing feature §)"(reason, profile.feature_name(missing_feature))
+
+    return reason
+}
+
+fn apply_expand(ir.Inst inst, signed func_id, signed block_id, string rule, mut LegalizeState st, mut list<ir.Inst> out) → void {
+    match inst.op {
+        case ir.ScalarOp.IntBin let op, lhs, rhs {
+            if rule ≡ "widen-narrow-int-to-i32" {
+                expand_narrow_intbin(inst, op, lhs, rhs, mut st, mut out)
+                return
+            }
+        }
+        case ir.ScalarOp.Const let ? {}
+        case ir.ScalarOp.BitBin let ?, ?, ? {}
+        case ir.ScalarOp.Cmp let ?, ?, ? {}
+        case ir.ScalarOp.Select let ?, ?, ? {}
+        case ir.ScalarOp.Copy let ? {}
+        case ir.ScalarOp.Convert let ?, ?, ? {}
+    }
+
+    out.append(inst)
+    st.refusals.append(LegalizeError { func_id ← func_id, block_id ← block_id, inst_id ← inst.id, origin ← inst.origin, kind ← "refused-op", message ← "unsupported expansion rule `§`"(rule) })
+}
+
+fn legalize_inst(profile.TargetProfile p, signed func_id, signed block_id, ir.Inst inst, mut LegalizeState st, mut list<ir.Inst> out) → void {
+    let Decision dec ← classify_inst(p, inst)
+    st.decisions.append(OpRecord { inst_id ← inst.id, origin ← inst.origin, decision ← dec })
+
+    match dec {
+        case Direct then out.append(inst)
+        case Expand let rule then apply_expand(inst, func_id, block_id, rule, mut st, mut out)
+        case RuntimeRequired let symbol, reason {
+            out.append(inst)
+            st.requirements.append(RuntimeRequirement { inst_id ← inst.id, origin ← inst.origin, symbol ← symbol, reason ← reason })
+        }
+        case Refuse let reason, missing_feature {
+            out.append(inst)
+            st.refusals.append(LegalizeError { func_id ← func_id, block_id ← block_id, inst_id ← inst.id, origin ← inst.origin, kind ← "refused-op", message ← format_refusal_message(reason, missing_feature) })
+        }
+    }
+}
+
+fn legalize_block(profile.TargetProfile p, signed func_id, ir.Block b, mut LegalizeState st) → ir.Block {
+    mut list<ir.Inst> new_insts ← []
+
+    for from b.insts let inst {
+        legalize_inst(p, func_id, b.id, inst, mut st, mut new_insts)
+    }
+
+    return ir.Block { id ← b.id, hint ← b.hint, params ← b.params, insts ← new_insts, term ← b.term, term_origin ← b.term_origin }
+}
+
+fn invalid_profile_errors(ir.Func f, list<profile.ProfileError> perrs) → list<LegalizeError> {
+    mut list<LegalizeError> out ← []
+    let ir.Origin orig ← ir.origin(f.id, f.entry_block, -1, 0)
+
+    for from perrs let pe {
+        out.append(LegalizeError { func_id ← f.id, block_id ← f.entry_block, inst_id ← -1, origin ← orig, kind ← "invalid-profile", message ← profile.format_profile_error(pe) })
+    }
+
+    return out
+}
+
+fn finalize_func(ir.Func f, list<ir.Block> new_blocks, bool expanded, mut list<LegalizeError> refusals) → ir.Func {
+    if ¬ expanded then return f
+
+    let ir.Func out_func ← ir.bump_func_revision(ir.Func { id ← f.id, name ← f.name, revision ← f.revision, params ← f.params, rets ← f.rets, entry_block ← f.entry_block, blocks ← new_blocks })
+    let list<validate.VerifyError> verrs ← validate.verify_func(out_func)
+
+    for from verrs let ve {
+        refusals.append(LegalizeError { func_id ← ve.func_id, block_id ← ve.block_id, inst_id ← ve.inst_id, origin ← ve.origin, kind ← "internal-verify-failed", message ← validate.format_error(ve) })
+    }
+
+    return out_func
+}
+
+@ public
+fn legalize_func(profile.TargetProfile p, validate.VerifiedFunc vf) → LegalizedFunc {
+    let ir.Func f ← vf.func
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+
+    if perrs.length() ≻ 0 then return LegalizedFunc { func ← f, target_id ← p.id, source_revision ← f.revision, decisions ← [], requirements ← [], refusals ← invalid_profile_errors(f, perrs) }
+
+    mut LegalizeState st ← init_state(f)
+    mut list<ir.Block> new_blocks ← []
+
+    for from f.blocks let b {
+        new_blocks.append(legalize_block(p, f.id, b, mut st))
+    }
+
+    let ir.Func out_func ← finalize_func(f, new_blocks, st.expanded, mut st.refusals)
+    return LegalizedFunc { func ← out_func, target_id ← p.id, source_revision ← f.revision, decisions ← st.decisions, requirements ← st.requirements, refusals ← st.refusals }
+}
+
+fn find_inst_block_id(ir.Func f, signed inst_id) → signed {
+    for from f.blocks let b {
+        for from b.insts let inst {
+            if inst.id ≡ inst_id then return b.id
+        }
+    }
+
+    return -1
+}
+
+@ public
+fn check_encoding_ready(LegalizedFunc lf) → list<LegalizeError> {
+    mut list<LegalizeError> out ← []
+
+    for from lf.refusals let err {
+        out.append(err)
+    }
+
+    for from lf.requirements let req {
+        let signed bid ← find_inst_block_id(lf.func, req.inst_id)
+        out.append(LegalizeError { func_id ← lf.func.id, block_id ← bid, inst_id ← req.inst_id, origin ← req.origin, kind ← "unresolved-runtime", message ← "unresolved runtime requirement `§`: §"(req.symbol, req.reason) })
+    }
+
+    return out
+}
+
+@ public
+fn is_legalized_current(LegalizedFunc lf, profile.TargetProfile p, ir.Func source) → bool {
+    return lf.target_id ≡ p.id and lf.source_revision ≡ source.revision
+}
+
+@ public
+fn format_legalize_error(LegalizeError err) → string {
+    let ir.Origin o ← err.origin
+    return "legalize error [§] fn§ bb§ inst§ origin(§:§:§+§): §"(err.kind, err.func_id, err.block_id, err.inst_id, o.lir_func, o.lir_block, o.lir_inst, o.derived_step, err.message)
+}
