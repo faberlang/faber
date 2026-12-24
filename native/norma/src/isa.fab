@@ -1,9 +1,48 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa} is the public facade module for Faber's shared virtual ISA
+compiler stage (schema version 1). It sits between target-free LIR
+(\texttt{norma:lir}) and concrete target emitters (\texttt{emitters/isa},
+\texttt{emitters/wasm32}, and the future split native emitters).
+
+\subsection*{Public Surface and Submodules}
+This facade re-exports the core ISA submodules and convenience entry points:
+\begin{itemize}
+  \item \texttt{norma:isa/ir} (\texttt{ir}): typed scalar CFG representation,
+        explicit block parameters, source origins, structural builders, and
+        deterministic traversal.
+  \item \texttt{norma:isa/profile} (\texttt{profile}): target profiles separating
+        architecture, execution model, ABI, container, host environment, and
+        capability features.
+  \item \texttt{norma:isa/validate} (\texttt{validate}): structural, dominance,
+        type, and control-flow verifier with revision-bound proof wrappers.
+  \item \texttt{norma:isa/legalize} (\texttt{legalize}): profile-driven
+        instruction classification, expansion, runtime-requirement tracking, and
+        encoding-readiness gating.
+\end{itemize}
+Importing leaf submodules directly (for example
+\texttt{import from "norma:isa/ir"}) is preferred in internal compiler passes
+and emitters; this facade gives callers a single stable root and schema version
+constant (\texttt{SCHEMA\_VERSION = 1}).
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item This facade exposes the foundational virtual ISA slice only. Sibling
+        submodules such as LIR lowering, deterministic text dumping, storage
+        plans, call plans, effects/select, edge copies, and register/stack
+        plans live under \texttt{norma:isa/*} and are imported directly by
+        consumers that need them.
+  \item Schema 1 covers integer scalar CFG values (\texttt{i8}, \texttt{i16},
+        \texttt{i32}, \texttt{i64}); floating-point, wide integer, SIMD, and
+        atomic extensions are layered separately.
+\end{itemize}
+
 +++ faber
-# Virtual ISA schema-1 facade: scalar CFG construction, target profiles,
-# verification, legalization, and deterministic traversal helpers.
+# Virtual ISA schema-1 facade: scalar CFG, target profiles, verification,
+# and legalization entry points.
 #
 # Public import: import from "norma:isa" let isa
 # Depends on: norma:isa/ir, norma:isa/profile, norma:isa/validate, norma:isa/legalize

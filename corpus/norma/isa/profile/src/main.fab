@@ -36,14 +36,15 @@ fn check_builtin_profiles() → void {
     assert profile.is_stack(wasm) and ¬ profile.is_register(wasm) and wasm.ptr_bytes ≡ 4
     assert mac.red_zone_bytes ≡ 128 and mac.ptr_bytes ≡ 8 and mac.stack_align ≡ 16 and mac.simd_bytes ≡ 16 and mac.max_fast_returns ≡ 2 and mac.has_select
     assert wasm.features.length() ≡ 5
-    assert profile.by_id("aarch64-apple-darwin") ≢ null
-    assert profile.by_id("aarch64-unknown-linux-gnu") ≢ null
-    assert profile.by_id("x86_64-unknown-linux-gnu") ≢ null
-    assert profile.by_id("x86_64-pc-windows-msvc") ≢ null
-    assert profile.by_id("wasm32") ≢ null
-    assert isa.profile_by_id("wasm32") ≢ null
-    assert isa.profile_by_id("unknown-target") ≡ null
-    assert profile.by_id("unknown-target") ≡ null
+    assert profile.by_id("aarch64-apple-darwin") ⊭ none
+    assert profile.by_id("aarch64-unknown-linux-gnu") ⊭ none
+    assert profile.by_id("x86_64-unknown-linux-gnu") ⊭ none
+    assert profile.by_id("x86_64-pc-windows-msvc") ⊭ none
+    assert profile.by_id("wasm32") ⊭ none
+    assert isa.profile_by_id("wasm32") ⊭ none
+    assert isa.profile_by_id("unknown-target") ⊨ none
+    assert profile.by_id("unknown-target") ⊨ none
+    assert profile.is_power_of_two(1) and profile.is_power_of_two(16) and ¬ profile.is_power_of_two(0) and ¬ profile.is_power_of_two(-8) and ¬ profile.is_power_of_two(12)
 }
 
 fn check_axes_and_features() → void {
@@ -78,7 +79,7 @@ fn check_axes_and_features() → void {
         assert profile.parse_feature_tag(tag) ⁇ profile.Feature.Int64 ≡ f
     }
 
-    assert profile.parse_feature_tag("nope-v1") ≡ null
+    assert profile.parse_feature_tag("nope-v1") ⊨ none
 }
 
 fn check_host_env_switching() → void {
@@ -96,7 +97,7 @@ fn check_host_env_switching() → void {
         assert free_elf.host_env ≡ profile.HostEnv.Freestanding
     }
     catch err {
-        panic "valid with_host_env failed: " + profile.format_profile_error(err)
+        panic "valid with_host_env failed: §"(profile.format_profile_error(err))
     }
 
     do {
@@ -155,7 +156,7 @@ import from "norma:isa/profile" let profile
 
 describe "isa target profiles" {
     test "built-in profiles validate cleanly" {
-        assert isa.profile_by_id("wasm32") ≢ null
+        assert isa.profile_by_id("wasm32") ⊭ none
         assert profile.validate_profile(profile.aarch64_apple_darwin()).length() ≡ 0
         assert profile.validate_profile(profile.aarch64_unknown_linux_gnu()).length() ≡ 0
         assert profile.validate_profile(profile.x86_64_unknown_linux_gnu()).length() ≡ 0

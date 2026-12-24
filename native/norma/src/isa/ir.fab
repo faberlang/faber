@@ -1,11 +1,61 @@
 +++ toml
 locale = "en"
 
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/ir} defines the core virtual ISA scalar CFG representation
+shared by all register-machine and stack-machine targets in Faber. Every
+instruction, block parameter, function parameter, and block terminator carries
+a source \texttt{Origin} (\texttt{lir\_func:lir\_block:lir\_inst+derived\_step})
+so legalization, verification, and target code generation preserve traceability
+back to LIR.
+
+\subsection*{Model and Key Types}
+\begin{itemize}
+  \item \textbf{Scalar widths:} \texttt{ScalarTy} (\texttt{I8}, \texttt{I16},
+        \texttt{I32}, \texttt{I64}) with bit/byte width and name helpers.
+  \item \textbf{SSA with block arguments:} Functions use explicit
+        \texttt{BlockParam} lists and \texttt{Edge} argument lists rather than
+        phi nodes, making parallel edge copies uniform across register and Wasm
+        stack backends.
+  \item \textbf{Trap reuse:} \texttt{Term.Trap} reuses \texttt{TrapKind} from
+        \texttt{norma:lir/types} so trap classes remain single-sourced.
+  \item \textbf{Structural builders:} \texttt{build\_block},
+        \texttt{build\_func}, and \texttt{build\_module} reject negative IDs,
+        duplicate function/block/value/instruction/edge IDs, empty block lists,
+        missing entry blocks, duplicate export names, and dangling export
+        targets via \texttt{BuildError}.
+  \item \textbf{Deterministic traversal and revisions:}
+        \texttt{rpo\_block\_ids} runs iterative DFS preserving authored
+        \texttt{then}-before-\texttt{else} branch order;
+        \texttt{bump\_func\_revision} and \texttt{bump\_module\_revision}
+        increment revisions so downstream proofs detect stale graphs.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Structural vs.\ semantic verification:} \texttt{build\_*}
+        enforces ID uniqueness and basic structural hygiene only. SSA dominance,
+        operand/result typing, edge arity, and conversion width rules are
+        verified by \texttt{norma:isa/validate}, not by the builders.
+  \item \textbf{Scalar integer slice only:} \texttt{ScalarOp} covers integer
+        constants, integer/bitwise binary ops, integer comparisons,
+        \texttt{Select}, \texttt{Copy}, and integer width conversions. Memory
+        accesses, calls, floats, 128-bit integers, SIMD, and atomics are modeled
+        in sibling \texttt{norma:isa/*} modules rather than overloaded onto
+        \texttt{ScalarOp}.
+  \item \textbf{Linear lookups:} \texttt{find\_func}, \texttt{find\_block},
+        \texttt{find\_inst}, and \texttt{predecessor\_blocks} scan linearly;
+        passes that perform repeated queries (such as \texttt{norma:isa/validate})
+        build local index maps.
+\end{itemize}
+
 +++ faber
-# Typed virtual ISA scalar CFG representation, origin tracking, identity
-# validation builders, revision helpers, and deterministic traversal.
+# Typed virtual ISA scalar CFG representation, origin tracking, structural
+# builders, revision helpers, and deterministic traversal.
 #
-# Reuses TrapKind from norma:lir/types so trap semantics stay single-sourced.
+# Public import: import from "norma:isa/ir"
+# Depends on: norma:lir/types (reuses TrapKind so trap semantics stay single-sourced)
 import from "norma:lir/types"
 
 @ public
@@ -290,13 +340,23 @@ fn parse_scalar_ty(string name) → ScalarTy ∪ none {
 }
 
 @ public
+fn int_bin_is_div(IntBinOp op) → bool {
+    return op ∈ [IntBinOp.SDivFloor, IntBinOp.SRemFloor, IntBinOp.UDiv, IntBinOp.URem]
+}
+
+@ public
 fn origin(signed f, signed b, signed i, signed step) → Origin {
     return Origin { lir_func ← f, lir_block ← b, lir_inst ← i, derived_step ← step }
 }
 
 @ public
 fn derive_origin(Origin base, signed step) → Origin {
-    return Origin { lir_func ← base.lir_func, lir_block ← base.lir_block, lir_inst ← base.lir_inst, derived_step ← step }
+    return Origin { derived_step ← step } from base
+}
+
+@ public
+fn format_origin(Origin o) → string {
+    return "§{f}:§{b}:§{i}+§{step}"(f: o.lir_func, b: o.lir_block, i: o.lir_inst, step: o.derived_step)
 }
 
 @ public
@@ -318,21 +378,21 @@ fn build_error_name(BuildError err) → string {
 @ public
 fn format_build_error(BuildError err) → string {
     match err {
-        case NegativeId let kind, id then return "negative § id: §"(kind, id)
+        case NegativeId let kind, id then return "negative §{kind} id: §{id}"(kind: kind, id: id)
         case EmptyBlocks let func_id then return "function § has no blocks"(func_id)
-        case MissingEntryBlock let func_id, entry_block then return "function § missing entry block §"(func_id, entry_block)
+        case MissingEntryBlock let func_id, entry_block then return "function §{func} missing entry block §{block}"(func: func_id, block: entry_block)
         case DuplicateFuncId let id then return "duplicate function id §"(id)
         case DuplicateExportName let name then return "duplicate export name §"(name)
-        case MissingExportFunc let name, func_id then return "export § references missing function §"(name, func_id)
-        case DuplicateBlockId let func_id, block_id then return "function § has duplicate block id §"(func_id, block_id)
-        case DuplicateValueId let func_id, val then return "function § has duplicate value id §"(func_id, val)
-        case DuplicateInstId let func_id, inst_id then return "function § has duplicate inst id §"(func_id, inst_id)
-        case DuplicateEdgeId let func_id, edge_id then return "function § has duplicate edge id §"(func_id, edge_id)
+        case MissingExportFunc let name, func_id then return "export §{name} references missing function §{func}"(name: name, func: func_id)
+        case DuplicateBlockId let func_id, block_id then return "function §{func} has duplicate block id §{block}"(func: func_id, block: block_id)
+        case DuplicateValueId let func_id, val then return "function §{func} has duplicate value id §{val}"(func: func_id, val: val)
+        case DuplicateInstId let func_id, inst_id then return "function §{func} has duplicate inst id §{inst}"(func: func_id, inst: inst_id)
+        case DuplicateEdgeId let func_id, edge_id then return "function §{func} has duplicate edge id §{edge}"(func: func_id, edge: edge_id)
     }
 }
 
 fn check_nonneg(string kind, signed id) → void ⇥ BuildError {
-    if id ≺ 0 then throw variant NegativeId { kind ← kind, id ← id }
+    require id ≽ 0 throw variant NegativeId { kind ← kind, id ← id }
 }
 
 fn check_origin_step(Origin orig) → void ⇥ BuildError {
@@ -341,26 +401,20 @@ fn check_origin_step(Origin orig) → void ⇥ BuildError {
 
 fn claim_val(signed func_id, signed val, mut map<signed, bool> seen) → void ⇥ BuildError {
     check_nonneg("val", val)
-
-    if seen.has(val) then throw variant DuplicateValueId { func_id ← func_id, val ← val }
-
+    reject seen.has(val) throw variant DuplicateValueId { func_id ← func_id, val ← val }
     seen[val] ← true
 }
 
 fn claim_inst(signed func_id, signed inst_id, mut map<signed, bool> seen) → void ⇥ BuildError {
     check_nonneg("inst", inst_id)
-
-    if seen.has(inst_id) then throw variant DuplicateInstId { func_id ← func_id, inst_id ← inst_id }
-
+    reject seen.has(inst_id) throw variant DuplicateInstId { func_id ← func_id, inst_id ← inst_id }
     seen[inst_id] ← true
 }
 
 fn claim_edge(signed func_id, Edge edge, mut map<signed, bool> seen) → void ⇥ BuildError {
     check_nonneg("edge", edge.id)
     check_nonneg("block", edge.target)
-
-    if seen.has(edge.id) then throw variant DuplicateEdgeId { func_id ← func_id, edge_id ← edge.id }
-
+    reject seen.has(edge.id) throw variant DuplicateEdgeId { func_id ← func_id, edge_id ← edge.id }
     seen[edge.id] ← true
 }
 
@@ -402,16 +456,13 @@ fn validate_block_into(signed func_id, Block b, mut map<signed, bool> seen_vals,
 }
 
 fn claim_block(signed func_id, signed block_id, mut map<signed, bool> seen_blocks) → void ⇥ BuildError {
-    if seen_blocks.has(block_id) then throw variant DuplicateBlockId { func_id ← func_id, block_id ← block_id }
-
+    reject seen_blocks.has(block_id) throw variant DuplicateBlockId { func_id ← func_id, block_id ← block_id }
     seen_blocks[block_id] ← true
 }
 
 fn validate_func(Func f) → void ⇥ BuildError {
     check_nonneg("func", f.id)
-
-    if f.blocks.length() ≡ 0 then throw variant EmptyBlocks { func_id ← f.id }
-
+    reject f.blocks.is_empty() throw variant EmptyBlocks { func_id ← f.id }
     check_nonneg("block", f.entry_block)
     mut map<signed, bool> seen_blocks ← empty
     mut map<signed, bool> seen_vals ← empty
@@ -424,25 +475,23 @@ fn validate_func(Func f) → void ⇥ BuildError {
         claim_block(f.id, b.id, mut seen_blocks)
     }
 
-    if ¬ seen_blocks.has(f.entry_block) then throw variant MissingEntryBlock { func_id ← f.id, entry_block ← f.entry_block }
+    require seen_blocks.has(f.entry_block) throw variant MissingEntryBlock { func_id ← f.id, entry_block ← f.entry_block }
 }
 
 fn validate_exports(list<ExportEntry> exports, map<signed, bool> func_ids) → void ⇥ BuildError {
     mut map<string, bool> seen_names ← empty
 
     for from exports let ex {
-        if seen_names.has(ex.name) then throw variant DuplicateExportName { name ← ex.name }
-
+        reject seen_names.has(ex.name) throw variant DuplicateExportName { name ← ex.name }
         seen_names[ex.name] ← true
         check_nonneg("func", ex.func_id)
-
-        if ¬ func_ids.has(ex.func_id) then throw variant MissingExportFunc { name ← ex.name, func_id ← ex.func_id }
+        require func_ids.has(ex.func_id) throw variant MissingExportFunc { name ← ex.name, func_id ← ex.func_id }
     }
 }
 
 @ public
 fn build_block(signed id, BlockHint hint, list<BlockParam> params, list<Inst> insts, Term term, Origin term_origin) → Block ⇥ BuildError {
-    let Block b ← Block { id ← id, hint ← hint, params ← params, insts ← insts, term ← term, term_origin ← term_origin }
+    let _ b ← Block { id ← id, hint ← hint, params ← params, insts ← insts, term ← term, term_origin ← term_origin }
     mut map<signed, bool> seen_vals ← empty
     mut map<signed, bool> seen_insts ← empty
     mut map<signed, bool> seen_edges ← empty
@@ -452,7 +501,7 @@ fn build_block(signed id, BlockHint hint, list<BlockParam> params, list<Inst> in
 
 @ public
 fn build_func(signed id, string name, signed revision, list<FuncParam> params, list<ScalarTy> rets, signed entry_block, list<Block> blocks) → Func ⇥ BuildError {
-    let Func f ← Func { id ← id, name ← name, revision ← revision, params ← params, rets ← rets, entry_block ← entry_block, blocks ← blocks }
+    let _ f ← Func { id ← id, name ← name, revision ← revision, params ← params, rets ← rets, entry_block ← entry_block, blocks ← blocks }
     validate_func(f)
     return f
 }
@@ -463,9 +512,7 @@ fn build_module(string name, signed revision, list<Func> functions, list<ExportE
 
     for from functions let f {
         check_nonneg("func", f.id)
-
-        if seen_funcs.has(f.id) then throw variant DuplicateFuncId { id ← f.id }
-
+        reject seen_funcs.has(f.id) throw variant DuplicateFuncId { id ← f.id }
         seen_funcs[f.id] ← true
         validate_func(f)
     }
@@ -476,12 +523,12 @@ fn build_module(string name, signed revision, list<Func> functions, list<ExportE
 
 @ public
 fn bump_func_revision(Func f) → Func {
-    return Func { id ← f.id, name ← f.name, revision ← f.revision + 1, params ← f.params, rets ← f.rets, entry_block ← f.entry_block, blocks ← f.blocks }
+    return Func { revision ← f.revision + 1 } from f
 }
 
 @ public
 fn bump_module_revision(Module m) → Module {
-    return Module { name ← m.name, revision ← m.revision + 1, functions ← m.functions, exports ← m.exports }
+    return Module { revision ← m.revision + 1 } from m
 }
 
 @ public
@@ -515,30 +562,23 @@ fn find_inst(Func f, signed id) → Inst ∪ none {
 
 @ public
 fn block_ids(Func f) → list<signed> {
-    mut list<signed> out ← []
-
-    for from f.blocks let b {
-        out.append(b.id)
-    }
-
-    return out
+    return f.blocks.map(fn (Block b) capture ∴ b.id)
 }
 
 # WHY: Visit successors in reverse authored edge order so iterative DFS
 # postorder reversal preserves `then` before `else` in RPO output.
 fn successor_block_ids(Func f, signed block_id) → list<signed> {
     let Block ∪ none found ← find_block(f, block_id)
-    mut list<signed> out ← []
+    mut list<signed> out ← empty
 
-    if found ≡ null then return out
+    if found ⊨ none then return out
 
-    let Block b ← found
-    let list<Edge> edges ← term_edges(b.term)
+    let list<Edge> edges ← term_edges(found.term)
 
     for reverse 0 ‥ edges.length() let i {
         let signed target ← edges[i].target
 
-        if find_block(f, target) ≢ null {
+        if find_block(f, target) ⊭ none {
             out.append(target)
         }
     }
@@ -546,27 +586,17 @@ fn successor_block_ids(Func f, signed block_id) → list<signed> {
     return out
 }
 
-fn reverse_list(list<signed> xs) → list<signed> {
-    mut list<signed> out ← []
-
-    for reverse 0 ‥ xs.length() let i {
-        out.append(xs[i])
-    }
-
-    return out
-}
-
 @ public
 fn rpo_block_ids(Func f) → list<signed> {
-    if find_block(f, f.entry_block) ≡ null then return []
+    if find_block(f, f.entry_block) ⊨ none then return empty
 
     mut map<signed, bool> visited ← empty
-    mut list<signed> post ← []
+    mut list<signed> post ← empty
     mut list<signed> stack_bid ← [f.entry_block]
     mut list<signed> stack_idx ← [0]
     visited[f.entry_block] ← true
 
-    for ∞ while stack_bid.length() ≻ 0 {
+    for ∞ while ¬ stack_bid.is_empty() {
         let signed top ← stack_bid.length() - 1
         let signed cur ← stack_bid[top]
         let signed idx ← stack_idx[top]
@@ -589,13 +619,14 @@ fn rpo_block_ids(Func f) → list<signed> {
         }
     }
 
-    return reverse_list(post)
+    post.reverse()
+    return post
 }
 
 @ public
 fn inst_used_vals(Inst inst) → list<signed> {
     match inst.op {
-        case Const let ? then return []
+        case Const let ? then return empty
         case IntBin let ?, lhs, rhs then return [lhs, rhs]
         case BitBin let ?, lhs, rhs then return [lhs, rhs]
         case Cmp let ?, lhs, rhs then return [lhs, rhs]
@@ -605,28 +636,18 @@ fn inst_used_vals(Inst inst) → list<signed> {
     }
 }
 
-fn edge_args_into(Edge edge, mut list<signed> out) → void {
-    for from edge.args let v {
-        out.append(v)
-    }
-}
-
 @ public
 fn term_used_vals(Term term) → list<signed> {
-    mut list<signed> out ← []
+    mut list<signed> out ← empty
 
     match term {
-        case Jump let edge then edge_args_into(edge, mut out)
+        case Jump let edge then out.extend(edge.args)
         case Branch let cond, then_edge, else_edge {
             out.append(cond)
-            edge_args_into(then_edge, mut out)
-            edge_args_into(else_edge, mut out)
+            out.extend(then_edge.args)
+            out.extend(else_edge.args)
         }
-        case Return let values {
-            for from values let v {
-                out.append(v)
-            }
-        }
+        case Return let values then out.extend(values)
         case Trap let ?, ? {}
     }
 
@@ -638,8 +659,8 @@ fn term_edges(Term term) → list<Edge> {
     match term {
         case Jump let edge then return [edge]
         case Branch let ?, then_edge, else_edge then return [then_edge, else_edge]
-        case Return let ? then return []
-        case Trap let ?, ? then return []
+        case Return let ? then return empty
+        case Trap let ?, ? then return empty
     }
 }
 
@@ -653,7 +674,7 @@ fn block_targets(Block b, signed block_id) → bool {
 
 @ public
 fn predecessor_blocks(Func f, signed block_id) → list<signed> {
-    mut list<signed> out ← []
+    mut list<signed> out ← empty
 
     for from f.blocks let b {
         if block_targets(b, block_id) {
@@ -670,7 +691,7 @@ fn origin_matches(Origin o, signed lir_func, signed lir_block, signed lir_inst) 
 
 @ public
 fn insts_for_origin(Func f, signed lir_func, signed lir_block, signed lir_inst) → list<signed> {
-    mut list<signed> out ← []
+    mut list<signed> out ← empty
 
     for from f.blocks let b {
         for from b.insts let inst {

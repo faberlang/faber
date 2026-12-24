@@ -27,13 +27,13 @@ fn must_verify(ir.Func f) → validate.VerifiedFunc {
         return validate.verify_func_proof(f)
     }
     catch errs {
-        panic "expected valid fixture: " + validate.format_error(errs[0])
+        panic "expected valid fixture: §"(validate.format_error(errs[0]))
     }
 }
 
 fn profile_with(string id, list<profile.Feature> features, bool has_select) → profile.TargetProfile {
-    let profile.TargetProfile base ← profile.aarch64_apple_darwin()
-    return profile.TargetProfile { id ← id, arch ← base.arch, exec_model ← base.exec_model, abi ← base.abi, container ← base.container, host_env ← base.host_env, ptr_bytes ← base.ptr_bytes, endian ← base.endian, stack_align ← base.stack_align, red_zone_bytes ← base.red_zone_bytes, simd_bytes ← base.simd_bytes, max_fast_returns ← base.max_fast_returns, has_select ← has_select, features ← features }
+    let _ base ← profile.aarch64_apple_darwin()
+    return profile.TargetProfile { id ← id, has_select ← has_select, features ← features } from base
 }
 
 fn assert_error_formatted(legalize.LegalizeError err, string kind, signed func_id, signed block_id, signed inst_id) → void {
@@ -50,13 +50,7 @@ fn assert_error_formatted(legalize.LegalizeError err, string kind, signed func_i
 }
 
 fn pow2(signed bits) → signed {
-    mut signed acc ← 1
-
-    for range 0 ‥ bits {
-        acc ← acc * 2
-    }
-
-    return acc
+    return 1 ⇐ bits
 }
 
 fn mask_unsigned(signed val, signed bits) → signed {
@@ -83,27 +77,13 @@ fn zext_i32(signed val, ir.ScalarTy ty) → signed {
 
 fn raw_int_bin(ir.IntBinOp op, signed a, signed b) → signed {
     match op {
-        case ir.IntBinOp.Add {
-            return a + b
-        }
-        case ir.IntBinOp.Sub {
-            return a - b
-        }
-        case ir.IntBinOp.Mul {
-            return a * b
-        }
-        case ir.IntBinOp.SDivFloor {
-            return a / b
-        }
-        case ir.IntBinOp.SRemFloor {
-            return a % b
-        }
-        case ir.IntBinOp.UDiv {
-            return a / b
-        }
-        case ir.IntBinOp.URem {
-            return a % b
-        }
+        case ir.IntBinOp.Add then return a + b
+        case ir.IntBinOp.Sub then return a - b
+        case ir.IntBinOp.Mul then return a * b
+        case ir.IntBinOp.SDivFloor then return a / b
+        case ir.IntBinOp.SRemFloor then return a % b
+        case ir.IntBinOp.UDiv then return a / b
+        case ir.IntBinOp.URem then return a % b
     }
 }
 
@@ -114,15 +94,9 @@ fn eval_single_inst(ir.Inst inst, mut map<signed, signed> env, map<signed, ir.Sc
             let ir.ScalarTy st ← tys[src]
 
             match cop {
-                case ir.ConvertOp.ZExt {
-                    env[inst.result] ← zext_i32(v, st)
-                }
-                case ir.ConvertOp.SExt {
-                    env[inst.result] ← trunc_signed(v, st)
-                }
-                case ir.ConvertOp.Trunc {
-                    env[inst.result] ← trunc_signed(v, dst_ty)
-                }
+                case ir.ConvertOp.ZExt then env[inst.result] ← zext_i32(v, st)
+                case ir.ConvertOp.SExt then env[inst.result] ← trunc_signed(v, st)
+                case ir.ConvertOp.Trunc then env[inst.result] ← trunc_signed(v, dst_ty)
             }
         }
         case ir.ScalarOp.IntBin let op, lhs, rhs {
@@ -130,16 +104,11 @@ fn eval_single_inst(ir.Inst inst, mut map<signed, signed> env, map<signed, ir.Sc
             let signed rv ← env[rhs]
             env[inst.result] ← trunc_signed(raw_int_bin(op, lv, rv), inst.ty)
         }
-        case ir.ScalarOp.Const let ? {
-        }
-        case ir.ScalarOp.BitBin let ?, ?, ? {
-        }
-        case ir.ScalarOp.Cmp let ?, ?, ? {
-        }
-        case ir.ScalarOp.Select let ?, ?, ? {
-        }
-        case ir.ScalarOp.Copy let ? {
-        }
+        case ir.ScalarOp.Const let ? {}
+        case ir.ScalarOp.BitBin let ?, ?, ? {}
+        case ir.ScalarOp.Cmp let ?, ?, ? {}
+        case ir.ScalarOp.Select let ?, ?, ? {}
+        case ir.ScalarOp.Copy let ? {}
     }
 }
 
@@ -293,18 +262,10 @@ fn check_refusal_div_and_select() → void {
     let legalize.Decision sel_dec ← lf_sel.decisions[0].decision
 
     match sel_dec {
-        case legalize.Refuse let ?, missing {
-            assert missing ≡ null
-        }
-        case legalize.Direct {
-            assert false
-        }
-        case legalize.Expand let ? {
-            assert false
-        }
-        case legalize.RuntimeRequired let ?, ? {
-            assert false
-        }
+        case legalize.Refuse let ?, missing then assert missing ⊨ none
+        case legalize.Direct then assert false
+        case legalize.Expand let ? then assert false
+        case legalize.RuntimeRequired let ?, ? then assert false
     }
 }
 
@@ -343,7 +304,7 @@ describe "norma:isa/legalize" {
         let ir.Inst sel32 ← ir.Inst { id ← 2, result ← 4, ty ← ir.ScalarTy.I32, op ← variant ir.ScalarOp.Select { cond ← 0, then_val ← 1, else_val ← 1 }, origin ← orig }
         let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
         let profile.TargetProfile wasm ← profile.wasm32()
-        let profile.TargetProfile no_sel ← profile.TargetProfile { id ← "no-sel", arch ← mac.arch, exec_model ← mac.exec_model, abi ← mac.abi, container ← mac.container, host_env ← mac.host_env, ptr_bytes ← mac.ptr_bytes, endian ← mac.endian, stack_align ← mac.stack_align, red_zone_bytes ← mac.red_zone_bytes, simd_bytes ← mac.simd_bytes, max_fast_returns ← mac.max_fast_returns, has_select ← false, features ← mac.features }
+        let _ no_sel ← profile.TargetProfile { id ← "no-sel", has_select ← false } from mac
         assert legalize.decision_name(legalize.classify_inst(mac, add8)) ≡ "direct"
         assert legalize.decision_name(legalize.classify_inst(wasm, add8)) ≡ "expand"
         assert legalize.decision_name(legalize.classify_inst(wasm, div8)) ≡ "runtime-required"

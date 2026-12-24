@@ -102,7 +102,7 @@ fn assert_has_error(list<validate.VerifyError> errs, validate.VerifyErrorKind ex
         }
     }
 
-    panic "expected error kind " + validate.error_kind_name(expected)
+    panic "expected error kind §"(validate.error_kind_name(expected))
 }
 
 fn assert_func_err(ir.Func f, validate.VerifyErrorKind expected, signed func_id, signed block_id) → void {
@@ -111,7 +111,7 @@ fn assert_func_err(ir.Func f, validate.VerifyErrorKind expected, signed func_id,
 
     do {
         let validate.VerifiedFunc ? ← validate.verify_func_proof(f)
-        panic "expected verify_func_proof failure for " + validate.error_kind_name(expected)
+        panic "expected verify_func_proof failure for §"(validate.error_kind_name(expected))
     }
     catch perrs {
         assert_has_error(perrs, expected, func_id, block_id)
@@ -124,7 +124,7 @@ fn assert_module_err(ir.Module m, validate.VerifyErrorKind expected, signed func
 
     do {
         let validate.VerifiedModule ? ← validate.verify_module_proof(m)
-        panic "expected verify_module_proof failure for " + validate.error_kind_name(expected)
+        panic "expected verify_module_proof failure for §"(validate.error_kind_name(expected))
     }
     catch perrs {
         assert_has_error(perrs, expected, func_id, block_id)
@@ -157,7 +157,7 @@ fn check_valid_fixtures() → void {
         assert ¬ validate.is_module_proof_current(mp, stale_fn_mod)
     }
     catch errs {
-        panic "valid fixture failed verification: " + validate.format_error(errs[0])
+        panic "valid fixture failed verification: §"(validate.format_error(errs[0]))
     }
 }
 
