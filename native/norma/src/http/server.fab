@@ -289,6 +289,10 @@ fn byte_at(list<b8> data, signed i) → signed {
     return (data[i] ↦ u8) ↦ signed
 }
 
+fn is_connection_separator(signed b) → bool {
+    return b ∈ [32, 9, 44]
+}
+
 fn line_has_token(string line, string folded_want) → bool {
     let list<b8> bytes ↤ line
     let signed n ← bytes.length()
@@ -298,7 +302,7 @@ fn line_has_token(string line, string folded_want) → bool {
         for ∞ while i ≺ n {
             let signed b ← byte_at(bytes, i)
 
-            if b ≢ 32 and b ≢ 9 and b ≢ 44 then break
+            if ¬ is_connection_separator(b) then break
 
             i ↑
         }
@@ -310,7 +314,7 @@ fn line_has_token(string line, string folded_want) → bool {
         for ∞ while j ≺ n {
             let signed b ← byte_at(bytes, j)
 
-            if b ≡ 32 or b ≡ 9 or b ≡ 44 then break
+            if is_connection_separator(b) then break
 
             j ↑
         }
@@ -415,6 +419,16 @@ describe "server" {
         assert ¬ keep_alive(mixed)
         let headers.Headers titled ← headers.Headers { entries ← [headers.Header { name ← "CONNECTION", value ← "Close" }] }
         assert ¬ keep_alive(titled)
+    }
+
+    test "connection token boundaries" {
+        assert ¬ line_has_token("", "close")
+        assert ¬ line_has_token(" ,\t, ", "close")
+        assert line_has_token(" ,\tKeep-Alive, Close\t, ", "close")
+        assert line_has_token("close", "close")
+        assert ¬ line_has_token("enclosed, closer", "close")
+        assert ¬ line_has_token("close;keep-alive", "close")
+        assert ¬ line_has_token(" , ", "")
     }
 
     test "http10 default off unless keep-alive named" {
