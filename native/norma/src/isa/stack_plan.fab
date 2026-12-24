@@ -1,0 +1,974 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/stack\_plan} builds deterministic wasm32 stack plans directly
+from verified scalar virtual ISA functions and modules
+(\texttt{validate.VerifiedFunc}, \texttt{validate.VerifiedModule}) under a
+stack-machine \texttt{profile.TargetProfile}. It assigns typed parameters,
+locals, results, explicit operand-stack effects, structured
+\texttt{block}/\texttt{loop}/\texttt{if} region descriptors, and
+\texttt{loop + br\_table} CFG dispatch tables with zero physical register
+allocation.
+
+\subsection*{Key Contracts and Invariants}
+\begin{itemize}
+  \item \textbf{Stack profiles only:} \texttt{plan\_func} and
+        \texttt{plan\_module} validate the profile via
+        \texttt{profile.validate\_profile} and reject any non-\texttt{ExecModel.Stack}
+        target (such as \texttt{aarch64} or \texttt{x86\_64}) with
+        \texttt{StackPlanErrorKind.NonStackProfile}.
+  \item \textbf{Pre-encoding verification:} both entry points re-check proof
+        freshness (\texttt{StaleRevision}), duplicate or dangling exports
+        (\texttt{DuplicateExport}, \texttt{MissingExportFunc}), and full IR
+        verification (\texttt{UnverifiedGraph}) before emitting a plan,
+        retaining the originating \texttt{ir.Origin} formatted via
+        \texttt{ir.format\_origin}.
+  \item \textbf{Deterministic local numbering:} function parameters occupy
+        indices $0 \ldots P-1$ (\texttt{LocalRole.Param}); reachable SSA values
+        (non-entry block parameters and instruction results, ordered by
+        \texttt{ir.rpo\_block\_ids}) follow consecutively
+        (\texttt{LocalRole.Value}); multi-block or self-looping CFGs append one
+        \texttt{i32} dispatch local (\texttt{LocalRole.DispatchState}).
+  \item \textbf{Swap-safe edge transfers:} block-parameter edge arguments are
+        pushed onto the operand stack in forward order and popped into target
+        parameter locals in reverse order so cyclic parallel copies (such as
+        value swaps along a loop backedge) never clobber live sources.
+  \item \textbf{Structured dispatch layout:} single-block acyclic functions
+        use \texttt{DispatchKind.Direct}; multi-block or self-looping functions
+        use \texttt{DispatchKind.LoopBrTable} with an outer \texttt{Loop}
+        (\texttt{\$dispatch}), an \texttt{\$invalid} guard \texttt{Block}, and
+        nested case \texttt{Block}s for dense RPO indices $0 \ldots k-1$.
+        \texttt{br\_table} labels are $[0, \ldots, k-1]$ with default $k$
+        trapping via \texttt{Unreachable}, and every case $d$ branches back to
+        \texttt{\$dispatch} at exact depth $k - d$ (or $k - d + 1$ inside an
+        \texttt{if} arm). Every \texttt{RegionDesc} records its
+        \texttt{entry\_pc}, optional \texttt{else\_pc}, \texttt{exit\_pc},
+        parent, depth, and signature for independent verification by
+        \texttt{norma:isa/stack\_validate}.
+  \item \textbf{Revision binding:} each plan records \texttt{graph\_revision}
+        and caller-supplied \texttt{profile\_revision}, checked with
+        \texttt{is\_func\_plan\_current} and \texttt{is\_module\_plan\_current}.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Scalar integer slice only:} supports \texttt{i8}, \texttt{i16},
+        \texttt{i32} (lowered to \texttt{WasmValTy.I32} with
+        \texttt{source\_ty} preserved) and \texttt{i64} (lowered to
+        \texttt{WasmValTy.I64} when \texttt{Feature.Int64} is present; refused
+        with \texttt{UnsupportedType} otherwise). Floats, \texttt{i128},
+        pointers, SIMD, memory accesses, and calls are outside this slice.
+  \item \textbf{Unreachable blocks:} dead blocks absent from
+        \texttt{ir.rpo\_block\_ids} are still verified by
+        \texttt{validate.verify\_func} but excluded from the dispatch table and
+        local assignment.
+  \item \textbf{Logical stack ops, not binary encoding:} narrow
+        \texttt{i8}/\texttt{i16} arithmetic and conversions remain logical
+        \texttt{StackOp} entries annotated with \texttt{source\_ty}; targets
+        producing MVP wasm32 bytes should run \texttt{norma:isa/legalize} first
+        to expand narrow arithmetic and gate narrow division helpers.
+\end{itemize}
+
++++ faber
+# Deterministic wasm32 stack plan builder from verified scalar virtual ISA.
+#
+# Public import: import from "norma:isa/stack_plan"
+# Depends on: norma:lir/types, norma:isa/{ir,profile,validate}
+import from "norma:lir/types"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+
+@ public
+enum WasmValTy {
+    I32,
+    I64
+}
+
+@ public
+enum StackPlanErrorKind {
+    NonStackProfile,
+    InvalidProfile,
+    UnverifiedGraph,
+    StaleRevision,
+    UnsupportedType,
+    UnsupportedOp,
+    DuplicateExport,
+    MissingExportFunc
+}
+
+@ public
+class StackPlanError {
+    let StackPlanErrorKind kind
+    let signed func_id
+    let signed block_id
+    let signed inst_id
+    let ir.Origin origin
+    let string message
+}
+
+@ public
+enum LocalRole {
+    Param,
+    Value,
+    DispatchState
+}
+
+@ public
+class LocalSlot {
+    let signed index
+    let WasmValTy wasm_ty
+    let ir.ScalarTy source_ty
+    let signed ∪ none ssa_val
+    let LocalRole role
+    let ir.Origin origin
+}
+
+@ public
+class StackEffect {
+    let list<WasmValTy> popped
+    let list<WasmValTy> pushed
+    let signed delta
+    let bool polymorphic
+}
+
+@ public
+enum RegionKind {
+    Block,
+    Loop,
+    If
+}
+
+@ public
+class RegionDesc {
+    let signed id
+    let RegionKind kind
+    let signed ∪ none parent_id
+    let signed depth
+    let string label
+    let signed ∪ none target_block
+    let list<WasmValTy> param_tys
+    let list<WasmValTy> result_tys
+    let signed entry_pc
+    let signed ∪ none else_pc
+    let signed exit_pc
+}
+
+@ public
+enum DispatchKind {
+    Direct,
+    LoopBrTable
+}
+
+@ public
+class DispatchEntry {
+    let signed dispatch_index
+    let signed block_id
+    let signed br_table_label
+    let signed dispatch_loop_depth
+}
+
+@ public
+class DispatchPlan {
+    let DispatchKind kind
+    let signed ∪ none state_local
+    let signed ∪ none loop_region_id
+    let signed ∪ none invalid_region_id
+    let signed entry_dispatch_index
+    let list<DispatchEntry> entries
+    let list<signed> table_labels
+    let signed ∪ none default_label
+}
+
+@ public
+union StackOp {
+    ConstI32 {
+        signed value
+        ir.ScalarTy source_ty
+    },
+    ConstI64 {
+        signed value
+    },
+    LocalGet {
+        signed index
+        WasmValTy ty
+    },
+    LocalSet {
+        signed index
+        WasmValTy ty
+    },
+    IntBin {
+        ir.IntBinOp op
+        WasmValTy wasm_ty
+        ir.ScalarTy source_ty
+    },
+    BitBin {
+        ir.BitOp op
+        WasmValTy wasm_ty
+        ir.ScalarTy source_ty
+    },
+    Cmp {
+        ir.CmpOp op
+        WasmValTy operand_ty
+        ir.ScalarTy source_ty
+    },
+    Select {
+        WasmValTy ty
+    },
+    Convert {
+        ir.ConvertOp op
+        ir.ScalarTy src_ty
+        ir.ScalarTy dst_ty
+        WasmValTy src_wasm_ty
+        WasmValTy dst_wasm_ty
+    },
+    BlockEnter {
+        signed region_id
+        list<WasmValTy> param_tys
+        list<WasmValTy> result_tys
+    },
+    LoopEnter {
+        signed region_id
+        list<WasmValTy> param_tys
+        list<WasmValTy> result_tys
+    },
+    IfEnter {
+        signed region_id
+        list<WasmValTy> param_tys
+        list<WasmValTy> result_tys
+    },
+    Else {
+        signed region_id
+    },
+    End {
+        signed region_id
+    },
+    Br {
+        signed depth
+    },
+    BrTable {
+        list<signed> labels
+        signed default_label
+    },
+    Return {
+        signed arity
+    },
+    Trap {
+        types.TrapKind kind
+        signed code
+    },
+    Unreachable
+}
+
+@ public
+class StackInst {
+    let signed pc
+    let signed ∪ none source_inst_id
+    let signed block_id
+    let StackOp op
+    let StackEffect effect
+    let ir.Origin origin
+}
+
+@ public
+class FuncStackPlan {
+    let signed func_id
+    let string func_name
+    let signed graph_revision
+    let signed profile_revision
+    let string target_id
+    let list<WasmValTy> param_tys
+    let list<WasmValTy> result_tys
+    let list<LocalSlot> locals
+    let DispatchPlan dispatch
+    let list<RegionDesc> regions
+    let list<StackInst> insts
+    let signed max_stack_height
+}
+
+@ public
+class ExportStackPlan {
+    let string name
+    let signed func_id
+    let signed func_plan_index
+}
+
+@ public
+class ModuleStackPlan {
+    let string module_name
+    let signed graph_revision
+    let signed profile_revision
+    let string target_id
+    let list<FuncStackPlan> functions
+    let list<ExportStackPlan> exports
+}
+
+class PlanBuilder {
+    let signed func_id
+    let list<WasmValTy> result_tys
+    let map<signed, LocalSlot> val_locals
+    let map<signed, signed> dispatch_indices
+    let map<signed, list<signed>> block_param_vals
+    let signed ∪ none state_local
+    mut list<RegionDesc> regions = empty
+    mut list<StackInst> insts = empty
+    mut signed cur_height = 0
+    mut signed max_height = 0
+}
+
+@ public
+fn wasm_val_ty_name(WasmValTy ty) → string {
+    match ty {
+        case WasmValTy.I32 then return "i32"
+        case WasmValTy.I64 then return "i64"
+    }
+}
+
+@ public
+fn local_role_name(LocalRole role) → string {
+    match role {
+        case LocalRole.Param then return "param"
+        case LocalRole.Value then return "value"
+        case LocalRole.DispatchState then return "dispatch-state"
+    }
+}
+
+@ public
+fn region_kind_name(RegionKind kind) → string {
+    match kind {
+        case RegionKind.Block then return "block"
+        case RegionKind.Loop then return "loop"
+        case RegionKind.If then return "if"
+    }
+}
+
+@ public
+fn dispatch_kind_name(DispatchKind kind) → string {
+    match kind {
+        case DispatchKind.Direct then return "direct"
+        case DispatchKind.LoopBrTable then return "loop-br-table"
+    }
+}
+
+@ public
+fn error_kind_name(StackPlanErrorKind kind) → string {
+    match kind {
+        case StackPlanErrorKind.NonStackProfile then return "non-stack-profile"
+        case StackPlanErrorKind.InvalidProfile then return "invalid-profile"
+        case StackPlanErrorKind.UnverifiedGraph then return "unverified-graph"
+        case StackPlanErrorKind.StaleRevision then return "stale-revision"
+        case StackPlanErrorKind.UnsupportedType then return "unsupported-type"
+        case StackPlanErrorKind.UnsupportedOp then return "unsupported-op"
+        case StackPlanErrorKind.DuplicateExport then return "duplicate-export"
+        case StackPlanErrorKind.MissingExportFunc then return "missing-export-func"
+    }
+}
+
+@ public
+fn format_error(StackPlanError err) → string {
+    return "stack plan error [§{kind}] fn§{func} bb§{block} inst§{inst} origin(§{orig}): §{msg}"(kind: error_kind_name(err.kind), func: err.func_id, block: err.block_id, inst: err.inst_id, orig: ir.format_origin(err.origin), msg: err.message)
+}
+
+fn make_error(StackPlanErrorKind kind, signed func_id, signed block_id, signed inst_id, ir.Origin orig, string message) → StackPlanError {
+    return StackPlanError { kind ← kind, func_id ← func_id, block_id ← block_id, inst_id ← inst_id, origin ← orig, message ← message }
+}
+
+fn make_effect(list<WasmValTy> popped, list<WasmValTy> pushed, bool polymorphic) → StackEffect {
+    return StackEffect { popped ← popped, pushed ← pushed, delta ← pushed.length() - popped.length(), polymorphic ← polymorphic }
+}
+
+@ public
+fn lower_scalar_ty(ir.ScalarTy ty, profile.TargetProfile p, ir.Origin orig) → WasmValTy ⇥ StackPlanError {
+    match ty {
+        case ir.ScalarTy.I8 then return WasmValTy.I32
+        case ir.ScalarTy.I16 then return WasmValTy.I32
+        case ir.ScalarTy.I32 then return WasmValTy.I32
+        case ir.ScalarTy.I64 {
+            require profile.supports(p, profile.Feature.Int64) throw make_error(StackPlanErrorKind.UnsupportedType, orig.lir_func, orig.lir_block, orig.lir_inst, orig, "target `§` lacks int-64 support for wasm32 stack plan"(p.id))
+            return WasmValTy.I64
+        }
+    }
+}
+
+@ public
+fn parse_wasm_val_ty(string name, profile.TargetProfile p, ir.Origin orig) → WasmValTy ⇥ StackPlanError {
+    let ir.ScalarTy ∪ none sty ← ir.parse_scalar_ty(name)
+    require sty ⊭ none throw make_error(StackPlanErrorKind.UnsupportedType, orig.lir_func, orig.lir_block, orig.lir_inst, orig, "unsupported type `§` in wasm32 scalar stack plan"(name))
+    return lower_scalar_ty(sty, p, orig)
+}
+
+fn check_stack_profile(profile.TargetProfile p, signed func_id, signed entry_block) → list<StackPlanError> {
+    mut list<StackPlanError> errors ← empty
+    let ir.Origin orig ← ir.origin(func_id, entry_block, -1, 0)
+
+    for from profile.validate_profile(p) let pe {
+        errors.append(make_error(StackPlanErrorKind.InvalidProfile, func_id, entry_block, -1, orig, profile.format_profile_error(pe)))
+    }
+
+    if ¬ profile.is_stack(p) {
+        errors.append(make_error(StackPlanErrorKind.NonStackProfile, func_id, entry_block, -1, orig, "profile `§{id}` uses execution model `§{model}`, expected `stack`"(id: p.id, model: profile.exec_model_name(p.exec_model))))
+    }
+
+    return errors
+}
+
+fn convert_verify_errors(list<validate.VerifyError> verrs) → list<StackPlanError> {
+    mut list<StackPlanError> out ← empty
+
+    for from verrs let ve {
+        out.append(make_error(StackPlanErrorKind.UnverifiedGraph, ve.func_id, ve.block_id, ve.inst_id, ve.origin, validate.format_error(ve)))
+    }
+
+    return out
+}
+
+fn check_func_capabilities(ir.Func f, profile.TargetProfile p, mut list<StackPlanError> errors) → void {
+    let ir.Origin header_orig ← ir.origin(f.id, f.entry_block, -1, 0)
+
+    if f.rets.length() ≻ 1 and ¬ profile.supports(p, profile.Feature.MultiReturn) {
+        errors.append(make_error(StackPlanErrorKind.UnsupportedOp, f.id, f.entry_block, -1, header_orig, "target `§` lacks multi-return support for function returning § values"(p.id, f.rets.length())))
+    }
+
+    for from f.params let fp {
+        check_ty_into(fp.ty, p, fp.origin, f.id, f.entry_block, -1, mut errors)
+    }
+
+    for from f.rets let rt {
+        check_ty_into(rt, p, header_orig, f.id, f.entry_block, -1, mut errors)
+    }
+
+    for from f.blocks let b {
+        check_block_capabilities(f.id, b, p, mut errors)
+    }
+}
+
+fn check_ty_into(ir.ScalarTy ty, profile.TargetProfile p, ir.Origin orig, signed func_id, signed block_id, signed inst_id, mut list<StackPlanError> errors) → void {
+    do {
+        let WasmValTy ? ← lower_scalar_ty(ty, p, orig)
+    }
+    catch err {
+        errors.append(StackPlanError { func_id ← func_id, block_id ← block_id, inst_id ← inst_id } from err)
+    }
+}
+
+fn check_block_capabilities(signed func_id, ir.Block b, profile.TargetProfile p, mut list<StackPlanError> errors) → void {
+    for from b.params let bp {
+        check_ty_into(bp.ty, p, bp.origin, func_id, b.id, -1, mut errors)
+    }
+
+    for from b.insts let inst {
+        check_ty_into(inst.ty, p, inst.origin, func_id, b.id, inst.id, mut errors)
+        check_inst_op_support(func_id, b.id, inst, p, mut errors)
+    }
+}
+
+fn check_inst_op_support(signed func_id, signed block_id, ir.Inst inst, profile.TargetProfile p, mut list<StackPlanError> errors) → void {
+    match inst.op {
+        case ir.ScalarOp.IntBin let op, ?, ? {
+            if ir.int_bin_is_div(op) and ¬ profile.supports(p, profile.Feature.IntDiv) {
+                errors.append(make_error(StackPlanErrorKind.UnsupportedOp, func_id, block_id, inst.id, inst.origin, "target `§` lacks int-div support for integer division/remainder"(p.id)))
+            }
+        }
+        case ir.ScalarOp.Select let ?, ?, ? {
+            if ¬ p.has_select {
+                errors.append(make_error(StackPlanErrorKind.UnsupportedOp, func_id, block_id, inst.id, inst.origin, "target `§` does not support select"(p.id)))
+            }
+        }
+        case ir.ScalarOp.Convert let ?, ?, dst_ty then check_ty_into(dst_ty, p, inst.origin, func_id, block_id, inst.id, mut errors)
+        case _ {}
+    }
+}
+
+fn entry_has_self_edge(ir.Func f) → bool {
+    let ir.Block ∪ none entry ← ir.find_block(f, f.entry_block)
+
+    if entry ⊨ none then return false
+
+    for from ir.term_edges(entry.term) let e {
+        if e.target ≡ f.entry_block then return true
+    }
+
+    return false
+}
+
+fn needs_dispatch_loop(ir.Func f, list<signed> rpo) → bool {
+    return rpo.length() ≻ 1 or entry_has_self_edge(f)
+}
+
+fn wasm_ty_of(ir.ScalarTy ty) → WasmValTy {
+    match ty {
+        case ir.ScalarTy.I64 then return WasmValTy.I64
+        case _ then return WasmValTy.I32
+    }
+}
+
+fn append_local(mut list<LocalSlot> locals, mut map<signed, LocalSlot> val_locals, ir.ScalarTy source_ty, WasmValTy wasm_ty, signed ∪ none ssa_val, LocalRole role, ir.Origin orig) → signed {
+    let signed idx ← locals.length()
+    let _ slot ← LocalSlot { index ← idx, wasm_ty ← wasm_ty, source_ty ← source_ty, ssa_val ← ssa_val, role ← role, origin ← orig }
+    locals.append(slot)
+
+    if ssa_val ⊭ none {
+        val_locals[ssa_val] ← slot
+    }
+
+    return idx
+}
+
+fn assign_block_locals(ir.Block b, mut list<LocalSlot> locals, mut map<signed, LocalSlot> val_locals) → void {
+    for from b.params let bp {
+        let signed ? ← append_local(mut locals, mut val_locals, bp.ty, wasm_ty_of(bp.ty), bp.val, LocalRole.Value, bp.origin)
+    }
+
+    for from b.insts let inst {
+        let signed ? ← append_local(mut locals, mut val_locals, inst.ty, wasm_ty_of(inst.ty), inst.result, LocalRole.Value, inst.origin)
+    }
+}
+
+fn build_block_param_vals(ir.Func f, list<signed> rpo) → map<signed, list<signed>> {
+    mut map<signed, list<signed>> out ← empty
+
+    for from rpo let bid {
+        let ir.Block ∪ none b ← ir.find_block(f, bid)
+
+        if b ⊭ none {
+            out[bid] ← b.params.map(fn (ir.BlockParam bp) capture ∴ bp.val)
+        }
+    }
+
+    return out
+}
+
+fn emit_op(mut PlanBuilder pb, signed ∪ none source_inst_id, signed block_id, StackOp op, StackEffect effect, ir.Origin orig) → signed {
+    let signed pc ← pb.insts.length()
+    pb.insts.append(StackInst { pc ← pc, source_inst_id ← source_inst_id, block_id ← block_id, op ← op, effect ← effect, origin ← orig })
+    let signed after_pop ← pb.cur_height - effect.popped.length()
+    pb.cur_height ← after_pop ⊔ 0 + effect.pushed.length()
+    pb.max_height ← pb.max_height ⊔ pb.cur_height
+
+    if effect.polymorphic {
+        pb.cur_height ← 0
+    }
+
+    return pc
+}
+
+fn open_region(mut PlanBuilder pb, RegionKind kind, signed ∪ none parent_id, signed depth, string label, signed ∪ none target_block, signed block_id, list<WasmValTy> param_tys, list<WasmValTy> result_tys, StackOp op, StackEffect effect, ir.Origin orig) → signed {
+    let signed rid ← pb.regions.length()
+    let signed pc ← emit_op(mut pb, null, block_id, op, effect, orig)
+    pb.regions.append(RegionDesc { id ← rid, kind ← kind, parent_id ← parent_id, depth ← depth, label ← label, target_block ← target_block, param_tys ← param_tys, result_tys ← result_tys, entry_pc ← pc, else_pc ← null, exit_pc ← pc })
+    return rid
+}
+
+fn mark_region_else(mut PlanBuilder pb, signed region_id, signed else_pc) → void {
+    pb.regions[region_id] ← RegionDesc { else_pc ← else_pc } from pb.regions[region_id]
+}
+
+fn close_region(mut PlanBuilder pb, signed region_id, signed block_id, ir.Origin orig) → void {
+    let signed pc ← emit_op(mut pb, null, block_id, variant StackOp.End { region_id ← region_id }, make_effect(empty, empty, false), orig)
+    pb.regions[region_id] ← RegionDesc { exit_pc ← pc } from pb.regions[region_id]
+}
+
+fn emit_local_get(mut PlanBuilder pb, signed ∪ none source_inst_id, signed block_id, signed val, ir.Origin orig) → LocalSlot {
+    let LocalSlot slot ← pb.val_locals[val]
+    let signed ? ← emit_op(mut pb, source_inst_id, block_id, variant StackOp.LocalGet { index ← slot.index, ty ← slot.wasm_ty }, make_effect(empty, [slot.wasm_ty], false), orig)
+    return slot
+}
+
+fn emit_local_set(mut PlanBuilder pb, signed ∪ none source_inst_id, signed block_id, LocalSlot slot, ir.Origin orig) → void {
+    let signed ? ← emit_op(mut pb, source_inst_id, block_id, variant StackOp.LocalSet { index ← slot.index, ty ← slot.wasm_ty }, make_effect([slot.wasm_ty], empty, false), orig)
+}
+
+fn emit_const_inst(mut PlanBuilder pb, signed block_id, ir.Inst inst, ir.ScalarConst c) → void {
+    let LocalSlot dst ← pb.val_locals[inst.result]
+
+    match c {
+        case ir.ScalarConst.I8 let v {
+            let signed ? ← emit_op(mut pb, inst.id, block_id, variant StackOp.ConstI32 { value ← v, source_ty ← ir.ScalarTy.I8 }, make_effect(empty, [WasmValTy.I32], false), inst.origin)
+        }
+        case ir.ScalarConst.I16 let v {
+            let signed ? ← emit_op(mut pb, inst.id, block_id, variant StackOp.ConstI32 { value ← v, source_ty ← ir.ScalarTy.I16 }, make_effect(empty, [WasmValTy.I32], false), inst.origin)
+        }
+        case ir.ScalarConst.I32 let v {
+            let signed ? ← emit_op(mut pb, inst.id, block_id, variant StackOp.ConstI32 { value ← v, source_ty ← ir.ScalarTy.I32 }, make_effect(empty, [WasmValTy.I32], false), inst.origin)
+        }
+        case ir.ScalarConst.I64 let v {
+            let signed ? ← emit_op(mut pb, inst.id, block_id, variant StackOp.ConstI64 { value ← v }, make_effect(empty, [WasmValTy.I64], false), inst.origin)
+        }
+    }
+
+    emit_local_set(mut pb, inst.id, block_id, dst, inst.origin)
+}
+
+fn emit_scalar_inst(mut PlanBuilder pb, signed block_id, ir.Inst inst) → void {
+    let LocalSlot dst ← pb.val_locals[inst.result]
+
+    match inst.op {
+        case ir.ScalarOp.Const let c then emit_const_inst(mut pb, block_id, inst, c)
+        case ir.ScalarOp.IntBin let op, lhs, rhs {
+            let LocalSlot ls ← emit_local_get(mut pb, inst.id, block_id, lhs, inst.origin)
+            let LocalSlot rs ← emit_local_get(mut pb, inst.id, block_id, rhs, inst.origin)
+            let signed ? ← emit_op(mut pb, inst.id, block_id, variant StackOp.IntBin { op ← op, wasm_ty ← dst.wasm_ty, source_ty ← inst.ty }, make_effect([ls.wasm_ty, rs.wasm_ty], [dst.wasm_ty], false), inst.origin)
+            emit_local_set(mut pb, inst.id, block_id, dst, inst.origin)
+        }
+        case ir.ScalarOp.BitBin let op, lhs, rhs {
+            let LocalSlot ls ← emit_local_get(mut pb, inst.id, block_id, lhs, inst.origin)
+            let LocalSlot rs ← emit_local_get(mut pb, inst.id, block_id, rhs, inst.origin)
+            let signed ? ← emit_op(mut pb, inst.id, block_id, variant StackOp.BitBin { op ← op, wasm_ty ← dst.wasm_ty, source_ty ← inst.ty }, make_effect([ls.wasm_ty, rs.wasm_ty], [dst.wasm_ty], false), inst.origin)
+            emit_local_set(mut pb, inst.id, block_id, dst, inst.origin)
+        }
+        case ir.ScalarOp.Cmp let op, lhs, rhs {
+            let LocalSlot ls ← emit_local_get(mut pb, inst.id, block_id, lhs, inst.origin)
+            let LocalSlot rs ← emit_local_get(mut pb, inst.id, block_id, rhs, inst.origin)
+            let signed ? ← emit_op(mut pb, inst.id, block_id, variant StackOp.Cmp { op ← op, operand_ty ← ls.wasm_ty, source_ty ← ls.source_ty }, make_effect([ls.wasm_ty, rs.wasm_ty], [WasmValTy.I32], false), inst.origin)
+            emit_local_set(mut pb, inst.id, block_id, dst, inst.origin)
+        }
+        case ir.ScalarOp.Select let cond, then_val, else_val {
+            let LocalSlot ts ← emit_local_get(mut pb, inst.id, block_id, then_val, inst.origin)
+            let LocalSlot fs ← emit_local_get(mut pb, inst.id, block_id, else_val, inst.origin)
+            let LocalSlot cs ← emit_local_get(mut pb, inst.id, block_id, cond, inst.origin)
+            let signed ? ← emit_op(mut pb, inst.id, block_id, variant StackOp.Select { ty ← dst.wasm_ty }, make_effect([ts.wasm_ty, fs.wasm_ty, cs.wasm_ty], [dst.wasm_ty], false), inst.origin)
+            emit_local_set(mut pb, inst.id, block_id, dst, inst.origin)
+        }
+        case ir.ScalarOp.Copy let src {
+            let LocalSlot ? ← emit_local_get(mut pb, inst.id, block_id, src, inst.origin)
+            emit_local_set(mut pb, inst.id, block_id, dst, inst.origin)
+        }
+        case ir.ScalarOp.Convert let op, src, dst_ty {
+            let LocalSlot ss ← emit_local_get(mut pb, inst.id, block_id, src, inst.origin)
+            let signed ? ← emit_op(mut pb, inst.id, block_id, variant StackOp.Convert { op ← op, src_ty ← ss.source_ty, dst_ty ← dst_ty, src_wasm_ty ← ss.wasm_ty, dst_wasm_ty ← dst.wasm_ty }, make_effect([ss.wasm_ty], [dst.wasm_ty], false), inst.origin)
+            emit_local_set(mut pb, inst.id, block_id, dst, inst.origin)
+        }
+    }
+}
+
+# WHY: Push every edge argument before popping into target parameter locals in
+# reverse order so cyclic parallel copies (e.g. loop swaps) never clobber live
+# source locals and require zero scratch locals.
+fn emit_edge_transfer(mut PlanBuilder pb, signed from_block, ir.Edge edge, signed dispatch_depth, ir.Origin orig) → void {
+    let list<signed> no_params ← empty
+    let list<signed> target_vals ← pb.block_param_vals.get(edge.target) ⁇ no_params
+
+    for from edge.args let arg {
+        let LocalSlot ? ← emit_local_get(mut pb, null, from_block, arg, orig)
+    }
+
+    for reverse 0 ‥ target_vals.length() let i {
+        let LocalSlot dst ← pb.val_locals[target_vals[i]]
+        emit_local_set(mut pb, null, from_block, dst, orig)
+    }
+
+    let signed next_idx ← pb.dispatch_indices[edge.target]
+    let signed state_idx ← pb.state_local ⁇ 0
+    let signed ? ← emit_op(mut pb, null, from_block, variant StackOp.ConstI32 { value ← next_idx, source_ty ← ir.ScalarTy.I32 }, make_effect(empty, [WasmValTy.I32], false), orig)
+    let signed ? ← emit_op(mut pb, null, from_block, variant StackOp.LocalSet { index ← state_idx, ty ← WasmValTy.I32 }, make_effect([WasmValTy.I32], empty, false), orig)
+    let signed ? ← emit_op(mut pb, null, from_block, variant StackOp.Br { depth ← dispatch_depth }, make_effect(empty, empty, true), orig)
+}
+
+fn emit_branch_term(mut PlanBuilder pb, ir.Block b, signed parent_region, signed depth, signed cond, ir.Edge then_edge, ir.Edge else_edge, signed dispatch_depth) → void {
+    let LocalSlot cs ← emit_local_get(mut pb, null, b.id, cond, b.term_origin)
+    let signed if_id ← pb.regions.length()
+    let signed ? ← open_region(mut pb, RegionKind.If, parent_region, depth, "$if_bb§"(b.id), b.id, b.id, empty, empty, variant StackOp.IfEnter { region_id ← if_id, param_tys ← empty, result_tys ← empty }, make_effect([cs.wasm_ty], empty, false), b.term_origin)
+    emit_edge_transfer(mut pb, b.id, then_edge, dispatch_depth + 1, b.term_origin)
+    let signed else_pc ← emit_op(mut pb, null, b.id, variant StackOp.Else { region_id ← if_id }, make_effect(empty, empty, false), b.term_origin)
+    mark_region_else(mut pb, if_id, else_pc)
+    emit_edge_transfer(mut pb, b.id, else_edge, dispatch_depth + 1, b.term_origin)
+    close_region(mut pb, if_id, b.id, b.term_origin)
+    let signed ? ← emit_op(mut pb, null, b.id, variant StackOp.Unreachable, make_effect(empty, empty, true), b.term_origin)
+}
+
+fn emit_block_term(mut PlanBuilder pb, ir.Block b, signed parent_region, signed depth, signed dispatch_depth) → void {
+    match b.term {
+        case ir.Term.Jump let edge then emit_edge_transfer(mut pb, b.id, edge, dispatch_depth, b.term_origin)
+        case ir.Term.Branch let cond, then_edge, else_edge then emit_branch_term(mut pb, b, parent_region, depth, cond, then_edge, else_edge, dispatch_depth)
+        case ir.Term.Return let values {
+            for from values let val {
+                let LocalSlot ? ← emit_local_get(mut pb, null, b.id, val, b.term_origin)
+            }
+
+            let list<WasmValTy> ret_tys ← copy pb.result_tys
+            let signed ? ← emit_op(mut pb, null, b.id, variant StackOp.Return { arity ← values.length() }, make_effect(ret_tys, empty, true), b.term_origin)
+        }
+        case ir.Term.Trap let kind, code {
+            let signed ? ← emit_op(mut pb, null, b.id, variant StackOp.Trap { kind ← kind, code ← code }, make_effect(empty, empty, true), b.term_origin)
+        }
+    }
+}
+
+fn emit_direct_body(mut PlanBuilder pb, ir.Block entry_bb) → DispatchPlan {
+    for from entry_bb.insts let inst {
+        emit_scalar_inst(mut pb, entry_bb.id, inst)
+    }
+
+    emit_block_term(mut pb, entry_bb, -1, 0, 0)
+    let _ entry ← DispatchEntry { dispatch_index ← 0, block_id ← entry_bb.id, br_table_label ← 0, dispatch_loop_depth ← 0 }
+    return DispatchPlan { kind ← DispatchKind.Direct, state_local ← null, loop_region_id ← null, invalid_region_id ← null, entry_dispatch_index ← 0, entries ← [entry], table_labels ← empty, default_label ← null }
+}
+
+fn emit_dispatch_case_openings(mut PlanBuilder pb, ir.Func f, list<signed> rpo, signed invalid_id, ir.Origin dispatch_orig) → list<signed> {
+    let signed count ← rpo.length()
+    mut list<signed> case_ids ← empty
+
+    for exclusive count {
+        case_ids.append(-1)
+    }
+
+    mut signed parent_id ← invalid_id
+
+    for reverse 0 ‥ count let d {
+        let signed bid ← rpo[d]
+        let signed depth ← 2 + (count - 1 - d)
+        let signed rid ← pb.regions.length()
+        let signed ? ← open_region(mut pb, RegionKind.Block, parent_id, depth, "$bb§"(bid), bid, f.entry_block, empty, empty, variant StackOp.BlockEnter { region_id ← rid, param_tys ← empty, result_tys ← empty }, make_effect(empty, empty, false), dispatch_orig)
+        case_ids[d] ← rid
+        parent_id ← rid
+    }
+
+    return case_ids
+}
+
+fn emit_loop_dispatch_body(mut PlanBuilder pb, ir.Func f, list<signed> rpo, signed state_local) → DispatchPlan {
+    let signed count ← rpo.length()
+    let ir.Origin dispatch_orig ← ir.origin(f.id, f.entry_block, -1, 0)
+    let signed ? ← emit_op(mut pb, null, f.entry_block, variant StackOp.ConstI32 { value ← 0, source_ty ← ir.ScalarTy.I32 }, make_effect(empty, [WasmValTy.I32], false), dispatch_orig)
+    let signed ? ← emit_op(mut pb, null, f.entry_block, variant StackOp.LocalSet { index ← state_local, ty ← WasmValTy.I32 }, make_effect([WasmValTy.I32], empty, false), dispatch_orig)
+    let signed loop_id ← pb.regions.length()
+    let signed ? ← open_region(mut pb, RegionKind.Loop, null, 0, "$dispatch", null, f.entry_block, empty, empty, variant StackOp.LoopEnter { region_id ← loop_id, param_tys ← empty, result_tys ← empty }, make_effect(empty, empty, false), dispatch_orig)
+    let signed invalid_id ← pb.regions.length()
+    let signed ? ← open_region(mut pb, RegionKind.Block, loop_id, 1, "$invalid", null, f.entry_block, empty, empty, variant StackOp.BlockEnter { region_id ← invalid_id, param_tys ← empty, result_tys ← empty }, make_effect(empty, empty, false), dispatch_orig)
+    let list<signed> case_ids ← emit_dispatch_case_openings(mut pb, f, rpo, invalid_id, dispatch_orig)
+    mut list<signed> labels ← empty
+    mut list<DispatchEntry> entries ← empty
+
+    for exclusive count let d {
+        labels.append(d)
+        entries.append(DispatchEntry { dispatch_index ← d, block_id ← rpo[d], br_table_label ← d, dispatch_loop_depth ← count - d })
+    }
+
+    let signed ? ← emit_op(mut pb, null, f.entry_block, variant StackOp.LocalGet { index ← state_local, ty ← WasmValTy.I32 }, make_effect(empty, [WasmValTy.I32], false), dispatch_orig)
+    let signed ? ← emit_op(mut pb, null, f.entry_block, variant StackOp.BrTable { labels ← labels, default_label ← count }, make_effect([WasmValTy.I32], empty, true), dispatch_orig)
+
+    for exclusive count let d {
+        let signed bid ← rpo[d]
+        let ir.Block ∪ none b ← ir.find_block(f, bid)
+        close_region(mut pb, case_ids[d], bid, dispatch_orig)
+
+        if b ⊭ none {
+            for from b.insts let inst {
+                emit_scalar_inst(mut pb, b.id, inst)
+            }
+
+            let signed parent_region ← when d + 1 ≺ count then case_ids[d + 1] else invalid_id
+            let signed child_depth ← 2 + (count - 1 - d)
+            emit_block_term(mut pb, b, parent_region, child_depth, count - d)
+        }
+    }
+
+    close_region(mut pb, invalid_id, f.entry_block, dispatch_orig)
+    let signed ? ← emit_op(mut pb, null, f.entry_block, variant StackOp.Unreachable, make_effect(empty, empty, true), dispatch_orig)
+    close_region(mut pb, loop_id, f.entry_block, dispatch_orig)
+    let signed ? ← emit_op(mut pb, null, f.entry_block, variant StackOp.Unreachable, make_effect(empty, empty, true), dispatch_orig)
+    return DispatchPlan { kind ← DispatchKind.LoopBrTable, state_local ← state_local, loop_region_id ← loop_id, invalid_region_id ← invalid_id, entry_dispatch_index ← 0, entries ← entries, table_labels ← labels, default_label ← count }
+}
+
+fn validate_func_inputs(validate.VerifiedFunc vf, profile.TargetProfile p) → list<StackPlanError> {
+    let ir.Func f ← vf.func
+    mut list<StackPlanError> errors ← check_stack_profile(p, f.id, f.entry_block)
+
+    if ¬ validate.is_func_proof_current(vf, f) {
+        errors.append(make_error(StackPlanErrorKind.StaleRevision, f.id, f.entry_block, -1, ir.origin(f.id, f.entry_block, -1, 0), "verified func revision §{got} does not match graph revision §{want}"(got: vf.verified_revision, want: f.revision)))
+    }
+
+    let list<validate.VerifyError> verrs ← validate.verify_func(f)
+
+    if ¬ verrs.is_empty() {
+        errors.extend(convert_verify_errors(verrs))
+        return errors
+    }
+
+    check_func_capabilities(f, p, mut errors)
+    return errors
+}
+
+fn build_func_plan_unchecked(ir.Func f, profile.TargetProfile p, signed profile_revision) → FuncStackPlan {
+    let list<signed> rpo ← ir.rpo_block_ids(f)
+    let bool use_dispatch ← needs_dispatch_loop(f, rpo)
+    mut list<WasmValTy> param_tys ← empty
+    mut list<WasmValTy> result_tys ← empty
+    mut list<LocalSlot> locals ← empty
+    mut map<signed, LocalSlot> val_locals ← empty
+
+    for from f.params let fp {
+        let WasmValTy wt ← wasm_ty_of(fp.ty)
+        param_tys.append(wt)
+        let signed ? ← append_local(mut locals, mut val_locals, fp.ty, wt, fp.val, LocalRole.Param, fp.origin)
+    }
+
+    for from f.rets let rt {
+        result_tys.append(wasm_ty_of(rt))
+    }
+
+    mut map<signed, signed> dispatch_indices ← empty
+
+    for from rpo at [d] let bid {
+        dispatch_indices[bid] ← d
+        let ir.Block ∪ none b ← ir.find_block(f, bid)
+
+        if b ⊭ none {
+            assign_block_locals(b, mut locals, mut val_locals)
+        }
+    }
+
+    mut signed ∪ none state_local ← null
+
+    if use_dispatch {
+        state_local ← append_local(mut locals, mut val_locals, ir.ScalarTy.I32, WasmValTy.I32, null, LocalRole.DispatchState, ir.origin(f.id, f.entry_block, -1, 0))
+    }
+
+    let map<signed, list<signed>> block_param_vals ← build_block_param_vals(f, rpo)
+    let map<signed, LocalSlot> pb_val_locals ← copy val_locals
+    mut _ pb ← PlanBuilder { func_id ← f.id, result_tys ← result_tys, val_locals ← pb_val_locals, dispatch_indices ← dispatch_indices, block_param_vals ← block_param_vals, state_local ← state_local }
+    mut DispatchPlan dispatch ← DispatchPlan { kind ← DispatchKind.Direct, state_local ← null, loop_region_id ← null, invalid_region_id ← null, entry_dispatch_index ← 0, entries ← empty, table_labels ← empty, default_label ← null }
+
+    if use_dispatch and state_local ⊭ none {
+        dispatch ← emit_loop_dispatch_body(mut pb, f, rpo, state_local)
+    }
+    else {
+        let ir.Block ∪ none entry_bb ← ir.find_block(f, f.entry_block)
+
+        if entry_bb ⊭ none {
+            dispatch ← emit_direct_body(mut pb, entry_bb)
+        }
+    }
+
+    return FuncStackPlan { func_id ← f.id, func_name ← f.name, graph_revision ← f.revision, profile_revision ← profile_revision, target_id ← p.id, param_tys ← param_tys, result_tys ← result_tys, locals ← locals, dispatch ← dispatch, regions ← pb.regions, insts ← pb.insts, max_stack_height ← pb.max_height }
+}
+
+@ public
+fn plan_func(validate.VerifiedFunc vf, profile.TargetProfile p, signed profile_revision) → FuncStackPlan ⇥ list<StackPlanError> {
+    let list<StackPlanError> errors ← validate_func_inputs(vf, p)
+    require errors.is_empty() throw errors
+    return build_func_plan_unchecked(vf.func, p, profile_revision)
+}
+
+fn validate_module_exports(ir.Module m, mut list<StackPlanError> errors) → map<signed, bool> {
+    mut map<signed, bool> func_ids ← empty
+
+    for from m.functions let f {
+        func_ids[f.id] ← true
+    }
+
+    mut map<string, bool> seen_exports ← empty
+
+    for from m.exports let ex {
+        let ir.Origin orig ← ir.origin(ex.func_id, -1, -1, 0)
+
+        if seen_exports.has(ex.name) {
+            errors.append(make_error(StackPlanErrorKind.DuplicateExport, ex.func_id, -1, -1, orig, "duplicate export name `§`"(ex.name)))
+        }
+        else {
+            seen_exports[ex.name] ← true
+        }
+
+        if ¬ func_ids.has(ex.func_id) {
+            errors.append(make_error(StackPlanErrorKind.MissingExportFunc, ex.func_id, -1, -1, orig, "export `§{name}` references missing function fn§{func}"(name: ex.name, func: ex.func_id)))
+        }
+    }
+
+    return func_ids
+}
+
+fn build_export_plans(list<ir.ExportEntry> exports, map<signed, signed> plan_indices) → list<ExportStackPlan> {
+    mut list<ExportStackPlan> out ← empty
+
+    for from exports let ex {
+        let signed idx ← plan_indices[ex.func_id]
+        out.append(ExportStackPlan { name ← ex.name, func_id ← ex.func_id, func_plan_index ← idx })
+    }
+
+    return out
+}
+
+fn check_module_funcs_caps(ir.Module m, profile.TargetProfile p, mut list<StackPlanError> errors) → void {
+    for from m.functions let f {
+        check_func_capabilities(f, p, mut errors)
+    }
+}
+
+@ public
+fn plan_module(validate.VerifiedModule vm, profile.TargetProfile p, signed profile_revision) → ModuleStackPlan ⇥ list<StackPlanError> {
+    let ir.Module m ← vm.module
+    mut list<StackPlanError> errors ← check_stack_profile(p, -1, -1)
+
+    if ¬ validate.is_module_proof_current(vm, m) {
+        errors.append(make_error(StackPlanErrorKind.StaleRevision, -1, -1, -1, ir.origin(-1, -1, -1, 0), "verified module revision §{got} does not match graph revision §{want}"(got: vm.verified_revision, want: m.revision)))
+    }
+
+    let map<signed, bool> ? ← validate_module_exports(m, mut errors)
+    let list<validate.VerifyError> verrs ← validate.verify_module(m)
+
+    if ¬ verrs.is_empty() {
+        errors.extend(convert_verify_errors(verrs))
+    }
+    else {
+        check_module_funcs_caps(m, p, mut errors)
+    }
+
+    require errors.is_empty() throw errors
+    mut list<FuncStackPlan> func_plans ← empty
+    mut map<signed, signed> plan_indices ← empty
+
+    for from m.functions at [i] let f {
+        plan_indices[f.id] ← i
+        func_plans.append(build_func_plan_unchecked(f, p, profile_revision))
+    }
+
+    return ModuleStackPlan { module_name ← m.name, graph_revision ← m.revision, profile_revision ← profile_revision, target_id ← p.id, functions ← func_plans, exports ← build_export_plans(m.exports, plan_indices) }
+}
+
+@ public
+fn local_for_val(FuncStackPlan plan, signed ssa_val) → LocalSlot ∪ none {
+    for from plan.locals let slot {
+        if slot.ssa_val ⊭ none and slot.ssa_val ≡ ssa_val {
+            return slot
+        }
+    }
+
+    return null
+}
+
+@ public
+fn find_export_plan(ModuleStackPlan plan, string name) → ExportStackPlan ∪ none {
+    for from plan.exports let ex {
+        if ex.name ≡ name then return ex
+    }
+
+    return null
+}
+
+@ public
+fn is_func_plan_current(FuncStackPlan plan, ir.Func current, profile.TargetProfile p, signed profile_revision) → bool {
+    return plan.func_id ≡ current.id and plan.graph_revision ≡ current.revision and plan.target_id ≡ p.id and plan.profile_revision ≡ profile_revision
+}
+
+fn funcs_match_plans(list<FuncStackPlan> plans, list<ir.Func> funcs) → bool {
+    if plans.length() ≢ funcs.length() then return false
+
+    for from plans with funcs let fp with f {
+        if fp.func_id ≢ f.id or fp.graph_revision ≢ f.revision {
+            return false
+        }
+    }
+
+    return true
+}
+
+@ public
+fn is_module_plan_current(ModuleStackPlan plan, ir.Module current, profile.TargetProfile p, signed profile_revision) → bool {
+    if plan.module_name ≢ current.name or plan.graph_revision ≢ current.revision or plan.target_id ≢ p.id or plan.profile_revision ≢ profile_revision {
+        return false
+    }
+
+    return funcs_match_plans(plan.functions, current.functions)
+}
