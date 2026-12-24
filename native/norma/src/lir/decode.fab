@@ -11,7 +11,6 @@ import from "norma:lir/types"
 import from "norma:lir/ir"
 import from "norma:lir/program"
 
-const signed U8_MAX = 255
 const signed U32_MAX = 4294967295
 const signed I8_MIN = -128
 const signed I8_MAX = 127
@@ -22,16 +21,7 @@ const signed I32_MAX = 2147483647
 const signed MAX_ATOM_CHARS = 65536
 
 fn is_syntax_limit(string reason) → bool {
-    switch reason {
-        case "byte limit exceeded" then return true
-        case "node limit exceeded" then return true
-        case "child limit exceeded" then return true
-        case "atom limit exceeded" then return true
-        case "depth limit exceeded" then return true
-        case "negative resource limit" then return true
-        case "depth limit exceeds reader maximum" then return true
-        default then return false
-    }
+    return ["byte limit exceeded", "node limit exceeded", "child limit exceeded", "atom limit exceeded", "depth limit exceeded", "negative resource limit", "depth limit exceeds reader maximum"].contains(reason)
 }
 
 fn malformed(string reason) → types.CodecError {
@@ -128,55 +118,28 @@ fn parse_decimal_i64(string text, string ctx) → signed ⇥ types.CodecError {
     if n ≡ 0 then throw malformed("invalid integer for " + ctx)
 
     mut signed start ← 0
-    mut bool negative ← false
     let signed first ↤ bytes[0] ↦ u8
 
     if first ≡ 43 or first ≡ 45 {
         start ← 1
-        negative ← first ≡ 45
     }
 
     if start ≡ n then throw malformed("invalid integer for " + ctx)
 
-    mut signed sig ← start
-
-    for ∞ while sig ≺ n and (bytes[sig] ↦ u8) ↦ signed ≡ 48 {
-        sig ↑
-    }
-
     for range start ‥ n let i {
         let signed c ↤ bytes[i] ↦ u8
 
-        if c ≺ 48 or c ≻ 57 then throw malformed("invalid integer for " + ctx)
+        if c ∉ 48 … 57 then throw malformed("invalid integer for " + ctx)
     }
 
-    let signed digits ← n - sig
-
-    if digits ≡ 0 then return 0
-
-    let string mag ↤ bytes[sig ‥ n] ⊥ ""
-    let string i64_max ← "9223372036854775807"
-    let string i64_min ← "9223372036854775808"
-
-    if negative {
-        if digits ≻ 19 or (digits ≡ 19 and mag ≻ i64_min) then throw malformed("integer out of range for " + ctx)
-
-        if digits ≡ 19 and mag ≡ i64_min then return -9223372036854775807 - 1
+    do {
+        let signed value ↤ text
+        return value
     }
-    else {
-        if digits ≻ 19 or (digits ≡ 19 and mag ≻ i64_max) then throw malformed("integer out of range for " + ctx)
+    catch err {
+        let _ ? ← err
+        throw malformed("integer out of range for " + ctx)
     }
-
-    mut signed acc ← 0
-
-    for range sig ‥ n let i {
-        let signed d ← ((bytes[i] ↦ u8) ↦ signed) - 48
-        acc ← acc * 10 + d
-    }
-
-    if negative then return 0 - acc
-
-    return acc
 }
 
 fn expect_u32(ref sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
@@ -186,10 +149,7 @@ fn expect_u32(ref sexp.Tree tree, signed id, string ctx) → signed ⇥ types.Co
 
     do {
         let string text ← wire.symbol(tree, id)
-        let signed value ← parse_decimal_i64(text, ctx)
-
-        if value ≺ 0 or value ≻ U32_MAX then throw malformed("u32 out of range for " + ctx)
-
+        let u32 value ↤ text
         return value
     }
     catch err {
@@ -330,13 +290,13 @@ fn parse_prefixed_id(ref sexp.Tree tree, signed id, string prefix) → signed �
     for range start ‥ n let i {
         let signed c ↤ bytes[i] ↦ u8
 
-        if c ≺ 48 or c ≻ 57 then throw malformed("invalid id `§`"(s))
+        if c ∉ 48 … 57 then throw malformed("invalid id `§`"(s))
     }
 
     let string rest ↤ bytes[start ‥ n] ⊥ ""
     let signed value ← parse_decimal_i64(rest, prefix)
 
-    if value ≺ 0 or value ≻ U32_MAX then throw malformed("invalid id `§`"(s))
+    if value ∉ 0 … U32_MAX then throw malformed("invalid id `§`"(s))
 
     return value
 }
@@ -439,7 +399,7 @@ fn parse_constant(ref sexp.Tree tree, signed id) → ir.Constant ⇥ types.Codec
 
             let signed v ← expect_i64(tree, w_child(tree, id, 1, "i8"), "i8")
 
-            if v ≺ I8_MIN or v ≻ I8_MAX then throw malformed("i8 out of range")
+            if v ∉ I8_MIN … I8_MAX then throw malformed("i8 out of range")
 
             return variant ir.Constant.I8 { value ← v }
         }
@@ -448,7 +408,7 @@ fn parse_constant(ref sexp.Tree tree, signed id) → ir.Constant ⇥ types.Codec
 
             let signed v ← expect_i64(tree, w_child(tree, id, 1, "i16"), "i16")
 
-            if v ≺ I16_MIN or v ≻ I16_MAX then throw malformed("i16 out of range")
+            if v ∉ I16_MIN … I16_MAX then throw malformed("i16 out of range")
 
             return variant ir.Constant.I16 { value ← v }
         }
@@ -457,7 +417,7 @@ fn parse_constant(ref sexp.Tree tree, signed id) → ir.Constant ⇥ types.Codec
 
             let signed v ← expect_i64(tree, w_child(tree, id, 1, "i32"), "i32")
 
-            if v ≺ I32_MIN or v ≻ I32_MAX then throw malformed("i32 out of range")
+            if v ∉ I32_MIN … I32_MAX then throw malformed("i32 out of range")
 
             return variant ir.Constant.I32 { value ← v }
         }
@@ -673,7 +633,7 @@ fn parse_op(ref sexp.Tree tree, signed id) → ir.Op ⇥ types.CodecError {
 
             let signed off ← expect_i64(tree, w_child(tree, id, 3, "load offset"), "load offset")
 
-            if off ≺ I32_MIN or off ≻ I32_MAX then throw malformed("load offset out of range")
+            if off ∉ I32_MIN … I32_MAX then throw malformed("load offset out of range")
 
             let types.Ty ty ← parse_ty_node(tree, w_child(tree, id, 1, "load ty"))
             let signed addr ← parse_prefixed_id(tree, w_child(tree, id, 2, "load addr"), "v")
@@ -685,7 +645,7 @@ fn parse_op(ref sexp.Tree tree, signed id) → ir.Op ⇥ types.CodecError {
 
             let signed off ← expect_i64(tree, w_child(tree, id, 2, "store offset"), "store offset")
 
-            if off ≺ I32_MIN or off ≻ I32_MAX then throw malformed("store offset out of range")
+            if off ∉ I32_MIN … I32_MAX then throw malformed("store offset out of range")
 
             return variant ir.Op.Store { addr ← parse_prefixed_id(tree, w_child(tree, id, 1, "store addr"), "v"), offset ← off, val ← parse_prefixed_id(tree, w_child(tree, id, 3, "store val"), "v"), flags ← parse_mem_flags(tree, w_child(tree, id, 4, "store flags")) }
         }
@@ -989,10 +949,14 @@ fn parse_data_section(ref sexp.Tree tree, signed field_id, signed fn_count) → 
         for range 1 ‥ bn let b {
             let signed bv ← expect_u32(tree, w_child(tree, by, b, "byte"), "byte")
 
-            if bv ≺ 0 or bv ≻ U8_MAX then throw malformed("byte out of range")
-
-            let u8 uv ↤ bv ⊥ 0
-            bytes.append(uv ↦ b8)
+            do {
+                let u8 uv ↤ bv
+                bytes.append(uv ↦ b8)
+            }
+            catch err {
+                let _ ? ← err
+                throw malformed("byte out of range")
+            }
         }
 
         out.append(program.DataObject { id ← id, name ← dname, align ← align, readonly ← readonly, section ← section, bytes ← bytes })
@@ -1067,29 +1031,6 @@ fn valid_feature_tag(string tag) → bool {
     return true
 }
 
-fn compare_ascii_bytes(string a, string b) → signed {
-    let list<b8> ba ↤ a
-    let list<b8> bb ↤ b
-    let signed la ← ba.length()
-    let signed lb ← bb.length()
-    let signed lim ← when la ≺ lb then la else lb
-
-    for range 0 ‥ lim let i {
-        let signed xa ↤ ba[i] ↦ u8
-        let signed xb ↤ bb[i] ↦ u8
-
-        if xa ≺ xb then return -1
-
-        if xa ≻ xb then return 1
-    }
-
-    if la ≺ lb then return -1
-
-    if la ≻ lb then return 1
-
-    return 0
-}
-
 fn parse_requires_field(ref sexp.Tree tree, signed node_id) → list<string> ⇥ types.CodecError {
     if ¬ sexp.is_list(tree, node_id) then throw malformed("expected `(requires (<tag> ...))`")
 
@@ -1112,11 +1053,10 @@ fn parse_requires_field(ref sexp.Tree tree, signed node_id) → list<string> ⇥
 
         if prev ≢ null {
             let string p ← prev coalesce ""
-            let signed cmp ← compare_ascii_bytes(p, tag)
 
-            if cmp ≡ 0 then throw malformed("duplicate feature tag `§` in `requires`"(tag))
+            if p ≡ tag then throw malformed("duplicate feature tag `§` in `requires`"(tag))
 
-            if cmp ≻ 0 then throw malformed("unsorted feature tag `§` in `requires` (must follow `§`)"(tag, p))
+            if p ≻ tag then throw malformed("unsorted feature tag `§` in `requires` (must follow `§`)"(tag, p))
         }
 
         prev ← tag
@@ -1193,7 +1133,7 @@ fn decode_header(string text) → types.LirHeader ⇥ types.CodecError {
     let list<b8> raw ↤ text
     let types.LirLimits limits ← types.default_limits()
 
-    if limits.wire.bytes ≺ 0 or raw.length() ≻ limits.wire.bytes then throw variant LimitExceeded { reason ← "byte limit exceeded" }
+    if raw.length() ∉ 0 … limits.wire.bytes then throw variant LimitExceeded { reason ← "byte limit exceeded" }
 
     let sexp.Tree tree ← parse_tree(raw, limits)
     let ParsedHeader parsed ← check_envelope_header(tree)
@@ -1202,7 +1142,7 @@ fn decode_header(string text) → types.LirHeader ⇥ types.CodecError {
 
 @ public
 fn decode_bounded_with_header(list<b8> raw, types.LirLimits limits) → DecodedLir ⇥ types.CodecError {
-    if limits.wire.bytes ≺ 0 or raw.length() ≻ limits.wire.bytes then throw variant LimitExceeded { reason ← "byte limit exceeded" }
+    if raw.length() ∉ 0 … limits.wire.bytes then throw variant LimitExceeded { reason ← "byte limit exceeded" }
 
     let sexp.Tree tree ← parse_tree(raw, limits)
     let ParsedHeader parsed ← check_envelope_header(tree)
