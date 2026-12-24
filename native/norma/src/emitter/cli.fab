@@ -72,7 +72,7 @@ fn parse_flag_value(mut CliOptions opts, string flag, string val) → void {
 fn parse_option(mut CliOptions opts, list<string> args, signed idx) → signed ⇥ string {
     let string arg ← args[idx]
 
-    if arg ≡ "-o" or arg ≡ "--output" or arg ≡ "--opt" or arg ≡ "--kir-target" or arg ≡ "--arch" {
+    if ["-o", "--output", "--opt", "--kir-target", "--arch"].contains(arg) {
         let string val ← require_value(args, idx, arg)
         parse_flag_value(mut opts, arg, val)
         return idx + 2
@@ -142,15 +142,15 @@ fn assign_positional(mut CliOptions opts, string arg) → void ⇥ string {
 }
 
 fn is_help_word(string cmd) → bool {
-    return cmd ≡ "--help" or cmd ≡ "-h" or cmd ≡ "help"
+    return ["--help", "-h", "help"].contains(cmd)
 }
 
 fn is_version_word(string cmd) → bool {
-    return cmd ≡ "--version" or cmd ≡ "-V" or cmd ≡ "version"
+    return ["--version", "-V", "version"].contains(cmd)
 }
 
 fn is_emitter_verb(string cmd) → bool {
-    return cmd ≡ "emit" or cmd ≡ "build" or cmd ≡ "build-files"
+    return ["emit", "build", "build-files"].contains(cmd)
 }
 
 fn parse_meta_command(list<string> args) → CliOptions ∪ none ⇥ string {
@@ -160,7 +160,7 @@ fn parse_meta_command(list<string> args) → CliOptions ∪ none ⇥ string {
 
     if is_version_word(cmd) then return CliOptions { command ← "version" }
 
-    if cmd ≡ "capabilities" or cmd ≡ "--capabilities" {
+    if ["capabilities", "--capabilities"].contains(cmd) {
         if args.length() ≻ 1 then throw "unexpected argument after capabilities: §"(args[1])
 
         return CliOptions { command ← "capabilities" }
@@ -213,12 +213,12 @@ fn parse_args(list<string> args) → CliOptions ⇥ string {
 
 @ public
 fn uses_stdin(CliOptions opts) → bool {
-    return opts.input_path ≡ "" or opts.input_path ≡ "-"
+    return ["", "-"].contains(opts.input_path)
 }
 
 @ public
 fn uses_stdout(CliOptions opts) → bool {
-    return opts.output_path ≡ "" or opts.output_path ≡ "-"
+    return ["", "-"].contains(opts.output_path)
 }
 
 # =============================================================================
@@ -242,9 +242,7 @@ fn read_all_stdin() → string {
 
 @ public
 fn read_input(string path) → string ⇥ string {
-    if path ≡ "" or path ≡ "-" {
-        return read_all_stdin()
-    }
+    if ["", "-"].contains(path) then return read_all_stdin()
 
     do {
         return fs.read_file<string>(path)
@@ -268,7 +266,7 @@ fn read_input_bytes(string path) → list<b8> ⇥ string {
 
 @ public
 fn write_output(string output_path, string content) → void ⇥ string {
-    if output_path ≡ "" or output_path ≡ "-" {
+    if ["", "-"].contains(output_path) {
         do {
             console.write_bytes(content ↦ list<b8>)
         }
@@ -291,7 +289,7 @@ fn write_output(string output_path, string content) → void ⇥ string {
 
 @ public
 fn write_output_bytes(string output_path, list<b8> data) → void ⇥ string {
-    if output_path ≡ "" or output_path ≡ "-" {
+    if ["", "-"].contains(output_path) {
         do {
             console.write_bytes(data)
         }

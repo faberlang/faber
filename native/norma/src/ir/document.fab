@@ -16,11 +16,7 @@ class Selection {
 }
 
 fn valid_tier(string tier) → bool {
-    return tier ≡ "hir" or tier ≡ "mir" or tier ≡ "kir" or tier ≡ "air" or tier ≡ "lir"
-}
-
-fn hex(signed b) → bool {
-    return (b ≽ 48 and b ≼ 57) or (b ≽ 97 and b ≼ 102)
+    return ["hir", "mir", "kir", "air", "lir"].contains(tier)
 }
 
 fn blank(list<b8> bytes, signed start, signed end) → bool {
@@ -29,7 +25,7 @@ fn blank(list<b8> bytes, signed start, signed end) → bool {
     for ∞ while i ≺ end {
         let signed b ↤ bytes[i] ↦ u8
 
-        if b ≡ 32 or b ≡ 9 or b ≡ 10 or b ≡ 13 or b ≡ 11 or b ≡ 12 {
+        if b ∈ [32, 9, 10, 13, 11, 12] {
             i ↑
         }
         elif b ≺ 128 {
@@ -65,16 +61,24 @@ fn validate_utf8_bytes(list<b8> bytes, signed n) → void ⇥ string {
         elif first ≽ 224 and first ≼ 239 {
             width ← 3
 
-            if first ≡ 224 then lower ← 160
+            if first ≡ 224 {
+                lower ← 160
+            }
 
-            if first ≡ 237 then upper ← 159
+            if first ≡ 237 {
+                upper ← 159
+            }
         }
         elif first ≽ 240 and first ≼ 244 {
             width ← 4
 
-            if first ≡ 240 then lower ← 144
+            if first ≡ 240 {
+                lower ← 144
+            }
 
-            if first ≡ 244 then upper ← 143
+            if first ≡ 244 {
+                upper ← 143
+            }
         }
         else {
             throw "invalid UTF-8"
@@ -85,12 +89,16 @@ fn validate_utf8_bytes(list<b8> bytes, signed n) → void ⇥ string {
         if width ≻ 1 {
             let signed second ↤ bytes[i + 1] ↦ u8
 
-            if second ≺ lower or second ≻ upper then throw "invalid UTF-8"
+            if second ≺ lower or second ≻ upper {
+                throw "invalid UTF-8"
+            }
 
             for range 2 ‥ width let j {
                 let signed c ↤ bytes[i + j] ↦ u8
 
-                if c ≺ 128 or c ≻ 191 then throw "invalid UTF-8"
+                if c ≺ 128 or c ≻ 191 {
+                    throw "invalid UTF-8"
+                }
             }
         }
 
@@ -107,62 +115,84 @@ fn line_starts_with_marker(list<b8> bytes, signed start, signed end) → bool {
     return b0 ≡ 43 and b1 ≡ 43 and b2 ≡ 43
 }
 
-fn valid_hash(string word) → bool {
-    if ¬ word.starts_with("sha256:") then return false
-
-    let list<b8> bytes ↤ word
-
-    if bytes.length() ≢ 71 then return false
-
-    for from bytes[7 ‥ 71] let b {
-        if ¬ hex((b ↦ u8) ↦ signed) then return false
+# Norma sources carry no inline regex literals (regex-literal-census sweep),
+# so the static patterns are built through the text conversion; a constant
+# pattern cannot fail, and the catch path is unreachable.
+fn license_name_matches(string name) → bool {
+    do {
+        let regex re ↤ "^[A-Za-z0-9._+-]+$"
+        return re.matches(name)
     }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
 
-    return true
+fn lowercase_hex_matches(string text) → bool {
+    do {
+        let regex re ↤ "^[0-9a-f]+$"
+        return re.matches(text)
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
+}
+
+fn valid_hash(string word) → bool {
+    do {
+        let regex re ↤ "^sha256:[0-9a-f]{64}$"
+        return re.matches(word)
+    }
+    catch err {
+        let _ ? ← err
+        return false
+    }
 }
 
 fn check_other_marker(string line) → string ⇥ string {
-    if line ≡ "+++" or line ≡ "+++ toml" or line ≡ "+++ faber" or line ≡ "+++ faber test" or line ≡ "+++ latex explain" then return line
+    if ["+++", "+++ toml", "+++ faber", "+++ faber test", "+++ latex explain"].contains(line) then return line
 
     let list<string> words ← line.split(" ")
 
-    if words.length() ≺ 3 or words[0] ≢ "+++" then throw "malformed section marker"
+    if words.length() ≺ 3 or words[0] ≢ "+++" {
+        throw "malformed section marker"
+    }
 
     let string format ← words[1]
     let string name ← words[2]
 
     if format ≡ "lean" {
-        if name ≡ "proof" and words.length() ≡ 3 then return line
+        if name ≡ "proof" and words.length() ≡ 3 {
+            return line
+        }
 
         if name ≡ "model" {
             if words.length() ≡ 3 then return "+++ lean model"
 
-            if words.length() ≡ 4 and valid_hash(words[3]) then return "+++ lean model"
+            if words.length() ≡ 4 and valid_hash(words[3]) {
+                return "+++ lean model"
+            }
         }
 
         throw "malformed section marker"
     }
 
     if format ≡ "license" and words.length() ≡ 3 {
-        let list<b8> chars ↤ name
-
-        if chars.length() ≡ 0 then throw "malformed section marker"
-
-        for from chars let raw {
-            let signed b ↤ raw ↦ u8
-
-            if ¬ ((b ≽ 65 and b ≼ 90) or (b ≽ 97 and b ≼ 122) or (b ≽ 48 and b ≼ 57) or b ≡ 46 or b ≡ 95 or b ≡ 43 or b ≡ 45) then throw "malformed section marker"
-        }
+        if ¬ license_name_matches(name) then throw "malformed section marker"
 
         return line
     }
 
-    if format ≢ "text" and format ≢ "json" and format ≢ "jsonl" and format ≢ "base64" then throw "malformed section marker"
+    if ¬ ["text", "json", "jsonl", "base64"].contains(format) then throw "malformed section marker"
 
-    if name ≢ "stdin" and name ≢ "stdout" and name ≢ "stderr" then throw "malformed section marker"
+    if ¬ ["stdin", "stdout", "stderr"].contains(name) then throw "malformed section marker"
 
     if format ≡ "base64" {
-        if words.length() ≢ 4 or ¬ valid_hash(words[3]) then throw "malformed section marker"
+        if words.length() ≢ 4 or ¬ valid_hash(words[3]) {
+            throw "malformed section marker"
+        }
     }
     elif words.length() ≢ 3 {
         throw "malformed section marker"
@@ -174,13 +204,8 @@ fn check_other_marker(string line) → string ⇥ string {
 # Verify compiler-owned base64 stream integrity, independently of IR digests.
 fn check_base64(list<b8> bytes, signed start, signed end, string hash) → void ⇥ string {
     let string content ↤ bytes[start ‥ end] ⊥ ""
-    mut list<b8> compact ← []
-
-    for from content ↦ list<b8> let raw {
-        let signed b ↤ raw ↦ u8
-
-        if b ≢ 32 and b ≢ 10 and b ≢ 13 and b ≢ 9 and b ≢ 11 and b ≢ 12 then compact.append(raw)
-    }
+    let list<b8> raw_bytes ↤ content
+    let list<b8> compact ← raw_bytes.filter(fn (b8 b) capture ∴ b ≢ 32 and b ≢ 10 and b ≢ 13 and b ≢ 9 and b ≢ 11 and b ≢ 12)
 
     let string encoded ↤ compact ⊥ ""
     let list<b8> decoded ← encoding.decode_base64(encoded)
@@ -206,11 +231,11 @@ fn digest_of(string marker, string tier) → string ⇥ string {
 
     if bytes.length() - start ≢ 64 then throw "malformed IR section marker"
 
-    for from bytes[start ‥ bytes.length()] let b {
-        if ¬ hex((b ↦ u8) ↦ signed) then throw "malformed IR section marker"
-    }
+    let string suffix ↤ bytes[start ‥ bytes.length()] ⊥ ""
 
-    return bytes[start ‥ bytes.length()] ↦ string ⊥ ""
+    if ¬ lowercase_hex_matches(suffix) then throw "malformed IR section marker"
+
+    return suffix
 }
 
 # `max_bytes` includes markers; `max_sections` counts every marker. Marker-free
@@ -224,7 +249,9 @@ fn select(list<b8> bytes, string tier, signed max_bytes, signed max_sections) �
 
     let signed n ← bytes.length()
 
-    if max_bytes ≺ 0 or n ≻ max_bytes then throw "input limit exceeded"
+    if max_bytes ≺ 0 or n ≻ max_bytes {
+        throw "input limit exceeded"
+    }
 
     if max_sections ≺ 0 then throw "section limit exceeded"
 
@@ -260,10 +287,14 @@ fn select(list<b8> bytes, string tier, signed max_bytes, signed max_sections) �
             content_start ↑
         }
 
-        if content_start ≺ n then content_start ↑
+        if content_start ≺ n {
+            content_start ↑
+        }
     }
 
-    if n ≽ 3 and (bytes[0] ↦ u8) ↦ signed ≡ 239 and (bytes[1] ↦ u8) ↦ signed ≡ 187 and (bytes[2] ↦ u8) ↦ signed ≡ 191 then throw "byte order mark"
+    if n ≽ 3 and (bytes[0] ↦ u8) ↦ signed ≡ 239 and (bytes[1] ↦ u8) ↦ signed ≡ 187 and (bytes[2] ↦ u8) ↦ signed ≡ 191 {
+        throw "byte order mark"
+    }
 
     mut bool faber ← true
     mut signed literal ← 0
@@ -281,9 +312,13 @@ fn select(list<b8> bytes, string tier, signed max_bytes, signed max_sections) �
 
         mut signed line_end ← pos
 
-        if pos ≺ n then pos ↑
+        if pos ≺ n {
+            pos ↑
+        }
 
-        if line_end ≻ line_start and (bytes[line_end - 1] ↦ u8) ↦ signed ≡ 13 then line_end ↓
+        if line_end ≻ line_start and (bytes[line_end - 1] ↦ u8) ↦ signed ≡ 13 {
+            line_end ↓
+        }
 
         if line_end - line_start ≽ 3 and (bytes[line_start] ↦ u8) ↦ signed ≡ 43 and line_starts_with_marker(bytes, line_start, line_end) and (¬ faber or literal ≡ 0) {
             let string line ↤ bytes[line_start ‥ line_end] ⊥ ""
@@ -294,13 +329,21 @@ fn select(list<b8> bytes, string tier, signed max_bytes, signed max_sections) �
 
             mut signed section_end ← line_start
 
-            if count ≻ 1 and previous_empty and previous_start ≽ section_start then section_end ← previous_start
+            if count ≻ 1 and previous_empty and previous_start ≽ section_start {
+                section_end ← previous_start
+            }
 
-            if count ≡ 1 and line_start ≽ content_start and ¬ blank(bytes, content_start, line_start) then program ← true
+            if count ≡ 1 and line_start ≽ content_start and ¬ blank(bytes, content_start, line_start) {
+                program ← true
+            }
 
-            if other_kind ≡ "base64" then check_base64(bytes, other_start, section_end, other_hash)
+            if other_kind ≡ "base64" {
+                check_base64(bytes, other_start, section_end, other_hash)
+            }
 
-            if other_kind ≡ "nonempty" and blank(bytes, other_start, section_end) then throw "empty section"
+            if other_kind ≡ "nonempty" and blank(bytes, other_start, section_end) {
+                throw "empty section"
+            }
 
             other_kind ← ""
             section_start ← pos
@@ -316,7 +359,7 @@ fn select(list<b8> bytes, string tier, signed max_bytes, signed max_sections) �
                 active ← false
             }
 
-            faber ← line ≡ "+++ faber" or line ≡ "+++ faber test"
+            faber ← ["+++ faber", "+++ faber test"].contains(line)
 
             if line ≡ "+++" and count ≡ 1 and line_number ≡ first_header {
                 legacy ← true
@@ -348,9 +391,7 @@ fn select(list<b8> bytes, string tier, signed max_bytes, signed max_sections) �
 
                 let string hash ← digest_of(line, found)
 
-                for from seen let item {
-                    if item ≡ found then throw "duplicate IR section"
-                }
+                if seen.contains(found) then throw "duplicate IR section"
 
                 seen.append(found)
                 ir_active ← true
@@ -367,22 +408,20 @@ fn select(list<b8> bytes, string tier, signed max_bytes, signed max_sections) �
                 let string key ← check_other_marker(line)
 
                 if line.starts_with("+++ license ") {
-                    for from license_seen let item {
-                        if item ≡ key then throw "duplicate section"
-                    }
+                    if license_seen.contains(key) then throw "duplicate section"
 
                     license_seen.append(key)
                 }
                 elif line ≢ "+++" {
-                    for from other_seen let item {
-                        if item ≡ key then throw "duplicate section"
-                    }
+                    if other_seen.contains(key) then throw "duplicate section"
 
                     other_seen.append(key)
                 }
 
                 if line ≡ "+++ toml" {
-                    if program or line_number ≢ first_header then throw "misplaced toml section"
+                    if program or line_number ≢ first_header {
+                        throw "misplaced toml section"
+                    }
                 }
 
                 if line ≡ "+++ faber" {
@@ -439,7 +478,9 @@ fn select(list<b8> bytes, string tier, signed max_bytes, signed max_sections) �
                             depth ↓
                             i ↑
 
-                            if depth ≡ 0 then literal ← 0
+                            if depth ≡ 0 {
+                                literal ← 0
+                            }
                         }
                     }
                 }
@@ -474,19 +515,29 @@ fn select(list<b8> bytes, string tier, signed max_bytes, signed max_sections) �
         previous_start ← line_start
     }
 
-    if legacy and ¬ legacy_closed then throw "unterminated legacy header"
+    if legacy and ¬ legacy_closed {
+        throw "unterminated legacy header"
+    }
 
-    if other_kind ≡ "base64" then check_base64(bytes, other_start, n, other_hash)
+    if other_kind ≡ "base64" {
+        check_base64(bytes, other_start, n, other_hash)
+    }
 
-    if other_kind ≡ "nonempty" and blank(bytes, other_start, n) then throw "empty section"
+    if other_kind ≡ "nonempty" and blank(bytes, other_start, n) {
+        throw "empty section"
+    }
 
-    if ir_active and blank(bytes, ir_start, n) then throw "empty IR section"
+    if ir_active and blank(bytes, ir_start, n) {
+        throw "empty IR section"
+    }
 
     if count ≡ 0 then return Selection { tier = tier, start = 0, end = n, digest = "" }
 
     if ¬ selected then throw "missing IR section"
 
-    if active then end ← n
+    if active {
+        end ← n
+    }
 
     if start ≽ end then throw "empty IR section"
 
