@@ -1,6 +1,25 @@
 use super::*;
 use std::sync::{Mutex, MutexGuard};
 
+#[test]
+fn builtin_norma_path_rejects_overrides() {
+    let temp = tempfile::tempdir().expect("temporary library homes");
+    let embedded = temp.path().join("embedded");
+    let console = embedded.join("norma/src/console.fab");
+    let override_console = temp.path().join("override/norma/src/console.fab");
+    for path in [&console, &override_console] {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "source").unwrap();
+    }
+    assert!(is_builtin_norma_path(&console, Some(&embedded)));
+    assert!(!is_builtin_norma_path(&override_console, Some(&embedded)));
+    assert!(!is_builtin_norma_path(&console, None));
+    assert!(is_builtin_norma_path(
+        Path::new("<faber-embedded-stdlib>/norma/src/console.fab"),
+        None
+    ));
+}
+
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn env_guard() -> MutexGuard<'static, ()> {

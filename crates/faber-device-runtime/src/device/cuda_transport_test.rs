@@ -1106,6 +1106,91 @@ fn cuda_transport_aliased_read_binding_uploads_once_then_frees() {
     assert_eq!(before_sweep - after_sweep, 1);
 }
 
+/// The fake CUDA driver exposes both queued launches and actual buffer releases;
+/// no physical device or kernel execution is involved in this lifecycle check.
+#[test]
+fn overlapping_views_keep_pending_read_resident_until_last_drop() {
+    let driver = SharedFakeCudaDriver::new(FakeCudaDriver::with_devices(vec![fake_device(
+        0,
+        "00000000-0000-0000-0000-000000000000",
+    )]));
+    let observed = driver.handle();
+    let mut types = TypeTable::new();
+    let element_ty = types.sized_numeric(Primitive::Float, NumericWidth::F32);
+    let dispatcher = dispatcher_over(
+        session_over_shared(driver),
+        &mut types,
+        element_ty,
+        6,
+        &[3, 2],
+    );
+    let base = tensor(DenseStorage::F32(vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]));
+    let view = |offset| {
+        Rc::new(RefCell::new(
+            base.borrow().view(vec![2, 2], vec![2, 1], offset).unwrap(),
+        ))
+    };
+    let first = view(0);
+    let sibling = view(2);
+    let hook: ResidencyHook = dispatcher.clone();
+    let mut args = [Value::Tensor(Rc::clone(&first))];
+    let output = hook
+        .borrow_mut()
+        .dispatch(K, &mut args, Span::default())
+        .expect("submit read");
+    let token = first.borrow().device_residency().unwrap().0;
+    assert!(observed.lock().unwrap().pending_launches() > 0);
+    let releases = observed.lock().unwrap().counters().buffer_releases;
+    let live = dispatcher.borrow().live_handle_count();
+    drop(args);
+    drop(first);
+    drop(base);
+    dispatcher.borrow_mut().sweep();
+    assert_eq!(
+        observed.lock().unwrap().counters().buffer_releases,
+        releases
+    );
+    assert!(observed.lock().unwrap().pending_launches() > 0);
+    assert_eq!(dispatcher.borrow().live_handle_count(), live);
+
+    dispatcher.borrow_mut().flush().expect("settle read");
+    let backing = sibling.borrow().data.clone();
+    for index in 0..backing.len() {
+        assert!(backing.set(index, &Value::Float(-1.0)));
+    }
+    hook.borrow_mut()
+        .make_host_current(token, ElementRange { start: 0, end: 6 })
+        .expect("read sibling backing");
+    for (index, expected) in [(2, 3.0), (3, 4.0), (4, 5.0), (5, 6.0)] {
+        assert_eq!(
+            sibling.borrow().read_physical(index),
+            Some(Value::Float(expected))
+        );
+    }
+    drop(backing);
+    drop(sibling);
+    dispatcher.borrow_mut().sweep();
+    assert_eq!(dispatcher.borrow().live_handle_count(), live - 1);
+    // CUDA parks the released allocation in its pool instead of freeing it.
+    assert_eq!(
+        observed.lock().unwrap().counters().buffer_releases,
+        releases
+    );
+    dispatcher.borrow_mut().sweep();
+    assert_eq!(dispatcher.borrow().live_handle_count(), live - 1);
+    // CUDA parks the released allocation in its pool instead of freeing it.
+    assert_eq!(
+        observed.lock().unwrap().counters().buffer_releases,
+        releases
+    );
+    let error = hook
+        .borrow_mut()
+        .make_host_current(token, ElementRange { start: 0, end: 1 })
+        .expect_err("stale token refused");
+    assert_eq!(error.issue, E_DEVICE_INVALID_HANDLE);
+    drop(output);
+}
+
 #[test]
 fn cuda_transport_f64_repeated_dispatch_reuses_one_upload() {
     let mut types = TypeTable::new();
@@ -1921,7 +2006,7 @@ fn two_disjoint_written_views_read_device_values_after_a_relayout() {
     let values: Vec<f32> = (0..16).map(|i| i as f32 * 0.5).collect();
     let base = tensor_with_shape(DenseStorage::F32(values), vec![4, 4]);
     let expected = base.borrow().data.to_values();
-    bind_as(&dispatcher, &base, "kw", &kw.resources[0]);
+    let old = bind_as(&dispatcher, &base, "kw", &kw.resources[0]);
     let receipt = dispatcher.borrow().receipt();
     let span = receipt.runtime.span.as_ref().expect("spanned");
     assert_eq!(
@@ -1967,6 +2052,9 @@ fn two_disjoint_written_views_read_device_values_after_a_relayout() {
     assert_eq!(stats.downloaded_elements, 16);
     let moved = first.borrow().device_residency().expect("resident").0;
 
+    assert_ne!(old, moved);
+    assert_eq!(dispatcher.borrow().residency.resolve(old.0), moved.0);
+
     // The host copy is clobbered, then the moved replica restores both ranges.
     let backing = base.borrow().data.clone();
     for index in 0..backing.len() {
@@ -1986,6 +2074,30 @@ fn two_disjoint_written_views_read_device_values_after_a_relayout() {
         }
     }
     assert_eq!(bind_as(&dispatcher, &first, "kw", &kw.resources[0]), moved);
+    let live = dispatcher.borrow().live_handle_count();
+    drop(args);
+    drop(first);
+    drop(base);
+    dispatcher.borrow_mut().sweep();
+    assert_eq!(dispatcher.borrow().live_handle_count(), live);
+    assert_eq!(dispatcher.borrow().residency.resolve(old.0), moved.0);
+    drop(backing);
+    drop(second);
+    dispatcher.borrow_mut().sweep();
+    assert_eq!(dispatcher.borrow().live_handle_count(), live - 1);
+    assert!(dispatcher.borrow().residency.get_resolved(old.0).is_none());
+    assert!(
+        dispatcher
+            .borrow()
+            .residency
+            .get_resolved(moved.0)
+            .is_none()
+    );
+    let error = hook
+        .borrow_mut()
+        .make_host_current(old, ElementRange { start: 0, end: 1 })
+        .expect_err("old relayout token is stale after last view drops");
+    assert_eq!(error.issue, E_DEVICE_INVALID_HANDLE);
 }
 
 /// Without budget information a slab-eligible buffer is a replica, named as

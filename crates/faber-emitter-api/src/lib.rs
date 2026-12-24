@@ -89,6 +89,10 @@ pub struct WasmFragmentOptions {
 /// Typed options controlling an emitter invocation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EmitterOptions {
+    /// The compiler resolved Norma from its own embedded distribution.
+    ///
+    /// Defaults to false for callers supplying independent IR or sources.
+    pub builtin_norma: bool,
     /// Emit a library artifact without an executable entry point (`--library`).
     pub library: bool,
     /// Include package test units (`--with-tests`).

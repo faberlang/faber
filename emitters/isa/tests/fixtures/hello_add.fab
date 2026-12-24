@@ -1,0 +1,19 @@
++++ toml
+locale = "en"
+
++++ latex explain
+This small program exercises a function call through the ISA CLI emit and
+build paths. Its successful execution is silent.
+
++++ faber
+fn add(i32 a, i32 b) → i32 {
+    return a + b
+}
+
+fn answer() → i32 {
+    return add(20, 22)
+}
+
+main {
+    let i32 x ← answer()
+}

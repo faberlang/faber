@@ -34,11 +34,15 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ ${#TARGETS[@]} -eq 0 ]]; then
-  TARGETS=(amd c cuda go isa metal python rust swift ts)
+  TARGETS=(amd c cuda go metal python rust swift ts)
 fi
 
 CARGO_ARGS=()
 for t in "${TARGETS[@]}"; do
+  if [[ "$t" == isa ]]; then
+    echo "build-emitters: isa is a generated Faber emitter; see emitters-gen/isa/README.md for build instructions" >&2
+    exit 1
+  fi
   CARGO_ARGS+=(-p "faber-emit-${t}" --bin "faber-emit-${t}")
 done
 

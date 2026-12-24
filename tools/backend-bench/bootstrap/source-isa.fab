@@ -1,0 +1,183 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+Compare two bundled ISA compilers with a standalone ISA emitter on one real
+source. The control compiler creates canonical LIR for the standalone emitter;
+all three objects are linked with the same compiler entry adapter and runtime.
+A unique directory retains commands, diagnostics, objects and executables.
+Times include process startup. Object equality is reported, not required:
+different implementations may produce different correct machine code. Execution
+must match the supplied exact output. The caller selects a host architecture and
+provides its matching runtime archive and linker flags.
+
++++ faber
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:time"
+import from "norma:value"
+
+fn trampoline(string source) → string ⇥ string {
+    let list<string> pieces ← source.split(«pub const ISA_ENTRY_TRAMPOLINE_C: &str = r#"»)
+
+    if pieces.length() ≢ 2 then throw "compiler trampoline marker missing or ambiguous"
+
+    let list<string> end ← pieces[1].split(«"#;»)
+
+    if end.length() ≺ 2 then throw "compiler trampoline terminator missing"
+
+    return end[0]
+}
+
+class Result {
+    let signed status
+    let list<b8> output
+    let list<b8> errors
+    let signed elapsed
+}
+
+@ public
+fn execution_ok(signed status, list<b8> actual, list<b8> expected) → bool {
+    return status ≡ 0 and actual ≡ expected
+}
+
+fn capture(list<string> command, string prefix) → Result ⇥ string {
+    do {
+        let _ start ← time.monotonic()
+        let value raw ← process.capture_with(command, process.CaptureOptions { raw ← true, timeout_ms ← 120000 })
+        let signed elapsed ← time.monotonic() - start
+        let Result result ← Result { status ↤ (value.get(raw, "status")) ⊥ -1, output ↤ (value.get(raw, "stdout")) ⊥ [], errors ↤ (value.get(raw, "stderr")) ⊥ [], elapsed ← elapsed }
+        fs.write_bytes("§.stdout"(prefix), result.output)
+        fs.write_bytes("§.stderr"(prefix), result.errors)
+        mut string receipt ← "status: §\nelapsed_ns: §\nargv:\n"(result.status, elapsed)
+
+        for from command let arg {
+            receipt ← "§§\n"(receipt, arg)
+        }
+
+        fs.write_file("§.receipt"(prefix), receipt)
+        return result
+    }
+    catch err {
+        throw "capture failed: §"(command[0])
+    }
+}
+
+fn success(Result result, string label) → void ⇥ string {
+    if result.status ≢ 0 then throw "§ failed with status §; see retained diagnostics"(label, result.status)
+}
+
+main {
+    let list<string> args ← process.argv()
+
+    do {
+        if args.length() ≺ 9 then throw "usage: fsh source-isa.fab GENERATED CONTROL STANDALONE SOURCE EXPECTED_FILE RUNTIME ARCH OUTPUT_PARENT LINKER [LINKER_FLAG ...]"
+
+        for exclusive 6 let i {
+            if ¬ fs.is_regular(args[i]) then throw "file not found: §"(args[i])
+        }
+
+        if ¬ fs.is_directory(args[7]) then throw "output parent not found: §"(args[7])
+
+        let string dir ← fs.create_temp_dir(args[7], "isa-source-")
+        console.out ⇇ "evidence: §\n"(dir)
+        let string invalid ← fs.join([dir, "invalid.fab"])
+        fs.write_file(invalid, "+++ faber\nmain { let signed x ← }\n")
+        let Result invalid_generated ← capture([args[0], "emit", "-t", "isa", "--no-ir-cache", invalid], fs.join([dir, "invalid-generated"]))
+        let Result invalid_control ← capture([args[1], "emit", "-t", "isa", "--no-ir-cache", invalid], fs.join([dir, "invalid-control"]))
+
+        if invalid_generated.status ≡ 0 or invalid_control.status ≡ 0 or invalid_generated.status ≢ invalid_control.status or invalid_generated.errors.length() ≡ 0 or invalid_generated.errors ≢ invalid_control.errors {
+            throw "malformed source diagnostic mismatch"
+        }
+
+        let string invalid_lir ← fs.join([dir, "invalid.lir"])
+        fs.write_file(invalid_lir, "invalid LIR\n")
+        let Result refusal ← capture([args[2], "emit", "--arch", args[6], "--opt", "basic", invalid_lir], fs.join([dir, "invalid-standalone"]))
+
+        if refusal.status ≡ 0 or refusal.errors.length() ≡ 0 {
+            throw "standalone accepted invalid LIR or omitted its diagnostic"
+        }
+
+        let string lir ← fs.join([dir, "input.lir"])
+        let Result lowered ← capture([args[1], "emit", "-t", "lir", "--internal-lir-canonical", "--no-ir-cache", args[3], "-o", lir], fs.join([dir, "lower"]))
+        success(lowered, "LIR lowering")
+        let string adapter ← fs.join([dir, "entry.c"])
+        let string source ← fs.read_file<string>("crates/faber/src/package/clif_build.rs")
+        fs.write_file(adapter, trampoline(source))
+        let list<b8> expected ← fs.read_bytes(args[4])
+        mut list<list<b8>> objects ← []
+        mut list<b8> control_diagnostics ← []
+
+        for exclusive 3 let i {
+            let string name ← ["generated", "control", "standalone"][i]
+            let string prefix ← fs.join([dir, name])
+            let string object ← "§.o"(prefix)
+            mut Result emitted ← Result { status ← -1, output ← [], errors ← [], elapsed ← 0 }
+
+            if i ≺ 2 {
+                emitted ← capture([args[i], "emit", "-t", "isa", "--no-ir-cache", args[3], "-o", object], "§.emit"(prefix))
+            }
+            else {
+                emitted ← capture([args[2], "emit", "--arch", args[6], "--opt", "basic", lir], "§.emit"(prefix))
+                fs.write_bytes(object, emitted.output)
+            }
+
+            success(emitted, name)
+
+            if i ≡ 0 {
+                control_diagnostics ← emitted.errors
+            }
+
+            if i ≡ 1 and control_diagnostics ≢ emitted.errors {
+                throw "bundled compiler diagnostics differ; see retained stderr"
+            }
+
+            let list<b8> bytes ← fs.read_bytes(object)
+
+            if bytes.length() ≡ 0 then throw "empty object: §"(name)
+
+            objects.append(bytes)
+            let string executable ← "§.exe"(prefix)
+            mut list<string> link ← [args[8], adapter, object, args[5], "-o", executable]
+
+            for exclusive args.length() let index {
+                if index ≽ 9 {
+                    link.append(args[index])
+                }
+            }
+
+            let Result linked ← capture(link, "§.link"(prefix))
+            success(linked, "link")
+            let Result ran ← capture([executable], "§.run"(prefix))
+
+            if ¬ execution_ok(ran.status, ran.output, expected) then throw "execution mismatch: §"(name)
+
+            let list<b8> executable_bytes ← fs.read_bytes(executable)
+            console.out ⇇ "§ object_bytes=§ executable_bytes=§ emit_ns=§ run_ns=§\n"(name, bytes.length(), executable_bytes.length(), emitted.elapsed, ran.elapsed)
+        }
+
+        let bool generated_standalone_equal ← objects[0] ≡ objects[2]
+        console.out ⇇ "generated_control_equal=§ standalone_control_equal=§ generated_standalone_equal=§\n"(objects[0] ≡ objects[1], objects[2] ≡ objects[1], generated_standalone_equal)
+
+        if (process.read_env("FABER_ISA_REQUIRE_GENERATED_MATCH") ⁇ "") ≡ "1" and ¬ generated_standalone_equal {
+            throw "generated and standalone objects differ"
+        }
+    }
+    catch err {
+        console.err ⇇ "§\n"(err)
+        process.exit_process(1)
+    }
+}
+
++++ faber test
+import from "./source-isa" let subject
+
+describe "source ISA execution" {
+    test "requires successful exact output" {
+        assert subject.execution_ok(0, |31 0a|, |31 0a|)
+        assert ¬ subject.execution_ok(1, |31 0a|, |31 0a|)
+        assert ¬ subject.execution_ok(0, |31|, |31 0a|)
+    }
+}

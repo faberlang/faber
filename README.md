@@ -783,14 +783,14 @@ target/release/faber format program.fab
 ```
 
 The Stage 2 build links one Rust library generated from `native/norma/`.
-The Fortran, Haskell, WASM and WGSL emitters use that shared library.
+The Fortran, Haskell, ISA, WASM and WGSL emitters use that shared library.
 From a clean checkout, generate the native bootstrap sources first.
 
 ```sh
 ./scripta/generate-native
 cargo build --release --locked -p faber-bundle --bin faber-stage1 --no-default-features --features emit-rust
 ./scripta/generate-fab-emitters --faber target/release/faber-stage1
-cargo build --release --locked -p faber-bundle --bin faber-all --features all-emitters
+cargo build --release --locked -p faber-bundle --bin faber-all --features all-emitters,prebuilt-clif-runtime
 ```
 
 The generator writes `norma.rs` and one Rust file per emitter under
@@ -801,9 +801,19 @@ build. Missing files and emitters without external Norma reexports are refused.
 Regenerate after changing Stage 1, Norma, or an emitter. Generation can refuse
 constructs the Rust emitter does not yet support. Successful generation alone
 does not verify the resulting emitters. With no generated files in the default
-directory, development builds use unavailable-emitter stubs.
-This sharing applies to the generated emitters. Rust programs built by
-`faber build` continue to carry their own imported provider code.
+directory, development builds use unavailable-emitter stubs. The ISA provider
+is registered only when its generated source is present, allowing discovery of
+an external ISA plugin otherwise.
+
+The generator stamps `norma.rs` with the Stage 1 input fingerprint and a
+digest of the generated Rust. Both the generated library and the Rust package
+builder verify this stamp before using the source. To recover from a stale or
+unstamped file, unset `FABER_GENERATED_EMITTERS_DIR`, rebuild Stage 1, and
+rerun the generator as above. Directly redirecting `faber emit` produces an
+unstamped file. To generate only Norma, pass `norma` as the target.
+
+Rust package builds use the verified library through the content-keyed Rust
+dependency cache. Explicit provider overrides retain their own implementation.
 
 The full clean-checkout quick check, the supported test suites, and the
 external emitter plugins are listed in [CONTRIBUTING.md](CONTRIBUTING.md).

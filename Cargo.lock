@@ -708,7 +708,6 @@ dependencies = [
  "faber-emit-c",
  "faber-emit-cuda",
  "faber-emit-go",
- "faber-emit-isa",
  "faber-emit-metal",
  "faber-emit-python",
  "faber-emit-rust",
@@ -717,14 +716,17 @@ dependencies = [
  "faber-emitter-api",
  "faber-gen-fortran",
  "faber-gen-haskell",
+ "faber-gen-isa",
  "faber-gen-wasm",
  "faber-gen-wgsl",
+ "handroll",
 ]
 
 [[package]]
 name = "faber-device-runtime"
 version = "1.38.0"
 dependencies = [
+ "faber-leaf",
  "faber-emitter-protocol",
  "handroll",
  "postcard",
@@ -864,23 +866,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "unicode-ident",
-]
-
-[[package]]
-name = "faber-emit-isa"
-version = "1.42.0"
-dependencies = [
- "faber-emitter-api",
- "isa-aarch64",
- "isa-core",
- "isa-elf",
- "isa-macho",
- "isa-x86_64",
- "radix-lir",
- "radix-lir-oracle",
- "serde",
- "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -1026,10 +1011,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "faber-gen-isa"
+version = "1.42.0"
+dependencies = [
+ "faber-emitter-api",
+ "faber-gen-norma",
+ "faber-rt-rust",
+ "radix-lir",
+]
+
+[[package]]
 name = "faber-gen-norma"
 version = "1.42.0"
 dependencies = [
  "faber-rt-rust",
+ "handroll",
 ]
 
 [[package]]
@@ -1361,39 +1357,6 @@ name = "is_terminal_polyfill"
 version = "1.70.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
-
-[[package]]
-name = "isa-aarch64"
-version = "1.42.0"
-dependencies = [
- "isa-core",
- "isa-macho",
- "radix-lir",
-]
-
-[[package]]
-name = "isa-core"
-version = "1.42.0"
-dependencies = [
- "radix-lir",
-]
-
-[[package]]
-name = "isa-elf"
-version = "1.42.0"
-
-[[package]]
-name = "isa-macho"
-version = "1.42.0"
-
-[[package]]
-name = "isa-x86_64"
-version = "1.42.0"
-dependencies = [
- "isa-core",
- "isa-elf",
- "radix-lir",
-]
 
 [[package]]
 name = "itoa"

@@ -172,6 +172,17 @@ impl DeviceRegistry {
         self.runtimes.insert(runtime.class(), runtime)
     }
 
+    /// Sample a registered runtime without opening a device. Missing classes return `None`;
+    /// discovery failures remain distinct from an empty successful snapshot.
+    pub fn discover_class(
+        &mut self,
+        class: DeviceClass,
+    ) -> Option<HostResult<DeviceDiscoverySnapshot>> {
+        self.runtimes
+            .get_mut(&class)
+            .map(|runtime| runtime.discover())
+    }
+
     /// Open one logical device with the class's default worker count: run
     /// discovery, then implicit local admission of exactly one partition
     /// (rule 18). See [`Self::open_workers`].

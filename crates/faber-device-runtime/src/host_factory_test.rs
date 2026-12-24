@@ -652,3 +652,69 @@ fn partitions_on_a_gpu_selection_fail_closed() {
         };
     assert_eq!(diagnostic.diagnostic_id, Some(DiagnosticId::InvalidArgs));
 }
+
+#[test]
+fn capability_provider_preserves_discovery_and_admission_facts() {
+    use crate::capability_provider::{self, BackendSample, CapabilitySample};
+    use faber_leaf::machine_capability::CapabilityBackend;
+    let snapshot = metal_snapshot_with_health(
+        Some("fake"),
+        DeviceHealth::Degraded("hot".into()),
+        8192,
+        true,
+        Some(1024),
+    );
+    let identity = snapshot.devices().values().next().unwrap().identity.clone();
+    let sample = CapabilitySample {
+        cpu: BackendSample::Discovered(metal_snapshot_with_memory(4096, false)),
+        metal: BackendSample::Discovered(snapshot),
+        cuda: BackendSample::Unavailable("not registered".into()),
+        amd: BackendSample::Unavailable("probe failed".into()),
+        active: None,
+    };
+    let provider = capability_provider::provider({
+        let sample = sample.clone();
+        move || sample.clone()
+    });
+    let report = provider();
+    let CapabilityBackend::Devices(metal) = report.metal else {
+        panic!("missing metal")
+    };
+    assert_eq!(metal[0].active, None);
+    assert_eq!(metal[0].degraded.as_deref(), Some("hot"));
+    assert_eq!(metal[0].api_total_bytes, 8192);
+    assert_eq!(metal[0].available_bytes, Some(1024));
+    assert!(metal[0].unified_memory);
+    let CapabilityBackend::Devices(cpu) = report.cpu else {
+        panic!("missing cpu")
+    };
+    assert_eq!(cpu[0].available_bytes, None);
+    assert!(!cpu[0].unified_memory);
+    assert_eq!(
+        report.cuda,
+        CapabilityBackend::Unavailable("not registered".into())
+    );
+    assert_eq!(
+        report.amd,
+        CapabilityBackend::Unavailable("probe failed".into())
+    );
+    let mut none_selected = sample.clone();
+    none_selected.active = Some(vec![]);
+    let CapabilityBackend::Devices(metal) = none_selected.into_report().metal else {
+        panic!("missing metal")
+    };
+    assert_eq!(metal[0].active, Some(false));
+    let mut selected = sample;
+    selected.active = Some(vec![identity]);
+    let CapabilityBackend::Devices(metal) = selected.into_report().metal else {
+        panic!("missing metal")
+    };
+    assert_eq!(metal[0].active, Some(true));
+
+    let mut registry = DeviceRegistry::new();
+    let missing = capability_provider::discover(&mut registry, Some(vec![])).into_report();
+    assert_eq!(
+        missing.cuda,
+        CapabilityBackend::Unavailable("cuda runtime not registered".into())
+    );
+}

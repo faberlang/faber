@@ -81,12 +81,6 @@ members = [
     "emitters-rs/c",
     "emitters-rs/cuda",
     "emitters-rs/go",
-    "emitters-rs/isa",
-    "emitters-rs/isa/crates/isa-aarch64",
-    "emitters-rs/isa/crates/isa-core",
-    "emitters-rs/isa/crates/isa-elf",
-    "emitters-rs/isa/crates/isa-macho",
-    "emitters-rs/isa/crates/isa-x86_64",
     "emitters-rs/metal",
     "emitters-rs/python",
     "emitters-rs/rust",
@@ -96,6 +90,7 @@ members = [
     # Stage-2 generated Rust libraries compiled from pure-Faber `emitters/*`.
     "emitters-gen/fortran",
     "emitters-gen/haskell",
+    "emitters-gen/isa",
     "emitters-gen/wasm",
     "emitters-gen/wgsl",
 ]

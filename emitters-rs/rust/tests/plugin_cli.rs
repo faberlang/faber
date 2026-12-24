@@ -294,3 +294,73 @@ fn sealed_ir_matches_document_byte_for_byte() {
     assert_eq!(artifact_out.bytes, doc_out.bytes);
     assert_eq!(unit_out.bytes, doc_out.bytes);
 }
+
+#[path = "../../../emitters-gen/norma_fingerprint.rs"]
+mod norma_fingerprint;
+
+#[test]
+fn norma_fingerprint_binds_checkout_and_payload() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let digest = norma_fingerprint::inputs(&root, false);
+    assert_eq!(digest, faber_emit_rust::NORMA_INPUTS);
+    let payload = "pub mod kir {\n}\n";
+    let stamped = format!(
+        "// faber-norma-v1 {digest} {}\n{payload}",
+        handroll::sha256_hex(payload)
+    );
+    assert_eq!(norma_fingerprint::verify(&stamped, &digest), Ok(payload));
+    for stale in [
+        payload.to_owned(),
+        stamped.replace("v1 ", "v0 "),
+        format!("{stamped}// edited"),
+    ] {
+        assert!(norma_fingerprint::verify(&stale, &digest).is_err());
+    }
+    assert!(norma_fingerprint::verify(&stamped, &"0".repeat(64)).is_err());
+}
+
+#[test]
+fn norma_fingerprint_tracks_sources_without_absolute_paths_or_timestamps() {
+    use std::fs;
+    let fixture = || {
+        let dir = tempfile::tempdir().unwrap();
+        for relative in norma_fingerprint::input_paths() {
+            let path = dir.path().join(relative);
+            if path.extension().is_some() || path.parent().unwrap().ends_with("scripta") {
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, "fixture").unwrap();
+            } else {
+                fs::create_dir_all(path).unwrap();
+            }
+        }
+        dir
+    };
+    let left = fixture();
+    let right = fixture();
+    let root = left.path();
+    let digest = || norma_fingerprint::inputs(root, false);
+    let initial = digest();
+    assert_eq!(initial, norma_fingerprint::inputs(right.path(), false));
+    for relative in [
+        "native/norma/src/kir.fab",
+        "native/norma/locale/la/pack.toml",
+        "emitters-rs/rust/src/lib.rs",
+        "crates/radix-semantic/src/lib.rs",
+    ] {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "first").unwrap();
+        let added = digest();
+        assert_ne!(initial, added);
+        fs::write(&path, "other").unwrap();
+        assert_ne!(added, digest());
+        fs::rename(&path, path.with_extension("renamed")).unwrap();
+        let renamed = digest();
+        fs::rename(path.with_extension("renamed"), &path).unwrap();
+        assert_ne!(renamed, digest());
+        fs::remove_file(path).unwrap();
+        assert_eq!(initial, digest());
+    }
+    fs::write(root.join("native/norma/faber.toml"), "changed").unwrap();
+    assert_ne!(initial, digest());
+}

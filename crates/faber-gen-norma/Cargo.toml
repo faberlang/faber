@@ -9,3 +9,6 @@ repository = "https://github.com/faberlang/faber"
 
 [dependencies]
 faber = { package = "faber-rt-rust", path = "../../emitters-rs/rust/runtime/rust", default-features = false, features = ["leaf"] }
+
+[build-dependencies]
+handroll = { path = "../handroll" }

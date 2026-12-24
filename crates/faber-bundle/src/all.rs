@@ -4,6 +4,12 @@
 //! registers the selected emitters with `faber_emitter_api` and delegates directly to
 //! `faber_cli::run_cli()`.
 
+#[cfg(feature = "emit-rust")]
+const _: () = assert!(
+    !faber_emit_rust::STALE_NORMA,
+    "stale Norma artifact. Rebuild faber-stage1 and run scripta/generate-fab-emitters"
+);
+
 fn main() {
     #[cfg(feature = "emit-amd")]
     faber_emitter_api::register(&faber_emit_amd::PLUGIN);
@@ -14,7 +20,9 @@ fn main() {
     #[cfg(feature = "emit-go")]
     faber_emitter_api::register(&faber_emit_go::PLUGIN);
     #[cfg(feature = "emit-isa")]
-    faber_emitter_api::register(&faber_emit_isa::PLUGIN);
+    if faber_gen_isa::is_available() {
+        faber_emitter_api::register(&faber_gen_isa::PLUGIN);
+    }
     #[cfg(feature = "emit-metal")]
     faber_emitter_api::register(&faber_emit_metal::PLUGIN);
     #[cfg(feature = "emit-python")]

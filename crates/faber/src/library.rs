@@ -153,6 +153,54 @@ pub(crate) fn with_embedded_norma_fallback(resolver: LibraryResolver) -> Library
     }
 }
 
+/// Whether this invocation resolves Norma from the compiler's bundled
+/// distribution. A configured provider directory takes precedence as a whole,
+/// so any override stays on the inline emission path.
+pub(crate) fn uses_builtin_norma(library_home: Option<&Path>, input: &Path) -> bool {
+    if library_home.is_some_and(|home| home.join("norma").exists()) {
+        return false;
+    }
+    let Ok(package) = crate::package::discover_package(input) else {
+        return false;
+    };
+    if package.manifest_backed {
+        let Ok(manifest) = crate::package::read_manifest(&package.package_root.join("faber.toml"))
+        else {
+            return false;
+        };
+        // Locked dependencies and manifest-selected homes can override the
+        // provider chosen by the ambient resolver.
+        if manifest.dependencies.contains_key("norma")
+            || manifest.dependencies.contains_key("faber")
+            || manifest.paths.library_home.is_some()
+        {
+            return false;
+        }
+    }
+    let resolver = library_home.map_or_else(default_library_resolver, |home| {
+        with_embedded_norma_fallback(LibraryResolver::new(crate::package::absolutize_path(home)))
+    });
+    let Ok(Some(console)) = resolver.resolve("norma:console") else {
+        return false;
+    };
+    is_builtin_norma_path(&console.interface_path, embedded_library_home().as_deref())
+}
+
+fn is_builtin_norma_path(path: &Path, embedded_home: Option<&Path>) -> bool {
+    // Bundled resources can be represented by a virtual source path.
+    if path == Path::new("<faber-embedded-stdlib>/norma/src/console.fab") {
+        return true;
+    }
+    let Some(home) = embedded_home else {
+        return false;
+    };
+    let expected = home.join("norma/src/console.fab");
+    match (path.canonicalize(), expected.canonicalize()) {
+        (Ok(actual), Ok(expected)) => actual == expected,
+        _ => false,
+    }
+}
+
 /// Resolve a provider-parent path, discarding provenance; `None` means no usable fallback. May
 /// materialize the embedded runtime when the shared configured setting is absent.
 #[cfg(test)]
