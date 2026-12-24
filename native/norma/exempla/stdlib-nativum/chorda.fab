@@ -11,18 +11,18 @@ locale = "en"
 +++ faber
 import from "norma:console"
 
-
-
 # stdlib-nativum/chorda — chorda v1 subset (cord + UTF-8 mechanical trio)
 #
-# EXPECTED OUTPUT:
+# EXPECTED OUTPUT (the quoted line shows exact spaces; collapse_spaces does not trim):
 #   amor
 #   alpha_beta_gamma
 #   2
-#   verum
+#   true
 #   Salve
 #   Salve
-
+#   hello
+#   " foo bar "
+#   a
 import from "norma:text" let chorda
 
 main {

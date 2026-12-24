@@ -18,17 +18,8 @@ import from "norma:crypto"
 # (⇥ string) for the 64 MiB input limit.
 
 fn expect(list<b8> got, list<b8> want, string label) → void ⇥ string {
-    if got.length() ≢ want.length() {
-        throw "§: wrong length"(label)
-    }
-
-    for exclusive got.length() let i {
-        let b8 g ← got.get(i) coalesce 0 ∷ b8
-        let b8 w ← want.get(i) coalesce 0 ∷ b8
-
-        if g ≢ w {
-            throw "§: byte mismatch at §"(label, i)
-        }
+    if got ≢ want {
+        throw "§: digest mismatch"(label)
     }
 }
 

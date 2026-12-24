@@ -14,15 +14,12 @@ import from "norma:console"
 # stdlib-nativum/toml-navigatio — native valor tree walk over parsed TOML
 #
 # EXPECTED OUTPUT:
-#   faber, 1, sample
-
-import from "norma:toml" let toml
-import from "norma:value" let value
+#   faber 1 sample
+import from "norma:toml"
+import from "norma:value"
 
 fn sampleToml() → string {
-    return «name = "faber"
-version = 1
-id = "sample"»
+    return «name = "faber"↵version = 1↵id = "sample"»
 }
 
 main {
