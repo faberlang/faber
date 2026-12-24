@@ -144,12 +144,19 @@ impl Facts {
 
     /// Monotonically union alternatives without losing an earlier unknown flag.
     fn merge(&mut self, other: Self) {
+        self.merge_changed(other);
+    }
+
+    fn merge_changed(&mut self, other: Self) -> bool {
+        let mut changed = other.unknown && !self.unknown;
         self.unknown |= other.unknown;
         for storage in other.storage {
             if !self.storage.contains(&storage) {
                 self.storage.push(storage);
+                changed = true;
             }
         }
+        changed
     }
 }
 
@@ -414,11 +421,16 @@ impl Aliases {
     /// whether the facts settled.
     fn propagate(&mut self, types: &TypeTable, interner: &Interner) -> bool {
         let rounds = 2 * (self.bindings.len() + self.stores.len() + 1);
+        let bindings = std::mem::take(&mut self.bindings);
+        let stores = std::mem::take(&mut self.stores);
+        let mut settled = false;
         for _ in 0..rounds {
-            let before = (self.values.clone(), self.fields.clone());
+            let mut changed = false;
             // Copies sever storage aliasing, but ordinary rebinding must union old and new
             // provenance: access collection later ignores statement and branch order.
-            for local in self.bindings.clone() {
+            for local in &bindings {
+                #[cfg(test)]
+                work::equation();
                 let facts = if local.ty.is_some_and(|ty| types.is_copy_view(ty)) {
                     Facts::fresh(Root::Def(local.def_id))
                 } else if let Some(init) = &local.init {
@@ -426,38 +438,56 @@ impl Aliases {
                 } else {
                     Facts::unknown()
                 };
-                self.values.entry(local.def_id).or_default().merge(facts);
+                changed |= !self.values.contains_key(&local.def_id);
+                changed |= self
+                    .values
+                    .entry(local.def_id)
+                    .or_default()
+                    .merge_changed(facts);
             }
-            for (target, source) in self.stores.clone() {
-                let facts = self.facts(&source, types, interner);
+            for (target, source) in &stores {
+                #[cfg(test)]
+                work::equation();
+                let facts = self.facts(source, types, interner);
                 match &target.kind {
                     HirExpressionKind::Path(def) => {
-                        let copied = self.bindings.iter().any(|local| {
+                        let copied = bindings.iter().any(|local| {
                             local.def_id == *def
                                 && local.ty.is_some_and(|ty| types.is_copy_view(ty))
                         });
-                        self.values.entry(*def).or_default().merge(if copied {
-                            Facts::fresh(Root::Def(*def))
-                        } else {
-                            facts
-                        });
+                        changed |= !self.values.contains_key(def);
+                        changed |= self
+                            .values
+                            .entry(*def)
+                            .or_default()
+                            .merge_changed(if copied {
+                                Facts::fresh(Root::Def(*def))
+                            } else {
+                                facts
+                            });
                     }
                     HirExpressionKind::Field(object, field) => {
                         for storage in self.facts(object, types, interner).storage {
-                            self.fields
-                                .entry((storage.root, *field))
+                            let key = (storage.root, *field);
+                            changed |= !self.fields.contains_key(&key);
+                            changed |= self
+                                .fields
+                                .entry(key)
                                 .or_default()
-                                .merge(facts.clone());
+                                .merge_changed(facts.clone());
                         }
                     }
                     _ => {}
                 }
             }
-            if before == (self.values.clone(), self.fields.clone()) {
-                return true;
+            if !changed {
+                settled = true;
+                break;
             }
         }
-        false
+        self.bindings = bindings;
+        self.stores = stores;
+        settled
     }
 
     /// Grow the poisoned sets from the arguments of the named calls. Returns
@@ -1342,6 +1372,18 @@ pub(crate) mod work {
 
     thread_local! {
         static NODES: Cell<u64> = const { Cell::new(0) };
+        #[cfg(test)]
+        static EQUATIONS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    #[cfg(test)]
+    pub(crate) fn equation() {
+        EQUATIONS.with(|counter| counter.set(counter.get() + 1));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_equations() -> u64 {
+        EQUATIONS.with(|counter| counter.replace(0))
     }
 
     /// Record `nodes` visited expression nodes.
