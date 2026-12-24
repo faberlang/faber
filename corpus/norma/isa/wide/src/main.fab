@@ -56,6 +56,7 @@ fn check_valid_matrix() → void {
             let ir.Origin orig ← ir.origin(1, 0, i, 0)
             let wide.WideConstraint c ← wide.build_constraint(i, orig, prof, op, rounding_for_op(op))
             assert wide.verify_wide_constraint(c, prof).is_empty()
+
             do {
                 let wide.VerifiedWideConstraint proof ← wide.verify_wide_constraint_proof(c, prof)
                 assert proof.profile_id ≡ prof.id
