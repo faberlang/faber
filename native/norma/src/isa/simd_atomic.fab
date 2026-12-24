@@ -295,6 +295,13 @@ fn required_features(CapabilityPlan plan) → list<profile.Feature> {
         out.append(profile.Feature.Atomics)
     }
 
+    for from plan.atomic_ops let c {
+        if types.ty_eq(c.width_ty, variant types.Ty.I64) {
+            out.append(profile.Feature.Int64)
+            break
+        }
+    }
+
     if ¬ plan.vector_ops.is_empty() {
         out.append(profile.Feature.Simd128)
     }
@@ -527,7 +534,13 @@ fn verify_simd_constraint_proof(VectorConstraint c, profile.TargetProfile p) →
 fn verify_atomic_constraint_proof(AtomicConstraint c, profile.TargetProfile p) → VerifiedAtomicConstraint ⇥ list<ConstraintError> {
     let list<ConstraintError> errors ← verify_atomic_constraint(c, p)
     require errors.is_empty() throw errors
-    return VerifiedAtomicConstraint { constraint ← c, target_id ← p.id, required_features ← [profile.Feature.Atomics] }
+    mut list<profile.Feature> reqs ← [profile.Feature.Atomics]
+
+    if types.ty_eq(c.width_ty, variant types.Ty.I64) {
+        reqs.append(profile.Feature.Int64)
+    }
+
+    return VerifiedAtomicConstraint { constraint ← c, target_id ← p.id, required_features ← reqs }
 }
 
 fn claim_unique(signed func_id, signed id, ir.Origin orig, string label, mut map<signed, bool> seen, mut list<ConstraintError> errors) → void {
