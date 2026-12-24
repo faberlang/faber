@@ -1,0 +1,1345 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/stack\_validate} is the independent pre-encoding verifier
+for wasm32 stack plans (\texttt{stack\_plan.FuncStackPlan} and
+\texttt{stack\_plan.ModuleStackPlan}). It simulates the typed WebAssembly
+operand stack, structured control-frame stack, unreachable polymorphism, local
+slot typing, revision bindings, and parallel local-copy transfers before any
+target byte emission occurs.
+
+\subsection*{Checks Performed}
+\begin{itemize}
+  \item \textbf{Profile and revision binding:} validates the target profile
+        with \texttt{profile.validate\_profile}, rejects non-stack execution
+        models via \texttt{profile.is\_stack}, and rejects stale graph
+        revisions, stale profile revisions, or target ID mismatches via
+        \texttt{stack\_plan.is\_func\_plan\_current} and
+        \texttt{stack\_plan.is\_module\_plan\_current}.
+  \item \textbf{Structured regions and joins:} verifies \texttt{RegionDesc}
+        IDs, parents, depths, PC bounds, \texttt{entry\_pc}/\texttt{else\_pc}/\texttt{exit\_pc},
+        balanced open/else/end matching, \texttt{Else} permitted only on
+        \texttt{If}, single-arm \texttt{If} requiring
+        \texttt{param\_tys ≡ result\_tys}, and typed region joins (consuming
+        parameters at entry, checking results at \texttt{Else} and \texttt{End},
+        and pushing results onto the enclosing frame). This supports both the
+        initial \texttt{loop + br\_table} dispatcher and structured control flow
+        without redesign.
+  \item \textbf{Branches and \texttt{br\_table}:} checks every label depth is
+        in bounds against the active control-frame stack; label signatures are
+        \texttt{param\_tys} for \texttt{Loop} and \texttt{result\_tys} for
+        \texttt{Block}/\texttt{If}. For \texttt{BrTable}, all targets and
+        \texttt{default\_label} must be in bounds and share one exact label
+        signature.
+  \item \textbf{Typed operand stack and \texttt{StackEffect}:} checks
+        \texttt{StackInst.pc}, \texttt{StackEffect} agreement with every
+        \texttt{StackOp} (including \texttt{delta} and \texttt{polymorphic}),
+        operand/result types, stack underflow, exact function return signature,
+        and peak \texttt{max\_stack\_height}.
+  \item \textbf{Unreachable (stack-polymorphic) rules:} after
+        \texttt{Unreachable}, \texttt{Trap}, \texttt{Return}, \texttt{Br}, or
+        \texttt{BrTable}, the current frame becomes polymorphic and resets to
+        its base height until matching \texttt{Else} (restoring entry
+        \texttt{param\_tys} and clearing unreachable) or \texttt{End} (popping
+        the frame and pushing \texttt{result\_tys} onto the parent frame).
+        Concrete values pushed inside an unreachable tail still type-check
+        against later pops, while popping past the frame base succeeds
+        polymorphically.
+  \item \textbf{Locals and parallel copies:} validates contiguous
+        \texttt{LocalSlot} numbering ($0 \ldots N-1$), \texttt{Param} slot
+        agreement with \texttt{param\_tys}, in-bounds typed
+        \texttt{LocalGet}/\texttt{LocalSet}, symbolic verification of
+        \texttt{loop + br\_table} edge-transfer sequences against
+        \texttt{ir.Func} CFG edges (catching clobbered swaps), and standalone
+        verification via \texttt{norma:isa/copies}
+        (\texttt{verify\_parallel\_local\_copies},
+        \texttt{verify\_stack\_local\_swap}).
+  \item \textbf{Fail-closed proofs and origin tracking:}
+        \texttt{verify\_func\_stack\_plan\_proof} and
+        \texttt{verify\_module\_stack\_plan\_proof} fail closed on any error;
+        every \texttt{StackVerifyError} retains \texttt{func\_id},
+        \texttt{block\_id}, \texttt{pc}, \texttt{source\_inst\_id}, and
+        originating \texttt{ir.Origin} formatted via
+        \texttt{ir.format\_origin}.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Scalar integer wasm32 slice only:} checks \texttt{i32} and
+        \texttt{i64} operand types and \texttt{i8}/\texttt{i16}/\texttt{i32}/\texttt{i64}
+        source annotations; floats, SIMD128, linear memory, tables, and calls
+        are outside this slice.
+  \item \textbf{Branch depth excludes implicit function return frame:}
+        \texttt{Br} and \texttt{BrTable} depths index explicit
+        \texttt{Block}/\texttt{Loop}/\texttt{If} regions only, matching
+        \texttt{stack\_plan.fab}; returning from a function uses
+        \texttt{StackOp.Return}.
+  \item \textbf{Automatic edge-transfer copy check scope:} automatic CFG
+        edge-transfer verification inspects \texttt{source\_inst\_id = none}
+        \texttt{LocalGet}/\texttt{LocalSet} runs directly preceding
+        \texttt{ConstI32 next\_idx; LocalSet state\_local; Br depth} in
+        \texttt{LoopBrTable} plans. Arbitrary hand-built transfer slices are
+        checked with \texttt{verify\_stack\_local\_swap} and
+        \texttt{verify\_parallel\_local\_copies}.
+\end{itemize}
+
++++ faber
+# Independent wasm32 stack-plan verifier covering structured regions, branches,
+# operand-stack typing, unreachable polymorphism, locals, and parallel copies.
+#
+# Public import: import from "norma:isa/stack_validate"
+# Depends on: norma:isa/{copies,ir,profile,stack_plan}
+import from "norma:isa/copies"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_plan"
+
+@ public
+enum StackVerifyErrorKind {
+    InvalidProfile,
+    NonStackProfile,
+    StaleRevision,
+    StackUnderflow,
+    StackTypeMismatch,
+    StackHeightMismatch,
+    EffectMismatch,
+    RegionMismatch,
+    JoinSignatureMismatch,
+    LabelDepthOutOfBounds,
+    InvalidLocal,
+    LocalTypeMismatch,
+    CorruptedCopyTransfer,
+    DispatchMismatch,
+    UnsupportedOp
+}
+
+@ public
+class StackVerifyError {
+    let StackVerifyErrorKind kind
+    let signed func_id
+    let signed block_id
+    let signed pc
+    let signed ∪ none source_inst_id
+    let ir.Origin origin
+    let string message
+}
+
+@ public
+class VerifiedFuncStackPlan {
+    let stack_plan.FuncStackPlan plan
+    let signed verified_graph_revision
+    let signed verified_profile_revision
+    let string verified_target_id
+}
+
+@ public
+class VerifiedModuleStackPlan {
+    let stack_plan.ModuleStackPlan plan
+    let signed verified_graph_revision
+    let signed verified_profile_revision
+    let string verified_target_id
+}
+
+enum SimTy {
+    I32,
+    I64,
+    Unknown
+}
+
+class CtrlFrame {
+    let signed region_id
+    let stack_plan.RegionKind kind
+    let list<stack_plan.WasmValTy> param_tys
+    let list<stack_plan.WasmValTy> result_tys
+    let signed base_height
+    mut bool unreachable
+    mut bool seen_else
+}
+
+class SimState {
+    let stack_plan.FuncStackPlan plan
+    let profile.TargetProfile profile
+    mut list<SimTy> val_stack = empty
+    mut list<CtrlFrame> frames = empty
+    mut list<bool> opened_regions = empty
+    mut list<bool> closed_regions = empty
+    mut signed max_height = 0
+    mut list<StackVerifyError> errors = empty
+}
+
+@ public
+fn error_kind_name(StackVerifyErrorKind kind) → string {
+    match kind {
+        case StackVerifyErrorKind.InvalidProfile then return "invalid-profile"
+        case StackVerifyErrorKind.NonStackProfile then return "non-stack-profile"
+        case StackVerifyErrorKind.StaleRevision then return "stale-revision"
+        case StackVerifyErrorKind.StackUnderflow then return "stack-underflow"
+        case StackVerifyErrorKind.StackTypeMismatch then return "stack-type-mismatch"
+        case StackVerifyErrorKind.StackHeightMismatch then return "stack-height-mismatch"
+        case StackVerifyErrorKind.EffectMismatch then return "effect-mismatch"
+        case StackVerifyErrorKind.RegionMismatch then return "region-mismatch"
+        case StackVerifyErrorKind.JoinSignatureMismatch then return "join-signature-mismatch"
+        case StackVerifyErrorKind.LabelDepthOutOfBounds then return "label-depth-out-of-bounds"
+        case StackVerifyErrorKind.InvalidLocal then return "invalid-local"
+        case StackVerifyErrorKind.LocalTypeMismatch then return "local-type-mismatch"
+        case StackVerifyErrorKind.CorruptedCopyTransfer then return "corrupted-copy-transfer"
+        case StackVerifyErrorKind.DispatchMismatch then return "dispatch-mismatch"
+        case StackVerifyErrorKind.UnsupportedOp then return "unsupported-op"
+    }
+}
+
+fn format_source_inst(signed ∪ none src_id) → string {
+    if src_id ⊨ none then return "none"
+
+    return "§"(src_id)
+}
+
+@ public
+fn format_error(StackVerifyError err) → string {
+    return "stack verify error [§{kind}] fn§{func} bb§{block} pc§{pc} inst(§{inst}) origin(§{orig}): §{msg}"(kind: error_kind_name(err.kind), func: err.func_id, block: err.block_id, pc: err.pc, inst: format_source_inst(err.source_inst_id), orig: ir.format_origin(err.origin), msg: err.message)
+}
+
+fn make_error(StackVerifyErrorKind kind, signed func_id, signed block_id, signed pc, signed ∪ none source_inst_id, ir.Origin orig, string message) → StackVerifyError {
+    return StackVerifyError { kind ← kind, func_id ← func_id, block_id ← block_id, pc ← pc, source_inst_id ← source_inst_id, origin ← orig, message ← message }
+}
+
+fn inst_error(mut SimState st, StackVerifyErrorKind kind, stack_plan.StackInst si, string message) → void {
+    st.errors.append(make_error(kind, st.plan.func_id, si.block_id, si.pc, si.source_inst_id, si.origin, message))
+}
+
+fn sim_ty_of(stack_plan.WasmValTy ty) → SimTy {
+    if ty ≡ stack_plan.WasmValTy.I32 then return SimTy.I32
+
+    return SimTy.I64
+}
+
+fn sim_ty_name(SimTy ty) → string {
+    if ty ≡ SimTy.I32 then return "i32"
+
+    if ty ≡ SimTy.I64 then return "i64"
+
+    return "unknown"
+}
+
+fn ty_sig(list<stack_plan.WasmValTy> ts) → string {
+    return ts.map(stack_plan.wasm_val_ty_name).join(",")
+}
+
+fn append_ty(list<stack_plan.WasmValTy> base, stack_plan.WasmValTy extra) → list<stack_plan.WasmValTy> {
+    mut list<stack_plan.WasmValTy> out ← copy base
+    out.append(extra)
+    return out
+}
+
+fn lowered_ty_opt(ir.ScalarTy ty, profile.TargetProfile p) → stack_plan.WasmValTy ∪ none {
+    match ty {
+        case ir.ScalarTy.I8 then return stack_plan.WasmValTy.I32
+        case ir.ScalarTy.I16 then return stack_plan.WasmValTy.I32
+        case ir.ScalarTy.I32 then return stack_plan.WasmValTy.I32
+        case ir.ScalarTy.I64 {
+            if ¬ profile.supports(p, profile.Feature.Int64) then return null
+
+            return stack_plan.WasmValTy.I64
+        }
+    }
+}
+
+fn label_tys_of(CtrlFrame frame) → list<stack_plan.WasmValTy> {
+    match frame.kind {
+        case stack_plan.RegionKind.Loop {
+            let list<stack_plan.WasmValTy> pts ← copy frame.param_tys
+            return pts
+        }
+        case stack_plan.RegionKind.Block {
+            let list<stack_plan.WasmValTy> rts ← copy frame.result_tys
+            return rts
+        }
+        case stack_plan.RegionKind.If {
+            let list<stack_plan.WasmValTy> rts ← copy frame.result_tys
+            return rts
+        }
+    }
+}
+
+fn current_frame(SimState st) → CtrlFrame {
+    return st.frames[st.frames.length() - 1]
+}
+
+fn explicit_frame_count(SimState st) → signed {
+    return st.frames.length() - 1
+}
+
+fn target_frame_at(SimState st, signed depth) → CtrlFrame ∪ none {
+    if depth ≺ 0 or depth ≽ explicit_frame_count(st) {
+        return null
+    }
+
+    return st.frames[st.frames.length() - 1 - depth]
+}
+
+fn mark_unreachable(mut SimState st) → void {
+    let signed top ← st.frames.length() - 1
+    let signed base ← st.frames[top].base_height
+
+    for ∞ while st.val_stack.length() ≻ base {
+        let _ ? ← st.val_stack.remove_last()
+    }
+
+    st.frames[top].unreachable ← true
+}
+
+fn push_ty(mut SimState st, stack_plan.WasmValTy ty) → void {
+    st.val_stack.append(sim_ty_of(ty))
+    st.max_height ← st.max_height ⊔ st.val_stack.length()
+}
+
+fn push_types(mut SimState st, list<stack_plan.WasmValTy> tys) → void {
+    for from tys let ty {
+        push_ty(mut st, ty)
+    }
+}
+
+fn pop_opd(mut SimState st, stack_plan.StackInst si) → SimTy ∪ none {
+    let CtrlFrame frame ← current_frame(st)
+
+    if st.val_stack.length() ≼ frame.base_height {
+        if frame.unreachable then return SimTy.Unknown
+
+        inst_error(mut st, StackVerifyErrorKind.StackUnderflow, si, "operand stack underflow at height §"(frame.base_height))
+        return null
+    }
+
+    let SimTy val ← st.val_stack[st.val_stack.length() - 1]
+    let _ ? ← st.val_stack.remove_last()
+    return val
+}
+
+fn pop_expected(mut SimState st, stack_plan.StackInst si, stack_plan.WasmValTy want) → void {
+    let SimTy ∪ none got ← pop_opd(mut st, si)
+
+    if got ⊨ none then return
+
+    if got ≢ SimTy.Unknown and got ≢ sim_ty_of(want) {
+        inst_error(mut st, StackVerifyErrorKind.StackTypeMismatch, si, "expected §{want} on operand stack, got §{got}"(want: stack_plan.wasm_val_ty_name(want), got: sim_ty_name(got)))
+    }
+}
+
+fn pop_types(mut SimState st, stack_plan.StackInst si, list<stack_plan.WasmValTy> tys) → void {
+    for reverse 0 ‥ tys.length() let i {
+        pop_expected(mut st, si, tys[i])
+    }
+}
+
+fn check_effect(mut SimState st, stack_plan.StackInst si, list<stack_plan.WasmValTy> popped, list<stack_plan.WasmValTy> pushed, bool polymorphic) → void {
+    let stack_plan.StackEffect eff ← si.effect
+    let signed expected_delta ← pushed.length() - popped.length()
+
+    if eff.delta ≢ eff.pushed.length() - eff.popped.length() {
+        inst_error(mut st, StackVerifyErrorKind.EffectMismatch, si, "effect delta §{got} does not match pushed - popped (§{want})"(got: eff.delta, want: eff.pushed.length() - eff.popped.length()))
+        return
+    }
+
+    if eff.popped ≢ popped or eff.pushed ≢ pushed or eff.delta ≢ expected_delta or eff.polymorphic ≢ polymorphic {
+        inst_error(mut st, StackVerifyErrorKind.EffectMismatch, si, "effect (§{gp})->(§{gs}) poly=§{gpoly} does not match op (§{wp})->(§{ws}) poly=§{wpoly}"(gp: ty_sig(eff.popped), gs: ty_sig(eff.pushed), gpoly: eff.polymorphic, wp: ty_sig(popped), ws: ty_sig(pushed), wpoly: polymorphic))
+    }
+}
+
+fn check_frame_height_exact(mut SimState st, stack_plan.StackInst si, CtrlFrame frame, string site) → void {
+    let signed got_height ← st.val_stack.length()
+
+    if got_height ≢ frame.base_height {
+        inst_error(mut st, StackVerifyErrorKind.StackHeightMismatch, si, "§{site} expects operand stack height §{want}, got §{got}"(site: site, want: frame.base_height, got: got_height))
+    }
+
+    for ∞ while st.val_stack.length() ≻ frame.base_height {
+        let _ ? ← st.val_stack.remove_last()
+    }
+}
+
+fn check_profile_and_revision(stack_plan.FuncStackPlan plan, ir.Func current, profile.TargetProfile p, signed profile_revision, mut list<StackVerifyError> errors) → void {
+    let ir.Origin orig ← ir.origin(current.id, current.entry_block, -1, 0)
+
+    for from profile.validate_profile(p) let pe {
+        errors.append(make_error(StackVerifyErrorKind.InvalidProfile, plan.func_id, current.entry_block, -1, null, orig, profile.format_profile_error(pe)))
+    }
+
+    if ¬ profile.is_stack(p) {
+        errors.append(make_error(StackVerifyErrorKind.NonStackProfile, plan.func_id, current.entry_block, -1, null, orig, "profile `§{id}` uses execution model `§{model}`, expected `stack`"(id: p.id, model: profile.exec_model_name(p.exec_model))))
+    }
+
+    if ¬ stack_plan.is_func_plan_current(plan, current, p, profile_revision) {
+        errors.append(make_error(StackVerifyErrorKind.StaleRevision, plan.func_id, current.entry_block, -1, null, orig, "stack plan (fn§{pf} graph_rev=§{pg} prof_rev=§{pp} target=`§{pt}`) does not match (fn§{cf} graph_rev=§{cg} prof_rev=§{cp} target=`§{ct}`)"(pf: plan.func_id, pg: plan.graph_revision, pp: plan.profile_revision, pt: plan.target_id, cf: current.id, cg: current.revision, cp: profile_revision, ct: p.id)))
+    }
+}
+
+fn check_signature_against_ir(stack_plan.FuncStackPlan plan, ir.Func current, profile.TargetProfile p, mut list<StackVerifyError> errors) → void {
+    let ir.Origin orig ← ir.origin(current.id, current.entry_block, -1, 0)
+    mut list<stack_plan.WasmValTy> want_params ← empty
+    mut list<stack_plan.WasmValTy> want_rets ← empty
+
+    for from current.params let fp {
+        let stack_plan.WasmValTy ∪ none wt ← lowered_ty_opt(fp.ty, p)
+
+        if wt ⊨ none {
+            errors.append(make_error(StackVerifyErrorKind.UnsupportedOp, plan.func_id, current.entry_block, -1, null, fp.origin, "param type `§{ty}` unsupported by target `§{target}`"(ty: ir.scalar_ty_name(fp.ty), target: p.id)))
+        }
+        else {
+            want_params.append(wt)
+        }
+    }
+
+    for from current.rets let rt {
+        let stack_plan.WasmValTy ∪ none wt ← lowered_ty_opt(rt, p)
+
+        if wt ⊨ none {
+            errors.append(make_error(StackVerifyErrorKind.UnsupportedOp, plan.func_id, current.entry_block, -1, null, orig, "return type `§{ty}` unsupported by target `§{target}`"(ty: ir.scalar_ty_name(rt), target: p.id)))
+        }
+        else {
+            want_rets.append(wt)
+        }
+    }
+
+    if plan.param_tys ≢ want_params and want_params.length() ≡ current.params.length() {
+        errors.append(make_error(StackVerifyErrorKind.JoinSignatureMismatch, plan.func_id, current.entry_block, -1, null, orig, "plan param signature (§{got}) does not match IR (§{want})"(got: ty_sig(plan.param_tys), want: ty_sig(want_params))))
+    }
+
+    if plan.result_tys ≢ want_rets and want_rets.length() ≡ current.rets.length() {
+        errors.append(make_error(StackVerifyErrorKind.JoinSignatureMismatch, plan.func_id, current.entry_block, -1, null, orig, "plan result signature (§{got}) does not match IR (§{want})"(got: ty_sig(plan.result_tys), want: ty_sig(want_rets))))
+    }
+}
+
+fn check_single_local_slot(stack_plan.FuncStackPlan plan, signed idx, stack_plan.LocalSlot slot, profile.TargetProfile p, mut list<StackVerifyError> errors) → void {
+    if slot.index ≢ idx {
+        errors.append(make_error(StackVerifyErrorKind.InvalidLocal, plan.func_id, -1, -1, null, slot.origin, "local slot at position §{pos} declares index §{got}"(pos: idx, got: slot.index)))
+    }
+
+    let stack_plan.WasmValTy ∪ none expected_wasm ← lowered_ty_opt(slot.source_ty, p)
+
+    if expected_wasm ⊨ none {
+        errors.append(make_error(StackVerifyErrorKind.UnsupportedOp, plan.func_id, -1, -1, null, slot.origin, "local §{idx} source type `§{ty}` unsupported by target `§{target}`"(idx: idx, ty: ir.scalar_ty_name(slot.source_ty), target: p.id)))
+    }
+    elif expected_wasm ≢ slot.wasm_ty {
+        errors.append(make_error(StackVerifyErrorKind.LocalTypeMismatch, plan.func_id, -1, -1, null, slot.origin, "local §{idx} wasm_ty §{got} does not match source_ty §{src} (§{want})"(idx: idx, got: stack_plan.wasm_val_ty_name(slot.wasm_ty), src: ir.scalar_ty_name(slot.source_ty), want: stack_plan.wasm_val_ty_name(expected_wasm))))
+    }
+}
+
+fn check_locals(stack_plan.FuncStackPlan plan, profile.TargetProfile p, mut list<StackVerifyError> errors) → void {
+    let ir.Origin orig ← ir.origin(plan.func_id, -1, -1, 0)
+    let signed param_count ← plan.param_tys.length()
+
+    if plan.locals.length() ≺ param_count {
+        errors.append(make_error(StackVerifyErrorKind.InvalidLocal, plan.func_id, -1, -1, null, orig, "plan declares §{got} locals for §{want} parameters"(got: plan.locals.length(), want: param_count)))
+    }
+
+    for from plan.locals at [i] let slot {
+        check_single_local_slot(plan, i, slot, p, mut errors)
+
+        if i ≺ param_count {
+            if slot.role ≢ stack_plan.LocalRole.Param {
+                errors.append(make_error(StackVerifyErrorKind.InvalidLocal, plan.func_id, -1, -1, null, slot.origin, "parameter local §{idx} has role `§{role}`, expected `param`"(idx: i, role: stack_plan.local_role_name(slot.role))))
+            }
+
+            if slot.wasm_ty ≢ plan.param_tys[i] {
+                errors.append(make_error(StackVerifyErrorKind.LocalTypeMismatch, plan.func_id, -1, -1, null, slot.origin, "parameter local §{idx} has type §{got}, expected §{want}"(idx: i, got: stack_plan.wasm_val_ty_name(slot.wasm_ty), want: stack_plan.wasm_val_ty_name(plan.param_tys[i]))))
+            }
+        }
+        elif slot.role ≡ stack_plan.LocalRole.Param {
+            errors.append(make_error(StackVerifyErrorKind.InvalidLocal, plan.func_id, -1, -1, null, slot.origin, "non-parameter local §{idx} cannot have role `param`"(idx: i)))
+        }
+    }
+}
+
+fn check_loop_dispatch(stack_plan.FuncStackPlan plan, ir.Origin orig, mut list<StackVerifyError> errors) → void {
+    let stack_plan.DispatchPlan dp ← plan.dispatch
+    let signed ∪ none state_idx ← dp.state_local
+
+    if state_idx ⊨ none or state_idx ≺ 0 or state_idx ≽ plan.locals.length() {
+        errors.append(make_error(StackVerifyErrorKind.DispatchMismatch, plan.func_id, -1, -1, null, orig, "loop-br-table dispatch requires an in-bounds state_local"))
+    }
+    elif plan.locals[state_idx].wasm_ty ≢ stack_plan.WasmValTy.I32 or plan.locals[state_idx].role ≢ stack_plan.LocalRole.DispatchState {
+        errors.append(make_error(StackVerifyErrorKind.DispatchMismatch, plan.func_id, -1, -1, null, plan.locals[state_idx].origin, "dispatch state local § must be an i32 dispatch-state slot"(state_idx)))
+    }
+
+    let signed ∪ none loop_id ← dp.loop_region_id
+
+    if loop_id ⊨ none or loop_id ≺ 0 or loop_id ≽ plan.regions.length() or plan.regions[loop_id].kind ≢ stack_plan.RegionKind.Loop {
+        errors.append(make_error(StackVerifyErrorKind.DispatchMismatch, plan.func_id, -1, -1, null, orig, "loop-br-table dispatch loop_region_id must reference a loop region"))
+    }
+
+    let signed ∪ none inv_id ← dp.invalid_region_id
+
+    if inv_id ⊨ none or inv_id ≺ 0 or inv_id ≽ plan.regions.length() or plan.regions[inv_id].kind ≢ stack_plan.RegionKind.Block {
+        errors.append(make_error(StackVerifyErrorKind.DispatchMismatch, plan.func_id, -1, -1, null, orig, "loop-br-table dispatch invalid_region_id must reference a block region"))
+    }
+
+    if dp.default_label ⊨ none or dp.table_labels.length() ≢ dp.entries.length() {
+        errors.append(make_error(StackVerifyErrorKind.DispatchMismatch, plan.func_id, -1, -1, null, orig, "loop-br-table dispatch requires default_label and matching table_labels/entries lengths"))
+    }
+}
+
+fn check_dispatch_header(stack_plan.FuncStackPlan plan, mut list<StackVerifyError> errors) → void {
+    let ir.Origin orig ← ir.origin(plan.func_id, -1, -1, 0)
+    let stack_plan.DispatchPlan dp ← plan.dispatch
+
+    match dp.kind {
+        case stack_plan.DispatchKind.Direct {
+            if dp.state_local ⊭ none or dp.loop_region_id ⊭ none or dp.invalid_region_id ⊭ none or ¬ dp.table_labels.is_empty() or dp.default_label ⊭ none {
+                errors.append(make_error(StackVerifyErrorKind.DispatchMismatch, plan.func_id, -1, -1, null, orig, "direct dispatch must not set loop/br_table fields"))
+            }
+        }
+        case stack_plan.DispatchKind.LoopBrTable then check_loop_dispatch(plan, orig, mut errors)
+    }
+}
+
+fn check_region_else_pc(signed func_id, stack_plan.RegionDesc reg, ir.Origin fallback, mut list<StackVerifyError> errors) → void {
+    let signed ∪ none ep ← reg.else_pc
+
+    if ep ⊨ none then return
+
+    if reg.kind ≢ stack_plan.RegionKind.If {
+        errors.append(make_error(StackVerifyErrorKind.RegionMismatch, func_id, -1, ep, null, fallback, "non-if region §{id} cannot declare else_pc §{ep}"(id: reg.id, ep: ep)))
+    }
+    elif ep ≼ reg.entry_pc or ep ≽ reg.exit_pc {
+        errors.append(make_error(StackVerifyErrorKind.RegionMismatch, func_id, -1, ep, null, fallback, "region §{id} else_pc §{ep} outside (entry=§{entry}, exit=§{exit})"(id: reg.id, ep: ep, entry: reg.entry_pc, exit: reg.exit_pc)))
+    }
+}
+
+fn check_region_table(stack_plan.FuncStackPlan plan, mut list<StackVerifyError> errors) → void {
+    let signed inst_count ← plan.insts.length()
+    let ir.Origin fallback ← ir.origin(plan.func_id, -1, -1, 0)
+
+    for from plan.regions at [i] let reg {
+        if reg.id ≢ i {
+            errors.append(make_error(StackVerifyErrorKind.RegionMismatch, plan.func_id, -1, reg.entry_pc, null, fallback, "region at index §{idx} declares id §{got}"(idx: i, got: reg.id)))
+        }
+
+        if reg.entry_pc ≺ 0 or reg.entry_pc ≽ inst_count or reg.exit_pc ≺ reg.entry_pc or reg.exit_pc ≽ inst_count {
+            errors.append(make_error(StackVerifyErrorKind.RegionMismatch, plan.func_id, -1, reg.entry_pc, null, fallback, "region §{id} has invalid PC span [§{entry}..§{exit}]"(id: reg.id, entry: reg.entry_pc, exit: reg.exit_pc)))
+        }
+
+        check_region_else_pc(plan.func_id, reg, fallback, mut errors)
+    }
+}
+
+fn check_local_access(mut SimState st, stack_plan.StackInst si, signed index, stack_plan.WasmValTy ty, bool is_set) → void {
+    let signed local_count ← st.plan.locals.length()
+
+    if index ≺ 0 or index ≽ local_count {
+        inst_error(mut st, StackVerifyErrorKind.InvalidLocal, si, "local index §{idx} out of bounds (count=§{cnt})"(idx: index, cnt: local_count))
+
+        if is_set {
+            pop_expected(mut st, si, ty)
+        }
+        else {
+            push_ty(mut st, ty)
+        }
+
+        return
+    }
+
+    let stack_plan.LocalSlot slot ← st.plan.locals[index]
+
+    if slot.wasm_ty ≢ ty {
+        inst_error(mut st, StackVerifyErrorKind.LocalTypeMismatch, si, "local §{idx} has type §{want}, instruction declares §{got}"(idx: index, want: stack_plan.wasm_val_ty_name(slot.wasm_ty), got: stack_plan.wasm_val_ty_name(ty)))
+    }
+
+    if is_set {
+        check_effect(mut st, si, [ty], empty, false)
+        pop_expected(mut st, si, ty)
+    }
+    else {
+        check_effect(mut st, si, empty, [ty], false)
+        push_ty(mut st, ty)
+    }
+}
+
+fn check_convert_widths(ir.ConvertOp op, ir.ScalarTy src_ty, ir.ScalarTy dst_ty) → bool {
+    let signed src_bits ← ir.scalar_ty_bits(src_ty)
+    let signed dst_bits ← ir.scalar_ty_bits(dst_ty)
+
+    match op {
+        case ir.ConvertOp.SExt then return src_bits ≺ dst_bits
+        case ir.ConvertOp.ZExt then return src_bits ≺ dst_bits
+        case ir.ConvertOp.Trunc then return src_bits ≻ dst_bits
+    }
+}
+
+fn check_source_matches_wasm(mut SimState st, stack_plan.StackInst si, ir.ScalarTy source_ty, stack_plan.WasmValTy wasm_ty, string role) → void {
+    let stack_plan.WasmValTy ∪ none expected ← lowered_ty_opt(source_ty, st.profile)
+
+    let string target_id ← st.profile.id
+
+    if expected ⊨ none {
+        inst_error(mut st, StackVerifyErrorKind.UnsupportedOp, si, "§{role} type `§{ty}` unsupported by target `§{target}`"(role: role, ty: ir.scalar_ty_name(source_ty), target: target_id))
+    }
+    elif expected ≢ wasm_ty {
+        inst_error(mut st, StackVerifyErrorKind.StackTypeMismatch, si, "§{role} wasm type §{got} does not match source type §{src}"(role: role, got: stack_plan.wasm_val_ty_name(wasm_ty), src: ir.scalar_ty_name(source_ty)))
+    }
+}
+
+fn sim_region_open(mut SimState st, stack_plan.StackInst si, signed rid, stack_plan.RegionKind kind, list<stack_plan.WasmValTy> param_tys, list<stack_plan.WasmValTy> result_tys) → void {
+    let bool is_if ← kind ≡ stack_plan.RegionKind.If
+    mut list<stack_plan.WasmValTy> popped ← copy param_tys
+
+    if is_if {
+        popped.append(stack_plan.WasmValTy.I32)
+    }
+
+    check_effect(mut st, si, popped, param_tys, false)
+
+    if rid ≺ 0 or rid ≽ st.plan.regions.length() {
+        inst_error(mut st, StackVerifyErrorKind.RegionMismatch, si, "region id § out of bounds"(rid))
+    }
+    elif st.opened_regions[rid] {
+        inst_error(mut st, StackVerifyErrorKind.RegionMismatch, si, "region § opened more than once"(rid))
+    }
+    else {
+        let stack_plan.RegionDesc reg ← st.plan.regions[rid]
+        check_region_desc_open(mut st, si, reg, kind, param_tys, result_tys)
+        st.opened_regions[rid] ← true
+    }
+
+    if is_if {
+        pop_expected(mut st, si, stack_plan.WasmValTy.I32)
+    }
+
+    pop_types(mut st, si, param_tys)
+    let signed base ← st.val_stack.length()
+    let list<stack_plan.WasmValTy> f_params ← copy param_tys
+    let list<stack_plan.WasmValTy> f_results ← copy result_tys
+    st.frames.append(CtrlFrame { region_id ← rid, kind ← kind, param_tys ← f_params, result_tys ← f_results, base_height ← base, unreachable ← false, seen_else ← false })
+    push_types(mut st, param_tys)
+}
+
+fn check_region_desc_open(mut SimState st, stack_plan.StackInst si, stack_plan.RegionDesc reg, stack_plan.RegionKind kind, list<stack_plan.WasmValTy> param_tys, list<stack_plan.WasmValTy> result_tys) → void {
+    if reg.kind ≢ kind {
+        inst_error(mut st, StackVerifyErrorKind.RegionMismatch, si, "region §{id} descriptor kind `§{got}` does not match op `§{want}`"(id: reg.id, got: stack_plan.region_kind_name(reg.kind), want: stack_plan.region_kind_name(kind)))
+    }
+
+    if reg.entry_pc ≢ si.pc {
+        inst_error(mut st, StackVerifyErrorKind.RegionMismatch, si, "region §{id} entry_pc §{got} does not match pc §{want}"(id: reg.id, got: reg.entry_pc, want: si.pc))
+    }
+
+    let signed expected_depth ← explicit_frame_count(st)
+
+    if reg.depth ≢ expected_depth {
+        inst_error(mut st, StackVerifyErrorKind.RegionMismatch, si, "region §{id} depth §{got} does not match active depth §{want}"(id: reg.id, got: reg.depth, want: expected_depth))
+    }
+
+    let CtrlFrame parent ← current_frame(st)
+
+    if parent.region_id ≺ 0 {
+        if reg.parent_id ⊭ none {
+            inst_error(mut st, StackVerifyErrorKind.RegionMismatch, si, "top-level region §{id} must have null parent_id"(id: reg.id))
+        }
+    }
+    elif reg.parent_id ⊨ none or reg.parent_id ≢ parent.region_id {
+        inst_error(mut st, StackVerifyErrorKind.RegionMismatch, si, "region §{id} parent_id does not match enclosing region §{want}"(id: reg.id, want: parent.region_id))
+    }
+
+    if reg.param_tys ≢ param_tys or reg.result_tys ≢ result_tys {
+        inst_error(mut st, StackVerifyErrorKind.JoinSignatureMismatch, si, "region §{id} signature (§{gp})->(§{gr}) does not match op (§{op})->(§{or})"(id: reg.id, gp: ty_sig(reg.param_tys), gr: ty_sig(reg.result_tys), op: ty_sig(param_tys), or: ty_sig(result_tys)))
+    }
+}
+
+fn sim_else(mut SimState st, stack_plan.StackInst si, signed rid) → void {
+    let signed top ← st.frames.length() - 1
+    let CtrlFrame frame ← st.frames[top]
+
+    if frame.region_id ≺ 0 or frame.kind ≢ stack_plan.RegionKind.If or frame.region_id ≢ rid {
+        inst_error(mut st, StackVerifyErrorKind.RegionMismatch, si, "else does not match active if region §"(rid))
+        return
+    }
+
+    if frame.seen_else {
+        inst_error(mut st, StackVerifyErrorKind.RegionMismatch, si, "duplicate else for if region §"(rid))
+        return
+    }
+
+    if rid ≽ 0 and rid ≺ st.plan.regions.length() {
+        let signed ∪ none ep ← st.plan.regions[rid].else_pc
+
+        if ep ⊨ none or ep ≢ si.pc {
+            inst_error(mut st, StackVerifyErrorKind.RegionMismatch, si, "region §{id} else_pc does not match pc §{pc}"(id: rid, pc: si.pc))
+        }
+    }
+
+    check_effect(mut st, si, frame.result_tys, frame.param_tys, false)
+    pop_types(mut st, si, frame.result_tys)
+    check_frame_height_exact(mut st, si, frame, "else")
+    st.frames[top].unreachable ← false
+    st.frames[top].seen_else ← true
+    push_types(mut st, frame.param_tys)
+}
+
+fn check_region_end_rules(mut SimState st, stack_plan.StackInst si, CtrlFrame frame, signed rid) → void {
+    if rid ≽ 0 and rid ≺ st.plan.regions.length() {
+        let stack_plan.RegionDesc reg ← st.plan.regions[rid]
+
+        if reg.exit_pc ≢ si.pc {
+            inst_error(mut st, StackVerifyErrorKind.RegionMismatch, si, "region §{id} exit_pc §{got} does not match pc §{want}"(id: rid, got: reg.exit_pc, want: si.pc))
+        }
+
+        if frame.kind ≡ stack_plan.RegionKind.If {
+            if ¬ frame.seen_else and reg.else_pc ⊭ none {
+                inst_error(mut st, StackVerifyErrorKind.RegionMismatch, si, "if region §{id} declares else_pc but no else instruction was executed"(id: rid))
+            }
+        }
+    }
+
+    if frame.kind ≡ stack_plan.RegionKind.If and ¬ frame.seen_else and frame.param_tys ≢ frame.result_tys {
+        inst_error(mut st, StackVerifyErrorKind.JoinSignatureMismatch, si, "single-arm if region §{id} requires param_tys (§{p}) ≡ result_tys (§{r})"(id: rid, p: ty_sig(frame.param_tys), r: ty_sig(frame.result_tys)))
+    }
+}
+
+fn sim_end(mut SimState st, stack_plan.StackInst si, signed rid) → void {
+    let CtrlFrame frame ← current_frame(st)
+
+    if frame.region_id ≺ 0 or frame.region_id ≢ rid {
+        inst_error(mut st, StackVerifyErrorKind.RegionMismatch, si, "end does not match active region §"(rid))
+        return
+    }
+
+    check_effect(mut st, si, empty, empty, false)
+    check_region_end_rules(mut st, si, frame, rid)
+    pop_types(mut st, si, frame.result_tys)
+    check_frame_height_exact(mut st, si, frame, "end")
+
+    if rid ≽ 0 and rid ≺ st.closed_regions.length() {
+        st.closed_regions[rid] ← true
+    }
+
+    let _ ? ← st.frames.remove_last()
+    push_types(mut st, frame.result_tys)
+}
+
+fn sim_br(mut SimState st, stack_plan.StackInst si, signed depth) → void {
+    let CtrlFrame ∪ none target ← target_frame_at(st, depth)
+
+    let signed max_depth ← explicit_frame_count(st)
+
+    if target ⊨ none {
+        inst_error(mut st, StackVerifyErrorKind.LabelDepthOutOfBounds, si, "br depth §{depth} out of bounds (active depth=§{max})"(depth: depth, max: max_depth))
+        mark_unreachable(mut st)
+        return
+    }
+
+    let list<stack_plan.WasmValTy> sig ← label_tys_of(target)
+    check_effect(mut st, si, sig, empty, true)
+    pop_types(mut st, si, sig)
+    mark_unreachable(mut st)
+}
+
+fn sim_br_table(mut SimState st, stack_plan.StackInst si, list<signed> labels, signed default_label) → void {
+    let CtrlFrame ∪ none def_target ← target_frame_at(st, default_label)
+
+    let signed max_depth ← explicit_frame_count(st)
+
+    if def_target ⊨ none {
+        inst_error(mut st, StackVerifyErrorKind.LabelDepthOutOfBounds, si, "br_table default label §{lbl} out of bounds (active depth=§{max})"(lbl: default_label, max: max_depth))
+        pop_expected(mut st, si, stack_plan.WasmValTy.I32)
+        mark_unreachable(mut st)
+        return
+    }
+
+    let list<stack_plan.WasmValTy> expected_sig ← label_tys_of(def_target)
+
+    for from labels at [i] let lbl {
+        let CtrlFrame ∪ none target ← target_frame_at(st, lbl)
+
+        if target ⊨ none {
+            inst_error(mut st, StackVerifyErrorKind.LabelDepthOutOfBounds, si, "br_table target[§{idx}] label §{lbl} out of bounds (active depth=§{max})"(idx: i, lbl: lbl, max: max_depth))
+        }
+        elif label_tys_of(target) ≢ expected_sig {
+            inst_error(mut st, StackVerifyErrorKind.JoinSignatureMismatch, si, "br_table target[§{idx}] label §{lbl} signature (§{got}) mismatches default (§{want})"(idx: i, lbl: lbl, got: ty_sig(label_tys_of(target)), want: ty_sig(expected_sig)))
+        }
+    }
+
+    let list<stack_plan.WasmValTy> popped ← append_ty(expected_sig, stack_plan.WasmValTy.I32)
+    check_effect(mut st, si, popped, empty, true)
+    pop_expected(mut st, si, stack_plan.WasmValTy.I32)
+    pop_types(mut st, si, expected_sig)
+    mark_unreachable(mut st)
+}
+
+fn sim_int_or_bit_bin(mut SimState st, stack_plan.StackInst si, stack_plan.WasmValTy wasm_ty, ir.ScalarTy source_ty) → void {
+    check_source_matches_wasm(mut st, si, source_ty, wasm_ty, "binary op")
+    check_effect(mut st, si, [wasm_ty, wasm_ty], [wasm_ty], false)
+    pop_expected(mut st, si, wasm_ty)
+    pop_expected(mut st, si, wasm_ty)
+    push_ty(mut st, wasm_ty)
+}
+
+fn sim_inst_value(mut SimState st, stack_plan.StackInst si) → void {
+    match si.op {
+        case stack_plan.StackOp.ConstI32 let ?, source_ty {
+            if source_ty ≡ ir.ScalarTy.I64 {
+                inst_error(mut st, StackVerifyErrorKind.StackTypeMismatch, si, "const-i32 cannot carry source_ty i64")
+            }
+
+            check_effect(mut st, si, empty, [stack_plan.WasmValTy.I32], false)
+            push_ty(mut st, stack_plan.WasmValTy.I32)
+        }
+        case stack_plan.StackOp.ConstI64 let ? {
+            let string target_id ← st.profile.id
+
+            if ¬ profile.supports(st.profile, profile.Feature.Int64) {
+                inst_error(mut st, StackVerifyErrorKind.UnsupportedOp, si, "target `§` lacks int-64 support for const-i64"(target_id))
+            }
+
+            check_effect(mut st, si, empty, [stack_plan.WasmValTy.I64], false)
+            push_ty(mut st, stack_plan.WasmValTy.I64)
+        }
+        case stack_plan.StackOp.LocalGet let idx, ty then check_local_access(mut st, si, idx, ty, false)
+        case stack_plan.StackOp.LocalSet let idx, ty then check_local_access(mut st, si, idx, ty, true)
+        case stack_plan.StackOp.IntBin let op, wasm_ty, source_ty {
+            let string target_id ← st.profile.id
+
+            if ir.int_bin_is_div(op) and ¬ profile.supports(st.profile, profile.Feature.IntDiv) {
+                inst_error(mut st, StackVerifyErrorKind.UnsupportedOp, si, "target `§` lacks int-div support"(target_id))
+            }
+
+            sim_int_or_bit_bin(mut st, si, wasm_ty, source_ty)
+        }
+        case stack_plan.StackOp.BitBin let ?, wasm_ty, source_ty then sim_int_or_bit_bin(mut st, si, wasm_ty, source_ty)
+        case stack_plan.StackOp.Cmp let ?, operand_ty, source_ty {
+            check_source_matches_wasm(mut st, si, source_ty, operand_ty, "cmp operand")
+            check_effect(mut st, si, [operand_ty, operand_ty], [stack_plan.WasmValTy.I32], false)
+            pop_expected(mut st, si, operand_ty)
+            pop_expected(mut st, si, operand_ty)
+            push_ty(mut st, stack_plan.WasmValTy.I32)
+        }
+        case stack_plan.StackOp.Select let ty {
+            let string target_id ← st.profile.id
+
+            if ¬ st.profile.has_select {
+                inst_error(mut st, StackVerifyErrorKind.UnsupportedOp, si, "target `§` does not support select"(target_id))
+            }
+
+            check_effect(mut st, si, [ty, ty, stack_plan.WasmValTy.I32], [ty], false)
+            pop_expected(mut st, si, stack_plan.WasmValTy.I32)
+            pop_expected(mut st, si, ty)
+            pop_expected(mut st, si, ty)
+            push_ty(mut st, ty)
+        }
+        case stack_plan.StackOp.Convert let op, src_ty, dst_ty, src_wasm_ty, dst_wasm_ty {
+            check_source_matches_wasm(mut st, si, src_ty, src_wasm_ty, "convert source")
+            check_source_matches_wasm(mut st, si, dst_ty, dst_wasm_ty, "convert dest")
+
+            if ¬ check_convert_widths(op, src_ty, dst_ty) {
+                inst_error(mut st, StackVerifyErrorKind.StackTypeMismatch, si, "invalid convert width transition §{src} -> §{dst}"(src: ir.scalar_ty_name(src_ty), dst: ir.scalar_ty_name(dst_ty)))
+            }
+
+            check_effect(mut st, si, [src_wasm_ty], [dst_wasm_ty], false)
+            pop_expected(mut st, si, src_wasm_ty)
+            push_ty(mut st, dst_wasm_ty)
+        }
+        case _ {}
+    }
+}
+
+fn sim_inst(mut SimState st, stack_plan.StackInst si) → void {
+    match si.op {
+        case stack_plan.StackOp.BlockEnter let rid, ptys, rtys then sim_region_open(mut st, si, rid, stack_plan.RegionKind.Block, ptys, rtys)
+        case stack_plan.StackOp.LoopEnter let rid, ptys, rtys then sim_region_open(mut st, si, rid, stack_plan.RegionKind.Loop, ptys, rtys)
+        case stack_plan.StackOp.IfEnter let rid, ptys, rtys then sim_region_open(mut st, si, rid, stack_plan.RegionKind.If, ptys, rtys)
+        case stack_plan.StackOp.Else let rid then sim_else(mut st, si, rid)
+        case stack_plan.StackOp.End let rid then sim_end(mut st, si, rid)
+        case stack_plan.StackOp.Br let depth then sim_br(mut st, si, depth)
+        case stack_plan.StackOp.BrTable let labels, def_lbl then sim_br_table(mut st, si, labels, def_lbl)
+        case stack_plan.StackOp.Return let arity {
+            let list<stack_plan.WasmValTy> ret_tys ← copy st.plan.result_tys
+            let signed want_arity ← ret_tys.length()
+
+            if arity ≢ want_arity {
+                inst_error(mut st, StackVerifyErrorKind.JoinSignatureMismatch, si, "return arity §{got} does not match function result arity §{want}"(got: arity, want: want_arity))
+            }
+
+            check_effect(mut st, si, ret_tys, empty, true)
+            pop_types(mut st, si, ret_tys)
+            mark_unreachable(mut st)
+        }
+        case stack_plan.StackOp.Trap let ?, ? {
+            check_effect(mut st, si, empty, empty, true)
+            mark_unreachable(mut st)
+        }
+        case stack_plan.StackOp.Unreachable {
+            check_effect(mut st, si, empty, empty, true)
+            mark_unreachable(mut st)
+        }
+        case _ then sim_inst_value(mut st, si)
+    }
+}
+
+fn check_final_state(mut SimState st) → void {
+    let ir.Origin orig ← ir.origin(st.plan.func_id, -1, -1, 0)
+
+    if st.frames.length() ≻ 1 {
+        st.errors.append(make_error(StackVerifyErrorKind.RegionMismatch, st.plan.func_id, -1, st.plan.insts.length(), null, orig, "unclosed control regions remaining at end of function: §"(explicit_frame_count(st))))
+    }
+
+    for exclusive st.opened_regions.length() let i {
+        let bool opened ← st.opened_regions[i]
+        let bool closed ← st.closed_regions[i]
+
+        if ¬ opened or ¬ closed {
+            st.errors.append(make_error(StackVerifyErrorKind.RegionMismatch, st.plan.func_id, -1, st.plan.regions[i].entry_pc, null, orig, "region §{id} lifecycle incomplete (opened=§{o}, closed=§{c})"(id: i, o: opened, c: closed)))
+        }
+    }
+
+    if st.frames.length() ≡ 1 {
+        let CtrlFrame root ← st.frames[0]
+        let stack_plan.StackInst end_si ← stack_plan.StackInst { pc ← st.plan.insts.length(), source_inst_id ← null, block_id ← -1, op ← variant stack_plan.StackOp.Unreachable, effect ← stack_plan.StackEffect { popped ← empty, pushed ← empty, delta ← 0, polymorphic ← false }, origin ← orig }
+        pop_types(mut st, end_si, root.result_tys)
+
+        if st.val_stack.length() ≢ 0 {
+            st.errors.append(make_error(StackVerifyErrorKind.StackHeightMismatch, st.plan.func_id, -1, st.plan.insts.length(), null, orig, "function exit leaves § unexpected operand(s) on stack"(st.val_stack.length())))
+        }
+    }
+
+    if st.max_height ≢ st.plan.max_stack_height {
+        st.errors.append(make_error(StackVerifyErrorKind.StackHeightMismatch, st.plan.func_id, -1, -1, null, orig, "max_stack_height §{got} does not match observed peak height §{want}"(got: st.plan.max_stack_height, want: st.max_height)))
+    }
+}
+
+fn simulate_plan(stack_plan.FuncStackPlan plan, profile.TargetProfile p, mut list<StackVerifyError> errors) → void {
+    mut list<bool> opened ← empty
+    mut list<bool> closed ← empty
+
+    for exclusive plan.regions.length() {
+        opened.append(false)
+        closed.append(false)
+    }
+
+    let list<stack_plan.WasmValTy> root_rets ← copy plan.result_tys
+    let list<CtrlFrame> frames ← [CtrlFrame { region_id ← -1, kind ← stack_plan.RegionKind.Block, param_tys ← empty, result_tys ← root_rets, base_height ← 0, unreachable ← false, seen_else ← false }]
+    mut _ st ← SimState { plan ← plan, profile ← p, frames ← frames, opened_regions ← opened, closed_regions ← closed }
+
+    for from plan.insts at [i] let si {
+        if si.pc ≢ i {
+            inst_error(mut st, StackVerifyErrorKind.RegionMismatch, si, "instruction pc §{got} does not match index §{want}"(got: si.pc, want: i))
+        }
+
+        sim_inst(mut st, si)
+    }
+
+    check_final_state(mut st)
+    errors.extend(st.errors)
+}
+
+fn seed_local_token(signed idx, mut map<signed, string> env) → void {
+    if ¬ env.has(idx) {
+        env[idx] ← "L§"(idx)
+    }
+}
+
+fn sim_transfer_inst(stack_plan.StackInst si, list<stack_plan.LocalSlot> locals, profile.TargetProfile p, mut map<signed, string> env, mut list<string> stack, mut list<StackVerifyError> errors) → void {
+    match si.op {
+        case stack_plan.StackOp.LocalGet let idx, ty {
+            if idx ≺ 0 or idx ≽ locals.length() {
+                errors.append(make_error(StackVerifyErrorKind.InvalidLocal, -1, si.block_id, si.pc, si.source_inst_id, si.origin, "copy transfer local-get index § out of bounds"(idx)))
+                return
+            }
+
+            if locals[idx].wasm_ty ≢ ty or ¬ profile.is_stack(p) {
+                errors.append(make_error(StackVerifyErrorKind.LocalTypeMismatch, -1, si.block_id, si.pc, si.source_inst_id, si.origin, "copy transfer local-get § type mismatch"(idx)))
+            }
+
+            seed_local_token(idx, mut env)
+            stack.append(env[idx])
+        }
+        case stack_plan.StackOp.LocalSet let idx, ty {
+            if idx ≺ 0 or idx ≽ locals.length() {
+                errors.append(make_error(StackVerifyErrorKind.InvalidLocal, -1, si.block_id, si.pc, si.source_inst_id, si.origin, "copy transfer local-set index § out of bounds"(idx)))
+                return
+            }
+
+            if locals[idx].wasm_ty ≢ ty {
+                errors.append(make_error(StackVerifyErrorKind.LocalTypeMismatch, -1, si.block_id, si.pc, si.source_inst_id, si.origin, "copy transfer local-set § type mismatch"(idx)))
+            }
+
+            if stack.is_empty() {
+                errors.append(make_error(StackVerifyErrorKind.StackUnderflow, -1, si.block_id, si.pc, si.source_inst_id, si.origin, "copy transfer local-set § underflowed operand stack"(idx)))
+                return
+            }
+
+            let string val ← stack[stack.length() - 1]
+            let _ ? ← stack.remove_last()
+            env[idx] ← val
+        }
+        case _ then errors.append(make_error(StackVerifyErrorKind.CorruptedCopyTransfer, -1, si.block_id, si.pc, si.source_inst_id, si.origin, "unexpected non-local instruction inside copy transfer sequence"))
+    }
+}
+
+fn check_transfer_location(copies.Location loc, string role, ir.Origin orig, list<stack_plan.LocalSlot> locals, profile.TargetProfile p, mut list<StackVerifyError> errors) → void {
+    if ¬ copies.location_valid_for_profile(p, loc) {
+        errors.append(make_error(StackVerifyErrorKind.InvalidLocal, -1, orig.lir_block, -1, null, orig, "copy §{role} location incompatible with stack profile `§{target}`"(role: role, target: p.id)))
+        return
+    }
+
+    if loc.index ≺ 0 or loc.index ≽ locals.length() {
+        errors.append(make_error(StackVerifyErrorKind.InvalidLocal, -1, orig.lir_block, -1, null, orig, "copy §{role} local index §{idx} out of bounds"(role: role, idx: loc.index)))
+        return
+    }
+
+    let stack_plan.WasmValTy ∪ none want ← lowered_ty_opt(loc.ty, p)
+
+    if want ⊨ none or locals[loc.index].wasm_ty ≢ want {
+        errors.append(make_error(StackVerifyErrorKind.LocalTypeMismatch, -1, orig.lir_block, -1, null, orig, "copy §{role} local §{idx} type §{ty} does not match slot type §{slot}"(role: role, idx: loc.index, ty: ir.scalar_ty_name(loc.ty), slot: stack_plan.wasm_val_ty_name(locals[loc.index].wasm_ty))))
+    }
+}
+
+fn check_transfer_specs(list<copies.ParallelCopy> transfers, list<stack_plan.LocalSlot> locals, profile.TargetProfile p, mut map<signed, string> env, mut list<StackVerifyError> errors) → void {
+    mut map<signed, bool> seen_dst ← empty
+
+    for from transfers let t {
+        check_transfer_location(t.src, "source", t.origin, locals, p, mut errors)
+        check_transfer_location(t.dst, "destination", t.origin, locals, p, mut errors)
+
+        if t.src.ty ≢ t.dst.ty {
+            errors.append(make_error(StackVerifyErrorKind.LocalTypeMismatch, -1, t.origin.lir_block, -1, null, t.origin, "parallel copy width mismatch §{src} -> §{dst}"(src: ir.scalar_ty_name(t.src.ty), dst: ir.scalar_ty_name(t.dst.ty))))
+        }
+
+        if seen_dst.has(t.dst.index) {
+            errors.append(make_error(StackVerifyErrorKind.CorruptedCopyTransfer, -1, t.origin.lir_block, -1, null, t.origin, "duplicate destination local § in parallel copy"(t.dst.index)))
+        }
+        else {
+            seen_dst[t.dst.index] ← true
+        }
+
+        seed_local_token(t.src.index, mut env)
+        seed_local_token(t.dst.index, mut env)
+    }
+}
+
+@ public
+fn verify_parallel_local_copies(copies.EdgeCopyPlan copy_plan, list<copies.ParallelCopy> transfers, profile.TargetProfile p) → list<StackVerifyError> {
+    mut list<StackVerifyError> errors ← empty
+    let ir.Origin orig ← ir.origin(-1, copy_plan.target_block, -1, 0)
+
+    for from profile.validate_profile(p) let pe {
+        errors.append(make_error(StackVerifyErrorKind.InvalidProfile, -1, copy_plan.target_block, -1, null, orig, profile.format_profile_error(pe)))
+    }
+
+    if ¬ profile.is_stack(p) {
+        errors.append(make_error(StackVerifyErrorKind.NonStackProfile, -1, copy_plan.target_block, -1, null, orig, "parallel local copy verification requires a stack profile"))
+    }
+
+    for from copies.verify_edge_copy_plan(copy_plan, transfers, p) let ce {
+        let StackVerifyErrorKind kind ← when ce.kind ≡ copies.CopyErrorKind.WidthMismatch then StackVerifyErrorKind.LocalTypeMismatch else StackVerifyErrorKind.CorruptedCopyTransfer
+        errors.append(make_error(kind, ce.origin.lir_func, ce.origin.lir_block, -1, null, ce.origin, copies.format_copy_error(ce)))
+    }
+
+    return errors
+}
+
+@ public
+fn verify_stack_local_swap(list<stack_plan.StackInst> transfer_insts, list<copies.ParallelCopy> transfers, list<stack_plan.LocalSlot> locals, profile.TargetProfile p) → list<StackVerifyError> {
+    mut list<StackVerifyError> errors ← empty
+    mut map<signed, string> env ← empty
+    mut list<string> stack ← empty
+    check_transfer_specs(transfers, locals, p, mut env, mut errors)
+
+    for from transfer_insts let si {
+        sim_transfer_inst(si, locals, p, mut env, mut stack, mut errors)
+    }
+
+    if ¬ stack.is_empty() {
+        let stack_plan.StackInst last_si ← transfer_insts[transfer_insts.length() - 1]
+        errors.append(make_error(StackVerifyErrorKind.StackHeightMismatch, -1, last_si.block_id, last_si.pc, last_si.source_inst_id, last_si.origin, "copy transfer leaves § value(s) on operand stack"(stack.length())))
+    }
+
+    for from transfers let t {
+        let string want ← "L§"(t.src.index)
+        let string got ← env.get(t.dst.index) ⁇ ""
+
+        if got ≢ want {
+            errors.append(make_error(StackVerifyErrorKind.CorruptedCopyTransfer, t.origin.lir_func, t.origin.lir_block, -1, null, t.origin, "corrupted parallel copy: local §{dst} holds `§{got}` instead of initial `§{want}`"(dst: t.dst.index, got: got, want: want)))
+        }
+    }
+
+    return errors
+}
+
+fn find_block_for_dispatch_idx(stack_plan.DispatchPlan dp, signed dispatch_idx) → signed ∪ none {
+    for from dp.entries let e {
+        if e.dispatch_index ≡ dispatch_idx then return e.block_id
+    }
+
+    return null
+}
+
+fn is_local_transfer_op(stack_plan.StackInst si, signed block_id) → bool {
+    if si.block_id ≢ block_id or si.source_inst_id ⊭ none {
+        return false
+    }
+
+    match si.op {
+        case stack_plan.StackOp.LocalGet let ?, ? then return true
+        case stack_plan.StackOp.LocalSet let ?, ? then return true
+        case _ then return false
+    }
+}
+
+fn collect_edge_transfer_slice(list<stack_plan.StackInst> insts, signed end_exclusive, signed block_id) → list<stack_plan.StackInst> {
+    mut signed start ← end_exclusive
+
+    for ∞ while start ≻ 0 and is_local_transfer_op(insts[start - 1], block_id) {
+        start ↓
+    }
+
+    mut list<stack_plan.StackInst> out ← empty
+
+    for range start ‥ end_exclusive let i {
+        out.append(insts[i])
+    }
+
+    return out
+}
+
+fn build_val_slot_map(list<stack_plan.LocalSlot> locals) → map<signed, stack_plan.LocalSlot> {
+    mut map<signed, stack_plan.LocalSlot> out ← empty
+
+    for from locals let slot {
+        if slot.ssa_val ⊭ none {
+            out[slot.ssa_val] ← slot
+        }
+    }
+
+    return out
+}
+
+fn build_edge_transfers(ir.Edge edge, ir.Block target_b, map<signed, stack_plan.LocalSlot> val_slots, ir.Origin orig) → list<copies.ParallelCopy> ∪ none {
+    let list<signed> args ← edge.args
+    let list<ir.BlockParam> params ← target_b.params
+
+    if args.length() ≢ params.length() then return null
+
+    mut list<copies.ParallelCopy> out ← empty
+
+    for from args with params let arg with param {
+        let stack_plan.LocalSlot ∪ none src_slot ← val_slots.get(arg)
+        let stack_plan.LocalSlot ∪ none dst_slot ← val_slots.get(param.val)
+
+        if src_slot ⊨ none or dst_slot ⊨ none {
+            return null
+        }
+
+        let copies.Location src_loc ← copies.Location { kind ← copies.LocationKind.WasmLocal, index ← src_slot.index, ty ← src_slot.source_ty }
+        let copies.Location dst_loc ← copies.Location { kind ← copies.LocationKind.WasmLocal, index ← dst_slot.index, ty ← dst_slot.source_ty }
+        out.append(copies.ParallelCopy { src ← src_loc, dst ← dst_loc, origin ← orig })
+    }
+
+    return out
+}
+
+fn pick_edge_for_dispatch(ir.Block b, signed target_block, signed arm_index) → ir.Edge ∪ none {
+    match b.term {
+        case ir.Term.Jump let edge {
+            if edge.target ≡ target_block then return edge
+
+            return null
+        }
+        case ir.Term.Branch let ?, then_edge, else_edge {
+            let ir.Edge candidate ← when arm_index ≡ 0 then then_edge else else_edge
+
+            if candidate.target ≡ target_block then return candidate
+
+            return null
+        }
+        case _ then return null
+    }
+}
+
+fn is_dispatch_jump_triple(stack_plan.FuncStackPlan plan, signed i, signed state_idx) → signed ∪ none {
+    if i ≺ 2 then return null
+
+    let stack_plan.StackInst c_si ← plan.insts[i - 2]
+    let stack_plan.StackInst s_si ← plan.insts[i - 1]
+    let stack_plan.StackInst b_si ← plan.insts[i]
+
+    if c_si.source_inst_id ⊭ none or s_si.source_inst_id ⊭ none or b_si.source_inst_id ⊭ none {
+        return null
+    }
+
+    if c_si.block_id ≢ s_si.block_id or s_si.block_id ≢ b_si.block_id {
+        return null
+    }
+
+    match c_si.op {
+        case stack_plan.StackOp.ConstI32 let next_idx, ? {
+            match s_si.op {
+                case stack_plan.StackOp.LocalSet let idx, ? {
+                    if idx ≢ state_idx then return null
+
+                    match b_si.op {
+                        case stack_plan.StackOp.Br let ? then return next_idx
+                        case _ then return null
+                    }
+                }
+                case _ then return null
+            }
+        }
+        case _ then return null
+    }
+}
+
+fn verify_single_edge_transfer(stack_plan.FuncStackPlan plan, ir.Func current, profile.TargetProfile p, map<signed, stack_plan.LocalSlot> val_slots, signed br_pc, signed next_idx, signed arm_index, mut list<StackVerifyError> errors) → void {
+    let stack_plan.StackInst br_si ← plan.insts[br_pc]
+    let signed ∪ none target_bid ← find_block_for_dispatch_idx(plan.dispatch, next_idx)
+    let ir.Block ∪ none from_b ← ir.find_block(current, br_si.block_id)
+
+    if target_bid ⊨ none or from_b ⊨ none {
+        errors.append(make_error(StackVerifyErrorKind.CorruptedCopyTransfer, plan.func_id, br_si.block_id, br_pc, br_si.source_inst_id, br_si.origin, "edge transfer targets unknown dispatch index §"(next_idx)))
+        return
+    }
+
+    let ir.Edge ∪ none edge ← pick_edge_for_dispatch(from_b, target_bid, arm_index)
+
+    if edge ⊨ none {
+        errors.append(make_error(StackVerifyErrorKind.CorruptedCopyTransfer, plan.func_id, br_si.block_id, br_pc, br_si.source_inst_id, br_si.origin, "edge transfer dispatch target bb§ does not match IR edge"(target_bid)))
+        return
+    }
+
+    let ir.Block ∪ none target_b ← ir.find_block(current, edge.target)
+
+    if target_b ⊨ none or target_b.params.is_empty() {
+        return
+    }
+
+    let list<copies.ParallelCopy> ∪ none transfers ← build_edge_transfers(edge, target_b, val_slots, br_si.origin)
+
+    if transfers ⊨ none {
+        errors.append(make_error(StackVerifyErrorKind.CorruptedCopyTransfer, plan.func_id, br_si.block_id, br_pc, br_si.source_inst_id, br_si.origin, "edge transfer arguments do not map to valid local slots for bb§"(target_bid)))
+        return
+    }
+
+    let list<stack_plan.StackInst> slice ← collect_edge_transfer_slice(plan.insts, br_pc - 2, br_si.block_id)
+
+    for from verify_stack_local_swap(slice, transfers, plan.locals, p) let err {
+        errors.append(StackVerifyError { func_id ← plan.func_id, pc ← when err.pc ≽ 0 then err.pc else br_pc } from err)
+    }
+}
+
+fn verify_cfg_edge_transfers(stack_plan.FuncStackPlan plan, ir.Func current, profile.TargetProfile p, mut list<StackVerifyError> errors) → void {
+    let signed ∪ none state_idx ← plan.dispatch.state_local
+
+    if plan.dispatch.kind ≢ stack_plan.DispatchKind.LoopBrTable or state_idx ⊨ none {
+        return
+    }
+
+    let map<signed, stack_plan.LocalSlot> val_slots ← build_val_slot_map(plan.locals)
+    mut map<signed, signed> arm_counts ← empty
+
+    for range 0 ‥ plan.insts.length() let i {
+        let signed ∪ none next_idx ← is_dispatch_jump_triple(plan, i, state_idx)
+
+        if next_idx ⊨ none then continue
+
+        let signed bid ← plan.insts[i].block_id
+        let signed arm_idx ← arm_counts.get(bid) ⁇ 0
+        arm_counts[bid] ← arm_idx + 1
+        verify_single_edge_transfer(plan, current, p, val_slots, i, next_idx, arm_idx, mut errors)
+    }
+}
+
+@ public
+fn verify_func_stack_plan(stack_plan.FuncStackPlan plan, ir.Func current, profile.TargetProfile p, signed profile_revision) → list<StackVerifyError> {
+    mut list<StackVerifyError> errors ← empty
+    check_profile_and_revision(plan, current, p, profile_revision, mut errors)
+    check_signature_against_ir(plan, current, p, mut errors)
+    check_locals(plan, p, mut errors)
+    check_dispatch_header(plan, mut errors)
+    check_region_table(plan, mut errors)
+    simulate_plan(plan, p, mut errors)
+    verify_cfg_edge_transfers(plan, current, p, mut errors)
+    return errors
+}
+
+fn check_module_exports(stack_plan.ModuleStackPlan plan, ir.Module current, mut list<StackVerifyError> errors) → void {
+    let ir.Origin orig ← ir.origin(-1, -1, -1, 0)
+    let list<stack_plan.ExportStackPlan> plan_exports ← plan.exports
+    let list<ir.ExportEntry> cur_exports ← current.exports
+
+    if plan_exports.length() ≢ cur_exports.length() {
+        errors.append(make_error(StackVerifyErrorKind.DispatchMismatch, -1, -1, -1, null, orig, "module export count §{got} does not match IR export count §{want}"(got: plan_exports.length(), want: cur_exports.length())))
+        return
+    }
+
+    mut map<string, bool> seen_names ← empty
+
+    for from plan_exports with cur_exports let ep with ce {
+        if seen_names.has(ep.name) {
+            errors.append(make_error(StackVerifyErrorKind.DispatchMismatch, ep.func_id, -1, -1, null, orig, "duplicate export name `§`"(ep.name)))
+        }
+        else {
+            seen_names[ep.name] ← true
+        }
+
+        if ep.name ≢ ce.name or ep.func_id ≢ ce.func_id or ep.func_plan_index ≺ 0 or ep.func_plan_index ≽ plan.functions.length() {
+            errors.append(make_error(StackVerifyErrorKind.DispatchMismatch, ep.func_id, -1, -1, null, orig, "export `§{name}` mismatch or invalid plan index §{idx}"(name: ep.name, idx: ep.func_plan_index)))
+        }
+        elif plan.functions[ep.func_plan_index].func_id ≢ ep.func_id {
+            errors.append(make_error(StackVerifyErrorKind.DispatchMismatch, ep.func_id, -1, -1, null, orig, "export `§{name}` points to wrong function plan fn§{got}"(name: ep.name, got: plan.functions[ep.func_plan_index].func_id)))
+        }
+    }
+}
+
+@ public
+fn verify_module_stack_plan(stack_plan.ModuleStackPlan plan, ir.Module current, profile.TargetProfile p, signed profile_revision) → list<StackVerifyError> {
+    mut list<StackVerifyError> errors ← empty
+    let ir.Origin orig ← ir.origin(-1, -1, -1, 0)
+
+    for from profile.validate_profile(p) let pe {
+        errors.append(make_error(StackVerifyErrorKind.InvalidProfile, -1, -1, -1, null, orig, profile.format_profile_error(pe)))
+    }
+
+    if ¬ profile.is_stack(p) {
+        errors.append(make_error(StackVerifyErrorKind.NonStackProfile, -1, -1, -1, null, orig, "profile `§{id}` uses execution model `§{model}`, expected `stack`"(id: p.id, model: profile.exec_model_name(p.exec_model))))
+    }
+
+    if ¬ stack_plan.is_module_plan_current(plan, current, p, profile_revision) {
+        errors.append(make_error(StackVerifyErrorKind.StaleRevision, -1, -1, -1, null, orig, "module stack plan revision/target does not match current module or profile"))
+    }
+
+    let list<stack_plan.FuncStackPlan> plan_funcs ← plan.functions
+    let list<ir.Func> cur_funcs ← current.functions
+
+    if plan_funcs.length() ≢ cur_funcs.length() {
+        errors.append(make_error(StackVerifyErrorKind.DispatchMismatch, -1, -1, -1, null, orig, "module function plan count §{got} does not match IR count §{want}"(got: plan_funcs.length(), want: cur_funcs.length())))
+        return errors
+    }
+
+    for from plan_funcs with cur_funcs let fp with f {
+        errors.extend(verify_func_stack_plan(fp, f, p, profile_revision))
+    }
+
+    check_module_exports(plan, current, mut errors)
+    return errors
+}
+
+@ public
+fn verify_func_stack_plan_proof(stack_plan.FuncStackPlan plan, ir.Func current, profile.TargetProfile p, signed profile_revision) → VerifiedFuncStackPlan ⇥ list<StackVerifyError> {
+    let list<StackVerifyError> errors ← verify_func_stack_plan(plan, current, p, profile_revision)
+    require errors.is_empty() throw errors
+    return VerifiedFuncStackPlan { plan ← plan, verified_graph_revision ← current.revision, verified_profile_revision ← profile_revision, verified_target_id ← p.id }
+}
+
+@ public
+fn verify_module_stack_plan_proof(stack_plan.ModuleStackPlan plan, ir.Module current, profile.TargetProfile p, signed profile_revision) → VerifiedModuleStackPlan ⇥ list<StackVerifyError> {
+    let list<StackVerifyError> errors ← verify_module_stack_plan(plan, current, p, profile_revision)
+    require errors.is_empty() throw errors
+    return VerifiedModuleStackPlan { plan ← plan, verified_graph_revision ← current.revision, verified_profile_revision ← profile_revision, verified_target_id ← p.id }
+}
+
+@ public
+fn is_verified_func_plan_current(VerifiedFuncStackPlan proof, ir.Func current, profile.TargetProfile p, signed profile_revision) → bool {
+    return proof.verified_graph_revision ≡ current.revision and proof.verified_profile_revision ≡ profile_revision and proof.verified_target_id ≡ p.id and stack_plan.is_func_plan_current(proof.plan, current, p, profile_revision)
+}
+
+@ public
+fn is_verified_module_plan_current(VerifiedModuleStackPlan proof, ir.Module current, profile.TargetProfile p, signed profile_revision) → bool {
+    return proof.verified_graph_revision ≡ current.revision and proof.verified_profile_revision ≡ profile_revision and proof.verified_target_id ≡ p.id and stack_plan.is_module_plan_current(proof.plan, current, p, profile_revision)
+}
