@@ -20,8 +20,10 @@ const signed I32_MIN = -2147483648
 const signed I32_MAX = 2147483647
 const signed MAX_ATOM_CHARS = 65536
 
+const list<string> SYNTAX_LIMIT_REASONS = ["byte limit exceeded", "node limit exceeded", "child limit exceeded", "atom limit exceeded", "depth limit exceeded", "negative resource limit", "depth limit exceeds reader maximum"]
+
 fn is_syntax_limit(string reason) → bool {
-    return ["byte limit exceeded", "node limit exceeded", "child limit exceeded", "atom limit exceeded", "depth limit exceeded", "negative resource limit", "depth limit exceeds reader maximum"].contains(reason)
+    return SYNTAX_LIMIT_REASONS.contains(reason)
 }
 
 fn malformed(string reason) → types.CodecError {
@@ -118,13 +120,21 @@ fn parse_decimal_i64(string text, string ctx) → signed ⇥ types.CodecError {
     if n ≡ 0 then throw malformed("invalid integer for " + ctx)
 
     mut signed start ← 0
+    mut bool negative ← false
     let signed first ↤ bytes[0] ↦ u8
 
     if first ≡ 43 or first ≡ 45 {
         start ← 1
+        negative ← first ≡ 45
     }
 
     if start ≡ n then throw malformed("invalid integer for " + ctx)
+
+    mut signed sig ← start
+
+    for ∞ while sig ≺ n and (bytes[sig] ↦ u8) ↦ signed ≡ 48 {
+        sig ↑
+    }
 
     for range start ‥ n let i {
         let signed c ↤ bytes[i] ↦ u8
@@ -132,14 +142,33 @@ fn parse_decimal_i64(string text, string ctx) → signed ⇥ types.CodecError {
         if c ∉ 48 … 57 then throw malformed("invalid integer for " + ctx)
     }
 
-    do {
-        let signed value ↤ text
-        return value
+    let signed digits ← n - sig
+
+    if digits ≡ 0 then return 0
+
+    let string mag ↤ bytes[sig ‥ n] ⊥ ""
+    let string i64_max ← "9223372036854775807"
+    let string i64_min ← "9223372036854775808"
+
+    if negative {
+        if digits ≻ 19 or (digits ≡ 19 and mag ≻ i64_min) then throw malformed("integer out of range for " + ctx)
+
+        if digits ≡ 19 and mag ≡ i64_min then return -9223372036854775807 - 1
     }
-    catch err {
-        let _ ? ← err
-        throw malformed("integer out of range for " + ctx)
+    else {
+        if digits ≻ 19 or (digits ≡ 19 and mag ≻ i64_max) then throw malformed("integer out of range for " + ctx)
     }
+
+    mut signed acc ← 0
+
+    for range sig ‥ n let i {
+        let signed d ← ((bytes[i] ↦ u8) ↦ signed) - 48
+        acc ← acc * 10 + d
+    }
+
+    if negative then return 0 - acc
+
+    return acc
 }
 
 fn expect_u32(ref sexp.Tree tree, signed id, string ctx) → signed ⇥ types.CodecError {
@@ -149,7 +178,10 @@ fn expect_u32(ref sexp.Tree tree, signed id, string ctx) → signed ⇥ types.Co
 
     do {
         let string text ← wire.symbol(tree, id)
-        let u32 value ↤ text
+        let signed value ← parse_decimal_i64(text, ctx)
+
+        if value ∉ 0 … U32_MAX then throw malformed("u32 out of range for " + ctx)
+
         return value
     }
     catch err {
