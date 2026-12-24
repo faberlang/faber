@@ -252,6 +252,11 @@ fn op_select(signed cond, signed then_val, signed else_val) → ir.ScalarOp {
 }
 
 @ public
+fn op_memory(signed addr, signed offset, signed alignment, signed ∪ none stored) → ir.ScalarOp {
+    return variant ir.ScalarOp.Memory { addr ← addr, offset ← offset, alignment ← alignment, stored ← stored }
+}
+
+@ public
 fn op_convert(ir.ConvertOp op, signed src, ir.ScalarTy dst_ty) → ir.ScalarOp {
     return variant ir.ScalarOp.Convert { op ← op, src ← src, dst_ty ← dst_ty }
 }

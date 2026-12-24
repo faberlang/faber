@@ -21,13 +21,44 @@ differential reference.
 5. `src/pipeline.fab` & `src/main.fab` — In-process pipeline and external plugin
    CLI (`capabilities`, `emit [--opt <none|basic>] [-o <path>] [path|-]`).
 
+## wasm32 linear memory
+
+The scalar pipeline allocates one private, fixed 64 KiB page for modules with
+reachable integer or pointer loads and stores. The memory plan binds each
+operation to the current SSA values and the corresponding stack locals.
+Both reads and writes may trap, so diamond conversion preserves their branches.
+
+The wasm32 consumer transfers pointers as four bytes. LIR field offsets and
+array strides retain the canonical eight-byte pointer layout. Explicit pointer
+bitcasts truncate or zero-extend, while ordinary i64 words keep all bits.
+Only explicit pointer conversions and pointer operands use address semantics.
+The encoder wraps each signed offset in i32, traps on an effective address of
+zero, then performs a zero-immediate memory instruction. Wasm checks the entire
+transfer span. The raw Wasm C1 example permits address zero, whereas the LIR
+oracle rejects it.
+
+`tests/memory.lir` exercises wrapping, signed offsets, exact-end transfers,
+cross-boundary traps, high words, a guarded access, and canonical layouts.
+The nested tuple's final pointer is at +24. An array with an eight-byte header
+and 32-byte stride places the corresponding pointers at +32 and +64.
+For oracle comparisons reserve 65,520 zero-filled mutable bytes after the
+oracle's initial 16 bytes. The emitter needs no data segment for this fixture.
+Static data, unpromoted stack slots and allocation remain outside this slice.
+
 ## Verification
 
+Run from the repository root with a compiler that supports CLIF builds and LIR
+emission. The verifier accepts `--emit-faber <path>` for a separate LIR compiler.
+The Rust oracle and Wasmtime both exercise `tests/memory_suite.lir`. The raw
+carry comparison uses `tests/memory_c1.wat`.
+
 ```sh
+out=$(mktemp -d)
 faber check --library-home native --lower emitters/wasm32
-faber test --library-home native emitters/wasm32/src/binary.fab
-faber test --library-home native emitters/wasm32/src/pipeline.fab
-faber run --library-home native emitters/wasm32/tests/verify.fab
+faber test --library-home native emitters/wasm32
+cargo test --locked -p radix-lir-oracle wasm32
+faber build -t clif --library-home native -o "$out" emitters/wasm32
+faber run --library-home native emitters/wasm32/tests/verify.fab -- --emitter "$out/faber-emit-wasm32"
 ```
 
 ## Sermo host entries

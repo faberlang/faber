@@ -40,10 +40,9 @@ back to LIR.
         verified by \texttt{norma:isa/validate}, not by the builders.
   \item \textbf{Scalar integer slice only:} \texttt{ScalarOp} covers integer
         constants, integer/bitwise binary ops, integer comparisons,
-        \texttt{Select}, \texttt{Copy}, and integer width conversions. Memory
-        accesses, calls, floats, 128-bit integers, SIMD, and atomics are modeled
-        in sibling \texttt{norma:isa/*} modules rather than overloaded onto
-        \texttt{ScalarOp}.
+        \texttt{Select}, \texttt{Copy}, integer width conversions, and wasm32
+        memory accesses. A store has result sentinel -1 and defines no SSA value.
+        Its type describes the stored operand.
   \item \textbf{Linear lookups:} \texttt{find\_func}, \texttt{find\_block},
         \texttt{find\_inst}, and \texttt{predecessor\_blocks} scan linearly;
         passes that perform repeated queries (such as \texttt{norma:isa/validate})
@@ -162,6 +161,12 @@ union ScalarOp {
         signed cond
         signed then_val
         signed else_val
+    },
+    Memory {
+        signed addr
+        signed offset
+        signed alignment
+        signed ∪ none stored
     },
     Copy {
         signed src
@@ -435,7 +440,9 @@ fn validate_block_params(signed func_id, list<BlockParam> params, mut set<signed
 fn validate_block_insts(signed func_id, list<Inst> insts, mut set<signed> seen_vals, mut set<signed> seen_insts) → void ⇥ BuildError {
     for from insts let inst {
         claim_inst(func_id, inst.id, mut seen_insts)
-        claim_val(func_id, inst.result, mut seen_vals)
+        if has_result(inst) {
+            claim_val(func_id, inst.result, mut seen_vals)
+        }
         check_origin_step(inst.origin)
     }
 }
@@ -616,6 +623,22 @@ fn rpo_block_ids(Func f) → list<signed> {
 }
 
 @ public
+fn is_memory(Inst inst) → bool {
+    match inst.op {
+        case Memory let ?, ?, ?, ? then return true
+        case _ then return false
+    }
+}
+
+@ public
+fn has_result(Inst inst) → bool {
+    match inst.op {
+        case Memory let ?, ?, ?, stored then return stored ⊨ none
+        case _ then return true
+    }
+}
+
+@ public
 fn inst_used_vals(Inst inst) → list<signed> {
     match inst.op {
         case Const let ? then return empty
@@ -623,6 +646,10 @@ fn inst_used_vals(Inst inst) → list<signed> {
         case BitBin let ?, lhs, rhs then return [lhs, rhs]
         case Cmp let ?, lhs, rhs then return [lhs, rhs]
         case Select let cond, then_val, else_val then return [cond, then_val, else_val]
+        case Memory let addr, ?, ?, stored {
+            if stored ⊭ none then return [addr, stored]
+            return [addr]
+        }
         case Copy let src then return [src]
         case Convert let ?, src, ? then return [src]
     }
@@ -665,6 +692,7 @@ fn predecessor_blocks(Func f, signed block_id) → list<signed> {
     return f.blocks.filter(fn (Block b) capture ∴ block_targets(b, block_id)).map(fn (Block b) capture ∴ b.id)
 }
 
+@ public
 fn origin_matches(Origin o, signed lir_func, signed lir_block, signed lir_inst) → bool {
     return o.lir_func ≡ lir_func and o.lir_block ≡ lir_block and o.lir_inst ≡ lir_inst
 }

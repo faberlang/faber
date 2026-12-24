@@ -186,7 +186,9 @@ fn collect_block_insts(signed func_id, ir.Block b, mut map<signed, ir.ScalarTy> 
     for from b.insts let inst {
         check_id_nonneg(func_id, b.id, inst.id, inst.origin, "derived_step", inst.origin.derived_step, mut errors)
         claim_unique_id(func_id, b.id, inst.id, inst.origin, "inst", inst.id, mut seen_insts, mut errors)
-        claim_val_def(func_id, b.id, inst.id, inst.origin, inst.result, inst.ty, mut all_vals, mut errors)
+        if ir.has_result(inst) {
+            claim_val_def(func_id, b.id, inst.id, inst.origin, inst.result, inst.ty, mut all_vals, mut errors)
+        }
     }
 }
 
@@ -519,6 +521,22 @@ fn check_convert_op(signed func_id, signed block_id, ir.Inst inst, ir.ConvertOp 
     }
 }
 
+fn check_memory(signed func_id, signed block_id, ir.Inst inst, signed addr, signed offset, signed alignment, signed ∪ none stored, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
+    let ir.ScalarTy ∪ none base ← lookup_val(func_id, block_id, inst.id, inst.origin, addr, available, all_vals, mut errors)
+    if base ⊭ none and base ≢ ir.ScalarTy.I32 {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "linear address must be i32")
+    }
+    if offset ∉ -2147483648 … 2147483647 or alignment ∉ [1, 2, 4, 8] or alignment ≻ ir.scalar_ty_bytes(inst.ty) {
+        emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "invalid memory offset or alignment")
+    }
+    if stored ⊭ none {
+        let ir.ScalarTy ∪ none value_ty ← lookup_val(func_id, block_id, inst.id, inst.origin, stored, available, all_vals, mut errors)
+        if inst.result ≢ -1 or (value_ty ⊭ none and value_ty ≢ inst.ty) {
+            emit(mut errors, VerifyErrorKind.TypeMismatch, func_id, block_id, inst.id, inst.origin, "store requires matching operand and no result")
+        }
+    }
+}
+
 fn check_inst(signed func_id, signed block_id, ir.Inst inst, map<signed, ir.ScalarTy> available, map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
     match inst.op {
         case Const let c {
@@ -532,6 +550,7 @@ fn check_inst(signed func_id, signed block_id, ir.Inst inst, map<signed, ir.Scal
         case BitBin let ?, lhs, rhs then check_bin_op(func_id, block_id, inst, "bitbin", lhs, rhs, available, all_vals, mut errors)
         case Cmp let ?, lhs, rhs then check_cmp_op(func_id, block_id, inst, lhs, rhs, available, all_vals, mut errors)
         case Select let cond, then_val, else_val then check_select_op(func_id, block_id, inst, cond, then_val, else_val, available, all_vals, mut errors)
+        case Memory let addr, offset, alignment, stored then check_memory(func_id, block_id, inst, addr, offset, alignment, stored, available, all_vals, mut errors)
         case Copy let src {
             let ir.ScalarTy ∪ none st ← lookup_val(func_id, block_id, inst.id, inst.origin, src, available, all_vals, mut errors)
 
@@ -641,7 +660,9 @@ fn check_block_body(ir.Func f, ir.Block b, FuncIndex idx, mut map<signed, ir.Sca
 
     for from b.insts let inst {
         check_inst(f.id, b.id, inst, available, idx.all_vals, mut errors)
-        bind_val(inst.result, inst.ty, mut available, mut undo_log)
+        if ir.has_result(inst) {
+            bind_val(inst.result, inst.ty, mut available, mut undo_log)
+        }
     }
 
     check_term(f, b, available, idx, mut errors)
@@ -649,7 +670,7 @@ fn check_block_body(ir.Func f, ir.Block b, FuncIndex idx, mut map<signed, ir.Sca
 
 fn push_children(list<signed> kids, mut list<signed> work_bid, mut list<bool> work_enter) → void {
     work_bid.extend(kids.invert())
-    work_enter.extend(kids.map(fn (signed kid) ∴ true))
+    work_enter.extend(kids.map(fn (signed kid) capture ∴ true))
 }
 
 fn verify_reachable_dom(ir.Func f, FuncIndex idx, DomTree dom_tree, mut list<VerifyError> errors) → void {
@@ -674,7 +695,7 @@ fn verify_reachable_dom(ir.Func f, FuncIndex idx, DomTree dom_tree, mut list<Ver
         let _ ? ← work_enter.remove_last()
 
         if ¬ entering {
-            let signed mark ← frame_marks.remove_last() ⁇ -1
+            let signed mark ← frame_marks.remove_last() ⁇ (-1)
             undo_to(mark, mut available, mut undo_log)
             continue
         }

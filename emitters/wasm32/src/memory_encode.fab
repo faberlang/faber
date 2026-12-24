@@ -83,6 +83,29 @@ fn encode_memory_ops(wasm_memory.VerifiedWasmMemoryPlan proof, stack_validate.Ve
     return chunks
 }
 
+# The verified stack plan supplies both locals. Check the effective address
+# (not the base) for null, then let the memory instruction check the full span.
+@ public
+fn write_dynamic(mut binary.ByteBuf buf, wasm_memory.MemoryOpPlan op, signed addr, signed val, signed scratch) → void ⇥ binary.BinaryError {
+    binary.write_local_get(mut buf, addr)
+    binary.write_wrapping_address_offset(mut buf, op.offset_bytes)
+    binary.write_local_tee(mut buf, scratch)
+    binary.write_byte(mut buf, binary.OP_I32_EQZ)
+    binary.write_byte(mut buf, binary.OP_IF)
+    binary.write_byte(mut buf, binary.BLOCK_VOID)
+    binary.write_byte(mut buf, binary.OP_UNREACHABLE)
+    binary.write_byte(mut buf, binary.OP_END)
+    binary.write_local_get(mut buf, scratch)
+    if op.kind ≡ wasm_memory.MemoryOpKind.Store {
+        binary.write_local_get(mut buf, val)
+    }
+    binary.write_byte(mut buf, opcode(op.kind, op.ty))
+    binary.write_memarg(mut buf, alignment_log2(op.align_bytes), 0)
+    if op.kind ≡ wasm_memory.MemoryOpKind.Load {
+        binary.write_local_set(mut buf, val)
+    }
+}
+
 +++ faber test
 import from "./memory_encode"
 import from "./binary"

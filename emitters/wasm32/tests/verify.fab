@@ -41,6 +41,9 @@ host imports.
   \item \textbf{Real Faber source:} compiles scalar Faber functions via
         \texttt{faber emit --target lir} through slot promotion and
         \texttt{norma:isa} into zero-import Wasm.
+  \item \textbf{Linear memory:} compare raw wrapping addition and offset
+        immediates, then run the layout and shared oracle fixtures in both
+        optimization modes. Use \texttt{--emitter} to reuse a built provider.
   \item \textbf{Fail-closed refusal:} unsupported float LIR exits with status
         65, emits zero stdout bytes, and prints structured refusal JSON on
         stderr.
@@ -54,6 +57,7 @@ import from "norma:process"
 import from "norma:value"
 
 class RunConfig {
+    mut string emitter = ""
     mut string faber_bin = "faber"
     mut string emit_faber_bin = "faber"
     mut string library_home = "native"
@@ -126,6 +130,11 @@ fn make_work_dir() → string {
 }
 
 fn emitter_cmd(RunConfig cfg, list<string> emit_args) → list<string> {
+    if ¬ cfg.emitter.is_empty() {
+        mut list<string> direct ← [cfg.emitter]
+        direct.extend(emit_args)
+        return direct
+    }
     mut list<string> argv ← [cfg.faber_bin, "run"]
 
     if ¬ cfg.library_home.is_empty() {
@@ -162,6 +171,9 @@ fn expect_invoke(string wasm_path, string func_name, list<string> fn_args, strin
 
 fn expect_trap(string wasm_path, string func_name, list<string> fn_args) → void {
     let CmdResult res ← invoke_wasm(wasm_path, func_name, fn_args)
+    if res.status ≢ 0 and ¬ res.stderr.contains("wasm trap:") {
+        panic "unexpected Wasmtime failure: §"(res.stderr)
+    }
 
     if res.status ≡ 0 {
         panic "wasmtime §(§): expected trap, but returned `§`"(func_name, fn_args.join(", "), res.stdout.trim())
@@ -258,6 +270,67 @@ fn check_scalar_suite(string wasm_basic, string wasm_none) → void {
     log_ok("irreducible multi-entry loop compiles through loop+br_table and executes both heads")
 }
 
+fn check_memory(string wasm) → void {
+    let string wat ← validate_and_print_wat(wasm, "memory")
+    assert ¬ wat.contains("(import ")
+    assert ¬ wat.contains("offset=")
+    expect_invoke(wasm, "carry", ["-1", "0", "65"], "65")
+    expect_trap(wasm, "carry", ["-2", "0", "65"])
+    expect_invoke(wasm, "carry", ["65533", "0", "65"], "65")
+    expect_trap(wasm, "carry", ["65534", "0", "65"])
+    expect_invoke(wasm, "negative", ["65536", "2333"], "2333")
+    expect_trap(wasm, "negative", ["65537", "2333"])
+    expect_trap(wasm, "negative", ["1", "2333"])
+    expect_invoke(wasm, "word", ["65532"], "0")
+    expect_trap(wasm, "word", ["65533"])
+    expect_trap(wasm, "word", ["0"])
+    expect_invoke(wasm, "nested", ["32", "6153737366847619072", "1311673391471656992"], "6153737366847619104")
+    expect_invoke(wasm, "array", ["32", "-1", "102", "0"], "4294967295")
+    expect_invoke(wasm, "array", ["32", "-1", "102", "32"], "102")
+    expect_invoke(wasm, "guard", ["0", "0", "42"], "42")
+    expect_trap(wasm, "guard", ["1", "0", "42"])
+    expect_invoke(wasm, "wide", ["65528", "-1"], "-1")
+    expect_trap(wasm, "wide", ["65529", "-1"])
+    expect_invoke(wasm, "cast", ["1311673391471656992", "4294967300"], "36")
+    log_ok("wrapping addresses, null and span traps, canonical pointer layouts and guarded effects")
+}
+
+fn check_shared_memory(string path) → void {
+    let string ? ← validate_and_print_wat(path, "shared memory fixture")
+    expect_invoke(path, "pointer", ["4294967295", "2"], "1")
+    expect_invoke(path, "roundtrip", ["101", "12345"], "12345")
+    expect_invoke(path, "last_byte", ["65535", "127"], "127")
+    expect_invoke(path, "pointer_array", ["100", "4294967303"], "7")
+    expect_invoke(path, "nested", ["100", "123456"], "123456")
+    expect_invoke(path, "pointer_slot", ["100", "4294967303"], "6153737366847619079")
+    expect_invoke(path, "null_add", ["32"], "32")
+    expect_trap(path, "roundtrip", ["1", "42"])
+    expect_trap(path, "roundtrip", ["65535", "42"])
+    expect_invoke(path, "safe_load", ["0", "0"], "42")
+    expect_trap(path, "safe_load", ["1", "0"])
+    expect_invoke(path, "wrap_load", ["4294967295"], "0")
+}
+
+fn run_memory_checks(RunConfig cfg) → void {
+    let string c1 ← "emitters/wasm32/tests/memory_c1.wat"
+    expect_invoke(c1, "raw_zero", [], "65")
+    expect_invoke(c1, "wrapped_carry", [], "65")
+    expect_trap(c1, "memarg_carry", [])
+    log_ok("raw Wasm carry and non-wrapping memarg")
+
+    for from ["none", "basic"] let opt {
+        let string path ← fs.join([cfg.work_dir, "memory-§.wasm"(opt)])
+        let string shared ← fs.join([cfg.work_dir, "shared-§.wasm"(opt)])
+        let process.Subprocess a ← spawn_cmd(emitter_cmd(cfg, ["emit", "--opt", opt, "-o", path, "emitters/wasm32/tests/memory.lir"]))
+        let process.Subprocess b ← spawn_cmd(emitter_cmd(cfg, ["emit", "--opt", opt, "-o", shared, "emitters/wasm32/tests/memory_suite.lir"]))
+        wait_ok(a, "emit memory")
+        wait_ok(b, "emit shared memory fixture")
+        check_memory(path)
+        check_shared_memory(shared)
+        log_ok("shared oracle memory cases with --opt §"(opt))
+    }
+}
+
 fn check_real_faber(string wasm_real) → void {
     let string ? ← validate_and_print_wat(wasm_real, "real_faber")
     expect_invoke(wasm_real, "add32", ["20", "22"], "42")
@@ -292,6 +365,10 @@ fn parse_verify_args(list<string> args) → RunConfig {
 
         if arg ≡ "--faber" and i + 1 ≺ args.length() {
             cfg.faber_bin ← args[i + 1]
+            i ← i + 2
+        }
+        elif arg ≡ "--emitter" and i + 1 ≺ args.length() {
+            cfg.emitter ← args[i + 1]
             i ← i + 2
         }
         elif arg ≡ "--emit-faber" and i + 1 ≺ args.length() {
@@ -331,7 +408,7 @@ main {
     require_ok(emit_lir, "faber emit --target lir")
     write_text(real_lir_path, emit_lir.stdout)
 
-    # Fan out all 4 emitter invocations concurrently (1x cold-start wall clock instead of 11x).
+    # Compile all suites concurrently.
     let process.Subprocess p_basic ← spawn_cmd(emitter_cmd(cfg, ["emit", "--opt", "basic", "-o", wasm_basic, scalar_lir_path]))
     let process.Subprocess p_none ← spawn_cmd(emitter_cmd(cfg, ["emit", "--opt", "none", "-o", wasm_none, scalar_lir_path]))
     let process.Subprocess p_real ← spawn_cmd(emitter_cmd(cfg, ["emit", "--opt", "basic", "-o", wasm_real, real_lir_path]))
@@ -341,7 +418,8 @@ main {
     wait_ok(p_real, "emit real_faber --opt basic")
     check_scalar_suite(wasm_basic, wasm_none)
     check_real_faber(wasm_real)
+    run_memory_checks(cfg)
     check_refusal_result(refuse_res)
     fs.remove_tree(cfg.work_dir) ⊥ pass
-    console.write_line("all 10 wasm32 end-to-end verification suites passed") ⊥ pass
+    console.write_line("all wasm32 end-to-end verification suites passed") ⊥ pass
 }

@@ -33,12 +33,14 @@ stale, or rejected by legalization.
   \item \textbf{Host-free scalar slice:} runtime-required helpers are not bound
         (\texttt{provided\_helpers = empty}), so functions needing external
         runtime imports fail closed at \texttt{legalize} or \texttt{lower}
-        until \texttt{\#1706}--\texttt{\#1709} wire linear memory and host
+        until later slices wire host
         imports.
 \end{itemize}
 
 +++ faber
 # End-to-end LIR / virtual ISA -> verified stack plan -> wasm32 binary pipeline.
+# Load the ISA encoder before the LIR modules to disambiguate their ir types.
+import from "./encode"
 import from "norma:isa/effects"
 import from "norma:isa/ir"
 import from "norma:isa/legalize"
@@ -52,7 +54,6 @@ import from "norma:isa/validate"
 import from "norma:lir"
 import from "norma:lir/program"
 import from "norma:lir/validate" let validator
-import from "./encode"
 import from "./lir_scalar"
 import from "./sermo_encode"
 
@@ -272,6 +273,8 @@ fn lower_sermo(validator.ValidatedLir valid) → plan_ir.VerifiedPlan ⇥ Pipeli
 }
 
 +++ faber test
+import from "norma:isa/dump"
+import from "norma:isa/replay"
 import from "norma:isa/effects"
 import from "norma:isa/ir"
 import from "norma:isa/profile"
@@ -279,6 +282,7 @@ import from "norma:isa/stack_plan"
 import from "norma:isa/stack_validate"
 import from "norma:isa/validate"
 import from "./binary"
+import from "norma:isa/wasm_memory"
 import from "./encode"
 import from "./pipeline"
 
@@ -344,6 +348,22 @@ fn make_irreducible_module() → ir.Module {
     return ir.Module { name ← "irred_mod", revision ← 1, functions ← [f], exports ← [ir.ExportEntry { name ← "irred", func_id ← 0 }] }
 }
 
+fn check_dynamic_binding(ir.Func func, stack_plan.FuncStackPlan plan) → void {
+    let profile.TargetProfile target ← profile.wasm32()
+    do {
+        let _ stack ← stack_validate.verify_func_stack_plan_proof(plan, func, target, 1)
+        let _ cfg ← wasm_memory.WasmMemoryConfig { initial_pages ← 1, max_pages ← 1, null_guard_bytes ← 1, data_base ← 16, data_limit ← 16, shadow_stack_base ← 16, shadow_stack_size ← 0, stack_pointer_global ← 0 }
+        let _ operations ← wasm_memory.dynamic_ops(stack)
+        let _ valid ← wasm_memory.WasmMemoryPlan { module_name ← "memory", graph_revision ← func.revision, profile_revision ← 1, target_id ← target.id, config ← cfg, data_segments ← [], shadow_frames ← [], accesses ← [], operations ← operations, storage_plan ← null }
+        assert wasm_memory.verify_wasm_memory_plan(valid, stack, func, target, 1).is_empty()
+        mut list<wasm_memory.MemoryOpPlan> bad ← copy operations
+        bad[0] ← wasm_memory.MemoryOpPlan { address_val ← operations[0].value_val } from operations[0]
+        let _ forged ← wasm_memory.WasmMemoryPlan { operations ← bad } from valid
+        assert ¬ wasm_memory.verify_wasm_memory_plan(forged, stack, func, target, 1).is_empty()
+    }
+    catch errs { panic stack_validate.format_error(errs[0]) }
+}
+
 describe "wasm32 norma:isa scalar pipeline" {
     test "pure diamond folds to Wasm select while trapping diamond stays conditional" {
         let profile.TargetProfile wasm ← profile.wasm32()
@@ -405,6 +425,80 @@ describe "wasm32 norma:isa scalar pipeline" {
         catch err {
             panic "unexpected slot-promotion failure: §"(pipeline.format_pipeline_error(err))
         }
+    }
+
+    test "promoted slot value feeds a pointer delta and a linear store" {
+        let string sexp ← «(lir (schema 1) (name "promoted")
+          (entries (entry export "promoted" fn0))
+          (functions (fn fn0 "promoted" (sig (cc fast) (params ptr i64) (rets i64))
+            (slots (slot s0 local (size 8) (align 8)))
+            (block bb0 (params (v0 ptr) (v1 i64))
+              (inst (res (v2 ptr)) (stack.addr s0))
+              (inst (res) (store v2 +0 v1 natural))
+              (inst (res (v3 i64)) (load i64 v2 +0 natural))
+              (inst (res (v4 ptr)) (ptr.add v0 v3))
+              (inst (res) (store v4 +4 v3 unaligned))
+              (inst (res (v5 i64)) (load i64 v4 +4 unaligned))
+              (ret v5)))))»
+        do {
+            let pipeline.CompileResult res ← pipeline.compile_lir_sexp(sexp, true)
+            let list<ir.Inst> insts ← res.final_module.functions[0].blocks[0].insts
+            assert insts.length() ≡ 4
+            let list<signed> delta ← [1]
+            let list<signed> stored ← [4, 1]
+            assert ir.inst_used_vals(insts[0]) ≡ delta
+            assert ir.inst_used_vals(insts[2]) ≡ stored
+        }
+        catch err { panic pipeline.format_pipeline_error(err) }
+    }
+
+    test "strong alignment facts are capped at transfer width" {
+        let string source ← «(lir (schema 1) (name "align")↵ (entries (entry export "probe" fn0))↵ (functions (fn fn0 "probe" (sig (cc fast) (params ptr) (rets i8))↵ (block bb0 (params (v0 ptr))↵ (inst (res (v1 i8)) (load i8 v0 +0 (bytes 8)))↵ (ret v1)))))»
+        do {
+            let _ result ← pipeline.compile_lir_sexp(source, false)
+            let ir.ScalarOp op ← result.final_module.functions[0].blocks[0].insts[0].op
+            match op {
+                case ir.ScalarOp.Memory let ?, ?, alignment, ? { assert alignment ≡ 1 }
+                case _ { assert false }
+            }
+        }
+        catch err { panic "unexpected memory lowering failure: §"(pipeline.format_pipeline_error(err)) }
+    }
+    test "memory stores have no result and same-width local substitution invalidates the plan" {
+        let string sexp ← «(lir (schema 1) (name "memory") (entries (entry export "probe" fn0))
+          (functions (fn fn0 "probe" (sig (cc fast) (params ptr i32) (rets i32))
+            (block bb0 (params (v0 ptr) (v1 i32))
+              (inst (res) (store v0 -1 v1 unaligned))
+              (inst (res (v2 i32)) (load i32 v0 -1 unaligned))
+              (ret v2)))))»
+        do {
+            let pipeline.CompileResult res ← pipeline.compile_lir_sexp(sexp, true)
+            let ir.Func func ← res.final_module.functions[0]
+            let stack_plan.FuncStackPlan plan ← res.verified_plan.plan.functions[0]
+            assert plan.locals.length() ≡ 3
+            check_dynamic_binding(func, plan)
+            let string dumped ← dump.dump_func(func)
+            assert dumped.contains("store v0 v1 offset=-1 align=1")
+            do {
+                let ir.Func decoded ← replay.replay_func(dumped)
+                assert dump.dump_func(decoded) ≡ dumped
+            }
+            catch err { panic "memory replay failed" }
+            let effects.EffectSummary store ← effects.op_effects(func.blocks[0].insts[0].op)
+            let effects.EffectSummary load ← effects.op_effects(func.blocks[0].insts[1].op)
+            assert store.writes_memory and ¬ store.can_speculate
+            assert load.reads_memory and ¬ load.can_speculate
+            mut list<stack_plan.StackInst> bad ← copy plan.insts
+            let stack_plan.StackOp swapped ← variant stack_plan.StackOp.Memory { address_local ← 1, value_local ← 0, is_store ← true, ty ← ir.ScalarTy.I32, offset ← -1, alignment ← 1 }
+            bad[0] ← stack_plan.StackInst { op ← swapped } from plan.insts[0]
+            let stack_plan.FuncStackPlan forged ← stack_plan.FuncStackPlan { insts ← bad } from plan
+            assert ¬ stack_validate.verify_func_stack_plan(forged, func, profile.wasm32(), 1).is_empty()
+            let stack_plan.StackOp moved ← variant stack_plan.StackOp.Memory { address_local ← 0, value_local ← 1, is_store ← true, ty ← ir.ScalarTy.I32, offset ← 0, alignment ← 1 }
+            bad[0] ← stack_plan.StackInst { op ← moved } from plan.insts[0]
+            let stack_plan.FuncStackPlan changed_offset ← stack_plan.FuncStackPlan { insts ← bad } from plan
+            assert ¬ stack_validate.verify_func_stack_plan(changed_offset, func, profile.wasm32(), 1).is_empty()
+        }
+        catch err { panic pipeline.format_pipeline_error(err) }
     }
 
     test "encoder fails closed on stale proof, corrupted plan, and non-stack profile" {
