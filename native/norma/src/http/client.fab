@@ -491,30 +491,16 @@ fn chunk_of(mut Receive stream, value raw) → Chunk ⇥ fault.IoFault {
 
     for ∞ until i ≽ n {
         let signed lead ← byte_at(data, i)
-        mut signed width ← 0
+        let signed width ← utf8_width(lead)
 
-        if lead ≼ 127 {
-            width ← 1
-        }
-        elif lead ≽ 194 and lead ≼ 223 {
-            width ← 2
-        }
-        elif lead ≽ 224 and lead ≼ 239 {
-            width ← 3
-        }
-        elif lead ≽ 240 and lead ≼ 244 {
-            width ← 4
-        }
-        else {
-            throw variant Io { path ← "http:read invalid UTF-8" }
-        }
+        if width ≡ 0 then throw variant Io { path ← "http:read invalid UTF-8" }
 
         mut signed j ← 1
 
         for ∞ until j ≽ width or i + j ≽ n {
             let signed b ← byte_at(data, i + j)
 
-            if b ≺ 128 or b ≻ 191 or (j ≡ 1 and lead ≡ 224 and b ≺ 160) or (j ≡ 1 and lead ≡ 237 and b ≻ 159) or (j ≡ 1 and lead ≡ 240 and b ≺ 144) or (j ≡ 1 and lead ≡ 244 and b ≻ 143) then throw variant Io { path ← "http:read invalid UTF-8" }
+            if ¬ utf8_continuation_valid(lead, j, b) then throw variant Io { path ← "http:read invalid UTF-8" }
 
             j ↑
         }
@@ -525,7 +511,9 @@ fn chunk_of(mut Receive stream, value raw) → Chunk ⇥ fault.IoFault {
         complete ← i
     }
 
-    if done and complete ≺ n then throw variant Io { path ← "http:read truncated UTF-8" }
+    if done and complete ≺ n {
+        throw variant Io { path ← "http:read truncated UTF-8" }
+    }
 
     let list<b8> pending ↤ data.slice(complete, n) ⊥ empty
     stream.pending ← pending
@@ -539,6 +527,50 @@ fn chunk_of(mut Receive stream, value raw) → Chunk ⇥ fault.IoFault {
     }
 
     return Chunk { bytes ← bytes, text ← text, done ← done }
+}
+
+fn utf8_width(signed lead) → signed {
+    if lead ≼ 127 then return 1
+
+    if lead ≽ 194 and lead ≼ 223 {
+        return 2
+    }
+
+    if lead ≽ 224 and lead ≼ 239 {
+        return 3
+    }
+
+    if lead ≽ 240 and lead ≼ 244 {
+        return 4
+    }
+
+    return 0
+}
+
+fn utf8_continuation_valid(signed lead, signed j, signed b) → bool {
+    if b ≺ 128 or b ≻ 191 {
+        return false
+    }
+
+    if j ≢ 1 then return true
+
+    if lead ≡ 224 and b ≺ 160 {
+        return false
+    }
+
+    if lead ≡ 237 and b ≻ 159 {
+        return false
+    }
+
+    if lead ≡ 240 and b ≺ 144 {
+        return false
+    }
+
+    if lead ≡ 244 and b ≻ 143 {
+        return false
+    }
+
+    return true
 }
 
 fn headers_carrier(headers.Headers headers) → list<value> {
@@ -697,45 +729,11 @@ fn port_of(list<b8> hostport, string scheme) → signed ∪ none {
 
     if n ≡ 0 then return null
 
-    mut signed digits_start ← n
+    let signed digits_start ← port_digits_start(hostport)
 
-    if byte_at(hostport, 0) ≡ 91 {
-        mut signed i ← 1
-        mut bool closed ← false
+    if digits_start ≡ -1 then return null
 
-        for ∞ while i ≺ n {
-            if byte_at(hostport, i) ≡ 93 {
-                closed ← true
-                i ↑
-                break
-            }
-
-            i ↑
-        }
-
-        if ¬ closed then return null
-
-        if i ≡ n then return default_port(scheme)
-
-        if byte_at(hostport, i) ≢ 58 then return null
-
-        digits_start ← i + 1
-    }
-    else {
-        mut signed colon ← -1
-
-        for exclusive n let i {
-            if byte_at(hostport, i) ≡ 58 {
-                if colon ≽ 0 then return null
-
-                colon ← i
-            }
-        }
-
-        if colon ≺ 0 then return default_port(scheme)
-
-        digits_start ← colon + 1
-    }
+    if digits_start ≡ -2 then return default_port(scheme)
 
     if digits_start ≽ n then return null
 
@@ -746,13 +744,57 @@ fn port_of(list<b8> hostport, string scheme) → signed ∪ none {
     do {
         let signed parsed ↤ digits
 
-        if parsed ≺ 1 or parsed ≻ 65535 then return null
+        if parsed ≺ 1 or parsed ≻ 65535 {
+            return null
+        }
 
         return parsed
     }
     catch err {
         return null
     }
+}
+
+# -1 denotes an invalid authority; -2 denotes an absent port.
+fn port_digits_start(list<b8> hostport) → signed {
+    let signed n ← hostport.length()
+
+    if byte_at(hostport, 0) ≡ 91 then return bracket_port_start(hostport)
+
+    mut signed colon ← -1
+
+    for exclusive n let i {
+        if byte_at(hostport, i) ≡ 58 {
+            if colon ≽ 0 then return -1
+
+            colon ← i
+        }
+    }
+
+    if colon ≺ 0 then return -2
+
+    return colon + 1
+}
+
+fn bracket_port_start(list<b8> hostport) → signed {
+    let signed n ← hostport.length()
+    mut signed i ← 1
+
+    for ∞ while i ≺ n {
+        if byte_at(hostport, i) ≡ 93 {
+            i ↑
+
+            if i ≡ n then return -2
+
+            if byte_at(hostport, i) ≢ 58 then return -1
+
+            return i + 1
+        }
+
+        i ↑
+    }
+
+    return -1
 }
 
 fn default_port(string scheme) → signed {
@@ -904,6 +946,21 @@ describe "client_construct" {
         assert chunk.text ≡ "data: one\n\n"
         assert chunk.done ≡ false
         console.out ⇇ "§\n"("receive constructed")
+    }
+
+    test "split port boundaries" {
+        assert client.split("http://example.com/").port ≡ 80
+        assert client.split("https://example.com:65535/").port ≡ 65535
+        assert client.split("http://[::1]/").port ≡ 80
+        assert client.split("http://[::1]:123/").port ≡ 123
+        assert client.split("http:///").scheme ≡ ""
+        assert client.split("http://example.com:1:2/").scheme ≡ ""
+        assert client.split("http://example.com:abc/").scheme ≡ ""
+        assert client.split("http://example.com:0/").scheme ≡ ""
+        assert client.split("http://example.com:65536/").scheme ≡ ""
+        assert client.split("http://example.com:/").scheme ≡ ""
+        assert client.split("http://[::1/").scheme ≡ ""
+        assert client.split("http://[::1]x/").scheme ≡ ""
     }
 
     test "Request construct" {
