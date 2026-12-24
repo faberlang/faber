@@ -48,83 +48,51 @@ fn as_b8(signed value) → b8 {
 }
 
 fn target_path(string target) → string {
-    let list<b8> bytes ↤ target
-    let signed n ← bytes.length()
+    let signed ∪ none question ← target.find("?")
+    let signed ∪ none hash ← target.find("#")
 
-    for exclusive n let i {
-        let signed b ← byte_at(bytes, i)
-
-        if b ≡ 63 or b ≡ 35 then return bytes[0 ‥ i] ↦ string ⊥ ""
+    if question ⊨ none and hash ⊨ none {
+        return target
     }
 
-    return target
+    let signed cut ← question ⁇ target.length() ⊓ hash ⁇ target.length()
+
+    return target.slice(0, cut) ⊥ ""
 }
 
 fn target_query(string target) → string {
-    let list<b8> bytes ↤ target
-    let signed n ← bytes.length()
+    let signed ∪ none hash ← target.find("#")
+    let signed ∪ none question ← target.find("?")
 
-    for exclusive n let i {
-        let signed b ← byte_at(bytes, i)
-
-        if b ≡ 35 then return ""
-
-        if b ≡ 63 {
-            let signed start ← i + 1
-            mut signed j ← start
-
-            for ∞ while j ≺ n {
-                if byte_at(bytes, j) ≡ 35 then return bytes[start ‥ j] ↦ string ⊥ ""
-
-                j ↑
-            }
-
-            return bytes[start ‥ n] ↦ string ⊥ ""
-        }
+    # Fragment before the query kills it.
+    if hash ⊭ none and (question ⊨ none or hash ⁇ 0 ≺ question ⁇ 0) {
+        return ""
     }
 
-    return ""
+    if question ⊨ none then return ""
+
+    let signed start ← (question ⁇ 0) + 1
+    let signed ∪ none end ← target.find("#", start)
+
+    if end ⊨ none then return target.slice(start, target.length()) ⊥ ""
+
+    return target.slice(start, end ⁇ 0) ⊥ ""
 }
 
 fn decode_query_field(string query, string name) → string ∪ none {
     let string want ← percent_decode(name)
-    let list<b8> bytes ↤ query
-    let signed n ← bytes.length()
-    mut signed i ← 0
 
-    for ∞ while i ≼ n {
-        mut signed amp ← i
+    for from query.split("&") let pair {
+        let signed ∪ none eq ← pair.find("=")
 
-        for ∞ while amp ≺ n and byte_at(bytes, amp) ≢ 38 {
-            amp ↑
+        if eq ⊨ none {
+            if percent_decode(pair) ≡ want then return ""
         }
+        else {
+            let signed cut ← eq ⁇ 0
 
-        mut signed eq ← i
-        mut bool has_eq ← false
-
-        for ∞ while eq ≺ amp {
-            if byte_at(bytes, eq) ≡ 61 {
-                has_eq ← true
-                break
-            }
-
-            eq ↑
+            if percent_decode(pair.slice(0, cut) ⊥ "") ≡ want then return percent_decode(pair.slice(cut + 1, pair.length()) ⊥ "")
         }
-
-        mut signed key_end ← amp
-        mut signed val_start ← amp
-        let signed val_end ← amp
-
-        if has_eq {
-            key_end ← eq
-            val_start ← eq + 1
-        }
-
-        if percent_decode_range(bytes, i, key_end) ≡ want then return percent_decode_range(bytes, val_start, val_end)
-
-        if amp ≽ n then return null
-
-        i ← amp + 1
     }
 
     return null
@@ -133,6 +101,20 @@ fn decode_query_field(string query, string name) → string ∪ none {
 fn percent_decode(string s) → string {
     let list<b8> bytes ↤ s
     return percent_decode_range(bytes, 0, bytes.length())
+}
+
+# One decoded %XX byte at bytes[i], or null when the escape is malformed and
+# must stay literal. The hex parse reads a leading plus as a sign, so a `%+x`
+# escape never decodes.
+fn hex_escape(list<b8> bytes, signed i) → b8 ∪ none {
+    if byte_at(bytes, i + 1) ≡ 43 then return null
+
+    let string digits ↤ bytes[i + 1 ‥ i + 3] ⊥ ""
+    let u32 parsed ↤ digits via hex ⊥ 4294967295
+
+    if parsed ≡ 4294967295 then return null
+
+    return as_b8(parsed ↦ signed)
 }
 
 # Malformed escapes retain their literal bytes; invalid UTF-8 falls back to empty.
@@ -149,15 +131,14 @@ fn percent_decode_range(list<b8> bytes, signed start, signed end) → string {
             i ↑
         }
         elif b ≡ 37 and i + 2 ≺ end {
-            let signed hi ← hex_byte_value(byte_at(bytes, i + 1))
-            let signed lo ← hex_byte_value(byte_at(bytes, i + 2))
+            let b8 ∪ none decoded ← hex_escape(bytes, i)
 
-            if hi ≺ 0 or lo ≺ 0 {
+            if decoded ⊨ none {
                 out.append(bytes[i])
                 i ↑
             }
             else {
-                out.append(as_b8(hi * 16 + lo))
+                out.append(decoded ⁇ space)
 
                 i ← i + 3
             }
@@ -169,16 +150,6 @@ fn percent_decode_range(list<b8> bytes, signed start, signed end) → string {
     }
 
     return out ↦ string ⊥ ""
-}
-
-fn hex_byte_value(signed b) → signed {
-    if b ≽ 48 and b ≼ 57 then return b - 48
-
-    if b ≽ 97 and b ≼ 102 then return b - 87
-
-    if b ≽ 65 and b ≼ 70 then return b - 55
-
-    return -1
 }
 
 describe "request" {
