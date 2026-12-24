@@ -5,36 +5,23 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
+#[path = "clif_std_policy.rs"]
+mod policy;
+
 pub(super) fn build(repo_root: &Path, out_dir: &Path) {
     println!("cargo:rerun-if-env-changed=FABER_VERIFY_ONLY");
-    let generated = out_dir.join("clif_std_prebuilt.rs");
-    let target = std::env::var("TARGET").expect("TARGET");
-    // Match the native targets accepted by the CLIF linker. A compiler built
-    // for another target can still use ordinary MIR compilation.
-    let supported_target = matches!(
-        target.as_str(),
-        "aarch64-apple-darwin"
-            | "x86_64-apple-darwin"
-            | "aarch64-unknown-linux-gnu"
-            | "x86_64-unknown-linux-gnu"
-            | "aarch64-pc-windows-msvc"
-            | "x86_64-pc-windows-msvc"
-    );
-    if std::env::var_os("FABER_VERIFY_ONLY").is_some()
-        || std::env::var_os("CARGO_FEATURE_PREBUILT_CLIF_RUNTIME").is_none()
-        || std::env::var_os("CARGO_FEATURE_MIR_CLIF").is_none()
-        || !supported_target
-    {
-        fs::write(
-            generated,
-            "pub(crate) static PREBUILT_CLIF_STD: Option<(&str, &[u8])> = None;\n\
-             pub(crate) fn symbols() -> Vec<(&'static str, *const u8)> { Vec::new() }\n\
-             pub(crate) fn signatures() -> &'static [(&'static str, &'static str)] { &[] }\n",
-        )
-        .expect("write empty CLIF standard library table");
-        return;
-    }
+    let enabled = std::env::var_os("FABER_VERIFY_ONLY").is_none()
+        && std::env::var_os("CARGO_FEATURE_PREBUILT_CLIF_RUNTIME").is_some()
+        && std::env::var_os("CARGO_FEATURE_MIR_CLIF").is_some();
     let host = std::env::var("HOST").expect("HOST");
+    let target = std::env::var("TARGET").expect("TARGET");
+    let source = policy::table_for_target(enabled, &host, &target, || {
+        build_archive(repo_root, out_dir, &target)
+    });
+    fs::write(out_dir.join("clif_std_prebuilt.rs"), source).expect("write Norma CLIF symbol table");
+}
+
+fn build_archive(repo_root: &Path, out_dir: &Path, target: &str) -> Option<String> {
     let root = repo_root.canonicalize().expect("repository root");
     let objects_dir = out_dir.join("norma-clif-objects");
     fs::create_dir_all(&objects_dir).expect("create Norma object directory");
@@ -51,10 +38,10 @@ pub(super) fn build(repo_root: &Path, out_dir: &Path) {
             // A specialized body can share a source definition with another
             // instance. Such modules retain ordinary MIR compilation.
             if !lowered.monomorphizations.is_empty() {
+                println!("cargo:warning=Norma CLIF skipped {module}: specialized definitions");
                 return Ok(());
             }
             let mut bindings = Vec::new();
-            let mut sources = HashSet::new();
             for function in &lowered.validated.program().functions {
                 let Some(source) = function.source else {
                     continue;
@@ -62,12 +49,10 @@ pub(super) fn build(repo_root: &Path, out_dir: &Path) {
                 let Some(name) = radix_mir::norma_symbol(module, source.0) else {
                     continue;
                 };
-                if !sources.insert(source) || unique_names.contains(&name) {
-                    return Err(format!("duplicate Norma CLIF symbol {name}"));
-                }
                 bindings.push((function.id, name));
             }
-            if bindings.is_empty() {
+            if let Err(reason) = policy::validate_exports(&bindings, &unique_names) {
+                println!("cargo:warning=Norma CLIF skipped {module}: {reason}");
                 return Ok(());
             }
             let object = match radix_mir_clif::emit_library_object(
@@ -75,7 +60,7 @@ pub(super) fn build(repo_root: &Path, out_dir: &Path) {
                 &lowered.interner,
                 &bindings,
                 &[],
-                &target,
+                target,
             ) {
                 Ok(object) => object,
                 Err(error) => {
@@ -88,6 +73,10 @@ pub(super) fn build(repo_root: &Path, out_dir: &Path) {
                     return Ok(());
                 }
             };
+            if object.bytes.is_empty() {
+                println!("cargo:warning=Norma CLIF skipped {module}: empty object");
+                return Ok(());
+            }
             if object.norma_signatures.len() != bindings.len()
                 || bindings.iter().any(|(_, name)| {
                     !object
@@ -96,7 +85,8 @@ pub(super) fn build(repo_root: &Path, out_dir: &Path) {
                         .any(|(symbol, _)| symbol == name)
                 })
             {
-                return Err(format!("incomplete Norma CLIF signatures for {module}"));
+                println!("cargo:warning=Norma CLIF skipped {module}: incomplete export signatures");
+                return Ok(());
             }
             let path = objects_dir.join(format!("norma_{:04}.o", objects.len()));
             fs::write(&path, object.bytes)
@@ -110,10 +100,10 @@ pub(super) fn build(repo_root: &Path, out_dir: &Path) {
         },
     )
     .unwrap_or_else(|error| panic!("compile Norma CLIF archive: {error}"));
-    assert!(!objects.is_empty(), "no Norma CLIF objects were emitted");
+    if objects.is_empty() {
+        return None;
+    }
     cc::Build::new()
-        .target(&target)
-        .host(&host)
         .out_dir(out_dir)
         .objects(&objects)
         .cargo_metadata(false)
@@ -157,5 +147,5 @@ pub(super) fn build(repo_root: &Path, out_dir: &Path) {
         writeln!(source, "        ({name:?}, {signature:?}),").expect("write generated source");
     }
     source.push_str("    ]\n}\n");
-    fs::write(generated, source).expect("write Norma CLIF symbol table");
+    Some(source)
 }

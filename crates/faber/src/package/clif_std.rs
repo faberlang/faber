@@ -13,6 +13,9 @@ pub(crate) fn runtime_symbols() -> Vec<(&'static str, *const u8)> {
 }
 
 pub(crate) fn install() {
+    if PREBUILT_CLIF_STD.is_none() {
+        return;
+    }
     static INSTALLED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     INSTALLED.get_or_init(|| {
         radix_mir_clif::install_norma_symbols(signatures()).expect("install linked Norma symbols");
