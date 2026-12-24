@@ -108,6 +108,10 @@ main {
     let string dropped ← text.drop_between("a1b2c3", "0", "9")
     let list<string> fm_parts ← text.split_frontmatter("+++\nkey = 1\n+++\n§"(joined), "+++")
     let list<string> split_parts ← text.split_n(joined, "\n", 10)
+    let list<string> scalar_parts ← text.split_n(big_utf8, "", big_utf8.length())
+    assert scalar_parts.length() ≡ big_utf8.length()
+    assert scalar_parts[0] ≡ "" and scalar_parts[1] ≡ "α"
+    assert scalar_parts[scalar_parts.length() - 1] ≡ " 終"
     mut list<string> adv_chunks ← []
 
     for exclusive 200 {
