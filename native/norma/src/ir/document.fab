@@ -241,6 +241,11 @@ fn digest_of(string marker, string tier) → string ⇥ string {
     return suffix
 }
 
+# A BOM is not permitted before either a shebang or a section marker.
+fn has_bom(list<b8> bytes, signed n) → bool {
+    return n ≽ 3 and (bytes[0] ↦ u8) ↦ signed ≡ 239 and (bytes[1] ↦ u8) ↦ signed ≡ 187 and (bytes[2] ↦ u8) ↦ signed ≡ 191
+}
+
 # `max_bytes` includes markers; `max_sections` counts every marker. Marker-free
 # input is raw IR for the requested tier. Invalid UTF-8 is rejected. An empty
 # digest denotes absent metadata; no tier schema or version is decoded here.
@@ -295,9 +300,7 @@ fn select(list<b8> bytes, string tier, signed max_bytes, signed max_sections) �
         }
     }
 
-    if n ≽ 3 and (bytes[0] ↦ u8) ↦ signed ≡ 239 and (bytes[1] ↦ u8) ↦ signed ≡ 187 and (bytes[2] ↦ u8) ↦ signed ≡ 191 {
-        throw "byte order mark"
-    }
+    if has_bom(bytes, n) then throw "byte order mark"
 
     mut bool faber ← true
     mut signed literal ← 0
