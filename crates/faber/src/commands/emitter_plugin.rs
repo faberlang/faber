@@ -1821,13 +1821,18 @@ fn emit_with_artifact(
     };
     // Whole-program LIR packages lower all linked modules into one `+++ sexp lir` document
     // via the single-document tier-preparation path instead of per-module HIR/MIR transport.
-    let whole_program_lir_package = dispatch_package
-        && !files
-        && caps.input_tiers.iter().any(|r| r.tier == Tier::Lir)
+    let linked_lir = caps.input_tiers.iter().any(|r| r.tier == Tier::Lir)
         && caps
             .input_tiers
             .iter()
             .all(|r| matches!(r.tier, Tier::Lir | Tier::Kir));
+    if target == "wasm32" && (!linked_lir || files) {
+        return Err(Failure::new(
+            faber_cli::exit_status::UNAVAILABLE,
+            "wasm32 requires whole-program LIR, optionally accompanied by KIR",
+        ));
+    }
+    let whole_program_lir_package = dispatch_package && !files && linked_lir;
     // Racket path inputs can import Norma providers even without a manifest.
     // Preserve the source stem for builds while transporting the resolved graph.
     let per_module_package = (dispatch_package || files || (target == "sexp" && input != "-"))
@@ -3354,7 +3359,7 @@ fn external_build_with_options(
         )?
     };
     let mut browser_source = None;
-    let browser = if package && canonical == "wasm" {
+    let browser = if package && matches!(canonical, "wasm" | "wasm32") {
         let spec = faber_cli::package::discover_package(Path::new(input))
             .map_err(|diag| Failure::unsupported(&diag))?;
         if spec.manifest_backed {
