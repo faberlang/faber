@@ -203,17 +203,22 @@ pub enum Lookup<'a> {
         documented: bool,
     },
 
-    /// Query named a Norma standard-library module or member, such as `norma:console` or
-    /// `norma:console.print`. Redirects directly to `faber doc norma:<module>`.
+    /// Query named a Norma standard-library module or member, such as `norma:console`,
+    /// `faber:console`, or `norma:console.print`. Includes the embedded module's
+    /// `+++ latex explain` section when present and points to `faber doc <module>`.
     NormaModule {
         /// Original user query.
         query: String,
 
-        /// Full `norma:<module>` module path.
+        /// Full `norma:<module>` or `faber:<module>` module path.
         module: String,
 
         /// Optional member name following `.` (without trailing `()`).
         member: Option<String>,
+
+        /// Raw LaTeX explanation from the embedded Norma module's `+++ latex explain` section,
+        /// preserved verbatim without locale projection when the module exists and declares one.
+        explain_latex: Option<String>,
     },
 }
 
@@ -962,13 +967,15 @@ pub fn render_json(lookup: &Lookup<'_>) -> Result<String, ExplainError> {
             query,
             module,
             member,
-        } => serde_json::to_string_pretty(&serde_json::json!({
-            "query": query,
-            "resolved_via": "norma_module",
-            "module": module,
-            "member": member,
-            "doc_command": format!("faber doc {module}"),
-        })),
+            explain_latex,
+        } => serde_json::to_string_pretty(&JsonNormaModule {
+            query,
+            resolved_via: "norma_module",
+            module,
+            member: member.as_deref(),
+            doc_command: format!("faber doc {module}"),
+            explain_latex: explain_latex.as_deref(),
+        }),
     }
     .map_err(|err| ExplainError::new(format!("failed to render JSON: {err}")))
 }
@@ -1244,6 +1251,25 @@ struct JsonMember<'a> {
     documented: bool,
 }
 
+/// Norma standard-library module lookup wrapper, carrying the module's embedded
+/// `+++ latex explain` payload when present alongside the `faber doc` command pointer.
+#[derive(Serialize)]
+struct JsonNormaModule<'a> {
+    /// Exact user query, including its call parentheses when it had them.
+    query: &'a str,
+    /// Always `norma_module`; keeps the wrapper shape explicit for consumers.
+    resolved_via: &'static str,
+    /// Full `norma:<module>` or `faber:<module>` module path.
+    module: &'a str,
+    /// Optional member name following `.` (without trailing `()`).
+    member: Option<&'a str>,
+    /// Companion `faber doc` command for live exported signatures.
+    doc_command: String,
+    /// Raw LaTeX explanation from the module's `+++ latex explain` section; omitted when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    explain_latex: Option<&'a str>,
+}
+
 /// Match `norma:<module>` or `norma:<module>.<member>` (optionally with `()`).
 /// Strip a single leading `.` (such as `.substring`) and trailing `()` or `(` (such as `join(`)
 /// for fallback lookup after exact resolution misses.
@@ -1257,6 +1283,17 @@ fn strip_lookup_affixes(query: &str) -> &str {
         .or_else(|| without_dot.strip_suffix('('))
         .filter(|rest| !rest.is_empty())
         .unwrap_or(without_dot)
+}
+
+/// Extract the trimmed `+++ latex explain` section from an embedded Norma module, if present.
+fn embedded_norma_explain_latex(module_name: &str) -> Option<String> {
+    let module = crate::package::embedded_runtime::stdlib_bundle()
+        .modules
+        .get(module_name)?;
+    let split = radix::module::driver::split_frontmatter(&module.source).ok()?;
+    let explain = split.explain_section()?;
+    let trimmed = explain.content.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 fn lookup_norma_module<'a>(query: &str) -> Option<Lookup<'a>> {
@@ -1276,10 +1313,12 @@ fn lookup_norma_module<'a>(query: &str) -> Option<Lookup<'a>> {
         None if !trimmed.is_empty() => (trimmed, None),
         None => return None,
     };
+    let explain_latex = embedded_norma_explain_latex(module_name);
     Some(Lookup::NormaModule {
         query: query.to_owned(),
         module: format!("{prefix}:{module_name}"),
         member,
+        explain_latex,
     })
 }
 

@@ -75,6 +75,10 @@ pub(crate) struct DocFile {
     pub locale: Option<String>,
     /// Region declaration and attached docs, or `None` when the file declares no region.
     pub module: Option<DocModule>,
+    /// Raw LaTeX explanation from the file's `+++ latex explain` section, if present; omitted in
+    /// JSON when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explain_latex: Option<String>,
     /// Supported non-private top-level declarations in source order; may be empty.
     pub items: Vec<DocItem>,
 }
@@ -655,13 +659,15 @@ pub(crate) fn document_input_with_config(
             .locale_pack
             .as_ref()
             .map(|pack| pack.metadata.id.as_str());
-        files.push(document_program(
+        let mut doc_file = document_program(
             &display,
             locale,
             &loaded.program,
             &loaded.interner,
             &loaded.body,
-        ));
+        );
+        doc_file.explain_latex = extract_explain_latex(&loaded.raw_source);
+        files.push(doc_file);
     }
     radix::module::apply_diagnostic_policy(&mut diagnostics, &effective_policy);
     if diagnostics.iter().any(Diagnostic::is_error) {
@@ -706,8 +712,17 @@ pub(crate) fn document_program(
         path: path.to_owned(),
         locale: locale.map(str::to_owned),
         module,
+        explain_latex: None,
         items,
     }
+}
+
+/// Extract the trimmed `+++ latex explain` section from raw `.fab` source, if present.
+fn extract_explain_latex(raw_source: &str) -> Option<String> {
+    let split = radix::module::driver::split_frontmatter(raw_source).ok()?;
+    let explain = split.explain_section()?;
+    let trimmed = explain.content.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 /// Filter by the shared export helper before inspecting declaration kinds.
@@ -1056,6 +1071,13 @@ pub(crate) fn render_text(files: &[DocFile]) -> String {
             out.push_str(&format!("\n{}\n", module.name));
             push_deprecation(&mut out, module.deprecated.as_ref(), "    ");
             push_doc(&mut out, module.doc.as_deref(), "    ");
+        }
+        if let Some(latex) = file.explain_latex.as_deref() {
+            let rendered = crate::explain_render::render_latex(latex);
+            if !rendered.is_empty() {
+                out.push('\n');
+                push_doc(&mut out, Some(&rendered), "    ");
+            }
         }
         for item in &file.items {
             out.push('\n');

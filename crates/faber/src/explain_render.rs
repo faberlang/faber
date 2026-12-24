@@ -42,12 +42,19 @@ pub fn render_lookup_plain(lookup: &Lookup<'_>) -> String {
             query,
             module,
             member,
-        } => render_norma_module(query, module, member.as_deref()),
+            explain_latex,
+        } => render_norma_module(query, module, member.as_deref(), explain_latex.as_deref()),
     }
 }
 
-/// Lay out a pointer for `norma:<module>` or `norma:<module>.<member>` queries.
-fn render_norma_module(query: &str, module: &str, member: Option<&str>) -> String {
+/// Lay out a reference page for `norma:<module>` / `faber:<module>` (and optional `.member`)
+/// queries, rendering the embedded module's `+++ latex explain` section when present.
+fn render_norma_module(
+    query: &str,
+    module: &str,
+    member: Option<&str>,
+    explain_latex: Option<&str>,
+) -> String {
     let mut out = String::new();
     header(&mut out, module);
     let name = format!("{module} - Norma standard-library module");
@@ -57,13 +64,23 @@ fn render_norma_module(query: &str, module: &str, member: Option<&str>) -> Strin
         .strip_prefix("norma:")
         .or_else(|| module.strip_prefix("faber:"))
         .unwrap_or(module);
-    let syntax = format!("import from \"{module}\" let {short_name}");
+    let binding = short_name.rsplit('/').next().unwrap_or(short_name);
+    let syntax = format!("import from \"{module}\" let {binding}");
     section(&mut out, "SYNTAX", [syntax.as_str()]);
-    let description = match member {
-        Some(member) => format!(
+    let rendered_explain = explain_latex
+        .map(render_latex)
+        .filter(|text| !text.is_empty());
+    let description = match (member, rendered_explain) {
+        (Some(member), Some(explain)) => format!(
+            "`{query}` refers to `{member}` in standard-library module `{module}`.\nRun `faber doc {module}` for live signatures, or `faber doc norma` for the full module index.\n\n{explain}"
+        ),
+        (Some(member), None) => format!(
             "`{query}` refers to `{member}` in standard-library module `{module}`.\nRun `faber doc {module}` for live signatures, or `faber doc norma` for the full module index."
         ),
-        None => format!(
+        (None, Some(explain)) => format!(
+            "{explain}\n\nRun `faber doc {module}` for live signatures, or `faber doc norma` for the full module index."
+        ),
+        (None, None) => format!(
             "`{module}` is a Norma standard-library module.\nRun `faber doc {module}` for live signatures, or `faber doc norma` for the full module index."
         ),
     };
@@ -249,7 +266,7 @@ fn description_text(entry: &Entry) -> String {
 }
 
 /// Render the reference's small LaTeX vocabulary without changing its stored payload.
-fn render_latex(input: &str) -> String {
+pub(crate) fn render_latex(input: &str) -> String {
     let mut chars = input.chars().peekable();
     let mut out = String::new();
     let mut verbatim = false;
