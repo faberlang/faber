@@ -764,7 +764,7 @@ fn wasm32_run_for_target_narrows_ptr_bitcast_ptradd_and_load_store() {
             id: FuncId(0),
             name: "probe".to_owned(),
             sig: Sig {
-                params: vec![Ty::I64],
+                params: vec![Ty::I64, Ty::I64],
                 rets: vec![Ty::I64, Ty::I64],
                 cc: CallConv::FaberFast,
             },
@@ -778,7 +778,7 @@ fn wasm32_run_for_target_narrows_ptr_bitcast_ptradd_and_load_store() {
             blocks: vec![Block {
                 id: BlockId(0),
                 hint: BlockHint::Normal,
-                params: vec![(ValId(0), Ty::I64)],
+                params: vec![(ValId(0), Ty::I64), (ValId(10), Ty::I64)],
                 insts: vec![
                     inst(
                         1,
@@ -799,6 +799,16 @@ fn wasm32_run_for_target_narrows_ptr_bitcast_ptradd_and_load_store() {
                         },
                     ),
                     inst(3, Ty::Ptr, Op::StackAddr(SlotId(0))),
+                    inst(11, Ty::I64, Op::Const(Constant::I64(0x5566_7788_0000_0000))),
+                    Inst {
+                        results: vec![],
+                        op: Op::Store {
+                            addr: ValId(3),
+                            offset: 0,
+                            val: ValId(11),
+                            flags: MemFlags::natural(),
+                        },
+                    },
                     Inst {
                         results: vec![],
                         op: Op::Store {
@@ -827,13 +837,12 @@ fn wasm32_run_for_target_narrows_ptr_bitcast_ptradd_and_load_store() {
                             dst: Ty::I64,
                         },
                     ),
-                    inst(6, Ty::I64, Op::Const(Constant::I64(0x1_0000_0004))),
                     inst(
                         7,
                         Ty::Ptr,
                         Op::PtrAdd {
                             base: ValId(1),
-                            offset: ValId(6),
+                            offset: ValId(10),
                         },
                     ),
                     inst(
@@ -854,6 +863,16 @@ fn wasm32_run_for_target_narrows_ptr_bitcast_ptradd_and_load_store() {
                             dst: Ty::I64,
                         },
                     ),
+                    inst(
+                        12,
+                        Ty::I64,
+                        Op::Load {
+                            addr: ValId(3),
+                            offset: 0,
+                            ty: Ty::I64,
+                            flags: MemFlags::natural(),
+                        },
+                    ),
                 ],
                 term: Term::Return {
                     vals: vec![ValId(5), ValId(8)],
@@ -865,9 +884,13 @@ fn wasm32_run_for_target_narrows_ptr_bitcast_ptradd_and_load_store() {
     let input = 0x1234_0000_0000_0020i64;
     let mut host = NoopHost;
 
-    let Outcome::Returned(canon) =
-        run(&validated, FuncId(0), &[Scalar::I64(input)], &mut host).expect("canonical run")
-    else {
+    let Outcome::Returned(canon) = run(
+        &validated,
+        FuncId(0),
+        &[Scalar::I64(input), Scalar::I64(0x1_0000_0004)],
+        &mut host,
+    )
+    .expect("canonical run") else {
         panic!("canonical run must return");
     };
     assert_eq!(
@@ -885,7 +908,7 @@ fn wasm32_run_for_target_narrows_ptr_bitcast_ptradd_and_load_store() {
         &validated,
         &Target::wasm32(),
         FuncId(0),
-        &[Scalar::I64(input)],
+        &[Scalar::I64(input), Scalar::I64(0x1_0000_0004)],
         &mut host,
     )
     .expect("wasm32 run") else {
@@ -902,6 +925,62 @@ fn wasm32_run_for_target_narrows_ptr_bitcast_ptradd_and_load_store() {
         Scalar::I64(low + 4),
         "4-byte PtrAdd wraps offset to 32 bits"
     );
+    // Return the original i64 alongside the raw slot. A narrow store must leave
+    // the upper four sentinel bytes intact, even though the slot is eight bytes.
+    let mut store_probe = program.clone();
+    store_probe.functions[0].blocks[0].term = Term::Return {
+        vals: vec![ValId(0), ValId(12)],
+    };
+    let store_probe = validate(&store_probe).expect("validate store probe");
+    let args = [Scalar::I64(input), Scalar::I64(0)];
+    assert_eq!(
+        run(&store_probe, FuncId(0), &args, &mut host).unwrap(),
+        Outcome::Returned(vec![Scalar::I64(input), Scalar::I64(input)])
+    );
+    assert_eq!(
+        run_for_target(&store_probe, &Target::wasm32(), FuncId(0), &args, &mut host).unwrap(),
+        Outcome::Returned(vec![Scalar::I64(input), Scalar::I64(0x5566_7788_0000_0020)])
+    );
+
+    // A slot-zero ID encodes generation in the high word and slot + 1 in the
+    // low word. Show the collision directly, independently of load/store.
+    let mut id_probe = program.clone();
+    id_probe.functions[0].blocks[0].term = Term::Return {
+        vals: vec![ValId(0), ValId(2)],
+    };
+    let id_probe = validate(&id_probe).expect("validate ID probe");
+    for generation in [1_i64, 2] {
+        let id = (generation << 32) | 1;
+        let args = [Scalar::I64(id), Scalar::I64(0)];
+        assert_eq!(
+            run(&id_probe, FuncId(0), &args, &mut host).unwrap(),
+            Outcome::Returned(vec![Scalar::I64(id), Scalar::I64(id)])
+        );
+        assert_eq!(
+            run_for_target(&id_probe, &Target::wasm32(), FuncId(0), &args, &mut host).unwrap(),
+            Outcome::Returned(vec![Scalar::I64(id), Scalar::I64(1)])
+        );
+    }
+
+    // Address wrapping is independent of the opaque ID representation.
+    for (base, offset, canonical, wasm) in [
+        (0_i64, 0_i64, 0_i64, 0_i64),
+        (0, -1, -1, 0xffff_ffff),
+        (0xffff_ffff, 1, 0x1_0000_0000, 0),
+    ] {
+        let args = [Scalar::I64(base), Scalar::I64(offset)];
+        let Outcome::Returned(native) = run(&validated, FuncId(0), &args, &mut host).unwrap()
+        else {
+            panic!("canonical address run")
+        };
+        let Outcome::Returned(narrow) =
+            run_for_target(&validated, &Target::wasm32(), FuncId(0), &args, &mut host).unwrap()
+        else {
+            panic!("wasm address run")
+        };
+        assert_eq!(native[1], Scalar::I64(canonical));
+        assert_eq!(narrow[1], Scalar::I64(wasm));
+    }
 }
 
 #[test]
