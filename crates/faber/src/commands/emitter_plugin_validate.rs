@@ -49,7 +49,9 @@ pub(super) fn validate_emit_args(target: &str, args: &crate::cli::EmitArgs) {
     if args.routing.no_package {
         refuse("`--no-package` is not supported for an external emit target");
     }
-    if args.source.locale.is_some() && canonical_external_target(target) != "isa" {
+    if args.source.locale.is_some()
+        && !matches!(canonical_external_target(target), "isa" | "wasm32")
+    {
         refuse("`--locale` is not supported for an external emit target");
     }
     let diagnostics = &args.diagnostics;
@@ -103,7 +105,12 @@ pub(super) fn validate_build_args<'a>(args: &'a crate::cli::BuildArgs) -> &'a st
         .target
         .as_deref()
         .is_some_and(|name| canonical_external_target(name) == "isa");
-    if (!is_isa_build && (args.release || args.source.locale.is_some() || args.linker.is_some()))
+    let is_lir_wasm_build = args
+        .target
+        .as_deref()
+        .is_some_and(|name| canonical_external_target(name) == "wasm32");
+    if (!is_isa_build && (args.release || args.linker.is_some()))
+        || (!is_isa_build && !is_lir_wasm_build && args.source.locale.is_some())
         || args.format
         || args.linter
     {

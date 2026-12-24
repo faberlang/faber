@@ -2089,6 +2089,168 @@ fn lir_fixture_plugin_proves_analyze_lower_validate_encode_pipe() {
     );
 }
 
+#[cfg(all(unix, feature = "lir"))]
+#[test]
+fn wasm32_lir_and_kir_use_one_document_without_hir_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let descriptor = schema_fixture(
+        r#"{"protocol_version":1,"target":"wasm32","output_extension":"wasm","kir_target":"cranelift","supports_package":true,"supports_build":true,"supports_rational":true,"input_tiers":[{"tier":"lir","schema_version":LIR_SCHEMA_FIXTURE},{"tier":"kir","schema_version":KIR_SCHEMA_FIXTURE}]}"#,
+    );
+    install_mock_plugin(dir.path(), "wasm32", &descriptor);
+    let received = dir.path().join("received.fab");
+    let output = dir.path().join("out.wasm");
+    let package =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/product/module-qualified-names");
+    for build in [false, true] {
+        let prepared = std::cell::RefCell::new(Vec::new());
+        with_mock_env(dir.path(), &received, None, |_| {
+            emit_with_mode(
+                "wasm32",
+                package.to_str().unwrap(),
+                None,
+                (!build).then_some(output.as_path()),
+                build.then_some(dir.path()),
+                true,
+                None,
+                |_| true,
+                &|tier, request| {
+                    assert_eq!(request.input, package.to_str().unwrap());
+                    prepared.borrow_mut().push(tier);
+                    canned_prepare(tier, request)
+                },
+            )
+            .unwrap();
+        });
+        assert_eq!(*prepared.borrow(), vec![Tier::Lir, Tier::Kir]);
+        let document = std::fs::read_to_string(&received).unwrap();
+        assert!(document.contains("+++ sexp lir\n"));
+        assert!(document.contains("+++ sexp kir\n"));
+        assert!(!document.contains("+++ sexp hir\n"));
+    }
+}
+
+#[cfg(all(unix, feature = "lir", feature = "hir-fhir"))]
+#[test]
+fn wasm32_lir_rejects_a_hybrid_hir_request_before_preparation() {
+    let dir = tempfile::tempdir().unwrap();
+    let descriptor = caps_json(
+        "wasm32",
+        &schema_fixture(
+            r#"{"tier":"lir","schema_version":LIR_SCHEMA_FIXTURE},{"tier":"hir","schema_version":HIR_SCHEMA_FIXTURE}"#,
+        ),
+        "",
+    );
+    let error = run_mock_emit(
+        dir.path(),
+        "wasm32",
+        &descriptor,
+        &|_, _| panic!("must reject before preparing either tier"),
+        None,
+    )
+    .unwrap_err();
+    assert!(error.contains("whole-program LIR"));
+    assert!(!dir.path().join("received.fab").exists());
+    assert!(!dir.path().join("out.txt").exists());
+}
+
+#[cfg(all(unix, feature = "lir"))]
+#[test]
+fn wasm32_lir_sealed_build_links_imports_and_honors_browser_manifest() {
+    use faber_emitter_api::{
+        EmitterError, EmitterInput, EmitterPayload, EmitterRequest, InProcessEmitter,
+    };
+
+    // Registration is process-wide. Never leave a mock wasm32 provider in the test runner.
+    const CHILD: &str = "FABER_TEST_WASM32_LIR_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    struct Fixture;
+    impl InProcessEmitter for Fixture {
+        fn target(&self) -> &'static str {
+            "wasm32"
+        }
+        fn supports_sealed_ir(&self) -> bool {
+            true
+        }
+        fn capabilities_json(&self) -> Result<String, EmitterError> {
+            Ok(schema_fixture(
+                r#"{"protocol_version":1,"target":"wasm32","output_extension":"wasm","supports_package":true,"supports_build":true,"supports_rational":true,"input_tiers":[{"tier":"lir","schema_version":LIR_SCHEMA_FIXTURE}]}"#,
+            ))
+        }
+        fn execute(&self, request: EmitterRequest<'_>) -> Result<EmitterPayload, EmitterError> {
+            let EmitterInput::SealedIr(ir) = request.input else {
+                panic!("expected sealed linked LIR")
+            };
+            let program = ir.downcast_ref::<radix_lir::Program>().expect("LIR only");
+            radix_lir::validate(program).unwrap();
+            assert!(program.functions.iter().any(|f| f.name.contains("twice")));
+            Ok(EmitterPayload::bytes(b"\0asm\x01\0\0\0".to_vec()))
+        }
+    }
+    faber_emitter_api::register(&Fixture);
+    let dir = tempfile::tempdir().unwrap();
+    let pkg = dir.path().join("pkg");
+    let out = dir.path().join("out");
+    std::fs::create_dir(&pkg).unwrap();
+    std::fs::create_dir(&out).unwrap();
+    std::fs::write(
+        pkg.join("helper.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\n@ public\nfn twice(i32 x) → i32 { return x + x }\n",
+    )
+    .unwrap();
+    std::fs::write(pkg.join("main.fab"), "+++ toml\nlocale = \"en\"\n+++ faber\nimport from \"./helper\"\nmain { let _ ? ← helper.twice(21) }\n").unwrap();
+    for browser in [false, true] {
+        std::fs::write(pkg.join("faber.toml"), format!("[package]\nname = \"pkg\"\n[paths]\nsource = \".\"\nentry = \"main.fab\"\n[target.wasm]\nbrowser = {browser}\n")).unwrap();
+        let artifact = external_build_with_options(
+            "wasm32",
+            pkg.to_str().unwrap(),
+            &out,
+            true,
+            None,
+            false,
+            false,
+            Some("en"),
+            false,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            artifact,
+            out.join(if browser { "browser.mjs" } else { "pkg.wasm" })
+        );
+        assert_eq!(out.join("browser.mjs").exists(), browser);
+        assert_eq!(
+            std::fs::read(out.join("pkg.wasm")).unwrap(),
+            b"\0asm\x01\0\0\0"
+        );
+    }
+    let output = out.join("emit.wasm");
+    emit(
+        "wasm32",
+        pkg.to_str().unwrap(),
+        None,
+        Some(&output),
+        None,
+        true,
+        false,
+        None,
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(output).unwrap(), b"\0asm\x01\0\0\0");
+}
+
 #[path = "emitter_package_test.rs"]
 mod package_tests;
 
