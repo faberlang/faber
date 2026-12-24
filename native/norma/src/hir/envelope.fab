@@ -731,24 +731,30 @@ fn definitions(sexp.Tree tree, OwnerId owner, set<signed> skipped) → void ⇥ 
     for range 0 ‥ tree.nodes.length() let id {
         if skipped.has(id) then continue
 
-        let sexp.SexpNode current ← tree.nodes[id]
+        definition_node(tree, id, owner)
+    }
+}
 
-        match current {
-            case List let first, count {
-                if count ≻ 0 {
-                    let signed head ← tree.kids[first]
-                    let sexp.SexpNode head_node ← tree.nodes[head]
+fn definition_node(sexp.Tree tree, signed id, OwnerId owner) → void ⇥ HirError {
+    let sexp.SexpNode current ← tree.nodes[id]
 
-                    match head_node {
-                        case Symbol let text {
-                            if text ≡ "def" then decode_def(tree, id, owner)
+    match current {
+        case List let first, count {
+            if count ≻ 0 {
+                let signed head ← tree.kids[first]
+                let sexp.SexpNode head_node ← tree.nodes[head]
+
+                match head_node {
+                    case Symbol let text {
+                        if text ≡ "def" {
+                            decode_def(tree, id, owner)
                         }
-                        case _ {}
                     }
+                    case _ {}
                 }
             }
-            case _ {}
         }
+        case _ {}
     }
 }
 
@@ -761,45 +767,51 @@ fn fixed_nodes(sexp.Tree tree, bool folded, set<signed> skipped) → void ⇥ wi
     for range 0 ‥ tree.nodes.length() let id {
         if skipped.has(id) then continue
 
-        let sexp.SexpNode current ← tree.nodes[id]
+        fixed_node(tree, id, folded)
+    }
+}
 
-        match current {
-            case List let first, count {
-                if count ≻ 0 {
-                    let signed head ← tree.kids[first]
-                    let sexp.SexpNode head_node ← tree.nodes[head]
+fn fixed_node(sexp.Tree tree, signed id, bool folded) → void ⇥ wire.WireError {
+    let sexp.SexpNode current ← tree.nodes[id]
 
-                    match head_node {
-                        case Symbol let name {
-                            if name ≡ "span" {
-                                if folded {
-                                    wire.expect_arity(tree, id, 1)
-                                }
-                                else {
-                                    wire.expect_arity(tree, id, 3)
-                                    wire.integer(tree, wire.child(tree, id, 1), false)
-                                    wire.integer(tree, wire.child(tree, id, 2), false)
-                                }
-                            }
-                            elif name ≡ "expression" {
-                                wire.expect_arity(tree, id, 5)
-                            }
-                            elif name ≡ "statement" {
-                                wire.expect_arity(tree, id, 4)
-                            }
-                            elif name ≡ "block" {
-                                wire.expect_arity(tree, id, 7)
-                            }
-                            elif name ≡ "f64-bits" {
-                                wire.float_bits(tree, id)
-                            }
-                        }
-                        case _ {}
-                    }
+    match current {
+        case List let first, count {
+            if count ≻ 0 {
+                let signed head ← tree.kids[first]
+                let sexp.SexpNode head_node ← tree.nodes[head]
+
+                match head_node {
+                    case Symbol let name then fixed_tag(tree, id, folded, name)
+                    case _ {}
                 }
             }
-            case _ {}
         }
+        case _ {}
+    }
+}
+
+fn fixed_tag(sexp.Tree tree, signed id, bool folded, string name) → void ⇥ wire.WireError {
+    if name ≡ "span" {
+        if folded {
+            wire.expect_arity(tree, id, 1)
+        }
+        else {
+            wire.expect_arity(tree, id, 3)
+            wire.integer(tree, wire.child(tree, id, 1), false)
+            wire.integer(tree, wire.child(tree, id, 2), false)
+        }
+    }
+    elif name ≡ "expression" {
+        wire.expect_arity(tree, id, 5)
+    }
+    elif name ≡ "statement" {
+        wire.expect_arity(tree, id, 4)
+    }
+    elif name ≡ "block" {
+        wire.expect_arity(tree, id, 7)
+    }
+    elif name ≡ "f64-bits" {
+        wire.float_bits(tree, id)
     }
 }
 
@@ -996,7 +1008,13 @@ fn runtime_extent(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
         text_list(tree, wire.child(tree, id, 2), "fields")
         wire.integer(tree, wire.child(tree, id, 3), false)
     }
-    elif tag ≡ "expression-axis" or tag ≡ "call-argument-axis" or tag ≡ "call-argument-element-axis" or tag ≡ "function-parameter-axis" or tag ≡ "function-parameter-element-axis" {
+    else {
+        runtime_expression_extent(tree, id, tag)
+    }
+}
+
+fn runtime_expression_extent(sexp.Tree tree, signed id, string tag) → void ⇥ wire.WireError {
+    if tag ≡ "expression-axis" or tag ≡ "call-argument-axis" or tag ≡ "call-argument-element-axis" or tag ≡ "function-parameter-axis" or tag ≡ "function-parameter-element-axis" {
         wire.expect_arity(tree, id, 3)
         wire.integer(tree, wire.child(tree, id, 1), false)
         wire.integer(tree, wire.child(tree, id, 2), false)
@@ -1018,50 +1036,62 @@ fn validate_indices(sexp.Tree tree, signed table) → void ⇥ wire.WireError {
 
     for range 1 ‥ count let i {
         let signed item ← wire.child(tree, items, i)
-        let string tag ← wire.symbol(tree, wire.child(tree, item, 0))
+        validate_index(tree, item)
+    }
+}
 
-        if tag ≡ "unspecified" {
-            wire.expect_arity(tree, item, 1)
-        }
-        elif tag ≡ "literal" or tag ≡ "infer" {
-            wire.expect_arity(tree, item, 2)
-            wire.integer(tree, wire.child(tree, item, 1), false)
-        }
-        elif tag ≡ "param" {
-            wire.expect_arity(tree, item, 2)
-            wire.string_atom(tree, wire.child(tree, item, 1))
-        }
-        elif tag ≡ "runtime" {
-            wire.expect_arity(tree, item, 2)
-            runtime_extent(tree, wire.child(tree, item, 1))
-        }
-        elif tag ≡ "length-range" {
-            wire.expect_arity(tree, item, 4)
-            wire.integer(tree, wire.child(tree, item, 1), false)
-            let signed max_id ← wire.child(tree, item, 2)
+fn validate_index(sexp.Tree tree, signed item) → void ⇥ wire.WireError {
+    let string tag ← wire.symbol(tree, wire.child(tree, item, 0))
 
-            if ¬ is_nil(tree, max_id) then wire.integer(tree, max_id, false)
+    if tag ≡ "unspecified" {
+        wire.expect_arity(tree, item, 1)
+    }
+    elif tag ≡ "literal" or tag ≡ "infer" {
+        wire.expect_arity(tree, item, 2)
+        wire.integer(tree, wire.child(tree, item, 1), false)
+    }
+    elif tag ≡ "param" {
+        wire.expect_arity(tree, item, 2)
+        wire.string_atom(tree, wire.child(tree, item, 1))
+    }
+    elif tag ≡ "runtime" {
+        wire.expect_arity(tree, item, 2)
+        runtime_extent(tree, wire.child(tree, item, 1))
+    }
+    else {
+        validate_index_expression(tree, item, tag)
+    }
+}
 
-            cli_bool(tree, wire.child(tree, item, 3))
+fn validate_index_expression(sexp.Tree tree, signed item, string tag) → void ⇥ wire.WireError {
+    if tag ≡ "length-range" {
+        wire.expect_arity(tree, item, 4)
+        wire.integer(tree, wire.child(tree, item, 1), false)
+        let signed max_id ← wire.child(tree, item, 2)
+
+        if ¬ is_nil(tree, max_id) {
+            wire.integer(tree, max_id, false)
         }
-        elif tag ≡ "affine" {
-            wire.expect_arity(tree, item, 3)
-            wire.integer(tree, wire.child(tree, item, 1), false)
-            signed_or_unsigned(tree, wire.child(tree, item, 2))
+
+        cli_bool(tree, wire.child(tree, item, 3))
+    }
+    elif tag ≡ "affine" {
+        wire.expect_arity(tree, item, 3)
+        wire.integer(tree, wire.child(tree, item, 1), false)
+        signed_or_unsigned(tree, wire.child(tree, item, 2))
+    }
+    elif tag ≡ "divide" or tag ≡ "add" or tag ≡ "subtract" or tag ≡ "scale" {
+        wire.expect_arity(tree, item, 3)
+        wire.integer(tree, wire.child(tree, item, 1), false)
+        wire.integer(tree, wire.child(tree, item, 2), false)
+    }
+    elif tag ≡ "tuple" {
+        for range 1 ‥ wire.arity(tree, item) let j {
+            wire.integer(tree, wire.child(tree, item, j), false)
         }
-        elif tag ≡ "divide" or tag ≡ "add" or tag ≡ "subtract" or tag ≡ "scale" {
-            wire.expect_arity(tree, item, 3)
-            wire.integer(tree, wire.child(tree, item, 1), false)
-            wire.integer(tree, wire.child(tree, item, 2), false)
-        }
-        elif tag ≡ "tuple" {
-            for range 1 ‥ wire.arity(tree, item) let j {
-                wire.integer(tree, wire.child(tree, item, j), false)
-            }
-        }
-        else {
-            throw variant Invalid { reason = "invalid index tag", node = item }
-        }
+    }
+    else {
+        throw variant Invalid { reason = "invalid index tag", node = item }
     }
 }
 
