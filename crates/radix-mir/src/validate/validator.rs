@@ -118,6 +118,7 @@ fn detached_fields_are_send(context: &MirValidationContext<'static>, program: &M
         struct_field_order,
         variant_field_order,
         display_names,
+        norma_symbols,
         display_tokens,
         struct_type_params,
         struct_contracts,
@@ -152,6 +153,7 @@ fn detached_fields_are_send(context: &MirValidationContext<'static>, program: &M
     assert_send(struct_field_order);
     assert_send(variant_field_order);
     assert_send(display_names);
+    assert_send(norma_symbols);
     assert_send(display_tokens);
     assert_send(struct_type_params);
     assert_send(struct_contracts);

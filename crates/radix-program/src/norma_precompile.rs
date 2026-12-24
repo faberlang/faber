@@ -101,13 +101,46 @@ pub fn precompile_norma_sources(
     out_src_dir: &Path,
     en_pack: &LocalePack,
 ) -> Result<NormaPrecompileReport, String> {
+    process_norma_sources(lib_root, Some(out_src_dir), en_pack, &mut |_, _| Ok(()))
+}
+
+/// Visit each successfully lowered plain-host module without encoding or
+/// writing portable artifacts.
+///
+/// The callback receives the path relative to `norma/src`, without the
+/// extension, and its MIR and symbol arena. Callback errors abort the pass.
+///
+/// # Errors
+///
+/// Returns an error if module discovery, analysis, or the callback fails.
+pub fn visit_norma_mir(
+    lib_root: &Path,
+    en_pack: &LocalePack,
+    visit: &mut impl FnMut(&str, &radix_mir_lower::lower::LoweredMirUnit<'_>) -> Result<(), String>,
+) -> Result<(), String> {
+    process_norma_sources(lib_root, None, en_pack, visit)?;
+    Ok(())
+}
+
+fn process_norma_sources(
+    lib_root: &Path,
+    out_src_dir: Option<&Path>,
+    en_pack: &LocalePack,
+    visit: &mut impl FnMut(&str, &radix_mir_lower::lower::LoweredMirUnit<'_>) -> Result<(), String>,
+) -> Result<NormaPrecompileReport, String> {
     let norma_root = lib_root.join("norma");
     let norma_src = norma_root.join("src");
-    let manifest_path = norma_root.join(crate::MANIFEST_FILE);
-    let manifest_bytes = fs::read(&manifest_path)
-        .map_err(|err| format!("read {}: {err}", manifest_path.display()))?;
-    let policy = crate::fhir::bundle_reader_policy(en_pack, &manifest_bytes)
-        .ok_or_else(|| "encode norma bundle reader policy failed".to_owned())?;
+    let policy = if out_src_dir.is_some() {
+        let manifest_path = norma_root.join(crate::MANIFEST_FILE);
+        let manifest_bytes = fs::read(&manifest_path)
+            .map_err(|err| format!("read {}: {err}", manifest_path.display()))?;
+        Some(
+            crate::fhir::bundle_reader_policy(en_pack, &manifest_bytes)
+                .ok_or_else(|| "encode norma bundle reader policy failed".to_owned())?,
+        )
+    } else {
+        None
+    };
 
     let mut rel_files = Vec::new();
     collect_fab_files(&norma_src, &norma_src, &mut rel_files)?;
@@ -158,11 +191,28 @@ pub fn precompile_norma_sources(
         let analysis = library_cached_analysis(&import, &resolver, &mut cache)
             .map_err(|diag| format!("analyze {specifier}: {diag:?}"))?;
 
+        let Some(out_src_dir) = out_src_dir else {
+            if crate::mir::lower::is_cacheable_plain_host_library_mir(&analysis)
+                && let Ok(lowered) = lower_analyzed_unit(
+                    analysis.application_view(),
+                    MirLoweringOptions::canonical(),
+                )
+            {
+                visit(module_path, &lowered)?;
+                mir_modules += 1;
+            }
+            continue;
+        };
         let source_path = norma_src.join(rel);
         let source = fs::read_to_string(&source_path)
             .map_err(|err| format!("read {}: {err}", source_path.display()))?;
         let (stamped, has_mir) = stamp_norma_module(
-            &specifier, &rel_unix, &source, &analysis, &contract, &policy,
+            &specifier,
+            &rel_unix,
+            &source,
+            &analysis,
+            &contract,
+            policy.as_deref().expect("portable artifact policy"),
         )?;
         if has_mir {
             mir_modules += 1;

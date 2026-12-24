@@ -173,6 +173,8 @@ fn cranelift_error<E: std::fmt::Display>(error: E) -> Decline {
 /// Not validated here; empty maps suffice only where emitted operations need no metadata.
 #[derive(Debug, Clone, Default)]
 pub struct StructMeta {
+    /// Explicit native symbols for independently compiled functions.
+    pub clif_bindings: FxHashMap<MirFunctionId, ClifBinding>,
     /// Struct/variant field order by definition ID; empty means fieldless, as does absent variant
     /// order during construction.
     pub order: FxHashMap<radix_hir::DefId, Vec<radix_lexer::Symbol>>,
@@ -200,6 +202,17 @@ pub struct StructMeta {
     pub handler_routes: FxHashSet<String>,
     /// Capture layouts by program-local environment ID; required by closure operations.
     pub environments: FxHashMap<MirClosureEnvironmentId, MirClosureEnvironment>,
+}
+
+/// Linkage for a function crossing a separately compiled CLIF object boundary.
+#[derive(Debug, Clone)]
+pub enum ClifBinding {
+    /// Resolve the function from another object without lowering its body.
+    Import(String),
+    /// Candidate from the linked archive, checked against this program's ABI.
+    Archive { symbol: String, signature: String },
+    /// Define the function under this externally visible symbol.
+    Export(String),
 }
 
 impl StructMeta {
@@ -1327,7 +1340,11 @@ pub(super) fn lower_module(
     };
     drain_pending_lowering(&mut state)?;
     let incipit = entry_shims::define_entry_shims(&mut state, entry, mode)?;
-    check_runtime_boundary(state.module, &state.runtime_addresses)?;
+    check_runtime_boundary_with_bindings(
+        state.module,
+        &state.runtime_addresses,
+        &input.structs.clif_bindings,
+    )?;
     Ok(incipit)
 }
 
@@ -1362,13 +1379,26 @@ pub(super) fn lower_module_entries(
     }
     drain_pending_lowering(&mut state)?;
     let shims = entry_shims::define_bundle_entry_shims(&mut state, &declared)?;
-    check_runtime_boundary(state.module, &state.runtime_addresses)?;
+    check_runtime_boundary_with_bindings(
+        state.module,
+        &state.runtime_addresses,
+        &input.structs.clif_bindings,
+    )?;
     Ok(shims)
 }
 
+#[cfg(test)]
 fn check_runtime_boundary(
     module: &dyn Module,
     runtime_addresses: &FxHashSet<FuncId>,
+) -> Result<(), Decline> {
+    check_runtime_boundary_with_bindings(module, runtime_addresses, &FxHashMap::default())
+}
+
+fn check_runtime_boundary_with_bindings(
+    module: &dyn Module,
+    runtime_addresses: &FxHashSet<FuncId>,
+    bindings: &FxHashMap<MirFunctionId, ClifBinding>,
 ) -> Result<(), Decline> {
     // Imported and exported functions cross a runtime ABI that does not support multiple returns.
     // Local functions are unrestricted unless deliberately exposed as runtime-callable entry
@@ -1377,7 +1407,13 @@ fn check_runtime_boundary(
     for (id, declaration) in module.declarations().get_functions() {
         let crosses_runtime =
             declaration.linkage != Linkage::Local || runtime_addresses.contains(&id);
-        if crosses_runtime && declaration.signature.returns.len() > 1 {
+        let clif_function = declaration.name.as_deref().is_some_and(|name| {
+            bindings.values().any(|binding| match binding {
+                ClifBinding::Import(symbol) | ClifBinding::Export(symbol) => symbol == name,
+                ClifBinding::Archive { symbol, .. } => symbol == name,
+            })
+        });
+        if crosses_runtime && !clif_function && declaration.signature.returns.len() > 1 {
             return Err(crate::lower::decline_not_yet!(
                 "runtime_boundary_multi_return",
                 format!(
@@ -2683,3 +2719,5 @@ mod text_bytes_view_test;
 #[cfg(test)]
 #[path = "lower/pair_scalar_lowering_test.rs"]
 mod pair_scalar_lowering_test;
+
+pub(crate) use jit::lower_library_for_target;

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
-use crate::faber_rt_clif::{self, Arena, List};
+use crate::faber_rt_clif::{Arena, List};
 use crate::package::host_bridge::{
     self, BridgeHooks, ValueSpecs as DispatchValueSpecs, build_dispatch_value_specs,
     clif_jit_host_tensor_emission_refusal, clif_jit_tensor_method_diagnostic,
@@ -759,7 +759,7 @@ fn run_bound_clif_jit_on_device(
         .dispatch_targets()
         .into_iter()
         .collect::<handroll::FxHashSet<_>>();
-    let mut symbols = faber_rt_clif::runtime_symbols();
+    let mut symbols = crate::package::clif_std::runtime_symbols();
     symbols.extend(bridge_symbols());
     let declined = dispatcher
         .dispatcher
@@ -901,7 +901,7 @@ fn run_bound_host_tensors(
             radix_mir::names::NO_ENTRY_FUNCTION,
         )]);
     }
-    let mut symbols = faber_rt_clif::runtime_symbols();
+    let mut symbols = crate::package::clif_std::runtime_symbols();
     symbols.extend(host_tensor_bridge_symbols());
     let device_route = radix_mir_clif::capability::DeviceRoute::default();
     let program =
@@ -969,15 +969,16 @@ fn run_bound_cli_host(
             radix_mir::names::NO_ENTRY_FUNCTION,
         )]);
     }
-    let program =
-        match radix_mir_clif::emit_jit(validated, interner, &faber_rt_clif::runtime_symbols()) {
-            Ok(program) => program,
-            Err(error) => {
-                return DeviceJitOutcome::HostDeclined(vec![clif_refusal_diagnostic(
-                    input, &error,
-                )]);
-            }
-        };
+    let program = match radix_mir_clif::emit_jit(
+        validated,
+        interner,
+        &crate::package::clif_std::runtime_symbols(),
+    ) {
+        Ok(program) => program,
+        Err(error) => {
+            return DeviceJitOutcome::HostDeclined(vec![clif_refusal_diagnostic(input, &error)]);
+        }
+    };
     let image = radix::module::ClifJitOutput { program };
     if matches!(
         &route,
@@ -1162,7 +1163,7 @@ impl UnitJitPlan {
             }
         }
 
-        let base_symbols = faber_rt_clif::runtime_symbols();
+        let base_symbols = crate::package::clif_std::runtime_symbols();
         if total_attempts(&plain_cases) >= 2 {
             plan.plain_host =
                 try_emit_shared_bundle(validated, interner, &base_symbols, None, &plain_cases);
@@ -1420,7 +1421,7 @@ fn emit_test_case(
         radix_mir_clif::capability::sermo_opened_routes_in(validated, interner, Some(&reachable));
     radix_codegen_shared::reject_unsupported_leaf(&routes, radix::module::codegen::Target::MirClif)
         .map_err(|error| error.message)?;
-    let mut symbols = faber_rt_clif::runtime_symbols();
+    let mut symbols = crate::package::clif_std::runtime_symbols();
     let refusal = |error: radix_mir_clif::ClifError| error.message;
     if !has_kernels && !tensors {
         return radix_mir_clif::emit_jit_function(validated, interner, &symbols, None, function)

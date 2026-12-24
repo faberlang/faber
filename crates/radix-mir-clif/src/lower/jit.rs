@@ -420,3 +420,59 @@ fn lower_program_jit_mode(
 #[cfg(test)]
 #[path = "jit_test.rs"]
 mod jit_test;
+
+pub(crate) fn lower_library_for_target(
+    input: &ProgramInput<'_>,
+    target: Option<&str>,
+) -> Result<(Vec<u8>, Vec<(String, String)>), Decline> {
+    let isa = match target {
+        None => host_isa(true)?,
+        Some(target) => {
+            let triple: target_lexicon::Triple = target.parse().map_err(cranelift_error)?;
+            let mut flags = settings::builder();
+            flags.set("opt_level", "speed").map_err(cranelift_error)?;
+            flags.set("is_pic", "true").map_err(cranelift_error)?;
+            flags
+                .set("enable_multi_ret_implicit_sret", "true")
+                .map_err(cranelift_error)?;
+            flags
+                .set("use_colocated_libcalls", "false")
+                .map_err(cranelift_error)?;
+            cranelift_codegen::isa::lookup(triple)
+                .map_err(cranelift_error)?
+                .finish(Flags::new(flags))
+                .map_err(cranelift_error)?
+        }
+    };
+    let builder = ObjectBuilder::new(isa, "radix-mir-clif-library", default_libcall_names())
+        .map_err(cranelift_error)?;
+    let mut module = ObjectModule::new(builder);
+    let mut state = super::build_module_state(&mut module, input, EntryMode::Process);
+    let mut signatures = Vec::new();
+    for (id, binding) in &input.structs.clif_bindings {
+        if let super::ClifBinding::Export(symbol) = binding {
+            let function = input
+                .program
+                .functions
+                .iter()
+                .find(|function| function.id == *id)
+                .ok_or_else(|| Decline::new("unknown exported function"))?;
+            signatures.push((symbol.clone(), state.binding_signature(function)?));
+            state.function_id(*id)?;
+        }
+    }
+    super::drain_pending_lowering(&mut state)?;
+    // Record tensor bridge calls embed program-local TypeIds. Their meaning
+    // cannot be shared with a separately lowered consumer.
+    for (_, declaration) in state.module.declarations().get_functions() {
+        if declaration.name.as_deref().is_some_and(|name| {
+            name == crate::abi::device::TENSOR_FROM_FLAT_RECORD.name
+                || name == crate::abi::device::TENSOR_FROM_RECORD_BYTES.name
+        }) {
+            return Err(Decline::new("program-local type ID in library object"));
+        }
+    }
+    signatures.sort();
+    let bytes = module.finish().emit().map_err(cranelift_error)?;
+    Ok((bytes, signatures))
+}

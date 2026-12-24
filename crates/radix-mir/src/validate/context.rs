@@ -365,6 +365,9 @@ pub struct MirValidationContext<'a> {
     /// Resolved construction names for structs and enum variants, such as `Pulsus` and
     /// `Nuntius.Pulsus`, used by value display. Owned text needs no symbol remap during linking.
     pub display_names: FxHashMap<DefId, String>,
+    /// Trusted embedded library symbol candidates, keyed by the linked source definition.
+    /// Untrusted portable artifacts never populate this process-local table.
+    pub norma_symbols: FxHashMap<DefId, String>,
     /// Deduplicated display tokens and per-function selections carried with the program.
     /// An empty table supplies no function-specific display-token metadata.
     pub display_tokens: crate::display_tokens::MirDisplayTokens,
@@ -473,6 +476,7 @@ impl<'a> MirValidationContext<'a> {
             struct_field_order: FxHashMap::default(),
             variant_field_order: FxHashMap::default(),
             display_names: FxHashMap::default(),
+            norma_symbols: FxHashMap::default(),
             display_tokens: crate::display_tokens::MirDisplayTokens::default(),
             struct_type_params: FxHashMap::default(),
             struct_contracts: FxHashMap::default(),
@@ -552,6 +556,7 @@ impl<'a> MirValidationContext<'a> {
             .variant_field_order
             .clone_from(&self.variant_field_order);
         context.display_names.clone_from(&self.display_names);
+        context.norma_symbols.clone_from(&self.norma_symbols);
         context.display_tokens.clone_from(&self.display_tokens);
         context
             .struct_type_params
@@ -619,6 +624,7 @@ impl<'a> MirValidationContext<'a> {
             struct_field_order,
             variant_field_order,
             display_names,
+            norma_symbols,
             display_tokens,
             struct_type_params,
             struct_contracts,
@@ -657,6 +663,7 @@ impl<'a> MirValidationContext<'a> {
             struct_field_order,
             variant_field_order,
             display_names,
+            norma_symbols,
             display_tokens,
             struct_type_params,
             struct_contracts,

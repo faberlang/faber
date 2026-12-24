@@ -19,7 +19,9 @@ use radix::module::{ClifHostOps, ClifRuntimeTable, install_clif_host_ops, instal
 /// Nothing is checked or returned: the compiler's registration is first-write-wins, and a process
 /// that skips this call refuses such a site by name instead of evaluating it elsewhere.
 pub fn register_clif_runtime() {
-    install_clif_runtime(ClifRuntimeTable::new(faber_rt_clif::runtime_symbols()));
+    install_clif_runtime(ClifRuntimeTable::new(
+        crate::package::clif_std::runtime_symbols(),
+    ));
     install_clif_host_ops(host_ops());
 }
 
