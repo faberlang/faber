@@ -332,39 +332,47 @@ fn is_bare_symbol(sexp.Tree tree, signed id) → bool {
     }
 }
 
+fn push_meta_children(sexp.Tree tree, signed id, signed depth, sexp.SexpNode current, mut list<signed> stack_id, mut list<signed> stack_depth) → void ⇥ HirError {
+    match current {
+        case List let first, count {
+            if depth ≼ 0 then throw variant LimitExceeded { reason = "meta extension exceeds depth limit" }
+
+            if first ≺ 0 or count ≺ 0 or first ≻ tree.kids.length() or count ≻ tree.kids.length() - first {
+                throw variant Malformed { reason = "invalid meta list", node = id }
+            }
+
+            mut signed i ← count - 1
+
+            for ∞ while i ≽ 0 {
+                stack_id.append(tree.kids[first + i])
+                stack_depth.append(depth - 1)
+                i ↓
+            }
+        }
+        case _ {}
+    }
+}
+
 fn validate_meta_bounds(sexp.Tree tree, signed root_id) → void ⇥ HirError {
     mut list<signed> stack_id ← [root_id]
     mut list<signed> stack_depth ← [64]
     mut signed remaining_nodes ← 65536
 
     for ∞ while stack_id.length() ≻ 0 {
-        let signed id ← stack_id.remove_last() ⁇ -1
+        let signed id ← stack_id.remove_last() ⁇ (-1)
         let signed depth ← stack_depth.remove_last() ⁇ 0
 
         if remaining_nodes ≼ 0 then throw variant LimitExceeded { reason = "meta extension exceeds node limit" }
 
         remaining_nodes ↓
 
-        if id ≺ 0 or id ≽ tree.nodes.length() then throw variant Malformed { reason = "invalid meta node", node = id }
+        if id ≺ 0 or id ≽ tree.nodes.length() {
+            throw variant Malformed { reason = "invalid meta node", node = id }
+        }
 
         let sexp.SexpNode current ← tree.nodes[id]
 
-        match current {
-            case List let first, count {
-                if depth ≼ 0 then throw variant LimitExceeded { reason = "meta extension exceeds depth limit" }
-
-                if first ≺ 0 or count ≺ 0 or first ≻ tree.kids.length() or count ≻ tree.kids.length() - first then throw variant Malformed { reason = "invalid meta list", node = id }
-
-                mut signed i ← count - 1
-
-                for ∞ while i ≽ 0 {
-                    stack_id.append(tree.kids[first + i])
-                    stack_depth.append(depth - 1)
-                    i ↓
-                }
-            }
-            case _ { }
-        }
+        push_meta_children(tree, id, depth, current, mut stack_id, mut stack_depth)
     }
 }
 
@@ -471,26 +479,89 @@ fn validate_function_meta(sexp.Tree tree, signed fn_node) → signed ⇥ HirErro
     return meta_node
 }
 
+fn push_subtree_children(sexp.Tree tree, sexp.SexpNode current, mut list<signed> stack) → void {
+    match current {
+        case List let first, count {
+            if first ≽ 0 and count ≽ 0 and first ≼ tree.kids.length() and count ≼ tree.kids.length() - first {
+                for range 0 ‥ count let i {
+                    stack.append(tree.kids[first + i])
+                }
+            }
+        }
+        case _ {}
+    }
+}
+
 fn mark_subtree(sexp.Tree tree, signed root_id, mut set<signed> skipped) → void {
     mut list<signed> stack ← [root_id]
 
     for ∞ while stack.length() ≻ 0 {
-        let signed id ← stack.remove_last() ⁇ -1
+        let signed id ← stack.remove_last() ⁇ (-1)
 
-        if id ≺ 0 or id ≽ tree.nodes.length() or skipped.has(id) then continue
+        if id ≺ 0 or id ≽ tree.nodes.length() or skipped.has(id) {
+            continue
+        }
 
         skipped.add(id)
         let sexp.SexpNode current ← tree.nodes[id]
 
-        match current {
-            case List let first, count {
-                if first ≽ 0 and count ≽ 0 and first ≼ tree.kids.length() and count ≼ tree.kids.length() - first {
-                    for range 0 ‥ count let i {
-                        stack.append(tree.kids[first + i])
-                    }
-                }
+        push_subtree_children(tree, current, mut stack)
+    }
+}
+
+fn collect_provider_modules(sexp.Tree tree, mut list<signed> module_nodes, mut list<signed> provider_lists) → void {
+    mut signed pcursor ← 0
+
+    for ∞ while pcursor ≺ provider_lists.length() {
+        let signed plist ← provider_lists[pcursor]
+        pcursor ↑
+
+        if plist ≺ 0 then continue
+
+        let signed pcount ← wire.arity(tree, plist) ⊥ 0
+
+        for range 1 ‥ pcount let i {
+            let signed prow ← wire.child(tree, plist, i) ⊥ -1
+            let signed carriage ← wire.child(tree, prow, 2) ⊥ -1
+            let string ctag ← wire.symbol(tree, wire.child(tree, carriage, 0) ⊥ -1) ⊥ ""
+
+            if ctag ≡ "unit" {
+                module_nodes.append(wire.child(tree, carriage, 1) ⊥ -1)
+                provider_lists.append(wire.child(tree, carriage, 8) ⊥ -1)
             }
-            case _ { }
+        }
+    }
+}
+
+fn collect_item_meta(sexp.Tree tree, signed item, mut set<signed> skipped) → void ⇥ HirError {
+    let signed kind ← wire.child(tree, item, 4) ⊥ -1
+
+    if kind ≺ 0 then return
+
+    let string ktag ← wire.symbol(tree, wire.child(tree, kind, 0) ⊥ -1) ⊥ ""
+
+    if ktag ≡ "function" {
+        let signed meta_node ← validate_function_meta(tree, kind)
+
+        if meta_node ≽ 0 {
+            mark_subtree(tree, meta_node, mut skipped)
+        }
+    }
+    elif ktag ≡ "struct" {
+        let signed methods ← wire.child(tree, kind, 4) ⊥ -1
+
+        if methods ≺ 0 then return
+
+        let signed mcount ← wire.arity(tree, methods) ⊥ 0
+
+        for range 1 ‥ mcount let j {
+            let signed method ← wire.child(tree, methods, j) ⊥ -1
+            let signed mfunc ← wire.child(tree, method, 2) ⊥ -1
+            let signed meta_node ← validate_function_meta(tree, mfunc)
+
+            if meta_node ≽ 0 {
+                mark_subtree(tree, meta_node, mut skipped)
+            }
         }
     }
 }
@@ -518,27 +589,7 @@ fn collect_canonical_meta(sexp.Tree tree, mut set<signed> skipped) → void ⇥ 
         provider_lists.append(wire.child(tree, root, 21) ⊥ -1)
     }
 
-    mut signed pcursor ← 0
-
-    for ∞ while pcursor ≺ provider_lists.length() {
-        let signed plist ← provider_lists[pcursor]
-        pcursor ↑
-
-        if plist ≺ 0 then continue
-
-        let signed pcount ← wire.arity(tree, plist) ⊥ 0
-
-        for range 1 ‥ pcount let i {
-            let signed prow ← wire.child(tree, plist, i) ⊥ -1
-            let signed carriage ← wire.child(tree, prow, 2) ⊥ -1
-            let string ctag ← wire.symbol(tree, wire.child(tree, carriage, 0) ⊥ -1) ⊥ ""
-
-            if ctag ≡ "unit" {
-                module_nodes.append(wire.child(tree, carriage, 1) ⊥ -1)
-                provider_lists.append(wire.child(tree, carriage, 8) ⊥ -1)
-            }
-        }
-    }
+    collect_provider_modules(tree, mut module_nodes, mut provider_lists)
 
     for from module_nodes let mod_node {
         if mod_node ≺ 0 then continue
@@ -551,32 +602,7 @@ fn collect_canonical_meta(sexp.Tree tree, mut set<signed> skipped) → void ⇥ 
 
         for range 1 ‥ item_count let i {
             let signed item ← wire.child(tree, items, i) ⊥ -1
-            let signed kind ← wire.child(tree, item, 4) ⊥ -1
-
-            if kind ≺ 0 then continue
-
-            let string ktag ← wire.symbol(tree, wire.child(tree, kind, 0) ⊥ -1) ⊥ ""
-
-            if ktag ≡ "function" {
-                let signed meta_node ← validate_function_meta(tree, kind)
-
-                if meta_node ≽ 0 then mark_subtree(tree, meta_node, mut skipped)
-            }
-            elif ktag ≡ "struct" {
-                let signed methods ← wire.child(tree, kind, 4) ⊥ -1
-
-                if methods ≺ 0 then continue
-
-                let signed mcount ← wire.arity(tree, methods) ⊥ 0
-
-                for range 1 ‥ mcount let j {
-                    let signed method ← wire.child(tree, methods, j) ⊥ -1
-                    let signed mfunc ← wire.child(tree, method, 2) ⊥ -1
-                    let signed meta_node ← validate_function_meta(tree, mfunc)
-
-                    if meta_node ≽ 0 then mark_subtree(tree, meta_node, mut skipped)
-                }
-            }
+            collect_item_meta(tree, item, mut skipped)
         }
     }
 }
