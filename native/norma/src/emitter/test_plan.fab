@@ -13,7 +13,6 @@ locale = "en"
 # emitter plugins can import `faber:emitter/test_plan` directly.
 
 import from "norma:emitter/protocol"
-import from "norma:emitter/writer"
 import from "norma:hir/envelope"
 import from "norma:hir/module"
 import from "norma:hir/types"
@@ -224,12 +223,12 @@ class PackageTestPlan {
 # =============================================================================
 @ public
 fn valid_unit_kind(string kind) → bool {
-    return kind ≡ UNIT_KIND_MODULE or kind ≡ UNIT_KIND_TEST_SECTION or kind ≡ UNIT_KIND_TEST_FILE
+    return [UNIT_KIND_MODULE, UNIT_KIND_TEST_SECTION, UNIT_KIND_TEST_FILE].contains(kind)
 }
 
 @ public
 fn display_path(string suite_path, string test_name) → string {
-    if suite_path ≡ "" then return test_name
+    if suite_path.is_empty() then return test_name
 
     return "§/§"(suite_path, test_name)
 }
@@ -254,16 +253,7 @@ fn fnv1a_64_hex(string text) → string {
         hash ← (hash ⊻ byte_val) * FNV1A_PRIME
     }
 
-    mut list<string> hex_bytes ← []
-
-    for exclusive 8 let i {
-        let signed shift ← (7 - i) * 8
-        let wrapping<u64> low ← (hash ⇒ (shift ↦ wrapping<u64>)) ∧ 255
-        let signed byte_val ↤ low ⊥ 0
-        hex_bytes.append(writer.hex_byte(byte_val))
-    }
-
-    return hex_bytes.join("")
+    return hash ¶ "016x"
 }
 
 fn ascii_lower_byte(signed b) → signed {
@@ -277,8 +267,6 @@ fn is_lower_alnum(signed b) → bool {
 }
 
 fn sanitize_stem(string raw, signed max_len, string fallback) → string {
-    let list<string> lowers ← ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"]
-    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]
     let list<b8> bytes ↤ raw
     mut list<string> parts ← []
     mut bool prev_sep ← true
@@ -289,11 +277,13 @@ fn sanitize_stem(string raw, signed max_len, string fallback) → string {
         let signed b ← ascii_lower_byte((raw_byte ↦ u8) ↦ signed)
 
         if is_lower_alnum(b) {
-            if b ≽ 97 {
-                parts.append(lowers[b - 97])
+            do {
+                let string[1] ch ↤ b via code
+                parts.append(ch)
             }
-            else {
-                parts.append(digits[b - 48])
+            catch err {
+                let _ ? ← err
+                parts.append("_")
             }
 
             prev_sep ← false
@@ -317,7 +307,7 @@ fn sanitize_stem(string raw, signed max_len, string fallback) → string {
 }
 
 fn format_def_id(signed def_id) → string {
-    if def_id ≺ 0 then return "dm§"(0 - def_id)
+    if def_id ≺ 0 then return "dm§"(-def_id)
 
     return "d§"(def_id)
 }
@@ -344,11 +334,7 @@ fn effective_is_async(module.Function func) → bool {
 
 @ public
 fn has_async_hook(list<module.TestHookBody> hooks) → bool {
-    for from hooks let hook {
-        if hook.is_async then return true
-    }
-
-    return false
+    return hooks.any(fn (module.TestHookBody hook) capture ∴ hook.is_async)
 }
 
 @ public
@@ -415,14 +401,12 @@ fn inventory_module_unit(package.ModuleHandle handle, module.Unit unit) → Unit
 # =============================================================================
 @ public
 fn case_has_only(CaseInput test_case) → bool {
-    for from test_case.modifiers let modifier {
+    return test_case.modifiers.any(fn (ResolvedModifier modifier) capture {
         match modifier {
             case Only then return true
-            case _ {}
+            case _ then return false
         }
-    }
-
-    return false
+    })
 }
 
 @ public
@@ -460,18 +444,13 @@ fn selection_skip_reason(CaseInput test_case, TestSelection selection, bool has_
 
     if selection.tag ≢ null {
         let string wanted ← selection.tag
-        mut bool found ← false
 
-        for from test_case.modifiers let modifier {
+        if ¬ test_case.modifiers.any(fn (ResolvedModifier modifier) capture {
             match modifier {
-                case Tag let label {
-                    if label ≡ wanted then found ← true
-                }
-                case _ {}
+                case Tag let label then return label ≡ wanted
+                case _ then return false
             }
-        }
-
-        if ¬ found then return "faber: not selected by tag §"(wanted)
+        }) then return "faber: not selected by tag §"(wanted)
     }
 
     return null
@@ -587,13 +566,7 @@ fn plan_case(UnitTestInput unit, CaseInput test_case, PlanOptions opts, bool foc
 
 @ public
 fn has_solum_cases(list<UnitTestInput> units) → bool {
-    for from units let unit {
-        for from unit.cases let test_case {
-            if case_has_only(test_case) then return true
-        }
-    }
-
-    return false
+    return units.any(fn (UnitTestInput unit) capture ∴ unit.cases.any(fn (CaseInput test_case) capture ∴ case_has_only(test_case)))
 }
 
 class PackageInventory {
@@ -611,7 +584,7 @@ fn collect_package_inventory(list<UnitTestInput> units) → PackageInventory ⇥
     for from units let unit {
         if ¬ valid_unit_kind(unit.kind) then throw "invalid test unit kind `§` for unit `§`"(unit.kind, unit.unit_id)
 
-        if unit.unit_id ≡ "" then throw "test unit_id must not be empty"
+        if unit.unit_id.is_empty() then throw "test unit_id must not be empty"
 
         if seen_units.has(unit.unit_id) then throw "duplicate test unit_id `§`"(unit.unit_id)
 

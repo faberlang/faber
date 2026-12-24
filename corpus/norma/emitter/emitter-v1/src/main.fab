@@ -154,6 +154,8 @@ fn check_writer() → void {
     assert writer.hex_prefixed(42) ≡ "0x2a"
     assert writer.hex_byte(15) ≡ "0f"
     assert writer.hex_int(-16) ≡ "-10"
+    assert writer.hex_nibble(10) ≡ "a"
+    assert writer.hex_nibble(255) ≡ "f"
 
     let writer.IndentWriter def_w ← writer.new_writer()
     def_w.indent()

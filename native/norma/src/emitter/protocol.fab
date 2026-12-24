@@ -128,12 +128,12 @@ class Refusal {
 # =============================================================================
 @ public
 fn valid_tier(string tier) → bool {
-    return tier ≡ "hir" or tier ≡ "air" or tier ≡ "mir" or tier ≡ "lir" or tier ≡ "kir"
+    return ["hir", "air", "mir", "lir", "kir"].contains(tier)
 }
 
 @ public
 fn valid_test_layout(string layout) → bool {
-    return layout ≡ TEST_LAYOUT_INLINE or layout ≡ TEST_LAYOUT_COMPANION
+    return [TEST_LAYOUT_INLINE, TEST_LAYOUT_COMPANION].contains(layout)
 }
 
 fn ascii_lower(string text) → string {
@@ -180,7 +180,9 @@ fn has_safe_manifest_segments(string name) → bool {
 
 @ public
 fn safe_manifest_filename(string name) → bool {
-    if name ≡ "" or name.starts_with(".") or name.ends_with(".") then return false
+    if name ≡ "" or name.starts_with(".") or name.ends_with(".") {
+        return false
+    }
 
     if ¬ has_safe_manifest_segments(name) then return false
 
@@ -188,7 +190,9 @@ fn safe_manifest_filename(string name) → bool {
 
     if lower ≡ "faber.toml" then return false
 
-    if lower.starts_with("faber-") and lower.ends_with("-modules.json") then return false
+    if lower.starts_with("faber-") and lower.ends_with("-modules.json") {
+        return false
+    }
 
     return ¬ (lower.ends_with(".fab") or lower.ends_with(".proba"))
 }
@@ -196,19 +200,19 @@ fn safe_manifest_filename(string name) → bool {
 fn validate_test_layouts(list<string> layouts) → void ⇥ string {
     if layouts.length() ≡ 0 then throw "test_emission with supported=true must declare at least one layout"
 
-    mut map<string, bool> seen ← empty
+    mut set<string> seen ← empty
 
     for from layouts let layout {
         if ¬ valid_test_layout(layout) then throw "unknown test_emission layout `§`; expected `inline` or `companion`"(layout)
 
         if seen.has(layout) then throw "duplicate test_emission layout `§`"(layout)
 
-        seen.put(layout, true)
+        seen.add(layout)
     }
 }
 
 fn validate_manifest_filenames(list<string> names) → void ⇥ string {
-    mut map<string, bool> seen ← empty
+    mut set<string> seen ← empty
 
     for from names let name {
         if ¬ safe_manifest_filename(name) then throw "unsafe test_emission manifest filename `§`"(name)
@@ -217,15 +221,13 @@ fn validate_manifest_filenames(list<string> names) → void ⇥ string {
 
         if seen.has(lower) then throw "duplicate test_emission manifest filename `§`"(name)
 
-        seen.put(lower, true)
+        seen.add(lower)
     }
 }
 
 @ public
 fn validate_test_emission(TestEmissionCapabilities tests) → void ⇥ string {
-    if tests.version ≢ TEST_EMISSION_VERSION_V1 {
-        throw "unsupported test_emission version §; expected §"(tests.version, TEST_EMISSION_VERSION_V1)
-    }
+    if tests.version ≢ TEST_EMISSION_VERSION_V1 then throw "unsupported test_emission version §; expected §"(tests.version, TEST_EMISSION_VERSION_V1)
 
     if ¬ tests.supported {
         if tests.layouts.length() ≻ 0 or tests.supports_entryless_library or tests.supports_test_only_inputs or tests.manifest_filenames.length() ≻ 0 {
@@ -260,11 +262,7 @@ fn validate_test_emission_for_caps(Capabilities caps, TestEmissionCapabilities t
 }
 
 fn has_only_kir_tiers(list<TierRequest> tiers) → bool {
-    for from tiers let req {
-        if req.tier ≢ "kir" then return false
-    }
-
-    return true
+    return tiers.all(fn (TierRequest req) capture ∴ req.tier ≡ "kir")
 }
 
 @ public
@@ -292,7 +290,7 @@ fn validate_capabilities(Capabilities caps) → void ⇥ string {
 
 @ public
 fn valid_exit_status(signed code) → bool {
-    return code ≡ EXIT_OK or code ≡ EXIT_UNSUPPORTED or code ≡ EXIT_USAGE or code ≡ EXIT_DATA_ERROR or code ≡ EXIT_NO_INPUT or code ≡ EXIT_UNAVAILABLE or code ≡ EXIT_SOFTWARE or code ≡ EXIT_CANT_CREATE or code ≡ EXIT_CONFIG
+    return code ∈ [EXIT_OK, EXIT_UNSUPPORTED, EXIT_USAGE, EXIT_DATA_ERROR, EXIT_NO_INPUT, EXIT_UNAVAILABLE, EXIT_SOFTWARE, EXIT_CANT_CREATE, EXIT_CONFIG]
 }
 
 fn is_safe_ext_byte(signed b) → bool {
@@ -360,14 +358,14 @@ fn put_capabilities_tiers(mut map<string, value> out, list<TierRequest> input_ti
 
     mut list<value> tiers ← empty
     mut map<string, value> schemas ← empty
-    mut map<string, bool> seen ← empty
+    mut set<string> seen ← empty
 
     for from input_tiers let req {
         if ¬ valid_tier(req.tier) then throw "unknown input tier `§`"(req.tier)
 
         if seen.has(req.tier) then throw "duplicate input tier `§`"(req.tier)
 
-        seen.put(req.tier, true)
+        seen.add(req.tier)
         tiers.append(req.tier ↦ value)
         schemas.put(req.tier, req.schema_version ↦ value)
     }
@@ -377,13 +375,7 @@ fn put_capabilities_tiers(mut map<string, value> out, list<TierRequest> input_ti
 }
 
 fn strings_to_values(list<string> items) → list<value> {
-    mut list<value> out ← empty
-
-    for from items let item {
-        out.append(item ↦ value)
-    }
-
-    return out
+    return items.map(fn (string item) capture ∴ item ↦ value)
 }
 
 fn put_test_emission(mut map<string, value> out, Capabilities caps) → void ⇥ string {
@@ -403,13 +395,7 @@ fn put_test_emission(mut map<string, value> out, Capabilities caps) → void ⇥
 
 fn put_optional_capabilities(mut map<string, value> out, Capabilities caps) → void ⇥ string {
     if caps.package_bfab_versions.length() ≻ 0 {
-        mut list<value> versions ← empty
-
-        for from caps.package_bfab_versions let v {
-            versions.append(v ↦ value)
-        }
-
-        out.put("package_bfab_versions", versions ↦ value)
+        out.put("package_bfab_versions", caps.package_bfab_versions.map(fn (signed v) capture ∴ v ↦ value) ↦ value)
     }
 
     if caps.library_output_extension ≢ null {
@@ -433,8 +419,7 @@ fn put_optional_capabilities(mut map<string, value> out, Capabilities caps) → 
     if caps.mir_settings.keys().length() ≻ 0 {
         mut map<string, value> mir_opts ← empty
 
-        for from caps.mir_settings.keys() let k {
-            let bool v ← caps.mir_settings.get(k) ⁇ false
+        for from caps.mir_settings at [k] let v {
             mir_opts.put(k, v ↦ value)
         }
 
@@ -486,8 +471,8 @@ fn capabilities_json(Capabilities caps) → string ⇥ string {
 fn capabilities_json_with(Capabilities caps, map<string, value> extras) → string ⇥ string {
     mut map<string, value> doc ← capabilities_to_map(caps)
 
-    for from extras.keys() let k {
-        doc.put(k, extras.get(k))
+    for from extras at [k] let v {
+        doc.put(k, v)
     }
 
     return value_map_to_json(doc)

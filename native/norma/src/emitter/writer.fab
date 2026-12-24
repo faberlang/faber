@@ -24,48 +24,17 @@ fn normalize_newlines(string text) → string {
 
 @ public
 fn hex_nibble(signed v) → string {
-    let list<string> digits ← ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
-    let signed idx ← v % 16
-    return digits[idx]
+    return v % 16 ¶ "x"
 }
 
 @ public
 fn hex_byte(signed b) → string {
-    let signed masked ← b % 256
-    return "§{hi}§{lo}"(hi: hex_nibble(masked / 16), lo: hex_nibble(masked % 16))
+    return b % 256 ¶ "02x"
 }
 
 @ public
 fn hex_int(signed v) → string {
-    if v ≡ 0 then return "0"
-
-    mut bool neg ← false
-    mut signed n ← v
-
-    if n ≺ 0 {
-        neg ← true
-        n ← 0 - n
-    }
-
-    mut list<string> digits ← empty
-
-    for ∞ while n ≻ 0 {
-        digits.append(hex_nibble(n % 16))
-        n ← n / 16
-    }
-
-    mut list<string> ordered ← empty
-    let signed count ← digits.length()
-
-    for exclusive count let i {
-        ordered.append(digits[count - 1 - i])
-    }
-
-    let string body ← ordered.join("")
-
-    if neg then return "-§"(body)
-
-    return body
+    return v ¶ "x"
 }
 
 @ public
