@@ -9,6 +9,8 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
+#[path = "../../emitters-gen/norma_fingerprint.rs"]
+mod norma_fingerprint;
 #[path = "../../emitters-gen/validate_generated.rs"]
 mod validate_generated;
 
@@ -71,6 +73,8 @@ fn main() {
 /// Embed the Stage-1 Norma library when building the product. A standalone
 /// emitter can still be built before Stage 1 has generated the library.
 fn embed_norma(root: &Path, out_dir: &Path) {
+    let digest = norma_fingerprint::inputs(&root.join("../.."), true);
+    println!("cargo:rustc-env=FABER_NORMA_INPUTS={digest}");
     println!("cargo:rerun-if-env-changed=FABER_GENERATED_EMITTERS_DIR");
     println!("cargo:rerun-if-env-changed=CARGO_TARGET_DIR");
     println!("cargo:rerun-if-changed=../../emitters-gen/validate_generated.rs");
@@ -109,8 +113,26 @@ fn embed_norma(root: &Path, out_dir: &Path) {
     }
     let raw = fs::read_to_string(&source)
         .unwrap_or_else(|err| panic!("read {}: {err}", source.display()));
+    let raw = match norma_fingerprint::verify(&raw, &digest) {
+        Ok(payload) => payload,
+        Err(reason) => {
+            let message = format!(
+                "stale Norma artifact {} ({reason}). Rebuild faber-stage1 and run scripta/generate-fab-emitters",
+                source.display()
+            );
+            assert!(explicit.is_none(), "{message}");
+            // A previous local build must not prevent Stage 1 from regenerating itself.
+            println!("cargo:warning={message}");
+            println!("cargo:rustc-env=FABER_STALE_NORMA=1");
+            write(
+                &out_dir.join("norma_embedded.rs"),
+                "const EMBEDDED_NORMA: Option<&str> = None;\n",
+            );
+            return;
+        }
+    };
     assert!(
-        validate_generated::valid_norma_library(&raw),
+        validate_generated::valid_norma_library(raw),
         "invalid generated Norma source {}; regenerate with faber-stage1",
         source.display()
     );

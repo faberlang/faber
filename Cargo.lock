@@ -718,6 +718,7 @@ dependencies = [
  "faber-gen-isa",
  "faber-gen-wasm",
  "faber-gen-wgsl",
+ "handroll",
 ]
 
 [[package]]
@@ -1023,6 +1024,7 @@ name = "faber-gen-norma"
 version = "1.42.0"
 dependencies = [
  "faber-rt-rust",
+ "handroll",
 ]
 
 [[package]]

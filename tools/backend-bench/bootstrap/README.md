@@ -44,7 +44,7 @@ Stage1's external-Norma route and supply both libraries to `rustc`:
 
 ```sh
 mkdir -p "$WORK/generated"
-env -u FABER_STAGE1_EXTERNAL_NORMA "$STAGE1" emit -t rust --library --library-home "$PWD/native" --no-ir-cache -o "$WORK/generated/norma.rs" native/norma
+./scripta/generate-fab-emitters --faber "$STAGE1" --out "$WORK/generated" norma
 FABER_GENERATED_EMITTERS_DIR="$WORK/generated" cargo build --locked -p faber-gen-norma
 FABER_STAGE1_EXTERNAL_NORMA=1 "$STAGE1" emit -t rust --library --library-home "$PWD/native" --no-ir-cache -o "$WORK/isa-shared.rs" emitters/isa
 rustc --edition 2024 --crate-type lib --crate-name generated_isa_shared \

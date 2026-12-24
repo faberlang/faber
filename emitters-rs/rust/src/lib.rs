@@ -184,3 +184,11 @@ pub static PLUGIN: in_process::Emitter = in_process::Emitter;
 #[doc(hidden)]
 pub static STAGE1_EXTERNAL_NORMA_PLUGIN: in_process::Stage1ExternalNormaEmitter =
     in_process::Stage1ExternalNormaEmitter;
+
+/// Build-matched inputs for Stage 1's generation protocol.
+#[doc(hidden)]
+pub const NORMA_INPUTS: &str = env!("FABER_NORMA_INPUTS");
+
+/// Stage 1 can regenerate a stale local artifact, but Stage 2 must not use it.
+#[doc(hidden)]
+pub const STALE_NORMA: bool = option_env!("FABER_STALE_NORMA").is_some();
