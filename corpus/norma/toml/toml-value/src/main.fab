@@ -10,7 +10,6 @@ import from "norma:console"
 # Pure-module proof for norma:toml + norma:value present-key reads (E20).
 # Missing-key reads wait for the runner fix (F17) and are not asserted here.
 # Output must match under `faber run` and a `faber build` Rust binary.
-
 import from "norma:encoding"
 
 import from "norma:toml"
@@ -19,18 +18,33 @@ import from "norma:value"
 
 main {
     let value doc ← toml.parse("title = \"x\"\nn = 42\nf = 1.5\nb = true\narr = [1, 2, 3]\n[server]\nport = 8080\nname = \"s\"\n[[items]]\nid = 1\n[[items]]\nid = 2\n")
-    console.out ⇇ "§\n"( value.is_map(doc))
-    console.out ⇇ "§\n"( value.is_string(value.get(doc, "title")))
-    console.out ⇇ "§\n"( value.is_int(value.get(doc, "n")))
-    console.out ⇇ "§\n"( value.is_float(value.get(doc, "f")))
-    console.out ⇇ "§\n"( value.is_bool(value.get(doc, "b")))
-    console.out ⇇ "§\n"( value.is_list(value.get(doc, "arr")))
-    console.out ⇇ "§\n"( value.is_instant(value.get(doc, "title")))
-    console.out ⇇ "§\n"( value.find(doc, "server.port") ↦ signed ⊥ (-1))
-    console.out ⇇ "§\n"( value.get_index(value.get(doc, "arr"), 1) ↦ signed ⊥ (-1))
-    console.out ⇇ "§\n"( value.require_string(value.get(doc, "server"), "name"))
-    console.out ⇇ "§\n"( toml.try_parse("= bad") ⊨ none)
-    console.out ⇇ "§\n"( toml.stringify(doc))
+    console.out ⇇ "§\n"(value.is_map(doc))
+    console.out ⇇ "§\n"(value.is_string(value.get(doc, "title")))
+    console.out ⇇ "§\n"(value.is_int(value.get(doc, "n")))
+    console.out ⇇ "§\n"(value.is_float(value.get(doc, "f")))
+    console.out ⇇ "§\n"(value.is_bool(value.get(doc, "b")))
+    console.out ⇇ "§\n"(value.is_list(value.get(doc, "arr")))
+    console.out ⇇ "§\n"(value.is_instant(value.get(doc, "title")))
+    console.out ⇇ "§\n"(value.find(doc, "server.port") ↦ signed ⊥ -1)
+    console.out ⇇ "§\n"(value.get_index(value.get(doc, "arr"), 1) ↦ signed ⊥ -1)
+    console.out ⇇ "§\n"(value.require_string(value.get(doc, "server"), "name"))
+    console.out ⇇ "§\n"(toml.try_parse("= bad") ⊨ none)
+    console.out ⇇ "§\n"(toml.stringify(doc))
+
+    # Sibling writes keep the current table open across assignments.
+    let value siblings ← toml.parse("[s]\nz=9\na=1\nb=2\nc=3\nd=4\n")
+    let value shorter ← toml.parse("[s]\nz=9\na=1\n")
+    assert value.find(siblings, "s.a") ↦ signed ⊥ -1 ≡ value.find(shorter, "s.a") ↦ signed ⊥ -2
+    assert value.find(siblings, "s.d") ↦ signed ⊥ -1 ≡ 4
+    assert toml.stringify(siblings) ≡ "[s]\na = 1\nb = 2\nc = 3\nd = 4\nz = 9\n"
+    let value nested ← toml.parse("[a.b]\nx=1\ny.z=2\ninline={q=3}\n[[items]]\nid=1\nname=\"first\"\n[[items]]\nid=2\n")
+    assert value.find(nested, "a.b.x") ↦ signed ⊥ -1 ≡ 1
+    assert value.find(nested, "a.b.y.z") ↦ signed ⊥ -1 ≡ 2
+    assert value.find(nested, "a.b.inline.q") ↦ signed ⊥ -1 ≡ 3
+    assert toml.try_parse("[s]\na=1\na=2") ⊨ none
+    assert toml.try_parse("a=[]\n[a.b]") ⊨ none
+    assert toml.try_parse("a=1\n[[a]]") ⊨ none
+    assert toml.try_parse("a=1\n[a.b]") ⊨ none
 
     # N01: empty arrays must not be dropped as empty arrays-of-tables.
     let string empty_arr_wire ← toml.stringify(toml.parse("a = []"))
@@ -46,10 +60,10 @@ main {
     assert toml.try_parse("a=0x_1_") ⊨ none
     assert toml.try_parse("a=0x1_") ⊨ none
     assert toml.try_parse("a=0x1__0") ⊨ none
-    assert (value.get(toml.parse("a = 0x1_0"), "a") ↦ signed ⊥ (-1)) ≡ 16
+    assert value.get(toml.parse("a = 0x1_0"), "a") ↦ signed ⊥ -1 ≡ 16
     let value two_lines ← toml.parse("a = 1\nb = 2")
-    assert (value.get(two_lines, "a") ↦ signed ⊥ (-1)) ≡ 1
-    assert (value.get(two_lines, "b") ↦ signed ⊥ (-1)) ≡ 2
+    assert value.get(two_lines, "a") ↦ signed ⊥ -1 ≡ 1
+    assert value.get(two_lines, "b") ↦ signed ⊥ -1 ≡ 2
 
     # N29: control escaping and full Unicode escapes (rejecting surrogates).
     let string bs_wire ← toml.stringify(toml.parse(«a="\b"»))
