@@ -171,7 +171,7 @@ fn format_error(ValidationError err) → string {
 }
 
 fn is_power_of_two(signed n) → bool {
-    return n ≻ 0 and ((n ∧ (n - 1)) ≡ 0)
+    return n ≻ 0 and n ∧ (n - 1) ≡ 0
 }
 
 # Authored linker-section names must be non-empty printable non-whitespace ASCII (0x21..=0x7E).
@@ -269,7 +269,9 @@ fn intersect_idom(signed b1, signed b2, map<signed, signed> idom, map<signed, si
             let signed next1 ← get_int_or(idom, f1, f1)
             let signed next2 ← get_int_or(idom, f2, f2)
 
-            if next1 ≡ f1 and next2 ≡ f2 then break
+            if next1 ≡ f1 and next2 ≡ f2 {
+                break
+            }
 
             f1 ← next1
             f2 ← next2
@@ -390,7 +392,9 @@ fn compute_dom_tree(program.Function func) → DomTree {
     for from func.blocks let block {
         let signed bid ← block.id
 
-        if bid ≡ 0 or ¬ idom.has(bid) or seen_child.has(bid) then continue
+        if bid ≡ 0 or ¬ idom.has(bid) or seen_child.has(bid) {
+            continue
+        }
 
         seen_child[bid] ← true
         let signed ∪ none parent ← idom.get(bid)
@@ -414,30 +418,30 @@ fn lookup_val(string fname, signed bid, signed v, map<signed, types.Ty> availabl
     return null
 }
 
-fn check_single_res(string fname, signed bid, ir.Inst inst, types.Ty expected, mut list<ValidationError> errors) {
+fn check_single_res(string fname, signed bid, ir.Inst inst, types.Ty expected, mut list<ValidationError> errors) → void {
     if inst.results.length() ≢ 1 or inst.results[0].ty ≢ expected {
         errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "expected single result of type §"(types.ty_name(expected)) })
     }
 }
 
-fn check_no_res(string fname, signed bid, ir.Inst inst, string op_label, mut list<ValidationError> errors) {
+fn check_no_res(string fname, signed bid, ir.Inst inst, string op_label, mut list<ValidationError> errors) → void {
     if inst.results.length() ≢ 0 {
         errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "§ produces no results"(op_label) })
     }
 }
 
-fn check_mem_align(string fname, signed bid, types.MemFlags flags, mut list<ValidationError> errors) {
+fn check_mem_align(string fname, signed bid, types.MemFlags flags, mut list<ValidationError> errors) → void {
     match flags.align {
         case Bytes let align {
             if ¬ is_power_of_two(align) {
                 errors.append(variant InvalidMemAlign { func ← fname, block ← bid, align ← align })
             }
         }
-        case _ then pass
+        case _ {}
     }
 }
 
-fn check_call_sig(string fname, signed bid, ir.Inst inst, types.Sig sig, list<signed> args, string label, map<signed, types.Ty> available, mut list<ValidationError> errors) {
+fn check_call_sig(string fname, signed bid, ir.Inst inst, types.Sig sig, list<signed> args, string label, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
     mut list<types.Ty ∪ none> arg_tys ← []
 
     for from args let a {
@@ -512,7 +516,7 @@ fn check_convert(string fname, signed bid, ir.Inst inst, ir.ConvertOp cop, signe
     }
 }
 
-fn check_atomic(string fname, signed bid, ir.Inst inst, ir.AtomicOp aop, signed addr, signed ∪ none val, signed ∪ none expected, map<signed, types.Ty> available, mut list<ValidationError> errors) {
+fn check_atomic(string fname, signed bid, ir.Inst inst, ir.AtomicOp aop, signed addr, signed ∪ none val, signed ∪ none expected, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
     let types.Ty ∪ none at ← lookup_val(fname, bid, addr, available, mut errors)
 
     if at ≢ null and at ≢ variant types.Ty.Ptr {
@@ -547,12 +551,8 @@ fn check_atomic(string fname, signed bid, ir.Inst inst, ir.AtomicOp aop, signed 
 
             check_no_res(fname, bid, inst, "atomic store", mut errors)
         }
-        case ir.AtomicOp.Add {
-            check_atomic_rmw(fname, bid, inst, "atomic add", val, expected, available, mut errors)
-        }
-        case ir.AtomicOp.Exchange {
-            check_atomic_rmw(fname, bid, inst, "atomic xchg", val, expected, available, mut errors)
-        }
+        case ir.AtomicOp.Add then check_atomic_rmw(fname, bid, inst, "atomic add", val, expected, available, mut errors)
+        case ir.AtomicOp.Exchange then check_atomic_rmw(fname, bid, inst, "atomic xchg", val, expected, available, mut errors)
         case ir.AtomicOp.CompareExchange {
             if val ≢ null and expected ≢ null {
                 let types.Ty ∪ none vt ← lookup_val(fname, bid, val, available, mut errors)
@@ -570,9 +570,13 @@ fn check_atomic(string fname, signed bid, ir.Inst inst, ir.AtomicOp aop, signed 
             else {
                 errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "atomic cmpxchg requires both val and expected" })
 
-                if val ≢ null then lookup_val(fname, bid, val, available, mut errors)
+                if val ≢ null {
+                    lookup_val(fname, bid, val, available, mut errors)
+                }
 
-                if expected ≢ null then lookup_val(fname, bid, expected, available, mut errors)
+                if expected ≢ null {
+                    lookup_val(fname, bid, expected, available, mut errors)
+                }
             }
         }
     }
@@ -600,11 +604,10 @@ fn check_atomic_rmw(string fname, signed bid, ir.Inst inst, string name, signed 
     }
 }
 
-fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, map<signed, bool> slots, map<signed, program.Function> funcs, map<signed, program.Import> imports, map<signed, bool> datas, mut list<ValidationError> errors) {
+fn check_inst_int_bin(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
     let string fname ← func.name
 
     match inst.op {
-        case Const let c then check_single_res(fname, bid, inst, ir.constant_ty(c), mut errors)
         case IntBin let ?, lhs, rhs {
             let types.Ty ∪ none lt ← lookup_val(fname, bid, lhs, available, mut errors)
             let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
@@ -618,6 +621,14 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
                 }
             }
         }
+        case _ {}
+    }
+}
+
+fn check_inst_int_bin_sat(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case IntBinSat let ?, lhs, rhs {
             let types.Ty ∪ none lt ← lookup_val(fname, bid, lhs, available, mut errors)
             let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
@@ -631,6 +642,14 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
                 }
             }
         }
+        case _ {}
+    }
+}
+
+fn check_inst_bit(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case Bit let ?, lhs, rhs {
             let types.Ty ∪ none lt ← lookup_val(fname, bid, lhs, available, mut errors)
             let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
@@ -644,6 +663,14 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
                 }
             }
         }
+        case _ {}
+    }
+}
+
+fn check_inst_int_bin_ovf(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case IntBinOvf let ?, lhs, rhs {
             let types.Ty ∪ none lt ← lookup_val(fname, bid, lhs, available, mut errors)
             let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
@@ -657,6 +684,14 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
                 }
             }
         }
+        case _ {}
+    }
+}
+
+fn check_inst_float_bin(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case FloatBin let ?, lhs, rhs {
             let types.Ty ∪ none lt ← lookup_val(fname, bid, lhs, available, mut errors)
             let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
@@ -670,6 +705,14 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
                 }
             }
         }
+        case _ {}
+    }
+}
+
+fn check_inst_fma(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case Fma let a, b, c {
             let types.Ty ∪ none ta ← lookup_val(fname, bid, a, available, mut errors)
             let types.Ty ∪ none tb ← lookup_val(fname, bid, b, available, mut errors)
@@ -684,6 +727,14 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
                 }
             }
         }
+        case _ {}
+    }
+}
+
+fn check_inst_bit_not(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case BitNot let v {
             let types.Ty ∪ none t ← lookup_val(fname, bid, v, available, mut errors)
 
@@ -696,12 +747,24 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
                 }
             }
         }
+        case _ {}
+    }
+}
+
+fn check_cmp_types(ir.CmpOp cop, types.Ty lt, types.Ty rt) → bool {
+    return lt ≡ rt and (when ir.cmp_is_float(cop) then types.ty_is_float(lt) else types.ty_is_int(lt) or lt ≡ variant types.Ty.Ptr)
+}
+
+fn check_inst_cmp(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case Cmp let cop, lhs, rhs {
             let types.Ty ∪ none lt ← lookup_val(fname, bid, lhs, available, mut errors)
             let types.Ty ∪ none rt ← lookup_val(fname, bid, rhs, available, mut errors)
 
             if lt ≢ null and rt ≢ null {
-                let bool ok ← lt ≡ rt and (when ir.cmp_is_float(cop) then types.ty_is_float(lt) else (types.ty_is_int(lt) or lt ≡ variant Ptr))
+                let bool ok ← check_cmp_types(cop, lt, rt)
 
                 if ok {
                     check_single_res(fname, bid, inst, variant types.Ty.I8, mut errors)
@@ -711,6 +774,14 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
                 }
             }
         }
+        case _ {}
+    }
+}
+
+fn check_inst_select(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case Select let cond, when_true, when_false {
             let types.Ty ∪ none ct ← lookup_val(fname, bid, cond, available, mut errors)
             let types.Ty ∪ none tt ← lookup_val(fname, bid, when_true, available, mut errors)
@@ -725,22 +796,59 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
                 }
             }
         }
-        case Convert let cop, src, dst then check_convert(fname, bid, inst, cop, src, dst, available, mut errors)
+        case _ {}
+    }
+}
+
+fn check_inst_stack_addr(program.Function func, signed bid, ir.Inst inst, map<signed, bool> slots, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case StackAddr let slot {
-            if ¬ slots.has(slot) then errors.append(variant UnknownSlot { func ← fname, block ← bid, slot ← slot })
+            if ¬ slots.has(slot) {
+                errors.append(variant UnknownSlot { func ← fname, block ← bid, slot ← slot })
+            }
 
-            check_single_res(fname, bid, inst, variant Ptr, mut errors)
+            check_single_res(fname, bid, inst, variant types.Ty.Ptr, mut errors)
         }
+        case _ {}
+    }
+}
+
+fn check_inst_data_addr(program.Function func, signed bid, ir.Inst inst, map<signed, bool> datas, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case DataAddr let data {
-            if ¬ datas.has(data) then errors.append(variant UnknownData { func ← fname, block ← bid, data ← data })
+            if ¬ datas.has(data) {
+                errors.append(variant UnknownData { func ← fname, block ← bid, data ← data })
+            }
 
-            check_single_res(fname, bid, inst, variant Ptr, mut errors)
+            check_single_res(fname, bid, inst, variant types.Ty.Ptr, mut errors)
         }
+        case _ {}
+    }
+}
+
+fn check_inst_func_addr(program.Function func, signed bid, ir.Inst inst, map<signed, program.Function> funcs, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case FuncAddr let callee {
-            if ¬ funcs.has(callee) then errors.append(variant UnknownCallee { func ← fname, block ← bid, callee ← callee })
+            if ¬ funcs.has(callee) {
+                errors.append(variant UnknownCallee { func ← fname, block ← bid, callee ← callee })
+            }
 
-            check_single_res(fname, bid, inst, variant Ptr, mut errors)
+            check_single_res(fname, bid, inst, variant types.Ty.Ptr, mut errors)
         }
+        case _ {}
+    }
+}
+
+fn check_inst_ptr_add(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case PtrAdd let base, offset {
             let types.Ty ∪ none bt ← lookup_val(fname, bid, base, available, mut errors)
             let types.Ty ∪ none ot ← lookup_val(fname, bid, offset, available, mut errors)
@@ -750,53 +858,92 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
                     errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "ptr.add requires (ptr, i64), got (§, §)"(types.ty_name(bt), types.ty_name(ot)) })
                 }
                 else {
-                    check_single_res(fname, bid, inst, variant Ptr, mut errors)
+                    check_single_res(fname, bid, inst, variant types.Ty.Ptr, mut errors)
                 }
             }
         }
-        case Fence let ? then check_no_res(fname, bid, inst, "fence", mut errors)
+        case _ {}
+    }
+}
+
+fn check_inst_load(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case ir.Op.Load let addr, ?, ty, flags {
             check_mem_align(fname, bid, flags, mut errors)
             let types.Ty ∪ none at ← lookup_val(fname, bid, addr, available, mut errors)
 
-            if at ≢ null and at ≢ variant Ptr {
+            if at ≢ null and at ≢ variant types.Ty.Ptr {
                 errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "load addr must be ptr, got §"(types.ty_name(at)) })
             }
 
             check_single_res(fname, bid, inst, ty, mut errors)
         }
+        case _ {}
+    }
+}
+
+fn check_inst_store(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case ir.Op.Store let addr, ?, val, flags {
             check_mem_align(fname, bid, flags, mut errors)
             let types.Ty ∪ none at ← lookup_val(fname, bid, addr, available, mut errors)
 
-            if at ≢ null and at ≢ variant Ptr {
+            if at ≢ null and at ≢ variant types.Ty.Ptr {
                 errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "store addr must be ptr, got §"(types.ty_name(at)) })
             }
 
             lookup_val(fname, bid, val, available, mut errors)
             check_no_res(fname, bid, inst, "store", mut errors)
         }
+        case _ {}
+    }
+}
+
+fn check_inst_mem_copy(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case MemCopy let dst, src, len {
             let types.Ty ∪ none dt ← lookup_val(fname, bid, dst, available, mut errors)
             let types.Ty ∪ none st ← lookup_val(fname, bid, src, available, mut errors)
             let types.Ty ∪ none lt ← lookup_val(fname, bid, len, available, mut errors)
 
-            if dt ≢ null and st ≢ null and lt ≢ null and (dt ≢ variant Ptr or st ≢ variant Ptr or ¬ types.ty_is_int(lt)) {
+            if dt ≢ null and st ≢ null and lt ≢ null and (dt ≢ variant types.Ty.Ptr or st ≢ variant types.Ty.Ptr or ¬ types.ty_is_int(lt)) {
                 errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "memcpy requires (ptr, ptr, int), got (§, §, §)"(types.ty_name(dt), types.ty_name(st), types.ty_name(lt)) })
             }
 
             check_no_res(fname, bid, inst, "memcpy", mut errors)
         }
+        case _ {}
+    }
+}
+
+fn check_inst_mem_zero(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case MemZero let dst, len {
             let types.Ty ∪ none dt ← lookup_val(fname, bid, dst, available, mut errors)
             let types.Ty ∪ none lt ← lookup_val(fname, bid, len, available, mut errors)
 
-            if dt ≢ null and lt ≢ null and (dt ≢ variant Ptr or ¬ types.ty_is_int(lt)) {
+            if dt ≢ null and lt ≢ null and (dt ≢ variant types.Ty.Ptr or ¬ types.ty_is_int(lt)) {
                 errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "memzero requires (ptr, int), got (§, §)"(types.ty_name(dt), types.ty_name(lt)) })
             }
 
             check_no_res(fname, bid, inst, "memzero", mut errors)
         }
+        case _ {}
+    }
+}
+
+fn check_inst_call(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, map<signed, program.Function> funcs, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case Call let callee, args {
             let program.Function ∪ none target_fn ← funcs.get(callee)
 
@@ -807,6 +954,14 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
                 check_call_sig(fname, bid, inst, target_fn.sig, args, "call to `§` signature mismatch"(target_fn.name), available, mut errors)
             }
         }
+        case _ {}
+    }
+}
+
+fn check_inst_call_import(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, map<signed, program.Import> imports, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case CallImport let import_id, args {
             let program.Import ∪ none imp ← imports.get(import_id)
 
@@ -817,10 +972,18 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
                 check_call_sig(fname, bid, inst, imp.sig, args, "call to import `§` signature mismatch"(imp.name), available, mut errors)
             }
         }
+        case _ {}
+    }
+}
+
+fn check_inst_call_indirect(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
         case CallIndirect let callee, sig, args {
             let types.Ty ∪ none ct ← lookup_val(fname, bid, callee, available, mut errors)
 
-            if ct ≢ null and ct ≢ variant Ptr {
+            if ct ≢ null and ct ≢ variant types.Ty.Ptr {
                 errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "indirect callee must be ptr, got §"(types.ty_name(ct)) })
             }
 
@@ -832,6 +995,37 @@ fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, ty
 
             check_call_sig(fname, bid, inst, sig, args, "call.indirect argument or return types do not match call-site sig", available, mut errors)
         }
+        case _ {}
+    }
+}
+
+fn validate_inst(program.Function func, signed bid, ir.Inst inst, map<signed, types.Ty> available, map<signed, bool> slots, map<signed, program.Function> funcs, map<signed, program.Import> imports, map<signed, bool> datas, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match inst.op {
+        case Const let c then check_single_res(fname, bid, inst, ir.constant_ty(c), mut errors)
+        case IntBin let ?, lhs, rhs then check_inst_int_bin(func, bid, inst, available, mut errors)
+        case IntBinSat let ?, lhs, rhs then check_inst_int_bin_sat(func, bid, inst, available, mut errors)
+        case Bit let ?, lhs, rhs then check_inst_bit(func, bid, inst, available, mut errors)
+        case IntBinOvf let ?, lhs, rhs then check_inst_int_bin_ovf(func, bid, inst, available, mut errors)
+        case FloatBin let ?, lhs, rhs then check_inst_float_bin(func, bid, inst, available, mut errors)
+        case Fma let a, b, c then check_inst_fma(func, bid, inst, available, mut errors)
+        case BitNot let v then check_inst_bit_not(func, bid, inst, available, mut errors)
+        case Cmp let cop, lhs, rhs then check_inst_cmp(func, bid, inst, available, mut errors)
+        case Select let cond, when_true, when_false then check_inst_select(func, bid, inst, available, mut errors)
+        case Convert let cop, src, dst then check_convert(fname, bid, inst, cop, src, dst, available, mut errors)
+        case StackAddr let slot then check_inst_stack_addr(func, bid, inst, slots, mut errors)
+        case DataAddr let data then check_inst_data_addr(func, bid, inst, datas, mut errors)
+        case FuncAddr let callee then check_inst_func_addr(func, bid, inst, funcs, mut errors)
+        case PtrAdd let base, offset then check_inst_ptr_add(func, bid, inst, available, mut errors)
+        case Fence let ? then check_no_res(fname, bid, inst, "fence", mut errors)
+        case ir.Op.Load let addr, ?, ty, flags then check_inst_load(func, bid, inst, available, mut errors)
+        case ir.Op.Store let addr, ?, val, flags then check_inst_store(func, bid, inst, available, mut errors)
+        case MemCopy let dst, src, len then check_inst_mem_copy(func, bid, inst, available, mut errors)
+        case MemZero let dst, len then check_inst_mem_zero(func, bid, inst, available, mut errors)
+        case Call let callee, args then check_inst_call(func, bid, inst, available, funcs, mut errors)
+        case CallImport let import_id, args then check_inst_call_import(func, bid, inst, available, imports, mut errors)
+        case CallIndirect let callee, sig, args then check_inst_call_indirect(func, bid, inst, available, mut errors)
         case Atomic let aop, addr, val, expected, ? then check_atomic(fname, bid, inst, aop, addr, val, expected, available, mut errors)
     }
 }
@@ -862,11 +1056,10 @@ fn check_edge(string fname, signed from_bb, signed target, list<signed> args, ma
     }
 }
 
-fn validate_term(program.Function func, signed bid, ir.Term term, map<signed, types.Ty> available, map<signed, list<types.Ty>> block_params, mut list<ValidationError> errors) → void {
+fn check_term_branch(program.Function func, signed bid, ir.Term term, map<signed, types.Ty> available, map<signed, list<types.Ty>> block_params, mut list<ValidationError> errors) → void {
     let string fname ← func.name
 
     match term {
-        case Jump let target, args then check_edge(fname, bid, target, args, available, block_params, mut errors)
         case Branch let cond, then_bb, then_args, else_bb, else_args {
             let types.Ty ∪ none ct ← available.get(cond)
 
@@ -880,6 +1073,14 @@ fn validate_term(program.Function func, signed bid, ir.Term term, map<signed, ty
             check_edge(fname, bid, then_bb, then_args, available, block_params, mut errors)
             check_edge(fname, bid, else_bb, else_args, available, block_params, mut errors)
         }
+        case _ {}
+    }
+}
+
+fn check_term_switch(program.Function func, signed bid, ir.Term term, map<signed, types.Ty> available, map<signed, list<types.Ty>> block_params, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match term {
         case Switch let val, cases, default_bb, default_args {
             let types.Ty ∪ none vt ← available.get(val)
 
@@ -896,6 +1097,14 @@ fn validate_term(program.Function func, signed bid, ir.Term term, map<signed, ty
 
             check_edge(fname, bid, default_bb, default_args, available, block_params, mut errors)
         }
+        case _ {}
+    }
+}
+
+fn check_term_return(program.Function func, signed bid, ir.Term term, map<signed, types.Ty> available, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match term {
         case Return let vals {
             if vals.length() ≢ func.sig.rets.length() {
                 errors.append(variant TypeMismatch { func ← fname, block ← bid, detail ← "return count § does not match signature §"(vals.length(), func.sig.rets.length()) })
@@ -914,8 +1123,20 @@ fn validate_term(program.Function func, signed bid, ir.Term term, map<signed, ty
                 }
             }
         }
-        case Trap let ?, ? then pass
-        case Unreachable then pass
+        case _ {}
+    }
+}
+
+fn validate_term(program.Function func, signed bid, ir.Term term, map<signed, types.Ty> available, map<signed, list<types.Ty>> block_params, mut list<ValidationError> errors) → void {
+    let string fname ← func.name
+
+    match term {
+        case Jump let target, args then check_edge(fname, bid, target, args, available, block_params, mut errors)
+        case Branch let cond, then_bb, then_args, else_bb, else_args then check_term_branch(func, bid, term, available, block_params, mut errors)
+        case Switch let val, cases, default_bb, default_args then check_term_switch(func, bid, term, available, block_params, mut errors)
+        case Return let vals then check_term_return(func, bid, term, available, mut errors)
+        case Trap let ?, ? {}
+        case Unreachable {}
     }
 }
 
@@ -1012,7 +1233,9 @@ fn validate_function(program.Function func, map<signed, program.Function> funcs,
     for range 0 ‥ func.blocks.length() let bi {
         let signed bid ← func.blocks[bi].id
 
-        if ¬ first_block_idx.has(bid) then first_block_idx[bid] ← bi
+        if ¬ first_block_idx.has(bid) {
+            first_block_idx[bid] ← bi
+        }
     }
 
     if dom_tree.reachable.has(0) {
