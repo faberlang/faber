@@ -211,7 +211,9 @@ fn provider_document(Package package, string provider, list<string> module) → 
         let string key ← identity_key(module)
 
         for from records let record {
-            if text(record, "provider") ≡ provider and identity_key(segments(record, "module")) ≡ key then return DocumentHandle { path = text(record, "document") }
+            if text(record, "provider") ≡ provider and identity_key(segments(record, "module")) ≡ key {
+                return DocumentHandle { path = text(record, "document") }
+            }
         }
     }
 
@@ -248,13 +250,17 @@ fn document_handle(Package package, string path) → DocumentHandle ⇥ PackageE
 fn mir_handle(Package package, string owner, signed definition) → MirHandle ⇥ PackageError {
     let value ? ← owner_record(package, owner)
 
-    if definition ≺ 0 or definition ≻ 4294967295 then throw variant Invalid { reason = "invalid MIR owner ID" }
+    if definition ≺ 0 or definition ≻ 4294967295 {
+        throw variant Invalid { reason = "invalid MIR owner ID" }
+    }
 
     return MirHandle { graph = package.wire, owner = owner, definition = definition }
 }
 
 fn scoped_id(Package package, string owner, MirHandle handle) → signed ⇥ PackageError {
-    if handle.graph ≢ package.wire or handle.owner ≢ owner then throw variant Invalid { reason = "foreign MIR handle" }
+    if handle.graph ≢ package.wire or handle.owner ≢ owner {
+        throw variant Invalid { reason = "foreign MIR handle" }
+    }
 
     return handle.definition
 }
@@ -299,7 +305,9 @@ fn nonnegative(value item, string key) → signed ⇥ PackageError {
 
     let signed id ↤ raw ⊥ 0
 
-    if id ≺ 0 or id ≻ 4294967295 then throw variant Invalid { reason = "invalid MIR ID" }
+    if id ≺ 0 or id ≻ 4294967295 {
+        throw variant Invalid { reason = "invalid MIR ID" }
+    }
 
     return id
 }
@@ -307,12 +315,16 @@ fn nonnegative(value item, string key) → signed ⇥ PackageError {
 fn decimal_id(string key) → bool {
     if key ≡ "" then return false
 
-    if key.length() ≻ 1 and key.starts_with("0") then return false
+    if key.length() ≻ 1 and key.starts_with("0") {
+        return false
+    }
 
     if key.length() ≻ 10 then return false
 
     # The decimal parse accepts a leading sign; the wire grammar does not.
-    if key.starts_with("+") or key.starts_with("-") then return false
+    if key.starts_with("+") or key.starts_with("-") {
+        return false
+    }
 
     do {
         let signed number ↤ key
@@ -429,7 +441,9 @@ fn array(value item, string key) → list<value> ⇥ PackageError {
 fn nullable_text(value item, string key) → value ⇥ PackageError {
     let value child ← field(item, key)
 
-    if child ⊭ none and child ⊭ string then throw variant Invalid { reason = "expected nullable text: " + key }
+    if child ⊭ none and child ⊭ string {
+        throw variant Invalid { reason = "expected nullable text: " + key }
+    }
 
     return child
 }
@@ -459,7 +473,9 @@ fn optional_module_kind(map<string, value> fields) → string ⇥ PackageError {
 
     let string kind ↤ raw ⊥ ""
 
-    if kind ≢ "module" and kind ≢ "test_section" and kind ≢ "test_file" then throw variant Invalid { reason = "invalid module kind" }
+    if kind ≢ "module" and kind ≢ "test_section" and kind ≢ "test_file" {
+        throw variant Invalid { reason = "invalid module kind" }
+    }
 
     return kind
 }
@@ -507,7 +523,9 @@ fn optional_hir_encoding(map<string, value> fields) → string ∪ none ⇥ Pack
 
     let string enc ↤ raw ⊥ ""
 
-    if enc ≢ "text" and enc ≢ "bfab" then throw variant Invalid { reason = "unsupported hir_encoding in package.json: " + enc }
+    if enc ≢ "text" and enc ≢ "bfab" {
+        throw variant Invalid { reason = "unsupported hir_encoding in package.json: " + enc }
+    }
 
     return enc
 }
@@ -555,7 +573,9 @@ fn optional_test_focus(map<string, value> fields) → TestFocus ∪ none ⇥ Pac
 
     let signed focused_cases ↤ raw_focused_cases ⊥ 0
 
-    if focused_cases ≺ 0 or focused_cases ≻ total_cases then throw variant Invalid { reason = "test_focus focused_cases exceeds total_cases" }
+    if focused_cases ≺ 0 or focused_cases ≻ total_cases {
+        throw variant Invalid { reason = "test_focus focused_cases exceeds total_cases" }
+    }
 
     mut list<string> focused_units ← []
 
@@ -573,9 +593,13 @@ fn optional_test_focus(map<string, value> fields) → TestFocus ∪ none ⇥ Pac
         }
     }
 
-    if focused_cases ≻ 0 and focused_units.length() ≡ 0 then throw variant Invalid { reason = "test_focus with focused_cases requires focused_units" }
+    if focused_cases ≻ 0 and focused_units.length() ≡ 0 {
+        throw variant Invalid { reason = "test_focus with focused_cases requires focused_units" }
+    }
 
-    if focused_cases ≡ 0 and focused_units.length() ≻ 0 then throw variant Invalid { reason = "test_focus focused_units must be empty when focused_cases is 0" }
+    if focused_cases ≡ 0 and focused_units.length() ≻ 0 {
+        throw variant Invalid { reason = "test_focus focused_units must be empty when focused_cases is 0" }
+    }
 
     if focused_units.length() ≻ focused_cases then throw variant Invalid { reason = "test_focus focused_units exceeds focused_cases" }
 
@@ -585,10 +609,14 @@ fn optional_test_focus(map<string, value> fields) → TestFocus ∪ none ⇥ Pac
 fn safe_path(string path) → bool {
     if path ≡ "" then return false
 
-    if path.contains("\u{0}") or path.contains("\\") or path.contains(":") then return false
+    if path.contains("\u{0}") or path.contains("\\") or path.contains(":") {
+        return false
+    }
 
     for from path.split("/") let part {
-        if part ≡ "" or part ≡ "." or part ≡ ".." then return false
+        if part ≡ "" or part ≡ "." or part ≡ ".." {
+            return false
+        }
     }
 
     return true
@@ -616,7 +644,7 @@ fn identity_key(list<string> parts) → string {
     mut list<string> encoded ← []
 
     for from parts let part {
-        encoded.append("§:"(part.length()) + ":" + part)
+        encoded.append("§:§"("§:"(part.length()), part))
     }
 
     return encoded.join("")
@@ -671,18 +699,7 @@ fn parse_json(string wire) → value ⇥ PackageError {
     }
 }
 
-# Parse only after bounding the wire size. Graph counts are checked before
-# allocating the validation tables; JSON parsing itself is bounded by bytes.
-@ public
-fn decode(string wire, Limits limits) → Package ⇥ PackageError {
-    if limits.modules ≺ 0 then throw variant Limit { resource = "modules" }
-
-    if limits.imports ≺ 0 then throw variant Limit { resource = "imports" }
-
-    if limits.providers ≺ 0 then throw variant Limit { resource = "providers" }
-
-    if limits.bytes ≺ 0 or wire.length() ≻ limits.bytes then throw variant Limit { resource = "bytes" }
-
+fn check_wire_size(string wire, Limits limits) → void ⇥ PackageError {
     # Count UTF-8 bytes without materializing an unbounded byte list.
     mut signed size ← 0
 
@@ -704,6 +721,268 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
 
         size ← size + width
     }
+}
+
+fn check_hir_metadata(map<string, value> top) → void ⇥ PackageError {
+    if ¬ top.has("hir_encoding") and ¬ top.has("hir_bfab_version") {
+        return
+    }
+
+    let string ∪ none enc ← optional_hir_encoding(top)
+    let signed ∪ none ver ← optional_hir_bfab_version(top)
+
+    if enc ≡ null {
+        if ver ≢ null then throw variant Invalid { reason = «hir_bfab_version requires hir_encoding = "bfab"» }
+    }
+    else {
+        if enc ≡ "text" and ver ≢ null {
+            throw variant Invalid { reason = «hir_bfab_version is invalid when hir_encoding = "text"» }
+        }
+
+        if enc ≡ "bfab" and ver ≡ null {
+            throw variant Invalid { reason = "missing or invalid hir_bfab_version in package.json" }
+        }
+    }
+}
+
+fn check_graph_limits(value root, map<string, value> top, list<value> modules, Limits limits) → void ⇥ PackageError {
+    mut signed edges ← 0
+    mut signed providers ← 0
+
+    for from modules let module {
+        let list<value> imports ← array(module, "imports")
+        let list<value> external ← array(module, "providers")
+
+        if limits.imports ≺ 0 or imports.length() ≻ limits.imports - edges {
+            throw variant Limit { resource = "imports" }
+        }
+
+        if limits.providers ≺ 0 or external.length() ≻ limits.providers - providers {
+            throw variant Limit { resource = "providers" }
+        }
+
+        edges ← edges + imports.length()
+        providers ← providers + external.length()
+    }
+
+    if top.has("mir_providers") {
+        let list<value> records ← array(root, "mir_providers")
+
+        if limits.providers ≺ 0 or records.length() ≻ limits.providers - providers {
+            throw variant Limit { resource = "providers" }
+        }
+    }
+}
+
+fn check_bindings(value module, map<string, bool> production_sources) → void ⇥ PackageError {
+    let list<value> imports ← array(module, "imports")
+    let list<value> external ← array(module, "providers")
+    mut map<string, bool> bindings ← empty
+
+    for from imports let edge {
+        let string binding ← text(edge, "binding")
+        let string target ← text(edge, "source")
+
+        if binding ≡ "" then throw variant Invalid { reason = "invalid import binding" }
+
+        if bindings.has(binding) then throw variant Invalid { reason = "duplicate import binding" }
+
+        bindings.put(binding, true)
+
+        if ¬ production_sources.has(target) then throw variant MissingTarget { kind = "import" }
+    }
+
+    for from external let provider {
+        let string binding ← text(provider, "binding")
+        let string name ← text(provider, "provider")
+        let string visibility ← text(provider, "visibility")
+        let list<string> ? ← segments(provider, "module")
+        let value selective ← field(provider, "selective")
+
+        if binding ≡ "" or name ≡ "" or selective ⊭ bool {
+            throw variant Invalid { reason = "invalid provider" }
+        }
+
+        if visibility ≢ "public" and visibility ≢ "private" {
+            throw variant Invalid { reason = "invalid provider visibility" }
+        }
+    }
+}
+
+fn check_focus(map<string, value> top, map<string, bool> effective_unit_ids) → void ⇥ PackageError {
+    let TestFocus ∪ none focus ← optional_test_focus(top)
+
+    if focus ≢ null {
+        mut map<string, bool> seen_focused ← empty
+
+        for from focus.focused_units let uid {
+            if seen_focused.has(uid) then throw variant Duplicate { kind = "test_focus_unit_id" }
+
+            if ¬ effective_unit_ids.has(uid) then throw variant MissingTarget { kind = "test_focus_unit_id" }
+
+            seen_focused.put(uid, true)
+        }
+    }
+}
+
+fn check_module_identity(string kind, string ∪ none owner, string ∪ none unit_id, string source, mut map<string, bool> unit_ids, mut map<string, bool> effective_unit_ids) → void ⇥ PackageError {
+    if kind ≡ "test_section" {
+        if owner ≡ null then throw variant Invalid { reason = "test_section unit requires owner" }
+    }
+    elif owner ≢ null {
+        throw variant Invalid { reason = "owner is only permitted for test_section units" }
+    }
+
+    if unit_id ≢ null {
+        if unit_ids.has(unit_id) then throw variant Duplicate { kind = "unit_id" }
+
+        unit_ids.put(unit_id, true)
+        effective_unit_ids.put(unit_id, true)
+    }
+    else {
+        effective_unit_ids.put(source, true)
+    }
+}
+
+fn collect_modules(list<value> modules, mut map<string, bool> sources, mut map<string, bool> production_sources, mut map<string, bool> documents, mut map<string, bool> identities, mut map<string, bool> unit_ids, mut map<string, bool> effective_unit_ids) → void ⇥ PackageError {
+    for from modules let module {
+        let string source ← text(module, "source")
+        let string document ← text(module, "document")
+        let list<string> identity ← segments(module, "segments")
+
+        if ¬ safe_path(source) or ¬ safe_path(document) {
+            throw variant Path
+        }
+
+        if sources.has(source) then throw variant Duplicate { kind = "source" }
+
+        if documents.has(document) then throw variant Duplicate { kind = "document" }
+
+        let string key ← identity_key(identity)
+
+        if identities.has(key) then throw variant Duplicate { kind = "identity" }
+
+        let map<string, value> fields ← object(module)
+        let string ∪ none ? ← optional_module_digest(fields)
+        let string kind ← optional_module_kind(fields)
+        let string ∪ none owner ← optional_module_owner(fields)
+        let string ∪ none unit_id ← optional_module_unit_id(fields)
+
+        check_module_identity(kind, owner, unit_id, source, mut unit_ids, mut effective_unit_ids)
+
+        sources.put(source, true)
+        documents.put(document, true)
+        identities.put(key, true)
+
+        if kind ≡ "module" {
+            production_sources.put(source, true)
+        }
+    }
+}
+
+fn collect_providers(value root, map<string, value> top, mut map<string, bool> documents, mut map<string, bool> provider_identities) → void ⇥ PackageError {
+    # Collect MIR provider documents before validating edge closure.
+    if top.has("mir_providers") {
+        let list<value> records ← array(root, "mir_providers")
+
+        for from records let provider {
+            let string name ← text(provider, "provider")
+            let list<string> identity ← segments(provider, "module")
+            let string document ← text(provider, "document")
+
+            if name ≡ "" then throw variant Invalid { reason = "invalid provider" }
+
+            if ¬ safe_path(document) then throw variant Path
+
+            if documents.has(document) then throw variant Duplicate { kind = "document" }
+
+            let string key ← "§:§§"("§:"(name.length()), name, identity_key(identity))
+
+            if provider_identities.has(key) then throw variant Duplicate { kind = "provider" }
+
+            documents.put(document, true)
+            provider_identities.put(key, true)
+        }
+    }
+}
+
+fn check_closure(value root, map<string, value> top, list<value> modules, map<string, bool> documents) → void ⇥ PackageError {
+    # Graph validation checks document closure only. The Rust HIR envelope
+    # ignores MIR extension fields entirely; their shape and closure are checked
+    # here. MIR/HIR body schemas and whether IDs exist in their owning arenas
+    # remain tier-consumer obligations.
+    for from modules let module {
+        validate_edges(module, "mir_links", documents)
+        validate_edges(module, "mir_nominals", documents)
+    }
+
+    if top.has("mir_providers") {
+        let list<value> records ← array(root, "mir_providers")
+
+        for from records let provider {
+            validate_edges(provider, "mir_links", documents)
+            validate_edges(provider, "mir_nominals", documents)
+        }
+    }
+}
+
+fn check_targets(value entry, value device, map<string, bool> production_sources, map<string, bool> documents) → void ⇥ PackageError {
+    if entry ⊨ string {
+        let string name ↤ entry ⊥ ""
+
+        if ¬ production_sources.has(name) then throw variant MissingTarget { kind = "entry" }
+    }
+
+    if device ⊨ string {
+        let string path ↤ device ⊥ ""
+
+        if ¬ safe_path(path) then throw variant Path
+
+        if documents.has(path) then throw variant Duplicate { kind = "document" }
+    }
+}
+
+fn check_module_links(list<value> modules, map<string, bool> sources, map<string, bool> production_sources, mut map<string, bool> test_section_owners) → void ⇥ PackageError {
+    for from modules let module {
+        let string source ← text(module, "source")
+        let map<string, value> fields ← object(module)
+        let string kind ← optional_module_kind(fields)
+        let string ∪ none owner ← optional_module_owner(fields)
+        let string ∪ none unit_id ← optional_module_unit_id(fields)
+
+        if unit_id ≢ null and unit_id ≢ source and sources.has(unit_id) {
+            throw variant Duplicate { kind = "unit_id" }
+        }
+
+        if kind ≡ "test_section" and owner ≢ null {
+            if ¬ sources.has(owner) then throw variant MissingTarget { kind = "owner" }
+
+            if ¬ production_sources.has(owner) then throw variant Invalid { reason = "test_section owner must be a module" }
+
+            if test_section_owners.has(owner) then throw variant Duplicate { kind = "owner" }
+
+            test_section_owners.put(owner, true)
+        }
+
+        check_bindings(module, production_sources)
+    }
+}
+
+# Parse only after bounding the wire size. Graph counts are checked before
+# allocating the validation tables; JSON parsing itself is bounded by bytes.
+@ public
+fn decode(string wire, Limits limits) → Package ⇥ PackageError {
+    if limits.modules ≺ 0 then throw variant Limit { resource = "modules" }
+
+    if limits.imports ≺ 0 then throw variant Limit { resource = "imports" }
+
+    if limits.providers ≺ 0 then throw variant Limit { resource = "providers" }
+
+    if limits.bytes ≺ 0 or wire.length() ≻ limits.bytes {
+        throw variant Limit { resource = "bytes" }
+    }
+
+    check_wire_size(wire, limits)
 
     let list<b8> bytes ↤ wire
     check_depth(bytes)
@@ -723,44 +1002,15 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
     let value device ← nullable_text(root, "device")
     let list<value> modules ← array(root, "modules")
 
-    if limits.modules ≺ 0 or modules.length() ≻ limits.modules then throw variant Limit { resource = "modules" }
+    if limits.modules ≺ 0 or modules.length() ≻ limits.modules {
+        throw variant Limit { resource = "modules" }
+    }
 
     let map<string, value> top ← object(root)
 
-    if top.has("hir_encoding") or top.has("hir_bfab_version") {
-        let string ∪ none enc ← optional_hir_encoding(top)
-        let signed ∪ none ver ← optional_hir_bfab_version(top)
+    check_hir_metadata(top)
 
-        if enc ≡ null {
-            if ver ≢ null then throw variant Invalid { reason = "hir_bfab_version requires hir_encoding = \"bfab\"" }
-        }
-        else {
-            if enc ≡ "text" and ver ≢ null then throw variant Invalid { reason = "hir_bfab_version is invalid when hir_encoding = \"text\"" }
-
-            if enc ≡ "bfab" and ver ≡ null then throw variant Invalid { reason = "missing or invalid hir_bfab_version in package.json" }
-        }
-    }
-
-    mut signed edges ← 0
-    mut signed providers ← 0
-
-    for from modules let module {
-        let list<value> imports ← array(module, "imports")
-        let list<value> external ← array(module, "providers")
-
-        if limits.imports ≺ 0 or imports.length() ≻ limits.imports - edges then throw variant Limit { resource = "imports" }
-
-        if limits.providers ≺ 0 or external.length() ≻ limits.providers - providers then throw variant Limit { resource = "providers" }
-
-        edges ← edges + imports.length()
-        providers ← providers + external.length()
-    }
-
-    if top.has("mir_providers") {
-        let list<value> records ← array(root, "mir_providers")
-
-        if limits.providers ≺ 0 or records.length() ≻ limits.providers - providers then throw variant Limit { resource = "providers" }
-    }
+    check_graph_limits(root, top, modules, limits)
 
     mut map<string, bool> sources ← empty
     mut map<string, bool> production_sources ← empty
@@ -771,169 +1021,59 @@ fn decode(string wire, Limits limits) → Package ⇥ PackageError {
     mut map<string, bool> test_section_owners ← empty
     mut map<string, bool> provider_identities ← empty
 
-    for from modules let module {
-        let string source ← text(module, "source")
-        let string document ← text(module, "document")
-        let list<string> identity ← segments(module, "segments")
+    collect_modules(modules, mut sources, mut production_sources, mut documents, mut identities, mut unit_ids, mut effective_unit_ids)
 
-        if ¬ safe_path(source) or ¬ safe_path(document) then throw variant Path
+    collect_providers(root, top, mut documents, mut provider_identities)
 
-        if sources.has(source) then throw variant Duplicate { kind = "source" }
+    check_closure(root, top, modules, documents)
 
-        if documents.has(document) then throw variant Duplicate { kind = "document" }
+    check_targets(entry, device, production_sources, documents)
 
-        let string key ← identity_key(identity)
+    check_module_links(modules, sources, production_sources, mut test_section_owners)
 
-        if identities.has(key) then throw variant Duplicate { kind = "identity" }
-
-        let map<string, value> fields ← object(module)
-        let string ∪ none ? ← optional_module_digest(fields)
-        let string kind ← optional_module_kind(fields)
-        let string ∪ none owner ← optional_module_owner(fields)
-        let string ∪ none unit_id ← optional_module_unit_id(fields)
-
-        if kind ≡ "test_section" {
-            if owner ≡ null then throw variant Invalid { reason = "test_section unit requires owner" }
-        }
-        elif owner ≢ null {
-            throw variant Invalid { reason = "owner is only permitted for test_section units" }
-        }
-
-        if unit_id ≢ null {
-            if unit_ids.has(unit_id) then throw variant Duplicate { kind = "unit_id" }
-
-            unit_ids.put(unit_id, true)
-            effective_unit_ids.put(unit_id, true)
-        }
-        else {
-            effective_unit_ids.put(source, true)
-        }
-
-        sources.put(source, true)
-        documents.put(document, true)
-        identities.put(key, true)
-
-        if kind ≡ "module" then production_sources.put(source, true)
-    }
-
-    # Collect MIR provider documents before validating edge closure.
-    if top.has("mir_providers") {
-        let list<value> records ← array(root, "mir_providers")
-
-        for from records let provider {
-            let string name ← text(provider, "provider")
-            let list<string> identity ← segments(provider, "module")
-            let string document ← text(provider, "document")
-
-            if name ≡ "" then throw variant Invalid { reason = "invalid provider" }
-
-            if ¬ safe_path(document) then throw variant Path
-
-            if documents.has(document) then throw variant Duplicate { kind = "document" }
-
-            let string key ← "§:"(name.length()) + ":" + name + identity_key(identity)
-
-            if provider_identities.has(key) then throw variant Duplicate { kind = "provider" }
-
-            documents.put(document, true)
-            provider_identities.put(key, true)
-        }
-    }
-
-    # Graph validation checks document closure only. The Rust HIR envelope
-    # ignores MIR extension fields entirely; their shape and closure are checked
-    # here. MIR/HIR body schemas and whether IDs exist in their owning arenas
-    # remain tier-consumer obligations.
-    for from modules let module {
-        validate_edges(module, "mir_links", documents)
-        validate_edges(module, "mir_nominals", documents)
-    }
-
-    if top.has("mir_providers") {
-        let list<value> records ← array(root, "mir_providers")
-
-        for from records let provider {
-            validate_edges(provider, "mir_links", documents)
-            validate_edges(provider, "mir_nominals", documents)
-        }
-    }
-
-    if entry ⊨ string {
-        let string name ↤ entry ⊥ ""
-
-        if ¬ production_sources.has(name) then throw variant MissingTarget { kind = "entry" }
-    }
-
-    if device ⊨ string {
-        let string path ↤ device ⊥ ""
-
-        if ¬ safe_path(path) then throw variant Path
-
-        if documents.has(path) then throw variant Duplicate { kind = "document" }
-    }
-
-    for from modules let module {
-        let string source ← text(module, "source")
-        let map<string, value> fields ← object(module)
-        let string kind ← optional_module_kind(fields)
-        let string ∪ none owner ← optional_module_owner(fields)
-        let string ∪ none unit_id ← optional_module_unit_id(fields)
-
-        if unit_id ≢ null and unit_id ≢ source and sources.has(unit_id) then throw variant Duplicate { kind = "unit_id" }
-
-        if kind ≡ "test_section" and owner ≢ null {
-            if ¬ sources.has(owner) then throw variant MissingTarget { kind = "owner" }
-
-            if ¬ production_sources.has(owner) then throw variant Invalid { reason = "test_section owner must be a module" }
-
-            if test_section_owners.has(owner) then throw variant Duplicate { kind = "owner" }
-
-            test_section_owners.put(owner, true)
-        }
-
-        let list<value> imports ← array(module, "imports")
-        let list<value> external ← array(module, "providers")
-        mut map<string, bool> bindings ← empty
-
-        for from imports let edge {
-            let string binding ← text(edge, "binding")
-            let string target ← text(edge, "source")
-
-            if binding ≡ "" then throw variant Invalid { reason = "invalid import binding" }
-
-            if bindings.has(binding) then throw variant Invalid { reason = "duplicate import binding" }
-
-            bindings.put(binding, true)
-
-            if ¬ production_sources.has(target) then throw variant MissingTarget { kind = "import" }
-        }
-
-        for from external let provider {
-            let string binding ← text(provider, "binding")
-            let string name ← text(provider, "provider")
-            let string visibility ← text(provider, "visibility")
-            let list<string> ? ← segments(provider, "module")
-            let value selective ← field(provider, "selective")
-
-            if binding ≡ "" or name ≡ "" or selective ⊭ bool then throw variant Invalid { reason = "invalid provider" }
-
-            if visibility ≢ "public" and visibility ≢ "private" then throw variant Invalid { reason = "invalid provider visibility" }
-        }
-    }
-
-    let TestFocus ∪ none focus ← optional_test_focus(top)
-
-    if focus ≢ null {
-        mut map<string, bool> seen_focused ← empty
-
-        for from focus.focused_units let uid {
-            if seen_focused.has(uid) then throw variant Duplicate { kind = "test_focus_unit_id" }
-
-            if ¬ effective_unit_ids.has(uid) then throw variant MissingTarget { kind = "test_focus_unit_id" }
-
-            seen_focused.put(uid, true)
-        }
-    }
+    check_focus(top, effective_unit_ids)
 
     return Package { metadata = root, wire = wire }
+}
+
++++ faber test
+
+fn decode_error(string wire, Limits limits) → string {
+    do {
+        let Package ? ← decode(wire, limits)
+        return "accepted"
+    }
+    catch err {
+        match err {
+            case Invalid let ? { return "invalid" }
+            case Version { return "version" }
+            case Duplicate let kind { return kind }
+            case MissingTarget let kind { return kind }
+            case Path { return "path" }
+            case Limit let resource { return resource }
+        }
+    }
+}
+
+describe "package decoding" {
+    test "graph validation and limits" {
+        let Limits limits ← Limits { bytes = 10000, modules = 10, imports = 10, providers = 10 }
+        let string a ← «{"source":"a.fab","segments":["a"],"document":"a.ir","imports":[],"providers":[]}»
+        let string b ← «{"source":"b.fab","segments":["b"],"document":"b.ir","imports":[{"binding":"a","source":"a.fab"}],"providers":[]}»
+        let string prefix ← «{"version":1,"manifest":null,"entry":"a.fab","device":null,"modules":[»
+        let string wire ← prefix + a + "," + b + "]}"
+        do {
+            let Package package ← decode(wire, limits)
+            let list<ModuleHandle> nodes ← modules(package)
+            assert nodes.length() ≡ 2
+            assert module_source(nodes[0]) ≡ "a.fab"
+            assert module_source(nodes[1]) ≡ "b.fab"
+        }
+        catch err { panic "valid graph rejected" }
+        assert decode_error(prefix + a + "," + a + "]}", limits) ≡ "source"
+        assert decode_error(prefix + b + "]}", limits) ≡ "entry"
+        assert decode_error("{\"version\":2}", limits) ≡ "version"
+        let Limits small ← Limits { bytes = 3, modules = 10, imports = 10, providers = 10 }
+        assert decode_error("éé", small) ≡ "bytes"
+    }
 }
