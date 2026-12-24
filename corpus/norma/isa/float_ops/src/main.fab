@@ -1,0 +1,333 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:isa/float_ops scalar float, rounding, compare, and FMA constraints.
+import from "norma:isa/float_ops"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:lir/types"
+
+fn mk_func(signed id, signed rev) → ir.Func {
+    let ir.Origin orig ← ir.origin(id, 0, -1, 0)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [] }, term_origin ← orig }
+    return ir.Func { id ← id, name ← "float_fn", revision ← rev, params ← [], rets ← [], entry_block ← 0, blocks ← [b0] }
+}
+
+fn mk_constraint(signed id, signed func_id, signed rev, float_ops.FloatOp op, float_ops.ContractionPolicy pol, ir.Origin orig) → float_ops.FloatConstraint {
+    return float_ops.FloatConstraint { id ← id, func_id ← func_id, func_revision ← rev, op ← op, contraction_policy ← pol, origin ← orig }
+}
+
+fn profile_with(string id, list<profile.Feature> features) → profile.TargetProfile {
+    let _ base ← profile.aarch64_apple_darwin()
+    return profile.TargetProfile { id ← id, features ← features } from base
+}
+
+fn has_kind(list<float_ops.FloatError> errors, float_ops.FloatErrorKind expected) → bool {
+    for from errors let err {
+        if err.kind ≡ expected then return true
+    }
+
+    return false
+}
+
+fn must_verify(float_ops.FloatConstraint c, profile.TargetProfile p) → float_ops.VerifiedFloatConstraint {
+    do {
+        return float_ops.verify_float_constraint_proof(c, p)
+    }
+    catch errs {
+        panic "expected valid float constraint: §"(float_ops.format_float_error(errs[0]))
+    }
+}
+
+fn must_reject(float_ops.FloatConstraint c, profile.TargetProfile p, float_ops.FloatErrorKind expected) → void {
+    let list<float_ops.FloatError> errs ← float_ops.verify_float_constraint(c, p)
+    assert has_kind(errs, expected)
+    let string want_orig ← ir.format_origin(c.origin)
+
+    for from errs let err {
+        assert float_ops.format_float_error(err).contains("origin(§)"(want_orig))
+    }
+
+    mut bool threw ← false
+
+    do {
+        let _ ? ← float_ops.verify_float_constraint_proof(c, p)
+    }
+    catch proof_errs {
+        threw ← true
+        assert has_kind(proof_errs, expected)
+    }
+
+    assert threw
+}
+
+fn check_metadata_helpers() → void {
+    assert float_ops.float_ty_bits(float_ops.FloatTy.F32) ≡ 32
+    assert float_ops.float_ty_bits(float_ops.FloatTy.F64) ≡ 64
+    assert float_ops.float_ty_bytes(float_ops.FloatTy.F32) ≡ 4
+    assert float_ops.float_ty_bytes(float_ops.FloatTy.F64) ≡ 8
+    assert float_ops.float_ty_name(float_ops.FloatTy.F32) ≡ "f32"
+    assert float_ops.float_ty_name(float_ops.FloatTy.F64) ≡ "f64"
+    assert float_ops.float_ty_feature(float_ops.FloatTy.F32) ≡ profile.Feature.Float32
+    assert float_ops.float_ty_feature(float_ops.FloatTy.F64) ≡ profile.Feature.Float64
+    assert float_ops.int_dest_name(float_ops.IntDestTy.S8) ≡ "s8"
+    assert float_ops.int_dest_name(float_ops.IntDestTy.U32) ≡ "u32"
+    assert float_ops.int_dest_signed(float_ops.IntDestTy.S32)
+    assert ¬ float_ops.int_dest_signed(float_ops.IntDestTy.U32)
+    assert float_ops.int_dest_bits(float_ops.IntDestTy.S8) ≡ 8
+    assert float_ops.int_dest_bits(float_ops.IntDestTy.S16) ≡ 16
+    assert float_ops.int_dest_bits(float_ops.IntDestTy.S32) ≡ 32
+    assert float_ops.int_dest_bits(float_ops.IntDestTy.U64) ≡ 64
+    assert float_ops.operand_class_name(float_ops.OperandClass.FloatReg) ≡ "float-reg"
+    assert float_ops.operand_class_name(float_ops.OperandClass.IntReg) ≡ "int-reg"
+    assert float_ops.operand_class_name(float_ops.OperandClass.StackOperand) ≡ "stack-operand"
+    assert float_ops.contraction_policy_name(float_ops.ContractionPolicy.FusedRequired) ≡ "fused-required"
+    assert float_ops.contraction_policy_name(float_ops.ContractionPolicy.UnfusedRequired) ≡ "unfused-required"
+    assert float_ops.contraction_policy_name(float_ops.ContractionPolicy.ContractForbidden) ≡ "contract-forbidden"
+    assert float_ops.float_bin_name(float_ops.FloatBinOp.FAdd) ≡ "fadd"
+    assert float_ops.float_bin_name(float_ops.FloatBinOp.FSub) ≡ "fsub"
+    assert float_ops.float_bin_name(float_ops.FloatBinOp.FMul) ≡ "fmul"
+    assert float_ops.float_bin_name(float_ops.FloatBinOp.FDiv) ≡ "fdiv"
+    assert float_ops.float_cmp_name(float_ops.FloatCmpOp.FEq) ≡ "feq"
+    assert float_ops.float_cmp_name(float_ops.FloatCmpOp.FNe) ≡ "fne"
+    assert float_ops.nan_mode_name(float_ops.NanMode.Quiet) ≡ "quiet"
+    assert float_ops.nan_mode_name(float_ops.NanMode.Signaling) ≡ "signaling"
+}
+
+fn check_compare_matrix() → void ⇥ string {
+    let f64 qnan ← 0.0 ÷ 0.0
+    let list<f64> lhs_vals ← [1.0, 2.0, -0.0, qnan, 1.0, qnan]
+    let list<f64> rhs_vals ← [2.0, 2.0, 0.0, 1.0, qnan, qnan]
+    let list<float_ops.FloatCmpOp> ops ← [float_ops.FloatCmpOp.FEq, float_ops.FloatCmpOp.FNe, float_ops.FloatCmpOp.FLt, float_ops.FloatCmpOp.FLe, float_ops.FloatCmpOp.FGt, float_ops.FloatCmpOp.FGe]
+    let list<list<bool>> expected ← [[false, true, true, false, false, false], [true, false, false, true, true, true], [true, false, false, false, false, false], [true, true, true, false, false, false], [false, false, false, false, false, false], [false, true, true, false, false, false]]
+    require ops.length() ≡ expected.length() throw "compare ops/expected length mismatch"
+    require lhs_vals.length() ≡ rhs_vals.length() throw "compare lhs/rhs length mismatch"
+
+    for from ops with expected at [oi] let op with row {
+        let float_ops.FloatCmpRule rule ← float_ops.default_cmp_rule(op)
+        assert rule.signed_zero_equal
+        assert rule.nan_mode ≡ float_ops.NanMode.Quiet
+        assert rule.ordered ≡ (op ≢ float_ops.FloatCmpOp.FNe)
+        assert float_ops.eval_cmp_nan(op) ≡ (op ≡ float_ops.FloatCmpOp.FNe)
+        require row.length() ≡ lhs_vals.length() throw "compare row/input length mismatch"
+
+        for from lhs_vals with rhs_vals at [pi] let a with b {
+            assert float_ops.eval_cmp_f64(op, a, b) ≡ row[pi]
+        }
+    }
+}
+
+fn expected_rounded(types.RoundingMode mode, signed idx) → f64 {
+    if idx ≡ 4 then return 127.0
+
+    if idx ≡ 5 then return 200.0
+
+    if idx ≡ 6 then return -1.0
+
+    match mode {
+        case types.RoundingMode.HalfEven then return [2.0, 4.0, -2.0, -4.0][idx]
+        case types.RoundingMode.Floor then return [2.0, 3.0, -3.0, -4.0][idx]
+        case types.RoundingMode.Ceil then return [3.0, 4.0, -2.0, -3.0][idx]
+        case types.RoundingMode.Trunc then return [2.0, 3.0, -2.0, -3.0][idx]
+    }
+}
+
+fn check_conversion_and_trap_matrix() → void {
+    let f64 qnan ← 0.0 ÷ 0.0
+    let f64 pos_inf ← 1.0 ÷ 0.0
+    let f64 neg_inf ← -1.0 ÷ 0.0
+    let list<f64> inputs ← [2.5, 3.5, -2.5, -3.5, 127.0, 200.0, -1.0, qnan, pos_inf, neg_inf]
+    let list<types.RoundingMode> modes ← [types.RoundingMode.HalfEven, types.RoundingMode.Floor, types.RoundingMode.Ceil, types.RoundingMode.Trunc]
+
+    for from modes let mode {
+        for from inputs at [i] let v {
+            if i ≺ 7 {
+                assert float_ops.round_float_f64(v, mode) ≡ expected_rounded(mode, i)
+            }
+
+            let bool trap_s32 ← i ≽ 7
+            let bool trap_u32 ← i ≽ 7 or i ∈ [2, 3, 6]
+            let bool trap_s8 ← i ≽ 7 or i ≡ 5
+            assert float_ops.float_to_int_traps(v, float_ops.IntDestTy.S32, mode) ≡ trap_s32
+            assert float_ops.float_to_int_traps(v, float_ops.IntDestTy.U32, mode) ≡ trap_u32
+            assert float_ops.float_to_int_traps(v, float_ops.IntDestTy.S8, mode) ≡ trap_s8
+        }
+    }
+
+    assert float_ops.float_to_int_traps(127.5, float_ops.IntDestTy.S8, types.RoundingMode.HalfEven)
+    assert float_ops.float_to_int_traps(127.5, float_ops.IntDestTy.S8, types.RoundingMode.Ceil)
+    assert ¬ float_ops.float_to_int_traps(127.5, float_ops.IntDestTy.S8, types.RoundingMode.Floor)
+    assert ¬ float_ops.float_to_int_traps(127.5, float_ops.IntDestTy.S8, types.RoundingMode.Trunc)
+    let float_ops.FloatIntRange s64_r ← float_ops.float_to_int_range(float_ops.IntDestTy.S64)
+    let float_ops.FloatIntRange u64_r ← float_ops.float_to_int_range(float_ops.IntDestTy.U64)
+    assert s64_r.upper_exclusive
+    assert u64_r.upper_exclusive
+    assert float_ops.float_to_int_traps(9223372036854775808.0, float_ops.IntDestTy.S64, types.RoundingMode.Trunc)
+    assert ¬ float_ops.float_to_int_traps(9223372036854775808.0, float_ops.IntDestTy.U64, types.RoundingMode.Trunc)
+    assert float_ops.float_to_int_traps(18446744073709551616.0, float_ops.IntDestTy.U64, types.RoundingMode.Trunc)
+}
+
+fn check_fma_discriminators() → void {
+    let f64 a64 ← 1.000000007450580596923828125
+    let f64 fused64 ← a64.fma(a64, -1.0)
+    let f64 unfused64 ← a64 * a64 + -1.0
+    assert fused64 ≢ unfused64
+    let f64 max64 ← 1.7976931348623157e308
+    let f64 fused_ovf64 ← max64.fma(2.0, -max64)
+    let f64 unfused_ovf64 ← max64 * 2.0 + -max64
+    assert fused_ovf64.finite()
+    assert fused_ovf64 ≡ max64
+    assert unfused_ovf64.infinite()
+    let f32 a32 ↤ 1.000244140625
+    let f32 one32 ↤ 1.0
+    let f32 fused32 ← a32.fma(a32, -one32)
+
+    # WHY: store the f32 product first so host f32 widening does not fold mul+add in f64.
+    let f32 prod32 ← a32 * a32
+    let f32 unfused32 ← prod32 + -one32
+    assert fused32 ≢ unfused32
+    let f32 max32 ↤ 3.4028234663852886e38
+    let f32 two32 ↤ 2.0
+    let f32 fused_ovf32 ← max32.fma(two32, -max32)
+    let f32 prod_ovf32 ← max32 * two32
+    let f32 unfused_ovf32 ← prod_ovf32 + -max32
+    assert fused_ovf32.finite()
+    assert fused_ovf32 ≡ max32
+    assert unfused_ovf32.infinite()
+}
+
+fn check_valid_native_and_wasm() → void {
+    let ir.Func f ← mk_func(7, 2)
+    let ir.Origin orig ← ir.origin(7, 0, 1, 0)
+    let list<profile.TargetProfile> natives ← [profile.aarch64_apple_darwin(), profile.x86_64_unknown_linux_gnu()]
+
+    for from natives let p {
+        let float_ops.FloatConstraint fadd ← mk_constraint(1, 7, 2, variant float_ops.FloatOp.Bin { op ← float_ops.FloatBinOp.FAdd, lhs_ty ← float_ops.FloatTy.F64, rhs_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.FloatTy.F64, lhs ← float_ops.OperandClass.FloatReg, rhs ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, float_ops.ContractionPolicy.FusedRequired, orig)
+        let float_ops.VerifiedFloatConstraint v_add ← must_verify(fadd, p)
+        assert float_ops.float_decision_name(v_add.decision) ≡ "direct"
+        assert float_ops.is_float_proof_current(v_add, p, f)
+        assert ¬ float_ops.is_float_proof_current(v_add, profile.wasm32(), f)
+        assert ¬ float_ops.is_float_proof_current(v_add, p, ir.bump_func_revision(f))
+        let float_ops.FloatConstraint fma ← mk_constraint(2, 7, 2, variant float_ops.FloatOp.Fma { a_ty ← float_ops.FloatTy.F32, b_ty ← float_ops.FloatTy.F32, c_ty ← float_ops.FloatTy.F32, dst_ty ← float_ops.FloatTy.F32, contraction ← float_ops.ContractionPolicy.FusedRequired, a ← float_ops.OperandClass.FloatReg, b ← float_ops.OperandClass.FloatReg, c ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, float_ops.ContractionPolicy.FusedRequired, orig)
+        assert float_ops.float_decision_name(must_verify(fma, p).decision) ≡ "direct-fused"
+        let float_ops.FloatConstraint cmp ← mk_constraint(3, 7, 2, variant float_ops.FloatOp.Cmp { op ← float_ops.FloatCmpOp.FNe, lhs_ty ← float_ops.FloatTy.F64, rhs_ty ← float_ops.FloatTy.F64, rule ← float_ops.default_cmp_rule(float_ops.FloatCmpOp.FNe), lhs ← float_ops.OperandClass.FloatReg, rhs ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+        assert float_ops.float_decision_name(must_verify(cmp, p).decision) ≡ "direct"
+        let float_ops.FloatConstraint conv ← mk_constraint(4, 7, 2, variant float_ops.FloatOp.FpToInt { is_signed ← true, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.S32, rounding ← types.RoundingMode.HalfEven, trap_kind ← types.TrapKind.ConversionFailed, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+        assert float_ops.float_decision_name(must_verify(conv, p).decision) ≡ "direct-with-rounding"
+        let float_ops.FloatConstraint itof ← mk_constraint(5, 7, 2, variant float_ops.FloatOp.IntToFp { is_signed ← false, src_ty ← float_ops.IntDestTy.U32, dst_ty ← float_ops.FloatTy.F64, src ← float_ops.OperandClass.IntReg, dst ← float_ops.OperandClass.FloatReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+        assert float_ops.float_decision_name(must_verify(itof, p).decision) ≡ "direct"
+        let float_ops.FloatConstraint cast ← mk_constraint(6, 7, 2, variant float_ops.FloatOp.FpCast { src_ty ← float_ops.FloatTy.F32, dst_ty ← float_ops.FloatTy.F64, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+        assert float_ops.float_decision_name(must_verify(cast, p).decision) ≡ "direct"
+        let float_ops.FloatConstraint rnd ← mk_constraint(7, 7, 2, variant float_ops.FloatOp.Round { src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.FloatTy.F64, rounding ← types.RoundingMode.Floor, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+        assert float_ops.float_decision_name(must_verify(rnd, p).decision) ≡ "direct-with-rounding"
+    }
+
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let float_ops.FloatConstraint w_unfused ← mk_constraint(8, 7, 2, variant float_ops.FloatOp.Fma { a_ty ← float_ops.FloatTy.F64, b_ty ← float_ops.FloatTy.F64, c_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.FloatTy.F64, contraction ← float_ops.ContractionPolicy.UnfusedRequired, a ← float_ops.OperandClass.StackOperand, b ← float_ops.OperandClass.StackOperand, c ← float_ops.OperandClass.StackOperand, dst ← float_ops.OperandClass.StackOperand }, float_ops.ContractionPolicy.ContractForbidden, orig)
+    assert float_ops.float_decision_name(must_verify(w_unfused, wasm).decision) ≡ "expand-unfused"
+    let float_ops.FloatConstraint w_conv ← mk_constraint(9, 7, 2, variant float_ops.FloatOp.FpToInt { is_signed ← false, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.U32, rounding ← types.RoundingMode.Trunc, trap_kind ← types.TrapKind.ConversionFailed, src ← float_ops.OperandClass.StackOperand, dst ← float_ops.OperandClass.StackOperand }, float_ops.ContractionPolicy.ContractForbidden, orig)
+    assert float_ops.float_decision_name(must_verify(w_conv, wasm).decision) ≡ "direct-with-rounding"
+}
+
+fn check_rejections() → void {
+    let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let ir.Origin orig ← ir.origin(11, 2, 5, 1)
+    let float_ops.FloatConstraint w_fma ← mk_constraint(10, 11, 1, variant float_ops.FloatOp.Fma { a_ty ← float_ops.FloatTy.F64, b_ty ← float_ops.FloatTy.F64, c_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.FloatTy.F64, contraction ← float_ops.ContractionPolicy.FusedRequired, a ← float_ops.OperandClass.StackOperand, b ← float_ops.OperandClass.StackOperand, c ← float_ops.OperandClass.StackOperand, dst ← float_ops.OperandClass.StackOperand }, float_ops.ContractionPolicy.FusedRequired, orig)
+    must_reject(w_fma, wasm, float_ops.FloatErrorKind.UnsupportedContraction)
+    let float_ops.FloatConstraint forbidden ← mk_constraint(11, 11, 1, variant float_ops.FloatOp.Fma { a_ty ← float_ops.FloatTy.F64, b_ty ← float_ops.FloatTy.F64, c_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.FloatTy.F64, contraction ← float_ops.ContractionPolicy.FusedRequired, a ← float_ops.OperandClass.FloatReg, b ← float_ops.OperandClass.FloatReg, c ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+    must_reject(forbidden, mac, float_ops.FloatErrorKind.ContractionForbidden)
+    let float_ops.FloatConstraint bad_cls ← mk_constraint(12, 11, 1, variant float_ops.FloatOp.Bin { op ← float_ops.FloatBinOp.FAdd, lhs_ty ← float_ops.FloatTy.F64, rhs_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.FloatTy.F64, lhs ← float_ops.OperandClass.IntReg, rhs ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+    must_reject(bad_cls, mac, float_ops.FloatErrorKind.InvalidOperandClass)
+    let float_ops.FloatConstraint bad_wasm_cls ← mk_constraint(13, 11, 1, variant float_ops.FloatOp.Bin { op ← float_ops.FloatBinOp.FAdd, lhs_ty ← float_ops.FloatTy.F32, rhs_ty ← float_ops.FloatTy.F32, dst_ty ← float_ops.FloatTy.F32, lhs ← float_ops.OperandClass.FloatReg, rhs ← float_ops.OperandClass.StackOperand, dst ← float_ops.OperandClass.StackOperand }, float_ops.ContractionPolicy.ContractForbidden, orig)
+    must_reject(bad_wasm_cls, wasm, float_ops.FloatErrorKind.InvalidOperandClass)
+    let profile.TargetProfile no_f32 ← profile_with("no-f32", [profile.Feature.Float64, profile.Feature.Fma])
+    let profile.TargetProfile no_f64 ← profile_with("no-f64", [profile.Feature.Float32])
+    let float_ops.FloatConstraint f32_add ← mk_constraint(14, 11, 1, variant float_ops.FloatOp.Bin { op ← float_ops.FloatBinOp.FMul, lhs_ty ← float_ops.FloatTy.F32, rhs_ty ← float_ops.FloatTy.F32, dst_ty ← float_ops.FloatTy.F32, lhs ← float_ops.OperandClass.FloatReg, rhs ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+    must_reject(f32_add, no_f32, float_ops.FloatErrorKind.UnsupportedFeature)
+    let float_ops.FloatConstraint f64_add ← mk_constraint(15, 11, 1, variant float_ops.FloatOp.Bin { op ← float_ops.FloatBinOp.FSub, lhs_ty ← float_ops.FloatTy.F64, rhs_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.FloatTy.F64, lhs ← float_ops.OperandClass.FloatReg, rhs ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+    must_reject(f64_add, no_f64, float_ops.FloatErrorKind.UnsupportedFeature)
+    let profile.TargetProfile no_i64 ← profile_with("no-i64", [profile.Feature.Float64])
+    let float_ops.FloatConstraint i64_conv ← mk_constraint(23, 11, 1, variant float_ops.FloatOp.FpToInt { is_signed ← true, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.S64, rounding ← types.RoundingMode.Trunc, trap_kind ← types.TrapKind.ConversionFailed, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+    must_reject(i64_conv, no_i64, float_ops.FloatErrorKind.UnsupportedFeature)
+    let float_ops.FloatConstraint width_bad ← mk_constraint(16, 11, 1, variant float_ops.FloatOp.Bin { op ← float_ops.FloatBinOp.FDiv, lhs_ty ← float_ops.FloatTy.F32, rhs_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.FloatTy.F64, lhs ← float_ops.OperandClass.FloatReg, rhs ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+    must_reject(width_bad, mac, float_ops.FloatErrorKind.WidthMismatch)
+    let float_ops.FloatConstraint no_round ← mk_constraint(17, 11, 1, variant float_ops.FloatOp.FpToInt { is_signed ← true, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.S32, rounding ← null, trap_kind ← types.TrapKind.ConversionFailed, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+    must_reject(no_round, mac, float_ops.FloatErrorKind.MissingRoundingMode)
+    let float_ops.FloatConstraint bad_trap ← mk_constraint(18, 11, 1, variant float_ops.FloatOp.FpToInt { is_signed ← true, src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.IntDestTy.S8, rounding ← types.RoundingMode.Ceil, trap_kind ← types.TrapKind.ProgramLogic, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+    must_reject(bad_trap, mac, float_ops.FloatErrorKind.InvalidTrapKind)
+    let float_ops.FloatConstraint bad_cast ← mk_constraint(19, 11, 1, variant float_ops.FloatOp.FpCast { src_ty ← float_ops.FloatTy.F32, dst_ty ← float_ops.FloatTy.F32, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+    must_reject(bad_cast, mac, float_ops.FloatErrorKind.InvalidCast)
+    let float_ops.FloatConstraint bad_cmp ← mk_constraint(20, 11, 1, variant float_ops.FloatOp.Cmp { op ← float_ops.FloatCmpOp.FEq, lhs_ty ← float_ops.FloatTy.F64, rhs_ty ← float_ops.FloatTy.F64, rule ← float_ops.FloatCmpRule { signed_zero_equal ← false, nan_mode ← float_ops.NanMode.Signaling, ordered ← false }, lhs ← float_ops.OperandClass.FloatReg, rhs ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.IntReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+    must_reject(bad_cmp, mac, float_ops.FloatErrorKind.InvalidCompareRule)
+    let float_ops.FloatConstraint bad_round_op ← mk_constraint(21, 11, 1, variant float_ops.FloatOp.Round { src_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.FloatTy.F64, rounding ← null, src ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, float_ops.ContractionPolicy.ContractForbidden, orig)
+    must_reject(bad_round_op, mac, float_ops.FloatErrorKind.MissingRoundingMode)
+    let float_ops.FloatConstraint bad_orig ← mk_constraint(22, 11, 1, variant float_ops.FloatOp.Bin { op ← float_ops.FloatBinOp.FAdd, lhs_ty ← float_ops.FloatTy.F64, rhs_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.FloatTy.F64, lhs ← float_ops.OperandClass.FloatReg, rhs ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, float_ops.ContractionPolicy.ContractForbidden, ir.origin(-1, -1, 0, -1))
+    must_reject(bad_orig, mac, float_ops.FloatErrorKind.InvalidOrigin)
+}
+
+fn check_invalid_profile_and_ids() → void {
+    let profile.TargetProfile bad ← profile.TargetProfile { id ← "bad", arch ← profile.Arch.Wasm32, exec_model ← profile.ExecModel.Register, abi ← profile.Abi.Wasm32Mvp, container ← profile.Container.Wasm, host_env ← profile.HostEnv.Freestanding, ptr_bytes ← 4, endian ← profile.Endian.Little, stack_align ← 16, red_zone_bytes ← 0, simd_bytes ← 16, max_fast_returns ← 2, has_select ← true, features ← [] }
+    let float_ops.FloatConstraint c ← mk_constraint(-1, -2, -3, variant float_ops.FloatOp.Bin { op ← float_ops.FloatBinOp.FAdd, lhs_ty ← float_ops.FloatTy.F64, rhs_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.FloatTy.F64, lhs ← float_ops.OperandClass.FloatReg, rhs ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, float_ops.ContractionPolicy.ContractForbidden, ir.origin(1, 0, 0, 0))
+    let list<float_ops.FloatError> errs ← float_ops.verify_float_constraint(c, bad)
+    assert has_kind(errs, float_ops.FloatErrorKind.InvalidProfile)
+    assert has_kind(errs, float_ops.FloatErrorKind.InvalidId)
+    assert has_kind(errs, float_ops.FloatErrorKind.StaleRevision)
+}
+
+main {
+    check_metadata_helpers()
+    check_compare_matrix()
+    check_conversion_and_trap_matrix()
+    check_fma_discriminators()
+    check_valid_native_and_wasm()
+    check_rejections()
+    check_invalid_profile_and_ids()
+}
+
++++ faber test
+import from "norma:isa/float_ops" let float_ops
+import from "norma:isa/ir" let ir
+import from "norma:isa/profile" let profile
+import from "norma:lir/types" let types
+
+describe "norma:isa/float_ops" {
+    test "signed zero and NaN comparison matrix" {
+        let f64 qnan ← 0.0 ÷ 0.0
+        assert float_ops.eval_cmp_f64(float_ops.FloatCmpOp.FEq, -0.0, 0.0)
+        assert ¬ float_ops.eval_cmp_f64(float_ops.FloatCmpOp.FNe, -0.0, 0.0)
+        assert float_ops.eval_cmp_f64(float_ops.FloatCmpOp.FNe, qnan, 1.0)
+        assert ¬ float_ops.eval_cmp_f64(float_ops.FloatCmpOp.FEq, qnan, qnan)
+        assert ¬ float_ops.eval_cmp_f64(float_ops.FloatCmpOp.FLt, 1.0, qnan)
+        assert ¬ float_ops.eval_cmp_f64(float_ops.FloatCmpOp.FGe, qnan, 1.0)
+    }
+
+    test "rounding modes and conversion trap boundaries" {
+        assert float_ops.round_float_f64(2.5, types.RoundingMode.HalfEven) ≡ 2.0
+        assert float_ops.round_float_f64(3.5, types.RoundingMode.HalfEven) ≡ 4.0
+        assert float_ops.round_float_f64(-2.5, types.RoundingMode.Floor) ≡ -3.0
+        assert float_ops.round_float_f64(-2.5, types.RoundingMode.Ceil) ≡ -2.0
+        assert float_ops.float_to_int_traps(-1.0, float_ops.IntDestTy.U32, types.RoundingMode.Trunc)
+        assert float_ops.float_to_int_traps(200.0, float_ops.IntDestTy.S8, types.RoundingMode.Trunc)
+        assert ¬ float_ops.float_to_int_traps(127.0, float_ops.IntDestTy.S8, types.RoundingMode.Trunc)
+    }
+
+    test "FMA fused vs unfused verification and wasm32 gating" {
+        let ir.Origin orig ← ir.origin(3, 0, 1, 0)
+        let float_ops.FloatConstraint fused ← float_ops.FloatConstraint { id ← 1, func_id ← 3, func_revision ← 1, op ← variant float_ops.FloatOp.Fma { a_ty ← float_ops.FloatTy.F64, b_ty ← float_ops.FloatTy.F64, c_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.FloatTy.F64, contraction ← float_ops.ContractionPolicy.FusedRequired, a ← float_ops.OperandClass.FloatReg, b ← float_ops.OperandClass.FloatReg, c ← float_ops.OperandClass.FloatReg, dst ← float_ops.OperandClass.FloatReg }, contraction_policy ← float_ops.ContractionPolicy.FusedRequired, origin ← orig }
+
+        do {
+            let float_ops.VerifiedFloatConstraint proof ← float_ops.verify_float_constraint_proof(fused, profile.aarch64_apple_darwin())
+            assert float_ops.float_decision_name(proof.decision) ≡ "direct-fused"
+        }
+        catch errs {
+            assert false
+        }
+
+        let float_ops.FloatConstraint wasm_fused ← float_ops.FloatConstraint { id ← 2, func_id ← 3, func_revision ← 1, op ← variant float_ops.FloatOp.Fma { a_ty ← float_ops.FloatTy.F64, b_ty ← float_ops.FloatTy.F64, c_ty ← float_ops.FloatTy.F64, dst_ty ← float_ops.FloatTy.F64, contraction ← float_ops.ContractionPolicy.FusedRequired, a ← float_ops.OperandClass.StackOperand, b ← float_ops.OperandClass.StackOperand, c ← float_ops.OperandClass.StackOperand, dst ← float_ops.OperandClass.StackOperand }, contraction_policy ← float_ops.ContractionPolicy.FusedRequired, origin ← orig }
+        assert ¬ float_ops.verify_float_constraint(wasm_fused, profile.wasm32()).is_empty()
+    }
+}
+
++++ text stdout
