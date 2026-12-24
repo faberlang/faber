@@ -237,6 +237,8 @@ fn check_atomic_mutations_and_i128_refusal() → void {
     do {
         let _ proof ← simd_atomic.verify_atomic_constraint_proof(mk_atom(9, 21, lir_ir.AtomicOp.CompareExchange, variant types.Ty.I64, lir_ir.Ordering.AcqRel, lir_ir.Ordering.Acquire, variant types.AlignFact.Natural, 0, null, orig), wasm_ext)
         assert simd_atomic.is_atomic_proof_current(proof, wasm_ext)
+        let profile.TargetProfile atomics_only ← profile.TargetProfile { features ← [profile.Feature.Atomics] } from wasm_mvp
+        assert ¬ simd_atomic.is_atomic_proof_current(proof, atomics_only)
         assert ¬ simd_atomic.is_atomic_proof_current(proof, wasm_mvp)
         assert ¬ simd_atomic.is_atomic_proof_current(proof, arm)
     }
@@ -259,8 +261,8 @@ fn check_capability_plan_and_storage_integration() → void {
     let simd_atomic.VectorConstraint vc ← mk_vec(0, 30, simd_atomic.VectorOp.Load, simd_atomic.v128_shape(types.LaneTy.I32), null, variant types.AlignFact.Natural, 0, false, 0, orig)
     let simd_atomic.AtomicConstraint ac ← mk_atom(0, 30, lir_ir.AtomicOp.CompareExchange, variant types.Ty.I64, lir_ir.Ordering.AcqRel, lir_ir.Ordering.Acquire, variant types.AlignFact.Natural, 16, 1, orig)
     let simd_atomic.CapabilityPlan plan ← simd_atomic.CapabilityPlan { func_id ← 30, func_revision ← 4, vector_ops ← [vc], atomic_ops ← [ac], storage_plan ← sp }
-    let list<profile.Feature> exp_feats ← [profile.Feature.Atomics, profile.Feature.Simd128]
-    let list<string> exp_tags ← ["atomics-v1", "simd-128-v1"]
+    let list<profile.Feature> exp_feats ← [profile.Feature.Atomics, profile.Feature.Int64, profile.Feature.Simd128]
+    let list<string> exp_tags ← ["atomics-v1", "int-64-v1", "simd-128-v1"]
     assert simd_atomic.required_features(plan) ≡ exp_feats
     assert simd_atomic.required_feature_tags(plan) ≡ exp_tags
     assert simd_atomic.verify_capability_plan(plan, f, arm).is_empty()
@@ -269,6 +271,8 @@ fn check_capability_plan_and_storage_integration() → void {
     do {
         let _ proof ← simd_atomic.verify_capability_plan_proof(plan, f, wasm_ext)
         assert simd_atomic.is_capability_plan_proof_current(proof, f, wasm_ext)
+        let profile.TargetProfile no_int64 ← profile.TargetProfile { features ← [profile.Feature.Atomics, profile.Feature.Simd128] } from wasm_ext
+        assert ¬ simd_atomic.is_capability_plan_proof_current(proof, f, no_int64)
         assert ¬ simd_atomic.is_capability_plan_proof_current(proof, ir.bump_func_revision(f), wasm_ext)
         assert ¬ simd_atomic.is_capability_plan_proof_current(proof, f, wasm_mvp)
     }
