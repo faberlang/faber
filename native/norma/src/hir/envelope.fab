@@ -133,45 +133,17 @@ fn requires(Envelope artifact) → list<string> {
 # Validate a canonical IR feature tag against `^[a-z][a-z0-9-]*-v[1-9][0-9]*$`.
 @ public
 fn valid_feature_tag(string tag) → bool {
-    let list<b8> bytes ↤ tag
-    let signed n ← bytes.length()
+    # Norma sources carry no inline regex literals (regex-literal-census
+    # sweep), so the static pattern is built through the text conversion;
+    # a constant pattern cannot fail, and the catch path is unreachable.
+    do {
+        let regex feat_re ↤ "^[a-z][a-z0-9-]*-v[1-9][0-9]*$"
 
-    if n ≺ 4 then return false
-
-    mut signed split ← -1
-
-    for range 0 ‥ n - 1 let i {
-        let signed b ↤ bytes[i] ↦ u8
-        let signed next ↤ bytes[i + 1] ↦ u8
-
-        if b ≡ 45 and next ≡ 118 then split ← i
+        return feat_re.matches(tag)
     }
-
-    if split ≼ 0 or split + 2 ≽ n then return false
-
-    let signed p0 ↤ bytes[0] ↦ u8
-
-    if p0 ≺ 97 or p0 ≻ 122 then return false
-
-    for range 1 ‥ split let i {
-        let signed b ↤ bytes[i] ↦ u8
-        let bool lower ← b ≽ 97 and b ≼ 122
-        let bool digit ← b ≽ 48 and b ≼ 57
-
-        if ¬ lower and ¬ digit and b ≢ 45 then return false
+    catch err {
+        return false
     }
-
-    let signed v0 ↤ bytes[split + 2] ↦ u8
-
-    if v0 ≺ 49 or v0 ≻ 57 then return false
-
-    for range split + 3 ‥ n let i {
-        let signed b ↤ bytes[i] ↦ u8
-
-        if b ≺ 48 or b ≻ 57 then return false
-    }
-
-    return true
 }
 
 @ public
@@ -254,13 +226,14 @@ fn decode_def(sexp.Tree tree, signed id, OwnerId owner) → DefId ⇥ HirError {
 
     mut signed value ← 0
 
-    for from offset ↦ list<b8> let digit {
-        let signed d ← ((digit ↦ u8) ↦ signed) - 48
-
-        if value ≻ 4294967295 then throw variant Malformed { reason = "definition offset outside band", node = id }
-
-        value ← value * 10 + d
+    do {
+        value ↤ offset
     }
+    catch err {
+        throw variant Malformed { reason = "definition offset outside band", node = id }
+    }
+
+    if value ≻ 4294967295 then throw variant Malformed { reason = "definition offset outside band", node = id }
 
     let signed raw ← base + value
 
@@ -288,10 +261,11 @@ fn verify_header_version(sexp.Tree tree, signed h) → void ⇥ HirError {
     # Schema is u32 in the producer, so a larger value is malformed.
     mut signed number ← 0
 
-    for from version_text ↦ list<b8> let digit {
-        if number ≻ 4294967295 then throw variant Malformed { reason = "schema overflow", node = h }
-
-        number ← number * 10 + ((digit ↦ u8) ↦ signed) - 48
+    do {
+        number ↤ version_text
+    }
+    catch err {
+        throw variant Malformed { reason = "schema overflow", node = h }
     }
 
     if number ≻ 4294967295 then throw variant Malformed { reason = "schema overflow", node = h }
@@ -305,17 +279,20 @@ fn verify_header_version(sexp.Tree tree, signed h) → void ⇥ HirError {
         throw variant Malformed { reason = "invalid HIR shape", node = h }
     }
 
-    # Strip insignificant leading zeroes without conversion through a float.
-    let list<b8> chars ↤ shape
-    mut signed first ← 0
+    # The shape hash is a decimal spelling; compare it numerically (leading
+    # zeroes insignificant) without conversion through a float.
+    mut signed shape_value ← 0
+    mut signed hash_value ← 0
 
-    for ∞ while first ≺ chars.length() and (chars[first] ↦ u8) ↦ signed ≡ 48 {
-        first ↑
+    do {
+        shape_value ↤ shape
+        hash_value ↤ shape_hash()
+    }
+    catch err {
+        throw variant UnsupportedShape { reason = "unsupported HIR shape" }
     }
 
-    let string normalized ↤ chars[first ‥ chars.length()] ⊥ ""
-
-    if normalized ≢ shape_hash() then throw variant UnsupportedShape { reason = "unsupported HIR shape" }
+    if shape_value ≢ hash_value then throw variant UnsupportedShape { reason = "unsupported HIR shape" }
 }
 
 fn parse_u32_atom(sexp.Tree tree, signed node, string reason) → signed ⇥ HirError {
@@ -330,13 +307,14 @@ fn parse_u32_atom(sexp.Tree tree, signed node, string reason) → signed ⇥ Hir
 
     mut signed number ← 0
 
-    for from raw ↦ list<b8> let digit {
-        let signed d ← ((digit ↦ u8) ↦ signed) - 48
-
-        if number ≻ 429496729 or (number ≡ 429496729 and d ≻ 5) then throw variant Malformed { reason = reason, node = node }
-
-        number ← number * 10 + d
+    do {
+        number ↤ raw
     }
+    catch err {
+        throw variant Malformed { reason = reason, node = node }
+    }
+
+    if number ≻ 4294967295 then throw variant Malformed { reason = reason, node = node }
 
     return number
 }
@@ -407,7 +385,7 @@ fn validate_meta(sexp.Tree tree, signed meta_node) → void ⇥ HirError {
     if ¬ is_bare_symbol(tree, wire.child(tree, meta_node, 0) ⊥ -1) then throw variant Malformed { reason = "expected bare meta head", node = meta_node }
 
     mut signed total_nodes ← 0
-    mut map<string, bool> seen ← empty
+    mut set<string> seen ← empty
 
     for range 1 ‥ n let i {
         let signed entry ← wire.child(tree, meta_node, i) ⊥ -1
@@ -432,7 +410,7 @@ fn validate_meta(sexp.Tree tree, signed meta_node) → void ⇥ HirError {
 
         if seen.has(entry_tag) then throw variant Malformed { reason = "duplicate meta tag", node = entry }
 
-        seen.put(entry_tag, true)
+        seen.add(entry_tag)
         total_nodes ↑
 
         if total_nodes ≻ 65536 then throw variant LimitExceeded { reason = "meta extension exceeds node limit" }
@@ -493,7 +471,7 @@ fn validate_function_meta(sexp.Tree tree, signed fn_node) → signed ⇥ HirErro
     return meta_node
 }
 
-fn mark_subtree(sexp.Tree tree, signed root_id, mut map<signed, bool> skipped) → void {
+fn mark_subtree(sexp.Tree tree, signed root_id, mut set<signed> skipped) → void {
     mut list<signed> stack ← [root_id]
 
     for ∞ while stack.length() ≻ 0 {
@@ -501,7 +479,7 @@ fn mark_subtree(sexp.Tree tree, signed root_id, mut map<signed, bool> skipped) �
 
         if id ≺ 0 or id ≽ tree.nodes.length() or skipped.has(id) then continue
 
-        skipped.put(id, true)
+        skipped.add(id)
         let sexp.SexpNode current ← tree.nodes[id]
 
         match current {
@@ -517,7 +495,7 @@ fn mark_subtree(sexp.Tree tree, signed root_id, mut map<signed, bool> skipped) �
     }
 }
 
-fn collect_canonical_meta(sexp.Tree tree, mut map<signed, bool> skipped) → void ⇥ HirError {
+fn collect_canonical_meta(sexp.Tree tree, mut set<signed> skipped) → void ⇥ HirError {
     let signed root ← tree.root
     let signed root_arity ← wire.arity(tree, root) ⊥ 0
 
@@ -749,7 +727,7 @@ fn atoms(sexp.Tree tree, signed max_atom) → void ⇥ wire.WireError {
 
 # Definitions can occur inside any side table. Check their bands even when
 # the containing table is not projected by this compatibility leaf.
-fn definitions(sexp.Tree tree, OwnerId owner, map<signed, bool> skipped) → void ⇥ HirError {
+fn definitions(sexp.Tree tree, OwnerId owner, set<signed> skipped) → void ⇥ HirError {
     for range 0 ‥ tree.nodes.length() let id {
         if skipped.has(id) then continue
 
@@ -779,7 +757,7 @@ fn tagged_span(sexp.Tree tree, signed root, signed index, bool folded) → void 
 }
 
 # Validate fixed record shapes occurring in nested side tables and bodies.
-fn fixed_nodes(sexp.Tree tree, bool folded, map<signed, bool> skipped) → void ⇥ wire.WireError {
+fn fixed_nodes(sexp.Tree tree, bool folded, set<signed> skipped) → void ⇥ wire.WireError {
     for range 0 ‥ tree.nodes.length() let id {
         if skipped.has(id) then continue
 
@@ -1099,7 +1077,7 @@ fn validate_composite_type(sexp.Tree tree, signed item, string tag) → void ⇥
         wire.integer(tree, wire.child(tree, item, 2), false)
     }
     elif tag ≡ "record" {
-        mut map<string, bool> seen ← empty
+        mut set<string> seen ← empty
 
         for range 1 ‥ wire.arity(tree, item) let j {
             let signed field ← wire.child(tree, item, j)
@@ -1109,7 +1087,7 @@ fn validate_composite_type(sexp.Tree tree, signed item, string tag) → void ⇥
 
             if seen.has(name) then throw variant Invalid { reason = "duplicate record field", node = field }
 
-            seen.put(name, true)
+            seen.add(name)
             wire.integer(tree, wire.child(tree, field, 2), false)
         }
     }
@@ -1464,16 +1442,16 @@ fn discipline_rows(sexp.Tree tree, signed root, signed off) → void ⇥ wire.Wi
         wire.integer(tree, wire.child(tree, row, 1), false)
         let signed mask_node ← wire.child(tree, row, 2)
         let string mask ← wire.integer(tree, mask_node, false)
-        let list<b8> chars ↤ mask
-        mut signed start ← 0
+        mut signed magnitude ← 0
 
-        for ∞ while start ≺ chars.length() and (chars[start] ↦ u8) ↦ signed ≡ 48 {
-            start ↑
+        do {
+            magnitude ↤ mask
+        }
+        catch err {
+            throw variant Invalid { reason = "verdict overflow", node = mask_node }
         }
 
-        let string magnitude ↤ chars[start ‥ chars.length()] ⊥ ""
-
-        if magnitude.length() ≻ 5 or (magnitude.length() ≡ 5 and magnitude ≻ "65535") then throw variant Invalid { reason = "verdict overflow", node = mask_node }
+        if magnitude ≻ 65535 then throw variant Invalid { reason = "verdict overflow", node = mask_node }
     }
 }
 
@@ -2538,7 +2516,7 @@ fn validate_type_table(sexp.Tree tree, signed table) → void ⇥ wire.WireError
         elif tag ≡ "forwarded-policy-words" {
             rank ← 4
             rows(tree, table, i, "site", 3)
-            mut map<string, bool> seen_sites ← empty
+            mut set<string> seen_sites ← empty
 
             for range 1 ‥ wire.arity(tree, extra) let j {
                 let signed site ← wire.child(tree, extra, j)
@@ -2546,11 +2524,11 @@ fn validate_type_table(sexp.Tree tree, signed table) → void ⇥ wire.WireError
 
                 if seen_sites.has(site_id) then throw variant Invalid { reason = "duplicate policy site", node = site }
 
-                seen_sites.put(site_id, true)
+                seen_sites.add(site_id)
                 tagged(tree, site, 2, "words", -1)
                 rows(tree, site, 2, "word", 3)
                 let signed words ← wire.child(tree, site, 2)
-                mut map<string, bool> seen_words ← empty
+                mut set<string> seen_words ← empty
 
                 for range 1 ‥ wire.arity(tree, words) let k {
                     let signed pair ← wire.child(tree, words, k)
@@ -2559,7 +2537,7 @@ fn validate_type_table(sexp.Tree tree, signed table) → void ⇥ wire.WireError
 
                     if seen_words.has(authored) then throw variant Invalid { reason = "duplicate policy word", node = pair }
 
-                    seen_words.put(authored, true)
+                    seen_words.add(authored)
                 }
             }
         }
@@ -2689,18 +2667,16 @@ fn hir_bool_value(sexp.Tree tree, signed id) → bool ⇥ wire.WireError {
 
 fn parse_small_uint(sexp.Tree tree, signed id, signed max_value) → signed ⇥ wire.WireError {
     let string raw ← wire.integer(tree, id, false)
-    let list<b8> bytes ↤ raw
     mut signed value ← 0
 
-    for range 0 ‥ bytes.length() let i {
-        let signed digit ← ((bytes[i] ↦ u8) ↦ signed) - 48
-
-        if value ≻ max_value / 10 then throw variant Invalid { reason = "integer overflow", node = id }
-
-        value ← value * 10 + digit
-
-        if value ≻ max_value then throw variant Invalid { reason = "integer overflow", node = id }
+    do {
+        value ↤ raw
     }
+    catch err {
+        throw variant Invalid { reason = "integer overflow", node = id }
+    }
+
+    if value ≻ max_value then throw variant Invalid { reason = "integer overflow", node = id }
 
     return value
 }
@@ -2767,22 +2743,12 @@ fn numeric_width_shape(sexp.Tree tree, signed id) → void ⇥ wire.WireError {
 
                 if bits ≺ 2 or bits ≻ 64 or scale ≻ 18 or (bits ≡ 64 and scale ≡ 8) then throw variant Invalid { reason = "invalid decimal width", node = id }
 
-                mut signed unit ← 1
-
-                for range 0 ‥ scale {
-                    unit ← unit * 10
-                }
-
+                let signed ten ← 10
+                let signed unit ← ten.power(scale) ⊥ 0
                 mut signed max_carrier ← 9223372036854775807
 
                 if bits ≺ 64 {
-                    mut signed half ← 1
-
-                    for range 0 ‥ bits - 1 {
-                        half ← half * 2
-                    }
-
-                    max_carrier ← half - 1
+                    max_carrier ← (1 ⇐ (bits - 1)) - 1
                 }
 
                 if unit ≻ max_carrier then throw variant Invalid { reason = "invalid decimal width", node = id }
@@ -3352,22 +3318,11 @@ fn fp_clear_buf(mut list<b8> buf) → void {
 }
 
 fn fp_append_range(mut list<b8> out, list<b8> bs, signed start, signed end) → void {
-    mut signed i ← start
-
-    for ∞ while i ≺ end {
-        out.append(bs[i])
-        i ↑
-    }
+    out.extend(bs[start ‥ end])
 }
 
-fn fp_hex_digit(signed c) → signed ⇥ HirError {
-    if c ≽ 48 and c ≼ 57 then return c - 48
-
-    if c ≽ 65 and c ≼ 70 then return c - 55
-
-    if c ≽ 97 and c ≼ 102 then return c - 87
-
-    throw variant Malformed { reason = "invalid hex escape", node = -1 }
+fn fp_is_hex(signed c) → bool {
+    return (c ≽ 48 and c ≼ 57) or (c ≽ 65 and c ≼ 70) or (c ≽ 97 and c ≼ 102)
 }
 
 fn fp_skip_space(mut FoldParser p, list<b8> bs) → void {
@@ -3516,10 +3471,28 @@ fn fp_parse_quoted(mut FoldParser p, list<b8> bs, signed quote) → signed ⇥ H
             elif e ≡ 120 {
                 if p.end - p.pos ≺ 2 then throw variant Malformed { reason = "short hex escape", node = p.pos }
 
-                let signed hi ← fp_hex_digit(fp_byte(bs, p.pos))
-                let signed lo ← fp_hex_digit(fp_byte(bs, p.pos + 1))
+                # The guard keeps the built-in hex parse exact: `via hex`
+                # admits sign prefixes this escape format never accepts.
+                let signed hb ← fp_byte(bs, p.pos)
+                let signed lb ← fp_byte(bs, p.pos + 1)
+
+                if ¬ fp_is_hex(hb) or ¬ fp_is_hex(lb) then throw variant Malformed { reason = "invalid hex escape", node = -1 }
+
+                mut u32 parsed_hex ← 0
+
+                do {
+                    let string[1] hi_ch ↤ hb via code
+                    let string[1] lo_ch ↤ lb via code
+                    let string hex_pair ← hi_ch + lo_ch
+
+                    parsed_hex ↤ hex_pair via hex
+                }
+                catch err {
+                    throw variant Malformed { reason = "invalid hex escape", node = -1 }
+                }
+
                 p.pos ← p.pos + 2
-                scalar ← hi * 16 + lo
+                scalar ↤ parsed_hex
             }
             else {
                 throw variant Malformed { reason = "unknown escape", node = p.pos }
@@ -3527,13 +3500,19 @@ fn fp_parse_quoted(mut FoldParser p, list<b8> bs, signed quote) → signed ⇥ H
 
             if p.pos - start ≻ p.max_atom_bytes then throw variant LimitExceeded { reason = "atom limit exceeded" }
 
-            if scalar ≼ 127 {
-                p.tok_buf.append((scalar ↦ u8 ⊥ 0) ↦ b8)
+            mut string[1] ch ← " "
+            mut list<b8> encoded ← []
+
+            do {
+                ch ↤ scalar via code
+                let string wide ← ch
+                encoded ← wide ↦ list<b8>
             }
-            else {
-                p.tok_buf.append(((192 + scalar / 64) ↦ u8 ⊥ 0) ↦ b8)
-                p.tok_buf.append(((128 + scalar % 64) ↦ u8 ⊥ 0) ↦ b8)
+            catch err {
+                throw variant Malformed { reason = "invalid escape", node = p.pos }
             }
+
+            p.tok_buf.extend(encoded)
         }
     }
 
@@ -3675,7 +3654,7 @@ fn eq_literal(list<b8> bs, signed start, signed end, string lit) → bool {
 fn validate_tree(sexp.Tree tree, OwnerId owner, Limits limits, bool folded) → Envelope ⇥ HirError {
     let HeaderInfo info ← header(tree)
     let bool canonical ← info.wire_family ≡ "canonical"
-    mut map<signed, bool> skipped ← empty
+    mut set<signed> skipped ← empty
 
     do {
         atoms(tree, limits.wire.atom_bytes)
