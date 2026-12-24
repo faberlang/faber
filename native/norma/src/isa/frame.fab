@@ -327,11 +327,7 @@ fn bucket_can_reuse(SpillBucket bucket, PlacedSpill item) → bool {
         return false
     }
 
-    for from bucket.uses let used {
-        if intervals_overlap(used.live_start, used.live_end, item.live_start, item.live_end) then return false
-    }
-
-    return true
+    return ¬ bucket.uses.any(fn (SpillInterval used) capture ∴ intervals_overlap(used.live_start, used.live_end, item.live_start, item.live_end))
 }
 
 fn pick_reusable_bucket(list<SpillBucket> buckets, PlacedSpill item) → signed ∪ none {
@@ -547,12 +543,12 @@ fn check_red_zone(FramePlan plan, ir.Func func, profile.TargetProfile p, mut lis
     }
 }
 
-fn check_one_slot_basics(signed func_id, signed total_frame_bytes, signed lifetime_end, FrameSlot slot, mut map<signed, bool> seen_ids, mut list<FrameError> errors) → void {
+fn check_one_slot_basics(signed func_id, signed total_frame_bytes, signed lifetime_end, FrameSlot slot, mut set<signed> seen_ids, mut list<FrameError> errors) → void {
     if slot.id ≺ 0 or seen_ids.has(slot.id) {
         emit(mut errors, FrameErrorKind.DuplicateSlotId, func_id, slot.id, slot.origin, "invalid or duplicate frame slot id §"(slot.id))
     }
     else {
-        seen_ids[slot.id] ← true
+        seen_ids.add(slot.id)
     }
 
     if ¬ profile.is_power_of_two(slot.align_bytes) {
@@ -703,9 +699,8 @@ fn region_span(FramePlan plan, FrameSlotKind kind, bool include_record) → sign
                 found ← true
             }
             else {
-                if slot.offset_bytes ≺ low then low ← slot.offset_bytes
-
-                if end ≻ high then high ← end
+                low ← low ⊓ slot.offset_bytes
+                high ← high ⊔ end
             }
         }
     }
@@ -776,7 +771,7 @@ fn verify_frame_plan(FramePlan plan, ir.Func func, reg_plan.RegPlan rp, storage.
     check_red_zone(plan, func, p, mut errors)
     check_structural_regions(func.id, plan, rp, p, entry_origin(func), mut errors)
     let signed lifetime_end ← func_lifetime_end(rp)
-    mut map<signed, bool> seen_ids ← empty
+    mut set<signed> seen_ids ← empty
 
     for from plan.slots let slot {
         check_one_slot_basics(func.id, plan.total_frame_bytes, lifetime_end, slot, mut seen_ids, mut errors)
@@ -806,22 +801,10 @@ fn is_verified_frame_plan_current(VerifiedFramePlan vf, ir.Func func, profile.Ta
 
 @ public
 fn slot_for_storage(FramePlan plan, signed storage_slot_id) → FrameSlot ∪ none {
-    for from plan.slots let slot {
-        if slot.kind ≡ FrameSlotKind.LocalStorage and slot.storage_slot_id ≡ storage_slot_id {
-            return slot
-        }
-    }
-
-    return null
+    return plan.slots.find(fn (FrameSlot slot) capture ∴ slot.kind ≡ FrameSlotKind.LocalStorage and slot.storage_slot_id ≡ storage_slot_id)
 }
 
 @ public
 fn slot_for_spill_val(FramePlan plan, signed ssa_val) → FrameSlot ∪ none {
-    for from plan.slots let slot {
-        if slot.kind ≡ FrameSlotKind.Spill and slot.ssa_val ≡ ssa_val {
-            return slot
-        }
-    }
-
-    return null
+    return plan.slots.find(fn (FrameSlot slot) capture ∴ slot.kind ≡ FrameSlotKind.Spill and slot.ssa_val ≡ ssa_val)
 }

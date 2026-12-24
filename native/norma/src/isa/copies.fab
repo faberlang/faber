@@ -185,7 +185,7 @@ fn validate_single_location(signed edge_id, Location loc, ir.Origin orig, string
     }
 }
 
-fn validate_transfer_item(signed edge_id, ParallelCopy t, profile.TargetProfile p, mut map<string, bool> seen_dst, mut list<CopyError> errors) → void {
+fn validate_transfer_item(signed edge_id, ParallelCopy t, profile.TargetProfile p, mut set<string> seen_dst, mut list<CopyError> errors) → void {
     validate_single_location(edge_id, t.src, t.origin, "source", p, mut errors)
     validate_single_location(edge_id, t.dst, t.origin, "destination", p, mut errors)
 
@@ -199,12 +199,12 @@ fn validate_transfer_item(signed edge_id, ParallelCopy t, profile.TargetProfile 
         errors.append(make_error(CopyErrorKind.DuplicateDestination, edge_id, t.origin, "duplicate destination slot §"(dst_key)))
     }
     else {
-        seen_dst[dst_key] ← true
+        seen_dst.add(dst_key)
     }
 }
 
 fn validate_transfers(signed edge_id, list<ParallelCopy> transfers, profile.TargetProfile p, mut list<CopyError> errors) → void {
-    mut map<string, bool> seen_dst ← empty
+    mut set<string> seen_dst ← empty
 
     for from transfers let t {
         validate_transfer_item(edge_id, t, p, mut seen_dst, mut errors)
@@ -407,20 +407,9 @@ fn verify_edge_copy_plan(EdgeCopyPlan plan, list<ParallelCopy> transfers, profil
 
     for from plan.steps let step {
         validate_plan_step(plan.edge_id, step, plan.scratch, p, mut errors)
-        mut bool source_allowed ← false
-        mut bool destination_allowed ← false
         let Location ∪ none scratch ← plan.scratch
-
-        if scratch ⊭ none {
-            source_allowed ← loc_slot_eq(step.src, scratch)
-            destination_allowed ← loc_slot_eq(step.dst, scratch)
-        }
-
-        for from transfers let t {
-            if loc_slot_eq(step.src, t.src) then source_allowed ← true
-
-            if loc_slot_eq(step.dst, t.dst) then destination_allowed ← true
-        }
+        let bool source_allowed ← (scratch ⊭ none and loc_slot_eq(step.src, scratch)) or transfers.any(fn (ParallelCopy t) capture ∴ loc_slot_eq(step.src, t.src))
+        let bool destination_allowed ← (scratch ⊭ none and loc_slot_eq(step.dst, scratch)) or transfers.any(fn (ParallelCopy t) capture ∴ loc_slot_eq(step.dst, t.dst))
 
         if ¬ source_allowed {
             errors.append(make_error(CopyErrorKind.UnexpectedLocation, plan.edge_id, step.origin, "unexpected step source §"(format_loc(step.src))))

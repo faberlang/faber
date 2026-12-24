@@ -184,32 +184,16 @@ fn jump_edge(ir.Term term) → ir.Edge ∪ none {
 
 @ public
 fn block_can_speculate(ir.Block b) → bool {
-    if ¬ term_is_jump(b.term) then return false
-
-    for from b.insts let inst {
-        if ¬ op_effects(inst.op).can_speculate then return false
-    }
-
-    return true
+    return term_is_jump(b.term) and b.insts.all(fn (ir.Inst inst) capture ∴ op_effects(inst.op).can_speculate)
 }
 
 fn block_has_trapping_ops(ir.Block b) → bool {
-    if term_traps(b.term) then return true
-
-    for from b.insts let inst {
-        if op_effects(inst.op).trap ≢ TrapBehavior.NoTrap then return true
-    }
-
-    return false
+    return term_traps(b.term) or b.insts.any(fn (ir.Inst inst) capture ∴ op_effects(inst.op).trap ≢ TrapBehavior.NoTrap)
 }
 
 @ public
 fn func_has_trapping_ops(ir.Func f) → bool {
-    for from f.blocks let b {
-        if block_has_trapping_ops(b) then return true
-    }
-
-    return false
+    return f.blocks.any(fn (ir.Block b) capture ∴ block_has_trapping_ops(b))
 }
 
 fn max_inst_id(ir.Func f) → signed {
@@ -244,11 +228,11 @@ fn distinct_diamond_ids(signed entry_id, signed h, signed t, signed e, signed j)
         return false
     }
 
-    if j ≡ h or j ≡ t or j ≡ e {
+    if j ∈ [h, t, e] {
         return false
     }
 
-    return t ≢ entry_id and e ≢ entry_id and j ≢ entry_id
+    return entry_id ∉ [t, e, j]
 }
 
 fn has_trap_and_exit_pair(ir.Block then_b, ir.Block else_b) → bool {
@@ -374,7 +358,7 @@ fn try_convert_branch(ir.Func f, ir.Block h, signed cond, ir.Edge te, ir.Edge ee
     return fold_diamond(f, dm)
 }
 
-fn step_first_branch(ir.Func f, profile.TargetProfile p, mut map<signed, bool> visited, mut list<SelectTrace> traces) → ir.Func ∪ none {
+fn step_first_branch(ir.Func f, profile.TargetProfile p, mut set<signed> visited, mut list<SelectTrace> traces) → ir.Func ∪ none {
     for from f.blocks let b {
         if visited.has(b.id) then continue
 
@@ -384,9 +368,9 @@ fn step_first_branch(ir.Func f, profile.TargetProfile p, mut map<signed, bool> v
 
                 if updated ⊭ none then return updated
 
-                visited[b.id] ← true
+                visited.add(b.id)
             }
-            case _ then visited[b.id] ← true
+            case _ then visited.add(b.id)
         }
     }
 
@@ -409,7 +393,7 @@ fn if_convert_diamonds(validate.VerifiedFunc vf, profile.TargetProfile p, bool e
     mut ir.Func current ← vf.func
     mut bool changed ← false
     mut list<SelectTrace> traces ← empty
-    mut map<signed, bool> visited ← empty
+    mut set<signed> visited ← empty
 
     for ∞ {
         let ir.Func ∪ none next ← step_first_branch(current, p, mut visited, mut traces)

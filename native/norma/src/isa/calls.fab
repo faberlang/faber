@@ -211,11 +211,7 @@ fn func_param_tys(ir.Func f) → list<ir.ScalarTy> {
 }
 
 fn find_import_decl(list<RuntimeImportDecl> imports, signed symbol_id) → RuntimeImportDecl ∪ none {
-    for from imports let decl {
-        if decl.symbol.id ≡ symbol_id then return decl
-    }
-
-    return null
+    return imports.find(fn (RuntimeImportDecl decl) capture ∴ decl.symbol.id ≡ symbol_id)
 }
 
 fn check_plan_revision(CallPlan plan, ir.Func f, mut list<CallError> errors) → void {
@@ -231,27 +227,27 @@ fn check_plan_revision(CallPlan plan, ir.Func f, mut list<CallError> errors) →
 }
 
 fn check_unique_imports(signed func_id, list<RuntimeImportDecl> imports, mut list<CallError> errors) → void {
-    mut map<signed, bool> seen ← empty
+    mut set<signed> seen ← empty
 
     for from imports let decl {
         if seen.has(decl.symbol.id) {
             emit(mut errors, CallErrorKind.DuplicateId, func_id, decl.symbol.id, decl.origin, "duplicate runtime import symbol id §"(decl.symbol.id))
         }
         else {
-            seen[decl.symbol.id] ← true
+            seen.add(decl.symbol.id)
         }
     }
 }
 
 fn check_unique_sites(signed func_id, list<CallSite> sites, mut list<CallError> errors) → void {
-    mut map<signed, bool> seen ← empty
+    mut set<signed> seen ← empty
 
     for from sites let site {
         if seen.has(site.id) {
             emit(mut errors, CallErrorKind.DuplicateId, func_id, site.id, site.origin, "duplicate call site id §"(site.id))
         }
         else {
-            seen[site.id] ← true
+            seen.add(site.id)
         }
     }
 }
