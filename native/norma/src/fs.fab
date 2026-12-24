@@ -548,9 +548,7 @@ fn glob(string root, string pattern) → list<string> ⇥ string {
     let list<string> segments ← pattern.split("/")
     mut list<string> candidatos ← [root]
 
-    for exclusive segments.length() let index {
-        let string segment ← segments.get(index) ⁇ ""
-
+    for from segments at [index] let segment {
         if segment ≡ "" then throw "empty path segment in solum.glob pattern"
 
         mut list<string> proximos ← []
@@ -570,21 +568,11 @@ fn glob(string root, string pattern) → list<string> ⇥ string {
             }
         }
         else {
-            for from candidatos let base {
-                let string path ← join_two(base, segment)
-
-                if exists(path) then proximos.append(path)
-            }
+            proximos ← candidatos.map(fn (string base) capture ∴ join_two(base, segment)).filter(fn (string path) capture ∴ exists(path))
         }
 
         if index ≺ segments.length() - 1 {
-            mut list<string> directories ← []
-
-            for from proximos let path {
-                if is_directory(path) then directories.append(path)
-            }
-
-            candidatos ← directories
+            candidatos ← proximos.filter(fn (string path) capture ∴ is_directory(path))
         }
         else {
             candidatos ← proximos
