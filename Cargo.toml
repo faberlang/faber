@@ -2,6 +2,7 @@
 members = [
     "crates/radix-hygiene",
     "runtime/clif",
+    "runtime/rt-v1-core",
     "crates/handroll",
     "crates/radix-sexp",
     "crates/faber-leaf",

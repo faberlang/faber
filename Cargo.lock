@@ -1055,6 +1055,7 @@ version = "0.84.0"
 dependencies = [
  "allocator-api2",
  "faber-leaf",
+ "faber-rt-v1-core",
  "radix-runtime-contract",
  "regex",
  "regex-syntax",
@@ -1087,6 +1088,10 @@ dependencies = [
  "regex-syntax",
  "tokio",
 ]
+
+[[package]]
+name = "faber-rt-v1-core"
+version = "0.1.0"
 
 [[package]]
 name = "fallible-iterator"

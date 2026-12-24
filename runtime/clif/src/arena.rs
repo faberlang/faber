@@ -16,20 +16,12 @@
 //! their addresses are stable for the program's life and the release is one
 //! sweep at exit.
 
+use faber_rt_v1_core::chunk::{self, CHUNK_DATA_MAX, Chunk};
 use radix_runtime_contract::display_tokens::DisplayTokens;
 use radix_runtime_contract::trap::TrapKind;
 use radix_runtime_contract::trap::text as trap_text;
-use std::alloc::{Layout, alloc, dealloc};
 use std::cell::{Cell, RefCell, UnsafeCell};
 use std::collections::HashMap;
-
-/// One arena chunk: a fixed header followed by `capacity` bump bytes.
-struct Chunk {
-    previous: *mut Chunk,
-    next: *mut Chunk,
-    capacity: usize,
-    used: usize,
-}
 
 /// Arena-resident destructor record for an object with heap-owning fields.
 struct DropNode {
@@ -38,14 +30,6 @@ struct DropNode {
     drop_value: unsafe fn(*mut u8),
 }
 
-/// Header size rounded to the chunk alignment, so the bump base keeps the
-/// allocation alignment of the chunk itself.
-pub(crate) const HEADER: usize = size_of::<Chunk>().next_multiple_of(CHUNK_ALIGN);
-pub(crate) const CHUNK_ALIGN: usize = 16;
-/// Fresh-chunk capacity (data bytes), the C route's 64 KiB.
-pub(crate) const CHUNK_DATA: usize = 1 << 16;
-/// Ceiling for geometric chunk growth on allocation-heavy workloads (4 MiB).
-pub(crate) const CHUNK_DATA_MAX: usize = 4 << 20;
 /// Maximum number of reusable child arenas cached on a root arena.
 pub(crate) const CHILD_POOL_CAP: usize = 8;
 /// Maximum retained chunk data capacity (1 MiB) per pooled child arena after reset.
@@ -76,12 +60,7 @@ pub(crate) fn out_of_memory() -> ! {
     crate::exit_trap(trap_text::OUT_OF_MEMORY, TrapKind::ProgramLogic)
 }
 
-/// The layout of one chunk holding `capacity` data bytes: `None` when the
-/// header addition overflows, so an impossible arena request lands in the
-/// honest out-of-memory trap instead of a wrapped, undersized allocation.
-pub(crate) fn chunk_layout(capacity: usize) -> Option<Layout> {
-    Layout::from_size_align(HEADER.checked_add(capacity)?, CHUNK_ALIGN).ok()
-}
+pub(crate) use faber_rt_v1_core::chunk::{CHUNK_ALIGN, CHUNK_DATA, HEADER, chunk_layout};
 
 /// Snapshot of test-only [`Arena`] allocation counters.
 ///
@@ -469,66 +448,13 @@ impl Arena {
         }
 
         #[cfg_attr(not(any(test, feature = "test-counters")), allow(unused_variables))]
-        let freed = self.reset_and_trim_chunks(CHILD_WARM_CAP_BYTES);
+        let freed =
+            unsafe { chunk::reset_and_trim_chunks(&mut *self.current.get(), CHILD_WARM_CAP_BYTES) };
         #[cfg(any(test, feature = "test-counters"))]
         {
             root.child_overflow_chunks_freed
                 .set(root.child_overflow_chunks_freed.get().saturating_add(freed));
         }
-    }
-
-    /// Rewind chunks from oldest to newest, keeping the oldest prefix whose
-    /// total data capacity fits within `warm_cap_bytes` and freeing the rest.
-    /// Returns the number of overflow chunks freed back to the OS.
-    fn reset_and_trim_chunks(&mut self, warm_cap_bytes: usize) -> usize {
-        // SAFETY: exclusive ownership during child reset.
-        let mut cursor = unsafe { *self.current.get() };
-        if cursor.is_null() {
-            return 0;
-        }
-        while let Some(found) = unsafe { cursor.as_ref() } {
-            if found.previous.is_null() {
-                break;
-            }
-            cursor = found.previous;
-        }
-        let mut first_kept: *mut Chunk = std::ptr::null_mut();
-        let mut last_kept: *mut Chunk = std::ptr::null_mut();
-        let mut retained = 0_usize;
-        let mut freed = 0_usize;
-        let mut keeping = true;
-        while let Some(found) = unsafe { cursor.as_mut() } {
-            let next = found.next;
-            if keeping {
-                if let Some(new_total) = retained.checked_add(found.capacity)
-                    && new_total <= warm_cap_bytes
-                {
-                    found.used = 0;
-                    retained = new_total;
-                    if first_kept.is_null() {
-                        first_kept = cursor;
-                    }
-                    last_kept = cursor;
-                    cursor = next;
-                    continue;
-                }
-                keeping = false;
-            }
-            let capacity = found.capacity;
-            unsafe {
-                dealloc(
-                    cursor.cast(),
-                    Layout::from_size_align_unchecked(HEADER + capacity, CHUNK_ALIGN),
-                );
-            }
-            freed += 1;
-            cursor = next;
-        }
-        if let Some(last) = unsafe { last_kept.as_mut() } {
-            last.next = std::ptr::null_mut();
-        }
-        unsafe { *self.current.get() = first_kept };
-        freed
     }
 
     /// Test-only: snapshot all arena allocation and `ArenaBuf` growth counters.
@@ -837,52 +763,8 @@ impl Arena {
             align.is_power_of_two(),
             "arena alignment must be a power of two"
         );
-        // SAFETY: single-threaded runtime; the cursor is only touched here.
-        let current = unsafe { *self.current.get() };
-        if let Some(found) = unsafe { bump(current, size, align) } {
-            return found;
-        }
-        // Walk any pre-warmed chunks sitting ahead of `current` (all have `used == 0`).
-        let mut tail = current;
-        let mut next = unsafe { current.as_ref() }.map_or(std::ptr::null_mut(), |c| c.next);
-        while let Some(candidate) = unsafe { next.as_mut() } {
-            if let Some(found) = unsafe { bump(next, size, align) } {
-                unsafe { *self.current.get() = next };
-                return found;
-            }
-            tail = next;
-            next = candidate.next;
-        }
-        let wanted = size.checked_add(align).unwrap_or_else(|| out_of_memory());
-        let base_capacity = unsafe { tail.as_ref() }.map_or(CHUNK_DATA, |chunk| {
-            chunk
-                .capacity
-                .saturating_mul(2)
-                .clamp(CHUNK_DATA, CHUNK_DATA_MAX)
-        });
-        let capacity = base_capacity.max(wanted);
-        let layout = chunk_layout(capacity).unwrap_or_else(|| out_of_memory());
-        // SAFETY: `layout` has non-zero size. The cast is aligned: the
-        // allocation is `CHUNK_ALIGN`, above `align_of::<Chunk>()`.
-        #[allow(clippy::cast_ptr_alignment)]
-        let chunk = unsafe { alloc(layout) }.cast::<Chunk>();
-        if chunk.is_null() {
-            out_of_memory();
-        }
-        // SAFETY: `chunk` addresses one fresh `HEADER + capacity` layout.
-        unsafe {
-            (*chunk).previous = tail;
-            (*chunk).next = std::ptr::null_mut();
-            (*chunk).capacity = capacity;
-            (*chunk).used = 0;
-            if let Some(prev) = tail.as_mut() {
-                prev.next = chunk;
-            }
-            *self.current.get() = chunk;
-        }
-        // The fresh chunk always serves the request: its base is chunk
-        // aligned and its data capacity covers `size + align` of padding.
-        unsafe { bump(chunk, size, align) }.unwrap_or_else(|| out_of_memory())
+        unsafe { chunk::allocate(&mut *self.current.get(), size, align) }
+            .unwrap_or_else(|| out_of_memory())
     }
 
     /// Store one value in the active arena and return its stable address. Values
@@ -1131,33 +1013,7 @@ impl Drop for Arena {
             unsafe { (found.drop_value)(found.value) };
             node = previous;
         }
-        let current = unsafe { *self.current.get() };
-        if let Some(found) = unsafe { current.as_mut() } {
-            let mut next = found.next;
-            while let Some(next_chunk) = unsafe { next.as_mut() } {
-                let after = next_chunk.next;
-                let capacity = next_chunk.capacity;
-                unsafe {
-                    dealloc(
-                        next.cast(),
-                        Layout::from_size_align_unchecked(HEADER + capacity, CHUNK_ALIGN),
-                    );
-                };
-                next = after;
-            }
-        }
-        let mut chunk = current;
-        while let Some(found) = unsafe { chunk.as_mut() } {
-            let previous = found.previous;
-            let capacity = found.capacity;
-            unsafe {
-                dealloc(
-                    chunk.cast(),
-                    Layout::from_size_align_unchecked(HEADER + capacity, CHUNK_ALIGN),
-                );
-            };
-            chunk = previous;
-        }
+        unsafe { chunk::release(*self.current.get()) };
     }
 }
 
@@ -1165,26 +1021,6 @@ impl Drop for Arena {
 unsafe fn drop_arena_value<T>(value: *mut u8) {
     // SAFETY: `put::<T>` recorded this exact pointer and type.
     unsafe { value.cast::<T>().drop_in_place() };
-}
-
-/// Serve one request from `chunk` when its free tail fits, advancing the
-/// bump cursor. `None` sends the caller hunting for a new chunk.
-///
-/// # Safety
-///
-/// `chunk` must be null or a live chunk of this arena.
-unsafe fn bump(chunk: *mut Chunk, size: usize, align: usize) -> Option<*mut u8> {
-    let found = (unsafe { chunk.as_mut() })?;
-    let base = chunk as usize + HEADER;
-    let aligned = base
-        .checked_add(found.used)
-        .and_then(|cursor| cursor.checked_next_multiple_of(align))?;
-    let end = aligned.checked_add(size)?;
-    if end > base + found.capacity {
-        return None;
-    }
-    found.used = end - base;
-    Some(aligned as *mut u8)
 }
 
 /// A growable element buffer backed by the arena: the list, map and record

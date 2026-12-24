@@ -9,24 +9,11 @@
 use allocator_api2::alloc::{AllocError, Allocator};
 use allocator_api2::vec::Vec;
 use std::alloc::Layout;
-use std::cell::UnsafeCell;
 use std::ptr::NonNull;
 
 use crate::Arena;
 
-const CLASSES: usize = usize::BITS as usize;
-
-pub(crate) struct Region {
-    free: UnsafeCell<[*mut u8; CLASSES]>,
-}
-
-impl Region {
-    pub(crate) fn new() -> Self {
-        Self {
-            free: UnsafeCell::new([std::ptr::null_mut(); CLASSES]),
-        }
-    }
-}
+pub(crate) use faber_rt_v1_core::Region;
 
 /// An explicit capability for a run's recyclable tensor region.
 ///
@@ -46,11 +33,7 @@ impl RegionAllocator {
 }
 
 pub(crate) fn block_size(layout: Layout) -> Result<usize, AllocError> {
-    layout
-        .size()
-        .max(layout.align())
-        .max(size_of::<*mut u8>())
-        .checked_next_power_of_two()
+    faber_rt_v1_core::region_block_size(layout.size(), layout.align(), size_of::<*mut u8>())
         .ok_or(AllocError)
 }
 
@@ -64,19 +47,13 @@ unsafe impl Allocator for RegionAllocator {
         let class = size.trailing_zeros() as usize;
         // SAFETY: the constructor's lifetime contract; runtime is single-threaded.
         let arena = unsafe { &*self.0 };
-        let head = unsafe { &mut (*arena.tensor_region.free.get())[class] };
-        let block = if head.is_null() {
+        let recycled = unsafe { arena.tensor_region.take(class) };
+        let block = if recycled.is_null() {
             // Root-owned recyclable tensor storage must always allocate in root
             // chunks even when a child arena is currently active.
             arena.alloc_raw_root(size, size)
         } else {
-            let block = *head;
-            // SAFETY: freed blocks hold their next pointer and are pointer-aligned.
-            #[allow(clippy::cast_ptr_alignment)]
-            // size-class alignment is at least pointer alignment
-            let next = unsafe { block.cast::<*mut u8>().read() };
-            *head = next;
-            block
+            recycled
         };
         Ok(NonNull::slice_from_raw_parts(
             NonNull::new(block).ok_or(AllocError)?,
@@ -90,10 +67,7 @@ unsafe impl Allocator for RegionAllocator {
         // SAFETY: the allocator contract transfers this live block exclusively
         // back to its originating region; all owners have finished dropping it.
         unsafe {
-            let head = &mut (*(*self.0).tensor_region.free.get())[class];
-            #[allow(clippy::cast_ptr_alignment)] // same aligned block returned by allocate
-            ptr.as_ptr().cast::<*mut u8>().write(*head);
-            *head = ptr.as_ptr();
+            (*self.0).tensor_region.put(class, ptr.as_ptr());
         }
     }
 }
