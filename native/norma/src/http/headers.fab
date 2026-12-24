@@ -54,7 +54,9 @@ class Headers {
         mut list<string> out ← []
 
         for from self.entries let entry {
-            if ascii_lower(entry.name) ≡ folded then out.append(entry.value)
+            if ascii_lower(entry.name) ≡ folded {
+                out.append(entry.value)
+            }
         }
 
         return out
@@ -100,13 +102,19 @@ fn is_token_bytes(list<b8> bytes) → bool {
 }
 
 fn is_tchar_byte(signed b) → bool {
-    if b ≽ 48 and b ≼ 57 then return true
+    if b ≽ 48 and b ≼ 57 {
+        return true
+    }
 
-    if b ≽ 65 and b ≼ 90 then return true
+    if b ≽ 65 and b ≼ 90 {
+        return true
+    }
 
-    if b ≽ 97 and b ≼ 122 then return true
+    if b ≽ 97 and b ≼ 122 {
+        return true
+    }
 
-    return b ≡ 33 or b ≡ 35 or b ≡ 36 or b ≡ 37 or b ≡ 38 or b ≡ 39 or b ≡ 42 or b ≡ 43 or b ≡ 45 or b ≡ 46 or b ≡ 94 or b ≡ 95 or b ≡ 96 or b ≡ 124 or b ≡ 126
+    return b ∈ [33, 35, 36, 37, 38, 39, 42, 43, 45, 46, 94, 95, 96, 124, 126]
 }
 
 fn is_field_value(string value) → bool {
@@ -118,8 +126,33 @@ fn is_field_value_bytes(list<b8> bytes) → bool {
     for from bytes let raw {
         let signed b ↤ raw ↦ u8
 
-        if (b ≺ 32 and b ≢ 9) or b ≡ 127 then return false
+        if (b ≺ 32 and b ≢ 9) or b ≡ 127 {
+            return false
+        }
     }
 
     return true
+}
+
++++ faber test
+
+describe "header validation" {
+    test "token punctuation and boundaries" {
+        mut Headers h ← Headers {}
+        assert ¬ h.append("", "value")
+        assert h.append("!#$%&'*+-.^_`|~09AZaz", "value")
+        assert ¬ h.append("bad}name", "value")
+        assert ¬ h.append("bad name", "value")
+        assert ¬ h.append("@", "value")
+        assert ¬ h.append("[", "value")
+        assert h.length() ≡ 1
+    }
+
+    test "field value controls" {
+        mut Headers h ← Headers {}
+        assert h.append("name", "valid\tvalue")
+        assert ¬ is_field_value_bytes([((1 ↦ u8 ⊥ 0)) ↦ b8])
+        assert ¬ is_field_value_bytes([((127 ↦ u8 ⊥ 0)) ↦ b8])
+        assert h.length() ≡ 1
+    }
 }
