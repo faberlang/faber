@@ -38,7 +38,11 @@ pub(super) fn cmd_init(args: InitArgs) {
     let library_home = faber_cli::library::configured_or_managed_library_home();
     let emitter_dirs = device_plugin::emitter_plugin_dirs();
     let device_dirs = device_plugin::device_plugin_dirs();
-    for hint in init_environment_hints(library_home.as_deref(), &emitter_dirs, &device_dirs) {
+    // A missing checkout uses the bundled Norma library.
+    let checkout = library_home
+        .as_deref()
+        .filter(|home| home.join("norma").is_dir());
+    for hint in init_environment_hints(checkout, &emitter_dirs, &device_dirs) {
         eprintln!("{hint}");
     }
 }

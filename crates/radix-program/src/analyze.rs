@@ -2978,7 +2978,21 @@ fn merge_library_locale_pack_for_file(
             )
         })
         .collect::<BTreeSet<_>>();
-    radix_module::locale::merge_library_locale_packs(pack, roots).map_err(|err| {
+    let embedded_norma = file
+        .library_imports
+        .iter()
+        .chain(file.expanded_library_imports.iter())
+        .any(|import| {
+            crate::stdlib_bundle::embedded_norma_module(&import.module.interface_path).is_some()
+        });
+    let merged = radix_module::locale::merge_library_locale_packs(pack, roots).and_then(|()| {
+        if embedded_norma {
+            crate::stdlib_bundle::merge_norma_locale(pack)
+        } else {
+            Ok(())
+        }
+    });
+    merged.map_err(|err| {
         radix_module::diagnostics::Diagnostic::from_id_bridged_with_message(
             radix_module::diagnostics::DiagnosticId::LibraryLocalePackLoadFailed,
             format!(

@@ -34,6 +34,7 @@ path = "tests/corpus_cli.rs"
 [dependencies]
 # Private compiler workspace (local org layout). Not published with this crate.
 radix = { path = "../radix", default-features = false }
+radix-program = { path = "../radix-program", default-features = false, features = ["hir-fhir"] }
 radix-lsp = { path = "../radix-lsp" }
 radix-mcp = { path = "../radix-mcp" }
 # M7 (code review 2026-08-12): the shared library-module naming rule
@@ -99,6 +100,7 @@ libc = "0.2"
 
 [build-dependencies]
 flate2 = "1"
+zstd = { version = "0.13", default-features = false }
 postcard = { version = "1.1.3", default-features = false, features = ["alloc"] }
 serde = { version = "1.0.228", features = ["derive"] }
 toml = "1.1.2"
@@ -106,10 +108,10 @@ toml = "1.1.2"
 # same loader the driver uses, so an invalid pack fails the build, not the
 # first runtime use of its locale.
 radix-semantic = { path = "../radix-semantic" }
-# Build-time Norma precompilation stamps `+++ sexp hir`/`+++ sexp mir` into
-# OUT_DIR copies of native/norma/src (tracked sources stay unstamped). Minimal
-# features keep host build deps free of mir-clif/device/interpreter.
-radix-program = { path = "../radix-program", default-features = false, features = ["hir-fhir", "package-mir"] }
+# Build-time Norma interface generation uses the ordinary package analyzer.
+radix-program = { path = "../radix-program", default-features = false, features = ["hir-fhir"] }
+radix-module = { path = "../radix-module", default-features = false, features = ["hir-fhir"] }
+handroll = { path = "../handroll" }
 
 [dev-dependencies]
 radix-hir = { path = "../radix-hir" }

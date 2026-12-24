@@ -8,8 +8,8 @@
 //! Configuration functions change a process-wide compiler setting; callers selecting different
 //! inputs must serialize that policy change with compilation. Manifest probing reads files and
 //! silently treats read/parse/key failures as no selection, stopping at the nearest manifest.
-//! Embedded fallback can materialize support files in the runtime cache and returns `None` if that
-//! fails or lacks `native/norma`. No diagnostics or processes are launched here. Package compilation
+//! The embedded provider uses virtual source paths backed by the in-memory bundle.
+//! No diagnostics or processes are launched here. Package compilation
 //! receives these choices through `default_library_resolver`; standalone module commands can
 //! install the same fallback into the shared setting. Provider identity, manifest availability,
 //! and root selection are independent reports: a `src` fallback can exist without a recognized
@@ -24,7 +24,11 @@ use std::path::{Path, PathBuf};
 
 use radix::program::library::{EmbeddedCacheError, LibraryHomeKind, LibraryResolver};
 
-use crate::package::embedded_runtime::try_embedded_runtime_root;
+use crate::package::embedded_runtime::stdlib_bundle;
+
+pub(crate) fn install_stdlib_bundle() {
+    radix_program::stdlib_bundle::set_stdlib_bundle(stdlib_bundle());
+}
 
 /// Provider names the binary's doctor command reports even when no checkout is found.
 ///
@@ -118,6 +122,7 @@ impl LibraryAvailability {
 /// resolver. Dependency declarations and package locks are attached by package orchestration,
 /// not by this constructor. This does not snapshot or validate provider checkout contents.
 pub(crate) fn default_library_resolver() -> LibraryResolver {
+    install_stdlib_bundle();
     if let Some(path) = radix::program::configured_library_home_setting() {
         let resolver = if radix::program::configured_library_home_is_managed() {
             LibraryResolver::new(path).with_home_kind(LibraryHomeKind::Managed)
@@ -138,8 +143,7 @@ pub(crate) fn default_library_resolver() -> LibraryResolver {
     }
 }
 
-/// Add the product's embedded Norma as a provider-specific secondary home, or record its cache
-/// extraction failure so `E1755` names the cache directory and I/O error.
+/// Add the virtual Norma home as a provider-specific fallback.
 pub(crate) fn with_embedded_norma_fallback(resolver: LibraryResolver) -> LibraryResolver {
     match try_embedded_library_home() {
         Ok(home) => resolver.with_norma_fallback_home(home),
@@ -235,6 +239,7 @@ pub fn configure_library_home(flag: Option<&Path>, probe: Option<&Path>) {
 /// check and install are separate operations, not an atomic compare-and-set; the caller's policy
 /// coordination must also cover this fallback step.
 pub fn configure_embedded_library_home_if_unset() {
+    install_stdlib_bundle();
     let embedded = embedded_library_home();
     radix::program::set_norma_fallback_library_home(embedded.clone());
     if radix::program::configured_library_home_setting().is_none() {
@@ -273,6 +278,7 @@ pub fn reconfigure_library_home_for_input_with_override(
     probe: &Path,
     embedded_fallback: bool,
 ) {
+    install_stdlib_bundle();
     let embedded = embedded_fallback.then(embedded_library_home).flatten();
     radix::program::set_norma_fallback_library_home(embedded.clone());
     let explicit = flag
@@ -430,21 +436,12 @@ pub fn managed_library_home_from(home: Option<&Path>, exe: Option<&Path>) -> Opt
     legacy_libs.is_dir().then_some(legacy_libs)
 }
 
-/// `native/` under the materialized runtime root, preserving any cache extraction failure.
+/// Virtual home for the in-memory Norma provider.
 fn try_embedded_library_home() -> Result<Option<PathBuf>, EmbeddedCacheError> {
-    match try_embedded_runtime_root() {
-        Ok(root) => {
-            let embedded = root.join("native");
-            Ok(embedded.join("norma").is_dir().then_some(embedded))
-        }
-        Err(err) => Err(EmbeddedCacheError {
-            cache_dir: err.cache_dir,
-            error: err.source.to_string(),
-        }),
-    }
+    Ok(Some(PathBuf::from("<faber-embedded-stdlib>")))
 }
 
-/// `native/` under the materialized runtime root, when it holds a `norma/` provider.
+/// Return the virtual home for the in-memory Norma provider.
 fn embedded_library_home() -> Option<PathBuf> {
     try_embedded_library_home().ok().flatten()
 }

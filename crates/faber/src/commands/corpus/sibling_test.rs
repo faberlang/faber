@@ -51,7 +51,11 @@ fn resolves_relative_siblings_and_norma_sources() -> Result<(), Box<dyn std::err
     let (name, path) =
         resolve_module(entry, "norma:console", None)?.ok_or("a built-in module resolves")?;
     assert_eq!(name, "console");
-    assert!(path.ends_with("native/norma/src/console.fab"));
+    assert_eq!(
+        path,
+        radix_program::stdlib_bundle::virtual_norma_path(&["console".to_owned()])
+    );
+    assert!(radix_program::stdlib_bundle::embedded_norma_module(&path).is_some());
     Ok(())
 }
 
@@ -112,7 +116,11 @@ fn source_policy_sibling_norma_prefers_explicit_home_and_retains_fallback() {
     let (_, fallback) = resolve_module(entry, "norma:console", Some(empty.path()))
         .unwrap()
         .unwrap();
-    assert!(fallback.ends_with("native/norma/src/console.fab"));
+    assert_eq!(
+        fallback,
+        radix_program::stdlib_bundle::virtual_norma_path(&["console".to_owned()])
+    );
+    assert!(radix_program::stdlib_bundle::embedded_norma_module(&fallback).is_some());
     let (_, local) = resolve_module(entry, "./local", Some(home.path()))
         .unwrap()
         .unwrap();
@@ -379,4 +387,13 @@ fn python_sibling_staging_handles_stdlib_prefix_and_shared_error() {
             .expect("io py")
             .contains("from _faber_error import FaberError")
     );
+}
+
+#[test]
+fn bundled_sibling_imports_are_qualified_for_stdin() {
+    faber_cli::library::install_stdlib_bundle();
+    let path = Path::new(radix::module::driver::EMBEDDED_NORMA_ROOT).join("json.fab");
+    let source = "import from \"./value\" let value\n";
+    let qualified = super::qualify_embedded_imports(&path, source);
+    assert_eq!(qualified, "import from \"norma:value\" let value\n");
 }

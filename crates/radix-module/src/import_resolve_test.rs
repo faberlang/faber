@@ -1142,3 +1142,28 @@ fn session_managed_library_home_resolves_scoped_and_norma_fallback_and_refuses_u
         .expect_err("managed session must refuse unscoped non-norma providers");
     assert_eq!(unscoped.issue, "import_resolve_unscoped_managed_provider");
 }
+
+#[test]
+fn bundled_norma_overlay_resolves_provider_and_relative_imports() {
+    static SOURCES: std::sync::OnceLock<std::collections::BTreeMap<std::path::PathBuf, String>> =
+        std::sync::OnceLock::new();
+    let root = Path::new(crate::driver::EMBEDDED_NORMA_ROOT);
+    let console = root.join("console.fab");
+    let nested = root.join("nested/json.fab");
+    let sources = SOURCES.get_or_init(|| {
+        std::collections::BTreeMap::from([(console.clone(), String::new()), (nested.clone(), String::new())])
+    });
+    let session = Session::new(crate::driver::Config::default().with_embedded_norma_sources(sources));
+    for spelling in ["norma:console", "faber:console"] {
+        assert_eq!(
+            resolve_namespace_import(&session, Path::new("test.fab"), spelling, None).expect("provider"),
+            console
+        );
+    }
+    assert_eq!(
+        resolve_namespace_import(&session, &nested, "../console", None).expect("relative"),
+        console
+    );
+    assert!(resolve_namespace_import(&session, &nested, "../../outside", None).is_err());
+    assert!(resolve_namespace_import(&session, Path::new("test.fab"), "norma:../console", None).is_err());
+}

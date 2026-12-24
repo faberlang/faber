@@ -113,7 +113,7 @@ pub(crate) fn doctor_report() -> DoctorReport {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let emitter_dirs = device_plugin::emitter_plugin_dirs();
     let device_dirs = device_plugin::device_plugin_dirs();
-    match resolved_library_home() {
+    let mut report = match resolved_library_home() {
         Some(home) => doctor_report_for_with_plugins(
             cwd,
             Some(home.path),
@@ -122,7 +122,18 @@ pub(crate) fn doctor_report() -> DoctorReport {
             &device_dirs,
         ),
         None => doctor_report_for_with_plugins(cwd, None, None, &emitter_dirs, &device_dirs),
+    };
+    // A checkout shadows the embedded library even if its manifest is invalid.
+    let checkout = report
+        .library_home
+        .as_ref()
+        .is_some_and(|home| home.join("norma").is_dir());
+    if !checkout && let Some(row) = report.libraries.iter_mut().find(|row| row.name == "norma") {
+        row.availability = "embedded";
+        row.root = None;
     }
+    report.warnings = collect_doctor_warnings(&report.libraries, &report.emitters, &report.devices);
+    report
 }
 
 /// Inspect an explicit home with empty plugin search directories so callers stay isolated from the

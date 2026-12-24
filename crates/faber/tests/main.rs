@@ -43,6 +43,7 @@ mod db2_scopes_test;
 mod debug_cli_test;
 mod device_plugin_dispatch_test;
 mod doc_norma_cli_test;
+mod embedded_norma_test;
 mod embedded_skill_examples_test;
 mod emit_fhir_integration_test;
 mod emit_fhir_without_feature_test;

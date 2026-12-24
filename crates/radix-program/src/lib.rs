@@ -99,6 +99,8 @@ pub mod route_table;
 pub mod source_files;
 /// Shared cross-module specialization helpers (inference, witness rehoming, numeric concrete gates).
 pub(crate) mod specialize_support;
+/// In-memory standard library bundle and virtual source paths.
+pub mod stdlib_bundle;
 /// Test-unit classification, single-inventory accounting, and package-wide focus planning.
 pub mod test_plan;
 /// Include/exclude path matching for selecting package test-source roots.

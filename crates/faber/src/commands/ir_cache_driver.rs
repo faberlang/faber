@@ -2204,51 +2204,29 @@ pub(super) fn package_identity(
 
 pub(super) fn resolve_norma_identity(resolver: &LibraryResolver) -> Result<NormaIdentity, String> {
     let version = env!("CARGO_PKG_VERSION");
-    let embedded_digest = faber_cli::package::embedded_runtime_digest();
-    let is_embedded_home = |path: &Path| {
-        resolver.norma_fallback_home() == Some(path)
-            || path
-                .parent()
-                .and_then(Path::file_name)
-                .and_then(std::ffi::OsStr::to_str)
-                .is_some_and(|name| name == format!("faber-runtime-{embedded_digest}"))
-    };
+    // The selected checkout always takes precedence over the bundled source.
     if let Some(home) = resolver.library_home() {
-        if is_embedded_home(home) {
-            return NormaIdentity::new(
-                version,
-                format!("embedded:{embedded_digest}"),
-                Sha256Hex::of_bytes(
-                    format!("faber-embedded-norma:{version}:{embedded_digest}").as_bytes(),
-                ),
-            )
-            .map_err(|err| err.to_string());
-        }
         let norma_dir = home.join("norma");
         if norma_dir.is_dir() {
             return NormaIdentity::from_directory(version, "home", &norma_dir)
                 .map_err(|err| err.to_string());
         }
     }
-    if let Some(fallback) = resolver.norma_fallback_home() {
-        if is_embedded_home(fallback) {
-            return NormaIdentity::new(
-                version,
-                format!("embedded:{embedded_digest}"),
-                Sha256Hex::of_bytes(
-                    format!("faber-embedded-norma:{version}:{embedded_digest}").as_bytes(),
-                ),
-            )
-            .map_err(|err| err.to_string());
-        }
-        let norma_dir = fallback.join("norma");
+    if let Some(home) = resolver.norma_fallback_home() {
+        let norma_dir = home.join("norma");
         if norma_dir.is_dir() {
-            return NormaIdentity::from_directory(version, "embedded", &norma_dir)
+            return NormaIdentity::from_directory(version, "fallback", &norma_dir)
                 .map_err(|err| err.to_string());
         }
     }
-    NormaIdentity::new(version, "absent", Sha256Hex::of_bytes(b"norma-absent"))
-        .map_err(|err| err.to_string())
+    faber_cli::library::install_stdlib_bundle();
+    let embedded_digest = crate::package::embedded_runtime::stdlib_digest();
+    NormaIdentity::new(
+        version,
+        format!("embedded:{embedded_digest}"),
+        Sha256Hex::of_bytes(format!("faber-embedded-norma:{version}:{embedded_digest}").as_bytes()),
+    )
+    .map_err(|err| err.to_string())
 }
 
 #[cfg(feature = "hir-fhir")]

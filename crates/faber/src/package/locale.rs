@@ -49,8 +49,19 @@ pub const DEFAULT_CODE_LOCALE: &str = "en";
 /// parse, or pack-validation failure. The diagnostic names the requested locale
 /// and available embedded ids; it has no input file attached here.
 pub fn embedded_conversion_locale_pack(locale: &str) -> Result<LocalePack, Box<Diagnostic>> {
-    load_embedded_locale_pack(locale)
-        .map_err(|err| Box::new(embedded_load_diagnostic(locale, &err)))
+    crate::library::install_stdlib_bundle();
+    let mut pack = load_embedded_locale_pack(locale)
+        .map_err(|err| Box::new(embedded_load_diagnostic(locale, &err)))?;
+    merge_embedded_norma_locale(&mut pack)?;
+    Ok(pack)
+}
+
+fn merge_embedded_norma_locale(pack: &mut LocalePack) -> Result<(), Box<Diagnostic>> {
+    radix_program::stdlib_bundle::merge_norma_locale(pack).map_err(|err| {
+        Box::new(crate::exit_status::config_diagnostic_error(
+            radix::module::locale::format_locale_pack_load_error(&err),
+        ))
+    })
 }
 
 /// Stable embedded-id listing for diagnostics, without probing package-local packs.
@@ -79,12 +90,20 @@ fn embedded_load_diagnostic(locale: &str, err: &EmbeddedLocaleError) -> Diagnost
 /// decode/validation failures as strings for the driver's locale diagnostic. Successful
 /// loads share the embedded loader's process cache; the callback adds no identity recheck.
 pub fn embedded_locale_pack_loader() -> LocalePackLoader {
-    LocalePackLoader::new(|locale| load_embedded_locale_pack(locale).map_err(|err| err.to_string()))
+    LocalePackLoader::new(|locale| {
+        crate::library::install_stdlib_bundle();
+        let mut pack = load_embedded_locale_pack(locale).map_err(|err| err.to_string())?;
+        radix_program::stdlib_bundle::merge_norma_locale(&mut pack)
+            .map_err(|err| err.to_string())?;
+        Ok(pack)
+    })
 }
 
 /// Build a product driver config with embedded reader packs and no build-tree locale root.
 pub fn product_locale_base() -> Config {
+    crate::library::install_stdlib_bundle();
     Config::default()
+        .with_embedded_norma_sources(radix_program::stdlib_bundle::stdlib_source_overlay())
         .with_faber_version(env!("CARGO_PKG_VERSION"))
         .without_locale_root()
         .with_locale_pack_loader(embedded_locale_pack_loader())
@@ -303,6 +322,11 @@ fn load_locale_pack_and_edition_for_input(
     input: &Path,
     cli_locale: Option<&str>,
 ) -> Result<(Option<LocalePack>, Option<radix::diagnostics::Edition>), Box<Diagnostic>> {
+    // Embedded Norma modules have virtual paths and use the English reader surface.
+    if input.starts_with("<faber-embedded-stdlib>") {
+        let locale = cli_locale.unwrap_or(DEFAULT_CODE_LOCALE);
+        return Ok((Some(embedded_conversion_locale_pack(locale)?), None));
+    }
     let spec = discover_package(input)?;
     // Preserve discovery's manifest-backed distinction: a vanished validated
     // manifest is an error, not permission to silently change locale policy.
@@ -362,10 +386,13 @@ fn load_selected_locale_pack(
     cli_locale: Option<&str>,
     manifest: Option<&FaberManifest>,
 ) -> Result<LocalePack, Box<Diagnostic>> {
+    crate::library::install_stdlib_bundle();
     if let Some(pack_path) = file_locale_pack_path(package_root, locale, cli_locale, manifest) {
-        return load_locale_pack_from_file(input, locale, &pack_path);
+        let mut pack = load_locale_pack_from_file(input, locale, &pack_path)?;
+        merge_embedded_norma_locale(&mut pack)?;
+        return Ok(pack);
     }
-    let pack = load_embedded_locale_pack(locale).map_err(|err| {
+    let mut pack = load_embedded_locale_pack(locale).map_err(|err| {
         Box::new(embedded_load_diagnostic(locale, &err).with_file(input.display().to_string()))
     })?;
     if pack.metadata.id != locale {
@@ -377,6 +404,7 @@ fn load_selected_locale_pack(
             .with_file(input.display().to_string()),
         ));
     }
+    merge_embedded_norma_locale(&mut pack)?;
     Ok(pack)
 }
 

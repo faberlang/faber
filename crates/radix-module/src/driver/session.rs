@@ -32,6 +32,9 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
+
+/// Virtual root for build-matched Norma source overlays. No directory is created.
+pub const EMBEDDED_NORMA_ROOT: &str = "<faber-embedded-stdlib>/norma/src";
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -797,6 +800,9 @@ pub struct Config {
     /// multi-file import discovery without writing to disk). Empty by default.
     pub source_overlay: BTreeMap<PathBuf, String>,
 
+    /// Shared build-matched Norma sources for standalone import discovery.
+    pub embedded_norma_sources: Option<&'static BTreeMap<PathBuf, String>>,
+
     /// Route prefix aliases (`prefix -> "@owner/pkg[/subpath]"`) from `faber.toml`
     /// (`[dependencies]` and `[routes]`), extended per file by `+++ toml [routes]`.
     pub route_aliases: BTreeMap<String, String>,
@@ -873,6 +879,7 @@ impl Default for Config {
             host_environment: HostEnvironment::Process,
             import_base_override: None,
             source_overlay: BTreeMap::new(),
+            embedded_norma_sources: None,
             route_aliases: BTreeMap::new(),
             #[cfg(feature = "mir-clif")]
             clif_engine: crate::ClifEngine::default(),
@@ -902,30 +909,46 @@ impl Config {
         self
     }
 
+    /// Attach shared standard library sources without copying them on each session clone.
+    #[must_use]
+    pub fn with_embedded_norma_sources(mut self, sources: &'static BTreeMap<PathBuf, String>) -> Self {
+        self.embedded_norma_sources = Some(sources);
+        self
+    }
+
     /// Look up an in-memory source override for `path`, checking exact, lexically
     /// normalized, and canonicalized forms when present.
     #[must_use]
     pub fn overlay_source_for(&self, path: &std::path::Path) -> Option<&str> {
-        if self.source_overlay.is_empty() {
+        let lookup = |path: &std::path::Path| {
+            self.source_overlay
+                .get(path)
+                .or_else(|| {
+                    self.embedded_norma_sources
+                        .and_then(|sources| sources.get(path))
+                })
+                .map(String::as_str)
+        };
+        if let Some(text) = lookup(path) {
+            return Some(text);
+        }
+        if self.source_overlay.is_empty() && self.embedded_norma_sources.is_none() {
             return None;
         }
-        if let Some(text) = self.source_overlay.get(path) {
-            return Some(text.as_str());
-        }
         let normalized = lexical_normalize_overlay_path(path);
-        if let Some(text) = self.source_overlay.get(&normalized) {
-            return Some(text.as_str());
+        if let Some(text) = lookup(&normalized) {
+            return Some(text);
         }
         if let Ok(canonical) = std::fs::canonicalize(path)
-            && let Some(text) = self.source_overlay.get(&canonical)
+            && let Some(text) = lookup(&canonical)
         {
-            return Some(text.as_str());
+            return Some(text);
         }
         if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name())
             && let Ok(canonical_parent) = std::fs::canonicalize(parent)
-            && let Some(text) = self.source_overlay.get(&canonical_parent.join(file_name))
+            && let Some(text) = lookup(&canonical_parent.join(file_name))
         {
-            return Some(text.as_str());
+            return Some(text);
         }
         None
     }
@@ -1345,7 +1368,7 @@ impl Session {
 }
 
 /// Lexically collapse `.` and `..` path components without filesystem I/O.
-fn lexical_normalize_overlay_path(path: &std::path::Path) -> PathBuf {
+pub(crate) fn lexical_normalize_overlay_path(path: &std::path::Path) -> PathBuf {
     use std::path::Component;
     let mut normalized = PathBuf::new();
     for component in path.components() {

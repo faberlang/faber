@@ -62,31 +62,9 @@ fn embedded_root_materializes_once_and_matches_in_tree_sources() {
     }
     assert!(root.join("crates/radix-abi/Cargo.toml").is_file());
 
-    // Norma travels with the binary: a relocated root (a temp cache, no
-    // checkout) carries the locale packs and manifests the library resolver
-    // reads, byte-identical to the build tree, plus `native/norma/src` modules
-    // as the stamped copies `build.rs` precompiled for this build (the
-    // tracked sources are never embedded or mutated).
-    assert!(root.starts_with(cache.path()));
-    for norma in ["faber.toml", "cista.toml", "locale/en/pack.toml"] {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../native/norma")
-            .join(norma);
-        assert_eq!(
-            fs::read(root.join("native/norma").join(norma)).expect("extracted norma"),
-            fs::read(source).expect("in-tree norma"),
-            "native/norma/{norma}"
-        );
-    }
-    let extracted_fs = fs::read(root.join("native/norma/src/fs.fab")).expect("extracted norma");
-    assert_eq!(
-        extracted_fs,
-        fs::read(stamped_norma_src().join("fs.fab")).expect("stamped norma copy"),
-        "native/norma/src/fs.fab must materialize from the build's stamped copy"
-    );
     assert!(
-        contains_marker(&extracted_fs, HIR_STAMP_MARKER),
-        "materialized native/norma/src/fs.fab must carry a stamped +++ sexp hir section"
+        !root.join("native/norma").exists(),
+        "Norma must remain in memory"
     );
 
     let marker = root.join(COMPLETE_MARKER);
@@ -128,127 +106,20 @@ fn embedded_manifests_inherit_nothing_from_the_radix_workspace() {
     );
 }
 
-/// Marker a fresh `+++ sexp hir` section carries once the precompiler spliced
-/// its freshness stamp into it; the tracked sources never have one.
-const HIR_STAMP_MARKER: &[u8] = b"+++ sexp hir sha256:";
-/// Marker a precompiler-appended `+++ sexp mir` section carries.
-const MIR_STAMP_MARKER: &[u8] = b"+++ sexp mir sha256:";
-
-/// Whether `bytes` contains `marker` as a byte window.
-fn contains_marker(bytes: &[u8], marker: &[u8]) -> bool {
-    bytes.windows(marker.len()).any(|window| window == marker)
-}
-
-/// The directory where `build.rs::precompile_embedded_norma` wrote the stamped
-/// copies of `native/norma/src` for this exact compilation: `env!("OUT_DIR")` in
-/// the lib test target is the same directory the build script ran with.
-fn stamped_norma_src() -> PathBuf {
-    Path::new(env!("OUT_DIR"))
-        .join("norma-precompiled")
-        .join("src")
-}
-
-/// Collect `native/norma/src`-relative table paths of every stamped `.fab` copy.
-fn stamped_norma_relatives(dir: &Path, root: &Path, out: &mut Vec<String>) {
-    for entry in fs::read_dir(dir).expect("read stamped norma src") {
-        let path = entry.expect("read stamped norma entry").path();
-        if path.is_dir() {
-            stamped_norma_relatives(&path, root, out);
-        } else if path.extension().is_some_and(|ext| ext == "fab") {
-            let relative = path
-                .strip_prefix(root)
-                .expect("stamped copy under norma src")
-                .to_string_lossy()
-                .replace('\\', "/");
-            out.push(format!("native/norma/src/{relative}"));
-        }
-    }
-}
-
-/// `build.rs` substitutes stamped OUT_DIR copies for the tracked
-/// `native/norma/src/**/*.fab` sources when it builds `EMBEDDED_RUNTIME`: the
-/// embedded `native/norma/src` set is exactly the build's precompiled set, each
-/// entry is byte-identical to the copy the build wrote for this compilation,
-/// and every entry carries the stamped `+++ sexp hir sha256:` marker the
-/// tracked sources never have. Embedding the unstamped tracked bytes, or
-/// dropping one stamped module from the table, fails here. Freshness is
-/// pinned by the section markers and by equality with the build's own output,
-/// never by a hardcoded digest that every Norma edit would break.
 #[test]
-fn embedded_norma_src_entries_are_the_builds_stamped_copies() {
-    let stamped_root = stamped_norma_src();
-    let mut stamped = Vec::new();
-    stamped_norma_relatives(&stamped_root, &stamped_root, &mut stamped);
-    stamped.sort();
-
-    let mut embedded: Vec<String> = embedded_runtime_entries()
-        .iter()
-        .filter(|(relative, _)| {
-            relative.starts_with("native/norma/src/") && relative.ends_with(".fab")
-        })
-        .map(|(relative, _)| relative.clone())
-        .collect();
-    embedded.sort();
-    assert_eq!(
-        embedded, stamped,
-        "embedded native/norma/src set must be exactly the build's stamped set"
-    );
-
-    let mut mir_entries = 0usize;
-    for relative in &embedded {
-        let bytes = embedded_runtime_entries()
-            .iter()
-            .find(|(entry, _)| entry == relative)
-            .map(|(_, bytes)| bytes.as_slice())
-            .expect("embedded norma entry");
-        let stamped_bytes = fs::read(
-            stamped_root.join(
-                relative
-                    .strip_prefix("native/norma/src/")
-                    .expect("norma src prefix"),
-            ),
-        )
-        .expect("read stamped norma copy");
-        assert_eq!(
-            bytes,
-            stamped_bytes.as_slice(),
-            "{relative} must embed the build's stamped copy, not the tracked source"
-        );
-        assert!(
-            contains_marker(bytes, HIR_STAMP_MARKER),
-            "{relative} must carry a stamped +++ sexp hir section"
-        );
-        if contains_marker(bytes, MIR_STAMP_MARKER) {
-            mir_entries += 1;
-        }
+fn embedded_norma_bundle_contains_interfaces_sources_and_locales() {
+    let bundle = stdlib_bundle();
+    for name in ["console", "json", "fs"] {
+        let module = bundle.modules.get(name).expect("embedded Norma module");
+        assert!(!module.source.is_empty());
+        assert!(module.decode_hir().is_some());
     }
+    assert!(bundle.locales.contains_key("la"));
     assert!(
-        mir_entries >= 1,
-        "plain-host eligible norma modules must carry stamped +++ sexp mir sections"
-    );
-
-    // The console closure pins the materialized Norma by name: every one of
-    // console/fault/sink/value exists with fresh hir, and per-module mir
-    // presence derives from the build's own stamped copy — the plain-host
-    // rule keeps console HIR-only today while fault/sink/value carry mir.
-    for name in ["console.fab", "fault.fab", "sink.fab", "value.fab"] {
-        let relative = format!("native/norma/src/{name}");
-        let stamped_bytes = fs::read(stamped_root.join(name)).expect("read stamped norma copy");
-        let bytes = embedded_runtime_entries()
+        embedded_runtime_entries()
             .iter()
-            .find(|(entry, _)| entry == &relative)
-            .map(|(_, bytes)| bytes.as_slice())
-            .expect("embedded console-closure entry");
-        assert!(
-            contains_marker(bytes, HIR_STAMP_MARKER),
-            "{relative} must carry a stamped +++ sexp hir section"
-        );
-        assert_eq!(
-            contains_marker(bytes, MIR_STAMP_MARKER),
-            contains_marker(&stamped_bytes, MIR_STAMP_MARKER),
-            "{relative} +++ sexp mir presence must match the build's plain-host stamping"
-        );
-    }
+            .all(|(path, _)| !path.starts_with("native/norma/"))
+    );
 }
 
 #[test]
