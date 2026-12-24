@@ -1677,7 +1677,7 @@ fn presentation_marks(sexp.Tree tree, signed exprs) → void ⇥ wire.WireError 
         let signed kind_node ← wire.child(tree, mark, 1)
         let string kind ← wire.symbol(tree, kind_node)
 
-        if kind ≢ "guard-if" and kind ≢ "switch-expr" and kind ≢ "glyph" and kind ≢ "coalesce-each" and kind ≢ "fourth-root" and kind ≢ "numeric-twin" and kind ≢ "empty-dense" and kind ≢ "inferred-ctor" and kind ≢ "field-conv-assign" and kind ≢ "field-equals" and kind ≢ "closure-then" and kind ≢ "parenthesized-call" and kind ≢ "match-default" then throw variant Invalid { reason = "invalid expression mark", node = kind_node }
+        if kind ∉ ["guard-if", "switch-expr", "glyph", "coalesce-each", "fourth-root", "numeric-twin", "empty-dense", "inferred-ctor", "field-conv-assign", "field-equals", "closure-then", "parenthesized-call", "match-default"] then throw variant Invalid { reason = "invalid expression mark", node = kind_node }
 
         wire.integer(tree, wire.child(tree, mark, 2), false)
     }
@@ -1730,6 +1730,36 @@ fn presentation_loops(sexp.Tree tree, signed loops) → void ⇥ wire.WireError 
     }
 }
 
+fn presentation_pattern(sexp.Tree tree, signed pattern) → void ⇥ wire.WireError {
+    let string kind ← wire.symbol(tree, wire.child(tree, pattern, 0))
+    wire.expect_arity(tree, pattern, 3)
+
+    if kind ≡ "array" {
+        tagged(tree, pattern, 1, "elements", -1)
+        let signed elements ← wire.child(tree, pattern, 1)
+
+        for range 1 ‥ wire.arity(tree, elements) let j {
+            optional_text(tree, wire.child(tree, elements, j))
+        }
+    }
+    elif kind ≡ "object" {
+        tagged(tree, pattern, 1, "fields", -1)
+        rows(tree, pattern, 1, "field", 3)
+        let signed fields ← wire.child(tree, pattern, 1)
+
+        for range 1 ‥ wire.arity(tree, fields) let j {
+            let signed field ← wire.child(tree, fields, j)
+            wire.string_atom(tree, wire.child(tree, field, 1))
+            optional_text(tree, wire.child(tree, field, 2))
+        }
+    }
+    else {
+        throw variant Invalid { reason = "invalid destructure pattern", node = pattern }
+    }
+
+    optional_text(tree, wire.child(tree, pattern, 2))
+}
+
 fn presentation_bindings(sexp.Tree tree, signed bindings) → void ⇥ wire.WireError {
     let signed discards ← wire.child(tree, bindings, 1)
 
@@ -1738,13 +1768,17 @@ fn presentation_bindings(sexp.Tree tree, signed bindings) → void ⇥ wire.Wire
         wire.integer(tree, wire.child(tree, row, 1), false)
         let signed ty ← wire.child(tree, row, 2)
 
-        if ¬ is_nil(tree, ty) then wire.integer(tree, ty, false)
+        if ¬ is_nil(tree, ty) {
+            wire.integer(tree, ty, false)
+        }
 
         cli_bool(tree, wire.child(tree, row, 3))
         let signed mode_node ← wire.child(tree, row, 4)
         let string mode ← wire.symbol(tree, mode_node)
 
-        if mode ≢ "sync" and mode ≢ "morphology" and mode ≢ "assignment" and mode ≢ "arrow" then throw variant Invalid { reason = "invalid discard await form", node = mode_node }
+        if mode ≢ "sync" and mode ≢ "morphology" and mode ≢ "assignment" and mode ≢ "arrow" {
+            throw variant Invalid { reason = "invalid discard await form", node = mode_node }
+        }
     }
 
     let signed destructures ← wire.child(tree, bindings, 2)
@@ -1755,33 +1789,7 @@ fn presentation_bindings(sexp.Tree tree, signed bindings) → void ⇥ wire.Wire
         integer_rows(tree, row, 1)
         cli_bool(tree, wire.child(tree, row, 2))
         let signed pattern ← wire.child(tree, row, 3)
-        let string kind ← wire.symbol(tree, wire.child(tree, pattern, 0))
-        wire.expect_arity(tree, pattern, 3)
-
-        if kind ≡ "array" {
-            tagged(tree, pattern, 1, "elements", -1)
-            let signed elements ← wire.child(tree, pattern, 1)
-
-            for range 1 ‥ wire.arity(tree, elements) let j {
-                optional_text(tree, wire.child(tree, elements, j))
-            }
-        }
-        elif kind ≡ "object" {
-            tagged(tree, pattern, 1, "fields", -1)
-            rows(tree, pattern, 1, "field", 3)
-            let signed fields ← wire.child(tree, pattern, 1)
-
-            for range 1 ‥ wire.arity(tree, fields) let j {
-                let signed field ← wire.child(tree, fields, j)
-                wire.string_atom(tree, wire.child(tree, field, 1))
-                optional_text(tree, wire.child(tree, field, 2))
-            }
-        }
-        else {
-            throw variant Invalid { reason = "invalid destructure pattern", node = pattern }
-        }
-
-        optional_text(tree, wire.child(tree, pattern, 2))
+        presentation_pattern(tree, pattern)
         cli_bool(tree, wire.child(tree, row, 4))
         cli_bool(tree, wire.child(tree, row, 5))
     }
@@ -1796,7 +1804,9 @@ fn presentation_bindings(sexp.Tree tree, signed bindings) → void ⇥ wire.Wire
         let signed kind_node ← wire.child(tree, row, 2)
         let string kind ← wire.symbol(tree, kind_node)
 
-        if kind ≢ "errors" and kind ≢ "options" and kind ≢ "exit" then throw variant Invalid { reason = "invalid function modifier", node = kind_node }
+        if kind ≢ "errors" and kind ≢ "options" and kind ≢ "exit" {
+            throw variant Invalid { reason = "invalid function modifier", node = kind_node }
+        }
     }
 }
 
@@ -1831,6 +1841,41 @@ fn presentation_payloads(sexp.Tree tree, signed exprs) → void ⇥ wire.WireErr
     }
 }
 
+fn annotation_value(sexp.Tree tree, signed value) → void ⇥ wire.WireError {
+    let string tag ← wire.symbol(tree, wire.child(tree, value, 0))
+
+    if tag ≡ "nil" {
+        wire.expect_arity(tree, value, 1)
+    }
+    elif tag ≡ "expr" {
+        wire.expect_arity(tree, value, 2)
+        tagged(tree, value, 1, "expression", 5)
+    }
+    elif tag ≡ "type" {
+        wire.expect_arity(tree, value, 2)
+        wire.integer(tree, wire.child(tree, value, 1), false)
+    }
+    elif tag ≡ "symbol" or tag ≡ "string" {
+        wire.expect_arity(tree, value, 2)
+        wire.string_atom(tree, wire.child(tree, value, 1))
+    }
+    elif tag ≡ "bool" {
+        wire.expect_arity(tree, value, 2)
+        cli_bool(tree, wire.child(tree, value, 1))
+    }
+    elif tag ≡ "int" {
+        wire.expect_arity(tree, value, 2)
+        wire.integer(tree, wire.child(tree, value, 1), true)
+    }
+    elif tag ≡ "float" {
+        wire.expect_arity(tree, value, 2)
+        wire.float_bits(tree, wire.child(tree, value, 1))
+    }
+    else {
+        throw variant Invalid { reason = "invalid annotation value", node = value }
+    }
+}
+
 fn annotations_rows(sexp.Tree tree, signed parent, signed index, bool folded) → void ⇥ wire.WireError {
     rows(tree, parent, index, "annotation", 7)
     let signed annotations ← wire.child(tree, parent, index)
@@ -1846,38 +1891,7 @@ fn annotations_rows(sexp.Tree tree, signed parent, signed index, bool folded) �
             let signed field ← wire.child(tree, fields, j)
             wire.string_atom(tree, wire.child(tree, field, 1))
             let signed value ← wire.child(tree, field, 2)
-            let string tag ← wire.symbol(tree, wire.child(tree, value, 0))
-
-            if tag ≡ "nil" {
-                wire.expect_arity(tree, value, 1)
-            }
-            elif tag ≡ "expr" {
-                wire.expect_arity(tree, value, 2)
-                tagged(tree, value, 1, "expression", 5)
-            }
-            elif tag ≡ "type" {
-                wire.expect_arity(tree, value, 2)
-                wire.integer(tree, wire.child(tree, value, 1), false)
-            }
-            elif tag ≡ "symbol" or tag ≡ "string" {
-                wire.expect_arity(tree, value, 2)
-                wire.string_atom(tree, wire.child(tree, value, 1))
-            }
-            elif tag ≡ "bool" {
-                wire.expect_arity(tree, value, 2)
-                cli_bool(tree, wire.child(tree, value, 1))
-            }
-            elif tag ≡ "int" {
-                wire.expect_arity(tree, value, 2)
-                wire.integer(tree, wire.child(tree, value, 1), true)
-            }
-            elif tag ≡ "float" {
-                wire.expect_arity(tree, value, 2)
-                wire.float_bits(tree, wire.child(tree, value, 1))
-            }
-            else {
-                throw variant Invalid { reason = "invalid annotation value", node = value }
-            }
+            annotation_value(tree, value)
 
             tagged_span(tree, field, 3, folded)
         }
