@@ -1,0 +1,269 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:isa/wasm_memory covering linear-memory layout,
+# 64-to-32 address narrowing, opaque handles, data segments, shadow stacks,
+# storage integration, and fail-closed origin-preserving verification.
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_plan"
+import from "norma:isa/stack_validate"
+import from "norma:isa/storage"
+import from "norma:isa/validate"
+import from "norma:isa/wasm_memory"
+
+fn mk_func(signed id, signed rev) → ir.Func {
+    let ir.Origin orig ← ir.origin(id, 0, -1, 0)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [] }, term_origin ← orig }
+    return ir.Func { id ← id, name ← "wasm_mem_fn", revision ← rev, params ← [], rets ← [], entry_block ← 0, blocks ← [b0] }
+}
+
+fn must_verified_stack_plan(ir.Func f, profile.TargetProfile p, signed prof_rev) → stack_validate.VerifiedFuncStackPlan {
+    do {
+        let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+        let stack_plan.FuncStackPlan sp ← stack_plan.plan_func(vf, p, prof_rev)
+        return stack_validate.verify_func_stack_plan_proof(sp, f, p, prof_rev)
+    }
+    catch err {
+        panic "expected valid verified stack plan"
+    }
+}
+
+fn mk_cfg(signed init_pages, signed max_pages, signed null_guard, signed data_base, signed data_limit, signed ss_base, signed ss_size) → wasm_memory.WasmMemoryConfig {
+    return wasm_memory.WasmMemoryConfig { initial_pages ← init_pages, max_pages ← max_pages, null_guard_bytes ← null_guard, data_base ← data_base, data_limit ← data_limit, shadow_stack_base ← ss_base, shadow_stack_size ← ss_size, stack_pointer_global ← 0 }
+}
+
+fn mk_seg(signed id, string sym, signed off, signed sz, signed al, bool ro, ir.Origin orig) → wasm_memory.WasmDataSegment {
+    return wasm_memory.WasmDataSegment { id ← id, symbol ← sym, offset_bytes ← off, size_bytes ← sz, align_bytes ← al, readonly ← ro, origin ← orig }
+}
+
+fn mk_frame_slot(signed slot_id, signed off, signed sz, signed al, ir.Origin orig) → wasm_memory.ShadowFrameSlot {
+    return wasm_memory.ShadowFrameSlot { slot_id ← slot_id, offset_bytes ← off, size_bytes ← sz, align_bytes ← al, origin ← orig }
+}
+
+fn mk_frame(signed func_id, signed rev, signed bytes, signed al, list<wasm_memory.ShadowFrameSlot> slots) → wasm_memory.ShadowFramePlan {
+    return wasm_memory.ShadowFramePlan { func_id ← func_id, func_revision ← rev, frame_bytes ← bytes, frame_align ← al, slots ← slots }
+}
+
+fn mk_acc(signed id, signed ∪ none link_id, wasm_memory.AddrClass cls, wasm_memory.NarrowCheck chk, signed sample_addr, signed off, signed width, signed al, bool is_store, ir.Origin orig) → wasm_memory.WasmMemAccess {
+    return wasm_memory.WasmMemAccess { id ← id, storage_access_id ← link_id, addr_class ← cls, narrow_check ← chk, sample_addr ← sample_addr, offset_bytes ← off, width_bytes ← width, align_bytes ← al, is_store ← is_store, origin ← orig }
+}
+
+fn mk_plan(ir.Func f, signed prof_rev, string target_id, wasm_memory.WasmMemoryConfig cfg, list<wasm_memory.WasmDataSegment> segs, list<wasm_memory.ShadowFramePlan> frames, list<wasm_memory.WasmMemAccess> accs, storage.StoragePlan ∪ none sp) → wasm_memory.WasmMemoryPlan {
+    return wasm_memory.WasmMemoryPlan { module_name ← "mem_mod", graph_revision ← f.revision, profile_revision ← prof_rev, target_id ← target_id, config ← cfg, data_segments ← segs, shadow_frames ← frames, accesses ← accs, storage_plan ← sp }
+}
+
+fn has_err(list<wasm_memory.WasmMemError> errs, wasm_memory.WasmMemErrorKind kind, string origin_sub) → bool {
+    let string tag ← "[§]"(wasm_memory.error_kind_name(kind))
+
+    for from errs let e {
+        let string formatted ← wasm_memory.format_error(e)
+
+        if e.kind ≡ kind and formatted.contains(tag) and formatted.contains(origin_sub) {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn assert_fails_closed(wasm_memory.WasmMemoryPlan plan, stack_validate.VerifiedFuncStackPlan vfsp, ir.Func f, profile.TargetProfile p, signed prof_rev, wasm_memory.WasmMemErrorKind kind, string origin_sub) → void {
+    let list<wasm_memory.WasmMemError> errs ← wasm_memory.verify_wasm_memory_plan(plan, vfsp, f, p, prof_rev)
+    assert has_err(errs, kind, origin_sub)
+    mut bool caught ← false
+
+    do {
+        let wasm_memory.VerifiedWasmMemoryPlan ? ← wasm_memory.verify_wasm_memory_plan_proof(plan, vfsp, f, p, prof_rev)
+    }
+    catch perrs {
+        caught ← has_err(perrs, kind, origin_sub)
+    }
+
+    assert caught
+}
+
+fn check_valid_plan_and_proof() → void {
+    let ir.Func f ← mk_func(7, 2)
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let stack_validate.VerifiedFuncStackPlan vfsp ← must_verified_stack_plan(f, wasm, 1)
+    let ir.Origin orig ← ir.origin(7, 0, 1, 0)
+    let storage.StackSlotDecl s0 ← storage.StackSlotDecl { id ← 0, size_bytes ← 8, align_bytes ← 8, kind ← storage.SlotStorageKind.Local, address_taken ← true, origin ← orig }
+    let storage.StackSlotDecl s1 ← storage.StackSlotDecl { id ← 1, size_bytes ← 4, align_bytes ← 4, kind ← storage.SlotStorageKind.Local, address_taken ← true, origin ← orig }
+    let storage.DataSymbolDecl sym_ro ← storage.DataSymbolDecl { id ← 0, name ← "ro_tbl", size_bytes ← 64, align_bytes ← 8, readonly ← true, origin ← orig }
+    let storage.MemAccess sa0 ← storage.MemAccess { id ← 0, kind ← storage.AccessKind.Load, space ← storage.AddressSpace.Data, base_ref ← 0, offset_bytes ← 0, width_bytes ← 4, align_bytes ← 4, volatile ← false, origin ← orig }
+    let storage.MemAccess sa1 ← storage.MemAccess { id ← 1, kind ← storage.AccessKind.Store, space ← storage.AddressSpace.LinearMemory, base_ref ← 5, offset_bytes ← 0, width_bytes ← 4, align_bytes ← 4, volatile ← false, origin ← orig }
+    let storage.StoragePlan sp ← storage.StoragePlan { func_id ← 7, func_revision ← 2, slots ← [s0, s1], symbols ← [sym_ro], accesses ← [sa0, sa1] }
+    let wasm_memory.WasmMemoryConfig cfg ← mk_cfg(1, 2, 4096, 4096, 16384, 16384, 16384)
+    let list<wasm_memory.WasmDataSegment> segs ← [mk_seg(0, "ro_tbl", 4096, 64, 8, true, orig), mk_seg(1, "rw_buf", 4160, 32, 8, false, orig)]
+    let list<wasm_memory.ShadowFramePlan> frames ← [mk_frame(7, 2, 32, 16, [mk_frame_slot(0, 0, 8, 8, orig), mk_frame_slot(1, 8, 4, 4, orig)])]
+    let list<wasm_memory.WasmMemAccess> accs ← [mk_acc(0, 0, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, 4096, 0, 4, 4, false, orig), mk_acc(1, 1, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.RangeChecked, 65532, 0, 4, 4, true, orig), mk_acc(2, null, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, 4160, 4, 4, 4, true, orig)]
+    let wasm_memory.WasmMemoryPlan plan ← mk_plan(f, 1, wasm.id, cfg, segs, frames, accs, sp)
+    assert wasm_memory.is_wasm_memory_plan_current(plan, vfsp, f, wasm, 1)
+    assert wasm_memory.verify_wasm_memory_plan(plan, vfsp, f, wasm, 1).is_empty()
+
+    do {
+        let wasm_memory.VerifiedWasmMemoryPlan proof ← wasm_memory.verify_wasm_memory_plan_proof(plan, vfsp, f, wasm, 1)
+        assert proof.verified_initial_bytes ≡ wasm_memory.WASM_PAGE_BYTES
+        assert proof.verified_max_bytes ≡ wasm_memory.WASM_PAGE_BYTES * 2
+        assert wasm_memory.is_verified_wasm_memory_plan_current(proof, vfsp, f, wasm, 1)
+        assert ¬ wasm_memory.is_verified_wasm_memory_plan_current(proof, vfsp, ir.bump_func_revision(f), wasm, 1)
+        assert ¬ wasm_memory.is_verified_wasm_memory_plan_current(proof, vfsp, f, wasm, 2)
+    }
+    catch perrs {
+        panic "expected valid proof: §"(wasm_memory.format_error(perrs[0]))
+    }
+}
+
+fn check_narrowing_and_boundaries() → void {
+    let ir.Origin orig ← ir.origin(8, 0, 2, 0)
+    let signed hi_handle ← (1 ⇐ 48) + 4096
+    assert wasm_memory.check_address_narrowing(4096, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, wasm_memory.WASM_PAGE_BYTES, orig) ⊨ none
+    assert wasm_memory.check_address_narrowing(4096, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.RangeChecked, wasm_memory.WASM_PAGE_BYTES, orig) ⊨ none
+    assert wasm_memory.check_address_narrowing(4294967295, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, wasm_memory.WASM32_MAX_BYTES, orig) ⊨ none
+    let wasm_memory.WasmMemError ∪ none e_hi ← wasm_memory.check_address_narrowing(hi_handle, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.RangeChecked, wasm_memory.WASM_PAGE_BYTES, orig)
+    assert e_hi ⊭ none and e_hi.kind ≡ wasm_memory.WasmMemErrorKind.OpaqueHandleNarrowing
+    let wasm_memory.WasmMemError ∪ none e_op ← wasm_memory.check_address_narrowing(4096, wasm_memory.AddrClass.OpaqueHandle64, wasm_memory.NarrowCheck.RangeChecked, wasm_memory.WASM_PAGE_BYTES, orig)
+    assert e_op ⊭ none and e_op.kind ≡ wasm_memory.WasmMemErrorKind.OpaqueHandleNarrowing
+    let wasm_memory.WasmMemError ∪ none e_ref ← wasm_memory.check_address_narrowing(4096, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.OpaqueRefused, wasm_memory.WASM_PAGE_BYTES, orig)
+    assert e_ref ⊭ none and e_ref.kind ≡ wasm_memory.WasmMemErrorKind.OpaqueHandleNarrowing
+    let wasm_memory.WasmMemError ∪ none e_neg ← wasm_memory.check_address_narrowing(-4, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.RangeChecked, wasm_memory.WASM_PAGE_BYTES, orig)
+    assert e_neg ⊭ none and e_neg.kind ≡ wasm_memory.WasmMemErrorKind.OpaqueHandleNarrowing
+    let wasm_memory.WasmMemError ∪ none e_unchk ← wasm_memory.check_address_narrowing(4096, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Unchecked, wasm_memory.WASM_PAGE_BYTES, orig)
+    assert e_unchk ⊭ none and e_unchk.kind ≡ wasm_memory.WasmMemErrorKind.UncheckedNarrowing
+    let wasm_memory.WasmMemError ∪ none e_lim ← wasm_memory.check_address_narrowing(wasm_memory.WASM_PAGE_BYTES, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, wasm_memory.WASM_PAGE_BYTES, orig)
+    assert e_lim ⊭ none and e_lim.kind ≡ wasm_memory.WasmMemErrorKind.SpanOverflow
+    let ir.Func f ← mk_func(8, 1)
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let stack_validate.VerifiedFuncStackPlan vfsp ← must_verified_stack_plan(f, wasm, 1)
+    let wasm_memory.WasmMemoryConfig cfg4g ← mk_cfg(65536, 65536, 4096, 4096, 8192, 8192, 4096)
+    let wasm_memory.WasmMemoryPlan ok_last_byte ← mk_plan(f, 1, wasm.id, cfg4g, [], [], [mk_acc(0, null, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, 4294967295, 0, 1, 1, false, orig)], null)
+    assert wasm_memory.verify_wasm_memory_plan(ok_last_byte, vfsp, f, wasm, 1).is_empty()
+    let wasm_memory.WasmMemoryPlan ovf_u32_max ← mk_plan(f, 1, wasm.id, cfg4g, [], [], [mk_acc(0, null, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, 4294967295, 0, 4, 1, false, orig)], null)
+    assert_fails_closed(ovf_u32_max, vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.SpanOverflow, "8:0:2+0")
+    let wasm_memory.WasmMemoryPlan ovf_1page ← mk_plan(f, 1, wasm.id, mk_cfg(1, 1, 4096, 4096, 8192, 8192, 4096), [], [], [mk_acc(0, null, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, 65533, 0, 4, 1, false, orig)], null)
+    assert_fails_closed(ovf_1page, vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.SpanOverflow, "8:0:2+0")
+    let wasm_memory.WasmMemoryPlan ovf_pages ← mk_plan(f, 1, wasm.id, mk_cfg(65537, 65537, 0, 0, 0, 0, 0), [], [], [], null)
+    assert_fails_closed(ovf_pages, vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.SpanOverflow, "8:0:-1+0")
+}
+
+fn check_overlap_alignment_and_readonly() → void {
+    let ir.Func f ← mk_func(9, 1)
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let stack_validate.VerifiedFuncStackPlan vfsp ← must_verified_stack_plan(f, wasm, 1)
+    let ir.Origin orig ← ir.origin(9, 0, 3, 0)
+    let wasm_memory.WasmMemoryConfig cfg_overlap ← mk_cfg(1, 1, 4096, 4096, 12288, 8192, 8192)
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg_overlap, [], [], [], null), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.RegionOverlap, "9:0:-1+0")
+    let wasm_memory.WasmMemoryConfig cfg_guard ← mk_cfg(1, 1, 4096, 2048, 8192, 8192, 4096)
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg_guard, [], [], [], null), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.RegionOverlap, "9:0:-1+0")
+    let wasm_memory.WasmMemoryConfig cfg_ok ← mk_cfg(1, 1, 4096, 4096, 16384, 16384, 8192)
+    let list<wasm_memory.WasmDataSegment> overlap_segs ← [mk_seg(0, "a", 4096, 128, 8, false, orig), mk_seg(1, "b", 4128, 16, 8, false, orig)]
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg_ok, overlap_segs, [], [], null), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.RegionOverlap, "9:0:3+0")
+    let wasm_memory.WasmMemoryPlan guard_hit ← mk_plan(f, 1, wasm.id, cfg_ok, [], [], [mk_acc(0, null, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, 0, 64, 4, 4, false, orig)], null)
+    assert_fails_closed(guard_hit, vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.RegionOverlap, "9:0:3+0")
+    let wasm_memory.WasmMemoryPlan ro_store ← mk_plan(f, 1, wasm.id, cfg_ok, [mk_seg(0, "ro", 4096, 32, 8, true, orig)], [], [mk_acc(0, null, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, 4100, 0, 4, 4, true, orig)], null)
+    assert_fails_closed(ro_store, vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.StorageViolation, "9:0:3+0")
+    let wasm_memory.WasmMemoryPlan misaligned_acc ← mk_plan(f, 1, wasm.id, cfg_ok, [], [], [mk_acc(0, null, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, 4098, 0, 4, 4, false, orig)], null)
+    assert_fails_closed(misaligned_acc, vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.MisalignedAccess, "9:0:3+0")
+    let wasm_memory.WasmMemoryPlan bad_align ← mk_plan(f, 1, wasm.id, cfg_ok, [mk_seg(0, "bad", 4096, 16, 3, false, orig)], [mk_frame(9, 1, 16, 12, [mk_frame_slot(0, 0, 4, 3, orig)])], [], null)
+    assert_fails_closed(bad_align, vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.InvalidAlignment, "9:0:3+0")
+}
+
+fn check_narrowing_storage_stale_and_profiles() → void {
+    let ir.Func f ← mk_func(10, 1)
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let stack_validate.VerifiedFuncStackPlan vfsp ← must_verified_stack_plan(f, wasm, 1)
+    let ir.Origin orig ← ir.origin(10, 0, 4, 0)
+    let ir.Origin lost ← ir.origin(-1, 0, 4, 0)
+    let wasm_memory.WasmMemoryConfig cfg ← mk_cfg(1, 1, 4096, 4096, 16384, 16384, 8192)
+    let wasm_memory.WasmMemoryPlan unchk ← mk_plan(f, 1, wasm.id, cfg, [], [], [mk_acc(0, null, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Unchecked, 4096, 0, 4, 4, false, orig)], null)
+    assert_fails_closed(unchk, vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.UncheckedNarrowing, "10:0:4+0")
+    let wasm_memory.WasmMemoryPlan hi_op ← mk_plan(f, 1, wasm.id, cfg, [], [], [mk_acc(0, null, wasm_memory.AddrClass.OpaqueHandle64, wasm_memory.NarrowCheck.RangeChecked, (1 ⇐ 48) + 4096, 0, 8, 8, false, orig)], null)
+    assert_fails_closed(hi_op, vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.OpaqueHandleNarrowing, "10:0:4+0")
+    let storage.MemAccess s_op ← storage.MemAccess { id ← 0, kind ← storage.AccessKind.Load, space ← storage.AddressSpace.OpaqueHandle, base_ref ← 1, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← orig }
+    let storage.StoragePlan bad_sp ← storage.StoragePlan { func_id ← 10, func_revision ← 1, slots ← [], symbols ← [], accesses ← [s_op] }
+    let wasm_memory.WasmMemoryPlan sp_err ← mk_plan(f, 1, wasm.id, cfg, [], [], [mk_acc(0, 0, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.RangeChecked, 4096, 0, 8, 8, false, orig)], bad_sp)
+    let list<wasm_memory.WasmMemError> sp_errs ← wasm_memory.verify_wasm_memory_plan(sp_err, vfsp, f, wasm, 1)
+    assert has_err(sp_errs, wasm_memory.WasmMemErrorKind.StorageViolation, "10:0:4+0")
+    assert has_err(sp_errs, wasm_memory.WasmMemErrorKind.OpaqueHandleNarrowing, "10:0:4+0")
+    let wasm_memory.WasmMemoryPlan hygiene ← mk_plan(f, 1, wasm.id, mk_cfg(1, 1, 0, 0, 4096, 4096, 4096), [mk_seg(0, "x", 0, 8, 8, false, lost), mk_seg(0, "y", 16, 8, 8, false, orig)], [], [mk_acc(0, null, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, 0, 0, 4, 4, false, orig), mk_acc(0, null, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, 4, 0, 4, 4, false, orig)], null)
+    let list<wasm_memory.WasmMemError> h_errs ← wasm_memory.verify_wasm_memory_plan(hygiene, vfsp, f, wasm, 1)
+    assert has_err(h_errs, wasm_memory.WasmMemErrorKind.MissingOrigin, "-1:0:4+0")
+    assert has_err(h_errs, wasm_memory.WasmMemErrorKind.DuplicateId, "10:0:4+0")
+    let wasm_memory.WasmMemoryPlan bad_mod ← wasm_memory.WasmMemoryPlan { module_name ← "" } from mk_plan(f, 1, wasm.id, cfg, [], [], [], null)
+    assert_fails_closed(bad_mod, vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.InvalidConfig, "10:0:-1+0")
+    let wasm_memory.WasmMemoryPlan ok_plan ← mk_plan(f, 1, wasm.id, cfg, [], [], [], null)
+    assert_fails_closed(ok_plan, vfsp, ir.bump_func_revision(f), wasm, 1, wasm_memory.WasmMemErrorKind.StaleRevision, "10:0:-1+0")
+    assert_fails_closed(ok_plan, vfsp, f, profile.aarch64_apple_darwin(), 1, wasm_memory.WasmMemErrorKind.NonStackProfile, "10:0:-1+0")
+    assert_fails_closed(ok_plan, vfsp, f, profile.x86_64_unknown_linux_gnu(), 1, wasm_memory.WasmMemErrorKind.NonStackProfile, "10:0:-1+0")
+    let profile.TargetProfile bad_prof ← profile.TargetProfile { stack_align ← 3 } from wasm
+    assert_fails_closed(ok_plan, vfsp, f, bad_prof, 1, wasm_memory.WasmMemErrorKind.InvalidProfile, "10:0:-1+0")
+}
+
+fn check_all_names_complete() → void {
+    assert wasm_memory.addr_class_name(wasm_memory.AddrClass.LinearAddr32).length() ≻ 0
+    assert wasm_memory.addr_class_name(wasm_memory.AddrClass.OpaqueHandle64).length() ≻ 0
+    let list<wasm_memory.NarrowCheck> checks ← [wasm_memory.NarrowCheck.Direct32, wasm_memory.NarrowCheck.RangeChecked, wasm_memory.NarrowCheck.Unchecked, wasm_memory.NarrowCheck.OpaqueRefused]
+
+    for from checks let c {
+        assert wasm_memory.narrow_check_name(c).length() ≻ 0
+    }
+
+    let list<wasm_memory.WasmMemErrorKind> kinds ← [wasm_memory.WasmMemErrorKind.NonStackProfile, wasm_memory.WasmMemErrorKind.InvalidProfile, wasm_memory.WasmMemErrorKind.StaleRevision, wasm_memory.WasmMemErrorKind.UncheckedNarrowing, wasm_memory.WasmMemErrorKind.OpaqueHandleNarrowing, wasm_memory.WasmMemErrorKind.RegionOverlap, wasm_memory.WasmMemErrorKind.InvalidAlignment, wasm_memory.WasmMemErrorKind.MisalignedAccess, wasm_memory.WasmMemErrorKind.SpanOverflow, wasm_memory.WasmMemErrorKind.StorageViolation, wasm_memory.WasmMemErrorKind.InvalidConfig, wasm_memory.WasmMemErrorKind.DuplicateId, wasm_memory.WasmMemErrorKind.MissingOrigin]
+
+    for from kinds let k {
+        assert wasm_memory.error_kind_name(k).length() ≻ 0
+    }
+}
+
+main {
+    check_valid_plan_and_proof()
+    check_narrowing_and_boundaries()
+    check_overlap_alignment_and_readonly()
+    check_narrowing_storage_stale_and_profiles()
+    check_all_names_complete()
+}
+
++++ faber test
+
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_plan"
+import from "norma:isa/stack_validate"
+import from "norma:isa/validate"
+import from "norma:isa/wasm_memory"
+
+describe "isa wasm32 memory plan" {
+    test "rejects high-bit opaque handle narrowing and unchecked narrowing" {
+        let ir.Origin orig ← ir.origin(1, 0, 0, 0)
+        let signed hi ← (1 ⇐ 48) + 4096
+        let wasm_memory.WasmMemError ∪ none e1 ← wasm_memory.check_address_narrowing(hi, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.RangeChecked, wasm_memory.WASM_PAGE_BYTES, orig)
+        assert e1 ⊭ none and e1.kind ≡ wasm_memory.WasmMemErrorKind.OpaqueHandleNarrowing
+        assert wasm_memory.format_error(e1).contains("origin(1:0:0+0)")
+        let wasm_memory.WasmMemError ∪ none e2 ← wasm_memory.check_address_narrowing(4096, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Unchecked, wasm_memory.WASM_PAGE_BYTES, orig)
+        assert e2 ⊭ none and e2.kind ≡ wasm_memory.WasmMemErrorKind.UncheckedNarrowing
+    }
+
+    test "enforces exact wasm32 boundary and rejects native profiles" {
+        let ir.Origin orig ← ir.origin(2, 0, 0, 0)
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [] }, term_origin ← orig }
+        let ir.Func f ← ir.Func { id ← 2, name ← "f", revision ← 1, params ← [], rets ← [], entry_block ← 0, blocks ← [b0] }
+        let profile.TargetProfile wasm ← profile.wasm32()
+        let wasm_memory.WasmMemoryConfig cfg ← wasm_memory.WasmMemoryConfig { initial_pages ← 65536, max_pages ← 65536, null_guard_bytes ← 4096, data_base ← 4096, data_limit ← 8192, shadow_stack_base ← 8192, shadow_stack_size ← 4096, stack_pointer_global ← 0 }
+        let wasm_memory.WasmMemoryPlan ok ← wasm_memory.WasmMemoryPlan { module_name ← "m", graph_revision ← 1, profile_revision ← 1, target_id ← wasm.id, config ← cfg, data_segments ← [], shadow_frames ← [], accesses ← [wasm_memory.WasmMemAccess { id ← 0, storage_access_id ← null, addr_class ← wasm_memory.AddrClass.LinearAddr32, narrow_check ← wasm_memory.NarrowCheck.Direct32, sample_addr ← 4294967295, offset_bytes ← 0, width_bytes ← 1, align_bytes ← 1, is_store ← false, origin ← orig }], storage_plan ← null }
+
+        do {
+            let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+            let stack_plan.FuncStackPlan sp ← stack_plan.plan_func(vf, wasm, 1)
+            let stack_validate.VerifiedFuncStackPlan vfsp ← stack_validate.verify_func_stack_plan_proof(sp, f, wasm, 1)
+            let wasm_memory.VerifiedWasmMemoryPlan proof ← wasm_memory.verify_wasm_memory_plan_proof(ok, vfsp, f, wasm, 1)
+            assert wasm_memory.is_verified_wasm_memory_plan_current(proof, vfsp, f, wasm, 1)
+            assert ¬ wasm_memory.verify_wasm_memory_plan(ok, vfsp, f, profile.aarch64_apple_darwin(), 1).is_empty()
+        }
+        catch err {
+            assert false
+        }
+    }
+}
+
++++ text stdout
