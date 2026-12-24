@@ -37,7 +37,7 @@ fn number(sexp.Tree tree, signed id, signed max) → signed ⇥ wire.WireError {
     wire.expect_arity(tree, id, 2)
     let string digits ← wire.unsigned_bits(tree, wire.child(tree, id, 1))
     let list<b8> spelling ↤ digits
-    reject spelling.length() ≻ 0 and (spelling[0] ↦ u8) ↦ signed ≡ 43 throw variant Invalid { reason ← "invalid JSON integer", node ← id }
+    reject digits.starts_with("+") throw variant Invalid { reason ← "invalid JSON integer", node ← id }
     mut signed result ← 0
 
     for from spelling let byte {
@@ -54,20 +54,15 @@ fn bits(sexp.Tree tree, signed id) → string ⇥ wire.WireError {
     wire.expect_tag(tree, id, "number")
     wire.expect_arity(tree, id, 2)
     let string result ← wire.unsigned_bits(tree, wire.child(tree, id, 1))
-    let list<b8> spelling ↤ result
-    reject spelling.length() ≻ 0 and (spelling[0] ↦ u8) ↦ signed ≡ 43 throw variant Invalid { reason ← "invalid JSON integer", node ← id }
+    reject result.starts_with("+") throw variant Invalid { reason ← "invalid JSON integer", node ← id }
     return result
 }
 
 @ public
 fn choice(sexp.Tree tree, signed id, list<string> choices) → string ⇥ wire.WireError {
     let string s ← text(tree, id)
-
-    for from choices let allowed {
-        if s ≡ allowed then return s
-    }
-
-    throw variant Invalid { reason ← "invalid enum", node ← id }
+    require choices.contains(s) throw variant Invalid { reason ← "invalid enum", node ← id }
+    return s
 }
 
 # Single-entry externally tagged serde enum name.
@@ -136,12 +131,11 @@ fn check_i128_spelling(string s, signed id) → void ⇥ wire.WireError {
     reject n ≡ 0 throw variant Invalid { reason ← "invalid integer", node ← id }
     mut signed start ← 0
     mut string bound ← "170141183460469231731687303715884105727"
-    let signed head ↤ bytes[0] ↦ u8
 
-    if head ≡ 43 {
+    if s.starts_with("+") {
         start ← 1
     }
-    elif head ≡ 45 {
+    elif s.starts_with("-") {
         start ← 1
         bound ← "170141183460469231731687303715884105728"
     }
@@ -188,19 +182,20 @@ fn check_integer_width(string value, string ty, signed id) → void ⇥ wire.Wir
     let list<b8> bytes ↤ value
     mut signed start ← 0
     mut bool negative ← false
-    let signed head ↤ bytes[0] ↦ u8
 
-    if head ≡ 45 {
+    if value.starts_with("-") {
         negative ← true
         start ← 1
     }
-    elif head ≡ 43 {
+    elif value.starts_with("+") {
         start ← 1
     }
 
     let signed first ← check_digits(bytes, start, bytes.length(), id)
 
-    if first ≡ bytes.length() then negative ← false
+    if first ≡ bytes.length() {
+        negative ← false
+    }
 
     let string magnitude ↤ bytes[first ‥ bytes.length()] ⊥ ""
     let string unsigned_max ← unsigned_bound(ty)

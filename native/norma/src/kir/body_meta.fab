@@ -108,7 +108,7 @@ fn size_step(sexp.Tree tree, signed current, signed cur_depth, mut list<signed> 
 fn size_shape(sexp.Tree tree, signed id, body.Pending item, signed queued) → signed ⇥ wire.WireError {
     mut list<signed> pending ← [id]
     mut list<signed> depths ← [item.depth + 1]
-    mut map<signed, bool> seen ← empty
+    mut set<signed> seen ← empty
     mut signed cursor ← 0
 
     for ∞ while cursor ≺ pending.length() {
@@ -116,7 +116,7 @@ fn size_shape(sexp.Tree tree, signed id, body.Pending item, signed queued) → s
         let signed cur_depth ← depths[cursor]
         reject pending.length() ≻ item.budget - queued or cur_depth ≻ item.max_depth throw variant Invalid { reason ← "body limit exceeded", node ← current }
         reject seen.has(current) throw variant Invalid { reason ← "repeated metadata node", node ← current }
-        seen.put(current, true)
+        seen.add(current)
         cursor ↑
         size_step(tree, current, cur_depth, mut pending, mut depths)
     }
@@ -168,7 +168,7 @@ fn type_step(sexp.Tree tree, signed current, signed cur_depth, signed remain, mu
 fn type_shape(sexp.Tree tree, signed id, body.Pending item, signed queued) → void ⇥ wire.WireError {
     mut list<signed> pending ← [id]
     mut list<signed> depths ← [item.depth + 1]
-    mut map<signed, bool> seen ← empty
+    mut set<signed> seen ← empty
     mut signed cursor ← 0
     let signed remain ← item.budget - queued
 
@@ -177,7 +177,7 @@ fn type_shape(sexp.Tree tree, signed id, body.Pending item, signed queued) → v
         let signed cur_depth ← depths[cursor]
         reject pending.length() ≻ remain or cur_depth ≻ item.max_depth throw variant Invalid { reason ← "body limit exceeded", node ← current }
         reject seen.has(current) throw variant Invalid { reason ← "repeated metadata node", node ← current }
-        seen.put(current, true)
+        seen.add(current)
         cursor ↑
         type_step(tree, current, cur_depth, remain, mut pending, mut depths)
     }
