@@ -50,7 +50,9 @@ fn check_depth(signed depth, types.MirLimits limits) → void ⇥ types.CodecErr
 }
 
 fn parse_tree(list<b8> raw, types.MirLimits limits) → sexp.Tree ⇥ types.CodecError {
-    if limits.max_functions ≺ 0 or limits.max_blocks ≺ 0 or limits.max_statements ≺ 0 or limits.max_locals ≺ 0 or limits.max_temps ≺ 0 or limits.max_types ≺ 0 or limits.max_indices ≺ 0 or limits.max_layouts ≺ 0 or limits.max_symbols ≺ 0 or limits.max_fields ≺ 0 or limits.max_depth ≺ 0 then throw limit_err("negative MIR resource limit")
+    for from [limits.max_functions, limits.max_blocks, limits.max_statements, limits.max_locals, limits.max_temps, limits.max_types, limits.max_indices, limits.max_layouts, limits.max_symbols, limits.max_fields, limits.max_depth] let limit {
+        if limit ≺ 0 then throw limit_err("negative MIR resource limit")
+    }
 
     do {
         return wire.parse_mir(raw, limits.wire)
@@ -960,6 +962,43 @@ fn decode_conversion(sexp.Tree tree, signed id, signed depth, types.MirLimits li
     return ir.MirConversion { flavor ← flavor.name, source_ty ← source_ty, target_ty ← target_ty, params ← params, recovery ← recovery, recovery_block ← recovery_block, default_operands ← default_operands, default_symbols ← default_symbols }
 }
 
+# Recognize the two ordered pairs without treating quoted symbols differently.
+fn intrinsic_type_pair_symbols(sexp.Tree tree, signed c0, signed c1) → bool ⇥ types.CodecError {
+    let sexp.SexpNode k0 ← w_node_kind(tree, w_child(tree, c0, 0, "k0"))
+    let sexp.SexpNode k1 ← w_node_kind(tree, w_child(tree, c1, 0, "k1"))
+
+    match k0 {
+        case Symbol let s0 {
+            match k1 {
+                case Symbol let s1 then return s0 ≡ "layout" and s1 ≡ "semantic"
+                case _ then return false
+            }
+        }
+        case _ then return false
+    }
+}
+
+fn intrinsic_type_pairs(sexp.Tree tree, signed c0, signed c1) → bool ⇥ types.CodecError {
+    let sexp.SexpNode n0 ← w_node_kind(tree, c0)
+    let sexp.SexpNode n1 ← w_node_kind(tree, c1)
+
+    match n0 {
+        case List let ?, ? {
+            match n1 {
+                case List let ?, ? {
+                    if w_arity(tree, c0, "pair") ≡ 2 and w_arity(tree, c1, "pair") ≡ 2 {
+                        return intrinsic_type_pair_symbols(tree, c0, c1)
+                    }
+
+                    return false
+                }
+                case _ then return false
+            }
+        }
+        case _ then return false
+    }
+}
+
 # Validate arbitrary serde-encoded subtrees (used for intrinsic payloads that
 # carry compiler-owned metadata) while collecting embedded `MirTypeRef`s.
 fn scan_intrinsic_subtree(sexp.Tree tree, signed id, signed depth, types.MirLimits limits, mut list<types.MirTypeRef> type_refs) → void ⇥ types.CodecError {
@@ -973,41 +1012,11 @@ fn scan_intrinsic_subtree(sexp.Tree tree, signed id, signed depth, types.MirLimi
             if n ≡ 2 {
                 let signed c0 ← w_child(tree, id, 0, "intrinsic payload")
                 let signed c1 ← w_child(tree, id, 1, "intrinsic payload")
-                let sexp.SexpNode n0 ← w_node_kind(tree, c0)
-                let sexp.SexpNode n1 ← w_node_kind(tree, c1)
-                mut bool is_type_ref ← false
 
-                match n0 {
-                    case List let ?, ? {
-                        match n1 {
-                            case List let ?, ? {
-                                if w_arity(tree, c0, "pair") ≡ 2 and w_arity(tree, c1, "pair") ≡ 2 {
-                                    let sexp.SexpNode k0 ← w_node_kind(tree, w_child(tree, c0, 0, "k0"))
-                                    let sexp.SexpNode k1 ← w_node_kind(tree, w_child(tree, c1, 0, "k1"))
-
-                                    match k0 {
-                                        case Symbol let s0 {
-                                            match k1 {
-                                                case Symbol let s1 {
-                                                    if s0 ≡ "layout" and s1 ≡ "semantic" {
-                                                        type_refs.append(decode_mir_type(tree, id, "MirType", limits))
-                                                        is_type_ref ← true
-                                                    }
-                                                }
-                                                case _ then pass
-                                            }
-                                        }
-                                        case _ then pass
-                                    }
-                                }
-                            }
-                            case _ then pass
-                        }
-                    }
-                    case _ then pass
+                if intrinsic_type_pairs(tree, c0, c1) {
+                    type_refs.append(decode_mir_type(tree, id, "MirType", limits))
+                    return
                 }
-
-                if is_type_ref then return
             }
 
             for exclusive n let i {
@@ -2541,4 +2550,63 @@ fn decode_arena_bounded(list<b8> raw, types.MirLimits limits) → arena.ArenaDoc
 @ public
 fn decode_arena(string text) → arena.ArenaDocument ⇥ types.CodecError {
     return decode_arena_bounded(text ↦ list<b8>, types.default_limits())
+}
+
++++ faber test
+import from "./decode" let decoder
+import from "norma:mir/types"
+import from "norma:sexp"
+
+fn intrinsic_program(string payload) → string {
+    let string call ← «((args ()) (intrinsic (Other (newtype §))) (return_ty ((layout #nil) (semantic 0))))»(payload)
+    let string stmt ← «((kind (RuntimeCall (struct ((call §) (destination #nil))))) (span ((end 1) (start 0))))»(call)
+    let string block ← «((id 0) (span ((end 1) (start 0))) (statements (§)) (terminator ((kind (Return (newtype #nil))) (span ((end 1) (start 0))))))»(stmt)
+    let string func ← «((blocks (§)) (error_ty #nil) (id 0) (is_arena #false) (is_async #false) (is_generator #false) (locals ()) (name #nil) (params ()) (return_ty ((layout #nil) (semantic 0))) (shader_stage #nil) (source #nil) (span ((end 1) (start 0))) (temps ()))»(block)
+    return «(mir (schema 2) (program ((functions (§)))))»(func)
+}
+
+describe "MIR decode limits and intrinsic payloads" {
+    test "decodes nested intrinsic type references and rejects malformed types" {
+        do {
+            let _ ? ← decoder.decode_program(intrinsic_program("(other ((layout #nil) (semantic 7)))"))
+        }
+        catch err {
+            panic "valid intrinsic rejected: §"(err)
+        }
+        do {
+            let _ ? ← decoder.decode_program(intrinsic_program("((layout #nil) (semantic bad))"))
+            assert false
+        }
+        catch err {
+            match err {
+                case types.CodecError.Malformed let ? then pass
+                case _ then assert false
+            }
+        }
+    }
+
+    test "rejects negative MIR limits before parsing and preserves syntax errors" {
+        let types.MirLimits limits ← types.MirLimits { wire ← sexp.Limits { bytes ← 1024, nodes ← 128, children ← 128, atom_bytes ← 64, depth ← 32 }, max_functions ← 1, max_blocks ← 1, max_statements ← 1, max_locals ← 1, max_temps ← 1, max_types ← 1, max_indices ← 1, max_layouts ← 1, max_symbols ← 1, max_fields ← 1, max_depth ← -1 }
+        let string input ← "("
+        do {
+            let _ ? ← decoder.decode_bounded(input ↦ list<b8>, limits)
+            assert false
+        }
+        catch err {
+            match err {
+                case types.CodecError.LimitExceeded let reason then assert reason ≡ "negative MIR resource limit"
+                case _ then assert false
+            }
+        }
+        do {
+            let _ ? ← decoder.decode("(")
+            assert false
+        }
+        catch err {
+            match err {
+                case types.CodecError.Syntax let ?, ?, ?, ? then pass
+                case _ then assert false
+            }
+        }
+    }
 }
