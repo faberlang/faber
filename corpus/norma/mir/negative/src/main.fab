@@ -161,6 +161,14 @@ main {
     let string cyc_types ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Option (newtype 1)) (Option (newtype 0)))) (unspecified_shape §))»(f, n)
     expect_validation_err(wrap_v4(ok_fn, cyc_types, "((by_type ()) (kinds ()))", empty_meta(), "()"), "arena-cycle")
 
+    # An invalid edge must not hide a later cycle, and remains the first diagnostic.
+    let string invalid_then_cycle ← "((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Option (newtype 9)) (Option (newtype 1)))) (unspecified_shape §))"(f, n)
+    expect_validation_err(wrap_v4(ok_fn, invalid_then_cycle, "((by_type ()) (kinds ()))", empty_meta(), "()"), "invalid-type-ref")
+
+    # An index arena self-cycle is rejected independently of type cycles.
+    let string cyc_index ← "((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ((Affine (struct ((base 0) (offset 1)))))) (next_index_var 0) (types ((Primitive (newtype Void)))) (unspecified_shape §))"(f, n)
+    expect_validation_err(wrap_v4(ok_fn, cyc_index, ok_layouts, empty_meta(), "()"), "arena-cycle")
+
     # Out-of-range arena IndexId and Symbol references inside Type and IndexExpr.
     let string bad_idx_type ← «((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width §) (indices ()) (next_index_var 0) (types ((Primitive (newtype Void)) (BoundedArray (struct ((capacity 9) (element 0)))))) (unspecified_shape §))»(f, n)
     expect_validation_err(wrap_v4(ok_fn, bad_idx_type, ok_layouts, empty_meta(), "()"), "invalid-index-ref")
