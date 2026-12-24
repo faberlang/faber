@@ -35,6 +35,56 @@ fn bytes_match_at(list<b8> haystack, signed pos, list<b8> needle) → bool {
     return true
 }
 
+# Build the KMP failure table once, then scan bytes without revisiting prefixes.
+@ private
+fn match_table(list<b8> needle) → list<signed> {
+    mut list<signed> table ← [0]
+    mut signed matched ← 0
+
+    for exclusive needle.length() - 1 let k {
+        let signed i ← k + 1
+
+        for ∞ while matched ≻ 0 and needle[i] ≢ needle[matched] {
+            matched ← table[matched - 1]
+        }
+
+        if needle[i] ≡ needle[matched] {
+            matched ↑
+        }
+
+        table.append(matched)
+    }
+
+    return table
+}
+
+@ private
+fn match_offsets(list<b8> haystack, list<b8> needle, signed max_hits) → list<signed> {
+    let list<signed> table ← match_table(needle)
+    mut list<signed> hits ← []
+    mut signed matched ← 0
+
+    for exclusive haystack.length() let i {
+        for ∞ while matched ≻ 0 and haystack[i] ≢ needle[matched] {
+            matched ← table[matched - 1]
+        }
+
+        if haystack[i] ≡ needle[matched] {
+            matched ↑
+        }
+
+        if matched ≡ needle.length() {
+            hits.append(i + 1 - matched)
+
+            if hits.length() ≽ max_hits then break
+
+            matched ← 0
+        }
+    }
+
+    return hits
+}
+
 # Name: reverse (Latin locale: retorta) from retorquere, "to twist back."
 # Morphologia: Perfectum result adjective; the returned cord is the completed
 # reversed form, and the input is not mutated.
@@ -72,29 +122,11 @@ fn join(list<string> segments, string separator) → string {
 # Edge: Empty quaesitum is defined as zero matches, not every boundary.
 @ public
 fn count(string s, string pattern) → signed {
-    let signed pat_len ← pattern.length()
+    if pattern.length() ≡ 0 then return 0
 
-    if pat_len ≡ 0 then return 0
-
-    let signed total_len ← s.length()
-
-    if pat_len ≻ total_len then return 0
-
-    mut signed from ← 0
-    mut signed total ← 0
-
-    # Resume from each match's end so overlapping occurrences are
-    # intentionally not counted; find and length are scalar-indexed.
-    for ∞ while from ≼ total_len {
-        let signed ∪ none pos ← s.find(pattern, from)
-
-        if pos ⊨ none then break
-
-        total ↑
-        from ← (pos ⁇ 0) + pat_len
-    }
-
-    return total
+    let list<b8> haystack ↤ s
+    let list<b8> needle ↤ pattern
+    return match_offsets(haystack, needle, haystack.length()).length()
 }
 
 # Name: is_palindrome (Latin locale: reciprocus) from reciprocus, "running back the same way."
@@ -437,22 +469,19 @@ fn split_n(string s, string separator, signed limit) → list<string> {
         return out
     }
 
+    let list<b8> bytes ↤ s
+    let list<b8> needle ↤ separator
+    let list<signed> hits ← match_offsets(bytes, needle, limit - 1)
     mut signed start ← 0
 
-    for exclusive limit - 1 {
-        let signed ∪ none pos ← s.find(separator, start)
-
-        if pos ⊨ none {
-            out.append(s.slice(start, s.length()) ⊥ "")
-            return out
-        }
-
-        let signed hit ← pos ⁇ 0
-        out.append(s.slice(start, hit) ⊥ "")
-        start ← hit + sep_len
+    for from hits let hit {
+        let list<b8> piece ← bytes.slice(start, hit) ⊥ []
+        out.append(piece ↦ string ⊥ "")
+        start ← hit + needle.length()
     }
 
-    out.append(s.slice(start, s.length()) ⊥ "")
+    let list<b8> remainder ← bytes.slice(start, bytes.length()) ⊥ []
+    out.append(remainder ↦ string ⊥ "")
     return out
 }
 
@@ -507,5 +536,24 @@ describe "frontmatter boundaries" {
         let list<string> parts ← split_frontmatter("+++\r\nmeta\r\n+++\r\nmore\n+++\nbody\r\n", "+++") ⊥ []
         assert (parts.get(0) ⁇ "missing") ≡ "\r\nmeta\r\n+++\r\nmore"
         assert (parts.get(1) ⁇ "missing") ≡ "body\r\n"
+    }
+}
+
+import from "norma:text"
+
+describe "repeated text matches" {
+    test "count and split preserve boundaries and limits" {
+        assert text.count("aaaa", "aa") ≡ 2
+        assert text.count("abc", "") ≡ 0
+        assert text.count("a", "long") ≡ 0
+        assert text.count("雪界雪界雪", "雪界") ≡ 2
+        assert text.count("aaaaab", "aaab") ≡ 1
+        assert split_n("a,b,c,d", ",", 0).length() ≡ 0
+        assert split_n("a,b,c,d", ",", 1).join("|") ≡ "a,b,c,d"
+        assert split_n("a,b,c,d", ",", 2).join("|") ≡ "a|b,c,d"
+        assert split_n("a,b,c,d", ",", 4).join("|") ≡ "a|b|c|d"
+        assert split_n("雪界雪界尾", "界", 2).join("|") ≡ "雪|雪界尾"
+        assert split_n("abc", "", 2).join("|") ≡ "|abc"
+        assert split_n("aaaaa", "aa", 4).join("|") ≡ "||a"
     }
 }
