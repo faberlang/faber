@@ -81,8 +81,9 @@ main {
     assert codec_err(«(lir (schema 1) (name "n") ())») ≡ "malformed"
 
     # Data attributes and section item boundaries.
-    assert codec_err(«(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) ())))») ≡ "malformed"
-    assert codec_err(«(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly #true) (bytes 256))))») ≡ "malformed"
+    let string rt ← "#true"
+    assert codec_err(«(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly §) ())))»(rt)) ≡ "malformed"
+    assert codec_err(«(lir (schema 1) (name "n") (data (obj data0 "d" (align 1) (readonly §) (bytes 256))))»(rt)) ≡ "malformed"
     assert codec_err(«(lir (schema 1) (name "n") (imports (import imp0 "x")))») ≡ "malformed"
     assert codec_err(«(lir (schema 1) (name "n") (entries (entry bogus "x" fn0)))») ≡ "malformed"
 
