@@ -723,7 +723,15 @@ fn decode_pattern_at(types.Tables tables, signed node, signed depth) → Pattern
 
         return variant PatternVariant { definition = def, subpattern_nodes = subs }
     }
-    elif ptag ≡ "type-test" {
+
+    return decode_pattern_typed(tables, node, depth, ptag)
+}
+
+fn decode_pattern_typed(types.Tables tables, signed node, signed depth, string ptag) → Pattern ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.OwnerId owner ← tables.artifact.owner
+
+    if ptag ≡ "type-test" {
         shape(tree, node, ptag, 4)
         let signed ty_idx ← validate_type_id(tables, child(tree, node, 1), "pattern type outside table")
         let signed cand_node ← child(tree, node, 2)
@@ -770,7 +778,15 @@ fn decode_pattern_at(types.Tables tables, signed node, signed depth) → Pattern
 
         return variant PatternFamily { family = family, has_binding = has_binding, binding_def = bind_def, binding_name = envelope.SymbolId { owner = owner, index = bind_name }, resolved = envelope.TypeId { owner = owner, index = resolved_idx } }
     }
-    elif ptag ≡ "or" {
+
+    return decode_pattern_other(tables, node, depth, ptag)
+}
+
+fn decode_pattern_other(types.Tables tables, signed node, signed depth, string ptag) → Pattern ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.OwnerId owner ← tables.artifact.owner
+
+    if ptag ≡ "or" {
         mut list<signed> subs ← []
 
         for range 1 ‥ arity(tree, node) let i {
@@ -800,6 +816,41 @@ fn decode_pattern(types.Tables tables, signed node) → Pattern ⇥ envelope.Hir
     return decode_pattern_at(tables, node, 0)
 }
 
+fn decode_local_statement(types.Tables tables, signed statement, signed id, signed payload) → Statement ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.OwnerId owner ← tables.artifact.owner
+    let string kind ← "local-statement"
+    mut signed expression ← -1
+    mut signed local_index ← -1
+    mut signed local_name ← -1
+    mut envelope.DefId definition ← envelope.DefId { owner = owner, raw = -1 }
+    shape(tree, payload, kind, 2)
+    let signed value ← child(tree, payload, 1)
+    shape(tree, value, "local", 10)
+    definition ← envelope.decode_def(tree, child(tree, value, 1), owner)
+    local_name ← symbol_index(tables, child(tree, value, 2))
+    let signed type_node ← child(tree, value, 3)
+
+    if ¬ nil(tree, type_node) then local_index ← validate_type_id(tables, type_node, "local type outside table")
+
+    let signed init_node ← child(tree, value, 4)
+
+    if ¬ nil(tree, init_node) then expression ← init_node
+
+    expect_bool(tree, child(tree, value, 5))
+    expect_bool(tree, child(tree, value, 6))
+    expect_bool(tree, child(tree, value, 7))
+    let signed await_store ← child(tree, value, 8)
+
+    if ¬ nil(tree, await_store) then validate_store(tables, await_store)
+
+    let string size_kind ← tag(tree, child(tree, value, 9))
+
+    if size_kind ∉ ["none", "runtime", "static"] then throw variant Malformed { reason = "invalid local size", node = value }
+
+    return Statement { node = statement, id = id, kind = kind, expression = expression, owner = owner, local_name = envelope.SymbolId { owner = owner, index = local_name }, local_type = envelope.TypeId { owner = owner, index = local_index }, local_definition = definition, nested_expressions = [], nested_blocks = [] }
+}
+
 fn decode_statement_node(types.Tables tables, signed statement) → Statement ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let envelope.OwnerId owner ← tables.artifact.owner
@@ -809,38 +860,15 @@ fn decode_statement_node(types.Tables tables, signed statement) → Statement �
     let signed payload ← child(tree, statement, 3)
     let string kind ← tag(tree, child(tree, payload, 0))
     mut signed expression ← -1
-    mut signed local_index ← -1
-    mut signed local_name ← -1
-    mut envelope.DefId definition ← envelope.DefId { owner = owner, raw = -1 }
+    let signed local_index ← -1
+    let signed local_name ← -1
+    let envelope.DefId definition ← envelope.DefId { owner = owner, raw = -1 }
     mut list<signed> nested_expressions ← []
     mut list<signed> nested_blocks ← []
 
-    if kind ≡ "local-statement" {
-        shape(tree, payload, kind, 2)
-        let signed value ← child(tree, payload, 1)
-        shape(tree, value, "local", 10)
-        definition ← envelope.decode_def(tree, child(tree, value, 1), owner)
-        local_name ← symbol_index(tables, child(tree, value, 2))
-        let signed type_node ← child(tree, value, 3)
+    if kind ≡ "local-statement" then return decode_local_statement(tables, statement, id, payload)
 
-        if ¬ nil(tree, type_node) then local_index ← validate_type_id(tables, type_node, "local type outside table")
-
-        let signed init_node ← child(tree, value, 4)
-
-        if ¬ nil(tree, init_node) then expression ← init_node
-
-        expect_bool(tree, child(tree, value, 5))
-        expect_bool(tree, child(tree, value, 6))
-        expect_bool(tree, child(tree, value, 7))
-        let signed await_store ← child(tree, value, 8)
-
-        if ¬ nil(tree, await_store) then validate_store(tables, await_store)
-
-        let string size_kind ← tag(tree, child(tree, value, 9))
-
-        if size_kind ∉ ["none", "runtime", "static"] then throw variant Malformed { reason = "invalid local size", node = value }
-    }
-    elif kind ∈ ["expr", "reduce-next"] {
+    if kind ∈ ["expr", "reduce-next"] {
         shape(tree, payload, kind, 2)
         expression ← child(tree, payload, 1)
     }
