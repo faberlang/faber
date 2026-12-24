@@ -64,6 +64,21 @@ where
     }
 }
 
+/// Index size generic parameters of free functions and methods once per module.
+pub(super) fn collect_size_param_defs(hir: &HirModule) -> FxHashSet<DefId> {
+    let mut defs = FxHashSet::default();
+    for_each_hir_function(hir, |_, function| {
+        defs.extend(
+            function
+                .type_params
+                .iter()
+                .filter(|param| param.kind == radix_syntax::GenericParamKind::Size)
+                .map(|param| param.def_id),
+        );
+    });
+    defs
+}
+
 /// Exported provider function names whose emitted Rust signature is
 /// `Result`-shaped even though the Faber declaration carries no `⇥` channel
 /// (direct `ad` verb use — `radix_hir::failable::derive_failable_defs`
