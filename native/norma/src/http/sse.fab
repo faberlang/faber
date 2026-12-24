@@ -56,84 +56,100 @@ fn stringify(Event event) → string {
     return parts.join("")
 }
 
+# Per-event state is reset at each blank line; last_id survives dispatches.
+class ParseState {
+    mut string last_id = ""
+    mut string name = ""
+    mut list<string> data_parts = []
+    mut string id = ""
+    mut string retry = ""
+    mut bool has_data = false
+    mut bool has_id = false
+
+    fn dispatch() → Event ∪ none {
+        let Event ∪ none ev ← finish_event(self.name, self.data_parts, self.id, self.retry, self.last_id, self.has_data, self.has_id)
+
+        if self.has_id {
+            self.last_id ← self.id
+        }
+
+        self.name ← ""
+        self.data_parts ← []
+        self.id ← ""
+        self.retry ← ""
+        self.has_data ← false
+        self.has_id ← false
+        return ev
+    }
+
+    fn field(string name, list<b8> bytes, signed start, signed end) → void ⇥ string {
+        if name ≡ "data" {
+            self.data_parts.append(bytes[start ‥ end] ↦ string ⊥ "")
+            self.has_data ← true
+        }
+        elif name ≡ "event" {
+            self.name ↤ bytes[start ‥ end] ⊥ ""
+        }
+        elif name ≡ "id" {
+            if has_nul_range(bytes, start, end) then throw "norma:http/sse.parse: illegal id"
+
+            self.id ↤ bytes[start ‥ end] ⊥ ""
+            self.has_id ← true
+        }
+        elif name ≡ "retry" and end ≻ start {
+            if ¬ is_digits_range(bytes, start, end) then throw "norma:http/sse.parse: invalid retry"
+
+            self.retry ↤ bytes[start ‥ end] ⊥ ""
+        }
+    }
+}
+
+fn parse_field(mut ParseState state, list<b8> bytes, signed start, signed end) → void ⇥ string {
+    let signed colon ← colon_at(bytes, start, end)
+    mut signed name_end ← end
+    mut signed value_start ← end
+
+    if colon ≽ 0 {
+        name_end ← colon
+        value_start ← colon + 1
+
+        if value_start ≺ end and byte_at(bytes, value_start) ≡ 32 {
+            value_start ↑
+        }
+    }
+
+    let string name ↤ bytes[start ‥ name_end] ⊥ ""
+    state.field(name, bytes, value_start, end)
+}
+
 @ public
 fn parse(string wire) → list<Event> ⇥ string {
     let list<b8> bytes ↤ wire
     let signed n ← bytes.length()
     mut signed i ← 0
 
-    if wire.starts_with("\u{feff}") then i ← 3
+    if wire.starts_with("\u{feff}") {
+        i ← 3
+    }
 
     mut list<Event> events ← []
-    mut string last_id ← ""
-    mut string name ← ""
-    mut list<string> data_parts ← []
-    mut string id ← ""
-    mut string retry ← ""
-    mut bool has_data ← false
-    mut bool has_id ← false
+    mut ParseState state ← ParseState {}
 
     for ∞ while i ≺ n {
-        let signed line_start ← i
-        let signed line_end_pos ← line_end(bytes, i)
-        i ← after_line(bytes, line_end_pos)
+        let signed start ← i
+        let signed end ← line_end(bytes, i)
+        i ← after_line(bytes, end)
 
-        if line_end_pos ≡ line_start {
-            let Event ∪ none ev ← finish_event(name, data_parts, id, retry, last_id, has_data, has_id)
+        if end ≡ start {
+            let Event ∪ none ev ← state.dispatch()
 
             if ev ⊭ none {
                 let Event ready ↤ ev
                 events.append(ready)
             }
-
-            if has_id then last_id ← id
-
-            name ← ""
-            data_parts ← []
-            id ← ""
-            retry ← ""
-            has_data ← false
-            has_id ← false
         }
-        elif byte_at(bytes, line_start) ≡ 58 {
-            # comment / keep-alive
-        }
-        else {
-            let signed colon ← colon_at(bytes, line_start, line_end_pos)
-            mut string field_name ← ""
-            mut signed val_start ← line_end_pos
-            let signed val_end ← line_end_pos
-
-            if colon ≽ 0 {
-                field_name ↤ bytes[line_start ‥ colon] ⊥ ""
-                val_start ← colon + 1
-
-                if val_start ≺ line_end_pos and byte_at(bytes, val_start) ≡ 32 then val_start ↑
-            }
-            else {
-                field_name ↤ bytes[line_start ‥ line_end_pos] ⊥ ""
-            }
-
-            if field_name ≡ "data" {
-                data_parts.append(bytes[val_start ‥ val_end] ↦ string ⊥ "")
-                has_data ← true
-            }
-            elif field_name ≡ "event" {
-                name ↤ bytes[val_start ‥ val_end] ⊥ ""
-            }
-            elif field_name ≡ "id" {
-                if has_nul_range(bytes, val_start, val_end) then throw "norma:http/sse.parse: illegal id"
-
-                id ↤ bytes[val_start ‥ val_end] ⊥ ""
-                has_id ← true
-            }
-            elif field_name ≡ "retry" {
-                if val_end ≻ val_start {
-                    if ¬ is_digits_range(bytes, val_start, val_end) then throw "norma:http/sse.parse: invalid retry"
-
-                    retry ↤ bytes[val_start ‥ val_end] ⊥ ""
-                }
-            }
+        elif byte_at(bytes, start) ≢ 58 {
+            parse_field(mut state, bytes, start, end)
         }
     }
 
@@ -171,7 +187,9 @@ fn line_end(list<b8> bytes, signed start) → signed {
     for ∞ while i ≺ n {
         let signed c ← byte_at(bytes, i)
 
-        if c ≡ 10 or c ≡ 13 then return i
+        if c ≡ 10 or c ≡ 13 {
+            return i
+        }
 
         i ↑
     }
@@ -185,7 +203,9 @@ fn after_line(list<b8> bytes, signed line_end) → signed {
     if line_end ≽ n then return n
 
     if byte_at(bytes, line_end) ≡ 13 {
-        if line_end + 1 ≺ n and byte_at(bytes, line_end + 1) ≡ 10 then return line_end + 2
+        if line_end + 1 ≺ n and byte_at(bytes, line_end + 1) ≡ 10 {
+            return line_end + 2
+        }
 
         return line_end + 1
     }
@@ -212,7 +232,7 @@ fn has_nul_range(list<b8> bytes, signed start, signed end) → bool {
 fn is_digits_range(list<b8> bytes, signed start, signed end) → bool {
     if end ≼ start then return false
 
-    return (bytes.slice(start, end) ⊥ empty).all(fn (b8 b) ∴ (b ↦ u8) ↦ signed ∈ 48 … 57)
+    return (bytes.slice(start, end) ⊥ empty).all(fn (b8 b) capture ∴ (b ↦ u8) ↦ signed ∈ 48 … 57)
 }
 
 fn finish_event(string name, list<string> data_parts, string id, string retry, string last_id, bool has_data, bool has_id) → Event ∪ none {
@@ -224,7 +244,9 @@ fn finish_event(string name, list<string> data_parts, string id, string retry, s
 
     mut string evid ← last_id
 
-    if has_id then evid ← id
+    if has_id {
+        evid ← id
+    }
 
     return Event { name ← name, data ← payload, id ← evid, retry ← retry }
 }
@@ -392,12 +414,23 @@ describe "sse" {
         assert evs[0].data ≡ " hello"
     }
 
+    test "parse field boundaries and reset" {
+        let list<Event> evs ← must_parse("id: 9\nretry: 12\ndata: first\n\nid\nretry\nevent\ndata:  second: value\n\n")
+        assert evs.length() ≡ 2
+        assert evs[0].id ≡ "9"
+        assert evs[0].retry ≡ "12"
+        assert evs[1].id ≡ ""
+        assert evs[1].retry ≡ ""
+        assert evs[1].name ≡ ""
+        assert evs[1].data ≡ " second: value"
+    }
+
     test "rejects non-digit retry" {
         assert parse_msg("retry: 3a\ndata: hello\n\n") ≡ "norma:http/sse.parse: invalid retry"
     }
 
     test "rejects nul in id" {
         let string nul ↤ |00| ⊥ ""
-        assert parse_msg("id: a" + nul + "b\ndata: hello\n\n") ≡ "norma:http/sse.parse: illegal id"
+        assert parse_msg("id: a§b\ndata: hello\n\n"(nul)) ≡ "norma:http/sse.parse: illegal id"
     }
 }
