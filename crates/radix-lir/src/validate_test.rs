@@ -246,6 +246,7 @@ fn wasm32_consumer_profile_report_and_sizing_helpers() {
             (ValId(4), Ty::V128(LaneTy::I32)),
             (ValId(5), Ty::I64),
             (ValId(6), Ty::I64),
+            (ValId(10), Ty::Ptr),
         ],
         vec![
             Inst {
@@ -264,6 +265,24 @@ fn wasm32_consumer_profile_report_and_sizing_helpers() {
                     rhs: ValId(6),
                 },
             },
+            Inst {
+                results: vec![(ValId(11), Ty::I64)],
+                op: Op::IntBinSat {
+                    op: crate::ir::IntSatOp::SAddSat,
+                    lhs: ValId(5),
+                    rhs: ValId(6),
+                },
+            },
+            Inst {
+                results: vec![(ValId(12), Ty::I32)],
+                op: Op::Atomic {
+                    op: AtomicOp::Load,
+                    addr: ValId(10),
+                    val: None,
+                    expected: None,
+                    ordering: Ordering::SeqCst,
+                },
+            },
         ],
     );
     // Target-independent validation accepts every feature the wasm32 consumer lacks.
@@ -275,15 +294,193 @@ fn wasm32_consumer_profile_report_and_sizing_helpers() {
         Feature::Fma,
         Feature::Simd128,
         Feature::MulOvf64,
+        Feature::Atomics,
+        Feature::SaturatingArith,
     ] {
         assert!(
             report.missing.iter().any(|req| req.feature == feature),
             "wasm32 missing {feature}"
         );
+        let mut enabled = Target::wasm32();
+        enabled.features.insert(feature);
+        let enabled_report = capability::report(&program, &enabled);
+        assert!(
+            enabled_report
+                .required
+                .iter()
+                .any(|req| req.feature == feature)
+        );
+        assert!(
+            !enabled_report
+                .missing
+                .iter()
+                .any(|req| req.feature == feature)
+        );
     }
     assert!(!report.is_supported());
     assert!(report.render().contains("missing on wasm32"));
-    assert!(capability::report(&program, &Target::aarch64_unknown_linux_gnu()).is_supported());
+    for native in [
+        Target::aarch64_apple_darwin(),
+        Target::aarch64_unknown_linux_gnu(),
+        Target::x86_64_unknown_linux_gnu(),
+        Target::x86_64_pc_windows_msvc(),
+        Target::clif_host(),
+    ] {
+        assert!(capability::report(&program, &native).is_supported());
+    }
+}
+
+#[test]
+fn wasm32_capability_samples_report_each_feature() {
+    use crate::ir::{FloatBinOp, IntBinOp, IntOvfOp, IntSatOp};
+
+    let binary = |name: &str, ty: Ty, op: Op, results: Vec<(ValId, Ty)>| {
+        single_block_program(
+            name,
+            vec![(ValId(0), ty), (ValId(1), ty)],
+            vec![Inst { results, op }],
+        )
+    };
+    let int_add = |name: &str, ty: Ty| {
+        binary(
+            name,
+            ty,
+            Op::IntBin {
+                op: IntBinOp::Add,
+                lhs: ValId(0),
+                rhs: ValId(1),
+            },
+            vec![(ValId(2), ty)],
+        )
+    };
+    let checked_mul = |name: &str, ty: Ty| {
+        binary(
+            name,
+            ty,
+            Op::IntBinOvf {
+                op: IntOvfOp::SMulOvf,
+                lhs: ValId(0),
+                rhs: ValId(1),
+            },
+            vec![(ValId(2), ty), (ValId(3), Ty::I8)],
+        )
+    };
+    let scalar = |name: &str, ty: Ty| single_block_program(name, vec![(ValId(0), ty)], vec![]);
+    let float_params = vec![
+        (ValId(0), Ty::F64),
+        (ValId(1), Ty::F64),
+        (ValId(2), Ty::F64),
+    ];
+    let fma = single_block_program(
+        "fma",
+        float_params.clone(),
+        vec![Inst {
+            results: vec![(ValId(3), Ty::F64)],
+            op: Op::Fma {
+                a: ValId(0),
+                b: ValId(1),
+                c: ValId(2),
+            },
+        }],
+    );
+    let fmul = single_block_program(
+        "fmul",
+        float_params,
+        vec![Inst {
+            results: vec![(ValId(3), Ty::F64)],
+            op: Op::FloatBin {
+                op: FloatBinOp::Mul,
+                lhs: ValId(0),
+                rhs: ValId(1),
+            },
+        }],
+    );
+    let memory = |name: &str, op: Op| {
+        single_block_program(
+            name,
+            vec![(ValId(0), Ty::Ptr)],
+            vec![Inst {
+                results: vec![(ValId(1), Ty::I32)],
+                op,
+            }],
+        )
+    };
+    let atomic = memory(
+        "atomic_load",
+        Op::Atomic {
+            op: AtomicOp::Load,
+            addr: ValId(0),
+            val: None,
+            expected: None,
+            ordering: Ordering::SeqCst,
+        },
+    );
+    let load = memory(
+        "load",
+        Op::Load {
+            addr: ValId(0),
+            offset: 0,
+            ty: Ty::I32,
+            flags: MemFlags::natural(),
+        },
+    );
+    let sat = binary(
+        "sadd_sat",
+        Ty::I64,
+        Op::IntBinSat {
+            op: IntSatOp::SAddSat,
+            lhs: ValId(0),
+            rhs: ValId(1),
+        },
+        vec![(ValId(2), Ty::I64)],
+    );
+    let samples = [
+        (
+            Feature::I128Arith,
+            int_add("i128_add", Ty::I128),
+            int_add("i64_add", Ty::I64),
+        ),
+        (Feature::Fma, fma, fmul),
+        (
+            Feature::Simd128,
+            scalar("v128_parameter", Ty::V128(LaneTy::I32)),
+            scalar("i32_parameter", Ty::I32),
+        ),
+        (Feature::Atomics, atomic, load),
+        (
+            Feature::SaturatingArith,
+            sat,
+            int_add("i64_wrapping_add", Ty::I64),
+        ),
+        (
+            Feature::MulOvf64,
+            checked_mul("i64_smul_ovf", Ty::I64),
+            checked_mul("i32_smul_ovf", Ty::I32),
+        ),
+    ];
+    for (feature, missing, supported) in samples {
+        assert!(validate(&missing).is_ok(), "{}", missing.name);
+        assert!(validate(&supported).is_ok(), "{}", supported.name);
+        let report = capability::report(&missing, &Target::wasm32());
+        assert_eq!(
+            report.missing,
+            vec![capability::Requirement {
+                feature,
+                context: format!("fn {}", missing.name)
+            }]
+        );
+        assert!(
+            report
+                .render()
+                .contains(&format!("{} (fn {})", feature.name(), missing.name))
+        );
+        assert!(
+            capability::report(&supported, &Target::wasm32()).is_supported(),
+            "{}",
+            supported.name
+        );
+        assert!(capability::report(&missing, &Target::aarch64_unknown_linux_gnu()).is_supported());
+    }
 }
 
 #[test]
