@@ -77,5 +77,5 @@ fn prepare_library(raw: &str, path: &Path) -> String {
         out.push_str(line);
         out.push('\n');
     }
-    shared_records::prepare(out, TARGET)
+    shared_records::prepare(out)
 }

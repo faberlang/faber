@@ -1,13 +1,12 @@
-//! Stage-2 libraries pass large records by value, including on every HIR
-//! accessor. Preserve value semantics with Arc::make_mut on the first write.
+//! Norma exports accept owned S-expression trees across crate boundaries.
+//! Preserve value semantics with Arc::make_mut on the first write.
 //! Keep the Stage-1 artifact (also embedded for user Rust builds) unchanged.
 //! Use syntax spans so diagnostics retain the original generated line numbers.
 use syn::visit::{self, Visit};
 
-pub fn prepare(source: String, target: &str) -> String {
+pub fn prepare(source: String) -> String {
     let file = syn::parse_file(&source).expect("parse generated library");
     let mut pass = Records {
-        wasm: target == "wasm",
         module: String::new(),
         owner: None,
         edits: Vec::new(),
@@ -26,22 +25,14 @@ pub fn prepare(source: String, target: &str) -> String {
 }
 
 struct Records {
-    wasm: bool,
     module: String,
     owner: Option<String>,
     edits: Vec<(usize, String)>,
 }
 
 impl Records {
-    fn shared(&self, module: &str, name: &str) -> bool {
+    fn shared(module: &str, name: &str) -> bool {
         (module, name) == ("sexp", "Tree")
-            || self.wasm
-                && matches!(
-                    (module, name),
-                    ("units", "UnitInfo")
-                        | ("emit_state", "FnDecl")
-                        | ("module_builder", "WasmModule")
-                )
     }
 
     fn record(&self, path: &syn::Path) -> Option<String> {
@@ -52,7 +43,7 @@ impl Records {
             (root, Some(module), Some(name), None) if root == "crate" => (module, name),
             _ => return None,
         };
-        self.shared(&module, &name).then_some(name)
+        Self::shared(&module, &name).then_some(name)
     }
 }
 
@@ -74,7 +65,7 @@ impl<'ast> Visit<'ast> for Records {
 
     fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
         let name = item.ident.to_string();
-        if !self.shared(&self.module, &name) {
+        if !Self::shared(&self.module, &name) {
             return;
         }
         let syn::Fields::Named(fields) = &item.fields else {

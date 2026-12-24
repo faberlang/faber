@@ -122,7 +122,7 @@ fn opt_target_code_in(
 }
 
 @ public
-fn resolve_struct_idx(mb.WasmModule mod, list<ug.UnitInfo> units, signed uid, signed local_def_id) → signed {
+fn resolve_struct_idx(ref mb.WasmModule mod, list<ug.UnitInfo> units, signed uid, signed local_def_id) → signed {
     if local_def_id ≡ -1 then return -1
 
     let signed direct ← mod.find_struct(uid, local_def_id)

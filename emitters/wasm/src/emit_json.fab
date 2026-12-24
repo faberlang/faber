@@ -168,7 +168,7 @@ fn type_desc(
     mut list<signed> resolved_types,
     mut list<string> type_kinds,
     list<ug.UnitInfo> units,
-    mb.WasmModule mod,
+    ref mb.WasmModule mod,
     signed uid,
     signed ty_id
 ) → string {

@@ -124,12 +124,12 @@ impl InProcessEmitter for Emitter {
                         )
                     })?;
                 if asm {
-                    object::emit_assembly_payload(payload, arch, basic, tokens)
+                    object::emit_assembly_payload(payload, arch, basic, &tokens)
                         .map(EmitterPayload::text)
                         .map_err(unsupported)
                 } else {
-                    object::emit_payload(payload, arch, basic, tokens)
-                        .map(|bytes| EmitterPayload::bytes(macho::to_b8_list(bytes)))
+                    object::emit_payload(payload, arch, basic, &tokens)
+                        .map(|bytes| EmitterPayload::bytes(macho::to_b8_list(&bytes)))
                         .map_err(unsupported)
                 }
             }
@@ -139,12 +139,12 @@ impl InProcessEmitter for Emitter {
                     .ok_or_else(|| usage("`isa` sealed IR requires `radix_lir::Program`".into()))?;
                 let decoded = bridge::convert(program).map_err(unsupported)?;
                 if asm {
-                    object::emit_assembly_program(decoded, arch, basic, tokens)
+                    object::emit_assembly_program(&decoded, arch, basic, &tokens)
                         .map(EmitterPayload::text)
                         .map_err(unsupported)
                 } else {
-                    object::emit_program(decoded, arch, basic, tokens)
-                        .map(|bytes| EmitterPayload::bytes(macho::to_b8_list(bytes)))
+                    object::emit_program(&decoded, arch, basic, &tokens)
+                        .map(|bytes| EmitterPayload::bytes(macho::to_b8_list(&bytes)))
                         .map_err(unsupported)
                 }
             }

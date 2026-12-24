@@ -74,5 +74,5 @@ fn prepare_library(raw: &str, path: &Path) -> String {
         out.push_str(line);
         out.push('\n');
     }
-    shared_records::prepare(out, "norma")
+    shared_records::prepare(out)
 }

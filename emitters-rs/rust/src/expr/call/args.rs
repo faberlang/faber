@@ -672,6 +672,20 @@ pub(in crate::expr) fn generate_direct_call_args_with_optional_params(
                     shared_collection_carrier,
                 )? {
                     // A shared borrow of a field chain lends the field itself.
+                    // A later argument may invoke a mutable method on the
+                    // owner. Snapshot only this argument before that call.
+                    if inferred_borrow
+                        && args[idx + 1..].iter().any(|later| {
+                            super::index_conflicts_with_receiver_root(
+                                emitter.codegen,
+                                emitter.types,
+                                &arg.expr,
+                                &later.expr,
+                            )
+                        })
+                    {
+                        emitter.writer.write(".clone()");
+                    }
                 } else if write_ref_lazy_const_set_arg(emitter, &arg.expr, marker) {
                     // A shared borrow of a LazyLock set lends `*__faber_const_...` directly.
                 } else if !generate_borrowed_array_literal(emitter, &arg.expr, call_arg_ty, marker)?

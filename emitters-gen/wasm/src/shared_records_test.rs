@@ -15,22 +15,35 @@ fn shared_records_detach_on_write() {
     assert!(!Arc::ptr_eq(&tree.0, &other.0));
     assert_eq!(sexp::text(other, first), "hello");
     assert_eq!(sexp::kid_count(tree.clone(), tree.root), 2);
+}
 
+#[test]
+fn wasm_helpers_borrow_records_and_snapshots_stay_independent() {
+    // These calls fail to compile if the generated ABI takes ownership again.
     let unit = units::UnitInfo::faber_zero();
     let mut snapshot = unit.clone();
-    assert!(Arc::ptr_eq(&unit.0, &snapshot.0));
+    assert_eq!(
+        units::find_unit_by_key(std::slice::from_ref(&unit), "missing".into()),
+        -1
+    );
     snapshot.type_nodes.push(42);
     assert!(unit.type_nodes.is_empty());
 
     let decl = emit_state::FnDecl::faber_zero();
     let mut updated = decl.clone();
-    assert!(Arc::ptr_eq(&decl.0, &updated.0));
+    assert_eq!(
+        super::emit_control::find_fn_key(std::slice::from_ref(&decl), 0, 0, String::new()),
+        0
+    );
     updated.param_defs.push(12);
     assert!(decl.param_defs.is_empty());
 
     let module = module_builder::WasmModule::faber_zero();
     let mut next = module.clone();
-    assert!(Arc::ptr_eq(&module.0, &next.0));
+    assert_eq!(
+        super::emit_aggregates::find_struct_by_unit_name(&module, 0, "absent".into()),
+        -1
+    );
     next.data_bytes.push(1);
     assert!(module.data_bytes.is_empty());
 }

@@ -16,9 +16,10 @@
 //! qualifies only when the body writes existing indexed places and does not
 //! escape or forward the borrow. Anything else (returned, rebound, matched,
 //! captured, or used by another list-level method) keeps the owned parameter.
-//! Standalone library output keeps declared parameter types. Executable
+//! Library and executable
 //! packages can share a borrow plan between private declarations and their
-//! importers; externally importable functions keep their declared ABI.
+//! importers. Only the Stage-1 bootstrap extends this to public functions
+//! of the bundled emitters. User exports keep their declared ABI.
 //!
 //! Kernels are handled separately. A kernel's plain `tensor` parameter is
 //! lent on the declared shape unless the kernel is used as a function value:
@@ -68,7 +69,7 @@ impl ParamBorrowPlan {
                 let HirItemKind::Function(func) = &item.kind else {
                     return None;
                 };
-                // Inference already excluded externally importable and special
+                // Inference already excluded ineligible
                 // declarations. Kernels are not part of this package plan.
                 if !function_is_plain(func) {
                     return None;
@@ -147,22 +148,39 @@ pub(crate) fn infer_borrowed_params(
     hir: &HirModule,
     types: &TypeTable,
 ) -> InferredBorrowedParams {
-    infer_borrowed_params_with_scope(codegen, hir, types, false)
+    infer_borrowed_params_with_scope(codegen, hir, types, Scope::Local)
 }
 
 pub(crate) fn infer_package_borrowed_params(
     codegen: &RustCodegen<'_>,
     hir: &HirModule,
     types: &TypeTable,
+    bootstrap: bool,
 ) -> InferredBorrowedParams {
-    infer_borrowed_params_with_scope(codegen, hir, types, true)
+    infer_borrowed_params_with_scope(
+        codegen,
+        hir,
+        types,
+        if bootstrap {
+            Scope::Bootstrap
+        } else {
+            Scope::Package
+        },
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Local,
+    Package,
+    Bootstrap,
 }
 
 fn infer_borrowed_params_with_scope(
     codegen: &RustCodegen<'_>,
     hir: &HirModule,
     types: &TypeTable,
-    package_internal: bool,
+    scope: Scope,
 ) -> InferredBorrowedParams {
     let mut candidates: FxHashMap<DefId, &HirFunction> = FxHashMap::default();
     let mut value_candidates: FxHashMap<DefId, &HirFunction> = FxHashMap::default();
@@ -182,11 +200,12 @@ fn infer_borrowed_params_with_scope(
             }
         } else if function_is_plain(func)
             && item.annotations.iter().all(|annotation| {
-                package_internal
-                    && matches!(
+                scope != Scope::Local
+                    && (matches!(
                         codegen.resolve_symbol(annotation.family),
                         "interna" | "privata"
-                    )
+                    ) || (scope == Scope::Bootstrap
+                        && codegen.resolve_symbol(annotation.family) == "publica"))
             })
         {
             candidates.insert(item.def_id, func);
@@ -203,6 +222,16 @@ fn infer_borrowed_params_with_scope(
     };
     value_uses.visit_program(hir);
     let as_value = value_uses.as_value;
+    let mut namespaces = FxHashSet::default();
+    if scope == Scope::Bootstrap {
+        for item in &hir.items {
+            if let HirItemKind::Import(import) = &item.kind
+                && !import.selective
+            {
+                namespaces.extend(import.items.iter().map(|binding| binding.def_id));
+            }
+        }
+    }
     for (def_id, func) in kernel_candidates {
         if as_value.contains(&def_id) {
             continue;
@@ -237,6 +266,7 @@ fn infer_borrowed_params_with_scope(
             codegen,
             types,
             params: &eligible,
+            namespaces: &namespaces,
             allowed: FxHashSet::default(),
             escaped: FxHashSet::default(),
             call_args: FxHashSet::default(),
@@ -278,6 +308,7 @@ fn infer_borrowed_params_with_scope(
                 codegen,
                 types,
                 params: &mutable_slice_params,
+                namespaces: &namespaces,
                 allowed: FxHashSet::default(),
                 escaped: FxHashSet::default(),
                 call_args: FxHashSet::default(),
@@ -398,6 +429,7 @@ impl HirVisitor for FunctionValueUses<'_, '_> {
 }
 
 struct ParamUses<'a> {
+    namespaces: &'a FxHashSet<DefId>,
     codegen: &'a RustCodegen<'a>,
     types: &'a TypeTable,
     params: &'a FxHashSet<DefId>,
@@ -408,6 +440,23 @@ struct ParamUses<'a> {
 }
 
 impl ParamUses<'_> {
+    fn namespace(&self, expr: &HirExpression) -> bool {
+        matches!(expr.kind, HirExpressionKind::Path(id) if self.namespaces.contains(&id))
+    }
+
+    fn forward_args(&mut self, args: &[radix_hir::HirCallArg]) {
+        for arg in args
+            .iter()
+            .filter(|arg| !arg.spread && arg.marker.is_none())
+        {
+            self.allow_param_path(&arg.expr);
+            if let HirExpressionKind::Path(id) = arg.expr.kind
+                && self.params.contains(&id)
+            {
+                self.call_args.insert(id);
+            }
+        }
+    }
     fn allow_param_path(&mut self, expr: &HirExpression) {
         if let HirExpressionKind::Path(def_id) = &expr.kind
             && self.params.contains(def_id)
@@ -523,7 +572,14 @@ impl HirVisitor for ParamUses<'_> {
                     }
                 }
             }
+            HirExpressionKind::Call(callee, _, args, _) if matches!(&callee.kind, HirExpressionKind::Field(base, _) if self.namespace(base)) =>
+            {
+                self.forward_args(args);
+            }
             HirExpressionKind::MethodCall(receiver, method, _, args, _) => {
+                if self.namespace(receiver) {
+                    self.forward_args(args);
+                }
                 if self.receiver_method_reads(receiver, *method, args.len()) {
                     self.allow_param_path(receiver);
                 }
