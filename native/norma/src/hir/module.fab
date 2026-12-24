@@ -1167,6 +1167,55 @@ fn generic_parameters(types.Tables tables, signed generic, mut map<signed, bool>
     return result
 }
 
+fn test_modifier(types.Tables tables, signed modifier) → TestModifier ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let string kind ← tag(tree, child(tree, modifier, 0))
+
+    if kind ≡ "expected-failure" {
+        shape(tree, modifier, kind, 1)
+        return variant ExpectedFailure
+    }
+    elif kind ≡ "only" {
+        shape(tree, modifier, kind, 1)
+        return variant Only
+    }
+    elif kind ≡ "measure" {
+        shape(tree, modifier, kind, 1)
+        return variant Measure
+    }
+    elif kind ≡ "skip" {
+        shape(tree, modifier, kind, 2)
+        return variant Skip { reason = symbol_id(tables, child(tree, modifier, 1)) }
+    }
+    elif kind ≡ "future" {
+        shape(tree, modifier, kind, 2)
+        return variant Future { payload = symbol_id(tables, child(tree, modifier, 1)) }
+    }
+    elif kind ≡ "tag" {
+        shape(tree, modifier, kind, 2)
+        return variant Tag { label = symbol_id(tables, child(tree, modifier, 1)) }
+    }
+    elif kind ≡ "only-in" {
+        shape(tree, modifier, kind, 2)
+        return variant OnlyIn { target = symbol_id(tables, child(tree, modifier, 1)) }
+    }
+    elif kind ≡ "timeout" {
+        shape(tree, modifier, kind, 2)
+        return variant Timeout { value = signed_i64(tree, child(tree, modifier, 1)) }
+    }
+    elif kind ≡ "repeat" {
+        shape(tree, modifier, kind, 2)
+        return variant Repeat { count = signed_i64(tree, child(tree, modifier, 1)) }
+    }
+    elif kind ≡ "flaky" {
+        shape(tree, modifier, kind, 2)
+        return variant Flaky { tolerance = signed_i64(tree, child(tree, modifier, 1)) }
+    }
+    else {
+        throw variant Malformed { reason = "invalid test modifier", node = modifier }
+    }
+}
+
 fn test_metadata(types.Tables tables, signed node) → TestMetadata ∪ none ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let bool folded ← tables.artifact.spans_folded
@@ -1188,52 +1237,7 @@ fn test_metadata(types.Tables tables, signed node) → TestMetadata ∪ none ⇥
     mut list<TestModifier> decoded_modifiers ← []
 
     for range 1 ‥ arity(tree, modifiers) let i {
-        let signed modifier ← child(tree, modifiers, i)
-        let string kind ← tag(tree, child(tree, modifier, 0))
-
-        if kind ≡ "expected-failure" {
-            shape(tree, modifier, kind, 1)
-            decoded_modifiers.append(variant ExpectedFailure)
-        }
-        elif kind ≡ "only" {
-            shape(tree, modifier, kind, 1)
-            decoded_modifiers.append(variant Only)
-        }
-        elif kind ≡ "measure" {
-            shape(tree, modifier, kind, 1)
-            decoded_modifiers.append(variant Measure)
-        }
-        elif kind ≡ "skip" {
-            shape(tree, modifier, kind, 2)
-            decoded_modifiers.append(variant Skip { reason = symbol_id(tables, child(tree, modifier, 1)) })
-        }
-        elif kind ≡ "future" {
-            shape(tree, modifier, kind, 2)
-            decoded_modifiers.append(variant Future { payload = symbol_id(tables, child(tree, modifier, 1)) })
-        }
-        elif kind ≡ "tag" {
-            shape(tree, modifier, kind, 2)
-            decoded_modifiers.append(variant Tag { label = symbol_id(tables, child(tree, modifier, 1)) })
-        }
-        elif kind ≡ "only-in" {
-            shape(tree, modifier, kind, 2)
-            decoded_modifiers.append(variant OnlyIn { target = symbol_id(tables, child(tree, modifier, 1)) })
-        }
-        elif kind ≡ "timeout" {
-            shape(tree, modifier, kind, 2)
-            decoded_modifiers.append(variant Timeout { value = signed_i64(tree, child(tree, modifier, 1)) })
-        }
-        elif kind ≡ "repeat" {
-            shape(tree, modifier, kind, 2)
-            decoded_modifiers.append(variant Repeat { count = signed_i64(tree, child(tree, modifier, 1)) })
-        }
-        elif kind ≡ "flaky" {
-            shape(tree, modifier, kind, 2)
-            decoded_modifiers.append(variant Flaky { tolerance = signed_i64(tree, child(tree, modifier, 1)) })
-        }
-        else {
-            throw variant Malformed { reason = "invalid test modifier", node = modifier }
-        }
+        decoded_modifiers.append(test_modifier(tables, child(tree, modifiers, i)))
     }
 
     let signed boundary ← child(tree, node, 4)
@@ -1271,21 +1275,35 @@ fn test_metadata(types.Tables tables, signed node) → TestMetadata ∪ none ⇥
     return TestMetadata { name = name, suite_path = suite_path, modifiers = decoded_modifiers, case_body = case_body, is_async = is_async, hook_bodies = hook_bodies, span = test_span, span_node = test_span_node }
 }
 
-fn function(types.Tables tables, signed node, envelope.DefId def, signed annotations, mut map<signed, bool> seen) → Function ⇥ envelope.HirError {
-    let sexp.Tree tree ← tables.artifact.tree
-    let bool folded ← tables.artifact.spans_folded
-    let bool canonical ← envelope.is_canonical(tables.artifact)
+fn validate_posture(string posture, signed node) → void ⇥ envelope.HirError {
+    if posture ≢ "sync-finite" and posture ≢ "async-finite" and posture ≢ "sync-stream" and posture ≢ "async-stream" {
+        throw variant Malformed { reason = "invalid callable posture", node = node }
+    }
+}
+
+fn function_arity(sexp.Tree tree, signed node, bool canonical) → signed ⇥ envelope.HirError {
     mut signed fn_arity ← 0
 
     if canonical {
         shape(tree, node, "function", -1)
         fn_arity ← arity(tree, node)
 
-        if fn_arity ≢ 11 and fn_arity ≢ 12 then throw variant Malformed { reason = "invalid canonical function arity", node = node }
+        if fn_arity ≢ 11 and fn_arity ≢ 12 {
+            throw variant Malformed { reason = "invalid canonical function arity", node = node }
+        }
     }
     else {
         shape(tree, node, "function", 11)
     }
+
+    return fn_arity
+}
+
+fn function(types.Tables tables, signed node, envelope.DefId def, signed annotations, mut map<signed, bool> seen) → Function ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let bool folded ← tables.artifact.spans_folded
+    let bool canonical ← envelope.is_canonical(tables.artifact)
+    let signed fn_arity ← function_arity(tree, node, canonical)
 
     let list<TypeParam> type_params ← generic_parameters(tables, child(tree, node, 2), mut seen)
 
@@ -1299,12 +1317,16 @@ fn function(types.Tables tables, signed node, envelope.DefId def, signed annotat
 
     let signed cli ← child(tree, node, 4)
 
-    if ¬ nil(tree, cli) then parameter(tables, cli, mut seen)
+    if ¬ nil(tree, cli) {
+        parameter(tables, cli, mut seen)
+    }
 
     let signed flags ← child(tree, node, 9)
     mut signed flag_count ← 11
 
-    if canonical then flag_count ← 10
+    if canonical {
+        flag_count ← 10
+    }
 
     shape(tree, flags, "flags", flag_count)
 
@@ -1317,7 +1339,9 @@ fn function(types.Tables tables, signed node, envelope.DefId def, signed annotat
     mut bool is_arena ← false
 
     if canonical {
-        if fn_arity ≡ 12 then is_arena ← envelope.read_meta_bool(tree, child(tree, node, 11), "is-arena", false)
+        if fn_arity ≡ 12 {
+            is_arena ← envelope.read_meta_bool(tree, child(tree, node, 11), "is-arena", false)
+        }
     }
     else {
         is_arena ← decoded_flags[9]
@@ -1325,13 +1349,15 @@ fn function(types.Tables tables, signed node, envelope.DefId def, signed annotat
 
     let string posture ← tag(tree, child(tree, node, 8))
 
-    if posture ≢ "sync-finite" and posture ≢ "async-finite" and posture ≢ "sync-stream" and posture ≢ "async-stream" then throw variant Malformed { reason = "invalid callable posture", node = node }
+    validate_posture(posture, node)
 
     let signed result ← optional_type(tables, child(tree, node, 5))
     let signed error ← optional_type(tables, child(tree, node, 6))
     let signed body ← child(tree, node, 7)
 
-    if ¬ nil(tree, body) then block_shape(tree, body, folded)
+    if ¬ nil(tree, body) {
+        block_shape(tree, body, folded)
+    }
 
     let envelope.SymbolId name ← symbol_id(tables, child(tree, node, 1))
     let TestMetadata ∪ none decoded_test ← test_metadata(tables, child(tree, node, 10))
@@ -1365,6 +1391,74 @@ fn import_decl(types.Tables tables, signed node, envelope.DefId def, mut map<sig
     return Import { definition = def, path = symbol_id(tables, child(tree, node, 1)), items = items, selective = boolean(tree, child(tree, node, 4)), is_public = vis ≡ "public", target_index = target, target = envelope.SymbolId { owner = tables.artifact.owner, index = target } }
 }
 
+fn annotation_float(sexp.Tree tree, signed payload) → void ⇥ envelope.HirError {
+    do {
+        wire.float_bits(tree, payload)
+    }
+    catch err {
+        match err {
+            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
+        }
+    }
+}
+
+fn annotation_payload(types.Tables tables, signed value, string kind, signed payload) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+
+    if kind ≡ "type" {
+        type_index(tables, payload)
+    }
+    elif kind ≡ "symbol" or kind ≡ "string" {
+        symbol_index(tables, payload)
+    }
+    elif kind ≡ "bool" {
+        boolean(tree, payload)
+    }
+    elif kind ≡ "expr" {
+        shape(tree, payload, "expression", 5)
+    }
+    elif kind ≡ "int" {
+        let signed ? ← signed_i64(tree, payload)
+    }
+    elif kind ≡ "float" {
+        annotation_float(tree, payload)
+    }
+    else {
+        throw variant Malformed { reason = "invalid annotation value", node = value }
+    }
+}
+
+fn annotation_value(types.Tables tables, signed value) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let string kind ← tag(tree, child(tree, value, 0))
+
+    if kind ≡ "nil" {
+        shape(tree, value, kind, 1)
+    }
+    else {
+        shape(tree, value, kind, 2)
+        let signed payload ← child(tree, value, 1)
+
+        annotation_payload(tables, value, kind, payload)
+    }
+}
+
+fn annotation_fields(types.Tables tables, signed row) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let bool folded ← tables.artifact.spans_folded
+    let signed fields ← child(tree, row, 2)
+    shape(tree, fields, "fields", -1)
+
+    for range 1 ‥ arity(tree, fields) let j {
+        let signed field ← child(tree, fields, j)
+        shape(tree, field, "field", 4)
+        symbol_index(tables, child(tree, field, 1))
+        annotation_value(tables, child(tree, field, 2))
+
+        span(tree, child(tree, field, 3), folded)
+    }
+}
+
 fn annotations(types.Tables tables, signed node) → void ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let bool folded ← tables.artifact.spans_folded
@@ -1374,61 +1468,15 @@ fn annotations(types.Tables tables, signed node) → void ⇥ envelope.HirError 
         let signed row ← child(tree, node, i)
         shape(tree, row, "annotation", 7)
         symbol_index(tables, child(tree, row, 1))
-        let signed fields ← child(tree, row, 2)
-        shape(tree, fields, "fields", -1)
-
-        for range 1 ‥ arity(tree, fields) let j {
-            let signed field ← child(tree, fields, j)
-            shape(tree, field, "field", 4)
-            symbol_index(tables, child(tree, field, 1))
-            let signed value ← child(tree, field, 2)
-            let string kind ← tag(tree, child(tree, value, 0))
-
-            if kind ≡ "nil" {
-                shape(tree, value, kind, 1)
-            }
-            else {
-                shape(tree, value, kind, 2)
-                let signed payload ← child(tree, value, 1)
-
-                if kind ≡ "type" {
-                    type_index(tables, payload)
-                }
-                elif kind ≡ "symbol" or kind ≡ "string" {
-                    symbol_index(tables, payload)
-                }
-                elif kind ≡ "bool" {
-                    boolean(tree, payload)
-                }
-                elif kind ≡ "expr" {
-                    shape(tree, payload, "expression", 5)
-                }
-                elif kind ≡ "int" {
-                    let signed ? ← signed_i64(tree, payload)
-                }
-                elif kind ≡ "float" {
-                    do {
-                        wire.float_bits(tree, payload)
-                    }
-                    catch err {
-                        match err {
-                            case Invalid let reason, node then throw variant Malformed { reason = reason, node = node }
-                        }
-                    }
-                }
-                else {
-                    throw variant Malformed { reason = "invalid annotation value", node = value }
-                }
-            }
-
-            span(tree, child(tree, field, 3), folded)
-        }
+        annotation_fields(tables, row)
 
         boolean(tree, child(tree, row, 3))
         boolean(tree, child(tree, row, 4))
         let signed contract ← child(tree, row, 5)
 
-        if ¬ nil(tree, contract) then envelope.decode_def(tree, contract, tables.artifact.owner)
+        if ¬ nil(tree, contract) {
+            envelope.decode_def(tree, contract, tables.artifact.owner)
+        }
 
         span(tree, child(tree, row, 6), folded)
     }
@@ -1446,6 +1494,42 @@ fn identity(sexp.Tree tree, signed node) → LibraryIdentity ⇥ envelope.HirErr
     return LibraryIdentity { provider_kind = kind, provider = text(tree, child(tree, provider, 1)), path = parts }
 }
 
+fn is_body_definition(string name, signed count) → bool {
+    return (name ≡ "local" and count ≡ 10) or (name ≡ "parameter" and count ≡ 9) or (name ≡ "binding" and count ≡ 3) or (name ≡ "catch" and count ≡ 6)
+}
+
+fn body_definition_head(types.Tables tables, signed first, signed count, mut map<signed, bool> seen) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+
+    let sexp.SexpNode head ← tree.nodes[tree.kids[first]]
+
+    match head {
+        case Symbol let name {
+            if is_body_definition(name, count) {
+                declare(mut seen, envelope.decode_def(tree, tree.kids[first + 1], tables.artifact.owner))
+            }
+        }
+        case _ {}
+    }
+}
+
+fn body_definition_node(types.Tables tables, sexp.SexpNode value, mut map<signed, bool> seen, mut list<signed> pending) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+
+    match value {
+        case List let first, count {
+            if count ≻ 0 {
+                body_definition_head(tables, first, count, mut seen)
+
+                for range 1 ‥ count let i {
+                    pending.append(tree.kids[first + i])
+                }
+            }
+        }
+        case _ {}
+    }
+}
+
 # Scan declaration sites inside opaque bodies without decoding expressions.
 # Only unambiguous local, callable-parameter, and expression-binding records are recognized here.
 fn body_definitions(types.Tables tables, signed root, mut map<signed, bool> seen) → void ⇥ envelope.HirError {
@@ -1457,25 +1541,7 @@ fn body_definitions(types.Tables tables, signed root, mut map<signed, bool> seen
         let signed node ← pending[cursor]
         let sexp.SexpNode value ← tree.nodes[node]
 
-        match value {
-            case List let first, count {
-                if count ≻ 0 {
-                    let sexp.SexpNode head ← tree.nodes[tree.kids[first]]
-
-                    match head {
-                        case Symbol let name {
-                            if (name ≡ "local" and count ≡ 10) or (name ≡ "parameter" and count ≡ 9) or (name ≡ "binding" and count ≡ 3) or (name ≡ "catch" and count ≡ 6) then declare(mut seen, envelope.decode_def(tree, tree.kids[first + 1], tables.artifact.owner))
-                        }
-                        case _ {}
-                    }
-
-                    for range 1 ‥ count let i {
-                        pending.append(tree.kids[first + i])
-                    }
-                }
-            }
-            case _ {}
-        }
+        body_definition_node(tables, value, mut seen, mut pending)
 
         cursor ↑
     }
