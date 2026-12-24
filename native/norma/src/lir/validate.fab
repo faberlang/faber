@@ -239,6 +239,22 @@ fn get_int_or(map<signed, signed> m, signed key, signed fallback) → signed {
     return m.get(key) ⁇ fallback
 }
 
+fn ascend_idom(signed finger, signed limit, map<signed, signed> idom, map<signed, signed> rpo_pos) → signed {
+    mut signed current ← finger
+    mut signed pos ← get_int_or(rpo_pos, current, 0)
+
+    for ∞ while pos ≻ limit {
+        let signed next ← get_int_or(idom, current, current)
+
+        if next ≡ current then break
+
+        current ← next
+        pos ← get_int_or(rpo_pos, current, 0)
+    }
+
+    return current
+}
+
 fn intersect_idom(signed b1, signed b2, map<signed, signed> idom, map<signed, signed> rpo_pos) → signed {
     mut signed f1 ← b1
     mut signed f2 ← b2
@@ -247,23 +263,10 @@ fn intersect_idom(signed b1, signed b2, map<signed, signed> idom, map<signed, si
         mut signed p1 ← get_int_or(rpo_pos, f1, 0)
         mut signed p2 ← get_int_or(rpo_pos, f2, 0)
 
-        for ∞ while p1 ≻ p2 {
-            let signed next1 ← get_int_or(idom, f1, f1)
-
-            if next1 ≡ f1 then break
-
-            f1 ← next1
-            p1 ← get_int_or(rpo_pos, f1, 0)
-        }
-
-        for ∞ while p2 ≻ p1 {
-            let signed next2 ← get_int_or(idom, f2, f2)
-
-            if next2 ≡ f2 then break
-
-            f2 ← next2
-            p2 ← get_int_or(rpo_pos, f2, 0)
-        }
+        f1 ← ascend_idom(f1, p2, idom, rpo_pos)
+        p1 ← get_int_or(rpo_pos, f1, 0)
+        f2 ← ascend_idom(f2, p1, idom, rpo_pos)
+        p2 ← get_int_or(rpo_pos, f2, 0)
 
         if p1 ≡ p2 and f1 ≢ f2 {
             let signed next1 ← get_int_or(idom, f1, f1)
@@ -279,16 +282,7 @@ fn intersect_idom(signed b1, signed b2, map<signed, signed> idom, map<signed, si
     return f1
 }
 
-fn compute_dom_tree(program.Function func) → DomTree {
-    mut map<signed, bool> valid_blocks ← empty
-
-    for from func.blocks let b {
-        valid_blocks[b.id] ← true
-    }
-
-    mut map<signed, list<signed>> preds ← empty
-    mut map<signed, list<signed>> succs ← empty
-
+fn dom_edges(program.Function func, map<signed, bool> valid_blocks, mut map<signed, list<signed>> preds, mut map<signed, list<signed>> succs) {
     for from func.blocks let b {
         mut list<signed> s ← []
 
@@ -303,10 +297,10 @@ fn compute_dom_tree(program.Function func) → DomTree {
 
         succs[b.id] ← s
     }
+}
 
+fn dom_postorder(map<signed, bool> valid_blocks, map<signed, list<signed>> succs, mut map<signed, bool> reachable, mut list<signed> postorder) {
     # Iterative DFS post-order from entry block 0 for fast Cooper-Harvey-Kennedy convergence.
-    mut map<signed, bool> reachable ← empty
-    mut list<signed> postorder ← []
 
     if valid_blocks.has(0) {
         mut list<signed> dfs_bid ← [0]
@@ -336,55 +330,66 @@ fn compute_dom_tree(program.Function func) → DomTree {
             }
         }
     }
+}
 
-    mut list<signed> rpo ← []
-    mut map<signed, signed> rpo_pos ← empty
-
+fn dom_rpo(list<signed> postorder, mut list<signed> rpo, mut map<signed, signed> rpo_pos) {
     for reverse 0 … postorder.length() - 1 let pi {
         let signed bid ← postorder[pi]
         rpo_pos[bid] ← rpo.length()
         rpo.append(bid)
     }
+}
 
-    mut map<signed, signed> idom ← empty
+fn dom_candidate(list<signed> p_list, map<signed, signed> idom, map<signed, signed> rpo_pos) → signed {
+    mut signed new_idom ← -1
 
+    for from p_list let p {
+        if ¬ idom.has(p) then continue
+
+        if new_idom ≺ 0 {
+            new_idom ← p
+        }
+        else {
+            new_idom ← intersect_idom(p, new_idom, idom, rpo_pos)
+        }
+    }
+
+    return new_idom
+}
+
+fn dom_iteration(list<signed> rpo, map<signed, list<signed>> preds, map<signed, signed> rpo_pos, mut map<signed, signed> idom) → bool {
+    mut bool changed ← false
+
+    for range 1 ‥ rpo.length() let ri {
+        let signed b ← rpo[ri]
+        let signed new_idom ← dom_candidate(get_int_list(preds, b), idom, rpo_pos)
+
+        if new_idom ≽ 0 {
+            let signed ∪ none old_v ← idom.get(b)
+
+            if old_v ≡ null or old_v ≢ new_idom {
+                idom[b] ← new_idom
+                changed ← true
+            }
+        }
+    }
+
+    return changed
+}
+
+fn dom_idoms(map<signed, bool> reachable, list<signed> rpo, map<signed, list<signed>> preds, map<signed, signed> rpo_pos, mut map<signed, signed> idom) {
     if reachable.has(0) {
         idom[0] ← 0
         mut bool changed ← true
 
         for ∞ while changed {
-            changed ← false
-
-            for range 1 ‥ rpo.length() let ri {
-                let signed b ← rpo[ri]
-                let list<signed> p_list ← get_int_list(preds, b)
-                mut signed new_idom ← -1
-
-                for from p_list let p {
-                    if ¬ idom.has(p) then continue
-
-                    if new_idom ≺ 0 {
-                        new_idom ← p
-                    }
-                    else {
-                        new_idom ← intersect_idom(p, new_idom, idom, rpo_pos)
-                    }
-                }
-
-                if new_idom ≽ 0 {
-                    let signed ∪ none old_v ← idom.get(b)
-
-                    if old_v ≡ null or old_v ≢ new_idom {
-                        idom[b] ← new_idom
-                        changed ← true
-                    }
-                }
-            }
+            changed ← dom_iteration(rpo, preds, rpo_pos, mut idom)
         }
     }
+}
 
+fn dom_children(program.Function func, map<signed, signed> idom, mut map<signed, list<signed>> children) {
     # Build children in func.blocks order for deterministic error ordering.
-    mut map<signed, list<signed>> children ← empty
     mut map<signed, bool> seen_child ← empty
 
     for from func.blocks let block {
@@ -401,6 +406,28 @@ fn compute_dom_tree(program.Function func) → DomTree {
             children[parent] ← cl
         }
     }
+}
+
+fn compute_dom_tree(program.Function func) → DomTree {
+    mut map<signed, bool> valid_blocks ← empty
+
+    for from func.blocks let b {
+        valid_blocks[b.id] ← true
+    }
+
+    mut map<signed, list<signed>> preds ← empty
+    mut map<signed, list<signed>> succs ← empty
+    dom_edges(func, valid_blocks, mut preds, mut succs)
+    mut map<signed, bool> reachable ← empty
+    mut list<signed> postorder ← []
+    dom_postorder(valid_blocks, succs, mut reachable, mut postorder)
+    mut list<signed> rpo ← []
+    mut map<signed, signed> rpo_pos ← empty
+    dom_rpo(postorder, mut rpo, mut rpo_pos)
+    mut map<signed, signed> idom ← empty
+    dom_idoms(reachable, rpo, preds, rpo_pos, mut idom)
+    mut map<signed, list<signed>> children ← empty
+    dom_children(func, idom, mut children)
 
     return DomTree { reachable ← reachable, children ← children }
 }
@@ -1199,4 +1226,29 @@ fn validate_proof(program.Program prog) → ValidatedLir ⇥ list<ValidationErro
     if errors.length() ≻ 0 then throw errors
 
     return ValidatedLir { program ← prog }
+}
+
++++ faber test
+import from "./decode" let decoder
+import from "./validate" let validator
+import from "./program" let program
+
+fn validation_errors(string blocks) → signed {
+    let string doc ← «(lir (schema 1) (name "x") (functions (fn fn0 "f" (sig (cc fast) (params) (rets)) §)))»(blocks)
+
+    do {
+        let program.Program prog ← decoder.decode(doc)
+        return validator.validate(prog).length()
+    }
+    catch err {
+        panic err
+    }
+}
+
+describe "LIR dominance validation" {
+    test "reachable loops and malformed targets" {
+        assert validation_errors("(block bb0 (jmp (bb1))) (block bb1 (jmp (bb1)))") ≡ 0
+        assert validation_errors("(block bb0 (jmp (bb99)))") ≻ 0
+        assert validation_errors("(block bb1 (ret))") ≻ 0
+    }
 }
