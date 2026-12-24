@@ -1,0 +1,347 @@
+#!/usr/bin/env fsh
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/wasm32/tests/verify.fab} is the pure-Faber end-to-end
+verification harness for the greenfield \texttt{emitters/wasm32/} emitter
+(\texttt{\#1929}). To keep wall-clock time minimal, it batches all 8 canonical
+LIR scalar test suites into one multi-export module (\texttt{scalar\_suite.lir},
+20 exports) and fans out the \texttt{--opt basic}, \texttt{--opt none},
+real-Faber (\texttt{faber emit --target lir}), and fail-closed refusal emitter
+invocations concurrently via \texttt{norma:process.spawn}. Every emitted
+\texttt{.wasm} binary is validated with \texttt{wasm-tools validate}, inspected
+with \texttt{wasm-tools print}, and executed under \texttt{wasmtime} with zero
+host imports.
+
+\subsection*{Verified Suites}
+\begin{enumerate}
+  \item \textbf{High-bit \texttt{i64} ops:} signed vs.\ unsigned comparisons on
+        $-1$, wrapping \texttt{i64::MAX + 1}, and arithmetic/logical right
+        shifts.
+  \item \textbf{Floored \texttt{sdiv.floor}/\texttt{srem.floor}:} all four sign
+        quadrants plus exact multiples on \texttt{i64} and \texttt{i32}, plus
+        divide-by-zero trapping under \texttt{wasmtime}.
+  \item \textbf{Narrow \texttt{i8}/\texttt{i16} ops and conversions:} wrapping
+        addition, signed/unsigned comparisons, \texttt{sext}, \texttt{zext},
+        and \texttt{trunc}.
+  \item \textbf{Pure diamond (\texttt{--opt basic} vs.\ \texttt{--opt none}):}
+        asserts WAT emits \texttt{select} under \texttt{--opt basic} and
+        identical runtime outputs across both modes.
+  \item \textbf{Trapping-arm diamond:} confirms the dead dividing arm never
+        executes under either \texttt{--opt basic} or \texttt{--opt none},
+        while the live dividing arm traps on zero.
+  \item \textbf{Swapped block arguments:} cycle-safe parallel copies across a
+        loop backedge.
+  \item \textbf{Loop backedge (GCD):} iterative Euclidean GCD with
+        \texttt{srem.floor}.
+  \item \textbf{Irreducible multi-entry loop:} asserts \texttt{loop} +
+        \texttt{br\_table} dispatch and executes both entry heads.
+  \item \textbf{Real Faber source:} compiles scalar Faber functions via
+        \texttt{faber emit --target lir} through slot promotion and
+        \texttt{norma:isa} into zero-import Wasm.
+  \item \textbf{Fail-closed refusal:} unsupported float LIR exits with status
+        65, emits zero stdout bytes, and prints structured refusal JSON on
+        stderr.
+\end{enumerate}
+
++++ faber
+# Fast batched/parallel end-to-end wasm32 verifier (wasm-tools + wasmtime).
+import from "norma:console"
+import from "norma:fs"
+import from "norma:process"
+import from "norma:value"
+
+class RunConfig {
+    mut string faber_bin = "faber"
+    mut string emit_faber_bin = "faber"
+    mut string library_home = "native"
+    mut string work_dir = ""
+}
+
+class CmdResult {
+    let signed status
+    let string stdout
+    let string stderr
+}
+
+fn run_cmd(list<string> argv) → CmdResult {
+    do {
+        let value raw ← process.capture(argv)
+        let signed status ↤ (value.get(raw, "status")) ⊥ -1
+        let string out ↤ (value.get(raw, "stdout")) ⊥ ""
+        let string err ↤ (value.get(raw, "stderr")) ⊥ ""
+        return CmdResult { status ← status, stdout ← out, stderr ← err }
+    }
+    catch err {
+        panic "failed to run `§`: §"(argv.join(" "), err)
+    }
+}
+
+fn spawn_cmd(list<string> argv) → process.Subprocess {
+    do {
+        return process.spawn(argv)
+    }
+    catch err {
+        panic "failed to spawn `§`: §"(argv.join(" "), err)
+    }
+}
+
+fn wait_ok(process.Subprocess child, string label) → void {
+    do {
+        let signed status ← process.wait(child)
+
+        if status ≢ 0 {
+            panic "§ failed (exit §)"(label, status)
+        }
+    }
+    catch err {
+        panic "failed waiting on §: §"(label, err)
+    }
+}
+
+fn require_ok(CmdResult res, string label) → void {
+    if res.status ≢ 0 {
+        panic "§ failed (exit §)\nstdout:\n§\nstderr:\n§"(label, res.status, res.stdout, res.stderr)
+    }
+}
+
+fn write_text(string path, string content) → void {
+    do {
+        fs.write_file(path, content)
+    }
+    catch err {
+        panic "failed to write §: §"(path, err)
+    }
+}
+
+fn make_work_dir() → string {
+    do {
+        return fs.create_temp_dir("", "faber-wasm32-verify-")
+    }
+    catch err {
+        panic "failed to create temp work dir: §"(err)
+    }
+}
+
+fn emitter_cmd(RunConfig cfg, list<string> emit_args) → list<string> {
+    mut list<string> argv ← [cfg.faber_bin, "run"]
+
+    if ¬ cfg.library_home.is_empty() {
+        argv.extend(["--library-home", cfg.library_home])
+    }
+
+    argv.extend(["emitters/wasm32/src/main.fab", "--"])
+    argv.extend(emit_args)
+    return argv
+}
+
+fn validate_and_print_wat(string wasm_path, string label) → string {
+    require_ok(run_cmd(["wasm-tools", "validate", wasm_path]), "wasm-tools validate §"(label))
+    let CmdResult res ← run_cmd(["wasm-tools", "print", wasm_path])
+    require_ok(res, "wasm-tools print §"(label))
+    return res.stdout
+}
+
+fn invoke_wasm(string wasm_path, string func_name, list<string> fn_args) → CmdResult {
+    mut list<string> argv ← ["wasmtime", "--invoke", func_name, "--", wasm_path]
+    argv.extend(fn_args)
+    return run_cmd(argv)
+}
+
+fn expect_invoke(string wasm_path, string func_name, list<string> fn_args, string expected) → void {
+    let CmdResult res ← invoke_wasm(wasm_path, func_name, fn_args)
+    require_ok(res, "wasmtime §(§)"(func_name, fn_args.join(", ")))
+    let string actual ← res.stdout.trim()
+
+    if actual ≢ expected {
+        panic "wasmtime §(§): expected `§`, got `§`"(func_name, fn_args.join(", "), expected, actual)
+    }
+}
+
+fn expect_trap(string wasm_path, string func_name, list<string> fn_args) → void {
+    let CmdResult res ← invoke_wasm(wasm_path, func_name, fn_args)
+
+    if res.status ≡ 0 {
+        panic "wasmtime §(§): expected trap, but returned `§`"(func_name, fn_args.join(", "), res.stdout.trim())
+    }
+}
+
+fn log_ok(string msg) → void {
+    console.write_line("ok   §"(msg)) ⊥ pass
+}
+
+fn scalar_suite_lir() → string {
+    return «(lir (schema 1) (name "scalar_suite")↵  (entries↵    (entry export "i64_add" fn0)↵    (entry export "i64_slt" fn1)↵    (entry export "i64_ult" fn2)↵    (entry export "i64_ashr" fn3)↵    (entry export "i64_lshr" fn4)↵    (entry export "sdiv64" fn5)↵    (entry export "srem64" fn6)↵    (entry export "sdiv32" fn7)↵    (entry export "srem32" fn8)↵    (entry export "add_i8" fn9)↵    (entry export "slt_i8" fn10)↵    (entry export "ult_i8" fn11)↵    (entry export "sext_i8_i64" fn12)↵    (entry export "zext_i8_i64" fn13)↵    (entry export "trunc_i64_i16" fn14)↵    (entry export "sext_i16_i32" fn15)↵    (entry export "pick" fn16)↵    (entry export "safe_div" fn17)↵    (entry export "swap_n" fn18)↵    (entry export "gcd" fn19)↵    (entry export "irred" fn20))↵  (functions↵    (fn fn0 "i64_add" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (int add v0 v1))↵        (ret v2)))↵    (fn fn1 "i64_slt" (sig (cc fast) (params i64 i64) (rets i8))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i8)) (cmp slt v0 v1))↵        (ret v2)))↵    (fn fn2 "i64_ult" (sig (cc fast) (params i64 i64) (rets i8))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i8)) (cmp ult v0 v1))↵        (ret v2)))↵    (fn fn3 "i64_ashr" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (bit ashr v0 v1))↵        (ret v2)))↵    (fn fn4 "i64_lshr" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (bit lshr v0 v1))↵        (ret v2)))↵    (fn fn5 "sdiv64" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (int sdiv.floor v0 v1))↵        (ret v2)))↵    (fn fn6 "srem64" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (int srem.floor v0 v1))↵        (ret v2)))↵    (fn fn7 "sdiv32" (sig (cc fast) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32))↵        (inst (res (v2 i32)) (int sdiv.floor v0 v1))↵        (ret v2)))↵    (fn fn8 "srem32" (sig (cc fast) (params i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32))↵        (inst (res (v2 i32)) (int srem.floor v0 v1))↵        (ret v2)))↵    (fn fn9 "add_i8" (sig (cc fast) (params i8 i8) (rets i8))↵      (block bb0 (params (v0 i8) (v1 i8))↵        (inst (res (v2 i8)) (int add v0 v1))↵        (ret v2)))↵    (fn fn10 "slt_i8" (sig (cc fast) (params i8 i8) (rets i8))↵      (block bb0 (params (v0 i8) (v1 i8))↵        (inst (res (v2 i8)) (cmp slt v0 v1))↵        (ret v2)))↵    (fn fn11 "ult_i8" (sig (cc fast) (params i8 i8) (rets i8))↵      (block bb0 (params (v0 i8) (v1 i8))↵        (inst (res (v2 i8)) (cmp ult v0 v1))↵        (ret v2)))↵    (fn fn12 "sext_i8_i64" (sig (cc fast) (params i8) (rets i64))↵      (block bb0 (params (v0 i8))↵        (inst (res (v1 i64)) (convert sext v0 i64))↵        (ret v1)))↵    (fn fn13 "zext_i8_i64" (sig (cc fast) (params i8) (rets i64))↵      (block bb0 (params (v0 i8))↵        (inst (res (v1 i64)) (convert zext v0 i64))↵        (ret v1)))↵    (fn fn14 "trunc_i64_i16" (sig (cc fast) (params i64) (rets i16))↵      (block bb0 (params (v0 i64))↵        (inst (res (v1 i16)) (convert trunc v0 i16))↵        (ret v1)))↵    (fn fn15 "sext_i16_i32" (sig (cc fast) (params i16) (rets i32))↵      (block bb0 (params (v0 i16))↵        (inst (res (v1 i32)) (convert sext v0 i32))↵        (ret v1)))↵    (fn fn16 "pick" (sig (cc fast) (params i8 i64) (rets i64))↵      (block bb0 (params (v0 i8) (v1 i64))↵        (br v0 (bb1) (bb2)))↵      (block bb1↵        (inst (res (v2 i64)) (const (i64 +100)))↵        (inst (res (v3 i64)) (int add v2 v1))↵        (jmp (bb3 v3)))↵      (block bb2↵        (inst (res (v4 i64)) (const (i64 +42)))↵        (jmp (bb3 v4)))↵      (block bb3 (params (v5 i64))↵        (ret v5)))↵    (fn fn17 "safe_div" (sig (cc fast) (params i8 i64) (rets i64))↵      (block bb0 (params (v0 i8) (v1 i64))↵        (br v0 (bb1) (bb2)))↵      (block bb1↵        (inst (res (v2 i64)) (const (i64 +100)))↵        (inst (res (v3 i64)) (int sdiv.floor v2 v1))↵        (jmp (bb3 v3)))↵      (block bb2↵        (inst (res (v4 i64)) (const (i64 +42)))↵        (jmp (bb3 v4)))↵      (block bb3 (params (v5 i64))↵        (ret v5)))↵    (fn fn18 "swap_n" (sig (cc fast) (params i64 i64 i32) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64) (v2 i32))↵        (jmp (bb1 v0 v1 v2)))↵      (block bb1 (params (v3 i64) (v4 i64) (v5 i32))↵        (inst (res (v6 i32)) (const (i32 +0)))↵        (inst (res (v7 i8)) (cmp sgt v5 v6))↵        (br v7 (bb2) (bb3)))↵      (block bb2↵        (inst (res (v8 i32)) (const (i32 +1)))↵        (inst (res (v9 i32)) (int sub v5 v8))↵        (jmp (bb1 v4 v3 v9)))↵      (block bb3↵        (ret v3)))↵    (fn fn19 "gcd" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (jmp (bb1 v0 v1)))↵      (block bb1 (params (v2 i64) (v3 i64))↵        (inst (res (v4 i64)) (const (i64 +0)))↵        (inst (res (v5 i8)) (cmp ne v3 v4))↵        (br v5 (bb2) (bb3)))↵      (block bb2↵        (inst (res (v6 i64)) (int srem.floor v2 v3))↵        (jmp (bb1 v3 v6)))↵      (block bb3↵        (ret v2)))↵    (fn fn20 "irred" (sig (cc fast) (params i8 i32 i32) (rets i32))↵      (block bb0 (params (v0 i8) (v1 i32) (v2 i32))↵        (br v0 (bb1 v1 v2) (bb2 v1 v2)))↵      (block bb1 (params (v5 i32) (v6 i32))↵        (inst (res (v10 i32)) (const (i32 +1)))↵        (inst (res (v11 i32)) (int sub v5 v10))↵        (inst (res (v12 i32)) (int add v6 v10))↵        (inst (res (v13 i32)) (const (i32 +0)))↵        (inst (res (v14 i8)) (cmp sgt v11 v13))↵        (br v14 (bb2 v11 v12) (bb3 v12)))↵      (block bb2 (params (v7 i32) (v8 i32))↵        (inst (res (v20 i32)) (const (i32 +1)))↵        (inst (res (v21 i32)) (int sub v7 v20))↵        (inst (res (v22 i32)) (const (i32 +10)))↵        (inst (res (v23 i32)) (int add v8 v22))↵        (inst (res (v24 i32)) (const (i32 +0)))↵        (inst (res (v25 i8)) (cmp sgt v21 v24))↵        (br v25 (bb1 v21 v23) (bb3 v23)))↵      (block bb3 (params (v30 i32))↵        (ret v30)))))»
+}
+
+fn real_faber_source() → string {
+    return «+++ toml↵locale = "en"↵↵+++ faber↵@ public↵fn add32(wrapping<i32> a, wrapping<i32> b) → wrapping<i32> {↵    return a + b↵}↵↵@ public↵fn choose64(bool cond, wrapping<i64> x, wrapping<i64> y) → wrapping<i64> {↵    if cond {↵        return x + 10↵    }↵↵    return y - 3↵}↵↵@ public↵fn sum_to(wrapping<i64> n) → wrapping<i64> {↵    mut wrapping<i64> acc ← 0↵    mut wrapping<i64> i ← 1↵↵    for ∞ while i ≼ n {↵        acc ← acc + i↵        i ← i + 1↵    }↵↵    return acc↵}↵»
+}
+
+fn float_refusal_lir() → string {
+    return «(lir (schema 1) (name "float_refuse")↵  (entries (entry export "fadd" fn0))↵  (functions↵    (fn fn0 "fadd" (sig (cc fast) (params f64 f64) (rets f64))↵      (block bb0 (params (v0 f64) (v1 f64))↵        (inst (res (v2 f64)) (float add v0 v1))↵        (ret v2)))))»
+}
+
+fn check_scalar_suite(string wasm_basic, string wasm_none) → void {
+    let string wat_basic ← validate_and_print_wat(wasm_basic, "scalar_suite basic")
+    let string ? ← validate_and_print_wat(wasm_none, "scalar_suite none")
+
+    if ¬ wat_basic.contains("select") or ¬ wat_basic.contains("loop") or ¬ wat_basic.contains("br_table") {
+        panic "expected scalar_suite basic WAT to contain select, loop, and br_table"
+    }
+
+    # 1. i64 high-bit arithmetic, comparisons, and shifts
+    expect_invoke(wasm_basic, "i64_add", ["-1", "1"], "0")
+    expect_invoke(wasm_basic, "i64_add", ["9223372036854775807", "1"], "-9223372036854775808")
+    expect_invoke(wasm_basic, "i64_slt", ["-1", "1"], "1")
+    expect_invoke(wasm_basic, "i64_ult", ["-1", "1"], "0")
+    expect_invoke(wasm_basic, "i64_ashr", ["-8", "1"], "-4")
+    expect_invoke(wasm_basic, "i64_lshr", ["-1", "63"], "1")
+    log_ok("i64 high-bit arithmetic, comparisons, and shifts")
+
+    # 2. Floored sdiv.floor/srem.floor across all 4 quadrants + div-by-zero trap
+    expect_invoke(wasm_basic, "sdiv64", ["7", "2"], "3")
+    expect_invoke(wasm_basic, "srem64", ["7", "2"], "1")
+    expect_invoke(wasm_basic, "sdiv64", ["-7", "2"], "-4")
+    expect_invoke(wasm_basic, "srem64", ["-7", "2"], "1")
+    expect_invoke(wasm_basic, "sdiv64", ["7", "-2"], "-4")
+    expect_invoke(wasm_basic, "srem64", ["7", "-2"], "-1")
+    expect_invoke(wasm_basic, "sdiv64", ["-7", "-2"], "3")
+    expect_invoke(wasm_basic, "srem64", ["-7", "-2"], "-1")
+    expect_invoke(wasm_basic, "sdiv64", ["-8", "2"], "-4")
+    expect_invoke(wasm_basic, "srem64", ["-8", "2"], "0")
+    expect_invoke(wasm_basic, "sdiv32", ["-7", "2"], "-4")
+    expect_invoke(wasm_basic, "srem32", ["-7", "2"], "1")
+    expect_invoke(wasm_basic, "sdiv32", ["7", "-2"], "-4")
+    expect_invoke(wasm_basic, "srem32", ["7", "-2"], "-1")
+    expect_trap(wasm_basic, "sdiv64", ["10", "0"])
+    log_ok("floored sdiv.floor/srem.floor across all 4 quadrants + div-by-zero trap")
+
+    # 3. Narrow i8/i16 arithmetic, comparisons, and sext/zext/trunc conversions
+    expect_invoke(wasm_basic, "add_i8", ["200", "100"], "44")
+    expect_invoke(wasm_basic, "slt_i8", ["255", "1"], "1")
+    expect_invoke(wasm_basic, "ult_i8", ["255", "1"], "0")
+    expect_invoke(wasm_basic, "sext_i8_i64", ["255"], "-1")
+    expect_invoke(wasm_basic, "zext_i8_i64", ["255"], "255")
+    expect_invoke(wasm_basic, "trunc_i64_i16", ["65540"], "4")
+    expect_invoke(wasm_basic, "sext_i16_i32", ["65535"], "-1")
+    log_ok("narrow i8/i16 arithmetic, comparisons, and sext/zext/trunc conversions")
+
+    # 4 & 5. Pure diamond (select) and trapping-arm diamond (--opt basic vs --opt none)
+    expect_invoke(wasm_basic, "pick", ["1", "5"], "105")
+    expect_invoke(wasm_basic, "pick", ["0", "5"], "42")
+    expect_invoke(wasm_none, "pick", ["1", "5"], "105")
+    expect_invoke(wasm_none, "pick", ["0", "5"], "42")
+    log_ok("pure diamond folds to Wasm select under --opt basic and matches --opt none")
+    expect_invoke(wasm_basic, "safe_div", ["0", "0"], "42")
+    expect_invoke(wasm_basic, "safe_div", ["1", "4"], "25")
+    expect_trap(wasm_basic, "safe_div", ["1", "0"])
+    expect_invoke(wasm_none, "safe_div", ["0", "0"], "42")
+    expect_invoke(wasm_none, "safe_div", ["1", "4"], "25")
+    expect_trap(wasm_none, "safe_div", ["1", "0"])
+    log_ok("trapping-arm diamond preserves dead-arm non-execution across --opt basic and --opt none")
+
+    # 6, 7 & 8. Swapped block args, GCD loop backedge, and irreducible multi-entry loop
+    expect_invoke(wasm_basic, "swap_n", ["11", "99", "0"], "11")
+    expect_invoke(wasm_basic, "swap_n", ["11", "99", "1"], "99")
+    expect_invoke(wasm_basic, "swap_n", ["11", "99", "2"], "11")
+    expect_invoke(wasm_basic, "swap_n", ["11", "99", "5"], "99")
+    log_ok("cycle-safe swapped block arguments across loop backedge")
+    expect_invoke(wasm_basic, "gcd", ["48", "18"], "6")
+    expect_invoke(wasm_basic, "gcd", ["1071", "462"], "21")
+    expect_invoke(wasm_basic, "gcd", ["17", "13"], "1")
+    log_ok("loop backedge Euclidean GCD with srem.floor")
+    expect_invoke(wasm_basic, "irred", ["1", "3", "0"], "12")
+    expect_invoke(wasm_basic, "irred", ["0", "3", "0"], "21")
+    log_ok("irreducible multi-entry loop compiles through loop+br_table and executes both heads")
+}
+
+fn check_real_faber(string wasm_real) → void {
+    let string ? ← validate_and_print_wat(wasm_real, "real_faber")
+    expect_invoke(wasm_real, "add32", ["20", "22"], "42")
+    expect_invoke(wasm_real, "choose64", ["1", "5", "9"], "15")
+    expect_invoke(wasm_real, "choose64", ["0", "5", "9"], "6")
+    expect_invoke(wasm_real, "sum_to", ["100"], "5050")
+    log_ok("real Faber source (add32, choose64, sum_to) via faber emit -t lir -> wasm32 -> wasmtime")
+}
+
+fn check_refusal_result(CmdResult res) → void {
+    if res.status ≢ 65 {
+        panic "expected refusal exit 65 on float LIR, got §\nstderr:\n§"(res.status, res.stderr)
+    }
+
+    if ¬ res.stdout.is_empty() {
+        panic "expected zero stdout bytes on refusal, got: §"(res.stdout)
+    }
+
+    if ¬ res.stderr.contains(«"target":"wasm32"») or ¬ res.stderr.contains(«"category":"unsupported"») {
+        panic "expected structured wasm32 refusal JSON on stderr, got:\n§"(res.stderr)
+    }
+
+    log_ok("fail-closed refusal on unsupported float LIR (exit 65, 0 stdout bytes, JSON refusal)")
+}
+
+fn parse_verify_args(list<string> args) → RunConfig {
+    mut RunConfig cfg ← RunConfig {}
+    mut signed i ← 0
+
+    for ∞ while i ≺ args.length() {
+        let string arg ← args[i]
+
+        if arg ≡ "--faber" and i + 1 ≺ args.length() {
+            cfg.faber_bin ← args[i + 1]
+            i ← i + 2
+        }
+        elif arg ≡ "--emit-faber" and i + 1 ≺ args.length() {
+            cfg.emit_faber_bin ← args[i + 1]
+            i ← i + 2
+        }
+        elif arg ≡ "--library-home" and i + 1 ≺ args.length() {
+            cfg.library_home ← args[i + 1]
+            i ← i + 2
+        }
+        elif arg ≡ "--embedded" {
+            cfg.library_home ← ""
+            i ↑
+        }
+        else {
+            i ↑
+        }
+    }
+
+    return cfg
+}
+
+main {
+    mut RunConfig cfg ← parse_verify_args(process.argv())
+    cfg.work_dir ← make_work_dir()
+    let string scalar_lir_path ← fs.join([cfg.work_dir, "scalar_suite.lir"])
+    let string real_fab_path ← fs.join([cfg.work_dir, "real_scalar.fab"])
+    let string real_lir_path ← fs.join([cfg.work_dir, "real_scalar.lir"])
+    let string refuse_lir_path ← fs.join([cfg.work_dir, "float_refuse.lir"])
+    let string wasm_basic ← fs.join([cfg.work_dir, "scalar_basic.wasm"])
+    let string wasm_none ← fs.join([cfg.work_dir, "scalar_none.wasm"])
+    let string wasm_real ← fs.join([cfg.work_dir, "real_scalar.wasm"])
+    write_text(scalar_lir_path, scalar_suite_lir())
+    write_text(real_fab_path, real_faber_source())
+    write_text(refuse_lir_path, float_refusal_lir())
+    let CmdResult emit_lir ← run_cmd([cfg.emit_faber_bin, "emit", "--target", "lir", real_fab_path])
+    require_ok(emit_lir, "faber emit --target lir")
+    write_text(real_lir_path, emit_lir.stdout)
+
+    # Fan out all 4 emitter invocations concurrently (1x cold-start wall clock instead of 11x).
+    let process.Subprocess p_basic ← spawn_cmd(emitter_cmd(cfg, ["emit", "--opt", "basic", "-o", wasm_basic, scalar_lir_path]))
+    let process.Subprocess p_none ← spawn_cmd(emitter_cmd(cfg, ["emit", "--opt", "none", "-o", wasm_none, scalar_lir_path]))
+    let process.Subprocess p_real ← spawn_cmd(emitter_cmd(cfg, ["emit", "--opt", "basic", "-o", wasm_real, real_lir_path]))
+    let CmdResult refuse_res ← run_cmd(emitter_cmd(cfg, ["emit", refuse_lir_path]))
+    wait_ok(p_basic, "emit scalar_suite --opt basic")
+    wait_ok(p_none, "emit scalar_suite --opt none")
+    wait_ok(p_real, "emit real_faber --opt basic")
+    check_scalar_suite(wasm_basic, wasm_none)
+    check_real_faber(wasm_real)
+    check_refusal_result(refuse_res)
+    fs.remove_tree(cfg.work_dir) ⊥ pass
+    console.write_line("all 10 wasm32 end-to-end verification suites passed") ⊥ pass
+}

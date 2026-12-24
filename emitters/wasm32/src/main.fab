@@ -7,28 +7,87 @@ locale = "en"
 \texttt{emitters/wasm32/src/main.fab} is the external plugin CLI entry point
 for the greenfield \texttt{wasm32} ISA-family emitter
 (\texttt{faber-emit-wasm32}). It implements the standard \texttt{capabilities}
-and \texttt{emit} plugin verbs over canonical \texttt{+++ sexp lir} input and
-writes packed WebAssembly 1.0 binary modules via \texttt{./binary}.
+and \texttt{emit} plugin verbs over canonical \texttt{+++ sexp lir} input,
+compiling through \texttt{./pipeline} (\texttt{norma:isa/lower},
+\texttt{norma:isa/effects}, \texttt{norma:isa/legalize},
+\texttt{norma:isa/stack\_plan}, \texttt{norma:isa/stack\_validate}, and
+\texttt{./encode}) into packed WebAssembly 1.0 binary modules.
+
+\subsection*{CLI Surface and Failure Behavior}
+\begin{itemize}
+  \item \texttt{capabilities}: prints the protocol-v1 JSON descriptor
+        advertising \texttt{target = "wasm32"}, \texttt{output\_extension = "wasm"},
+        and LIR schema 1 scalar features.
+  \item \texttt{emit [--opt <none|basic>] [-o|--output <path>] [path|-]}: reads
+        a LIR document from \texttt{path} or stdin, runs the verified
+        \texttt{norma:isa} pipeline (\texttt{--opt basic} enables
+        \texttt{norma:isa/effects} diamond if-conversion to Wasm
+        \texttt{select}; \texttt{--opt none} preserves branch diamonds), and
+        writes packed \texttt{.wasm} bytes to \texttt{output} or stdout.
+  \item \textbf{Fail-closed refusals:} invalid or unsupported inputs emit a
+        structured refusal JSON record via \texttt{norma:emitter/protocol} and
+        exit with \texttt{EXIT\_REFUSAL} without writing partial bytes.
+\end{itemize}
 
 \subsection*{Known Gaps and Scope Limits}
 \begin{itemize}
-  \item \textbf{Stage 4a scaffold:} this initial entry point wires the plugin
-        protocol handshake and emits a valid minimal WebAssembly module from
-        \texttt{./binary}; full \texttt{norma:isa} stack-plan lowering and
-        instruction encoding connect in follow-up slice \texttt{\#1929}.
+  \item \textbf{Host-free scalar slice (\texttt{\#1929}):} modules requiring
+        linear memory, static data, runtime imports, floats, or calls fail
+        closed until \texttt{\#1706}--\texttt{\#1709} wire those contracts.
 \end{itemize}
 
 +++ faber
-# Greenfield wasm32 external emitter plugin entry point (scaffold + binary writer).
+# Greenfield wasm32 external emitter plugin over norma:isa and +++ sexp lir.
 import from "norma:console"
 import from "norma:emitter/cli"
 import from "norma:emitter/protocol"
 import from "norma:fs"
 import from "norma:process"
-import from "./binary"
+import from "./pipeline"
+
+class EmitArgs {
+    mut string input_path = ""
+    mut string output_path = ""
+    mut bool enable_select_opt = true
+}
 
 fn capabilities_json() → string {
     return «{↵  "protocol_version": 1,↵  "target": "wasm32",↵  "description": "Pure-Faber wasm32 emitter plugin over norma:isa and +++ sexp lir",↵  "output_extension": "wasm",↵  "supports_package": false,↵  "supports_rational": false,↵  "supports_build": false,↵  "supports_run": false,↵  "input_tiers": [↵    {↵      "tier": "lir",↵      "schema_version": 1,↵      "formats": [1],↵      "features": [↵        "int-64-v1",↵        "int-div-v1",↵        "multi-return-v1"↵      ]↵    }↵  ]↵}»
+}
+
+fn read_all_stdin() → string {
+    mut list<string> lines ← empty
+
+    for ∞ {
+        let string ∪ none next ← console.read_line()
+
+        if next ⊨ none then break
+
+        lines.append("§\n"(next))
+    }
+
+    return lines.join("")
+}
+
+fn write_refusal(string category, string code, string item, string message) → void {
+    let protocol.Refusal r ← protocol.Refusal { category ← category, code ← code, target ← "wasm32", item ← item, message ← message }
+    let string line ← protocol.refusal_json(r) ⊥ message
+    console.warn_line(line) ⊥ pass
+}
+
+fn read_input(string path) → string {
+    if path.is_empty() or path ≡ "-" {
+        return read_all_stdin()
+    }
+
+    do {
+        return fs.read_file<string>(path)
+    }
+    catch err {
+        let _ ? ← err
+        write_refusal("io", "wasm32_io_error", "io", "failed to read §"(path))
+        process.exit_process(protocol.EXIT_NO_INPUT)
+    }
 }
 
 fn write_output(string output_path, list<b8> bytes) → void {
@@ -51,6 +110,55 @@ fn write_output(string output_path, list<b8> bytes) → void {
         let _ ? ← err
         process.exit_process(protocol.EXIT_CANT_CREATE)
     }
+}
+
+fn parse_opt_flag(string value) → bool ⇥ string {
+    if value ≡ "none" then return false
+
+    if value ≡ "basic" then return true
+
+    throw "`--opt` expects `none` or `basic`, got `§`"(value)
+}
+
+fn parse_one_emit_arg(list<string> args, signed i, mut EmitArgs out) → signed ⇥ string {
+    let string arg ← args[i]
+
+    if arg ∈ ["-o", "--output"] {
+        require i + 1 ≺ args.length() throw "`§` requires a path"(arg)
+        out.output_path ← args[i + 1]
+        return i + 2
+    }
+
+    if arg.starts_with("--output=") {
+        out.output_path ← arg.slice(9, arg.length()) ⊥ ""
+        return i + 1
+    }
+
+    if arg ≡ "--opt" {
+        require i + 1 ≺ args.length() throw "`--opt` requires `none` or `basic`"
+        out.enable_select_opt ← parse_opt_flag(args[i + 1])
+        return i + 2
+    }
+
+    if arg.starts_with("--opt=") {
+        out.enable_select_opt ← parse_opt_flag(arg.slice(6, arg.length()) ⊥ "")
+        return i + 1
+    }
+
+    reject arg.starts_with("-") and arg ≢ "-" throw "unknown option `§`"(arg)
+    out.input_path ← arg
+    return i + 1
+}
+
+fn parse_emit_args(list<string> args) → EmitArgs ⇥ string {
+    mut EmitArgs out ← EmitArgs {}
+    mut signed i ← 1
+
+    for ∞ while i ≺ args.length() {
+        i ← parse_one_emit_arg(args, i, mut out)
+    }
+
+    return out
 }
 
 main {
@@ -80,32 +188,25 @@ main {
         process.exit_process(protocol.EXIT_USAGE)
     }
 
-    mut string output_path ← ""
-    mut signed i ← 1
-
-    for ∞ while i ≺ args.length() {
-        let string arg ← args[i]
-
-        if arg ∈ ["-o", "--output"] and i + 1 ≺ args.length() {
-            output_path ← args[i + 1]
-            i ← i + 2
-        }
-        elif arg.starts_with("--output=") {
-            output_path ← arg.slice(9, arg.length()) ⊥ ""
-            i ↑
-        }
-        else {
-            i ↑
-        }
-    }
+    mut EmitArgs opts ← EmitArgs {}
 
     do {
-        let list<b8> wasm ← binary.assemble_module(binary.empty_module())
-        write_output(output_path, wasm)
+        opts ← parse_emit_args(args)
+    }
+    catch msg {
+        write_refusal("usage", "wasm32_usage_error", "cli", msg)
+        process.exit_process(protocol.EXIT_USAGE)
+    }
+
+    let string input_doc ← read_input(opts.input_path)
+
+    do {
+        let pipeline.CompileResult res ← pipeline.compile_lir_sexp(input_doc, opts.enable_select_opt)
+        write_output(opts.output_path, res.wasm_bytes)
     }
     catch err {
-        console.warn_line(binary.format_binary_error(err))
-        process.exit_process(protocol.EXIT_SOFTWARE)
+        write_refusal("unsupported", "wasm32_§"(err.stage), err.stage, pipeline.format_pipeline_error(err))
+        process.exit_process(protocol.EXIT_REFUSAL)
     }
 
     process.exit_process(protocol.EXIT_OK)
