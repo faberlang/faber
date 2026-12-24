@@ -1848,6 +1848,57 @@ fn push_walk_item(mut list<signed> stack_node, mut list<bool> stack_is_block, si
     return top + 1
 }
 
+fn push_block_walk_items(Block nested, mut list<signed> stack_node, mut list<bool> stack_is_block, signed initial_top, signed max_nodes) → signed ⇥ envelope.HirError {
+    mut signed top ← initial_top
+
+    if nested.tail ≽ 0 {
+        top ← push_walk_item(mut stack_node, mut stack_is_block, top, nested.tail, false, max_nodes)
+    }
+
+    mut signed stmt_idx ← nested.statements.length()
+
+    for ∞ while stmt_idx ≻ 0 {
+        stmt_idx ↓
+        let Statement st ← nested.statements[stmt_idx]
+        mut signed ci ← st.nested_expressions.length()
+
+        for ∞ while ci ≻ 0 {
+            ci ↓
+
+            if ci ≺ st.nested_blocks.length() {
+                top ← push_walk_item(mut stack_node, mut stack_is_block, top, st.nested_blocks[ci], true, max_nodes)
+            }
+
+            top ← push_walk_item(mut stack_node, mut stack_is_block, top, st.nested_expressions[ci], false, max_nodes)
+        }
+
+        if st.expression ≽ 0 {
+            top ← push_walk_item(mut stack_node, mut stack_is_block, top, st.expression, false, max_nodes)
+        }
+    }
+
+    return top
+}
+
+fn push_expression_walk_items(Expression current, mut list<signed> stack_node, mut list<bool> stack_is_block, signed initial_top, signed max_nodes) → signed ⇥ envelope.HirError {
+    mut signed top ← initial_top
+    mut signed bidx ← current.blocks.length()
+
+    for ∞ while bidx ≻ 0 {
+        bidx ↓
+        top ← push_walk_item(mut stack_node, mut stack_is_block, top, current.blocks[bidx], true, max_nodes)
+    }
+
+    mut signed index ← current.children.length()
+
+    for ∞ while index ≻ 0 {
+        index ↓
+        top ← push_walk_item(mut stack_node, mut stack_is_block, top, current.children[index], false, max_nodes)
+    }
+
+    return top
+}
+
 fn walk_items(types.Tables tables, list<signed> init_nodes, list<bool> init_blocks, signed max_nodes) → list<Expression> ⇥ envelope.HirError {
     if max_nodes ≺ 0 then throw variant LimitExceeded { reason = "negative expression budget" }
 
@@ -1875,44 +1926,14 @@ fn walk_items(types.Tables tables, list<signed> init_nodes, list<bool> init_bloc
             block_steps ↑
             let Block nested ← decode_block(tables, node)
 
-            if nested.tail ≽ 0 then top ← push_walk_item(mut stack_node, mut stack_is_block, top, nested.tail, false, max_nodes)
-
-            mut signed stmt_idx ← nested.statements.length()
-
-            for ∞ while stmt_idx ≻ 0 {
-                stmt_idx ↓
-                let Statement st ← nested.statements[stmt_idx]
-                mut signed ci ← st.nested_expressions.length()
-
-                for ∞ while ci ≻ 0 {
-                    ci ↓
-
-                    if ci ≺ st.nested_blocks.length() then top ← push_walk_item(mut stack_node, mut stack_is_block, top, st.nested_blocks[ci], true, max_nodes)
-
-                    top ← push_walk_item(mut stack_node, mut stack_is_block, top, st.nested_expressions[ci], false, max_nodes)
-                }
-
-                if st.expression ≽ 0 then top ← push_walk_item(mut stack_node, mut stack_is_block, top, st.expression, false, max_nodes)
-            }
+            top ← push_block_walk_items(nested, mut stack_node, mut stack_is_block, top, max_nodes)
         }
         else {
             if result.length() ≽ max_nodes then throw variant LimitExceeded { reason = "expression budget exceeded" }
 
             let Expression current ← decode_expression(tables, node)
             result.append(current)
-            mut signed bidx ← current.blocks.length()
-
-            for ∞ while bidx ≻ 0 {
-                bidx ↓
-                top ← push_walk_item(mut stack_node, mut stack_is_block, top, current.blocks[bidx], true, max_nodes)
-            }
-
-            mut signed index ← current.children.length()
-
-            for ∞ while index ≻ 0 {
-                index ↓
-                top ← push_walk_item(mut stack_node, mut stack_is_block, top, current.children[index], false, max_nodes)
-            }
+            top ← push_expression_walk_items(current, mut stack_node, mut stack_is_block, top, max_nodes)
         }
     }
 
