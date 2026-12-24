@@ -1356,6 +1356,11 @@ fn module_tests(string fixture, envelope.Limits budget) → void ⇥ envelope.Hi
     assert module_outcome(source.replace("(type-params)", generic.replace("type any " + "#nil", "policy any (policy (bad \"x\"))")), budget) ≡ "malformed"
     let string domain ← «(type-params (type-param (def user 4) (span 0 0) (generic-param "x" policy any » + "#nil" + « (domain listed "x")) (members "x")))»
     assert module_outcome(source.replace("(type-params)", domain), budget) ≡ "ok"
+    assert module_outcome(source.replace("(type-params)", domain.replace("domain listed", "domain bogus")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", domain.replace("(members \"x\")", "(bogus \"x\")")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", domain.replace("policy any", "type any")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", domain.replace("(domain listed \"x\")", "#nil")), budget) ≡ "malformed"
+    assert module_outcome(source.replace("(type-params)", domain.replace("(members \"x\")", "#nil")), budget) ≡ "malformed"
     assert module_outcome(source.replace("(type-params)", domain.replace("(members \"x\")", "(members \"f\")")), budget) ≡ "malformed"
     assert module_outcome(source.replace("(type-params)", domain.replace("(domain listed \"x\")", "(domain listed \"missing\")")), budget) ≡ "reference"
     assert module_outcome(source.replace("(type-params)", domain.replace("(members \"x\")", "(members)")), budget) ≡ "malformed"

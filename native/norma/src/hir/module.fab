@@ -1021,6 +1021,182 @@ fn decode_contract_ref(types.Tables tables, signed contract) → ContractRef ⇥
     return ContractRef { contract = def, args = args }
 }
 
+class GenericConstraint {
+    let string kind
+    let list<envelope.TypeId> one_of
+    let list<ContractRef> implements
+}
+
+class GenericDefault {
+    let string kind
+    let signed node
+}
+
+class GenericDomain {
+    let string kind
+    let signed name_index
+    let list<envelope.SymbolId> members
+}
+
+fn generic_constraint_list(types.Tables tables, signed constraint, string constraint_tag, signed count, mut list<envelope.TypeId> one_of, mut list<ContractRef> implements) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.OwnerId owner ← tables.artifact.owner
+
+    if constraint_tag ≡ "one-of" {
+        for range 1 ‥ count let j {
+            one_of.append(envelope.TypeId { owner = owner, index = type_index(tables, child(tree, constraint, j)) })
+        }
+    }
+    elif constraint_tag ≡ "implements" {
+        for range 1 ‥ count let j {
+            implements.append(decode_contract_ref(tables, child(tree, constraint, j)))
+        }
+    }
+    else {
+        throw variant Malformed { reason = "invalid generic constraint", node = constraint }
+    }
+}
+
+fn generic_constraint(types.Tables tables, signed descriptor) → GenericConstraint ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let signed constraint ← child(tree, descriptor, 3)
+    let sexp.SexpNode constraint_node ← tree.nodes[constraint]
+    mut string constraint_kind ← ""
+    mut list<envelope.TypeId> one_of ← []
+    mut list<ContractRef> implements ← []
+
+    match constraint_node {
+        case Symbol let value {
+            if value ≢ "any" and value ≢ "float" and value ≢ "signed" and value ≢ "unsigned" and value ≢ "bits" and value ≢ "word" and value ≢ "page" and value ≢ "decimal" then throw variant Malformed { reason = "invalid generic constraint", node = constraint }
+
+            constraint_kind ← value
+        }
+        case List let first, count {
+            let string constraint_tag ← tag(tree, child(tree, constraint, 0))
+            constraint_kind ← constraint_tag
+
+            generic_constraint_list(tables, constraint, constraint_tag, count, mut one_of, mut implements)
+        }
+        case _ then throw variant Malformed { reason = "invalid generic constraint", node = constraint }
+    }
+
+    return GenericConstraint { kind = constraint_kind, one_of = one_of, implements = implements }
+}
+
+fn generic_policy_argument(types.Tables tables, signed value) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let string policy_tag ← tag(tree, child(tree, value, 0))
+
+    if policy_tag ≢ "policy" and policy_tag ≢ "param" and policy_tag ≢ "infer" then throw variant Malformed { reason = "invalid policy argument", node = value }
+
+    shape(tree, value, policy_tag, 2)
+
+    if policy_tag ≡ "infer" {
+        unsigned_integer(tree, child(tree, value, 1))
+    }
+    else {
+        symbol_id(tables, child(tree, value, 1))
+    }
+}
+
+fn generic_default_value(types.Tables tables, signed value, string default_tag) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+
+    if default_tag ≡ "type" {
+        type_index(tables, value)
+    }
+    elif default_tag ≡ "policy-name" {
+        symbol_id(tables, value)
+    }
+    elif default_tag ≡ "size" {
+        unsigned_integer(tree, value)
+    }
+    else {
+        generic_policy_argument(tables, value)
+    }
+}
+
+fn generic_default(types.Tables tables, signed descriptor, string sort) → GenericDefault ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let signed default ← child(tree, descriptor, 4)
+    mut string default_kind ← ""
+    mut signed default_node ← -1
+
+    if ¬ nil(tree, default) {
+        let string default_tag ← tag(tree, child(tree, default, 0))
+
+        if (sort ≡ "type" and default_tag ≡ "type") or (sort ≡ "size" and default_tag ≡ "size") or (sort ≡ "policy" and (default_tag ≡ "policy" or default_tag ≡ "policy-name")) {
+            shape(tree, default, default_tag, 2)
+            let signed value ← child(tree, default, 1)
+            default_kind ← default_tag
+            default_node ← value
+
+            generic_default_value(tables, value, default_tag)
+        }
+        else {
+            throw variant Malformed { reason = "invalid generic default", node = default }
+        }
+    }
+
+    return GenericDefault { kind = default_kind, node = default_node }
+}
+
+fn generic_domain_members(types.Tables tables, signed semantic_domain, signed members, signed generic_param, signed count, mut list<envelope.SymbolId> domain_members) → void ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.OwnerId owner ← tables.artifact.owner
+
+    for range 1 ‥ count let j {
+        let signed left ← symbol_index(tables, child(tree, semantic_domain, j + 1))
+        let signed right ← symbol_index(tables, child(tree, members, j))
+
+        if left ≢ right then throw variant Malformed { reason = "parameter domain mismatch", node = generic_param }
+
+        domain_members.append(envelope.SymbolId { owner = owner, index = right })
+    }
+}
+
+fn generic_domain(types.Tables tables, signed descriptor, signed generic_param, string sort) → GenericDomain ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let signed semantic_domain ← child(tree, descriptor, 5)
+    let signed hir_domain ← child(tree, generic_param, 4)
+
+    if nil(tree, semantic_domain) ≢ nil(tree, hir_domain) then throw variant Malformed { reason = "parameter domain mismatch", node = generic_param }
+
+    mut string domain_kind ← ""
+    mut signed domain_name_index ← -1
+    mut list<envelope.SymbolId> domain_members ← []
+
+    if ¬ nil(tree, semantic_domain) {
+        if sort ≢ "policy" then throw variant Malformed { reason = "domain on non-policy parameter", node = descriptor }
+
+        shape(tree, semantic_domain, "domain", -1)
+        domain_kind ← tag(tree, child(tree, semantic_domain, 1))
+
+        if domain_kind ≢ "named" and domain_kind ≢ "listed" then throw variant Malformed { reason = "invalid policy domain", node = semantic_domain }
+
+        let string hir_kind ← tag(tree, child(tree, hir_domain, 0))
+        mut signed members ← hir_domain
+
+        if hir_kind ≡ "named" {
+            shape(tree, hir_domain, "named", 3)
+            domain_name_index ← symbol_index(tables, child(tree, hir_domain, 1))
+            members ← child(tree, hir_domain, 2)
+        }
+        elif hir_kind ≢ "members" {
+            throw variant Malformed { reason = "invalid parameter domain", node = hir_domain }
+        }
+
+        shape(tree, members, "members", -1)
+        let signed count ← arity(tree, members)
+
+        if arity(tree, semantic_domain) ≢ count + 1 then throw variant Malformed { reason = "parameter domain mismatch", node = generic_param }
+
+        generic_domain_members(tables, semantic_domain, members, generic_param, count, mut domain_members)
+    }
+
+    return GenericDomain { kind = domain_kind, name_index = domain_name_index, members = domain_members }
+}
+
 fn generic_parameters(types.Tables tables, signed generic, mut map<signed, bool> seen) → list<TypeParam> ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let bool folded ← tables.artifact.spans_folded
@@ -1042,126 +1218,11 @@ fn generic_parameters(types.Tables tables, signed generic, mut map<signed, bool>
 
         if sort ≢ "type" and sort ≢ "size" and sort ≢ "policy" then throw variant Malformed { reason = "invalid generic parameter sort", node = descriptor }
 
-        let signed constraint ← child(tree, descriptor, 3)
-        let sexp.SexpNode constraint_node ← tree.nodes[constraint]
-        mut string constraint_kind ← ""
-        mut list<envelope.TypeId> one_of ← []
-        mut list<ContractRef> implements ← []
+        let GenericConstraint constraint ← generic_constraint(tables, descriptor)
+        let GenericDefault default ← generic_default(tables, descriptor, sort)
+        let GenericDomain domain ← generic_domain(tables, descriptor, generic_param, sort)
 
-        match constraint_node {
-            case Symbol let value {
-                if value ≢ "any" and value ≢ "float" and value ≢ "signed" and value ≢ "unsigned" and value ≢ "bits" and value ≢ "word" and value ≢ "page" and value ≢ "decimal" then throw variant Malformed { reason = "invalid generic constraint", node = constraint }
-
-                constraint_kind ← value
-            }
-            case List let first, count {
-                let string constraint_tag ← tag(tree, child(tree, constraint, 0))
-                constraint_kind ← constraint_tag
-
-                if constraint_tag ≡ "one-of" {
-                    for range 1 ‥ count let j {
-                        one_of.append(envelope.TypeId { owner = owner, index = type_index(tables, child(tree, constraint, j)) })
-                    }
-                }
-                elif constraint_tag ≡ "implements" {
-                    for range 1 ‥ count let j {
-                        implements.append(decode_contract_ref(tables, child(tree, constraint, j)))
-                    }
-                }
-                else {
-                    throw variant Malformed { reason = "invalid generic constraint", node = constraint }
-                }
-            }
-            case _ then throw variant Malformed { reason = "invalid generic constraint", node = constraint }
-        }
-
-        let signed default ← child(tree, descriptor, 4)
-        mut string default_kind ← ""
-        mut signed default_node ← -1
-
-        if ¬ nil(tree, default) {
-            let string default_tag ← tag(tree, child(tree, default, 0))
-
-            if (sort ≡ "type" and default_tag ≡ "type") or (sort ≡ "size" and default_tag ≡ "size") or (sort ≡ "policy" and (default_tag ≡ "policy" or default_tag ≡ "policy-name")) {
-                shape(tree, default, default_tag, 2)
-                let signed value ← child(tree, default, 1)
-                default_kind ← default_tag
-                default_node ← value
-
-                if default_tag ≡ "type" {
-                    type_index(tables, value)
-                }
-                elif default_tag ≡ "policy-name" {
-                    symbol_id(tables, value)
-                }
-                elif default_tag ≡ "size" {
-                    unsigned_integer(tree, value)
-                }
-                else {
-                    let string policy_tag ← tag(tree, child(tree, value, 0))
-
-                    if policy_tag ≢ "policy" and policy_tag ≢ "param" and policy_tag ≢ "infer" then throw variant Malformed { reason = "invalid policy argument", node = value }
-
-                    shape(tree, value, policy_tag, 2)
-
-                    if policy_tag ≡ "infer" {
-                        unsigned_integer(tree, child(tree, value, 1))
-                    }
-                    else {
-                        symbol_id(tables, child(tree, value, 1))
-                    }
-                }
-            }
-            else {
-                throw variant Malformed { reason = "invalid generic default", node = default }
-            }
-        }
-
-        let signed semantic_domain ← child(tree, descriptor, 5)
-        let signed hir_domain ← child(tree, generic_param, 4)
-
-        if nil(tree, semantic_domain) ≢ nil(tree, hir_domain) then throw variant Malformed { reason = "parameter domain mismatch", node = generic_param }
-
-        mut string domain_kind ← ""
-        mut signed domain_name_index ← -1
-        mut list<envelope.SymbolId> domain_members ← []
-
-        if ¬ nil(tree, semantic_domain) {
-            if sort ≢ "policy" then throw variant Malformed { reason = "domain on non-policy parameter", node = descriptor }
-
-            shape(tree, semantic_domain, "domain", -1)
-            domain_kind ← tag(tree, child(tree, semantic_domain, 1))
-
-            if domain_kind ≢ "named" and domain_kind ≢ "listed" then throw variant Malformed { reason = "invalid policy domain", node = semantic_domain }
-
-            let string hir_kind ← tag(tree, child(tree, hir_domain, 0))
-            mut signed members ← hir_domain
-
-            if hir_kind ≡ "named" {
-                shape(tree, hir_domain, "named", 3)
-                domain_name_index ← symbol_index(tables, child(tree, hir_domain, 1))
-                members ← child(tree, hir_domain, 2)
-            }
-            elif hir_kind ≢ "members" {
-                throw variant Malformed { reason = "invalid parameter domain", node = hir_domain }
-            }
-
-            shape(tree, members, "members", -1)
-            let signed count ← arity(tree, members)
-
-            if arity(tree, semantic_domain) ≢ count + 1 then throw variant Malformed { reason = "parameter domain mismatch", node = generic_param }
-
-            for range 1 ‥ count let j {
-                let signed left ← symbol_index(tables, child(tree, semantic_domain, j + 1))
-                let signed right ← symbol_index(tables, child(tree, members, j))
-
-                if left ≢ right then throw variant Malformed { reason = "parameter domain mismatch", node = generic_param }
-
-                domain_members.append(envelope.SymbolId { owner = owner, index = right })
-            }
-        }
-
-        result.append(TypeParam { definition = def, span_node = tp_span, name = tp_name, sort = sort, constraint_kind = constraint_kind, one_of = one_of, implements = implements, default_kind = default_kind, default_node = default_node, domain_kind = domain_kind, domain_name_index = domain_name_index, domain_name = envelope.SymbolId { owner = owner, index = domain_name_index }, domain_members = domain_members })
+        result.append(TypeParam { definition = def, span_node = tp_span, name = tp_name, sort = sort, constraint_kind = constraint.kind, one_of = constraint.one_of, implements = constraint.implements, default_kind = default.kind, default_node = default.node, domain_kind = domain.kind, domain_name_index = domain.name_index, domain_name = envelope.SymbolId { owner = owner, index = domain.name_index }, domain_members = domain.members })
     }
 
     return result
