@@ -97,7 +97,7 @@ class FuncIndex {
 }
 
 class DomTree {
-    let map<signed, bool> reachable
+    let set<signed> reachable
     let map<signed, list<signed>> children
 }
 
@@ -153,7 +153,7 @@ fn check_id_nonneg(signed func_id, signed block_id, signed inst_id, ir.Origin or
     }
 }
 
-fn claim_unique_id(signed func_id, signed block_id, signed inst_id, ir.Origin orig, string kind, signed id, mut map<signed, bool> seen, mut list<VerifyError> errors) → void {
+fn claim_unique_id(signed func_id, signed block_id, signed inst_id, ir.Origin orig, string kind, signed id, mut set<signed> seen, mut list<VerifyError> errors) → void {
     check_id_nonneg(func_id, block_id, inst_id, orig, kind, id, mut errors)
 
     if seen.has(id) {
@@ -161,7 +161,7 @@ fn claim_unique_id(signed func_id, signed block_id, signed inst_id, ir.Origin or
         return
     }
 
-    seen[id] ← true
+    seen.add(id)
 }
 
 fn claim_val_def(signed func_id, signed block_id, signed inst_id, ir.Origin orig, signed val, ir.ScalarTy ty, mut map<signed, ir.ScalarTy> all_vals, mut list<VerifyError> errors) → void {
@@ -182,7 +182,7 @@ fn collect_func_params(ir.Func f, mut map<signed, ir.ScalarTy> all_vals, mut lis
     }
 }
 
-fn collect_block_insts(signed func_id, ir.Block b, mut map<signed, ir.ScalarTy> all_vals, mut map<signed, bool> seen_insts, mut list<VerifyError> errors) → void {
+fn collect_block_insts(signed func_id, ir.Block b, mut map<signed, ir.ScalarTy> all_vals, mut set<signed> seen_insts, mut list<VerifyError> errors) → void {
     for from b.insts let inst {
         check_id_nonneg(func_id, b.id, inst.id, inst.origin, "derived_step", inst.origin.derived_step, mut errors)
         claim_unique_id(func_id, b.id, inst.id, inst.origin, "inst", inst.id, mut seen_insts, mut errors)
@@ -190,7 +190,7 @@ fn collect_block_insts(signed func_id, ir.Block b, mut map<signed, ir.ScalarTy> 
     }
 }
 
-fn collect_block_edges(signed func_id, ir.Block b, mut map<signed, bool> seen_edges, mut list<VerifyError> errors) → void {
+fn collect_block_edges(signed func_id, ir.Block b, mut set<signed> seen_edges, mut list<VerifyError> errors) → void {
     check_id_nonneg(func_id, b.id, -1, b.term_origin, "derived_step", b.term_origin.derived_step, mut errors)
 
     for from ir.term_edges(b.term) let e {
@@ -215,9 +215,9 @@ fn index_func(ir.Func f, mut list<VerifyError> errors) → FuncIndex {
     mut map<signed, ir.ScalarTy> all_vals ← empty
     mut map<signed, list<ir.ScalarTy>> block_params ← empty
     mut map<signed, signed> first_idx ← empty
-    mut map<signed, bool> seen_blocks ← empty
-    mut map<signed, bool> seen_insts ← empty
-    mut map<signed, bool> seen_edges ← empty
+    mut set<signed> seen_blocks ← empty
+    mut set<signed> seen_insts ← empty
+    mut set<signed> seen_edges ← empty
     collect_func_params(f, mut all_vals, mut errors)
 
     for from f.blocks at [bi] let b {
@@ -266,11 +266,11 @@ fn build_cfg_edges(ir.Func f, map<signed, signed> first_idx, mut map<signed, lis
     }
 }
 
-fn dfs_postorder(signed entry, map<signed, list<signed>> succs, mut map<signed, bool> reachable) → list<signed> {
+fn dfs_postorder(signed entry, map<signed, list<signed>> succs, mut set<signed> reachable) → list<signed> {
     mut list<signed> post ← empty
     mut list<signed> stack_bid ← [entry]
     mut list<signed> stack_idx ← [0]
-    reachable[entry] ← true
+    reachable.add(entry)
 
     for ∞ while ¬ stack_bid.is_empty() {
         let signed top ← stack_bid.length() - 1
@@ -283,7 +283,7 @@ fn dfs_postorder(signed entry, map<signed, list<signed>> succs, mut map<signed, 
             let signed nx ← nexts_opt[idx]
 
             if ¬ reachable.has(nx) {
-                reachable[nx] ← true
+                reachable.add(nx)
                 stack_bid.append(nx)
                 stack_idx.append(0)
             }
@@ -299,8 +299,7 @@ fn dfs_postorder(signed entry, map<signed, list<signed>> succs, mut map<signed, 
 }
 
 fn reverse_to_rpo(list<signed> postorder, mut map<signed, signed> rpo_pos) → list<signed> {
-    mut list<signed> rpo ← copy postorder
-    rpo.reverse()
+    let list<signed> rpo ← postorder.invert()
 
     for from rpo at [pos] let bid {
         rpo_pos[bid] ← pos
@@ -392,14 +391,14 @@ fn compute_idoms(signed entry, list<signed> rpo, map<signed, list<signed>> preds
 
 fn build_dom_children(ir.Func f, signed entry, map<signed, signed> idom) → map<signed, list<signed>> {
     mut map<signed, list<signed>> children ← empty
-    mut map<signed, bool> seen ← empty
+    mut set<signed> seen ← empty
 
     for from f.blocks let b {
         if b.id ≡ entry or ¬ idom.has(b.id) or seen.has(b.id) {
             continue
         }
 
-        seen[b.id] ← true
+        seen.add(b.id)
         let signed parent ← idom.get(b.id) ⁇ (-1)
 
         if parent ≽ 0 {
@@ -420,7 +419,7 @@ fn build_dom_children(ir.Func f, signed entry, map<signed, signed> idom) → map
 }
 
 fn compute_dom_tree(ir.Func f, map<signed, signed> first_idx) → DomTree {
-    mut map<signed, bool> reachable ← empty
+    mut set<signed> reachable ← empty
 
     if ¬ first_idx.has(f.entry_block) then return DomTree { reachable ← reachable, children ← empty }
 
@@ -620,8 +619,11 @@ fn bind_val(signed val, ir.ScalarTy ty, mut map<signed, ir.ScalarTy> available, 
 
 fn undo_to(signed mark, mut map<signed, ir.ScalarTy> available, mut list<UndoEntry> undo_log) → void {
     for ∞ while undo_log.length() ≻ mark {
-        let UndoEntry entry ← copy undo_log[undo_log.length() - 1]
-        let _ ? ← undo_log.remove_last()
+        let UndoEntry ∪ none popped ← undo_log.remove_last()
+
+        if popped ⊨ none then break
+
+        let UndoEntry entry ← copy popped
 
         if entry.had_prev {
             available[entry.val] ← entry.prev_ty
@@ -646,10 +648,8 @@ fn check_block_body(ir.Func f, ir.Block b, FuncIndex idx, mut map<signed, ir.Sca
 }
 
 fn push_children(list<signed> kids, mut list<signed> work_bid, mut list<bool> work_enter) → void {
-    for reverse 0 ‥ kids.length() let i {
-        work_bid.append(kids[i])
-        work_enter.append(true)
-    }
+    work_bid.extend(kids.invert())
+    work_enter.extend(kids.map(fn (signed kid) ∴ true))
 }
 
 fn verify_reachable_dom(ir.Func f, FuncIndex idx, DomTree dom_tree, mut list<VerifyError> errors) → void {
@@ -674,8 +674,7 @@ fn verify_reachable_dom(ir.Func f, FuncIndex idx, DomTree dom_tree, mut list<Ver
         let _ ? ← work_enter.remove_last()
 
         if ¬ entering {
-            let signed mark ← frame_marks[frame_marks.length() - 1]
-            let _ ? ← frame_marks.remove_last()
+            let signed mark ← frame_marks.remove_last() ⁇ -1
             undo_to(mark, mut available, mut undo_log)
             continue
         }
@@ -748,8 +747,8 @@ fn verify_func(ir.Func f) → list<VerifyError> {
     return errors
 }
 
-fn validate_module_exports(ir.Module m, map<signed, bool> seen_funcs, mut list<VerifyError> errors) → void {
-    mut map<string, bool> seen_names ← empty
+fn validate_module_exports(ir.Module m, set<signed> seen_funcs, mut list<VerifyError> errors) → void {
+    mut set<string> seen_names ← empty
 
     for from m.exports let ex {
         let ir.Origin orig ← ir.origin(ex.func_id, -1, -1, 0)
@@ -758,7 +757,7 @@ fn validate_module_exports(ir.Module m, map<signed, bool> seen_funcs, mut list<V
             emit(mut errors, VerifyErrorKind.InvalidStructure, ex.func_id, -1, -1, orig, "duplicate export name `§`"(ex.name))
         }
         else {
-            seen_names[ex.name] ← true
+            seen_names.add(ex.name)
         }
 
         if ex.func_id ≺ 0 or ¬ seen_funcs.has(ex.func_id) {
@@ -770,7 +769,7 @@ fn validate_module_exports(ir.Module m, map<signed, bool> seen_funcs, mut list<V
 @ public
 fn verify_module(ir.Module m) → list<VerifyError> {
     mut list<VerifyError> errors ← empty
-    mut map<signed, bool> seen_funcs ← empty
+    mut set<signed> seen_funcs ← empty
 
     for from m.functions let f {
         let ir.Origin orig ← ir.origin(f.id, -1, -1, 0)
