@@ -803,6 +803,9 @@ pub(crate) mod clif_harness_test;
 mod console_pipeline_test;
 
 #[cfg(test)]
+mod artifact_reachability_test;
+
+#[cfg(test)]
 #[path = "mir_test.rs"]
 mod tests;
 

@@ -70,6 +70,7 @@ pub mod names;
 pub mod nodes;
 pub mod placement;
 pub mod rank2_reduction_readiness;
+pub mod reachability;
 pub mod resident_transpose;
 pub mod resident_view;
 pub mod result_use;
