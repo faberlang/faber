@@ -17,26 +17,6 @@ locale = "en"
 # block on the materialized response; recurring timers (`interval`) return a
 # pull-driven `Ticker` handle whose `next()` sleeps for `period_ms` and reads `now()`.
 
-# Why: Pad a single-digit field to two decimal characters for RFC3339 wire.
-@ private
-fn pad2(signed n) → string {
-    if n ≺ 10 then return "0§"(n ↦ string)
-
-    return n ↦ string
-}
-
-# Why: Pad a year (or similar) to four decimal digits on the wire.
-@ private
-fn pad4(signed n) → string {
-    mut string out ↤ n
-
-    for ∞ while out.length() ≺ 4 {
-        out ← "0§"(out)
-    }
-
-    return out
-}
-
 # Why: Slice a fixed wire substring and parse it as a civil integer field.
 @ private
 fn field(instant t, signed start, signed end) → signed {
@@ -49,7 +29,7 @@ fn field(instant t, signed start, signed end) → signed {
 # Why: Build canonical UTC RFC3339 wire from civil components (always ends with Z).
 @ private
 fn wire(signed year, signed month, signed day, signed hour, signed minute, signed second) → string {
-    return "§-§-§T§:§:§Z"(pad4(year), pad2(month), pad2(day), pad2(hour), pad2(minute), pad2(second))
+    return "§-§-§T§:§:§Z"(year ¶ "04d", month ¶ "02d", day ¶ "02d", hour ¶ "02d", minute ¶ "02d", second ¶ "02d")
 }
 
 # =========================================================================
