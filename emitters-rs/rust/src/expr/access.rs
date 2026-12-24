@@ -828,7 +828,7 @@ pub(super) fn field_is_shared(
         .is_some_and(|info| info.shared)
 }
 
-fn field_load_needs_clone(
+pub(super) fn field_load_needs_clone(
     emitter: &ExprEmitter<'_, '_>,
     object: &HirExpression,
     field: Symbol,

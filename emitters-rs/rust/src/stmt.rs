@@ -2589,7 +2589,12 @@ fn generate_local(
             );
             if !clone_init || !crate::expr::write_fixed_list_view_copy(&mut emitter, init)? {
                 emitter.expr_as_type(init, target_ty)?;
-                if clone_init {
+                // An owned field read may already deploy this clone at the
+                // use site; do not duplicate it again at the local store.
+                let field_clone_deployed = clone_suffix == ".clone()"
+                    && local.ty.is_some_and(|ty| types.is_copy_view(ty))
+                    && crate::expr::owned_field_read_clones(&emitter, init)?;
+                if clone_init && !field_clone_deployed {
                     emitter.writer.write(clone_suffix);
                 }
             }
