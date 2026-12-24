@@ -1031,12 +1031,13 @@ fn emit_carried_provider_recursive(
     }
 
     let hir = &provider.artifact.hir;
-    let types = enrich_provider_contract_roles(provider);
+    let mut types = enrich_provider_contract_roles(provider);
     let mut namespace_info = file_namespaces(
         &provider.artifact.resolver,
         &provider.interner,
         hir,
         &provider.nested,
+        &mut types,
     );
     rewrite_nested_provider_namespaces(
         hir,

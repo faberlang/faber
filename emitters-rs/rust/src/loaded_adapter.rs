@@ -74,11 +74,13 @@ pub fn emit_loaded_unit(
     radix_codegen_shared::reject_hir_errors(hir)?;
     reject_rust_unsupported_types(&unit.types)?;
 
+    let mut types = unit.types.clone();
     let mut namespace_info = file_namespaces(
         &unit.artifact.resolver,
         &unit.interner,
         hir,
         &unit.provider_units,
+        &mut types,
     );
     let callback_identities =
         imported_tensor_edge_policy_callback_identities(&unit.artifact.resolver, &unit.interner);
@@ -139,7 +141,7 @@ pub fn emit_loaded_unit(
         &unit.interner,
         &unit.artifact.libraries,
         options.test_selection.clone(),
-        Some(&unit.types),
+        Some(&types),
     );
     codegen.set_display_tokens(unit.display_tokens.clone());
     codegen.set_field_name_policy(options.field_name_policy);
@@ -157,9 +159,9 @@ pub fn emit_loaded_unit(
     }
 
     let mut output = if let Some(cli) = &unit.cli_program {
-        codegen.generate_cli(hir, &unit.types, cli)?
+        codegen.generate_cli(hir, &types, cli)?
     } else {
-        codegen.generate(hir, &unit.types, &unit.interner)?
+        codegen.generate(hir, &types, &unit.interner)?
     };
 
     if !provider_modules.is_empty() {
@@ -662,10 +664,57 @@ pub(crate) fn file_namespaces(
     interner: &Interner,
     hir: &HirModule,
     provider_units: &BTreeMap<String, LoadedProviderEntry>,
+    types: &mut TypeTable,
 ) -> ImportedNamespaceInfo<'static> {
     let bridge = ResolverSnapshotBridge::new(resolver, interner, hir, provider_units);
     let mut info = build_file_import_namespaces(hir, interner, &bridge);
     extend_resolver_struct_methods(resolver, interner, &mut info);
+    // Carried provider methods have owned signatures. Remap their parameter
+    // types into this unit so method calls use the same ABI as declarations.
+    for item in &hir.items {
+        let HirItemKind::Import(import) = &item.kind else {
+            continue;
+        };
+        let Some(LoadedProviderEntry::Unit(provider)) =
+            provider_units.get(interner.resolve(import.path))
+        else {
+            continue;
+        };
+        let bindings: Vec<_> = if import.selective {
+            vec![import.path]
+        } else {
+            import
+                .items
+                .iter()
+                .map(|binding| binding.alias.unwrap_or(binding.name))
+                .collect()
+        };
+        for name in bindings {
+            let nominal_defs = crate::module::collect_sibling_nominal_def_map(
+                interner,
+                &bridge,
+                name,
+                &provider.artifact.hir,
+                &provider.interner,
+            );
+            crate::module::collect_sibling_struct_methods(
+                interner,
+                &bridge,
+                name,
+                &provider.artifact.hir,
+                &provider.interner,
+                &provider.types,
+                types,
+                &nominal_defs,
+                &mut info.struct_methods,
+                &mut info.failable_method_defs,
+                &mut info.async_method_defs,
+                &mut info.method_return_types,
+                &mut info.method_err_types,
+                &mut info.method_params,
+            );
+        }
+    }
     register_norma_sink_types(resolver, interner, hir, provider_units, &mut info);
     info
 }
@@ -1087,12 +1136,13 @@ fn emit_provider_module_code(
     modules: &mut BTreeMap<String, (String, BTreeSet<String>)>,
 ) -> Result<(), CodegenError> {
     let hir = &provider.artifact.hir;
-    let types = enrich_provider_contract_roles(provider);
+    let mut types = enrich_provider_contract_roles(provider);
     let namespace_info = file_namespaces(
         &provider.artifact.resolver,
         &provider.interner,
         hir,
         &provider.nested,
+        &mut types,
     );
     let callback_identities = imported_tensor_edge_policy_callback_identities(
         &provider.artifact.resolver,
