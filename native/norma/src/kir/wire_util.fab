@@ -153,13 +153,17 @@ fn integer_text(sexp.Tree tree, signed id) → string ⇥ wire.WireError {
 }
 
 fn signed_bound(string ty, bool negative, signed id) → string ⇥ wire.WireError {
+    mut string prefix ← ""
+
     switch ty {
-        case "I8" then return when negative then "128" else "127"
-        case "I16" then return when negative then "32768" else "32767"
-        case "I32" then return when negative then "2147483648" else "2147483647"
-        case "I64" then return when negative then "9223372036854775808" else "9223372036854775807"
+        case "I8" then prefix ← "12"
+        case "I16" then prefix ← "3276"
+        case "I32" then prefix ← "214748364"
+        case "I64" then prefix ← "922337203685477580"
         default then throw variant Invalid { reason ← "invalid integer type", node ← id }
     }
+
+    return prefix + (when negative then "8" else "7")
 }
 
 fn unsigned_bound(string ty) → string {
@@ -209,4 +213,49 @@ fn check_integer_width(string value, string ty, signed id) → void ⇥ wire.Wir
     }
 
     reject magnitude.length() ≻ max.length() or (magnitude.length() ≡ max.length() and magnitude ≻ max) throw variant Invalid { reason ← "integer out of range", node ← id }
+}
+
++++ faber test
+import from "./wire_util" let wu
+
+fn accepted(string value, string ty) → void {
+    do { wu.check_integer_width(value, ty, 42) } catch err { assert false }
+}
+
+fn rejected(string value, string ty, string reason) → void {
+    do {
+        wu.check_integer_width(value, ty, 42)
+        assert false
+    }
+    catch err {
+        match err {
+            case Invalid as e {
+                assert e.reason ≡ reason
+                assert e.node ≡ 42
+            }
+            default { assert false }
+        }
+    }
+}
+
+describe "signed integer width" {
+    test "bounds and invalid types" {
+        let list<string> types ← ["I8", "I16", "I32", "I64"]
+        let list<string> maxima ← ["127", "32767", "2147483647", "9223372036854775807"]
+        let list<string> minima ← ["-128", "-32768", "-2147483648", "-9223372036854775808"]
+        let list<string> above ← ["128", "32768", "2147483648", "9223372036854775808"]
+        let list<string> below ← ["-129", "-32769", "-2147483649", "-9223372036854775809"]
+
+        for range 0 ‥ types.length() let i {
+            accepted(maxima[i], types[i])
+            accepted(minima[i], types[i])
+            accepted("-0000", types[i])
+            rejected(above[i], types[i], "integer out of range")
+            rejected(below[i], types[i], "integer out of range")
+        }
+
+        rejected("1", "invalid", "invalid integer type")
+        rejected("-1", "invalid", "invalid integer type")
+        rejected("+", "I8", "invalid integer")
+    }
 }
