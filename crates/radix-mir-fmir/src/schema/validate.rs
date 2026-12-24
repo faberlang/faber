@@ -15,7 +15,7 @@
 //! detail names the broken rule; this module performs no I/O and mutates
 //! nothing.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::SHA256_IDENTITY_PREFIX;
 use super::device::FmirSessionSection;
@@ -835,23 +835,33 @@ fn validate_wire_graph(
                 .to_owned(),
         ));
     }
+    let launch_set: HashSet<u32> = launches.iter().copied().collect();
+    let mut root_counts = HashMap::new();
     for root in &wire.roots {
-        if !launches.contains(root) {
+        *root_counts.entry(*root).or_insert(0usize) += 1;
+    }
+    for root in &wire.roots {
+        if !launch_set.contains(root) {
             return Err(wire_invalid(format!(
                 "root {root} is not a declared launch"
             )));
         }
-        if wire
-            .roots
-            .iter()
-            .filter(|candidate| *candidate == root)
-            .count()
-            > 1
-        {
+        if root_counts[root] > 1 {
             return Err(wire_invalid(format!(
                 "root {root} is declared more than once"
             )));
         }
+    }
+    let mut counts = HashMap::new();
+    let mut adjacency: HashMap<u32, Vec<u32>> = HashMap::new();
+    for edge in &wire.dependencies {
+        *counts
+            .entry((edge.producer, edge.consumer, edge.buffer, edge.version))
+            .or_insert(0usize) += 1;
+        adjacency
+            .entry(edge.producer)
+            .or_default()
+            .push(edge.consumer);
     }
     for edge in &wire.dependencies {
         if edge.producer == edge.consumer {
@@ -860,37 +870,26 @@ fn validate_wire_graph(
                 edge.producer
             )));
         }
-        if !launches.contains(&edge.producer) {
+        if !launch_set.contains(&edge.producer) {
             return Err(wire_invalid(format!(
                 "dependency edge names producer launch {}, which does not exist",
                 edge.producer
             )));
         }
-        if !launches.contains(&edge.consumer) {
+        if !launch_set.contains(&edge.consumer) {
             return Err(wire_invalid(format!(
                 "dependency edge names consumer launch {}, which does not exist",
                 edge.consumer
             )));
         }
-        if wire
-            .dependencies
-            .iter()
-            .filter(|candidate| {
-                candidate.producer == edge.producer
-                    && candidate.consumer == edge.consumer
-                    && candidate.buffer == edge.buffer
-                    && candidate.version == edge.version
-            })
-            .count()
-            > 1
-        {
+        if counts[&(edge.producer, edge.consumer, edge.buffer, edge.version)] > 1 {
             return Err(wire_invalid(format!(
                 "dependency edge {} → {} is declared more than once",
                 edge.producer, edge.consumer
             )));
         }
     }
-    reject_wire_dependency_cycles(wire)?;
+    reject_wire_dependency_cycles(wire, &adjacency)?;
     // A generation producer hanging off the graph could never be scheduled.
     let producers: Vec<u32> = wire
         .launches
@@ -909,7 +908,7 @@ fn validate_wire_graph(
         })
         .map(|launch| launch.id)
         .collect();
-    let reachable = wire_reachable_from_roots(wire);
+    let reachable = wire_reachable_from_roots(wire, &adjacency);
     for producer in &producers {
         if !reachable.contains(producer) {
             return Err(wire_invalid(format!(
@@ -920,63 +919,61 @@ fn validate_wire_graph(
     Ok(())
 }
 
-/// The launches reachable from some declared root by following the carried
-/// dependency edges (worklist traversal over the edge list). Computed once
-/// for every producer: a per-producer traversal rescans the whole edge list
-/// per frontier node, which is quadratic in the edge count on large programs.
-fn wire_reachable_from_roots(wire: &WireDeviceProgram) -> HashSet<u32> {
+/// Traverse ordered outgoing edges once per reachable launch.
+fn wire_reachable_from_roots(
+    wire: &WireDeviceProgram,
+    adjacency: &HashMap<u32, Vec<u32>>,
+) -> HashSet<u32> {
     let mut seen: HashSet<u32> = wire.roots.iter().copied().collect();
-    let mut frontier: Vec<u32> = wire.roots.clone();
+    let mut frontier = wire.roots.clone();
     while let Some(current) = frontier.pop() {
-        for edge in &wire.dependencies {
-            if edge.producer == current && seen.insert(edge.consumer) {
-                frontier.push(edge.consumer);
+        if let Some(consumers) = adjacency.get(&current) {
+            for &consumer in consumers {
+                if seen.insert(consumer) {
+                    frontier.push(consumer);
+                }
             }
         }
     }
     seen
 }
 
-/// Depth-first back-edge detection over the carried dependency edges.
+/// Iterative depth-first search preserves edge order and the original cycle diagnostic.
 fn reject_wire_dependency_cycles(
     wire: &WireDeviceProgram,
+    adjacency: &HashMap<u32, Vec<u32>>,
 ) -> Result<(), crate::error::FmirImageError> {
-    let mut visited: Vec<u32> = Vec::new();
-    let mut on_stack: Vec<u32> = Vec::new();
+    let mut visited = HashSet::new();
+    let mut on_stack = HashSet::new();
     for edge in &wire.dependencies {
-        if wire_cycle_through(wire, edge.producer, &mut visited, &mut on_stack) {
-            return Err(wire_invalid(format!(
-                "dependency graph contains a cycle through launch {}",
-                edge.producer
-            )));
+        if visited.contains(&edge.producer) {
+            continue;
+        }
+        visited.insert(edge.producer);
+        on_stack.insert(edge.producer);
+        let mut stack = vec![(edge.producer, 0usize)];
+        while let Some((node, next)) = stack.last_mut() {
+            let children = adjacency.get(node).map(Vec::as_slice).unwrap_or(&[]);
+            if *next == children.len() {
+                on_stack.remove(node);
+                stack.pop();
+                continue;
+            }
+            let child = children[*next];
+            *next += 1;
+            if on_stack.contains(&child) {
+                return Err(wire_invalid(format!(
+                    "dependency graph contains a cycle through launch {}",
+                    edge.producer
+                )));
+            }
+            if visited.insert(child) {
+                on_stack.insert(child);
+                stack.push((child, 0));
+            }
         }
     }
     Ok(())
-}
-
-/// One depth-first step of the back-edge search: a launch already on the
-/// current stack closes a cycle.
-fn wire_cycle_through(
-    wire: &WireDeviceProgram,
-    launch: u32,
-    visited: &mut Vec<u32>,
-    on_stack: &mut Vec<u32>,
-) -> bool {
-    if on_stack.contains(&launch) {
-        return true;
-    }
-    if visited.contains(&launch) {
-        return false;
-    }
-    visited.push(launch);
-    on_stack.push(launch);
-    for edge in &wire.dependencies {
-        if edge.producer == launch && wire_cycle_through(wire, edge.consumer, visited, on_stack) {
-            return true;
-        }
-    }
-    on_stack.retain(|seen| *seen != launch);
-    false
 }
 
 /// Relation rows are unique per primal and internally well-formed;
