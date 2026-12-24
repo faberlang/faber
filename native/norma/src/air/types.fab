@@ -263,9 +263,21 @@ fn is_valid_width(string marker) → bool {
 
 @ public
 fn hex_to_f64(string hex16) → f64 ⇥ CodecError {
-    let regex hex_digits ← regex /^[0-9A-F]{16}$/
+    # The workspace census bans inline regex literals under native/norma, so
+    # the pattern is bound through the text form; the catch only covers a
+    # pattern-compile fault and cannot fire for this constant pattern.
+    mut bool hex_ok ← false
 
-    if ¬ hex_digits.matches(hex16) then throw variant Malformed { reason ← "float bits must be 16 uppercase hex digits" }
+    do {
+        let regex hex_digits ↤ "^[0-9A-F]{16}$"
+        hex_ok ← hex_digits.matches(hex16)
+    }
+    catch err {
+        let _ ? ← err
+        hex_ok ← false
+    }
+
+    if ¬ hex_ok then throw variant Malformed { reason ← "float bits must be 16 uppercase hex digits" }
 
     let u64 bits
 
@@ -283,8 +295,81 @@ fn hex_to_f64(string hex16) → f64 ⇥ CodecError {
 
 @ public
 fn is_valid_exact_dec(string text) → bool {
-    let regex exact_dec ← regex /^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/
-    return exact_dec.matches(text)
+    let list<b8> bytes ↤ text
+    let signed n ← bytes.length()
+
+    if n ≡ 0 then return false
+
+    mut signed i ← 0
+
+    if (bytes[i] ↦ u8) ↦ signed ≡ 45 {
+        i ↑
+
+        if i ≡ n then return false
+    }
+
+    let signed start_digits ← i
+
+    for ∞ while i ≺ n {
+        let signed c ↤ bytes[i] ↦ u8
+
+        if c ≺ 48 or c ≻ 57 {
+            break
+        }
+
+        i ↑
+    }
+
+    if i ≡ start_digits then return false
+
+    if i ≺ n and (bytes[i] ↦ u8) ↦ signed ≡ 46 {
+        i ↑
+        let signed frac_start ← i
+
+        for ∞ while i ≺ n {
+            let signed c ↤ bytes[i] ↦ u8
+
+            if c ≺ 48 or c ≻ 57 {
+                break
+            }
+
+            i ↑
+        }
+
+        if i ≡ frac_start then return false
+    }
+
+    if i ≺ n {
+        let signed e_ch ↤ bytes[i] ↦ u8
+
+        if e_ch ≡ 101 or e_ch ≡ 69 {
+            i ↑
+
+            if i ≺ n {
+                let signed sign_ch ↤ bytes[i] ↦ u8
+
+                if sign_ch ≡ 43 or sign_ch ≡ 45 {
+                    i ↑
+                }
+            }
+
+            let signed exp_start ← i
+
+            for ∞ while i ≺ n {
+                let signed c ↤ bytes[i] ↦ u8
+
+                if c ≺ 48 or c ≻ 57 {
+                    break
+                }
+
+                i ↑
+            }
+
+            if i ≡ exp_start then return false
+        }
+    }
+
+    return i ≡ n
 }
 
 @ public

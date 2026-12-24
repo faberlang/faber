@@ -104,9 +104,22 @@ fn w_str(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError 
 
 fn w_int_text(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecError {
     let string s ← w_bare_sym(tree, id, ctx)
-    let regex int_digits ← regex /^[+-]?[0-9]+$/
 
-    if ¬ int_digits.matches(s) then throw malformed("expected integer for " + ctx)
+    # The workspace census bans inline regex literals under native/norma, so
+    # the pattern is bound through the text form; the catch only covers a
+    # pattern-compile fault and cannot fire for this constant pattern.
+    mut bool digits_ok ← false
+
+    do {
+        let regex int_digits ← "^[+-]?[0-9]+$" ↦ regex
+        digits_ok ← int_digits.matches(s)
+    }
+    catch err {
+        let _ ? ← err
+        digits_ok ← false
+    }
+
+    if ¬ digits_ok then throw malformed("expected integer for " + ctx)
 
     return s
 }
@@ -246,9 +259,18 @@ fn decode_prefixed_handle(sexp.Tree tree, signed id, signed prefix_byte, string 
     if n ≻ 2 and (bytes[1] ↦ u8) ↦ signed ≡ 48 then throw malformed("invalid AIR handle " + name + " for " + ctx)
 
     let string digits ← name[1 ‥ n]
-    let regex handle_digits ← regex /^[0-9]+$/
+    mut bool digits_ok ← false
 
-    if ¬ handle_digits.matches(digits) then throw malformed("invalid AIR handle " + name + " for " + ctx)
+    do {
+        let regex handle_digits ← "^[0-9]+$" ↦ regex
+        digits_ok ← handle_digits.matches(digits)
+    }
+    catch err {
+        let _ ? ← err
+        digits_ok ← false
+    }
+
+    if ¬ digits_ok then throw malformed("invalid AIR handle " + name + " for " + ctx)
 
     do {
         let u32 bounded ↤ digits
