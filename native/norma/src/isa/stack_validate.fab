@@ -272,9 +272,7 @@ fn explicit_frame_count(SimState st) → signed {
 }
 
 fn target_frame_at(SimState st, signed depth) → CtrlFrame ∪ none {
-    if depth ≺ 0 or depth ≽ explicit_frame_count(st) {
-        return null
-    }
+    if depth ∉ 0 … explicit_frame_count(st) - 1 then return null
 
     return st.frames[st.frames.length() - 1 - depth]
 }
@@ -311,9 +309,7 @@ fn pop_opd(mut SimState st, stack_plan.StackInst si) → SimTy ∪ none {
         return null
     }
 
-    let SimTy val ← st.val_stack[st.val_stack.length() - 1]
-    let _ ? ← st.val_stack.remove_last()
-    return val
+    return st.val_stack.remove_last()
 }
 
 fn pop_expected(mut SimState st, stack_plan.StackInst si, stack_plan.WasmValTy want) → void {
@@ -360,10 +356,7 @@ fn check_frame_height_exact(mut SimState st, stack_plan.StackInst si, CtrlFrame 
 
 fn check_profile_and_revision(stack_plan.FuncStackPlan plan, ir.Func current, profile.TargetProfile p, signed profile_revision, mut list<StackVerifyError> errors) → void {
     let ir.Origin orig ← ir.origin(current.id, current.entry_block, -1, 0)
-
-    for from profile.validate_profile(p) let pe {
-        errors.append(make_error(StackVerifyErrorKind.InvalidProfile, plan.func_id, current.entry_block, -1, null, orig, profile.format_profile_error(pe)))
-    }
+    errors.extend(profile.validate_profile(p).map(fn (profile.ProfileError pe) capture ∴ make_error(StackVerifyErrorKind.InvalidProfile, plan.func_id, current.entry_block, -1, null, orig, profile.format_profile_error(pe))))
 
     if ¬ profile.is_stack(p) {
         errors.append(make_error(StackVerifyErrorKind.NonStackProfile, plan.func_id, current.entry_block, -1, null, orig, "profile `§{id}` uses execution model `§{model}`, expected `stack`"(id: p.id, model: profile.exec_model_name(p.exec_model))))
@@ -455,7 +448,7 @@ fn check_loop_dispatch(stack_plan.FuncStackPlan plan, ir.Origin orig, mut list<S
     let stack_plan.DispatchPlan dp ← plan.dispatch
     let signed ∪ none state_idx ← dp.state_local
 
-    if state_idx ⊨ none or state_idx ≺ 0 or state_idx ≽ plan.locals.length() {
+    if state_idx ⊨ none or state_idx ∉ 0 … plan.locals.length() - 1 {
         errors.append(make_error(StackVerifyErrorKind.DispatchMismatch, plan.func_id, -1, -1, null, orig, "loop-br-table dispatch requires an in-bounds state_local"))
     }
     elif plan.locals[state_idx].wasm_ty ≢ stack_plan.WasmValTy.I32 or plan.locals[state_idx].role ≢ stack_plan.LocalRole.DispatchState {
@@ -464,13 +457,13 @@ fn check_loop_dispatch(stack_plan.FuncStackPlan plan, ir.Origin orig, mut list<S
 
     let signed ∪ none loop_id ← dp.loop_region_id
 
-    if loop_id ⊨ none or loop_id ≺ 0 or loop_id ≽ plan.regions.length() or plan.regions[loop_id].kind ≢ stack_plan.RegionKind.Loop {
+    if loop_id ⊨ none or loop_id ∉ 0 … plan.regions.length() - 1 or plan.regions[loop_id].kind ≢ stack_plan.RegionKind.Loop {
         errors.append(make_error(StackVerifyErrorKind.DispatchMismatch, plan.func_id, -1, -1, null, orig, "loop-br-table dispatch loop_region_id must reference a loop region"))
     }
 
     let signed ∪ none inv_id ← dp.invalid_region_id
 
-    if inv_id ⊨ none or inv_id ≺ 0 or inv_id ≽ plan.regions.length() or plan.regions[inv_id].kind ≢ stack_plan.RegionKind.Block {
+    if inv_id ⊨ none or inv_id ∉ 0 … plan.regions.length() - 1 or plan.regions[inv_id].kind ≢ stack_plan.RegionKind.Block {
         errors.append(make_error(StackVerifyErrorKind.DispatchMismatch, plan.func_id, -1, -1, null, orig, "loop-br-table dispatch invalid_region_id must reference a block region"))
     }
 
@@ -501,7 +494,7 @@ fn check_region_else_pc(signed func_id, stack_plan.RegionDesc reg, ir.Origin fal
     if reg.kind ≢ stack_plan.RegionKind.If {
         errors.append(make_error(StackVerifyErrorKind.RegionMismatch, func_id, -1, ep, null, fallback, "non-if region §{id} cannot declare else_pc §{ep}"(id: reg.id, ep: ep)))
     }
-    elif ep ≼ reg.entry_pc or ep ≽ reg.exit_pc {
+    elif ep ∉ reg.entry_pc + 1 … reg.exit_pc - 1 {
         errors.append(make_error(StackVerifyErrorKind.RegionMismatch, func_id, -1, ep, null, fallback, "region §{id} else_pc §{ep} outside (entry=§{entry}, exit=§{exit})"(id: reg.id, ep: ep, entry: reg.entry_pc, exit: reg.exit_pc)))
     }
 }
@@ -515,7 +508,7 @@ fn check_region_table(stack_plan.FuncStackPlan plan, mut list<StackVerifyError> 
             errors.append(make_error(StackVerifyErrorKind.RegionMismatch, plan.func_id, -1, reg.entry_pc, null, fallback, "region at index §{idx} declares id §{got}"(idx: i, got: reg.id)))
         }
 
-        if reg.entry_pc ≺ 0 or reg.entry_pc ≽ inst_count or reg.exit_pc ≺ reg.entry_pc or reg.exit_pc ≽ inst_count {
+        if reg.entry_pc ∉ 0 … inst_count - 1 or reg.exit_pc ∉ reg.entry_pc … inst_count - 1 {
             errors.append(make_error(StackVerifyErrorKind.RegionMismatch, plan.func_id, -1, reg.entry_pc, null, fallback, "region §{id} has invalid PC span [§{entry}..§{exit}]"(id: reg.id, entry: reg.entry_pc, exit: reg.exit_pc)))
         }
 
@@ -526,7 +519,7 @@ fn check_region_table(stack_plan.FuncStackPlan plan, mut list<StackVerifyError> 
 fn check_local_access(mut SimState st, stack_plan.StackInst si, signed index, stack_plan.WasmValTy ty, bool is_set) → void {
     let signed local_count ← st.plan.locals.length()
 
-    if index ≺ 0 or index ≽ local_count {
+    if index ∉ 0 … local_count - 1 {
         inst_error(mut st, StackVerifyErrorKind.InvalidLocal, si, "local index §{idx} out of bounds (count=§{cnt})"(idx: index, cnt: local_count))
 
         if is_set {
@@ -589,7 +582,7 @@ fn sim_region_open(mut SimState st, stack_plan.StackInst si, signed rid, stack_p
 
     check_effect(mut st, si, popped, param_tys, false)
 
-    if rid ≺ 0 or rid ≽ st.plan.regions.length() {
+    if rid ∉ 0 … st.plan.regions.length() - 1 {
         inst_error(mut st, StackVerifyErrorKind.RegionMismatch, si, "region id § out of bounds"(rid))
     }
     elif st.opened_regions[rid] {
@@ -658,7 +651,7 @@ fn sim_else(mut SimState st, stack_plan.StackInst si, signed rid) → void {
         return
     }
 
-    if rid ≽ 0 and rid ≺ st.plan.regions.length() {
+    if rid ∈ 0 … st.plan.regions.length() - 1 {
         let signed ∪ none ep ← st.plan.regions[rid].else_pc
 
         if ep ⊨ none or ep ≢ si.pc {
@@ -675,7 +668,7 @@ fn sim_else(mut SimState st, stack_plan.StackInst si, signed rid) → void {
 }
 
 fn check_region_end_rules(mut SimState st, stack_plan.StackInst si, CtrlFrame frame, signed rid) → void {
-    if rid ≽ 0 and rid ≺ st.plan.regions.length() {
+    if rid ∈ 0 … st.plan.regions.length() - 1 {
         let stack_plan.RegionDesc reg ← st.plan.regions[rid]
 
         if reg.exit_pc ≢ si.pc {
@@ -707,7 +700,7 @@ fn sim_end(mut SimState st, stack_plan.StackInst si, signed rid) → void {
     pop_types(mut st, si, frame.result_tys)
     check_frame_height_exact(mut st, si, frame, "end")
 
-    if rid ≽ 0 and rid ≺ st.closed_regions.length() {
+    if rid ∈ 0 … st.closed_regions.length() - 1 {
         st.closed_regions[rid] ← true
     }
 
@@ -938,7 +931,7 @@ fn seed_local_token(signed idx, mut map<signed, string> env) → void {
 fn sim_transfer_inst(stack_plan.StackInst si, list<stack_plan.LocalSlot> locals, profile.TargetProfile p, mut map<signed, string> env, mut list<string> stack, mut list<StackVerifyError> errors) → void {
     match si.op {
         case stack_plan.StackOp.LocalGet let idx, ty {
-            if idx ≺ 0 or idx ≽ locals.length() {
+            if idx ∉ 0 … locals.length() - 1 {
                 errors.append(make_error(StackVerifyErrorKind.InvalidLocal, -1, si.block_id, si.pc, si.source_inst_id, si.origin, "copy transfer local-get index § out of bounds"(idx)))
                 return
             }
@@ -951,7 +944,7 @@ fn sim_transfer_inst(stack_plan.StackInst si, list<stack_plan.LocalSlot> locals,
             stack.append(env[idx])
         }
         case stack_plan.StackOp.LocalSet let idx, ty {
-            if idx ≺ 0 or idx ≽ locals.length() {
+            if idx ∉ 0 … locals.length() - 1 {
                 errors.append(make_error(StackVerifyErrorKind.InvalidLocal, -1, si.block_id, si.pc, si.source_inst_id, si.origin, "copy transfer local-set index § out of bounds"(idx)))
                 return
             }
@@ -979,7 +972,7 @@ fn check_transfer_location(copies.Location loc, string role, ir.Origin orig, lis
         return
     }
 
-    if loc.index ≺ 0 or loc.index ≽ locals.length() {
+    if loc.index ∉ 0 … locals.length() - 1 {
         errors.append(make_error(StackVerifyErrorKind.InvalidLocal, -1, orig.lir_block, -1, null, orig, "copy §{role} local index §{idx} out of bounds"(role: role, idx: loc.index)))
         return
     }
@@ -992,7 +985,7 @@ fn check_transfer_location(copies.Location loc, string role, ir.Origin orig, lis
 }
 
 fn check_transfer_specs(list<copies.ParallelCopy> transfers, list<stack_plan.LocalSlot> locals, profile.TargetProfile p, mut map<signed, string> env, mut list<StackVerifyError> errors) → void {
-    mut map<signed, bool> seen_dst ← empty
+    mut set<signed> seen_dst ← empty
 
     for from transfers let t {
         check_transfer_location(t.src, "source", t.origin, locals, p, mut errors)
@@ -1006,7 +999,7 @@ fn check_transfer_specs(list<copies.ParallelCopy> transfers, list<stack_plan.Loc
             errors.append(make_error(StackVerifyErrorKind.CorruptedCopyTransfer, -1, t.origin.lir_block, -1, null, t.origin, "duplicate destination local § in parallel copy"(t.dst.index)))
         }
         else {
-            seen_dst[t.dst.index] ← true
+            seen_dst.add(t.dst.index)
         }
 
         seed_local_token(t.src.index, mut env)
@@ -1018,19 +1011,13 @@ fn check_transfer_specs(list<copies.ParallelCopy> transfers, list<stack_plan.Loc
 fn verify_parallel_local_copies(copies.EdgeCopyPlan copy_plan, list<copies.ParallelCopy> transfers, profile.TargetProfile p) → list<StackVerifyError> {
     mut list<StackVerifyError> errors ← empty
     let ir.Origin orig ← ir.origin(-1, copy_plan.target_block, -1, 0)
-
-    for from profile.validate_profile(p) let pe {
-        errors.append(make_error(StackVerifyErrorKind.InvalidProfile, -1, copy_plan.target_block, -1, null, orig, profile.format_profile_error(pe)))
-    }
+    errors.extend(profile.validate_profile(p).map(fn (profile.ProfileError pe) capture ∴ make_error(StackVerifyErrorKind.InvalidProfile, -1, copy_plan.target_block, -1, null, orig, profile.format_profile_error(pe))))
 
     if ¬ profile.is_stack(p) {
         errors.append(make_error(StackVerifyErrorKind.NonStackProfile, -1, copy_plan.target_block, -1, null, orig, "parallel local copy verification requires a stack profile"))
     }
 
-    for from copies.verify_edge_copy_plan(copy_plan, transfers, p) let ce {
-        let StackVerifyErrorKind kind ← when ce.kind ≡ copies.CopyErrorKind.WidthMismatch then StackVerifyErrorKind.LocalTypeMismatch else StackVerifyErrorKind.CorruptedCopyTransfer
-        errors.append(make_error(kind, ce.origin.lir_func, ce.origin.lir_block, -1, null, ce.origin, copies.format_copy_error(ce)))
-    }
+    errors.extend(copies.verify_edge_copy_plan(copy_plan, transfers, p).map(fn (copies.CopyError ce) capture ∴ make_error(when ce.kind ≡ copies.CopyErrorKind.WidthMismatch then StackVerifyErrorKind.LocalTypeMismatch else StackVerifyErrorKind.CorruptedCopyTransfer, ce.origin.lir_func, ce.origin.lir_block, -1, null, ce.origin, copies.format_copy_error(ce))))
 
     return errors
 }
@@ -1064,11 +1051,7 @@ fn verify_stack_local_swap(list<stack_plan.StackInst> transfer_insts, list<copie
 }
 
 fn find_block_for_dispatch_idx(stack_plan.DispatchPlan dp, signed dispatch_idx) → signed ∪ none {
-    for from dp.entries let e {
-        if e.dispatch_index ≡ dispatch_idx then return e.block_id
-    }
-
-    return null
+    return dp.entries.find(fn (stack_plan.DispatchEntry e) capture ∴ e.dispatch_index ≡ dispatch_idx)?block_id
 }
 
 fn is_local_transfer_op(stack_plan.StackInst si, signed block_id) → bool {
@@ -1268,14 +1251,14 @@ fn check_module_exports(stack_plan.ModuleStackPlan plan, ir.Module current, mut 
         return
     }
 
-    mut map<string, bool> seen_names ← empty
+    mut set<string> seen_names ← empty
 
     for from plan_exports with cur_exports let ep with ce {
         if seen_names.has(ep.name) {
             errors.append(make_error(StackVerifyErrorKind.DispatchMismatch, ep.func_id, -1, -1, null, orig, "duplicate export name `§`"(ep.name)))
         }
         else {
-            seen_names[ep.name] ← true
+            seen_names.add(ep.name)
         }
 
         if ep.name ≢ ce.name or ep.func_id ≢ ce.func_id or ep.func_plan_index ≺ 0 or ep.func_plan_index ≽ plan.functions.length() {
@@ -1291,10 +1274,7 @@ fn check_module_exports(stack_plan.ModuleStackPlan plan, ir.Module current, mut 
 fn verify_module_stack_plan(stack_plan.ModuleStackPlan plan, ir.Module current, profile.TargetProfile p, signed profile_revision) → list<StackVerifyError> {
     mut list<StackVerifyError> errors ← empty
     let ir.Origin orig ← ir.origin(-1, -1, -1, 0)
-
-    for from profile.validate_profile(p) let pe {
-        errors.append(make_error(StackVerifyErrorKind.InvalidProfile, -1, -1, -1, null, orig, profile.format_profile_error(pe)))
-    }
+    errors.extend(profile.validate_profile(p).map(fn (profile.ProfileError pe) capture ∴ make_error(StackVerifyErrorKind.InvalidProfile, -1, -1, -1, null, orig, profile.format_profile_error(pe))))
 
     if ¬ profile.is_stack(p) {
         errors.append(make_error(StackVerifyErrorKind.NonStackProfile, -1, -1, -1, null, orig, "profile `§{id}` uses execution model `§{model}`, expected `stack`"(id: p.id, model: profile.exec_model_name(p.exec_model))))

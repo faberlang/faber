@@ -328,15 +328,13 @@ fn reg_bank_for_profile(profile.TargetProfile p) → TargetRegBank ⇥ RegPlanEr
     }
 }
 
+fn same_phys_reg(PhysReg a, PhysReg b) → bool {
+    return a.reg_class ≡ b.reg_class and a.id ≡ b.id
+}
+
 @ public
 fn is_reserved_reg(TargetRegBank bank, PhysReg reg) → bool {
-    for from bank.reserved_regs let r {
-        if r.reg_class ≡ reg.reg_class and r.id ≡ reg.id {
-            return true
-        }
-    }
-
-    return false
+    return bank.reserved_regs.any(fn (PhysReg r) capture ∴ same_phys_reg(r, reg))
 }
 
 @ public
@@ -350,29 +348,13 @@ fn validate_plan_inputs(validate.VerifiedFunc vf, profile.TargetProfile p) → v
     reject profile.is_stack(p) throw single_error(make_error(RegPlanErrorKind.StackProfileForbidden, f.id, f.entry_block, -1, entry_orig, "stack profile `§` is forbidden in register planning"(p.id)))
     let list<profile.ProfileError> perrs ← profile.validate_profile(p)
 
-    if ¬ perrs.is_empty() {
-        mut list<RegPlanError> out ← empty
-
-        for from perrs let pe {
-            out.append(make_error(RegPlanErrorKind.InvalidProfile, f.id, f.entry_block, -1, entry_orig, profile.format_profile_error(pe)))
-        }
-
-        throw out
-    }
+    if ¬ perrs.is_empty() then throw perrs.map(fn (profile.ProfileError pe) capture ∴ make_error(RegPlanErrorKind.InvalidProfile, f.id, f.entry_block, -1, entry_orig, profile.format_profile_error(pe)))
 
     require profile.is_register(p) throw single_error(make_error(RegPlanErrorKind.UnsupportedTarget, f.id, f.entry_block, -1, entry_orig, "target `§` does not use a register execution model"(p.id)))
     require validate.is_func_proof_current(vf, f) throw single_error(make_error(RegPlanErrorKind.StaleRevision, f.id, f.entry_block, -1, entry_orig, "verified proof revision §{got} does not match function revision §{want}"(got: vf.verified_revision, want: f.revision)))
     let list<validate.VerifyError> verrs ← validate.verify_func(f)
 
-    if ¬ verrs.is_empty() {
-        mut list<RegPlanError> out ← empty
-
-        for from verrs let ve {
-            out.append(make_error(RegPlanErrorKind.UnverifiedGraph, ve.func_id, ve.block_id, ve.inst_id, ve.origin, validate.format_error(ve)))
-        }
-
-        throw out
-    }
+    if ¬ verrs.is_empty() then throw verrs.map(fn (validate.VerifyError ve) capture ∴ make_error(RegPlanErrorKind.UnverifiedGraph, ve.func_id, ve.block_id, ve.inst_id, ve.origin, validate.format_error(ve)))
 }
 
 fn record_def(signed val, ir.ScalarTy ty, signed def_block, ir.Origin orig, signed pos, mut map<signed, signed> idx_by_val, mut list<LiveRange> ranges) → void {
@@ -608,7 +590,7 @@ fn validate_one_constraint(signed func_id, TargetRegBank bank, signed program_po
 
     if lr ⊨ none then return make_error(RegPlanErrorKind.InvalidConstraint, func_id, -1, -1, c.origin, "constraint references unknown or unreachable value v§"(c.val))
 
-    if c.pos ≺ 0 or c.pos ≽ program_points or c.pos ≺ lr.start_pos or c.pos ≻ lr.end_pos {
+    if c.pos ∉ 0 … program_points - 1 or c.pos ∉ lr.start_pos … lr.end_pos {
         return make_error(RegPlanErrorKind.InvalidConstraint, func_id, lr.def_block, -1, c.origin, "constraint pos §{pos} out of live range [§{lo}‥§{hi}] for v§{val}"(pos: c.pos, lo: lr.start_pos, hi: lr.end_pos, val: c.val))
     }
 
@@ -678,38 +660,15 @@ fn validate_constraints(signed func_id, TargetRegBank bank, signed program_point
 }
 
 fn is_callee_saved_in_bank(TargetRegBank bank, PhysReg reg) → bool {
-    for from bank.callee_saved_regs let cs {
-        if cs.reg_class ≡ reg.reg_class and cs.id ≡ reg.id {
-            return true
-        }
-    }
-
-    return false
+    return bank.callee_saved_regs.any(fn (PhysReg cs) capture ∴ same_phys_reg(cs, reg))
 }
 
 fn is_in_allocatable_gprs(TargetRegBank bank, PhysReg reg) → bool {
-    for from bank.allocatable_gprs let g {
-        if g.reg_class ≡ reg.reg_class and g.id ≡ reg.id {
-            return true
-        }
-    }
-
-    return false
+    return bank.allocatable_gprs.any(fn (PhysReg g) capture ∴ same_phys_reg(g, reg))
 }
 
 fn canonical_free_pool(TargetRegBank bank, list<PhysReg> free_gprs) → list<PhysReg> {
-    mut list<PhysReg> out ← empty
-
-    for from bank.allocatable_gprs let g {
-        for from free_gprs let f {
-            if f.id ≡ g.id and f.reg_class ≡ g.reg_class {
-                out.append(g)
-                break
-            }
-        }
-    }
-
-    return out
+    return bank.allocatable_gprs.filter(fn (PhysReg g) capture ∴ free_gprs.any(fn (PhysReg f) capture ∴ same_phys_reg(f, g)))
 }
 
 fn expire_finished(TargetRegBank bank, AllocMode mode, signed cur_start, mut AllocState state) → void {
@@ -732,25 +691,17 @@ fn expire_finished(TargetRegBank bank, AllocMode mode, signed cur_start, mut All
 }
 
 fn active_uses_reg(list<ActiveReg> active, signed reg_id) → bool {
-    for from active let act {
-        if act.reg.id ≡ reg_id then return true
-    }
-
-    return false
+    return active.any(fn (ActiveReg act) capture ∴ act.reg.id ≡ reg_id)
 }
 
 fn reg_blocked_by_fixed(LiveRange lr, signed reg_id, list<LiveRange> all_ranges, map<signed, FixedConstraint> fixed_by_val) → bool {
-    for from all_ranges let other {
-        if other.val ≡ lr.val then continue
+    return all_ranges.any(fn (LiveRange other) capture {
+        if other.val ≡ lr.val then return false
 
         let FixedConstraint ∪ none fc ← fixed_by_val.get(other.val)
 
-        if fc ⊭ none and fc.reg.id ≡ reg_id and live_ranges_overlap(lr, other) {
-            return true
-        }
-    }
-
-    return false
+        return fc ⊭ none and fc.reg.id ≡ reg_id and live_ranges_overlap(lr, other)
+    })
 }
 
 fn remove_free_reg(list<PhysReg> free_gprs, signed reg_id) → list<PhysReg> {
@@ -777,11 +728,7 @@ fn record_spill_assignment(LiveRange lr, mut AllocState state) → void {
 }
 
 fn pick_free_reg(LiveRange lr, list<LiveRange> all_ranges, map<signed, FixedConstraint> fixed_by_val, AllocState state) → PhysReg ∪ none {
-    for from state.free_gprs let cand {
-        if ¬ reg_blocked_by_fixed(lr, cand.id, all_ranges, fixed_by_val) then return cand
-    }
-
-    return null
+    return state.free_gprs.find(fn (PhysReg cand) capture ∴ ¬ reg_blocked_by_fixed(lr, cand.id, all_ranges, fixed_by_val))
 }
 
 fn assign_one_range(signed func_id, TargetRegBank bank, AllocMode mode, LiveRange lr, list<LiveRange> all_ranges, map<signed, FixedConstraint> fixed_by_val, mut AllocState state) → void ⇥ RegPlanError {
@@ -806,15 +753,7 @@ fn assign_one_range(signed func_id, TargetRegBank bank, AllocMode mode, LiveRang
 }
 
 fn collect_callee_saved_used(TargetRegBank bank, map<signed, bool> used_cs_ids) → list<PhysReg> {
-    mut list<PhysReg> out ← empty
-
-    for from bank.callee_saved_regs let cs {
-        if used_cs_ids.has(cs.id) {
-            out.append(cs)
-        }
-    }
-
-    return out
+    return bank.callee_saved_regs.filter(fn (PhysReg cs) capture ∴ used_cs_ids.has(cs.id))
 }
 
 fn bank_for_planning(signed func_id, profile.TargetProfile p) → TargetRegBank ⇥ list<RegPlanError> {
@@ -868,18 +807,10 @@ fn is_reg_plan_current(RegPlan plan, ir.Func current, profile.TargetProfile p, s
 
 @ public
 fn assignment_for_val(RegPlan plan, signed val) → RegAssignment ∪ none {
-    for from plan.assignments let a {
-        if a.val ≡ val then return a
-    }
-
-    return null
+    return plan.assignments.find(fn (RegAssignment a) capture ∴ a.val ≡ val)
 }
 
 @ public
 fn spill_for_val(RegPlan plan, signed val) → SpillRequest ∪ none {
-    for from plan.spill_requests let s {
-        if s.val ≡ val then return s
-    }
-
-    return null
+    return plan.spill_requests.find(fn (SpillRequest s) capture ∴ s.val ≡ val)
 }

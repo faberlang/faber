@@ -400,12 +400,8 @@ fn parse_wasm_val_ty(string name, profile.TargetProfile p, ir.Origin orig) → W
 }
 
 fn check_stack_profile(profile.TargetProfile p, signed func_id, signed entry_block) → list<StackPlanError> {
-    mut list<StackPlanError> errors ← empty
     let ir.Origin orig ← ir.origin(func_id, entry_block, -1, 0)
-
-    for from profile.validate_profile(p) let pe {
-        errors.append(make_error(StackPlanErrorKind.InvalidProfile, func_id, entry_block, -1, orig, profile.format_profile_error(pe)))
-    }
+    mut list<StackPlanError> errors ← profile.validate_profile(p).map(fn (profile.ProfileError pe) capture ∴ make_error(StackPlanErrorKind.InvalidProfile, func_id, entry_block, -1, orig, profile.format_profile_error(pe)))
 
     if ¬ profile.is_stack(p) {
         errors.append(make_error(StackPlanErrorKind.NonStackProfile, func_id, entry_block, -1, orig, "profile `§{id}` uses execution model `§{model}`, expected `stack`"(id: p.id, model: profile.exec_model_name(p.exec_model))))
@@ -415,13 +411,7 @@ fn check_stack_profile(profile.TargetProfile p, signed func_id, signed entry_blo
 }
 
 fn convert_verify_errors(list<validate.VerifyError> verrs) → list<StackPlanError> {
-    mut list<StackPlanError> out ← empty
-
-    for from verrs let ve {
-        out.append(make_error(StackPlanErrorKind.UnverifiedGraph, ve.func_id, ve.block_id, ve.inst_id, ve.origin, validate.format_error(ve)))
-    }
-
-    return out
+    return verrs.map(fn (validate.VerifyError ve) capture ∴ make_error(StackPlanErrorKind.UnverifiedGraph, ve.func_id, ve.block_id, ve.inst_id, ve.origin, validate.format_error(ve)))
 }
 
 fn check_func_capabilities(ir.Func f, profile.TargetProfile p, mut list<StackPlanError> errors) → void {
@@ -486,11 +476,7 @@ fn entry_has_self_edge(ir.Func f) → bool {
 
     if entry ⊨ none then return false
 
-    for from ir.term_edges(entry.term) let e {
-        if e.target ≡ f.entry_block then return true
-    }
-
-    return false
+    return ir.term_edges(entry.term).any(fn (ir.Edge e) capture ∴ e.target ≡ f.entry_block)
 }
 
 fn needs_dispatch_loop(ir.Func f, list<signed> rpo) → bool {
@@ -794,19 +780,13 @@ fn validate_func_inputs(validate.VerifiedFunc vf, profile.TargetProfile p) → l
 fn build_func_plan_unchecked(ir.Func f, profile.TargetProfile p, signed profile_revision) → FuncStackPlan {
     let list<signed> rpo ← ir.rpo_block_ids(f)
     let bool use_dispatch ← needs_dispatch_loop(f, rpo)
-    mut list<WasmValTy> param_tys ← empty
-    mut list<WasmValTy> result_tys ← empty
+    let list<WasmValTy> param_tys ← f.params.map(fn (ir.FuncParam fp) capture ∴ wasm_ty_of(fp.ty))
+    let list<WasmValTy> result_tys ← f.rets.map(fn (ir.ScalarTy rt) capture ∴ wasm_ty_of(rt))
     mut list<LocalSlot> locals ← empty
     mut map<signed, LocalSlot> val_locals ← empty
 
     for from f.params let fp {
-        let WasmValTy wt ← wasm_ty_of(fp.ty)
-        param_tys.append(wt)
-        let signed ? ← append_local(mut locals, mut val_locals, fp.ty, wt, fp.val, LocalRole.Param, fp.origin)
-    }
-
-    for from f.rets let rt {
-        result_tys.append(wasm_ty_of(rt))
+        let signed ? ← append_local(mut locals, mut val_locals, fp.ty, wasm_ty_of(fp.ty), fp.val, LocalRole.Param, fp.origin)
     }
 
     mut map<signed, signed> dispatch_indices ← empty
@@ -852,14 +832,14 @@ fn plan_func(validate.VerifiedFunc vf, profile.TargetProfile p, signed profile_r
     return build_func_plan_unchecked(vf.func, p, profile_revision)
 }
 
-fn validate_module_exports(ir.Module m, mut list<StackPlanError> errors) → map<signed, bool> {
-    mut map<signed, bool> func_ids ← empty
+fn validate_module_exports(ir.Module m, mut list<StackPlanError> errors) → set<signed> {
+    mut set<signed> func_ids ← empty
 
     for from m.functions let f {
-        func_ids[f.id] ← true
+        func_ids.add(f.id)
     }
 
-    mut map<string, bool> seen_exports ← empty
+    mut set<string> seen_exports ← empty
 
     for from m.exports let ex {
         let ir.Origin orig ← ir.origin(ex.func_id, -1, -1, 0)
@@ -868,7 +848,7 @@ fn validate_module_exports(ir.Module m, mut list<StackPlanError> errors) → map
             errors.append(make_error(StackPlanErrorKind.DuplicateExport, ex.func_id, -1, -1, orig, "duplicate export name `§`"(ex.name)))
         }
         else {
-            seen_exports[ex.name] ← true
+            seen_exports.add(ex.name)
         }
 
         if ¬ func_ids.has(ex.func_id) {
@@ -880,14 +860,7 @@ fn validate_module_exports(ir.Module m, mut list<StackPlanError> errors) → map
 }
 
 fn build_export_plans(list<ir.ExportEntry> exports, map<signed, signed> plan_indices) → list<ExportStackPlan> {
-    mut list<ExportStackPlan> out ← empty
-
-    for from exports let ex {
-        let signed idx ← plan_indices[ex.func_id]
-        out.append(ExportStackPlan { name ← ex.name, func_id ← ex.func_id, func_plan_index ← idx })
-    }
-
-    return out
+    return exports.map(fn (ir.ExportEntry ex) capture ∴ ExportStackPlan { name ← ex.name, func_id ← ex.func_id, func_plan_index ← plan_indices[ex.func_id] })
 }
 
 fn check_module_funcs_caps(ir.Module m, profile.TargetProfile p, mut list<StackPlanError> errors) → void {
@@ -905,7 +878,7 @@ fn plan_module(validate.VerifiedModule vm, profile.TargetProfile p, signed profi
         errors.append(make_error(StackPlanErrorKind.StaleRevision, -1, -1, -1, ir.origin(-1, -1, -1, 0), "verified module revision §{got} does not match graph revision §{want}"(got: vm.verified_revision, want: m.revision)))
     }
 
-    let map<signed, bool> ? ← validate_module_exports(m, mut errors)
+    let set<signed> ? ← validate_module_exports(m, mut errors)
     let list<validate.VerifyError> verrs ← validate.verify_module(m)
 
     if ¬ verrs.is_empty() {
@@ -916,35 +889,23 @@ fn plan_module(validate.VerifiedModule vm, profile.TargetProfile p, signed profi
     }
 
     require errors.is_empty() throw errors
-    mut list<FuncStackPlan> func_plans ← empty
     mut map<signed, signed> plan_indices ← empty
 
     for from m.functions at [i] let f {
         plan_indices[f.id] ← i
-        func_plans.append(build_func_plan_unchecked(f, p, profile_revision))
     }
 
-    return ModuleStackPlan { module_name ← m.name, graph_revision ← m.revision, profile_revision ← profile_revision, target_id ← p.id, functions ← func_plans, exports ← build_export_plans(m.exports, plan_indices) }
+    return ModuleStackPlan { module_name ← m.name, graph_revision ← m.revision, profile_revision ← profile_revision, target_id ← p.id, functions ← m.functions.map(fn (ir.Func f) capture ∴ build_func_plan_unchecked(f, p, profile_revision)), exports ← build_export_plans(m.exports, plan_indices) }
 }
 
 @ public
 fn local_for_val(FuncStackPlan plan, signed ssa_val) → LocalSlot ∪ none {
-    for from plan.locals let slot {
-        if slot.ssa_val ⊭ none and slot.ssa_val ≡ ssa_val {
-            return slot
-        }
-    }
-
-    return null
+    return plan.locals.find(fn (LocalSlot slot) capture ∴ slot.ssa_val ⊭ none and slot.ssa_val ≡ ssa_val)
 }
 
 @ public
 fn find_export_plan(ModuleStackPlan plan, string name) → ExportStackPlan ∪ none {
-    for from plan.exports let ex {
-        if ex.name ≡ name then return ex
-    }
-
-    return null
+    return plan.exports.find(fn (ExportStackPlan ex) capture ∴ ex.name ≡ name)
 }
 
 @ public
