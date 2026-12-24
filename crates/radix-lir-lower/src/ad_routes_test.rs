@@ -366,6 +366,264 @@ fn local_ad_route_keeps_handler_reachable_and_dispatches_reply_and_error() {
 }
 
 #[test]
+fn ad_route_handler_opener_payload_repr_is_explicit() {
+    let mut types = TypeTable::new();
+    let mut interner = Interner::new();
+    let int_ty = MirType::semantic(types.primitive(Primitive::Int));
+    let text_ty = MirType::semantic(types.primitive(Primitive::String));
+    let value_ty = MirType::semantic(types.primitive(Primitive::Value));
+    let void_ty = MirType::semantic(types.primitive(Primitive::Void));
+    let channel_ty = MirType::semantic(types.intern(Type::Struct(DefId(1936))));
+    let route = interner.intern("fixture:text-opener");
+    let handler_name = interner.intern("text_handler");
+    let main_name = interner.intern("main");
+    let stmt = |kind| MirStatement { kind, span: span() };
+
+    let handler = MirFunction {
+        id: MirFunctionId(0),
+        source: Some(DefId(1936)),
+        name: Some(handler_name),
+        params: vec![MirParam {
+            local: MirLocalId(0),
+            name: None,
+            ty: text_ty,
+            mode: MirParamMode::Owned,
+            span: span(),
+        }],
+        locals: vec![local(0, text_ty)],
+        temps: vec![],
+        blocks: vec![MirBlock {
+            id: MirBlockId(0),
+            statements: vec![],
+            terminator: MirTerminator {
+                kind: MirTerminatorKind::Return(Some(MirOperand::Place(place(0)))),
+                span: span(),
+            },
+            span: span(),
+        }],
+        return_ty: text_ty,
+        error_ty: None,
+        is_async: false,
+        is_generator: false,
+        is_arena: false,
+        shader_stage: None,
+        span: span(),
+    };
+
+    let mut lower_fixture = |payload: Option<MirType>| {
+        let mut locals = vec![local(0, channel_ty)];
+        let mut statements = vec![stmt(MirStatementKind::RuntimeCall {
+            destination: Some(place(0)),
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::ChannelOpen,
+                args: vec![MirOperand::Constant(MirConstant::String(route))],
+                return_ty: channel_ty,
+            },
+        })];
+        let payload_op = match payload {
+            Some(ty) if ty == text_ty => {
+                MirOperand::Constant(MirConstant::String(interner.intern("hello")))
+            }
+            Some(ty) if ty == value_ty => {
+                // This is an actual non-text payload: an integer boxed as `valor`, not text
+                // relabeled as a value handle. The handler still requires `string`.
+                locals.push(local(1, value_ty));
+                statements.push(stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(place(1)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(radix_mir::MirConversion {
+                            source_ty: int_ty,
+                            target_ty: value_ty,
+                            flavor: radix_mir::MirConversionFlavor::Runtime,
+                            recovery: None,
+                            recovery_block: None,
+                            params: vec![],
+                            struct_defaults: vec![],
+                            store: None,
+                        }),
+                        args: vec![MirOperand::Constant(MirConstant::Int(42))],
+                        return_ty: value_ty,
+                    },
+                }));
+                MirOperand::Place(place(1))
+            }
+            None => {
+                // The missing-payload case intentionally has no ChannelSetOpener. It reaches
+                // materialization while the local route is still pending.
+                locals.push(local(1, text_ty));
+                statements.push(stmt(MirStatementKind::RuntimeCall {
+                    destination: Some(place(1)),
+                    call: MirRuntimeCall {
+                        intrinsic: MirIntrinsic::Convert(radix_mir::MirConversion {
+                            source_ty: channel_ty,
+                            target_ty: text_ty,
+                            flavor: radix_mir::MirConversionFlavor::Runtime,
+                            recovery: None,
+                            recovery_block: None,
+                            params: vec![],
+                            struct_defaults: vec![],
+                            store: None,
+                        }),
+                        args: vec![MirOperand::Place(place(0))],
+                        return_ty: text_ty,
+                    },
+                }));
+                assert!(!statements.iter().any(|statement| matches!(
+                    &statement.kind,
+                    MirStatementKind::RuntimeCall { call, .. }
+                        if matches!(&call.intrinsic, MirIntrinsic::ChannelSetOpener)
+                )));
+                return build_fixture(
+                    &types,
+                    &interner,
+                    handler.clone(),
+                    MirFunction {
+                        id: MirFunctionId(1),
+                        source: None,
+                        name: Some(main_name),
+                        params: vec![],
+                        locals,
+                        temps: vec![],
+                        blocks: vec![MirBlock {
+                            id: MirBlockId(0),
+                            statements,
+                            terminator: MirTerminator {
+                                kind: MirTerminatorKind::Return(None),
+                                span: span(),
+                            },
+                            span: span(),
+                        }],
+                        return_ty: void_ty,
+                        error_ty: None,
+                        is_async: false,
+                        is_generator: false,
+                        is_arena: false,
+                        shader_stage: None,
+                        span: span(),
+                    },
+                );
+            }
+            _ => unreachable!(),
+        };
+        statements.push(stmt(MirStatementKind::RuntimeCall {
+            destination: None,
+            call: MirRuntimeCall {
+                intrinsic: MirIntrinsic::ChannelSetOpener,
+                args: vec![MirOperand::Place(place(0)), payload_op],
+                return_ty: void_ty,
+            },
+        }));
+        build_fixture(
+            &types,
+            &interner,
+            handler.clone(),
+            MirFunction {
+                id: MirFunctionId(1),
+                source: None,
+                name: Some(main_name),
+                params: vec![],
+                locals,
+                temps: vec![],
+                blocks: vec![MirBlock {
+                    id: MirBlockId(0),
+                    statements,
+                    terminator: MirTerminator {
+                        kind: MirTerminatorKind::Return(None),
+                        span: span(),
+                    },
+                    span: span(),
+                }],
+                return_ty: void_ty,
+                error_ty: None,
+                is_async: false,
+                is_generator: false,
+                is_arena: false,
+                shader_stage: None,
+                span: span(),
+            },
+        )
+    };
+
+    fn build_fixture(
+        types: &TypeTable,
+        interner: &Interner,
+        handler: MirFunction,
+        main: MirFunction,
+    ) -> Result<radix_lir::Program, LowerError> {
+        let mut ctx = MirValidationContext::new(types);
+        ctx.interner = MirInterner::Borrowed(interner);
+        ctx.ad_routes
+            .insert("fixture:text-opener".to_owned(), DefId(1936));
+        let validated = ValidatedMir::new(
+            MirProgram {
+                functions: vec![handler, main],
+            },
+            ctx,
+        )
+        .expect("valid handler fixture MIR");
+        lower_program_with_config(&validated, LowerConfig { thread_arena: true })
+    }
+
+    let valid = lower_fixture(Some(text_ty)).expect("text opener matches text parameter");
+    let checked = validate(&valid).expect("valid text opener LIR");
+
+    struct FixtureHost {
+        calls: Vec<String>,
+    }
+    impl RuntimeHost for FixtureHost {
+        fn call_import(
+            &mut self,
+            import: &Import,
+            _args: &[Scalar],
+            _mem: &mut OracleMemory,
+        ) -> Result<Option<Scalar>, TrapKind> {
+            self.calls.push(import.name.clone());
+            match import.name.as_str() {
+                radix_abi::SYMBOL_SERMO_OPEN_HANDLER => Ok(Some(Scalar::Ptr(0x100))),
+                radix_abi::SYMBOL_VALOR_TEXT => Ok(Some(Scalar::Ptr(0x200))),
+                radix_abi::SYMBOL_SERMO_SET_HANDLER_REPLY => Ok(None),
+                other => panic!("unexpected fixture import {other}"),
+            }
+        }
+    }
+    let mut host = FixtureHost { calls: vec![] };
+    let outcome =
+        run(&checked, FuncId(1), &[Scalar::Ptr(0x300)], &mut host).expect("valid opener runtime");
+    assert_eq!(outcome, Outcome::Returned(vec![]));
+    assert!(
+        host.calls
+            .iter()
+            .any(|name| name == radix_abi::SYMBOL_SERMO_SET_HANDLER_REPLY),
+        "valid text payload must reach the handler reply runtime"
+    );
+
+    let invalid =
+        lower_fixture(Some(value_ty)).expect_err("value opener must not be guessed as text");
+    assert!(
+        matches!(
+            invalid,
+            LowerError::Unsupported {
+                feature: "value-repr-mismatch",
+                ..
+            }
+        ),
+        "argument 0 mismatch must remain explicit: {invalid:?}"
+    );
+
+    let absent = lower_fixture(None).expect_err("missing opener must remain pending");
+    assert!(
+        matches!(
+            absent,
+            LowerError::Unsupported {
+                feature: "ad-handler-ambiguous",
+                ..
+            }
+        ),
+        "absent payload must refuse pending channel materialization: {absent:?}"
+    );
+}
+
+#[test]
 fn sermo_fault_crossing_and_checked_integer_materialization() {
     use radix_abi::{
         SYMBOL_SERMO_FAILED, SYMBOL_SERMO_FAULT_MESSAGE, SYMBOL_SERMO_FAULT_RECORD,
