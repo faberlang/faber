@@ -1,0 +1,123 @@
++++ toml
+locale = "en"
+
++++ faber
+# Typed LIR program fixtures for the norma:isa/lower proof suite.
+import from "norma:lir/types"
+import from "norma:lir/ir"
+import from "norma:lir/program"
+
+fn vb(signed val, types.Ty ty) → ir.ValBinding {
+    return ir.ValBinding { val ← val, ty ← ty }
+}
+
+fn inst1(signed val, types.Ty ty, ir.Op op) → ir.Inst {
+    return ir.Inst { results ← [vb(val, ty)], op ← op }
+}
+
+fn fast_sig(list<types.Ty> params, list<types.Ty> rets) → types.Sig {
+    return types.Sig { params ← params, rets ← rets, cc ← types.CallConv.FaberFast }
+}
+
+fn single_fn_prog(string name, program.Function func, list<program.Entry> entries) → program.Program {
+    return program.Program { name ← name, data ← [], imports ← [], functions ← [func], entries ← entries }
+}
+
+@ public
+fn diamond_program() → program.Program {
+    let types.Ty i8 ← variant types.Ty.I8
+    let types.Ty i32 ← variant types.Ty.I32
+    let ir.Inst cmp ← inst1(2, i8, variant ir.Op.Cmp { op ← ir.CmpOp.SGt, lhs ← 0, rhs ← 1 })
+    let ir.Inst sel ← inst1(3, i32, variant ir.Op.Select { cond ← 2, when_true ← 0, when_false ← 1 })
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [vb(0, i32), vb(1, i32)], insts ← [cmp, sel], term ← variant ir.Term.Branch { cond ← 2, then_bb ← 1, then_args ← [0], else_bb ← 2, else_args ← [3] } }
+    let ir.Block bb1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [vb(4, i32)], insts ← [], term ← variant ir.Term.Jump { target ← 3, args ← [4] } }
+    let ir.Block bb2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [vb(5, i32)], insts ← [], term ← variant ir.Term.Jump { target ← 3, args ← [5] } }
+    let ir.Block bb3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [vb(6, i32)], insts ← [], term ← variant ir.Term.Return { vals ← [6] } }
+    let program.Function f ← program.Function { id ← 0, name ← "max_sel", sig ← fast_sig([i32, i32], [i32]), section ← null, slots ← [], blocks ← [bb0, bb1, bb2, bb3] }
+    let list<program.Entry> entries ← [program.Entry { name ← "main", func ← 0, kind ← program.EntryKind.Main }, program.Entry { name ← "max_sel", func ← 0, kind ← program.EntryKind.Export }, program.Entry { name ← "skip_test", func ← 0, kind ← program.EntryKind.Test }]
+    return single_fn_prog("diamond", f, entries)
+}
+
+@ public
+fn narrow_add_program() → program.Program {
+    let types.Ty i8 ← variant types.Ty.I8
+    let ir.Inst add8 ← inst1(2, i8, variant ir.Op.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 })
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [vb(0, i8), vb(1, i8)], insts ← [add8], term ← variant ir.Term.Return { vals ← [2] } }
+    let program.Function f ← program.Function { id ← 5, name ← "add_i8", sig ← fast_sig([i8, i8], [i8]), section ← null, slots ← [], blocks ← [bb0] }
+    return single_fn_prog("narrow_add", f, [program.Entry { name ← "add_i8", func ← 5, kind ← program.EntryKind.Export }])
+}
+
+@ public
+fn scalar_ops_program() → program.Program {
+    let types.Ty i8 ← variant types.Ty.I8
+    let types.Ty i16 ← variant types.Ty.I16
+    let types.Ty i32 ← variant types.Ty.I32
+    let types.Ty i64 ← variant types.Ty.I64
+    let list<ir.Inst> insts ← [inst1(1, i16, variant ir.Op.Const { value ← variant ir.Constant.I16 { value ← 2 } }), inst1(2, i32, variant ir.Op.Convert { op ← variant ir.ConvertOp.ZExt, src ← 1, dst ← i32 }), inst1(3, i64, variant ir.Op.Convert { op ← variant ir.ConvertOp.SExt, src ← 0, dst ← i64 }), inst1(4, i32, variant ir.Op.Bit { op ← ir.BitOp.Xor, lhs ← 0, rhs ← 2 }), inst1(5, i32, variant ir.Op.IntBin { op ← ir.IntBinOp.Sub, lhs ← 4, rhs ← 2 }), inst1(6, i8, variant ir.Op.Convert { op ← variant ir.ConvertOp.Trunc, src ← 5, dst ← i8 }), inst1(7, i32, variant ir.Op.Convert { op ← variant ir.ConvertOp.Trunc, src ← 3, dst ← i32 })]
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [vb(0, i32)], insts ← insts, term ← variant ir.Term.Return { vals ← [7] } }
+    let program.Function f ← program.Function { id ← 2, name ← "scalar_ops", sig ← fast_sig([i32], [i32]), section ← null, slots ← [], blocks ← [bb0] }
+    return single_fn_prog("scalar_ops", f, [])
+}
+
+@ public
+fn bad_f64_program() → program.Program {
+    let types.Ty f64 ← variant types.Ty.F64
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [vb(0, f64), vb(1, f64)], insts ← [inst1(2, f64, variant ir.Op.FloatBin { op ← ir.FloatBinOp.Add, lhs ← 0, rhs ← 1 })], term ← variant ir.Term.Return { vals ← [2] } }
+    return single_fn_prog("bad_fadd", program.Function { id ← 1, name ← "bad_fadd", sig ← fast_sig([f64, f64], [f64]), section ← null, slots ← [], blocks ← [bb0] }, [])
+}
+
+@ public
+fn bad_float_op_program() → program.Program {
+    let types.Ty i32 ← variant types.Ty.I32
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [vb(0, i32), vb(1, i32)], insts ← [inst1(2, i32, variant ir.Op.FloatBin { op ← ir.FloatBinOp.Add, lhs ← 0, rhs ← 1 })], term ← variant ir.Term.Return { vals ← [2] } }
+    return single_fn_prog("bad_op", program.Function { id ← 3, name ← "bad_op", sig ← fast_sig([i32, i32], [i32]), section ← null, slots ← [], blocks ← [bb0] }, [])
+}
+
+@ public
+fn bad_ovf_program() → program.Program {
+    let types.Ty i32 ← variant types.Ty.I32
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [vb(0, i32), vb(1, i32)], insts ← [ir.Inst { results ← [vb(2, i32), vb(3, variant types.Ty.I8)], op ← variant ir.Op.IntBinOvf { op ← ir.IntOvfOp.SAddOvf, lhs ← 0, rhs ← 1 } }], term ← variant ir.Term.Return { vals ← [2] } }
+    return single_fn_prog("bad_ovf", program.Function { id ← 4, name ← "bad_ovf", sig ← fast_sig([i32, i32], [i32]), section ← null, slots ← [], blocks ← [bb0] }, [])
+}
+
+@ public
+fn bad_unreachable_program() → program.Program {
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Unreachable }
+    return single_fn_prog("bad_term", program.Function { id ← 6, name ← "bad_term", sig ← fast_sig([], []), section ← null, slots ← [], blocks ← [bb0] }, [])
+}
+
+@ public
+fn bad_switch_program() → program.Program {
+    let types.Ty i32 ← variant types.Ty.I32
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [vb(0, i32)], insts ← [], term ← variant ir.Term.Switch { val ← 0, cases ← [], default_bb ← 1, default_args ← [] } }
+    let ir.Block bb1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { vals ← [] } }
+    return single_fn_prog("bad_sw", program.Function { id ← 7, name ← "bad_sw", sig ← fast_sig([i32], []), section ← null, slots ← [], blocks ← [bb0, bb1] }, [])
+}
+
+@ public
+fn bad_ptr_program() → program.Program {
+    let types.Ty i32 ← variant types.Ty.I32
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [vb(0, i32)], insts ← [inst1(1, variant types.Ty.Ptr, variant ir.Op.Const { value ← variant ir.Constant.NullPtr })], term ← variant ir.Term.Return { vals ← [0] } }
+    return single_fn_prog("bad_ptr", program.Function { id ← 8, name ← "bad_ptr", sig ← fast_sig([i32], [i32]), section ← null, slots ← [], blocks ← [bb0] }, [])
+}
+
+@ public
+fn bad_data_program() → program.Program {
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { vals ← [] } }
+    let program.Function f ← program.Function { id ← 0, name ← "ok", sig ← fast_sig([], []), section ← null, slots ← [], blocks ← [bb0] }
+    return program.Program { name ← "has_data", data ← [program.DataObject { id ← 0, name ← "d", align ← 4, readonly ← true, section ← null, bytes ← [] }], imports ← [], functions ← [f], entries ← [] }
+}
+
+@ public
+fn bad_slots_program() → program.Program {
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { vals ← [] } }
+    let program.Function f ← program.Function { id ← 9, name ← "has_slot", sig ← fast_sig([], []), section ← null, slots ← [program.StackSlot { id ← 0, size ← 8, align ← 8, kind ← program.SlotKind.Local }], blocks ← [bb0] }
+    return single_fn_prog("has_slot", f, [])
+}
+
+@ public
+fn bad_imports_program() → program.Program {
+    let ir.Block bb0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { vals ← [] } }
+    let program.Function f ← program.Function { id ← 0, name ← "ok", sig ← fast_sig([], []), section ← null, slots ← [], blocks ← [bb0] }
+    return program.Program { name ← "has_imp", data ← [], imports ← [program.Import { id ← 0, name ← "ext", sig ← fast_sig([], []) }], functions ← [f], entries ← [] }
+}

@@ -1,0 +1,423 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/lower} lowers validated target-free scalar LIR
+(\texttt{norma:lir/validate.ValidatedLir}) directly in-process into verified
+virtual ISA IR (\texttt{norma:isa/validate.VerifiedModule}) and optionally
+profile-legalized functions (\texttt{LoweredModule}). It also provides an
+end-to-end entry point (\texttt{lower\_sexp\_for\_profile}) that decodes,
+validates, lowers, and legalizes canonical LIR S-expression text without
+dropping back to untyped strings between stages.
+
+\subsection*{Lowering Rules and Contracts}
+\begin{itemize}
+  \item \textbf{Identity and provenance preservation:} function IDs, block IDs,
+        SSA value IDs, and entry block parameters are preserved verbatim; every
+        emitted instruction carries an \texttt{Origin} pointing to
+        \texttt{(func\_id, block\_id, inst\_idx, 0)} and every block terminator
+        carries \texttt{(func\_id, block\_id, -1, 0)}.
+  \item \textbf{Entry parameters vs.\ block parameters:} LIR places function
+        parameters on the entry block; lowering promotes them to
+        \texttt{Func.params} and leaves entry \texttt{Block.params} empty as
+        required by \texttt{norma:isa/validate}.
+  \item \textbf{Fail-closed slice boundary:} programs declaring static data,
+        stack slots, or imports, as well as non-scalar types (floats, pointers,
+        vectors, \texttt{i128}), multi-result/memory/call/float/overflow ops,
+        and \texttt{Switch}/\texttt{Unreachable} terminators are refused
+        deterministically via \texttt{LowerError} with no partial output.
+  \item \textbf{Profile capability gate:} \texttt{lower\_for\_profile} computes
+        required LIR feature tags via \texttt{norma:lir/encode.required\_feature\_tags},
+        validates the \texttt{TargetProfile}, verifies all required tags are
+        supported, lowers and verifies the ISA module, and legalizes every
+        function against the profile.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Scalar integer slice only:} supports \texttt{i8}/\texttt{i16}/
+        \texttt{i32}/\texttt{i64} integer arithmetic, bitwise binary ops,
+        integer comparisons, \texttt{Select}, \texttt{SExt}/\texttt{ZExt}/
+        \texttt{Trunc}, and \texttt{Jump}/\texttt{Branch}/\texttt{Return}/
+        \texttt{Trap}. \texttt{BitNot}, floats, \texttt{i128}, memory, stack
+        slots, static data, calls, and \texttt{Switch} are intentionally
+        refused until their sibling ISA extension slices are wired in.
+  \item \textbf{Union variant bridge:} \texttt{norma:isa/lower\_isa} wraps only
+        the 14 overlapping \texttt{ScalarConst}/\texttt{ScalarOp}/\texttt{Term}
+        tagged-union constructors to avoid \texttt{E0470}/\texttt{E0514} module
+        alias collisions between \texttt{norma:lir/ir} and \texttt{norma:isa/ir}.
+  \item \textbf{Entry filtering:} \texttt{lower\_exports} exports
+        \texttt{EntryKind.Export} and \texttt{EntryKind.Main} entries and
+        ignores \texttt{EntryKind.Test} entries.
+  \item \textbf{Verification error truncation:} if post-lowering ISA
+        verification fails, \texttt{verify\_lowered\_module} reports the first
+        \texttt{VerifyError} inside \texttt{LowerError}.
+\end{itemize}
+
++++ faber
+# Typed in-process lowering from validated scalar LIR into virtual ISA IR.
+#
+# Public import: import from "norma:isa/lower"
+# Depends on: norma:lir/*, norma:isa/{ir,lower_isa,profile,validate,legalize}
+import from "norma:lir"
+import from "norma:lir/types"
+import from "norma:lir/ir"
+import from "norma:lir/program"
+import from "norma:lir/validate" let validator
+import from "norma:lir/encode" let encoder
+import from "norma:isa/ir" let { BitOp, Block, BlockHint, BlockParam, CmpOp, ConvertOp, Edge, ExportEntry, Func, FuncParam, Inst, IntBinOp, Module, Origin, ScalarConst, ScalarOp, ScalarTy, Term, origin }
+import from "norma:isa/lower_isa"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/legalize"
+
+@ public
+class LowerError {
+    let string kind
+    let signed func_id
+    let signed block_id
+    let signed inst_idx
+    let string message
+}
+
+@ public
+class LoweredModule {
+    let validate.VerifiedModule verified
+    let string target_id
+    let list<string> required_tags
+    let list<legalize.LegalizedFunc> functions
+}
+
+class LowerState {
+    mut signed next_inst_id = 0
+    mut signed next_edge_id = 0
+}
+
+@ public
+fn format_lower_error(LowerError err) → string {
+    return "lower error [§{kind}] fn§{func} bb§{block} inst§{inst}: §{msg}"(kind: err.kind, func: err.func_id, block: err.block_id, inst: err.inst_idx, msg: err.message)
+}
+
+fn fail(string kind, signed func_id, signed block_id, signed inst_idx, string message) → LowerError {
+    return LowerError { kind ← kind, func_id ← func_id, block_id ← block_id, inst_idx ← inst_idx, message ← message }
+}
+
+fn fresh_inst_id(mut LowerState st) → signed {
+    let signed id ← st.next_inst_id
+    st.next_inst_id ↑
+    return id
+}
+
+fn fresh_edge_id(mut LowerState st) → signed {
+    let signed id ← st.next_edge_id
+    st.next_edge_id ↑
+    return id
+}
+
+fn map_block_hint(ir.BlockHint hint) → BlockHint {
+    match hint {
+        case ir.BlockHint.Normal then return lower_isa.hint_normal()
+        case ir.BlockHint.Cold then return lower_isa.hint_cold()
+    }
+}
+
+fn map_scalar_ty(types.Ty ty, signed func_id, signed block_id, signed inst_idx) → ScalarTy ⇥ LowerError {
+    match ty {
+        case types.Ty.I8 then return lower_isa.ty_i8()
+        case types.Ty.I16 then return lower_isa.ty_i16()
+        case types.Ty.I32 then return lower_isa.ty_i32()
+        case types.Ty.I64 then return lower_isa.ty_i64()
+        case _ then throw fail("unsupported-type", func_id, block_id, inst_idx, "unsupported type `§` in scalar ISA slice"(types.ty_name(ty)))
+    }
+}
+
+fn map_const(ir.Constant c, signed func_id, signed block_id, signed inst_idx) → ScalarConst ⇥ LowerError {
+    match c {
+        case ir.Constant.I8 let value then return lower_isa.const_i8(value)
+        case ir.Constant.I16 let value then return lower_isa.const_i16(value)
+        case ir.Constant.I32 let value then return lower_isa.const_i32(value)
+        case ir.Constant.I64 let value then return lower_isa.const_i64(value)
+        case _ then throw fail("unsupported-type", func_id, block_id, inst_idx, "unsupported constant type `§` in scalar ISA slice"(types.ty_name(ir.constant_ty(c))))
+    }
+}
+
+fn map_int_bin(ir.IntBinOp op) → IntBinOp {
+    match op {
+        case ir.IntBinOp.Add then return lower_isa.int_add()
+        case ir.IntBinOp.Sub then return lower_isa.int_sub()
+        case ir.IntBinOp.Mul then return lower_isa.int_mul()
+        case ir.IntBinOp.SDivFloor then return lower_isa.int_sdiv_floor()
+        case ir.IntBinOp.SRemFloor then return lower_isa.int_srem_floor()
+        case ir.IntBinOp.UDiv then return lower_isa.int_udiv()
+        case ir.IntBinOp.URem then return lower_isa.int_urem()
+    }
+}
+
+fn map_bit_op(ir.BitOp op) → BitOp {
+    match op {
+        case ir.BitOp.And then return lower_isa.bit_and()
+        case ir.BitOp.Or then return lower_isa.bit_or()
+        case ir.BitOp.Xor then return lower_isa.bit_xor()
+        case ir.BitOp.Shl then return lower_isa.bit_shl()
+        case ir.BitOp.LShr then return lower_isa.bit_lshr()
+        case ir.BitOp.AShr then return lower_isa.bit_ashr()
+    }
+}
+
+fn map_cmp_op(ir.CmpOp op, signed func_id, signed block_id, signed inst_idx) → CmpOp ⇥ LowerError {
+    match op {
+        case ir.CmpOp.Eq then return lower_isa.cmp_eq()
+        case ir.CmpOp.Ne then return lower_isa.cmp_ne()
+        case ir.CmpOp.SLt then return lower_isa.cmp_slt()
+        case ir.CmpOp.SLe then return lower_isa.cmp_sle()
+        case ir.CmpOp.SGt then return lower_isa.cmp_sgt()
+        case ir.CmpOp.SGe then return lower_isa.cmp_sge()
+        case ir.CmpOp.ULt then return lower_isa.cmp_ult()
+        case ir.CmpOp.ULe then return lower_isa.cmp_ule()
+        case ir.CmpOp.UGt then return lower_isa.cmp_ugt()
+        case ir.CmpOp.UGe then return lower_isa.cmp_uge()
+        case _ then throw fail("unsupported-op", func_id, block_id, inst_idx, "unsupported float comparison `cmp §` in scalar ISA slice"(ir.cmp_name(op)))
+    }
+}
+
+fn map_convert_op(ir.ConvertOp op, signed func_id, signed block_id, signed inst_idx) → ConvertOp ⇥ LowerError {
+    match op {
+        case ir.ConvertOp.SExt then return lower_isa.conv_sext()
+        case ir.ConvertOp.ZExt then return lower_isa.conv_zext()
+        case ir.ConvertOp.Trunc then return lower_isa.conv_trunc()
+        case _ then throw fail("unsupported-op", func_id, block_id, inst_idx, "unsupported conversion op in scalar ISA slice")
+    }
+}
+
+fn unsupported_op_name(ir.Op op) → string {
+    match op {
+        case ir.Op.IntBinOvf let ?, ?, ? then return "int.ovf"
+        case ir.Op.IntBinSat let ?, ?, ? then return "int.sat"
+        case ir.Op.FloatBin let ?, ?, ? then return "float.bin"
+        case ir.Op.Fma let ?, ?, ? then return "fma"
+        case ir.Op.BitNot let ? then return "bitnot"
+        case ir.Op.StackAddr let ? then return "stack-addr"
+        case ir.Op.DataAddr let ? then return "data-addr"
+        case ir.Op.FuncAddr let ? then return "func-addr"
+        case ir.Op.PtrAdd let ?, ? then return "ptr-add"
+        case ir.Op.Load let ?, ?, ?, ? then return "load"
+        case ir.Op.Store let ?, ?, ?, ? then return "store"
+        case ir.Op.Fence let ? then return "fence"
+        case ir.Op.MemCopy let ?, ?, ? then return "mem-copy"
+        case ir.Op.MemZero let ?, ? then return "mem-zero"
+        case ir.Op.Call let ?, ? then return "call"
+        case ir.Op.CallImport let ?, ? then return "call-import"
+        case ir.Op.CallIndirect let ?, ?, ? then return "call-indirect"
+        case ir.Op.Atomic let ?, ?, ?, ?, ? then return "atomic"
+        case _ then return "unknown"
+    }
+}
+
+fn lower_op(ir.Op op, signed func_id, signed block_id, signed inst_idx) → ScalarOp ⇥ LowerError {
+    match op {
+        case ir.Op.Const let value then return lower_isa.op_const(map_const(value, func_id, block_id, inst_idx))
+        case ir.Op.IntBin let bop, lhs, rhs then return lower_isa.op_int_bin(map_int_bin(bop), lhs, rhs)
+        case ir.Op.Bit let bop, lhs, rhs then return lower_isa.op_bit_bin(map_bit_op(bop), lhs, rhs)
+        case ir.Op.Cmp let cop, lhs, rhs then return lower_isa.op_cmp(map_cmp_op(cop, func_id, block_id, inst_idx), lhs, rhs)
+        case ir.Op.Select let cond, when_true, when_false then return lower_isa.op_select(cond, when_true, when_false)
+        case ir.Op.Convert let cop, src, dst {
+            let ConvertOp mapped ← map_convert_op(cop, func_id, block_id, inst_idx)
+            let ScalarTy dst_ty ← map_scalar_ty(dst, func_id, block_id, inst_idx)
+            return lower_isa.op_convert(mapped, src, dst_ty)
+        }
+        case _ then throw fail("unsupported-op", func_id, block_id, inst_idx, "unsupported op `§` in scalar ISA slice"(unsupported_op_name(op)))
+    }
+}
+
+fn lower_inst(ir.Inst inst, signed func_id, signed block_id, signed inst_idx, mut LowerState st) → Inst ⇥ LowerError {
+    let ScalarOp op ← lower_op(inst.op, func_id, block_id, inst_idx)
+    require inst.results.length() ≡ 1 throw fail("unsupported-op", func_id, block_id, inst_idx, "scalar ISA instructions must produce 1 result, got §"(inst.results.length()))
+    let ir.ValBinding res ← inst.results[0]
+    let ScalarTy ty ← map_scalar_ty(res.ty, func_id, block_id, inst_idx)
+    return Inst { id ← fresh_inst_id(mut st), result ← res.val, ty ← ty, op ← op, origin ← origin(func_id, block_id, inst_idx, 0) }
+}
+
+fn lower_term(ir.Term term, signed func_id, signed block_id, mut LowerState st) → Term ⇥ LowerError {
+    match term {
+        case ir.Term.Jump let target, args then return lower_isa.term_jump(Edge { id ← fresh_edge_id(mut st), target ← target, args ← args })
+        case ir.Term.Branch let cond, then_bb, then_args, else_bb, else_args {
+            let _ te ← Edge { id ← fresh_edge_id(mut st), target ← then_bb, args ← then_args }
+            let _ ee ← Edge { id ← fresh_edge_id(mut st), target ← else_bb, args ← else_args }
+            return lower_isa.term_branch(cond, te, ee)
+        }
+        case ir.Term.Return let vals then return lower_isa.term_return(vals)
+        case ir.Term.Trap let kind, site then return lower_isa.term_trap(kind, site)
+        case ir.Term.Switch let ?, ?, ?, ? then throw fail("unsupported-term", func_id, block_id, -1, "unsupported terminator `switch` in scalar ISA slice")
+        case ir.Term.Unreachable then throw fail("unsupported-term", func_id, block_id, -1, "unsupported terminator `unreachable` in scalar ISA slice")
+    }
+}
+
+fn lower_func_params(ir.Block entry_bb, signed func_id) → list<FuncParam> ⇥ LowerError {
+    mut list<FuncParam> out ← empty
+    let Origin orig ← origin(func_id, entry_bb.id, -1, 0)
+
+    for from entry_bb.params let p {
+        let ScalarTy ty ← map_scalar_ty(p.ty, func_id, entry_bb.id, -1)
+        out.append(FuncParam { val ← p.val, ty ← ty, origin ← orig })
+    }
+
+    return out
+}
+
+fn lower_block_params(ir.Block b, signed func_id) → list<BlockParam> ⇥ LowerError {
+    mut list<BlockParam> out ← empty
+    let Origin orig ← origin(func_id, b.id, -1, 0)
+
+    for from b.params let p {
+        let ScalarTy ty ← map_scalar_ty(p.ty, func_id, b.id, -1)
+        out.append(BlockParam { val ← p.val, ty ← ty, origin ← orig })
+    }
+
+    return out
+}
+
+fn lower_block(ir.Block b, signed func_id, bool is_entry, mut LowerState st) → Block ⇥ LowerError {
+    mut list<BlockParam> params ← empty
+
+    if ¬ is_entry {
+        params ← lower_block_params(b, func_id)
+    }
+
+    mut list<Inst> insts ← empty
+
+    for from b.insts at [idx] let inst {
+        insts.append(lower_inst(inst, func_id, b.id, idx, mut st))
+    }
+
+    let Term term ← lower_term(b.term, func_id, b.id, mut st)
+    return Block { id ← b.id, hint ← map_block_hint(b.hint), params ← params, insts ← insts, term ← term, term_origin ← origin(func_id, b.id, -1, 0) }
+}
+
+fn lower_func_rets(program.Function f) → list<ScalarTy> ⇥ LowerError {
+    mut list<ScalarTy> out ← empty
+
+    for from f.sig.rets let rt {
+        out.append(map_scalar_ty(rt, f.id, -1, -1))
+    }
+
+    return out
+}
+
+fn check_func_supported(program.Function f) → void ⇥ LowerError {
+    require f.slots.is_empty() throw fail("unsupported-program", f.id, -1, -1, "function `§{name}` declares §{count} stack slots; scalar ISA slice forbids slots"(name: f.name, count: f.slots.length()))
+    reject f.blocks.is_empty() throw fail("invalid-lir", f.id, -1, -1, "function `§` has no blocks"(f.name))
+}
+
+fn lower_func(program.Function f) → Func ⇥ LowerError {
+    check_func_supported(f)
+    let list<ScalarTy> rets ← lower_func_rets(f)
+    let ir.Block entry_bb ← f.blocks[0]
+    let list<FuncParam> params ← lower_func_params(entry_bb, f.id)
+    mut _ st ← LowerState {}
+    mut list<Block> blocks ← empty
+
+    for from f.blocks at [bi] let b {
+        blocks.append(lower_block(b, f.id, bi ≡ 0, mut st))
+    }
+
+    return Func { id ← f.id, name ← f.name, revision ← 1, params ← params, rets ← rets, entry_block ← entry_bb.id, blocks ← blocks }
+}
+
+fn check_program_supported(program.Program prog) → void ⇥ LowerError {
+    require prog.data.is_empty() throw fail("unsupported-program", -1, -1, -1, "program `§{name}` declares §{count} data objects; scalar ISA slice forbids static data"(name: prog.name, count: prog.data.length()))
+    require prog.imports.is_empty() throw fail("unsupported-program", -1, -1, -1, "program `§{name}` declares §{count} imports; scalar ISA slice forbids imports"(name: prog.name, count: prog.imports.length()))
+}
+
+fn lower_exports(list<program.Entry> entries) → list<ExportEntry> {
+    mut list<ExportEntry> out ← empty
+
+    for from entries let e {
+        if e.kind ∈ [program.EntryKind.Export, program.EntryKind.Main] {
+            out.append(ExportEntry { name ← e.name, func_id ← e.func })
+        }
+    }
+
+    return out
+}
+
+fn verify_lowered_module(Module m) → validate.VerifiedModule ⇥ LowerError {
+    do {
+        return validate.verify_module_proof(m)
+    }
+    catch errs {
+        let validate.VerifyError first ← errs[0]
+        throw fail("verify-failed", first.func_id, first.block_id, first.origin.lir_inst, validate.format_error(first))
+    }
+}
+
+@ public
+fn lower_validated(validator.ValidatedLir valid) → validate.VerifiedModule ⇥ LowerError {
+    let program.Program prog ← valid.program
+    check_program_supported(prog)
+    mut list<Func> funcs ← empty
+
+    for from prog.functions let f {
+        funcs.append(lower_func(f))
+    }
+
+    let _ m ← Module { name ← prog.name, revision ← 1, functions ← funcs, exports ← lower_exports(prog.entries) }
+    return verify_lowered_module(m)
+}
+
+fn check_profile_for_tags(profile.TargetProfile p, list<string> req_tags) → void ⇥ LowerError {
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+    require perrs.is_empty() throw fail("profile-refusal", -1, -1, -1, profile.format_profile_error(perrs[0]))
+    let list<profile.ProfileError> terrs ← profile.check_required_tags(p, req_tags)
+    require terrs.is_empty() throw fail("profile-refusal", -1, -1, -1, profile.format_profile_error(terrs[0]))
+}
+
+fn verify_func_for_legalize(Func f) → validate.VerifiedFunc ⇥ LowerError {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        let validate.VerifyError first ← errs[0]
+        throw fail("verify-failed", first.func_id, first.block_id, first.origin.lir_inst, validate.format_error(first))
+    }
+}
+
+@ public
+fn lower_for_profile(validator.ValidatedLir valid, profile.TargetProfile p) → LoweredModule ⇥ LowerError {
+    let list<string> req_tags ← encoder.required_feature_tags(valid.program)
+    check_profile_for_tags(p, req_tags)
+    let validate.VerifiedModule vm ← lower_validated(valid)
+    mut list<legalize.LegalizedFunc> legalized ← empty
+
+    for from vm.module.functions let f {
+        let validate.VerifiedFunc vf ← verify_func_for_legalize(f)
+        legalized.append(legalize.legalize_func(p, vf))
+    }
+
+    return LoweredModule { verified ← vm, target_id ← p.id, required_tags ← req_tags, functions ← legalized }
+}
+
+fn decode_lir(string lir_text) → program.Program ⇥ LowerError {
+    do {
+        return lir.decode(lir_text)
+    }
+    catch cerr {
+        throw fail("invalid-lir", -1, -1, -1, lir.format_codec_error(cerr))
+    }
+}
+
+fn validate_lir(program.Program prog) → validator.ValidatedLir ⇥ LowerError {
+    do {
+        return lir.validate_proof(prog)
+    }
+    catch verrs {
+        throw fail("invalid-lir", -1, -1, -1, lir.format_error(verrs[0]))
+    }
+}
+
+@ public
+fn lower_sexp_for_profile(string lir_text, profile.TargetProfile p) → LoweredModule ⇥ LowerError {
+    let program.Program prog ← decode_lir(lir_text)
+    let validator.ValidatedLir valid ← validate_lir(prog)
+    return lower_for_profile(valid, p)
+}
