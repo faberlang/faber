@@ -1,0 +1,45 @@
+//! Test actual generated types. A byte comparison alone cannot catch a return
+//! to cloning the entire arena on each read.
+use super::{emit_state, module_builder, sexp, units};
+use faber::FaberZero;
+use std::sync::Arc;
+
+#[test]
+fn shared_records_detach_on_write() {
+    let tree = sexp::parse("(hello world)".into()).expect("parse fixture");
+    let mut other = tree.clone();
+    assert!(Arc::ptr_eq(&tree.0, &other.0));
+    assert_eq!(sexp::kid_count(other.clone(), other.root), 2);
+    let first = sexp::kid_at(other.clone(), other.root, 0);
+    other.root = first;
+    assert!(!Arc::ptr_eq(&tree.0, &other.0));
+    assert_eq!(sexp::text(other, first), "hello");
+    assert_eq!(sexp::kid_count(tree.clone(), tree.root), 2);
+
+    let unit = units::UnitInfo::faber_zero();
+    let mut snapshot = unit.clone();
+    assert!(Arc::ptr_eq(&unit.0, &snapshot.0));
+    snapshot.type_nodes.push(42);
+    assert!(unit.type_nodes.is_empty());
+
+    let decl = emit_state::FnDecl::faber_zero();
+    let mut updated = decl.clone();
+    assert!(Arc::ptr_eq(&decl.0, &updated.0));
+    updated.param_defs.push(12);
+    assert!(decl.param_defs.is_empty());
+
+    let module = module_builder::WasmModule::faber_zero();
+    let mut next = module.clone();
+    assert!(Arc::ptr_eq(&module.0, &next.0));
+    next.data_bytes.push(1);
+    assert!(module.data_bytes.is_empty());
+}
+
+#[test]
+fn positional_hole_before_json_keeps_the_object_literal() {
+    use super::emit_control::{parse_template_plan, template_needs_indexed};
+    assert!(!template_needs_indexed(r#"§{"item":§}"#.into()));
+    let plan = parse_template_plan(r#"§{"item":§1}"#.into());
+    assert_eq!(plan.lits, ["", r#"{"item":"#, "}"]);
+    assert_eq!(plan.holes, [0, 1]);
+}

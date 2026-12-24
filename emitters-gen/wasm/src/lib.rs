@@ -26,6 +26,8 @@ use faber_emitter_api::{EmitterOptions, EmitterVerb, FabPackageInput};
 
 include!(concat!(env!("OUT_DIR"), "/generated.rs"));
 
+mod shake;
+
 const TARGET: &str = "wasm";
 const ALLOWED_VERBS: &[EmitterVerb] = &[EmitterVerb::Emit, EmitterVerb::Build];
 
@@ -123,7 +125,7 @@ impl faber_emitter_api::InProcessEmitter for Emitter {
         &self,
         request: faber_emitter_api::EmitterRequest<'_>,
     ) -> Result<faber_emitter_api::EmitterPayload, faber_emitter_api::EmitterError> {
-        faber_emitter_api::execute_fab_binary_package_emitter(
+        let mut payload = faber_emitter_api::execute_fab_binary_package_emitter(
             TARGET,
             request,
             ALLOWED_VERBS,
@@ -150,6 +152,17 @@ impl faber_emitter_api::InProcessEmitter for Emitter {
                 }
             },
             |res| (res.ok, res.status, res.output, res.refusal_json),
-        )
+        )?;
+        payload.bytes = shake::shake(&payload.bytes).map_err(|error| {
+            faber_emitter_api::EmitterError::Message {
+                status: 70,
+                message: format!("wasm final link failed: {error}"),
+            }
+        })?;
+        Ok(payload)
     }
 }
+
+#[cfg(all(test, faber_generated_wasm))]
+#[path = "shared_records_test.rs"]
+mod shared_records_test;

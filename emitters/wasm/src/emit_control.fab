@@ -397,6 +397,8 @@ fn is_range_expr(
     return kn ≽ 5 and hir.head_sym(htree, hir.kid_at(htree, expr_node, 4)) ≡ "range"
 }
 
+# HIR already erases named holes to positional ones. A brace after a
+# plain hole is literal output, including the opening brace of a JSON object.
 @ public
 fn template_needs_indexed(string tpl) → bool {
     let ref list<b8> bs ← tpl.bytes()
@@ -416,7 +418,7 @@ fn template_needs_indexed(string tpl) → bool {
                     let signed i2 ← i + 2
                     let signed nxt ← (bs[i2] ↦ u8) ↦ signed
 
-                    if (nxt ≽ 0x30 and nxt ≼ 0x39) or nxt ≡ 0x7B {
+                    if nxt ≽ 0x30 and nxt ≼ 0x39 {
                         return true
                     }
                 }
@@ -432,15 +434,6 @@ fn template_needs_indexed(string tpl) → bool {
     return false
 }
 
-fn find_or_add_hole_name(mut list<string> names, string name) → signed {
-    for range 0 ‥ names.length() let i {
-        if names[i] ≡ name then return i
-    }
-
-    names.append(name)
-    return names.length() - 1
-}
-
 @ public
 fn parse_template_plan(string tpl) → TemplatePlan {
     let ref list<b8> bs ← tpl.bytes()
@@ -448,7 +441,6 @@ fn parse_template_plan(string tpl) → TemplatePlan {
     mut list<string> lits ← []
     mut list<signed> holes ← []
     mut list<b8> cur ← []
-    mut list<string> named ← []
     mut signed plain_idx ← 0
     mut signed i ← 0
 
@@ -464,24 +456,6 @@ fn parse_template_plan(string tpl) → TemplatePlan {
                 lits.append(cur ↦ string ⊥ "")
                 cur ← []
                 i ← i + 2
-
-                if i ≺ n and ((bs[i] ↦ u8) ↦ signed) ≡ 0x7B {
-                    i ← i + 1
-                    mut list<b8> nbuf ← []
-
-                    for ∞ {
-                        if i ≽ n or ((bs[i] ↦ u8) ↦ signed) ≡ 0x7D then break
-
-                        nbuf.append(bs[i])
-                        i ← i + 1
-                    }
-
-                    if i ≺ n then i ← i + 1
-
-                    let string hname ← nbuf ↦ string ⊥ ""
-                    holes.append(find_or_add_hole_name(mut named, hname))
-                    continue
-                }
 
                 if i ≺ n {
                     let signed d0 ← (bs[i] ↦ u8) ↦ signed
@@ -1333,7 +1307,7 @@ fn prepare_frag_slots(
 
     for range 0 ‥ units.length() let uid {
         let ug.UnitInfo u ← units[uid]
-        let list<signed> decls ← slots[uid].decl_idxs
+        let list<signed> decls ← copy slots[uid].decl_idxs
 
         if decls.length() ≡ 0 or ¬pkg.is_sha256_hex(u.module_digest) then continue
 

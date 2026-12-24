@@ -381,7 +381,7 @@ fn emit_schema_registrations(
         if suid ≺ 0 or suid ≽ units.length() then continue
 
         let sexp.Tree shtree ← trees[units[suid].tree_idx]
-        let list<signed> tnodes ← units[suid].type_nodes
+        let list<signed> tnodes ← copy units[suid].type_nodes
         mut list<signed> rtypes ← copy units[suid].resolved_types
         mut list<string> tkinds ← copy units[suid].type_kinds
         mut string spec ← ""
