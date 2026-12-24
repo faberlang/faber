@@ -22,16 +22,7 @@ const string I128_MAX_TEXT = "170141183460469231731687303715884105727"
 const string I128_MIN_MAG_TEXT = "170141183460469231731687303715884105728"
 
 fn is_syntax_limit(string reason) → bool {
-    switch reason {
-        case "byte limit exceeded" then return true
-        case "node limit exceeded" then return true
-        case "child limit exceeded" then return true
-        case "atom limit exceeded" then return true
-        case "depth limit exceeded" then return true
-        case "negative resource limit" then return true
-        case "depth limit exceeds reader maximum" then return true
-        default then return false
-    }
+    return reason ∈ ["byte limit exceeded", "node limit exceeded", "child limit exceeded", "atom limit exceeded", "depth limit exceeded", "negative resource limit", "depth limit exceeds reader maximum"]
 }
 
 fn malformed(string reason) → types.CodecError {
@@ -340,12 +331,7 @@ fn read_struct_map(sexp.Tree tree, signed id, list<string> allowed, string ctx, 
 
     if n ≻ limits.max_fields then throw limit_err("struct field limit exceeded in " + ctx)
 
-    mut set<string> allowed_set ← empty
-
-    for from allowed let name {
-        allowed_set.add(name)
-    }
-
+    let set<string> allowed_set ↤ allowed
     mut map<string, signed> out ← empty
 
     for exclusive n let i {
@@ -367,15 +353,15 @@ fn read_struct_map(sexp.Tree tree, signed id, list<string> allowed, string ctx, 
 }
 
 fn req_field(map<string, signed> fields, string name, string ctx) → signed ⇥ types.CodecError {
-    if ¬ fields.has(name) then throw variant types.CodecError.MissingField { name ← name, context ← ctx }
+    let signed ∪ none found ← fields.get(name)
 
-    return fields[name]
+    if found ≢ null then return found
+
+    throw variant types.CodecError.MissingField { name ← name, context ← ctx }
 }
 
 fn opt_field(map<string, signed> fields, string name) → signed ∪ none {
-    if fields.has(name) then return fields[name]
-
-    return null
+    return fields.get(name)
 }
 
 fn require_all_fields(map<string, signed> fields, list<string> required, string ctx) → void ⇥ types.CodecError {
@@ -853,46 +839,11 @@ fn decode_option_op(sexp.Tree tree, signed id, signed depth, types.MirLimits lim
 }
 
 fn validate_unop(string op) → bool {
-    switch op {
-        case "Neg" then return true
-        case "Not" then return true
-        case "BitNot" then return true
-        case "IsNil" then return true
-        case "IsNotNil" then return true
-        case "Sqrt" then return true
-        case "Relu" then return true
-        case "Gelu" then return true
-        case "Tanh" then return true
-        case "Exp" then return true
-        case "Log" then return true
-        case "F16Round" then return true
-        default then return false
-    }
+    return op ∈ ["Neg", "Not", "BitNot", "IsNil", "IsNotNil", "Sqrt", "Relu", "Gelu", "Tanh", "Exp", "Log", "F16Round"]
 }
 
 fn validate_binop(string op) → bool {
-    switch op {
-        case "Add" then return true
-        case "Sub" then return true
-        case "Mul" then return true
-        case "Div" then return true
-        case "Mod" then return true
-        case "Eq" then return true
-        case "NotEq" then return true
-        case "Lt" then return true
-        case "Gt" then return true
-        case "LtEq" then return true
-        case "GtEq" then return true
-        case "And" then return true
-        case "Or" then return true
-        case "Coalesce" then return true
-        case "BitAnd" then return true
-        case "BitOr" then return true
-        case "BitXor" then return true
-        case "Shl" then return true
-        case "Shr" then return true
-        default then return false
-    }
+    return op ∈ ["Add", "Sub", "Mul", "Div", "Mod", "Eq", "NotEq", "Lt", "Gt", "LtEq", "GtEq", "And", "Or", "Coalesce", "BitAnd", "BitOr", "BitXor", "Shl", "Shr"]
 }
 
 fn decode_numeric_width_summary(sexp.Tree tree, signed id) → string ⇥ types.CodecError {
@@ -1604,76 +1555,56 @@ fn validate_int_policy(sexp.Tree tree, signed id, string ctx) → void ⇥ types
     let VariantParts vp ← read_variant(tree, id, ctx)
     require_unit(vp, ctx)
 
-    if vp.name ≢ "Trapping" and vp.name ≢ "Wrapping" and vp.name ≢ "Saturating" then throw invalid_variant(vp.name, ctx)
+    if vp.name ∉ ["Trapping", "Wrapping", "Saturating"] then throw invalid_variant(vp.name, ctx)
 }
 
 fn validate_float_policy(sexp.Tree tree, signed id, string ctx) → void ⇥ types.CodecError {
     let VariantParts vp ← read_variant(tree, id, ctx)
     require_unit(vp, ctx)
 
-    if vp.name ≢ "Trapping" and vp.name ≢ "Saturating" then throw invalid_variant(vp.name, ctx)
+    if vp.name ∉ ["Trapping", "Saturating"] then throw invalid_variant(vp.name, ctx)
 }
 
 fn validate_primitive(sexp.Tree tree, signed id, string ctx) → void ⇥ types.CodecError {
     let VariantParts vp ← read_variant(tree, id, ctx)
     require_unit(vp, ctx)
 
-    switch vp.name {
-        case "Ascii" then pass
-        case "String" then pass
-        case "Int" then pass
-        case "Float" then pass
-        case "Bool" then pass
-        case "None" then pass
-        case "Void" then pass
-        case "Never" then pass
-        case "Unknown" then pass
-        case "Bytes" then pass
-        case "Regex" then pass
-        case "Match" then pass
-        case "Json" then pass
-        case "Value" then pass
-        case "Instant" then pass
-        case "Signed" then pass
-        case "Unsigned" then pass
-        case "Decimal" then pass
-        default then throw invalid_variant(vp.name, ctx)
-    }
+    if vp.name ∉ ["Ascii", "String", "Int", "Float", "Bool", "None", "Void", "Never", "Unknown", "Bytes", "Regex", "Match", "Json", "Value", "Instant", "Signed", "Unsigned", "Decimal"] then throw invalid_variant(vp.name, ctx)
 }
 
 fn validate_edge_policy(sexp.Tree tree, signed id, string ctx) → void ⇥ types.CodecError {
     let VariantParts vp ← read_variant(tree, id, ctx)
     require_unit(vp, ctx)
 
-    if vp.name ≢ "Clamp" and vp.name ≢ "Reflect" and vp.name ≢ "Wrap" then throw invalid_variant(vp.name, ctx)
+    if vp.name ∉ ["Clamp", "Reflect", "Wrap"] then throw invalid_variant(vp.name, ctx)
 }
 
 fn validate_instant_precision(sexp.Tree tree, signed id, string ctx) → void ⇥ types.CodecError {
     let VariantParts vp ← read_variant(tree, id, ctx)
     require_unit(vp, ctx)
 
-    if vp.name ≢ "Millis" and vp.name ≢ "Micros" and vp.name ≢ "Nanos" then throw invalid_variant(vp.name, ctx)
+    if vp.name ∉ ["Millis", "Micros", "Nanos"] then throw invalid_variant(vp.name, ctx)
 }
 
 fn validate_heap_direction(sexp.Tree tree, signed id, string ctx) → void ⇥ types.CodecError {
     let VariantParts vp ← read_variant(tree, id, ctx)
     require_unit(vp, ctx)
 
-    if vp.name ≢ "Ascending" and vp.name ≢ "Descending" then throw invalid_variant(vp.name, ctx)
+    if vp.name ∉ ["Ascending", "Descending"] then throw invalid_variant(vp.name, ctx)
 }
 
 fn validate_semantic_mutability(sexp.Tree tree, signed id, string ctx) → void ⇥ types.CodecError {
     let VariantParts vp ← read_variant(tree, id, ctx)
     require_unit(vp, ctx)
 
-    if vp.name ≢ "Immutable" and vp.name ≢ "Mutable" and vp.name ≢ "Own" and vp.name ≢ "Copy" then throw invalid_variant(vp.name, ctx)
+    if vp.name ∉ ["Immutable", "Mutable", "Own", "Copy"] then throw invalid_variant(vp.name, ctx)
 }
 
 fn validate_marker_family(sexp.Tree tree, signed id, string ctx) → void ⇥ types.CodecError {
     let VariantParts vp ← read_variant(tree, id, ctx)
     require_unit(vp, ctx)
 
-    if vp.name ≢ "Wrapping" and vp.name ≢ "Saturating" and vp.name ≢ "Instant" then throw invalid_variant(vp.name, ctx)
+    if vp.name ∉ ["Wrapping", "Saturating", "Instant"] then throw invalid_variant(vp.name, ctx)
 }
 
 fn validate_bits_width(sexp.Tree tree, signed id, string ctx) → void ⇥ types.CodecError {
@@ -2548,11 +2479,7 @@ fn parse_mir_envelope(sexp.Tree tree, types.MirLimits limits) → EnvelopeHeader
 }
 
 fn check_envelope_keys(map<string, signed> fields, list<string> allowed, string ctx) → void ⇥ types.CodecError {
-    mut set<string> allowed_set ← empty
-
-    for from allowed let name {
-        allowed_set.add(name)
-    }
+    let set<string> allowed_set ↤ allowed
 
     for from fields.keys() let name {
         if ¬ allowed_set.has(name) then throw variant types.CodecError.UnknownField { name ← name, context ← ctx }

@@ -438,18 +438,10 @@ fn terminator_kind_name(MirTerminatorKind kind) → string {
 
 @ public
 fn find_function(MirProgram program, signed id) → MirFunction ∪ none {
-    for from program.functions let func {
-        if func.id ≡ id then return func
-    }
-
-    return null
+    return program.functions.find(fn (MirFunction func) capture → bool ∴ func.id ≡ id)
 }
 
 @ public
 fn find_block(MirFunction func, signed id) → MirBlock ∪ none {
-    for from func.blocks let blk {
-        if blk.id ≡ id then return blk
-    }
-
-    return null
+    return func.blocks.find(fn (MirBlock blk) capture → bool ∴ blk.id ≡ id)
 }
