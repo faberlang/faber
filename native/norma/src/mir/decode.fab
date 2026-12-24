@@ -1760,6 +1760,20 @@ fn decode_runtime_extent_refs(sexp.Tree tree, signed id, types.MirLimits limits,
     }
 }
 
+fn collect_record_type_refs(sexp.Tree tree, VariantParts vp, mut list<signed> type_refs, mut list<signed> symbol_refs) → void ⇥ types.CodecError {
+    let signed map_id ← require_newtype(vp, "Type.Record")
+    let signed rn ← w_arity(tree, map_id, "Type.Record")
+
+    for exclusive rn let i {
+        let signed pair ← w_child(tree, map_id, i, "Type.Record")
+
+        if w_arity(tree, pair, "Type.Record pair") ≢ 2 then throw variant types.CodecError.WrongArity { context ← "Type.Record pair", expected ← 2, found ← w_arity(tree, pair, "Type.Record pair") }
+
+        symbol_refs.append(w_u32(tree, w_child(tree, pair, 0, "Record.key"), "Record.key"))
+        type_refs.append(w_u32(tree, w_child(tree, pair, 1, "Record.val"), "Record.val"))
+    }
+}
+
 fn decode_type_entry(sexp.Tree tree, signed id, signed index, types.MirLimits limits) → arena.TypeEntry ⇥ types.CodecError {
     let VariantParts vp ← read_variant(tree, id, "Type")
     mut list<signed> type_refs ← []
@@ -1868,19 +1882,7 @@ fn decode_type_entry(sexp.Tree tree, signed id, signed index, types.MirLimits li
             let signed ? ← w_u32(tree, items[0], "Alias.def")
             type_refs.append(w_u32(tree, items[1], "Alias.target"))
         }
-        case "Record" {
-            let signed map_id ← require_newtype(vp, "Type.Record")
-            let signed rn ← w_arity(tree, map_id, "Type.Record")
-
-            for exclusive rn let i {
-                let signed pair ← w_child(tree, map_id, i, "Type.Record")
-
-                if w_arity(tree, pair, "Type.Record pair") ≢ 2 then throw variant types.CodecError.WrongArity { context ← "Type.Record pair", expected ← 2, found ← w_arity(tree, pair, "Type.Record pair") }
-
-                symbol_refs.append(w_u32(tree, w_child(tree, pair, 0, "Record.key"), "Record.key"))
-                type_refs.append(w_u32(tree, w_child(tree, pair, 1, "Record.val"), "Record.val"))
-            }
-        }
+        case "Record" then collect_record_type_refs(tree, vp, mut type_refs, mut symbol_refs)
         case "Tuple" {
             let list<signed> items ← decode_u32_list(tree, require_newtype(vp, "Type.Tuple"), "Type.Tuple", limits.max_types)
 
@@ -1907,12 +1909,8 @@ fn decode_type_entry(sexp.Tree tree, signed id, signed index, types.MirLimits li
             type_refs.append(w_u32(tree, items[0], "Applied.base"))
             collect_applied_args(tree, items[1], limits, mut type_refs, mut index_refs, mut symbol_refs)
         }
-        case "Func" {
-            collect_func_sig_refs(tree, require_newtype(vp, "Type.Func"), limits, mut type_refs, mut index_refs, mut symbol_refs)
-        }
-        case "Param" {
-            symbol_refs.append(w_u32(tree, require_newtype(vp, "Type.Param"), "Type.Param"))
-        }
+        case "Func" then collect_func_sig_refs(tree, require_newtype(vp, "Type.Func"), limits, mut type_refs, mut index_refs, mut symbol_refs)
+        case "Param" then symbol_refs.append(w_u32(tree, require_newtype(vp, "Type.Param"), "Type.Param"))
         case "WitnessRangedInt" {
             let map<string, signed> f ← read_struct_map(tree, require_struct(vp, "WitnessRangedInt"), ["policy", "width", "lo", "hi"], "WitnessRangedInt", limits)
             validate_int_policy(tree, req_field(f, "policy", "WitnessRangedInt"), "IntPolicy")
@@ -1948,30 +1946,22 @@ fn decode_type_entry(sexp.Tree tree, signed id, signed index, types.MirLimits li
             type_refs.append(w_u32(tree, req_field(f, "element", "Heap"), "element"))
             let signed ∪ none cap ← w_opt_u32(tree, req_field(f, "capacity", "Heap"), "capacity")
 
-            if cap ≢ null then index_refs.append(cap)
+            if cap ≢ null {
+                index_refs.append(cap)
+            }
 
             validate_heap_direction(tree, req_field(f, "direction", "Heap"), "HeapDirection")
         }
-        case "Primitive" {
-            validate_primitive(tree, require_newtype(vp, "Type.Primitive"), "Primitive")
-        }
-        case "TensorEdgePolicy" {
-            validate_edge_policy(tree, require_newtype(vp, "Type.TensorEdgePolicy"), "BuiltinTensorEdgePolicy")
-        }
+        case "Primitive" then validate_primitive(tree, require_newtype(vp, "Type.Primitive"), "Primitive")
+        case "TensorEdgePolicy" then validate_edge_policy(tree, require_newtype(vp, "Type.TensorEdgePolicy"), "BuiltinTensorEdgePolicy")
         case "SizedNumeric" {
             let list<signed> items ← require_tuple_items(tree, vp, 2, "Type.SizedNumeric")
             validate_primitive(tree, items[0], "Primitive")
             validate_numeric_width(tree, items[1], limits, "NumericWidth")
         }
-        case "Bits" {
-            validate_bits_width(tree, require_newtype(vp, "Type.Bits"), "BitsWidth")
-        }
-        case "ModularWord" {
-            validate_numeric_width(tree, require_newtype(vp, "Type.ModularWord"), limits, "NumericWidth")
-        }
-        case "SaturatingWord" {
-            validate_numeric_width(tree, require_newtype(vp, "Type.SaturatingWord"), limits, "NumericWidth")
-        }
+        case "Bits" then validate_bits_width(tree, require_newtype(vp, "Type.Bits"), "BitsWidth")
+        case "ModularWord" then validate_numeric_width(tree, require_newtype(vp, "Type.ModularWord"), limits, "NumericWidth")
+        case "SaturatingWord" then validate_numeric_width(tree, require_newtype(vp, "Type.SaturatingWord"), limits, "NumericWidth")
         case "RangedInt" {
             let map<string, signed> f ← read_struct_map(tree, require_struct(vp, "RangedInt"), ["policy", "width", "lo", "hi"], "RangedInt", limits)
             validate_int_policy(tree, req_field(f, "policy", "RangedInt"), "IntPolicy")
@@ -1992,9 +1982,7 @@ fn decode_type_entry(sexp.Tree tree, signed id, signed index, types.MirLimits li
             let string ? ← w_uint_text(tree, req_field(f, "hi", "RangedFloat"), "RangedFloat.hi")
             let bool ? ← w_bool(tree, req_field(f, "hi_inclusive", "RangedFloat"), "RangedFloat.hi_inclusive")
         }
-        case "SizedInstant" {
-            validate_instant_precision(tree, require_newtype(vp, "Type.SizedInstant"), "InstansPrecision")
-        }
+        case "SizedInstant" then validate_instant_precision(tree, require_newtype(vp, "Type.SizedInstant"), "InstansPrecision")
         case "Struct" {
             let signed ? ← w_u32(tree, require_newtype(vp, "Type.Struct"), "Type.Struct")
         }
@@ -2134,6 +2122,21 @@ fn decode_type_arena(sexp.Tree tree, signed id, types.MirLimits limits) → aren
     return arena.TypeArena { types ← type_entries, indices ← idx_entries, unspecified_shape ← unspecified, next_index_var ← next_index_var, authored_bits ← authored_bits, authored_page_width ← authored_page_width, assoc_size_indices ← assoc_indices }
 }
 
+fn collect_layout_refs(sexp.Tree tree, VariantParts vp, types.MirLimits limits, mut list<signed> refs) → void ⇥ types.CodecError {
+    if vp.name ≡ "DeviceView" {
+        let map<string, signed> dv ← read_struct_map(tree, require_newtype(vp, "MirLayoutKind.DeviceView"), [], "MirDeviceViewLayout", limits)
+        let signed ∪ none elem_id ← opt_field(dv, "element")
+
+        if elem_id ≢ null {
+            let VariantParts ev ← read_variant(tree, elem_id, "MirDeviceViewElement")
+
+            if ev.name ≡ "Record" {
+                refs.append(w_u32(tree, require_newtype(ev, "MirDeviceViewElement.Record"), "Record"))
+            }
+        }
+    }
+}
+
 fn decode_layout_arena(sexp.Tree tree, signed id, types.MirLimits limits) → arena.LayoutArena ⇥ types.CodecError {
     let map<string, signed> fields ← read_struct_map(tree, id, ["kinds", "by_type"], "MirLayoutSnapshot", limits)
     let signed kinds_id ← req_field(fields, "kinds", "MirLayoutSnapshot")
@@ -2147,16 +2150,7 @@ fn decode_layout_arena(sexp.Tree tree, signed id, types.MirLimits limits) → ar
         let VariantParts vp ← read_variant(tree, w_child(tree, kinds_id, i, "MirLayoutKind"), "MirLayoutKind")
         mut list<signed> refs ← []
 
-        if vp.name ≡ "DeviceView" {
-            let map<string, signed> dv ← read_struct_map(tree, require_newtype(vp, "MirLayoutKind.DeviceView"), [], "MirDeviceViewLayout", limits)
-            let signed ∪ none elem_id ← opt_field(dv, "element")
-
-            if elem_id ≢ null {
-                let VariantParts ev ← read_variant(tree, elem_id, "MirDeviceViewElement")
-
-                if ev.name ≡ "Record" then refs.append(w_u32(tree, require_newtype(ev, "MirDeviceViewElement.Record"), "Record"))
-            }
-        }
+        collect_layout_refs(tree, vp, limits, mut refs)
 
         kinds.append(arena.LayoutEntry { id ← i, tag ← vp.name, type_refs ← refs })
     }
@@ -2197,31 +2191,7 @@ fn decode_def_set_unique(sexp.Tree tree, signed id, string ctx, signed max_items
     return items
 }
 
-fn decode_metadata_arena(sexp.Tree tree, signed id, types.MirLimits limits) → arena.MetadataArena ⇥ types.CodecError {
-    let list<string> allowed ← ["functions", "method_defs", "contract_method_defs", "external_function_identities", "package_product", "struct_fields", "struct_field_order", "variant_field_order", "display_names", "struct_type_params", "struct_contracts", "enum_type_params", "optional_struct_fields", "nullable_struct_fields", "mutable_struct_fields", "opaque_structs", "conversion_faults", "sermo_def", "meus_def", "tuus_def", "json_struct_field_keys", "variant_parents", "enum_variants", "variant_fields", "scalar_value_domains", "closure_environments", "ad_routes", "display_tokens", "display_by_function", "type_variant_parent", "resolved_generic_calls", "ordering_contract", "ordering_contract_bindings", "closing_contract", "sinking_contract", "sinking_contract_bindings", "field_walk_instance_names", "field_walk_instance_templates", "conversion_policy_verdicts"]
-    let map<string, signed> fields ← read_struct_map(tree, id, allowed, "Metadata", limits)
-
-    for from allowed let name {
-        if name ≢ "conversion_faults" and ¬ fields.has(name) then throw variant types.CodecError.MissingField { name ← name, context ← "Metadata" }
-    }
-
-    let string ∪ none package_product ← w_opt_str(tree, req_field(fields, "package_product", "Metadata"), "Metadata.package_product")
-    let list<signed> method_defs ← decode_def_set_unique(tree, req_field(fields, "method_defs", "Metadata"), "method_defs", limits.max_functions)
-    let list<signed> contract_method_defs ← decode_def_set_unique(tree, req_field(fields, "contract_method_defs", "Metadata"), "contract_method_defs", limits.max_functions)
-    let list<signed> opaque_structs ← decode_def_set_unique(tree, req_field(fields, "opaque_structs", "Metadata"), "opaque_structs", limits.max_types)
-    mut list<signed> conversion_faults ← []
-    let signed ∪ none cf_id ← opt_field(fields, "conversion_faults")
-
-    if cf_id ≢ null then conversion_faults ← decode_def_set_unique(tree, cf_id, "conversion_faults", limits.max_types)
-
-    let list<signed> ordering_bindings ← decode_def_set_unique(tree, req_field(fields, "ordering_contract_bindings", "Metadata"), "ordering_contract_bindings", limits.max_types)
-    let list<signed> sinking_bindings ← decode_def_set_unique(tree, req_field(fields, "sinking_contract_bindings", "Metadata"), "sinking_contract_bindings", limits.max_types)
-
-    mut list<signed> function_defs ← []
-    mut list<types.MirTypeRef> type_refs ← []
-    mut list<signed> index_refs ← []
-    mut list<signed> symbol_refs ← []
-
+fn decode_metadata_functions(sexp.Tree tree, map<string, signed> fields, types.MirLimits limits, mut list<signed> function_defs, mut list<types.MirTypeRef> type_refs) → void ⇥ types.CodecError {
     let signed fn_map ← req_field(fields, "functions", "Metadata")
     let signed fn_n ← w_arity(tree, fn_map, "Metadata.functions")
 
@@ -2235,7 +2205,9 @@ fn decode_metadata_arena(sexp.Tree tree, signed id, types.MirLimits limits) → 
         type_refs.append(decode_mir_type(tree, req_field(sig, "return_ty", "MirFunctionSignature"), "return_ty", limits))
         let types.MirTypeRef ∪ none err_ty ← decode_opt_mir_type(tree, req_field(sig, "error_ty", "MirFunctionSignature"), "error_ty", limits)
 
-        if err_ty ≢ null then type_refs.append(err_ty)
+        if err_ty ≢ null {
+            type_refs.append(err_ty)
+        }
 
         let signed ps ← req_field(sig, "params", "MirFunctionSignature")
         let signed psn ← w_arity(tree, ps, "MirFunctionSignature.params")
@@ -2244,11 +2216,14 @@ fn decode_metadata_arena(sexp.Tree tree, signed id, types.MirLimits limits) → 
             let map<string, signed> pf ← read_struct_map(tree, w_child(tree, ps, j, "MirParamSignature"), [], "MirParamSignature", limits)
             let signed ∪ none pty ← opt_field(pf, "ty")
 
-            if pty ≢ null then type_refs.append(decode_mir_type(tree, pty, "MirParamSignature.ty", limits))
+            if pty ≢ null {
+                type_refs.append(decode_mir_type(tree, pty, "MirParamSignature.ty", limits))
+            }
         }
     }
+}
 
-    mut list<signed> external_defs ← []
+fn decode_metadata_external(sexp.Tree tree, map<string, signed> fields, mut list<signed> external_defs) → void ⇥ types.CodecError {
     let signed ext_map ← req_field(fields, "external_function_identities", "Metadata")
     let signed ext_n ← w_arity(tree, ext_map, "external_function_identities")
 
@@ -2259,10 +2234,11 @@ fn decode_metadata_arena(sexp.Tree tree, signed id, types.MirLimits limits) → 
 
         external_defs.append(w_u32(tree, w_child(tree, pair, 0, "ext def"), "external_function_identities key"))
     }
+}
 
+fn decode_metadata_display_tokens(sexp.Tree tree, map<string, signed> fields, mut list<arena.DisplayTokens> display_tokens) → void ⇥ types.CodecError {
     let signed dt_id ← req_field(fields, "display_tokens", "Metadata")
     let signed dt_n ← w_arity(tree, dt_id, "Metadata.display_tokens")
-    mut list<arena.DisplayTokens> display_tokens ← []
 
     for exclusive dt_n let i {
         let signed tup ← w_child(tree, dt_id, i, "display_tokens")
@@ -2271,10 +2247,11 @@ fn decode_metadata_arena(sexp.Tree tree, signed id, types.MirLimits limits) → 
 
         display_tokens.append(arena.DisplayTokens { true_word ← w_str(tree, w_child(tree, tup, 0, "dt"), "dt.true"), false_word ← w_str(tree, w_child(tree, tup, 1, "dt"), "dt.false"), none_word ← w_str(tree, w_child(tree, tup, 2, "dt"), "dt.none"), tuple_word ← w_str(tree, w_child(tree, tup, 3, "dt"), "dt.tuple") })
     }
+}
 
+fn decode_metadata_display_by_function(sexp.Tree tree, map<string, signed> fields, mut list<arena.FunctionDisplay> display_by_function) → void ⇥ types.CodecError {
     let signed dbf_id ← req_field(fields, "display_by_function", "Metadata")
     let signed dbf_n ← w_arity(tree, dbf_id, "Metadata.display_by_function")
-    mut list<arena.FunctionDisplay> display_by_function ← []
 
     for exclusive dbf_n let i {
         let signed pair ← w_child(tree, dbf_id, i, "display_by_function")
@@ -2283,10 +2260,11 @@ fn decode_metadata_arena(sexp.Tree tree, signed id, types.MirLimits limits) → 
 
         display_by_function.append(arena.FunctionDisplay { function_id ← w_u32(tree, w_child(tree, pair, 0, "dbf"), "dbf.fn"), tokens_id ← w_u32(tree, w_child(tree, pair, 1, "dbf"), "dbf.tok") })
     }
+}
 
+fn decode_metadata_variant_parents(sexp.Tree tree, map<string, signed> fields, mut list<arena.VariantParentEntry> variant_parents) → void ⇥ types.CodecError {
     let signed vp_id ← req_field(fields, "variant_parents", "Metadata")
     let signed vp_n ← w_arity(tree, vp_id, "Metadata.variant_parents")
-    mut list<arena.VariantParentEntry> variant_parents ← []
 
     for exclusive vp_n let i {
         let signed pair ← w_child(tree, vp_id, i, "variant_parents")
@@ -2295,10 +2273,11 @@ fn decode_metadata_arena(sexp.Tree tree, signed id, types.MirLimits limits) → 
 
         variant_parents.append(arena.VariantParentEntry { variant ← w_u32(tree, w_child(tree, pair, 0, "vp"), "vp.variant"), parent ← w_u32(tree, w_child(tree, pair, 1, "vp"), "vp.parent") })
     }
+}
 
+fn decode_metadata_enum_variants(sexp.Tree tree, map<string, signed> fields, types.MirLimits limits, mut list<arena.EnumVariantEntry> enum_variants) → void ⇥ types.CodecError {
     let signed ev_id ← req_field(fields, "enum_variants", "Metadata")
     let signed ev_n ← w_arity(tree, ev_id, "Metadata.enum_variants")
-    mut list<arena.EnumVariantEntry> enum_variants ← []
 
     for exclusive ev_n let i {
         let signed pair ← w_child(tree, ev_id, i, "enum_variants")
@@ -2309,7 +2288,9 @@ fn decode_metadata_arena(sexp.Tree tree, signed id, types.MirLimits limits) → 
         let list<signed> vars ← decode_u32_list(tree, w_child(tree, pair, 1, "ev"), "ev.variants", limits.max_types)
         enum_variants.append(arena.EnumVariantEntry { parent ← parent, variants ← vars })
     }
+}
 
+fn decode_metadata_struct_fields(sexp.Tree tree, map<string, signed> fields, types.MirLimits limits, mut list<types.MirTypeRef> type_refs, mut list<signed> symbol_refs) → void ⇥ types.CodecError {
     let signed sf_id ← req_field(fields, "struct_fields", "Metadata")
     let signed sf_n ← w_arity(tree, sf_id, "Metadata.struct_fields")
 
@@ -2330,7 +2311,9 @@ fn decode_metadata_arena(sexp.Tree tree, signed id, types.MirLimits limits) → 
             type_refs.append(decode_mir_type(tree, w_child(tree, pair, 1, "sf.ty"), "sf.ty", limits))
         }
     }
+}
 
+fn decode_metadata_variant_fields(sexp.Tree tree, map<string, signed> fields, types.MirLimits limits, mut list<types.MirTypeRef> type_refs, mut list<signed> symbol_refs) → void ⇥ types.CodecError {
     let signed vf_id ← req_field(fields, "variant_fields", "Metadata")
     let signed vf_n ← w_arity(tree, vf_id, "Metadata.variant_fields")
 
@@ -2351,10 +2334,11 @@ fn decode_metadata_arena(sexp.Tree tree, signed id, types.MirLimits limits) → 
             type_refs.append(decode_mir_type(tree, w_child(tree, pair, 1, "vf.ty"), "vf.ty", limits))
         }
     }
+}
 
+fn decode_metadata_closure_envs(sexp.Tree tree, map<string, signed> fields, types.MirLimits limits, mut list<arena.ClosureEnvMeta> closure_envs) → void ⇥ types.CodecError {
     let signed ce_id ← req_field(fields, "closure_environments", "Metadata")
     let signed ce_n ← w_arity(tree, ce_id, "Metadata.closure_environments")
-    mut list<arena.ClosureEnvMeta> closure_envs ← []
 
     for exclusive ce_n let i {
         let signed pair ← w_child(tree, ce_id, i, "closure_environments")
@@ -2379,10 +2363,11 @@ fn decode_metadata_arena(sexp.Tree tree, signed id, types.MirLimits limits) → 
 
         closure_envs.append(arena.ClosureEnvMeta { id ← cid, function ← cfn, environment_local ← cloc, value_ty ← cvty, capture_types ← cap_tys, capture_symbols ← cap_syms })
     }
+}
 
+fn decode_metadata_ad_routes(sexp.Tree tree, map<string, signed> fields, mut list<string> ad_routes) → void ⇥ types.CodecError {
     let signed ad_id ← req_field(fields, "ad_routes", "Metadata")
     let signed ad_n ← w_arity(tree, ad_id, "Metadata.ad_routes")
-    mut list<string> ad_routes ← []
 
     for exclusive ad_n let i {
         let signed pair ← w_child(tree, ad_id, i, "ad_routes")
@@ -2391,6 +2376,63 @@ fn decode_metadata_arena(sexp.Tree tree, signed id, types.MirLimits limits) → 
 
         ad_routes.append(w_str(tree, w_child(tree, pair, 0, "ad_route.name"), "ad_route.name"))
     }
+}
+
+fn decode_metadata_arena(sexp.Tree tree, signed id, types.MirLimits limits) → arena.MetadataArena ⇥ types.CodecError {
+    let list<string> allowed ← ["functions", "method_defs", "contract_method_defs", "external_function_identities", "package_product", "struct_fields", "struct_field_order", "variant_field_order", "display_names", "struct_type_params", "struct_contracts", "enum_type_params", "optional_struct_fields", "nullable_struct_fields", "mutable_struct_fields", "opaque_structs", "conversion_faults", "sermo_def", "meus_def", "tuus_def", "json_struct_field_keys", "variant_parents", "enum_variants", "variant_fields", "scalar_value_domains", "closure_environments", "ad_routes", "display_tokens", "display_by_function", "type_variant_parent", "resolved_generic_calls", "ordering_contract", "ordering_contract_bindings", "closing_contract", "sinking_contract", "sinking_contract_bindings", "field_walk_instance_names", "field_walk_instance_templates", "conversion_policy_verdicts"]
+    let map<string, signed> fields ← read_struct_map(tree, id, allowed, "Metadata", limits)
+
+    for from allowed let name {
+        if name ≢ "conversion_faults" and ¬ fields.has(name) {
+            throw variant types.CodecError.MissingField { name ← name, context ← "Metadata" }
+        }
+    }
+
+    let string ∪ none package_product ← w_opt_str(tree, req_field(fields, "package_product", "Metadata"), "Metadata.package_product")
+    let list<signed> method_defs ← decode_def_set_unique(tree, req_field(fields, "method_defs", "Metadata"), "method_defs", limits.max_functions)
+    let list<signed> contract_method_defs ← decode_def_set_unique(tree, req_field(fields, "contract_method_defs", "Metadata"), "contract_method_defs", limits.max_functions)
+    let list<signed> opaque_structs ← decode_def_set_unique(tree, req_field(fields, "opaque_structs", "Metadata"), "opaque_structs", limits.max_types)
+    mut list<signed> conversion_faults ← []
+    let signed ∪ none cf_id ← opt_field(fields, "conversion_faults")
+
+    if cf_id ≢ null {
+        conversion_faults ← decode_def_set_unique(tree, cf_id, "conversion_faults", limits.max_types)
+    }
+
+    let list<signed> ordering_bindings ← decode_def_set_unique(tree, req_field(fields, "ordering_contract_bindings", "Metadata"), "ordering_contract_bindings", limits.max_types)
+    let list<signed> sinking_bindings ← decode_def_set_unique(tree, req_field(fields, "sinking_contract_bindings", "Metadata"), "sinking_contract_bindings", limits.max_types)
+
+    mut list<signed> function_defs ← []
+    mut list<types.MirTypeRef> type_refs ← []
+    mut list<signed> index_refs ← []
+    mut list<signed> symbol_refs ← []
+
+    decode_metadata_functions(tree, fields, limits, mut function_defs, mut type_refs)
+
+    mut list<signed> external_defs ← []
+    decode_metadata_external(tree, fields, mut external_defs)
+
+    mut list<arena.DisplayTokens> display_tokens ← []
+    decode_metadata_display_tokens(tree, fields, mut display_tokens)
+
+    mut list<arena.FunctionDisplay> display_by_function ← []
+    decode_metadata_display_by_function(tree, fields, mut display_by_function)
+
+    mut list<arena.VariantParentEntry> variant_parents ← []
+    decode_metadata_variant_parents(tree, fields, mut variant_parents)
+
+    mut list<arena.EnumVariantEntry> enum_variants ← []
+    decode_metadata_enum_variants(tree, fields, limits, mut enum_variants)
+
+    decode_metadata_struct_fields(tree, fields, limits, mut type_refs, mut symbol_refs)
+
+    decode_metadata_variant_fields(tree, fields, limits, mut type_refs, mut symbol_refs)
+
+    mut list<arena.ClosureEnvMeta> closure_envs ← []
+    decode_metadata_closure_envs(tree, fields, limits, mut closure_envs)
+
+    mut list<string> ad_routes ← []
+    decode_metadata_ad_routes(tree, fields, mut ad_routes)
 
     return arena.MetadataArena { package_product ← package_product, function_defs ← function_defs, method_defs ← method_defs, contract_method_defs ← contract_method_defs, external_function_defs ← external_defs, opaque_structs ← opaque_structs, conversion_faults ← conversion_faults, ordering_contract_bindings ← ordering_bindings, sinking_contract_bindings ← sinking_bindings, display_tokens ← display_tokens, display_by_function ← display_by_function, enum_variants ← enum_variants, variant_parents ← variant_parents, closure_environments ← closure_envs, ad_route_names ← ad_routes, type_refs ← type_refs, index_refs ← index_refs, symbol_refs ← symbol_refs }
 }
@@ -2541,4 +2583,44 @@ fn decode_arena_bounded(list<b8> raw, types.MirLimits limits) → arena.ArenaDoc
 @ public
 fn decode_arena(string text) → arena.ArenaDocument ⇥ types.CodecError {
     return decode_arena_bounded(text ↦ list<b8>, types.default_limits())
+}
+
++++ faber test
+
+import from "norma:mir/arena"
+import from "norma:mir/types"
+
+describe "schema 4 arena decoding" {
+    test "record layout and metadata references retain order" {
+        let string wire ← «(mir (schema 4) (program ((functions ()))) (types ((assoc_size_value_indices ()) (authored_bits 0) (authored_page_width ~false) (indices ()) (next_index_var 0) (types ((Record (newtype ((7 2) (8 3)))))) (unspecified_shape ~nil))) (layouts ((by_type ((0 0))) (kinds ((DeviceView (newtype ((element (Record (newtype 4)))))))))) (metadata ((ad_routes (("route" 0))) (closing_contract ~nil) (closure_environments ()) (contract_method_defs ()) (conversion_faults ()) (conversion_policy_verdicts ()) (display_by_function ()) (display_names ()) (display_tokens ()) (enum_type_params ()) (enum_variants ()) (external_function_identities ()) (field_walk_instance_names ()) (field_walk_instance_templates ()) (functions ((9 ((params ()) (return_ty ((layout ~nil) (semantic 5))) (error_ty ~nil))))) (json_struct_field_keys ()) (method_defs ()) (meus_def ~nil) (mutable_struct_fields ()) (nullable_struct_fields ()) (opaque_structs ()) (optional_struct_fields ()) (ordering_contract ~nil) (ordering_contract_bindings ()) (package_product ~nil) (resolved_generic_calls ()) (scalar_value_domains ()) (sermo_def ~nil) (sinking_contract ~nil) (sinking_contract_bindings ()) (struct_contracts ()) (struct_field_order ()) (struct_fields ((0 ((11 ((layout ~nil) (semantic 6))))))) (struct_type_params ()) (tuus_def ~nil) (type_variant_parent ()) (variant_field_order ()) (variant_fields ((0 ((12 ((layout ~nil) (semantic 7))))))) (variant_parents ()))) (symbols ()))»
+        let string input ← wire.replace("~", "#")
+        do {
+            let arena.ArenaDocument doc ← decode_arena(input)
+            assert doc.types.types[0].type_refs.length() ≡ 2 and doc.types.types[0].type_refs[0] ≡ 2 and doc.types.types[0].type_refs[1] ≡ 3
+            assert doc.types.types[0].symbol_refs.length() ≡ 2 and doc.types.types[0].symbol_refs[0] ≡ 7 and doc.types.types[0].symbol_refs[1] ≡ 8
+            assert doc.layouts.kinds[0].type_refs.length() ≡ 1 and doc.layouts.kinds[0].type_refs[0] ≡ 4
+            assert doc.metadata.function_defs.length() ≡ 1 and doc.metadata.function_defs[0] ≡ 9
+            assert doc.metadata.symbol_refs.length() ≡ 2 and doc.metadata.symbol_refs[0] ≡ 11 and doc.metadata.symbol_refs[1] ≡ 12
+            assert doc.metadata.type_refs.length() ≡ 3
+            assert doc.metadata.ad_route_names.length() ≡ 1 and doc.metadata.ad_route_names[0] ≡ "route"
+            let list<string> bad_inputs ← [
+                input.replace("(7 2)", "(7)"),
+                input.replace("(by_type ((0 0)))", "(by_type ((0 0) (0 0)))"),
+                input.replace("(display_tokens ())", "(display_tokens ((\"true\")))")
+            ]
+            let list<string> expected ← ["wrong-arity", "duplicate-id", "wrong-arity"]
+            for exclusive 3 let i {
+                do {
+                    let _ ? ← decode_arena(bad_inputs[i])
+                    panic "expected decode failure"
+                }
+                catch err {
+                    assert types.codec_error_name(err) ≡ expected[i]
+                }
+            }
+        }
+        catch err {
+            panic "unexpected decode error: §"(types.format_codec_error(err))
+        }
+    }
 }
