@@ -46,11 +46,15 @@ fn invalid_variant(string name, string ctx) → types.CodecError {
 }
 
 fn check_depth(signed depth, types.MirLimits limits) → void ⇥ types.CodecError {
-    if limits.max_depth ≺ 0 or depth ≻ limits.max_depth then throw limit_err("MIR nesting depth exceeded")
+    if limits.max_depth ≺ 0 or depth ≻ limits.max_depth {
+        throw limit_err("MIR nesting depth exceeded")
+    }
 }
 
 fn parse_tree(list<b8> raw, types.MirLimits limits) → sexp.Tree ⇥ types.CodecError {
-    if limits.max_functions ≺ 0 or limits.max_blocks ≺ 0 or limits.max_statements ≺ 0 or limits.max_locals ≺ 0 or limits.max_temps ≺ 0 or limits.max_types ≺ 0 or limits.max_indices ≺ 0 or limits.max_layouts ≺ 0 or limits.max_symbols ≺ 0 or limits.max_fields ≺ 0 or limits.max_depth ≺ 0 then throw limit_err("negative MIR resource limit")
+    if limits.max_functions ≺ 0 or limits.max_blocks ≺ 0 or limits.max_statements ≺ 0 or limits.max_locals ≺ 0 or limits.max_temps ≺ 0 or limits.max_types ≺ 0 or limits.max_indices ≺ 0 or limits.max_layouts ≺ 0 or limits.max_symbols ≺ 0 or limits.max_fields ≺ 0 or limits.max_depth ≺ 0 {
+        throw limit_err("negative MIR resource limit")
+    }
 
     do {
         return wire.parse_mir(raw, limits.wire)
@@ -180,14 +184,18 @@ fn w_int_raw(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecEr
     mut signed start ← 0
     let signed first ↤ bytes[0] ↦ u8
 
-    if first ≡ 43 or first ≡ 45 then start ← 1
+    if first ≡ 43 or first ≡ 45 {
+        start ← 1
+    }
 
     if start ≡ n then throw malformed("expected integer for " + ctx)
 
     for range start ‥ n let i {
         let signed c ↤ bytes[i] ↦ u8
 
-        if c ≺ 48 or c ≻ 57 then throw malformed("expected integer for " + ctx)
+        if c ≺ 48 or c ≻ 57 {
+            throw malformed("expected integer for " + ctx)
+        }
     }
 
     return s
@@ -202,7 +210,9 @@ fn w_uint_text(sexp.Tree tree, signed id, string ctx) → string ⇥ types.Codec
 
     mut string digits ← s
 
-    if first ≡ 43 then digits ← s[1 ‥ s.length()]
+    if first ≡ 43 {
+        digits ← s[1 ‥ s.length()]
+    }
 
     let string mag ← strip_leading_zeros(digits)
 
@@ -216,7 +226,9 @@ fn w_strict_uint_text(sexp.Tree tree, signed id, string ctx) → string ⇥ type
     let list<b8> bytes ↤ s
     let signed first ↤ bytes[0] ↦ u8
 
-    if first ≡ 43 or first ≡ 45 then throw malformed("expected unsigned integer atom for " + ctx)
+    if first ≡ 43 or first ≡ 45 {
+        throw malformed("expected unsigned integer atom for " + ctx)
+    }
 
     let string mag ← strip_leading_zeros(s)
 
@@ -232,7 +244,9 @@ fn w_i64_text(sexp.Tree tree, signed id, string ctx) → string ⇥ types.CodecE
     let bool neg ← first ≡ 45
     mut string digits ← s
 
-    if first ≡ 43 or first ≡ 45 then digits ← s[1 ‥ s.length()]
+    if first ≡ 43 or first ≡ 45 {
+        digits ← s[1 ‥ s.length()]
+    }
 
     let string mag ← strip_leading_zeros(digits)
 
@@ -342,7 +356,9 @@ fn read_struct_map(sexp.Tree tree, signed id, list<string> allowed, string ctx, 
 
         let string name ← w_bare_sym(tree, w_child(tree, entry, 0, ctx + " field name"), ctx + " field name")
 
-        if allowed.length() ≻ 0 and ¬ allowed_set.has(name) then throw variant types.CodecError.UnknownField { name ← name, context ← ctx }
+        if allowed.length() ≻ 0 and ¬ allowed_set.has(name) {
+            throw variant types.CodecError.UnknownField { name ← name, context ← ctx }
+        }
 
         if out.has(name) then throw variant types.CodecError.DuplicateField { name ← name, context ← ctx }
 
@@ -401,44 +417,44 @@ fn read_variant(sexp.Tree tree, signed id, string ctx) → VariantParts ⇥ type
             let string kind ← w_bare_sym(tree, w_child(tree, wrapped, 0, ctx + " payload tag"), ctx + " payload tag")
 
             if kind ≡ "newtype" or kind ≡ "struct" {
-                if wn ≢ 2 then throw variant types.CodecError.WrongArity { context ← ctx + " " + kind, expected ← 2, found ← wn }
+                if wn ≢ 2 then throw variant types.CodecError.WrongArity { context ← "§ §"(ctx, kind), expected ← 2, found ← wn }
 
-                return VariantParts { name ← name, kind ← kind, payload ← w_child(tree, wrapped, 1, ctx + " " + kind) }
+                return VariantParts { name ← name, kind ← kind, payload ← w_child(tree, wrapped, 1, "§ §"(ctx, kind)) }
             }
 
-            if kind ≡ "tuple" {
-                return VariantParts { name ← name, kind ← "tuple", payload ← wrapped }
-            }
+            if kind ≡ "tuple" then return VariantParts { name ← name, kind ← "tuple", payload ← wrapped }
 
-            throw malformed("unknown enum content tag " + kind + " in " + ctx)
+            throw malformed("unknown enum content tag § in §"(kind, ctx))
         }
         case _ then throw malformed("expected enum variant in " + ctx)
     }
 }
 
 fn require_unit(VariantParts vp, string ctx) → void ⇥ types.CodecError {
-    if vp.kind ≢ "unit" then throw malformed("variant " + vp.name + " expects unit form in " + ctx)
+    if vp.kind ≢ "unit" then throw malformed("variant § expects unit form in §"(vp.name, ctx))
 }
 
 fn require_newtype(VariantParts vp, string ctx) → signed ⇥ types.CodecError {
-    if vp.kind ≢ "newtype" then throw malformed("variant " + vp.name + " expects newtype form in " + ctx)
+    if vp.kind ≢ "newtype" then throw malformed("variant § expects newtype form in §"(vp.name, ctx))
 
     return vp.payload
 }
 
 fn require_struct(VariantParts vp, string ctx) → signed ⇥ types.CodecError {
-    if vp.kind ≢ "struct" then throw malformed("variant " + vp.name + " expects struct form in " + ctx)
+    if vp.kind ≢ "struct" then throw malformed("variant § expects struct form in §"(vp.name, ctx))
 
     return vp.payload
 }
 
 fn require_tuple_items(sexp.Tree tree, VariantParts vp, signed expected_count, string ctx) → list<signed> ⇥ types.CodecError {
-    if vp.kind ≢ "tuple" then throw malformed("variant " + vp.name + " expects tuple form in " + ctx)
+    if vp.kind ≢ "tuple" then throw malformed("variant § expects tuple form in §"(vp.name, ctx))
 
     let signed n ← w_arity(tree, vp.payload, ctx)
     let signed actual ← n - 1
 
-    if expected_count ≽ 0 and actual ≢ expected_count then throw variant types.CodecError.WrongArity { context ← ctx, expected ← expected_count, found ← actual }
+    if expected_count ≽ 0 and actual ≢ expected_count {
+        throw variant types.CodecError.WrongArity { context ← ctx, expected ← expected_count, found ← actual }
+    }
 
     mut list<signed> out ← []
 
@@ -472,7 +488,9 @@ fn decode_opt_mir_type(sexp.Tree tree, signed id, string ctx, types.MirLimits li
 fn decode_u32_list(sexp.Tree tree, signed id, string ctx, signed max_items) → list<signed> ⇥ types.CodecError {
     let signed n ← w_arity(tree, id, ctx)
 
-    if max_items ≽ 0 and n ≻ max_items then throw limit_err(ctx + " exceeds limit")
+    if max_items ≽ 0 and n ≻ max_items {
+        throw limit_err(ctx + " exceeds limit")
+    }
 
     mut list<signed> out ← []
 
@@ -556,7 +574,9 @@ fn decode_constant(sexp.Tree tree, signed id, types.MirLimits limits) → ir.Mir
             let signed axis_id ← req_field(fields, "axis", "MirConstant.ShapeSize")
             mut string ∪ none axis ← null
 
-            if ¬ is_nil(tree, axis_id) then axis ← w_i64_text(tree, axis_id, "MirConstant.ShapeSize.axis")
+            if ¬ is_nil(tree, axis_id) {
+                axis ← w_i64_text(tree, axis_id, "MirConstant.ShapeSize.axis")
+            }
 
             return variant ir.MirConstant.ShapeSize { shape ← shape, axis ← axis }
         }
@@ -650,7 +670,9 @@ fn decode_projection(sexp.Tree tree, signed id, signed depth, types.MirLimits li
             let VariantParts part ← read_variant(tree, p, "MirComplexPart")
             require_unit(part, "MirComplexPart")
 
-            if part.name ≢ "Real" and part.name ≢ "Imag" then throw invalid_variant(part.name, "MirComplexPart")
+            if part.name ≢ "Real" and part.name ≢ "Imag" {
+                throw invalid_variant(part.name, "MirComplexPart")
+            }
 
             return variant ir.MirProjection.ComplexPart { part ← part.name }
         }
@@ -816,7 +838,9 @@ fn decode_option_op(sexp.Tree tree, signed id, signed depth, types.MirLimits lim
             let VariantParts mode ← read_variant(tree, req_field(fields, "mode", "MirOptionOp.Unwrap"), "MirOptionUnwrapMode")
             require_unit(mode, "MirOptionUnwrapMode")
 
-            if mode.name ≢ "Assert" and mode.name ≢ "Assume" then throw invalid_variant(mode.name, "MirOptionUnwrapMode")
+            if mode.name ≢ "Assert" and mode.name ≢ "Assume" {
+                throw invalid_variant(mode.name, "MirOptionUnwrapMode")
+            }
 
             return variant ir.MirOptionOp.Unwrap { value ← val, mode ← mode.name }
         }
@@ -928,7 +952,9 @@ fn decode_conversion(sexp.Tree tree, signed id, signed depth, types.MirLimits li
     let VariantParts flavor ← read_variant(tree, req_field(fields, "flavor", "MirConversion"), "MirConversionFlavor")
     require_unit(flavor, "MirConversionFlavor")
 
-    if flavor.name ≢ "Cast" and flavor.name ≢ "Runtime" and flavor.name ≢ "Proven" and flavor.name ≢ "Shaped" then throw invalid_variant(flavor.name, "MirConversionFlavor")
+    if flavor.name ≢ "Cast" and flavor.name ≢ "Runtime" and flavor.name ≢ "Proven" and flavor.name ≢ "Shaped" {
+        throw invalid_variant(flavor.name, "MirConversionFlavor")
+    }
 
     let types.MirTypeRef source_ty ← decode_mir_type(tree, req_field(fields, "source_ty", "MirConversion"), "MirConversion.source_ty", limits)
     let types.MirTypeRef target_ty ← decode_mir_type(tree, req_field(fields, "target_ty", "MirConversion"), "MirConversion.target_ty", limits)
@@ -937,7 +963,9 @@ fn decode_conversion(sexp.Tree tree, signed id, signed depth, types.MirLimits li
     mut signed ∪ none recovery_block ← null
     let signed ∪ none rb_id ← opt_field(fields, "recovery_block")
 
-    if rb_id ≢ null then recovery_block ← w_opt_u32(tree, rb_id, "MirConversion.recovery_block")
+    if rb_id ≢ null {
+        recovery_block ← w_opt_u32(tree, rb_id, "MirConversion.recovery_block")
+    }
 
     mut list<ir.MirOperand> default_operands ← []
     mut list<signed> default_symbols ← []
@@ -994,17 +1022,17 @@ fn scan_intrinsic_subtree(sexp.Tree tree, signed id, signed depth, types.MirLimi
                                                         is_type_ref ← true
                                                     }
                                                 }
-                                                case _ then pass
+                                                case _ {}
                                             }
                                         }
-                                        case _ then pass
+                                        case _ {}
                                     }
                                 }
                             }
-                            case _ then pass
+                            case _ {}
                         }
                     }
-                    case _ then pass
+                    case _ {}
                 }
 
                 if is_type_ref then return
@@ -1070,46 +1098,8 @@ fn decode_runtime_call(sexp.Tree tree, signed id, signed depth, types.MirLimits 
     return ir.MirRuntimeCall { intrinsic_tag ← vp.name, args ← args, return_ty ← return_ty, conversion ← conv, referenced_function ← ref_fn, type_refs ← type_refs, index_refs ← index_refs, symbol_refs ← symbol_refs, extra_operands ← extra_operands }
 }
 
-fn decode_aggregate(sexp.Tree tree, signed id, signed depth, types.MirLimits limits) → ir.MirAggregate ⇥ types.CodecError {
-    check_depth(depth, limits)
-    let map<string, signed> fields ← read_struct_map(tree, id, ["kind", "ty", "fields"], "MirAggregate", limits)
-    let VariantParts kp ← read_variant(tree, req_field(fields, "kind", "MirAggregate"), "MirAggregateKind")
-    mut signed ∪ none def_id ← null
-    mut signed ∪ none env_id ← null
-    mut bool interval_inclusive ← false
-
-    switch kp.name {
-        case "Tuple" then require_unit(kp, "MirAggregateKind")
-        case "Array" then require_unit(kp, "MirAggregateKind")
-        case "Record" then require_unit(kp, "MirAggregateKind")
-        case "SharedCell" then require_unit(kp, "MirAggregateKind")
-        case "Map" then require_unit(kp, "MirAggregateKind")
-        case "Set" then require_unit(kp, "MirAggregateKind")
-        case "Tensor" then require_unit(kp, "MirAggregateKind")
-        case "SparseTensor" then require_unit(kp, "MirAggregateKind")
-        case "Vector" then require_unit(kp, "MirAggregateKind")
-        case "Matrix" then require_unit(kp, "MirAggregateKind")
-        case "Pages" then require_unit(kp, "MirAggregateKind")
-        case "Complex" then require_unit(kp, "MirAggregateKind")
-        case "ClosureEnvironment" {
-            env_id ← w_u32(tree, require_newtype(kp, "MirAggregateKind.ClosureEnvironment"), "ClosureEnvironment")
-        }
-        case "Interval" {
-            let signed sp ← require_struct(kp, "MirAggregateKind.Interval")
-            let map<string, signed> inf ← read_struct_map(tree, sp, ["inclusive"], "MirAggregateKind.Interval", limits)
-            interval_inclusive ← w_bool(tree, req_field(inf, "inclusive", "MirAggregateKind.Interval"), "inclusive")
-        }
-        case "Struct" {
-            def_id ← w_u32(tree, require_newtype(kp, "MirAggregateKind.Struct"), "MirAggregateKind.Struct")
-        }
-        case "EnumVariant" {
-            def_id ← w_u32(tree, require_newtype(kp, "MirAggregateKind.EnumVariant"), "MirAggregateKind.EnumVariant")
-        }
-        default then throw invalid_variant(kp.name, "MirAggregateKind")
-    }
-
-    let types.MirTypeRef ty ← decode_mir_type(tree, req_field(fields, "ty", "MirAggregate"), "MirAggregate.ty", limits)
-    let VariantParts fp ← read_variant(tree, req_field(fields, "fields", "MirAggregate"), "MirAggregateFields")
+fn decode_aggregate_fields(sexp.Tree tree, signed id, signed depth, types.MirLimits limits) → list<ir.MirAggregateEntry> ⇥ types.CodecError {
+    let VariantParts fp ← read_variant(tree, id, "MirAggregateFields")
     mut list<ir.MirAggregateEntry> entries ← []
 
     switch fp.name {
@@ -1157,6 +1147,44 @@ fn decode_aggregate(sexp.Tree tree, signed id, signed depth, types.MirLimits lim
         }
         default then throw invalid_variant(fp.name, "MirAggregateFields")
     }
+
+    return entries
+}
+
+fn decode_aggregate(sexp.Tree tree, signed id, signed depth, types.MirLimits limits) → ir.MirAggregate ⇥ types.CodecError {
+    check_depth(depth, limits)
+    let map<string, signed> fields ← read_struct_map(tree, id, ["kind", "ty", "fields"], "MirAggregate", limits)
+    let VariantParts kp ← read_variant(tree, req_field(fields, "kind", "MirAggregate"), "MirAggregateKind")
+    mut signed ∪ none def_id ← null
+    mut signed ∪ none env_id ← null
+    mut bool interval_inclusive ← false
+
+    switch kp.name {
+        case "Tuple" then require_unit(kp, "MirAggregateKind")
+        case "Array" then require_unit(kp, "MirAggregateKind")
+        case "Record" then require_unit(kp, "MirAggregateKind")
+        case "SharedCell" then require_unit(kp, "MirAggregateKind")
+        case "Map" then require_unit(kp, "MirAggregateKind")
+        case "Set" then require_unit(kp, "MirAggregateKind")
+        case "Tensor" then require_unit(kp, "MirAggregateKind")
+        case "SparseTensor" then require_unit(kp, "MirAggregateKind")
+        case "Vector" then require_unit(kp, "MirAggregateKind")
+        case "Matrix" then require_unit(kp, "MirAggregateKind")
+        case "Pages" then require_unit(kp, "MirAggregateKind")
+        case "Complex" then require_unit(kp, "MirAggregateKind")
+        case "ClosureEnvironment" then env_id ← w_u32(tree, require_newtype(kp, "MirAggregateKind.ClosureEnvironment"), "ClosureEnvironment")
+        case "Interval" {
+            let signed sp ← require_struct(kp, "MirAggregateKind.Interval")
+            let map<string, signed> inf ← read_struct_map(tree, sp, ["inclusive"], "MirAggregateKind.Interval", limits)
+            interval_inclusive ← w_bool(tree, req_field(inf, "inclusive", "MirAggregateKind.Interval"), "inclusive")
+        }
+        case "Struct" then def_id ← w_u32(tree, require_newtype(kp, "MirAggregateKind.Struct"), "MirAggregateKind.Struct")
+        case "EnumVariant" then def_id ← w_u32(tree, require_newtype(kp, "MirAggregateKind.EnumVariant"), "MirAggregateKind.EnumVariant")
+        default then throw invalid_variant(kp.name, "MirAggregateKind")
+    }
+
+    let types.MirTypeRef ty ← decode_mir_type(tree, req_field(fields, "ty", "MirAggregate"), "MirAggregate.ty", limits)
+    let list<ir.MirAggregateEntry> entries ← decode_aggregate_fields(tree, req_field(fields, "fields", "MirAggregate"), depth, limits)
 
     return ir.MirAggregate { kind_tag ← kp.name, definition ← def_id, environment ← env_id, interval_inclusive ← interval_inclusive, ty ← ty, fields ← entries }
 }
@@ -1277,7 +1305,9 @@ fn decode_function(sexp.Tree tree, signed id, types.MirLimits limits, mut signed
     mut bool is_arena ← false
     let signed ∪ none arena_id ← opt_field(fields, "is_arena")
 
-    if arena_id ≢ null then is_arena ← w_bool(tree, arena_id, "MirFunction.is_arena")
+    if arena_id ≢ null {
+        is_arena ← w_bool(tree, arena_id, "MirFunction.is_arena")
+    }
 
     mut string ∪ none shader_stage ← null
     let signed ss_id ← req_field(fields, "shader_stage", "MirFunction")
@@ -1397,22 +1427,14 @@ fn collect_applied_args(sexp.Tree tree, signed id, types.MirLimits limits, mut l
         let VariantParts vp ← read_variant(tree, w_child(tree, id, i, "AppliedArg"), "AppliedArg")
 
         switch vp.name {
-            case "Type" {
-                type_refs.append(w_u32(tree, require_newtype(vp, "AppliedArg.Type"), "AppliedArg.Type"))
-            }
-            case "Size" {
-                index_refs.append(w_u32(tree, require_newtype(vp, "AppliedArg.Size"), "AppliedArg.Size"))
-            }
+            case "Type" then type_refs.append(w_u32(tree, require_newtype(vp, "AppliedArg.Type"), "AppliedArg.Type"))
+            case "Size" then index_refs.append(w_u32(tree, require_newtype(vp, "AppliedArg.Size"), "AppliedArg.Size"))
             case "Policy" {
                 let VariantParts pol ← read_variant(tree, require_newtype(vp, "AppliedArg.Policy"), "GenericPolicyArg")
 
                 switch pol.name {
-                    case "Policy" {
-                        symbol_refs.append(w_u32(tree, require_newtype(pol, "GenericPolicyArg.Policy"), "GenericPolicyArg.Policy"))
-                    }
-                    case "Param" {
-                        symbol_refs.append(w_u32(tree, require_newtype(pol, "GenericPolicyArg.Param"), "GenericPolicyArg.Param"))
-                    }
+                    case "Policy" then symbol_refs.append(w_u32(tree, require_newtype(pol, "GenericPolicyArg.Policy"), "GenericPolicyArg.Policy"))
+                    case "Param" then symbol_refs.append(w_u32(tree, require_newtype(pol, "GenericPolicyArg.Param"), "GenericPolicyArg.Param"))
                     case "Infer" {
                         let signed ? ← w_u32(tree, require_newtype(pol, "GenericPolicyArg.Infer"), "GenericPolicyArg.Infer")
                     }
@@ -1424,18 +1446,99 @@ fn collect_applied_args(sexp.Tree tree, signed id, types.MirLimits limits, mut l
     }
 }
 
+fn collect_func_param(sexp.Tree tree, signed id, types.MirLimits limits, mut list<signed> type_refs, mut list<signed> symbol_refs) → void ⇥ types.CodecError {
+    let map<string, signed> pf ← read_struct_map(tree, id, [], "FuncSig.param", limits)
+    let signed ∪ none pty ← opt_field(pf, "ty")
+
+    if pty ≢ null {
+        type_refs.append(w_u32(tree, pty, "FuncSig.param.ty"))
+    }
+
+    let signed ∪ none pname ← opt_field(pf, "name")
+
+    if pname ≢ null {
+        let signed ∪ none sv ← w_opt_u32(tree, pname, "FuncSig.param.name")
+
+        if sv ≢ null {
+            symbol_refs.append(sv)
+        }
+    }
+}
+
+fn collect_func_implements(sexp.Tree tree, VariantParts cv, types.MirLimits limits, mut list<signed> type_refs) → void ⇥ types.CodecError {
+    let signed il ← require_newtype(cv, "Implements")
+    let signed in_n ← w_arity(tree, il, "Implements")
+
+    for exclusive in_n let j {
+        let map<string, signed> imf ← read_struct_map(tree, w_child(tree, il, j, "Implements"), [], "ImplementsItem", limits)
+        let signed ∪ none args_id ← opt_field(imf, "args")
+
+        if args_id ≢ null {
+            let list<signed> args ← decode_u32_list(tree, args_id, "Implements.args", limits.max_types)
+
+            for from args let a {
+                type_refs.append(a)
+            }
+        }
+    }
+}
+
+fn collect_func_constraint(sexp.Tree tree, map<string, signed> tf, types.MirLimits limits, mut list<signed> type_refs) → void ⇥ types.CodecError {
+    let signed ∪ none con_id ← opt_field(tf, "constraint")
+
+    if con_id ≢ null {
+        let VariantParts cv ← read_variant(tree, con_id, "TypeParamConstraint")
+
+        if cv.name ≡ "OneOf" {
+            let list<signed> items ← decode_u32_list(tree, require_newtype(cv, "OneOf"), "OneOf", limits.max_types)
+
+            for from items let item {
+                type_refs.append(item)
+            }
+        }
+        elif cv.name ≡ "Implements" {
+            collect_func_implements(tree, cv, limits, mut type_refs)
+        }
+    }
+}
+
+fn collect_func_type_param(sexp.Tree tree, signed id, types.MirLimits limits, mut list<signed> type_refs, mut list<signed> symbol_refs) → void ⇥ types.CodecError {
+    let map<string, signed> tf ← read_struct_map(tree, id, [], "FuncSig.type_param", limits)
+    let signed ∪ none tname ← opt_field(tf, "name")
+
+    if tname ≢ null {
+        symbol_refs.append(w_u32(tree, tname, "type_param.name"))
+    }
+
+    let signed ∪ none def_id ← opt_field(tf, "default")
+
+    if def_id ≢ null and ¬ is_nil(tree, def_id) {
+        let VariantParts dv ← read_variant(tree, def_id, "SemanticGenericParamDefault")
+
+        if dv.name ≡ "Type" {
+            type_refs.append(w_u32(tree, require_newtype(dv, "default.Type"), "default.Type"))
+        }
+    }
+
+    collect_func_constraint(tree, tf, limits, mut type_refs)
+}
+
 fn collect_func_sig_refs(sexp.Tree tree, signed id, types.MirLimits limits, mut list<signed> type_refs, mut list<signed> index_refs, mut list<signed> symbol_refs) → void ⇥ types.CodecError {
     let map<string, signed> fields ← read_struct_map(tree, id, [], "FuncSig", limits)
     let signed ∪ none ret_id ← opt_field(fields, "ret")
 
-    if ret_id ≢ null then type_refs.append(w_u32(tree, ret_id, "FuncSig.ret"))
+    if ret_id ≢ null {
+        type_refs.append(w_u32(tree, ret_id, "FuncSig.ret"))
+    }
 
     let signed ∪ none err_id ← opt_field(fields, "err")
 
     if err_id ≢ null {
         let signed ∪ none ev ← w_opt_u32(tree, err_id, "FuncSig.err")
 
-        if ev ≢ null then type_refs.append(ev)
+        if ev ≢ null {
+            type_refs.append(ev)
+        }
     }
 
     let signed ∪ none params_id ← opt_field(fields, "params")
@@ -1444,18 +1547,7 @@ fn collect_func_sig_refs(sexp.Tree tree, signed id, types.MirLimits limits, mut 
         let signed pn ← w_arity(tree, params_id, "FuncSig.params")
 
         for exclusive pn let i {
-            let map<string, signed> pf ← read_struct_map(tree, w_child(tree, params_id, i, "FuncSig.param"), [], "FuncSig.param", limits)
-            let signed ∪ none pty ← opt_field(pf, "ty")
-
-            if pty ≢ null then type_refs.append(w_u32(tree, pty, "FuncSig.param.ty"))
-
-            let signed ∪ none pname ← opt_field(pf, "name")
-
-            if pname ≢ null {
-                let signed ∪ none sv ← w_opt_u32(tree, pname, "FuncSig.param.name")
-
-                if sv ≢ null then symbol_refs.append(sv)
-            }
+            collect_func_param(tree, w_child(tree, params_id, i, "FuncSig.param"), limits, mut type_refs, mut symbol_refs)
         }
     }
 
@@ -1465,49 +1557,7 @@ fn collect_func_sig_refs(sexp.Tree tree, signed id, types.MirLimits limits, mut 
         let signed tn ← w_arity(tree, tp_id, "FuncSig.type_params")
 
         for exclusive tn let i {
-            let map<string, signed> tf ← read_struct_map(tree, w_child(tree, tp_id, i, "FuncSig.type_param"), [], "FuncSig.type_param", limits)
-            let signed ∪ none tname ← opt_field(tf, "name")
-
-            if tname ≢ null then symbol_refs.append(w_u32(tree, tname, "type_param.name"))
-
-            let signed ∪ none def_id ← opt_field(tf, "default")
-
-            if def_id ≢ null and ¬ is_nil(tree, def_id) {
-                let VariantParts dv ← read_variant(tree, def_id, "SemanticGenericParamDefault")
-
-                if dv.name ≡ "Type" then type_refs.append(w_u32(tree, require_newtype(dv, "default.Type"), "default.Type"))
-            }
-
-            let signed ∪ none con_id ← opt_field(tf, "constraint")
-
-            if con_id ≢ null {
-                let VariantParts cv ← read_variant(tree, con_id, "TypeParamConstraint")
-
-                if cv.name ≡ "OneOf" {
-                    let list<signed> items ← decode_u32_list(tree, require_newtype(cv, "OneOf"), "OneOf", limits.max_types)
-
-                    for from items let item {
-                        type_refs.append(item)
-                    }
-                }
-                elif cv.name ≡ "Implements" {
-                    let signed il ← require_newtype(cv, "Implements")
-                    let signed in_n ← w_arity(tree, il, "Implements")
-
-                    for exclusive in_n let j {
-                        let map<string, signed> imf ← read_struct_map(tree, w_child(tree, il, j, "Implements"), [], "ImplementsItem", limits)
-                        let signed ∪ none args_id ← opt_field(imf, "args")
-
-                        if args_id ≢ null {
-                            let list<signed> args ← decode_u32_list(tree, args_id, "Implements.args", limits.max_types)
-
-                            for from args let a {
-                                type_refs.append(a)
-                            }
-                        }
-                    }
-                }
-            }
+            collect_func_type_param(tree, w_child(tree, tp_id, i, "FuncSig.type_param"), limits, mut type_refs, mut symbol_refs)
         }
     }
 }
@@ -1519,7 +1569,9 @@ fn w_i128_text(sexp.Tree tree, signed id, string ctx) → string ⇥ types.Codec
     let bool neg ← first ≡ 45
     mut string digits ← s
 
-    if first ≡ 43 or first ≡ 45 then digits ← s[1 ‥ s.length()]
+    if first ≡ 43 or first ≡ 45 {
+        digits ← s[1 ‥ s.length()]
+    }
 
     let string mag ← strip_leading_zeros(digits)
 
@@ -2020,12 +2072,8 @@ fn decode_index_entry(sexp.Tree tree, signed id, signed index, types.MirLimits l
         case "Literal" {
             let string ? ← w_uint_text(tree, require_newtype(vp, "IndexExpr.Literal"), "IndexExpr.Literal")
         }
-        case "Param" {
-            symbol_refs.append(w_u32(tree, require_newtype(vp, "IndexExpr.Param"), "IndexExpr.Param"))
-        }
-        case "Runtime" {
-            decode_runtime_extent_refs(tree, require_newtype(vp, "IndexExpr.Runtime"), limits, mut symbol_refs)
-        }
+        case "Param" then symbol_refs.append(w_u32(tree, require_newtype(vp, "IndexExpr.Param"), "IndexExpr.Param"))
+        case "Runtime" then decode_runtime_extent_refs(tree, require_newtype(vp, "IndexExpr.Runtime"), limits, mut symbol_refs)
         case "LengthRange" {
             let map<string, signed> f ← read_struct_map(tree, require_struct(vp, "IndexExpr.LengthRange"), ["min", "max", "inclusive"], "IndexExpr.LengthRange", limits)
             let string ? ← w_uint_text(tree, req_field(f, "min", "IndexExpr.LengthRange"), "LengthRange.min")
@@ -2498,7 +2546,9 @@ fn parse_mir_envelope(sexp.Tree tree, types.MirLimits limits) → EnvelopeHeader
         throw invalid_envelope("schema version out of range")
     }
 
-    if version ≢ types.SCHEMA_VERSION and version ≢ types.ARENA_SCHEMA_VERSION then throw variant types.CodecError.UnsupportedSchema { version ← version }
+    if version ≢ types.SCHEMA_VERSION and version ≢ types.ARENA_SCHEMA_VERSION {
+        throw variant types.CodecError.UnsupportedSchema { version ← version }
+    }
 
     if n - 2 ≻ limits.max_fields then throw limit_err("envelope field limit exceeded")
 
