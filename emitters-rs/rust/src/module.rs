@@ -110,8 +110,9 @@ pub(super) use entry::for_each_hir_function;
 pub use entry::provider_failable_export_names;
 use entry::{
     UserNames, collect_async_defs, collect_async_stream_defs, collect_lazy_const_defs,
-    collect_local_function_defs, collect_shadowed_binding_defs, collect_sync_generator_defs,
-    root_place_def_id, rust_snake_case_ident, trim_trailing_blank_lines, write_entry_body,
+    collect_local_function_defs, collect_shadowed_binding_defs, collect_size_param_defs,
+    collect_sync_generator_defs, root_place_def_id, rust_snake_case_ident,
+    trim_trailing_blank_lines, write_entry_body,
 };
 #[path = "module/shared_cells.rs"]
 mod shared_cells;
@@ -413,6 +414,7 @@ pub struct RustCodegen<'a> {
     /// id equals one of these is a provider-unit id that aliases the local
     /// definition, so the local facts decide it.
     local_function_defs: FxHashSet<DefId>,
+    size_param_defs: FxHashSet<DefId>,
     /// Top-level function payloads, retaining the first item for each definition.
     hir_functions: FxHashMap<DefId, &'a HirFunction>,
     #[cfg(test)]
@@ -982,6 +984,7 @@ impl<'a> RustCodegen<'a> {
             failable_defs: FxHashSet::default(),
             async_defs: collect_async_defs(hir),
             local_function_defs: collect_local_function_defs(hir),
+            size_param_defs: collect_size_param_defs(hir),
             hir_functions,
             #[cfg(test)]
             linear_function_lookup: Cell::new(false),
@@ -1717,21 +1720,7 @@ impl<'a> RustCodegen<'a> {
     /// method: its value use emits through the i64 runtime witness binding
     /// (or a const generic), never the use-site's painted integer width.
     pub(super) fn def_is_size_param(&self, def_id: DefId) -> bool {
-        self.hir.items.iter().any(|item| {
-            let functions: Vec<&HirFunction> = match &item.kind {
-                HirItemKind::Function(function) => vec![function.as_ref()],
-                HirItemKind::Struct(strukt) => {
-                    strukt.methods.iter().map(|method| &method.func).collect()
-                }
-                _ => Vec::new(),
-            };
-            functions.iter().any(|function| {
-                function
-                    .type_params
-                    .iter()
-                    .any(|param| param.def_id == def_id && param.kind == GenericParamKind::Size)
-            })
-        })
+        self.size_param_defs.contains(&def_id)
     }
 
     pub(super) fn method_receiver_mode(&self, function_id: DefId) -> Option<HirReceiver> {
