@@ -2261,6 +2261,41 @@ fn decode_libraries_table(sexp.Tree tree, envelope.OwnerId owner, signed librari
     return Libraries { bindings = library_bindings, items = library_items, exports = library_exports, reexports = library_reexports }
 }
 
+fn decode_constant(types.Tables tables, signed kind, envelope.DefId def, signed item_ann, signed item_span, mut list<signed> opaque_declarations) → Constant ⇥ envelope.HirError {
+    let sexp.Tree tree ← tables.artifact.tree
+    let envelope.OwnerId owner ← tables.artifact.owner
+    let string name ← "constant"
+    shape(tree, kind, name, 7)
+    let envelope.SymbolId kname ← symbol_id(tables, child(tree, kind, 1))
+    let signed kty_idx ← optional_type(tables, child(tree, kind, 2))
+    let signed val_node ← child(tree, kind, 3)
+    shape(tree, val_node, "expression", 5)
+    opaque_declarations.append(val_node)
+    let bool kmut ← boolean(tree, child(tree, kind, 4))
+    let bool kawait ← boolean(tree, child(tree, kind, 5))
+    let signed statica ← child(tree, kind, 6)
+    mut bool has_static ← false
+    mut signed static_authored ← -1
+    mut bool static_size ← false
+
+    if ¬ nil(tree, statica) {
+        has_static ← true
+        shape(tree, statica, "static", 3)
+        let signed authored ← child(tree, statica, 1)
+
+        if ¬ nil(tree, authored) {
+            shape(tree, authored, "expression", 5)
+            opaque_declarations.append(authored)
+            static_authored ← authored
+        }
+
+        static_size ← boolean(tree, child(tree, statica, 2))
+    }
+
+    let Constant c ← Constant { definition = def, name = kname, ty_index = kty_idx, ty = envelope.TypeId { owner = owner, index = kty_idx }, value_node = val_node, mutable = kmut, is_await = kawait, has_static = has_static, static_authored_node = static_authored, static_size_decl = static_size, annotations = item_ann, span_node = item_span }
+    return c
+}
+
 fn unit(types.Tables tables, signed module, signed resolver, signed libraries, signed generic_calls_node, signed local_const_node, signed conversion_verdicts, signed parent, string path) → Unit ⇥ envelope.HirError {
     let sexp.Tree tree ← tables.artifact.tree
     let bool folded ← tables.artifact.spans_folded
@@ -2534,34 +2569,7 @@ fn unit(types.Tables tables, signed module, signed resolver, signed libraries, s
         }
         elif name ≡ "constant" {
             opaque_declarations.append(item_ann)
-            shape(tree, kind, name, 7)
-            let envelope.SymbolId kname ← symbol_id(tables, child(tree, kind, 1))
-            let signed kty_idx ← optional_type(tables, child(tree, kind, 2))
-            let signed val_node ← child(tree, kind, 3)
-            shape(tree, val_node, "expression", 5)
-            opaque_declarations.append(val_node)
-            let bool kmut ← boolean(tree, child(tree, kind, 4))
-            let bool kawait ← boolean(tree, child(tree, kind, 5))
-            let signed statica ← child(tree, kind, 6)
-            mut bool has_static ← false
-            mut signed static_authored ← -1
-            mut bool static_size ← false
-
-            if ¬ nil(tree, statica) {
-                has_static ← true
-                shape(tree, statica, "static", 3)
-                let signed authored ← child(tree, statica, 1)
-
-                if ¬ nil(tree, authored) {
-                    shape(tree, authored, "expression", 5)
-                    opaque_declarations.append(authored)
-                    static_authored ← authored
-                }
-
-                static_size ← boolean(tree, child(tree, statica, 2))
-            }
-
-            let Constant c ← Constant { definition = def, name = kname, ty_index = kty_idx, ty = envelope.TypeId { owner = owner, index = kty_idx }, value_node = val_node, mutable = kmut, is_await = kawait, has_static = has_static, static_authored_node = static_authored, static_size_decl = static_size, annotations = item_ann, span_node = item_span }
+            let Constant c ← decode_constant(tables, kind, def, item_ann, item_span, mut opaque_declarations)
             constants.append(c)
             items.append(Item { id = item_id, definition = def, annotations = item_ann, kind = variant ConstantItem { value = c }, span_node = item_span })
         }
