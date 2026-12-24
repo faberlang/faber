@@ -39,7 +39,9 @@ fn io_fault(value raw) → fault.IoFault {
 # invalid and zero lengths so the leaf handles them.
 @ public
 fn read_bytes(signed byte_length) → list<b8> ∪ none ⇥ fault.IoFault {
-    if byte_length ≻ 0 and byte_length ≼ 1048576 and input_ended() then return null
+    if byte_length ∈ 1 … 1048576 and input_ended() {
+        return null
+    }
 
     return call 'consolum:hauri' (byte_length) ↦ list<b8>
 }
@@ -48,7 +50,9 @@ fn read_bytes(signed byte_length) → list<b8> ∪ none ⇥ fault.IoFault {
 # [0, 1_048_576] bound and EOF/zero-length distinction apply.
 @ public
 fn read_bytes_async(signed byte_length) → list<b8> ∪ none ⇥ fault.IoFault {
-    if byte_length ≻ 0 and byte_length ≼ 1048576 and input_ended() then return null
+    if byte_length ∈ 1 … 1048576 and input_ended() {
+        return null
+    }
 
     return call 'consolum:hauriet' (byte_length) ↦ list<b8>
 }
