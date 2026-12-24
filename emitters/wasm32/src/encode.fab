@@ -1,0 +1,668 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/wasm32/src/encode.fab} encodes verified
+\texttt{norma:isa/stack\_validate.VerifiedModuleStackPlan} artifacts into packed
+WebAssembly 1.0 binary modules via \texttt{./binary}. It enforces a strict
+fail-closed proof boundary before emitting any bytes.
+
+\subsection*{Encoding Contracts and Semantics}
+\begin{itemize}
+  \item \textbf{Fail-closed proof gate:} \texttt{encode\_verified\_module}
+        rejects non-stack or invalid profiles, stale graph or profile revisions
+        (via \texttt{stack\_validate.is\_module\_stack\_plan\_proof\_current}),
+        and any plan failing \texttt{stack\_validate.verify\_module\_stack\_plan}
+        before writing bytes.
+  \item \textbf{Floored signed division and remainder:} Faber and LIR
+        \texttt{SDivFloor} and \texttt{SRemFloor} round toward $-\infty$
+        ($-7 / 2 = -4$, $-7 \bmod 2 = 1$), whereas WebAssembly
+        \texttt{div\_s}/\texttt{rem\_s} truncate toward zero. Functions using
+        \texttt{SDivFloor} or \texttt{SRemFloor} append hidden width-matched
+        scratch locals after \texttt{plan.locals} and lower the adjustment
+        branchlessly with \texttt{select} so label depths remain unchanged and
+        divide-by-zero / \texttt{INT\_MIN / -1} traps are preserved.
+  \item \textbf{Narrow integer representation:} \texttt{i8} and \texttt{i16}
+        values travel in WebAssembly \texttt{i32} slots canonicalized to their
+        low 8/16 bits; signed operations sign-extend via shift pairs
+        (\texttt{i32.shl} + \texttt{i32.shr\_s}) for MVP compatibility, and
+        unsigned/wrapping operations mask to \texttt{0xFF}/\texttt{0xFFFF}.
+  \item \textbf{Structured control and multi-value signatures:} function types
+        and multi-value blocktypes are deduplicated deterministically into the
+        WebAssembly Type section; \texttt{BlockEnter}/\texttt{LoopEnter}/
+        \texttt{IfEnter}, \texttt{Else}, \texttt{End}, \texttt{Br},
+        \texttt{BrTable}, \texttt{Select}, \texttt{Return}, \texttt{Trap}, and
+        \texttt{Unreachable} emit directly to packed opcodes.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Host-free scalar integer slice:} encodes \texttt{i8},
+        \texttt{i16}, \texttt{i32}, and \texttt{i64} scalar exports with zero
+        imports. Linear memory, calls, closures, floats, SIMD, and host runtime
+        imports attach in later slices (\texttt{\#1706}--\texttt{\#1709}).
+  \item \textbf{Trap diagnostics:} \texttt{StackOp.Trap} lowers to WebAssembly
+        \texttt{unreachable} without native trap-site metadata strings.
+\end{itemize}
+
++++ faber
+# Fail-closed WebAssembly 1.0 binary encoder consuming verified norma:isa stack plans.
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_plan"
+import from "norma:isa/stack_validate"
+import from "./binary"
+
+@ public
+class EncodeError {
+    let string kind
+    let signed func_id
+    let ir.Origin origin
+    let string message
+}
+
+class ScratchLocals {
+    let signed tmp32_a
+    let signed tmp32_b
+    let signed tmp32_q
+    let signed tmp64_a
+    let signed tmp64_b
+    let signed tmp64_q
+}
+
+class TypePool {
+    mut list<binary.FuncType> types = empty
+}
+
+@ public
+fn format_encode_error(EncodeError err) → string {
+    return "wasm32 encode error [§{kind}] fn§{func} origin(§{orig}): §{msg}"(kind: err.kind, func: err.func_id, orig: ir.format_origin(err.origin), msg: err.message)
+}
+
+fn enc_err(string kind, signed func_id, ir.Origin orig, string message) → EncodeError {
+    return EncodeError { kind ← kind, func_id ← func_id, origin ← orig, message ← message }
+}
+
+fn wasm_val_code(stack_plan.WasmValTy wt) → signed {
+    return when wt ≡ stack_plan.WasmValTy.I64 then binary.VAL_I64 else binary.VAL_I32
+}
+
+fn map_val_codes(list<stack_plan.WasmValTy> tys) → list<signed> {
+    return tys.map(fn (stack_plan.WasmValTy wt) capture ∴ wasm_val_code(wt))
+}
+
+fn intern_func_type(mut TypePool pool, list<signed> params, list<signed> results) → signed {
+    let binary.FuncType target ← binary.FuncType { params ← params, results ← results }
+
+    for from pool.types at [i] let existing {
+        if existing ≡ target then return i
+    }
+
+    let signed idx ← pool.types.length()
+    pool.types.append(target)
+    return idx
+}
+
+fn emit_blocktype(mut binary.ByteBuf buf, mut TypePool pool, list<stack_plan.WasmValTy> param_tys, list<stack_plan.WasmValTy> result_tys) → void ⇥ binary.BinaryError {
+    if param_tys.is_empty() and result_tys.is_empty() {
+        binary.write_byte(mut buf, binary.BLOCK_VOID)
+        return
+    }
+
+    if param_tys.is_empty() and result_tys.length() ≡ 1 {
+        binary.write_byte(mut buf, wasm_val_code(result_tys[0]))
+        return
+    }
+
+    let signed idx ← intern_func_type(mut pool, map_val_codes(param_tys), map_val_codes(result_tys))
+    binary.write_i32_leb(mut buf, idx)
+}
+
+fn is_narrow(ir.ScalarTy ty) → bool {
+    return ty ∈ [ir.ScalarTy.I8, ir.ScalarTy.I16]
+}
+
+fn narrow_mask(ir.ScalarTy ty) → signed {
+    return when ty ≡ ir.ScalarTy.I8 then 0xFF else 0xFFFF
+}
+
+fn narrow_shift_bits(ir.ScalarTy ty) → signed {
+    return when ty ≡ ir.ScalarTy.I8 then 24 else 16
+}
+
+fn narrow_shift_count_mask(ir.ScalarTy ty) → signed {
+    return when ty ≡ ir.ScalarTy.I8 then 7 else 15
+}
+
+fn emit_mask_i32(mut binary.ByteBuf buf, ir.ScalarTy ty) → void ⇥ binary.BinaryError {
+    if ¬ is_narrow(ty) then return
+
+    binary.write_i32_const(mut buf, narrow_mask(ty))
+    binary.write_byte(mut buf, binary.OP_I32_AND)
+}
+
+fn emit_sext_i32(mut binary.ByteBuf buf, ir.ScalarTy ty) → void ⇥ binary.BinaryError {
+    if ¬ is_narrow(ty) then return
+
+    let signed sh ← narrow_shift_bits(ty)
+    binary.write_i32_const(mut buf, sh)
+    binary.write_byte(mut buf, binary.OP_I32_SHL)
+    binary.write_i32_const(mut buf, sh)
+    binary.write_byte(mut buf, binary.OP_I32_SHR_S)
+}
+
+fn inst_needs_tmp32(stack_plan.StackOp op) → bool {
+    match op {
+        case stack_plan.StackOp.IntBin let bop, wt, sty {
+            if wt ≢ stack_plan.WasmValTy.I32 then return false
+
+            return is_narrow(sty) or bop ∈ [ir.IntBinOp.SDivFloor, ir.IntBinOp.SRemFloor]
+        }
+        case stack_plan.StackOp.BitBin let ?, wt, sty then return wt ≡ stack_plan.WasmValTy.I32 and is_narrow(sty)
+        case stack_plan.StackOp.Cmp let ?, wt, sty then return wt ≡ stack_plan.WasmValTy.I32 and is_narrow(sty)
+        case _ then return false
+    }
+}
+
+fn inst_needs_tmp64(stack_plan.StackOp op) → bool {
+    match op {
+        case stack_plan.StackOp.IntBin let bop, wt, ? then return wt ≡ stack_plan.WasmValTy.I64 and bop ∈ [ir.IntBinOp.SDivFloor, ir.IntBinOp.SRemFloor]
+        case _ then return false
+    }
+}
+
+fn plan_scratch_locals(stack_plan.FuncStackPlan fp, mut list<signed> body_local_tys) → ScratchLocals {
+    mut bool need32 ← false
+    mut bool need64 ← false
+
+    for from fp.insts let si {
+        if inst_needs_tmp32(si.op) {
+            need32 ← true
+        }
+
+        if inst_needs_tmp64(si.op) {
+            need64 ← true
+        }
+    }
+
+    mut signed next_idx ← fp.locals.length()
+    mut signed t32a ← -1
+    mut signed t32b ← -1
+    mut signed t32q ← -1
+
+    if need32 {
+        t32a ← next_idx
+        t32b ← next_idx + 1
+        t32q ← next_idx + 2
+        next_idx ← next_idx + 3
+        body_local_tys.extend([binary.VAL_I32, binary.VAL_I32, binary.VAL_I32])
+    }
+
+    mut signed t64a ← -1
+    mut signed t64b ← -1
+    mut signed t64q ← -1
+
+    if need64 {
+        t64a ← next_idx
+        t64b ← next_idx + 1
+        t64q ← next_idx + 2
+        body_local_tys.extend([binary.VAL_I64, binary.VAL_I64, binary.VAL_I64])
+    }
+
+    return ScratchLocals { tmp32_a ← t32a, tmp32_b ← t32b, tmp32_q ← t32q, tmp64_a ← t64a, tmp64_b ← t64b, tmp64_q ← t64q }
+}
+
+# Emits branchless condition `(r != 0) & ((r ^ b) < 0)` as an `i32` flag on stack.
+fn emit_floor_adjust_cond(mut binary.ByteBuf buf, signed r_loc, signed b_loc, bool is_64) → void ⇥ binary.BinaryError {
+    binary.write_local_get(mut buf, r_loc)
+
+    if is_64 {
+        binary.write_i64_const(mut buf, 0)
+        binary.write_byte(mut buf, binary.OP_I64_NE)
+        binary.write_local_get(mut buf, r_loc)
+        binary.write_local_get(mut buf, b_loc)
+        binary.write_byte(mut buf, binary.OP_I64_XOR)
+        binary.write_i64_const(mut buf, 0)
+        binary.write_byte(mut buf, binary.OP_I64_LT_S)
+    }
+    else {
+        binary.write_i32_const(mut buf, 0)
+        binary.write_byte(mut buf, binary.OP_I32_NE)
+        binary.write_local_get(mut buf, r_loc)
+        binary.write_local_get(mut buf, b_loc)
+        binary.write_byte(mut buf, binary.OP_I32_XOR)
+        binary.write_i32_const(mut buf, 0)
+        binary.write_byte(mut buf, binary.OP_I32_LT_S)
+    }
+
+    binary.write_byte(mut buf, binary.OP_I32_AND)
+}
+
+# Assumes operands `a` and `b` are already stored in `a_loc` and `b_loc`.
+fn emit_sdiv_floor_from_locals(mut binary.ByteBuf buf, signed a_loc, signed b_loc, signed q_loc, bool is_64) → void ⇥ binary.BinaryError {
+    binary.write_local_get(mut buf, a_loc)
+    binary.write_local_get(mut buf, b_loc)
+    binary.write_byte(mut buf, when is_64 then binary.OP_I64_DIV_S else binary.OP_I32_DIV_S)
+    binary.write_local_set(mut buf, q_loc)
+    binary.write_local_get(mut buf, a_loc)
+    binary.write_local_get(mut buf, b_loc)
+    binary.write_byte(mut buf, when is_64 then binary.OP_I64_REM_S else binary.OP_I32_REM_S)
+    binary.write_local_set(mut buf, a_loc)
+    binary.write_local_get(mut buf, q_loc)
+
+    if is_64 {
+        binary.write_i64_const(mut buf, 1)
+        binary.write_byte(mut buf, binary.OP_I64_SUB)
+    }
+    else {
+        binary.write_i32_const(mut buf, 1)
+        binary.write_byte(mut buf, binary.OP_I32_SUB)
+    }
+
+    binary.write_local_get(mut buf, q_loc)
+    emit_floor_adjust_cond(mut buf, a_loc, b_loc, is_64)
+    binary.write_byte(mut buf, binary.OP_SELECT)
+}
+
+# Assumes operands `a` and `b` are already stored in `a_loc` and `b_loc`.
+fn emit_srem_floor_from_locals(mut binary.ByteBuf buf, signed a_loc, signed b_loc, bool is_64) → void ⇥ binary.BinaryError {
+    binary.write_local_get(mut buf, a_loc)
+    binary.write_local_get(mut buf, b_loc)
+    binary.write_byte(mut buf, when is_64 then binary.OP_I64_REM_S else binary.OP_I32_REM_S)
+    binary.write_local_tee(mut buf, a_loc)
+    binary.write_local_get(mut buf, b_loc)
+    binary.write_byte(mut buf, when is_64 then binary.OP_I64_ADD else binary.OP_I32_ADD)
+    binary.write_local_get(mut buf, a_loc)
+    emit_floor_adjust_cond(mut buf, a_loc, b_loc, is_64)
+    binary.write_byte(mut buf, binary.OP_SELECT)
+}
+
+fn emit_int_bin_i64(mut binary.ByteBuf buf, ir.IntBinOp op, ScratchLocals sc) → void ⇥ binary.BinaryError {
+    match op {
+        case ir.IntBinOp.Add then binary.write_byte(mut buf, binary.OP_I64_ADD)
+        case ir.IntBinOp.Sub then binary.write_byte(mut buf, binary.OP_I64_SUB)
+        case ir.IntBinOp.Mul then binary.write_byte(mut buf, binary.OP_I64_MUL)
+        case ir.IntBinOp.UDiv then binary.write_byte(mut buf, binary.OP_I64_DIV_U)
+        case ir.IntBinOp.URem then binary.write_byte(mut buf, binary.OP_I64_REM_U)
+        case ir.IntBinOp.SDivFloor {
+            binary.write_local_set(mut buf, sc.tmp64_b)
+            binary.write_local_set(mut buf, sc.tmp64_a)
+            emit_sdiv_floor_from_locals(mut buf, sc.tmp64_a, sc.tmp64_b, sc.tmp64_q, true)
+        }
+        case ir.IntBinOp.SRemFloor {
+            binary.write_local_set(mut buf, sc.tmp64_b)
+            binary.write_local_set(mut buf, sc.tmp64_a)
+            emit_srem_floor_from_locals(mut buf, sc.tmp64_a, sc.tmp64_b, true)
+        }
+    }
+}
+
+fn emit_int_bin_narrow(mut binary.ByteBuf buf, ir.IntBinOp op, ir.ScalarTy sty, ScratchLocals sc) → void ⇥ binary.BinaryError {
+    match op {
+        case ir.IntBinOp.Add {
+            binary.write_byte(mut buf, binary.OP_I32_ADD)
+            emit_mask_i32(mut buf, sty)
+        }
+        case ir.IntBinOp.Sub {
+            binary.write_byte(mut buf, binary.OP_I32_SUB)
+            emit_mask_i32(mut buf, sty)
+        }
+        case ir.IntBinOp.Mul {
+            binary.write_byte(mut buf, binary.OP_I32_MUL)
+            emit_mask_i32(mut buf, sty)
+        }
+        case ir.IntBinOp.UDiv {
+            binary.write_local_set(mut buf, sc.tmp32_b)
+            binary.write_local_set(mut buf, sc.tmp32_a)
+            binary.write_local_get(mut buf, sc.tmp32_a)
+            emit_mask_i32(mut buf, sty)
+            binary.write_local_get(mut buf, sc.tmp32_b)
+            emit_mask_i32(mut buf, sty)
+            binary.write_byte(mut buf, binary.OP_I32_DIV_U)
+            emit_mask_i32(mut buf, sty)
+        }
+        case ir.IntBinOp.URem {
+            binary.write_local_set(mut buf, sc.tmp32_b)
+            binary.write_local_set(mut buf, sc.tmp32_a)
+            binary.write_local_get(mut buf, sc.tmp32_a)
+            emit_mask_i32(mut buf, sty)
+            binary.write_local_get(mut buf, sc.tmp32_b)
+            emit_mask_i32(mut buf, sty)
+            binary.write_byte(mut buf, binary.OP_I32_REM_U)
+            emit_mask_i32(mut buf, sty)
+        }
+        case ir.IntBinOp.SDivFloor {
+            emit_sext_i32(mut buf, sty)
+            binary.write_local_set(mut buf, sc.tmp32_b)
+            emit_sext_i32(mut buf, sty)
+            binary.write_local_set(mut buf, sc.tmp32_a)
+            emit_sdiv_floor_from_locals(mut buf, sc.tmp32_a, sc.tmp32_b, sc.tmp32_q, false)
+            emit_mask_i32(mut buf, sty)
+        }
+        case ir.IntBinOp.SRemFloor {
+            emit_sext_i32(mut buf, sty)
+            binary.write_local_set(mut buf, sc.tmp32_b)
+            emit_sext_i32(mut buf, sty)
+            binary.write_local_set(mut buf, sc.tmp32_a)
+            emit_srem_floor_from_locals(mut buf, sc.tmp32_a, sc.tmp32_b, false)
+            emit_mask_i32(mut buf, sty)
+        }
+    }
+}
+
+fn emit_int_bin(mut binary.ByteBuf buf, ir.IntBinOp op, stack_plan.WasmValTy wt, ir.ScalarTy sty, ScratchLocals sc) → void ⇥ binary.BinaryError {
+    if wt ≡ stack_plan.WasmValTy.I64 {
+        emit_int_bin_i64(mut buf, op, sc)
+        return
+    }
+
+    if is_narrow(sty) {
+        emit_int_bin_narrow(mut buf, op, sty, sc)
+        return
+    }
+
+    match op {
+        case ir.IntBinOp.Add then binary.write_byte(mut buf, binary.OP_I32_ADD)
+        case ir.IntBinOp.Sub then binary.write_byte(mut buf, binary.OP_I32_SUB)
+        case ir.IntBinOp.Mul then binary.write_byte(mut buf, binary.OP_I32_MUL)
+        case ir.IntBinOp.UDiv then binary.write_byte(mut buf, binary.OP_I32_DIV_U)
+        case ir.IntBinOp.URem then binary.write_byte(mut buf, binary.OP_I32_REM_U)
+        case ir.IntBinOp.SDivFloor {
+            binary.write_local_set(mut buf, sc.tmp32_b)
+            binary.write_local_set(mut buf, sc.tmp32_a)
+            emit_sdiv_floor_from_locals(mut buf, sc.tmp32_a, sc.tmp32_b, sc.tmp32_q, false)
+        }
+        case ir.IntBinOp.SRemFloor {
+            binary.write_local_set(mut buf, sc.tmp32_b)
+            binary.write_local_set(mut buf, sc.tmp32_a)
+            emit_srem_floor_from_locals(mut buf, sc.tmp32_a, sc.tmp32_b, false)
+        }
+    }
+}
+
+fn emit_bit_bin_narrow(mut binary.ByteBuf buf, ir.BitOp op, ir.ScalarTy sty, ScratchLocals sc) → void ⇥ binary.BinaryError {
+    match op {
+        case ir.BitOp.And {
+            binary.write_byte(mut buf, binary.OP_I32_AND)
+            emit_mask_i32(mut buf, sty)
+        }
+        case ir.BitOp.Or {
+            binary.write_byte(mut buf, binary.OP_I32_OR)
+            emit_mask_i32(mut buf, sty)
+        }
+        case ir.BitOp.Xor {
+            binary.write_byte(mut buf, binary.OP_I32_XOR)
+            emit_mask_i32(mut buf, sty)
+        }
+        case ir.BitOp.Shl {
+            binary.write_i32_const(mut buf, narrow_shift_count_mask(sty))
+            binary.write_byte(mut buf, binary.OP_I32_AND)
+            binary.write_byte(mut buf, binary.OP_I32_SHL)
+            emit_mask_i32(mut buf, sty)
+        }
+        case ir.BitOp.LShr {
+            binary.write_i32_const(mut buf, narrow_shift_count_mask(sty))
+            binary.write_byte(mut buf, binary.OP_I32_AND)
+            binary.write_local_set(mut buf, sc.tmp32_b)
+            emit_mask_i32(mut buf, sty)
+            binary.write_local_get(mut buf, sc.tmp32_b)
+            binary.write_byte(mut buf, binary.OP_I32_SHR_U)
+        }
+        case ir.BitOp.AShr {
+            binary.write_i32_const(mut buf, narrow_shift_count_mask(sty))
+            binary.write_byte(mut buf, binary.OP_I32_AND)
+            binary.write_local_set(mut buf, sc.tmp32_b)
+            emit_sext_i32(mut buf, sty)
+            binary.write_local_get(mut buf, sc.tmp32_b)
+            binary.write_byte(mut buf, binary.OP_I32_SHR_S)
+            emit_mask_i32(mut buf, sty)
+        }
+    }
+}
+
+fn emit_bit_bin(mut binary.ByteBuf buf, ir.BitOp op, stack_plan.WasmValTy wt, ir.ScalarTy sty, ScratchLocals sc) → void ⇥ binary.BinaryError {
+    if wt ≡ stack_plan.WasmValTy.I64 {
+        match op {
+            case ir.BitOp.And then binary.write_byte(mut buf, binary.OP_I64_AND)
+            case ir.BitOp.Or then binary.write_byte(mut buf, binary.OP_I64_OR)
+            case ir.BitOp.Xor then binary.write_byte(mut buf, binary.OP_I64_XOR)
+            case ir.BitOp.Shl then binary.write_byte(mut buf, binary.OP_I64_SHL)
+            case ir.BitOp.LShr then binary.write_byte(mut buf, binary.OP_I64_SHR_U)
+            case ir.BitOp.AShr then binary.write_byte(mut buf, binary.OP_I64_SHR_S)
+        }
+
+        return
+    }
+
+    if is_narrow(sty) {
+        emit_bit_bin_narrow(mut buf, op, sty, sc)
+        return
+    }
+
+    match op {
+        case ir.BitOp.And then binary.write_byte(mut buf, binary.OP_I32_AND)
+        case ir.BitOp.Or then binary.write_byte(mut buf, binary.OP_I32_OR)
+        case ir.BitOp.Xor then binary.write_byte(mut buf, binary.OP_I32_XOR)
+        case ir.BitOp.Shl then binary.write_byte(mut buf, binary.OP_I32_SHL)
+        case ir.BitOp.LShr then binary.write_byte(mut buf, binary.OP_I32_SHR_U)
+        case ir.BitOp.AShr then binary.write_byte(mut buf, binary.OP_I32_SHR_S)
+    }
+}
+
+fn cmp_opcode_i32(ir.CmpOp op) → signed {
+    match op {
+        case ir.CmpOp.Eq then return binary.OP_I32_EQ
+        case ir.CmpOp.Ne then return binary.OP_I32_NE
+        case ir.CmpOp.SLt then return binary.OP_I32_LT_S
+        case ir.CmpOp.SLe then return binary.OP_I32_LE_S
+        case ir.CmpOp.SGt then return binary.OP_I32_GT_S
+        case ir.CmpOp.SGe then return binary.OP_I32_GE_S
+        case ir.CmpOp.ULt then return binary.OP_I32_LT_U
+        case ir.CmpOp.ULe then return binary.OP_I32_LE_U
+        case ir.CmpOp.UGt then return binary.OP_I32_GT_U
+        case ir.CmpOp.UGe then return binary.OP_I32_GE_U
+    }
+}
+
+fn cmp_opcode_i64(ir.CmpOp op) → signed {
+    match op {
+        case ir.CmpOp.Eq then return binary.OP_I64_EQ
+        case ir.CmpOp.Ne then return binary.OP_I64_NE
+        case ir.CmpOp.SLt then return binary.OP_I64_LT_S
+        case ir.CmpOp.SLe then return binary.OP_I64_LE_S
+        case ir.CmpOp.SGt then return binary.OP_I64_GT_S
+        case ir.CmpOp.SGe then return binary.OP_I64_GE_S
+        case ir.CmpOp.ULt then return binary.OP_I64_LT_U
+        case ir.CmpOp.ULe then return binary.OP_I64_LE_U
+        case ir.CmpOp.UGt then return binary.OP_I64_GT_U
+        case ir.CmpOp.UGe then return binary.OP_I64_GE_U
+    }
+}
+
+fn is_signed_cmp(ir.CmpOp op) → bool {
+    return op ∈ [ir.CmpOp.SLt, ir.CmpOp.SLe, ir.CmpOp.SGt, ir.CmpOp.SGe]
+}
+
+fn emit_cmp(mut binary.ByteBuf buf, ir.CmpOp op, stack_plan.WasmValTy wt, ir.ScalarTy sty, ScratchLocals sc) → void ⇥ binary.BinaryError {
+    if wt ≡ stack_plan.WasmValTy.I64 {
+        binary.write_byte(mut buf, cmp_opcode_i64(op))
+        return
+    }
+
+    if is_narrow(sty) {
+        if is_signed_cmp(op) {
+            emit_sext_i32(mut buf, sty)
+            binary.write_local_set(mut buf, sc.tmp32_b)
+            emit_sext_i32(mut buf, sty)
+            binary.write_local_get(mut buf, sc.tmp32_b)
+        }
+        else {
+            emit_mask_i32(mut buf, sty)
+            binary.write_local_set(mut buf, sc.tmp32_b)
+            emit_mask_i32(mut buf, sty)
+            binary.write_local_get(mut buf, sc.tmp32_b)
+        }
+    }
+
+    binary.write_byte(mut buf, cmp_opcode_i32(op))
+}
+
+fn emit_convert(mut binary.ByteBuf buf, ir.ConvertOp op, ir.ScalarTy src_ty, ir.ScalarTy dst_ty, stack_plan.WasmValTy src_w, stack_plan.WasmValTy dst_w) → void ⇥ binary.BinaryError {
+    match op {
+        case ir.ConvertOp.Trunc {
+            if src_w ≡ stack_plan.WasmValTy.I64 and dst_w ≡ stack_plan.WasmValTy.I32 {
+                binary.write_byte(mut buf, binary.OP_I32_WRAP_I64)
+            }
+
+            emit_mask_i32(mut buf, dst_ty)
+        }
+        case ir.ConvertOp.ZExt {
+            emit_mask_i32(mut buf, src_ty)
+
+            if src_w ≡ stack_plan.WasmValTy.I32 and dst_w ≡ stack_plan.WasmValTy.I64 {
+                binary.write_byte(mut buf, binary.OP_I64_EXTEND_I32_U)
+            }
+        }
+        case ir.ConvertOp.SExt {
+            emit_sext_i32(mut buf, src_ty)
+
+            if src_w ≡ stack_plan.WasmValTy.I32 and dst_w ≡ stack_plan.WasmValTy.I64 {
+                binary.write_byte(mut buf, binary.OP_I64_EXTEND_I32_S)
+            }
+            else {
+                emit_mask_i32(mut buf, dst_ty)
+            }
+        }
+    }
+}
+
+fn emit_control_op(mut binary.ByteBuf buf, mut TypePool pool, stack_plan.StackOp op) → bool ⇥ binary.BinaryError {
+    match op {
+        case stack_plan.StackOp.BlockEnter let ?, param_tys, result_tys {
+            binary.write_byte(mut buf, binary.OP_BLOCK)
+            emit_blocktype(mut buf, mut pool, param_tys, result_tys)
+            return true
+        }
+        case stack_plan.StackOp.LoopEnter let ?, param_tys, result_tys {
+            binary.write_byte(mut buf, binary.OP_LOOP)
+            emit_blocktype(mut buf, mut pool, param_tys, result_tys)
+            return true
+        }
+        case stack_plan.StackOp.IfEnter let ?, param_tys, result_tys {
+            binary.write_byte(mut buf, binary.OP_IF)
+            emit_blocktype(mut buf, mut pool, param_tys, result_tys)
+            return true
+        }
+        case stack_plan.StackOp.Else let ? {
+            binary.write_byte(mut buf, binary.OP_ELSE)
+            return true
+        }
+        case stack_plan.StackOp.End let ? {
+            binary.write_byte(mut buf, binary.OP_END)
+            return true
+        }
+        case stack_plan.StackOp.Br let depth {
+            binary.write_br(mut buf, depth)
+            return true
+        }
+        case stack_plan.StackOp.BrTable let labels, default_label {
+            binary.write_br_table(mut buf, labels, default_label)
+            return true
+        }
+        case stack_plan.StackOp.Return let ? {
+            binary.write_byte(mut buf, binary.OP_RETURN)
+            return true
+        }
+        case stack_plan.StackOp.Trap let ?, ? {
+            binary.write_byte(mut buf, binary.OP_UNREACHABLE)
+            return true
+        }
+        case stack_plan.StackOp.Unreachable {
+            binary.write_byte(mut buf, binary.OP_UNREACHABLE)
+            return true
+        }
+        case _ then return false
+    }
+}
+
+fn emit_stack_inst(mut binary.ByteBuf buf, mut TypePool pool, stack_plan.StackInst si, ScratchLocals sc) → void ⇥ binary.BinaryError {
+    if emit_control_op(mut buf, mut pool, si.op) then return
+
+    match si.op {
+        case stack_plan.StackOp.ConstI32 let val, sty {
+            let signed norm ← when is_narrow(sty) then val ∧ narrow_mask(sty) else val
+            binary.write_i32_const(mut buf, norm)
+        }
+        case stack_plan.StackOp.ConstI64 let val then binary.write_i64_const(mut buf, val)
+        case stack_plan.StackOp.LocalGet let idx, ? then binary.write_local_get(mut buf, idx)
+        case stack_plan.StackOp.LocalSet let idx, ? then binary.write_local_set(mut buf, idx)
+        case stack_plan.StackOp.IntBin let bop, wt, sty then emit_int_bin(mut buf, bop, wt, sty, sc)
+        case stack_plan.StackOp.BitBin let bop, wt, sty then emit_bit_bin(mut buf, bop, wt, sty, sc)
+        case stack_plan.StackOp.Cmp let cop, wt, sty then emit_cmp(mut buf, cop, wt, sty, sc)
+        case stack_plan.StackOp.Select let ? then binary.write_byte(mut buf, binary.OP_SELECT)
+        case stack_plan.StackOp.Convert let cop, st, dt, sw, dw then emit_convert(mut buf, cop, st, dt, sw, dw)
+        case _ {}
+    }
+}
+
+fn encode_func(stack_plan.FuncStackPlan fp, mut TypePool pool) → binary.CodeBody ⇥ EncodeError {
+    mut list<signed> body_local_tys ← empty
+
+    for range fp.param_tys.length() ‥ fp.locals.length() let i {
+        body_local_tys.append(wasm_val_code(fp.locals[i].wasm_ty))
+    }
+
+    let ScratchLocals sc ← plan_scratch_locals(fp, mut body_local_tys)
+    mut binary.ByteBuf body ← binary.new_buf()
+
+    for from fp.insts let si {
+        do {
+            emit_stack_inst(mut body, mut pool, si, sc)
+        }
+        catch err {
+            throw enc_err("binary-encode", fp.func_id, si.origin, binary.format_binary_error(err))
+        }
+    }
+
+    return binary.CodeBody { local_tys ← body_local_tys, body ← body.bytes }
+}
+
+fn check_verified_boundary(stack_validate.VerifiedModuleStackPlan proof, ir.Module m, profile.TargetProfile p, signed profile_revision) → void ⇥ EncodeError {
+    let ir.Origin mod_orig ← ir.origin(-1, -1, -1, 0)
+    require profile.is_stack(p) throw enc_err("non-stack-profile", -1, mod_orig, "profile `§` is not a stack execution model"(p.id))
+    let list<profile.ProfileError> perrs ← profile.validate_profile(p)
+    require perrs.is_empty() throw enc_err("invalid-profile", -1, mod_orig, profile.format_profile_error(perrs[0]))
+    require stack_validate.is_verified_module_plan_current(proof, m, p, profile_revision) throw enc_err("stale-proof", -1, mod_orig, "verified stack plan proof is stale for module `§` rev §"(m.name, m.revision))
+    let list<stack_validate.StackVerifyError> verrs ← stack_validate.verify_module_stack_plan(proof.plan, m, p, profile_revision)
+    require verrs.is_empty() throw enc_err("invalid-plan", verrs[0].func_id, verrs[0].origin, stack_validate.format_error(verrs[0]))
+}
+
+@ public
+fn encode_verified_module(stack_validate.VerifiedModuleStackPlan proof, ir.Module m, profile.TargetProfile p, signed profile_revision) → list<b8> ⇥ EncodeError {
+    check_verified_boundary(proof, m, p, profile_revision)
+    mut TypePool pool ← TypePool {}
+    mut list<signed> func_type_indices ← empty
+    mut list<binary.CodeBody> codes ← empty
+
+    for from proof.plan.functions let fp {
+        let signed tidx ← intern_func_type(mut pool, map_val_codes(fp.param_tys), map_val_codes(fp.result_tys))
+        func_type_indices.append(tidx)
+        codes.append(encode_func(fp, mut pool))
+    }
+
+    mut list<binary.ExportDef> exports ← empty
+
+    for from proof.plan.exports let ex {
+        exports.append(binary.ExportDef { name ← ex.name, kind ← binary.KIND_FUNC, index ← ex.func_plan_index })
+    }
+
+    let binary.WasmModule wm ← binary.WasmModule { types ← pool.types, func_type_indices ← func_type_indices, exports ← exports, codes ← codes } from binary.empty_module()
+
+    do {
+        return binary.assemble_module(wm)
+    }
+    catch err {
+        throw enc_err("binary-assemble", -1, ir.origin(-1, -1, -1, 0), binary.format_binary_error(err))
+    }
+}

@@ -515,7 +515,7 @@ class FuncType {
 }
 
 @ public
-class Limits {
+class WasmLimits {
     let signed min
     let signed ∪ none max
 }
@@ -527,10 +527,10 @@ union ImportDesc {
     },
     Table {
         signed elem_ty
-        Limits limits
+        WasmLimits limits
     },
     Memory {
-        Limits limits
+        WasmLimits limits
     },
     Global {
         signed val_ty
@@ -548,12 +548,12 @@ class ImportDef {
 @ public
 class TableDef {
     let signed elem_ty
-    let Limits limits
+    let WasmLimits limits
 }
 
 @ public
 class MemoryDef {
-    let Limits limits
+    let WasmLimits limits
 }
 
 @ public
@@ -718,7 +718,7 @@ fn write_name(mut ByteBuf buf, string text) → void ⇥ BinaryError {
 }
 
 @ public
-fn write_limits(mut ByteBuf buf, Limits lim) → void ⇥ BinaryError {
+fn write_limits(mut ByteBuf buf, WasmLimits lim) → void ⇥ BinaryError {
     let signed ∪ none max_v ← lim.max
 
     if max_v ⊨ none {

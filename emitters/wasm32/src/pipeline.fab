@@ -1,0 +1,418 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{emitters/wasm32/src/pipeline.fab} composes the end-to-end
+\texttt{norma:isa} compilation pipeline from validated LIR S-expressions or
+verified virtual ISA modules to packed WebAssembly 1.0 binaries:
+\begin{enumerate}
+  \item \texttt{norma:isa/lower} (optional, when starting from LIR text)
+  \item \texttt{norma:isa/effects} (\texttt{if\_convert\_diamonds} when
+        \texttt{enable\_select\_opt} is true, preserving trapping arms)
+  \item \texttt{norma:isa/legalize} (widening narrow \texttt{i8}/\texttt{i16}
+        arithmetic and enforcing \texttt{check\_encoding\_ready})
+  \item \texttt{norma:isa/validate} (\texttt{verify\_module\_proof})
+  \item \texttt{norma:isa/stack\_plan} (\texttt{plan\_module})
+  \item \texttt{norma:isa/stack\_validate}
+        (\texttt{verify\_module\_stack\_plan\_proof})
+  \item \texttt{./encode} (\texttt{encode\_verified\_module} $\to$
+        \texttt{list<b8>})
+\end{enumerate}
+
+\subsection*{Invariants and Refusal Boundaries}
+Every stage fails closed with a structured \texttt{PipelineError} naming the
+failing stage (\texttt{extract}, \texttt{lower}, \texttt{validate},
+\texttt{effects}, \texttt{legalize}, \texttt{stack-plan},
+\texttt{stack-validate}, or \texttt{encode}) and preserving originating
+\texttt{ir.Origin} metadata. No bytes are written when any proof is invalid,
+stale, or rejected by legalization.
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Host-free scalar slice:} runtime-required helpers are not bound
+        (\texttt{provided\_helpers = empty}), so functions needing external
+        runtime imports fail closed at \texttt{legalize} or \texttt{lower}
+        until \texttt{\#1706}--\texttt{\#1709} wire linear memory and host
+        imports.
+\end{itemize}
+
++++ faber
+# End-to-end LIR / virtual ISA -> verified stack plan -> wasm32 binary pipeline.
+import from "norma:isa/effects"
+import from "norma:isa/ir"
+import from "norma:isa/legalize"
+import from "norma:isa/lower"
+import from "norma:isa/profile"
+import from "norma:isa/stack_plan"
+import from "norma:isa/stack_validate"
+import from "norma:isa/validate"
+import from "norma:lir"
+import from "norma:lir/program"
+import from "norma:lir/validate" let validator
+import from "./encode"
+import from "./lir_scalar"
+
+@ public
+class PipelineError {
+    let string stage
+    let string message
+}
+
+@ public
+class CompileResult {
+    let list<b8> wasm_bytes
+    let ir.Module final_module
+    let stack_validate.VerifiedModuleStackPlan verified_plan
+    let list<effects.SelectTrace> select_traces
+    let signed select_conversions
+}
+
+@ public
+fn format_pipeline_error(PipelineError err) → string {
+    return "wasm32 pipeline error [§{stage}]: §{msg}"(stage: err.stage, msg: err.message)
+}
+
+fn pipe_err(string stage, string message) → PipelineError {
+    return PipelineError { stage ← stage, message ← message }
+}
+
+@ public
+fn extract_lir_sexp(string document) → string ⇥ PipelineError {
+    let string trimmed ← document.trim()
+
+    if trimmed.starts_with("(") then return trimmed
+
+    let list<string> lines ← document.split("\n")
+    mut bool in_lir ← false
+    mut bool found ← false
+    mut list<string> out ← empty
+
+    for from lines let raw_line {
+        let string line ← raw_line.replace("\r", "")
+
+        if line.starts_with("+++ ") {
+            let string header ← line.slice(4, line.length()).trim()
+
+            if header ≡ "sexp lir" or header.starts_with("sexp lir ") {
+                reject found throw pipe_err("extract", "duplicate `+++ sexp lir` sections")
+                in_lir ← true
+                found ← true
+                continue
+            }
+
+            in_lir ← false
+            continue
+        }
+
+        if in_lir {
+            out.append(line)
+        }
+    }
+
+    require found throw pipe_err("extract", "document contains no `+++ sexp lir` section")
+    let string payload ← out.join("\n").trim()
+    reject payload.is_empty() throw pipe_err("extract", "empty `+++ sexp lir` section")
+    return payload
+}
+
+fn prepare_func(ir.Func f, profile.TargetProfile p, bool enable_select_opt, mut list<effects.SelectTrace> traces) → ir.Func ⇥ PipelineError {
+    mut validate.VerifiedFunc vf ← validate.VerifiedFunc { func ← f, verified_revision ← -1 }
+
+    do {
+        vf ← validate.verify_func_proof(f)
+    }
+    catch errs {
+        throw pipe_err("validate", validate.format_error(errs[0]))
+    }
+
+    let effects.SelectResult sr ← effects.if_convert_diamonds(vf, p, enable_select_opt)
+    traces.extend(sr.traces)
+    let legalize.LegalizedFunc lf ← legalize.legalize_func(p, sr.verified)
+    let list<legalize.LegalizeError> gate_errs ← legalize.check_encoding_ready(lf)
+    require gate_errs.is_empty() throw pipe_err("legalize", legalize.format_legalize_error(gate_errs[0]))
+    return lf.func
+}
+
+fn count_select_conversions(list<effects.SelectTrace> traces) → signed {
+    mut signed n ← 0
+
+    for from traces let t {
+        if t.decision ≡ effects.SelectDecision.Converted {
+            n ↑
+        }
+    }
+
+    return n
+}
+
+fn decode_lir(string lir_sexp) → program.Program ⇥ PipelineError {
+    do {
+        return lir.decode(lir_sexp)
+    }
+    catch err {
+        throw pipe_err("decode", lir.format_codec_error(err))
+    }
+}
+
+fn validate_lir(program.Program prog) → validator.ValidatedLir ⇥ PipelineError {
+    do {
+        return lir.validate_proof(prog)
+    }
+    catch errs {
+        throw pipe_err("lir-validate", lir.format_error(errs[0]))
+    }
+}
+
+fn lower_lir(validator.ValidatedLir valid_lir, profile.TargetProfile p) → lower.LoweredModule ⇥ PipelineError {
+    do {
+        return lower.lower_for_profile(valid_lir, p)
+    }
+    catch err {
+        throw pipe_err("lower", lower.format_lower_error(err))
+    }
+}
+
+fn verify_isa_mod(ir.Module m) → validate.VerifiedModule ⇥ PipelineError {
+    do {
+        return validate.verify_module_proof(m)
+    }
+    catch errs {
+        throw pipe_err("validate", validate.format_error(errs[0]))
+    }
+}
+
+fn plan_isa_mod(validate.VerifiedModule vm, profile.TargetProfile p, signed profile_revision) → stack_plan.ModuleStackPlan ⇥ PipelineError {
+    do {
+        return stack_plan.plan_module(vm, p, profile_revision)
+    }
+    catch errs {
+        throw pipe_err("stack-plan", stack_plan.format_error(errs[0]))
+    }
+}
+
+fn verify_stack_mod(stack_plan.ModuleStackPlan plan, ir.Module m, profile.TargetProfile p, signed profile_revision) → stack_validate.VerifiedModuleStackPlan ⇥ PipelineError {
+    do {
+        return stack_validate.verify_module_stack_plan_proof(plan, m, p, profile_revision)
+    }
+    catch errs {
+        throw pipe_err("stack-validate", stack_validate.format_error(errs[0]))
+    }
+}
+
+@ public
+fn compile_verified_isa_module(validate.VerifiedModule vm, profile.TargetProfile p, signed profile_revision, bool enable_select_opt) → CompileResult ⇥ PipelineError {
+    require profile.is_stack(p) throw pipe_err("profile", "profile `§` is not a stack execution model"(p.id))
+    require validate.is_module_proof_current(vm, vm.module) throw pipe_err("validate", "input VerifiedModule proof is stale")
+    mut list<effects.SelectTrace> all_traces ← empty
+    mut list<ir.Func> prepared_funcs ← empty
+
+    for from vm.module.functions let f {
+        prepared_funcs.append(prepare_func(f, p, enable_select_opt, mut all_traces))
+    }
+
+    let ir.Module updated_mod ← ir.Module { revision ← vm.module.revision + 1, functions ← prepared_funcs } from vm.module
+    let validate.VerifiedModule vm_final ← verify_isa_mod(updated_mod)
+    let stack_plan.ModuleStackPlan plan ← plan_isa_mod(vm_final, p, profile_revision)
+    let stack_validate.VerifiedModuleStackPlan vplan ← verify_stack_mod(plan, vm_final.module, p, profile_revision)
+
+    do {
+        let list<b8> wasm ← encode.encode_verified_module(vplan, vm_final.module, p, profile_revision)
+        return CompileResult { wasm_bytes ← wasm, final_module ← vm_final.module, verified_plan ← vplan, select_traces ← all_traces, select_conversions ← count_select_conversions(all_traces) }
+    }
+    catch err {
+        throw pipe_err("encode", encode.format_encode_error(err))
+    }
+}
+
+@ public
+fn compile_lir_sexp(string document_or_sexp, bool enable_select_opt) → CompileResult ⇥ PipelineError {
+    let string lir_sexp ← extract_lir_sexp(document_or_sexp)
+    let profile.TargetProfile p ← profile.wasm32()
+    let program.Program raw_prog ← decode_lir(lir_sexp)
+    let program.Program promoted ← lir_scalar.promote_program(raw_prog)
+    let validator.ValidatedLir valid_lir ← validate_lir(promoted)
+    let lower.LoweredModule lowered ← lower_lir(valid_lir, p)
+    return compile_verified_isa_module(lowered.verified, p, 1, enable_select_opt)
+}
+
++++ faber test
+import from "norma:isa/effects"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_plan"
+import from "norma:isa/stack_validate"
+import from "norma:isa/validate"
+import from "./binary"
+import from "./encode"
+import from "./pipeline"
+
+fn mk_p(signed val, ir.ScalarTy ty, signed f) → ir.FuncParam {
+    return ir.FuncParam { val ← val, ty ← ty, origin ← ir.origin(f, 0, -1, 0) }
+}
+
+fn mk_bp(signed val, ir.ScalarTy ty, signed f, signed b) → ir.BlockParam {
+    return ir.BlockParam { val ← val, ty ← ty, origin ← ir.origin(f, b, -1, 0) }
+}
+
+fn mk_i(signed id, signed res, ir.ScalarTy ty, ir.ScalarOp op, signed f, signed b) → ir.Inst {
+    return ir.Inst { id ← id, result ← res, ty ← ty, op ← op, origin ← ir.origin(f, b, id, 0) }
+}
+
+fn must_verify_mod(ir.Module m) → validate.VerifiedModule {
+    do {
+        return validate.verify_module_proof(m)
+    }
+    catch errs {
+        panic "expected valid module: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn has_wasm_magic(list<b8> bytes) → bool {
+    if bytes.length() ≺ 8 then return false
+
+    return bytes[0] ≡ binary.byte_of(0x00) and bytes[1] ≡ binary.byte_of(0x61) and bytes[2] ≡ binary.byte_of(0x73) and bytes[3] ≡ binary.byte_of(0x6D)
+}
+
+fn make_diamond_module(bool trapping_arm) → ir.Module {
+    let ir.Origin o0 ← ir.origin(0, 0, -1, 0)
+    let ir.Inst c0 ← mk_i(0, 10, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 100 } }, 0, 1)
+    let ir.ScalarOp arm_op ← when trapping_arm then variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SDivFloor, lhs ← 10, rhs ← 1 } else variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 10, rhs ← 1 }
+    let ir.Inst t1 ← mk_i(1, 11, ir.ScalarTy.I64, arm_op, 0, 1)
+    let ir.Inst e0 ← mk_i(2, 12, ir.ScalarTy.I64, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 42 } }, 0, 2)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Branch { cond ← 0, then_edge ← ir.Edge { id ← 0, target ← 1, args ← empty }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← empty } }, term_origin ← o0 }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← empty, insts ← [c0, t1], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 2, target ← 3, args ← [11] } }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← empty, insts ← [e0], term ← variant ir.Term.Jump { edge ← ir.Edge { id ← 3, target ← 3, args ← [12] } }, term_origin ← ir.origin(0, 2, -1, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [mk_bp(20, ir.ScalarTy.I64, 0, 3)], insts ← empty, term ← variant ir.Term.Return { values ← [20] }, term_origin ← ir.origin(0, 3, -1, 0) }
+    let ir.Func f ← ir.Func { id ← 0, name ← "diamond", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I8, 0), mk_p(1, ir.ScalarTy.I64, 0)], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+    return ir.Module { name ← "diamond_mod", revision ← 1, functions ← [f], exports ← [ir.ExportEntry { name ← "diamond", func_id ← 0 }] }
+}
+
+fn make_irreducible_module() → ir.Module {
+    # Entry b0 branches to b1 (cond!=0) or b2 (cond==0); b1 and b2 form a 2-entry loop.
+    let ir.Inst c1 ← mk_i(0, 10, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, 0, 1)
+    let ir.Inst b1_sub ← mk_i(1, 11, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 5, rhs ← 10 }, 0, 1)
+    let ir.Inst b1_acc ← mk_i(2, 12, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 6, rhs ← 10 }, 0, 1)
+    let ir.Inst c0 ← mk_i(3, 13, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, 0, 1)
+    let ir.Inst b1_gt ← mk_i(4, 14, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SGt, lhs ← 11, rhs ← 13 }, 0, 1)
+    let ir.Inst c2 ← mk_i(5, 20, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 1 } }, 0, 2)
+    let ir.Inst b2_sub ← mk_i(6, 21, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Sub, lhs ← 7, rhs ← 20 }, 0, 2)
+    let ir.Inst c10 ← mk_i(7, 22, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 10 } }, 0, 2)
+    let ir.Inst b2_acc ← mk_i(8, 23, ir.ScalarTy.I32, variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 8, rhs ← 22 }, 0, 2)
+    let ir.Inst c0b ← mk_i(9, 24, ir.ScalarTy.I32, variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I32 { value ← 0 } }, 0, 2)
+    let ir.Inst b2_gt ← mk_i(10, 25, ir.ScalarTy.I8, variant ir.ScalarOp.Cmp { op ← ir.CmpOp.SGt, lhs ← 21, rhs ← 24 }, 0, 2)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← empty, insts ← empty, term ← variant ir.Term.Branch { cond ← 0, then_edge ← ir.Edge { id ← 0, target ← 1, args ← [1, 2] }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← [1, 2] } }, term_origin ← ir.origin(0, 0, -1, 0) }
+    let ir.Block b1 ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [mk_bp(5, ir.ScalarTy.I32, 0, 1), mk_bp(6, ir.ScalarTy.I32, 0, 1)], insts ← [c1, b1_sub, b1_acc, c0, b1_gt], term ← variant ir.Term.Branch { cond ← 14, then_edge ← ir.Edge { id ← 2, target ← 2, args ← [11, 12] }, else_edge ← ir.Edge { id ← 3, target ← 3, args ← [12] } }, term_origin ← ir.origin(0, 1, -1, 0) }
+    let ir.Block b2 ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [mk_bp(7, ir.ScalarTy.I32, 0, 2), mk_bp(8, ir.ScalarTy.I32, 0, 2)], insts ← [c2, b2_sub, c10, b2_acc, c0b, b2_gt], term ← variant ir.Term.Branch { cond ← 25, then_edge ← ir.Edge { id ← 4, target ← 1, args ← [21, 23] }, else_edge ← ir.Edge { id ← 5, target ← 3, args ← [23] } }, term_origin ← ir.origin(0, 2, -1, 0) }
+    let ir.Block b3 ← ir.Block { id ← 3, hint ← ir.BlockHint.Normal, params ← [mk_bp(30, ir.ScalarTy.I32, 0, 3)], insts ← empty, term ← variant ir.Term.Return { values ← [30] }, term_origin ← ir.origin(0, 3, -1, 0) }
+    let ir.Func f ← ir.Func { id ← 0, name ← "irred", revision ← 1, params ← [mk_p(0, ir.ScalarTy.I8, 0), mk_p(1, ir.ScalarTy.I32, 0), mk_p(2, ir.ScalarTy.I32, 0)], rets ← [ir.ScalarTy.I32], entry_block ← 0, blocks ← [b0, b1, b2, b3] }
+    return ir.Module { name ← "irred_mod", revision ← 1, functions ← [f], exports ← [ir.ExportEntry { name ← "irred", func_id ← 0 }] }
+}
+
+describe "wasm32 norma:isa scalar pipeline" {
+    test "pure diamond folds to Wasm select while trapping diamond stays conditional" {
+        let profile.TargetProfile wasm ← profile.wasm32()
+
+        do {
+            let pipeline.CompileResult pure_opt ← pipeline.compile_verified_isa_module(must_verify_mod(make_diamond_module(false)), wasm, 1, true)
+            assert has_wasm_magic(pure_opt.wasm_bytes)
+            assert pure_opt.select_conversions ≡ 1
+            assert pure_opt.verified_plan.plan.functions[0].dispatch.kind ≡ stack_plan.DispatchKind.Direct
+            let pipeline.CompileResult pure_noopt ← pipeline.compile_verified_isa_module(must_verify_mod(make_diamond_module(false)), wasm, 1, false)
+            assert has_wasm_magic(pure_noopt.wasm_bytes)
+            assert pure_noopt.select_conversions ≡ 0
+            assert pure_noopt.verified_plan.plan.functions[0].dispatch.kind ≡ stack_plan.DispatchKind.LoopBrTable
+            let pipeline.CompileResult trap_opt ← pipeline.compile_verified_isa_module(must_verify_mod(make_diamond_module(true)), wasm, 1, true)
+            assert has_wasm_magic(trap_opt.wasm_bytes)
+            assert trap_opt.select_conversions ≡ 0
+            assert trap_opt.verified_plan.plan.functions[0].dispatch.kind ≡ stack_plan.DispatchKind.LoopBrTable
+            assert trap_opt.select_traces[0].decision ≡ effects.SelectDecision.KeptTrappingArm
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "irreducible multi-entry loop compiles through loop+br_table dispatcher" {
+        do {
+            let pipeline.CompileResult res ← pipeline.compile_verified_isa_module(must_verify_mod(make_irreducible_module()), profile.wasm32(), 1, true)
+            assert has_wasm_magic(res.wasm_bytes)
+            assert res.verified_plan.plan.functions[0].dispatch.kind ≡ stack_plan.DispatchKind.LoopBrTable
+            assert res.verified_plan.plan.functions[0].dispatch.entries.length() ≡ 4
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "canonical LIR sexp lowers through norma:isa to valid Wasm bytes" {
+        let string sexp ← «(lir (schema 1) (name "sdiv_mod")↵  (entries (entry export "sdiv_floor" fn0))↵  (functions↵    (fn fn0 "sdiv_floor" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (int sdiv.floor v0 v1))↵        (ret v2)))))»
+
+        do {
+            let pipeline.CompileResult res ← pipeline.compile_lir_sexp(sexp, true)
+            assert has_wasm_magic(res.wasm_bytes)
+            assert res.verified_plan.plan.exports.length() ≡ 1
+            assert res.verified_plan.plan.exports[0].name ≡ "sdiv_floor"
+        }
+        catch err {
+            panic "unexpected pipeline failure: §"(pipeline.format_pipeline_error(err))
+        }
+    }
+
+    test "slot-based LIR with unused arena ptr promotes cleanly to zero-import Wasm" {
+        let string sexp ← «(lir (schema 1) (name "promoted")↵  (entries (entry export "add32" fn0))↵  (functions↵    (fn fn0 "add32" (sig (cc fast) (params ptr i32 i32) (rets i32))↵      (slots (slot s0 local (size 4) (align 4)) (slot s1 local (size 4) (align 4)))↵      (block bb0 (params (v0 ptr) (v1 i32) (v3 i32))↵        (inst (res (v2 ptr)) (stack.addr s0))↵        (inst (res) (store v2 +0 v1 natural))↵        (inst (res (v4 ptr)) (stack.addr s1))↵        (inst (res) (store v4 +0 v3 natural))↵        (inst (res (v5 ptr)) (stack.addr s0))↵        (inst (res (v6 i32)) (load i32 v5 +0 natural))↵        (inst (res (v7 ptr)) (stack.addr s1))↵        (inst (res (v8 i32)) (load i32 v7 +0 natural))↵        (inst (res (v9 i32)) (int add v6 v8))↵        (ret v9)))))»
+
+        do {
+            let pipeline.CompileResult res ← pipeline.compile_lir_sexp(sexp, true)
+            assert has_wasm_magic(res.wasm_bytes)
+            assert res.verified_plan.plan.functions[0].param_tys.length() ≡ 2
+        }
+        catch err {
+            panic "unexpected slot-promotion failure: §"(pipeline.format_pipeline_error(err))
+        }
+    }
+
+    test "encoder fails closed on stale proof, corrupted plan, and non-stack profile" {
+        let profile.TargetProfile wasm ← profile.wasm32()
+        let ir.Module m ← make_diamond_module(false)
+
+        do {
+            let pipeline.CompileResult ok_res ← pipeline.compile_verified_isa_module(must_verify_mod(m), wasm, 1, true)
+
+            # 1. Stale revision
+            let ir.Module stale_mod ← ir.Module { revision ← ok_res.final_module.revision + 1 } from ok_res.final_module
+
+            do {
+                let _ ? ← encode.encode_verified_module(ok_res.verified_plan, stale_mod, wasm, 1)
+                assert false
+            }
+            catch err {
+                assert err.kind ≡ "stale-proof"
+            }
+
+            # 2. Non-stack profile
+            do {
+                let _ ? ← encode.encode_verified_module(ok_res.verified_plan, ok_res.final_module, profile.aarch64_apple_darwin(), 1)
+                assert false
+            }
+            catch err {
+                assert err.kind ≡ "non-stack-profile"
+            }
+
+            # 3. Corrupted plan inside forged proof wrapper
+            let stack_plan.ModuleStackPlan bad_plan ← stack_plan.ModuleStackPlan { exports ← [stack_plan.ExportStackPlan { name ← "ghost", func_id ← 99, func_plan_index ← 99 }] } from ok_res.verified_plan.plan
+            let stack_validate.VerifiedModuleStackPlan forged ← stack_validate.VerifiedModuleStackPlan { plan ← bad_plan } from ok_res.verified_plan
+
+            do {
+                let _ ? ← encode.encode_verified_module(forged, ok_res.final_module, wasm, 1)
+                assert false
+            }
+            catch err {
+                assert err.kind ≡ "invalid-plan"
+            }
+        }
+        catch err {
+            assert false
+        }
+    }
+}
