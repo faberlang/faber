@@ -32,6 +32,18 @@ class Decoder {
         return row
     }
 
+    @ private
+    fn push_quoted(b8 byte, signed b) → void {
+        if b ≡ 34 {
+            self.quote_pending ← true
+        }
+        else {
+            self.field.append(byte)
+        }
+
+        self.pending ← true
+    }
+
     fn push(b8 byte) → list<string> ∪ none {
         let signed b ↤ byte ↦ u8
 
@@ -57,14 +69,7 @@ class Decoder {
         }
 
         if self.quoted {
-            if b ≡ 34 {
-                self.quote_pending ← true
-            }
-            else {
-                self.field.append(byte)
-            }
-
-            self.pending ← true
+            self.push_quoted(byte, b)
         }
         elif b ≡ 34 and self.field_start {
             self.quoted ← true
@@ -189,7 +194,7 @@ fn stringify(list<list<string>> map) → string {
 
         for from fields let field {
             if field.contains(",") or field.contains(«"») or field.contains("\r") or field.contains("\n") or (fields.length() ≡ 1 and field ≡ "") {
-                encoded.append(«"» + field.replace(«"», «""») + «"»)
+                encoded.append(«"§"»(field.replace(«"», «""»)))
             }
             else {
                 encoded.append(field)
@@ -200,4 +205,27 @@ fn stringify(list<list<string>> map) → string {
     }
 
     return rows.join("\n")
+}
+
++++ faber test
+
+describe "CSV decoder" {
+    test "preserves quoted fields and record boundaries" {
+        let list<list<string>> rows ← parse("a,\"b,b\"\r\n\"c\"\"d\",e\n")
+        assert rows.length() ≡ 2
+        assert rows[0][0] ≡ "a"
+        assert rows[0][1] ≡ "b,b"
+        assert rows[1][0] ≡ «c"d»
+        assert rows[1][1] ≡ "e"
+    }
+
+    test "retains unfinished CR and quotes at end of input" {
+        let list<list<string>> rows ← parse("a\rb,\"c")
+        assert rows.length() ≡ 1
+        assert rows[0][0] ≡ "a\rb"
+        assert rows[0][1] ≡ "c"
+        let list<list<string>> trailing ← parse("x\r")
+        assert trailing[0][0] ≡ "x\r"
+        assert parse("").length() ≡ 0
+    }
 }
