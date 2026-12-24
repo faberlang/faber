@@ -40,66 +40,67 @@ fn blank(list<b8> bytes, signed start, signed end) → bool {
     return true
 }
 
+fn utf8_width(signed first) → signed ⇥ string {
+    if first ≺ 128 then return 1
+
+    if first ≽ 194 and first ≼ 223 {
+        return 2
+    }
+
+    if first ≽ 224 and first ≼ 239 {
+        return 3
+    }
+
+    if first ≽ 240 and first ≼ 244 {
+        return 4
+    }
+
+    throw "invalid UTF-8"
+}
+
+fn validate_utf8_sequence(list<b8> bytes, signed i, signed width, signed first) → void ⇥ string {
+    let signed second ↤ bytes[i + 1] ↦ u8
+
+    if second ≺ 128 or second ≻ 191 {
+        throw "invalid UTF-8"
+    }
+
+    if first ≡ 224 and second ≺ 160 {
+        throw "invalid UTF-8"
+    }
+
+    if first ≡ 237 and second ≻ 159 {
+        throw "invalid UTF-8"
+    }
+
+    if first ≡ 240 and second ≺ 144 {
+        throw "invalid UTF-8"
+    }
+
+    if first ≡ 244 and second ≻ 143 {
+        throw "invalid UTF-8"
+    }
+
+    for range 2 ‥ width let j {
+        let signed c ↤ bytes[i + j] ↦ u8
+
+        if c ≺ 128 or c ≻ 191 {
+            throw "invalid UTF-8"
+        }
+    }
+}
+
 fn validate_utf8_bytes(list<b8> bytes, signed n) → void ⇥ string {
     mut signed i ← 0
 
     for ∞ while i ≺ n {
         let signed first ↤ bytes[i] ↦ u8
-
-        if first ≺ 128 {
-            i ↑
-            continue
-        }
-
-        mut signed width ← 0
-        mut signed lower ← 128
-        mut signed upper ← 191
-
-        if first ≽ 194 and first ≼ 223 {
-            width ← 2
-        }
-        elif first ≽ 224 and first ≼ 239 {
-            width ← 3
-
-            if first ≡ 224 {
-                lower ← 160
-            }
-
-            if first ≡ 237 {
-                upper ← 159
-            }
-        }
-        elif first ≽ 240 and first ≼ 244 {
-            width ← 4
-
-            if first ≡ 240 {
-                lower ← 144
-            }
-
-            if first ≡ 244 {
-                upper ← 143
-            }
-        }
-        else {
-            throw "invalid UTF-8"
-        }
+        let signed width ← utf8_width(first)
 
         if width ≻ n - i then throw "invalid UTF-8"
 
         if width ≻ 1 {
-            let signed second ↤ bytes[i + 1] ↦ u8
-
-            if second ≺ lower or second ≻ upper {
-                throw "invalid UTF-8"
-            }
-
-            for range 2 ‥ width let j {
-                let signed c ↤ bytes[i + j] ↦ u8
-
-                if c ≺ 128 or c ≻ 191 {
-                    throw "invalid UTF-8"
-                }
-            }
+            validate_utf8_sequence(bytes, i, width, first)
         }
 
         i ← i + width
@@ -151,6 +152,22 @@ fn valid_hash(string word) → bool {
     }
 }
 
+fn check_lean_marker(string line, list<string> words, string name) → string ⇥ string {
+    if name ≡ "proof" and words.length() ≡ 3 {
+        return line
+    }
+
+    if name ≢ "model" then throw "malformed section marker"
+
+    if words.length() ≡ 3 then return "+++ lean model"
+
+    if words.length() ≡ 4 and valid_hash(words[3]) {
+        return "+++ lean model"
+    }
+
+    throw "malformed section marker"
+}
+
 fn check_other_marker(string line) → string ⇥ string {
     if ["+++", "+++ toml", "+++ faber", "+++ faber test", "+++ latex explain"].contains(line) then return line
 
@@ -163,21 +180,7 @@ fn check_other_marker(string line) → string ⇥ string {
     let string format ← words[1]
     let string name ← words[2]
 
-    if format ≡ "lean" {
-        if name ≡ "proof" and words.length() ≡ 3 {
-            return line
-        }
-
-        if name ≡ "model" {
-            if words.length() ≡ 3 then return "+++ lean model"
-
-            if words.length() ≡ 4 and valid_hash(words[3]) {
-                return "+++ lean model"
-            }
-        }
-
-        throw "malformed section marker"
-    }
+    if format ≡ "lean" then return check_lean_marker(line, words, name)
 
     if format ≡ "license" and words.length() ≡ 3 {
         if ¬ license_name_matches(name) then throw "malformed section marker"

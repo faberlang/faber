@@ -8,7 +8,7 @@ diagnostics = ["E1765"]
 import from "norma:ir/document"
 
 fn selected(string text, string tier, signed start, signed end, string digest) → void ⇥ string {
-    let list<b8> bytes ← text ↦ list<b8>
+    let list<b8> bytes ↤ text
     let document.Selection got ← document.select(bytes, tier, bytes.length(), 20)
     assert got.tier ≡ tier and got.start ≡ start and got.end ≡ end and got.digest ≡ digest
 }
@@ -23,13 +23,51 @@ fn refused(string text, string tier, signed max_bytes, signed max_sections) → 
     }
 }
 
+fn accepts_bytes(list<b8> bytes) → bool {
+    do {
+        let document.Selection ? ← document.select(bytes, "hir", bytes.length(), 0)
+        return true
+    }
+    catch err {
+        return false
+    }
+}
+
+fn accepts_marker(string marker) → bool {
+    let string source ← "+++ sexp hir\n(h)\n§\nx"(marker)
+
+    do {
+        let document.Selection ? ← document.select(source ↦ list<b8>, "hir", 1000, 2)
+        return true
+    }
+    catch err {
+        return false
+    }
+}
+
 main {
     do {
+        assert accepts_bytes("(λ😀)" ↦ list<b8>)
+        assert ¬ accepts_bytes([224, 159, 128])
+        assert ¬ accepts_bytes([237, 160, 128])
+        assert ¬ accepts_bytes([240, 143, 128, 128])
+        assert ¬ accepts_bytes([244, 144, 128, 128])
+        assert ¬ accepts_bytes([194])
+        assert ¬ accepts_bytes([226, 130, 65])
+        assert accepts_marker("+++ lean proof")
+        assert accepts_marker("+++ lean model")
+        assert accepts_marker("+++ text stdout")
+        assert accepts_marker("+++ license MIT")
+        assert ¬ accepts_marker("+++ lean proof extra")
+        assert ¬ accepts_marker("+++ lean model sha256:BAD")
+        assert ¬ accepts_marker("+++ base64 stdin")
+        assert ¬ accepts_marker("+++ text stdout extra")
+        assert ¬ accepts_marker("+++ license bad/name")
         selected("(hir λ)", "hir", 0, 8, "")
         let string hash ← "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-        let string data ← "+++ sexp hir\r\n(hir λ)\r\n\r\n+++ sexp mir sha256:" + hash + "\r\n(mir)"
-        let list<b8> prefix ← "+++ sexp hir\r\n(hir λ)\r\n\r\n+++ sexp mir sha256:" ↦ list<b8>
-        let list<b8> bytes ← data ↦ list<b8>
+        let string data ← "+++ sexp hir\r\n(hir λ)\r\n\r\n+++ sexp mir sha256:§\r\n(mir)"(hash)
+        let list<b8> prefix ↤ "+++ sexp hir\r\n(hir λ)\r\n\r\n+++ sexp mir sha256:"
+        let list<b8> bytes ↤ data
         selected(data, "hir", 14, 24, "")
         selected(data, "mir", prefix.length() + 66, bytes.length(), hash)
         selected("+++ sexp kir\n(k)", "kir", 13, 16, "")
