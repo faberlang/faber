@@ -1,0 +1,714 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/simd\_atomic} represents and verifies 128-bit vector
+(\texttt{v128}) and atomic memory operation constraints against a concrete
+\texttt{profile.TargetProfile} and optional \texttt{storage.StoragePlan}. It
+reuses \texttt{norma:lir/types} (\texttt{LaneTy}, \texttt{Ty},
+\texttt{AlignFact}), \texttt{norma:lir/ir} (\texttt{AtomicOp},
+\texttt{Ordering}), \texttt{norma:isa/ir} (\texttt{Origin}),
+\texttt{norma:isa/profile} (\texttt{Feature}, \texttt{is\_power\_of\_two},
+\texttt{validate\_profile}), and \texttt{norma:isa/storage}.
+
+\subsection*{Verification Rules and Fail-Closed Proofs}
+\begin{itemize}
+  \item \textbf{Profile and feature gating:} invalid profiles fail closed
+        with \texttt{InvalidProfile}. Vector constraints require
+        \texttt{Feature.Simd128} and \texttt{p.simd\_bytes >= 16}; atomic
+        constraints require \texttt{Feature.Atomics}. Baseline
+        \texttt{profile.wasm32()} omits both features and therefore refuses
+        vector and atomic operations, while a validated feature-enabled
+        \texttt{wasm32} profile admits legal operations.
+  \item \textbf{Vector shape and lane bounds:} \texttt{v128} constraints must
+        match \texttt{types.lane\_lanes\_in\_128(lane)}, total exactly 128 bits,
+        and carry a lane index in \([0, \text{lanes})\) only for
+        \texttt{ExtractLane} and \texttt{ReplaceLane}. Vector memory accesses
+        check power-of-two alignment via \texttt{profile.is\_power\_of\_two},
+        enforce natural 16-byte alignment unless \texttt{allow\_unaligned} is
+        explicitly set (modeling \texttt{v128\_copy\_unaligned}), and verify
+        offset alignment.
+  \item \textbf{Atomic widths, orderings, and alignment:} only \texttt{i8},
+        \texttt{i16}, \texttt{i32}, and \texttt{i64} atomics are admitted.
+        \texttt{i128} atomics fail closed with
+        \texttt{UnsupportedAtomicWidth} on every profile, matching the ISA
+        emitter's \texttt{atomic\_i128\_fails\_closed} contract. Loads forbid
+        \texttt{Release}/\texttt{AcqRel}; stores forbid
+        \texttt{Acquire}/\texttt{AcqRel}; compare-exchange failure orderings
+        forbid \texttt{Release}/\texttt{AcqRel} and cannot be stronger than the
+        success ordering (\texttt{Acquire} is not \(\le\) \texttt{Release}).
+        Atomics forbid \texttt{AlignFact.Unaligned} and require natural
+        width-byte alignment and offset divisibility.
+  \item \textbf{Storage cross-checking:} when \texttt{CapabilityPlan} attaches
+        a \texttt{storage.StoragePlan}, \texttt{storage.verify\_storage\_plan}
+        runs first and referenced \texttt{MemAccess} records are cross-checked
+        for access kind (RMW operations require \texttt{AccessKind.Store} so
+        readonly data stores are rejected), byte width, alignment, and offset.
+  \item \textbf{Fail-closed proof wrappers:}
+        \texttt{verify\_simd\_constraint\_proof},
+        \texttt{verify\_atomic\_constraint\_proof}, and
+        \texttt{verify\_capability\_plan\_proof} throw the full
+        \texttt{list<ConstraintError>} (retaining source \texttt{Origin} via
+        \texttt{ir.format\_origin}) on any violation, preventing unsupported
+        features or malformed operations from reaching encoding.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Constraint layer only:} this module verifies legality, feature
+        requirements, alignment, and orderings; it does not emit AArch64,
+        x86-64, or WebAssembly machine encodings.
+  \item \textbf{Width scope:} only 128-bit \texttt{v128} vectors and
+        integer atomics up to 64 bits are modeled. Wider vectors (256/512-bit),
+        floating-point atomics, and 128-bit atomics are outside the supported
+        subset.
+  \item \textbf{No runtime memory model simulation:} ordering checks enforce
+        per-instruction validity and compare-exchange lattice rules only; they
+        do not verify multi-threaded happens-before executions.
+  \item \textbf{RMW storage mapping:} \texttt{storage.AccessKind} only models
+        \texttt{Load} and \texttt{Store}, so linked read-modify-write atomics
+        (\texttt{Add}, \texttt{Exchange}, \texttt{CompareExchange}) require a
+        \texttt{Store} access record.
+\end{itemize}
+
++++ faber
+# Verified vector (v128) and atomic feature/constraint model for virtual ISA.
+#
+# Public import: import from "norma:isa/simd_atomic"
+# Depends on: norma:isa/ir, norma:isa/profile, norma:isa/storage, norma:lir/ir, norma:lir/types
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/storage"
+import from "norma:lir/ir" let lir_ir
+import from "norma:lir/types"
+
+const signed V128_BITS = 128
+const signed V128_BYTES = 16
+
+@ public
+enum VectorOp {
+    Load,
+    Store,
+    Select,
+    Splat,
+    ExtractLane,
+    ReplaceLane,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Add,
+    Sub,
+    Mul
+}
+
+@ public
+class VectorShape {
+    let types.LaneTy lane
+    let signed lane_count
+    let signed total_bits
+}
+
+@ public
+class VectorConstraint {
+    let signed id
+    let signed func_id
+    let VectorOp op
+    let VectorShape shape
+    let signed ∪ none lane_index
+    let types.AlignFact align
+    let signed offset_bytes
+    let bool allow_unaligned
+    let signed ∪ none mem_access_id
+    let ir.Origin origin
+}
+
+@ public
+class AtomicConstraint {
+    let signed id
+    let signed func_id
+    let lir_ir.AtomicOp op
+    let types.Ty width_ty
+    let lir_ir.Ordering ordering
+    let lir_ir.Ordering ∪ none failure_ordering
+    let types.AlignFact align
+    let signed offset_bytes
+    let signed ∪ none mem_access_id
+    let ir.Origin origin
+}
+
+@ public
+class CapabilityPlan {
+    let signed func_id
+    let signed func_revision
+    let list<VectorConstraint> vector_ops
+    let list<AtomicConstraint> atomic_ops
+    let storage.StoragePlan ∪ none storage_plan
+}
+
+@ public
+enum ConstraintErrorKind {
+    InvalidProfile,
+    MissingFeature,
+    InvalidId,
+    DuplicateId,
+    MissingOrigin,
+    InvalidVectorShape,
+    LaneIndexOutOfBounds,
+    UnexpectedLaneIndex,
+    UnsupportedAtomicWidth,
+    InvalidOrdering,
+    InvalidAlignment,
+    MisalignedAccess,
+    StorageViolation,
+    StaleRevision
+}
+
+@ public
+class ConstraintError {
+    let ConstraintErrorKind kind
+    let signed func_id
+    let signed ref_id
+    let ir.Origin origin
+    let string message
+}
+
+@ public
+class VerifiedSimdConstraint {
+    let VectorConstraint constraint
+    let string target_id
+    let list<profile.Feature> required_features
+}
+
+@ public
+class VerifiedAtomicConstraint {
+    let AtomicConstraint constraint
+    let string target_id
+    let list<profile.Feature> required_features
+}
+
+@ public
+class VerifiedCapabilityPlan {
+    let CapabilityPlan plan
+    let string target_id
+    let signed verified_func_id
+    let signed verified_revision
+    let list<profile.Feature> required_features
+}
+
+@ public
+fn vector_op_name(VectorOp op) → string {
+    match op {
+        case VectorOp.Load then return "load"
+        case VectorOp.Store then return "store"
+        case VectorOp.Select then return "select"
+        case VectorOp.Splat then return "splat"
+        case VectorOp.ExtractLane then return "extract-lane"
+        case VectorOp.ReplaceLane then return "replace-lane"
+        case VectorOp.BitAnd then return "bit-and"
+        case VectorOp.BitOr then return "bit-or"
+        case VectorOp.BitXor then return "bit-xor"
+        case VectorOp.Add then return "add"
+        case VectorOp.Sub then return "sub"
+        case VectorOp.Mul then return "mul"
+    }
+}
+
+@ public
+fn vector_op_is_memory(VectorOp op) → bool {
+    return op ∈ [VectorOp.Load, VectorOp.Store]
+}
+
+@ public
+fn vector_op_uses_lane_index(VectorOp op) → bool {
+    return op ∈ [VectorOp.ExtractLane, VectorOp.ReplaceLane]
+}
+
+@ public
+fn v128_shape(types.LaneTy lane) → VectorShape {
+    return VectorShape { lane ← lane, lane_count ← types.lane_lanes_in_128(lane), total_bits ← V128_BITS }
+}
+
+@ public
+fn constraint_error_kind_name(ConstraintErrorKind kind) → string {
+    match kind {
+        case ConstraintErrorKind.InvalidProfile then return "invalid-profile"
+        case ConstraintErrorKind.MissingFeature then return "missing-feature"
+        case ConstraintErrorKind.InvalidId then return "invalid-id"
+        case ConstraintErrorKind.DuplicateId then return "duplicate-id"
+        case ConstraintErrorKind.MissingOrigin then return "missing-origin"
+        case ConstraintErrorKind.InvalidVectorShape then return "invalid-vector-shape"
+        case ConstraintErrorKind.LaneIndexOutOfBounds then return "lane-index-out-of-bounds"
+        case ConstraintErrorKind.UnexpectedLaneIndex then return "unexpected-lane-index"
+        case ConstraintErrorKind.UnsupportedAtomicWidth then return "unsupported-atomic-width"
+        case ConstraintErrorKind.InvalidOrdering then return "invalid-ordering"
+        case ConstraintErrorKind.InvalidAlignment then return "invalid-alignment"
+        case ConstraintErrorKind.MisalignedAccess then return "misaligned-access"
+        case ConstraintErrorKind.StorageViolation then return "storage-violation"
+        case ConstraintErrorKind.StaleRevision then return "stale-revision"
+    }
+}
+
+@ public
+fn format_constraint_error(ConstraintError err) → string {
+    return "simd-atomic error [§{kind}] fn§{func} ref§{ref} origin(§{orig}): §{msg}"(kind: constraint_error_kind_name(err.kind), func: err.func_id, ref: err.ref_id, orig: ir.format_origin(err.origin), msg: err.message)
+}
+
+@ public
+fn is_atomic_width_supported(types.Ty ty) → bool {
+    match ty {
+        case types.Ty.I8 then return true
+        case types.Ty.I16 then return true
+        case types.Ty.I32 then return true
+        case types.Ty.I64 then return true
+        case _ then return false
+    }
+}
+
+@ public
+fn is_ordering_valid_for_op(lir_ir.AtomicOp op, lir_ir.Ordering ordering) → bool {
+    match op {
+        case lir_ir.AtomicOp.Load then return ordering ∈ [lir_ir.Ordering.Relaxed, lir_ir.Ordering.Acquire, lir_ir.Ordering.SeqCst]
+        case lir_ir.AtomicOp.Store then return ordering ∈ [lir_ir.Ordering.Relaxed, lir_ir.Ordering.Release, lir_ir.Ordering.SeqCst]
+        case _ then return true
+    }
+}
+
+@ public
+fn is_cas_failure_ordering_valid(lir_ir.Ordering success, lir_ir.Ordering failure) → bool {
+    if failure ∈ [lir_ir.Ordering.Release, lir_ir.Ordering.AcqRel] then return false
+
+    match success {
+        case lir_ir.Ordering.Relaxed then return failure ≡ lir_ir.Ordering.Relaxed
+        case lir_ir.Ordering.Release then return failure ≡ lir_ir.Ordering.Relaxed
+        case lir_ir.Ordering.Acquire then return failure ∈ [lir_ir.Ordering.Relaxed, lir_ir.Ordering.Acquire]
+        case lir_ir.Ordering.AcqRel then return failure ∈ [lir_ir.Ordering.Relaxed, lir_ir.Ordering.Acquire]
+        case lir_ir.Ordering.SeqCst then return failure ∈ [lir_ir.Ordering.Relaxed, lir_ir.Ordering.Acquire, lir_ir.Ordering.SeqCst]
+    }
+}
+
+@ public
+fn required_features(CapabilityPlan plan) → list<profile.Feature> {
+    mut list<profile.Feature> out ← empty
+
+    if ¬ plan.atomic_ops.is_empty() {
+        out.append(profile.Feature.Atomics)
+    }
+
+    if ¬ plan.vector_ops.is_empty() {
+        out.append(profile.Feature.Simd128)
+    }
+
+    return out
+}
+
+@ public
+fn required_feature_tags(CapabilityPlan plan) → list<string> {
+    return required_features(plan).map(profile.feature_tag)
+}
+
+fn emit(mut list<ConstraintError> errors, ConstraintErrorKind kind, signed func_id, signed ref_id, ir.Origin orig, string message) → void {
+    errors.append(ConstraintError { kind ← kind, func_id ← func_id, ref_id ← ref_id, origin ← orig, message ← message })
+}
+
+fn has_valid_origin(ir.Origin o) → bool {
+    return o.lir_func ≽ 0 and o.derived_step ≽ 0
+}
+
+fn lane_bits(types.LaneTy lane) → signed {
+    return V128_BITS / types.lane_lanes_in_128(lane)
+}
+
+fn is_unaligned_fact(types.AlignFact align) → bool {
+    match align {
+        case types.AlignFact.Unaligned then return true
+        case _ then return false
+    }
+}
+
+fn check_profile(signed func_id, signed ref_id, ir.Origin orig, profile.TargetProfile p, mut list<ConstraintError> errors) → void {
+    for from profile.validate_profile(p) let pe {
+        emit(mut errors, ConstraintErrorKind.InvalidProfile, func_id, ref_id, orig, profile.format_profile_error(pe))
+    }
+}
+
+fn check_common_meta(signed id, signed func_id, ir.Origin orig, string label, mut list<ConstraintError> errors) → void {
+    if id ≺ 0 {
+        emit(mut errors, ConstraintErrorKind.InvalidId, func_id, id, orig, "negative § id §"(label, id))
+    }
+
+    if func_id ≺ 0 {
+        emit(mut errors, ConstraintErrorKind.InvalidId, func_id, id, orig, "negative func id § for §"(func_id, label))
+    }
+
+    if ¬ has_valid_origin(orig) {
+        emit(mut errors, ConstraintErrorKind.MissingOrigin, func_id, id, orig, "§ is missing a valid source origin"(label))
+    }
+}
+
+fn check_vector_feature(VectorConstraint c, profile.TargetProfile p, mut list<ConstraintError> errors) → void {
+    if ¬ profile.supports(p, profile.Feature.Simd128) {
+        emit(mut errors, ConstraintErrorKind.MissingFeature, c.func_id, c.id, c.origin, "target `§{target}` does not support required feature §{feature}"(target: p.id, feature: profile.feature_name(profile.Feature.Simd128)))
+    }
+
+    if p.simd_bytes ≺ V128_BYTES {
+        emit(mut errors, ConstraintErrorKind.MissingFeature, c.func_id, c.id, c.origin, "target `§{target}` simd width §{bytes} bytes is below required 16 bytes for v128"(target: p.id, bytes: p.simd_bytes))
+    }
+}
+
+fn check_vector_shape(VectorConstraint c, mut list<ConstraintError> errors) → void {
+    let signed expected_lanes ← types.lane_lanes_in_128(c.shape.lane)
+    let signed computed_bits ← c.shape.lane_count * lane_bits(c.shape.lane)
+
+    if c.shape.lane_count ≢ expected_lanes {
+        emit(mut errors, ConstraintErrorKind.InvalidVectorShape, c.func_id, c.id, c.origin, "v128.§{lane} requires §{exp} lanes, got §{got}"(lane: types.lane_name(c.shape.lane), exp: expected_lanes, got: c.shape.lane_count))
+    }
+
+    if c.shape.total_bits ≢ V128_BITS or computed_bits ≢ V128_BITS {
+        emit(mut errors, ConstraintErrorKind.InvalidVectorShape, c.func_id, c.id, c.origin, "vector shape v128.§{lane} must total 128 bits, got declared=§{decl} computed=§{comp}"(lane: types.lane_name(c.shape.lane), decl: c.shape.total_bits, comp: computed_bits))
+    }
+}
+
+fn check_vector_lane_index(VectorConstraint c, mut list<ConstraintError> errors) → void {
+    let signed expected_lanes ← types.lane_lanes_in_128(c.shape.lane)
+    let signed ∪ none lane_idx ← c.lane_index
+
+    if vector_op_uses_lane_index(c.op) {
+        if lane_idx ⊨ none {
+            emit(mut errors, ConstraintErrorKind.LaneIndexOutOfBounds, c.func_id, c.id, c.origin, "vector op § requires a lane index in 0‥§"(vector_op_name(c.op), expected_lanes))
+        }
+        elif lane_idx ≺ 0 or lane_idx ≽ expected_lanes {
+            emit(mut errors, ConstraintErrorKind.LaneIndexOutOfBounds, c.func_id, c.id, c.origin, "lane index §{idx} out of bounds for v128.§{lane} (0‥§{lanes})"(idx: lane_idx, lane: types.lane_name(c.shape.lane), lanes: expected_lanes))
+        }
+    }
+    elif lane_idx ⊭ none {
+        emit(mut errors, ConstraintErrorKind.UnexpectedLaneIndex, c.func_id, c.id, c.origin, "vector op § does not accept a lane index"(vector_op_name(c.op)))
+    }
+}
+
+fn check_vector_memory_align(VectorConstraint c, profile.TargetProfile p, mut list<ConstraintError> errors) → void {
+    if ¬ vector_op_is_memory(c.op) then return
+
+    let types.Ty vty ← variant types.Ty.V128 { lane ← c.shape.lane }
+    let signed eff ← types.align_effective_bytes(c.align, vty, p.ptr_bytes)
+
+    if ¬ profile.is_power_of_two(eff) {
+        emit(mut errors, ConstraintErrorKind.InvalidAlignment, c.func_id, c.id, c.origin, "vector access alignment must be a positive power of two, got §"(eff))
+        return
+    }
+
+    if is_unaligned_fact(c.align) and ¬ c.allow_unaligned {
+        emit(mut errors, ConstraintErrorKind.MisalignedAccess, c.func_id, c.id, c.origin, "vector § requires natural 16-byte alignment, got unaligned"(vector_op_name(c.op)))
+        return
+    }
+
+    if eff ≺ V128_BYTES and ¬ c.allow_unaligned {
+        emit(mut errors, ConstraintErrorKind.MisalignedAccess, c.func_id, c.id, c.origin, "vector §{op} alignment §{got} is below natural 16-byte alignment"(op: vector_op_name(c.op), got: eff))
+    }
+
+    if c.offset_bytes ≺ 0 {
+        emit(mut errors, ConstraintErrorKind.MisalignedAccess, c.func_id, c.id, c.origin, "vector access offset cannot be negative, got §"(c.offset_bytes))
+    }
+    elif c.offset_bytes % eff ≢ 0 {
+        emit(mut errors, ConstraintErrorKind.MisalignedAccess, c.func_id, c.id, c.origin, "vector access offset §{off} is not aligned to §{align} bytes"(off: c.offset_bytes, align: eff))
+    }
+}
+
+fn check_vector_into(VectorConstraint c, profile.TargetProfile p, mut list<ConstraintError> errors) → void {
+    check_common_meta(c.id, c.func_id, c.origin, "vector constraint", mut errors)
+    check_vector_feature(c, p, mut errors)
+    check_vector_shape(c, mut errors)
+    check_vector_lane_index(c, mut errors)
+    check_vector_memory_align(c, p, mut errors)
+}
+
+@ public
+fn verify_simd_constraint(VectorConstraint c, profile.TargetProfile p) → list<ConstraintError> {
+    mut list<ConstraintError> errors ← empty
+    check_profile(c.func_id, c.id, c.origin, p, mut errors)
+    check_vector_into(c, p, mut errors)
+    return errors
+}
+
+fn check_atomic_feature(AtomicConstraint c, profile.TargetProfile p, mut list<ConstraintError> errors) → void {
+    if ¬ profile.supports(p, profile.Feature.Atomics) {
+        emit(mut errors, ConstraintErrorKind.MissingFeature, c.func_id, c.id, c.origin, "target `§{target}` does not support required feature §{feature}"(target: p.id, feature: profile.feature_name(profile.Feature.Atomics)))
+    }
+
+    if types.ty_eq(c.width_ty, variant types.Ty.I64) and ¬ profile.supports(p, profile.Feature.Int64) {
+        emit(mut errors, ConstraintErrorKind.MissingFeature, c.func_id, c.id, c.origin, "target `§{target}` does not support required feature §{feature} for i64 atomic"(target: p.id, feature: profile.feature_name(profile.Feature.Int64)))
+    }
+}
+
+fn check_atomic_width(AtomicConstraint c, profile.TargetProfile p, mut list<ConstraintError> errors) → void {
+    if is_atomic_width_supported(c.width_ty) then return
+
+    match c.width_ty {
+        case types.Ty.I128 then emit(mut errors, ConstraintErrorKind.UnsupportedAtomicWidth, c.func_id, c.id, c.origin, "unsupported atomic width in §: i128 fails closed"(p.id))
+        case _ then emit(mut errors, ConstraintErrorKind.UnsupportedAtomicWidth, c.func_id, c.id, c.origin, "unsupported atomic width in §{target}: §{ty}"(target: p.id, ty: types.ty_name(c.width_ty)))
+    }
+}
+
+fn check_atomic_ordering(AtomicConstraint c, mut list<ConstraintError> errors) → void {
+    if ¬ is_ordering_valid_for_op(c.op, c.ordering) {
+        emit(mut errors, ConstraintErrorKind.InvalidOrdering, c.func_id, c.id, c.origin, "atomic §{op} cannot use §{ord} ordering"(op: lir_ir.atomic_name(c.op), ord: lir_ir.ordering_name(c.ordering)))
+    }
+
+    let lir_ir.Ordering ∪ none fail_ord ← c.failure_ordering
+
+    if c.op ≡ lir_ir.AtomicOp.CompareExchange {
+        if fail_ord ⊭ none and ¬ is_cas_failure_ordering_valid(c.ordering, fail_ord) {
+            emit(mut errors, ConstraintErrorKind.InvalidOrdering, c.func_id, c.id, c.origin, "atomic cmpxchg failure ordering §{fail} is invalid for success ordering §{succ}"(fail: lir_ir.ordering_name(fail_ord), succ: lir_ir.ordering_name(c.ordering)))
+        }
+    }
+    elif fail_ord ⊭ none {
+        emit(mut errors, ConstraintErrorKind.InvalidOrdering, c.func_id, c.id, c.origin, "atomic § cannot specify a failure ordering"(lir_ir.atomic_name(c.op)))
+    }
+}
+
+fn check_atomic_align(AtomicConstraint c, profile.TargetProfile p, mut list<ConstraintError> errors) → void {
+    let signed eff ← types.align_effective_bytes(c.align, c.width_ty, p.ptr_bytes)
+
+    if ¬ profile.is_power_of_two(eff) {
+        emit(mut errors, ConstraintErrorKind.InvalidAlignment, c.func_id, c.id, c.origin, "atomic alignment must be a positive power of two, got §"(eff))
+        return
+    }
+
+    if is_unaligned_fact(c.align) {
+        emit(mut errors, ConstraintErrorKind.MisalignedAccess, c.func_id, c.id, c.origin, "atomic § requires natural alignment, got unaligned"(lir_ir.atomic_name(c.op)))
+        return
+    }
+
+    if ¬ is_atomic_width_supported(c.width_ty) then return
+
+    let signed width_bytes ← types.ty_byte_size(c.width_ty, p.ptr_bytes)
+
+    if eff ≺ width_bytes {
+        emit(mut errors, ConstraintErrorKind.MisalignedAccess, c.func_id, c.id, c.origin, "atomic §{ty} requires natural §{w}-byte alignment, got §{got}"(ty: types.ty_name(c.width_ty), w: width_bytes, got: eff))
+    }
+
+    if c.offset_bytes ≺ 0 or c.offset_bytes % width_bytes ≢ 0 or c.offset_bytes % eff ≢ 0 {
+        emit(mut errors, ConstraintErrorKind.MisalignedAccess, c.func_id, c.id, c.origin, "atomic §{ty} offset §{off} is not aligned to §{align} bytes"(ty: types.ty_name(c.width_ty), off: c.offset_bytes, align: eff ⊔ width_bytes))
+    }
+}
+
+fn check_atomic_into(AtomicConstraint c, profile.TargetProfile p, mut list<ConstraintError> errors) → void {
+    check_common_meta(c.id, c.func_id, c.origin, "atomic constraint", mut errors)
+    check_atomic_feature(c, p, mut errors)
+    check_atomic_width(c, p, mut errors)
+    check_atomic_ordering(c, mut errors)
+    check_atomic_align(c, p, mut errors)
+}
+
+@ public
+fn verify_atomic_constraint(AtomicConstraint c, profile.TargetProfile p) → list<ConstraintError> {
+    mut list<ConstraintError> errors ← empty
+    check_profile(c.func_id, c.id, c.origin, p, mut errors)
+    check_atomic_into(c, p, mut errors)
+    return errors
+}
+
+fn features_supported(profile.TargetProfile p, list<profile.Feature> reqs) → bool {
+    for from reqs let f {
+        if ¬ profile.supports(p, f) then return false
+    }
+
+    return true
+}
+
+@ public
+fn verify_simd_constraint_proof(VectorConstraint c, profile.TargetProfile p) → VerifiedSimdConstraint ⇥ list<ConstraintError> {
+    let list<ConstraintError> errors ← verify_simd_constraint(c, p)
+    require errors.is_empty() throw errors
+    return VerifiedSimdConstraint { constraint ← c, target_id ← p.id, required_features ← [profile.Feature.Simd128] }
+}
+
+@ public
+fn verify_atomic_constraint_proof(AtomicConstraint c, profile.TargetProfile p) → VerifiedAtomicConstraint ⇥ list<ConstraintError> {
+    let list<ConstraintError> errors ← verify_atomic_constraint(c, p)
+    require errors.is_empty() throw errors
+    return VerifiedAtomicConstraint { constraint ← c, target_id ← p.id, required_features ← [profile.Feature.Atomics] }
+}
+
+fn claim_unique(signed func_id, signed id, ir.Origin orig, string label, mut map<signed, bool> seen, mut list<ConstraintError> errors) → void {
+    if seen.has(id) {
+        emit(mut errors, ConstraintErrorKind.DuplicateId, func_id, id, orig, "duplicate § id §"(label, id))
+    }
+    else {
+        seen[id] ← true
+    }
+}
+
+fn index_storage_accesses(storage.StoragePlan sp, ir.Func func, profile.TargetProfile p, mut list<ConstraintError> errors) → map<signed, storage.MemAccess> {
+    for from storage.verify_storage_plan(sp, func, p) let se {
+        emit(mut errors, ConstraintErrorKind.StorageViolation, se.func_id, se.ref_id, se.origin, storage.format_storage_error(se))
+    }
+
+    mut map<signed, storage.MemAccess> by_id ← empty
+
+    for from sp.accesses let acc {
+        if ¬ by_id.has(acc.id) {
+            by_id[acc.id] ← acc
+        }
+    }
+
+    return by_id
+}
+
+fn expected_vector_access_kind(VectorOp op) → storage.AccessKind {
+    if op ≡ VectorOp.Store then return storage.AccessKind.Store
+
+    return storage.AccessKind.Load
+}
+
+fn expected_atomic_access_kind(lir_ir.AtomicOp op) → storage.AccessKind {
+    if op ≡ lir_ir.AtomicOp.Load then return storage.AccessKind.Load
+
+    return storage.AccessKind.Store
+}
+
+fn check_vector_storage_link(VectorConstraint c, map<signed, storage.MemAccess> accesses, mut list<ConstraintError> errors) → void {
+    let signed ∪ none acc_id ← c.mem_access_id
+
+    if acc_id ⊨ none then return
+
+    if ¬ vector_op_is_memory(c.op) {
+        emit(mut errors, ConstraintErrorKind.StorageViolation, c.func_id, c.id, c.origin, "non-memory vector op § cannot reference storage access §"(vector_op_name(c.op), acc_id))
+        return
+    }
+
+    let storage.MemAccess ∪ none acc ← accesses.get(acc_id)
+
+    if acc ⊨ none {
+        emit(mut errors, ConstraintErrorKind.StorageViolation, c.func_id, c.id, c.origin, "vector constraint references unknown storage access §"(acc_id))
+        return
+    }
+
+    if acc.kind ≢ expected_vector_access_kind(c.op) {
+        emit(mut errors, ConstraintErrorKind.StorageViolation, c.func_id, c.id, c.origin, "vector § kind mismatches storage access §"(vector_op_name(c.op), acc.id))
+    }
+
+    if acc.width_bytes ≢ V128_BYTES {
+        emit(mut errors, ConstraintErrorKind.StorageViolation, c.func_id, c.id, c.origin, "vector § requires 16-byte storage access, got §"(vector_op_name(c.op), acc.width_bytes))
+    }
+
+    if ¬ c.allow_unaligned and (acc.align_bytes ≺ V128_BYTES or acc.offset_bytes % V128_BYTES ≢ 0) {
+        emit(mut errors, ConstraintErrorKind.MisalignedAccess, c.func_id, c.id, c.origin, "vector § storage access § is not naturally 16-byte aligned"(vector_op_name(c.op), acc.id))
+    }
+}
+
+fn check_atomic_storage_link(AtomicConstraint c, map<signed, storage.MemAccess> accesses, profile.TargetProfile p, mut list<ConstraintError> errors) → void {
+    let signed ∪ none acc_id ← c.mem_access_id
+
+    if acc_id ⊨ none then return
+
+    let storage.MemAccess ∪ none acc ← accesses.get(acc_id)
+
+    if acc ⊨ none {
+        emit(mut errors, ConstraintErrorKind.StorageViolation, c.func_id, c.id, c.origin, "atomic constraint references unknown storage access §"(acc_id))
+        return
+    }
+
+    if acc.kind ≢ expected_atomic_access_kind(c.op) {
+        emit(mut errors, ConstraintErrorKind.StorageViolation, c.func_id, c.id, c.origin, "atomic § kind mismatches storage access §"(lir_ir.atomic_name(c.op), acc.id))
+    }
+
+    if ¬ is_atomic_width_supported(c.width_ty) then return
+
+    let signed width_bytes ← types.ty_byte_size(c.width_ty, p.ptr_bytes)
+
+    if acc.width_bytes ≢ width_bytes {
+        emit(mut errors, ConstraintErrorKind.StorageViolation, c.func_id, c.id, c.origin, "atomic §{ty} requires §{w}-byte storage access, got §{got}"(ty: types.ty_name(c.width_ty), w: width_bytes, got: acc.width_bytes))
+    }
+
+    if acc.align_bytes ≺ width_bytes or acc.offset_bytes % width_bytes ≢ 0 {
+        emit(mut errors, ConstraintErrorKind.MisalignedAccess, c.func_id, c.id, c.origin, "atomic §{ty} storage access §{id} is not naturally §{w}-byte aligned"(ty: types.ty_name(c.width_ty), id: acc.id, w: width_bytes))
+    }
+}
+
+fn check_plan_vector_ops(CapabilityPlan plan, ir.Func func, profile.TargetProfile p, bool has_storage, map<signed, storage.MemAccess> accesses, mut list<ConstraintError> errors) → void {
+    mut map<signed, bool> seen_vec ← empty
+
+    for from plan.vector_ops let vc {
+        if vc.func_id ≢ func.id {
+            emit(mut errors, ConstraintErrorKind.InvalidId, func.id, vc.id, vc.origin, "vector constraint func_id §{vf} does not match fn§{f}"(vf: vc.func_id, f: func.id))
+        }
+
+        claim_unique(func.id, vc.id, vc.origin, "vector constraint", mut seen_vec, mut errors)
+        check_vector_into(vc, p, mut errors)
+
+        if has_storage {
+            check_vector_storage_link(vc, accesses, mut errors)
+        }
+        elif vc.mem_access_id ⊭ none {
+            emit(mut errors, ConstraintErrorKind.StorageViolation, func.id, vc.id, vc.origin, "vector constraint references storage access § without a storage plan"(vc.mem_access_id))
+        }
+    }
+}
+
+fn check_plan_atomic_ops(CapabilityPlan plan, ir.Func func, profile.TargetProfile p, bool has_storage, map<signed, storage.MemAccess> accesses, mut list<ConstraintError> errors) → void {
+    mut map<signed, bool> seen_atom ← empty
+
+    for from plan.atomic_ops let ac {
+        if ac.func_id ≢ func.id {
+            emit(mut errors, ConstraintErrorKind.InvalidId, func.id, ac.id, ac.origin, "atomic constraint func_id §{af} does not match fn§{f}"(af: ac.func_id, f: func.id))
+        }
+
+        claim_unique(func.id, ac.id, ac.origin, "atomic constraint", mut seen_atom, mut errors)
+        check_atomic_into(ac, p, mut errors)
+
+        if has_storage {
+            check_atomic_storage_link(ac, accesses, p, mut errors)
+        }
+        elif ac.mem_access_id ⊭ none {
+            emit(mut errors, ConstraintErrorKind.StorageViolation, func.id, ac.id, ac.origin, "atomic constraint references storage access § without a storage plan"(ac.mem_access_id))
+        }
+    }
+}
+
+@ public
+fn verify_capability_plan(CapabilityPlan plan, ir.Func func, profile.TargetProfile p) → list<ConstraintError> {
+    mut list<ConstraintError> errors ← empty
+    let ir.Origin func_orig ← ir.origin(func.id, func.entry_block, -1, 0)
+    check_profile(func.id, plan.func_revision, func_orig, p, mut errors)
+
+    if plan.func_id ≢ func.id or plan.func_revision ≢ func.revision {
+        emit(mut errors, ConstraintErrorKind.StaleRevision, func.id, plan.func_revision, func_orig, "capability plan for fn§{pf} rev §{pr} does not match fn§{f} rev §{r}"(pf: plan.func_id, pr: plan.func_revision, f: func.id, r: func.revision))
+    }
+
+    mut map<signed, storage.MemAccess> accesses ← empty
+    let bool has_storage ← plan.storage_plan ⊭ none
+
+    let storage.StoragePlan ∪ none sp ← plan.storage_plan
+
+    if sp ⊭ none {
+        accesses ← index_storage_accesses(sp, func, p, mut errors)
+    }
+
+    check_plan_vector_ops(plan, func, p, has_storage, accesses, mut errors)
+    check_plan_atomic_ops(plan, func, p, has_storage, accesses, mut errors)
+    return errors
+}
+
+@ public
+fn verify_capability_plan_proof(CapabilityPlan plan, ir.Func func, profile.TargetProfile p) → VerifiedCapabilityPlan ⇥ list<ConstraintError> {
+    let list<ConstraintError> errors ← verify_capability_plan(plan, func, p)
+    require errors.is_empty() throw errors
+    return VerifiedCapabilityPlan { plan ← plan, target_id ← p.id, verified_func_id ← func.id, verified_revision ← func.revision, required_features ← required_features(plan) }
+}
+
+@ public
+fn is_simd_proof_current(VerifiedSimdConstraint proof, profile.TargetProfile p) → bool {
+    return proof.target_id ≡ p.id and p.simd_bytes ≽ V128_BYTES and features_supported(p, proof.required_features)
+}
+
+@ public
+fn is_atomic_proof_current(VerifiedAtomicConstraint proof, profile.TargetProfile p) → bool {
+    return proof.target_id ≡ p.id and features_supported(p, proof.required_features)
+}
+
+@ public
+fn is_capability_plan_proof_current(VerifiedCapabilityPlan proof, ir.Func func, profile.TargetProfile p) → bool {
+    let bool simd_ok ← proof.plan.vector_ops.is_empty() or p.simd_bytes ≽ V128_BYTES
+    return proof.target_id ≡ p.id and proof.verified_func_id ≡ func.id and proof.verified_revision ≡ func.revision and simd_ok and features_supported(p, proof.required_features)
+}

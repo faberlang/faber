@@ -1,0 +1,377 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:isa/simd_atomic vector (v128) and atomic constraints.
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/simd_atomic"
+import from "norma:isa/storage"
+import from "norma:lir/ir" let lir_ir
+import from "norma:lir/types"
+
+fn mk_func(signed id, signed rev) → ir.Func {
+    let ir.Origin orig ← ir.origin(id, 0, -1, 0)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [] }, term_origin ← orig }
+    return ir.Func { id ← id, name ← "simd_atomic_fn", revision ← rev, params ← [], rets ← [], entry_block ← 0, blocks ← [b0] }
+}
+
+fn wasm32_with_simd_atomics() → profile.TargetProfile {
+    let profile.TargetProfile base ← profile.wasm32()
+    mut list<profile.Feature> feats ← empty
+    feats.extend(base.features)
+    feats.append(profile.Feature.Simd128)
+    feats.append(profile.Feature.Atomics)
+    let profile.TargetProfile enabled ← profile.TargetProfile { features ← feats } from base
+    assert profile.validate_profile(enabled).is_empty()
+    return enabled
+}
+
+fn mk_vec(signed id, signed func_id, simd_atomic.VectorOp op, simd_atomic.VectorShape shape, signed ∪ none lane_index, types.AlignFact align, signed offset_bytes, bool allow_unaligned, signed ∪ none mem_access_id, ir.Origin orig) → simd_atomic.VectorConstraint {
+    return simd_atomic.VectorConstraint { id ← id, func_id ← func_id, op ← op, shape ← shape, lane_index ← lane_index, align ← align, offset_bytes ← offset_bytes, allow_unaligned ← allow_unaligned, mem_access_id ← mem_access_id, origin ← orig }
+}
+
+fn mk_atom(signed id, signed func_id, lir_ir.AtomicOp op, types.Ty width_ty, lir_ir.Ordering ordering, lir_ir.Ordering ∪ none failure_ordering, types.AlignFact align, signed offset_bytes, signed ∪ none mem_access_id, ir.Origin orig) → simd_atomic.AtomicConstraint {
+    return simd_atomic.AtomicConstraint { id ← id, func_id ← func_id, op ← op, width_ty ← width_ty, ordering ← ordering, failure_ordering ← failure_ordering, align ← align, offset_bytes ← offset_bytes, mem_access_id ← mem_access_id, origin ← orig }
+}
+
+fn has_kind(list<simd_atomic.ConstraintError> errors, simd_atomic.ConstraintErrorKind expected) → bool {
+    let string exp_name ← simd_atomic.constraint_error_kind_name(expected)
+
+    for from errors let err {
+        let string name ← simd_atomic.constraint_error_kind_name(err.kind)
+        let string formatted ← simd_atomic.format_constraint_error(err)
+        assert formatted.contains("[§]"(name))
+        assert formatted.contains("origin(§)"(ir.format_origin(err.origin)))
+
+        if name ≡ exp_name then return true
+    }
+
+    return false
+}
+
+fn expect_simd_refused(simd_atomic.VectorConstraint c, profile.TargetProfile p, simd_atomic.ConstraintErrorKind expected, string orig_text) → void {
+    do {
+        let _ ? ← simd_atomic.verify_simd_constraint_proof(c, p)
+        panic "expected SIMD constraint proof refusal"
+    }
+    catch errs {
+        assert has_kind(errs, expected)
+        assert simd_atomic.format_constraint_error(errs[0]).contains(orig_text)
+    }
+}
+
+fn expect_atomic_refused(simd_atomic.AtomicConstraint c, profile.TargetProfile p, simd_atomic.ConstraintErrorKind expected, string needle) → void {
+    do {
+        let _ ? ← simd_atomic.verify_atomic_constraint_proof(c, p)
+        panic "expected atomic constraint proof refusal"
+    }
+    catch errs {
+        assert has_kind(errs, expected)
+        mut bool found_needle ← false
+
+        for from errs let err {
+            if simd_atomic.format_constraint_error(err).contains(needle) {
+                found_needle ← true
+            }
+        }
+
+        assert found_needle
+    }
+}
+
+fn check_enum_and_shape_helpers() → void {
+    let list<simd_atomic.VectorOp> vops ← [simd_atomic.VectorOp.Load, simd_atomic.VectorOp.Store, simd_atomic.VectorOp.Select, simd_atomic.VectorOp.Splat, simd_atomic.VectorOp.ExtractLane, simd_atomic.VectorOp.ReplaceLane, simd_atomic.VectorOp.BitAnd, simd_atomic.VectorOp.BitOr, simd_atomic.VectorOp.BitXor, simd_atomic.VectorOp.Add, simd_atomic.VectorOp.Sub, simd_atomic.VectorOp.Mul]
+
+    for from vops let op {
+        assert simd_atomic.vector_op_name(op).length() ≻ 0
+    }
+
+    assert simd_atomic.vector_op_is_memory(simd_atomic.VectorOp.Load)
+    assert simd_atomic.vector_op_is_memory(simd_atomic.VectorOp.Store)
+    assert ¬ simd_atomic.vector_op_is_memory(simd_atomic.VectorOp.Select)
+    assert simd_atomic.vector_op_uses_lane_index(simd_atomic.VectorOp.ExtractLane)
+    assert simd_atomic.vector_op_uses_lane_index(simd_atomic.VectorOp.ReplaceLane)
+    assert ¬ simd_atomic.vector_op_uses_lane_index(simd_atomic.VectorOp.Add)
+    let list<types.LaneTy> lanes ← [types.LaneTy.I8, types.LaneTy.I16, types.LaneTy.I32, types.LaneTy.I64, types.LaneTy.F32, types.LaneTy.F64]
+
+    for from lanes let lane {
+        let _ sh ← simd_atomic.v128_shape(lane)
+        assert sh.total_bits ≡ 128
+        assert sh.lane_count ≡ types.lane_lanes_in_128(lane)
+    }
+
+    let list<simd_atomic.ConstraintErrorKind> kinds ← [simd_atomic.ConstraintErrorKind.InvalidProfile, simd_atomic.ConstraintErrorKind.MissingFeature, simd_atomic.ConstraintErrorKind.InvalidId, simd_atomic.ConstraintErrorKind.DuplicateId, simd_atomic.ConstraintErrorKind.MissingOrigin, simd_atomic.ConstraintErrorKind.InvalidVectorShape, simd_atomic.ConstraintErrorKind.LaneIndexOutOfBounds, simd_atomic.ConstraintErrorKind.UnexpectedLaneIndex, simd_atomic.ConstraintErrorKind.UnsupportedAtomicWidth, simd_atomic.ConstraintErrorKind.InvalidOrdering, simd_atomic.ConstraintErrorKind.InvalidAlignment, simd_atomic.ConstraintErrorKind.MisalignedAccess, simd_atomic.ConstraintErrorKind.StorageViolation, simd_atomic.ConstraintErrorKind.StaleRevision]
+
+    for from kinds let k {
+        assert simd_atomic.constraint_error_kind_name(k).length() ≻ 0
+    }
+}
+
+fn check_v128_fixtures_across_profiles() → void {
+    let profile.TargetProfile arm ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile x64 ← profile.x86_64_unknown_linux_gnu()
+    let profile.TargetProfile wasm_mvp ← profile.wasm32()
+    let profile.TargetProfile wasm_ext ← wasm32_with_simd_atomics()
+    let ir.Origin o1 ← ir.origin(10, 0, 1, 0)
+    let ir.Origin o2 ← ir.origin(10, 0, 2, 0)
+    let ir.Origin o3 ← ir.origin(10, 0, 3, 0)
+    let simd_atomic.VectorConstraint copy_unaligned ← mk_vec(0, 10, simd_atomic.VectorOp.Load, simd_atomic.v128_shape(types.LaneTy.I8), null, variant types.AlignFact.Unaligned, 3, true, null, o1)
+    let simd_atomic.VectorConstraint store_natural ← mk_vec(1, 10, simd_atomic.VectorOp.Store, simd_atomic.v128_shape(types.LaneTy.I32), null, variant types.AlignFact.Natural, 32, false, null, o2)
+    let simd_atomic.VectorConstraint extract_ok ← mk_vec(2, 10, simd_atomic.VectorOp.ExtractLane, simd_atomic.v128_shape(types.LaneTy.F64), 1, variant types.AlignFact.Natural, 0, false, null, o3)
+    let simd_atomic.VectorConstraint select_ok ← mk_vec(3, 10, simd_atomic.VectorOp.Select, simd_atomic.v128_shape(types.LaneTy.I32), null, variant types.AlignFact.Natural, 0, false, null, o3)
+    let list<simd_atomic.VectorConstraint> fixtures ← [copy_unaligned, store_natural, extract_ok, select_ok]
+
+    for from fixtures let vc {
+        assert simd_atomic.verify_simd_constraint(vc, arm).is_empty()
+        assert simd_atomic.verify_simd_constraint(vc, x64).is_empty()
+        assert simd_atomic.verify_simd_constraint(vc, wasm_ext).is_empty()
+        expect_simd_refused(vc, wasm_mvp, simd_atomic.ConstraintErrorKind.MissingFeature, ir.format_origin(vc.origin))
+    }
+
+    do {
+        let _ proof ← simd_atomic.verify_simd_constraint_proof(store_natural, wasm_ext)
+        assert simd_atomic.is_simd_proof_current(proof, wasm_ext)
+        assert ¬ simd_atomic.is_simd_proof_current(proof, wasm_mvp)
+        assert ¬ simd_atomic.is_simd_proof_current(proof, arm)
+    }
+    catch errs {
+        panic simd_atomic.format_constraint_error(errs[0])
+    }
+}
+
+fn check_vector_mutations() → void {
+    let profile.TargetProfile arm ← profile.aarch64_apple_darwin()
+    let ir.Origin orig ← ir.origin(11, 2, 7, 1)
+    let string orig_text ← ir.format_origin(orig)
+    let simd_atomic.VectorShape bad_5x_i32 ← simd_atomic.VectorShape { lane ← types.LaneTy.I32, lane_count ← 5, total_bits ← 128 }
+    let simd_atomic.VectorShape bad_8x_i32 ← simd_atomic.VectorShape { lane ← types.LaneTy.I32, lane_count ← 8, total_bits ← 256 }
+    expect_simd_refused(mk_vec(0, 11, simd_atomic.VectorOp.Add, bad_5x_i32, null, variant types.AlignFact.Natural, 0, false, null, orig), arm, simd_atomic.ConstraintErrorKind.InvalidVectorShape, orig_text)
+    expect_simd_refused(mk_vec(1, 11, simd_atomic.VectorOp.Mul, bad_8x_i32, null, variant types.AlignFact.Natural, 0, false, null, orig), arm, simd_atomic.ConstraintErrorKind.InvalidVectorShape, orig_text)
+    expect_simd_refused(mk_vec(2, 11, simd_atomic.VectorOp.ExtractLane, simd_atomic.v128_shape(types.LaneTy.I32), 4, variant types.AlignFact.Natural, 0, false, null, orig), arm, simd_atomic.ConstraintErrorKind.LaneIndexOutOfBounds, orig_text)
+    expect_simd_refused(mk_vec(3, 11, simd_atomic.VectorOp.ReplaceLane, simd_atomic.v128_shape(types.LaneTy.I32), null, variant types.AlignFact.Natural, 0, false, null, orig), arm, simd_atomic.ConstraintErrorKind.LaneIndexOutOfBounds, orig_text)
+    expect_simd_refused(mk_vec(4, 11, simd_atomic.VectorOp.Select, simd_atomic.v128_shape(types.LaneTy.I32), 0, variant types.AlignFact.Natural, 0, false, null, orig), arm, simd_atomic.ConstraintErrorKind.UnexpectedLaneIndex, orig_text)
+    expect_simd_refused(mk_vec(5, 11, simd_atomic.VectorOp.Load, simd_atomic.v128_shape(types.LaneTy.I32), null, variant types.AlignFact.Bytes { n ← 3 }, 0, false, null, orig), arm, simd_atomic.ConstraintErrorKind.InvalidAlignment, orig_text)
+    expect_simd_refused(mk_vec(6, 11, simd_atomic.VectorOp.Store, simd_atomic.v128_shape(types.LaneTy.I32), null, variant types.AlignFact.Bytes { n ← 8 }, 0, false, null, orig), arm, simd_atomic.ConstraintErrorKind.MisalignedAccess, orig_text)
+    expect_simd_refused(mk_vec(7, 11, simd_atomic.VectorOp.Load, simd_atomic.v128_shape(types.LaneTy.I32), null, variant types.AlignFact.Unaligned, 3, false, null, orig), arm, simd_atomic.ConstraintErrorKind.MisalignedAccess, orig_text)
+    expect_simd_refused(mk_vec(8, 11, simd_atomic.VectorOp.Load, simd_atomic.v128_shape(types.LaneTy.I32), null, variant types.AlignFact.Natural, 8, false, null, orig), arm, simd_atomic.ConstraintErrorKind.MisalignedAccess, orig_text)
+    let profile.TargetProfile narrow_simd ← profile.TargetProfile { simd_bytes ← 8 } from arm
+    expect_simd_refused(mk_vec(9, 11, simd_atomic.VectorOp.Add, simd_atomic.v128_shape(types.LaneTy.I32), null, variant types.AlignFact.Natural, 0, false, null, orig), narrow_simd, simd_atomic.ConstraintErrorKind.MissingFeature, orig_text)
+}
+
+fn check_atomic_cell(types.Ty ty, lir_ir.Ordering ord, lir_ir.AtomicOp op, list<profile.TargetProfile> ok_profiles, profile.TargetProfile wasm_mvp, ir.Origin orig) → void {
+    let simd_atomic.AtomicConstraint ac ← mk_atom(1, 20, op, ty, ord, null, variant types.AlignFact.Natural, 0, null, orig)
+    let bool valid_ord ← simd_atomic.is_ordering_valid_for_op(op, ord)
+
+    for from ok_profiles let p {
+        let list<simd_atomic.ConstraintError> errs ← simd_atomic.verify_atomic_constraint(ac, p)
+
+        if valid_ord {
+            assert errs.is_empty()
+        }
+        else {
+            assert has_kind(errs, simd_atomic.ConstraintErrorKind.InvalidOrdering)
+        }
+    }
+
+    assert has_kind(simd_atomic.verify_atomic_constraint(ac, wasm_mvp), simd_atomic.ConstraintErrorKind.MissingFeature)
+}
+
+fn check_atomic_matrix_and_ordering_lattice() → void {
+    let list<types.Ty> supported_tys ← [variant types.Ty.I8, variant types.Ty.I16, variant types.Ty.I32, variant types.Ty.I64]
+    let list<types.Ty> rejected_tys ← [variant types.Ty.I128, variant types.Ty.F32, variant types.Ty.F64, variant types.Ty.Ptr, variant types.Ty.V128 { lane ← types.LaneTy.I32 }]
+
+    for from supported_tys let ty {
+        assert simd_atomic.is_atomic_width_supported(ty)
+    }
+
+    for from rejected_tys let ty {
+        assert ¬ simd_atomic.is_atomic_width_supported(ty)
+    }
+
+    let list<lir_ir.Ordering> ords ← [lir_ir.Ordering.Relaxed, lir_ir.Ordering.Acquire, lir_ir.Ordering.Release, lir_ir.Ordering.AcqRel, lir_ir.Ordering.SeqCst]
+    let list<lir_ir.AtomicOp> ops ← [lir_ir.AtomicOp.Load, lir_ir.AtomicOp.Store, lir_ir.AtomicOp.Add, lir_ir.AtomicOp.Exchange, lir_ir.AtomicOp.CompareExchange]
+    let list<profile.TargetProfile> ok_profiles ← [profile.aarch64_apple_darwin(), profile.x86_64_unknown_linux_gnu(), wasm32_with_simd_atomics()]
+    let profile.TargetProfile wasm_mvp ← profile.wasm32()
+    let ir.Origin orig ← ir.origin(20, 0, 5, 0)
+
+    for from supported_tys let ty {
+        for from ords let ord {
+            for from ops let op {
+                check_atomic_cell(ty, ord, op, ok_profiles, wasm_mvp, orig)
+            }
+        }
+    }
+
+    assert simd_atomic.is_cas_failure_ordering_valid(lir_ir.Ordering.SeqCst, lir_ir.Ordering.Acquire)
+    assert simd_atomic.is_cas_failure_ordering_valid(lir_ir.Ordering.AcqRel, lir_ir.Ordering.Acquire)
+    assert simd_atomic.is_cas_failure_ordering_valid(lir_ir.Ordering.Release, lir_ir.Ordering.Relaxed)
+    assert ¬ simd_atomic.is_cas_failure_ordering_valid(lir_ir.Ordering.Release, lir_ir.Ordering.Acquire)
+    assert ¬ simd_atomic.is_cas_failure_ordering_valid(lir_ir.Ordering.AcqRel, lir_ir.Ordering.SeqCst)
+    assert ¬ simd_atomic.is_cas_failure_ordering_valid(lir_ir.Ordering.SeqCst, lir_ir.Ordering.Release)
+    assert ¬ simd_atomic.is_cas_failure_ordering_valid(lir_ir.Ordering.SeqCst, lir_ir.Ordering.AcqRel)
+}
+
+fn check_atomic_mutations_and_i128_refusal() → void {
+    let list<profile.TargetProfile> all_profiles ← [profile.aarch64_apple_darwin(), profile.x86_64_unknown_linux_gnu(), profile.wasm32(), wasm32_with_simd_atomics()]
+    let ir.Origin orig ← ir.origin(21, 1, 9, 2)
+    let string orig_text ← ir.format_origin(orig)
+    let simd_atomic.AtomicConstraint i128_load ← mk_atom(0, 21, lir_ir.AtomicOp.Load, variant types.Ty.I128, lir_ir.Ordering.SeqCst, null, variant types.AlignFact.Natural, 0, null, orig)
+
+    for from all_profiles let p {
+        expect_atomic_refused(i128_load, p, simd_atomic.ConstraintErrorKind.UnsupportedAtomicWidth, "i128")
+    }
+
+    let profile.TargetProfile arm ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile wasm_ext ← wasm32_with_simd_atomics()
+    let profile.TargetProfile wasm_mvp ← profile.wasm32()
+    expect_atomic_refused(mk_atom(1, 21, lir_ir.AtomicOp.Load, variant types.Ty.I32, lir_ir.Ordering.Release, null, variant types.AlignFact.Natural, 0, null, orig), arm, simd_atomic.ConstraintErrorKind.InvalidOrdering, orig_text)
+    expect_atomic_refused(mk_atom(2, 21, lir_ir.AtomicOp.Store, variant types.Ty.I32, lir_ir.Ordering.Acquire, null, variant types.AlignFact.Natural, 0, null, orig), arm, simd_atomic.ConstraintErrorKind.InvalidOrdering, orig_text)
+    expect_atomic_refused(mk_atom(3, 21, lir_ir.AtomicOp.CompareExchange, variant types.Ty.I64, lir_ir.Ordering.AcqRel, lir_ir.Ordering.SeqCst, variant types.AlignFact.Natural, 0, null, orig), arm, simd_atomic.ConstraintErrorKind.InvalidOrdering, orig_text)
+    expect_atomic_refused(mk_atom(4, 21, lir_ir.AtomicOp.Add, variant types.Ty.I32, lir_ir.Ordering.SeqCst, lir_ir.Ordering.Relaxed, variant types.AlignFact.Natural, 0, null, orig), arm, simd_atomic.ConstraintErrorKind.InvalidOrdering, orig_text)
+    expect_atomic_refused(mk_atom(5, 21, lir_ir.AtomicOp.Load, variant types.Ty.I64, lir_ir.Ordering.Acquire, null, variant types.AlignFact.Unaligned, 0, null, orig), arm, simd_atomic.ConstraintErrorKind.MisalignedAccess, orig_text)
+    expect_atomic_refused(mk_atom(6, 21, lir_ir.AtomicOp.Load, variant types.Ty.I64, lir_ir.Ordering.Acquire, null, variant types.AlignFact.Bytes { n ← 4 }, 0, null, orig), arm, simd_atomic.ConstraintErrorKind.MisalignedAccess, orig_text)
+    expect_atomic_refused(mk_atom(7, 21, lir_ir.AtomicOp.Load, variant types.Ty.I32, lir_ir.Ordering.Acquire, null, variant types.AlignFact.Bytes { n ← 0 }, 0, null, orig), arm, simd_atomic.ConstraintErrorKind.InvalidAlignment, orig_text)
+    expect_atomic_refused(mk_atom(8, 21, lir_ir.AtomicOp.Store, variant types.Ty.I32, lir_ir.Ordering.Release, null, variant types.AlignFact.Natural, 2, null, orig), arm, simd_atomic.ConstraintErrorKind.MisalignedAccess, orig_text)
+
+    do {
+        let _ proof ← simd_atomic.verify_atomic_constraint_proof(mk_atom(9, 21, lir_ir.AtomicOp.CompareExchange, variant types.Ty.I64, lir_ir.Ordering.AcqRel, lir_ir.Ordering.Acquire, variant types.AlignFact.Natural, 0, null, orig), wasm_ext)
+        assert simd_atomic.is_atomic_proof_current(proof, wasm_ext)
+        assert ¬ simd_atomic.is_atomic_proof_current(proof, wasm_mvp)
+        assert ¬ simd_atomic.is_atomic_proof_current(proof, arm)
+    }
+    catch errs {
+        panic simd_atomic.format_constraint_error(errs[0])
+    }
+}
+
+fn check_capability_plan_and_storage_integration() → void {
+    let ir.Func f ← mk_func(30, 4)
+    let profile.TargetProfile arm ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile x64 ← profile.x86_64_unknown_linux_gnu()
+    let profile.TargetProfile wasm_mvp ← profile.wasm32()
+    let profile.TargetProfile wasm_ext ← wasm32_with_simd_atomics()
+    let ir.Origin orig ← ir.origin(30, 0, 10, 0)
+    let storage.StackSlotDecl s0 ← storage.StackSlotDecl { id ← 0, size_bytes ← 64, align_bytes ← 16, kind ← storage.SlotStorageKind.Local, address_taken ← true, origin ← orig }
+    let storage.MemAccess vec_acc ← storage.MemAccess { id ← 0, kind ← storage.AccessKind.Load, space ← storage.AddressSpace.Stack, base_ref ← 0, offset_bytes ← 0, width_bytes ← 16, align_bytes ← 16, volatile ← false, origin ← orig }
+    let storage.MemAccess atom_acc ← storage.MemAccess { id ← 1, kind ← storage.AccessKind.Store, space ← storage.AddressSpace.Stack, base_ref ← 0, offset_bytes ← 16, width_bytes ← 8, align_bytes ← 8, volatile ← true, origin ← orig }
+    let storage.StoragePlan sp ← storage.StoragePlan { func_id ← 30, func_revision ← 4, slots ← [s0], symbols ← [], accesses ← [vec_acc, atom_acc] }
+    let simd_atomic.VectorConstraint vc ← mk_vec(0, 30, simd_atomic.VectorOp.Load, simd_atomic.v128_shape(types.LaneTy.I32), null, variant types.AlignFact.Natural, 0, false, 0, orig)
+    let simd_atomic.AtomicConstraint ac ← mk_atom(0, 30, lir_ir.AtomicOp.CompareExchange, variant types.Ty.I64, lir_ir.Ordering.AcqRel, lir_ir.Ordering.Acquire, variant types.AlignFact.Natural, 16, 1, orig)
+    let simd_atomic.CapabilityPlan plan ← simd_atomic.CapabilityPlan { func_id ← 30, func_revision ← 4, vector_ops ← [vc], atomic_ops ← [ac], storage_plan ← sp }
+    let list<profile.Feature> exp_feats ← [profile.Feature.Atomics, profile.Feature.Simd128]
+    let list<string> exp_tags ← ["atomics-v1", "simd-128-v1"]
+    assert simd_atomic.required_features(plan) ≡ exp_feats
+    assert simd_atomic.required_feature_tags(plan) ≡ exp_tags
+    assert simd_atomic.verify_capability_plan(plan, f, arm).is_empty()
+    assert simd_atomic.verify_capability_plan(plan, f, x64).is_empty()
+
+    do {
+        let _ proof ← simd_atomic.verify_capability_plan_proof(plan, f, wasm_ext)
+        assert simd_atomic.is_capability_plan_proof_current(proof, f, wasm_ext)
+        assert ¬ simd_atomic.is_capability_plan_proof_current(proof, ir.bump_func_revision(f), wasm_ext)
+        assert ¬ simd_atomic.is_capability_plan_proof_current(proof, f, wasm_mvp)
+    }
+    catch errs {
+        panic simd_atomic.format_constraint_error(errs[0])
+    }
+
+    let simd_atomic.CapabilityPlan stale_plan ← simd_atomic.CapabilityPlan { func_revision ← 3 } from plan
+    assert has_kind(simd_atomic.verify_capability_plan(stale_plan, f, arm), simd_atomic.ConstraintErrorKind.StaleRevision)
+    let simd_atomic.VectorConstraint dup_vc ← mk_vec(0, 99, simd_atomic.VectorOp.Select, simd_atomic.v128_shape(types.LaneTy.I32), null, variant types.AlignFact.Natural, 0, false, 0, ir.origin(-1, 0, 0, 0))
+    let simd_atomic.AtomicConstraint bad_link_ac ← mk_atom(1, 30, lir_ir.AtomicOp.Add, variant types.Ty.I32, lir_ir.Ordering.SeqCst, null, variant types.AlignFact.Natural, 0, 99, orig)
+    let simd_atomic.CapabilityPlan broken ← simd_atomic.CapabilityPlan { vector_ops ← [vc, dup_vc], atomic_ops ← [ac, bad_link_ac] } from plan
+    let list<simd_atomic.ConstraintError> berrs ← simd_atomic.verify_capability_plan(broken, f, wasm_mvp)
+    assert has_kind(berrs, simd_atomic.ConstraintErrorKind.DuplicateId)
+    assert has_kind(berrs, simd_atomic.ConstraintErrorKind.InvalidId)
+    assert has_kind(berrs, simd_atomic.ConstraintErrorKind.MissingOrigin)
+    assert has_kind(berrs, simd_atomic.ConstraintErrorKind.MissingFeature)
+    assert has_kind(berrs, simd_atomic.ConstraintErrorKind.StorageViolation)
+    let profile.TargetProfile bad_profile ← profile.TargetProfile { stack_align ← 3 } from arm
+    assert has_kind(simd_atomic.verify_capability_plan(plan, f, bad_profile), simd_atomic.ConstraintErrorKind.InvalidProfile)
+}
+
+main {
+    check_enum_and_shape_helpers()
+    check_v128_fixtures_across_profiles()
+    check_vector_mutations()
+    check_atomic_matrix_and_ordering_lattice()
+    check_atomic_mutations_and_i128_refusal()
+    check_capability_plan_and_storage_integration()
+}
+
++++ faber test
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/simd_atomic"
+import from "norma:isa/storage"
+import from "norma:lir/ir" let lir_ir
+import from "norma:lir/types"
+
+fn wasm32_enabled() → profile.TargetProfile {
+    let profile.TargetProfile base ← profile.wasm32()
+    mut list<profile.Feature> feats ← empty
+    feats.extend(base.features)
+    feats.append(profile.Feature.Simd128)
+    feats.append(profile.Feature.Atomics)
+    return profile.TargetProfile { features ← feats } from base
+}
+
+describe "isa simd and atomic constraints" {
+    test "wasm32 mvp refuses v128 while feature-enabled wasm32 accepts it" {
+        let ir.Origin orig ← ir.origin(1, 0, 2, 0)
+        let simd_atomic.VectorConstraint vc ← simd_atomic.VectorConstraint { id ← 0, func_id ← 1, op ← simd_atomic.VectorOp.Load, shape ← simd_atomic.v128_shape(types.LaneTy.I32), lane_index ← null, align ← variant types.AlignFact.Natural, offset_bytes ← 0, allow_unaligned ← false, mem_access_id ← null, origin ← orig }
+        assert simd_atomic.verify_simd_constraint(vc, profile.wasm32()).length() ≡ 1
+        assert simd_atomic.verify_simd_constraint(vc, wasm32_enabled()).is_empty()
+        assert simd_atomic.verify_simd_constraint(vc, profile.aarch64_apple_darwin()).is_empty()
+    }
+
+    test "i128 atomics fail closed on every target profile" {
+        let ir.Origin orig ← ir.origin(2, 0, 4, 1)
+        let simd_atomic.AtomicConstraint i128_op ← simd_atomic.AtomicConstraint { id ← 0, func_id ← 2, op ← lir_ir.AtomicOp.Load, width_ty ← variant types.Ty.I128, ordering ← lir_ir.Ordering.SeqCst, failure_ordering ← null, align ← variant types.AlignFact.Natural, offset_bytes ← 0, mem_access_id ← null, origin ← orig }
+
+        for from [profile.aarch64_apple_darwin(), profile.x86_64_unknown_linux_gnu(), profile.wasm32(), wasm32_enabled()] let p {
+            do {
+                let _ ? ← simd_atomic.verify_atomic_constraint_proof(i128_op, p)
+                panic "expected i128 atomic refusal"
+            }
+            catch errs {
+                mut bool found_i128 ← false
+
+                for from errs let err {
+                    let string msg ← simd_atomic.format_constraint_error(err)
+
+                    if msg.contains("i128") and msg.contains("origin(2:0:4+1)") {
+                        found_i128 ← true
+                    }
+                }
+
+                assert found_i128
+            }
+        }
+    }
+
+    test "capability plan detects stale revision and feature removal" {
+        let ir.Origin orig ← ir.origin(3, 0, 0, 0)
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [] }, term_origin ← orig }
+        let ir.Func f ← ir.Func { id ← 3, name ← "cap_fn", revision ← 1, params ← [], rets ← [], entry_block ← 0, blocks ← [b0] }
+        let storage.StackSlotDecl s0 ← storage.StackSlotDecl { id ← 0, size_bytes ← 32, align_bytes ← 16, kind ← storage.SlotStorageKind.Local, address_taken ← true, origin ← orig }
+        let storage.MemAccess a0 ← storage.MemAccess { id ← 0, kind ← storage.AccessKind.Store, space ← storage.AddressSpace.Stack, base_ref ← 0, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← true, origin ← orig }
+        let storage.StoragePlan sp ← storage.StoragePlan { func_id ← 3, func_revision ← 1, slots ← [s0], symbols ← [], accesses ← [a0] }
+        let simd_atomic.AtomicConstraint ac ← simd_atomic.AtomicConstraint { id ← 0, func_id ← 3, op ← lir_ir.AtomicOp.CompareExchange, width_ty ← variant types.Ty.I64, ordering ← lir_ir.Ordering.AcqRel, failure_ordering ← lir_ir.Ordering.Acquire, align ← variant types.AlignFact.Natural, offset_bytes ← 0, mem_access_id ← 0, origin ← orig }
+        let simd_atomic.CapabilityPlan plan ← simd_atomic.CapabilityPlan { func_id ← 3, func_revision ← 1, vector_ops ← [], atomic_ops ← [ac], storage_plan ← sp }
+        let profile.TargetProfile enabled ← wasm32_enabled()
+
+        do {
+            let _ proof ← simd_atomic.verify_capability_plan_proof(plan, f, enabled)
+            assert simd_atomic.is_capability_plan_proof_current(proof, f, enabled)
+            assert ¬ simd_atomic.is_capability_plan_proof_current(proof, ir.bump_func_revision(f), enabled)
+            assert ¬ simd_atomic.is_capability_plan_proof_current(proof, f, profile.wasm32())
+        }
+        catch errs {
+            panic simd_atomic.format_constraint_error(errs[0])
+        }
+    }
+}
+
++++ text stdout
