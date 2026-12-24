@@ -88,6 +88,37 @@ fn hex_digit(signed n) → string {
     return n ¶ "x"
 }
 
+fn escape_ascii(list<b8> bytes, signed i, signed b, signed quote_byte) → string {
+    if b ≡ 92 then return "\\\\"
+
+    if b ≡ 10 then return "\\n"
+
+    if b ≡ 13 then return "\\r"
+
+    if b ≡ 9 then return "\\t"
+
+    if b ≡ quote_byte {
+        if quote_byte ≡ 34 then return «\"»
+
+        return "\\|"
+    }
+
+    if b ≺ 32 or b ≡ 127 {
+        return "\\x§§"(hex_digit(b / 16), hex_digit(b % 16))
+    }
+
+    let string ch ↤ bytes[i ‥ i + 1] ⊥ ""
+    return ch
+}
+
+fn utf8_width(signed b) → signed {
+    if b ≽ 240 then return 4
+
+    if b ≽ 224 then return 3
+
+    return 2
+}
+
 fn escape_text(string text, signed quote_byte) → string {
     let list<b8> bytes ↤ text
     let signed n ← bytes.length()
@@ -97,51 +128,12 @@ fn escape_text(string text, signed quote_byte) → string {
     for ∞ while i ≺ n {
         let signed b ↤ bytes[i] ↦ u8
 
-        if b ≡ 92 {
-            out ← out + "\\\\"
-            i ↑
-        }
-        elif b ≡ 10 {
-            out ← out + "\\n"
-            i ↑
-        }
-        elif b ≡ 13 {
-            out ← out + "\\r"
-            i ↑
-        }
-        elif b ≡ 9 {
-            out ← out + "\\t"
-            i ↑
-        }
-        elif b ≡ quote_byte {
-            if quote_byte ≡ 34 {
-                out ← out + "\\\""
-            }
-            else {
-                out ← out + "\\|"
-            }
-
-            i ↑
-        }
-        elif b ≺ 32 or b ≡ 127 {
-            out ← out + "\\x" + hex_digit(b / 16) + hex_digit(b % 16)
-            i ↑
-        }
-        elif b ≺ 128 {
-            let string ch ↤ bytes[i ‥ i + 1] ⊥ ""
-            out ← out + ch
+        if b ≺ 128 {
+            out ← out + escape_ascii(bytes, i, b, quote_byte)
             i ↑
         }
         else {
-            mut signed width ← 2
-
-            if b ≽ 240 {
-                width ← 4
-            }
-            elif b ≽ 224 {
-                width ← 3
-            }
-
+            let signed width ← utf8_width(b)
             let signed stop ← when i + width ≼ n then i + width else n
             let string ch ↤ bytes[i ‥ stop] ⊥ ""
             out ← out + ch
@@ -310,6 +302,12 @@ fn encode_convert_op(ir.ConvertOp op) → Node {
     }
 }
 
+fn append_call_args(mut list<Node> items, list<signed> args) → void {
+    for from args let a {
+        items.append(val_sym(a))
+    }
+}
+
 fn encode_op(ir.Op op) → Node {
     match op {
         case Const let c then return list_node([sym("const"), encode_constant(c)])
@@ -334,29 +332,17 @@ fn encode_op(ir.Op op) → Node {
         case MemZero let dst, len then return list_node([sym("memzero"), val_sym(dst), val_sym(len)])
         case Call let func, args {
             mut list<Node> items ← [sym("call"), fn_sym(func)]
-
-            for from args let a {
-                items.append(val_sym(a))
-            }
-
+            append_call_args(mut items, args)
             return list_node(items)
         }
         case CallImport let import_id, args {
             mut list<Node> items ← [sym("call.import"), imp_sym(import_id)]
-
-            for from args let a {
-                items.append(val_sym(a))
-            }
-
+            append_call_args(mut items, args)
             return list_node(items)
         }
         case CallIndirect let callee, sig, args {
             mut list<Node> items ← [sym("call.indirect"), encode_sig(sig), val_sym(callee)]
-
-            for from args let a {
-                items.append(val_sym(a))
-            }
-
+            append_call_args(mut items, args)
             return list_node(items)
         }
         case Atomic let aop, addr, val, expected, ordering {
