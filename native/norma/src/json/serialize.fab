@@ -263,10 +263,7 @@ fn quote(mut list<u8> parts, string raw) → void {
         elif lexer.is_control(c) {
             parts.append(92 ↦ u8 ⊥ 0)
             parts.append(117 ↦ u8 ⊥ 0)
-            parts.append(48 ↦ u8 ⊥ 0)
-            parts.append(48 ↦ u8 ⊥ 0)
-            parts.append(lexer.hex_letter(c / 16) ↦ u8 ⊥ 0)
-            parts.append(lexer.hex_letter(c % 16) ↦ u8 ⊥ 0)
+            append_text(mut parts, c ¶ "04x")
         }
         else {
             parts.append(c ↦ u8 ⊥ 0)

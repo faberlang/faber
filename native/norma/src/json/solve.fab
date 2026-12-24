@@ -272,36 +272,21 @@ fn parse_hex_quad(list<b8> wire, signed start) → signed ⇥ string {
     return scalar
 }
 
-# Append the UTF-8 encoding of one Unicode scalar to a byte buffer.
+# Append the UTF-8 encoding of one Unicode scalar to a byte buffer. The range
+# and surrogate guards stay in front of the `via code` conversion, so the
+# conversion itself never faults on a value that reaches it.
 fn append_scalar(mut list<u8> octets, signed scalar) → void ⇥ string {
     if scalar ≺ 0 or scalar ≻ 1114111 then throw "invalid Unicode scalar"
 
     if scalar ≽ 55296 and scalar ≼ 57343 then throw "invalid Unicode scalar"
 
-    if scalar ≼ 127 {
-        octets.append(scalar ↦ u8)
-    }
-    elif scalar ≼ 2047 {
-        octets.append((192 + scalar / 64) ↦ u8)
-        octets.append((128 + scalar % 64) ↦ u8)
-    }
-    elif scalar ≼ 65535 {
-        octets.append((224 + scalar / 4096) ↦ u8)
-        octets.append((128 + (scalar / 64) % 64) ↦ u8)
-        octets.append((128 + scalar % 64) ↦ u8)
-    }
-    else {
-        octets.append((240 + scalar / 262144) ↦ u8)
-        octets.append((128 + (scalar / 4096) % 64) ↦ u8)
-        octets.append((128 + (scalar / 64) % 64) ↦ u8)
-        octets.append((128 + scalar % 64) ↦ u8)
-    }
-}
+    let string[1] ch ↤ scalar via code
+    let string wide ← ch
+    let list<b8> encoded ↤ wide
 
-fn scalar_to_string(signed scalar) → string ⇥ string {
-    mut list<u8> octets ← empty
-    append_scalar(mut octets, scalar)
-    return (octets ↦ list<b8>) ↦ string
+    for from encoded let byte {
+        octets.append(byte ↦ u8)
+    }
 }
 
 fn parse_number(list<b8> wire, signed start) → cursor.ScanResult ⇥ string {
@@ -320,16 +305,16 @@ fn parse_number(list<b8> wire, signed start) → cursor.ScanResult ⇥ string {
 }
 
 # An integer token keeps every digit: one that fits `int` is an `int`, anything
-# longer is an `inf`. Nineteen digits can still fit, so those compare first.
+# longer is an `inf`. The `signed` parse faults on overflow, so its failure
+# routes the token to the unbounded `inf` conversion.
 fn integer_value(string token) → value ⇥ string {
-    if token.length() ≼ 18 then return (token ↦ signed) ↦ value
+    do {
+        let signed fits ↤ token
+        return fits ↦ value
+    }
+    catch err {}
 
     let inf exact ↤ token
-    let inf lowest ← -9223372036854775808
-    let inf highest ← 9223372036854775807
-
-    if exact ≽ lowest and exact ≼ highest then return (exact ↦ signed) ↦ value
-
     return exact ↦ value
 }
 
