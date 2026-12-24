@@ -1,0 +1,267 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:isa/lower scalar LIR-to-virtual-ISA lowering.
+import from "norma:lir"
+import from "norma:lir/types"
+import from "norma:lir/program"
+import from "norma:lir/validate" let validator
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/legalize"
+import from "norma:isa/lower"
+import from "./fixtures"
+
+fn must_validate_lir(program.Program prog) → validator.ValidatedLir {
+    do {
+        return lir.validate_proof(prog)
+    }
+    catch errs {
+        panic "expected valid LIR: §"(lir.format_error(errs[0]))
+    }
+}
+
+fn must_lower(validator.ValidatedLir valid) → validate.VerifiedModule {
+    do {
+        return lower.lower_validated(valid)
+    }
+    catch err {
+        panic "expected lowering success: §"(lower.format_lower_error(err))
+    }
+}
+
+fn must_lower_for(validator.ValidatedLir valid, profile.TargetProfile p) → lower.LoweredModule {
+    do {
+        return lower.lower_for_profile(valid, p)
+    }
+    catch err {
+        panic "expected profile lowering success: §"(lower.format_lower_error(err))
+    }
+}
+
+fn must_lower_sexp(string text, profile.TargetProfile p) → lower.LoweredModule {
+    do {
+        return lower.lower_sexp_for_profile(text, p)
+    }
+    catch err {
+        panic "expected sexp lowering success: §"(lower.format_lower_error(err))
+    }
+}
+
+fn assert_lower_refused(validator.ValidatedLir valid, string kind, signed func_id, signed block_id, signed inst_idx) → void {
+    do {
+        let validate.VerifiedModule ? ← lower.lower_validated(valid)
+        panic "expected refusal §"(kind)
+    }
+    catch err {
+        assert err.kind ≡ kind
+        assert err.func_id ≡ func_id
+        assert err.block_id ≡ block_id
+        assert err.inst_idx ≡ inst_idx
+        let string msg ← lower.format_lower_error(err)
+        assert msg.contains("[§]"(kind))
+        assert msg.contains("fn§"(func_id))
+        assert msg.contains("bb§"(block_id))
+        assert msg.contains("inst§"(inst_idx))
+    }
+}
+
+fn assert_profile_refused(validator.ValidatedLir valid, profile.TargetProfile p, string kind) → void {
+    do {
+        let lower.LoweredModule ? ← lower.lower_for_profile(valid, p)
+        panic "expected profile refusal §"(kind)
+    }
+    catch err {
+        assert err.kind ≡ kind
+        assert lower.format_lower_error(err).contains("[§]"(kind))
+    }
+}
+
+fn assert_sexp_refused(string text, profile.TargetProfile p, string kind) → void {
+    do {
+        let lower.LoweredModule ? ← lower.lower_sexp_for_profile(text, p)
+        panic "expected sexp refusal §"(kind)
+    }
+    catch err {
+        assert err.kind ≡ kind
+        assert lower.format_lower_error(err).contains("[§]"(kind))
+    }
+}
+
+fn trapping_div_sexp() → string {
+    return «(lir (schema 1) (name "safe_div")↵  (entries (entry export "safe_div" fn0))↵  (functions↵    (fn fn0 "safe_div" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (const (i64 +0)))↵        (inst (res (v3 i8)) (cmp eq v1 v2))↵        (br v3 (bb2) (bb1)))↵      (block bb1↵        (inst (res (v4 i64)) (int sdiv.floor v0 v1))↵        (ret v4))↵      (block bb2 (hint cold)↵        (trap div-by-zero 7)))))»
+}
+
+fn swap_loop_sexp() → string {
+    return «(lir (schema 1) (name "swap_loop")↵  (entries (entry export "swap_loop" fn0))↵  (functions↵    (fn fn0 "swap_loop" (sig (cc fast) (params i32 i32 i32) (rets i32))↵      (block bb0 (params (v0 i32) (v1 i32) (v2 i32))↵        (jmp (bb1 v0 v1 v2)))↵      (block bb1 (params (v3 i32) (v4 i32) (v5 i32))↵        (inst (res (v6 i32)) (const (i32 +0)))↵        (inst (res (v7 i8)) (cmp sgt v5 v6))↵        (br v7 (bb2) (bb3)))↵      (block bb2↵        (inst (res (v8 i32)) (const (i32 +1)))↵        (inst (res (v9 i32)) (int sub v5 v8))↵        (jmp (bb1 v4 v3 v9)))↵      (block bb3↵        (ret v3)))))»
+}
+
+fn check_diamond() → void {
+    let validator.ValidatedLir valid ← must_validate_lir(fixtures.diamond_program())
+    let validate.VerifiedModule vm ← must_lower(valid)
+    assert validate.is_module_proof_current(vm, vm.module)
+    assert vm.module.name ≡ "diamond"
+    assert vm.module.exports.length() ≡ 2
+    let ir.Func f ← vm.module.functions[0]
+    assert f.id ≡ 0
+    assert f.entry_block ≡ 0
+    assert f.params.length() ≡ 2
+    assert f.params[0].val ≡ 0
+    assert f.params[1].val ≡ 1
+    assert f.blocks[0].params.length() ≡ 0
+    assert f.blocks[3].params.length() ≡ 1
+    assert f.blocks[0].insts[0].origin.lir_func ≡ 0
+    assert f.blocks[0].insts[0].origin.lir_block ≡ 0
+    assert f.blocks[0].insts[0].origin.lir_inst ≡ 0
+    assert f.blocks[0].insts[1].origin.lir_inst ≡ 1
+    assert f.blocks[0].term_origin.lir_inst ≡ -1
+    let lower.LoweredModule lm_mac ← must_lower_for(valid, profile.aarch64_apple_darwin())
+    assert lm_mac.target_id ≡ "aarch64-apple-darwin"
+    assert legalize.check_encoding_ready(lm_mac.functions[0]).length() ≡ 0
+    let lower.LoweredModule lm_wasm ← must_lower_for(valid, profile.wasm32())
+    assert lm_wasm.target_id ≡ "wasm32"
+    assert legalize.check_encoding_ready(lm_wasm.functions[0]).length() ≡ 0
+}
+
+fn check_trapping_div_and_loop() → void {
+    let lower.LoweredModule mac_div ← must_lower_sexp(trapping_div_sexp(), profile.aarch64_apple_darwin())
+    assert mac_div.required_tags.length() ≡ 2
+    let ir.Func df ← mac_div.verified.module.functions[0]
+    assert df.blocks[2].hint ≡ ir.BlockHint.Cold
+    let ir.Term trap_term ← df.blocks[2].term
+
+    match trap_term {
+        case ir.Term.Trap let kind, code {
+            assert kind ≡ types.TrapKind.DivisionByZero
+            assert code ≡ 7
+        }
+        case _ then assert false
+    }
+
+    let lower.LoweredModule wasm_div ← must_lower_sexp(trapping_div_sexp(), profile.wasm32())
+    assert legalize.check_encoding_ready(wasm_div.functions[0]).length() ≡ 0
+    let lower.LoweredModule mac_loop ← must_lower_sexp(swap_loop_sexp(), profile.aarch64_apple_darwin())
+    let ir.Func lf ← mac_loop.verified.module.functions[0]
+    assert lf.blocks[1].params.length() ≡ 3
+    assert lf.blocks[1].params[0].val ≡ 3
+    assert lf.blocks[1].params[1].val ≡ 4
+    assert lf.blocks[1].params[2].val ≡ 5
+    let lower.LoweredModule wasm_loop ← must_lower_sexp(swap_loop_sexp(), profile.wasm32())
+    assert legalize.check_encoding_ready(wasm_loop.functions[0]).length() ≡ 0
+}
+
+fn check_narrow_add_targets() → void {
+    let validator.ValidatedLir valid ← must_validate_lir(fixtures.narrow_add_program())
+    let lower.LoweredModule mac ← must_lower_for(valid, profile.aarch64_apple_darwin())
+    let legalize.LegalizedFunc mac_fn ← mac.functions[0]
+    assert mac_fn.decisions.length() ≡ 1
+    assert legalize.decision_name(mac_fn.decisions[0].decision) ≡ "direct"
+    assert mac_fn.func.revision ≡ 1
+    assert mac_fn.func.blocks[0].insts.length() ≡ 1
+    let lower.LoweredModule wasm ← must_lower_for(valid, profile.wasm32())
+    let legalize.LegalizedFunc wasm_fn ← wasm.functions[0]
+    assert wasm_fn.decisions.length() ≡ 1
+    assert legalize.decision_name(wasm_fn.decisions[0].decision) ≡ "expand"
+    assert wasm_fn.func.revision ≡ 2
+    assert wasm_fn.func.blocks[0].insts.length() ≡ 4
+    assert ir.insts_for_origin(wasm_fn.func, 5, 0, 0).length() ≡ 4
+    assert legalize.check_encoding_ready(wasm_fn).length() ≡ 0
+}
+
+fn check_scalar_ops() → void {
+    let validator.ValidatedLir valid ← must_validate_lir(fixtures.scalar_ops_program())
+    let validate.VerifiedModule vm ← must_lower(valid)
+    assert vm.module.functions[0].blocks[0].insts.length() ≡ 7
+}
+
+fn check_negative_ops_and_types() → void {
+    assert_lower_refused(must_validate_lir(fixtures.bad_f64_program()), "unsupported-type", 1, -1, -1)
+    assert_lower_refused(validator.ValidatedLir { program ← fixtures.bad_float_op_program() }, "unsupported-op", 3, 0, 0)
+    assert_lower_refused(must_validate_lir(fixtures.bad_ovf_program()), "unsupported-op", 4, 0, 0)
+    assert_lower_refused(must_validate_lir(fixtures.bad_unreachable_program()), "unsupported-term", 6, 0, -1)
+    assert_lower_refused(must_validate_lir(fixtures.bad_switch_program()), "unsupported-term", 7, 0, -1)
+    assert_lower_refused(must_validate_lir(fixtures.bad_ptr_program()), "unsupported-type", 8, 0, 0)
+}
+
+fn check_negative_program_and_profile() → void {
+    assert_lower_refused(must_validate_lir(fixtures.bad_data_program()), "unsupported-program", -1, -1, -1)
+    assert_lower_refused(must_validate_lir(fixtures.bad_slots_program()), "unsupported-program", 9, -1, -1)
+    assert_lower_refused(must_validate_lir(fixtures.bad_imports_program()), "unsupported-program", -1, -1, -1)
+    let _ base ← profile.aarch64_apple_darwin()
+    let _ no_i64 ← profile.TargetProfile { id ← "no-i64", has_select ← true, features ← [profile.Feature.IntDiv] } from base
+    assert_sexp_refused(trapping_div_sexp(), no_i64, "profile-refusal")
+    let profile.TargetProfile bad_p ← profile.TargetProfile { id ← "bad", arch ← profile.Arch.Wasm32, exec_model ← profile.ExecModel.Register, abi ← profile.Abi.Wasm32Mvp, container ← profile.Container.Wasm, host_env ← profile.HostEnv.Freestanding, ptr_bytes ← 4, endian ← profile.Endian.Little, stack_align ← 16, red_zone_bytes ← 0, simd_bytes ← 16, max_fast_returns ← 2, has_select ← true, features ← [] }
+    assert_profile_refused(must_validate_lir(fixtures.narrow_add_program()), bad_p, "profile-refusal")
+    assert_sexp_refused("(lir (broken", profile.aarch64_apple_darwin(), "invalid-lir")
+    assert_sexp_refused(«(lir (schema 1) (name "empty") (functions (fn fn0 "e" (sig (cc fast) (params) (rets)))))», profile.aarch64_apple_darwin(), "invalid-lir")
+}
+
+main {
+    check_diamond()
+    check_trapping_div_and_loop()
+    check_narrow_add_targets()
+    check_scalar_ops()
+    check_negative_ops_and_types()
+    check_negative_program_and_profile()
+}
+
++++ faber test
+import from "norma:isa/ir"
+import from "norma:isa/legalize"
+import from "norma:isa/profile"
+import from "norma:isa/lower"
+
+describe "norma:isa/lower" {
+    test "lowers sexp loop and expands narrow add on wasm32" {
+        let string src ← «(lir (schema 1) (name "add8")
+  (entries (entry export "add8" fn0))
+  (functions
+    (fn fn0 "add8" (sig (cc fast) (params i8 i8) (rets i8))
+      (block bb0 (params (v0 i8) (v1 i8))
+        (inst (res (v2 i8)) (int add v0 v1))
+        (ret v2)))))»
+
+        do {
+            let lower.LoweredModule mac ← lower.lower_sexp_for_profile(src, profile.aarch64_apple_darwin())
+            let lower.LoweredModule wasm ← lower.lower_sexp_for_profile(src, profile.wasm32())
+            assert legalize.decision_name(mac.functions[0].decisions[0].decision) ≡ "direct"
+            assert legalize.decision_name(wasm.functions[0].decisions[0].decision) ≡ "expand"
+            assert ir.insts_for_origin(wasm.functions[0].func, 0, 0, 0).length() ≡ 4
+        }
+        catch err {
+            assert false
+        }
+    }
+
+    test "refuses missing int-64-v1 feature and invalid syntax" {
+        let string div64 ← «(lir (schema 1) (name "d64")
+  (functions
+    (fn fn0 "d64" (sig (cc fast) (params i64 i64) (rets i64))
+      (block bb0 (params (v0 i64) (v1 i64))
+        (inst (res (v2 i64)) (int sdiv.floor v0 v1))
+        (ret v2)))))»
+        let _ base ← profile.aarch64_apple_darwin()
+        let _ no_i64 ← profile.TargetProfile { id ← "no-i64", has_select ← true, features ← [profile.Feature.IntDiv] } from base
+
+        do {
+            let lower.LoweredModule ? ← lower.lower_sexp_for_profile(div64, no_i64)
+            assert false
+        }
+        catch err {
+            assert err.kind ≡ "profile-refusal"
+            assert lower.format_lower_error(err).contains("[profile-refusal]")
+        }
+
+        do {
+            let lower.LoweredModule ? ← lower.lower_sexp_for_profile("(bad", base)
+            assert false
+        }
+        catch err {
+            assert err.kind ≡ "invalid-lir"
+        }
+    }
+}
+
++++ text stdout

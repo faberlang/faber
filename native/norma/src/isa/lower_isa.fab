@@ -1,0 +1,277 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/lower\_isa} provides minimal enum and tagged-union
+constructors for \texttt{norma:isa/ir} used by \texttt{norma:isa/lower}.
+
+\subsection*{Why This Helper Exists}
+Both \texttt{norma:lir/ir} and \texttt{norma:isa/ir} share the module leaf name
+\texttt{ir} and are imported under the canonical alias \texttt{ir} across their
+respective sub-packages. In Faber's current resolver:
+\begin{itemize}
+  \item Importing \texttt{norma:isa/ir} under a second alias (such as
+        \texttt{isa\_ir}) inside a package closure that already imports
+        \texttt{norma:isa/ir} as \texttt{ir} fails with \texttt{E0470}.
+  \item Selectively importing \texttt{norma:isa/ir} types into
+        \texttt{norma:isa/lower} lets \texttt{lower.fab} construct classes and
+        call functions directly, but selectively imported enums cannot be used
+        as value-position qualifiers (\texttt{E0505}) and overlapping
+        tagged-union variants collide with \texttt{norma:lir/ir}
+        (\texttt{E0514}/\texttt{E0772}).
+\end{itemize}
+This helper isolates only those enum and union-variant constructors; class
+construction (\texttt{Inst}, \texttt{Edge}, \texttt{Block}, \texttt{Func},
+\texttt{Module}) and \texttt{origin} live directly in \texttt{norma:isa/lower}.
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item Purely an internal workaround for the \texttt{E0470}/\texttt{E0505}/
+        \texttt{E0514} module-alias interaction; it can be deleted once
+        \texttt{radix-program} permits per-file aliases or selective enum
+        value qualifiers across sibling library modules.
+  \item Covers only the scalar integer ISA slice (\texttt{ScalarTy},
+        \texttt{BlockHint}, \texttt{ScalarConst}, \texttt{IntBinOp},
+        \texttt{BitOp}, \texttt{CmpOp}, \texttt{ConvertOp}, \texttt{ScalarOp},
+        \texttt{Term}).
+\end{itemize}
+
++++ faber
+# Enum and tagged-union constructors for norma:isa/ir used by norma:isa/lower
+# to avoid E0470/E0505/E0514 alias collisions with norma:lir/ir.
+#
+# Public import: import from "norma:isa/lower_isa"
+# Depends on: norma:lir/types, norma:isa/ir
+import from "norma:lir/types"
+import from "norma:isa/ir"
+
+@ public
+fn ty_i8() → ir.ScalarTy {
+    return ir.ScalarTy.I8
+}
+
+@ public
+fn ty_i16() → ir.ScalarTy {
+    return ir.ScalarTy.I16
+}
+
+@ public
+fn ty_i32() → ir.ScalarTy {
+    return ir.ScalarTy.I32
+}
+
+@ public
+fn ty_i64() → ir.ScalarTy {
+    return ir.ScalarTy.I64
+}
+
+@ public
+fn hint_normal() → ir.BlockHint {
+    return ir.BlockHint.Normal
+}
+
+@ public
+fn hint_cold() → ir.BlockHint {
+    return ir.BlockHint.Cold
+}
+
+@ public
+fn const_i8(signed value) → ir.ScalarConst {
+    return variant ir.ScalarConst.I8 { value ← value }
+}
+
+@ public
+fn const_i16(signed value) → ir.ScalarConst {
+    return variant ir.ScalarConst.I16 { value ← value }
+}
+
+@ public
+fn const_i32(signed value) → ir.ScalarConst {
+    return variant ir.ScalarConst.I32 { value ← value }
+}
+
+@ public
+fn const_i64(signed value) → ir.ScalarConst {
+    return variant ir.ScalarConst.I64 { value ← value }
+}
+
+@ public
+fn int_add() → ir.IntBinOp {
+    return ir.IntBinOp.Add
+}
+
+@ public
+fn int_sub() → ir.IntBinOp {
+    return ir.IntBinOp.Sub
+}
+
+@ public
+fn int_mul() → ir.IntBinOp {
+    return ir.IntBinOp.Mul
+}
+
+@ public
+fn int_sdiv_floor() → ir.IntBinOp {
+    return ir.IntBinOp.SDivFloor
+}
+
+@ public
+fn int_srem_floor() → ir.IntBinOp {
+    return ir.IntBinOp.SRemFloor
+}
+
+@ public
+fn int_udiv() → ir.IntBinOp {
+    return ir.IntBinOp.UDiv
+}
+
+@ public
+fn int_urem() → ir.IntBinOp {
+    return ir.IntBinOp.URem
+}
+
+@ public
+fn bit_and() → ir.BitOp {
+    return ir.BitOp.And
+}
+
+@ public
+fn bit_or() → ir.BitOp {
+    return ir.BitOp.Or
+}
+
+@ public
+fn bit_xor() → ir.BitOp {
+    return ir.BitOp.Xor
+}
+
+@ public
+fn bit_shl() → ir.BitOp {
+    return ir.BitOp.Shl
+}
+
+@ public
+fn bit_lshr() → ir.BitOp {
+    return ir.BitOp.LShr
+}
+
+@ public
+fn bit_ashr() → ir.BitOp {
+    return ir.BitOp.AShr
+}
+
+@ public
+fn cmp_eq() → ir.CmpOp {
+    return ir.CmpOp.Eq
+}
+
+@ public
+fn cmp_ne() → ir.CmpOp {
+    return ir.CmpOp.Ne
+}
+
+@ public
+fn cmp_slt() → ir.CmpOp {
+    return ir.CmpOp.SLt
+}
+
+@ public
+fn cmp_sle() → ir.CmpOp {
+    return ir.CmpOp.SLe
+}
+
+@ public
+fn cmp_sgt() → ir.CmpOp {
+    return ir.CmpOp.SGt
+}
+
+@ public
+fn cmp_sge() → ir.CmpOp {
+    return ir.CmpOp.SGe
+}
+
+@ public
+fn cmp_ult() → ir.CmpOp {
+    return ir.CmpOp.ULt
+}
+
+@ public
+fn cmp_ule() → ir.CmpOp {
+    return ir.CmpOp.ULe
+}
+
+@ public
+fn cmp_ugt() → ir.CmpOp {
+    return ir.CmpOp.UGt
+}
+
+@ public
+fn cmp_uge() → ir.CmpOp {
+    return ir.CmpOp.UGe
+}
+
+@ public
+fn conv_sext() → ir.ConvertOp {
+    return ir.ConvertOp.SExt
+}
+
+@ public
+fn conv_zext() → ir.ConvertOp {
+    return ir.ConvertOp.ZExt
+}
+
+@ public
+fn conv_trunc() → ir.ConvertOp {
+    return ir.ConvertOp.Trunc
+}
+
+@ public
+fn op_const(ir.ScalarConst value) → ir.ScalarOp {
+    return variant ir.ScalarOp.Const { value ← value }
+}
+
+@ public
+fn op_int_bin(ir.IntBinOp op, signed lhs, signed rhs) → ir.ScalarOp {
+    return variant ir.ScalarOp.IntBin { op ← op, lhs ← lhs, rhs ← rhs }
+}
+
+@ public
+fn op_bit_bin(ir.BitOp op, signed lhs, signed rhs) → ir.ScalarOp {
+    return variant ir.ScalarOp.BitBin { op ← op, lhs ← lhs, rhs ← rhs }
+}
+
+@ public
+fn op_cmp(ir.CmpOp op, signed lhs, signed rhs) → ir.ScalarOp {
+    return variant ir.ScalarOp.Cmp { op ← op, lhs ← lhs, rhs ← rhs }
+}
+
+@ public
+fn op_select(signed cond, signed then_val, signed else_val) → ir.ScalarOp {
+    return variant ir.ScalarOp.Select { cond ← cond, then_val ← then_val, else_val ← else_val }
+}
+
+@ public
+fn op_convert(ir.ConvertOp op, signed src, ir.ScalarTy dst_ty) → ir.ScalarOp {
+    return variant ir.ScalarOp.Convert { op ← op, src ← src, dst_ty ← dst_ty }
+}
+
+@ public
+fn term_jump(ir.Edge e) → ir.Term {
+    return variant ir.Term.Jump { edge ← e }
+}
+
+@ public
+fn term_branch(signed cond, ir.Edge then_edge, ir.Edge else_edge) → ir.Term {
+    return variant ir.Term.Branch { cond ← cond, then_edge ← then_edge, else_edge ← else_edge }
+}
+
+@ public
+fn term_return(list<signed> values) → ir.Term {
+    return variant ir.Term.Return { values ← values }
+}
+
+@ public
+fn term_trap(types.TrapKind kind, signed code) → ir.Term {
+    return variant ir.Term.Trap { kind ← kind, code ← code }
+}
