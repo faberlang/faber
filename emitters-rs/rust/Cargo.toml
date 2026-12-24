@@ -86,3 +86,7 @@ path = "tests/header_method_ownership.rs"
 [[test]]
 name = "field_iteration_snapshot"
 path = "tests/field_iteration_snapshot.rs"
+
+[[test]]
+name = "optional_coordinate"
+path = "tests/optional_coordinate.rs"
