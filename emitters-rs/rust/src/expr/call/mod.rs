@@ -2203,6 +2203,15 @@ pub(crate) fn generate_method_call_expr(
             emitter.types,
             receiver,
             method,
+        )
+        || emitter
+            .codegen
+            .imported_method_takes_mut_self(receiver, method)
+        || crate::decl::contract_call_takes_mut_self(
+            emitter.codegen,
+            emitter.types,
+            receiver,
+            method,
         );
     if method_mutates_receiver {
         emitter.generate_narrowed_use_mut(receiver)?;
