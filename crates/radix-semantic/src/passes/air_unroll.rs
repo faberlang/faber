@@ -368,13 +368,14 @@ fn rewrite_block(
             }
             UnrollPlan::Ready(mut ready) => {
                 // Nested bodies charge multiplicatively because each enclosing lane emits a
-                // copy. Work on cloned HIR and presentation so a refusal can keep the entire
-                // statement-loop nest intact; interning and ID counters remain monotonic.
+                // copy. The body is cloned by classification; presentation changes in this
+                // region only append authored types. Roll those back on refusal while
+                // interning and ID counters remain monotonic.
                 let body_multiplicity = ready.lanes.len().saturating_mul(multiplicity);
                 let mut nested_errors = Vec::new();
-                let mut nested_presentation = presentation.clone();
+                let authored_types_before = presentation.authored_types.len();
                 rewrite_block(
-                    &mut nested_presentation,
+                    presentation,
                     &mut ready.body,
                     root_locals,
                     lanes,
@@ -389,11 +390,11 @@ fn rewrite_block(
                 );
                 if let Some(causa) = first_decline_reason(&nested_errors) {
                     *emitted_lanes = lanes_before;
+                    presentation.authored_types.truncate(authored_types_before);
                     errors.push(decline(ready.span, causa));
                     index += 1;
                     continue;
                 }
-                *presentation = nested_presentation;
                 let index_ty = types.primitive(crate::Primitive::Int);
                 let (unrolled, acc_final) =
                     emit_unrolled_lanes(presentation, &ready, interner, ids, index_ty);
@@ -451,9 +452,9 @@ fn rewrite_block(
                 let ty = expr.ty;
                 let body_multiplicity = ready.lanes.len().saturating_mul(multiplicity);
                 let mut nested_errors = Vec::new();
-                let mut nested_presentation = presentation.clone();
+                let authored_types_before = presentation.authored_types.len();
                 rewrite_block(
-                    &mut nested_presentation,
+                    presentation,
                     &mut ready.body,
                     root_locals,
                     lanes,
@@ -468,10 +469,10 @@ fn rewrite_block(
                 );
                 if let Some(causa) = first_decline_reason(&nested_errors) {
                     *emitted_lanes = lanes_before;
+                    presentation.authored_types.truncate(authored_types_before);
                     block.expr = Some(expr);
                     errors.push(decline(ready.span, causa));
                 } else {
-                    *presentation = nested_presentation;
                     let index_ty = types.primitive(crate::Primitive::Int);
                     let (unrolled, acc_final) =
                         emit_unrolled_lanes(presentation, &ready, interner, ids, index_ty);
