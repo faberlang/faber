@@ -555,56 +555,62 @@ class Parser {
         return variant Syntax { line = self.line, column = col, offset = self.char_pos, reason = why }
     }
 
+    # Consume a comment without consuming its terminating newline.
+    fn skip_comment() → void {
+        let signed size ← self.bytes.length()
+
+        for ∞ while self.pos ≺ size {
+            let signed b ← byte_at(self.bytes, self.pos)
+
+            if b ≡ 10 or (b ≡ 13 and self.profile ≡ 0) {
+                break
+            }
+
+            self.pos ↑
+
+            if b ≺ 128 or b ≽ 192 {
+                self.char_pos ↑
+            }
+        }
+    }
+
+    fn skip_newline(signed c) → void {
+        self.pos ↑
+        self.char_pos ↑
+
+        if self.profile ≢ 1 and c ≡ 13 and self.pos ≺ self.bytes.length() and byte_at(self.bytes, self.pos) ≡ 10 {
+            self.pos ↑
+            self.char_pos ↑
+        }
+
+        if self.profile ≢ 1 or c ≡ 10 {
+            self.line ↑
+            self.line_start ← self.char_pos
+            self.byte_line_start ← self.pos
+        }
+    }
+
     # Advance over whitespace, newlines, and `;` line comments.
     fn skip_space() → void {
         let signed size ← self.bytes.length()
-        mut signed pos ← self.pos
-        mut signed char_pos ← self.char_pos
-        mut signed line ← self.line
-        mut signed line_start ← self.line_start
 
-        for ∞ while pos ≺ size {
-            let signed c ← byte_at(self.bytes, pos)
+        for ∞ while self.pos ≺ size {
+            let signed c ← byte_at(self.bytes, self.pos)
 
             if c ≡ 32 or c ≡ 9 or (self.profile ≡ 2 and (c ≡ 11 or c ≡ 12)) {
-                pos ↑
-                char_pos ↑
+                self.pos ↑
+                self.char_pos ↑
             }
             elif c ≡ 10 or c ≡ 13 {
-                pos ↑
-                char_pos ↑
-
-                if self.profile ≢ 1 and c ≡ 13 and pos ≺ size and byte_at(self.bytes, pos) ≡ 10 {
-                    pos ↑
-                    char_pos ↑
-                }
-
-                if self.profile ≢ 1 or c ≡ 10 {
-                    line ↑
-                    line_start ← char_pos
-                    self.byte_line_start ← pos
-                }
+                self.skip_newline(c)
             }
             elif c ≡ 59 and self.profile ≢ 2 {
-                for ∞ while pos ≺ size {
-                    let signed b ← byte_at(self.bytes, pos)
-
-                    if b ≡ 10 or (b ≡ 13 and self.profile ≡ 0) then break
-
-                    pos ↑
-
-                    if b ≺ 128 or b ≽ 192 then char_pos ↑
-                }
+                self.skip_comment()
             }
             else {
                 break
             }
         }
-
-        self.pos ← pos
-        self.char_pos ← char_pos
-        self.line ← line
-        self.line_start ← line_start
     }
 
     # Parse the next form and answer its node id; depth guards recursion.
@@ -674,8 +680,65 @@ class Parser {
         return id
     }
 
-    # Parse a double-quoted string with \n \r \t \" \\ escapes; a raw newline
-    # is refused so a printed string always stays on one line.
+    # Convert using the bounded reader's strict UTF-8 error channel.
+    fn string_value(list<b8> bytes) → string ⇥ SexpError {
+        if ¬ self.bounded then return bytes ↦ string ⊥ ""
+
+        mut string value ← ""
+
+        do {
+            value ↤ bytes
+        }
+        catch err {
+            throw self.fail("invalid UTF-8")
+        }
+
+        return value
+    }
+
+    fn string_check(signed pos, signed char_pos, signed start, signed size) → signed ⇥ SexpError {
+        if pos ≽ size {
+            self.pos ← pos
+            self.char_pos ← char_pos
+            throw self.fail(«unterminated string: expected '"'»)
+        }
+
+        let signed c ← byte_at(self.bytes, pos)
+
+        if self.bounded and pos - start ≻ self.limits.atom_bytes {
+            self.pos ← pos
+            self.char_pos ← char_pos
+            throw self.fail("atom limit exceeded")
+        }
+
+        if c ≡ 10 or c ≡ 13 {
+            self.pos ← pos
+            self.char_pos ← char_pos
+            throw self.fail("raw newline in string")
+        }
+
+        return c
+    }
+
+    fn string_escape(signed pos, signed char_pos, signed start, signed size) → signed ⇥ SexpError {
+        let signed next_pos ← pos + 1
+
+        if next_pos ≽ size {
+            self.pos ← pos
+            self.char_pos ← char_pos
+            throw self.fail("escape at end of input")
+        }
+
+        if self.bounded and next_pos - start ≽ self.limits.atom_bytes {
+            throw self.fail("atom limit exceeded")
+        }
+
+        self.pos ← pos
+        self.char_pos ← char_pos
+        return self.escape_byte(byte_at(self.bytes, next_pos))
+    }
+
+    # Parse a double-quoted string with \n \r \t \" \\ escapes.
     fn parse_string_node() → signed ⇥ SexpError {
         if self.profile ≢ 0 then return self.parse_wire_quoted(34)
 
@@ -686,75 +749,14 @@ class Parser {
         mut list<b8> decoded ← []
         mut bool has_escape ← false
         mut signed chunk_start ← pos
-        mut string value ← ""
 
         for ∞ while true {
-            if pos ≽ size {
-                self.pos ← pos
-                self.char_pos ← char_pos
-                throw self.fail(«unterminated string: expected '"'»)
-            }
+            let signed c ← self.string_check(pos, char_pos, start, size)
 
-            let signed c ← byte_at(self.bytes, pos)
-
-            if self.bounded and pos - start ≻ self.limits.atom_bytes {
-                self.pos ← pos
-                self.char_pos ← char_pos
-                throw self.fail("atom limit exceeded")
-            }
-
-            if c ≡ 34 {
-                let signed end ← pos
-                pos ↑
-                char_pos ↑
-
-                if has_escape {
-                    append_bytes_range(mut decoded, self.bytes, chunk_start, end)
-
-                    if self.bounded {
-                        do {
-                            value ↤ decoded
-                        }
-                        catch err {
-                            throw self.fail("invalid UTF-8")
-                        }
-                    }
-                    else {
-                        value ↤ decoded ⊥ ""
-                    }
-                }
-                else {
-                    if self.bounded {
-                        do {
-                            value ↤ self.bytes[start ‥ end]
-                        }
-                        catch err {
-                            throw self.fail("invalid UTF-8")
-                        }
-                    }
-                    else {
-                        value ↤ self.bytes[start ‥ end] ⊥ ""
-                    }
-                }
-
-                break
-            }
+            if c ≡ 34 then break
 
             if c ≡ 92 {
-                let signed next_pos ← pos + 1
-
-                if next_pos ≽ size {
-                    self.pos ← pos
-                    self.char_pos ← char_pos
-                    throw self.fail("escape at end of input")
-                }
-
-                if self.bounded and next_pos - start ≽ self.limits.atom_bytes then throw self.fail("atom limit exceeded")
-
-                let signed e ← byte_at(self.bytes, next_pos)
-                self.pos ← pos
-                self.char_pos ← char_pos
-                let signed rep ← self.escape_byte(e)
+                let signed rep ← self.string_escape(pos, char_pos, start, size)
                 has_escape ← true
                 append_bytes_range(mut decoded, self.bytes, chunk_start, pos)
                 decoded.append((rep ↦ u8 ⊥ 0) ↦ b8)
@@ -763,20 +765,26 @@ class Parser {
                 chunk_start ← pos
             }
             else {
-                if c ≡ 10 or c ≡ 13 {
-                    self.pos ← pos
-                    self.char_pos ← char_pos
-                    throw self.fail("raw newline in string")
-                }
-
                 pos ↑
 
-                if c ≺ 128 or c ≽ 192 then char_pos ↑
+                if c ≺ 128 or c ≽ 192 {
+                    char_pos ↑
+                }
             }
         }
 
-        self.pos ← pos
-        self.char_pos ← char_pos
+        mut string value ← ""
+
+        if has_escape {
+            append_bytes_range(mut decoded, self.bytes, chunk_start, pos)
+            value ← self.string_value(decoded)
+        }
+        else {
+            value ← self.string_value(self.bytes[start ‥ pos])
+        }
+
+        self.pos ← pos + 1
+        self.char_pos ← char_pos + 1
         let signed id ← self.nodes.length()
         self.nodes.append(variant Str { text = value })
         return id
@@ -1165,6 +1173,26 @@ describe "sexp parsing" {
         assert codec.count(tree, tree.root) ≡ 2
         assert codec.text(tree, 0) ≡ "a"
         assert print_ok("; first\r(a ; second\r\n b) ; end") ≡ "(a b)"
+    }
+
+    test "string and comment boundaries retain error positions" {
+        assert print_ok("; é\r\n(\"é\\n\" x)") ≡ "(\"é\\n\" x)"
+
+        do {
+            codec.parse("; é\r\n(\"é\n")
+            assert false
+        }
+        catch err {
+            assert codec.describe(err) ≡ "line 2, column 4 (offset 8): raw newline in string"
+        }
+
+        do {
+            codec.parse("\"abc\\")
+            assert false
+        }
+        catch err {
+            assert codec.describe(err) ≡ "line 1, column 5 (offset 4): escape at end of input"
+        }
     }
 
     test "carries structured errors, never panics" {
