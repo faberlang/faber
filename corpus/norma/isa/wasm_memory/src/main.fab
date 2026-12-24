@@ -200,6 +200,33 @@ fn check_narrowing_storage_stale_and_profiles() → void {
     assert_fails_closed(ok_plan, vfsp, f, bad_prof, 1, wasm_memory.WasmMemErrorKind.InvalidProfile, "10:0:-1+0")
 }
 
+fn check_frame_and_storage_rejections() → void {
+    let ir.Func f ← mk_func(11, 1)
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let stack_validate.VerifiedFuncStackPlan vfsp ← must_verified_stack_plan(f, wasm, 1)
+    let ir.Origin orig ← ir.origin(11, 0, 5, 0)
+    let ir.Origin decl_orig ← ir.origin(11, 0, 6, 0)
+    let wasm_memory.WasmMemoryConfig cfg ← mk_cfg(1, 1, 4096, 4096, 16384, 16384, 8192)
+    let storage.StackSlotDecl slot ← storage.StackSlotDecl { id ← 0, size_bytes ← 8, align_bytes ← 8, kind ← storage.SlotStorageKind.Local, address_taken ← true, origin ← decl_orig }
+    let storage.MemAccess acc ← storage.MemAccess { id ← 0, kind ← storage.AccessKind.Load, space ← storage.AddressSpace.LinearMemory, base_ref ← 5, offset_bytes ← 0, width_bytes ← 4, align_bytes ← 4, volatile ← false, origin ← decl_orig }
+    let storage.StoragePlan sp ← storage.StoragePlan { func_id ← 11, func_revision ← 1, slots ← [slot], symbols ← [], accesses ← [acc] }
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg, [], [mk_frame(11, 1, 32, 16, [mk_frame_slot(1, 0, 8, 8, orig)])], [], sp), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.StorageViolation, "11:0:5+0")
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg, [], [mk_frame(11, 1, 32, 16, [mk_frame_slot(0, 0, 4, 8, orig)])], [], sp), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.StorageViolation, "11:0:5+0")
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg, [], [mk_frame(11, 1, 32, 16, [mk_frame_slot(0, 0, 8, 4, orig)])], [], sp), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.StorageViolation, "11:0:5+0")
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg, [], [mk_frame(11, 1, 32, 16, [mk_frame_slot(0, 0, 8, 8, orig), mk_frame_slot(1, 4, 8, 4, orig)])], [], null), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.RegionOverlap, "11:0:5+0")
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg, [], [mk_frame(12, 1, 32, 16, [])], [], null), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.StaleRevision, "11:0:-1+0")
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg, [], [mk_frame(11, 2, 32, 16, [])], [], null), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.StaleRevision, "11:0:-1+0")
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg, [], [mk_frame(11, 1, 32, 8, [])], [], null), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.InvalidAlignment, "11:0:-1+0")
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg, [], [mk_frame(11, 1, 24, 16, [])], [], null), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.InvalidAlignment, "11:0:-1+0")
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg, [], [mk_frame(11, 1, 32, 16, [mk_frame_slot(0, 0, 0, 4, orig)])], [], null), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.SpanOverflow, "11:0:5+0")
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg, [], [mk_frame(11, 1, 32, 16, [mk_frame_slot(0, 28, 8, 4, orig)])], [], null), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.SpanOverflow, "11:0:5+0")
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg, [], [], [mk_acc(0, 0, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, 4096, 0, 4, 4, false, orig)], null), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.StorageViolation, "11:0:5+0")
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg, [], [], [mk_acc(0, 1, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, 4096, 0, 4, 4, false, orig)], sp), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.StorageViolation, "11:0:5+0")
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg, [], [], [mk_acc(0, 0, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, 4096, 0, 4, 4, true, orig)], sp), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.StorageViolation, "11:0:5+0")
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg, [], [], [mk_acc(0, 0, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, 4096, 0, 8, 4, false, orig)], sp), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.StorageViolation, "11:0:5+0")
+    assert_fails_closed(mk_plan(f, 1, wasm.id, cfg, [], [], [mk_acc(0, 0, wasm_memory.AddrClass.LinearAddr32, wasm_memory.NarrowCheck.Direct32, 4096, 0, 4, 2, false, orig)], sp), vfsp, f, wasm, 1, wasm_memory.WasmMemErrorKind.StorageViolation, "11:0:5+0")
+}
+
 fn check_all_names_complete() → void {
     assert wasm_memory.addr_class_name(wasm_memory.AddrClass.LinearAddr32).length() ≻ 0
     assert wasm_memory.addr_class_name(wasm_memory.AddrClass.OpaqueHandle64).length() ≻ 0
@@ -221,6 +248,7 @@ main {
     check_narrowing_and_boundaries()
     check_overlap_alignment_and_readonly()
     check_narrowing_storage_stale_and_profiles()
+    check_frame_and_storage_rejections()
     check_all_names_complete()
 }
 
