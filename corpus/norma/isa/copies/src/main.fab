@@ -1,0 +1,278 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:isa/copies parallel edge-copy planning and verification.
+import from "norma:isa/copies"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+
+fn reg(signed index, ir.ScalarTy ty) → copies.Location {
+    return copies.Location { kind ← copies.LocationKind.Register, index ← index, ty ← ty }
+}
+
+fn slot(signed index, ir.ScalarTy ty) → copies.Location {
+    return copies.Location { kind ← copies.LocationKind.StackSlot, index ← index, ty ← ty }
+}
+
+fn local(signed index, ir.ScalarTy ty) → copies.Location {
+    return copies.Location { kind ← copies.LocationKind.WasmLocal, index ← index, ty ← ty }
+}
+
+fn mk_copy(copies.Location src, copies.Location dst, signed inst) → copies.ParallelCopy {
+    return copies.ParallelCopy { src ← src, dst ← dst, origin ← ir.origin(1, 2, inst, 0) }
+}
+
+fn must_plan(signed edge_id, signed target, list<copies.ParallelCopy> transfers, copies.Location ∪ none scratch, profile.TargetProfile p) → copies.EdgeCopyPlan {
+    do {
+        return copies.plan_edge_copies(edge_id, target, transfers, scratch, p)
+    }
+    catch errs {
+        panic "expected valid plan: §"(copies.format_copy_error(errs[0]))
+    }
+}
+
+fn expect_plan_error(signed edge_id, list<copies.ParallelCopy> transfers, copies.Location ∪ none scratch, profile.TargetProfile p, copies.CopyErrorKind expected_kind) → void {
+    do {
+        let copies.EdgeCopyPlan plan ← copies.plan_edge_copies(edge_id, 0, transfers, scratch, p)
+        panic "expected error §{kind}, got plan with §{steps} steps"(kind: copies.copy_error_kind_name(expected_kind), steps: plan.steps.length())
+    }
+    catch errs {
+        assert ¬ errs.is_empty()
+        assert errs[0].kind ≡ expected_kind
+        assert errs[0].edge_id ≡ edge_id
+        let string msg ← copies.format_copy_error(errs[0])
+        assert msg.contains("[§]"(copies.copy_error_kind_name(expected_kind)))
+        assert msg.contains("edge §"(edge_id))
+    }
+}
+
+fn count_scratch_steps(copies.EdgeCopyPlan plan) → signed {
+    return plan.steps.filter(fn (copies.CopyStep s) capture ∴ s.uses_scratch).length()
+}
+
+fn check_identity(copies.Location a, copies.Location scratch, profile.TargetProfile p) → void {
+    let list<copies.ParallelCopy> transfers ← [mk_copy(a, a, 0)]
+    let copies.EdgeCopyPlan plan ← must_plan(10, 1, transfers, scratch, p)
+    assert plan.steps.length() ≡ 0
+    assert copies.verify_edge_copy_plan(plan, transfers, p).length() ≡ 0
+    let copies.EdgeCopyPlan self_scratch ← must_plan(11, 1, transfers, a, p)
+    assert self_scratch.steps.length() ≡ 0
+}
+
+fn check_chain(copies.Location a, copies.Location b, copies.Location c, copies.Location scratch, profile.TargetProfile p) → void {
+    let list<copies.ParallelCopy> transfers ← [mk_copy(a, b, 0), mk_copy(b, c, 1)]
+    let copies.EdgeCopyPlan plan ← must_plan(12, 2, transfers, scratch, p)
+    assert plan.steps.length() ≡ 2
+    assert count_scratch_steps(plan) ≡ 0
+    assert copies.loc_eq(plan.steps[0].src, b)
+    assert copies.loc_eq(plan.steps[0].dst, c)
+    assert copies.loc_eq(plan.steps[1].src, a)
+    assert copies.loc_eq(plan.steps[1].dst, b)
+    assert copies.verify_edge_copy_plan(plan, transfers, p).length() ≡ 0
+}
+
+fn check_fanout(copies.Location a, copies.Location b, copies.Location c, profile.TargetProfile p) → void {
+    let list<copies.ParallelCopy> transfers ← [mk_copy(a, b, 0), mk_copy(a, c, 1)]
+    let copies.EdgeCopyPlan plan ← must_plan(13, 2, transfers, null, p)
+    assert plan.steps.length() ≡ 2
+    assert count_scratch_steps(plan) ≡ 0
+    assert copies.verify_edge_copy_plan(plan, transfers, p).length() ≡ 0
+}
+
+fn check_swap(copies.Location a, copies.Location b, copies.Location scratch, profile.TargetProfile p) → void {
+    let list<copies.ParallelCopy> transfers ← [mk_copy(a, b, 0), mk_copy(b, a, 1)]
+    let copies.EdgeCopyPlan plan ← must_plan(14, 1, transfers, scratch, p)
+    assert plan.steps.length() ≡ 3
+    assert count_scratch_steps(plan) ≡ 2
+    assert copies.loc_eq(plan.steps[0].src, a)
+    assert copies.loc_eq(plan.steps[0].dst, scratch)
+    assert copies.loc_eq(plan.steps[1].src, b)
+    assert copies.loc_eq(plan.steps[1].dst, a)
+    assert copies.loc_eq(plan.steps[2].src, scratch)
+    assert copies.loc_eq(plan.steps[2].dst, b)
+    assert copies.verify_edge_copy_plan(plan, transfers, p).length() ≡ 0
+}
+
+fn check_three_cycle(copies.Location a, copies.Location b, copies.Location c, copies.Location scratch, profile.TargetProfile p) → void {
+    let list<copies.ParallelCopy> transfers ← [mk_copy(a, b, 0), mk_copy(b, c, 1), mk_copy(c, a, 2)]
+    let copies.EdgeCopyPlan plan ← must_plan(15, 1, transfers, scratch, p)
+    assert plan.steps.length() ≡ 4
+    assert count_scratch_steps(plan) ≡ 2
+    assert copies.verify_edge_copy_plan(plan, transfers, p).length() ≡ 0
+}
+
+fn check_mixed_cycle_and_tail(copies.Location a, copies.Location b, copies.Location c, copies.Location scratch, profile.TargetProfile p) → void {
+    let list<copies.ParallelCopy> transfers ← [mk_copy(a, b, 0), mk_copy(b, a, 1), mk_copy(b, c, 2)]
+    let copies.EdgeCopyPlan plan ← must_plan(16, 1, transfers, scratch, p)
+    assert plan.steps.length() ≡ 4
+    assert count_scratch_steps(plan) ≡ 2
+    assert copies.verify_edge_copy_plan(plan, transfers, p).length() ≡ 0
+}
+
+fn check_all_topologies(copies.Location a, copies.Location b, copies.Location c, copies.Location scratch, profile.TargetProfile p) → void {
+    check_identity(a, scratch, p)
+    check_chain(a, b, c, scratch, p)
+    check_fanout(a, b, c, p)
+    check_swap(a, b, scratch, p)
+    check_three_cycle(a, b, c, scratch, p)
+    check_mixed_cycle_and_tail(a, b, c, scratch, p)
+}
+
+fn check_two_disjoint_cycles(profile.TargetProfile p) → void {
+    let copies.Location a ← reg(0, ir.ScalarTy.I32)
+    let copies.Location b ← reg(1, ir.ScalarTy.I32)
+    let copies.Location c ← slot(0, ir.ScalarTy.I32)
+    let copies.Location d ← slot(1, ir.ScalarTy.I32)
+    let copies.Location s ← reg(11, ir.ScalarTy.I32)
+    let list<copies.ParallelCopy> transfers ← [mk_copy(a, b, 0), mk_copy(b, a, 1), mk_copy(c, d, 2), mk_copy(d, c, 3)]
+    let copies.EdgeCopyPlan plan ← must_plan(17, 3, transfers, s, p)
+    assert plan.steps.length() ≡ 6
+    assert copies.verify_edge_copy_plan(plan, transfers, p).length() ≡ 0
+}
+
+fn check_location_helpers() → void {
+    let copies.Location r0_64 ← reg(0, ir.ScalarTy.I64)
+    let copies.Location r0_32 ← reg(0, ir.ScalarTy.I32)
+    let copies.Location s0_64 ← slot(0, ir.ScalarTy.I64)
+    let copies.Location l0_64 ← local(0, ir.ScalarTy.I64)
+    assert copies.loc_eq(r0_64, reg(0, ir.ScalarTy.I64))
+    assert ¬ copies.loc_eq(r0_64, r0_32)
+    assert copies.loc_slot_eq(r0_64, r0_32)
+    assert ¬ copies.loc_slot_eq(r0_64, s0_64)
+    assert ¬ copies.loc_slot_eq(r0_64, l0_64)
+    let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile wasm ← profile.wasm32()
+    assert copies.location_valid_for_profile(mac, r0_64)
+    assert copies.location_valid_for_profile(mac, s0_64)
+    assert ¬ copies.location_valid_for_profile(mac, l0_64)
+    assert copies.location_valid_for_profile(wasm, l0_64)
+    assert ¬ copies.location_valid_for_profile(wasm, r0_64)
+    assert ¬ copies.location_valid_for_profile(wasm, s0_64)
+}
+
+fn check_corrupted_plans() → void {
+    let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+    let copies.Location r0 ← reg(0, ir.ScalarTy.I64)
+    let copies.Location r1 ← reg(1, ir.ScalarTy.I64)
+    let copies.Location r2 ← reg(2, ir.ScalarTy.I64)
+    let copies.Location s ← reg(11, ir.ScalarTy.I64)
+    let list<copies.ParallelCopy> swap ← [mk_copy(r0, r1, 0), mk_copy(r1, r0, 1)]
+    let copies.EdgeCopyPlan good ← must_plan(20, 1, swap, s, mac)
+    let copies.EdgeCopyPlan dropped_temp ← copies.EdgeCopyPlan { edge_id ← 20, target_block ← 1, scratch ← s, steps ← [good.steps[1], good.steps[2]] }
+    let list<copies.CopyError> e1 ← copies.verify_edge_copy_plan(dropped_temp, swap, mac)
+    assert e1.length() ≻ 0
+    assert e1[0].kind ≡ copies.CopyErrorKind.SemanticMismatch
+    let ir.Origin orig ← ir.origin(1, 2, 0, 0)
+    let copies.EdgeCopyPlan clobbered ← copies.EdgeCopyPlan { edge_id ← 21, target_block ← 1, scratch ← null, steps ← [copies.CopyStep { src ← r0, dst ← r1, uses_scratch ← false, origin ← orig }, copies.CopyStep { src ← r1, dst ← r0, uses_scratch ← false, origin ← orig }] }
+    let list<copies.CopyError> e2 ← copies.verify_edge_copy_plan(clobbered, swap, mac)
+    assert e2.length() ≻ 0
+    assert e2[0].kind ≡ copies.CopyErrorKind.SemanticMismatch
+    let list<copies.ParallelCopy> chain ← [mk_copy(r0, r1, 0), mk_copy(r1, r2, 1)]
+    let copies.EdgeCopyPlan bad_order ← copies.EdgeCopyPlan { edge_id ← 22, target_block ← 2, scratch ← null, steps ← [copies.CopyStep { src ← r0, dst ← r1, uses_scratch ← false, origin ← orig }, copies.CopyStep { src ← r1, dst ← r2, uses_scratch ← false, origin ← orig }] }
+    let list<copies.CopyError> e3 ← copies.verify_edge_copy_plan(bad_order, chain, mac)
+    assert e3.length() ≻ 0
+    assert e3[0].kind ≡ copies.CopyErrorKind.SemanticMismatch
+    let copies.EdgeCopyPlan undeclared_scratch ← copies.EdgeCopyPlan { edge_id ← 23, target_block ← 1, scratch ← null, steps ← [copies.CopyStep { src ← r0, dst ← s, uses_scratch ← true, origin ← orig }] }
+    let list<copies.CopyError> e4 ← copies.verify_edge_copy_plan(undeclared_scratch, swap, mac)
+    assert e4.length() ≻ 0
+    assert e4[0].kind ≡ copies.CopyErrorKind.MissingScratch
+    let copies.EdgeCopyPlan wrong_scratch ← copies.EdgeCopyPlan { edge_id ← 24, target_block ← 1, scratch ← s, steps ← [copies.CopyStep { src ← r0, dst ← reg(12, ir.ScalarTy.I64), uses_scratch ← true, origin ← orig }] }
+    let list<copies.CopyError> e5 ← copies.verify_edge_copy_plan(wrong_scratch, swap, mac)
+    assert e5.length() ≻ 0
+    assert e5[0].kind ≡ copies.CopyErrorKind.ScratchConflict
+}
+
+fn check_planner_rejections() → void {
+    let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let copies.Location r0 ← reg(0, ir.ScalarTy.I64)
+    let copies.Location r1 ← reg(1, ir.ScalarTy.I64)
+    let copies.Location r1_32 ← reg(1, ir.ScalarTy.I32)
+    let copies.Location s_64 ← reg(11, ir.ScalarTy.I64)
+    let copies.Location s_32 ← reg(11, ir.ScalarTy.I32)
+    expect_plan_error(30, [mk_copy(r0, r1, 0), mk_copy(r1, r0, 1)], null, mac, copies.CopyErrorKind.MissingScratch)
+    expect_plan_error(31, [mk_copy(r0, r1, 0), mk_copy(r1, r0, 1)], s_32, mac, copies.CopyErrorKind.WidthMismatch)
+    expect_plan_error(32, [mk_copy(r0, r1, 0), mk_copy(r1, r0, 1)], r0, mac, copies.CopyErrorKind.ScratchConflict)
+    expect_plan_error(33, [mk_copy(r0, r1, 0)], r1, mac, copies.CopyErrorKind.ScratchConflict)
+    expect_plan_error(34, [mk_copy(r0, r1_32, 0)], s_64, mac, copies.CopyErrorKind.WidthMismatch)
+    expect_plan_error(35, [mk_copy(r0, r1, 0), mk_copy(reg(2, ir.ScalarTy.I64), r1, 1)], s_64, mac, copies.CopyErrorKind.DuplicateDestination)
+    expect_plan_error(36, [mk_copy(r0, r1, 0), mk_copy(reg(2, ir.ScalarTy.I32), r1_32, 1)], s_64, mac, copies.CopyErrorKind.DuplicateDestination)
+    expect_plan_error(37, [mk_copy(local(0, ir.ScalarTy.I64), local(1, ir.ScalarTy.I64), 0)], null, mac, copies.CopyErrorKind.ModelLocationMismatch)
+    expect_plan_error(38, [mk_copy(r0, r1, 0)], null, wasm, copies.CopyErrorKind.ModelLocationMismatch)
+    expect_plan_error(39, [mk_copy(slot(0, ir.ScalarTy.I64), slot(1, ir.ScalarTy.I64), 0)], null, wasm, copies.CopyErrorKind.ModelLocationMismatch)
+    expect_plan_error(40, [mk_copy(reg(-1, ir.ScalarTy.I64), r1, 0)], null, mac, copies.CopyErrorKind.InvalidLocation)
+    expect_plan_error(41, [mk_copy(r0, r1, 0)], reg(-2, ir.ScalarTy.I64), mac, copies.CopyErrorKind.InvalidLocation)
+}
+
+main {
+    check_location_helpers()
+    check_all_topologies(reg(0, ir.ScalarTy.I64), reg(1, ir.ScalarTy.I64), reg(2, ir.ScalarTy.I64), reg(11, ir.ScalarTy.I64), profile.aarch64_apple_darwin())
+    check_all_topologies(slot(0, ir.ScalarTy.I16), slot(1, ir.ScalarTy.I16), slot(2, ir.ScalarTy.I16), slot(8, ir.ScalarTy.I16), profile.aarch64_apple_darwin())
+    check_all_topologies(local(0, ir.ScalarTy.I32), local(1, ir.ScalarTy.I32), local(2, ir.ScalarTy.I32), local(9, ir.ScalarTy.I32), profile.wasm32())
+    check_two_disjoint_cycles(profile.aarch64_apple_darwin())
+    check_corrupted_plans()
+    check_planner_rejections()
+}
+
++++ faber test
+import from "norma:isa/copies" let copies
+import from "norma:isa/ir" let ir
+import from "norma:isa/profile" let profile
+
+describe "norma:isa/copies" {
+    test "plans and verifies register and wasm local swaps" {
+        let ir.Origin orig ← ir.origin(1, 0, 0, 0)
+        let copies.Location r0 ← copies.Location { kind ← copies.LocationKind.Register, index ← 0, ty ← ir.ScalarTy.I64 }
+        let copies.Location r1 ← copies.Location { kind ← copies.LocationKind.Register, index ← 1, ty ← ir.ScalarTy.I64 }
+        let copies.Location rs ← copies.Location { kind ← copies.LocationKind.Register, index ← 11, ty ← ir.ScalarTy.I64 }
+        let copies.Location l0 ← copies.Location { kind ← copies.LocationKind.WasmLocal, index ← 0, ty ← ir.ScalarTy.I32 }
+        let copies.Location l1 ← copies.Location { kind ← copies.LocationKind.WasmLocal, index ← 1, ty ← ir.ScalarTy.I32 }
+        let copies.Location ls ← copies.Location { kind ← copies.LocationKind.WasmLocal, index ← 9, ty ← ir.ScalarTy.I32 }
+        let list<copies.ParallelCopy> reg_swap ← [copies.ParallelCopy { src ← r0, dst ← r1, origin ← orig }, copies.ParallelCopy { src ← r1, dst ← r0, origin ← orig }]
+        let list<copies.ParallelCopy> wasm_swap ← [copies.ParallelCopy { src ← l0, dst ← l1, origin ← orig }, copies.ParallelCopy { src ← l1, dst ← l0, origin ← orig }]
+
+        do {
+            let copies.EdgeCopyPlan rp ← copies.plan_edge_copies(1, 2, reg_swap, rs, profile.aarch64_apple_darwin())
+            let copies.EdgeCopyPlan wp ← copies.plan_edge_copies(2, 3, wasm_swap, ls, profile.wasm32())
+            assert rp.steps.length() ≡ 3
+            assert wp.steps.length() ≡ 3
+            assert copies.verify_edge_copy_plan(rp, reg_swap, profile.aarch64_apple_darwin()).length() ≡ 0
+            assert copies.verify_edge_copy_plan(wp, wasm_swap, profile.wasm32()).length() ≡ 0
+        }
+        catch errs {
+            assert false
+        }
+    }
+
+    test "verifier catches dropped temporary step in cycle" {
+        let ir.Origin orig ← ir.origin(2, 1, 0, 0)
+        let copies.Location r0 ← copies.Location { kind ← copies.LocationKind.Register, index ← 0, ty ← ir.ScalarTy.I64 }
+        let copies.Location r1 ← copies.Location { kind ← copies.LocationKind.Register, index ← 1, ty ← ir.ScalarTy.I64 }
+        let copies.Location rs ← copies.Location { kind ← copies.LocationKind.Register, index ← 11, ty ← ir.ScalarTy.I64 }
+        let list<copies.ParallelCopy> swap ← [copies.ParallelCopy { src ← r0, dst ← r1, origin ← orig }, copies.ParallelCopy { src ← r1, dst ← r0, origin ← orig }]
+        let copies.EdgeCopyPlan bad ← copies.EdgeCopyPlan { edge_id ← 5, target_block ← 1, scratch ← rs, steps ← [copies.CopyStep { src ← r1, dst ← r0, uses_scratch ← false, origin ← orig }, copies.CopyStep { src ← rs, dst ← r1, uses_scratch ← true, origin ← orig }] }
+        let list<copies.CopyError> errs ← copies.verify_edge_copy_plan(bad, swap, profile.aarch64_apple_darwin())
+        assert errs.length() ≻ 0
+        assert copies.copy_error_kind_name(errs[0].kind) ≡ "semantic-mismatch"
+        assert copies.format_copy_error(errs[0]).contains("[semantic-mismatch]")
+    }
+
+    test "rejects missing scratch and model location mismatch" {
+        let ir.Origin orig ← ir.origin(3, 0, 0, 0)
+        let copies.Location r0 ← copies.Location { kind ← copies.LocationKind.Register, index ← 0, ty ← ir.ScalarTy.I64 }
+        let copies.Location r1 ← copies.Location { kind ← copies.LocationKind.Register, index ← 1, ty ← ir.ScalarTy.I64 }
+        let list<copies.ParallelCopy> swap ← [copies.ParallelCopy { src ← r0, dst ← r1, origin ← orig }, copies.ParallelCopy { src ← r1, dst ← r0, origin ← orig }]
+        assert ¬ copies.location_valid_for_profile(profile.wasm32(), r0)
+
+        do {
+            let _ ? ← copies.plan_edge_copies(7, 1, swap, null, profile.aarch64_apple_darwin())
+            assert false
+        }
+        catch errs {
+            assert errs[0].kind ≡ copies.CopyErrorKind.MissingScratch
+        }
+    }
+}
+
++++ text stdout

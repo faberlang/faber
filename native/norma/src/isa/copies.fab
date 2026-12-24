@@ -1,0 +1,432 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/copies} implements execution-model-agnostic parallel
+edge-copy sequentialization (\texttt{plan\_edge\_copies}) and independent
+semantic verification (\texttt{verify\_edge\_copy\_plan}) for block-argument
+edges across both register machines (\texttt{Register} / \texttt{StackSlot})
+and WebAssembly stack machines (\texttt{WasmLocal}).
+
+\subsection*{Algorithm and Verification}
+\begin{itemize}
+  \item \textbf{Model validation:} rejects negative location indices,
+        execution-model mismatches (\texttt{ExecModel.Register} admits
+        \texttt{Register}/\texttt{StackSlot}; \texttt{ExecModel.Stack} admits
+        \texttt{WasmLocal}), width mismatches between source and destination,
+        duplicate destination slots, and scratch conflicts against non-identity
+        transfers.
+  \item \textbf{Sequential scheduling:} drops identity copies, iteratively
+        emits any transfer whose destination slot is not still read by a
+        pending transfer, and breaks cycles by saving one cycle source to the
+        caller-supplied typed \texttt{scratch} location (marking both the save
+        and redirected restore step with \texttt{uses\_scratch = true}).
+  \item \textbf{Independent simulation check:} \texttt{verify\_edge\_copy\_plan}
+        seeds every participating slot with a symbolic initial token, executes
+        \texttt{plan.steps} sequentially, and verifies every transfer's
+        destination holds its exact initial source token and expected
+        \texttt{ScalarTy}; \texttt{plan\_edge\_copies} runs this verifier
+        before returning.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Single scratch location per edge:} \texttt{EdgeCopyPlan}
+        accepts at most one \texttt{scratch} location whose \texttt{ScalarTy}
+        must match any cycle source saved into it; an edge with two cycles of
+        different scalar widths cannot both break through one fixed-width
+        scratch slot without splitting or widening the scratch contract.
+  \item \textbf{Scalar widths only:} locations carry \texttt{ir.ScalarTy}
+        (\texttt{i8}/\texttt{i16}/\texttt{i32}/\texttt{i64}); floating-point
+        and SIMD registers/locals are not yet modeled in \texttt{Location}.
+  \item \textbf{Slot aliasing:} two locations alias iff they share the same
+        \texttt{LocationKind} and \texttt{index} (\texttt{loc\_slot\_eq});
+        sub-register aliasing (such as overlapping narrow views of distinct
+        indices) is not modeled.
+\end{itemize}
+
++++ faber
+# Execution-model-agnostic parallel edge-copy planner and verifier.
+#
+# Public import: import from "norma:isa/copies"
+# Depends on: norma:isa/ir, norma:isa/profile
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+
+@ public
+enum LocationKind {
+    Register,
+    StackSlot,
+    WasmLocal
+}
+
+@ public
+class Location {
+    let LocationKind kind
+    let signed index
+    let ir.ScalarTy ty
+}
+
+@ public
+class ParallelCopy {
+    let Location src
+    let Location dst
+    let ir.Origin origin
+}
+
+@ public
+class CopyStep {
+    let Location src
+    let Location dst
+    let bool uses_scratch
+    let ir.Origin origin
+}
+
+@ public
+class EdgeCopyPlan {
+    let signed edge_id
+    let signed target_block
+    let Location ∪ none scratch
+    let list<CopyStep> steps
+}
+
+@ public
+enum CopyErrorKind {
+    WidthMismatch,
+    DuplicateDestination,
+    ScratchConflict,
+    MissingScratch,
+    InvalidLocation,
+    ModelLocationMismatch,
+    SemanticMismatch
+}
+
+@ public
+class CopyError {
+    let CopyErrorKind kind
+    let signed edge_id
+    let ir.Origin origin
+    let string message
+}
+
+@ public
+fn loc_eq(Location a, Location b) → bool {
+    return a ≡ b
+}
+
+@ public
+fn loc_slot_eq(Location a, Location b) → bool {
+    return a.kind ≡ b.kind and a.index ≡ b.index
+}
+
+@ public
+fn location_valid_for_profile(profile.TargetProfile p, Location loc) → bool {
+    match p.exec_model {
+        case profile.ExecModel.Register then return loc.kind ∈ [LocationKind.Register, LocationKind.StackSlot]
+        case profile.ExecModel.Stack then return loc.kind ≡ LocationKind.WasmLocal
+    }
+}
+
+@ public
+fn copy_error_kind_name(CopyErrorKind kind) → string {
+    match kind {
+        case CopyErrorKind.WidthMismatch then return "width-mismatch"
+        case CopyErrorKind.DuplicateDestination then return "duplicate-destination"
+        case CopyErrorKind.ScratchConflict then return "scratch-conflict"
+        case CopyErrorKind.MissingScratch then return "missing-scratch"
+        case CopyErrorKind.InvalidLocation then return "invalid-location"
+        case CopyErrorKind.ModelLocationMismatch then return "model-location-mismatch"
+        case CopyErrorKind.SemanticMismatch then return "semantic-mismatch"
+    }
+}
+
+@ public
+fn format_copy_error(CopyError err) → string {
+    return "copy error [§{kind}] edge §{edge} origin(§{orig}): §{msg}"(kind: copy_error_kind_name(err.kind), edge: err.edge_id, orig: ir.format_origin(err.origin), msg: err.message)
+}
+
+fn location_kind_name(LocationKind kind) → string {
+    match kind {
+        case LocationKind.Register then return "reg"
+        case LocationKind.StackSlot then return "slot"
+        case LocationKind.WasmLocal then return "local"
+    }
+}
+
+fn slot_key(Location loc) → string {
+    return "§{kind}:§{idx}"(kind: location_kind_name(loc.kind), idx: loc.index)
+}
+
+fn format_loc(Location loc) → string {
+    return "§{slot}:§{ty}"(slot: slot_key(loc), ty: ir.scalar_ty_name(loc.ty))
+}
+
+fn make_error(CopyErrorKind kind, signed edge_id, ir.Origin origin, string message) → CopyError {
+    return CopyError { kind ← kind, edge_id ← edge_id, origin ← origin, message ← message }
+}
+
+fn default_origin(list<ParallelCopy> transfers) → ir.Origin {
+    if ¬ transfers.is_empty() then return transfers[0].origin
+
+    return ir.origin(-1, -1, -1, 0)
+}
+
+fn validate_single_location(signed edge_id, Location loc, ir.Origin orig, string role, profile.TargetProfile p, mut list<CopyError> errors) → void {
+    if loc.index ≺ 0 {
+        errors.append(make_error(CopyErrorKind.InvalidLocation, edge_id, orig, "§{role} location §{loc} has negative index"(role: role, loc: format_loc(loc))))
+        return
+    }
+
+    if ¬ location_valid_for_profile(p, loc) {
+        errors.append(make_error(CopyErrorKind.ModelLocationMismatch, edge_id, orig, "§{role} location §{loc} incompatible with §{model} target `§{target}`"(role: role, loc: format_loc(loc), model: profile.exec_model_name(p.exec_model), target: p.id)))
+    }
+}
+
+fn validate_transfer_item(signed edge_id, ParallelCopy t, profile.TargetProfile p, mut map<string, bool> seen_dst, mut list<CopyError> errors) → void {
+    validate_single_location(edge_id, t.src, t.origin, "source", p, mut errors)
+    validate_single_location(edge_id, t.dst, t.origin, "destination", p, mut errors)
+
+    if t.src.ty ≢ t.dst.ty {
+        errors.append(make_error(CopyErrorKind.WidthMismatch, edge_id, t.origin, "copy width mismatch: §{src} → §{dst}"(src: format_loc(t.src), dst: format_loc(t.dst))))
+    }
+
+    let string dst_key ← slot_key(t.dst)
+
+    if seen_dst.has(dst_key) {
+        errors.append(make_error(CopyErrorKind.DuplicateDestination, edge_id, t.origin, "duplicate destination slot §"(dst_key)))
+    }
+    else {
+        seen_dst[dst_key] ← true
+    }
+}
+
+fn validate_transfers(signed edge_id, list<ParallelCopy> transfers, profile.TargetProfile p, mut list<CopyError> errors) → void {
+    mut map<string, bool> seen_dst ← empty
+
+    for from transfers let t {
+        validate_transfer_item(edge_id, t, p, mut seen_dst, mut errors)
+    }
+}
+
+fn validate_scratch_conflicts(signed edge_id, Location scratch, list<ParallelCopy> transfers, mut list<CopyError> errors) → void {
+    for from transfers let t {
+        if loc_eq(t.src, t.dst) then continue
+
+        if loc_slot_eq(scratch, t.src) {
+            errors.append(make_error(CopyErrorKind.ScratchConflict, edge_id, t.origin, "scratch §{scratch} conflicts with source §{src}"(scratch: format_loc(scratch), src: format_loc(t.src))))
+        }
+
+        if loc_slot_eq(scratch, t.dst) {
+            errors.append(make_error(CopyErrorKind.ScratchConflict, edge_id, t.origin, "scratch §{scratch} conflicts with destination §{dst}"(scratch: format_loc(scratch), dst: format_loc(t.dst))))
+        }
+    }
+}
+
+fn validate_scratch(signed edge_id, Location ∪ none scratch, list<ParallelCopy> transfers, profile.TargetProfile p, mut list<CopyError> errors) → void {
+    if scratch ⊨ none then return
+
+    validate_single_location(edge_id, scratch, default_origin(transfers), "scratch", p, mut errors)
+    validate_scratch_conflicts(edge_id, scratch, transfers, mut errors)
+}
+
+fn filter_active_transfers(list<ParallelCopy> transfers) → list<ParallelCopy> {
+    return transfers.filter(fn (ParallelCopy t) capture ∴ ¬ loc_eq(t.src, t.dst))
+}
+
+fn is_dst_needed(Location dst, list<Location> srcs, list<bool> done) → bool {
+    for from srcs at [j] let src {
+        if ¬ done[j] and loc_slot_eq(src, dst) {
+            return true
+        }
+    }
+
+    return false
+}
+
+fn emit_ready_step(list<Location> srcs, list<Location> dsts, list<bool> uses_scratch, list<ir.Origin> origins, mut list<bool> done, mut list<CopyStep> steps) → bool {
+    mut bool progress ← false
+
+    for from srcs at [i] let src {
+        if done[i] then continue
+
+        if ¬ is_dst_needed(dsts[i], srcs, done) {
+            steps.append(CopyStep { src ← src, dst ← dsts[i], uses_scratch ← uses_scratch[i], origin ← origins[i] })
+            done[i] ← true
+            progress ← true
+        }
+    }
+
+    return progress
+}
+
+fn find_undone_index(list<bool> done) → signed {
+    for from done at [i] let finished {
+        if ¬ finished then return i
+    }
+
+    return -1
+}
+
+fn redirect_sources(Location saved, Location scratch, mut list<Location> srcs, mut list<bool> uses_scratch, list<bool> done) → void {
+    for exclusive srcs.length() let j {
+        if ¬ done[j] and loc_slot_eq(srcs[j], saved) {
+            srcs[j] ← scratch
+            uses_scratch[j] ← true
+        }
+    }
+}
+
+fn break_cycle(signed edge_id, signed cycle_idx, Location ∪ none scratch, mut list<Location> srcs, mut list<bool> uses_scratch, list<ir.Origin> origins, list<bool> done, mut list<CopyStep> steps) → void ⇥ list<CopyError> {
+    let Location saved ← srcs[cycle_idx]
+    let ir.Origin orig ← origins[cycle_idx]
+
+    if scratch ⊨ none {
+        let list<CopyError> errs ← [make_error(CopyErrorKind.MissingScratch, edge_id, orig, "cycle involving § requires a scratch location"(format_loc(saved)))]
+        throw errs
+    }
+
+    if scratch.ty ≢ saved.ty {
+        let list<CopyError> errs ← [make_error(CopyErrorKind.WidthMismatch, edge_id, orig, "scratch §{scratch} width does not match cycle source §{src}"(scratch: format_loc(scratch), src: format_loc(saved)))]
+        throw errs
+    }
+
+    steps.append(CopyStep { src ← saved, dst ← scratch, uses_scratch ← true, origin ← orig })
+    redirect_sources(saved, scratch, mut srcs, mut uses_scratch, done)
+}
+
+fn schedule_active_copies(signed edge_id, list<ParallelCopy> active, Location ∪ none scratch) → list<CopyStep> ⇥ list<CopyError> {
+    mut list<Location> srcs ← empty
+    mut list<Location> dsts ← empty
+    mut list<bool> uses_scratch ← empty
+    mut list<ir.Origin> origins ← empty
+    mut list<bool> done ← empty
+    mut list<CopyStep> steps ← empty
+
+    for from active let t {
+        srcs.append(t.src)
+        dsts.append(t.dst)
+        uses_scratch.append(false)
+        origins.append(t.origin)
+        done.append(false)
+    }
+
+    for ∞ {
+        if emit_ready_step(srcs, dsts, uses_scratch, origins, mut done, mut steps) then continue
+
+        let signed cycle_idx ← find_undone_index(done)
+
+        if cycle_idx ≺ 0 then break
+
+        break_cycle(edge_id, cycle_idx, scratch, mut srcs, mut uses_scratch, origins, done, mut steps)
+    }
+
+    return steps
+}
+
+fn validate_step_scratch(signed edge_id, CopyStep step, Location ∪ none scratch, mut list<CopyError> errors) → void {
+    if ¬ step.uses_scratch then return
+
+    if scratch ⊨ none {
+        errors.append(make_error(CopyErrorKind.MissingScratch, edge_id, step.origin, "step marked uses_scratch without a declared scratch location"))
+        return
+    }
+
+    if ¬ loc_slot_eq(step.src, scratch) and ¬ loc_slot_eq(step.dst, scratch) {
+        errors.append(make_error(CopyErrorKind.ScratchConflict, edge_id, step.origin, "step marked uses_scratch does not reference scratch §"(format_loc(scratch))))
+    }
+}
+
+fn validate_plan_step(signed edge_id, CopyStep step, Location ∪ none scratch, profile.TargetProfile p, mut list<CopyError> errors) → void {
+    validate_single_location(edge_id, step.src, step.origin, "step source", p, mut errors)
+    validate_single_location(edge_id, step.dst, step.origin, "step destination", p, mut errors)
+
+    if step.src.ty ≢ step.dst.ty {
+        errors.append(make_error(CopyErrorKind.WidthMismatch, edge_id, step.origin, "step width mismatch: §{src} → §{dst}"(src: format_loc(step.src), dst: format_loc(step.dst))))
+    }
+
+    validate_step_scratch(edge_id, step, scratch, mut errors)
+}
+
+fn seed_slot(Location loc, mut map<string, string> env, mut map<string, ir.ScalarTy> tys) → void {
+    let string key ← slot_key(loc)
+
+    if ¬ env.has(key) {
+        env[key] ← key
+        tys[key] ← loc.ty
+    }
+}
+
+fn init_sim_env(list<ParallelCopy> transfers, EdgeCopyPlan plan, mut map<string, string> env, mut map<string, ir.ScalarTy> tys) → void {
+    for from transfers let t {
+        seed_slot(t.src, mut env, mut tys)
+        seed_slot(t.dst, mut env, mut tys)
+    }
+
+    let Location ∪ none scratch ← plan.scratch
+
+    if scratch ⊭ none {
+        seed_slot(scratch, mut env, mut tys)
+    }
+
+    for from plan.steps let step {
+        seed_slot(step.src, mut env, mut tys)
+        seed_slot(step.dst, mut env, mut tys)
+    }
+}
+
+fn run_plan_steps(list<CopyStep> steps, mut map<string, string> env, mut map<string, ir.ScalarTy> tys) → void {
+    for from steps let step {
+        let string src_key ← slot_key(step.src)
+        let string dst_key ← slot_key(step.dst)
+        env[dst_key] ← env[src_key]
+        tys[dst_key] ← step.dst.ty
+    }
+}
+
+fn check_sim_results(signed edge_id, list<ParallelCopy> transfers, map<string, string> env, map<string, ir.ScalarTy> tys, mut list<CopyError> errors) → void {
+    for from transfers let t {
+        let string src_key ← slot_key(t.src)
+        let string dst_key ← slot_key(t.dst)
+        let string actual ← env[dst_key]
+        let ir.ScalarTy actual_ty ← tys[dst_key]
+
+        if actual ≢ src_key or actual_ty ≢ t.dst.ty {
+            errors.append(make_error(CopyErrorKind.SemanticMismatch, edge_id, t.origin, "destination §{dst} holds `§{actual}` (§{aty}) instead of initial `§{want}` (§{sty})"(dst: format_loc(t.dst), actual: actual, aty: ir.scalar_ty_name(actual_ty), want: src_key, sty: ir.scalar_ty_name(t.src.ty))))
+        }
+    }
+}
+
+@ public
+fn verify_edge_copy_plan(EdgeCopyPlan plan, list<ParallelCopy> transfers, profile.TargetProfile p) → list<CopyError> {
+    mut list<CopyError> errors ← empty
+    validate_transfers(plan.edge_id, transfers, p, mut errors)
+    validate_scratch(plan.edge_id, plan.scratch, transfers, p, mut errors)
+
+    for from plan.steps let step {
+        validate_plan_step(plan.edge_id, step, plan.scratch, p, mut errors)
+    }
+
+    if ¬ errors.is_empty() then return errors
+
+    mut map<string, string> env ← empty
+    mut map<string, ir.ScalarTy> tys ← empty
+    init_sim_env(transfers, plan, mut env, mut tys)
+    run_plan_steps(plan.steps, mut env, mut tys)
+    check_sim_results(plan.edge_id, transfers, env, tys, mut errors)
+    return errors
+}
+
+@ public
+fn plan_edge_copies(signed edge_id, signed target_block, list<ParallelCopy> transfers, Location ∪ none scratch, profile.TargetProfile p) → EdgeCopyPlan ⇥ list<CopyError> {
+    mut list<CopyError> errors ← empty
+    validate_transfers(edge_id, transfers, p, mut errors)
+    validate_scratch(edge_id, scratch, transfers, p, mut errors)
+    require errors.is_empty() throw errors
+    let list<ParallelCopy> active ← filter_active_transfers(transfers)
+    let list<CopyStep> steps ← schedule_active_copies(edge_id, active, scratch)
+    let _ plan ← EdgeCopyPlan { edge_id ← edge_id, target_block ← target_block, scratch ← scratch, steps ← steps }
+    let list<CopyError> verrs ← verify_edge_copy_plan(plan, transfers, p)
+    require verrs.is_empty() throw verrs
+    return plan
+}
