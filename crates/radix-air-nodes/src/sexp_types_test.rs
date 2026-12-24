@@ -610,3 +610,53 @@ fn sexp_types_round_trip_and_validate_records() {
         Err(TypeCodecError::Malformed { .. })
     ));
 }
+
+#[test]
+fn sexp_types_indexed_prior_rows() {
+    use super::project_types_with_names;
+    let mut types = TypeTable::new();
+    let mut interner = radix_lexer::Interner::new();
+    let name = interner.intern("field");
+    let boolean = types.primitive(Primitive::Bool);
+    for records in [false, true] {
+        let mut ids = vec![boolean];
+        for _ in 0..512 {
+            let previous = *ids.last().unwrap();
+            ids.push(if records {
+                types.record([(name, previous)])
+            } else {
+                types.tuple(vec![previous])
+            });
+        }
+        for n in [256, 512] {
+            let projected = project_types_with_names(&types, &ids[..=n], &interner).unwrap();
+            for (i, row) in projected.iter().enumerate().skip(1) {
+                let expected = if records {
+                    AirType::Record(vec![("field".into(), (i - 1) as u32)])
+                } else {
+                    AirType::Tuple(vec![(i - 1) as u32])
+                };
+                assert_eq!(*row, expected);
+            }
+        }
+        let duplicate = [boolean, boolean, ids[1]];
+        let projected = project_types_with_names(&types, &duplicate, &interner).unwrap();
+        let expected = if records {
+            AirType::Record(vec![("field".into(), 0)])
+        } else {
+            AirType::Tuple(vec![0])
+        };
+        assert_eq!(projected[2], expected);
+        let detail = if records {
+            "record field missing from dense types table"
+        } else {
+            "tuple member missing from dense types table"
+        };
+        for bad in [vec![ids[1]], vec![ids[1], boolean]] {
+            let err = project_types_with_names(&types, &bad, &interner).unwrap_err();
+            assert!(
+                matches!(err, TypeCodecError::UnsupportedType { detail: ref d } if d == detail)
+            );
+        }
+    }
+}
