@@ -1,0 +1,427 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/effects} defines the virtual ISA scalar effect and trap
+classification model (\texttt{TrapBehavior}, \texttt{EffectSummary},
+\texttt{op\_effects}, \texttt{term\_traps}, \texttt{block\_can\_speculate},
+\texttt{func\_has\_trapping\_ops}) and an effect-guarded diamond if-conversion
+pass (\texttt{if\_convert\_diamonds}) that folds pure two-arm branch diamonds
+into \texttt{ScalarOp.Select} instructions while refusing to speculate trapping
+arms.
+
+\subsection*{If-Conversion Contracts}
+\begin{itemize}
+  \item \textbf{Conservative speculation guard:} any integer division/remainder
+        op (\texttt{ir.int\_bin\_is\_div}) is classified with
+        \texttt{MayTrapDivZero} and \texttt{can\_speculate = false}, and any
+        block whose terminator is not a \texttt{Jump} cannot speculate.
+        Trapping arms are left as explicit control flow with a
+        \texttt{KeptTrappingArm} trace.
+  \item \textbf{Profile and opt-in gating:} when \texttt{enable\_opt} is false
+        the input \texttt{VerifiedFunc} is returned unchanged; when
+        \texttt{p.has\_select} is false, convertible diamonds are left intact
+        with \texttt{KeptUnsupportedProfile}.
+  \item \textbf{Proof currency:} every rewritten function bumps its revision
+        via \texttt{ir.bump\_func\_revision} and re-verifies via
+        \texttt{validate.verify\_func\_proof}, invalidating the pre-rewrite
+        proof and returning a fresh \texttt{VerifiedFunc} alongside
+        \texttt{source\_revision}.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Scalar ops only:} \texttt{op\_effects} inspects
+        \texttt{ir.ScalarOp} only; memory loads/stores, calls, and trapping
+        overflow ops are modeled in sibling modules (\texttt{norma:isa/storage},
+        \texttt{norma:isa/calls}, and extended arithmetic modules), so
+        \texttt{reads\_memory}, \texttt{writes\_memory}, \texttt{has\_call},
+        and \texttt{MayTrapOverflow} are carried on \texttt{EffectSummary} as
+        forward-compatible fields for callers.
+  \item \textbf{Diamond shape restriction:} \texttt{match\_diamond} folds only
+        two-arm branches with empty branch-edge arguments, empty arm block
+        parameters, single-predecessor arms, and a non-empty-parameter join
+        block whose only predecessors are the two arms.
+  \item \textbf{No cost heuristic:} every pure matching diamond is folded when
+        \texttt{enable\_opt = true} and \texttt{p.has\_select = true},
+        regardless of arm instruction count.
+\end{itemize}
+
++++ faber
+# Effect and trap model plus effect-guarded conditional selection for virtual ISA IR.
+#
+# Public import: import from "norma:isa/effects"
+# Depends on: norma:isa/{ir,profile,validate}
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+
+@ public
+enum TrapBehavior {
+    NoTrap,
+    MayTrapDivZero,
+    MayTrapOverflow,
+    AlwaysTraps
+}
+
+@ public
+class EffectSummary {
+    let bool pure
+    let bool reads_memory
+    let bool writes_memory
+    let bool has_call
+    let TrapBehavior trap
+    let bool can_speculate
+}
+
+@ public
+enum SelectDecision {
+    Converted,
+    KeptTrappingArm,
+    KeptUnsupportedProfile,
+    KeptNotDiamond
+}
+
+@ public
+class SelectTrace {
+    let signed header_block
+    let signed then_block
+    let signed else_block
+    let signed join_block
+    let SelectDecision decision
+    let ir.Origin origin
+    let string reason
+}
+
+@ public
+class SelectResult {
+    let validate.VerifiedFunc verified
+    let signed source_revision
+    let bool changed
+    let list<SelectTrace> traces
+}
+
+class DiamondMatch {
+    let ir.Block header
+    let ir.Block then_b
+    let ir.Block else_b
+    let ir.Block join_b
+    let signed cond
+    let ir.Edge then_join
+    let ir.Edge else_join
+}
+
+@ public
+fn trap_behavior_name(TrapBehavior t) → string {
+    match t {
+        case TrapBehavior.NoTrap then return "no-trap"
+        case TrapBehavior.MayTrapDivZero then return "may-trap-div-zero"
+        case TrapBehavior.MayTrapOverflow then return "may-trap-overflow"
+        case TrapBehavior.AlwaysTraps then return "always-traps"
+    }
+}
+
+@ public
+fn select_decision_name(SelectDecision d) → string {
+    match d {
+        case SelectDecision.Converted then return "converted"
+        case SelectDecision.KeptTrappingArm then return "kept-trapping-arm"
+        case SelectDecision.KeptUnsupportedProfile then return "kept-unsupported-profile"
+        case SelectDecision.KeptNotDiamond then return "kept-not-diamond"
+    }
+}
+
+fn pure_effect() → EffectSummary {
+    return EffectSummary { pure ← true, reads_memory ← false, writes_memory ← false, has_call ← false, trap ← TrapBehavior.NoTrap, can_speculate ← true }
+}
+
+fn div_trap_effect() → EffectSummary {
+    return EffectSummary { pure ← false, reads_memory ← false, writes_memory ← false, has_call ← false, trap ← TrapBehavior.MayTrapDivZero, can_speculate ← false }
+}
+
+@ public
+fn op_effects(ir.ScalarOp op) → EffectSummary {
+    match op {
+        case ir.ScalarOp.IntBin let bop, ?, ? {
+            if ir.int_bin_is_div(bop) then return div_trap_effect()
+
+            return pure_effect()
+        }
+        case _ then return pure_effect()
+    }
+}
+
+@ public
+fn term_traps(ir.Term term) → bool {
+    match term {
+        case ir.Term.Trap let ?, ? then return true
+        case _ then return false
+    }
+}
+
+fn term_is_jump(ir.Term term) → bool {
+    match term {
+        case ir.Term.Jump let ? then return true
+        case _ then return false
+    }
+}
+
+fn term_is_jump_or_return(ir.Term term) → bool {
+    match term {
+        case ir.Term.Jump let ? then return true
+        case ir.Term.Return let ? then return true
+        case _ then return false
+    }
+}
+
+fn jump_edge(ir.Term term) → ir.Edge ∪ none {
+    match term {
+        case ir.Term.Jump let edge then return edge
+        case _ then return null
+    }
+}
+
+@ public
+fn block_can_speculate(ir.Block b) → bool {
+    if ¬ term_is_jump(b.term) then return false
+
+    for from b.insts let inst {
+        if ¬ op_effects(inst.op).can_speculate then return false
+    }
+
+    return true
+}
+
+fn block_has_trapping_ops(ir.Block b) → bool {
+    if term_traps(b.term) then return true
+
+    for from b.insts let inst {
+        if op_effects(inst.op).trap ≢ TrapBehavior.NoTrap then return true
+    }
+
+    return false
+}
+
+@ public
+fn func_has_trapping_ops(ir.Func f) → bool {
+    for from f.blocks let b {
+        if block_has_trapping_ops(b) then return true
+    }
+
+    return false
+}
+
+fn max_inst_id(ir.Func f) → signed {
+    mut signed max_id ← -1
+
+    for from f.blocks let b {
+        for from b.insts let inst {
+            max_id ← max_id ⊔ inst.id
+        }
+    }
+
+    return max_id
+}
+
+fn has_single_pred(ir.Func f, signed block_id, signed expected_pred) → bool {
+    let list<signed> preds ← ir.predecessor_blocks(f, block_id)
+    return preds.length() ≡ 1 and preds[0] ≡ expected_pred
+}
+
+fn has_diamond_join_preds(ir.Func f, signed join_id, signed then_id, signed else_id) → bool {
+    let list<signed> preds ← ir.predecessor_blocks(f, join_id)
+
+    if preds.length() ≢ 2 then return false
+
+    let bool order_ab ← preds[0] ≡ then_id and preds[1] ≡ else_id
+    let bool order_ba ← preds[0] ≡ else_id and preds[1] ≡ then_id
+    return order_ab or order_ba
+}
+
+fn distinct_diamond_ids(signed entry_id, signed h, signed t, signed e, signed j) → bool {
+    if t ≡ h or e ≡ h or t ≡ e {
+        return false
+    }
+
+    if j ≡ h or j ≡ t or j ≡ e {
+        return false
+    }
+
+    return t ≢ entry_id and e ≢ entry_id and j ≢ entry_id
+}
+
+fn has_trap_and_exit_pair(ir.Block then_b, ir.Block else_b) → bool {
+    if term_traps(then_b.term) and term_is_jump_or_return(else_b.term) {
+        return true
+    }
+
+    return term_traps(else_b.term) and term_is_jump_or_return(then_b.term)
+}
+
+fn match_diamond(ir.Func f, ir.Block h, signed cond, ir.Edge te, ir.Edge ee) → DiamondMatch ∪ none {
+    if ¬ te.args.is_empty() or ¬ ee.args.is_empty() {
+        return null
+    }
+
+    let ir.Block ∪ none tb ← ir.find_block(f, te.target)
+    let ir.Block ∪ none eb ← ir.find_block(f, ee.target)
+
+    if tb ⊨ none or eb ⊨ none {
+        return null
+    }
+
+    if ¬ tb.params.is_empty() or ¬ eb.params.is_empty() {
+        return null
+    }
+
+    let ir.Edge ∪ none tj ← jump_edge(tb.term)
+    let ir.Edge ∪ none ej ← jump_edge(eb.term)
+
+    if tj ⊨ none or ej ⊨ none or tj.target ≢ ej.target {
+        return null
+    }
+
+    if ¬ distinct_diamond_ids(f.entry_block, h.id, tb.id, eb.id, tj.target) then return null
+
+    let ir.Block ∪ none jb ← ir.find_block(f, tj.target)
+
+    if jb ⊨ none or jb.params.is_empty() {
+        return null
+    }
+
+    if tj.args.length() ≢ jb.params.length() or ej.args.length() ≢ jb.params.length() {
+        return null
+    }
+
+    if ¬ has_single_pred(f, tb.id, h.id) or ¬ has_single_pred(f, eb.id, h.id) {
+        return null
+    }
+
+    if ¬ has_diamond_join_preds(f, jb.id, tb.id, eb.id) then return null
+
+    return DiamondMatch { header ← h, then_b ← tb, else_b ← eb, join_b ← jb, cond ← cond, then_join ← tj, else_join ← ej }
+}
+
+fn make_trace(ir.Block h, signed t_id, signed e_id, signed j_id, SelectDecision dec, string reason) → SelectTrace {
+    return SelectTrace { header_block ← h.id, then_block ← t_id, else_block ← e_id, join_block ← j_id, decision ← dec, origin ← h.term_origin, reason ← reason }
+}
+
+fn fold_diamond_insts(DiamondMatch d, signed first_inst_id) → list<ir.Inst> {
+    mut list<ir.Inst> out ← empty
+    out.extend(d.header.insts)
+    out.extend(d.then_b.insts)
+    out.extend(d.else_b.insts)
+    let signed base_step ← d.header.term_origin.derived_step
+
+    for from d.join_b.params at [k] let jp {
+        let ir.Origin sel_orig ← ir.derive_origin(d.header.term_origin, base_step + k + 1)
+        let _ sel_op ← variant ir.ScalarOp.Select { cond ← d.cond, then_val ← d.then_join.args[k], else_val ← d.else_join.args[k] }
+        out.append(ir.Inst { id ← first_inst_id + k, result ← jp.val, ty ← jp.ty, op ← sel_op, origin ← sel_orig })
+    }
+
+    out.extend(d.join_b.insts)
+    return out
+}
+
+fn fold_diamond(ir.Func f, DiamondMatch d) → ir.Func {
+    let signed next_id ← max_inst_id(f) + 1
+    let _ merged ← ir.Block { id ← d.header.id, hint ← d.header.hint, params ← d.header.params, insts ← fold_diamond_insts(d, next_id), term ← d.join_b.term, term_origin ← d.join_b.term_origin }
+    mut list<ir.Block> out_blocks ← empty
+
+    for from f.blocks let b {
+        if b.id ≡ d.header.id {
+            out_blocks.append(merged)
+        }
+        elif b.id ∉ [d.then_b.id, d.else_b.id, d.join_b.id] {
+            out_blocks.append(b)
+        }
+    }
+
+    return ir.Func { blocks ← out_blocks } from f
+}
+
+fn classify_non_diamond(ir.Func f, ir.Block h, ir.Edge te, ir.Edge ee) → SelectTrace {
+    let ir.Block ∪ none tb ← ir.find_block(f, te.target)
+    let ir.Block ∪ none eb ← ir.find_block(f, ee.target)
+
+    if tb ⊭ none and eb ⊭ none and te.target ≢ ee.target and te.target ≢ h.id and ee.target ≢ h.id {
+        if has_trap_and_exit_pair(tb, eb) then return make_trace(h, te.target, ee.target, -1, SelectDecision.KeptTrappingArm, "trapping arm cannot be speculated into select")
+    }
+
+    return make_trace(h, te.target, ee.target, -1, SelectDecision.KeptNotDiamond, "branch does not form a convertible diamond")
+}
+
+fn try_convert_branch(ir.Func f, ir.Block h, signed cond, ir.Edge te, ir.Edge ee, profile.TargetProfile p, mut list<SelectTrace> traces) → ir.Func ∪ none {
+    let DiamondMatch ∪ none dm ← match_diamond(f, h, cond, te, ee)
+
+    if dm ⊨ none {
+        traces.append(classify_non_diamond(f, h, te, ee))
+        return null
+    }
+
+    if ¬ p.has_select {
+        traces.append(make_trace(h, dm.then_b.id, dm.else_b.id, dm.join_b.id, SelectDecision.KeptUnsupportedProfile, "target profile does not support select"))
+        return null
+    }
+
+    if ¬ block_can_speculate(dm.then_b) or ¬ block_can_speculate(dm.else_b) {
+        traces.append(make_trace(h, dm.then_b.id, dm.else_b.id, dm.join_b.id, SelectDecision.KeptTrappingArm, "trapping arm cannot be speculated into select"))
+        return null
+    }
+
+    traces.append(make_trace(h, dm.then_b.id, dm.else_b.id, dm.join_b.id, SelectDecision.Converted, "pure diamond converted to select"))
+    return fold_diamond(f, dm)
+}
+
+fn step_first_branch(ir.Func f, profile.TargetProfile p, mut map<signed, bool> visited, mut list<SelectTrace> traces) → ir.Func ∪ none {
+    for from f.blocks let b {
+        if visited.has(b.id) then continue
+
+        match b.term {
+            case ir.Term.Branch let cond, te, ee {
+                let ir.Func ∪ none updated ← try_convert_branch(f, b, cond, te, ee, p, mut traces)
+
+                if updated ⊭ none then return updated
+
+                visited[b.id] ← true
+            }
+            case _ then visited[b.id] ← true
+        }
+    }
+
+    return null
+}
+
+fn verify_rewritten(ir.Func f) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "internal error in if_convert_diamonds: §"(validate.format_error(errs[0]))
+    }
+}
+
+@ public
+fn if_convert_diamonds(validate.VerifiedFunc vf, profile.TargetProfile p, bool enable_opt) → SelectResult {
+    if ¬ enable_opt then return SelectResult { verified ← vf, source_revision ← vf.func.revision, changed ← false, traces ← empty }
+
+    mut ir.Func current ← vf.func
+    mut bool changed ← false
+    mut list<SelectTrace> traces ← empty
+    mut map<signed, bool> visited ← empty
+
+    for ∞ {
+        let ir.Func ∪ none next ← step_first_branch(current, p, mut visited, mut traces)
+
+        if next ⊨ none then break
+
+        current ← next
+        changed ← true
+    }
+
+    if ¬ changed then return SelectResult { verified ← vf, source_revision ← vf.func.revision, changed ← false, traces ← traces }
+
+    let validate.VerifiedFunc verified ← verify_rewritten(ir.bump_func_revision(current))
+    return SelectResult { verified ← verified, source_revision ← vf.func.revision, changed ← true, traces ← traces }
+}

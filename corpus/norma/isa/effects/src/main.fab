@@ -1,0 +1,477 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:isa/effects trap modeling and guarded select conversion.
+import from "norma:lir/types"
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/lower"
+import from "norma:isa/effects"
+
+union EvalResult {
+    Returned {
+        list<signed> values
+    },
+    Trapped {
+        types.TrapKind kind
+        signed code
+    }
+}
+
+fn eval_const(ir.ScalarConst c) → signed {
+    match c {
+        case ir.ScalarConst.I8 let v then return v
+        case ir.ScalarConst.I16 let v then return v
+        case ir.ScalarConst.I32 let v then return v
+        case ir.ScalarConst.I64 let v then return v
+    }
+}
+
+fn eval_int_bin(ir.IntBinOp op, signed lhs, signed rhs) → signed ⇥ EvalResult {
+    match op {
+        case ir.IntBinOp.Add then return lhs + rhs
+        case ir.IntBinOp.Sub then return lhs - rhs
+        case ir.IntBinOp.Mul then return lhs * rhs
+        case ir.IntBinOp.SDivFloor {
+            reject rhs ≡ 0 throw variant EvalResult.Trapped { kind ← types.TrapKind.DivisionByZero, code ← 0 }
+            return lhs / rhs
+        }
+        case ir.IntBinOp.SRemFloor {
+            reject rhs ≡ 0 throw variant EvalResult.Trapped { kind ← types.TrapKind.DivisionByZero, code ← 0 }
+            return lhs % rhs
+        }
+        case ir.IntBinOp.UDiv {
+            reject rhs ≡ 0 throw variant EvalResult.Trapped { kind ← types.TrapKind.DivisionByZero, code ← 0 }
+            return lhs / rhs
+        }
+        case ir.IntBinOp.URem {
+            reject rhs ≡ 0 throw variant EvalResult.Trapped { kind ← types.TrapKind.DivisionByZero, code ← 0 }
+            return lhs % rhs
+        }
+    }
+}
+
+fn eval_cmp(ir.CmpOp op, signed lhs, signed rhs) → signed {
+    mut bool cond ← false
+
+    match op {
+        case ir.CmpOp.Eq then cond ← lhs ≡ rhs
+        case ir.CmpOp.Ne then cond ← lhs ≢ rhs
+        case ir.CmpOp.SLt then cond ← lhs ≺ rhs
+        case ir.CmpOp.SLe then cond ← lhs ≼ rhs
+        case ir.CmpOp.SGt then cond ← lhs ≻ rhs
+        case ir.CmpOp.SGe then cond ← lhs ≽ rhs
+        case ir.CmpOp.ULt then cond ← lhs ≺ rhs
+        case ir.CmpOp.ULe then cond ← lhs ≼ rhs
+        case ir.CmpOp.UGt then cond ← lhs ≻ rhs
+        case ir.CmpOp.UGe then cond ← lhs ≽ rhs
+    }
+
+    if cond then return 1
+
+    return 0
+}
+
+fn lookup_env(map<signed, signed> env, signed val) → signed {
+    let signed ∪ none found ← env.get(val)
+
+    if found ⊨ none {
+        panic "missing value v§"(val)
+    }
+
+    return found
+}
+
+fn eval_inst(ir.Inst inst, map<signed, signed> env) → signed ⇥ EvalResult {
+    match inst.op {
+        case ir.ScalarOp.Const let c then return eval_const(c)
+        case ir.ScalarOp.IntBin let op, lhs, rhs then return eval_int_bin(op, lookup_env(env, lhs), lookup_env(env, rhs))
+        case ir.ScalarOp.Cmp let op, lhs, rhs then return eval_cmp(op, lookup_env(env, lhs), lookup_env(env, rhs))
+        case ir.ScalarOp.Select let cond, then_val, else_val {
+            if lookup_env(env, cond) ≢ 0 then return lookup_env(env, then_val)
+
+            return lookup_env(env, else_val)
+        }
+        case ir.ScalarOp.Copy let src then return lookup_env(env, src)
+        case _ then panic "unsupported op in interpreter"
+    }
+}
+
+fn bind_edge_args(ir.Func f, ir.Edge edge, mut map<signed, signed> env) → void {
+    let ir.Block ∪ none target ← ir.find_block(f, edge.target)
+
+    if target ⊨ none {
+        panic "missing target block bb§"(edge.target)
+    }
+
+    mut list<signed> vals ← empty
+
+    for from edge.args let arg {
+        vals.append(lookup_env(env, arg))
+    }
+
+    for from target.params at [i] let param {
+        env[param.val] ← vals[i]
+    }
+}
+
+fn eval_block_insts(ir.Block b, mut map<signed, signed> env) → void ⇥ EvalResult {
+    for from b.insts let inst {
+        env[inst.result] ← eval_inst(inst, env)
+    }
+}
+
+fn eval_return_vals(list<signed> values, map<signed, signed> env) → EvalResult {
+    mut list<signed> out ← []
+
+    for from values let v {
+        out.append(lookup_env(env, v))
+    }
+
+    return variant EvalResult.Returned { values ← out }
+}
+
+fn eval_branch_step(ir.Func f, signed cond, ir.Edge te, ir.Edge ee, mut map<signed, signed> env) → signed {
+    if lookup_env(env, cond) ≡ 0 {
+        bind_edge_args(f, ee, mut env)
+        return ee.target
+    }
+
+    bind_edge_args(f, te, mut env)
+    return te.target
+}
+
+fn eval_block_step(ir.Func f, ir.Block b, mut map<signed, signed> env) → EvalResult ∪ none {
+    match b.term {
+        case ir.Term.Jump let edge {
+            bind_edge_args(f, edge, mut env)
+            return null
+        }
+        case ir.Term.Branch let ?, ?, ? then return null
+        case ir.Term.Return let values then return eval_return_vals(values, env)
+        case ir.Term.Trap let kind, code then return variant EvalResult.Trapped { kind ← kind, code ← code }
+    }
+}
+
+fn next_block_id(ir.Func f, ir.Block b, mut map<signed, signed> env) → signed {
+    match b.term {
+        case ir.Term.Jump let edge then return edge.target
+        case ir.Term.Branch let cond, te, ee then return eval_branch_step(f, cond, te, ee, mut env)
+        case _ then return -1
+    }
+}
+
+fn eval_func(ir.Func f, list<signed> args) → EvalResult {
+    mut map<signed, signed> env ← empty
+
+    for from f.params at [i] let param {
+        env[param.val] ← args[i]
+    }
+
+    mut signed cur_id ← f.entry_block
+
+    for exclusive 1000 {
+        let ir.Block ∪ none b ← ir.find_block(f, cur_id)
+
+        if b ⊨ none {
+            panic "missing block bb§"(cur_id)
+        }
+
+        do {
+            eval_block_insts(b, mut env)
+        }
+        catch trap_res {
+            return trap_res
+        }
+
+        let EvalResult ∪ none done ← eval_block_step(f, b, mut env)
+
+        if done ⊭ none then return done
+
+        cur_id ← next_block_id(f, b, mut env)
+    }
+
+    panic "interpreter exceeded step bound"
+}
+
+fn assert_returned(EvalResult res, signed expected) → void {
+    match res {
+        case EvalResult.Returned let values {
+            assert values.length() ≡ 1
+            assert values[0] ≡ expected
+        }
+        case EvalResult.Trapped let ?, ? then assert false
+    }
+}
+
+fn assert_trapped_div_zero(EvalResult res) → void {
+    match res {
+        case EvalResult.Trapped let kind, ? then assert kind ≡ types.TrapKind.DivisionByZero
+        case EvalResult.Returned let ? then assert false
+    }
+}
+
+fn must_lower_func(string src, profile.TargetProfile p) → validate.VerifiedFunc {
+    do {
+        let lower.LoweredModule lm ← lower.lower_sexp_for_profile(src, p)
+        return validate.verify_func_proof(lm.verified.module.functions[0])
+    }
+    catch err {
+        panic "expected lowering/verify success"
+    }
+}
+
+fn must_verify(ir.Func f) → validate.VerifiedFunc {
+    do {
+        return validate.verify_func_proof(f)
+    }
+    catch errs {
+        panic "expected valid func: §"(validate.format_error(errs[0]))
+    }
+}
+
+fn pure_diamond_sexp() → string {
+    return «(lir (schema 1) (name "pure_diamond")↵  (entries (entry export "pure_diamond" fn0))↵  (functions↵    (fn fn0 "pure_diamond" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (const (i64 +0)))↵        (inst (res (v3 i8)) (cmp sgt v0 v2))↵        (br v3 (bb1) (bb2)))↵      (block bb1↵        (inst (res (v4 i64)) (int add v0 v1))↵        (jmp (bb3 v4)))↵      (block bb2↵        (inst (res (v5 i64)) (int sub v0 v1))↵        (jmp (bb3 v5)))↵      (block bb3 (params (v6 i64))↵        (ret v6)))))»
+}
+
+fn guarded_div_sexp() → string {
+    return «(lir (schema 1) (name "guarded_div")↵  (entries (entry export "guarded_div" fn0))↵  (functions↵    (fn fn0 "guarded_div" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (const (i64 +0)))↵        (inst (res (v3 i8)) (cmp ne v1 v2))↵        (br v3 (bb1) (bb2)))↵      (block bb1↵        (inst (res (v4 i64)) (int sdiv.floor v0 v1))↵        (jmp (bb3 v4)))↵      (block bb2↵        (inst (res (v5 i64)) (const (i64 +0)))↵        (jmp (bb3 v5)))↵      (block bb3 (params (v6 i64))↵        (ret v6)))))»
+}
+
+fn live_trap_div_sexp() → string {
+    return «(lir (schema 1) (name "live_trap_div")↵  (entries (entry export "live_trap_div" fn0))↵  (functions↵    (fn fn0 "live_trap_div" (sig (cc fast) (params i64 i64) (rets i64))↵      (block bb0 (params (v0 i64) (v1 i64))↵        (inst (res (v2 i64)) (const (i64 +0)))↵        (inst (res (v3 i8)) (cmp eq v1 v2))↵        (br v3 (bb1) (bb2)))↵      (block bb1↵        (inst (res (v4 i64)) (int sdiv.floor v0 v1))↵        (jmp (bb3 v4)))↵      (block bb2↵        (inst (res (v5 i64)) (const (i64 +0)))↵        (jmp (bb3 v5)))↵      (block bb3 (params (v6 i64))↵        (ret v6)))))»
+}
+
+fn find_select_inst(ir.Func f) → ir.Inst ∪ none {
+    for from f.blocks let b {
+        for from b.insts let inst {
+            match inst.op {
+                case ir.ScalarOp.Select let ?, ?, ? then return inst
+                case _ {}
+            }
+        }
+    }
+
+    return null
+}
+
+fn profile_without_select() → profile.TargetProfile {
+    let _ base ← profile.aarch64_apple_darwin()
+    return profile.TargetProfile { id ← "no-select", has_select ← false } from base
+}
+
+fn check_effect_summaries() → void {
+    assert effects.trap_behavior_name(effects.TrapBehavior.NoTrap) ≡ "no-trap"
+    assert effects.trap_behavior_name(effects.TrapBehavior.MayTrapDivZero) ≡ "may-trap-div-zero"
+    assert effects.trap_behavior_name(effects.TrapBehavior.MayTrapOverflow) ≡ "may-trap-overflow"
+    assert effects.trap_behavior_name(effects.TrapBehavior.AlwaysTraps) ≡ "always-traps"
+    assert effects.select_decision_name(effects.SelectDecision.Converted) ≡ "converted"
+    assert effects.select_decision_name(effects.SelectDecision.KeptTrappingArm) ≡ "kept-trapping-arm"
+    assert effects.select_decision_name(effects.SelectDecision.KeptUnsupportedProfile) ≡ "kept-unsupported-profile"
+    assert effects.select_decision_name(effects.SelectDecision.KeptNotDiamond) ≡ "kept-not-diamond"
+    let effects.EffectSummary sdiv_eff ← effects.op_effects(variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SDivFloor, lhs ← 0, rhs ← 1 })
+    assert ¬ sdiv_eff.pure
+    assert ¬ sdiv_eff.reads_memory
+    assert ¬ sdiv_eff.writes_memory
+    assert ¬ sdiv_eff.has_call
+    assert sdiv_eff.trap ≡ effects.TrapBehavior.MayTrapDivZero
+    assert ¬ sdiv_eff.can_speculate
+    let effects.EffectSummary srem_eff ← effects.op_effects(variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SRemFloor, lhs ← 0, rhs ← 1 })
+    assert ¬ srem_eff.can_speculate
+    let effects.EffectSummary udiv_eff ← effects.op_effects(variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.UDiv, lhs ← 0, rhs ← 1 })
+    assert ¬ udiv_eff.can_speculate
+    let effects.EffectSummary urem_eff ← effects.op_effects(variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.URem, lhs ← 0, rhs ← 1 })
+    assert ¬ urem_eff.can_speculate
+    let effects.EffectSummary add_eff ← effects.op_effects(variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 })
+    assert add_eff.pure
+    assert add_eff.trap ≡ effects.TrapBehavior.NoTrap
+    assert add_eff.can_speculate
+    let effects.EffectSummary const_eff ← effects.op_effects(variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 1 } })
+    assert const_eff.can_speculate
+    let effects.EffectSummary bit_eff ← effects.op_effects(variant ir.ScalarOp.BitBin { op ← ir.BitOp.And, lhs ← 0, rhs ← 1 })
+    assert bit_eff.can_speculate
+    let effects.EffectSummary cmp_eff ← effects.op_effects(variant ir.ScalarOp.Cmp { op ← ir.CmpOp.Eq, lhs ← 0, rhs ← 1 })
+    assert cmp_eff.can_speculate
+    let effects.EffectSummary sel_eff ← effects.op_effects(variant ir.ScalarOp.Select { cond ← 0, then_val ← 1, else_val ← 2 })
+    assert sel_eff.can_speculate
+    let effects.EffectSummary copy_eff ← effects.op_effects(variant ir.ScalarOp.Copy { src ← 0 })
+    assert copy_eff.can_speculate
+    let effects.EffectSummary conv_eff ← effects.op_effects(variant ir.ScalarOp.Convert { op ← ir.ConvertOp.SExt, src ← 0, dst_ty ← ir.ScalarTy.I64 })
+    assert conv_eff.can_speculate
+    assert effects.term_traps(variant ir.Term.Trap { kind ← types.TrapKind.DivisionByZero, code ← 1 })
+    assert ¬ effects.term_traps(variant ir.Term.Return { values ← [] })
+}
+
+fn check_pure_diamond_for(profile.TargetProfile p) → void {
+    let validate.VerifiedFunc vf ← must_lower_func(pure_diamond_sexp(), p)
+    assert ¬ effects.func_has_trapping_ops(vf.func)
+    let effects.SelectResult off ← effects.if_convert_diamonds(vf, p, false)
+    assert ¬ off.changed
+    assert off.source_revision ≡ vf.func.revision
+    assert off.traces.length() ≡ 0
+    assert off.verified.func.blocks.length() ≡ 4
+    assert_returned(eval_func(off.verified.func, [5, 3]), 8)
+    assert_returned(eval_func(off.verified.func, [-5, 3]), -8)
+    let effects.SelectResult on ← effects.if_convert_diamonds(vf, p, true)
+    assert on.changed
+    assert on.source_revision ≡ vf.func.revision
+    assert on.verified.func.blocks.length() ≡ 1
+    assert on.traces.length() ≡ 1
+    assert effects.select_decision_name(on.traces[0].decision) ≡ "converted"
+    assert ¬ validate.is_func_proof_current(vf, on.verified.func)
+    assert validate.is_func_proof_current(on.verified, on.verified.func)
+    let ir.Inst ∪ none sel ← find_select_inst(on.verified.func)
+    assert sel ⊭ none
+    assert sel.origin.lir_func ≡ 0
+    assert sel.origin.lir_block ≡ 0
+    assert sel.origin.lir_inst ≡ -1
+    assert sel.origin.derived_step ≡ 1
+    assert_returned(eval_func(on.verified.func, [5, 3]), 8)
+    assert_returned(eval_func(on.verified.func, [-5, 3]), -8)
+}
+
+fn check_trapping_diamond_for(profile.TargetProfile p) → void {
+    let validate.VerifiedFunc vf ← must_lower_func(guarded_div_sexp(), p)
+    assert effects.func_has_trapping_ops(vf.func)
+    assert ¬ effects.block_can_speculate(vf.func.blocks[1])
+    assert effects.block_can_speculate(vf.func.blocks[2])
+    let effects.SelectResult off ← effects.if_convert_diamonds(vf, p, false)
+    assert ¬ off.changed
+    assert off.verified.func.blocks.length() ≡ 4
+    assert_returned(eval_func(off.verified.func, [10, 0]), 0)
+    assert_returned(eval_func(off.verified.func, [10, 3]), 3)
+    assert_returned(eval_func(off.verified.func, [-7, 2]), -4)
+    let effects.SelectResult on ← effects.if_convert_diamonds(vf, p, true)
+    assert ¬ on.changed
+    assert on.verified.func.blocks.length() ≡ 4
+    assert on.traces.length() ≡ 1
+    assert effects.select_decision_name(on.traces[0].decision) ≡ "kept-trapping-arm"
+    assert validate.is_func_proof_current(vf, on.verified.func)
+    assert_returned(eval_func(on.verified.func, [10, 0]), 0)
+    assert_returned(eval_func(on.verified.func, [10, 3]), 3)
+    assert_returned(eval_func(on.verified.func, [-7, 2]), -4)
+    let validate.VerifiedFunc live ← must_lower_func(live_trap_div_sexp(), p)
+    let effects.SelectResult live_off ← effects.if_convert_diamonds(live, p, false)
+    let effects.SelectResult live_on ← effects.if_convert_diamonds(live, p, true)
+    assert ¬ live_on.changed
+    assert live_on.traces.length() ≡ 1
+    assert effects.select_decision_name(live_on.traces[0].decision) ≡ "kept-trapping-arm"
+    assert_trapped_div_zero(eval_func(live_off.verified.func, [10, 0]))
+    assert_trapped_div_zero(eval_func(live_on.verified.func, [10, 0]))
+}
+
+fn check_unsupported_profile_and_non_diamonds() → void {
+    let profile.TargetProfile no_sel ← profile_without_select()
+    let validate.VerifiedFunc vf ← must_lower_func(pure_diamond_sexp(), profile.aarch64_apple_darwin())
+    let effects.SelectResult res ← effects.if_convert_diamonds(vf, no_sel, true)
+    assert ¬ res.changed
+    assert res.verified.func.blocks.length() ≡ 4
+    assert res.traces.length() ≡ 1
+    assert effects.select_decision_name(res.traces[0].decision) ≡ "kept-unsupported-profile"
+    let ir.Origin orig ← ir.origin(1, 0, 0, 0)
+    let ir.Inst c0 ← ir.Inst { id ← 0, result ← 1, ty ← ir.ScalarTy.I64, op ← variant ir.ScalarOp.Const { value ← variant ir.ScalarConst.I64 { value ← 0 } }, origin ← orig }
+    let ir.Inst cmp ← ir.Inst { id ← 1, result ← 2, ty ← ir.ScalarTy.I8, op ← variant ir.ScalarOp.Cmp { op ← ir.CmpOp.Eq, lhs ← 0, rhs ← 1 }, origin ← orig }
+    let ir.Block h ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [c0, cmp], term ← variant ir.Term.Branch { cond ← 2, then_edge ← ir.Edge { id ← 0, target ← 1, args ← [] }, else_edge ← ir.Edge { id ← 1, target ← 2, args ← [] } }, term_origin ← ir.origin(1, 0, -1, 0) }
+    let ir.Block t_trap ← ir.Block { id ← 1, hint ← ir.BlockHint.Cold, params ← [], insts ← [], term ← variant ir.Term.Trap { kind ← types.TrapKind.DivisionByZero, code ← 7 }, term_origin ← ir.origin(1, 1, -1, 0) }
+    let ir.Block e_ret ← ir.Block { id ← 2, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [0] }, term_origin ← ir.origin(1, 2, -1, 0) }
+    let ir.Func trap_fn ← ir.Func { id ← 1, name ← "trap_branch", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← orig }], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [h, t_trap, e_ret] }
+    let validate.VerifiedFunc tvf ← must_verify(trap_fn)
+    assert effects.func_has_trapping_ops(tvf.func)
+    let effects.SelectResult tres ← effects.if_convert_diamonds(tvf, profile.aarch64_apple_darwin(), true)
+    assert ¬ tres.changed
+    assert tres.traces.length() ≡ 1
+    assert effects.select_decision_name(tres.traces[0].decision) ≡ "kept-trapping-arm"
+    let ir.Block t_ret ← ir.Block { id ← 1, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [1] }, term_origin ← ir.origin(2, 1, -1, 0) }
+    let ir.Func nd_fn ← ir.Func { id ← 2, name ← "not_diamond", revision ← 1, params ← [ir.FuncParam { val ← 0, ty ← ir.ScalarTy.I64, origin ← orig }], rets ← [ir.ScalarTy.I64], entry_block ← 0, blocks ← [h, t_ret, e_ret] }
+    let validate.VerifiedFunc ndvf ← must_verify(nd_fn)
+    let effects.SelectResult ndres ← effects.if_convert_diamonds(ndvf, profile.aarch64_apple_darwin(), true)
+    assert ¬ ndres.changed
+    assert ndres.traces.length() ≡ 1
+    assert effects.select_decision_name(ndres.traces[0].decision) ≡ "kept-not-diamond"
+}
+
+main {
+    check_effect_summaries()
+    check_pure_diamond_for(profile.aarch64_apple_darwin())
+    check_pure_diamond_for(profile.wasm32())
+    check_trapping_diamond_for(profile.aarch64_apple_darwin())
+    check_trapping_diamond_for(profile.wasm32())
+    check_unsupported_profile_and_non_diamonds()
+}
+
++++ faber test
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/validate"
+import from "norma:isa/lower"
+import from "norma:isa/effects"
+
+describe "norma:isa/effects" {
+    test "classifies div and rem ops as non-speculative trapping" {
+        let effects.EffectSummary sdiv ← effects.op_effects(variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.SDivFloor, lhs ← 0, rhs ← 1 })
+        let effects.EffectSummary add ← effects.op_effects(variant ir.ScalarOp.IntBin { op ← ir.IntBinOp.Add, lhs ← 0, rhs ← 1 })
+        assert ¬ sdiv.pure
+        assert ¬ sdiv.can_speculate
+        assert effects.trap_behavior_name(sdiv.trap) ≡ "may-trap-div-zero"
+        assert add.pure
+        assert add.can_speculate
+        assert effects.trap_behavior_name(add.trap) ≡ "no-trap"
+    }
+
+    test "converts pure diamond and keeps trapping diamond across targets" {
+        let string pure_src ← «(lir (schema 1) (name "p")
+  (entries (entry export "p" fn0))
+  (functions
+    (fn fn0 "p" (sig (cc fast) (params i64 i64) (rets i64))
+      (block bb0 (params (v0 i64) (v1 i64))
+        (inst (res (v2 i64)) (const (i64 +0)))
+        (inst (res (v3 i8)) (cmp sgt v0 v2))
+        (br v3 (bb1) (bb2)))
+      (block bb1
+        (inst (res (v4 i64)) (int add v0 v1))
+        (jmp (bb3 v4)))
+      (block bb2
+        (inst (res (v5 i64)) (int sub v0 v1))
+        (jmp (bb3 v5)))
+      (block bb3 (params (v6 i64))
+        (ret v6)))))»
+        let string trap_src ← «(lir (schema 1) (name "t")
+  (entries (entry export "t" fn0))
+  (functions
+    (fn fn0 "t" (sig (cc fast) (params i64 i64) (rets i64))
+      (block bb0 (params (v0 i64) (v1 i64))
+        (inst (res (v2 i64)) (const (i64 +0)))
+        (inst (res (v3 i8)) (cmp ne v1 v2))
+        (br v3 (bb1) (bb2)))
+      (block bb1
+        (inst (res (v4 i64)) (int sdiv.floor v0 v1))
+        (jmp (bb3 v4)))
+      (block bb2
+        (inst (res (v5 i64)) (const (i64 +0)))
+        (jmp (bb3 v5)))
+      (block bb3 (params (v6 i64))
+        (ret v6)))))»
+
+        do {
+            let lower.LoweredModule p_mac ← lower.lower_sexp_for_profile(pure_src, profile.aarch64_apple_darwin())
+            let validate.VerifiedFunc p_vf ← validate.verify_func_proof(p_mac.verified.module.functions[0])
+            let effects.SelectResult p_res ← effects.if_convert_diamonds(p_vf, profile.wasm32(), true)
+            assert p_res.changed
+            assert p_res.verified.func.blocks.length() ≡ 1
+            assert effects.select_decision_name(p_res.traces[0].decision) ≡ "converted"
+            let lower.LoweredModule t_mac ← lower.lower_sexp_for_profile(trap_src, profile.aarch64_apple_darwin())
+            let validate.VerifiedFunc t_vf ← validate.verify_func_proof(t_mac.verified.module.functions[0])
+            let effects.SelectResult t_res ← effects.if_convert_diamonds(t_vf, profile.wasm32(), true)
+            assert ¬ t_res.changed
+            assert t_res.verified.func.blocks.length() ≡ 4
+            assert effects.select_decision_name(t_res.traces[0].decision) ≡ "kept-trapping-arm"
+        }
+        catch err {
+            assert false
+        }
+    }
+}
+
++++ text stdout
