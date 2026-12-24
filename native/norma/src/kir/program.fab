@@ -748,6 +748,25 @@ fn scratch_entries(sexp.Tree tree, signed id) → list<Scratch> ⇥ wire.WireErr
     return result
 }
 
+fn private_initializer(sexp.Tree tree, signed init) → list<Constant> ⇥ wire.WireError {
+    let string tag ← wire.symbol(tree, wire.child(tree, init, 0))
+    mut list<Constant> constants ← empty
+
+    if tag ≡ "null" {
+        wire.expect_arity(tree, init, 1)
+    }
+    elif tag ≡ "array" {
+        for range 1 ‥ wire.arity(tree, init) let j {
+            constants.append(constant(tree, wire.child(tree, init, j)))
+        }
+    }
+    else {
+        throw variant Invalid { reason ← "invalid private initializer", node ← init }
+    }
+
+    return constants
+}
+
 fn arrays(sexp.Tree tree, signed id, bool shared) → list<ArrayMetadata> ⇥ wire.WireError {
     wire.expect_tag(tree, id, "array")
     let signed count ← wire.arity(tree, id)
@@ -779,21 +798,8 @@ fn arrays(sexp.Tree tree, signed id, bool shared) → list<ArrayMetadata> ⇥ wi
         }
         else {
             init ← wu.field(tree, item, "init", 5)
-            let string tag ← wire.symbol(tree, wire.child(tree, init, 0))
-
-            if tag ≡ "null" {
-                wire.expect_arity(tree, init, 1)
-            }
-            elif tag ≡ "array" {
-                has_init ← true
-
-                for range 1 ‥ wire.arity(tree, init) let j {
-                    constants.append(constant(tree, wire.child(tree, init, j)))
-                }
-            }
-            else {
-                throw variant Invalid { reason ← "invalid private initializer", node ← init }
-            }
+            constants ← private_initializer(tree, init)
+            has_init ← wire.symbol(tree, wire.child(tree, init, 0)) ≡ "array"
         }
 
         result.append(ArrayMetadata { name ← name, type_node ← ty, length_node ← length, max_len ← max_len, stride ← stride, init_node ← init, has_init ← has_init, init ← constants })

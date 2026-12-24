@@ -416,6 +416,26 @@ main {
     }
     catch err { panic "storage metadata rejected" }
 
+    do {
+        let list<program.Program> result ← kir.decode_programs(envelope(prog_body) ↦ list<b8>, limits)
+        assert result[0].stages[0].work.private_arrays.length() ≡ 0
+        assert result[0].stages[0].work.shared_arrays.length() ≡ 0
+        let string boundary ← storage.replace("(number 4)", "(number 4294967295)").replace("(number 8)", "(null)")
+        let list<program.Program> edge ← kir.decode_programs(envelope(boundary) ↦ list<b8>, limits)
+        assert edge[0].stages[0].work.shared_arrays[0].stride ≡ "4294967295"
+        assert edge[0].stages[0].work.shared_arrays[0].max_len ≡ ""
+        assert edge[0].stages[0].work.private_arrays[0].max_len ≡ ""
+        assert edge[0].stages[0].work.private_arrays[0].has_init
+        let string null_init ← storage.replace(«("init" (array (object ("Int" (object ("ty" (string "I32")) ("value" (string "-1")))))))», «("init" (null))»)
+        let list<program.Program> empty_init ← kir.decode_programs(envelope(null_init) ↦ list<b8>, limits)
+        assert ¬ empty_init[0].stages[0].work.private_arrays[0].has_init
+        assert empty_init[0].stages[0].work.private_arrays[0].init.length() ≡ 0
+        assert ¬ headers_ok(envelope(null_init.replace(«("init" (null))», «("init" (string "invalid"))»)))
+        assert headers_ok(envelope(storage.replace(«("stride" (number 4)) ("max_len" (number 8))», «("max_len" (number 8)) ("stride" (number 4))»)))
+        assert headers_ok(envelope(storage.replace(private_array, private_array.replace(«("max_len" (null)) ("init" (array (object ("Int" (object ("ty" (string "I32")) ("value" (string "-1")))))))», «("init" (array (object ("Int" (object ("ty" (string "I32")) ("value" (string "-1"))))))) ("max_len" (null))»))))
+    }
+    catch err { panic "array boundary metadata rejected" }
+
     let string wide_stage ← stage.replace(«("span" (string "Replicate"))», «("wide_buffers" (array (string "out") (string "input"))) ("span" (string "Replicate"))»)
 
     do {
