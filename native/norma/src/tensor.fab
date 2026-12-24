@@ -44,13 +44,7 @@ fn construct<T, size Shape>(list<T> data) → tensor<T, Shape> ⇥ string {
 # Why: Product of dimension sizes; empty shape → 1 (scalar degenerate).
 @ public
 fn product(list<signed> shape) → signed {
-    mut signed product ← 1
-
-    for from shape let dim {
-        product ← product * dim
-    }
-
-    return product
+    return shape.reduce(fn (signed acc, signed dim) capture → signed ∴ acc * dim, 1)
 }
 
 # =========================================================================
@@ -65,11 +59,7 @@ fn product(list<signed> shape) → signed {
 @ public
 fn apply<T, size Shape>(tensor<T, Shape> grid, (T) → T f) → tensor<T, Shape> {
     let list<T> flat ↤ grid
-    mut list<T> mapped ← []
-
-    for from flat let elem {
-        mapped.append(f(elem))
-    }
+    let list<T> mapped ← flat.map(f)
 
     do {
         return mapped ↦ tensor<T, Shape>
