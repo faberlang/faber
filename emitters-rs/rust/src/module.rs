@@ -507,6 +507,9 @@ pub struct RustCodegen<'a> {
     /// Loop binders currently rendered as borrowed references to iterator items.
     borrowed_loop_binders: RefCell<FxHashSet<DefId>>,
 
+    /// Proven single-use call arguments of owned iteration binders.
+    pub(super) movable_loop_args: RefCell<FxHashSet<radix_hir::HirId>>,
+
     /// Mutable iterator item binders that can be repointed.
     pub(super) mutable_item_binders: RefCell<FxHashSet<DefId>>,
     /// Cloned, non-shared captures of enclosing value closures.
@@ -994,6 +997,7 @@ impl<'a> RustCodegen<'a> {
             generator_methods: FxHashMap::default(),
             lazy_generator_callee: Cell::new(None),
             borrowed_loop_binders: RefCell::new(FxHashSet::default()),
+            movable_loop_args: RefCell::new(FxHashSet::default()),
             mutable_item_binders: RefCell::new(FxHashSet::default()),
             stable_closure_captures: RefCell::new(Vec::new()),
             current_self_def: Cell::new(None),

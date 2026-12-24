@@ -970,10 +970,13 @@ pub(super) fn generate_call_arg_expr(
     // SCR-07: a decided plan row is authoritative for duplicate-then-own at
     // this argument use site; the carrier-shape query remains only as the
     // unplanned fallback.
-    let clones_owned_path = match crate::expr::planned_clone_at(emitter.codegen, arg.id)? {
-        Some(planned) => planned && clone_owned_path,
-        None => clone_owned_path && call_arg_clones_owned_path(emitter.codegen, arg, emitter.types),
-    };
+    let clones_owned_path = !emitter.codegen.movable_loop_args.borrow().contains(&arg.id)
+        && match crate::expr::planned_clone_at(emitter.codegen, arg.id)? {
+            Some(planned) => planned && clone_owned_path,
+            None => {
+                clone_owned_path && call_arg_clones_owned_path(emitter.codegen, arg, emitter.types)
+            }
+        };
     if clones_owned_path
         && target_ty
             .is_some_and(|ty| matches!(type_from_id(ty, emitter.types), Type::BoundedArray { .. }))

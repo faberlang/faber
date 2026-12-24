@@ -1,0 +1,300 @@
+//! Regression coverage for owned loop-binder call arguments.
+use crate::module::RustCodegen;
+use radix_codegen_shared::Codegen;
+use radix_hir::{
+    DefId, HirBlock, HirCallArg, HirExpression, HirExpressionKind, HirForMode, HirFunction, HirId,
+    HirItem, HirItemKind, HirModule, HirParam, HirParamMode, HirStatement, HirStatementKind,
+};
+use radix_lexer::{Interner, Span};
+use radix_syntax::{CallablePosture, DoDiscipline};
+use radix_types::{FuncSig, ParamType, Primitive, SemanticParamMode, Type, TypeId, TypeTable};
+use std::cell::Cell;
+
+struct Ids {
+    next: Cell<u32>,
+}
+
+impl Ids {
+    fn new() -> Self {
+        Self { next: Cell::new(1) }
+    }
+
+    fn hir(&self) -> HirId {
+        let id = self.next.get();
+        self.next.set(id + 1);
+        HirId(id)
+    }
+
+    fn def(&self) -> DefId {
+        let id = self.next.get();
+        self.next.set(id + 1);
+        DefId(id)
+    }
+}
+
+fn span() -> Span {
+    Span::new(0, 0)
+}
+
+fn expr(ids: &Ids, kind: HirExpressionKind, ty: TypeId) -> HirExpression {
+    HirExpression {
+        id: ids.hir(),
+        kind,
+        ty: Some(ty),
+        span: span(),
+    }
+}
+
+fn block(statements: Vec<HirStatement>, tail: Option<HirExpression>) -> HirBlock {
+    HirBlock {
+        statements,
+        expr: tail.map(Box::new),
+        span: span(),
+        discipline: DoDiscipline::default(),
+        breakable: None,
+        end: None,
+    }
+}
+
+fn param(def_id: DefId, name: radix_lexer::Symbol, ty: TypeId, mode: HirParamMode) -> HirParam {
+    HirParam {
+        def_id,
+        name,
+        ty,
+        optional: false,
+        sponte: false,
+        mode,
+        default: None,
+        span: span(),
+    }
+}
+
+fn func(
+    name: radix_lexer::Symbol,
+    params: Vec<HirParam>,
+    ret_ty: TypeId,
+    body: HirBlock,
+) -> HirFunction {
+    HirFunction {
+        name,
+        type_params: Vec::new(),
+        params,
+        cli_args: None,
+        ret_ty: Some(ret_ty),
+        err_ty: None,
+        body: Some(body),
+        posture: CallablePosture::default(),
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+        is_arena: false,
+        is_kernel: false,
+        test: None,
+        field_walk_template: false,
+        field_walk_instance: false,
+    }
+}
+
+fn func_item(
+    ids: &Ids,
+    def_id: DefId,
+    name: radix_lexer::Symbol,
+    params: Vec<HirParam>,
+    ret_ty: TypeId,
+    body: HirBlock,
+) -> HirItem {
+    HirItem {
+        annotations: Vec::new(),
+        id: ids.hir(),
+        def_id,
+        kind: HirItemKind::Function(Box::new(func(name, params, ret_ty, body))),
+        span: span(),
+    }
+}
+
+fn module(items: Vec<HirItem>) -> HirModule {
+    HirModule {
+        items,
+        entry: None,
+        entry_annotations: Vec::new(),
+        entry_args_name: None,
+        entry_is_async: false,
+    }
+}
+
+fn emit_module(hir: &HirModule, types: &TypeTable, interner: &Interner) -> String {
+    let codegen = RustCodegen::new_with_types(hir, interner, types);
+    codegen
+        .generate(hir, types, interner)
+        .expect("rust codegen should succeed")
+        .code
+}
+
+fn fixture(pretty: bool, later: bool) -> String {
+    let ids = Ids::new();
+    let mut interner = Interner::new();
+    let mut types = TypeTable::new();
+    let text = types.primitive(Primitive::String);
+    let int = types.primitive(Primitive::Int);
+    let void = types.primitive(Primitive::Void);
+    let value = types.intern(Type::Union(vec![text, int]));
+    let list = types.array(value);
+    let sink = ids.def();
+    let items = ids.def();
+    let binder = ids.def();
+    let mut params = vec![
+        param(
+            ids.def(),
+            interner.intern("parts"),
+            int,
+            HirParamMode::Owned,
+        ),
+        param(
+            ids.def(),
+            interner.intern("node"),
+            value,
+            HirParamMode::Owned,
+        ),
+    ];
+    if pretty {
+        params.push(param(
+            ids.def(),
+            interner.intern("unit"),
+            int,
+            HirParamMode::Owned,
+        ));
+        params.push(param(
+            ids.def(),
+            interner.intern("inner"),
+            int,
+            HirParamMode::Owned,
+        ));
+    }
+    let sig = types.function(FuncSig {
+        type_params: vec![],
+        params: params
+            .iter()
+            .map(|p| ParamType {
+                ty: p.ty,
+                mode: SemanticParamMode::Owned,
+                optional: false,
+                sponte: false,
+            })
+            .collect(),
+        ret: void,
+        err: None,
+        is_async: false,
+        is_generator: false,
+        is_capturing: false,
+        is_pure: false,
+        is_readonly: false,
+        is_static: false,
+    });
+    let sink_name = interner.intern("encode");
+    let sink_fn = func_item(&ids, sink, sink_name, params, void, block(vec![], None));
+    let parts = ids.def();
+    let unit = ids.def();
+    let inner = ids.def();
+    let mut args = vec![parts, binder];
+    if pretty {
+        args.extend([unit, inner]);
+    }
+    let args = args
+        .into_iter()
+        .map(|id| HirCallArg {
+            name: None,
+            expr: expr(
+                &ids,
+                HirExpressionKind::Path(id),
+                if id == binder { value } else { int },
+            ),
+            spread: false,
+            marker: None,
+            span: span(),
+        })
+        .collect();
+    let call = expr(
+        &ids,
+        HirExpressionKind::Call(
+            Box::new(expr(&ids, HirExpressionKind::Path(sink), sig)),
+            vec![],
+            args,
+            None,
+        ),
+        void,
+    );
+    let mut stmts = vec![HirStatement {
+        id: ids.hir(),
+        kind: HirStatementKind::Expr(call),
+        span: span(),
+    }];
+    if later {
+        stmts.push(HirStatement {
+            id: ids.hir(),
+            kind: HirStatementKind::Expr(expr(&ids, HirExpressionKind::Path(binder), value)),
+            span: span(),
+        });
+    }
+    let loop_expr = expr(
+        &ids,
+        HirExpressionKind::For {
+            mode: HirForMode::From,
+            coordinates: vec![],
+            filum: None,
+            binding: binder,
+            binding_name: interner.intern("item"),
+            binding_ty: Some(value),
+            iter: Box::new(expr(&ids, HirExpressionKind::Path(items), list)),
+            guard_prelude_len: 0,
+            guard: None,
+            filter: None,
+            body: block(stmts, None),
+            mutable: false,
+        },
+        void,
+    );
+    let mut outer_params = vec![
+        param(items, interner.intern("items"), list, HirParamMode::Owned),
+        param(parts, interner.intern("parts"), int, HirParamMode::Owned),
+    ];
+    if pretty {
+        outer_params.push(param(
+            unit,
+            interner.intern("unit"),
+            int,
+            HirParamMode::Owned,
+        ));
+        outer_params.push(param(
+            inner,
+            interner.intern("inner"),
+            int,
+            HirParamMode::Owned,
+        ));
+    }
+    let outer_name = interner.intern("array");
+    let outer = func_item(
+        &ids,
+        ids.def(),
+        outer_name,
+        outer_params,
+        void,
+        block(vec![], Some(loop_expr)),
+    );
+    emit_module(&module(vec![sink_fn, outer]), &types, &interner)
+}
+
+#[test]
+fn owned_binder_call_clones_only_when_reused() {
+    for pretty in [false, true] {
+        let code = fixture(pretty, false);
+        assert_eq!(code.matches(".clone()").count(), 1, "{code}");
+        assert!(code.contains("l_item = i0.clone()"), "{code}");
+        assert!(!code.contains("l_item.clone()"), "{code}");
+        let code = fixture(pretty, true);
+        assert_eq!(code.matches(".clone()").count(), 2, "{code}");
+        assert!(code.contains("l_item.clone()"), "{code}");
+    }
+}
