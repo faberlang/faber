@@ -546,14 +546,78 @@ fn validate_type_handles(ir.AirDocument doc, mut list<ValidationError> errs) →
     }
 }
 
+fn validate_numeric_literal(ir.AirDocument doc, ir.AirFunction func, ir.AirBinding bind, ir.AirLiteral lit, mut list<ValidationError> errs) → void {
+    if ir.literal_is_exact(lit) and ¬ is_exact_type(doc.types, bind.ty) {
+        errs.append(variant InvalidNumeric { func ← func.id, reason ← "widthless literal must have exact type" })
+    }
+
+    match lit {
+        case Float let ? {
+            if is_exact_type(doc.types, bind.ty) {
+                errs.append(variant InvalidNumeric { func ← func.id, reason ← "machine float cannot have exact type" })
+            }
+        }
+        case _ {}
+    }
+}
+
+fn validate_numeric_value(ir.AirDocument doc, ir.AirFunction func, ir.AirBinding bind, types.AirType ty, ir.AirExpr expr, map<signed, signed> visible, mut list<ValidationError> errs) → void {
+    match expr {
+        case ir.AirExpr.Literal let lit then validate_numeric_literal(doc, func, bind, lit, mut errs)
+        case Materialize let width, value {
+            if ¬ visible.has(value) or ¬ is_exact_type(doc.types, visible[value]) {
+                errs.append(variant InvalidNumeric { func ← func.id, reason ← "materialize operand must have exact type" })
+            }
+
+            if ¬ type_matches_materialize_width(ty, width) {
+                errs.append(variant InvalidNumeric { func ← func.id, reason ← "materialize result type must match its width" })
+            }
+        }
+        case _ {}
+    }
+}
+
+fn validate_numeric_children(ir.AirDocument doc, ir.AirFunction func, ir.AirExpr expr, map<signed, signed> visible, mut list<ValidationError> errs) → void {
+    match expr {
+        case Block let inner {
+            mut map<signed, signed> nested ← clone_map(visible)
+            validate_numeric_block(doc, func, inner, mut nested, mut errs)
+        }
+        case If let ?, then_blk, else_blk {
+            mut map<signed, signed> then_vis ← clone_map(visible)
+            validate_numeric_block(doc, func, then_blk, mut then_vis, mut errs)
+
+            if else_blk ≢ null {
+                mut map<signed, signed> else_vis ← clone_map(visible)
+                validate_numeric_block(doc, func, else_blk, mut else_vis, mut errs)
+            }
+        }
+        case Match let ?, arms {
+            for from arms let arm_idx {
+                if arm_idx ≺ 0 or arm_idx ≽ func.arms.length() {
+                    continue
+                }
+
+                mut map<signed, signed> arm_vis ← clone_map(visible)
+                validate_numeric_block(doc, func, func.arms[arm_idx].body, mut arm_vis, mut errs)
+            }
+        }
+        case _ {}
+    }
+}
+
 fn validate_numeric_block(ir.AirDocument doc, ir.AirFunction func, signed block_id, mut map<signed, signed> visible, mut list<ValidationError> errs) → void {
-    if block_id ≺ 0 or block_id ≽ func.blocks.length() then return
+    if block_id ≺ 0 or block_id ≽ func.blocks.length() {
+        return
+    }
 
     let ir.AirBlock blk ← func.blocks[block_id]
     let signed type_count ← doc.types.length()
 
     for from blk.bindings let bind_idx {
-        if bind_idx ≺ 0 or bind_idx ≽ func.bindings.length() then continue
+        if bind_idx ≺ 0 or bind_idx ≽ func.bindings.length() {
+            continue
+        }
 
         let ir.AirBinding bind ← func.bindings[bind_idx]
 
@@ -570,65 +634,21 @@ fn validate_numeric_block(ir.AirDocument doc, ir.AirFunction func, signed block_
         let types.AirType ty ← doc.types[bind.ty]
         let ir.AirExpr expr ← func.exprs[bind.expr]
 
-        match expr {
-            case ir.AirExpr.Literal let lit {
-                if ir.literal_is_exact(lit) and ¬ is_exact_type(doc.types, bind.ty) then errs.append(variant ValidationError.InvalidNumeric { func ← func.id, reason ← "widthless literal must have exact type" })
-
-                match lit {
-                    case Float let ? {
-                        if is_exact_type(doc.types, bind.ty) then errs.append(variant ValidationError.InvalidNumeric { func ← func.id, reason ← "machine float cannot have exact type" })
-                    }
-                    case _ then pass
-                }
-            }
-            case Materialize let width, value {
-                if ¬ visible.has(value) or ¬ is_exact_type(doc.types, visible[value]) then errs.append(variant ValidationError.InvalidNumeric { func ← func.id, reason ← "materialize operand must have exact type" })
-
-                if ¬ type_matches_materialize_width(ty, width) then errs.append(variant ValidationError.InvalidNumeric { func ← func.id, reason ← "materialize result type must match its width" })
-            }
-            case Block let inner {
-                mut map<signed, signed> nested ← clone_map(visible)
-                validate_numeric_block(doc, func, inner, mut nested, mut errs)
-            }
-            case If let ?, then_blk, else_blk {
-                mut map<signed, signed> then_vis ← clone_map(visible)
-                validate_numeric_block(doc, func, then_blk, mut then_vis, mut errs)
-
-                if else_blk ≢ null {
-                    mut map<signed, signed> else_vis ← clone_map(visible)
-                    validate_numeric_block(doc, func, else_blk, mut else_vis, mut errs)
-                }
-            }
-            case Match let ?, arms {
-                for from arms let arm_idx {
-                    if arm_idx ≺ 0 or arm_idx ≽ func.arms.length() then continue
-
-                    mut map<signed, signed> arm_vis ← clone_map(visible)
-                    validate_numeric_block(doc, func, func.arms[arm_idx].body, mut arm_vis, mut errs)
-                }
-            }
-            case _ then pass
-        }
+        validate_numeric_value(doc, func, bind, ty, expr, visible, mut errs)
+        validate_numeric_children(doc, func, expr, visible, mut errs)
 
         visible[bind.value] ← bind.ty
     }
 }
 
-@ public
-fn validate(ir.AirDocument doc) → list<ValidationError> {
-    mut list<ValidationError> errs ← []
-
-    for from doc.functions at [i] let func {
-        if func.id ≢ i then errs.append(variant ValidationError.InvalidFunctionHandle { index ← i, found ← func.id })
-    }
-
+fn validate_function_scopes(ir.AirDocument doc, mut list<ValidationError> errs) → void {
     for from doc.functions let func {
         mut set<signed> bound_anywhere ← empty
         mut set<signed> visible ← empty
 
         for from func.params let param {
             if bound_anywhere.has(param.value) {
-                errs.append(variant ValidationError.DuplicateValue { func ← func.id, value ← param.value })
+                errs.append(variant DuplicateValue { func ← func.id, value ← param.value })
             }
             else {
                 bound_anywhere.add(param.value)
@@ -639,6 +659,19 @@ fn validate(ir.AirDocument doc) → list<ValidationError> {
 
         validate_block_scopes(doc, func, func.body, mut visible, mut bound_anywhere, mut errs)
     }
+}
+
+@ public
+fn validate(ir.AirDocument doc) → list<ValidationError> {
+    mut list<ValidationError> errs ← []
+
+    for from doc.functions at [i] let func {
+        if func.id ≢ i {
+            errs.append(variant InvalidFunctionHandle { index ← i, found ← func.id })
+        }
+    }
+
+    validate_function_scopes(doc, mut errs)
 
     validate_origins(doc, mut errs)
     validate_companions(doc, mut errs)
