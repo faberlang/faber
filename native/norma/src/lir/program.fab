@@ -110,45 +110,25 @@ fn parse_entry_kind(string name) → EntryKind ∪ none {
 
 @ public
 fn find_function(Program prog, signed id) → Function ∪ none {
-    for from prog.functions let f {
-        if f.id ≡ id then return f
-    }
-
-    return null
+    return prog.functions.find(fn (Function f) capture ∴ f.id ≡ id)
 }
 
 @ public
 fn find_import(Program prog, signed id) → Import ∪ none {
-    for from prog.imports let imp {
-        if imp.id ≡ id then return imp
-    }
-
-    return null
+    return prog.imports.find(fn (Import imp) capture ∴ imp.id ≡ id)
 }
 
 @ public
 fn find_data(Program prog, signed id) → DataObject ∪ none {
-    for from prog.data let d {
-        if d.id ≡ id then return d
-    }
-
-    return null
+    return prog.data.find(fn (DataObject d) capture ∴ d.id ≡ id)
 }
 
 @ public
 fn find_slot(Function func, signed id) → StackSlot ∪ none {
-    for from func.slots let s {
-        if s.id ≡ id then return s
-    }
-
-    return null
+    return func.slots.find(fn (StackSlot s) capture ∴ s.id ≡ id)
 }
 
 @ public
 fn find_block(Function func, signed id) → ir.Block ∪ none {
-    for from func.blocks let b {
-        if b.id ≡ id then return b
-    }
-
-    return null
+    return func.blocks.find(fn (ir.Block b) capture ∴ b.id ≡ id)
 }

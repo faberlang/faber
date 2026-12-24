@@ -85,24 +85,7 @@ fn data_sym(signed d) → Node {
 }
 
 fn hex_digit(signed n) → string {
-    switch n {
-        case 0 then return "0"
-        case 1 then return "1"
-        case 2 then return "2"
-        case 3 then return "3"
-        case 4 then return "4"
-        case 5 then return "5"
-        case 6 then return "6"
-        case 7 then return "7"
-        case 8 then return "8"
-        case 9 then return "9"
-        case 10 then return "a"
-        case 11 then return "b"
-        case 12 then return "c"
-        case 13 then return "d"
-        case 14 then return "e"
-        default then return "f"
-    }
+    return n ¶ "x"
 }
 
 fn escape_text(string text, signed quote_byte) → string {
@@ -170,7 +153,7 @@ fn escape_text(string text, signed quote_byte) → string {
 }
 
 fn is_ascii_digit(signed b) → bool {
-    return b ≽ 48 and b ≼ 57
+    return b ∈ 48 … 57
 }
 
 fn is_special_float(string text) → bool {
@@ -181,47 +164,9 @@ fn is_special_float(string text) → bool {
     return false
 }
 
-fn is_numeric_shape(list<b8> bytes) → bool {
-    let signed n ← bytes.length()
-
-    if n ≡ 0 then return false
-
-    mut signed pos ← 0
-    let signed first ↤ bytes[0] ↦ u8
-
-    if first ≡ 43 or first ≡ 45 then pos ← 1
-
-    let signed whole_start ← pos
-
-    for ∞ while pos ≺ n and is_ascii_digit((bytes[pos] ↦ u8) ↦ signed) {
-        pos ↑
-    }
-
-    if pos ≡ whole_start then return false
-
-    if pos ≺ n and (bytes[pos] ↦ u8) ↦ signed ≡ 46 {
-        pos ↑
-
-        for ∞ while pos ≺ n and is_ascii_digit((bytes[pos] ↦ u8) ↦ signed) {
-            pos ↑
-        }
-    }
-
-    if pos ≺ n and ((bytes[pos] ↦ u8) ↦ signed ≡ 101 or (bytes[pos] ↦ u8) ↦ signed ≡ 69) {
-        pos ↑
-
-        if pos ≺ n and ((bytes[pos] ↦ u8) ↦ signed ≡ 43 or (bytes[pos] ↦ u8) ↦ signed ≡ 45) then pos ↑
-
-        let signed exp_start ← pos
-
-        for ∞ while pos ≺ n and is_ascii_digit((bytes[pos] ↦ u8) ↦ signed) {
-            pos ↑
-        }
-
-        if pos ≡ exp_start then return false
-    }
-
-    return pos ≡ n
+fn is_numeric_shape(string text) → bool {
+    let regex numeric ← _ /^[+-]?[0-9]+(\.[0-9]*)?([eE][+-]?[0-9]+)?$/
+    return numeric.matches(text)
 }
 
 fn is_bare_symbol(string text) → bool {
@@ -238,7 +183,7 @@ fn is_bare_symbol(string text) → bool {
         if b ≼ 32 or b ≡ 127 or b ≡ 40 or b ≡ 41 or b ≡ 34 or b ≡ 59 or b ≡ 124 then return false
     }
 
-    if (first ≡ 43 or first ≡ 45 or first ≡ 46) and (is_numeric_shape(bytes) or is_special_float(text)) then return false
+    if (first ≡ 43 or first ≡ 45 or first ≡ 46) and (is_numeric_shape(text) or is_special_float(text)) then return false
 
     return true
 }
@@ -256,17 +201,7 @@ fn spaces(signed count) → string {
 fn write_compact(Node node) → string {
     match node {
         case List let items {
-            mut string out ← "("
-            mut signed idx ← 0
-
-            for from items let item {
-                if idx ≻ 0 then out ← out + " "
-
-                out ← out + write_compact(item)
-                idx ↑
-            }
-
-            return out + ")"
+            return "(§)"(items.map(fn (Node item) → string ∴ write_compact(item)).join(" "))
         }
         case Symbol let text {
             if is_bare_symbol(text) then return text
