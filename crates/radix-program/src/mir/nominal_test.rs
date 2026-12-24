@@ -502,3 +502,161 @@ fn standalone_test_norma_import_links_test_scope() {
         });
     }
 }
+
+const SAME_NAME_LIB_ALPHA_IR: &str = "\
++++ toml
+locale = \"en\"
++++ faber
+@ public
+class Inst {
+    let signed a
+}
+
+@ public
+union Term {
+    Jump {
+        signed target
+    },
+    Branch {
+        signed cond
+        signed then_bb
+        signed else_bb
+    }
+}
+
+@ public
+class Block {
+    let signed id
+    let list<Inst> insts
+    let Term term
+}
+
+@ public
+fn make_alpha() → Block {
+    let Inst i ← Inst { a ← 1 }
+    return Block { id ← 0, insts ← [i], term ← variant Term.Branch { cond ← 1, then_bb ← 2, else_bb ← 3 } }
+}
+";
+
+const SAME_NAME_LIB_BETA_IR: &str = "\
++++ toml
+locale = \"en\"
++++ faber
+@ public
+class Inst {
+    let signed id
+    let string label
+    let signed op
+}
+
+@ public
+union Term {
+    Jump {
+        signed edge_id
+    },
+    Branch {
+        signed cond
+        signed edge_a
+        signed edge_b
+        signed weight
+    }
+}
+
+@ public
+class Block {
+    let signed id
+    let string tag
+    let list<Inst> insts
+    let Term term
+}
+
+@ public
+fn make_beta() → Block {
+    let Inst i ← Inst { id ← 7, label ← \"beta\", op ← 9 }
+    return Block { id ← 1, tag ← \"b\", insts ← [i], term ← variant Term.Branch { cond ← 1, edge_a ← 2, edge_b ← 3, weight ← 4 } }
+}
+";
+
+fn write_same_name_dual_library_package(
+    dir: &std::path::Path,
+    main_source: &str,
+) -> std::path::PathBuf {
+    let src = dir.join("src");
+    let library = dir.join("libhome").join("prov");
+    fs::create_dir_all(&src).expect("create package src");
+    fs::create_dir_all(library.join("src/alpha")).expect("create alpha lib src");
+    fs::create_dir_all(library.join("src/beta")).expect("create beta lib src");
+    fs::write(
+        dir.join("faber.toml"),
+        r#"
+[package]
+name = "fhir-nominal-same-name-dual-lib"
+version = "1.0.0"
+edition = "balbus"
+
+[paths]
+source = "src"
+entry = "main.fab"
+
+[build]
+kind = "bin"
+
+[dependencies]
+prov = "1.0.0"
+"#,
+    )
+    .expect("write faber.toml");
+    let library_display = library.display();
+    let lock = format!(
+        "[[package]]\nname = \"prov\"\nversion = \"1.0.0\"\nsource = \"path:{library_display}\"\npackage_root = \"{library_display}\"\nkind = \"source\"\ntarget_language = \"\"\ntarget_triple = \"\"\ntarget_manifest = \"\"\ninterface_root = \"{library_display}/src\"\nartifact = \"\"\ncrate = \"\"\nrustc = \"\"\n"
+    );
+    fs::write(dir.join("faber.lock"), lock).expect("write faber.lock");
+    fs::write(library.join("src/alpha/ir.fab"), SAME_NAME_LIB_ALPHA_IR).expect("write alpha/ir");
+    fs::write(library.join("src/beta/ir.fab"), SAME_NAME_LIB_BETA_IR).expect("write beta/ir");
+    fs::write(
+        src.join("use_alpha.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\nimport from \"prov:alpha/ir\"\n\n@ public\nfn run_alpha() → signed {\n    let ir.Block b ← ir.make_alpha()\n    return b.insts[0].a\n}\n",
+    )
+    .expect("write use_alpha.fab");
+    fs::write(
+        src.join("use_beta.fab"),
+        "+++ toml\nlocale = \"en\"\n+++ faber\nimport from \"prov:beta/ir\"\n\n@ public\nfn run_beta() → signed {\n    let ir.Block b ← ir.make_beta()\n    return b.insts[0].op\n}\n",
+    )
+    .expect("write use_beta.fab");
+    fs::write(src.join("main.fab"), main_source).expect("write main.fab");
+    src.join("main.fab")
+}
+
+#[test]
+fn distinct_library_modules_with_same_named_nominals_stay_separate_transitively() {
+    let dir = crate::test_support::test_temp_dir("same-name-dual-lib-transitive");
+    let entry = write_same_name_dual_library_package(
+        dir.as_ref(),
+        "+++ toml\nlocale = \"en\"\n+++ faber\nimport from \"./use_alpha\"\nimport from \"./use_beta\"\n\nmain {\n    let signed total ← use_alpha.run_alpha() + use_beta.run_beta()\n    let _ ? ← total\n}\n",
+    );
+    let config = Config::default().with_library_home(dir.join("libhome"));
+    with_interpreted_lowered_package_mir(
+        &config,
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |_| {},
+    )
+    .expect("distinct library modules exporting same-named nominals must not collide transitively");
+}
+
+#[test]
+fn entry_importing_one_library_module_does_not_absorb_same_named_nominals_from_another() {
+    let dir = crate::test_support::test_temp_dir("same-name-dual-lib-entry-import");
+    let entry = write_same_name_dual_library_package(
+        dir.as_ref(),
+        "+++ toml\nlocale = \"en\"\n+++ faber\nimport from \"prov:beta/ir\"\nimport from \"./use_alpha\"\n\nmain {\n    let ir.Inst i ← ir.Inst { id ← 1, label ← \"main\", op ← 2 }\n    let ir.Block b ← ir.Block { id ← 0, tag ← \"m\", insts ← [i], term ← variant ir.Term.Branch { cond ← 1, edge_a ← 2, edge_b ← 3, weight ← 4 } }\n    let signed total ← use_alpha.run_alpha() + b.insts[0].op\n    let _ ? ← total\n}\n",
+    );
+    let config = Config::default().with_library_home(dir.join("libhome"));
+    with_interpreted_lowered_package_mir(
+        &config,
+        &entry,
+        &crate::test_support::test_mir_seams(),
+        |_| {},
+    )
+    .expect("entry fallback must not unify nominals across distinct library module identities");
+}

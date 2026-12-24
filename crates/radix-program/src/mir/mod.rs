@@ -55,6 +55,7 @@ pub use lower::take_mir_section_cache_hits;
 /// Source-backed artifact metadata, trusted output paths, and filesystem writes.
 pub(crate) mod manifest;
 mod native_cli;
+mod nominal_remap;
 #[cfg(feature = "mir-clif")]
 /// Linked scratch-function execution for deferred imported compile-time initializers.
 pub(crate) mod praefixum_link;

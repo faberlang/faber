@@ -1,4 +1,5 @@
 use super::*;
+use crate::mir::cli_plan::SharedNominalKey;
 
 /// Sorted definition identities this unit contributes a signature for but no body.
 ///
@@ -342,11 +343,11 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
 
     let mut pending = Vec::new();
     let mut extra_validation = RemappedValidation::default();
-    let mut shared_nominals: HashMap<(InterfaceNominalKind, String), TypeId> = HashMap::new();
+    let mut shared_nominals: HashMap<SharedNominalKey, TypeId> = HashMap::new();
     // Variants of an enum only the shared-nominal fallback knows have no resolver children;
-    // one destination per `(enum, variant)` spelling keeps every unit's copies identical.
-    let mut shared_variants: HashMap<((InterfaceNominalKind, String), String), DefId> =
-        HashMap::new();
+    // one destination per `(home_identity, enum, variant)` keeps every unit's copies identical
+    // without colliding across distinct modules.
+    let mut shared_variants: HashMap<(SharedNominalKey, String), DefId> = HashMap::new();
     // Imported-device routes join synthetic template sources:
     // seeded from the linker's library join, extended by each lowered unit's
     // module-owned route map.
@@ -598,6 +599,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
             &unit.analysis.types,
             &unit.analysis.interner,
             &unit.analysis.resolver,
+            unit.file_interface.identity.as_ref(),
             &source_declared,
             &source_exports,
         );
@@ -967,6 +969,7 @@ pub(in crate::mir) fn lower_package_units_with_host_mir_cache<'a>(
                     &analysis.types,
                     &analysis.interner,
                     &analysis.resolver,
+                    source_identity.as_ref(),
                     &declared_nominal_defs(&analysis.hir),
                     &source_exports,
                 );
