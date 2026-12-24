@@ -301,3 +301,85 @@ fn compute(f32 input) → f32 {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn encoding_reuses_prefixes_and_preserves_boundary_deltas() {
+    use crate::semantic_tokens::SemanticToken;
+    use crate::source::{TextSpan, UTF16_VISITS};
+
+    fn run(n: usize) -> (usize, usize) {
+        let source = format!("{}\r\n😀z\rfinish\n", "a😀 ".repeat(n));
+        let index = LineIndex::new(&source);
+        let mut tokens: Vec<_> = (0..n)
+            .map(|i| SemanticToken {
+                span: TextSpan {
+                    start: i * 6,
+                    end: i * 6 + 5,
+                },
+                token_type: SemanticTokenType::Variable,
+                modifiers: SemanticTokenModifiers::READONLY,
+            })
+            .collect();
+        let end = n * 6;
+        for (start, finish) in [
+            (end, end + 1),
+            (end + 1, end + 2),
+            (end + 2, end + 6),
+            (end + 3, end + 7),
+            (end + 7, usize::MAX),
+            (0, 5),
+            (4, 2),
+            (usize::MAX, usize::MAX),
+        ] {
+            tokens.push(SemanticToken {
+                span: TextSpan { start, end: finish },
+                token_type: SemanticTokenType::Keyword,
+                modifiers: SemanticTokenModifiers::NONE,
+            });
+        }
+        let mut expected = Vec::new();
+        let (mut prev_line, mut prev_start) = (0u32, 0u32);
+        let mut baseline_visits = 0;
+        for token in &tokens {
+            let start = index.utf16_position_at_byte(token.span.start);
+            let end = index.utf16_position_at_byte(token.span.end);
+            // The old implementation visits each scalar in both line prefixes.
+            for offset in [token.span.start, token.span.end] {
+                let pos = index.utf16_position_at_byte(offset);
+                let line_start = index.line_start_byte(pos.line as usize).unwrap();
+                let text = index.line_text(pos.line as usize).unwrap();
+                let mut effective = offset.min(source.len());
+                while !source.is_char_boundary(effective) {
+                    effective -= 1;
+                }
+                effective = effective.min(line_start + text.len());
+                baseline_visits += source[line_start..effective].chars().count();
+            }
+            if start.line != end.line || end.character <= start.character {
+                continue;
+            }
+            let delta_line = start.line.saturating_sub(prev_line);
+            expected.extend([
+                delta_line,
+                if delta_line == 0 {
+                    start.character.saturating_sub(prev_start)
+                } else {
+                    start.character
+                },
+                end.character - start.character,
+                token.token_type.index(),
+                token.modifiers.bits(),
+            ]);
+            (prev_line, prev_start) = (start.line, start.character);
+        }
+        UTF16_VISITS.with(|count| count.set(0));
+        assert_eq!(encode_lsp_semantic_tokens(&index, &tokens), expected);
+        let visits = UTF16_VISITS.with(|count| count.get());
+        (visits, baseline_visits)
+    }
+    let (small, old_small) = run(256);
+    let (large, old_large) = run(512);
+    assert!(large <= small * 2 + 20, "{small} -> {large}");
+    assert!(old_large > old_small * 3, "{old_small} -> {old_large}");
+    assert!(large * 20 < old_large);
+}
