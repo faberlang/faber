@@ -708,6 +708,20 @@ fn region_span(FramePlan plan, FrameSlotKind kind, bool include_record) → sign
     return high - low
 }
 
+fn check_region_metadata(signed func_id, FramePlan plan, ir.Origin orig, mut list<FrameError> errors) → void {
+    if plan.saved_regs_bytes ≢ region_span(plan, FrameSlotKind.CalleeSaved, true) {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "saved registers metadata disagrees with slot region")
+    }
+
+    if plan.locals_bytes ≢ region_span(plan, FrameSlotKind.LocalStorage, false) {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "local storage metadata disagrees with slot region")
+    }
+
+    if plan.spills_bytes ≢ region_span(plan, FrameSlotKind.Spill, false) {
+        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "spill metadata disagrees with slot region")
+    }
+}
+
 fn check_structural_regions(signed func_id, FramePlan plan, reg_plan.RegPlan rp, profile.TargetProfile p, ir.Origin orig, mut list<FrameError> errors) → void {
     mut signed out_cov ← 0
     mut signed cs_cov ← 0
@@ -735,17 +749,7 @@ fn check_structural_regions(signed func_id, FramePlan plan, reg_plan.RegPlan rp,
         emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "frame record region covers §{got} bytes, expected at least §{want}"(got: record_cov, want: need_record))
     }
 
-    if plan.saved_regs_bytes ≢ region_span(plan, FrameSlotKind.CalleeSaved, true) {
-        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "saved registers metadata disagrees with slot region")
-    }
-
-    if plan.locals_bytes ≢ region_span(plan, FrameSlotKind.LocalStorage, false) {
-        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "local storage metadata disagrees with slot region")
-    }
-
-    if plan.spills_bytes ≢ region_span(plan, FrameSlotKind.Spill, false) {
-        emit(mut errors, FrameErrorKind.OutOfFrameSlot, func_id, -1, orig, "spill metadata disagrees with slot region")
-    }
+    check_region_metadata(func_id, plan, orig, mut errors)
 
     let signed need_cs ← callee_saved_bytes(p, rp.callee_saved_used.length())
 

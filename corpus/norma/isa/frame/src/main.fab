@@ -479,6 +479,27 @@ describe "norma:isa/frame" {
         }
     }
 
+    test "structural metadata mismatches retain diagnostic order" {
+        let ir.Func f ← make_test_func(202)
+        let profile.TargetProfile p ← profile.aarch64_apple_darwin()
+
+        do {
+            let validate.VerifiedFunc vf ← validate.verify_func_proof(f)
+            let reg_plan.RegPlan rp ← reg_plan.plan_func_regs(vf, p, 1, reg_plan.AllocMode.Optimized)
+            let frame.FramePlan fp ← frame.build_frame_plan(f, rp, null, 0, p, 1)
+            assert frame.verify_frame_plan(fp, f, rp, null, p, 1).is_empty()
+            let frame.FramePlan bad ← frame.FramePlan { saved_regs_bytes ← fp.saved_regs_bytes + 1, locals_bytes ← fp.locals_bytes + 1, spills_bytes ← fp.spills_bytes + 1 } from fp
+            let list<frame.FrameError> errs ← frame.verify_frame_plan(bad, f, rp, null, p, 1)
+            assert errs.length() ≡ 3
+            assert errs[0].message ≡ "saved registers metadata disagrees with slot region"
+            assert errs[1].message ≡ "local storage metadata disagrees with slot region"
+            assert errs[2].message ≡ "spill metadata disagrees with slot region"
+        }
+        catch err {
+            assert false
+        }
+    }
+
     test "wasm32 stack profile is forbidden for frame planning" {
         let ir.Func f ← make_test_func(200)
 
