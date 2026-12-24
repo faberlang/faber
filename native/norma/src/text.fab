@@ -418,22 +418,19 @@ fn split_n(string s, string separator, signed limit) → list<string> {
     mut list<string> out ← []
 
     if sep_len ≡ 0 {
-        mut list<string> rest ← []
-
-        for from s let c {
-            rest.append(c ↦ string)
-        }
-
         out.append("")
         mut signed cuts ← 1
+        mut signed start ← 0
 
-        for ∞ while rest.length() ≻ 0 and cuts ≺ limit - 1 {
-            let string ∪ none head ← rest.remove_first()
-            out.append(head ⁇ "")
+        for from s let c {
+            if cuts ≽ limit - 1 then break
+
+            out.append(c ↦ string)
             cuts ↑
+            start ↑
         }
 
-        out.append(rest.join(""))
+        out.append(s.slice(start, s.length()) ⊥ "")
         return out
     }
 
