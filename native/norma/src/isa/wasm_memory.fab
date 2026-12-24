@@ -1,0 +1,786 @@
++++ toml
+locale = "en"
+
++++ latex explain
+\subsection*{Overview}
+\texttt{norma:isa/wasm\_memory} defines and independently verifies wasm32
+linear-memory layouts, 64-to-32 address-narrowing discipline, static data
+segments, and shadow-stack frames at the ISA boundary without altering
+canonical LIR layout. Every diagnostic retains its originating
+\texttt{ir.Origin} formatted via \texttt{ir.format\_origin}.
+
+\subsection*{Address Classes and Narrowing Rules}
+\begin{itemize}
+  \item \textbf{Linear vs.\ opaque addresses:} \texttt{AddrClass.LinearAddr32}
+        denotes a 32-bit byte address in $[0, 2^{32})$ inside wasm32 linear
+        memory; \texttt{AddrClass.OpaqueHandle64} denotes a full-width 64-bit
+        handle whose upper bits may carry non-address tags.
+  \item \textbf{Fail-closed narrowing:} \texttt{check\_address\_narrowing}
+        admits only \texttt{LinearAddr32} paired with \texttt{Direct32} or
+        \texttt{RangeChecked} whose value satisfies
+        $0 \le \text{raw\_addr} < \text{mem\_limit} \le 2^{32}$. Any
+        \texttt{OpaqueHandle64}, \texttt{OpaqueRefused}, negative value, or
+        value with nonzero high 32 bits fails closed with
+        \texttt{OpaqueHandleNarrowing}; \texttt{Unchecked} fails closed with
+        \texttt{UncheckedNarrowing}; values at or past \texttt{mem\_limit} fail
+        with \texttt{SpanOverflow}.
+\end{itemize}
+
+\subsection*{Memory Layout, Segments, Shadow Stack, and Verification}
+\begin{itemize}
+  \item \textbf{Page constants:} \texttt{WASM\_PAGE\_BYTES = 65536} and
+        \texttt{WASM32\_MAX\_BYTES = 4294967296} (at most 65,536 pages).
+  \item \textbf{Region geometry:} \texttt{verify\_wasm\_memory\_plan} checks
+        null-guard $[0, \text{null\_guard\_bytes})$, static data
+        $[\text{data\_base}, \text{data\_limit})$, and shadow stack
+        $[\text{shadow\_stack\_base}, \text{shadow\_stack\_base} + \text{shadow\_stack\_size})$
+        for overflow-safe containment inside \texttt{initial\_pages * 65536},
+        pairwise disjointness, and ABI alignment to \texttt{profile.stack\_align}.
+  \item \textbf{Data segments and shadow-stack frames:} segments must have
+        unique non-negative IDs, valid origins, positive sizes, power-of-two
+        alignment (via \texttt{profile.is\_power\_of\_two}), aligned offsets,
+        containment inside the data region, and pairwise disjoint spans
+        (checked via \texttt{sort via asc} sweep). Each \texttt{ShadowFramePlan}
+        checks revision binding, frame size/alignment against the shadow stack
+        and profile ABI, per-slot alignment/bounds/disjointness, and optional
+        cross-checks against \texttt{storage.StoragePlan.slots}.
+  \item \textbf{Accesses and storage integration:} every
+        \texttt{WasmMemAccess} checks ID uniqueness, origin, valid width
+        $\{1, 2, 4, 8, 16\}$, power-of-two alignment, narrowing safety,
+        overflow-safe effective span bounds (including \texttt{0xffff\_ffff}
+        boundary overflow), effective-address alignment, null-guard collision,
+        and readonly data-segment store refusal. When a
+        \texttt{storage.StoragePlan} is attached,
+        \texttt{storage.verify\_storage\_plan} runs directly and wraps errors
+        as \texttt{StorageViolation}, and linked \texttt{storage\_access\_id}
+        entries are cross-checked.
+  \item \textbf{Fail-closed proof wrapper:}
+        \texttt{verify\_wasm\_memory\_plan\_proof} returns
+        \texttt{VerifiedWasmMemoryPlan} only on an empty error list, bound to
+        graph revision, profile revision, target ID, and verified memory byte
+        limits, checked with \texttt{is\_verified\_wasm\_memory\_plan\_current}.
+\end{itemize}
+
+\subsection*{Known Gaps and Scope Limits}
+\begin{itemize}
+  \item \textbf{Logical layout check only:} validates wasm32 linear-memory
+        plans prior to binary emission without emitting wasm bytes, data
+        section payloads, or \texttt{global.get}/\texttt{global.set} sequences.
+  \item \textbf{Single-function proof binding:}
+        \texttt{verify\_wasm\_memory\_plan} verifies one function's
+        \texttt{stack\_validate.VerifiedFuncStackPlan} and shadow-stack frame
+        revision against \texttt{ir.Func}; module-wide multi-frame planning
+        passes call it per function.
+  \item \textbf{Sampled dynamic bases:} dynamic pointer values are represented
+        by \texttt{sample\_addr} plus static \texttt{offset\_bytes}; runtime
+        wasm bounds traps remain mandatory for arbitrary computed addresses.
+\end{itemize}
+
++++ faber
+# Wasm32 linear-memory, 64-to-32 narrowing, data-segment, and shadow-stack
+# frame verifier at the virtual ISA boundary.
+#
+# Public import: import from "norma:isa/wasm_memory"
+# Depends on: norma:isa/{ir,profile,stack_validate,storage}
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/stack_validate"
+import from "norma:isa/storage"
+
+@ public
+const signed WASM_PAGE_BYTES = 65536
+
+@ public
+const signed WASM32_MAX_BYTES = 4294967296
+
+const signed MAX_WASM32_PAGES = 65536
+
+@ public
+enum AddrClass {
+    LinearAddr32,
+    OpaqueHandle64
+}
+
+@ public
+enum NarrowCheck {
+    Direct32,
+    RangeChecked,
+    Unchecked,
+    OpaqueRefused
+}
+
+@ public
+enum WasmMemErrorKind {
+    NonStackProfile,
+    InvalidProfile,
+    StaleRevision,
+    UncheckedNarrowing,
+    OpaqueHandleNarrowing,
+    RegionOverlap,
+    InvalidAlignment,
+    MisalignedAccess,
+    SpanOverflow,
+    StorageViolation,
+    InvalidConfig,
+    DuplicateId,
+    MissingOrigin
+}
+
+@ public
+class WasmMemError {
+    let WasmMemErrorKind kind
+    let signed func_id
+    let signed ref_id
+    let ir.Origin origin
+    let string message
+}
+
+@ public
+class WasmMemoryConfig {
+    let signed initial_pages
+    let signed max_pages
+    let signed null_guard_bytes
+    let signed data_base
+    let signed data_limit
+    let signed shadow_stack_base
+    let signed shadow_stack_size
+    let signed stack_pointer_global
+}
+
+@ public
+class WasmDataSegment {
+    let signed id
+    let string symbol
+    let signed offset_bytes
+    let signed size_bytes
+    let signed align_bytes
+    let bool readonly
+    let ir.Origin origin
+}
+
+@ public
+class ShadowFrameSlot {
+    let signed slot_id
+    let signed offset_bytes
+    let signed size_bytes
+    let signed align_bytes
+    let ir.Origin origin
+}
+
+@ public
+class ShadowFramePlan {
+    let signed func_id
+    let signed func_revision
+    let signed frame_bytes
+    let signed frame_align
+    let list<ShadowFrameSlot> slots
+}
+
+@ public
+class WasmMemAccess {
+    let signed id
+    let signed ∪ none storage_access_id
+    let AddrClass addr_class
+    let NarrowCheck narrow_check
+    let signed sample_addr
+    let signed offset_bytes
+    let signed width_bytes
+    let signed align_bytes
+    let bool is_store
+    let ir.Origin origin
+}
+
+@ public
+class WasmMemoryPlan {
+    let string module_name
+    let signed graph_revision
+    let signed profile_revision
+    let string target_id
+    let WasmMemoryConfig config
+    let list<WasmDataSegment> data_segments
+    let list<ShadowFramePlan> shadow_frames
+    let list<WasmMemAccess> accesses
+    let storage.StoragePlan ∪ none storage_plan
+}
+
+@ public
+class VerifiedWasmMemoryPlan {
+    let WasmMemoryPlan plan
+    let signed verified_graph_revision
+    let signed verified_profile_revision
+    let string verified_target_id
+    let signed verified_initial_bytes
+    let signed verified_max_bytes
+}
+
+@ public
+fn addr_class_name(AddrClass cls) → string {
+    match cls {
+        case AddrClass.LinearAddr32 then return "linear-addr-32"
+        case AddrClass.OpaqueHandle64 then return "opaque-handle-64"
+    }
+}
+
+@ public
+fn narrow_check_name(NarrowCheck chk) → string {
+    match chk {
+        case NarrowCheck.Direct32 then return "direct-32"
+        case NarrowCheck.RangeChecked then return "range-checked"
+        case NarrowCheck.Unchecked then return "unchecked"
+        case NarrowCheck.OpaqueRefused then return "opaque-refused"
+    }
+}
+
+@ public
+fn error_kind_name(WasmMemErrorKind kind) → string {
+    match kind {
+        case WasmMemErrorKind.NonStackProfile then return "non-stack-profile"
+        case WasmMemErrorKind.InvalidProfile then return "invalid-profile"
+        case WasmMemErrorKind.StaleRevision then return "stale-revision"
+        case WasmMemErrorKind.UncheckedNarrowing then return "unchecked-narrowing"
+        case WasmMemErrorKind.OpaqueHandleNarrowing then return "opaque-handle-narrowing"
+        case WasmMemErrorKind.RegionOverlap then return "region-overlap"
+        case WasmMemErrorKind.InvalidAlignment then return "invalid-alignment"
+        case WasmMemErrorKind.MisalignedAccess then return "misaligned-access"
+        case WasmMemErrorKind.SpanOverflow then return "span-overflow"
+        case WasmMemErrorKind.StorageViolation then return "storage-violation"
+        case WasmMemErrorKind.InvalidConfig then return "invalid-config"
+        case WasmMemErrorKind.DuplicateId then return "duplicate-id"
+        case WasmMemErrorKind.MissingOrigin then return "missing-origin"
+    }
+}
+
+@ public
+fn format_error(WasmMemError err) → string {
+    return "wasm memory error [§{kind}] fn§{func} ref§{ref} origin(§{orig}): §{msg}"(kind: error_kind_name(err.kind), func: err.func_id, ref: err.ref_id, orig: ir.format_origin(err.origin), msg: err.message)
+}
+
+fn make_error(WasmMemErrorKind kind, signed func_id, signed ref_id, ir.Origin orig, string message) → WasmMemError {
+    return WasmMemError { kind ← kind, func_id ← func_id, ref_id ← ref_id, origin ← orig, message ← message }
+}
+
+fn emit(mut list<WasmMemError> errors, WasmMemErrorKind kind, signed func_id, signed ref_id, ir.Origin orig, string message) → void {
+    errors.append(make_error(kind, func_id, ref_id, orig, message))
+}
+
+fn has_valid_origin(ir.Origin orig) → bool {
+    return orig.lir_func ≽ 0 and orig.derived_step ≽ 0
+}
+
+fn is_valid_width(signed w) → bool {
+    return w ∈ [1, 2, 4, 8, 16]
+}
+
+fn has_high_bits(signed raw_addr) → bool {
+    return raw_addr ≺ 0 or raw_addr ≽ WASM32_MAX_BYTES
+}
+
+fn span_fits(signed base, signed size, signed limit) → bool {
+    if base ≺ 0 or size ≺ 0 or limit ≺ 0 {
+        return false
+    }
+
+    if base ≻ limit then return false
+
+    return size ≼ limit - base
+}
+
+fn spans_overlap(signed a_start, signed a_end, signed b_start, signed b_end) → bool {
+    return a_start ≺ a_end and b_start ≺ b_end and a_start ≺ b_end and b_start ≺ a_end
+}
+
+fn safe_init_bytes(WasmMemoryConfig cfg) → signed {
+    if cfg.initial_pages ≺ 0 or cfg.initial_pages ≻ MAX_WASM32_PAGES {
+        return -1
+    }
+
+    return cfg.initial_pages * WASM_PAGE_BYTES
+}
+
+@ public
+fn check_address_narrowing(signed raw_addr, AddrClass cls, NarrowCheck check, signed mem_limit, ir.Origin orig) → WasmMemError ∪ none {
+    if cls ≡ AddrClass.OpaqueHandle64 then return make_error(WasmMemErrorKind.OpaqueHandleNarrowing, orig.lir_func, -1, orig, "opaque 64-bit handle §{addr} cannot be narrowed to wasm32 linear address (check=§{chk})"(addr: raw_addr, chk: narrow_check_name(check)))
+
+    if check ≡ NarrowCheck.OpaqueRefused then return make_error(WasmMemErrorKind.OpaqueHandleNarrowing, orig.lir_func, -1, orig, "address §{addr} refused as opaque handle"(addr: raw_addr))
+
+    if check ≡ NarrowCheck.Unchecked then return make_error(WasmMemErrorKind.UncheckedNarrowing, orig.lir_func, -1, orig, "unchecked narrowing of address §{addr} to wasm32 linear memory"(addr: raw_addr))
+
+    if has_high_bits(raw_addr) then return make_error(WasmMemErrorKind.OpaqueHandleNarrowing, orig.lir_func, -1, orig, "address §{addr} has nonzero high 32 bits and cannot narrow to wasm32 linear memory"(addr: raw_addr))
+
+    if mem_limit ≺ 0 or mem_limit ≻ WASM32_MAX_BYTES or raw_addr ≽ mem_limit {
+        return make_error(WasmMemErrorKind.SpanOverflow, orig.lir_func, -1, orig, "address §{addr} exceeds wasm32 memory limit §{limit}"(addr: raw_addr, limit: mem_limit))
+    }
+
+    return null
+}
+
+@ public
+fn is_wasm_memory_plan_current(WasmMemoryPlan plan, stack_validate.VerifiedFuncStackPlan vfsp, ir.Func func, profile.TargetProfile p, signed profile_revision) → bool {
+    if plan.graph_revision ≢ func.revision or plan.profile_revision ≢ profile_revision or plan.target_id ≢ p.id {
+        return false
+    }
+
+    return stack_validate.is_verified_func_plan_current(vfsp, func, p, profile_revision)
+}
+
+@ public
+fn is_verified_wasm_memory_plan_current(VerifiedWasmMemoryPlan proof, stack_validate.VerifiedFuncStackPlan vfsp, ir.Func func, profile.TargetProfile p, signed profile_revision) → bool {
+    if proof.verified_graph_revision ≢ func.revision or proof.verified_profile_revision ≢ profile_revision or proof.verified_target_id ≢ p.id {
+        return false
+    }
+
+    return is_wasm_memory_plan_current(proof.plan, vfsp, func, p, profile_revision)
+}
+
+fn check_profile_and_revision(WasmMemoryPlan plan, stack_validate.VerifiedFuncStackPlan vfsp, ir.Func func, profile.TargetProfile p, signed profile_revision, mut list<WasmMemError> errors) → void {
+    let ir.Origin orig ← ir.origin(func.id, func.entry_block, -1, 0)
+
+    for from profile.validate_profile(p) let pe {
+        emit(mut errors, WasmMemErrorKind.InvalidProfile, func.id, -1, orig, profile.format_profile_error(pe))
+    }
+
+    if ¬ profile.is_stack(p) or p.ptr_bytes ≢ 4 {
+        emit(mut errors, WasmMemErrorKind.NonStackProfile, func.id, -1, orig, "wasm32 memory plan requires 4-byte stack profile, got `§{id}` (model=§{model}, ptr_bytes=§{ptr})"(id: p.id, model: profile.exec_model_name(p.exec_model), ptr: p.ptr_bytes))
+    }
+
+    if ¬ is_wasm_memory_plan_current(plan, vfsp, func, p, profile_revision) {
+        emit(mut errors, WasmMemErrorKind.StaleRevision, func.id, plan.graph_revision, orig, "wasm memory plan (graph_rev=§{pg} prof_rev=§{pp} target=`§{pt}`) does not match (graph_rev=§{cg} prof_rev=§{cp} target=`§{ct}`)"(pg: plan.graph_revision, pp: plan.profile_revision, pt: plan.target_id, cg: func.revision, cp: profile_revision, ct: p.id))
+    }
+
+    if plan.module_name.is_empty() {
+        emit(mut errors, WasmMemErrorKind.InvalidConfig, func.id, -1, orig, "wasm memory plan module_name cannot be empty")
+    }
+}
+
+fn check_config_pages(signed func_id, WasmMemoryConfig cfg, ir.Origin orig, mut list<WasmMemError> errors) → signed {
+    if cfg.initial_pages ≺ 0 or cfg.max_pages ≺ cfg.initial_pages {
+        emit(mut errors, WasmMemErrorKind.InvalidConfig, func_id, -1, orig, "invalid page counts: initial=§{init} max=§{max}"(init: cfg.initial_pages, max: cfg.max_pages))
+    }
+
+    if cfg.initial_pages ≻ MAX_WASM32_PAGES or cfg.max_pages ≻ MAX_WASM32_PAGES {
+        emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, -1, orig, "page count exceeds wasm32 limit §{max}: initial=§{init} max_pages=§{mp}"(max: MAX_WASM32_PAGES, init: cfg.initial_pages, mp: cfg.max_pages))
+    }
+
+    if cfg.stack_pointer_global ≺ 0 {
+        emit(mut errors, WasmMemErrorKind.InvalidConfig, func_id, cfg.stack_pointer_global, orig, "negative stack_pointer_global index §"(cfg.stack_pointer_global))
+    }
+
+    return safe_init_bytes(cfg)
+}
+
+fn check_config_overlaps(signed func_id, WasmMemoryConfig cfg, signed shadow_end, ir.Origin orig, mut list<WasmMemError> errors) → void {
+    if spans_overlap(0, cfg.null_guard_bytes, cfg.data_base, cfg.data_limit) {
+        emit(mut errors, WasmMemErrorKind.RegionOverlap, func_id, -1, orig, "data region [§{db}..§{dl}) overlaps null guard [0..§{ng})"(db: cfg.data_base, dl: cfg.data_limit, ng: cfg.null_guard_bytes))
+    }
+
+    if spans_overlap(0, cfg.null_guard_bytes, cfg.shadow_stack_base, shadow_end) {
+        emit(mut errors, WasmMemErrorKind.RegionOverlap, func_id, -1, orig, "shadow stack [§{sb}..§{se}) overlaps null guard [0..§{ng})"(sb: cfg.shadow_stack_base, se: shadow_end, ng: cfg.null_guard_bytes))
+    }
+
+    if spans_overlap(cfg.data_base, cfg.data_limit, cfg.shadow_stack_base, shadow_end) {
+        emit(mut errors, WasmMemErrorKind.RegionOverlap, func_id, -1, orig, "data region [§{db}..§{dl}) overlaps shadow stack [§{sb}..§{se})"(db: cfg.data_base, dl: cfg.data_limit, sb: cfg.shadow_stack_base, se: shadow_end))
+    }
+}
+
+fn check_config_regions(signed func_id, WasmMemoryConfig cfg, signed init_bytes, profile.TargetProfile p, ir.Origin orig, mut list<WasmMemError> errors) → void {
+    if init_bytes ≺ 0 then return
+
+    if cfg.null_guard_bytes ≺ 0 or cfg.null_guard_bytes ≻ init_bytes {
+        emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, -1, orig, "null guard §{ng} exceeds initial memory §{mem}"(ng: cfg.null_guard_bytes, mem: init_bytes))
+    }
+
+    if cfg.data_base ≺ 0 or cfg.data_limit ≺ cfg.data_base or cfg.data_limit ≻ init_bytes {
+        emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, -1, orig, "data region [§{db}..§{dl}) out of initial memory [0..§{mem})"(db: cfg.data_base, dl: cfg.data_limit, mem: init_bytes))
+    }
+
+    let bool shadow_ok ← span_fits(cfg.shadow_stack_base, cfg.shadow_stack_size, init_bytes)
+
+    if ¬ shadow_ok {
+        emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, -1, orig, "shadow stack base=§{sb} size=§{ss} exceeds initial memory §{mem}"(sb: cfg.shadow_stack_base, ss: cfg.shadow_stack_size, mem: init_bytes))
+    }
+
+    if profile.is_power_of_two(p.stack_align) and cfg.shadow_stack_base ≽ 0 and cfg.shadow_stack_size ≽ 0 {
+        if cfg.shadow_stack_base % p.stack_align ≢ 0 or cfg.shadow_stack_size % p.stack_align ≢ 0 {
+            emit(mut errors, WasmMemErrorKind.InvalidAlignment, func_id, -1, orig, "shadow stack base=§{sb} size=§{ss} must align to profile stack_align §{al}"(sb: cfg.shadow_stack_base, ss: cfg.shadow_stack_size, al: p.stack_align))
+        }
+    }
+
+    if shadow_ok {
+        check_config_overlaps(func_id, cfg, cfg.shadow_stack_base + cfg.shadow_stack_size, orig, mut errors)
+    }
+}
+
+fn check_segment_bounds(signed func_id, WasmDataSegment seg, WasmMemoryConfig cfg, signed init_bytes, mut list<WasmMemError> errors) → bool {
+    if seg.size_bytes ≼ 0 {
+        emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, seg.id, seg.origin, "data segment `§{sym}` size must be positive, got §{sz}"(sym: seg.symbol, sz: seg.size_bytes))
+        return false
+    }
+
+    if init_bytes ≺ 0 or ¬ span_fits(seg.offset_bytes, seg.size_bytes, init_bytes) {
+        emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, seg.id, seg.origin, "data segment `§{sym}` [§{off}+§{sz}] exceeds initial memory §{mem}"(sym: seg.symbol, off: seg.offset_bytes, sz: seg.size_bytes, mem: init_bytes))
+        return false
+    }
+
+    let signed seg_end ← seg.offset_bytes + seg.size_bytes
+
+    if spans_overlap(seg.offset_bytes, seg_end, 0, cfg.null_guard_bytes) {
+        emit(mut errors, WasmMemErrorKind.RegionOverlap, func_id, seg.id, seg.origin, "data segment `§{sym}` overlaps null guard [0..§{ng})"(sym: seg.symbol, ng: cfg.null_guard_bytes))
+    }
+
+    if span_fits(cfg.shadow_stack_base, cfg.shadow_stack_size, init_bytes) and spans_overlap(seg.offset_bytes, seg_end, cfg.shadow_stack_base, cfg.shadow_stack_base + cfg.shadow_stack_size) {
+        emit(mut errors, WasmMemErrorKind.RegionOverlap, func_id, seg.id, seg.origin, "data segment `§{sym}` overlaps shadow stack"(sym: seg.symbol))
+    }
+
+    if cfg.data_base ≽ 0 and cfg.data_limit ≽ cfg.data_base and (seg.offset_bytes ≺ cfg.data_base or seg_end ≻ cfg.data_limit) {
+        emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, seg.id, seg.origin, "data segment `§{sym}` [§{off}..§{end}) outside data region [§{db}..§{dl})"(sym: seg.symbol, off: seg.offset_bytes, end: seg_end, db: cfg.data_base, dl: cfg.data_limit))
+    }
+
+    return true
+}
+
+fn check_segment_overlaps(signed func_id, list<WasmDataSegment> valid_segs, mut list<WasmMemError> errors) → void {
+    if valid_segs.length() ≺ 2 then return
+
+    let _ ordered ← sort via asc from valid_segs let s {
+        return tuple<signed, signed> [s.offset_bytes, s.id]
+    }
+
+    mut signed max_end ← ordered[0].offset_bytes + ordered[0].size_bytes
+    mut string max_sym ← ordered[0].symbol
+
+    for range 1 ‥ ordered.length() let i {
+        let WasmDataSegment seg ← ordered[i]
+        let signed seg_end ← seg.offset_bytes + seg.size_bytes
+
+        if seg.offset_bytes ≺ max_end {
+            emit(mut errors, WasmMemErrorKind.RegionOverlap, func_id, seg.id, seg.origin, "data segment `§{a}` overlaps data segment `§{b}`"(a: seg.symbol, b: max_sym))
+        }
+
+        if seg_end ≻ max_end {
+            max_end ← seg_end
+            max_sym ← seg.symbol
+        }
+    }
+}
+
+fn check_single_segment(signed func_id, WasmDataSegment seg, WasmMemoryConfig cfg, signed init_bytes, mut map<signed, bool> seen, mut list<WasmMemError> errors) → bool {
+    if seg.id ≺ 0 or seg.symbol.is_empty() {
+        emit(mut errors, WasmMemErrorKind.InvalidConfig, func_id, seg.id, seg.origin, "data segment requires non-negative id and non-empty symbol")
+    }
+    elif seen.has(seg.id) {
+        emit(mut errors, WasmMemErrorKind.DuplicateId, func_id, seg.id, seg.origin, "duplicate data segment id §"(seg.id))
+    }
+    else {
+        seen[seg.id] ← true
+    }
+
+    if ¬ has_valid_origin(seg.origin) {
+        emit(mut errors, WasmMemErrorKind.MissingOrigin, func_id, seg.id, seg.origin, "data segment `§` missing valid origin"(seg.symbol))
+    }
+
+    if ¬ profile.is_power_of_two(seg.align_bytes) {
+        emit(mut errors, WasmMemErrorKind.InvalidAlignment, func_id, seg.id, seg.origin, "data segment `§{sym}` alignment must be power of two, got §{al}"(sym: seg.symbol, al: seg.align_bytes))
+    }
+    elif seg.offset_bytes ≽ 0 and seg.offset_bytes % seg.align_bytes ≢ 0 {
+        emit(mut errors, WasmMemErrorKind.InvalidAlignment, func_id, seg.id, seg.origin, "data segment `§{sym}` offset §{off} misaligned to §{al}"(sym: seg.symbol, off: seg.offset_bytes, al: seg.align_bytes))
+    }
+
+    return check_segment_bounds(func_id, seg, cfg, init_bytes, mut errors)
+}
+
+fn check_data_segments(signed func_id, list<WasmDataSegment> segments, WasmMemoryConfig cfg, signed init_bytes, mut list<WasmMemError> errors) → list<WasmDataSegment> {
+    mut map<signed, bool> seen ← empty
+    mut list<WasmDataSegment> valid_segs ← empty
+
+    for from segments let seg {
+        if check_single_segment(func_id, seg, cfg, init_bytes, mut seen, mut errors) {
+            valid_segs.append(seg)
+        }
+    }
+
+    check_segment_overlaps(func_id, valid_segs, mut errors)
+    return valid_segs
+}
+
+fn index_storage_slots(storage.StoragePlan ∪ none sp) → map<signed, storage.StackSlotDecl> {
+    mut map<signed, storage.StackSlotDecl> out ← empty
+
+    if sp ⊨ none then return out
+
+    for from sp.slots let slot {
+        if ¬ out.has(slot.id) {
+            out[slot.id] ← slot
+        }
+    }
+
+    return out
+}
+
+fn index_storage_accesses(storage.StoragePlan ∪ none sp) → map<signed, storage.MemAccess> {
+    mut map<signed, storage.MemAccess> out ← empty
+
+    if sp ⊨ none then return out
+
+    for from sp.accesses let acc {
+        if ¬ out.has(acc.id) {
+            out[acc.id] ← acc
+        }
+    }
+
+    return out
+}
+
+fn check_frame_slot_storage(signed func_id, ShadowFrameSlot slot, bool has_storage, map<signed, storage.StackSlotDecl> storage_slots, mut list<WasmMemError> errors) → void {
+    if ¬ has_storage then return
+
+    let storage.StackSlotDecl ∪ none decl ← storage_slots.get(slot.slot_id)
+
+    if decl ⊨ none {
+        emit(mut errors, WasmMemErrorKind.StorageViolation, func_id, slot.slot_id, slot.origin, "shadow frame slot § references unknown storage stack slot"(slot.slot_id))
+        return
+    }
+
+    if decl.size_bytes ≢ slot.size_bytes or decl.align_bytes ≢ slot.align_bytes {
+        emit(mut errors, WasmMemErrorKind.StorageViolation, func_id, slot.slot_id, slot.origin, "shadow frame slot § size/align mismatch against storage declaration"(slot.slot_id))
+    }
+}
+
+fn check_frame_slot_overlaps(signed func_id, list<ShadowFrameSlot> valid_slots, mut list<WasmMemError> errors) → void {
+    if valid_slots.length() ≺ 2 then return
+
+    let _ ordered ← sort via asc from valid_slots let s {
+        return tuple<signed, signed> [s.offset_bytes, s.slot_id]
+    }
+
+    mut signed max_end ← ordered[0].offset_bytes + ordered[0].size_bytes
+    mut signed max_id ← ordered[0].slot_id
+
+    for range 1 ‥ ordered.length() let i {
+        let ShadowFrameSlot slot ← ordered[i]
+        let signed slot_end ← slot.offset_bytes + slot.size_bytes
+
+        if slot.offset_bytes ≺ max_end {
+            emit(mut errors, WasmMemErrorKind.RegionOverlap, func_id, slot.slot_id, slot.origin, "shadow frame slot §{a} overlaps slot §{b}"(a: slot.slot_id, b: max_id))
+        }
+
+        if slot_end ≻ max_end {
+            max_end ← slot_end
+            max_id ← slot.slot_id
+        }
+    }
+}
+
+fn check_single_frame_slot(signed func_id, ShadowFramePlan frame, ShadowFrameSlot slot, bool has_storage, map<signed, storage.StackSlotDecl> storage_slots, mut map<signed, bool> seen, mut list<WasmMemError> errors) → bool {
+    if slot.slot_id ≺ 0 {
+        emit(mut errors, WasmMemErrorKind.InvalidConfig, func_id, slot.slot_id, slot.origin, "negative shadow frame slot id §"(slot.slot_id))
+    }
+    elif seen.has(slot.slot_id) {
+        emit(mut errors, WasmMemErrorKind.DuplicateId, func_id, slot.slot_id, slot.origin, "duplicate shadow frame slot id §"(slot.slot_id))
+    }
+    else {
+        seen[slot.slot_id] ← true
+    }
+
+    if ¬ has_valid_origin(slot.origin) {
+        emit(mut errors, WasmMemErrorKind.MissingOrigin, func_id, slot.slot_id, slot.origin, "shadow frame slot § missing valid origin"(slot.slot_id))
+    }
+
+    check_frame_slot_storage(func_id, slot, has_storage, storage_slots, mut errors)
+    let bool span_ok ← slot.size_bytes ≻ 0 and span_fits(slot.offset_bytes, slot.size_bytes, frame.frame_bytes)
+
+    if ¬ span_ok {
+        emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, slot.slot_id, slot.origin, "shadow frame slot §{id} [§{off}+§{sz}] outside frame [0..§{fb})"(id: slot.slot_id, off: slot.offset_bytes, sz: slot.size_bytes, fb: frame.frame_bytes))
+    }
+
+    if ¬ profile.is_power_of_two(slot.align_bytes) {
+        emit(mut errors, WasmMemErrorKind.InvalidAlignment, func_id, slot.slot_id, slot.origin, "shadow frame slot §{id} alignment must be power of two, got §{al}"(id: slot.slot_id, al: slot.align_bytes))
+    }
+    elif slot.offset_bytes ≽ 0 and slot.offset_bytes % slot.align_bytes ≢ 0 {
+        emit(mut errors, WasmMemErrorKind.InvalidAlignment, func_id, slot.slot_id, slot.origin, "shadow frame slot §{id} offset §{off} misaligned to §{al}"(id: slot.slot_id, off: slot.offset_bytes, al: slot.align_bytes))
+    }
+
+    if profile.is_power_of_two(frame.frame_align) and profile.is_power_of_two(slot.align_bytes) and slot.align_bytes ≻ frame.frame_align {
+        emit(mut errors, WasmMemErrorKind.InvalidAlignment, func_id, slot.slot_id, slot.origin, "shadow frame slot §{id} alignment §{sa} exceeds frame alignment §{fa}"(id: slot.slot_id, sa: slot.align_bytes, fa: frame.frame_align))
+    }
+
+    return span_ok
+}
+
+fn check_frame_header(ShadowFramePlan frame, ir.Func func, WasmMemoryConfig cfg, profile.TargetProfile p, mut list<WasmMemError> errors) → void {
+    let ir.Origin orig ← ir.origin(func.id, func.entry_block, -1, 0)
+
+    if frame.func_id ≢ func.id or frame.func_revision ≢ func.revision {
+        emit(mut errors, WasmMemErrorKind.StaleRevision, func.id, frame.func_id, orig, "shadow frame (fn§{ff} rev §{fr}) does not match fn§{cf} rev §{cr}"(ff: frame.func_id, fr: frame.func_revision, cf: func.id, cr: func.revision))
+    }
+
+    if frame.frame_bytes ≺ 0 or (cfg.shadow_stack_size ≽ 0 and frame.frame_bytes ≻ cfg.shadow_stack_size) {
+        emit(mut errors, WasmMemErrorKind.SpanOverflow, func.id, frame.func_id, orig, "shadow frame size §{fb} exceeds shadow stack size §{ss}"(fb: frame.frame_bytes, ss: cfg.shadow_stack_size))
+    }
+
+    if ¬ profile.is_power_of_two(frame.frame_align) {
+        emit(mut errors, WasmMemErrorKind.InvalidAlignment, func.id, frame.func_id, orig, "shadow frame alignment must be power of two, got §"(frame.frame_align))
+    }
+    elif profile.is_power_of_two(p.stack_align) and (frame.frame_align ≺ p.stack_align or (frame.frame_bytes ≽ 0 and frame.frame_bytes % p.stack_align ≢ 0)) {
+        emit(mut errors, WasmMemErrorKind.InvalidAlignment, func.id, frame.func_id, orig, "shadow frame size=§{fb} align=§{fa} incompatible with stack_align §{sa}"(fb: frame.frame_bytes, fa: frame.frame_align, sa: p.stack_align))
+    }
+}
+
+fn check_shadow_frame(ShadowFramePlan frame, ir.Func func, WasmMemoryConfig cfg, profile.TargetProfile p, bool has_storage, map<signed, storage.StackSlotDecl> storage_slots, mut list<WasmMemError> errors) → void {
+    check_frame_header(frame, func, cfg, p, mut errors)
+    mut map<signed, bool> seen ← empty
+    mut list<ShadowFrameSlot> valid_slots ← empty
+
+    for from frame.slots let slot {
+        if check_single_frame_slot(func.id, frame, slot, has_storage, storage_slots, mut seen, mut errors) {
+            valid_slots.append(slot)
+        }
+    }
+
+    check_frame_slot_overlaps(func.id, valid_slots, mut errors)
+}
+
+fn check_storage_plan(storage.StoragePlan ∪ none sp, ir.Func func, profile.TargetProfile p, mut list<WasmMemError> errors) → void {
+    if sp ⊨ none then return
+
+    for from storage.verify_storage_plan(sp, func, p) let se {
+        emit(mut errors, WasmMemErrorKind.StorageViolation, se.func_id, se.ref_id, se.origin, storage.format_storage_error(se))
+    }
+}
+
+fn check_access_storage_link(signed func_id, WasmMemAccess acc, bool has_storage, map<signed, storage.MemAccess> storage_accesses, mut list<WasmMemError> errors) → void {
+    let signed ∪ none link_id ← acc.storage_access_id
+
+    if link_id ⊨ none then return
+
+    if ¬ has_storage {
+        emit(mut errors, WasmMemErrorKind.StorageViolation, func_id, acc.id, acc.origin, "wasm memory access links storage access § without a storage plan"(link_id))
+        return
+    }
+
+    let storage.MemAccess ∪ none s_acc ← storage_accesses.get(link_id)
+
+    if s_acc ⊨ none {
+        emit(mut errors, WasmMemErrorKind.StorageViolation, func_id, acc.id, acc.origin, "wasm memory access links unknown storage access id §"(link_id))
+        return
+    }
+
+    if s_acc.space ≡ storage.AddressSpace.OpaqueHandle and acc.addr_class ≡ AddrClass.LinearAddr32 {
+        emit(mut errors, WasmMemErrorKind.OpaqueHandleNarrowing, func_id, acc.id, acc.origin, "opaque handle storage access § cannot be lowered as LinearAddr32"(link_id))
+    }
+
+    let bool storage_is_store ← s_acc.kind ≡ storage.AccessKind.Store
+
+    if storage_is_store ≢ acc.is_store or s_acc.width_bytes ≢ acc.width_bytes or s_acc.align_bytes ≢ acc.align_bytes {
+        emit(mut errors, WasmMemErrorKind.StorageViolation, func_id, acc.id, acc.origin, "wasm memory access does not match linked storage access §"(link_id))
+    }
+}
+
+fn check_access_span(signed func_id, WasmMemAccess acc, WasmMemoryConfig cfg, signed init_bytes, list<WasmDataSegment> valid_segs, mut list<WasmMemError> errors) → void {
+    if acc.offset_bytes ≺ 0 {
+        emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, acc.id, acc.origin, "access offset cannot be negative, got §"(acc.offset_bytes))
+        return
+    }
+
+    if ¬ is_valid_width(acc.width_bytes) or init_bytes ≺ 0 {
+        return
+    }
+
+    if ¬ span_fits(acc.sample_addr, acc.offset_bytes, init_bytes) {
+        emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, acc.id, acc.origin, "access address §{addr} + offset §{off} overflows memory limit §{mem}"(addr: acc.sample_addr, off: acc.offset_bytes, mem: init_bytes))
+        return
+    }
+
+    let signed eff ← acc.sample_addr + acc.offset_bytes
+
+    if ¬ span_fits(eff, acc.width_bytes, init_bytes) {
+        emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, acc.id, acc.origin, "access [§{eff}+§{w}] exceeds wasm32 memory limit §{mem}"(eff: eff, w: acc.width_bytes, mem: init_bytes))
+        return
+    }
+
+    if profile.is_power_of_two(acc.align_bytes) and eff % acc.align_bytes ≢ 0 {
+        emit(mut errors, WasmMemErrorKind.MisalignedAccess, func_id, acc.id, acc.origin, "access effective address §{eff} is not aligned to §{al} bytes"(eff: eff, al: acc.align_bytes))
+    }
+
+    let signed eff_end ← eff + acc.width_bytes
+
+    if spans_overlap(eff, eff_end, 0, cfg.null_guard_bytes) {
+        emit(mut errors, WasmMemErrorKind.RegionOverlap, func_id, acc.id, acc.origin, "access [§{eff}..§{end}) hits null guard [0..§{ng})"(eff: eff, end: eff_end, ng: cfg.null_guard_bytes))
+    }
+
+    if acc.is_store {
+        for from valid_segs let seg {
+            if seg.readonly and spans_overlap(eff, eff_end, seg.offset_bytes, seg.offset_bytes + seg.size_bytes) {
+                emit(mut errors, WasmMemErrorKind.StorageViolation, func_id, acc.id, acc.origin, "store [§{eff}..§{end}) writes into readonly data segment `§{sym}`"(eff: eff, end: eff_end, sym: seg.symbol))
+            }
+        }
+    }
+}
+
+fn check_single_access(signed func_id, WasmMemAccess acc, WasmMemoryConfig cfg, signed init_bytes, list<WasmDataSegment> valid_segs, bool has_storage, map<signed, storage.MemAccess> storage_accesses, mut map<signed, bool> seen, mut list<WasmMemError> errors) → void {
+    if acc.id ≺ 0 {
+        emit(mut errors, WasmMemErrorKind.InvalidConfig, func_id, acc.id, acc.origin, "negative wasm memory access id §"(acc.id))
+    }
+    elif seen.has(acc.id) {
+        emit(mut errors, WasmMemErrorKind.DuplicateId, func_id, acc.id, acc.origin, "duplicate wasm memory access id §"(acc.id))
+    }
+    else {
+        seen[acc.id] ← true
+    }
+
+    if ¬ has_valid_origin(acc.origin) {
+        emit(mut errors, WasmMemErrorKind.MissingOrigin, func_id, acc.id, acc.origin, "wasm memory access § missing valid origin"(acc.id))
+    }
+
+    if ¬ is_valid_width(acc.width_bytes) {
+        emit(mut errors, WasmMemErrorKind.SpanOverflow, func_id, acc.id, acc.origin, "invalid access width § (expected 1, 2, 4, 8, or 16)"(acc.width_bytes))
+    }
+
+    if ¬ profile.is_power_of_two(acc.align_bytes) {
+        emit(mut errors, WasmMemErrorKind.InvalidAlignment, func_id, acc.id, acc.origin, "access alignment must be power of two, got §"(acc.align_bytes))
+    }
+
+    check_access_storage_link(func_id, acc, has_storage, storage_accesses, mut errors)
+    let WasmMemError ∪ none nerr ← check_address_narrowing(acc.sample_addr, acc.addr_class, acc.narrow_check, init_bytes, acc.origin)
+
+    if nerr ⊭ none {
+        errors.append(WasmMemError { func_id ← func_id, ref_id ← acc.id } from nerr)
+        return
+    }
+
+    check_access_span(func_id, acc, cfg, init_bytes, valid_segs, mut errors)
+}
+
+@ public
+fn verify_wasm_memory_plan(WasmMemoryPlan plan, stack_validate.VerifiedFuncStackPlan vfsp, ir.Func func, profile.TargetProfile p, signed profile_revision) → list<WasmMemError> {
+    mut list<WasmMemError> errors ← empty
+    let ir.Origin orig ← ir.origin(func.id, func.entry_block, -1, 0)
+    check_profile_and_revision(plan, vfsp, func, p, profile_revision, mut errors)
+    let signed init_bytes ← check_config_pages(func.id, plan.config, orig, mut errors)
+    check_config_regions(func.id, plan.config, init_bytes, p, orig, mut errors)
+    let list<WasmDataSegment> valid_segs ← check_data_segments(func.id, plan.data_segments, plan.config, init_bytes, mut errors)
+    let bool has_storage ← plan.storage_plan ⊭ none
+    let map<signed, storage.StackSlotDecl> storage_slots ← index_storage_slots(plan.storage_plan)
+    let map<signed, storage.MemAccess> storage_accesses ← index_storage_accesses(plan.storage_plan)
+    check_storage_plan(plan.storage_plan, func, p, mut errors)
+
+    for from plan.shadow_frames let frame {
+        check_shadow_frame(frame, func, plan.config, p, has_storage, storage_slots, mut errors)
+    }
+
+    mut map<signed, bool> seen_accesses ← empty
+
+    for from plan.accesses let acc {
+        check_single_access(func.id, acc, plan.config, init_bytes, valid_segs, has_storage, storage_accesses, mut seen_accesses, mut errors)
+    }
+
+    return errors
+}
+
+@ public
+fn verify_wasm_memory_plan_proof(WasmMemoryPlan plan, stack_validate.VerifiedFuncStackPlan vfsp, ir.Func func, profile.TargetProfile p, signed profile_revision) → VerifiedWasmMemoryPlan ⇥ list<WasmMemError> {
+    let list<WasmMemError> errors ← verify_wasm_memory_plan(plan, vfsp, func, p, profile_revision)
+    require errors.is_empty() throw errors
+    let signed init_bytes ← plan.config.initial_pages * WASM_PAGE_BYTES
+    let signed max_bytes ← plan.config.max_pages * WASM_PAGE_BYTES
+    return VerifiedWasmMemoryPlan { plan ← plan, verified_graph_revision ← func.revision, verified_profile_revision ← profile_revision, verified_target_id ← p.id, verified_initial_bytes ← init_bytes, verified_max_bytes ← max_bytes }
+}
