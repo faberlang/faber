@@ -100,15 +100,15 @@ fn is_newline(signed b) → bool {
 }
 
 fn is_digit(signed b) → bool {
-    return b ≽ 48 and b ≼ 57
+    return b ∈ 48 … 57
 }
 
 fn is_bare(signed b) → bool {
-    if b ≽ 65 and b ≼ 90 then return true
+    if b ∈ 65 … 90 then return true
 
-    if b ≽ 97 and b ≼ 122 then return true
+    if b ∈ 97 … 122 then return true
 
-    if b ≽ 48 and b ≼ 57 then return true
+    if b ∈ 48 … 57 then return true
 
     return b ≡ 95 or b ≡ 45
 }
@@ -169,14 +169,18 @@ fn skip_ignored(list<b8> wire, signed start) → signed {
     return index
 }
 
+# Hex byte → numeric value, -1 for a non-hex byte. The byte becomes its
+# character via `code`, then parses through the built-in hex conversion; a
+# non-hex byte faults there and maps to the -1 sentinel.
 fn hex_value(signed b) → signed {
-    if b ≽ 48 and b ≼ 57 then return b - 48
-
-    if b ≽ 97 and b ≼ 102 then return b - 87
-
-    if b ≽ 65 and b ≼ 70 then return b - 55
-
-    return -1
+    do {
+        let string[1] ch ↤ b via code
+        let signed value ↤ ch via hex
+        return value
+    }
+    catch err {
+        return -1
+    }
 }
 
 fn unescape_byte(signed letter) → signed {
@@ -242,24 +246,16 @@ fn parse_basic_string(list<b8> wire, signed start) → cursor.Scan ⇥ string {
     throw "norma:toml.parse: unterminated string"
 }
 
-fn append_utf8(mut list<b8> out, signed code) → void {
-    if code ≼ 127 {
-        out.append(as_b8(code))
-    }
-    elif code ≼ 2047 {
-        out.append(as_b8(192 + code / 64))
-        out.append(as_b8(128 + code % 64))
-    }
-    elif code ≼ 65535 {
-        out.append(as_b8(224 + code / 4096))
-        out.append(as_b8(128 + (code / 64) % 64))
-        out.append(as_b8(128 + code % 64))
-    }
-    else {
-        out.append(as_b8(240 + code / 262144))
-        out.append(as_b8(128 + (code / 4096) % 64))
-        out.append(as_b8(128 + (code / 64) % 64))
-        out.append(as_b8(128 + code % 64))
+# Append the UTF-8 encoding of one Unicode scalar. Callers reach this only
+# through parse_unicode_code, which has already rejected non-scalars, so the
+# `via code` conversion never faults on a value that arrives here.
+fn append_utf8(mut list<b8> out, signed code) → void ⇥ string {
+    let string[1] ch ↤ code via code
+    let string wide ← ch
+    let list<b8> encoded ↤ wide
+
+    for from encoded let byte {
+        out.append(byte)
     }
 }
 

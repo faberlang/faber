@@ -36,12 +36,6 @@ fn as_float(value node) → float {
     return node ↦ float ⊥ 0.0
 }
 
-fn hex_digit(signed nibble) → b8 {
-    if nibble ≺ 10 then return as_b8(48 + nibble)
-
-    return as_b8(87 + nibble)
-}
-
 fn quote(string s) → string {
     let list<b8> bytes ↤ s
     let b8 dq ← as_b8(34)
@@ -82,10 +76,8 @@ fn quote(string s) → string {
         elif b ≺ 32 or b ≡ 127 {
             out.append(bs)
             out.append(as_b8(117))
-            out.append(as_b8(48))
-            out.append(as_b8(48))
-            out.append(hex_digit(b / 16))
-            out.append(hex_digit(b % 16))
+            let list<b8> hex ↤ b ¶ "04x"
+            out.extend(hex)
         }
         else {
             out.append(raw)
@@ -97,11 +89,11 @@ fn quote(string s) → string {
 }
 
 fn is_bare_byte(signed b) → bool {
-    if b ≽ 65 and b ≼ 90 then return true
+    if b ∈ 65 … 90 then return true
 
-    if b ≽ 97 and b ≼ 122 then return true
+    if b ∈ 97 … 122 then return true
 
-    if b ≽ 48 and b ≼ 57 then return true
+    if b ∈ 48 … 57 then return true
 
     return b ≡ 95 or b ≡ 45
 }
@@ -172,13 +164,11 @@ fn encode_array(list<value> items) → string ⇥ string {
 }
 
 fn is_table_array(list<value> items) → bool {
+    # The emptiness guard stays: `.all` is vacuously true on an empty list,
+    # but an empty list is not a table array here.
     if items.is_empty() then return false
 
-    for from items let item {
-        if ¬ (item ⊨ map<string, value>) then return false
-    }
-
-    return true
+    return items.all(fn (value item) ∴ item ⊨ map<string, value>)
 }
 
 fn encode_value(value node) → string ⇥ string {
