@@ -489,7 +489,7 @@ describe "norma:isa/frame" {
             assert false
         }
         catch err {
-            assert true
+            assert frame.frame_error_kind_name(err[0].kind) ≡ "stack-profile-forbidden"
         }
     }
 
