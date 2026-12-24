@@ -918,9 +918,9 @@ fn generate_between_expr_with_emitter(
     let borrowed_operand = matches!(lhs.kind, HirExpressionKind::Literal(HirLiteral::String(_)))
         || use_site_ownership(emitter, lhs) == UseSiteOwnership::BorrowedText;
     if membership_method == "contains" && string_elems && borrowed_operand {
-        emitter.writer.write("(&");
+        emitter.writer.write("(&(");
         emitter.expr(lhs)?;
-        emitter.writer.write(".to_string())");
+        emitter.writer.write(").to_string())");
     } else if membership_method == "contains" && !string_elems && !borrowed_operand {
         emitter.writer.write("(&(");
         emitter.expr(lhs)?;
@@ -934,9 +934,9 @@ fn generate_between_expr_with_emitter(
         emitter.expr(lhs)?;
         emitter.writer.write(")");
     } else {
-        emitter.writer.write("(&");
+        emitter.writer.write("(&(");
         emitter.expr(lhs)?;
-        emitter.writer.write(")");
+        emitter.writer.write("))");
     }
     Ok(())
 }
@@ -1527,9 +1527,9 @@ pub(super) fn generate_binary_expr_with_emitter(
                     args: Vec::new(),
                 });
             }
-            emitter.writer.write(".continet(&");
+            emitter.writer.write(".continet(&(");
             emitter.expr(lhs)?;
-            emitter.writer.write(")");
+            emitter.writer.write("))");
             if wrap {
                 emitter.writer.write(")");
             }

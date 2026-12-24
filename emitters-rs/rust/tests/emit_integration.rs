@@ -2764,3 +2764,30 @@ main {}
         "{write}"
     );
 }
+
+#[test]
+fn membership_borrows_converted_values() {
+    let source = r#"+++ toml
+locale = "en"
++++ faber
+fn probe(list<signed> raw, list<signed> values, u8 b) → bool {
+    let bool a ← raw.length() ∈ 0 … 10
+    let bool c ← raw.length() ∉ 0 … 10
+    let bool d ← ((b ↦ u8) ↦ signed) ∈ values
+    let bool e ← ((b ↦ u8) ↦ signed) ∉ values
+    return a and c and d and e
+}
+"#;
+    let code = emit_from_faber(source).expect("faber is required for this regression");
+    assert_eq!(
+        code.matches(".continet(&((*p_raw).len() as i64))").count(),
+        2,
+        "{code}"
+    );
+    assert_eq!(
+        code.matches(".contains(&(p_b as u8 as i64))").count(),
+        2,
+        "{code}"
+    );
+    assert_eq!(code.matches("as u8").count(), 2, "{code}");
+}
