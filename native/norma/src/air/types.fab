@@ -296,9 +296,49 @@ fn hex_to_f64(string hex16) → f64 ⇥ CodecError {
     return value
 }
 
+# Return the first byte after a run of ASCII digits.
+fn exact_dec_digits_end(list<b8> bytes, signed start) → signed {
+    mut signed i ← start
+
+    for ∞ while i ≺ bytes.length() {
+        let signed c ↤ bytes[i] ↦ u8
+
+        if c ∉ 48 … 57 then break
+
+        i ↑
+    }
+
+    return i
+}
+
+fn exact_dec_exponent(list<b8> bytes, signed start) → bool {
+    let signed n ← bytes.length()
+
+    if start ≡ n then return true
+
+    let signed marker ↤ bytes[start] ↦ u8
+
+    if marker ∉ [101, 69] then return false
+
+    mut signed i ← start + 1
+
+    if i ≺ n {
+        let signed sign ↤ bytes[i] ↦ u8
+
+        if sign ∈ [43, 45] {
+            i ↑
+        }
+    }
+
+    let signed end ← exact_dec_digits_end(bytes, i)
+
+    return end ≻ i and end ≡ n
+}
+
 @ public
 fn is_valid_exact_dec(string text) → bool {
     let list<b8> bytes ↤ text
+
     let signed n ← bytes.length()
 
     if n ≡ 0 then return false
@@ -307,72 +347,25 @@ fn is_valid_exact_dec(string text) → bool {
 
     if (bytes[i] ↦ u8) ↦ signed ≡ 45 {
         i ↑
-
-        if i ≡ n then return false
     }
 
-    let signed start_digits ← i
+    let signed start ← i
 
-    for ∞ while i ≺ n {
-        let signed c ↤ bytes[i] ↦ u8
+    i ← exact_dec_digits_end(bytes, i)
 
-        if c ≺ 48 or c ≻ 57 {
-            break
-        }
-
-        i ↑
-    }
-
-    if i ≡ start_digits then return false
+    if i ≡ start then return false
 
     if i ≺ n and (bytes[i] ↦ u8) ↦ signed ≡ 46 {
         i ↑
+
         let signed frac_start ← i
 
-        for ∞ while i ≺ n {
-            let signed c ↤ bytes[i] ↦ u8
-
-            if c ≺ 48 or c ≻ 57 {
-                break
-            }
-
-            i ↑
-        }
+        i ← exact_dec_digits_end(bytes, i)
 
         if i ≡ frac_start then return false
     }
 
-    if i ≺ n {
-        let signed e_ch ↤ bytes[i] ↦ u8
-
-        if e_ch ≡ 101 or e_ch ≡ 69 {
-            i ↑
-
-            if i ≺ n {
-                let signed sign_ch ↤ bytes[i] ↦ u8
-
-                if sign_ch ≡ 43 or sign_ch ≡ 45 {
-                    i ↑
-                }
-            }
-
-            let signed exp_start ← i
-
-            for ∞ while i ≺ n {
-                let signed c ↤ bytes[i] ↦ u8
-
-                if c ≺ 48 or c ≻ 57 {
-                    break
-                }
-
-                i ↑
-            }
-
-            if i ≡ exp_start then return false
-        }
-    }
-
-    return i ≡ n
+    return exact_dec_exponent(bytes, i)
 }
 
 @ public
@@ -400,5 +393,28 @@ fn format_codec_error(CodecError err) → string {
         case DuplicateCompanion let primal then return "duplicate AIR companion for primal f§"(primal)
         case Unsupported let reason then return "unsupported AIR: §"(reason)
         case LimitExceeded let reason then return reason
+    }
+}
+
++++ faber test
+import from "./types" let types
+
+describe "exact decimal validation" {
+    test "accepts decimal forms and rejects incomplete or trailing input" {
+        assert types.is_valid_exact_dec("0")
+        assert types.is_valid_exact_dec("-12.34")
+        assert types.is_valid_exact_dec("1E5")
+        assert types.is_valid_exact_dec("1e-5")
+        assert types.is_valid_exact_dec("1.0e+2")
+        assert ¬ types.is_valid_exact_dec("")
+        assert ¬ types.is_valid_exact_dec("-")
+        assert ¬ types.is_valid_exact_dec("+1")
+        assert ¬ types.is_valid_exact_dec("1.")
+        assert ¬ types.is_valid_exact_dec(".5")
+        assert ¬ types.is_valid_exact_dec("1e")
+        assert ¬ types.is_valid_exact_dec("1e+")
+        assert ¬ types.is_valid_exact_dec("1x")
+        assert ¬ types.is_valid_exact_dec("1e2x")
+        assert ¬ types.is_valid_exact_dec("١")
     }
 }
