@@ -244,11 +244,17 @@ impl Parser {
             else_span,
             Self::parse_ternary,
         )?);
-        if let Some(&(_, inner)) = self
-            .conditionals
-            .iter()
-            .find(|&&(id, _)| id >= first_inner_id)
-        {
+        // IDs are strictly increasing, including after restore removes the
+        // discarded suffix. Find the same earliest inner conditional without
+        // scanning the history of independent conditionals.
+        let index = self.conditionals.partition_point(|&(id, _)| {
+            #[cfg(test)]
+            {
+                self.conditional_lookup_inspections += 1;
+            }
+            id < first_inner_id
+        });
+        if let Some(&(_, inner)) = self.conditionals.get(index) {
             return Err(ParseError::from_id(
                 DiagnosticId::ConditionalNested,
                 ParseErrorKind::ExpressionInvalid,

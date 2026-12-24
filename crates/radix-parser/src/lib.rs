@@ -313,6 +313,8 @@ pub struct Parser {
     /// The conditional parser uses this to reject nested conditionals. `restore` drops
     /// entries built by a discarded speculative parse.
     conditionals: Vec<(NodeId, Span)>,
+    #[cfg(test)]
+    conditional_lookup_inspections: usize,
     /// Expression depth at which a call-shaped conditional keyword is being
     /// tried as a call. Arguments and groups enter deeper expression contexts;
     /// the statement's body parses after this preference has been restored.
@@ -596,6 +598,8 @@ impl Parser {
             budget_exhausted: false,
             budget_diagnostic: None,
             conditionals: Vec::new(),
+            #[cfg(test)]
+            conditional_lookup_inspections: 0,
             conditional_calls_preferred_at: None,
             null_type_value_bindings: HashSet::new(),
             paren_expr_depth: 0,
