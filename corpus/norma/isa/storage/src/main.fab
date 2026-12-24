@@ -1,0 +1,178 @@
++++ toml
+locale = "en"
+
++++ faber
+# Proof suite for norma:isa/storage slots, symbols, and address constraints.
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/storage"
+
+fn mk_func(signed id, signed rev) → ir.Func {
+    let ir.Origin orig ← ir.origin(id, 0, -1, 0)
+    let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [] }, term_origin ← orig }
+    return ir.Func { id ← id, name ← "storage_fn", revision ← rev, params ← [], rets ← [], entry_block ← 0, blocks ← [b0] }
+}
+
+fn mk_slot(signed id, signed size, signed align, storage.SlotStorageKind kind, bool taken, ir.Origin orig) → storage.StackSlotDecl {
+    return storage.StackSlotDecl { id ← id, size_bytes ← size, align_bytes ← align, kind ← kind, address_taken ← taken, origin ← orig }
+}
+
+fn mk_sym(signed id, string name, signed size, signed align, bool readonly, ir.Origin orig) → storage.DataSymbolDecl {
+    return storage.DataSymbolDecl { id ← id, name ← name, size_bytes ← size, align_bytes ← align, readonly ← readonly, origin ← orig }
+}
+
+fn mk_acc(signed id, storage.AccessKind kind, storage.AddressSpace space, signed base_ref, signed offset, signed width, signed align, bool volatile, ir.Origin orig) → storage.MemAccess {
+    return storage.MemAccess { id ← id, kind ← kind, space ← space, base_ref ← base_ref, offset_bytes ← offset, width_bytes ← width, align_bytes ← align, volatile ← volatile, origin ← orig }
+}
+
+fn has_kind(list<storage.StorageError> errors, storage.StorageErrorKind expected) → bool {
+    let string exp_name ← storage.storage_error_kind_name(expected)
+
+    for from errors let err {
+        let string name ← storage.storage_error_kind_name(err.kind)
+        let string msg ← storage.format_storage_error(err)
+        assert name.length() ≻ 0
+        assert msg.contains("[§]"(name))
+
+        if name ≡ exp_name then return true
+    }
+
+    return false
+}
+
+fn check_valid_plan_and_widths() → void {
+    let ir.Func f ← mk_func(7, 3)
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let profile.TargetProfile mac ← profile.aarch64_apple_darwin()
+    let ir.Origin orig ← ir.origin(7, 0, 1, 0)
+    let storage.StackSlotDecl escaped ← mk_slot(0, 16, 8, storage.SlotStorageKind.Local, true, orig)
+    let storage.StackSlotDecl local_ok ← mk_slot(1, 8, 8, storage.SlotStorageKind.Local, false, orig)
+    let storage.StackSlotDecl out_param ← mk_slot(2, 16, 8, storage.SlotStorageKind.OutParam, false, orig)
+    assert ¬ storage.is_slot_promotable(escaped)
+    assert storage.is_slot_promotable(local_ok)
+    assert ¬ storage.is_slot_promotable(out_param)
+    assert storage.target_address_bytes(wasm, storage.AddressSpace.Stack) ≡ 4
+    assert storage.target_address_bytes(wasm, storage.AddressSpace.Data) ≡ 4
+    assert storage.target_address_bytes(wasm, storage.AddressSpace.LinearMemory) ≡ 4
+    assert storage.target_address_bytes(wasm, storage.AddressSpace.OpaqueHandle) ≡ 8
+    assert storage.target_address_bytes(mac, storage.AddressSpace.LinearMemory) ≡ 8
+    assert storage.target_address_bytes(mac, storage.AddressSpace.OpaqueHandle) ≡ 8
+    let storage.DataSymbolDecl ro_sym ← mk_sym(0, "ro_table", 16, 8, true, orig)
+    let storage.DataSymbolDecl rw_sym ← mk_sym(1, "rw_counter", 8, 4, false, orig)
+    let list<storage.MemAccess> accesses ← [mk_acc(0, storage.AccessKind.Store, storage.AddressSpace.Stack, 0, 0, 8, 8, false, orig), mk_acc(1, storage.AccessKind.Load, storage.AddressSpace.Stack, 0, 8, 8, 8, false, orig), mk_acc(2, storage.AccessKind.Load, storage.AddressSpace.Data, 0, 8, 8, 8, false, orig), mk_acc(3, storage.AccessKind.Store, storage.AddressSpace.Data, 1, 4, 4, 4, true, orig), mk_acc(4, storage.AccessKind.Load, storage.AddressSpace.LinearMemory, 42, 4294967292, 4, 4, false, orig)]
+    let storage.StoragePlan plan ← storage.StoragePlan { func_id ← 7, func_revision ← 3, slots ← [escaped, local_ok, out_param], symbols ← [ro_sym, rw_sym], accesses ← accesses }
+    assert storage.verify_storage_plan(plan, f, wasm).length() ≡ 0
+    assert storage.verify_storage_plan(plan, f, mac).length() ≡ 0
+}
+
+fn check_unknown_and_readonly() → void {
+    let ir.Func f ← mk_func(8, 1)
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let ir.Origin orig ← ir.origin(8, 0, 2, 0)
+    let storage.DataSymbolDecl ro ← mk_sym(0, "const_buf", 8, 8, true, orig)
+    let list<storage.MemAccess> accesses ← [mk_acc(0, storage.AccessKind.Load, storage.AddressSpace.Stack, 99, 0, 4, 4, false, orig), mk_acc(1, storage.AccessKind.Load, storage.AddressSpace.Data, 77, 0, 4, 4, false, orig), mk_acc(2, storage.AccessKind.Store, storage.AddressSpace.Data, 0, 0, 4, 4, false, orig), mk_acc(3, storage.AccessKind.Load, storage.AddressSpace.OpaqueHandle, 5, 0, 8, 8, false, orig)]
+    let storage.StoragePlan plan ← storage.StoragePlan { func_id ← 8, func_revision ← 1, slots ← [], symbols ← [ro], accesses ← accesses }
+    let list<storage.StorageError> errs ← storage.verify_storage_plan(plan, f, wasm)
+    assert errs.length() ≡ 4
+    assert has_kind(errs, storage.StorageErrorKind.UnknownSlot)
+    assert has_kind(errs, storage.StorageErrorKind.UnknownSymbol)
+    assert has_kind(errs, storage.StorageErrorKind.ReadonlyStore)
+    assert has_kind(errs, storage.StorageErrorKind.OpaqueHandleDereference)
+}
+
+fn check_alignment_and_ranges() → void {
+    let ir.Func f ← mk_func(9, 1)
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let ir.Origin orig ← ir.origin(9, 0, 3, 0)
+    let storage.StackSlotDecl s0 ← mk_slot(0, 8, 4, storage.SlotStorageKind.Local, true, orig)
+    let storage.DataSymbolDecl d0 ← mk_sym(0, "tbl", 8, 8, false, orig)
+    let list<storage.MemAccess> accesses ← [mk_acc(0, storage.AccessKind.Load, storage.AddressSpace.Stack, 0, 0, 4, 0, false, orig), mk_acc(1, storage.AccessKind.Load, storage.AddressSpace.Stack, 0, 0, 4, 3, false, orig), mk_acc(2, storage.AccessKind.Load, storage.AddressSpace.Stack, 0, 0, 8, 8, false, orig), mk_acc(3, storage.AccessKind.Load, storage.AddressSpace.Stack, 0, 6, 4, 2, false, orig), mk_acc(4, storage.AccessKind.Load, storage.AddressSpace.Data, 0, 6, 4, 2, false, orig), mk_acc(5, storage.AccessKind.Load, storage.AddressSpace.LinearMemory, 1, 4294967293, 4, 4, false, orig), mk_acc(6, storage.AccessKind.Load, storage.AddressSpace.LinearMemory, 1, -1, 4, 4, false, orig), mk_acc(7, storage.AccessKind.Load, storage.AddressSpace.Stack, 0, 2, 4, 4, false, orig), mk_acc(8, storage.AccessKind.Load, storage.AddressSpace.Stack, 0, 0, 3, 1, false, orig)]
+    let storage.StoragePlan plan ← storage.StoragePlan { func_id ← 9, func_revision ← 1, slots ← [s0], symbols ← [d0], accesses ← accesses }
+    let list<storage.StorageError> errs ← storage.verify_storage_plan(plan, f, wasm)
+    assert errs.length() ≡ 9
+    assert has_kind(errs, storage.StorageErrorKind.InvalidAlignment)
+    assert has_kind(errs, storage.StorageErrorKind.RangeOverflow)
+    assert has_kind(errs, storage.StorageErrorKind.InvalidSize)
+}
+
+fn check_identity_origin_duplicates_and_stale() → void {
+    let ir.Func f ← mk_func(10, 2)
+    let profile.TargetProfile wasm ← profile.wasm32()
+    let ir.Origin ok ← ir.origin(10, 0, 4, 0)
+    let ir.Origin lost ← ir.origin(-1, 0, 4, 0)
+    let storage.StackSlotDecl s0 ← mk_slot(0, 8, 8, storage.SlotStorageKind.Local, false, ok)
+    let storage.StackSlotDecl s0_dup ← mk_slot(0, 8, 8, storage.SlotStorageKind.Local, false, lost)
+    let storage.StackSlotDecl s_neg ← mk_slot(-1, 0, 3, storage.SlotStorageKind.Local, false, ok)
+    let storage.DataSymbolDecl d0 ← mk_sym(0, "a", 4, 4, false, ok)
+    let storage.DataSymbolDecl d0_dup ← mk_sym(0, "", 4, 4, false, ok)
+    let storage.MemAccess a0 ← mk_acc(0, storage.AccessKind.Load, storage.AddressSpace.Stack, 0, 0, 4, 4, false, ok)
+    let storage.MemAccess a0_dup ← mk_acc(0, storage.AccessKind.Load, storage.AddressSpace.Stack, 0, 0, 4, 4, false, lost)
+    let storage.StoragePlan plan ← storage.StoragePlan { func_id ← 10, func_revision ← 1, slots ← [s0, s0_dup, s_neg], symbols ← [d0, d0_dup], accesses ← [a0, a0_dup] }
+    let list<storage.StorageError> errs ← storage.verify_storage_plan(plan, f, wasm)
+    assert has_kind(errs, storage.StorageErrorKind.StaleRevision)
+    assert has_kind(errs, storage.StorageErrorKind.DuplicateSlot)
+    assert has_kind(errs, storage.StorageErrorKind.DuplicateSymbol)
+    assert has_kind(errs, storage.StorageErrorKind.DuplicateAccess)
+    assert has_kind(errs, storage.StorageErrorKind.InvalidId)
+    assert has_kind(errs, storage.StorageErrorKind.InvalidSize)
+    assert has_kind(errs, storage.StorageErrorKind.InvalidAlignment)
+    assert has_kind(errs, storage.StorageErrorKind.MissingOrigin)
+    let ir.Func bumped ← ir.bump_func_revision(f)
+    let storage.StoragePlan matched ← storage.StoragePlan { func_id ← 10, func_revision ← 2, slots ← [s0], symbols ← [d0], accesses ← [a0] }
+    assert storage.verify_storage_plan(matched, f, wasm).length() ≡ 0
+    assert has_kind(storage.verify_storage_plan(matched, bumped, wasm), storage.StorageErrorKind.StaleRevision)
+}
+
+fn check_error_kind_names_complete() → void {
+    let list<storage.StorageErrorKind> all ← [storage.StorageErrorKind.InvalidId, storage.StorageErrorKind.DuplicateSlot, storage.StorageErrorKind.DuplicateSymbol, storage.StorageErrorKind.DuplicateAccess, storage.StorageErrorKind.UnknownSlot, storage.StorageErrorKind.UnknownSymbol, storage.StorageErrorKind.InvalidSize, storage.StorageErrorKind.InvalidAlignment, storage.StorageErrorKind.RangeOverflow, storage.StorageErrorKind.ReadonlyStore, storage.StorageErrorKind.OpaqueHandleDereference, storage.StorageErrorKind.MissingOrigin, storage.StorageErrorKind.StaleRevision]
+
+    for from all let k {
+        assert storage.storage_error_kind_name(k).length() ≻ 0
+    }
+}
+
+main {
+    check_valid_plan_and_widths()
+    check_unknown_and_readonly()
+    check_alignment_and_ranges()
+    check_identity_origin_duplicates_and_stale()
+    check_error_kind_names_complete()
+}
+
++++ faber test
+
+import from "norma:isa/ir"
+import from "norma:isa/profile"
+import from "norma:isa/storage"
+
+describe "isa storage plan" {
+    test "address-taken local slot stays non-promotable" {
+        let ir.Origin orig ← ir.origin(1, 0, 0, 0)
+        let storage.StackSlotDecl escaped ← storage.StackSlotDecl { id ← 0, size_bytes ← 8, align_bytes ← 8, kind ← storage.SlotStorageKind.Local, address_taken ← true, origin ← orig }
+        let storage.StackSlotDecl plain ← storage.StackSlotDecl { id ← 1, size_bytes ← 8, align_bytes ← 8, kind ← storage.SlotStorageKind.Local, address_taken ← false, origin ← orig }
+        assert ¬ storage.is_slot_promotable(escaped)
+        assert storage.is_slot_promotable(plain)
+    }
+
+    test "wasm32 preserves 8-byte opaque handle width" {
+        let profile.TargetProfile wasm ← profile.wasm32()
+        assert storage.target_address_bytes(wasm, storage.AddressSpace.LinearMemory) ≡ 4
+        assert storage.target_address_bytes(wasm, storage.AddressSpace.OpaqueHandle) ≡ 8
+    }
+
+    test "verifies valid plan and rejects stale revision" {
+        let ir.Origin orig ← ir.origin(2, 0, 0, 0)
+        let ir.Block b0 ← ir.Block { id ← 0, hint ← ir.BlockHint.Normal, params ← [], insts ← [], term ← variant ir.Term.Return { values ← [] }, term_origin ← orig }
+        let ir.Func f ← ir.Func { id ← 2, name ← "f", revision ← 1, params ← [], rets ← [], entry_block ← 0, blocks ← [b0] }
+        let storage.StackSlotDecl s0 ← storage.StackSlotDecl { id ← 0, size_bytes ← 8, align_bytes ← 8, kind ← storage.SlotStorageKind.Local, address_taken ← true, origin ← orig }
+        let storage.MemAccess a0 ← storage.MemAccess { id ← 0, kind ← storage.AccessKind.Load, space ← storage.AddressSpace.Stack, base_ref ← 0, offset_bytes ← 0, width_bytes ← 8, align_bytes ← 8, volatile ← false, origin ← orig }
+        let storage.StoragePlan plan ← storage.StoragePlan { func_id ← 2, func_revision ← 1, slots ← [s0], symbols ← [], accesses ← [a0] }
+        assert storage.verify_storage_plan(plan, f, profile.wasm32()).length() ≡ 0
+        let list<storage.StorageError> stale ← storage.verify_storage_plan(plan, ir.bump_func_revision(f), profile.wasm32())
+        assert stale.length() ≡ 1
+        assert storage.storage_error_kind_name(stale[0].kind) ≡ "stale-revision"
+        assert storage.format_storage_error(stale[0]).contains("origin(2:0:-1+0)")
+    }
+}
+
++++ text stdout
