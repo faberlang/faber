@@ -399,40 +399,40 @@ fn check_origin_step(Origin orig) → void ⇥ BuildError {
     check_nonneg("derived_step", orig.derived_step)
 }
 
-fn claim_val(signed func_id, signed val, mut map<signed, bool> seen) → void ⇥ BuildError {
+fn claim_val(signed func_id, signed val, mut set<signed> seen) → void ⇥ BuildError {
     check_nonneg("val", val)
     reject seen.has(val) throw variant DuplicateValueId { func_id ← func_id, val ← val }
-    seen[val] ← true
+    seen.add(val)
 }
 
-fn claim_inst(signed func_id, signed inst_id, mut map<signed, bool> seen) → void ⇥ BuildError {
+fn claim_inst(signed func_id, signed inst_id, mut set<signed> seen) → void ⇥ BuildError {
     check_nonneg("inst", inst_id)
     reject seen.has(inst_id) throw variant DuplicateInstId { func_id ← func_id, inst_id ← inst_id }
-    seen[inst_id] ← true
+    seen.add(inst_id)
 }
 
-fn claim_edge(signed func_id, Edge edge, mut map<signed, bool> seen) → void ⇥ BuildError {
+fn claim_edge(signed func_id, Edge edge, mut set<signed> seen) → void ⇥ BuildError {
     check_nonneg("edge", edge.id)
     check_nonneg("block", edge.target)
     reject seen.has(edge.id) throw variant DuplicateEdgeId { func_id ← func_id, edge_id ← edge.id }
-    seen[edge.id] ← true
+    seen.add(edge.id)
 }
 
-fn validate_func_params(signed func_id, list<FuncParam> params, mut map<signed, bool> seen_vals) → void ⇥ BuildError {
+fn validate_func_params(signed func_id, list<FuncParam> params, mut set<signed> seen_vals) → void ⇥ BuildError {
     for from params let p {
         claim_val(func_id, p.val, mut seen_vals)
         check_origin_step(p.origin)
     }
 }
 
-fn validate_block_params(signed func_id, list<BlockParam> params, mut map<signed, bool> seen_vals) → void ⇥ BuildError {
+fn validate_block_params(signed func_id, list<BlockParam> params, mut set<signed> seen_vals) → void ⇥ BuildError {
     for from params let p {
         claim_val(func_id, p.val, mut seen_vals)
         check_origin_step(p.origin)
     }
 }
 
-fn validate_block_insts(signed func_id, list<Inst> insts, mut map<signed, bool> seen_vals, mut map<signed, bool> seen_insts) → void ⇥ BuildError {
+fn validate_block_insts(signed func_id, list<Inst> insts, mut set<signed> seen_vals, mut set<signed> seen_insts) → void ⇥ BuildError {
     for from insts let inst {
         claim_inst(func_id, inst.id, mut seen_insts)
         claim_val(func_id, inst.result, mut seen_vals)
@@ -440,7 +440,7 @@ fn validate_block_insts(signed func_id, list<Inst> insts, mut map<signed, bool> 
     }
 }
 
-fn validate_block_term(signed func_id, Term term, Origin term_origin, mut map<signed, bool> seen_edges) → void ⇥ BuildError {
+fn validate_block_term(signed func_id, Term term, Origin term_origin, mut set<signed> seen_edges) → void ⇥ BuildError {
     check_origin_step(term_origin)
 
     for from term_edges(term) let e {
@@ -448,26 +448,26 @@ fn validate_block_term(signed func_id, Term term, Origin term_origin, mut map<si
     }
 }
 
-fn validate_block_into(signed func_id, Block b, mut map<signed, bool> seen_vals, mut map<signed, bool> seen_insts, mut map<signed, bool> seen_edges) → void ⇥ BuildError {
+fn validate_block_into(signed func_id, Block b, mut set<signed> seen_vals, mut set<signed> seen_insts, mut set<signed> seen_edges) → void ⇥ BuildError {
     check_nonneg("block", b.id)
     validate_block_params(func_id, b.params, mut seen_vals)
     validate_block_insts(func_id, b.insts, mut seen_vals, mut seen_insts)
     validate_block_term(func_id, b.term, b.term_origin, mut seen_edges)
 }
 
-fn claim_block(signed func_id, signed block_id, mut map<signed, bool> seen_blocks) → void ⇥ BuildError {
+fn claim_block(signed func_id, signed block_id, mut set<signed> seen_blocks) → void ⇥ BuildError {
     reject seen_blocks.has(block_id) throw variant DuplicateBlockId { func_id ← func_id, block_id ← block_id }
-    seen_blocks[block_id] ← true
+    seen_blocks.add(block_id)
 }
 
 fn validate_func(Func f) → void ⇥ BuildError {
     check_nonneg("func", f.id)
     reject f.blocks.is_empty() throw variant EmptyBlocks { func_id ← f.id }
     check_nonneg("block", f.entry_block)
-    mut map<signed, bool> seen_blocks ← empty
-    mut map<signed, bool> seen_vals ← empty
-    mut map<signed, bool> seen_insts ← empty
-    mut map<signed, bool> seen_edges ← empty
+    mut set<signed> seen_blocks ← empty
+    mut set<signed> seen_vals ← empty
+    mut set<signed> seen_insts ← empty
+    mut set<signed> seen_edges ← empty
     validate_func_params(f.id, f.params, mut seen_vals)
 
     for from f.blocks let b {
@@ -478,12 +478,12 @@ fn validate_func(Func f) → void ⇥ BuildError {
     require seen_blocks.has(f.entry_block) throw variant MissingEntryBlock { func_id ← f.id, entry_block ← f.entry_block }
 }
 
-fn validate_exports(list<ExportEntry> exports, map<signed, bool> func_ids) → void ⇥ BuildError {
-    mut map<string, bool> seen_names ← empty
+fn validate_exports(list<ExportEntry> exports, set<signed> func_ids) → void ⇥ BuildError {
+    mut set<string> seen_names ← empty
 
     for from exports let ex {
         reject seen_names.has(ex.name) throw variant DuplicateExportName { name ← ex.name }
-        seen_names[ex.name] ← true
+        seen_names.add(ex.name)
         check_nonneg("func", ex.func_id)
         require func_ids.has(ex.func_id) throw variant MissingExportFunc { name ← ex.name, func_id ← ex.func_id }
     }
@@ -492,9 +492,9 @@ fn validate_exports(list<ExportEntry> exports, map<signed, bool> func_ids) → v
 @ public
 fn build_block(signed id, BlockHint hint, list<BlockParam> params, list<Inst> insts, Term term, Origin term_origin) → Block ⇥ BuildError {
     let _ b ← Block { id ← id, hint ← hint, params ← params, insts ← insts, term ← term, term_origin ← term_origin }
-    mut map<signed, bool> seen_vals ← empty
-    mut map<signed, bool> seen_insts ← empty
-    mut map<signed, bool> seen_edges ← empty
+    mut set<signed> seen_vals ← empty
+    mut set<signed> seen_insts ← empty
+    mut set<signed> seen_edges ← empty
     validate_block_into(-1, b, mut seen_vals, mut seen_insts, mut seen_edges)
     return b
 }
@@ -508,12 +508,12 @@ fn build_func(signed id, string name, signed revision, list<FuncParam> params, l
 
 @ public
 fn build_module(string name, signed revision, list<Func> functions, list<ExportEntry> exports) → Module ⇥ BuildError {
-    mut map<signed, bool> seen_funcs ← empty
+    mut set<signed> seen_funcs ← empty
 
     for from functions let f {
         check_nonneg("func", f.id)
         reject seen_funcs.has(f.id) throw variant DuplicateFuncId { id ← f.id }
-        seen_funcs[f.id] ← true
+        seen_funcs.add(f.id)
         validate_func(f)
     }
 
@@ -533,28 +533,20 @@ fn bump_module_revision(Module m) → Module {
 
 @ public
 fn find_func(Module m, signed id) → Func ∪ none {
-    for from m.functions let f {
-        if f.id ≡ id then return f
-    }
-
-    return null
+    return m.functions.find(fn (Func f) capture ∴ f.id ≡ id)
 }
 
 @ public
 fn find_block(Func f, signed id) → Block ∪ none {
-    for from f.blocks let b {
-        if b.id ≡ id then return b
-    }
-
-    return null
+    return f.blocks.find(fn (Block b) capture ∴ b.id ≡ id)
 }
 
 @ public
 fn find_inst(Func f, signed id) → Inst ∪ none {
     for from f.blocks let b {
-        for from b.insts let inst {
-            if inst.id ≡ id then return inst
-        }
+        let Inst ∪ none hit ← b.insts.find(fn (Inst inst) capture ∴ inst.id ≡ id)
+
+        if hit ⊭ none then return hit
     }
 
     return null
@@ -590,11 +582,11 @@ fn successor_block_ids(Func f, signed block_id) → list<signed> {
 fn rpo_block_ids(Func f) → list<signed> {
     if find_block(f, f.entry_block) ⊨ none then return empty
 
-    mut map<signed, bool> visited ← empty
+    mut set<signed> visited ← empty
     mut list<signed> post ← empty
     mut list<signed> stack_bid ← [f.entry_block]
     mut list<signed> stack_idx ← [0]
-    visited[f.entry_block] ← true
+    visited.add(f.entry_block)
 
     for ∞ while ¬ stack_bid.is_empty() {
         let signed top ← stack_bid.length() - 1
@@ -607,7 +599,7 @@ fn rpo_block_ids(Func f) → list<signed> {
             let signed nx ← succs[idx]
 
             if ¬ visited.has(nx) {
-                visited[nx] ← true
+                visited.add(nx)
                 stack_bid.append(nx)
                 stack_idx.append(0)
             }
@@ -665,24 +657,12 @@ fn term_edges(Term term) → list<Edge> {
 }
 
 fn block_targets(Block b, signed block_id) → bool {
-    for from term_edges(b.term) let e {
-        if e.target ≡ block_id then return true
-    }
-
-    return false
+    return term_edges(b.term).any(fn (Edge e) capture ∴ e.target ≡ block_id)
 }
 
 @ public
 fn predecessor_blocks(Func f, signed block_id) → list<signed> {
-    mut list<signed> out ← empty
-
-    for from f.blocks let b {
-        if block_targets(b, block_id) {
-            out.append(b.id)
-        }
-    }
-
-    return out
+    return f.blocks.filter(fn (Block b) capture ∴ block_targets(b, block_id)).map(fn (Block b) capture ∴ b.id)
 }
 
 fn origin_matches(Origin o, signed lir_func, signed lir_block, signed lir_inst) → bool {
@@ -694,11 +674,7 @@ fn insts_for_origin(Func f, signed lir_func, signed lir_block, signed lir_inst) 
     mut list<signed> out ← empty
 
     for from f.blocks let b {
-        for from b.insts let inst {
-            if origin_matches(inst.origin, lir_func, lir_block, lir_inst) {
-                out.append(inst.id)
-            }
-        }
+        out.extend(b.insts.filter(fn (Inst inst) capture ∴ origin_matches(inst.origin, lir_func, lir_block, lir_inst)).map(fn (Inst inst) capture ∴ inst.id))
     }
 
     return out
