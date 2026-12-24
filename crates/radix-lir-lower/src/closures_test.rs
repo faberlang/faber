@@ -7,7 +7,7 @@ use radix_hir::DefId;
 use radix_lexer::{Interner, Span};
 use radix_lir::semantics::Scalar;
 use radix_lir::{FuncId, Import, Op, TrapKind, validate};
-use radix_lir_oracle::{OracleMemory, Outcome, RuntimeHost, run};
+use radix_lir_oracle::{OracleMemory, Outcome, RuntimeHost, run, run_for_target};
 use radix_mir::{
     MirAggregate, MirAggregateFields, MirAggregateItem, MirAggregateKind, MirBinOp, MirBlock,
     MirBlockId, MirCallee, MirCaptureMode, MirClosureCallee, MirClosureCapture,
@@ -21,6 +21,47 @@ use radix_types::{FuncSig, ParamType, Primitive, SemanticParamMode, Type, TypeId
 use std::collections::HashMap;
 
 struct ArenaHost;
+
+#[test]
+fn closure_capture_layout_keeps_canonical_slots_for_wasm32() {
+    let types = TypeTable::new();
+    let boolean = MirType::semantic(types.primitive(Primitive::Bool));
+    let text = MirType::semantic(types.primitive(Primitive::String));
+    let int = MirType::semantic(types.primitive(Primitive::Int));
+    let mut interner = Interner::new();
+    let captures = [
+        (boolean, MirCaptureMode::Value),
+        (text, MirCaptureMode::Value),
+        (int, MirCaptureMode::Shared),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (ty, mode))| MirClosureCapture {
+        source: DefId(i as u32),
+        name: interner.intern(&format!("capture{i}")),
+        ty,
+        source_place: MirPlace::local(MirLocalId(i as u32)),
+        mode,
+    })
+    .collect();
+    let env = MirClosureEnvironment {
+        id: MirClosureEnvironmentId(0),
+        function: MirFunctionId(0),
+        value_ty: int,
+        environment_local: MirLocalId(0),
+        captures,
+    };
+    let ctx = MirValidationContext::new(&types);
+    let layout = super::compute_env_layout(&env, &ctx, &Default::default(), "test").unwrap();
+    assert_eq!((layout.size, layout.align), (24, 8));
+    assert_eq!(
+        layout.fields.iter().map(|f| f.offset).collect::<Vec<_>>(),
+        vec![0, 8, 16]
+    );
+    assert_eq!(layout.fields[1].repr.storage_size(), 8);
+    assert_eq!(layout.fields[2].repr.storage_size(), 8);
+    assert_eq!(radix_lir::Ty::Ptr.byte_size(4), 4);
+}
 
 impl RuntimeHost for ArenaHost {
     fn call_import(
@@ -515,7 +556,7 @@ fn lowers_and_runs_readonly_capturing_closure_returned_and_called() {
         }],
     };
 
-    let (_, outcome) = run_main(
+    let (lir, outcome) = run_main(
         &types,
         &interner,
         vec![env],
@@ -526,6 +567,47 @@ fn lowers_and_runs_readonly_capturing_closure_returned_and_called() {
         &[Scalar::Ptr(0), Scalar::I64(5), Scalar::I64(37)],
     );
     assert_eq!(outcome, Outcome::Returned(vec![Scalar::I64(42)]));
+    // The closure object retains canonical eight-byte field offsets even when
+    // a wasm32 consumer transfers only four bytes per pointer.
+    let maker = &lir.functions[1];
+    let insts: Vec<_> = maker.blocks.iter().flat_map(|b| &b.insts).collect();
+    let code = insts
+        .iter()
+        .find_map(|i| match i.op {
+            Op::FuncAddr(_) => Some(i.results[0].0),
+            _ => None,
+        })
+        .expect("closure code address");
+    let object = insts
+        .iter()
+        .find_map(|i| match i.op {
+            Op::Store {
+                addr,
+                offset: 0,
+                val,
+                ..
+            } if val == code => Some(addr),
+            _ => None,
+        })
+        .expect("closure code at offset zero");
+    assert!(
+        insts.iter().any(|i| matches!(i.op,
+            Op::Store { addr, offset: 8, .. } if addr == object
+        )),
+        "environment pointer at canonical offset eight"
+    );
+
+    let valid = validate(&lir).expect("validate closure LIR");
+    let mut host = ArenaHost;
+    let narrow = run_for_target(
+        &valid,
+        &radix_lir::target::Target::wasm32(),
+        FuncId(3),
+        &[Scalar::Ptr(0), Scalar::I64(5), Scalar::I64(37)],
+        &mut host,
+    )
+    .expect("wasm32 closure execution");
+    assert_eq!(narrow, Outcome::Returned(vec![Scalar::I64(42)]));
 }
 
 #[test]

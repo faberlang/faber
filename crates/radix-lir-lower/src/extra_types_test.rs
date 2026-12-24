@@ -28,6 +28,78 @@ use radix_types::{BitsWidth, MirCollectionOp, Primitive, SemanticMutability, Typ
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+#[test]
+fn canonical_nested_handle_layout_and_runtime_array_abi() {
+    use crate::layout::{AggregateLayoutKind, repr_abi_value_kind};
+    use radix_abi::{VALUE_KIND_PTR, VALUE_KIND_TEXT};
+
+    let mut types = TypeTable::new();
+    let text = types.primitive(Primitive::String);
+    let byte = types.primitive(Primitive::Bool);
+    let optional = types.intern(Type::Option(text));
+    let tuple = types.intern(Type::Tuple(vec![byte, optional, text]));
+    let capacity = types.intern_index(radix_types::IndexExpr::Literal(2));
+    let bounded = types.intern(Type::BoundedArray {
+        element: tuple,
+        capacity,
+    });
+    let array = types.intern(Type::Array(text));
+    let ctx = MirValidationContext::new(&types);
+
+    let ValueRepr::Physical(layout) =
+        classify_repr(&ctx, MirType::semantic(tuple), "test").unwrap()
+    else {
+        panic!("tuple layout")
+    };
+    assert_eq!((layout.size, layout.align), (32, 8));
+    let AggregateLayoutKind::Tuple(members) = layout.kind else {
+        panic!("tuple")
+    };
+    assert_eq!(
+        members.iter().map(|m| m.offset).collect::<Vec<_>>(),
+        vec![0, 8, 24]
+    );
+    let ValueRepr::Physical(option) = &members[1].repr else {
+        panic!("option")
+    };
+    assert_eq!((option.size, option.align), (16, 8));
+    assert!(matches!(
+        option.kind,
+        AggregateLayoutKind::Option {
+            payload_offset: 8,
+            ..
+        }
+    ));
+    assert_eq!(members[2].repr.storage_size(), 8);
+    assert_eq!(Ty::Ptr.byte_size(4), 4);
+
+    let ValueRepr::Physical(layout) =
+        classify_repr(&ctx, MirType::semantic(bounded), "test").unwrap()
+    else {
+        panic!("bounded layout")
+    };
+    assert_eq!((layout.size, layout.align), (72, 8));
+    assert!(matches!(
+        layout.kind,
+        AggregateLayoutKind::BoundedArray {
+            elem_stride: 32,
+            data_offset: 8,
+            capacity: 2,
+            ..
+        }
+    ));
+    let ValueRepr::RuntimeArray(info) =
+        classify_repr(&ctx, MirType::semantic(array), "test").unwrap()
+    else {
+        panic!("runtime array")
+    };
+    assert_eq!(info.value_kind, VALUE_KIND_TEXT);
+    assert_eq!(
+        repr_abi_value_kind(&ValueRepr::Handle(HandleKind::Tensor)),
+        VALUE_KIND_PTR
+    );
+}
+
 fn span() -> Span {
     Span::default()
 }
