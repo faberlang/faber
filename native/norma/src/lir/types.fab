@@ -383,3 +383,79 @@ fn format_codec_error(CodecError err) → string {
         case LimitExceeded let reason then return reason
     }
 }
+
++++ faber test
+import from "./types" let types
+
+describe "LIR schema-1 types and metadata" {
+    test "all 9 Ty variants including V128 lanes round-trip" {
+        let list<string> names ← ["i8", "i16", "i32", "i64", "i128", "f32", "f64", "ptr", "v128.i8", "v128.i16", "v128.i32", "v128.i64", "v128.f32", "v128.f64"]
+
+        for from names let name {
+            let types.Ty ∪ none parsed ← types.parse_ty(name)
+            assert parsed ≢ null
+            assert types.ty_name(parsed) ≡ name
+            assert types.ty_eq(parsed, parsed)
+        }
+
+        assert types.parse_ty("v128") ≡ null
+        assert types.parse_ty("v128.i128") ≡ null
+        assert types.parse_ty("f128") ≡ null
+        assert types.lane_lanes_in_128(types.LaneTy.I8) ≡ 16
+        assert types.lane_lanes_in_128(types.LaneTy.I16) ≡ 8
+        assert types.lane_lanes_in_128(types.LaneTy.I32) ≡ 4
+        assert types.lane_lanes_in_128(types.LaneTy.I64) ≡ 2
+        assert types.lane_lanes_in_128(types.LaneTy.F32) ≡ 4
+        assert types.lane_lanes_in_128(types.LaneTy.F64) ≡ 2
+        assert types.ty_canonical_byte_size(variant types.Ty.I128) ≡ 16
+        assert types.ty_canonical_byte_size(variant types.Ty.V128 { lane ← types.LaneTy.F64 }) ≡ 16
+        assert types.ty_canonical_byte_size(variant types.Ty.Ptr) ≡ 8
+        assert types.ty_byte_size(variant types.Ty.Ptr, 4) ≡ 4
+        assert types.ty_name(types.ty_ptr_int_ty(4)) ≡ "i32"
+        assert types.ty_name(types.ty_ptr_int_ty(8)) ≡ "i64"
+        assert types.ty_is_int(variant types.Ty.I128)
+        assert ¬ types.ty_is_int(variant types.Ty.V128 { lane ← types.LaneTy.I32 })
+        assert types.ty_is_float(variant types.Ty.F32)
+        assert types.ty_is_float(variant types.Ty.F64)
+        assert ¬ types.ty_is_float(variant types.Ty.V128 { lane ← types.LaneTy.F32 })
+        assert (types.ty_int_bits(variant types.Ty.I128) ⁇ -1) ≡ 128
+        assert types.ty_int_bits(variant types.Ty.F64) ≡ null
+    }
+
+    test "MemFlags, AlignFact, CallConv, RoundingMode, and TrapKind" {
+        let types.Ty i64 ← variant types.Ty.I64
+        assert types.align_effective_bytes(variant types.AlignFact.Unaligned, i64, 8) ≡ 1
+        assert types.align_effective_bytes(variant types.AlignFact.Natural, i64, 8) ≡ 8
+        assert types.align_effective_bytes(variant types.AlignFact.Bytes { n ← 16 }, i64, 8) ≡ 16
+        assert ¬ types.mem_natural().volatile
+        assert ¬ types.mem_unaligned().volatile
+        assert types.mem_volatile(variant types.AlignFact.Unaligned).volatile
+        assert types.mem_volatile(variant types.AlignFact.Natural).volatile
+        assert types.mem_volatile(variant types.AlignFact.Bytes { n ← 16 }).volatile
+        assert types.cc_name(types.CallConv.FaberFast) ≡ "fast"
+        assert types.cc_name(types.CallConv.PlatformC) ≡ "c"
+        assert types.cc_max_returns(types.CallConv.FaberFast) ≡ 2
+        assert types.cc_max_returns(types.CallConv.PlatformC) ≡ 1
+        assert (types.parse_cc("fast") ⁇ types.CallConv.PlatformC) ≡ types.CallConv.FaberFast
+        assert (types.parse_cc("c") ⁇ types.CallConv.FaberFast) ≡ types.CallConv.PlatformC
+        assert types.parse_cc("sysv") ≡ null
+
+        let list<string> roundings ← ["half-even", "floor", "ceil", "trunc"]
+
+        for from roundings let r {
+            let types.RoundingMode ∪ none parsed ← types.parse_rounding(r)
+            assert parsed ≢ null
+            assert types.rounding_name(parsed) ≡ r
+        }
+
+        let list<string> traps ← ["program-logic", "store-overflow", "div-by-zero", "index-oob", "conversion-failed", "unhandled-error"]
+
+        for from traps let t {
+            let types.TrapKind ∪ none parsed ← types.parse_trap(t)
+            assert parsed ≢ null
+            assert types.trap_name(parsed) ≡ t
+        }
+
+        assert types.parse_trap("unknown") ≡ null
+    }
+}
