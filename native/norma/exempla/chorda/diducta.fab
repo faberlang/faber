@@ -15,15 +15,10 @@ import from "norma:console"
 #
 # Structural split only: returns [metadataWire, corpusWire] for downstream parsers.
 # Matches EBNF `+++` file frontmatter convention (line-trimmed closing fence).
-
 import from "norma:text" let chorda
 
-fn newline() → string {
-    return "\n"
-}
-
 fn sampleSkill() → string {
-    return ((((((((("+++" + newline()) + "version = 1") + newline()) + "id = sample") + newline()) + "+++") + newline()) + newline()) + "Body line one.") + newline()
+    return «+++↵version = 1↵id = sample↵+++↵↵Body line one.↵»
 }
 
 main {
