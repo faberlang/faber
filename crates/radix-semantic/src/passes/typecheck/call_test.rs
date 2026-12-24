@@ -800,3 +800,114 @@ fn general_callee_dispatches_function_inferred_dynamic_and_non_callable() {
     }));
     assert!(skipped_args[0].expr.ty.is_none());
 }
+
+#[test]
+fn variant_constructor_named_fields_scale_and_keep_first_declaration() {
+    for count in [1, 2, 8, 64, 128] {
+        let fields = (0..count)
+            .map(|i| format!("signatus field{i}\n"))
+            .collect::<String>();
+        let args = (0..count)
+            .rev()
+            .map(|i| format!("field{i} = 1"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let source = format!(
+            "discretio Forma {{ Plena {{ {fields} }} }}\nfunctio construct() → Forma {{ redde finge Plena {{ {args} }} ∷ Forma }}"
+        );
+        let _ = crate::test_support::analyze_ok_la(&source);
+        let mut interner = Interner::new();
+        let names: Vec<_> = (0..count)
+            .map(|i| interner.intern(&format!("field{i}")))
+            .collect();
+        let unknown = interner.intern("unknown");
+        let enum_def = DefId(950);
+        let variant_def = DefId(951);
+        let mut types = TypeTable::new();
+        let num = types.primitive(Primitive::Int);
+        let boolean = types.primitive(Primitive::Bool);
+        let enum_ty = types.intern(Type::Enum(enum_def));
+        let resolver = Resolver::new();
+        let mut checker = TypeChecker::new(&resolver, &mut types, Some(&interner), Target::HirRust);
+        checker
+            .variants
+            .variant_parent
+            .insert(variant_def, enum_def);
+        checker
+            .variants
+            .variant_fields
+            .insert(variant_def, vec![num; count]);
+        checker
+            .variants
+            .variant_field_names
+            .insert(variant_def, names.clone());
+        let mut args: Vec<_> = names
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, &name)| {
+                named_arg(
+                    i as u32 + 1,
+                    name,
+                    HirExpressionKind::Literal(HirLiteral::Int(1)),
+                )
+            })
+            .collect();
+        let mut callee = expr(0, HirExpressionKind::Path(variant_def));
+        assert_eq!(
+            checker.check_call(&mut callee, &[], &mut args, None),
+            enum_ty
+        );
+        assert!(
+            checker.errors.is_empty(),
+            "count={count}: {:?}",
+            checker.errors
+        );
+
+        // Make the final declaration repeat the first with a different type.
+        // A lookup must still select the first declaration on either path.
+        if count > 1 {
+            let mut duplicate_names = names.clone();
+            duplicate_names[count - 1] = names[0];
+            let mut field_types = vec![num; count];
+            field_types[count - 1] = boolean;
+            checker
+                .variants
+                .variant_field_names
+                .insert(variant_def, duplicate_names);
+            checker
+                .variants
+                .variant_fields
+                .insert(variant_def, field_types);
+            let mut first = vec![named_arg(
+                500,
+                names[0],
+                HirExpressionKind::Literal(HirLiteral::Int(1)),
+            )];
+            checker.check_call(&mut callee, &[], &mut first, None);
+            assert!(
+                !has_id(&checker, DiagnosticId::SemanticArgumentTypeMismatch),
+                "count={count}"
+            );
+        }
+        let mut bad = vec![
+            named_arg(
+                501,
+                names[0],
+                HirExpressionKind::Literal(HirLiteral::Bool(true)),
+            ),
+            named_arg(
+                502,
+                names[0],
+                HirExpressionKind::Literal(HirLiteral::Int(1)),
+            ),
+            named_arg(503, unknown, HirExpressionKind::Literal(HirLiteral::Int(1))),
+        ];
+        checker.check_call(&mut callee, &[], &mut bad, None);
+        assert!(has_id(&checker, DiagnosticId::SemanticArgumentTypeMismatch));
+        assert!(has_id(&checker, DiagnosticId::DuplicateVariantField));
+        assert!(has_id(&checker, DiagnosticId::UnknownVariantField));
+        assert!(has_id(&checker, DiagnosticId::WrongNumberOfArguments));
+        assert!(bad.iter().all(|arg| arg.expr.ty.is_some()));
+    }
+}
