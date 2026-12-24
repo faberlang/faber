@@ -298,3 +298,102 @@ fn owned_binder_call_clones_only_when_reused() {
         assert!(code.contains("l_item.clone()"), "{code}");
     }
 }
+
+#[test]
+fn indexed_function_calls_match_linear_lookup_and_scale() {
+    fn run(n: usize) -> (usize, usize) {
+        let ids = Ids::new();
+        let mut interner = Interner::new();
+        let mut types = TypeTable::new();
+        let void = types.primitive(Primitive::Void);
+        let sig = types.function(FuncSig {
+            type_params: vec![],
+            params: vec![],
+            ret: void,
+            err: None,
+            is_async: false,
+            is_generator: false,
+            is_capturing: false,
+            is_pure: false,
+            is_readonly: false,
+            is_static: false,
+        });
+        let defs: Vec<_> = (0..n).map(|_| ids.def()).collect();
+        let imported = ids.def();
+        let mut items = vec![HirItem {
+            annotations: vec![],
+            id: ids.hir(),
+            def_id: imported,
+            kind: HirItemKind::Import(radix_hir::HirImport {
+                path: interner.intern("./provider"),
+                visibility: radix_syntax::Visibility::Private,
+                items: vec![radix_hir::HirImportItem {
+                    def_id: imported,
+                    name: interner.intern("imported"),
+                    alias: None,
+                }],
+                selective: true,
+                target: None,
+            }),
+            span: span(),
+        }];
+        for (i, &def) in defs.iter().enumerate() {
+            let name = interner.intern(&format!("function_{i}"));
+            let statements = if i == 0 {
+                (0..n)
+                    .map(|j| {
+                        let target = if j % 2 == 0 { defs[n - 1] } else { imported };
+                        HirStatement {
+                            id: ids.hir(),
+                            kind: HirStatementKind::Expr(expr(
+                                &ids,
+                                HirExpressionKind::Call(
+                                    Box::new(expr(&ids, HirExpressionKind::Path(target), sig)),
+                                    vec![],
+                                    vec![],
+                                    None,
+                                ),
+                                void,
+                            )),
+                            span: span(),
+                        }
+                    })
+                    .collect()
+            } else {
+                vec![]
+            };
+            items.push(func_item(
+                &ids,
+                def,
+                name,
+                vec![],
+                void,
+                block(statements, None),
+            ));
+        }
+        let hir = module(items);
+        let indexed = RustCodegen::new_with_types(&hir, &interner, &types);
+        let linear = RustCodegen::new_with_types(&hir, &interner, &types);
+        linear.linear_function_lookup.set(true);
+        let a = indexed
+            .generate(&hir, &types, &interner)
+            .expect("indexed emission")
+            .code;
+        let b = linear
+            .generate(&hir, &types, &interner)
+            .expect("linear emission")
+            .code;
+        assert_eq!(a, b);
+        assert!(a.contains("function_"));
+        assert!(indexed.hir_function(imported).is_none());
+        assert!(a.contains("imported("));
+        (
+            indexed.function_item_visits.get(),
+            linear.function_item_visits.get(),
+        )
+    }
+    let (indexed_n, linear_n) = run(32);
+    let (indexed_2n, linear_2n) = run(64);
+    assert_eq!(indexed_2n - 1, 2 * (indexed_n - 1));
+    assert!(linear_2n > 3 * linear_n, "{linear_n} -> {linear_2n}");
+}

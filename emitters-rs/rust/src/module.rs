@@ -413,6 +413,12 @@ pub struct RustCodegen<'a> {
     /// id equals one of these is a provider-unit id that aliases the local
     /// definition, so the local facts decide it.
     local_function_defs: FxHashSet<DefId>,
+    /// Top-level function payloads, retaining the first item for each definition.
+    hir_functions: FxHashMap<DefId, &'a HirFunction>,
+    #[cfg(test)]
+    pub(crate) linear_function_lookup: Cell<bool>,
+    #[cfg(test)]
+    pub(crate) function_item_visits: Cell<usize>,
 
     /// Async stream functions return an async cursor immediately; calls must not
     /// receive the finite-async `.await` suffix.
@@ -955,6 +961,18 @@ impl<'a> RustCodegen<'a> {
         test_selection: Option<TestSelection>,
         types: Option<&'a TypeTable>,
     ) -> Self {
+        let mut hir_functions = FxHashMap::default();
+        #[cfg(test)]
+        let mut function_item_visits = 0;
+        for item in &hir.items {
+            #[cfg(test)]
+            {
+                function_item_visits += 1;
+            }
+            if let HirItemKind::Function(function) = &item.kind {
+                hir_functions.entry(item.def_id).or_insert(&**function);
+            }
+        }
         let names = NameCatalog::new(hir, interner);
         let frame_builtins = collect_frame_builtin_def_ids(hir, interner);
         let mut codegen = Self {
@@ -964,6 +982,11 @@ impl<'a> RustCodegen<'a> {
             failable_defs: FxHashSet::default(),
             async_defs: collect_async_defs(hir),
             local_function_defs: collect_local_function_defs(hir),
+            hir_functions,
+            #[cfg(test)]
+            linear_function_lookup: Cell::new(false),
+            #[cfg(test)]
+            function_item_visits: Cell::new(function_item_visits),
             async_stream_defs: collect_async_stream_defs(hir),
             function_err_types: FxHashMap::default(),
             function_return_types: FxHashMap::default(),
@@ -2751,16 +2774,20 @@ impl<'a> RustCodegen<'a> {
 
     /// A function item's payload by definition, for local callees.
     pub(super) fn hir_function(&self, def: DefId) -> Option<&'a HirFunction> {
-        self.hir.items.iter().find_map(|item| {
-            if item.def_id == def {
-                match &item.kind {
-                    HirItemKind::Function(function) => Some(&**function),
-                    _ => None,
+        #[cfg(test)]
+        if self.linear_function_lookup.get() {
+            return self.hir.items.iter().find_map(|item| {
+                self.function_item_visits
+                    .set(self.function_item_visits.get() + 1);
+                if item.def_id == def {
+                    if let HirItemKind::Function(function) = &item.kind {
+                        return Some(&**function);
+                    }
                 }
-            } else {
                 None
-            }
-        })
+            });
+        }
+        self.hir_functions.get(&def).copied()
     }
 
     /// A function payload containing the declared generic parameter identity.
